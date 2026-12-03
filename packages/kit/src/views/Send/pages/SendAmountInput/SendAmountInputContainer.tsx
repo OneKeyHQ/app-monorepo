@@ -135,7 +135,6 @@ import {
   getCexDepositWarningFacts,
 } from '@onekeyhq/shared/src/utils/cexDepositSupportUtils';
 import chainValueUtils from '@onekeyhq/shared/src/utils/chainValueUtils';
-import hexUtils from '@onekeyhq/shared/src/utils/hexUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import {
   openFiatCryptoUrl,
@@ -212,6 +211,7 @@ import {
   getMaxSendStateAfterModeChange,
 } from './privateSendMaxAmountUtils';
 import { selectPrivateSendQuote } from './privateSendQuoteUtils';
+import { ESendTxMessageFormat, parseSendTxMessage } from './sendTxMessageUtils';
 import { useLocalWalletSendPool } from './useLocalWalletSendPool';
 import {
   useLocalWalletSendPrewarm,
@@ -3056,16 +3056,18 @@ function SendAmountInputContainer({
   const currentUtxoSelectionStrategy = currentSelectedUtxoInfo?.strategy;
 
   // Handle hex data for EVM chains
-  const isHexTxMessage = useMemo(() => {
-    if (!txMessage) return false;
-    return hexUtils.isHexString(txMessage);
-  }, [txMessage]);
-
-  const txMessageLinkedString = useMemo(() => {
-    if (!txMessage) return '';
-    if (isHexTxMessage) return txMessage;
-    return hexUtils.hexlify(Buffer.from(txMessage, 'utf-8'));
-  }, [isHexTxMessage, txMessage]);
+  const parsedTxMessage = useMemo(
+    () =>
+      parseSendTxMessage({
+        message: txMessage,
+        isHexOnly: recipientIsContract,
+      }),
+    [recipientIsContract, txMessage],
+  );
+  const isHexTxMessage = parsedTxMessage.format === ESendTxMessageFormat.Hex;
+  const isInvalidHexTxMessage =
+    parsedTxMessage.format === ESendTxMessageFormat.InvalidHex;
+  const txMessageLinkedString = parsedTxMessage.hexData;
 
   const displayTxMessageForm = useMemo(() => {
     if (starknetPrivacyKind || sendMode !== ESendMode.PUBLIC) return false;
@@ -3081,8 +3083,11 @@ function SendAmountInputContainer({
 
   const validateTxMessage = useCallback(
     (value: string) => {
-      if (!value) return true;
-      if (recipientIsContract && !hexUtils.isHexString(value)) {
+      const { format } = parseSendTxMessage({
+        message: value,
+        isHexOnly: recipientIsContract,
+      });
+      if (format === ESendTxMessageFormat.InvalidHex) {
         return intl.formatMessage({
           id: ETranslations.message_signing_message_invalid_hex,
         });
@@ -3094,7 +3099,7 @@ function SendAmountInputContainer({
 
   const txMessageDescription = useMemo(() => {
     if (recipientIsContract) return '';
-    if (!txMessage) return '';
+    if (!txMessage || isInvalidHexTxMessage) return '';
     return intl.formatMessage(
       { id: ETranslations.current_input_format__desc },
       {
@@ -3103,7 +3108,13 @@ function SendAmountInputContainer({
           : 'UTF-8',
       },
     );
-  }, [intl, isHexTxMessage, recipientIsContract, txMessage]);
+  }, [
+    intl,
+    isHexTxMessage,
+    isInvalidHexTxMessage,
+    recipientIsContract,
+    txMessage,
+  ]);
 
   const txMessageViewActionLabel = useMemo(() => {
     if (!txMessage) return '';
@@ -3471,25 +3482,23 @@ function SendAmountInputContainer({
           const txMessageValue = form.getValues('txMessage');
           const shouldUseTxMessage =
             sendMode === ESendMode.PUBLIC && displayTxMessageForm;
-          if (
-            shouldUseTxMessage &&
-            submitRecipientIsContract &&
-            txMessageValue &&
-            !hexUtils.isHexString(txMessageValue)
-          ) {
-            const txMessageValidationResult = intl.formatMessage({
-              id: ETranslations.message_signing_message_invalid_hex,
-            });
-            if (txMessageValidationResult) {
-              throw new OneKeyLocalError({
-                key: ETranslations.message_signing_message_invalid_hex,
-                message: txMessageValidationResult,
-              });
-            }
-          }
           let hexData = '';
           if (shouldUseTxMessage) {
-            hexData = isHexTxMessage ? txMessageValue : txMessageLinkedString;
+            // Parse the submitted value against the recipient validated just
+            // now; the render-time result may be for an older recipient state.
+            const submitTxMessage = parseSendTxMessage({
+              message: txMessageValue,
+              isHexOnly: submitRecipientIsContract,
+            });
+            if (submitTxMessage.format === ESendTxMessageFormat.InvalidHex) {
+              throw new OneKeyLocalError({
+                key: ETranslations.message_signing_message_invalid_hex,
+                message: intl.formatMessage({
+                  id: ETranslations.message_signing_message_invalid_hex,
+                }),
+              });
+            }
+            hexData = submitTxMessage.hexData;
           }
 
           if (!isNFT && sendMode === ESendMode.PRIVATE) {
@@ -3997,7 +4006,6 @@ function SendAmountInputContainer({
       selectedUtxoTotalAmount,
       displayTxMessageForm,
       form,
-      isHexTxMessage,
       isLightningNetwork,
       isMaxSend,
       isNFT,
@@ -4035,7 +4043,6 @@ function SendAmountInputContainer({
       sendMode,
       signatureConfirm,
       tokenDetails,
-      txMessageLinkedString,
       validateRecipientBeforeSubmit,
       accountId,
       starknetPrivacyKind,
