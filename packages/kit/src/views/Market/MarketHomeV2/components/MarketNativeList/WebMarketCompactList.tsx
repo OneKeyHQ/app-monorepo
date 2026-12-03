@@ -140,7 +140,7 @@ export function WebMarketCompactList<T>({
         icon: theme.icon.val,
         iconSubdued: theme.iconSubdued.val,
         separator: theme.borderSubdued.val,
-        accent: theme.iconActive.val,
+        accent: theme.bgAccent.val,
         positive: theme.textSuccess.val,
         negative: theme.textCritical.val,
         criticalBackground: theme.bgCritical.val,

@@ -2,10 +2,7 @@ import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
 import { Button, IconButton, XStack, YStack } from '@onekeyhq/components';
-import {
-  perpsActiveAssetCtxAtom,
-  useSettingsValuePersistAtom,
-} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { perpsActiveAssetCtxAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -47,7 +44,6 @@ export function SimpleMarketPortfolio({
 }) {
   const intl = useIntl();
   const { showPositionShare } = useShowPositionShare();
-  const [{ hideValue }] = useSettingsValuePersistAtom();
   const handleShare = async () => {
     if (!position) return;
     defaultLogger.perp.common.perpShareClick({ source: 'position' });
@@ -136,7 +132,6 @@ export function SimpleMarketPortfolio({
               accessibilityLabel={intl.formatMessage({
                 id: ETranslations.perps_share_position_title,
               })}
-              disabled={hideValue}
               onPress={handleShare}
             />
           ) : null
@@ -200,6 +195,7 @@ export function SimpleMarketPortfolio({
                     <SimpleOrderSummary
                       key={order.oid}
                       {...summary}
+                      leverage={position?.position.leverage.value}
                       details={details}
                       actions={
                         <XStack gap="$3">

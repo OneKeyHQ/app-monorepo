@@ -54,6 +54,7 @@ import type {
   IPerpsFormattedAssetCtx,
 } from '@onekeyhq/shared/types/hyperliquid';
 
+import { MARKET_SIMPLE_CHART_RANGE_LABEL_IDS } from '../../Market/MarketDetailV2/layouts/components/marketSimpleChartConstants';
 import { PerpMarketIntroContent } from '../components/MarketDetail/PerpMarketIntroContent';
 import { showClosePositionDialog } from '../components/OrderInfoPanel/ClosePositionModal';
 import { PerpActionButton } from '../components/PerpActionButton';
@@ -74,7 +75,7 @@ import { PerpsProviderMirror } from '../PerpsProviderMirror';
 import { getSimpleChartDisplayPerformance } from '../utils/simpleChart';
 import { simplePrice, simpleUsd } from '../utils/simpleDisplay';
 
-import type { ISimpleMarketChartPrice } from '../components/Simple/SimpleMarketChart';
+import type { ISimpleChartPerformance } from '../utils/simpleChart';
 import type { RouteProp } from '@react-navigation/native';
 import type {
   LayoutChangeEvent,
@@ -185,71 +186,58 @@ function SimpleMarketPositionStatus({
   const pnlColor = pnl.gte(0) ? '$textSuccess' : '$textCritical';
 
   return (
-    <XStack
-      testID="perps-simple-position-status"
-      alignItems="center"
-      justifyContent="space-between"
-      gap="$3"
-    >
-      <XStack alignItems="center" gap="$2" flex={1} minWidth={0}>
-        <SizableText
-          size="$bodyMd"
-          color="$textSubdued"
-          numberOfLines={1}
-          flexShrink={1}
+    <XStack testID="perps-simple-position-status" alignItems="center" gap="$2">
+      <SizableText
+        size="$bodyMd"
+        color="$textSubdued"
+        numberOfLines={1}
+        flexShrink={0}
+      >
+        {intl.formatMessage({ id: ETranslations.label_position })}
+      </SizableText>
+      <XStack alignItems="center" gap="$1" flexShrink={1} minWidth={0}>
+        <XStack
+          w="$4"
+          h="$4"
+          justifyContent="center"
+          alignItems="center"
+          bg={isLong ? '$bgAccent' : '$bgCriticalStrong'}
+          borderRadius={2}
+          flexShrink={0}
         >
-          {intl.formatMessage({ id: ETranslations.perp_position_title })}
-        </SizableText>
-        <XStack alignItems="center" gap="$2" flexShrink={1} minWidth={0}>
-          <XStack
-            w="$4"
-            h="$4"
-            justifyContent="center"
-            alignItems="center"
-            bg={isLong ? '$bgAccent' : '$bgCriticalStrong'}
-            borderRadius={2}
-            flexShrink={0}
-          >
-            <SizableText
-              size="$bodySmMedium"
-              color={isLong ? '$textInverse' : '$textOnColor'}
-            >
-              {intl.formatMessage({
-                id: isLong
-                  ? ETranslations.perp_position_b
-                  : ETranslations.perp_position_s,
-              })}
-            </SizableText>
-          </XStack>
           <SizableText
-            size="$bodyMdMedium"
-            fontVariant={['tabular-nums']}
-            numberOfLines={1}
-            adjustsFontSizeToFit
-            flexShrink={1}
+            size="$bodySmMedium"
+            color={isLong ? '$textInverse' : '$textOnColor'}
           >
-            {simpleUsd(position.positionValue)}
+            {intl.formatMessage({
+              id: isLong
+                ? ETranslations.perp_position_b
+                : ETranslations.perp_position_s,
+            })}
           </SizableText>
         </XStack>
-      </XStack>
-      <XStack
-        alignItems="baseline"
-        justifyContent="flex-end"
-        gap="$2"
-        flex={1}
-        minWidth={0}
-      >
         <SizableText
           size="$bodyMdMedium"
-          color={pnl.isFinite() ? pnlColor : '$textSubdued'}
           fontVariant={['tabular-nums']}
           numberOfLines={1}
           adjustsFontSizeToFit
           flexShrink={1}
         >
-          {`${pnl.gt(0) ? '+' : ''}${simpleUsd(position.unrealizedPnl)}`}
+          {simpleUsd(position.positionValue)}
         </SizableText>
       </XStack>
+      <SizableText
+        size="$bodyMdMedium"
+        color={pnl.isFinite() ? pnlColor : '$textSubdued'}
+        fontVariant={['tabular-nums']}
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        flexShrink={1}
+        minWidth={0}
+        ml="auto"
+      >
+        {`${pnl.gt(0) ? '+' : ''}${simpleUsd(position.unrealizedPnl)}`}
+      </SizableText>
     </XStack>
   );
 }
@@ -425,18 +413,6 @@ const SimpleMarketFooter = memo(function SimpleMarketFooter({
           ) : (
             <>
               <PerpActionButton
-                testID="PerpSimpleMarket-4"
-                flex={1}
-                size="medium"
-                minHeight={48}
-                borderRadius="$full"
-                variant="destructive"
-                disabled={!valid || submitting}
-                onPress={() => order(coin, 'short')}
-              >
-                {intl.formatMessage({ id: ETranslations.perp_trade_short })}
-              </PerpActionButton>
-              <PerpActionButton
                 testID="PerpSimpleMarket-3"
                 flex={1}
                 size="medium"
@@ -447,6 +423,18 @@ const SimpleMarketFooter = memo(function SimpleMarketFooter({
                 onPress={() => order(coin, 'long')}
               >
                 {intl.formatMessage({ id: ETranslations.perp_trade_long })}
+              </PerpActionButton>
+              <PerpActionButton
+                testID="PerpSimpleMarket-4"
+                flex={1}
+                size="medium"
+                minHeight={48}
+                borderRadius="$full"
+                variant="destructive"
+                disabled={!valid || submitting}
+                onPress={() => order(coin, 'short')}
+              >
+                {intl.formatMessage({ id: ETranslations.perp_trade_short })}
               </PerpActionButton>
             </>
           )}
@@ -565,8 +553,9 @@ function SimpleMarketQuotes({
   onPriceLayout: (event: LayoutChangeEvent) => void;
   onSectionLayout: (event: LayoutChangeEvent) => void;
 }) {
-  const [chartPrice, setChartPrice] = useState<
-    ISimpleMarketChartPrice | undefined
+  const intl = useIntl();
+  const [chartPerformance, setChartPerformance] = useState<
+    ISimpleChartPerformance | undefined
   >({
     coin,
     range: '1D',
@@ -578,15 +567,19 @@ function SimpleMarketQuotes({
     assetId: assetId ?? -1,
   });
   const hasMarketData = valid && !isLoading;
-  const currentChartPrice = chartPrice?.coin === coin ? chartPrice : undefined;
-  const changeRange = currentChartPrice?.range.toUpperCase() ?? '1D';
-  const performance = getSimpleChartDisplayPerformance(currentChartPrice, {
-    change: hasMarketData ? assetCtx?.change24h : undefined,
-    changePercent: hasMarketData ? assetCtx?.change24hPercent : undefined,
-  });
+  const currentChartPerformance =
+    chartPerformance?.coin === coin ? chartPerformance : undefined;
+  const changeRange = currentChartPerformance?.range ?? '1D';
+  const performance = getSimpleChartDisplayPerformance(
+    currentChartPerformance,
+    {
+      change: hasMarketData ? assetCtx?.change24h : undefined,
+      changePercent: hasMarketData ? assetCtx?.change24hPercent : undefined,
+    },
+  );
   const change = valid ? performance?.changePercent : undefined;
   const changeKnown = change !== undefined && Number.isFinite(change);
-  const changeLoading = !changeKnown && currentChartPrice?.isLoading;
+  const changeLoading = !changeKnown && currentChartPerformance?.isLoading;
   const changeLabel = changeKnown
     ? `${change >= 0 ? '+' : ''}${change.toFixed(2)}%`
     : '--';
@@ -596,11 +589,7 @@ function SimpleMarketQuotes({
     : '--';
   const directionColor = (change ?? 0) >= 0 ? '$textSuccess' : '$textCritical';
   const changeColor = changeKnown ? directionColor : '$textSubdued';
-  const headerPrice = valid
-    ? simplePrice(
-        currentChartPrice?.price ?? (hasMidPrice ? midPrice : undefined),
-      )
-    : '--';
+  const headerPrice = valid && hasMidPrice ? simplePrice(midPrice) : '--';
   useLayoutEffect(() => {
     quote.setSnapshot({
       price: headerPrice,
@@ -615,7 +604,6 @@ function SimpleMarketQuotes({
       <YStack gap="$4" onLayout={onSectionLayout}>
         <YStack gap="$1" onLayout={onPriceLayout}>
           <RollingNumberText
-            animated={!currentChartPrice?.isScrubbing}
             key={coin}
             testID="perps-simple-market-price"
             size="$heading3xl"
@@ -644,7 +632,9 @@ function SimpleMarketQuotes({
               </>
             )}
             <SizableText size="$bodySm" color="$textSubdued">
-              {changeRange}
+              {intl.formatMessage({
+                id: MARKET_SIMPLE_CHART_RANGE_LABEL_IDS[changeRange],
+              })}
             </SizableText>
           </XStack>
         </YStack>
@@ -660,7 +650,7 @@ function SimpleMarketQuotes({
           coin={coin}
           active={focused}
           assetId={assetId}
-          onPriceChange={setChartPrice}
+          onPerformanceChange={setChartPerformance}
         />
       ) : null}
     </>
@@ -781,13 +771,7 @@ function SimpleMarketContent() {
     ],
   );
   const renderHeaderRight = useCallback(
-    () => (
-      <FavoriteButton
-        coin={route.params.coin}
-        iconSize="$6"
-        activeIconColor="$bgAccent"
-      />
-    ),
+    () => <FavoriteButton coin={route.params.coin} iconSize="$6" />,
     [route.params.coin],
   );
   useEffect(() => {

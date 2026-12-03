@@ -17,6 +17,7 @@ import {
 
 import { simplePrice } from '../../utils/simpleDisplay';
 
+import { SimpleLeverageBadge } from './SimpleLeverageBadge';
 import { simplePerpsCardStyle, simplePerpsDividerStyle } from './simpleStyles';
 import { SimpleValue } from './SimpleValue';
 
@@ -33,11 +34,13 @@ export function SimpleOrderSummary({
   details,
   actions,
   hideValue = false,
+  leverage,
 }: ISimpleOrderSummaryData & {
   onPress?: () => void;
   details?: { label: string; value: string }[];
   actions?: ReactNode;
   hideValue?: boolean;
+  leverage?: number;
 }) {
   const intl = useIntl();
   const priceDisplay = price ? simplePrice(price) : '--';
@@ -86,13 +89,18 @@ export function SimpleOrderSummary({
         />
         <YStack flex={1} minWidth={0} gap="$1">
           <XStack gap="$2" alignItems="baseline" justifyContent="space-between">
-            <SizableText
-              size={details ? '$bodyLgMedium' : '$bodyMdMedium'}
-              numberOfLines={1}
-              flexShrink={1}
-            >
-              {parseDexCoin(coin).displayName}
-            </SizableText>
+            <XStack gap="$1.5" alignItems="center" flex={1} minWidth={0}>
+              <SizableText
+                size={details ? '$bodyLgMedium' : '$bodyMdMedium'}
+                numberOfLines={1}
+                flexShrink={1}
+              >
+                {parseDexCoin(coin).displayName}
+              </SizableText>
+              {leverage !== undefined ? (
+                <SimpleLeverageBadge leverage={leverage} />
+              ) : null}
+            </XStack>
             <SizableText
               size={details ? '$bodyLgMedium' : '$bodyMdMedium'}
               flexShrink={0}

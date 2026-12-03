@@ -715,7 +715,7 @@ function PopularTrading({ tableLayout }: { tableLayout?: boolean }) {
         icon="StarSolid"
         size="small"
         variant="tertiary"
-        iconProps={{ color: '$iconActive' }}
+        iconProps={{ color: '$bgAccent' }}
         title={intl.formatMessage({
           id: ETranslations.market_remove_from_favorites,
         })}

@@ -90,12 +90,6 @@ import type { ISimpleChartPerformance } from '../../utils/simpleChart';
 
 const BASE_CHART_HEIGHT = 392;
 
-export type ISimpleMarketChartPrice = ISimpleChartPerformance & {
-  price?: number;
-  isLoading?: boolean;
-  isScrubbing?: boolean;
-};
-
 type ISimpleMarketChartHistory = {
   coin: string;
   range: IMobileSimpleChartRange;
@@ -112,7 +106,7 @@ function SimpleMarketLineChart({
   range,
   active,
   assetId,
-  onPriceChange,
+  onPerformanceChange,
 }: {
   backgroundColor?: string;
   coin: string;
@@ -120,7 +114,9 @@ function SimpleMarketLineChart({
   range: IMobileSimpleChartRange;
   active: boolean;
   assetId?: number;
-  onPriceChange?: (price: ISimpleMarketChartPrice | undefined) => void;
+  onPerformanceChange?: (
+    performance: ISimpleChartPerformance | undefined,
+  ) => void;
 }) {
   const intl = useIntl();
   const [hoverPoint, setHoverPoint] =
@@ -278,7 +274,6 @@ function SimpleMarketLineChart({
     });
   }, [current, isReady, latestHistoryAt, quote]);
   const hasHistory = !!current && data.length > 0;
-  const isScrubbing = !!hoverPoint;
   const price = hasHistory
     ? (hoverPoint?.price ?? data[data.length - 1][1])
     : undefined;
@@ -290,34 +285,25 @@ function SimpleMarketLineChart({
   const change = performance?.change;
   const changePercent = performance?.changePercent;
   const priceLoading = !current || (!hasHistory && !!isLoading);
-  // Report display values rather than history object identity to avoid
-  // feeding unchanged chart results back into the parent page's state.
-  const displayPrice = useMemo<ISimpleMarketChartPrice | undefined>(() => {
-    if (!active) return undefined;
-    if (priceLoading) return { coin, range, isLoading: true };
-    if (price === undefined) return { coin, range };
-    return {
-      coin,
-      range,
-      price,
-      change,
-      changePercent,
-      ...(isScrubbing ? { isScrubbing: true } : {}),
-    };
+  useEffect(() => {
+    onPerformanceChange?.(
+      active
+        ? { coin, range, change, changePercent, isLoading: priceLoading }
+        : undefined,
+    );
   }, [
     active,
     coin,
     range,
-    priceLoading,
-    price,
     change,
     changePercent,
-    isScrubbing,
+    priceLoading,
+    onPerformanceChange,
   ]);
-  useEffect(() => {
-    onPriceChange?.(displayPrice);
-  }, [displayPrice, onPriceChange]);
-  useEffect(() => () => onPriceChange?.(undefined), [onPriceChange]);
+  useEffect(
+    () => () => onPerformanceChange?.(undefined),
+    [onPerformanceChange],
+  );
 
   if (!active) return null;
   if (!current) {
@@ -399,12 +385,14 @@ export function SimpleMarketChart({
   coin,
   active,
   assetId,
-  onPriceChange,
+  onPerformanceChange,
 }: {
   coin: string;
   active: boolean;
   assetId?: number;
-  onPriceChange?: (price: ISimpleMarketChartPrice | undefined) => void;
+  onPerformanceChange?: (
+    performance: ISimpleChartPerformance | undefined,
+  ) => void;
 }) {
   const intl = useIntl();
   const theme = useTheme();
@@ -527,7 +515,7 @@ export function SimpleMarketChart({
             range={range}
             active={active}
             assetId={assetId}
-            onPriceChange={onPriceChange}
+            onPerformanceChange={onPerformanceChange}
           />
         </MobileSimpleChartFrame>
       ) : null}
