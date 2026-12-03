@@ -238,6 +238,8 @@ under separate owners:
     iOS/Android, which show no layouts menu, skip it. A page stores only the
     fields each step changed, so another web tab's older list cannot drop
     layouts; a save tells the other tabs' backgrounds to read the list again.
+    Each save reads, merges and writes back its rows and settings under a
+    Web Lock, so tabs saving at once keep each other's fields.
     Web tabs and desktop windows share the chart state in storage but hold
     its atoms each, so a layout one of them opens opens in the others too, as
     on extension pages sharing one background: they read back the chart

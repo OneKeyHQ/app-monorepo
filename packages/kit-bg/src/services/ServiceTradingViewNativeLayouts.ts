@@ -82,7 +82,9 @@ const settingsStore = createMapStore<IStoredSettings>({
 });
 
 // Web tabs and desktop windows run a background each; a save tells the
-// others to read the list again.
+// others to read the list again. The same name locks their saves: each reads
+// the stored rows and settings, merges and writes them back while the others
+// wait, so none writes back a value another tab changed meanwhile.
 const CHANGES_CHANNEL_NAME = 'onekey-trading-view-native-layouts';
 
 function getLayoutsAtom(namespace: ITradingViewNativeLayoutNamespace) {
@@ -261,7 +263,9 @@ class ServiceTradingViewNativeLayouts extends ServiceBase {
       settings,
     }: ITradingViewNativeLayoutsChanges,
   ) {
-    await this.mutex.runExclusive(async () => {
+    // iOS/Android have no Web Locks and never save layouts.
+    const locks = globalThis.navigator?.locks;
+    const save = async () => {
       if (layouts.length) {
         const stored = new Map(
           (await layoutTable.list())
@@ -285,7 +289,10 @@ class ServiceTradingViewNativeLayouts extends ServiceBase {
         const known = this.knownSettings.get(namespace);
         if (known) this.knownSettings.set(namespace, { ...known, ...settings });
       }
-    });
+    };
+    await this.mutex.runExclusive(() =>
+      locks ? locks.request(CHANGES_CHANNEL_NAME, save) : save(),
+    );
     this.getChangesChannel()?.postMessage(namespace);
   }
 

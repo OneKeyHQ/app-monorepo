@@ -22,16 +22,26 @@ jest.mock('../dbs/simple/tableStore/createTableStore', () => {
   >('@onekeyhq/shared/src/errors');
   const rows = new Map<string, Record<string, unknown>>();
   const failures = { list: 0 };
+  // A read that completes before writes made meanwhile land, as two tabs'
+  // IndexedDB transactions can.
+  const reads = { delayMs: 0 };
   return {
     rows,
     failures,
+    reads,
     createTableStore: () => ({
       list: async () => {
         if (failures.list > 0) {
           failures.list -= 1;
           throw new OneKeyLocalError('unreadable');
         }
-        return [...rows.values()].map((row) => ({ ...row }));
+        const snapshot = [...rows.values()].map((row) => ({ ...row }));
+        if (reads.delayMs) {
+          await new Promise((resolve) => {
+            setTimeout(resolve, reads.delayMs);
+          });
+        }
+        return snapshot;
       },
       upsertMany: async (items: Array<Record<string, unknown>>) => {
         for (const item of items) rows.set(String(item.key), { ...item });
@@ -45,10 +55,20 @@ jest.mock('../dbs/simple/tableStore/createTableStore', () => {
 
 jest.mock('../dbs/simple/mapStore/createMapStore', () => {
   const entries = new Map<string, unknown>();
+  const reads = { delayMs: 0 };
   return {
     entries,
+    reads,
     createMapStore: () => ({
-      get: async (key: string) => entries.get(key),
+      get: async (key: string) => {
+        const value = entries.get(key);
+        if (reads.delayMs) {
+          await new Promise((resolve) => {
+            setTimeout(resolve, reads.delayMs);
+          });
+        }
+        return value;
+      },
       set: async (key: string, value: unknown) => {
         entries.set(key, value);
       },
@@ -113,13 +133,19 @@ jest.mock('../states/jotai/jotaiStorage', () => {
   };
 });
 
-const { rows, failures } = jest.requireMock<{
+const {
+  failures,
+  reads: tableReads,
+  rows,
+} = jest.requireMock<{
   rows: Map<string, Record<string, unknown>>;
   failures: { list: number };
+  reads: { delayMs: number };
 }>('../dbs/simple/tableStore/createTableStore');
-const { entries } = jest.requireMock<{ entries: Map<string, unknown> }>(
-  '../dbs/simple/mapStore/createMapStore',
-);
+const { entries, reads: mapReads } = jest.requireMock<{
+  entries: Map<string, unknown>;
+  reads: { delayMs: number };
+}>('../dbs/simple/mapStore/createMapStore');
 const perpsAtoms = jest.requireMock<
   Record<string, ReturnType<typeof mockCreateAtomHolder>>
 >('../states/jotai/atoms/perps');
@@ -176,6 +202,8 @@ beforeEach(() => {
   rows.clear();
   entries.clear();
   failures.list = 0;
+  tableReads.delayMs = 0;
+  mapReads.delayMs = 0;
   jotaiStored.clear();
   for (const holder of Object.values(perpsAtoms)) {
     holder.reset();
@@ -442,5 +470,73 @@ describe('ServiceTradingViewNativeLayouts', () => {
     await flush();
 
     expect(await readPerps()).toMatchObject({ autoSave: false, revision: 0 });
+  });
+
+  it('lets two tabs saving at once keep both of their changes', async () => {
+    // Web Locks shared by the tabs of an origin: one request at a time.
+    let queue = Promise.resolve();
+    const locks = {
+      request: (_name: string, task: () => Promise<void>) => {
+        const run = queue.then(task);
+        queue = run.catch(() => undefined);
+        return run;
+      },
+    };
+    const navigatorDescriptor = Object.getOwnPropertyDescriptor(
+      globalThis,
+      'navigator',
+    );
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: { locks },
+    });
+    try {
+      seedRow({
+        namespace: 'perps',
+        id: 'a',
+        name: 'Old',
+        createdAt: 1,
+        updatedAt: 1,
+        interval: '1h',
+      });
+      entries.set('perps', { activeLayoutId: 'default', autoSave: true });
+      tableReads.delayMs = 5;
+      mapReads.delayMs = 5;
+      const layout = { id: 'a', name: 'Old', createdAt: 1, updatedAt: 1 };
+
+      await Promise.all([
+        createService().saveLayoutChanges('perps', {
+          layouts: [
+            { layout: { ...layout, name: 'Renamed' }, fields: ['name'] },
+          ],
+          settings: { activeLayoutId: 'a' },
+        }),
+        createService().saveLayoutChanges('perps', {
+          layouts: [
+            {
+              layout: { ...layout, updatedAt: 2, interval: '4h' },
+              fields: ['updatedAt', 'interval'],
+            },
+          ],
+          settings: { autoSave: false },
+        }),
+      ]);
+
+      expect(rows.get('perps:a')).toMatchObject({
+        name: 'Renamed',
+        updatedAt: 2,
+        interval: '4h',
+      });
+      expect(entries.get('perps')).toEqual({
+        activeLayoutId: 'a',
+        autoSave: false,
+      });
+    } finally {
+      if (navigatorDescriptor) {
+        Object.defineProperty(globalThis, 'navigator', navigatorDescriptor);
+      } else {
+        Reflect.deleteProperty(globalThis, 'navigator');
+      }
+    }
   });
 });
