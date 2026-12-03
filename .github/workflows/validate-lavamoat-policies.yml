@@ -233,6 +233,8 @@ jobs:
     if: ${{ needs.changes.outputs.web == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      ONEKEY_BABEL_CACHE_DIR: ${{ runner.temp }}/babel-cache-web
     steps:
       - uses: actions/checkout@v4
         with:
@@ -255,7 +257,7 @@ jobs:
       - name: Cache babel-loader for web
         uses: actions/cache@v4
         with:
-          path: apps/web/node_modules/.cache/babel-loader
+          path: ${{ runner.temp }}/babel-cache-web
           key: lavamoat-babel-web-${{ runner.os }}-${{ hashFiles('yarn.lock', 'development/babelTools.js', 'development/webpack/**') }}-${{ github.sha }}
           restore-keys: |
             lavamoat-babel-web-${{ runner.os }}-${{ hashFiles('yarn.lock', 'development/babelTools.js', 'development/webpack/**') }}-
@@ -284,6 +286,7 @@ jobs:
         id: check-working-tree
         run: |
           if ! node development/lavamoat/check-policy-diff.cjs --output lavamoat-policy-diff-web.patch; then
+            node development/lavamoat/split-policy-for-review.cjs --output "${{ runner.temp }}/lavamoat-policy-review-web" --print-summary >> "$GITHUB_STEP_SUMMARY" || true
             if [ -f lavamoat-policy-diff-web.patch ]; then
               jq -n \
                 --arg yarnLockBlob "$(git rev-parse HEAD:yarn.lock)" \
@@ -330,6 +333,8 @@ jobs:
     if: ${{ needs.changes.outputs.desktop == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      ONEKEY_BABEL_CACHE_DIR: ${{ runner.temp }}/babel-cache-desktop
     steps:
       - uses: actions/checkout@v4
         with:
@@ -352,7 +357,7 @@ jobs:
       - name: Cache babel-loader for desktop renderer
         uses: actions/cache@v4
         with:
-          path: apps/desktop/node_modules/.cache/babel-loader
+          path: ${{ runner.temp }}/babel-cache-desktop
           key: lavamoat-babel-desktop-${{ runner.os }}-${{ hashFiles('yarn.lock', 'development/babelTools.js', 'development/webpack/**') }}-${{ github.sha }}
           restore-keys: |
             lavamoat-babel-desktop-${{ runner.os }}-${{ hashFiles('yarn.lock', 'development/babelTools.js', 'development/webpack/**') }}-
@@ -381,6 +386,7 @@ jobs:
         id: check-working-tree
         run: |
           if ! node development/lavamoat/check-policy-diff.cjs --output lavamoat-policy-diff-desktop-renderer.patch; then
+            node development/lavamoat/split-policy-for-review.cjs --output "${{ runner.temp }}/lavamoat-policy-review-desktop-renderer" --print-summary >> "$GITHUB_STEP_SUMMARY" || true
             if [ -f lavamoat-policy-diff-desktop-renderer.patch ]; then
               jq -n \
                 --arg yarnLockBlob "$(git rev-parse HEAD:yarn.lock)" \
@@ -432,6 +438,8 @@ jobs:
     if: ${{ needs.changes.outputs.ext == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      ONEKEY_BABEL_CACHE_DIR: ${{ runner.temp }}/babel-cache-ext
     steps:
       - uses: actions/checkout@v4
         with:
@@ -454,7 +462,7 @@ jobs:
       - name: Cache babel-loader for extension
         uses: actions/cache@v4
         with:
-          path: apps/ext/node_modules/.cache/babel-loader
+          path: ${{ runner.temp }}/babel-cache-ext
           key: lavamoat-babel-ext-${{ runner.os }}-${{ hashFiles('yarn.lock', 'development/babelTools.js', 'development/webpack/**') }}-${{ github.sha }}
           restore-keys: |
             lavamoat-babel-ext-${{ runner.os }}-${{ hashFiles('yarn.lock', 'development/babelTools.js', 'development/webpack/**') }}-
@@ -485,6 +493,7 @@ jobs:
         id: check-working-tree
         run: |
           if ! node development/lavamoat/check-policy-diff.cjs --output lavamoat-policy-diff-ext.patch; then
+            node development/lavamoat/split-policy-for-review.cjs --output "${{ runner.temp }}/lavamoat-policy-review-ext" --print-summary >> "$GITHUB_STEP_SUMMARY" || true
             if [ -f lavamoat-policy-diff-ext.patch ]; then
               jq -n \
                 --arg yarnLockBlob "$(git rev-parse HEAD:yarn.lock)" \
@@ -535,6 +544,8 @@ jobs:
     if: ${{ needs.changes.outputs.web_embed == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      ONEKEY_BABEL_CACHE_DIR: ${{ runner.temp }}/babel-cache-web-embed
     steps:
       - uses: actions/checkout@v4
         with:
@@ -557,7 +568,7 @@ jobs:
       - name: Cache babel-loader for web-embed
         uses: actions/cache@v4
         with:
-          path: apps/web-embed/node_modules/.cache/babel-loader
+          path: ${{ runner.temp }}/babel-cache-web-embed
           key: lavamoat-babel-web-embed-${{ runner.os }}-${{ hashFiles('yarn.lock', 'development/babelTools.js', 'development/webpack/**') }}-${{ github.sha }}
           restore-keys: |
             lavamoat-babel-web-embed-${{ runner.os }}-${{ hashFiles('yarn.lock', 'development/babelTools.js', 'development/webpack/**') }}-
@@ -585,6 +596,7 @@ jobs:
         id: check-working-tree
         run: |
           if ! node development/lavamoat/check-policy-diff.cjs --output lavamoat-policy-diff-web-embed.patch; then
+            node development/lavamoat/split-policy-for-review.cjs --output "${{ runner.temp }}/lavamoat-policy-review-web-embed" --print-summary >> "$GITHUB_STEP_SUMMARY" || true
             if [ -f lavamoat-policy-diff-web-embed.patch ]; then
               jq -n \
                 --arg yarnLockBlob "$(git rev-parse HEAD:yarn.lock)" \
@@ -683,6 +695,7 @@ jobs:
         id: check-working-tree
         run: |
           if ! node development/lavamoat/check-policy-diff.cjs --output lavamoat-policy-diff-node.patch; then
+            node development/lavamoat/split-policy-for-review.cjs --output "${{ runner.temp }}/lavamoat-policy-review-node" --print-summary >> "$GITHUB_STEP_SUMMARY" || true
             if [ -f lavamoat-policy-diff-node.patch ]; then
               jq -n \
                 --arg yarnLockBlob "$(git rev-parse HEAD:yarn.lock)" \

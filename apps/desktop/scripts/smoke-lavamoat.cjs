@@ -280,11 +280,21 @@ function checkErrors() {
     )
     .map((event) => ({ text: event.message, url: event.sourceId }));
   const errors = [...consoleErrors, ...nativeConsoleErrors];
+  // Desktop's customUA bridge preserves User-Agent on axios config while the
+  // Electron main-process onBeforeSendHeaders hook applies X-Onekey-Custom-User-Agent.
+  // Chromium logs a benign console error when XHR sees User-Agent.
+  const isExpectedDesktopConsoleError = (error) =>
+    error.text === 'Refused to set unsafe header "User-Agent"';
   const ignoredExternalNetworkErrors = errors.filter((error) =>
     isExternalNetworkConsoleError(error, externalFailures),
   );
+  const ignoredExpectedConsoleErrors = errors.filter((error) =>
+    isExpectedDesktopConsoleError(error),
+  );
   const unexpectedConsoleErrors = errors.filter(
-    (error) => !isExternalNetworkConsoleError(error, externalFailures),
+    (error) =>
+      !isExternalNetworkConsoleError(error, externalFailures) &&
+      !isExpectedDesktopConsoleError(error),
   );
   const evidence = {
     exceptions,
@@ -292,6 +302,7 @@ function checkErrors() {
     failedAssets,
     nativeErrors,
     unexpectedConsoleErrors,
+    ignoredExpectedConsoleErrors,
     ignoredExternalNetworkErrors,
   };
   fs.writeFileSync(

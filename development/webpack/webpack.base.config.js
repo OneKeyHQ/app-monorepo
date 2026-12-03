@@ -183,7 +183,9 @@ module.exports = ({
     sourceMaps: isDev,
     inputSourceMap: isDev,
     cacheCompression: false,
-    cacheDirectory: path.resolve(basePath, 'node_modules/.cache/babel-loader'),
+    cacheDirectory:
+      process.env.ONEKEY_BABEL_CACHE_DIR ||
+      path.resolve(basePath, 'node_modules/.cache/babel-loader'),
   };
   const useBabelLoader = {
     loader: 'babel-loader',
