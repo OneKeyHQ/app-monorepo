@@ -247,6 +247,7 @@ export interface ITradingViewNativeSubIndicatorRenderPane {
   bands: ITradingViewNativeSubIndicatorRenderBand[];
   /** Set on the pane of a symbol compared in a pane of its own. */
   compareKey?: string;
+  legendLabels?: readonly string[];
   fills: ITradingViewNativeSubIndicatorRenderFill[];
   format: ITradingViewNativeSubIndicatorFormat;
   indicator: ITradingViewNativeSubIndicatorPaneIndicator;
