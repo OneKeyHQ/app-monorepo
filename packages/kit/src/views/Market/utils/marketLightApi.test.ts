@@ -603,9 +603,40 @@ describe('marketLightApi', () => {
     }
   });
 
+  it('does not retain a configuration without US hours during recovery', async () => {
+    const missing = { code: 0, data: {} };
+    const recovered = {
+      code: 0,
+      data: {
+        stockTradingHours: { US: { validUntil: Date.now() / 1000 + 3600 } },
+      },
+    };
+    try {
+      mockSettingsLocale = 'nl';
+      mockGet.mockResolvedValueOnce({ data: missing });
+      await expect(
+        Promise.all([
+          fetchMarketBasicConfigLight(),
+          fetchMarketBasicConfigLight(),
+        ]),
+      ).resolves.toEqual([missing, missing]);
+      expect(mockGet).toHaveBeenCalledTimes(1);
+      mockGet.mockResolvedValueOnce({ data: recovered });
+      await expect(fetchMarketBasicConfigLight()).resolves.toEqual(recovered);
+      await expect(fetchMarketBasicConfigLight()).resolves.toEqual(recovered);
+      expect(mockGet).toHaveBeenCalledTimes(2);
+    } finally {
+      mockSettingsLocale = 'zh-CN';
+    }
+  });
+
   it('does not reuse descriptions generated for another device time zone', async () => {
-    const shanghai = { code: 0, data: { marker: 'Shanghai' } };
-    const utc = { code: 0, data: { marker: 'UTC' } };
+    const hours = { US: { validUntil: Date.now() / 1000 + 3600 } };
+    const shanghai = {
+      code: 0,
+      data: { marker: 'Shanghai', stockTradingHours: hours },
+    };
+    const utc = { code: 0, data: { marker: 'UTC', stockTradingHours: hours } };
     try {
       mockSettingsLocale = 'it';
       mockGet
@@ -671,7 +702,10 @@ describe('marketLightApi', () => {
     const response = {
       code: 0,
       message: 'OK',
-      data: { spotCategories: [{ type: 'trending', name: 'Tendance' }] },
+      data: {
+        spotCategories: [{ type: 'trending', name: 'Tendance' }],
+        stockTradingHours: { US: { validUntil: Date.now() / 1000 + 3600 } },
+      },
     };
     mockGet.mockResolvedValueOnce({ data: response });
 
@@ -694,7 +728,10 @@ describe('marketLightApi', () => {
     const response = {
       code: 0,
       message: 'OK',
-      data: { spotCategories: [{ type: 'trending', name: 'Tendencias' }] },
+      data: {
+        spotCategories: [{ type: 'trending', name: 'Tendencias' }],
+        stockTradingHours: { US: { validUntil: Date.now() / 1000 + 3600 } },
+      },
     };
     mockGet
       .mockResolvedValueOnce({ data: response })

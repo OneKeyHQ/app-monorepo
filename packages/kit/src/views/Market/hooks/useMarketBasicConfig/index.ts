@@ -113,18 +113,19 @@ export function useMarketBasicConfig({
 
   const validUntil = result?.basicConfig.stockTradingHours?.US.validUntil;
   useEffect(() => {
-    if (!enabled || validUntil === undefined) return undefined;
+    if (!enabled) return undefined;
     let disposed = false;
     let timer: ReturnType<typeof setTimeout>;
     const schedule = () => {
-      const remaining = validUntil * 1000 - Date.now();
+      const remaining =
+        validUntil === undefined ? 0 : validUntil * 1000 - Date.now();
       const delay =
         remaining > 0
           ? Math.min(remaining, timerUtils.getTimeDurationMs({ hour: 1 }))
           : timerUtils.getTimeDurationMs({ minute: 1 });
       timer = setTimeout(async () => {
         await run();
-        // A failed refresh retains the config. Retry without using its expired windows.
+        // Retry missing or expired hours even when the initial request failed.
         if (!disposed) schedule();
       }, delay);
     };

@@ -381,7 +381,8 @@ class ServiceMarketV2 extends ServiceBase {
     return this.memoizedFetchMarketChains();
   }
 
-  private expiredMarketBasicConfigs = new WeakSet<IMarketBasicConfigResponse>();
+  private invalidatedMarketBasicConfigs =
+    new WeakSet<IMarketBasicConfigResponse>();
 
   // Category names in the config are localized by the server. Some language
   // pickers (e.g. onboarding) switch locale without restarting the app, so the
@@ -419,21 +420,23 @@ class ServiceMarketV2 extends ServiceBase {
         options?.autoHandleError,
       );
       const validUntil = response.data.stockTradingHours?.US.validUntil;
-      if (validUntil !== undefined && validUntil * 1000 <= Date.now()) {
+      if (validUntil === undefined || validUntil * 1000 <= Date.now()) {
         // Concurrent consumers must invalidate the same stale response only once.
-        if (!this.expiredMarketBasicConfigs.has(response)) {
-          this.expiredMarketBasicConfigs.add(response);
+        if (!this.invalidatedMarketBasicConfigs.has(response)) {
+          this.invalidatedMarketBasicConfigs.add(response);
           void this.memoizedFetchMarketBasicConfig.delete(
             locale,
             timeZone,
             options?.autoHandleError,
           );
         }
-        return await this.memoizedFetchMarketBasicConfig(
-          locale,
-          timeZone,
-          options?.autoHandleError,
-        );
+        if (validUntil !== undefined) {
+          return await this.memoizedFetchMarketBasicConfig(
+            locale,
+            timeZone,
+            options?.autoHandleError,
+          );
+        }
       }
       return response;
     } catch (error) {

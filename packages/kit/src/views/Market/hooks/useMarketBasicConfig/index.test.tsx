@@ -5,6 +5,7 @@ import { useMarketBasicConfig } from '.';
 import { act, renderHook } from '@testing-library/react';
 let mockLocale = 'en-US';
 let mockValidUntil: number | undefined;
+let mockHasConfig = false;
 let mockTimeZone = 'Asia/Shanghai';
 jest.mock('@onekeyhq/shared/src/utils/timeZoneUtils', () => ({
   getDeviceTimeZone: () => mockTimeZone,
@@ -23,7 +24,7 @@ jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
     mockRequest = request;
     return {
       result:
-        mockValidUntil === undefined
+        mockValidUntil === undefined && !mockHasConfig
           ? undefined
           : {
               basicConfig: {
@@ -41,6 +42,7 @@ jest.mock('./fetchMarketBasicConfigForPlatform', () => ({
 beforeEach(() => {
   mockLocale = 'en-US';
   mockValidUntil = undefined;
+  mockHasConfig = false;
   mockTimeZone = 'Asia/Shanghai';
   mockRun.mockClear();
 });
@@ -94,6 +96,36 @@ it('caps refresh intervals at the existing one-hour cache lifetime', async () =>
   renderHook(() => useMarketBasicConfig());
   await act(async () => jest.advanceTimersByTimeAsync(60 * 60 * 1000));
   expect(mockRun).toHaveBeenCalledTimes(1);
+});
+
+it.each([false, true])(
+  'retries without US hours and adopts the recovered deadline (config present: %s)',
+  async (hasConfig) => {
+    jest.useFakeTimers();
+    jest.setSystemTime(100_000);
+    mockHasConfig = hasConfig;
+    const { rerender, unmount } = renderHook(() => useMarketBasicConfig());
+    await act(async () => jest.advanceTimersByTimeAsync(60_000));
+    expect(mockRun).toHaveBeenCalledTimes(1);
+    await act(async () => jest.advanceTimersByTimeAsync(60_000));
+    expect(mockRun).toHaveBeenCalledTimes(2);
+    mockValidUntil = Date.now() / 1000 + 120;
+    rerender();
+    await act(async () => jest.advanceTimersByTimeAsync(60_000));
+    expect(mockRun).toHaveBeenCalledTimes(2);
+    await act(async () => jest.advanceTimersByTimeAsync(60_000));
+    expect(mockRun).toHaveBeenCalledTimes(3);
+    unmount();
+    await act(async () => jest.advanceTimersByTimeAsync(60_000));
+    expect(mockRun).toHaveBeenCalledTimes(3);
+  },
+);
+
+it('does not retry when disabled without configuration', async () => {
+  jest.useFakeTimers();
+  renderHook(() => useMarketBasicConfig({ enabled: false }));
+  await act(async () => jest.advanceTimersByTimeAsync(60_000));
+  expect(mockRun).not.toHaveBeenCalled();
 });
 
 it('invalidates the settled request scope when the device time zone changes', async () => {

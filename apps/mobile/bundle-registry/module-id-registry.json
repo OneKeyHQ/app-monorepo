@@ -23833,6 +23833,7 @@
     "packages/kit/src/hooks/useTrayDataProvider.ts": 8831,
     "packages/kit/src/hooks/useTxFeeInfo.ts": 18098,
     "packages/kit/src/hooks/useUSMarketStatus.ts": 16027,
+    "packages/kit/src/hooks/useUSMarketTradingHours.ts": 16425,
     "packages/kit/src/hooks/useUserWalletProfile.ts": 8516,
     "packages/kit/src/hooks/useValidateMemoField.ts": 5908,
     "packages/kit/src/hooks/useVersionCompatible.tsx": 19869,

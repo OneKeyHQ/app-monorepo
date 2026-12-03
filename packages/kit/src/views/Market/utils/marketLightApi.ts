@@ -488,7 +488,7 @@ const fetchMarketTokenListBatchLight = async (
   return { list: cachedResults };
 };
 
-const expiredMarketBasicConfigs = new WeakSet<IMarketBasicConfigResponse>();
+const invalidatedMarketBasicConfigs = new WeakSet<IMarketBasicConfigResponse>();
 
 // Keyed by locale: category names are localized and onboarding switches the
 // language without reloading the page.
@@ -535,12 +535,14 @@ const fetchMarketBasicConfigLight = async () => {
       timeZone,
     );
     const validUntil = response.data.stockTradingHours?.US.validUntil;
-    if (validUntil !== undefined && validUntil * 1000 <= Date.now()) {
-      if (!expiredMarketBasicConfigs.has(response)) {
-        expiredMarketBasicConfigs.add(response);
+    if (validUntil === undefined || validUntil * 1000 <= Date.now()) {
+      if (!invalidatedMarketBasicConfigs.has(response)) {
+        invalidatedMarketBasicConfigs.add(response);
         void memoizedFetchMarketBasicConfigLight.delete(locale, timeZone);
       }
-      return await memoizedFetchMarketBasicConfigLight(locale, timeZone);
+      if (validUntil !== undefined) {
+        return await memoizedFetchMarketBasicConfigLight(locale, timeZone);
+      }
     }
     return response;
   } catch (error) {

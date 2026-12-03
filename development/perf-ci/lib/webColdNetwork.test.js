@@ -26,6 +26,19 @@ function tempFixturePath() {
 }
 
 describe('web cold network fixtures', () => {
+  test('replays and records the market config for the cold browser time zone', () => {
+    const store = createFixtureStore(readFixtureFile(DEFAULT_FIXTURE_PATH));
+    const request = {
+      method: 'GET',
+      url: 'https://utility.onekeycn.com/utility/v2/market/basic-config?configVersion=2&timeZone=Asia%2FShanghai',
+    };
+    expect(recordRefusal(request)).toBeNull();
+    expect(store.lookup(request).entry?.status).toBe(200);
+    expect(
+      recordRefusal({ ...request, url: `${request.url}&accountId=private` }),
+    ).toBe('query parameter not allowed for this endpoint');
+  });
+
   test('covers the homepage highlight quote prefetch with recordable fixtures', () => {
     const file = readFixtureFile(
       path.join(__dirname, '..', 'fixtures', 'web-cold-api.json'),
