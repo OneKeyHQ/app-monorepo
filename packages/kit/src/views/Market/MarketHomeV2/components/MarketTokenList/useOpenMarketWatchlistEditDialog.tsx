@@ -165,6 +165,7 @@ function buildWatchlistEditRow({
       verticalPadding: 0,
       leadingGap: 14,
       titleBadgeGap: 4,
+      trailingDirection: 'horizontal',
       lineGap: 0,
       image: { width: TOKEN_LOGO_SIZE, height: TOKEN_LOGO_SIZE },
       title: { fontSize: 16, lineHeight: 24, fontWeight: 'medium' },

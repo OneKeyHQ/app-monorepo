@@ -23,6 +23,7 @@ import {
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EEnterMethod } from '@onekeyhq/shared/src/logger/scopes/discovery/scenes/dapp';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   EChangeHistoryContentType,
   EChangeHistoryEntityType,
@@ -272,6 +273,10 @@ function BookmarkListModal() {
           },
           { kind: 'drag' },
         ],
+        trailingStyle: {
+          trailingDirection: 'horizontal',
+          ...(platformEnv.isNative ? {} : { trailingGap: 24 }),
+        },
       }),
     );
     return {
