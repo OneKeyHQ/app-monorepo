@@ -49,7 +49,11 @@ test('shows retired contacts in management and keeps them out of recipient picke
     service.getNetworkItems({ includeRetiredNetworks: true }),
   ).resolves.toEqual({
     items: [
-      { ...item, network: expect.objectContaining({ name: 'Manta Atlantic' }) },
+      {
+        ...item,
+        isPortfolioSupported: false,
+        network: expect.objectContaining({ name: 'Manta Atlantic' }),
+      },
     ],
   });
   await expect(

@@ -28,8 +28,18 @@ jest.mock('../vaults/settings', () => ({
 }));
 
 const TRON_ADDRESS = 'TPJkcqRHFfuE2xfgVzs6AA6tbJowz9pmH1';
-const TRON = { id: 'tron--0x2b6653dc', impl: 'tron', shortname: 'TRX' };
-const NEO_N3 = { id: 'neo--3', impl: 'neo', shortname: 'neon3' };
+const TRON = {
+  id: 'tron--0x2b6653dc',
+  impl: 'tron',
+  shortname: 'TRX',
+  backendIndex: true,
+};
+const NEO_N3 = {
+  id: 'neo--3',
+  impl: 'neo',
+  shortname: 'neon3',
+  backendIndex: true,
+};
 
 describe('ServiceUniversalSearch cross-chain internal address isolation', () => {
   it('never emits an account-less internal search item for an incompatible network', async () => {
@@ -38,13 +48,20 @@ describe('ServiceUniversalSearch cross-chain internal address isolation', () => 
       impl: 'tron',
       address: TRON_ADDRESS,
     };
+    const otherNeoDbAccount = {
+      id: "hd-2--m/44'/888'/0'/0/0",
+      impl: 'neo',
+      address: 'NVguQ1SA5D2a2AuStMgGNCR4MathSc8B25',
+    };
     const networks = [TRON, NEO_N3];
 
     const serviceAccount = {
       getAllIndexedAccounts: jest
         .fn()
         .mockResolvedValue({ indexedAccounts: [] }),
-      getAllAccounts: jest.fn().mockResolvedValue({ accounts: [] }),
+      getAllAccounts: jest
+        .fn()
+        .mockResolvedValue({ accounts: [tronDbAccount, otherNeoDbAccount] }),
       // Simulate a stale/polluted address index returning hd-1--0 for both networks.
       getAccountNameFromAddress: jest.fn().mockResolvedValue([
         {
