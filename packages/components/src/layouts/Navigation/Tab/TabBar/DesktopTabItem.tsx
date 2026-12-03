@@ -1,4 +1,12 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -290,6 +298,33 @@ export function DesktopTabItem(
   const closeLabel = intl.formatMessage({ id: ETranslations.global_close });
   const canClose = !hideCloseButton && !!actionList;
   const showCornerCloseButton = cornerCloseButton && canClose;
+  // A click on the icon that makes this row active must not leave the close
+  // badge under the still pointer: a quick second click would close the tab
+  // it just switched to. Defer the badge until the pointer leaves the icon.
+  const cornerIconRef = useRef<TamaguiElement>(null);
+  const wasSelectedRef = useRef(selected);
+  const [isCornerCloseDeferred, setIsCornerCloseDeferred] = useState(false);
+  useLayoutEffect(() => {
+    const wasSelected = wasSelectedRef.current;
+    wasSelectedRef.current = selected;
+    const iconElement = cornerIconRef.current as HTMLElement | null;
+    if (
+      !selected ||
+      wasSelected ||
+      !showCornerCloseButton ||
+      platformEnv.isNative ||
+      !iconElement?.matches?.(':hover')
+    ) {
+      return undefined;
+    }
+    setIsCornerCloseDeferred(true);
+    const release = () => setIsCornerCloseDeferred(false);
+    iconElement.addEventListener('pointerleave', release, { once: true });
+    return () => {
+      iconElement.removeEventListener('pointerleave', release);
+      release();
+    };
+  }, [selected, showCornerCloseButton]);
   // The corner button covers part of the icon, where a row is usually grabbed
   // to reorder it. Drag sorting does not start from a button, so a press that
   // moved at any point is a drag attempt and must not close the tab.
@@ -415,14 +450,14 @@ export function DesktopTabItem(
         }
       >
         {showCornerCloseButton ? (
-          <Stack flexShrink={0}>
+          <Stack ref={cornerIconRef} flexShrink={0}>
             {leadingIcon}
             {/* Only the active tab can close from here, as Chrome does for
                 narrow tabs: on other tabs a click on the icon means "switch".
                 A plain div, not a <button>, so drag sorting can still start
                 from the corner of the icon. No fade: it takes clicks as soon
                 as the row is hovered, so it must be fully visible by then. */}
-            {selected ? (
+            {selected && !isCornerCloseDeferred ? (
               <Stack
                 position="absolute"
                 // Centered on the favicon's top-right corner.
@@ -525,6 +560,7 @@ export function DesktopTabItem(
       rest,
       icon,
       showCornerCloseButton,
+      isCornerCloseDeferred,
       closeLabel,
       leadingIcon,
       handleCornerClosePressIn,
