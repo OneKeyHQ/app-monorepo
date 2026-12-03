@@ -298,15 +298,20 @@ export default function TrezorConnectionFlow() {
           vendorModel?: string;
           vendorModelName?: string;
         };
+        const searchTarget = getThirdPartySearchTarget(item);
         return {
           title: item.name,
           src: ThirdPartyWalletAvatarImages.trezor,
           device: item,
-          searchTarget: getThirdPartySearchTarget(item),
+          searchTarget,
           avatarImg: getThirdPartyDeviceAvatarImage({
             vendor: EHardwareVendor.trezor,
             vendorModel: vendorFields.vendorModel,
-            vendorModelName: vendorFields.vendorModelName,
+            vendorModelName:
+              vendorFields.vendorModelName ||
+              (searchTarget?.connectionType === 'usb'
+                ? searchTarget.label
+                : undefined),
             fallback: 'trezor',
           }),
         };
