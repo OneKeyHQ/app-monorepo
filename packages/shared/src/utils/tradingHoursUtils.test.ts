@@ -59,6 +59,11 @@ describe('server trading-hour windows', () => {
         ?.description,
     ).toBe('22:30 – 04:59');
     expect(regularHours.closedEndInstant).toBe(1_796_695_200_000);
+    expect(regularHours.dailyClosure).toEqual({
+      startInstant: 1_796_691_600_000,
+      endInstant: 1_796_695_200_000,
+      ratio: 1 / 23,
+    });
   });
 
   it('maps a legacy overnight window to the overnight presentation', () => {
@@ -70,9 +75,9 @@ describe('server trading-hour windows', () => {
           : session,
       ),
     };
-    expect(hoursAt('2026-12-07T06:00:00Z', config).activeRow).toBe(
-      EUSMarketSessionKey.Overnight,
-    );
+    const hours = hoursAt('2026-12-07T06:00:00Z', config);
+    expect(hours.activeRow).toBe(EUSMarketSessionKey.Overnight);
+    expect(hours.dailyClosure).toBeUndefined();
   });
 
   it('ignores 0/0 windows, but lets a real market halt overlay a session', () => {

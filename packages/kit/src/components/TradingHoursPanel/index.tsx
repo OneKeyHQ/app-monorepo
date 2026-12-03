@@ -167,15 +167,6 @@ const SESSION_META: Record<
   },
 };
 
-const DESKTOP_SESSION_ORDER: IUSTradingHoursRow[] = [
-  EUSMarketSessionKey.PreMarket,
-  EUSMarketSessionKey.Regular,
-  EUSMarketSessionKey.PostMarket,
-  EUSMarketSessionKey.Overnight,
-  'closed',
-  'halts',
-];
-
 const isSameLocalDay = (a: number, b: number) =>
   new Date(a).toDateString() === new Date(b).toDateString();
 
@@ -186,13 +177,21 @@ const nextLocalDayInstant = (instant: number) => {
   return date.getTime();
 };
 
+type ITradingHoursRange = Pick<
+  IUSMarketSessionSegment,
+  'description' | 'startInstant' | 'endInstant'
+>;
+
 /** A session whose inclusive display end lands on a later local day. */
-const isSegmentCrossingLocalDay = (segment: IUSMarketSessionSegment) =>
+const isSegmentCrossingLocalDay = (segment: ITradingHoursRange) =>
   !isSameLocalDay(segment.startInstant, segment.endInstant - MINUTE_MS);
+
+type ITimelineKey = EUSMarketSessionKey | 'closed';
+type ITimelineSegment = { key: ITimelineKey; ratio: number };
 
 type ITimelineMarker =
   // `fraction` is the position inside the session, 0..1.
-  | { type: 'now'; key: EUSMarketSessionKey; fraction: number }
+  | { type: 'now'; key: ITimelineKey; fraction: number }
   // Inter-session gap: a bare line right before the upcoming session.
   | { type: 'gap'; key: EUSMarketSessionKey };
 
@@ -359,8 +358,8 @@ function TradingHoursTimeline({
   activeSessionKey,
   marker,
 }: {
-  segments: IUSMarketSessionSegment[];
-  activeSessionKey: EUSMarketSessionKey;
+  segments: ITimelineSegment[];
+  activeSessionKey: ITimelineKey;
   marker?: ITimelineMarker;
 }) {
   const intl = useIntl();
@@ -386,7 +385,7 @@ function TradingHoursTimeline({
     }
     const totalRatio = segments.reduce((sum, s) => sum + s.ratio, 0);
     const usable = trackWidth - TIMELINE_GAP * (segments.length - 1);
-    const widthOf = (s: IUSMarketSessionSegment) =>
+    const widthOf = (s: ITimelineSegment) =>
       totalRatio ? (usable * s.ratio) / totalRatio : 0;
     const markerX =
       segments.slice(0, index).reduce((sum, s) => sum + widthOf(s), 0) +
@@ -409,7 +408,8 @@ function TradingHoursTimeline({
     <YStack gap="$2" pt={pt} testID="trading-hours-timeline">
       <XStack gap={TIMELINE_GAP} onLayout={handleTrackLayout}>
         {segments.map((segment) => {
-          const isActive = segment.key === activeSessionKey;
+          const isDailyClosure = segment.key === 'closed';
+          const isActive = !isDailyClosure && segment.key === activeSessionKey;
           const meta = SESSION_META[segment.key];
           const segmentMarker = marker?.key === segment.key ? marker : null;
           return (
@@ -420,6 +420,9 @@ function TradingHoursTimeline({
               h="$2"
               borderRadius="$1"
               bg={isActive ? meta.solid : '$bgStrong'}
+              testID={
+                isDailyClosure ? 'trading-hours-daily-closure' : undefined
+              }
             >
               {segmentMarker ? (
                 // Zero-width anchor at the marker position: the line and the
@@ -468,6 +471,10 @@ function TradingHoursTimeline({
       </XStack>
       <XStack gap={2}>
         {segments.map((segment) => {
+          if (segment.key === 'closed')
+            return (
+              <Stack key={segment.key} flexGrow={segment.ratio} flexBasis={0} />
+            );
           const isActive = segment.key === activeSessionKey;
           return (
             <SizableText
@@ -493,7 +500,7 @@ function SessionRange({
   prefix,
   emphasized,
 }: {
-  segment: IUSMarketSessionSegment;
+  segment: ITradingHoursRange;
   /** Weekday shown when the session is not today's. */
   prefix?: string;
   emphasized?: boolean;
@@ -589,6 +596,29 @@ function ConfiguredTradingHoursContent({
   const sessionSegment = tradingHours.segments.find(
     (segment) => segment.key === sessionKey,
   );
+  const dailyClosure = tradingHours.dailyClosure;
+  const dailyClosureSegment = dailyClosure
+    ? {
+        ...dailyClosure,
+        key: 'closed' as const,
+        description: `${formatInstantAsLocalHHmm(dailyClosure.startInstant)} – ${formatInstantAsLocalHHmm(dailyClosure.endInstant - MINUTE_MS)}`,
+      }
+    : undefined;
+  const isInDailyClosure =
+    dailyClosureSegment &&
+    nowMs >= dailyClosureSegment.startInstant &&
+    nowMs < dailyClosureSegment.endInstant;
+  const timelineActiveKey = isInDailyClosure ? 'closed' : sessionKey;
+  const timelineSegment = isInDailyClosure
+    ? dailyClosureSegment
+    : sessionSegment;
+  const timelineSegments = dailyClosureSegment
+    ? tradingHours.segments.flatMap<ITimelineSegment>((segment) =>
+        segment.key === EUSMarketSessionKey.Overnight
+          ? [dailyClosureSegment, segment]
+          : [segment],
+      )
+    : tradingHours.segments;
   const is247TradableClosed =
     activeRow === 'closed' && stock.isOpen === true && !stock.isUSListing;
   const countdown = useMemo(
@@ -682,12 +712,12 @@ function ConfiguredTradingHoursContent({
   );
   let note: string | undefined;
   if (activeRow === 'closed') {
-    if (is247TradableClosed) {
-      note = intl.formatMessage({
-        id: ETranslations.trading_hours_closed_tradable_description,
-      });
-    } else {
-      note = tradingHours.rows.find((row) => row.key === 'closed')?.description;
+    if (!isInDailyClosure) {
+      note = is247TradableClosed
+        ? intl.formatMessage({
+            id: ETranslations.trading_hours_closed_tradable_description,
+          })
+        : tradingHours.rows.find((row) => row.key === 'closed')?.description;
     }
   } else if (activeRow !== 'halts' && stock.isOpen === false) {
     // Per-stock closed while the market-wide session is open.
@@ -695,19 +725,19 @@ function ConfiguredTradingHoursContent({
   }
 
   let marker: ITimelineMarker | undefined;
-  if (sessionKey && sessionSegment) {
+  if (timelineSegment) {
     if (
       // A stale backend session no longer contains `now` — show no marker
       // rather than pin one to the segment's edge.
-      nowMs >= sessionSegment.startInstant &&
-      nowMs < sessionSegment.endInstant
+      nowMs >= timelineSegment.startInstant &&
+      nowMs < timelineSegment.endInstant
     ) {
       marker = {
         type: 'now',
-        key: sessionKey,
+        key: timelineSegment.key,
         fraction:
-          (nowMs - sessionSegment.startInstant) /
-          (sessionSegment.endInstant - sessionSegment.startInstant),
+          (nowMs - timelineSegment.startInstant) /
+          (timelineSegment.endInstant - timelineSegment.startInstant),
       };
     }
   }
@@ -763,13 +793,10 @@ function ConfiguredTradingHoursContent({
   }, []);
   const isSummaryRow = !isExpanded && isListSettledHidden;
 
-  const sessionRows = platformEnv.isDesktop
-    ? tradingHours.rows.toSorted(
-        (a, b) =>
-          DESKTOP_SESSION_ORDER.indexOf(a.key) -
-          DESKTOP_SESSION_ORDER.indexOf(b.key),
-      )
-    : tradingHours.rows;
+  const sessionRows =
+    dailyClosureSegment && activeRow !== 'halts'
+      ? tradingHours.rows.filter((row) => row.key !== 'halts')
+      : tradingHours.rows;
   const pagePx = dense ? '$4' : '$5';
   return (
     <YStack
@@ -825,10 +852,10 @@ function ConfiguredTradingHoursContent({
       </YStack>
 
       <YStack gap="$3.5">
-        {sessionKey ? (
+        {timelineActiveKey ? (
           <TradingHoursTimeline
-            segments={tradingHours.segments}
-            activeSessionKey={sessionKey}
+            segments={timelineSegments}
+            activeSessionKey={timelineActiveKey}
             marker={marker}
           />
         ) : (
@@ -966,9 +993,12 @@ function ConfiguredTradingHoursContent({
                 >
                   {sessionRows.map(({ key, description }) => {
                     const meta = SESSION_META[key];
-                    const segment = tradingHours.segments.find(
-                      (s) => s.key === key,
-                    );
+                    const segment =
+                      key === 'closed'
+                        ? dailyClosureSegment
+                        : tradingHours.segments.find((s) => s.key === key);
+                    const showDescription =
+                      key === 'halts' || (key === 'closed' && !segment);
                     const isActive = key === activeRow;
                     return (
                       <XStack
@@ -989,7 +1019,7 @@ function ConfiguredTradingHoursContent({
                           <SizableText size="$bodyMdMedium">
                             {intl.formatMessage({ id: meta.titleId })}
                           </SizableText>
-                          {key === 'closed' || key === 'halts' ? (
+                          {showDescription ? (
                             <SizableText size="$bodySm" color="$textSubdued">
                               {description}
                             </SizableText>

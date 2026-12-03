@@ -8,6 +8,7 @@ import type { IFetchUSMarketStatusResult } from '../../types/swap/types';
 
 const MINUTE_MS = 60 * 1000;
 const MINUTES_PER_DAY = 24 * 60;
+const DAILY_CLOSURE_SECONDS = 60 * 60;
 
 export enum EUSMarketSessionKey {
   PreMarket = 'preMarket',
@@ -37,6 +38,7 @@ export interface IUSMarketTradingHours {
   currentSessionKey?: EUSMarketSessionKey;
   closedStartInstant?: number;
   closedEndInstant?: number;
+  dailyClosure?: Omit<IUSMarketSessionSegment, 'key' | 'description'>;
 }
 
 function sessionKeyFromConfig(
@@ -102,6 +104,17 @@ export function getUSMarketTradingHours(
   });
   const activeRow = sessionKeyFromConfig(active.key);
   const closed = windows.find((session) => session.key === 'closed');
+  // The new rules use `overnight`; the old rules use `legacyOvernight`.
+  const dailyClosure =
+    closed &&
+    closed.end - closed.start === DAILY_CLOSURE_SECONDS &&
+    openWindows.some((session) => session.key === 'overnight')
+      ? {
+          startInstant: closed.start * 1000,
+          endInstant: closed.end * 1000,
+          ratio: (closed.end - closed.start) / duration,
+        }
+      : undefined;
   return {
     segments,
     rows: config.sessions.map((session) => ({
@@ -114,6 +127,7 @@ export function getUSMarketTradingHours(
     )?.key,
     closedStartInstant: closed ? closed.start * 1000 : undefined,
     closedEndInstant: closed ? closed.end * 1000 : undefined,
+    dailyClosure,
   };
 }
 

@@ -12,9 +12,18 @@ import type { IMarketStockTradingHours } from '@onekeyhq/shared/types/marketV2';
 
 let mockTradingHoursConfig: IMarketStockTradingHours | undefined =
   US_MARKET_23X5_CONFIG;
-let mockIsDesktop = false;
 let mockMediaMd = false;
 let mockDialogContent: ReactNode;
+
+const legacyConfig: IMarketStockTradingHours = {
+  ...US_MARKET_23X5_CONFIG,
+  sessions: [
+    ...US_MARKET_23X5_CONFIG.sessions.slice(0, 3),
+    { ...US_MARKET_23X5_CONFIG.sessions[4], key: 'legacyOvernight' },
+    US_MARKET_23X5_CONFIG.sessions[3],
+    US_MARKET_23X5_CONFIG.sessions[5],
+  ],
+};
 
 jest.mock('@onekeyhq/kit/src/hooks/useLocaleVariant', () => ({
   useLocaleVariant: () => 'en',
@@ -60,12 +69,7 @@ jest.mock('@onekeyhq/kit/src/views/Market/hooks/useMarketBasicConfig', () => ({
 }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: {
-    isNative: false,
-    get isDesktop() {
-      return mockIsDesktop;
-    },
-  },
+  default: { isNative: false, isDesktop: true },
 }));
 jest.mock('@onekeyhq/components', () => {
   // A frame faded to opacity 0 is on screen for layout only, so the mock
@@ -198,7 +202,6 @@ beforeEach(() => {
 });
 afterEach(() => {
   jest.useRealTimers();
-  mockIsDesktop = false;
   mockMediaMd = false;
   mockDialogContent = undefined;
 });
@@ -237,7 +240,8 @@ it('shows the server session, localized range, and regular-close countdown', () 
   expect(sessionRowBg()).toBe('$bgSuccess');
 });
 
-it('renders the full server schedule, including closure and halt descriptions', () => {
+it('preserves the legacy schedule, including closure and halt descriptions', () => {
+  mockTradingHoursConfig = legacyConfig;
   renderPanel();
   const trigger = screen.getByTestId('trading-hours-session-row');
   expect(trigger.getAttribute('aria-expanded')).toBe('false');
@@ -251,16 +255,16 @@ it('renders the full server schedule, including closure and halt descriptions', 
   const closed = list.getByText(ETranslations.trading_hours_market_closed);
   const overnight = list.getByText(ETranslations.trading_hours_overnight);
   expect(
-    closed.compareDocumentPosition(overnight) &
+    overnight.compareDocumentPosition(closed) &
       Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
   expect(
     list.getByText(ETranslations.trading_hours_trading_halts),
   ).toBeTruthy();
+  expect(screen.queryByTestId('trading-hours-daily-closure')).toBeNull();
 });
 
-it('lists overnight before market closure on desktop and highlights the active closure', () => {
-  mockIsDesktop = true;
+it('shows the daily closure range before overnight and hides the inactive halt row', () => {
   jest.setSystemTime(new Date('2026-12-08T01:30:00Z'));
   renderPanel();
   fireEvent.click(screen.getByTestId('trading-hours-session-row'));
@@ -270,25 +274,33 @@ it('lists overnight before market closure on desktop and highlights the active c
     ETranslations.trading_hours_pre_market,
     ETranslations.trading_hours_regular_market,
     ETranslations.trading_hours_post_market,
-    ETranslations.trading_hours_overnight,
     ETranslations.trading_hours_market_closed,
-    ETranslations.trading_hours_trading_halts,
+    ETranslations.trading_hours_overnight,
   ];
   expect(
     list
       .getAllByText((text) => titles.includes(text))
       .map((row) => row.textContent),
   ).toEqual(titles);
+  const closedRow = list
+    .getByText(ETranslations.trading_hours_market_closed)
+    .closest<HTMLElement>('[data-bg]');
+  expect(closedRow?.getAttribute('data-bg')).toBe('$bgSubdued');
+  const localTime = new Intl.DateTimeFormat('en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  });
+  expect(closedRow?.textContent).toContain(
+    `${localTime.format(new Date('2026-12-08T01:00:00Z'))} – ${localTime.format(new Date('2026-12-08T01:59:00Z'))}`,
+  );
   expect(
-    list
-      .getByText(ETranslations.trading_hours_market_closed)
-      .closest('[data-bg]')
-      ?.getAttribute('data-bg'),
-  ).toBe('$bgSubdued');
+    list.queryByText(ETranslations.trading_hours_trading_halts),
+  ).toBeNull();
   expect(screen.getByText('30m')).toBeTruthy();
 });
 
-it('treats the one-hour daily break as closed, with the correct reopen countdown', () => {
+it('shows the current marker in the gray daily closure segment without a label or note', () => {
   jest.setSystemTime(new Date('2026-12-08T01:30:00Z'));
   renderPanel();
   expect(
@@ -299,19 +311,34 @@ it('treats the one-hour daily break as closed, with the correct reopen countdown
   ).toBeNull();
   expect(screen.getByText('30m')).toBeTruthy();
   expect(
-    screen.getByText(US_MARKET_23X5_CONFIG.sessions[3].description),
-  ).toBeTruthy();
+    screen.queryByText(US_MARKET_23X5_CONFIG.sessions[3].description),
+  ).toBeNull();
   expect(sessionRowBg()).toBe('$bgSubdued');
-  const progress = screen.getByRole('progressbar', {
-    name: ETranslations.market_status_closed,
+  const closure = screen.getByTestId('trading-hours-daily-closure');
+  expect(closure.getAttribute('data-bg')).toBe('$bgStrong');
+  const markerPosition = () =>
+    within(closure)
+      .getByTestId('trading-hours-now-line')
+      .closest('[data-left]')
+      ?.getAttribute('data-left');
+  expect(markerPosition()).toBe('50%');
+  act(() => {
+    jest.setSystemTime(new Date('2026-12-08T01:45:00Z'));
+    mockIntervalTick?.();
   });
-  expect(progress.getAttribute('aria-valuenow')).toBe('50');
+  expect(markerPosition()).toBe('75%');
+  expect(
+    within(screen.getByTestId('trading-hours-timeline')).queryByText(
+      ETranslations.market_status_closed,
+    ),
+  ).toBeNull();
   expect(screen.getByText(FOOTNOTE)).toBeTruthy();
 });
 
 it.each(['ondo', 'xstock', 'bstock'])(
   'preserves the 24/7 explanation for %s during a closure',
   (source) => {
+    mockTradingHoursConfig = legacyConfig;
     jest.setSystemTime(new Date('2026-12-08T01:30:00Z'));
     renderPanel({ source, isUSListing: undefined });
     expect(
@@ -331,6 +358,12 @@ it('shows a per-stock halt without losing the underlying session timeline', () =
   ).toBeTruthy();
   expect(screen.queryByTestId('trading-hours-countdown')).toBeNull();
   expect(sessionRowBg()).toBe('$bgSuccess');
+  fireEvent.click(screen.getByTestId('trading-hours-session-row'));
+  expect(
+    within(screen.getByTestId('trading-hours-session-list')).getByText(
+      ETranslations.trading_hours_trading_halts,
+    ),
+  ).toBeTruthy();
 });
 
 it('switches at the exact server boundary while the panel stays open', () => {
@@ -367,6 +400,8 @@ it('uses a fixed closure start across midnight and subsequent clock ticks', () =
   };
   jest.setSystemTime(new Date('2026-12-06T01:00:00Z'));
   renderPanel();
+  expect(screen.getByText('Weekend')).toBeTruthy();
+  expect(screen.queryByTestId('trading-hours-daily-closure')).toBeNull();
   const progress = () =>
     Number(
       screen
