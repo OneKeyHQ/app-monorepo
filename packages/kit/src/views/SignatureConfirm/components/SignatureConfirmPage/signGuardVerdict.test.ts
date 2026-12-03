@@ -32,8 +32,9 @@ const intl = {
 const ORIGIN = 'https://app.example.com';
 const HOST = 'app.example.com';
 const SITE_DETAIL = 'Do your own research before approving any requests.';
+// The server's own sentence for every Permit and order, as it words it in English.
 const GENERAL_ALERT =
-  'Malicious signatures can lead to asset loss. Make sure the dApp is trustworthy.';
+  'Malicious signatures can lead to asset loss. Make sure the dApp is trustworthy to prevent losing your assets.';
 const SCAM = '0x0000a1b2c3d4e5f60718293a4b5c6d7e8f90b395';
 
 type IMessageParams = {
@@ -286,6 +287,32 @@ describe('getSignGuardVerdict · the site', () => {
     },
   );
 
+  it.each(['Permit', 'Order'])(
+    'still says what else the server says of a %s from a site that isn’t verified',
+    (primaryType) => {
+      const specific = 'This signature lets the spender move all of your USDC';
+      expect(
+        readMessage({
+          primaryType,
+          level: EHostSecurityLevel.Unknown,
+          alerts: [GENERAL_ALERT, specific],
+          isConfirmationRequired: true,
+        }).lines.map(({ tone, title }) => `${tone}: ${title}`),
+      ).toEqual([`caution: ${specific}`, `neutral: ${UNVERIFIED}`]);
+    },
+  );
+
+  it('knows the server’s sentence in the app’s own words, as it comes in every language but English', () => {
+    expect(
+      readMessage({
+        primaryType: 'Order',
+        level: EHostSecurityLevel.Unknown,
+        alerts: [ETranslations.dapp_connect_permit_sign_alert],
+        isConfirmationRequired: true,
+      }).lines.map(({ id }) => id),
+    ).toEqual(['site-unknown']);
+  });
+
   it('keeps what the server says of an order that pays out to another address', () => {
     const receiver = (to: string) =>
       address({
@@ -435,6 +462,30 @@ describe('getSignGuardVerdict · a flagged address', () => {
 });
 
 describe('getSignGuardVerdict · the request', () => {
+  it('names the review where a tick is asked for and nothing else is said', () => {
+    expect(
+      getSignGuardVerdict({
+        model: {
+          findings: [],
+          confirmation: 'risk',
+          acknowledgementKey: 'request',
+        },
+        host: HOST,
+        intl,
+      }),
+    ).toMatchObject({
+      lines: [
+        {
+          id: 'review',
+          tone: 'caution',
+          title:
+            ETranslations.dapp_connect_security_checks_risk_review_required__title,
+        },
+      ],
+      isTickNeeded: true,
+    });
+  });
+
   it('says the server wants a review only where nothing else is said', () => {
     expect(
       readMessage({

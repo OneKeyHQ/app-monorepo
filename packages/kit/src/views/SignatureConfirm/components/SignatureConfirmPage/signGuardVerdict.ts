@@ -12,7 +12,10 @@ import {
 } from '@onekeyhq/shared/types/signatureConfirm';
 import type { IDisplayComponent } from '@onekeyhq/shared/types/signatureConfirm';
 
-import { normalizeSecurityFindingTitle } from '../SecurityCheckCard/utils';
+import {
+  normalizeAlertText,
+  normalizeSecurityFindingTitle,
+} from '../SecurityCheckCard/utils';
 
 import type {
   ISecurityCheckFinding,
@@ -96,6 +99,13 @@ const BLIND_SIGN_ID = 'message-risk-sign-method';
 const ALERT_ID_PREFIX = 'parser-alert-';
 // A longer alert takes the request's own name for a title, where there is one.
 const ALERT_TITLE_MAX = 32;
+// What the server says of every Permit and order. In every other language its sentence is the app's own
+// (dapp_connect_permit_sign_alert); in English it words it its own way.
+const GENERAL_ALERT_EN =
+  'Malicious signatures can lead to asset loss. Make sure the dApp is trustworthy to prevent losing your assets.';
+// An alert as its finding words it, its last stop dropped, to tell it by its words.
+const toAlertKey = (text: string) =>
+  normalizeAlertText(normalizeSecurityFindingTitle(text));
 
 // The server shortens an address in its sentences: "0x0000...b395 is identified as a scam address."
 const SHORTENED_ADDRESS = /([0-9a-z]{4,})(?:\.{2,}|…)([0-9a-z]{3,})/g;
@@ -273,6 +283,15 @@ export function getSignGuardVerdict({
       component.address.toLowerCase() !== accountAddress?.toLowerCase(),
   );
   const isGeneral = Boolean(siteFinding) && isAuthorization && !isPaidToOther;
+  // Only that sentence goes, known by its words: anything else the server says of the request is still said.
+  const generalAlerts = isGeneral
+    ? [
+        intl.formatMessage({
+          id: ETranslations.dapp_connect_permit_sign_alert,
+        }),
+        GENERAL_ALERT_EN,
+      ].map(toAlertKey)
+    : [];
   // A blind signature's own line already says nobody can read it.
   const isReadable =
     isPlainText || model.findings.some(({ id }) => id === BLIND_SIGN_ID);
@@ -310,7 +329,7 @@ export function getSignGuardVerdict({
     } else if (
       (REQUEST_KIND_IDS.has(id) && siteFinding) ||
       (isAlert &&
-        (isGeneral ||
+        (generalAlerts.includes(toAlertKey(sentence)) ||
           red.some(
             ({ address }) => getAddressAbout(sentence, flagged) === address,
           )))
