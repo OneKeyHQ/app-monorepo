@@ -35,9 +35,6 @@ function DeFiOverviewMoreTile({
   const surfaceProps = useOverviewTileSurfaceProps(surface, onPress);
 
   const moreLabel = intl.formatMessage({ id: ETranslations.global_more });
-  const protocolWord = intl.formatMessage({
-    id: ETranslations.global_protocol,
-  });
   const viewMoreLabel = intl.formatMessage({
     id: ETranslations.global_view_more,
   });
@@ -54,9 +51,8 @@ function DeFiOverviewMoreTile({
       borderColor="$borderSubdued"
       px="$4"
       py="$3"
-      alignItems="center"
-      justifyContent="space-between"
       gap="$3"
+      alignItems="center"
       cursor="pointer"
       focusable
       focusVisibleStyle={{
@@ -103,7 +99,7 @@ function DeFiOverviewMoreTile({
             {moreLabel}
           </SizableText>
           <SizableText size="$bodyLgMedium" numberOfLines={1}>
-            {`+${extraCount} ${protocolWord}`}
+            {`+${extraCount}`}
           </SizableText>
         </YStack>
       </XStack>

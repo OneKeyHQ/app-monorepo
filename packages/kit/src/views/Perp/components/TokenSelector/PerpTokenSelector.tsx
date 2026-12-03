@@ -2259,6 +2259,7 @@ function BasePerpTokenSelector() {
           : {
               tokenImageUris: getHyperliquidTokenImageUris(activeCoin),
             })}
+        symbol={displayName}
         fallbackIcon="CryptoCoinOutline"
       />
 
