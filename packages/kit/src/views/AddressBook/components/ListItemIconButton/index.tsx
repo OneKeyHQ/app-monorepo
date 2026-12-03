@@ -6,6 +6,7 @@ import { ActionList, useClipboard } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
+import { getRetiredPresetNetwork } from '@onekeyhq/shared/src/config/presetNetworks';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import {
   EModalAddressBookRoutes,
@@ -20,10 +21,13 @@ export function BasicListItemIconButton({
   id,
   address,
   isPortfolioSupported,
+  networkId,
 }: Pick<
   IListItemIconButtonProps['item'],
   'id' | 'address' | 'isPortfolioSupported'
->) {
+> & {
+  networkId?: IListItemIconButtonProps['item']['networkId'];
+}) {
   const intl = useIntl();
   const { copyText } = useClipboard();
   const appNavigation = useAppNavigation();
@@ -51,7 +55,8 @@ export function BasicListItemIconButton({
       },
       testID: `address-menu-edit-${safeAddress}`,
     },
-    ...(isPortfolioSupported === false
+    ...(isPortfolioSupported === false ||
+    (networkId && getRetiredPresetNetwork(networkId))
       ? []
       : [
           {
@@ -104,5 +109,6 @@ export const ListItemIconButton = memo(
   (prev, next) =>
     prev.id === next.id &&
     prev.address === next.address &&
-    prev.isPortfolioSupported === next.isPortfolioSupported,
+    prev.isPortfolioSupported === next.isPortfolioSupported &&
+    prev.networkId === next.networkId,
 );
