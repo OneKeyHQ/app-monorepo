@@ -227,7 +227,7 @@
       "@onekeyhq/*",
       "@onekeyfe/*",
       "shell-quote",
-      "cross-spawn"
+      "cross-spawn@7.1.0"
     ],
     "blockOnFailure": true,
     "registryUrl": "https://registry.npmjs.org"
