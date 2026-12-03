@@ -789,6 +789,103 @@ function safeGetWalletConnectVerifiedOrigin({
   }
 }
 
+const OPAQUE_URL_SCHEME_REGEXP =
+  /^(?:data|javascript|vbscript|mailto|tel|about|blob):/i;
+
+const SCHEME_LESS_URL_FOR_TELEMETRY_REGEXP =
+  /^(?:[^\s/@]+@)?(?:localhost(?::\d+)?|[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*\.[a-zA-Z]{2,}(?::\d+)?)(?:[/?#][^\s]*)?$/;
+
+/**
+ * Sanitizes a URL for telemetry/logging by stripping userinfo credentials,
+ * query strings, and fragments — preserving only host (domain) and subpath.
+ */
+function sanitizeUrlForTelemetry(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return '';
+  }
+
+  // Redact opaque schemes before scheme-less host matching so inline payloads
+  // containing `@` and `/` (e.g. `data:text/plain,foo@example.com/secret`)
+  // never get mistaken for `user:pass@host/path`.
+  const opaqueSchemeMatch = OPAQUE_URL_SCHEME_REGEXP.exec(trimmed);
+  if (opaqueSchemeMatch) {
+    return opaqueSchemeMatch[0].toLowerCase();
+  }
+
+  if (URL_PROTOCOL_PREFIX_REGEXP.test(trimmed)) {
+    const parsed = safeParseURL(trimmed);
+    if (parsed) {
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        const normalizedPath = parsed.pathname === '/' ? '' : parsed.pathname;
+        return `${parsed.host}${normalizedPath}`;
+      }
+      if (parsed.host) {
+        const normalizedPath = parsed.pathname === '/' ? '' : parsed.pathname;
+        return `${parsed.protocol}//${parsed.host}${normalizedPath}`;
+      }
+      return parsed.protocol;
+    }
+  }
+
+  // Handle scheme-less URLs (including `user:pass@host:port?q` and
+  // `localhost:3000?q`) before `new URL()`, which would otherwise treat
+  // `user:` or `localhost:` as custom URL schemes.
+  if (SCHEME_LESS_URL_FOR_TELEMETRY_REGEXP.test(trimmed)) {
+    const withoutQueryOrHash = trimmed.split(/[?#]/, 1)[0] ?? '';
+    const slashIndex = withoutQueryOrHash.indexOf('/');
+    const authority =
+      slashIndex >= 0
+        ? withoutQueryOrHash.slice(0, slashIndex)
+        : withoutQueryOrHash;
+    const subpath = slashIndex >= 0 ? withoutQueryOrHash.slice(slashIndex) : '';
+    const atIndex = authority.lastIndexOf('@');
+    const host = atIndex >= 0 ? authority.slice(atIndex + 1) : authority;
+    const normalizedPath = subpath === '/' ? '' : subpath;
+    return `${host}${normalizedPath}`;
+  }
+
+  const parsedOpaque = safeParseURL(trimmed);
+  if (parsedOpaque) {
+    return parsedOpaque.protocol;
+  }
+
+  const withoutQueryOrHash = trimmed.split(/[?#]/, 1)[0] ?? '';
+  const slashIndex = withoutQueryOrHash.indexOf('/');
+  const authority =
+    slashIndex >= 0
+      ? withoutQueryOrHash.slice(0, slashIndex)
+      : withoutQueryOrHash;
+  const subpath = slashIndex >= 0 ? withoutQueryOrHash.slice(slashIndex) : '';
+  const atIndex = authority.lastIndexOf('@');
+  const host = atIndex >= 0 ? authority.slice(atIndex + 1) : authority;
+  const normalizedPath = subpath === '/' ? '' : subpath;
+  return `${host}${normalizedPath}`;
+}
+
+/**
+ * Sanitizes a free-text telemetry field (such as `dappName` / page title) when
+ * it matches the original URL or contains a URL (including scheme-less hosts
+ * followed immediately by `?`, `#`, `:`, or `/`). Non-URL titles are returned
+ * unchanged.
+ */
+function sanitizeTextForTelemetry(rawText: string, rawUrl?: string): string {
+  const trimmed = rawText.trim();
+  if (!trimmed) {
+    return '';
+  }
+  if (rawUrl && trimmed === rawUrl.trim()) {
+    return sanitizeUrlForTelemetry(rawUrl);
+  }
+  if (
+    URL_SCHEME_REGEXP.test(trimmed) ||
+    SCHEME_LESS_URL_FOR_TELEMETRY_REGEXP.test(trimmed)
+  ) {
+    return sanitizeUrlForTelemetry(trimmed);
+  }
+  return rawText;
+}
+
 export default {
   getOriginFromUrl,
   getHostNameFromUrl,
@@ -812,4 +909,6 @@ export default {
   ensureHttpsPrefix,
   ensureHttpPrefix,
   buildGoogleSearchUrl,
+  sanitizeUrlForTelemetry,
+  sanitizeTextForTelemetry,
 };
