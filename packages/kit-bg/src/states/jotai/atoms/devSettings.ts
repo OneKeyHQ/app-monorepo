@@ -142,7 +142,8 @@ export interface IDevSettings {
   // the fee or the amount, so QA can check what a device signs (e.g. a TRON
   // bulk send of 50 recipients) without funding the test account. Only
   // honored together with alwaysSignOnlySendTx: nothing signed this way is
-  // broadcast.
+  // broadcast. Not honored for external accounts, whose connected wallet
+  // sends the tx while signing it.
   skipInsufficientBalanceCheckWhenSignOnly?: boolean;
   // Disable custom User-Agent injection (debug only).
   // When true, buildCustomUA() returns null, all call sites fall back to

@@ -979,6 +979,11 @@ export interface IBatchSignTransactionParamsBase {
   // When set, emits BatchSignTxProgress before signing each tx so the UI can
   // show which tx of the batch is being signed.
   progressEventId?: string;
+  // Set by the tx confirm page when the developer setting waived its
+  // insufficient balance check. The background then signs only while
+  // developer sign-only holds on its side too and the account can sign
+  // without sending.
+  devSignOnlyRequired?: boolean;
 }
 
 // What a vault's pre-send step gets. `signOnly` and the two pre-broadcast

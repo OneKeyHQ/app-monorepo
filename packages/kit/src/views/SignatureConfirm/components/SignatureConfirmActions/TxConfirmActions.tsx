@@ -266,9 +266,11 @@ function TxConfirmActions(props: IProps) {
   const [devSettings] = useDevSettingsPersistAtom();
   // Developer setting for QA: a tx that is only signed needs no funds. A
   // TRON resource rental is paid before the signing whatever that setting
-  // says, so its balance check stays.
+  // says, and an external account's connector sends the tx while signing
+  // it, so the balance check stays for both.
   const skipInsufficientBalanceCheck =
     getDevSettingsSkipInsufficientBalanceCheck(devSettings) &&
+    !accountUtils.isExternalAccount({ accountId }) &&
     !(
       tronResourceRentalInfo?.isResourceRentalNeeded &&
       tronResourceRentalInfo?.isResourceRentalEnabled
@@ -884,6 +886,7 @@ function TxConfirmActions(props: IProps) {
           unsignedTxs: newUnsignedTxs,
           feeInfos: sendSelectedFeeInfo?.feeInfos,
           signOnly,
+          devSignOnlyRequired: skipInsufficientBalanceCheck,
           sourceInfo,
           replaceTxInfo,
           transferPayload,
@@ -1172,6 +1175,7 @@ function TxConfirmActions(props: IProps) {
     checkFeeInfoIsOverflow,
     showFeeInfoOverflowConfirm,
     signOnly,
+    skipInsufficientBalanceCheck,
     transferPayload,
     sentTxsTrackingId,
     handleGasAccountSubmitError,

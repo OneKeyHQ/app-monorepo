@@ -3239,7 +3239,7 @@ const BaseDevSettingsSection = () => {
                         icon="SignatureOutline"
                         name="skipInsufficientBalanceCheckWhenSignOnly"
                         title="只签名时跳过余额不足校验"
-                        subtitle="需同时开启「始终只签名不广播」；交易确认页余额不够付手续费或金额时仍可确认并签名（TRON 能量租赁开启时不生效）"
+                        subtitle="需同时开启「始终只签名不广播」；交易确认页余额不够付手续费或金额时仍可确认并签名（TRON 能量租赁开启时、外部钱包账户不生效）"
                         testID="skip-insufficient-balance-check-when-sign-only"
                       >
                         <Switch size={ESwitchSize.small} />

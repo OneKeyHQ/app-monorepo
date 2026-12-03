@@ -2563,6 +2563,21 @@ class ServiceSend extends ServiceBase {
     );
   }
 
+  // The confirm page let this tx through without the funds to pay for it
+  // because nothing would be broadcast. Hold the background to that before
+  // any keyring is invoked: an external account's connector sends the tx
+  // while signing it, and this runtime reads the setting on its own.
+  private async assertDevSignOnlyInForce({ accountId }: { accountId: string }) {
+    if (
+      accountUtils.isExternalAccount({ accountId }) ||
+      !(await this.isAlwaysSignOnlySendTxInDev())
+    ) {
+      throw new OneKeyLocalError(
+        'The insufficient balance check was skipped for a sign-only test, but this transaction would be sent.',
+      );
+    }
+  }
+
   @backgroundMethod()
   @toastIfError()
   public async batchSignAndSendTransaction(
@@ -2598,7 +2613,11 @@ class ServiceSend extends ServiceBase {
       useDefaultRpc,
       freeTrialUsage,
       progressEventId,
+      devSignOnlyRequired,
     } = params;
+    if (devSignOnlyRequired) {
+      await this.assertDevSignOnlyInForce({ accountId });
+    }
     // Decided before any broadcast: nothing may throw after one. Developer
     // mode "always sign only" signs without broadcasting, so it uses nothing.
     const broadcastUsage =
