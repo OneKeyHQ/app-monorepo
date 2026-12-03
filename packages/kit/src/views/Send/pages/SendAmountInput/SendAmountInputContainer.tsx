@@ -3083,6 +3083,9 @@ function SendAmountInputContainer({
 
   const validateTxMessage = useCallback(
     (value: string) => {
+      // The field stays mounted while hidden, and a hidden message is never
+      // sent, so it must not keep the form invalid.
+      if (!displayTxMessageForm) return true;
       const { format } = parseSendTxMessage({
         message: value,
         isHexOnly: recipientIsContract,
@@ -3094,8 +3097,18 @@ function SendAmountInputContainer({
       }
       return true;
     },
-    [intl, recipientIsContract],
+    [displayTxMessageForm, intl, recipientIsContract],
   );
+
+  // The validator only re-runs on input. Re-check a typed message when the
+  // field is hidden or shown again, so its error and form.isValid follow.
+  const displayTxMessageFormRef = useRef(displayTxMessageForm);
+  useEffect(() => {
+    if (displayTxMessageFormRef.current === displayTxMessageForm) return;
+    displayTxMessageFormRef.current = displayTxMessageForm;
+    if (!form.getValues('txMessage')) return;
+    void form.trigger('txMessage');
+  }, [displayTxMessageForm, form]);
 
   const txMessageDescription = useMemo(() => {
     if (recipientIsContract) return '';
