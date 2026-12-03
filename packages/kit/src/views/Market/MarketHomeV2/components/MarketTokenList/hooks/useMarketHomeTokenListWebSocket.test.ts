@@ -208,6 +208,7 @@ describe('market home token list websocket helpers', () => {
       expect(
         applyMarketTokenListLiveOverrides({
           tokens: [token],
+          matchAddress: 'quote',
           liveTokenOverrides: [
             { networkId: token.networkId, address: quoteAddress, price: 2 },
           ],
@@ -215,4 +216,22 @@ describe('market home token list websocket helpers', () => {
       ).toMatchObject({ address: token.address, price: 2 });
     },
   );
+
+  test('matches a detail update by the saved native address by default', () => {
+    const token = buildToken({
+      networkId: 'near--0',
+      address: '',
+      quoteAddress: 'native',
+      isNative: true,
+    });
+
+    expect(
+      applyMarketTokenListLiveOverrides({
+        tokens: [token],
+        liveTokenOverrides: [
+          { networkId: token.networkId, address: '', price: 2, turnover: 5 },
+        ],
+      })[0],
+    ).toMatchObject({ address: '', price: 2, turnover: 5 });
+  });
 });

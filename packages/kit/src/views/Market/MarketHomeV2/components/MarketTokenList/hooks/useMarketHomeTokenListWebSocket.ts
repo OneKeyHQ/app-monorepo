@@ -75,14 +75,17 @@ function normalizeAddress({
   );
 }
 
-function getTokenLiveOverrideKey({
-  networkId,
-  address,
-  quoteAddress,
-}: Pick<IMarketToken, 'networkId' | 'address' | 'quoteAddress'>) {
+function getTokenLiveOverrideKey(
+  {
+    networkId,
+    address,
+    quoteAddress,
+  }: Pick<IMarketToken, 'networkId' | 'address' | 'quoteAddress'>,
+  matchAddress: 'row' | 'quote' = 'row',
+) {
   return `${networkId}:${normalizeAddress({
     networkId,
-    address: quoteAddress ?? address,
+    address: matchAddress === 'quote' ? (quoteAddress ?? address) : address,
   })}`;
 }
 
@@ -122,7 +125,7 @@ function findTokenByLiveOverrideKey({
   liveOverrideKey: string;
 }) {
   return tokens.find(
-    (token) => getTokenLiveOverrideKey(token) === liveOverrideKey,
+    (token) => getTokenLiveOverrideKey(token, 'quote') === liveOverrideKey,
   );
 }
 
@@ -265,9 +268,11 @@ function mergeLiveOverride(
 export function applyMarketTokenListLiveOverrides({
   tokens,
   liveTokenOverrides,
+  matchAddress = 'row',
 }: {
   tokens: IMarketToken[];
   liveTokenOverrides: IMarketTokenListLiveOverride[];
+  matchAddress?: 'row' | 'quote';
 }) {
   if (liveTokenOverrides.length === 0) {
     return tokens;
@@ -280,7 +285,9 @@ export function applyMarketTokenListLiveOverrides({
 
   let hasMatchedToken = false;
   const nextTokens = tokens.map((token) => {
-    const override = overrideMap.get(getTokenLiveOverrideKey(token));
+    const override = overrideMap.get(
+      getTokenLiveOverrideKey(token, matchAddress),
+    );
     if (!override) {
       return token;
     }
@@ -439,7 +446,7 @@ export function useMarketHomeTokenListWebSocket({
     setLiveOverridesByKey((prev) => {
       let next: Record<string, IMarketTokenListStoredLiveOverride> | undefined;
       const tokenByKey = new Map(
-        tokens.map((token) => [getTokenLiveOverrideKey(token), token]),
+        tokens.map((token) => [getTokenLiveOverrideKey(token, 'quote'), token]),
       );
 
       for (const [key, value] of Object.entries(prev)) {
@@ -760,6 +767,7 @@ export function useMarketHomeTokenListWebSocket({
     return applyMarketTokenListLiveOverrides({
       tokens,
       liveTokenOverrides,
+      matchAddress: 'quote',
     });
   }, [effectiveEnabled, tokens, liveTokenOverrides]);
 }

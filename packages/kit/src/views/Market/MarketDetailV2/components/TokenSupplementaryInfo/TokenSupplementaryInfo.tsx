@@ -155,9 +155,10 @@ export function TokenSupplementaryInfo({
   const intl = useIntl();
   const { tokenDetail, networkId } = useTokenDetail();
   const btcMetadata = useBtcMetadataContext();
-  const { handleCopyAddress } = useTokenDetailHeaderLeftActions({
-    tokenDetail,
-  });
+  const { copyableAddress, handleCopyAddress } =
+    useTokenDetailHeaderLeftActions({
+      tokenDetail,
+    });
   const isMobileOverview = columns === 2;
 
   const handleBlockHeightPress = useCallback(() => {
@@ -265,14 +266,14 @@ export function TokenSupplementaryInfo({
           tooltip: intl.formatMessage({ id: ETranslations.dexmarket_fdv_desc }),
         },
       ];
-      if (isMobileOverview && tokenDetail.address) {
+      if (isMobileOverview && copyableAddress) {
         overviewRows.push({
           key: 'contractAddress',
           label: intl.formatMessage({
             id: ETranslations.global_contract_address,
           }),
           value: accountUtils.shortenAddress({
-            address: tokenDetail.address,
+            address: copyableAddress,
             leadingLength: 6,
             trailingLength: 4,
           }),
@@ -317,6 +318,7 @@ export function TokenSupplementaryInfo({
     ];
   }, [
     btcMetadata,
+    copyableAddress,
     handleBlockHeightPress,
     handleCopyAddress,
     intl,
