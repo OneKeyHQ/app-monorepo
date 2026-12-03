@@ -106,6 +106,9 @@ type ISharedAtom = Omit<ITabStateMessage, 'name'> & {
   crossAtom: IChartStateAtom;
 };
 
+/** A tab stored a step of the namespace's layouts. */
+type ITabSavedMessage = { namespace: ITradingViewNativeLayoutNamespace };
+
 // The chart state a layout saves that each web tab holds in memory of its
 // own, as extension pages share it in one background. Intervals, pane heights
 // and drawings are read from storage as the charts mount.
@@ -195,12 +198,37 @@ function mergeLayout(
   return merged as ITradingViewNativeLayoutSummary;
 }
 
+/** The layouts with a step a page made of them. */
+function applyLayoutChanges(
+  state: ITradingViewNativeLayouts,
+  {
+    deletedLayoutIds = [],
+    layouts = [],
+    settings,
+  }: ITradingViewNativeLayoutsChanges,
+): ITradingViewNativeLayouts {
+  const byId = new Map(state.layouts.map((layout) => [layout.id, layout]));
+  for (const change of layouts) {
+    byId.set(change.layout.id, mergeLayout(byId.get(change.layout.id), change));
+  }
+  for (const id of deletedLayoutIds) byId.delete(id);
+  return {
+    ...state,
+    ...settings,
+    // In the order they were made, as the list adds them.
+    layouts: [...byId.values()].toSorted(
+      (left, right) => left.createdAt - right.createdAt,
+    ),
+  };
+}
+
 /**
  * Stores the chart layouts of TradingViewNative outside the shared Jotai
  * store: a table row per layout, and the open layout and autosave per
  * namespace in a map store. The namespace's atom holds them in memory, as
  * every chart reads them; it stays null until they are read. Web tabs and
- * desktop windows share it and the namespace's chart atoms with each other.
+ * desktop windows show the same layouts and share the namespace's chart
+ * atoms with each other.
  */
 @backgroundClass()
 class ServiceTradingViewNativeLayouts extends ServiceBase {
@@ -216,6 +244,14 @@ class ServiceTradingViewNativeLayouts extends ServiceBase {
 
   private readonly sharedAtoms = new Map<string, ISharedAtom>();
 
+  // Steps this tab's pages made that are on their way to storage. Layouts
+  // read from storage meanwhile, e.g. after another tab's save, get them
+  // applied again, so the pages keep what they just did.
+  private readonly pendingChanges = new Map<
+    ITradingViewNativeLayoutNamespace,
+    ITradingViewNativeLayoutsChanges[]
+  >();
+
   private async readLayouts(
     namespace: ITradingViewNativeLayoutNamespace,
   ): Promise<ITradingViewNativeLayouts> {
@@ -223,15 +259,14 @@ class ServiceTradingViewNativeLayouts extends ServiceBase {
       layoutTable.list(),
       settingsStore.get(namespace),
     ]);
-    return {
-      ...createTradingViewNativeLayouts(),
-      ...settings,
-      // In the order they were made, as the list adds them.
-      layouts: rows
-        .filter((row) => row.namespace === namespace)
-        .map(toSummary)
-        .toSorted((left, right) => left.createdAt - right.createdAt),
-    };
+    return applyLayoutChanges(
+      { ...createTradingViewNativeLayouts(), ...settings },
+      {
+        layouts: rows
+          .filter((row) => row.namespace === namespace)
+          .map((row) => ({ layout: toSummary(row) })),
+      },
+    );
   }
 
   /** Reads a namespace's layouts into its atom unless they are there. */
@@ -256,51 +291,109 @@ class ServiceTradingViewNativeLayouts extends ServiceBase {
       }
       await atom.set(layouts);
       if (tabsChannel) {
-        for (const crossAtom of [...chartStateAtoms, atom]) {
+        for (const crossAtom of chartStateAtoms) {
           await this.shareWithOtherTabs(crossAtom);
         }
       }
     });
   }
 
-  /** Stores what a page changed of a namespace's layouts. */
+  /**
+   * Stores a step a page made of a namespace's layouts, which its atom shows
+   * already. Every tab then shows what is stored: the fields of this step
+   * merged with the ones other tabs stored meanwhile.
+   */
   @backgroundMethod()
   async saveLayoutChanges(
     namespace: ITradingViewNativeLayoutNamespace,
-    {
-      deletedLayoutIds = [],
-      layouts = [],
-      settings,
-    }: ITradingViewNativeLayoutsChanges,
+    changes: ITradingViewNativeLayoutsChanges,
   ) {
     // iOS/Android have no Web Locks and never save layouts.
     const locks = globalThis.navigator?.locks;
     const save = async () => {
-      if (layouts.length) {
-        const stored = new Map(
-          (await layoutTable.list())
-            .filter((row) => row.namespace === namespace)
-            .map((row) => [row.id, toSummary(row)]),
-        );
+      const next = applyLayoutChanges(
+        await this.readLayouts(namespace),
+        changes,
+      );
+      const changed = new Set(changes.layouts?.map(({ layout }) => layout.id));
+      if (changed.size) {
         await layoutTable.upsertMany(
-          layouts.map((change) =>
-            toRow(namespace, mergeLayout(stored.get(change.layout.id), change)),
-          ),
+          next.layouts
+            .filter((layout) => changed.has(layout.id))
+            .map((layout) => toRow(namespace, layout)),
         );
       }
-      for (const id of deletedLayoutIds) {
+      for (const id of changes.deletedLayoutIds ?? []) {
         await layoutTable.deleteById(`${namespace}:${id}`);
       }
-      if (settings) {
+      if (changes.settings) {
         await settingsStore.set(namespace, {
-          ...(await settingsStore.get(namespace)),
-          ...settings,
+          activeLayoutId: next.activeLayoutId,
+          autoSave: next.autoSave,
         });
       }
+      return next;
     };
-    await this.mutex.runExclusive(() =>
-      locks ? locks.request(TABS_CHANNEL_NAME, save) : save(),
-    );
+    const pending = this.pendingChanges.get(namespace) ?? [];
+    this.pendingChanges.set(namespace, pending);
+    pending.push(changes);
+    const settle = () => {
+      const index = pending.indexOf(changes);
+      if (index >= 0) pending.splice(index, 1);
+    };
+    try {
+      await this.mutex.runExclusive(async () => {
+        const stored = await (locks
+          ? locks.request(TABS_CHANNEL_NAME, save)
+          : save());
+        settle();
+        await this.showStoredLayouts(namespace, stored);
+      });
+    } finally {
+      settle();
+    }
+    const message: ITabSavedMessage = { namespace };
+    this.tabsChannel?.postMessage(message);
+  }
+
+  /**
+   * Shows the stored layouts, with this tab's steps still on their way to
+   * storage. A layout another tab opened opens here too: its charts remount
+   * on the chart state that tab shared.
+   */
+  private async showStoredLayouts(
+    namespace: ITradingViewNativeLayoutNamespace,
+    stored: ITradingViewNativeLayouts,
+  ) {
+    const atom = getLayoutsAtom(namespace);
+    const current = await atom.get();
+    if (!current) return;
+    const { activeLayoutId, autoSave, layouts } = (
+      this.pendingChanges.get(namespace) ?? []
+    ).reduce(applyLayoutChanges, stored);
+    const shown: ITradingViewNativeLayouts = {
+      activeLayoutId,
+      autoSave,
+      layouts,
+      revision:
+        current.revision + (activeLayoutId === current.activeLayoutId ? 0 : 1),
+    };
+    if (!isEqual(current, shown)) await atom.set(shown);
+  }
+
+  private async showLayoutsOtherTabSaved(
+    namespace: ITradingViewNativeLayoutNamespace,
+  ) {
+    await this.mutex.runExclusive(async () => {
+      try {
+        await this.showStoredLayouts(
+          namespace,
+          await this.readLayouts(namespace),
+        );
+      } catch {
+        // The layouts stay as they are until the next save.
+      }
+    });
   }
 
   // Extension pages share one background, which has no other tab to tell.
@@ -313,17 +406,21 @@ class ServiceTradingViewNativeLayouts extends ServiceBase {
       this.tabsChannel = new BroadcastChannel(TABS_CHANNEL_NAME);
       this.tabsChannel.onmessage = ({
         data,
-      }: MessageEvent<ITabStateMessage>) => {
-        void this.takeFromOtherTab(data);
+      }: MessageEvent<ITabStateMessage | ITabSavedMessage>) => {
+        if ('namespace' in data) {
+          void this.showLayoutsOtherTabSaved(data.namespace);
+        } else {
+          void this.takeFromOtherTab(data);
+        }
       };
     }
     return this.tabsChannel;
   }
 
   /**
-   * Shares an atom with the other web tabs and desktop windows, as extension
-   * pages share it: a change in one of them is taken by the others at once,
-   * so they open, save and copy layouts on the same chart state.
+   * Shares a chart atom with the other web tabs and desktop windows, as
+   * extension pages share it: a change in one of them is taken by the others
+   * at once, so they open, save and copy layouts on the same chart state.
    */
   private async shareWithOtherTabs(crossAtom: IChartStateAtom) {
     if (this.sharedAtoms.has(crossAtom.name)) return;

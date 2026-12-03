@@ -240,13 +240,17 @@ under separate owners:
     layouts. Each save reads, merges and writes back its rows and settings
     under a Web Lock, so tabs saving at once keep each other's fields.
     Web tabs and desktop windows run a background each, so the service
-    shares the layouts atom and the namespace's chart settings, indicators
-    and split view between them over a BroadcastChannel: a change in one is
-    taken by the others at once (the later of two changes wins in both), as
-    extension pages share one background. Opening, copying, saving and
-    autosave then work on one chart state in every tab, and the opener's
-    unsaved-changes prompt covers every tab's edits. A tab reads those atoms
-    back from storage before it starts sharing them. The bg service loads
+    shares the namespace's chart settings, indicators and split view between
+    them over a BroadcastChannel: a change in one is taken by the others at
+    once (the later of two changes wins in both), as extension pages share
+    one background. Opening, copying, saving and autosave then work on one
+    chart state in every tab, and the opener's unsaved-changes prompt covers
+    every tab's edits. A tab reads those atoms back from storage before it
+    starts sharing them. The layouts themselves are not sent whole, as two
+    tabs changing different fields at once would drop one of them: after
+    each save every tab, the saving one too, shows what is stored, with its
+    own steps still on their way to storage on top, and a layout another tab
+    opened opens there as well. The bg service loads
     lazily, with the pages that use layouts; the layout flows load from the
     chart's chunk (`loadTradingViewNativeContainer`), so their chunk leaves
     out the chart modules; the layout dialogs and the CSV export load on the

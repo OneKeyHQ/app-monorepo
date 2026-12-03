@@ -1,4 +1,3 @@
-import { createTradingViewNativeLayouts } from '@onekeyhq/shared/types/tradingViewNative';
 import type { ITradingViewNativeLayouts } from '@onekeyhq/shared/types/tradingViewNative';
 
 import type ServiceTradingViewNativeLayouts from './ServiceTradingViewNativeLayouts';
@@ -11,6 +10,8 @@ type IMockStorage = {
   rows: Map<string, Record<string, unknown>>;
   entries: Map<string, unknown>;
   jotai: Map<string, unknown>;
+  // How long a read of the layouts takes, to have one on its way.
+  readDelayMs: number;
 };
 
 function mockSharedStorage(): IMockStorage {
@@ -19,8 +20,19 @@ function mockSharedStorage(): IMockStorage {
     rows: new Map(),
     entries: new Map(),
     jotai: new Map(),
+    readDelayMs: 0,
   };
   return holder.mockTabsStorage;
+}
+
+async function mockRead<T>(value: T): Promise<T> {
+  const { readDelayMs } = mockSharedStorage();
+  if (readDelayMs) {
+    await new Promise((resolve) => {
+      setTimeout(resolve, readDelayMs);
+    });
+  }
+  return value;
 }
 
 function mockCreateAtomHolder(name: string, initialValue: unknown = null) {
@@ -55,7 +67,7 @@ jest.mock('@onekeyhq/shared/src/background/backgroundDecorators', () => ({
 
 jest.mock('../dbs/simple/tableStore/createTableStore', () => ({
   createTableStore: () => ({
-    list: async () => [...mockSharedStorage().rows.values()],
+    list: async () => mockRead([...mockSharedStorage().rows.values()]),
     upsertMany: async (items: Array<Record<string, unknown>>) => {
       for (const item of items) {
         mockSharedStorage().rows.set(String(item.key), { ...item });
@@ -69,7 +81,7 @@ jest.mock('../dbs/simple/tableStore/createTableStore', () => ({
 
 jest.mock('../dbs/simple/mapStore/createMapStore', () => ({
   createMapStore: () => ({
-    get: async (key: string) => mockSharedStorage().entries.get(key),
+    get: async (key: string) => mockRead(mockSharedStorage().entries.get(key)),
     set: async (key: string, value: unknown) => {
       mockSharedStorage().entries.set(key, value);
     },
@@ -178,17 +190,57 @@ const flush = async () => {
 const readLayouts = async (tab: ITab) =>
   (await tab.perps.perpsTradingViewLayoutsAtom.get()) as ITradingViewNativeLayouts;
 
+// Every autosave value the tab's atom was given since it first showed it off.
+const autoSaveShown = (tab: ITab) => {
+  const values = tab.perps.perpsTradingViewLayoutsAtom.set.mock.calls.map(
+    ([value]) => (value as ITradingViewNativeLayouts).autoSave,
+  );
+  return values.slice(values.indexOf(false));
+};
+
+function seedLayout(layout: Record<string, unknown>) {
+  mockSharedStorage().rows.set(`perps:${String(layout.id)}`, {
+    key: `perps:${String(layout.id)}`,
+    namespace: 'perps',
+    ...layout,
+  });
+}
+
+// Web Locks shared by the tabs of an origin: one request at a time.
+function createFakeLocks() {
+  let queue = Promise.resolve();
+  return {
+    request: <T>(_name: string, task: () => Promise<T>) => {
+      const run = queue.then(task);
+      queue = run.then(
+        () => undefined,
+        () => undefined,
+      );
+      return run;
+    },
+  };
+}
+
 const originalBroadcastChannel = globalThis.BroadcastChannel;
+const navigatorDescriptor = Object.getOwnPropertyDescriptor(
+  globalThis,
+  'navigator',
+);
 
 beforeEach(() => {
   const storage = mockSharedStorage();
   storage.rows.clear();
   storage.entries.clear();
   storage.jotai.clear();
+  storage.readDelayMs = 0;
   FakeBroadcastChannel.open.clear();
   FakeBroadcastChannel.posted = 0;
   globalThis.BroadcastChannel =
     FakeBroadcastChannel as unknown as typeof BroadcastChannel;
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: { locks: createFakeLocks() },
+  });
 });
 
 afterEach(() => {
@@ -197,6 +249,11 @@ afterEach(() => {
 
 afterAll(() => {
   globalThis.BroadcastChannel = originalBroadcastChannel;
+  if (navigatorDescriptor) {
+    Object.defineProperty(globalThis, 'navigator', navigatorDescriptor);
+  } else {
+    Reflect.deleteProperty(globalThis, 'navigator');
+  }
 });
 
 describe('ServiceTradingViewNativeLayouts across tabs', () => {
@@ -221,21 +278,130 @@ describe('ServiceTradingViewNativeLayouts across tabs', () => {
   });
 
   it('opens a layout in every tab', async () => {
+    seedLayout({ id: 'a', name: 'A', createdAt: 1, updatedAt: 1 });
+    seedLayout({ id: 'b', name: 'B', createdAt: 2, updatedAt: 2 });
+    mockSharedStorage().entries.set('perps', {
+      activeLayoutId: 'a',
+      autoSave: true,
+    });
     const first = openTab();
     const second = openTab();
     await first.service.loadLayouts('perps');
     await second.service.loadLayouts('perps');
 
-    const opened: ITradingViewNativeLayouts = {
-      ...createTradingViewNativeLayouts(),
+    // As the layouts manager opens one: its atom first, then storage.
+    await first.perps.perpsTradingViewLayoutsAtom.set({
+      ...(await readLayouts(first)),
       activeLayoutId: 'b',
-      layouts: [{ id: 'b', name: 'B', createdAt: 1, updatedAt: 1 }],
       revision: 1,
-    };
-    await first.perps.perpsTradingViewLayoutsAtom.set(opened);
+    });
+    await first.service.saveLayoutChanges('perps', {
+      layouts: [
+        {
+          layout: {
+            id: 'b',
+            name: 'B',
+            createdAt: 2,
+            updatedAt: 2,
+            openedAt: 9,
+          },
+          fields: ['openedAt'],
+        },
+      ],
+      settings: { activeLayoutId: 'b' },
+    });
     await flush();
 
-    expect(await readLayouts(second)).toEqual(opened);
+    // The charts of the other tab remount on it; the opener's do so once.
+    expect(await readLayouts(second)).toMatchObject({
+      activeLayoutId: 'b',
+      revision: 1,
+    });
+    expect(await readLayouts(first)).toMatchObject({
+      activeLayoutId: 'b',
+      revision: 1,
+    });
+    expect((await readLayouts(second)).layouts[1]).toMatchObject({
+      id: 'b',
+      openedAt: 9,
+    });
+  });
+
+  it('keeps autosave one tab turned off while another renames a layout', async () => {
+    const layout = { id: 'a', name: 'Old', createdAt: 1, updatedAt: 1 };
+    seedLayout(layout);
+    mockSharedStorage().entries.set('perps', {
+      activeLayoutId: 'a',
+      autoSave: true,
+    });
+    const first = openTab();
+    const second = openTab();
+    await first.service.loadLayouts('perps');
+    await second.service.loadLayouts('perps');
+
+    // Each tab changes its own atom before it hears of the other's step.
+    await first.perps.perpsTradingViewLayoutsAtom.set({
+      ...(await readLayouts(first)),
+      autoSave: false,
+    });
+    await second.perps.perpsTradingViewLayoutsAtom.set({
+      ...(await readLayouts(second)),
+      layouts: [{ ...layout, name: 'Renamed' }],
+    });
+    await Promise.all([
+      first.service.saveLayoutChanges('perps', {
+        settings: { autoSave: false },
+      }),
+      second.service.saveLayoutChanges('perps', {
+        layouts: [{ layout: { ...layout, name: 'Renamed' }, fields: ['name'] }],
+      }),
+    ]);
+    await flush();
+
+    for (const tab of [first, second]) {
+      expect(await readLayouts(tab)).toMatchObject({
+        activeLayoutId: 'a',
+        autoSave: false,
+        layouts: [{ id: 'a', name: 'Renamed' }],
+        revision: 0,
+      });
+    }
+  });
+
+  it('keeps a step still on its way to storage when another tab saves', async () => {
+    const layout = { id: 'a', name: 'Old', createdAt: 1, updatedAt: 1 };
+    seedLayout(layout);
+    const first = openTab();
+    const second = openTab();
+    await first.service.loadLayouts('perps');
+    await second.service.loadLayouts('perps');
+
+    await second.service.saveLayoutChanges('perps', {
+      layouts: [{ layout: { ...layout, updatedAt: 5 }, fields: ['updatedAt'] }],
+    });
+    // The first tab is reading what the second saved when its page turns
+    // autosave off.
+    mockSharedStorage().readDelayMs = 20;
+    await new Promise((resolve) => {
+      setTimeout(resolve, 5);
+    });
+    await first.perps.perpsTradingViewLayoutsAtom.set({
+      ...(await readLayouts(first)),
+      autoSave: false,
+    });
+    await first.service.saveLayoutChanges('perps', {
+      settings: { autoSave: false },
+    });
+    mockSharedStorage().readDelayMs = 0;
+    await flush();
+
+    // What it read never showed autosave on again.
+    expect(autoSaveShown(first)).not.toContain(true);
+    expect(await readLayouts(first)).toMatchObject({
+      autoSave: false,
+      layouts: [{ id: 'a', updatedAt: 5 }],
+    });
+    expect(await readLayouts(second)).toMatchObject({ autoSave: false });
   });
 
   it('keeps the later of two changes made at once in both tabs', async () => {

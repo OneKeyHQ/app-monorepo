@@ -352,20 +352,21 @@ function TradingViewNativeLayoutsManagerView({
       update: (current: ITradingViewNativeLayouts) => ITradingViewNativeLayouts,
     ) => {
       const step: { changes?: ITradingViewNativeLayoutsChanges } = {};
-      await Promise.resolve(
-        setStoredLayouts((current) => {
-          const previous = normalizeTradingViewNativeLayouts(current);
-          const next = update(previous);
-          step.changes = getTradingViewNativeLayoutsChanges(previous, next);
-          return next;
-        }),
-      );
-      if (step.changes) {
-        await backgroundApiProxy.serviceTradingViewNativeLayouts.saveLayoutChanges(
-          namespace,
-          step.changes,
-        );
-      }
+      const shown = setStoredLayouts((current) => {
+        const previous = normalizeTradingViewNativeLayouts(current);
+        const next = update(previous);
+        step.changes = getTradingViewNativeLayoutsChanges(previous, next);
+        return next;
+      });
+      // The service hears of the step as the atom takes it, so layouts it
+      // reads back meanwhile, after another tab's save, keep the step.
+      const stored = step.changes
+        ? backgroundApiProxy.serviceTradingViewNativeLayouts.saveLayoutChanges(
+            namespace,
+            step.changes,
+          )
+        : undefined;
+      await Promise.all([Promise.resolve(shown), Promise.resolve(stored)]);
     },
     [namespace, setStoredLayouts],
   );
