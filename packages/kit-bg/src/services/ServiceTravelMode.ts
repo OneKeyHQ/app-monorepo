@@ -3,6 +3,7 @@ import {
   backgroundMethod,
 } from '@onekeyhq/shared/src/background/backgroundDecorators';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import floatingChart from '@onekeyhq/shared/src/modules/FloatingChart';
 import marketWidget from '@onekeyhq/shared/src/modules/MarketWidget';
 import { EAppRestartMode } from '@onekeyhq/shared/src/modules3rdParty/appRestart/types';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -59,7 +60,14 @@ export default class ServiceTravelMode extends ServiceBase {
     },
     getRuntimeState: () => travelModeManager.getRuntimeState(),
     markRestartFailed: () => travelModeManager.markRestartFailed(),
-    maskWidgetsForTransition: () => marketWidget.maskForTravelMode(),
+    // Every surface outside the app that shows the wallet: the widgets and
+    // the Perps floating chart.
+    maskWidgetsForTransition: async () => {
+      await Promise.all([
+        marketWidget.maskForTravelMode(),
+        floatingChart.close(),
+      ]);
+    },
     persistTransition: (params) => travelModeManager.transition(params),
     prepareRestart: (profile) => prepareTravelModeRuntimeRestart(profile),
     restart: (reason) =>

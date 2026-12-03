@@ -20,6 +20,7 @@ export enum EPerpPageEnterSource {
   Shortcut = 'shortcut',
   // Handoff from the Trade tab (e.g. the stock market-closed alert → Perps).
   Trade = 'trade',
+  FloatingChart = 'floatingChart',
   DirectUrl = 'directUrl',
 }
 
