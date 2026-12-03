@@ -17,7 +17,6 @@ import {
   NumberSizeableText,
   SizableText,
   SkeletonContainer,
-  Stack,
   XStack,
   YStack,
 } from '@onekeyhq/components';
@@ -27,6 +26,7 @@ import {
   LeverageBadge,
   PerpDexBadge,
   SubtitleText,
+  getSubtitleTextSize,
 } from '@onekeyhq/kit/src/views/Market/components/PerpsBadges';
 import {
   usePerpTokenFavoritesPersistAtom,
@@ -64,6 +64,8 @@ import { usePerpsAssetCtx } from '../../hooks/usePerpsAssetCtx';
 import { useSpotAssetCtxByPair } from '../../hooks/useSpotAssetCtxByPair';
 import { PerpTestIDs } from '../../testIDs';
 
+type IDesktopRowLayout = 'perp' | 'spot' | 'mixed' | 'sidebar';
+
 interface IPerpTokenSelectorRowProps {
   mockedToken: {
     index: number;
@@ -77,16 +79,18 @@ interface IPerpTokenSelectorRowProps {
   onPress: (name: string) => void;
   isOnModal?: boolean;
   skipMarkRequired?: boolean;
-  desktopLayout?: 'perp' | 'spot' | 'mixed';
+  desktopLayout?: IDesktopRowLayout;
+  isCurrentMarket?: boolean;
   isKeyboardSelected?: boolean;
   registerKeyboardRow?: (coin: string, node: unknown) => void;
 }
 
 interface ITokenSelectorRowContextValue {
+  isCurrentMarket?: boolean;
   isKeyboardSelected?: boolean;
   registerKeyboardRow?: (coin: string, node: unknown) => void;
   isSpot?: boolean;
-  desktopLayout?: 'perp' | 'spot' | 'mixed';
+  desktopLayout?: IDesktopRowLayout;
   // Spot favorite key — the HL pair id ("PURR/USDC", "@149"), distinct from
   // token.name (base name used for image/display lookups).
   pairCoin?: string;
@@ -116,6 +120,10 @@ const TokenSelectorRowContext =
 
 const DESKTOP_METRIC_TEXT_LINE_HEIGHT = 16;
 
+export const TOKEN_SELECTOR_SIDEBAR_PADDING = { px: '$4' } as const;
+export const TOKEN_SELECTOR_SIDEBAR_ROW_HEIGHT = 56;
+export const TOKEN_SELECTOR_DESKTOP_ROW_HEIGHT = 48;
+
 export const SPOT_TOKEN_SELECTOR_DESKTOP_COLUMN_LAYOUT = {
   asset: { flex: 2.2, minWidth: 220 },
   price: { flex: 1.1, minWidth: 110 },
@@ -134,9 +142,7 @@ export const MIXED_TOKEN_SELECTOR_DESKTOP_COLUMN_LAYOUT = {
   marketCap: { flex: 1.1, minWidth: 110 },
 } as const;
 
-function getFlexibleDesktopColumnLayout(
-  desktopLayout?: 'perp' | 'spot' | 'mixed',
-) {
+function getFlexibleDesktopColumnLayout(desktopLayout?: IDesktopRowLayout) {
   return desktopLayout === 'mixed'
     ? MIXED_TOKEN_SELECTOR_DESKTOP_COLUMN_LAYOUT
     : SPOT_TOKEN_SELECTOR_DESKTOP_COLUMN_LAYOUT;
@@ -300,6 +306,99 @@ export const TradingModeBadge = memo(
 );
 TradingModeBadge.displayName = 'TradingModeBadge';
 
+function TokenCompactVolume() {
+  const { assetCtx, isLoading, desktopLayout } = useTokenSelectorRowContext();
+  return (
+    <SkeletonContainer isLoading={isLoading} width={80} height={16}>
+      <NumberSizeableText
+        size={getSubtitleTextSize(desktopLayout === 'sidebar')}
+        color="$textSubdued"
+        formatter="marketCap"
+        formatterOptions={{ currency: '$' }}
+      >
+        {assetCtx.volume24h}
+      </NumberSizeableText>
+    </SkeletonContainer>
+  );
+}
+
+const TokenCompactPrice = memo(() => {
+  const { assetCtx, isLoading, isSpot, desktopLayout } =
+    useTokenSelectorRowContext();
+
+  const size = desktopLayout === 'sidebar' ? '$bodySmMedium' : '$bodyMdMedium';
+  const content = useMemo(
+    () => (
+      <DebugRenderTracker
+        position="bottom-right"
+        name="TokenCompactPrice"
+        offsetY={10}
+      >
+        <SkeletonContainer
+          alignSelf="flex-end"
+          isLoading={isLoading}
+          width={100}
+          height={16}
+        >
+          {isSpot ? (
+            <SizableText size={size} color="$text" alignSelf="flex-end">
+              {assetCtx.markPrice}
+            </SizableText>
+          ) : (
+            <NumberSizeableText
+              formatter="price"
+              size={size}
+              color="$text"
+              alignSelf="flex-end"
+            >
+              {assetCtx.markPrice}
+            </NumberSizeableText>
+          )}
+        </SkeletonContainer>
+      </DebugRenderTracker>
+    ),
+    [assetCtx.markPrice, isLoading, isSpot, size],
+  );
+  return content;
+});
+
+TokenCompactPrice.displayName = 'TokenCompactPrice';
+
+const TokenCompactChange = memo(() => {
+  const { assetCtx, isLoading, desktopLayout } = useTokenSelectorRowContext();
+
+  const content = useMemo(
+    () => (
+      <DebugRenderTracker
+        position="bottom-right"
+        name="TokenCompactChange"
+        offsetY={10}
+      >
+        <SkeletonContainer
+          alignSelf="flex-end"
+          isLoading={isLoading}
+          width={80}
+          height={16}
+        >
+          <NumberSizeableText
+            size={getSubtitleTextSize(desktopLayout === 'sidebar')}
+            alignSelf="flex-end"
+            color={assetCtx.change24hPercent > 0 ? '$green11' : '$red11'}
+            formatter="priceChange"
+            formatterOptions={{ showPlusMinusSigns: true }}
+          >
+            {assetCtx.change24hPercent.toString()}
+          </NumberSizeableText>
+        </SkeletonContainer>
+      </DebugRenderTracker>
+    ),
+    [assetCtx.change24hPercent, isLoading, desktopLayout],
+  );
+  return content;
+});
+
+TokenCompactChange.displayName = 'TokenCompactChange';
+
 // Desktop cell components
 const TokenInfoCellDesktop = memo(() => {
   const { token, isSpot, pairCoin, desktopLayout } =
@@ -343,6 +442,7 @@ const TokenInfoCellDesktop = memo(() => {
                 : {
                     tokenImageUris: getHyperliquidTokenImageUris(token.name),
                   })}
+              symbol={token.displayName}
               fallbackIcon="CryptoCoinOutline"
             />
             <YStack flex={1} minWidth={0}>
@@ -729,6 +829,149 @@ const TokenOpenInterestCellDesktop = memo(() => {
 
 TokenOpenInterestCellDesktop.displayName = 'TokenOpenInterestCellDesktop';
 
+// Compact cells shared by the mobile selector and desktop sidebar.
+const TokenCompactImage = memo(() => {
+  const { token, isSpot, pairCoin, desktopLayout } =
+    useTokenSelectorRowContext();
+
+  const isSidebar = desktopLayout === 'sidebar';
+  const content = useMemo(
+    () => (
+      <DebugRenderTracker
+        position="bottom-right"
+        name="TokenCompactImage"
+        offsetY={10}
+      >
+        <XStack gap="$2" alignItems="center">
+          <FavoriteButton
+            coin={pairCoin ?? token.name}
+            iconSize={isSidebar ? '$4' : '$5'}
+            isSpot={isSpot}
+          />
+          <Token
+            size={isSidebar ? 'md' : 'lg'}
+            borderRadius="$full"
+            {...(isSpot
+              ? {
+                  tokenImageUri: getHyperliquidTokenImageUrl(token.name),
+                }
+              : {
+                  tokenImageUris: getHyperliquidTokenImageUris(token.name),
+                })}
+            symbol={token.displayName}
+            fallbackIcon="CryptoCoinOutline"
+          />
+        </XStack>
+      </DebugRenderTracker>
+    ),
+    [token.name, token.displayName, isSpot, pairCoin, isSidebar],
+  );
+  return content;
+});
+
+TokenCompactImage.displayName = 'TokenCompactImage';
+
+const TokenCompactName = memo(() => {
+  const { token, isSpot, desktopLayout } = useTokenSelectorRowContext();
+
+  const isSidebar = desktopLayout === 'sidebar';
+  const content = useMemo(
+    () => (
+      <DebugRenderTracker
+        position="bottom-right"
+        name="TokenCompactName"
+        offsetY={10}
+      >
+        <YStack minWidth={0}>
+          <XStack gap="$1.5" alignItems="center">
+            <SizableText
+              size={isSidebar ? '$bodySmMedium' : '$bodyMdMedium'}
+              numberOfLines={1}
+              flexShrink={1}
+            >
+              {token.displayName}
+            </SizableText>
+
+            <XStack gap="$1">
+              {isSpot ? (
+                <TradingModeBadge isSpot px="$1.5" bg="$bgStrong" />
+              ) : null}
+              {!isSpot && token.maxLeverage > 0 ? (
+                <LeverageBadge
+                  leverage={token.maxLeverage}
+                  compact={isSidebar}
+                  textSize={isSidebar ? 9 : undefined}
+                />
+              ) : null}
+              {!isSpot ? (
+                <PerpDexBadge
+                  compact={isSidebar}
+                  dexLabel={token.dexLabel}
+                  testID={PerpTestIDs.TokenSelectorDexBadge(token.name)}
+                />
+              ) : null}
+            </XStack>
+          </XStack>
+        </YStack>
+      </DebugRenderTracker>
+    ),
+    [
+      token.dexLabel,
+      token.displayName,
+      token.maxLeverage,
+      token.name,
+      isSpot,
+      isSidebar,
+    ],
+  );
+  return content;
+});
+
+TokenCompactName.displayName = 'TokenCompactName';
+
+const TokenCompactSubtitle = memo(() => {
+  const { token } = useTokenSelectorRowContext();
+
+  const content = useMemo(
+    () => (
+      <DebugRenderTracker
+        position="bottom-right"
+        name="TokenCompactSubtitle"
+        offsetY={10}
+      >
+        <XStack gap="$1" alignItems="center" minWidth={0}>
+          {token.subtitle ? (
+            <SubtitleText subtitle={token.subtitle} maxWidth={120} />
+          ) : null}
+          <TokenCompactVolume />
+        </XStack>
+      </DebugRenderTracker>
+    ),
+    [token.subtitle],
+  );
+  return content;
+});
+
+TokenCompactSubtitle.displayName = 'TokenCompactSubtitle';
+
+function TokenSelectorCompactCells() {
+  const { desktopLayout } = useTokenSelectorRowContext();
+  const isSidebar = desktopLayout === 'sidebar';
+  return (
+    <>
+      <TokenCompactImage />
+      <YStack flex={1} minWidth={0} gap={isSidebar ? '$0.5' : '$1'}>
+        <TokenCompactName />
+        {isSidebar ? <TokenCompactVolume /> : <TokenCompactSubtitle />}
+      </YStack>
+      <YStack alignItems="flex-end" gap={isSidebar ? '$0.5' : '$1'}>
+        <TokenCompactPrice />
+        <TokenCompactChange />
+      </YStack>
+    </>
+  );
+}
+
 const TokenSelectorRowDesktop = memo(() => {
   const {
     onPress,
@@ -736,9 +979,11 @@ const TokenSelectorRowDesktop = memo(() => {
     desktopLayout,
     token,
     pairCoin,
+    isCurrentMarket,
     isKeyboardSelected,
     registerKeyboardRow,
   } = useTokenSelectorRowContext();
+  const isSidebar = desktopLayout === 'sidebar';
   const setRowRef = useCallback(
     (node: unknown) => {
       registerKeyboardRow?.(pairCoin ?? token.name, node);
@@ -760,244 +1005,75 @@ const TokenSelectorRowDesktop = memo(() => {
           borderRadius="$0"
           justifyContent="flex-start"
           width="100%"
-          hoverStyle={registerKeyboardRow ? undefined : { bg: '$bgHover' }}
-          bg={isKeyboardSelected ? '$bgHover' : undefined}
-          px="$4"
-          py="$3"
-          minHeight={48}
+          hoverStyle={
+            !isCurrentMarket && isKeyboardSelected === undefined
+              ? { bg: '$bgHover' }
+              : undefined
+          }
+          accessibilityState={
+            isSidebar ? { selected: isCurrentMarket } : undefined
+          }
+          bg={isCurrentMarket || isKeyboardSelected ? '$bgHover' : undefined}
+          {...(isSidebar ? TOKEN_SELECTOR_SIDEBAR_PADDING : { px: '$4' })}
+          py={isSidebar ? '$1' : '$3'}
+          gap={isSidebar ? '$2' : undefined}
+          alignItems={isSidebar ? 'center' : undefined}
+          minHeight={
+            isSidebar
+              ? TOKEN_SELECTOR_SIDEBAR_ROW_HEIGHT
+              : TOKEN_SELECTOR_DESKTOP_ROW_HEIGHT
+          }
           flex={1}
           cursor="default"
         >
-          <TokenInfoCellDesktop />
-          <TokenPriceCellDesktop />
-          <Token24hChangeCellDesktop />
-          {desktopLayout === 'mixed' ? (
+          {isSidebar ? (
+            <TokenSelectorCompactCells />
+          ) : (
             <>
-              <TokenFundingCellDesktop />
-              <TokenVolumeCellDesktop />
-              <TokenOpenInterestCellDesktop />
-              <TokenMarketCapCellDesktop />
+              <TokenInfoCellDesktop />
+              <TokenPriceCellDesktop />
+              <Token24hChangeCellDesktop />
+              {desktopLayout === 'mixed' ? (
+                <>
+                  <TokenFundingCellDesktop />
+                  <TokenVolumeCellDesktop />
+                  <TokenOpenInterestCellDesktop />
+                  <TokenMarketCapCellDesktop />
+                </>
+              ) : null}
+              {!isSpot && desktopLayout !== 'mixed' ? (
+                <>
+                  <TokenFundingCellDesktop />
+                  <TokenVolumeCellDesktop />
+                  <TokenOpenInterestCellDesktop />
+                </>
+              ) : null}
+              {isSpot && desktopLayout !== 'mixed' ? (
+                <>
+                  <TokenVolumeCellDesktop />
+                  <TokenMarketCapCellDesktop />
+                </>
+              ) : null}
             </>
-          ) : null}
-          {!isSpot && desktopLayout !== 'mixed' ? (
-            <>
-              <TokenFundingCellDesktop />
-              <TokenVolumeCellDesktop />
-              <TokenOpenInterestCellDesktop />
-            </>
-          ) : null}
-          {isSpot && desktopLayout !== 'mixed' ? (
-            <>
-              <TokenVolumeCellDesktop />
-              <TokenMarketCapCellDesktop />
-            </>
-          ) : null}
+          )}
         </XStack>
       </DebugRenderTracker>
     ),
     [
       onPress,
       isSpot,
+      isSidebar,
       desktopLayout,
       token.name,
+      isCurrentMarket,
       isKeyboardSelected,
       setRowRef,
-      registerKeyboardRow,
     ],
   );
   return content;
 });
 
 TokenSelectorRowDesktop.displayName = 'TokenSelectorRowDesktop';
-
-// Mobile cell components
-const TokenImageMobile = memo(() => {
-  const { token, isSpot, pairCoin } = useTokenSelectorRowContext();
-
-  const content = useMemo(
-    () => (
-      <DebugRenderTracker
-        position="bottom-right"
-        name="TokenImageMobile"
-        offsetY={10}
-      >
-        <XStack gap="$2" alignItems="center">
-          <FavoriteButton
-            coin={pairCoin ?? token.name}
-            isMobile
-            isSpot={isSpot}
-          />
-          <Token
-            size="lg"
-            borderRadius="$full"
-            {...(isSpot
-              ? {
-                  tokenImageUri: getHyperliquidTokenImageUrl(token.name),
-                }
-              : {
-                  tokenImageUris: getHyperliquidTokenImageUris(token.name),
-                })}
-            fallbackIcon="CryptoCoinOutline"
-          />
-        </XStack>
-      </DebugRenderTracker>
-    ),
-    [token.name, isSpot, pairCoin],
-  );
-  return content;
-});
-
-TokenImageMobile.displayName = 'TokenImageMobile';
-
-const TokenNameMobile = memo(() => {
-  const { token, isSpot } = useTokenSelectorRowContext();
-
-  const content = useMemo(
-    () => (
-      <DebugRenderTracker
-        position="bottom-right"
-        name="TokenNameMobile"
-        offsetY={10}
-      >
-        <YStack gap="$0">
-          <XStack gap="$1.5" alignItems="center">
-            <SizableText size="$bodyMdMedium">{token.displayName}</SizableText>
-
-            <XStack gap="$1">
-              {isSpot ? (
-                <TradingModeBadge isSpot px="$1.5" bg="$bgStrong" />
-              ) : null}
-              {!isSpot && token.maxLeverage > 0 ? (
-                <LeverageBadge leverage={token.maxLeverage} />
-              ) : null}
-              {!isSpot ? (
-                <PerpDexBadge
-                  dexLabel={token.dexLabel}
-                  testID={PerpTestIDs.TokenSelectorDexBadge(token.name)}
-                />
-              ) : null}
-            </XStack>
-          </XStack>
-        </YStack>
-      </DebugRenderTracker>
-    ),
-    [token.dexLabel, token.displayName, token.maxLeverage, token.name, isSpot],
-  );
-  return content;
-});
-
-TokenNameMobile.displayName = 'TokenNameMobile';
-
-const TokenVolumeMobile = memo(() => {
-  const { assetCtx, isLoading, token } = useTokenSelectorRowContext();
-
-  const content = useMemo(
-    () => (
-      <DebugRenderTracker
-        position="bottom-right"
-        name="TokenVolumeMobile"
-        offsetY={10}
-      >
-        <XStack gap="$1" alignItems="center" minWidth={0}>
-          {token.subtitle ? (
-            <SubtitleText subtitle={token.subtitle} maxWidth={120} />
-          ) : null}
-          <SkeletonContainer isLoading={isLoading} width={80} height={16}>
-            <SizableText size="$bodySm" color="$textSubdued">
-              $
-              {formatDisplayNumber(
-                NUMBER_FORMATTER.marketCap(assetCtx.volume24h),
-              )}
-            </SizableText>
-          </SkeletonContainer>
-        </XStack>
-      </DebugRenderTracker>
-    ),
-    [assetCtx.volume24h, isLoading, token.subtitle],
-  );
-  return content;
-});
-
-TokenVolumeMobile.displayName = 'TokenVolumeMobile';
-
-const TokenPriceMobile = memo(() => {
-  const { assetCtx, isLoading, isSpot } = useTokenSelectorRowContext();
-
-  const content = useMemo(
-    () => (
-      <DebugRenderTracker
-        position="bottom-right"
-        name="TokenPriceMobile"
-        offsetY={10}
-      >
-        <SkeletonContainer
-          alignSelf="flex-end"
-          isLoading={isLoading}
-          width={100}
-          height={16}
-        >
-          {isSpot ? (
-            <SizableText
-              size="$bodyMdMedium"
-              color="$text"
-              alignSelf="flex-end"
-            >
-              {assetCtx.markPrice}
-            </SizableText>
-          ) : (
-            <NumberSizeableText
-              formatter="price"
-              size="$bodyMdMedium"
-              color="$text"
-              alignSelf="flex-end"
-            >
-              {assetCtx.markPrice}
-            </NumberSizeableText>
-          )}
-        </SkeletonContainer>
-      </DebugRenderTracker>
-    ),
-    [assetCtx.markPrice, isLoading, isSpot],
-  );
-  return content;
-});
-
-TokenPriceMobile.displayName = 'TokenPriceMobile';
-
-const Token24hChangeMobile = memo(() => {
-  const { assetCtx, isLoading } = useTokenSelectorRowContext();
-
-  const content = useMemo(
-    () => (
-      <DebugRenderTracker
-        position="bottom-right"
-        name="Token24hChangeMobile"
-        offsetY={10}
-      >
-        <SkeletonContainer
-          alignSelf="flex-end"
-          isLoading={isLoading}
-          width={80}
-          height={16}
-        >
-          <NumberSizeableText
-            size="$bodySm"
-            alignSelf="flex-end"
-            color={assetCtx.change24hPercent > 0 ? '$green11' : '$red11'}
-            formatter="priceChange"
-            formatterOptions={{ showPlusMinusSigns: true }}
-          >
-            {assetCtx.change24hPercent.toString()}
-          </NumberSizeableText>
-        </SkeletonContainer>
-      </DebugRenderTracker>
-    ),
-    [assetCtx.change24hPercent, isLoading],
-  );
-  return content;
-});
-
-Token24hChangeMobile.displayName = 'Token24hChangeMobile';
 
 const TokenSelectorRowMobile = memo(() => {
   const { onPress, token } = useTokenSelectorRowContext();
@@ -1023,18 +1099,7 @@ const TokenSelectorRowMobile = memo(() => {
           gap="$2.5"
           cursor="default"
         >
-          <TokenImageMobile />
-          <XStack gap="$2" alignItems="center" justifyContent="center">
-            <YStack gap="$1">
-              <TokenNameMobile />
-              <TokenVolumeMobile />
-            </YStack>
-          </XStack>
-          <Stack flex={1} />
-          <YStack gap="$1" justifyContent="flex-end">
-            <TokenPriceMobile />
-            <Token24hChangeMobile />
-          </YStack>
+          <TokenSelectorCompactCells />
         </XStack>
       </DebugRenderTracker>
     ),
@@ -1051,13 +1116,15 @@ const SpotTokenSelectorRowInner = memo(
     onPress,
     isOnModal,
     desktopLayout,
+    isCurrentMarket,
     isKeyboardSelected,
     registerKeyboardRow,
   }: {
     spotUniverse: ISpotUniverse;
     onPress: (name: string) => void;
     isOnModal?: boolean;
-    desktopLayout?: 'perp' | 'spot' | 'mixed';
+    desktopLayout?: IDesktopRowLayout;
+    isCurrentMarket?: boolean;
     isKeyboardSelected?: boolean;
     registerKeyboardRow?: (coin: string, node: unknown) => void;
   }) => {
@@ -1122,6 +1189,7 @@ const SpotTokenSelectorRowInner = memo(
       () => ({
         isSpot: true,
         desktopLayout,
+        isCurrentMarket,
         isKeyboardSelected,
         registerKeyboardRow,
         pairCoin: spotUniverse.name,
@@ -1155,6 +1223,7 @@ const SpotTokenSelectorRowInner = memo(
         marketCapDisplay,
         handlePress,
         desktopLayout,
+        isCurrentMarket,
         isKeyboardSelected,
         registerKeyboardRow,
       ],
@@ -1176,11 +1245,11 @@ const PerpTokenSelectorRowPerps = memo(
     isOnModal,
     skipMarkRequired,
     desktopLayout,
+    isCurrentMarket,
     isKeyboardSelected,
     registerKeyboardRow,
   }: IPerpTokenSelectorRowProps) => {
     // Static token data is pre-computed in the parent list and passed via mockedToken.
-    // This avoids subscribing to usePerpsAllAssetsFilteredAtom (150+ subscriptions).
     const tokenName = mockedToken.tokenName ?? '';
     const tokenAssetId = mockedToken.assetId ?? -1;
     const tokenMaxLeverage = mockedToken.tokenMaxLeverage ?? 0;
@@ -1204,6 +1273,7 @@ const PerpTokenSelectorRowPerps = memo(
     const contextValue: ITokenSelectorRowContextValue = useMemo(
       () => ({
         desktopLayout,
+        isCurrentMarket,
         isKeyboardSelected,
         registerKeyboardRow,
         token: {
@@ -1236,6 +1306,7 @@ const PerpTokenSelectorRowPerps = memo(
         isLoading,
         handlePress,
         desktopLayout,
+        isCurrentMarket,
         isKeyboardSelected,
         registerKeyboardRow,
       ],
@@ -1270,6 +1341,7 @@ const PerpTokenSelectorRow = memo(
     isOnModal,
     skipMarkRequired,
     desktopLayout,
+    isCurrentMarket,
     isKeyboardSelected,
     registerKeyboardRow,
   }: IPerpTokenSelectorRowProps) => {
@@ -1281,6 +1353,7 @@ const PerpTokenSelectorRow = memo(
           onPress={onPress}
           isOnModal={isOnModal}
           desktopLayout={desktopLayout}
+          isCurrentMarket={isCurrentMarket}
           isKeyboardSelected={isKeyboardSelected}
           registerKeyboardRow={registerKeyboardRow}
         />
@@ -1295,6 +1368,7 @@ const PerpTokenSelectorRow = memo(
         isOnModal={isOnModal}
         skipMarkRequired={skipMarkRequired}
         desktopLayout={desktopLayout}
+        isCurrentMarket={isCurrentMarket}
         isKeyboardSelected={isKeyboardSelected}
         registerKeyboardRow={registerKeyboardRow}
       />
