@@ -265,20 +265,23 @@ class ServiceWalletConnect extends ServiceBase {
     );
   }
 
-  @backgroundMethod()
-  async getAvailableNetworkIdsForNamespace(
-    requiredNamespaces: IProposalNamespaces,
-    optionalNamespaces: IProposalNamespaces = {},
+  async getApprovedNetworkIdsForNamespace(
+    namespaces: SessionTypes.Namespaces,
     namespace: string,
   ) {
     if (!isSupportedNamespace(namespace)) {
       return [];
     }
-    const { networks } = await this.resolveProposalNetworks(
-      requiredNamespaces,
-      optionalNamespaces,
+    const { getChainsFromNamespaces } = await import('@walletconnect/utils');
+    const availableChains = await this.getAllChains();
+    return uniq(
+      getChainsFromNamespaces(namespaces).flatMap((chain) => {
+        const network = availableChains.find(
+          (item) => item.wcChain === chain && item.wcNamespace === namespace,
+        );
+        return network ? [network.networkId] : [];
+      }),
     );
-    return uniq(Array.from(networks.get(namespace)?.values() ?? []));
   }
 
   @backgroundMethod()

@@ -7,6 +7,8 @@ import {
 import type { IWalletConnectChainInfo } from '@onekeyhq/shared/src/walletConnect/types';
 import type { IConnectionAccountInfo } from '@onekeyhq/shared/types/dappConnection';
 
+import ServiceDApp from '../ServiceDApp';
+
 import ServiceWalletConnect from './ServiceWalletConnect';
 
 import type { WalletKitTypes } from '@reown/walletkit';
@@ -32,6 +34,12 @@ jest.mock('../ServiceBase', () => ({
     }
   },
 }));
+
+jest.mock('../../providers/backgroundProviders', () => ({
+  providerApiLoaders: {},
+}));
+
+jest.mock('../../vaults/factory', () => ({ vaultFactory: {} }));
 
 jest.mock('./WalletConnectDappSide', () => ({
   WalletConnectDappSide: jest.fn(),
@@ -272,6 +280,70 @@ describe('ServiceWalletConnect namespace approval', () => {
     ).toBeNull();
   });
 
+  it.each([
+    { approvedChains: ['eip155:1'], networkIds: ['evm--1'] },
+    {
+      approvedChains: ['eip155:1', 'eip155:8453'],
+      networkIds: ['evm--1', 'evm--8453'],
+    },
+  ])(
+    'lists only $approvedChains for a connected site that requested Base',
+    async ({ approvedChains, networkIds }) => {
+      const topic = 'test-topic';
+      const { proposer, requiredNamespaces, optionalNamespaces } =
+        createProposal(
+          { 'eip155:8453': qualifiedEvmNamespace },
+          { eip155: evmNamespace },
+        ).params;
+      jest.spyOn(service, 'getActiveSessions').mockResolvedValue({
+        [topic]: {
+          topic,
+          pairingTopic: 'test-pairing-topic',
+          relay: { protocol: 'irn' },
+          expiry: 2_000_000_000,
+          acknowledged: true,
+          controller: 'test-controller',
+          requiredNamespaces,
+          optionalNamespaces,
+          self: proposer,
+          peer: proposer,
+          namespaces: {
+            eip155: {
+              ...qualifiedEvmNamespace,
+              accounts: approvedChains.map(
+                (chain) => `${chain}:${evmAccount.address}`,
+              ),
+            },
+          },
+        },
+      });
+      const serviceDApp = new ServiceDApp({
+        backgroundApi: {
+          serviceWalletConnect: service,
+          simpleDb: {
+            dappConnection: {
+              getRawData: async () => ({
+                data: {
+                  walletConnect: {
+                    [topic]: {
+                      origin: 'https://example.com',
+                      walletConnectTopic: topic,
+                      connectionMap: { 1000: evmAccount },
+                    },
+                  },
+                },
+              }),
+            },
+          },
+        },
+      });
+
+      await expect(serviceDApp.getAllConnectedList()).resolves.toMatchObject([
+        { availableNetworksMap: { 1000: { networkIds } } },
+      ]);
+    },
+  );
+
   it.each(['required', 'optional'] as const)(
     'approves a chain-qualified %s Ethereum namespace without a chains array',
     async (kind) => {
@@ -292,14 +364,6 @@ describe('ServiceWalletConnect namespace approval', () => {
       ).resolves.toEqual([
         { impl: 'evm', accountSelectorNum: 1000, networkIds: ['evm--1'] },
       ]);
-      await expect(
-        service.getAvailableNetworkIdsForNamespace(
-          proposal.params.requiredNamespaces,
-          proposal.params.optionalNamespaces,
-          'eip155',
-        ),
-      ).resolves.toEqual(['evm--1']);
-
       const namespaces = await service.buildWalletConnectNamespace({
         proposal,
         accountsInfo: [evmAccount],
