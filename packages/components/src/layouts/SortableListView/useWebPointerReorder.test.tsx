@@ -8,12 +8,14 @@ import { useWebPointerReorder } from './useWebPointerReorder';
 
 function ReorderList({
   onDragEnd,
+  axis = 'vertical',
 }: {
   onDragEnd: (move: { from: number; to: number }) => void;
+  axis?: 'horizontal' | 'vertical';
 }) {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const { getItemProps } = useWebPointerReorder({
-    axis: 'vertical',
+    axis,
     itemCount: 3,
     scrollContainerRef,
     onDragEnd,
@@ -98,6 +100,47 @@ it('commits a drop inside the list once and cancels a drop outside it', () => {
   pointer(document, 'pointerup', { y: 135, buttons: 0 });
   pointer(document, 'pointerup', { y: 135, buttons: 0 });
   expect(onDragEnd).toHaveBeenCalledTimes(1);
+  expect(onDragEnd).toHaveBeenCalledWith({ from: 0, to: 2 });
+});
+
+it('reaches the last slot with a wide row grabbed near its trailing edge', () => {
+  const onDragEnd = jest.fn();
+  const { getByTestId } = render(
+    <ReorderList onDragEnd={onDragEnd} axis="horizontal" />,
+  );
+  const list = getByTestId('list');
+  Object.defineProperties(list, {
+    clientWidth: { value: 180 },
+    scrollWidth: { value: 320 },
+  });
+  jest.spyOn(list, 'getBoundingClientRect').mockReturnValue(rect(0, 50));
+  (
+    [
+      ['A', 0, 130],
+      ['B', 130, 150],
+      ['C', 280, 40],
+    ] as const
+  ).forEach(([name, left, width]) => {
+    jest.spyOn(getByTestId(name), 'getBoundingClientRect').mockReturnValue({
+      ...rect(0, 50),
+      x: left,
+      left,
+      right: left + width,
+      width,
+    });
+  });
+  const drag = () => {
+    list.scrollLeft = 0;
+    pointer(getByTestId('A'), 'pointerdown', { x: 125, y: 25, buttons: 1 });
+    pointer(document, 'pointermove', { x: 175, y: 25, buttons: 1 });
+    list.scrollLeft = 140;
+  };
+  drag();
+  pointer(document, 'pointerup', { x: 181, y: 25, buttons: 0 });
+  expect(onDragEnd).not.toHaveBeenCalled();
+
+  drag();
+  pointer(document, 'pointerup', { x: 178, y: 25, buttons: 0 });
   expect(onDragEnd).toHaveBeenCalledWith({ from: 0, to: 2 });
 });
 

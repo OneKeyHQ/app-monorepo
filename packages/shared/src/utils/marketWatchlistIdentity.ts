@@ -11,17 +11,22 @@ import { normalizeTokenContractAddress } from './tokenUtils';
 
 import type { IMarketWatchListItemV2 } from '../../types/market';
 
-function isLegacyNativeFavorite(item: IMarketWatchListItemV2) {
+export function isLegacyNativeFavorite(
+  item: Pick<
+    IMarketWatchListItemV2,
+    'chainId' | 'contractAddress' | 'isNative'
+  >,
+) {
   if (item.isNative !== undefined) return item.isNative;
   const address = item.contractAddress;
-  if (address === '') return true;
+  if (!address) return true;
   const impl = networkUtils.getNetworkImpl({ networkId: item.chainId });
   // Account-name chains can have a real contract named "native".
   if (address === 'native') {
     return [IMPL_BTC, IMPL_EVM, IMPL_SOL, IMPL_SUI, IMPL_TRON].includes(impl);
   }
   return (
-    (impl === IMPL_EVM && /^0x(?:0{40}|e{40})$/i.test(address)) ||
+    (impl === IMPL_EVM && /^0x(?:native|0{40}|e{40})$/i.test(address)) ||
     (impl === IMPL_SUI && /^0x0{0,63}2::sui::SUI$/.test(address))
   );
 }

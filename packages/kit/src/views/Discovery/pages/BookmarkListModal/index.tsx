@@ -28,6 +28,7 @@ import {
   EChangeHistoryContentType,
   EChangeHistoryEntityType,
 } from '@onekeyhq/shared/src/types/changeHistory';
+import { moveItemByKey } from '@onekeyhq/shared/src/utils/sortUtils';
 
 import { useHomeNativeListTheme } from '../../../Home/hooks/useHomeNativeListTheme';
 import { buildBrowserSiteRow } from '../../components/browserSiteNativeRow';
@@ -176,22 +177,21 @@ function BookmarkListModal() {
 
   const onReorder = useCallback(
     async (event: ReorderEvent) => {
-      const fromIndex = dataSource.findIndex((item) => item.key === event.key);
-      if (fromIndex < 0) return;
-      const data = [...dataSource];
-      const [dragItem] = data.splice(fromIndex, 1);
-      const toIndex = Math.max(0, Math.min(event.toIndex, data.length));
+      const move = moveItemByKey(
+        dataSource,
+        event.key,
+        event.toIndex,
+        (item) => item.key,
+      );
+      if (!move) return;
       const bookmarks = bookmarksByUrl.current;
-      const target = bookmarks.get(dragItem.url);
+      const target = bookmarks.get(move.item.url);
       if (!target) return;
-      data.splice(toIndex, 0, dragItem);
-      const prev = data[toIndex - 1];
-      const next = data[toIndex + 1];
-      setDataSource(data);
+      setDataSource(move.items);
       await sortBrowserBookmark({
         target,
-        prev: prev ? bookmarks.get(prev.url) : undefined,
-        next: next ? bookmarks.get(next.url) : undefined,
+        prev: move.prevItem ? bookmarks.get(move.prevItem.url) : undefined,
+        next: move.nextItem ? bookmarks.get(move.nextItem.url) : undefined,
       });
     },
     [dataSource, sortBrowserBookmark],

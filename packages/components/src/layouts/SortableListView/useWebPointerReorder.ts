@@ -13,6 +13,7 @@ const ACTIVATION_DISTANCE = 5;
 const TOUCH_HOLD_MS = 120;
 const AUTOSCROLL_EDGE = 40;
 const AUTOSCROLL_SPEED = 14;
+const END_DROP_ZONE = 8;
 const HANDLE = '[data-sortable-drag-handle="true"]';
 const INTERACTIVE =
   'a[href],button,input,select,textarea,[contenteditable="true"]';
@@ -197,10 +198,32 @@ export function useWebPointerReorder(options: IUseWebPointerReorderOptions) {
 
   const updatePointer = (session: ISession) => {
     const el = scrollContainerRef.current;
-    if (!el || !session.drag) return;
-    const displacement =
-      getCoordinate(session.point) - getCoordinate(session.origin);
-    showMove(session, displacement + getScroll(el) - session.drag.startScroll);
+    const drag = session.drag;
+    if (!el || !drag) return;
+    const coordinate = getCoordinate(session.point);
+    const scroll = getScroll(el);
+    const offset =
+      coordinate - getCoordinate(session.origin) + scroll - drag.startScroll;
+    const atStart = offset < 0 && scroll <= 1;
+    const atEnd = offset > 0 && scroll >= drag.maxScroll - 1;
+    let endIndex: number | undefined;
+    // The grab point can reach the viewport edge before a wide row's center
+    // crosses the last row. Keep the end slots reachable from inside the list.
+    if (drag.maxScroll > 0 && (atStart || atEnd)) {
+      const endRow = atStart ? drag.rows[0] : drag.rows.at(-1);
+      const rect = el.getBoundingClientRect();
+      const distance = atStart
+        ? coordinate - (horizontal ? rect.left : rect.top)
+        : (horizontal ? rect.right : rect.bottom) - coordinate;
+      if (
+        endRow &&
+        !isOutside(session.point, rect) &&
+        distance <= Math.min(END_DROP_ZONE, (endRow.end - endRow.start) / 2)
+      ) {
+        endIndex = endRow.index;
+      }
+    }
+    showMove(session, offset, endIndex);
   };
 
   const tick = (session: ISession) => {

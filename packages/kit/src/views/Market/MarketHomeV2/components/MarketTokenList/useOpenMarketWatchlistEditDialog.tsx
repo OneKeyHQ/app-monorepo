@@ -19,14 +19,12 @@ import { useIntl } from 'react-intl';
 
 import type { IDialogInstance } from '@onekeyhq/components';
 import { Dialog, Toast, YStack, useTheme } from '@onekeyhq/components';
-import {
-  useMarketWatchListV2Atom,
-  useWatchListV2Actions,
-} from '@onekeyhq/kit/src/states/jotai/contexts/marketV2';
+import { useWatchListV2Actions } from '@onekeyhq/kit/src/states/jotai/contexts/marketV2';
 import { useHomeNativeListTheme } from '@onekeyhq/kit/src/views/Home/hooks/useHomeNativeListTheme';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
+import { moveItemByKey } from '@onekeyhq/shared/src/utils/sortUtils';
 import type { IMarketWatchListItemV2 } from '@onekeyhq/shared/types/market';
 
 import {
@@ -38,6 +36,7 @@ import {
   getWatchlistTokenCache,
   subscribeWatchlistTokenCache,
 } from './hooks/useMarketWatchlistTokenList';
+import { marketTokenKey } from './utils/tokenListHelpers';
 
 import type { IMarketToken } from './MarketTokenData';
 
@@ -51,14 +50,6 @@ type IWatchlistSortParams = {
   prevItem: IMarketToken | undefined;
   nextItem: IMarketToken | undefined;
 };
-
-function getWatchlistTokenKey(item: IMarketToken) {
-  if (item.assetId) return `asset:${item.assetId}`;
-  if (item.stockId) return `stock:${item.stockId}`;
-  return item.perpsCoin
-    ? `perps:${item.perpsCoin}`
-    : `${item.networkId}:${(item.address || '').toLowerCase()}:${item.isNative ? 1 : 0}`;
-}
 
 function tokenToWatchListItem(token: IMarketToken): IMarketWatchListItemV2 {
   return {
@@ -100,7 +91,7 @@ function buildWatchlistEditRow({
   fallbackBackground: string;
   badgeColor: string;
 }): IdentityRow {
-  const key = getWatchlistTokenKey(item);
+  const key = marketTokenKey(item);
   const web = !platformEnv.isNative;
   const logoUri = web
     ? item.tokenImageUri || item.tokenImageUris?.[0]
@@ -214,8 +205,7 @@ function MarketWatchlistEditDialogContent({
 
   const itemsByKeyRef = useRef<Map<string, IMarketToken>>(new Map());
   itemsByKeyRef.current = useMemo(
-    () =>
-      new Map(orderedItems.map((item) => [getWatchlistTokenKey(item), item])),
+    () => new Map(orderedItems.map((item) => [marketTokenKey(item), item])),
     [orderedItems],
   );
 
@@ -289,21 +279,14 @@ function MarketWatchlistEditDialogContent({
 
   const handleReorder = useCallback(
     (event: ReorderEvent) => {
-      const fromIndex = orderedItems.findIndex(
-        (item) => getWatchlistTokenKey(item) === event.key,
+      const move = moveItemByKey(
+        orderedItems,
+        event.key,
+        event.toIndex,
+        marketTokenKey,
       );
-      if (fromIndex < 0) {
-        return;
-      }
-      const nextItems = [...orderedItems];
-      const [dragItem] = nextItems.splice(fromIndex, 1);
-      if (!dragItem) {
-        return;
-      }
-      const toIndex = Math.max(0, Math.min(event.toIndex, nextItems.length));
-      nextItems.splice(toIndex, 0, dragItem);
-      const prevItem = nextItems[toIndex - 1];
-      const nextItem = nextItems[toIndex + 1];
+      if (!move) return;
+      const { items: nextItems, item: dragItem, prevItem, nextItem } = move;
       setOrderedItems(nextItems);
       onSort({ dragItem, prevItem, nextItem });
     },
@@ -325,10 +308,7 @@ function MarketWatchlistEditDialogContent({
 export function useOpenMarketWatchlistEditDialog() {
   const intl = useIntl();
   const dialogRef = useRef<IDialogInstance | null>(null);
-  const [watchlistState] = useMarketWatchListV2Atom();
   const actions = useWatchListV2Actions();
-  const watchlistRef = useRef<IMarketWatchListItemV2[]>([]);
-  watchlistRef.current = watchlistState.data || [];
 
   const handleRemove = useCallback(
     async (item: IMarketToken) => {

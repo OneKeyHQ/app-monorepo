@@ -39,6 +39,7 @@ import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { getMarketWatchlistKey } from '@onekeyhq/shared/src/utils/marketWatchlistIdentity';
 import { numberFormatAsRenderText } from '@onekeyhq/shared/src/utils/numberUtils';
 import { parseDexCoin } from '@onekeyhq/shared/src/utils/perpsUtils';
+import { moveItemByKey } from '@onekeyhq/shared/src/utils/sortUtils';
 import type { IMarketAssetListItem } from '@onekeyhq/shared/types/market';
 import type { IMarketStockPublicItem } from '@onekeyhq/shared/types/marketV2';
 
@@ -1418,21 +1419,22 @@ export function WebMarketTokenList({
           onScrollBegin?.();
         }}
         onReorder={(event) => {
-          const from = data.findIndex(
-            (item) => marketTokenKey(item) === event.key,
+          const move = moveItemByKey(
+            data,
+            event.key,
+            event.toIndex,
+            marketTokenKey,
           );
-          if (from < 0) return;
-          const next = [...data];
-          const [dragItem] = next.splice(from, 1);
-          next.splice(event.toIndex, 0, dragItem);
-          onDragEnd?.({
-            data: next,
+          if (!move) return;
+          const {
+            items: next,
+            item: dragItem,
             from,
-            to: event.toIndex,
-            dragItem,
-            prevItem: next[event.toIndex - 1],
-            nextItem: next[event.toIndex + 1],
-          });
+            to,
+            prevItem,
+            nextItem,
+          } = move;
+          onDragEnd?.({ data: next, from, to, dragItem, prevItem, nextItem });
         }}
         style={{ width: '100%' }}
       />
