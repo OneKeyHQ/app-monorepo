@@ -33,6 +33,9 @@ const mockControls = jest.fn<
   void,
   [ComponentProps<typeof TradingViewV2ChartControlsContainer>]
 >();
+let mockControlsConfig: ComponentProps<
+  typeof TradingViewV2ChartControlsContainer
+>['nativeChartControlsConfig'] = null;
 const mockIndicatorQuickBar = jest.fn(() => null);
 const mockSetMounted = jest.fn();
 const mockSourcePage = { hostKey: 'main', ownerKey: 'perps' };
@@ -131,7 +134,7 @@ jest.mock('./hooks', () => ({
 jest.mock('./hooks/usePerpsNativeChartControls', () => ({
   usePerpsNativeChartControls: () => ({
     reset: mockResetControls,
-    controlsProps: {},
+    controlsProps: { nativeChartControlsConfig: mockControlsConfig },
     isRestoringInterval: false,
   }),
 }));
@@ -162,6 +165,7 @@ describe('Perps chart navigation readiness', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     platformEnv.isNativeAndroid = true;
+    mockControlsConfig = null;
   });
 
   it.each([true, false])(
@@ -200,6 +204,27 @@ describe('Perps chart navigation readiness', () => {
       }
     },
   );
+
+  it('adds the page control to the toolbar once the controls are ready', () => {
+    mockControlsConfig = {
+      activeChartType: 1,
+      chartTypes: [],
+      indicators: [],
+    };
+    const control = <span />;
+    render(
+      <TradingViewPerpsV2
+        symbol="BTC"
+        userAddress={undefined}
+        enableNativeChartControls
+        mobileToolbarExtra={control}
+      />,
+    );
+    // The loading chart's settings are there until then.
+    expect(mockControls.mock.lastCall?.[0].mobileToolbarExtra).toBeUndefined();
+    markChartReady();
+    expect(mockControls.mock.lastCall?.[0].mobileToolbarExtra).toBe(control);
+  });
 
   it('keeps the Android chart and order lines ready after a same-document URL update', () => {
     render(<TradingViewPerpsV2 symbol="BTC" userAddress={undefined} />);
