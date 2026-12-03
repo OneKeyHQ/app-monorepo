@@ -226,7 +226,8 @@
     "allowlist": [
       "@onekeyhq/*",
       "@onekeyfe/*",
-      "shell-quote"
+      "shell-quote",
+      "cross-spawn"
     ],
     "blockOnFailure": true,
     "registryUrl": "https://registry.npmjs.org"
@@ -633,7 +634,7 @@
     "@onekeyfe/react-native-ble-utils": "0.1.9",
     "@isaacs/brace-expansion": "5.0.1",
     "minimatch@^10.2.2": "10.2.6",
-    "ws@^7.5.10": "7.5.11",
+    "ws@^7.5.10": "7.5.14",
     "yaml@^2.6.1": "2.9.0",
     "fast-xml-parser": "4.5.5",
     "shell-quote": "1.11.0",
@@ -696,16 +697,16 @@
     "undici@^6.22.0": "6.29.1",
     "valibot@^0.36.0": "1.2.0",
     "valibot@^0.38.0": "1.2.0",
-    "ws@7.2.3": "7.5.11",
-    "ws@7.4.6": "7.5.11",
+    "ws@7.2.3": "7.5.14",
+    "ws@7.4.6": "7.5.14",
     "ws@8.17.1": "8.21.0",
     "ws@~8.17.1": "8.21.0",
     "ws@8.18.3": "8.21.0",
     "ws@^8.18.0": "8.21.0",
     "ws@^8.18.2": "8.21.0",
-    "ws@^7": "7.5.11",
-    "ws@^7.3.1": "7.5.11",
-    "ws@^7.5.1": "7.5.11",
+    "ws@^7": "7.5.14",
+    "ws@^7.3.1": "7.5.14",
+    "ws@^7.5.1": "7.5.14",
     "ws@^8.11.0": "8.21.0",
     "ws@^8.12.1": "8.21.0",
     "ws@^8.13.0": "8.21.0",
@@ -725,7 +726,11 @@
     "minimatch@^10.1.1": "10.2.6",
     "source-map-js@^1.2.1": "1.2.2",
     "image-size@^1.0.2": "2.0.4",
-    "lavamoat-core": "18.0.5"
+    "lavamoat-core": "18.0.5",
+    "cross-spawn@^7.0.1": "7.1.0",
+    "cross-spawn@^7.0.2": "7.1.0",
+    "cross-spawn@^7.0.3": "7.1.0",
+    "cross-spawn@^7.0.6": "7.1.0"
   },
   "dependenciesMeta": {
     "@onekeyfe/electron-mac-icloud@1.2.6": {
