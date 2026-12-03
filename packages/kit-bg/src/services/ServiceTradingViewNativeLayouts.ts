@@ -1,11 +1,14 @@
 import { Mutex } from 'async-mutex';
-import { pickBy } from 'lodash';
+import { isEqual, isPlainObject, pickBy } from 'lodash';
 
 import {
   backgroundClass,
   backgroundMethod,
 } from '@onekeyhq/shared/src/background/backgroundDecorators';
-import { createTradingViewNativeLayouts } from '@onekeyhq/shared/types/tradingViewNative';
+import {
+  TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
+  createTradingViewNativeLayouts,
+} from '@onekeyhq/shared/types/tradingViewNative';
 import type {
   ITradingViewNativeLayoutNamespace,
   ITradingViewNativeLayoutSummary,
@@ -16,10 +19,26 @@ import type {
 
 import { createMapStore } from '../dbs/simple/mapStore/createMapStore';
 import { createTableStore } from '../dbs/simple/tableStore/createTableStore';
-import { marketTradingViewLayoutsAtom } from '../states/jotai/atoms/market';
-import { perpsTradingViewLayoutsAtom } from '../states/jotai/atoms/perps';
+import {
+  marketTradingViewChartSettingsPersistAtom,
+  marketTradingViewIndicatorSettingsPersistAtom,
+  marketTradingViewLayoutsAtom,
+} from '../states/jotai/atoms/market';
+import {
+  perpsTradingViewChartSettingsPersistAtom,
+  perpsTradingViewIndicatorSettingsPersistAtom,
+  perpsTradingViewLayoutsAtom,
+  perpsTradingViewMultiChartPersistAtom,
+} from '../states/jotai/atoms/perps';
+import {
+  buildJotaiStorageKey,
+  onekeyJotaiStorage,
+} from '../states/jotai/jotaiStorage';
 
 import ServiceBase from './ServiceBase';
+
+import type { IAtomNameKeys } from '../states/jotai/atomNames';
+import type { JotaiCrossAtom } from '../states/jotai/utils/JotaiCrossAtom';
 
 type ILayoutRow = {
   /** `<namespace>:<layout id>` */
@@ -70,6 +89,43 @@ function getLayoutsAtom(namespace: ITradingViewNativeLayoutNamespace) {
   return namespace === 'perps'
     ? perpsTradingViewLayoutsAtom
     : marketTradingViewLayoutsAtom;
+}
+
+type IChartStateAtom = JotaiCrossAtom<() => any>;
+
+// The chart state an opened layout writes that each web tab holds in memory
+// of its own. Intervals, pane heights and drawings are read from storage as
+// the charts mount.
+function getChartStateAtoms(
+  namespace: ITradingViewNativeLayoutNamespace,
+): IChartStateAtom[] {
+  return namespace === 'perps'
+    ? [
+        perpsTradingViewChartSettingsPersistAtom,
+        perpsTradingViewIndicatorSettingsPersistAtom,
+        perpsTradingViewMultiChartPersistAtom,
+      ]
+    : [
+        marketTradingViewChartSettingsPersistAtom,
+        marketTradingViewIndicatorSettingsPersistAtom,
+      ];
+}
+
+/** Reads an atom back from storage, as `jotaiInit` reads it at start. */
+async function reloadPersistedAtom(crossAtom: IChartStateAtom) {
+  const stored: unknown = await onekeyJotaiStorage.getItem(
+    buildJotaiStorageKey(crossAtom.name as IAtomNameKeys),
+    undefined,
+  );
+  if (stored === undefined || stored === null) return;
+  const { initialValue } = (await crossAtom.ready()) as {
+    initialValue?: unknown;
+  };
+  const next =
+    isPlainObject(stored) && isPlainObject(initialValue)
+      ? { ...(initialValue as object), ...(stored as object) }
+      : stored;
+  if (!isEqual(await crossAtom.get(), next)) await crossAtom.set(next);
 }
 
 function isLayoutNamespace(
@@ -148,6 +204,14 @@ class ServiceTradingViewNativeLayouts extends ServiceBase {
 
   private changesChannel: BroadcastChannel | undefined;
 
+  // What this background last read or stored of each namespace's settings.
+  // A stored value that differs was changed by another tab since; this
+  // tab's own change on its way to storage is not.
+  private readonly knownSettings = new Map<
+    ITradingViewNativeLayoutNamespace,
+    ITradingViewNativeLayoutsSettings
+  >();
+
   private async readLayouts(
     namespace: ITradingViewNativeLayoutNamespace,
   ): Promise<ITradingViewNativeLayouts> {
@@ -178,6 +242,10 @@ class ServiceTradingViewNativeLayouts extends ServiceBase {
       } catch {
         // Charts wait for the list; an unreadable one opens the default.
       }
+      this.knownSettings.set(namespace, {
+        activeLayoutId: layouts.activeLayoutId,
+        autoSave: layouts.autoSave,
+      });
       await atom.set(layouts);
       this.getChangesChannel();
     });
@@ -214,6 +282,8 @@ class ServiceTradingViewNativeLayouts extends ServiceBase {
           ...(await settingsStore.get(namespace)),
           ...settings,
         });
+        const known = this.knownSettings.get(namespace);
+        if (known) this.knownSettings.set(namespace, { ...known, ...settings });
       }
     });
     this.getChangesChannel()?.postMessage(namespace);
@@ -231,19 +301,45 @@ class ServiceTradingViewNativeLayouts extends ServiceBase {
   }
 
   /**
-   * Takes the list another page saved. The open layout, autosave and the
-   * revision stay this page's; so does the open layout if the other page
-   * deleted it.
+   * Takes what another tab saved. A layout it opened opens here too, as on
+   * extension pages sharing one background: this tab reads back the chart
+   * state the other tab wrote for it, and the charts remount on it keeping
+   * their symbols. Otherwise the open layout stays this tab's, also if the
+   * other tab deleted it.
    */
   private async refreshLayouts(namespace: ITradingViewNativeLayoutNamespace) {
     await this.mutex.runExclusive(async () => {
       const atom = getLayoutsAtom(namespace);
       const current = await atom.get();
       if (!current) return;
-      let saved: ITradingViewNativeLayoutSummary[];
+      let saved: ITradingViewNativeLayouts;
       try {
-        saved = (await this.readLayouts(namespace)).layouts;
+        saved = await this.readLayouts(namespace);
       } catch {
+        return;
+      }
+      const known = this.knownSettings.get(namespace) ?? current;
+      this.knownSettings.set(namespace, {
+        activeLayoutId: saved.activeLayoutId,
+        autoSave: saved.autoSave,
+      });
+      const autoSave =
+        saved.autoSave === known.autoSave ? current.autoSave : saved.autoSave;
+      const opened =
+        saved.activeLayoutId !== known.activeLayoutId &&
+        saved.activeLayoutId !== current.activeLayoutId &&
+        (saved.activeLayoutId === TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID ||
+          saved.layouts.some((layout) => layout.id === saved.activeLayoutId));
+      if (opened) {
+        for (const chartStateAtom of getChartStateAtoms(namespace)) {
+          await reloadPersistedAtom(chartStateAtom);
+        }
+        await atom.set({
+          activeLayoutId: saved.activeLayoutId,
+          autoSave,
+          layouts: saved.layouts,
+          revision: current.revision + 1,
+        });
         return;
       }
       const active = current.layouts.find(
@@ -251,10 +347,11 @@ class ServiceTradingViewNativeLayouts extends ServiceBase {
       );
       await atom.set({
         ...current,
+        autoSave,
         layouts:
-          active && !saved.some((layout) => layout.id === active.id)
-            ? [...saved, active]
-            : saved,
+          active && !saved.layouts.some((layout) => layout.id === active.id)
+            ? [...saved.layouts, active]
+            : saved.layouts,
       });
     });
   }

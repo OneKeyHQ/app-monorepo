@@ -238,6 +238,13 @@ under separate owners:
     iOS/Android, which show no layouts menu, skip it. A page stores only the
     fields each step changed, so another web tab's older list cannot drop
     layouts; a save tells the other tabs' backgrounds to read the list again.
+    Web tabs and desktop windows share the chart state in storage but hold
+    its atoms each, so a layout one of them opens opens in the others too, as
+    on extension pages sharing one background: they read back the chart
+    settings, indicators and split view it wrote, keep their own symbol, and
+    their charts remount on it. The bg service loads lazily, with the pages
+    that use layouts; the layout dialogs and the CSV export load on the
+    press that needs them.
     Drawings are no part of the snapshot:
     each layout keeps its own under storage keys of its own, per token, and
     the default layout, which the state saved before layouts existed became,

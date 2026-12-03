@@ -56,25 +56,62 @@ jest.mock('../dbs/simple/mapStore/createMapStore', () => {
   };
 });
 
-function mockCreateAtomHolder() {
-  let value: unknown = null;
+function mockCreateAtomHolder(name: string, initialValue: unknown = null) {
+  let value: unknown = initialValue;
   return {
+    name,
+    ready: async () => ({ initialValue }),
     get: async () => value,
-    set: async (next: unknown) => {
+    set: jest.fn(async (next: unknown) => {
       value = next;
-    },
+    }),
     reset: () => {
-      value = null;
+      value = initialValue;
     },
   };
 }
 
 jest.mock('../states/jotai/atoms/perps', () => ({
-  perpsTradingViewLayoutsAtom: mockCreateAtomHolder(),
+  perpsTradingViewLayoutsAtom: mockCreateAtomHolder(
+    'perpsTradingViewLayoutsAtom',
+  ),
+  perpsTradingViewChartSettingsPersistAtom: mockCreateAtomHolder(
+    'perpsTradingViewChartSettingsPersistAtom',
+    { theme: 'default', volume: true },
+  ),
+  perpsTradingViewIndicatorSettingsPersistAtom: mockCreateAtomHolder(
+    'perpsTradingViewIndicatorSettingsPersistAtom',
+    { mainIndicators: [] },
+  ),
+  perpsTradingViewMultiChartPersistAtom: mockCreateAtomHolder(
+    'perpsTradingViewMultiChartPersistAtom',
+    { preset: '1', panels: {} },
+  ),
 }));
 jest.mock('../states/jotai/atoms/market', () => ({
-  marketTradingViewLayoutsAtom: mockCreateAtomHolder(),
+  marketTradingViewLayoutsAtom: mockCreateAtomHolder(
+    'marketTradingViewLayoutsAtom',
+  ),
+  marketTradingViewChartSettingsPersistAtom: mockCreateAtomHolder(
+    'marketTradingViewChartSettingsPersistAtom',
+  ),
+  marketTradingViewIndicatorSettingsPersistAtom: mockCreateAtomHolder(
+    'marketTradingViewIndicatorSettingsPersistAtom',
+  ),
 }));
+
+// The persisted atoms another tab wrote, by storage key.
+jest.mock('../states/jotai/jotaiStorage', () => {
+  const stored = new Map<string, unknown>();
+  return {
+    stored,
+    buildJotaiStorageKey: (name: string) => `g_states_v5:${name}`,
+    onekeyJotaiStorage: {
+      getItem: async (key: string, initialValue: unknown) =>
+        stored.get(key) ?? initialValue,
+    },
+  };
+});
 
 const { rows, failures } = jest.requireMock<{
   rows: Map<string, Record<string, unknown>>;
@@ -83,9 +120,13 @@ const { rows, failures } = jest.requireMock<{
 const { entries } = jest.requireMock<{ entries: Map<string, unknown> }>(
   '../dbs/simple/mapStore/createMapStore',
 );
-const perpsAtom = jest.requireMock<{
-  perpsTradingViewLayoutsAtom: ReturnType<typeof mockCreateAtomHolder>;
-}>('../states/jotai/atoms/perps').perpsTradingViewLayoutsAtom;
+const perpsAtoms = jest.requireMock<
+  Record<string, ReturnType<typeof mockCreateAtomHolder>>
+>('../states/jotai/atoms/perps');
+const perpsAtom = perpsAtoms.perpsTradingViewLayoutsAtom;
+const { stored: jotaiStored } = jest.requireMock<{
+  stored: Map<string, unknown>;
+}>('../states/jotai/jotaiStorage');
 
 // Another web tab's background, connected over one in-memory channel.
 class FakeBroadcastChannel {
@@ -135,7 +176,11 @@ beforeEach(() => {
   rows.clear();
   entries.clear();
   failures.list = 0;
-  perpsAtom.reset();
+  jotaiStored.clear();
+  for (const holder of Object.values(perpsAtoms)) {
+    holder.reset();
+    holder.set.mockClear();
+  }
   FakeBroadcastChannel.open.clear();
   globalThis.BroadcastChannel =
     FakeBroadcastChannel as unknown as typeof BroadcastChannel;
@@ -318,5 +363,84 @@ describe('ServiceTradingViewNativeLayouts', () => {
         { id: 'open', name: 'Open here', createdAt: 1, updatedAt: 1 },
       ],
     });
+  });
+
+  it('opens a layout another tab opened, with the chart state it wrote', async () => {
+    seedRow({ namespace: 'perps', id: 'a', createdAt: 1, updatedAt: 1 });
+    seedRow({ namespace: 'perps', id: 'b', createdAt: 2, updatedAt: 2 });
+    entries.set('perps', { activeLayoutId: 'a', autoSave: true });
+    const thisTab = createService();
+    await thisTab.loadLayouts('perps');
+
+    // The other tab writes layout b's chart state, then stores b as open.
+    jotaiStored.set('g_states_v5:perpsTradingViewChartSettingsPersistAtom', {
+      theme: 'b',
+    });
+    jotaiStored.set('g_states_v5:perpsTradingViewMultiChartPersistAtom', {
+      preset: '2h',
+      panels: {},
+    });
+    await createService().saveLayoutChanges('perps', {
+      settings: { activeLayoutId: 'b' },
+    });
+    await flush();
+
+    expect(await readPerps()).toMatchObject({
+      activeLayoutId: 'b',
+      revision: 1,
+    });
+    expect(
+      await perpsAtoms.perpsTradingViewChartSettingsPersistAtom.get(),
+    ).toEqual({ theme: 'b', volume: true });
+    expect(
+      await perpsAtoms.perpsTradingViewMultiChartPersistAtom.get(),
+    ).toEqual({ preset: '2h', panels: {} });
+    // Nothing stored for it: the indicators stay as they are.
+    expect(
+      perpsAtoms.perpsTradingViewIndicatorSettingsPersistAtom.set,
+    ).not.toHaveBeenCalled();
+  });
+
+  it('keeps a layout it opened itself while another tab saves', async () => {
+    seedRow({ namespace: 'perps', id: 'a', createdAt: 1, updatedAt: 1 });
+    seedRow({ namespace: 'perps', id: 'b', createdAt: 2, updatedAt: 2 });
+    entries.set('perps', { activeLayoutId: 'a', autoSave: true });
+    const thisTab = createService();
+    await thisTab.loadLayouts('perps');
+    await perpsAtom.set({ ...(await readPerps()), activeLayoutId: 'b' });
+    await thisTab.saveLayoutChanges('perps', {
+      settings: { activeLayoutId: 'b' },
+    });
+
+    await createService().saveLayoutChanges('perps', {
+      layouts: [
+        {
+          layout: { id: 'b', createdAt: 2, updatedAt: 9 },
+          fields: ['updatedAt'],
+        },
+      ],
+    });
+    await flush();
+
+    expect(await readPerps()).toMatchObject({
+      activeLayoutId: 'b',
+      revision: 0,
+    });
+    expect(
+      perpsAtoms.perpsTradingViewChartSettingsPersistAtom.set,
+    ).not.toHaveBeenCalled();
+  });
+
+  it('takes autosave another tab turned off', async () => {
+    entries.set('perps', { activeLayoutId: 'default', autoSave: true });
+    const thisTab = createService();
+    await thisTab.loadLayouts('perps');
+
+    await createService().saveLayoutChanges('perps', {
+      settings: { autoSave: false },
+    });
+    await flush();
+
+    expect(await readPerps()).toMatchObject({ autoSave: false, revision: 0 });
   });
 });
