@@ -94,6 +94,7 @@ import { ExportDiagnosticLogsListItem } from './exportLogs/ExportDiagnosticLogsL
 import { OFFICIAL_CHANNELS_SEARCH_KEYWORDS } from './officialChannels';
 import { getSettingsDisplayTitle } from './settingsDisplay';
 import { SETTINGS_SIDEBAR_ORDER } from './settingsRootLayout';
+import { SETTINGS_CONTACT_US_ITEM_ID } from './settingsSearchUtils';
 // import { OneKeyIdSubSettings } from './OneKeyIdSubSettings';
 // import { OneKeyIdTabItem } from './OneKeyIdTabItem';
 import { SubSearchSettings } from './SubSettings';
@@ -1038,7 +1039,7 @@ export const useSettingsConfig: () => ISettingsConfig = () => {
               },
             },
             {
-              id: 'contact-us',
+              id: SETTINGS_CONTACT_US_ITEM_ID,
               icon: 'HelpSupportOutline',
               title: intl.formatMessage({
                 id: ETranslations.global_contact_us,
