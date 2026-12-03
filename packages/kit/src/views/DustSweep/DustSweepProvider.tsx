@@ -198,7 +198,26 @@ function useDustSweepController(params: IDustSweepRouteParams) {
       ),
     [selectableNetworks],
   );
-  const defaultNetwork = visibleNetworks[0];
+  // A network whose assets failed to load has nothing to select, though its
+  // cached balance may still rank it first.
+  const loadedNetworks = visibleNetworks.filter(
+    (entry) => !data.failedNetworkIds?.includes(entry.network.networkId),
+  );
+  // The Home banner's network leads while its assets loaded and it still has
+  // something selected by default under the current amount setting; otherwise
+  // the first network that loaded, and the cached order only if none did.
+  const defaultNetwork =
+    loadedNetworks.find(
+      (entry) =>
+        entry.network.networkId === params.preferredNetworkId &&
+        filterDustSweepCandidates(
+          entry.tokens,
+          threshold,
+          includeHidden,
+        ).visible.some(isDefaultSelected),
+    ) ??
+    loadedNetworks[0] ??
+    visibleNetworks[0];
   const chosenNetwork = networks.find(
     (entry) => entry.network.networkId === networkId,
   );

@@ -53,7 +53,11 @@ function ClaimItem({
 
   return (
     <XStack alignItems="center" gap="$3" py="$2">
-      <Token size="md" tokenImageUri={item.token.logoURI} />
+      <Token
+        size="md"
+        tokenImageUri={item.token.logoURI}
+        symbol={item.token.symbol}
+      />
       <YStack flex={1} gap="$0.5">
         <EarnText text={item.title} size="$bodyMdMedium" color="$text" />
         {item.description ? (
@@ -135,7 +139,11 @@ function UnclaimableItem({ item }: IUnclaimableItemProps) {
 
   return (
     <XStack alignItems="center" gap="$3" py="$2">
-      <Token size="md" tokenImageUri={item.token.logoURI} />
+      <Token
+        size="md"
+        tokenImageUri={item.token.logoURI}
+        symbol={item.token.symbol}
+      />
       <YStack flex={1} gap="$0.5">
         <EarnText text={item.title} size="$bodyMdMedium" color="$text" />
         {item.description ? (
