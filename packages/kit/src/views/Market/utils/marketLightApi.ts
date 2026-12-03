@@ -571,7 +571,12 @@ const fetchMarketBannerListCached = memoizee(
     markMarketPerf('market-light-api-banner-list-end', {
       count: data.length,
     });
-    return data;
+    return data.map((item) => ({
+      ...item,
+      tokens: item.tokens?.filter(
+        ({ networkId }) => !isXmrUnavailableOnWeb(networkId),
+      ),
+    }));
   },
   {
     maxAge: timerUtils.getTimeDurationMs({ seconds: 5 }),
@@ -595,7 +600,7 @@ const fetchMarketBannerTokenListCached = memoizee(
       },
     );
     return response.data.data.list.filter(
-      ({ networkId }) => !isXmrUnavailableOnWeb(networkId),
+      ({ networkId, chainId }) => !isXmrUnavailableOnWeb(networkId || chainId),
     );
   },
   { maxAge: timerUtils.getTimeDurationMs({ seconds: 5 }), promise: true },
