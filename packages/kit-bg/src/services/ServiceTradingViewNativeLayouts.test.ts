@@ -1,0 +1,322 @@
+import {
+  TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
+  createTradingViewNativeLayouts,
+} from '@onekeyhq/shared/types/tradingViewNative';
+import type { ITradingViewNativeLayouts } from '@onekeyhq/shared/types/tradingViewNative';
+
+import ServiceTradingViewNativeLayouts from './ServiceTradingViewNativeLayouts';
+
+jest.mock('@onekeyhq/shared/src/background/backgroundDecorators', () => ({
+  backgroundClass: () => (target: unknown) => target,
+  backgroundMethod:
+    () => (_target: unknown, _key: string, descriptor: unknown) =>
+      descriptor,
+  backgroundMethodForDev:
+    () => (_target: unknown, _key: string, descriptor: unknown) =>
+      descriptor,
+}));
+
+jest.mock('../dbs/simple/tableStore/createTableStore', () => {
+  const { OneKeyLocalError } = jest.requireActual<
+    typeof import('@onekeyhq/shared/src/errors')
+  >('@onekeyhq/shared/src/errors');
+  const rows = new Map<string, Record<string, unknown>>();
+  const failures = { list: 0 };
+  return {
+    rows,
+    failures,
+    createTableStore: () => ({
+      list: async () => {
+        if (failures.list > 0) {
+          failures.list -= 1;
+          throw new OneKeyLocalError('unreadable');
+        }
+        return [...rows.values()].map((row) => ({ ...row }));
+      },
+      upsertMany: async (items: Array<Record<string, unknown>>) => {
+        for (const item of items) rows.set(String(item.key), { ...item });
+      },
+      deleteById: async (id: string) => {
+        rows.delete(id);
+      },
+    }),
+  };
+});
+
+jest.mock('../dbs/simple/mapStore/createMapStore', () => {
+  const entries = new Map<string, unknown>();
+  return {
+    entries,
+    createMapStore: () => ({
+      get: async (key: string) => entries.get(key),
+      set: async (key: string, value: unknown) => {
+        entries.set(key, value);
+      },
+    }),
+  };
+});
+
+function mockCreateAtomHolder() {
+  let value: unknown = null;
+  return {
+    get: async () => value,
+    set: async (next: unknown) => {
+      value = next;
+    },
+    reset: () => {
+      value = null;
+    },
+  };
+}
+
+jest.mock('../states/jotai/atoms/perps', () => ({
+  perpsTradingViewLayoutsAtom: mockCreateAtomHolder(),
+}));
+jest.mock('../states/jotai/atoms/market', () => ({
+  marketTradingViewLayoutsAtom: mockCreateAtomHolder(),
+}));
+
+const { rows, failures } = jest.requireMock<{
+  rows: Map<string, Record<string, unknown>>;
+  failures: { list: number };
+}>('../dbs/simple/tableStore/createTableStore');
+const { entries } = jest.requireMock<{ entries: Map<string, unknown> }>(
+  '../dbs/simple/mapStore/createMapStore',
+);
+const perpsAtom = jest.requireMock<{
+  perpsTradingViewLayoutsAtom: ReturnType<typeof mockCreateAtomHolder>;
+}>('../states/jotai/atoms/perps').perpsTradingViewLayoutsAtom;
+
+// Another web tab's background, connected over one in-memory channel.
+class FakeBroadcastChannel {
+  static open = new Set<FakeBroadcastChannel>();
+
+  onmessage: ((event: { data: unknown }) => void) | null = null;
+
+  constructor(readonly name: string) {
+    FakeBroadcastChannel.open.add(this);
+  }
+
+  postMessage(data: unknown) {
+    for (const channel of FakeBroadcastChannel.open) {
+      if (channel !== this && channel.name === this.name) {
+        channel.onmessage?.({ data });
+      }
+    }
+  }
+
+  close() {
+    FakeBroadcastChannel.open.delete(this);
+  }
+}
+
+const createService = () =>
+  new ServiceTradingViewNativeLayouts({ backgroundApi: {} });
+
+const readPerps = async () =>
+  (await perpsAtom.get()) as ITradingViewNativeLayouts | null;
+
+// Lets the queued background work, e.g. a refresh, run.
+const flush = () =>
+  new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
+
+function seedRow(row: Record<string, unknown>) {
+  rows.set(`${String(row.namespace)}:${String(row.id)}`, {
+    key: `${String(row.namespace)}:${String(row.id)}`,
+    ...row,
+  });
+}
+
+const originalBroadcastChannel = globalThis.BroadcastChannel;
+
+beforeEach(() => {
+  rows.clear();
+  entries.clear();
+  failures.list = 0;
+  perpsAtom.reset();
+  FakeBroadcastChannel.open.clear();
+  globalThis.BroadcastChannel =
+    FakeBroadcastChannel as unknown as typeof BroadcastChannel;
+});
+
+afterAll(() => {
+  globalThis.BroadcastChannel = originalBroadcastChannel;
+});
+
+describe('ServiceTradingViewNativeLayouts', () => {
+  it('reads its namespace into the atom once, in the order made', async () => {
+    seedRow({
+      namespace: 'perps',
+      id: 'b',
+      name: 'B',
+      createdAt: 2,
+      updatedAt: 2,
+    });
+    seedRow({
+      namespace: 'perps',
+      id: 'a',
+      name: 'A',
+      createdAt: 1,
+      updatedAt: 3,
+      symbols: JSON.stringify(['BTC', 'ETH']),
+    });
+    seedRow({
+      namespace: 'market',
+      id: 'c',
+      name: 'C',
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    entries.set('perps', { activeLayoutId: 'b', autoSave: false });
+    const service = createService();
+
+    await service.loadLayouts('perps');
+    expect(await readPerps()).toEqual({
+      activeLayoutId: 'b',
+      autoSave: false,
+      revision: 0,
+      layouts: [
+        {
+          id: 'a',
+          name: 'A',
+          createdAt: 1,
+          updatedAt: 3,
+          symbols: ['BTC', 'ETH'],
+        },
+        { id: 'b', name: 'B', createdAt: 2, updatedAt: 2 },
+      ],
+    });
+
+    rows.clear();
+    await service.loadLayouts('perps');
+    expect((await readPerps())?.layouts).toHaveLength(2);
+  });
+
+  it('opens the default layout when storage cannot be read', async () => {
+    failures.list = 1;
+    await createService().loadLayouts('perps');
+    expect(await readPerps()).toEqual(createTradingViewNativeLayouts());
+  });
+
+  it('stores only the fields a page changed', async () => {
+    seedRow({
+      namespace: 'perps',
+      id: 'a',
+      name: 'Renamed elsewhere',
+      createdAt: 1,
+      updatedAt: 1,
+      symbols: JSON.stringify(['BTC']),
+    });
+    seedRow({
+      namespace: 'perps',
+      id: 'gone',
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    seedRow({
+      namespace: 'market',
+      id: 'a',
+      name: 'Market',
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    entries.set('perps', { activeLayoutId: 'a', autoSave: true });
+
+    await createService().saveLayoutChanges('perps', {
+      layouts: [
+        {
+          // An older copy: its name is not one of the changed fields.
+          layout: {
+            id: 'a',
+            name: 'Old name',
+            createdAt: 1,
+            updatedAt: 5,
+            interval: '1h',
+          },
+          fields: ['updatedAt', 'interval', 'symbols'],
+        },
+        {
+          layout: {
+            id: TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
+            createdAt: 0,
+            updatedAt: 4,
+            symbols: ['ETH'],
+          },
+        },
+      ],
+      deletedLayoutIds: ['gone'],
+      settings: { autoSave: false },
+    });
+
+    expect(Object.fromEntries(rows)).toEqual({
+      'perps:a': {
+        key: 'perps:a',
+        namespace: 'perps',
+        id: 'a',
+        name: 'Renamed elsewhere',
+        createdAt: 1,
+        updatedAt: 5,
+        interval: '1h',
+      },
+      [`perps:${TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID}`]: {
+        key: `perps:${TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID}`,
+        namespace: 'perps',
+        id: TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
+        createdAt: 0,
+        updatedAt: 4,
+        symbols: JSON.stringify(['ETH']),
+      },
+      'market:a': {
+        key: 'market:a',
+        namespace: 'market',
+        id: 'a',
+        name: 'Market',
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    });
+    expect(entries.get('perps')).toEqual({
+      activeLayoutId: 'a',
+      autoSave: false,
+    });
+  });
+
+  it("takes another page's list and keeps this page's open layout", async () => {
+    seedRow({
+      namespace: 'perps',
+      id: 'open',
+      name: 'Open here',
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    const thisPage = createService();
+    await thisPage.loadLayouts('perps');
+    await perpsAtom.set({
+      ...(await readPerps()),
+      activeLayoutId: 'open',
+      revision: 2,
+    });
+
+    // The other page deletes the layout open here and adds one.
+    const otherPage = createService();
+    await otherPage.saveLayoutChanges('perps', {
+      layouts: [
+        { layout: { id: 'new', name: 'New', createdAt: 2, updatedAt: 2 } },
+      ],
+      deletedLayoutIds: ['open'],
+    });
+    await flush();
+
+    expect(await readPerps()).toEqual({
+      activeLayoutId: 'open',
+      autoSave: true,
+      revision: 2,
+      layouts: [
+        { id: 'new', name: 'New', createdAt: 2, updatedAt: 2 },
+        { id: 'open', name: 'Open here', createdAt: 1, updatedAt: 1 },
+      ],
+    });
+  });
+});

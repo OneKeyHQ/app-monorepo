@@ -1,3 +1,5 @@
+import { isEqual } from 'lodash';
+
 import {
   TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
   createTradingViewNativeLayouts,
@@ -5,7 +7,10 @@ import {
 } from '@onekeyhq/shared/types/tradingViewNative';
 import type {
   ITradingViewNativeLayoutSummary,
+  ITradingViewNativeLayoutSummaryField,
   ITradingViewNativeLayouts,
+  ITradingViewNativeLayoutsChanges,
+  ITradingViewNativeLayoutsSettings,
 } from '@onekeyhq/shared/types/tradingViewNative';
 
 export const TRADING_VIEW_NATIVE_LAYOUT_NAME_MAX_LENGTH = 64;
@@ -267,6 +272,57 @@ export function openTradingViewNativeLayout(
     layouts: listed.layouts.map((layout) =>
       layout.id === id ? { ...layout, openedAt: now } : layout,
     ),
+  };
+}
+
+const SUMMARY_FIELDS: ITradingViewNativeLayoutSummaryField[] = [
+  'name',
+  'createdAt',
+  'updatedAt',
+  'openedAt',
+  'symbols',
+  'interval',
+];
+
+/**
+ * What `next` changed of `previous`, to store: a layout with the fields it
+ * changed, so a page with an older list, e.g. another web tab, does not write
+ * back what other pages changed. Undefined when nothing changed.
+ */
+export function getTradingViewNativeLayoutsChanges(
+  previous: ITradingViewNativeLayouts,
+  next: ITradingViewNativeLayouts,
+): ITradingViewNativeLayoutsChanges | undefined {
+  const before = new Map(previous.layouts.map((layout) => [layout.id, layout]));
+  const layouts: NonNullable<ITradingViewNativeLayoutsChanges['layouts']> = [];
+  for (const layout of next.layouts) {
+    const old = before.get(layout.id);
+    const fields = SUMMARY_FIELDS.filter(
+      (field) => !isEqual(old?.[field], layout[field]),
+    );
+    if (!old) layouts.push({ layout });
+    else if (fields.length) layouts.push({ layout, fields });
+  }
+  const kept = new Set(next.layouts.map((layout) => layout.id));
+  const deletedLayoutIds = previous.layouts
+    .filter((layout) => !kept.has(layout.id))
+    .map((layout) => layout.id);
+  const settings: Partial<ITradingViewNativeLayoutsSettings> = {};
+  if (next.activeLayoutId !== previous.activeLayoutId) {
+    settings.activeLayoutId = next.activeLayoutId;
+  }
+  if (next.autoSave !== previous.autoSave) settings.autoSave = next.autoSave;
+  if (
+    !layouts.length &&
+    !deletedLayoutIds.length &&
+    !Object.keys(settings).length
+  ) {
+    return undefined;
+  }
+  return {
+    ...(layouts.length ? { layouts } : {}),
+    ...(deletedLayoutIds.length ? { deletedLayoutIds } : {}),
+    ...(Object.keys(settings).length ? { settings } : {}),
   };
 }
 

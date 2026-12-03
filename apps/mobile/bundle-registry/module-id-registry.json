@@ -22254,6 +22254,7 @@
     "packages/kit-bg/src/services/ServiceThirdPartyHardware/index.ts": 10662,
     "packages/kit-bg/src/services/ServiceToken.ts": 3013,
     "packages/kit-bg/src/services/ServiceTokenViewModel.ts": 16649,
+    "packages/kit-bg/src/services/ServiceTradingViewNativeLayouts.ts": 7749,
     "packages/kit-bg/src/services/ServiceTransaction/ServiceTransaction.ts": 18221,
     "packages/kit-bg/src/services/ServiceTransaction/index.ts": 2661,
     "packages/kit-bg/src/services/ServiceTravelMode.ts": 5677,

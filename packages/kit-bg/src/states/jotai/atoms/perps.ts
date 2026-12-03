@@ -37,7 +37,6 @@ import {
   type ITradingViewNativeMultiChartLayout,
   createPerpsTradingViewNativeIndicatorSettings,
   createTradingViewNativeChartSettings,
-  createTradingViewNativeLayouts,
   createTradingViewNativeMultiChartLayout,
 } from '@onekeyhq/shared/types/tradingViewNative';
 import type {
@@ -80,15 +79,15 @@ export const {
   initialValue: createTradingViewNativeMultiChartLayout(),
 });
 
-// The saved chart layouts of Perps and which one is open. Each layout's state
-// is stored on its own; see the chart's `layouts` module.
+// The saved chart layouts of Perps and which one is open; null until
+// ServiceTradingViewNativeLayouts reads them from their own stores. Each
+// layout's chart state is stored on its own; see the chart's `layouts` module.
 export const {
-  target: perpsTradingViewLayoutsPersistAtom,
-  use: usePerpsTradingViewLayoutsPersistAtom,
-} = globalAtom<ITradingViewNativeLayouts>({
-  persist: true,
-  name: EAtomNames.perpsTradingViewLayoutsPersistAtom,
-  initialValue: createTradingViewNativeLayouts(),
+  target: perpsTradingViewLayoutsAtom,
+  use: usePerpsTradingViewLayoutsAtom,
+} = globalAtom<ITradingViewNativeLayouts | null>({
+  name: EAtomNames.perpsTradingViewLayoutsAtom,
+  initialValue: null,
 });
 
 // Shared by Market entries and Web Perps, including expanded extension windows.

@@ -134,7 +134,7 @@ function TradingViewNativeOpenLayoutDialogContent({
   const intl = useIntl();
   // Read here rather than handed over: the list follows deletions and
   // changes another page makes while the dialog is open.
-  const [storedLayouts] = useTradingViewNativeLayouts(namespace);
+  const { storedLayouts } = useTradingViewNativeLayouts(namespace);
   const layouts = useMemo(
     () => normalizeTradingViewNativeLayouts(storedLayouts),
     [storedLayouts],

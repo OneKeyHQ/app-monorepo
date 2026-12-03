@@ -343,8 +343,8 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => {
       () => Promise.resolve(),
     ] as const;
   return {
-    usePerpsTradingViewLayoutsPersistAtom: useLayouts,
-    useMarketTradingViewLayoutsPersistAtom: useLayouts,
+    usePerpsTradingViewLayoutsAtom: useLayouts,
+    useMarketTradingViewLayoutsAtom: useLayouts,
     usePerpsTradingViewChartSettingsPersistAtom: () =>
       React.useState(tradingViewNative.createTradingViewNativeChartSettings),
     usePerpsTradingViewIndicatorSettingsPersistAtom: () =>

@@ -130,12 +130,23 @@ jest.mock('../useTradingViewNativeSettings', () => {
 });
 
 jest.mock('./useTradingViewNativeLayouts', () => ({
-  useTradingViewNativeLayouts: () =>
-    jest
+  useTradingViewNativeLayouts: () => {
+    const [storedLayouts, setStoredLayouts] = jest
       .requireMock<{
         stores: { layouts: { use: () => readonly [unknown, unknown] } };
       }>('../useTradingViewNativeSettings')
-      .stores.layouts.use(),
+      .stores.layouts.use();
+    return { loaded: true, storedLayouts, setStoredLayouts };
+  },
+}));
+
+jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
+  __esModule: true,
+  default: {
+    serviceTradingViewNativeLayouts: {
+      saveLayoutChanges: jest.fn(() => Promise.resolve()),
+    },
+  },
 }));
 
 type IStore<T> = {
@@ -154,6 +165,13 @@ const mockStores = jest.requireMock<{
 const mockStorage = jest.requireMock<{
   default: { store: Map<string, string>; syncStore: Map<string, unknown> };
 }>('@onekeyhq/shared/src/storage/appStorage').default;
+
+const mockSaveLayoutChanges = jest.requireMock<{
+  default: {
+    serviceTradingViewNativeLayouts: { saveLayoutChanges: jest.Mock };
+  };
+}>('@onekeyhq/kit/src/background/instance/backgroundApiProxy').default
+  .serviceTradingViewNativeLayouts.saveLayoutChanges;
 
 const mockConfirm = jest.requireMock<{
   confirmTradingViewNativeLayoutUnsavedChanges: jest.Mock;
@@ -305,6 +323,7 @@ beforeEach(() => {
   mockStorage.store.clear();
   mockStorage.syncStore.clear();
   mockConfirm.mockReset();
+  mockSaveLayoutChanges.mockClear();
   void mockStores.chartSettings.set(createTradingViewNativeChartSettings());
   void mockStores.indicatorSettings.set(
     createPerpsTradingViewNativeIndicatorSettings(),
@@ -765,5 +784,43 @@ describe('TradingViewNativeLayoutsProvider', () => {
     expect(getController().getLayoutName(getController().activeLayout)).toBe(
       'Main chart',
     );
+  });
+
+  it('stores each step with only the fields it changed', async () => {
+    renderProvider();
+    await waitForSave(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID);
+    await waitFor(() =>
+      expect(mockSaveLayoutChanges).toHaveBeenCalledWith('perps', {
+        layouts: [
+          {
+            layout: expect.objectContaining({
+              id: TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
+              symbols: ['BTC'],
+            }),
+          },
+        ],
+      }),
+    );
+    await act(async () => {
+      await getController().renameLayout(
+        TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
+        'Main',
+      );
+      await getController().setAutoSave(false);
+    });
+    expect(mockSaveLayoutChanges.mock.calls.slice(-2)).toEqual([
+      [
+        'perps',
+        {
+          layouts: [
+            {
+              layout: expect.objectContaining({ name: 'Main' }),
+              fields: ['name'],
+            },
+          ],
+        },
+      ],
+      ['perps', { settings: { autoSave: false } }],
+    ]);
   });
 });

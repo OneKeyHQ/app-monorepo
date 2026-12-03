@@ -939,6 +939,16 @@ class BackgroundApi extends BackgroundApiBase implements IBackgroundApi {
     return value;
   }
 
+  get serviceTradingViewNativeLayouts() {
+    const ServiceTradingViewNativeLayouts =
+      require('../services/ServiceTradingViewNativeLayouts') as typeof import('../services/ServiceTradingViewNativeLayouts');
+    const value = new ServiceTradingViewNativeLayouts.default({
+      backgroundApi: this,
+    });
+    Object.defineProperty(this, 'serviceTradingViewNativeLayouts', { value });
+    return value;
+  }
+
   get serviceWalletBanner() {
     const ServiceWalletBanner =
       require('../services/ServiceWalletBanner') as typeof import('../services/ServiceWalletBanner');

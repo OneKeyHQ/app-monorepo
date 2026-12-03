@@ -413,10 +413,37 @@ export type ITradingViewNativeLayouts = {
   /** The default layout is listed once it has a summary of its own. */
   layouts: ITradingViewNativeLayoutSummary[];
   /**
-   * Counts the layouts opened. Charts of the namespace remount when it
-   * changes, so every page picks up the state an opened layout brought.
+   * Counts the layouts opened since the list was read; it is not stored.
+   * Charts of the namespace remount when it changes, so every page picks up
+   * the state an opened layout brought.
    */
   revision: number;
+};
+
+/** What a namespace stores beside its layouts. */
+export type ITradingViewNativeLayoutsSettings = Pick<
+  ITradingViewNativeLayouts,
+  'activeLayoutId' | 'autoSave'
+>;
+
+export type ITradingViewNativeLayoutSummaryField = Exclude<
+  keyof ITradingViewNativeLayoutSummary,
+  'id'
+>;
+
+/**
+ * Edits of a namespace's layouts to store. A changed layout names the fields
+ * it changed, and only those are stored: a page with an older list, e.g.
+ * another web tab, keeps what other pages saved since.
+ */
+export type ITradingViewNativeLayoutsChanges = {
+  settings?: Partial<ITradingViewNativeLayoutsSettings>;
+  /** A new layout comes without `fields` and is stored whole. */
+  layouts?: Array<{
+    layout: ITradingViewNativeLayoutSummary;
+    fields?: ITradingViewNativeLayoutSummaryField[];
+  }>;
+  deletedLayoutIds?: string[];
 };
 
 export function createTradingViewNativeLayouts(): ITradingViewNativeLayouts {
@@ -428,7 +455,7 @@ export function createTradingViewNativeLayouts(): ITradingViewNativeLayouts {
   };
 }
 
-/** The revision of stored layouts, which may come from an older app. */
+/** The revision of a layouts value that has not been checked yet. */
 export function getTradingViewNativeLayoutsRevision(layouts: unknown): number {
   const revision =
     layouts && typeof layouts === 'object'

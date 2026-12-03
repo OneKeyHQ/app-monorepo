@@ -13,6 +13,11 @@ import { useTradingViewNativeLayouts } from './useTradingViewNativeLayouts';
 import type { ITradingViewNativeStorageNamespace } from '../types';
 
 export interface ITradingViewNativeLayoutScope {
+  /**
+   * False until the saved layouts are read: the chart waits, so it opens on
+   * the open layout's drawings.
+   */
+  ready: boolean;
   /** The open layout, whose drawings the chart shows; unset without layouts. */
   layoutId?: string;
   /** Moves on when a layout is opened, on any page: charts remount on it. */
@@ -28,9 +33,8 @@ export function useTradingViewNativeLayoutScope(
   storageNamespace?: ITradingViewNativeStorageNamespace,
 ): ITradingViewNativeLayoutScope {
   const namespace = getTradingViewNativeLayoutNamespace(storageNamespace);
-  // Swap keeps no layouts. It reads Market's list without using it, so every
-  // chart calls the same hooks.
-  const [storedLayouts] = useTradingViewNativeLayouts(namespace ?? 'market');
+  // Swap keeps no layouts.
+  const { loaded, storedLayouts } = useTradingViewNativeLayouts(namespace);
   const layouts = useMemo(
     () => normalizeTradingViewNativeLayouts(storedLayouts),
     [storedLayouts],
@@ -38,13 +42,15 @@ export function useTradingViewNativeLayoutScope(
   const activeLayoutId = getActiveTradingViewNativeLayout(layouts).id;
   const { autoSave, revision } = layouts;
   useEffect(() => {
-    if (namespace) {
+    if (namespace && loaded) {
       setTradingViewNativeLayoutPolicy(namespace, { activeLayoutId, autoSave });
     }
-  }, [activeLayoutId, autoSave, namespace]);
+  }, [activeLayoutId, autoSave, loaded, namespace]);
   return useMemo(
     () =>
-      namespace ? { layoutId: activeLayoutId, revision } : { revision: 0 },
-    [activeLayoutId, namespace, revision],
+      namespace
+        ? { ready: loaded, layoutId: activeLayoutId, revision }
+        : { ready: true, revision: 0 },
+    [activeLayoutId, loaded, namespace, revision],
   );
 }

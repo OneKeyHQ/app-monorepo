@@ -230,8 +230,15 @@ under separate owners:
     the page's split view (`multiChart`) and its symbol (`onSourceChange`; a
     page without it, such as a Market detail page, keeps its own token and
     the symbol is no part of the layout's changes). Each layout keeps a
-    snapshot of that state from its last save, beside a small list in the
-    namespace's persisted layouts atom. Drawings are no part of the snapshot:
+    snapshot of that state from its last save, beside a small list kept by
+    `ServiceTradingViewNativeLayouts` in bg: a table row per layout and the
+    open layout and autosave in a map store, never the frozen shared Jotai
+    store. The namespace's layouts atom holds the list in memory and stays
+    null until bg has read it; charts and the layout flows wait for it, and
+    iOS/Android, which show no layouts menu, skip it. A page stores only the
+    fields each step changed, so another web tab's older list cannot drop
+    layouts; a save tells the other tabs' backgrounds to read the list again.
+    Drawings are no part of the snapshot:
     each layout keeps its own under storage keys of its own, per token, and
     the default layout, which the state saved before layouts existed became,
     keeps the keys drawings had then.
@@ -328,7 +335,7 @@ on unmount.
 On iOS/Android, main and bg initialize independently and have separate JavaScript
 heaps. The drawing controller, live drawing documents, local write queue,
 indicator-pane preferences, and saved layout snapshots and drawing backups
-belong to main; the layout list is a persisted atom like the chart settings. Native storage may share its underlying resource across runtimes;
+belong to main; the layout list belongs to bg (unused on iOS/Android). Native storage may share its underlying resource across runtimes;
 the queue is not a cross-runtime lock. These chart-local keys have no bg writer.
 Persisted settings atoms use the existing main/bg transport rather than sharing JS
 objects. Native gestures and Skia use a separate worklet runtime with serialized

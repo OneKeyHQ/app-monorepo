@@ -144,7 +144,7 @@ export enum EAtomNames {
   perpsTradingViewChartSettingsPersistAtom = 'perpsTradingViewChartSettingsPersistAtom',
   perpsTradingViewIndicatorSettingsPersistAtom = 'perpsTradingViewIndicatorSettingsPersistAtom',
   perpsTradingViewMultiChartPersistAtom = 'perpsTradingViewMultiChartPersistAtom',
-  perpsTradingViewLayoutsPersistAtom = 'perpsTradingViewLayoutsPersistAtom',
+  perpsTradingViewLayoutsAtom = 'perpsTradingViewLayoutsAtom',
   // network doctor
   networkDoctorStateAtom = 'networkDoctorStateAtom',
 
@@ -167,7 +167,7 @@ export enum EAtomNames {
   marketTradingViewChartSettingsPersistAtom = 'marketTradingViewChartSettingsPersistAtom',
   marketTradingViewIndicatorSettingsPersistAtom = 'marketTradingViewIndicatorSettingsPersistAtom',
   marketTradingViewSubIndicatorCountPersistAtom = 'marketTradingViewSubIndicatorCountPersistAtom',
-  marketTradingViewLayoutsPersistAtom = 'marketTradingViewLayoutsPersistAtom',
+  marketTradingViewLayoutsAtom = 'marketTradingViewLayoutsAtom',
   marketDetailChartDisplayModePersistAtom = 'marketDetailChartDisplayModePersistAtom',
   marketDetailChartModePersistAtom = 'marketDetailChartModePersistAtom',
   marketDetailPositionTabPersistAtom = 'marketDetailPositionTabPersistAtom',
@@ -221,14 +221,6 @@ export const atomsConfig: Partial<
   // Written as a complete snapshot: lodash merge would keep the track sizes and
   // panel state of a layout the user has already left.
   [EAtomNames.perpsTradingViewMultiChartPersistAtom]: {
-    mergeInitialValue: false,
-  },
-  // Written as complete snapshots: lodash merge would keep the tail of a
-  // layout list the user has deleted layouts from.
-  [EAtomNames.perpsTradingViewLayoutsPersistAtom]: {
-    mergeInitialValue: false,
-  },
-  [EAtomNames.marketTradingViewLayoutsPersistAtom]: {
     mergeInitialValue: false,
   },
   // These Perps states are written as complete snapshots. Lodash merge keeps

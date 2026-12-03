@@ -4,12 +4,14 @@ import type { ReactNode } from 'react';
 import { useIntl } from 'react-intl';
 
 import { Stack, Toast } from '@onekeyhq/components';
+import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import { createTradingViewNativeMultiChartLayout } from '@onekeyhq/shared/types/tradingViewNative';
 import type {
   ITradingViewNativeLayoutSummary,
   ITradingViewNativeLayouts,
+  ITradingViewNativeLayoutsChanges,
   ITradingViewNativeSource,
 } from '@onekeyhq/shared/types/tradingViewNative';
 
@@ -38,6 +40,7 @@ import {
   getActiveTradingViewNativeLayout,
   getTradingViewNativeLayoutList,
   getTradingViewNativeLayoutName,
+  getTradingViewNativeLayoutsChanges,
   normalizeTradingViewNativeLayoutName,
   normalizeTradingViewNativeLayouts,
   openTradingViewNativeLayout,
@@ -151,7 +154,7 @@ function TradingViewNativeLayoutsManagerView({
   source,
 }: ITradingViewNativeLayoutsManagerProps) {
   const intl = useIntl();
-  const [storedLayouts, setStoredLayouts] =
+  const { setStoredLayouts, storedLayouts } =
     useTradingViewNativeLayouts(namespace);
   const [chartSettings, setChartSettings] =
     useTradingViewNativeChartSettings(namespace);
@@ -342,19 +345,30 @@ function TradingViewNativeLayoutsManagerView({
     [namespace],
   );
 
-  // Persisted atom setters may settle once bg has the value; waiting for that
-  // keeps each step of a flow ordered after the one before.
+  // Atom setters may settle once bg has the value; waiting for that and the
+  // store keeps each step of a flow ordered after the one before. Only what
+  // the step changed is stored, so other pages' changes stay.
   const updateLayouts = useCallback(
     async (
       update: (current: ITradingViewNativeLayouts) => ITradingViewNativeLayouts,
     ) => {
+      const step: { changes?: ITradingViewNativeLayoutsChanges } = {};
       await Promise.resolve(
-        setStoredLayouts((current) =>
-          update(normalizeTradingViewNativeLayouts(current)),
-        ),
+        setStoredLayouts((current) => {
+          const previous = normalizeTradingViewNativeLayouts(current);
+          const next = update(previous);
+          step.changes = getTradingViewNativeLayoutsChanges(previous, next);
+          return next;
+        }),
       );
+      if (step.changes) {
+        await backgroundApiProxy.serviceTradingViewNativeLayouts.saveLayoutChanges(
+          namespace,
+          step.changes,
+        );
+      }
     },
-    [setStoredLayouts],
+    [namespace, setStoredLayouts],
   );
 
   const saveSnapshot = useCallback(

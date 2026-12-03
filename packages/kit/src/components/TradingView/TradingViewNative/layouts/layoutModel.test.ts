@@ -18,6 +18,7 @@ import {
   getTradingViewNativeLayoutCopyName,
   getTradingViewNativeLayoutList,
   getTradingViewNativeLayoutName,
+  getTradingViewNativeLayoutsChanges,
   isTradingViewNativeLayoutNameTaken,
   normalizeTradingViewNativeLayoutName,
   normalizeTradingViewNativeLayouts,
@@ -305,5 +306,86 @@ describe('recent, sorted and filtered layouts', () => {
     expect(filterTradingViewNativeLayouts(list.layouts, ' ', getName)).toEqual(
       list.layouts,
     );
+  });
+});
+
+describe('getTradingViewNativeLayoutsChanges', () => {
+  it('names only the fields a layout changed', () => {
+    const previous = state([layout('a', { symbols: ['BTC'] }), layout('b')], {
+      activeLayoutId: 'a',
+    });
+    const next = updateTradingViewNativeLayout(previous, 'a', {
+      updatedAt: 2,
+      symbols: ['BTC'],
+      interval: '1h',
+    });
+    expect(getTradingViewNativeLayoutsChanges(previous, next)).toEqual({
+      layouts: [
+        {
+          layout: layout('a', {
+            updatedAt: 2,
+            symbols: ['BTC'],
+            interval: '1h',
+          }),
+          fields: ['updatedAt', 'interval'],
+        },
+      ],
+    });
+  });
+
+  it('stores a new layout whole, a deleted one by id and changed settings', () => {
+    const previous = state([layout('a'), layout('b')], {
+      activeLayoutId: 'a',
+    });
+    const opened = openTradingViewNativeLayout(
+      addTradingViewNativeLayout(
+        deleteTradingViewNativeLayout(previous, 'b'),
+        layout('c'),
+      ),
+      'c',
+      5,
+    );
+    expect(
+      getTradingViewNativeLayoutsChanges(previous, {
+        ...opened,
+        autoSave: false,
+      }),
+    ).toEqual({
+      layouts: [{ layout: layout('c', { openedAt: 5 }) }],
+      deletedLayoutIds: ['b'],
+      settings: { activeLayoutId: 'c', autoSave: false },
+    });
+  });
+
+  it('writes out the default layout the first time it is edited', () => {
+    const previous = state([layout('a')], {
+      activeLayoutId: TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
+    });
+    const next = updateTradingViewNativeLayout(
+      previous,
+      TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
+      { updatedAt: 3 },
+    );
+    expect(getTradingViewNativeLayoutsChanges(previous, next)).toEqual({
+      layouts: [
+        {
+          layout: {
+            id: TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
+            createdAt: 0,
+            updatedAt: 3,
+          },
+        },
+      ],
+    });
+  });
+
+  it('is undefined when nothing changed, the revision included', () => {
+    const previous = state([layout('a')]);
+    expect(
+      getTradingViewNativeLayoutsChanges(previous, {
+        ...previous,
+        revision: previous.revision + 1,
+      }),
+    ).toBeUndefined();
   });
 });

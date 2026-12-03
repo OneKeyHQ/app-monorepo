@@ -65,20 +65,26 @@ export function TradingViewNativeLayoutsProvider({
   children,
   ...props
 }: ITradingViewNativeLayoutsProviderProps) {
-  const [storedLayouts] = useTradingViewNativeLayouts(props.namespace);
+  const { loaded, storedLayouts } = useTradingViewNativeLayouts(
+    props.namespace,
+  );
   const revision = getTradingViewNativeLayoutsRevision(storedLayouts);
   const [controller, setController] =
     useState<ITradingViewNativeLayoutsController | null>(null);
   const [placeholder, setPlaceholder] = useState<ReactNode>(null);
   return (
     <TradingViewNativeLayoutsContext.Provider value={controller}>
-      <Suspense fallback={null}>
-        <LazyTradingViewNativeLayoutsManager
-          {...props}
-          onControllerChange={setController}
-          onPlaceholderChange={setPlaceholder}
-        />
-      </Suspense>
+      {/* Until the saved layouts are read, the flows would take the default
+          layout for the open one; the charts wait for them too. */}
+      {loaded ? (
+        <Suspense fallback={null}>
+          <LazyTradingViewNativeLayoutsManager
+            {...props}
+            onControllerChange={setController}
+            onPlaceholderChange={setPlaceholder}
+          />
+        </Suspense>
+      ) : null}
       {placeholder ?? (
         // Another page can open a layout too; the charts here remount on it.
         <Fragment key={revision}>{children}</Fragment>

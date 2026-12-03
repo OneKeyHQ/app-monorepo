@@ -1838,12 +1838,14 @@ export const TradingViewNativeContainer = memo(
     const panelScope = useContext(TradingViewNativeMultiChartPanelContext);
     // Opening a layout, on this page or another one, remounts the chart on
     // the state it brought.
-    const { layoutId, revision } = useTradingViewNativeLayoutScope(
+    const { layoutId, ready, revision } = useTradingViewNativeLayoutScope(
       props.storageNamespace,
     );
     if (props.storageNamespace === 'swap') {
       return <SwapTradingViewNativeContainer {...props} />;
     }
+    // Which drawings the chart shows and saves depends on the open layout.
+    if (!ready) return null;
     if (panelScope) {
       return (
         <PanelTradingViewNativeContainer
