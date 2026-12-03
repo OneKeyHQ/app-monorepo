@@ -31,6 +31,8 @@ import {
   createTradingViewNativeSubIndicatorRenderSnapshots,
 } from './subIndicatorRender';
 
+import type { ITradingViewNativeLiquidationMapComponent } from '../types';
+
 const POINTS: IMarketTokenKLineDataPoint[] = [
   { c: 101, h: 103, l: 98, o: 100, t: 1_700_000_000, v: 10 },
   { c: 99, h: 102, l: 97, o: 101, t: 1_700_003_600, v: 20 },
@@ -623,6 +625,100 @@ describe('TradingViewNative shared chart scene', () => {
           command.customPaintId === 'chart.grid.vertical',
       ),
     ).toBe(false);
+  });
+
+  describe('with a liquidation map', () => {
+    const buildWithMap = (
+      props: Partial<ITradingViewNativeLiquidationMapComponent['props']> = {},
+      liquidationMapPointer?: { x: number; y: number } | null,
+      crosshair = { visible: false, x: 0, y: 0 },
+    ) =>
+      buildTradingViewNativeChartScene({
+        candleIntervalSeconds: 3600,
+        chartComponents: [
+          {
+            id: 'map',
+            type: 'liquidationMap',
+            props: {
+              groups: [
+                {
+                  buckets: [
+                    {
+                      priceLow: 102,
+                      priceHigh: 103,
+                      side: 'short',
+                      notionalUsd: 1000,
+                    },
+                  ],
+                },
+              ],
+              longColor: '#ff0000',
+              shortColor: '#00ff00',
+              ...props,
+            },
+          },
+        ],
+        chartSettings: createTradingViewNativeChartSettings(),
+        chartType: 'candlestick',
+        crosshair,
+        hasVolume: false,
+        height: 240,
+        liquidationMapPointer,
+        measureTextWidth: (text) => text.length * 6,
+        candleLabels: CANDLE_LABELS,
+        points: POINTS,
+        viewport: { offset: 0, zoomScale: 1 },
+        watermarkOpacity: 0.16,
+        width: 320,
+      });
+    const countHorizontalGridLines = (
+      scene: ReturnType<typeof buildTradingViewNativeChartScene>,
+    ) =>
+      scene.commands.filter(
+        (command) =>
+          'customPaintId' in command &&
+          command.customPaintId === 'chart.grid.horizontal',
+      ).length;
+
+    it('hides the horizontal grid while it draws', () => {
+      expect(countHorizontalGridLines(buildWithMap())).toBe(0);
+      expect(
+        countHorizontalGridLines(buildWithMap({ groups: [] })),
+      ).toBeGreaterThan(0);
+    });
+
+    it('grows a price axis it measures by the room of a rail on the right', () => {
+      const dock = buildWithMap();
+      expect(buildWithMap({ layout: 'rail' }).priceAxisWidth).toBe(
+        dock.priceAxisWidth + 64,
+      );
+      expect(
+        buildWithMap({ layout: 'rail', side: 'left' }).priceAxisWidth,
+      ).toBe(dock.priceAxisWidth);
+    });
+
+    it('follows the pointer given for it, over the crosshair', () => {
+      const { layout } = buildWithMap();
+      const priceAxisX = layout?.priceAxisX ?? 0;
+      const point = {
+        x: priceAxisX - 10,
+        y: getTradingViewNativePriceY(102.5, layout!),
+      };
+
+      expect(buildWithMap({}, point).liquidationMapHover).toMatchObject({
+        priceLow: 102,
+        priceHigh: 103,
+      });
+      // Without a pointer of its own the map follows the crosshair...
+      expect(
+        buildWithMap({}, undefined, { visible: true, ...point })
+          .liquidationMapHover,
+      ).toBeDefined();
+      // ...but a pointer that left wins over a crosshair still drawn.
+      expect(
+        buildWithMap({}, null, { visible: true, ...point }).liquidationMapHover,
+      ).toBeUndefined();
+    });
   });
 
   it('renders active overlays and includes Bollinger bands in auto scale', () => {

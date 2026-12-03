@@ -55,6 +55,7 @@ interface ITradingViewNativeChartControlsContainerProps {
   flushDesktopControls?: ITradingViewChartControlsProps['flushDesktopControls'];
   leadingControl?: ITradingViewChartControlsProps['leadingControl'];
   trailingControl?: ITradingViewChartControlsProps['trailingControl'];
+  toolsControl?: ITradingViewChartControlsProps['toolsControl'];
   showChartCloseControl?: boolean;
   isFullscreen?: boolean;
   fullscreenHeader?: ReactNode;
@@ -97,6 +98,7 @@ export const TradingViewNativeChartControlsContainer = memo(
     flushDesktopControls,
     leadingControl,
     trailingControl,
+    toolsControl,
     showChartCloseControl = true,
     isFullscreen = false,
     fullscreenHeader,
@@ -258,6 +260,7 @@ export const TradingViewNativeChartControlsContainer = memo(
         flushDesktopControls={flushDesktopControls}
         leadingControl={leadingControl}
         trailingControl={trailingControl}
+        toolsControl={toolsControl}
         chartTimezone={getTradingViewTimezone()}
         isFullscreen={isFullscreen}
         fullscreenHeader={fullscreenHeader}

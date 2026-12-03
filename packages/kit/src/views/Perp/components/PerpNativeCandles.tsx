@@ -10,6 +10,7 @@ import type {
   ITradingViewNativeMultiChartPanel,
   ITradingViewNativeMultiChartProps,
   ITradingViewNativeProps,
+  ITradingViewNativeReferenceLineAction,
   ITradingViewNativeSource,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
 import {
@@ -43,6 +44,7 @@ import { useActivePerpsChartInstrument } from '../hooks/usePerpsChartInstrument'
 import { usePerpsChartOrderMenu } from '../hooks/usePerpsChartOrderMenu';
 import { usePerpsChartPanelInstrument } from '../hooks/usePerpsChartPanelInstrument';
 import { usePerpsNativeChartLines } from '../hooks/usePerpsNativeChartLines';
+import { usePerpsNativeChartLiquidationMap } from '../hooks/usePerpsNativeChartLiquidationMap';
 import { usePerpsNativeChartMarks } from '../hooks/usePerpsNativeChartMarks';
 import { usePerpsNativeChartMetadata } from '../hooks/usePerpsNativeChartMetadata';
 import { PerpTestIDs } from '../testIDs';
@@ -52,6 +54,8 @@ import {
   TABULAR_NUMS_STYLE,
   getStablePriceMinWidth,
 } from './FavoritesBar/FavoriteTokenItem';
+import { PerpLiquidationMapCard } from './PerpLiquidationMapCard';
+import { PerpLiquidationMapSettings } from './PerpLiquidationMapSettings';
 import { PerpChartTokenSelector } from './TokenSelector/PerpChartTokenSelector';
 
 import type { IPerpTokenSelection } from './TokenSelector/PerpTokenSelector';
@@ -275,9 +279,28 @@ function PerpNativeSplitPanel({
   const { chartComponents: lines, onReferenceLineAction } =
     usePerpsNativeChartLines(canTrade, instrument);
   const marks = usePerpsNativeChartMarks(isVisible, instrument);
+  // Only this desktop-layout chart draws the liquidation map; the mobile chart
+  // above leaves it out.
+  const liquidationMap = usePerpsNativeChartLiquidationMap(instrument);
   const metadata = usePerpsNativeChartMetadata(instrument);
   const orderMenu = usePerpsChartOrderMenu(canTrade);
-  const chartComponents = useMemo(() => [...lines, ...marks], [lines, marks]);
+  const chartComponents = useMemo(
+    () => [...liquidationMap.chartComponents, ...lines, ...marks],
+    [liquidationMap.chartComponents, lines, marks],
+  );
+  // The map's what-if line drags like an order line; the rest are orders.
+  const { onWhatIfLineAction, whatIfLineId } = liquidationMap;
+  const orderLineAction = canTrade ? onReferenceLineAction : undefined;
+  const handleReferenceLineAction = useMemo(() => {
+    if (!whatIfLineId) return orderLineAction;
+    return async (action: ITradingViewNativeReferenceLineAction) => {
+      if (action.id === whatIfLineId) {
+        await onWhatIfLineAction(action);
+        return;
+      }
+      await orderLineAction?.(action);
+    };
+  }, [onWhatIfLineAction, orderLineAction, whatIfLineId]);
   const tokenDisplay = coin === activeInstrument.coin ? activeDisplay : display;
   const handleSelectToken = useCallback(
     (selection: IPerpTokenSelection) =>
@@ -338,9 +361,17 @@ function PerpNativeSplitPanel({
         priceDecimalPlaces={metadata.priceDecimalPlaces}
         isPricePrecisionLoading={metadata.priceDecimalPlaces === undefined}
         chartComponents={chartComponents}
-        onReferenceLineAction={canTrade ? onReferenceLineAction : undefined}
+        onReferenceLineAction={handleReferenceLineAction}
+        onPriceUpdate={liquidationMap.onPriceUpdate ?? pageProps.onPriceUpdate}
+        onLiquidationMapHover={liquidationMap.onLiquidationMapHover}
+        nativeControlsTools={
+          instrument.mode === 'perp' ? (
+            <PerpLiquidationMapSettings />
+          ) : undefined
+        }
         nativeControlsTrailing={layoutControl}
       />
+      <PerpLiquidationMapCard {...liquidationMap.card} />
     </YStack>
   );
 }

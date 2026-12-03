@@ -128,6 +128,10 @@ export const PerpTestIDs = {
 
   // -- Mobile candle chart button --
   CandleChartButton: 'perp-candle-chart-button',
+  LiquidationMapToggle: 'perp-liquidation-map-toggle',
+  LiquidationMapSwitch: 'perp-liquidation-map-switch',
+  LiquidationMapSettings: 'perp-liquidation-map-settings',
+  LiquidationMapCard: 'perp-liquidation-map-card',
   DesktopSplitRoot: 'perp-desktop-split-root',
   DesktopChartSplit: 'perp-desktop-chart-split',
   DesktopChartBoundary: 'perp-desktop-chart-boundary',
