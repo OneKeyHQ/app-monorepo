@@ -13,11 +13,13 @@ import type { IMarketTokenDetail } from '@onekeyhq/shared/types/marketV2';
 interface IUseTokenDetailHeaderLeftActionsParams {
   tokenDetail?: IMarketTokenDetail;
   isNative?: boolean;
+  networkId?: string;
 }
 
 export function useTokenDetailHeaderLeftActions({
   tokenDetail,
   isNative,
+  networkId,
 }: IUseTokenDetailHeaderLeftActionsParams) {
   const { copyText } = useClipboard();
 
@@ -25,6 +27,7 @@ export function useTokenDetailHeaderLeftActions({
   const copyableAddress = getCopyableMarketTokenAddress({
     address,
     isNative: isNative || tokenDetail?.isNative,
+    networkId: networkId || tokenDetail?.networkId,
   });
 
   const { website, twitter } = extraData || {};

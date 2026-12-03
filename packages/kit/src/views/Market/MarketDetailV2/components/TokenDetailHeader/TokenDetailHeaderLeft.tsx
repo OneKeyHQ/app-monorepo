@@ -77,6 +77,7 @@ export function TokenDetailHeaderLeft({
   } = useTokenDetailHeaderLeftActions({
     tokenDetail,
     isNative,
+    networkId,
   });
 
   const {
@@ -116,6 +117,7 @@ export function TokenDetailHeaderLeft({
   const copyableAddress = getCopyableMarketTokenAddress({
     address,
     isNative: isNative || tokenDetail?.isNative,
+    networkId: networkId || tokenDetail?.networkId,
   });
   const shortenedAddress = copyableAddress
     ? accountUtils.shortenAddress({

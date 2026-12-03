@@ -214,6 +214,7 @@ export function MarketDetailHeader({
   const copyableAddress = getCopyableMarketTokenAddress({
     address: tokenDetail?.address,
     isNative: isNativeToken,
+    networkId,
   });
   const handleCopyAddress = useCallback(() => {
     if (!copyableAddress) {

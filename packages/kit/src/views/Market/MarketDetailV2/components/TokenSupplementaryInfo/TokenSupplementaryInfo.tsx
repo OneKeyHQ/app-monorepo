@@ -153,11 +153,13 @@ export function TokenSupplementaryInfo({
   columns?: 2;
 }) {
   const intl = useIntl();
-  const { tokenDetail, networkId } = useTokenDetail();
+  const { tokenDetail, networkId, isNative } = useTokenDetail();
   const btcMetadata = useBtcMetadataContext();
   const { copyableAddress, handleCopyAddress } =
     useTokenDetailHeaderLeftActions({
       tokenDetail,
+      isNative,
+      networkId,
     });
   const isMobileOverview = columns === 2;
 

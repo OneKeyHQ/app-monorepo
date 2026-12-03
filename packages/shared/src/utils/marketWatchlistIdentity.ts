@@ -7,6 +7,7 @@ import {
 } from '../engine/engineConsts';
 
 import networkUtils from './networkUtils';
+import { isSuiNativeCoinType } from './tokenAddressUtils';
 import { normalizeTokenContractAddress } from './tokenUtils';
 
 import type { IMarketWatchListItemV2 } from '../../types/market';
@@ -27,7 +28,7 @@ export function isLegacyNativeFavorite(
   }
   return (
     (impl === IMPL_EVM && /^0x(?:native|0{40}|e{40})$/i.test(address)) ||
-    (impl === IMPL_SUI && /^0x0{0,63}2::sui::SUI$/.test(address))
+    (impl === IMPL_SUI && isSuiNativeCoinType(address))
   );
 }
 

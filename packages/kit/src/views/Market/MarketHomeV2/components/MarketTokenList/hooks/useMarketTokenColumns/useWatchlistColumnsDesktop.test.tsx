@@ -334,6 +334,24 @@ describe('useWatchlistColumnsDesktop', () => {
       expect(line.props.resting.props.children).toBe('CASHCAT');
     });
 
+    test.each(['0x2::sui::SUI', `0x${'0'.repeat(63)}2::sui::SUI`])(
+      'keeps the native SUI coin type %s copyable on hover',
+      (address) => {
+        const line = expand<{ revealed?: ReactElement<{ address: string }> }>(
+          subtitleOf({
+            ...spotToken,
+            name: 'Sui',
+            networkId: 'sui--mainnet',
+            chainId: 'sui--mainnet',
+            address,
+            isNative: true,
+          }),
+        );
+        expect(line.props.revealed?.type).toBe(TokenContractAddressLine);
+        expect(line.props.revealed?.props.address).toBe(address);
+      },
+    );
+
     test('lets the address take the line when the token has no name', () => {
       const line = expand<{ address: string }>(
         subtitleOf({ ...spotToken, name: '  ' }),
