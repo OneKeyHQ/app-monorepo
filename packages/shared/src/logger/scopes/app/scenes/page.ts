@@ -26,6 +26,18 @@ export class PageScene extends BaseScene {
   @LogToLocal()
   public appStart() {}
 
+  /**
+   * Mobile web "open in App" banner. Web events already carry `currentUrl`,
+   * so the page's utm_* params come along without being repeated here.
+   */
+  @LogToServer()
+  @LogToLocal()
+  public webOpenInAppBanner(params: {
+    action: 'show' | 'open' | 'openFailed' | 'download' | 'dismiss';
+  }) {
+    return params;
+  }
+
   @LogToLocal()
   public jsVersion(params: {
     appVersion: string;

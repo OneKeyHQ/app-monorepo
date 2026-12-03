@@ -8,6 +8,7 @@ import { setSplitViewLayoutDisabled } from '@onekeyhq/shared/src/modules/DualScr
 import { debugLandingLog } from '@onekeyhq/shared/src/performance/init';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
+import { WebOpenInAppBanner } from '../../components/WebOpenInAppBanner';
 import useAppNavigation from '../../hooks/useAppNavigation';
 import { useShouldUseSplitView } from '../../hooks/useShouldUseSplitView';
 import { useColdStart } from '../../routes/config/coldStartOnboardingState';
@@ -121,6 +122,7 @@ function DetailRouter() {
       <ColdStartByNotification />
       <PrimeGlobalEffectLazy />
       <WebPerformanceMonitorContainer />
+      <WebOpenInAppBanner />
       <RookieShareContainerLazy />
       <Suspense fallback={null}>
         <WalletConnectPayDialogContainerLazy />

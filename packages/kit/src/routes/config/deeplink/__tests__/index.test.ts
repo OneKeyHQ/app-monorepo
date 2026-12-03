@@ -25,6 +25,7 @@ import {
   ETabSwapRoutes,
 } from '@onekeyhq/shared/src/routes';
 import { EPrimePages } from '@onekeyhq/shared/src/routes/prime';
+import { buildWebOpenInAppDeepLink } from '@onekeyhq/shared/src/utils/webOpenInAppUtils';
 
 import { handleDeepLinkUrl, isSupportedColdStartDeepLinkUrl } from '..';
 import { handleMarketWidgetLink } from '../marketWidgetLink';
@@ -1192,5 +1193,99 @@ describe('walletconnect pay deep links', () => {
       Toast: { error: jest.Mock };
     };
     expect(Toast.error).toHaveBeenCalled();
+  });
+});
+
+describe('web_open deep link (web open-in-App entries)', () => {
+  const navigate = jest.fn();
+  const switchTabAsync = jest.fn(async () => {});
+  const originalRootAppNavigation = appGlobals.$rootAppNavigation;
+  let utmReportSpy: jest.SpyInstance;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    appGlobals.$rootAppNavigation = {
+      navigate,
+      switchTabAsync,
+    } as unknown as typeof appGlobals.$rootAppNavigation;
+    mockedPerpsCommonConfigGet.mockResolvedValue({
+      perpConfigCommon: {},
+      perpConfigLoaded: true,
+    });
+    utmReportSpy = jest
+      .spyOn(defaultLogger.app.router, 'utmParamsCaptured')
+      .mockImplementation((params) => params);
+  });
+
+  afterEach(() => {
+    utmReportSpy.mockRestore();
+    appGlobals.$rootAppNavigation = originalRootAppNavigation;
+  });
+
+  it('reports the page UTM and opens the matching native page', async () => {
+    const url = buildWebOpenInAppDeepLink(
+      'https://app.onekey.so/market?utm_source=x_web_open&utm_campaign=c1',
+    );
+    expect(url).toBe(
+      'onekey-wallet://web_open?url=https%3A%2F%2Fapp.onekey.so%2Fmarket%3Futm_source%3Dx_web_open%26utm_campaign%3Dc1&utm_source=x_web_open&utm_campaign=c1',
+    );
+
+    handleDeepLinkUrl({ url });
+    await flushAsyncTasks();
+
+    expect(utmReportSpy).toHaveBeenCalledWith({
+      utm_source: 'x_web_open',
+      utm_campaign: 'c1',
+    });
+    expect(navigate).toHaveBeenCalledWith(ERootRoutes.Main, {
+      screen: ETabRoutes.Market,
+      params: { screen: ETabMarketRoutes.TabMarket },
+    });
+    expect(isSupportedColdStartDeepLinkUrl(url)).toBe(true);
+  });
+
+  it('opens perps from a web_open link', async () => {
+    handleDeepLinkUrl({
+      url: buildWebOpenInAppDeepLink(
+        'https://app.onekey.so/perps?utm_source=tg_web_open',
+      ),
+    });
+    await flushAsyncTasks();
+
+    expect(utmReportSpy).toHaveBeenCalledWith({ utm_source: 'tg_web_open' });
+    expect(switchTabAsync).toHaveBeenCalledWith(ETabRoutes.Perp);
+  });
+
+  it('still reports UTM for a page without a native destination', async () => {
+    const url = buildWebOpenInAppDeepLink(
+      'https://app.onekey.so/some/campaign?utm_source=campaign_web_open',
+    );
+    handleDeepLinkUrl({ url });
+    await flushAsyncTasks();
+
+    expect(utmReportSpy).toHaveBeenCalledWith({
+      utm_source: 'campaign_web_open',
+    });
+    expect(navigate).not.toHaveBeenCalled();
+    expect(switchTabAsync).not.toHaveBeenCalled();
+    // Ordinary startup, not a launch intent.
+    expect(isSupportedColdStartDeepLinkUrl(url)).toBe(false);
+  });
+
+  it.each([
+    'https://evil.example/market',
+    'http://app.onekey.so/market',
+    'https://stocks.onekey.so/',
+    'https://app.onekey.so/clip/market?network=evm--56&address=0x1',
+    'not-a-url',
+  ])('ignores a web_open page outside the web app: %s', async (pageUrl) => {
+    const url = `onekey-wallet://web_open?url=${encodeURIComponent(pageUrl)}`;
+    handleDeepLinkUrl({ url });
+    await flushAsyncTasks();
+
+    expect(navigate).not.toHaveBeenCalled();
+    expect(switchTabAsync).not.toHaveBeenCalled();
+    expect(reportInstallAttribution).not.toHaveBeenCalled();
+    expect(isSupportedColdStartDeepLinkUrl(url)).toBe(false);
   });
 });

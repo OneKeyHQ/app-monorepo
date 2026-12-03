@@ -125,20 +125,59 @@
           // added here, during parsing, and only on referral paths: every web
           // route shares this template, and the App Clip only handles /r/ and
           // /clip/ URLs. IDs match the App Store listing and the App Clip target.
+          //
+          // Every other path gets the plain Smart App Banner. Its app-argument
+          // is the deep link Safari hands to the installed App, carrying the
+          // page and its utm_* params for attribution. Mirrors
+          // buildWebOpenInAppDeepLink (shared/src/utils/webOpenInAppUtils.ts);
+          // the mobile web banner updates it on client-side navigation.
           (function () {
+            var meta = document.createElement('meta');
+            meta.name = 'apple-itunes-app';
             // Same shapes as the App Clip's referral parser:
             // /r/<code>, /r/<code>/app and /r/<code>/app/<page>.
             if (
-              !/^\/r\/[A-Za-z0-9_-]{1,32}(\/app(\/[A-Za-z0-9_-]{0,32})?)?\/?$/.test(
+              /^\/r\/[A-Za-z0-9_-]{1,32}(\/app(\/[A-Za-z0-9_-]{0,32})?)?\/?$/.test(
                 location.pathname
               )
             ) {
+              meta.content =
+                'app-id=1609559473, app-clip-bundle-id=so.onekey.wallet.Clip, app-clip-display=card';
+              document.head.appendChild(meta);
               return;
             }
-            var meta = document.createElement('meta');
-            meta.name = 'apple-itunes-app';
-            meta.content =
-              'app-id=1609559473, app-clip-bundle-id=so.onekey.wallet.Clip, app-clip-display=card';
+            try {
+              var buildLink = function (pageUrl) {
+                var query = ['url=' + encodeURIComponent(pageUrl)];
+                var count = 0;
+                new URLSearchParams(location.search).forEach(function (
+                  value,
+                  key
+                ) {
+                  var utmKey = key.trim().toLowerCase();
+                  var utmValue = value.trim().slice(0, 128);
+                  if (
+                    count < 8 &&
+                    utmValue &&
+                    utmKey.length <= 64 &&
+                    /^utm_[a-z0-9_]+$/.test(utmKey)
+                  ) {
+                    count += 1;
+                    query.push(utmKey + '=' + encodeURIComponent(utmValue));
+                  }
+                });
+                return 'onekey-wallet://web_open?' + query.join('&');
+              };
+              var link = buildLink(location.href);
+              if (link.length > 4096) {
+                link = buildLink(location.origin + location.pathname);
+              }
+              meta.content =
+                'app-id=1609559473' +
+                (link.length > 4096 ? '' : ', app-argument=' + link);
+            } catch (error) {
+              meta.content = 'app-id=1609559473';
+            }
             document.head.appendChild(meta);
           })();
         </script>
