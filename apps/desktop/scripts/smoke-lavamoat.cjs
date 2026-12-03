@@ -872,12 +872,23 @@ async function run() {
   await page
     .getByTestId('onboarding-get-started-page')
     .waitFor({ state: 'hidden', timeout: 15_000 });
-  await page.getByTestId('more-action-desktop').click();
-  const preferences = page.getByText('Preferences', { exact: true });
-  await preferences.waitFor({ state: 'visible', timeout: 15_000 });
-  await page.screenshot({ path: path.join(output, 'more-menu.png') });
-  const settingsId = 'more-action-desktop / Preferences';
-  await preferences.click();
+  const profileMenuButton = page.getByTestId('desktop-profile-menu-button');
+  let settingsId;
+  if (await profileMenuButton.isVisible()) {
+    await profileMenuButton.click();
+    const settingsItem = page.getByTestId('desktop-profile-menu-settings');
+    await settingsItem.waitFor({ state: 'visible', timeout: 15_000 });
+    await page.screenshot({ path: path.join(output, 'more-menu.png') });
+    settingsId = 'desktop-profile-menu-button / Settings';
+    await settingsItem.click();
+  } else {
+    await page.getByTestId('more-action-desktop').click();
+    const preferences = page.getByText('Preferences', { exact: true });
+    await preferences.waitFor({ state: 'visible', timeout: 15_000 });
+    await page.screenshot({ path: path.join(output, 'more-menu.png') });
+    settingsId = 'more-action-desktop / Preferences';
+    await preferences.click();
+  }
   // More opens SettingListSubModal, whose real category content has no setting-page container.
   await page
     .getByText('Preferences', { exact: true })

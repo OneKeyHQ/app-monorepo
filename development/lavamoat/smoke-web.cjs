@@ -306,6 +306,7 @@ async function main() {
         },
         exceptions: [],
         unhandledRejections: [],
+        ignoredExternalNetworkRejections: [],
         consoleErrors: [],
         consoleApiErrors: [],
         failedAssets: [],
@@ -336,9 +337,20 @@ async function main() {
       const cdp = await context.newCDPSession(page);
       await cdp.send('Runtime.enable');
       const rejectionBinding = '__onekeyLavaMoatSmokeRejection__';
+      const isExternalNetworkRejection = (diagnostic) =>
+        externalFailures.size > 0 &&
+        typeof diagnostic?.message === 'string' &&
+        diagnostic.message.includes('"code": -99999') &&
+        diagnostic.message.includes('"message": "Network error"') &&
+        typeof diagnostic?.stack === 'string' &&
+        diagnostic.stack.includes('Axios.request');
       cdp.on('Runtime.bindingCalled', ({ name, payload }) => {
         if (name === rejectionBinding) {
           const diagnostic = JSON.parse(payload);
+          if (isExternalNetworkRejection(diagnostic)) {
+            result.ignoredExternalNetworkRejections.push(diagnostic);
+            return;
+          }
           result.unhandledRejections.push(diagnostic);
           startupFailure.reject(new LavaMoatError(diagnostic.message));
         }
