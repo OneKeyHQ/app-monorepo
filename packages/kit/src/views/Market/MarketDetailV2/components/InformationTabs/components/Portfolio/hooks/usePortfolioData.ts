@@ -5,7 +5,6 @@ import BigNumber from 'bignumber.js';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { hasTradePositionBalance } from '@onekeyhq/kit/src/views/Swap/utils/tradePositionUtils';
-import { localWalletBalanceUnavailableError } from '@onekeyhq/kit-bg/src/vaults/localWallet/tokenList';
 import { presetNetworksMap } from '@onekeyhq/shared/src/config/presetNetworks';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { isXmrSwapNetwork } from '@onekeyhq/shared/src/utils/swapXmrUtils';
@@ -43,15 +42,10 @@ async function getLocalXmrPositions({
   accountAddress: string;
   networkId: string;
 }): Promise<IMarketAccountPortfolioDisplayItem[]> {
-  const params = { accountId, networkId };
-  const privacyChain = backgroundApiProxy.servicePrivacyChain;
-  const balance = await privacyChain.getLocalWalletAccountBalance(params);
-  const amount = balance?.totalParsed;
-  if (amount === undefined || amount === '') {
-    const state = await privacyChain.getLocalWalletAccountState(params);
-    if (!state.enabled && !state.paused && !state.pendingOperation) return [];
-    throw localWalletBalanceUnavailableError('xmr');
-  }
+  const amount =
+    await backgroundApiProxy.servicePrivacyChain.getLocalWalletAccountTotalForDisplay(
+      { accountId, networkId },
+    );
   if (!hasTradePositionBalance(amount)) return [];
   return [
     {

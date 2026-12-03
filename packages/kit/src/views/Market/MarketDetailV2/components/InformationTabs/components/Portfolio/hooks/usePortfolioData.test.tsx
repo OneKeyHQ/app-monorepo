@@ -2,10 +2,6 @@
 import { act, renderHook } from '@testing-library/react';
 
 import type {
-  ILocalWalletAccountBalance,
-  ILocalWalletAccountState,
-} from '@onekeyhq/kit-bg/src/vaults/localWallet/types';
-import type {
   IMarketAccountPortfolioItem,
   IMarketAccountPortfolioResponse,
 } from '@onekeyhq/shared/types/marketV2';
@@ -34,12 +30,8 @@ const mockFetchMarketAccountPortfolio = jest.fn<
 >();
 const mockRun = jest.fn();
 type ILocalWalletParams = { accountId: string; networkId: string };
-const mockGetLocalWalletAccountBalance = jest.fn<
-  Promise<Partial<ILocalWalletAccountBalance> | null>,
-  [ILocalWalletParams]
->();
-const mockGetLocalWalletAccountState = jest.fn<
-  Promise<Partial<ILocalWalletAccountState>>,
+const mockGetLocalWalletAccountTotalForDisplay = jest.fn<
+  Promise<string>,
   [ILocalWalletParams]
 >();
 let mockPortfolioResult: IScopedPortfolioData | undefined;
@@ -62,10 +54,8 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
         mockFetchMarketAccountPortfolio(params),
     },
     servicePrivacyChain: {
-      getLocalWalletAccountBalance: (params: ILocalWalletParams) =>
-        mockGetLocalWalletAccountBalance(params),
-      getLocalWalletAccountState: (params: ILocalWalletParams) =>
-        mockGetLocalWalletAccountState(params),
+      getLocalWalletAccountTotalForDisplay: (params: ILocalWalletParams) =>
+        mockGetLocalWalletAccountTotalForDisplay(params),
     },
   },
 }));
@@ -105,8 +95,7 @@ describe('usePortfolioData', () => {
   beforeEach(() => {
     mockFetchMarketAccountPortfolio.mockReset();
     mockRun.mockReset();
-    mockGetLocalWalletAccountBalance.mockReset();
-    mockGetLocalWalletAccountState.mockReset();
+    mockGetLocalWalletAccountTotalForDisplay.mockReset();
     mockPortfolioResult = undefined;
     mockCapturedMethod = undefined;
     mockCapturedDeps = [];
@@ -152,10 +141,9 @@ describe('usePortfolioData', () => {
   });
 
   it('uses total local XMR balance and scopes late results to the account ID', async () => {
-    mockGetLocalWalletAccountBalance.mockResolvedValue({
-      totalParsed: '2.123456789001',
-      spendable: '0',
-    });
+    mockGetLocalWalletAccountTotalForDisplay.mockResolvedValue(
+      '2.123456789001',
+    );
     const { result, rerender } = renderHook(
       ({ accountId }) =>
         usePortfolioData({
@@ -168,7 +156,7 @@ describe('usePortfolioData', () => {
       { initialProps: { accountId: 'first-account' } },
     );
     mockPortfolioResult = await mockCapturedMethod?.();
-    expect(mockGetLocalWalletAccountBalance).toHaveBeenCalledWith({
+    expect(mockGetLocalWalletAccountTotalForDisplay).toHaveBeenCalledWith({
       networkId: 'xmr--0',
       accountId: 'first-account',
     });
@@ -189,11 +177,9 @@ describe('usePortfolioData', () => {
   });
 
   it('distinguishes a known zero from an unavailable XMR balance', async () => {
-    mockGetLocalWalletAccountBalance.mockResolvedValueOnce({
-      totalParsed: '0',
-    });
-    mockGetLocalWalletAccountBalance.mockResolvedValueOnce(null);
-    mockGetLocalWalletAccountState.mockResolvedValue({ enabled: true });
+    mockGetLocalWalletAccountTotalForDisplay
+      .mockResolvedValueOnce('0')
+      .mockRejectedValueOnce(new Error('balance unavailable'));
     const { result } = renderHook(() =>
       usePortfolioData({
         tokenAddress: '',
