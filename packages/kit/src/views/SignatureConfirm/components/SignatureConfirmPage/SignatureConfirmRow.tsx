@@ -371,8 +371,9 @@ export function SignatureConfirmValueText(props: ISizableTextProps) {
   return <SizableText size={size} {...props} />;
 }
 
-// Show more: the word between two lines that folds the rows under it away, on the confirm page and in history (S8.1). Its
-// chevron turns over as they fold out or away, and back the way it came (C1.5).
+// Show more: the word that folds the rows under it away, on the confirm page and in history (S8.1). It heads those rows,
+// so it starts where their labels do, its line after it where a wide page has the line alone. Its chevron turns over as
+// they fold out or away, and back the way it came (C1.5).
 export function SignatureConfirmMoreToggle({
   isOpen,
   onPress,
@@ -406,7 +407,6 @@ export function SignatureConfirmMoreToggle({
           }
         : null)}
     >
-      <YStack flex={1} {...lineProps} />
       <XStack alignItems="center" gap="$0.5">
         <SizableText size="$bodyMd" color="$textSubdued">
           {intl.formatMessage({
