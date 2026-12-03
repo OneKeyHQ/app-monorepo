@@ -7,12 +7,12 @@ import { useIntl } from 'react-intl';
 
 import type { IPageNavigationProp } from '@onekeyhq/components';
 import {
-  Alert,
   Button,
   Dialog,
   Divider,
   Icon,
   Image,
+  Notice,
   NumberSizeableText,
   Page,
   SizableText,
@@ -1418,9 +1418,8 @@ const SwapHistoryDetailModal = () => {
     }
     return (
       <Stack flex={1} flexBasis="100%" p="$2.5">
-        <Alert
+        <Notice
           type="warning"
-          icon="HourglassOutline"
           title={intl.formatMessage({
             id: ETranslations.trade_taking_longer_than_usual,
           })}

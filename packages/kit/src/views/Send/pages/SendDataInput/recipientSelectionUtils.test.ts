@@ -31,6 +31,38 @@ describe('recipientSelectionUtils', () => {
     ).toBe(false);
   });
 
+  it('skips quick-select memo review for addresses excluded by memoAddressPolicy', () => {
+    const policySettings = {
+      withMemo: true,
+      memoAddressPolicy: {
+        supportedAddressPrefixes: ['u1'],
+        unsupportedMessageKey: ETranslations.privacy_memo_shielded_only__msg,
+      },
+    };
+    expect(
+      shouldReviewQuickSelectRecipient({
+        privateTransfer: false,
+        vaultSettings: policySettings,
+        selectedAddress: 't1transparentaddress',
+      }),
+    ).toBe(false);
+    expect(
+      shouldReviewQuickSelectRecipient({
+        privateTransfer: false,
+        vaultSettings: policySettings,
+        selectedAddress: 'u1shieldedaddress',
+      }),
+    ).toBe(true);
+    expect(
+      shouldReviewQuickSelectRecipient({
+        privateTransfer: false,
+        vaultSettings: policySettings,
+        selectedAddress: 'u1shieldedaddress',
+        selectedMemo: 'invoice-42',
+      }),
+    ).toBe(false);
+  });
+
   it('normalizes optional memo/note values to avoid stale form values', () => {
     expect(normalizeOptionalRecipientText('memo-1')).toBe('memo-1');
     expect(normalizeOptionalRecipientText(undefined)).toBe('');
@@ -134,16 +166,21 @@ describe('recipientSelectionUtils', () => {
       'enabled',
     ],
     [
-      'treats a free user the press checks for like Prime and disables without an address',
+      'treats a free user the press checks for like Prime and hides without an address',
       { canRunCheck: true, resolvedAddress: undefined },
-      'disabled',
+      'hidden',
     ],
     [
-      'disables a Prime check without a resolved address',
+      'hides a Prime check without a resolved address',
       { resolvedAddress: undefined },
-      'disabled',
+      'hidden',
     ],
-    ['disables a pending Prime check', { isPending: true }, 'disabled'],
+    [
+      'hides a Prime check without an address before support loads',
+      { currentNetworkId: 'evm--137', resolvedAddress: undefined },
+      'hidden',
+    ],
+    ['hides a pending Prime check', { isPending: true }, 'hidden'],
     ['enables a resolved Prime check', {}, 'enabled'],
   ])('%s', (_name, overrides, expected) => {
     expect(

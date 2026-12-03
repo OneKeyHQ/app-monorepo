@@ -92,4 +92,40 @@ describe('native authenticated secure storage adapter', () => {
     ).resolves.toBeUndefined();
     expect(getItemAsync).not.toHaveBeenCalled();
   });
+
+  it('removes Android items under a key prefix without reading them and supports older builds', async () => {
+    const deleteStoredValuesWithKeyPrefixAsync = jest.fn(async () => undefined);
+    jest
+      .mocked(requireOptionalNativeModule)
+      .mockReturnValueOnce({ deleteStoredValuesWithKeyPrefixAsync })
+      .mockReturnValueOnce({})
+      .mockReturnValueOnce(null);
+    await expect(
+      storage.removeStoredSecureItemsWithPrefix?.('synthetic-prefix.'),
+    ).resolves.toBe(true);
+    expect(deleteStoredValuesWithKeyPrefixAsync).toHaveBeenCalledWith(
+      'synthetic-prefix.',
+      { keychainAccessible: 6 },
+    );
+    // A native build without the method, and no native module at all.
+    await expect(
+      storage.removeStoredSecureItemsWithPrefix?.('synthetic-prefix.'),
+    ).resolves.toBe(false);
+    await expect(
+      storage.removeStoredSecureItemsWithPrefix?.('synthetic-prefix.'),
+    ).resolves.toBe(false);
+    expect(getItemAsync).not.toHaveBeenCalled();
+    expect(deleteItemAsync).not.toHaveBeenCalled();
+  });
+
+  it('fails the removal under a key prefix when the native store does', async () => {
+    jest.mocked(requireOptionalNativeModule).mockReturnValueOnce({
+      deleteStoredValuesWithKeyPrefixAsync: jest
+        .fn()
+        .mockRejectedValue(new Error('commit failed')),
+    });
+    await expect(
+      storage.removeStoredSecureItemsWithPrefix?.('synthetic-prefix.'),
+    ).rejects.toThrow('commit failed');
+  });
 });

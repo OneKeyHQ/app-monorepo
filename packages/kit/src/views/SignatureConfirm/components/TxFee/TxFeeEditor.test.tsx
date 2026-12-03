@@ -74,7 +74,7 @@ jest.mock('@onekeyhq/components', () => {
     },
   );
   return {
-    Alert: Empty,
+    Notice: Empty,
     Button: ({
       children,
       testID,
@@ -225,6 +225,50 @@ describe('TxFeeEditor fee type selector with only the base-fee fallback', () => 
     pressOption(0);
     expect(getSelectedFeeTypes()).toEqual([EFeeType.Standard]);
   });
+});
+
+it('requires the full authorization gas limit when editing a revocation', async () => {
+  const feeInfo = {
+    common,
+    gasEIP1559: {
+      baseFeePerGas: '20',
+      maxFeePerGas: '40',
+      maxPriorityFeePerGas: '2',
+      gasLimit: '46000',
+      gasLimitForDisplay: '36800',
+    },
+  };
+  await act(async () => {
+    render(
+      <TxFeeEditor
+        networkId="evm--1"
+        feeSelectorItems={fallbackFeeSelectorItems.map((item) => ({
+          ...item,
+          feeInfo,
+        }))}
+        sendSelectedFee={{ feeType: EFeeType.Standard, presetIndex: 0 }}
+        originalCustomFee={feeInfo}
+        selectedFee={undefined}
+        unsignedTxs={[
+          {
+            encodedTx: {},
+            revokeDelegation: {
+              delegateAddress: '0xdelegate',
+              title: 'Revoke',
+            },
+          },
+        ]}
+        onApplyFeeInfo={jest.fn()}
+      />,
+    );
+  });
+  pressOption(1);
+  const gas = screen.getByTestId('sig-confirm-fee-gas-eip1559-limit-input');
+  const save = screen.getByTestId<HTMLButtonElement>('signature-confirm-btn');
+  fireEvent.change(gas, { target: { value: '45999' } });
+  await waitFor(() => expect(save.disabled).toBe(true));
+  fireEvent.change(gas, { target: { value: '46000' } });
+  await waitFor(() => expect(save.disabled).toBe(false));
 });
 
 describe('TxFeeEditor Starknet custom maximum fee', () => {

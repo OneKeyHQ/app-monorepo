@@ -29,7 +29,9 @@ import { getVaultSettingsNetworkInfo } from '../../vaults/settings';
 
 import { getPublicAccountSnapshotTaprootDescriptor } from './publicAccountSnapshot';
 import { PublicAccountSnapshotUnsupportedError } from './publicAccountSnapshotErrors';
+import { extractQrWalletAirGapAccounts } from './qrWalletSyncUtils';
 
+import type { IDBWallet } from '../../dbs/local/types';
 import type { VaultBase } from '../../vaults/base/VaultBase';
 import type { IAccountDeriveInfo } from '../../vaults/types';
 
@@ -37,6 +39,7 @@ type IValidationParams = {
   snapshot: ICloudPublicAccountSnapshot;
   vault: VaultBase;
   deriveInfo: IAccountDeriveInfo;
+  wallet?: Pick<IDBWallet, 'airGapAccountsInfo' | 'airGapAccountsInfoRaw'>;
   isCurrent: () => boolean;
 };
 
@@ -76,6 +79,185 @@ function validPublicKey(
   } catch {
     return false;
   }
+}
+
+const QR_AIRGAP_CHAINS_BY_IMPL: Record<string, readonly string[]> = {
+  btc: ['BTC'],
+  evm: ['ETH', 'EVM'],
+  sol: ['SOL'],
+  tron: ['TRX', 'TRON'],
+};
+
+function normalizeSecp256k1CompressedHex(pub: string): string | undefined {
+  const clean = hexUtils.stripHexPrefix(pub);
+  if (!/^((02|03)[0-9a-fA-F]{64}|04[0-9a-fA-F]{128})$/.test(clean)) {
+    return undefined;
+  }
+  try {
+    const point = secp256k1.ProjectivePoint.fromHex(clean);
+    point.assertValidity();
+    return point.toHex(true).toLowerCase();
+  } catch {
+    return undefined;
+  }
+}
+
+function normalizeEd25519Hex(pub: string): string | undefined {
+  const clean = hexUtils.stripHexPrefix(pub);
+  let hex = clean;
+  if (!/^[0-9a-fA-F]{64}$/.test(clean)) {
+    try {
+      const decoded = bs58.decode(pub);
+      if (decoded.length !== 32) return undefined;
+      hex = Buffer.from(decoded).toString('hex');
+    } catch {
+      return undefined;
+    }
+  }
+  try {
+    ed25519.ExtendedPoint.fromHex(hex).assertValidity();
+    return hex.toLowerCase();
+  } catch {
+    return undefined;
+  }
+}
+
+function sameBip32PublicNode(aKey: string, bKey: string): boolean {
+  try {
+    const network = getBtcForkNetwork('btc');
+    const a = getBip32FromBase58({ network, key: aKey });
+    const b = getBip32FromBase58({ network, key: bKey });
+    return (
+      a.isNeutered() &&
+      b.isNeutered() &&
+      a.depth === b.depth &&
+      a.index === b.index &&
+      Buffer.from(a.publicKey).equals(Buffer.from(b.publicKey)) &&
+      Buffer.from(a.chainCode).equals(Buffer.from(b.chainCode))
+    );
+  } catch {
+    return false;
+  }
+}
+
+function matchesLocalQrAirGapTrustAnchor(
+  snapshot: ICloudPublicAccountSnapshot,
+  wallet?: Pick<IDBWallet, 'airGapAccountsInfo' | 'airGapAccountsInfoRaw'>,
+): boolean {
+  const airGapAccounts = extractQrWalletAirGapAccounts(wallet);
+  if (!airGapAccounts.length) return true;
+  const { account } = snapshot;
+  const allowedChains = QR_AIRGAP_CHAINS_BY_IMPL[account.impl];
+  if (!allowedChains) return true;
+  const btcNetwork = getBtcForkNetwork('btc');
+
+  for (const entry of airGapAccounts) {
+    const entryChain =
+      typeof entry.chain === 'string' ? entry.chain.trim().toUpperCase() : '';
+    if (entryChain && !allowedChains.includes(entryChain)) {
+      // eslint-disable-next-line no-continue
+      continue;
+    }
+    const entryPath = typeof entry.path === 'string' ? entry.path.trim() : '';
+    if (!entryPath) {
+      // eslint-disable-next-line no-continue
+      continue;
+    }
+    if (entryPath === account.path) {
+      if (account.impl === 'btc') {
+        if (entry.extendedPublicKey) {
+          if (
+            !account.xpub ||
+            !sameBip32PublicNode(entry.extendedPublicKey, account.xpub)
+          ) {
+            return false;
+          }
+        } else if (entry.publicKey) {
+          if (!account.xpub) return false;
+          try {
+            const node = getBip32FromBase58({
+              network: btcNetwork,
+              key: account.xpub,
+            });
+            const nodePubHex = Buffer.from(node.publicKey)
+              .toString('hex')
+              .toLowerCase();
+            if (normalizeSecp256k1CompressedHex(entry.publicKey) !== nodePubHex)
+              return false;
+          } catch {
+            return false;
+          }
+        }
+      } else if (account.impl === 'sol') {
+        if (entry.publicKey) {
+          const expected = normalizeEd25519Hex(entry.publicKey);
+          const actual = normalizeEd25519Hex(account.pub);
+          if (!expected || !actual || expected !== actual) return false;
+        }
+      } else if (entry.publicKey) {
+        const expected = normalizeSecp256k1CompressedHex(entry.publicKey);
+        const actual = normalizeSecp256k1CompressedHex(account.pub);
+        if (!expected || !actual || expected !== actual) return false;
+      } else if (entry.extendedPublicKey) {
+        try {
+          const node = getBip32FromBase58({
+            network: btcNetwork,
+            key: entry.extendedPublicKey,
+          });
+          const expected = Buffer.from(node.publicKey)
+            .toString('hex')
+            .toLowerCase();
+          const actual = normalizeSecp256k1CompressedHex(account.pub);
+          if (!actual || expected !== actual) return false;
+        } catch {
+          return false;
+        }
+      }
+    } else if (
+      account.path.startsWith(`${entryPath}/`) &&
+      entry.extendedPublicKey
+    ) {
+      const relSubPath = account.path.slice(entryPath.length + 1);
+      const segments = relSubPath.split('/');
+      const isNonHardened =
+        /^\d+(?:\/\d+)*$/.test(relSubPath) &&
+        segments.every((seg) => Number(seg) < 2 ** 31);
+      if (isNonHardened) {
+        try {
+          const child = getBip32FromBase58({
+            network: btcNetwork,
+            key: entry.extendedPublicKey,
+          }).derivePath(relSubPath);
+          if (account.impl === 'btc') {
+            if (!account.xpub) return false;
+            const snapshotNode = getBip32FromBase58({
+              network: btcNetwork,
+              key: account.xpub,
+            });
+            if (
+              !Buffer.from(child.publicKey).equals(
+                Buffer.from(snapshotNode.publicKey),
+              ) ||
+              !Buffer.from(child.chainCode).equals(
+                Buffer.from(snapshotNode.chainCode),
+              )
+            ) {
+              return false;
+            }
+          } else if (account.impl === 'evm' || account.impl === 'tron') {
+            const expected = Buffer.from(child.publicKey)
+              .toString('hex')
+              .toLowerCase();
+            const actual = normalizeSecp256k1CompressedHex(account.pub);
+            if (!actual || expected !== actual) return false;
+          }
+        } catch {
+          return false;
+        }
+      }
+    }
+  }
+  return true;
 }
 
 async function publicNetworkInfo(
@@ -460,7 +642,7 @@ async function validateVariantAccount(
 async function validatePublicAccountData(
   params: IValidationParams,
 ): Promise<boolean> {
-  const { snapshot, vault, deriveInfo, isCurrent } = params;
+  const { snapshot, vault, deriveInfo, wallet, isCurrent } = params;
   const { account } = snapshot;
   if (!isCurrent()) return false;
   if (
@@ -469,6 +651,12 @@ async function validatePublicAccountData(
     (deriveInfo.idSuffix ?? '') !== (account.idSuffix ?? '')
   )
     return false;
+  if (
+    snapshot.wallet.kind === 'qr' &&
+    !matchesLocalQrAirGapTrustAnchor(snapshot, wallet)
+  ) {
+    return false;
+  }
   if (
     [
       'btc',
@@ -532,7 +720,11 @@ async function validatePublicAccountData(
   if (account.impl === 'nostr' && /^[0-9a-fA-F]{64}$/.test(publicKey))
     publicKey = `02${publicKey}`;
   const curve = account.impl === 'neo' ? 'nistp256' : networkInfo.curve;
-  if (snapshot.version === 2 && !validPublicKey(publicKey, curve)) return false;
+  if (
+    (snapshot.version === 2 || snapshot.version === 3) &&
+    !validPublicKey(publicKey, curve)
+  )
+    return false;
   let derivedAddress: string;
   let derivedAddresses: Record<string, string> | undefined;
   if (account.impl === 'alph') {

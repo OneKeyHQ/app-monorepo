@@ -7,6 +7,10 @@ import type { ITVLine } from '../types';
 
 let mockOrders: { oid: number }[] = [];
 
+jest.mock('@onekeyhq/components', () => ({
+  useMedia: () => ({ gtMd: true }),
+}));
+
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => ({
   useActiveTradeInstrumentAtom: () => [{ mode: 'perp' }],
 }));

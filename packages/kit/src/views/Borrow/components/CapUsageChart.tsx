@@ -9,6 +9,7 @@ import {
 } from '@onekeyhq/components';
 import { EarnText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText';
 import { EarnTooltip } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnTooltip';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IEarnText, IEarnTooltip } from '@onekeyhq/shared/types/staking';
 
 import { CircleProgress } from './CircleProgress';
@@ -34,6 +35,7 @@ export function CapUsageChart({
   const progressColor =
     rawPercentageValue >= 100 ? theme.textCritical.val : undefined;
   const media = useMedia();
+  const isWideDesktop = platformEnv.isDesktop && media.gtMd;
 
   const labelRender = useMemo(() => {
     if (media.gtSm) {
@@ -53,14 +55,14 @@ export function CapUsageChart({
   }, [title, media.gtSm, description]);
 
   return (
-    <XStack gap="$3.5" ai="center" py="$2">
+    <XStack gap={isWideDesktop ? '$4' : '$3.5'} ai="center" py="$2">
       <CircleProgress
         percentage={percentageValue}
         size={80}
         strokeWidth={6}
         progressColor={progressColor}
       />
-      <YStack gap="$1.5" flex={1}>
+      <YStack gap={isWideDesktop ? '$2' : '$1.5'} flex={1}>
         <XStack ai="center" gap="$1.5">
           <SizableText size="$bodyMd" color="$textSubdued">
             {label}

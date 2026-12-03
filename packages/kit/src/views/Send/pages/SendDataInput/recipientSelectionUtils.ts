@@ -1,6 +1,7 @@
 import type { IAddressInputValue } from '@onekeyhq/kit/src/components/AddressInput';
 import type { IVaultSettings } from '@onekeyhq/kit-bg/src/vaults/types';
 import type { ETranslations } from '@onekeyhq/shared/src/locale';
+import { isMemoSupportedForAddress } from '@onekeyhq/shared/src/utils/memoAddressPolicyUtils';
 import type { IAccountNFT } from '@onekeyhq/shared/types/nft';
 import { ENFTType } from '@onekeyhq/shared/types/nft';
 
@@ -42,6 +43,7 @@ export function shouldSkipResolvedRecipientUpdate({
 export function shouldReviewQuickSelectRecipient({
   privateTransfer,
   vaultSettings,
+  selectedAddress,
   paymentId,
   selectedMemo,
   selectedNote,
@@ -49,15 +51,20 @@ export function shouldReviewQuickSelectRecipient({
   privateTransfer: boolean;
   vaultSettings?: Pick<
     IVaultSettings,
-    'withMemo' | 'withPaymentId' | 'withNote'
+    'withMemo' | 'memoAddressPolicy' | 'withPaymentId' | 'withNote'
   >;
+  selectedAddress?: string;
   paymentId?: string;
   selectedMemo?: string;
   selectedNote?: string;
 }) {
+  const memoSupported = isMemoSupportedForAddress({
+    vaultSettings,
+    address: selectedAddress,
+  });
   return Boolean(
     privateTransfer ||
-    (vaultSettings?.withMemo && !selectedMemo?.trim()) ||
+    (memoSupported && !selectedMemo?.trim()) ||
     (vaultSettings?.withPaymentId && !paymentId) ||
     (vaultSettings?.withNote && !selectedNote?.trim() && !selectedMemo?.trim()),
   );
@@ -91,10 +98,10 @@ export function getSendAddressRiskCheckButtonState({
   resolvedAddress?: string;
   isPending?: boolean;
 }) {
+  // Nothing to check yet: no button, and no placeholder that would vanish.
+  if (canRunCheck && (!resolvedAddress?.trim() || isPending)) return 'hidden';
   if (supportNetworkId !== currentNetworkId) return 'loading';
   if (!isSupported) return 'hidden';
-  if (!canRunCheck) return 'enabled';
-  if (!resolvedAddress?.trim() || isPending) return 'disabled';
   return 'enabled';
 }
 

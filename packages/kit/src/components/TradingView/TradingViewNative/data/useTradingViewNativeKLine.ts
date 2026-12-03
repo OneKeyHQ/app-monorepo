@@ -16,13 +16,26 @@ import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import type { IMarketTokenKLineDataPoint } from '@onekeyhq/shared/types/marketV2';
 
 import { createDrawingHistoryLoader } from '../drawings/drawingHistory';
-import { getTradingViewNativeCandleTimestampAtOffset } from '../utils/candleTime';
 import {
   getTradingViewNativeChartType,
   isTradingViewNativeSingleValueHistory,
 } from '../utils/chartType';
 import { getTradingViewNativeViewportPointRange } from '../utils/chartViewport';
 
+import {
+  HISTORY_RETRY_DELAYS,
+  areKLinePointsEqual,
+  createRealtimePricePoint,
+  isAbortError,
+  isFixedCandleInterval,
+  mergeKLinePoints,
+  mergeRealtimePoint,
+  normalizeKLinePoints,
+  normalizeKLinePointsInRange,
+  recordCandleRead,
+  retryHistoryRequest,
+  waitForHistoryRetry,
+} from './kLinePoints';
 import { createTradingViewNativeDataProvider } from './providers/createTradingViewNativeDataProvider';
 import { logTradingViewNativeDataError } from './tradingViewNativeDataLogger';
 import {
@@ -43,6 +56,7 @@ import {
   saveTradingViewNativeActiveInterval,
 } from './tradingViewNativeIntervalStorage';
 
+import type { ICandleRevisions } from './kLinePoints';
 import type {
   ITradingViewNativeDataProvider,
   ITradingViewNativeHistoryRequest,
@@ -57,7 +71,6 @@ import type {
 } from './tradingViewNativeIntervals';
 import type { ITradingViewNativeIntervalStorageNamespace } from './tradingViewNativeIntervalStorage';
 import type {
-  ITradingViewNativeCandleTimeMode,
   ITradingViewNativeDataState,
   ITradingViewNativeSource,
   ITradingViewNativeStorageNamespace,
@@ -80,7 +93,6 @@ const HISTORY_BOUNDARY_PREFETCH_CACHE_MAX_SIZE = 100;
 const HISTORY_BOUNDARY_PREFETCH_CACHE_TTL = 24 * 60 * 60 * 1000;
 const HISTORY_BOUNDARY_SEARCH_INTERVAL_VALUE: ITradingViewNativeChartInterval =
   '1W';
-const HISTORY_RETRY_DELAYS = [1000, 3000] as const;
 const MAX_SPARSE_HISTORY_CONSECUTIVE_EMPTY_WINDOW_COUNT = 25;
 const MAX_SPARSE_HISTORY_REQUEST_ATTEMPT_COUNT = 100;
 const MAX_VIEWPORT_HISTORY_PAGE_COUNT = 20;
@@ -276,87 +288,6 @@ export function clearTradingViewNativeHistoryBoundaryPrefetchCache() {
   historyBoundaryTimestampCache.clear();
 }
 
-function normalizeKLinePoints(points: IMarketTokenKLineDataPoint[]) {
-  return points
-    .filter(
-      (point) =>
-        Number.isFinite(point.o) &&
-        Number.isFinite(point.h) &&
-        Number.isFinite(point.l) &&
-        Number.isFinite(point.c) &&
-        Number.isFinite(point.t) &&
-        point.h >= point.l,
-    )
-    .toSorted((a, b) => a.t - b.t);
-}
-
-function normalizeKLinePointsInRange({
-  from,
-  points,
-  to,
-}: {
-  from: number;
-  points: IMarketTokenKLineDataPoint[];
-  to: number;
-}) {
-  return normalizeKLinePoints(points).filter(
-    (point) => point.t >= from && point.t <= to,
-  );
-}
-
-type ICandleRevisions = WeakMap<IMarketTokenKLineDataPoint, number>;
-
-function isFixedCandleInterval(interval: ITradingViewNativeChartInterval) {
-  return interval !== '1W' && interval !== '1M';
-}
-
-function recordCandleRead(
-  revisions: ICandleRevisions,
-  points: IMarketTokenKLineDataPoint[],
-  readRevision: number,
-) {
-  for (const point of points) {
-    revisions.set(point, Math.max(revisions.get(point) ?? 0, readRevision));
-  }
-}
-
-function shouldReplaceCandle(
-  current: IMarketTokenKLineDataPoint,
-  incoming: IMarketTokenKLineDataPoint,
-  revisions: ICandleRevisions,
-) {
-  const nextRevision = revisions.get(incoming) ?? 0;
-  if ((revisions.get(current) ?? 0) > nextRevision) return false;
-  if (!areKLinePointsEqual(current, incoming)) return true;
-  // An identical tick is still a newer observation of the retained point.
-  revisions.set(current, nextRevision);
-  return false;
-}
-
-function mergeKLinePoints(
-  points: IMarketTokenKLineDataPoint[],
-  incomingPoints: Iterable<IMarketTokenKLineDataPoint>,
-  revisions?: ICandleRevisions,
-) {
-  const pointsByTimestamp = new Map<number, IMarketTokenKLineDataPoint>();
-  points.forEach((point) => pointsByTimestamp.set(point.t, point));
-  let changed = false;
-  for (const incomingPoint of incomingPoints) {
-    const current = revisions && pointsByTimestamp.get(incomingPoint.t);
-    if (
-      !current ||
-      !revisions ||
-      shouldReplaceCandle(current, incomingPoint, revisions)
-    ) {
-      pointsByTimestamp.set(incomingPoint.t, incomingPoint);
-      changed = true;
-    }
-  }
-  return revisions && !changed
-    ? points
-    : normalizeKLinePoints([...pointsByTimestamp.values()]);
-}
-
 function mergeScopedChartDataPoints({
   currentData,
   interval,
@@ -385,103 +316,6 @@ function mergeScopedChartDataPoints({
     points: merged,
   };
 }
-
-function areKLinePointsEqual(
-  first: IMarketTokenKLineDataPoint,
-  second: IMarketTokenKLineDataPoint,
-) {
-  return (
-    first.o === second.o &&
-    first.h === second.h &&
-    first.l === second.l &&
-    first.c === second.c &&
-    first.v === second.v &&
-    first.t === second.t
-  );
-}
-
-function mergeRealtimePoint(
-  points: IMarketTokenKLineDataPoint[],
-  realtimePoint: IMarketTokenKLineDataPoint,
-  revisions?: ICandleRevisions,
-) {
-  const latestPointIndex = points.length - 1;
-  const existingPointIndex =
-    points[latestPointIndex]?.t === realtimePoint.t
-      ? latestPointIndex
-      : points.findIndex((point) => point.t === realtimePoint.t);
-  if (existingPointIndex === -1) {
-    return {
-      didChangeHistoricalPoints: true,
-      points: normalizeKLinePoints([...points, realtimePoint]),
-    };
-  }
-  const existing = points[existingPointIndex];
-  if (
-    revisions
-      ? !shouldReplaceCandle(existing, realtimePoint, revisions)
-      : areKLinePointsEqual(existing, realtimePoint)
-  ) {
-    return { didChangeHistoricalPoints: false, points };
-  }
-
-  const nextPoints = [...points];
-  nextPoints[existingPointIndex] = realtimePoint;
-  return {
-    didChangeHistoricalPoints: existingPointIndex !== latestPointIndex,
-    points: nextPoints,
-  };
-}
-
-function createRealtimePricePoint({
-  interval,
-  candleTimeMode,
-  latestPoint,
-  price,
-  timestamp,
-}: {
-  interval: ITradingViewNativeKLineInterval;
-  candleTimeMode: ITradingViewNativeCandleTimeMode;
-  latestPoint: IMarketTokenKLineDataPoint;
-  price: number;
-  timestamp: number;
-}): IMarketTokenKLineDataPoint | undefined {
-  if (!Number.isFinite(price) || price <= 0 || timestamp < latestPoint.t) {
-    return undefined;
-  }
-
-  let candleTimestamp = latestPoint.t;
-  if (interval.value === '1M' && candleTimeMode === 'calendar') {
-    let offset = 1;
-    while (true) {
-      const nextTimestamp = getTradingViewNativeCandleTimestampAtOffset({
-        timestamp: latestPoint.t,
-        candleIntervalSeconds: interval.seconds,
-        candleTimeMode,
-        offset,
-      });
-      if (nextTimestamp > timestamp) {
-        break;
-      }
-      candleTimestamp = nextTimestamp;
-      offset += 1;
-    }
-  } else {
-    candleTimestamp +=
-      Math.floor((timestamp - latestPoint.t) / interval.seconds) *
-      interval.seconds;
-  }
-
-  return candleTimestamp === latestPoint.t
-    ? {
-        ...latestPoint,
-        c: price,
-        h: Math.max(latestPoint.h, price),
-        l: Math.min(latestPoint.l, price),
-      }
-    : { o: price, h: price, l: price, c: price, v: 0, t: candleTimestamp };
-}
-
 function bufferRealtimePoint(
   buffer: Map<number, IMarketTokenKLineDataPoint>,
   point: IMarketTokenKLineDataPoint,
@@ -503,10 +337,6 @@ function mergeRealtimePointBuffer(
   realtimePoints: Iterable<IMarketTokenKLineDataPoint>,
 ) {
   return mergeKLinePoints(points, realtimePoints);
-}
-
-function isAbortError(error: unknown) {
-  return error instanceof Error && error.name === 'AbortError';
 }
 
 function getHasPotentialEarlierHistory({
@@ -735,37 +565,24 @@ async function fetchRequiredHistoryPage({
   requestAttemptBudget?: IHistoryRequestAttemptBudget;
   unavailableMessage: string;
 }): Promise<ITradingViewNativeHistoryResponse> {
-  let lastError: unknown;
-  for (let attempt = 0; attempt <= HISTORY_RETRY_DELAYS.length; attempt += 1) {
-    consumeHistoryRequestAttempt(requestAttemptBudget);
-    try {
-      const data = await historyProvider.fetchHistory(request);
-      if (!data) {
-        throw new OneKeyLocalError(unavailableMessage);
-      }
-      return data;
-    } catch (error) {
-      if (request.signal.aborted || isAbortError(error)) {
-        throw error;
-      }
-      lastError = error;
-      const retryDelay = HISTORY_RETRY_DELAYS[attempt];
-      if (retryDelay === undefined) {
-        break;
-      }
+  return retryHistoryRequest({
+    beforeAttempt: () => consumeHistoryRequestAttempt(requestAttemptBudget),
+    beforeRetry: () => {
       if (requestAttemptBudget?.remainingAttemptCount === 0) {
         throw new HistoryRequestAttemptBudgetExhaustedError(
           'Sparse history request attempt budget exhausted',
         );
       }
-      await waitForHistoryRetry(retryDelay, request.signal);
-      if (request.signal.aborted) {
-        throw error;
+    },
+    request: async () => {
+      const data = await historyProvider.fetchHistory(request);
+      if (!data) {
+        throw new OneKeyLocalError(unavailableMessage);
       }
-    }
-  }
-
-  throw lastError ?? new OneKeyLocalError(unavailableMessage);
+      return data;
+    },
+    signal: request.signal,
+  });
 }
 
 function prefetchHistoryBoundaryPage({
@@ -1090,25 +907,6 @@ async function recoverOlderHistoryFromBoundary({
   }
 
   return buildResult();
-}
-
-function waitForHistoryRetry(delay: number, signal: AbortSignal) {
-  if (signal.aborted) {
-    return Promise.resolve();
-  }
-
-  return new Promise<void>((resolve) => {
-    const timeoutState: { timer?: ReturnType<typeof setTimeout> } = {};
-    const finish = () => {
-      if (timeoutState.timer !== undefined) {
-        clearTimeout(timeoutState.timer);
-      }
-      signal.removeEventListener('abort', finish);
-      resolve();
-    };
-    timeoutState.timer = setTimeout(finish, delay);
-    signal.addEventListener('abort', finish, { once: true });
-  });
 }
 
 function getLatestTimestamp(...timestamps: (number | undefined)[]) {
@@ -1795,11 +1593,13 @@ function getDataState({
 }
 
 export function useTradingViewNativeKLine({
+  active = true,
   onRealtimePoint,
   panelId,
   source,
   storageNamespace,
 }: {
+  active?: boolean;
   onRealtimePoint?: (point: IMarketTokenKLineDataPoint) => void;
   /** Split-view panel whose interval is remembered separately. */
   panelId?: string;
@@ -2211,8 +2011,12 @@ export function useTradingViewNativeKLine({
     historyBoundaryAvailableTimeRange,
     setHistoryBoundaryAvailableTimeRange,
   ] = useState<IHistoryBoundaryAvailableTimeRange | null>(null);
-  const [isVisible, setIsVisible] = useState(() => getCurrentVisibilityState());
+  const [isAppVisible, setIsAppVisible] = useState(() =>
+    getCurrentVisibilityState(),
+  );
+  const isVisible = active && isAppVisible;
   const isVisibleRef = useRef(isVisible);
+  const isAppVisibleRef = useRef(isAppVisible);
   const [historyRefreshRevision, setHistoryRefreshRevision] = useState(0);
   const [realtimeRetryRevision, setRealtimeRetryRevision] = useState(0);
   const [subscriberId] = useState(() => {
@@ -2279,21 +2083,27 @@ export function useTradingViewNativeKLine({
       details: { visible: currentVisibility },
       name: 'visibility.initial',
     });
-    isVisibleRef.current = currentVisibility;
-    setIsVisible(currentVisibility);
+    isAppVisibleRef.current = currentVisibility;
+    setIsAppVisible(currentVisibility);
     return onVisibilityStateChange((nextVisibility) => {
-      const wasVisible = isVisibleRef.current;
+      const wasVisible = isAppVisibleRef.current;
       emitTradingViewNativeDebugEvent({
         details: { from: wasVisible, to: nextVisibility },
         name: 'visibility.changed',
       });
-      isVisibleRef.current = nextVisibility;
-      setIsVisible(nextVisibility);
-      if (!wasVisible && nextVisibility) {
-        setHistoryRefreshRevision((current) => current + 1);
-      }
+      isAppVisibleRef.current = nextVisibility;
+      setIsAppVisible(nextVisibility);
     });
   }, []);
+
+  useEffect(() => {
+    if (!isVisibleRef.current && isVisible) {
+      // Pre-blur ticks must not override the completed candles in fresh history.
+      realtimePointBufferRef.current.clear();
+      setHistoryRefreshRevision((current) => current + 1);
+    }
+    isVisibleRef.current = isVisible;
+  }, [isVisible]);
 
   useEffect(() => {
     realtimeScopeRef.current = { interval: activeInterval, seriesKey };
@@ -4668,6 +4478,36 @@ export function useTradingViewNativeKLine({
         seriesKey,
         to: points[points.length - 1]?.t,
       });
+      const currentChartData = chartDataRef.current;
+      const currentPoints =
+        currentChartData?.seriesKey === seriesKey &&
+        currentChartData.interval === requestedInterval.value
+          ? currentChartData.points
+          : undefined;
+      const latestVisibleRange = visiblePointRangeRef.current;
+      const anchorTimestamp =
+        currentPoints &&
+        latestVisibleRange?.seriesKey === seriesKey &&
+        latestVisibleRange.interval === requestedInterval.value &&
+        !latestVisibleRange.followsLive
+          ? getVisiblePointAnchorTimestamp({
+              points: currentPoints,
+              range: latestVisibleRange,
+            })
+          : undefined;
+      const previousLatest = currentPoints?.at(-1)?.t;
+      // The chart already compensates for candles appended beyond the old tail.
+      const insertedAfterAnchor =
+        anchorTimestamp !== undefined &&
+        currentPoints &&
+        previousLatest !== undefined
+          ? countInsertedGapCandles(
+              currentPoints,
+              points.filter(({ t }) => t < previousLatest),
+              realtimePointBufferRef.current,
+              anchorTimestamp,
+            )
+          : 0;
       const realtimeScope = realtimeScopeRef.current;
       if (
         realtimeScope.seriesKey === seriesKey &&
@@ -4688,12 +4528,9 @@ export function useTradingViewNativeKLine({
             );
         realtimePointBufferRef.current.clear();
       }
-      const currentChartData = chartDataRef.current;
-      const nextPoints =
-        currentChartData?.seriesKey === seriesKey &&
-        currentChartData.interval === requestedInterval.value
-          ? mergeKLinePoints(currentChartData.points, points, candleRevisions)
-          : points;
+      const nextPoints = currentPoints
+        ? mergeKLinePoints(currentPoints, points, candleRevisions)
+        : points;
       if (
         pagination.seriesKey === seriesKey &&
         pagination.interval === requestedInterval.value
@@ -4726,6 +4563,22 @@ export function useTradingViewNativeKLine({
           points: mergedPoints,
         };
       });
+      if (anchorTimestamp !== undefined && insertedAfterAnchor > 0) {
+        viewportRequestIdRef.current += 1;
+        const nextViewportRequest = {
+          interval: requestedInterval.value,
+          insertedAfterAnchor,
+          preserveVisibleAnchor: true,
+          requestId: viewportRequestIdRef.current,
+          seriesKey,
+          target: {
+            kind: 'timestamp' as const,
+            timestamp: anchorTimestamp,
+          },
+        };
+        viewportNavigationAnchorRef.current = nextViewportRequest;
+        setScopedViewportRequest(nextViewportRequest);
+      }
       setHistoryState({
         interval: requestedInterval.value,
         lastUpdatedAt: Date.now(),
@@ -4968,6 +4821,9 @@ export function useTradingViewNativeKLine({
     }),
     chartPictureVersion: visibleChartData?.chartPictureVersion ?? 0,
     dataProviderKey: seriesKey,
+    // The interval of `points`, which lags `intervalConfig.activeInterval`
+    // while a switch loads.
+    displayedInterval,
     loadDrawingHistory,
     dataState,
     getVisibleTimeRange,

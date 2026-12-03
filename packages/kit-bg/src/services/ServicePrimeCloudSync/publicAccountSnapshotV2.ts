@@ -99,23 +99,31 @@ export const PUBLIC_ACCOUNT_CHAIN_POLICIES: Record<
   nostr: policy('1237', `m/44'/1237'/${index}'/0/0`),
 };
 
-function invalid(): never {
+export function invalidPublicAccountSnapshot(): never {
   throw new OneKeyLocalError('Invalid public account snapshot');
 }
-function object(value: unknown, keys?: string[]): Record<string, unknown> {
+export function parsePublicAccountSnapshotObject(
+  value: unknown,
+  keys?: string[],
+): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value))
-    return invalid();
+    return invalidPublicAccountSnapshot();
   const result = value as Record<string, unknown>;
   let count = 0;
   for (const key in result) {
     if (Object.prototype.hasOwnProperty.call(result, key)) {
       count += 1;
-      if (count > 64 || (keys && !keys.includes(key))) return invalid();
+      if (count > 64 || (keys && !keys.includes(key)))
+        return invalidPublicAccountSnapshot();
     }
   }
   return result;
 }
-function text(value: unknown, max = 256, empty = false): string {
+export function parsePublicAccountSnapshotStrictText(
+  value: unknown,
+  max = 256,
+  empty = false,
+): string {
   if (
     typeof value !== 'string' ||
     value.length > max ||
@@ -125,9 +133,12 @@ function text(value: unknown, max = 256, empty = false): string {
         character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127,
     )
   )
-    return invalid();
+    return invalidPublicAccountSnapshot();
   return value;
 }
+const invalid = invalidPublicAccountSnapshot;
+const object = parsePublicAccountSnapshotObject;
+const text = parsePublicAccountSnapshotStrictText;
 export function isPublicAccountSnapshotImpl(
   value: string,
 ): value is ICloudPublicAccountImpl {

@@ -15,10 +15,10 @@ import {
 
 import type { ITradingViewNativeSubIndicatorPaneLayout } from './layout';
 import type {
+  ITradingViewNativeSubIndicatorPaneIndicator,
   ITradingViewNativeSubIndicatorRenderPane,
   ITradingViewNativeSubIndicatorRenderSeries,
 } from './types';
-import type { ITradingViewNativeSubIndicator } from '../chartIndicators';
 import type {
   ITradingViewNativeLegendRect,
   ITradingViewNativeLegendTextSegmentLayout,
@@ -39,7 +39,9 @@ export interface ITradingViewNativeSubIndicatorLegendLayout {
 }
 
 export interface ITradingViewNativeSubIndicatorLegendHitRegion {
-  indicator: ITradingViewNativeSubIndicator;
+  /** The compared symbol of a compare pane. */
+  compareKey?: string;
+  indicator: ITradingViewNativeSubIndicatorPaneIndicator;
   rect: ITradingViewNativeLegendRect;
 }
 
@@ -258,6 +260,9 @@ export function getTradingViewNativeSubIndicatorLegendHitRegions({
     pointIndex,
     priceAxisX,
   }).map(({ hitRect, paneLayout }) => ({
+    ...(paneLayout.pane.compareKey
+      ? { compareKey: paneLayout.pane.compareKey }
+      : {}),
     indicator: paneLayout.pane.indicator,
     rect: hitRect,
   }));
@@ -278,14 +283,40 @@ export function getTradingViewNativeSubIndicatorLegendIndicatorAtPoint({
     return null;
   }
   for (const region of regions) {
-    const { rect } = region;
+    const { indicator, rect } = region;
     if (
+      indicator !== 'COMPARE' &&
       x >= rect.x &&
       x <= rect.x + rect.width &&
       y >= rect.y &&
       y <= rect.y + rect.height
     ) {
-      return region.indicator;
+      return indicator;
+    }
+  }
+  return null;
+}
+
+/** The legend of a compare pane under the point, which opens no settings. */
+export function getTradingViewNativeSubIndicatorLegendCompareRegionAtPoint({
+  regions,
+  x,
+  y,
+}: {
+  regions: readonly ITradingViewNativeSubIndicatorLegendHitRegion[];
+  x: number;
+  y: number;
+}) {
+  for (const region of regions) {
+    const { compareKey, rect } = region;
+    if (
+      compareKey &&
+      x >= rect.x &&
+      x <= rect.x + rect.width &&
+      y >= rect.y &&
+      y <= rect.y + rect.height
+    ) {
+      return { key: compareKey, rect };
     }
   }
   return null;

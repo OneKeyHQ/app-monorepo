@@ -21,6 +21,8 @@ import {
   EModalRoutes,
   EModalSignatureConfirmRoutes,
 } from '@onekeyhq/shared/src/routes';
+import type { IPreSendActionContext } from '@onekeyhq/shared/src/routes';
+import type { IPreActionsLifecycleEvent } from '@onekeyhq/shared/src/routes/signatureConfirm';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import type { IDappSourceInfo } from '@onekeyhq/shared/types';
 import type {
@@ -36,6 +38,7 @@ import type {
 } from '@onekeyhq/shared/types/tx';
 
 import backgroundApiProxy from '../background/instance/backgroundApiProxy';
+import { captureEarnWindowReturnOnSend } from '../views/Earn/earnWindowReturn';
 
 import {
   requestTxConfirmation,
@@ -68,8 +71,16 @@ type IBuildUnsignedTxParams = {
   onCancel?: () => void;
   onBeforeSend?: (params?: {
     preSendTx?: { txid: string; orderId?: string };
+    // The native amount a Max send carries once its fee is taken out here.
+    nativeMaxSendAmount?: string;
+    // The transactions as they are about to be signed.
+    unsignedTxs?: readonly IUnsignedTxPro[];
   }) => void | Promise<void>;
-  onBeforePreActions?: () => void | Promise<void>;
+  preserveBatchTxIds?: boolean;
+  onBeforePreActions?: (
+    context?: IPreSendActionContext,
+  ) => void | Promise<void>;
+  onPreActionsLifecycle?: (event: IPreActionsLifecycleEvent) => void;
   reviewQuoteValidUntil?: number;
   isNavigationCurrent?: () => boolean;
   broadcastDeadline?: number;
@@ -158,14 +169,16 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
         popStack,
         transactionStep,
         prerequisites,
-        onSuccess,
-        onLateBroadcastAccepted,
+        onSuccess: onSuccessBase,
+        onLateBroadcastAccepted: onLateBroadcastAcceptedBase,
         onFail,
         onConfirmationFail,
         onSafePreSendFail,
         onCancel,
         onBeforeSend,
+        preserveBatchTxIds,
         onBeforePreActions,
+        onPreActionsLifecycle,
         reviewQuoteValidUntil,
         isNavigationCurrent,
         broadcastDeadline,
@@ -187,6 +200,32 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
       if (isNavigationCurrent && !isNavigationCurrent()) {
         return;
       }
+      const markEarnSent =
+        stakingInfo && !signOnly
+          ? captureEarnWindowReturnOnSend(stakingInfo.label, {
+              accountId,
+              networkId,
+            })
+          : undefined;
+      const onSuccess: typeof onSuccessBase = markEarnSent
+        ? (data) => {
+            markEarnSent();
+            onSuccessBase?.(data);
+          }
+        : onSuccessBase;
+      const onLateBroadcastAccepted: typeof onLateBroadcastAcceptedBase =
+        markEarnSent
+          ? (fact) => {
+              if (
+                fact.accountId === accountId &&
+                fact.networkId === networkId &&
+                fact.txid
+              ) {
+                markEarnSent();
+              }
+              return onLateBroadcastAcceptedBase?.(fact);
+            }
+          : onLateBroadcastAcceptedBase;
       try {
         let unsignedTxs: IUnsignedTxPro[] = [];
         if (unsignedTxsFromParams?.length) {
@@ -373,7 +412,9 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
             onSafePreSendFail,
             onCancel,
             onBeforeSend,
+            preserveBatchTxIds,
             onBeforePreActions,
+            onPreActionsLifecycle,
             reviewQuoteValidUntil,
             broadcastDeadline,
             beforeBroadcastAction,
@@ -398,7 +439,9 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
               onSafePreSendFail,
               onCancel,
               onBeforeSend,
+              preserveBatchTxIds,
               onBeforePreActions,
+              onPreActionsLifecycle,
               reviewQuoteValidUntil,
               broadcastDeadline,
               beforeBroadcastAction,

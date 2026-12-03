@@ -156,6 +156,7 @@ function UrlAccountAutoCreate({ redirectMode }: { redirectMode?: boolean }) {
           await backgroundApiProxy.serviceUniversalSearch.universalSearch({
             input: routeAddress,
             searchTypes: [EUniversalSearchType.Address],
+            includeAllNetworks: true,
           });
         const firstAddressItemPayload =
           result?.[EUniversalSearchType.Address]?.items?.[0]?.payload;
