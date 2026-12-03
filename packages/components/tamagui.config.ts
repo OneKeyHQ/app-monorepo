@@ -687,6 +687,8 @@ declare module 'tamagui' {
       | 'sidebarClearButton'
       | 'sidebarBrowserDivider'
       | 'browserTabItem'
+      | 'browserTabColumn'
+      | 'browserTabClose'
       | 'marketTokenRow'
       | 'marketBannerCard';
   }
