@@ -11990,6 +11990,12 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     account: IDBAccount;
     networkId: string;
   }): string {
+    if (
+      !networkId ||
+      !accountUtils.isAccountCompatibleWithNetwork({ account, networkId })
+    ) {
+      return '';
+    }
     const impl = networkUtils.getNetworkImpl({ networkId });
     const { address } = account;
     let id = address ? `${networkId}--${address}` : '';

@@ -6634,6 +6634,7 @@
   "trade_stocks.token_to_share_ratio": "幣股比例",
   "trade_stocks.token_to_share_ratio_description": "幣股比例會將顯示的代幣數量與價格換算為等值的底層股票數量與價格（即 1 代幣等於多少基礎股數），以便您與傳統股票持有部位進行比較。",
   "trade_stocks.underlying_asset": "標的資產",
+  "trade_privacy_mode_region_restricted__desc": "目前網絡或地區暫不支援私隱模式。請在受支援的地區或網絡環境下重試。",
   "trade_warning_honeypot_detected": "偵測到貔貅盤",
   "trade_warning_low_token_liquidity": "代幣流動性偏低，交易請謹慎",
   "trading_hours.closed_tradable": "休市 · 可交易",
