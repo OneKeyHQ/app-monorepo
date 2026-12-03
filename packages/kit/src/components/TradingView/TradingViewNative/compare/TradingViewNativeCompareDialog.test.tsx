@@ -70,12 +70,25 @@ jest.mock('@onekeyhq/components', () => {
       data,
       renderItem,
       keyExtractor,
+      onScroll,
     }: {
       data: T[];
+      onScroll: (event: {
+        nativeEvent: { contentOffset: { y: number } };
+      }) => void;
       renderItem: (info: { item: T }) => ReactNode;
       keyExtractor: (item: T) => string;
     }) => (
-      <div data-testid="results">
+      <div
+        data-testid="results"
+        onScroll={(event) =>
+          onScroll({
+            nativeEvent: {
+              contentOffset: { y: event.currentTarget.scrollTop },
+            },
+          })
+        }
+      >
         {data.map((item) => (
           <div key={keyExtractor(item)}>{renderItem({ item })}</div>
         ))}
@@ -173,6 +186,38 @@ it('clears the hovered row on pointer exit and supports explicit keyboard select
   fireEvent.keyDown(field, { key: 'Enter' });
   expect(onAdd).toHaveBeenCalledWith(eth, 'percent');
   expect(modes()).toHaveLength(0);
+});
+
+it('does not submit an implicit first result after it scrolls out of view', async () => {
+  const items = Array.from({ length: 30 }, (_, i) => candidate(String(i)));
+  const onAdd = jest.fn();
+  showTradingViewNativeCompareDialog({
+    mainSourceKey: 'main',
+    maxSymbols: 6,
+    onAdd,
+    onRemove: jest.fn(),
+    provider: {
+      getDefaultSymbols: async () => [],
+      searchSymbols: async () => items,
+    },
+    symbols: [],
+    title: 'Compare',
+  });
+  await act(async () => {
+    render(<>{mockDialogContent}</>);
+  });
+  const field = screen.getByTestId('search');
+  fireEvent.change(field, { target: { value: 'USDC' } });
+  const row = await screen.findByTestId(
+    `trading-view-native-compare-option-${items[10].key}`,
+  );
+  fireEvent.scroll(screen.getByTestId('results'), {
+    target: { scrollTop: 580 },
+  });
+  fireEvent.mouseEnter(row);
+  fireEvent.mouseLeave(row);
+  fireEvent.keyDown(field, { key: 'Enter' });
+  expect(onAdd).not.toHaveBeenCalled();
 });
 
 it('adds on Enter only from the results of what the field shows', async () => {

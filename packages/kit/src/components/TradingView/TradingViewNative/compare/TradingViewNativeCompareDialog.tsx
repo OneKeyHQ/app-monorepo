@@ -544,12 +544,15 @@ function TradingViewNativeCompareDialogContent({
     [activeRowKey, entries, rows],
   );
   const handleSubmit = useCallback(() => {
-    const item = (rows.find((row) => row.key === activeRowKey) ?? rows[0])
-      ?.item;
-    if (item && !addedKeys.has(item.key) && !isLimitReached) {
-      handleAdd(item, 'percent');
+    const active = rows.find((row) => row.key === activeRowKey);
+    const row = active ?? rows[0];
+    if (!row || addedKeys.has(row.item.key) || isLimitReached) return;
+    if (!active) {
+      const { offset, length } = getEntryLayout(entries, row.index);
+      if (offset + length <= scrollOffset.current) return;
     }
-  }, [activeRowKey, addedKeys, handleAdd, isLimitReached, rows]);
+    handleAdd(row.item, 'percent');
+  }, [activeRowKey, addedKeys, entries, handleAdd, isLimitReached, rows]);
 
   let list = (
     <YStack flex={1} alignItems="center" justifyContent="center">

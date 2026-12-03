@@ -235,6 +235,48 @@ describe('TradingViewNative compare scene', () => {
     expect(scene.compareLegendHitRegions?.[0]?.key).toBe('eth');
   });
 
+  it.each([
+    { height: 160, overlays: 6, panes: 0 },
+    { height: 170, overlays: 4, panes: 2 },
+  ])(
+    'keeps all $overlays overlay controls reachable with $panes panes at height $height',
+    ({ height, overlays, panes }) => {
+      const series = Array.from({ length: overlays }, (_, index) =>
+        compareSeries({ key: String(index), legendLabels: ['Perp'] }),
+      );
+      const scene = buildScene({
+        height,
+        compareSeries: series,
+        subIndicatorPanes: Array.from({ length: panes }, (_, index) =>
+          buildTradingViewNativeComparePane({
+            color: '#3179F5',
+            symbol: {
+              color: '#3179F5',
+              key: `pane-${index}`,
+              mode: 'pane',
+              source: {
+                kind: 'hyperliquid',
+                environment: 'mainnet',
+                coin: 'BTC',
+              },
+              symbol: 'BTCUSDC',
+            },
+            title: 'BTCUSDC',
+            values: [10, 11, 12, 13],
+          }),
+        ),
+      });
+      const regions = scene.compareLegendHitRegions ?? [];
+      expect(regions.map(({ key }) => key)).toEqual(
+        series.map(({ key }) => key),
+      );
+      regions.slice(1).forEach(({ rect }, index) => {
+        const previous = regions[index].rect;
+        expect(rect.y).toBeGreaterThanOrEqual(previous.y + previous.height);
+      });
+    },
+  );
+
   it.each([800, 180])(
     'keeps adjacent legend action cards in their own rows at width %i',
     (width) => {
