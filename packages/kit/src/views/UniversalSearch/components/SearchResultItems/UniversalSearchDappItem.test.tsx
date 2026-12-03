@@ -118,6 +118,7 @@ describe('UniversalSearchDappItem', () => {
     '6.6.6.6',
     '@#$%',
     'abcd1234喊腻😂',
+    '比'.repeat(300),
   ])(
     'opens a Google results page for the search item with input %p',
     (input) => {
