@@ -93,9 +93,9 @@ const BUTTON_VARIANTS: Record<
   destructive: {
     color: '$textOnColor',
     iconColor: '$iconOnColor',
-    bg: '$bgCriticalStrong',
-    hoverBg: '$bgCriticalStrongHover',
-    activeBg: '$bgCriticalStrongActive',
+    bg: '$bgCriticalEmphasis',
+    hoverBg: '$bgCriticalEmphasisHover',
+    activeBg: '$bgCriticalEmphasisActive',
     focusRingColor: '$focusRingCritical',
   },
   secondary: {

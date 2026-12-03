@@ -420,13 +420,13 @@ export function useSignGuardSurfaceStyle(
     action: theme.bgPrimary.val,
     blocked: theme.bgDisabled.val,
     caution: theme.bgCautionSubdued.val,
-    critical: theme.bgCriticalStrong.val,
+    critical: theme.bgCriticalEmphasis.val,
   };
   const hoverColors: Partial<Record<ISignGuardSurface, string>> = {
     waiting: theme.neutral2.val,
     action: theme.bgPrimaryHover.val,
     caution: theme.caution1.val,
-    critical: theme.bgCriticalStrongHover.val,
+    critical: theme.bgCriticalEmphasisHover.val,
   };
   const reduceMotion = useReducedMotion();
   const [start] = useState(() => from ?? surface);

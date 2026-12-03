@@ -20,9 +20,9 @@ export type IToastColorKey =
   | 'bgPrimaryActive'
   | 'bgHover'
   | 'bgActive'
-  | 'bgCriticalStrong'
-  | 'bgCriticalStrongHover'
-  | 'bgCriticalStrongActive'
+  | 'bgCriticalEmphasis'
+  | 'bgCriticalEmphasisHover'
+  | 'bgCriticalEmphasisActive'
   | 'bgAccent'
   | 'bgAccentHover'
   | 'bgAccentActive'
@@ -56,9 +56,9 @@ export const TOAST_COLOR_KEYS: readonly IToastColorKey[] = [
   'bgPrimaryActive',
   'bgHover',
   'bgActive',
-  'bgCriticalStrong',
-  'bgCriticalStrongHover',
-  'bgCriticalStrongActive',
+  'bgCriticalEmphasis',
+  'bgCriticalEmphasisHover',
+  'bgCriticalEmphasisActive',
   'bgAccent',
   'bgAccentHover',
   'bgAccentActive',
