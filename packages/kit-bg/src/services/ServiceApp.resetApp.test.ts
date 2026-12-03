@@ -33,6 +33,14 @@ jest.mock('../dbs/simple/base/nativeEarnStorage', () => ({
   resetNativeEarnStorageForAppReset: jest.fn().mockResolvedValue(undefined),
 }));
 
+jest.mock('../dbs/simple/tableStore/createTableStore', () => ({
+  clearAllTableStoresForAppReset: jest.fn().mockResolvedValue(undefined),
+}));
+
+jest.mock('../dbs/simple/mapStore/createMapStore', () => ({
+  clearAllMapStoresForAppReset: jest.fn().mockResolvedValue(undefined),
+}));
+
 jest.mock('../dbs/local/localSecretEnvelope', () => ({
   DEFAULT_SECURE_STORAGE_LSE_GLOBAL_KEY_REF: 'onekey_lse_secure_storage_v1',
   deleteMmkvProfileKeyForLocalSecretEnvelope: jest.fn(),
