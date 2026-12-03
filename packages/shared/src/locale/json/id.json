@@ -6634,6 +6634,7 @@
   "trade_stocks.token_to_share_ratio": "Rasio Token-ke-Saham",
   "trade_stocks.token_to_share_ratio_description": "Rasio token-ke-saham mengonversi jumlah dan harga token yang ditampilkan menjadi jumlah setara dari saham dasar dan harga saham, sehingga Anda dapat membandingkannya dengan kepemilikan saham tradisional.",
   "trade_stocks.underlying_asset": "Aset dasar",
+  "trade_privacy_mode_region_restricted__desc": "Mode privasi saat ini tidak tersedia di jaringan atau wilayah Anda. Silakan coba lagi di wilayah atau lingkungan jaringan yang didukung.",
   "trade_warning_honeypot_detected": "Honeypot terdeteksi",
   "trade_warning_low_token_liquidity": "Likuiditas token rendah, harap berhati-hati",
   "trading_hours.closed_tradable": "Tutup · Dapat diperdagangkan",

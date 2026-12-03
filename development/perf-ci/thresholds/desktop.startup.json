@@ -7,7 +7,7 @@
     "initialScriptRawBytes": 15728640,
     "initialScriptGzipBytes": 3984589,
     "initialScriptBrotliBytes": 3145728,
-    "_allScriptRawBytes_note": "Raised from 123 MiB after the desktop DeFi and Earn refactor (#14500). x measured 122.84 MiB before it and 123.05 MiB (129027756 bytes) after: 4 more async chunks, 217.4 KiB. The initial scripts did not grow. 124 MiB leaves about 1 MiB of headroom.",
+    "_allScriptRawBytes_note": "Raised from 123 MiB after the desktop DeFi and Earn refactor (#14500). x measured 122.84 MiB before it and 123.05 MiB (129027756 bytes) after: 4 more async chunks, 217.4 KiB. The initial scripts did not grow. 124 MiB leaves about 1 MiB of headroom. The wallet home redesign (#14773) adds about 0.41 MiB more, leaving about 0.5 MiB.",
     "allScriptRawBytes": 130023424,
     "largestModuleBytes": 665600,
     "forbiddenSources": ["@sentry/", "@sentry-internal/"]

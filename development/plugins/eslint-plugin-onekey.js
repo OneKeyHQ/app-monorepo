@@ -521,6 +521,7 @@ const FROZEN_PERSISTED_JOTAI_ATOM_NAMES = new Set([
   'perpsUnifoldDepositTrackingAtom',
   'perpsUserConfigPersistAtom',
   'primeCloudSyncPersistAtom',
+  'primeGiftClaimSourcePersistAtom',
   'primeGiftEligibilityPersistAtom',
   'primeMasterPasswordPersistAtom',
   'primePersistAtom',
