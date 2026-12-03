@@ -1,9 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { cloneDeep } from 'lodash';
 import { useIntl } from 'react-intl';
 
-import { Page, SizableText, Spinner, Stack } from '@onekeyhq/components';
+import {
+  NavBackButton,
+  Page,
+  SizableText,
+  Spinner,
+  Stack,
+  rootNavigationRef,
+} from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
@@ -13,11 +20,14 @@ import { useSelectedAccount } from '@onekeyhq/kit/src/states/jotai/contexts/acco
 import { useAccountSelectorLazyAction } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector/actionsLazy';
 import { useJotaiContextRootStore } from '@onekeyhq/kit/src/states/jotai/utils/useJotaiContextRootStore';
 import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { WALLET_TYPE_WATCHING } from '@onekeyhq/shared/src/consts/dbConsts';
+import { IMPL_EVM } from '@onekeyhq/shared/src/engine/engineConsts';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { ETabMarketRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { useDebugComponentRemountLog } from '@onekeyhq/shared/src/utils/debug/debugUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
@@ -88,6 +98,27 @@ function UrlAccountAutoCreate({ redirectMode }: { redirectMode?: boolean }) {
     selectedAccount?.othersWalletAccountId,
   ]);
 
+  const handleBack = useCallback(() => {
+    if (platformEnv.isWebDappMode) {
+      rootNavigationRef.current?.navigate(
+        ETabRoutes.Market,
+        {
+          screen: ETabMarketRoutes.TabMarket,
+        },
+        {
+          pop: true,
+        },
+      );
+    } else {
+      urlAccountNavigation.goBack(navigation);
+    }
+  }, [navigation]);
+
+  const renderHeaderLeft = useCallback(
+    () => <NavBackButton onPress={handleBack} />,
+    [handleBack],
+  );
+
   useEffect(() => {
     if (
       !platformEnv.isDev &&
@@ -136,7 +167,9 @@ function UrlAccountAutoCreate({ redirectMode }: { redirectMode?: boolean }) {
       }
 
       let hasError = false;
-      // routeParams?.networkId may be networkCode
+      const isEvmAlias = networkId === IMPL_EVM;
+      const evmLookupNetworkId = getNetworkIdsMap().eth;
+      // routeParams?.networkId may be networkCode or the `evm` alias from All Networks search
       let network = await backgroundApiProxy.serviceNetwork.getNetworkSafe({
         code: networkCode,
       });
@@ -144,13 +177,13 @@ function UrlAccountAutoCreate({ redirectMode }: { redirectMode?: boolean }) {
         fixNetworkParams(network);
       } else {
         network = await backgroundApiProxy.serviceNetwork.getNetworkSafe({
-          networkId,
+          networkId: isEvmAlias ? evmLookupNetworkId : networkId,
         });
-        if (network) {
+        if (network && !isEvmAlias) {
           fixNetworkParams(network);
         }
       }
-      if (!networkId || !routeAddress) {
+      if (!network || !routeAddress) {
         hasError = true;
       }
       const prevAccount = getPrevUrlAccount();
@@ -158,6 +191,7 @@ function UrlAccountAutoCreate({ redirectMode }: { redirectMode?: boolean }) {
         await backgroundApiProxy.serviceAccount.getUrlDBAccountSafe();
 
       if (
+        !hasError &&
         networkId &&
         routeAddress &&
         (!urlAccountInDb ||
@@ -227,14 +261,11 @@ function UrlAccountAutoCreate({ redirectMode }: { redirectMode?: boolean }) {
   if (urlAccountStatus === 'invalid') {
     return (
       <Page>
-        {/* <Page.Header headerLeft={renderHeaderLeft} /> */}
+        <Page.Header headerShown title="" headerLeft={renderHeaderLeft} />
         <Stack flex={1} ai="center" jc="center">
           <SizableText size="$headingXl">
             {intl.formatMessage({ id: ETranslations.global_404_message })}
           </SizableText>
-          {/* {process.env.NODE_ENV !== 'production' ? (
-            <SizableText my="$6">{JSON.stringify(routeParams)}</SizableText>
-          ) : null} */}
         </Stack>
       </Page>
     );

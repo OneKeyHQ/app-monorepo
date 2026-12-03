@@ -6634,6 +6634,7 @@
   "trade_stocks.token_to_share_ratio": "トークン対株式比率",
   "trade_stocks.token_to_share_ratio_description": "トークン対株式比率は、表示されるトークンの数量と価格を基礎となる株式の数量と株価に換算し、従来の株式保有と比較できるようにします。",
   "trade_stocks.underlying_asset": "基礎資産",
+  "trade_privacy_mode_region_restricted__desc": "現在のネットワークまたは地域では、プライバシーモードをご利用いただけません。サポート対象の地域またはネットワーク環境で再度お試しください。",
   "trade_warning_honeypot_detected": "ハニーポットを検出しました",
   "trade_warning_low_token_liquidity": "トークンの流動性が低いため、取引にご注意ください",
   "trading_hours.closed_tradable": "閉場 · 取引可能",
