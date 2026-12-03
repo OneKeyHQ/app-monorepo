@@ -55,6 +55,11 @@ const evmNamespace: ProposalTypes.RequiredNamespace = {
   events: ['chainChanged', 'accountsChanged'],
 };
 
+const qualifiedEvmNamespace = {
+  methods: evmNamespace.methods,
+  events: evmNamespace.events,
+};
+
 const solanaChain = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
 const algoChain = 'algorand:wGHE2Pwdvd7S12BL5FaOP20EGYesN73k';
 const unsupportedAlgoChain = 'algorand:unsupported';
@@ -267,6 +272,88 @@ describe('ServiceWalletConnect namespace approval', () => {
     ).toBeNull();
   });
 
+  it.each(['required', 'optional'] as const)(
+    'approves a chain-qualified %s Ethereum namespace without a chains array',
+    async (kind) => {
+      const request = { 'eip155:1': qualifiedEvmNamespace };
+      const proposal =
+        kind === 'required'
+          ? createProposal({}, request)
+          : createProposal(request);
+
+      await expect(
+        service.getSessionProposalSupport(proposal),
+      ).resolves.toEqual({
+        canApprove: true,
+        unsupportedChain: undefined,
+      });
+      await expect(
+        service.getSessionApprovalAccountInfo(proposal),
+      ).resolves.toEqual([
+        { impl: 'evm', accountSelectorNum: 1000, networkIds: ['evm--1'] },
+      ]);
+      await expect(
+        service.getAvailableNetworkIdsForNamespace(
+          proposal.params.requiredNamespaces,
+          proposal.params.optionalNamespaces,
+          'eip155',
+        ),
+      ).resolves.toEqual(['evm--1']);
+
+      const namespaces = await service.buildWalletConnectNamespace({
+        proposal,
+        accountsInfo: [evmAccount],
+      });
+      expect(namespaces.eip155).toMatchObject({
+        chains: ['eip155:1'],
+        accounts: [`eip155:1:${evmAccount.address}`],
+      });
+      expect(isValidNamespaces(namespaces, 'approve()')).toBeNull();
+      expect(
+        isConformingNamespaces(
+          proposal.params.requiredNamespaces,
+          namespaces,
+          'approve()',
+        ),
+      ).toBeNull();
+    },
+  );
+
+  it('merges bare and chain-qualified requests into one account selector and namespace', async () => {
+    const proposal = createProposal(
+      {
+        'eip155:1': qualifiedEvmNamespace,
+        'eip155:8453': { ...evmNamespace, chains: ['eip155:1'] },
+        'eip155:999999': qualifiedEvmNamespace,
+      },
+      { eip155: evmNamespace },
+    );
+
+    await expect(
+      service.getSessionApprovalAccountInfo(proposal),
+    ).resolves.toEqual([
+      {
+        impl: 'evm',
+        accountSelectorNum: 1000,
+        networkIds: ['evm--1', 'evm--8453'],
+      },
+    ]);
+    await expect(
+      service.buildWalletConnectNamespace({
+        proposal,
+        accountsInfo: [evmAccount],
+      }),
+    ).resolves.toMatchObject({
+      eip155: {
+        chains: ['eip155:1', 'eip155:8453'],
+        accounts: [
+          `eip155:1:${evmAccount.address}`,
+          `eip155:8453:${evmAccount.address}`,
+        ],
+      },
+    });
+  });
+
   it.each([false, true])(
     'omits optional Algorand when every chain is unsupported (account selected: %s)',
     async (accountSelected) => {
@@ -433,6 +520,14 @@ describe('ServiceWalletConnect namespace approval', () => {
       expected: false,
     },
     {
+      name: 'a chain-qualified unsupported required EVM chain alongside a supported chain',
+      proposal: createProposal(
+        { eip155: evmNamespace },
+        { 'eip155:999999': qualifiedEvmNamespace },
+      ),
+      expected: false,
+    },
+    {
       name: 'a supported optional EVM chain',
       proposal: createProposal({
         eip155: evmNamespace,
@@ -443,9 +538,11 @@ describe('ServiceWalletConnect namespace approval', () => {
   ])(
     'reports approvable accounts for $name',
     async ({ proposal, expected }) => {
-      await expect(service.hasSessionApprovalAccounts(proposal)).resolves.toBe(
-        expected,
-      );
+      await expect(
+        service.getSessionProposalSupport(proposal),
+      ).resolves.toMatchObject({
+        canApprove: expected,
+      });
     },
   );
 });

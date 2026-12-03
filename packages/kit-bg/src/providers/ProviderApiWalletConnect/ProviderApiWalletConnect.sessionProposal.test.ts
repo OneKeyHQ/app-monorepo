@@ -1,11 +1,13 @@
 import { web3Errors } from '@onekeyfe/cross-inpage-provider-errors';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EWalletConnectSessionEvents } from '@onekeyhq/shared/src/walletConnect/types';
 
 import ProviderApiWalletConnect from './ProviderApiWalletConnect';
 
 import type { IWalletKit, WalletKitTypes } from '@reown/walletkit';
+import type { getSdkError } from '@walletconnect/utils';
 
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
@@ -21,10 +23,12 @@ jest.mock('@onekeyhq/shared/src/background/backgroundDecorators', () => ({
 jest.mock('../../services/ServiceWalletConnect/walletConnectClient', () => ({
   __esModule: true,
   default: {
-    getSdkErrorLazy: async (key: string, context?: string) => ({
-      key,
-      context,
-    }),
+    getSdkErrorLazy: async (...args: Parameters<typeof getSdkError>) =>
+      jest
+        .requireActual<typeof import('@walletconnect/utils')>(
+          '@walletconnect/utils',
+        )
+        .getSdkError(...args),
   },
 }));
 jest.mock('../backgroundProviders', () => ({ providerApiLoaders: {} }));
@@ -75,14 +79,16 @@ const proposal: WalletKitTypes.SessionProposal = {
 };
 
 function setup({
-  hasSessionApprovalAccounts = true,
+  canApprove = true,
+  unsupportedChain,
   openModal = jest.fn(async () => ({
     accountsInfo: [],
     supportedNamespaces: {},
   })),
   approveSession = jest.fn(async () => ({ topic: 'session-topic' })),
 }: {
-  hasSessionApprovalAccounts?: boolean;
+  canApprove?: boolean;
+  unsupportedChain?: string;
   openModal?: jest.Mock;
   approveSession?: jest.Mock;
 } = {}) {
@@ -92,10 +98,10 @@ function setup({
     serviceApp: { showToast },
     serviceDApp: { openModal, saveConnectionSession: jest.fn() },
     serviceWalletConnect: {
-      getNotSupportedChains: jest.fn(async () => []),
-      hasSessionApprovalAccounts: jest.fn(
-        async () => hasSessionApprovalAccounts,
-      ),
+      getSessionProposalSupport: jest.fn(async () => ({
+        canApprove,
+        unsupportedChain,
+      })),
       batchEmitNetworkChangedEvent: jest.fn(),
     },
   };
@@ -115,9 +121,13 @@ function setup({
 }
 
 describe('WalletConnect session proposal rejection reasons', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
   it('rejects a proposal without supported chains as unsupported, without opening the modal', async () => {
     const { listener, openModal, rejectSession, showToast } = setup({
-      hasSessionApprovalAccounts: false,
+      canApprove: false,
+      unsupportedChain: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
     });
 
     await listener(proposal);
@@ -125,7 +135,7 @@ describe('WalletConnect session proposal rejection reasons', () => {
     expect(openModal).not.toHaveBeenCalled();
     expect(rejectSession).toHaveBeenCalledWith({
       id: 1,
-      reason: { key: 'UNSUPPORTED_CHAINS', context: undefined },
+      reason: { code: 5100, message: 'Unsupported chains.' },
     });
     expect(showToast).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -146,16 +156,17 @@ describe('WalletConnect session proposal rejection reasons', () => {
 
     expect(rejectSession).toHaveBeenCalledWith({
       id: 1,
-      reason: { key: 'USER_REJECTED', context: undefined },
+      reason: { code: 5000, message: 'User rejected.' },
     });
     expect(showToast).not.toHaveBeenCalled();
   });
 
-  it('does not report an approval failure as a user rejection', async () => {
+  it('keeps account-bearing errors out of the rejection, toast, and telemetry', async () => {
+    const trackDappUse = jest.spyOn(defaultLogger.discovery.dapp, 'dappUse');
     const { listener, rejectSession, showToast } = setup({
       approveSession: jest.fn(async () => {
         throw new OneKeyLocalError(
-          'Missing or invalid. approve(), namespaces should be an object with data',
+          'Unsupported account: eip155:1:TEST_ACCOUNT',
         );
       }),
     });
@@ -164,14 +175,14 @@ describe('WalletConnect session proposal rejection reasons', () => {
 
     expect(rejectSession).toHaveBeenCalledWith({
       id: 1,
-      reason: {
-        key: 'SESSION_SETTLEMENT_FAILED',
-        context:
-          'Missing or invalid. approve(), namespaces should be an object with data',
-      },
+      reason: { code: 7000, message: 'Session settlement failed.' },
     });
-    expect(showToast).toHaveBeenCalledWith(
-      expect.objectContaining({ method: 'error' }),
+    expect(showToast).toHaveBeenCalledWith({
+      method: 'error',
+      title: 'Connection failed',
+    });
+    expect(trackDappUse).toHaveBeenCalledWith(
+      expect.objectContaining({ failReason: 'Session settlement failed.' }),
     );
   });
 });
