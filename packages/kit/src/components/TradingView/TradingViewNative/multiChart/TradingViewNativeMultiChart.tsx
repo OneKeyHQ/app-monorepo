@@ -139,15 +139,18 @@ interface ILayoutChannel {
    * replaced.
    */
   replaced: boolean;
+  /** The `layoutGeneration` of the grids that share it. */
+  generation: number;
 }
 
-function createLayoutChannel(): ILayoutChannel {
+function createLayoutChannel(generation = 0): ILayoutChannel {
   return {
     written: null,
     selectionSeq: 0,
     switches: new Map(),
     latest: null,
     replaced: false,
+    generation,
   };
 }
 
@@ -451,6 +454,7 @@ export function TradingViewNativeMultiChart({
   defaultIndicatorSettings,
   getDefaultPanelSource,
   layout: storedLayout,
+  layoutGeneration = 0,
   layoutKey,
   onLayoutChange: onSavedLayoutChange,
   onSelectPanel,
@@ -469,12 +473,18 @@ export function TradingViewNativeMultiChart({
   const channel = useMemo(() => {
     if (!layoutKey) return ownChannel;
     let shared = layoutChannels.get(layoutKey);
+    if (shared && shared.generation !== layoutGeneration) {
+      // Another page saved a split view in place of the layout's, as
+      // `replaceTradingViewNativeMultiChartLayout` does on this one.
+      shared.replaced = true;
+      shared = undefined;
+    }
     if (!shared) {
-      shared = createLayoutChannel();
+      shared = createLayoutChannel(layoutGeneration);
       layoutChannels.set(layoutKey, shared);
     }
     return shared;
-  }, [layoutKey, ownChannel]);
+  }, [layoutGeneration, layoutKey, ownChannel]);
   // A selection shows at once: the saved layout catches up asynchronously on
   // split runtimes, and the host can take a moment to switch its source.
   const [selection, setSelectionState] = useState<IPanelSelection | null>(null);

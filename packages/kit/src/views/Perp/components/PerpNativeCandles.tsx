@@ -31,6 +31,7 @@ import {
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import {
   usePerpsTradingViewIndicatorSettingsPersistAtom,
+  usePerpsTradingViewLayoutsAtom,
   usePerpsTradingViewMultiChartPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -43,6 +44,7 @@ import {
   isSpotInstrument,
   parseDexCoin,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
+import { getTradingViewNativeLayoutsRevision } from '@onekeyhq/shared/types/tradingViewNative';
 
 import { useActiveTradeDisplay } from '../hooks/useActiveTradeDisplay';
 import { usePerpLatestTrade } from '../hooks/usePerpLatestTrade';
@@ -387,6 +389,10 @@ export function PerpNativeSplitCandles({
 }: IPerpNativeCandlesProps) {
   const actions = useHyperliquidActions();
   const [layout, setLayout] = usePerpsTradingViewMultiChartPersistAtom();
+  // A chart layout opened on any page saves its split view in place of this
+  // one; the grid from before then saves nothing more into it.
+  const [chartLayouts] = usePerpsTradingViewLayoutsAtom();
+  const layoutGeneration = getTradingViewNativeLayoutsRevision(chartLayouts);
   // The saved layout is shared with other pages, e.g. extension tabs, each
   // on a trade instrument of its own; the panel selected here stays with
   // this page's.
@@ -510,6 +516,7 @@ export function PerpNativeSplitCandles({
         testID={PerpTestIDs.NativeChartSplitView}
         layout={layout}
         layoutKey={PERPS_MULTI_CHART_LAYOUT_KEY}
+        layoutGeneration={layoutGeneration}
         onLayoutChange={setLayout}
         activeSource={source}
         selectedPanelId={selectedPanelId}

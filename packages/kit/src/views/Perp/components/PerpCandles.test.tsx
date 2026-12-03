@@ -189,6 +189,8 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
     mockMultiChartLayout,
     jest.fn(),
   ],
+  // The chart layouts, not read from storage yet.
+  usePerpsTradingViewLayoutsAtom: () => [null, jest.fn()],
 }));
 
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({

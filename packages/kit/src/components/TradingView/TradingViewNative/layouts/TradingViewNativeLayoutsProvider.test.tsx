@@ -26,6 +26,7 @@ import type {
 import { writeChartLocalStorage } from '../chartLocalStorage';
 
 import {
+  deleteTradingViewNativeLayout,
   normalizeTradingViewNativeLayouts,
   openTradingViewNativeLayout,
   updateTradingViewNativeLayout,
@@ -201,6 +202,14 @@ const withMa = (): ITradingViewNativeIndicatorSettings => ({
   ],
 });
 
+const withMaAndEma = (): ITradingViewNativeIndicatorSettings => ({
+  ...createTradingViewNativeIndicatorSettings(),
+  mainIndicators: [
+    { active: true, id: 'MA', lines: {}, parameters: {}, transparency: 0 },
+    { active: true, id: 'EMA', lines: {}, parameters: {}, transparency: 0 },
+  ],
+});
+
 let controller: ITradingViewNativeLayoutsController | null = null;
 let mounts = 0;
 
@@ -312,6 +321,40 @@ async function saveFromOtherPage(
 function getController() {
   if (!controller) throw new OneKeyLocalError('No layouts controller');
   return controller;
+}
+
+// Turns autosave off and edits the chart: the open layout has unsaved changes.
+async function editWithoutAutosave() {
+  await act(async () => {
+    await getController().setAutoSave(false);
+  });
+  await act(async () => {
+    await mockStores.indicatorSettings.set(withMa());
+  });
+  await waitFor(() => expect(getController().isDirty).toBe(true), {
+    timeout: 3000,
+  });
+}
+
+// Starts opening a layout and stops at the unsaved-changes prompt.
+async function openUntilAsked(id: string) {
+  let answer: (choice: 'save' | 'discard' | 'cancel') => void = () => undefined;
+  mockConfirm.mockReturnValueOnce(
+    new Promise((resolve) => {
+      answer = resolve;
+    }),
+  );
+  let opening: Promise<void> = Promise.resolve();
+  act(() => {
+    opening = getController().openLayout(id);
+  });
+  await waitFor(() => expect(mockConfirm).toHaveBeenCalled());
+  return async (choice: 'save' | 'discard' | 'cancel') => {
+    await act(async () => {
+      answer(choice);
+      await opening;
+    });
+  };
 }
 
 // The provider saves after a quiet moment; wait for that save to land.
@@ -581,6 +624,101 @@ describe('TradingViewNativeLayoutsProvider', () => {
       await opening;
     });
     expect(getController().activeLayout.id).toBe('saved');
+  });
+
+  it('saves the chart as it is when the prompt is answered', async () => {
+    await addSavedLayout(coin('BTC'));
+    renderProvider();
+    await waitForSave(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID);
+    await editWithoutAutosave();
+    const answer = await openUntilAsked('saved');
+    // A page sharing the chart state adds an indicator meanwhile.
+    await act(async () => {
+      await mockStores.indicatorSettings.set(withMaAndEma());
+    });
+    await answer('save');
+
+    const saved = await readTradingViewNativeLayoutSnapshot(
+      'perps',
+      TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
+    );
+    expect(
+      saved?.indicatorSettings.mainIndicators.map((item) => item.id),
+    ).toEqual(['MA', 'EMA']);
+    expect(layoutsState().activeLayoutId).toBe('saved');
+  });
+
+  it('opens no layout another page deleted while the prompt was open', async () => {
+    await addSavedLayout(coin('BTC'));
+    renderProvider();
+    await waitForSave(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID);
+    await editWithoutAutosave();
+    const answer = await openUntilAsked('saved');
+    await act(async () => {
+      await mockStores.layouts.set((current) =>
+        deleteTradingViewNativeLayout(
+          normalizeTradingViewNativeLayouts(current),
+          'saved',
+        ),
+      );
+    });
+    mockStorage.store.delete('trading-view-native-layout:v1:perps:saved');
+    await answer('discard');
+
+    expect(layoutsState().activeLayoutId).toBe(
+      TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
+    );
+    // Nothing was written in the deleted layout's place.
+    expect(mockStores.indicatorSettings.get()).toEqual(withMa());
+  });
+
+  it('leaves no layout another page has opened another one over', async () => {
+    await addSavedLayout(coin('BTC'));
+    renderProvider();
+    await waitForSave(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID);
+    const before = await readTradingViewNativeLayoutSnapshot(
+      'perps',
+      TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
+    );
+    await editWithoutAutosave();
+    const answer = await openUntilAsked('saved');
+    await act(async () => {
+      await mockStores.layouts.set((current) =>
+        openTradingViewNativeLayout(
+          normalizeTradingViewNativeLayouts(current),
+          'saved',
+          Date.now(),
+        ),
+      );
+    });
+    await answer('save');
+
+    // The prompt was about a layout that is not the open one any more.
+    expect(
+      await readTradingViewNativeLayoutSnapshot(
+        'perps',
+        TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
+      ),
+    ).toEqual(before);
+  });
+
+  it('keeps the snapshot of a layout storage did not delete', async () => {
+    await addSavedLayout(coin('BTC'));
+    renderProvider();
+    await waitForSave(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID);
+    await waitFor(() => expect(mockSaveLayoutChanges).toHaveBeenCalled());
+    // Another tab opened it before the delete reached storage.
+    mockSaveLayoutChanges.mockResolvedValueOnce({
+      ...layoutsState(),
+      activeLayoutId: 'saved',
+    });
+    await act(async () => {
+      await getController().deleteLayout('saved');
+    });
+
+    expect(
+      await readTradingViewNativeLayoutSnapshot('perps', 'saved'),
+    ).toBeDefined();
   });
 
   it('deletes a closed layout, never the open one', async () => {

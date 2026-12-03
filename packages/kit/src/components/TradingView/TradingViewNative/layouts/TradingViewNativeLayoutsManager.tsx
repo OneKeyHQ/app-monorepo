@@ -366,7 +366,9 @@ function TradingViewNativeLayoutsManagerView({
             step.changes,
           )
         : undefined;
-      await Promise.all([Promise.resolve(shown), Promise.resolve(stored)]);
+      await Promise.resolve(shown);
+      // What storage holds after the step, which it can turn down in part.
+      return stored;
     },
     [namespace, setStoredLayouts],
   );
@@ -533,8 +535,19 @@ function TradingViewNativeLayoutsManagerView({
       name: latest.current.getLayoutName(layout),
     });
     if (choice === 'cancel') return false;
+    // The prompt can stay open for long. A layout another page opened
+    // meanwhile is not this one to leave any more.
+    const now = latest.current.layouts;
+    if (
+      getActiveTradingViewNativeLayout(now).id !== layout.id ||
+      now.revision !== state.revision
+    ) {
+      return false;
+    }
     if (choice === 'save') {
-      await saveSnapshot(layout.id, snapshot);
+      // As it is now: the pages sharing the chart state may have changed it
+      // while the prompt was open.
+      await saveSnapshot(layout.id, await captureSnapshot(layout.id));
       await clearTradingViewNativeLayoutDrawingChanges(namespace, layout.id);
     } else {
       await discardTradingViewNativeLayoutDrawingChanges(namespace, layout.id);
@@ -612,6 +625,15 @@ function TradingViewNativeLayoutsManagerView({
           return;
         }
         if (!(await leaveActiveLayout())) return;
+        // Another page may have deleted it while this one asked what to do
+        // with its unsaved changes.
+        if (
+          !getTradingViewNativeLayoutList(latest.current.layouts).some(
+            (layout) => layout.id === id,
+          )
+        ) {
+          return;
+        }
         const snapshot =
           (await readTradingViewNativeLayoutSnapshot(namespace, id)) ??
           createTradingViewNativeLayoutSnapshot({
@@ -790,9 +812,12 @@ function TradingViewNativeLayoutsManagerView({
         if (!canDeleteTradingViewNativeLayout(latest.current.layouts, id)) {
           return;
         }
-        await updateLayouts((state) =>
+        const stored = await updateLayouts((state) =>
           deleteTradingViewNativeLayout(state, id),
         );
+        // Storage keeps a layout another page opened meanwhile, and with it
+        // its snapshot and drawings.
+        if (stored?.layouts.some((layout) => layout.id === id)) return;
         await deleteTradingViewNativeLayoutStorage(namespace, id);
       }),
     [namespace, runExclusive, updateLayouts],

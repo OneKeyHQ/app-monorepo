@@ -301,20 +301,26 @@ class ServiceTradingViewNativeLayouts extends ServiceBase {
   /**
    * Stores a step a page made of a namespace's layouts, which its atom shows
    * already. Every tab then shows what is stored: the fields of this step
-   * merged with the ones other tabs stored meanwhile.
+   * merged with the ones other tabs stored meanwhile. Resolves with it, as a
+   * step is stored in part when another tab's came first: a layout that tab
+   * opened is not deleted.
    */
   @backgroundMethod()
   async saveLayoutChanges(
     namespace: ITradingViewNativeLayoutNamespace,
-    changes: ITradingViewNativeLayoutsChanges,
-  ) {
+    asked: ITradingViewNativeLayoutsChanges,
+  ): Promise<ITradingViewNativeLayouts> {
     // iOS/Android have no Web Locks and never save layouts.
     const locks = globalThis.navigator?.locks;
     const save = async () => {
-      const next = applyLayoutChanges(
-        await this.readLayouts(namespace),
-        changes,
-      );
+      const before = await this.readLayouts(namespace);
+      const changes: ITradingViewNativeLayoutsChanges = {
+        ...asked,
+        deletedLayoutIds: asked.deletedLayoutIds?.filter(
+          (id) => id !== before.activeLayoutId,
+        ),
+      };
+      const next = applyLayoutChanges(before, changes);
       const changed = new Set(changes.layouts?.map(({ layout }) => layout.id));
       if (changed.size) {
         await layoutTable.upsertMany(
@@ -336,24 +342,26 @@ class ServiceTradingViewNativeLayouts extends ServiceBase {
     };
     const pending = this.pendingChanges.get(namespace) ?? [];
     this.pendingChanges.set(namespace, pending);
-    pending.push(changes);
+    pending.push(asked);
     const settle = () => {
-      const index = pending.indexOf(changes);
+      const index = pending.indexOf(asked);
       if (index >= 0) pending.splice(index, 1);
     };
     try {
-      await this.mutex.runExclusive(async () => {
-        const stored = await (locks
+      const stored = await this.mutex.runExclusive(async () => {
+        const next = await (locks
           ? locks.request(TABS_CHANNEL_NAME, save)
           : save());
         settle();
-        await this.showStoredLayouts(namespace, stored);
+        await this.showStoredLayouts(namespace, next);
+        return next;
       });
+      const message: ITabSavedMessage = { namespace };
+      this.tabsChannel?.postMessage(message);
+      return stored;
     } finally {
       settle();
     }
-    const message: ITabSavedMessage = { namespace };
-    this.tabsChannel?.postMessage(message);
   }
 
   /**

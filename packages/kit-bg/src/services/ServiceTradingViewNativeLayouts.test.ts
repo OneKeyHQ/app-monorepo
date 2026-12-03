@@ -359,6 +359,21 @@ describe('ServiceTradingViewNativeLayouts', () => {
     });
   });
 
+  it('keeps a layout another tab opened when a delete of it arrives', async () => {
+    seedRow({ namespace: 'perps', id: 'a', createdAt: 1, updatedAt: 1 });
+    seedRow({ namespace: 'perps', id: 'b', createdAt: 2, updatedAt: 2 });
+    // The other tab's open reached storage first.
+    entries.set('perps', { activeLayoutId: 'b', autoSave: true });
+
+    const stored = await createService().saveLayoutChanges('perps', {
+      deletedLayoutIds: ['a', 'b'],
+    });
+
+    expect([...rows.keys()]).toEqual(['perps:b']);
+    // The page learns what storage holds and keeps the layout's snapshot.
+    expect(stored.layouts.map((layout) => layout.id)).toEqual(['b']);
+  });
+
   it('lets two tabs saving at once keep both of their changes', async () => {
     // Web Locks shared by the tabs of an origin: one request at a time.
     let queue = Promise.resolve();

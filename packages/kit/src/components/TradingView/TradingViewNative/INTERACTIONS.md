@@ -261,7 +261,15 @@ under separate owners:
     tabs changing different fields at once would drop one of them: after
     each save every tab, the saving one too, shows what is stored, with its
     own steps still on their way to storage on top, and a layout another tab
-    opened opens there as well. The bg service loads
+    opened opens there as well. A flow that waited, for the unsaved-changes
+    prompt or the host's symbol switch, goes on only for the layout and
+    revision it started with: the prompt's Save captures the chart as it is
+    then, a layout another page opened or deleted meanwhile is neither left
+    nor opened, storage keeps a layout another tab opened when a delete of it
+    arrives (and the page then keeps its snapshot and drawings), and the
+    split view's grids take the layouts' revision as `layoutGeneration`, so
+    a selection the host answers after another page replaced the split view
+    is not saved into the new one. The bg service loads
     lazily, with the pages that use layouts; the layout flows load from the
     chart's chunk (`loadTradingViewNativeContainer`), so their chunk leaves
     out the chart modules; the layout dialogs and the CSV export load on the
