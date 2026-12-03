@@ -78,15 +78,24 @@ jest.mock('../dbs/simple/mapStore/createMapStore', () => {
 
 function mockCreateAtomHolder(name: string, initialValue: unknown = null) {
   let value: unknown = initialValue;
+  const listeners = new Set<() => void>();
   return {
     name,
     ready: async () => ({ initialValue }),
     get: async () => value,
     set: jest.fn(async (next: unknown) => {
       value = next;
+      listeners.forEach((listener) => listener());
     }),
+    sub: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
     reset: () => {
       value = initialValue;
+      listeners.clear();
     },
   };
 }
@@ -182,12 +191,6 @@ const createService = () =>
 
 const readPerps = async () =>
   (await perpsAtom.get()) as ITradingViewNativeLayouts | null;
-
-// Lets the queued background work, e.g. a refresh, run.
-const flush = () =>
-  new Promise((resolve) => {
-    setTimeout(resolve, 0);
-  });
 
 function seedRow(row: Record<string, unknown>) {
   rows.set(`${String(row.namespace)}:${String(row.id)}`, {
@@ -354,122 +357,6 @@ describe('ServiceTradingViewNativeLayouts', () => {
       activeLayoutId: 'a',
       autoSave: false,
     });
-  });
-
-  it("takes another page's list and keeps this page's open layout", async () => {
-    seedRow({
-      namespace: 'perps',
-      id: 'open',
-      name: 'Open here',
-      createdAt: 1,
-      updatedAt: 1,
-    });
-    const thisPage = createService();
-    await thisPage.loadLayouts('perps');
-    await perpsAtom.set({
-      ...(await readPerps()),
-      activeLayoutId: 'open',
-      revision: 2,
-    });
-
-    // The other page deletes the layout open here and adds one.
-    const otherPage = createService();
-    await otherPage.saveLayoutChanges('perps', {
-      layouts: [
-        { layout: { id: 'new', name: 'New', createdAt: 2, updatedAt: 2 } },
-      ],
-      deletedLayoutIds: ['open'],
-    });
-    await flush();
-
-    expect(await readPerps()).toEqual({
-      activeLayoutId: 'open',
-      autoSave: true,
-      revision: 2,
-      layouts: [
-        { id: 'new', name: 'New', createdAt: 2, updatedAt: 2 },
-        { id: 'open', name: 'Open here', createdAt: 1, updatedAt: 1 },
-      ],
-    });
-  });
-
-  it('opens a layout another tab opened, with the chart state it wrote', async () => {
-    seedRow({ namespace: 'perps', id: 'a', createdAt: 1, updatedAt: 1 });
-    seedRow({ namespace: 'perps', id: 'b', createdAt: 2, updatedAt: 2 });
-    entries.set('perps', { activeLayoutId: 'a', autoSave: true });
-    const thisTab = createService();
-    await thisTab.loadLayouts('perps');
-
-    // The other tab writes layout b's chart state, then stores b as open.
-    jotaiStored.set('g_states_v5:perpsTradingViewChartSettingsPersistAtom', {
-      theme: 'b',
-    });
-    jotaiStored.set('g_states_v5:perpsTradingViewMultiChartPersistAtom', {
-      preset: '2h',
-      panels: {},
-    });
-    await createService().saveLayoutChanges('perps', {
-      settings: { activeLayoutId: 'b' },
-    });
-    await flush();
-
-    expect(await readPerps()).toMatchObject({
-      activeLayoutId: 'b',
-      revision: 1,
-    });
-    expect(
-      await perpsAtoms.perpsTradingViewChartSettingsPersistAtom.get(),
-    ).toEqual({ theme: 'b', volume: true });
-    expect(
-      await perpsAtoms.perpsTradingViewMultiChartPersistAtom.get(),
-    ).toEqual({ preset: '2h', panels: {} });
-    // Nothing stored for it: the indicators stay as they are.
-    expect(
-      perpsAtoms.perpsTradingViewIndicatorSettingsPersistAtom.set,
-    ).not.toHaveBeenCalled();
-  });
-
-  it('keeps a layout it opened itself while another tab saves', async () => {
-    seedRow({ namespace: 'perps', id: 'a', createdAt: 1, updatedAt: 1 });
-    seedRow({ namespace: 'perps', id: 'b', createdAt: 2, updatedAt: 2 });
-    entries.set('perps', { activeLayoutId: 'a', autoSave: true });
-    const thisTab = createService();
-    await thisTab.loadLayouts('perps');
-    await perpsAtom.set({ ...(await readPerps()), activeLayoutId: 'b' });
-    await thisTab.saveLayoutChanges('perps', {
-      settings: { activeLayoutId: 'b' },
-    });
-
-    await createService().saveLayoutChanges('perps', {
-      layouts: [
-        {
-          layout: { id: 'b', createdAt: 2, updatedAt: 9 },
-          fields: ['updatedAt'],
-        },
-      ],
-    });
-    await flush();
-
-    expect(await readPerps()).toMatchObject({
-      activeLayoutId: 'b',
-      revision: 0,
-    });
-    expect(
-      perpsAtoms.perpsTradingViewChartSettingsPersistAtom.set,
-    ).not.toHaveBeenCalled();
-  });
-
-  it('takes autosave another tab turned off', async () => {
-    entries.set('perps', { activeLayoutId: 'default', autoSave: true });
-    const thisTab = createService();
-    await thisTab.loadLayouts('perps');
-
-    await createService().saveLayoutChanges('perps', {
-      settings: { autoSave: false },
-    });
-    await flush();
-
-    expect(await readPerps()).toMatchObject({ autoSave: false, revision: 0 });
   });
 
   it('lets two tabs saving at once keep both of their changes', async () => {

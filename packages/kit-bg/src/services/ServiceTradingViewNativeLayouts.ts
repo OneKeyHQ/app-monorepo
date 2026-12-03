@@ -5,10 +5,9 @@ import {
   backgroundClass,
   backgroundMethod,
 } from '@onekeyhq/shared/src/background/backgroundDecorators';
-import {
-  TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
-  createTradingViewNativeLayouts,
-} from '@onekeyhq/shared/types/tradingViewNative';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
+import { createTradingViewNativeLayouts } from '@onekeyhq/shared/types/tradingViewNative';
 import type {
   ITradingViewNativeLayoutNamespace,
   ITradingViewNativeLayoutSummary,
@@ -81,11 +80,11 @@ const settingsStore = createMapStore<IStoredSettings>({
   namespace: 'trading-view-native-layouts',
 });
 
-// Web tabs and desktop windows run a background each; a save tells the
-// others to read the list again. The same name locks their saves: each reads
-// the stored rows and settings, merges and writes them back while the others
-// wait, so none writes back a value another tab changed meanwhile.
-const CHANGES_CHANNEL_NAME = 'onekey-trading-view-native-layouts';
+// Web tabs and desktop windows run a background each. Their chart state
+// travels between them on this channel, and the same name locks their saves:
+// each reads the stored rows and settings, merges and writes them back while
+// the others wait, so none writes back a value another tab changed meanwhile.
+const TABS_CHANNEL_NAME = 'onekey-trading-view-native-layouts';
 
 function getLayoutsAtom(namespace: ITradingViewNativeLayoutNamespace) {
   return namespace === 'perps'
@@ -95,9 +94,21 @@ function getLayoutsAtom(namespace: ITradingViewNativeLayoutNamespace) {
 
 type IChartStateAtom = JotaiCrossAtom<() => any>;
 
-// The chart state an opened layout writes that each web tab holds in memory
-// of its own. Intervals, pane heights and drawings are read from storage as
-// the charts mount.
+type ITabStateMessage = {
+  name: string;
+  value: unknown;
+  // When and in which tab it changed: the latest change wins in every tab.
+  at: number;
+  from: string;
+};
+
+type ISharedAtom = Omit<ITabStateMessage, 'name'> & {
+  crossAtom: IChartStateAtom;
+};
+
+// The chart state a layout saves that each web tab holds in memory of its
+// own, as extension pages share it in one background. Intervals, pane heights
+// and drawings are read from storage as the charts mount.
 function getChartStateAtoms(
   namespace: ITradingViewNativeLayoutNamespace,
 ): IChartStateAtom[] {
@@ -128,12 +139,6 @@ async function reloadPersistedAtom(crossAtom: IChartStateAtom) {
       ? { ...(initialValue as object), ...(stored as object) }
       : stored;
   if (!isEqual(await crossAtom.get(), next)) await crossAtom.set(next);
-}
-
-function isLayoutNamespace(
-  value: unknown,
-): value is ITradingViewNativeLayoutNamespace {
-  return value === 'market' || value === 'perps';
 }
 
 function toRow(
@@ -194,7 +199,8 @@ function mergeLayout(
  * Stores the chart layouts of TradingViewNative outside the shared Jotai
  * store: a table row per layout, and the open layout and autosave per
  * namespace in a map store. The namespace's atom holds them in memory, as
- * every chart reads them; it stays null until they are read.
+ * every chart reads them; it stays null until they are read. Web tabs and
+ * desktop windows share it and the namespace's chart atoms with each other.
  */
 @backgroundClass()
 class ServiceTradingViewNativeLayouts extends ServiceBase {
@@ -204,15 +210,11 @@ class ServiceTradingViewNativeLayouts extends ServiceBase {
 
   private readonly mutex = new Mutex();
 
-  private changesChannel: BroadcastChannel | undefined;
+  private tabsChannel: BroadcastChannel | undefined;
 
-  // What this background last read or stored of each namespace's settings.
-  // A stored value that differs was changed by another tab since; this
-  // tab's own change on its way to storage is not.
-  private readonly knownSettings = new Map<
-    ITradingViewNativeLayoutNamespace,
-    ITradingViewNativeLayoutsSettings
-  >();
+  private readonly tabId = generateUUID();
+
+  private readonly sharedAtoms = new Map<string, ISharedAtom>();
 
   private async readLayouts(
     namespace: ITradingViewNativeLayoutNamespace,
@@ -244,12 +246,20 @@ class ServiceTradingViewNativeLayouts extends ServiceBase {
       } catch {
         // Charts wait for the list; an unreadable one opens the default.
       }
-      this.knownSettings.set(namespace, {
-        activeLayoutId: layouts.activeLayoutId,
-        autoSave: layouts.autoSave,
-      });
+      const tabsChannel = this.getTabsChannel();
+      const chartStateAtoms = getChartStateAtoms(namespace);
+      if (tabsChannel) {
+        // Another tab may have changed them since this one started.
+        for (const crossAtom of chartStateAtoms) {
+          await reloadPersistedAtom(crossAtom);
+        }
+      }
       await atom.set(layouts);
-      this.getChangesChannel();
+      if (tabsChannel) {
+        for (const crossAtom of [...chartStateAtoms, atom]) {
+          await this.shareWithOtherTabs(crossAtom);
+        }
+      }
     });
   }
 
@@ -286,81 +296,77 @@ class ServiceTradingViewNativeLayouts extends ServiceBase {
           ...(await settingsStore.get(namespace)),
           ...settings,
         });
-        const known = this.knownSettings.get(namespace);
-        if (known) this.knownSettings.set(namespace, { ...known, ...settings });
       }
     };
     await this.mutex.runExclusive(() =>
-      locks ? locks.request(CHANGES_CHANNEL_NAME, save) : save(),
+      locks ? locks.request(TABS_CHANNEL_NAME, save) : save(),
     );
-    this.getChangesChannel()?.postMessage(namespace);
   }
 
-  /** Hears other pages' saves once this page has read the layouts. */
-  private getChangesChannel() {
-    if (!this.changesChannel && typeof BroadcastChannel !== 'undefined') {
-      this.changesChannel = new BroadcastChannel(CHANGES_CHANNEL_NAME);
-      this.changesChannel.onmessage = ({ data }: MessageEvent<unknown>) => {
-        if (isLayoutNamespace(data)) void this.refreshLayouts(data);
+  // Extension pages share one background, which has no other tab to tell.
+  private getTabsChannel() {
+    if (
+      !this.tabsChannel &&
+      typeof BroadcastChannel !== 'undefined' &&
+      !platformEnv.isExtensionBackground
+    ) {
+      this.tabsChannel = new BroadcastChannel(TABS_CHANNEL_NAME);
+      this.tabsChannel.onmessage = ({
+        data,
+      }: MessageEvent<ITabStateMessage>) => {
+        void this.takeFromOtherTab(data);
       };
     }
-    return this.changesChannel;
+    return this.tabsChannel;
   }
 
   /**
-   * Takes what another tab saved. A layout it opened opens here too, as on
-   * extension pages sharing one background: this tab reads back the chart
-   * state the other tab wrote for it, and the charts remount on it keeping
-   * their symbols. Otherwise the open layout stays this tab's, also if the
-   * other tab deleted it.
+   * Shares an atom with the other web tabs and desktop windows, as extension
+   * pages share it: a change in one of them is taken by the others at once,
+   * so they open, save and copy layouts on the same chart state.
    */
-  private async refreshLayouts(namespace: ITradingViewNativeLayoutNamespace) {
-    await this.mutex.runExclusive(async () => {
-      const atom = getLayoutsAtom(namespace);
-      const current = await atom.get();
-      if (!current) return;
-      let saved: ITradingViewNativeLayouts;
-      try {
-        saved = await this.readLayouts(namespace);
-      } catch {
-        return;
-      }
-      const known = this.knownSettings.get(namespace) ?? current;
-      this.knownSettings.set(namespace, {
-        activeLayoutId: saved.activeLayoutId,
-        autoSave: saved.autoSave,
-      });
-      const autoSave =
-        saved.autoSave === known.autoSave ? current.autoSave : saved.autoSave;
-      const opened =
-        saved.activeLayoutId !== known.activeLayoutId &&
-        saved.activeLayoutId !== current.activeLayoutId &&
-        (saved.activeLayoutId === TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID ||
-          saved.layouts.some((layout) => layout.id === saved.activeLayoutId));
-      if (opened) {
-        for (const chartStateAtom of getChartStateAtoms(namespace)) {
-          await reloadPersistedAtom(chartStateAtom);
-        }
-        await atom.set({
-          activeLayoutId: saved.activeLayoutId,
-          autoSave,
-          layouts: saved.layouts,
-          revision: current.revision + 1,
-        });
-        return;
-      }
-      const active = current.layouts.find(
-        (layout) => layout.id === current.activeLayoutId,
-      );
-      await atom.set({
-        ...current,
-        autoSave,
-        layouts:
-          active && !saved.layouts.some((layout) => layout.id === active.id)
-            ? [...saved.layouts, active]
-            : saved.layouts,
-      });
+  private async shareWithOtherTabs(crossAtom: IChartStateAtom) {
+    if (this.sharedAtoms.has(crossAtom.name)) return;
+    const shared: ISharedAtom = {
+      crossAtom,
+      value: await crossAtom.get(),
+      at: 0,
+      from: '',
+    };
+    this.sharedAtoms.set(crossAtom.name, shared);
+    crossAtom.sub(() => {
+      void this.tellOtherTabs(shared);
     });
+  }
+
+  private async tellOtherTabs(shared: ISharedAtom) {
+    const value: unknown = await shared.crossAtom.get();
+    // Unchanged, or the value this tab just took from another one.
+    if (isEqual(value, shared.value)) return;
+    Object.assign(shared, { value, at: Date.now(), from: this.tabId });
+    const message: ITabStateMessage = {
+      name: shared.crossAtom.name,
+      value,
+      at: shared.at,
+      from: shared.from,
+    };
+    this.tabsChannel?.postMessage(message);
+  }
+
+  private async takeFromOtherTab({ at, from, name, value }: ITabStateMessage) {
+    const shared = this.sharedAtoms.get(name);
+    // Two tabs changed it at once: both keep the later change.
+    if (
+      !shared ||
+      at < shared.at ||
+      (at === shared.at && from <= shared.from)
+    ) {
+      return;
+    }
+    Object.assign(shared, { value, at, from });
+    if (!isEqual(await shared.crossAtom.get(), value)) {
+      await shared.crossAtom.set(value);
+    }
   }
 }
 
