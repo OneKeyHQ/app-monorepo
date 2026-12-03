@@ -43,6 +43,7 @@ import {
 import { TokenContractAddressLine } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketTokenAgeAddressLine';
 import { MarketVariantLogoGroup } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketVariantLogoGroup';
 import { MARKET_FIXED_24H_RANGE } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/utils';
+import { getCopyableMarketTokenAddress } from '@onekeyhq/kit/src/views/Market/utils/marketContractAddress';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import {
   ECopyFrom,
@@ -354,7 +355,7 @@ export function WatchlistTokenIdentity({
       subtitle={
         <WatchlistTokenSubtitle
           name={record.name}
-          address={record.address}
+          address={getCopyableMarketTokenAddress(record)}
           copyFrom={copyFrom}
         />
       }

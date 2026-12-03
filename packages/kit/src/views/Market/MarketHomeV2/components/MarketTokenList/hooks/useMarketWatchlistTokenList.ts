@@ -16,7 +16,10 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useMarketBasicConfig } from '@onekeyhq/kit/src/views/Market/hooks';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import { getMarketWatchlistKey } from '@onekeyhq/shared/src/utils/marketWatchlistIdentity';
+import {
+  getMarketWatchlistKey,
+  isLegacyNativeFavorite,
+} from '@onekeyhq/shared/src/utils/marketWatchlistIdentity';
 import { getTokenSubtitle } from '@onekeyhq/shared/src/utils/perpsUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import type {
@@ -27,7 +30,6 @@ import type {
 import {
   SORT_MAP,
   buildMarketNetworkLogoUriMap,
-  getNativeTokenInfo,
   getNetworkLogoUri,
   marketTokenKey,
   normalizeStockMetadataValue,
@@ -394,18 +396,11 @@ export function useMarketWatchlistTokenList({
       if (spotItems.length === 0) {
         return { list: [], failed: false, requestKey } as const;
       }
-      const tokenAddressList = spotItems.map((item) => {
-        const { isNative } = getNativeTokenInfo(
-          item.isNative,
-          item.contractAddress,
-          item.chainId,
-        );
-        return {
-          chainId: item.chainId,
-          contractAddress: item.contractAddress,
-          isNative,
-        };
-      });
+      const tokenAddressList = spotItems.map((item) => ({
+        chainId: item.chainId,
+        contractAddress: item.contractAddress,
+        isNative: isLegacyNativeFavorite(item),
+      }));
       try {
         const response = await fetchMarketTokenListBatchForPlatform({
           tokenAddressList,
@@ -602,59 +597,29 @@ export function useMarketWatchlistTokenList({
 
   // ── Merge spot + perps into transformedData ──
   const transformedData = useMemo(() => {
-    // Transform spot items
-    const spotTransformed: IMarketToken[] = [];
-    if (apiResult?.list) {
-      const tokenMap: Record<
-        string,
-        { chainId: string; sortIndex: number; isNative: boolean }
-      > = {};
-      spotItems.forEach((w) => {
-        const { isNative, normalizedAddress } = getNativeTokenInfo(
-          w.isNative,
-          w.contractAddress,
-          w.chainId,
-        );
-        const key = `${w.chainId}:${normalizedAddress}`;
-        tokenMap[key] = {
-          chainId: w.chainId,
-          sortIndex: w.sortIndex ?? 0,
-          isNative,
-        };
-      });
-
-      apiResult.list
-        .filter(
-          (item) => item && item.address !== null && item.address !== undefined,
-        )
-        .forEach((item) => {
-          const networkId = item.networkId || '';
-          const { normalizedAddress } = getNativeTokenInfo(
-            item.isNative,
-            item.address,
-            networkId,
-          );
-          const key = `${networkId}:${normalizedAddress}`;
-          const tokenInfo = tokenMap[key];
-          const chainId = tokenInfo?.chainId || networkId;
-          const networkLogoUri =
-            networkLogoUriMap.get(chainId) || getNetworkLogoUri(chainId);
-          const sortIndex = tokenInfo?.sortIndex;
-
-          spotTransformed.push(
-            transformApiItemToToken(item, {
-              chainId,
-              networkLogoUriMap,
-              networkLogoUri,
-              sortIndex,
-            }),
-          );
-        });
-    }
+    type ISpotQuote = NonNullable<
+      NonNullable<typeof apiResult>['list']
+    >[number];
+    const quotesByKey = new Map<string, ISpotQuote>();
+    const nativeQuotesByChain = new Map<string, ISpotQuote>();
+    apiResult?.list?.forEach((quote) => {
+      if (typeof quote?.address !== 'string') return;
+      const identity = {
+        chainId: quote.networkId || '',
+        contractAddress: quote.address,
+        isNative: quote.isNative,
+      };
+      const isNative = isLegacyNativeFavorite(identity);
+      const key = `${isNative}:${getMarketWatchlistKey(identity)}`;
+      if (!quotesByKey.has(key)) quotesByKey.set(key, quote);
+      if (isNative && !nativeQuotesByChain.has(identity.chainId)) {
+        nativeQuotesByChain.set(identity.chainId, quote);
+      }
+    });
 
     // Build result array in watchlist order to maintain correct sorting
     const merged = watchlist
-      .map((watchlistItem) => {
+      .map((watchlistItem): IMarketToken | undefined => {
         if (watchlistItem.assetId || watchlistItem.stockId) {
           const key = getMarketWatchlistKey(watchlistItem);
           const entry = listingResult?.find((item) => item.key === key);
@@ -700,7 +665,7 @@ export function useMarketWatchlistTokenList({
             stockVariants: quote?.variants,
             networkLogoUri: '',
             sortIndex: watchlistItem.sortIndex ?? 0,
-          } satisfies IMarketToken;
+          };
         }
 
         // Perps item — look up from perpsTokenMap
@@ -713,38 +678,40 @@ export function useMarketWatchlistTokenList({
           return undefined;
         }
 
-        // Spot item — find in spotTransformed
-        const found = spotTransformed.find((token) => {
-          const { normalizedAddress: tokenKey } = getNativeTokenInfo(
-            token.isNative,
-            token.address,
-            token.networkId,
-          );
-          const { normalizedAddress: watchlistKey } = getNativeTokenInfo(
-            watchlistItem.isNative,
-            watchlistItem.contractAddress,
-            watchlistItem.chainId,
-          );
-          return (
-            tokenKey === watchlistKey && watchlistItem.chainId === token.chainId
-          );
-        });
-        // Keep legacy chain favorites removable under their stored identity.
-        if (!found) return undefined;
-        const token = { ...found, stockId: watchlistItem.stockId };
-        return { ...token, id: marketTokenKey(token) };
+        const { chainId, contractAddress, sortIndex } = watchlistItem;
+        const isNative = isLegacyNativeFavorite(watchlistItem);
+        const quote =
+          quotesByKey.get(
+            `${isNative}:${getMarketWatchlistKey(watchlistItem)}`,
+          ) ?? (isNative ? nativeQuotesByChain.get(chainId) : undefined);
+        if (!quote) return undefined;
+        // Quote aliases may differ from the identity used to remove or sort.
+        const token = transformApiItemToToken(
+          {
+            ...quote,
+            networkId: chainId,
+            address: contractAddress || '',
+            isNative,
+          },
+          {
+            chainId,
+            networkLogoUriMap,
+            networkLogoUri:
+              networkLogoUriMap.get(chainId) || getNetworkLogoUri(chainId),
+            sortIndex: sortIndex ?? 0,
+          },
+        );
+        const spotToken = {
+          ...token,
+          quoteAddress: quote.address,
+          stockId: undefined,
+        };
+        return { ...spotToken, id: marketTokenKey(spotToken) };
       })
-      .filter(Boolean);
+      .filter((item) => item !== undefined);
 
     return merged;
-  }, [
-    apiResult,
-    listingResult,
-    watchlist,
-    spotItems,
-    perpsTokenMap,
-    networkLogoUriMap,
-  ]);
+  }, [apiResult, listingResult, watchlist, perpsTokenMap, networkLogoUriMap]);
   const hasUnresolvedSpotFavorites =
     transformedData.filter(
       (item) => !item.perpsCoin && !item.assetId && !item.stockId,
