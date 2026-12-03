@@ -867,15 +867,19 @@ async function run(values) {
         true,
         `${runtime} did not answer its real runtime check`,
       );
-      assert.equal(
-        result.report.summary.failed,
-        0,
-        `${runtime} runtime checks failed`,
-      );
+      const failedChecks = (result.report.checks || [])
+        .filter((item) => item.status === 'fail')
+        .map(({ name, dimension, detail }) => ({ name, dimension, detail }));
       report.runtimeChecks[runtime] = {
         level: result.report.level,
         summary: result.report.summary,
+        ...(failedChecks.length ? { failedChecks } : {}),
       };
+      assert.equal(
+        result.report.summary.failed,
+        0,
+        `${runtime} runtime checks failed: ${JSON.stringify(failedChecks)}`,
+      );
     }
     server = http.createServer((request, response) =>
       response
