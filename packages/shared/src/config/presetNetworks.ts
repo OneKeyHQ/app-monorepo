@@ -1902,7 +1902,7 @@ const astar: IServerNetwork = {
   'status': ENetworkStatus.LISTED,
 };
 
-const manta: IServerNetwork = {
+const mantaAtlantic: IServerNetwork = {
   'chainId': 'manta',
   'code': 'manta',
   'decimals': 18,
@@ -1918,9 +1918,13 @@ const manta: IServerNetwork = {
     'decimals': 18,
     'symbol': 'MANTA',
   },
-  'defaultEnabled': true,
-  'status': ENetworkStatus.LISTED,
+  'defaultEnabled': false,
+  'status': ENetworkStatus.TRASH,
 };
+
+export function getRetiredPresetNetwork(networkId: string | undefined) {
+  return networkId === mantaAtlantic.id ? mantaAtlantic : undefined;
+}
 
 const hydradx: IServerNetwork = {
   'chainId': 'hydration',
@@ -2430,7 +2434,6 @@ export const presetNetworksMap = {
 
   // polkadot
   astar,
-  manta,
   hydradx,
   bifrost,
   bifrostDot,
@@ -2601,7 +2604,6 @@ export const getPresetNetworks = memoFn((): IServerNetwork[] => {
 
     // polkadot
     astar,
-    manta,
     hydradx,
     bifrost,
     bifrostDot,

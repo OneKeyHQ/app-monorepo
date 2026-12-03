@@ -1,5 +1,6 @@
 import {
   type ComponentProps,
+  type ReactNode,
   useCallback,
   useEffect,
   useMemo,
@@ -221,8 +222,10 @@ export function PerpDesktopOrderBookPanel({
 }
 
 export function PerpMarketWorkspacePanel({
+  headerLeading,
   onTouchScroll,
 }: {
+  headerLeading?: ReactNode;
   onTouchScroll?: (deltaY: number) => void;
 }) {
   const intl = useIntl();
@@ -327,25 +330,27 @@ export function PerpMarketWorkspacePanel({
   return (
     <YStack flex={1} minHeight={0}>
       <XStack
-        role="tablist"
         h={PERP_LAYOUT_CONFIG.desktop.panelHeaderHeight}
         $platform-web={{ overflowX: 'auto', overflowY: 'hidden' }}
-        px="$5"
+        px="$4"
         gap="$6"
         alignItems="stretch"
         borderBottomWidth="$px"
         borderBottomColor="$borderSubdued"
       >
-        {workspaceViewItems.map((item) => (
-          <WorkspaceTabButton
-            key={item.key}
-            testID={`perp-workspace-tab-${item.key}`}
-            active={visibleActiveView === item.key}
-            buttonProps={tabList.getButtonProps(item.key)}
-            label={intl.formatMessage({ id: item.translationId })}
-            onPress={() => handleChangeActiveView(item.key)}
-          />
-        ))}
+        {headerLeading}
+        <XStack role="tablist" gap="$6">
+          {workspaceViewItems.map((item) => (
+            <WorkspaceTabButton
+              key={item.key}
+              testID={`perp-workspace-tab-${item.key}`}
+              active={visibleActiveView === item.key}
+              buttonProps={tabList.getButtonProps(item.key)}
+              label={intl.formatMessage({ id: item.translationId })}
+              onPress={() => handleChangeActiveView(item.key)}
+            />
+          ))}
+        </XStack>
       </XStack>
 
       <YStack flex={1} minHeight={0} position="relative">

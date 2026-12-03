@@ -52,7 +52,7 @@ function DeFiOverviewDesktopGrid({
         <XStack
           key={cell.key}
           minWidth={0}
-          style={cell.span === 2 ? SPAN_2 : SPAN_1}
+          style={cell.kind === 'more' && cell.span === 2 ? SPAN_2 : SPAN_1}
         >
           {cell.kind === 'protocol' ? (
             <DeFiOverviewTile
