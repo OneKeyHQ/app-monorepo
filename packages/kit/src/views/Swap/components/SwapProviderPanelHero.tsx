@@ -160,6 +160,9 @@ const HERO_QUOTE_CARD_BLEED = 28;
 const HERO_QUOTE_CARD_PEEK = 126;
 // Sample amounts for the quote list, best first.
 const HERO_QUOTE_AMOUNTS = [2601.34, 2598.1, 2594.87];
+// The quote list is a backdrop for the features sheet, so its rows are
+// faded: the best one less than the rest.
+const HERO_QUOTE_OPACITY = { best: 0.5, rest: 0.28 } as const;
 const HERO_QUOTE_AMOUNT_FORMAT = {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
@@ -246,7 +249,7 @@ const SwapPanelQuotePreview = () => {
             borderRadius="$4"
             borderWidth={1}
             borderColor={best ? '$borderSuccess' : '$neutral3'}
-            opacity={best ? 1 : 0.55}
+            opacity={best ? HERO_QUOTE_OPACITY.best : HERO_QUOTE_OPACITY.rest}
           >
             <Stack width="$7" height="$7" borderRadius="$full" bg="$neutral3" />
             <YStack flex={1} gap="$1">
