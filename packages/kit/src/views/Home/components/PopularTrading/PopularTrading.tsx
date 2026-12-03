@@ -1558,13 +1558,13 @@ function PopularTrading({ tableLayout }: { tableLayout?: boolean }) {
     let contentMinHeight: number | undefined;
     const isUserFavoritesList =
       !selectedMarketCategoryId && hasUserFavorites && !showRecommendCards;
-    const shouldCompactEmptyFavorites =
-      (platformEnv.isDesktop || platformEnv.isExtension) &&
+    const isDesktopEmptyFavorites =
+      platformEnv.isDesktop &&
       shouldUseTableLayout &&
       !selectedMarketCategoryId &&
       !isFavoritesInitialLoading &&
       (!hasUserFavorites || showRecommendCards);
-    if (!isUserFavoritesList && !shouldCompactEmptyFavorites) {
+    if (!isUserFavoritesList && !isDesktopEmptyFavorites) {
       if (shouldUseTableLayout) {
         contentMinHeight =
           HOME_MARKET_CATEGORY_REQUEST_LIMIT *
