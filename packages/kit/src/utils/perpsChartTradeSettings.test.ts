@@ -1,9 +1,11 @@
 import type { ITVLine } from '@onekeyhq/kit/src/components/TradingView/TradingViewPerpsV2/types';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import {
   filterPerpsChartLines,
   getPerpsChartLineVisibility,
   getPerpsChartTradeSettings,
+  hasPerpsChartLiquidationLineSwitch,
   setPerpsChartLinesSetting,
   setPerpsChartTradeSetting,
 } from './perpsChartTradeSettings';
@@ -21,6 +23,24 @@ const LINES = [
 ];
 
 describe('Perps chart trade settings', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it.each([
+    { gtMd: true, isNative: false, expected: true },
+    { gtMd: false, isNative: false, expected: false },
+    { gtMd: true, isNative: true, expected: false },
+    { gtMd: false, isNative: true, expected: false },
+  ])(
+    'has a liquidation line switch only in the desktop layout: %j',
+    ({ gtMd, isNative, expected }) => {
+      jest.replaceProperty(platformEnv, 'isNative', isNative);
+
+      expect(hasPerpsChartLiquidationLineSwitch({ gtMd })).toBe(expected);
+    },
+  );
+
   it('turns everything on for settings saved before the switches existed', () => {
     expect(getPerpsChartTradeSettings({})).toEqual({
       showTradeMarks: true,

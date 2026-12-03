@@ -20,7 +20,10 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import type { IActivityHubOpenReferral } from '@onekeyhq/kit/src/components/ActivityHub';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
-import { setPerpsChartLinesSetting } from '@onekeyhq/kit/src/utils/perpsChartTradeSettings';
+import {
+  hasPerpsChartLiquidationLineSwitch,
+  setPerpsChartLinesSetting,
+} from '@onekeyhq/kit/src/utils/perpsChartTradeSettings';
 import { showIntercom } from '@onekeyhq/kit/src/views/Intercom/client';
 import {
   usePerpsAbstractionModeAtom,
@@ -435,7 +438,9 @@ function PerpSettingsMainContent({
           onChange={(value) => {
             setPerpsCustomSettings((prev) =>
               setPerpsChartLinesSetting(prev, value, {
-                hasLiquidationLineSwitch: isDesktopLayout,
+                hasLiquidationLineSwitch: hasPerpsChartLiquidationLineSwitch({
+                  gtMd,
+                }),
               }),
             );
           }}

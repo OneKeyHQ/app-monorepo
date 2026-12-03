@@ -1,5 +1,6 @@
 import type { ITVLine } from '@onekeyhq/kit/src/components/TradingView/TradingViewPerpsV2/types';
 import type { IPerpsCustomSettings } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 export type IPerpsChartTradeSettingKey =
   | 'showTradeMarks'
@@ -24,6 +25,19 @@ export function getPerpsChartTradeSettings(
     showLiquidationLine: settings.showLiquidationLine ?? showChartLines,
     enableChartQuickOrder: settings.enableChartQuickOrder ?? true,
   };
+}
+
+/**
+ * Whether the layout has a liquidation line switch of its own: only the
+ * desktop layout does, in its chart menu. The chart reads its lines by this
+ * and the switches write by it.
+ */
+export function hasPerpsChartLiquidationLineSwitch({
+  gtMd,
+}: {
+  gtMd: boolean;
+}): boolean {
+  return gtMd && !platformEnv.isNative;
 }
 
 /**

@@ -9,13 +9,13 @@ import type { ITradingViewMobileChartSettingsHostContent } from '@onekeyhq/kit/s
 import { TradingViewMobileChartSettingsSwitchRow } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/TradingViewMobileChartSettingsDialogContent';
 import {
   getPerpsChartTradeSettings,
+  hasPerpsChartLiquidationLineSwitch,
   setPerpsChartLinesSetting,
   setPerpsChartTradeSetting,
 } from '@onekeyhq/kit/src/utils/perpsChartTradeSettings';
 import type { IPerpsChartTradeSettingKey } from '@onekeyhq/kit/src/utils/perpsChartTradeSettings';
 import { usePerpsCustomSettingsAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { PerpTestIDs } from '../testIDs';
 
@@ -41,8 +41,9 @@ function useTradeSettingOptions() {
       void setCustomSettings((prev) =>
         key === 'showChartLines'
           ? setPerpsChartLinesSetting(prev, value, {
-              // The layouts whose chart reads the liquidation line's own value.
-              hasLiquidationLineSwitch: gtMd && !platformEnv.isNative,
+              hasLiquidationLineSwitch: hasPerpsChartLiquidationLineSwitch({
+                gtMd,
+              }),
             })
           : setPerpsChartTradeSetting(prev, key, value),
       );
