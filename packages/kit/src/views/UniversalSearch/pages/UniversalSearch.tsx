@@ -322,6 +322,31 @@ export function UniversalSearch({
   const customerSupportTitle = intl.formatMessage({
     id: ETranslations.global_contact_us,
   });
+  const isCustomerSupportQuery = useCallback(
+    (query: string) =>
+      shouldIncludeCustomerSupport &&
+      isCustomerSupportSearchQuery(query, customerSupportTitle),
+    [customerSupportTitle, shouldIncludeCustomerSupport],
+  );
+  // Answered from the query alone, never by a background round, so a support
+  // query shows it at once. It leads All and never joins a type tab.
+  const customerSupportSection = useMemo<IUniversalSection>(
+    () => ({
+      tabIndex: getUniversalSearchTabIndex(
+        EUniversalSearchType.CustomerSupport,
+      ),
+      type: EUniversalSearchType.CustomerSupport,
+      title: intl.formatMessage({ id: ETranslations.settings_support_hub }),
+      data: [
+        {
+          type: EUniversalSearchType.CustomerSupport,
+          payload: { title: customerSupportTitle },
+        },
+      ],
+    }),
+    [customerSupportTitle, intl],
+  );
+  const showsCustomerSupport = isCustomerSupportQuery(searchValue);
 
   const tabTitles = useMemo(() => {
     return [
@@ -666,35 +691,12 @@ export function UniversalSearch({
       result,
       input,
       includeSettings,
-      includeCustomerSupport,
     }: {
       result: IUniversalSearchBatchResult;
       input: string;
       includeSettings?: boolean;
-      includeCustomerSupport?: boolean;
     }): IUniversalSection[] => {
       const searchResultSections: IUniversalSection[] = [];
-      const isCustomerSupportQuery =
-        shouldIncludeCustomerSupport &&
-        isCustomerSupportSearchQuery(input, customerSupportTitle);
-
-      if (includeCustomerSupport && isCustomerSupportQuery) {
-        searchResultSections.push({
-          tabIndex: getUniversalSearchTabIndex(
-            EUniversalSearchType.CustomerSupport,
-          ),
-          type: EUniversalSearchType.CustomerSupport,
-          title: intl.formatMessage({
-            id: ETranslations.settings_support_hub,
-          }),
-          ...buildSectionData([
-            {
-              type: EUniversalSearchType.CustomerSupport,
-              payload: { title: customerSupportTitle },
-            },
-          ]),
-        });
-      }
 
       if (result?.[EUniversalSearchType.Address]?.items?.length) {
         const data = result[EUniversalSearchType.Address]
@@ -791,7 +793,7 @@ export function UniversalSearch({
         const settingsResults = platformEnv.isWeb ? [] : searchSettings(input);
         // Support already leads the results of a support search, so its
         // settings entry would only repeat it.
-        const data: IUniversalSearchResultItem[] = isCustomerSupportQuery
+        const data: IUniversalSearchResultItem[] = isCustomerSupportQuery(input)
           ? settingsResults.filter(
               (item) => item.payload.id !== SETTINGS_CONTACT_US_ITEM_ID,
             )
@@ -813,10 +815,9 @@ export function UniversalSearch({
     [
       buildDappSectionData,
       buildSectionData,
-      customerSupportTitle,
       intl,
+      isCustomerSupportQuery,
       searchSettings,
-      shouldIncludeCustomerSupport,
     ],
   );
 
@@ -931,13 +932,7 @@ export function UniversalSearch({
       });
     setStockQuery(isStockSearchInScope ? input : '');
     if (input) {
-      // Support is answered locally, so it shows with the first paint and
-      // stays even when the background search fails.
-      let primarySections = buildSearchResultSections({
-        result: {},
-        input,
-        includeCustomerSupport: true,
-      });
+      let primarySections: IUniversalSection[] = [];
       const searchParams = {
         input,
         networkId: activeAccount?.network?.id,
@@ -989,10 +984,10 @@ export function UniversalSearch({
             return;
           }
 
-          primarySections = mergeSearchResultSections(
-            primarySections,
-            buildSearchResultSections({ result: primaryResult, input }),
-          );
+          primarySections = buildSearchResultSections({
+            result: primaryResult,
+            input,
+          });
 
           // Skip the early partial paint when a deferred preset tab is active,
           // so we never render a `done` state that is missing the preset
@@ -1058,9 +1053,12 @@ export function UniversalSearch({
       setSections(paintedSections);
       setSearchStatus(ESearchStatus.done);
 
+      const shownSections = isCustomerSupportQuery(input)
+        ? [customerSupportSection, ...paintedSections]
+        : paintedSections;
       // A failed search with nothing to show is not logged as a query.
-      if (!searchFailed || paintedSections.length > 0) {
-        setPendingAnalytics({ input, run, sections: paintedSections });
+      if (!searchFailed || shownSections.length > 0) {
+        setPendingAnalytics({ input, run, sections: shownSections });
       }
     } else {
       setSections([]);
@@ -1102,18 +1100,26 @@ export function UniversalSearch({
       }));
 
       // When focused in Market tab, prioritize Stocks, then Tokens, then Perps.
-      if (isFocusInMarketTab) {
-        return prioritizeMarketFocusedSections(sectionsWithSliceData, {
-          stocks: STOCK_TAB_INDEX,
-          market: MARKET_TAB_INDEX,
-          perp: PRIORITIZED_SECONDARY_TAB_INDEX,
-        });
-      }
-
-      return sectionsWithSliceData;
+      const resultSections = isFocusInMarketTab
+        ? prioritizeMarketFocusedSections(sectionsWithSliceData, {
+            stocks: STOCK_TAB_INDEX,
+            market: MARKET_TAB_INDEX,
+            perp: PRIORITIZED_SECONDARY_TAB_INDEX,
+          })
+        : sectionsWithSliceData;
+      return showsCustomerSupport
+        ? [customerSupportSection, ...resultSections]
+        : resultSections;
     }
     return displaySections.filter((i) => i.title === activeTab);
-  }, [activeTab, displaySections, isFocusInMarketTab, isInAllTab]);
+  }, [
+    activeTab,
+    customerSupportSection,
+    displaySections,
+    isFocusInMarketTab,
+    isInAllTab,
+    showsCustomerSupport,
+  ]);
 
   // Searches that cover stocks or tokens follow the Market detail selector on
   // both desktop and mobile: its skeleton under a tab bar that already shows
@@ -1574,7 +1580,36 @@ export function UniversalSearch({
           />
         );
 
-      case ESearchStatus.loading:
+      case ESearchStatus.loading: {
+        // Support does not wait for the background rounds: when the search
+        // lands on All, a support query shows it above the skeleton, where
+        // the finished list puts it.
+        let loadingSupport: ReactNode = null;
+        if (showsCustomerSupport && initialTabName === tabTitles[0]) {
+          const section = customerSupportSection;
+          let sectionTitle: ReactNode;
+          if (!isMarketSearch) {
+            sectionTitle = renderSectionHeader({ section });
+          } else if (useMobileListOwner) {
+            sectionTitle = (
+              <MobileMarketSearchSectionTitle title={section.title} />
+            );
+          } else {
+            sectionTitle = (
+              <MarketSearchSectionTitle title={section.title} bg="$bgApp" />
+            );
+          }
+          loadingSupport = (
+            <YStack pt={isMarketSearch ? '$2.5' : undefined}>
+              {sectionTitle}
+              {section.data.map((item, index) => (
+                <Fragment key={keyExtractor(item, index)}>
+                  {renderItem({ item })}
+                </Fragment>
+              ))}
+            </YStack>
+          );
+        }
         if (isMarketSearch) {
           return (
             <>
@@ -1585,6 +1620,7 @@ export function UniversalSearch({
                 onTabPress={noop}
                 focusedTab={loadingFocusedTab}
               />
+              {loadingSupport}
               {useMobileListOwner ? (
                 <MobileSelectorSearchSkeleton tableLayout={tableLayout} />
               ) : (
@@ -1594,12 +1630,16 @@ export function UniversalSearch({
           );
         }
         return (
-          <YStack px="$5" pt="$5">
-            <SkeletonItem />
-            <SkeletonItem />
-            <SkeletonItem />
-          </YStack>
+          <>
+            {loadingSupport}
+            <YStack px="$5" pt="$5">
+              <SkeletonItem />
+              <SkeletonItem />
+              <SkeletonItem />
+            </YStack>
+          </>
         );
+      }
 
       case ESearchStatus.done: {
         let content: ReactNode;
@@ -1744,6 +1784,10 @@ export function UniversalSearch({
     tokensTabTitle,
     renderMarketAll,
     handleStockRowPress,
+    showsCustomerSupport,
+    initialTabName,
+    tabTitles,
+    customerSupportSection,
   ]);
 
   return (

@@ -825,6 +825,29 @@ describe.each([
     expect(getResultOrder()).toEqual(['ETH']);
   });
 
+  it.each([
+    [undefined, [supportTitle]],
+    // A DApps preset lands on DApps, which never lists support.
+    ['dapp', []],
+  ] as const)(
+    'shows while the market search is still pending (initialTab=%s)',
+    async (initialTab, expectedOrder) => {
+      mockSearch.mockImplementation(() => new Promise(() => undefined));
+      render(
+        <UniversalSearch
+          source={EUniversalSearchSource.Unknown}
+          initialTab={initialTab}
+        />,
+      );
+      fireEvent.change(screen.getByRole('textbox', { name: 'Search' }), {
+        target: { value: '客服' },
+      });
+      await waitFor(() => expect(mockSearch).toHaveBeenCalled());
+      expect(getResultOrder()).toEqual(expectedOrder);
+      expect(mockUniversalSearchQuery).not.toHaveBeenCalled();
+    },
+  );
+
   it('is left out in travel mode, where support is off', async () => {
     setTravelMode(true);
     await searchFor('客服');
@@ -840,6 +863,44 @@ describe.each([
       ],
     });
     expect(getResultOrder()).toEqual([]);
+  });
+});
+
+describe('when the support header reads like a type tab', () => {
+  // Hindi translates Support hub and Help center alike.
+  let formatMessage: jest.SpyInstance;
+  beforeEach(() => {
+    formatMessage = jest
+      .spyOn(mockIntl, 'formatMessage')
+      .mockImplementation(({ id }) =>
+        id === ETranslations.settings_support_hub
+          ? ETranslations.settings_help_center
+          : id,
+      );
+  });
+  afterEach(() => {
+    formatMessage.mockRestore();
+  });
+
+  it('does not show that tab for support alone', async () => {
+    await searchFor('客服');
+    expect(getResultOrder()).toEqual([supportTitle]);
+    expect(
+      screen.queryByRole('button', {
+        name: ETranslations.settings_help_center,
+      }),
+    ).toBeNull();
+  });
+
+  it('keeps support out of that tab', async () => {
+    mockHelpCenterSearch.mockImplementation(async () => ({
+      items: [helpCenterArticle],
+    }));
+    await searchFor('客服');
+    fireEvent.click(
+      screen.getByRole('button', { name: ETranslations.settings_help_center }),
+    );
+    expect(getResultOrder()).toEqual(['Backup article']);
   });
 });
 

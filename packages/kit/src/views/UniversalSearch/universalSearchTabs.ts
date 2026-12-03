@@ -1,17 +1,12 @@
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EUniversalSearchType } from '@onekeyhq/shared/types/search';
 
-// The All tab. Results that map here have no tab of their own and lead the
-// All results.
-export const UNIVERSAL_SEARCH_ALL_TAB_INDEX = 0;
-
 export function getUniversalSearchTabIndex(
   searchType: EUniversalSearchType,
   options?: { isWebDappMode?: boolean },
 ): number {
   const isWebDappMode = options?.isWebDappMode ?? platformEnv.isWebDappMode;
   const tabMapping: Record<EUniversalSearchType, number> = {
-    [EUniversalSearchType.CustomerSupport]: UNIVERSAL_SEARCH_ALL_TAB_INDEX,
     [EUniversalSearchType.Address]: 1,
     [EUniversalSearchType.MarketStock]: 2,
     [EUniversalSearchType.V2MarketToken]: 3,
@@ -21,6 +16,8 @@ export function getUniversalSearchTabIndex(
     [EUniversalSearchType.Dapp]: isWebDappMode ? 5 : 6,
     [EUniversalSearchType.Settings]: isWebDappMode ? 6 : 7,
     [EUniversalSearchType.HelpCenter]: isWebDappMode ? 7 : 8,
+    // All only: support has no tab of its own.
+    [EUniversalSearchType.CustomerSupport]: 0,
   };
 
   return tabMapping[searchType];
@@ -67,12 +64,8 @@ export function prioritizeMarketFocusedSections<T extends { tabIndex: number }>(
   const perpSection = sections.find(
     (section) => section.tabIndex === tabIndexes.perp,
   );
-  const leadingSections = sections.filter(
-    (section) => section.tabIndex === UNIVERSAL_SEARCH_ALL_TAB_INDEX,
-  );
   const otherSections = sections.filter(
     (section) =>
-      section.tabIndex !== UNIVERSAL_SEARCH_ALL_TAB_INDEX &&
       section.tabIndex !== tabIndexes.stocks &&
       section.tabIndex !== tabIndexes.market &&
       section.tabIndex !== tabIndexes.perp,
@@ -82,11 +75,7 @@ export function prioritizeMarketFocusedSections<T extends { tabIndex: number }>(
     return sections;
   }
 
-  return [
-    ...leadingSections,
-    stocksSection,
-    marketSection,
-    perpSection,
-    ...otherSections,
-  ].filter((section): section is T => Boolean(section));
+  return [stocksSection, marketSection, perpSection, ...otherSections].filter(
+    (section): section is T => Boolean(section),
+  );
 }
