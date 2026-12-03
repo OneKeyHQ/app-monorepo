@@ -2766,6 +2766,11 @@ class ServiceSend extends ServiceBase {
           ? undefined
           : resolvedRecord;
         let signedTx: IBatchSignedTx;
+        // Signed by this call for a request that broadcasts nothing. A tx
+        // that nobody sent is not a pending one: its history entry would
+        // hold the nonce, and the next real send would wait behind it. A tx
+        // that an earlier attempt did broadcast keeps its bookkeeping.
+        let isDevSignedOnly = false;
         if (broadcastedTx?.status === 'broadcasted') {
           // An earlier attempt broadcast this tx and then failed; finish the
           // remaining steps with what was actually broadcast.
@@ -2851,6 +2856,7 @@ class ServiceSend extends ServiceBase {
                 });
           try {
             signedTx = broadcastRecord?.signedTx ?? (await buildSignedTx());
+            isDevSignedOnly = Boolean(devSignOnlyRequired) && !broadcastRecord;
           } catch (error) {
             // Safety net for the residual race between the pre-broadcast nonce
             // check and the actual broadcast: the backend rejected the replace
@@ -2869,7 +2875,7 @@ class ServiceSend extends ServiceBase {
             }
             throw error;
           }
-          if (!signOnly && txUuid && broadcastedTxs) {
+          if (!signOnly && !isDevSignedOnly && txUuid && broadcastedTxs) {
             // Record before the decode/history steps below, which can still
             // throw after a successful broadcast.
             broadcastedTxs.set(txUuid, {
@@ -2889,7 +2895,8 @@ class ServiceSend extends ServiceBase {
             );
           }
         }
-        if (!signOnly && unsignedTx.uuid) {
+        const isSent = !signOnly && !isDevSignedOnly;
+        if (isSent && unsignedTx.uuid) {
           // The chunk is on chain from here on. Announce it before the local
           // bookkeeping below, which can still throw: the caller's sent list
           // never crosses the bridge and the result is withheld when the
@@ -2982,7 +2989,7 @@ class ServiceSend extends ServiceBase {
               data,
               sourceInfo,
             );
-            if (signedTx && !signOnly) {
+            if (signedTx && isSent) {
               await this.backgroundApi.serviceHistory.saveSendConfirmHistoryTxs(
                 {
                   networkId,
@@ -2999,7 +3006,7 @@ class ServiceSend extends ServiceBase {
             }
           }
 
-          if (!signOnly && txUuid && broadcastedTxs) {
+          if (isSent && txUuid && broadcastedTxs) {
             broadcastedTxs.set(txUuid, {
               status: 'recorded',
               returnedData: shouldReturnData ? data : undefined,

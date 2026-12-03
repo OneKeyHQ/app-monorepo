@@ -3,11 +3,16 @@ yarn jest packages/kit-bg/src/services/ServiceSend.devSignOnlyRequired.test.ts
 
 Covers the background side of the developer setting that lets the tx confirm
 page skip its insufficient balance check (OK-68314): a request sent under
-that override is signed only while nothing would reach the network, and
-nothing of it is broadcast afterwards whatever the setting reads by then.
+that override is signed only while nothing would reach the network,
+nothing of it is broadcast afterwards whatever the setting reads by then,
+and what was only signed is not recorded as sent.
 Params are JSON round-tripped like the split runtimes.
 */
 import type { ISignedTxPro, IUnsignedTxPro } from '@onekeyhq/core/src/types';
+import {
+  EAppEventBusNames,
+  appEventBus,
+} from '@onekeyhq/shared/src/eventBus/appEventBus';
 import type { IDecodedTx, ISendTxBaseParams } from '@onekeyhq/shared/types/tx';
 
 import { vaultFactory } from '../vaults/factory';
@@ -274,6 +279,7 @@ function makeSendingService() {
   (vaultFactory.getVault as unknown as jest.Mock).mockResolvedValue(vault);
 
   const getDevSetting = jest.fn().mockResolvedValue(signOnlyDevSetting);
+  const saveSendConfirmHistoryTxs = jest.fn().mockResolvedValue(undefined);
   const backgroundApi = {
     serviceAccount: {
       getAccountAddressForApi: jest.fn().mockResolvedValue('sender'),
@@ -304,9 +310,7 @@ function makeSendingService() {
     serviceSignature: {
       addItemFromSendProcess: jest.fn().mockResolvedValue(undefined),
     },
-    serviceHistory: {
-      saveSendConfirmHistoryTxs: jest.fn().mockResolvedValue(undefined),
-    },
+    serviceHistory: { saveSendConfirmHistoryTxs },
     servicePrivacyChain: {
       onLocalWalletTransactionBroadcast: jest.fn().mockResolvedValue(undefined),
     },
@@ -320,12 +324,16 @@ function makeSendingService() {
     vault,
     getDevSetting,
     records,
+    saveSendConfirmHistoryTxs,
   };
 }
 
 function sendForReal(
   service: ServiceSend,
-  params: Pick<IBatchParams, 'unsignedTxs' | 'devSignOnlyRequired'>,
+  params: Pick<
+    IBatchParams,
+    'unsignedTxs' | 'devSignOnlyRequired' | 'sentTxsTrackingId'
+  >,
 ) {
   const batchParams: IBatchParams = {
     networkId: solNetworkId,
@@ -413,5 +421,77 @@ describe('ServiceSend devSignOnlyRequired broadcast decision', () => {
     await sendForReal(service, { unsignedTxs: [makeUnsignedTx('tx-1')] });
 
     expect(vault.broadcastTransaction).toHaveBeenCalledTimes(1);
+  });
+
+  // A pending history entry holds its nonce: the next real send would be
+  // given the one after it and wait for a tx that nobody ever sent.
+  test('records no tx that was only signed as sent', async () => {
+    const { service, vault, saveSendConfirmHistoryTxs } = makeSendingService();
+    const emit = jest.spyOn(appEventBus, 'emit');
+    const params = {
+      unsignedTxs: [makeUnsignedTx('tx-1'), makeUnsignedTx('tx-2')],
+      devSignOnlyRequired: true,
+      sentTxsTrackingId: 'tracking-1',
+    };
+
+    const result = await sendForReal(service, params);
+
+    // The test flow still gets what was signed
+    expect(result.map(({ signedTx }) => signedTx.txid)).toEqual([
+      'txid-tx-1',
+      'txid-tx-2',
+    ]);
+    expect(saveSendConfirmHistoryTxs).not.toHaveBeenCalled();
+    expect(emit).not.toHaveBeenCalledWith(
+      EAppEventBusNames.BatchSendTxBroadcasted,
+      expect.anything(),
+    );
+    await expect(
+      service.getBatchBroadcastedTxUuids({
+        sentTxsTrackingId: 'tracking-1',
+        uuids: ['tx-1', 'tx-2'],
+      }),
+    ).resolves.toEqual([]);
+
+    // Nothing went out, so a retry signs both again
+    await sendForReal(service, params);
+    expect(vault.signTransaction).toHaveBeenCalledTimes(4);
+    expect(vault.broadcastTransaction).not.toHaveBeenCalled();
+  });
+
+  test('still records a tx that an earlier attempt broadcast', async () => {
+    const { service, vault, records, saveSendConfirmHistoryTxs } =
+      makeSendingService();
+    const emit = jest.spyOn(appEventBus, 'emit');
+    const unsignedTx = makeUnsignedTx('tx-1');
+    const signedTx = makeSignedTx(unsignedTx);
+    // Sent for real before the override was on; its history write is owed
+    records.set('tx-1', {
+      uuid: 'tx-1',
+      accountId: hdAccountId,
+      networkId: solNetworkId,
+      signedTx,
+      attemptedAt: 1,
+      isBroadcast: true,
+      isSettled: false,
+    });
+    vault.checkSignedTxBroadcastStatus.mockResolvedValue(
+      ESignedTxBroadcastStatus.Broadcast,
+    );
+
+    await sendForReal(service, {
+      unsignedTxs: [unsignedTx],
+      devSignOnlyRequired: true,
+      sentTxsTrackingId: 'tracking-1',
+    });
+
+    expect(vault.signTransaction).not.toHaveBeenCalled();
+    expect(vault.broadcastTransaction).not.toHaveBeenCalled();
+    expect(saveSendConfirmHistoryTxs).toHaveBeenCalledTimes(1);
+    expect(emit).toHaveBeenCalledWith(
+      EAppEventBusNames.BatchSendTxBroadcasted,
+      expect.objectContaining({ uuid: 'tx-1', txid: signedTx.txid }),
+    );
+    expect(records.get('tx-1')?.isSettled).toBe(true);
   });
 });
