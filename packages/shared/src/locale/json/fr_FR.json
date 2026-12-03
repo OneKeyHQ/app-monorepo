@@ -6650,6 +6650,7 @@
   "trade_stocks.token_to_share_ratio": "Ratio Token-Action",
   "trade_stocks.token_to_share_ratio_description": "Le ratio token-action convertit le montant et le prix du token affichés en nombre équivalent d'actions sous-jacentes et en prix d'action, afin que vous puissiez les comparer avec des avoirs en actions traditionnels.",
   "trade_stocks.underlying_asset": "Actif sous-jacent",
+  "trade_privacy_mode_region_restricted__desc": "Le mode de confidentialité n’est actuellement pas disponible dans votre réseau ou votre région. Veuillez réessayer dans une région ou un environnement réseau pris en charge.",
   "trade_warning_honeypot_detected": "Honeypot détecté",
   "trade_warning_low_token_liquidity": "Faible liquidité du token, soyez prudent",
   "trading_hours.closed_tradable": "Fermé · Négociable",

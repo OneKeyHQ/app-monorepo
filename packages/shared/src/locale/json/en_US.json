@@ -6650,6 +6650,7 @@
   "trade_stocks.token_to_share_ratio": "Token-to-Share ratio",
   "trade_stocks.token_to_share_ratio_description": "The token-to-share ratio converts the displayed token amount and price into the equivalent number of underlying shares and share price, so you can compare them with traditional stock holdings.",
   "trade_stocks.underlying_asset": "Underlying asset",
+  "trade_privacy_mode_region_restricted__desc": "Privacy mode is currently unavailable in your network or region. Please try again in a supported region or network environment.",
   "trade_warning_honeypot_detected": "Honeypot detected",
   "trade_warning_low_token_liquidity": "Low token liquidity, trade with caution",
   "trading_hours.closed_tradable": "Closed · Tradable",

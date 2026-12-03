@@ -1403,6 +1403,7 @@ export const {
 });
 
 export interface IPerpsLayoutState {
+  marketSidebarCollapsed?: boolean;
   orderBook?: {
     visible: boolean;
   };

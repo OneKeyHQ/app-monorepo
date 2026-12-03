@@ -67,6 +67,7 @@ export enum EAtomNames {
   // prime
   primePersistAtom = 'primePersistAtom',
   primeGiftEligibilityPersistAtom = 'primeGiftEligibilityPersistAtom',
+  primeGiftClaimSourcePersistAtom = 'primeGiftClaimSourcePersistAtom',
   primeCloudSyncPersistAtom = 'primeCloudSyncPersistAtom',
   primeMasterPasswordPersistAtom = 'primeMasterPasswordPersistAtom',
   primeServerMasterPasswordStatusAtom = 'primeServerMasterPasswordStatusAtom',

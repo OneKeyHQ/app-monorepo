@@ -6650,6 +6650,7 @@
   "trade_stocks.token_to_share_ratio": "Rapporto Token-Azione",
   "trade_stocks.token_to_share_ratio_description": "Il rapporto token-azione converte la quantità e il prezzo del token visualizzati nel numero equivalente di azioni sottostanti e nel prezzo delle azioni, in modo da poterli confrontare con le partecipazioni azionarie tradizionali.",
   "trade_stocks.underlying_asset": "Attivo sottostante",
+  "trade_privacy_mode_region_restricted__desc": "La modalità privacy non è attualmente disponibile nella tua rete o area geografica. Riprova in una regione o in un ambiente di rete supportati.",
   "trade_warning_honeypot_detected": "Rilevato honeypot",
   "trade_warning_low_token_liquidity": "Bassa liquidità del token, opera con cautela",
   "trading_hours.closed_tradable": "Chiuso · Negoziazione possibile",

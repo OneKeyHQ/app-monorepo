@@ -9,6 +9,7 @@ import {
   useScrollContentTabBarOffset,
 } from '@onekeyhq/components';
 import { ANIMATE_ONLY_OPACITY } from '@onekeyhq/components/src/utils/animationConstants';
+import type { IPrivacyRegionCheck } from '@onekeyhq/kit/src/hooks/usePrivacyRegionCheck';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ESwapDirectionType } from '@onekeyhq/shared/types/swap/types';
 import type {
@@ -59,6 +60,7 @@ interface ISwapSwapMbContainerProps {
   onSelectPercentageStage: (stage: number) => void;
   onBalanceMaxPress: () => void;
   onPreSwap: () => void;
+  privacyRegion: IPrivacyRegionCheck;
   onToAnotherAddressModal: () => void;
   onOpenProviderList: () => void;
   refreshAction: () => void;
@@ -98,6 +100,7 @@ const SwapSwapMbContainer = ({
   onSelectPercentageStage,
   onBalanceMaxPress,
   onPreSwap,
+  privacyRegion,
   onToAnotherAddressModal,
   onOpenProviderList,
   refreshAction,
@@ -161,6 +164,7 @@ const SwapSwapMbContainer = ({
       />
       <SwapActionsState
         onPreSwap={onPreSwap}
+        privacyRegion={privacyRegion}
         onOpenRecipientAddress={onToAnotherAddressModal}
         onSelectPercentageStage={onSelectPercentageStage}
       />
