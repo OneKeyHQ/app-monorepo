@@ -1,6 +1,6 @@
 import { useIntl } from 'react-intl';
 
-import { Alert } from '@onekeyhq/components';
+import { Notice } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 export function PrivacyRegionNotice({
@@ -19,7 +19,7 @@ export function PrivacyRegionNotice({
       : ETranslations.private_send_region_restricted__desc;
 
   return (
-    <Alert
+    <Notice
       testID={`${feature}-privacy-region-notice`}
       type="warning"
       description={intl.formatMessage({ id: restrictionDescription })}
