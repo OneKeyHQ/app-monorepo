@@ -566,11 +566,7 @@ export function SignGuardFooter({
       {...(isWide && !isCard ? null : GROW)}
     >
       {isCard ? (
-        <SignGuardCardSurface
-          isRed={isRed}
-          isWide={isWide}
-          isGrowing={isGrowing}
-        />
+        <SignGuardCardSurface isWide={isWide} isGrowing={isGrowing} />
       ) : null}
       <SignGuardCardContent
         isCard={isCard}

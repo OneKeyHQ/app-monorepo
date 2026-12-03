@@ -99,15 +99,14 @@ const LAYER: CSSProperties = {
 
 // The card's surface, behind its content: a blur of the page under it, under a veil of $bg thick enough for its words to
 // keep 4.5:1 over anything, which is the page's own white in the light and a step up from the page in the dark, where no
-// shadow shows. A crisp edge; its tight shadow falls below, lit from above as every raised card is, and its soft one
-// rises onto the page scrolling in under it. Behind it the page's background covers the footer's lower part, where
-// words scrolled past the card would only show cut off in the gap at its foot.
+// shadow shows. A crisp grey edge, a red card's too: only its mark and title say how bad it is. Its tight shadow falls
+// below, lit from above as every raised card is, and its soft one rises onto the page scrolling in under it. Behind it
+// the page's background covers the footer's lower part, where words scrolled past the card would only show cut off in
+// the gap at its foot.
 export function SignGuardCardSurface({
-  isRed,
   isWide,
   isGrowing,
 }: {
-  isRed: boolean;
   isWide: boolean;
   isGrowing: boolean;
 }) {
@@ -128,9 +127,8 @@ export function SignGuardCardSurface({
     inset: -PAD,
     zIndex: -1,
     borderRadius: SIGN_GUARD_CARD_RADIUS[isWide ? 'wide' : 'narrow'],
-    boxShadow: `0 0 0 0.5px ${
-      isRed ? 'var(--borderCriticalSubdued)' : 'var(--borderSubdued)'
-    }, 0 2px 3px -2px rgba(0, 0, 0, 0.08), 0 -10px 18px -12px rgba(0, 0, 0, 0.14)`,
+    boxShadow:
+      '0 0 0 0.5px var(--borderSubdued), 0 2px 3px -2px rgba(0, 0, 0, 0.08), 0 -10px 18px -12px rgba(0, 0, 0, 0.14)',
   } as CSSProperties;
   return (
     <>

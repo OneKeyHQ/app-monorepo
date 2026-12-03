@@ -91,13 +91,12 @@ function useCardFoot() {
   };
 }
 
-function useSurfaceColors(isRed: boolean): ViewStyle {
+// A grey edge, a red card's too, as on the web: only its mark and title say how bad it is.
+function useSurfaceColors(): ViewStyle {
   const theme = useTheme();
   return {
     backgroundColor: theme.bg.val,
-    borderColor: isRed
-      ? theme.borderCriticalSubdued.val
-      : theme.borderSubdued.val,
+    borderColor: theme.borderSubdued.val,
   };
 }
 
@@ -135,7 +134,7 @@ export function SignGuardButtonBacking() {
 
 // The surface starts as the button, along the content's foot, and grows up and out to the card's edges. It is an empty
 // layer out of the flow, so its box is laid out anew on each frame: scaling it would bend its corners.
-function GrowingSurface({ isRed }: { isRed: boolean }) {
+function GrowingSurface() {
   const theme = useTheme();
   const reduceMotion = useReducedMotion();
   const { out: footOut, radius: footRadius } = useCardFoot();
@@ -171,7 +170,7 @@ function GrowingSurface({ isRed }: { isRed: boolean }) {
       opacity: opacity.value,
     };
   });
-  const colors = useSurfaceColors(isRed);
+  const colors = useSurfaceColors();
   return (
     <>
       <View
@@ -197,15 +196,13 @@ function GrowingSurface({ isRed }: { isRed: boolean }) {
 }
 
 export function SignGuardCardSurface({
-  isRed,
   isWide,
   isGrowing,
 }: {
-  isRed: boolean;
   isWide: boolean;
   isGrowing: boolean;
 }) {
-  const colors = useSurfaceColors(isRed);
+  const colors = useSurfaceColors();
   const theme = useTheme();
   const foot = useCardFoot();
   const { pad, height } = getSignGuardPlainFooter(isWide);
@@ -227,7 +224,7 @@ export function SignGuardCardSurface({
         }}
       />
       {isGrowing ? (
-        <GrowingSurface isRed={isRed} />
+        <GrowingSurface />
       ) : (
         <View
           pointerEvents="none"
