@@ -38,10 +38,14 @@ jest.mock('@onekeyhq/shared/src/eventBus/appEventBus', () => ({
   },
 }));
 
+const validUntil = Math.floor(Date.now() / 1000) + 3600;
 const configFor = (name: string) => ({
   code: 0,
   message: 'OK',
-  data: { spotCategories: [{ type: 'trending', name }] },
+  data: {
+    spotCategories: [{ type: 'trending', name }],
+    stockTradingHours: { US: { validUntil } },
+  },
 });
 
 describe('ServiceMarketV2 basic config', () => {
