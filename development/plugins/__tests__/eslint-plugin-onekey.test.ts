@@ -268,3 +268,151 @@ describe('onekey/no-non-worklet-call-in-worklet', () => {
     },
   );
 });
+
+describe('onekey/no-new-simple-db-entity', () => {
+  tester.run(
+    'no-new-simple-db-entity',
+    plugin.rules['no-new-simple-db-entity'],
+    {
+      valid: [
+        // Frozen legacy entity is still allowed until migrated out.
+        {
+          code: `
+            export class SimpleDbEntityPerp extends SimpleDbEntityBase {
+              entityName = 'perp';
+            }
+          `,
+        },
+        // Non-SimpleDbEntityBase classes are unaffected.
+        {
+          code: `
+            export class SomeOtherClass extends OtherBase {
+              entityName = 'brandNew';
+            }
+          `,
+        },
+      ],
+      invalid: [
+        {
+          code: `
+            export class SimpleDbEntityNewFeature extends SimpleDbEntityBase {
+              entityName = 'brandNewEntity';
+            }
+          `,
+          errors: [
+            {
+              message:
+                /onekey-app-storage-v1.*frozen.*brandNewEntity.*SQLite\/DB/s,
+            },
+          ],
+        },
+        {
+          code: `
+            export class SimpleDbEntityDynamic extends SimpleDbEntityBase {
+              entityName = dynamicName;
+            }
+          `,
+          errors: [
+            {
+              message: /onekey-app-storage-v1.*frozen.*<dynamic>/,
+            },
+          ],
+        },
+        {
+          code: `
+            export class SimpleDbEntityMissingName extends SimpleDbEntityBase {}
+          `,
+          errors: [
+            {
+              message: /onekey-app-storage-v1.*frozen.*<dynamic>/,
+            },
+          ],
+        },
+      ],
+    },
+  );
+});
+
+describe('onekey/no-new-persisted-jotai-atom', () => {
+  tester.run(
+    'no-new-persisted-jotai-atom',
+    plugin.rules['no-new-persisted-jotai-atom'],
+    {
+      valid: [
+        // Frozen legacy persisted atom is still allowed until migrated out.
+        {
+          code: `
+            export const atom = globalAtom({
+              persist: true,
+              name: EAtomNames.settingsPersistAtom,
+              initialValue: {},
+            });
+          `,
+        },
+        // Non-persisted global atoms are always allowed.
+        {
+          code: `
+            export const atom = globalAtom({
+              name: EAtomNames.brandNewEphemeralAtom,
+              initialValue: {},
+            });
+          `,
+        },
+        {
+          code: `
+            export const atom = globalAtom({
+              persist: false,
+              name: EAtomNames.brandNewEphemeralAtom,
+              initialValue: {},
+            });
+          `,
+        },
+      ],
+      invalid: [
+        {
+          code: `
+            export const atom = globalAtom({
+              persist: true,
+              name: EAtomNames.brandNewPersistAtom,
+              initialValue: {},
+            });
+          `,
+          errors: [
+            {
+              message:
+                /onekey-jotai-states.*frozen.*brandNewPersistAtom.*SQLite\/DB/s,
+            },
+          ],
+        },
+        {
+          code: `
+            export const atom = globalAtom({
+              persist: true,
+              name: 'brandNewStringAtom',
+              initialValue: {},
+            });
+          `,
+          errors: [
+            {
+              message: /onekey-jotai-states.*frozen.*brandNewStringAtom/,
+            },
+          ],
+        },
+        {
+          code: `
+            export const atom = globalAtom({
+              persist: shouldPersist,
+              name: EAtomNames.brandNewDynamicAtom,
+              initialValue: {},
+            });
+          `,
+          errors: [
+            {
+              message: /onekey-jotai-states.*frozen.*brandNewDynamicAtom/,
+            },
+          ],
+        },
+      ],
+    },
+  );
+});
