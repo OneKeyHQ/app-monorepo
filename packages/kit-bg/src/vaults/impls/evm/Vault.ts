@@ -632,6 +632,13 @@ export default class Vault extends VaultBase {
 
         // native token transfer
         if (tokenInfo.isNative) {
+          // The data is sent as is, so refuse anything a node cannot decode
+          // rather than passing it on or dropping the user's message.
+          if (hexData && !hexUtils.isHexBytesString(hexData)) {
+            throw new OneKeyLocalError(
+              'buildEncodedTx ERROR: transferInfo.hexData is not a valid hex string',
+            );
+          }
           return {
             from,
             to,
@@ -642,7 +649,7 @@ export default class Vault extends VaultBase {
               }),
             ),
             // only attach custom hex data to native token transfer
-            data: hexData && hexUtils.isHexString(hexData) ? hexData : '0x',
+            data: hexData || '0x',
           };
         }
 
