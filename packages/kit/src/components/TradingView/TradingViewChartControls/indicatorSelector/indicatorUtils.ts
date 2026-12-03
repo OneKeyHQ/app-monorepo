@@ -113,11 +113,15 @@ export function canToggleTradingViewNativeIndicatorOn({
     return true;
   }
 
+  // One that is selected again in a dialog gets back every pane it had, so it
+  // has to fit with all of them.
   return (
     getTradingViewNativeSubIndicatorCount(
       activeIndicatorValues,
       subIndicatorPaneCounts,
-    ) < normalizedMaxSelectableSubIndicatorCount
+    ) +
+      (subIndicatorPaneCounts?.[indicatorValue] ?? 1) <=
+    normalizedMaxSelectableSubIndicatorCount
   );
 }
 

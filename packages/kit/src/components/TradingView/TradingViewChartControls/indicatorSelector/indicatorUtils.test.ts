@@ -86,6 +86,24 @@ describe('native indicator selector utilities', () => {
     ).toBe(true);
   });
 
+  it('counts every pane an indicator brings back when it is turned on again', () => {
+    // MACD had three panes when the options were built. A selection dialog
+    // that deselects it and selects it again gets all three back.
+    const canToggleOn = (activeValues: string[], indicatorValue: string) =>
+      canToggleTradingViewNativeIndicatorOn({
+        activeIndicatorValues: new Set(activeValues),
+        indicatorValue,
+        maxSelectableSubIndicatorCount: 4,
+        subIndicatorPaneCounts: { MACD: 3 },
+      });
+
+    expect(canToggleOn(['VOL'], 'MACD')).toBe(true);
+    expect(canToggleOn(['VOL', 'RSI'], 'MACD')).toBe(false);
+    expect(canToggleOn(['VOL', 'RSI', 'KDJ'], 'MACD')).toBe(false);
+    // One with a single pane still fits next to them.
+    expect(canToggleOn(['VOL', 'RSI'], 'KDJ')).toBe(true);
+  });
+
   it('has no pane counts while every indicator has one pane', () => {
     expect(
       getTradingViewNativeSubIndicatorPaneCounts([

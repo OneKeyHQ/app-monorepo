@@ -350,11 +350,86 @@ describe('mobile indicator settings navigation', () => {
     press('KDJ');
     confirm();
     await waitFor(() => expect(onSelectionConfirm).toHaveBeenCalledTimes(1));
-    expect(onSelectionConfirm).toHaveBeenCalledWith(
-      expect.objectContaining({
-        activeIndicatorValues: new Set(['VOL', 'RSI', 'KDJ']),
-        replaceSubIndicators: true,
-      }),
+    // A plain object: `objectContaining` does not compare what a Set holds.
+    expect(onSelectionConfirm).toHaveBeenCalledWith({
+      activeIndicatorValues: new Set(['VOL', 'RSI', 'KDJ']),
+      replaceMainIndicators: false,
+      replaceSubIndicators: true,
+    });
+  });
+
+  it('does not take an indicator back when its panes no longer fit', async () => {
+    // Selecting MACD again brings its three panes back, so it has to fit
+    // with all of them, not as one.
+    const onSelectionConfirm = jest.fn(() => Promise.resolve());
+    render(
+      <IndicatorListDialogContent
+        indicators={[
+          { label: 'VOL', value: 'VOL', active: true },
+          { label: 'MACD', value: 'MACD', active: true, paneCount: 3 },
+          { label: 'RSI', value: 'RSI', active: false },
+          { label: 'KDJ', value: 'KDJ', active: false },
+        ]}
+        maxSelectableSubIndicatorCount={4}
+        onSelect={jest.fn()}
+        onSelectionConfirm={onSelectionConfirm}
+        onResetLayout={jest.fn()}
+      />,
     );
+    const press = (value: string) =>
+      fireEvent.click(
+        screen.getByTestId(`trading-view-native-indicator-item-${value}`),
+      );
+
+    press('MACD');
+    press('RSI');
+    press('KDJ');
+    // VOL, RSI and KDJ take three of the four panes.
+    press('MACD');
+    fireEvent.click(
+      screen.getByTestId('trading-view-native-indicators-confirm-button'),
+    );
+    await waitFor(() => expect(onSelectionConfirm).toHaveBeenCalledTimes(1));
+    expect(onSelectionConfirm).toHaveBeenCalledWith({
+      activeIndicatorValues: new Set(['VOL', 'RSI', 'KDJ']),
+      replaceMainIndicators: false,
+      replaceSubIndicators: true,
+    });
+  });
+
+  it('takes an indicator back while all of its panes fit', async () => {
+    const onSelectionConfirm = jest.fn(() => Promise.resolve());
+    render(
+      <IndicatorListDialogContent
+        indicators={[
+          { label: 'VOL', value: 'VOL', active: true },
+          { label: 'MACD', value: 'MACD', active: true, paneCount: 3 },
+          { label: 'RSI', value: 'RSI', active: false },
+        ]}
+        maxSelectableSubIndicatorCount={4}
+        onSelect={jest.fn()}
+        onSelectionConfirm={onSelectionConfirm}
+        onResetLayout={jest.fn()}
+      />,
+    );
+    const press = (value: string) =>
+      fireEvent.click(
+        screen.getByTestId(`trading-view-native-indicator-item-${value}`),
+      );
+
+    // VOL is swapped for RSI around a MACD that was deselected in between.
+    press('MACD');
+    press('VOL');
+    press('RSI');
+    press('MACD');
+    fireEvent.click(
+      screen.getByTestId('trading-view-native-indicators-confirm-button'),
+    );
+    await waitFor(() => expect(onSelectionConfirm).toHaveBeenCalledTimes(1));
+    expect(onSelectionConfirm).toHaveBeenCalledWith({
+      activeIndicatorValues: new Set(['RSI', 'MACD']),
+      replaceMainIndicators: false,
+      replaceSubIndicators: true,
+    });
   });
 });
