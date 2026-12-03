@@ -1,4 +1,4 @@
-import { type ReactNode, memo, useCallback, useMemo } from 'react';
+import { type ReactNode, memo, useCallback, useContext, useMemo } from 'react';
 
 import { Dialog, IconButton } from '@onekeyhq/components';
 import { TradingViewChartControls } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls';
@@ -7,6 +7,7 @@ import {
   ChartSettingsDialogContent,
   showTradingViewChartSettingsDialog,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/chartSettings';
+import { TradingViewMobileChartSettingsHostContext } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/TradingViewMobileChartSettingsHostContext';
 import { HEADER_ICON_BUTTON_STYLE_PROPS } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/utils/NativeChartControlsShared';
 import { TradingViewMobileChartSettingsDialogContent } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/TradingViewMobileChartSettingsDialogContent';
 
@@ -252,6 +253,9 @@ export const TradingViewV2ChartControlsContainer = memo(
       showTradingViewChartSettingsDialog();
     }, [enableNativeChartSettings, onControlInteraction]);
 
+    const hostRows = useContext(
+      TradingViewMobileChartSettingsHostContext,
+    )?.dialogRows;
     const showMobileChartSettingsDialog = useCallback(() => {
       if (!enableNativeChartSettings) {
         return;
@@ -268,6 +272,7 @@ export const TradingViewV2ChartControlsContainer = memo(
             tradingViewChartStyle={
               isControlsReady ? mobileChartStyle : undefined
             }
+            hostRows={hostRows}
             onChartSwitch={onChartSwitch}
             onOpenSettings={
               isControlsReady
@@ -280,6 +285,7 @@ export const TradingViewV2ChartControlsContainer = memo(
     }, [
       chartSettingsTitle,
       enableNativeChartSettings,
+      hostRows,
       isControlsReady,
       mobileChartStyle,
       onChartSwitch,

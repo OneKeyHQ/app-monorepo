@@ -20,7 +20,10 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import { PerpTestIDs } from '../testIDs';
 
-const SETTING_LABELS: Record<IPerpsChartTradeSettingKey, ETranslations> = {
+export const PERP_CHART_TRADE_SETTING_LABELS: Record<
+  IPerpsChartTradeSettingKey,
+  ETranslations
+> = {
   showTradeMarks: ETranslations.perps_chart_buys_sells__title,
   showChartLines: ETranslations.perps_chart_positions_orders__title,
   showLiquidationLine: ETranslations.perps_chart_liquidation_line__title,
@@ -45,7 +48,7 @@ function PerpChartTradeSettingsOptions({
     <Checkbox
       key={key}
       testID={PerpTestIDs.ChartTradeSettingsOption(key)}
-      label={intl.formatMessage({ id: SETTING_LABELS[key] })}
+      label={intl.formatMessage({ id: PERP_CHART_TRADE_SETTING_LABELS[key] })}
       value={settings[key]}
       onChange={(checked) => {
         void setCustomSettings((prev) =>
