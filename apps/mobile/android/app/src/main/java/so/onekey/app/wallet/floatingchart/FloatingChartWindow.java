@@ -169,7 +169,13 @@ final class FloatingChartWindow {
         windowManager.addView(root, params);
         IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_OFF);
         filter.addAction(Intent.ACTION_SCREEN_ON);
-        ContextCompat.registerReceiver(context, screenReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED);
+        try {
+            ContextCompat.registerReceiver(context, screenReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED);
+        } catch (RuntimeException error) {
+            // Nothing would be left to close a window that stayed on screen.
+            windowManager.removeView(root);
+            throw error;
+        }
         feed.start(config.instrument);
     }
 
