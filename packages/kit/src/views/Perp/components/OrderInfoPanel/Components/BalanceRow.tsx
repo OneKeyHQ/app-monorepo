@@ -382,8 +382,7 @@ function BalanceRowDesktop({
     <XStack
       width="100%"
       py="$1.5"
-      pl="$5"
-      pr="$3"
+      px="$4"
       minHeight={48}
       bg={index % 2 === 0 ? '$bgApp' : '$bgSubdued'}
       hoverStyle={{ bg: '$bgHover' }}
