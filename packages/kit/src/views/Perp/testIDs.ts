@@ -150,6 +150,9 @@ export const PerpTestIDs = {
   MobileTopChartToggle: 'perp-mobile-top-chart-toggle',
   MobileTopChartContent: 'perp-mobile-top-chart-content',
 
+  // -- Floating chart --
+  FloatingChartButton: 'perp-floating-chart-button',
+
   // -- Portfolio --
   PortfolioButton: 'perp-portfolio-button',
 
