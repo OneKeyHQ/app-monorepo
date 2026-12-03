@@ -19,8 +19,7 @@ import {
   YStack,
   useSafeAreaInsets,
 } from '@onekeyhq/components';
-import type { ISectionListProps } from '@onekeyhq/components';
-import type { ISortableSectionListRef } from '@onekeyhq/components/src/layouts/SortableSectionList';
+import type { ISectionListProps, ISectionListRef } from '@onekeyhq/components';
 import { Currency } from '@onekeyhq/kit/src/components/Currency';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
 import { NetworkAvatarBase } from '@onekeyhq/kit/src/components/NetworkAvatar';
@@ -58,7 +57,7 @@ type IChainSelectorSectionListContentProps = {
   onPressItem?: (network: IServerNetworkMatch) => void;
   recentNetworksEnabled?: boolean;
   networks: IServerNetworkMatch[];
-  listRef: React.RefObject<ISortableSectionListRef<any>>;
+  listRef: React.RefObject<ISectionListRef<any>>;
   onScrollBeginDrag?: () => void;
   androidScrollProps?: Record<string, unknown>;
   accountNetworkValues?: Record<string, string>;
@@ -240,7 +239,7 @@ export const ChainSelectorSectionList: FC<IChainSelectorSectionListProps> = ({
   const [text, setText] = useState('');
   const intl = useIntl();
   const [isPending, _setIsPending] = usePending();
-  const listRef = useRef<ISortableSectionListRef<any> | null>(null);
+  const listRef = useRef<ISectionListRef<any> | null>(null);
   const [isTyping, setIsTyping] = useState(false);
   const typingTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 
