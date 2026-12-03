@@ -505,6 +505,7 @@ export type IPrepareImportedAccountsParams = {
   importedCredential: ICoreImportedCredentialEncryptHex;
   networks?: string[]; // onlyAvailableOnCertainNetworks
   createAtNetwork: string;
+  allowRetiredNetwork?: boolean;
   name: string;
   template?: string; // TODO use deriveInfo
   deriveInfo?: IAccountDeriveInfo;
