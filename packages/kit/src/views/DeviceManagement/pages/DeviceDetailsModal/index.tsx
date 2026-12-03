@@ -41,6 +41,7 @@ import {
 } from './DeviceDetailsFrame';
 import { DeviceHelpSidebar } from './DeviceHelpSidebar';
 import DeviceSectionAdvance from './DeviceSectionAdvance';
+import { DeviceSectionAuthenticator } from './DeviceSectionAuthenticator';
 import DeviceSectionDangerZone from './DeviceSectionDangerZone';
 import DeviceSectionDeviceConnect from './DeviceSectionDeviceConnect';
 import DeviceSectionGeneral, {
@@ -263,6 +264,7 @@ function DeviceDetailsModalV2Cmp({
                 <DeviceSectionGeneral options={generalOptions} />
               ) : null}
               <DeviceSectionSecurity />
+              <DeviceSectionAuthenticator />
             </>
           ) : null}
           {showPassphraseSettings && showInteractiveSections ? (

@@ -5,6 +5,7 @@ export enum ETabDeviceManagementRoutes {
   GuideModal = 'GuideModal',
   DeviceList = 'DeviceList',
   DeviceDetail = 'DeviceDetail',
+  DeviceAuthenticator = 'DeviceAuthenticator',
   BuyOneKeyHardwareWallet = 'BuyOneKeyHardwareWallet',
   HardwareTroubleshooting = 'HardwareTroubleshooting',
 }
@@ -15,6 +16,11 @@ export type ITabDeviceManagementParamList = {
   [ETabDeviceManagementRoutes.DeviceDetail]: {
     walletId: string;
     initialDeviceVendor?: EHardwareVendor;
+  };
+  [ETabDeviceManagementRoutes.DeviceAuthenticator]: {
+    walletId: string;
+    connectId: string;
+    deviceName?: string;
   };
   [ETabDeviceManagementRoutes.BuyOneKeyHardwareWallet]: undefined;
   [ETabDeviceManagementRoutes.HardwareTroubleshooting]: {
