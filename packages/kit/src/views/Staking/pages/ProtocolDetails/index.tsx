@@ -415,7 +415,7 @@ const ProtocolDetailsPage = () => {
       />
       <Page.Body pb="$5">
         {/* {result?.buttons?.addInviteCode && isShowAlert ? (
-          <Alert
+          <Notice
             type="success"
             icon="GiftOutline"
             mb="$3"
@@ -439,7 +439,7 @@ const ProtocolDetailsPage = () => {
           />
         ) : null} */}
         {isEventActive ? (
-          <YStack pb="$1">
+          <YStack px="$5" pb="$1">
             <CountDownCalendarAlert effectiveTimeAt={effectiveTime} />
           </YStack>
         ) : null}

@@ -153,6 +153,10 @@ export function TradingViewChartModeSelect({
 export interface ITradingViewChartControlsProps {
   backgroundColor?: ComponentProps<typeof Stack>['backgroundColor'];
   compactMobileLayout?: boolean;
+  renderMobileIntervals?: ComponentProps<
+    typeof TradingViewNativeIntervalSelector
+  >['renderMobileIntervals'];
+  mobileControlsPaddingHorizontal?: number;
   intervalConfig: ITradingViewIntervalConfigData | null;
   activeChartType: number | undefined;
   activeIndicatorValues: Set<string>;
@@ -199,6 +203,9 @@ export interface ITradingViewChartControlsProps {
   onIntervalChange: (interval: string) => void;
   onIndicatorPress: (indicator: ITradingViewIndicatorOption) => void;
   onShowIndicatorsDialog: () => void;
+  /** Desktop row only: TradingView's Compare, before the indicators. */
+  onCompareSymbolsPress?: () => void;
+  compareSymbolsTitle?: string;
   onChartTypeChange: (chartType: number) => void;
   onChartTypeToggle: () => void;
   onPriceMarketCapModeChange: (mode: ITradingViewPriceMarketCapMode) => void;
@@ -239,6 +246,8 @@ export const TradingViewChartControls = memo(
   ({
     backgroundColor = '$bgApp',
     compactMobileLayout = false,
+    renderMobileIntervals,
+    mobileControlsPaddingHorizontal = 8,
     intervalConfig,
     activeChartType,
     activeIndicatorValues,
@@ -278,6 +287,8 @@ export const TradingViewChartControls = memo(
     onIntervalChange,
     onIndicatorPress,
     onShowIndicatorsDialog,
+    onCompareSymbolsPress,
+    compareSymbolsTitle,
     onChartTypeChange,
     onChartTypeToggle,
     onPriceMarketCapModeChange,
@@ -408,6 +419,20 @@ export const TradingViewChartControls = memo(
       showIndicatorPopover,
     ]);
 
+    const compareControl =
+      isDesktopLayout && onCompareSymbolsPress ? (
+        <IconButton
+          testID="trading-view-native-compare-trigger"
+          size="small"
+          variant="tertiary"
+          icon="PlusCircleOutline"
+          iconSize="$5"
+          title={compareSymbolsTitle}
+          onPress={onCompareSymbolsPress}
+          {...HEADER_ICON_BUTTON_STYLE_PROPS}
+        />
+      ) : null;
+
     const priceMarketCapControl = useMemo(() => {
       if (!showPriceMarketCapSelect || !priceMarketCap) {
         return null;
@@ -526,6 +551,7 @@ export const TradingViewChartControls = memo(
 
     const hasLeftChartTools = Boolean(
       chartTypeControl ||
+      compareControl ||
       indicatorControl ||
       desktopChartTools ||
       calendarControl ||
@@ -553,6 +579,7 @@ export const TradingViewChartControls = memo(
         wideMobileLayout={
           !isDesktopLayout && !compactMobileLayout && isWideMobileIntervalArea
         }
+        renderMobileIntervals={renderMobileIntervals}
         fullWidth={shouldFillIntervalSelector}
         intervalConfig={intervalConfig}
         intervalControlMode={intervalControlMode}
@@ -638,6 +665,7 @@ export const TradingViewChartControls = memo(
                     {hasLeftChartTools ? (
                       <XStack gap="$0.5" alignItems="center" flexShrink={0}>
                         {chartTypeControl}
+                        {compareControl}
                         {indicatorControl}
                         {desktopChartTools}
                         {calendarControl}
@@ -732,7 +760,7 @@ export const TradingViewChartControls = memo(
       <Stack
         testID="trading-view-chart-controls"
         bg={backgroundColor}
-        px="$2"
+        px={mobileControlsPaddingHorizontal}
         mr={
           isFullscreen && clearTrailingInset ? -clearTrailingInset : undefined
         }

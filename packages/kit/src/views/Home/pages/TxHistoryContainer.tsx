@@ -893,8 +893,8 @@ function TxHistoryListContainer(
 
   const tabBarHeight = useScrollContentTabBarOffset();
 
-  // On native, the Alert renders inside the list header so it sits below the
-  // sticky TabBar and scrolls with the list. On web, the same Alert renders
+  // On native, the Notice renders inside the list header so it sits below the
+  // sticky TabBar and scrolls with the list. On web, the same Notice renders
   // via the web pager's `renderSubHeader` slot so its height changes cannot
   // invalidate the virtualized list's CellMeasurer cache mid-scroll.
   const listHeaderComponent = useMemo(

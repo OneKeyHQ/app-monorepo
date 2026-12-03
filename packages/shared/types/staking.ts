@@ -1,9 +1,9 @@
 import type {
   ColorTokens,
-  IAlertType,
   IBadgeType,
   IButtonProps,
   IKeyOfIcons,
+  INoticeType,
 } from '@onekeyhq/components';
 import type { IDialogProps } from '@onekeyhq/components/src/composite/Dialog/type';
 
@@ -50,7 +50,7 @@ export interface IEarnAlertButton {
 }
 
 export interface ICheckAmountAlert {
-  type: IAlertType;
+  type: INoticeType;
   text: {
     text: string;
     color?: string;

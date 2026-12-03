@@ -944,6 +944,9 @@ export function appendTradingViewNativeSubIndicatorLegendCommands({
   }
 
   return legendLayouts.map(({ hitRect, paneLayout }) => ({
+    ...(paneLayout.pane.compareKey
+      ? { compareKey: paneLayout.pane.compareKey }
+      : {}),
     indicator: paneLayout.pane.indicator,
     rect: hitRect,
   }));

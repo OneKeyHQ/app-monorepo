@@ -187,6 +187,7 @@ jest.mock(
       SparseDotted: 4,
     },
     LineType: { Simple: 0, WithSteps: 1 },
+    TrackingModeExitMode: { OnTouchEnd: 0 },
     createChart: jest.fn(),
   }),
   { virtual: true },
@@ -841,6 +842,8 @@ describe('LightweightChart', () => {
     const timeToCoordinate = jest.fn(() => 100);
     const priceToCoordinate = jest.fn(() => 50);
     const series = {
+      attachPrimitive: jest.fn(),
+      detachPrimitive: jest.fn(),
       setData: jest.fn(),
       priceToCoordinate,
     };
@@ -918,6 +921,8 @@ describe('LightweightChart', () => {
   it('returns a reopened pulse to the tail instead of a stale hover point', async () => {
     let crosshairListener: ((param: unknown) => void) | undefined;
     const series = {
+      attachPrimitive: jest.fn(),
+      detachPrimitive: jest.fn(),
       setData: jest.fn(),
       priceToCoordinate: jest.fn((price: number) => price),
     };
@@ -973,6 +978,7 @@ describe('LightweightChart', () => {
   async function renderCrosshairChart(
     secondaryLineData: [number, number | null][],
     {
+      pulseLastPoint = true,
       secondaryLineBlankSlots = true,
       clearHoverWhenPrimaryMissing = false,
     } = {},
@@ -981,6 +987,8 @@ describe('LightweightChart', () => {
     // Each series is its own mock, so an event keyed by the overlay finds
     // nothing under the primary series.
     const createSeries = () => ({
+      attachPrimitive: jest.fn<void, [ISeriesPrimitive]>(),
+      detachPrimitive: jest.fn(),
       setData: jest.fn(),
       priceToCoordinate: jest.fn((price: number) => price),
     });
@@ -1016,7 +1024,7 @@ describe('LightweightChart', () => {
         secondaryLineBlankSlots={secondaryLineBlankSlots}
         clearHoverWhenPrimaryMissing={clearHoverWhenPrimaryMissing}
         height={240}
-        pulseLastPoint
+        pulseLastPoint={pulseLastPoint}
         onHover={onHover}
       />,
     );
@@ -1031,8 +1039,8 @@ describe('LightweightChart', () => {
       act(() => {
         crosshairListeners.forEach((listener) => listener(param));
       });
-    // The vertical guide's visibility as last applied, undefined if never set.
-    const guideVisible = () =>
+    // The built-in guide's visibility as last applied, undefined if never set.
+    const defaultGuideVisible = () =>
       (
         chart.applyOptions.mock.calls as unknown as [
           { crosshair?: { vertLine?: { visible?: boolean } } },
@@ -1041,22 +1049,48 @@ describe('LightweightChart', () => {
         .map(([options]) => options.crosshair?.vertLine?.visible)
         .filter((visible) => visible !== undefined)
         .at(-1);
-    return { chart, series, overlaySeries, onHover, move, guideVisible };
+    const pulseGuideDraws = () => {
+      const primitive = series.attachPrimitive.mock.calls[0]?.[0];
+      const useMediaCoordinateSpace = jest.fn();
+      primitive
+        ?.paneViews?.()[0]
+        ?.renderer()
+        ?.draw({
+          useMediaCoordinateSpace,
+        } as unknown as Parameters<IPrimitivePaneRenderer['draw']>[0]);
+      return useMediaCoordinateSpace.mock.calls.length > 0;
+    };
+    return {
+      chart,
+      series,
+      overlaySeries,
+      onHover,
+      move,
+      defaultGuideVisible,
+      pulseGuideDraws,
+    };
   }
 
   it('hides the crosshair guide over the blank time slots past the last price', async () => {
-    const { chart, series, onHover, move, guideVisible } =
-      await renderCrosshairChart([
-        [1, 10],
-        [2, 20],
-        [3, null],
-        [4, null],
-      ]);
+    const {
+      chart,
+      series,
+      onHover,
+      move,
+      defaultGuideVisible,
+      pulseGuideDraws,
+    } = await renderCrosshairChart([
+      [1, 10],
+      [2, 20],
+      [3, null],
+      [4, null],
+    ]);
 
     // The cursor sits on a blank slot ahead of the last price.
     move({ time: 4, point: { x: 40, y: 5 }, seriesData: new Map() });
 
-    expect(guideVisible()).toBe(false);
+    expect(defaultGuideVisible()).toBe(false);
+    expect(pulseGuideDraws()).toBe(false);
     // The position is kept: a touch long-press reads it back as its origin.
     expect(chart.clearCrosshairPosition).not.toHaveBeenCalled();
     expect(onHover).toHaveBeenLastCalledWith({
@@ -1077,7 +1111,8 @@ describe('LightweightChart', () => {
       point: { x: 10, y: 5 },
       seriesData: new Map([[series, { value: 10 }]]),
     });
-    expect(guideVisible()).toBe(true);
+    expect(defaultGuideVisible()).toBe(false);
+    expect(pulseGuideDraws()).toBe(true);
     expect(onHover).toHaveBeenLastCalledWith(
       expect.objectContaining({ time: 1, price: 10, x: 10 }),
     );
@@ -1087,7 +1122,7 @@ describe('LightweightChart', () => {
   });
 
   it('keeps the crosshair guide on overlay values past the last price', async () => {
-    const { series, overlaySeries, move, guideVisible } =
+    const { series, overlaySeries, move, defaultGuideVisible } =
       await renderCrosshairChart([
         [1, 5],
         [2, 6],
@@ -1102,18 +1137,18 @@ describe('LightweightChart', () => {
       seriesData: new Map([[overlaySeries, { value: 7 }]]),
     });
 
-    expect(guideVisible()).toBeUndefined();
+    expect(defaultGuideVisible()).toBe(true);
   });
 
   it('clears a previous hover when the primary value is missing and restores it on return', async () => {
-    const { chart, series, overlaySeries, onHover, move, guideVisible } =
+    const { chart, series, overlaySeries, onHover, move, defaultGuideVisible } =
       await renderCrosshairChart(
         [
           [1, 5],
           [2, 6],
           [3, 7],
         ],
-        { clearHoverWhenPrimaryMissing: true },
+        { pulseLastPoint: false, clearHoverWhenPrimaryMissing: true },
       );
     move({
       time: 1,
@@ -1126,7 +1161,7 @@ describe('LightweightChart', () => {
     expect(onHover).toHaveBeenLastCalledWith(
       expect.objectContaining({ time: 1, price: 0, secondaryPrice: 5 }),
     );
-    const guideBefore = guideVisible();
+    const guideBefore = defaultGuideVisible();
     move({
       time: 3,
       point: { x: 30, y: 5 },
@@ -1139,7 +1174,7 @@ describe('LightweightChart', () => {
       x: undefined,
       y: undefined,
     });
-    expect(guideVisible()).toBe(guideBefore);
+    expect(defaultGuideVisible()).toBe(guideBefore);
     expect(chart.clearCrosshairPosition).not.toHaveBeenCalled();
     move({
       time: 2,
@@ -1153,18 +1188,19 @@ describe('LightweightChart', () => {
 
   it('leaves the guide and hover as they were on charts without blank slots', async () => {
     // The Earn APY chart: its overlay can end in gaps past the base line.
-    const { chart, onHover, move, guideVisible } = await renderCrosshairChart(
-      [
-        [1, 5],
-        [2, 6],
-        [3, null],
-      ],
-      { secondaryLineBlankSlots: false },
-    );
+    const { chart, onHover, move, defaultGuideVisible } =
+      await renderCrosshairChart(
+        [
+          [1, 5],
+          [2, 6],
+          [3, null],
+        ],
+        { pulseLastPoint: false, secondaryLineBlankSlots: false },
+      );
 
     move({ time: 3, point: { x: 30, y: 5 }, seriesData: new Map() });
 
-    expect(guideVisible()).toBeUndefined();
+    expect(defaultGuideVisible()).toBeUndefined();
     expect(chart.clearCrosshairPosition).not.toHaveBeenCalled();
     expect(onHover).toHaveBeenLastCalledWith({
       time: undefined,
@@ -1180,6 +1216,8 @@ describe('LightweightChart', () => {
     const timeToCoordinate = jest.fn(() => 100);
     const priceToCoordinate = jest.fn(() => 50);
     const primarySeries = {
+      attachPrimitive: jest.fn(),
+      detachPrimitive: jest.fn(),
       setData: jest.fn(),
       priceToCoordinate,
     };

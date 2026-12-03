@@ -178,7 +178,7 @@ jest.mock('@onekeyhq/components', () => {
     <div>{children}</div>
   );
   return {
-    Alert: () => null,
+    Notice: () => null,
     Button: ({
       children,
       onPress,
