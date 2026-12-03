@@ -121,10 +121,10 @@ const SIGNATURE_CONFIRM_TRIGGER_KEYS = platformEnv.isNative
     };
 
 // A small trigger (an ⓘ) pressed in place: dims when pressed, a step lighter under a mouse pointer, ringed with keyboard
-// focus.
+// focus. The pointer stays the arrow, as across the app: only what opens the browser takes the hand.
 export const SIGNATURE_CONFIRM_TRIGGER_PROPS = {
   role: 'button' as const,
-  cursor: 'pointer',
+  cursor: 'default',
   borderRadius: '$1',
   pressStyle: { opacity: 0.6 },
   hoverStyle: { opacity: 0.8 },
@@ -137,12 +137,13 @@ export const SIGNATURE_CONFIRM_TRIGGER_PROPS = {
   ...SIGNATURE_CONFIRM_TRIGGER_KEYS,
 };
 
-// What makes a line of the page open something: pressed it dims; with a mouse it lights up under the pointer; with a
-// keyboard Tab reaches it, Enter or Space opens it, and it is ringed while focused.
+// What makes a line of the page open something: pressed it dims; with a mouse it lights up under the pointer, which stays
+// the arrow unless the line opens the browser; with a keyboard Tab reaches it, Enter or Space opens it, and it is ringed
+// while focused.
 export function getSignatureConfirmPressProps(onPress: () => void) {
   return {
     role: 'button' as const,
-    cursor: 'pointer',
+    cursor: 'default',
     pressStyle: { opacity: 0.6 },
     hoverStyle: { bg: '$bgHover' },
     focusVisibleStyle: ROW_FOCUS_RING,

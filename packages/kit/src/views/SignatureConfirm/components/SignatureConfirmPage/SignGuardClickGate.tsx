@@ -140,7 +140,7 @@ export function SignGuardClickGate({
       borderColor={LOOK.borderColor}
       bg={LOOK.bg}
       overflow="hidden"
-      cursor="pointer"
+      cursor="default"
       transition="quick"
       hoverStyle={{ bg: LOOK.hoverBg }}
       pressStyle={{ scale: 0.97 }}

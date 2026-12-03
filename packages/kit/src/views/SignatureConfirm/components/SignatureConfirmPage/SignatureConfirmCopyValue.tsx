@@ -188,6 +188,8 @@ export function SignatureConfirmCopyValue({
         name={`${openLabel}: ${label}`}
         onPress={onOpenExplorer}
         hitSlop={EXPLORER_HIT_SLOP}
+        // It opens the browser.
+        cursor="pointer"
       >
         <Icon name="OpenOutline" size="$4" color="$iconSubdued" />
       </HintedPress>

@@ -64,7 +64,7 @@ export function HighFeeLookButton({
         borderCurve="continuous"
         borderWidth="$px"
         borderColor="$caution4"
-        cursor="pointer"
+        cursor="default"
         focusVisibleStyle={SIGN_GUARD_FOCUS_RING}
         {...(platformEnv.isNative ? undefined : getSignGuardKeyProps(onPress))}
         onPressIn={() => press(true)}
