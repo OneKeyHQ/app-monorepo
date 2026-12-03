@@ -167,6 +167,15 @@ const SESSION_META: Record<
   },
 };
 
+const DESKTOP_SESSION_ORDER: IUSTradingHoursRow[] = [
+  EUSMarketSessionKey.PreMarket,
+  EUSMarketSessionKey.Regular,
+  EUSMarketSessionKey.PostMarket,
+  EUSMarketSessionKey.Overnight,
+  'closed',
+  'halts',
+];
+
 const isSameLocalDay = (a: number, b: number) =>
   new Date(a).toDateString() === new Date(b).toDateString();
 
@@ -754,6 +763,13 @@ function ConfiguredTradingHoursContent({
   }, []);
   const isSummaryRow = !isExpanded && isListSettledHidden;
 
+  const sessionRows = platformEnv.isDesktop
+    ? tradingHours.rows.toSorted(
+        (a, b) =>
+          DESKTOP_SESSION_ORDER.indexOf(a.key) -
+          DESKTOP_SESSION_ORDER.indexOf(b.key),
+      )
+    : tradingHours.rows;
   const pagePx = dense ? '$4' : '$5';
   return (
     <YStack
@@ -948,7 +964,7 @@ function ConfiguredTradingHoursContent({
                     isExpanded ? 'auto' : 'no-hide-descendants'
                   }
                 >
-                  {tradingHours.rows.map(({ key, description }) => {
+                  {sessionRows.map(({ key, description }) => {
                     const meta = SESSION_META[key];
                     const segment = tradingHours.segments.find(
                       (s) => s.key === key,

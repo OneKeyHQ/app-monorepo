@@ -12,6 +12,7 @@ import type { IMarketStockTradingHours } from '@onekeyhq/shared/types/marketV2';
 
 let mockTradingHoursConfig: IMarketStockTradingHours | undefined =
   US_MARKET_23X5_CONFIG;
+let mockIsDesktop = false;
 let mockMediaMd = false;
 let mockDialogContent: ReactNode;
 
@@ -59,7 +60,12 @@ jest.mock('@onekeyhq/kit/src/views/Market/hooks/useMarketBasicConfig', () => ({
 }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isNative: false },
+  default: {
+    isNative: false,
+    get isDesktop() {
+      return mockIsDesktop;
+    },
+  },
 }));
 jest.mock('@onekeyhq/components', () => {
   // A frame faded to opacity 0 is on screen for layout only, so the mock
@@ -192,6 +198,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   jest.useRealTimers();
+  mockIsDesktop = false;
   mockMediaMd = false;
   mockDialogContent = undefined;
 });
@@ -241,12 +248,44 @@ it('renders the full server schedule, including closure and halt descriptions', 
   US_MARKET_23X5_CONFIG.sessions.forEach(({ description }) => {
     expect(list.getByText(description)).toBeTruthy();
   });
+  const closed = list.getByText(ETranslations.trading_hours_market_closed);
+  const overnight = list.getByText(ETranslations.trading_hours_overnight);
   expect(
-    list.getByText(ETranslations.trading_hours_market_closed),
+    closed.compareDocumentPosition(overnight) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
   expect(
     list.getByText(ETranslations.trading_hours_trading_halts),
   ).toBeTruthy();
+});
+
+it('lists overnight before market closure on desktop and highlights the active closure', () => {
+  mockIsDesktop = true;
+  jest.setSystemTime(new Date('2026-12-08T01:30:00Z'));
+  renderPanel();
+  fireEvent.click(screen.getByTestId('trading-hours-session-row'));
+
+  const list = within(screen.getByTestId('trading-hours-session-list'));
+  const titles: string[] = [
+    ETranslations.trading_hours_pre_market,
+    ETranslations.trading_hours_regular_market,
+    ETranslations.trading_hours_post_market,
+    ETranslations.trading_hours_overnight,
+    ETranslations.trading_hours_market_closed,
+    ETranslations.trading_hours_trading_halts,
+  ];
+  expect(
+    list
+      .getAllByText((text) => titles.includes(text))
+      .map((row) => row.textContent),
+  ).toEqual(titles);
+  expect(
+    list
+      .getByText(ETranslations.trading_hours_market_closed)
+      .closest('[data-bg]')
+      ?.getAttribute('data-bg'),
+  ).toBe('$bgSubdued');
+  expect(screen.getByText('30m')).toBeTruthy();
 });
 
 it('treats the one-hour daily break as closed, with the correct reopen countdown', () => {
