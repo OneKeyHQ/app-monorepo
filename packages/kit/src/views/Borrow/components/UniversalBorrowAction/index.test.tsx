@@ -33,6 +33,10 @@ import {
 
 import { act, renderHook } from '@testing-library/react-native';
 
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+
+import { EARN_EMPTIED_HOLD_MS } from '../../../Staking/utils/utils';
+
 type IDeferred<T> = {
   promise: Promise<T>;
   resolve: (value: T) => void;
@@ -80,6 +84,118 @@ describe('useUniversalBorrowAction', () => {
 
   afterEach(() => {
     jest.useRealTimers();
+  });
+
+  it('reports an invalid successful amount-check response on desktop', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      backgroundMock.serviceStaking.getBorrowCheckAmount.mockResolvedValue({
+        code: 0,
+        data: { alerts: [] },
+      });
+      const { result } = renderHook(() =>
+        useUniversalBorrowAction({ ...baseParams, reserveAddress: 'reserve' }),
+      );
+      await act(async () => {
+        jest.advanceTimersByTime(300);
+        await Promise.resolve();
+      });
+      expect(result.current.checkAmountLoading).toBe(false);
+      expect(result.current.checkAmountResult).toBe(false);
+      expect(result.current.checkAmountMessage).toBe(
+        'global.an_error_occurred',
+      );
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it.each([true, false])(
+    'preserves the valid amount-check result %s on desktop',
+    async (value) => {
+      const wasDesktop = platformEnv.isDesktop;
+      platformEnv.isDesktop = true;
+      try {
+        backgroundMock.serviceStaking.getBorrowCheckAmount.mockResolvedValue({
+          code: 0,
+          data: { result: value, alerts: [] },
+        });
+        const { result } = renderHook(() =>
+          useUniversalBorrowAction({
+            ...baseParams,
+            reserveAddress: 'reserve',
+          }),
+        );
+        await act(async () => {
+          jest.advanceTimersByTime(300);
+          await Promise.resolve();
+        });
+        expect(result.current.checkAmountResult).toBe(value);
+        expect(result.current.checkAmountMessage).toBe('');
+      } finally {
+        platformEnv.isDesktop = wasDesktop;
+      }
+    },
+  );
+
+  it('keeps the existing non-desktop handling of a missing result', async () => {
+    const wasDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = false;
+    try {
+      backgroundMock.serviceStaking.getBorrowCheckAmount.mockResolvedValue({
+        code: 0,
+        data: { alerts: [] },
+      });
+      const { result } = renderHook(() =>
+        useUniversalBorrowAction({ ...baseParams, reserveAddress: 'reserve' }),
+      );
+      await act(async () => {
+        jest.advanceTimersByTime(300);
+        await Promise.resolve();
+      });
+      expect(result.current.checkAmountResult).toBeUndefined();
+      expect(result.current.checkAmountMessage).toBe('');
+    } finally {
+      platformEnv.isDesktop = wasDesktop;
+    }
+  });
+
+  it('only exposes the fee payer of the current amount and account', async () => {
+    const oldFee = createDeferred<{
+      feePayerAddress: string;
+      feeFiatValue: string;
+    }>();
+    const fees = backgroundMock.serviceStaking.getBorrowEstimateFee;
+    fees.mockReturnValueOnce(oldFee.promise).mockResolvedValueOnce({
+      feePayerAddress: '0xcurrent',
+      feeFiatValue: '3',
+    });
+    const { result, rerender } = renderHook(
+      ({ accountId, amount }: { accountId: string; amount: string }) =>
+        useUniversalBorrowAction({
+          ...baseParams,
+          reserveAddress: 'reserve',
+          accountId,
+          amount,
+        }),
+      { initialProps: { accountId: 'before', amount: '1' } },
+    );
+    await act(async () => {
+      jest.advanceTimersByTime(350);
+    });
+    rerender({ accountId: 'after', amount: '2' });
+    await act(async () => {
+      jest.advanceTimersByTime(350);
+    });
+    expect(result.current.feePayerAddress).toBe('0xcurrent');
+    await act(async () => {
+      oldFee.resolve({ feePayerAddress: '0xstale', feeFiatValue: '8' });
+    });
+    expect(result.current.feePayerAddress).toBe('0xcurrent');
+    rerender({ accountId: 'after', amount: '' });
+    expect(result.current.feePayerAddress).toBeUndefined();
+    expect(result.current.estimateFeeResp).toBeUndefined();
   });
 
   it('ignores stale checkAmount responses after the reserve changes', async () => {
@@ -176,6 +292,276 @@ describe('useUniversalBorrowAction', () => {
       checkAmountResult: undefined,
       riskOfLiquidationAlert: undefined,
     });
+  });
+
+  describe('the same amount typed again', () => {
+    const answerForTyped = { canBeCollateral: true };
+    const answerForOthers = { canBeCollateral: false };
+    const fetchMock = () =>
+      backgroundMock.serviceStaking.getBorrowTransactionConfirmation;
+    const callsFor = (amount: string) =>
+      fetchMock().mock.calls.filter(
+        ([params]: [{ amount: string }]) => params.amount === amount,
+      ).length;
+
+    const renderAnswered = async (typed = '1.5') => {
+      fetchMock().mockImplementation(({ amount }: { amount: string }) =>
+        Promise.resolve(amount === typed ? answerForTyped : answerForOthers),
+      );
+      const hook = renderHook(
+        ({ amount }: { amount: string }) =>
+          useUniversalBorrowAction({
+            ...baseParams,
+            reserveAddress: 'reserve-a',
+            amount,
+          }),
+        { initialProps: { amount: typed } },
+      );
+      await act(async () => {
+        jest.advanceTimersByTime(400);
+        await Promise.resolve();
+      });
+      expect(hook.result.current.transactionConfirmation).toBe(answerForTyped);
+      return hook;
+    };
+
+    it('takes the answer back at once, through the amounts on the way to it', async () => {
+      const { result, rerender } = await renderAnswered();
+      rerender({ amount: '' });
+      await act(async () => {
+        jest.advanceTimersByTime(100);
+      });
+      rerender({ amount: '1' });
+      rerender({ amount: '1.' });
+      rerender({ amount: '1.5' });
+
+      expect(result.current.transactionConfirmation).toBe(answerForTyped);
+      expect(result.current.transactionConfirmationLoading).toBe(false);
+      await act(async () => {
+        jest.advanceTimersByTime(400);
+        await Promise.resolve();
+      });
+      expect(callsFor('1.5')).toBe(1);
+      expect(result.current.transactionConfirmation).toBe(answerForTyped);
+    });
+
+    it('takes it back through slow keys and a trailing point', async () => {
+      const { result, rerender } = await renderAnswered();
+      rerender({ amount: '' });
+      await act(async () => {
+        jest.advanceTimersByTime(100);
+      });
+      rerender({ amount: '1' });
+      await act(async () => {
+        jest.advanceTimersByTime(900);
+        await Promise.resolve();
+      });
+      expect(result.current.transactionConfirmation).toBe(answerForOthers);
+      rerender({ amount: '1.' });
+      expect(result.current.transactionConfirmation).toBe(answerForOthers);
+      await act(async () => {
+        jest.advanceTimersByTime(900);
+        await Promise.resolve();
+      });
+      expect(callsFor('1.')).toBe(0);
+      rerender({ amount: '1.5' });
+
+      expect(result.current.transactionConfirmation).toBe(answerForTyped);
+      expect(result.current.transactionConfirmationLoading).toBe(false);
+      expect(callsFor('1.5')).toBe(1);
+    });
+
+    it('takes it back through the zeros of an amount under 1', async () => {
+      const { result, rerender } = await renderAnswered('0.5');
+      rerender({ amount: '' });
+      await act(async () => {
+        jest.advanceTimersByTime(300);
+      });
+      rerender({ amount: '0' });
+      await act(async () => {
+        jest.advanceTimersByTime(300);
+        await Promise.resolve();
+      });
+      rerender({ amount: '0.' });
+      await act(async () => {
+        jest.advanceTimersByTime(300);
+        await Promise.resolve();
+      });
+      rerender({ amount: '0.5' });
+
+      expect(result.current.transactionConfirmation).toBe(answerForTyped);
+      expect(result.current.transactionConfirmationLoading).toBe(false);
+      expect(callsFor('0.5')).toBe(1);
+    });
+
+    it("takes it back through a slow typist's pauses on the zeros", async () => {
+      const { result, rerender } = await renderAnswered('0.5');
+      rerender({ amount: '' });
+      await act(async () => {
+        jest.advanceTimersByTime(500);
+      });
+      rerender({ amount: '0' });
+      await act(async () => {
+        jest.advanceTimersByTime(500);
+        await Promise.resolve();
+      });
+      rerender({ amount: '0.' });
+      await act(async () => {
+        jest.advanceTimersByTime(500);
+        await Promise.resolve();
+      });
+      rerender({ amount: '0.5' });
+
+      expect(result.current.transactionConfirmation).toBe(answerForTyped);
+      expect(result.current.transactionConfirmationLoading).toBe(false);
+      expect(callsFor('0.5')).toBe(1);
+    });
+
+    it('asks again after a pause on the zeros, once dashes showed', async () => {
+      const { result, rerender } = await renderAnswered('0.5');
+      rerender({ amount: '' });
+      await act(async () => {
+        jest.advanceTimersByTime(100);
+      });
+      rerender({ amount: '0.' });
+      await act(async () => {
+        jest.advanceTimersByTime(EARN_EMPTIED_HOLD_MS + 50);
+        await Promise.resolve();
+      });
+      rerender({ amount: '0.5' });
+
+      expect(result.current.transactionConfirmationLoading).toBe(true);
+      await act(async () => {
+        jest.advanceTimersByTime(400);
+        await Promise.resolve();
+      });
+      expect(callsFor('0.5')).toBe(2);
+    });
+
+    it('takes back a digit deleted and typed again, after the shorter amount was answered', async () => {
+      const { result, rerender } = await renderAnswered();
+      rerender({ amount: '1.' });
+      await act(async () => {
+        jest.advanceTimersByTime(500);
+        await Promise.resolve();
+      });
+      expect(result.current.transactionConfirmation).toBe(answerForOthers);
+      rerender({ amount: '1.5' });
+
+      expect(result.current.transactionConfirmation).toBe(answerForTyped);
+      expect(result.current.transactionConfirmationLoading).toBe(false);
+      expect(callsFor('1.5')).toBe(1);
+    });
+
+    it('asks again for a digit typed back after 3 s', async () => {
+      const { result, rerender } = await renderAnswered();
+      rerender({ amount: '1.' });
+      await act(async () => {
+        jest.advanceTimersByTime(3100);
+        await Promise.resolve();
+      });
+      rerender({ amount: '1.5' });
+
+      expect(result.current.transactionConfirmationLoading).toBe(true);
+    });
+
+    it('brings back no amount once an emptied box has gone to dashes', async () => {
+      const { result, rerender } = await renderAnswered();
+      rerender({ amount: '1' });
+      await act(async () => {
+        jest.advanceTimersByTime(500);
+        await Promise.resolve();
+      });
+      rerender({ amount: '' });
+      await act(async () => {
+        jest.advanceTimersByTime(EARN_EMPTIED_HOLD_MS + 50);
+        await Promise.resolve();
+      });
+      rerender({ amount: '1.5' });
+      expect(result.current.transactionConfirmationLoading).toBe(true);
+      rerender({ amount: '1' });
+      expect(result.current.transactionConfirmationLoading).toBe(true);
+    });
+
+    it('asks again once the emptied box has gone to dashes', async () => {
+      const { result, rerender } = await renderAnswered();
+      rerender({ amount: '' });
+      await act(async () => {
+        jest.advanceTimersByTime(EARN_EMPTIED_HOLD_MS + 50);
+        await Promise.resolve();
+      });
+      rerender({ amount: '1.5' });
+
+      expect(result.current.transactionConfirmation).toBeUndefined();
+      expect(result.current.transactionConfirmationLoading).toBe(true);
+      await act(async () => {
+        jest.advanceTimersByTime(400);
+        await Promise.resolve();
+      });
+      expect(callsFor('1.5')).toBe(2);
+    });
+
+    it('asks again when the amount comes back too late', async () => {
+      const { result, rerender } = await renderAnswered();
+      rerender({ amount: '' });
+      await act(async () => {
+        jest.advanceTimersByTime(100);
+      });
+      rerender({ amount: '1' });
+      await act(async () => {
+        jest.advanceTimersByTime(3100);
+        await Promise.resolve();
+      });
+      rerender({ amount: '1.5' });
+
+      expect(result.current.transactionConfirmationLoading).toBe(true);
+      expect(result.current.transactionConfirmation).toBeUndefined();
+    });
+  });
+
+  it('takes "1." and "1.0" as 1 and keeps its check', async () => {
+    backgroundMock.serviceStaking.getBorrowCheckAmount.mockResolvedValue({
+      code: 0,
+      data: { result: true },
+    });
+    const { result, rerender } = renderHook(
+      ({ amount }: { amount: string }) =>
+        useUniversalBorrowAction({
+          ...baseParams,
+          reserveAddress: 'reserve-a',
+          amount,
+        }),
+      { initialProps: { amount: '1' } },
+    );
+    await act(async () => {
+      jest.advanceTimersByTime(400);
+      await Promise.resolve();
+    });
+    expect(result.current.checkAmountResult).toBe(true);
+    const checks =
+      backgroundMock.serviceStaking.getBorrowCheckAmount.mock.calls.length;
+
+    rerender({ amount: '1.' });
+    expect(result.current.checkAmountLoading).toBe(false);
+    expect(result.current.checkAmountResult).toBe(true);
+    await act(async () => {
+      jest.advanceTimersByTime(400);
+      await Promise.resolve();
+    });
+    expect(
+      backgroundMock.serviceStaking.getBorrowCheckAmount.mock.calls.length,
+    ).toBe(checks);
+
+    rerender({ amount: '1.0' });
+    expect(result.current.checkAmountLoading).toBe(false);
+    expect(result.current.checkAmountResult).toBe(true);
+    await act(async () => {
+      jest.advanceTimersByTime(400);
+      await Promise.resolve();
+    });
+    expect(
+      backgroundMock.serviceStaking.getBorrowCheckAmount.mock.calls.length,
+    ).toBe(checks);
   });
 
   it('clears confirmation content when the request changes', () => {

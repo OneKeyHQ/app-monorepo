@@ -738,6 +738,19 @@ export class SimpleDb {
     return value;
   }
 
+  get deviceWarranty() {
+    const value = createLazyServiceProxy({
+      serviceName: 'simpleDb@deviceWarranty',
+      loader: () =>
+        import('../entity/SimpleDbEntityDeviceWarranty').then(
+          ({ SimpleDbEntityDeviceWarranty }) =>
+            new SimpleDbEntityDeviceWarranty(),
+        ),
+    });
+    Object.defineProperty(this, 'deviceWarranty', { value });
+    return value;
+  }
+
   get hardwarePortfolioSync() {
     const value = createLazyServiceProxy({
       serviceName: 'simpleDb@hardwarePortfolioSync',
@@ -1048,6 +1061,19 @@ export class SimpleDb {
         ),
     });
     Object.defineProperty(this, 'walletConnectPay', { value });
+    return value;
+  }
+
+  get binanceDeposit() {
+    const value = createLazyServiceProxy({
+      serviceName: 'simpleDb@binanceDeposit',
+      loader: () =>
+        import('../entity/SimpleDbEntityBinanceDeposit').then(
+          ({ SimpleDbEntityBinanceDeposit }) =>
+            new SimpleDbEntityBinanceDeposit(),
+        ),
+    });
+    Object.defineProperty(this, 'binanceDeposit', { value });
     return value;
   }
 }

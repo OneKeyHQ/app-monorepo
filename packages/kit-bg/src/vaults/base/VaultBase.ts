@@ -541,6 +541,15 @@ export abstract class VaultBase extends VaultBaseChainOnly {
     return unsignedTx;
   }
 
+  // Override in chain vaults whose signer signs a digest the transaction
+  // carries instead of one it derives from the fields: tells whether that
+  // digest covers the fields `buildDecodedTx` reads. A check that relies on
+  // the decode asks this first, as the two can differ in a transaction a
+  // remote service built.
+  async verifyUnsignedTxDigest(_unsignedTx: IUnsignedTxPro): Promise<boolean> {
+    return true;
+  }
+
   // Override in chain vaults whose tx carries a short-lived field (e.g. the
   // Solana blockhash) that must be re-stamped right before signing, after
   // the user confirmed but before hardware PIN/passphrase/confirm can run
@@ -695,6 +704,10 @@ export abstract class VaultBase extends VaultBaseChainOnly {
   /**
    * Extension point for vault implementations to perform preparatory actions
    * before sending transactions, such as resource rental for Tron.
+   * Return an explicit outcome if an external effect occurred or a previous
+   * attempt may already have sent the transaction. Otherwise a successful
+   * result without preSendTx means no durable external effect was observed.
+   * A thrown error may have an unknown outcome.
    */
   async preActionsBeforeSending(
     params: IPreActionsBeforeSendingParams,
@@ -705,6 +718,7 @@ export abstract class VaultBase extends VaultBaseChainOnly {
           orderId?: string;
         };
         reviewQuoteExpiredBeforeSubmit?: boolean;
+        preActionsOutcome?: 'sideEffect' | 'unknown';
       }
     | undefined
   > {
@@ -1006,6 +1020,10 @@ export abstract class VaultBase extends VaultBaseChainOnly {
 
         totalFeeFiatValue: onChainHistoryTx.gasFeeFiatValue,
 
+        ...(onChainHistoryTx.protocolFeeInNative !== undefined
+          ? { protocolFeeInNative: onChainHistoryTx.protocolFeeInNative }
+          : {}),
+
         nativeAmount: vaultSettings.isUtxo ? historyValue : undefined,
 
         extraInfo: await this.buildOnChainHistoryTxExtraInfo({
@@ -1147,7 +1165,7 @@ export abstract class VaultBase extends VaultBaseChainOnly {
     tokens: Record<string, IOnChainHistoryTxToken>;
     nfts: Record<string, IOnChainHistoryTxNFT>;
   }) {
-    const { icon, symbol, name, isNFT, isNative, price } =
+    const { icon, symbol, name, isNFT, isNative, price, balanceMultiplier } =
       getOnChainHistoryTxAssetInfo({
         key: transfer.key,
         tokenAddress: transfer.token,
@@ -1159,7 +1177,12 @@ export abstract class VaultBase extends VaultBaseChainOnly {
       from: transfer.from,
       to: transfer.to,
       tokenIdOnNetwork: transfer.token,
-      amount: transfer.amount,
+      rawAmount: transfer.amount,
+      amount: tokenRebaseUtils.applyBalanceMultiplier({
+        amount: transfer.amount,
+        balanceMultiplier,
+      }),
+      balanceMultiplier: balanceMultiplier ?? '1',
       label: transfer.label,
       isOwn: transfer.isOwn,
       icon,
@@ -1696,6 +1719,17 @@ export abstract class VaultBase extends VaultBaseChainOnly {
   ): Promise<IFetchServerAccountDetailsResponse> {
     throw new NotImplemented();
   }
+
+  /**
+   * Optional non-persistent overlay hook called by `ServiceToken` AFTER public
+   * token data has been persisted to `simpleDb.localTokens`. Used by privacy
+   * chains (e.g. Starknet STRK20) so decrypted private balances only enter the
+   * session-scoped display response and never hit unencrypted disk caches.
+   */
+  overlaySessionTokenListResponse?(
+    response: IFetchServerTokenListResponse,
+    params: IFetchServerTokenListParams,
+  ): Promise<void>;
 
   async fetchTokenList(
     params: IFetchServerTokenListParams,

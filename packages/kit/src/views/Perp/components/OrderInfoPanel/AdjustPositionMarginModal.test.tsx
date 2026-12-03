@@ -9,6 +9,7 @@ import { showAdjustPositionMarginDialog } from './AdjustPositionMarginModal';
 
 import type { IntlShape } from 'react-intl';
 
+const accountAddress = '0x123';
 const mockGetSymbolMeta = jest.fn<
   Promise<{ assetId: number } | undefined>,
   [{ coin: string }]
@@ -39,6 +40,7 @@ jest.mock('@onekeyhq/components', () => {
     Icon: () => null,
     Select: () => null,
     SizableText: Container,
+    useMedia: () => ({ md: false }),
     XStack: Container,
     YStack: Container,
   };
@@ -66,11 +68,15 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => ({
 }));
 
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  usePerpsActiveAccountAtom: () => [{ accountAddress }],
   usePerpsComputedAccountValueAtom: () => [{ withdrawable: '100' }],
 }));
 
 jest.mock('../../hooks/usePerpsAccountScopedActivePositions', () => ({
-  usePerpsAccountScopedActivePositions: () => [],
+  usePerpsAccountScopedPositionsState: () => ({
+    activePositions: [],
+    accountAddress,
+  }),
 }));
 
 jest.mock('../../PerpsAccountSelectorProviderMirror', () => ({
@@ -147,7 +153,12 @@ describe('AdjustPositionMarginModal', () => {
     const pageDialog = { show: pageDialogShow } as never;
 
     // Desktop / Web -> global Dialog
-    showAdjustPositionMarginDialog({ coin: 'BTC', dialog: pageDialog, intl });
+    showAdjustPositionMarginDialog({
+      coin: 'BTC',
+      expectedAccountAddress: accountAddress,
+      dialog: pageDialog,
+      intl,
+    });
     expect(mockDialogShow).toHaveBeenCalledTimes(1);
     expect(mockDialogShow.mock.calls[0]?.[0]?.sheetDragArea).toBeUndefined();
     expect(pageDialogShow).not.toHaveBeenCalled();
@@ -155,7 +166,12 @@ describe('AdjustPositionMarginModal', () => {
     // Android -> global Dialog with header-only drag so scroll gestures stay inside body
     env.isNative = true;
     env.isNativeAndroid = true;
-    showAdjustPositionMarginDialog({ coin: 'BTC', dialog: pageDialog, intl });
+    showAdjustPositionMarginDialog({
+      coin: 'BTC',
+      expectedAccountAddress: accountAddress,
+      dialog: pageDialog,
+      intl,
+    });
     expect(mockDialogShow).toHaveBeenCalledTimes(2);
     expect(mockDialogShow.mock.calls[1]?.[0]?.sheetDragArea).toBe('header');
     expect(pageDialogShow).not.toHaveBeenCalled();
@@ -163,7 +179,12 @@ describe('AdjustPositionMarginModal', () => {
     // iOS -> in-page dialog wrapped in keyboard-aware content
     env.isNativeAndroid = false;
     env.isNativeIOS = true;
-    showAdjustPositionMarginDialog({ coin: 'BTC', dialog: pageDialog, intl });
+    showAdjustPositionMarginDialog({
+      coin: 'BTC',
+      expectedAccountAddress: accountAddress,
+      dialog: pageDialog,
+      intl,
+    });
     expect(pageDialogShow).toHaveBeenCalledTimes(1);
     expect(pageDialogShow.mock.calls[0]?.[0]?.sheetDragArea).toBeUndefined();
     expect(mockDialogShow).toHaveBeenCalledTimes(2);

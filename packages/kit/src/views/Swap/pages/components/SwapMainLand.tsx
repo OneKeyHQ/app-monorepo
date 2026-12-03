@@ -39,6 +39,7 @@ import {
 } from '@onekeyhq/kit/src/components/TabPageHeader/headerLayout';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useCustomRpcAvailability } from '@onekeyhq/kit/src/hooks/useCustomRpcAvailability';
+import { useLocaleVariant } from '@onekeyhq/kit/src/hooks/useLocaleVariant';
 import {
   getRootRoutersLength,
   useRouteIsFocused,
@@ -110,6 +111,7 @@ import type { INumberFormatProps } from '@onekeyhq/shared/src/utils/numberUtils'
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 import { equalsIgnoreCase } from '@onekeyhq/shared/src/utils/stringUtils';
 import { shouldReserveSwapGas } from '@onekeyhq/shared/src/utils/swapEntryUtils';
+import { isXmrSwapNetwork } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import {
   checkWrappedTokenPair,
   equalTokenNoCaseSensitive,
@@ -216,6 +218,8 @@ import {
   SwapInitialSelectionTimeoutContext,
   canHandleTradeAgainInSource,
   getSwapHistorySourceIntentKey,
+  isTradeAgainAllowedInMarketModal,
+  refreshMarketStockTradeAgainEligibility,
   useSwapHistoryChannelIntent,
   useSwapHistoryTradeAgainHandler,
 } from './SwapHistoryTradeAgainContext';
@@ -239,7 +243,12 @@ interface ISwapMainLoadProps {
   storeName?: EJotaiContextStoreNames;
   swapInitParams?: ISwapInitParams;
   pageType?: EPageType.modal;
+  clearInputAmounts?: boolean;
+  marketStockTrade?: boolean;
+  marketNonStockTrade?: boolean;
   singleSwapBridgeHeader?: boolean;
+  /** Title on the left of the single Swap & Bridge header; none by default. */
+  singleSwapBridgeTitle?: string;
   /** Render the shared stock ticket without Swap's page-level market/K-line shell. */
   embeddedStockTrade?: boolean;
   /** Optional Market-provided config; regular Swap loads its own config. */
@@ -251,9 +260,12 @@ interface ISwapMainLoadProps {
   stockTradeToken?: ISwapToken;
   initialInputAmountDraft?: ISwapInputAmountDraft;
   onInputDraftChange?: (draft: ISwapInputAmountDraft) => void;
+  /** The account the draft belongs to; another one starts the draft over. */
+  draftOwnerKey?: string;
 }
 
 type ISwapMainLoadContentProps = Omit<ISwapMainLoadProps, 'storeName'> & {
+  pendingSwapDraft?: React.RefObject<ISwapInputAmountDraft | undefined>;
   storeName: EJotaiContextStoreNames;
 };
 
@@ -296,10 +308,14 @@ function supportsSwapReviewPreBuild({
 }
 
 const SwapMainLoad = ({
+  pendingSwapDraft,
   storeName,
   swapInitParams,
   pageType,
+  marketStockTrade,
+  marketNonStockTrade,
   singleSwapBridgeHeader,
+  singleSwapBridgeTitle,
   embeddedStockTrade,
   stockSpeedConfig,
   stockTradeConfig,
@@ -319,31 +335,37 @@ const SwapMainLoad = ({
   const reviewSlippageEditedRef = useRef(false);
   const intl = useIntl();
   const { gtLg } = useMedia();
-  const { fetchLoading } = useSwapInit(swapInitParams);
+  const { fetchLoading } = useSwapInit(swapInitParams, pendingSwapDraft);
   const onTradeAgainFromSource = useSwapHistoryTradeAgainHandler();
   const historyChannelIntent = useSwapHistoryChannelIntent();
   const analyticsSwapSource = swapInitParams?.swapSource;
+  // Embedded in another page: Market detail, or the desktop home's trade
+  // column (the only other host of the single Swap & Bridge header).
+  const isEmbeddedSwap = Boolean(singleSwapBridgeHeader);
   const isMarketEmbeddedSwap =
-    Boolean(singleSwapBridgeHeader) &&
-    analyticsSwapSource === ESwapSource.MARKET;
+    isEmbeddedSwap && analyticsSwapSource === ESwapSource.MARKET;
   // On a phone a focused input raises the keyboard, which covers half the
   // page the user just opened, so only pointer platforms focus the pay input
-  // on entry. Embedded in a Market page, the swap panel is not what the user
-  // came for, so it must not take the focus. A page opened to resume an
-  // approved trade gets its amount shortly after it opens, and the focus must
-  // not land on that trade.
+  // on entry. Embedded in a Market page or the home's trade column, the swap
+  // panel is not what the user came for, so it must not take the focus. A
+  // page opened to resume an approved trade gets its amount shortly after it
+  // opens, and the focus must not land on that trade.
   const autoFocusFromInput =
     !platformEnv.isNative &&
     !platformEnv.isWebMobile &&
-    !isMarketEmbeddedSwap &&
+    !isEmbeddedSwap &&
     analyticsSwapSource !== ESwapSource.APPROVING_SUCCESS;
   const [marketSwapApprovalFlowId] = useState(() => generateUUID());
   useEffect(() => {
-    if (isMarketEmbeddedSwap) {
-      return registerMarketSwapApprovalFlow(marketSwapApprovalFlowId);
+    // Lets the approval notice know this form's review is on screen there.
+    if (isEmbeddedSwap) {
+      return registerMarketSwapApprovalFlow(
+        marketSwapApprovalFlowId,
+        isMarketEmbeddedSwap ? 'marketDetail' : 'homeTab',
+      );
     }
     return undefined;
-  }, [isMarketEmbeddedSwap, marketSwapApprovalFlowId]);
+  }, [isEmbeddedSwap, isMarketEmbeddedSwap, marketSwapApprovalFlowId]);
   const navigation =
     useAppNavigation<IPageNavigationProp<IModalSwapParamList>>();
   const isFocused = useRouteIsFocused();
@@ -382,7 +404,7 @@ const SwapMainLoad = ({
     onSwapBroadcast,
     // Order attribution must not change the quote's provider pool.
     buildTxSource: isMarketEmbeddedSwap ? ESwapQuoteSource.MARKET : undefined,
-    marketSwapApprovalFlowId: isMarketEmbeddedSwap
+    marketSwapApprovalFlowId: isEmbeddedSwap
       ? marketSwapApprovalFlowId
       : undefined,
   });
@@ -1006,7 +1028,12 @@ const SwapMainLoad = ({
   ]);
 
   const onBalanceMaxPress = useCallback(() => {
-    if (multiplierStatus !== 'ready') return;
+    // XMR fees are known once the exact provider transfer has been built.
+    if (
+      multiplierStatus !== 'ready' ||
+      isXmrSwapNetwork(fromSelectToken?.networkId)
+    )
+      return;
     const maxAmount = checkNativeTokenGasToast();
     if (!maxAmount || maxAmount.isNaN() || !maxAmount.isFinite()) {
       return;
@@ -1055,7 +1082,9 @@ const SwapMainLoad = ({
         onBalanceMaxPress();
         return;
       }
-      if (!safeFromTokenBalanceAmount) {
+      // The token multiplier must be ready before a share of the balance can
+      // be shown in display units.
+      if (!safeFromTokenBalanceAmount || multiplierStatus !== 'ready') {
         return;
       }
       // A share of the balance is only as precise as the balance the user
@@ -1090,8 +1119,8 @@ const SwapMainLoad = ({
     },
     [
       safeFromTokenBalanceAmount,
-      fromSelectToken?.decimals,
-      fromSelectToken?.balanceMultiplier,
+      fromSelectToken,
+      multiplierStatus,
       focusSwapPro,
       swapProTradeType,
       onBalanceMaxPress,
@@ -1976,7 +2005,7 @@ const SwapMainLoad = ({
     accountStatus: swapProAccount.accountStatus,
   });
   useSwapQuote({
-    isMarketEmbeddedSwap,
+    isEmbeddedSwap,
     storeName,
   });
 
@@ -2128,6 +2157,7 @@ const SwapMainLoad = ({
       return (
         <SwapStockMobileContainer
           pageType={pageType}
+          marketStockTrade={marketStockTrade}
           storeName={storeName}
           onSelectToken={onSelectToken}
           onTokenPress={onTokenPress}
@@ -2229,6 +2259,7 @@ const SwapMainLoad = ({
   }, [
     showThirdPartyNotice,
     swapTypeSwitch,
+    marketStockTrade,
     embeddedStockTrade,
     stockSpeedConfig,
     stockTradeConfig,
@@ -2309,7 +2340,7 @@ const SwapMainLoad = ({
   const { top: safeAreaTop } = useSafeAreaInsets();
   let contentTopPadding: string | number = '$5';
   if (pageType === EPageType.modal) {
-    contentTopPadding = '$2.5';
+    contentTopPadding = marketStockTrade ? '$0' : '$2.5';
   } else if (platformEnv.isNativeIOS) {
     // Foldable iPhones report a top inset of 0, so only MDHeader's spacer sits
     // above this row; center it on the camera line like the Wallet header.
@@ -2326,6 +2357,7 @@ const SwapMainLoad = ({
   // mounted while the tab-specific container changes.
   const renderSwapHeader = () => {
     if (
+      marketStockTrade ||
       embeddedStockTrade ||
       (!shouldRenderDesktopSwapHeader &&
         gtLg &&
@@ -2348,8 +2380,10 @@ const SwapMainLoad = ({
         }
         showSwapPro={platformEnv.isNative}
         hideRightActions={showDesktopProviderPanel}
+        hideStockAndProTabs={marketNonStockTrade}
         enterFrom={swapInitParams?.swapSource}
         singleSwapBridgeTab={singleSwapBridgeHeader}
+        singleSwapBridgeTitle={singleSwapBridgeTitle}
         marketPresetSettings={
           focusSwapPro ? swapProMarketPresetSettings : undefined
         }
@@ -2493,7 +2527,11 @@ const SwapMainLoad = ({
 
 const SwapMainLandWithPageType = (props: ISwapMainLoadProps) => {
   const {
+    clearInputAmounts,
+    draftOwnerKey,
     initialInputAmountDraft,
+    marketNonStockTrade,
+    marketStockTrade,
     pageType,
     singleSwapBridgeHeader,
     stockTradeIdentityLoading,
@@ -2501,6 +2539,7 @@ const SwapMainLandWithPageType = (props: ISwapMainLoadProps) => {
     storeName: providedStoreName,
     swapInitParams,
   } = props;
+  const locale = useLocaleVariant().toLowerCase();
   const [historyEntry, setHistoryEntry] = useState<{
     params: ISwapInitParams;
     sourceIntentKey: string;
@@ -2509,6 +2548,14 @@ const SwapMainLandWithPageType = (props: ISwapMainLoadProps) => {
   const sourceIntentKey = getSwapHistorySourceIntentKey(swapInitParams);
   const historySourceRef = useRef({ sourceIntentKey, swapInitParams });
   historySourceRef.current = { sourceIntentKey, swapInitParams };
+  const tradeAgainSource = {
+    marketNonStockTrade,
+    marketStockTrade,
+    swapInitParams,
+    locale,
+  };
+  const tradeAgainSourceRef = useRef(tradeAgainSource);
+  tradeAgainSourceRef.current = tradeAgainSource;
   const controlledStockTokenRef = useRef(stockTradeToken);
   controlledStockTokenRef.current = stockTradeToken;
   const stockTradeIdentityLoadingRef = useRef(stockTradeIdentityLoading);
@@ -2544,11 +2591,17 @@ const SwapMainLandWithPageType = (props: ISwapMainLoadProps) => {
       historyScrollCleanupRef.current = undefined;
     };
   }, []);
+  const isTradeAgainAllowed = useCallback(
+    (params: ISwapInitParams) =>
+      isTradeAgainAllowedInMarketModal(params, tradeAgainSourceRef.current),
+    [],
+  );
   const onTradeAgainFromHistory = useCallback(
     (params: ISwapInitParams) => {
       if (
         !historySourceMountedRef.current ||
         stockTradeIdentityLoadingRef.current ||
+        !isTradeAgainAllowed(params) ||
         !canHandleTradeAgainInSource(params, controlledStockTokenRef.current)
       ) {
         return false;
@@ -2594,7 +2647,19 @@ const SwapMainLandWithPageType = (props: ISwapMainLoadProps) => {
       if (prefill) retireSwapTabPrefill(prefill);
       return true;
     },
-    [sourceNavigation],
+    [isTradeAgainAllowed, sourceNavigation],
+  );
+  const tradeAgainHandler = useMemo(
+    () => ({
+      isAllowed: isTradeAgainAllowed,
+      refreshEligibility: (params: ISwapInitParams) =>
+        refreshMarketStockTradeAgainEligibility(
+          params,
+          tradeAgainSourceRef.current,
+        ),
+      handle: onTradeAgainFromHistory,
+    }),
+    [isTradeAgainAllowed, onTradeAgainFromHistory],
   );
   let entryStoreName = EJotaiContextStoreNames.swap;
   if (pageType === EPageType.modal) {
@@ -2637,6 +2702,7 @@ const SwapMainLandWithPageType = (props: ISwapMainLoadProps) => {
                   }))
             : undefined,
           preserveInputAmounts: preserveMarketModalAmounts,
+          clearInputAmounts,
           swapType:
             swapInitParams?.swapTabSwitchType ?? ESwapTabSwitchType.SWAP,
         }
@@ -2671,19 +2737,34 @@ const SwapMainLandWithPageType = (props: ISwapMainLoadProps) => {
     [claimHistoryIntent, effectiveSwapInitParams, historyChannelSourceKey],
   );
 
+  const defaultToSwapOnInit =
+    platformEnv.isNative && pageType === EPageType.modal && marketNonStockTrade;
+  const fallbackNetworkId =
+    defaultToSwapOnInit &&
+    !initialSelectedTokensOnInit &&
+    effectiveSwapInitParams === swapInitParams &&
+    swapInitParams?.importNetworkId;
+  const pendingSwapDraft = useMemo(
+    () =>
+      fallbackNetworkId
+        ? { current: undefined as ISwapInputAmountDraft | undefined }
+        : undefined,
+    [fallbackNetworkId],
+  );
   return (
     <SwapProviderMirror
       storeName={storeName}
+      draftOwnerKey={draftOwnerKey}
       initialSelectedTokensOnInit={initialSelectedTokensOnInit}
+      defaultToSwapOnInit={defaultToSwapOnInit}
+      pendingSwapDraft={pendingSwapDraft}
       homeSelectedAccountOnInit={homeSelectedAccountOnInit}
     >
       <MarketWatchListProviderMirrorV2
         storeName={EJotaiContextStoreNames.marketWatchListV2}
       >
         <LazyPageContainer>
-          <SwapHistoryTradeAgainContext.Provider
-            value={onTradeAgainFromHistory}
-          >
+          <SwapHistoryTradeAgainContext.Provider value={tradeAgainHandler}>
             <SwapInitialSelectionTimeoutContext.Provider
               value={
                 !effectiveSwapInitParams?.tradeAgainFromHistory &&
@@ -2703,6 +2784,7 @@ const SwapMainLandWithPageType = (props: ISwapMainLoadProps) => {
                       {...props}
                       storeName={storeName}
                       pageType={pageType}
+                      pendingSwapDraft={pendingSwapDraft}
                       swapInitParams={effectiveSwapInitParams}
                     />
                   </SwapTabPrefillPendingContext.Provider>

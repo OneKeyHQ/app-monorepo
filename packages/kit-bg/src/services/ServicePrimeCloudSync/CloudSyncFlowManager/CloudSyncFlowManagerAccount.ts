@@ -6,6 +6,8 @@ import {
   IncorrectMasterPassword,
   OneKeyLocalError,
 } from '@onekeyhq/shared/src/errors';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import type { ICloudAccountRestoreDeferredReason } from '@onekeyhq/shared/src/logger/scopes/cloudSync/scenes/account';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { EHardwareVendor } from '@onekeyhq/shared/types/device';
@@ -20,6 +22,7 @@ import type {
   ICloudPublicAccountSnapshotResult,
 } from '@onekeyhq/shared/types/prime/publicAccountSnapshot';
 
+import { ELocalDBStoreNames } from '../../../dbs/local/localDBStoreNames';
 import { logHardwareCloudSyncDiagnostic } from '../../ServiceKeylessCloudSync/hardwareCloudSyncLog';
 import cloudSyncItemBuilder from '../cloudSyncItemBuilder';
 import { isPublicAccountCreationContext } from '../publicAccountCreationContext';
@@ -37,10 +40,13 @@ import {
   publicAccountSnapshotToAccount,
 } from '../publicAccountSnapshot';
 import {
+  advanceLocalAccountEditTime,
+  rememberLocalAccountRecreation,
   rememberPreparedAccountDeletion,
   rememberPublicAccountSnapshotWrite,
   removeUnsyncedPublicAccountSnapshot,
 } from '../publicAccountSnapshotWriteGuard';
+import { isEligibleSyncedQrWallet } from '../qrWalletSyncUtils';
 
 import { CloudSyncFlowManagerBase } from './CloudSyncFlowManagerBase';
 
@@ -65,17 +71,16 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
     const walletId = accountUtils.getWalletIdFromAccountId({
       accountId: target.account.id,
     });
-    if (
-      !walletId ||
-      (!accountUtils.isHwWallet({ walletId }) &&
-        !accountUtils.isHdWallet({ walletId }))
-    )
-      return undefined;
+    if (!walletId) return undefined;
+    const isHw = accountUtils.isHwWallet({ walletId });
+    const isQr = accountUtils.isQrWallet({ walletId });
+    const isHd = accountUtils.isHdWallet({ walletId });
+    if (!isHw && !isQr && !isHd) return undefined;
     const wallet =
       target.wallet ??
       (await this.backgroundApi.localDb.getWalletSafe({ walletId }));
     if (!wallet || wallet.isMocked || wallet.isTemp) return undefined;
-    if (accountUtils.isHwWallet({ walletId })) {
+    if (isHw || isQr) {
       const device =
         target.dbDevice ??
         (wallet.associatedDevice
@@ -85,7 +90,14 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
           : undefined);
       if (
         !device ||
-        (device.vendor ?? EHardwareVendor.onekey) !== EHardwareVendor.onekey
+        (isQr
+          ? !isEligibleSyncedQrWallet({
+              wallet,
+              dbDevice: device,
+              requireDevice: false,
+            })
+          : (device.vendor ?? EHardwareVendor.onekey) !==
+            EHardwareVendor.onekey)
       )
         return undefined;
     }
@@ -294,10 +306,16 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
     target,
     syncCredential,
     creationContext,
+    onDeferred,
+    requestedAt,
+    observedVersions,
   }: {
     target: ICloudSyncTargetAccount;
     syncCredential: ICloudSyncCredential | undefined;
     creationContext: IPublicAccountCreationContext | undefined;
+    onDeferred?: (syncItemId: string) => void;
+    requestedAt?: number;
+    observedVersions?: ReadonlyMap<string, IDBCloudSyncItem>;
   }): Promise<{ item: IDBCloudSyncItem; name: string } | undefined> {
     if (!isPublicAccountCreationContext(creationContext)) return undefined;
     const snapshot = await this.snapshotForTarget(target);
@@ -310,19 +328,80 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
     });
     if (!existing?.isDeleted && !existing?.pendingPublicAccountDeletionAt)
       return undefined;
-    if (
-      !syncCredential ||
-      (existing.pwdHash &&
-        cloudSyncItemBuilder.getPwdHash(syncCredential) !== existing.pwdHash)
-    )
-      throw new OneKeyLocalError(
-        'Unlock Cloud before restoring this synced account.',
+    const existingDataTime = Math.max(
+      existing.dataTime ?? 0,
+      existing.pendingPublicAccountDeletionAt ?? 0,
+    );
+    const reportDeferred = (
+      reason: ICloudAccountRestoreDeferredReason,
+      queuedLocalCreation = false,
+    ) => {
+      defaultLogger.cloudSync.account.restoreDeferred({
+        reason,
+        hasDeletionMarker: existing.isDeleted,
+        hasPendingDeletion: Boolean(existing.pendingPublicAccountDeletionAt),
+        queuedLocalCreation,
+      });
+      if (!queuedLocalCreation) onDeferred?.(key);
+    };
+    const buildLocalCreation = async (
+      reason: ICloudAccountRestoreDeferredReason,
+    ) => {
+      const name = snapshot.account.name;
+      const item = await super.buildSyncItem({
+        target: { ...target, account: { ...target.account, name } },
+        syncCredential: undefined,
+        isDeleted: false,
+        dataTime: requestedAt,
+        allowHistoricalTime: requestedAt !== undefined,
+        existingDataTime,
+      });
+      const canQueue = Boolean(
+        item?.rawData && item.dataTime && item.dataTime > existingDataTime,
       );
-    const decrypted = await cloudSyncItemBuilder.decryptSyncItem({
-      item: { ...existing },
-      syncCredential,
-    });
-    const parsed = normalizePublicAccountSnapshotRecord(decrypted.rawDataJson);
+      reportDeferred(reason, canQueue);
+      if (!item || !canQueue) return undefined;
+      return { item: rememberLocalAccountRecreation(item, existing), name };
+    };
+    if (!syncCredential) {
+      return buildLocalCreation('credential_missing');
+    }
+    if (
+      existing.pwdHash &&
+      cloudSyncItemBuilder.getPwdHash(syncCredential) !== existing.pwdHash
+    ) {
+      if (existing.pendingPublicAccountDeletionAt) {
+        reportDeferred('credential_mismatch');
+        return undefined;
+      }
+      return buildLocalCreation('credential_mismatch');
+    }
+    const decrypted = await cloudSyncItemBuilder
+      .decryptSyncItem({ item: { ...existing }, syncCredential })
+      .catch((error: unknown) => {
+        if (!(error instanceof IncorrectMasterPassword)) throw error;
+        return undefined;
+      });
+    if (!decrypted) return buildLocalCreation('decrypt_failed');
+    const decryptedRecord = decrypted.rawDataJson;
+    if (
+      typeof decryptedRecord?.rawKey === 'string' &&
+      this.rawKeyToHashKey(decryptedRecord.rawKey) !== key
+    ) {
+      reportDeferred('snapshot_identity_mismatch');
+      return undefined;
+    }
+    let parsed: ReturnType<typeof normalizePublicAccountSnapshotRecord>;
+    try {
+      parsed = normalizePublicAccountSnapshotRecord(decryptedRecord);
+    } catch (error) {
+      // Unknown formats can use this SyncID's fresh local snapshot. A known
+      // but invalid record is not a trustworthy deletion base.
+      if (error instanceof PublicAccountSnapshotUnsupportedError)
+        return buildLocalCreation('unsupported_snapshot');
+      reportDeferred('unsupported_snapshot');
+      return undefined;
+    }
     const walletId = accountUtils.getWalletIdFromAccountId({
       accountId: target.account.id,
     });
@@ -332,10 +411,10 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
         publicAccountSnapshotToAccount(parsed.snapshot, walletId),
         target.account,
       )
-    )
-      throw new OneKeyLocalError(
-        'The deleted account has different public data. Existing data has been preserved.',
-      );
+    ) {
+      reportDeferred('snapshot_identity_mismatch');
+      return undefined;
+    }
     let name = parsed.snapshot.account.name;
     const indexedManager =
       this.backgroundApi.servicePrimeCloudSync.syncManagers?.indexedAccount;
@@ -389,21 +468,17 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
         // naming metadata is missing or cannot be read with this Cloud key.
       }
     }
-    const existingDataTime = Math.max(
-      existing.dataTime ?? 0,
-      existing.pendingPublicAccountDeletionAt ?? 0,
-    );
     const item = await super.buildSyncItem({
       target: { ...target, account: { ...target.account, name } },
       syncCredential,
       isDeleted: false,
-      dataTime: undefined,
+      dataTime: requestedAt,
+      allowHistoricalTime: requestedAt !== undefined,
       existingDataTime,
     });
+    advanceLocalAccountEditTime(item, observedVersions?.get(key), existing);
     if (!item?.data || !item.dataTime || item.dataTime <= existingDataTime) {
-      throw new OneKeyLocalError(
-        'A newer Cloud timestamp is required to restore this account.',
-      );
+      return buildLocalCreation('timestamp_unavailable');
     }
     item.rawData = '';
     rememberPublicAccountSnapshotWrite(item, existing);
@@ -456,12 +531,14 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
     initDataTime,
     syncCredential,
     isCurrent = () => true,
+    lookupIndexedAccountsById = false,
   }: {
     dbRecords: ICloudSyncDBRecords;
     allDevices?: IDBDevice[];
     initDataTime: number | undefined;
     syncCredential: ICloudSyncCredential;
     isCurrent?: () => boolean;
+    lookupIndexedAccountsById?: boolean;
   }) {
     if (!isCurrent()) return [];
     const { wallets } = await this.backgroundApi.localDb.getAllWallets();
@@ -473,7 +550,37 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
     const existing = new Map(items.map((item) => [item.id, item]));
     const built: IDBCloudSyncItem[] = [];
     const accounts = dbRecords as IDBAccount[];
+    const localDb = this.backgroundApi.localDb;
+    let indexedAccountIds: Set<string>;
+    if (lookupIndexedAccountsById) {
+      const ids = [
+        ...new Set(
+          accounts
+            .map(({ indexedAccountId }) => indexedAccountId)
+            .filter(Boolean),
+        ),
+      ];
+      const records = ids.length
+        ? (
+            await localDb.getRecordsByIds({
+              name: ELocalDBStoreNames.IndexedAccount,
+              ids,
+            })
+          ).records
+        : [];
+      indexedAccountIds = new Set(records.filter(Boolean).map(({ id }) => id));
+    } else {
+      const { indexedAccounts } = await localDb.getAllIndexedAccounts();
+      indexedAccountIds = new Set(indexedAccounts.map(({ id }) => id));
+    }
     const buildEach = async (account: IDBAccount) => {
+      // Legacy account removal leaves the network records until cleanup.
+      if (
+        account.indexedAccountId &&
+        !indexedAccountIds.has(account.indexedAccountId)
+      ) {
+        return;
+      }
       const wallet = byWallet.get(
         accountUtils.getWalletIdFromAccountId({ accountId: account.id }) ?? '',
       );

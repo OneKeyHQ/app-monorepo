@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -60,6 +61,7 @@ import { useMarketHomeSelection } from './hooks/useMarketHomeSelection';
 import { DesktopLayout } from './layouts/DesktopLayout';
 import { shouldRestoreSpotCategoryFromAtom } from './layouts/marketTabSelectionGuards';
 import { MobileLayout } from './layouts/MobileLayout';
+import { MARKET_MOBILE_SEARCH_HEADER_HEIGHT } from './layouts/mobileLayoutUtils';
 import {
   ensureMarketTopCoinsCategory,
   getMarketHomeFallbackSpotCategories,
@@ -361,10 +363,40 @@ const useMarketHomeLayoutProps = () => {
   );
 };
 
+function MarketHomeSearchInput() {
+  return (
+    <LegacyUniversalSearchInput
+      size="medium"
+      initialTab="market"
+      tabRoute={ETabRoutes.Market}
+      containerProps={{
+        width: '100%',
+        $gtLg: undefined,
+      }}
+    />
+  );
+}
+
+// The top of the mobile layout's collapsible header, so the search row scrolls
+// away together with the banners. Hoisted to keep the memoized layout's props
+// stable.
+const collapsibleSearchHeader = (
+  <YStack
+    bg="$bgApp"
+    height={MARKET_MOBILE_SEARCH_HEADER_HEIGHT}
+    px="$5"
+    width="100%"
+  >
+    <MarketHomeSearchInput />
+  </YStack>
+);
+
 function MarketHomeLayoutContent({
   isLayoutActive,
+  searchHeader,
 }: {
   isLayoutActive: boolean;
+  searchHeader?: ReactNode;
 }) {
   const { isLoading: isBannerPending } = useMarketBannerState();
   markMarketPerf('market-home-base-layout-render');
@@ -382,6 +414,7 @@ function MarketHomeLayoutContent({
       <LazyPageContainer eager={platformEnv.isWeb}>
         {md || platformEnv.isNative ? (
           <YStack flex={1}>
+            {searchHeader}
             <MarketHomeLoadingFallback />
           </YStack>
         ) : null}
@@ -392,7 +425,11 @@ function MarketHomeLayoutContent({
   return (
     <LazyPageContainer eager={platformEnv.isWeb}>
       {md || platformEnv.isNative ? (
-        <MobileLayout {...layoutProps} isFocused={isFocused} />
+        <MobileLayout
+          {...layoutProps}
+          isFocused={isFocused}
+          searchHeader={searchHeader}
+        />
       ) : (
         <DesktopLayout {...layoutProps} isLayoutActive={isLayoutActive} />
       )}
@@ -400,8 +437,19 @@ function MarketHomeLayoutContent({
   );
 }
 
-function BaseMarketHomeLayout({ freeze }: { freeze: boolean }) {
-  const content = <MarketHomeLayoutContent isLayoutActive={!freeze} />;
+function BaseMarketHomeLayout({
+  freeze,
+  searchHeader,
+}: {
+  freeze: boolean;
+  searchHeader?: ReactNode;
+}) {
+  const content = (
+    <MarketHomeLayoutContent
+      isLayoutActive={!freeze}
+      searchHeader={searchHeader}
+    />
+  );
   if (!platformEnv.isDesktop) {
     return (
       <DelayedFreeze freeze={freeze}>
@@ -437,6 +485,9 @@ function BaseMarketHome() {
   // The search row sits beside the iPadOS window controls.
   // The row already keeps 20pt ($5 / $pagePadding) from the window edge.
   const windowControlsOffset = useWindowControlsLeadingOffset(20);
+  // Beside the window controls the search row stays pinned: once it scrolled
+  // away, the sticky tab bar would slide under the controls.
+  const isSearchPinned = windowControlsOffset > 0;
   let searchTop = top;
   if (platformEnv.isNativeAndroid) {
     searchTop = top + 5;
@@ -451,19 +502,17 @@ function BaseMarketHome() {
       {platformEnv.isNative ? (
         <>
           <Page.Header headerShown={false} />
-          <YStack bg="$bgApp" pt={searchTop} pb="$2" px="$5" width="100%">
-            <YStack pl={windowControlsOffset}>
-              <LegacyUniversalSearchInput
-                size="medium"
-                initialTab="market"
-                tabRoute={ETabRoutes.Market}
-                containerProps={{
-                  width: '100%',
-                  $gtLg: undefined,
-                }}
-              />
+          {isSearchPinned ? (
+            <YStack bg="$bgApp" pt={searchTop} pb="$2" px="$5" width="100%">
+              <YStack pl={windowControlsOffset}>
+                <MarketHomeSearchInput />
+              </YStack>
             </YStack>
-          </YStack>
+          ) : (
+            // Only the gap above the search row stays fixed; the row itself
+            // is the top of the collapsible header below.
+            <YStack bg="$bgApp" height={searchTop} width="100%" />
+          )}
         </>
       ) : (
         <TabPageHeader
@@ -474,6 +523,11 @@ function BaseMarketHome() {
       <Page.Body testID={MarketTestIDs.marketPage}>
         <BaseMarketHomeLayout
           freeze={!platformEnv.isNative && !isFocused && !isCoveredByModal}
+          searchHeader={
+            platformEnv.isNative && !isSearchPinned
+              ? collapsibleSearchHeader
+              : undefined
+          }
         />
       </Page.Body>
     </Page>

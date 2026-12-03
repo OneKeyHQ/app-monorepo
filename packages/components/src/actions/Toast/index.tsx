@@ -2,7 +2,6 @@ import type { RefObject } from 'react';
 import { createRef } from 'react';
 
 import { overlayToastStore } from '@onekeyfe/react-native-native-overlay';
-import { Platform } from 'react-native';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors/errors/localError';
 import { dismissKeyboard } from '@onekeyhq/shared/src/keyboard';
@@ -50,6 +49,7 @@ export interface IToastProps {
   icon?: IKeyOfIcons;
   imageUri?: string;
   duration?: number;
+  /** @deprecated Ignored: actions always sit on the right, primary last. */
   actionsAlign?: 'left' | 'right';
   /**
    * Buttons under the message. A toast is drawn by the platform from plain
@@ -159,6 +159,10 @@ function withRecoveryAction({
     {
       label: intl.formatMessage({ id: ETranslations.global_retry }),
       testID: RECOVERY_ACTION_TEST_ID,
+      // Next to a caller's action, the repair is the main way out.
+      variant: actions.some((action) => action.variant === 'primary')
+        ? undefined
+        : 'primary',
       onPress: () => {
         if (pending) return;
         pending = true;
@@ -178,7 +182,52 @@ function withRecoveryAction({
 
 const toastIdMap = new Map<string, [number, number]>();
 
-const DEFAULT_MESSAGE_DURATION = 5000;
+/**
+ * How long a toast stays when the caller names no duration: success and info
+ * 4 s, growing with longer copy up to 7 s; warning and error 6 s; with an
+ * action 8 s. A loading toast waits for its result.
+ */
+function defaultToastDuration({
+  haptic,
+  title,
+  message,
+  actions,
+}: Pick<IToastBaseProps, 'haptic' | 'title' | 'message' | 'actions'>) {
+  if (haptic === 'loading') return Infinity;
+  // A recoverable storage failure gets a Retry action appended later.
+  const recoverable =
+    platformEnv.isNative && getNativeStorageRecoveryToastTarget(title, message);
+  if (toActionList(actions).length || recoverable) return 8000;
+  if (haptic === 'error' || haptic === 'warning') return 6000;
+  const length = (title?.length ?? 0) + (message?.length ?? 0);
+  return Math.min(7000, 4000 + Math.max(0, length - 40) * 50);
+}
+
+const NOTIFICATION_DURATION = 10_000;
+
+// The same message within this window reuses its card and restarts its
+// timer instead of stacking a copy. Only plain messages qualify: a toast with
+// actions or an onClose belongs to its caller's own operation.
+const DUPLICATE_WINDOW_MS = 3000;
+const recentMessages = new Map<string, { id: string; at: number }>();
+
+function duplicateKey(props: IToastBaseProps) {
+  if (
+    props.toastId ||
+    props.haptic === 'loading' ||
+    props.onClose ||
+    toActionList(props.actions).length
+  ) {
+    return '';
+  }
+  return [props.haptic ?? '', props.title, props.message ?? ''].join('\u0000');
+}
+
+// A toast dropped while the app is locked still finishes: its caller's
+// cleanup runs.
+function skipToast(onClose: (() => void) | undefined) {
+  if (onClose) void Promise.resolve().then(onClose);
+}
 
 function validateToastTitle(title: string) {
   if (platformEnv.isDev && title?.length === 0) {
@@ -322,6 +371,10 @@ function presentToast(id: string, toast: IActiveToast) {
         });
       }
       void action?.onPress?.();
+      // Pressing an action is done with the toast, unless it says otherwise.
+      if (action && !action.keepOpen) {
+        closeToast(id, toast);
+      }
     },
     onLink: openToastLink,
     onPress: () => toast.onPress?.(),
@@ -361,6 +414,50 @@ function retireToastCard(id: string) {
   });
 }
 
+let toastsSuppressed = false;
+const toastsSuppressedListeners = new Set<(suppressed: boolean) => void>();
+
+/** True while the app lock is up and new toasts are dropped. */
+export function areToastsSuppressed() {
+  return toastsSuppressed;
+}
+
+/**
+ * A caller whose result must reach the user (a deposit outcome, a standing
+ * warning) holds it while toasts are suppressed and shows it once this
+ * reports `false`.
+ */
+export function subscribeToastsSuppressed(
+  listener: (suppressed: boolean) => void,
+) {
+  toastsSuppressedListeners.add(listener);
+  return () => {
+    toastsSuppressedListeners.delete(listener);
+  };
+}
+
+/**
+ * While the app lock is up: the toasts on screen leave at once and new ones
+ * are dropped, not queued, so nothing lingers around the lock screen and no
+ * stale pile appears after unlocking. The lock screen reports its own errors
+ * in place. Callers that must not lose a result check `areToastsSuppressed()`
+ * and retry from `subscribeToastsSuppressed()`.
+ */
+export function setToastsSuppressed(suppressed: boolean) {
+  if (toastsSuppressed === suppressed) return;
+  toastsSuppressed = suppressed;
+  if (suppressed) {
+    recentMessages.clear();
+    [...activeToasts.entries()].forEach(([id, toast]) => {
+      if (toast.shown) {
+        retireToastCard(toast.renderId);
+      }
+      finishToast(id, toast);
+    });
+  }
+  [...toastsSuppressedListeners].forEach((listener) => listener(suppressed));
+}
+
 function showToast(id: string, toast: IActiveToast) {
   const previous = activeToasts.get(id);
   if (previous) {
@@ -381,10 +478,9 @@ function createMessageContent(
     title,
     message,
     icon,
-    duration = DEFAULT_MESSAGE_DURATION,
+    duration: requestedDuration,
     haptic,
     actions,
-    actionsAlign = 'right',
     position,
     nativeStorageRecoveryTestSessionId,
   }: IToastBaseProps,
@@ -392,6 +488,9 @@ function createMessageContent(
   close: () => void,
 ): Pick<IActiveToast, 'build' | 'actions'> {
   const callerActions = toActionList(actions);
+  const duration =
+    requestedDuration ??
+    defaultToastDuration({ haptic, title, message, actions });
   let resolvedActions: IToastAction[] | undefined;
   // The retry label needs the app's locale, which arrives with the context.
   const resolveActions = (context: IToastStyleContext) => {
@@ -417,22 +516,45 @@ function createMessageContent(
         // Native toasts always land at the top.
         position: platformEnv.isNative ? undefined : position,
         actions: resolveActions(context),
-        actionsAlign,
       }),
     actions: () => resolvedActions ?? callerActions,
   };
 }
 
 function showMessageToast(props: IToastBaseProps) {
-  const {
-    title,
-    toastId,
-    duration = DEFAULT_MESSAGE_DURATION,
-    onClose,
-  } = props;
+  const { title, toastId, onClose } = props;
+  if (toastsSuppressed) {
+    skipToast(onClose);
+    return;
+  }
+  const duration = props.duration ?? defaultToastDuration(props);
+  // An identical message shown moments ago: keep its card, restart its timer.
+  const key = duplicateKey(props);
+  const recent = key ? recentMessages.get(key) : undefined;
+  const now = Date.now();
+  if (recent && now - recent.at < DUPLICATE_WINDOW_MS) {
+    const existing = activeToasts.get(recent.id);
+    if (existing && !existing.dismissed && !existing.closed) {
+      recent.at = now;
+      existing.restartLifetime = true;
+      presentToast(recent.id, existing);
+      return {
+        id: recent.id,
+        toast: existing,
+        handle: { close: () => closeToast(recent.id, existing) },
+      };
+    }
+  }
   const handleClose = handleToastId({ title, toastId, duration, onClose });
   if (!handleClose) return;
   const id = toastId ?? overlayToastStore.createId();
+  if (key) {
+    recentMessages.forEach((entry, entryKey) => {
+      if (now - entry.at >= DUPLICATE_WINDOW_MS)
+        recentMessages.delete(entryKey);
+    });
+    recentMessages.set(key, { id, at: now });
+  }
   const toast: IActiveToast = {
     ...createMessageContent(props, id, () => closeToast(id, toast)),
     renderId: id,
@@ -455,40 +577,12 @@ export interface IToastLoadingResult {
   settle: (
     status: IToastSettleStatus,
     props: Omit<IToastBaseProps, 'toastId' | 'onClose' | 'haptic' | 'preset'>,
-    options?: { showAtFrontOnWeb?: boolean },
+    /** `showAtFront`: if a newer toast covers the loading card, show the result as a new front card. */
+    options?: { showAtFront?: boolean },
   ) => boolean;
 }
 
-export interface IToastPromiseMessages<T> {
-  loading: string | Omit<IToastBaseProps, 'haptic' | 'preset'>;
-  success:
-    | string
-    | Omit<IToastBaseProps, 'toastId' | 'onClose' | 'haptic' | 'preset'>
-    | ((
-        data: T,
-      ) =>
-        | string
-        | Omit<IToastBaseProps, 'toastId' | 'onClose' | 'haptic' | 'preset'>);
-  error:
-    | string
-    | Omit<IToastBaseProps, 'toastId' | 'onClose' | 'haptic' | 'preset'>
-    | ((
-        error: unknown,
-      ) =>
-        | string
-        | Omit<IToastBaseProps, 'toastId' | 'onClose' | 'haptic' | 'preset'>);
-}
-
-function normalizeToastProps<T extends { title: string }>(
-  value: string | T,
-): T {
-  return typeof value === 'string' ? ({ title: value } as T) : value;
-}
-
-function isCoveredOnWeb(
-  id: string,
-  position: IOverlayToastPosition | undefined,
-) {
+function isCovered(id: string, position: IOverlayToastPosition | undefined) {
   const snapshot = overlayToastStore.getSnapshot();
   const defaultPosition = snapshot.config.position ?? 'bottom-right';
   const first = snapshot.items.find(
@@ -509,7 +603,7 @@ function toastLoading(props: IToastBaseProps): IToastLoadingResult | undefined {
 
   return {
     close: handle.close,
-    settle: (status, result, { showAtFrontOnWeb } = {}) => {
+    settle: (status, result, { showAtFront } = {}) => {
       if (
         settled ||
         toast.dismissed ||
@@ -521,16 +615,17 @@ function toastLoading(props: IToastBaseProps): IToastLoadingResult | undefined {
       const position = result.position ?? props.position;
       validateToastTitle(result.title);
       const previousRenderId = toast.renderId;
-      // Native renderers announce on attachment. On web, replace only when
-      // the caller requested a front card and a newer toast covers the result.
-      const isNative = Platform.select({
-        native: true,
-        default: false,
-      });
+      // The result takes the loading card's place, on every platform; the
+      // renderers announce it there. Only when the caller asks for the front
+      // and a newer toast covers the card does the result get a new one.
+      // Native draws every toast in one top lane, whatever was asked.
       const replaceCard =
         toast.shown &&
-        (isNative ||
-          (showAtFrontOnWeb && isCoveredOnWeb(previousRenderId, position)));
+        showAtFront &&
+        isCovered(
+          previousRenderId,
+          platformEnv.isNative ? undefined : position,
+        );
       const renderId = replaceCard
         ? overlayToastStore.createId()
         : previousRenderId;
@@ -546,7 +641,9 @@ function toastLoading(props: IToastBaseProps): IToastLoadingResult | undefined {
       settled = true;
       if (entry) {
         entry[0] = Date.now();
-        entry[1] = (result.duration ?? DEFAULT_MESSAGE_DURATION) + 500;
+        entry[1] =
+          (result.duration ??
+            defaultToastDuration({ ...result, haptic: status })) + 500;
       }
       Object.assign(toast, content);
       // Theme redraws keep the existing timeout.
@@ -562,68 +659,6 @@ function toastLoading(props: IToastBaseProps): IToastLoadingResult | undefined {
   };
 }
 
-/** An active toast ID owns the feedback for one task. Other tasks still run. */
-function toastPromise<T>(
-  task: Promise<T> | (() => Promise<T>),
-  messages: IToastPromiseMessages<T>,
-  options: Pick<
-    IToastBaseProps,
-    'toastId' | 'duration' | 'position' | 'onClose'
-  > = {},
-): Promise<T> {
-  const loadingProps = normalizeToastProps(messages.loading);
-  const loadingPosition = loadingProps.position ?? options.position;
-  const loading = toastLoading({
-    ...options,
-    ...loadingProps,
-    position: loadingPosition,
-    duration: Infinity,
-  });
-  const showResult = (
-    status: 'success' | 'error',
-    resolveProps: () => string | IToastBaseProps,
-  ) => {
-    if (!loading) return;
-    try {
-      const props = normalizeToastProps(resolveProps());
-      const resultProps = {
-        duration: options.duration,
-        ...props,
-        position: props.position ?? loadingPosition,
-      };
-      if (!loading.settle(status, resultProps)) {
-        toastMessage({ haptic: status, ...resultProps });
-      }
-    } catch {
-      try {
-        loading.close();
-      } catch {
-        // Toast presentation and cleanup must preserve the task outcome.
-      }
-    }
-  };
-  const pending =
-    typeof task === 'function' ? Promise.resolve().then(task) : task;
-  return pending.then(
-    (data) => {
-      showResult('success', () =>
-        typeof messages.success === 'function'
-          ? messages.success(data)
-          : messages.success,
-      );
-      return data;
-    },
-    (error) => {
-      showResult('error', () =>
-        typeof messages.error === 'function'
-          ? messages.error(error)
-          : messages.error,
-      );
-      throw error;
-    },
-  );
-}
-
 function toastNotification({
   toastId,
   title,
@@ -631,14 +666,17 @@ function toastNotification({
   icon,
   iconImageUri,
   imageUri,
-  duration = 5000,
+  duration = NOTIFICATION_DURATION,
   actions,
-  actionsAlign = 'right',
   position,
   onPress,
   onClose,
   nativeStorageRecoveryTestSessionId,
 }: IToastNotificationProps) {
+  if (toastsSuppressed) {
+    skipToast(onClose);
+    return;
+  }
   const handleClose = handleToastId({ title, toastId, duration, onClose });
   if (!handleClose) return;
   // A notification never reuses a card: every call is its own toast.
@@ -678,7 +716,6 @@ function toastNotification({
         duration,
         position: platformEnv.isNative ? undefined : position,
         actions: resolveActions(context),
-        actionsAlign,
         pressable: true,
       }),
     actions: () => resolvedActions ?? [],
@@ -712,7 +749,6 @@ export const Toast = {
     return toastMessage({ haptic: 'info', preset: 'none', ...props });
   },
   loading: toastLoading,
-  promise: toastPromise,
   notification: (props: IToastNotificationProps) => {
     return toastNotification({ haptic: 'info', preset: 'none', ...props });
   },

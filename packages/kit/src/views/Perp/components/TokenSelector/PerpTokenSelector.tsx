@@ -48,6 +48,7 @@ import {
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import { prewarmPerpsTokenSelectorImages } from '@onekeyhq/kit/src/utils/coldStartImagePreload';
 import { PerpDexBadge } from '@onekeyhq/kit/src/views/Market/components/PerpsBadges';
+import { usePerpsTradingUiMode } from '@onekeyhq/kit/src/views/Perp/hooks/usePerpsTradingUiMode';
 import type { IPerpDynamicTab } from '@onekeyhq/kit-bg/src/services/ServiceWebviewPerp/ServiceWebviewPerp';
 import {
   type ISpotAssetCtxsMap,
@@ -79,7 +80,6 @@ import {
   updateTokenSelectorFavoriteCoins,
 } from '@onekeyhq/shared/src/utils/perpsTokenSelectorFavorites';
 import {
-  SPOT_SELECTOR_MIN_VOLUME,
   compareSpotMarketCapValues,
   getHyperliquidTokenImageUris,
   getHyperliquidTokenImageUrl,
@@ -124,11 +124,13 @@ import {
   buildPerpTokenSelectorTabs,
   buildPrimaryTabs,
   filterPerpTokenSelectorSpotItemsBySearch,
+  filterPerpTokenSelectorSpotItemsByVolume,
   getNextPerpTokenSelectorActiveTabConfig,
   getPerpTokenSelectorDynamicTabItems,
   getPerpTokenSelectorFallbackTabId,
   getPerpTokenSelectorPrimaryTabId,
   getPerpTokenSelectorSortAssetCtxsByDex,
+  getSpotTokenSelectorVolume24h,
   isPerpTokenSelectorDynamicTabUserSort,
   isPerpTokenSelectorFavoritesTab,
   isPerpTokenSelectorFavoritesTabUserSort,
@@ -146,14 +148,9 @@ import {
 import { SortableHeaderCell } from './SortableHeaderCell';
 
 export const SPOT_DEX_INDEX = -1;
-export const DESKTOP_TOKEN_SELECTOR_PANEL_WIDTH = 800;
-export const DESKTOP_TOKEN_SELECTOR_BODY_HEIGHT = 440;
+const DESKTOP_TOKEN_SELECTOR_PANEL_WIDTH = 800;
+const DESKTOP_TOKEN_SELECTOR_BODY_HEIGHT = 440;
 const TOKEN_SELECTOR_DESKTOP_ROW_HEIGHT = 48;
-// What the body holds above its first result: the category tabs and the
-// column header. With one result below, the least a body shows a token in.
-const TOKEN_SELECTOR_DESKTOP_LIST_CHROME_HEIGHT = 84;
-export const DESKTOP_TOKEN_SELECTOR_MIN_BODY_HEIGHT =
-  TOKEN_SELECTOR_DESKTOP_LIST_CHROME_HEIGHT + TOKEN_SELECTOR_DESKTOP_ROW_HEIGHT;
 const TOKEN_SELECTOR_DESKTOP_RENDER_BATCH_SIZE = 20;
 const TOKEN_SELECTOR_OPEN_PREWARM_TIMEOUT_MS = 600;
 
@@ -391,18 +388,8 @@ export interface IPerpTokenSelection {
   coin: string;
 }
 
-function BasePerpTokenSelectorContent({
-  bodyHeight = DESKTOP_TOKEN_SELECTOR_BODY_HEIGHT,
-  onSelectToken,
-}: {
-  /** Height of the tabs and list below the search, e.g. to fit a popover. */
-  bodyHeight?: number;
-  /**
-   * Takes the pick instead of switching the trade instrument, e.g. for a
-   * split-view chart, whose selection decides the switch.
-   */
-  onSelectToken?: (selection: IPerpTokenSelection) => void;
-}) {
+function BasePerpTokenSelectorContent() {
+  const tradingUiMode = usePerpsTradingUiMode();
   const intl = useIntl();
   const [activePerpsAccount] = usePerpsActiveAccountAtom();
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -572,13 +559,19 @@ function BasePerpTokenSelectorContent({
       pendingKeyboardScroll.current = undefined;
       setKeyboardSelection(undefined);
       defaultLogger.perp.tokenSelector.perpTokenSelectorCategoryTabClick({
+        tradingUiMode,
         tab,
         previousTab: displayActiveTab,
         walletType: activePerpsAccount.walletType ?? 'unknown',
       });
       updateActiveTab(tab);
     },
-    [activePerpsAccount.walletType, displayActiveTab, updateActiveTab],
+    [
+      tradingUiMode,
+      activePerpsAccount.walletType,
+      displayActiveTab,
+      updateActiveTab,
+    ],
   );
   const setPrimaryTab = useCallback(
     (tab: string) => {
@@ -588,13 +581,19 @@ function BasePerpTokenSelectorContent({
       pendingKeyboardScroll.current = undefined;
       setKeyboardSelection(undefined);
       defaultLogger.perp.tokenSelector.perpTokenSelectorPrimaryTabClick({
+        tradingUiMode,
         tab,
         previousTab: displayPrimaryTab,
         walletType: activePerpsAccount.walletType ?? 'unknown',
       });
       updateActiveTab(tab);
     },
-    [activePerpsAccount.walletType, displayPrimaryTab, updateActiveTab],
+    [
+      tradingUiMode,
+      activePerpsAccount.walletType,
+      displayPrimaryTab,
+      updateActiveTab,
+    ],
   );
 
   const handleSelectToken = useCallback(
@@ -605,6 +604,7 @@ function BasePerpTokenSelectorContent({
       );
       try {
         defaultLogger.perp.tokenSelector.perpTokenSelectorTokenClick({
+          tradingUiMode,
           activeTab: displayActiveTab,
           token: symbol,
           tradeMode: isSpotToken ? 'spot' : 'perp',
@@ -618,9 +618,7 @@ function BasePerpTokenSelectorContent({
         if (isSpotToken && !spotUniverse) {
           return;
         }
-        if (onSelectToken) {
-          onSelectToken({ mode: isSpotToken ? 'spot' : 'perp', coin: symbol });
-        } else if (spotUniverse) {
+        if (spotUniverse) {
           await actions.current.switchTradeInstrument({
             mode: 'spot',
             coin: symbol,
@@ -638,11 +636,11 @@ function BasePerpTokenSelectorContent({
       }
     },
     [
+      tradingUiMode,
       activePerpsAccount.walletType,
       closePopover,
       actions,
       displayActiveTab,
-      onSelectToken,
       selectorConfig,
       spotUniverses,
     ],
@@ -947,7 +945,7 @@ function BasePerpTokenSelectorContent({
       const prevDayPx = Number(ctx?.prevDayPx || 0);
       const change24hPercent =
         prevDayPx > 0 ? ((markPrice - prevDayPx) / prevDayPx) * 100 : 0;
-      const volume24h = Number(ctx?.dayNtlVlm || 0);
+      const volume24h = getSpotTokenSelectorVolume24h(ctx);
       const marketCapValue = getSpotMarketCapValue(
         ctx,
         u.baseName,
@@ -1004,10 +1002,10 @@ function BasePerpTokenSelectorContent({
       });
     };
 
-    const hasVolumeData = mappedEntries.some((e) => e.volume24h > 0);
-    const entries = mappedEntries.filter(
-      (e) => !hasVolumeData || e.volume24h >= SPOT_SELECTOR_MIN_VOLUME,
-    );
+    const entries = filterPerpTokenSelectorSpotItemsByVolume({
+      items: mappedEntries,
+      getVolume24h: (e) => e.volume24h,
+    });
     const sortedEntries = sortEntries(entries);
     const sortedFavoriteEntries = sortEntries(mappedEntries);
 
@@ -1707,7 +1705,7 @@ function BasePerpTokenSelectorContent({
             </XStack>
           </ScrollView>
         </XStack>
-        <YStack height={bodyHeight} gap="$1">
+        <YStack height={DESKTOP_TOKEN_SELECTOR_BODY_HEIGHT} gap="$1">
           {showCategoryTabs ? (
             <XStack bg="$bg" flexShrink={0}>
               <ScrollView
@@ -1869,9 +1867,10 @@ function BasePerpTokenSelectorContent({
   );
 }
 
-export const PerpTokenSelectorContent = memo(BasePerpTokenSelectorContent);
+const PerpTokenSelectorContent = memo(BasePerpTokenSelectorContent);
 
 function BasePerpTokenSelector() {
+  const tradingUiMode = usePerpsTradingUiMode();
   const intl = useIntl();
   const [activePerpsAccount] = usePerpsActiveAccountAtom();
   const actions = useHyperliquidActions();
@@ -1934,6 +1933,7 @@ function BasePerpTokenSelector() {
         isOpeningRef.current = false;
       });
       defaultLogger.perp.tokenSelector.perpTokenSelectorOpen({
+        tradingUiMode,
         currentToken: baseName,
         tradeMode: mode === 'spot' ? 'spot' : 'perp',
         walletType: activePerpsAccount.walletType ?? 'unknown',
@@ -1946,6 +1946,7 @@ function BasePerpTokenSelector() {
       prewarmTokenSelectorImages,
       baseName,
       mode,
+      tradingUiMode,
       activePerpsAccount.walletType,
     ],
   );
@@ -2006,6 +2007,7 @@ function BasePerpTokenSelector() {
                 : {
                     tokenImageUris: getHyperliquidTokenImageUris(activeCoin),
                   })}
+              symbol={displayName}
               fallbackIcon="CryptoCoinOutline"
             />
 
@@ -2052,6 +2054,7 @@ function BasePerpTokenSelector() {
       contentGeneration,
       isOpen,
       triggerLabel,
+      displayName,
       activeCoin,
       baseName,
       mode,
@@ -2157,7 +2160,6 @@ const BasePerpTokenSelectorMobileView = memo(
 BasePerpTokenSelectorMobileView.displayName = 'BasePerpTokenSelectorMobileView';
 function BasePerpTokenSelectorMobile() {
   const navigation = useAppNavigation();
-  const [activePerpsAccount] = usePerpsActiveAccountAtom();
   const isSplitMainActive = useIsSplitMainActive();
   const prewarmTokenSelectorImages = usePrewarmPerpsTokenSelectorImages();
   const isOpeningRef = useRef(false);
@@ -2184,25 +2186,13 @@ function BasePerpTokenSelectorMobile() {
     ).finally(() => {
       isOpeningRef.current = false;
     });
-    defaultLogger.perp.tokenSelector.perpTokenSelectorOpen({
-      currentToken: coin,
-      tradeMode: mode === 'spot' ? 'spot' : 'perp',
-      walletType: activePerpsAccount.walletType ?? 'unknown',
-    });
     const openTokenSelector = isSplitMainActive
       ? navigation.pushFullModal
       : navigation.pushModal;
     openTokenSelector(EModalRoutes.PerpModal, {
       screen: EModalPerpRoutes.MobileTokenSelector,
     });
-  }, [
-    activePerpsAccount.walletType,
-    coin,
-    isSplitMainActive,
-    mode,
-    navigation,
-    prewarmTokenSelectorImages,
-  ]);
+  }, [isSplitMainActive, navigation, prewarmTokenSelectorImages]);
 
   return (
     <BasePerpTokenSelectorMobileView

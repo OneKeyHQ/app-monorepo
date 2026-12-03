@@ -82,7 +82,7 @@ describe('withToast', () => {
         expect(settle).toHaveBeenCalledWith(
           'success',
           expect.objectContaining({ title: expect.any(String) }),
-          { showAtFrontOnWeb: true },
+          { showAtFront: true },
         );
         success.mockRestore();
       } finally {
@@ -119,7 +119,7 @@ describe('withToast', () => {
       expect(settle).toHaveBeenCalledWith(
         'error',
         { title: error.message },
-        { showAtFrontOnWeb: true },
+        { showAtFront: true },
       );
 
       locale.resolve({

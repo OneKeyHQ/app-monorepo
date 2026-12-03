@@ -28,11 +28,12 @@ import {
   PRIVACY_POLICY_URL,
   TERMS_OF_SERVICE_URL,
 } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
+import type { IPerpsTradeAnalyticsContext } from '@onekeyhq/shared/types/hyperliquid/types';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { usePerpsLogo } from '../hooks/usePerpsLogo';
 
-import { PERP_DIALOG_BUTTON_SIZE } from './PerpDialogLayout';
+import { usePerpDialogButtonSize } from './PerpDialogLayout';
 
 function CustomCheckbox({
   value,
@@ -92,6 +93,7 @@ export function HyperliquidTermsContent({
   renderDelay?: number;
 }) {
   const intl = useIntl();
+  const dialogButtonSize = usePerpDialogButtonSize();
   const [isAccountActivatedChecked, setIsAccountActivatedChecked] =
     useState(true);
   const [isNotResponsibleChecked, setIsNotResponsibleChecked] = useState(true);
@@ -195,7 +197,7 @@ export function HyperliquidTermsContent({
                 <Button
                   testID="perp-btn"
                   variant="primary"
-                  size={PERP_DIALOG_BUTTON_SIZE}
+                  size={dialogButtonSize}
                   w="100%"
                   onPress={onConfirm}
                   disabled={
@@ -278,7 +280,9 @@ export function HyperliquidTermsContent({
   );
 }
 
-export async function showHyperliquidTermsDialog(): Promise<boolean> {
+export async function showHyperliquidTermsDialog({
+  tradingUiMode = 'pro',
+}: IPerpsTradeAnalyticsContext = {}): Promise<boolean> {
   const activePerpsAccount = await perpsActiveAccountAtom.get();
   const isTermsAccepted =
     await backgroundApiProxy.simpleDb.perp.getHyperliquidTermsAccepted();
@@ -296,6 +300,7 @@ export async function showHyperliquidTermsDialog(): Promise<boolean> {
       if (!didTrackAgree) {
         didTrackAgree = true;
         defaultLogger.perp.hyperliquid.perpTermsAgree({
+          tradingUiMode,
           walletType: activePerpsAccount.walletType ?? 'unknown',
         });
       }
@@ -309,6 +314,7 @@ export async function showHyperliquidTermsDialog(): Promise<boolean> {
       ) {
         didTrackReject = true;
         defaultLogger.perp.hyperliquid.perpTermsReject({
+          tradingUiMode,
           walletType: activePerpsAccount.walletType ?? 'unknown',
         });
       }

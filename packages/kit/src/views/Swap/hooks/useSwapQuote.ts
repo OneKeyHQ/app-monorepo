@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 
-import { rootNavigationRef, useIsOverlayPage } from '@onekeyhq/components';
+import { useIsOverlayPage } from '@onekeyhq/components';
 import { useRouteIsFocused as useIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import {
   EJotaiContextStoreNames,
@@ -17,8 +17,8 @@ import { ESwapEventAPIStatus } from '@onekeyhq/shared/src/logger/scopes/swap/sce
 import type { ISwapQuoteProvideResult } from '@onekeyhq/shared/src/logger/scopes/swap/scenes/swapQuote';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ETabRoutes } from '@onekeyhq/shared/src/routes';
-import { EModalSwapRoutes } from '@onekeyhq/shared/src/routes/swap';
 import { getVisibleSwapTabSwitchType } from '@onekeyhq/shared/src/utils/swapTypeUtils';
+import { isXmrSwapNetwork } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
@@ -78,6 +78,7 @@ import {
   isSwapMaxAmountCurrent,
 } from '../utils/swapAmountUtils';
 import { shouldPreserveSwapUserInputAmountOnAccountSwitch } from '../utils/swapColdStartTokenCacheUtils';
+import { isSwapProviderSelectRouteActive } from '../utils/swapProviderSelectRoute';
 import {
   getStockTradeAnalyticsPayload,
   getSwapAnalyticsCategory,
@@ -98,71 +99,18 @@ export function isSwapQuoteTabEffectivelyVisible({
   return isFocus && !isHiddenModel;
 }
 
-function getActiveQuoteRoute(
-  route: unknown,
-): { name: string; params?: unknown } | undefined {
-  if (!route || typeof route !== 'object') {
-    return undefined;
-  }
-  if ('routes' in route && Array.isArray(route.routes)) {
-    const index =
-      'index' in route && typeof route.index === 'number'
-        ? route.index
-        : route.routes.length - 1;
-    return getActiveQuoteRoute(route.routes[index]);
-  }
-  if ('state' in route && route.state) {
-    return getActiveQuoteRoute(route.state);
-  }
-  if ('params' in route) {
-    const destination = getActiveQuoteRoute(route.params);
-    if (destination) {
-      return destination;
-    }
-  }
-  if ('screen' in route && typeof route.screen === 'string') {
-    return {
-      name: route.screen,
-      params: 'params' in route ? route.params : undefined,
-    };
-  }
-  return 'name' in route && typeof route.name === 'string'
-    ? { name: route.name, params: 'params' in route ? route.params : undefined }
-    : undefined;
-}
-
-export function shouldKeepSwapQuoteAliveOnFocusLoss(
-  routeName?: string,
-  rootState?: unknown,
-  storeName?: EJotaiContextStoreNames,
-) {
-  const route = getActiveQuoteRoute(rootState);
-  if (storeName !== undefined) {
-    return (
-      route?.name === EModalSwapRoutes.SwapProviderSelect &&
-      !!route.params &&
-      typeof route.params === 'object' &&
-      'storeName' in route.params &&
-      route.params.storeName === storeName &&
-      !('providerSelect' in route.params && route.params.providerSelect)
-    );
-  }
-  return (
-    routeName === EModalSwapRoutes.SwapProviderSelect ||
-    route?.name === EModalSwapRoutes.SwapProviderSelect
-  );
-}
-
 /**
  * React hook that manages fetching, updating, and synchronizing swap quotes for a decentralized exchange interface.
  *
  * This hook coordinates state and side effects related to swap quote retrieval, token and amount changes, slippage settings, and user interactions. It integrates with Jotai atoms, event bus listeners, and debounced input handling to ensure accurate and efficient quote updates. The hook also manages cleanup and event subscriptions based on tab focus and modal state.
  */
 export function useSwapQuote({
-  isMarketEmbeddedSwap = false,
+  isEmbeddedSwap = false,
   storeName = EJotaiContextStoreNames.swap,
 }: {
-  isMarketEmbeddedSwap?: boolean;
+  // A form embedded in another page (Market's, the desktop home's trade
+  // column) quotes while that page is in view, not while the Trade tab is.
+  isEmbeddedSwap?: boolean;
   storeName?: EJotaiContextStoreNames;
 } = {}) {
   const {
@@ -319,16 +267,10 @@ export function useSwapQuote({
   const [appIsLocked] = useAppIsLockedAtom();
   const isFocused = isRouteFocused && !appIsLocked;
   const isModalPage = useIsOverlayPage();
-  const shouldUseRouteQuoteLifecycle = isModalPage || isMarketEmbeddedSwap;
+  const shouldUseRouteQuoteLifecycle = isModalPage || isEmbeddedSwap;
   const isTabVisibleRef = useRef(isRouteFocused);
   const isProviderSelectRouteActive = useCallback(
-    () =>
-      shouldKeepSwapQuoteAliveOnFocusLoss(
-        rootNavigationRef.current?.getCurrentRoute()?.name,
-        rootNavigationRef.current?.getRootState?.() ??
-          rootNavigationRef.current?.getCurrentRoute(),
-        storeName,
-      ),
+    () => isSwapProviderSelectRouteActive(storeName),
     [storeName],
   );
   const isQuoteVisibleRef = useRef(false);
@@ -1000,7 +942,11 @@ export function useSwapQuote({
             provider: item.info.provider,
             providerName: item.info.providerName,
             toAmount: item.toAmount,
-            errorMessage: item.errorMessage,
+            errorMessage:
+              isXmrSwapNetwork(item.fromTokenInfo?.networkId) ||
+              isXmrSwapNetwork(item.toTokenInfo?.networkId)
+                ? undefined
+                : item.errorMessage,
           };
         });
       let finalStatus = errorMessage
@@ -1069,7 +1015,10 @@ export function useSwapQuote({
   swapQuoteMixEventActionRef.current = swapQuoteMixEventAction;
   const swapQuoteMixEvent = useCallback(
     async (event: ISwapQuoteEventPayload) => {
-      if (event?.type === 'error') {
+      if (
+        event?.type === 'error' &&
+        event.quoteRequestId === swapQuoteActionLockRef.current.quoteRequestId
+      ) {
         swapQuoteMixEventActionRef.current(JSON.stringify(event.event));
       }
     },

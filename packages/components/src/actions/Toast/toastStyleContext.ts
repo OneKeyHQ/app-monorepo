@@ -116,8 +116,6 @@ export interface IToastStyleContext {
   fontFaces?: Partial<Record<IOverlayToastFontWeight, string>>;
   /** The app's locale, for formatting toast text. */
   intl: IntlShape;
-  /** `media.gtMd`: the wide layout uses the larger message type. */
-  isWide: boolean;
   isRTL: boolean;
 }
 

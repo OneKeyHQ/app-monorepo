@@ -225,6 +225,62 @@ describe('ServiceSignatureConfirm.buildDecodedTx', () => {
     jest.restoreAllMocks();
   });
 
+  it('accepts only an explicit revocation review for a delegation transaction', async () => {
+    const response = buildParsedTx({
+      components: [
+        {
+          type: EParseTxComponentType.Network,
+          networkId: 'evm--1',
+          label: 'Wrong network',
+        },
+        {
+          type: EParseTxComponentType.Address,
+          address: '0xother',
+          label: 'Wrong owner',
+          tags: [],
+        },
+        {
+          type: EParseTxComponentType.Default,
+          label: 'Description',
+          value: 'Cancel EIP-7702 delegation',
+        },
+      ],
+      alerts: ['Review risk'],
+    });
+    const params = {
+      networkId,
+      accountId,
+      accountAddress,
+      unsignedTx: {
+        encodedTx: {},
+        revokeDelegation: { delegateAddress: contractAddress, title: 'Revoke' },
+      },
+    };
+    await expect(
+      buildService(response).buildDecodedTx(params),
+    ).rejects.toMatchObject({
+      key: 'feedback.failed_to_parse_transaction',
+    });
+    const decodedTx = await buildService({
+      ...response,
+      type: EParseTxType.RevokeDelegation,
+    }).buildDecodedTx(params);
+    expect(decodedTx.txDisplay).toMatchObject({
+      title: 'Revoke',
+      alerts: ['Review risk'],
+      components: [
+        { type: EParseTxComponentType.Network, networkId },
+        { type: EParseTxComponentType.Address, address: accountAddress },
+        { type: EParseTxComponentType.Address, address: contractAddress },
+        {
+          type: EParseTxComponentType.Default,
+          label: 'Description',
+          value: 'Cancel EIP-7702 delegation',
+        },
+      ],
+    });
+  });
+
   it('keeps Starknet privacy metadata out of both confirmation and direct remote parsing', async () => {
     const service = buildService(buildParsedTx({ components: [] }));
     const remoteParser = jest.spyOn(service, 'parseTransaction');
@@ -1277,6 +1333,79 @@ describe('ServiceSignatureConfirm.buildDecodedTx', () => {
       expect.objectContaining({ address: '0xserver-contract' }),
     );
     expect(decodedTx.txDisplay?.alerts).toEqual(alerts);
+  });
+
+  describe('BTC PSBT', () => {
+    const serverRiskTag = { value: 'Scam', displayType: 'critical' as const };
+    const buildPsbtDecodedTx = (): IDecodedTx => ({
+      ...buildLocalDecodedTx(),
+      isPsbt: true,
+    });
+    const buildServerParsedTx = () =>
+      buildParsedTx({
+        components: [
+          {
+            type: EParseTxComponentType.Default,
+            label: 'Server field',
+            value: 'Server value',
+          },
+          {
+            type: EParseTxComponentType.Address,
+            label: 'Server recipient',
+            address: contractAddress,
+            tags: [serverRiskTag],
+          },
+        ],
+        alerts: ['Server risk alert'],
+      });
+    const decodeWith = async (
+      parsedTx: IParseTransactionResp,
+      unsignedTx: IUnsignedTxPro,
+    ) => {
+      const service = buildService(parsedTx);
+      mockGetVault.mockResolvedValue({
+        buildDecodedTx: jest.fn().mockResolvedValue(buildPsbtDecodedTx()),
+      });
+      return service.buildDecodedTx({
+        networkId,
+        accountId,
+        accountAddress,
+        unsignedTx,
+      });
+    };
+
+    it('shows a dapp PSBT from the local decode and keeps the server risk findings', async () => {
+      const decodedTx = await decodeWith(buildServerParsedTx(), {
+        encodedTx: {} as IEncodedTx,
+      });
+
+      // The server cannot know which outputs the requested sighash commits
+      // to, so its components must not replace the local ones.
+      expect(decodedTx.isLocalParsed).toBe(true);
+      expect(decodedTx.txDisplay?.components).not.toContainEqual(
+        expect.objectContaining({ label: 'Server field' }),
+      );
+      expect(decodedTx.txDisplay?.components).toContainEqual(
+        expect.objectContaining({
+          type: EParseTxComponentType.Address,
+          address: contractAddress,
+          tags: [serverRiskTag],
+        }),
+      );
+      expect(decodedTx.txDisplay?.alerts).toEqual(['Server risk alert']);
+      expect(decodedTx.hasServerSecurityAnalysis).toBe(true);
+    });
+
+    it('keeps the server display for a PSBT built by an internal staking flow', async () => {
+      const parsedTx = {
+        ...buildServerParsedTx(),
+        type: EParseTxType.Approve,
+      };
+      const decodedTx = await decodeWith(parsedTx, buildUnsignedTx());
+
+      expect(decodedTx.isLocalParsed).toBeUndefined();
+      expect(decodedTx.txDisplay).toBe(parsedTx.display);
+    });
   });
 
   it('keeps the full server display for Borrow transactions', async () => {

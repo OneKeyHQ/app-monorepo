@@ -27,6 +27,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   type EModalPerpRoutes,
   type IModalPerpParamList,
+  type ISetTpslParams,
 } from '@onekeyhq/shared/src/routes/perp';
 import {
   calculateProfitLoss,
@@ -37,15 +38,15 @@ import {
 import type { IPerpsFrontendOrder } from '@onekeyhq/shared/types/hyperliquid/sdk';
 
 import { useEnsureTradingEnabled } from '../../hooks/useEnableTradingWithDepositFallback';
-import { usePerpsAccountScopedActivePositions } from '../../hooks/usePerpsAccountScopedActivePositions';
-import { usePerpsAccountScopedCacheAddress } from '../../hooks/usePerpsAccountScopedCacheAddress';
+import { usePerpsAccountScopedPositionsState } from '../../hooks/usePerpsAccountScopedActivePositions';
+import { useIsPerpsAccountSelectionResolved } from '../../hooks/usePerpsAccountScopedCacheAddress';
 import { usePerpsMidPrice } from '../../hooks/usePerpsMidPrice';
 import { PerpsAccountSelectorProviderMirror } from '../../PerpsAccountSelectorProviderMirror';
 import { PerpsProviderMirror } from '../../PerpsProviderMirror';
 import { isPerpsAccountAddressMatched } from '../../utils/accountScopedData';
 import {
-  PERP_DIALOG_BUTTON_SIZE,
   PERP_MOBILE_DIALOG_CONTENT_CONTAINER_PROPS,
+  usePerpDialogButtonSize,
 } from '../PerpDialogLayout';
 import { PerpsSlider } from '../PerpsSlider';
 import { TradingGuardWrapper } from '../TradingGuardWrapper';
@@ -64,15 +65,7 @@ import {
 import type { RouteProp } from '@react-navigation/core';
 import type { IntlShape } from 'react-intl';
 
-export interface ISetTpslParams {
-  coin: string;
-  szDecimals: number;
-  assetId: number;
-  isMobile?: boolean;
-  // Seed a single trigger field when opened from a chart position context.
-  presetTriggerPrice?: string;
-  presetTpsl?: 'tp' | 'sl';
-}
+export type { ISetTpslParams };
 
 interface ISetTpslFormProps extends Omit<ISetTpslParams, 'isMobile'> {
   inPage?: boolean;
@@ -130,11 +123,9 @@ function MarkPrice({ coin }: { coin: string }) {
 }
 
 function CancelOrderButton({
-  disabled,
   label,
   onPress,
 }: {
-  disabled: boolean;
   label: string;
   onPress?: () => void;
 }) {
@@ -147,14 +138,10 @@ function CancelOrderButton({
       minWidth={56}
       height={24}
       px="$2.5"
-      disabled={disabled}
       onPress={onPress}
       flexShrink={0}
     >
-      <SizableText
-        size="$bodySmMedium"
-        color={disabled ? '$textDisabled' : '$text'}
-      >
+      <SizableText size="$bodySmMedium" color="$text">
         {label}
       </SizableText>
     </Button>
@@ -181,7 +168,6 @@ function ExistingTpslOrderSummary({
   triggerPx,
   pnlLabel,
   pnlValue,
-  disabled,
   cancelLabel,
   onCancel,
 }: {
@@ -189,7 +175,6 @@ function ExistingTpslOrderSummary({
   triggerPx: string;
   pnlLabel: string;
   pnlValue: string;
-  disabled: boolean;
   cancelLabel: string;
   onCancel: () => void;
 }) {
@@ -209,11 +194,7 @@ function ExistingTpslOrderSummary({
             {triggerPx}
           </SizableText>
         </XStack>
-        <CancelOrderButton
-          disabled={disabled}
-          label={cancelLabel}
-          onPress={onCancel}
-        />
+        <CancelOrderButton label={cancelLabel} onPress={onCancel} />
       </XStack>
       <XStack alignItems="center" justifyContent="flex-end" gap="$1.5">
         <SizableText size="$bodySm" color="$textSubdued">
@@ -232,6 +213,8 @@ function ExistingTpslOrderSummary({
 
 const SetTpslForm = memo(
   ({
+    tradingUiMode,
+    expectedAccountAddress,
     coin,
     szDecimals,
     assetId,
@@ -241,6 +224,7 @@ const SetTpslForm = memo(
     onClose = () => {},
   }: ISetTpslFormProps) => {
     const intl = useIntl();
+    const dialogButtonSize = usePerpDialogButtonSize();
     const hyperliquidActions = useHyperliquidActions();
     const ensureTradingEnabled = useEnsureTradingEnabled();
     const { mid: midPrice } = usePerpsMidPrice({
@@ -251,17 +235,33 @@ const SetTpslForm = memo(
     const latestMidPriceRef = useRef(midPrice);
     latestMidPriceRef.current = midPrice;
 
-    const activePositions = usePerpsAccountScopedActivePositions();
+    const { activePositions, accountAddress: positionsOwner } =
+      usePerpsAccountScopedPositionsState();
     const [activeAccount] = usePerpsActiveAccountAtom();
+    const selectionResolved = useIsPerpsAccountSelectionResolved();
     const [activeOpenOrders] = usePerpsActiveOpenOrdersAtom();
-    const accountScopedAddress = usePerpsAccountScopedCacheAddress();
-    const canSubmitForScopedAccount = isPerpsAccountAddressMatched({
-      activeAccountAddress: activeAccount?.accountAddress,
-      dataAccountAddress: accountScopedAddress,
-    });
     const currentPosition = useMemo(() => {
+      if (
+        !selectionResolved ||
+        !isPerpsAccountAddressMatched({
+          activeAccountAddress: expectedAccountAddress,
+          dataAccountAddress: activeAccount.accountAddress,
+        }) ||
+        !isPerpsAccountAddressMatched({
+          activeAccountAddress: expectedAccountAddress,
+          dataAccountAddress: positionsOwner,
+        })
+      )
+        return undefined;
       return activePositions.find((p) => p.position.coin === coin)?.position;
-    }, [activePositions, coin]);
+    }, [
+      selectionResolved,
+      expectedAccountAddress,
+      activeAccount.accountAddress,
+      positionsOwner,
+      activePositions,
+      coin,
+    ]);
 
     useEffect(() => {
       if (!currentPosition || new BigNumber(currentPosition.szi || '0').eq(0)) {
@@ -363,10 +363,6 @@ const SetTpslForm = memo(
 
     const handleCancelOrder = useCallback(
       async (order: IPerpsFrontendOrder) => {
-        if (!canSubmitForScopedAccount) {
-          return;
-        }
-
         try {
           await ensureTradingEnabled();
           const symbolMeta =
@@ -378,6 +374,8 @@ const SetTpslForm = memo(
             return;
           }
           await hyperliquidActions.current.cancelOrder({
+            expectedAccountAddress,
+            tradingUiMode,
             orders: [
               {
                 assetId: symbolMeta.assetId,
@@ -389,7 +387,12 @@ const SetTpslForm = memo(
           console.error('SetTpslModal handleCancelOrder error:', error);
         }
       },
-      [canSubmitForScopedAccount, ensureTradingEnabled, hyperliquidActions],
+      [
+        expectedAccountAddress,
+        ensureTradingEnabled,
+        hyperliquidActions,
+        tradingUiMode,
+      ],
     );
 
     const entryPrice = useMemo(() => {
@@ -501,9 +504,6 @@ const SetTpslForm = memo(
 
     const handleSubmit = useCallback(async () => {
       try {
-        if (!canSubmitForScopedAccount) {
-          return;
-        }
         setIsSubmitting(true);
 
         await ensureTradingEnabled();
@@ -567,8 +567,9 @@ const SetTpslForm = memo(
         }
 
         await hyperliquidActions.current.setPositionTpsl({
+          tradingUiMode,
           assetId,
-          expectedAccountAddress: activeAccount?.accountAddress ?? '',
+          expectedAccountAddress,
           positionSize: tpslAmount,
           isBuy: isLongPosition,
           tpTriggerPx: submission.tpTriggerPx,
@@ -581,6 +582,7 @@ const SetTpslForm = memo(
         setIsSubmitting(false);
       }
     }, [
+      tradingUiMode,
       configureAmount,
       formData.amount,
       calculatedAmount,
@@ -593,8 +595,7 @@ const SetTpslForm = memo(
       hyperliquidActions,
       onClose,
       intl,
-      canSubmitForScopedAccount,
-      activeAccount?.accountAddress,
+      expectedAccountAddress,
       tpOrder,
       slOrder,
     ]);
@@ -605,13 +606,13 @@ const SetTpslForm = memo(
     }
 
     const confirmButton = (
-      <TradingGuardWrapper buttonSize={PERP_DIALOG_BUTTON_SIZE}>
+      <TradingGuardWrapper buttonSize={dialogButtonSize}>
         <Button
           testID="perp-processed-value-btn"
-          size={PERP_DIALOG_BUTTON_SIZE}
+          size={dialogButtonSize}
           variant="primary"
           onPress={handleSubmit}
-          disabled={!canSubmitForScopedAccount || !isValidForm || isSubmitting}
+          disabled={!isValidForm || isSubmitting}
           loading={isSubmitting}
         >
           {intl.formatMessage({
@@ -680,7 +681,6 @@ const SetTpslForm = memo(
                     id: ETranslations.perp_tp_sl_profit,
                   })}
                   pnlValue={expectedProfit}
-                  disabled={!canSubmitForScopedAccount}
                   cancelLabel={intl.formatMessage({
                     id: ETranslations.perp_open_orders_cancel,
                   })}
@@ -719,7 +719,6 @@ const SetTpslForm = memo(
                     id: ETranslations.perp_tp_sl_loss,
                   })}
                   pnlValue={expectedLoss}
-                  disabled={!canSubmitForScopedAccount}
                   cancelLabel={intl.formatMessage({
                     id: ETranslations.perp_open_orders_cancel,
                   })}
@@ -804,7 +803,8 @@ function SetTpslModal() {
   const route =
     useRoute<RouteProp<IModalPerpParamList, EModalPerpRoutes.MobileSetTpsl>>();
 
-  const { coin, szDecimals, assetId } = route.params;
+  const { coin, szDecimals, assetId, tradingUiMode, expectedAccountAddress } =
+    route.params;
   const navigation = useNavigation();
   const handleClose = useCallback(() => {
     navigation.goBack();
@@ -823,6 +823,8 @@ function SetTpslModal() {
           />
           <Page.Body px="$4" flex={0}>
             <SetTpslForm
+              expectedAccountAddress={expectedAccountAddress}
+              tradingUiMode={tradingUiMode}
               coin={coin}
               szDecimals={szDecimals}
               assetId={assetId}
@@ -838,11 +840,13 @@ function SetTpslModal() {
 
 export default SetTpslModal;
 export function showSetTpslDialog({
+  tradingUiMode,
   coin,
   szDecimals,
   assetId,
   presetTriggerPrice,
   presetTpsl,
+  expectedAccountAddress,
   intl,
 }: ISetTpslParams & { intl: IntlShape }) {
   const dialogInstance = Dialog.show({
@@ -856,6 +860,8 @@ export function showSetTpslDialog({
       <PerpsAccountSelectorProviderMirror>
         <PerpsProviderMirror>
           <SetTpslForm
+            expectedAccountAddress={expectedAccountAddress}
+            tradingUiMode={tradingUiMode}
             coin={coin}
             szDecimals={szDecimals}
             assetId={assetId}

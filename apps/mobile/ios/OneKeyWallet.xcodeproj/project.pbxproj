@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A420AB51BC774B0F9F0A70F1 /* SwapLiveActivityIconCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48AC57D0258D46A785A73066 /* SwapLiveActivityIconCache.swift */; };
 		01E7975AE6B642C2A897BEA0 /* MarketWidgetDiagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = C057968404B44E07A984357D /* MarketWidgetDiagnostics.swift */; };
 		4B4DD5365AF04622B9AC3D18 /* MarketWidgetDiagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = C057968404B44E07A984357D /* MarketWidgetDiagnostics.swift */; };
 		284F4FD572CC77F4388725B0 /* MarketWidgetLocalization.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14F33BC4A64354615C5FBDE0 /* MarketWidgetLocalization.swift */; };
@@ -65,6 +66,7 @@
 		BB2F792D24A3F905000567C9 /* Expo.plist in Resources */ = {isa = PBXBuildFile; fileRef = BB2F792C24A3F905000567C9 /* Expo.plist */; };
 		BC4E04CB4BDBD5573D7E4AE2 /* LiveActivityDemoModule.m in Sources */ = {isa = PBXBuildFile; fileRef = 36EDB2D706DECF9B8E884F9D /* LiveActivityDemoModule.m */; };
 		BCA100000000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BCA100000000000000000002 /* Assets.xcassets */; };
+		BCA100000000000000000003 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = BCA100000000000000000004 /* PrivacyInfo.xcprivacy */; };
 		C274DAC12AE2644400755275 /* NotificationService.m in Sources */ = {isa = PBXBuildFile; fileRef = C274DAC02AE2644400755275 /* NotificationService.m */; };
 		C274DAC52AE2644400755275 /* ServiceExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = C274DABD2AE2644400755275 /* ServiceExtension.appex */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		C76746FD99673C4A9D78D4A9 /* LiveActivityDemoModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = B171DC0A2E96D0390FE7DA48 /* LiveActivityDemoModule.swift */; };
@@ -147,6 +149,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		48AC57D0258D46A785A73066 /* SwapLiveActivityIconCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SwapLiveActivityIconCache.swift; path = OneKeyWallet/SwapLiveActivityIconCache.swift; sourceTree = "<group>"; };
 		068B6B2780888BF000863751 /* LiveActivityAttributes.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LiveActivityAttributes.swift; sourceTree = "<group>"; };
 		C057968404B44E07A984357D /* MarketWidgetDiagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarketWidgetDiagnostics.swift; sourceTree = "<group>"; };
 		3ECA36CDD5E527435DDF6321 /* vi */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "vi"; path = "vi.lproj/Localizable.strings"; sourceTree = "<group>"; };
@@ -216,6 +219,7 @@
 		B713FFEAAB53780C8C97C64A /* BrandSans-Medium.ttf */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = file; path = "BrandSans-Medium.ttf"; sourceTree = "<group>"; };
 		BB2F792C24A3F905000567C9 /* Expo.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; path = Expo.plist; sourceTree = "<group>"; };
 		BCA100000000000000000002 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		BCA100000000000000000004 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		B05C4D6557651549826573C8 /* MarketWidgetService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MarketWidgetService.swift; sourceTree = "<group>"; };
 		BB4CA7173CF55F2F68DB835D /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		E1F953FE3451465690B12201 /* MarketWidgetConfigurationIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarketWidgetConfigurationIntents.swift; sourceTree = "<group>"; };
@@ -316,6 +320,7 @@
 				5472198264B7103BEC627ADD /* Info.plist */,
 				F9700500D12A7501DEFC36AC /* LiveActivity.entitlements */,
 				068B6B2780888BF000863751 /* LiveActivityAttributes.swift */,
+				BCA100000000000000000004 /* PrivacyInfo.xcprivacy */,
 			);
 			name = LiveActivity;
 			path = LiveActivity;
@@ -347,6 +352,7 @@
 				B443EFD976C5A3FE30F5AF8C /* Fonts */,
 				25C9E13AC8B047E38192E541 /* MarketWidgetQuoteReloader.swift */,
 				B171DC0A2E96D0390FE7DA48 /* LiveActivityDemoModule.swift */,
+				48AC57D0258D46A785A73066 /* SwapLiveActivityIconCache.swift */,
 				36EDB2D706DECF9B8E884F9D /* LiveActivityDemoModule.m */,
 				CA5A813A4D5AC973A2D38A54 /* MarketWidgetModule.swift */,
 				08C496B0D83CDA8183FB4F84 /* MarketWidgetModule.m */,
@@ -740,6 +746,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				BCA100000000000000000001 /* Assets.xcassets in Resources */,
+				BCA100000000000000000003 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -901,7 +908,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/bash;
-			shellScript = "if [[ -f \"$PODS_ROOT/../.xcode.env\" ]]; then\n  source \"$PODS_ROOT/../.xcode.env\"\nfi\nif [[ -f \"$PODS_ROOT/../.xcode.env.local\" ]]; then\n  source \"$PODS_ROOT/../.xcode.env.local\"\nfi\n\n# The project root by default is one level up from the ios directory\nexport PROJECT_ROOT=\"$PROJECT_DIR\"/..\n\nif [[ \"$CONFIGURATION\" = *Debug* ]]; then\n  export SKIP_BUNDLING=1\nfi\nif [[ -z \"$ENTRY_FILE\" ]]; then\n  # Set the entry JS file using the bundler's entry resolution.\n  export ENTRY_FILE=\"$(\"$NODE_BINARY\" -e \"require('expo/scripts/resolveAppEntry')\" \"$PROJECT_ROOT\" ios relative | tail -n 1)\"\nfi\n\nif [[ -z \"$CLI_PATH\" ]]; then\n  # Use Expo CLI\n  export CLI_PATH=\"$(\"$NODE_BINARY\" --print \"require.resolve('@expo/cli', { paths: [require.resolve('expo/package.json')] })\")\"\nfi\nif [[ -z \"$BUNDLE_COMMAND\" ]]; then\n  # Default Expo CLI command for bundling\n  export BUNDLE_COMMAND=\"export:embed\"\nfi\n\n# Source .xcode.env.updates if it exists to allow\n# SKIP_BUNDLING to be unset if needed\nif [[ -f \"$PODS_ROOT/../.xcode.env.updates\" ]]; then\n  source \"$PODS_ROOT/../.xcode.env.updates\"\nfi\n# Source local changes to allow overrides\n# if needed\nif [[ -f \"$PODS_ROOT/../.xcode.env.local\" ]]; then\n  source \"$PODS_ROOT/../.xcode.env.local\"\nfi\n\n# --- Dev-vendor debug common HBC ---\nif [[ \"$CONFIGURATION\" = *Debug* ]]; then\n  DEST=\"$CONFIGURATION_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH\"\n  DEV_VENDOR_COMMON_DEST=\"$DEST/onekey-dev-vendor-common.hbc\"\n  DEV_VENDOR_MANIFEST_DEST=\"$DEST/onekey-dev-vendor-manifest.json\"\n  rm -f \"$DEV_VENDOR_COMMON_DEST\" \"$DEV_VENDOR_MANIFEST_DEST\"\n  if [[ \"$ONEKEY_DEV_VENDOR\" = \"true\" ]]; then\n    cd \"$PROJECT_ROOT\"\n    if ! \"$NODE_BINARY\" scripts/build-dev-vendor.js --check --platform ios; then\n      echo \"[DevVendor][FATAL] iOS common HBC check failed; rebuild the iOS cache.\" >&2\n      exit 1\n    fi\n    DEV_VENDOR_OUT=\"$PROJECT_ROOT/out-dir-bundle/dev-vendor/ios\"\n    if [[ ! -f \"$DEV_VENDOR_OUT/common.hbc\" || ! -f \"$DEV_VENDOR_OUT/manifest.json\" ]]; then\n      echo \"[DevVendor][FATAL] Validated iOS artifacts are missing\" >&2\n      exit 1\n    fi\n    cp \"$DEV_VENDOR_OUT/common.hbc\" \"$DEV_VENDOR_COMMON_DEST\"\n    cp \"$DEV_VENDOR_OUT/manifest.json\" \"$DEV_VENDOR_MANIFEST_DEST\"\n    echo \"[DevVendor] Embedded iOS common HBC + manifest\"\n  fi\nfi\n\n# --- Union build: run build-bundle.js instead of standard Metro ---\n# When UNION_BUILD=true, skip the default single-entry Metro bundling\n# and run the union build which produces common + main + background\n# bundles in a single process with shared module IDs.\nif [[ \"$UNION_BUILD\" = \"true\" && \"$SKIP_BUNDLING\" != \"1\" ]]; then\n  # Fail fast: without this, a silent build-bundle.js failure lets the cps\n  # below fail and still exit 0, shipping a JS-less IPA.\n  set -euo pipefail\n  echo \"[UnionBuild] Running union build (UNION_BUILD=true)...\"\n  DEST=\"$CONFIGURATION_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH\"\n  cd \"$PROJECT_ROOT\"\n  SENTRY_DISABLE_AUTO_UPLOAD=true NODE_ENV=production \"$NODE_BINARY\" --max-old-space-size=8192 build-bundle.js --platform ios\n  UNION_OUT=\"$PROJECT_ROOT/out-dir-bundle/ios/dist\"\n  for required in \"$UNION_OUT/common.bundle\" \"$UNION_OUT/main.jsbundle.hbc\" \"$UNION_OUT/background.bundle\"; do\n    if [[ ! -f \"$required\" ]]; then\n      echo \"[UnionBuild][FATAL] Required bundle missing: $required\" >&2\n      echo \"[UnionBuild][FATAL] build-bundle.js did not produce expected union outputs; refusing to ship an IPA without JS.\" >&2\n      exit 1\n    fi\n  done\n  cp \"$UNION_OUT/common.bundle\" \"$DEST/common.bundle\"\n  echo \"[UnionBuild] Copied common.bundle\"\n  cp \"$UNION_OUT/main.jsbundle.hbc\" \"$DEST/main.jsbundle\"\n  echo \"[UnionBuild] Copied main.jsbundle\"\n  cp \"$UNION_OUT/background.bundle\" \"$DEST/background.bundle\"\n  echo \"[UnionBuild] Copied background.bundle\"\n  if [[ -d \"$UNION_OUT/segments\" ]]; then\n    cp -R \"$UNION_OUT/segments\" \"$DEST/segments\"\n    echo \"[UnionBuild] Copied segments/\"\n  fi\n  if [[ -d \"$UNION_OUT/segments-background\" ]]; then\n    cp -R \"$UNION_OUT/segments-background\" \"$DEST/segments-background\"\n    echo \"[UnionBuild] Copied segments-background/\"\n  fi\n  if [[ -f \"$UNION_OUT/module-id-map.json\" ]]; then\n    cp \"$UNION_OUT/module-id-map.json\" \"$DEST/module-id-map.json\"\n    echo \"[UnionBuild] Copied module-id-map.json\"\n  fi\n  if [[ -d \"$UNION_OUT/assets\" ]]; then\n    rm -rf \"$DEST/assets\"\n    cp -R \"$UNION_OUT/assets\" \"$DEST/assets\"\n    echo \"[UnionBuild] Copied assets/\"\n  fi\n  echo \"[UnionBuild] Union build complete.\"\n  exit 0\nfi\n\nSENTRY_XCODE_SCRIPT=\"$(\"$NODE_BINARY\" --print \"require('path').dirname(require.resolve('@sentry/react-native/package.json')) + '/scripts/sentry-xcode.sh'\")\"\nREACT_NATIVE_XCODE_SCRIPT=\"$(\"$NODE_BINARY\" --print \"require('path').dirname(require.resolve('react-native/package.json')) + '/scripts/react-native-xcode.sh'\")\"\nif [[ \"$SENTRY_DISABLE_AUTO_UPLOAD\" = \"true\" ]]; then\n  /bin/sh \"$REACT_NATIVE_XCODE_SCRIPT\"\nelse\n  /bin/sh \"$SENTRY_XCODE_SCRIPT\" \"$REACT_NATIVE_XCODE_SCRIPT\"\nfi\n\n";
+			shellScript = "if [[ -f \"$PODS_ROOT/../.xcode.env\" ]]; then\n  source \"$PODS_ROOT/../.xcode.env\"\nfi\nif [[ -f \"$PODS_ROOT/../.xcode.env.local\" ]]; then\n  source \"$PODS_ROOT/../.xcode.env.local\"\nfi\n\n# The project root by default is one level up from the ios directory\nexport PROJECT_ROOT=\"$PROJECT_DIR\"/..\n\nif [[ \"$CONFIGURATION\" = *Debug* ]]; then\n  export SKIP_BUNDLING=1\nfi\nif [[ -z \"$ENTRY_FILE\" ]]; then\n  # Set the entry JS file using the bundler's entry resolution.\n  export ENTRY_FILE=\"$(\"$NODE_BINARY\" -e \"require('expo/scripts/resolveAppEntry')\" \"$PROJECT_ROOT\" ios relative | tail -n 1)\"\nfi\n\nif [[ -z \"$CLI_PATH\" ]]; then\n  # Use Expo CLI\n  export CLI_PATH=\"$(\"$NODE_BINARY\" --print \"require.resolve('@expo/cli', { paths: [require.resolve('expo/package.json')] })\")\"\nfi\nif [[ -z \"$BUNDLE_COMMAND\" ]]; then\n  # Default Expo CLI command for bundling\n  export BUNDLE_COMMAND=\"export:embed\"\nfi\n\n# Source .xcode.env.updates if it exists to allow\n# SKIP_BUNDLING to be unset if needed\nif [[ -f \"$PODS_ROOT/../.xcode.env.updates\" ]]; then\n  source \"$PODS_ROOT/../.xcode.env.updates\"\nfi\n# Source local changes to allow overrides\n# if needed\nif [[ -f \"$PODS_ROOT/../.xcode.env.local\" ]]; then\n  source \"$PODS_ROOT/../.xcode.env.local\"\nfi\n\n# --- Dev-vendor debug common HBC ---\nif [[ \"$CONFIGURATION\" = *Debug* ]]; then\n  DEST=\"$CONFIGURATION_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH\"\n  DEV_VENDOR_COMMON_DEST=\"$DEST/onekey-dev-vendor-common.hbc\"\n  DEV_VENDOR_MANIFEST_DEST=\"$DEST/onekey-dev-vendor-manifest.json\"\n  rm -f \"$DEV_VENDOR_COMMON_DEST\" \"$DEV_VENDOR_MANIFEST_DEST\"\n  if [[ \"$ONEKEY_DEV_VENDOR\" = \"true\" ]]; then\n    cd \"$PROJECT_ROOT\"\n    if ! \"$NODE_BINARY\" scripts/build-dev-vendor.js --check --platform ios; then\n      echo \"[DevVendor][FATAL] iOS common HBC check failed; rebuild the iOS cache.\" >&2\n      exit 1\n    fi\n    DEV_VENDOR_OUT=\"$(\"$NODE_BINARY\" -e \"console.log(require('./plugins/devVendor').getPlatformOutputDirectory(process.cwd(), 'ios'))\")\"\n    if [[ ! -f \"$DEV_VENDOR_OUT/common.hbc\" || ! -f \"$DEV_VENDOR_OUT/manifest.json\" ]]; then\n      echo \"[DevVendor][FATAL] Validated iOS artifacts are missing\" >&2\n      exit 1\n    fi\n    cp \"$DEV_VENDOR_OUT/common.hbc\" \"$DEV_VENDOR_COMMON_DEST\"\n    cp \"$DEV_VENDOR_OUT/manifest.json\" \"$DEV_VENDOR_MANIFEST_DEST\"\n    echo \"[DevVendor] Embedded iOS common HBC + manifest\"\n  fi\nfi\n\n# --- Union build: run build-bundle.js instead of standard Metro ---\n# When UNION_BUILD=true, skip the default single-entry Metro bundling\n# and run the union build which produces common + main + background\n# bundles in a single process with shared module IDs.\nif [[ \"$UNION_BUILD\" = \"true\" && \"$SKIP_BUNDLING\" != \"1\" ]]; then\n  # Fail fast: without this, a silent build-bundle.js failure lets the cps\n  # below fail and still exit 0, shipping a JS-less IPA.\n  set -euo pipefail\n  echo \"[UnionBuild] Running union build (UNION_BUILD=true)...\"\n  DEST=\"$CONFIGURATION_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH\"\n  cd \"$PROJECT_ROOT\"\n  SENTRY_DISABLE_AUTO_UPLOAD=true NODE_ENV=production \"$NODE_BINARY\" --max-old-space-size=8192 build-bundle.js --platform ios\n  UNION_OUT=\"$PROJECT_ROOT/out-dir-bundle/ios/dist\"\n  for required in \"$UNION_OUT/common.bundle\" \"$UNION_OUT/main.jsbundle.hbc\" \"$UNION_OUT/background.bundle\"; do\n    if [[ ! -f \"$required\" ]]; then\n      echo \"[UnionBuild][FATAL] Required bundle missing: $required\" >&2\n      echo \"[UnionBuild][FATAL] build-bundle.js did not produce expected union outputs; refusing to ship an IPA without JS.\" >&2\n      exit 1\n    fi\n  done\n  cp \"$UNION_OUT/common.bundle\" \"$DEST/common.bundle\"\n  echo \"[UnionBuild] Copied common.bundle\"\n  cp \"$UNION_OUT/main.jsbundle.hbc\" \"$DEST/main.jsbundle\"\n  echo \"[UnionBuild] Copied main.jsbundle\"\n  cp \"$UNION_OUT/background.bundle\" \"$DEST/background.bundle\"\n  echo \"[UnionBuild] Copied background.bundle\"\n  if [[ -d \"$UNION_OUT/segments\" ]]; then\n    cp -R \"$UNION_OUT/segments\" \"$DEST/segments\"\n    echo \"[UnionBuild] Copied segments/\"\n  fi\n  if [[ -d \"$UNION_OUT/segments-background\" ]]; then\n    cp -R \"$UNION_OUT/segments-background\" \"$DEST/segments-background\"\n    echo \"[UnionBuild] Copied segments-background/\"\n  fi\n  if [[ -f \"$UNION_OUT/module-id-map.json\" ]]; then\n    cp \"$UNION_OUT/module-id-map.json\" \"$DEST/module-id-map.json\"\n    echo \"[UnionBuild] Copied module-id-map.json\"\n  fi\n  if [[ -d \"$UNION_OUT/assets\" ]]; then\n    rm -rf \"$DEST/assets\"\n    cp -R \"$UNION_OUT/assets\" \"$DEST/assets\"\n    echo \"[UnionBuild] Copied assets/\"\n  fi\n  echo \"[UnionBuild] Union build complete.\"\n  exit 0\nfi\n\nSENTRY_XCODE_SCRIPT=\"$(\"$NODE_BINARY\" --print \"require('path').dirname(require.resolve('@sentry/react-native/package.json')) + '/scripts/sentry-xcode.sh'\")\"\nREACT_NATIVE_XCODE_SCRIPT=\"$(\"$NODE_BINARY\" --print \"require('path').dirname(require.resolve('react-native/package.json')) + '/scripts/react-native-xcode.sh'\")\"\nif [[ \"$SENTRY_DISABLE_AUTO_UPLOAD\" = \"true\" ]]; then\n  /bin/sh \"$REACT_NATIVE_XCODE_SCRIPT\"\nelse\n  /bin/sh \"$SENTRY_XCODE_SCRIPT\" \"$REACT_NATIVE_XCODE_SCRIPT\"\nfi\n\n";
 		};
 		EFE2221F1F14C7E02A5D3839 /* [CP] Copy Pods Resources */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -932,8 +939,10 @@
 				"${PODS_CONFIGURATION_BUILD_DIR}/React-Core/React-Core_privacy.bundle",
 				"${PODS_CONFIGURATION_BUILD_DIR}/React-cxxreact/React-cxxreact_privacy.bundle",
 				"${PODS_CONFIGURATION_BUILD_DIR}/React-timing/React-timing_privacy.bundle",
+				"${PODS_CONFIGURATION_BUILD_DIR}/ReactNativeDeviceUtils/ReactNativeDeviceUtilsPrivacyInfo.bundle",
 				"${PODS_CONFIGURATION_BUILD_DIR}/ReactNativeFs/RNFS_PrivacyInfo.bundle",
 				"${PODS_CONFIGURATION_BUILD_DIR}/ReactNativeImageCropPicker/TOCropViewControllerBundle.bundle",
+				"${PODS_CONFIGURATION_BUILD_DIR}/ReactNativeJpush/ReactNativeJpushPrivacyInfo.bundle",
 				"${PODS_CONFIGURATION_BUILD_DIR}/RealmJS/RealmJS.bundle",
 				"${PODS_CONFIGURATION_BUILD_DIR}/RevenueCat/RevenueCat.bundle",
 				"${PODS_CONFIGURATION_BUILD_DIR}/SDWebImage/SDWebImage.bundle",
@@ -967,8 +976,10 @@
 				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/React-Core_privacy.bundle",
 				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/React-cxxreact_privacy.bundle",
 				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/React-timing_privacy.bundle",
+				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/ReactNativeDeviceUtilsPrivacyInfo.bundle",
 				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/RNFS_PrivacyInfo.bundle",
 				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/TOCropViewControllerBundle.bundle",
+				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/ReactNativeJpushPrivacyInfo.bundle",
 				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/RealmJS.bundle",
 				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/RevenueCat.bundle",
 				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/SDWebImage.bundle",
@@ -1027,6 +1038,7 @@
 				25C9E13AC8B047E38192E543 /* MarketWidgetConfigurationIntents.swift in Sources */,
 				54570AB4C271B6FCB100D1E5 /* LiveActivityAttributes.swift in Sources */,
 				C76746FD99673C4A9D78D4A9 /* LiveActivityDemoModule.swift in Sources */,
+				A420AB51BC774B0F9F0A70F1 /* SwapLiveActivityIconCache.swift in Sources */,
 				BC4E04CB4BDBD5573D7E4AE2 /* LiveActivityDemoModule.m in Sources */,
 				00150D8E2550895727C68738 /* MarketWidgetData.swift in Sources */,
 				01E7975AE6B642C2A897BEA0 /* MarketWidgetDiagnostics.swift in Sources */,

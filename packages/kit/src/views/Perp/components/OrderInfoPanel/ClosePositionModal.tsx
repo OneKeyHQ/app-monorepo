@@ -21,6 +21,7 @@ import {
   useHyperliquidActions,
   usePerpsAllMidsAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
+import { usePerpsActiveAccountAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
@@ -32,13 +33,17 @@ import {
   validateSizeInput,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
 import type { IWsWebData2 } from '@onekeyhq/shared/types/hyperliquid/sdk';
+import type { IPerpsTradeAnalyticsContext } from '@onekeyhq/shared/types/hyperliquid/types';
 
 import { useCoinOrderBookTop } from '../../hooks/useCoinOrderBookTop';
+import { usePerpsAccountScopedPositionsState } from '../../hooks/usePerpsAccountScopedActivePositions';
+import { useIsPerpsAccountSelectionResolved } from '../../hooks/usePerpsAccountScopedCacheAddress';
+import { PerpsAccountSelectorProviderMirror } from '../../PerpsAccountSelectorProviderMirror';
 import { PerpsProviderMirror } from '../../PerpsProviderMirror';
 import { getAggressiveLimitPriceWarning } from '../../utils/aggressiveLimitPrice';
 import {
-  PERP_DIALOG_BUTTON_SIZE,
   PERP_KEYBOARD_AWARE_DIALOG_CONTENT_CONTAINER_PROPS,
+  usePerpDialogButtonSize,
 } from '../PerpDialogLayout';
 import { PerpKeyboardAwareDialogContent } from '../PerpKeyboardAwareDialogContent';
 import { PerpsSlider } from '../PerpsSlider';
@@ -46,6 +51,8 @@ import { TradingGuardWrapper } from '../TradingGuardWrapper';
 import { PriceInput } from '../TradingPanel/inputs/PriceInput';
 import { TradingFormInput } from '../TradingPanel/inputs/TradingFormInput';
 import { AggressiveLimitPriceWarning } from '../TradingPanel/modals/AggressiveLimitPriceWarning';
+
+import { getPositionDirection } from './utils/addPosition';
 
 type IPosition =
   IWsWebData2['clearinghouseState']['assetPositions'][number]['position'];
@@ -59,7 +66,8 @@ interface IClosePositionFormData {
   percentage: number;
 }
 
-interface IClosePositionParams {
+interface IClosePositionParams extends IPerpsTradeAnalyticsContext {
+  expectedAccountAddress: string;
   position: IPosition;
   type: ICloseType;
 }
@@ -69,8 +77,19 @@ interface IClosePositionFormProps extends IClosePositionParams {
 }
 
 const ClosePositionForm = memo(
-  ({ position, type, onClose }: IClosePositionFormProps) => {
+  ({
+    position,
+    type,
+    onClose,
+    tradingUiMode,
+    expectedAccountAddress,
+  }: IClosePositionFormProps) => {
     const intl = useIntl();
+    const [activeAccount] = usePerpsActiveAccountAtom();
+    const selectionResolved = useIsPerpsAccountSelectionResolved();
+    const { accountAddress: positionsOwner, activePositions } =
+      usePerpsAccountScopedPositionsState();
+    const dialogButtonSize = usePerpDialogButtonSize();
     const [allMids] = usePerpsAllMidsAtom();
     const hyperliquidActions = useHyperliquidActions();
 
@@ -336,14 +355,17 @@ const ClosePositionForm = memo(
             return;
           }
 
-          await hyperliquidActions.current.ordersClose([
-            {
-              assetId,
-              isBuy: isLongPosition,
-              size: closeAmount,
-              midPx: latestMidPrice,
-            },
-          ]);
+          await hyperliquidActions.current.ordersClose(
+            [
+              {
+                assetId,
+                isBuy: isLongPosition,
+                size: closeAmount,
+                midPx: latestMidPrice,
+              },
+            ],
+            { tradingUiMode, expectedAccountAddress },
+          );
         } else {
           const limitPriceBN = new BigNumber(formData.limitPrice || '0');
           if (!formData.limitPrice || limitPriceBN.lte(0)) {
@@ -353,14 +375,17 @@ const ClosePositionForm = memo(
             return;
           }
 
-          await hyperliquidActions.current.ordersClose([
-            {
-              assetId,
-              isBuy: isLongPosition,
-              size: closeAmount,
-              limitPx: formData.limitPrice,
-            },
-          ]);
+          await hyperliquidActions.current.ordersClose(
+            [
+              {
+                assetId,
+                isBuy: isLongPosition,
+                size: closeAmount,
+                limitPx: formData.limitPrice,
+              },
+            ],
+            { tradingUiMode, expectedAccountAddress },
+          );
         }
 
         hyperliquidActions.current.resetTradingForm();
@@ -379,6 +404,8 @@ const ClosePositionForm = memo(
         }
       }
     }, [
+      tradingUiMode,
+      expectedAccountAddress,
       formData.amount,
       formData.type,
       formData.limitPrice,
@@ -463,6 +490,23 @@ const ClosePositionForm = memo(
     const isFormValid = useMemo(() => {
       return isAmountValid && isPriceValid;
     }, [isAmountValid, isPriceValid]);
+
+    const positionMatches =
+      selectionResolved &&
+      activeAccount.accountAddress?.toLowerCase() ===
+        expectedAccountAddress.toLowerCase() &&
+      positionsOwner?.toLowerCase() === expectedAccountAddress.toLowerCase() &&
+      activePositions.some(
+        ({ position: current }) =>
+          current.coin === position.coin &&
+          getPositionDirection(current.szi) ===
+            (isLongPosition ? 'long' : 'short'),
+      );
+    useEffect(() => {
+      if (!positionMatches) onClose();
+    }, [positionMatches, onClose]);
+
+    if (!positionMatches) return null;
 
     return (
       <YStack gap="$4">
@@ -596,10 +640,10 @@ const ClosePositionForm = memo(
           </SizableText>
         </XStack>
         <YStack pt={platformEnv.isNative ? '$4' : 0}>
-          <TradingGuardWrapper buttonSize={PERP_DIALOG_BUTTON_SIZE}>
+          <TradingGuardWrapper buttonSize={dialogButtonSize}>
             <Button
               testID="perp-processed-value-btn"
-              size={PERP_DIALOG_BUTTON_SIZE}
+              size={dialogButtonSize}
               variant="primary"
               onPress={handleSubmit}
               disabled={!isFormValid || isSubmitting}
@@ -630,6 +674,8 @@ let activeCloseDialog: IDialogInstance | undefined;
 let activeCloseDialogShownAt = 0;
 
 export function showClosePositionDialog({
+  tradingUiMode,
+  expectedAccountAddress,
   position,
   type,
   intl,
@@ -654,15 +700,19 @@ export function showClosePositionDialog({
       }
     },
     renderContent: (
-      <PerpsProviderMirror>
-        <PerpKeyboardAwareDialogContent>
-          <ClosePositionForm
-            position={position}
-            type={type}
-            onClose={() => dialogInstance.close()}
-          />
-        </PerpKeyboardAwareDialogContent>
-      </PerpsProviderMirror>
+      <PerpsAccountSelectorProviderMirror>
+        <PerpsProviderMirror>
+          <PerpKeyboardAwareDialogContent>
+            <ClosePositionForm
+              tradingUiMode={tradingUiMode}
+              expectedAccountAddress={expectedAccountAddress}
+              position={position}
+              type={type}
+              onClose={() => dialogInstance.close()}
+            />
+          </PerpKeyboardAwareDialogContent>
+        </PerpsProviderMirror>
+      </PerpsAccountSelectorProviderMirror>
     ),
     contentContainerProps: PERP_KEYBOARD_AWARE_DIALOG_CONTENT_CONTAINER_PROPS,
     showFooter: false,

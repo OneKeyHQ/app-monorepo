@@ -25,6 +25,7 @@ import {
   ESwapTxHistoryStatus,
 } from '@onekeyhq/shared/types/swap/types';
 
+import useListenTabFocusState from '../../../hooks/useListenTabFocusState';
 import { buildSwapNetworkReadyKey } from '../utils/swapNetworkCacheUtils';
 import {
   buildSwapTokenListCacheKey,
@@ -109,6 +110,7 @@ let mockBalanceAddressInfo:
       address?: string;
       networkId: string;
       isAddressInfoReady: boolean;
+      accountInfo?: { account: { id: string } };
     }
   | undefined;
 const mockActions = {
@@ -230,6 +232,57 @@ describe('useSwapSelectedTokenInfo requested refresh', () => {
     expect(mockLoadAllNetworks).not.toHaveBeenCalled();
   });
 
+  it('refreshes the selected XMR balance only for the matching local account', () => {
+    mockBalanceAddressInfo = {
+      address: 'current-monero-wallet',
+      networkId: 'xmr--0',
+      isAddressInfoReady: true,
+      accountInfo: { account: { id: 'current-xmr-account' } },
+    };
+    const xmr = {
+      ...token,
+      networkId: 'xmr--0',
+      contractAddress: '',
+      isNative: true,
+      decimals: 12,
+      symbol: 'XMR',
+    };
+    const { rerender, unmount } = renderHook(() =>
+      useSwapSelectedTokenInfo({ type: ESwapDirectionType.FROM, token: xmr }),
+    );
+    act(() => jest.advanceTimersByTime(300));
+    mockLoadSelectedToken.mockClear();
+    const account = { networkId: 'xmr--0', accountId: 'current-xmr-account' };
+    act(() => {
+      appEventBus.emit(EAppEventBusNames.LocalWalletBalanceLanded, {
+        ...account,
+        accountId: 'other-xmr-account',
+      });
+      appEventBus.emit(EAppEventBusNames.LocalWalletBalanceLanded, {
+        ...account,
+        networkId: 'zec--0',
+      });
+    });
+    expect(mockRefreshRequested.from).toBe(false);
+    act(() => {
+      appEventBus.emit(EAppEventBusNames.LocalWalletBalanceLanded, account);
+    });
+    expect(mockRefreshRequested.from).toBe(true);
+    rerender();
+    act(() => jest.advanceTimersByTime(300));
+    expect(mockLoadSelectedToken).toHaveBeenCalledTimes(1);
+    expect(mockLoadSelectedToken).toHaveBeenCalledWith(
+      ESwapDirectionType.FROM,
+      expect.objectContaining({ address: 'current-monero-wallet' }),
+      true,
+    );
+    unmount();
+    act(() => {
+      appEventBus.emit(EAppEventBusNames.LocalWalletBalanceLanded, account);
+    });
+    expect(mockRefreshRequested.from).toBe(false);
+  });
+
   it('retains forced refresh through selector browsing, unresolved address and ordinary debounce replacement', () => {
     mockRefreshRequested = { from: true, to: false };
     mockSelectedNetwork = solanaNetwork;
@@ -332,6 +385,25 @@ describe('useSwapSelectedTokenInfo requested refresh', () => {
     });
     expect(mockLoadSelectedToken).toHaveBeenCalledTimes(1);
     expect(mockLoadSelectedToken.mock.calls[0][2]).toBe(false);
+  });
+
+  it('removes its swap history listener on unmount', () => {
+    const listenerCount = () =>
+      appEventBus.listenerCount(EAppEventBusNames.SwapTxHistoryStatusUpdate);
+    const before = listenerCount();
+    const { unmount } = renderHook(() =>
+      useSwapSelectedTokenInfo({ type: ESwapDirectionType.FROM, token }),
+    );
+    const onTabFocus = jest
+      .mocked(useListenTabFocusState)
+      .mock.calls.at(-1)?.[1];
+    act(() => {
+      onTabFocus?.(true, false, undefined);
+      onTabFocus?.(true, false, undefined);
+    });
+    expect(listenerCount()).toBe(before + 1);
+    unmount();
+    expect(listenerCount()).toBe(before);
   });
 
   it('keeps an undispatched refresh through unmount and consumes it on return', () => {

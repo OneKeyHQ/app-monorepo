@@ -21,6 +21,7 @@ import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useAppRoute } from '@onekeyhq/kit/src/hooks/useAppRoute';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
   EModalAssetDetailRoutes,
   type EModalStakingRoutes,
@@ -307,10 +308,6 @@ function BorrowHistoryList() {
         };
       }
 
-      // The remote endpoint contains balance-changing actions only. Read local
-      // history in views that can display those actions so metadata-only
-      // transactions such as setCollateral are not lost.
-      const shouldLoadLocalHistory = filterType === 'all';
       const [historyResp, localHistoryResp] = await Promise.all([
         backgroundApiProxy.serviceStaking.getBorrowHistory({
           accountId,
@@ -319,14 +316,15 @@ function BorrowHistoryList() {
           marketAddress,
           type: filterType,
         }),
-        shouldLoadLocalHistory
-          ? backgroundApiProxy.serviceHistory
-              .fetchAccountHistory({ accountId, networkId })
-              .catch((error) => {
-                console.warn('Failed to refresh local borrow history', error);
-                return undefined;
-              })
-          : Promise.resolve(undefined),
+        backgroundApiProxy.serviceHistory
+          .fetchAccountHistory({ accountId, networkId })
+          .catch((error) => {
+            defaultLogger.staking.page.workflowDiagnostic(
+              { flow: 'borrow', step: 'readLocalHistory', networkId },
+              error,
+            );
+            return undefined;
+          }),
       ]);
 
       // Create maps for quick lookup

@@ -5,8 +5,8 @@ import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   LazyTooltip,
+  Notice,
   SizableText,
   Stack,
   Toast,
@@ -15,6 +15,7 @@ import {
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { AppPagerContent } from '@onekeyhq/kit/src/components/AppPager/AppPagerContent';
 import { useAppPagerPage } from '@onekeyhq/kit/src/components/AppPager/useAppPagerPage';
+import { blockIfWalletLocalSecretEnvelopeUnavailable } from '@onekeyhq/kit/src/components/LocalSecretEnvelopeRecovery/walletLocalSecretEnvelopeGuard';
 import { ReviewControl } from '@onekeyhq/kit/src/components/ReviewControl';
 import { useAccountData } from '@onekeyhq/kit/src/hooks/useAccountData';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
@@ -327,6 +328,14 @@ function TokenDetailsOverview(props: IProps) {
   const handleReceivePress = useCallback(async () => {
     if (isBotWalletReceiveBlocked) {
       showBotWalletDisabledToast('receive');
+      return;
+    }
+    if (
+      await blockIfWalletLocalSecretEnvelopeUnavailable({
+        walletId: wallet?.id ?? walletId,
+        accountId,
+      })
+    ) {
       return;
     }
     if (
@@ -832,9 +841,8 @@ function TokenDetailsOverview(props: IProps) {
     <Stack mx="$-2">
       {isWatchOnly ? (
         <Stack pt="$5" px="$5">
-          <Alert
+          <Notice
             type="warning"
-            icon="ErrorOutline"
             title={intl.formatMessage({
               id: ETranslations.watch_only_alert_do_not_send,
             })}

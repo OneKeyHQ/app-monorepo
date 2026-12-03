@@ -58,6 +58,7 @@ import {
 import {
   DB_MAIN_CONTEXT_ID,
   DEFAULT_VERIFY_STRING,
+  DEV_UNKNOWN_AVATAR_DEVICE_ID,
   WALLET_NO_EXTERNAL,
   WALLET_NO_IMPORTED,
   WALLET_NO_WATCHING,
@@ -163,7 +164,9 @@ import type {
 import type { IKeylessCloudSyncCredential } from '@onekeyhq/shared/types/keylessCloudSync';
 import type {
   ICloudSyncCredential,
+  ICloudSyncPayloadQrWallet,
   ICloudSyncTargetIndexedAccount,
+  ICloudSyncTargetQrWallet,
   IExistingSyncItemsInfo,
 } from '@onekeyhq/shared/types/prime/primeCloudSyncTypes';
 import type { ICloudPublicAccountSnapshot } from '@onekeyhq/shared/types/prime/publicAccountSnapshot';
@@ -202,6 +205,7 @@ import {
   getForeignAccountDeletion,
   getOfflinePublicAccountSnapshotFill,
   hasPublicAccountSnapshotWriteGuard,
+  isLocalAccountRecreation,
   isPreparedAccountDeletion,
   isRejectedPublicAccountSnapshotWrite,
   isUnsyncedPublicAccountSnapshotRemoval,
@@ -209,6 +213,13 @@ import {
   rejectPublicAccountSnapshotWrite,
   rememberPublicAccountSnapshotWrite,
 } from '../../services/ServicePrimeCloudSync/publicAccountSnapshotWriteGuard';
+import {
+  isCustomQrWalletAvatar,
+  isEligibleSyncedQrWallet,
+  mergeQrWalletAirGapAccounts,
+  parseQrWalletAirGapAccountsRaw,
+  serializeQrWalletAirGapAccounts,
+} from '../../services/ServicePrimeCloudSync/qrWalletSyncUtils';
 import {
   clearWalletLocalSecretEnvelopeIssue,
   getWalletLocalSecretEnvelopeIssue,
@@ -230,6 +241,11 @@ import {
 import { mergeKeystoneAccountKeys } from './keystoneAccountKeys';
 import { LocalDbBaseContainer } from './LocalDbBaseContainer';
 import { ELocalDBStoreNames } from './localDBStoreNames';
+import {
+  LOCAL_MUTATION_CLOUD_PREPARATION_FAILED,
+  LOCAL_MUTATION_CLOUD_WRITE_DECLINED,
+  runLocalMutationWithCloudBudget,
+} from './localMutationCloudBudget';
 import {
   LOCAL_SECRET_ENVELOPE_INNER_PREFIX,
   buildLocalSecretEnvelopeLayerAdapterResolver,
@@ -301,6 +317,7 @@ import type { IBackgroundApi } from '../../apis/IBackgroundApi';
 import type { IWalletEditVersion } from '../../services/ServicePrimeCloudSync/incrementalCloudSync';
 import type { IPublicAccountCreationContext } from '../../services/ServicePrimeCloudSync/publicAccountCreationContext';
 import type { IPublicAccountIndexedName } from '../../services/ServicePrimeCloudSync/publicAccountIndexedNames';
+import type { IQrWalletSceneApplyOutcome } from '../../services/ServicePrimeCloudSync/qrWalletSyncUtils';
 import type { IDeviceType } from '@onekeyfe/hd-core';
 
 function assertHardwareRuntimeIdsNotPersisted({
@@ -491,7 +508,7 @@ type ITxAddAndUpdateFreshSyncItemsParams = ITxAddAndUpdateSyncItemsParams;
 type IPublicCloudAccountApplyParams = {
   walletId: string;
   expectedWallet: {
-    kind: 'hardware' | 'hd';
+    kind: 'hardware' | 'hd' | 'qr';
     xfp: string;
     hidden: boolean;
     associatedDevice?: string;
@@ -1087,6 +1104,14 @@ type IResolveExistingDeviceParams = {
   vendor?: EHardwareVendor;
 };
 
+type ILocalMutationCloudOptions = {
+  claimWrite?: () => boolean;
+  offline?: boolean;
+  omitSync?: boolean;
+  requestedAt?: number;
+  observedVersions?: ReadonlyMap<string, IDBCloudSyncItem>;
+};
+
 const WALLET_METADATA_CLOUD_WRITE_DECLINED = new Error(
   'Wallet metadata Cloud write declined',
 );
@@ -1135,6 +1160,41 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
       this.hdNextIndexedAccountMutexMap.set(walletId, mutex);
     }
     return mutex;
+  }
+
+  private qrDeviceSyncMutexMap: Map<string, Semaphore> = new Map();
+
+  private async runWithQrDeviceMutex<T>(
+    rawDeviceId: string | undefined,
+    task: () => Promise<T>,
+  ): Promise<T> {
+    const normalized = rawDeviceId?.trim().toLowerCase() || '';
+    if (
+      !normalized ||
+      normalized === DEV_UNKNOWN_AVATAR_DEVICE_ID.toLowerCase()
+    ) {
+      return task();
+    }
+    let mutex = this.qrDeviceSyncMutexMap.get(normalized);
+    if (!mutex) {
+      mutex = new Semaphore(1);
+      this.qrDeviceSyncMutexMap.set(normalized, mutex);
+    }
+    return mutex.runExclusive(task);
+  }
+
+  private async getLocalMutationEffectiveSyncCredential(): Promise<
+    ICloudSyncCredential | undefined
+  > {
+    const keylessCred = await this.backgroundApi?.serviceKeylessCloudSync
+      ?.getLocalMutationSyncCredential?.()
+      .catch(() => undefined);
+    if (keylessCred) {
+      return keylessCred;
+    }
+    return this.backgroundApi?.servicePrimeCloudSync
+      ?.getLocalMutationOneKeyIdSyncCredential?.()
+      .catch(() => undefined);
   }
 
   buildSingletonWalletRecord({ walletId }: { walletId: IDBWalletIdSingleton }) {
@@ -4549,7 +4609,12 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
               wallet.avatarInfo = { ...avatarInfo, img: expectedImg };
               wallet.avatar = JSON.stringify(wallet.avatarInfo);
             }
-          } else {
+          } else if (
+            !(
+              accountUtils.isQrWallet({ walletId: wallet.id }) &&
+              isCustomQrWalletAvatar(avatarInfo)
+            )
+          ) {
             // OneKey devices: sync avatar from deviceType/serialNo
             const deviceType = device?.deviceType;
             const serialNo = deviceUtils.getDeviceSerialNoFromFeatures(
@@ -5657,19 +5722,51 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     if (!updateItem) {
       return;
     }
+    const replacesDeletionWithLocalCreation =
+      isLocalAccountRecreation(updateItem) &&
+      item.id === updateItem.id &&
+      item.dataType === EPrimeCloudSyncDataType.Account &&
+      updateItem.dataType === EPrimeCloudSyncDataType.Account &&
+      Boolean(item.isDeleted || item.pendingPublicAccountDeletionAt) &&
+      !updateItem.isDeleted &&
+      !updateItem.data &&
+      !updateItem.pwdHash &&
+      !updateItem.serverUploaded &&
+      Boolean(updateItem.rawData) &&
+      (updateItem.dataTime ?? 0) >
+        Math.max(item.dataTime ?? 0, item.pendingPublicAccountDeletionAt ?? 0);
+    if (
+      isLocalAccountRecreation(updateItem) &&
+      !replacesDeletionWithLocalCreation
+    ) {
+      rejectPublicAccountSnapshotWrite(updateItem);
+      return;
+    }
     // Ordinary pool writes cannot replace a deletion that still needs its
-    // original Cloud key. A validated local edit uses the same snapshot CAS.
+    // original Cloud key. Explicit recreation uses fresh local public data.
     if (
       item.pendingPublicAccountDeletionAt &&
-      (item.pwdHash !== updateItem.pwdHash ||
+      !replacesDeletionWithLocalCreation
+    ) {
+      if (item.dataType === EPrimeCloudSyncDataType.QrWallet) {
+        if (
+          (updateItem.pendingPublicAccountDeletionAt ??
+            updateItem.dataTime ??
+            0) < item.pendingPublicAccountDeletionAt
+        ) {
+          return;
+        }
+      } else if (
+        item.pwdHash !== updateItem.pwdHash ||
         !hasPublicAccountSnapshotWriteGuard(updateItem) ||
         updateItem.serverUploaded ||
         (updateItem.pendingPublicAccountDeletionAt ??
           updateItem.dataTime ??
-          0) < item.pendingPublicAccountDeletionAt)
-    ) {
-      rejectPublicAccountSnapshotWrite(updateItem);
-      return;
+          0) < item.pendingPublicAccountDeletionAt
+      ) {
+        rejectPublicAccountSnapshotWrite(updateItem);
+        return;
+      }
     }
     // A replayed local edit cannot replace a confirmed version at the same time.
     if (
@@ -5765,7 +5862,9 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     const tempUpdateItem: IDBCloudSyncItem = {
       // base fields
       id: item.id, // key
-      rawKey: item.rawKey,
+      rawKey: replacesDeletionWithLocalCreation
+        ? updateItem.rawKey
+        : item.rawKey,
       dataType: item.dataType,
       // update fields
       rawData: updateItem.rawData,
@@ -5785,6 +5884,9 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
         updateItem.pendingPublicAccountDeletionHash,
     };
 
+    if (replacesDeletionWithLocalCreation && !('record' in item)) {
+      delete item.remoteHardwareAccountTombstoneProof;
+    }
     Object.keys(tempUpdateItem).forEach((key) => {
       if (!['id'].includes(key)) {
         // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
@@ -5961,16 +6063,19 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     snapshot: ICloudPublicAccountSnapshot,
     wallets: IDBWallet[],
   ) {
-    const hardware = snapshot.wallet.kind === 'hardware';
+    const kind: string = snapshot.wallet.kind;
     const candidates = wallets.filter((wallet) => {
       if (wallet.isMocked || wallet.isTemp) return false;
-      if (
-        hardware
-          ? !accountUtils.isHwWallet({ walletId: wallet.id })
-          : !accountUtils.isHdWallet({ walletId: wallet.id }) ||
-            accountUtils.isBotWallet({ walletId: wallet.id })
-      )
+      if (kind === 'hardware') {
+        if (!accountUtils.isHwWallet({ walletId: wallet.id })) return false;
+      } else if (kind === 'qr') {
+        if (!accountUtils.isQrWallet({ walletId: wallet.id })) return false;
+      } else if (
+        !accountUtils.isHdWallet({ walletId: wallet.id }) ||
+        accountUtils.isBotWallet({ walletId: wallet.id })
+      ) {
         return false;
+      }
       if (Boolean(wallet.passphraseState) !== snapshot.wallet.hidden)
         return false;
       try {
@@ -6109,6 +6214,7 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
       (item) => !isRejectedPublicAccountSnapshotWrite(item),
     );
     if (!writableItems.length) return;
+    this.recordCloudSyncPoolWrite?.(tx);
 
     // add new item
     await this.txAddRecords({
@@ -7677,7 +7783,13 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     };
   }
 
-  async createQrWallet({
+  async createQrWallet(params: IDBCreateQRWalletParams) {
+    return this.runWithQrDeviceMutex(params.qrDevice?.deviceId, () =>
+      this._createQrWalletCore(params),
+    );
+  }
+
+  private async _createQrWalletCore({
     qrDevice,
     airGapAccounts,
     fullXfp = '',
@@ -7787,7 +7899,7 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
           xfpHash: '',
         });
 
-        const createStandardWalletResult = await this.createQrWallet({
+        const createStandardWalletResult = await this._createQrWalletCore({
           qrDevice: {
             ...qrDevice,
             name: nameArr[0],
@@ -7834,32 +7946,57 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     }
     const featuresStr = featuresInfo ? JSON.stringify(featuresInfo) : '';
 
-    const deviceToAdd: IDBDevice = existingDevice || {
-      id: dbDeviceId,
-      name: deviceName,
-      connectId: '',
-      uuid: '',
-      deviceId: rawDeviceId,
-      deviceType,
-      // TODO save qrDevice last version(not updated version)
-      features: featuresStr,
-      settingsRaw: '',
-      createdAt: now,
-      updatedAt: now,
-    };
+    const deviceToAdd: IDBDevice = existingDevice
+      ? {
+          ...existingDevice,
+          deviceType,
+          features: existingDevice.features || featuresStr,
+          updatedAt: now,
+        }
+      : {
+          id: dbDeviceId,
+          name: deviceName,
+          connectId: '',
+          uuid: '',
+          deviceId: rawDeviceId,
+          deviceType,
+          // TODO save qrDevice last version(not updated version)
+          features: featuresStr,
+          settingsRaw: '',
+          createdAt: now,
+          updatedAt: now,
+        };
 
     const existingWallet = await this.getWalletSafe({
       walletId: dbWalletId,
     });
 
-    const isExistingHiddenWallet = accountUtils.isHwHiddenWallet({
-      wallet: existingWallet,
-    });
+    const isExistingLiveWallet = Boolean(
+      existingWallet && !existingWallet.isMocked,
+    );
+
+    let effectiveAvatar: IAvatarInfo =
+      (isExistingLiveWallet
+        ? (existingWallet?.avatarInfo ??
+          (existingWallet
+            ? this.readCanonicalWalletAvatar(existingWallet)
+            : undefined))
+        : undefined) ?? avatar;
+
+    let mergedAirGapAccounts = mergeQrWalletAirGapAccounts(
+      existingWallet
+        ? parseQrWalletAirGapAccountsRaw(existingWallet.airGapAccountsInfoRaw)
+        : [],
+      airGapAccounts,
+    );
 
     const walletToAdd: IDBWallet = {
       id: dbWalletId,
-      name: walletName,
-      avatar: avatar && JSON.stringify(avatar),
+      name:
+        isExistingLiveWallet && existingWallet?.name
+          ? existingWallet.name
+          : walletName,
+      avatar: effectiveAvatar && JSON.stringify(effectiveAvatar),
       type: WALLET_TYPE_QR,
       backuped: true,
       associatedDevice: dbDeviceId,
@@ -7871,10 +8008,19 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
       accounts: [],
       walletNo: context.nextWalletNo,
       xfp: fullXfp,
+      firstEvmAddress: isExistingLiveWallet
+        ? existingWallet?.firstEvmAddress
+        : undefined,
 
       deprecated: false,
       isMocked: isMockedStandardHwWallet ?? false,
-      firmwareTypeAtCreated: firmwareType,
+      firmwareTypeAtCreated:
+        firmwareType ??
+        (isExistingLiveWallet
+          ? existingWallet?.firmwareTypeAtCreated
+          : undefined),
+      airGapAccountsInfoRaw:
+        serializeQrWalletAirGapAccounts(mergedAirGapAccounts),
     };
 
     const isUsingDefaultName = () => {
@@ -7886,49 +8032,258 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
 
     const syncManager =
       this.backgroundApi.servicePrimeCloudSync.syncManagers.wallet;
+    const qrWalletSyncManager =
+      this.backgroundApi.servicePrimeCloudSync.syncManagers.qrWallet;
 
-    const { existingSyncItems, newSyncItems } =
-      await syncManager.buildExistingSyncItemsInfo({
-        tx: undefined,
-        targets: [
-          {
-            targetId: walletToAdd.id,
-            dataType: EPrimeCloudSyncDataType.Wallet,
-            wallet: {
-              ...walletToAdd,
-              name: walletToAdd.name,
-              avatarInfo: avatar,
-            },
+    let didReviveQrWallet = false;
+    const qrExistingSyncItems: IDBCloudSyncItem[] = [];
+    const qrNewSyncItems: IDBCloudSyncItem[] = [];
+    const staleSyncItemIdsToRemove: string[] = [];
 
-            dbDevice: deviceToAdd,
-          },
-        ],
-        onExistingSyncItemsInfo: async (existingSyncItemsInfo) => {
-          if (!walletToAdd) {
-            return;
-          }
-          const syncPayload =
-            existingSyncItemsInfo[walletToAdd?.id]?.syncPayload;
-
-          if (!syncPayload) {
-            return;
-          }
-
-          walletToAdd.name = syncPayload.name || walletToAdd.name;
+    if (!isMockedStandardHwWallet && qrWalletSyncManager) {
+      const buildQrTarget = (
+        overrideDevice: IDBDevice = deviceToAdd,
+      ): ICloudSyncTargetQrWallet => ({
+        targetId: walletToAdd.id,
+        dataType: EPrimeCloudSyncDataType.QrWallet,
+        wallet: {
+          ...walletToAdd,
+          name: walletToAdd.name,
+          avatarInfo: effectiveAvatar,
+          avatar: JSON.stringify(effectiveAvatar),
+          airGapAccountsInfo: { accounts: mergedAirGapAccounts },
+          airGapAccountsInfoRaw:
+            serializeQrWalletAirGapAccounts(mergedAirGapAccounts),
         },
-        useCreateGenesisTime: async ({ target }) => {
-          // Avoid syncing the default name of the mnemonic wallet when creating a wallet on other devices that are not prime members
-          const b: boolean = isUsingDefaultName();
-          return b;
-        },
+        dbDevice: overrideDevice,
       });
 
+      const initialQrTarget = buildQrTarget();
+      const qrKeyInfo = await qrWalletSyncManager.buildSyncKeyInfo({
+        target: initialQrTarget,
+      });
+
+      if (
+        existingDevice &&
+        existingDevice.deviceType !== deviceType &&
+        syncManager
+      ) {
+        const staleLegacyKey = await syncManager
+          .buildSyncKeyInfo({
+            target: {
+              targetId: walletToAdd.id,
+              dataType: EPrimeCloudSyncDataType.Wallet,
+              wallet: {
+                ...walletToAdd,
+                name: walletToAdd.name,
+                avatarInfo: effectiveAvatar,
+              },
+              dbDevice: existingDevice,
+            },
+          })
+          .catch(() => undefined);
+        if (staleLegacyKey?.key) {
+          const staleLegacyItem = await this.getSyncItemSafe({
+            id: staleLegacyKey.key,
+          });
+          if (
+            staleLegacyItem &&
+            !staleLegacyItem.serverUploaded &&
+            !staleLegacyItem.isDeleted
+          ) {
+            staleSyncItemIdsToRemove.push(staleLegacyItem.id);
+          }
+        }
+      }
+      const existingQrSyncItem = qrKeyInfo?.key
+        ? await this.getSyncItemSafe({ id: qrKeyInfo.key })
+        : undefined;
+
+      if (
+        existingQrSyncItem &&
+        (existingQrSyncItem.isDeleted ||
+          existingQrSyncItem.pendingPublicAccountDeletionAt)
+      ) {
+        didReviveQrWallet = true;
+        const syncCredential = await qrWalletSyncManager.getSyncCredential();
+        const revivedItem = await qrWalletSyncManager.buildSyncItem({
+          target: buildQrTarget(),
+          syncCredential,
+          isDeleted: false,
+          dataTime: undefined,
+          existingDataTime: Math.max(
+            existingQrSyncItem.dataTime ?? 0,
+            existingQrSyncItem.pendingPublicAccountDeletionAt ?? 0,
+          ),
+        });
+        if (revivedItem) {
+          qrNewSyncItems.push(revivedItem);
+        }
+      } else if (isExistingLiveWallet) {
+        const syncCredential = await qrWalletSyncManager.getSyncCredential();
+        const updatedQrItem = await qrWalletSyncManager.buildSyncItem({
+          target: buildQrTarget(),
+          syncCredential,
+          isDeleted: false,
+          dataTime: undefined,
+          existingDataTime: existingQrSyncItem?.dataTime,
+        });
+        if (updatedQrItem) {
+          qrNewSyncItems.push(updatedQrItem);
+        }
+      } else {
+        let shouldRebuildForMergedAirGap = false;
+        const qrExistingInfo =
+          await qrWalletSyncManager.buildExistingSyncItemsInfo({
+            tx: undefined,
+            targets: [initialQrTarget],
+            onExistingSyncItemsInfo: async (existingSyncItemsInfo) => {
+              const syncPayload =
+                existingSyncItemsInfo[walletToAdd.id]?.syncPayload;
+              if (!syncPayload?.wallet) {
+                return;
+              }
+              if (isUsingDefaultName() && syncPayload.wallet.name) {
+                walletToAdd.name = syncPayload.wallet.name;
+              }
+              if (
+                syncPayload.wallet.isCustomAvatar &&
+                syncPayload.wallet.avatar
+              ) {
+                effectiveAvatar = syncPayload.wallet.avatar;
+                walletToAdd.avatar = JSON.stringify(effectiveAvatar);
+              }
+              if (
+                syncPayload.wallet.firstEvmAddress &&
+                !walletToAdd.firstEvmAddress
+              ) {
+                walletToAdd.firstEvmAddress =
+                  syncPayload.wallet.firstEvmAddress;
+              }
+              const beforeCloudRaw = serializeQrWalletAirGapAccounts(
+                syncPayload.wallet.airGapAccounts,
+              );
+              mergedAirGapAccounts = mergeQrWalletAirGapAccounts(
+                syncPayload.wallet.airGapAccounts,
+                mergedAirGapAccounts,
+              );
+              const afterMergeRaw =
+                serializeQrWalletAirGapAccounts(mergedAirGapAccounts);
+              walletToAdd.airGapAccountsInfoRaw = afterMergeRaw;
+              if (afterMergeRaw !== beforeCloudRaw) {
+                shouldRebuildForMergedAirGap = true;
+              }
+            },
+            useCreateGenesisTime: async () =>
+              isUsingDefaultName() && !isCustomQrWalletAvatar(effectiveAvatar),
+          });
+
+        if (shouldRebuildForMergedAirGap) {
+          const syncCredential = await qrWalletSyncManager.getSyncCredential();
+          const mergedItem = await qrWalletSyncManager.buildSyncItem({
+            target: buildQrTarget(),
+            syncCredential,
+            isDeleted: false,
+            dataTime: undefined,
+            existingDataTime: existingQrSyncItem?.dataTime,
+          });
+          if (mergedItem) {
+            qrNewSyncItems.push(mergedItem);
+          }
+        } else {
+          qrExistingSyncItems.push(...qrExistingInfo.existingSyncItems);
+          qrNewSyncItems.push(...qrExistingInfo.newSyncItems);
+        }
+      }
+    }
+
+    const { existingSyncItems, newSyncItems } = isMockedStandardHwWallet
+      ? {
+          existingSyncItems: [] as IDBCloudSyncItem[],
+          newSyncItems: [] as IDBCloudSyncItem[],
+        }
+      : await syncManager.buildExistingSyncItemsInfo({
+          tx: undefined,
+          targets: [
+            {
+              targetId: walletToAdd.id,
+              dataType: EPrimeCloudSyncDataType.Wallet,
+              wallet: {
+                ...walletToAdd,
+                name: walletToAdd.name,
+                avatarInfo: effectiveAvatar,
+              },
+
+              dbDevice: deviceToAdd,
+            },
+          ],
+          onExistingSyncItemsInfo: async (existingSyncItemsInfo) => {
+            if (!walletToAdd || didReviveQrWallet || isExistingLiveWallet) {
+              return;
+            }
+            const syncPayload =
+              existingSyncItemsInfo[walletToAdd?.id]?.syncPayload;
+
+            if (!syncPayload) {
+              return;
+            }
+
+            if (isUsingDefaultName() && syncPayload.name) {
+              walletToAdd.name = syncPayload.name;
+            }
+          },
+          useCreateGenesisTime: async () => {
+            // Avoid syncing the default name of the mnemonic wallet when creating a wallet on other devices that are not prime members
+            const b: boolean = isUsingDefaultName();
+            return b;
+          },
+        });
+
+    const combinedExistingSyncItems = [
+      ...existingSyncItems,
+      ...qrExistingSyncItems,
+    ];
+    const combinedNewSyncItems = [...newSyncItems, ...qrNewSyncItems];
+
+    // The wallet may not be persisted yet. Prepare its first indexed account from
+    // the snapshot outside the transaction so Cloud credentials and WebCrypto never
+    // suspend an active Chromium IDBTransaction.
+    const firstIndexedAccountPrepared = isMockedStandardHwWallet
+      ? undefined
+      : await this.prepareIndexedAccountsCreationData({
+          walletId: dbWalletId,
+          indexes: [firstAccountIndex],
+          skipIfExists: false,
+          walletSnapshot: {
+            wallet: {
+              ...existingWallet,
+              ...walletToAdd,
+              avatarInfo: effectiveAvatar,
+              xfp: fullXfp || existingWallet?.xfp,
+            },
+            device: deviceToAdd,
+          },
+        });
+
+    const committedSyncItems: IDBCloudSyncItem[] = [];
+
     await this.withTransaction(EIndexedDBBucketNames.account, async (tx) => {
+      tx.deferCloudSyncUntilCommit = (items) => {
+        committedSyncItems.push(...items);
+      };
       await syncManager.txWithSyncFlowOfDBRecordCreating({
         tx,
-        newSyncItems,
-        existingSyncItems,
+        newSyncItems: combinedNewSyncItems,
+        existingSyncItems: combinedExistingSyncItems,
         runDbTxFn: async () => {
+          if (staleSyncItemIdsToRemove.length) {
+            await this.txRemoveRecords({
+              tx,
+              name: ELocalDBStoreNames.CloudSyncItem,
+              ids: uniq(staleSyncItemIdsToRemove),
+              ignoreNotFound: true,
+            });
+          }
           if (existingDevice) {
             await this.txUpdateRecords({
               tx,
@@ -7977,36 +8332,32 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
             updater: (item) => {
               item.isTemp = false;
               item.xfp = fullXfp;
-              item.firmwareTypeAtCreated = firmwareType;
-
-              if (!isMockedStandardHwWallet && !passphraseState) {
-                item.isMocked = false;
+              if (firmwareType !== undefined) {
+                item.firmwareTypeAtCreated = firmwareType;
               }
 
-              let currentAirGapAccountsInfo:
-                | IQrWalletAirGapAccountsInfo
-                | undefined;
-              if (item.airGapAccountsInfoRaw) {
-                try {
-                  currentAirGapAccountsInfo = JSON.parse(
-                    item.airGapAccountsInfoRaw,
-                  );
-                } catch (error) {
-                  //
+              if (!isMockedStandardHwWallet && !passphraseState) {
+                const wasMocked = Boolean(item.isMocked);
+                item.isMocked = false;
+                if (wasMocked) {
+                  item.name = walletToAdd.name;
+                  item.avatar = walletToAdd.avatar;
                 }
               }
 
-              const accountsMerged = uniqBy(
-                [
-                  ...(currentAirGapAccountsInfo?.accounts || []),
-                  ...(airGapAccounts || []),
-                ],
-                (a) => a.path + a.chain,
+              if (walletToAdd.firstEvmAddress && !item.firstEvmAddress) {
+                item.firstEvmAddress = walletToAdd.firstEvmAddress;
+              }
+
+              const currentAirGapAccounts = parseQrWalletAirGapAccountsRaw(
+                item.airGapAccountsInfoRaw,
               );
-              const keysInfo: IQrWalletAirGapAccountsInfo = {
-                accounts: accountsMerged || [],
-              };
-              item.airGapAccountsInfoRaw = JSON.stringify(keysInfo);
+              const accountsMerged = mergeQrWalletAirGapAccounts(
+                currentAirGapAccounts,
+                mergedAirGapAccounts,
+              );
+              item.airGapAccountsInfoRaw =
+                serializeQrWalletAirGapAccounts(accountsMerged);
               return item;
             },
           });
@@ -8025,6 +8376,8 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
               walletId: dbWalletId,
               onlyAddFirst: true,
               skipServerSyncFlow: false,
+              expectedIndex: firstAccountIndex,
+              prepared: firstIndexedAccountPrepared,
             });
             addedHdAccountIndex = nextIndex;
           }
@@ -8042,16 +8395,901 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
       });
     });
 
-    // if (passphraseState) {
-    // this.tempWallets[dbWalletId] = true;
-    // }
+    if (committedSyncItems.length) {
+      void this.backgroundApi.servicePrimeCloudSync
+        .startServerSyncFlowForItems({
+          localItems: committedSyncItems,
+        })
+        .catch((error) => errorUtils.autoPrintErrorIgnore(error));
+    }
 
     return this.buildCreateHDAndHWWalletResult({
       walletId: dbWalletId,
       addedHdAccountIndex,
       isOverrideWallet: Boolean(existingWallet && !existingWallet?.isMocked),
-      // isOverrideWallet: existingWallet && !isExistingHiddenWallet,
     });
+  }
+
+  async applyCloudSyncQrWalletItem(params: {
+    item: IDBCloudSyncItem;
+    payload: ICloudSyncPayloadQrWallet;
+    isCurrent?: () => boolean;
+  }): Promise<IQrWalletSceneApplyOutcome | undefined> {
+    return this.runWithQrDeviceMutex(params.payload?.qrDevice?.deviceId, () =>
+      this._applyCloudSyncQrWalletItemCore(params),
+    );
+  }
+
+  private async _applyCloudSyncQrWalletItemCore({
+    item,
+    payload,
+    isCurrent,
+  }: {
+    item: IDBCloudSyncItem;
+    payload: ICloudSyncPayloadQrWallet;
+    isCurrent?: () => boolean;
+  }): Promise<IQrWalletSceneApplyOutcome | undefined> {
+    const cancelled = new Error('QrWallet cloud sync replay cancelled');
+    const checkCurrent = () => {
+      if (isCurrent && !isCurrent()) {
+        throw cancelled;
+      }
+    };
+
+    try {
+      checkCurrent();
+      const rawDeviceId = payload?.qrDevice?.deviceId;
+      if (!rawDeviceId || rawDeviceId === DEV_UNKNOWN_AVATAR_DEVICE_ID) {
+        return {
+          changed: false,
+          materializedWalletIds: [],
+          removedWalletIds: [],
+        };
+      }
+
+      const passphraseState = payload.wallet?.passphraseState || '';
+
+      if (item.isDeleted) {
+        // Reject unauthenticated or version-mismatched deletion envelopes.
+        if (
+          payload.isDeleted !== true ||
+          typeof payload.deletedAt !== 'number' ||
+          !Number.isSafeInteger(payload.deletedAt) ||
+          payload.deletedAt <= 0 ||
+          payload.deletedAt !== item.dataTime
+        ) {
+          return undefined;
+        }
+
+        const { devices: precheckDevices } = await this.getAllDevices();
+        checkCurrent();
+        const hasAnyMatchingDevice = precheckDevices.some(
+          (d) =>
+            Boolean(d?.id) &&
+            (d.vendor ?? EHardwareVendor.onekey) === EHardwareVendor.onekey &&
+            d.deviceId === rawDeviceId,
+        );
+        if (!hasAnyMatchingDevice) {
+          return {
+            changed: false,
+            materializedWalletIds: [],
+            removedWalletIds: [],
+          };
+        }
+
+        const deleteOutcome: IQrWalletSceneApplyOutcome = {
+          changed: false,
+          materializedWalletIds: [],
+          removedWalletIds: [],
+        };
+
+        await this.withSpaceFreeingTransaction(
+          EIndexedDBBucketNames.account,
+          async (tx) => {
+            await this.txAssertCloudSyncMetadataSource({ tx, source: item });
+            checkCurrent();
+
+            const { records: rawDevices } = await this.txGetAllRecords({
+              tx,
+              name: ELocalDBStoreNames.Device,
+            });
+            const matchingDevices = rawDevices.filter(
+              (d): d is IDBDevice =>
+                Boolean(d?.id) &&
+                (d.vendor ?? EHardwareVendor.onekey) ===
+                  EHardwareVendor.onekey &&
+                d.deviceId === rawDeviceId,
+            );
+            if (!matchingDevices.length) {
+              return;
+            }
+
+            const { records: rawWallets } = await this.txGetAllRecords({
+              tx,
+              name: ELocalDBStoreNames.Wallet,
+            });
+            const allWallets = rawWallets.filter(Boolean);
+            const { recordPairs: indexedPairs } = await this.txGetAllRecords({
+              tx,
+              name: ELocalDBStoreNames.IndexedAccount,
+            });
+            const { records: accountRecords } = await this.txGetAllRecords({
+              tx,
+              name: ELocalDBStoreNames.Account,
+            });
+
+            const walletIdsToDelete = new Set<string>();
+            const deviceIdsToDelete = new Set<string>();
+
+            for (const matchedDevice of matchingDevices) {
+              const targetWallets = allWallets.filter((w) => {
+                if (
+                  w.type !== WALLET_TYPE_QR ||
+                  w.associatedDevice !== matchedDevice.id ||
+                  (w.passphraseState || '') !== passphraseState
+                ) {
+                  return false;
+                }
+                if (passphraseState && w.xfp && payload.wallet.xfp) {
+                  return w.xfp === payload.wallet.xfp;
+                }
+                return true;
+              });
+
+              for (const targetWallet of targetWallets) {
+                if (targetWallet.isMocked && !passphraseState) {
+                  // eslint-disable-next-line no-continue
+                  continue;
+                }
+                const otherHiddenQrWallets = allWallets.filter(
+                  (w) =>
+                    w.id !== targetWallet.id &&
+                    !walletIdsToDelete.has(w.id) &&
+                    w.type === WALLET_TYPE_QR &&
+                    w.associatedDevice === matchedDevice.id &&
+                    Boolean(w.passphraseState),
+                );
+
+                if (!passphraseState && otherHiddenQrWallets.length > 0) {
+                  // Keep standard parent wallet as a mocked placeholder while hidden QR children remain.
+                  await this.txUpdateWallet({
+                    tx,
+                    walletId: targetWallet.id,
+                    updater: (w) => {
+                      w.isMocked = true;
+                      w.airGapAccountsInfoRaw = serializeQrWalletAirGapAccounts(
+                        [],
+                      );
+                      w.accounts = [];
+                      return w;
+                    },
+                  });
+
+                  const targetIndexed = indexedPairs.filter(
+                    (pair) => pair?.[0]?.walletId === targetWallet.id,
+                  );
+                  if (targetIndexed.length) {
+                    await this.txRemoveRecords({
+                      tx,
+                      name: ELocalDBStoreNames.IndexedAccount,
+                      recordPairs: targetIndexed,
+                    });
+                  }
+
+                  const targetAccountIds = accountRecords
+                    .filter(
+                      (acc): acc is IDBAccount =>
+                        Boolean(acc) &&
+                        accountUtils.getWalletIdFromAccountId({
+                          accountId: acc.id,
+                        }) === targetWallet.id,
+                    )
+                    .map((acc) => acc.id);
+                  if (targetAccountIds.length) {
+                    await this.txRemoveRecords({
+                      tx,
+                      name: ELocalDBStoreNames.Account,
+                      ids: targetAccountIds,
+                      ignoreNotFound: true,
+                    });
+                  }
+
+                  deleteOutcome.changed = true;
+                  deleteOutcome.removedWalletIds.push(targetWallet.id);
+                  // eslint-disable-next-line no-continue
+                  continue;
+                }
+
+                walletIdsToDelete.add(targetWallet.id);
+                if (passphraseState && otherHiddenQrWallets.length === 0) {
+                  const mockedParent = allWallets.find(
+                    (w) =>
+                      w.type === WALLET_TYPE_QR &&
+                      w.associatedDevice === matchedDevice.id &&
+                      !w.passphraseState &&
+                      Boolean(w.isMocked),
+                  );
+                  if (mockedParent) {
+                    walletIdsToDelete.add(mockedParent.id);
+                  }
+                }
+              }
+
+              const hasRemainingWalletUsingDevice = allWallets.some(
+                (w) =>
+                  !walletIdsToDelete.has(w.id) &&
+                  w.associatedDevice === matchedDevice.id,
+              );
+              if (
+                !hasRemainingWalletUsingDevice &&
+                allWallets.some(
+                  (w) =>
+                    walletIdsToDelete.has(w.id) &&
+                    w.associatedDevice === matchedDevice.id,
+                )
+              ) {
+                deviceIdsToDelete.add(matchedDevice.id);
+              }
+            }
+
+            if (walletIdsToDelete.size > 0) {
+              const deleteIdsList = Array.from(walletIdsToDelete);
+              await this.txRemoveRecords({
+                tx,
+                name: ELocalDBStoreNames.Wallet,
+                ids: deleteIdsList,
+                ignoreNotFound: true,
+              });
+
+              const indexedToDelete = indexedPairs.filter(
+                (pair) => pair?.[0] && walletIdsToDelete.has(pair[0].walletId),
+              );
+              if (indexedToDelete.length) {
+                await this.txRemoveRecords({
+                  tx,
+                  name: ELocalDBStoreNames.IndexedAccount,
+                  recordPairs: indexedToDelete,
+                });
+              }
+
+              const accountIdsToDelete = accountRecords
+                .filter(
+                  (acc): acc is IDBAccount =>
+                    Boolean(acc) &&
+                    walletIdsToDelete.has(
+                      accountUtils.getWalletIdFromAccountId({
+                        accountId: acc.id,
+                      }),
+                    ),
+                )
+                .map((acc) => acc.id);
+              if (accountIdsToDelete.length) {
+                await this.txRemoveRecords({
+                  tx,
+                  name: ELocalDBStoreNames.Account,
+                  ids: accountIdsToDelete,
+                  ignoreNotFound: true,
+                });
+              }
+
+              if (deviceIdsToDelete.size > 0) {
+                await this.txRemoveRecords({
+                  tx,
+                  name: ELocalDBStoreNames.Device,
+                  ids: Array.from(deviceIdsToDelete),
+                  ignoreNotFound: true,
+                });
+              }
+
+              deleteOutcome.changed = true;
+              deleteOutcome.removedWalletIds.push(...deleteIdsList);
+            }
+          },
+          { skipCloudCredentialWarmup: true },
+        );
+
+        if (deleteOutcome.removedWalletIds.length) {
+          for (const removedWalletId of deleteOutcome.removedWalletIds) {
+            delete this.tempWallets[removedWalletId];
+            appEventBus.emit(EAppEventBusNames.WalletRemove, {
+              walletId: removedWalletId,
+            });
+          }
+          appEventBus.emit(EAppEventBusNames.WalletUpdate, undefined);
+        }
+
+        return deleteOutcome;
+      }
+
+      // Reject tombstone ciphertext whose outer isDeleted flag was flipped to false.
+      if (payload.isDeleted || payload.deletedAt !== undefined) {
+        return undefined;
+      }
+
+      const fullXfp = payload.wallet?.xfp || '';
+      if (!accountUtils.isValidWalletXfp({ xfp: fullXfp })) {
+        return {
+          changed: false,
+          materializedWalletIds: [],
+          removedWalletIds: [],
+        };
+      }
+
+      const existingDevice = await this.getDeviceByQuery({
+        featuresDeviceId: rawDeviceId,
+      });
+      checkCurrent();
+      let dbDeviceId = existingDevice?.id || accountUtils.buildDeviceDbId();
+      const deviceType = resolveQrWalletDeviceType({
+        deviceName: payload.qrDevice.name,
+        deviceType: payload.qrDevice.deviceType,
+      });
+      const deviceName = payload.qrDevice.name || 'OneKey Pro';
+      const now = await this.timeNow();
+
+      let xfpHash = '';
+      if (passphraseState) {
+        xfpHash = bufferUtils.bytesToHex(
+          sha256Sync(bufferUtils.toBuffer(fullXfp, 'utf8')),
+        );
+      }
+      const legacyXfpHash =
+        passphraseState && fullXfp.length > 8
+          ? bufferUtils.bytesToHex(
+              sha256Sync(bufferUtils.toBuffer(fullXfp.slice(0, 8), 'utf8')),
+            )
+          : '';
+      let dbWalletId = accountUtils.buildQrWalletId({
+        dbDeviceId,
+        xfpHash,
+      });
+      if (legacyXfpHash) {
+        const legacyWalletId = accountUtils.buildQrWalletId({
+          dbDeviceId,
+          xfpHash: legacyXfpHash,
+        });
+        const legacyWallet = legacyWalletId
+          ? await this.getWalletSafe({ walletId: legacyWalletId })
+          : undefined;
+        if (legacyWallet) {
+          dbWalletId = legacyWallet.id;
+        }
+      }
+
+      const serialNo =
+        deviceUtils.getDeviceSerialNoFromFeatures(payload.qrDevice.features) ||
+        deviceUtils.getDeviceSerialNoFromFeatures(existingDevice?.featuresInfo);
+      const isCustomAvatar =
+        Boolean(payload.wallet.isCustomAvatar) ||
+        isCustomQrWalletAvatar(payload.wallet.avatar);
+      const hardwareCatalogImg =
+        getDeviceAvatarImage(deviceType, serialNo) || deviceType;
+      const resolvedAvatar: IAvatarInfo =
+        isCustomAvatar && payload.wallet.avatar
+          ? payload.wallet.avatar
+          : {
+              ...payload.wallet.avatar,
+              img:
+                (serialNo
+                  ? getDeviceAvatarImage(deviceType, serialNo)
+                  : undefined) ||
+                payload.wallet.avatar?.img ||
+                hardwareCatalogImg,
+            };
+
+      const incomingFirstEvmAddress =
+        typeof payload.wallet.firstEvmAddress === 'string' &&
+        /^0x[0-9a-fA-F]{40}$/.test(payload.wallet.firstEvmAddress)
+          ? payload.wallet.firstEvmAddress.toLowerCase()
+          : undefined;
+      const featuresStr = payload.qrDevice.features
+        ? JSON.stringify(payload.qrDevice.features)
+        : '';
+
+      const incomingAirGapRaw = serializeQrWalletAirGapAccounts(
+        payload.wallet.airGapAccounts,
+      );
+
+      const outcome: IQrWalletSceneApplyOutcome = {
+        changed: false,
+        materializedWalletIds: [],
+        removedWalletIds: [],
+      };
+
+      await this.withTransaction(
+        EIndexedDBBucketNames.account,
+        async (tx) => {
+          await this.txAssertCloudSyncMetadataSource({ tx, source: item });
+          checkCurrent();
+
+          const { records: txDevices } = await this.txGetAllRecords({
+            tx,
+            name: ELocalDBStoreNames.Device,
+          });
+          const txMatchedDevice = txDevices.find(
+            (d): d is IDBDevice =>
+              Boolean(d?.id) &&
+              (d.vendor ?? EHardwareVendor.onekey) === EHardwareVendor.onekey &&
+              d.deviceId === rawDeviceId,
+          );
+          if (txMatchedDevice && txMatchedDevice.id !== dbDeviceId) {
+            dbDeviceId = txMatchedDevice.id;
+            dbWalletId = accountUtils.buildQrWalletId({
+              dbDeviceId,
+              xfpHash,
+            });
+            if (legacyXfpHash) {
+              const legacyWalletId = accountUtils.buildQrWalletId({
+                dbDeviceId,
+                xfpHash: legacyXfpHash,
+              });
+              if (legacyWalletId) {
+                const {
+                  records: [legacyWalletInTx],
+                } = await this.txGetRecordsByIds({
+                  tx,
+                  name: ELocalDBStoreNames.Wallet,
+                  ids: [legacyWalletId],
+                });
+                if (legacyWalletInTx) {
+                  dbWalletId = legacyWalletInTx.id;
+                }
+              }
+            }
+          }
+
+          const currentDevice =
+            txMatchedDevice ??
+            txDevices.find((d): d is IDBDevice => d?.id === dbDeviceId);
+          if (!currentDevice) {
+            await this.txAddDbDevice({
+              tx,
+              skipIfExists: true,
+              device: {
+                id: dbDeviceId,
+                name: deviceName,
+                connectId: '',
+                uuid: '',
+                deviceId: rawDeviceId,
+                deviceType,
+                features: featuresStr,
+                settingsRaw: '',
+                createdAt: now,
+                updatedAt: now,
+              },
+            });
+          } else if (
+            (!currentDevice.features && featuresStr) ||
+            (!currentDevice.deviceType && deviceType)
+          ) {
+            await this.txUpdateRecords({
+              tx,
+              name: ELocalDBStoreNames.Device,
+              ids: [dbDeviceId],
+              updater: (dev) => {
+                if (!dev.features && featuresStr) {
+                  dev.features = featuresStr;
+                }
+                if (!dev.deviceType && deviceType) {
+                  dev.deviceType = deviceType;
+                }
+                return dev;
+              },
+            });
+          }
+
+          const parentWalletId = passphraseState
+            ? accountUtils.buildQrWalletId({ dbDeviceId, xfpHash: '' })
+            : undefined;
+          const walletIdsToRead = parentWalletId
+            ? [dbWalletId, parentWalletId]
+            : [dbWalletId];
+          const { records: walletRecords } = await this.txGetRecordsByIds({
+            tx,
+            name: ELocalDBStoreNames.Wallet,
+            ids: walletIdsToRead,
+          });
+          const existingTargetWallet = walletRecords[0];
+          const existingParentWallet = parentWalletId
+            ? walletRecords[1]
+            : undefined;
+
+          const [context] = await this.txGetContext({ tx });
+          let nextWalletNo = context?.nextWalletNo ?? 1;
+          let walletNoDelta = 0;
+
+          if (passphraseState && parentWalletId) {
+            if (!existingParentWallet) {
+              const mockedParentAvatar: IAvatarInfo = {
+                img: hardwareCatalogImg,
+              };
+              const mockedParentWallet: IDBWallet = {
+                id: parentWalletId,
+                name: deviceName,
+                avatar: JSON.stringify(mockedParentAvatar),
+                type: WALLET_TYPE_QR,
+                backuped: true,
+                associatedDevice: dbDeviceId,
+                isTemp: false,
+                passphraseState: '',
+                nextIds: {
+                  accountHdIndex: 0,
+                  hiddenWalletNum: 2,
+                },
+                accounts: [],
+                walletNo: nextWalletNo,
+                xfp: '',
+                deprecated: false,
+                isMocked: true,
+                firmwareTypeAtCreated: payload.wallet.firmwareTypeAtCreated,
+                airGapAccountsInfoRaw: serializeQrWalletAirGapAccounts([]),
+              };
+              nextWalletNo += 1;
+              walletNoDelta += 1;
+              await this.txAddRecords({
+                tx,
+                name: ELocalDBStoreNames.Wallet,
+                skipIfExists: true,
+                records: [mockedParentWallet],
+              });
+            } else if (!existingTargetWallet) {
+              await this.txIncreaseParentWalletNextHiddenNum({
+                tx,
+                parentWalletId,
+              });
+            }
+          }
+
+          const ensureFirstIndexedAccount = async (
+            firstEvmAddress: string | undefined,
+          ) => {
+            const firstIndexedId = accountUtils.buildIndexedAccountId({
+              walletId: dbWalletId,
+              index: 0,
+            });
+            const {
+              records: [existingFirstIndexed],
+            } = await this.txGetRecordsByIds({
+              tx,
+              name: ELocalDBStoreNames.IndexedAccount,
+              ids: [firstIndexedId],
+            });
+            if (!existingFirstIndexed) {
+              const idHash = await this.buildIndexedAccountIdHash({
+                firstEvmAddress,
+                indexedAccountId: firstIndexedId,
+                index: 0,
+                useSynchronousHash: true,
+              });
+              await this.txAddRecords({
+                tx,
+                name: ELocalDBStoreNames.IndexedAccount,
+                skipIfExists: true,
+                records: [
+                  {
+                    id: firstIndexedId,
+                    walletId: dbWalletId,
+                    index: 0,
+                    idHash,
+                    name: accountUtils.buildIndexedAccountName({
+                      pathIndex: 0,
+                    }),
+                  },
+                ],
+              });
+            }
+          };
+
+          if (!existingTargetWallet) {
+            const mergedAirGap = mergeQrWalletAirGapAccounts(
+              [],
+              payload.wallet.airGapAccounts,
+            );
+            const createdWallet: IDBWallet = {
+              id: dbWalletId,
+              name: payload.wallet.name || deviceName,
+              avatar: JSON.stringify(resolvedAvatar),
+              type: WALLET_TYPE_QR,
+              backuped: true,
+              associatedDevice: dbDeviceId,
+              isTemp: false,
+              passphraseState,
+              nextIds: {
+                accountHdIndex: 1,
+              },
+              accounts: [],
+              walletNo: nextWalletNo,
+              xfp: fullXfp,
+              firstEvmAddress: incomingFirstEvmAddress,
+              deprecated: false,
+              isMocked: false,
+              firmwareTypeAtCreated: payload.wallet.firmwareTypeAtCreated,
+              airGapAccountsInfoRaw:
+                serializeQrWalletAirGapAccounts(mergedAirGap),
+            };
+            nextWalletNo += 1;
+            walletNoDelta += 1;
+            await this.txAddRecords({
+              tx,
+              name: ELocalDBStoreNames.Wallet,
+              skipIfExists: true,
+              records: [createdWallet],
+            });
+            await ensureFirstIndexedAccount(incomingFirstEvmAddress);
+            outcome.changed = true;
+            outcome.materializedWalletIds.push(dbWalletId);
+          } else if (existingTargetWallet.isMocked) {
+            let effectiveFirstEvm = existingTargetWallet.firstEvmAddress;
+            let didSetFirstEvmAddress = false;
+            await this.txUpdateWallet({
+              tx,
+              walletId: dbWalletId,
+              updater: (w) => {
+                w.isMocked = false;
+                w.isTemp = false;
+                w.xfp = fullXfp;
+                w.name = payload.wallet.name || w.name || deviceName;
+                w.avatar = JSON.stringify(resolvedAvatar);
+                if (incomingFirstEvmAddress && !w.firstEvmAddress) {
+                  w.firstEvmAddress = incomingFirstEvmAddress;
+                  didSetFirstEvmAddress = true;
+                }
+                effectiveFirstEvm = w.firstEvmAddress;
+                if (payload.wallet.firmwareTypeAtCreated !== undefined) {
+                  w.firmwareTypeAtCreated =
+                    payload.wallet.firmwareTypeAtCreated;
+                }
+                const mergedAirGap = mergeQrWalletAirGapAccounts(
+                  parseQrWalletAirGapAccountsRaw(w.airGapAccountsInfoRaw),
+                  payload.wallet.airGapAccounts,
+                );
+                const nextAirGapRaw =
+                  serializeQrWalletAirGapAccounts(mergedAirGap);
+                w.airGapAccountsInfoRaw = nextAirGapRaw;
+                if (nextAirGapRaw !== incomingAirGapRaw) {
+                  outcome.mergedExtraAirGapAccounts = true;
+                  outcome.updatedWalletId = dbWalletId;
+                }
+                if (!w.nextIds) {
+                  w.nextIds = {};
+                }
+                w.nextIds.accountHdIndex = Math.max(
+                  1,
+                  this.getNextIdsValue({
+                    nextIds: w.nextIds,
+                    key: 'accountHdIndex',
+                    defaultValue: 0,
+                  }),
+                );
+                return w;
+              },
+            });
+            await ensureFirstIndexedAccount(effectiveFirstEvm);
+            if (didSetFirstEvmAddress && effectiveFirstEvm) {
+              const { records: indexes } = await this.txGetAllRecords({
+                tx,
+                name: ELocalDBStoreNames.IndexedAccount,
+              });
+              const ids = indexes
+                .filter((idx) => idx.walletId === dbWalletId)
+                .map((idx) => idx.id);
+              if (ids.length) {
+                const nextFirstEvm = effectiveFirstEvm;
+                await this.txUpdateRecords({
+                  tx,
+                  name: ELocalDBStoreNames.IndexedAccount,
+                  ids,
+                  updater: async (idx) => {
+                    idx.idHash = await this.buildIndexedAccountIdHash({
+                      firstEvmAddress: nextFirstEvm,
+                      indexedAccountId: idx.id,
+                      index: idx.index,
+                      useSynchronousHash: true,
+                    });
+                    return idx;
+                  },
+                });
+              }
+            }
+            outcome.changed = true;
+            outcome.materializedWalletIds.push(dbWalletId);
+          } else {
+            let didSetFirstEvmAddress = false;
+            let didMutate = false;
+            let previousWalletName: string | undefined;
+            await this.txUpdateWallet({
+              tx,
+              walletId: dbWalletId,
+              updater: (w) => {
+                previousWalletName = w.name;
+                const nextName = payload.wallet.name || w.name;
+                const nextAvatarRaw = JSON.stringify(resolvedAvatar);
+                const mergedAirGap = mergeQrWalletAirGapAccounts(
+                  parseQrWalletAirGapAccountsRaw(w.airGapAccountsInfoRaw),
+                  payload.wallet.airGapAccounts,
+                );
+                const nextAirGapRaw =
+                  serializeQrWalletAirGapAccounts(mergedAirGap);
+                if (nextAirGapRaw !== incomingAirGapRaw) {
+                  outcome.mergedExtraAirGapAccounts = true;
+                  outcome.updatedWalletId = dbWalletId;
+                }
+
+                if (w.name !== nextName) {
+                  w.name = nextName;
+                  didMutate = true;
+                }
+                if (w.avatar !== nextAvatarRaw) {
+                  w.avatar = nextAvatarRaw;
+                  didMutate = true;
+                }
+                if (w.airGapAccountsInfoRaw !== nextAirGapRaw) {
+                  w.airGapAccountsInfoRaw = nextAirGapRaw;
+                  didMutate = true;
+                }
+                if (!w.xfp && fullXfp) {
+                  w.xfp = fullXfp;
+                  didMutate = true;
+                }
+                if (incomingFirstEvmAddress && !w.firstEvmAddress) {
+                  w.firstEvmAddress = incomingFirstEvmAddress;
+                  didSetFirstEvmAddress = true;
+                  didMutate = true;
+                }
+                if (
+                  payload.wallet.firmwareTypeAtCreated !== undefined &&
+                  w.firmwareTypeAtCreated !==
+                    payload.wallet.firmwareTypeAtCreated
+                ) {
+                  w.firmwareTypeAtCreated =
+                    payload.wallet.firmwareTypeAtCreated;
+                  didMutate = true;
+                }
+                return w;
+              },
+            });
+
+            if (didSetFirstEvmAddress && incomingFirstEvmAddress) {
+              const { records: indexes } = await this.txGetAllRecords({
+                tx,
+                name: ELocalDBStoreNames.IndexedAccount,
+              });
+              const ids = indexes
+                .filter((idx) => idx.walletId === dbWalletId)
+                .map((idx) => idx.id);
+              if (ids.length) {
+                await this.txUpdateRecords({
+                  tx,
+                  name: ELocalDBStoreNames.IndexedAccount,
+                  ids,
+                  updater: async (idx) => {
+                    idx.idHash = await this.buildIndexedAccountIdHash({
+                      firstEvmAddress: incomingFirstEvmAddress,
+                      indexedAccountId: idx.id,
+                      index: idx.index,
+                      useSynchronousHash: true,
+                    });
+                    return idx;
+                  },
+                });
+              }
+            }
+
+            if (didMutate) {
+              outcome.changed = true;
+              outcome.updatedWalletId = dbWalletId;
+              outcome.previousWalletName = previousWalletName;
+            }
+          }
+
+          if (walletNoDelta > 0) {
+            await this.txUpdateContext({
+              tx,
+              updater: (ctx) => {
+                ctx.nextWalletNo = Math.max(ctx.nextWalletNo, nextWalletNo);
+                return ctx;
+              },
+            });
+          }
+        },
+        { skipCloudCredentialWarmup: true },
+      );
+
+      if (outcome.changed) {
+        appEventBus.emit(EAppEventBusNames.WalletUpdate, undefined);
+      }
+
+      return outcome;
+    } catch (error) {
+      if (error === cancelled) {
+        return undefined;
+      }
+      if (
+        error instanceof OneKeyLocalError &&
+        error.message === 'Cloud sync metadata source changed'
+      ) {
+        return undefined;
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Atomically commits a merged QrWallet sync item for re-upload only if the wallet is
+   * still live (not deleted or downgraded to mocked) and the source sync item has not been
+   * superseded by a deletion or newer version.
+   */
+  async commitMergedQrWalletSyncItem({
+    rawDeviceId,
+    walletId,
+    expectedSourceItemId,
+    expectedSourceDataTime,
+    reuploadItem,
+    isCurrent,
+  }: {
+    rawDeviceId: string;
+    walletId: string;
+    expectedSourceItemId: string;
+    expectedSourceDataTime: number;
+    reuploadItem: IDBCloudSyncItem;
+    isCurrent?: () => boolean;
+  }): Promise<boolean> {
+    if (isCurrent && !isCurrent()) {
+      return false;
+    }
+    const committed = await this.runWithQrDeviceMutex(rawDeviceId, async () => {
+      if (isCurrent && !isCurrent()) {
+        return false;
+      }
+      let didWrite = false;
+      await this.withTransaction(
+        EIndexedDBBucketNames.account,
+        async (tx) => {
+          if (isCurrent && !isCurrent()) {
+            return;
+          }
+          const { records: walletRecords } = await this.txGetRecordsByIds({
+            tx,
+            name: ELocalDBStoreNames.Wallet,
+            ids: [walletId],
+          });
+          const liveWallet = walletRecords[0];
+          if (!liveWallet || liveWallet.isMocked || liveWallet.isTemp) {
+            return;
+          }
+          const { records: syncRecords } = await this.txGetRecordsByIds({
+            tx,
+            name: ELocalDBStoreNames.CloudSyncItem,
+            ids: [expectedSourceItemId],
+          });
+          const currentSyncItem = syncRecords[0];
+          if (
+            !currentSyncItem ||
+            currentSyncItem.isDeleted ||
+            currentSyncItem.pendingPublicAccountDeletionAt ||
+            (currentSyncItem.dataTime ?? 0) !== expectedSourceDataTime
+          ) {
+            return;
+          }
+          await this.txAddAndUpdateSyncItems({
+            tx,
+            items: [reuploadItem],
+            skipUploadToServer: true,
+          });
+          didWrite = true;
+        },
+        { skipCloudCredentialWarmup: true },
+      );
+      return didWrite;
+    });
+    if (committed && (!isCurrent || isCurrent())) {
+      void this.backgroundApi?.servicePrimeCloudSync
+        ?.startServerSyncFlowForItems?.({
+          localItems: [reuploadItem],
+        })
+        ?.catch((error) => errorUtils.autoPrintErrorIgnore(error));
+    }
+    return committed;
   }
 
   async txIncreaseParentWalletNextHiddenNum({
@@ -8821,6 +10059,111 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     return this.removeWallets({ walletIds: [walletId], isRemoveToMocked });
   }
 
+  private async prepareQrWalletDeletionSyncItems({
+    qrWalletsToTombstone,
+    requestedAt,
+  }: {
+    qrWalletsToTombstone: Array<{
+      wallet: IDBWallet;
+      device: IDBDevice | undefined;
+    }>;
+    requestedAt: number;
+  }): Promise<{
+    writes: IDBCloudSyncItem[];
+    unsyncedIdsToRemove: string[];
+  }> {
+    const writes: IDBCloudSyncItem[] = [];
+    const unsyncedIdsToRemove: string[] = [];
+    const qrManager =
+      this.backgroundApi?.servicePrimeCloudSync?.syncManagers?.qrWallet;
+    if (!qrManager || !qrWalletsToTombstone.length) {
+      return { writes, unsyncedIdsToRemove };
+    }
+    const syncCredential = await this.getLocalMutationEffectiveSyncCredential();
+
+    for (const { wallet, device } of qrWalletsToTombstone) {
+      if (
+        !device ||
+        !isEligibleSyncedQrWallet({
+          wallet,
+          dbDevice: device,
+          requireDevice: true,
+        })
+      ) {
+        // eslint-disable-next-line no-continue
+        continue;
+      }
+      try {
+        const target = await qrManager.buildSyncTargetByDBQuery({
+          dbRecord: wallet,
+          allDevices: [device],
+        });
+        const keyInfo = await qrManager.buildSyncKeyInfo({ target });
+        if (!keyInfo?.key) {
+          // eslint-disable-next-line no-continue
+          continue;
+        }
+        const existing = await this.getSyncItemSafe({ id: keyInfo.key });
+        if (existing?.isDeleted || existing?.pendingPublicAccountDeletionAt) {
+          // eslint-disable-next-line no-continue
+          continue;
+        }
+
+        if (syncCredential) {
+          const activePwdHash = cloudSyncItemBuilder.getPwdHash(syncCredential);
+          if (
+            existing?.pwdHash &&
+            activePwdHash &&
+            existing.pwdHash !== activePwdHash &&
+            (existing.data || existing.serverUploaded)
+          ) {
+            // eslint-disable-next-line no-continue
+            continue;
+          }
+          const baseExistingTime = Math.max(
+            existing?.dataTime ?? 0,
+            existing?.pendingPublicAccountDeletionAt ?? 0,
+          );
+          const canUseRequestedAt =
+            Number.isSafeInteger(requestedAt) &&
+            requestedAt > 0 &&
+            requestedAt > baseExistingTime;
+          const tombstone = await qrManager.buildSyncItem({
+            target,
+            syncCredential,
+            isDeleted: true,
+            dataTime: canUseRequestedAt ? requestedAt : undefined,
+            allowHistoricalTime: canUseRequestedAt,
+            existingDataTime: baseExistingTime || undefined,
+          });
+          if (tombstone?.data && tombstone.pwdHash) {
+            writes.push(tombstone);
+          }
+        } else if (existing) {
+          if (existing.data && existing.pwdHash) {
+            const pendingAt = Math.max(
+              requestedAt,
+              (existing.dataTime ?? 0) + 1,
+            );
+            writes.push({
+              ...existing,
+              pendingPublicAccountDeletionAt: pendingAt,
+            });
+          } else if (!existing.serverUploaded && !existing.pwdHash) {
+            unsyncedIdsToRemove.push(existing.id);
+          }
+        }
+      } catch {
+        // Cloud preparation for QR wallet deletion is best-effort.
+      }
+    }
+
+    return {
+      writes: uniqBy(writes, (item) => item.id),
+      unsyncedIdsToRemove: uniq(unsyncedIdsToRemove),
+    };
+  }
+
   async removeWallets({
     walletIds,
     isRemoveToMocked,
@@ -8837,6 +10180,7 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
           accountUtils.isHwWallet({
             walletId,
           }) || accountUtils.isQrWallet({ walletId });
+        const isQrWallet = accountUtils.isQrWallet({ walletId });
         const isHdWallet = accountUtils.isHdWallet({ walletId });
 
         const walletsInSameDevice = await this.getNormalHwQrWalletInSameDevice({
@@ -8846,6 +10190,7 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
           walletId,
           wallet,
           isHardware,
+          isQrWallet,
           isHdWallet,
           walletsInSameDevice,
           // This optional read is independent of the business transaction.
@@ -8859,112 +10204,519 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
       }),
     );
 
-    await this.withSpaceFreeingTransaction(
-      EIndexedDBBucketNames.account,
-      async (tx) => {
-        for (const {
-          walletId,
-          wallet,
-          isHardware,
-          isHdWallet,
-          walletsInSameDevice,
-        } of removals) {
-          // call remove account & indexed account
-          // remove credential
-          // remove wallet
-          // remove address
+    const hasQrWalletRemoval = removals.some((r) => r.isQrWallet);
 
-          if (isHardware) {
-            if (
-              !isRemoveToMocked &&
-              wallet.associatedDevice &&
-              !accountUtils.isHwHiddenWallet({ wallet })
-            ) {
-              // remove device
-              if (
-                walletsInSameDevice.every((item) => walletIds.includes(item.id))
-              ) {
-                await this.txRemoveRecords({
-                  tx,
-                  name: ELocalDBStoreNames.Device,
-                  ids: [wallet.associatedDevice],
-                  ignoreNotFound: true,
-                });
-              }
+    const executeRemovalCore = async (prepareCloudForQr: boolean) => {
+      const requestedAt = hasQrWalletRemoval
+        ? this.getLocalCloudMutationTime()
+        : 0;
+      const resolveHistoricalDataTime = hasQrWalletRemoval
+        ? systemTimeUtils.captureColdCloudActionTime(requestedAt)
+        : undefined;
 
-              // remove all hidden wallets
-              const { recordPairs } = await this.txGetAllRecords({
-                tx,
-                name: ELocalDBStoreNames.Wallet,
-              });
-              const allWallets = recordPairs.filter(Boolean);
-              const matchedHiddenWallets = allWallets
-                .filter(
-                  ([hiddenWallet]) =>
-                    hiddenWallet &&
-                    accountUtils.isHwHiddenWallet({ wallet: hiddenWallet }) &&
-                    hiddenWallet.id.startsWith(wallet.id) &&
-                    hiddenWallet.associatedDevice === wallet.associatedDevice,
-                )
-                ?.filter(Boolean);
-              if (matchedHiddenWallets?.length) {
-                await this.txRemoveRecords({
-                  name: ELocalDBStoreNames.Wallet,
-                  tx,
-                  recordPairs: matchedHiddenWallets,
-                });
-              }
-            }
-          } else if (isHdWallet) {
-            await this.txRemoveRecords({
-              tx,
-              name: ELocalDBStoreNames.Credential,
-              ids: [walletId],
-            });
+      let qrAccountDeletionItems: IDBCloudSyncItem[] = [];
+      let qrWalletDeletionItems: IDBCloudSyncItem[] = [];
+      let unsyncedQrItemIdsToRemove: string[] = [];
+      const affectedQrWalletIds = new Set<string>();
+      const cascadedQrHiddenWalletIds = new Set<string>();
+      let qrWalletIdsEligibleForAccountTombstone = new Set<string>();
+
+      if (hasQrWalletRemoval) {
+        const { wallets: allLocalWallets } = await this.getAllWallets();
+        const qrWalletsToTombstone: Array<{
+          wallet: IDBWallet;
+          device: IDBDevice | undefined;
+        }> = [];
+
+        for (const r of removals) {
+          if (!r.isQrWallet) {
+            // eslint-disable-next-line no-continue
+            continue;
           }
-
+          affectedQrWalletIds.add(r.walletId);
+          const dbDevice = await r.cleanupDevice;
+          if (!r.wallet.isMocked) {
+            qrWalletsToTombstone.push({ wallet: r.wallet, device: dbDevice });
+          }
           if (
-            isHardware &&
-            !accountUtils.isHwHiddenWallet({ wallet }) &&
-            isRemoveToMocked
+            !isRemoveToMocked &&
+            r.wallet.associatedDevice &&
+            !accountUtils.isHwHiddenWallet({ wallet: r.wallet })
           ) {
-            await this.txUpdateWallet({
-              tx,
-              walletId,
-              updater: (item) => {
-                item.isMocked = true;
-                return item;
-              },
-            });
-          } else {
-            await this.txRemoveRecords({
-              tx,
-              name: ELocalDBStoreNames.Wallet,
-              ids: [walletId],
-            });
-          }
-
-          if (accountUtils.isHdWallet({ walletId }) || isHardware) {
-            const { recordPairs } = await this.txGetAllRecords({
-              tx,
-              name: ELocalDBStoreNames.IndexedAccount,
-            });
-            const allIndexedAccounts = recordPairs.filter(Boolean);
-            const indexedAccounts = allIndexedAccounts
-              .filter((item) => item[0]?.walletId === walletId)
-              .filter(Boolean);
-            if (indexedAccounts) {
-              await this.txRemoveRecords({
-                tx,
-                name: ELocalDBStoreNames.IndexedAccount,
-                recordPairs: indexedAccounts,
-              });
+            for (const candidate of allLocalWallets) {
+              if (
+                candidate &&
+                accountUtils.isQrWallet({ walletId: candidate.id }) &&
+                accountUtils.isHwHiddenWallet({ wallet: candidate }) &&
+                candidate.id.startsWith(r.wallet.id) &&
+                candidate.associatedDevice === r.wallet.associatedDevice
+              ) {
+                affectedQrWalletIds.add(candidate.id);
+                cascadedQrHiddenWalletIds.add(candidate.id);
+                if (!candidate.isMocked) {
+                  qrWalletsToTombstone.push({
+                    wallet: candidate,
+                    device: dbDevice,
+                  });
+                }
+              }
             }
           }
         }
-      },
-      { skipCloudCredentialWarmup: true },
-    );
+
+        qrWalletIdsEligibleForAccountTombstone = new Set<string>(
+          affectedQrWalletIds,
+        );
+
+        if (prepareCloudForQr && affectedQrWalletIds.size > 0) {
+          const preparedQr = await this.prepareQrWalletDeletionSyncItems({
+            qrWalletsToTombstone,
+            requestedAt,
+          });
+          qrWalletDeletionItems = preparedQr.writes;
+          unsyncedQrItemIdsToRemove = preparedQr.unsyncedIdsToRemove;
+
+          // Suppress shared v3 Account tombstones when a sibling QR wallet sharing
+          // the same (xfp, hidden) slot survives locally or in the same sync space.
+          const survivingQrSlots = new Set<string>();
+          const buildQrSeedSlotKey = (
+            xfp: string | undefined,
+            hidden: boolean,
+          ): string | undefined => {
+            const normalized = xfp?.trim().toLowerCase() || '';
+            if (
+              !normalized ||
+              !accountUtils.isValidWalletXfp({ xfp: normalized })
+            ) {
+              return undefined;
+            }
+            return `${normalized}__${hidden ? '1' : '0'}`;
+          };
+
+          for (const candidate of allLocalWallets) {
+            if (
+              !candidate ||
+              affectedQrWalletIds.has(candidate.id) ||
+              walletIds.includes(candidate.id) ||
+              !accountUtils.isQrWallet({ walletId: candidate.id }) ||
+              candidate.isMocked ||
+              candidate.isTemp
+            ) {
+              // eslint-disable-next-line no-continue
+              continue;
+            }
+            const slot = buildQrSeedSlotKey(
+              candidate.xfp,
+              Boolean(candidate.passphraseState),
+            );
+            if (slot) {
+              survivingQrSlots.add(slot);
+            }
+          }
+
+          try {
+            const qrManager =
+              this.backgroundApi?.servicePrimeCloudSync?.syncManagers?.qrWallet;
+            const removedQrSyncItemIds = new Set<string>([
+              ...qrWalletDeletionItems.map((w) => w.id),
+              ...unsyncedQrItemIdsToRemove,
+            ]);
+            const removedDeviceSlots = new Set<string>();
+            if (qrManager) {
+              for (const { wallet, device } of qrWalletsToTombstone) {
+                if (device?.deviceId) {
+                  removedDeviceSlots.add(
+                    `${device.deviceId}__${wallet.passphraseState || ''}`,
+                  );
+                }
+                const target = await qrManager
+                  .buildSyncTargetByDBQuery({
+                    dbRecord: wallet,
+                    allDevices: device ? [device] : [],
+                  })
+                  .catch(() => undefined);
+                const keyInfo = target
+                  ? await qrManager
+                      .buildSyncKeyInfo({ target })
+                      .catch(() => undefined)
+                  : undefined;
+                if (keyInfo?.key) {
+                  removedQrSyncItemIds.add(keyInfo.key);
+                }
+              }
+            }
+            const mutationCred =
+              await this.getLocalMutationEffectiveSyncCredential();
+            const oneKeyIdPwdHash = !mutationCred
+              ? await this.backgroundApi?.servicePrimeCloudSync
+                  ?.getActiveOneKeyIdSyncPwdHash?.()
+                  .catch(() => undefined)
+              : undefined;
+            const activePwdHash =
+              cloudSyncItemBuilder.getPwdHash(mutationCred) ||
+              oneKeyIdPwdHash ||
+              '';
+            const { records: rawSyncItems } = await this.withTransaction(
+              EIndexedDBBucketNames.account,
+              async (tx) =>
+                this.txGetAllRecords({
+                  tx,
+                  name: ELocalDBStoreNames.CloudSyncItem,
+                }),
+              { readOnly: true },
+            );
+            const syncItems = rawSyncItems.filter(
+              (item): item is IDBCloudSyncItem =>
+                Boolean(item) && item.dataType !== EPrimeCloudSyncDataType.Lock,
+            );
+            for (const row of syncItems) {
+              if (
+                !row ||
+                row.dataType !== EPrimeCloudSyncDataType.QrWallet ||
+                row.isDeleted ||
+                row.pendingPublicAccountDeletionAt ||
+                removedQrSyncItemIds.has(row.id)
+              ) {
+                // eslint-disable-next-line no-continue
+                continue;
+              }
+              if (
+                activePwdHash
+                  ? row.pwdHash !== activePwdHash
+                  : Boolean(row.pwdHash)
+              ) {
+                // eslint-disable-next-line no-continue
+                continue;
+              }
+              let peerPayload: ICloudSyncPayloadQrWallet | undefined;
+              try {
+                if (row.rawData) {
+                  const parsed = JSON.parse(row.rawData) as {
+                    dataType?: unknown;
+                    payload?: ICloudSyncPayloadQrWallet;
+                  };
+                  if (parsed?.dataType === EPrimeCloudSyncDataType.QrWallet) {
+                    peerPayload = parsed.payload;
+                  }
+                } else if (row.data && mutationCred) {
+                  const { rawDataJson } =
+                    await cloudSyncItemBuilder.decryptSyncItem({
+                      item: { ...row },
+                      syncCredential: mutationCred,
+                    });
+                  if (
+                    rawDataJson?.dataType === EPrimeCloudSyncDataType.QrWallet
+                  ) {
+                    peerPayload = rawDataJson.payload;
+                  }
+                }
+              } catch {
+                // Ignore unreadable rows.
+              }
+              if (!peerPayload || peerPayload.isDeleted) {
+                // eslint-disable-next-line no-continue
+                continue;
+              }
+              const peerDeviceSlot = `${peerPayload.qrDevice?.deviceId || ''}__${peerPayload.wallet?.passphraseState || ''}`;
+              if (removedDeviceSlots.has(peerDeviceSlot)) {
+                // eslint-disable-next-line no-continue
+                continue;
+              }
+              const slot = buildQrSeedSlotKey(
+                peerPayload.wallet?.xfp,
+                Boolean(peerPayload.wallet?.passphraseState),
+              );
+              if (slot) {
+                survivingQrSlots.add(slot);
+              }
+            }
+          } catch {
+            // Sibling pool inspection is best-effort.
+          }
+
+          if (survivingQrSlots.size > 0) {
+            const filteredIds = new Set<string>();
+            for (const walletId of affectedQrWalletIds) {
+              const w = allLocalWallets.find((item) => item?.id === walletId);
+              const slot = w
+                ? buildQrSeedSlotKey(w.xfp, Boolean(w.passphraseState))
+                : undefined;
+              if (!slot || !survivingQrSlots.has(slot)) {
+                filteredIds.add(walletId);
+              }
+            }
+            qrWalletIdsEligibleForAccountTombstone = filteredIds;
+          }
+
+          if (qrWalletIdsEligibleForAccountTombstone.size > 0) {
+            qrAccountDeletionItems =
+              await this.buildPublicAccountDeletionSyncItems(
+                await this.getPublicAccountDeletionCandidates({
+                  prepareCloud: true,
+                  walletIds: qrWalletIdsEligibleForAccountTombstone,
+                }),
+                true,
+                requestedAt,
+                resolveHistoricalDataTime,
+              );
+          }
+        }
+      }
+
+      let wroteCloudDeletions = false;
+      await this.withSpaceFreeingTransaction(
+        EIndexedDBBucketNames.account,
+        async (tx) => {
+          if (qrAccountDeletionItems.length) {
+            const declined = new Set<string>();
+            try {
+              await this.txWritePublicAccountDeletionSyncItems({
+                tx,
+                items: qrAccountDeletionItems,
+                declined,
+              });
+              wroteCloudDeletions = true;
+            } catch (error) {
+              if (error !== CLOUD_ACCOUNT_DELETE_WRITE_DECLINED) {
+                throw error;
+              }
+              const acceptedSubset = qrAccountDeletionItems.filter(
+                (item) => !declined.has(item.id),
+              );
+              if (acceptedSubset.length) {
+                await this.txWritePublicAccountDeletionSyncItems({
+                  tx,
+                  items: acceptedSubset,
+                  declined: new Set<string>(),
+                }).catch((subErr) => {
+                  if (subErr !== CLOUD_ACCOUNT_DELETE_WRITE_DECLINED) {
+                    throw subErr;
+                  }
+                });
+                wroteCloudDeletions = true;
+              }
+            }
+          }
+
+          if (
+            qrWalletIdsEligibleForAccountTombstone.size > 0 &&
+            !qrAccountDeletionItems.length
+          ) {
+            const { records: rawAccounts } = await this.txGetAllRecords({
+              tx,
+              name: ELocalDBStoreNames.Account,
+            });
+            const qrAccountIds = rawAccounts
+              .filter(
+                (acc): acc is IDBAccount =>
+                  Boolean(acc) &&
+                  qrWalletIdsEligibleForAccountTombstone.has(
+                    accountUtils.getWalletIdFromAccountId({
+                      accountId: acc.id,
+                    }),
+                  ),
+              )
+              .map((acc) => acc.id);
+            if (qrAccountIds.length) {
+              await this.txCancelUnboundPublicAccounts({
+                tx,
+                ids: qrAccountIds,
+                requestedAt,
+              }).catch(() => undefined);
+            }
+          }
+
+          if (qrWalletDeletionItems.length) {
+            await this.txAddAndUpdateSyncItems({
+              tx,
+              items: qrWalletDeletionItems,
+              skipUploadToServer: true,
+            });
+            if (
+              qrWalletDeletionItems.some(
+                (item) => item.isDeleted && item.data && item.pwdHash,
+              )
+            ) {
+              wroteCloudDeletions = true;
+            }
+          }
+
+          if (unsyncedQrItemIdsToRemove.length) {
+            await this.txRemoveRecords({
+              tx,
+              name: ELocalDBStoreNames.CloudSyncItem,
+              ids: unsyncedQrItemIdsToRemove,
+              ignoreNotFound: true,
+            });
+          }
+
+          for (const {
+            walletId,
+            wallet,
+            isHardware,
+            isQrWallet,
+            isHdWallet,
+            walletsInSameDevice,
+          } of removals) {
+            if (isHardware) {
+              if (
+                !isRemoveToMocked &&
+                wallet.associatedDevice &&
+                !accountUtils.isHwHiddenWallet({ wallet })
+              ) {
+                // remove device
+                if (
+                  walletsInSameDevice.every((item) =>
+                    walletIds.includes(item.id),
+                  )
+                ) {
+                  await this.txRemoveRecords({
+                    tx,
+                    name: ELocalDBStoreNames.Device,
+                    ids: [wallet.associatedDevice],
+                    ignoreNotFound: true,
+                  });
+                }
+
+                // remove all hidden wallets
+                const { recordPairs } = await this.txGetAllRecords({
+                  tx,
+                  name: ELocalDBStoreNames.Wallet,
+                });
+                const allWallets = recordPairs.filter(Boolean);
+                const matchedHiddenWallets = allWallets
+                  .filter(
+                    ([hiddenWallet]) =>
+                      hiddenWallet &&
+                      accountUtils.isHwHiddenWallet({ wallet: hiddenWallet }) &&
+                      hiddenWallet.id.startsWith(wallet.id) &&
+                      hiddenWallet.associatedDevice === wallet.associatedDevice,
+                  )
+                  ?.filter(Boolean);
+                if (matchedHiddenWallets?.length) {
+                  for (const [hiddenWallet] of matchedHiddenWallets) {
+                    if (
+                      hiddenWallet &&
+                      accountUtils.isQrWallet({ walletId: hiddenWallet.id })
+                    ) {
+                      affectedQrWalletIds.add(hiddenWallet.id);
+                      cascadedQrHiddenWalletIds.add(hiddenWallet.id);
+                    }
+                  }
+                  await this.txRemoveRecords({
+                    name: ELocalDBStoreNames.Wallet,
+                    tx,
+                    recordPairs: matchedHiddenWallets,
+                  });
+                }
+              }
+            } else if (isHdWallet) {
+              await this.txRemoveRecords({
+                tx,
+                name: ELocalDBStoreNames.Credential,
+                ids: [walletId],
+              });
+            }
+
+            if (
+              isHardware &&
+              !accountUtils.isHwHiddenWallet({ wallet }) &&
+              isRemoveToMocked
+            ) {
+              await this.txUpdateWallet({
+                tx,
+                walletId,
+                updater: (item) => {
+                  item.isMocked = true;
+                  if (isQrWallet) {
+                    item.airGapAccountsInfoRaw =
+                      serializeQrWalletAirGapAccounts([]);
+                    item.accounts = [];
+                  }
+                  return item;
+                },
+              });
+            } else {
+              await this.txRemoveRecords({
+                tx,
+                name: ELocalDBStoreNames.Wallet,
+                ids: [walletId],
+              });
+            }
+
+            if (accountUtils.isHdWallet({ walletId }) || isHardware) {
+              const { recordPairs } = await this.txGetAllRecords({
+                tx,
+                name: ELocalDBStoreNames.IndexedAccount,
+              });
+              const allIndexedAccounts = recordPairs.filter(Boolean);
+              const indexedAccounts = allIndexedAccounts
+                .filter(
+                  (item) =>
+                    item[0]?.walletId === walletId ||
+                    (isQrWallet &&
+                      item[0]?.walletId &&
+                      affectedQrWalletIds.has(item[0].walletId)),
+                )
+                .filter(Boolean);
+              if (indexedAccounts.length) {
+                await this.txRemoveRecords({
+                  tx,
+                  name: ELocalDBStoreNames.IndexedAccount,
+                  recordPairs: indexedAccounts,
+                });
+              }
+            }
+          }
+
+          if (affectedQrWalletIds.size > 0) {
+            const { records: rawAccounts } = await this.txGetAllRecords({
+              tx,
+              name: ELocalDBStoreNames.Account,
+            });
+            const qrAccountsToDelete = rawAccounts
+              .filter(
+                (acc): acc is IDBAccount =>
+                  Boolean(acc) &&
+                  affectedQrWalletIds.has(
+                    accountUtils.getWalletIdFromAccountId({
+                      accountId: acc.id,
+                    }),
+                  ),
+              )
+              .map((acc) => acc.id);
+            if (qrAccountsToDelete.length) {
+              await this.txRemoveRecords({
+                tx,
+                name: ELocalDBStoreNames.Account,
+                ids: qrAccountsToDelete,
+                ignoreNotFound: true,
+              });
+            }
+          }
+        },
+        { skipCloudCredentialWarmup: true },
+      );
+
+      for (const hiddenId of cascadedQrHiddenWalletIds) {
+        delete this.tempWallets[hiddenId];
+        appEventBus.emit(EAppEventBusNames.WalletRemove, {
+          walletId: hiddenId,
+        });
+      }
+
+      if (wroteCloudDeletions) {
+        this.startPublicAccountDeletionSyncDebounced();
+      }
+    };
+
+    if (hasQrWalletRemoval) {
+      await this.runLocalAccountRemoval((prepareCloud) =>
+        executeRemovalCore(prepareCloud),
+      );
+    } else {
+      await executeRemovalCore(false);
+    }
 
     for (const { walletId, wallet, cleanupDevice } of removals) {
       delete this.tempWallets[walletId];
@@ -9226,6 +10978,12 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
           : info.featuresInfo?.label;
       return !!label && params.name === label;
     }
+    if (
+      accountUtils.isQrWallet({ walletId: wallet.id }) &&
+      isCustomQrWalletAvatar(this.readCanonicalWalletAvatar(wallet))
+    ) {
+      return false;
+    }
     const deviceType = info.deviceType;
     const serialNo = deviceUtils.getDeviceSerialNoFromFeatures(
       info.featuresInfo,
@@ -9405,7 +11163,9 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
 
     const syncManagers = this.backgroundApi.servicePrimeCloudSync.syncManagers;
     let syncItem: IDBCloudSyncItem | undefined;
+    let qrWalletSyncItem: IDBCloudSyncItem | undefined;
     let committedUploadItem: IDBCloudSyncItem | undefined;
+    let committedQrUploadItem: IDBCloudSyncItem | undefined;
     let removedWalletCache:
       | { candidate: IDBCloudSyncItem; previous: IDBCloudSyncItem }
       | undefined;
@@ -9484,20 +11244,65 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
                 hardwareCredential,
               );
           }
+          const nextFirstEvmForSync =
+            typeof params.firstEvmAddress === 'string' &&
+            /^0x[0-9a-fA-F]{40}$/.test(params.firstEvmAddress)
+              ? params.firstEvmAddress.toLowerCase()
+              : wallet.firstEvmAddress;
+          const updatedWalletRecordForSync: IDBWallet = {
+            ...wallet,
+            name: walletName,
+            avatarInfo,
+            avatar: JSON.stringify(avatarInfo),
+            firstEvmAddress: nextFirstEvmForSync || wallet.firstEvmAddress,
+          };
+          const resolvedDevicesForSync = passiveDevice
+            ? [this.refillDeviceInfo({ device: { ...passiveDevice } })]
+            : undefined;
           syncItem = await syncManagers.wallet.buildSyncItemByDBQuery({
-            dbRecord: {
-              ...wallet,
-              name: walletName,
-              avatarInfo,
-              avatar: JSON.stringify(avatarInfo),
-            },
-            allDevices: passiveDevice
-              ? [this.refillDeviceInfo({ device: { ...passiveDevice } })]
-              : undefined,
+            dbRecord: updatedWalletRecordForSync,
+            allDevices: resolvedDevicesForSync,
             syncCredential,
             isDeleted: false,
             dataTime: undefined,
           });
+          if (
+            accountUtils.isQrWallet({ walletId }) &&
+            !wallet.isMocked &&
+            syncManagers.qrWallet
+          ) {
+            const qrTarget =
+              await syncManagers.qrWallet.buildSyncTargetByDBQuery({
+                dbRecord: updatedWalletRecordForSync,
+                allDevices: resolvedDevicesForSync,
+              });
+            const qrKeyInfo = await syncManagers.qrWallet.buildSyncKeyInfo({
+              target: qrTarget,
+            });
+            const existingQrItem = qrKeyInfo?.key
+              ? await this.getSyncItemSafe({ id: qrKeyInfo.key })
+              : undefined;
+            const activeQrHash = syncCredential
+              ? cloudSyncItemBuilder.getPwdHash(syncCredential)
+              : '';
+            const qrBlockedByTombstoneOrForeign = Boolean(
+              existingQrItem &&
+              (existingQrItem.isDeleted ||
+                existingQrItem.pendingPublicAccountDeletionAt ||
+                (existingQrItem.data &&
+                  existingQrItem.pwdHash &&
+                  (!activeQrHash || existingQrItem.pwdHash !== activeQrHash))),
+            );
+            if (!qrBlockedByTombstoneOrForeign) {
+              qrWalletSyncItem = await syncManagers.qrWallet.buildSyncItem({
+                target: qrTarget,
+                syncCredential,
+                isDeleted: false,
+                dataTime: undefined,
+                existingDataTime: existingQrItem?.dataTime,
+              });
+            }
+          }
         } catch (error) {
           if (!verifiedCredential) throw error;
           throw WALLET_METADATA_CLOUD_WRITE_DECLINED;
@@ -9653,6 +11458,45 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
           });
           if (verifiedCredential && !committedUploadItem)
             throw WALLET_METADATA_CLOUD_WRITE_DECLINED;
+        }
+        if (qrWalletSyncItem) {
+          const qrCandidate = qrWalletSyncItem;
+          const {
+            records: [currentQr],
+          } = await this.txGetRecordsByIds({
+            tx,
+            name: ELocalDBStoreNames.CloudSyncItem,
+            ids: [qrCandidate.id],
+          });
+          const canWriteQrSyncItem =
+            !currentQr ||
+            (!currentQr.isDeleted &&
+              !currentQr.pendingPublicAccountDeletionAt &&
+              (!currentQr.data ||
+                !currentQr.pwdHash ||
+                (Boolean(qrCandidate.data) &&
+                  currentQr.pwdHash === qrCandidate.pwdHash)));
+          if (canWriteQrSyncItem) {
+            await this.txAddAndUpdateFreshSyncItems({
+              tx,
+              items: [qrCandidate],
+              skipUploadToServer: true,
+              onWalletPoolWrite: (row) => {
+                const acceptedQr = {
+                  ...row,
+                  dataTime: cloudSyncItemBuilder.normalizeDataTime(
+                    row.dataTime,
+                  ),
+                };
+                if (
+                  qrCandidate.data &&
+                  matchesUploadCandidate(acceptedQr, qrCandidate)
+                ) {
+                  committedQrUploadItem = acceptedQr;
+                }
+              },
+            });
+          }
         }
       } catch (error) {
         if (!verifiedCredential) throw error;
@@ -9852,6 +11696,20 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
         if (!accepted || !matchesUploadCandidate(accepted, candidate)) return;
         await this.backgroundApi.servicePrimeCloudSync.apiUploadItems({
           localItems: [accepted],
+        });
+      })().catch((error) => errorUtils.autoPrintErrorIgnore(error));
+    }
+    if (committedQrUploadItem?.data && committedQrUploadItem.pwdHash) {
+      const qrCandidate = committedQrUploadItem;
+      void (async () => {
+        const acceptedQr = verifiedCredential
+          ? qrCandidate
+          : await this.getSyncItemSafe({ id: qrCandidate.id });
+        if (!acceptedQr || !matchesUploadCandidate(acceptedQr, qrCandidate)) {
+          return;
+        }
+        await this.backgroundApi.servicePrimeCloudSync.apiUploadItems({
+          localItems: [acceptedQr],
         });
       })().catch((error) => errorUtils.autoPrintErrorIgnore(error));
     }
@@ -10197,6 +12055,14 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     const { accounts } = await this.getAllAccounts();
     const matched: IDBAccount[] = [];
     for (const account of accounts) {
+      // The record id takes the queried network's impl, so an account of
+      // another chain with the same address string would match too.
+      if (
+        !accountUtils.isAccountCompatibleWithNetwork({ account, networkId })
+      ) {
+        // eslint-disable-next-line no-continue
+        continue;
+      }
       const recordId = this.buildAddressRecordId({ account, networkId });
       if (recordId && queryIds.has(recordId)) {
         matched.push(account);
@@ -10326,15 +12192,22 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
             ids: [walletId],
           });
           checkCurrent();
+          const expectedKind: string = expectedWallet.kind;
+          let walletMatchesKind = false;
+          if (expectedKind === 'hardware') {
+            walletMatchesKind = accountUtils.isHwWallet({ walletId });
+          } else if (expectedKind === 'qr') {
+            walletMatchesKind = accountUtils.isQrWallet({ walletId });
+          } else {
+            walletMatchesKind =
+              accountUtils.isHdWallet({ walletId }) &&
+              !accountUtils.isBotWallet({ walletId });
+          }
           if (
             !wallet ||
             wallet.isMocked ||
             wallet.isTemp ||
-            accountUtils.isHwWallet({ walletId }) !==
-              (expectedWallet.kind === 'hardware') ||
-            (expectedWallet.kind === 'hd' &&
-              (!accountUtils.isHdWallet({ walletId }) ||
-                accountUtils.isBotWallet({ walletId }))) ||
+            !walletMatchesKind ||
             Boolean(wallet.passphraseState) !== expectedWallet.hidden ||
             wallet.passphraseState !== expectedWallet.passphraseState ||
             wallet.associatedDevice !== expectedWallet.associatedDevice
@@ -10350,7 +12223,7 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
           } catch (_error) {
             return unchangedResult;
           }
-          if (expectedWallet.kind === 'hardware') {
+          if (expectedKind === 'hardware' || expectedKind === 'qr') {
             if (!wallet.associatedDevice) return unchangedResult;
             const {
               records: [device],
@@ -10363,7 +12236,10 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
             if (
               !device ||
               (parseDeviceSettingsRaw(device.settingsRaw).vendor ??
-                EHardwareVendor.onekey) !== EHardwareVendor.onekey
+                EHardwareVendor.onekey) !== EHardwareVendor.onekey ||
+              (expectedKind === 'qr' &&
+                (!device.deviceId ||
+                  device.deviceId === DEV_UNKNOWN_AVATAR_DEVICE_ID))
             )
               return unchangedResult;
           } else {
@@ -10883,39 +12759,52 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     if (
       !(
         accountUtils.isHdWallet({ walletId: params.walletId }) ||
-        accountUtils.isHwWallet({ walletId: params.walletId })
+        accountUtils.isHwWallet({ walletId: params.walletId }) ||
+        accountUtils.isQrWallet({ walletId: params.walletId })
       ) ||
       accountUtils.isBotWallet({ walletId: params.walletId })
     )
       return this.addAccountsToWalletWithCloudKeyLock(params);
-    // Serialize credential preparation and the final DB write with key rotation.
-    return this.backgroundApi.serviceKeylessCloudSync.runWithCloudSyncKeyLock(
-      () => this.addAccountsToWalletWithCloudKeyLock(params),
+    // Replay keeps its source guards; only user operations fall back locally.
+    if (params.applyRestoreSyncPolicy) {
+      return this.backgroundApi.serviceKeylessCloudSync.runWithCloudSyncKeyLock(
+        () => this.addAccountsToWalletWithCloudKeyLock(params),
+      );
+    }
+    return this.runLocalAccountMutationWithCloudBudget(
+      'create_account',
+      (options) => this.addAccountsToWalletWithCloudKeyLock(params, options),
+      isPublicAccountCreationContext(params.publicAccountCreationContext)
+        ? () => this.readAccountSyncVersions(params.accounts)
+        : undefined,
     );
   }
 
-  private async addAccountsToWalletWithCloudKeyLock({
-    allAccountsBelongToNetworkId,
-    walletId,
-    accounts,
-    importedCredential,
-    accountNameBuilder,
-    skipEventEmit,
-    applyRestoreSyncPolicy,
-    publicAccountCreationContext,
-    publicAccountIndexedNames,
-  }: {
-    allAccountsBelongToNetworkId?: string; // pass this only if all accounts belong to the same network
-    walletId: string;
-    accounts: IDBAccount[];
-    importedCredential?: ICoreImportedCredentialEncryptHex | undefined;
-    // accountNameBuilder for watching, imported, external account
-    accountNameBuilder?: (data: { nextAccountId: number }) => string;
-    skipEventEmit?: boolean;
-    applyRestoreSyncPolicy?: boolean;
-    publicAccountCreationContext?: IPublicAccountCreationContext;
-    publicAccountIndexedNames?: Record<number, string>;
-  }): Promise<{ isOverrideAccounts: boolean; existsAccounts: IDBAccount[] }> {
+  private async addAccountsToWalletWithCloudKeyLock(
+    {
+      allAccountsBelongToNetworkId,
+      walletId,
+      accounts,
+      importedCredential,
+      accountNameBuilder,
+      skipEventEmit,
+      applyRestoreSyncPolicy,
+      publicAccountCreationContext,
+      publicAccountIndexedNames,
+    }: {
+      allAccountsBelongToNetworkId?: string; // pass this only if all accounts belong to the same network
+      walletId: string;
+      accounts: IDBAccount[];
+      importedCredential?: ICoreImportedCredentialEncryptHex | undefined;
+      // accountNameBuilder for watching, imported, external account
+      accountNameBuilder?: (data: { nextAccountId: number }) => string;
+      skipEventEmit?: boolean;
+      applyRestoreSyncPolicy?: boolean;
+      publicAccountCreationContext?: IPublicAccountCreationContext;
+      publicAccountIndexedNames?: Record<number, string>;
+    },
+    options: ILocalMutationCloudOptions = {},
+  ): Promise<{ isOverrideAccounts: boolean; existsAccounts: IDBAccount[] }> {
     if (
       publicAccountCreationContext &&
       !isPublicAccountCreationContext(publicAccountCreationContext)
@@ -11006,6 +12895,12 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
 
     const existingSyncItemsInfoResult000025394378263443374653 =
       await (async () => {
+        if (options.offline || options.omitSync) {
+          return {
+            existingSyncItems: [] as IDBCloudSyncItem[],
+            newSyncItems: [] as IDBCloudSyncItem[],
+          };
+        }
         return syncManager.buildExistingSyncItemsInfo({
           tx: undefined,
           targets: accounts.map((account) => ({
@@ -11042,99 +12937,143 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
               }
             : undefined,
         });
-      })();
+      })().catch((error: unknown) => {
+        if (options.claimWrite) throw LOCAL_MUTATION_CLOUD_PREPARATION_FAILED;
+        throw error;
+      });
 
     const explicitRestores = new Map<
       string,
       { item: IDBCloudSyncItem; name: string }
     >();
     const trustedIndexNames = new Map<string, string>();
-    if (isPublicAccountCreationContext(publicAccountCreationContext)) {
-      const syncCredential = await syncManager.getSyncCredential();
-      for (const account of accounts) {
-        const restored =
-          await syncManager.buildSyncItemForExplicitAccountCreation({
-            target: {
-              targetId: account.id,
-              dataType: EPrimeCloudSyncDataType.Account,
-              account,
+    // Explicit account creation / QR wallet re-scan revival flows pass
+    // publicAccountCreationContext via addDefaultNetworkAccountsForUserCreation
+    // or addHDOrHWAccountsForUserCreation, replacing any prior Account tombstone.
+    const deferredRestoreKeys = new Set<string>();
+    await this.prepareLocalMutationSync(options, async () => {
+      if (
+        !options.omitSync &&
+        isPublicAccountCreationContext(publicAccountCreationContext)
+      ) {
+        const syncCredential = options.offline
+          ? undefined
+          : await syncManager.getSyncCredential();
+        for (const account of accounts) {
+          const restored =
+            await syncManager.buildSyncItemForExplicitAccountCreation({
+              target: {
+                targetId: account.id,
+                dataType: EPrimeCloudSyncDataType.Account,
+                account,
+              },
+              syncCredential,
+              creationContext: publicAccountCreationContext,
+              onDeferred: (key) => deferredRestoreKeys.add(key),
+              requestedAt: options.requestedAt,
+              observedVersions: options.observedVersions,
+            });
+          if (restored) {
+            account.name = restored.name;
+            explicitRestores.set(account.id, restored);
+          } else if (
+            options.offline &&
+            shouldBackfillAccountSyncItemMap[account.id]
+          ) {
+            const item = await syncManager.buildSyncItem({
+              target: {
+                targetId: account.id,
+                dataType: EPrimeCloudSyncDataType.Account,
+                account,
+              },
+              syncCredential: undefined,
+              dataTime: options.requestedAt,
+              allowHistoricalTime: options.requestedAt !== undefined,
+            });
+            if (item) {
+              existingSyncItemsInfoResult000025394378263443374653.newSyncItems.push(
+                item,
+              );
+            }
+          }
+        }
+        // Leave inaccessible tombstones intact and out of this upload.
+        const replacedSyncKeys = new Set([
+          ...deferredRestoreKeys,
+          ...Array.from(
+            explicitRestores.values(),
+            (restored) => restored.item.id,
+          ),
+        ]);
+        const info = existingSyncItemsInfoResult000025394378263443374653;
+        info.existingSyncItems = info.existingSyncItems.filter(
+          (item) => !replacedSyncKeys.has(item.id),
+        );
+        info.newSyncItems = [
+          ...info.newSyncItems.filter((item) => !replacedSyncKeys.has(item.id)),
+          ...Array.from(explicitRestores.values(), (restored) => restored.item),
+        ];
+        // Preserve the existing index-name sync flow, prepared outside this tx.
+        const indexedManager =
+          this.backgroundApi.servicePrimeCloudSync.syncManagers.indexedAccount;
+        if (indexedManager && !options.offline) {
+          const indexedTargets = Array.from(
+            new Map(
+              accounts
+                .filter(
+                  (account) =>
+                    account.indexedAccountId && !isNil(account.pathIndex),
+                )
+                .map((account) => {
+                  const index = account.pathIndex ?? 0;
+                  const indexedAccount = {
+                    id: account.indexedAccountId ?? '',
+                    walletId,
+                    index,
+                    idHash: '',
+                    name:
+                      explicitRestores.get(account.id)?.name ||
+                      publicAccountIndexedNames?.[index] ||
+                      accountUtils.buildIndexedAccountName({
+                        pathIndex: index,
+                      }),
+                  };
+                  return [
+                    indexedAccount.id,
+                    {
+                      targetId: indexedAccount.id,
+                      dataType: EPrimeCloudSyncDataType.IndexedAccount as const,
+                      indexedAccount,
+                      wallet: { ...wallet, avatarInfo: wallet.avatarInfo },
+                    },
+                  ] as const;
+                }),
+            ).values(),
+          );
+          indexedTargets.forEach((target) =>
+            trustedIndexNames.set(
+              target.indexedAccount.id,
+              target.indexedAccount.name,
+            ),
+          );
+          const indexedInfo = await indexedManager.buildExistingSyncItemsInfo({
+            tx: undefined,
+            targets: indexedTargets,
+            onExistingSyncItemsInfo: async (existing) => {
+              indexedTargets.forEach((target) => {
+                const previousName =
+                  existing[target.targetId]?.syncPayload?.name;
+                if (previousName)
+                  trustedIndexNames.set(target.targetId, previousName);
+              });
             },
-            syncCredential,
-            creationContext: publicAccountCreationContext,
+            useCreateGenesisTime: async () => true,
           });
-        if (restored) {
-          account.name = restored.name;
-          explicitRestores.set(account.id, restored);
+          info.newSyncItems.push(...indexedInfo.newSyncItems);
+          info.existingSyncItems.push(...indexedInfo.existingSyncItems);
         }
       }
-      const restoredKeys = new Set(
-        Array.from(explicitRestores.values(), (restored) => restored.item.id),
-      );
-      const info = existingSyncItemsInfoResult000025394378263443374653;
-      info.existingSyncItems = info.existingSyncItems.filter(
-        (item) => !restoredKeys.has(item.id),
-      );
-      info.newSyncItems = [
-        ...info.newSyncItems.filter((item) => !restoredKeys.has(item.id)),
-        ...Array.from(explicitRestores.values(), (restored) => restored.item),
-      ];
-      // Preserve the existing index-name sync flow, prepared outside this tx.
-      const indexedManager =
-        this.backgroundApi.servicePrimeCloudSync.syncManagers.indexedAccount;
-      if (indexedManager) {
-        const indexedTargets = Array.from(
-          new Map(
-            accounts
-              .filter(
-                (account) =>
-                  account.indexedAccountId && !isNil(account.pathIndex),
-              )
-              .map((account) => {
-                const index = account.pathIndex ?? 0;
-                const indexedAccount = {
-                  id: account.indexedAccountId ?? '',
-                  walletId,
-                  index,
-                  idHash: '',
-                  name:
-                    explicitRestores.get(account.id)?.name ||
-                    publicAccountIndexedNames?.[index] ||
-                    accountUtils.buildIndexedAccountName({ pathIndex: index }),
-                };
-                return [
-                  indexedAccount.id,
-                  {
-                    targetId: indexedAccount.id,
-                    dataType: EPrimeCloudSyncDataType.IndexedAccount as const,
-                    indexedAccount,
-                    wallet: { ...wallet, avatarInfo: wallet.avatarInfo },
-                  },
-                ] as const;
-              }),
-          ).values(),
-        );
-        indexedTargets.forEach((target) =>
-          trustedIndexNames.set(
-            target.indexedAccount.id,
-            target.indexedAccount.name,
-          ),
-        );
-        const indexedInfo = await indexedManager.buildExistingSyncItemsInfo({
-          tx: undefined,
-          targets: indexedTargets,
-          onExistingSyncItemsInfo: async (existing) => {
-            indexedTargets.forEach((target) => {
-              const previousName = existing[target.targetId]?.syncPayload?.name;
-              if (previousName)
-                trustedIndexNames.set(target.targetId, previousName);
-            });
-          },
-          useCreateGenesisTime: async () => true,
-        });
-        info.newSyncItems.push(...indexedInfo.newSyncItems);
-        info.existingSyncItems.push(...indexedInfo.existingSyncItems);
-      }
-    }
+    });
 
     // db transaction: add accounts to wallet
 
@@ -11144,29 +13083,35 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
       existsAccounts: IDBAccount[];
     };
     try {
+      if (options.claimWrite && !options.claimWrite())
+        throw LOCAL_MUTATION_CLOUD_PREPARATION_FAILED;
       addResults = await this.withTransaction(
         EIndexedDBBucketNames.account,
         async (tx) => {
-          const addResults0 =
-            await syncManager.txWithSyncFlowOfDBRecordCreating({
+          let businessStarted = false;
+          const addResults0 = await syncManager
+            .txWithSyncFlowOfDBRecordCreating({
               tx,
               existingSyncItems:
                 existingSyncItemsInfoResult000025394378263443374653.existingSyncItems,
               newSyncItems:
                 existingSyncItemsInfoResult000025394378263443374653.newSyncItems,
+              skipServerSyncFlow: options.offline || options.omitSync,
               runDbTxFn: async () => {
+                businessStarted = true;
                 if (publicAccountCreationContext) {
                   if (
                     !isPublicAccountCreationContext(
                       publicAccountCreationContext,
-                    ) ||
-                    Array.from(explicitRestores.values()).some((restored) =>
-                      isRejectedPublicAccountSnapshotWrite(restored.item),
                     )
                   ) {
                     throw new OneKeyLocalError(
                       'Cloud account data changed. Try creating the account again.',
                     );
+                  }
+                  for (const [id, restored] of explicitRestores) {
+                    if (isRejectedPublicAccountSnapshotWrite(restored.item))
+                      explicitRestores.delete(id);
                   }
                   const { records: currentAccounts } = explicitRestores.size
                     ? await this.txGetAllRecords({
@@ -11497,10 +13442,40 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
 
                 // TODO should add accountId to wallet.accounts or wallet.indexedAccounts?
               },
+            })
+            .catch((error: unknown) => {
+              if (
+                !businessStarted &&
+                !options.omitSync &&
+                (options.claimWrite || options.offline) &&
+                existingSyncItemsInfoResult000025394378263443374653.newSyncItems
+                  .length
+              )
+                throw LOCAL_MUTATION_CLOUD_WRITE_DECLINED;
+              throw error;
             });
           return addResults0;
         },
+        options.claimWrite || options.offline || options.omitSync
+          ? {
+              skipCloudCredentialWarmup: true,
+              confirmRollbackOnError: !options.omitSync,
+            }
+          : undefined,
       );
+      const pendingEncryptionCount = Array.from(
+        explicitRestores.values(),
+      ).filter(
+        ({ item }) =>
+          isLocalAccountRecreation(item) &&
+          !isRejectedPublicAccountSnapshotWrite(item),
+      ).length;
+      if (deferredRestoreKeys.size || pendingEncryptionCount) {
+        defaultLogger.cloudSync.account.localCreationCommitted({
+          deferredRestoreCount: deferredRestoreKeys.size,
+          pendingEncryptionCount,
+        });
+      }
       // Never cache before commit: a failed transaction must retry the repair.
       if (repairedAvatarSeed)
         this.repairedAccountAvatarSeeds.set(walletId, repairedAvatarSeed);
@@ -12067,7 +14042,8 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
           });
           return (
             (accountUtils.isHdWallet({ walletId }) ||
-              accountUtils.isHwWallet({ walletId })) &&
+              accountUtils.isHwWallet({ walletId }) ||
+              accountUtils.isQrWallet({ walletId })) &&
             !accountUtils.isBotWallet({ walletId }) &&
             (!walletIds || walletIds.has(walletId)) &&
             (!indexedAccountIds ||
@@ -12078,6 +14054,102 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
       },
       { readOnly: true, skipCloudCredentialWarmup: true },
     );
+  }
+
+  private async prepareLocalMutationSync<T>(
+    options: ILocalMutationCloudOptions,
+    prepare: () => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await prepare();
+    } catch (error) {
+      if (options.claimWrite || options.offline)
+        throw LOCAL_MUTATION_CLOUD_PREPARATION_FAILED;
+      throw error;
+    }
+  }
+
+  private async readAccountSyncVersions(accounts: IDBAccount[]) {
+    const { account } = this.backgroundApi.servicePrimeCloudSync.syncManagers;
+    const keys = await Promise.all(
+      accounts.map(
+        async (dbRecord) =>
+          (
+            await account.buildSyncKeyInfo({
+              target: await account.buildSyncTargetByDBQuery({ dbRecord }),
+            })
+          )?.key,
+      ),
+    );
+    const ids = Array.from(new Set(keys.filter((key): key is string => !!key)));
+    if (!ids.length) return [];
+    return (
+      await this.getRecordsByIds({
+        name: ELocalDBStoreNames.CloudSyncItem,
+        ids,
+      })
+    ).records;
+  }
+
+  private async runLocalAccountMutationWithCloudBudget<T>(
+    operation: 'create_account',
+    write: (options: ILocalMutationCloudOptions) => Promise<T>,
+    observeVersions?: () => Promise<
+      ReadonlyArray<IDBCloudSyncItem | null | undefined>
+    >,
+  ): Promise<T> {
+    const requestedAt = this.getLocalCloudMutationTime();
+    const isInitialPoolSnapshot = observeVersions
+      ? this.captureCloudSyncPoolReadGuard()
+      : undefined;
+    const observation = observeVersions?.()
+      .then((items) =>
+        isInitialPoolSnapshot?.()
+          ? items.map((item) => (item ? { ...item } : undefined))
+          : [],
+      )
+      .catch(() => []);
+    return runLocalMutationWithCloudBudget({
+      runWithLock: (task) =>
+        this.backgroundApi.serviceKeylessCloudSync.runWithCloudSyncKeyLock(
+          task,
+        ),
+      withCloud: async (claimWrite) => {
+        const observedVersions = new Map<string, IDBCloudSyncItem>();
+        for (const item of (await observation) ?? [])
+          if (item) observedVersions.set(item.id, item);
+        return write({ claimWrite, requestedAt, observedVersions });
+      },
+      withoutCloud: async (reason) => {
+        defaultLogger.cloudSync.account.localMutationFallback({
+          operation,
+          reason,
+        });
+        if (reason !== 'sync_write_failed') {
+          try {
+            return await write({ offline: true, requestedAt });
+          } catch (error) {
+            if (
+              error !== LOCAL_MUTATION_CLOUD_WRITE_DECLINED &&
+              error !== LOCAL_MUTATION_CLOUD_PREPARATION_FAILED
+            )
+              throw error;
+            defaultLogger.cloudSync.account.localMutationFallback({
+              operation,
+              reason:
+                error === LOCAL_MUTATION_CLOUD_WRITE_DECLINED
+                  ? 'sync_write_failed'
+                  : 'preparation_failed',
+            });
+          }
+        }
+        const result = await write({ omitSync: true });
+        defaultLogger.cloudSync.account.localMutationCommittedWithoutSync({
+          operation,
+        });
+        return result;
+      },
+    });
   }
 
   private async runLocalAccountRemoval(
@@ -12175,15 +14247,14 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
       });
       return (
         (accountUtils.isHdWallet({ walletId }) ||
-          accountUtils.isHwWallet({ walletId })) &&
+          accountUtils.isHwWallet({ walletId }) ||
+          accountUtils.isQrWallet({ walletId })) &&
         !accountUtils.isBotWallet({ walletId })
       );
     });
     if (!supportedAccounts.length) return [];
     const syncService = this.backgroundApi.servicePrimeCloudSync;
-    const syncCredential = await this.backgroundApi.serviceKeylessCloudSync
-      .getLocalMutationSyncCredential()
-      .catch(() => undefined);
+    const syncCredential = await this.getLocalMutationEffectiveSyncCredential();
     if (!isCurrent()) return [];
     const items: IDBCloudSyncItem[] = [];
     const indexedNames = new Map<string, string | undefined>();
@@ -12210,7 +14281,7 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
           account.name;
         if (!isCurrent()) return [];
         try {
-          const item =
+          let item =
             await syncService.syncManagers.account.buildSyncItemByDBQuery({
               dbRecord: { ...account, name },
               isDeleted: true,
@@ -12220,6 +14291,56 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
                 : {}),
               syncCredential,
             });
+          if (
+            !item &&
+            !syncCredential &&
+            accountUtils.isQrWallet({ walletId })
+          ) {
+            const oneKeyIdPwdHash = await syncService
+              ?.getActiveOneKeyIdSyncPwdHash?.()
+              .catch(() => undefined);
+            if (oneKeyIdPwdHash) {
+              const dbWallet = await this.getWalletSafe({ walletId });
+              if (dbWallet) {
+                const snapshot = buildPublicAccountSnapshot({
+                  wallet: dbWallet,
+                  account: {
+                    ...account,
+                    name,
+                    createAtNetwork: account.createAtNetwork ?? undefined,
+                    relPath: account.relPath ?? undefined,
+                  },
+                });
+                if (snapshot) {
+                  const rawKey = `${EPrimeCloudSyncDataType.Account} >> ${getPublicAccountSnapshotId(snapshot)}`;
+                  const key = sha512ProSync({ data: rawKey });
+                  const existing = await this.getSyncItemSafe({ id: key });
+                  if (
+                    existing &&
+                    !existing.isDeleted &&
+                    !existing.pendingPublicAccountDeletionAt &&
+                    existing.data &&
+                    existing.pwdHash === oneKeyIdPwdHash
+                  ) {
+                    const pendingAt = Math.max(
+                      requestedAt ?? 0,
+                      (existing.dataTime ?? 0) + 1,
+                    );
+                    item = rememberPublicAccountSnapshotWrite(
+                      {
+                        ...existing,
+                        rawKey: existing.rawKey || rawKey,
+                        pendingPublicAccountDeletionAt: pendingAt,
+                        pendingPublicAccountDeletionHash:
+                          getPublicAccountSnapshotIdentityHash(snapshot),
+                      },
+                      existing,
+                    );
+                  }
+                }
+              }
+            }
+          }
           if (isCurrent() && item) {
             items.push(item);
             onPrepared?.(item);
@@ -12246,7 +14367,7 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     { leading: false, trailing: true, maxWait: 5000 },
   );
 
-  private getOfflineAccountRemovalTime() {
+  private getLocalCloudMutationTime() {
     if (
       !systemTimeUtils.hasFreshServerTimeInCurrentProcess() &&
       systemTimeUtils.systemTimeStatus !== ELocalSystemTimeStatus.INVALID
@@ -12308,7 +14429,10 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
       )
         // eslint-disable-next-line no-continue
         continue;
-      if (accountUtils.isHwWallet({ walletId: wallet.id })) {
+      if (
+        accountUtils.isHwWallet({ walletId: wallet.id }) ||
+        accountUtils.isQrWallet({ walletId: wallet.id })
+      ) {
         // eslint-disable-next-line no-continue
         if (!wallet.associatedDevice) continue;
         const {
@@ -12321,7 +14445,10 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
         if (
           !device ||
           (parseDeviceSettingsRaw(device.settingsRaw).vendor ??
-            EHardwareVendor.onekey) !== EHardwareVendor.onekey
+            EHardwareVendor.onekey) !== EHardwareVendor.onekey ||
+          (accountUtils.isQrWallet({ walletId: wallet.id }) &&
+            (!device.deviceId ||
+              device.deviceId === DEV_UNKNOWN_AVATAR_DEVICE_ID))
         )
           // eslint-disable-next-line no-continue
           continue;
@@ -12682,7 +14809,7 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
   async removeAccountsByIds(
     params: Parameters<LocalDbBase['removeAccountsByIdsWithCloudKeyLock']>[0],
   ) {
-    const requestedAt = this.getOfflineAccountRemovalTime();
+    const requestedAt = this.getLocalCloudMutationTime();
     const resolveHistoricalDataTime =
       systemTimeUtils.captureColdCloudActionTime(requestedAt);
     return this.runLocalAccountRemoval((prepareCloud) => {
@@ -12797,7 +14924,7 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
   async removeAccount(
     params: Parameters<LocalDbBase['removeAccountWithCloudKeyLock']>[0],
   ) {
-    const requestedAt = this.getOfflineAccountRemovalTime();
+    const requestedAt = this.getLocalCloudMutationTime();
     const resolveHistoricalDataTime =
       systemTimeUtils.captureColdCloudActionTime(requestedAt);
     return this.runLocalAccountRemoval((prepareCloud) =>
@@ -12829,7 +14956,8 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     let syncItemKey: string | undefined;
     const isPublicAccountWallet =
       (accountUtils.isHdWallet({ walletId }) ||
-        accountUtils.isHwWallet({ walletId })) &&
+        accountUtils.isHwWallet({ walletId }) ||
+        accountUtils.isQrWallet({ walletId })) &&
       !accountUtils.isBotWallet({ walletId });
     const publicAccountDeletionItems =
       await this.buildPublicAccountDeletionSyncItems(
@@ -13003,21 +15131,55 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     // ciphertext; reacquiring the non-reentrant key mutex would deadlock.
     if (params.skipSaveLocalSyncItem)
       return this.setAccountNameInternal(params, isCurrent);
-    // QR and external Account records are not Cloud Account sync targets.
-    // IndexedAccount names and explicit restore retain their existing path.
+    // External Account records and ineligible/orphan QR Account records are not
+    // Cloud Account sync targets. IndexedAccount names and explicit restore
+    // retain their existing path.
     if (
       params.accountId &&
       !params.indexedAccountId &&
       !params.cloudSyncSource &&
-      !params.applyRestoreSyncPolicy &&
-      (accountUtils.isQrAccount({ accountId: params.accountId }) ||
-        accountUtils.isExternalAccount({ accountId: params.accountId }))
-    )
-      return this.setAccountNameInternal(
-        { ...params, skipSaveLocalSyncItem: true },
-        isCurrent,
-        true,
-      );
+      !params.applyRestoreSyncPolicy
+    ) {
+      if (accountUtils.isExternalAccount({ accountId: params.accountId })) {
+        return this.setAccountNameInternal(
+          { ...params, skipSaveLocalSyncItem: true },
+          isCurrent,
+          true,
+        );
+      }
+      if (accountUtils.isQrAccount({ accountId: params.accountId })) {
+        const qrWalletId = accountUtils.getWalletIdFromAccountId({
+          accountId: params.accountId,
+        });
+        const qrWallet = qrWalletId
+          ? await this.getWalletSafe({ walletId: qrWalletId })
+          : undefined;
+        const qrDevice =
+          qrWallet && !qrWallet.isMocked && !qrWallet.isTemp
+            ? await this.getWalletDeviceSafe({
+                walletId: qrWallet.id,
+                dbWallet: qrWallet,
+              })
+            : undefined;
+        const isEligibleSyncedQrAccount = Boolean(
+          qrWallet &&
+          !qrWallet.isMocked &&
+          !qrWallet.isTemp &&
+          accountUtils.isValidWalletXfp({ xfp: qrWallet.xfp }) &&
+          qrDevice?.deviceId &&
+          qrDevice.deviceId !== DEV_UNKNOWN_AVATAR_DEVICE_ID &&
+          (qrDevice.vendor ?? EHardwareVendor.onekey) ===
+            EHardwareVendor.onekey,
+        );
+        if (!isEligibleSyncedQrAccount) {
+          return this.setAccountNameInternal(
+            { ...params, skipSaveLocalSyncItem: true },
+            isCurrent,
+            true,
+          );
+        }
+      }
+    }
     return this.backgroundApi.serviceKeylessCloudSync.runWithCloudSyncKeyLock(
       () => this.setAccountNameInternal(params, isCurrent),
     );

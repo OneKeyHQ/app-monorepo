@@ -3,7 +3,6 @@ name: Trivy Security Scan
 on:
   push:
     branches:
-      - x
       - hotfix/*
       - release/*
   pull_request:
@@ -12,7 +11,7 @@ on:
       - hotfix/*
       - release/*
   schedule:
-    - cron: "36 17 * * 0"
+    - cron: '35 19 * * *'
   workflow_dispatch:
 
 concurrency:
@@ -34,15 +33,19 @@ jobs:
       security-events: write
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
 
       - name: Install checksum-pinned Trivy from GitHub Release
-        run: python3 -I .github/scripts/install_trivy.py --bin-dir "$RUNNER_TEMP/trivy-bin"
+        run: |
+          test -s .github/scripts/trivy-secret.yaml
+          python3 -I .github/scripts/install_trivy.py --bin-dir "$RUNNER_TEMP/trivy-bin"
 
       - name: Run Trivy security scan
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_SECRET_CONFIG: ${{ github.workspace }}/.github/scripts/trivy-secret.yaml
         with:
           version: v0.71.0
           skip-setup-trivy: true
@@ -58,7 +61,7 @@ jobs:
           timeout: 20m0s
 
       - name: Upload SARIF results
-        uses: github/codeql-action/upload-sarif@v4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: trivy-results.sarif
           category: trivy
@@ -101,7 +104,7 @@ jobs:
 
       - name: Retain sanitized installation evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: trivy-installation-evidence-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/trivy-evidence/
@@ -128,3 +131,13 @@ jobs:
         run: python3 -I .github/scripts/install_trivy.py --bin-dir "$RUNNER_TEMP/trivy-bin"
       - name: Run real-scanner coverage regressions
         run: python3 -I .github/scripts/trivy_gate_integration_test.py
+
+  notify-failure:
+    needs: trivy-security-scan
+    if: failure() && github.event_name == 'schedule'
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/ci-failure-issue.yml
+    with:
+      check: trivy

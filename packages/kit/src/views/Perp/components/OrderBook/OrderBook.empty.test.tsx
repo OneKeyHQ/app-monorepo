@@ -22,6 +22,8 @@ import type {
 
 let mockVerticalLayout: ((event: LayoutChangeEvent) => void) | undefined;
 let mockIsNativeAndroid = false;
+let mockReducedMotion = false;
+let mockAnimateNewOrderBookLevels: boolean | undefined;
 let mockMarkPrice: string | undefined;
 let mockTradeMode: 'perp' | 'spot' = 'perp';
 let mockSpotAssetCtx: { coin: string; ctx: { markPrice: string } } | null =
@@ -36,8 +38,8 @@ jest.mock('react-intl', () => ({
 jest.mock('@tamagui/themes', () => ({
   colorTokens: {
     light: {
-      green: { green3: '#efe' },
-      red: { red3: '#fee' },
+      green: { green3: '#efe', green5: '#afa' },
+      red: { red3: '#fee', red5: '#faa' },
     },
   },
 }));
@@ -78,18 +80,25 @@ jest.mock('react-native', () => ({
   }: {
     children?: ReactNode;
     style?: StyleProp<TextStyle>;
+  }) => {
+    const { color, fontFamily } = Object.assign(
+      {},
+      ...[style].flat(),
+    ) as TextStyle;
+    return (
+      <span style={{ color: color as string, fontFamily }}>{children}</span>
+    );
+  },
+  TouchableOpacity: ({
+    children,
+    accessibilityLabel,
+  }: {
+    children?: ReactNode;
+    accessibilityLabel?: string;
   }) => (
-    <span
-      style={{
-        color: (Object.assign({}, ...[style].flat()) as TextStyle)
-          .color as string,
-      }}
-    >
+    <button type="button" aria-label={accessibilityLabel}>
       {children}
-    </span>
-  ),
-  TouchableOpacity: ({ children }: { children?: ReactNode }) => (
-    <button type="button">{children}</button>
+    </button>
   ),
   View: ({
     children,
@@ -112,6 +121,7 @@ jest.mock('react-native', () => ({
 }));
 
 jest.mock('@onekeyhq/components', () => ({
+  webFontFamily: 'OneKeySans, sans-serif',
   BRAND_FONT_NATIVE_FAMILY: {
     regular: 'Inter-Regular',
     medium: 'Inter-Medium',
@@ -182,6 +192,9 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => ({
 
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useSpotActiveAssetCtxAtom: () => [mockSpotAssetCtx],
+  usePerpsCustomSettingsAtom: () => [
+    { animateNewOrderBookLevels: mockAnimateNewOrderBookLevels },
+  ],
 }));
 
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
@@ -195,7 +208,7 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
 }));
 
 jest.mock('react-native-reanimated', () => ({
-  useReducedMotion: () => false,
+  useReducedMotion: () => mockReducedMotion,
 }));
 
 jest.mock('../../hooks/usePerpsActiveAssetCtxDisplay', () => ({
@@ -410,6 +423,13 @@ describe('OrderBook mobile latest trade price', () => {
       );
       const price = getByTestId('perp-orderbook-latest-price');
       expect(price.textContent).toBe('99.75');
+      expect(within(price).getByText('99.75').style.fontFamily).toMatch(
+        /^OneKeySans,/,
+      );
+      expect(
+        within(getByTestId('perp-orderbook-bids')).getByText('100.00').style
+          .fontFamily,
+      ).toMatch(/^OneKeySans,/);
       expect((price.firstElementChild as HTMLElement).style.color).toBe(color);
       fireEvent.click(price);
       expect(onSelectMidPrice).toHaveBeenCalledWith('99.75');
@@ -637,6 +657,84 @@ describe('OrderBook Android horizontal layout', () => {
   });
 });
 
+describe('OrderBook desktop row flash', () => {
+  it('flashes only prices new to the complete book and resets on a market switch', () => {
+    jest.useFakeTimers();
+    const flashing = new Set<HTMLSpanElement>();
+    const animate = jest.fn(function (this: HTMLSpanElement) {
+      flashing.add(this);
+    });
+    Object.assign(HTMLSpanElement.prototype, {
+      animate,
+      getAnimations(this: HTMLSpanElement) {
+        return flashing.has(this) ? [{}] : [];
+      },
+    });
+
+    const levels = (prices: number[], size = '1') =>
+      prices.map((price) => ({ n: 1, px: String(price), sz: size }));
+    const props: ComponentProps<typeof OrderBook> = {
+      asks: levels([105, 106, 107]),
+      bids: levels(Array.from({ length: 40 }, (_, index) => 100 - index)),
+      horizontal: false,
+      initialContainerHeight: 640,
+      symbol: 'BTC',
+      showTickSelector: false,
+      variant: 'web',
+    };
+    try {
+      const view = render(<OrderBook {...props} />);
+      const update = (changes: Partial<typeof props>) => {
+        view.rerender(<OrderBook {...props} {...changes} />);
+        act(() => jest.advanceTimersByTime(32));
+      };
+      expect(animate).not.toHaveBeenCalled();
+      // Old prices change size, move between sides, or enter from below the fold.
+      update({ bids: levels([105, 99, 79], '2'), asks: levels([106, 107]) });
+      expect(animate).not.toHaveBeenCalled();
+      update({ bids: levels([105, 104, 79]), asks: levels([106, 108]) });
+      expect(animate).toHaveBeenCalledTimes(2);
+      expect(animate).toHaveBeenCalledWith(
+        [
+          { opacity: 0, easing: 'ease' },
+          { opacity: 0.7, offset: 0.2, easing: 'ease' },
+          { opacity: 0 },
+        ],
+        { duration: 800, delay: 0 },
+      );
+      expect(animate).toHaveBeenCalledWith(expect.any(Array), {
+        duration: 800,
+        delay: 400,
+      });
+      // 79 replaces 104 in the same row while the delayed flash is pending.
+      update({ bids: levels([105, 79]), asks: levels([106, 108]) });
+      expect(animate).toHaveBeenCalledTimes(2);
+      expect([...flashing].filter((node) => node.isConnected)).toHaveLength(1);
+      update({ bids: levels([105, 103, 79]), asks: levels([106, 108]) });
+      expect(animate).toHaveBeenCalledTimes(3);
+      update({ symbol: 'ETH', bids: levels([55]), asks: levels([56]) });
+      expect(animate).toHaveBeenCalledTimes(3);
+      mockAnimateNewOrderBookLevels = false;
+      update({ symbol: 'ETH', bids: levels([54]), asks: levels([57]) });
+      expect(animate).toHaveBeenCalledTimes(3);
+      mockAnimateNewOrderBookLevels = true;
+      update({ symbol: 'ETH', bids: levels([53]), asks: levels([58]) });
+      expect(animate).toHaveBeenCalledTimes(3);
+      update({ symbol: 'ETH', bids: levels([52]), asks: levels([59]) });
+      expect(animate).toHaveBeenCalledTimes(5);
+      mockReducedMotion = true;
+      update({ symbol: 'ETH', bids: levels([51]), asks: levels([60]) });
+      expect(animate).toHaveBeenCalledTimes(5);
+    } finally {
+      Reflect.deleteProperty(HTMLSpanElement.prototype, 'animate');
+      Reflect.deleteProperty(HTMLSpanElement.prototype, 'getAnimations');
+      mockReducedMotion = false;
+      mockAnimateNewOrderBookLevels = undefined;
+      jest.useRealTimers();
+    }
+  });
+});
+
 describe('OrderBook desktop display modes', () => {
   const props: ComponentProps<typeof OrderBook> = {
     asks: Array.from({ length: 40 }, (_, index) => ({
@@ -803,20 +901,27 @@ describe('OrderBook desktop display modes', () => {
         <OrderBook
           {...props}
           showTickSelector
+          priceDecimals={6}
           selectedTickOption={{
-            targetTick: 1,
-            apiTick: 1,
+            targetTick: 0.0001,
+            apiTick: 0.0001,
             exact: true,
             nSigFigs: 3,
             multiplier: 1,
-            label: '1',
-            value: '1',
+            label: '0.0001',
+            value: '0.0001',
           }}
         />,
       );
       try {
         const prices = within(
           view.getByTestId('perp-desktop-orderbook-latest-price'),
+        );
+        expect(prices.getByText('99.75').style.fontFamily).toMatch(
+          /^OneKeySans,/,
+        );
+        expect(prices.getByText('98.5').style.fontFamily).toMatch(
+          /^OneKeySans,/,
         );
         expect(prices.getByText('99.75').style.color).toBe(color);
         expect(
@@ -845,10 +950,21 @@ describe('OrderBook desktop display modes', () => {
           ),
         ).toBeTruthy();
         expect(
-          within(view.getByTestId('perp-select')).getByText(
+          within(view.getByTestId('perp-select')).queryByText(
             'perp.orderbook_spread',
           ),
+        ).toBeNull();
+        expect(
+          within(view.getByTestId('perp-select')).getByText('0.0001'),
         ).toBeTruthy();
+        expect(
+          within(view.getByTestId('perp-select')).getByRole('button', {
+            name: 'perp.orderbook_spread 0.0001',
+          }),
+        ).toBeTruthy();
+        expect(
+          within(view.getByTestId('perp-select')).queryByText('0.000100'),
+        ).toBeNull();
         expect(view.getByText('perp.orderbook_size (BTC)')).toBeTruthy();
         expect(view.getByText('perp.orderbook_total (BTC)')).toBeTruthy();
         expect(

@@ -1950,6 +1950,18 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
       const socket = event.target as WebSocket | undefined;
       const readyState = socket?.readyState;
       this._lastReadyState = readyState;
+      const { currentUser } = this._currentState;
+      // Short or muted reconnects can also miss account fills, even when
+      // they do not publish a network recovery event.
+      if (
+        currentUser &&
+        this._lastMessageAt !== null &&
+        this._client?.transport?.socket?.readyState === WebSocket.OPEN
+      ) {
+        this.backgroundApi.serviceHyperliquid.markTradesHistoryStale(
+          currentUser,
+        );
+      }
       // Grace for the stale-stream resume check: a just-opened socket has no
       // messages yet but must not be judged dead.
       this._socketOpenedAt = Date.now();
@@ -2229,6 +2241,7 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
     transport.socket.addEventListener('close', () => {
       this._publicTradesSubscriptions.forEach((entry, coin) => {
         if (entry.connection.transport !== transport) return;
+        this._flushClosedPublicTradesBatch(coin);
         entry.connected = false;
         appEventBus.emit(EAppEventBusNames.HyperliquidPublicTradesStatus, {
           status: 'disconnected',
@@ -2379,11 +2392,21 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
     this._publicTradesBatches.set(coin, batch);
   }
 
-  private _clearPublicTradesBatch(coin: string): void {
+  private _clearPublicTradesBatch(coin: string) {
     const batch = this._publicTradesBatches.get(coin);
     if (batch) {
       clearTimeout(batch.timer);
       this._publicTradesBatches.delete(coin);
+    }
+    return batch;
+  }
+
+  private _flushClosedPublicTradesBatch(coin: string) {
+    const batch = this._clearPublicTradesBatch(coin);
+    if (batch) {
+      this._emitHyperliquidDataUpdate(ESubscriptionType.TRADES, batch.trades, {
+        displayOnly: true,
+      });
     }
   }
 
@@ -2437,6 +2460,7 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
                   this._publicTradesSubscriptions.get(normalizedCoin) === entry
                 ) {
                   this._retirePublicTradesConnection(connection);
+                  this._flushClosedPublicTradesBatch(normalizedCoin);
                   entry.connected = false;
                   entry.failure = error;
                   appEventBus.emit(
@@ -3181,7 +3205,9 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
         // Re-trigger spot calculation if it was deferred (SPOT_STATE arrived before ALL_MIDS)
         void this.backgroundApi.serviceHyperliquid.recalculateSpotTotalUsd();
         // Emit to frontend (PerpsGlobalEffects listens for allMids updates)
-        this._emitHyperliquidDataUpdate(subscriptionType, data);
+        this._emitHyperliquidDataUpdate(subscriptionType, data, {
+          receivedAt: messageTimestamp,
+        });
         this._updateNetworkLiveness();
         return;
       }
@@ -3364,10 +3390,9 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
         this.backgroundApi.serviceHyperliquidCache.cacheAllDexsAssetCtxsSnapshot(
           data as IWsAllDexsAssetCtxs,
         );
-        this._emitHyperliquidDataUpdate(
-          subscriptionType,
-          data as IWsAllDexsAssetCtxs,
-        );
+        this._emitHyperliquidDataUpdate(subscriptionType, data, {
+          receivedAt: messageTimestamp,
+        });
       } else if (subscriptionType === ESubscriptionType.L2) {
         const subscriptionKey = this._fastL2SubscriptionKey;
         const fastL2Book = this._fastL2Book;
@@ -3577,11 +3602,17 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
   private _emitHyperliquidDataUpdate(
     subscriptionType: ESubscriptionType,
     data: unknown,
+    {
+      receivedAt,
+      displayOnly,
+    }: { receivedAt?: number; displayOnly?: boolean } = {},
   ): void {
     appEventBus.emit(EAppEventBusNames.HyperliquidDataUpdate, {
+      ...(receivedAt === undefined ? {} : { receivedAt }),
       type: SUBSCRIPTION_TYPE_INFO[subscriptionType].eventType,
       subType: subscriptionType,
       data,
+      ...(displayOnly && { displayOnly }),
     });
   }
 

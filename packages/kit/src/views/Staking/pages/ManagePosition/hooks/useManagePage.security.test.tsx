@@ -12,6 +12,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   default: {
     serviceStaking: {
       getEarnAccount: jest.fn(),
+      getBorrowManagePage: jest.fn(),
       getManagePage: jest.fn(),
       getProtocolList: jest.fn(),
       getStakingConfigs: jest.fn(),
@@ -26,9 +27,15 @@ import { renderHook } from '@testing-library/react-native';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
-import { EManagePositionType } from '@onekeyhq/shared/types/staking';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import {
+  EManagePageActionType,
+  EManagePositionType,
+  EStakeProtocolGroupEnum,
+} from '@onekeyhq/shared/types/staking';
 
-import { useManagePage } from './useManagePage';
+import { useManagePage, warmManagePageData } from './useManagePage';
 import { buildManagePageRequestKey } from './useManagePage.utils';
 
 const vault = '0xe9e8573bb351da16c6ee7ddac0cbc70b7f9784ae';
@@ -42,6 +49,57 @@ const params = {
   vault,
   type: EManagePositionType.Staking,
 };
+const originalIsDesktop = platformEnv.isDesktop;
+
+afterEach(() => {
+  platformEnv.isDesktop = originalIsDesktop;
+});
+
+it('loads lending data for the account resolved on the requested network', async () => {
+  platformEnv.isDesktop = true;
+  const staking = jest.mocked(backgroundApiProxy.serviceStaking);
+  staking.getEarnAccount.mockResolvedValue({
+    accountId: 'target-network-account',
+    accountAddress: '0xtarget',
+  } as NonNullable<Awaited<ReturnType<typeof staking.getEarnAccount>>>);
+  staking.getBorrowManagePage.mockResolvedValue({
+    withdrawApprove: undefined,
+    supply: {
+      data: {
+        balance: '0.25',
+        token: { info: { address: '0xtoken', symbol: 'USDT' }, price: '1' },
+      },
+    },
+  } as Awaited<ReturnType<typeof staking.getBorrowManagePage>>);
+  const hook = jest.mocked(usePromiseResult);
+  hook.mockReturnValue(response());
+  const view = renderHook(() =>
+    useManagePage({
+      ...params,
+      accountId: '',
+      indexedAccountId: 'indexed-account',
+      type: EManagePositionType.Supply,
+      marketAddress: 'market',
+      reserveAddress: 'reserve',
+    }),
+  );
+  const call = hook.mock.lastCall;
+  if (!call)
+    throw new OneKeyLocalError('Manage-page loader was not registered');
+  const fetched = await call[0]();
+  expect(staking.getBorrowManagePage.mock.calls).toContainEqual([
+    expect.objectContaining({
+      accountId: 'target-network-account',
+      networkId: params.networkId,
+    }),
+  ]);
+  hook.mockReturnValue({ ...response(), result: fetched });
+  view.rerender({});
+  expect(view.result.current.tokenInfo?.accountId).toBe(
+    'target-network-account',
+  );
+  expect(view.result.current.tokenInfo?.balanceVerified).toBe(true);
+});
 
 function response(selection = params) {
   // Deliberately return a usable form even for an invalid URL. The UI must
@@ -50,6 +108,7 @@ function response(selection = params) {
     result: {
       requestKey: buildManagePageRequestKey(selection),
       depositsEnabled: true,
+      earnAccount: { accountAddress: '0xAccount' },
       protocolList: [
         {
           network: { networkId: 'evm--56' },
@@ -128,13 +187,119 @@ it('loads a disabled position from the registered catalog and disables only depo
   const hook = jest.mocked(usePromiseResult);
   hook.mockReturnValue(response());
   const { result, rerender } = renderHook(() => useManagePage(params));
-  const fetched = await hook.mock.lastCall![0]();
+  const call = hook.mock.lastCall;
+  if (!call)
+    throw new OneKeyLocalError('Manage-page loader was not registered');
+  const fetched = await call[0]();
   hook.mockReturnValue({ ...response(), result: fetched });
   rerender({});
   expect(result.current.protocolInfo?.vault).toBe(vault);
   expect(result.current.depositDisabled).toBe(true);
   expect(result.current.withdrawDisabled).toBe(false);
 });
+
+it('does not expose another account while a new selection is loading', () => {
+  jest.mocked(usePromiseResult).mockReturnValue(response());
+  const { result, rerender } = renderHook(
+    (selection: typeof params) => useManagePage(selection),
+    { initialProps: params },
+  );
+  expect(result.current.earnAccount?.accountAddress).toBe('0xAccount');
+  rerender({ ...params, accountId: 'account-2' });
+  expect(result.current.earnAccount).toBeUndefined();
+  expect(result.current.isStaleData).toBe(true);
+});
+
+it('does not require an Earn protocol catalog for a Borrow manage page', () => {
+  const selection = { ...params, type: EManagePositionType.Borrow };
+  const borrowed = response(selection);
+  jest.mocked(usePromiseResult).mockReturnValue({
+    ...borrowed,
+    result: {
+      requestKey: buildManagePageRequestKey(selection),
+      earnAccount: { accountAddress: '0xAccount' },
+      protocolList: undefined,
+      managePageData: {
+        borrow: {
+          data: {
+            token: { info: { address: vault }, price: '1' },
+            balance: '2',
+          },
+        },
+      },
+    },
+  } as ReturnType<typeof usePromiseResult>);
+  const { result } = renderHook(() => useManagePage(selection));
+  expect(result.current.tokenInfo?.token.address).toBe(vault);
+  expect(result.current.protocolInfo?.vault).toBe(vault);
+});
+
+it('loads a matured Pendle withdrawal using the resolved network account', async () => {
+  const selection = {
+    ...params,
+    accountId: '',
+    indexedAccountId: 'indexed-account',
+    networkId: 'evm--1',
+    symbol: 'sUSDe' as const,
+    provider: 'Pendle',
+  };
+  const networkAccountId = 'derived-ethereum-account';
+  const accountAddress = '0x1111111111111111111111111111111111111111';
+  const staking = jest.mocked(backgroundApiProxy.serviceStaking);
+  const protocolList = [
+    {
+      network: { networkId: selection.networkId },
+      provider: {
+        name: selection.provider,
+        vault,
+        group: EStakeProtocolGroupEnum.WithdrawOnly,
+      },
+    },
+  ] as Awaited<ReturnType<typeof staking.getProtocolList>>;
+  const managePageData = {
+    buy: { payButton: { type: EManagePageActionType.Buy, disabled: true } },
+    sell: {
+      payButton: { type: EManagePageActionType.Redeem, disabled: false },
+    },
+  } satisfies Awaited<ReturnType<typeof staking.getManagePage>>;
+  staking.getEarnAccount.mockResolvedValue({
+    accountId: networkAccountId,
+    accountAddress,
+  } as NonNullable<Awaited<ReturnType<typeof staking.getEarnAccount>>>);
+  staking.getManagePage.mockImplementation(async ({ accountId }) => {
+    if (accountId !== networkAccountId) {
+      throw new OneKeyLocalError('Earn protocol is unavailable');
+    }
+    return managePageData;
+  });
+  staking.getProtocolList.mockImplementation(async ({ accountId }) =>
+    accountId === networkAccountId ? protocolList : [],
+  );
+  staking.getStakingConfigs.mockResolvedValue({ enabled: true } as NonNullable<
+    Awaited<ReturnType<typeof staking.getStakingConfigs>>
+  >);
+
+  await expect(warmManagePageData(selection)).resolves.toMatchObject({
+    earnAccount: { accountId: networkAccountId },
+    managePageData,
+    protocolList,
+  });
+
+  const hook = jest.mocked(usePromiseResult);
+  hook.mockReturnValue(response());
+  const { result, rerender } = renderHook(() => useManagePage(selection));
+  const call = hook.mock.lastCall;
+  if (!call)
+    throw new OneKeyLocalError('Manage-page loader was not registered');
+  const fetched = await call[0]();
+  hook.mockReturnValue({ ...response(), result: fetched });
+  rerender({});
+
+  expect(result.current.protocolInfo?.vault).toBe(vault);
+  expect(result.current.depositDisabled).toBe(true);
+  expect(result.current.withdrawDisabled).toBe(false);
+});
+
 it('keeps the registered vault when the URL uses checksum casing', () => {
   const selection = { ...params, vault: vault.toUpperCase() };
   jest.mocked(usePromiseResult).mockReturnValue(response(selection));

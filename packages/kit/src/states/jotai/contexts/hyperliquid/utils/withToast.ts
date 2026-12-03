@@ -114,7 +114,7 @@ export async function withToast<T>(options: IWithToastOptions<T>): Promise<T> {
   let loadingToast: ReturnType<typeof Toast.loading>;
   let loadingTimer: ReturnType<typeof setTimeout> | undefined;
   const showResult = (status: 'success' | 'error', props: IToastProps) => {
-    if (loadingToast?.settle(status, props, { showAtFrontOnWeb: true })) {
+    if (loadingToast?.settle(status, props, { showAtFront: true })) {
       return;
     }
     loadingToast?.close();

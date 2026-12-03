@@ -676,6 +676,10 @@ export const {
   to: false,
 });
 
+export const { use: useSwapStockFromAccountRefreshAtom } = contextAtom<
+  { scopeKey: string; revision: number } | undefined
+>(undefined);
+
 export const { atom: swapTokenMultiplierLookupFailureAtom } = contextAtom<
   Partial<Record<ESwapDirectionType, ISwapToken>>
 >({});
@@ -1208,7 +1212,10 @@ export const {
 });
 
 export const { atom: swapProErrorAlertAtom, use: useSwapProErrorAlertAtom } =
-  contextAtom<{ title: string; message?: string } | undefined>(undefined);
+  contextAtom<
+    | { type: 'warning' | 'critical'; title: string; message?: string }
+    | undefined
+  >(undefined);
 
 function readSwapLimitSelectedPair(get: import('jotai').Getter) {
   if (get(swapProTradeTypeAtom()) === ESwapProTradeType.LIMIT) {

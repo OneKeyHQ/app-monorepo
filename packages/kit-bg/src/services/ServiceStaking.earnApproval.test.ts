@@ -35,6 +35,7 @@ const approval = {
   action: 'stake' as const,
   tokenAddress: token,
   spenderAddress: vault,
+  expectedAccountAddress: account,
 };
 
 function harness(provider = 'Unitas', target = vault) {
@@ -107,6 +108,64 @@ describe('Earn approval boundary', () => {
     expect(get).toHaveBeenCalledWith(
       '/earn/v1/manage-page',
       expect.objectContaining({ params: expect.objectContaining({ vault }) }),
+    );
+  });
+
+  it('checks a matured Pendle vault with the holding account and requests public details', async () => {
+    const { service, get, getProtocolList, protocol } = harness('Pendle');
+    getProtocolList.mockRestore();
+    const list = jest
+      .spyOn(service, '_getProtocolList')
+      .mockImplementation(async ({ accountAddress }) =>
+        accountAddress === account ? [protocol] : [],
+      );
+    jest.spyOn(service, 'getEarnAccount').mockResolvedValue({
+      accountId: query.accountId,
+      accountAddress: account,
+      networkId: query.networkId,
+      walletId: 'wallet',
+      account: {
+        id: query.accountId,
+        address: account,
+        name: 'Position account',
+        impl: 'evm',
+        coinType: '60',
+        path: '',
+        type: undefined,
+        pub: 'public-key',
+        addressDetail: {
+          isValid: true,
+          networkId: query.networkId,
+          address: account,
+          baseAddress: account,
+          normalizedAddress: account,
+          displayAddress: account,
+          allowEmptyAddress: false,
+        },
+      },
+    });
+    const publicQuery = {
+      networkId: query.networkId,
+      provider: 'pendle',
+      symbol: 'sUSDe',
+      vault,
+    };
+    await expect(service.getProtocolDetailsV2(publicQuery)).rejects.toThrow(
+      'Earn protocol is unavailable',
+    );
+    expect(get).not.toHaveBeenCalled();
+    await service.getProtocolDetailsV2({
+      ...publicQuery,
+      accountId: query.accountId,
+      expectedAccountAddress: account,
+      accountForValidationOnly: true,
+    });
+    expect(list).toHaveBeenLastCalledWith(
+      expect.objectContaining({ accountAddress: account }),
+    );
+    expect(get).toHaveBeenCalledWith(
+      '/earn/v2/stake-protocol/detail',
+      expect.objectContaining({ params: publicQuery }),
     );
   });
 
@@ -402,6 +461,57 @@ describe('Earn approval boundary', () => {
         tokenAddress: EthereumWETH,
       }),
     ).resolves.toBeUndefined();
+  });
+
+  it('validates an alternate EtherFi input against the selected vault catalog', async () => {
+    const { service, getProtocolList } = harness(
+      'EtherFi',
+      EtherFiLiquidReferContract,
+    );
+    const networkId = 'evm--1';
+    getProtocolList.mockResolvedValue([
+      {
+        network: { networkId },
+        provider: {
+          name: 'EtherFi',
+          vault,
+          group: EStakeProtocolGroupEnum.Available,
+        },
+      } as IStakeProtocolListItem,
+    ]);
+    const assets = jest.spyOn(service, 'getEarnAssetsList').mockResolvedValue({
+      assets: [{ info: { address: receipt } }],
+    } as Awaited<ReturnType<ServiceStaking['getEarnAssetsList']>>);
+    const request = {
+      ...approval,
+      networkId,
+      provider: 'EtherFi',
+      symbol: 'USDC',
+      tokenAddress: receipt,
+      spenderAddress: EtherFiLiquidReferContract,
+    };
+    await expect(service.assertEarnApproval(request)).resolves.toBeUndefined();
+    expect(assets).toHaveBeenCalledWith(
+      expect.objectContaining({ vault, action: 'stake', forceRefresh: true }),
+    );
+    await expect(
+      service.assertEarnApproval({ ...request, tokenAddress: attacker }),
+    ).rejects.toThrow();
+    await expect(
+      service.assertEarnApproval({ ...request, vault: attacker }),
+    ).rejects.toThrow();
+  });
+
+  it('rejects approval when the resolved account changes during validation', async () => {
+    const { service } = harness();
+    const accountService = service.backgroundApi.serviceAccount;
+    jest
+      .spyOn(accountService, 'getAccountAddressForApi')
+      .mockResolvedValueOnce(account)
+      .mockResolvedValueOnce(attacker);
+    await expect(service.assertEarnApproval(approval)).rejects.toThrow(
+      'Earn approval account changed',
+    );
   });
 
   it('checks the registered EtherFi receipt when withdrawal approval comes from details', async () => {

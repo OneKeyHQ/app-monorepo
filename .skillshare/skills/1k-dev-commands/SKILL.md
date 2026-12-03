@@ -46,6 +46,12 @@ For branch naming, commit format, rebasing, and PR conventions, read [git-workfl
   - **Common issues**: Android SDK path, emulator setup, gradle build failures
   - **Prerequisites**: Android Studio, SDK tools, emulator configured
 
+- `yarn app:android:device` - Start low-memory Android physical-device / hardware BLE development through DevSession
+  - **Mode**: Enables `NODE_USE_ENV_PROXY=1`, `ONEKEY_DEV_HERMES_BYTECODE=true` (host-side `hermesc` delta bytecode + gzip), `ONEKEY_DEV_LEAN=true` (strips Gallery and unused locale JSONs), `ONEKEY_DEV_VENDOR_EXCLUDE_HARDWARE=true` (keeps `@onekeyfe/hd-*` / `@onekeyfe/hwk-*` out of `common.hbc` for live edits), and USB `adb reverse`
+  - **Reloading `bg` / hardware SDK edits**: Run `yarn app:android:reload` after editing `ServiceHardware` or `node_modules/@onekeyfe/hd-*` so both `main` and `bg` reload the updated `.hbc` deltas over USB
+
+- `yarn app:android:ble-apk` - Build and install a standalone offline `UNION_BUILD=true` `ProdRelease` APK signed with `debug.keystore` for pure firmware/BLE testing with zero Metro traffic and minimal RAM
+
 - Direct local native builds: `yarn workspace @onekeyhq/mobile ios` and
   `yarn workspace @onekeyhq/mobile android`. Use them only when explicitly
   requested or when diagnosing the launcher.

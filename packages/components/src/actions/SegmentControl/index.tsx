@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { forwardRef, useCallback, useRef, useState } from 'react';
+import { forwardRef, useCallback, useMemo, useRef, useState } from 'react';
 
 import { useReducedMotion } from 'react-native-reanimated';
 
@@ -63,6 +63,8 @@ export interface ISegmentControlProps extends Omit<IXStackProps, 'onChange'> {
   activeBackgroundColor?: GetProps<typeof YStack>['bg'];
   activeTextColor?: string;
   inactiveTextColor?: string;
+  /** Use pressed-button semantics and keyboard activation for each option. */
+  exposePressedState?: boolean;
 }
 
 function isSameLayout(a: LayoutRectangle | undefined, b: LayoutRectangle) {
@@ -86,6 +88,7 @@ function SegmentControlItem({
   disabled,
   activeTextColor,
   inactiveTextColor,
+  exposePressedState,
   testID,
   onLayout,
   ...rest
@@ -100,12 +103,38 @@ function SegmentControlItem({
   onItemLayout: (index: number, layout: LayoutRectangle) => void;
   activeTextColor?: string;
   inactiveTextColor?: string;
+  exposePressedState?: boolean;
 } & IItemStyleProps) {
   const ref = useRef<TamaguiElement>(null);
   const [hovered, setHovered] = useState(false);
   const handleChange = useCallback(() => {
-    onChange(value);
-  }, [onChange, value]);
+    if (!disabled) {
+      onChange(value);
+    }
+  }, [disabled, onChange, value]);
+  // A focusable Tamagui stack needs its own tab stop and key handler on web.
+  const keyboardProps = useMemo(() => {
+    if (!exposePressedState || disabled || !platformEnv.isRuntimeBrowser) {
+      return undefined;
+    }
+    return {
+      tabIndex: 0,
+      onKeyDown: (event: {
+        key: string;
+        target?: unknown;
+        currentTarget?: unknown;
+        preventDefault: () => void;
+      }) => {
+        if (event.target !== event.currentTarget) {
+          return;
+        }
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          handleChange();
+        }
+      },
+    } as const;
+  }, [disabled, exposePressedState, handleChange]);
   const handleHoverIn = useCallback(() => setHovered(true), []);
   const handleHoverOut = useCallback(() => setHovered(false), []);
   const handleLayout = useCallback(
@@ -171,7 +200,6 @@ function SegmentControlItem({
       py={floating ? '$1' : '$1.5'}
       px={floating ? '$3' : '$3.5'}
       $gtMd={gtMdStyle}
-      onPress={handleChange}
       onHoverIn={handleHoverIn}
       onHoverOut={handleHoverOut}
       borderRadius="$full"
@@ -179,6 +207,14 @@ function SegmentControlItem({
       userSelect="none"
       focusable={!disabled}
       focusVisibleStyle={focusVisibleStyleConst}
+      {...keyboardProps}
+      {...(exposePressedState
+        ? ({
+            role: 'button',
+            'aria-pressed': active,
+            'aria-disabled': Boolean(disabled),
+          } as const)
+        : undefined)}
       testID={testID}
       {...(!active &&
         !floating && {
@@ -189,6 +225,7 @@ function SegmentControlItem({
         opacity: 0.5,
       })}
       {...rest}
+      onPress={disabled ? undefined : (rest.onPress ?? handleChange)}
       onLayout={handleLayout}
     >
       {content}
@@ -207,6 +244,7 @@ function SegmentControlFrame(
     activeBackgroundColor,
     activeTextColor,
     inactiveTextColor,
+    exposePressedState,
     ...rest
   }: ISegmentControlProps,
   ref: React.ForwardedRef<TamaguiElement>,
@@ -290,6 +328,7 @@ function SegmentControlFrame(
           onItemLayout={handleItemLayout}
           activeTextColor={activeTextColor}
           inactiveTextColor={inactiveTextColor}
+          exposePressedState={exposePressedState}
           // The thumb is positioned from a measured layout. Until that layout
           // arrives the active item paints the highlight itself, so the
           // control never renders a frame without a selection.

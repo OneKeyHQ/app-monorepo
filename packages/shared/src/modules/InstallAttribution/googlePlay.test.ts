@@ -391,8 +391,9 @@ describe('readGooglePlayInviteCodeAttribution', () => {
   });
 
   it('records a fresh install before asking Play, even when Play then fails', async () => {
-    const installedAt = new Date('2026-09-01T00:00:00.000Z');
-    getInstallationTimeMock.mockResolvedValue(installedAt);
+    // Inside the capture window: past it, a Play error settles as an empty
+    // referrer instead of being thrown.
+    getInstallationTimeMock.mockResolvedValue(new Date());
     getInstallReferrerMock.mockRejectedValueOnce(
       new Error('SERVICE_UNAVAILABLE'),
     );

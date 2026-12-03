@@ -19,7 +19,6 @@ import { PageHeader } from '@onekeyhq/components/src/layouts/Page/PageHeader';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { NotificationEnableAlert } from '@onekeyhq/kit/src/components/NotificationEnableAlert';
 import { usePerpTabConfig } from '@onekeyhq/kit/src/hooks/usePerpTabConfig';
-import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import { usePerpsNavigation } from '@onekeyhq/kit/src/views/Market/hooks/usePerpsNavigation';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { ETabRoutes } from '@onekeyhq/shared/src/routes';
@@ -28,13 +27,14 @@ import {
   type IModalPerpParamList,
   type IPerpHistoryTab,
 } from '@onekeyhq/shared/src/routes/perp';
-import { isSpotInstrument } from '@onekeyhq/shared/src/utils/perpsUtils';
 
+import { usePerpGoToTrade } from '../../hooks/usePerpGoToTrade';
 import {
   usePerpFundingHistoryViewAllUrl,
   usePerpTradesHistoryViewAllUrl,
   usePerpTwapHistoryViewAllUrl,
 } from '../../hooks/usePerpOrderInfoPanel';
+import { usePerpsTradingUiMode } from '../../hooks/usePerpsTradingUiMode';
 import { useUnifoldDepositTrackerAvailability } from '../../hooks/useShowDepositWithdrawModal';
 import { useTradeHistoryFilters } from '../../hooks/useTradeHistoryFilters';
 import { PerpsAccountSelectorProviderMirror } from '../../PerpsAccountSelectorProviderMirror';
@@ -133,37 +133,38 @@ function TabHeader({
   );
 }
 
+function returnToProTrade() {
+  void switchTabAsync(ETabRoutes.Perp);
+}
+
 export function PerpTradersHistoryListModal() {
+  const tradingUiMode = usePerpsTradingUiMode();
   const intl = useIntl();
   const { perpTabShowWeb } = usePerpTabConfig();
-  const actions = useHyperliquidActions();
-  const { navigateToPerps } = usePerpsNavigation();
-  const handleSwitchInstrument = useCallback(
-    (coin: string) => {
-      if (perpTabShowWeb) {
-        navigateToPerps(coin, { dismissOverlays: true });
-        return;
-      }
-      void switchTabAsync(ETabRoutes.Perp);
-      void actions.current.switchTradeInstrument({
-        mode: isSpotInstrument(coin) ? 'spot' : 'perp',
-        coin,
-      });
-    },
-    [actions, navigateToPerps, perpTabShowWeb],
-  );
   const navigation = useNavigation<IPageNavigationProp<IModalPerpParamList>>();
   const route =
     useRoute<
       RouteProp<IModalPerpParamList, EModalPerpRoutes.PerpTradersHistoryList>
     >();
+  const { goToTrade } = usePerpGoToTrade(
+    route.params?.sourceSimpleMarketCoin,
+    returnToProTrade,
+  );
+  const { navigateToPerps } = usePerpsNavigation();
+  const handleSwitchInstrument = useCallback(
+    (coin: string) => {
+      if (perpTabShowWeb) navigateToPerps(coin, { dismissOverlays: true });
+      else void goToTrade(coin);
+    },
+    [goToTrade, navigateToPerps, perpTabShowWeb],
+  );
   const initialTab = route.params?.initialTab ?? 'Trades';
   const { onViewAllUrl } = usePerpTradesHistoryViewAllUrl();
   const { onViewAllUrl: onViewAllTwapUrl } = usePerpTwapHistoryViewAllUrl();
   const { onViewAllUrl: onViewAllFundingUrl } =
     usePerpFundingHistoryViewAllUrl();
   const [activeTab, setActiveTab] = useState<ITabName>(initialTab);
-  const tradeHistoryFilters = useTradeHistoryFilters();
+  const tradeHistoryFilters = useTradeHistoryFilters(route.params?.coin);
   const [fundingHistorySideFilter, setFundingHistorySideFilter] =
     useState<IFundingHistorySideFilter>('all');
   const [fundingHistoryMarketFilter, setFundingHistoryMarketFilter] = useState<
@@ -205,8 +206,10 @@ export function PerpTradersHistoryListModal() {
     }
     navigation.push(EModalPerpRoutes.MobileUnifoldDepositTracker, {
       expectedRecipient: safeRecipient,
+      tradingUiMode,
+      analyticsEntrySource: 'depositHistory',
     });
-  }, [navigation, safeRecipient]);
+  }, [navigation, safeRecipient, tradingUiMode]);
 
   useEffect(() => {
     if (activeTab === 'Account') {
@@ -295,6 +298,7 @@ export function PerpTradersHistoryListModal() {
                 </XStack>
                 <PerpTradesHistoryList
                   isMobile
+                  sourceSimpleMarketCoin={route.params?.sourceSimpleMarketCoin}
                   filters={tradeHistoryFilters.filters}
                   onMarketOptionsChange={
                     tradeHistoryFilters.onMarketOptionsChange

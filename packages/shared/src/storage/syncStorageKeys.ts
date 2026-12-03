@@ -11,6 +11,9 @@ export enum EAppSyncStorageKeys {
   onekey_db_perf_monitor = 'onekey_db_perf_monitor',
   onekey_developer_mode_enabled = 'onekey_developer_mode_enabled',
   onekey_pending_install_task = 'onekey_pending_install_task',
+  // Written by bg from the real wallet count, read by main on cold start to
+  // pick the first route without waiting for bg (OK-46368).
+  onekey_wallet_presence_hint = 'onekey_wallet_presence_hint',
   onekey_failed_ota_bundle = 'onekey_failed_ota_bundle',
   last_onekey_id_login_email = 'last_onekey_id_login_email',
   last_scan_qr_code_text = 'last_scan_qr_code_text',
@@ -28,8 +31,12 @@ export enum EAppSyncStorageKeys {
   onekey_travel_mode_control_v1 = 'onekey_travel_mode_control_v1',
   onekey_referral_last_page_tab = 'onekey_referral_last_page_tab',
   onekey_intercom_native_support_opened = 'onekey_intercom_native_support_opened',
+  onekey_wallet_banner_last_shown_id = 'onekey_wallet_banner_last_shown_id',
+  onekey_profile_drawer_seen_v1 = 'onekey_profile_drawer_seen_v1',
   onekey_onramper_id_signed_in = 'onekey_onramper_id_signed_in',
   onekey_onramper_pay_zone_height = 'onekey_onramper_pay_zone_height',
+  // Desktop Earn home guide (demo): each account's step progress
+  onekey_earn_desktop_guide_v1 = 'onekey_earn_desktop_guide_v1',
 }
 
 // Dev setting keys stored in the separate 'onekey-app-dev-setting' MMKV instance,

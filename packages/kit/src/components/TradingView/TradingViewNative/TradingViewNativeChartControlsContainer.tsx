@@ -1,4 +1,4 @@
-import { type ReactNode, memo, useCallback, useMemo } from 'react';
+import { type ReactNode, memo, useCallback, useContext, useMemo } from 'react';
 
 import { noop } from 'lodash';
 import { useIntl } from 'react-intl';
@@ -17,6 +17,10 @@ import { getTradingViewTimezone } from '@onekeyhq/kit/src/components/TradingView
 import { showMarketChartSettingsDialog } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/MarketChartSettingsModal';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
+import {
+  TradingViewNativeFullscreenTrailingInsetContext,
+  getTradingViewNativeFullscreenTrailingReach,
+} from './TradingViewNativeFullscreenTrailingInsetContext';
 import {
   type ITradingViewNativeAnyIndicator,
   TRADING_VIEW_NATIVE_INDICATOR_CATALOG,
@@ -39,6 +43,8 @@ interface ITradingViewNativeChartControlsContainerProps {
   activeIndicatorValues: Set<string>;
   calendarAvailableTimeRange?: ITradingViewChartControlsProps['calendarAvailableTimeRange'];
   compactMobileLayout?: boolean;
+  renderMobileIntervals?: ITradingViewChartControlsProps['renderMobileIntervals'];
+  mobileControlsPaddingHorizontal?: number;
   mobileSettingsControl?: ReactNode;
   enableNativeChartSettings?: boolean;
   enablePreviousClose?: boolean;
@@ -62,6 +68,8 @@ interface ITradingViewNativeChartControlsContainerProps {
     desiredActive: boolean,
   ) => void;
   onIndicatorSettingsPress: () => void;
+  /** Opens Compare; the desktop row shows its button only when set. */
+  onCompareSymbolsPress?: () => void;
   onIndicatorSelectionConfirm: (
     selection: ITradingViewNativeIndicatorSelection,
   ) => void | Promise<void>;
@@ -77,6 +85,8 @@ export const TradingViewNativeChartControlsContainer = memo(
     activeIndicatorValues,
     calendarAvailableTimeRange,
     compactMobileLayout = false,
+    renderMobileIntervals,
+    mobileControlsPaddingHorizontal,
     mobileSettingsControl,
     enableNativeChartSettings = false,
     enablePreviousClose = false,
@@ -97,12 +107,18 @@ export const TradingViewNativeChartControlsContainer = memo(
     onChartClose,
     onIndicatorChange,
     onIndicatorSettingsPress,
+    onCompareSymbolsPress,
     onIndicatorSelectionConfirm,
     onCalendarPanelOpen,
     onCalendarPanelSubmit,
     onFullscreenChange,
   }: ITradingViewNativeChartControlsContainerProps) => {
     const intl = useIntl();
+    // Set inside the iOS fullscreen page when the right inset is clear; the
+    // row reaches as far as the rail, keeping the exit control above it.
+    const clearTrailingInset = getTradingViewNativeFullscreenTrailingReach(
+      useContext(TradingViewNativeFullscreenTrailingInsetContext),
+    );
     const chartStyleTitle = intl.formatMessage({
       id: ETranslations.market_chart_style,
     });
@@ -210,6 +226,8 @@ export const TradingViewNativeChartControlsContainer = memo(
         backgroundColor="$transparent"
         calendarAvailableTimeRange={calendarAvailableTimeRange}
         compactMobileLayout={compactMobileLayout}
+        renderMobileIntervals={renderMobileIntervals}
+        mobileControlsPaddingHorizontal={mobileControlsPaddingHorizontal}
         intervalConfig={intervalConfig}
         activeChartType={activeChartTypeValue}
         activeIndicatorValues={activeIndicatorValues}
@@ -243,12 +261,19 @@ export const TradingViewNativeChartControlsContainer = memo(
         chartTimezone={getTradingViewTimezone()}
         isFullscreen={isFullscreen}
         fullscreenHeader={fullscreenHeader}
+        clearTrailingInset={clearTrailingInset}
         chartMode={layoutMode === 'desktop' ? 'native' : undefined}
         isChartSwitchDisabled={isChartSwitchDisabled}
         onChartSwitch={layoutMode === 'desktop' ? onChartSwitch : undefined}
         rightControl={closeControl ?? mobileSettingsButton}
         rightControlLabel={shouldShowChartCloseControl ? closeLabel : undefined}
         onIntervalChange={onIntervalChange}
+        onCompareSymbolsPress={
+          layoutMode === 'desktop' ? onCompareSymbolsPress : undefined
+        }
+        compareSymbolsTitle={intl.formatMessage({
+          id: ETranslations.market_chart_compare__title,
+        })}
         onIndicatorPress={handleIndicatorPress}
         onShowIndicatorsDialog={showIndicatorsDialog}
         onChartTypeChange={handleChartTypeChange}

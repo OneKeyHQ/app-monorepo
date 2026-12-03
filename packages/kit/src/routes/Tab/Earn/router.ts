@@ -12,39 +12,97 @@ const EarnHome = LazyLoadRootTabPage(
   createElement(RootTabLoadingFallback, { tabRoute: ETabRoutes.Earn }),
 );
 
+// The browse routes share list UI and stay lazy as one renderer chunk.
 const EarnProtocols = LazyLoadRootTabPage(
-  () => import('../../../views/Earn/pages/EarnProtocols'),
+  () =>
+    import(
+      /* webpackChunkName: "defi-earn-lists" */ '../../../views/Earn/pages/EarnProtocols'
+    ),
 );
 
 const EarnTokens = LazyLoadRootTabPage(
-  () => import('../../../views/Earn/pages/EarnTokens'),
+  () =>
+    import(
+      /* webpackChunkName: "defi-earn-lists" */ '../../../views/Earn/pages/EarnTokens'
+    ),
 );
 
 const EarnFixedRateTokens = LazyLoadRootTabPage(
-  () => import('../../../views/Earn/pages/EarnFixedRateTokens'),
+  () =>
+    import(
+      /* webpackChunkName: "defi-earn-lists" */ '../../../views/Earn/pages/EarnFixedRateTokens'
+    ),
 );
 
 const EarnAllProtocols = LazyLoadRootTabPage(
-  () => import('../../../views/Earn/pages/EarnAllProtocols'),
+  () =>
+    import(
+      /* webpackChunkName: "defi-earn-lists" */ '../../../views/Earn/pages/EarnAllProtocols'
+    ),
+);
+
+const EarnHoldings = LazyLoadRootTabPage(
+  () =>
+    import(
+      /* webpackChunkName: "defi-earn-lists" */ '../../../views/Earn/pages/EarnHoldings'
+    ),
+);
+
+const EarnLoans = LazyLoadRootTabPage(
+  () =>
+    import(
+      /* webpackChunkName: "defi-earn-lists" */ '../../../views/Earn/pages/EarnLoans'
+    ),
 );
 
 const EarnProtocolTokens = LazyLoadRootTabPage(
-  () => import('../../../views/Earn/pages/EarnProtocolTokens'),
+  () =>
+    import(
+      /* webpackChunkName: "defi-earn-lists" */ '../../../views/Earn/pages/EarnProtocolTokens'
+    ),
 );
 
 const EarnProtocolDetails = LazyLoadRootTabPage(
   () => import('../../../views/Earn/pages/EarnProtocolDetails'),
 );
 
+const EarnLendingDetails = LazyLoadRootTabPage(
+  () => import('../../../views/Earn/pages/EarnLendingDetails'),
+);
+
 const BorrowReserveDetails = LazyLoadRootTabPage(
   () => import('../../../views/Borrow/pages/ReserveDetails'),
 );
+
+const BorrowHome = LazyLoadRootTabPage(
+  () => import('../../../views/Borrow/pages/BorrowHomePage'),
+);
+
+const EarnPositions = LazyLoadRootTabPage(
+  () => import('../../../views/Earn/pages/EarnPositions'),
+);
+
+// Loaded while the desktop Earn home points at what opens them, so a first
+// open renders at once instead of showing the route's loading screen
+export const preloadEarnPositions = () => EarnPositions.preload();
+export const preloadEarnProtocolDetails = () => EarnProtocolDetails.preload();
+export const preloadEarnLendingDetails = () => EarnLendingDetails.preload();
 
 export const earnRouters: ITabSubNavigatorConfig<any, any>[] = [
   {
     rewrite: '/',
     name: ETabEarnRoutes.EarnHome,
     component: EarnHome,
+    headerShown: !platformEnv.isNative,
+  },
+  {
+    name: ETabEarnRoutes.BorrowHome,
+    component: BorrowHome,
+    headerShown: !platformEnv.isNative,
+  },
+  {
+    name: ETabEarnRoutes.EarnPositions,
+    component: EarnPositions,
     headerShown: !platformEnv.isNative,
   },
   {
@@ -68,6 +126,16 @@ export const earnRouters: ITabSubNavigatorConfig<any, any>[] = [
     headerShown: !platformEnv.isNative,
   },
   {
+    name: ETabEarnRoutes.EarnHoldings,
+    component: EarnHoldings,
+    headerShown: !platformEnv.isNative,
+  },
+  {
+    name: ETabEarnRoutes.EarnLoans,
+    component: EarnLoans,
+    headerShown: !platformEnv.isNative,
+  },
+  {
     name: ETabEarnRoutes.EarnProtocolTokens,
     component: EarnProtocolTokens,
     headerShown: !platformEnv.isNative,
@@ -82,6 +150,11 @@ export const earnRouters: ITabSubNavigatorConfig<any, any>[] = [
     component: EarnProtocolDetails,
     exact: true,
     rewrite: '/earn/:network/:symbol/:provider',
+    headerShown: !platformEnv.isNative,
+  },
+  {
+    name: ETabEarnRoutes.EarnLendingDetails,
+    component: EarnLendingDetails,
     headerShown: !platformEnv.isNative,
   },
   {

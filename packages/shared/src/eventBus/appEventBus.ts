@@ -486,6 +486,7 @@ export interface IAppEventBusPayload {
     walletId?: string;
     walletType?: string;
   };
+  [EAppEventBusNames.HomeDefaultTokensUpdated]: undefined;
   [EAppEventBusNames.RefreshTokenList]:
     | undefined
     | {
@@ -506,6 +507,11 @@ export interface IAppEventBusPayload {
     accountId: string;
   };
   [EAppEventBusNames.RefreshHistoryList]: undefined;
+  [EAppEventBusNames.RiskApprovalsReviewed]: {
+    accountId: string;
+    networkId: string;
+    indexedAccountId?: string;
+  };
   [EAppEventBusNames.RefreshApprovalList]: undefined;
   [EAppEventBusNames.RefreshBookmarkList]: undefined;
   [EAppEventBusNames.InvalidateDiscoveryHomeBookmarksPrefetch]: undefined;
@@ -698,9 +704,11 @@ export interface IAppEventBusPayload {
   [EAppEventBusNames.ShowHardwareErrorDialog]: IHardwareErrorDialogPayload;
   [EAppEventBusNames.SwapPanelDismissKeyboard]: undefined;
   [EAppEventBusNames.HyperliquidDataUpdate]: {
+    receivedAt?: number;
     type: string;
     subType: ESubscriptionType;
     data: unknown;
+    displayOnly?: boolean;
   };
   [EAppEventBusNames.PerpsReferralBound]: { userAddress: string };
   [EAppEventBusNames.HyperliquidPublicTradesStatus]: {
@@ -821,6 +829,7 @@ export interface IAppEventBusPayload {
     orderId: string;
     status: 'success' | 'failed';
   };
+  [EAppEventBusNames.EarnFundingChanged]: { scope: string };
   [EAppEventBusNames.SwitchEarnMode]: {
     mode: 'earn' | 'borrow';
     switchType?: 'default' | 'tap';

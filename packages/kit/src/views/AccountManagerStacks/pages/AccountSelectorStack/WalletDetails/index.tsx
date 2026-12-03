@@ -6,8 +6,8 @@ import { type LayoutChangeEvent, type LayoutRectangle } from 'react-native';
 import { useDebouncedCallback } from 'use-debounce';
 
 import {
-  Alert,
   Button,
+  Notice,
   SectionList,
   SizableText,
   Stack,
@@ -46,6 +46,7 @@ import {
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import type { IAccountSelectorRouteParamsExtraConfig } from '@onekeyhq/shared/src/routes';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { swrKeys } from '@onekeyhq/shared/src/utils/swrCacheUtils';
 
@@ -62,6 +63,18 @@ import { AccountSearchBar } from './WalletDetailsHeader/AccountSearchBar';
 
 export interface IWalletDetailsProps {
   num: number;
+  // 'compact' is the list of an embedded selector: denser rows, no wallet
+  // header and no search.
+  variant?: 'default' | 'compact';
+  // Dismisses an embedded selector once an account is selected, in place of
+  // closing the account selector modal.
+  onAccountSelected?: () => void;
+  // The configuration of an embedded selector, which is not opened through
+  // the account selector route. Takes the place of the route params.
+  selectorParams?: Omit<
+    IAccountSelectorRouteParamsExtraConfig,
+    'hideNonBackedUpWallet'
+  >;
   wallet?: IDBWallet;
   device?: IDBDevice | undefined;
 }
@@ -81,7 +94,7 @@ function BotWalletDeactivatedBanner({ walletId }: { walletId: string }) {
   }
 
   return (
-    <Alert
+    <Notice
       fullBleed
       type="warning"
       title="该 Bot 钱包已停用"
@@ -90,26 +103,33 @@ function BotWalletDeactivatedBanner({ walletId }: { walletId: string }) {
   );
 }
 
-function WalletDetailsView({ num }: IWalletDetailsProps) {
+function WalletDetailsView({
+  num,
+  variant = 'default',
+  onAccountSelected,
+  selectorParams,
+}: IWalletDetailsProps) {
   const intl = useIntl();
   const { serviceAccountSelector } = backgroundApiProxy;
   const { selectedAccount } = useSelectedAccount({ num });
   const actions = useAccountSelectorActions();
   const listRef = useRef<ISortableSectionListRef<any> | null>(null);
   const route = useAccountSelectorRoute();
+  const params = selectorParams ?? route.params;
+  const compact = variant === 'compact';
   const selectedAccountRef =
     useRef<IAccountSelectorSelectedAccount>(selectedAccount);
   selectedAccountRef.current = selectedAccount;
 
-  const linkNetwork: boolean | undefined = route.params?.linkNetwork;
-  const linkNetworkId: string | undefined = route.params?.linkNetworkId;
+  const linkNetwork: boolean | undefined = params?.linkNetwork;
+  const linkNetworkId: string | undefined = params?.linkNetworkId;
   const linkNetworkDeriveType: IAccountDeriveTypes | undefined =
-    route.params?.linkNetworkDeriveType;
+    params?.linkNetworkDeriveType;
 
-  const isEditableRouteParams = route.params?.editable;
-  const keepAllOtherAccounts = route.params?.keepAllOtherAccounts;
-  const allowSelectEmptyAccount = route.params?.allowSelectEmptyAccount;
-  const hideAddress = route.params?.hideAddress;
+  const isEditableRouteParams = params?.editable;
+  const keepAllOtherAccounts = params?.keepAllOtherAccounts;
+  const allowSelectEmptyAccount = params?.allowSelectEmptyAccount;
+  const hideAddress = params?.hideAddress;
   const linkedNetworkId = useMemo(() => {
     if (linkNetworkId) {
       return linkNetworkId;
@@ -348,6 +368,7 @@ function WalletDetailsView({ num }: IWalletDetailsProps) {
   }, [reloadAccounts]);
 
   const headerHeightRef = useRef(0);
+  const rowHeight = compact ? 48 : 60;
 
   // Change the getItemLayout of SectionList to ref calculation, instead of state calculation, to avoid redraws
   const getItemLayout = useCallback(
@@ -364,10 +385,10 @@ function WalletDetailsView({ num }: IWalletDetailsProps) {
           layouts.push({ offset, length: 0, index: layouts.length });
           offset += 0;
           section.data.forEach(() => {
-            layouts.push({ offset, length: 60, index: layouts.length });
-            offset += 60;
+            layouts.push({ offset, length: rowHeight, index: layouts.length });
+            offset += rowHeight;
           });
-          const footerHeight = 60;
+          const footerHeight = compact && !isEditableRouteParams ? 0 : 60;
           layouts.push({ offset, length: footerHeight, index: layouts.length });
           offset += footerHeight;
         });
@@ -380,7 +401,7 @@ function WalletDetailsView({ num }: IWalletDetailsProps) {
 
       return getLayoutList()[index];
     },
-    [],
+    [compact, isEditableRouteParams, rowHeight],
   );
 
   const [listViewLayout, setListViewLayout] = useState<LayoutRectangle>({
@@ -453,7 +474,7 @@ function WalletDetailsView({ num }: IWalletDetailsProps) {
       );
       if (
         listViewLayout.height > 0 &&
-        itemIndex * 60 <= listViewLayout.height
+        itemIndex * rowHeight <= listViewLayout.height
       ) {
         return undefined;
       }
@@ -461,6 +482,7 @@ function WalletDetailsView({ num }: IWalletDetailsProps) {
     }
   }, [
     searchText,
+    rowHeight,
     isOthersUniversal,
     listViewLayout.height,
     sectionData,
@@ -541,7 +563,7 @@ function WalletDetailsView({ num }: IWalletDetailsProps) {
           </Stack>
         )}
         {isDeprecatedWallet ? (
-          <Alert
+          <Notice
             fullBleed
             type="warning"
             title={intl.formatMessage({
@@ -612,14 +634,16 @@ function WalletDetailsView({ num }: IWalletDetailsProps) {
     } else if (listViewLayout.height) {
       sectionListView = (
         <SectionList
-          useFlashList
+          // FlashList measures transformed widths during the desktop popover's
+          // enter animation. FlatList keeps these compact rows at layout width.
+          useFlashList={!compact || platformEnv.isNative}
           ref={listRef}
           // TODO performance
           onLayout={(e) => {
             e?.persist?.();
             handleLayoutCacheSet('list', () => handleLayoutForSectionList(e));
           }}
-          estimatedItemSize={60}
+          estimatedItemSize={rowHeight}
           initialScrollIndex={initialScrollIndex}
           getItemLayout={getItemLayout}
           keyExtractor={(item) =>
@@ -664,6 +688,9 @@ function WalletDetailsView({ num }: IWalletDetailsProps) {
           }) => (
             <AccountSelectorAccountListItem
               num={num}
+              compact={compact}
+              onAccountSelected={onAccountSelected}
+              createAddressDeriveType={usedDeriveType}
               linkedNetworkId={linkedNetworkId}
               item={item}
               section={section}
@@ -728,6 +755,8 @@ function WalletDetailsView({ num }: IWalletDetailsProps) {
     );
   }, [
     accountsCount,
+    compact,
+    rowHeight,
     actions,
     allowSelectEmptyAccount,
     createQrWallet,
@@ -753,10 +782,12 @@ function WalletDetailsView({ num }: IWalletDetailsProps) {
     listViewLayout.height,
     networkInfoMap,
     num,
+    onAccountSelected,
     searchText,
     sectionData,
     sectionDataOriginal?.length,
     selectedAccount,
+    usedDeriveType,
   ]);
 
   // Used to find out which deps cause redraws by binary search
@@ -816,14 +847,16 @@ function WalletDetailsView({ num }: IWalletDetailsProps) {
       pb={Math.max(bottom, 8)}
       testID={AccountManagerTestIDs.accountList}
     >
-      <WalletDetailsHeader
-        wallet={focusedWalletInfo?.wallet}
-        device={focusedWalletInfo?.device}
-        editable={editable}
-        linkedNetworkId={linkedNetworkId}
-        num={num}
-        title={title}
-      />
+      {compact ? null : (
+        <WalletDetailsHeader
+          wallet={focusedWalletInfo?.wallet}
+          device={focusedWalletInfo?.device}
+          editable={editable}
+          linkedNetworkId={linkedNetworkId}
+          num={num}
+          title={title}
+        />
+      )}
 
       {focusedWalletInfo?.wallet?.id &&
       accountUtils.isBotWallet({ walletId: focusedWalletInfo.wallet.id }) ? (
@@ -832,7 +865,7 @@ function WalletDetailsView({ num }: IWalletDetailsProps) {
 
       {platformEnv.isWebDappMode &&
       accountUtils.isHwWallet({ walletId: focusedWalletInfo?.wallet?.id }) ? (
-        <Alert
+        <Notice
           type="warning"
           title={intl.formatMessage({
             id: ETranslations.global_web_access_for_hardware_wallet_disconnected,
@@ -846,7 +879,8 @@ function WalletDetailsView({ num }: IWalletDetailsProps) {
         <HiddenWalletRememberSwitch wallet={focusedWalletInfo?.wallet} />
       ) : null}
 
-      {!platformEnv.isWebDappMode &&
+      {!compact &&
+      !platformEnv.isWebDappMode &&
       !isMockedStandardHwWallet &&
       sectionDataOriginal?.length &&
       focusedWalletInfo?.wallet?.id ? (

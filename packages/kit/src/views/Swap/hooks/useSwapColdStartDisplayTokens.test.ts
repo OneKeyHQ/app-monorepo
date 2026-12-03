@@ -8,6 +8,7 @@ import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
 
 import {
+  SWAP_INITIAL_SELECTION_WAIT_MS,
   getSwapBalanceDisplayEntryFromGlobalSnapshot,
   getSwapColdStartDisplayTokensFromGlobalSnapshot,
   getSwapDefaultSelectedTokensFromGlobalHomeSnapshot,
@@ -816,7 +817,7 @@ describe('useSwapColdStartDisplayTokens configuration readiness', () => {
       );
       expect(result.current.fromTokenState.status).toBe('loading');
       expect(result.current.toTokenState.status).toBe('loading');
-      act(() => jest.advanceTimersByTime(2000));
+      act(() => jest.advanceTimersByTime(SWAP_INITIAL_SELECTION_WAIT_MS));
       expect(result.current.fromTokenState.status).toBe('empty');
       expect(result.current.toTokenState.status).toBe('empty');
       rerender({

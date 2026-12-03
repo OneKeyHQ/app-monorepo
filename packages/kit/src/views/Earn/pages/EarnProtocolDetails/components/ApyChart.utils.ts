@@ -5,6 +5,7 @@ export type IApyChartHistoryItem = {
 };
 
 export type IApyChartTimePeriod = '1h' | '1d' | '1w' | 'max';
+export type IDesktopApyRange = '1w' | '1m' | '3m' | '1y';
 
 type IChartPoint = { timestamp: number };
 type INormalizedApyHistoryItem = { timestamp: number; apy: number };
@@ -16,6 +17,13 @@ const ONE_DAY_MS = 24 * ONE_HOUR_MS;
 const SEVEN_DAYS_MS = 7 * ONE_DAY_MS;
 const THIRTY_DAYS_MS = 30 * ONE_DAY_MS;
 const ONE_YEAR_MS = 365 * ONE_DAY_MS;
+const DESKTOP_RANGE_DAYS: Record<IDesktopApyRange, number> = {
+  '1w': 7,
+  '1m': 30,
+  '3m': 90,
+  '1y': 365,
+};
+const MAX_DESKTOP_CHART_VALUE = Number.MAX_SAFE_INTEGER / 100;
 
 function normalizeHistoryWithGaps(
   history?: IApyChartHistoryItem[] | null,
@@ -41,6 +49,88 @@ function normalizeHistory(
 ): INormalizedApyHistoryItem[] {
   return normalizeHistoryWithGaps(history).filter(
     (item): item is INormalizedApyHistoryItem => item.apy !== null,
+  );
+}
+
+export function buildDesktopApyRange({
+  primary,
+  secondary,
+  range,
+  now,
+}: {
+  primary?: IApyChartHistoryItem[] | null;
+  secondary?: IApyChartHistoryItem[] | null;
+  range: IDesktopApyRange;
+  now: number;
+}): {
+  primary: INormalizedApyHistoryItem[];
+  secondary: IApyChartGapPoint[];
+} {
+  const start = now - DESKTOP_RANGE_DAYS[range] * ONE_DAY_MS;
+  const normalizeDesktop = (
+    history: IApyChartHistoryItem[] | null | undefined,
+    end: number,
+  ) => {
+    const bySecond = new Map<number, IApyChartGapPoint>();
+    const points = normalizeHistoryWithGaps(
+      history?.map((item) => ({
+        ...item,
+        apy:
+          typeof item.apy === 'string' && item.apy.trim()
+            ? item.apy
+            : undefined,
+      })),
+    ).filter((point) => point.timestamp >= start && point.timestamp <= end);
+    for (const point of points) {
+      const second = Math.floor(point.timestamp / 1000);
+      const value =
+        point.apy !== null && Math.abs(point.apy) <= MAX_DESKTOP_CHART_VALUE
+          ? point.apy
+          : null;
+      const previous = bySecond.get(second);
+      if (!previous) {
+        bySecond.set(second, { ...point, apy: value });
+      } else if (
+        previous.apy === null ||
+        value === null ||
+        (previous.timestamp === point.timestamp && previous.apy !== value)
+      ) {
+        bySecond.set(second, { timestamp: point.timestamp, apy: null });
+      } else {
+        bySecond.set(second, { ...point, apy: value });
+      }
+    }
+    return [...bySecond.values()];
+  };
+  const primaryPoints = normalizeDesktop(primary, now).filter(
+    (point): point is INormalizedApyHistoryItem => point.apy !== null,
+  );
+  const lastPrimary = primaryPoints.at(-1)?.timestamp;
+  const secondaryPoints: IApyChartGapPoint[] =
+    lastPrimary === undefined ? [] : normalizeDesktop(secondary, lastPrimary);
+  return { primary: primaryPoints, secondary: secondaryPoints };
+}
+
+export function didDesktopRangeMembershipChange({
+  histories,
+  range,
+  previousNow,
+  nextNow,
+}: {
+  histories: (IApyChartHistoryItem[] | null | undefined)[];
+  range: IDesktopApyRange;
+  previousNow: number;
+  nextNow: number;
+}) {
+  const windowMs = DESKTOP_RANGE_DAYS[range] * ONE_DAY_MS;
+  return histories.some((history) =>
+    history?.some(({ timestamp }) => {
+      const point = Number(timestamp);
+      if (!Number.isFinite(point)) return false;
+      const wasInside = point >= previousNow - windowMs && point <= previousNow;
+      const isInside = point >= nextNow - windowMs && point <= nextNow;
+      return wasInside !== isInside;
+    }),
   );
 }
 

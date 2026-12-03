@@ -11,6 +11,7 @@ import {
   TradingViewChartModeSelect,
   TradingViewChartModeSelectContext,
 } from './TradingViewChartControls';
+import { TradingViewDesktopChartToolsContext } from './TradingViewDesktopChartToolsContext';
 
 const mockWorkspaceSelect = {
   value: 'depth',
@@ -22,6 +23,11 @@ const mockWorkspaceSelect = {
   onChange: jest.fn(),
 };
 const mockSelectTriggerPress = jest.fn();
+const HOST_CHART_TOOLS = (
+  <button data-testid="host-chart-tools" type="button">
+    Host tools
+  </button>
+);
 const mockTradingViewNativeIntervalSelector = jest.fn<null, [unknown]>(
   () => null,
 );
@@ -104,6 +110,7 @@ jest.mock('@onekeyhq/components', () => ({
     h,
     justifyContent,
     minHeight,
+    mr,
     pb,
     pt,
     py,
@@ -118,6 +125,7 @@ jest.mock('@onekeyhq/components', () => ({
     h?: number | string;
     justifyContent?: string;
     minHeight?: number;
+    mr?: number;
     pb?: string;
     pt?: string;
     py?: string;
@@ -126,6 +134,7 @@ jest.mock('@onekeyhq/components', () => ({
   }) => (
     <div
       data-bg={bg}
+      data-mr={mr}
       data-border-bottom-color={borderBottomColor}
       data-border-bottom-width={borderBottomWidth}
       data-flex-shrink={flexShrink}
@@ -459,6 +468,30 @@ describe('TradingView chart controls', () => {
     ).toBeNull();
   });
 
+  it('extends only the mobile fullscreen row into a clear trailing inset', () => {
+    const { rerender } = render(
+      <TradingViewChartControls
+        {...BASE_PROPS}
+        fullscreenHeader={<span>Token</span>}
+        isFullscreen
+        clearTrailingInset={62}
+        onFullscreenToggle={jest.fn()}
+      />,
+    );
+    const row = () => screen.getByTestId('trading-view-chart-controls');
+    // The exit control at the row's end moves with the indicator rail.
+    expect(row().getAttribute('data-mr')).toBe('-62');
+
+    rerender(
+      <TradingViewChartControls
+        {...BASE_PROPS}
+        clearTrailingInset={62}
+        onFullscreenToggle={jest.fn()}
+      />,
+    );
+    expect(row().hasAttribute('data-mr')).toBe(false);
+  });
+
   it('widens regular mobile interval preferences once the interval area fits six', () => {
     render(<TradingViewChartControls {...BASE_PROPS} />);
     expect(mockTradingViewNativeIntervalSelector).toHaveBeenLastCalledWith(
@@ -662,5 +695,57 @@ describe('TradingView chart controls', () => {
     expect(closeArea.getAttribute('data-pr')).toBe('$2');
     fireEvent.click(closeArea);
     expect(handleClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows host chart tools after the indicators in the desktop row only', () => {
+    const { unmount } = render(
+      <TradingViewDesktopChartToolsContext.Provider value={HOST_CHART_TOOLS}>
+        <TradingViewChartControls
+          {...BASE_PROPS}
+          layoutMode="desktop"
+          hasVisibleIndicators
+          settingsEnabled
+        />
+      </TradingViewDesktopChartToolsContext.Provider>,
+    );
+
+    const tools = screen.getByTestId('host-chart-tools');
+    expect(
+      screen.getByTestId('trading-view-chart-ready-controls').contains(tools),
+    ).toBe(true);
+    expect(
+      Array.from(tools.parentElement?.children ?? []).map((item) =>
+        item.getAttribute('data-testid'),
+      ),
+    ).toEqual([
+      'trading-view-native-indicators-trigger',
+      'host-chart-tools',
+      'trading-view-native-chart-settings-trigger',
+    ]);
+    unmount();
+
+    render(
+      <TradingViewDesktopChartToolsContext.Provider value={HOST_CHART_TOOLS}>
+        <TradingViewChartControls {...BASE_PROPS} layoutMode="mobile" />
+      </TradingViewDesktopChartToolsContext.Provider>,
+    );
+    expect(screen.queryByTestId('host-chart-tools')).toBeNull();
+  });
+
+  it('keeps a desktop row that only has host chart tools', () => {
+    renderChartControls({ layoutMode: 'desktop' });
+    expect(screen.queryByTestId('trading-view-chart-controls')).toBeNull();
+
+    render(
+      <TradingViewDesktopChartToolsContext.Provider value={HOST_CHART_TOOLS}>
+        <TradingViewChartControls
+          {...BASE_PROPS}
+          layoutMode="desktop"
+          hasVisibleControls={false}
+          hasVisibleIntervalSelector={false}
+        />
+      </TradingViewDesktopChartToolsContext.Provider>,
+    );
+    expect(screen.getByTestId('host-chart-tools')).toBeTruthy();
   });
 });

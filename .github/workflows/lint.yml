@@ -3,14 +3,11 @@ name: 01-lint
 on:
   pull_request:
     branches:
-      - onekey
       - x
       - hotfix/*
       - release/*
-  push:
-    branches:
-      - onekey
-      - x
+  schedule:
+    - cron: '17 17 * * *'
 
 # Cancel a currently running workflow from the same PR/branch/tag
 # when a new workflow is triggered
@@ -122,7 +119,7 @@ jobs:
         env:
           NODE_OPTIONS: '--max_old_space_size=4096'
           # Pull requests spellcheck only the files they change (or everything
-          # when cspell inputs change); pushes always spellcheck every file.
+          # when cspell inputs change); branch runs spellcheck every file.
           ONEKEY_CSPELL_DIFF_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
         run: |
           mkdir -p ci-ai
@@ -146,8 +143,8 @@ jobs:
         run: >-
           node --test
           development/scripts/command-batches.node-test.js
-          development/scripts/check-bloat.test.mjs
           development/scripts/fonts-sync.node-test.js
+          development/scripts/review-score-gate.node-test.js
           development/scripts/run-ios-account-switch-heating-repro.node-test.js
           development/scripts/tamagui-animation-initial-style.node-test.js
           development/lint/eslint.node-test.js
@@ -187,3 +184,13 @@ jobs:
       - name: Unmount dependency image
         if: always() && steps.dependencies.outcome != 'skipped'
         run: python3 .github/scripts/ci-dependencies.py cleanup
+
+  notify-failure:
+    needs: lint
+    if: failure() && github.event_name == 'schedule'
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/ci-failure-issue.yml
+    with:
+      check: lint

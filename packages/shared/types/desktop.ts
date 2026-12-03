@@ -115,7 +115,7 @@ export type IDesktopApiLegacy = IDesktopApiGlobal & {
   ) => void;
   stopServer: () => void;
   setSystemIdleTime: (idleTime: number, cb?: () => void) => void;
-  testCrash: () => void;
+  testCrash?: () => void;
   nobleBle: INobleBleApi;
   /** Privacy-chain node requests from the main process (no renderer CORS). */
   fetchStream: IFetchStreamRequester;
@@ -238,3 +238,53 @@ export type IDesktopStoreMap = {
   [EDesktopStoreKeys.BootFailAppVersion]: string;
   [EDesktopStoreKeys.NetworkThrottle]: IDesktopStoreNetworkThrottle;
 };
+
+export type IMenuItemType = 'normal' | 'separator' | 'submenu';
+
+export type IMenuItemRole =
+  | 'about'
+  | 'hide'
+  | 'unhide'
+  | 'quit'
+  | 'undo'
+  | 'redo'
+  | 'cut'
+  | 'copy'
+  | 'paste'
+  | 'delete'
+  | 'selectall'
+  | 'reload'
+  | 'forcereload'
+  | 'toggledevtools'
+  | 'resetzoom'
+  | 'zoomin'
+  | 'zoomout'
+  | 'togglefullscreen'
+  | 'minimize'
+  | 'zoom'
+  | 'front'
+  | 'help';
+
+export interface IMenuItem {
+  label: string;
+  submenu: IMenu | null;
+  type: IMenuItemType;
+  role: IMenuItemRole | null;
+  accelerator: string | null;
+  icon: string | null;
+  // cspell:ignore sublabel
+  sublabel: string;
+  toolTip: string;
+  enabled: boolean;
+  visible: boolean;
+  checked: boolean;
+  acceleratorWorksWhenHidden: boolean;
+  registerAccelerator: boolean;
+  commandId: number;
+  userAccelerator: string | null;
+}
+
+export interface IMenu {
+  groupsMap: Record<string, unknown>;
+  items: IMenuItem[];
+}

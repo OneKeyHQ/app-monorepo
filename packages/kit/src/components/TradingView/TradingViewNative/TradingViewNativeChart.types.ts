@@ -3,6 +3,10 @@ import type { RefObject } from 'react';
 import type { IMarketTokenKLineDataPoint } from '@onekeyhq/shared/types/marketV2';
 import type { ITradingViewNativeChartSettings } from '@onekeyhq/shared/types/tradingViewNative';
 
+import type {
+  ITradingViewNativeCompareLegendAction,
+  ITradingViewNativeCompareSymbol,
+} from './compare/types';
 import type { IDrawingHistoryLoader } from './drawings/drawingHistory';
 import type { ITradingViewNativeChartRuntime } from './native/chartRuntime';
 import type {
@@ -14,13 +18,14 @@ import type {
   ITradingViewNativePriceSelection,
   ITradingViewNativeReferenceLineAction,
 } from './types';
+import type { ITradingViewNativeCompareRenderSeries } from './utils/chartCompare';
 import type {
   ITradingViewNativeIndicatorSeries,
   ITradingViewNativeSubIndicator,
 } from './utils/chartIndicators';
 import type {
   ITradingViewNativeViewportRequest,
-  ITradingViewNativeVisiblePointRange,
+  ITradingViewNativeVisiblePointRangeChange,
 } from './utils/chartViewport';
 import type { ITradingViewNativeSubIndicatorRenderPane } from './utils/subIndicatorRender';
 import type { SharedValue } from 'react-native-reanimated';
@@ -51,6 +56,16 @@ export interface ITradingViewNativeChartProps {
   chartSettings: ITradingViewNativeChartSettings;
   chartType: ITradingViewNativeChartType;
   chartPictureVersion: number;
+  /** Symbols compared on the main chart. Desktop layouts only. */
+  compareSeries?: readonly ITradingViewNativeCompareRenderSeries[];
+  /** The main series' name on its price label while symbols are compared. */
+  compareMainSeriesLabel?: string;
+  /** Every compared symbol, also those in panes of their own. */
+  compareSymbols?: readonly ITradingViewNativeCompareSymbol[];
+  /** Hover actions of a compared symbol's legend row. */
+  onCompareLegendAction?: (
+    action: ITradingViewNativeCompareLegendAction,
+  ) => void;
   currentPriceLabel: string;
   priceAxisDecimalPlaces?: number;
   priceDecimalPlaces?: number;
@@ -62,12 +77,15 @@ export interface ITradingViewNativeChartProps {
   indicatorSeries: ITradingViewNativeIndicatorSeries[];
   indicatorSeriesSettingsKey: string;
   initialRightOffset?: ITradingViewNativeInitialRightOffset;
+  initialZoomScale?: number;
+  defaultPriceRangeScale?: number;
   isSwitchingInterval: boolean;
   isMobileLayout?: boolean;
   resizesWithSubIndicatorPanes?: boolean;
   locale: string;
   priceAxisFontSize?: number;
   priceAxisTickCount?: number;
+  marketDetailLayout?: boolean;
   showLegend?: boolean;
   /**
    * Draws the candle's price row of the legend. Without it the legend keeps
@@ -84,7 +102,7 @@ export interface ITradingViewNativeChartProps {
   ) => void;
   onViewportRequestApplied?: (requestId: number) => void;
   onVisiblePointRangeChange?: (
-    range: ITradingViewNativeVisiblePointRange,
+    range: ITradingViewNativeVisiblePointRangeChange,
   ) => void;
   candleLabels: ITradingViewNativeCandleLabels;
   points: IMarketTokenKLineDataPoint[];

@@ -93,7 +93,7 @@ struct MarketLockScreenChartWidget: Widget {
 @available(iOS 17.0, *)
 struct MarketHomeWidgetProvider: AppIntentTimelineProvider {
   let isWatchlist: Bool
-  func placeholder(in context: Context) -> MarketWidgetEntry { .placeholder(isWatchlist: isWatchlist) }
+  func placeholder(in context: Context) -> MarketWidgetEntry { .preview(isWatchlist: isWatchlist) }
   private func boundID(_ configuration: MarketWidgetInstanceIntent, preview: Bool) -> UUID? {
     guard !preview, let id = configuration.instanceID else { return nil }
     let binding = MarketWidgetInstanceBinding(id: id, kind: isWatchlist ? .list : .single)
@@ -106,7 +106,8 @@ struct MarketHomeWidgetProvider: AppIntentTimelineProvider {
     }
   }
   func snapshot(for configuration: MarketWidgetInstanceIntent, in context: Context) async -> MarketWidgetEntry {
-    .snapshot(isWatchlist: isWatchlist, instanceID: boundID(configuration, preview: context.isPreview))
+    if context.isPreview { return .preview(isWatchlist: isWatchlist) }
+    return await .loadedSnapshot(isWatchlist: isWatchlist, instanceID: boundID(configuration, preview: false))
   }
   func timeline(for configuration: MarketWidgetInstanceIntent, in context: Context) async -> Timeline<MarketWidgetEntry> {
     await MarketWidgetEntry.timeline(isWatchlist: isWatchlist, instanceID: boundID(configuration, preview: context.isPreview))
@@ -189,8 +190,10 @@ struct MarketWidgetView: View {
   @ViewBuilder private var content: some View {
     if entry.isWatchlist {
       VStack(alignment: .leading, spacing: 0) {
-        header.padding(.bottom, 4)
-        if entry.rows.isEmpty { emptyState }
+        let needsRetry = !entry.rows.isEmpty && entry.rows.allSatisfy { $0.failed || $0.quote == nil }
+        header(lastQuoteDate: needsRetry ? entry.rows.compactMap(\.priceDate).max() : nil).padding(.bottom, 4)
+        if needsRetry { retryState }
+        else if entry.rows.isEmpty { emptyState }
         else {
           ForEach(Array(entry.rows.enumerated()), id: \.offset) { index, row in
             if let url = row.asset.detailURL {
@@ -206,37 +209,53 @@ struct MarketWidgetView: View {
       .padding(.vertical, 8)
     } else {
       VStack(alignment: .leading, spacing: 0) {
-        header
-        if let row = entry.rows.first {
-          MarketWidgetTokenIcon(asset: row.quote?.asset ?? row.asset, size: 32)
+        let row = entry.rows.first
+        let needsRetry = row.map { $0.failed || $0.quote == nil } ?? false
+        header(lastQuoteDate: needsRetry ? row?.priceDate : nil)
+        if needsRetry {
+          retryState
+        } else if let row {
+          MarketWidgetTokenIcon(asset: row.quote?.asset ?? row.asset, size: 32, isPreview: entry.isGalleryPreview)
             .padding(.top, 17)
           Spacer(minLength: 10)
-          HStack(alignment: .firstTextBaseline, spacing: 2) {
-            Text(row.quote?.asset.displaySymbol ?? row.asset.displaySymbol)
-              .font(.system(size: 14, weight: .medium)).lineLimit(1)
-            change(row.quote?.change24h, size: 13, isStock: row.asset.kind == .stock)
-            Spacer(minLength: 0)
-            if row.failed { Image(systemName: "exclamationmark.circle").font(.system(size: 10)).foregroundStyle(secondary) }
+          VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+              Text(row.quote?.asset.displaySymbol ?? row.asset.displaySymbol)
+                .font(.system(size: 14, weight: .medium)).lineLimit(1)
+              change(row.quote?.change24h, size: 13, isStock: row.asset.kind == .stock)
+                .layoutPriority(1)
+              Spacer(minLength: 0)
+            }
+            quotePrice(row.quote?.price, size: 28, minimumScaleFactor: 0.5)
+              .accessibilityLabel(localized("market_widget_usd_price__desc", arguments: [price(row.quote?.price, currency: false)]))
           }
-          Text(price(row.quote?.price)).font(.system(size: 28, weight: .semibold))
-            .minimumScaleFactor(0.5).lineLimit(1).monospacedDigit()
-            .accessibilityLabel(localized("market_widget_usd_price__desc", arguments: [price(row.quote?.price, currency: false)]))
         } else { emptyState }
       }
       .padding(17)
     }
   }
 
-  private var header: some View {
+  private func header(lastQuoteDate: Date? = nil) -> some View {
     HStack(spacing: 10) {
-      Text(localized(!entry.isWatchlist && entry.rows.first?.quote?.marketClosed == true
-        ? "market_widget_market_closed__title" : entry.isWatchlist ? "market_widget_list__title"
-        : entry.manualSelection ? "market_widget_single__title"
-        : entry.source == .hot ? "market_widget_hot_coins__title" : "market_widget_watchlist__title"))
-        .font(.system(size: 12, weight: .medium)).foregroundStyle(secondary)
-        .lineLimit(1).minimumScaleFactor(0.65)
-        .allowsTightening(true)
-        .frame(maxWidth: .infinity, alignment: .leading)
+      Group {
+        if let lastQuoteDate, !entry.isWatchlist {
+          Text(lastQuoteDate, format: .dateTime.month().day().hour().minute())
+        } else {
+          Text(localized(!entry.isWatchlist && entry.rows.first?.quote?.marketClosed == true
+            ? "market_widget_market_closed__title" : entry.isWatchlist ? "market_widget_list__title"
+            : entry.manualSelection ? "market_widget_single__title"
+            : entry.source == .hot ? "market_widget_hot_coins__title" : "market_widget_watchlist__title"))
+        }
+      }
+      .font(.system(size: 12, weight: .medium)).foregroundStyle(secondary)
+      .lineLimit(1).minimumScaleFactor(0.65)
+      .allowsTightening(true)
+      .frame(maxWidth: .infinity, alignment: entry.isWatchlist || lastQuoteDate == nil ? .leading : .trailing)
+      if let lastQuoteDate, entry.isWatchlist {
+        Text(lastQuoteDate, format: .dateTime.month().day().hour().minute())
+          .font(.system(size: 11, weight: .medium)).foregroundStyle(secondary)
+          .lineLimit(1).minimumScaleFactor(0.65)
+      }
       if let number = entry.instanceNumber {
         Text(verbatim: "#\(number)")
           .font(.system(size: 11, weight: .medium)).monospacedDigit()
@@ -286,12 +305,21 @@ struct MarketWidgetView: View {
     }.frame(maxWidth: .infinity, alignment: .leading)
   }
 
+  private var retryState: some View {
+    VStack(spacing: 8) {
+      Text(localized("wallet.price_unavailable")).font(.system(size: 14, weight: .semibold))
+      Text(localized("market_widget_open_retry__msg")).font(.system(size: 12)).foregroundStyle(secondary)
+    }
+    .multilineTextAlignment(.center)
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+
   private func listRow(_ row: MarketWidgetRow) -> some View {
     let asset = row.quote?.asset ?? row.asset
     return GeometryReader { geometry in
       HStack(spacing: 0) {
         HStack(spacing: 17) {
-          MarketWidgetTokenIcon(asset: asset, size: 32)
+          MarketWidgetTokenIcon(asset: asset, size: 32, isPreview: entry.isGalleryPreview)
           VStack(alignment: .leading, spacing: 1) {
             Text(asset.displaySymbol).font(.system(size: 14, weight: .medium)).lineLimit(1)
             Text(row.quote?.marketClosed == true ? localized("market_widget_market_closed__title") : asset.name)
@@ -311,11 +339,13 @@ struct MarketWidgetView: View {
           : localized(row.quote?.plotPoints != nil ? "market_widget_chart__desc" : "market_widget_chart_unavailable__msg"))
         Spacer(minLength: 6)
         VStack(alignment: .trailing, spacing: 0) {
-          Text(price(row.quote?.price)).font(.system(size: 14, weight: .medium))
-            .monospacedDigit().lineLimit(1).minimumScaleFactor(0.65)
-          HStack(spacing: 3) {
-            if row.failed { Image(systemName: "exclamationmark.circle").font(.system(size: 9)).foregroundStyle(secondary) }
+          quotePrice(row.quote?.price, size: 14, minimumScaleFactor: 0.65)
+          if row.quote != nil {
             change(row.quote?.change24h, size: 12, isStock: asset.kind == .stock)
+              .accessibilityHidden(row.cacheDate(at: entry.date) != nil)
+          }
+          if row.cacheDate(at: entry.date) != nil || row.quote == nil {
+            quoteStatus(row, size: 9)
           }
         }
         .padding(.trailing, 1)
@@ -327,8 +357,35 @@ struct MarketWidgetView: View {
     .accessibilityElement(children: .combine)
   }
 
+  @ViewBuilder private func quoteStatus(_ row: MarketWidgetRow, size: CGFloat) -> some View {
+    if let date = row.priceDate {
+      HStack(spacing: 3) {
+        Image(systemName: row.cacheDate(at: entry.date) != nil ? "exclamationmark.circle" : "clock")
+        Text(date, format: .dateTime.month().day().hour().minute())
+      }
+      .font(.system(size: size)).foregroundStyle(secondary)
+      .lineLimit(1).minimumScaleFactor(0.7)
+      .accessibilityLabel(quoteStatusAccessibilityLabel(row, date: date))
+    } else if row.failed {
+      Text(localized("wallet.price_unavailable"))
+        .font(.system(size: size)).foregroundStyle(secondary).lineLimit(1).minimumScaleFactor(0.7)
+    }
+  }
+
+  func quoteStatusAccessibilityLabel(_ row: MarketWidgetRow, date: Date) -> String {
+    localized(row.cacheDate(at: entry.date) != nil
+      ? "market_widget_quote_cached__desc" : "market_widget_quote__desc",
+      arguments: [row.asset.displaySymbol, price(row.quote?.price, currency: false), formattedChange(row.quote?.change24h)])
+      + " " + date.formatted(date: .abbreviated, time: .shortened)
+  }
+
   private func localized(_ key: String, arguments: [CVarArg] = []) -> String {
     MarketWidgetLocalization.text(key, locale: locale, arguments: arguments)
+  }
+
+  private func quotePrice(_ value: String?, size: CGFloat, minimumScaleFactor: CGFloat) -> some View {
+    Text(price(value)).font(.system(size: size, weight: .medium))
+      .monospacedDigit().lineLimit(1).minimumScaleFactor(minimumScaleFactor)
   }
 
   private func price(_ text: String?, currency: Bool = true) -> String {
@@ -347,14 +404,18 @@ struct MarketWidgetView: View {
     return green ? Color(red: 0.18, green: 0.74, blue: 0.54) : Color(red: 0.97, green: 0.27, blue: 0.39)
   }
 
-  private func change(_ text: String?, size: CGFloat, isStock: Bool = false) -> some View {
+  private func formattedChange(_ text: String?) -> String {
     let number = MarketWidgetQuote.decimal(text)
     let formatter = NumberFormatter()
     formatter.locale = locale
     formatter.minimumFractionDigits = 2
     formatter.maximumFractionDigits = 2
-    let label = number.flatMap { formatter.string(from: NSDecimalNumber(decimal: $0)) }
+    return number.flatMap { formatter.string(from: NSDecimalNumber(decimal: $0)) }
       .map { "\((number ?? 0) >= 0 ? "+" : "")\($0)%" } ?? "—"
+  }
+
+  private func change(_ text: String?, size: CGFloat, isStock: Bool = false) -> some View {
+    let label = formattedChange(text)
     return Text(label).font(.system(size: size, weight: .medium)).monospacedDigit()
       .foregroundStyle(changeColor(text)).lineLimit(1).minimumScaleFactor(0.75)
       .accessibilityLabel(isStock ? label : localized("market_widget_change__desc", arguments: [label]))
@@ -364,9 +425,12 @@ struct MarketWidgetView: View {
 struct MarketWidgetTokenIcon: View {
   let asset: MarketWidgetAsset
   let size: CGFloat
+  var isPreview = false
   var body: some View {
     Group {
-      if let data = MarketWidgetStore().icon(for: asset), let image = UIImage(data: data) {
+      if isPreview, let name = asset.previewIconName {
+        Image(name).resizable().scaledToFit()
+      } else if let data = MarketWidgetStore().icon(for: asset), let image = UIImage(data: data) {
         Image(uiImage: image).resizable().scaledToFit()
       } else {
         Image(systemName: "circle.hexagongrid.fill").resizable().scaledToFit()
