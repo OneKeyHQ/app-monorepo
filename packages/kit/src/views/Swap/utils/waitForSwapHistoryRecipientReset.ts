@@ -71,12 +71,13 @@ export function waitForSwapHistoryRecipientReset({
 export function resetSwapHistoryRecipient(storeName?: EJotaiContextStoreNames) {
   if (storeName === EJotaiContextStoreNames.swapStockFunding) {
     const store = jotaiContextStore.getOrCreateStore({ storeName });
-    store.set(swapToAnotherAccountAddressAtom(), {
+    store.set(swapToAnotherAccountAddressAtom(), (prev) => ({
+      ...prev,
       enabled: false,
       address: undefined,
       networkId: undefined,
       accountInfo: undefined,
-    });
+    }));
     return { promise: Promise.resolve(true), cancel: () => {}, scoped: true };
   }
   return {

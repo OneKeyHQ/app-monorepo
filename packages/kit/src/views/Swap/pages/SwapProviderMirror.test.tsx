@@ -9,6 +9,7 @@ import {
   EJotaiContextStoreNames,
   settingsAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { jotaiDefaultStore } from '@onekeyhq/kit-bg/src/states/jotai/utils/jotaiDefaultStore';
 import { CONTEXT_ATOM_COLD_START_CACHE_KEYS } from '@onekeyhq/shared/src/consts/jotaiConsts';
 import { swapDefaultSetTokens } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
@@ -24,6 +25,7 @@ import {
   swapToAnotherAccountAddressAtom,
   swapToTokenAmountAtom,
   swapTypeSwitchAtom,
+  useSwapRecipientAddressSetting,
   useSwapToAnotherAccountSwitch,
 } from '../../../states/jotai/contexts/swap/atoms';
 import { prepareMarketSwapEntry } from '../../../states/jotai/contexts/swap/prepareSwapProEntry';
@@ -36,7 +38,11 @@ import { SwapProviderMirror } from './SwapProviderMirror';
 import { SwapModalRootProvider } from './SwapRootProvider';
 
 const mockSetSettings = jest.fn();
-const mockSettings = { swapToAnotherAccountSwitchOn: true };
+const mockSettings = {
+  swapToAnotherAccountSwitchOn: true,
+  swapEnableRecipientAddress: true,
+  swapIncognitoMode: false,
+};
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   ...jest.requireActual<
     typeof import('@onekeyhq/kit-bg/src/states/jotai/atoms')
@@ -292,6 +298,82 @@ describe('Market modal initial token selection', () => {
     );
   });
 
+  it.each([false, true])(
+    'keeps the stock recipient visible and selected when funding changes its setting (privacy mode %s)',
+    (swapIncognitoMode) => {
+      const globalSettings = settingsAtom.atom();
+      const originalSettings = jotaiDefaultStore.get(globalSettings);
+      const storeName = EJotaiContextStoreNames.swapStockFunding;
+      const stockStore = jotaiContextStore.getOrCreateStore({
+        storeName: modalStore,
+      });
+      const stockRecipient = {
+        address: 'stock-recipient',
+        networkId: payToken.networkId,
+        accountInfo: undefined,
+      };
+      stockStore.set(swapToAnotherAccountAddressAtom(), stockRecipient);
+      jotaiDefaultStore.set(globalSettings, (prev) => ({
+        ...prev,
+        ...mockSettings,
+        swapIncognitoMode,
+      }));
+      mockSettings.swapIncognitoMode = swapIncognitoMode;
+      mockSetSettings.mockClear();
+      function useRecipientControls() {
+        return {
+          setting: useSwapRecipientAddressSetting(),
+          recipient: useSwapToAnotherAccountSwitch(),
+        };
+      }
+      function StockWrapper({ children }: PropsWithChildren) {
+        return (
+          <SwapProviderMirror storeName={modalStore}>
+            {children}
+          </SwapProviderMirror>
+        );
+      }
+      function FundingWrapper({ children }: PropsWithChildren) {
+        return (
+          <SwapProviderMirror
+            storeName={storeName}
+            initialSelectedTokensOnInit={{ toToken: payToken }}
+          >
+            {children}
+          </SwapProviderMirror>
+        );
+      }
+      try {
+        const stock = renderHook(useRecipientControls, {
+          wrapper: StockWrapper,
+        });
+        const funding = renderHook(useRecipientControls, {
+          wrapper: FundingWrapper,
+        });
+        expect(funding.result.current.setting[0]).toBe(true);
+        act(() => funding.result.current.recipient[1](true));
+        act(() => funding.result.current.setting[1](false));
+        expect(funding.result.current.setting[0]).toBe(false);
+        expect(funding.result.current.recipient[0]).toBe(swapIncognitoMode);
+        stock.rerender();
+        expect(stock.result.current.setting[0]).toBe(true);
+        expect(stock.result.current.recipient[0]).toBe(true);
+        expect(stockStore.get(swapToAnotherAccountAddressAtom())).toEqual(
+          stockRecipient,
+        );
+        act(() => funding.result.current.setting[1](true));
+        expect(funding.result.current.setting[0]).toBe(true);
+        expect(mockSetSettings).not.toHaveBeenCalled();
+        expect(
+          jotaiDefaultStore.get(globalSettings).swapEnableRecipientAddress,
+        ).toBe(true);
+      } finally {
+        mockSettings.swapIncognitoMode = false;
+        jotaiDefaultStore.set(globalSettings, originalSettings);
+      }
+    },
+  );
+
   it('resets the funding recipient on Trade Again without resetting the stock recipient', async () => {
     const stockStore = jotaiContextStore.getOrCreateStore({
       storeName: modalStore,
@@ -308,6 +390,7 @@ describe('Market modal initial token selection', () => {
       ...recipient,
       address: 'funding-recipient',
       enabled: true,
+      showCustomRecipient: true,
     });
     const globalReset = jest.spyOn(settingsAtom, 'set');
     try {
@@ -316,7 +399,7 @@ describe('Market modal initial token selection', () => {
       );
       expect(globalReset).not.toHaveBeenCalled();
       expect(fundingStore.get(swapToAnotherAccountAddressAtom())).toMatchObject(
-        { enabled: false, address: undefined },
+        { enabled: false, address: undefined, showCustomRecipient: true },
       );
       expect(stockStore.get(swapToAnotherAccountAddressAtom())).toEqual(
         recipient,

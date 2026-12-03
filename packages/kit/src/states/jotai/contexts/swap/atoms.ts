@@ -4,6 +4,7 @@ import BigNumber from 'bignumber.js';
 
 import { ESwapDirection } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/hooks/useTradeType';
 import type { IToken } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/types';
+import { buildSwapRecipientAddressSettingsUpdate } from '@onekeyhq/kit/src/views/Swap/utils/incognitoSettings';
 import {
   type ISwapLimitPriceInput,
   type ISwapMaxAmountSnapshot,
@@ -241,8 +242,9 @@ export const {
   atom: swapToAnotherAccountAddressAtom,
   use: useSwapToAnotherAccountAddressAtom,
 } = contextAtom<{
-  // Funding owns its switch; existing Swap surfaces retain the global preference.
+  // Funding owns both recipient controls; other Swap surfaces use global settings.
   enabled?: boolean;
+  showCustomRecipient?: boolean;
   networkId: string | undefined;
   address: string | undefined;
   accountInfo: IAccountSelectorActiveAccountInfo | undefined;
@@ -266,7 +268,33 @@ export function useSwapToAnotherAccountSwitch() {
     },
     [isScoped, setRecipient, setSettings],
   );
-  return [enabled, setEnabled, isScoped] as const;
+  return [enabled, setEnabled] as const;
+}
+
+export function useSwapRecipientAddressSetting() {
+  const [recipient, setRecipient] = useSwapToAnotherAccountAddressAtom();
+  const [settings, setSettings] = useSettingsAtom();
+  const isScoped = recipient.enabled !== undefined;
+  const { swapIncognitoMode } = settings;
+  const visible =
+    recipient.showCustomRecipient ?? settings.swapEnableRecipientAddress;
+  const setVisible = useCallback(
+    (value: boolean) => {
+      if (isScoped) {
+        setRecipient((prev) => ({
+          ...prev,
+          showCustomRecipient: value,
+          enabled: value || swapIncognitoMode ? prev.enabled : false,
+        }));
+      } else {
+        setSettings((prev) =>
+          buildSwapRecipientAddressSettingsUpdate(prev, value),
+        );
+      }
+    },
+    [isScoped, setRecipient, setSettings, swapIncognitoMode],
+  );
+  return [visible, setVisible] as const;
 }
 
 // swap select token

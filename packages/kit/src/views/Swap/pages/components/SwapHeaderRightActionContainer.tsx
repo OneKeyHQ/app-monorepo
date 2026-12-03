@@ -46,11 +46,11 @@ import {
   useSwapProSelectTokenAtom,
   useSwapProTradeTypeAtom,
   useSwapQuoteActionLockAtom,
+  useSwapRecipientAddressSetting,
   useSwapSelectFromTokenAtom,
   useSwapSelectToTokenAtom,
   useSwapStockExecutionTokensAtom,
   useSwapStockSelectedTokenAtom,
-  useSwapToAnotherAccountSwitch,
   useSwapTypeSwitchAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import { shouldRedirectOnboardingToTravelMode } from '@onekeyhq/kit/src/utils/onboardingEntryGate';
@@ -99,7 +99,6 @@ import { useSwapLimitOrdersLocalDataVisibility } from '../../hooks/useSwapLocalD
 import { useSwapMarketDetailToken } from '../../hooks/useSwapMarketDetailToken';
 import { useSwapSlippagePercentageModeInfo } from '../../hooks/useSwapState';
 import { SwapTestIDs } from '../../testIDs';
-import { buildSwapRecipientAddressSettingsUpdate } from '../../utils/incognitoSettings';
 import {
   filterSwapMarketHistoryItems,
   getSwapLimitOpenOrderCount,
@@ -399,12 +398,9 @@ const SwapSettingsDialogContent = ({
 }) => {
   const intl = useIntl();
   const { slippageItem } = useSwapSlippagePercentageModeInfo();
-  const [
-    { swapEnableRecipientAddress, swapIncognitoMode },
-    setNoPersistSettings,
-  ] = useSettingsAtom();
-  const [, setRecipientEnabled, isRecipientScoped] =
-    useSwapToAnotherAccountSwitch();
+  const [, setNoPersistSettings] = useSettingsAtom();
+  const [swapEnableRecipientAddress, setRecipientAddressSetting] =
+    useSwapRecipientAddressSetting();
   const [{ swapBatchApproveAndSwap }, setPersistSettings] =
     useSettingsPersistAtom();
   const [swapTypeSwitch] = useSwapTypeSwitchAtom();
@@ -573,18 +569,7 @@ const SwapSettingsDialogContent = ({
               id: ETranslations.swap_page_settings_recipient_content,
             })}
             value={swapEnableRecipientAddress}
-            onChange={(v) => {
-              if (isRecipientScoped && !v && !swapIncognitoMode) {
-                setRecipientEnabled(false);
-              }
-              setNoPersistSettings((s) =>
-                buildSwapRecipientAddressSettingsUpdate(
-                  s,
-                  v,
-                  isRecipientScoped,
-                ),
-              );
-            }}
+            onChange={setRecipientAddressSetting}
           />
         )}
         {resolvedSwapType !== ESwapTabSwitchType.LIMIT &&

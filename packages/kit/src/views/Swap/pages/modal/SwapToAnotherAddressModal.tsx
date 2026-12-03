@@ -21,12 +21,12 @@ import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import {
   useSwapManualSelectQuoteProvidersAtom,
   useSwapQuoteCurrentSelectAtom,
+  useSwapRecipientAddressSetting,
   useSwapToAnotherAccountAddressAtom,
   useSwapToAnotherAccountSwitch,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import { buildSwapManualProviderSelectionIntent } from '@onekeyhq/kit/src/states/jotai/contexts/swap/quoteProgress';
 import { isAddressOwnedByDeactivatedBotWallet } from '@onekeyhq/kit/src/utils/botWalletAccountUtils';
-import { useSettingsAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type {
@@ -76,7 +76,7 @@ const SwapToAnotherAddressPage = () => {
     recipientAddress: recipientAccountAddress,
   });
 
-  const [, setSettings] = useSettingsAtom();
+  const [, setRecipientAddressSetting] = useSwapRecipientAddressSetting();
   const [, setSwapToAddress] = useSwapToAnotherAccountAddressAtom();
   const [, setRecipientEnabled] = useSwapToAnotherAccountSwitch();
   const [selectedQuote] = useSwapQuoteCurrentSelectAtom();
@@ -153,10 +153,7 @@ const SwapToAnotherAddressPage = () => {
         });
         return;
       }
-      setSettings((v) => ({
-        ...v,
-        swapEnableRecipientAddress: true,
-      }));
+      setRecipientAddressSetting(true);
       setRecipientEnabled(true);
       setSwapToAddress((v) => ({
         ...v,
@@ -174,7 +171,7 @@ const SwapToAnotherAddressPage = () => {
       activeAccount,
       navigation,
       selectedQuote,
-      setSettings,
+      setRecipientAddressSetting,
       setRecipientEnabled,
       setSwapManualSelectQuote,
       setSwapToAddress,
