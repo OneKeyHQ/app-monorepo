@@ -6634,6 +6634,7 @@
   "trade_stocks.token_to_share_ratio": "টোকেন-টু-শেয়ার অনুপাত",
   "trade_stocks.token_to_share_ratio_description": "টোকেন-টু-শেয়ার অনুপাত প্রদর্শিত টোকেনের পরিমাণ এবং মূল্যকে মৌলিক শেয়ারের সমতুল্য সংখ্যা এবং শেয়ারের মূল্যে রূপান্তর করে, যাতে আপনি সেগুলিকে ঐতিহ্যবাহী স্টক হোল্ডিংসের সাথে তুলনা করতে পারেন।",
   "trade_stocks.underlying_asset": "মৌলিক সম্পদ",
+  "trade_privacy_mode_region_restricted__desc": "আপনার বর্তমান নেটওয়ার্ক বা অঞ্চলে আপাতত গোপনীয়তা মোড সমর্থিত নয়। অনুগ্রহ করে সমর্থিত অঞ্চল বা নেটওয়ার্ক পরিবেশে আবার চেষ্টা করুন।",
   "trade_warning_honeypot_detected": "হানিপট শনাক্ত হয়েছে",
   "trade_warning_low_token_liquidity": "টোকেনের লিকুইডিটি কম, সতর্ক হয়ে ট্রেড করুন",
   "trading_hours.closed_tradable": "বন্ধ · লেনদেনযোগ্য",

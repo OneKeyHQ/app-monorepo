@@ -152,6 +152,12 @@ body {
   border-radius: 2px;
 }
 
+[data-testid='perp-desktop-table-scroll']::-webkit-scrollbar-thumb:hover,
+[data-testid='perp-desktop-table-scroll']::-webkit-scrollbar-thumb:active {
+  background: linear-gradient(var(--textDisabled), var(--textDisabled)),
+    var(--bgApp);
+}
+
 [data-testid='perp-desktop-table-scroll']::-webkit-scrollbar-corner {
   background: var(--bgApp);
 }
@@ -312,11 +318,6 @@ textarea {
 }
 .app-region-drag {
   -webkit-app-region: drag;
-}
-
-/* react-beautiful-dnd */
-[data-rbd-drag-handle-context-id] {
-  cursor: default !important;
 }
 
 /* @onekeyfe/react-native-native-list ships `cursor: pointer` on its icon

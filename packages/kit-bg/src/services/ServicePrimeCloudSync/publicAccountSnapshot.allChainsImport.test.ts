@@ -1,3 +1,5 @@
+import { encodeAddress } from '@polkadot/util-crypto';
+
 import { getPresetNetworks } from '@onekeyhq/shared/src/config/presetNetworks';
 import { EPrimeCloudSyncDataType } from '@onekeyhq/shared/src/consts/primeConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
@@ -291,6 +293,53 @@ test.each(PUBLIC_ACCOUNT_ALL_CHAIN_IMPLS)(
     expect(
       h.write.mock.calls.every(([params]) => params.accounts.length <= 50),
     ).toBe(true);
+  },
+);
+
+test.each([77, 0])(
+  'validates a retired Manta Atlantic address with SS58 prefix %i',
+  async (prefix) => {
+    const fixtures = await publicAccountAllChainFixtures();
+    const fixture = fixtures.find((item) => item.impl === 'dot');
+    if (!fixture?.account.pub) {
+      throw new OneKeyLocalError('Missing DOT public key fixture');
+    }
+    const networkId = 'dot--manta';
+    const activeNetworkId = 'dot--astar';
+    const pub = Buffer.from(fixture.account.pub, 'hex');
+    const address = encodeAddress(pub, prefix);
+    const snapshot = buildPublicAccountSnapshot({
+      wallet: publicAccountAllChainWallet(fixture.kind),
+      account: {
+        ...fixture.account,
+        createAtNetwork: activeNetworkId,
+        networks: [activeNetworkId, networkId],
+        addresses: {
+          [activeNetworkId]: encodeAddress(pub, 5),
+          [networkId]: address,
+        },
+      },
+    });
+    const h = harness([publicAccountAllChainWallet('hd', 'hd-receiver')]);
+
+    const result = await importPublicAccountSnapshots({
+      backgroundApi: h.api,
+      snapshots: [snapshot],
+      isCurrent: () => true,
+    });
+
+    expect(result).toMatchObject({
+      added: prefix === 77 ? 1 : 0,
+      rejected: prefix === 77 ? 0 : 1,
+      pending: 0,
+    });
+    if (prefix === 77) {
+      expect([...h.stored.values()]).toEqual([
+        expect.objectContaining({
+          addresses: expect.objectContaining({ [networkId]: address }),
+        }),
+      ]);
+    }
   },
 );
 

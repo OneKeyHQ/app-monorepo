@@ -137,7 +137,6 @@ jest.mock('@react-navigation/native', () => ({ useIsFocused: () => true }));
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
-jest.mock('./PerpTokenSelectorRow', () => ({ TradingModeBadge: () => null }));
 
 function perp(name: string, assetId: number, isDelisted?: boolean) {
   return { name, assetId, isDelisted } as IPerpsUniverse;
@@ -326,16 +325,17 @@ it('picks perps or spot pairs before it cuts the list at 50 rows', () => {
     spot: [spot('PURR/USDC', 'PURR')],
   };
   // Every perp and the pair match the quote currency.
-  const search = (onlyMode?: 'perp' | 'spot') =>
+  const search = (onlyMode?: 'perp' | 'spot', query = 'usdc') =>
     getPerpChartTokenItems({
       universe: many,
       assetCtxsByDex: [],
-      query: 'usdc',
+      query,
       perpFavorites: [],
       spotFavorites: [],
       favoritesOrder: [],
       onlyMode,
     }).map((item) => item.label);
+  expect(search('spot', '')).toEqual(['PURR/USDC']);
   expect(search()).toHaveLength(50);
   expect(search()).not.toContain('PURR/USDC');
   expect(search('spot')).toEqual(['PURR/USDC']);
@@ -429,4 +429,36 @@ describe('picker', () => {
     search('t1');
     expect(activeRow()).toBe(0);
   });
+});
+
+it('includes long-tail perps and low-volume spot pairs in the complete compare catalog and search', () => {
+  const catalog = {
+    ...universe,
+    perpsByDex: [
+      [
+        ...Array.from({ length: 65 }, (_, index) => perp(`T${index}`, index)),
+        perp('OLD', 65, true),
+      ],
+    ],
+    spotAssetCtxs: {
+      '@1': { markPx: '1', dayNtlVlm: '10' },
+      'PURR/USDC': { markPx: '1', dayNtlVlm: '2000' },
+    },
+  };
+  const list = (query: string, onlyMode?: 'spot' | 'perp') =>
+    getPerpChartTokenItems({
+      universe: catalog,
+      query,
+      onlyMode,
+      fullCatalog: true,
+      assetCtxsByDex: [],
+      perpFavorites: ['T64'],
+      spotFavorites: ['PURR/USDC'],
+      favoritesOrder: [],
+    }).map((item) => item.coin);
+  expect(new Set(list('')).size).toBe(67);
+  expect(list('')).toHaveLength(67);
+  expect(list('')).not.toContain('OLD');
+  expect(list('usdc')).toHaveLength(67);
+  expect(list('solv', 'spot')).toEqual(['@1']);
 });
