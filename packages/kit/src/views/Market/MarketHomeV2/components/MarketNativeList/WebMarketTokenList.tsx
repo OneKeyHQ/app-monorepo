@@ -51,9 +51,9 @@ import {
   parseMarketStockNumber,
 } from '../MarketStockList/utils';
 import { getTokenAgeLabel } from '../MarketTokenList/hooks/useMarketTokenColumns/tokenAgeLabel';
+import { getCopyableMarketTokenAddress } from '../MarketTokenList/utils/marketContractAddress';
 import { getMarketWatchlistRowKind } from '../MarketTokenList/utils/marketWatchlistRowKind';
 import {
-  getCopyableMarketTokenAddress,
   marketTokenKey,
   toMarketRowKey,
 } from '../MarketTokenList/utils/tokenListHelpers';

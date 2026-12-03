@@ -3,7 +3,6 @@ import { bytesToHex } from '@noble/hashes/utils';
 
 import { resolveMarketStockId } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/resolveIsStockToken';
 import { getPresetNetworks } from '@onekeyhq/shared/src/config/presetNetworks';
-import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenAddressUtils';
 import type {
   IMarketBasicConfigNetwork,
@@ -26,18 +25,6 @@ export function marketTokenKey(
       ? `perps:${item.perpsCoin}`
       : `${item.networkId}:${normalizeTokenContractAddress({ networkId: item.networkId, contractAddress: item.address }) ?? ''}:${item.isNative ? 1 : 0}`,
   );
-}
-
-export function getCopyableMarketTokenAddress({
-  address,
-  chainId,
-  networkId,
-  isNative,
-}: Pick<IMarketToken, 'address' | 'chainId' | 'networkId' | 'isNative'>) {
-  return isNative &&
-    networkUtils.isEvmNetwork({ networkId: networkId || chainId })
-    ? ''
-    : address;
 }
 
 const MARKET_ROW_KEY_MAX_LENGTH = 256;

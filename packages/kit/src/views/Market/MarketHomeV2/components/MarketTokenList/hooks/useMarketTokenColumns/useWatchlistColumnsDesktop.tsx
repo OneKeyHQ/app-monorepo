@@ -51,8 +51,8 @@ import {
 import { parseDexCoin } from '@onekeyhq/shared/src/utils/perpsUtils';
 import { getTokenPriceChangeStyle } from '@onekeyhq/shared/src/utils/tokenUtils';
 
+import { getCopyableMarketTokenAddress } from '../../utils/marketContractAddress';
 import { getMarketWatchlistRowKind } from '../../utils/marketWatchlistRowKind';
-import { getCopyableMarketTokenAddress } from '../../utils/tokenListHelpers';
 
 import type { IMarketToken } from '../../MarketTokenData';
 import type { IntlShape } from 'react-intl';
