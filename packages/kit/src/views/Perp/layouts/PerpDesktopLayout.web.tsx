@@ -10,6 +10,7 @@ import type { CSSProperties } from 'react';
 
 import { Allotment } from 'allotment';
 import 'allotment/dist/style.css';
+import { useIntl } from 'react-intl';
 import { useWindowDimensions } from 'react-native';
 
 import {
@@ -21,6 +22,8 @@ import {
   useTheme,
 } from '@onekeyhq/components';
 import { usePerpsLayoutStateAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { PERP_LAYOUT_CONFIG } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
 
 import { FavoritesBar } from '../components/FavoritesBar/FavoritesBar.web';
@@ -32,7 +35,8 @@ import { PerpOrderInfoPanel } from '../components/OrderInfoPanel/PerpOrderInfoPa
 import { PerpNetworkAlert } from '../components/PerpNetworkAlert';
 import { PerpsRecallBanner } from '../components/PerpsRecallBanner';
 import { PerpTips } from '../components/PerpTips';
-import { PerpTickerBar } from '../components/TickerBar/PerpTickerBar';
+import { PerpTickerBarDesktop } from '../components/TickerBar/PerpTickerBarDesktop';
+import { PerpTokenSelectorSidebar } from '../components/TokenSelector/PerpTokenSelector';
 import {
   PerpAccountDebugInfo,
   PerpAccountPanel,
@@ -44,6 +48,7 @@ import { PerpTestIDs } from '../testIDs';
 import {
   PERP_DESKTOP_CHART_MIN_HEIGHT,
   PERP_DESKTOP_INFO_MIN_HEIGHT,
+  PERP_DESKTOP_MARKET_SIDEBAR_WIDTH,
   getPerpDesktopChartSplitSizes,
   getResponsivePerpDesktopLayout,
 } from './perpLayoutUtils';
@@ -51,7 +56,8 @@ import {
 import type { AllotmentHandle } from 'allotment';
 
 function PerpDesktopLayout() {
-  const { gtXl } = useMedia();
+  const intl = useIntl();
+  const { gtXl, gt2xl } = useMedia();
   const theme = useTheme();
   const { width: viewportWidth, height: viewportHeight } =
     useWindowDimensions();
@@ -76,6 +82,15 @@ function PerpDesktopLayout() {
   }, []);
 
   const chartExpanded = layoutState.chartExpanded ?? false;
+  const supportsTickerSidebar =
+    gt2xl && !chartExpanded && (platformEnv.isWeb || platformEnv.isDesktop);
+  const sidebarCollapsed = layoutState.marketSidebarCollapsed ?? false;
+  const toggleTickerSidebar = useCallback(() => {
+    setLayoutState((prev) => ({
+      ...prev,
+      marketSidebarCollapsed: !prev.marketSidebarCollapsed,
+    }));
+  }, [setLayoutState]);
   const showOrderBook =
     gtXl && !chartExpanded && (layoutState.orderBook?.visible ?? true);
   const chartSplitSizes = useMemo(
@@ -161,7 +176,7 @@ function PerpDesktopLayout() {
       <YStack alignSelf="stretch">
         <YStack>
           <XStack alignItems="center">
-            <XStack py="$3" px="$2.5">
+            <XStack py="$3" px="$4">
               <PerpAccountPanelTitle />
             </XStack>
           </XStack>
@@ -174,10 +189,43 @@ function PerpDesktopLayout() {
     );
   }, []);
 
+  const expandSidebarLabel = intl.formatMessage({
+    id: ETranslations.shortcut_show_sidebar,
+  });
   const marketPanel = (
     <XStack h="100%" overflow="hidden">
-      <YStack flex={1} position="relative">
+      {supportsTickerSidebar ? (
+        <YStack
+          display={sidebarCollapsed ? 'none' : 'flex'}
+          width={PERP_DESKTOP_MARKET_SIDEBAR_WIDTH}
+          flexShrink={0}
+          borderRightWidth="$px"
+          borderRightColor="$borderSubdued"
+          overflow="hidden"
+        >
+          <PerpTokenSelectorSidebar
+            collapsed={sidebarCollapsed}
+            onCollapse={toggleTickerSidebar}
+          />
+        </YStack>
+      ) : null}
+      <YStack flex={1} minWidth={0} position="relative">
         <PerpMarketWorkspacePanel
+          headerLeading={
+            supportsTickerSidebar && sidebarCollapsed ? (
+              <IconButton
+                testID={PerpTestIDs.ExpandMarketSidebar}
+                icon="SidebarRightArrowCustom"
+                size="small"
+                variant="tertiary"
+                alignSelf="center"
+                title={expandSidebarLabel}
+                tooltipProps={{ triggerAsChild: 'except-style' }}
+                accessibilityLabel={expandSidebarLabel}
+                onPress={toggleTickerSidebar}
+              />
+            ) : undefined
+          }
           onTouchScroll={handleTradingViewTouchScroll}
         />
 
@@ -232,7 +280,11 @@ function PerpDesktopLayout() {
         <YStack
           borderLeftWidth="$px"
           borderLeftColor="$borderSubdued"
-          w={layout.widths.orderBook}
+          w={
+            supportsTickerSidebar
+              ? PERP_DESKTOP_MARKET_SIDEBAR_WIDTH
+              : layout.widths.orderBook
+          }
           h="100%"
           overflow="hidden"
         >
@@ -280,7 +332,7 @@ function PerpDesktopLayout() {
         {chartExpanded ? null : <FavoritesBar />}
 
         <YStack flex={chartExpanded ? 1 : undefined}>
-          <PerpTickerBar />
+          <PerpTickerBarDesktop />
 
           <Stack
             flex={chartExpanded ? 1 : undefined}
