@@ -101,6 +101,10 @@ describe('UniversalSearchDappItem', () => {
     'baidu.com',
     'www.baidu.com',
     'https://baidu.com',
+    'https://www.baidu.com',
+    'googl.com',
+    'safe.global',
+    'http://baidu.com/path?x=1&y=2#top',
     'baidu',
     '百度',
     'baidu 是什么',
@@ -112,6 +116,8 @@ describe('UniversalSearchDappItem', () => {
     'localhost:3000',
     '127.0.0.1:8080',
     '6.6.6.6',
+    '@#$%',
+    'abcd1234喊腻😂',
   ])(
     'opens a Google results page for the search item with input %p',
     (input) => {
