@@ -18,7 +18,6 @@ import {
   SizableText,
   Stack,
   XStack,
-  YStack,
   useMedia,
 } from '@onekeyhq/components';
 import type {
@@ -27,7 +26,6 @@ import type {
   ISizableTextProps,
   IXStackProps,
 } from '@onekeyhq/components';
-import { LazyPopover } from '@onekeyhq/components/src/actions/LazyPopover';
 import { LazyTooltip } from '@onekeyhq/components/src/actions/LazyTooltip';
 import type { ITooltipRef } from '@onekeyhq/components/src/actions/Tooltip';
 import useFormatDate from '@onekeyhq/kit/src/hooks/useFormatDate';
@@ -64,11 +62,13 @@ const LeverageBadge = memo(
     compact,
     borderRadius = '$1',
     minWidth,
+    textSize = 10,
   }: {
     leverage: number;
     compact?: boolean;
     borderRadius?: IXStackProps['borderRadius'];
     minWidth?: IXStackProps['minWidth'];
+    textSize?: 9 | 10;
   }) => (
     <XStack
       borderRadius={borderRadius}
@@ -78,104 +78,17 @@ const LeverageBadge = memo(
       alignItems="center"
       px={compact ? '$1' : '$1.5'}
     >
-      <SizableText fontSize={10} color="$textInfo" lineHeight={16}>
+      <SizableText
+        fontSize={textSize}
+        color="$textInfo"
+        lineHeight={textSize === 9 ? 14 : 16}
+      >
         {leverage}x
       </SizableText>
     </XStack>
   ),
 );
 LeverageBadge.displayName = 'LeverageBadge';
-
-function getPerpDexDescriptionId(dexLabel?: string) {
-  switch (dexLabel?.toLowerCase()) {
-    case 'xyz':
-      return ETranslations.perp_xyz_market__desc;
-    case 'para':
-      return ETranslations.perp_para_market__desc;
-    case 'io':
-      return ETranslations.perp_io_market__desc;
-    default:
-      return undefined;
-  }
-}
-
-const PerpDexBadge = memo(
-  ({
-    compact,
-    dexLabel,
-    height,
-    testID,
-    interactive = true,
-    borderRadius = '$1',
-  }: {
-    compact?: boolean;
-    dexLabel?: string;
-    height?: number;
-    testID?: string;
-    interactive?: boolean;
-    borderRadius?: IXStackProps['borderRadius'];
-  }) => {
-    const intl = useIntl();
-    const descriptionId = getPerpDexDescriptionId(dexLabel);
-
-    if (!descriptionId || !dexLabel) {
-      return null;
-    }
-
-    const label = dexLabel.toLowerCase();
-    const description = intl.formatMessage({ id: descriptionId });
-    const badgeText = (
-      <SizableText color="$textInfo" fontSize={10} lineHeight={16}>
-        {label}
-      </SizableText>
-    );
-    const badge = (
-      <XStack
-        borderRadius={borderRadius}
-        bg="$bgInfo"
-        justifyContent="center"
-        alignItems="center"
-        px={compact ? '$1' : '$1.5'}
-        height={height}
-        testID={testID}
-      >
-        {badgeText}
-      </XStack>
-    );
-
-    if (!interactive) {
-      return badge;
-    }
-
-    if (platformEnv.isNative) {
-      return (
-        <LazyPopover
-          title={label}
-          placement="top"
-          renderTrigger={badge}
-          renderContent={
-            <YStack px="$5" pb="$4" maxWidth={360}>
-              <SizableText size="$bodyLg">{description}</SizableText>
-            </YStack>
-          }
-        />
-      );
-    }
-
-    return (
-      <LazyTooltip
-        placement="top"
-        renderTrigger={badge}
-        renderContent={
-          <SizableText size="$bodySm" maxWidth={320}>
-            {description}
-          </SizableText>
-        }
-      />
-    );
-  },
-);
-PerpDexBadge.displayName = 'PerpDexBadge';
 
 const SubtitleBadge = memo(
   ({ subtitle, noTruncate }: { subtitle: string; noTruncate?: boolean }) => {
@@ -1053,10 +966,11 @@ StockSourceLogo.displayName = 'StockSourceLogo';
 export {
   getSubtitleTextSize,
   LeverageBadge,
-  PerpDexBadge,
   StockIsOpenBadge,
   StockMarketStatusBadge,
   StockSourceLogo,
   SubtitleBadge,
   SubtitleText,
 };
+
+export { PerpDexBadge } from '@onekeyhq/kit/src/components/PerpDexBadge';

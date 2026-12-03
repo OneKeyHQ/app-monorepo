@@ -6634,6 +6634,7 @@
   "trade_stocks.token_to_share_ratio": "टोकन-से-शेयर अनुपात",
   "trade_stocks.token_to_share_ratio_description": "टोकन-से-शेयर अनुपात प्रदर्शित टोकन राशि और मूल्य को आधारभूत शेयरों की समतुल्य संख्या और शेयर मूल्य में परिवर्तित करता है, ताकि आप उन्हें पारंपरिक स्टॉक होल्डिंग्स के साथ तुलना कर सकें।",
   "trade_stocks.underlying_asset": "आधारभूत संपत्ति",
+  "trade_privacy_mode_region_restricted__desc": "आपके वर्तमान नेटवर्क या क्षेत्र में गोपनीयता मोड अभी समर्थित नहीं है। कृपया समर्थित क्षेत्र या नेटवर्क वातावरण में फिर से प्रयास करें।",
   "trade_warning_honeypot_detected": "हनीपॉट का पता चला",
   "trade_warning_low_token_liquidity": "टोकन लिक्विडिटी कम है, सावधानी से ट्रेड करें",
   "trading_hours.closed_tradable": "बंद · व्यापार योग्य",

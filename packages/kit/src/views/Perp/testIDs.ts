@@ -12,6 +12,8 @@ export const PerpTestIDs = {
     `perp-mobile-chart-position-option-${position}`,
 
   // -- Market selector --
+  CollapseMarketSidebar: 'perp-collapse-market-sidebar',
+  ExpandMarketSidebar: 'perp-expand-market-sidebar',
   TokenSelector: 'perp-token-selector',
   TokenSelectorMobile: 'perp-token-selector-mobile',
   TokenSelectorSearch: 'perp-token-selector-search',
@@ -147,6 +149,9 @@ export const PerpTestIDs = {
   MobileChartContent: 'perp-mobile-chart-content',
   MobileTopChartToggle: 'perp-mobile-top-chart-toggle',
   MobileTopChartContent: 'perp-mobile-top-chart-content',
+
+  // -- Floating chart --
+  FloatingChartButton: 'perp-floating-chart-button',
 
   // -- Portfolio --
   PortfolioButton: 'perp-portfolio-button',
