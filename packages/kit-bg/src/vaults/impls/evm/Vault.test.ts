@@ -594,3 +594,50 @@ describe('EvmVault access list', () => {
     });
   });
 });
+
+describe('EvmVault native transfer hex data', () => {
+  const from = '0x1111111111111111111111111111111111111111';
+  const to = '0x2222222222222222222222222222222222222222';
+
+  const buildNativeTransfer = async (hexData?: string) => {
+    const vault = buildVault();
+    jest.spyOn(vault, 'getNetwork').mockResolvedValue(presetNetworksMap.base);
+    return vault.buildEncodedTx({
+      transfersInfo: [
+        {
+          from,
+          to,
+          amount: '0.01',
+          hexData,
+          tokenInfo: {
+            address: '',
+            name: 'Ether',
+            symbol: 'ETH',
+            networkId: presetNetworksMap.base.id,
+            decimals: 18,
+            isNative: true,
+          },
+        },
+      ],
+    });
+  };
+
+  it('attaches prefixed whole-byte data as is', async () => {
+    const encodedTx = await buildNativeTransfer('0x363636');
+    expect(encodedTx.data).toBe('0x363636');
+  });
+
+  it.each([undefined, ''])('sends empty data for %p', async (hexData) => {
+    const encodedTx = await buildNativeTransfer(hexData);
+    expect(encodedTx.data).toBe('0x');
+  });
+
+  it.each(['666', 'deadbeef', '0x666', 'hello'])(
+    'refuses %s instead of passing it on or dropping it',
+    async (hexData) => {
+      await expect(buildNativeTransfer(hexData)).rejects.toThrow(
+        'transferInfo.hexData is not a valid hex string',
+      );
+    },
+  );
+});
