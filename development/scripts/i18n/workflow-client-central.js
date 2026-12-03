@@ -318,10 +318,7 @@ class CentralClient {
     const files = [...this.changed].toSorted();
     const named = key ? `i18n/${branchHint}-${key}` : null;
     const changeId = this.changeId(files, 64);
-    let branch = named ?? `i18n/${branchHint}-${changeId.slice(0, 7)}`;
-    // Headline of the commits; it sizes the batches, so a resumed upload
-    // keeps the one its first batches were packed with.
-    let commitTitle = title;
+    const branch = named ?? `i18n/${branchHint}-${changeId.slice(0, 7)}`;
     if (named) {
       const candidates = [
         { branch: named, title },
@@ -339,14 +336,12 @@ class CentralClient {
         if (reused) return reused;
       }
       // A branch under an earlier name without an open PR may hold this
-      // plan's upload or part of it. Continue there, through the same checks
-      // as a rerun on the current name, instead of uploading it again.
+      // plan's upload or part of it. Its name and commits may carry Jira
+      // keys, so the change is replayed on the current name instead, once
+      // that branch is shown to hold nothing but it.
       for (const candidate of candidates.slice(1))
-        if (await this.branchExists(repo, candidate.branch)) {
-          branch = candidate.branch;
-          commitTitle = candidate.title;
-          break;
-        }
+        if (await this.branchExists(repo, candidate.branch))
+          await this.checkEarlierUpload(repo, candidate, files, changeId);
     }
     const head = (await this.api.get(`${repo}/git/ref/heads/${this.base}`))
       .object.sha;
@@ -371,11 +366,7 @@ class CentralClient {
           `onekey-i18n ${this.base} changed ${moved.join(', ')} after ${this.source.tag} ${this.source.version}. Wait for its release, then sync and preview again.`,
         );
     }
-    const batches = this.commitBatches(files, {
-      branch,
-      title: commitTitle,
-      changeId,
-    });
+    const batches = this.commitBatches(files, { branch, title, changeId });
     let completedBatches = 0;
     let parent = head;
     let proposed = null;
@@ -428,7 +419,7 @@ class CentralClient {
         parent = await this.commitOnBranch({
           branch,
           parent,
-          title: commitTitle,
+          title,
           files: batches[index],
           body:
             batches.length > 1
@@ -471,6 +462,32 @@ class CentralClient {
     this.checkPull(current, held);
     this.changed.clear();
     return proposalOf(current, branch, held, files);
+  }
+
+  /**
+   * Refuses an earlier-named branch of this plan that has a PR (against any
+   * base) or holds anything but this change, all of it or a verified batch
+   * prefix. The branch itself is left as it is.
+   */
+  async checkEarlierUpload(repo, { branch, title }, files, changeId) {
+    const owner = CENTRAL_REPO.split('/')[0];
+    const [open] = await this.api.get(
+      `${repo}/pulls?state=open&head=${encodeURIComponent(`${owner}:${branch}`)}`,
+    );
+    if (open)
+      throw new Error(
+        `onekey-i18n branch ${branch} from an earlier apply of this plan has an open PR #${open.number} (${open.html_url}). Review it before resuming this plan.`,
+      );
+    const compared = await this.api.get(
+      `${repo}/compare/${this.base}...${branch}`,
+    );
+    if (compared.ahead_by === 0 || this.commitHoldingChangeIn(compared, files))
+      return;
+    const batches = this.commitBatches(files, { branch, title, changeId });
+    if (await this.batchProgress(repo, compared, batches, changeId)) return;
+    throw new Error(
+      `onekey-i18n branch ${branch} from an earlier apply of this plan holds other content. Inspect it, delete it if it is stale, then rerun apply.`,
+    );
   }
 
   async branchExists(repo, branch) {

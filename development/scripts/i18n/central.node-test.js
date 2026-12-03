@@ -1509,24 +1509,19 @@ test('finalize finds the PR a plan opened under its earlier branch name', async 
     [],
   );
 
-  // The old branch exists without a PR: the upload continues there through
-  // the usual checks, with the commit title its batches were packed with.
-  const stranded = (compared) => {
-    const { routes, bodies } = commitRoutes({
-      proposalHead: compared.ahead_by === 0 ? 'c2abcdef0123' : 'c8',
-    });
+  // The old branch exists without a PR. Once it is shown to hold only this
+  // change (all of it or none yet), the change is replayed under the new name
+  // and title; the old branch is left alone.
+  const legacyPulls = `GET ${REPO}/pulls?state=open&head=${encodeURIComponent(
+    `OneKeyHQ:${legacy}`,
+  )}`;
+  const stranded = (compared, pulls = []) => {
+    const { routes, bodies } = commitRoutes();
     const api = fakeApi({
       ...routes,
       [lookup(renamed)]: [],
       [lookup(legacy)]: [],
-      [`GET ${REPO}/pulls?state=open&head=${encodeURIComponent(
-        `OneKeyHQ:${legacy}`,
-      )}`]: [],
-      [`POST ${REPO}/git/refs`]: () => {
-        throw Object.assign(new Error('Reference already exists'), {
-          status: 422,
-        });
-      },
+      [legacyPulls]: pulls,
       [`GET ${REPO}/compare/main...${legacy}`]: {
         behind_by: 0,
         ahead_by: 1,
@@ -1542,30 +1537,47 @@ test('finalize finds the PR a plan opened under its earlier branch name', async 
       client: new CentralClient({ api, source: sourceFixture() }),
     };
   };
-  const uploaded = stranded({});
-  await edit(uploaded.client);
-  const opened2 = await uploaded.client.finalize(proposal);
-  assert.deepEqual(
-    [opened2.branch, opened2.commit, uploaded.bodies.pull.head],
-    [legacy, 'c8', legacy],
-  );
-  assert.equal(uploaded.bodies.commit, undefined);
-  assert.equal(uploaded.bodies.pull.title, 'feat: app copy from feat/x');
-  const empty = stranded({ ahead_by: 0, commits: [], files: [] });
-  await edit(empty.client);
-  assert.equal((await empty.client.finalize(proposal)).branch, legacy);
-  assert.deepEqual(empty.bodies.commit.variables.input.message, {
-    headline: 'feat: app copy from feat/ok-1-x',
-  });
-  const other = stranded({
-    files: [{ filename: 'projects/app/locales/zh_CN.json', sha: 'b7' }],
-  });
-  await edit(other.client);
-  await assert.rejects(
-    other.client.finalize(proposal),
-    /already exists without an open PR and holds other content/,
-  );
-  assert.equal(other.bodies.pull, undefined);
+  for (const compared of [{}, { ahead_by: 0, commits: [], files: [] }]) {
+    const replayed = stranded(compared);
+    await edit(replayed.client);
+    assert.equal((await replayed.client.finalize(proposal)).branch, renamed);
+    assert.equal(replayed.bodies.ref.ref, `refs/heads/${renamed}`);
+    assert.deepEqual(replayed.bodies.commit.variables.input.message, {
+      headline: 'feat: app copy from feat/x',
+    });
+    assert.equal(replayed.bodies.pull.head, renamed);
+    assert.equal(
+      replayed.api.calls.some(
+        ([method, endpoint]) => method !== 'GET' && endpoint.includes(legacy),
+      ),
+      false,
+    );
+  }
+  for (const [compared, pulls, error] of [
+    [
+      { files: [{ filename: 'projects/app/locales/zh_CN.json', sha: 'b7' }] },
+      [],
+      /i18n\/app-feat-ok-1-x-0123456789ab from an earlier apply of this plan holds other content/,
+    ],
+    [
+      {},
+      [
+        {
+          number: 8,
+          html_url: 'https://github.com/OneKeyHQ/onekey-i18n/pull/8',
+        },
+      ],
+      /has an open PR #8/,
+    ],
+  ]) {
+    const other = stranded(compared, pulls);
+    await edit(other.client);
+    await assert.rejects(other.client.finalize(proposal), error);
+    assert.deepEqual(
+      other.api.calls.filter(([method]) => method !== 'GET'),
+      [],
+    );
+  }
 
   // No trace of the old name: the PR opens under the new one.
   const { routes, bodies } = commitRoutes();
