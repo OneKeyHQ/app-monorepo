@@ -208,7 +208,11 @@ export interface ITradingViewNativeProps {
    * this host offers, to draw beside the chart's own. Desktop layouts only.
    */
   compareSymbolProvider?: ITradingViewNativeCompareSymbolProvider;
-  /** The chart's own symbol on its price label while others are compared. */
+  /**
+   * The chart's own symbol on its price label while others are compared.
+   * Without one the label shows the source's ID. An empty string leaves the
+   * name off, e.g. while the host is still loading it.
+   */
   compareMainSymbolLabel?: string;
   nativeChartSettingsInToolbar?: boolean;
   /** Extra controls rendered in the mobile toolbar, to the left of settings. */

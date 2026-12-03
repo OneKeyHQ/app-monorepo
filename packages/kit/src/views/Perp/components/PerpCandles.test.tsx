@@ -767,6 +767,101 @@ describe('split view', () => {
     }
   });
 
+  describe('the name on the price label among compared symbols', () => {
+    const getSpotUniverse = (coin: string, baseName: string) => ({
+      name: coin,
+      index: Number(coin.slice(1)),
+      tokens: [1, 0] as [number, number],
+      isCanonical: false,
+      assetId: 10_000 + Number(coin.slice(1)),
+      baseName,
+      quoteName: 'USDC',
+      displayName: baseName,
+      baseSzDecimals: 2,
+    });
+    const showSpotTradeInstrument = (hasMarkets: boolean) => {
+      mockCoin = '@107';
+      mockInstrumentMode = 'spot';
+      mockSzDecimals = hasMarkets ? 2 : undefined;
+      mockTradeDisplay = buildActiveTradeDisplay({
+        tradeInstrument: {
+          mode: 'spot',
+          coin: mockCoin,
+          assetId: hasMarkets ? 10_107 : undefined,
+          universe: hasMarkets ? getSpotUniverse(mockCoin, 'HYPE') : undefined,
+        },
+        perpsAsset: {
+          coin: 'BTC',
+          assetId: 0,
+          universe: undefined,
+          margin: undefined,
+        },
+      });
+    };
+    const getPriceLabelName = (coin: string) =>
+      getChartProps(coin)?.compareMainSymbolLabel;
+
+    // OK-68471: a reopened spot chart was named by its index, `@107`, until
+    // the Compare dialog had been opened once, which loaded the spot markets.
+    it('is the one in the chart header, without the Compare dialog', async () => {
+      showSpotTradeInstrument(true);
+      mockMultiChartLayout = {
+        preset: '4',
+        panels: {
+          'panel-2': { source: ethSource },
+          'panel-3': { source: { ...ethSource, coin: 'xyz:NVDA' } },
+          'panel-4': { source: { ...ethSource, coin: '@143' } },
+        },
+      };
+      const loadMeta = mockGetSymbolMeta.getMockImplementation();
+      mockGetSymbolMeta.mockImplementation(async ({ coin }) => ({
+        coin,
+        assetId: 7,
+        universe: { szDecimals: 3 },
+        spotUniverse: getSpotUniverse(coin, 'ZEC'),
+      }));
+      try {
+        renderTradingViewCandles();
+
+        expect(getPriceLabelName('@107')).toBe('HYPE/USDC');
+        expect(getPriceLabelName('ETH')).toBe('ETHUSDC');
+        expect(getPriceLabelName('xyz:NVDA')).toBe('NVDAUSDC');
+        await waitFor(() => expect(getPriceLabelName('@143')).toBe('ZEC/USDC'));
+        expect(mockTokenSelector).toHaveBeenCalledWith(
+          expect.objectContaining({
+            coin: '@143',
+            display: expect.objectContaining({ label: 'ZEC/USDC' }),
+          }),
+        );
+      } finally {
+        mockGetSymbolMeta.mockImplementation(loadMeta);
+      }
+    });
+
+    it('waits for the spot markets rather than show a pair by its index', async () => {
+      showSpotTradeInstrument(false);
+      mockMultiChartLayout = {
+        preset: '2h',
+        panels: { 'panel-2': { source: { ...ethSource, coin: '@143' } } },
+      };
+      const loadMeta = mockGetSymbolMeta.getMockImplementation();
+      mockGetSymbolMeta.mockImplementation(() => new Promise<never>(() => {}));
+      try {
+        const view = renderTradingViewCandles();
+
+        // An empty name leaves the label without one.
+        expect(getPriceLabelName('@107')).toBe('');
+        expect(getPriceLabelName('@143')).toBe('');
+
+        showSpotTradeInstrument(true);
+        view.rerender(<PerpCandles />);
+        expect(getPriceLabelName('@107')).toBe('HYPE/USDC');
+      } finally {
+        mockGetSymbolMeta.mockImplementation(loadMeta);
+      }
+    });
+  });
+
   it('streams panel trades only while the page is in the foreground', async () => {
     mockRecentTradesForeground = false;
     const view = renderTradingViewCandles();

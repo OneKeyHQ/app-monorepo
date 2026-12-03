@@ -279,7 +279,13 @@ function PerpNativeSplitPanel({
   const metadata = usePerpsNativeChartMetadata(instrument);
   const orderMenu = usePerpsChartOrderMenu(canTrade);
   const chartComponents = useMemo(() => [...lines, ...marks], [lines, marks]);
-  const tokenDisplay = coin === activeInstrument.coin ? activeDisplay : display;
+  const isActiveToken = coin === activeInstrument.coin;
+  const tokenDisplay = isActiveToken ? activeDisplay : display;
+  // A spot pair gets its name with the spot markets. Until they load its label
+  // is its index, e.g. `@107`, which the chart's price label leaves out.
+  const isTokenNamed =
+    instrument.mode !== 'spot' ||
+    (isActiveToken ? activeInstrument : panelInstrument).spotName !== undefined;
   const handleSelectToken = useCallback(
     (selection: IPerpTokenSelection) =>
       selectSource(getHyperliquidSource(selection.coin)),
@@ -336,6 +342,7 @@ function PerpNativeSplitPanel({
         testID={isMain ? testID : `${PerpTestIDs.NativeChartPanel}-${id}`}
         onInteractionChange={isMain ? onInteractionChange : undefined}
         source={source}
+        compareMainSymbolLabel={isTokenNamed ? tokenDisplay.label : ''}
         priceDecimalPlaces={metadata.priceDecimalPlaces}
         isPricePrecisionLoading={metadata.priceDecimalPlaces === undefined}
         chartComponents={chartComponents}
