@@ -286,10 +286,6 @@ function observeRejections(binding) {
   delete globalThis[binding];
   const stringify = JSON.stringify;
   const frozen = Object.isFrozen(Object.prototype);
-  if (frozen) {
-    send(stringify({ type: 'observer', installedBeforeLockdown: false }));
-    return false;
-  }
   globalThis.addEventListener('unhandledrejection', (event) => {
     let message = 'Unhandled promise rejection';
     let stack;
@@ -301,8 +297,8 @@ function observeRejections(binding) {
     }
     send(stringify({ type: 'rejection', message, stack }));
   });
-  send(stringify({ type: 'observer', installedBeforeLockdown: true }));
-  return true;
+  send(stringify({ type: 'observer', installedBeforeLockdown: !frozen }));
+  return !frozen;
 }
 
 async function deadline(promise, label, ms = 30_000) {
@@ -370,6 +366,7 @@ async function interceptTargets(browser, origin, monitor, fail) {
         session,
         `${targetInfo.type}:${targetInfo.targetId}`,
         targetInfo.type !== 'service_worker',
+        waitingForDebugger,
       );
       await session.send('Runtime.runIfWaitingForDebugger');
       return session;
@@ -617,7 +614,12 @@ async function run(values) {
     );
     return response.result.value;
   };
-  const monitor = async (session, label, beforeNavigation = false) => {
+  const monitor = async (
+    session,
+    label,
+    beforeNavigation = false,
+    waitingForDebugger = true,
+  ) => {
     session.on('Runtime.exceptionThrown', (event) =>
       fail(
         `${label}: uncaught exception`,
@@ -637,7 +639,7 @@ async function run(values) {
         const detail = JSON.parse(event.payload);
         if (detail.type === 'observer') {
           report.observers[label] = detail;
-          if (!detail.installedBeforeLockdown)
+          if (!detail.installedBeforeLockdown && waitingForDebugger)
             fail(`${label}: late native rejection observer`, detail);
         } else fail(`${label}: unhandled rejection`, detail);
       }
@@ -675,9 +677,11 @@ async function run(values) {
         fail(`${label}: browser security error`, entry.text);
     });
     await session.send('Runtime.enable');
-    await session.send('Network.enable');
-    await session.send('Log.enable');
     await installRejectionObserver(session, !beforeNavigation);
+    await Promise.all([
+      session.send('Network.enable'),
+      session.send('Log.enable'),
+    ]);
   };
   const hostState = (session) =>
     read(
