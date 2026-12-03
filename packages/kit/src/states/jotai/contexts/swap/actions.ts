@@ -3509,7 +3509,6 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         ? [networkId, deriveType, walletId, indexedAccountId].join('-')
         : Math.random().toString();
     return {
-      icon: 'WalletCryptoOutline',
       // eslint-disable-next-line onekey/no-app-locale-main-thread
       title: appLocale.intl.formatMessage(
         {
@@ -4109,7 +4108,6 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
             alertsRes = [
               ...alertsRes,
               {
-                icon: 'HandCoinsOutline',
                 // eslint-disable-next-line onekey/no-app-locale-main-thread
                 title: appLocale.intl.formatMessage(
                   {
@@ -4198,7 +4196,6 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         alertsRes = [
           ...alertsRes,
           {
-            icon: 'ErrorSolid',
             // eslint-disable-next-line onekey/no-app-locale-main-thread
             title: appLocale.intl.formatMessage(
               {

@@ -20,7 +20,10 @@ import {
   publicAccountAllChainWallet,
 } from '../../services/ServicePrimeCloudSync/publicAccountSnapshot.allChains.test-utils';
 import { publicAccountTestSnapshot } from '../../services/ServicePrimeCloudSync/publicAccountSnapshot.test-utils';
-import { rememberPublicAccountSnapshotWrite } from '../../services/ServicePrimeCloudSync/publicAccountSnapshotWriteGuard';
+import {
+  rememberLocalAccountRecreation,
+  rememberPublicAccountSnapshotWrite,
+} from '../../services/ServicePrimeCloudSync/publicAccountSnapshotWriteGuard';
 
 import { EDBAccountType } from './consts';
 import { LocalDbBase } from './LocalDbBase';
@@ -1919,6 +1922,180 @@ describe('LocalDbBase.importPublicCloudAccounts', () => {
         db.stores.get(ELocalDBStoreNames.CloudSyncItem)?.get(source.id),
       ).toMatchObject({ isDeleted: false, dataTime: 3 });
       expect(buildExplicit).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('replaces the pending deletion with the latest local creation in the same sync row', async () => {
+    const db = new PublicAccountTestDb();
+    const value = account(1);
+    const source = db.prepareSources([value]).get(value.id);
+    if (!source) throw new OneKeyLocalError('Missing test source');
+    const tombstone = { ...source, pendingPublicAccountDeletionAt: 3 };
+    db.put(ELocalDBStoreNames.CloudSyncItem, tombstone);
+    const queued = rememberLocalAccountRecreation(
+      {
+        ...source,
+        rawData: 'locally-built-public-snapshot',
+        data: undefined,
+        dataTime: 4,
+        isDeleted: false,
+        pwdHash: '',
+        serverUploaded: false,
+        localSceneUpdated: true,
+      },
+      tombstone,
+    );
+    const syncWrites = jest.fn();
+    db.setBackgroundApi({
+      serviceKeylessCloudSync: {
+        runWithCloudSyncKeyLock: async <T>(operation: () => Promise<T>) =>
+          operation(),
+      },
+      servicePrimeCloudSync: {
+        syncManagers: {
+          account: {
+            getSyncCredential: async () => undefined,
+            buildExistingSyncItemsInfo: async () => ({
+              existingSyncItems: [tombstone],
+              newSyncItems: [source],
+              existingSyncItemsInfo: {},
+            }),
+            buildSyncItemForExplicitAccountCreation: async () => ({
+              item: queued,
+              name: value.name,
+            }),
+            txWithSyncFlowOfDBRecordCreating: async ({
+              tx,
+              newSyncItems,
+              existingSyncItems,
+              runDbTxFn,
+            }: {
+              tx: ILocalDBTransaction;
+              newSyncItems: IDBCloudSyncItem[];
+              existingSyncItems: IDBCloudSyncItem[];
+              runDbTxFn: () => ReturnType<LocalDbBase['addAccountsToWallet']>;
+            }) => {
+              syncWrites(newSyncItems, existingSyncItems);
+              await db.txAddAndUpdateSyncItems({
+                tx,
+                items: newSyncItems,
+                skipUploadToServer: true,
+              });
+              return runDbTxFn();
+            },
+          },
+        },
+      },
+    } as unknown as IBackgroundApi);
+    await withPublicAccountCreationContext((publicAccountCreationContext) =>
+      db.addAccountsToWallet({
+        walletId: WALLET.id,
+        accounts: [value],
+        publicAccountCreationContext,
+        skipEventEmit: true,
+      }),
+    );
+    expect(syncWrites).toHaveBeenCalledWith([queued], []);
+    expect(
+      db.stores.get(ELocalDBStoreNames.Account)?.get(value.id),
+    ).toMatchObject({ id: value.id });
+    expect(
+      db.stores.get(ELocalDBStoreNames.CloudSyncItem)?.get(source.id),
+    ).toMatchObject({
+      isDeleted: false,
+      dataTime: 4,
+      data: undefined,
+      pwdHash: '',
+      pendingPublicAccountDeletionAt: undefined,
+    });
+  });
+
+  it.each([false, true])(
+    'captures pre-existing tombstone versions but discards versions mutated during concurrent sync (%s)',
+    async (mutatedConcurrently) => {
+      const db = new PublicAccountTestDb();
+      const value = account(1);
+      const source = db.prepareSources([value], true, 10).get(value.id);
+      if (!source) throw new OneKeyLocalError('Missing test source');
+      let releaseKeyLookup = () => {};
+      const keyLookupGate = new Promise<void>((resolve) => {
+        releaseKeyLookup = resolve;
+      });
+      let releaseLock = () => {};
+      const lockGate = new Promise<void>((resolve) => {
+        releaseLock = resolve;
+      });
+      const observedByCreation: Array<string[]> = [];
+      db.setBackgroundApi({
+        serviceKeylessCloudSync: {
+          runWithCloudSyncKeyLock: async <T>(operation: () => Promise<T>) => {
+            await lockGate;
+            return operation();
+          },
+        },
+        servicePrimeCloudSync: {
+          syncManagers: {
+            account: {
+              getSyncCredential: async () => undefined,
+              buildSyncTargetByDBQuery: async () => ({
+                targetId: value.id,
+                dataType: EPrimeCloudSyncDataType.Account,
+                account: value,
+              }),
+              buildSyncKeyInfo: async () => {
+                await keyLookupGate;
+                return { key: source.id, rawKey: source.rawKey };
+              },
+              buildExistingSyncItemsInfo: async () => ({
+                existingSyncItems: [],
+                newSyncItems: [],
+                existingSyncItemsInfo: {},
+              }),
+              buildSyncItemForExplicitAccountCreation: async ({
+                observedVersions,
+              }: {
+                observedVersions?: ReadonlyMap<string, IDBCloudSyncItem>;
+              }) => {
+                observedByCreation.push(
+                  Array.from(observedVersions?.keys() ?? []),
+                );
+                return undefined;
+              },
+              txWithSyncFlowOfDBRecordCreating: async ({
+                runDbTxFn,
+              }: {
+                runDbTxFn: () => ReturnType<LocalDbBase['addAccountsToWallet']>;
+              }) => runDbTxFn(),
+            },
+          },
+        },
+      } as unknown as IBackgroundApi);
+
+      const pendingAdd = withPublicAccountCreationContext(
+        (publicAccountCreationContext) =>
+          db.addAccountsToWallet({
+            walletId: WALLET.id,
+            accounts: [value],
+            publicAccountCreationContext,
+            skipEventEmit: true,
+          }),
+      );
+      if (mutatedConcurrently) {
+        await db.withTransaction(EIndexedDBBucketNames.account, (tx) =>
+          db.txAddAndUpdateSyncItems({
+            tx,
+            items: [{ ...source, dataTime: 20, data: 'newer-cloud-delete' }],
+            skipUploadToServer: true,
+          }),
+        );
+      }
+      releaseKeyLookup();
+      releaseLock();
+      await pendingAdd;
+
+      expect(observedByCreation).toEqual([
+        mutatedConcurrently ? [] : [source.id],
+      ]);
     },
   );
 });

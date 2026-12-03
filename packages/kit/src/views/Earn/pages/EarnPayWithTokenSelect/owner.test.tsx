@@ -79,7 +79,7 @@ jest.mock('@onekeyhq/components', () => {
         children,
       ),
     ActionList: Wrapper,
-    Alert: Wrapper,
+    Notice: Wrapper,
     Divider: Wrapper,
     Empty: Wrapper,
     Icon: Wrapper,

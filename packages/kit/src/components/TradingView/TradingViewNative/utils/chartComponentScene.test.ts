@@ -756,10 +756,10 @@ describe('TradingViewNative trading line labels', () => {
   ) {
     const rect = scene.commands.find(
       (command) =>
-        command.kind === 'rect' &&
+        (command.kind === 'rect' || command.kind === 'roundRect') &&
         command.customPaintId === `${paintId}.${part}`,
     );
-    if (rect?.kind !== 'rect') {
+    if (rect?.kind !== 'rect' && rect?.kind !== 'roundRect') {
       throw new OneKeyLocalError(`Expected trading label ${part}`);
     }
     return rect;
