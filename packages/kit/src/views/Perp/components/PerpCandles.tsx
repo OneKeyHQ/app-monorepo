@@ -266,7 +266,7 @@ export function PerpCandles({
       !enableNativeChartControls ? (
         <XStack
           h={TRADING_VIEW_CHART_CONTROLS_HEIGHT}
-          px="$2"
+          px={isDesktopLayout ? '$4' : '$2'}
           flexShrink={0}
           alignItems="center"
           justifyContent="flex-end"
@@ -336,7 +336,7 @@ export function PerpCandles({
             {showDepthChart ? (
               <XStack
                 h={TRADING_VIEW_CHART_CONTROLS_HEIGHT}
-                px="$2"
+                px={isDesktopLayout ? '$4' : '$2'}
                 flexShrink={0}
                 alignItems="center"
                 justifyContent="flex-end"

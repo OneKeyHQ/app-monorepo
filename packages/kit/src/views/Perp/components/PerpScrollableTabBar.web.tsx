@@ -9,7 +9,11 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 const SCROLL_EDGE_TOLERANCE = 1;
 const SCROLL_STEP = 220;
 
-export function OrderInfoTabBar({ mr, ...props }: IScrollViewProps) {
+export function PerpScrollableTabBar({
+  mr,
+  testID,
+  ...props
+}: IScrollViewProps) {
   const intl = useIntl();
   const scrollRef = useRef<IScrollViewRef>(null);
   const metrics = useRef({ offset: 0, viewportWidth: 0, contentWidth: 0 });
@@ -42,7 +46,7 @@ export function OrderInfoTabBar({ mr, ...props }: IScrollViewProps) {
       <ScrollView
         {...props}
         ref={scrollRef}
-        testID="perp-info-panel-tabs-scroll"
+        testID={testID}
         scrollEventThrottle={16}
         onLayout={(event) => {
           metrics.current.viewportWidth = event.nativeEvent.layout.width;
@@ -79,7 +83,7 @@ export function OrderInfoTabBar({ mr, ...props }: IScrollViewProps) {
             }}
           >
             <IconButton
-              testID={`perp-info-panel-tabs-scroll-${direction}`}
+              testID={testID ? `${testID}-${direction}` : undefined}
               icon={
                 isLeft ? 'ChevronLeftSmallOutline' : 'ChevronRightSmallOutline'
               }
