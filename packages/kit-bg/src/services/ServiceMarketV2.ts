@@ -21,6 +21,10 @@ import { getDefaultLocale } from '@onekeyhq/shared/src/locale/getDefaultLocale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import marketWidget from '@onekeyhq/shared/src/modules/MarketWidget';
 import type { IMarketWidgetConfiguration } from '@onekeyhq/shared/src/modules/MarketWidget/types';
+import {
+  getMarketBasicConfigValidUntil,
+  requestMarketBasicConfig,
+} from '@onekeyhq/shared/src/request/marketBasicConfigApi';
 import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
 import { normalizeMarketApiKLineInterval } from '@onekeyhq/shared/src/utils/marketKLineUtils';
 import { toMarketTokenBatchRequestItems } from '@onekeyhq/shared/src/utils/marketTokenBatchUtils';
@@ -390,18 +394,12 @@ class ServiceMarketV2 extends ServiceBase {
   private memoizedFetchMarketBasicConfig = memoizee(
     async (locale: string, timeZone: string, autoHandleError?: boolean) => {
       const client = await this.getClient(EServiceEndpointEnum.Utility);
-      const response = await client.get<IMarketBasicConfigResponse>(
-        '/utility/v2/market/basic-config',
-        {
-          params: {
-            configVersion: 2,
-            timeZone,
-          },
-          headers: { 'x-onekey-request-locale': locale },
-          ...(autoHandleError === false ? { autoHandleError: false } : {}),
-        },
-      );
-      return response.data;
+      return requestMarketBasicConfig({
+        client,
+        locale,
+        timeZone,
+        autoHandleError,
+      });
     },
     {
       maxAge: timerUtils.getTimeDurationMs({ hour: 1 }),
@@ -419,7 +417,7 @@ class ServiceMarketV2 extends ServiceBase {
         timeZone,
         options?.autoHandleError,
       );
-      const validUntil = response.data.stockTradingHours?.US.validUntil;
+      const validUntil = getMarketBasicConfigValidUntil(response);
       if (validUntil === undefined || validUntil * 1000 <= Date.now()) {
         // Concurrent consumers must invalidate the same stale response only once.
         if (!this.invalidatedMarketBasicConfigs.has(response)) {

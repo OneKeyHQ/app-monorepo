@@ -336,9 +336,8 @@ it('shows the current marker in the gray daily closure segment without a label o
 });
 
 it.each(['ondo', 'xstock', 'bstock'])(
-  'preserves the 24/7 explanation for %s during a closure',
+  'preserves the 24/7 explanation for %s during the daily break',
   (source) => {
-    mockTradingHoursConfig = legacyConfig;
     jest.setSystemTime(new Date('2026-12-08T01:30:00Z'));
     renderPanel({ source, isUSListing: undefined });
     expect(

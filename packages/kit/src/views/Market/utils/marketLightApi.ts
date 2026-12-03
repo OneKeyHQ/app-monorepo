@@ -2,6 +2,10 @@ import { appApiClient } from '@onekeyhq/shared/src/appApiClient/appApiClient';
 import { getEndpointByServiceName } from '@onekeyhq/shared/src/config/endpointsMap';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 import { getDefaultLocale } from '@onekeyhq/shared/src/locale/getDefaultLocale';
+import {
+  getMarketBasicConfigValidUntil,
+  requestMarketBasicConfig,
+} from '@onekeyhq/shared/src/request/marketBasicConfigApi';
 import requestHelper from '@onekeyhq/shared/src/request/requestHelper';
 import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
 import { toMarketTokenBatchRequestItems } from '@onekeyhq/shared/src/utils/marketTokenBatchUtils';
@@ -496,18 +500,11 @@ const memoizedFetchMarketBasicConfigLight = memoizee(
   async (locale: string, timeZone: string) => {
     markMarketPerf('market-light-api-basic-config-start');
     const client = await getUtilityClient();
-    const response = (
-      await client.get<IMarketBasicConfigResponse>(
-        '/utility/v2/market/basic-config',
-        {
-          params: {
-            configVersion: 2,
-            timeZone,
-          },
-          headers: { 'x-onekey-request-locale': locale },
-        },
-      )
-    ).data;
+    const response = await requestMarketBasicConfig({
+      client,
+      locale,
+      timeZone,
+    });
     markMarketPerf('market-light-api-basic-config-end');
     return response;
   },
@@ -534,7 +531,7 @@ const fetchMarketBasicConfigLight = async () => {
       locale,
       timeZone,
     );
-    const validUntil = response.data.stockTradingHours?.US.validUntil;
+    const validUntil = getMarketBasicConfigValidUntil(response);
     if (validUntil === undefined || validUntil * 1000 <= Date.now()) {
       if (!invalidatedMarketBasicConfigs.has(response)) {
         invalidatedMarketBasicConfigs.add(response);

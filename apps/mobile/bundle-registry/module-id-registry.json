@@ -28375,6 +28375,7 @@
     "packages/shared/src/request/helpers/sniRequestQa.native.ts": 21966,
     "packages/shared/src/request/helpers/sniRequestQaUtils.ts": 2818,
     "packages/shared/src/request/index.ts": 23683,
+    "packages/shared/src/request/marketBasicConfigApi.ts": 22815,
     "packages/shared/src/request/requestAuthTokenErrorStash.ts": 1335,
     "packages/shared/src/request/requestConst.ts": 5171,
     "packages/shared/src/request/requestHelper.ts": 7808,

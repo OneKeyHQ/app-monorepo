@@ -712,12 +712,12 @@ function ConfiguredTradingHoursContent({
   );
   let note: string | undefined;
   if (activeRow === 'closed') {
-    if (!isInDailyClosure) {
-      note = is247TradableClosed
-        ? intl.formatMessage({
-            id: ETranslations.trading_hours_closed_tradable_description,
-          })
-        : tradingHours.rows.find((row) => row.key === 'closed')?.description;
+    if (is247TradableClosed) {
+      note = intl.formatMessage({
+        id: ETranslations.trading_hours_closed_tradable_description,
+      });
+    } else if (!isInDailyClosure) {
+      note = tradingHours.rows.find((row) => row.key === 'closed')?.description;
     }
   } else if (activeRow !== 'halts' && stock.isOpen === false) {
     // Per-stock closed while the market-wide session is open.

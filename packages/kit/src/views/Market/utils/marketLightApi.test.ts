@@ -1,4 +1,5 @@
 import { appApiClient } from '@onekeyhq/shared/src/appApiClient/appApiClient';
+import { OneKeyServerApiError } from '@onekeyhq/shared/src/errors';
 import type { IMarketTokenListResponse } from '@onekeyhq/shared/types/marketV2';
 
 import {
@@ -573,6 +574,60 @@ describe('marketLightApi', () => {
         headers: { 'x-onekey-request-locale': 'zh-cn' },
       },
     );
+  });
+
+  it('keeps the legacy market config available until timeZone is supported', async () => {
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(100_000);
+    const response = {
+      code: 0,
+      message: 'OK',
+      data: {
+        networkList: [{ networkId: 'evm--1' }],
+        stockTradingHours: { US: { validUntil: 3600 } },
+      },
+    };
+    try {
+      mockSettingsLocale = 'pl';
+      mockGet
+        .mockRejectedValueOnce(
+          new OneKeyServerApiError({ code: 422, httpStatusCode: 200 }),
+        )
+        .mockResolvedValueOnce({ data: response });
+      const results = await Promise.all([
+        fetchMarketBasicConfigLight(),
+        fetchMarketBasicConfigLight(),
+      ]);
+      for (const result of results) {
+        expect(result.data.networkList).toEqual(response.data.networkList);
+        expect(result.data.stockTradingHours).toBeUndefined();
+      }
+      expect(mockGet).toHaveBeenCalledTimes(2);
+      expect(mockGet).toHaveBeenNthCalledWith(
+        1,
+        '/utility/v2/market/basic-config',
+        {
+          params: { configVersion: 2, timeZone: 'Asia/Shanghai' },
+          headers: { 'x-onekey-request-locale': 'pl' },
+        },
+      );
+      expect(mockGet).toHaveBeenNthCalledWith(
+        2,
+        '/utility/v2/market/basic-config',
+        {
+          params: { configVersion: 2 },
+          headers: { 'x-onekey-request-locale': 'pl' },
+        },
+      );
+
+      clock.mockReturnValue(160_000);
+      mockGet.mockResolvedValueOnce({ data: response });
+      await expect(fetchMarketBasicConfigLight()).resolves.toEqual(response);
+      await expect(fetchMarketBasicConfigLight()).resolves.toEqual(response);
+      expect(mockGet).toHaveBeenCalledTimes(3);
+    } finally {
+      clock.mockRestore();
+      mockSettingsLocale = 'zh-CN';
+    }
   });
 
   it('refreshes at validUntil and shares the refresh across consumers', async () => {
