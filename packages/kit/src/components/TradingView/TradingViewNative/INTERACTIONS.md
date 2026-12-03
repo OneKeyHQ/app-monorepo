@@ -237,15 +237,19 @@ under separate owners:
     null until bg has read it; charts and the layout flows wait for it, and
     iOS/Android, which show no layouts menu, skip it. A page stores only the
     fields each step changed, so another web tab's older list cannot drop
-    layouts; a save tells the other tabs' backgrounds to read the list again.
-    Each save reads, merges and writes back its rows and settings under a
-    Web Lock, so tabs saving at once keep each other's fields.
-    Web tabs and desktop windows share the chart state in storage but hold
-    its atoms each, so a layout one of them opens opens in the others too, as
-    on extension pages sharing one background: they read back the chart
-    settings, indicators and split view it wrote, keep their own symbol, and
-    their charts remount on it. The bg service loads lazily, with the pages
-    that use layouts; the layout dialogs and the CSV export load on the
+    layouts. Each save reads, merges and writes back its rows and settings
+    under a Web Lock, so tabs saving at once keep each other's fields.
+    Web tabs and desktop windows run a background each, so the service
+    shares the layouts atom and the namespace's chart settings, indicators
+    and split view between them over a BroadcastChannel: a change in one is
+    taken by the others at once (the later of two changes wins in both), as
+    extension pages share one background. Opening, copying, saving and
+    autosave then work on one chart state in every tab, and the opener's
+    unsaved-changes prompt covers every tab's edits. A tab reads those atoms
+    back from storage before it starts sharing them. The bg service loads
+    lazily, with the pages that use layouts; the layout flows load from the
+    chart's chunk (`loadTradingViewNativeContainer`), so their chunk leaves
+    out the chart modules; the layout dialogs and the CSV export load on the
     press that needs them.
     Drawings are no part of the snapshot:
     each layout keeps its own under storage keys of its own, per token, and

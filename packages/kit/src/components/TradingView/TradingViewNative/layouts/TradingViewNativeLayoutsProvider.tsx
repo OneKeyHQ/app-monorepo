@@ -8,6 +8,8 @@ import type {
   ITradingViewNativeSource,
 } from '@onekeyhq/shared/types/tradingViewNative';
 
+import { loadTradingViewNativeContainer } from '../loadTradingViewNativeContainer';
+
 import { TradingViewNativeLayoutsContext } from './TradingViewNativeLayoutsContext';
 import { useTradingViewNativeLayouts } from './useTradingViewNativeLayouts';
 
@@ -44,10 +46,12 @@ export interface ITradingViewNativeLayoutsProviderProps {
 }
 
 // The flows read and normalize every chart setting, as the charts do; they
-// load beside the charts instead of with the page.
+// load from the charts' chunk instead of with the page, and share its modules.
 const LazyTradingViewNativeLayoutsManager = lazy(async () => {
+  const { loadTradingViewNativeLayoutsManager } =
+    await loadTradingViewNativeContainer();
   const { TradingViewNativeLayoutsManager } =
-    await import('./TradingViewNativeLayoutsManager');
+    await loadTradingViewNativeLayoutsManager();
   return { default: TradingViewNativeLayoutsManager };
 });
 

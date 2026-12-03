@@ -140,6 +140,15 @@ jest.mock('./useTradingViewNativeLayouts', () => ({
   },
 }));
 
+// The chart module itself is not under test; only its loader of the flows.
+jest.mock('../loadTradingViewNativeContainer', () => ({
+  loadTradingViewNativeContainer: () =>
+    Promise.resolve({
+      loadTradingViewNativeLayoutsManager: () =>
+        import('./TradingViewNativeLayoutsManager'),
+    }),
+}));
+
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {

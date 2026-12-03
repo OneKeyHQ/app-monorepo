@@ -23571,6 +23571,7 @@
     "packages/kit/src/components/TradingView/TradingViewNative/layouts/useTradingViewNativeLayoutScope.ts": 24080,
     "packages/kit/src/components/TradingView/TradingViewNative/layouts/useTradingViewNativeLayouts.ts": 2877,
     "packages/kit/src/components/TradingView/TradingViewNative/loadSkiaChart.native.ts": 7026,
+    "packages/kit/src/components/TradingView/TradingViewNative/loadTradingViewNativeContainer.ts": 14506,
     "packages/kit/src/components/TradingView/TradingViewNative/mobileIndicatorSettingsUtils.ts": 16459,
     "packages/kit/src/components/TradingView/TradingViewNative/multiChart/TradingViewNativeMultiChart.native.tsx": 19361,
     "packages/kit/src/components/TradingView/TradingViewNative/multiChart/TradingViewNativeMultiChartPanelContext.ts": 8178,

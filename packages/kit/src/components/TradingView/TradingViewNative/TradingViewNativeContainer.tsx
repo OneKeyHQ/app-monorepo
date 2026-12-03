@@ -1834,6 +1834,11 @@ function SwapTradingViewNativeContainer(props: ITradingViewNativeProps) {
   );
 }
 
+// Imported here, the layout flows' chunk leaves out the chart modules this
+// chunk already loaded; see `loadTradingViewNativeContainer`.
+export const loadTradingViewNativeLayoutsManager = () =>
+  import('./layouts/TradingViewNativeLayoutsManager');
+
 export const TradingViewNativeContainer = memo(
   (props: ITradingViewNativeProps) => {
     const panelScope = useContext(TradingViewNativeMultiChartPanelContext);
