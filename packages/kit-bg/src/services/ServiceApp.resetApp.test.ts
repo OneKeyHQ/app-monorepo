@@ -2212,7 +2212,7 @@ describe('ServiceApp privacy database reset ordering', () => {
     }
   });
 
-  it('reports buckets listed at the deadline as timed out without deleting them', async () => {
+  it('tries the SimpleDB bucket before enumeration finishes without blocking reset', async () => {
     jest.useFakeTimers();
     jest.replaceProperty(platformEnv, 'isExtensionBackground', true);
     jest.spyOn(appStorage, 'clear').mockResolvedValue(undefined);
@@ -2223,12 +2223,18 @@ describe('ServiceApp privacy database reset ordering', () => {
       .spyOn(IndexedDBPromised, 'clearDatabaseForReset')
       .mockResolvedValue(undefined);
     jest.spyOn(globalThis.indexedDB, 'databases').mockResolvedValue([]);
-    const names = ['onekey-ui-snapshot', 'other-bucket'];
+    const names = [
+      'simple-db_onekey-bucket',
+      'onekey-ui-snapshot',
+      'other-bucket',
+    ];
     const listed = new Promise<string[]>((resolve) =>
       setTimeout(() => resolve(names), 5000),
     );
     const keys = jest.fn().mockReturnValue(listed);
-    const deleteBucket = jest.fn().mockResolvedValue(undefined);
+    const deleteBucket = jest
+      .fn()
+      .mockRejectedValue(new Error('Bucket locked'));
     const navigator = globalThis.navigator;
     const descriptor = Object.getOwnPropertyDescriptor(
       navigator,
@@ -2254,7 +2260,13 @@ describe('ServiceApp privacy database reset ordering', () => {
       const outcome = service.resetData(log).catch((error: unknown) => error);
       await jest.advanceTimersByTimeAsync(5000);
       expect(await outcome).toBeUndefined();
-      expect(deleteBucket).not.toHaveBeenCalled();
+      expect(deleteBucket).toHaveBeenCalledTimes(1);
+      expect(deleteBucket).toHaveBeenCalledWith('simple-db_onekey-bucket');
+      expect(log).toHaveBeenCalledWith(
+        'optionalBucket:simple-db_onekey-bucket',
+        'failed',
+        expect.anything(),
+      );
       for (const stage of [
         'optionalBucket:onekey-ui-snapshot',
         'optionalBucket:other-bucket',

@@ -667,25 +667,32 @@ class ServiceApp extends ServiceBase {
   ) {
     const buckets = (globalThis.navigator as INavigator)?.storageBuckets;
     if (!buckets) return;
+    const deleteBucket = (name: string) =>
+      this.runOptionalResetCleanup(
+        log,
+        `optionalBucket:${name}`,
+        () => buckets.delete(name),
+        { deadline },
+      );
+    // SimpleDB also stores user data. Try its known bucket even if listing
+    // fails, but let the required credential clear run first.
+    const clearSimpleDbBucket = simpleDbCleanup.then(() =>
+      deleteBucket(SIMPLE_DB_BUCKET),
+    );
     const names = await this.runOptionalResetCleanup(
       log,
       'listStorageBuckets',
       () => buckets.keys(),
       { deadline, rejoinPending: false },
     );
-    await Promise.all(
-      (names ?? [])
-        .filter((name) => !V5_WALLET_BUCKETS.has(name))
-        .map(async (name) => {
-          if (name === SIMPLE_DB_BUCKET) await simpleDbCleanup;
-          await this.runOptionalResetCleanup(
-            log,
-            `optionalBucket:${name}`,
-            () => buckets.delete(name),
-            { deadline },
-          );
-        }),
-    );
+    await Promise.all([
+      clearSimpleDbBucket,
+      ...(names ?? [])
+        .filter(
+          (name) => name !== SIMPLE_DB_BUCKET && !V5_WALLET_BUCKETS.has(name),
+        )
+        .map(deleteBucket),
+    ]);
   }
 
   private async clearRequiredBrowserCredentials(
