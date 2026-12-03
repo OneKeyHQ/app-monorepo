@@ -5,6 +5,7 @@ import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
 import {
+  Notice,
   NumberSizeableText,
   Popover,
   SizableText,
@@ -32,10 +33,7 @@ import {
   signatureConfirmMenuPress,
   useSignatureConfirmMenuPanelProps,
 } from '../SignatureConfirmPage/SignatureConfirmMenu';
-import {
-  SignatureConfirmChoice,
-  SignatureConfirmRowNote,
-} from '../SignatureConfirmPage/SignatureConfirmRow';
+import { SignatureConfirmChoice } from '../SignatureConfirmPage/SignatureConfirmRow';
 
 const TABULAR_NUMS: ['tabular-nums'] = ['tabular-nums'];
 
@@ -171,9 +169,8 @@ export function TxFeeChoices({
   return (
     <YStack>
       {isHighFeeReview ? (
-        <SignatureConfirmRowNote
-          icon="GasSolid"
-          iconColor="$iconCaution"
+        <Notice
+          type="warning"
           title={intl.formatMessage({
             id: ETranslations.tx_confirm_fee_unusually_high__title,
           })}

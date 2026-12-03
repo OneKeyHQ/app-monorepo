@@ -43,8 +43,6 @@ import type { IGasAccountScenario } from '@onekeyhq/shared/types/fee';
 import { EStrk20WarningCode } from '@onekeyhq/shared/types/starknetPrivacy';
 import type { IToken } from '@onekeyhq/shared/types/token';
 
-import { SignatureConfirmRowNote } from '../SignatureConfirmPage/SignatureConfirmRow';
-
 interface IProps {
   accountId: string;
   networkId: string;
@@ -116,8 +114,9 @@ export function useFeeTokenTopUp({
   );
 }
 
-// The new page's custom RPC that isn't responding (S5.1): a note under the network row, whose tap sends this one through
-// OneKey RPC (today a dialog asks once or always; always stays in Settings). Until then the button says why it waits.
+// The new page's custom RPC that isn't responding (S5.1): a notice under the network row, whose action sends this one
+// through OneKey RPC (today a dialog asks once or always; always stays in Settings). Until then the button says why it
+// waits.
 export function TxCustomRpcNote() {
   const intl = useIntl();
   const [customRpcStatus] = useCustomRpcStatusAtom();
@@ -130,21 +129,22 @@ export function TxCustomRpcNote() {
   }
   return (
     <YStack pb="$3">
-      <SignatureConfirmRowNote
-        icon="ErrorOutline"
+      <Notice
+        type="critical"
         title={intl.formatMessage({
-          id: ETranslations.tx_confirm_use_onekey_rpc__title,
-        })}
-        description={intl.formatMessage({
           id: ETranslations.tx_confirm_custom_rpc_not_responding__desc,
         })}
-        onPress={() =>
-          updateCustomRpcStatus({
-            ...customRpcStatus,
-            isCustomRpcUnavailable: false,
-            useDefaultRpcOnce: true,
-          })
-        }
+        action={{
+          primary: intl.formatMessage({
+            id: ETranslations.tx_confirm_use_onekey_rpc__title,
+          }),
+          onPrimaryPress: () =>
+            updateCustomRpcStatus({
+              ...customRpcStatus,
+              isCustomRpcUnavailable: false,
+              useDefaultRpcOnce: true,
+            }),
+        }}
       />
     </YStack>
   );

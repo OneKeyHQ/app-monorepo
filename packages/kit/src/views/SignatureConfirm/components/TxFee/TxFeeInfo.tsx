@@ -19,7 +19,7 @@ import {
   DashText,
   Dialog,
   Icon,
-  NATIVE_HIT_SLOP,
+  Notice,
   NumberSizeableText,
   SizableText,
   Skeleton,
@@ -139,7 +139,6 @@ import { useConfirmValueSize } from '../ConfirmSheet/ConfirmModalSize';
 import { useFeeTokenTopUp } from '../SignatureConfirmAlert/TxConfirmAlert';
 import {
   SignatureConfirmRow,
-  SignatureConfirmRowNote,
   SignatureConfirmSkeletonRow,
   SignatureConfirmValueText,
   useSignatureConfirmValueAlign,
@@ -3349,31 +3348,19 @@ function TxFeeInfo(props: IProps) {
         </SizableText>
       );
       note = (
-        <SignatureConfirmRowNote
-          icon="ErrorOutline"
+        <Notice
+          type="critical"
           title={intl.formatMessage({
             id: ETranslations.tx_confirm_fee_could_not_estimate__title,
           })}
           description={stickyFeeError}
-          action={
-            <Button
-              testID={SignatureConfirmTestIDs.TxFeeRowRetry}
-              size="small"
-              variant="secondary"
-              alignSelf="center"
-              // A 28 pt button in a 44 pt target.
-              hitSlop={NATIVE_HIT_SLOP}
-              loading={sendFeeStatus.status === ESendFeeStatus.Loading}
-              onPress={() =>
-                appEventBus.emit(
-                  EAppEventBusNames.EstimateTxFeeRetry,
-                  undefined,
-                )
-              }
-            >
-              {intl.formatMessage({ id: ETranslations.global_retry })}
-            </Button>
-          }
+          action={{
+            primary: intl.formatMessage({ id: ETranslations.global_retry }),
+            primaryTestID: SignatureConfirmTestIDs.TxFeeRowRetry,
+            isPrimaryLoading: sendFeeStatus.status === ESendFeeStatus.Loading,
+            onPrimaryPress: () =>
+              appEventBus.emit(EAppEventBusNames.EstimateTxFeeRetry, undefined),
+          }}
         />
       );
     } else if (shouldShowFreeBadge) {
@@ -3573,9 +3560,10 @@ function TxFeeInfo(props: IProps) {
         const amount = isTokenFee
           ? `${formatAmount(sendTxStatus.fillUpTokenBalance)} ${payWithTokenInfo.symbol ?? ''}`
           : `${formatAmount(sendTxStatus.fillUpNativeBalance)} ${nativeSymbol}`;
+        // What tops the balance up is the action, where there is a way to.
         note = (
-          <SignatureConfirmRowNote
-            icon="ErrorOutline"
+          <Notice
+            type="critical"
             title={intl.formatMessage(
               { id: ETranslations.tx_confirm_fee_add_at_least__title },
               { amount },
@@ -3590,7 +3578,16 @@ function TxFeeInfo(props: IProps) {
                   )
                 : undefined
             }
-            onPress={topUpFeeToken}
+            {...(topUpFeeToken
+              ? {
+                  action: {
+                    primary: intl.formatMessage({
+                      id: ETranslations.global_top_up,
+                    }),
+                    onPrimaryPress: topUpFeeToken,
+                  },
+                }
+              : null)}
           />
         );
       }

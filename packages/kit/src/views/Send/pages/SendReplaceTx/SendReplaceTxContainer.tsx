@@ -11,7 +11,6 @@ import {
   Dialog,
   Icon,
   IconButton,
-  NATIVE_HIT_SLOP,
   NavBackButton,
   NavCloseButton,
   Notice,
@@ -76,7 +75,6 @@ import {
 } from '../../../SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmPageBody';
 import {
   SignatureConfirmRow,
-  SignatureConfirmRowNote,
   SignatureConfirmValueText,
 } from '../../../SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmRow';
 import {
@@ -1184,31 +1182,24 @@ function SendReplaceTxContainer() {
         </SignatureConfirmRow>
         {feeEstimateError && !isLoadingFeeInfo ? (
           <YStack pb="$3">
-            <SignatureConfirmRowNote
-              icon="ErrorOutline"
+            <Notice
+              type="critical"
               title={intl.formatMessage({
                 id: ETranslations.tx_confirm_fee_could_not_estimate__title,
               })}
               description={feeEstimateError.trim() || undefined}
-              action={
-                <Button
-                  testID="send-replace-tx-fee-retry"
-                  size="small"
-                  variant="secondary"
-                  alignSelf="center"
-                  hitSlop={NATIVE_HIT_SLOP}
-                  onPress={() => setFeeEstimateAttempt((n) => n + 1)}
-                >
-                  {intl.formatMessage({ id: ETranslations.global_retry })}
-                </Button>
-              }
+              action={{
+                primary: intl.formatMessage({ id: ETranslations.global_retry }),
+                primaryTestID: 'send-replace-tx-fee-retry',
+                onPrimaryPress: () => setFeeEstimateAttempt((n) => n + 1),
+              }}
             />
           </YStack>
         ) : null}
         {isInsufficientNativeBalance ? (
           <YStack pb="$3">
-            <SignatureConfirmRowNote
-              icon="ErrorOutline"
+            <Notice
+              type="critical"
               title={intl.formatMessage(
                 { id: ETranslations.tx_confirm_fee_add_at_least__title },
                 {

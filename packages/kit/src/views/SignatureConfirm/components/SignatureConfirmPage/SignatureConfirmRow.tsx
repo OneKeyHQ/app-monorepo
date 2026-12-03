@@ -22,7 +22,6 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import type {
-  IIconProps,
   IInputRef,
   IKeyOfIcons,
   ISizableTextProps,
@@ -448,58 +447,6 @@ export function SignatureConfirmSkeletonRow({
     >
       {column ? <ColumnLabel column={column}>{label}</ColumnLabel> : label}
       <Skeleton width={valueWidth} height="$3" radius={8} />
-    </XStack>
-  );
-}
-
-// What stands in the way of a row, in a card under it: a balance short of the fee, a fee that couldn't be estimated.
-// The whole card opens what fixes it (›), or it carries its own action.
-export function SignatureConfirmRowNote({
-  icon,
-  iconColor = '$iconCritical',
-  title,
-  description,
-  action,
-  onPress,
-}: {
-  icon: IKeyOfIcons;
-  iconColor?: IIconProps['color'];
-  title: string;
-  description?: string;
-  action?: ReactNode;
-  onPress?: () => void;
-}) {
-  return (
-    <XStack
-      gap="$2"
-      px="$4"
-      py="$3.5"
-      borderRadius="$3"
-      borderCurve="continuous"
-      borderWidth="$px"
-      borderColor="$borderSubdued"
-      bg="$bgSubdued"
-      alignItems={description ? 'flex-start' : 'center'}
-      {...(onPress ? getSignatureConfirmPressProps(onPress) : null)}
-    >
-      <Icon name={icon} size="$5" color={iconColor} />
-      <YStack flex={1} minWidth={0} gap="$1">
-        <SizableText size="$bodyMdMedium">{title}</SizableText>
-        {description ? (
-          <SizableText size="$bodyMd" color="$textSubdued">
-            {description}
-          </SizableText>
-        ) : null}
-      </YStack>
-      {action}
-      {onPress && !action ? (
-        <Icon
-          name="ChevronRightSmallOutline"
-          size="$5"
-          color="$iconSubdued"
-          alignSelf="center"
-        />
-      ) : null}
     </XStack>
   );
 }
