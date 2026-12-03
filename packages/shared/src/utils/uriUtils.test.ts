@@ -688,13 +688,19 @@ describe('sanitizeWebsiteEntryForTelemetry', () => {
   test.each([
     // Universal search's web search row: the typed text is the URL.
     ['abandon ability able about above absent', 'Google'],
-    // The address bar: the typed text is both the URL and the title.
+    // The address bar: the typed text is both the URL and the title. A
+    // private-key-shaped input, the public secp256k1 test value 1.
     [
-      '4c0883a69102937d6231471b5dbb6204fe512961708279f2e3e8a5d4b8e3e8a5',
-      '4c0883a69102937d6231471b5dbb6204fe512961708279f2e3e8a5d4b8e3e8a5',
+      '0000000000000000000000000000000000000000000000000000000000000001',
+      '0000000000000000000000000000000000000000000000000000000000000001',
     ],
     // The Discovery search action: a search URL titled with the query.
     [buildGoogleSearchUrl('my seed words'), 'my seed words'],
+    // A results page reopened from history, with `q` after other parameters.
+    [
+      'https://www.google.com/search?client=safari&q=abandon+ability',
+      'abandon ability - Google Search',
+    ],
   ])('keeps the search text of %p out', (url, title) => {
     expect(uriUtils.sanitizeWebsiteEntryForTelemetry({ url, title })).toEqual(
       WEB_SEARCH,

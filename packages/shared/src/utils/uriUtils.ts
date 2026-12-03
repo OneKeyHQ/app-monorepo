@@ -886,6 +886,19 @@ function sanitizeTextForTelemetry(rawText: string, rawUrl?: string): string {
   return rawText;
 }
 
+// A Google results page, as opened for non-URL input or reopened from
+// history and bookmarks, where Google can put other parameters before `q`.
+function isGoogleSearchResultsUrl(url: string): boolean {
+  const parsed = safeParseURL(url);
+  return Boolean(
+    parsed &&
+    (parsed.hostname === 'www.google.com' ||
+      parsed.hostname === 'google.com') &&
+    parsed.pathname === '/search' &&
+    parsed.searchParams.has('q'),
+  );
+}
+
 /**
  * The telemetry domain and name for opening a website or dApp, taken from the
  * page the browser opens rather than the text it was given. Input that is not
@@ -903,7 +916,7 @@ function sanitizeWebsiteEntryForTelemetry({
   // (or blocked) as itself, never searched, so it is allowed here.
   const destination = validateUrl(url, { allowLocalhostUrl: true }) || url;
   const dappDomain = sanitizeUrlForTelemetry(destination);
-  if (destination.startsWith(buildGoogleSearchUrl(''))) {
+  if (isGoogleSearchResultsUrl(destination)) {
     return { dappDomain, dappName: dappDomain };
   }
   return { dappDomain, dappName: sanitizeTextForTelemetry(title, url) };
