@@ -57,13 +57,13 @@ async function withResetControl<T>(
   }
 }
 
-export async function readAppResetMarker(): Promise<
-  IAppResetMarker | undefined
-> {
+async function readResetControlValue<T>(key: string): Promise<T | undefined> {
   if (!globalThis.indexedDB) return undefined;
-  return withResetControl(async (db) => {
-    return (await db.get(STORE, KEY)) as IAppResetMarker | undefined;
-  });
+  return withResetControl(async (db) => (await db.get(STORE, key)) as T);
+}
+
+export function readAppResetMarker() {
+  return readResetControlValue<IAppResetMarker>(KEY);
 }
 
 export async function writeAppResetMarker(
@@ -112,10 +112,7 @@ export async function readWalletConnectResetState(): Promise<{
 }
 
 export async function isWalletMigrationBlockedByReset(): Promise<boolean> {
-  if (!globalThis.indexedDB) return false;
-  return withResetControl(async (db) => {
-    return Boolean(await db.get(STORE, WALLET_MIGRATION_BLOCK_KEY));
-  });
+  return Boolean(await readResetControlValue(WALLET_MIGRATION_BLOCK_KEY));
 }
 
 export async function unblockWalletMigrationAfterReset(
@@ -131,15 +128,8 @@ export async function unblockWalletMigrationAfterReset(
   });
 }
 
-export async function readAppResetPrivacyCleanup(): Promise<
-  IAppResetPrivacyCleanup | undefined
-> {
-  if (!globalThis.indexedDB) return undefined;
-  return withResetControl(async (db) => {
-    return (await db.get(STORE, PRIVACY_CLEANUP_KEY)) as
-      | IAppResetPrivacyCleanup
-      | undefined;
-  });
+export function readAppResetPrivacyCleanup() {
+  return readResetControlValue<IAppResetPrivacyCleanup>(PRIVACY_CLEANUP_KEY);
 }
 
 export async function writeAppResetPrivacyCleanup(

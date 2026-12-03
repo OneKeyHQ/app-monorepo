@@ -154,6 +154,10 @@ type IResetStageOptions = {
 
 const resetStageErrorDetails = new WeakMap<Error, string>();
 
+function resetRetryMessage(message: string, detail?: string) {
+  return `${message}${detail ? `: ${detail}` : ''}. Retry Reset App.`;
+}
+
 function createResetStageError(
   message: string,
   stageDetail: string,
@@ -578,7 +582,7 @@ class ServiceApp extends ServiceBase {
         })
         .join(', ');
       throw new OneKeyLocalError(
-        `App reset could not complete ${details}. Retry Reset App.`,
+        resetRetryMessage(`App reset could not complete ${details}`),
       );
     }
   }
@@ -996,7 +1000,7 @@ class ServiceApp extends ServiceBase {
       if (!timeoutError) {
         log(stage, 'timeout', { elapsedMs: Date.now() - start, deadlineMs });
         timeoutError = createResetStageError(
-          `App reset timed out at ${stage}. Retry Reset App.`,
+          resetRetryMessage(`App reset timed out at ${stage}`),
           'timed out',
         );
       }
@@ -1050,9 +1054,7 @@ class ServiceApp extends ServiceBase {
         throw error;
       }
       throw createResetStageError(
-        detail
-          ? `App reset could not complete ${stage}: ${detail}. Retry Reset App.`
-          : `App reset could not complete ${stage}. Retry Reset App.`,
+        resetRetryMessage(`App reset could not complete ${stage}`, detail),
         detail,
       );
     } finally {
@@ -1398,9 +1400,7 @@ class ServiceApp extends ServiceBase {
       if (!(error instanceof RecoveryCacheErasureError)) {
         const detail = this.formatResetErrorDetail(error);
         throw new OneKeyLocalError(
-          detail
-            ? `App reset could not drain recovery tasks: ${detail}. Retry Reset App.`
-            : 'App reset could not drain recovery tasks. Retry Reset App.',
+          resetRetryMessage('App reset could not drain recovery tasks', detail),
         );
       }
       recoveryErasureFailed = true;

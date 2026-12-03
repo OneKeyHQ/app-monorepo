@@ -1,6 +1,6 @@
-import type { IDBPDatabase } from 'idb';
-
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+
+import type { IDBPDatabase } from 'idb';
 
 const SUMMARY_KEY = 'last-reset-summary';
 const SUMMARY_MAX_ENTRIES = 64;
