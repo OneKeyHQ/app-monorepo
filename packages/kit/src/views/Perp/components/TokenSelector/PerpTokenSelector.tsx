@@ -79,7 +79,6 @@ import {
   updateTokenSelectorFavoriteCoins,
 } from '@onekeyhq/shared/src/utils/perpsTokenSelectorFavorites';
 import {
-  SPOT_SELECTOR_MIN_VOLUME,
   compareSpotMarketCapValues,
   getHyperliquidTokenImageUris,
   getHyperliquidTokenImageUrl,
@@ -124,11 +123,13 @@ import {
   buildPerpTokenSelectorTabs,
   buildPrimaryTabs,
   filterPerpTokenSelectorSpotItemsBySearch,
+  filterPerpTokenSelectorSpotItemsByVolume,
   getNextPerpTokenSelectorActiveTabConfig,
   getPerpTokenSelectorDynamicTabItems,
   getPerpTokenSelectorFallbackTabId,
   getPerpTokenSelectorPrimaryTabId,
   getPerpTokenSelectorSortAssetCtxsByDex,
+  getSpotTokenSelectorVolume24h,
   isPerpTokenSelectorDynamicTabUserSort,
   isPerpTokenSelectorFavoritesTab,
   isPerpTokenSelectorFavoritesTabUserSort,
@@ -928,7 +929,7 @@ function BasePerpTokenSelectorContent() {
       const prevDayPx = Number(ctx?.prevDayPx || 0);
       const change24hPercent =
         prevDayPx > 0 ? ((markPrice - prevDayPx) / prevDayPx) * 100 : 0;
-      const volume24h = Number(ctx?.dayNtlVlm || 0);
+      const volume24h = getSpotTokenSelectorVolume24h(ctx);
       const marketCapValue = getSpotMarketCapValue(
         ctx,
         u.baseName,
@@ -985,10 +986,10 @@ function BasePerpTokenSelectorContent() {
       });
     };
 
-    const hasVolumeData = mappedEntries.some((e) => e.volume24h > 0);
-    const entries = mappedEntries.filter(
-      (e) => !hasVolumeData || e.volume24h >= SPOT_SELECTOR_MIN_VOLUME,
-    );
+    const entries = filterPerpTokenSelectorSpotItemsByVolume({
+      items: mappedEntries,
+      getVolume24h: (e) => e.volume24h,
+    });
     const sortedEntries = sortEntries(entries);
     const sortedFavoriteEntries = sortEntries(mappedEntries);
 

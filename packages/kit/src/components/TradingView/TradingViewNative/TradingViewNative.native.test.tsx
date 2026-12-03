@@ -2,8 +2,11 @@
  * @jest-environment jsdom
  */
 
+import type { ContextType } from 'react';
+
 import { act, render, waitFor } from '@testing-library/react';
 
+import { HeaderScrollGestureContext } from '@onekeyhq/components/src/composite/HeaderScrollGestureContext';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ERootRoutes } from '@onekeyhq/shared/src/routes';
 
@@ -14,6 +17,7 @@ import type {
   ITradingViewNativeProps,
   ITradingViewNativeSource,
 } from './types';
+import type { GestureType } from 'react-native-gesture-handler';
 
 const mockLockAsync = jest.fn<Promise<void>, [string]>(async () => undefined);
 const mockAppStateSubscriptionRemove = jest.fn();
@@ -32,16 +36,26 @@ const mockRootState: { index: number; routes: { name: ERootRoutes }[] } = {
 const mockInsets = { top: 24, right: 0, bottom: 24, left: 0 };
 const mockContainer = jest.fn<null, [ITradingViewNativeProps]>(() => null);
 let mockTransition: ITradingViewNativeFullscreenTransition | undefined;
+let mockBackSwipeEdgeWidth = 0;
+let mockGestureContext:
+  | ContextType<typeof HeaderScrollGestureContext>
+  | undefined;
 let mockAppStateChangeHandler:
   | ((nextState: 'active' | 'background' | 'inactive') => void)
   | undefined;
 
+// Jest maps every components import to one module, the context's own path
+// included, so the mock carries the context as well.
 jest.mock('@onekeyhq/components', () => ({
+  HeaderScrollGestureContext: jest
+    .requireActual<typeof import('react')>('react')
+    .createContext({ gestures: [], excludeStartEdgeWidth: 0 }),
   rootNavigationRef: {
     current: {
       getState: () => mockRootState,
     },
   },
+  useBackSwipeEdgeWidth: () => mockBackSwipeEdgeWidth,
 }));
 
 jest.mock('expo-screen-orientation', () => ({
@@ -104,11 +118,15 @@ jest.mock('./TradingViewNativeContainer', () => {
   const { TradingViewNativeFullscreenTransitionContext } = jest.requireActual<
     typeof import('./TradingViewNativeFullscreenTransitionContext')
   >('./TradingViewNativeFullscreenTransitionContext');
+  const { HeaderScrollGestureContext: GestureContext } = jest.requireMock<
+    typeof import('@onekeyhq/components/src/composite/HeaderScrollGestureContext')
+  >('@onekeyhq/components/src/composite/HeaderScrollGestureContext');
   return {
     TradingViewNativeContainer: (props: ITradingViewNativeProps) => {
       mockTransition = react.useContext(
         TradingViewNativeFullscreenTransitionContext,
       );
+      mockGestureContext = react.useContext(GestureContext);
       return mockContainer(props);
     },
   };
@@ -148,6 +166,8 @@ describe('TradingViewNative screen orientation', () => {
     mockInsets.top = 24;
     mockAppStateChangeHandler = undefined;
     mockTransition = undefined;
+    mockBackSwipeEdgeWidth = 0;
+    mockGestureContext = undefined;
     mockLockAsync.mockResolvedValue(undefined);
   });
 
@@ -723,6 +743,56 @@ describe('TradingViewNative screen orientation', () => {
     expect(mockLockAsync).toHaveBeenCalledWith('LANDSCAPE');
     await waitFor(() => {
       expect(mockPushStatusBarEntry).toHaveBeenCalledWith({ hidden: true });
+    });
+  });
+});
+
+const pageGestures = [{}] as unknown as GestureType[];
+const narrowPageEdge = { gestures: pageGestures, excludeStartEdgeWidth: 0 };
+const widePageEdge = { gestures: pageGestures, excludeStartEdgeWidth: 48 };
+
+describe('TradingViewNative swipe-back edge', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    platformEnv.isNativeAndroid = false;
+    platformEnv.isNativeIOS = true;
+    mockBackSwipeEdgeWidth = 0;
+    mockGestureContext = undefined;
+  });
+
+  it("leaves the start edge to the swipe-back of the chart's screen", () => {
+    mockBackSwipeEdgeWidth = 32;
+    render(<TradingViewNative source={source} />);
+
+    expect(mockGestureContext?.excludeStartEdgeWidth).toBe(32);
+  });
+
+  it('leaves no edge on a screen without a swipe-back', () => {
+    render(<TradingViewNative source={source} />);
+
+    expect(mockGestureContext?.excludeStartEdgeWidth).toBe(0);
+  });
+
+  it('keeps the page gestures and a wider page reservation', () => {
+    mockBackSwipeEdgeWidth = 32;
+    const { rerender } = render(
+      <HeaderScrollGestureContext.Provider value={narrowPageEdge}>
+        <TradingViewNative source={source} />
+      </HeaderScrollGestureContext.Provider>,
+    );
+    expect(mockGestureContext).toEqual({
+      gestures: pageGestures,
+      excludeStartEdgeWidth: 32,
+    });
+
+    rerender(
+      <HeaderScrollGestureContext.Provider value={widePageEdge}>
+        <TradingViewNative source={source} />
+      </HeaderScrollGestureContext.Provider>,
+    );
+    expect(mockGestureContext).toEqual({
+      gestures: pageGestures,
+      excludeStartEdgeWidth: 48,
     });
   });
 });
