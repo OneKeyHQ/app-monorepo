@@ -50,6 +50,7 @@ import {
   useSwapSelectToTokenAtom,
   useSwapStockExecutionTokensAtom,
   useSwapStockSelectedTokenAtom,
+  useSwapToAnotherAccountSwitch,
   useSwapTypeSwitchAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import { shouldRedirectOnboardingToTravelMode } from '@onekeyhq/kit/src/utils/onboardingEntryGate';
@@ -398,8 +399,12 @@ const SwapSettingsDialogContent = ({
 }) => {
   const intl = useIntl();
   const { slippageItem } = useSwapSlippagePercentageModeInfo();
-  const [{ swapEnableRecipientAddress }, setNoPersistSettings] =
-    useSettingsAtom();
+  const [
+    { swapEnableRecipientAddress, swapIncognitoMode },
+    setNoPersistSettings,
+  ] = useSettingsAtom();
+  const [, setRecipientEnabled, isRecipientScoped] =
+    useSwapToAnotherAccountSwitch();
   const [{ swapBatchApproveAndSwap }, setPersistSettings] =
     useSettingsPersistAtom();
   const [swapTypeSwitch] = useSwapTypeSwitchAtom();
@@ -569,8 +574,15 @@ const SwapSettingsDialogContent = ({
             })}
             value={swapEnableRecipientAddress}
             onChange={(v) => {
+              if (isRecipientScoped && !v && !swapIncognitoMode) {
+                setRecipientEnabled(false);
+              }
               setNoPersistSettings((s) =>
-                buildSwapRecipientAddressSettingsUpdate(s, v),
+                buildSwapRecipientAddressSettingsUpdate(
+                  s,
+                  v,
+                  isRecipientScoped,
+                ),
               );
             }}
           />

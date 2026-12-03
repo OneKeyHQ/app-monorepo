@@ -37,6 +37,7 @@ export enum EModalSwapRoutes {
 }
 
 export type ISwapHistoryTradeAgainHandler = {
+  storeName?: EJotaiContextStoreNames;
   isAllowed: (params: ISwapInitParams) => boolean;
   refreshEligibility?: (params: ISwapInitParams) => Promise<number | undefined>;
   handle: (params: ISwapInitParams) => boolean;

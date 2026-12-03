@@ -50,7 +50,7 @@ import type { IToken } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/compo
 import { useStockDetail } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/hooks/StockDetailContext';
 import { SwapStockGetMore } from '@onekeyhq/kit/src/views/Swap/components/SwapStockGetMore';
 import {
-  type EJotaiContextStoreNames,
+  EJotaiContextStoreNames,
   useCurrencyPersistAtom,
   useInAppNotificationAtom,
   useSettingsPersistAtom,
@@ -868,6 +868,7 @@ function StockAmountInput({
   amountInputState,
   deferInitialContent,
   forceLoading,
+  storeName,
 }: Pick<ISwapStockDesktopContainerProps, 'fetchLoading' | 'storeName'> & {
   amountInputState: ReturnType<typeof useSwapStockAmountInputState>;
   deferInitialContent: boolean;
@@ -904,6 +905,7 @@ function StockAmountInput({
   } = amountInputState;
   const stockFundingToken =
     isBuySide &&
+    storeName !== EJotaiContextStoreNames.swapStockFunding &&
     (platformEnv.isWeb || platformEnv.isDesktop || platformEnv.isNative)
       ? payToken
       : undefined;

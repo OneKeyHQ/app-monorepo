@@ -5,7 +5,10 @@ import type { PropsWithChildren } from 'react';
 import { act, render, renderHook } from '@testing-library/react';
 
 import type { ISwapInputAmountDraft } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
-import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import {
+  EJotaiContextStoreNames,
+  settingsAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { CONTEXT_ATOM_COLD_START_CACHE_KEYS } from '@onekeyhq/shared/src/consts/jotaiConsts';
 import { swapDefaultSetTokens } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
@@ -27,6 +30,7 @@ import { prepareMarketSwapEntry } from '../../../states/jotai/contexts/swap/prep
 import { jotaiContextStore } from '../../../states/jotai/utils/jotaiContextStore';
 import { buildMarketEmbeddedSwapInitParams } from '../../Market/MarketDetailV2/layouts/marketEmbeddedSwapUtils';
 import { getLatestHomeSelectedAccount } from '../utils/swapHomeSelectedAccountUtils';
+import { resetSwapHistoryRecipient } from '../utils/waitForSwapHistoryRecipientReset';
 
 import { SwapProviderMirror } from './SwapProviderMirror';
 import { SwapModalRootProvider } from './SwapRootProvider';
@@ -286,6 +290,40 @@ describe('Market modal initial token selection', () => {
     expect(stockStore.get(swapToAnotherAccountAddressAtom())).toEqual(
       recipient,
     );
+  });
+
+  it('resets the funding recipient on Trade Again without resetting the stock recipient', async () => {
+    const stockStore = jotaiContextStore.getOrCreateStore({
+      storeName: modalStore,
+    });
+    const storeName = EJotaiContextStoreNames.swapStockFunding;
+    const fundingStore = jotaiContextStore.getOrCreateStore({ storeName });
+    const recipient = {
+      address: 'stock-recipient',
+      networkId: payToken.networkId,
+      accountInfo: undefined,
+    };
+    stockStore.set(swapToAnotherAccountAddressAtom(), recipient);
+    fundingStore.set(swapToAnotherAccountAddressAtom(), {
+      ...recipient,
+      address: 'funding-recipient',
+      enabled: true,
+    });
+    const globalReset = jest.spyOn(settingsAtom, 'set');
+    try {
+      await expect(resetSwapHistoryRecipient(storeName).promise).resolves.toBe(
+        true,
+      );
+      expect(globalReset).not.toHaveBeenCalled();
+      expect(fundingStore.get(swapToAnotherAccountAddressAtom())).toMatchObject(
+        { enabled: false, address: undefined },
+      );
+      expect(stockStore.get(swapToAnotherAccountAddressAtom())).toEqual(
+        recipient,
+      );
+    } finally {
+      globalReset.mockRestore();
+    }
   });
 
   it.each([ESwapTabSwitchType.STOCK, ESwapTabSwitchType.LIMIT])(

@@ -2756,6 +2756,7 @@ const SwapMainLandWithPageType = (props: ISwapMainLoadProps) => {
   );
   const tradeAgainHandler = useMemo(
     () => ({
+      storeName: providedStoreName,
       isAllowed: isTradeAgainAllowed,
       refreshEligibility: (params: ISwapInitParams) =>
         refreshMarketStockTradeAgainEligibility(
@@ -2764,7 +2765,7 @@ const SwapMainLandWithPageType = (props: ISwapMainLoadProps) => {
         ),
       handle: onTradeAgainFromHistory,
     }),
-    [isTradeAgainAllowed, onTradeAgainFromHistory],
+    [isTradeAgainAllowed, onTradeAgainFromHistory, providedStoreName],
   );
   let entryStoreName = EJotaiContextStoreNames.swap;
   if (pageType === EPageType.modal) {

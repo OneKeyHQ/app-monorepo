@@ -266,7 +266,7 @@ export function useSwapToAnotherAccountSwitch() {
     },
     [isScoped, setRecipient, setSettings],
   );
-  return [enabled, setEnabled] as const;
+  return [enabled, setEnabled, isScoped] as const;
 }
 
 // swap select token

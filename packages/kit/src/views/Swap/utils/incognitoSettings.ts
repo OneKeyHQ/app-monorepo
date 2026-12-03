@@ -30,7 +30,7 @@ export function buildSwapIncognitoSettingsUpdate<
 
 export function buildSwapRecipientAddressSettingsUpdate<
   T extends ISwapIncognitoSettings,
->(settings: T, enabled: boolean): T {
+>(settings: T, enabled: boolean, isRecipientScoped = false): T {
   if (enabled) {
     return {
       ...settings,
@@ -41,7 +41,7 @@ export function buildSwapRecipientAddressSettingsUpdate<
   return {
     ...settings,
     swapEnableRecipientAddress: false,
-    ...(settings.swapIncognitoMode
+    ...(isRecipientScoped || settings.swapIncognitoMode
       ? {}
       : {
           swapToAnotherAccountSwitchOn: false,

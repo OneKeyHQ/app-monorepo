@@ -57,6 +57,24 @@ describe('buildSwapIncognitoSettingsUpdate', () => {
 });
 
 describe('buildSwapRecipientAddressSettingsUpdate', () => {
+  it('preserves the original trade recipient when disabling a scoped recipient', () => {
+    expect(
+      buildSwapRecipientAddressSettingsUpdate(
+        {
+          swapEnableRecipientAddress: true,
+          swapIncognitoMode: false,
+          swapToAnotherAccountSwitchOn: true,
+        },
+        false,
+        true,
+      ),
+    ).toEqual({
+      swapEnableRecipientAddress: false,
+      swapIncognitoMode: false,
+      swapToAnotherAccountSwitchOn: true,
+    });
+  });
+
   it('keeps incognito mode on when recipient setting is manually disabled', () => {
     expect(
       buildSwapRecipientAddressSettingsUpdate(
