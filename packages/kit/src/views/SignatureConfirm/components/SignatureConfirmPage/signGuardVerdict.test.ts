@@ -353,6 +353,54 @@ describe('getSignGuardVerdict · a flagged address', () => {
     ]);
   });
 
+  const EOA_TAG = { value: 'EOA', displayType: 'critical' as const };
+  const EOA_ALERT = 'The spender is an EOA and may be a scam address';
+  const readLines = (
+    components: IDisplayComponentAddress[],
+    alerts: string[],
+  ) =>
+    readTransaction({
+      level: EHostSecurityLevel.Unknown,
+      components,
+      alerts,
+    }).lines.map(({ tone, title }) => `${tone}: ${title}`);
+
+  it('names it in the server’s sentence that uses its tag’s words, once, in red', () => {
+    expect(readLines([address({ tags: [EOA_TAG] })], [EOA_ALERT])).toEqual([
+      `critical: ${EOA_ALERT}`,
+      `neutral: ${UNVERIFIED}`,
+    ]);
+  });
+
+  it('keeps its own line where the sentence could be about another address, or has its tag only inside a word', () => {
+    const other = '0x1111a1b2c3d4e5f60718293a4b5c6d7e8f902222';
+    expect(
+      readLines(
+        [
+          address({ tags: [EOA_TAG] }),
+          address({ address: other, tags: [EOA_TAG] }),
+        ],
+        [EOA_ALERT],
+      ),
+    ).toEqual([
+      'critical: EOA · 0x0000...b395',
+      'critical: EOA · 0x1111...2222',
+      `caution: ${EOA_ALERT}`,
+      `neutral: ${UNVERIFIED}`,
+    ]);
+    const drainTag = { value: 'Drain', displayType: 'critical' as const };
+    expect(
+      readLines(
+        [address({ tags: [drainTag] })],
+        ['Draining a pool is unusual'],
+      ),
+    ).toEqual([
+      'critical: Drain · 0x0000...b395',
+      'caution: Draining a pool is unusual',
+      `neutral: ${UNVERIFIED}`,
+    ]);
+  });
+
   it('asks for the tick again when another address is flagged', () => {
     const keyOf = (value: string) =>
       readTransaction({

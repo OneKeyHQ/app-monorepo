@@ -100,7 +100,7 @@ const ALERT_TITLE_MAX = 32;
 // The server shortens an address in its sentences: "0x0000...b395 is identified as a scam address."
 const SHORTENED_ADDRESS = /([0-9a-z]{4,})(?:\.{2,}|…)([0-9a-z]{3,})/g;
 
-function isAbout(sentence: string, address: string) {
+function namesAddress(sentence: string, address: string) {
   const text = sentence.toLowerCase();
   const whole = address.toLowerCase();
   return (
@@ -111,37 +111,78 @@ function isAbout(sentence: string, address: string) {
   );
 }
 
-type IFlag = { address: string; title: string };
+const isWordPart = (char: string | undefined) =>
+  char !== undefined && /[a-z0-9]/.test(char);
 
-// The addresses the server flags: red ones, and the one it names as why the request needs a look. Each is named in the
-// server's own sentence about it, or in its tag's words.
-function getFlags(components: IDisplayComponent[], alerts: string[]) {
-  const red: IFlag[] = [];
-  const amber: IFlag[] = [];
-  const seen = new Set<string>();
+// As whole words where they are spelled in letters, so a tag is never found inside another word.
+function usesWords(sentence: string, words: string) {
+  const text = sentence.toLowerCase();
+  const word = words.toLowerCase();
+  for (
+    let at = text.indexOf(word);
+    at !== -1;
+    at = text.indexOf(word, at + 1)
+  ) {
+    if (!isWordPart(text[at - 1]) && !isWordPart(text[at + word.length])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// An address the server flags: red, or the one it names as why the request needs a look.
+type IFlagged = { address: string; words: string; isRed: boolean };
+
+function getFlagged(components: IDisplayComponent[]) {
+  const flagged: IFlagged[] = [];
   for (const component of components) {
     if (component.type === EParseTxComponentType.Address) {
       const { address } = component;
       const tags = (component.tags ?? []).filter((tag) => tag.value);
       const redTag = tags.find((tag) => tag.displayType === 'critical');
       const tag = redTag ?? tags.find(({ isRiskReason }) => isRiskReason);
-      if (tag && !seen.has(address)) {
-        seen.add(address);
-        const alert = alerts.find((item) => isAbout(item, address));
-        (redTag ? red : amber).push({
-          address,
-          title: alert
-            ? normalizeSecurityFindingTitle(alert)
-            : `${tag.value} · ${accountUtils.shortenAddress({
-                address,
-                leadingLength: 6,
-                trailingLength: 4,
-              })}`,
-        });
+      if (tag && !flagged.some((item) => item.address === address)) {
+        flagged.push({ address, words: tag.value, isRed: Boolean(redTag) });
       }
     }
   }
-  return { red, amber };
+  return flagged;
+}
+
+// The flagged address a sentence of the server's is about: one it names, or else the only one whose tag's words it uses,
+// as "The spender is an EOA and may be a scam address" is about the address tagged EOA.
+function getAddressAbout(sentence: string, flagged: IFlagged[]) {
+  const named = flagged.find(({ address }) => namesAddress(sentence, address));
+  if (named) {
+    return named.address;
+  }
+  const tagged = flagged.filter(({ words }) => usesWords(sentence, words));
+  return tagged.length === 1 ? tagged[0].address : undefined;
+}
+
+type IFlag = { address: string; title: string };
+
+// Each flagged address is named in the server's own sentence about it, or in its tag's words.
+function getFlags(flagged: IFlagged[], alerts: string[]) {
+  const toFlag = ({ address, words }: IFlagged): IFlag => {
+    const alert = alerts.find(
+      (item) => getAddressAbout(item, flagged) === address,
+    );
+    return {
+      address,
+      title: alert
+        ? normalizeSecurityFindingTitle(alert)
+        : `${words} · ${accountUtils.shortenAddress({
+            address,
+            leadingLength: 6,
+            trailingLength: 4,
+          })}`,
+    };
+  };
+  return {
+    red: flagged.filter(({ isRed }) => isRed).map(toFlag),
+    amber: flagged.filter(({ isRed }) => !isRed).map(toFlag),
+  };
 }
 
 function getSiteLine({
@@ -211,7 +252,8 @@ export function getSignGuardVerdict({
   alertTitle,
   intl,
 }: ISignGuardVerdictParams): ISignGuardVerdict {
-  const { red, amber } = getFlags(components, alerts);
+  const flagged = getFlagged(components);
+  const { red, amber } = getFlags(flagged, alerts);
   const isTickNeeded = model.confirmation === 'risk' || red.length > 0;
   const siteFinding = model.findings.find(
     ({ category }) => category === 'site',
@@ -268,7 +310,10 @@ export function getSignGuardVerdict({
     } else if (
       (REQUEST_KIND_IDS.has(id) && siteFinding) ||
       (isAlert &&
-        (isGeneral || red.some(({ address }) => isAbout(sentence, address))))
+        (isGeneral ||
+          red.some(
+            ({ address }) => getAddressAbout(sentence, flagged) === address,
+          )))
     ) {
       // Said already, by the site's line or by the address's.
     } else if (isAlert && alertTitle && title.length > ALERT_TITLE_MAX) {
