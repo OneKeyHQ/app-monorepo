@@ -154,6 +154,14 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
     serviceTradingViewNativeLayouts: {
+      // Storage holds what the atom shows, unless a test says otherwise.
+      loadLayouts: jest.fn(async () =>
+        jest
+          .requireMock<{ stores: { layouts: { get: () => unknown } } }>(
+            '../useTradingViewNativeSettings',
+          )
+          .stores.layouts.get(),
+      ),
       saveLayoutChanges: jest.fn(() => Promise.resolve()),
     },
   },
@@ -176,12 +184,18 @@ const mockStorage = jest.requireMock<{
   default: { store: Map<string, string>; syncStore: Map<string, unknown> };
 }>('@onekeyhq/shared/src/storage/appStorage').default;
 
-const mockSaveLayoutChanges = jest.requireMock<{
+const {
+  loadLayouts: mockLoadLayouts,
+  saveLayoutChanges: mockSaveLayoutChanges,
+} = jest.requireMock<{
   default: {
-    serviceTradingViewNativeLayouts: { saveLayoutChanges: jest.Mock };
+    serviceTradingViewNativeLayouts: {
+      loadLayouts: jest.Mock;
+      saveLayoutChanges: jest.Mock;
+    };
   };
 }>('@onekeyhq/kit/src/background/instance/backgroundApiProxy').default
-  .serviceTradingViewNativeLayouts.saveLayoutChanges;
+  .serviceTradingViewNativeLayouts;
 
 const mockConfirm = jest.requireMock<{
   confirmTradingViewNativeLayoutUnsavedChanges: jest.Mock;
@@ -369,6 +383,37 @@ async function waitForSave(layoutId: string) {
   );
 }
 
+// What the default layout and the saved one hold, to see neither was saved.
+const readBothSnapshots = async () => [
+  await readTradingViewNativeLayoutSnapshot(
+    'perps',
+    TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
+  ),
+  await readTradingViewNativeLayoutSnapshot('perps', 'saved'),
+];
+
+// Another tab opened `id`, and its word of it has not reached this page: only
+// storage has it.
+function openInStorageOnly(id: string) {
+  const stored = openTradingViewNativeLayout(layoutsState(), id, Date.now());
+  mockLoadLayouts.mockImplementation(async () => stored);
+}
+
+// Web Locks as the pages of an origin share them: one request at a time.
+function installLocks() {
+  let queue: Promise<unknown> = Promise.resolve();
+  const request = <T,>(_name: string, task: () => Promise<T>) => {
+    const run = queue.then(task);
+    queue = run.catch(() => undefined);
+    return run;
+  };
+  Object.defineProperty(globalThis.navigator, 'locks', {
+    configurable: true,
+    value: { request },
+  });
+  return request;
+}
+
 beforeEach(() => {
   controller = null;
   mounts = 0;
@@ -376,11 +421,16 @@ beforeEach(() => {
   mockStorage.syncStore.clear();
   mockConfirm.mockReset();
   mockSaveLayoutChanges.mockClear();
+  mockLoadLayouts.mockImplementation(async () => mockStores.layouts.get());
   void mockStores.chartSettings.set(createTradingViewNativeChartSettings());
   void mockStores.indicatorSettings.set(
     createPerpsTradingViewNativeIndicatorSettings(),
   );
   void mockStores.layouts.set(createTradingViewNativeLayouts());
+});
+
+afterEach(() => {
+  Reflect.deleteProperty(globalThis.navigator, 'locks');
 });
 
 describe('TradingViewNativeLayoutsProvider', () => {
@@ -670,6 +720,130 @@ describe('TradingViewNativeLayoutsProvider', () => {
     );
     // Nothing was written in the deleted layout's place.
     expect(mockStores.indicatorSettings.get()).toEqual(withMa());
+  });
+
+  it('keeps unsaved drawings when the layout to open was deleted meanwhile', async () => {
+    await addSavedLayout(coin('BTC'));
+    renderProvider();
+    await waitForSave(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID);
+    const drawingsKey = `${TRADING_VIEW_NATIVE_DRAWINGS_KEY_PREFIX}perps:hyperliquid:mainnet:BTC`;
+    await act(async () => {
+      await getController().setAutoSave(false);
+    });
+    setTradingViewNativeLayoutPolicy('perps', {
+      activeLayoutId: TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
+      autoSave: false,
+    });
+    await act(async () => {
+      await writeChartLocalStorage(drawingsKey, '["line"]');
+    });
+    await waitFor(() => expect(getController().isDirty).toBe(true), {
+      timeout: 3000,
+    });
+    const answer = await openUntilAsked('saved');
+    await act(async () => {
+      await mockStores.layouts.set((current) =>
+        deleteTradingViewNativeLayout(
+          normalizeTradingViewNativeLayouts(current),
+          'saved',
+        ),
+      );
+    });
+    await answer('discard');
+
+    // The page stays on its layout, with what the user drew on it.
+    expect(layoutsState().activeLayoutId).toBe(
+      TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
+    );
+    expect(mockStorage.store.get(drawingsKey)).toBe('["line"]');
+    expect(getController().isDirty).toBe(true);
+  });
+
+  it('saves nothing while storage has another layout open than the page shows', async () => {
+    await addSavedLayout(coin('BTC'));
+    renderProvider();
+    await waitForSave(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID);
+    const before = await readBothSnapshots();
+    await editWithoutAutosave();
+    const answer = await openUntilAsked('saved');
+    // The chart state on this page can be the other layout's by now.
+    openInStorageOnly('saved');
+    await answer('save');
+    await act(async () => {
+      await getController().save();
+      await getController().copyLayout('Copy');
+    });
+
+    expect(await readBothSnapshots()).toEqual(before);
+    expect(layoutsState().layouts.map((item) => item.name)).toEqual([
+      undefined,
+      'Saved',
+    ]);
+  });
+
+  it('autosaves nothing while storage has another layout open than the page shows', async () => {
+    await addSavedLayout(coin('BTC'));
+    renderProvider();
+    await waitForSave(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID);
+    const before = await readBothSnapshots();
+    openInStorageOnly('saved');
+    const asked = mockLoadLayouts.mock.calls.length;
+    // The other tab's chart state gets here before its open does.
+    await act(async () => {
+      await mockStores.indicatorSettings.set(withMa());
+    });
+    await waitFor(
+      () => expect(mockLoadLayouts.mock.calls.length).toBeGreaterThan(asked),
+      { timeout: 3000 },
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(await readBothSnapshots()).toEqual(before);
+  });
+
+  it('waits for another page’s turn at the chart state, then starts from storage', async () => {
+    const requestLock = installLocks();
+    await addSavedLayout(coin('BTC'));
+    renderProvider();
+    await waitForSave(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID);
+    const before = await readBothSnapshots();
+    await editWithoutAutosave();
+
+    // Another tab opens a layout in its turn: it writes the layout's chart
+    // state, which this page shares, and then stores the open.
+    let endOtherTurn: () => void = () => undefined;
+    const otherTurn = requestLock(
+      'other tab',
+      () =>
+        new Promise<void>((resolve) => {
+          endOtherTurn = resolve;
+        }),
+    );
+    let saving: Promise<unknown> = Promise.resolve();
+    act(() => {
+      saving = getController().save();
+    });
+    await act(async () => {
+      await mockStores.indicatorSettings.set(withMaAndEma());
+    });
+    expect(await readBothSnapshots()).toEqual(before);
+    await act(async () => {
+      await mockStores.layouts.set((current) =>
+        openTradingViewNativeLayout(
+          normalizeTradingViewNativeLayouts(current),
+          'saved',
+          Date.now(),
+        ),
+      );
+      endOtherTurn();
+      await otherTurn;
+      await saving;
+    });
+
+    // The save was for the layout the other tab left.
+    expect(await readBothSnapshots()).toEqual(before);
   });
 
   it('leaves no layout another page has opened another one over', async () => {

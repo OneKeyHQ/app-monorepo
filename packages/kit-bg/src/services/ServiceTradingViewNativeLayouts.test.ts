@@ -222,7 +222,7 @@ afterAll(() => {
 });
 
 describe('ServiceTradingViewNativeLayouts', () => {
-  it('reads its namespace into the atom once, in the order made', async () => {
+  it('reads its namespace into the atom, in the order made', async () => {
     seedRow({
       namespace: 'perps',
       id: 'b',
@@ -264,10 +264,63 @@ describe('ServiceTradingViewNativeLayouts', () => {
         { id: 'b', name: 'B', createdAt: 2, updatedAt: 2 },
       ],
     });
+  });
 
-    rows.clear();
+  it('shows what storage holds when a page asks for the layouts again', async () => {
+    seedRow({ namespace: 'perps', id: 'a', createdAt: 1, updatedAt: 1 });
+    seedRow({ namespace: 'perps', id: 'b', createdAt: 2, updatedAt: 2 });
+    entries.set('perps', { activeLayoutId: 'a', autoSave: true });
+    const service = createService();
     await service.loadLayouts('perps');
-    expect((await readPerps())?.layouts).toHaveLength(2);
+
+    // Another tab opened a layout, and its word of it has not come yet.
+    seedRow({
+      namespace: 'perps',
+      id: 'b',
+      createdAt: 2,
+      updatedAt: 2,
+      openedAt: 9,
+    });
+    entries.set('perps', { activeLayoutId: 'b', autoSave: true });
+
+    expect(await service.loadLayouts('perps')).toMatchObject({
+      activeLayoutId: 'b',
+      revision: 1,
+    });
+    expect(await readPerps()).toMatchObject({
+      activeLayoutId: 'b',
+      revision: 1,
+    });
+
+    // Storage that cannot be read leaves the layouts as they are.
+    failures.list = 1;
+    expect(await service.loadLayouts('perps')).toMatchObject({
+      activeLayoutId: 'b',
+      revision: 1,
+    });
+  });
+
+  it('counts a layout another tab opened again, over one opened in between', async () => {
+    seedRow({ namespace: 'perps', id: 'a', createdAt: 1, updatedAt: 1 });
+    seedRow({ namespace: 'perps', id: 'b', createdAt: 2, updatedAt: 2 });
+    entries.set('perps', { activeLayoutId: 'a', autoSave: true });
+    const service = createService();
+    await service.loadLayouts('perps');
+
+    seedRow({
+      namespace: 'perps',
+      id: 'a',
+      createdAt: 1,
+      updatedAt: 1,
+      openedAt: 9,
+    });
+
+    // The charts remount: the layout's state was written back since.
+    expect(await service.loadLayouts('perps')).toMatchObject({
+      activeLayoutId: 'a',
+      revision: 1,
+    });
+    expect(await service.loadLayouts('perps')).toMatchObject({ revision: 1 });
   });
 
   it('opens the default layout when storage cannot be read', async () => {

@@ -206,6 +206,28 @@ function seedLayout(layout: Record<string, unknown>) {
   });
 }
 
+// Opens a layout as the layouts manager does: its atom first, then storage.
+async function openAsManager(tab: ITab, id: string, openedAt: number) {
+  const shown = await readLayouts(tab);
+  const layouts = shown.layouts.map((layout) =>
+    layout.id === id ? { ...layout, openedAt } : layout,
+  );
+  await tab.perps.perpsTradingViewLayoutsAtom.set({
+    ...shown,
+    activeLayoutId: id,
+    layouts,
+    revision: shown.revision + 1,
+  });
+  await tab.service.saveLayoutChanges('perps', {
+    layouts: layouts
+      .filter((layout) => layout.id === id)
+      .map((layout) => ({ layout, fields: ['openedAt'] })),
+    ...(shown.activeLayoutId === id
+      ? {}
+      : { settings: { activeLayoutId: id } }),
+  });
+}
+
 // Web Locks shared by the tabs of an origin: one request at a time.
 function createFakeLocks() {
   let queue = Promise.resolve();
@@ -295,27 +317,7 @@ describe('ServiceTradingViewNativeLayouts across tabs', () => {
       ...(await readLayouts(second)),
       revision: 1,
     });
-    // As the layouts manager opens one: its atom first, then storage.
-    await first.perps.perpsTradingViewLayoutsAtom.set({
-      ...(await readLayouts(first)),
-      activeLayoutId: 'b',
-      revision: 1,
-    });
-    await first.service.saveLayoutChanges('perps', {
-      layouts: [
-        {
-          layout: {
-            id: 'b',
-            name: 'B',
-            createdAt: 2,
-            updatedAt: 2,
-            openedAt: 9,
-          },
-          fields: ['openedAt'],
-        },
-      ],
-      settings: { activeLayoutId: 'b' },
-    });
+    await openAsManager(first, 'b', 9);
     await flush();
 
     // The charts of the other tab remount on it, whatever it counted

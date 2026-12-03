@@ -261,15 +261,28 @@ under separate owners:
     tabs changing different fields at once would drop one of them: after
     each save every tab, the saving one too, shows what is stored, with its
     own steps still on their way to storage on top, and a layout another tab
-    opened opens there as well. A flow that waited, for the unsaved-changes
-    prompt or the host's symbol switch, goes on only for the layout and
-    revision it started with: the prompt's Save captures the chart as it is
-    then, a layout another page opened or deleted meanwhile is neither left
-    nor opened, storage keeps a layout another tab opened when a delete of it
-    arrives (and the page then keeps its snapshot and drawings), and the
-    split view's grids take the layouts' revision as `layoutGeneration`, so
-    a selection the host answers after another page replaced the split view
-    is not saved into the new one. The bg service loads
+    opened opens there as well, also the one that is open there: its state
+    was written back.
+    A flow reads the chart state into a layout, or writes a layout's back,
+    only in a turn. A Web Lock per namespace gives the turn to one page at a
+    time, among the pages of a tab, web tabs, desktop windows and extension
+    pages, and each turn starts from the layouts as stored (`loadLayouts`
+    shows them again). A page that does not show the layout storage has open,
+    e.g. while another tab's open is on its way to it, gets no turn, as its
+    chart state can be either layout's; its flow ends there. Autosave, Save,
+    a copy, turning autosave on and a delete are one turn each; opening or
+    creating a layout leaves the open one, writes the new one's state and
+    stores the open in one turn, so no page saves the chart state between
+    those. The unsaved-changes prompt waits between two turns, and the second
+    starts over: a layout another page opened meanwhile is not left, one it
+    deleted is not opened, both before anything is saved or unsaved drawings
+    are dropped, and the prompt's Save captures the chart as it is then. The
+    host's symbol switch comes after the turn. Where Web Locks are missing
+    turns can overlap; storage then still keeps a layout another tab opened
+    when a delete of it arrives (and the page keeps its snapshot and
+    drawings). The split view's grids take the layouts' revision as
+    `layoutGeneration`, so a selection the host answers after another page
+    replaced the split view is not saved into the new one. The bg service loads
     lazily, with the pages that use layouts; the layout flows load from the
     chart's chunk (`loadTradingViewNativeContainer`), so their chunk leaves
     out the chart modules; the layout dialogs and the CSV export load on the

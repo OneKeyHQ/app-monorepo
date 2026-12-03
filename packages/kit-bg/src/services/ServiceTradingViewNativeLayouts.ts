@@ -222,6 +222,15 @@ function applyLayoutChanges(
   };
 }
 
+// When the open layout was opened: every open moves it, also one of the
+// layout that is open, which writes its saved state back as well.
+function getOpenedAt({
+  activeLayoutId,
+  layouts,
+}: Pick<ITradingViewNativeLayouts, 'activeLayoutId' | 'layouts'>) {
+  return layouts.find((layout) => layout.id === activeLayoutId)?.openedAt;
+}
+
 /**
  * Stores the chart layouts of TradingViewNative outside the shared Jotai
  * store: a table row per layout, and the open layout and autosave per
@@ -269,12 +278,20 @@ class ServiceTradingViewNativeLayouts extends ServiceBase {
     );
   }
 
-  /** Reads a namespace's layouts into its atom unless they are there. */
+  /**
+   * Reads a namespace's layouts from storage into its atom and resolves with
+   * what the atom holds then. Asked again, e.g. by a page before it reads the
+   * chart state into a layout or writes a layout's back, it shows what other
+   * tabs stored since, also when their word of it has not come yet.
+   */
   @backgroundMethod()
   async loadLayouts(namespace: ITradingViewNativeLayoutNamespace) {
-    await this.mutex.runExclusive(async () => {
+    return this.mutex.runExclusive(async () => {
       const atom = getLayoutsAtom(namespace);
-      if (await atom.get()) return;
+      if (await atom.get()) {
+        await this.showLayoutsFromStorage(namespace);
+        return atom.get();
+      }
       let layouts = createTradingViewNativeLayouts();
       try {
         layouts = await this.readLayouts(namespace);
@@ -295,6 +312,7 @@ class ServiceTradingViewNativeLayouts extends ServiceBase {
           await this.shareWithOtherTabs(crossAtom);
         }
       }
+      return layouts;
     });
   }
 
@@ -366,8 +384,8 @@ class ServiceTradingViewNativeLayouts extends ServiceBase {
 
   /**
    * Shows the stored layouts, with this tab's steps still on their way to
-   * storage. A layout another tab opened opens here too: its charts remount
-   * on the chart state that tab shared.
+   * storage. A layout another tab opened opens here too, also the one that
+   * is open here: its charts remount on the chart state that tab shared.
    */
   private async showStoredLayouts(
     namespace: ITradingViewNativeLayoutNamespace,
@@ -379,29 +397,30 @@ class ServiceTradingViewNativeLayouts extends ServiceBase {
     const { activeLayoutId, autoSave, layouts } = (
       this.pendingChanges.get(namespace) ?? []
     ).reduce(applyLayoutChanges, stored);
+    const opened =
+      activeLayoutId !== current.activeLayoutId ||
+      getOpenedAt({ activeLayoutId, layouts }) !== getOpenedAt(current);
     const shown: ITradingViewNativeLayouts = {
       activeLayoutId,
       autoSave,
       layouts,
-      revision:
-        current.revision + (activeLayoutId === current.activeLayoutId ? 0 : 1),
+      revision: current.revision + (opened ? 1 : 0),
     };
     if (!isEqual(current, shown)) await atom.set(shown);
   }
 
-  private async showLayoutsOtherTabSaved(
+  // Runs inside the mutex.
+  private async showLayoutsFromStorage(
     namespace: ITradingViewNativeLayoutNamespace,
   ) {
-    await this.mutex.runExclusive(async () => {
-      try {
-        await this.showStoredLayouts(
-          namespace,
-          await this.readLayouts(namespace),
-        );
-      } catch {
-        // The layouts stay as they are until the next save.
-      }
-    });
+    try {
+      await this.showStoredLayouts(
+        namespace,
+        await this.readLayouts(namespace),
+      );
+    } catch {
+      // The layouts stay as they are until the next save.
+    }
   }
 
   // Extension pages share one background, which has no other tab to tell.
@@ -416,7 +435,9 @@ class ServiceTradingViewNativeLayouts extends ServiceBase {
         data,
       }: MessageEvent<ITabStateMessage | ITabSavedMessage>) => {
         if ('namespace' in data) {
-          void this.showLayoutsOtherTabSaved(data.namespace);
+          void this.mutex.runExclusive(() =>
+            this.showLayoutsFromStorage(data.namespace),
+          );
         } else {
           void this.takeFromOtherTab(data);
         }
