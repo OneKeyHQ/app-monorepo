@@ -1,0 +1,268 @@
+/** @jest-environment jsdom */
+// The Stocks pay card hands its amount field and the iPhone keyboard bar the
+// same ID, keeps the bar off while the loading skeleton has no field, and
+// lowers the Android bar flag when it goes away.
+
+import type { ComponentProps, ReactNode } from 'react';
+
+import { act, render } from '@testing-library/react';
+
+import { StockAmountInput } from './SwapStockDesktopContainer';
+
+type IMockInputProps = {
+  inputAccessoryViewID?: string;
+  onFocus?: () => void;
+  onBlur?: () => void;
+};
+let mockLastInputProps: IMockInputProps | undefined;
+type IMockNotification = { swapPercentageInputStageShowForNative?: boolean };
+const mockSetInAppNotification = jest.fn<
+  void,
+  [(value: IMockNotification) => IMockNotification]
+>();
+
+// Everything the container file imports for its other components: any named
+// export resolves to a stub that renders, or returns, nothing.
+function mockAutoStub() {
+  const stub = () => null;
+  return new Proxy(
+    {},
+    {
+      get: (_target, key): unknown => {
+        if (key === '__esModule') return true;
+        if (key === 'then') return undefined;
+        return stub;
+      },
+    },
+  );
+}
+
+jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () =>
+  mockAutoStub(),
+);
+jest.mock('@onekeyhq/kit/src/components/AccountSelector', () => mockAutoStub());
+jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => mockAutoStub());
+jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => mockAutoStub());
+jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => mockAutoStub());
+jest.mock('@onekeyhq/kit/src/utils/onboardingEntryGate', () => mockAutoStub());
+jest.mock(
+  '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/components/TokenInputSection/TokenList',
+  () => mockAutoStub(),
+);
+jest.mock(
+  '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/components/TradeTypeSelector',
+  () => mockAutoStub(),
+);
+jest.mock(
+  '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/hooks/useTradeType',
+  () => mockAutoStub(),
+);
+jest.mock(
+  '@onekeyhq/kit/src/views/Market/MarketDetailV2/hooks/StockDetailContext',
+  () => mockAutoStub(),
+);
+jest.mock('@onekeyhq/shared/src/routes', () => mockAutoStub());
+jest.mock('@onekeyhq/shared/src/utils/swrCacheUtils', () => mockAutoStub());
+jest.mock('@onekeyhq/shared/types', () => mockAutoStub());
+jest.mock('../../components/SwapRateDifferenceText', () => mockAutoStub());
+jest.mock('../../components/SwapRecentTokenPairsGroup', () => mockAutoStub());
+jest.mock('../../components/SwapThirdPartyNotice', () => mockAutoStub());
+jest.mock('../../hooks/swapStockChannelUtils', () => mockAutoStub());
+jest.mock('../../hooks/swapStockFiatValueUtils', () => mockAutoStub());
+jest.mock('../../hooks/useRefreshQuoteWhenStockMarketReopens', () =>
+  mockAutoStub(),
+);
+jest.mock('../../hooks/useSwapAccount.utils', () => mockAutoStub());
+jest.mock('../../hooks/useSwapLocalDataVisibility', () => mockAutoStub());
+jest.mock('../../hooks/useSwapStockChannel', () => mockAutoStub());
+jest.mock('../../hooks/useSwapStockTradeInputs', () => mockAutoStub());
+jest.mock('../../utils/swapDesktopCardShadow', () => mockAutoStub());
+jest.mock('../../utils/swapMarketHistory', () => mockAutoStub());
+jest.mock('../../utils/swapStockReviewUtils', () => mockAutoStub());
+jest.mock('../../utils/swapStockTradeControl', () => mockAutoStub());
+jest.mock('./SwapActionsState', () => mockAutoStub());
+jest.mock('./SwapHeaderRightActionContainer', () => mockAutoStub());
+jest.mock('./SwapHistoryTradeAgainContext', () => mockAutoStub());
+jest.mock('./SwapInputContainer', () => mockAutoStub());
+jest.mock('./SwapPendingHistoryList', () => mockAutoStub());
+jest.mock('./SwapQuoteResult', () => mockAutoStub());
+jest.mock('./SwapStockDesktopContainer.utils', () => mockAutoStub());
+jest.mock('./SwapStockMarketPanel', () => mockAutoStub());
+jest.mock('./SwapStockMarketProvider', () => mockAutoStub());
+jest.mock('./SwapStockPositions', () => mockAutoStub());
+jest.mock('./SwapStockTradeAlert', () => mockAutoStub());
+jest.mock('./SwapStockTradeAlertUtils', () => mockAutoStub());
+jest.mock('./SwapStockTradeProvider', () => mockAutoStub());
+jest.mock('./SwapSwapMbContainer', () => mockAutoStub());
+jest.mock('./SwapTipsContainer', () => mockAutoStub());
+jest.mock('./useStockEstimatedReceiveModel', () => mockAutoStub());
+jest.mock('react-intl', () => ({
+  useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
+}));
+jest.mock('@onekeyhq/shared/src/locale', () => ({ ETranslations: {} }));
+jest.mock('@onekeyhq/components', () => {
+  const { createElement } = jest.requireActual<typeof import('react')>('react');
+  const Box = ({ children }: { children?: ReactNode }) =>
+    createElement('div', null, children);
+  const stub = () => null;
+  return new Proxy(
+    { XStack: Box, YStack: Box, SizableText: Box } as Record<string, unknown>,
+    {
+      get: (target, key): unknown => {
+        if (key === '__esModule') return true;
+        if (key === 'then') return undefined;
+        return typeof key === 'string' && key in target ? target[key] : stub;
+      },
+    },
+  );
+});
+jest.mock('@onekeyhq/kit/src/components/AmountInput', () => {
+  const { createElement } = jest.requireActual<typeof import('react')>('react');
+  return {
+    AmountInput: ({ inputProps }: { inputProps?: IMockInputProps }) => {
+      mockLastInputProps = inputProps;
+      return createElement('div', {
+        'data-testid': 'amount',
+        'data-accessory-id': inputProps?.inputAccessoryViewID,
+      });
+    },
+  };
+});
+jest.mock('@onekeyhq/kit/src/hooks/useDebounce', () => ({
+  useDebounce: (value: unknown) => value,
+}));
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  useInAppNotificationAtom: () => [{}, mockSetInAppNotification],
+}));
+jest.mock('../../components/SwapAmountKeyboardBar', () => {
+  const { createElement } = jest.requireActual<typeof import('react')>('react');
+  return {
+    useSwapAmountKeyboardBarID: (enabled: boolean) =>
+      enabled ? 'stock-amount-bar' : undefined,
+    SwapAmountKeyboardBar: ({
+      nativeID,
+      disabled,
+      onSelectPercentageStage,
+    }: {
+      nativeID?: string;
+      disabled?: boolean;
+      onSelectPercentageStage?: (stage: number) => void;
+    }) =>
+      nativeID
+        ? createElement('button', {
+            type: 'button',
+            'data-testid': 'keyboard-stages',
+            'data-native-id': nativeID,
+            'data-disabled': String(!!disabled),
+            onClick: () => onSelectPercentageStage?.(50),
+          })
+        : null,
+  };
+});
+jest.mock('../../hooks/useSwapAccount', () => ({
+  useSwapAddressInfo: () => ({
+    accountInfo: undefined,
+    activeAccount: undefined,
+    isAddressInfoReady: true,
+  }),
+}));
+jest.mock('../../utils/swapBalanceActionUtils', () => ({
+  getSwapBalanceActionProps: () => ({}),
+}));
+jest.mock('./SwapInputActions', () => ({
+  __esModule: true,
+  default: () => null,
+}));
+
+type IAmountInputState = ComponentProps<
+  typeof StockAmountInput
+>['amountInputState'];
+
+function renderPayCard({
+  balanceActionsReady = true,
+  forceLoading = false,
+}: { balanceActionsReady?: boolean; forceLoading?: boolean } = {}) {
+  const onSelectPercentageStage = jest.fn();
+  const amountInputState = {
+    balanceActionsReady,
+    inputValue: '',
+    isBuySide: true,
+    onSelectPercentageStage,
+    payTokens: [],
+    selectablePayTokens: [],
+    shouldRenderSkeleton: false,
+  } as unknown as IAmountInputState;
+  const view = render(
+    <StockAmountInput
+      fetchLoading={false}
+      storeName={'swap' as ComponentProps<typeof StockAmountInput>['storeName']}
+      amountInputState={amountInputState}
+      deferInitialContent={false}
+      forceLoading={forceLoading}
+    />,
+  );
+  return { view, onSelectPercentageStage };
+}
+
+const lastBarFlag = () =>
+  mockSetInAppNotification.mock.calls.at(-1)?.[0]({})
+    .swapPercentageInputStageShowForNative;
+
+beforeEach(() => {
+  mockLastInputProps = undefined;
+  mockSetInAppNotification.mockClear();
+});
+
+it('the pay amount field and the keyboard bar share one ID', () => {
+  const { view, onSelectPercentageStage } = renderPayCard();
+
+  expect(view.getByTestId('amount').getAttribute('data-accessory-id')).toBe(
+    'stock-amount-bar',
+  );
+  const stages = view.getByTestId('keyboard-stages');
+  expect(stages.getAttribute('data-native-id')).toBe('stock-amount-bar');
+  expect(stages.getAttribute('data-disabled')).toBe('false');
+  stages.click();
+  expect(onSelectPercentageStage).toHaveBeenCalledWith(50);
+});
+
+it('the bar waits while the loading skeleton has no text field', () => {
+  const { view } = renderPayCard({ forceLoading: true });
+
+  expect(view.queryByTestId('keyboard-stages')).toBeNull();
+  expect(
+    view.getByTestId('amount').getAttribute('data-accessory-id'),
+  ).toBeNull();
+});
+
+it('the bar stays mounted and disabled until the balance is ready', () => {
+  const { view } = renderPayCard({ balanceActionsReady: false });
+
+  expect(
+    view.getByTestId('keyboard-stages').getAttribute('data-disabled'),
+  ).toBe('true');
+});
+
+it('focus raises the Android percentage bar and blur lowers it', () => {
+  jest.useFakeTimers();
+  renderPayCard();
+
+  act(() => mockLastInputProps?.onFocus?.());
+  expect(lastBarFlag()).toBe(true);
+  act(() => mockLastInputProps?.onBlur?.());
+  expect(lastBarFlag()).toBe(false);
+  act(() => {
+    jest.runOnlyPendingTimers();
+  });
+  jest.useRealTimers();
+});
+
+it('a pay amount that unmounts while focused lowers the Android percentage bar', () => {
+  const { view } = renderPayCard();
+  act(() => mockLastInputProps?.onFocus?.());
+  mockSetInAppNotification.mockClear();
+
+  view.unmount();
+
+  expect(lastBarFlag()).toBe(false);
+});

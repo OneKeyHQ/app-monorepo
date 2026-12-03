@@ -7,11 +7,11 @@ import { StyleSheet } from 'react-native';
 
 import type { IXStackProps } from '@onekeyhq/components';
 import {
-  Alert,
   Button,
   Checkbox,
   Form,
   Input,
+  Notice,
   NumberSizeableText,
   ScrollView,
   SegmentControl,
@@ -243,11 +243,14 @@ function TxFeeEditor(props: IProps) {
     estimateFeeParams,
     replaceTxMode,
     replaceTxOriginalFeeInfo,
-    minimumGasLimit,
+    minimumGasLimit: requestedMinimumGasLimit,
     layout,
     onSaveChange,
     onSaved,
   } = props;
+  const minimumGasLimit = unsignedTxs[0]?.revokeDelegation
+    ? BigNumber.max(46_000, requestedMinimumGasLimit ?? 0).toFixed()
+    : requestedMinimumGasLimit;
   const isRowsLayout = layout === 'rows';
   // Today's dialog keeps its words: a minimum reads "greater than", and a value at 0 or less only turns its field red.
   const atLeastMessageId = isRowsLayout
@@ -2704,10 +2707,10 @@ function TxFeeEditor(props: IProps) {
         <Stack gap="$5">
           {renderFeeTypeSelector()}
           {currentFeeType === EFeeType.Custom && isDappSuggestedFeeInfo ? (
-            <Alert
+            <Notice
               icon="GasOutline"
               type="info"
-              description={intl.formatMessage({
+              title={intl.formatMessage({
                 id: ETranslations.network_fee_suggested_by_dapp_description,
               })}
             />

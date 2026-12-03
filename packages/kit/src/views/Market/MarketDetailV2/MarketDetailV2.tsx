@@ -12,7 +12,6 @@ import { useHeaderHeight } from '@react-navigation/elements';
 import {
   useFocusEffect,
   useIsFocused,
-  useNavigationState,
   useRoute,
 } from '@react-navigation/native';
 import { useIntl } from 'react-intl';
@@ -20,12 +19,14 @@ import { useWindowDimensions } from 'react-native';
 
 import type { IPageScreenProps } from '@onekeyhq/components';
 import {
+  BACK_SWIPE_EDGE_WIDTH,
   Button,
   HeaderScrollGestureContext,
   Page,
   SizableText,
   Stack,
   rootNavigationRef,
+  useBackSwipeEdgeWidth,
   useIsModalPage,
   useIsOverlayPage,
   useMedia,
@@ -117,8 +118,6 @@ import { isMatchingMarketTokenIdentity } from './utils/marketTokenIdentity';
 
 import type { IMarketWidgetQuoteTarget } from './hooks/marketWidgetQuote';
 import type { NavigationAction } from '@react-navigation/routers';
-
-const MARKET_DETAIL_BACK_SWIPE_EDGE_WIDTH = 32;
 
 function normalizeRouteBooleanParam(
   value: boolean | string | undefined,
@@ -693,7 +692,7 @@ function MarketDetailV2(
       });
     }, [routeName]),
   );
-  const hasPreviousScreen = useNavigationState((state) => state.index > 0);
+  const backSwipeEdgeWidth = useBackSwipeEdgeWidth();
   const stockId =
     'stockId' in props.route.params ? props.route.params.stockId : undefined;
   const stockPreview = buildMarketStockDetailPreview({
@@ -744,14 +743,11 @@ function MarketDetailV2(
   >(
     () => ({
       gestures: [],
-      excludeStartEdgeWidth:
-        platformEnv.isNativeIOS &&
-        hasPreviousScreen &&
-        !effectiveIsChartFullscreen
-          ? MARKET_DETAIL_BACK_SWIPE_EDGE_WIDTH
-          : 0,
+      excludeStartEdgeWidth: effectiveIsChartFullscreen
+        ? 0
+        : backSwipeEdgeWidth,
     }),
-    [effectiveIsChartFullscreen, hasPreviousScreen],
+    [backSwipeEdgeWidth, effectiveIsChartFullscreen],
   );
   const handleChartFullscreenChange = useCallback(
     (isFullscreen: boolean) => {
@@ -812,7 +808,7 @@ function MarketDetailV2(
       // Native stack checks the touch position after activation. Leave room
       // for the initial movement beyond the 32-point edge reserved by children.
       gestureResponseDistance: {
-        end: MARKET_DETAIL_BACK_SWIPE_EDGE_WIDTH * 2,
+        end: BACK_SWIPE_EDGE_WIDTH * 2,
       },
     });
   }, [navigation]);

@@ -1,4 +1,6 @@
 /** @jest-environment jsdom */
+import type { ReactNode } from 'react';
+
 import { cleanup, render } from '@testing-library/react';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -13,7 +15,10 @@ jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
 jest.mock('@onekeyhq/components', () => ({
-  Alert: ({ title }: { title: string }) => <div>{title}</div>,
+  Notice: ({ title }: { title: string }) => <div>{title}</div>,
+  NoticeGroup: ({ children }: { children?: ReactNode }) => (
+    <div>{children}</div>
+  ),
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useAccountData', () => ({
   useAccountData: () => ({ network: { feeMeta: { decimals: 18 } } }),

@@ -29,6 +29,7 @@ export enum EParseTxType {
   Unknown = 'unknown',
   Approve = 'approveToken',
   RevokeApproval = 'revokeApproval',
+  RevokeDelegation = 'cancelEip7702Delegation',
 }
 
 export enum EParseMessageType {

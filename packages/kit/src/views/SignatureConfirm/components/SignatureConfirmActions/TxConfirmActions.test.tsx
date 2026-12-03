@@ -7,10 +7,18 @@ import { act, cleanup, render } from '@testing-library/react';
 import { Toast } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { createDepositTaskController } from '@onekeyhq/kit/src/views/Staking/earnDepositTask/controller';
+import { runDirectDepositTask } from '@onekeyhq/kit/src/views/Staking/earnDepositTask/directDepositTask';
+import { withStakeFundingConfirmation } from '@onekeyhq/kit/src/views/Staking/earnDepositTask/fundedStakeConfirmation';
 import { createDepositTask } from '@onekeyhq/kit/src/views/Staking/earnDepositTask/state';
 import { waitForEarnTransactionConfirm } from '@onekeyhq/kit/src/views/Staking/earnDepositTask/transactionConfirm';
-import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import type { IDepositTaskHandle } from '@onekeyhq/kit/src/views/Staking/earnDepositTask/types';
+import {
+  OneKeyLocalError,
+  PasswordPromptDialogCancel,
+} from '@onekeyhq/shared/src/errors';
 import { BeforeSendAbortError } from '@onekeyhq/shared/src/errors/BeforeSendAbortError';
+import { UserCancel } from '@onekeyhq/shared/src/errors/errors/hardwareErrors';
+import { SafePreActionsGuardError } from '@onekeyhq/shared/src/errors/SafePreActionsGuardError';
 import { createSwapReviewQuoteExpiredError } from '@onekeyhq/shared/src/errors/swapReviewQuoteExpired';
 import {
   EAppEventBusNames,
@@ -62,6 +70,8 @@ const mockGuardReady = {
   heard: [],
 };
 let mockGuard = mockGuardReady;
+let mockNativeAmountToUpdate: { isMaxSend?: boolean; amountToUpdate?: string } =
+  {};
 const mockEventListeners = new Map<string, Set<(payload: unknown) => void>>();
 const mockCurrentRoute = jest.fn(() => ({ name: 'Confirm' }));
 type IMockRootState = {
@@ -217,7 +227,7 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm', () => ({
   useNativeTokenInfoAtom: () => [{ isLoading: false }],
   usePayWithTokenInfoAtom: () => [{ enabled: false }],
   useFeeCustomSaveAtom: () => [undefined],
-  useNativeTokenTransferAmountToUpdateAtom: () => [{}],
+  useNativeTokenTransferAmountToUpdateAtom: () => [mockNativeAmountToUpdate],
   usePreCheckTxStatusAtom: () => [{}],
   useTxAdvancedSettingsAtom: () => [{}],
   useDecodedTxsAtom: () => [{ isBuildingDecodedTxs: false, decodedTxs: [] }],
@@ -251,6 +261,7 @@ jest.mock('@onekeyhq/shared/src/eventBus/appEventBus', () => ({
 }));
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
+    staking: { page: { workflowDiagnostic: jest.fn() } },
     transaction: {
       send: {
         gasAccountAction: jest.fn(),
@@ -385,6 +396,35 @@ describe('TxConfirmActions Gas Account failure exit', () => {
     expect(onAbort).toHaveBeenCalledTimes(1);
     expect(onFail).not.toHaveBeenCalled();
     expect(onSafePreSendFail).not.toHaveBeenCalled();
+  });
+
+  it('hands the Max amount left after the fee to the before-send hook', async () => {
+    mockNativeAmountToUpdate = { isMaxSend: true, amountToUpdate: '0.95' };
+    // The hook ends the attempt here, as a guard that refuses the send does.
+    const onAbort = jest.fn(() => true);
+    const onBeforeSend = jest.fn((_params?: unknown) => {
+      throw new BeforeSendAbortError('stop', onAbort);
+    });
+    try {
+      render(
+        <TxConfirmActions
+          accountId="hd-1--0"
+          networkId="evm--1"
+          securityCheckConfirmation="none"
+          securityCheckAcknowledgementKey="tx-1"
+          onBeforeSend={onBeforeSend}
+        />,
+      );
+      await act(async () => {
+        await getFooterActions().onConfirm?.();
+      });
+    } finally {
+      mockNativeAmountToUpdate = {};
+    }
+    expect(onBeforeSend).toHaveBeenCalledWith(
+      expect.objectContaining({ nativeMaxSendAmount: '0.95' }),
+    );
+    expect(mockBatchSend).not.toHaveBeenCalled();
   });
 
   it('stops before broadcasting when the review guard aborts', async () => {
@@ -673,6 +713,860 @@ describe('TxConfirmActions Gas Account failure exit', () => {
     expect(mockBatchSend).not.toHaveBeenCalled();
   });
 
+  it('reports a rejected pre-action guard as safe before invoking pre-actions', async () => {
+    const error = new SafePreActionsGuardError('precision changed');
+    const onFail = jest.fn();
+    const onSafePreSendFail = jest.fn();
+    const preActions = jest.spyOn(
+      backgroundApiProxy.serviceSignatureConfirm,
+      'preActionsBeforeSending',
+    );
+    render(
+      <TxConfirmActions
+        accountId="hd-1--0"
+        networkId="evm--1"
+        securityCheckConfirmation="none"
+        securityCheckAcknowledgementKey="tx-1"
+        onBeforePreActions={() => {
+          throw error;
+        }}
+        onFail={onFail}
+        onSafePreSendFail={onSafePreSendFail}
+      />,
+    );
+    await act(async () => {
+      await expect(getFooterActions().onConfirm?.()).rejects.toBe(error);
+    });
+    expect(preActions).not.toHaveBeenCalled();
+    expect(onSafePreSendFail).toHaveBeenCalledWith(error);
+    expect(onFail).not.toHaveBeenCalled();
+    expect(mockBatchSend).not.toHaveBeenCalled();
+  });
+
+  it('keeps an ordinary pre-action guard failure on the existing failure path', async () => {
+    const error = new Error('guard failed');
+    const onFail = jest.fn();
+    const onSafePreSendFail = jest.fn();
+    render(
+      <TxConfirmActions
+        accountId="hd-1--0"
+        networkId="evm--1"
+        securityCheckConfirmation="none"
+        securityCheckAcknowledgementKey="tx-1"
+        onBeforePreActions={() => {
+          throw error;
+        }}
+        onFail={onFail}
+        onSafePreSendFail={onSafePreSendFail}
+      />,
+    );
+    await act(async () => {
+      await expect(getFooterActions().onConfirm?.()).rejects.toBe(error);
+    });
+    expect(onFail).toHaveBeenCalledWith(error);
+    expect(onSafePreSendFail).not.toHaveBeenCalled();
+  });
+
+  it('releases a funded reservation on cancellation after a rejected pre-action guard', async () => {
+    const error = new SafePreActionsGuardError('precision changed');
+    const guard = {
+      beforeSend: jest.fn(async () => undefined),
+      onSafeCancel: jest.fn(async () => undefined),
+      onUncertain: jest.fn(async () => undefined),
+      onNotStarted: jest.fn(async () => undefined),
+      onAccepted: jest.fn(async () => undefined),
+    };
+    const navigate = withStakeFundingConfirmation({
+      guard,
+      onFundingError: jest.fn(),
+      navigationToTxConfirm: async (params) => {
+        render(
+          <TxConfirmActions
+            accountId="hd-1--0"
+            networkId="evm--1"
+            securityCheckConfirmation="none"
+            securityCheckAcknowledgementKey="tx-1"
+            onBeforePreActions={params.onBeforePreActions}
+            onPreActionsLifecycle={params.onPreActionsLifecycle}
+            onBeforeSend={params.onBeforeSend}
+            onFail={params.onConfirmationFail ?? params.onFail}
+            onSafePreSendFail={params.onSafePreSendFail}
+            onCancel={params.onCancel}
+          />,
+        );
+      },
+    });
+    await navigate({
+      encodedTx: mockUnsignedTxs[0].encodedTx,
+      onBeforePreActions: () => {
+        throw error;
+      },
+    });
+    await act(async () => {
+      await expect(getFooterActions().onConfirm?.()).rejects.toBe(error);
+    });
+    expect(guard.beforeSend).not.toHaveBeenCalled();
+    expect(guard.onUncertain).not.toHaveBeenCalled();
+    await act(async () => {
+      getFooterActions().onCancel(jest.fn(), jest.fn());
+      await Promise.resolve();
+    });
+    expect(guard.onSafeCancel).toHaveBeenCalledTimes(1);
+    expect(guard.onUncertain).not.toHaveBeenCalled();
+  });
+
+  it('retains a funded reservation when cancellation races an active pre-action', async () => {
+    const guard = {
+      beforeSend: jest.fn(async () => undefined),
+      onSafeCancel: jest.fn(async () => undefined),
+      onUncertain: jest.fn(async () => undefined),
+      onNotStarted: jest.fn(async () => undefined),
+      onAccepted: jest.fn(async () => undefined),
+    };
+    let resolvePreAction = () => {};
+    const preActions = jest
+      .spyOn(
+        backgroundApiProxy.serviceSignatureConfirm,
+        'preActionsBeforeSending',
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolvePreAction = () => resolve({ preSendTx: { txid: 'rental' } });
+          }),
+      );
+    const navigate = withStakeFundingConfirmation({
+      guard,
+      onFundingError: jest.fn(),
+      navigationToTxConfirm: async (params) => {
+        render(
+          <TxConfirmActions
+            accountId="hd-1--0"
+            networkId="evm--1"
+            securityCheckConfirmation="none"
+            securityCheckAcknowledgementKey="tx-1"
+            onBeforePreActions={params.onBeforePreActions}
+            onPreActionsLifecycle={params.onPreActionsLifecycle}
+            onBeforeSend={params.onBeforeSend}
+            onFail={params.onConfirmationFail ?? params.onFail}
+            onSafePreSendFail={params.onSafePreSendFail}
+            onCancel={params.onCancel}
+          />,
+        );
+      },
+    });
+    await navigate({ encodedTx: mockUnsignedTxs[0].encodedTx });
+    let pending: Promise<void> | undefined;
+    await act(async () => {
+      pending = getFooterActions().onConfirm?.();
+      await Promise.resolve();
+    });
+    expect(preActions).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      getFooterActions().onCancel(jest.fn(), jest.fn());
+      await Promise.resolve();
+    });
+    await act(async () => {
+      resolvePreAction();
+      await pending;
+    });
+    expect(mockBatchSend).not.toHaveBeenCalled();
+    expect(guard.onSafeCancel).not.toHaveBeenCalled();
+    expect(guard.onUncertain).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    'noSideEffect',
+    'unknown',
+    'reported-unknown',
+    'reported-sideEffect',
+  ] as const)(
+    'resolves a funded cancellation only after a late %s pre-action outcome',
+    async (outcome) => {
+      const guard = {
+        beforeSend: jest.fn(async () => undefined),
+        onSafeCancel: jest.fn(async () => undefined),
+        onUncertain: jest.fn(async () => undefined),
+        onNotStarted: jest.fn(async () => undefined),
+        onAccepted: jest.fn(async () => undefined),
+      };
+      let finish = () => {};
+      jest
+        .spyOn(
+          backgroundApiProxy.serviceSignatureConfirm,
+          'preActionsBeforeSending',
+        )
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve, reject) => {
+              finish = () => {
+                if (outcome === 'unknown')
+                  reject(new Error('pre-action failed'));
+                else if (outcome === 'reported-unknown')
+                  resolve({ preActionsOutcome: 'unknown' });
+                else if (outcome === 'reported-sideEffect')
+                  resolve({ preActionsOutcome: 'sideEffect' });
+                else resolve(undefined);
+              };
+            }),
+        );
+      const navigate = withStakeFundingConfirmation({
+        guard,
+        onFundingError: jest.fn(),
+        navigationToTxConfirm: async (params) => {
+          render(
+            <TxConfirmActions
+              accountId="hd-1--0"
+              networkId="evm--1"
+              securityCheckConfirmation="none"
+              securityCheckAcknowledgementKey="tx-1"
+              onPreActionsLifecycle={params.onPreActionsLifecycle}
+              onBeforeSend={params.onBeforeSend}
+              onFail={params.onConfirmationFail ?? params.onFail}
+              onSafePreSendFail={params.onSafePreSendFail}
+              onCancel={params.onCancel}
+            />,
+          );
+        },
+      });
+      await navigate({ encodedTx: mockUnsignedTxs[0].encodedTx });
+      let pending: Promise<void> | undefined;
+      await act(async () => {
+        pending = getFooterActions().onConfirm?.();
+        await Promise.resolve();
+      });
+      await act(async () => {
+        getFooterActions().onCancel(jest.fn(), jest.fn());
+        await Promise.resolve();
+      });
+      expect(guard.onSafeCancel).not.toHaveBeenCalled();
+      expect(guard.onUncertain).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        finish();
+        await pending?.catch(() => undefined);
+        await Promise.resolve();
+      });
+      expect(guard.onSafeCancel).toHaveBeenCalledTimes(
+        outcome === 'noSideEffect' ? 1 : 0,
+      );
+      expect(guard.onUncertain).toHaveBeenCalledTimes(1);
+      expect(mockBatchSend).not.toHaveBeenCalled();
+    },
+  );
+
+  it('does not release or start a second pre-action while the earlier funded attempt is unresolved', async () => {
+    const guard = {
+      beforeSend: jest.fn(async () => undefined),
+      onSafeCancel: jest.fn(async () => undefined),
+      onUncertain: jest.fn(async () => undefined),
+      onNotStarted: jest.fn(async () => undefined),
+      onAccepted: jest.fn(async () => undefined),
+    };
+    let finishFirst = () => {};
+    const preActions = jest
+      .spyOn(
+        backgroundApiProxy.serviceSignatureConfirm,
+        'preActionsBeforeSending',
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishFirst = () => resolve(undefined);
+          }),
+      );
+    const makeNavigation = () =>
+      withStakeFundingConfirmation({
+        guard,
+        onFundingError: jest.fn(),
+        navigationToTxConfirm: async (params) => {
+          render(
+            <TxConfirmActions
+              accountId="hd-1--0"
+              networkId="evm--1"
+              securityCheckConfirmation="none"
+              securityCheckAcknowledgementKey="tx-1"
+              onPreActionsLifecycle={params.onPreActionsLifecycle}
+              onBeforeSend={params.onBeforeSend}
+              onFail={params.onConfirmationFail ?? params.onFail}
+              onSafePreSendFail={params.onSafePreSendFail}
+              onCancel={params.onCancel}
+            />,
+          );
+        },
+      });
+    await makeNavigation()({ encodedTx: mockUnsignedTxs[0].encodedTx });
+    let first: Promise<void> | undefined;
+    await act(async () => {
+      first = getFooterActions().onConfirm?.();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      getFooterActions().onCancel(jest.fn(), jest.fn());
+      await Promise.resolve();
+    });
+    await expect(
+      makeNavigation()({ encodedTx: mockUnsignedTxs[0].encodedTx }),
+    ).rejects.toThrow();
+    expect(preActions).toHaveBeenCalledTimes(1);
+    expect(guard.onSafeCancel).not.toHaveBeenCalled();
+    await act(async () => {
+      finishFirst();
+      await first;
+      await Promise.resolve();
+    });
+    expect(guard.onSafeCancel).toHaveBeenCalledTimes(1);
+    expect(mockBatchSend).not.toHaveBeenCalled();
+  });
+
+  it('keeps the funded confirmation exclusive while its send guard is awaiting', async () => {
+    let finishGuard = () => {};
+    const guard = {
+      beforeSend: jest.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            finishGuard = resolve;
+          }),
+      ),
+      onSafeCancel: jest.fn(async () => undefined),
+      onUncertain: jest.fn(async () => undefined),
+      onNotStarted: jest.fn(async () => undefined),
+      onAccepted: jest.fn(async () => undefined),
+    };
+    const makeNavigation = () =>
+      withStakeFundingConfirmation({
+        guard,
+        onFundingError: jest.fn(),
+        navigationToTxConfirm: async (params) => {
+          render(
+            <TxConfirmActions
+              accountId="hd-1--0"
+              networkId="evm--1"
+              securityCheckConfirmation="none"
+              securityCheckAcknowledgementKey="tx-1"
+              onPreActionsLifecycle={params.onPreActionsLifecycle}
+              onBeforeSend={params.onBeforeSend}
+              onFail={params.onConfirmationFail ?? params.onFail}
+              onSafePreSendFail={params.onSafePreSendFail}
+              onCancel={params.onCancel}
+            />,
+          );
+        },
+      });
+    await makeNavigation()({ encodedTx: mockUnsignedTxs[0].encodedTx });
+    let pending: Promise<void> | undefined;
+    await act(async () => {
+      pending = getFooterActions().onConfirm?.();
+      await Promise.resolve();
+    });
+    expect(guard.beforeSend).toHaveBeenCalledTimes(1);
+    await expect(
+      makeNavigation()({ encodedTx: mockUnsignedTxs[0].encodedTx }),
+    ).rejects.toThrow();
+    expect(guard.onSafeCancel).not.toHaveBeenCalled();
+    await act(async () => {
+      getFooterActions().onCancel(jest.fn(), jest.fn());
+      await Promise.resolve();
+    });
+    expect(guard.onSafeCancel).not.toHaveBeenCalled();
+    await act(async () => {
+      finishGuard();
+      await pending?.catch(() => undefined);
+      await Promise.resolve();
+    });
+    expect(guard.onSafeCancel).toHaveBeenCalledTimes(1);
+    expect(mockBatchSend).not.toHaveBeenCalled();
+  });
+
+  it('safely releases funded confirmation after a local signing cancellation without pre-action effects', async () => {
+    mockPayer = 'native';
+    const error = new PasswordPromptDialogCancel();
+    mockBatchSend.mockRejectedValueOnce(error);
+    const guard = {
+      beforeSend: jest.fn(async () => undefined),
+      onSafeCancel: jest.fn(async () => undefined),
+      onUncertain: jest.fn(async () => undefined),
+      onNotStarted: jest.fn(async () => undefined),
+      onAccepted: jest.fn(async () => undefined),
+    };
+    const navigate = withStakeFundingConfirmation({
+      guard,
+      onFundingError: jest.fn(),
+      navigationToTxConfirm: async (params) => {
+        render(
+          <TxConfirmActions
+            accountId="hd-1--0"
+            networkId="evm--1"
+            securityCheckConfirmation="none"
+            securityCheckAcknowledgementKey="tx-1"
+            onPreActionsLifecycle={params.onPreActionsLifecycle}
+            onBeforeSend={params.onBeforeSend}
+            onFail={params.onConfirmationFail ?? params.onFail}
+            onSafePreSendFail={params.onSafePreSendFail}
+            onCancel={params.onCancel}
+          />,
+        );
+      },
+    });
+    await navigate({ encodedTx: mockUnsignedTxs[0].encodedTx });
+    await act(async () => {
+      await expect(getFooterActions().onConfirm?.()).rejects.toBe(error);
+      await Promise.resolve();
+    });
+    expect(guard.beforeSend).toHaveBeenCalledTimes(1);
+    expect(guard.onSafeCancel).toHaveBeenCalledTimes(1);
+    expect(guard.onUncertain).not.toHaveBeenCalled();
+  });
+
+  it('does not mark an unstarted retry unknown after a safe funded guard failure', async () => {
+    const guard = {
+      beforeSend: jest.fn(async () => undefined),
+      onSafeCancel: jest.fn(async () => undefined),
+      onUncertain: jest.fn(async () => undefined),
+      onNotStarted: jest.fn(async () => undefined),
+      onAccepted: jest.fn(async () => undefined),
+    };
+    const navigate = withStakeFundingConfirmation({
+      guard,
+      onFundingError: jest.fn(),
+      navigationToTxConfirm: async (params) => {
+        render(
+          <TxConfirmActions
+            accountId="hd-1--0"
+            networkId="evm--1"
+            securityCheckConfirmation="none"
+            securityCheckAcknowledgementKey="tx-1"
+            onPreActionsLifecycle={params.onPreActionsLifecycle}
+            onBeforeSend={params.onBeforeSend}
+            onFail={params.onConfirmationFail ?? params.onFail}
+            onSafePreSendFail={params.onSafePreSendFail}
+            onCancel={params.onCancel}
+          />,
+        );
+      },
+    });
+    const uncertain = jest.fn();
+    const result = waitForEarnTransactionConfirm({
+      navigationToTxConfirm: navigate,
+      encodedTx: mockUnsignedTxs[0].encodedTx,
+      expiredMessage: 'expired',
+      beforeSendGuard: async () => {
+        throw new OneKeyLocalError('expired guard');
+      },
+      onPreActionsUncertain: uncertain,
+    });
+    await act(async () => {
+      await expect(getFooterActions().onConfirm?.()).rejects.toThrow(
+        'expired guard',
+      );
+    });
+    expect(guard.onSafeCancel).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await expect(getFooterActions().onConfirm?.()).rejects.toThrow();
+    });
+    expect(uncertain).not.toHaveBeenCalled();
+    await act(async () => {
+      getFooterActions().onCancel(jest.fn(), jest.fn());
+    });
+    await expect(result).resolves.toEqual({ status: 'cancel' });
+    expect(mockBatchSend).not.toHaveBeenCalled();
+  });
+
+  it.each(['noSideEffect', 'sideEffect', 'unknown'] as const)(
+    'reports a late pre-action outcome as %s for the original attempt',
+    async (outcome) => {
+      let resolvePreAction = () => {};
+      let rejectPreAction = () => {};
+      jest
+        .spyOn(
+          backgroundApiProxy.serviceSignatureConfirm,
+          'preActionsBeforeSending',
+        )
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve, reject) => {
+              resolvePreAction = () =>
+                resolve(
+                  outcome === 'sideEffect'
+                    ? { preSendTx: { txid: 'rental' } }
+                    : undefined,
+                );
+              rejectPreAction = () => reject(new Error('pre-action failed'));
+            }),
+        );
+      const onPreActionsLifecycle = jest.fn();
+      render(
+        <TxConfirmActions
+          accountId="hd-1--0"
+          networkId="evm--1"
+          securityCheckConfirmation="none"
+          securityCheckAcknowledgementKey="tx-1"
+          onPreActionsLifecycle={onPreActionsLifecycle}
+        />,
+      );
+      let pending: Promise<void> | undefined;
+      await act(async () => {
+        pending = getFooterActions().onConfirm?.();
+        await Promise.resolve();
+      });
+      expect(onPreActionsLifecycle).toHaveBeenCalledTimes(1);
+      const started = onPreActionsLifecycle.mock.calls[0][0];
+      expect(started.status).toBe('started');
+      await act(async () => {
+        getFooterActions().onCancel(jest.fn(), jest.fn());
+        await Promise.resolve();
+      });
+      await act(async () => {
+        if (outcome === 'unknown') rejectPreAction();
+        else resolvePreAction();
+        await pending?.catch(() => undefined);
+      });
+      expect(onPreActionsLifecycle.mock.calls).toEqual([
+        [started],
+        [{ attemptId: started.attemptId, status: outcome }],
+      ]);
+      expect(mockBatchSend).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['sideEffect', 'unknown'] as const)(
+    'preserves an explicit %s outcome without a pre-send transaction',
+    async (outcome) => {
+      let complete = () => {};
+      jest
+        .spyOn(
+          backgroundApiProxy.serviceSignatureConfirm,
+          'preActionsBeforeSending',
+        )
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              complete = () => resolve({ preActionsOutcome: outcome });
+            }),
+        );
+      const onPreActionsLifecycle = jest.fn();
+      render(
+        <TxConfirmActions
+          accountId="hd-1--0"
+          networkId="tron--1"
+          securityCheckConfirmation="none"
+          securityCheckAcknowledgementKey="tx-1"
+          onPreActionsLifecycle={onPreActionsLifecycle}
+        />,
+      );
+      let pending: Promise<void> | undefined;
+      await act(async () => {
+        pending = getFooterActions().onConfirm?.();
+        await Promise.resolve();
+      });
+      const started = onPreActionsLifecycle.mock.calls[0][0];
+      await act(async () => {
+        getFooterActions().onCancel(jest.fn(), jest.fn());
+        complete();
+        await pending?.catch(() => undefined);
+      });
+      expect(onPreActionsLifecycle.mock.calls).toEqual([
+        [started],
+        [{ attemptId: started.attemptId, status: outcome }],
+      ]);
+      expect(mockBatchSend).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['started', 'noSideEffect', 'unknown'] as const)(
+    'cleans up confirmation if the pre-action observer throws on %s',
+    async (failingStatus) => {
+      const preActions = jest.spyOn(
+        backgroundApiProxy.serviceSignatureConfirm,
+        'preActionsBeforeSending',
+      );
+      preActions.mockReset();
+      if (failingStatus === 'unknown') {
+        preActions.mockRejectedValueOnce(new Error('pre-action failed'));
+      } else {
+        preActions.mockResolvedValueOnce(undefined);
+      }
+      const onFail = jest.fn();
+      const onPreActionsLifecycle = jest.fn(
+        ({ status }: { status: string }) => {
+          if (status === failingStatus)
+            throw new OneKeyLocalError('observer failed');
+        },
+      );
+      const reportError = jest.spyOn(console, 'error').mockImplementation();
+      render(
+        <TxConfirmActions
+          accountId="hd-1--0"
+          networkId="evm--1"
+          securityCheckConfirmation="none"
+          securityCheckAcknowledgementKey="tx-1"
+          onPreActionsLifecycle={onPreActionsLifecycle}
+          onFail={onFail}
+        />,
+      );
+      await act(async () => {
+        await expect(getFooterActions().onConfirm?.()).rejects.toThrow();
+      });
+      expect(onFail).toHaveBeenCalledTimes(1);
+      expect(mockBatchSend).not.toHaveBeenCalled();
+      expect(preActions).toHaveBeenCalledTimes(
+        failingStatus === 'started' ? 0 : 1,
+      );
+      reportError.mockRestore();
+      preActions.mockRestore();
+    },
+  );
+
+  it('does not start pre-actions if the lifecycle observer synchronously cancels', async () => {
+    const preActions = jest.spyOn(
+      backgroundApiProxy.serviceSignatureConfirm,
+      'preActionsBeforeSending',
+    );
+    const events: string[] = [];
+    render(
+      <TxConfirmActions
+        accountId="hd-1--0"
+        networkId="evm--1"
+        securityCheckConfirmation="none"
+        securityCheckAcknowledgementKey="tx-1"
+        onPreActionsLifecycle={({ status }) => {
+          events.push(status);
+          if (status === 'started')
+            getFooterActions().onCancel(jest.fn(), jest.fn());
+        }}
+      />,
+    );
+    await act(async () => {
+      await getFooterActions().onConfirm?.();
+    });
+    expect(events).toEqual(['started', 'noSideEffect']);
+    expect(preActions).not.toHaveBeenCalled();
+    expect(mockBatchSend).not.toHaveBeenCalled();
+  });
+
+  it('does not start pre-actions from a stale Earn confirmation after task abort', async () => {
+    const abortController = new AbortController();
+    const preActions = jest.spyOn(
+      backgroundApiProxy.serviceSignatureConfirm,
+      'preActionsBeforeSending',
+    );
+    const result = waitForEarnTransactionConfirm({
+      expiredMessage: 'expired',
+      signal: abortController.signal,
+      onPreActionsUncertain: jest.fn(),
+      navigationToTxConfirm: async (options) => {
+        render(
+          <TxConfirmActions
+            accountId="hd-1--0"
+            networkId="evm--1"
+            securityCheckConfirmation="none"
+            securityCheckAcknowledgementKey="tx-1"
+            onPreActionsLifecycle={options.onPreActionsLifecycle}
+            onBeforeSend={options.onBeforeSend}
+            onSafePreSendFail={options.onSafePreSendFail}
+            onFail={options.onFail}
+            onCancel={options.onCancel}
+          />,
+        );
+      },
+    });
+    abortController.abort();
+    await expect(result).resolves.toEqual({ status: 'cancel' });
+    await act(async () => {
+      await expect(getFooterActions().onConfirm?.()).rejects.toThrow();
+    });
+    expect(preActions).not.toHaveBeenCalled();
+    expect(mockBatchSend).not.toHaveBeenCalled();
+  });
+
+  it('keeps a rejected pre-action observer safe when the backend has not started', async () => {
+    const guard = {
+      beforeSend: jest.fn(async () => undefined),
+      onSafeCancel: jest.fn(async () => undefined),
+      onUncertain: jest.fn(async () => undefined),
+      onNotStarted: jest.fn(async () => undefined),
+      onAccepted: jest.fn(async () => undefined),
+    };
+    const preActions = jest.spyOn(
+      backgroundApiProxy.serviceSignatureConfirm,
+      'preActionsBeforeSending',
+    );
+    const navigate = withStakeFundingConfirmation({
+      guard,
+      onFundingError: jest.fn(),
+      navigationToTxConfirm: async (params) => {
+        render(
+          <TxConfirmActions
+            accountId="hd-1--0"
+            networkId="evm--1"
+            securityCheckConfirmation="none"
+            securityCheckAcknowledgementKey="tx-1"
+            onPreActionsLifecycle={params.onPreActionsLifecycle}
+            onBeforeSend={params.onBeforeSend}
+            onFail={params.onConfirmationFail ?? params.onFail}
+            onSafePreSendFail={params.onSafePreSendFail}
+            onCancel={params.onCancel}
+          />,
+        );
+      },
+    });
+    await navigate({
+      encodedTx: mockUnsignedTxs[0].encodedTx,
+      onPreActionsLifecycle: ({ status }) => {
+        if (status === 'started') throw new OneKeyLocalError('observer failed');
+      },
+    });
+    await act(async () => {
+      await expect(getFooterActions().onConfirm?.()).rejects.toThrow();
+    });
+    expect(preActions).not.toHaveBeenCalled();
+    await act(async () => {
+      getFooterActions().onCancel(jest.fn(), jest.fn());
+      await Promise.resolve();
+    });
+    expect(guard.onSafeCancel).toHaveBeenCalledTimes(1);
+    expect(guard.onUncertain).not.toHaveBeenCalled();
+  });
+
+  it('keeps a guard failure after a pre-action on the uncertain path', async () => {
+    const error = new SafePreActionsGuardError(
+      'precision changed after pre-action',
+    );
+    jest
+      .spyOn(
+        backgroundApiProxy.serviceSignatureConfirm,
+        'preActionsBeforeSending',
+      )
+      .mockResolvedValueOnce({
+        preSendTx: { txid: 'pre-send' },
+        reviewQuoteExpiredBeforeSubmit: true,
+      });
+    const onBeforePreActions = jest
+      .fn()
+      .mockImplementationOnce(() => undefined)
+      .mockImplementationOnce(() => {
+        throw error;
+      });
+    const onFail = jest.fn();
+    const onSafePreSendFail = jest.fn();
+    render(
+      <TxConfirmActions
+        accountId="hd-1--0"
+        networkId="evm--1"
+        securityCheckConfirmation="none"
+        securityCheckAcknowledgementKey="tx-1"
+        onBeforePreActions={onBeforePreActions}
+        onFail={onFail}
+        onSafePreSendFail={onSafePreSendFail}
+      />,
+    );
+    await act(async () => {
+      await expect(getFooterActions().onConfirm?.()).rejects.toBe(error);
+    });
+    expect(onFail).toHaveBeenCalledWith(error);
+    expect(onSafePreSendFail).not.toHaveBeenCalled();
+    expect(mockBatchSend).not.toHaveBeenCalled();
+  });
+
+  it.each([new PasswordPromptDialogCancel(), new UserCancel()])(
+    'releases an Earn send after a local signing cancellation: %s',
+    async (error) => {
+      mockPayer = 'native';
+      mockBatchSend.mockRejectedValueOnce(error);
+      const blocked = jest.fn();
+      const uncertain = jest.fn();
+      const operation = waitForEarnTransactionConfirm({
+        navigationToTxConfirm: async (params) => {
+          render(
+            <TxConfirmActions
+              accountId="hd-1--0"
+              networkId="evm--1"
+              securityCheckConfirmation="none"
+              securityCheckAcknowledgementKey="tx-1"
+              onBeforeSend={params.onBeforeSend}
+              onSafePreSendFail={params.onSafePreSendFail}
+              onFail={params.onFail}
+              onCancel={params.onCancel}
+              onSuccess={params.onSuccess}
+            />,
+          );
+        },
+        expiredMessage: 'expired',
+        onSendBlocked: blocked,
+        onUncertainFailure: uncertain,
+      });
+      const outcome = operation.catch((failure: unknown) => failure);
+      await act(async () => {
+        await expect(getFooterActions().onConfirm?.()).rejects.toBe(error);
+      });
+      await expect(outcome).resolves.toBe(error);
+      expect(blocked).toHaveBeenCalledTimes(1);
+      expect(uncertain).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    'batch',
+    'pre-send',
+    'reported-uncertain',
+    'reported-effect',
+    'external',
+    'unknown',
+  ] as const)(
+    'keeps %s failures on the uncertain failure path',
+    async (scenario) => {
+      mockPayer = 'native';
+      const error =
+        scenario === 'unknown' ? new Error('RPC timeout') : new UserCancel();
+      mockBatchSend.mockRejectedValueOnce(error);
+      if (scenario === 'batch')
+        jest
+          .spyOn(
+            backgroundApiProxy.serviceSend,
+            'updateUnSignedTxBeforeSending',
+          )
+          .mockResolvedValueOnce([
+            ...mockUnsignedTxs,
+            { ...mockUnsignedTxs[0], uuid: 'tx-2' },
+          ]);
+      if (scenario === 'pre-send')
+        jest
+          .spyOn(
+            backgroundApiProxy.serviceSignatureConfirm,
+            'preActionsBeforeSending',
+          )
+          .mockResolvedValueOnce({ preSendTx: { txid: 'pre-send-tx' } });
+      if (scenario === 'reported-uncertain' || scenario === 'reported-effect')
+        jest
+          .spyOn(
+            backgroundApiProxy.serviceSignatureConfirm,
+            'preActionsBeforeSending',
+          )
+          .mockResolvedValueOnce({
+            preActionsOutcome:
+              scenario === 'reported-effect' ? 'sideEffect' : 'unknown',
+          });
+      const onFail = jest.fn();
+      const onSafePreSendFail = jest.fn();
+      render(
+        <TxConfirmActions
+          accountId={
+            scenario === 'external' ? 'external--wallet--0' : 'hd-1--0'
+          }
+          networkId="evm--1"
+          securityCheckConfirmation="none"
+          securityCheckAcknowledgementKey="tx-1"
+          onFail={onFail}
+          onSafePreSendFail={onSafePreSendFail}
+        />,
+      );
+      await act(async () => {
+        await expect(getFooterActions().onConfirm?.()).rejects.toBe(error);
+      });
+      expect(onFail).toHaveBeenCalledWith(error);
+      expect(onSafePreSendFail).not.toHaveBeenCalled();
+    },
+  );
+
   it('retries an Earn confirmation after a safe precheck failure and submits once', async () => {
     mockGetWallet.mockResolvedValue(undefined);
     mockGetDevice.mockResolvedValue(undefined);
@@ -833,6 +1727,61 @@ describe('TxConfirmActions Gas Account failure exit', () => {
     expect(mockBatchSend).not.toHaveBeenCalled();
   });
 
+  it('passes the transactions actually rebuilt for sending to the send guard', async () => {
+    const rebuilt = mockUnsignedTxs.map((tx) => ({
+      ...tx,
+      uuid: 'rebuilt-id',
+    }));
+    jest
+      .spyOn(backgroundApiProxy.serviceSend, 'updateUnSignedTxBeforeSending')
+      .mockResolvedValueOnce(rebuilt);
+    const onBeforeSend = jest.fn(() => {
+      throw new OneKeyLocalError('stop before send');
+    });
+    render(
+      <TxConfirmActions
+        accountId="hd-1--0"
+        networkId="evm--1"
+        securityCheckConfirmation="none"
+        securityCheckAcknowledgementKey="tx-1"
+        onBeforeSend={onBeforeSend}
+        onFail={jest.fn()}
+      />,
+    );
+    await act(async () => {
+      await expect(getFooterActions().onConfirm?.()).rejects.toThrow(
+        'stop before send',
+      );
+    });
+    expect(onBeforeSend).toHaveBeenCalledWith({
+      preSendTx: undefined,
+      unsignedTxs: rebuilt,
+    });
+    expect(mockBatchSend).not.toHaveBeenCalled();
+  });
+
+  it('forwards opt-in batch identity protection to the background send', async () => {
+    mockBatchSend.mockRejectedValueOnce(new Error('stop after send starts'));
+    render(
+      <TxConfirmActions
+        accountId="hd-1--0"
+        networkId="evm--1"
+        securityCheckConfirmation="none"
+        securityCheckAcknowledgementKey="tx-1"
+        preserveBatchTxIds
+        onFail={jest.fn()}
+      />,
+    );
+    await act(async () => {
+      await expect(getFooterActions().onConfirm?.()).rejects.toThrow(
+        'stop after send starts',
+      );
+    });
+    expect(mockBatchSend).toHaveBeenCalledWith(
+      expect.objectContaining({ preserveBatchTxIds: true }),
+    );
+  });
+
   it.each([
     { legacyScanner: false, userCancelled: false },
     { legacyScanner: false, userCancelled: true },
@@ -933,6 +1882,136 @@ describe('TxConfirmActions Gas Account failure exit', () => {
         jest.advanceTimersByTime(1000);
       });
       expect(onCancel).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each([
+    { code: 40_202, retry: 'valid' },
+    { code: 40_213, retry: 'valid' },
+    { code: 40_202, retry: 'account' },
+    { code: 40_213, retry: 'allowance' },
+    { code: 40_213, retry: 'approve-allowance' },
+  ] as const)(
+    'rechecks the direct legacy reset before manual retry after Gas Account error $code: $retry',
+    async ({ code, retry }) => {
+      mockBatchSend.mockReset();
+      const ownerAddressSpy = jest.spyOn(
+        backgroundApiProxy.serviceAccount,
+        'getAccountAddressForApi',
+      );
+      ownerAddressSpy.mockReset().mockResolvedValue('0xpayer');
+      let rejectSend: (error: Error) => void = () => undefined;
+      mockBatchSend.mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            rejectSend = reject;
+          }),
+      );
+      mockBatchSend.mockRejectedValueOnce(
+        Object.assign(new Error('Gas Account failed'), { code }),
+      );
+      mockAllowance.mockResolvedValue({
+        allowanceParsed: retry === 'approve-allowance' ? '0' : '4',
+      });
+      let handle: IDepositTaskHandle | undefined;
+      let operation: Promise<boolean> | undefined;
+      await act(async () => {
+        operation = runDirectDepositTask({
+          identity: {
+            accountId: 'hd-1--0',
+            accountAddress: '0xpayer',
+            networkId: 'evm--1',
+            provider: 'aave',
+            vault: 'vault',
+            inputTokenAddress: 'token',
+            depositTokenAddress: 'token',
+            amount: '10',
+            spenderAddress: 'spender',
+          },
+          token: {
+            address: 'token',
+            name: 'Token',
+            symbol: 'TOKEN',
+            decimals: 6,
+            isNative: false,
+          },
+          requiresAllowanceReset: retry !== 'approve-allowance',
+          allowanceVerificationMode: 'legacy',
+          signal: new AbortController().signal,
+          isCurrent: () => true,
+          confirmReset: async () => true,
+          prepareDeposit: async () => ({ type: 'cancelled' }),
+          confirm: (params) =>
+            waitForEarnTransactionConfirm({
+              ...params,
+              navigationToTxConfirm: async (options) => {
+                render(
+                  <TxConfirmActions
+                    accountId="hd-1--0"
+                    networkId="evm--1"
+                    securityCheckConfirmation="none"
+                    securityCheckAcknowledgementKey="tx-1"
+                    onBeforeSend={options.onBeforeSend}
+                    onFail={options.onFail}
+                    onCancel={options.onCancel}
+                    onSuccess={options.onSuccess}
+                  />,
+                );
+              },
+              expiredMessage: 'expired',
+            }),
+          onTaskReady: (value) => {
+            handle = value;
+          },
+          onDepositSuccess: async () => undefined,
+          formatMessage: (id) => id,
+        });
+      });
+      let first: Promise<void> | undefined;
+      await act(async () => {
+        first = getFooterActions().onConfirm?.();
+      });
+      await act(async () => {
+        await getFooterActions().onConfirm?.();
+      });
+      expect(mockBatchSend).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        rejectSend(Object.assign(new Error('Gas Account failed'), { code }));
+        await first;
+      });
+      expect(handle?.getTask().steps[0].status.type).toBe('sending');
+      const callsBeforeRetry = mockAllowance.mock.calls.length;
+      if (retry === 'account')
+        ownerAddressSpy
+          .mockResolvedValueOnce('0xother')
+          .mockResolvedValueOnce('0xother');
+      if (retry === 'allowance')
+        mockAllowance.mockResolvedValue({ allowanceParsed: '0' });
+      if (retry === 'approve-allowance')
+        mockAllowance.mockResolvedValue({ allowanceParsed: '10' });
+      if (retry === 'valid') {
+        await act(async () => {
+          await getFooterActions().onConfirm?.();
+        });
+        expect(mockBatchSend).toHaveBeenCalledTimes(2);
+        expect(mockAllowance.mock.calls.length).toBeGreaterThan(
+          callsBeforeRetry,
+        );
+        expect(handle?.getTask().steps[0].status.type).toBe('sending');
+        await act(async () => {
+          getFooterActions().onCancel(jest.fn(), jest.fn());
+          await operation;
+        });
+      } else {
+        await act(async () => {
+          await expect(getFooterActions().onConfirm?.()).rejects.toThrow();
+          await expect(operation).rejects.toThrow();
+        });
+        expect(mockBatchSend).toHaveBeenCalledTimes(1);
+      }
+      expect(handle?.getTask().steps[0].status.type).toBe('unknown');
+      ownerAddressSpy.mockReset().mockResolvedValue('0xpayer');
+      mockBatchSend.mockReset();
     },
   );
 

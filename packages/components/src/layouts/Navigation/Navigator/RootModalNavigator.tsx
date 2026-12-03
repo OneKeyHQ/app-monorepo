@@ -1,7 +1,17 @@
 import type { ReactNode } from 'react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
-import { ThemeProvider } from '@react-navigation/native';
+import {
+  NavigationRouteContext,
+  ThemeProvider,
+} from '@react-navigation/native';
 import { createStackNavigator as createJsStackNavigator } from '@react-navigation/stack';
 import { StyleSheet, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -9,6 +19,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Theme } from '../../../content/Theme';
 import { EPageType } from '../../../hocs';
 import { useTheme, useThemeName } from '../../../hooks';
+import { RootModalRouteKeyContext } from '../../../hooks/useModalNavigatorContext';
 import { makeRootModalStackOptions } from '../GlobalScreenOptions';
 import { createStackNavigator } from '../StackNavigator';
 
@@ -115,6 +126,7 @@ export function RootModalNavigator<RouteName extends string>({
   pageType,
   isJsStack = false,
 }: IModalNavigatorProps<RouteName> & { pageType?: EPageType }) {
+  const rootRouteKey = useContext(NavigationRouteContext)?.key;
   const theme = useTheme();
   const bgColor = theme.bgApp.val;
   const navigationTheme =
@@ -166,27 +178,29 @@ export function RootModalNavigator<RouteName extends string>({
   );
 
   return (
-    <ThemeProvider value={navigationTheme}>
-      {isJsStack ? (
-        <ModalJsStack.Navigator
-          screenOptions={jsScreenOptions}
-          detachInactiveScreens={false}
-        >
-          {modalComponents.map(({ name, children }) => (
-            <ModalJsStack.Screen key={`ROOT-Modal-${name}`} name={name}>
-              {children}
-            </ModalJsStack.Screen>
-          ))}
-        </ModalJsStack.Navigator>
-      ) : (
-        <ModalStack.Navigator screenOptions={screenOptions}>
-          {modalComponents.map(({ name, children }) => (
-            <ModalStack.Screen key={`ROOT-Modal-${name}`} name={name}>
-              {children}
-            </ModalStack.Screen>
-          ))}
-        </ModalStack.Navigator>
-      )}
-    </ThemeProvider>
+    <RootModalRouteKeyContext.Provider value={rootRouteKey}>
+      <ThemeProvider value={navigationTheme}>
+        {isJsStack ? (
+          <ModalJsStack.Navigator
+            screenOptions={jsScreenOptions}
+            detachInactiveScreens={false}
+          >
+            {modalComponents.map(({ name, children }) => (
+              <ModalJsStack.Screen key={`ROOT-Modal-${name}`} name={name}>
+                {children}
+              </ModalJsStack.Screen>
+            ))}
+          </ModalJsStack.Navigator>
+        ) : (
+          <ModalStack.Navigator screenOptions={screenOptions}>
+            {modalComponents.map(({ name, children }) => (
+              <ModalStack.Screen key={`ROOT-Modal-${name}`} name={name}>
+                {children}
+              </ModalStack.Screen>
+            ))}
+          </ModalStack.Navigator>
+        )}
+      </ThemeProvider>
+    </RootModalRouteKeyContext.Provider>
   );
 }

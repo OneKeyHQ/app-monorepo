@@ -3,7 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
+  Notice,
+  NoticeGroup,
   Page,
   Toast,
   YStack,
@@ -1046,11 +1047,10 @@ function BaseBulkSendReview({
           {/* Notices: fee error, then partial-send status (replaces the
               split notice once some txs went out) or the split notice */}
           {feeState.errMessage || partialSent || receiverGroups ? (
-            <YStack px="$5" gap="$3">
+            <NoticeGroup px="$5">
               <BulkSendReviewAlert onRetry={handleRetryFeeEstimation} />
               {partialSent ? (
-                <Alert
-                  icon="InfoCircleOutline"
+                <Notice
                   type="warning"
                   title={intl.formatMessage(
                     { id: ETranslations.wallet_bulk_send_partial_sent },
@@ -1061,7 +1061,7 @@ function BaseBulkSendReview({
               {!partialSent && receiverGroups ? (
                 <BulkSendSplitTxAlert txCount={receiverGroups.length} />
               ) : null}
-            </YStack>
+            </NoticeGroup>
           ) : null}
 
           {/* Grand Summary - Top Section */}

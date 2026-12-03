@@ -188,6 +188,45 @@ describe('keepFailedVaultPositions', () => {
     expect(kept.protocolSummaries).toHaveLength(1);
   });
 
+  it('retains one generation of the failed desktop vault across repeated partial responses', () => {
+    const old = {
+      ...previous.positions['evm--1'][0],
+      rewards: [
+        {
+          ...token({ symbol: 'USDC', amount: '4', price: 1 }),
+          category: 'reward' as const,
+        },
+      ],
+    };
+    const fresh = position('0xB', 'USDT', '3');
+    const partial: IEarnPortfolioPositionsResponse = {
+      positions: { 'evm--1': [position('0xa', 'USDC', '9'), fresh] },
+      protocolSummaries: previous.protocolSummaries,
+      errors: [{ vault: '0xa', symbol: 'USDC', errorCode: 'INTERNAL_ERROR' }],
+    };
+    const preserved = keepFailedVaultPositions({
+      previous: { ...previous, positions: { 'evm--1': [old] } },
+      response: partial,
+      keepVaultSnapshot: true,
+    });
+    expect(preserved.positions['evm--1']).toEqual([fresh, old]);
+    expect(
+      keepFailedVaultPositions({
+        previous: preserved,
+        response: partial,
+        keepVaultSnapshot: true,
+      }),
+    ).toEqual(preserved);
+    const recovered = { ...partial, errors: [] };
+    expect(
+      keepFailedVaultPositions({
+        previous: preserved,
+        response: recovered,
+        keepVaultSnapshot: true,
+      }),
+    ).toBe(recovered);
+  });
+
   it('brings the protocol summary along when every vault of the protocol failed', () => {
     const response: IEarnPortfolioPositionsResponse = {
       positions: {},

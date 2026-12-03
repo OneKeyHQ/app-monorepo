@@ -12,6 +12,8 @@ export const PerpTestIDs = {
     `perp-mobile-chart-position-option-${position}`,
 
   // -- Market selector --
+  CollapseMarketSidebar: 'perp-collapse-market-sidebar',
+  ExpandMarketSidebar: 'perp-expand-market-sidebar',
   TokenSelector: 'perp-token-selector',
   TokenSelectorMobile: 'perp-token-selector-mobile',
   TokenSelectorSearch: 'perp-token-selector-search',
@@ -137,6 +139,8 @@ export const PerpTestIDs = {
   NativeChartPanel: 'perp-native-chart-panel',
   NativeChartPanelToken: 'perp-native-chart-panel-token',
   NativeChartPanelHeader: 'perp-native-chart-panel-header',
+  ChartTradeSettingsTrigger: 'perp-chart-trade-settings-trigger',
+  ChartTradeSettingsOption: (key: string) => `perp-chart-trade-settings-${key}`,
   ResetLayoutButton: 'perp-reset-layout-button',
   MobileChart: 'perp-mobile-chart',
   MobileChartOverlay: 'perp-mobile-chart-overlay',

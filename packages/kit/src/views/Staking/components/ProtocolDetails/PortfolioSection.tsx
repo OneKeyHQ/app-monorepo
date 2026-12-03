@@ -2,16 +2,15 @@ import { useCallback, useMemo, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
-import { StyleSheet } from 'react-native';
 
 import type { IBadgeType, IPopoverProps } from '@onekeyhq/components';
 import {
-  Alert,
   Badge,
   Button,
   Divider,
   Icon,
   IconButton,
+  Notice,
   NumberSizeableText,
   Popover,
   SizableText,
@@ -20,9 +19,8 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import { Token } from '@onekeyhq/kit/src/components/Token';
+import { getEarnProtocol } from '@onekeyhq/kit/src/views/Earn/protocols';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
-import { EEarnProviderEnum } from '@onekeyhq/shared/types/earn';
 import type {
   IEarnRewardNum,
   IEarnTokenItem,
@@ -83,7 +81,7 @@ function PortfolioItem({
   return (
     <XStack minHeight={30} alignItems="center" justifyContent="space-between">
       <XStack alignItems="center" gap="$1.5">
-        <Token size="sm" tokenImageUri={tokenImageUri} />
+        <Token size="sm" tokenImageUri={tokenImageUri} symbol={tokenSymbol} />
         <NumberSizeableText
           size="$bodyLgMedium"
           formatter="balance"
@@ -227,7 +225,6 @@ type IPortfolioInfoProps = {
     amount: string;
     claimTokenAddress?: string;
     isReward?: boolean;
-    isMorphoClaim?: boolean;
   }) => void;
   onWithdraw?: () => void;
   onPortfolioDetails?: () => void;
@@ -415,11 +412,13 @@ function PortfolioInfo({
     minClaimableNum && rewards && Number(rewards) < Number(minClaimableNum),
   );
 
-  const isFalconProvider = earnUtils.isFalconProvider({
-    providerName: details?.provider.name ?? '',
+  const { activePositions } = getEarnProtocol(
+    details?.provider.name ?? '',
+  ).getDetailsPortfolioPresentation({
+    symbol: details?.token.info.symbol ?? '',
   });
   const renderFalconPortfolio = useCallback(() => {
-    if (!isFalconProvider) {
+    if (activePositions !== 'split-falcon') {
       return null;
     }
 
@@ -469,7 +468,7 @@ function PortfolioInfo({
     token.logoURI,
     token.symbol,
     details,
-    isFalconProvider,
+    activePositions,
   ]);
 
   if (!showPortfolio) {
@@ -506,7 +505,7 @@ function PortfolioInfo({
               })}
             />
           ) : null}
-          {active && Number(active) && !isFalconProvider ? (
+          {active && Number(active) && activePositions === 'standard' ? (
             <PortfolioItem
               tokenImageUri={token.logoURI}
               tokenSymbol={token.symbol}
@@ -658,7 +657,6 @@ function PortfolioInfo({
                     onPress={() =>
                       onClaim?.({
                         amount,
-                        isMorphoClaim: true,
                         claimTokenAddress: rewardTokenAddress,
                       })
                     }
@@ -681,11 +679,7 @@ function PortfolioInfo({
           ) : null}
 
           {Number(babylonOverflow) > 0 ? (
-            <Alert
-              fullBleed
-              borderRadius="$3"
-              borderWidth={StyleSheet.hairlineWidth}
-              borderColor="$borderCautionSubdued"
+            <Notice
               type="critical"
               title={intl.formatMessage(
                 {
@@ -693,12 +687,16 @@ function PortfolioInfo({
                 },
                 { number: babylonOverflow },
               )}
-              action={{
-                primary: intl.formatMessage({
-                  id: ETranslations.global_withdraw,
-                }),
-                onPrimaryPress: onWithdraw,
-              }}
+              action={
+                onWithdraw
+                  ? {
+                      primary: intl.formatMessage({
+                        id: ETranslations.global_withdraw,
+                      }),
+                      onPrimaryPress: onWithdraw,
+                    }
+                  : undefined
+              }
             />
           ) : null}
         </YStack>
@@ -736,11 +734,10 @@ export const PortfolioSection = ({
   let pendingActiveTooltip: string | undefined;
   let labelForClaimable: string | undefined;
   let tooltipForClaimable: string | undefined;
-  if (
-    details.provider.name.toLowerCase() ===
-      EEarnProviderEnum.Everstake.toLowerCase() &&
-    details.token.info.symbol.toLowerCase() === 'eth'
-  ) {
+  const presentation = getEarnProtocol(
+    details.provider.name,
+  ).getDetailsPortfolioPresentation({ symbol: details.token.info.symbol });
+  if (presentation.pendingActivationTooltip === 'everstake-eth') {
     pendingActiveTooltip = intl.formatMessage({
       id: ETranslations.earn_pending_activation_tooltip_eth,
     });
@@ -756,20 +753,12 @@ export const PortfolioSection = ({
       },
     );
   }
-  if (
-    details.provider.name.toLowerCase() ===
-      EEarnProviderEnum.Everstake.toLowerCase() &&
-    details.token.info.symbol.toLowerCase() === 'atom'
-  ) {
+  if (presentation.claimableTooltip === 'claim-together') {
     tooltipForClaimable = intl.formatMessage({
       id: ETranslations.earn_claim_together_tooltip,
     });
   }
-  if (
-    details.provider.name.toLowerCase() ===
-      EEarnProviderEnum.Everstake.toLowerCase() &&
-    details.token.info.symbol.toLowerCase() === 'pol'
-  ) {
+  if (presentation.claimableLabel === 'withdrawn') {
     labelForClaimable = intl.formatMessage({
       id: ETranslations.earn_withdrawn,
     });

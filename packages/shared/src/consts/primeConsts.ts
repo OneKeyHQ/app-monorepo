@@ -54,6 +54,7 @@ export const PRIME_WEB_CHECKOUT_PENDING_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 export enum EPrimeCloudSyncDataType {
   Lock = 'Lock', // cloud only for password verification
   Wallet = 'Wallet',
+  QrWallet = 'QrWallet',
   BotWallet = 'BotWallet',
   IndexedAccount = 'IndexedAccount',
   Account = 'Account',

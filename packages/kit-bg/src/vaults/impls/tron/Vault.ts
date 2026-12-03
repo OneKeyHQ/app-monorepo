@@ -720,6 +720,22 @@ export default class Vault extends VaultBase {
     });
   }
 
+  // The signer signs `txID`, and the decode reads `raw_data`: the wallet RPC
+  // sends both. Re-encodes `raw_data` and holds the result against `txID`
+  // and `raw_data_hex`.
+  override async verifyUnsignedTxDigest(
+    unsignedTx: IUnsignedTxPro,
+  ): Promise<boolean> {
+    try {
+      return TronWeb.utils.transaction.txCheck(
+        unsignedTx.encodedTx as IEncodedTxTron,
+      );
+    } catch {
+      // A contract the library cannot re-encode is not confirmed.
+      return false;
+    }
+  }
+
   override async buildDecodedTx(
     params: IBuildDecodedTxParams,
   ): Promise<IDecodedTx> {
@@ -1670,7 +1686,7 @@ export default class Vault extends VaultBase {
     }
 
     if (await this._isRentalSettledByEarlierAttempts(params)) {
-      return;
+      return { preActionsOutcome: 'unknown' as const };
     }
 
     if (isReviewQuoteExpired()) {
@@ -1682,7 +1698,10 @@ export default class Vault extends VaultBase {
     });
 
     if (isReviewQuoteExpired()) {
-      return { reviewQuoteExpiredBeforeSubmit: true };
+      return {
+        reviewQuoteExpiredBeforeSubmit: true,
+        preActionsOutcome: 'sideEffect' as const,
+      };
     }
 
     const signedRentalTx = await this._signRentalTx({
@@ -1693,7 +1712,10 @@ export default class Vault extends VaultBase {
     });
 
     if (!signedRentalTx || isReviewQuoteExpired()) {
-      return { reviewQuoteExpiredBeforeSubmit: true };
+      return {
+        reviewQuoteExpiredBeforeSubmit: true,
+        preActionsOutcome: 'sideEffect' as const,
+      };
     }
 
     const uploadResult = await this._uploadResourceRentalOrder({

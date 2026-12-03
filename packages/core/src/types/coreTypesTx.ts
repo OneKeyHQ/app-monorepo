@@ -108,6 +108,11 @@ export type IUnsignedTx = {
 };
 
 export type IUnsignedTxPro = IUnsignedTx & {
+  revokeDelegation?: {
+    delegateAddress: string;
+    riskReason?: string;
+    title: string;
+  };
   solanaTxDiagnostic?: ISolanaTxDiagnosticContext;
   // Set when a short-lived field was re-stamped just before signing (the Solana blockhash): when the tx stops being
   // valid (epoch ms).

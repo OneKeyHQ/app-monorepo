@@ -8,6 +8,7 @@ import { useIntl } from 'react-intl';
 import {
   Button,
   HeaderIconButton,
+  Notice,
   Page,
   YStack,
   useClipboard,
@@ -105,6 +106,7 @@ import {
   WalletBackupNote,
   useSiteRequestBackupBlock,
 } from '../../components/SignatureConfirmAlert';
+import { Address, Network } from '../../components/SignatureConfirmComponents';
 import { TxConfirmDetails } from '../../components/SignatureConfirmDetails';
 import { TxConfirmExtraInfo } from '../../components/SignatureConfirmExtraInfo';
 import { TxTronResourcesRow } from '../../components/SignatureConfirmExtraInfo/ExtraInfoTron';
@@ -215,7 +217,11 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
     isWalletConnectRequest: sourceInfo?.isWalletConnectRequest,
   });
 
-  const { decodedTxs: readTxs, isBuildingDecodedTxs } = useTxConfirmDecodedTxs({
+  const {
+    decodedTxs: readTxs,
+    isBuildingDecodedTxs,
+    errorKey,
+  } = useTxConfirmDecodedTxs({
     accountId,
     networkId,
     unsignedTxs: reactiveUnsignedTxs,
@@ -390,7 +396,7 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
 
   const txConfirmTitle = useMemo(() => {
     if (!decodedTxs?.length) {
-      return '';
+      return unsignedTxs[0]?.revokeDelegation?.title ?? '';
     }
 
     if (stakingInfo?.tags?.includes(EEarnLabels.Borrow)) {
@@ -409,7 +415,7 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
     return intl.formatMessage({
       id: ETranslations.transaction__transaction_confirm,
     });
-  }, [decodedTxs, intl, stakingInfo]);
+  }, [decodedTxs, intl, stakingInfo, unsignedTxs]);
 
   const [nativeTokenTransferAmountToUpdate] =
     useNativeTokenTransferAmountToUpdateAtom();
@@ -1003,6 +1009,47 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
   }, [accountId]);
 
   const renderTxConfirmContent = useCallback(() => {
+    const delegation = unsignedTxs[0]?.revokeDelegation;
+    if (delegation && errorKey) {
+      return (
+        <YStack gap="$5">
+          {delegation.riskReason ? (
+            <Notice
+              type="critical"
+              title={intl.formatMessage({ id: ETranslations.global_risk })}
+              description={delegation.riskReason}
+            />
+          ) : null}
+          <Network
+            component={{
+              type: EParseTxComponentType.Network,
+              networkId,
+              label: intl.formatMessage({ id: ETranslations.network__network }),
+            }}
+          />
+          <Address
+            networkId={networkId}
+            component={{
+              type: EParseTxComponentType.Address,
+              label: intl.formatMessage({
+                id: ETranslations.approval__eip7702_current_delegate__title,
+              }),
+              address: delegation.delegateAddress,
+              tags: [],
+              isNavigable: true,
+            }}
+          />
+          <Notice
+            type="critical"
+            title={intl.formatMessage({
+              id: intl.messages[errorKey]
+                ? errorKey
+                : ETranslations.global_an_error_occurred_desc,
+            })}
+          />
+        </YStack>
+      );
+    }
     if (!isNewLayoutPage && !decodedTxs?.length) {
       return <SignatureConfirmLoading />;
     }
@@ -1012,6 +1059,13 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
     // The new page keeps 16 under its header (S1.1).
     const content = (
       <YStack gap="$5" pt={isNewLayoutPage ? '$4' : '$0'}>
+        {unsignedTxs[0]?.revokeDelegation?.riskReason ? (
+          <Notice
+            type="critical"
+            title={intl.formatMessage({ id: ETranslations.global_risk })}
+            description={unsignedTxs[0].revokeDelegation.riskReason}
+          />
+        ) : null}
         {isRead ? (
           <TxConfirmAlert
             networkId={networkId}
@@ -1166,7 +1220,9 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
     isNewLayoutPage,
     route.params.useFeeInTx,
     route.params.feeInfoEditable,
+    intl,
     decodedTxs,
+    errorKey,
     networkId,
     accountId,
     transferPayload,
@@ -1332,6 +1388,7 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
           </Page.Body>
           <TxConfirmActions
             {...route.params}
+            decodeFailed={Boolean(errorKey)}
             accountId={accountId}
             networkId={networkId}
             isWalletNotBackedUp={backupBlock.isNotBackedUp}

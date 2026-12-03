@@ -7,7 +7,6 @@ import { useIntl } from 'react-intl';
 import { StyleSheet } from 'react-native';
 
 import {
-  Alert,
   Button,
   Dialog,
   Icon,
@@ -15,6 +14,7 @@ import {
   NATIVE_HIT_SLOP,
   NavBackButton,
   NavCloseButton,
+  Notice,
   NumberSizeableText,
   Page,
   SizableText,
@@ -900,10 +900,10 @@ function SendReplaceTxContainer() {
     return (
       <>
         {isInsufficientNativeBalance ? (
-          <Alert
-            fullBleed
-            icon="ErrorOutline"
+          <Notice
             type="critical"
+            mx="$5"
+            mt="$2"
             mb="$5"
             title={intl.formatMessage(
               {

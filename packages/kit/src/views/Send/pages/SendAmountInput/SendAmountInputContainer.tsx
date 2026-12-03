@@ -26,7 +26,6 @@ import {
 
 import {
   Accordion,
-  Alert,
   Badge,
   Button,
   DashText,
@@ -38,6 +37,7 @@ import {
   KEYBOARD_AWARE_SCROLL_BOTTOM_OFFSET,
   Keyboard,
   NATIVE_HIT_SLOP,
+  Notice,
   NumberSizeableText,
   Page,
   ScrollView,
@@ -59,6 +59,7 @@ import { confirmCexDepositIfUnsupported } from '@onekeyhq/kit/src/components/Add
 import AddressTypeSelector from '@onekeyhq/kit/src/components/AddressTypeSelector/AddressTypeSelector';
 import AddressTypeSelectorTrigger from '@onekeyhq/kit/src/components/AddressTypeSelector/AddressTypeSelectorTrigger';
 import { calcPercentBalance } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
+import { PrivacyRegionNotice } from '@onekeyhq/kit/src/components/PrivacyRegionNotice';
 import { useReviewControl } from '@onekeyhq/kit/src/components/ReviewControl';
 import { LightningUnitSwitch } from '@onekeyhq/kit/src/components/UnitSwitch';
 import { useAccountData } from '@onekeyhq/kit/src/hooks/useAccountData';
@@ -66,6 +67,7 @@ import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useDebounce } from '@onekeyhq/kit/src/hooks/useDebounce';
 import { useDeriveTypesCollapseState } from '@onekeyhq/kit/src/hooks/useDeriveTypesCollapseState';
 import { useIsMounted } from '@onekeyhq/kit/src/hooks/useIsMounted';
+import { usePrivacyRegionCheck } from '@onekeyhq/kit/src/hooks/usePrivacyRegionCheck';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import { useSignatureConfirm } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
@@ -187,6 +189,7 @@ import { useSupportToken } from '../../../FiatCrypto/hooks';
 import { showBalanceDetailsDialog } from '../../../Home/components/BalanceDetailsDialog';
 import { HomeTokenListProviderMirror } from '../../../Home/components/HomeTokenListProvider/HomeTokenListProviderMirror';
 import { showSimilarAddressDialog } from '../../../SignatureConfirm/components/SimilarAddressDialog/SimilarAddressDialog';
+import { buildBinanceDepositSendHooks } from '../../components/BinanceDeposit/binanceDepositSendHooks';
 import CoinControlBadge from '../../components/CoinControlBadge';
 import {
   type ISendAmountAutoSizeInputRef,
@@ -483,7 +486,7 @@ function getPrivateSendValueDropPercent(quote?: IFetchQuoteResult) {
   return Number.isFinite(valueDropPercent) ? valueDropPercent : undefined;
 }
 
-function getPositivePrivateSendAmount(amount?: string | number) {
+function getPositiveAmount(amount?: string | number) {
   const amountBN = new BigNumber(amount ?? 0);
   return amountBN.isFinite() && amountBN.isGreaterThan(0)
     ? amountBN.toFixed()
@@ -548,7 +551,7 @@ function getPrivateSendSendValue({
 }
 
 function isPositivePrivateSendAmount(amount?: string | number) {
-  return Boolean(getPositivePrivateSendAmount(amount));
+  return Boolean(getPositiveAmount(amount));
 }
 
 function isPrivateSendQuoteEventMatched({
@@ -947,6 +950,7 @@ function SendAmountInputContainer({
     amount: prefillAmount,
     isInvoiceAmountLocked,
     hasAcknowledgedCexDepositWarning,
+    binanceDeposit,
     localWalletSourcePool,
     starknetPrivacyKind,
   } = params;
@@ -1327,8 +1331,26 @@ function SendAmountInputContainer({
     { watchLoading: true, alwaysSetState: true },
   );
 
+  // A private send pays a swap provider, never the Binance deposit address.
   const showPrivateSendModeSwitch =
-    isPrivateSendSupported && !isNFT && !starknetPrivacyKind;
+    isPrivateSendSupported && !isNFT && !binanceDeposit && !starknetPrivacyKind;
+  const privateSendRegion = usePrivacyRegionCheck(
+    showPrivateSendModeSwitch && sendMode === ESendMode.PRIVATE,
+  );
+  const {
+    allowedCheckId: privateSendAllowedRegionCheckId,
+    checkBeforeAction: checkPrivateSendRegionBeforeAction,
+    getPendingCheck: getPendingPrivateSendRegionCheck,
+    isActionAllowed: isPrivateSendRegionActionAllowed,
+    isBlocked: isPrivateSendRegionBlocked,
+    status: privateSendRegionStatus,
+  } = privateSendRegion;
+  const hasAllowedPrivateSendRegion =
+    privateSendAllowedRegionCheckId !== undefined;
+  const privateSendAllowedRegionCheckIdRef = useRef(
+    privateSendAllowedRegionCheckId,
+  );
+  privateSendAllowedRegionCheckIdRef.current = privateSendAllowedRegionCheckId;
 
   useEffect(() => {
     if (!showPrivateSendModeSwitch && sendMode === ESendMode.PRIVATE) {
@@ -1753,6 +1775,7 @@ function SendAmountInputContainer({
   );
   const canFetchPrivateSendQuote =
     hasPrivateSendQuoteRequestInput &&
+    hasAllowedPrivateSendRegion &&
     !isPrivateSendRecipientResolving &&
     !!privateSendQuoteRecipientAddress;
   const [privateSendQuoteRefreshNonce, setPrivateSendQuoteRefreshNonce] =
@@ -1777,8 +1800,13 @@ function SendAmountInputContainer({
     ],
   );
   const privateSendQuoteRequestKey = useMemo(
-    () => `${privateSendQuoteScopeKey}:${privateSendQuoteRefreshNonce}`,
-    [privateSendQuoteRefreshNonce, privateSendQuoteScopeKey],
+    () =>
+      `${privateSendQuoteScopeKey}:${privateSendAllowedRegionCheckId ?? ''}:${privateSendQuoteRefreshNonce}`,
+    [
+      privateSendAllowedRegionCheckId,
+      privateSendQuoteRefreshNonce,
+      privateSendQuoteScopeKey,
+    ],
   );
 
   const {
@@ -1788,6 +1816,7 @@ function SendAmountInputContainer({
     async () => {
       if (
         sendMode !== ESendMode.PRIVATE ||
+        !hasAllowedPrivateSendRegion ||
         !isPrivateSendSupported ||
         !privateSendQuoteToken ||
         !account?.address ||
@@ -1846,6 +1875,7 @@ function SendAmountInputContainer({
     [
       account?.address,
       currentAccountId,
+      hasAllowedPrivateSendRegion,
       isPrivateSendSupported,
       privateSendAmount,
       privateSendQuoteToken,
@@ -1865,12 +1895,14 @@ function SendAmountInputContainer({
     };
   }, [canFetchPrivateSendQuote]);
   const isPrivateSendQuoteScopeMatched =
+    hasAllowedPrivateSendRegion &&
     !!privateSendQuoteResult &&
     privateSendQuoteResult.scopeKey === privateSendQuoteRequestKey;
   const scopedPrivateSendQuoteResult = isPrivateSendQuoteScopeMatched
     ? privateSendQuoteResult
     : undefined;
   const isPrivateSendQuoteRefreshing =
+    hasAllowedPrivateSendRegion &&
     hasPrivateSendQuoteRequestInput &&
     (isPrivateSendRecipientResolving ||
       isPrivateSendQuoteLoading ||
@@ -1894,7 +1926,8 @@ function SendAmountInputContainer({
     privateSendQuoteScopeKey,
     scopedPrivateSendQuoteResult,
   ]);
-  const privateSendProviderSelectorStateRef = useRef({
+  const privateSendQuoteStateRef = useRef({
+    requestKey: privateSendQuoteRequestKey,
     scopeKey: privateSendQuoteScopeKey,
     quotes: scopedPrivateSendQuoteResult?.quotes ?? [],
     selectedQuote: privateSendQuote,
@@ -1905,7 +1938,8 @@ function SendAmountInputContainer({
     isRefreshing: isPrivateSendQuoteRefreshing,
     isSubmitting,
   });
-  privateSendProviderSelectorStateRef.current = {
+  privateSendQuoteStateRef.current = {
+    requestKey: privateSendQuoteRequestKey,
     scopeKey: privateSendQuoteScopeKey,
     quotes: scopedPrivateSendQuoteResult?.quotes ?? [],
     selectedQuote: privateSendQuote,
@@ -2110,14 +2144,29 @@ function SendAmountInputContainer({
     return new BigNumber(1).shiftedBy(-decimals).toFixed();
   }, [tokenDetails?.info.decimals]);
 
+  // A Binance deposit below Binance's minimum may never be credited, so that
+  // minimum is shown and enforced like the chain's own.
+  // Binance can raise its minimum while the session lasts; the check before
+  // signing hands the latest one back.
+  const [binanceDepositLatestMinAmount, setBinanceDepositLatestMinAmount] =
+    useState<string>();
+  const binanceDepositMinAmount = isLightningNetwork
+    ? undefined
+    : getPositiveAmount(
+        binanceDepositLatestMinAmount ?? binanceDeposit?.minAmount,
+      );
   const tokenMinTransferAmount = useMemo(() => {
     const isNative = tokenDetails?.info.isNative;
-    return isNative
+    const chainMinTransferAmount = isNative
       ? (vaultSettings?.nativeMinTransferAmount ??
-          vaultSettings?.minTransferAmount ??
-          '0')
+        vaultSettings?.minTransferAmount ??
+        '0')
       : (vaultSettings?.minTransferAmount ?? '0');
+    return binanceDepositMinAmount
+      ? BigNumber.max(chainMinTransferAmount, binanceDepositMinAmount).toFixed()
+      : chainMinTransferAmount;
   }, [
+    binanceDepositMinAmount,
     tokenDetails?.info.isNative,
     vaultSettings?.minTransferAmount,
     vaultSettings?.nativeMinTransferAmount,
@@ -2125,7 +2174,7 @@ function SendAmountInputContainer({
 
   const privateSendProviderMinAmount = useMemo(() => {
     if (sendMode !== ESendMode.PRIVATE) return undefined;
-    return getPositivePrivateSendAmount(privateSendQuote?.limit?.min);
+    return getPositiveAmount(privateSendQuote?.limit?.min);
   }, [privateSendQuote?.limit?.min, sendMode]);
 
   const chainEffectiveMinAmount = useMemo(() => {
@@ -2315,11 +2364,13 @@ function SendAmountInputContainer({
           ? chainValueUtils.convertSatsToBtc(validationEffectiveMinAmount)
           : validationEffectiveMinAmount;
 
+      // A zero amount is left to the other checks, except for a Binance
+      // deposit, where it is below the deposit minimum like any small amount.
       if (
         !isUseFiat &&
         !new BigNumber(validationEffectiveMinAmount).isZero() &&
         amountBNForValidation.isLessThan(validationEffectiveMinAmount) &&
-        !amountBNForValidation.isZero()
+        (!amountBNForValidation.isZero() || !!binanceDepositMinAmount)
       ) {
         return intl.formatMessage(
           { id: ETranslations.send_error_minimum_amount },
@@ -2332,7 +2383,7 @@ function SendAmountInputContainer({
         priceBN.isGreaterThan(0) &&
         !new BigNumber(validationEffectiveMinAmount).isZero() &&
         tokenAmountBN.isLessThan(validationEffectiveMinAmount) &&
-        !tokenAmountBN.isZero()
+        (!tokenAmountBN.isZero() || !!binanceDepositMinAmount)
       ) {
         return intl.formatMessage(
           { id: ETranslations.send_error_minimum_amount },
@@ -2443,6 +2494,7 @@ function SendAmountInputContainer({
       recipientAddress,
       rebaseMultiplier,
       convertDisplayAmountToRawAmount,
+      binanceDepositMinAmount,
     ],
   );
 
@@ -2473,6 +2525,13 @@ function SendAmountInputContainer({
     if (!form.getValues('amount')) return;
     void form.trigger('amount');
   }, [form, maxBalance, tokenDetails?.balanceParsed]);
+
+  // The check before signing found a higher Binance minimum: the amount the
+  // user comes back to is held against it right away.
+  useEffect(() => {
+    if (!binanceDepositLatestMinAmount || !form.getValues('amount')) return;
+    void form.trigger('amount');
+  }, [binanceDepositLatestMinAmount, form]);
 
   // Check if balance is insufficient (show on button instead of form error)
   const isInsufficientBalance = useMemo(() => {
@@ -2838,7 +2897,7 @@ function SendAmountInputContainer({
   }, []);
 
   const openPrivateSendProviderSelector = useCallback(async () => {
-    const stateAtOpen = privateSendProviderSelectorStateRef.current;
+    const stateAtOpen = privateSendQuoteStateRef.current;
     if (
       stateAtOpen.sendMode !== ESendMode.PRIVATE ||
       stateAtOpen.quotes.length <= 1 ||
@@ -2850,7 +2909,7 @@ function SendAmountInputContainer({
 
     await dismissAmountInputKeyboardBeforeOverlayOpen();
 
-    const currentState = privateSendProviderSelectorStateRef.current;
+    const currentState = privateSendQuoteStateRef.current;
     if (
       currentState.scopeKey !== stateAtOpen.scopeKey ||
       currentState.sendMode !== ESendMode.PRIVATE ||
@@ -3261,7 +3320,7 @@ function SendAmountInputContainer({
         typeof valueDropPercent === 'number' &&
         valueDropPercent < privateSendValueDropWarningPercent
       ) {
-        return true;
+        return 'not-needed';
       }
       if (
         typeof valueDropPercent === 'number' &&
@@ -3286,12 +3345,12 @@ function SendAmountInputContainer({
           });
         }
       }
-      return new Promise<boolean>((resolve) => {
+      return new Promise<'confirmed' | 'cancelled'>((resolve) => {
         let settled = false;
         const settle = (confirmed: boolean) => {
           if (settled) return;
           settled = true;
-          resolve(confirmed);
+          resolve(confirmed ? 'confirmed' : 'cancelled');
         };
         const dialog = Dialog.show({
           title: intl.formatMessage({
@@ -3462,6 +3521,20 @@ function SendAmountInputContainer({
           }
 
           if (!isNFT && sendMode === ESendMode.PRIVATE) {
+            const isPrivateSendIntentCurrent = () =>
+              isCurrent() &&
+              reactNavigation.isFocused() &&
+              privateSendAllowedRegionCheckId !== undefined &&
+              privateSendAllowedRegionCheckIdRef.current ===
+                privateSendAllowedRegionCheckId &&
+              privateSendQuoteStateRef.current.requestKey ===
+                privateSendQuoteRequestKey &&
+              privateSendQuoteStateRef.current.selectedQuote ===
+                privateSendQuote;
+            const isPrivateSendActionCurrent = () =>
+              isPrivateSendIntentCurrent() &&
+              isPrivateSendRegionActionAllowed(privateSendAllowedRegionCheckId);
+            if (!isPrivateSendIntentCurrent()) return;
             if (
               !privateSendToken ||
               !isPrivateSendQuoteScopeMatched ||
@@ -3505,6 +3578,13 @@ function SendAmountInputContainer({
             const privateSendFromAmount =
               privateSendQuote.fromAmount ?? realAmount;
             const privateSendToAmount = privateSendQuote.toAmount;
+
+            if (
+              (await checkPrivateSendRegionBeforeAction()) !== 'allowed' ||
+              !isPrivateSendActionCurrent()
+            ) {
+              return;
+            }
 
             const buildSwapRes =
               await backgroundApiProxy.serviceSwap.fetchBuildTx({
@@ -3625,10 +3705,23 @@ function SendAmountInputContainer({
                   buildSwapRes.result.supportUrl ?? privateSendHelpCenterUrl,
               },
             };
-            const confirmedValueDrop = await confirmPrivateSendValueDrop(
+            const valueDropConfirmation = await confirmPrivateSendValueDrop(
               normalizedBuildSwapRes.result,
             );
-            if (!confirmedValueDrop) {
+            if (
+              valueDropConfirmation === 'cancelled' ||
+              !isPrivateSendIntentCurrent()
+            ) {
+              return;
+            }
+            const actionRegionCheck =
+              valueDropConfirmation === 'confirmed'
+                ? checkPrivateSendRegionBeforeAction()
+                : getPendingPrivateSendRegionCheck();
+            if (
+              (actionRegionCheck && (await actionRegionCheck) !== 'allowed') ||
+              !isPrivateSendActionCurrent()
+            ) {
               return;
             }
             const privateSendOrderSendAmount =
@@ -3793,6 +3886,7 @@ function SendAmountInputContainer({
               sameModal: true,
               // It is still this form's send, though made as a swap: its confirmation floats over the form too.
               floatsOverForm: true,
+              isNavigationCurrent: isPrivateSendActionCurrent,
               onSuccess: async (data: ISendTxOnSuccessData[]) => {
                 try {
                   await addPrivateSendHistoryItem(data);
@@ -3889,11 +3983,33 @@ function SendAmountInputContainer({
               : tokenInfo?.address,
           });
 
+          const binanceDepositHooks = binanceDeposit
+            ? buildBinanceDepositSendHooks({
+                intl,
+                context: binanceDepositLatestMinAmount
+                  ? {
+                      ...binanceDeposit,
+                      minAmount: binanceDepositLatestMinAmount,
+                    }
+                  : binanceDeposit,
+                toAddress: submitRecipientAddress,
+                memo: recipientMemo,
+                tokenSymbol: tokenInfo?.symbol,
+                accountId: account.id,
+                amount: transferAmount,
+                senderAddress: account.address,
+                onMinimumChange: setBinanceDepositLatestMinAmount,
+                onSuccess,
+              })
+            : undefined;
+
           await signatureConfirm.navigationToTxConfirm({
             transfersInfo,
             sameModal: true,
             prerequisites: { isCurrent },
-            onSuccess,
+            onSuccess: binanceDepositHooks?.onSuccess ?? onSuccess,
+            onBeforePreActions: binanceDepositHooks?.onBeforePreActions,
+            onBeforeSend: binanceDepositHooks?.onBeforeSend,
             onFail,
             onCancel,
             transferPayload: {
@@ -3954,11 +4070,17 @@ function SendAmountInputContainer({
       onCancel,
       onFail,
       onSuccess,
+      checkPrivateSendRegionBeforeAction,
+      getPendingPrivateSendRegionCheck,
       isPrivateSendQuoteScopeMatched,
+      isPrivateSendRegionActionAllowed,
+      privateSendAllowedRegionCheckId,
       privateSendAmount,
       privateSendQuote,
+      privateSendQuoteRequestKey,
       privateSendQuoteScopeKey,
       privateSendToken,
+      reactNavigation,
       recipientMemo,
       recipientMemoEncoding,
       recipientTextMemo,
@@ -3982,6 +4104,8 @@ function SendAmountInputContainer({
       intl,
       rebaseMultiplier,
       convertDisplayAmountToRawAmount,
+      binanceDeposit,
+      binanceDepositLatestMinAmount,
       hasLocalWallet,
       networkId,
       dismissAmountInputKeyboardBeforeOverlayOpen,
@@ -4015,6 +4139,7 @@ function SendAmountInputContainer({
       return true;
     }
     if (sendMode === ESendMode.PRIVATE) {
+      if (isPrivateSendRegionBlocked) return true;
       if (isPrivateSendQuoteRefreshing) return true;
       if (privateSendQuoteError) return true;
       if (isPrivateSendAmountBelowMin) return true;
@@ -4042,6 +4167,7 @@ function SendAmountInputContainer({
     vaultSettings?.transferZeroNativeTokenEnabled,
     amount,
     sendMode,
+    isPrivateSendRegionBlocked,
     isPrivateSendQuoteRefreshing,
     privateSendQuoteError,
     isPrivateSendAmountBelowMin,
@@ -4057,26 +4183,52 @@ function SendAmountInputContainer({
   // shortcut below. Keep a synchronous lock so the gesture builds the tx once.
   const confirmLockRef = useRef(false);
   const handleConfirm = useCallback(async () => {
-    if (confirmLockRef.current) return;
-    confirmLockRef.current = true;
     const shouldLockPrivateSend = sendMode === ESendMode.PRIVATE;
+    if (
+      confirmLockRef.current ||
+      (shouldLockPrivateSend && privateSendAllowedRegionCheckId === undefined)
+    ) {
+      return;
+    }
+    const privateSendSubmit = shouldLockPrivateSend
+      ? onSubmitRef.current
+      : undefined;
+    confirmLockRef.current = true;
     if (shouldLockPrivateSend) {
       setIsSubmitting(true);
     }
     try {
       const isValid = await form.trigger();
-      if (!isValid) {
-        if (shouldLockPrivateSend) {
-          setIsSubmitting(false);
-        }
+      if (
+        !isValid ||
+        (shouldLockPrivateSend &&
+          (!mounted.current ||
+            privateSendQuoteStateRef.current.requestKey !==
+              privateSendQuoteRequestKey ||
+            privateSendAllowedRegionCheckIdRef.current !==
+              privateSendAllowedRegionCheckId))
+      ) {
         return;
       }
 
-      await onSubmitRef.current?.();
+      if (shouldLockPrivateSend) {
+        await privateSendSubmit?.();
+      } else {
+        await onSubmitRef.current?.();
+      }
     } finally {
+      if (shouldLockPrivateSend && mounted.current) {
+        setIsSubmitting(false);
+      }
       confirmLockRef.current = false;
     }
-  }, [form, sendMode]);
+  }, [
+    form,
+    mounted,
+    privateSendAllowedRegionCheckId,
+    privateSendQuoteRequestKey,
+    sendMode,
+  ]);
 
   // Keyboard shortcuts for desktop (when input is not focused)
   // M = Max, Enter = confirm
@@ -4573,10 +4725,10 @@ function SendAmountInputContainer({
     };
     if (autoSwitchInfo) {
       return (
-        <Alert
+        <Notice
           type="info"
           icon="SwitchHorOutline"
-          closable
+          announce
           onClose={dismissAutoSwitchInfo}
           title={intl.formatMessage({
             id: ETranslations.send_address_format_auto_switched__msg,
@@ -4601,9 +4753,9 @@ function SendAmountInputContainer({
       !isAddressTypeHidden
     ) {
       return (
-        <Alert
-          type="warning"
-          icon="ErrorOutline"
+        <Notice
+          type="critical"
+          announce
           title={intl.formatMessage({
             id: ETranslations.send_insufficient_balance_all_formats__msg,
           })}
@@ -5942,6 +6094,16 @@ function SendAmountInputContainer({
       />
 
       {renderPrivateSendModeBand()}
+
+      {privateSendRegionStatus === 'restricted' ? (
+        <Stack px="$5" py="$2">
+          <PrivacyRegionNotice
+            feature="send"
+            isChecking={privateSendRegion.isChecking}
+            onRedetect={privateSendRegion.redetect}
+          />
+        </Stack>
+      ) : null}
 
       {renderPageBody}
 

@@ -7,6 +7,7 @@ import {
   backgroundMethod,
   toastIfError,
 } from '@onekeyhq/shared/src/background/backgroundDecorators';
+import { getRetiredPresetNetwork } from '@onekeyhq/shared/src/config/presetNetworks';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
@@ -14,6 +15,7 @@ import {
   EChangeHistoryEntityType,
 } from '@onekeyhq/shared/src/types/changeHistory';
 import bufferUtils from '@onekeyhq/shared/src/utils/bufferUtils';
+import { getUnsupportedMemoAddressMessageKey } from '@onekeyhq/shared/src/utils/memoAddressPolicyUtils';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { stableStringify } from '@onekeyhq/shared/src/utils/stringUtils';
@@ -25,6 +27,7 @@ import type {
 
 import { type IDBCloudSyncItem } from '../dbs/local/types';
 import { addressBookPersistAtom } from '../states/jotai/atoms/addressBooks';
+import { localWalletText } from '../vaults/localWallet/messages';
 
 import ServiceBase from './ServiceBase';
 
@@ -74,8 +77,9 @@ class ServiceAddressBook extends ServiceBase {
   async getNetworkItems(params?: {
     networkId?: string;
     exact?: boolean;
+    includeRetiredNetworks?: boolean;
   }): Promise<{ items: IAddressNetworkItem[] }> {
-    const { networkId, exact } = params ?? {};
+    const { networkId, exact, includeRetiredNetworks } = params ?? {};
     let rawItems = await this.getRawItems();
     if (networkId) {
       if (exact) {
@@ -87,16 +91,75 @@ class ServiceAddressBook extends ServiceBase {
         );
       }
     }
+    const networkById = new Map<
+      string,
+      ReturnType<typeof this.backgroundApi.serviceNetwork.getNetworkSafe>
+    >();
+    const vaultSettingsById = new Map<
+      string,
+      ReturnType<typeof this.backgroundApi.serviceNetwork.getVaultSettings>
+    >();
+    const watchingRegexByPattern = new Map<string, RegExp>();
+
+    const getNetworkCached = (id: string) => {
+      let cached = networkById.get(id);
+      if (!cached) {
+        cached = this.backgroundApi.serviceNetwork.getNetworkSafe({
+          networkId: id,
+        });
+        networkById.set(id, cached);
+      }
+      return cached;
+    };
+
+    const getVaultSettingsCached = (id: string) => {
+      let cached = vaultSettingsById.get(id);
+      if (!cached) {
+        cached = this.backgroundApi.serviceNetwork.getVaultSettings({
+          networkId: id,
+        });
+        vaultSettingsById.set(id, cached);
+      }
+      return cached;
+    };
+
+    const getWatchingRegex = (pattern: string) => {
+      let regex = watchingRegexByPattern.get(pattern);
+      if (!regex) {
+        regex = new RegExp(pattern);
+        watchingRegexByPattern.set(pattern, regex);
+      }
+      return regex;
+    };
+
     const promises = rawItems.map(async (item) => {
-      const network = await this.backgroundApi.serviceNetwork.getNetworkSafe({
-        networkId: item.networkId,
-      });
+      const retiredNetwork = getRetiredPresetNetwork(item.networkId);
+      const network = retiredNetwork
+        ? includeRetiredNetworks && retiredNetwork
+        : await getNetworkCached(item.networkId);
       if (!network) {
         return undefined;
+      }
+      let isPortfolioSupported = false;
+      if (!retiredNetwork) {
+        try {
+          const vaultSettings = await getVaultSettingsCached(item.networkId);
+          if (vaultSettings.watchingAccountEnabled) {
+            const watchingPattern =
+              vaultSettings.localWallet?.watchingAddressPattern ??
+              vaultSettings.localWallet?.publicAddressPattern;
+            isPortfolioSupported = watchingPattern
+              ? getWatchingRegex(watchingPattern).test(item.address.trim())
+              : true;
+          }
+        } catch {
+          isPortfolioSupported = false;
+        }
       }
       return {
         ...item,
         network,
+        isPortfolioSupported,
       };
     });
     const items = (await Promise.all(promises)).filter(Boolean);
@@ -152,7 +215,7 @@ class ServiceAddressBook extends ServiceBase {
   // Validation
   // ---------------------------------------------------------------------------
 
-  private async validateItem(item: IAddressItem) {
+  private async validateItem(item: IAddressItem, isUpdate = false) {
     const { serviceValidator } = this.backgroundApi;
     if (item.name.length > 24) {
       throw new OneKeyLocalError('Name is too long');
@@ -165,12 +228,48 @@ class ServiceAddressBook extends ServiceBase {
     if (result && (!item.id || result.id !== item.id)) {
       throw new OneKeyLocalError('Name already exist');
     }
-    const validStatus = await serviceValidator.validateAddress({
-      networkId: item.networkId,
-      address: item.address,
-    });
-    if (validStatus !== 'valid') {
+    const { networkId, address } = item;
+    if (getRetiredPresetNetwork(networkId)) {
+      const previous =
+        isUpdate && item.id && (await this.findItemById({ id: item.id }));
+      if (
+        !previous ||
+        previous.networkId !== networkId ||
+        previous.address !== address ||
+        !(await serviceValidator.localValidateAddress({ networkId, address }))
+          .isValid
+      ) {
+        throw new OneKeyLocalError('Invalid address');
+      }
+      return;
+    }
+    if (
+      (await serviceValidator.validateAddress({ networkId, address })) !==
+      'valid'
+    ) {
       throw new OneKeyLocalError('Invalid address');
+    }
+    if (item.memo) {
+      const vaultSettings =
+        await this.backgroundApi.serviceNetwork.getVaultSettings({
+          networkId: item.networkId,
+        });
+      const unsupportedMemoKey = getUnsupportedMemoAddressMessageKey({
+        vaultSettings,
+        address: item.address,
+        memo: item.memo,
+      });
+      if (unsupportedMemoKey) {
+        const existing = item.id
+          ? await this.findItemById({ id: item.id })
+          : undefined;
+        if (!existing || existing.memo !== item.memo) {
+          throw new OneKeyLocalError({
+            key: unsupportedMemoKey,
+            message: localWalletText(unsupportedMemoKey),
+          });
+        }
+      }
     }
   }
 
@@ -344,7 +443,7 @@ class ServiceAddressBook extends ServiceBase {
       throw new OneKeyLocalError('Missing id');
     }
 
-    await this.validateItem(obj);
+    await this.validateItem(obj, true);
 
     await this.updateItemFn(obj, {
       skipSaveLocalSyncItem: options.skipSaveLocalSyncItem,

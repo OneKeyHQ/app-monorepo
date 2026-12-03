@@ -13,8 +13,11 @@ import {
   useSignatureConfirmActions,
   withSignatureConfirmProvider,
 } from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
+import type { IOneKeyError } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import { dismissKeyboard } from '@onekeyhq/shared/src/keyboard';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { calculateTxExtraFee } from '@onekeyhq/shared/src/utils/feeUtils';
+import type { IDecodedTx } from '@onekeyhq/shared/types/tx';
 
 type IDecodeParams = Pick<
   Parameters<
@@ -62,8 +65,20 @@ export function useTxConfirmDecodedTxs({
   );
   const { result } = usePromiseResult(async () => {
     if (!request.unsignedTxs.length) return undefined;
-    const decodedTxs =
-      await backgroundApiProxy.serviceSignatureConfirm.buildDecodedTxs(request);
+    let decodedTxs: IDecodedTx[];
+    try {
+      decodedTxs =
+        await backgroundApiProxy.serviceSignatureConfirm.buildDecodedTxs(
+          request,
+        );
+    } catch (error) {
+      if (!request.unsignedTxs[0]?.revokeDelegation) throw error;
+      const key = (error as IOneKeyError | undefined)?.key;
+      return {
+        request,
+        errorKey: key ?? ETranslations.global_an_error_occurred_desc,
+      };
+    }
     const extraFee = decodedTxs.reduce(
       (total, decodedTx, index) =>
         total.plus(
@@ -85,9 +100,13 @@ export function useTxConfirmDecodedTxs({
       decodedTxs: current?.decodedTxs ?? [],
       isBuildingDecodedTxs: !current,
     });
-    updateDecodedTxsInit(Boolean(current?.decodedTxs.length));
+    updateDecodedTxsInit(Boolean(current?.decodedTxs?.length));
     updateExtraFeeInfo({ feeNative: current?.feeNative ?? '0' });
   }, [current, updateDecodedTxs, updateDecodedTxsInit, updateExtraFeeInfo]);
 
-  return { decodedTxs: current?.decodedTxs, isBuildingDecodedTxs: !current };
+  return {
+    decodedTxs: current?.decodedTxs,
+    isBuildingDecodedTxs: !current,
+    errorKey: current?.errorKey,
+  };
 }

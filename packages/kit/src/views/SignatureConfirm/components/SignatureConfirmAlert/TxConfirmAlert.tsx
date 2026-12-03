@@ -3,8 +3,8 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
-import type { IAlertType } from '@onekeyhq/components';
-import { Alert, YStack } from '@onekeyhq/components';
+import type { INoticeType } from '@onekeyhq/components';
+import { Notice, NoticeGroup, YStack } from '@onekeyhq/components';
 import { blockIfWalletLocalSecretEnvelopeUnavailable } from '@onekeyhq/kit/src/components/LocalSecretEnvelopeRecovery/walletLocalSecretEnvelopeGuard';
 import { useAccountData } from '@onekeyhq/kit/src/hooks/useAccountData';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
@@ -150,26 +150,6 @@ export function TxCustomRpcNote() {
   );
 }
 
-function StarknetPrivacyWarnings() {
-  const intl = useIntl();
-  const [{ decodedTxs }] = useDecodedTxsAtom();
-  const privacy = readStarknetPrivacyBlock(decodedTxs?.[0]?.extraInfo);
-  return privacy?.warnings?.map((warning, index) => (
-    <Alert
-      key={index}
-      type="warning"
-      title={
-        warning.code === EStrk20WarningCode.UserLinkage
-          ? formatMockMessage(
-              intl,
-              ETranslations.starknet_privacy_warning_user_linkage__msg,
-            )
-          : warning.message
-      }
-    />
-  ));
-}
-
 function TxConfirmAlert(props: IProps) {
   const {
     networkId,
@@ -192,6 +172,10 @@ function TxConfirmAlert(props: IProps) {
   const [payWithTokenInfo] = usePayWithTokenInfoAtom();
   const [tronResourceRentalInfo] = useTronResourceRentalInfoAtom();
   const [customRpcStatus] = useCustomRpcStatusAtom();
+  const [{ decodedTxs }] = useDecodedTxsAtom();
+  const starknetPrivacyWarnings = readStarknetPrivacyBlock(
+    decodedTxs?.[0]?.extraInfo,
+  )?.warnings;
   const { updateCustomRpcStatus, clearCustomRpcStatus } =
     useSignatureConfirmActions().current;
   const gasAccountAnalyticsContext = useGasAccountAnalyticsContext({
@@ -237,7 +221,7 @@ function TxConfirmAlert(props: IProps) {
 
   // Keep the last error message across retry cycles. The estimate flow resets
   // `errMessage` to '' the moment it flips to Loading, which would otherwise
-  // unmount this Alert between attempts and produce a flicker when the retry
+  // unmount this Notice between attempts and produce a flicker when the retry
   // fails again. We surface the sticky message throughout Loading and only
   // drop it once the estimate settles to Success (or the page resets to Idle).
   const [stickyFeeErrMessage, setStickyFeeErrMessage] = useState<string>('');
@@ -260,8 +244,7 @@ function TxConfirmAlert(props: IProps) {
       return null;
     }
     return (
-      <Alert
-        icon="ErrorOutline"
+      <Notice
         type="critical"
         title={stickyFeeErrMessage}
         action={{
@@ -292,8 +275,7 @@ function TxConfirmAlert(props: IProps) {
           : undefined;
 
       return (
-        <Alert
-          icon="ErrorOutline"
+        <Notice
           type="critical"
           title={intl.formatMessage(
             {
@@ -348,8 +330,7 @@ function TxConfirmAlert(props: IProps) {
     }
 
     return (
-      <Alert
-        icon="ErrorOutline"
+      <Notice
         type="critical"
         title={`${intl.formatMessage(
           {
@@ -431,9 +412,9 @@ function TxConfirmAlert(props: IProps) {
   const renderPreCheckTxAlert = useCallback(() => {
     if (preCheckTxStatus.errorMessage) {
       return (
-        <Alert
-          icon="ErrorOutline"
+        <Notice
           type="critical"
+          announce
           title={preCheckTxStatus.errorMessage}
         />
       );
@@ -477,9 +458,9 @@ function TxConfirmAlert(props: IProps) {
       return null;
     }
     return (
-      <Alert
-        icon="InfoCircleOutline"
+      <Notice
         type="critical"
+        announce
         title={intl.formatMessage({
           id: ETranslations.transfer_custom_rpc_fail_title,
         })}
@@ -508,7 +489,7 @@ function TxConfirmAlert(props: IProps) {
       !(isNewLayout && accountUtils.isHwAccount({ accountId }))
     ) {
       return (
-        <Alert
+        <Notice
           type="warning"
           title={intl.formatMessage({
             id: ETranslations.wallet_sol_hw_sign_time_limit__desc,
@@ -524,9 +505,9 @@ function TxConfirmAlert(props: IProps) {
       !transferPayload.tokenInfo.isNative
     ) {
       return (
-        <Alert
+        <Notice
           type="warning"
-          title={intl.formatMessage({
+          description={intl.formatMessage({
             id: ETranslations.sending_krc20_warning_text,
           })}
         />
@@ -534,13 +515,26 @@ function TxConfirmAlert(props: IProps) {
     }
 
     if (networkUtils.getNetworkImpl({ networkId }) === IMPL_STARKNET) {
-      return <StarknetPrivacyWarnings />;
+      return starknetPrivacyWarnings?.map((warning, index) => (
+        <Notice
+          key={index}
+          type="warning"
+          title={
+            warning.code === EStrk20WarningCode.UserLinkage
+              ? formatMockMessage(
+                  intl,
+                  ETranslations.starknet_privacy_warning_user_linkage__msg,
+                )
+              : warning.message
+          }
+        />
+      ));
     }
 
     if (networkUtils.isTronNetworkByNetworkId(networkId)) {
       const alerts: {
         title: string;
-        type: IAlertType;
+        type: INoticeType;
       }[] = [];
       if (
         tronResourceRentalInfo.isResourceRentalNeeded &&
@@ -569,13 +563,9 @@ function TxConfirmAlert(props: IProps) {
         });
       }
 
-      return (
-        <>
-          {alerts.map((alert, index) => (
-            <Alert key={index} type={alert.type} title={alert.title} />
-          ))}
-        </>
-      );
+      return alerts.map((alert, index) => (
+        <Notice key={index} type={alert.type} title={alert.title} />
+      ));
     }
 
     return null;
@@ -585,6 +575,7 @@ function TxConfirmAlert(props: IProps) {
     isNewLayout,
     networkId,
     sendSelectedFeeInfo?.totalNative,
+    starknetPrivacyWarnings,
     transferPayload?.isTronResourceAutoClaimed,
     transferPayload?.tokenInfo,
     tronResourceRentalInfo.isResourceRentalEnabled,
@@ -592,13 +583,13 @@ function TxConfirmAlert(props: IProps) {
   ]);
 
   return (
-    <>
+    <NoticeGroup>
       {isNewLayout ? null : renderCustomRpcUnavailableAlert()}
       {isNewLayout ? null : renderTxFeeAlert()}
       {isNewLayout ? null : renderInsufficientNativeBalanceAlert()}
       {renderPreCheckTxAlert()}
       {renderChainSpecialAlert()}
-    </>
+    </NoticeGroup>
   );
 }
 

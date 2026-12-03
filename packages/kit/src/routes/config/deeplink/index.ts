@@ -56,6 +56,7 @@ import { marketNavigation } from '../../../views/Market/marketUtils';
 import { markMarketHomeDeeplinkEntry } from '../../../views/Market/utils/marketHomeEntryNavigation';
 import { captureAndReportLoggerUtmParamsFromUrl } from '../loggerUtmParams';
 
+import { isBinanceConnectDeepLink } from './binanceConnectDeepLink';
 import { registerHandler } from './handler';
 import {
   handleReferralLandingUrl,
@@ -753,6 +754,8 @@ const processDeepLinkUrl = memoizee(
     ) {
       return;
     }
+    // A Binance deposit return is consumed at the OS entry only.
+    if (isBinanceConnectDeepLink(url)) return;
 
     try {
       // An open SFSafariViewController would cover any navigation this deep
@@ -939,6 +942,11 @@ export const handleDeepLinkUrl = (data: IDesktopOpenUrlEventData) => {
     ),
   );
   urls.forEach((url) => {
+    // A Binance deposit return carries a one-time nonce: drop it before it is
+    // logged or forwarded, whatever fed it in here.
+    if (isBinanceConnectDeepLink(url)) {
+      return;
+    }
     latestDeepLinkRequest += 1;
     const request = latestDeepLinkRequest;
     if (platformEnv.isNative) {
