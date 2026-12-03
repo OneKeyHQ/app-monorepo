@@ -114,7 +114,7 @@ jobs:
 
           while IFS= read -r file; do
             case "${file}" in
-              package.json|*/package.json|yarn.lock|.yarnrc.yml|.yarn/*|patches/*|lavamoat/*|development/lavamoat/*|development/webpack/*|development/babelTools.js|babel.config.*|tsconfig.*|.github/workflows/validate-lavamoat-policies.yml|.github/workflows/update-lavamoat-policies.yml|packages/shared/src/security/*|packages/shared/src/polyfills/*|apps/desktop/app/*|apps/ext/src/entry/*|apps/mobile/plugins/*|apps/web-embed/scripts/*|apps/cli/webpack.config.lavamoat.cjs)
+              package.json|*/package.json|yarn.lock|.yarnrc.yml|.yarn/*|patches/*|lavamoat/*|development/lavamoat/*|development/webpack/*|development/babelTools.js|babel.config.*|tsconfig.*|.github/workflows/validate-lavamoat-policies.yml|.github/workflows/update-lavamoat-policies.yml|packages/shared/src/security/*|packages/shared/src/polyfills/*|packages/kit-bg/src/apis/backgroundApiPermissions.ts|apps/desktop/app/*|apps/ext/src/entry/*|apps/mobile/plugins/*|apps/web-embed/scripts/*|apps/cli/webpack.config.lavamoat.cjs)
                 emit_outputs "full-build-and-smoke" "High-risk dependency, security, build, or LavaMoat path changed (${file})" true true true true true true true true
                 exit 0
                 ;;
@@ -188,11 +188,9 @@ jobs:
         run: yarn install --immutable
 
       - name: Install Chromium for protected runtime validation
-        if: ${{ needs.changes.outputs.run_smoke == 'true' }}
         run: yarn exec playwright-core install --with-deps chromium
 
       - name: Allow the installed browsers to create their namespace sandboxes
-        if: ${{ needs.changes.outputs.run_smoke == 'true' }}
         run: |
           node --test development/lavamoat/prepare-linux-browser-sandbox.test.cjs
           node development/lavamoat/prepare-linux-browser-sandbox.cjs "$RUNNER_TEMP/lavamoat-browser-apparmor"
@@ -204,7 +202,6 @@ jobs:
           done
 
       - name: Validate LavaMoat tooling
-        if: ${{ needs.changes.outputs.run_smoke == 'true' }}
         env:
           DEBUG: pw:browser
         run: xvfb-run -a yarn lavamoat:test-tooling
@@ -228,14 +225,14 @@ jobs:
           if-no-files-found: ignore
 
       - name: Set up Java for native WebEmbed policy tests
-        if: ${{ needs.changes.outputs.mobile == 'true' && needs.changes.outputs.run_smoke == 'true' }}
+        if: ${{ needs.changes.outputs.mobile == 'true' }}
         uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: 'temurin'
           java-version: '17'
 
       - name: Validate Mobile lockdown integration
-        if: ${{ needs.changes.outputs.mobile == 'true' && needs.changes.outputs.run_smoke == 'true' }}
+        if: ${{ needs.changes.outputs.mobile == 'true' }}
         run: >-
           yarn jest --runInBand --coverage=false --runTestsByPath
           apps/mobile/plugins/__tests__/mobileLockdown.test.js
@@ -252,7 +249,7 @@ jobs:
           apps/mobile/scripts/__tests__/web-embed-asset-loader.test.js
 
       - name: Compile Mobile lockdown fixtures with Hermes
-        if: ${{ needs.changes.outputs.mobile == 'true' && needs.changes.outputs.run_smoke == 'true' }}
+        if: ${{ needs.changes.outputs.mobile == 'true' }}
         env:
           NODE_ENV: production
           TAMAGUI_TARGET: native

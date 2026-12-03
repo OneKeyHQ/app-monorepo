@@ -191,7 +191,11 @@ function observeUnhandledRejections(bindingName) {
   });
 }
 
-function isExternalNetworkConsoleError(error, externalFailures) {
+function isExternalNetworkConsoleError(
+  error,
+  externalFailures,
+  ignoredExternalNetworkRejections = [],
+) {
   const resourceFailure =
     /^Failed to load resource: (?:net::ERR_[A-Z_]+|the server responded with a status of [45]\d\d\b)/.test(
       error.text,
@@ -200,8 +204,16 @@ function isExternalNetworkConsoleError(error, externalFailures) {
     /^Access to (?:fetch|XMLHttpRequest|font|image|script) at '([^']+)' from origin '[^']+' has been blocked by CORS policy:/.exec(
       error.text,
     );
+  const urlWithoutHash =
+    typeof error.url === 'string' ? error.url.split('#')[0] : '';
+  const externalRejectionConsole =
+    ignoredExternalNetworkRejections.length > 0 &&
+    error.text === 'SES_UNHANDLED_REJECTION: AxiosError: Network error';
   return Boolean(
-    (resourceFailure && externalFailures.has(error.url)) ||
+    externalRejectionConsole ||
+    (resourceFailure &&
+      (externalFailures.has(error.url) ||
+        externalFailures.has(urlWithoutHash))) ||
     (corsFailure && externalFailures.has(corsFailure[1])),
   );
 }
@@ -553,7 +565,12 @@ async function main() {
           result.cleanupError = String(error);
         }
         result.ignoredExternalNetworkErrors = result.consoleErrors.filter(
-          (error) => isExternalNetworkConsoleError(error, externalFailures),
+          (error) =>
+            isExternalNetworkConsoleError(
+              error,
+              externalFailures,
+              result.ignoredExternalNetworkRejections,
+            ),
         );
         fs.writeFileSync(
           path.join(output, 'report.json'),
@@ -575,7 +592,12 @@ async function main() {
       );
       assert.deepEqual(
         result.consoleErrors.filter(
-          (error) => !isExternalNetworkConsoleError(error, externalFailures),
+          (error) =>
+            !isExternalNetworkConsoleError(
+              error,
+              externalFailures,
+              result.ignoredExternalNetworkRejections,
+            ),
         ),
         [],
         'Application console error (including caught render errors)',

@@ -879,8 +879,11 @@ async function run() {
     const settingsItem = page.getByTestId('desktop-profile-menu-settings');
     await settingsItem.waitFor({ state: 'visible', timeout: 15_000 });
     await page.screenshot({ path: path.join(output, 'more-menu.png') });
-    settingsId = 'desktop-profile-menu-button / Settings';
+    settingsId = 'desktop-profile-menu-button / Settings / Preferences';
     await settingsItem.click();
+    const preferencesTab = page.getByText('Preferences', { exact: true });
+    await preferencesTab.waitFor({ state: 'visible', timeout: 30_000 });
+    await preferencesTab.click();
   } else {
     await page.getByTestId('more-action-desktop').click();
     const preferences = page.getByText('Preferences', { exact: true });
