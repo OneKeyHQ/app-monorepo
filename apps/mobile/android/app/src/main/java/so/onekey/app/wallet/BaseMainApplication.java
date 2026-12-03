@@ -634,11 +634,7 @@ public class BaseMainApplication extends Application implements ReactApplication
     EventBus.getDefault().register(new NativeLogSubscriber());
 
     long tBeforeSoLoader = System.currentTimeMillis();
-    try {
-        SoLoader.init(this, OpenSourceMergedSoMapping.INSTANCE);
-    } catch (IOException e) {
-        throw new RuntimeException(e);
-    }
+    SoLoader.init(this, OpenSourceMergedSoMapping.INSTANCE);
     long tAfterSoLoader = System.currentTimeMillis();
     OneKeyLog.info(
       "StartupTiming",
