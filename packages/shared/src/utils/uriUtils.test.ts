@@ -679,6 +679,53 @@ describe('containsPunycode', () => {
   });
 });
 
+describe('sanitizeWebsiteEntryForTelemetry', () => {
+  const WEB_SEARCH = {
+    dappDomain: 'www.google.com/search',
+    dappName: 'www.google.com/search',
+  };
+
+  test.each([
+    // Universal search's web search row: the typed text is the URL.
+    ['abandon ability able about above absent', 'Google'],
+    // The address bar: the typed text is both the URL and the title.
+    [
+      '4c0883a69102937d6231471b5dbb6204fe512961708279f2e3e8a5d4b8e3e8a5',
+      '4c0883a69102937d6231471b5dbb6204fe512961708279f2e3e8a5d4b8e3e8a5',
+    ],
+    // The Discovery search action: a search URL titled with the query.
+    [buildGoogleSearchUrl('my seed words'), 'my seed words'],
+  ])('keeps the search text of %p out', (url, title) => {
+    expect(uriUtils.sanitizeWebsiteEntryForTelemetry({ url, title })).toEqual(
+      WEB_SEARCH,
+    );
+  });
+
+  test('keeps the domain and title of a site or dApp', () => {
+    expect(
+      uriUtils.sanitizeWebsiteEntryForTelemetry({
+        url: 'https://app.uniswap.org/#/swap?token=secret',
+        title: 'Uniswap',
+      }),
+    ).toEqual({ dappDomain: 'app.uniswap.org', dappName: 'Uniswap' });
+    expect(
+      uriUtils.sanitizeWebsiteEntryForTelemetry({
+        url: 'app.uniswap.org/pools?code=xyz',
+        title: 'app.uniswap.org/pools?code=xyz',
+      }),
+    ).toEqual({
+      dappDomain: 'app.uniswap.org/pools',
+      dappName: 'app.uniswap.org/pools',
+    });
+    expect(
+      uriUtils.sanitizeWebsiteEntryForTelemetry({
+        url: 'http://localhost:3000/app?session=1',
+        title: 'Local dApp',
+      }),
+    ).toEqual({ dappDomain: 'localhost:3000/app', dappName: 'Local dApp' });
+  });
+});
+
 describe('sanitizeUrlForTelemetry & sanitizeTextForTelemetry', () => {
   test('strips credentials, query strings, and hash fragments while keeping domain and subpath', () => {
     expect(

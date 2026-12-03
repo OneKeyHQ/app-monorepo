@@ -16,15 +16,15 @@ const logTypes = expect.arrayContaining([
 ]);
 
 describe('SearchScene', () => {
-  it('logs query metrics without the query', () => {
+  it('logs query metrics without the query or wallet matches', () => {
     const scene = new SearchScene();
     const emitLog = emitWith(scene);
 
     scene.universalSearchQuery({
       source: EUniversalSearchSource.Wallet,
       searchText: '0x2a5bd3b8e5f2c4f3c1d0d4e09a4b3a1f3e5c6d7e',
-      resultCount: 2,
-      exposedTypes: 'address:1,market:1',
+      resultCount: 6,
+      exposedTypes: 'address:1,market:2,myAssets:2,helpCenter:1',
     });
 
     expect(emitLog).toHaveBeenCalledWith(
@@ -32,13 +32,43 @@ describe('SearchScene', () => {
       [
         {
           source: EUniversalSearchSource.Wallet,
-          resultCount: 2,
-          exposedTypes: 'address:1,market:1',
+          resultCount: 3,
+          exposedTypes: 'market:2,helpCenter:1',
         },
       ],
       logTypes,
     );
   });
+
+  it.each([
+    ['', 0],
+    ['myAssets:1', 1],
+  ])(
+    'logs an empty breakdown for %p with %p results',
+    (exposedTypes, resultCount) => {
+      const scene = new SearchScene();
+      const emitLog = emitWith(scene);
+
+      scene.universalSearchQuery({
+        source: EUniversalSearchSource.Wallet,
+        searchText: 'usdc',
+        resultCount,
+        exposedTypes,
+      });
+
+      expect(emitLog).toHaveBeenCalledWith(
+        'universalSearchQuery',
+        [
+          {
+            source: EUniversalSearchSource.Wallet,
+            resultCount: 0,
+            exposedTypes: '',
+          },
+        ],
+        logTypes,
+      );
+    },
+  );
 
   it('logs a public result click without the query', () => {
     const scene = new SearchScene();
@@ -67,11 +97,11 @@ describe('SearchScene', () => {
   });
 
   it.each([
-    [EUniversalSearchType.Address, 'address', 'account-1', 'Account #1'],
-    [EUniversalSearchType.AccountAssets, 'myAssets', '0xtoken', 'USDC'],
+    [EUniversalSearchType.Address, 'account-1', 'Account #1'],
+    [EUniversalSearchType.AccountAssets, '0xtoken', 'USDC'],
   ])(
-    'logs only the type of a %s click, a row from the wallet',
-    (type, trackingType, itemId, itemTitle) => {
+    'does not log a %s click, a match from the wallet',
+    (type, itemId, itemTitle) => {
       const scene = new SearchScene();
       const emitLog = emitWith(scene);
 
@@ -83,11 +113,7 @@ describe('SearchScene', () => {
         itemTitle,
       });
 
-      expect(emitLog).toHaveBeenCalledWith(
-        'universalSearchClick',
-        [{ source: EUniversalSearchSource.Wallet, type: trackingType }],
-        logTypes,
-      );
+      expect(emitLog).not.toHaveBeenCalled();
     },
   );
 

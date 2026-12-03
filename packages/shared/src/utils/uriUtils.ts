@@ -886,6 +886,29 @@ function sanitizeTextForTelemetry(rawText: string, rawUrl?: string): string {
   return rawText;
 }
 
+/**
+ * The telemetry domain and name for opening a website or dApp, taken from the
+ * page the browser opens rather than the text it was given. Input that is not
+ * a URL opens a web search; its query, and a title that repeats it, never
+ * reach telemetry (the text can be a recovery phrase or a private key).
+ */
+function sanitizeWebsiteEntryForTelemetry({
+  url,
+  title,
+}: {
+  url: string;
+  title: string;
+}): { dappDomain: string; dappName: string } {
+  // The browser opens what `validateUrl` returns. A localhost URL is opened
+  // (or blocked) as itself, never searched, so it is allowed here.
+  const destination = validateUrl(url, { allowLocalhostUrl: true }) || url;
+  const dappDomain = sanitizeUrlForTelemetry(destination);
+  if (destination.startsWith(buildGoogleSearchUrl(''))) {
+    return { dappDomain, dappName: dappDomain };
+  }
+  return { dappDomain, dappName: sanitizeTextForTelemetry(title, url) };
+}
+
 export default {
   getOriginFromUrl,
   getHostNameFromUrl,
@@ -911,4 +934,5 @@ export default {
   buildGoogleSearchUrl,
   sanitizeUrlForTelemetry,
   sanitizeTextForTelemetry,
+  sanitizeWebsiteEntryForTelemetry,
 };
