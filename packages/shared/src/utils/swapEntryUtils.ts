@@ -8,7 +8,10 @@ import { getNetworkIdsMap } from '../config/networkIds';
 import { XMR_DECIMALS } from '../config/xmr';
 
 import { generateUUID } from './miscUtils';
-import { isXmrSwapNetwork } from './swapXmrUtils';
+import {
+  isXmrSwapNetwork,
+  normalizeXmrSwapTokenBalanceMultiplier,
+} from './swapXmrUtils';
 import { equalTokenNoCaseSensitive } from './tokenUtils';
 
 import type {
@@ -110,7 +113,12 @@ export function getSwapNetworkDefaultTokenPair(
       fromToken,
       swapNetworks,
     });
-    return counterpart ? { fromToken, toToken: counterpart } : undefined;
+    return counterpart
+      ? {
+          fromToken: normalizeXmrSwapTokenBalanceMultiplier(fromToken),
+          toToken: counterpart,
+        }
+      : undefined;
   }
   if (
     !network ||
@@ -209,7 +217,7 @@ function getConfiguredNativeCrossChainCounterpart({
   );
   return targetNetwork?.supportCrossChainSwap ||
     (targetNetwork?.supportSingleSwap && !isXmrSwapNetwork(fromToken.networkId))
-    ? configuredTo
+    ? normalizeXmrSwapTokenBalanceMultiplier(configuredTo)
     : undefined;
 }
 

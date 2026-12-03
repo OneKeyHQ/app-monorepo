@@ -2684,7 +2684,10 @@ describe('empty Swap bootstrap with a newer restored account revision', () => {
             symbol: 'XMR',
             supportCrossChainSwap: true,
             supportSingleSwap: false,
-            defaultSelectTokenDetail: { from: xmr, to: configuredTo },
+            defaultSelectTokenDetail: {
+              from: { ...xmr, balanceMultiplier: '2' },
+              to: configuredTo,
+            },
           },
         ]),
       );
@@ -2692,6 +2695,9 @@ describe('empty Swap bootstrap with a newer restored account revision', () => {
         expect(mockStore.get(swapSelectToTokenAtom())).toEqual(configuredTo),
       );
       expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(xmr);
+      expect(
+        mockStore.get(swapSelectFromTokenAtom())?.balanceMultiplier,
+      ).toBeUndefined();
       expect(mockStore.get(swapInitialSelectedTokensSyncedAtom())).toBe(true);
     },
   );

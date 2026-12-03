@@ -2,8 +2,20 @@ import { presetNetworksMap } from '../config/presetNetworks';
 import { XMR_COINGECKO_ID } from '../config/xmr';
 import platformEnv from '../platformEnv';
 
+import type { ISwapToken } from '../../types/swap/types';
+
 export function isXmrSwapNetwork(networkId?: string) {
   return networkId === presetNetworksMap.xmr.id;
+}
+
+export function normalizeXmrSwapTokenBalanceMultiplier(token: ISwapToken) {
+  if (
+    isXmrSwapNetwork(token.networkId) &&
+    token.balanceMultiplier !== undefined
+  ) {
+    return { ...token, balanceMultiplier: undefined };
+  }
+  return token;
 }
 
 export function isXmrUnavailableOnWeb(networkId?: string) {

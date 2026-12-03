@@ -216,6 +216,36 @@ describe('asset entry counterpart routing', () => {
     ).toEqual(bnb);
   });
 
+  it('uses native XMR units for a configured BTC counterpart', () => {
+    const xmr = {
+      networkId: 'xmr--0',
+      contractAddress: '',
+      symbol: 'XMR',
+      decimals: 12,
+      isNative: true,
+    };
+    expect(
+      getSwapEntryDefaultToToken({
+        fromToken: btc,
+        swapNetworks: [
+          {
+            ...btcNetwork,
+            defaultSelectTokenDetail: {
+              from: btc,
+              to: { ...xmr, balanceMultiplier: '2' },
+            },
+          },
+          {
+            networkId: xmr.networkId,
+            name: 'Monero',
+            symbol: xmr.symbol,
+            supportCrossChainSwap: true,
+          },
+        ],
+      }),
+    ).toEqual(xmr);
+  });
+
   it('allows a configured counterpart with a balance multiplier', () => {
     const scaledTarget = { ...bnb, balanceMultiplier: '2' };
     expect(

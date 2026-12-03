@@ -682,6 +682,41 @@ describe('jotaiContextStore reset flow', () => {
     });
   });
 
+  it.each([EJotaiContextStoreNames.swap, EJotaiContextStoreNames.swapHomeMore])(
+    'restores native XMR without a multiplier in %s',
+    (storeName) => {
+      const xmr = {
+        networkId: 'xmr--0',
+        contractAddress: '',
+        symbol: 'XMR',
+        decimals: 12,
+        isNative: true,
+      };
+      const otherToken = {
+        networkId: 'sol--101',
+        contractAddress: 'token',
+        symbol: 'TOKEN',
+        decimals: 9,
+        balanceMultiplier: '3',
+      };
+      const globalCache = globalThis as IGlobalColdStartSnapshot;
+      globalCache.__ONEKEY_CTX_ATOM_SNAPSHOT__ = {
+        [`store:${storeName}::${CONTEXT_ATOM_COLD_START_CACHE_KEYS.swapSelectFromTokenAtom}`]:
+          { ...xmr, balanceMultiplier: '2' },
+        [`store:${storeName}::${CONTEXT_ATOM_COLD_START_CACHE_KEYS.swapSelectToTokenAtom}`]:
+          otherToken,
+      };
+      platformEnv.isNative = true;
+
+      const store = jotaiContextStore.prepareStoreForImmediateUse({
+        storeName,
+      });
+
+      expect(store.get(swapSelectFromTokenAtom())).toEqual(xmr);
+      expect(store.get(swapSelectToTokenAtom())).toEqual(otherToken);
+    },
+  );
+
   it('hydrates a late-created provider from durable storage after the boot snapshot is cleared', () => {
     const coldStartCacheKey =
       CONTEXT_ATOM_COLD_START_CACHE_KEYS.swapBalanceDisplayCacheAtom;

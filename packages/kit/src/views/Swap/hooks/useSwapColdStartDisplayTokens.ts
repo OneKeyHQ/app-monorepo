@@ -10,6 +10,7 @@ import {
   normalizeSwapColdStartCacheSnapshot,
 } from '@onekeyhq/shared/src/utils/swapColdStartCacheSnapshotUtils';
 import type { ISwapSelectedTokensColdStartContext } from '@onekeyhq/shared/src/utils/swapColdStartCacheSnapshotUtils';
+import { normalizeXmrSwapTokenBalanceMultiplier } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
 import type {
@@ -494,10 +495,14 @@ export function getSwapColdStartDisplayTokensFromGlobalSnapshot({
     }
 
     if (!displayTokens.fromToken && candidateTokens.fromToken?.symbol) {
-      displayTokens.fromToken = candidateTokens.fromToken;
+      displayTokens.fromToken = normalizeXmrSwapTokenBalanceMultiplier(
+        candidateTokens.fromToken,
+      );
     }
     if (!displayTokens.toToken && candidateTokens.toToken?.symbol) {
-      displayTokens.toToken = candidateTokens.toToken;
+      displayTokens.toToken = normalizeXmrSwapTokenBalanceMultiplier(
+        candidateTokens.toToken,
+      );
     }
     if (displayTokens.fromToken && displayTokens.toToken) {
       break;
