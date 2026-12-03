@@ -318,7 +318,7 @@ function BalanceRowDesktop({
           onPress={isAssetClickable ? onChangeAsset : undefined}
           cursor={isAssetClickable ? 'pointer' : 'default'}
         >
-          <Token size="xs" tokenImageUri={item.logoURI} />
+          <Token size="xs" tokenImageUri={item.logoURI} symbol={item.coin} />
           <SizableText
             size="$bodySmMedium"
             fontWeight={600}
@@ -382,8 +382,7 @@ function BalanceRowDesktop({
     <XStack
       width="100%"
       py="$1.5"
-      pl="$5"
-      pr="$3"
+      px="$4"
       minHeight={48}
       bg={index % 2 === 0 ? '$bgApp' : '$bgSubdued'}
       hoverStyle={{ bg: '$bgHover' }}

@@ -1,4 +1,5 @@
-import type { ContextType, ReactNode } from 'react';
+import { Children, isValidElement } from 'react';
+import type { ContextType, ReactElement, ReactNode } from 'react';
 
 import { act, render, waitFor } from '@testing-library/react-native';
 
@@ -26,13 +27,17 @@ import { buildActiveTradeDisplay } from '../hooks/useActiveTradeDisplayUtils';
 import { PerpTestIDs } from '../testIDs';
 
 import { CtxPriceDisplay } from './FavoritesBar/FavoriteTokenItem';
+import { PerpFloatingChartButton } from './FloatingChart/PerpFloatingChartButton';
 import {
   PerpDesktopOrderBookPanel,
   PerpMarketWorkspacePanel,
 } from './MarketDetail/PerpMarketWorkspacePanel';
 import { PerpCandles } from './PerpCandles';
+import { PerpChartTradeSettingsPopover } from './PerpChartTradeSettingsPopover';
 
 let mockWorkspaceSelect: ContextType<typeof TradingViewChartModeSelectContext>;
+// What the page adds to the chart tools of the desktop controls row.
+let mockChartTools: ReactNode;
 let mockAccountAddress: string | undefined;
 let mockCoin = 'ETH';
 let mockInstrumentMode: 'perp' | 'spot' = 'perp';
@@ -109,6 +114,10 @@ const mockChartModeSelect = jest.fn<
   null,
   [{ chartMode: ITradingViewChartMode; onChartSwitch: () => void }]
 >(() => null);
+
+jest.mock('../hooks/usePerpsChartCompareSymbolProvider', () => ({
+  usePerpsChartCompareSymbolProvider: () => undefined,
+}));
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
@@ -235,6 +244,13 @@ jest.mock('@onekeyhq/kit/src/components/TradingView/TradingViewNative', () => ({
         TradingViewChartModeSelectContext: typeof TradingViewChartModeSelectContext;
       }>('@onekeyhq/kit/src/components/TradingView/TradingViewChartControls');
     mockWorkspaceSelect = useContext(SelectContext);
+    const { TradingViewDesktopChartToolsContext: ToolsContext } =
+      jest.requireActual<
+        typeof import('@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/TradingViewDesktopChartToolsContext')
+      >(
+        '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/TradingViewDesktopChartToolsContext',
+      );
+    mockChartTools = useContext(ToolsContext);
     return mockNativeChart(props);
   },
   // The grid itself is covered beside the component; here it only has to hand
@@ -365,6 +381,13 @@ jest.mock(
             '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls',
           );
         mockWorkspaceSelect = useContext(SelectContext);
+        const { TradingViewDesktopChartToolsContext: ToolsContext } =
+          jest.requireActual<
+            typeof import('@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/TradingViewDesktopChartToolsContext')
+          >(
+            '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/TradingViewDesktopChartToolsContext',
+          );
+        mockChartTools = useContext(ToolsContext);
 
         mockTradingViewChart(props);
         mockChartUserAddress(props.userAddress);
@@ -399,6 +422,7 @@ beforeEach(() => {
   mockPendingActiveSource = undefined;
   mockLatestTrades = {};
   mockStreamedTrades = [];
+  mockChartTools = undefined;
 });
 
 function getChartProps(coin: string) {
@@ -420,6 +444,43 @@ function getPanelPrices(view: ReturnType<typeof render>) {
     return [children, color];
   });
 }
+
+describe('chart trade settings', () => {
+  it.each([
+    { chartMode: 'native', showQuickOrder: true },
+    // The TradingView chart keeps its own order entries.
+    { chartMode: 'tradingView', showQuickOrder: false },
+  ] as const)(
+    'adds them to the desktop controls row of the $chartMode chart',
+    ({ chartMode, showQuickOrder }) => {
+      const native = jest.replaceProperty(platformEnv, 'isNative', false);
+      try {
+        mockCustomSettings = { chartMode, showChartLines: false };
+        render(<PerpCandles />);
+
+        const tools = mockChartTools as ReactElement<{
+          showQuickOrder: boolean;
+        }>;
+        expect(tools.type).toBe(PerpChartTradeSettingsPopover);
+        expect(tools.props.showQuickOrder).toBe(showQuickOrder);
+      } finally {
+        native.restore();
+      }
+    },
+  );
+
+  it('leaves them out of native layouts, whose charts take no orders', () => {
+    const native = jest.replaceProperty(platformEnv, 'isNative', true);
+    try {
+      render(<PerpCandles />);
+
+      expect(mockNativeChart).toHaveBeenCalled();
+      expect(mockChartTools).toBeNull();
+    } finally {
+      native.restore();
+    }
+  });
+});
 
 describe('split view', () => {
   const ethSource: ITradingViewNativeSource = {
@@ -1101,6 +1162,54 @@ it.each([false, true])(
     }
   },
 );
+
+it.each(['native', 'tradingView'] as const)(
+  'offers the floating chart in the mobile toolbar of the %s chart',
+  (chartMode) => {
+    const nativePlatform = jest.replaceProperty(platformEnv, 'isNative', true);
+    mockCustomSettings.chartMode = chartMode;
+    const getToolbarExtra = () =>
+      (chartMode === 'native' ? mockNativeChart : mockTradingViewChart).mock
+        .lastCall?.[0].mobileToolbarExtra;
+    try {
+      const view = renderTradingViewCandles();
+      expect(getToolbarExtra()).toMatchObject({
+        type: PerpFloatingChartButton,
+      });
+
+      // Only the mobile apps have it.
+      nativePlatform.replaceValue(false);
+      view.rerender(<PerpCandles />);
+      expect(getToolbarExtra()).toBeUndefined();
+    } finally {
+      nativePlatform.restore();
+    }
+  },
+);
+
+it('offers the floating chart at the end of the desktop toolbar in both chart modes', () => {
+  const native = jest.replaceProperty(platformEnv, 'isNative', false);
+  try {
+    mockCustomSettings.chartMode = 'tradingView';
+    const view = renderTradingViewCandles();
+    expect(
+      mockTradingViewChart.mock.lastCall?.[0].nativeControlsTrailing,
+    ).toMatchObject({ type: PerpFloatingChartButton });
+
+    mockCustomSettings.chartMode = 'native';
+    view.rerender(<PerpCandles />);
+    const trailing = mockNativeChart.mock.lastCall?.[0]
+      .nativeControlsTrailing as ReactElement<{ children?: ReactNode }>;
+    expect(
+      Children.toArray(trailing.props.children).some(
+        (child) =>
+          isValidElement(child) && child.type === PerpFloatingChartButton,
+      ),
+    ).toBe(true);
+  } finally {
+    native.restore();
+  }
+});
 
 describe('PerpCandles account switch', () => {
   it('leaves the rebuild decision to the chart instead of remounting it', () => {

@@ -75,6 +75,8 @@ export interface ILightweightChartNativeScrubOptions {
   textColor: string;
   timeColor: string;
   largePrice: boolean;
+  showTooltip?: boolean;
+  exitOnTouchEnd?: boolean;
 }
 
 export interface ILightweightChartConfig {
@@ -152,6 +154,8 @@ export interface ILightweightChartProps {
   // at the last price. Charts that leave it unset treat those points as plain
   // gaps, as before.
   secondaryLineBlankSlots?: boolean;
+  // Web/Desktop: clear the hover when only another series has a value.
+  clearHoverWhenPrimaryMissing?: boolean;
   lineWidth?: number;
   showPriceScale?: boolean;
   showHorzGridLines?: boolean;
@@ -223,6 +227,7 @@ export interface ILightweightChartProps {
   // Web/desktop only. Keep the chart instance alive when only data changes,
   // then update series data in place to avoid axis/marker flicker.
   preserveChartInstanceOnDataChange?: boolean;
+  clearHoverOnTouchEnd?: boolean;
   // Native only: keep the solid line and tooltip in the chart's touch runtime.
   nativeScrubOptions?: ILightweightChartNativeScrubOptions;
   onHover?: (data: {

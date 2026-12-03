@@ -1,14 +1,16 @@
-import type { ReactNode } from 'react';
+import type { MutableRefObject, ReactNode } from 'react';
 import { useCallback, useContext, useMemo } from 'react';
 
-import { Divider } from '@onekeyhq/components';
+import { useIntl } from 'react-intl';
+
+import { ActionList, Divider } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import { useReviewControl } from '@onekeyhq/kit/src/components/ReviewControl';
 import { useBotWalletDeactivatedStatus } from '@onekeyhq/kit/src/hooks/useBotWalletDeactivatedStatus';
+import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import {
   buildOverviewOwnerKey,
-  useAccountOverviewActions,
   useApprovalsInfoAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/accountOverview';
 import {
@@ -16,13 +18,19 @@ import {
   useActiveAccount,
 } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { shouldHideBotWalletExport } from '@onekeyhq/kit/src/utils/botWalletStatusUtils';
+import type { IDustSweepScope } from '@onekeyhq/kit/src/views/DustSweep/hooks/useNavigateToDustSweep';
+import {
+  DustSweepEntryCapabilitiesProvider,
+  useActiveAccountDustSweep,
+  useDustSweepScope,
+} from '@onekeyhq/kit/src/views/DustSweep/hooks/useNavigateToDustSweep';
 import {
   useDevSettingsPersistAtom,
   useSettingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { IVaultSettings } from '@onekeyhq/kit-bg/src/vaults/types';
 import { getNetworksSupportBulkRevokeApproval } from '@onekeyhq/shared/src/config/presetNetworks';
-import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
@@ -49,6 +57,50 @@ import { WalletActionViewInExplorer } from './WalletActionViewInExplorer';
 import { WalletActionVote } from './WalletActionVote';
 import { WalletPortfolioSpotlight } from './WalletPortfolioSpotlight';
 
+type IWalletActionDustSweepProps = {
+  onClose: () => void;
+  hostScope: MutableRefObject<IDustSweepScope>;
+};
+
+function WalletActionDustSweepItem({
+  onClose,
+  hostScope,
+}: IWalletActionDustSweepProps) {
+  const intl = useIntl();
+  // The item unmounts as the menu closes, before a first open has loaded the
+  // page; the More button's scope keeps the account and focus guard live.
+  const { canDustSweep, openDustSweep } = useActiveAccountDustSweep({
+    hostScope,
+  });
+  if (!canDustSweep) return null;
+  return (
+    <ActionList.Item
+      testID="wallet-action-dust-sweep"
+      icon="BroomOutline"
+      label={intl.formatMessage({ id: ETranslations.out_title_dust_sweep })}
+      onClose={() => {}}
+      onPress={() => {
+        onClose();
+        void openDustSweep('walletMore');
+      }}
+    />
+  );
+}
+
+// Dust sweep for the active account, shown only where it can open, as the
+// token list settings row is. The menu renders outside the list's own
+// capabilities provider, so it brings one.
+function WalletActionDustSweep({
+  onClose,
+  hostScope,
+}: IWalletActionDustSweepProps) {
+  return (
+    <DustSweepEntryCapabilitiesProvider isFocused>
+      <WalletActionDustSweepItem onClose={onClose} hostScope={hostScope} />
+    </DustSweepEntryCapabilitiesProvider>
+  );
+}
+
 type IRenderMoreItemsParams = {
   handleActionListClose: () => void | Promise<void>;
   resolvedVaultSettings?: IVaultSettings;
@@ -61,6 +113,8 @@ export function WalletActionMore({ iconOnly }: { iconOnly?: boolean } = {}) {
   const activeTabId = useContext(HomeStickyHeaderContext)?.activeTabId;
   const { sceneName, sceneUrl } = useAccountSelectorSceneInfo();
   const { account, network } = activeAccount;
+  const isRouteFocused = useRouteIsFocused();
+  const dustSweepScope = useDustSweepScope(isRouteFocused);
   // Read here, not in the item: menu items render outside this context.
   const [{ ownerKey: approvalsOwnerKey, showRiskApprovalsDot: ownerDot }] =
     useApprovalsInfoAtom();
@@ -68,24 +122,6 @@ export function WalletActionMore({ iconOnly }: { iconOnly?: boolean } = {}) {
   const showRiskApprovalsDot =
     ownerDot &&
     approvalsOwnerKey === buildOverviewOwnerKey(account?.id, network?.id);
-  const { updateApprovalsInfo } = useAccountOverviewActions().current;
-  const markRiskApprovalsSeen = useCallback(() => {
-    updateApprovalsInfo({ showRiskApprovalsDot: false });
-    if (!account?.id || !network?.id) return;
-    // Opening Approvals counts as reviewing the risks until they resurface.
-    void backgroundApiProxy.serviceApproval
-      .markRiskApprovalsDotSeen({
-        accountId: account.id,
-        networkId: network.id,
-      })
-      .catch((error: unknown) => {
-        defaultLogger.approval.revokeSuggestion.consoleError(
-          'Failed to persist risk approval review',
-          error,
-        );
-      });
-  }, [updateApprovalsInfo, account?.id, network?.id]);
-
   const show = useReviewControl();
   const { config, getMoreActionGroups, getActionCustomization, vaultSettings } =
     useWalletActionConfig();
@@ -159,7 +195,12 @@ export function WalletActionMore({ iconOnly }: { iconOnly?: boolean } = {}) {
           if (action === 'buy') {
             return show;
           }
-          if (action === 'swap' && resolvedVaultSettings?.disabledSwapAction) {
+          // Dust sweep swaps too: networks without Swap have neither, and an
+          // empty item would leave the next group's divider on top.
+          if (
+            (action === 'swap' || action === 'dustSweep') &&
+            resolvedVaultSettings?.disabledSwapAction
+          ) {
             return false;
           }
           return config.moreActions.includes(action);
@@ -179,6 +220,14 @@ export function WalletActionMore({ iconOnly }: { iconOnly?: boolean } = {}) {
                   key="swap"
                   onClose={handleActionListClose}
                   inList
+                />
+              );
+            case 'dustSweep':
+              return (
+                <WalletActionDustSweep
+                  key="dustSweep"
+                  onClose={handleActionListClose}
+                  hostScope={dustSweepScope}
                 />
               );
             default:
@@ -268,7 +317,6 @@ export function WalletActionMore({ iconOnly }: { iconOnly?: boolean } = {}) {
                   key="approvals"
                   onClose={handleActionListClose}
                   showRiskDot={showRiskApprovalsDot}
-                  onRiskSeen={markRiskApprovalsSeen}
                 />
               );
             case 'vote':
@@ -382,7 +430,7 @@ export function WalletActionMore({ iconOnly }: { iconOnly?: boolean } = {}) {
       sceneName,
       sceneUrl,
       showRiskApprovalsDot,
-      markRiskApprovalsSeen,
+      dustSweepScope,
     ],
   );
 

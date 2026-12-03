@@ -410,6 +410,9 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => {
   };
 });
 
+jest.mock('./compare/useTradingViewNativeCompareSeries', () => ({
+  useTradingViewNativeCompareSeries: () => new Map(),
+}));
 jest.mock('./data/useTradingViewNativeKLine', () => ({
   useTradingViewNativeKLine: (params: {
     onRealtimePoint?: (point: IMarketTokenKLineDataPoint) => void;
@@ -3325,6 +3328,34 @@ describe('TradingViewNativeContainer', () => {
       expect.objectContaining({ compactMobileLayout: false }),
     );
   });
+  it.each([['isWeb'], ['isDesktop']] as const)(
+    'extends time axis border to canvas edge on %s without compact width',
+    (platformFlag) => {
+      const platform = jest.replaceProperty(platformEnv, platformFlag, true);
+      try {
+        render(
+          <TradingViewNativeContainer
+            source={{
+              kind: 'market',
+              networkId: 'evm--1',
+              tokenAddress: '0xabc',
+              symbol: 'TOKEN',
+              realtime: 'disabled',
+            }}
+          />,
+        );
+
+        expect(mockTradingViewNativeChart).toHaveBeenCalledWith(
+          expect.objectContaining({
+            extendTimeAxisBorderToCanvasEdge: true,
+            timeAxisBorderWidth: undefined,
+          }),
+        );
+      } finally {
+        platform.restore();
+      }
+    },
+  );
   it('forwards the native close action to chart controls', () => {
     const handleChartClose = jest.fn();
 

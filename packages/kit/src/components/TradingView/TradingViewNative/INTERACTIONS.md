@@ -8,6 +8,17 @@ under separate owners:
   the data controller and native viewport remain alive.
 - `useTradingViewNativeSettings` isolates indicator/chart settings by Market,
   Perps, or Swap namespace through the existing persisted atom transport.
+- On iOS the native chart leaves the logical start edge
+  (`BACK_SWIPE_EDGE_WIDTH`) to the swipe-back of the screen it renders on,
+  whenever that screen has another one below it in its stack
+  (`useBackSwipeEdgeWidth`): its pans, taps and axis gestures fail on a touch
+  that starts there, so every host page swipes back from the edge without
+  opting in. A page can reserve a wider edge through
+  `HeaderScrollGestureContext`. Stack and tab roots, app-root overlays and the
+  fullscreen chart, which renders on a page of its own outside that provider,
+  keep the whole width. Before iOS 26 a screen only swipes back from the
+  system edge, narrower than the reserved one, unless the page extends it
+  (Market detail sets `fullScreenGestureEnabled` with a response distance).
 - `multiChart` is the split view for several tokens (web, extension and
   desktop). `TradingViewNativeMultiChart` lays out a grid and tracks the
   selected panel: the host persists the layout, supplies the selected panel's

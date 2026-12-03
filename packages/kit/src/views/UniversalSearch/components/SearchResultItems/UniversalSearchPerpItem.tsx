@@ -7,29 +7,22 @@ import {
   XStack,
   useMedia,
 } from '@onekeyhq/components';
-import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
 import { Token } from '@onekeyhq/kit/src/components/Token';
-import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useMarketWatchListV2Atom } from '@onekeyhq/kit/src/states/jotai/contexts/marketV2/atoms';
 import { useUniversalSearchActions } from '@onekeyhq/kit/src/states/jotai/contexts/universalSearch';
 import {
   LeverageBadge,
   PerpDexBadge,
 } from '@onekeyhq/kit/src/views/Market/components/PerpsBadges';
+import { usePerpsNavigation } from '@onekeyhq/kit/src/views/Market/hooks/usePerpsNavigation';
 import {
   TOKEN_SELECTOR_NAME_GAP,
   TOKEN_SELECTOR_STAR_COLUMN_WIDTH,
 } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/TokenSelector/constants';
-import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
-import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusNames';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
-import {
-  EPerpPageEnterSource,
-  setPerpPageEnterSource,
-} from '@onekeyhq/shared/src/logger/scopes/perp/perpPageSource';
+import { EPerpPageEnterSource } from '@onekeyhq/shared/src/logger/scopes/perp/perpPageSource';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import { ETabRoutes } from '@onekeyhq/shared/src/routes';
 import { buildCoinFromSearchAssetType } from '@onekeyhq/shared/src/utils/perpsDexUtils';
 import { getHyperliquidTokenImageUris } from '@onekeyhq/shared/src/utils/perpsUtils';
 import type {
@@ -60,7 +53,9 @@ export function UniversalSearchPerpItem({
 }: IUniversalSearchPerpItemProps) {
   const [{ isMounted }] = useMarketWatchListV2Atom();
   const { gtMd } = useMedia();
-  const navigation = useAppNavigation();
+  const { navigateToPerpsAsync } = usePerpsNavigation(
+    EPerpPageEnterSource.UniversalSearch,
+  );
   const universalSearchActions = useUniversalSearchActions();
   const { assetType, logoUrl, name, maxLeverage, midPx, subtitle } =
     item.payload;
@@ -80,7 +75,7 @@ export function UniversalSearchPerpItem({
     [coin, isPerpsType],
   );
 
-  const handlePress = useCallback(() => {
+  const handlePress = useCallback(async () => {
     defaultLogger.universalSearch.search.universalSearchClick({
       source,
       searchText: getSearchInput(),
@@ -89,52 +84,22 @@ export function UniversalSearchPerpItem({
       itemTitle: name,
     });
 
-    setPerpPageEnterSource(EPerpPageEnterSource.UniversalSearch);
-    setTimeout(async () => {
-      try {
-        // A missing intent only costs the first-mount restore, so this
-        // must not be able to abort the tap. Recorded before the navigation
-        // that mounts the Perp tab, so the claiming initial-select cannot
-        // run ahead of it.
-        await backgroundApiProxy.serviceHyperliquid.setPendingInitialTradeInstrument(
-          {
-            coin,
-            mode: 'perp',
-          },
-        );
-      } catch {
-        // ignore
-      }
-      navigation.switchTab(ETabRoutes.Perp);
-      try {
-        await backgroundApiProxy.serviceHyperliquid.changeActiveAsset({
-          coin,
-        });
-        appEventBus.emit(EAppEventBusNames.PerpSwitchActiveInstrument, {
-          mode: 'perp',
-          coin,
-        });
-      } catch (error) {
-        console.error('Failed to change active asset:', error);
-        return;
-      }
-      setTimeout(() => {
-        universalSearchActions.current.addIntoRecentSearchList({
-          id: `perp-${coin}`,
-          text: name,
-          type: item.type,
-          timestamp: Date.now(),
-          extra: { coin, assetType },
-        });
-      }, 10);
-    }, 80);
+    if (await navigateToPerpsAsync(coin, { dismissOverlays: true })) {
+      universalSearchActions.current.addIntoRecentSearchList({
+        id: `perp-${coin}`,
+        text: name,
+        type: item.type,
+        timestamp: Date.now(),
+        extra: { coin, assetType },
+      });
+    }
   }, [
     coin,
     getSearchInput,
     item.type,
     name,
     assetType,
-    navigation,
+    navigateToPerpsAsync,
     source,
     universalSearchActions,
   ]);
@@ -173,6 +138,7 @@ export function UniversalSearchPerpItem({
             {...(tokenImageUris
               ? { tokenImageUris }
               : { tokenImageUri: logoUrl })}
+            symbol={name}
             fallbackIcon="CryptoCoinOutline"
           />
         </XStack>

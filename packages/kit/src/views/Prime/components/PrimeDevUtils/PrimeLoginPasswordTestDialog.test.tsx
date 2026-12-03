@@ -67,7 +67,7 @@ jest.mock('@onekeyhq/components', () => {
         onChange={(event) => onChangeText(event.target.value)}
       />
     ),
-    Alert: ({
+    Notice: ({
       description,
       action,
     }: {

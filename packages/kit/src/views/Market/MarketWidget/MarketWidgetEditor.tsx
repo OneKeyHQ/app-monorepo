@@ -5,9 +5,9 @@ import { useIntl } from 'react-intl';
 import { SectionList } from 'react-native';
 
 import {
-  Alert,
   Empty,
   HeaderIconButton,
+  Notice,
   Page,
   ScrollView,
   SearchBar,
@@ -482,7 +482,7 @@ const MarketWidgetEditorForm = ({
               </YStack>
             ))}
             {saveError ? (
-              <Alert type="critical" description={saveError} />
+              <Notice type="critical" announce title={saveError} />
             ) : null}
           </ScrollView>
         ) : null}

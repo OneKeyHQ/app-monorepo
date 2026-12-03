@@ -19,6 +19,7 @@ import type {
 } from './assetSelector';
 import type { INetworkAccount } from '../../types/account';
 import type { EDeriveAddressActionType } from '../../types/address';
+import type { IBinanceDepositSendContext } from '../../types/binanceDeposit';
 import type { IGasAccountScenario } from '../../types/fee';
 import type { IAccountHistoryTx } from '../../types/history';
 import type {
@@ -39,6 +40,11 @@ import type {
 } from '../../types/tx';
 import type { IZcashMemoEncoding } from '../utils/zcashMemo';
 import type { IWcPayPreBroadcastRecord } from '../walletConnect/payTypes';
+
+export type IPreActionsLifecycleEvent = {
+  attemptId: string;
+  status: 'started' | 'noSideEffect' | 'sideEffect' | 'unknown';
+};
 
 export enum EModalSignatureConfirmRoutes {
   TxDataInput = 'TxDataInput',
@@ -62,6 +68,10 @@ export enum EModalSignatureConfirmRoutes {
   LnurlAuth = 'LnurlAuth',
   WeblnSendPayment = 'WeblnSendPayment',
 }
+
+export type IPreSendActionContext = {
+  mayPayForPreSend?: boolean;
+};
 
 export type IModalSignatureConfirmParamList = {
   [EModalSignatureConfirmRoutes.TxSelectToken]: ITokenSelectorParamList;
@@ -103,6 +113,8 @@ export type IModalSignatureConfirmParamList = {
     isAllNetworks?: boolean;
     hasAcknowledgedCexDepositWarning?: boolean;
     localWalletSourcePool?: ITransferInfo['localWalletSourcePool'];
+    // Set when the recipient is the user's Binance deposit address.
+    binanceDeposit?: IBinanceDepositSendContext;
     onSuccess?: (txs: ISendTxOnSuccessData[]) => void;
     onFail?: (error: Error) => void;
     onCancel?: () => void;
@@ -125,8 +137,16 @@ export type IModalSignatureConfirmParamList = {
     onCancel?: () => void;
     onBeforeSend?: (params?: {
       preSendTx?: { txid: string; orderId?: string };
+      // The native amount a Max send carries once its fee is taken out here.
+      nativeMaxSendAmount?: string;
+      // The transactions as they are about to be signed.
+      unsignedTxs?: readonly IUnsignedTxPro[];
     }) => void | Promise<void>;
-    onBeforePreActions?: () => void | Promise<void>;
+    preserveBatchTxIds?: boolean;
+    onBeforePreActions?: (
+      context?: IPreSendActionContext,
+    ) => void | Promise<void>;
+    onPreActionsLifecycle?: (event: IPreActionsLifecycleEvent) => void;
     reviewQuoteValidUntil?: number;
     broadcastDeadline?: number;
     beforeBroadcastAction?: IPrimeInfiniBeforeBroadcastAction;
@@ -188,8 +208,16 @@ export type IModalSignatureConfirmParamList = {
     onCancel?: () => void;
     onBeforeSend?: (params?: {
       preSendTx?: { txid: string; orderId?: string };
+      // The native amount a Max send carries once its fee is taken out here.
+      nativeMaxSendAmount?: string;
+      // The transactions as they are about to be signed.
+      unsignedTxs?: readonly IUnsignedTxPro[];
     }) => void | Promise<void>;
-    onBeforePreActions?: () => void | Promise<void>;
+    preserveBatchTxIds?: boolean;
+    onBeforePreActions?: (
+      context?: IPreSendActionContext,
+    ) => void | Promise<void>;
+    onPreActionsLifecycle?: (event: IPreActionsLifecycleEvent) => void;
     reviewQuoteValidUntil?: number;
     broadcastDeadline?: number;
     beforeBroadcastAction?: IPrimeInfiniBeforeBroadcastAction;

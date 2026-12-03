@@ -25,6 +25,7 @@ import type {
   IColorTokens,
   IKeyOfIcons,
   ISizableTextProps,
+  IXStackProps,
 } from '@onekeyhq/components';
 import { LazyPopover } from '@onekeyhq/components/src/actions/LazyPopover';
 import { LazyTooltip } from '@onekeyhq/components/src/actions/LazyTooltip';
@@ -58,15 +59,32 @@ const TradingHoursTrigger = lazy(async () => {
 });
 
 const LeverageBadge = memo(
-  ({ leverage, compact }: { leverage: number; compact?: boolean }) => (
+  ({
+    leverage,
+    compact,
+    borderRadius = '$1',
+    minWidth,
+    textSize = 10,
+  }: {
+    leverage: number;
+    compact?: boolean;
+    borderRadius?: IXStackProps['borderRadius'];
+    minWidth?: IXStackProps['minWidth'];
+    textSize?: 9 | 10;
+  }) => (
     <XStack
-      borderRadius="$1"
+      borderRadius={borderRadius}
+      minWidth={minWidth}
       bg="$bgInfo"
       justifyContent="center"
       alignItems="center"
       px={compact ? '$1' : '$1.5'}
     >
-      <SizableText fontSize={10} color="$textInfo" lineHeight={16}>
+      <SizableText
+        fontSize={textSize}
+        color="$textInfo"
+        lineHeight={textSize === 9 ? 14 : 16}
+      >
         {leverage}x
       </SizableText>
     </XStack>
@@ -94,12 +112,14 @@ const PerpDexBadge = memo(
     height,
     testID,
     interactive = true,
+    borderRadius = '$1',
   }: {
     compact?: boolean;
     dexLabel?: string;
     height?: number;
     testID?: string;
     interactive?: boolean;
+    borderRadius?: IXStackProps['borderRadius'];
   }) => {
     const intl = useIntl();
     const descriptionId = getPerpDexDescriptionId(dexLabel);
@@ -117,7 +137,7 @@ const PerpDexBadge = memo(
     );
     const badge = (
       <XStack
-        borderRadius="$1"
+        borderRadius={borderRadius}
         bg="$bgInfo"
         justifyContent="center"
         alignItems="center"
