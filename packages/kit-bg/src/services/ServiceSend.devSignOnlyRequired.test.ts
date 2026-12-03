@@ -344,13 +344,8 @@ describe('ServiceSend devSignOnlyRequired broadcast decision', () => {
     jest.clearAllMocks();
   });
 
-  test('broadcasts no tx of a batch once the setting is turned off while signing', async () => {
-    const { service, vault, getDevSetting } = makeSendingService();
-    vault.signTransaction.mockImplementation(async ({ unsignedTx }) => {
-      // Turned off on another screen while the device waits for the user.
-      getDevSetting.mockResolvedValue(signOnlyOff);
-      return makeSignedTx(unsignedTx);
-    });
+  test('broadcasts no tx of a batch that stays sign-only', async () => {
+    const { service, vault } = makeSendingService();
 
     await sendForReal(service, {
       unsignedTxs: [makeUnsignedTx('tx-1'), makeUnsignedTx('tx-2')],
@@ -359,6 +354,27 @@ describe('ServiceSend devSignOnlyRequired broadcast decision', () => {
 
     expect(vault.signTransaction).toHaveBeenCalledTimes(2);
     expect(vault.refreshUnsignedTxBeforeBatchSign).toHaveBeenCalledTimes(1);
+    expect(vault.broadcastTransaction).not.toHaveBeenCalled();
+  });
+
+  // A caller that marks what it sent (TRON bulk send, chunk by chunk) must
+  // not hear of a success: the tx is neither a finished test nor on chain.
+  test('fails without broadcasting once the setting is turned off while signing', async () => {
+    const { service, vault, getDevSetting } = makeSendingService();
+    vault.signTransaction.mockImplementation(async ({ unsignedTx }) => {
+      // Turned off on another screen while the device waits for the user.
+      getDevSetting.mockResolvedValue(signOnlyOff);
+      return makeSignedTx(unsignedTx);
+    });
+
+    await expect(
+      sendForReal(service, {
+        unsignedTxs: [makeUnsignedTx('tx-1'), makeUnsignedTx('tx-2')],
+        devSignOnlyRequired: true,
+      }),
+    ).rejects.toThrow('It was not sent');
+
+    expect(vault.signTransaction).toHaveBeenCalledTimes(1);
     expect(vault.broadcastTransaction).not.toHaveBeenCalled();
   });
 
@@ -380,10 +396,12 @@ describe('ServiceSend devSignOnlyRequired broadcast decision', () => {
       .mockResolvedValueOnce(signOnlyDevSetting)
       .mockResolvedValue(signOnlyOff);
 
-    await sendForReal(service, {
-      unsignedTxs: [unsignedTx],
-      devSignOnlyRequired: true,
-    });
+    await expect(
+      sendForReal(service, {
+        unsignedTxs: [unsignedTx],
+        devSignOnlyRequired: true,
+      }),
+    ).rejects.toThrow('It was not sent');
 
     expect(vault.broadcastTransaction).not.toHaveBeenCalled();
   });

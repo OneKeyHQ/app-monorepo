@@ -1703,8 +1703,8 @@ class ServiceSend extends ServiceBase {
         hasEarlierAmbiguousAttempt?: boolean;
         // Set by the batch loop for a request the confirm page let through
         // on the terms that nothing is broadcast: no payload of this call,
-        // newly signed or stored, goes out, whatever the developer setting
-        // reads by the time the signature is back.
+        // newly signed or stored, goes out, and the call fails when the
+        // developer setting no longer holds once the signature is back.
         devSignOnlyRequired?: IBatchSignTransactionParamsBase['devSignOnlyRequired'];
       },
   ): Promise<
@@ -1998,12 +1998,18 @@ class ServiceSend extends ServiceBase {
     const isAlwaysSignOnlySendTxConfigured = Boolean(
       devSetting?.settings?.alwaysSignOnlySendTx,
     );
-    // The setting is read after the signing, which can take as long as the
-    // user needs. A request admitted as sign-only stays one even when the
-    // setting was turned off in the meantime.
     const alwaysSignOnlySendTxInDev =
-      Boolean(devSignOnlyRequired) ||
-      (isDevModeEnabled && isAlwaysSignOnlySendTxConfigured);
+      isDevModeEnabled && isAlwaysSignOnlySendTxConfigured;
+    // The setting is read after the signing, which can take as long as the
+    // user needs. A request admitted as sign-only is not broadcast when the
+    // setting was turned off in the meantime, and it is no success either:
+    // a caller that marks what it sent would count a tx that is neither a
+    // finished test nor on chain.
+    if (devSignOnlyRequired && !alwaysSignOnlySendTxInDev) {
+      throw new OneKeyLocalError(
+        'Developer sign-only was turned off while this transaction was being signed. It was not sent.',
+      );
+    }
     const broadcastSkipReason = alwaysSignOnlySendTxInDev
       ? 'alwaysSignOnlySendTx'
       : staticBroadcastSkipReason;
