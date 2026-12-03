@@ -1889,6 +1889,104 @@ describe('TradingViewNativeContainer', () => {
       }),
     );
   });
+
+  describe('a sub-indicator shown in two panes', () => {
+    const marketSource = {
+      kind: 'market',
+      networkId: 'evm--1',
+      tokenAddress: '0xabc',
+      symbol: 'TOKEN',
+      realtime: 'disabled',
+    } as const;
+
+    beforeEach(() => {
+      mockInitialIndicatorSettings = {
+        ...createTradingViewNativeIndicatorSettings(),
+        subIndicators: [
+          {
+            active: true,
+            id: 'MACD',
+            lines: {},
+            parameters: {},
+            transparency: 0,
+          },
+          {
+            active: true,
+            id: 'MACD',
+            instanceId: 'MACD#2',
+            lines: {},
+            parameters: { fastPeriod: 5 },
+            transparency: 0,
+          },
+        ],
+      };
+    });
+
+    it('draws each pane with its own settings and opens the pressed one on desktop', () => {
+      render(
+        <TradingViewNativeContainer
+          source={marketSource}
+          nativeControlsLayoutMode="desktop"
+        />,
+      );
+
+      const chartProps = mockTradingViewNativeChart.mock.calls.at(
+        -1,
+      )?.[0] as ITradingViewNativeChartProps;
+      expect(
+        chartProps.subIndicatorPanes?.map(
+          ({ indicator, inputValues, instanceId }) => [
+            indicator,
+            instanceId,
+            inputValues.fastPeriod,
+          ],
+        ),
+      ).toEqual([
+        ['MACD', 'MACD', 12],
+        ['MACD', 'MACD#2', 5],
+      ]);
+
+      act(() => chartProps.onSubIndicatorSettingsPress('MACD', 'MACD#2'));
+
+      const dialogOptions = mockShowTradingViewNativeIndicatorSettingsDialog
+        .mock.lastCall?.[0] as {
+        displayMode: string;
+        initialIndicatorId?: string;
+        value: { indicators: { id: string; instanceOf?: string }[] };
+      };
+      expect(dialogOptions.displayMode).toBe('full');
+      expect(dialogOptions.initialIndicatorId).toBe('MACD#2');
+      expect(
+        dialogOptions.value.indicators.find(({ id }) => id === 'MACD#2'),
+      ).toMatchObject({ instanceOf: 'MACD' });
+    });
+
+    it('counts both panes and edits the indicator itself on mobile', () => {
+      const onSubIndicatorCountChange = jest.fn();
+      render(
+        <TradingViewNativeContainer
+          source={marketSource}
+          nativeControlsLayoutMode="mobile"
+          onNativeSubIndicatorCountChange={onSubIndicatorCountChange}
+        />,
+      );
+      expect(onSubIndicatorCountChange).toHaveBeenLastCalledWith(2);
+
+      const chartProps = mockTradingViewNativeChart.mock.calls.at(
+        -1,
+      )?.[0] as ITradingViewNativeChartProps;
+      act(() => chartProps.onSubIndicatorSettingsPress('MACD', 'MACD#2'));
+
+      // The mobile editor has one entry per indicator.
+      expect(mockPushModal).toHaveBeenCalledWith('MarketModal', {
+        screen: 'MarketIndicatorSettings',
+        params: { storageNamespace: 'market', indicatorId: 'MACD' },
+      });
+      expect(
+        mockShowTradingViewNativeIndicatorSettingsDialog,
+      ).not.toHaveBeenCalled();
+    });
+  });
   it('starts without indicators and updates series from indicator controls', () => {
     mockDataState = { status: 'live' };
     mockPoints = Array.from({ length: 25 }, (_, index) => ({

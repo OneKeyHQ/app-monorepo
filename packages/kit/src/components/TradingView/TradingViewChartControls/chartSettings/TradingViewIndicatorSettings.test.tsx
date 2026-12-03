@@ -2,6 +2,7 @@
 
 import { act, render } from '@testing-library/react';
 
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { createPromiseTarget } from '@onekeyhq/shared/src/utils/promiseUtils';
 
 import { TradingViewIndicatorSettings } from './TradingViewIndicatorSettings';
@@ -12,6 +13,8 @@ import type { ITradingViewIndicatorSettingsValue } from './TradingViewSettingsMo
 type IMockIndicatorSettingsDialogProps = {
   displayMode: 'focused' | 'full';
   maxActiveSubIndicatorCount: number | null;
+  onAddIndicatorInstance?: (indicatorId: string) => void;
+  onRemoveIndicatorInstance?: (indicatorId: string) => void;
   onConfirm?: () => boolean | Promise<boolean>;
   onReset: () => void;
   onToggleIndicator: (indicatorId: string, active: boolean) => void;
@@ -287,5 +290,174 @@ describe('TradingViewIndicatorSettings', () => {
       active: true,
     });
     expect(preservedTarget).toEqual(preservedIndicator);
+  });
+
+  function getFirstSubIndicatorId() {
+    const target = createTradingViewIndicatorSettingsValue().indicators.find(
+      (indicator) => indicator.scope === 'sub',
+    );
+    if (!target) {
+      throw new OneKeyLocalError('Expected a sub-indicator');
+    }
+    return target.id;
+  }
+
+  function createValueWithFirstSubIndicator(active: boolean) {
+    const value = createTradingViewIndicatorSettingsValue();
+    const targetId = getFirstSubIndicatorId();
+    value.indicators.forEach((indicator) => {
+      if (indicator.scope === 'sub') {
+        indicator.active = active && indicator.id === targetId;
+      }
+    });
+    return { targetId, value };
+  }
+
+  const getInstanceIds = (targetId: string) =>
+    getIndicatorDialogProps()
+      .value.indicators.filter(
+        ({ id, instanceOf }) => (instanceOf ?? id) === targetId,
+      )
+      .map(({ id }) => id);
+
+  it('adds instances only for an owner that enables them', () => {
+    const { value } = createValueWithFirstSubIndicator(true);
+    const { rerender } = render(<TradingViewIndicatorSettings value={value} />);
+    expect(getIndicatorDialogProps().onAddIndicatorInstance).toBeUndefined();
+    expect(getIndicatorDialogProps().onRemoveIndicatorInstance).toBeUndefined();
+
+    rerender(
+      <TradingViewIndicatorSettings enableIndicatorInstances value={value} />,
+    );
+    expect(getIndicatorDialogProps().onAddIndicatorInstance).toBeDefined();
+    expect(getIndicatorDialogProps().onRemoveIndicatorInstance).toBeDefined();
+  });
+
+  it('turns an indicator on before adding another instance of it', async () => {
+    const { targetId, value } = createValueWithFirstSubIndicator(false);
+    const onConfirm = jest.fn();
+    render(
+      <TradingViewIndicatorSettings
+        enableIndicatorInstances
+        maxActiveSubIndicatorCount={null}
+        onConfirm={onConfirm}
+        value={value}
+      />,
+    );
+
+    // The indicator's own pane comes first.
+    act(() => getIndicatorDialogProps().onAddIndicatorInstance?.(targetId));
+    expect(getInstanceIds(targetId)).toEqual([targetId]);
+    expect(
+      getIndicatorDialogProps().value.indicators.find(
+        ({ id }) => id === targetId,
+      )?.active,
+    ).toBe(true);
+    expect(getIndicatorDialogProps().selectedIndicatorId).toBe(targetId);
+
+    // Then every press adds one more.
+    act(() => getIndicatorDialogProps().onAddIndicatorInstance?.(targetId));
+    expect(getInstanceIds(targetId)).toEqual([targetId, `${targetId}#2`]);
+    expect(getIndicatorDialogProps().selectedIndicatorId).toBe(`${targetId}#2`);
+    expect(getIndicatorDialogProps().selectedIndicatorScope).toBe('sub');
+    expect(getActiveSubIndicatorCount(getIndicatorDialogProps().value)).toBe(2);
+
+    await act(async () => {
+      await getIndicatorDialogProps().onConfirm?.();
+    });
+    const confirmed = onConfirm.mock
+      .calls[0][0] as ITradingViewIndicatorSettingsValue;
+    expect(
+      confirmed.indicators.find(({ id }) => id === `${targetId}#2`),
+    ).toMatchObject({ active: true, instanceOf: targetId });
+  });
+
+  it('keeps a new instance when it reaches the active sub-indicator limit', () => {
+    render(
+      <TradingViewIndicatorSettings
+        enableIndicatorInstances
+        maxActiveSubIndicatorCount={4}
+        value={createSettingsWithFiveActiveSubIndicators()}
+      />,
+    );
+    const targetId = getFirstSubIndicatorId();
+    expect(getActiveSubIndicatorCount(getIndicatorDialogProps().value)).toBe(4);
+
+    act(() => getIndicatorDialogProps().onAddIndicatorInstance?.(targetId));
+    act(() => getIndicatorDialogProps().onAddIndicatorInstance?.(targetId));
+
+    const { value } = getIndicatorDialogProps();
+    const instance = value.indicators.find(
+      ({ instanceOf }) => instanceOf === targetId,
+    );
+    expect(getActiveSubIndicatorCount(value)).toBe(4);
+    // The latest one turned on stays; an earlier one makes room for it.
+    expect(instance?.active).toBe(true);
+  });
+
+  it('moves the selection up when the selected instance is removed', () => {
+    const { targetId, value } = createValueWithFirstSubIndicator(true);
+    render(
+      <TradingViewIndicatorSettings
+        enableIndicatorInstances
+        maxActiveSubIndicatorCount={null}
+        value={value}
+      />,
+    );
+    act(() => getIndicatorDialogProps().onAddIndicatorInstance?.(targetId));
+    act(() => getIndicatorDialogProps().onAddIndicatorInstance?.(targetId));
+    expect(getInstanceIds(targetId)).toEqual([
+      targetId,
+      `${targetId}#2`,
+      `${targetId}#3`,
+    ]);
+    expect(getIndicatorDialogProps().selectedIndicatorId).toBe(`${targetId}#3`);
+
+    act(() =>
+      getIndicatorDialogProps().onRemoveIndicatorInstance?.(`${targetId}#3`),
+    );
+    expect(getInstanceIds(targetId)).toEqual([targetId, `${targetId}#2`]);
+    expect(getIndicatorDialogProps().selectedIndicatorId).toBe(`${targetId}#2`);
+
+    // Removing one that is not selected leaves the selection alone.
+    act(() => getIndicatorDialogProps().onAddIndicatorInstance?.(targetId));
+    act(() =>
+      getIndicatorDialogProps().onRemoveIndicatorInstance?.(`${targetId}#2`),
+    );
+    expect(getInstanceIds(targetId)).toEqual([targetId, `${targetId}#3`]);
+    expect(getIndicatorDialogProps().selectedIndicatorId).toBe(`${targetId}#3`);
+  });
+
+  it('drops added instances on a full reset', async () => {
+    const { targetId, value } = createValueWithFirstSubIndicator(true);
+    const onConfirm = jest.fn();
+    render(
+      <TradingViewIndicatorSettings
+        enableIndicatorInstances
+        maxActiveSubIndicatorCount={null}
+        onConfirm={onConfirm}
+        value={value}
+      />,
+    );
+    act(() => getIndicatorDialogProps().onAddIndicatorInstance?.(targetId));
+    expect(getInstanceIds(targetId)).toHaveLength(2);
+
+    await act(async () => {
+      getIndicatorDialogProps().onReset();
+      await Promise.resolve();
+    });
+
+    expect(getInstanceIds(targetId)).toEqual([targetId]);
+    expect(
+      (
+        onConfirm.mock.calls[0][0] as ITradingViewIndicatorSettingsValue
+      ).indicators.some(({ instanceOf }) => instanceOf !== undefined),
+    ).toBe(false);
+    // The removed entry was selected; a listed one takes its place.
+    expect(
+      getIndicatorDialogProps().value.indicators.some(
+        ({ id }) => id === getIndicatorDialogProps().selectedIndicatorId,
+      ),
+    ).toBe(true);
   });
 });

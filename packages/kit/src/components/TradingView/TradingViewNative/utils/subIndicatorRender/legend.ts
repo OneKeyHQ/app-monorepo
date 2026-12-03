@@ -42,6 +42,8 @@ export interface ITradingViewNativeSubIndicatorLegendHitRegion {
   /** The compared symbol of a compare pane. */
   compareKey?: string;
   indicator: ITradingViewNativeSubIndicatorPaneIndicator;
+  /** The pane the legend belongs to; panes of one indicator share the rest. */
+  instanceId: string;
   rect: ITradingViewNativeLegendRect;
 }
 
@@ -264,11 +266,16 @@ export function getTradingViewNativeSubIndicatorLegendHitRegions({
       ? { compareKey: paneLayout.pane.compareKey }
       : {}),
     indicator: paneLayout.pane.indicator,
+    instanceId: paneLayout.pane.instanceId,
     rect: hitRect,
   }));
 }
 
-export function getTradingViewNativeSubIndicatorLegendIndicatorAtPoint({
+/**
+ * The indicator pane whose legend is under the point. Several panes can show
+ * the same indicator, so the pane tells which one's settings to open.
+ */
+export function getTradingViewNativeSubIndicatorLegendPaneAtPoint({
   regions,
   x,
   y,
@@ -283,7 +290,7 @@ export function getTradingViewNativeSubIndicatorLegendIndicatorAtPoint({
     return null;
   }
   for (const region of regions) {
-    const { indicator, rect } = region;
+    const { indicator, instanceId, rect } = region;
     if (
       indicator !== 'COMPARE' &&
       x >= rect.x &&
@@ -291,7 +298,7 @@ export function getTradingViewNativeSubIndicatorLegendIndicatorAtPoint({
       y >= rect.y &&
       y <= rect.y + rect.height
     ) {
-      return indicator;
+      return { indicator, instanceId };
     }
   }
   return null;

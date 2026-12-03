@@ -7,7 +7,15 @@ import {
   createTradingViewNativeIndicatorSettings,
 } from '@onekeyhq/shared/types/tradingViewNative';
 
-import { updateTradingViewSettingsMockIndicatorParameter } from '../TradingViewChartControls/chartSettings/TradingViewSettingsMockState';
+import { addTradingViewIndicatorInstance } from '../TradingViewChartControls/chartSettings/TradingViewIndicatorInstances';
+import {
+  toggleTradingViewSettingsMockLine,
+  updateTradingViewSettingsMockIndicatorOpacity,
+  updateTradingViewSettingsMockIndicatorOpacityColor,
+  updateTradingViewSettingsMockIndicatorParameter,
+  updateTradingViewSettingsMockLineColor,
+  updateTradingViewSettingsMockLineStyle,
+} from '../TradingViewChartControls/chartSettings/TradingViewSettingsMockState';
 
 import {
   createTradingViewNativeIndicatorSettingsValue,
@@ -25,7 +33,15 @@ import {
   TRADING_VIEW_NATIVE_INDICATORS,
   TRADING_VIEW_NATIVE_SUB_INDICATORS,
 } from './utils/chartIndicators';
+import { TRADING_VIEW_NATIVE_REFERENCE_CANDLES } from './utils/chartIndicators/referenceCandles.fixture';
 import { buildTradingViewNativeIndicatorSeries } from './utils/chartIndicators/series';
+import {
+  buildTradingViewNativeSubIndicatorRenderPanes,
+  calculateTradingViewNativeSubIndicatorsWithCache,
+  createTradingViewNativeSubIndicatorCalculationCache,
+  getTradingViewNativeSubIndicatorDefinition,
+  resolveTradingViewNativeSubIndicatorInstance,
+} from './utils/subIndicatorRender';
 
 describe('indicatorSettingsAdapter', () => {
   it('builds settings only for indicators supported by the native renderer', () => {
@@ -727,4 +743,400 @@ describe('indicatorSettingsAdapter', () => {
       squeezeMomentum.lines.find((line) => line.id === 'plot:squeeze'),
     ).toMatchObject({ showColor: false, showStyle: false });
   });
+});
+
+describe('indicatorSettingsAdapter sub-indicator instances', () => {
+  const storedMacd = (
+    patch: Partial<
+      ITradingViewNativeIndicatorSettings['subIndicators'][number]
+    > = {},
+  ): ITradingViewNativeIndicatorSettings['subIndicators'][number] => ({
+    active: true,
+    id: 'MACD',
+    lines: {},
+    parameters: {},
+    transparency: 0,
+    ...patch,
+  });
+  const settingsWith = (
+    subIndicators: ITradingViewNativeIndicatorSettings['subIndicators'],
+  ): ITradingViewNativeIndicatorSettings => ({
+    ...createTradingViewNativeIndicatorSettings(),
+    subIndicators,
+  });
+  const twoMacdSettings = settingsWith([
+    storedMacd(),
+    storedMacd({
+      instanceId: 'MACD#2',
+      parameters: { fastPeriod: 5, signalPeriod: 5, slowPeriod: 35 },
+    }),
+  ]);
+
+  it('lists an added instance after its indicator with its own settings', () => {
+    const value = getTradingViewNativeIndicatorSettingsValue(twoMacdSettings);
+    const subIds = value.indicators
+      .filter((indicator) => indicator.scope === 'sub')
+      .map((indicator) => indicator.id);
+
+    expect(subIds.slice(0, 4)).toEqual(['VOL', 'MACD', 'MACD#2', 'KDJ']);
+    expect(subIds).toHaveLength(TRADING_VIEW_NATIVE_SUB_INDICATORS.length + 1);
+    const [macd, secondMacd] = value.indicators.filter(
+      (indicator) => indicator.label === 'MACD',
+    );
+    expect(macd.instanceOf).toBeUndefined();
+    expect(secondMacd).toMatchObject({
+      active: true,
+      id: 'MACD#2',
+      instanceOf: 'MACD',
+      title: macd.title,
+    });
+    expect(macd.parameters?.map(({ value: period }) => period)).toEqual([
+      12, 26, 9,
+    ]);
+    expect(secondMacd.parameters?.map(({ value: period }) => period)).toEqual([
+      5, 35, 5,
+    ]);
+  });
+
+  it('gives every instance a pane of its own', () => {
+    const instances =
+      getTradingViewNativeSubIndicatorInstances(twoMacdSettings);
+
+    expect(
+      instances.map(({ id, indicator, settings }) => ({
+        id,
+        indicator,
+        inputs: settings?.inputs,
+      })),
+    ).toEqual([
+      {
+        id: 'MACD',
+        indicator: 'MACD',
+        inputs: { fastPeriod: 12, signalPeriod: 9, slowPeriod: 26 },
+      },
+      {
+        id: 'MACD#2',
+        indicator: 'MACD',
+        inputs: { fastPeriod: 5, signalPeriod: 5, slowPeriod: 35 },
+      },
+    ]);
+  });
+
+  it('keeps instances through an edit of the settings', () => {
+    const value = updateTradingViewSettingsMockIndicatorParameter(
+      getTradingViewNativeIndicatorSettingsValue(twoMacdSettings),
+      'MACD#2',
+      'fastPeriod',
+      8,
+    );
+    const saved = getTradingViewNativeIndicatorSettings(value);
+    const macdEntries = saved.subIndicators.filter(({ id }) => id === 'MACD');
+
+    expect(
+      macdEntries.map(({ instanceId, parameters }) => ({
+        fastPeriod: parameters.fastPeriod,
+        instanceId,
+      })),
+    ).toEqual([
+      { fastPeriod: 12, instanceId: undefined },
+      { fastPeriod: 8, instanceId: 'MACD#2' },
+    ]);
+    // The first entry has no instance id at all, as before instances.
+    expect(macdEntries[0]).not.toHaveProperty('instanceId');
+    expect(
+      getTradingViewNativeIndicatorSettingsValue(saved).indicators.map(
+        ({ id }) => id,
+      ),
+    ).toEqual(value.indicators.map(({ id }) => id));
+  });
+
+  it('drops stored instances it cannot tell apart from an indicator', () => {
+    const normalized = normalizeTradingViewNativeIndicatorSettings({
+      schemaVersion: TRADING_VIEW_NATIVE_INDICATOR_SETTINGS_SCHEMA_VERSION,
+      mainIndicators: [
+        {
+          active: true,
+          id: 'MA',
+          instanceId: 'MA#2',
+          lines: {},
+          parameters: {},
+          transparency: 0,
+        },
+      ],
+      subIndicators: [
+        storedMacd(),
+        storedMacd({ instanceId: 'MACD#2' }),
+        // Reads as the KDJ indicator's own entry.
+        storedMacd({ instanceId: 'KDJ' }),
+        storedMacd({ instanceId: '' }),
+        storedMacd({ instanceId: 'x'.repeat(65) }),
+        { ...storedMacd(), instanceId: 2 },
+      ],
+    });
+
+    expect(normalized.mainIndicators).toEqual([]);
+    expect(
+      normalized.subIndicators.map(({ instanceId }) => instanceId),
+    ).toEqual([undefined, 'MACD#2']);
+  });
+
+  it('shows one pane for an instance id stored twice', () => {
+    const settings = settingsWith([
+      storedMacd(),
+      storedMacd({ instanceId: 'MACD#2', parameters: { fastPeriod: 5 } }),
+      storedMacd({ instanceId: 'MACD#2', parameters: { fastPeriod: 7 } }),
+    ]);
+
+    expect(
+      getTradingViewNativeSubIndicatorInstances(settings).map(
+        ({ id, settings: instanceSettings }) => [
+          id,
+          instanceSettings?.inputs?.fastPeriod,
+        ],
+      ),
+    ).toEqual([
+      ['MACD', 12],
+      ['MACD#2', 5],
+    ]);
+  });
+
+  it('turns every instance off with its indicator and only its own pane back on', () => {
+    const off = updateTradingViewNativeIndicatorActiveState({
+      active: false,
+      indicator: 'MACD',
+      settings: twoMacdSettings,
+    });
+    expect(getTradingViewNativeSubIndicatorInstances(off)).toEqual([]);
+    // The hidden instance keeps its settings for when it is shown again.
+    expect(
+      off.subIndicators.find(({ instanceId }) => instanceId === 'MACD#2'),
+    ).toMatchObject({
+      active: false,
+      parameters: { fastPeriod: 5, signalPeriod: 5, slowPeriod: 35 },
+    });
+
+    const on = updateTradingViewNativeIndicatorActiveState({
+      active: true,
+      indicator: 'MACD',
+      settings: off,
+    });
+    expect(
+      getTradingViewNativeSubIndicatorInstances(on).map(({ id }) => id),
+    ).toEqual(['MACD']);
+  });
+
+  it('reads an indicator as on while only an added instance is shown', () => {
+    const settings = settingsWith([
+      storedMacd({ active: false }),
+      storedMacd({ instanceId: 'MACD#2' }),
+    ]);
+
+    // Already on: turning it on again must not add the indicator's own pane.
+    expect(
+      updateTradingViewNativeIndicatorActiveState({
+        active: true,
+        indicator: 'MACD',
+        settings,
+      }),
+    ).toBe(settings);
+    expect(
+      getTradingViewNativeSubIndicatorInstances(
+        updateTradingViewNativeIndicatorActiveState({
+          active: false,
+          indicator: 'MACD',
+          settings,
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it('counts every pane against the limit on new activations', () => {
+    const blocked = updateTradingViewNativeIndicatorActiveState({
+      active: true,
+      indicator: 'RSI',
+      maxSelectableSubIndicatorCount: 2,
+      settings: twoMacdSettings,
+    });
+
+    expect(
+      getTradingViewNativeSubIndicatorInstances(blocked).map(({ id }) => id),
+    ).toEqual(['MACD', 'MACD#2']);
+  });
+
+  it('keeps the instances of an indicator that stays selected', () => {
+    const settings = settingsWith([
+      storedMacd({ active: false }),
+      storedMacd({ instanceId: 'MACD#2' }),
+    ]);
+    const reconciled = reconcileTradingViewNativeIndicatorActiveState({
+      activeIndicatorValues: new Set(['MACD', 'RSI']),
+      replaceMainIndicators: false,
+      replaceSubIndicators: true,
+      settings,
+    });
+
+    expect(
+      getTradingViewNativeSubIndicatorInstances(reconciled).map(({ id }) => id),
+    ).toEqual(['MACD#2', 'RSI']);
+  });
+
+  it('hides every instance of a deselected indicator and shows only the own pane of a selected one', () => {
+    const deselected = reconcileTradingViewNativeIndicatorActiveState({
+      activeIndicatorValues: new Set(['RSI']),
+      replaceMainIndicators: false,
+      replaceSubIndicators: true,
+      settings: twoMacdSettings,
+    });
+    expect(
+      getTradingViewNativeSubIndicatorInstances(deselected).map(({ id }) => id),
+    ).toEqual(['RSI']);
+
+    const selectedAgain = reconcileTradingViewNativeIndicatorActiveState({
+      activeIndicatorValues: new Set(['MACD', 'RSI']),
+      replaceMainIndicators: false,
+      replaceSubIndicators: true,
+      settings: deselected,
+    });
+    expect(
+      getTradingViewNativeSubIndicatorInstances(selectedAgain).map(
+        ({ id }) => id,
+      ),
+    ).toEqual(['MACD', 'RSI']);
+  });
+});
+
+describe('indicatorSettingsAdapter instances of every sub-indicator', () => {
+  const buildPanes = (settings: ITradingViewNativeIndicatorSettings) =>
+    buildTradingViewNativeSubIndicatorRenderPanes(
+      calculateTradingViewNativeSubIndicatorsWithCache({
+        cache: createTradingViewNativeSubIndicatorCalculationCache(),
+        instances: getTradingViewNativeSubIndicatorInstances(settings).map(
+          resolveTradingViewNativeSubIndicatorInstance,
+        ),
+        points: TRADING_VIEW_NATIVE_REFERENCE_CANDLES,
+      }),
+    );
+
+  it.each(TRADING_VIEW_NATIVE_SUB_INDICATORS)(
+    'keeps every setting of a second %s apart from the first',
+    (indicator) => {
+      const defaults = createTradingViewNativeIndicatorSettingsValue();
+      const shown = {
+        ...defaults,
+        indicators: defaults.indicators.map((item) =>
+          item.id === indicator ? { ...item, active: true } : item,
+        ),
+      };
+      const firstBefore = shown.indicators.find(({ id }) => id === indicator);
+      const added = addTradingViewIndicatorInstance({
+        defaultState: defaults,
+        indicatorId: indicator,
+        state: shown,
+      });
+      if (!added || !firstBefore) {
+        throw new OneKeyLocalError(`Expected a second ${indicator}`);
+      }
+      const { instanceId } = added;
+      const template = added.state.indicators.find(
+        ({ id }) => id === instanceId,
+      );
+      if (!template) {
+        throw new OneKeyLocalError(`Expected the second ${indicator}`);
+      }
+
+      // Change everything the second instance has: each parameter, each
+      // line's color, width and visibility, and the opacity with its colors.
+      let edited = added.state;
+      for (const parameter of template.parameters ?? []) {
+        const step = parameter.step ?? 1;
+        const raised = parameter.value + step;
+        edited = updateTradingViewSettingsMockIndicatorParameter(
+          edited,
+          instanceId,
+          parameter.id,
+          parameter.max !== undefined && raised > parameter.max
+            ? parameter.value - step
+            : raised,
+        );
+      }
+      for (const line of template.lines) {
+        edited = updateTradingViewSettingsMockLineColor(
+          edited,
+          instanceId,
+          line.id,
+          '#123456',
+        );
+        edited = updateTradingViewSettingsMockLineStyle(
+          edited,
+          instanceId,
+          line.id,
+          line.style === 'bold' ? 'medium' : 'bold',
+        );
+        edited = toggleTradingViewSettingsMockLine(
+          edited,
+          instanceId,
+          line.id,
+          !line.enabled,
+        );
+      }
+      edited = updateTradingViewSettingsMockIndicatorOpacity(
+        edited,
+        instanceId,
+        37,
+      );
+      edited = updateTradingViewSettingsMockIndicatorOpacityColor(
+        edited,
+        instanceId,
+        'up',
+        '#abcdef',
+      );
+      const secondEdited = edited.indicators.find(
+        ({ id }) => id === instanceId,
+      );
+
+      // Saved and read back: the first is as it was, the second as edited.
+      const saved = getTradingViewNativeIndicatorSettings(edited);
+      const reread = getTradingViewNativeIndicatorSettingsValue(saved);
+      const first = reread.indicators.find(({ id }) => id === indicator);
+      const second = reread.indicators.find(({ id }) => id === instanceId);
+      expect(first).toEqual(firstBefore);
+      expect(second).toEqual(secondEdited);
+      expect(second?.instanceOf).toBe(indicator);
+      second?.parameters?.forEach((parameter, index) => {
+        expect(parameter.value).not.toBe(first?.parameters?.[index].value);
+      });
+      second?.lines.forEach((line, index) => {
+        expect(line.color).toBe('#123456');
+        expect(line.enabled).toBe(!first?.lines[index].enabled);
+        expect(line.style).not.toBe(first?.lines[index].style);
+      });
+
+      // On the chart: two panes, the first drawn exactly as when it is alone.
+      const [paneAlone] = buildPanes(
+        getTradingViewNativeIndicatorSettings(shown),
+      );
+      const panes = buildPanes(saved);
+      expect(panes.map((pane) => [pane.indicator, pane.instanceId])).toEqual([
+        [indicator, indicator],
+        [indicator, instanceId],
+      ]);
+      expect(panes[0]).toEqual(paneAlone);
+      const numericInputs = getTradingViewNativeSubIndicatorDefinition(
+        indicator,
+      ).inputs.filter(
+        (input) => input.type === 'float' || input.type === 'integer',
+      );
+      numericInputs.forEach((input) => {
+        expect(panes[1].inputValues[input.id]).not.toBe(
+          panes[0].inputValues[input.id],
+        );
+      });
+      panes[1].series.forEach((series, index) => {
+        expect(series.style.visible).toBe(
+          !panes[0].series[index].style.visible,
+        );
+        expect(series.key).not.toBe(panes[0].series[index].key);
+      });
+    },
+  );
 });

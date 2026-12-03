@@ -68,7 +68,7 @@ import {
 import {
   getTradingViewNativeSubIndicatorAxisLabel,
   getTradingViewNativeSubIndicatorLegendCompareRegionAtPoint,
-  getTradingViewNativeSubIndicatorLegendIndicatorAtPoint,
+  getTradingViewNativeSubIndicatorLegendPaneAtPoint,
   getTradingViewNativeSubIndicatorValueRange,
   getTradingViewNativeVisibleSubIndicatorPaneCount,
 } from '../utils/subIndicatorRender';
@@ -156,7 +156,10 @@ interface IPointerPanDragState {
   startClientX: number;
   startClientY: number;
   startOffset: number;
-  subIndicatorSettingsTarget: ITradingViewNativeSubIndicator | null;
+  subIndicatorSettingsTarget: {
+    indicator: ITradingViewNativeSubIndicator;
+    instanceId: string;
+  } | null;
   zoomScale: number;
 }
 
@@ -1323,7 +1326,7 @@ export const TradingViewNativeChart = memo(
         const x = event.clientX - canvasRect.left;
         const y = event.clientY - canvasRect.top;
         const subIndicatorSettingsTarget =
-          getTradingViewNativeSubIndicatorLegendIndicatorAtPoint({
+          getTradingViewNativeSubIndicatorLegendPaneAtPoint({
             regions: subIndicatorLegendHitRegionsRef.current,
             x,
             y,
@@ -1517,7 +1520,7 @@ export const TradingViewNativeChart = memo(
           }
         }
         event.currentTarget.style.cursor =
-          getTradingViewNativeSubIndicatorLegendIndicatorAtPoint({
+          getTradingViewNativeSubIndicatorLegendPaneAtPoint({
             regions: subIndicatorLegendHitRegionsRef.current,
             x: event.clientX - canvasRect.left,
             y: event.clientY - canvasRect.top,
@@ -1591,7 +1594,10 @@ export const TradingViewNativeChart = memo(
           shouldOpenSubIndicatorSettings &&
           dragState.subIndicatorSettingsTarget
         ) {
-          onSubIndicatorSettingsPress(dragState.subIndicatorSettingsTarget);
+          onSubIndicatorSettingsPress(
+            dragState.subIndicatorSettingsTarget.indicator,
+            dragState.subIndicatorSettingsTarget.instanceId,
+          );
         }
       },
       [
