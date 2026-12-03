@@ -1,48 +1,48 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type {
   CSSProperties,
+  KeyboardEvent as ReactKeyboardEvent,
   PointerEvent as ReactPointerEvent,
+  TouchEvent as ReactTouchEvent,
   RefObject,
 } from 'react';
 
 import { DRAG_CLONE_Z_INDEX } from '@onekeyhq/shared/src/consts/zIndexConsts';
 
-const DRAG_ACTIVATION_DISTANCE_PX = 5;
-const AUTOSCROLL_EDGE_PX = 40;
-const AUTOSCROLL_MAX_SPEED_PX = 14;
-const SIBLING_TRANSITION = 'transform 150ms cubic-bezier(0.2, 0, 0, 1)';
-
-export const DRAG_HANDLE_DATA_ATTR = 'data-sortable-drag-handle';
+const ACTIVATION_DISTANCE = 5;
+const TOUCH_HOLD_MS = 120;
+const AUTOSCROLL_EDGE = 40;
+const AUTOSCROLL_SPEED = 14;
+const HANDLE = '[data-sortable-drag-handle="true"]';
+const INTERACTIVE =
+  'a[href],button,input,select,textarea,[contenteditable="true"]';
 
 type IAxis = 'vertical' | 'horizontal';
-
-type IItemRect = {
-  index: number;
-  start: number;
-  size: number;
-  center: number;
-};
-
-type IActiveDragState = {
-  sourceIndex: number;
-  targetIndex: number;
+type IPoint = { x: number; y: number };
+type IItemRect = { index: number; start: number; end: number };
+type IProjection = {
+  from: number;
+  to: number;
   offset: number;
-  itemSize: number;
+  siblingOffset: number;
 };
 
-type IDragSession = {
-  pointerId: number;
-  sourceIndex: number;
-  startClientX: number;
-  startClientY: number;
-  currentClientX: number;
-  currentClientY: number;
-  startScrollOffset: number;
-  active: boolean;
-  targetIndex: number;
-  itemSize: number;
-  rects: IItemRect[];
-  rafId: number;
+type ISession = {
+  controller: AbortController;
+  node: HTMLElement;
+  from: number;
+  input: 'pointer' | 'touch' | 'keyboard';
+  origin: IPoint;
+  point: IPoint;
+  hold?: ReturnType<typeof setTimeout>;
+  frame?: number;
+  drag?: {
+    rows: IItemRect[];
+    source: IItemRect;
+    startScroll: number;
+    maxScroll: number;
+    to: number;
+  };
 };
 
 export interface IUseWebPointerReorderOptions {
@@ -57,393 +57,509 @@ export interface IUseWebPointerReorderOptions {
   onDragCancel?: () => void;
 }
 
-function getScrollOffset(el: HTMLElement | null, axis: IAxis): number {
-  if (!el) return 0;
-  return axis === 'horizontal' ? el.scrollLeft : el.scrollTop;
+function point(event: { clientX: number; clientY: number }): IPoint {
+  return { x: event.clientX, y: event.clientY };
 }
 
-function setScrollOffset(el: HTMLElement | null, axis: IAxis, value: number) {
-  if (!el) return;
-  if (axis === 'horizontal') {
-    el.scrollLeft = value;
-  } else {
-    el.scrollTop = value;
+function isOutside({ x, y }: IPoint, rect: DOMRect) {
+  return x < rect.left || x >= rect.right || y < rect.top || y >= rect.bottom;
+}
+
+function suppressReleaseClick() {
+  const controller = new AbortController();
+  document.addEventListener(
+    'click',
+    (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    },
+    { capture: true, once: true, signal: controller.signal },
+  );
+  setTimeout(() => controller.abort(), 0);
+}
+
+function targetIndex(rows: IItemRect[], source: IItemRect, offset: number) {
+  const center = (source.start + source.end) / 2 + offset;
+  const touched = (row: IItemRect) => (row.start + row.end) / 2;
+  if (offset > 0) {
+    return (
+      rows.findLast((row) => row.index > source.index && center > touched(row))
+        ?.index ?? source.index
+    );
   }
+  return (
+    rows.find((row) => row.index < source.index && center < touched(row))
+      ?.index ?? source.index
+  );
 }
 
-export function useWebPointerReorder({
-  axis,
-  itemCount,
-  enabled = true,
-  scrollContainerRef,
-  isItemDisabled,
-  requireHandle = false,
-  onDragStart,
-  onDragEnd,
-  onDragCancel,
-}: IUseWebPointerReorderOptions) {
-  const [dragState, setDragState] = useState<IActiveDragState | null>(null);
-  const itemRefs = useRef<Map<number, HTMLElement>>(new Map());
-  const sessionRef = useRef<IDragSession | null>(null);
-  const cleanupListenersRef = useRef<(() => void) | null>(null);
-  const callbacksRef = useRef({
-    onDragStart,
-    onDragEnd,
-    onDragCancel,
-    isItemDisabled,
+export function useWebPointerReorder(options: IUseWebPointerReorderOptions) {
+  const {
+    axis,
+    enabled = true,
     itemCount,
-  });
-  callbacksRef.current = {
-    onDragStart,
-    onDragEnd,
-    onDragCancel,
     isItemDisabled,
-    itemCount,
+    requireHandle,
+    scrollContainerRef,
+  } = options;
+  const horizontal = axis === 'horizontal';
+  const [projection, setProjection] = useState<IProjection | null>(null);
+  const itemRefs = useRef(new Map<number, HTMLElement>());
+  const sessionRef = useRef<ISession | null>(null);
+  const optionsRef = useRef(options);
+  optionsRef.current = options;
+
+  const setItemRef = (index: number) => (node: HTMLElement | null) => {
+    if (node) {
+      itemRefs.current.set(index, node);
+    } else {
+      itemRefs.current.delete(index);
+    }
   };
 
-  const setItemRef = useCallback(
-    (index: number) => (node: HTMLElement | null) => {
-      if (node) {
-        itemRefs.current.set(index, node);
-      } else {
-        itemRefs.current.delete(index);
-      }
-    },
-    [],
-  );
+  const isCurrent = (session: ISession) =>
+    sessionRef.current === session &&
+    optionsRef.current.enabled !== false &&
+    !optionsRef.current.isItemDisabled?.(session.from) &&
+    itemRefs.current.get(session.from) === session.node;
 
-  const stopSession = useCallback((commit: boolean) => {
+  const stop = (commit: boolean, fromRelease = false) => {
     const session = sessionRef.current;
-    sessionRef.current = null;
-    cleanupListenersRef.current?.();
-    cleanupListenersRef.current = null;
-
     if (!session) return;
-    if (session.rafId) {
-      cancelAnimationFrame(session.rafId);
-    }
+    const valid = isCurrent(session);
+    sessionRef.current = null;
+    session.controller.abort();
+    clearTimeout(session.hold);
+    if (session.frame !== undefined) cancelAnimationFrame(session.frame);
+    if (!session.drag) return;
 
-    if (session.active) {
-      // Suppress the synthetic click that fires immediately after pointerup.
-      const suppressClick = (e: MouseEvent) => {
-        e.preventDefault();
-        e.stopPropagation();
-      };
-      // eslint-disable-next-line unicorn/prefer-global-this
-      window.addEventListener('click', suppressClick, {
-        capture: true,
-        once: true,
-      });
-      setTimeout(() => {
-        // eslint-disable-next-line unicorn/prefer-global-this
-        window.removeEventListener('click', suppressClick, { capture: true });
-      }, 0);
-
-      setDragState(null);
-      if (commit) {
-        callbacksRef.current.onDragEnd?.({
-          from: session.sourceIndex,
-          to: session.targetIndex,
+    if (fromRelease) suppressReleaseClick();
+    setProjection(null);
+    const { from, drag, node, input } = session;
+    if (commit && valid && drag.to !== from) {
+      optionsRef.current.onDragEnd?.({ from, to: drag.to });
+      if (input === 'keyboard') {
+        requestAnimationFrame(() => {
+          if (node.isConnected && document.activeElement === document.body) {
+            node.focus({ preventScroll: true });
+          }
         });
-      } else {
-        callbacksRef.current.onDragCancel?.();
+      }
+    } else {
+      optionsRef.current.onDragCancel?.();
+    }
+  };
+  const stopRef = useRef(stop);
+  stopRef.current = stop;
+  useEffect(() => {
+    const cancel = stopRef.current;
+    return () => cancel(false);
+  }, [axis, enabled, itemCount]);
+
+  const getScroll = (el: HTMLElement) =>
+    horizontal ? el.scrollLeft : el.scrollTop;
+  const getViewportSize = (el: HTMLElement) =>
+    horizontal ? el.clientWidth : el.clientHeight;
+  const getCoordinate = (position: IPoint) =>
+    horizontal ? position.x : position.y;
+
+  const setScroll = (el: HTMLElement, value: number, max: number) => {
+    const next = Math.max(0, Math.min(value, max));
+    if (horizontal) {
+      el.scrollLeft = next;
+    } else {
+      el.scrollTop = next;
+    }
+  };
+
+  const showMove = (
+    session: ISession,
+    requestedOffset: number,
+    to?: number,
+  ) => {
+    const drag = session.drag;
+    if (!drag) return;
+    const { rows, source } = drag;
+    const offset = Math.min(
+      rows[rows.length - 1].end - source.end,
+      Math.max(rows[0].start - source.start, requestedOffset),
+    );
+    drag.to = to ?? targetIndex(rows, source, requestedOffset);
+    // Shift each affected neighbor by the space the lifted row occupied.
+    const before = rows[rows.indexOf(source) - 1];
+    const after = rows[rows.indexOf(source) + 1];
+    const siblingOffset =
+      drag.to < session.from
+        ? source.end - (before?.end ?? source.start)
+        : source.start - (after?.start ?? source.end);
+    setProjection({ from: session.from, to: drag.to, offset, siblingOffset });
+  };
+
+  const updatePointer = (session: ISession) => {
+    const el = scrollContainerRef.current;
+    if (!el || !session.drag) return;
+    const displacement =
+      getCoordinate(session.point) - getCoordinate(session.origin);
+    showMove(session, displacement + getScroll(el) - session.drag.startScroll);
+  };
+
+  const tick = (session: ISession) => {
+    const el = scrollContainerRef.current;
+    if (!el || !session.drag || !isCurrent(session)) {
+      stop(false);
+      return;
+    }
+    const rect = el.getBoundingClientRect();
+    if (!isOutside(session.point, rect)) {
+      const offset =
+        getCoordinate(session.point) - (horizontal ? rect.left : rect.top);
+      const endDistance = getViewportSize(el) - offset;
+      const edge = Math.min(AUTOSCROLL_EDGE, getViewportSize(el) / 2);
+      const delta =
+        Math.max(0, edge - endDistance) - Math.max(0, edge - offset);
+      const before = getScroll(el);
+      // Use the pre-drag content bounds even if the browser reports overflow from transforms.
+      if (delta !== 0 && edge > 0) {
+        setScroll(
+          el,
+          before +
+            Math.sign(delta) *
+              Math.ceil((Math.abs(delta) / edge) * AUTOSCROLL_SPEED),
+          session.drag.maxScroll,
+        );
+        if (before !== getScroll(el)) updatePointer(session);
       }
     }
-  }, []);
+    session.frame = requestAnimationFrame(() => tick(session));
+  };
 
-  useEffect(() => () => stopSession(false), [stopSession]);
-
-  const measureRects = useCallback((): IItemRect[] => {
-    const scrollEl = scrollContainerRef.current;
-    const scrollOffset = getScrollOffset(scrollEl, axis);
-    const rects: IItemRect[] = [];
-    const count = callbacksRef.current.itemCount;
-    for (let i = 0; i < count; i += 1) {
-      const node = itemRefs.current.get(i);
-      if (node) {
+  const activate = (session: ISession) => {
+    const el = scrollContainerRef.current;
+    if (!el || !isCurrent(session)) {
+      stop(false);
+      return;
+    }
+    const viewport = el.getBoundingClientRect();
+    const origin = horizontal ? viewport.left : viewport.top;
+    const startScroll = getScroll(el);
+    const rows = Array.from(itemRefs.current.entries())
+      .toSorted(([left], [right]) => left - right)
+      .map(([index, node]) => {
         const rect = node.getBoundingClientRect();
-        const start =
-          (axis === 'horizontal' ? rect.left : rect.top) + scrollOffset;
-        const size = axis === 'horizontal' ? rect.width : rect.height;
-        rects.push({ index: i, start, size, center: start + size / 2 });
-      }
-    }
-    return rects;
-  }, [axis, scrollContainerRef]);
-
-  const computeDragPosition = useCallback(
-    (session: IDragSession) => {
-      const scrollEl = scrollContainerRef.current;
-      const scrollDelta =
-        getScrollOffset(scrollEl, axis) - session.startScrollOffset;
-      const pointerDelta =
-        axis === 'horizontal'
-          ? session.currentClientX - session.startClientX
-          : session.currentClientY - session.startClientY;
-      const totalOffset = pointerDelta + scrollDelta;
-
-      const sourceRect = session.rects.find(
-        (r) => r.index === session.sourceIndex,
-      );
-      if (!sourceRect) return;
-
-      const draggedCenter = sourceRect.center + totalOffset;
-      let nextTarget = session.sourceIndex;
-
-      if (totalOffset > 0) {
-        for (const rect of session.rects) {
-          if (rect.index > session.sourceIndex && draggedCenter > rect.center) {
-            nextTarget = rect.index;
-          }
-        }
-      } else if (totalOffset < 0) {
-        for (let i = session.rects.length - 1; i >= 0; i -= 1) {
-          const rect = session.rects[i];
-          if (rect.index < session.sourceIndex && draggedCenter < rect.center) {
-            nextTarget = rect.index;
-          }
-        }
-      }
-
-      session.targetIndex = nextTarget;
-      setDragState({
-        sourceIndex: session.sourceIndex,
-        targetIndex: nextTarget,
-        offset: totalOffset,
-        itemSize: session.itemSize,
-      });
-    },
-    [axis, scrollContainerRef],
-  );
-
-  const handlePointerDown = useCallback(
-    (index: number, event: ReactPointerEvent<HTMLElement>) => {
-      if (!enabled || !event.isPrimary || event.button !== 0) {
-        return;
-      }
-      if (callbacksRef.current.isItemDisabled?.(index)) {
-        return;
-      }
-      if (requireHandle) {
-        const target = event.target as HTMLElement | null;
-        if (!target?.closest(`[${DRAG_HANDLE_DATA_ATTR}="true"]`)) {
-          return;
-        }
-      }
-
-      stopSession(false);
-
-      const session: IDragSession = {
-        pointerId: event.pointerId,
-        sourceIndex: index,
-        startClientX: event.clientX,
-        startClientY: event.clientY,
-        currentClientX: event.clientX,
-        currentClientY: event.clientY,
-        startScrollOffset: getScrollOffset(scrollContainerRef.current, axis),
-        active: false,
-        targetIndex: index,
-        itemSize: 0,
-        rects: [],
-        rafId: 0,
-      };
-      sessionRef.current = session;
-
-      const tickAutoScroll = () => {
-        const activeSession = sessionRef.current;
-        if (!activeSession || !activeSession.active) return;
-
-        const scrollEl = scrollContainerRef.current;
-        if (scrollEl) {
-          const rect = scrollEl.getBoundingClientRect();
-          const pointerPos =
-            axis === 'horizontal'
-              ? activeSession.currentClientX
-              : activeSession.currentClientY;
-          const startEdge = axis === 'horizontal' ? rect.left : rect.top;
-          const endEdge = axis === 'horizontal' ? rect.right : rect.bottom;
-          const distStart = pointerPos - startEdge;
-          const distEnd = endEdge - pointerPos;
-          const currentScroll = getScrollOffset(scrollEl, axis);
-
-          let delta = 0;
-          if (distStart < AUTOSCROLL_EDGE_PX && distStart >= -20) {
-            const ratio = Math.min(
-              1,
-              Math.max(0, 1 - distStart / AUTOSCROLL_EDGE_PX),
-            );
-            delta = -Math.ceil(ratio * AUTOSCROLL_MAX_SPEED_PX);
-          } else if (distEnd < AUTOSCROLL_EDGE_PX && distEnd >= -20) {
-            const ratio = Math.min(
-              1,
-              Math.max(0, 1 - distEnd / AUTOSCROLL_EDGE_PX),
-            );
-            delta = Math.ceil(ratio * AUTOSCROLL_MAX_SPEED_PX);
-          }
-
-          if (delta !== 0) {
-            setScrollOffset(scrollEl, axis, currentScroll + delta);
-            computeDragPosition(activeSession);
-          }
-        }
-
-        activeSession.rafId = requestAnimationFrame(tickAutoScroll);
-      };
-
-      const onPointerMove = (moveEvent: PointerEvent) => {
-        const activeSession = sessionRef.current;
-        if (!activeSession || moveEvent.pointerId !== activeSession.pointerId) {
-          return;
-        }
-        activeSession.currentClientX = moveEvent.clientX;
-        activeSession.currentClientY = moveEvent.clientY;
-
-        if (!activeSession.active) {
-          const dx = moveEvent.clientX - activeSession.startClientX;
-          const dy = moveEvent.clientY - activeSession.startClientY;
-          if (Math.hypot(dx, dy) < DRAG_ACTIVATION_DISTANCE_PX) {
-            return;
-          }
-          const rects = measureRects();
-          const sourceRect = rects.find(
-            (r) => r.index === activeSession.sourceIndex,
-          );
-          if (!sourceRect) {
-            stopSession(false);
-            return;
-          }
-          activeSession.active = true;
-          activeSession.rects = rects;
-          activeSession.itemSize = sourceRect.size;
-          activeSession.startScrollOffset = getScrollOffset(
-            scrollContainerRef.current,
-            axis,
-          );
-          callbacksRef.current.onDragStart?.(activeSession.sourceIndex);
-          activeSession.rafId = requestAnimationFrame(tickAutoScroll);
-        }
-
-        moveEvent.preventDefault();
-        computeDragPosition(activeSession);
-      };
-
-      const onPointerUp = (upEvent: PointerEvent) => {
-        const activeSession = sessionRef.current;
-        if (!activeSession || upEvent.pointerId !== activeSession.pointerId) {
-          return;
-        }
-        stopSession(true);
-      };
-
-      const onPointerCancel = (cancelEvent: PointerEvent) => {
-        const activeSession = sessionRef.current;
-        if (
-          !activeSession ||
-          cancelEvent.pointerId !== activeSession.pointerId
-        ) {
-          return;
-        }
-        stopSession(false);
-      };
-
-      const onKeyDown = (keyEvent: KeyboardEvent) => {
-        if (keyEvent.key === 'Escape') {
-          stopSession(false);
-        }
-      };
-
-      // eslint-disable-next-line unicorn/prefer-global-this
-      window.addEventListener('pointermove', onPointerMove, { passive: false });
-      // eslint-disable-next-line unicorn/prefer-global-this
-      window.addEventListener('pointerup', onPointerUp);
-      // eslint-disable-next-line unicorn/prefer-global-this
-      window.addEventListener('pointercancel', onPointerCancel);
-      // eslint-disable-next-line unicorn/prefer-global-this
-      window.addEventListener('keydown', onKeyDown);
-
-      cleanupListenersRef.current = () => {
-        // eslint-disable-next-line unicorn/prefer-global-this
-        window.removeEventListener('pointermove', onPointerMove);
-        // eslint-disable-next-line unicorn/prefer-global-this
-        window.removeEventListener('pointerup', onPointerUp);
-        // eslint-disable-next-line unicorn/prefer-global-this
-        window.removeEventListener('pointercancel', onPointerCancel);
-        // eslint-disable-next-line unicorn/prefer-global-this
-        window.removeEventListener('keydown', onKeyDown);
-      };
-    },
-    [
-      axis,
-      computeDragPosition,
-      enabled,
-      measureRects,
-      requireHandle,
-      scrollContainerRef,
-      stopSession,
-    ],
-  );
-
-  const getItemStyle = useCallback(
-    (index: number): CSSProperties => {
-      if (!dragState) {
-        return { flexShrink: 0 };
-      }
-      const { sourceIndex, targetIndex, offset, itemSize } = dragState;
-      if (index === sourceIndex) {
-        const transform =
-          axis === 'horizontal'
-            ? `translate3d(${offset}px, 0, 0)`
-            : `translate3d(0, ${offset}px, 0)`;
         return {
-          flexShrink: 0,
+          index,
+          start: (horizontal ? rect.left : rect.top) - origin + startScroll,
+          end: (horizontal ? rect.right : rect.bottom) - origin + startScroll,
+        };
+      });
+    const source = rows.find((row) => row.index === session.from);
+    if (!source) {
+      stop(false);
+      return;
+    }
+    session.drag = {
+      rows,
+      source,
+      to: session.from,
+      startScroll,
+      maxScroll: Math.max(
+        0,
+        (horizontal ? el.scrollWidth : el.scrollHeight) - getViewportSize(el),
+      ),
+    };
+    optionsRef.current.onDragStart?.(session.from);
+    showMove(session, 0);
+    if (session.input !== 'keyboard') {
+      session.frame = requestAnimationFrame(() => tick(session));
+    }
+  };
+
+  const begin = (
+    from: number,
+    node: HTMLElement,
+    input: ISession['input'],
+    origin: IPoint,
+  ): ISession => {
+    stop(false);
+    const controller = new AbortController();
+    const { signal } = controller;
+    const session: ISession = {
+      from,
+      node,
+      input,
+      controller,
+      origin,
+      point: origin,
+    };
+    sessionRef.current = session;
+    const cancel = () => stop(false);
+    // The web shell's global listener wrapper ignores EventTarget options.
+    const view = node.ownerDocument.defaultView;
+    view?.addEventListener('blur', cancel);
+    signal.addEventListener(
+      'abort',
+      () => view?.removeEventListener('blur', cancel),
+      { once: true },
+    );
+    document.addEventListener(
+      'visibilitychange',
+      () => {
+        if (document.hidden) cancel();
+      },
+      { signal },
+    );
+    document.addEventListener(
+      'keydown',
+      (event) => {
+        if (
+          event.key === 'Escape' ||
+          (input === 'keyboard' && event.key === 'Tab')
+        ) {
+          if (event.key === 'Escape' && session.drag) event.preventDefault();
+          cancel();
+        }
+      },
+      { capture: true, signal },
+    );
+    return session;
+  };
+
+  const canStart = (event: {
+    target: EventTarget;
+    currentTarget: HTMLElement;
+  }) => {
+    const target =
+      event.target instanceof Element ? event.target : event.currentTarget;
+    const handle = target.closest(HANDLE);
+    const control = target.closest(INTERACTIVE);
+    return requireHandle
+      ? Boolean(handle && event.currentTarget.contains(handle))
+      : !control || !event.currentTarget.contains(control);
+  };
+
+  const release = (
+    session: ISession,
+    event: PointerEvent | TouchEvent,
+    position: IPoint,
+  ) => {
+    const el = scrollContainerRef.current;
+    if (!session.drag || !el) {
+      stop(false);
+      return;
+    }
+    const inside = !isOutside(position, el.getBoundingClientRect());
+    if (inside) {
+      session.point = position;
+      updatePointer(session);
+    }
+    event.preventDefault();
+    stop(inside, session.input === 'pointer');
+  };
+
+  const handlePointerDown = (
+    from: number,
+    event: ReactPointerEvent<HTMLElement>,
+  ) => {
+    if (
+      !event.isPrimary ||
+      event.button !== 0 ||
+      event.pointerType === 'touch' ||
+      !canStart(event)
+    )
+      return;
+    const { pointerId } = event;
+    const session = begin(from, event.currentTarget, 'pointer', point(event));
+    const { signal } = session.controller;
+    document.addEventListener(
+      'pointermove',
+      (move) => {
+        if (move.pointerId !== pointerId) return;
+        if (!isCurrent(session) || (move.buttons & 1) === 0) {
+          stop(false);
+          return;
+        }
+        session.point = point(move);
+        if (!session.drag) {
+          if (
+            Math.hypot(
+              move.clientX - session.origin.x,
+              move.clientY - session.origin.y,
+            ) < ACTIVATION_DISTANCE
+          )
+            return;
+          activate(session);
+        }
+        move.preventDefault();
+        updatePointer(session);
+      },
+      { capture: true, passive: false, signal },
+    );
+    document.addEventListener(
+      'pointerup',
+      (up) => {
+        if (up.pointerId === pointerId && up.button === 0)
+          release(session, up, point(up));
+      },
+      { capture: true, signal },
+    );
+    document.addEventListener(
+      'pointercancel',
+      (cancel) => {
+        if (cancel.pointerId === pointerId) stop(false);
+      },
+      { capture: true, signal },
+    );
+  };
+
+  const handleTouchStart = (
+    from: number,
+    event: ReactTouchEvent<HTMLElement>,
+  ) => {
+    const touch = event.changedTouches[0];
+    if (!touch || event.touches.length !== 1 || !canStart(event)) return;
+    const session = begin(from, event.currentTarget, 'touch', point(touch));
+    const { signal } = session.controller;
+    const touchOptions = { capture: true, passive: false, signal };
+    const changedTouch = (change: TouchEvent) =>
+      Array.from(change.changedTouches).find(
+        ({ identifier }) => identifier === touch.identifier,
+      );
+    session.hold = setTimeout(() => activate(session), TOUCH_HOLD_MS);
+    document.addEventListener(
+      'touchstart',
+      (start) => {
+        if (start.touches.length > 1) stop(false);
+      },
+      touchOptions,
+    );
+    document.addEventListener(
+      'touchmove',
+      (move) => {
+        const changed = changedTouch(move);
+        if (!changed) return;
+        if (!isCurrent(session) || !move.cancelable) {
+          stop(false);
+          return;
+        }
+        if (!session.drag) {
+          if (
+            Math.hypot(
+              changed.clientX - session.origin.x,
+              changed.clientY - session.origin.y,
+            ) >= ACTIVATION_DISTANCE
+          )
+            stop(false);
+          return;
+        }
+        move.preventDefault();
+        session.point = point(changed);
+        updatePointer(session);
+      },
+      touchOptions,
+    );
+    document.addEventListener(
+      'touchend',
+      (end) => {
+        const changed = changedTouch(end);
+        if (changed) release(session, end, point(changed));
+      },
+      touchOptions,
+    );
+    document.addEventListener('touchcancel', () => stop(false), touchOptions);
+  };
+
+  const handleKeyDown = (
+    from: number,
+    event: ReactKeyboardEvent<HTMLElement>,
+  ) => {
+    if (event.target !== event.currentTarget) return;
+    const session = sessionRef.current;
+    if (event.key === ' ' || event.key === 'Enter') {
+      event.preventDefault();
+      if (!event.repeat) {
+        if (session?.input === 'keyboard') {
+          stop(true);
+        } else if (!session) {
+          activate(
+            begin(from, event.currentTarget, 'keyboard', { x: 0, y: 0 }),
+          );
+        }
+      }
+      return;
+    }
+
+    const drag = session?.drag;
+    const el = scrollContainerRef.current;
+    if (session?.input !== 'keyboard' || !drag || !el) return;
+    const back = horizontal ? 'ArrowLeft' : 'ArrowUp';
+    const forward = horizontal ? 'ArrowRight' : 'ArrowDown';
+    if (event.key !== back && event.key !== forward) return;
+    event.preventDefault();
+    const to = drag.to + (event.key === back ? -1 : 1);
+    const row = drag.rows.find((candidate) => candidate.index === to);
+    if (!row) return;
+    const offset =
+      to < from ? row.start - drag.source.start : row.end - drag.source.end;
+    showMove(session, offset, to);
+    const scroll = getScroll(el);
+    const viewportSize = getViewportSize(el);
+    setScroll(
+      el,
+      Math.min(row.start, Math.max(scroll, row.end - viewportSize)),
+      drag.maxScroll,
+    );
+  };
+
+  const transform = (offset: number) =>
+    horizontal
+      ? `translate3d(${offset}px, 0, 0)`
+      : `translate3d(0, ${offset}px, 0)`;
+
+  const getItemProps = (index: number) => {
+    const props = {
+      ref: setItemRef(index),
+      style: { flexShrink: 0 } as CSSProperties,
+    };
+    if (projection) {
+      const { from, to, offset, siblingOffset } = projection;
+      if (index === from) {
+        Object.assign(props.style, {
           position: 'relative',
           zIndex: DRAG_CLONE_Z_INDEX,
-          transform,
+          transform: transform(offset),
           pointerEvents: 'none',
           userSelect: 'none',
           boxShadow: '0 4px 16px rgba(0, 0, 0, 0.12)',
           borderRadius: 8,
-        };
-      }
-
-      let shift = 0;
-      if (
-        sourceIndex < targetIndex &&
-        index > sourceIndex &&
-        index <= targetIndex
-      ) {
-        shift = -itemSize;
+        });
       } else if (
-        sourceIndex > targetIndex &&
-        index >= targetIndex &&
-        index < sourceIndex
+        (from < index && index <= to) ||
+        (to <= index && index < from)
       ) {
-        shift = itemSize;
+        props.style.transform = transform(siblingOffset);
       }
-
-      let shiftTransform: string | undefined;
-      if (shift !== 0) {
-        shiftTransform =
-          axis === 'horizontal'
-            ? `translate3d(${shift}px, 0, 0)`
-            : `translate3d(0, ${shift}px, 0)`;
-      }
-
-      return {
-        flexShrink: 0,
-        transform: shiftTransform,
-        transition: SIBLING_TRANSITION,
-        userSelect: 'none',
-      };
-    },
-    [axis, dragState],
-  );
+      if (index !== from)
+        props.style.transition = 'transform 150ms cubic-bezier(0.2, 0, 0, 1)';
+    }
+    if (!enabled || isItemDisabled?.(index)) return props;
+    return {
+      ...props,
+      tabIndex: 0,
+      onPointerDown: (event: ReactPointerEvent<HTMLElement>) =>
+        handlePointerDown(index, event),
+      onTouchStartCapture: (event: ReactTouchEvent<HTMLElement>) =>
+        handleTouchStart(index, event),
+      onKeyDown: (event: ReactKeyboardEvent<HTMLElement>) =>
+        handleKeyDown(index, event),
+      onBlur: () => {
+        if (sessionRef.current?.input === 'keyboard') stop(false);
+      },
+    };
+  };
 
   return {
-    isDragging: dragState !== null,
-    draggingIndex: dragState?.sourceIndex ?? null,
-    setItemRef,
-    handlePointerDown,
-    getItemStyle,
+    isDragging: projection !== null,
+    draggingIndex: projection?.from ?? null,
+    getItemProps,
   };
 }

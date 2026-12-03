@@ -10,7 +10,6 @@ import {
 import {
   type BadgeModel,
   type IdentityRow,
-  type ImageSource,
   NativeList,
   type NativeListSnapshot,
   type ReorderEvent,
@@ -29,6 +28,11 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 import type { IMarketWatchListItemV2 } from '@onekeyhq/shared/types/market';
+
+import {
+  firstNativeImageUri,
+  marketImage,
+} from '../MarketNativeList/marketNativeListRows';
 
 import {
   getWatchlistTokenCache,
@@ -68,68 +72,39 @@ function tokenToWatchListItem(token: IMarketToken): IMarketWatchListItemV2 {
   };
 }
 
-function buildImageSource(
-  uri: string | undefined,
-  size: number,
-  fallbackUris?: readonly string[],
-): ImageSource | undefined {
-  const isWeb = !platformEnv.isNative;
-  if (!uri || (!isWeb && uri.toLowerCase().includes('svg'))) {
-    return undefined;
-  }
-  return {
-    uri,
-    width: size,
-    height: size,
-    contentFit: 'cover',
-    cachePolicy: 'memory-disk',
-    ...(isWeb
-      ? {
-          loadingStrategy: 'static' as const,
-          fallbackUris: fallbackUris ?? [],
-        }
-      : {}),
-    retryTimes: isWeb ? 1 : 2,
-  };
-}
-
-function resolveTokenLogoUri(item: IMarketToken): string | undefined {
-  if (!platformEnv.isNative) {
-    return item.tokenImageUri || item.tokenImageUris?.[0];
-  }
-  return [item.tokenImageUri, ...(item.tokenImageUris ?? [])].find(
-    (uri) => uri && !uri.toLowerCase().includes('svg'),
-  );
-}
-
 function formatWatchlistSubtitle(item: IMarketToken): string | undefined {
-  if (item.perpsSubtitle) {
-    return item.perpsSubtitle;
-  }
-  if (item.stock?.subtitle) {
-    return item.stock.subtitle;
-  }
-  const numericVolume = Number(item.turnover);
-  if (Number.isFinite(numericVolume) && numericVolume !== 0) {
-    return numberFormat(String(item.turnover), {
-      formatter: 'marketCap',
-      formatterOptions: { currency: '$' },
-    });
-  }
-  return undefined;
+  const label = item.stock?.subtitle || item.perpsSubtitle;
+  const turnover = Number(item.turnover);
+  const volume =
+    Number.isFinite(turnover) && turnover !== 0
+      ? numberFormat(String(item.turnover), {
+          formatter: 'marketCap',
+          formatterOptions: { currency: '$' },
+        })
+      : undefined;
+  return [label, volume].filter(Boolean).join(' ') || undefined;
 }
 
 function buildWatchlistEditRow({
   item,
   removeAccessibilityLabel,
   verifiedTintColor,
+  fallbackTintColor,
+  fallbackBackground,
+  badgeColor,
 }: {
   item: IMarketToken;
   removeAccessibilityLabel: string;
   verifiedTintColor: string;
+  fallbackTintColor: string;
+  fallbackBackground: string;
+  badgeColor: string;
 }): IdentityRow {
   const key = getWatchlistTokenKey(item);
-  const logoUri = resolveTokenLogoUri(item);
+  const web = !platformEnv.isNative;
+  const logoUri = web
+    ? item.tokenImageUri || item.tokenImageUris?.[0]
+    : firstNativeImageUri(item);
   const fallbackUris = item.tokenImageUris?.filter(
     (uri) => uri && uri !== logoUri,
   );
@@ -151,9 +126,17 @@ function buildWatchlistEditRow({
     draggable: true,
     leading: {
       kind: 'token',
-      image: buildImageSource(logoUri, TOKEN_LOGO_SIZE, fallbackUris),
-      networkImage: buildImageSource(item.networkLogoUri, NETWORK_LOGO_SIZE),
-      fallbackText: item.symbol.slice(0, 2).toUpperCase(),
+      image: marketImage(logoUri, TOKEN_LOGO_SIZE, web, fallbackUris),
+      networkImage: marketImage(item.networkLogoUri, NETWORK_LOGO_SIZE, web),
+      fallbackIcon: {
+        name:
+          item.stock?.source === 'index' || item.symbol.trim().startsWith('^')
+            ? 'ChartColumnarOutline'
+            : 'CryptoCoinOutline',
+        tintColor: fallbackTintColor,
+        backgroundColor: fallbackBackground,
+        size: 20,
+      },
       shape: 'circle',
     },
     title: item.symbol,
@@ -180,6 +163,19 @@ function buildWatchlistEditRow({
     style: {
       horizontalPadding: 0,
       verticalPadding: 0,
+      leadingGap: 14,
+      titleBadgeGap: 4,
+      lineGap: 0,
+      image: { width: TOKEN_LOGO_SIZE, height: TOKEN_LOGO_SIZE },
+      title: { fontSize: 16, lineHeight: 24, fontWeight: 'medium' },
+      subtitle: { token: '$bodySm' },
+      badge: {
+        fontSize: 10,
+        lineHeight: 16,
+        fontWeight: 'regular',
+        color: badgeColor,
+      },
+      ...(web ? { trailingGap: 24 } : {}),
     },
   };
 }
@@ -205,7 +201,7 @@ function MarketWatchlistEditDialogContent({
   }, [cachedDataSource]);
 
   const baseTheme = useHomeNativeListTheme();
-  const { bg } = useTheme();
+  const { bg, bgStrong, iconSubdued, textInfo } = useTheme();
   const listTheme = useMemo(
     () => ({
       ...baseTheme,
@@ -234,6 +230,9 @@ function MarketWatchlistEditDialogContent({
         item,
         removeAccessibilityLabel,
         verifiedTintColor: listTheme.positive,
+        fallbackTintColor: iconSubdued.val,
+        fallbackBackground: bgStrong.val,
+        badgeColor: textInfo.val,
       }),
     );
     return {
@@ -248,7 +247,14 @@ function MarketWatchlistEditDialogContent({
       theme: listTheme,
       rows,
     };
-  }, [listTheme, orderedItems, removeAccessibilityLabel]);
+  }, [
+    bgStrong.val,
+    iconSubdued.val,
+    listTheme,
+    orderedItems,
+    removeAccessibilityLabel,
+    textInfo.val,
+  ]);
 
   const handleRemove = useCallback(
     async (item: IMarketToken) => {

@@ -240,13 +240,12 @@ function FavoritesBar() {
     [favoriteItems, setFavoritesOrder],
   );
 
-  const { isDragging, setItemRef, handlePointerDown, getItemStyle } =
-    useWebPointerReorder({
-      axis: 'horizontal',
-      itemCount: favoriteItems.length,
-      scrollContainerRef: scrollRef,
-      onDragEnd: handleDragEnd,
-    });
+  const { isDragging, getItemProps } = useWebPointerReorder({
+    axis: 'horizontal',
+    itemCount: favoriteItems.length,
+    scrollContainerRef: scrollRef,
+    onDragEnd: handleDragEnd,
+  });
 
   const toggleDisplayMode = useCallback(() => {
     setPerpFavorites((prev) => ({
@@ -342,6 +341,7 @@ function FavoritesBar() {
             display: 'flex',
             flexDirection: 'row',
             alignItems: 'center',
+            gap: 4,
             overflowX: 'auto',
             scrollbarWidth: 'none',
           }}
@@ -351,16 +351,7 @@ function FavoritesBar() {
             // spot can't collapse two rows onto one draggable id.
             const draggableKey = `${item.mode}:${item.coinName}`;
             return (
-              <div
-                key={draggableKey}
-                ref={setItemRef(index)}
-                onPointerDown={(e) => handlePointerDown(index, e)}
-                style={{
-                  flexShrink: 0,
-                  marginRight: index < favoriteItems.length - 1 ? 4 : 0,
-                  ...getItemStyle(index),
-                }}
-              >
+              <div key={draggableKey} {...getItemProps(index)}>
                 <FavoriteTokenItem
                   displayName={item.displayName}
                   coinName={item.coinName}

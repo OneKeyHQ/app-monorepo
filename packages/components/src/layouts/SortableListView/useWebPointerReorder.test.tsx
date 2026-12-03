@@ -1,0 +1,154 @@
+/** @jest-environment jsdom */
+
+import { useRef } from 'react';
+
+import { act, fireEvent, render } from '@testing-library/react';
+
+import { useWebPointerReorder } from './useWebPointerReorder';
+
+function ReorderList({
+  onDragEnd,
+}: {
+  onDragEnd: (move: { from: number; to: number }) => void;
+}) {
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const { getItemProps } = useWebPointerReorder({
+    axis: 'vertical',
+    itemCount: 3,
+    scrollContainerRef,
+    onDragEnd,
+  });
+  return (
+    <div ref={scrollContainerRef} data-testid="list">
+      {['A', 'B', 'C'].map((name, index) => (
+        <div key={name} data-testid={name} {...getItemProps(index)}>
+          {name}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function rect(y: number, height: number) {
+  return {
+    x: 0,
+    y,
+    width: 180,
+    height,
+    top: y,
+    bottom: y + height,
+    left: 0,
+    right: 180,
+    toJSON: () => ({}),
+  };
+}
+
+function pointer(
+  target: EventTarget,
+  type: string,
+  { x = 90, y, buttons }: { x?: number; y: number; buttons: number },
+) {
+  const event = Object.assign(
+    new MouseEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      clientX: x,
+      clientY: y,
+      button: 0,
+      buttons,
+    }),
+    { pointerId: 1, isPrimary: true, pointerType: 'mouse' },
+  );
+  act(() => {
+    target.dispatchEvent(event);
+  });
+}
+
+function setup() {
+  const onDragEnd = jest.fn();
+  const { getByTestId } = render(<ReorderList onDragEnd={onDragEnd} />);
+  const list = getByTestId('list');
+  const first = getByTestId('A');
+  Object.defineProperties(list, {
+    clientHeight: { value: 150 },
+    scrollHeight: { value: 150 },
+  });
+  jest.spyOn(list, 'getBoundingClientRect').mockReturnValue(rect(0, 150));
+  ['A', 'B', 'C'].forEach((name, index) => {
+    jest
+      .spyOn(getByTestId(name), 'getBoundingClientRect')
+      .mockReturnValue(rect(index * 50, 50));
+  });
+  return { first, onDragEnd };
+}
+
+it('commits a drop inside the list once and cancels a drop outside it', () => {
+  const { first, onDragEnd } = setup();
+  pointer(first, 'pointerdown', { y: 25, buttons: 1 });
+  pointer(document, 'pointermove', { y: 115, buttons: 1 });
+  pointer(document, 'pointerup', { x: 200, y: 115, buttons: 0 });
+  expect(onDragEnd).not.toHaveBeenCalled();
+
+  pointer(first, 'pointerdown', { y: 25, buttons: 1 });
+  pointer(document, 'pointerup', { y: 115, buttons: 0 });
+  expect(onDragEnd).not.toHaveBeenCalled();
+
+  pointer(first, 'pointerdown', { y: 25, buttons: 1 });
+  pointer(document, 'pointermove', { y: 90, buttons: 1 });
+  pointer(document, 'pointerup', { y: 135, buttons: 0 });
+  pointer(document, 'pointerup', { y: 135, buttons: 0 });
+  expect(onDragEnd).toHaveBeenCalledTimes(1);
+  expect(onDragEnd).toHaveBeenCalledWith({ from: 0, to: 2 });
+});
+
+it.each(['blur', 'page hide', 'released button'])(
+  'drops a stale session on %s',
+  (cause) => {
+    const view = document.defaultView ?? globalThis;
+    const originalListener = Object.getOwnPropertyDescriptor(
+      view,
+      'addEventListener',
+    );
+    // The shared Jest setup stubs the window's listener registration.
+    Object.defineProperty(view, 'addEventListener', {
+      configurable: true,
+      value: EventTarget.prototype.addEventListener.bind(view),
+    });
+    const { first, onDragEnd } = setup();
+    pointer(first, 'pointerdown', { y: 25, buttons: 1 });
+    pointer(document, 'pointermove', { y: 90, buttons: 1 });
+    if (cause === 'blur') {
+      act(() => {
+        view.dispatchEvent(new Event('blur'));
+      });
+    } else if (cause === 'page hide') {
+      const hidden = jest
+        .spyOn(document, 'hidden', 'get')
+        .mockReturnValue(true);
+      fireEvent(document, new Event('visibilitychange'));
+      hidden.mockRestore();
+    } else {
+      pointer(document, 'pointermove', { y: 105, buttons: 0 });
+    }
+    pointer(document, 'pointerup', { y: 135, buttons: 0 });
+    if (originalListener) {
+      Object.defineProperty(view, 'addEventListener', originalListener);
+    } else {
+      Reflect.deleteProperty(view, 'addEventListener');
+    }
+    expect(onDragEnd).not.toHaveBeenCalled();
+  },
+);
+
+it('supports keyboard lift, move, cancellation and drop', () => {
+  const { first, onDragEnd } = setup();
+  fireEvent.keyDown(first, { key: ' ' });
+  fireEvent.keyDown(first, { key: 'ArrowDown' });
+  fireEvent.keyDown(first, { key: 'Escape' });
+  expect(onDragEnd).not.toHaveBeenCalled();
+
+  fireEvent.keyDown(first, { key: 'Enter' });
+  fireEvent.keyDown(first, { key: 'ArrowDown' });
+  fireEvent.keyDown(first, { key: 'Enter' });
+  expect(onDragEnd).toHaveBeenCalledWith({ from: 0, to: 1 });
+});

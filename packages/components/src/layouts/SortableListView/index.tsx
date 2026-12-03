@@ -11,7 +11,6 @@ import type {
   ForwardedRef,
   ReactElement,
   ReactNode,
-  PointerEvent as ReactPointerEvent,
 } from 'react';
 
 import { noop } from 'lodash';
@@ -166,17 +165,16 @@ function BaseSortableListView<T>(
     [data, getItemDragDisabled],
   );
 
-  const { draggingIndex, setItemRef, handlePointerDown, getItemStyle } =
-    useWebPointerReorder({
-      axis: 'vertical',
-      itemCount: data.length,
-      enabled,
-      scrollContainerRef,
-      isItemDisabled,
-      onDragStart: handleDragStart,
-      onDragEnd: handleDragEnd,
-      onDragCancel: handleDragCancel,
-    });
+  const { draggingIndex, getItemProps } = useWebPointerReorder({
+    axis: 'vertical',
+    itemCount: data.length,
+    enabled,
+    scrollContainerRef,
+    isItemDisabled,
+    onDragStart: handleDragStart,
+    onDragEnd: handleDragEnd,
+    onDragCancel: handleDragCancel,
+  });
 
   const handleScroll = useCallback(() => {
     const el = scrollContainerRef.current;
@@ -192,15 +190,6 @@ function BaseSortableListView<T>(
       } as never);
     }
   }, [onScroll, onScrollOffsetChange]);
-
-  const handleItemPointerDown = useCallback(
-    (e: ReactPointerEvent<HTMLDivElement>) => {
-      const indexStr = e.currentTarget.dataset.sortableItemIndex;
-      if (indexStr === undefined) return;
-      handlePointerDown(Number(indexStr), e);
-    },
-    [handlePointerDown],
-  );
 
   const containerStyle = useMemo<CSSProperties>(
     () => ({
@@ -243,10 +232,8 @@ function BaseSortableListView<T>(
               return (
                 <div
                   key={itemKey}
-                  ref={setItemRef(index)}
                   data-sortable-item-index={index}
-                  onPointerDown={handleItemPointerDown}
-                  style={getItemStyle(index)}
+                  {...getItemProps(index)}
                 >
                   {renderItem({
                     item,
