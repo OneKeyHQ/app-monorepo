@@ -137,6 +137,15 @@ async function smokePreload({ outputPath, productionOutput = false } = {}) {
   } catch (error) {
     report.status = 'failed';
     report.error = { message: error.message, stack: error.stack };
+    if (application && !report.hostFixture) {
+      try {
+        report.hostFixture = await application.evaluate(
+          () => globalThis.preloadReport,
+        );
+      } catch {
+        // Ignore secondary evaluation failure when collecting diagnostics.
+      }
+    }
     failure = error;
   } finally {
     try {
