@@ -33,6 +33,10 @@ export {
   isSwapSelectedTokensColdStartContextMatched,
 };
 
+// How long Swap waits for its network config before it falls back to the
+// default pair.
+export const SWAP_DEFAULT_CONFIG_WAIT_MS = 2000;
+
 export const SWAP_COLD_START_HOME_SCENE_NAME =
   'home' as EAccountSelectorSceneName;
 
