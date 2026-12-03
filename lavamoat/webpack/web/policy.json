@@ -72,6 +72,7 @@
       "globals": {
         "$$onekeyExtModalNavigatorMounted": "write",
         "$onekeyGlassHeaderUIStyle": "write",
+        "AbortController": true,
         "addEventListener": true,
         "cancelAnimationFrame": true,
         "clearInterval": true,
@@ -80,6 +81,7 @@
         "desktopApiProxy": true,
         "document": true,
         "DOMException": true,
+        "Element": true,
         "EventTarget.prototype.addEventListener.call": true,
         "EventTarget.prototype.removeEventListener.call": true,
         "getComputedStyle": true,
@@ -144,7 +146,6 @@
         "external:../../node_modules/@onekeyfe/react-native-image-crop-picker/lib/module/index.web.js": true,
         "external:../../node_modules/@onekeyfe/react-native-text-input/src/enum.ts": true,
         "external:../../node_modules/@rehookify/datepicker/dist/index.esm.mjs": true,
-        "external:../../node_modules/@shopify/flash-list/dist/index.js": true,
         "external:../../node_modules/@tamagui/accordion/dist/esm/Accordion.mjs": true,
         "external:../../node_modules/@tamagui/accordion/dist/esm/index.mjs": true,
         "external:../../node_modules/@tamagui/animate-presence/dist/esm/AnimatePresence.mjs": true,
@@ -200,9 +201,6 @@
         "external:../../node_modules/expo-screen-orientation/build/ScreenOrientation.types.js": true,
         "external:../../node_modules/lottie-react/build/index.umd.js": true,
         "external:../../node_modules/memoizee/index.js": true,
-        "external:../../node_modules/react-beautiful-dnd/dist/react-beautiful-dnd.esm.js": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/index.js": true,
-        "external:../../node_modules/react-native-draggable-flatlist/src/context/globalRef.tsx": true,
         "external:../../node_modules/react-virtualized/dist/es/index.js": true,
         "external:../../node_modules/tamagui/dist/esm/createTamagui.mjs": true,
         "external:../desktop/app/config.ts": true
@@ -4710,7 +4708,6 @@
         "external:../../node_modules/p-limit/index.js": true,
         "external:../../node_modules/p-retry/index.js": true,
         "external:../../node_modules/p-timeout/index.js": true,
-        "external:../../node_modules/react-beautiful-dnd/dist/react-beautiful-dnd.esm.js": true,
         "external:../../node_modules/react-native-confirmation-code-field/esm/index.js": true,
         "external:../../node_modules/react-native-image-colors/build/index.js": true,
         "external:../../node_modules/react-native-pager-view/lib/module/index.web.js": true,
@@ -5435,11 +5432,6 @@
         "define": true
       }
     },
-    "@onekeyhq/kit>@onekeyfe/react-native-text>react-native>@react-native/community-cli-plugin>@react-native-community/cli>@react-native-community/cli-server-api>pretty-format>react-is": {
-      "globals": {
-        "process.env.NODE_ENV": true
-      }
-    },
     "@onekeyhq/kit>@onekeyfe/react-native-text>react-native>invariant": {
       "globals": {
         "process.env.NODE_ENV": true
@@ -5590,15 +5582,6 @@
     "@onekeyhq/kit>react-intl>tslib": {
       "globals": {
         "SuppressedError": true
-      }
-    },
-    "@onekeyhq/kit>redux-persist>redux": {
-      "globals": {
-        "console": true,
-        "process.env.NODE_ENV": true
-      },
-      "packages": {
-        "@onekeyhq/kit>date-fns>@babel/runtime": true
       }
     },
     "@onekeyhq/kit>use-debounce": {
@@ -34785,315 +34768,6 @@
         "external:../../node_modules/@sentry/utils/esm/node.js": true
       }
     },
-    "external:../../node_modules/@shopify/flash-list/dist/AnimatedFlashList.js": {
-      "packages": {
-        "@onekeyhq/components>react-native-web": true,
-        "external:../../node_modules/@shopify/flash-list/dist/FlashList.js": true
-      }
-    },
-    "external:../../node_modules/@shopify/flash-list/dist/benchmark/JSFPSMonitor.js": {
-      "globals": {
-        "cancelAnimationFrame": true,
-        "requestAnimationFrame": true
-      },
-      "packages": {
-        "external:../../node_modules/@shopify/flash-list/dist/benchmark/roundToDecimalPlaces.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/errors/ErrorMessages.js": true
-      }
-    },
-    "external:../../node_modules/@shopify/flash-list/dist/benchmark/useBenchmark.js": {
-      "globals": {
-        "clearTimeout": true,
-        "setTimeout": true
-      },
-      "packages": {
-        "@onekeyhq/kit>react-intl>react": true,
-        "external:../../node_modules/@shopify/flash-list/dist/benchmark/AutoScrollHelper.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/benchmark/JSFPSMonitor.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/errors/ErrorMessages.js": true
-      }
-    },
-    "external:../../node_modules/@shopify/flash-list/dist/benchmark/useFlatListBenchmark.js": {
-      "globals": {
-        "clearTimeout": true,
-        "setTimeout": true
-      },
-      "packages": {
-        "@onekeyhq/kit>react-intl>react": true,
-        "external:../../node_modules/@shopify/flash-list/dist/benchmark/AutoScrollHelper.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/benchmark/JSFPSMonitor.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/benchmark/useBenchmark.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/errors/ErrorMessages.js": true
-      }
-    },
-    "external:../../node_modules/@shopify/flash-list/dist/FlashList.js": {
-      "packages": {
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/RecyclerView.js": true
-      }
-    },
-    "external:../../node_modules/@shopify/flash-list/dist/index.js": {
-      "packages": {
-        "external:../../node_modules/@shopify/flash-list/dist/AnimatedFlashList.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/benchmark/AutoScrollHelper.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/benchmark/JSFPSMonitor.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/benchmark/useBenchmark.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/benchmark/useDataMultiplier.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/benchmark/useFlatListBenchmark.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/errors/ErrorMessages.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/FlashList.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/FlashListProps.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/isNewArch.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/hooks/useLayoutState.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/hooks/useMappingHelper.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/hooks/useRecyclingState.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/LayoutCommitObserver.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/RecyclerViewContextProvider.js": true
-      }
-    },
-    "external:../../node_modules/@shopify/flash-list/dist/isNewArch.js": {
-      "globals": {
-        "__turboModuleProxy": true,
-        "nativeFabricUIManager": true
-      },
-      "packages": {
-        "@onekeyhq/components>react-native-web": true
-      }
-    },
-    "external:../../node_modules/@shopify/flash-list/dist/recyclerview/components/CompatScroller.js": {
-      "packages": {
-        "@onekeyhq/components>react-native-web": true
-      }
-    },
-    "external:../../node_modules/@shopify/flash-list/dist/recyclerview/components/CompatView.js": {
-      "packages": {
-        "@onekeyhq/components>react-native-web": true
-      }
-    },
-    "external:../../node_modules/@shopify/flash-list/dist/recyclerview/components/ScrollAnchor.js": {
-      "packages": {
-        "@onekeyhq/kit>react-intl>react": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/components/CompatView.js": true
-      }
-    },
-    "external:../../node_modules/@shopify/flash-list/dist/recyclerview/components/StickyHeaders.js": {
-      "packages": {
-        "@onekeyhq/kit>react-intl>react": true,
-        "external:../../node_modules/@shopify/flash-list/dist/native/config/PlatformHelper.web.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/components/CompatView.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/ViewHolder.js": true
-      }
-    },
-    "external:../../node_modules/@shopify/flash-list/dist/recyclerview/helpers/EngagedIndicesTracker.js": {
-      "packages": {
-        "external:../../node_modules/@shopify/flash-list/dist/native/config/PlatformHelper.web.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/helpers/ConsecutiveNumbers.js": true
-      }
-    },
-    "external:../../node_modules/@shopify/flash-list/dist/recyclerview/helpers/RenderTimeTracker.js": {
-      "packages": {
-        "external:../../node_modules/@shopify/flash-list/dist/native/config/PlatformHelper.web.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/utils/AverageWindow.js": true
-      }
-    },
-    "external:../../node_modules/@shopify/flash-list/dist/recyclerview/helpers/VelocityTracker.js": {
-      "globals": {
-        "clearTimeout": true,
-        "setTimeout": true
-      }
-    },
-    "external:../../node_modules/@shopify/flash-list/dist/recyclerview/hooks/useBoundDetection.js": {
-      "packages": {
-        "@onekeyhq/kit>react-intl>react": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/hooks/useUnmountAwareCallbacks.js": true
-      }
-    },
-    "external:../../node_modules/@shopify/flash-list/dist/recyclerview/hooks/useLayoutState.js": {
-      "packages": {
-        "@onekeyhq/kit>react-intl>react": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/RecyclerViewContextProvider.js": true
-      }
-    },
-    "external:../../node_modules/@shopify/flash-list/dist/recyclerview/hooks/useMappingHelper.js": {
-      "packages": {
-        "@onekeyhq/kit>react-intl>react": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/RecyclerViewContextProvider.js": true
-      }
-    },
-    "external:../../node_modules/@shopify/flash-list/dist/recyclerview/hooks/useOnLoad.js": {
-      "packages": {
-        "@onekeyhq/kit>react-intl>react": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/hooks/useUnmountAwareCallbacks.js": true
-      }
-    },
-    "external:../../node_modules/@shopify/flash-list/dist/recyclerview/hooks/useRecyclerViewController.js": {
-      "globals": {
-        "console.warn": true
-      },
-      "packages": {
-        "@onekeyhq/components>react-native-web": true,
-        "@onekeyhq/kit>react-intl>react": true,
-        "external:../../node_modules/@shopify/flash-list/dist/errors/WarningMessages.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/native/config/PlatformHelper.web.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/hooks/useUnmountAwareCallbacks.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/hooks/useUnmountFlag.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/utils/adjustOffsetForRTL.js": true
-      }
-    },
-    "external:../../node_modules/@shopify/flash-list/dist/recyclerview/hooks/useRecyclerViewManager.js": {
-      "packages": {
-        "@onekeyhq/kit>react-intl>react": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/helpers/VelocityTracker.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/RecyclerViewManager.js": true
-      }
-    },
-    "external:../../node_modules/@shopify/flash-list/dist/recyclerview/hooks/useRecyclingState.js": {
-      "packages": {
-        "@onekeyhq/kit>react-intl>react": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/hooks/useLayoutState.js": true
-      }
-    },
-    "external:../../node_modules/@shopify/flash-list/dist/recyclerview/hooks/useSecondaryProps.js": {
-      "packages": {
-        "@onekeyhq/components>react-native-web": true,
-        "@onekeyhq/kit>react-intl>react": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/components/CompatScroller.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/components/CompatView.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/utils/componentUtils.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/utils/getInvertedTransformStyle.js": true
-      }
-    },
-    "external:../../node_modules/@shopify/flash-list/dist/recyclerview/hooks/useUnmountAwareCallbacks.js": {
-      "globals": {
-        "cancelAnimationFrame": true,
-        "clearTimeout": true,
-        "requestAnimationFrame": true,
-        "setTimeout": true
-      },
-      "packages": {
-        "@onekeyhq/kit>react-intl>react": true
-      }
-    },
-    "external:../../node_modules/@shopify/flash-list/dist/recyclerview/hooks/useUnmountFlag.js": {
-      "packages": {
-        "@onekeyhq/kit>react-intl>react": true
-      }
-    },
-    "external:../../node_modules/@shopify/flash-list/dist/recyclerview/layout-managers/GridLayoutManager.js": {
-      "packages": {
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/layout-managers/LayoutManager.js": true
-      }
-    },
-    "external:../../node_modules/@shopify/flash-list/dist/recyclerview/layout-managers/LayoutManager.js": {
-      "packages": {
-        "external:../../node_modules/@shopify/flash-list/dist/errors/ErrorMessages.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/helpers/ConsecutiveNumbers.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/utils/findVisibleIndex.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/utils/measureLayout.web.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/utils/AverageWindow.js": true
-      }
-    },
-    "external:../../node_modules/@shopify/flash-list/dist/recyclerview/layout-managers/LinearLayoutManager.js": {
-      "packages": {
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/layout-managers/LayoutManager.js": true
-      }
-    },
-    "external:../../node_modules/@shopify/flash-list/dist/recyclerview/layout-managers/MasonryLayoutManager.js": {
-      "packages": {
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/layout-managers/LayoutManager.js": true
-      }
-    },
-    "external:../../node_modules/@shopify/flash-list/dist/recyclerview/LayoutCommitObserver.js": {
-      "packages": {
-        "@onekeyhq/kit>react-intl>react": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/hooks/useLayoutState.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/RecyclerViewContextProvider.js": true
-      }
-    },
-    "external:../../node_modules/@shopify/flash-list/dist/recyclerview/RecyclerView.js": {
-      "globals": {
-        "console.warn": true
-      },
-      "packages": {
-        "@onekeyhq/components>react-native-web": true,
-        "@onekeyhq/kit>react-intl>react": true,
-        "external:../../node_modules/@shopify/flash-list/dist/errors/ErrorMessages.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/errors/WarningMessages.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/components/CompatView.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/components/ScrollAnchor.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/components/StickyHeaders.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/helpers/RenderTimeTracker.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/hooks/useBoundDetection.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/hooks/useLayoutState.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/hooks/useOnLoad.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/hooks/useRecyclerViewController.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/hooks/useRecyclerViewManager.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/hooks/useSecondaryProps.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/RecyclerViewContextProvider.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/utils/adjustOffsetForRTL.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/utils/getInvertedTransformStyle.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/utils/measureLayout.web.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/ViewHolderCollection.js": true
-      }
-    },
-    "external:../../node_modules/@shopify/flash-list/dist/recyclerview/RecyclerViewContextProvider.js": {
-      "packages": {
-        "@onekeyhq/kit>react-intl>react": true
-      }
-    },
-    "external:../../node_modules/@shopify/flash-list/dist/recyclerview/RecyclerViewManager.js": {
-      "globals": {
-        "console.warn": true
-      },
-      "packages": {
-        "external:../../node_modules/@shopify/flash-list/dist/errors/ErrorMessages.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/errors/WarningMessages.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/helpers/EngagedIndicesTracker.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/layout-managers/GridLayoutManager.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/layout-managers/LinearLayoutManager.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/layout-managers/MasonryLayoutManager.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/RenderStackManager.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/viewability/ViewabilityManager.js": true
-      }
-    },
-    "external:../../node_modules/@shopify/flash-list/dist/recyclerview/utils/componentUtils.js": {
-      "packages": {
-        "@onekeyhq/kit>react-intl>react": true
-      }
-    },
-    "external:../../node_modules/@shopify/flash-list/dist/recyclerview/utils/getInvertedTransformStyle.js": {
-      "packages": {
-        "external:../../node_modules/@shopify/flash-list/dist/native/config/PlatformHelper.web.js": true
-      }
-    },
-    "external:../../node_modules/@shopify/flash-list/dist/recyclerview/viewability/ViewabilityHelper.js": {
-      "globals": {
-        "clearTimeout": true,
-        "setTimeout": true
-      },
-      "packages": {
-        "external:../../node_modules/@shopify/flash-list/dist/errors/ErrorMessages.js": true
-      }
-    },
-    "external:../../node_modules/@shopify/flash-list/dist/recyclerview/viewability/ViewabilityManager.js": {
-      "packages": {
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/viewability/ViewabilityHelper.js": true
-      }
-    },
-    "external:../../node_modules/@shopify/flash-list/dist/recyclerview/ViewHolder.js": {
-      "packages": {
-        "@onekeyhq/kit>react-intl>react": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/components/CompatView.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/utils/getInvertedTransformStyle.js": true
-      }
-    },
-    "external:../../node_modules/@shopify/flash-list/dist/recyclerview/ViewHolderCollection.js": {
-      "packages": {
-        "@onekeyhq/kit>react-intl>react": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/components/CompatView.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/RecyclerViewContextProvider.js": true,
-        "external:../../node_modules/@shopify/flash-list/dist/recyclerview/ViewHolder.js": true
-      }
-    },
     "external:../../node_modules/@shopify/react-native-skia/lib/module/animation/functions/index.js": {
       "packages": {
         "external:../../node_modules/@shopify/react-native-skia/lib/module/animation/functions/interpolate.js": true,
@@ -40065,17 +39739,6 @@
         "external:../../node_modules/crypto-js/core.js": true
       }
     },
-    "external:../../node_modules/css-box-model/dist/css-box-model.esm.js": {
-      "globals": {
-        "getComputedStyle": true,
-        "pageXOffset": true,
-        "pageYOffset": true,
-        "process.env.NODE_ENV": true
-      },
-      "packages": {
-        "external:../../node_modules/tiny-invariant/dist/esm/tiny-invariant.js": true
-      }
-    },
     "external:../../node_modules/css-loader/dist/runtime/sourceMaps.js": {
       "globals": {
         "btoa": true
@@ -43411,12 +43074,6 @@
         "external:../../node_modules/querystring/encode.js": true
       }
     },
-    "external:../../node_modules/raf-schd/dist/raf-schd.esm.js": {
-      "globals": {
-        "cancelAnimationFrame": true,
-        "requestAnimationFrame": true
-      }
-    },
     "external:../../node_modules/randomfill/browser.js": {
       "globals": {
         "crypto": true,
@@ -43427,34 +43084,6 @@
       "packages": {
         "@onekeyhq/core>ecpair>randombytes": true,
         "@onekeyhq/core>ecpair>randombytes>safe-buffer": true
-      }
-    },
-    "external:../../node_modules/react-beautiful-dnd/dist/react-beautiful-dnd.esm.js": {
-      "globals": {
-        "__REDUX_DEVTOOLS_EXTENSION_COMPOSE__": true,
-        "cancelAnimationFrame": true,
-        "clearTimeout": true,
-        "console": true,
-        "document": true,
-        "Element.prototype": true,
-        "getComputedStyle": true,
-        "pageXOffset": true,
-        "pageYOffset": true,
-        "process.env.NODE_ENV": true,
-        "requestAnimationFrame": true,
-        "scrollBy": true,
-        "setTimeout": true
-      },
-      "packages": {
-        "@onekeyhq/components>react-native-web>react-dom": true,
-        "@onekeyhq/kit>date-fns>@babel/runtime": true,
-        "@onekeyhq/kit>react-intl>react": true,
-        "@onekeyhq/kit>redux-persist>redux": true,
-        "external:../../node_modules/css-box-model/dist/css-box-model.esm.js": true,
-        "external:../../node_modules/raf-schd/dist/raf-schd.esm.js": true,
-        "external:../../node_modules/react-beautiful-dnd/node_modules/memoize-one/dist/memoize-one.esm.js": true,
-        "external:../../node_modules/react-redux/es/index.js": true,
-        "external:../../node_modules/use-memo-one/dist/use-memo-one.esm.js": true
       }
     },
     "external:../../node_modules/react-native-confirmation-code-field/esm/CodeField.js": {
@@ -43521,204 +43150,6 @@
         "setInterval": true,
         "setTimeout": true
       },
-      "packages": {
-        "@onekeyhq/kit>react-intl>react": true
-      }
-    },
-    "external:../../node_modules/react-native-draggable-flatlist/lib/module/components/CellDecorators.js": {
-      "packages": {
-        "@onekeyhq/components>moti>react-native-reanimated": true,
-        "@onekeyhq/components>react-native-web": true,
-        "@onekeyhq/kit>react-intl>react": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/context/draggableFlatListContext.js": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/hooks/useOnCellActiveAnimation.js": true
-      }
-    },
-    "external:../../node_modules/react-native-draggable-flatlist/lib/module/components/CellRendererComponent.js": {
-      "globals": {
-        "LayoutAnimationRepository.configs": true,
-        "LayoutAnimationRepository.registerConfig": true,
-        "LayoutAnimationRepository.removeConfig": true,
-        "requestAnimationFrame": true,
-        "RNDFLLayoutAnimationConfigStash": "write"
-      },
-      "packages": {
-        "@onekeyhq/components>moti>react-native-reanimated": true,
-        "@onekeyhq/components>react-native-web": true,
-        "@onekeyhq/kit>react-intl>react": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/constants.js": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/context/animatedValueContext.js": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/context/cellContext.js": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/context/draggableFlatListContext.js": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/context/refContext.js": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/hooks/useCellTranslate.js": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/hooks/useStableCallback.js": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/utils.js": true
-      }
-    },
-    "external:../../node_modules/react-native-draggable-flatlist/lib/module/components/DraggableFlatList.js": {
-      "globals": {
-        "setTimeout": true
-      },
-      "packages": {
-        "@onekeyhq/components>@react-navigation/stack>react-native-gesture-handler": true,
-        "@onekeyhq/components>moti>react-native-reanimated": true,
-        "@onekeyhq/kit>react-intl>react": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/components/CellRendererComponent.js": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/components/PlaceholderItem.js": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/components/RowItem.js": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/components/ScrollOffsetListener.js": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/constants.js": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/context/animatedValueContext.js": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/context/draggableFlatListContext.js": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/context/propsContext.js": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/context/refContext.js": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/hooks/useAutoScroll.js": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/hooks/useStableCallback.js": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/utils.js": true
-      }
-    },
-    "external:../../node_modules/react-native-draggable-flatlist/lib/module/components/NestableDraggableFlatList.js": {
-      "globals": {
-        "console": true
-      },
-      "packages": {
-        "@onekeyhq/components>moti>react-native-reanimated": true,
-        "@onekeyhq/components>react-native-web": true,
-        "@onekeyhq/kit>react-intl>react": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/components/DraggableFlatList.js": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/context/nestableScrollContainerContext.js": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/hooks/useNestedAutoScroll.js": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/hooks/useStableCallback.js": true
-      }
-    },
-    "external:../../node_modules/react-native-draggable-flatlist/lib/module/components/NestableScrollContainer.js": {
-      "packages": {
-        "@onekeyhq/components>@react-navigation/stack>react-native-gesture-handler": true,
-        "@onekeyhq/components>moti>react-native-reanimated": true,
-        "@onekeyhq/kit>react-intl>react": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/context/nestableScrollContainerContext.js": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/hooks/useStableCallback.js": true
-      }
-    },
-    "external:../../node_modules/react-native-draggable-flatlist/lib/module/components/PlaceholderItem.js": {
-      "packages": {
-        "@onekeyhq/components>moti>react-native-reanimated": true,
-        "@onekeyhq/components>react-native-web": true,
-        "@onekeyhq/kit>react-intl>react": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/context/animatedValueContext.js": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/context/draggableFlatListContext.js": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/context/refContext.js": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/utils.js": true
-      }
-    },
-    "external:../../node_modules/react-native-draggable-flatlist/lib/module/components/RowItem.js": {
-      "packages": {
-        "@onekeyhq/kit>react-intl>react": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/context/draggableFlatListContext.js": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/context/refContext.js": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/hooks/useStableCallback.js": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/utils.js": true
-      }
-    },
-    "external:../../node_modules/react-native-draggable-flatlist/lib/module/components/ScrollOffsetListener.js": {
-      "packages": {
-        "@onekeyhq/components>moti>react-native-reanimated": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/utils.js": true
-      }
-    },
-    "external:../../node_modules/react-native-draggable-flatlist/lib/module/constants.js": {
-      "packages": {
-        "@onekeyhq/components>moti>react-native-reanimated": true,
-        "@onekeyhq/components>react-native-web": true
-      }
-    },
-    "external:../../node_modules/react-native-draggable-flatlist/lib/module/context/animatedValueContext.js": {
-      "packages": {
-        "@onekeyhq/components>@react-navigation/stack>react-native-gesture-handler": true,
-        "@onekeyhq/components>moti>react-native-reanimated": true,
-        "@onekeyhq/kit>react-intl>react": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/context/propsContext.js": true
-      }
-    },
-    "external:../../node_modules/react-native-draggable-flatlist/lib/module/context/cellContext.js": {
-      "packages": {
-        "@onekeyhq/kit>react-intl>react": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/utils.js": true
-      }
-    },
-    "external:../../node_modules/react-native-draggable-flatlist/lib/module/context/draggableFlatListContext.js": {
-      "packages": {
-        "@onekeyhq/kit>react-intl>react": true
-      }
-    },
-    "external:../../node_modules/react-native-draggable-flatlist/lib/module/context/nestableScrollContainerContext.js": {
-      "packages": {
-        "@onekeyhq/components>moti>react-native-reanimated": true,
-        "@onekeyhq/kit>react-intl>react": true
-      }
-    },
-    "external:../../node_modules/react-native-draggable-flatlist/lib/module/context/propsContext.js": {
-      "packages": {
-        "@onekeyhq/kit>react-intl>react": true
-      }
-    },
-    "external:../../node_modules/react-native-draggable-flatlist/lib/module/context/refContext.js": {
-      "packages": {
-        "@onekeyhq/components>moti>react-native-reanimated": true,
-        "@onekeyhq/kit>react-intl>react": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/constants.js": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/context/propsContext.js": true
-      }
-    },
-    "external:../../node_modules/react-native-draggable-flatlist/lib/module/hooks/useAutoScroll.js": {
-      "packages": {
-        "@onekeyhq/components>moti>react-native-reanimated": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/constants.js": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/context/animatedValueContext.js": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/context/propsContext.js": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/context/refContext.js": true
-      }
-    },
-    "external:../../node_modules/react-native-draggable-flatlist/lib/module/hooks/useCellTranslate.js": {
-      "packages": {
-        "@onekeyhq/components>moti>react-native-reanimated": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/context/animatedValueContext.js": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/context/draggableFlatListContext.js": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/context/refContext.js": true
-      }
-    },
-    "external:../../node_modules/react-native-draggable-flatlist/lib/module/hooks/useNestedAutoScroll.js": {
-      "packages": {
-        "@onekeyhq/components>moti>react-native-reanimated": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/constants.js": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/context/nestableScrollContainerContext.js": true
-      }
-    },
-    "external:../../node_modules/react-native-draggable-flatlist/lib/module/hooks/useOnCellActiveAnimation.js": {
-      "packages": {
-        "@onekeyhq/components>moti>react-native-reanimated": true,
-        "@onekeyhq/kit>react-intl>react": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/constants.js": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/context/animatedValueContext.js": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/context/cellContext.js": true
-      }
-    },
-    "external:../../node_modules/react-native-draggable-flatlist/lib/module/hooks/useStableCallback.js": {
-      "packages": {
-        "@onekeyhq/kit>react-intl>react": true
-      }
-    },
-    "external:../../node_modules/react-native-draggable-flatlist/lib/module/index.js": {
-      "packages": {
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/components/CellDecorators.js": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/components/DraggableFlatList.js": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/components/NestableDraggableFlatList.js": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/components/NestableScrollContainer.js": true,
-        "external:../../node_modules/react-native-draggable-flatlist/lib/module/types.js": true
-      }
-    },
-    "external:../../node_modules/react-native-draggable-flatlist/lib/module/utils.js": {
       "packages": {
         "@onekeyhq/kit>react-intl>react": true
       }
@@ -43892,159 +43323,6 @@
     "external:../../node_modules/react-native-webview-cleaner/lib/module/index.js": {
       "packages": {
         "@onekeyhq/components>react-native-web": true
-      }
-    },
-    "external:../../node_modules/react-redux/es/components/connectAdvanced.js": {
-      "globals": {
-        "process.env.NODE_ENV": true
-      },
-      "packages": {
-        "@onekeyhq/kit>@onekeyfe/react-native-text>react-native>@react-native/community-cli-plugin>@react-native-community/cli>@react-native-community/cli-server-api>pretty-format>react-is": true,
-        "@onekeyhq/kit>date-fns>@babel/runtime": true,
-        "@onekeyhq/kit>react-intl>hoist-non-react-statics": true,
-        "@onekeyhq/kit>react-intl>react": true,
-        "external:../../node_modules/react-redux/es/components/Context.js": true,
-        "external:../../node_modules/react-redux/es/utils/Subscription.js": true,
-        "external:../../node_modules/react-redux/es/utils/useIsomorphicLayoutEffect.js": true
-      }
-    },
-    "external:../../node_modules/react-redux/es/components/Context.js": {
-      "globals": {
-        "process.env.NODE_ENV": true
-      },
-      "packages": {
-        "@onekeyhq/kit>react-intl>react": true
-      }
-    },
-    "external:../../node_modules/react-redux/es/components/Provider.js": {
-      "globals": {
-        "process.env.NODE_ENV": true
-      },
-      "packages": {
-        "@onekeyhq/components>react-native-keyboard-aware-scroll-view>prop-types": true,
-        "@onekeyhq/kit>react-intl>react": true,
-        "external:../../node_modules/react-redux/es/components/Context.js": true,
-        "external:../../node_modules/react-redux/es/utils/Subscription.js": true,
-        "external:../../node_modules/react-redux/es/utils/useIsomorphicLayoutEffect.js": true
-      }
-    },
-    "external:../../node_modules/react-redux/es/connect/connect.js": {
-      "packages": {
-        "@onekeyhq/kit>date-fns>@babel/runtime": true,
-        "external:../../node_modules/react-redux/es/components/connectAdvanced.js": true,
-        "external:../../node_modules/react-redux/es/connect/mapDispatchToProps.js": true,
-        "external:../../node_modules/react-redux/es/connect/mapStateToProps.js": true,
-        "external:../../node_modules/react-redux/es/connect/mergeProps.js": true,
-        "external:../../node_modules/react-redux/es/connect/selectorFactory.js": true,
-        "external:../../node_modules/react-redux/es/utils/shallowEqual.js": true
-      }
-    },
-    "external:../../node_modules/react-redux/es/connect/mapDispatchToProps.js": {
-      "packages": {
-        "external:../../node_modules/react-redux/es/connect/wrapMapToProps.js": true,
-        "external:../../node_modules/react-redux/es/utils/bindActionCreators.js": true
-      }
-    },
-    "external:../../node_modules/react-redux/es/connect/mapStateToProps.js": {
-      "packages": {
-        "external:../../node_modules/react-redux/es/connect/wrapMapToProps.js": true
-      }
-    },
-    "external:../../node_modules/react-redux/es/connect/mergeProps.js": {
-      "globals": {
-        "process.env.NODE_ENV": true
-      },
-      "packages": {
-        "@onekeyhq/kit>date-fns>@babel/runtime": true,
-        "external:../../node_modules/react-redux/es/utils/verifyPlainObject.js": true
-      }
-    },
-    "external:../../node_modules/react-redux/es/connect/selectorFactory.js": {
-      "globals": {
-        "process.env.NODE_ENV": true
-      },
-      "packages": {
-        "@onekeyhq/kit>date-fns>@babel/runtime": true,
-        "external:../../node_modules/react-redux/es/connect/verifySubselectors.js": true
-      }
-    },
-    "external:../../node_modules/react-redux/es/connect/wrapMapToProps.js": {
-      "globals": {
-        "process.env.NODE_ENV": true
-      },
-      "packages": {
-        "external:../../node_modules/react-redux/es/utils/verifyPlainObject.js": true
-      }
-    },
-    "external:../../node_modules/react-redux/es/exports.js": {
-      "packages": {
-        "external:../../node_modules/react-redux/es/components/connectAdvanced.js": true,
-        "external:../../node_modules/react-redux/es/components/Context.js": true,
-        "external:../../node_modules/react-redux/es/components/Provider.js": true,
-        "external:../../node_modules/react-redux/es/connect/connect.js": true,
-        "external:../../node_modules/react-redux/es/hooks/useDispatch.js": true,
-        "external:../../node_modules/react-redux/es/hooks/useSelector.js": true,
-        "external:../../node_modules/react-redux/es/hooks/useStore.js": true,
-        "external:../../node_modules/react-redux/es/utils/shallowEqual.js": true
-      }
-    },
-    "external:../../node_modules/react-redux/es/hooks/useDispatch.js": {
-      "packages": {
-        "external:../../node_modules/react-redux/es/components/Context.js": true,
-        "external:../../node_modules/react-redux/es/hooks/useStore.js": true
-      }
-    },
-    "external:../../node_modules/react-redux/es/hooks/useReduxContext.js": {
-      "globals": {
-        "process.env.NODE_ENV": true
-      },
-      "packages": {
-        "@onekeyhq/kit>react-intl>react": true,
-        "external:../../node_modules/react-redux/es/components/Context.js": true
-      }
-    },
-    "external:../../node_modules/react-redux/es/hooks/useSelector.js": {
-      "globals": {
-        "process.env.NODE_ENV": true
-      },
-      "packages": {
-        "@onekeyhq/kit>react-intl>react": true,
-        "external:../../node_modules/react-redux/es/components/Context.js": true,
-        "external:../../node_modules/react-redux/es/hooks/useReduxContext.js": true,
-        "external:../../node_modules/react-redux/es/utils/Subscription.js": true,
-        "external:../../node_modules/react-redux/es/utils/useIsomorphicLayoutEffect.js": true
-      }
-    },
-    "external:../../node_modules/react-redux/es/hooks/useStore.js": {
-      "packages": {
-        "@onekeyhq/kit>react-intl>react": true,
-        "external:../../node_modules/react-redux/es/components/Context.js": true,
-        "external:../../node_modules/react-redux/es/hooks/useReduxContext.js": true
-      }
-    },
-    "external:../../node_modules/react-redux/es/index.js": {
-      "packages": {
-        "external:../../node_modules/react-redux/es/exports.js": true,
-        "external:../../node_modules/react-redux/es/utils/batch.js": true,
-        "external:../../node_modules/react-redux/es/utils/reactBatchedUpdates.js": true
-      }
-    },
-    "external:../../node_modules/react-redux/es/utils/reactBatchedUpdates.js": {
-      "packages": {
-        "@onekeyhq/components>react-native-web>react-dom": true
-      }
-    },
-    "external:../../node_modules/react-redux/es/utils/Subscription.js": {
-      "packages": {
-        "external:../../node_modules/react-redux/es/utils/batch.js": true
-      }
-    },
-    "external:../../node_modules/react-redux/es/utils/useIsomorphicLayoutEffect.js": {
-      "globals": {
-        "document": true
-      },
-      "packages": {
-        "@onekeyhq/kit>react-intl>react": true
       }
     },
     "external:../../node_modules/react-virtualized/dist/es/ArrowKeyStepper/ArrowKeyStepper.js": {
@@ -46591,11 +45869,6 @@
         "external:../../node_modules/timers-ext/max-timeout.js": true
       }
     },
-    "external:../../node_modules/tiny-invariant/dist/esm/tiny-invariant.js": {
-      "globals": {
-        "process.env.NODE_ENV": true
-      }
-    },
     "external:../../node_modules/tonweb/src/boc/BitString.js": {
       "globals": {
         "console.log": true,
@@ -46996,11 +46269,6 @@
       },
       "packages": {
         "@onekeyhq/core>algosdk>buffer": true
-      }
-    },
-    "external:../../node_modules/use-memo-one/dist/use-memo-one.esm.js": {
-      "packages": {
-        "@onekeyhq/kit>react-intl>react": true
       }
     },
     "external:../../node_modules/uuid/index.js": {
