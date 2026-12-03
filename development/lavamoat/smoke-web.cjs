@@ -159,7 +159,9 @@ function getReadyScreen(route) {
     route === '/' &&
     visible(market) &&
     hasText(byId('market-tabs', market), 'Favorites') &&
-    marketContent.some((id) => visible(byId(id, market)))
+    (marketContent.some((id) => visible(byId(id, market))) ||
+      hasText(market, 'Name/Token Age') ||
+      hasText(market, 'MCap'))
   )
     return 'market';
   return null;

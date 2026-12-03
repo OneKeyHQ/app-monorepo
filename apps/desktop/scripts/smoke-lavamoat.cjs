@@ -881,12 +881,14 @@ async function run() {
     await page.screenshot({ path: path.join(output, 'more-menu.png') });
     settingsId = 'desktop-profile-menu-button / Settings / Preferences';
     await settingsItem.click();
-    const preferencesTab = page.getByText('Preferences', { exact: true });
+    const preferencesTab = page
+      .getByText('Preferences', { exact: true })
+      .first();
     await preferencesTab.waitFor({ state: 'visible', timeout: 30_000 });
     await preferencesTab.click();
   } else {
     await page.getByTestId('more-action-desktop').click();
-    const preferences = page.getByText('Preferences', { exact: true });
+    const preferences = page.getByText('Preferences', { exact: true }).first();
     await preferences.waitFor({ state: 'visible', timeout: 15_000 });
     await page.screenshot({ path: path.join(output, 'more-menu.png') });
     settingsId = 'more-action-desktop / Preferences';
@@ -894,7 +896,7 @@ async function run() {
   }
   // More opens SettingListSubModal, whose real category content has no setting-page container.
   await page
-    .getByText('Preferences', { exact: true })
+    .getByRole('heading', { name: 'Preferences', exact: true })
     .waitFor({ state: 'visible', timeout: 30_000 });
   await page
     .getByTestId('setting-language')
