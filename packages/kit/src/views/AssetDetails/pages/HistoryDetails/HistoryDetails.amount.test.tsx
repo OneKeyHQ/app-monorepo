@@ -125,6 +125,7 @@ jest.mock('@onekeyhq/components', () => {
     XStack: container,
     YStack: container,
     useClipboard: () => ({ copyText: jest.fn() }),
+    useMedia: () => ({ gtMd: false }),
   };
 });
 jest.mock('@onekeyhq/kit/src/components/ListItem', () => ({

@@ -28,14 +28,23 @@ import NumberSizeableTextWrapper from '@onekeyhq/kit/src/components/NumberSizeab
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { useAccountData } from '@onekeyhq/kit/src/hooks/useAccountData';
 import {
+  CONFIRM_WIDE_LINE,
+  ConfirmModalSizeProvider,
+  useConfirmModalSize,
+  useIsConfirmWide,
+} from '@onekeyhq/kit/src/views/SignatureConfirm/components/ConfirmSheet/ConfirmModalSize';
+import {
   HERO_AMOUNT_LAST_STEP,
   HERO_AMOUNT_STEPS,
   readHeroAmountHeight,
 } from '@onekeyhq/kit/src/views/SignatureConfirm/components/SignatureConfirmComponents/heroAmountFit';
 import { SignatureConfirmCopyValue } from '@onekeyhq/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmCopyValue';
 import {
+  SignatureConfirmLabelColumn,
   SignatureConfirmMoreToggle,
   SignatureConfirmRow,
+  SignatureConfirmValueText,
+  useSignatureConfirmValueAlign,
 } from '@onekeyhq/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmRow';
 import {
   AddressText,
@@ -52,6 +61,7 @@ const HASH_SHOWN_MAX = 20;
 const LONG_LINE_MAX = 22;
 
 function LongValueText({ value }: { value: string }) {
+  const valueAlign = useSignatureConfirmValueAlign();
   const lineSize = Math.ceil(
     value.length / Math.ceil(value.length / LONG_LINE_MAX),
   );
@@ -60,7 +70,7 @@ function LongValueText({ value }: { value: string }) {
     lines.push(value.slice(start, start + lineSize));
   }
   return (
-    <YStack alignItems="flex-end">
+    <YStack alignItems={valueAlign.items}>
       {lines.map((line, index) => (
         <SizableText key={index} size="$bodyMd" fontFamily="$monoRegular">
           {line}
@@ -152,13 +162,14 @@ function EndpointRow({
   onOpenAddressExplorer?: (address: string) => void;
 }) {
   const intl = useIntl();
+  const valueAlign = useSignatureConfirmValueAlign();
   if ('text' in endpoint) {
     return (
       <YStack testID={endpoint.testID}>
         <SignatureConfirmRow label={endpoint.label} alignTop>
-          <SizableText size="$bodyMd" textAlign="right">
+          <SignatureConfirmValueText textAlign={valueAlign.text}>
             {endpoint.text}
-          </SizableText>
+          </SignatureConfirmValueText>
           {endpoint.description}
         </SignatureConfirmRow>
       </YStack>
@@ -326,6 +337,9 @@ function HistoryHero({
   currencySymbol: string;
 }) {
   const intl = useIntl();
+  // In the desktop modal, the line under the amounts has 24 on each side, as the confirmation's: the first row brings
+  // 12 of its own.
+  const heroPb = useIsConfirmWide() ? '$6' : '$4';
   const [step, setStep] = useState(0);
   const onWrap = useCallback((wrappedAt: number) => {
     setStep((current) =>
@@ -338,7 +352,7 @@ function HistoryHero({
   if (!hero.rows.length) {
     // Nothing it moved could be read, as on the confirm page (result card 4).
     return (
-      <YStack pb="$4">
+      <YStack pb={heroPb}>
         <SizableText size="$heading2xl">
           {intl.formatMessage({
             id: ETranslations.tx_confirm_no_asset_changes__title,
@@ -348,7 +362,7 @@ function HistoryHero({
     );
   }
   return (
-    <YStack gap="$3" pb="$4">
+    <YStack gap="$3" pb={heroPb}>
       {hero.rows.map((row, index) => (
         <HistoryHeroRow
           key={index}
@@ -402,31 +416,7 @@ function NotificationReceiverRow({
   );
 }
 
-// The new history detail (S8.1): what moved, then its status, time, network, fee, the other side and the hash; the
-// wallet's own account and the chain's numbers fold under Show more. Speed up and cancel are the page's footer.
-export function HistoryDetailsLayout({
-  accountId,
-  networkId,
-  networkIcon,
-  isAllNetworks,
-  currencySymbol,
-  hero,
-  status,
-  time,
-  feeRows,
-  feeLabel,
-  fee,
-  counterparty,
-  endpoints,
-  detailRows,
-  ownLabel,
-  txid,
-  notificationAccountId,
-  onOpenAddressExplorer,
-  onOpenTxExplorer,
-  extra,
-  moreRows,
-}: {
+type IHistoryDetailsLayoutProps = {
   accountId: string;
   networkId: string;
   networkIcon?: string;
@@ -460,9 +450,40 @@ export function HistoryDetailsLayout({
   extra?: ReactNode;
   // A row that opens a page (Bitcoin's inputs and outputs) has no value and ends in ›.
   moreRows: { label: string; value?: string; onPress?: () => void }[];
-}) {
+};
+
+// The new history detail (S8.1): what moved, then its status, time, network, fee, the other side and the hash; the
+// wallet's own account and the chain's numbers fold under Show more in a narrow window. Speed up and cancel are the
+// page's footer.
+function HistoryDetailsContent({
+  accountId,
+  networkId,
+  networkIcon,
+  isAllNetworks,
+  currencySymbol,
+  hero,
+  status,
+  time,
+  feeRows,
+  feeLabel,
+  fee,
+  counterparty,
+  endpoints,
+  detailRows,
+  ownLabel,
+  txid,
+  notificationAccountId,
+  onOpenAddressExplorer,
+  onOpenTxExplorer,
+  extra,
+  moreRows,
+}: IHistoryDetailsLayoutProps) {
   const intl = useIntl();
+  const isWide = useIsConfirmWide();
+  const valueAlign = useSignatureConfirmValueAlign();
   const [isMoreOpen, setIsMoreOpen] = useState(false);
+  // In the desktop modal the details always show, as the confirmation's do.
+  const isMoreShown = isWide || isMoreOpen;
   const moreRef = useRef<TamaguiElement | null>(null);
   const hasMore = !endpoints || endpoints.own.length > 0 || moreRows.length > 0;
   useEffect(() => {
@@ -470,12 +491,40 @@ export function HistoryDetailsLayout({
     if (platformEnv.isNative || !element) {
       return;
     }
-    if (isMoreOpen) {
+    if (isMoreShown) {
       element.removeAttribute('inert');
     } else {
       element.setAttribute('inert', '');
     }
-  }, [hasMore, isMoreOpen]);
+  }, [hasMore, isMoreShown]);
+  const moreContent = (
+    <>
+      {endpoints ? (
+        endpoints.own.map((endpoint, index) => (
+          <EndpointRow
+            key={`${endpoint.label}-${index}`}
+            endpoint={endpoint}
+            onOpenAddressExplorer={onOpenAddressExplorer}
+          />
+        ))
+      ) : (
+        <SignatureConfirmRow label={ownLabel}>
+          <FromValue accountId={accountId} networkId={networkId} />
+        </SignatureConfirmRow>
+      )}
+      {moreRows.map((row) => (
+        <SignatureConfirmRow
+          key={row.label}
+          label={row.label}
+          onPress={row.onPress}
+        >
+          {row.value ? (
+            <SignatureConfirmValueText>{row.value}</SignatureConfirmValueText>
+          ) : null}
+        </SignatureConfirmRow>
+      ))}
+    </>
+  );
   return (
     <YStack px="$5" pb="$5">
       <HistoryHero
@@ -486,9 +535,13 @@ export function HistoryDetailsLayout({
         currencySymbol={currencySymbol}
       />
       <YStack
-        borderTopWidth={StyleSheet.hairlineWidth}
-        borderTopColor="$borderSubdued"
-        pt="$1"
+        {...(isWide
+          ? CONFIRM_WIDE_LINE
+          : ({
+              borderTopWidth: StyleSheet.hairlineWidth,
+              borderTopColor: '$borderSubdued',
+            } as const))}
+        pt={isWide ? '$3' : '$1'}
       >
         <SignatureConfirmRow
           label={intl.formatMessage({ id: ETranslations.global_status })}
@@ -506,7 +559,11 @@ export function HistoryDetailsLayout({
             ) : null}
           </XStack>
           {status.subtitle ? (
-            <SizableText size="$bodySm" color="$textSubdued" textAlign="right">
+            <SizableText
+              size="$bodySm"
+              color="$textSubdued"
+              textAlign={valueAlign.text}
+            >
               {status.subtitle}
             </SizableText>
           ) : null}
@@ -514,7 +571,7 @@ export function HistoryDetailsLayout({
         <SignatureConfirmRow
           label={intl.formatMessage({ id: ETranslations.global_time })}
         >
-          <SizableText size="$bodyMd">{time}</SizableText>
+          <SignatureConfirmValueText>{time}</SignatureConfirmValueText>
         </SignatureConfirmRow>
         <SignatureConfirmRow
           label={intl.formatMessage({ id: ETranslations.global_network })}
@@ -526,7 +583,7 @@ export function HistoryDetailsLayout({
             {row.value === undefined ? (
               <Skeleton width={120} height="$3" radius={8} />
             ) : (
-              <SizableText size="$bodyMd">{row.value}</SizableText>
+              <SignatureConfirmValueText>{row.value}</SignatureConfirmValueText>
             )}
           </SignatureConfirmRow>
         ))}
@@ -576,9 +633,9 @@ export function HistoryDetailsLayout({
             {row.isLong ? (
               <LongValueText value={row.value} />
             ) : (
-              <SizableText size="$bodyMd" textAlign="right">
+              <SignatureConfirmValueText textAlign={valueAlign.text}>
                 {row.value}
-              </SizableText>
+              </SignatureConfirmValueText>
             )}
           </CopyRow>
         ))}
@@ -599,7 +656,19 @@ export function HistoryDetailsLayout({
       </YStack>
       {extra}
       {/* Nothing to fold (a Lightning payment names only its own side, among the rows): no Show more. */}
-      {hasMore ? (
+      {hasMore && isWide ? (
+        // In the desktop modal they show under a line of their own, as the confirmation's details do.
+        <YStack
+          ref={moreRef}
+          testID="history-details-more"
+          mt="$3"
+          pt="$3"
+          {...CONFIRM_WIDE_LINE}
+        >
+          {moreContent}
+        </YStack>
+      ) : null}
+      {hasMore && !isWide ? (
         <>
           <SignatureConfirmMoreToggle
             isOpen={isMoreOpen}
@@ -612,34 +681,24 @@ export function HistoryDetailsLayout({
               testID="history-details-more"
               aria-hidden={!isMoreOpen}
             >
-              {endpoints ? (
-                endpoints.own.map((endpoint, index) => (
-                  <EndpointRow
-                    key={`${endpoint.label}-${index}`}
-                    endpoint={endpoint}
-                    onOpenAddressExplorer={onOpenAddressExplorer}
-                  />
-                ))
-              ) : (
-                <SignatureConfirmRow label={ownLabel}>
-                  <FromValue accountId={accountId} networkId={networkId} />
-                </SignatureConfirmRow>
-              )}
-              {moreRows.map((row) => (
-                <SignatureConfirmRow
-                  key={row.label}
-                  label={row.label}
-                  onPress={row.onPress}
-                >
-                  {row.value ? (
-                    <SizableText size="$bodyMd">{row.value}</SizableText>
-                  ) : null}
-                </SignatureConfirmRow>
-              ))}
+              {moreContent}
             </YStack>
           </HeightTransition>
         </>
       ) : null}
     </YStack>
+  );
+}
+
+// The page shows with the new layout alone. In the desktop modal it lays out as the confirmation does there: its labels
+// in a column, its values at it and a step stronger, its details shown under a line of their own.
+export function HistoryDetailsLayout(props: IHistoryDetailsLayoutProps) {
+  const { contextValue, isWide } = useConfirmModalSize(true);
+  return (
+    <ConfirmModalSizeProvider value={contextValue}>
+      <SignatureConfirmLabelColumn isEnabled={isWide}>
+        <HistoryDetailsContent {...props} />
+      </SignatureConfirmLabelColumn>
+    </ConfirmModalSizeProvider>
   );
 }

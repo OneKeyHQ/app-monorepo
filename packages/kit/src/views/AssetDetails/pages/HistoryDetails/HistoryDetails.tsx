@@ -49,6 +49,7 @@ import {
   toPrivacyChainLocalWalletDisplay,
 } from '@onekeyhq/kit/src/utils/privacyChainEndpointLabel';
 import { withBrowserProvider } from '@onekeyhq/kit/src/views/Discovery/pages/Browser/WithBrowserProvider';
+import { useConfirmModalSize } from '@onekeyhq/kit/src/views/SignatureConfirm/components/ConfirmSheet/ConfirmModalSize';
 import {
   formatMockMessage,
   getStarknetHistoryOperationTitle,
@@ -1746,10 +1747,13 @@ function HistoryDetails() {
     ({
       valueColor = '$textSubdued',
       keepLeadingZero,
+      size = '$bodyMd',
     }: {
       valueColor?: '$text' | '$textSubdued';
       // The new layout writes a small fee in full, as the confirm page does, rather than as 0.0₅5 (5d).
       keepLeadingZero?: boolean;
+      // A step stronger as a row's value in the desktop modal.
+      size?: '$bodyMd' | '$bodyMdMedium';
     } = {}) => {
       // A private receive funded by someone else's transparent inputs has a fee this wallet cannot see;
       // only a loaded detail can tell.
@@ -1759,14 +1763,14 @@ function HistoryDetails() {
         isLoading === false
       ) {
         return (
-          <SizableText size="$bodyMd" color="$textSubdued">
+          <SizableText size={size} color="$textSubdued">
             {intl.formatMessage({ id: ETranslations.global_unknown })}
           </SizableText>
         );
       }
       if (!feeTokenSymbol) {
         return (
-          <SizableText size="$bodyMd" color={valueColor}>
+          <SizableText size={size} color={valueColor}>
             --
           </SizableText>
         );
@@ -1782,13 +1786,13 @@ function HistoryDetails() {
       return (
         <XStack alignItems="center">
           {gasFeeDisplayValues.isRefunded ? (
-            <SizableText size="$bodyMd" color={gasFeeTextColor}>
+            <SizableText size={size} color={gasFeeTextColor}>
               +
             </SizableText>
           ) : null}
           <NumberSizeableTextWrapper
             formatter="balance"
-            size="$bodyMd"
+            size={size}
             color={gasFeeTextColor}
             formatterOptions={{
               tokenSymbol: feeTokenSymbol,
@@ -1798,12 +1802,12 @@ function HistoryDetails() {
             {gasFeeDisplayValues.gasFee}
           </NumberSizeableTextWrapper>
           {!isNil(gasFeeDisplayValues.gasFeeFiatValue) ? (
-            <SizableText size="$bodyMd" color={gasFeeTextColor} ml="$1">
+            <SizableText size={size} color={gasFeeTextColor} ml="$1">
               (
               <NumberSizeableTextWrapper
                 formatter="value"
                 formatterOptions={{ currency: settings.currencyInfo.symbol }}
-                size="$bodyMd"
+                size={size}
                 color={gasFeeTextColor}
               >
                 {gasFeeDisplayValues.gasFeeFiatValue ?? '0'}
@@ -1812,7 +1816,7 @@ function HistoryDetails() {
             </SizableText>
           ) : null}
           {gasFeeDisplayValues.isRefunded ? (
-            <SizableText size="$bodyMd" color={gasFeeTextColor} ml="$1">
+            <SizableText size={size} color={gasFeeTextColor} ml="$1">
               ·{' '}
               {intl.formatMessage({
                 id: ETranslations.sui_rebate_refunded,
@@ -1916,6 +1920,8 @@ function HistoryDetails() {
     (NEW_LAYOUT_CHAIN_ROW_IMPLS.has(network.impl) ||
       isEmpty(getHistoryTxMeta({ impl: network.impl }))),
   );
+  // In the desktop modal the new page's values read a step stronger, as the confirmation's do: the fee's too.
+  const isConfirmWide = useConfirmModalSize(isNewLayout).isWide;
   // Received when everything that moved came in.
   const heroDirections = (newLayoutHero?.rows ?? []).flatMap((row) =>
     row.kind === 'transfer' ? [row.direction] : [],
@@ -2453,7 +2459,11 @@ function HistoryDetails() {
               ? ETranslations.swap_history_detail_network_fee
               : ETranslations.fee_fee,
         })}
-        fee={renderFeeInfo({ valueColor: '$text', keepLeadingZero: true })}
+        fee={renderFeeInfo({
+          valueColor: '$text',
+          keepLeadingZero: true,
+          size: isConfirmWide ? '$bodyMdMedium' : '$bodyMd',
+        })}
         counterparty={newLayoutCounterparty}
         endpoints={
           newLayoutEndpoints ??

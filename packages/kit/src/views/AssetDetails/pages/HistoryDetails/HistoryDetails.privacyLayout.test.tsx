@@ -32,6 +32,8 @@ let mockTxDetails: Partial<IOnChainHistoryTx> | undefined;
 let mockAccountAddresses:
   | { publicAddress?: string; privateAddress?: string }
   | undefined;
+// The window is a desktop's, where the page lays out across the desktop modal.
+let mockIsWide = false;
 
 function mockGate() {
   return buildLocalWalletHistoryAddressGate({
@@ -47,6 +49,7 @@ function mockGate() {
 beforeEach(() => {
   mockTxDetails = undefined;
   mockAccountAddresses = undefined;
+  mockIsWide = false;
 });
 
 jest.mock('react-intl', () => {
@@ -118,6 +121,7 @@ jest.mock('@onekeyhq/components', () => {
     YStack: container,
     preloadLazyTooltip: () => Promise.resolve(),
     useClipboard: () => ({ copyText: jest.fn() }),
+    useMedia: () => ({ gtMd: mockIsWide }),
   };
 });
 jest.mock('@onekeyhq/kit/src/components/ListItem', () => ({
@@ -471,4 +475,24 @@ it('shows the decrypted memo on the new page', () => {
   expect(result.getByTestId('history-details-memo').textContent).toBe(
     'memo text',
   );
+});
+
+it('shows our sending pool under its own line in the desktop modal, with nothing folded', () => {
+  mockIsWide = true;
+  mockAccountAddresses = { publicAddress: OWN_T, privateAddress: OWN_UA };
+  const recipient = `u1${'z'.repeat(90)}`;
+  setZcashEndpoints({ poolId: 4, own: true }, { address: recipient });
+  mockTxDetails = {
+    sends: [shieldedOutput(4, { isOwn: true })],
+    receives: [shieldedOutput(4, { address: recipient, to: recipient })],
+  };
+  const result = render(<HistoryDetails />);
+  const { inMain, inMore } = sides(result);
+  expect(inMain('history-details-to-recipient')).toBeTruthy();
+  expect(
+    inMore('history-details-from-pool').getByText(
+      ETranslations.private_send_private_option,
+    ),
+  ).toBeTruthy();
+  expect(result.queryByText(ETranslations.global_show_more)).toBeNull();
 });
