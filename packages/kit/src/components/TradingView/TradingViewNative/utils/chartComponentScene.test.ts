@@ -998,7 +998,7 @@ describe('TradingViewNative trading line labels', () => {
         },
       ],
     });
-    const [region, ...others] = scene.referenceLineHitRegions ?? [];
+    const [line, region, ...others] = scene.referenceLineHitRegions ?? [];
 
     expect(others).toEqual([]);
     expect(region).toEqual(
@@ -1011,6 +1011,43 @@ describe('TradingViewNative trading line labels', () => {
     expect(region?.isLine).toBeUndefined();
     // The whole label, which the line rects list as well.
     expect(scene.referenceLineRects).toContainEqual(region?.rect);
+    // Its line takes no press either, and is still there for the nearest
+    // line to be told.
+    expect(line).toEqual(
+      expect.objectContaining({ id: 'position', disabled: true, isLine: true }),
+    );
+  });
+
+  it('keeps the line of a pending order among the lines a press can be nearest', () => {
+    const order = (id: string, price: number, pending?: 'priceChange') => ({
+      id,
+      type: 'referenceLine' as const,
+      props: {
+        anchor: { type: 'price' as const, price },
+        color: '#30A46C',
+        interactive: true,
+        cancelable: true,
+        draggable: true,
+        pending,
+        style: 'dotted' as const,
+        title: id,
+      },
+    });
+    const scene = buildPreviousCloseScene(101, {
+      width: 700,
+      chartComponents: [
+        order('pending', 101, 'priceChange'),
+        order('editable', 100.9),
+      ],
+    });
+    const lines = (scene.referenceLineHitRegions ?? []).filter(
+      (region) => region.isLine,
+    );
+
+    expect(lines).toEqual([
+      expect.objectContaining({ id: 'pending', disabled: true }),
+      expect.objectContaining({ id: 'editable', disabled: false }),
+    ]);
   });
 
   // The chart tells a press on a line from one on the plot by the line rects

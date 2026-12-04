@@ -139,11 +139,14 @@ describe('reference line interaction', () => {
     const onAction = jest.fn(
       async (_action: ITradingViewNativeReferenceLineAction) => undefined,
     );
+    const hitRegionsRef: {
+      current: ITradingViewNativeReferenceLineHitRegion[];
+    } = { current: [first.line, second.line, label] };
     const { result } = renderHook(() =>
       useReferenceLineInteraction({
         components: [first.component, second.component],
         enabled: true,
-        hitRegionsRef: { current: [first.line, second.line, label] },
+        hitRegionsRef,
         projectionRef: { current: projection },
         redrawRef: { current: jest.fn() },
         onAction,
@@ -183,6 +186,15 @@ describe('reference line interaction', () => {
     await expect(dragFrom(50, 101.5)).resolves.toBeNull();
     // The label is drawn over both.
     await expect(dragFrom(210, 103)).resolves.toBe('first');
+
+    // A line that takes no press, e.g. a pending order's, is nearest.
+    hitRegionsRef.current = [
+      { ...first.line, disabled: true },
+      second.line,
+      label,
+    ];
+    await expect(dragFrom(50, 100)).resolves.toBeNull();
+    await expect(dragFrom(50, 103)).resolves.toBe('second');
   });
 
   it('takes no press where a drawing is', () => {

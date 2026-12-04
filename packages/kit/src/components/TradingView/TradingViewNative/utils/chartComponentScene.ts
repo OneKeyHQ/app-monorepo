@@ -655,15 +655,16 @@ export function appendTradingViewNativeChartComponentCommands({
       height: 8,
     };
     lineRects.push(lineRect);
-    if (canDrag) {
-      lineHitRegions.push({
-        id: component.id,
-        action: 'drag',
-        price: anchor.price,
-        rect: lineRect,
-        isLine: true,
-      });
-    }
+    // A line that takes no press, e.g. a pending order's, still takes a press
+    // from a line next to it that it is nearer.
+    lineHitRegions.push({
+      id: component.id,
+      action: 'drag',
+      price: anchor.price,
+      rect: lineRect,
+      isLine: true,
+      disabled: !canDrag,
+    });
     const cancelButtonWidth = canCancel ? PRICE_LABEL_HEIGHT : 0;
 
     if (label) {

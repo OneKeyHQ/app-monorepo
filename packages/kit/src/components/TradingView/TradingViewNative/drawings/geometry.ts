@@ -444,12 +444,31 @@ export function distanceToSegment(
   return Math.hypot(point.x - a.x - t * dx, point.y - a.y - t * dy);
 }
 
+/** How opaque a path's fill is painted. */
+export function getDrawingFillOpacity(drawing: IDrawing, path: IDrawingPath) {
+  'worklet';
+
+  return (
+    (path.opacity ?? drawing.opacity ?? 1) *
+    (path.fillOpacity ?? drawing.fillOpacity ?? 0.2)
+  );
+}
+
 export function hitTestDrawings(
   drawings: IDrawing[],
   point: IScreenPoint,
   projection: IDrawingProjection,
   selectedId: string | null,
   tolerance = 8,
+  {
+    measureText,
+    opaqueFillsOnly = false,
+  }: {
+    /** How the labels' text is measured where they are painted. */
+    measureText?: (text: string, size: number) => number;
+    /** Leaves out fills that let what is under them show through. */
+    opaqueFillsOnly?: boolean;
+  } = {},
 ) {
   'worklet';
 
@@ -471,7 +490,10 @@ export function hitTestDrawings(
     const geometry = getDrawingGeometry(drawing, projection);
     const hit =
       geometry.paths.some(
-        (path) => path.fill && containsPoint(point, path.points),
+        (path) =>
+          path.fill &&
+          (!opaqueFillsOnly || getDrawingFillOpacity(drawing, path) >= 1) &&
+          containsPoint(point, path.points),
       ) ||
       geometry.paths.some(
         (path) =>
@@ -484,7 +506,7 @@ export function hitTestDrawings(
           ),
       ) ||
       geometry.labels.some((label) => {
-        const bounds = getDrawingLabelLayout(label, projection);
+        const bounds = getDrawingLabelLayout(label, projection, measureText);
         if (
           label.pointer &&
           containsPoint(point, getDrawingLabelBackground(label, bounds))

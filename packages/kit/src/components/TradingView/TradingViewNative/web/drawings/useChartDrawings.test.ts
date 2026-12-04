@@ -7,6 +7,8 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import appStorage from '@onekeyhq/shared/src/storage/appStorage';
 
+import { getDrawingGeometry } from '../../drawings/geometry';
+import { getDrawingLabelLayout } from '../../drawings/labelLayout';
 import { getTradingViewNativeChartLayout } from '../../utils/chartLayout';
 import { createTradingViewNativeChartRuntimeState } from '../../utils/chartRuntime';
 import { buildTradingViewNativeChartScene } from '../../utils/chartScene';
@@ -1115,4 +1117,84 @@ it('tells where a drawing in view is, for the layers it is drawn over', async ()
   expect(hasDrawingAt(300, 160)).toBe(false);
   act(() => hook.result.current.toggle('hidden'));
   expect(hasDrawingAt(300, 160)).toBe(true);
+});
+
+it('finds a drawing where its label and each selected handle are painted', async () => {
+  const hook = setup('drawing-painted');
+  await waitFor(() => expect(hook.result.current.state.ready).toBe(true));
+  hook.line();
+  act(() => hook.result.current.selectTool('note'));
+  act(() => {
+    hook.result.current.onPointerDown(hook.event('pointerdown', 300, 300));
+    hook.result.current.onPointerUp(hook.event('pointerup', 300, 300));
+  });
+  const [line, placed] = hook.result.current.state.history.present;
+  expect(placed?.tool).toBe('note');
+  act(() => hook.result.current.selectDrawing(placed.id));
+  act(() => hook.result.current.changeStyle({ text: 'TAKE PROFIT' }));
+  const note = hook.result.current.state.history.present[1];
+  const hasDrawingAt = (
+    point: { x: number; y: number },
+    measure?: (text: string, size: number) => number,
+  ) => hook.result.current.hasDrawingAt(point, measure);
+
+  // Upper-case text is wider on the canvas than the estimate.
+  const measure = (text: string, size: number) => text.length * size * 0.8;
+  const [label] = getDrawingGeometry(note, hook.projection).labels;
+  const estimated = getDrawingLabelLayout(label, hook.projection);
+  const painted = getDrawingLabelLayout(label, hook.projection, measure);
+  expect(painted.width).toBeGreaterThan(estimated.width + 20);
+  const edge = {
+    x: estimated.x + estimated.width + 10,
+    y: painted.y + painted.height / 2,
+  };
+  expect(hasDrawingAt(edge)).toBe(false);
+  expect(hasDrawingAt(edge, measure)).toBe(true);
+
+  // The note's handle is apart from its label.
+  const [handle] = getDrawingGeometry(note, hook.projection).handles;
+  act(() => hook.result.current.selectDrawing(line.id));
+  expect(hasDrawingAt(handle)).toBe(false);
+  // Selected with the line, which is the one the handles drag for.
+  act(() => hook.result.current.selectDrawing(note.id));
+  act(() => hook.result.current.selectDrawing(line.id, true));
+  expect(hook.result.current.state.selectedIds).toEqual([note.id, line.id]);
+  expect(hasDrawingAt(handle)).toBe(true);
+});
+
+it('counts the fill of a drawing only where nothing under it shows through', async () => {
+  const hook = setup('drawing-fill');
+  await waitFor(() => expect(hook.result.current.state.ready).toBe(true));
+  act(() => hook.result.current.selectTool('rectangle'));
+  act(() => {
+    hook.result.current.onPointerDown(hook.event('pointerdown', 200, 150));
+    hook.result.current.onPointerUp(hook.event('pointerup', 200, 150));
+  });
+  act(() => {
+    hook.result.current.onPointerMove(hook.event('pointermove', 400, 300));
+  });
+  act(() => {
+    hook.result.current.onPointerDown(hook.event('pointerdown', 400, 300));
+  });
+  const [rectangle] = hook.result.current.state.history.present;
+  expect(rectangle?.tool).toBe('rectangle');
+  // A press on a bare place leaves nothing selected, so no handle is drawn.
+  const deselect = () =>
+    act(() => {
+      hook.result.current.onPointerDown(hook.event('pointerdown', 600, 60));
+      hook.result.current.onPointerUp(hook.event('pointerup', 600, 60));
+    });
+  deselect();
+  expect(hook.result.current.state.selectedIds).toEqual([]);
+  const inside = { x: 300, y: 225 };
+
+  // The default fill lets what is under it show through; the border does not.
+  expect(hook.result.current.hasDrawingAt(inside)).toBe(false);
+  expect(hook.result.current.hasDrawingAt({ x: 300, y: 150 })).toBe(true);
+  for (const fillOpacity of [0, 1]) {
+    act(() => hook.result.current.selectDrawing(rectangle.id));
+    act(() => hook.result.current.changeStyle({ fillOpacity }));
+    deselect();
+    expect(hook.result.current.hasDrawingAt(inside)).toBe(fillOpacity === 1);
+  }
 });

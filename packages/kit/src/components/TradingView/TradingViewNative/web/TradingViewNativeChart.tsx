@@ -100,6 +100,7 @@ import {
 import { ChartInspector } from './drawings/ChartInspector';
 import { getDataWindowSnapshot } from './drawings/dataWindow';
 import { DrawingToolbar } from './drawings/DrawingToolbar';
+import { getDrawingTextMeasure } from './drawings/geometry';
 import {
   isEditableKeyTarget,
   useChartDrawings,
@@ -350,7 +351,13 @@ export const TradingViewNativeChart = memo(
       coveredRectsRef: overlayRectsRef,
       enabled: Boolean(onReferenceLineAction) && !isSwitchingInterval,
       // Drawings are drawn over the lines and their labels.
-      hasCoverAt: drawingController.hasDrawingAt,
+      hasCoverAt: (point) => {
+        const context = canvasRef.current?.getContext('2d');
+        return drawingController.hasDrawingAt(
+          point,
+          context ? getDrawingTextMeasure(context) : undefined,
+        );
+      },
       hitRegionsRef: referenceLineHitRegionsRef,
       lineCoveredRectsRef: referenceLineCoverRectsRef,
       projectionRef: drawingProjectionRef,

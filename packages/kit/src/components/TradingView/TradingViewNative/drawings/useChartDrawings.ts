@@ -2,7 +2,7 @@ import { useCallback, useEffect, useReducer, useRef } from 'react';
 import type { RefObject } from 'react';
 
 import { openDrawingDocument } from './drawingDocument';
-import { hitTestDrawings } from './geometry';
+import { getDrawingGeometry, hitTestDrawings } from './geometry';
 import {
   DEFAULT_DRAWING_STYLE,
   DRAWING_TOOLS,
@@ -67,6 +67,8 @@ export type IDrawingRenderState = {
 };
 
 let nextDrawingId = 0;
+// How near a mouse press must be to a drawing, its handles included.
+const DRAWING_HIT_TOLERANCE = 8;
 
 type IDrawingDraft = { drawing: IDrawing; anchors: IDrawingPoint[] };
 type IDrawingDrag = {
@@ -1076,14 +1078,39 @@ export function useChartDrawings({
     };
   }, [enabled, drawingHistory, historyContext]);
 
-  // Whether a drawing in view is at the point. They are drawn over the rest
-  // of the chart, so a press there is theirs.
+  // Whether a drawing in view is drawn over the point: its lines, its labels
+  // with the text measured as where they are painted, a fill nothing shows
+  // through, and the handles of every selected drawing. Drawings are drawn
+  // over the rest of the chart, so a press there is theirs.
   const hasDrawingAt = useCallback(
-    (point: IScreenPoint) => {
+    (
+      point: IScreenPoint,
+      measureText?: (text: string, size: number) => number,
+    ) => {
       const projection = projectionRef.current;
       if (!projection || !isInDrawingPane(point, projection)) return false;
-      const { drawings, selectedId } = getRenderState();
-      return hitTestDrawings(drawings, point, projection, selectedId) !== null;
+      const { drawings, selectedId, selectedIds } = getRenderState();
+      return (
+        hitTestDrawings(
+          drawings,
+          point,
+          projection,
+          selectedId,
+          DRAWING_HIT_TOLERANCE,
+          { measureText, opaqueFillsOnly: true },
+        ) !== null ||
+        drawings.some(
+          (drawing) =>
+            selectedIds.includes(drawing.id) &&
+            !drawing.hidden &&
+            !drawing.locked &&
+            getDrawingGeometry(drawing, projection).handles.some(
+              (handle) =>
+                Math.hypot(handle.x - point.x, handle.y - point.y) <=
+                DRAWING_HIT_TOLERANCE,
+            ),
+        )
+      );
     },
     [getRenderState, projectionRef],
   );
