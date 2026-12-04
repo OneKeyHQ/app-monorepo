@@ -312,12 +312,15 @@
       }
     ],
 
-    // Correctness checks reviewed for the Oxlint 1.95 upgrade.
+    // Checks reviewed for the Oxlint 1.95 upgrade.
     "oxc/bad-match-all-arg": "error",
     "react/error-boundaries": "error",
+    "react/incompatible-library": "error",
     "react/set-state-in-render": "error",
     "react/use-memo": "error",
     "react/void-use-memo": "error",
+    "typescript/no-non-null-asserted-nullish-coalescing": "error",
+    "unicorn/no-useless-error-capture-stack-trace": "error",
 
     // Keep the remaining newly activated rules off during the upgrade.
     "react/capitalized-calls": "off",
@@ -325,7 +328,6 @@
     "react/globals": "off",
     "react/hooks": "off",
     "react/immutability": "off",
-    "react/incompatible-library": "off",
     "react/memo-dependencies": "off",
     "react/no-deriving-state-in-effects": "off",
     "react/preserve-manual-memoization": "off",
@@ -334,10 +336,8 @@
     "react/set-state-in-effect": "off",
     "react/static-components": "off",
     "typescript/no-generated-empty-object-type": "off",
-    "typescript/no-non-null-asserted-nullish-coalescing": "off",
     "typescript/no-unsafe-class-instance-assignment": "off",
     "typescript/no-unsafe-enum-assignment": "off",
-    "unicorn/no-useless-error-capture-stack-trace": "off",
 
     // Rules newly enabled by default in oxlint 1.57-1.73 that conflict with
     // existing project conventions or are too noisy to fix wholesale.
