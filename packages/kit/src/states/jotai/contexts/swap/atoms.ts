@@ -30,6 +30,7 @@ import type { ICustomPriorityFeeOverride } from '@onekeyhq/shared/src/utils/mark
 import { clampLimitRateDecimals } from '@onekeyhq/shared/src/utils/numberUtils';
 import type { ISwapSelectedTokensColdStartContext } from '@onekeyhq/shared/src/utils/swapColdStartCacheSnapshotUtils';
 import { sortSwapQuotes } from '@onekeyhq/shared/src/utils/swapQuoteSortUtils';
+import { normalizeXmrSwapToken } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
 import {
   checkWrappedTokenPair,
@@ -252,12 +253,14 @@ export const {
 } = contextAtom<ISwapToken | undefined>(undefined, {
   coldStartCache: true,
   coldStartCacheKey: CONTEXT_ATOM_COLD_START_CACHE_KEYS.swapSelectFromTokenAtom,
+  coldStartCacheTransform: (token) => token && normalizeXmrSwapToken(token),
 });
 
 export const { atom: swapSelectToTokenAtom, use: useSwapSelectToTokenAtom } =
   contextAtom<ISwapToken | undefined>(undefined, {
     coldStartCache: true,
     coldStartCacheKey: CONTEXT_ATOM_COLD_START_CACHE_KEYS.swapSelectToTokenAtom,
+    coldStartCacheTransform: (token) => token && normalizeXmrSwapToken(token),
   });
 
 export type ISwapTokenPair = { fromToken: ISwapToken; toToken: ISwapToken };
@@ -1212,7 +1215,10 @@ export const {
 });
 
 export const { atom: swapProErrorAlertAtom, use: useSwapProErrorAlertAtom } =
-  contextAtom<{ title: string; message?: string } | undefined>(undefined);
+  contextAtom<
+    | { type: 'warning' | 'critical'; title: string; message?: string }
+    | undefined
+  >(undefined);
 
 function readSwapLimitSelectedPair(get: import('jotai').Getter) {
   if (get(swapProTradeTypeAtom()) === ESwapProTradeType.LIMIT) {

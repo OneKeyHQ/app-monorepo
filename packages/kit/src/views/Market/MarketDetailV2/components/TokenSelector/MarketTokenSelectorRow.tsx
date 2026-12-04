@@ -19,6 +19,7 @@ import { Token } from '@onekeyhq/kit/src/components/Token';
 import { useNetworkLogoUri } from '@onekeyhq/kit/src/hooks/useNetworkLogoUri';
 import { getTokenAgeLabel } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketTokenList/hooks/useMarketTokenColumns/tokenAgeLabel';
 import { MarketTestIDs } from '@onekeyhq/kit/src/views/Market/testIDs';
+import { getCopyableMarketTokenAddress } from '@onekeyhq/kit/src/views/Market/utils/marketContractAddress';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { parseDexCoin } from '@onekeyhq/shared/src/utils/perpsUtils';
 import { getTokenPriceChangeStyle } from '@onekeyhq/shared/src/utils/tokenUtils';
@@ -136,9 +137,10 @@ const MarketTokenSelectorRow = memo(
     });
 
     const intl = useIntl();
-    const shortenedAddress = item.address
+    const copyableAddress = getCopyableMarketTokenAddress(item);
+    const shortenedAddress = copyableAddress
       ? accountUtils.shortenAddress({
-          address: item.address,
+          address: copyableAddress,
           leadingLength: 6,
           trailingLength: 4,
         })
@@ -230,7 +232,7 @@ const MarketTokenSelectorRow = memo(
           pressStyle={{ opacity: 0.5 }}
           onPress={(e: GestureResponderEvent) => {
             e.stopPropagation();
-            copyText(item.address);
+            copyText(copyableAddress);
           }}
         >
           <Icon name="Copy3Outline" size="$3.5" color="$iconSubdued" />
@@ -364,6 +366,7 @@ const MarketTokenSelectorRow = memo(
             <Token
               size="md"
               tokenImageUri={item.tokenImageUri}
+              symbol={item.symbol}
               tokenImageUris={item.tokenImageUris}
               networkImageUri={networkLogoUri}
             />

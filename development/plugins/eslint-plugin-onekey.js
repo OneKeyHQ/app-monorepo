@@ -1,4 +1,4 @@
-/* cspell:words oxlintrc callees */
+/* cspell:words oxlintrc callees quasis */
 
 /**
  * Custom oxlint JS plugin for OneKey-specific lint rules.
@@ -360,14 +360,467 @@ const noDeprecatedBufferConstructor = {
   },
 };
 
+// Shared MMKV stores (`onekey-app-storage-v1` and `onekey-jotai-states`) are
+// frozen (shrink-only) to stop unbounded growth and write amplification.
+// Clean file-backed mmap pages can be evicted by the OS, but large shared MMKV
+// instances still cause real memory and I/O pressure via:
+// 1. Full-file scan + in-memory C++ key index (`m_dic`) on open (anonymous dirty);
+// 2. Append-only dirty-page spikes and full write-backs/resizes on frequent writes;
+// 3. Whole-blob JSON.parse/JSON.stringify peaks (often 3-8x raw JSON size) and
+//    split-runtime (`main` + `bg`) duplication on iOS/Android.
+//
+// Classify new data by access pattern instead of adding to shared MMKV:
+// - Row/table/list/history data -> `tableStore` (SQLite on native / IndexedDB on web)
+// - Cold/large rebuildable caches -> `SnapshotCache` (bounded, TTL + LRU)
+// - Small, durable, key-addressed KV/maps -> `mapStore` (isolated lazy MMKV / IndexedDB)
+const SHARED_MMKV_STORAGE_GUIDANCE =
+  'Do not use shared MMKV as a DB: large shared MMKV instances build an in-memory index on open and amplify dirty-page/JSON parse-stringify memory peaks. Classify data by type: use tableStore (SQLite/DB) for row/table/list/history data, SnapshotCache for bounded cold caches, and mapStore (dedicated small MMKV / IndexedDB) for durable small KV state.';
+
+// Frozen allowlist of legacy SimpleDb entities stored in `onekey-app-storage-v1`.
+// Entries may ONLY be removed as entities are migrated out — never add new entries.
+const FROZEN_SIMPLE_DB_ENTITY_NAMES = new Set([
+  'LocalNFTs',
+  'ReferralCode',
+  'ServerNetwork',
+  'accountSelector',
+  'accountValue',
+  'addressBookItems',
+  'addressInfo',
+  'addressRiskCheck',
+  'aggregateToken',
+  'allNetworks',
+  'appCleanup',
+  'appStatus',
+  'approval',
+  'babylonSync',
+  'binanceDeposit',
+  'botWallet',
+  'broadcastRecords',
+  'browserBookmarks',
+  'browserCloseTabs',
+  'browserRiskWhilteList',
+  'browserTabs',
+  'btcFreshAddress',
+  'btcFreshAddressMeta',
+  'chainResource',
+  'changeHistory',
+  'cloudBackupPasswordCache',
+  'cloudSyncAccountIssues',
+  'customNetwork',
+  'customRpc',
+  'customTokens',
+  'dappConnection',
+  'deFi',
+  'defaultWalletSettings',
+  'deviceWarranty',
+  'earnData',
+  'earnExtraData',
+  'earnOrders',
+  'feeInfo',
+  'firmwareArtifactCache',
+  'floatingIconDomainBlockList',
+  'floatingIconSettings',
+  'hardwarePortfolioSync',
+  'hardwareTelemetry',
+  'headlessBuyOrders',
+  'ipTable',
+  'legacyWalletNames',
+  'lightning',
+  'localHistory',
+  'localTokens',
+  'marketListingWatchList',
+  'marketPresetSettings',
+  'marketTokenPreference',
+  'marketWatchList',
+  'marketWatchListV2',
+  'networkSelector',
+  'notificationSettings',
+  'perp',
+  'prime',
+  'primeFreeTrial',
+  'primeTransfer',
+  'privacyChainCache',
+  'privacyChainJournal',
+  'privacyChainKeys',
+  'privacyChainState',
+  'privacyChainXmrSent',
+  'privacyChainZcashSent',
+  'receiveArrivalConfig',
+  'recentNetworks',
+  'recentRecipients',
+  'riskTokenManagement',
+  'riskyTokens',
+  'rookieGuide',
+  'starknetPrivacy',
+  'swapConfigs',
+  'swapHistory',
+  'swapNetworksSort',
+  'swapProSelectToken',
+  'universalSearch',
+  'v4MigrationResult',
+  'walletBanner',
+  'walletConnectPay',
+  'walletStatus',
+]);
+
+// Frozen allowlist of legacy persisted Jotai atoms stored in `onekey-jotai-states`.
+// Entries may ONLY be removed as atoms are migrated out — never add new entries.
+const FROZEN_PERSISTED_JOTAI_ATOM_NAMES = new Set([
+  'addressBookPersistAtom',
+  'allNetworksPersistAtom',
+  'appUpdatePersistAtom',
+  'bannerCloseIdsAtom',
+  'borrowSelectedMarketAtom',
+  'bulkExportHistorySupportedNetworksPersistAtom',
+  'cloudBackupPersistAtom',
+  'currencyPersistAtom',
+  'demoPriceAtom',
+  'demoPriceInfoAtom',
+  'desktopBluetoothAtom',
+  'devSettingsPersistAtom',
+  'dustSweepPreferencesPersistAtom',
+  'firmwareUpdateDevSettingsPersistAtom',
+  'firmwareUpdatesDetectStatusPersistAtom',
+  'galleryPersistAtom',
+  'inscriptionProtectionControlPersistAtom',
+  'keylessBackendShareV2MigrationPersistAtom',
+  'keylessLastCancelVerifyPinTimeAtom',
+  'marketBannerListSortAtom',
+  'marketDesktopLayoutAtom',
+  'marketDetailChartDisplayModePersistAtom',
+  'marketDetailChartModePersistAtom',
+  'marketDetailPositionTabPersistAtom',
+  'marketDetailWatchlistSidebarPersistAtom',
+  'marketHomePreferencesAtom',
+  'marketSelectedTabAtom',
+  'marketTokenSelectorConfigAtom',
+  'marketTradingViewChartSettingsPersistAtom',
+  'marketTradingViewIndicatorSettingsPersistAtom',
+  'marketTradingViewSubIndicatorCountPersistAtom',
+  'notificationsAtom',
+  'notificationsDevSettingsPersistAtom',
+  'osEndOfSupportNoticePersistAtom',
+  'passwordPersistAtom',
+  'passwordPersistManualLockStateAtom',
+  'perpTokenFavoritesPersistAtom',
+  'perpTokenSelectorConfigPersistAtom',
+  'perpsAccountDisplaySnapshotAtom',
+  'perpsActiveAssetAtom',
+  'perpsCommonConfigPersistAtom',
+  'perpsCustomSettingsAtom',
+  'perpsDepositOrderAtom',
+  'perpsFavoritesOrderPersistAtom',
+  'perpsFooterTickerModePersistAtom',
+  'perpsLastUsedLeverageAtom',
+  'perpsLayoutStateAtom',
+  'perpsTradingPreferencesAtom',
+  'perpsTradingViewChartSettingsPersistAtom',
+  'perpsTradingViewIndicatorSettingsPersistAtom',
+  'perpsTradingViewMultiChartPersistAtom',
+  'perpsUnifoldActiveRecipientAtom',
+  'perpsUnifoldDepositTrackingAtom',
+  'perpsUserConfigPersistAtom',
+  'primeCloudSyncPersistAtom',
+  'primeGiftClaimSourcePersistAtom',
+  'primeGiftEligibilityPersistAtom',
+  'primeMasterPasswordPersistAtom',
+  'primePersistAtom',
+  'receivePreferencesPersistAtom',
+  'settingsFiatPaySiteWhitelistPersistAtom',
+  'settingsPersistAtom',
+  'settingsTronRentalPersistAtom',
+  'settingsValuePersistAtom',
+  'spotActiveAssetAtom',
+  'spotTokenFavoritesPersistAtom',
+  'spotTokenSelectorConfigPersistAtom',
+  'spotlightPersistAtom',
+  'swapStockIssuerPreferencePersistAtom',
+  'swapTradingViewChartSettingsPersistAtom',
+  'swapTradingViewIndicatorSettingsPersistAtom',
+  'termsConsentPersistAtom',
+  'tokenSelectorFilterPersistAtom',
+  'tradingModeAtom',
+  'translateSettingsPersistAtom',
+  'v4migrationPersistAtom',
+]);
+
+function getStaticPropertyKey(prop) {
+  if (!prop || prop.computed) return null;
+  if (prop.key && prop.key.type === 'Identifier') return prop.key.name;
+  if (
+    prop.key &&
+    prop.key.type === 'Literal' &&
+    typeof prop.key.value === 'string'
+  ) {
+    return prop.key.value;
+  }
+  return null;
+}
+
+function getStaticStringValue(node) {
+  if (!node) return null;
+  if (node.type === 'Literal' && typeof node.value === 'string') {
+    return node.value;
+  }
+  if (
+    node.type === 'TemplateLiteral' &&
+    node.expressions.length === 0 &&
+    node.quasis.length === 1
+  ) {
+    return node.quasis[0].value.cooked;
+  }
+  return null;
+}
+
+function isSimpleDbEntityBase(superClass) {
+  if (!superClass) return false;
+  if (superClass.type === 'Identifier') {
+    return superClass.name === 'SimpleDbEntityBase';
+  }
+  if (
+    superClass.type === 'MemberExpression' &&
+    !superClass.computed &&
+    superClass.property &&
+    superClass.property.type === 'Identifier'
+  ) {
+    return superClass.property.name === 'SimpleDbEntityBase';
+  }
+  return false;
+}
+
+const noNewSimpleDbEntity = {
+  meta: {
+    type: 'problem',
+    docs: {
+      description:
+        'Freeze SimpleDbEntityBase subclasses (onekey-app-storage-v1) so the shared MMKV store can only shrink, never grow.',
+    },
+    schema: [],
+  },
+  create(context) {
+    function checkClass(node) {
+      if (node.abstract || !isSimpleDbEntityBase(node.superClass)) return;
+
+      const bodyItems = (node.body && node.body.body) || [];
+      const entityNameProp = bodyItems.find(
+        (member) =>
+          member.type === 'PropertyDefinition' &&
+          getStaticPropertyKey(member) === 'entityName',
+      );
+      const entityName = entityNameProp
+        ? getStaticStringValue(entityNameProp.value)
+        : null;
+
+      if (entityName && FROZEN_SIMPLE_DB_ENTITY_NAMES.has(entityName)) {
+        return;
+      }
+
+      const label = entityName ? `"${entityName}"` : '<dynamic>';
+      context.report({
+        node: entityNameProp || node,
+        message: `Shared MMKV store "onekey-app-storage-v1" is frozen (shrink-only): do not add new SimpleDbEntityBase subclass ${label}. ${SHARED_MMKV_STORAGE_GUIDANCE}`,
+      });
+    }
+
+    return {
+      ClassDeclaration: checkClass,
+      ClassExpression: checkClass,
+    };
+  },
+};
+
+function isGlobalAtomCallee(callee) {
+  if (!callee) return false;
+  if (callee.type === 'Identifier') {
+    return callee.name === 'globalAtom';
+  }
+  if (
+    callee.type === 'MemberExpression' &&
+    !callee.computed &&
+    callee.property &&
+    callee.property.type === 'Identifier'
+  ) {
+    return callee.property.name === 'globalAtom';
+  }
+  return false;
+}
+
+function extractAtomName(nameNode) {
+  if (!nameNode) return null;
+  const staticStr = getStaticStringValue(nameNode);
+  if (staticStr) return staticStr;
+  if (
+    nameNode.type === 'MemberExpression' &&
+    !nameNode.computed &&
+    nameNode.object &&
+    nameNode.object.type === 'Identifier' &&
+    nameNode.object.name === 'EAtomNames' &&
+    nameNode.property &&
+    nameNode.property.type === 'Identifier'
+  ) {
+    return nameNode.property.name;
+  }
+  return null;
+}
+
+const noNewPersistedJotaiAtom = {
+  meta: {
+    type: 'problem',
+    docs: {
+      description:
+        'Freeze persisted globalAtom declarations (onekey-jotai-states) so the shared MMKV store can only shrink, never grow.',
+    },
+    schema: [],
+  },
+  create(context) {
+    return {
+      CallExpression(node) {
+        if (!isGlobalAtomCallee(node.callee)) return;
+        const firstArg = node.arguments && node.arguments[0];
+        if (!firstArg || firstArg.type !== 'ObjectExpression') return;
+
+        const persistProp = firstArg.properties.find(
+          (prop) =>
+            prop.type === 'Property' &&
+            getStaticPropertyKey(prop) === 'persist',
+        );
+        if (!persistProp) return;
+
+        const persistVal = persistProp.value;
+        if (
+          (persistVal.type === 'Literal' && persistVal.value === false) ||
+          (persistVal.type === 'Identifier' && persistVal.name === 'undefined')
+        ) {
+          return;
+        }
+
+        const nameProp = firstArg.properties.find(
+          (prop) =>
+            prop.type === 'Property' && getStaticPropertyKey(prop) === 'name',
+        );
+        const atomName = nameProp ? extractAtomName(nameProp.value) : null;
+
+        if (atomName && FROZEN_PERSISTED_JOTAI_ATOM_NAMES.has(atomName)) {
+          return;
+        }
+
+        const label = atomName ? `"${atomName}"` : '<dynamic>';
+        context.report({
+          node: persistProp,
+          message: `Shared MMKV store "onekey-jotai-states" is frozen (shrink-only): do not add new persisted globalAtom ${label}. ${SHARED_MMKV_STORAGE_GUIDANCE}`,
+        });
+      },
+    };
+  },
+};
+
+// What a notice says is not pressed: its action is. Something pressable in its
+// content would be a second action, and in a notice that is pressed as a whole
+// it would sit inside another pressable.
+const PRESS_PROPS = new Set([
+  'onPress',
+  'onPressIn',
+  'onLongPress',
+  'onClick',
+  'href',
+]);
+const NOTICE_CONTENT_PROPS = new Set(['descriptionComponent', 'renderTitle']);
+// Alert is the name Notice had before, still exported for a release.
+const NOTICE_NAMES = new Set(['Notice', 'Alert']);
+
+function isNoticeContent(node) {
+  return (
+    node.type === 'JSXAttribute' &&
+    node.name &&
+    NOTICE_CONTENT_PROPS.has(node.name.name) &&
+    node.parent &&
+    node.parent.type === 'JSXOpeningElement' &&
+    node.parent.name &&
+    NOTICE_NAMES.has(node.parent.name.name)
+  );
+}
+
+const noticeContentNoPress = {
+  meta: {
+    type: 'problem',
+    docs: {
+      description:
+        "Disallow pressable elements in a Notice's content; give the Notice an action instead",
+    },
+    schema: [],
+  },
+  create(context) {
+    return {
+      JSXAttribute(node) {
+        if (!node.name || !PRESS_PROPS.has(node.name.name)) return;
+        for (let parent = node.parent; parent; parent = parent.parent) {
+          if (isNoticeContent(parent)) {
+            context.report({
+              node,
+              message:
+                "Nothing in a Notice's content can be pressed. Give the Notice an action instead.",
+            });
+            return;
+          }
+        }
+      },
+    };
+  },
+};
+
+// The names Notice and its types had before they were renamed.
+const RENAMED_NOTICE_EXPORTS = new Map([
+  ['Alert', 'Notice'],
+  ['AlertGroup', 'NoticeGroup'],
+  ['IAlertProps', 'INoticeProps'],
+  ['IAlertType', 'INoticeType'],
+  ['IAlertTypeProps', 'INoticeTypeProps'],
+  ['IAlertLayoutProps', 'INoticeLayoutProps'],
+]);
+
+const noRenamedNoticeImport = {
+  meta: {
+    type: 'suggestion',
+    docs: {
+      description:
+        'Disallow the Alert names from @onekeyhq/components; use the Notice ones that replaced them',
+    },
+    schema: [],
+  },
+  create(context) {
+    return {
+      ImportDeclaration(node) {
+        if (node.source.value !== '@onekeyhq/components') return;
+        for (const specifier of node.specifiers) {
+          const name =
+            specifier.type === 'ImportSpecifier'
+              ? specifier.imported.name
+              : undefined;
+          const next = name && RENAMED_NOTICE_EXPORTS.get(name);
+          if (next) {
+            context.report({
+              node: specifier,
+              message: `${name} was renamed to ${next}.`,
+            });
+          }
+        }
+      },
+    };
+  },
+};
+
 const plugin = {
   meta: { name: 'onekey' },
   rules: {
+    'notice-content-no-press': noticeContentNoPress,
+    'no-renamed-notice-import': noRenamedNoticeImport,
     'no-raw-error': noRawError,
     'require-testid': requireTestid,
     'no-app-locale-main-thread': noAppLocaleMainThread,
     'no-non-worklet-call-in-worklet': noNonWorkletCallInWorklet,
     'no-deprecated-buffer-constructor': noDeprecatedBufferConstructor,
+    'no-new-simple-db-entity': noNewSimpleDbEntity,
+    'no-new-persisted-jotai-atom': noNewPersistedJotaiAtom,
   },
 };
 

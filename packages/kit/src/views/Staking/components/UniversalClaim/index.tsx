@@ -7,8 +7,9 @@ import { useIntl } from 'react-intl';
 import { useDebouncedCallback } from 'use-debounce';
 
 import {
-  Alert,
   Image,
+  Notice,
+  NoticeGroup,
   Page,
   SizableText,
   Stack,
@@ -36,8 +37,9 @@ import {
 
 import { countDecimalPlaces } from '../../utils/utils';
 import { CalculationList, CalculationListItem } from '../CalculationList';
+import { EARN_FULL_WIDTH_BUTTONS, EARN_HALF_BUTTON } from '../EarnFormFooter';
 import { EstimateNetworkFee } from '../EstimateNetworkFee';
-import { EarnText } from '../ProtocolDetails/EarnText';
+import { getCheckAmountAlertProps } from '../ProtocolDetails/EarnText';
 import {
   StakingAmountInput,
   useOnBlurAmountValue,
@@ -287,47 +289,38 @@ export const UniversalClaim = ({
           <Stack position="absolute" w="100%" h="100%" zIndex={1} />
         ) : null}
       </Stack>
-      {isCheckAmountMessageError ? (
-        <Alert
-          icon="InfoCircleOutline"
-          type="critical"
-          title={checkAmountMessage}
-        />
-      ) : null}
-      {checkAmountAlerts.length > 0 ? (
-        <>
-          {checkAmountAlerts.map((alert, index) => (
-            <Alert
-              key={index}
-              type="warning"
-              renderTitle={() => {
-                return <EarnText text={alert.text} size="$bodyMdMedium" />;
-              }}
-              action={
-                alert.button
-                  ? {
-                      primary: alert.button.text.text,
-                      onPrimaryPress: () => {
-                        if (alert.button?.data?.link) {
-                          handleOpenWebSite({
-                            navigation,
-                            useCurrentWindow: false,
-                            webSite: {
-                              url: alert.button.data.link,
-                              title: alert.button.data.link,
-                              logo: undefined,
-                              sortIndex: undefined,
-                            },
-                          });
-                        }
-                      },
-                    }
-                  : undefined
-              }
-            />
-          ))}
-        </>
-      ) : null}
+      <NoticeGroup>
+        {isCheckAmountMessageError ? (
+          <Notice type="critical" announce title={checkAmountMessage} />
+        ) : null}
+        {checkAmountAlerts.map((alert, index) => (
+          <Notice
+            key={index}
+            {...getCheckAmountAlertProps(alert)}
+            action={
+              alert.button
+                ? {
+                    primary: alert.button.text.text,
+                    onPrimaryPress: () => {
+                      if (alert.button?.data?.link) {
+                        handleOpenWebSite({
+                          navigation,
+                          useCurrentWindow: false,
+                          webSite: {
+                            url: alert.button.data.link,
+                            title: alert.button.data.link,
+                            logo: undefined,
+                            sortIndex: undefined,
+                          },
+                        });
+                      }
+                    },
+                  }
+                : undefined
+            }
+          />
+        ))}
+      </NoticeGroup>
       <CalculationList>
         {receiving ? (
           <CalculationListItem>
@@ -380,7 +373,9 @@ export const UniversalClaim = ({
           onConfirmText={intl.formatMessage({
             id: ETranslations.earn_claim,
           })}
+          buttonContainerProps={EARN_FULL_WIDTH_BUTTONS}
           confirmButtonProps={{
+            ...EARN_HALF_BUTTON,
             onPress,
             loading,
             disabled: isDisable,

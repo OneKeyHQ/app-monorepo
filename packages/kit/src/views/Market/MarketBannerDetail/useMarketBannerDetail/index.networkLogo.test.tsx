@@ -4,6 +4,7 @@ import { useMarketBannerDetail } from '.';
 
 import { render, renderHook } from '@testing-library/react';
 
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type {
   IMarketStockPublicItem,
   IMarketTokenListItem,
@@ -22,6 +23,7 @@ const mockNetworkList = [
   },
 ];
 const mockFetchStocks = jest.fn<Promise<IMarketStockPublicItem[]>, []>();
+const mockFetchSpot = jest.fn<Promise<IMarketTokenListItem[]>, []>();
 const mockFetchStockBatch = jest.fn<
   Promise<IMarketStockPublicItem[]>,
   [{ stockIds: string[] }]
@@ -46,6 +48,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
     serviceMarketV2: {
+      fetchMarketBannerTokenList: () => mockFetchSpot(),
       fetchMarketBannerStockTokenList: (...args: []) =>
         mockFetchStocks(...args),
       fetchMarketStockBatch: (...args: [{ stockIds: string[] }]) =>
@@ -68,6 +71,32 @@ jest.mock('@onekeyhq/kit/src/views/Market/hooks', () => ({
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useMarketBannerListSortAtom: () => [mockBannerSort, mockSetBannerSort],
 }));
+
+it.each([true, false])(
+  'keeps banner detail tokens supported by Web=%s',
+  async (isWeb) => {
+    const platform = jest.replaceProperty(platformEnv, 'isWeb', isWeb);
+    const monero = {
+      address: '',
+      name: 'Monero',
+      symbol: 'XMR',
+      decimals: 12,
+      chainId: 'xmr--0',
+    };
+    const monad = mockTickerResult[0];
+    mockFetchSpot.mockResolvedValue([monero, monad]);
+    try {
+      renderHook(() =>
+        useMarketBannerDetail({ tokenListId: 'spot', isPerps: false }),
+      );
+      await expect(mockRequest()).resolves.toEqual(
+        isWeb ? [monad] : [monero, monad],
+      );
+    } finally {
+      platform.restore();
+    }
+  },
+);
 
 describe('useMarketBannerDetail network logos', () => {
   it('uses dynamic Market config logos for banner rows', () => {

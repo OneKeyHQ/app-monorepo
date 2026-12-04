@@ -37,6 +37,7 @@ const mockPickerUniverse = {
     })),
   ],
   spot: [],
+  spotAssetCtxs: {},
 };
 const mockPickerCtxs = [
   Array.from({ length: 60 }, (_, index) => ({ dayNtlVlm: String(60 - index) })),
@@ -136,7 +137,6 @@ jest.mock('@react-navigation/native', () => ({ useIsFocused: () => true }));
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
-jest.mock('./PerpTokenSelectorRow', () => ({ TradingModeBadge: () => null }));
 
 function perp(name: string, assetId: number, isDelisted?: boolean) {
   return { name, assetId, isDelisted } as IPerpsUniverse;
@@ -168,6 +168,7 @@ const universe: IPerpChartTokenUniverse = {
     ],
   ],
   spot: [spot('@1', 'SOLV'), spot('PURR/USDC', 'PURR')],
+  spotAssetCtxs: {},
   aliases: { BTC: { aliases: ['bitcoin'] } },
 };
 
@@ -179,16 +180,18 @@ function labels({
   perpFavorites = [],
   spotFavorites = [],
   ctxs = assetCtxsByDex,
+  spotAssetCtxs = universe.spotAssetCtxs,
   favoritesOrder = [],
 }: {
   query?: string;
   perpFavorites?: string[];
   spotFavorites?: string[];
   ctxs?: IPerpsAssetCtx[][];
+  spotAssetCtxs?: IPerpChartTokenUniverse['spotAssetCtxs'];
   favoritesOrder?: { mode: 'perp' | 'spot'; coinName: string }[];
 }) {
   return getPerpChartTokenItems({
-    universe,
+    universe: { ...universe, spotAssetCtxs },
     assetCtxsByDex: ctxs,
     query,
     perpFavorites,
@@ -274,6 +277,26 @@ it.each([
   expect(labels({ query, perpFavorites: ['SOL'] })).toEqual(expected);
 });
 
+it('finds the spot pairs the token selector offers', () => {
+  // The first pair trades under the selector's minimum, the second at it.
+  const spotAssetCtxs = {
+    '@1': { markPx: '1', dayNtlVlm: '999.99' },
+    'PURR/USDC': { markPx: '1', dayNtlVlm: '1000' },
+  };
+  expect(labels({ query: 'solv', spotAssetCtxs })).toEqual([]);
+  expect(labels({ query: 'purr', spotAssetCtxs })).toEqual(['PURR/USDC']);
+  // The selector lists a favorite whatever it trades.
+  expect(
+    labels({ query: 'solv', spotAssetCtxs, spotFavorites: ['@1'] }),
+  ).toEqual(['SOLV/USDC']);
+});
+
+it('finds every spot pair while no spot volume has arrived', () => {
+  // Mids alone carry prices only.
+  const spotAssetCtxs = { '@1': { markPx: '1' } };
+  expect(labels({ query: 'solv', spotAssetCtxs })).toEqual(['SOLV/USDC']);
+});
+
 it('stops at 50 rows', () => {
   const many: IPerpChartTokenUniverse = {
     ...universe,
@@ -291,6 +314,54 @@ it('stops at 50 rows', () => {
   });
   expect(items).toHaveLength(50);
   expect(items[0].label).toBe('T0USDC');
+});
+
+it('picks perps or spot pairs before it cuts the list at 50 rows', () => {
+  const many: IPerpChartTokenUniverse = {
+    ...universe,
+    perpsByDex: [
+      Array.from({ length: 60 }, (_, index) => perp(`T${index}`, index)),
+    ],
+    spot: [spot('PURR/USDC', 'PURR')],
+  };
+  // Every perp and the pair match the quote currency.
+  const search = (onlyMode?: 'perp' | 'spot', query = 'usdc') =>
+    getPerpChartTokenItems({
+      universe: many,
+      assetCtxsByDex: [],
+      query,
+      perpFavorites: [],
+      spotFavorites: [],
+      favoritesOrder: [],
+      onlyMode,
+    }).map((item) => item.label);
+  expect(search('spot', '')).toEqual(['PURR/USDC']);
+  expect(search()).toHaveLength(50);
+  expect(search()).not.toContain('PURR/USDC');
+  expect(search('spot')).toEqual(['PURR/USDC']);
+  expect(search('perp')).toHaveLength(50);
+  expect(search('perp')).not.toContain('PURR/USDC');
+});
+
+it('carries the size decimals that set the price precision', () => {
+  const items = getPerpChartTokenItems({
+    universe: {
+      ...universe,
+      perpsByDex: [[{ ...perp('HYPE', 0), szDecimals: 2 }]],
+      spot: [{ ...spot('@107', 'HYPE'), baseSzDecimals: 2 }],
+    },
+    assetCtxsByDex: [],
+    query: 'hype',
+    perpFavorites: [],
+    spotFavorites: [],
+    favoritesOrder: [],
+  });
+  expect(
+    items.map(({ coin, mode, szDecimals }) => ({ coin, mode, szDecimals })),
+  ).toEqual([
+    { coin: 'HYPE', mode: 'perp', szDecimals: 2 },
+    { coin: '@107', mode: 'spot', szDecimals: 2 },
+  ]);
 });
 
 describe('picker', () => {
@@ -358,4 +429,36 @@ describe('picker', () => {
     search('t1');
     expect(activeRow()).toBe(0);
   });
+});
+
+it('includes long-tail perps and low-volume spot pairs in the complete compare catalog and search', () => {
+  const catalog = {
+    ...universe,
+    perpsByDex: [
+      [
+        ...Array.from({ length: 65 }, (_, index) => perp(`T${index}`, index)),
+        perp('OLD', 65, true),
+      ],
+    ],
+    spotAssetCtxs: {
+      '@1': { markPx: '1', dayNtlVlm: '10' },
+      'PURR/USDC': { markPx: '1', dayNtlVlm: '2000' },
+    },
+  };
+  const list = (query: string, onlyMode?: 'spot' | 'perp') =>
+    getPerpChartTokenItems({
+      universe: catalog,
+      query,
+      onlyMode,
+      fullCatalog: true,
+      assetCtxsByDex: [],
+      perpFavorites: ['T64'],
+      spotFavorites: ['PURR/USDC'],
+      favoritesOrder: [],
+    }).map((item) => item.coin);
+  expect(new Set(list('')).size).toBe(67);
+  expect(list('')).toHaveLength(67);
+  expect(list('')).not.toContain('OLD');
+  expect(list('usdc')).toHaveLength(67);
+  expect(list('solv', 'spot')).toEqual(['@1']);
 });

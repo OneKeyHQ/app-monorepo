@@ -119,4 +119,11 @@ describe('PerpDexBadge interaction', () => {
 
     expect(screen.getByTestId('subtitle-tooltip')).toBeTruthy();
   });
+
+  test('keeps an unrecognized compare DEX visible as a plain badge', () => {
+    render(<PerpDexBadge dexLabel="other" showUnknownLabel />);
+
+    expect(screen.getByText('other')).toBeTruthy();
+    expect(screen.queryByTestId('subtitle-tooltip')).toBeNull();
+  });
 });
