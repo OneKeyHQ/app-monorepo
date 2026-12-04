@@ -12,6 +12,7 @@ import { EHomeWalletTab } from '@onekeyhq/shared/types/wallet';
 
 import { SpotlightScrollStateContext } from '../../../components/Spotlight/SpotlightScrollStateContext';
 
+import { beginHomeHeaderMotion } from './homeHeaderMotion';
 import { HomeNativePager } from './HomeNativePager.native';
 import { HOME_PAGE_CONTENT_MAX_WIDTH } from './homePageContentMaxWidth';
 
@@ -407,6 +408,48 @@ it('rejects stale header layouts for a different identity with the same numeric 
   expect(mockNativeEvents.headerHeight).toBe(292);
   act(() => mockNativeEvents.header?.props.onLayout(headerLayoutEvent(300)));
   expect(mockNativeEvents.headerHeight).toBe(300);
+});
+
+it('keeps the measured height when the variant changes during a header motion', () => {
+  let endMotion: (() => void) | undefined;
+  try {
+    const screen = render(
+      <HomeNativePager
+        {...headerTestProps}
+        headerHeightHint={292}
+        headerLayoutKey="banner"
+      />,
+    );
+    act(() => {
+      endMotion = beginHomeHeaderMotion();
+    });
+    // The last banner folds away and the pager follows the header.
+    act(() => mockNativeEvents.header?.props.onLayout(headerLayoutEvent(201)));
+    expect(mockNativeEvents.headerHeight).toBe(201);
+    // The variant changes as the fold ends; the settled header sends no
+    // layout, so the plain variant's fallback hint must not replace it.
+    screen.rerender(
+      <HomeNativePager
+        {...headerTestProps}
+        headerHeightHint={182}
+        headerLayoutKey="plain"
+      />,
+    );
+    expect(mockNativeEvents.headerHeight).toBe(201);
+    act(() => endMotion?.());
+    expect(mockNativeEvents.headerHeight).toBe(201);
+    // Outside a motion a new variant still starts from its hint.
+    screen.rerender(
+      <HomeNativePager
+        {...headerTestProps}
+        headerHeightHint={240}
+        headerLayoutKey="other"
+      />,
+    );
+    expect(mockNativeEvents.headerHeight).toBe(240);
+  } finally {
+    act(() => endMotion?.());
+  }
 });
 
 it('snapshots sticky layout before queued state updates read a pooled event', () => {
