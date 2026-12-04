@@ -1848,7 +1848,11 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
           const priceBN = new BigNumber(price ?? '');
           const hasValidPrice = price && priceBN.isFinite() && priceBN.gt(0);
           const balanceMultiplier =
-            tokenRebaseUtils.pickBalanceMultiplier(detail);
+            direction === ESwapDirectionType.TO &&
+            token.isNative &&
+            isXmrSwapNetwork(event.tokenPairs.fromToken.networkId)
+              ? undefined
+              : tokenRebaseUtils.pickBalanceMultiplier(detail);
           const selectedToken = get(selectedTokenAtom);
           if (
             (!hasValidPrice && balanceMultiplier === undefined) ||
@@ -4511,7 +4515,12 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
                 condition.balanceParsed = detail.balanceParsed;
               }
               const balanceMultiplier =
-                tokenRebaseUtils.pickBalanceMultiplier(detail);
+                type === ESwapDirectionType.TO &&
+                token.isNative &&
+                isSwapOrBridgeQuoteType(currentSwapType) &&
+                isXmrSwapNetwork(get(swapSelectFromTokenAtom())?.networkId)
+                  ? undefined
+                  : tokenRebaseUtils.pickBalanceMultiplier(detail);
               multiplierVerified = balanceMultiplier !== undefined;
               if (
                 balanceMultiplier !== undefined &&

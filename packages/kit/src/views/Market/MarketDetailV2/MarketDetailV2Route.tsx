@@ -2,12 +2,12 @@ import type { ComponentType, ReactNode } from 'react';
 import { memo, useLayoutEffect, useRef } from 'react';
 
 import type { IPageScreenProps } from '@onekeyhq/components';
+import { presetNetworksMap } from '@onekeyhq/shared/src/config/presetNetworks';
 import { EEnterWay } from '@onekeyhq/shared/src/logger/scopes/dex';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import type {
-  ETabMarketRoutes,
-  ITabMarketParamList,
-} from '@onekeyhq/shared/src/routes';
+import { ETabMarketRoutes } from '@onekeyhq/shared/src/routes';
+import type { ITabMarketParamList } from '@onekeyhq/shared/src/routes';
+import { isMarketXmrUnavailableOnWeb } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 
 import {
   LazyLoadPage,
@@ -38,6 +38,17 @@ export function createMarketDetailV2Route(
 
   function MarketDetailV2Route(props: IMarketDetailV2RouteProps) {
     const { params } = props.route;
+    const { navigation } = props;
+    const isUnavailable = isMarketXmrUnavailableOnWeb({
+      assetId: params.marketTokenId,
+      networkId:
+        params.network === presetNetworksMap.xmr.shortcode
+          ? presetNetworksMap.xmr.id
+          : params.network,
+    });
+    useLayoutEffect(() => {
+      if (isUnavailable) navigation.popTo(ETabMarketRoutes.TabMarket);
+    }, [isUnavailable, navigation]);
     const tabBarVisibilityManagedByRoute = Boolean(platformEnv.isNativeAndroid);
     useMarketDetailTabBarVisibility(
       tabBarVisibilityManagedByRoute,
@@ -70,6 +81,8 @@ export function createMarketDetailV2Route(
         hasRenderedAssetPreview.current = true;
       }
     }, [PreloadedMarketDetailV2, isPendingAsset]);
+
+    if (isUnavailable) return null;
 
     const detailProps = { ...props, tabBarVisibilityManagedByRoute };
     if (PreloadedMarketDetailV2) {
