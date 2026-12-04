@@ -84,15 +84,11 @@ import {
 import { EModalAddressBookRoutes } from '@onekeyhq/shared/src/routes/addressBook';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
-import {
-  getXmrSwapPercentageStages,
-  isXmrSwapNetwork,
-} from '@onekeyhq/shared/src/utils/swapXmrUtils';
+import { isXmrSwapNetwork } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import {
   ESwapDirectionType,
   ESwapQuoteKind,
   ESwapTabSwitchType,
-  SwapPercentageInputStageForNative,
 } from '@onekeyhq/shared/types/swap/types';
 
 import { useSettledSwapRecipientRequired } from '../../hooks/useSettledSwapRecipientRequired';
@@ -133,10 +129,6 @@ import { SwapIncognitoRecipientInput } from './SwapIncognitoRecipientInput';
 import { PercentageStageOnKeyboard } from './SwapInputContainer';
 import { SwapSmoothReveal } from './SwapSmoothReveal';
 import { SwapXmrPrivacyNotice } from './SwapXmrPrivacyNotice';
-
-const xmrNativePercentageStages = getXmrSwapPercentageStages(
-  SwapPercentageInputStageForNative,
-);
 
 interface ISwapActionsStateProps {
   disabled?: boolean;
@@ -1762,7 +1754,6 @@ const SwapActionsState = ({
           <PercentageStageOnKeyboard
             disabled={multiplierStatus !== 'ready'}
             onSelectPercentageStage={onSelectPercentageStage}
-            stageList={isXmrSource ? xmrNativePercentageStages : undefined}
           />
         ) : null}
       </Page.Footer>
@@ -1774,7 +1765,6 @@ const SwapActionsState = ({
       desktopActionButtonRef,
       desktopActionWidth,
       isActionDisabled,
-      isXmrSource,
       multiplierStatus,
       onActionHandlerBefore,
       onDesktopActionTagLayout,
@@ -1793,13 +1783,12 @@ const SwapActionsState = ({
             <PercentageStageOnKeyboard
               disabled={multiplierStatus !== 'ready'}
               onSelectPercentageStage={onSelectPercentageStage}
-              stageList={isXmrSource ? xmrNativePercentageStages : undefined}
             />
           </Page.Footer>
         ) : null}
       </>
     ),
-    [actionComponent, isXmrSource, multiplierStatus, onSelectPercentageStage],
+    [actionComponent, multiplierStatus, onSelectPercentageStage],
   );
 
   return (

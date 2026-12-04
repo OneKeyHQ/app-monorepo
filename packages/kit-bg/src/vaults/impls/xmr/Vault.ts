@@ -429,6 +429,46 @@ export default class Vault extends VaultBase {
     };
   }
 
+  async previewSwapMaxAmount(fromAddress: string): Promise<string> {
+    await ensureLocalWalletPrivacyAvailable(this);
+    const address = await this.getAccountAddress();
+    if (address !== fromAddress) {
+      throw new OneKeyLocalError(
+        localWalletText(ETranslations.privacy_error_review_expired__msg),
+      );
+    }
+    if (await this.xmrHasPendingSend(this.accountId)) {
+      throw new OneKeyLocalError(
+        localWalletText(ETranslations.privacy_error_pending_send__msg),
+      );
+    }
+
+    // Use a local recipient for fee sizing before there is a provider order.
+    // The runtime only selects outputs with key images. Keep the preview
+    // free of password prompts, device calls and any unsigned plan in the UI.
+    const preview = await this.xmrPrepareTransaction(
+      {
+        from: address,
+        to: address,
+        amount: '0',
+        amountAtomic: '0',
+        priority: XMR_DEFAULT_FEE_PRIORITY,
+        isMaxSend: true,
+      },
+      { syncKeyImages: false },
+    );
+    if (
+      preview.changeAtomic !== '0' ||
+      !new BigNumber(preview.amount).gt(0) ||
+      !new BigNumber(preview.feeAtomic ?? NaN).gt(0)
+    ) {
+      throw new OneKeyLocalError(
+        localWalletText(ETranslations.privacy_error_build_failed__msg),
+      );
+    }
+    return preview.amount;
+  }
+
   // A saved request cannot send until the runtime has applied its scan target.
   private async xmrPreparedEpoch(): Promise<string> {
     await ensureLocalWalletPrivacyAvailable(this);
@@ -452,6 +492,7 @@ export default class Vault extends VaultBase {
   /** Built at review time, not signing, so the confirmed fee/amount cannot drift from what is signed. */
   private async xmrPrepareTransaction(
     encodedTx: IEncodedTxXmr,
+    { syncKeyImages = true }: { syncKeyImages?: boolean } = {},
   ): Promise<IEncodedTxXmr> {
     // Here, where outputs are picked, so a rebuild from a saved request is checked too.
     await this.xmrAssertSyncedForSend();
@@ -462,7 +503,9 @@ export default class Vault extends VaultBase {
       vault: this,
       accountId: this.accountId,
     });
-    await this.xmrEnsureKeyImages({ api, identityId });
+    if (syncKeyImages) {
+      await this.xmrEnsureKeyImages({ api, identityId });
+    }
     const chainTip = await getXmrChainTip(api);
 
     // A hardware account gets a plan instead: the device builds the outputs.

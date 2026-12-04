@@ -1062,53 +1062,136 @@ const SwapMainLoad = ({
     reserveGasFormatter,
   ]);
 
-  const onBalanceMaxPress = useCallback(() => {
-    // XMR fees are known once the exact provider transfer has been built.
-    if (
-      multiplierStatus !== 'ready' ||
-      isXmrSwapNetwork(fromSelectToken?.networkId)
-    )
-      return;
-    const maxAmount = checkNativeTokenGasToast();
-    if (!maxAmount || maxAmount.isNaN() || !maxAmount.isFinite()) {
-      return;
-    }
-    if (!fromSelectToken) return;
-    const maxRawAmount = maxAmount
-      .decimalPlaces(fromSelectToken.decimals, BigNumber.ROUND_DOWN)
-      .toFixed();
-    const maxAmountSnapshot = buildSwapMaxAmountSnapshot({
-      rawAmount: maxRawAmount,
-      token: fromSelectToken,
-      accountId: focusSwapPro
-        ? swapProAccount.result?.id
-        : swapFromAddressInfo.accountInfo?.account?.id,
-      accountAddress: focusSwapPro
-        ? swapProAccount.result?.addressDetail.address
-        : swapFromAddressInfo.address,
-    });
-    if (!maxAmountSnapshot) return;
-    if (focusSwapPro && swapProTradeType === ESwapProTradeType.MARKET) {
-      setSwapProInputAmount(maxAmountSnapshot.displayAmount, maxAmountSnapshot);
-    } else {
-      setSwapUserInputAmount(ESwapDirectionType.FROM, {
-        value: maxAmountSnapshot.displayAmount,
-        isInput: true,
-        maxAmountSnapshot,
+  const maxAccountId = focusSwapPro
+    ? swapProAccount.result?.id
+    : swapFromAddressInfo.accountInfo?.account?.id;
+  const maxAccountAddress = focusSwapPro
+    ? swapProAccount.result?.addressDetail.address
+    : swapFromAddressInfo.address;
+  const applyMaxAmount = useCallback(
+    (rawAmount: string) => {
+      const maxAmountSnapshot = buildSwapMaxAmountSnapshot({
+        rawAmount,
+        token: fromSelectToken,
+        accountId: maxAccountId,
+        accountAddress: maxAccountAddress,
       });
+      if (!maxAmountSnapshot) return;
+      if (focusSwapPro && swapProTradeType === ESwapProTradeType.MARKET) {
+        setSwapProInputAmount(
+          maxAmountSnapshot.displayAmount,
+          maxAmountSnapshot,
+        );
+      } else {
+        setSwapUserInputAmount(ESwapDirectionType.FROM, {
+          value: maxAmountSnapshot.displayAmount,
+          isInput: true,
+          maxAmountSnapshot,
+        });
+      }
+    },
+    [
+      focusSwapPro,
+      fromSelectToken,
+      maxAccountAddress,
+      maxAccountId,
+      setSwapUserInputAmount,
+      setSwapProInputAmount,
+      swapProTradeType,
+    ],
+  );
+
+  const xmrMaxRequestRef = useRef<Promise<string> | undefined>(undefined);
+  const fromNetworkId = fromSelectToken?.networkId;
+  const xmrMaxAccountReady =
+    !focusSwapPro &&
+    swapFromAddressInfo.isAddressInfoReady &&
+    swapFromAddressInfo.networkId === fromNetworkId;
+  useLayoutEffect(
+    () => () => {
+      xmrMaxRequestRef.current = undefined;
+    },
+    [
+      fromTokenAmount,
+      fromNetworkId,
+      isAppLocked,
+      isFocused,
+      maxAccountAddress,
+      maxAccountId,
+      multiplierStatus,
+      swapTypeSwitch,
+      toAddressInfo.address,
+      toSelectToken?.contractAddress,
+      toSelectToken?.networkId,
+      xmrMaxAccountReady,
+    ],
+  );
+
+  const onBalanceMaxPress = useCallback(() => {
+    if (multiplierStatus !== 'ready' || !fromSelectToken) return;
+    if (isXmrSwapNetwork(fromNetworkId)) {
+      if (
+        !isSwapOrBridge ||
+        !fromSelectToken.isNative ||
+        !isFocused ||
+        isAppLocked ||
+        !xmrMaxAccountReady ||
+        !maxAccountId ||
+        !maxAccountAddress ||
+        !fromNetworkId ||
+        xmrMaxRequestRef.current
+      ) {
+        return;
+      }
+      const request = backgroundApiProxy.serviceSwap.previewXmrSwapMaxAmount({
+        networkId: fromNetworkId,
+        accountId: maxAccountId,
+        fromAddress: maxAccountAddress,
+      });
+      xmrMaxRequestRef.current = request;
+      void (async () => {
+        try {
+          const rawAmount = await request;
+          if (xmrMaxRequestRef.current === request) applyMaxAmount(rawAmount);
+        } catch (error) {
+          if (xmrMaxRequestRef.current === request) {
+            Toast.error({
+              title:
+                error instanceof Error && error.message
+                  ? error.message
+                  : intl.formatMessage({
+                      id: ETranslations.privacy_error_build_failed__msg,
+                    }),
+            });
+          }
+        } finally {
+          if (xmrMaxRequestRef.current === request) {
+            xmrMaxRequestRef.current = undefined;
+          }
+        }
+      })();
+      return;
     }
+    const maxAmount = checkNativeTokenGasToast();
+    if (!maxAmount || maxAmount.isNaN() || !maxAmount.isFinite()) return;
+    applyMaxAmount(
+      maxAmount
+        .decimalPlaces(fromSelectToken.decimals, BigNumber.ROUND_DOWN)
+        .toFixed(),
+    );
   }, [
+    applyMaxAmount,
     checkNativeTokenGasToast,
-    multiplierStatus,
-    focusSwapPro,
+    fromNetworkId,
     fromSelectToken,
-    swapFromAddressInfo.address,
-    swapFromAddressInfo.accountInfo?.account?.id,
-    swapProAccount.result?.addressDetail.address,
-    swapProAccount.result?.id,
-    setSwapUserInputAmount,
-    setSwapProInputAmount,
-    swapProTradeType,
+    intl,
+    isAppLocked,
+    isFocused,
+    isSwapOrBridge,
+    maxAccountAddress,
+    maxAccountId,
+    multiplierStatus,
+    xmrMaxAccountReady,
   ]);
 
   const onSelectPercentageStage = useCallback(

@@ -85,6 +85,7 @@ import {
   hasXmrMainnetPrimaryAddressShape,
   isXmrSwapNetwork,
   isXmrSwapProvider,
+  isXmrUnavailableOnWeb,
 } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
@@ -2472,6 +2473,27 @@ export default class ServiceSwap extends ServiceBase {
       }
       throw e;
     }
+  }
+
+  @backgroundMethod()
+  async previewXmrSwapMaxAmount({
+    networkId,
+    accountId,
+    fromAddress,
+  }: {
+    networkId: string;
+    accountId: string;
+    fromAddress: string;
+  }): Promise<string> {
+    if (!isXmrSwapNetwork(networkId) || isXmrUnavailableOnWeb(networkId)) {
+      throw new OneKeyLocalError('Unsupported XMR swap route');
+    }
+    const { default: XmrVault } = await import('../vaults/impls/xmr/Vault');
+    const vault = await vaultFactory.getVault({ networkId, accountId });
+    if (!(vault instanceof XmrVault)) {
+      throw new OneKeyLocalError('Unsupported XMR swap account');
+    }
+    return vault.previewSwapMaxAmount(fromAddress);
   }
 
   @backgroundMethod()
