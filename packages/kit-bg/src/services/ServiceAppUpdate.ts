@@ -2239,13 +2239,9 @@ class ServiceAppUpdate extends ServiceBase {
     latestVersion?: string;
     isManualCheck?: boolean;
   }): Promise<{ allowed: boolean; recalled?: boolean }> {
-    if (!platformEnv.isDesktop) {
-      return { allowed: true };
-    }
     const expectedVersion = options?.latestVersion;
-    if (!expectedVersion) {
-      return { allowed: true };
-    }
+    if (!platformEnv.isDesktop || !expectedVersion) return { allowed: true };
+
     let latest: IResponseAppUpdateInfo | undefined;
     try {
       latest = await this.fetchConfig({
@@ -2256,9 +2252,8 @@ class ServiceAppUpdate extends ServiceBase {
       // let the download retry/offline path handle connectivity failures.
       return { allowed: true };
     }
-    if (!latest) {
-      return { allowed: true };
-    }
+    if (!latest) return { allowed: true };
+
     const decision = resolveUpdateDecision({
       currentAppVersion: platformEnv.version,
       currentBundleVersion: platformEnv.bundleVersion,
@@ -2275,13 +2270,21 @@ class ServiceAppUpdate extends ServiceBase {
       Boolean(semver.valid(expectedVersion)) &&
       !semver.lt(latest.version, expectedVersion);
 
+    const matchesTarget = (prev: IAppUpdateInfo) =>
+      prev.latestVersion === expectedVersion &&
+      getUpdateFileType(prev) === EUpdateFileType.appShell;
+
     if (!isEligibleAppShell) {
       await appUpdatePersistAtom.set((prev) =>
-        prev.latestVersion === expectedVersion &&
-        getUpdateFileType(prev) === EUpdateFileType.appShell
+        matchesTarget(prev)
           ? {
               ...prev,
               status: EAppUpdateStatus.done,
+              // Release mandatory lock when a force-update target is recalled.
+              updateStrategy:
+                prev.updateStrategy === EUpdateStrategy.force
+                  ? EUpdateStrategy.manual
+                  : prev.updateStrategy,
               downloadUrl: undefined,
               sha256: undefined,
               sha512: undefined,
@@ -2300,8 +2303,7 @@ class ServiceAppUpdate extends ServiceBase {
     }
 
     await appUpdatePersistAtom.set((prev) =>
-      prev.latestVersion === expectedVersion &&
-      getUpdateFileType(prev) === EUpdateFileType.appShell
+      matchesTarget(prev)
         ? {
             ...prev,
             latestVersion: latest.version || prev.latestVersion,

@@ -6685,12 +6685,12 @@ describe('update self-healing and startup self-check', () => {
     });
   });
 
-  test('verifyDesktopAppShellBeforeDownload clears stale target when recalled and refreshes metadata when eligible', async () => {
+  test('verifyDesktopAppShellBeforeDownload clears stale target and force strategy when recalled and refreshes metadata when eligible', async () => {
     Object.assign(platformEnv, { isDesktop: true });
     resetAtom({
       latestVersion: '2.0.0',
       status: EAppUpdateStatus.notify,
-      updateStrategy: EUpdateStrategy.manual,
+      updateStrategy: EUpdateStrategy.force,
       downloadUrl: 'https://cdn.onekey.so/app-2.0.0.exe',
       sha512: `${'A'.repeat(86)}==`,
     });
@@ -6705,6 +6705,7 @@ describe('update self-healing and startup self-check', () => {
     });
     expect(recalled).toEqual({ allowed: false, recalled: true });
     expect(atomValue.status).toBe(EAppUpdateStatus.done);
+    expect(atomValue.updateStrategy).toBe(EUpdateStrategy.manual);
     expect(atomValue.downloadUrl).toBeUndefined();
 
     resetAtom({
