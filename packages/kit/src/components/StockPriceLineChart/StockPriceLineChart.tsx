@@ -260,23 +260,13 @@ export function StockPriceLineChart({
   const [hoverData, setHoverData] = useState<IChartHoverData | null>(null);
   const useNativeScrub = platformEnv.isNative;
   const pointerTrackingRef = useRef(false);
-  const startHover = useCallback(() => {
-    if (!platformEnv.isNative && !pointerTrackingRef.current)
-      onScrubChange?.(true);
-    pointerTrackingRef.current = true;
-  }, [onScrubChange]);
-  const clearHover = useCallback(() => {
-    if (!platformEnv.isNative && pointerTrackingRef.current)
-      onScrubChange?.(false);
-    pointerTrackingRef.current = false;
-    setHoverData(null);
-  }, [onScrubChange]);
-  useEffect(
-    () => () => {
-      if (!platformEnv.isNative && pointerTrackingRef.current)
-        onScrubChange?.(false);
+  const handleScrubChange = useCallback(
+    (active: boolean) => {
+      pointerTrackingRef.current = active;
+      if (!active && clearHoverOnTouchEnd) setHoverData(null);
+      onScrubChange?.(active);
     },
-    [onScrubChange],
+    [clearHoverOnTouchEnd, onScrubChange],
   );
   const [chartWidth, setChartWidth] = useState(0);
   // Everything drawn or scrubbed reads the thinned series, so the hover snaps
@@ -612,13 +602,6 @@ export function StockPriceLineChart({
       testID={testID}
       position="relative"
       height={height}
-      onTouchStart={clearHoverOnTouchEnd ? startHover : undefined}
-      onPointerDown={clearHoverOnTouchEnd ? startHover : undefined}
-      onTouchEnd={clearHoverOnTouchEnd ? clearHover : undefined}
-      onTouchCancel={clearHoverOnTouchEnd ? clearHover : undefined}
-      onPointerUp={clearHoverOnTouchEnd ? clearHover : undefined}
-      onPointerCancel={clearHoverOnTouchEnd ? clearHover : undefined}
-      onPointerLeave={clearHoverOnTouchEnd ? clearHover : undefined}
       onLayout={(event) => {
         const width = event.nativeEvent.layout.width;
         // Hidden tabs can report zero width; retain the last sampling width.
@@ -674,7 +657,9 @@ export function StockPriceLineChart({
         useTimeScaleTickMarkWithoutUnit
         clearHoverOnTouchEnd={clearHoverOnTouchEnd}
         nativeScrubOptions={nativeScrubOptions}
-        onScrubChange={onScrubChange}
+        onScrubChange={
+          clearHoverOnTouchEnd || onScrubChange ? handleScrubChange : undefined
+        }
         onHover={
           platformEnv.isNativeAndroid && !onHoverChange
             ? undefined
