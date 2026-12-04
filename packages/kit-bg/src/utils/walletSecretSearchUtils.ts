@@ -98,14 +98,22 @@ export function isWalletSecretSearchInput(
 
 // Token search scoped to one network whose token addresses are 32-byte hex
 // still sends such a keyword: there it is how a token is found by contract.
+// `typedKeywords` is the text before a caller rewrote it into `keywords`:
+// stripping a network name can leave most of a recovery phrase.
 export function isWalletSecretTokenSearchInput({
   keywords,
   networkId,
+  typedKeywords,
 }: {
-  keywords: string | undefined;
-  networkId: string | undefined;
+  keywords?: string;
+  networkId?: string;
+  typedKeywords?: string;
 }): boolean {
-  return isWalletSecretSearchInput(keywords, {
+  const options = {
     allowHex64: isHex64TokenAddressOnNetwork({ networkId, keywords }),
-  });
+  };
+  return (
+    isWalletSecretSearchInput(keywords, options) ||
+    isWalletSecretSearchInput(typedKeywords, options)
+  );
 }

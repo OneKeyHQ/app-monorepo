@@ -1350,9 +1350,13 @@ class ServiceToken extends ServiceBase {
 
   @backgroundMethod()
   public async searchTokens(params: ISearchTokensParams) {
-    const { accountId, networkId, contractList, keywords } = params;
-    // Checked as typed: the alias queries below rewrite single words.
-    if (isWalletSecretTokenSearchInput({ keywords, networkId })) {
+    const { accountId, networkId, contractList, keywords, typedKeywords } =
+      params;
+    // Checked as typed: the selector may have stripped a network name, and
+    // the alias queries below rewrite single words.
+    if (
+      isWalletSecretTokenSearchInput({ keywords, networkId, typedKeywords })
+    ) {
       return [];
     }
     const controller = new AbortController();

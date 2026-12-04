@@ -185,6 +185,45 @@ describe('ServiceToken.searchTokens with a wallet credential', () => {
     expect(mockGetChainOnlyVault).not.toHaveBeenCalled();
   });
 
+  // The token selector strips a network name from the query: 11 of the 12
+  // words would go out, scoped to the network the twelfth one names.
+  it('does not query a recovery phrase rewritten by the caller', async () => {
+    const service = buildService({
+      availableNetworkIds: ['evm--8453'],
+      searchResults: [{ info: { networkId: 'evm--8453', address: '0xtoken' } }],
+    });
+    const typedKeywords =
+      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon base abuse';
+    await expect(
+      service.searchTokens({
+        accountId: '',
+        networkId: 'evm--8453',
+        keywords: typedKeywords.replace(' base', ''),
+        typedKeywords,
+      }),
+    ).resolves.toEqual([]);
+    expect(mockGetChainOnlyVault).not.toHaveBeenCalled();
+  });
+
+  it('queries rewritten ordinary text without sending the typed text', async () => {
+    const fetchTokenDetails = jest.fn(async () => ({ data: { data: [] } }));
+    const service = buildService({
+      availableNetworkIds: ['evm--8453'],
+      searchResults: [],
+    });
+    mockGetChainOnlyVault.mockResolvedValue({ fetchTokenDetails });
+    await service.searchTokens({
+      accountId: '',
+      networkId: 'evm--8453',
+      keywords: 'usdt',
+      typedKeywords: 'usdt base',
+    });
+    expect(fetchTokenDetails).toHaveBeenCalledTimes(1);
+    expect(fetchTokenDetails).toHaveBeenCalledWith(
+      expect.not.objectContaining({ typedKeywords: expect.anything() }),
+    );
+  });
+
   it('queries a 32-byte hex token address on its own network', async () => {
     const service = buildService({
       availableNetworkIds: ['aptos--1'],

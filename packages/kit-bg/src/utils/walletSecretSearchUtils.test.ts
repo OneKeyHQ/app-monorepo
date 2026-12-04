@@ -201,4 +201,46 @@ describe('isWalletSecretTokenSearchInput', () => {
   ])('sends %s', (_, keywords, networkId) => {
     expect(isWalletSecretTokenSearchInput({ keywords, networkId })).toBe(false);
   });
+
+  // A caller may rewrite the typed text before it searches: the token
+  // selector strips a network name.
+  describe('typedKeywords', () => {
+    it('withholds rewritten text whose typed form is a recovery phrase', () => {
+      const words = MNEMONIC_12.split(' ');
+      expect(
+        isWalletSecretTokenSearchInput({
+          keywords: words.slice(0, 11).join(' '),
+          networkId: ETH,
+          typedKeywords: MNEMONIC_12,
+        }),
+      ).toBe(true);
+    });
+
+    it('sends rewritten ordinary text', () => {
+      expect(
+        isWalletSecretTokenSearchInput({
+          keywords: 'usdt',
+          networkId: ETH,
+          typedKeywords: 'usdt ethereum',
+        }),
+      ).toBe(false);
+    });
+
+    it('sends a 32-byte hex token address typed with its network name', () => {
+      expect(
+        isWalletSecretTokenSearchInput({
+          keywords: HEX_KEY_0X,
+          networkId: APTOS,
+          typedKeywords: `aptos ${HEX_KEY_0X}`,
+        }),
+      ).toBe(false);
+      expect(
+        isWalletSecretTokenSearchInput({
+          keywords: HEX_KEY_0X,
+          networkId: ETH,
+          typedKeywords: `ethereum ${HEX_KEY_0X}`,
+        }),
+      ).toBe(true);
+    });
+  });
 });
