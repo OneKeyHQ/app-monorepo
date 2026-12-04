@@ -1,4 +1,7 @@
-export const KNOWN_TABLE_STORE_NAMES = ['browser_history'] as const;
+export const KNOWN_TABLE_STORE_NAMES = [
+  'browser_history',
+  'trading_view_native_layouts',
+] as const;
 
 export type IKnownTableStoreName = (typeof KNOWN_TABLE_STORE_NAMES)[number];
 

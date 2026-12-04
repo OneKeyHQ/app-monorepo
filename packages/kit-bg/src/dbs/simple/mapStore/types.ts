@@ -4,6 +4,7 @@ export const DEFAULT_MAP_STORE_MAX_VALUE_BYTES = 64 * 1024;
 
 export const KNOWN_MAP_STORE_NAMESPACES = [
   'transfer-recipients-cache',
+  'trading-view-native-layouts',
 ] as const;
 
 export type IKnownMapStoreNamespace =

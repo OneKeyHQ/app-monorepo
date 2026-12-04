@@ -1,6 +1,7 @@
 import {
   cloneElement,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -12,6 +13,8 @@ import { XStack } from '@onekeyhq/components/src/primitives';
 import type { TamaguiElement } from '@onekeyhq/components/src/shared/tamagui';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ETabRoutes } from '@onekeyhq/shared/src/routes/tab';
+
+import { SidebarAppearanceContext } from '../SidebarAppearanceContext';
 
 import { BrowserSubmenuContext } from './BrowserSubmenuContext';
 import { EXPANDED_SUBMENU_WIDTH, SubmenuColumn } from './SubmenuColumn';
@@ -38,6 +41,8 @@ export function BrowserSubmenuColumn({
   const containerRef = useRef<HTMLElement | null>(null);
   const popoverCountRef = useRef(0);
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
+  const expandOnHover =
+    useContext(SidebarAppearanceContext)?.browserTabsExpandOnHover !== false;
 
   const clearHoverTimer = useCallback(() => {
     if (hoverTimerRef.current) {
@@ -81,10 +86,11 @@ export function BrowserSubmenuColumn({
 
   const handleHoverIn = useCallback(() => {
     clearHoverTimer();
+    if (!expandOnHover) return;
     hoverTimerRef.current = setTimeout(() => {
       setIsHovered(true);
     }, HOVER_DELAY_MS);
-  }, [clearHoverTimer]);
+  }, [clearHoverTimer, expandOnHover]);
 
   const handleHoverOut = useCallback(() => {
     clearHoverTimer();
@@ -99,13 +105,14 @@ export function BrowserSubmenuColumn({
 
   useEffect(() => clearHoverTimer, [clearHoverTimer]);
 
-  // Reset hover state when navigating away from the browser tab
+  // Reset hover state when navigating away from the browser tab, or when
+  // expanding on hover is turned off (e.g. from the expanded column's menu).
   useEffect(() => {
-    if (!isBrowserSelected) {
+    if (!isBrowserSelected || !expandOnHover) {
       clearHoverTimer();
       setIsHovered(false);
     }
-  }, [isBrowserSelected, clearHoverTimer]);
+  }, [isBrowserSelected, expandOnHover, clearHoverTimer]);
 
   // When expanded, monitor pointer position to detect cursor leaving.
   // Uses coordinate-based check instead of DOM containment because
