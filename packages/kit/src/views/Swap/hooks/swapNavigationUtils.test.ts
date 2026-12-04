@@ -54,6 +54,21 @@ describe('isSwapApprovalFlowActive', () => {
     ).toBe(true);
   });
 
+  it('keeps funding active over the Trade tab, but not while covered by another modal', () => {
+    const funding = {
+      ...baseNavigationContext,
+      isInSwapTab: true,
+      isHasSwapModal: true,
+      isStockFundingModal: true,
+      isSwapModalOnTheTop: true,
+      hasModal: true,
+    };
+    expect(isSwapApprovalFlowActive(funding)).toBe(true);
+    expect(
+      isSwapApprovalFlowActive({ ...funding, isSwapModalOnTheTop: false }),
+    ).toBe(false);
+  });
+
   it('treats a mounted Market embedded approval flow as active', () => {
     const unregister = registerMarketSwapApprovalFlow('market-flow-1');
     expect(

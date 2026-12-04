@@ -19,10 +19,11 @@ export const handleSwapNavigation = (
     const hasModal = (state?.routes?.length || 0) > 1;
     let isHasSwapModal = false;
     let isSwapModalOnTheTop = false;
+    let isStockFundingModal = false;
 
-    let i = 1;
     const routes = state?.routes || [];
-    while (i < routes.length) {
+    let i = routes.length - 1;
+    while (i >= 1) {
       const route = routes[i];
       const subRoutes = route?.state?.routes || [];
       for (let j = 0; j < subRoutes.length; j += 1) {
@@ -30,8 +31,13 @@ export const handleSwapNavigation = (
         const childRoutes = subRoute?.state?.routes || [];
         for (let k = 0; k < childRoutes.length; k += 1) {
           const childRoute = childRoutes[k];
-          if (childRoute?.name === EModalSwapRoutes.SwapMainLand) {
+          if (
+            childRoute?.name === EModalSwapRoutes.SwapMainLand ||
+            childRoute?.name === EModalSwapRoutes.SwapStockFunding
+          ) {
             isHasSwapModal = true;
+            isStockFundingModal =
+              childRoute.name === EModalSwapRoutes.SwapStockFunding;
             isSwapModalOnTheTop =
               i === routes.length - 1 &&
               j === subRoutes.length - 1 &&
@@ -44,7 +50,7 @@ export const handleSwapNavigation = (
       if (isHasSwapModal) {
         break;
       }
-      i += 1;
+      i -= 1;
     }
 
     if (callback) {
@@ -53,6 +59,7 @@ export const handleSwapNavigation = (
         isInMarketDetail,
         isHasSwapModal,
         isSwapModalOnTheTop,
+        isStockFundingModal,
         hasModal,
       });
     }
