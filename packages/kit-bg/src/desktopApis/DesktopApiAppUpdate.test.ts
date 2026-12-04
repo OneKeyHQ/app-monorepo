@@ -1394,33 +1394,24 @@ test('Linux AppImage handoff keeps marker if an unrelated AppImage starts and fa
   expect(fs.readFileSync(current)).toEqual(mockPackage);
 });
 
-test('Linux ARM64 keeps the running AppImage when the server offers an x86_64 fallback', async () => {
-  const current = path.join(mockTempDir, 'OneKey.AppImage');
-  fs.writeFileSync(current, 'running ARM64 app');
-  process.env.APPIMAGE = current;
-  const api = createApi('linux', 'appImage', 'arm64');
-  const downloadUrl =
-    'https://web.onekey-asset.com/OneKey-Wallet-6.0.0-linux-x86_64.AppImage';
-  await api.downloadPackage({
-    downloadUrl,
-    latestVersion: '6.0.0',
-    sha256: mockSha256,
-  });
-  const params = {
-    buildNumber: '124',
-    downloadUrl,
-    latestVersion: '6.0.0',
-    skipGPGVerification: true,
-  };
-
-  await api.prepareQuitInstall(params);
-  expect(api.hasPreparedQuitInstall()).toBe(false);
-  await expect(
-    api.installPackage({ ...params, installSource: 'startup' }),
-  ).resolves.toBe(false);
-  expect(fs.readFileSync(current, 'utf8')).toBe('running ARM64 app');
-  expect(mockAppRelaunch).not.toHaveBeenCalled();
-});
+test.each([
+  ['arm64', 'x86_64'],
+  ['x64', 'arm64'],
+] as const)(
+  'Linux %s rejects a %s AppImage before download',
+  async (arch, artifactArch) => {
+    const api = createApi('linux', 'appImage', arch);
+    await expect(
+      api.downloadPackage({
+        downloadUrl: `https://web.onekey-asset.com/OneKey-Wallet-6.0.0-linux-${artifactArch}.AppImage`,
+        latestVersion: '6.0.0',
+        sha256: mockSha256,
+      }),
+    ).rejects.toThrow('"code":"INCOMPATIBLE"');
+    expect(mockDownloadNodeFile).not.toHaveBeenCalled();
+    expect(api.hasPreparedQuitInstall()).toBe(false);
+  },
+);
 
 test('Linux permits a later verified update after the candidate AppImage is moved', async () => {
   const current = path.join(mockTempDir, 'OneKey-5.9.0.AppImage');

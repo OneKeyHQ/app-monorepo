@@ -16,6 +16,14 @@ export function parseDesktopUpdateArch(
   return Object.values(EDesktopUpdateArch).find((arch) => arch === value);
 }
 
+export function matchesLinuxAppImageArch(fileName: string, arch: unknown) {
+  return (
+    (arch === EDesktopUpdateArch.X64 &&
+      fileName.endsWith('-x86_64.AppImage')) ||
+    (arch === EDesktopUpdateArch.Arm64 && fileName.endsWith('-arm64.AppImage'))
+  );
+}
+
 export enum EUpdateStrategy {
   // Download and install silently in the background; only show UI when ready to install.
   silent = 0,

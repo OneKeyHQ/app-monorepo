@@ -25,6 +25,7 @@ import {
 } from '@onekeyhq/shared/src/appUpdate';
 import {
   type EDesktopUpdateArch,
+  matchesLinuxAppImageArch,
   parseDesktopUpdateArch,
 } from '@onekeyhq/shared/src/appUpdate/type';
 import {
@@ -126,6 +127,26 @@ function matchesExpectedReadySnapshot(
     current.jsBundle?.downloadUrl === expected.jsBundle?.downloadUrl &&
     current.downloadedEvent?.signature === expected.downloadedEvent?.signature
   );
+}
+
+function clearDesktopAppShellTarget(info: IAppUpdateInfo): IAppUpdateInfo {
+  return {
+    ...info,
+    status: EAppUpdateStatus.done,
+    updateStrategy: EUpdateStrategy.manual,
+    downloadUrl: undefined,
+    storeUrl: undefined,
+    sha256: undefined,
+    sha512: undefined,
+    fileSize: undefined,
+    downloadedEvent: undefined,
+    errorText: undefined,
+    updateError: undefined,
+    readyAt: undefined,
+    installSource: undefined,
+    blockedDownloadUrl: undefined,
+    updateAt: Date.now(),
+  };
 }
 
 // When a retryable download/verify fails, startFailedRecoveryTimer resets
@@ -640,6 +661,19 @@ class ServiceAppUpdate extends ServiceBase {
     return null;
   }
 
+  private hasCompatibleDesktopDownload(url?: string): boolean {
+    if (!url || !isUsableUpdateDownloadUrl(url)) return false;
+    if (!platformEnv.isDesktopLinux) return true;
+    try {
+      return matchesLinuxAppImageArch(
+        decodeURIComponent(new URL(url).pathname),
+        this.cachedDesktopRuntimeArch ?? globalThis.desktopApi?.arch,
+      );
+    } catch {
+      return false;
+    }
+  }
+
   private shouldUpdateFromReleaseInfo(
     releaseInfo: IResponseAppUpdateInfo,
     hasActiveCustomBundle = false,
@@ -655,7 +689,7 @@ class ServiceAppUpdate extends ServiceBase {
     if (resolved.decision === 'appShellUpdate') {
       if (
         platformEnv.isDesktop &&
-        (!isUsableUpdateDownloadUrl(releaseInfo.downloadUrl) ||
+        (!this.hasCompatibleDesktopDownload(releaseInfo.downloadUrl) ||
           (!releaseInfo.sha256 && !releaseInfo.sha512)) &&
         !releaseInfo.storeUrl?.startsWith('https://')
       ) {
@@ -814,7 +848,7 @@ class ServiceAppUpdate extends ServiceBase {
     allowJsBundle?: boolean;
   }) {
     await this.cleanupUpdateControlState();
-    const snapshot = await appUpdatePersistAtom.get();
+    let snapshot = await appUpdatePersistAtom.get();
     if (
       !options?.forceMissing &&
       ServiceAppUpdate.FAILED_STATUSES.includes(snapshot.status) &&
@@ -826,6 +860,20 @@ class ServiceAppUpdate extends ServiceBase {
     }
     const fileType = getUpdateFileType(snapshot);
     const isJsBundle = fileType === EUpdateFileType.jsBundle;
+    if (
+      platformEnv.isDesktopLinux &&
+      !isJsBundle &&
+      snapshot.status !== EAppUpdateStatus.done &&
+      snapshot.downloadUrl &&
+      !snapshot.storeUrl &&
+      !this.hasCompatibleDesktopDownload(snapshot.downloadUrl)
+    ) {
+      const result = await this.verifyDesktopAppShellBeforeDownload({
+        latestVersion: snapshot.latestVersion,
+      });
+      snapshot = await appUpdatePersistAtom.get();
+      if (!result.allowed) return snapshot;
+    }
     // Bundle directories are only required once verification has completed.
     const canReconcile = isJsBundle
       ? snapshot.status === EAppUpdateStatus.ready ||
@@ -1178,6 +1226,7 @@ class ServiceAppUpdate extends ServiceBase {
   @backgroundMethod()
   public async prepareUserUpdateRetry(options?: {
     preserveArtifact?: boolean;
+    refreshRelease?: boolean;
   }): Promise<IAppUpdateInfo> {
     const before = await this.appShellTargetMutex.runExclusive(async () => {
       clearTimeout(failedRecoveryTimerId);
@@ -1284,6 +1333,7 @@ class ServiceAppUpdate extends ServiceBase {
 
     if (
       !options?.preserveArtifact &&
+      options?.refreshRelease !== false &&
       ((!before.downloadUrl && !before.jsBundle?.downloadUrl) ||
         before.updateError?.code === EUpdateErrorCode.integrityFailed ||
         before.updateError?.code === EUpdateErrorCode.securityRejected ||
@@ -1796,15 +1846,6 @@ class ServiceAppUpdate extends ServiceBase {
     const { updateAt } = await appUpdatePersistAtom.get();
     clearTimeout(syncTimerId);
 
-    if (firstLaunch) {
-      firstLaunch = false;
-      return true;
-    }
-
-    if (forceUpdate) {
-      return true;
-    }
-
     const timeout =
       timerUtils.getTimeDurationMs({
         hour: 1,
@@ -1814,8 +1855,12 @@ class ServiceAppUpdate extends ServiceBase {
       }) *
         Math.random();
     syncTimerId = setTimeout(() => {
-      void this.fetchAppUpdateInfo();
+      void this.fetchAppUpdateInfo().catch(() => undefined);
     }, timeout);
+    if (firstLaunch || forceUpdate) {
+      firstLaunch = false;
+      return true;
+    }
     const now = Date.now();
     if (platformEnv.isExtension) {
       return (
@@ -1842,9 +1887,32 @@ class ServiceAppUpdate extends ServiceBase {
   ];
 
   @backgroundMethod()
-  public async downloadPackage(): Promise<boolean> {
+  public async downloadPackage(
+    revalidatedTarget?: Pick<
+      IAppUpdateInfo,
+      | 'latestVersion'
+      | 'updateStrategy'
+      | 'downloadUrl'
+      | 'sha256'
+      | 'sha512'
+      | 'fileSize'
+    >,
+  ): Promise<boolean> {
     return this.appShellTargetMutex.runExclusive(async () => {
-      const { status } = await appUpdatePersistAtom.get();
+      const current = await appUpdatePersistAtom.get();
+      const { status } = current;
+      if (
+        revalidatedTarget &&
+        (getUpdateFileType(current) !== EUpdateFileType.appShell ||
+          current.latestVersion !== revalidatedTarget.latestVersion ||
+          current.updateStrategy !== revalidatedTarget.updateStrategy ||
+          current.downloadUrl !== revalidatedTarget.downloadUrl ||
+          current.sha256 !== revalidatedTarget.sha256 ||
+          current.sha512 !== revalidatedTarget.sha512 ||
+          current.fileSize !== revalidatedTarget.fileSize)
+      ) {
+        return false;
+      }
       if (!ServiceAppUpdate.DOWNLOAD_ENTRY_STATUSES.includes(status)) {
         defaultLogger.app.appUpdate.log(
           `downloadPackage: rejected, current status=${status}`,
@@ -1887,7 +1955,9 @@ class ServiceAppUpdate extends ServiceBase {
     }
     // The quarantine check stays truthy-guarded: an absent URL must never be
     // treated as "blocked" (undefined === undefined).
-    const hasDownloadSource = isUsableUpdateDownloadUrl(info.downloadUrl);
+    const hasDownloadSource = this.hasCompatibleDesktopDownload(
+      info.downloadUrl,
+    );
     if (
       info.storeUrl ||
       !info.latestVersion ||
@@ -2229,134 +2299,101 @@ class ServiceAppUpdate extends ServiceBase {
     return appInfo;
   }
 
-  /**
-   * OCDS v1.1 §4 / §5.11 — fetch a fresh signed download URL after a
-   * permanent-this-URL (401/403) failure. The download retry loop calls this
-   * ONCE (bounded) when it sees 401/403: re-fetching the release info re-signs
-   * the URL, so a retry against the refreshed URL can succeed where the dead
-   * one could not. Re-reads the (possibly updated) downloadedEvent and returns
-   * the new URLs so the caller can rebuild its download params.
-   *
-   * Returns `{ refreshed: false }` when no fresh URL could be obtained (so the
-   * caller treats the 401/403 as terminal rather than looping).
-   */
   @backgroundMethod()
   public async verifyDesktopAppShellBeforeDownload(options?: {
     latestVersion?: string;
     isManualCheck?: boolean;
-  }): Promise<{ allowed: boolean; recalled?: boolean }> {
-    const expectedVersion = options?.latestVersion;
-    if (!platformEnv.isDesktop || !expectedVersion) return { allowed: true };
-
-    let latest: IResponseAppUpdateInfo | undefined;
-    try {
-      latest = await this.fetchConfig({
-        isManualCheck: options?.isManualCheck,
-      });
-    } catch {
-      // Transient network errors should not mark a release as recalled;
-      // let the download retry/offline path handle connectivity failures.
-      return { allowed: true };
-    }
-    if (!latest) return { allowed: true };
-
-    const decision = resolveUpdateDecision({
-      currentAppVersion: platformEnv.version,
-      currentBundleVersion: platformEnv.bundleVersion,
-      remoteAppVersion: latest.version,
-      remoteBundleVersion: latest.jsBundleVersion,
-      allowRollback: true,
-      hasActiveCustomBundle: false,
-    });
-    const isEligibleAppShell =
-      decision.decision === 'appShellUpdate' &&
-      this.shouldUpdateFromReleaseInfo(latest, false) &&
-      !!latest.version &&
-      Boolean(semver.valid(latest.version)) &&
-      Boolean(semver.valid(expectedVersion)) &&
-      !semver.lt(latest.version, expectedVersion);
-
-    const matchesTarget = (prev: IAppUpdateInfo) =>
-      prev.latestVersion === expectedVersion &&
-      getUpdateFileType(prev) === EUpdateFileType.appShell;
-
-    if (!isEligibleAppShell) {
-      await appUpdatePersistAtom.set((prev) =>
-        matchesTarget(prev)
-          ? {
-              ...prev,
-              status: EAppUpdateStatus.done,
-              // Release mandatory lock when a force-update target is recalled.
-              updateStrategy:
-                prev.updateStrategy === EUpdateStrategy.force
-                  ? EUpdateStrategy.manual
-                  : prev.updateStrategy,
-              downloadUrl: undefined,
-              sha256: undefined,
-              sha512: undefined,
-              fileSize: undefined,
-              downloadedEvent: undefined,
-              errorText: undefined,
-              updateError: undefined,
-              readyAt: undefined,
-              installSource: undefined,
-              blockedDownloadUrl: undefined,
-              updateAt: Date.now(),
-            }
-          : prev,
-      );
-      return { allowed: false, recalled: true };
-    }
-
+  }): Promise<
+    | { allowed: true; updateInfo?: IAppUpdateInfo }
+    | { allowed: false; forceUpdateVersion?: string }
+  > {
+    if (!platformEnv.isDesktop) return { allowed: true };
     const current = await appUpdatePersistAtom.get();
-    const isSameVersion = latest.version === expectedVersion;
-    const isStrategyChanged =
-      latest.updateStrategy !== undefined &&
-      latest.updateStrategy !== current.updateStrategy;
-    if (!isSameVersion || (!options?.isManualCheck && isStrategyChanged)) {
-      // Target version or background strategy changed: abort this download and
-      // let the normal release transition publish the new target with its own
-      // updateStrategy so optional updates never bypass user confirmation.
-      await appUpdatePersistAtom.set((prev) =>
-        matchesTarget(prev)
-          ? {
-              ...prev,
-              status:
-                prev.status === EAppUpdateStatus.downloadPackage
-                  ? EAppUpdateStatus.notify
-                  : prev.status,
-              ...(isSameVersion && latest.updateStrategy !== undefined
-                ? { updateStrategy: latest.updateStrategy }
-                : null),
-              updateAt: Date.now(),
-            }
-          : prev,
-      );
-      await this.fetchAppUpdateInfo(true, {
-        isManualCheck: options?.isManualCheck,
-      }).catch(() => undefined);
+    if (
+      !options?.latestVersion ||
+      current.latestVersion !== options.latestVersion ||
+      getUpdateFileType(current) !== EUpdateFileType.appShell
+    ) {
       return { allowed: false };
     }
 
-    await appUpdatePersistAtom.set((prev) =>
-      matchesTarget(prev)
-        ? {
-            ...prev,
-            downloadUrl: latest.downloadUrl || undefined,
-            fileSize: latest.fileSize,
-            sha256: latest.sha256 || undefined,
-            sha512: latest.sha512 || undefined,
-            storeUrl: latest.storeUrl || undefined,
-            ...(latest.updateStrategy !== undefined
-              ? { updateStrategy: latest.updateStrategy }
-              : null),
-            changeLog: latest.changeLog || prev.changeLog,
-            summary: latest.summary ?? prev.summary,
-            updateAt: Date.now(),
-          }
-        : prev,
-    );
-    return { allowed: true };
+    await this.isNeedSyncAppUpdateInfo(true);
+    const latest = await this.fetchConfig(options).catch(() => undefined);
+    const matchesTarget = (prev: IAppUpdateInfo) =>
+      matchesFailedPackageSnapshot(prev, current) &&
+      prev.updateStrategy === current.updateStrategy;
+    if (
+      !latest &&
+      (!platformEnv.isDesktopLinux ||
+        current.storeUrl ||
+        this.hasCompatibleDesktopDownload(current.downloadUrl))
+    ) {
+      // Keep a retryable target on a transient configuration failure.
+      const info = await appUpdatePersistAtom.get();
+      return matchesTarget(info)
+        ? { allowed: true, updateInfo: info }
+        : { allowed: false };
+    }
+
+    const currentVersion = platformEnv.version;
+    const eligible =
+      latest?.version &&
+      semver.valid(latest.version) &&
+      currentVersion &&
+      semver.valid(currentVersion) &&
+      semver.gt(latest.version, currentVersion) &&
+      this.shouldUpdateFromReleaseInfo(latest);
+
+    if (!latest || !eligible) {
+      await appUpdatePersistAtom.set((prev) =>
+        matchesTarget(prev) ? clearDesktopAppShellTarget(prev) : prev,
+      );
+      return { allowed: false };
+    }
+
+    const strategy = latest.updateStrategy ?? current.updateStrategy;
+    if (
+      latest.version !== current.latestVersion ||
+      (!options.isManualCheck && strategy !== current.updateStrategy)
+    ) {
+      // Publish the same release that superseded the old download. A second
+      // request could see a different rollout or strategy.
+      const replacement = await this.syncAppUpdateInfo(true, options, {
+        release: {
+          ...latest,
+          updateStrategy: latest.updateStrategy ?? EUpdateStrategy.manual,
+        },
+        matchesTarget,
+      });
+      return {
+        allowed: false,
+        forceUpdateVersion:
+          current.updateStrategy !== EUpdateStrategy.force &&
+          replacement.status === EAppUpdateStatus.notify &&
+          replacement.updateStrategy === EUpdateStrategy.force
+            ? replacement.latestVersion
+            : undefined,
+      };
+    }
+
+    let updateInfo: IAppUpdateInfo | undefined;
+    await appUpdatePersistAtom.set((prev) => {
+      if (!matchesTarget(prev)) return prev;
+      updateInfo = {
+        ...prev,
+        downloadUrl: latest.downloadUrl || undefined,
+        fileSize: latest.fileSize,
+        sha256: latest.sha256 || undefined,
+        sha512: latest.sha512 || undefined,
+        storeUrl: latest.storeUrl || undefined,
+        updateStrategy: strategy,
+        changeLog: latest.changeLog || prev.changeLog,
+        summary: latest.summary ?? prev.summary,
+        updateAt: Date.now(),
+      };
+      return updateInfo;
+    });
+    return updateInfo ? { allowed: true, updateInfo } : { allowed: false };
   }
 
   @backgroundMethod()
@@ -3094,6 +3131,17 @@ class ServiceAppUpdate extends ServiceBase {
     forceUpdate = false,
     options?: { isManualCheck?: boolean },
   ) {
+    return this.syncAppUpdateInfo(forceUpdate, options);
+  }
+
+  private async syncAppUpdateInfo(
+    forceUpdate: boolean,
+    options?: { isManualCheck?: boolean },
+    revalidation?: {
+      release: IResponseAppUpdateInfo;
+      matchesTarget: (info: IAppUpdateInfo) => boolean;
+    },
+  ): Promise<IAppUpdateInfo> {
     await this.cleanupUpdateControlState();
     const traceId = generateUUID();
     const requestSeq = await this.nextRequestSeq();
@@ -3162,9 +3210,9 @@ class ServiceAppUpdate extends ServiceBase {
     //
     // downloading app or ready to update via local package
     const isManualCheck = Boolean(options?.isManualCheck);
-    const isNeedSync = await this.isNeedSyncAppUpdateInfo(
-      forceUpdate || isManualCheck,
-    );
+    const isNeedSync =
+      Boolean(revalidation) ||
+      (await this.isNeedSyncAppUpdateInfo(forceUpdate || isManualCheck));
     defaultLogger.app.appUpdate.isNeedSyncAppUpdateInfo(isNeedSync);
     if (!isNeedSync) {
       const latest = await appUpdatePersistAtom.get();
@@ -3179,7 +3227,9 @@ class ServiceAppUpdate extends ServiceBase {
       return latest;
     }
 
-    const releaseInfo = await this.getAppLatestInfo(forceUpdate, options);
+    const releaseInfo =
+      revalidation?.release ??
+      (await this.getAppLatestInfo(forceUpdate, options));
     defaultLogger.app.appUpdate.fetchConfig(releaseInfo);
     defaultLogger.app.appUpdate.appUpdateFetchResult(
       {
@@ -3197,6 +3247,7 @@ class ServiceAppUpdate extends ServiceBase {
     // already has the same bundleVersion (filtered by server's $ne query)
     // — no action needed, fall through to normal flow.
     if (
+      !revalidation &&
       typeof releaseInfo?.jsBundleCount === 'number' &&
       releaseInfo.jsBundleCount === 0
     ) {
@@ -3425,6 +3476,10 @@ class ServiceAppUpdate extends ServiceBase {
           | undefined;
         let revokedQuitTarget: typeof supersededQuitTarget;
         const publishReleaseInfo = (prev: IAppUpdateInfo): IAppUpdateInfo => {
+          if (revalidation) {
+            if (!revalidation.matchesTarget(prev)) return prev;
+            if (!shouldUpdate) return clearDesktopAppShellTarget(prev);
+          }
           const isUpdating = prev.status !== EAppUpdateStatus.done;
           const isFailed = ServiceAppUpdate.FAILED_STATUSES.includes(
             prev.status,
@@ -3446,7 +3501,8 @@ class ServiceAppUpdate extends ServiceBase {
               decision.decision === 'invalidRemote' ||
               decision.decision === 'staleRemote' ||
               decision.decision === 'invalidLocal' ||
-              blockedByControl)
+              blockedByControl ||
+              (platformEnv.isDesktop && decision.decision === 'appShellUpdate'))
           ) {
             defaultLogger.app.appUpdate.pendingTaskUpsertDecision({
               traceId,
@@ -3487,6 +3543,7 @@ class ServiceAppUpdate extends ServiceBase {
             EAppUpdateStatus.verifyPackage,
           ].includes(prev.status);
           if (
+            !revalidation &&
             shouldUpdate &&
             isUpdating &&
             !isFailed &&
@@ -3574,17 +3631,18 @@ class ServiceAppUpdate extends ServiceBase {
             })();
           }
           const shouldResetFailed = isFailed && isDifferentFromAttempted;
-          const shouldPreemptReadyOrPendingTarget =
+          const shouldReplaceTarget =
             shouldUpdate &&
-            isUpdating &&
-            !isFailed &&
-            isDifferentTarget &&
-            (prev.status === EAppUpdateStatus.ready ||
-              prev.status === EAppUpdateStatus.manualInstall ||
-              prev.status === EAppUpdateStatus.notify);
+            (Boolean(revalidation) ||
+              (isUpdating &&
+                !isFailed &&
+                isDifferentTarget &&
+                (prev.status === EAppUpdateStatus.ready ||
+                  prev.status === EAppUpdateStatus.manualInstall ||
+                  prev.status === EAppUpdateStatus.notify)));
           // Corrupted/tampered packages or superseded targets must be re-downloaded
           const shouldClearDownloadedEvent =
-            shouldPreemptReadyOrPendingTarget ||
+            shouldReplaceTarget ||
             (shouldResetFailed &&
               (ServiceAppUpdate.VERIFY_FAILED_STATUSES.includes(prev.status) ||
                 prev.status === EAppUpdateStatus.failed ||
@@ -3592,9 +3650,7 @@ class ServiceAppUpdate extends ServiceBase {
 
           const shouldTransitionToNotify =
             shouldUpdate &&
-            (!isUpdating ||
-              shouldResetFailed ||
-              shouldPreemptReadyOrPendingTarget);
+            (!isUpdating || shouldResetFailed || shouldReplaceTarget);
           if (
             platformEnv.isDesktop &&
             shouldClearDownloadedEvent &&
@@ -3650,11 +3706,11 @@ class ServiceAppUpdate extends ServiceBase {
             latestVersion: releaseInfo.version || prev.latestVersion,
             updateAt: Date.now(),
             errorText:
-              shouldResetFailed || shouldPreemptReadyOrPendingTarget
+              shouldResetFailed || shouldReplaceTarget
                 ? undefined
                 : prev.errorText,
             updateError:
-              shouldResetFailed || shouldPreemptReadyOrPendingTarget
+              shouldResetFailed || shouldReplaceTarget
                 ? undefined
                 : prev.updateError,
             downloadedEvent: shouldClearDownloadedEvent

@@ -25,6 +25,7 @@ import {
 } from '@onekeyhq/desktop/app/windowProgressBar';
 import {
   EDesktopUpdateArch,
+  matchesLinuxAppImageArch,
   parseDesktopUpdateArch,
 } from '@onekeyhq/shared/src/appUpdate/type';
 import {
@@ -267,7 +268,10 @@ function resolveDirectArtifact(
       step: 'download',
     });
   }
-  if (!fileName.includes(latestVersion)) {
+  if (
+    !fileName.includes(latestVersion) ||
+    (isLinux && !matchesLinuxAppImageArch(fileName, arch))
+  ) {
     throw createUpdateError({
       code: EUpdateErrorCode.incompatible,
       step: 'download',
@@ -583,6 +587,7 @@ class DesktopApiAppUpdate {
         path.basename(record.fileName) !== record.fileName ||
         record.platform !== process.platform ||
         record.arch !== this.getRuntimeArchSync() ||
+        (isLinux && !matchesLinuxAppImageArch(record.fileName, record.arch)) ||
         record.downloadedFile !== this.getTargetPath(record) ||
         !semver.valid(record.version) ||
         !semver.gt(record.version, app.getVersion()) ||
@@ -1261,14 +1266,7 @@ class DesktopApiAppUpdate {
     }
   }
 
-  private canAutoInstallAppImage(record?: ICacheRecord): boolean {
-    // A Linux x86_64 fallback must not replace a running non-x64 AppImage.
-    if (
-      record?.fileName.endsWith('-x86_64.AppImage') &&
-      process.arch !== EDesktopUpdateArch.X64
-    ) {
-      return false;
-    }
+  private canAutoInstallAppImage(): boolean {
     const current = process.env.APPIMAGE;
     if (!current || !path.isAbsolute(current)) return false;
     try {
@@ -1287,7 +1285,7 @@ class DesktopApiAppUpdate {
     restart = true,
   ): Promise<boolean> {
     const current = process.env.APPIMAGE;
-    if (!this.canAutoInstallAppImage(record) || !current) {
+    if (!this.canAutoInstallAppImage() || !current) {
       await this.manualInstallPackage({
         buildNumber: '',
         downloadUrl: record.url,
@@ -1491,8 +1489,8 @@ class DesktopApiAppUpdate {
       } else if (!this.canAutoInstallAppImage()) {
         return;
       }
-      const record = await this.getInstallRecord(params);
-      if (isAppImage && !this.canAutoInstallAppImage(record)) return;
+      await this.getInstallRecord(params);
+      if (isAppImage && !this.canAutoInstallAppImage()) return;
       if (this.quitInstallGeneration === generation)
         this.quitInstallParams = params;
     } catch (error) {
@@ -1530,7 +1528,7 @@ class DesktopApiAppUpdate {
         store.setUpdateBuildNumber(params.buildNumber);
         return true;
       }
-      if (isAppImage && this.canAutoInstallAppImage(record)) {
+      if (isAppImage && this.canAutoInstallAppImage()) {
         return await this.installAppImage(record, params.buildNumber, false);
       }
       return false;
@@ -1696,7 +1694,7 @@ class DesktopApiAppUpdate {
     if (isAppImage) {
       if (
         params.installSource === 'startup' &&
-        !this.canAutoInstallAppImage(record)
+        !this.canAutoInstallAppImage()
       ) {
         return false;
       }

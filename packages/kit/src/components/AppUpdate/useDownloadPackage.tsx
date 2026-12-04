@@ -618,29 +618,43 @@ export const useDownloadPackage = () => {
   ]);
 
   const downloadPackage = useCallback(
-    async (options?: { userInitiated?: boolean }) => {
+    async (options?: {
+      userInitiated?: boolean;
+      onForceUpdate?: (version: string) => void;
+    }) => {
       return withDownloadMutex(async () => {
-        if (options?.userInitiated) {
-          await backgroundApiProxy.serviceAppUpdate
-            .prepareUserUpdateRetry?.()
-            .catch(() => undefined);
-        }
-        let fileType = await getFileTypeFromUpdateInfo();
         let params = await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
-        if (platformEnv.isDesktop && fileType === EUpdateFileType.appShell) {
+        const targetVersion = params.latestVersion;
+        const isDesktopAppShell =
+          platformEnv.isDesktop &&
+          getUpdateFileType(params) === EUpdateFileType.appShell;
+        if (options?.userInitiated) {
+          const prepared = await backgroundApiProxy.serviceAppUpdate
+            .prepareUserUpdateRetry?.(
+              isDesktopAppShell ? { refreshRelease: false } : undefined,
+            )
+            .catch(() => undefined);
+          params =
+            prepared ??
+            (await backgroundApiProxy.serviceAppUpdate.getUpdateInfo());
+        }
+        if (isDesktopAppShell) {
           const checkResult =
             await backgroundApiProxy.serviceAppUpdate.verifyDesktopAppShellBeforeDownload?.(
               {
-                latestVersion: params.latestVersion,
+                latestVersion: targetVersion,
                 isManualCheck: options?.userInitiated,
               },
             );
           if (checkResult && !checkResult.allowed) {
+            if (checkResult.forceUpdateVersion) {
+              options?.onForceUpdate?.(checkResult.forceUpdateVersion);
+            }
             return;
           }
-          fileType = await getFileTypeFromUpdateInfo();
-          params = await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+          params = checkResult?.updateInfo ?? params;
         }
+        const fileType = getUpdateFileType(params);
         // Fresh attempt → rotate the attempt id so this download (and any
         // chained downloadASC / verifyASC / verifyPackage / install steps)
         // get a stable id distinct from prior attempts. Also persist it so
@@ -665,7 +679,18 @@ export const useDownloadPackage = () => {
           const updateEvent =
             await backgroundApiProxy.serviceAppUpdate.getDownloadEvent();
           const canStart =
-            await backgroundApiProxy.serviceAppUpdate.downloadPackage();
+            await backgroundApiProxy.serviceAppUpdate.downloadPackage(
+              isDesktopAppShell
+                ? {
+                    latestVersion: params.latestVersion,
+                    updateStrategy: params.updateStrategy,
+                    downloadUrl: params.downloadUrl,
+                    sha256: params.sha256,
+                    sha512: params.sha512,
+                    fileSize: params.fileSize,
+                  }
+                : undefined,
+            );
           if (canStart === false) {
             return;
           }
@@ -810,7 +835,7 @@ export const useDownloadPackage = () => {
         }
       });
     },
-    [downloadASC, getFileTypeFromUpdateInfo, getSkipGPGVerification, intl],
+    [downloadASC, getSkipGPGVerification, intl],
   );
 
   const resetToInComplete = useCallback(async () => {
