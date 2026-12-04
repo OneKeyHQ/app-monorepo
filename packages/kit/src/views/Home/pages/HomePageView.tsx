@@ -807,15 +807,21 @@ function BaseHomePageView({
       fixedHeaderKey,
     ],
   );
+  const updateHeaderHeightRef = useRef(updateHeaderHeight);
+  updateHeaderHeightRef.current = updateHeaderHeight;
+  // Subscribed once: the motion usually ends in the commit that changes the
+  // header variant, after a re-subscription's cleanup and before its setup,
+  // and the held height would be lost.
   useEffect(
     () =>
       subscribeHomeHeaderMotion(() => {
         if (isHomeHeaderInMotion()) return;
         const height = pendingSharedHeight.current;
         pendingSharedHeight.current = undefined;
-        if (height !== undefined) updateHeaderHeight('shared', height);
+        if (height !== undefined)
+          updateHeaderHeightRef.current('shared', height);
       }),
-    [updateHeaderHeight],
+    [],
   );
   const handleFullHeaderLayout = useCallback(
     (event: LayoutChangeEvent) => {

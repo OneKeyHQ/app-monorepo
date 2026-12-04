@@ -422,7 +422,7 @@ export function MarketAsyncStarV2({
       icon={displayedChecked ? 'StarSolid' : 'StarOutline'}
       iconSize={iconSize}
       iconProps={{
-        color: displayedChecked ? '$iconActive' : '$iconSubdued',
+        color: displayedChecked ? '$bgAccent' : '$iconSubdued',
       }}
       disabled={!isMounted}
       onPress={handlePress}

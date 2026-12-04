@@ -300,9 +300,6 @@ export default function PerpSimpleLayout() {
   });
   const { isFocused } = useNavigation();
   const isHomeFocused = useIsFocused();
-  const { showPortfolio } = useShowPortfolio({
-    initialChartType: 'accountValue',
-  });
   const actions = useHyperliquidActions();
   const [refreshing, setRefreshing] = useState(false);
   const refreshInProgressRef = useRef(false);
@@ -325,6 +322,10 @@ export default function PerpSimpleLayout() {
     accountLoading.selectAccountLoading ||
     (!isAccountSelectionResolved && Boolean(account.accountAddress));
   const [timePeriod, setTimePeriod] = useState<IPortfolioTimePeriod>('week');
+  const { showPortfolio } = useShowPortfolio({
+    initialTimePeriod: timePeriod,
+    initialChartType: 'accountValue',
+  });
   const accountHistoryCacheKey = address
     ? `perpsSimplePortfolio:v3:${address.toLowerCase()}`
     : undefined;
@@ -393,6 +394,16 @@ export default function PerpSimpleLayout() {
   if (pnl !== undefined && pnl < 0) pnlColor = '$textCritical';
   const [value] = usePerpsComputedAccountValueAtom();
   const positions = usePerpsAccountScopedActivePositions();
+  const leverageByCoin = useMemo(
+    () =>
+      new Map(
+        positions.map(({ position }) => [
+          position.coin,
+          position.leverage.value,
+        ]),
+      ),
+    [positions],
+  );
   const accountScopedAddress = usePerpsAccountScopedCacheAddress();
   const [perpOrders] = usePerpsActiveOpenOrdersAtom();
   const { twapOrders } =
@@ -846,6 +857,7 @@ export default function PerpSimpleLayout() {
                       <SimpleOrderSummary
                         key={order.oid}
                         {...getSimpleOrderSummary(order)}
+                        leverage={leverageByCoin.get(order.coin)}
                         hideValue={hideValue}
                         onPress={() => {
                           open(order.coin, 'orders');

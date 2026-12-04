@@ -492,6 +492,7 @@ export function MarketDetailHeader({
             glassBarItem(
               <HeaderIconButton
                 icon={starChecked ? 'StarSolid' : 'StarOutline'}
+                iconProps={starChecked ? { color: '$bgAccent' } : undefined}
                 onPress={handleStarNative}
               />,
             ),
@@ -575,6 +576,7 @@ export function MarketDetailHeader({
               {showFavoriteButton ? (
                 <HeaderIconButton
                   icon={starChecked ? 'StarSolid' : 'StarOutline'}
+                  iconProps={starChecked ? { color: '$bgAccent' } : undefined}
                   onPress={handleStarNative}
                   borderWidth={0}
                   hitSlop={4}
