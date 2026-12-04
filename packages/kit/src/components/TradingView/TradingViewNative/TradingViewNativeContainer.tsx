@@ -17,6 +17,7 @@ import {
   IconButton,
   SizableText,
   Stack,
+  Toast,
   XStack,
   YStack,
 } from '@onekeyhq/components';
@@ -29,6 +30,7 @@ import {
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalRoutes } from '@onekeyhq/shared/src/routes';
+import { formatTime } from '@onekeyhq/shared/src/utils/dateUtils';
 import {
   getDisplayPriceScaleDecimals,
   isSpotInstrument,
@@ -89,6 +91,13 @@ import {
   updateTradingViewNativeIndicatorActiveState,
 } from './indicatorSettingsAdapter';
 import { localizeTradingViewNativeIndicatorSettingsValue } from './indicatorSettingsLocalization';
+import {
+  getTradingViewNativeLayoutDrawingKey,
+  getTradingViewNativeLayoutNamespace,
+} from './layouts/layoutStorage';
+import { TradingViewNativeLayoutMenu } from './layouts/TradingViewNativeLayoutMenu';
+import { TradingViewNativeLayoutsContext } from './layouts/TradingViewNativeLayoutsContext';
+import { useTradingViewNativeLayoutScope } from './layouts/useTradingViewNativeLayoutScope';
 import { createMobileIndicatorSettingsUpdater } from './mobileIndicatorSettingsUtils';
 import {
   TradingViewNativeMultiChartControlsContext,
@@ -146,6 +155,7 @@ import {
 
 import type { ITradingViewNativeCompareLegendAction } from './compare/types';
 import type { ITradingViewNativeChartInterval } from './data/tradingViewNativeIntervals';
+import type { ITradingViewNativeChartData } from './layouts/chartDataExport';
 import type { ITradingViewNativeChartProps } from './TradingViewNativeChart.types';
 import type {
   ITradingViewNativeChartType,
@@ -274,6 +284,8 @@ function getDataStateDebugLevel(status: ITradingViewNativeDataState['status']) {
 type ITradingViewNativeContentProps = ITradingViewNativeProps & {
   /** Split-view panel this chart belongs to; unset for a standalone chart. */
   panelId?: string;
+  /** The open chart layout, whose drawings the chart shows. */
+  layoutId?: string;
   chartSettingsState: ReturnType<typeof useTradingViewNativeChartSettings>;
   indicatorSettingsState: ReturnType<
     typeof useTradingViewNativeIndicatorSettings
@@ -294,6 +306,7 @@ const TradingViewNativeContent = memo(
     useFullscreenOverlay,
     storageNamespace,
     panelId,
+    layoutId,
     chartSettingsState,
     indicatorSettingsState,
     forcedChartType,
@@ -341,6 +354,7 @@ const TradingViewNativeContent = memo(
     const navigation = useAppNavigation();
     const themeColors = useTradingViewSettingsThemeColors();
     const controlsSlot = useContext(TradingViewNativeMultiChartControlsContext);
+    const layoutsController = useContext(TradingViewNativeLayoutsContext);
     const [storedChartSettings, setStoredChartSettings] = chartSettingsState;
     const [indicatorSettings, setIndicatorSettings] = indicatorSettingsState;
     const normalizedChartSettings = useMemo(
@@ -1395,12 +1409,13 @@ const TradingViewNativeContent = memo(
       [chartSessionKey],
     );
 
-    // Drawings belong to the token, so split-view panels showing the same one
-    // share them.
-    const drawingStorageKey =
-      storageNamespace === 'perps'
-        ? `perps:${dataProviderKey}`
-        : dataProviderKey;
+    // Drawings belong to the token in the open layout, so split-view panels
+    // showing the same one share them.
+    const drawingStorageKey = getTradingViewNativeLayoutDrawingKey({
+      dataProviderKey,
+      layoutId,
+      storageNamespace,
+    });
     // Pane order and heights follow the indicator settings they arrange: one
     // set per namespace, plus one per split-view panel.
     const indicatorPanesStorageKey = `${storageNamespace ?? 'market'}${
@@ -1571,6 +1586,84 @@ const TradingViewNativeContent = memo(
         ) : null}
       </TradingViewNativeChartArea>
     );
+    // The export reads the chart as it is at the press, without making the
+    // menu render on every new price.
+    const chartDataRef = useRef<ITradingViewNativeChartData>({
+      points: [],
+      indicatorSeries: [],
+      subIndicatorPanes: [],
+    });
+    chartDataRef.current = {
+      points: primarySeriesPoints,
+      indicatorSeries,
+      subIndicatorPanes,
+    };
+    const exportContextRef = useRef({
+      getSourceLabel: layoutsController?.getSourceLabel,
+      interval: '',
+      source,
+    });
+    exportContextRef.current = {
+      getSourceLabel: layoutsController?.getSourceLabel,
+      // The candles' own interval: a new one shows them only once loaded.
+      interval:
+        intervalConfig.intervals.find(
+          (option) => option.value === displayedInterval.value,
+        )?.label ?? displayedInterval.value,
+      source,
+    };
+    const handleExportChartData = useCallback(() => {
+      void (async () => {
+        // Loads with the first export rather than with every chart.
+        const {
+          buildTradingViewNativeChartDataCsv,
+          getTradingViewNativeChartDataFileName,
+          saveTradingViewNativeChartDataCsv,
+        } = await import('./layouts/chartDataExport');
+        const csv = buildTradingViewNativeChartDataCsv(chartDataRef.current);
+        if (!csv) {
+          Toast.error({
+            title: intl.formatMessage({ id: ETranslations.global_no_data }),
+          });
+          return;
+        }
+        const { getSourceLabel, interval } = exportContextRef.current;
+        const exportedSource = exportContextRef.current.source;
+        const saved = await saveTradingViewNativeChartDataCsv(
+          csv,
+          getTradingViewNativeChartDataFileName({
+            interval,
+            symbol: getSourceLabel
+              ? await getSourceLabel(exportedSource)
+              : getTradingViewNativeSourceKey(exportedSource),
+            exportedAt: formatTime(new Date(), {
+              formatTemplate: 'yyyyLLdd-HHmmss',
+            }),
+          }),
+        ).catch(() => false);
+        if (saved) {
+          Toast.success({
+            title: intl.formatMessage({ id: ETranslations.global_success }),
+          });
+        } else {
+          Toast.error({
+            title: intl.formatMessage({ id: ETranslations.global_failed }),
+          });
+        }
+      })();
+    }, [intl]);
+    // A page that manages layouts gets their menu in the desktop row of
+    // every chart of its namespace; a split view shows the selected one's.
+    const layoutsControl =
+      layoutsController &&
+      layoutsController.namespace ===
+        getTradingViewNativeLayoutNamespace(storageNamespace) &&
+      nativeControlsLayoutMode === 'desktop' &&
+      !isCompactDisplayMode ? (
+        <TradingViewNativeLayoutMenu
+          onExportChartData={handleExportChartData}
+        />
+      ) : null;
     const controls = (
       <TradingViewNativeChartControlsContainer
         storageNamespace={storageNamespace}
@@ -1604,6 +1697,7 @@ const TradingViewNativeContent = memo(
         flushDesktopControls={nativeControlsFlushHorizontalInset}
         leadingControl={nativeControlsLeading}
         trailingControl={nativeControlsTrailing}
+        layoutsControl={layoutsControl}
         showChartCloseControl={showNativeChartCloseControl}
         isFullscreen={isNativeChartFullscreen}
         fullscreenHeader={nativeChartFullscreenHeader}
@@ -1687,7 +1781,10 @@ const TradingViewNativeContent = memo(
 
 TradingViewNativeContent.displayName = 'TradingViewNativeContent';
 
-function DefaultTradingViewNativeContainer(props: ITradingViewNativeProps) {
+function DefaultTradingViewNativeContainer(
+  props: ITradingViewNativeProps &
+    Pick<ITradingViewNativeContentProps, 'layoutId'>,
+) {
   const chartSettingsState = useTradingViewNativeChartSettings(
     props.storageNamespace,
   );
@@ -1708,7 +1805,10 @@ function PanelTradingViewNativeContainer({
   panelId,
   ...props
 }: ITradingViewNativeProps &
-  Pick<ITradingViewNativeContentProps, 'indicatorSettingsState' | 'panelId'>) {
+  Pick<
+    ITradingViewNativeContentProps,
+    'indicatorSettingsState' | 'layoutId' | 'panelId'
+  >) {
   // Appearance stays shared with the namespace; only indicators are per panel.
   const chartSettingsState = useTradingViewNativeChartSettings(
     props.storageNamespace,
@@ -1736,22 +1836,42 @@ function SwapTradingViewNativeContainer(props: ITradingViewNativeProps) {
   );
 }
 
+// Imported here, the layout flows' chunk leaves out the chart modules this
+// chunk already loaded; see `loadTradingViewNativeContainer`.
+export const loadTradingViewNativeLayoutsManager = () =>
+  import('./layouts/TradingViewNativeLayoutsManager');
+
 export const TradingViewNativeContainer = memo(
   (props: ITradingViewNativeProps) => {
     const panelScope = useContext(TradingViewNativeMultiChartPanelContext);
+    // Opening a layout, on this page or another one, remounts the chart on
+    // the state it brought.
+    const { layoutId, ready, revision } = useTradingViewNativeLayoutScope(
+      props.storageNamespace,
+    );
     if (props.storageNamespace === 'swap') {
       return <SwapTradingViewNativeContainer {...props} />;
     }
+    // Which drawings the chart shows and saves depends on the open layout.
+    if (!ready) return null;
     if (panelScope) {
       return (
         <PanelTradingViewNativeContainer
+          key={revision}
           {...props}
+          layoutId={layoutId}
           panelId={panelScope.panelId}
           indicatorSettingsState={panelScope.indicatorSettingsState}
         />
       );
     }
-    return <DefaultTradingViewNativeContainer {...props} />;
+    return (
+      <DefaultTradingViewNativeContainer
+        key={revision}
+        {...props}
+        layoutId={layoutId}
+      />
+    );
   },
 );
 
