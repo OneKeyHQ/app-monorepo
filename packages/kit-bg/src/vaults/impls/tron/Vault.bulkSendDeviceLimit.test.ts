@@ -2,9 +2,9 @@
 yarn jest packages/kit-bg/src/vaults/impls/tron/Vault.bulkSendDeviceLimit.test.ts
 
 OK-68314: a Pro 2 on Bluetooth could not sign a bulk send of 50 different
-amounts ("Protocol V2 frame too large for transport: 3411 > 2048") while the
-same tx went through over USB. The batch size follows the link the device
-signs over.
+amounts ("Protocol V2 frame too large for transport: 3411 > 2048"). A USB
+frame is larger, there the firmware's 2048 bytes of call data are the limit.
+The batch size follows the link the device signs over.
 */
 import { EDeviceType } from '@onekeyfe/hd-shared';
 
@@ -79,7 +79,7 @@ describe('VaultTron bulk send device limit', () => {
     },
   );
 
-  it('keeps the chain limit where a Pro 2 only connects over USB', async () => {
+  it('splits for the call data limit where a Pro 2 only connects over USB', async () => {
     // Extension, web app and Linux desktop
     setPlatform({ isNative: false, isSupportDesktopBle: false });
     const { vault, detectUSBDeviceAvailability } = makeVault({
@@ -88,7 +88,7 @@ describe('VaultTron bulk send device limit', () => {
 
     await expect(
       vault.getBulkSendMaxTransfersPerTx(differentAmounts),
-    ).resolves.toBe(50);
+    ).resolves.toBe(30);
     expect(detectUSBDeviceAvailability).not.toHaveBeenCalled();
   });
 
@@ -101,7 +101,7 @@ describe('VaultTron bulk send device limit', () => {
     });
     await expect(
       plugged.vault.getBulkSendMaxTransfersPerTx(differentAmounts),
-    ).resolves.toBe(50);
+    ).resolves.toBe(30);
     expect(plugged.detectUSBDeviceAvailability).toHaveBeenCalledWith(
       'P2D00000000A',
       'V2',

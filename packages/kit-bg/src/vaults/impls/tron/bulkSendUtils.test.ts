@@ -188,23 +188,40 @@ describe('getTronBulkSendMaxTransfersPerTx', () => {
       expect(
         limitsOf({ maxTransfersPerTx: 50, deviceType, isDeviceOnUsb: false }),
       ).toEqual([28, 50, 28, 50]);
+      // Over USB the frame fits, but the firmware keeps 2048 bytes of call
+      // data and signs a cut-off call past that
       expect(
         limitsOf({ maxTransfersPerTx: 50, deviceType, isDeviceOnUsb: true }),
-      ).toEqual([50, 50, 50, 50]);
+      ).toEqual([30, 50, 30, 50]);
     },
   );
 
-  it('fits a USB frame for a Pro 2 when the chain allows more', () => {
-    expect(
-      limitsOf({
-        maxTransfersPerTx: 200,
-        deviceType: EDeviceType.Pro2,
-        isDeviceOnUsb: true,
-      }),
-    ).toEqual([61, 122, 62, 123]);
-    expect(
-      limitsOf({ maxTransfersPerTx: 200, deviceType: EDeviceType.Pro2 }),
-    ).toEqual([28, 55, 28, 56]);
+  it('keeps the call data a Pro 2 signs within 2048 bytes on either link', () => {
+    const callDataBytesOf = (limits: (number | undefined)[]) => {
+      const [tokenMixed, tokenShared, nativeMixed, nativeShared] =
+        limits as number[];
+      return [
+        100 + 64 * tokenMixed,
+        132 + 32 * tokenShared,
+        68 + 64 * nativeMixed,
+        100 + 32 * nativeShared,
+      ];
+    };
+    const usbLimits = limitsOf({
+      maxTransfersPerTx: 200,
+      deviceType: EDeviceType.Pro2,
+      isDeviceOnUsb: true,
+    });
+    const bluetoothLimits = limitsOf({
+      maxTransfersPerTx: 200,
+      deviceType: EDeviceType.Pro2,
+    });
+    expect(usbLimits).toEqual([30, 59, 30, 60]);
+    expect(bluetoothLimits).toEqual([28, 55, 28, 56]);
+    expect(Math.max(...callDataBytesOf(usbLimits))).toBeLessThanOrEqual(2048);
+    expect(Math.max(...callDataBytesOf(bluetoothLimits))).toBeLessThanOrEqual(
+      2048,
+    );
   });
 
   it('keeps the largest frame the SDK builds within what the link takes', () => {

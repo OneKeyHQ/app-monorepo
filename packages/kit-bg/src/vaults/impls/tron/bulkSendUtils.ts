@@ -47,8 +47,13 @@ const MINI_CONTRACT_FIELDS_BYTES = 49;
 const MINI_CALL_VALUE_FIELD_BYTES = 11;
 const MINI_BUFFER_HEADROOM_BYTES = 8;
 
-// Pro 2 and Neo take a message as one frame. A frame holds at most 4200
-// bytes over USB and 2048 over Bluetooth (PROTOCOL_V2_FRAME_MAX_BYTES and
+// Pro 2 and Neo firmware keeps 2048 bytes of contract call data as well, but
+// drops the rest without an error (decode_bytes_field in
+// protobuf_msg_decode.c), so the device would sign another tx than the one
+// the app broadcasts.
+const PROTOCOL_V2_MAX_CALL_DATA_BYTES = 2048;
+// They also take a message as one frame. A frame holds at most 4200 bytes
+// over USB and 2048 over Bluetooth (PROTOCOL_V2_FRAME_MAX_BYTES and
 // PROTOCOL_V2_BLE_FRAME_MAX_BYTES of @onekeyfe/hd-transport), and the SDK
 // refuses a larger one with "Protocol V2 frame too large for transport".
 const PROTOCOL_V2_USB_FRAME_MAX_BYTES = 4200;
@@ -116,11 +121,12 @@ function getDeviceMaxCallDataBytes({
     );
   }
   if (isProtocolV2ProductType(deviceType)) {
-    return (
-      (isDeviceOnUsb
-        ? PROTOCOL_V2_USB_FRAME_MAX_BYTES
-        : PROTOCOL_V2_BLE_FRAME_MAX_BYTES) -
-      PROTOCOL_V2_SIGN_TX_FRAME_OVERHEAD_BYTES
+    const frameMaxBytes = isDeviceOnUsb
+      ? PROTOCOL_V2_USB_FRAME_MAX_BYTES
+      : PROTOCOL_V2_BLE_FRAME_MAX_BYTES;
+    return Math.min(
+      PROTOCOL_V2_MAX_CALL_DATA_BYTES,
+      frameMaxBytes - PROTOCOL_V2_SIGN_TX_FRAME_OVERHEAD_BYTES,
     );
   }
   return undefined;
