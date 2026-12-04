@@ -312,7 +312,6 @@ function TokenDetailsHistoryContent({
       const openedPrivateSendHistory = await maybeOpenPrivateSendHistoryDetail({
         historyTx: tx,
         navigation: guardedNavigation,
-        accountId,
         accountAddress,
         network: { id: networkId },
         tokenInfo,

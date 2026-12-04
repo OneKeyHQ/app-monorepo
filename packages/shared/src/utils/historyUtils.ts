@@ -705,7 +705,7 @@ export function getPrivateSendHistoryDisplaySends({
 
   // Indexed BTC sends are per-address debits. The account net debit already
   // excludes change and includes the network fee, which is shown separately.
-  const netDebit = new BigNumber(decodedTx.nativeAmount ?? '').abs();
+  const netDebit = new BigNumber(decodedTx.utxoNetAmount ?? '').abs();
   const fee = new BigNumber(decodedTx.totalFeeInNative ?? '');
   const payment = netDebit.minus(fee);
   if (

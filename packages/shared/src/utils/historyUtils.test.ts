@@ -45,7 +45,8 @@ describe('getPrivateSendHistoryDisplaySends', () => {
     isFinal: true,
     actions: [],
     extraInfo: null,
-    nativeAmount: '1.10000568',
+    nativeAmount: '303.70841663',
+    utxoNetAmount: '1.10000568',
     totalFeeInNative: '0.00000568',
   };
   const input: IDecodedTxTransferInfo = {
@@ -73,11 +74,12 @@ describe('getPrivateSendHistoryDisplaySends', () => {
   it.each<Partial<IDecodedTx>>([
     { networkId: 'sol--101' },
     { isFinal: false, status: EDecodedTxStatus.Pending },
-    { nativeAmount: undefined },
+    { utxoNetAmount: undefined },
+    { utxoNetAmount: '0' },
     { totalFeeInNative: undefined },
     { totalFeeInNative: 'Infinity' },
     { totalFeeInNative: '-1' },
-    { nativeAmount: '0.00000568' },
+    { utxoNetAmount: '0.00000568' },
   ])(
     'preserves the transfer entries without a usable BTC debit (%j)',
     (overrides) => {

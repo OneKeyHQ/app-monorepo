@@ -55,6 +55,8 @@ import {
   getSwapHistoryDisplayFromAmount,
   getSwapHistoryDisplayToAmount,
   getSwapHistoryLongPendingWarningDelayMs,
+  isSamePrivateSendSwapHistoryItem,
+  matchesPrivateSendHistorySource,
   shouldShowSwapHistoryLongPendingWarning,
 } from '@onekeyhq/shared/src/utils/swapHistoryUtils';
 import { isXmrSwapNetwork } from '@onekeyhq/shared/src/utils/swapXmrUtils';
@@ -818,12 +820,25 @@ const SwapHistoryDetailModal = () => {
   const intl = useIntl();
   const { txHistoryOrderId, txHistoryList, liveActivityOrderKey } =
     route.params ?? {};
+  const routePrivateSend = txHistoryList?.find(
+    (item) =>
+      item.swapInfo.orderId === txHistoryOrderId &&
+      isPrivateSendSwapTxHistory(item),
+  );
   const matchesOrder = useCallback(
-    (item: ISwapTxHistory) =>
-      liveActivityOrderKey
-        ? getSwapLiveActivityOrderKey(item) === liveActivityOrderKey
-        : item.swapInfo.orderId === txHistoryOrderId,
-    [liveActivityOrderKey, txHistoryOrderId],
+    (item: ISwapTxHistory) => {
+      if (liveActivityOrderKey) {
+        return getSwapLiveActivityOrderKey(item) === liveActivityOrderKey;
+      }
+      if (item.swapInfo.orderId !== txHistoryOrderId) return false;
+      if (!routePrivateSend || item === routePrivateSend) return true;
+      const { txId } = routePrivateSend.txInfo;
+      const { accountId, networkId } = routePrivateSend.accountInfo.sender;
+      return txId && accountId
+        ? matchesPrivateSendHistorySource(item, { accountId, networkId, txId })
+        : isSamePrivateSendSwapHistoryItem(item, routePrivateSend);
+    },
+    [liveActivityOrderKey, routePrivateSend, txHistoryOrderId],
   );
   const [txHistoryListState, setTxHistoryListState] = useState(txHistoryList);
   const [{ swapHistoryPendingList }] = useInAppNotificationAtom();
@@ -870,7 +885,6 @@ const SwapHistoryDetailModal = () => {
     ) {
       return;
     }
-    const routeTxHistoryOrderId = routeTxHistory?.swapInfo.orderId;
     const shouldKeepRoutePrivateSendStatus =
       routeTxHistory &&
       (routeTxHistory.protocol === EProtocolOfExchange.PRIVATE_SEND ||
@@ -878,7 +892,7 @@ const SwapHistoryDetailModal = () => {
       routeTxHistory.status !== ESwapTxHistoryStatus.PENDING;
     const rawNextTxHistoryList = shouldKeepRoutePrivateSendStatus
       ? swapTxHistoryList.map((item) =>
-          item.swapInfo.orderId === routeTxHistoryOrderId &&
+          matchesOrder(item) &&
           (item.status === ESwapTxHistoryStatus.PENDING ||
             item.status === ESwapTxHistoryStatus.CANCELING ||
             (routeTxHistory?.date.updated ??
@@ -893,7 +907,7 @@ const SwapHistoryDetailModal = () => {
       (routeTxHistory.protocol === EProtocolOfExchange.PRIVATE_SEND ||
         routeTxHistory.swapInfo.provider.provider === privateSendProvider)
         ? rawNextTxHistoryList.map((item) =>
-            item.swapInfo.orderId === routeTxHistoryOrderId
+            matchesOrder(item)
               ? preservePrivateSendRouteDisplayTransfers({
                   item,
                   routeItem: routeTxHistory,

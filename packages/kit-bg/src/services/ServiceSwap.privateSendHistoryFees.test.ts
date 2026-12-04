@@ -1,3 +1,5 @@
+import axios from 'axios';
+
 import { swapHistoryStateFetchInterval } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import type { ISwapTxHistory } from '@onekeyhq/shared/types/swap/types';
 import {
@@ -80,6 +82,31 @@ describe('Private Send history fees during status polling', () => {
   afterAll(() => {
     globalThis.$onekeyIsInBackground = previousBackgroundScope;
   });
+
+  it.each([
+    { txId: 'another-deposit' },
+    { fromToken: { networkId: 'evm--10' } },
+  ])(
+    'ignores an order detail for a different funding source (%j)',
+    async (override) => {
+      const item = createHistory('SwapQuickeXPrivateSend');
+      const client = axios.create();
+      jest.spyOn(client, 'get').mockResolvedValue({
+        data: {
+          data: {
+            state: ESwapTxHistoryStatus.SUCCESS,
+            txId: item.txInfo.txId,
+            ...override,
+          },
+        },
+      });
+      const service = new ServiceSwap({ backgroundApi: {} });
+      jest.spyOn(service, 'getClient').mockResolvedValue(client);
+      await expect(
+        service.fetchPrivateSendOrderDetailHistoryItem({ item }),
+      ).resolves.toBe(item);
+    },
+  );
 
   it.each(
     ['SwapQuickeXPrivateSend', 'SwapRocketXPrivateSend'].flatMap((provider) => [

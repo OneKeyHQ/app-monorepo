@@ -1,4 +1,5 @@
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import type { IPrivateSendHistorySource } from '@onekeyhq/shared/src/utils/swapHistoryUtils';
 import type { IAccountHistoryTx } from '@onekeyhq/shared/types/history';
 import { EOnChainHistoryTxType } from '@onekeyhq/shared/types/history';
 import type { ISwapTxHistory } from '@onekeyhq/shared/types/swap/types';
@@ -15,7 +16,7 @@ import { maybeOpenPrivateSendHistoryDetail } from './privateSendHistory';
 
 const mockGetSwapHistory = jest.fn<
   Promise<ISwapTxHistory | undefined>,
-  [{ txId: string }]
+  [IPrivateSendHistorySource]
 >();
 const mockFetchOrderDetail = jest.fn<
   Promise<ISwapTxHistory>,
@@ -30,7 +31,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
     serviceSwap: {
-      getSwapHistoryByTxId: (params: { txId: string }) =>
+      getPrivateSendSwapHistory: (params: IPrivateSendHistorySource) =>
         mockGetSwapHistory(params),
       fetchPrivateSendOrderDetailHistoryItem: (params: {
         item: ISwapTxHistory;
@@ -136,7 +137,6 @@ async function openDetail(
     maybeOpenPrivateSendHistoryDetail({
       historyTx,
       navigation: { pushModal },
-      accountId: 'account-id',
       network: {
         ...network,
         id: tokenInfo.networkId,
@@ -265,6 +265,7 @@ describe('Private Send wallet history replay', () => {
     };
     const stored = createHistory();
     stored.baseInfo.fromToken = { ...btc, contractAddress: '' };
+    stored.accountInfo.sender.networkId = btc.networkId;
     stored.baseInfo.fromAmount = input.amount;
     stored.ctx = { privateSendDisplayTransfers: [input] };
     mockGetSwapHistory.mockResolvedValue(stored);
@@ -278,7 +279,7 @@ describe('Private Send wallet history replay', () => {
       createWalletHistory({
         networkId: btc.networkId,
         isFinal: true,
-        nativeAmount: '1.10000568',
+        utxoNetAmount: '1.10000568',
         totalFeeInNative: '0.00000568',
         actions: [
           {
@@ -320,4 +321,86 @@ describe('Private Send wallet history replay', () => {
       shouldShowToast: false,
     });
   });
+
+  it('does not open or update another account’s cached private send for an ordinary row', async () => {
+    const historyTx = createWalletHistory({
+      accountId: 'mismatched-account',
+      networkId: 'btc--0',
+      payload: undefined,
+    });
+    const stored = createHistory();
+    stored.accountInfo.sender.networkId = historyTx.decodedTx.networkId;
+    mockGetSwapHistory.mockResolvedValue(stored);
+    const pushModal = jest.fn();
+    await expect(
+      maybeOpenPrivateSendHistoryDetail({
+        historyTx,
+        navigation: { pushModal },
+      }),
+    ).resolves.toBe(false);
+    expect(mockGetSwapHistory).toHaveBeenCalledWith({
+      txId: historyTx.decodedTx.txid,
+      accountId: historyTx.decodedTx.accountId,
+      networkId: historyTx.decodedTx.networkId,
+    });
+    expect(pushModal).not.toHaveBeenCalled();
+    expect(mockFetchOrderDetail).not.toHaveBeenCalled();
+    expect(mockUpdateSwapHistory).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, '0'])(
+    'preserves cached BTC payments without an indexed net amount (%s)',
+    async (utxoNetAmount) => {
+      const btc = {
+        ...nativeToken,
+        networkId: 'btc--0',
+        symbol: 'BTC',
+        decimals: 8,
+      };
+      const input = {
+        from: 'wallet-input',
+        to: '',
+        tokenIdOnNetwork: '',
+        name: 'Bitcoin',
+        symbol: 'BTC',
+        icon: 'btc-icon',
+        isOwn: true,
+        isNative: true,
+        amount: '303.7084',
+      };
+      const stored = createHistory();
+      stored.accountInfo.sender.networkId = btc.networkId;
+      stored.baseInfo.fromToken = { ...btc, contractAddress: '' };
+      stored.baseInfo.fromAmount = '1.1';
+      stored.ctx = {
+        privateSendDisplayTransfers: [{ ...input, amount: '1.1' }],
+      };
+      mockGetSwapHistory.mockResolvedValue(stored);
+
+      const item = await openDetail(
+        createWalletHistory({
+          networkId: btc.networkId,
+          isFinal: true,
+          nativeAmount: '303.7084',
+          utxoNetAmount,
+          actions: [
+            {
+              type: EDecodedTxActionType.ASSET_TRANSFER,
+              assetTransfer: {
+                from: input.from,
+                to: 'provider-deposit',
+                sends: [input],
+                receives: [],
+              },
+            },
+          ],
+        }),
+        '$',
+        btc,
+      );
+
+      expect(item.baseInfo.fromAmount).toBe('1.1');
+      expect(item.ctx).toEqual(stored.ctx);
+    },
+  );
 });

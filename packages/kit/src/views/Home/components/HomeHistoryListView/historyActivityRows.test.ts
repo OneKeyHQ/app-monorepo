@@ -447,7 +447,7 @@ describe('Home native history financial display parity', () => {
         [{ ...transfer('302.60841095'), isOwn: true }],
       );
       tx.decodedTx.isFinal = true;
-      tx.decodedTx.nativeAmount = '1.10000568';
+      tx.decodedTx.utxoNetAmount = '1.10000568';
       tx.decodedTx.totalFeeInNative = '0.00000568';
       if (tx.decodedTx.payload) {
         tx.decodedTx.payload.type = EOnChainHistoryTxType.PrivateSend;

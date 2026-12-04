@@ -63,7 +63,10 @@ import {
   getSwapHistoryNetworkIdsToEnrich,
   normalizeSwapHistoryNetworkInfo,
 } from '@onekeyhq/shared/src/utils/swapHistoryNetworkUtils';
-import type { ISwapHistoryClearOptions } from '@onekeyhq/shared/src/utils/swapHistoryUtils';
+import type {
+  IPrivateSendHistorySource,
+  ISwapHistoryClearOptions,
+} from '@onekeyhq/shared/src/utils/swapHistoryUtils';
 import {
   getSwapHistoryDisplayFromAmount,
   getSwapHistoryDisplayToAmount,
@@ -71,6 +74,7 @@ import {
   isPrivateSendSwapHistoryItem,
   isSamePrivateSendSwapHistoryItem,
   isSwapHistoryTerminalStatus,
+  matchesPrivateSendHistorySource,
   shouldDeleteSwapHistoryItem,
 } from '@onekeyhq/shared/src/utils/swapHistoryUtils';
 import {
@@ -2291,8 +2295,10 @@ export default class ServiceSwap extends ServiceBase {
 
   private async fetchSwapOrderDetail({
     txId,
+    networkId,
   }: {
     txId?: string;
+    networkId?: string;
   }): Promise<IPrivateSendOrderDetail | undefined> {
     if (!txId) {
       return undefined;
@@ -2303,7 +2309,17 @@ export default class ServiceSwap extends ServiceBase {
     >('/swap/v1/order-detail', {
       params: { txId },
     });
-    return data?.data ?? undefined;
+    const orderDetail = data?.data;
+    if (
+      !orderDetail ||
+      (orderDetail.txId && orderDetail.txId !== txId) ||
+      (networkId &&
+        orderDetail.fromToken?.networkId &&
+        orderDetail.fromToken.networkId !== networkId)
+    ) {
+      return undefined;
+    }
+    return orderDetail;
   }
 
   @backgroundMethod()
@@ -2327,6 +2343,7 @@ export default class ServiceSwap extends ServiceBase {
     }
     const orderDetail = await this.fetchSwapOrderDetail({
       txId: item.txInfo.txId,
+      networkId: item.accountInfo.sender.networkId,
     });
     if (!orderDetail) {
       return item;
@@ -2996,12 +3013,12 @@ export default class ServiceSwap extends ServiceBase {
   }
 
   private isSameSwapHistoryItem(a: ISwapTxHistory, b: ISwapTxHistory) {
+    if (isPrivateSendSwapHistoryItem(a) || isPrivateSendSwapHistoryItem(b)) {
+      return isSamePrivateSendSwapHistoryItem(a, b);
+    }
     const bPrimaryId = b.txInfo.useOrderId ? b.txInfo.orderId : b.txInfo.txId;
     const aPrimaryId = b.txInfo.useOrderId ? a.txInfo.orderId : a.txInfo.txId;
-    if (bPrimaryId && aPrimaryId === bPrimaryId) {
-      return true;
-    }
-    return isSamePrivateSendSwapHistoryItem(a, b);
+    return !!bPrimaryId && aPrimaryId === bPrimaryId;
   }
 
   private getSwapHistoryIntervalKey(swapTxHistory: ISwapTxHistory) {
@@ -3125,6 +3142,14 @@ export default class ServiceSwap extends ServiceBase {
   async getSwapHistoryByTxId({ txId }: { txId: string }) {
     const histories = await this.repairSwapHistoryNetworkInfo();
     return histories.find((item) => item.txInfo.txId === txId);
+  }
+
+  @backgroundMethod()
+  async getPrivateSendSwapHistory(source: IPrivateSendHistorySource) {
+    const histories = await this.repairSwapHistoryNetworkInfo();
+    return histories.find((item) =>
+      matchesPrivateSendHistorySource(item, source),
+    );
   }
 
   @backgroundMethod()
@@ -3686,11 +3711,13 @@ export default class ServiceSwap extends ServiceBase {
 
   @backgroundMethod()
   async updateSwapHistoryTx({
+    accountId,
     networkId,
     oldTxId,
     newTxId,
     status,
   }: {
+    accountId?: string;
     networkId: string;
     oldTxId: string;
     newTxId: string;
@@ -3718,8 +3745,14 @@ export default class ServiceSwap extends ServiceBase {
       async () => {
         const { swapHistoryPendingList } = await inAppNotificationAtom.get();
         const matchesOldDeposit = (item: ISwapTxHistory) =>
-          item.baseInfo.fromToken.networkId === networkId &&
-          item.txInfo.txId === oldTxId;
+          isPrivateSendSwapHistoryItem(item)
+            ? matchesPrivateSendHistorySource(item, {
+                accountId: accountId ?? '',
+                networkId,
+                txId: oldTxId,
+              })
+            : item.baseInfo.fromToken.networkId === networkId &&
+              item.txInfo.txId === oldTxId;
         const oldHistoryItem = filterSwapHistoryPendingList(
           swapHistoryPendingList,
         ).find(matchesOldDeposit);
@@ -4182,6 +4215,7 @@ export default class ServiceSwap extends ServiceBase {
     if (isPrivateSendHistory && privateSendStatusSource === 'orderDetail') {
       const orderDetail = await this.fetchSwapOrderDetail({
         txId: currentSwapTxHistory.txInfo.txId,
+        networkId: currentSwapTxHistory.accountInfo.sender.networkId,
       });
       const orderDetailTxStatusRes =
         getPrivateSendOrderDetailTxState(orderDetail);
