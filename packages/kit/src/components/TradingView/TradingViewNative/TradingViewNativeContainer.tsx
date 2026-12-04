@@ -1577,6 +1577,7 @@ const TradingViewNativeContent = memo(
         activeChartType={chartType}
         calendarAvailableTimeRange={calendarAvailableTimeRange}
         compactMobileLayout={isCompactDisplayMode}
+        mobileControlsPaddingHorizontal={mobileControlsPaddingHorizontal}
         enableNativeChartSettings={enableNativeChartSettings}
         renderMobileIntervals={
           isMobileControlsLayout
