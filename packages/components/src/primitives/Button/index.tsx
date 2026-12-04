@@ -442,7 +442,7 @@ const ButtonComponent = ButtonFrame.styleable<IButtonProps, any, any>(
             textAlign={textAlign}
             ellipsis={textEllipsis}
             userSelect={
-              platformEnv.isDesktop && hasOnlyTextChildren
+              !platformEnv.isNative && hasOnlyTextChildren
                 ? (rest.userSelect ?? 'none')
                 : undefined
             }

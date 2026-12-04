@@ -19,7 +19,7 @@ export function KeyboardShortcutKey({ label }: IKeyboardShortcutKeyProps) {
       <SizableText
         color="$textSubdued"
         size="$headingXs"
-        userSelect={platformEnv.isDesktop ? 'none' : undefined}
+        userSelect={platformEnv.isNative ? undefined : 'none'}
       >
         {label}
       </SizableText>

@@ -221,7 +221,7 @@ function SidebarTabItem({
         color={isFocused ? '$text' : '$textSubdued'}
         role={onPress ? undefined : 'heading'}
         aria-level={onPress ? undefined : 2}
-        userSelect={platformEnv.isDesktop && onPress ? 'none' : undefined}
+        userSelect={platformEnv.isNative ? undefined : 'none'}
       >
         {name}
       </SizableText>
@@ -266,7 +266,7 @@ const PrimaryTabItem = memo(
         <SizableText
           size="$headingXs"
           color={isFocused ? '$text' : '$textSubdued'}
-          userSelect={platformEnv.isDesktop ? 'none' : undefined}
+          userSelect={platformEnv.isNative ? undefined : 'none'}
         >
           {name}
         </SizableText>
@@ -1836,6 +1836,7 @@ function BasePerpTokenSelectorContent({
         >
           <SearchBar
             testID={PerpTestIDs.TokenSelectorSearch}
+            userSelect={platformEnv.isNative ? undefined : 'none'}
             size={isSidebar ? 'small' : 'medium'}
             addOnsItemProps={
               isSidebar

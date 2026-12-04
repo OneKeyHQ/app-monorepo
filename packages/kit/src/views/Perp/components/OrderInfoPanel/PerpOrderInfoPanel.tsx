@@ -112,7 +112,7 @@ function DesktopHoldingsTabCount({
     <SizableText
       size="$bodyMdMedium"
       color={isHighlighted ? '$text' : '$textSubdued'}
-      userSelect={platformEnv.isDesktop ? 'none' : undefined}
+      userSelect={platformEnv.isNative ? undefined : 'none'}
     >
       {`(${holdingsCount})`}
     </SizableText>
@@ -203,7 +203,7 @@ function TabBarItem({
         <SizableText
           size="$bodyMdMedium"
           color={isHighlighted ? '$text' : '$textSubdued'}
-          userSelect={platformEnv.isDesktop ? 'none' : undefined}
+          userSelect={platformEnv.isNative ? undefined : 'none'}
         >
           {displayTitle}
         </SizableText>

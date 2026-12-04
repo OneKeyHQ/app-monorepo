@@ -190,6 +190,7 @@ export function SearchInput({ tabId }: { tabId?: string }) {
           {searchPopoverUIFeatureFlag ? (
             <Input
               ref={inputRef}
+              userSelect={platformEnv.isNative ? undefined : 'none'}
               containerProps={{
                 flex: 1,
                 borderWidth: 0,
@@ -223,7 +224,7 @@ export function SearchInput({ tabId }: { tabId?: string }) {
               <SizableText
                 size="$bodyLg"
                 color="$textPlaceholder"
-                userSelect={platformEnv.isDesktop ? 'none' : undefined}
+                userSelect={platformEnv.isNative ? undefined : 'none'}
               >
                 {intl.formatMessage({
                   id: ETranslations.browser_search_dapp_or_enter_url,
