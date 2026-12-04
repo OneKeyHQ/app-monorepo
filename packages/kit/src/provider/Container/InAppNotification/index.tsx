@@ -4,7 +4,7 @@ import BigNumber from 'bignumber.js';
 import { cloneDeep } from 'lodash';
 import { useIntl } from 'react-intl';
 
-import type { IKeyOfIcons, IToastAction } from '@onekeyhq/components';
+import type { IToastAction } from '@onekeyhq/components';
 import { Toast, rootNavigationRef } from '@onekeyhq/components';
 import { useInAppNotificationAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/InAppNotification';
 import {
@@ -22,9 +22,9 @@ import notificationsUtils from '@onekeyhq/shared/src/utils/notificationsUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
-import {
+import type {
   ENotificationPushTopicTypes,
-  type INotificationPushMessageInfo,
+  INotificationPushMessageInfo,
 } from '@onekeyhq/shared/types/notification';
 import { EEarnLabels } from '@onekeyhq/shared/types/staking';
 import {
@@ -42,13 +42,7 @@ import { whenAppUnlocked } from '../../../utils/passwordUtils';
 import { isSwapApprovalFlowActive } from '../../../views/Swap/hooks/swapNavigationUtils';
 import { handleSwapNavigation } from '../../../views/Swap/hooks/useSwapNavigation';
 
-const NOTIFICATION_TOPIC_ICONS: Partial<
-  Record<ENotificationPushTopicTypes, IKeyOfIcons>
-> = {
-  [ENotificationPushTopicTypes.accountActivity]: 'SwitchHorOutline',
-  [ENotificationPushTopicTypes.coinPriceAlert]: 'ChartTrendingUpOutline',
-  [ENotificationPushTopicTypes.system]: 'SpeakerPromoteOutline',
-};
+import { getNotificationBadgeIcon } from './notificationBadgeIcon';
 
 const InAppNotification = () => {
   const [
@@ -523,9 +517,9 @@ const InAppNotification = () => {
       const toast = Toast.notification({
         title,
         message: description,
-        // The push image shows once, as the thumbnail; the badge keeps the
-        // topic icon. `icon` of the event is that image URL, not an icon name.
-        icon: topicType ? NOTIFICATION_TOPIC_ICONS[topicType] : undefined,
+        // The push image shows once, as the thumbnail. `icon` of the event
+        // is that image URL, not an icon name.
+        icon: getNotificationBadgeIcon(remotePushMessageInfo?.extras),
         duration: 10 * 1000,
         imageUri: remotePushMessageInfo?.extras?.image,
         actions: earnAction,
