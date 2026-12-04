@@ -699,8 +699,11 @@ function appendCompareTagCommands({
 
 /**
  * Tops of labels stacked clear of each other and of a label that keeps its
- * place, the main series' own. A side of that label without room for all of
- * its labels hands the ones nearest to it over to the other side.
+ * place, the main series' own. The labels split between the two sides of
+ * that label the way they overlap least, each keeping its own side where
+ * that costs nothing, and a side too short for one label takes none. When
+ * they do not all fit they overlap each other inside `maxBottom`, as the
+ * chart's other price labels do, rather than being left out.
  */
 function getCompareLabelTops({
   fixedTop,
@@ -733,19 +736,43 @@ function getCompareLabelTops({
   ordered.sort(
     (left, right) => left.top - right.top || (left.id < right.id ? -1 : 1),
   );
-  const roomAbove = Math.floor(fixedTop / CURRENT_PRICE_LABEL_HEIGHT);
-  const roomBelow = Math.floor(
-    (maxBottom - fixedBottom) / CURRENT_PRICE_LABEL_HEIGHT,
-  );
-  // The labels that sit above stay there, joined by those the room below
-  // cannot take, up to what the room above takes.
-  const aboveCount = Math.min(
-    Math.max(
-      ordered.filter((label) => label.top <= fixedTop).length,
-      ordered.length - roomBelow,
-    ),
-    Math.max(roomAbove, 0),
-  );
+  const naturalAboveCount = ordered.filter(
+    (label) => label.top <= fixedTop,
+  ).length;
+  // How far apart `count` labels sit on a side `height` tall, as the stacking
+  // spaces them: a label's height while they fit, less as they overlap, and
+  // -1 when the side cannot hold one.
+  const getSpacing = (height: number, count: number) => {
+    if (count === 0) {
+      return CURRENT_PRICE_LABEL_HEIGHT;
+    }
+    if (height < CURRENT_PRICE_LABEL_HEIGHT) {
+      return -1;
+    }
+    return count === 1
+      ? CURRENT_PRICE_LABEL_HEIGHT
+      : Math.min(
+          CURRENT_PRICE_LABEL_HEIGHT,
+          (height - CURRENT_PRICE_LABEL_HEIGHT) / (count - 1),
+        );
+  };
+  let aboveCount = naturalAboveCount;
+  let bestSpacing = Number.NEGATIVE_INFINITY;
+  for (let count = 0; count <= ordered.length; count += 1) {
+    const spacing = Math.min(
+      getSpacing(fixedTop, count),
+      getSpacing(maxBottom - fixedBottom, ordered.length - count),
+    );
+    if (
+      spacing > bestSpacing ||
+      (spacing === bestSpacing &&
+        Math.abs(count - naturalAboveCount) <
+          Math.abs(aboveCount - naturalAboveCount))
+    ) {
+      aboveCount = count;
+      bestSpacing = spacing;
+    }
+  }
   return {
     ...stack(ordered.slice(0, aboveCount), 0, fixedTop),
     ...stack(ordered.slice(aboveCount), fixedBottom, maxBottom),
@@ -889,17 +916,20 @@ export function appendTradingViewNativeCompareAxisCommands({
     ),
     maxBottom: chartBottom,
   });
-  for (const label of labels) {
-    const placed = {
-      ...label,
-      top:
-        positions[label.id] ??
-        Math.min(
-          Math.max(label.top, 0),
-          chartBottom - CURRENT_PRICE_LABEL_HEIGHT,
-        ),
-    };
-    if (label.columnIndex === null) {
+  const placedLabels = labels.map((label) => ({
+    ...label,
+    top:
+      positions[label.id] ??
+      Math.min(
+        Math.max(label.top, 0),
+        chartBottom - CURRENT_PRICE_LABEL_HEIGHT,
+      ),
+  }));
+  // Drawn from the bottom up: where the labels had to overlap, each covers
+  // only the top of the one below it, so every label stays partly in view.
+  placedLabels.sort((left, right) => right.top - left.top);
+  for (const placed of placedLabels) {
+    if (placed.columnIndex === null) {
       const labelWidth =
         measureTextWidth(placed.text) +
         FLOATING_PRICE_LABEL_HORIZONTAL_PADDING * 2;
@@ -911,7 +941,7 @@ export function appendTradingViewNativeCompareAxisCommands({
         width: labelWidth,
       });
     } else {
-      const column = getColumn(label.columnIndex);
+      const column = getColumn(placed.columnIndex);
       appendCompareLabelCommands({
         commands: compareAxisCommands,
         label: placed,

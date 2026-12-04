@@ -501,6 +501,128 @@ describe('TradingViewNative compare scene', () => {
     expect(labelRects(scene.commands, 'btc')[0].y).toBeGreaterThanOrEqual(0);
   });
 
+  it.each([4, 5, 6])(
+    'keeps %i labels inside the main pane with no room below the main one',
+    (count) => {
+      const keys = ['a', 'b', 'c', 'd', 'e', 'f'].slice(0, count);
+      const scene = buildScene({
+        // Every series ends at its low, where the main one's label sits on
+        // the bottom edge of the main pane.
+        compareSeries: keys.map((key) =>
+          compareSeries({
+            key,
+            label: key.toUpperCase(),
+            values: [13, 12, 11, 10],
+          }),
+        ),
+        mainSeriesLabel: 'MAIN',
+        points: buildPoints([130, 120, 110, 100]),
+        // A pane as tall as it may get leaves the main pane its least height.
+        subIndicatorPanes: [
+          buildTradingViewNativeComparePane({
+            color: '#3179F5',
+            preferredHeight: 2000,
+            symbol: {
+              color: '#3179F5',
+              key: 'pane',
+              mode: 'pane',
+              source: {
+                kind: 'hyperliquid',
+                environment: 'mainnet',
+                coin: 'SOL',
+              },
+              symbol: 'SOLUSDC',
+            },
+            title: 'SOLUSDC',
+            values: [10, 11, 12, 13],
+          }),
+        ],
+      });
+      const chartBottom =
+        (scene.layout?.priceChartTop ?? 0) +
+        (scene.layout?.priceChartHeight ?? 0);
+      const mainY = tagY(scene.commands, 'MAIN');
+      // The main label sits on the bottom edge: no label fits below it.
+      expect(mainY).toBeGreaterThan(chartBottom - 20);
+      const tops = keys.map((key) => {
+        const rects = labelRects(scene.commands, key);
+        // The value and the name.
+        expect(rects).toHaveLength(2);
+        for (const rect of rects) {
+          expect(rect.y).toBeGreaterThanOrEqual(0);
+          expect(rect.y + rect.height).toBeLessThanOrEqual(chartBottom);
+        }
+        expect(
+          Math.abs(tagY(scene.commands, key.toUpperCase()) - mainY),
+        ).toBeGreaterThanOrEqual(20);
+        return rects[0].y;
+      });
+      // Squeezed together, but no two of them on the same spot.
+      expect(new Set(tops).size).toBe(count);
+    },
+  );
+
+  it('keeps part of every squeezed label in view', () => {
+    // Six series end at the main one's low, in an order other than their
+    // series order, and squeeze into the room above the main label.
+    const ends = { a: 10.5, b: 10.6, c: 10.4, d: 10.3, e: 10.2, f: 10.1 };
+    const scene = buildScene({
+      compareSeries: Object.entries(ends).map(([key, end]) =>
+        compareSeries({
+          key,
+          label: key.toUpperCase(),
+          values: [13, 12, 11, end],
+        }),
+      ),
+      mainSeriesLabel: 'MAIN',
+      points: buildPoints([130, 120, 110, 100]),
+      subIndicatorPanes: [
+        buildTradingViewNativeComparePane({
+          color: '#3179F5',
+          preferredHeight: 2000,
+          symbol: {
+            color: '#3179F5',
+            key: 'pane',
+            mode: 'pane',
+            source: {
+              kind: 'hyperliquid',
+              environment: 'mainnet',
+              coin: 'SOL',
+            },
+            symbol: 'SOLUSDC',
+          },
+          title: 'SOLUSDC',
+          values: [10, 11, 12, 13],
+        }),
+      ],
+    });
+    // The value labels at the axis, in the order they are drawn.
+    const drawn = scene.commands.flatMap((command) =>
+      command.kind === 'rect' &&
+      /^chart\.compare\.[a-f]:fill$/.test(command.customPaintId ?? '') &&
+      command.x >= (scene.layout?.priceAxisX ?? 0)
+        ? [command]
+        : [],
+    );
+    expect(drawn).toHaveLength(6);
+    drawn.forEach((rect, index) => {
+      // What the labels drawn after it leave of it.
+      let visible = 0;
+      let y = rect.y;
+      const covers = drawn
+        .slice(index + 1)
+        .map((later) => [later.y, later.y + later.height])
+        .filter(([top, bottom]) => bottom > rect.y && top < rect.y + 20)
+        .toSorted((left, right) => left[0] - right[0]);
+      for (const [top, bottom] of covers) {
+        visible += Math.max(top - y, 0);
+        y = Math.max(y, bottom);
+      }
+      visible += Math.max(rect.y + rect.height - y, 0);
+      expect(visible).toBeGreaterThan(0);
+    });
+  });
+
   it('leaves a hidden symbol in the legend only', () => {
     const scene = buildScene({
       compareSeries: [compareSeries({ hidden: true })],
