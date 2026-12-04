@@ -48,6 +48,13 @@
 		855CFDE445F2D1F1407C6BA1 /* MarketWidgetModule.m in Sources */ = {isa = PBXBuildFile; fileRef = 08C496B0D83CDA8183FB4F84 /* MarketWidgetModule.m */; };
 		25C9E13AC8B047E38192E542 /* MarketWidgetQuoteReloader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25C9E13AC8B047E38192E541 /* MarketWidgetQuoteReloader.swift */; };
 		87CC3FF58F52829A885B64AC /* MarketWidgetModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA5A813A4D5AC973A2D38A54 /* MarketWidgetModule.swift */; };
+		9CFD326AEA7F384A9A567171 /* FloatingChartModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = E563BD0A30E46B6758D9472E /* FloatingChartModels.swift */; };
+		EBFF52444FAB618A3309E896 /* FloatingChartFeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87948E728C56A2C46E3EEDE4 /* FloatingChartFeed.swift */; };
+		F907136DBD185F42112D5939 /* FloatingChartRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA16E997F25E14B6D65EF2D7 /* FloatingChartRenderer.swift */; };
+		C38105651B127D16A9AFCF8F /* FloatingChartStream.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6EA0E3803D6F8C63AA615B7B /* FloatingChartStream.swift */; };
+		17F2ECE885DAD964D7B3A6FB /* FloatingChartController.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE16923903D995CD9A90F1AF /* FloatingChartController.swift */; };
+		28798954A352B14C3D1836D6 /* FloatingChartModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8EB8C45072BE2455F32AE196 /* FloatingChartModule.swift */; };
+		9E22B1F5B2267660BC85461C /* FloatingChartModule.m in Sources */ = {isa = PBXBuildFile; fileRef = 37DFE4E576CC33FB12CD6DEF /* FloatingChartModule.m */; };
 		8C103D83F4F845C446B2FA61 /* BrandSans-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = D61DE12A640796AEBBF9AF3E /* BrandSans-Bold.ttf */; };
 		A1C000000000000000000001 /* OneKeyAppClipApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C000000000000000000020 /* OneKeyAppClipApp.swift */; };
 		A1C000000000000000000002 /* AppClipRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C000000000000000000021 /* AppClipRootView.swift */; };
@@ -234,6 +241,13 @@
 		C5F973B21C4F7985CA645E5B /* MarketWidgetData.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MarketWidgetData.swift; sourceTree = "<group>"; };
 		25C9E13AC8B047E38192E541 /* MarketWidgetQuoteReloader.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MarketWidgetQuoteReloader.swift; path = OneKeyWallet/MarketWidgetQuoteReloader.swift; sourceTree = "<group>"; };
 		CA5A813A4D5AC973A2D38A54 /* MarketWidgetModule.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MarketWidgetModule.swift; path = OneKeyWallet/MarketWidgetModule.swift; sourceTree = "<group>"; };
+		E563BD0A30E46B6758D9472E /* FloatingChartModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = FloatingChartModels.swift; path = OneKeyWallet/FloatingChart/FloatingChartModels.swift; sourceTree = "<group>"; };
+		87948E728C56A2C46E3EEDE4 /* FloatingChartFeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = FloatingChartFeed.swift; path = OneKeyWallet/FloatingChart/FloatingChartFeed.swift; sourceTree = "<group>"; };
+		DA16E997F25E14B6D65EF2D7 /* FloatingChartRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = FloatingChartRenderer.swift; path = OneKeyWallet/FloatingChart/FloatingChartRenderer.swift; sourceTree = "<group>"; };
+		6EA0E3803D6F8C63AA615B7B /* FloatingChartStream.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = FloatingChartStream.swift; path = OneKeyWallet/FloatingChart/FloatingChartStream.swift; sourceTree = "<group>"; };
+		DE16923903D995CD9A90F1AF /* FloatingChartController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = FloatingChartController.swift; path = OneKeyWallet/FloatingChart/FloatingChartController.swift; sourceTree = "<group>"; };
+		8EB8C45072BE2455F32AE196 /* FloatingChartModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = FloatingChartModule.swift; path = OneKeyWallet/FloatingChart/FloatingChartModule.swift; sourceTree = "<group>"; };
+		37DFE4E576CC33FB12CD6DEF /* FloatingChartModule.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = FloatingChartModule.m; path = OneKeyWallet/FloatingChart/FloatingChartModule.m; sourceTree = "<group>"; };
 		CB7037E2870D8EC9DB49C7FC /* MarketWidgetProvider.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MarketWidgetProvider.swift; sourceTree = "<group>"; };
 		D05417BCA1F2A22F952622D1 /* zh-Hans */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		D61DE12A640796AEBBF9AF3E /* BrandSans-Bold.ttf */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = file; path = "BrandSans-Bold.ttf"; sourceTree = "<group>"; };
@@ -356,6 +370,13 @@
 				36EDB2D706DECF9B8E884F9D /* LiveActivityDemoModule.m */,
 				CA5A813A4D5AC973A2D38A54 /* MarketWidgetModule.swift */,
 				08C496B0D83CDA8183FB4F84 /* MarketWidgetModule.m */,
+				E563BD0A30E46B6758D9472E /* FloatingChartModels.swift */,
+				87948E728C56A2C46E3EEDE4 /* FloatingChartFeed.swift */,
+				DA16E997F25E14B6D65EF2D7 /* FloatingChartRenderer.swift */,
+				6EA0E3803D6F8C63AA615B7B /* FloatingChartStream.swift */,
+				DE16923903D995CD9A90F1AF /* FloatingChartController.swift */,
+				8EB8C45072BE2455F32AE196 /* FloatingChartModule.swift */,
+				37DFE4E576CC33FB12CD6DEF /* FloatingChartModule.m */,
 			);
 			name = OneKeyWallet;
 			sourceTree = "<group>";
@@ -1046,6 +1067,13 @@
 				25C9E13AC8B047E38192E542 /* MarketWidgetQuoteReloader.swift in Sources */,
 				87CC3FF58F52829A885B64AC /* MarketWidgetModule.swift in Sources */,
 				855CFDE445F2D1F1407C6BA1 /* MarketWidgetModule.m in Sources */,
+				9CFD326AEA7F384A9A567171 /* FloatingChartModels.swift in Sources */,
+				EBFF52444FAB618A3309E896 /* FloatingChartFeed.swift in Sources */,
+				F907136DBD185F42112D5939 /* FloatingChartRenderer.swift in Sources */,
+				C38105651B127D16A9AFCF8F /* FloatingChartStream.swift in Sources */,
+				17F2ECE885DAD964D7B3A6FB /* FloatingChartController.swift in Sources */,
+				28798954A352B14C3D1836D6 /* FloatingChartModule.swift in Sources */,
+				9E22B1F5B2267660BC85461C /* FloatingChartModule.m in Sources */,
 
 			);
 			runOnlyForDeploymentPostprocessing = 0;

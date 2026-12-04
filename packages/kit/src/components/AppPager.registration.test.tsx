@@ -43,9 +43,6 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
   default: { isNative: false },
 }));
-jest.mock('react-native-draggable-flatlist/src/context/globalRef', () => ({
-  globalRef: {},
-}));
 jest.mock('../../../components/src/primitives', () => ({
   YStack: mockBox,
   XStack: mockBox,

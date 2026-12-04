@@ -146,6 +146,7 @@ import type {
 export type ITradingViewNativeChartSceneFont =
   | 'axis'
   | 'legend'
+  | 'legendBadge'
   | 'priceAxis'
   | 'referenceLineLabel'
   | 'tradingLineLabel'
@@ -165,6 +166,10 @@ export type ITradingViewNativeChartScenePaint =
   | 'downVolume'
   | 'gridLine'
   | 'gridSolidLine'
+  | 'legendBadgeText'
+  | 'legendBadgeBackground'
+  | 'legendDexBackground'
+  | 'legendDexText'
   | 'legendBackground'
   | 'legendTextMuted'
   | 'line'
@@ -177,6 +182,9 @@ export type ITradingViewNativeChartScenePaint =
 
 export interface ITradingViewNativeChartSceneColors {
   axisText: string;
+  badgeBackground?: string;
+  dexBackground?: string;
+  dexText?: string;
   background: string;
   down?: string;
   grid: string;
@@ -267,8 +275,8 @@ export type ITradingViewNativeChartSceneCommand =
       customPaintId?: string;
       font: ITradingViewNativeChartSceneFont;
       kind: 'text';
-      // With centerInk, x and y locate the center of the visible glyphs.
-      centerInk?: boolean;
+      // With 'vertical', y centers the visible glyphs and x remains the text origin.
+      centerInk?: boolean | 'vertical';
       paint: ITradingViewNativeChartScenePaint;
       text: string;
       x: number;
@@ -399,6 +407,9 @@ export interface ITradingViewNativeChartScene {
 export function getTradingViewNativeChartScenePaintStyles(
   {
     axisText,
+    badgeBackground,
+    dexBackground,
+    dexText,
     background,
     down = CHART_DOWN_COLOR,
     grid,
@@ -488,6 +499,16 @@ export function getTradingViewNativeChartScenePaintStyles(
       strokeWidth: INDICATOR_LINE_WIDTH,
     },
     indicatorSarPoint: { color: INDICATOR_SAR_COLOR, opacity: 1 },
+    legendBadgeBackground: {
+      color: badgeBackground ?? axisText,
+      opacity: badgeBackground ? 1 : 0.08,
+    },
+    legendBadgeText: { color: axisText, opacity: 1 },
+    legendDexBackground: {
+      color: dexBackground ?? axisText,
+      opacity: dexBackground ? 1 : 0.08,
+    },
+    legendDexText: { color: dexText ?? axisText, opacity: 1 },
     legendBackground: {
       color: background,
       opacity: LEGEND_BACKGROUND_OPACITY,

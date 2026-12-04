@@ -1,43 +1,55 @@
-import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 
+import {
+  type BadgeModel,
+  type IdentityRow,
+  NativeList,
+  type NativeListSnapshot,
+  type ReorderEvent,
+  type RowActionEvent,
+} from '@onekeyfe/react-native-native-list';
 import { useIntl } from 'react-intl';
 
 import type { IDialogInstance } from '@onekeyhq/components';
-import { Dialog, Toast, XStack, YStack } from '@onekeyhq/components';
-import { SortableListView } from '@onekeyhq/components/src/layouts/SortableListView';
-import type { IDragEndParamsWithItem } from '@onekeyhq/components/src/layouts/SortableListView';
-import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
-import {
-  useMarketWatchListV2Atom,
-  useWatchListV2Actions,
-} from '@onekeyhq/kit/src/states/jotai/contexts/marketV2';
+import { Dialog, Toast, YStack, useTheme } from '@onekeyhq/components';
+import { useWatchListV2Actions } from '@onekeyhq/kit/src/states/jotai/contexts/marketV2';
+import { useHomeNativeListTheme } from '@onekeyhq/kit/src/views/Home/hooks/useHomeNativeListTheme';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
+import { moveItemByKey } from '@onekeyhq/shared/src/utils/sortUtils';
 import type { IMarketWatchListItemV2 } from '@onekeyhq/shared/types/market';
 
-import { TokenIdentityItem } from './components/TokenIdentityItem/TokenIdentityItem';
+import {
+  firstNativeImageUri,
+  marketImage,
+} from '../MarketNativeList/marketNativeListRows';
+
 import {
   getWatchlistTokenCache,
   subscribeWatchlistTokenCache,
 } from './hooks/useMarketWatchlistTokenList';
+import { marketTokenKey } from './utils/tokenListHelpers';
 
 import type { IMarketToken } from './MarketTokenData';
 
 const CELL_HEIGHT = 56;
 const EDIT_DIALOG_HEIGHT = 480;
+const TOKEN_LOGO_SIZE = 32;
+const NETWORK_LOGO_SIZE = 16;
 
-const getWatchlistItemLayout = (_: unknown, index: number) => ({
-  length: CELL_HEIGHT,
-  offset: index * CELL_HEIGHT,
-  index,
-});
-
-function getWatchlistTokenKey(item: IMarketToken) {
-  if (item.assetId) return `asset:${item.assetId}`;
-  if (item.stockId) return `stock:${item.stockId}`;
-  return item.perpsCoin
-    ? `perps:${item.perpsCoin}`
-    : `${item.networkId}:${(item.address || '').toLowerCase()}:${item.isNative ? 1 : 0}`;
-}
+type IWatchlistSortParams = {
+  dragItem: IMarketToken;
+  prevItem: IMarketToken | undefined;
+  nextItem: IMarketToken | undefined;
+};
 
 function tokenToWatchListItem(token: IMarketToken): IMarketWatchListItemV2 {
   return {
@@ -51,18 +63,189 @@ function tokenToWatchListItem(token: IMarketToken): IMarketWatchListItemV2 {
   };
 }
 
+function formatWatchlistSubtitle(item: IMarketToken): string | undefined {
+  const label = item.stock?.subtitle || item.perpsSubtitle;
+  const turnover = Number(item.turnover);
+  const volume =
+    Number.isFinite(turnover) && turnover !== 0
+      ? numberFormat(String(item.turnover), {
+          formatter: 'marketCap',
+          formatterOptions: { currency: '$' },
+        })
+      : undefined;
+  return [label, volume].filter(Boolean).join(' ') || undefined;
+}
+
+function buildWatchlistEditRow({
+  item,
+  removeAccessibilityLabel,
+  verifiedTintColor,
+  fallbackTintColor,
+  fallbackBackground,
+  badgeColor,
+}: {
+  item: IMarketToken;
+  removeAccessibilityLabel: string;
+  verifiedTintColor: string;
+  fallbackTintColor: string;
+  fallbackBackground: string;
+  badgeColor: string;
+}): IdentityRow {
+  const key = marketTokenKey(item);
+  const web = !platformEnv.isNative;
+  const logoUri = web
+    ? item.tokenImageUri || item.tokenImageUris?.[0]
+    : firstNativeImageUri(item);
+  const fallbackUris = item.tokenImageUris?.filter(
+    (uri) => uri && uri !== logoUri,
+  );
+  const badges: BadgeModel[] = item.maxLeverage
+    ? [
+        {
+          key: `${key}:leverage`,
+          text: `${item.maxLeverage}x`,
+          tone: 'info',
+        },
+      ]
+    : [];
+
+  return {
+    type: 'identity',
+    key,
+    height: CELL_HEIGHT,
+    pressDisabled: true,
+    draggable: true,
+    leading: {
+      kind: 'token',
+      image: marketImage(logoUri, TOKEN_LOGO_SIZE, web, fallbackUris),
+      networkImage: marketImage(item.networkLogoUri, NETWORK_LOGO_SIZE, web),
+      fallbackIcon: {
+        name:
+          item.stock?.source === 'index' || item.symbol.trim().startsWith('^')
+            ? 'ChartColumnarOutline'
+            : 'CryptoCoinOutline',
+        tintColor: fallbackTintColor,
+        backgroundColor: fallbackBackground,
+        size: 20,
+      },
+      shape: 'circle',
+    },
+    title: item.symbol,
+    titleLines: 1,
+    titleIcon: item.communityRecognized
+      ? {
+          name: 'BadgeVerifiedSolid',
+          tintColor: verifiedTintColor,
+        }
+      : undefined,
+    badges: badges.length > 0 ? badges : undefined,
+    subtitle: formatWatchlistSubtitle(item),
+    subtitleLines: 1,
+    trailing: [
+      {
+        kind: 'icon',
+        name: 'DeleteOutline',
+        buttonStyle: 'tertiary',
+        actionKey: 'remove',
+        accessibilityLabel: removeAccessibilityLabel,
+      },
+      { kind: 'drag' },
+    ],
+    style: {
+      horizontalPadding: 0,
+      verticalPadding: 0,
+      leadingGap: 14,
+      titleBadgeGap: 4,
+      trailingDirection: 'horizontal',
+      lineGap: 0,
+      image: { width: TOKEN_LOGO_SIZE, height: TOKEN_LOGO_SIZE },
+      title: { fontSize: 16, lineHeight: 24, fontWeight: 'medium' },
+      subtitle: { token: '$bodySm' },
+      badge: {
+        fontSize: 10,
+        lineHeight: 16,
+        fontWeight: 'regular',
+        color: badgeColor,
+      },
+      ...(web ? { trailingGap: 24 } : {}),
+    },
+  };
+}
+
 function MarketWatchlistEditDialogContent({
   onRemove,
   onSort,
 }: {
   onRemove: (item: IMarketToken) => Promise<void>;
-  onSort: (params: IDragEndParamsWithItem<IMarketToken>) => void;
+  onSort: (params: IWatchlistSortParams) => void;
 }) {
   const intl = useIntl();
-  const dataSource = useSyncExternalStore(
+  const cachedDataSource = useSyncExternalStore(
     subscribeWatchlistTokenCache,
     getWatchlistTokenCache,
   );
+  const [orderedItems, setOrderedItems] = useState<IMarketToken[]>(
+    () => cachedDataSource,
+  );
+
+  useEffect(() => {
+    setOrderedItems(cachedDataSource);
+  }, [cachedDataSource]);
+
+  const baseTheme = useHomeNativeListTheme();
+  const { bg, bgStrong, iconSubdued, textInfo } = useTheme();
+  const listTheme = useMemo(
+    () => ({
+      ...baseTheme,
+      background: bg.val,
+      rowBackground: bg.val,
+    }),
+    [baseTheme, bg.val],
+  );
+
+  const itemsByKeyRef = useRef<Map<string, IMarketToken>>(new Map());
+  itemsByKeyRef.current = useMemo(
+    () => new Map(orderedItems.map((item) => [marketTokenKey(item), item])),
+    [orderedItems],
+  );
+
+  const removeAccessibilityLabel = intl.formatMessage({
+    id: ETranslations.global_remove,
+  });
+
+  const generationRef = useRef(0);
+  const snapshot = useMemo<NativeListSnapshot>(() => {
+    generationRef.current += 1;
+    const rows = orderedItems.map((item) =>
+      buildWatchlistEditRow({
+        item,
+        removeAccessibilityLabel,
+        verifiedTintColor: listTheme.positive,
+        fallbackTintColor: iconSubdued.val,
+        fallbackBackground: bgStrong.val,
+        badgeColor: textInfo.val,
+      }),
+    );
+    return {
+      schemaVersion: 1,
+      generation: generationRef.current,
+      layout: { kind: 'linear', contentPaddingHorizontal: 0 },
+      capabilities: {
+        // cspell:ignore reorderable
+        reorderable: true,
+        reorderActivation: 'handle',
+      },
+      theme: listTheme,
+      rows,
+    };
+  }, [
+    bgStrong.val,
+    iconSubdued.val,
+    listTheme,
+    orderedItems,
+    removeAccessibilityLabel,
+    textInfo.val,
+  ]);
 
   const handleRemove = useCallback(
     async (item: IMarketToken) => {
@@ -80,69 +263,43 @@ function MarketWatchlistEditDialogContent({
     [intl, onRemove],
   );
 
-  const handleDragEnd = useCallback(
-    (params: IDragEndParamsWithItem<IMarketToken>) => {
-      onSort(params);
+  const handleRowAction = useCallback(
+    (event: RowActionEvent) => {
+      if (event.actionKey !== 'remove' || !event.rowKey) {
+        return;
+      }
+      const item = itemsByKeyRef.current.get(event.rowKey);
+      if (!item) {
+        return;
+      }
+      void handleRemove(item);
     },
-    [onSort],
+    [handleRemove],
+  );
+
+  const handleReorder = useCallback(
+    (event: ReorderEvent) => {
+      const move = moveItemByKey(
+        orderedItems,
+        event.key,
+        event.toIndex,
+        marketTokenKey,
+      );
+      if (!move) return;
+      const { items: nextItems, item: dragItem, prevItem, nextItem } = move;
+      setOrderedItems(nextItems);
+      onSort({ dragItem, prevItem, nextItem });
+    },
+    [onSort, orderedItems],
   );
 
   return (
     <YStack h={EDIT_DIALOG_HEIGHT}>
-      <SortableListView
-        data={dataSource}
-        enabled
-        keyExtractor={getWatchlistTokenKey}
-        getItemLayout={getWatchlistItemLayout}
-        onDragEnd={handleDragEnd}
-        ListEmptyComponent={null}
-        renderItem={({ item, drag, dragProps, isActive }) => (
-          <ListItem
-            h={CELL_HEIGHT}
-            minHeight={0}
-            px="$0"
-            mx="$0"
-            py="$0"
-            gap="$2"
-            borderRadius="$0"
-            opacity={isActive ? 0.8 : 1}
-          >
-            <YStack flex={1} minWidth={0}>
-              <TokenIdentityItem
-                tokenLogoURI={item.tokenImageUri}
-                tokenLogoURIs={item.tokenImageUris}
-                networkLogoURI={item.networkLogoUri}
-                networkId={item.networkId}
-                symbol={item.symbol}
-                address={item.address}
-                showVolume
-                volume={item.turnover}
-                communityRecognized={item.communityRecognized}
-                stock={item.stock}
-                maxLeverage={item.maxLeverage}
-                perpsSubtitle={item.perpsSubtitle}
-              />
-            </YStack>
-            <XStack gap="$6">
-              <ListItem.IconButton
-                title={intl.formatMessage({
-                  id: ETranslations.global_remove,
-                })}
-                icon="DeleteOutline"
-                onPress={() => {
-                  void handleRemove(item);
-                }}
-              />
-              <ListItem.IconButton
-                key="drag"
-                cursor="move"
-                icon="DragOutline"
-                onPressIn={drag}
-                dataSet={dragProps}
-              />
-            </XStack>
-          </ListItem>
-        )}
+      <NativeList
+        style={{ flex: 1 }}
+        snapshot={snapshot}
+        onRowAction={handleRowAction}
+        onReorder={handleReorder}
       />
     </YStack>
   );
@@ -151,10 +308,7 @@ function MarketWatchlistEditDialogContent({
 export function useOpenMarketWatchlistEditDialog() {
   const intl = useIntl();
   const dialogRef = useRef<IDialogInstance | null>(null);
-  const [watchlistState] = useMarketWatchListV2Atom();
   const actions = useWatchListV2Actions();
-  const watchlistRef = useRef<IMarketWatchListItemV2[]>([]);
-  watchlistRef.current = watchlistState.data || [];
 
   const handleRemove = useCallback(
     async (item: IMarketToken) => {
@@ -172,7 +326,7 @@ export function useOpenMarketWatchlistEditDialog() {
   );
 
   const handleSort = useCallback(
-    (params: IDragEndParamsWithItem<IMarketToken>) => {
+    (params: IWatchlistSortParams) => {
       const { dragItem, prevItem, nextItem } = params;
       void actions.current.sortWatchListV2Items({
         target: tokenToWatchListItem(dragItem),
