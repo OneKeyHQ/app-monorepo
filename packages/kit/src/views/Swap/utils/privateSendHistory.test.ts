@@ -6,7 +6,10 @@ import {
   EProtocolOfExchange,
   ESwapTxHistoryStatus,
 } from '@onekeyhq/shared/types/swap/types';
-import { EDecodedTxStatus } from '@onekeyhq/shared/types/tx';
+import {
+  EDecodedTxActionType,
+  EDecodedTxStatus,
+} from '@onekeyhq/shared/types/tx';
 
 import { maybeOpenPrivateSendHistoryDetail } from './privateSendHistory';
 
@@ -120,7 +123,11 @@ function createWalletHistory(
   };
 }
 
-async function openDetail(historyTx: IAccountHistoryTx, currencySymbol = '$') {
+async function openDetail(
+  historyTx: IAccountHistoryTx,
+  currencySymbol = '$',
+  tokenInfo = nativeToken,
+) {
   type IPushModal = Parameters<
     typeof maybeOpenPrivateSendHistoryDetail
   >[0]['navigation']['pushModal'];
@@ -130,8 +137,12 @@ async function openDetail(historyTx: IAccountHistoryTx, currencySymbol = '$') {
       historyTx,
       navigation: { pushModal },
       accountId: 'account-id',
-      network,
-      tokenInfo: nativeToken,
+      network: {
+        ...network,
+        id: tokenInfo.networkId,
+        symbol: tokenInfo.symbol,
+      },
+      tokenInfo,
       currencySymbol,
     }),
   ).resolves.toBe(true);
@@ -143,7 +154,7 @@ async function openDetail(historyTx: IAccountHistoryTx, currencySymbol = '$') {
   return item;
 }
 
-describe('Private Send detail fee replay', () => {
+describe('Private Send wallet history replay', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockGetSwapHistory.mockResolvedValue(createHistory());
@@ -230,5 +241,83 @@ describe('Private Send detail fee replay', () => {
       createHistory().txInfo.gasFeeFiatValue,
     );
     expect(item.currencyId).toBe('usd');
+  });
+
+  it('repairs a BTC order replay that cached the gross inputs as the payment', async () => {
+    const btc = {
+      ...nativeToken,
+      networkId: 'btc--0',
+      name: 'Bitcoin',
+      symbol: 'BTC',
+      decimals: 8,
+    };
+    const input = {
+      from: 'wallet-input',
+      to: '',
+      tokenIdOnNetwork: '',
+      name: 'Bitcoin',
+      icon: 'btc-icon',
+      symbol: 'BTC',
+      isNative: true,
+      isOwn: true,
+      amount: '303.70841663',
+      price: '75600',
+    };
+    const stored = createHistory();
+    stored.baseInfo.fromToken = { ...btc, contractAddress: '' };
+    stored.baseInfo.fromAmount = input.amount;
+    stored.ctx = { privateSendDisplayTransfers: [input] };
+    mockGetSwapHistory.mockResolvedValue(stored);
+    mockFetchOrderDetail.mockImplementation(async ({ item }) => ({
+      ...item,
+      status: ESwapTxHistoryStatus.SUCCESS,
+      baseInfo: { ...item.baseInfo, fromAmount: '1.1', toAmount: '1.09' },
+    }));
+
+    const item = await openDetail(
+      createWalletHistory({
+        networkId: btc.networkId,
+        isFinal: true,
+        nativeAmount: '1.10000568',
+        totalFeeInNative: '0.00000568',
+        actions: [
+          {
+            type: EDecodedTxActionType.ASSET_TRANSFER,
+            assetTransfer: {
+              from: input.from,
+              to: 'provider-deposit',
+              sends: [input],
+              receives: [
+                { ...input, to: 'wallet-change', amount: '302.60841095' },
+                {
+                  ...input,
+                  to: 'provider-deposit',
+                  amount: '1.1',
+                  isOwn: false,
+                },
+              ],
+            },
+          },
+        ],
+      }),
+      '$',
+      btc,
+    );
+
+    expect(item.ctx).toMatchObject({
+      privateSendDisplayTransfers: [{ ...input, amount: '1.1' }],
+    });
+    expect(item.status).toBe(ESwapTxHistoryStatus.SUCCESS);
+    expect(item.baseInfo.fromAmount).toBe('1.1');
+    expect(item.baseInfo.toAmount).toBe('1.09');
+    expect(item.txInfo.gasFeeInNative).toBe('0.00000568');
+    expect(mockFetchOrderDetail).toHaveBeenCalledWith({
+      item: expect.objectContaining({
+        baseInfo: expect.objectContaining({ fromAmount: '1.1' }),
+      }),
+    });
+    expect(mockUpdateSwapHistory).toHaveBeenCalledWith(item, {
+      shouldShowToast: false,
+    });
   });
 });

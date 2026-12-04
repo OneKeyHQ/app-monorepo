@@ -3,6 +3,7 @@ import BigNumber from 'bignumber.js';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { EModalRoutes, EModalSwapRoutes } from '@onekeyhq/shared/src/routes';
 import type { IModalSwapParamList } from '@onekeyhq/shared/src/routes/swap';
+import { getPrivateSendHistoryDisplaySends } from '@onekeyhq/shared/src/utils/historyUtils';
 import {
   getSwapProviderOrderIdFromContext,
   isPrivateSendSwapHistoryItem,
@@ -461,14 +462,11 @@ function isSamePrivateSendSwapToken({
   );
 }
 
-function getPrivateSendHistoryTransfers(historyTx: IAccountHistoryTx) {
+function getPrivateSendHistoryReceiveTransfers(historyTx: IAccountHistoryTx) {
   return historyTx.decodedTx.actions.reduce<IDecodedTxTransferInfo[]>(
     (result, action) => {
       if (action.assetTransfer) {
-        result.push(
-          ...action.assetTransfer.sends,
-          ...action.assetTransfer.receives,
-        );
+        result.push(...action.assetTransfer.receives);
       }
       return result;
     },
@@ -477,7 +475,7 @@ function getPrivateSendHistoryTransfers(historyTx: IAccountHistoryTx) {
 }
 
 function getPrivateSendHistorySendTransfers(historyTx: IAccountHistoryTx) {
-  return historyTx.decodedTx.actions.reduce<IDecodedTxTransferInfo[]>(
+  const sends = historyTx.decodedTx.actions.reduce<IDecodedTxTransferInfo[]>(
     (result, action) => {
       if (action.assetTransfer) {
         result.push(...action.assetTransfer.sends);
@@ -486,6 +484,10 @@ function getPrivateSendHistorySendTransfers(historyTx: IAccountHistoryTx) {
     },
     [],
   );
+  return getPrivateSendHistoryDisplaySends({
+    decodedTx: historyTx.decodedTx,
+    sends,
+  });
 }
 
 function getPrivateSendCreateTokenAccountFee(historyTx: IAccountHistoryTx) {
@@ -603,10 +605,10 @@ function getPrivateSendHistoryTransfer(
 ) {
   const privateSendPayload = getPrivateSendHistoryPayload(historyTx);
   const sendTransfers = getPrivateSendHistorySendTransfers(historyTx);
-  const allTransfers = getPrivateSendHistoryTransfers(historyTx);
+  const receiveTransfers = getPrivateSendHistoryReceiveTransfers(historyTx);
   const findTransfer = (
     predicate: (transfer: IDecodedTxTransferInfo) => boolean,
-  ) => sendTransfers.find(predicate) ?? allTransfers.find(predicate);
+  ) => sendTransfers.find(predicate) ?? receiveTransfers.find(predicate);
 
   const payinAddress = privateSendPayload?.payinAddress;
   const payinTransfer = payinAddress
@@ -648,7 +650,7 @@ function getPrivateSendHistoryTransfer(
     }),
   );
 
-  return nativeTransfer ?? sendTransfers[0] ?? allTransfers[0];
+  return nativeTransfer ?? sendTransfers[0] ?? receiveTransfers[0];
 }
 
 function getPositivePriceValue(value?: number | string) {

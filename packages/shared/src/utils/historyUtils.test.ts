@@ -11,12 +11,13 @@ import {
   convertToSectionGroups,
   getHistoryTxDetailInfo,
   getOnChainHistoryTransferDisplayAddress,
+  getPrivateSendHistoryDisplaySends,
   getUtxoHistoryDisplayValue,
   scaleFeeFiatValueToNativeFee,
 } from './historyUtils';
 
 import type { ICurrencyItem } from '../../types/currency';
-import type { IDecodedTxTransferInfo } from '../../types/tx';
+import type { IDecodedTx, IDecodedTxTransferInfo } from '../../types/tx';
 
 function transfer(
   values: Partial<IOnChainHistoryTxTransfer>,
@@ -32,6 +33,75 @@ function transfer(
     ...values,
   };
 }
+
+describe('getPrivateSendHistoryDisplaySends', () => {
+  const decodedTx: IDecodedTx = {
+    txid: 'btc-payment',
+    owner: 'wallet',
+    signer: 'wallet',
+    accountId: 'btc-account',
+    networkId: 'btc--0',
+    status: EDecodedTxStatus.Confirmed,
+    isFinal: true,
+    actions: [],
+    extraInfo: null,
+    nativeAmount: '1.10000568',
+    totalFeeInNative: '0.00000568',
+  };
+  const input: IDecodedTxTransferInfo = {
+    from: 'wallet',
+    to: '',
+    tokenIdOnNetwork: '',
+    name: 'Bitcoin',
+    icon: 'btc-icon',
+    symbol: 'BTC',
+    isNative: true,
+    isOwn: true,
+    amount: '2',
+    rawAmount: '2',
+    price: '75600',
+  };
+
+  it('combines native BTC debits into one display payment without mutating the inputs', () => {
+    const sends = [input, { ...input, from: 'other-input', amount: '3' }];
+    expect(getPrivateSendHistoryDisplaySends({ decodedTx, sends })).toEqual([
+      { ...input, amount: '1.1', rawAmount: undefined },
+    ]);
+    expect(sends.map(({ amount }) => amount)).toEqual(['2', '3']);
+  });
+
+  it.each<Partial<IDecodedTx>>([
+    { networkId: 'sol--101' },
+    { isFinal: false, status: EDecodedTxStatus.Pending },
+    { nativeAmount: undefined },
+    { totalFeeInNative: undefined },
+    { totalFeeInNative: 'Infinity' },
+    { totalFeeInNative: '-1' },
+    { nativeAmount: '0.00000568' },
+  ])(
+    'preserves the transfer entries without a usable BTC debit (%j)',
+    (overrides) => {
+      const sends = [input];
+      expect(
+        getPrivateSendHistoryDisplaySends({
+          decodedTx: { ...decodedTx, ...overrides },
+          sends,
+        }),
+      ).toBe(sends);
+    },
+  );
+
+  it('preserves local send outputs and mixed asset entries', () => {
+    const localSends = [{ ...input, isOwn: undefined }];
+    const mixedSends = [input, { ...input, isNative: false }];
+    expect(
+      getPrivateSendHistoryDisplaySends({ decodedTx, sends: localSends }),
+    ).toBe(localSends);
+    expect(
+      getPrivateSendHistoryDisplaySends({ decodedTx, sends: mixedSends }),
+    ).toBe(mixedSends);
+  });
+});
 
 describe('getOnChainHistoryTransferDisplayAddress', () => {
   it('never returns a shielded label as an address', () => {
