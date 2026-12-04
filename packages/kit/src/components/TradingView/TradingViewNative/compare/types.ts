@@ -12,10 +12,8 @@ export interface ITradingViewNativeCompareSymbolCandidate {
   symbol: string;
   /** Full name under the symbol, e.g. `Ethereum`. */
   name?: string;
-  /** Small tags after the name, e.g. a market type. */
-  tags?: string[];
-  /** Where it trades, shown at the end of the row. */
-  venue?: string;
+  marketLabel?: string;
+  dexLabel?: string;
   logoUris?: string[];
   /** One of the provider's `categories`. */
   categoryId?: string;
@@ -32,8 +30,10 @@ export interface ITradingViewNativeCompareSymbolCategory {
  * that lists them needs none of the host's providers.
  */
 export interface ITradingViewNativeCompareSymbolProvider {
-  /** Listed before a query, e.g. favorites, then the most traded. */
-  getDefaultSymbols: () => Promise<ITradingViewNativeCompareSymbolCandidate[]>;
+  /** Full browse catalog, ordered by the host's suggested symbols first. */
+  getDefaultSymbols: (
+    categoryId?: string,
+  ) => Promise<ITradingViewNativeCompareSymbolCandidate[]>;
   /**
    * What `query` matches, as the field holds it after each key. With a
    * `categoryId`, only that category's symbols, picked before any cap on how
@@ -43,10 +43,12 @@ export interface ITradingViewNativeCompareSymbolProvider {
     query: string,
     categoryId?: string,
   ) => Promise<ITradingViewNativeCompareSymbolCandidate[]>;
-  /** Title over the default list, e.g. "Popular". */
+  /** Title for the shortlist above the full catalog, e.g. "Popular". */
   defaultListTitle?: string;
-  /** Filters offered over search results; all of them when absent. */
+  /** Filters offered when browsing or searching; all of them when absent. */
   categories?: ITradingViewNativeCompareSymbolCategory[];
+  /** Labels shown after a compared symbol, such as its market type and DEX. */
+  getLegendLabels?: (source: ITradingViewNativeSource) => readonly string[];
 }
 
 /** A compared symbol as the chart keeps it. */

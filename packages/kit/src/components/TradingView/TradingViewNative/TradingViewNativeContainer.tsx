@@ -662,6 +662,7 @@ const TradingViewNativeContent = memo(
     const compareRenderData = useTradingViewNativeCompareRenderData({
       candleIntervalSeconds,
       chartHeight,
+      getLegendLabels: compareSymbolProvider?.getLegendLabels,
       mainPoints: primarySeriesPoints,
       seriesData: compareSeriesData,
       symbols: chartCompareSymbols,

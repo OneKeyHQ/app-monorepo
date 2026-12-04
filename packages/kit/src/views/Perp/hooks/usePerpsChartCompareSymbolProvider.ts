@@ -15,6 +15,10 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import {
+  isSpotInstrument,
+  parseDexCoin,
+} from '@onekeyhq/shared/src/utils/perpsUtils';
+import {
   MAX_DECIMALS_PERP,
   MAX_DECIMALS_SPOT,
 } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
@@ -29,8 +33,6 @@ import type {
   IPerpChartTokenItem,
   IPerpChartTokenUniverse,
 } from '../components/TokenSelector/PerpChartTokenSelector';
-
-const HYPERLIQUID_VENUE = 'Hyperliquid';
 
 function getHyperliquidSource(coin: string): ITradingViewNativeSource {
   return { kind: 'hyperliquid', coin, environment: 'mainnet' };
@@ -53,11 +55,7 @@ function isPerpChartTokenMode(
   return categoryId === 'perp' || categoryId === 'spot';
 }
 
-/**
- * The Perps symbols a chart can compare with its own: those the split view's
- * token picker lists, favorites first, then the most traded, and what a query
- * matches among perps and spot pairs.
- */
+/** The full chart catalog, with favorites and high-volume perps first for Popular. */
 export function usePerpsChartCompareSymbolProvider(
   enabled: boolean,
 ): ITradingViewNativeCompareSymbolProvider | undefined {
@@ -104,11 +102,8 @@ export function usePerpsChartCompareSymbolProvider(
         priceDecimalPlaces: getPriceDecimalPlaces(item),
         source,
         symbol: item.label,
-        tags: [
-          ...(item.dexLabel ? [item.dexLabel] : []),
-          item.mode === 'spot' ? spotLabel : perpLabel,
-        ],
-        venue: HYPERLIQUID_VENUE,
+        marketLabel: item.mode === 'spot' ? spotLabel : perpLabel,
+        dexLabel: item.dexLabel,
       };
     };
     const list = async (query: string, categoryId?: string) => {
@@ -120,6 +115,7 @@ export function usePerpsChartCompareSymbolProvider(
       return getPerpChartTokenItems({
         assetCtxsByDex: state.assetCtxsByDex,
         favoritesOrder: state.favoritesOrder,
+        fullCatalog: true,
         onlyMode: isPerpChartTokenMode(categoryId) ? categoryId : undefined,
         perpFavorites: state.perpFavorites,
         query,
@@ -135,7 +131,17 @@ export function usePerpsChartCompareSymbolProvider(
       defaultListTitle: intl.formatMessage({
         id: ETranslations.global_popular,
       }),
-      getDefaultSymbols: () => list(''),
+      getDefaultSymbols: (categoryId) => list('', categoryId),
+      getLegendLabels: (source) => {
+        if (source.kind !== 'hyperliquid') {
+          return [];
+        }
+        if (isSpotInstrument(source.coin)) {
+          return [spotLabel];
+        }
+        const { dexLabel } = parseDexCoin(source.coin);
+        return dexLabel ? [perpLabel, dexLabel.toLowerCase()] : [perpLabel];
+      },
       searchSymbols: (query, categoryId) => list(query, categoryId),
     };
   }, [enabled, intl]);

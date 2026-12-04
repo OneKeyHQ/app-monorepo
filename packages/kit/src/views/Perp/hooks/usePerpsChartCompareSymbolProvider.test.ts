@@ -4,6 +4,8 @@
 
 import { renderHook } from '@testing-library/react';
 
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+
 import { usePerpsChartCompareSymbolProvider } from './usePerpsChartCompareSymbolProvider';
 
 const mockGetPerpChartTokenItems = jest.fn<unknown, unknown[]>();
@@ -32,6 +34,21 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
+
+it('labels saved market and HIP-3 comparisons from their source before the picker loads', () => {
+  const { result } = renderHook(() => usePerpsChartCompareSymbolProvider(true));
+  const labels = (coin: string) =>
+    result.current?.getLegendLabels?.({
+      kind: 'hyperliquid',
+      coin,
+      environment: 'mainnet',
+    });
+  expect(labels('BTC')).toEqual([ETranslations.perp_label_perp]);
+  expect(labels('xyz:ANT')).toEqual([ETranslations.perp_label_perp, 'xyz']);
+  for (const coin of ['@142', 'BTC/USDC']) {
+    expect(labels(coin)).toEqual([ETranslations.dexmarket_spot]);
+  }
+});
 
 it('gives each symbol its market price precision and searches one category', async () => {
   mockGetPerpChartTokenItems.mockReturnValue([
