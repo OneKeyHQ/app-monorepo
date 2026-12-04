@@ -1421,6 +1421,12 @@ export function useSwapInit(
   }, [getSelectedAccount]);
 
   const syncDefaultSelectedToken = useCallback(async () => {
+    if (params?.stockFunding) {
+      // This entry deliberately starts with an empty From. Its asynchronous
+      // funding selection must not compete with regular counterpart defaults.
+      finishSwapInitParamsSync();
+      return;
+    }
     if (
       swapTabPrefill &&
       consumedSwapInitParamsKeyRef.current !== swapInitParamsConsumptionKey
@@ -2599,6 +2605,7 @@ export function useSwapInit(
     }
   }, [
     params?.fromAmount,
+    params?.stockFunding,
     params?.tradeAgainFromHistory,
     params?.importFromToken,
     params?.importToToken,

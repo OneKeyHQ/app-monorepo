@@ -679,6 +679,54 @@ describe('EvmVault.isSignedTxRejectedByBroadcast', () => {
   });
 });
 
+// A native transfer is estimated with a placeholder value so that a max send,
+// whose value plus fee exceeds the balance, can still be simulated.
+describe('EvmVault native transfer fee estimate value', () => {
+  const estimateValue = async (
+    encodedTx: IEncodedTxEvm,
+    networkId?: string,
+  ) => {
+    const vault = buildVault();
+    if (networkId) {
+      vault.networkId = networkId;
+    }
+    const result = await vault.buildEstimateFeeParams({ encodedTx });
+    return result.encodedTx?.value;
+  };
+
+  // A zero-value call reverts on a deposit forwarder that sweeps its balance
+  // (OK-68414) and is priced lower than a value transfer on some chains.
+  it.each(['0x1', '0x1bc16d674ec80000', '1000000000000000000'])(
+    'estimates a transfer of %s with one wei instead of zero',
+    async (value) => {
+      expect(await estimateValue({ ...baseEncodedTx, value })).toBe('0x1');
+    },
+  );
+
+  it.each(['0x0', '0x', '0', '0x00'])(
+    'keeps a transfer of %s at zero value',
+    async (value) => {
+      expect(await estimateValue({ ...baseEncodedTx, value })).toBe('0x0');
+    },
+  );
+
+  it('keeps the real value of a contract call', async () => {
+    expect(
+      await estimateValue({
+        ...baseEncodedTx,
+        data: '0xd0e30db0',
+        value: '0x1bc16d674ec80000',
+      }),
+    ).toBe('0x1bc16d674ec80000');
+  });
+
+  it('keeps one wei for a zero-value transfer on Filecoin EVM', async () => {
+    expect(await estimateValue(baseEncodedTx, presetNetworksMap.fevm.id)).toBe(
+      '0x1',
+    );
+  });
+});
+
 // OK-67032: an access list is part of the signed bytes, so fee estimation
 // and replacement must describe the same transaction that gets signed.
 describe('EvmVault access list', () => {
@@ -776,4 +824,51 @@ describe('EvmVault access list', () => {
       expect(replacement).not.toHaveProperty('accessList');
     });
   });
+});
+
+describe('EvmVault native transfer hex data', () => {
+  const from = '0x1111111111111111111111111111111111111111';
+  const to = '0x2222222222222222222222222222222222222222';
+
+  const buildNativeTransfer = async (hexData?: string) => {
+    const vault = buildVault();
+    jest.spyOn(vault, 'getNetwork').mockResolvedValue(presetNetworksMap.base);
+    return vault.buildEncodedTx({
+      transfersInfo: [
+        {
+          from,
+          to,
+          amount: '0.01',
+          hexData,
+          tokenInfo: {
+            address: '',
+            name: 'Ether',
+            symbol: 'ETH',
+            networkId: presetNetworksMap.base.id,
+            decimals: 18,
+            isNative: true,
+          },
+        },
+      ],
+    });
+  };
+
+  it('attaches prefixed whole-byte data as is', async () => {
+    const encodedTx = await buildNativeTransfer('0x363636');
+    expect(encodedTx.data).toBe('0x363636');
+  });
+
+  it.each([undefined, ''])('sends empty data for %p', async (hexData) => {
+    const encodedTx = await buildNativeTransfer(hexData);
+    expect(encodedTx.data).toBe('0x');
+  });
+
+  it.each(['666', 'deadbeef', '0x666', 'hello'])(
+    'refuses %s instead of passing it on or dropping it',
+    async (hexData) => {
+      await expect(buildNativeTransfer(hexData)).rejects.toThrow(
+        'transferInfo.hexData is not a valid hex string',
+      );
+    },
+  );
 });
