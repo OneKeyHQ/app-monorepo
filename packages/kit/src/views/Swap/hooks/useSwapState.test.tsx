@@ -7,10 +7,13 @@ import { createStore } from 'jotai';
 
 import type { IAccountSelectorActiveAccountInfo } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { globalJotaiStorageReadyHandler } from '@onekeyhq/kit-bg/src/states/jotai/jotaiStorage';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { INetworkAccount } from '@onekeyhq/shared/types/account';
 import {
+  EProtocolOfExchange,
   ESwapAlertLevel,
   ESwapDirectionType,
+  ESwapQuoteKind,
   ESwapTabSwitchType,
   type ISwapAlertState,
   type ISwapToken,
@@ -19,15 +22,27 @@ import {
 import {
   ProviderJotaiContextSwap,
   swapAlertsAtom,
+  swapFromTokenAmountAtom,
+  swapQuoteActionLockAtom,
+  swapQuoteEventCompletedAtom,
+  swapQuoteListAtom,
   swapSelectFromTokenAtom,
   swapSelectToTokenAtom,
+  swapSelectedFromTokenBalanceAtom,
+  swapSelectedTokenBalanceMetaAtom,
   swapStockSelectedFromTokenBalanceAtom,
+  swapToTokenAmountAtom,
   swapTypeSwitchAtom,
 } from '../../../states/jotai/contexts/swap/atoms';
+import {
+  buildSwapBalanceAccountIdentity,
+  buildSwapBalanceOwner,
+} from '../utils/swapBalanceOwnerUtils';
 
 import { useSwapActionState } from './useSwapState';
 
 import type { useSwapAddressInfo } from './useSwapAccount';
+import type { IXmrSwapPaymentStatus } from './useSwapXmrPaymentCheck';
 
 type ISwapAddressInfo = ReturnType<typeof useSwapAddressInfo>;
 type IUnsupportedContext = NonNullable<
@@ -213,6 +228,98 @@ beforeEach(() => {
     validationScopeKey: '',
   };
 });
+
+it.each<{
+  balance: string;
+  paymentStatus?: IXmrSwapPaymentStatus;
+  label: ETranslations;
+  disabled: boolean;
+}>([
+  {
+    balance: '0.1618',
+    label: ETranslations.swap_page_toast_insufficient_balance_title,
+    disabled: true,
+  },
+  {
+    balance: '0.16182025',
+    paymentStatus: 'checking',
+    label: ETranslations.global_review,
+    disabled: true,
+  },
+  {
+    balance: '0.16182025',
+    paymentStatus: 'insufficient',
+    label: ETranslations.swap_page_toast_insufficient_balance_title,
+    disabled: true,
+  },
+  {
+    balance: '0.16182025',
+    paymentStatus: 'sufficient',
+    label: ETranslations.global_review,
+    disabled: false,
+  },
+])(
+  'sets the XMR action for balance $balance and payment status $paymentStatus',
+  ({ balance, paymentStatus, label, disabled }) => {
+    const { store, Wrapper } = createWrapper();
+    const xmrToken: ISwapToken = {
+      networkId: 'xmr--0',
+      contractAddress: '',
+      isNative: true,
+      decimals: 12,
+      symbol: 'XMR',
+    };
+    mockFromAddressInfo = {
+      ...mockFromAddressInfo,
+      networkId: xmrToken.networkId,
+    };
+    store.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
+    store.set(swapSelectFromTokenAtom(), xmrToken);
+    store.set(swapSelectToTokenAtom(), payToken);
+    store.set(swapFromTokenAmountAtom(), { value: '0.1618', isInput: true });
+    store.set(swapToTokenAmountAtom(), { value: '10', isInput: false });
+    store.set(swapQuoteActionLockAtom(), {
+      actionLock: false,
+      type: ESwapTabSwitchType.SWAP,
+      fromToken: xmrToken,
+      toToken: payToken,
+      fromTokenAmount: '0.1618',
+      accountId: fromAccountInfo.account?.id,
+      address: mockFromAddressInfo.address,
+      receivingAddress: mockToAddressInfo.address,
+    });
+    store.set(swapQuoteListAtom(), [
+      {
+        protocol: EProtocolOfExchange.SWAP,
+        kind: ESwapQuoteKind.SELL,
+        fromTokenInfo: xmrToken,
+        toTokenInfo: payToken,
+        fromAmount: '0.1618',
+        toAmount: '10',
+        info: { provider: 'SwapChangelly', providerName: 'Changelly' },
+      },
+    ]);
+    store.set(swapQuoteEventCompletedAtom(), true);
+    store.set(swapSelectedFromTokenBalanceAtom(), balance);
+    store.set(swapSelectedTokenBalanceMetaAtom(), (meta) => ({
+      ...meta,
+      from: {
+        ...buildSwapBalanceOwner({
+          token: xmrToken,
+          accountAddress: mockFromAddressInfo.address,
+          accountIdentity: buildSwapBalanceAccountIdentity(fromAccountInfo),
+        }),
+        unverified: false,
+      },
+    }));
+
+    const { result } = renderHook(() => useSwapActionState(paymentStatus), {
+      wrapper: Wrapper,
+    });
+    expect(result.current.label).toBe(label);
+    expect(result.current.disabled).toBe(disabled);
+  },
+);
 
 describe('useSwapActionState zero-balance deposit gate', () => {
   it.each([ESwapDirectionType.FROM, ESwapDirectionType.TO])(

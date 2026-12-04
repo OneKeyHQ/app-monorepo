@@ -44,6 +44,7 @@ import SwapQuoteResult from './SwapQuoteResult';
 import { SwapQuoteStockMarketStatusAlert } from './SwapQuoteStockMarketStatusAlert';
 import SwapTipsContainer from './SwapTipsContainer';
 
+import type { IXmrSwapPaymentStatus } from '../../hooks/useSwapXmrPaymentCheck';
 import type { ScrollViewInstance } from 'react-native';
 import type { KeyboardAwareScrollViewRef } from 'react-native-keyboard-controller';
 
@@ -56,6 +57,7 @@ interface ISwapOldSwapBridgeLimitContainerProps {
   onBalanceMaxPress: () => void;
   onPreSwap: () => void;
   privacyRegion: IPrivacyRegionCheck;
+  xmrPaymentStatus?: IXmrSwapPaymentStatus;
   onToAnotherAddressModal: () => void;
   onOpenProviderList: () => void;
   refreshAction: () => void;
@@ -95,6 +97,7 @@ const SwapOldSwapBridgeLimitContainer = ({
   onBalanceMaxPress,
   onPreSwap,
   privacyRegion,
+  xmrPaymentStatus,
   onToAnotherAddressModal,
   onOpenProviderList,
   refreshAction,
@@ -195,6 +198,7 @@ const SwapOldSwapBridgeLimitContainer = ({
       <SwapActionsState
         onPreSwap={onPreSwap}
         privacyRegion={privacyRegion}
+        xmrPaymentStatus={xmrPaymentStatus}
         onOpenRecipientAddress={onToAnotherAddressModal}
         onSelectPercentageStage={onSelectPercentageStage}
       />
@@ -267,6 +271,7 @@ const SwapOldSwapBridgeLimitContainer = ({
         <SwapActionsState
           onPreSwap={onPreSwap}
           privacyRegion={privacyRegion}
+          xmrPaymentStatus={xmrPaymentStatus}
           onOpenRecipientAddress={onToAnotherAddressModal}
           onSelectPercentageStage={onSelectPercentageStage}
         />
@@ -381,6 +386,7 @@ const SwapOldSwapBridgeLimitContainer = ({
             <SwapActionsState
               onPreSwap={onPreSwap}
               privacyRegion={privacyRegion}
+              xmrPaymentStatus={xmrPaymentStatus}
               onOpenRecipientAddress={onToAnotherAddressModal}
               onSelectPercentageStage={onSelectPercentageStage}
             />

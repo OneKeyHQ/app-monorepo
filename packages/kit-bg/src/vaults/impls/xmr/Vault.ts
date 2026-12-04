@@ -429,7 +429,7 @@ export default class Vault extends VaultBase {
     };
   }
 
-  async previewSwapMaxAmount(fromAddress: string): Promise<string> {
+  private async getSwapPreviewAddress(fromAddress: string): Promise<string> {
     await ensureLocalWalletPrivacyAvailable(this);
     const address = await this.getAccountAddress();
     if (address !== fromAddress) {
@@ -442,23 +442,30 @@ export default class Vault extends VaultBase {
         localWalletText(ETranslations.privacy_error_pending_send__msg),
       );
     }
+    return address;
+  }
 
-    // Use a local recipient for fee sizing before there is a provider order.
-    // The runtime only selects outputs with key images. Keep the preview
-    // free of password prompts, device calls and any unsigned plan in the UI.
+  private async previewSwapPayment(
+    fromAddress: string,
+    amountAtomic: string,
+    isMaxSend: boolean,
+  ) {
+    const address = await this.getSwapPreviewAddress(fromAddress);
+    // A self recipient sizes the fee before there is a provider order.
+    // Skip key image sync so a preview never prompts for keys or a device.
     const preview = await this.xmrPrepareTransaction(
-      {
+      parseXmrSendRequest({
         from: address,
         to: address,
-        amount: '0',
-        amountAtomic: '0',
+        amount: new BigNumber(amountAtomic).shiftedBy(-XMR_DECIMALS).toFixed(),
+        amountAtomic,
         priority: XMR_DEFAULT_FEE_PRIORITY,
-        isMaxSend: true,
-      },
+        isMaxSend,
+      }),
       { syncKeyImages: false },
     );
     if (
-      preview.changeAtomic !== '0' ||
+      (isMaxSend && preview.changeAtomic !== '0') ||
       !new BigNumber(preview.amount).gt(0) ||
       !new BigNumber(preview.feeAtomic ?? NaN).gt(0)
     ) {
@@ -467,6 +474,22 @@ export default class Vault extends VaultBase {
       );
     }
     return preview.amount;
+  }
+
+  async previewSwapMaxAmount(fromAddress: string): Promise<string> {
+    return this.previewSwapPayment(fromAddress, '0', true);
+  }
+
+  async checkSwapPaymentWithFee(
+    fromAddress: string,
+    amountAtomic: string,
+  ): Promise<void> {
+    if (amountAtomic === '0') {
+      throw new OneKeyLocalError(
+        localWalletText(ETranslations.send_amount_too_small),
+      );
+    }
+    await this.previewSwapPayment(fromAddress, amountAtomic, false);
   }
 
   // A saved request cannot send until the runtime has applied its scan target.

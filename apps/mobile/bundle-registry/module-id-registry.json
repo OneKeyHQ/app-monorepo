@@ -27880,6 +27880,7 @@
     "packages/kit/src/views/Swap/hooks/useSwapTokens.utils.ts": 16344,
     "packages/kit/src/views/Swap/hooks/useSwapTxHistory.ts": 3460,
     "packages/kit/src/views/Swap/hooks/useSwapXmrBalanceDetails.ts": 17245,
+    "packages/kit/src/views/Swap/hooks/useSwapXmrPaymentCheck.ts": 20200,
     "packages/kit/src/views/Swap/index.tsx": 19106,
     "packages/kit/src/views/Swap/pages/SwapPageContainer.tsx": 10751,
     "packages/kit/src/views/Swap/pages/SwapProviderMirror.tsx": 2897,

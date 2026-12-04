@@ -2475,6 +2475,18 @@ export default class ServiceSwap extends ServiceBase {
     }
   }
 
+  private async getXmrSwapVault(networkId: string, accountId: string) {
+    if (!isXmrSwapNetwork(networkId) || isXmrUnavailableOnWeb(networkId)) {
+      throw new OneKeyLocalError('Unsupported XMR swap route');
+    }
+    const { default: XmrVault } = await import('../vaults/impls/xmr/Vault');
+    const vault = await vaultFactory.getVault({ networkId, accountId });
+    if (!(vault instanceof XmrVault)) {
+      throw new OneKeyLocalError('Unsupported XMR swap account');
+    }
+    return vault;
+  }
+
   @backgroundMethod()
   async previewXmrSwapMaxAmount({
     networkId,
@@ -2485,15 +2497,39 @@ export default class ServiceSwap extends ServiceBase {
     accountId: string;
     fromAddress: string;
   }): Promise<string> {
-    if (!isXmrSwapNetwork(networkId) || isXmrUnavailableOnWeb(networkId)) {
-      throw new OneKeyLocalError('Unsupported XMR swap route');
-    }
-    const { default: XmrVault } = await import('../vaults/impls/xmr/Vault');
-    const vault = await vaultFactory.getVault({ networkId, accountId });
-    if (!(vault instanceof XmrVault)) {
-      throw new OneKeyLocalError('Unsupported XMR swap account');
-    }
+    const vault = await this.getXmrSwapVault(networkId, accountId);
     return vault.previewSwapMaxAmount(fromAddress);
+  }
+
+  @backgroundMethod()
+  async checkXmrSwapPaymentWithFee({
+    networkId,
+    accountId,
+    fromAddress,
+    amountAtomic,
+  }: {
+    networkId: string;
+    accountId: string;
+    fromAddress: string;
+    amountAtomic: string;
+  }): Promise<void> {
+    try {
+      const vault = await this.getXmrSwapVault(networkId, accountId);
+      await vault.checkSwapPaymentWithFee(fromAddress, amountAtomic);
+    } catch (error) {
+      // Only the form can tell if the failed request still owns the input.
+      if (error instanceof OneKeyError) {
+        error.autoToast = false;
+        throw error;
+      }
+      throw new OneKeyLocalError({
+        autoToast: false,
+        key: ETranslations.privacy_error_build_failed__msg,
+        message: appLocale.intl.formatMessage({
+          id: ETranslations.privacy_error_build_failed__msg,
+        }),
+      });
+    }
   }
 
   @backgroundMethod()

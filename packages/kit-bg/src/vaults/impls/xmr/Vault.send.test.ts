@@ -531,6 +531,43 @@ describe('xmr swap: preview Max', () => {
   );
 });
 
+describe('xmr swap: check an exact payment before review', () => {
+  it('prepares the fixed amount without returning a transaction', async () => {
+    const { vault, runtime } = createVault();
+    jest.spyOn(vault, 'xmrHasPendingSend').mockResolvedValue(false);
+    await expect(
+      vault.checkSwapPaymentWithFee(PRIMARY, '970000000'),
+    ).resolves.toBeUndefined();
+    expect(runtime.prepared).toEqual([
+      {
+        maxSend: false,
+        recipientsJson: stringUtils.stableStringify([
+          { address: PRIMARY, amountAtomic: '970000000' },
+        ]),
+      },
+    ]);
+    expect(runtime.verifyTransaction).not.toHaveBeenCalled();
+  });
+
+  it('reports insufficient balance when the exact payment leaves too little for the fee', async () => {
+    const { vault, runtime } = createVault();
+    jest.spyOn(vault, 'xmrHasPendingSend').mockResolvedValue(false);
+    jest.spyOn(runtime, 'prepareTransaction').mockRejectedValue(
+      new Error(
+        JSON.stringify({
+          code: 'TRANSACTION_BUILD_ERROR',
+          params: { reason: 'insufficientUnlockedFunds' },
+        }),
+      ),
+    );
+    await expect(
+      vault.checkSwapPaymentWithFee(PRIMARY, '999999999'),
+    ).rejects.toMatchObject({
+      key: ETranslations.send_error_insufficient_balance,
+    });
+  });
+});
+
 describe('xmr send: broadcast', () => {
   it('refuses a swap whose order expires while the signed transaction is verified', async () => {
     const now = jest.spyOn(Date, 'now').mockReturnValue(1000);
