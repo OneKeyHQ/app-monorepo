@@ -34,6 +34,9 @@ def dependency_inputs(root, ref=None, legacy=False):
     if not legacy:
         patterns.extend([
             ':(glob)**/patches/**',
+            'lavamoat/supply-chain/platform-binaries.json',
+            'apps/desktop/app/.yarnrc.yml', 'apps/desktop/app/yarn.lock',
+            'apps/desktop/app/lavamoat/supply-chain/install-scripts.json',
             'development/lavamoat/supply-chain.cjs',
             'development/lavamoat/supply-chain-plugin.cjs',
             'development/lavamoat/error.cjs',

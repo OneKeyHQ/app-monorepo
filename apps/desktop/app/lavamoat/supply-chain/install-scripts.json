@@ -1,0 +1,110 @@
+{
+  "version": 1,
+  "gitDependencies": [],
+  "packages": [
+    {
+      "resolution": "@onekeyfe/electron-mac-icloud@npm:1.2.6",
+      "version": "1.2.6",
+      "scripts": {
+        "install": "node -e \"if(process.platform === 'darwin') { require('child_process').execSync('node-gyp rebuild', {stdio: 'inherit'}) }\""
+      },
+      "implicitNodeGyp": false,
+      "checksum": "10/e136cddc0aac866ae3edca87e84e5c4b48ccbb776d1da60fb66286297a25303521a1c8fcfce548b783b2d4cf82de428b2c69cc7d850e7926417824af8b0cf370",
+      "allow": true,
+      "reason": "Builds the macOS iCloud native addon."
+    },
+    {
+      "resolution": "@serialport/bindings-cpp@npm:12.0.1",
+      "version": "12.0.1",
+      "scripts": {
+        "install": "node-gyp-build"
+      },
+      "implicitNodeGyp": false,
+      "checksum": "10/095ab46c39458fe3c1698a991907e0f9da268c306b66c9810fe34b6f5c6040b41be51d1a4dfc3a315aee3e12dcc01d47fcc7767574eb97aa5149e5d0d489a8aa",
+      "allow": true,
+      "reason": "Loads or builds serial port bindings for hardware transport."
+    },
+    {
+      "resolution": "@stoprocent/bluetooth-hci-socket@npm:2.2.6",
+      "version": "2.2.6",
+      "scripts": {
+        "install": "node-gyp-build"
+      },
+      "implicitNodeGyp": false,
+      "checksum": null,
+      "allow": true,
+      "reason": "Loads or builds native Bluetooth HCI bindings for hardware transport.",
+      "archiveSha512": "9421020ed313378e883dc3afed7ebeb87eec6e47c0aba7fe55c7214f26037d5d39634a4be0e6cffca2e3da260919b15e9762e6eb96e807c256b701cbe2999f51",
+      "fileHashes": {
+        "FUNDING.yml": "91c72bf5413187255f0bbe296e3ffdbb94727baa20acac4ee458d68e3b0b39ce",
+        "LICENSE": "ed51aa04c897ddff4c8017c734324abaa8b2b9462afbfbaca2f2f5998634a088",
+        "README.md": "93c9aef27b0e0218ec0e777ce733a35343267ccdd041bfe0194c6e1a27055bcd",
+        "binding.gyp": "e1efba87682f1761cb40acdee89200c404a25d26182a6c91edd33529a3a062b0",
+        "examples/le-advertisement-test.js": "2ed35006117e695045002fad0454f036ba3aecb011bfdbc610c4249c0c14463e",
+        "examples/le-connection-test.js": "e8499fed6ed1dfaeb6480e5407d82da4682d5f02ade0f45b14f67513fbb70664",
+        "examples/le-scan-test.js": "11f4c05822a1dce2a74fd877e10a4c68a723d1df8a043ff36e6898dae9c82f5c",
+        "examples/list-devices-test.js": "36c405d23293e793ea5155802ad6650ae84628774e58d98ff0c25346ea61633c",
+        "examples/mgmt-test.js": "5caa06fe441cc3f3faa5be5b3618b744f82ae529732d7a5e55cc39578de47087",
+        "include/BluetoothHciL2Socket.h": "6aed5268584e5f6f4ab0816e4b9b87bd728fe11699f58436d43e0ac20218c7f1",
+        "include/BluetoothHciSocket.h": "d89964aa0681059f431b06846b0aa5633494bacf3ea1fea8fbd5a496e3dbb925",
+        "include/BluetoothStructs.h": "883938a14008a1b014650813150ff47660f8e5f345d726c4e357d9a44acd1bf5",
+        "index.d.ts": "63e0ab99a3b765a76bea5c0bf85f7e1d67a0cb8c34b1889ff12a8a97c153d3e2",
+        "index.js": "9f9c5d6184eb0050f090421af067a2a35ea7127a10f79db1d4cfbd6af8de846b",
+        "lib/native.js": "a30c5fc9c56be7d364c3b3822e294c34c351cea837dfb8c061805c2acd8d1b07",
+        "lib/uart.js": "b36032ae373676c716719962d45fe543bc6bd208324b5958c3aba131e751dbd0",
+        "lib/uart/hci-serial-parser.js": "cfeca6b23b78239e45552f15b428f5bfcc85abb01450dba88355a1acdc427549",
+        "lib/unsupported.js": "6d9996331d693c940da693041f27cd734621e711fd4f632fd01bbdb4f48ceaf8",
+        "lib/usb.js": "468fcadc5713ce47dc7e5908909589f6247058e898d7796dd1a8373251ac1199",
+        "package.json": "d6265c98caa4dddb8d7e2a88e34d65d2cd2a0bf8ab158a8fcb98b2649de31f27",
+        "patches/@vweevers+docker-pull+1.1.1.patch": "06e40769eb116ab864474f23e2f719b29c35a6ca5bf2aca99c1aa165bb7479ef",
+        "patches/docker-run+3.1.0.patch": "20c642a4d9da2a6f9e7bc6661f5403f3d3162ab6d379a7b80b0657b8968135f1",
+        "patches/prebuildify-cross+5.1.0.patch": "614349d7a0bd5f8cd6792e75a106f72c9f21f5143331c1c765090f6696fc64be",
+        "prebuilds/android-arm/@stoprocent+bluetooth-hci-socket.armv7.node": "910ba9800a9710460130278f0154b5908053c8575c4e19e816064faf605714d6",
+        "prebuilds/android-arm64/@stoprocent+bluetooth-hci-socket.armv8.node": "90aa802e55eb37bbb1e6d3c2e07a6e55760e1e05a0e1d519376c71e1ee4a95f9",
+        "prebuilds/darwin-x64+arm64/@stoprocent+bluetooth-hci-socket.node": "bcb7db99cd5d11ded838b0f010c37e1eb8b0f8836bd5075951c89b9bed7990e9",
+        "prebuilds/linux-arm/@stoprocent+bluetooth-hci-socket.armv6.node": "3183f87430495b51abe473c7d1f41d882f9f76ca910f1827f62882cf2260adf0",
+        "prebuilds/linux-arm/@stoprocent+bluetooth-hci-socket.armv7.node": "45d19f8a18279ec57fa14d9f504523b6bc3ae7516db6cbff4e8c769dbd0032e3",
+        "prebuilds/linux-arm64/@stoprocent+bluetooth-hci-socket.armv8.node": "93a030682830fd1493e38eed20bfa4372c9850e4622a1e1a770613b1119e4229",
+        "prebuilds/linux-x64/@stoprocent+bluetooth-hci-socket.glibc.node": "2e77622136a3ebada61c275868bf320d84002ff12aab6708be1568219f6a4706",
+        "prebuilds/linux-x64/@stoprocent+bluetooth-hci-socket.musl.node": "becbaf12723fa5b39b22d297bc387ab3d082e97e9fd062d857a43adb96856115",
+        "prebuilds/win32-ia32/@stoprocent+bluetooth-hci-socket.node": "1a9595fbf6c8c0bc6a562f46e65038fe34bb763d8b1a38133e10ed4b85897ff6",
+        "prebuilds/win32-x64/@stoprocent+bluetooth-hci-socket.node": "482bad91b1ad50f9a0bf92a531db17a8efc8fbe039288ce121bfcad2128a6540",
+        "src/BluetoothHciL2Socket.cpp": "f6b8c8adb7b62734d51d140c4483a0a6ede5d63d8d25e6c98c79afca9df24d23",
+        "src/BluetoothHciSocket.cpp": "45aeb890150e4b2281367f507489dee9befedd062f5a5ba5c9ec1e30a67aca57"
+      }
+    },
+    {
+      "resolution": "@stoprocent/noble@npm:2.3.16",
+      "version": "2.3.16",
+      "scripts": {
+        "install": "node-gyp-build"
+      },
+      "implicitNodeGyp": false,
+      "checksum": "10/59e9a3c5abeb9fbc3efbbb3bf12ca282810e8aeaf8ca6a5921cb01dc4d027436c0fc99a63cee126ec461c2ab1cfef629acdfb03e419d42ee8b74d98d4a47b163",
+      "allow": true,
+      "reason": "Loads or builds native BLE bindings for hardware transport."
+    },
+    {
+      "resolution": "electron-check-biometric-auth-changed@npm:1.0.0",
+      "version": "1.0.0",
+      "scripts": {
+        "install": "node -e \"if(process.platform === 'darwin') { require('child_process').execSync('node-gyp rebuild', {stdio: 'inherit'}) }\""
+      },
+      "implicitNodeGyp": false,
+      "checksum": "10/f354e80c6b996c152d61484ef9e9be23ecb2fa23cd1f69dd2d1da745c8647efaf733262004af03d7345981848752a3620ddc94a7a69a4254c7098f22e43bde90",
+      "allow": true,
+      "reason": "Builds the macOS biometric state addon."
+    },
+    {
+      "resolution": "usb@npm:2.16.0",
+      "version": "2.16.0",
+      "scripts": {
+        "install": "node-gyp-build"
+      },
+      "implicitNodeGyp": false,
+      "checksum": "10/610a1a06e788c68d53dc839327cfd61ff97d2e42055c424beefeb35675513ced0d3c9d66a21fcc41e343dfe4089cfc44130310d6054cc6f9a0f2bc5262b171aa",
+      "allow": true,
+      "reason": "Loads or builds native USB bindings for hardware transport."
+    }
+  ]
+}

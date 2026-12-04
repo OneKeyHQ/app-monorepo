@@ -37,6 +37,9 @@ on:
       - x
     paths:
       - '**/package.json'
+      - '**/yarn.lock'
+      - '**/.yarnrc.yml'
+      - '**/patches/**'
       - 'yarn.lock'
       - '.yarnrc.yml'
       - '.yarn/releases/**'
@@ -47,6 +50,8 @@ on:
       - 'development/scripts/postinstall.js'
       - 'development/scripts/copy-injected.js'
       - 'development/scripts/web-embed.js'
+      - 'development/lavamoat/**'
+      - '**/lavamoat/supply-chain/**'
       - '.github/scripts/ci-dependencies.py'
       - '.github/actions/install-dependencies/**'
 
@@ -85,7 +90,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          lfs: true  # Enable Git LFS support
+          lfs: true # Enable Git LFS support
 
       # Step 2: Setup Node.js environment and enable Yarn cache
       # This step will:
@@ -97,7 +102,7 @@ jobs:
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: ${{ matrix.node-version }}
-          cache: 'yarn'  # Enable Yarn caching
+          cache: 'yarn' # Enable Yarn caching
           check-latest: true
           registry-url: 'https://npm.pkg.github.com'
           scope: '@onekeyhq'

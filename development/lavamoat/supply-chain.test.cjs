@@ -735,3 +735,34 @@ test('an approved Git selector requires an active locked commit and checksum', (
     /HTTPS and a full commit SHA/,
   );
 });
+
+test('checks the full installed platform distribution before invoking build tools', (t) => {
+  const project = fixture(t);
+  const resolution = '@esbuild/linux-x64@npm:0.27.2';
+  const location = 'node_modules/@esbuild/linux-x64';
+  const directory = path.join(project, location);
+  json(path.join(directory, 'package.json'), { version: '0.27.2' });
+  const binary = path.join(directory, 'esbuild');
+  fs.writeFileSync(binary, 'reviewed fixture bytes');
+  const context = {
+    root: project,
+    resolutions: new Map([[resolution, { version: '0.27.2' }]]),
+    approvals: new Map(),
+    binaryResolutions: new Set([resolution]),
+    binaryDigests: {
+      [resolution]: checker.platformBinaryDigest(directory),
+    },
+    parseSyml: () => ({
+      __metadata: { version: '1' },
+      [resolution]: { locations: [location] },
+    }),
+  };
+  fs.writeFileSync(path.join(project, 'node_modules/.yarn-state.yml'), '');
+  assert.equal(checker.checkInstalled(context).length, 1);
+
+  fs.writeFileSync(binary, 'different fixture bytes');
+  assert.throws(
+    () => checker.checkInstalled(context),
+    /Reviewed platform distribution changed/,
+  );
+});

@@ -18,7 +18,7 @@
     "lavamoat:supply-chain:inventory": "yarn supply-chain inventory",
     "lavamoat:supply-chain:test": "node --test development/lavamoat/supply-chain.test.cjs development/lavamoat/supply-chain-git.test.cjs development/lavamoat/check-install-binaries.test.cjs",
     "lavamoat:git-dependencies:check": "git-safe-dependencies --type=yarn",
-    "lavamoat:supply-chain:binaries": "node development/lavamoat/check-install-binaries.cjs",
+    "lavamoat:supply-chain:binaries": "yarn supply-chain binaries",
     "copy:inject": "node development/scripts/copy-injected.js",
     "fonts:sync": "node development/scripts/fonts-sync.js",
     "app:desktop": "yarn workspace @onekeyhq/desktop start",

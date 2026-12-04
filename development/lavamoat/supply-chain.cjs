@@ -99,6 +99,53 @@ function verifyArchive(archivePath, expectedSha512, resolution) {
   }
 }
 
+function platformBinaryResolutions(resolutions) {
+  const selected = new Set();
+  resolutions.forEach((locked) => {
+    if (!/^(esbuild|@sentry\/cli|@swc\/core)@npm:/.test(locked.resolution))
+      return;
+    for (const [name, meta] of Object.entries(locked.dependenciesMeta || {})) {
+      if (meta.optional && locked.dependencies?.[name]) {
+        const resolution = `${name}@${locked.dependencies[name]}`;
+        // The wrappers lock their optional distributions to exact npm versions.
+        if (!resolutions.has(resolution))
+          fail(`Missing locked platform distribution: ${resolution}`);
+        selected.add(resolution);
+      }
+    }
+  });
+  return selected;
+}
+
+function platformBinaryDigest(directory) {
+  const entries = [];
+  function visit(relative) {
+    for (const entry of fs.readdirSync(path.join(directory, relative), {
+      withFileTypes: true,
+    })) {
+      const name = relative ? `${relative}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        if (name !== 'node_modules') visit(name);
+      } else if (entry.isFile()) {
+        const digest = createHash('sha256')
+          .update(fs.readFileSync(path.join(directory, name)))
+          .digest('hex');
+        entries.push([name, digest]);
+      } else {
+        fail(`Unexpected entry in platform distribution: ${name}`);
+      }
+    }
+  }
+  if (fs.lstatSync(directory).isSymbolicLink())
+    fail(`Unexpected symlink for platform distribution: ${directory}`);
+  visit('');
+  entries.sort(([a], [b]) => {
+    if (a === b) return 0;
+    return a < b ? -1 : 1;
+  });
+  return createHash('sha256').update(JSON.stringify(entries)).digest('hex');
+}
+
 function loadContext(root, parseSyml, workspaces = [root]) {
   const manifest = readJson(path.join(root, 'package.json'));
   const policy = readJson(path.join(root, POLICY_PATH));
@@ -109,6 +156,21 @@ function loadContext(root, parseSyml, workspaces = [root]) {
   const resolutions = new Map();
   for (const [key, value] of Object.entries(lock)) {
     if (key !== '__metadata') resolutions.set(value.resolution, value);
+  }
+  const binaryResolutions = platformBinaryResolutions(resolutions);
+  const binaryDigests = binaryResolutions.size
+    ? readJson(
+        path.resolve(
+          __dirname,
+          '../../lavamoat/supply-chain/platform-binaries.json',
+        ),
+      )
+    : {};
+  for (const resolution of binaryResolutions) {
+    if (!/^[a-f0-9]{64}$/.test(binaryDigests[resolution] || ''))
+      fail(
+        `Review the published platform distribution before install: ${resolution}`,
+      );
   }
   const approvals = new Map();
   for (const entry of policy.packages) {
@@ -171,6 +233,8 @@ function loadContext(root, parseSyml, workspaces = [root]) {
     manifest,
     resolutions,
     approvals,
+    binaryResolutions,
+    binaryDigests,
     parseSyml,
     workspaces,
     gitDependencies: policy.gitDependencies || [],
@@ -366,6 +430,13 @@ function readInstalled(context, targetDirectory, options = {}) {
 }
 
 function verifyEntry(context, actual, executing = false) {
+  if (
+    context.binaryResolutions?.has(actual.resolution) &&
+    platformBinaryDigest(actual.directory) !==
+      context.binaryDigests[actual.resolution]
+  ) {
+    fail(`Reviewed platform distribution changed: ${actual.resolution}`);
+  }
   const entry = context.approvals.get(actual.resolution);
   if (!Object.keys(actual.scripts).length && !entry) return;
   if (!entry)
@@ -476,6 +547,7 @@ module.exports = {
   loadContext,
   normalizeLocator,
   publishedFileHashes,
+  platformBinaryDigest,
   readInstalled,
   verifyArchive,
 };

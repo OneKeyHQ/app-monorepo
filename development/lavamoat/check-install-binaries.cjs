@@ -6,14 +6,8 @@ const fs = require('node:fs');
 const { createRequire } = require('node:module');
 const path = require('node:path');
 
-const { parse } = require('yaml');
-
-const checker = require('./supply-chain.cjs');
-
-const root = path.resolve(__dirname, '../..');
 function run(args, executable = process.execPath) {
   const result = spawnSync(executable, args, {
-    cwd: root,
     env: {
       ...process.env,
       // Verify the locked platform packages independently of local overrides.
@@ -73,84 +67,10 @@ function checkEsbuild(directory, version) {
   );
 }
 
-function resolveYarnEntry() {
-  const yarnRcPath = path.join(root, '.yarnrc.yml');
-  if (fs.existsSync(yarnRcPath)) {
-    const yarnRc = parse(fs.readFileSync(yarnRcPath, 'utf8')) || {};
-    if (typeof yarnRc.yarnPath === 'string' && yarnRc.yarnPath.trim()) {
-      const configured = path.resolve(root, yarnRc.yarnPath.trim());
-      if (fs.existsSync(configured)) return configured;
-    }
-  }
-  const execPath = process.env.npm_execpath;
-  if (execPath && /\.[cm]?js$/i.test(execPath) && fs.existsSync(execPath)) {
-    return execPath;
-  }
-  return null;
-}
-
-function runYarn(args) {
-  const yarnEntry = resolveYarnEntry();
-  if (yarnEntry) {
-    return run([yarnEntry, ...args]);
-  }
-  return run(args, 'yarn');
-}
-
-function getYarnCacheDirectories() {
-  const directories = [];
-  if (process.env.YARN_CACHE_FOLDER) {
-    directories.push(process.env.YARN_CACHE_FOLDER);
-  }
-  for (const key of ['cacheFolder', 'globalFolder']) {
-    try {
-      const value = runYarn(['config', 'get', key])
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .filter(Boolean)
-        .at(-1);
-      if (value) {
-        directories.push(
-          key === 'globalFolder' ? path.join(value, 'cache') : value,
-        );
-      }
-    } catch {
-      // Fall back to remaining configured cache directories.
-    }
-  }
-  directories.push(path.join(root, '.yarn/cache'));
-  return [...new Set(directories)].filter((dir) => fs.existsSync(dir));
-}
-
-function attachArchiveResolver(context) {
-  let cacheDirectories = null;
-  context.resolveArchivePath = (resolution) => {
-    const separator = resolution.lastIndexOf('@');
-    if (separator <= 0) return null;
-    const ident = resolution.slice(0, separator).replaceAll('/', '-');
-    const reference = resolution.slice(separator + 1).replaceAll(':', '-');
-    const prefix = `${ident}-${reference}-`;
-    if (cacheDirectories === null) {
-      cacheDirectories = getYarnCacheDirectories();
-    }
-    for (const directory of cacheDirectories) {
-      const match = fs
-        .readdirSync(directory)
-        .find((entry) => entry.startsWith(prefix) && entry.endsWith('.zip'));
-      if (match) return path.join(directory, match);
-    }
-    return null;
-  };
-}
-
-function main() {
-  const context = checker.loadContext(root, parse);
-  attachArchiveResolver(context);
-  const binaries = checker
-    .checkInstalled(context)
-    .filter(({ resolution }) =>
-      /^esbuild@npm:|^@sentry\/cli@npm:/.test(resolution),
-    );
+function checkBinaries(context, installed) {
+  const binaries = installed.filter(({ resolution }) =>
+    /^esbuild@npm:|^@sentry\/cli@npm:/.test(resolution),
+  );
   assert.ok(binaries.length, 'No installed build-tool binaries found');
   for (const { directory, resolution, version } of binaries) {
     assert.equal(
@@ -179,11 +99,9 @@ function main() {
       );
     }
     console.log(
-      `Verified locked binary and API: ${resolution} (${path.relative(root, directory)})`,
+      `Verified locked binary and API: ${resolution} (${path.relative(context.root, directory)})`,
     );
   }
 }
 
-if (require.main === module) main();
-
-module.exports = { checkEsbuild };
+module.exports = { checkBinaries, checkEsbuild };

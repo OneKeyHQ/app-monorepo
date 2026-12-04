@@ -23,8 +23,11 @@ module.exports = {
     function checkerFor(project) {
       const root = npath.fromPortablePath(project.cwd);
       const checkout = path.resolve(root, '../../..');
-      const checkerRoot =
-        root === path.join(checkout, '.github/tools/eas-cli') ? checkout : root;
+      const standaloneProject = [
+        path.join('.github', 'tools', 'eas-cli'),
+        path.join('apps', 'desktop', 'app'),
+      ].some((directory) => root === path.join(checkout, directory));
+      const checkerRoot = standaloneProject ? checkout : root;
       const localRequire = createRequire(
         path.join(checkerRoot, 'package.json'),
       );
@@ -81,6 +84,29 @@ module.exports = {
       }
     }
 
+    class BinariesCommand extends BaseCommand {
+      static paths = [['supply-chain', 'binaries']];
+
+      async execute() {
+        const configuration = await Configuration.find(
+          this.context.cwd,
+          this.context.plugins,
+        );
+        const { project } = await Project.find(configuration, this.context.cwd);
+        const { checker, context } = checkerFor(project);
+        await attachArchiveResolver(project, context);
+        checker.checkConfiguration(context, configuration.get('enableScripts'));
+        const installed = checker.checkInstalled(context);
+        const localRequire = createRequire(
+          path.join(context.root, 'package.json'),
+        );
+        const { checkBinaries } = localRequire(
+          './development/lavamoat/check-install-binaries.cjs',
+        );
+        checkBinaries(context, installed);
+      }
+    }
+
     class InventoryCommand extends BaseCommand {
       static paths = [['supply-chain', 'inventory']];
 
@@ -98,7 +124,7 @@ module.exports = {
     }
 
     return {
-      commands: [CheckCommand, InventoryCommand],
+      commands: [CheckCommand, BinariesCommand, InventoryCommand],
       hooks: {
         validateProject(project) {
           const current = checkerFor(project);
@@ -143,7 +169,10 @@ module.exports = {
             env.npm_package_json,
             env.npm_lifecycle_event,
           );
-          if (env.npm_lifecycle_event === 'setup:dependencies') {
+          if (
+            env.npm_lifecycle_event === 'setup:dependencies' ||
+            env.npm_lifecycle_event === 'patch:runtime-dependencies'
+          ) {
             // Manual setup and after-install use the same full admission gate.
             checker.checkInstalled(context);
           }

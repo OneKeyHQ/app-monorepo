@@ -52,6 +52,15 @@ jobs:
           node -e "require('@swc/core').transformSync('const value = 1;', { jsc: { parser: { syntax: 'ecmascript' } } });"
       - name: Test Git checker compatibility and existing binary installations
         run: node --test development/lavamoat/supply-chain-git.test.cjs development/lavamoat/check-install-binaries.test.cjs
+      - name: Install Linux Desktop native build prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libudev-dev
+      - name: Install and verify Desktop release runtime dependencies
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: yarn workspace @onekeyhq/desktop install-app-deps
       - name: Validate standalone release tool install
         if: matrix.os == 'ubuntu-24.04'
         working-directory: .github/tools/eas-cli
