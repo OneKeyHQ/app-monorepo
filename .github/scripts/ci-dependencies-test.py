@@ -194,6 +194,17 @@ class SnapshotTests(unittest.TestCase):
         (self.root / 'apps/web/package.json').write_text('{"name":"changed-workspace"}')
         self.assertNotEqual(key, dependencies.fingerprint(self.root, runtime, compatible=True))
 
+    def test_install_policy_changes_invalidate_compatible_snapshots(self):
+        runtime = {'node': 'v24.21.0'}
+        policy = self.root / 'lavamoat/supply-chain/install-scripts.json'
+        policy.parent.mkdir(parents=True)
+        policy.write_text('{"version":1,"packages":[]}')
+        subprocess.run(['git', 'add', str(policy.relative_to(self.root))],
+                       cwd=self.root, check=True)
+        original = dependencies.fingerprint(self.root, runtime, compatible=True)
+        policy.write_text('{"version":2,"packages":[]}')
+        self.assertNotEqual(original, dependencies.fingerprint(self.root, runtime, compatible=True))
+
     def test_patch_delta_cleans_added_changed_deleted_and_sequenced_packages_only(self):
         (self.root / 'patches/example.patch').unlink()
         before = {}

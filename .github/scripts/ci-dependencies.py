@@ -32,7 +32,13 @@ def dependency_inputs(root, ref=None, legacy=False):
         '.github/scripts/ci-dependencies.py', '.github/actions/install-dependencies',
     ]
     if not legacy:
-        patterns.append(':(glob)**/patches/**')
+        patterns.extend([
+            ':(glob)**/patches/**',
+            'development/lavamoat/supply-chain.cjs',
+            'development/lavamoat/supply-chain-plugin.cjs',
+            'development/lavamoat/error.cjs',
+            'lavamoat/supply-chain/install-scripts.json',
+        ])
     if ref is None:
         names = subprocess.check_output(
             ['git', 'ls-files', '-z', '--', *patterns], cwd=root,

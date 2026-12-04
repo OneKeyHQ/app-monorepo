@@ -13,7 +13,12 @@
   "scripts": {
     "setup:env": "node -e \"const fs=require('fs');if(!fs.existsSync('.env')){if(fs.existsSync('.env.example')){fs.copyFileSync('.env.example','.env')}else{fs.writeFileSync('.env','')}}\"",
     "skills:sync": "node development/scripts/skillshare/install.js",
-    "postinstall": "node development/scripts/postinstall.js",
+    "setup:dependencies": "node development/scripts/postinstall.js",
+    "lavamoat:supply-chain:check": "yarn supply-chain check",
+    "lavamoat:supply-chain:inventory": "yarn supply-chain inventory",
+    "lavamoat:supply-chain:test": "node --test development/lavamoat/supply-chain.test.cjs development/lavamoat/supply-chain-git.test.cjs development/lavamoat/check-install-binaries.test.cjs",
+    "lavamoat:git-dependencies:check": "git-safe-dependencies --type=yarn",
+    "lavamoat:supply-chain:binaries": "node development/lavamoat/check-install-binaries.cjs",
     "copy:inject": "node development/scripts/copy-injected.js",
     "fonts:sync": "node development/scripts/fonts-sync.js",
     "app:desktop": "yarn workspace @onekeyhq/desktop start",
@@ -322,6 +327,7 @@
     "@emurgo/cardano-serialization-lib-nodejs": "13.2.0",
     "@expo/webpack-config": "~19.0.1",
     "@formatjs/icu-messageformat-parser": "2.7.8",
+    "@lavamoat/git-safe-dependencies": "1.0.1",
     "@open-wc/webpack-import-meta-loader": "^0.4.7",
     "@pmmmwh/react-refresh-webpack-plugin": "^0.5.11",
     "@react-native-community/cli": "^18.0.1",
@@ -668,6 +674,90 @@
     "minimatch@^10.0.3": "10.2.6",
     "minimatch@^10.1.1": "10.2.6",
     "source-map-js@^1.2.1": "1.2.2",
-    "image-size@^1.0.2": "2.0.4"
+    "image-size@^1.0.2": "2.0.4",
+    "@lavamoat/git-safe-dependencies/js-yaml": "4.3.2"
+  },
+  "dependenciesMeta": {
+    "@onekeyfe/electron-mac-icloud@1.2.6": {
+      "built": true
+    },
+    "@reown/appkit@1.8.9": {
+      "built": false
+    },
+    "@serialport/bindings-cpp@12.0.1": {
+      "built": true
+    },
+    "@stoprocent/bluetooth-hci-socket@2.2.5": {
+      "built": true
+    },
+    "@stoprocent/noble@2.3.16": {
+      "built": true
+    },
+    "@swc/core@1.7.6": {
+      "built": false
+    },
+    "bigint-buffer@1.1.5": {
+      "built": true
+    },
+    "blake-hash@2.0.0": {
+      "built": true
+    },
+    "bufferutil@4.0.8": {
+      "built": true
+    },
+    "core-js@2.6.12": {
+      "built": false
+    },
+    "core-js@3.49.0": {
+      "built": false
+    },
+    "core-js-pure@3.34.0": {
+      "built": false
+    },
+    "detox@20.46.3": {
+      "built": true
+    },
+    "dtrace-provider@0.8.8": {
+      "built": false
+    },
+    "electron-check-biometric-auth-changed@1.0.0": {
+      "built": true
+    },
+    "es5-ext@0.10.64": {
+      "built": false
+    },
+    "keccak@1.4.0": {
+      "built": true
+    },
+    "keccak@2.1.0": {
+      "built": true
+    },
+    "keccak@3.0.4": {
+      "built": true
+    },
+    "react-native-video@7.0.0-beta.11": {
+      "built": false
+    },
+    "realm@20.2.0": {
+      "built": false
+    },
+    "secp256k1@3.8.1": {
+      "built": true
+    },
+    "secp256k1@4.0.4": {
+      "built": true
+    },
+    "secp256k1@5.0.1": {
+      "built": true
+    },
+    "tiny-secp256k1@1.1.7": {
+      "built": true
+    },
+    "usb@2.16.0": {
+      "built": true
+    },
+    "utf-8-validate@5.0.10": {
+      "built": true
+    }
   }
 }
