@@ -114,7 +114,10 @@ import type { INumberFormatProps } from '@onekeyhq/shared/src/utils/numberUtils'
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 import { equalsIgnoreCase } from '@onekeyhq/shared/src/utils/stringUtils';
 import { shouldReserveSwapGas } from '@onekeyhq/shared/src/utils/swapEntryUtils';
-import { isXmrSwapNetwork } from '@onekeyhq/shared/src/utils/swapXmrUtils';
+import {
+  isXmrSwapNetwork,
+  isXmrUnavailableOnWeb,
+} from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import {
   checkWrappedTokenPair,
   equalTokenNoCaseSensitive,
@@ -2641,6 +2644,15 @@ const SwapMainLoad = ({
   return pageContent;
 };
 
+function hasUnavailableSwapImport(params?: ISwapInitParams) {
+  return [
+    params?.importNetworkId,
+    params?.importFromToken?.networkId,
+    params?.importToToken?.networkId,
+    params?.marketPresetToken?.networkId,
+  ].some(isXmrUnavailableOnWeb);
+}
+
 const SwapMainLandWithPageType = (props: ISwapMainLoadProps) => {
   const {
     clearInputAmounts,
@@ -2653,8 +2665,12 @@ const SwapMainLandWithPageType = (props: ISwapMainLoadProps) => {
     stockTradeIdentityLoading,
     stockTradeToken,
     storeName: providedStoreName,
-    swapInitParams,
+    swapInitParams: routeSwapInitParams,
   } = props;
+  // The provider can seed route tokens before useSwapInit runs.
+  const swapInitParams = hasUnavailableSwapImport(routeSwapInitParams)
+    ? undefined
+    : routeSwapInitParams;
   const locale = useLocaleVariant().toLowerCase();
   const [historyEntry, setHistoryEntry] = useState<{
     params: ISwapInitParams;
@@ -2709,6 +2725,7 @@ const SwapMainLandWithPageType = (props: ISwapMainLoadProps) => {
   }, []);
   const isTradeAgainAllowed = useCallback(
     (params: ISwapInitParams) =>
+      !hasUnavailableSwapImport(params) &&
       isTradeAgainAllowedInMarketModal(params, tradeAgainSourceRef.current),
     [],
   );
