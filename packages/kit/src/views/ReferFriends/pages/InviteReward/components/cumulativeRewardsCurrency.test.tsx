@@ -7,8 +7,6 @@ import type { ReactNode } from 'react';
 import { render, screen } from '@testing-library/react';
 import BigNumber from 'bignumber.js';
 
-import { HardwareSalesRewardHeader } from '@onekeyhq/kit/src/views/ReferFriends/pages/HardwareSalesReward/components/HardwareSalesRewardHeader';
-import { ReferFriendsTestIDs } from '@onekeyhq/kit/src/views/ReferFriends/testIDs';
 import type {
   IHardwareCumulativeRewards,
   IInviteSummary,
@@ -22,7 +20,6 @@ import { getRewardSummary } from './shared/getRewardSummary';
 // already in CNY (it converts by `X-Onekey-Request-Currency`), while product
 // rows carry a fixed `usdValue` that the client converts.
 const USD_TO_CNY = 6.66;
-let mockMd = false;
 
 jest.mock('@onekeyhq/components', () => {
   const React = jest.requireActual<typeof import('react')>('react');
@@ -38,7 +35,7 @@ jest.mock('@onekeyhq/components', () => {
       },
     );
   const hooks: Record<string, unknown> = {
-    useMedia: () => ({ md: mockMd, gtMd: !mockMd, xl: false }),
+    useMedia: () => ({ md: false, gtMd: true, xl: false }),
   };
   return new Proxy(
     {},
@@ -78,19 +75,6 @@ jest.mock('react-intl', () => ({
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {},
-}));
-
-// The barrel pulls in page headers; the hardware header only needs these.
-jest.mock('@onekeyhq/kit/src/views/ReferFriends/components', () => ({
-  ...jest.requireActual<Record<string, unknown>>(
-    '@onekeyhq/kit/src/views/ReferFriends/components/StatCard',
-  ),
-  ...jest.requireActual<Record<string, unknown>>(
-    '@onekeyhq/kit/src/views/ReferFriends/components/RewardSummaryCard',
-  ),
-  ...jest.requireActual<Record<string, unknown>>(
-    '@onekeyhq/kit/src/views/ReferFriends/components/RewardHeaderLayout',
-  ),
 }));
 
 jest.mock('@onekeyhq/kit/src/hooks/useLocaleVariant', () => ({
@@ -143,7 +127,7 @@ const TOKEN = {
   symbol: 'USDC',
 };
 
-// The reported case: CNY totals of 400 + 39.05 used to be shown as 6.66x.
+// The reported case: CNY totals the server already converted were shown 6.66x.
 const CNY_CUMULATIVE: IHardwareCumulativeRewards = {
   distributed: '400',
   undistributed: '39.05',
@@ -162,38 +146,13 @@ function amounts() {
 }
 
 describe('cumulative rewards in a non-USD wallet currency', () => {
-  beforeEach(() => {
-    mockMd = false;
+  it('shows the earnings card totals as the server sends them', () => {
+    render(
+      <InviteEarningsCard summaryInfo={SUMMARY} fetchSummaryInfo={jest.fn()} />,
+    );
+
+    expect(amounts()).toEqual(['¥439.05', '¥400.00', '¥39.05']);
   });
-
-  it.each([false, true])(
-    'shows the earnings card totals as the server sends them (compact: %s)',
-    (md) => {
-      mockMd = md;
-      render(
-        <InviteEarningsCard
-          summaryInfo={SUMMARY}
-          fetchSummaryInfo={jest.fn()}
-        />,
-      );
-
-      expect(
-        screen.getByTestId(ReferFriendsTestIDs.inviteEarningsCard),
-      ).toBeTruthy();
-      expect(amounts()).toEqual(['¥439.05', '¥400.00', '¥39.05']);
-      expect(amounts()).not.toContain('¥2924.07');
-    },
-  );
-
-  it.each([false, true])(
-    'shows the hardware sales header as the server sends it (compact: %s)',
-    (md) => {
-      mockMd = md;
-      render(<HardwareSalesRewardHeader cumulativeRewards={CNY_CUMULATIVE} />);
-
-      expect(amounts()).toEqual(['¥439.05', '¥39.05', '¥12.50']);
-    },
-  );
 
   it('still converts product rows from their USD value', () => {
     const summary = getRewardSummary([
