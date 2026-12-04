@@ -29,11 +29,13 @@ import type {
 import {
   DUST_SWEEP_BANNER_MIN_COUNT,
   DUST_SWEEP_MAX_THRESHOLD,
+  DUST_SWEEP_THRESHOLDS,
   getDustSweepHiddenThreshold,
   isDustSweepEligibleToken,
 } from '@onekeyhq/kit/src/views/DustSweep/utils/tokenEligibility';
 import {
   useCurrencyPersistAtom,
+  useDustSweepPreferencesAtom,
   useDustSweepPreferencesPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { isAgg } from '@onekeyhq/kit-bg/src/states/jotai/contexts/tokenList/cellsPure/pure';
@@ -68,7 +70,15 @@ export function useDustSweepBannerCount(
   const store = useTokenListContextData().store!;
   const [listStructure] = useListStructureAtom();
   const [riskyFrame] = useRiskyListFrameAtom();
-  const [{ threshold }] = useDustSweepPreferencesPersistAtom();
+  const [legacyPreferences] = useDustSweepPreferencesPersistAtom();
+  const [preferences] = useDustSweepPreferencesAtom();
+  // The banner's count must use the same amount setting as the Dust sweep page:
+  // the new preferences atom, with the legacy persisted preset as a fallback.
+  const threshold =
+    DUST_SWEEP_THRESHOLDS.find(
+      (value) => value === preferences.threshold,
+    ) ??
+    (legacyPreferences.threshold === 100 ? 100 : DUST_SWEEP_THRESHOLDS[0]);
   const [{ currencyMap }] = useCurrencyPersistAtom();
   const ownerKey = useHomeTokenListOwnerKey();
   const {
