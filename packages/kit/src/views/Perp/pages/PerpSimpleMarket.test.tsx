@@ -5,6 +5,7 @@ import type { ComponentProps, PropsWithChildren, ReactNode } from 'react';
 import { act, fireEvent, render, renderHook } from '@testing-library/react';
 import { atom, createStore } from 'jotai';
 
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 import type { IPerpsAssetPosition } from '@onekeyhq/shared/types/hyperliquid';
 
@@ -41,6 +42,7 @@ const positionItem: IPerpsAssetPosition = {
   },
 };
 let positions: IPerpsAssetPosition[] = [];
+let focused = true;
 const liveQuote = { midPrice: '120', isValid: true };
 const assetCtx = { markPrice: '120', change24h: '20', change24hPercent: 20 };
 let positionOwner = 'account-a';
@@ -56,6 +58,7 @@ const navigation = {
   popStack: jest.fn(),
 };
 const marketSettings = { mobileTradingMode: 'simple' };
+const pageDialog = { show: jest.fn() };
 const persistedMode = jest.fn(async () => marketSettings);
 const theme = {
   bgSubdued: { val: 'white' },
@@ -110,7 +113,7 @@ const mocks = {
   '@react-navigation/native': {
     useRoute: () => route,
     useNavigation: () => navigation,
-    useIsFocused: () => true,
+    useIsFocused: () => focused,
   },
   '@onekeyfe/react-native-native-overlay': {
     useOverlayPageScope: () => ({}),
@@ -123,7 +126,7 @@ const mocks = {
     DashText: Box,
     IconButton: Box,
     Tooltip: Empty,
-    useInPageDialog: () => ({}),
+    useInPageDialog: () => pageDialog,
     Dialog: {
       show: (params: { renderContent: ReactNode; onClose: () => void }) => {
         closeContent = params.renderContent;
@@ -279,7 +282,6 @@ const mocks = {
     AggressiveLimitPriceWarning: Empty,
   },
   '../components/OrderInfoPanel/AddPositionModal': {},
-  '../components/OrderInfoPanel/AdjustPositionMarginModal': {},
   '../components/OrderInfoPanel/SetTpslModal': {},
   '../components/OrderInfoPanel/ReversePositionModal': {},
   '../components/OrderInfoPanel/Components/PositionFundingDetails': {
@@ -295,8 +297,10 @@ const mocks = {
   '../components/OrderInfoPanel/hooks/useOpenOrderActions': {
     useOpenOrderActions: () => ({}),
   },
-  '../components/Simple/SimpleOrderBook': {
-    SimpleOrderBook: Empty,
+  '../components/PerpOrderBook': {
+    PerpOrderBook: ({ summaryMode }: { summaryMode?: string }) => (
+      <div data-testid="book-summary">{summaryMode}</div>
+    ),
   },
   '../components/Simple/SimpleTradeHistory': {
     SimpleTradeHistory: Empty,
@@ -333,6 +337,12 @@ it('shows the position in both the card and footer with assets hidden on home', 
     expect(
       view.getByTestId('perps-simple-position-margin').textContent,
     ).toContain('2.21');
+    fireEvent.click(view.getByTestId('perps-simple-position-margin'));
+    expect(pageDialog.show).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: ETranslations.perp_trading_adjust_margin,
+      }),
+    );
     expect(
       view
         .getByTestId('perps-simple-position-share-BTC')
@@ -341,6 +351,33 @@ it('shows the position in both the card and footer with assets hidden on home', 
   } finally {
     appLocale.setLocale(locale, messages);
     positions = [];
+  }
+});
+
+it('preserves the order book across focus changes and hides data for another market', () => {
+  const view = render(<PerpSimpleMarket />);
+  const card = view.getByTestId('perps-simple-order-book');
+  const summary = view.getByTestId('book-summary');
+  try {
+    focused = false;
+    view.rerender(<PerpSimpleMarket />);
+    expect(view.getByTestId('perps-simple-order-book')).toBe(card);
+    expect(view.getByTestId('book-summary')).toBe(summary);
+    expect(summary.textContent).toBe('paused');
+
+    focused = true;
+    view.rerender(<PerpSimpleMarket />);
+    expect(view.getByTestId('book-summary')).toBe(summary);
+    expect(summary.textContent).toBe('live');
+
+    instrument.coin = 'ETH';
+    view.rerender(<PerpSimpleMarket />);
+    expect(view.getByTestId('perps-simple-order-book')).toBe(card);
+    expect(view.queryByTestId('book-summary')).toBeNull();
+    expect(card.hasAttribute('disabled')).toBe(true);
+  } finally {
+    instrument.coin = 'BTC';
+    focused = true;
   }
 });
 
@@ -407,6 +444,9 @@ it('opens the long and short order forms in footer order without a position', ()
   const view = render(<PerpSimpleMarket />);
   const long = view.getByTestId('PerpSimpleMarket-3');
   const short = view.getByTestId('PerpSimpleMarket-4');
+  expect(long.parentElement?.previousElementSibling).toBe(
+    view.getByTestId('market-footer-divider'),
+  );
   expect(long.nextElementSibling).toBe(short);
   fireEvent.click(long);
   expect(navigation.push).toHaveBeenLastCalledWith('MobilePerpSimpleOrder', {

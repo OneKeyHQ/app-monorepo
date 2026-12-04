@@ -129,6 +129,7 @@ export function SwapXmrPrivacyNotice({
         <LocalWalletPasswordAlert
           networkId={networkId}
           accountId={accountId}
+          presentation="notice"
           onVerified={() => {
             void run();
             onBalanceVerified?.();
