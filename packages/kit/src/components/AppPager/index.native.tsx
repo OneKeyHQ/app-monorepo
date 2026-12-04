@@ -1,52 +1,77 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
 
 import { View } from 'react-native';
-import { CollapsiblePagerView } from 'react-native-pager-view';
-import { useSharedValue } from 'react-native-reanimated';
+import { CollapsiblePagerView, NativeScroller } from 'react-native-pager-view';
 
 import { useTheme } from '@onekeyhq/components';
-import { useAppPagerController } from '@onekeyhq/kit/src/components/AppPager/useAppPagerController';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
-import {
-  MarketDetailNativeContext,
-  MarketDetailNativePageContext,
-} from './MarketDetailNativeContext';
+import { AppPagerContext, AppPagerPageContext } from './context';
+import { useAppPagerController } from './useAppPagerController';
 
-import type { IMarketDetailPagerProps } from './MarketDetailPager';
+import type { IAppPagerPage, IAppPagerProps } from './types';
 
-function MarketDetailPage({
-  pageKey,
+export type { IAppPagerProps } from './types';
+
+function AppPagerPage({
+  page,
   isFocused,
-  children,
+  disableVerticalScroll,
+  renderSubHeader,
 }: {
-  pageKey: string;
+  page: IAppPagerPage;
   isFocused: boolean;
-  children: ReactNode;
+  disableVerticalScroll?: boolean;
+  renderSubHeader?: IAppPagerProps['renderSubHeader'];
 }) {
-  const scrollY = useSharedValue(0);
   const value = useMemo(
-    () => ({ key: pageKey, isFocused, scrollY }),
-    [pageKey, isFocused, scrollY],
+    () => ({ key: page.key, name: page.name, isFocused }),
+    [page.key, page.name, isFocused],
+  );
+  const content = (
+    <>
+      {isFocused ? renderSubHeader?.() : null}
+      {page.children}
+    </>
   );
   return (
-    <MarketDetailNativePageContext.Provider value={value}>
-      {children}
-    </MarketDetailNativePageContext.Provider>
+    <AppPagerPageContext.Provider value={value}>
+      {page.nativeOwnsScroll ? (
+        content
+      ) : (
+        <NativeScroller
+          pagerScrollKey={page.key}
+          scrollEnabled={!disableVerticalScroll}
+          style={{ flex: 1 }}
+        >
+          {content}
+        </NativeScroller>
+      )}
+    </AppPagerPageContext.Provider>
   );
 }
 
-export function MarketDetailPager({
-  children,
+export function AppPager({
+  ref,
+  pages,
   initialTabName,
   renderHeader,
   renderTabBar,
+  renderSubHeader,
   onTabChange,
-  scrollEnabled = true,
+  onIndexChange,
+  disableScroll,
+  disableVerticalScroll,
+  animationEnabled = true,
+  isRouteFocused = true,
   initialHeaderHeight,
   initialStickyHeaderHeight,
   getStickyHeaderHeight,
-}: IMarketDetailPagerProps) {
+  nativeTabBar,
+  onNativeTabPress,
+  onNativeToolbarPress,
+  testID,
+}: IAppPagerProps) {
   const pagerRef = useRef<CollapsiblePagerView>(null);
   const [headerHeight, setHeaderHeight] = useState<number | null>(null);
   const [measuredStickyHeaderHeight, setMeasuredStickyHeaderHeight] = useState<
@@ -54,14 +79,6 @@ export function MarketDetailPager({
   >(null);
   const [hasViewport, setHasViewport] = useState(false);
   const theme = useTheme();
-  const pages = useMemo(
-    () =>
-      children.map((tab) => ({
-        key: String(tab.key),
-        name: tab.props.name,
-      })),
-    [children],
-  );
   const followsPageScroll = useRef(true);
   const onBeforeCommand = useCallback((_index: number, animated: boolean) => {
     followsPageScroll.current = animated;
@@ -70,27 +87,39 @@ export function MarketDetailPager({
     pages,
     pagerRef,
     initialTabName,
+    ref,
+    animationEnabled,
     onSelectionChange: onTabChange,
     onBeforeCommand,
   });
+  const nativeTabBarHeight = nativeTabBar?.items.length
+    ? (nativeTabBar.style?.height ?? 44)
+    : 0;
   const stickyHeaderHeight =
     getStickyHeaderHeight?.(pages[controller.selectedIndex]?.key ?? '') ??
-    measuredStickyHeaderHeight;
+    (renderTabBar ? measuredStickyHeaderHeight : nativeTabBarHeight);
+  const resolvedHeaderHeight = renderHeader ? headerHeight : 0;
   const isLayoutReady =
-    hasViewport && headerHeight !== null && stickyHeaderHeight !== null;
+    hasViewport && resolvedHeaderHeight !== null && stickyHeaderHeight !== null;
+  // Android uses scrollEnabled only for horizontal paging.
+  const nativeSmoothHeaderScrollEnabled =
+    isLayoutReady && (!platformEnv.isNativeAndroid || !disableVerticalScroll);
   const canShowInitialLayout =
     initialHeaderHeight !== undefined &&
     initialStickyHeaderHeight !== undefined;
   const isVisible = canShowInitialLayout || isLayoutReady;
+  const scrollToTop = useCallback(() => {
+    pagerRef.current?.scrollToPageTop({ animated: false });
+  }, []);
   const context = useMemo(
-    () => ({ focusedName: controller.focusedName }),
-    [controller.focusedName],
+    () => ({ focusedName: controller.focusedName, scrollToTop }),
+    [controller.focusedName, scrollToTop],
   );
 
   return (
-    <MarketDetailNativeContext.Provider value={context}>
+    <AppPagerContext.Provider value={context}>
       <View
-        testID="market-detail-native-pager-container"
+        testID={testID ? `${testID}-container` : undefined}
         style={{ flex: 1, backgroundColor: theme.bgApp.val }}
         onLayout={({ nativeEvent }) => {
           if (nativeEvent.layout.width > 0 && nativeEvent.layout.height > 0)
@@ -99,7 +128,7 @@ export function MarketDetailPager({
       >
         <CollapsiblePagerView
           ref={pagerRef}
-          testID="market-detail-native-pager"
+          testID={testID}
           style={{
             flex: 1,
             backgroundColor: theme.bgApp.val,
@@ -108,10 +137,10 @@ export function MarketDetailPager({
           pointerEvents={isVisible ? 'auto' : 'none'}
           accessibilityElementsHidden={!isVisible}
           initialPage={controller.initialIndex}
-          scrollEnabled={scrollEnabled}
+          scrollEnabled={animationEnabled && !disableScroll}
           nestedScrollEnabled
-          nativeSmoothHeaderScrollEnabled={isLayoutReady}
-          headerHeight={headerHeight ?? initialHeaderHeight ?? 1}
+          nativeSmoothHeaderScrollEnabled={nativeSmoothHeaderScrollEnabled}
+          headerHeight={resolvedHeaderHeight ?? initialHeaderHeight ?? 1}
           stickyHeaderHeight={
             stickyHeaderHeight ?? initialStickyHeaderHeight ?? 44
           }
@@ -120,11 +149,14 @@ export function MarketDetailPager({
               ? pages.map((page) => getStickyHeaderHeight(page.key))
               : undefined
           }
-          pageRetentionDistance={children.length}
-          offscreenPageLimit={Math.max(1, children.length - 1)}
+          pageRetentionDistance={pages.length}
+          offscreenPageLimit={Math.max(1, pages.length - 1)}
+          nativeTabBar={nativeTabBar}
+          onNativeTabPress={onNativeTabPress}
+          onNativeToolbarPress={onNativeToolbarPress}
           header={
             <View
-              testID="market-detail-native-header"
+              testID={testID?.replace(/-pager$/, '-header')}
               collapsable={false}
               // Measure intrinsic content independently of the pager's reserved slot.
               style={{ position: 'absolute', top: 0, left: 0, right: 0 }}
@@ -133,12 +165,12 @@ export function MarketDetailPager({
                 if (height > 0) setHeaderHeight(height);
               }}
             >
-              {renderHeader()}
+              {renderHeader?.()}
             </View>
           }
           stickyHeader={
             <View
-              testID="market-detail-native-sticky-header"
+              testID={testID?.replace(/-pager$/, '-sticky-header')}
               collapsable={false}
               onLayout={
                 getStickyHeaderHeight
@@ -149,7 +181,7 @@ export function MarketDetailPager({
                     }
               }
             >
-              {renderTabBar({
+              {renderTabBar?.({
                 focusedTab: controller.focusedTab,
                 indexDecimal: controller.indexDecimal,
                 tabNames: pages.map((page) => page.name),
@@ -168,22 +200,24 @@ export function MarketDetailPager({
               followsPageScroll.current = true;
             }
           }}
-          onPageSelected={({ nativeEvent }) =>
-            controller.selectIndex(nativeEvent.position)
-          }
+          onPageSelected={({ nativeEvent }) => {
+            if (!pages[nativeEvent.position]) return;
+            onIndexChange?.(nativeEvent.position);
+            controller.selectIndex(nativeEvent.position);
+          }}
         >
-          {children.map((tab, index) => (
-            <View key={tab.key} collapsable={false} style={{ flex: 1 }}>
-              <MarketDetailPage
-                pageKey={String(tab.key)}
-                isFocused={index === controller.selectedIndex}
-              >
-                {tab.props.children}
-              </MarketDetailPage>
+          {pages.map((page, index) => (
+            <View key={page.key} collapsable={false} style={{ flex: 1 }}>
+              <AppPagerPage
+                page={page}
+                isFocused={isRouteFocused && index === controller.selectedIndex}
+                disableVerticalScroll={disableVerticalScroll}
+                renderSubHeader={renderSubHeader}
+              />
             </View>
           ))}
         </CollapsiblePagerView>
       </View>
-    </MarketDetailNativeContext.Provider>
+    </AppPagerContext.Provider>
   );
 }

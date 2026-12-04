@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ComponentProps, RefObject } from 'react';
 
 import { OVERLAY_WEB_Z_INDEX_BASE } from '@onekeyfe/react-native-native-overlay';
@@ -29,12 +29,11 @@ import type { IMarketAssetDetailData } from '@onekeyhq/shared/types/market';
 import { MARKET_DETAIL_TABS_MIN_HEIGHT } from '../../marketDesktopLayoutConstants';
 import { MarketTestIDs } from '../../testIDs';
 import { useMarketDetailChartAnalytics } from '../../utils/marketDetailAnalytics';
-import { usePortfolioData } from '../components/InformationTabs/components/Portfolio/hooks/usePortfolioData';
-import { useNetworkAccount } from '../components/InformationTabs/hooks/useNetworkAccount';
 import { LazyDesktopMarketTradingView } from '../components/MarketTradingView/LazyMarketTradingView';
 import { MarketChartFullscreenHeader } from '../components/MarketTradingView/MarketChartFullscreenHeader';
 import { useStockDetail } from '../hooks/StockDetailContext';
 import { useMarketDetailDisplayData } from '../hooks/useMarketDetailDisplayData';
+import { useMarketDetailPortfolioData } from '../hooks/useMarketDetailPortfolioData';
 import { useMarketKlineLivePrice } from '../hooks/useMarketKlineLivePrice';
 import { useMarketNativeChartPriceUpdate } from '../hooks/useMarketNativeChartPriceUpdate';
 import { useStockPriceSource } from '../hooks/useStockPriceSource';
@@ -257,22 +256,24 @@ export function DesktopLayout({
     enabled: active !== false && !isStockSharePrice,
   });
 
-  const { networkAccount, accountAddress, xpub } = useNetworkAccount(networkId);
+  const portfolio = useMarketDetailPortfolioData({
+    tokenAddress,
+    networkId,
+    tokenDetail: displayTokenDetail,
+    isStock: Boolean(isStockToken || isStockRoute),
+    useStockVariants: shouldUseStockDesktopLayout,
+  });
+  const {
+    accountAddress,
+    portfolioData,
+    isRefreshing,
+    isPortfolioPending,
+    isPortfolioFailed,
+  } = portfolio;
   const accountMarksContext = useMemo(
     () => ({ accountAddress, networkId, tokenAddress }),
     [accountAddress, networkId, tokenAddress],
   );
-
-  const { portfolioData, isRefreshing, isPortfolioPending, isPortfolioFailed } =
-    usePortfolioData({
-      tokenAddress,
-      networkId,
-      accountAddress: shouldUseStockDesktopLayout ? undefined : accountAddress,
-      accountId: shouldUseStockDesktopLayout ? undefined : networkAccount?.id,
-      tokenDetail: displayTokenDetail,
-      xpub: shouldUseStockDesktopLayout ? undefined : xpub,
-      isStock: Boolean(isStockToken || isStockRoute),
-    });
 
   const isBTCNetwork = networkUtils.isBTCNetwork(networkId);
   const isBTCMainnet = networkUtils.isBTCMainnet(networkId);
@@ -390,6 +391,14 @@ export function DesktopLayout({
     isTerminalStockTradeUnavailable;
 
   const scrollContainerRef = useRef<HTMLElement>(null);
+  const [tokenScrollHost, setTokenScrollHost] = useState<HTMLElement | null>(
+    null,
+  );
+  const attachTokenScrollHost = useCallback((node: unknown) => {
+    const element = node as HTMLElement | null;
+    scrollContainerRef.current = element;
+    setTokenScrollHost(element);
+  }, []);
   // The stock an Overview entry has already placed: its variant resolving
   // afterwards changes networkId / tokenAddress, which must not scroll the
   // page back to the chart. A different stock resets as before.
@@ -688,6 +697,7 @@ export function DesktopLayout({
         style={SCROLL_CONTAINER_STYLE}
       >
         <StockDesktopLayout
+          portfolio={portfolio}
           active={active}
           marketTradingView={marketTradingView}
           swapToken={swapToken}
@@ -743,12 +753,9 @@ export function DesktopLayout({
   }
 
   return (
-    <Stack
-      ref={scrollContainerRef as any}
-      flex={1}
-      style={SCROLL_CONTAINER_STYLE}
-    >
+    <Stack ref={attachTokenScrollHost} flex={1} style={SCROLL_CONTAINER_STYLE}>
       <TokenDesktopLayout
+        accountAddress={accountAddress}
         active={active}
         marketTradingView={marketTradingView}
         swapToken={swapToken}
@@ -768,6 +775,7 @@ export function DesktopLayout({
         disableTrade={shouldDisableTrade}
         onChartSwitch={onChartSwitch}
         onEnterChartFullscreen={handleEnterChartFullscreen}
+        informationTabsScrollHost={tokenScrollHost}
         InformationTabsComponent={LazyDesktopInformationTabs}
       />
     </Stack>
