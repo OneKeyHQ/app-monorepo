@@ -47,6 +47,19 @@ function texts(commands: readonly ITradingViewNativeChartSceneCommand[]) {
   );
 }
 
+/** The filled label rects of a compared symbol: its value or its name. */
+function labelRects(
+  commands: readonly ITradingViewNativeChartSceneCommand[],
+  key: string,
+) {
+  return commands.flatMap((command) =>
+    command.kind === 'rect' &&
+    command.customPaintId === `chart.compare.${key}:fill`
+      ? [command]
+      : [],
+  );
+}
+
 function buildScene(
   options: Partial<Parameters<typeof buildTradingViewNativeChartScene>[0]>,
 ) {
@@ -304,21 +317,127 @@ describe('TradingViewNative compare scene', () => {
     },
   );
 
-  it('draws a symbol on a scale of its own on the left axis', () => {
+  it('draws a symbol on a scale of its own right of the main axis', () => {
     const scene = buildScene({
       comparePriceAxisWidths: [56],
       compareSeries: [
         compareSeries({ key: 'btc', label: 'BTC', mode: 'priceScale' }),
       ],
     });
-    const leftTexts = texts(scene.leftAxisCommands ?? []);
-    expect(leftTexts.length).toBeGreaterThan(1);
+    const axisCommands = scene.compareAxisCommands ?? [];
+    const axisTexts = texts(axisCommands);
+    expect(axisTexts.length).toBeGreaterThan(1);
     // Its last value, on its own column.
-    expect(leftTexts).toContain('13.00');
+    expect(axisTexts).toContain('13.00');
     // The main axis stays in price.
     expect(texts(scene.commands).some((text) => text.endsWith('%'))).toBe(
       false,
     );
+    // Its name ends at the plot's right edge, a pixel off the main axis.
+    const [tag] = labelRects(scene.commands, 'btc');
+    expect(tag.x + tag.width).toBe((scene.layout?.priceAxisX ?? 0) - 1);
+  });
+
+  it('lines up the own scales from the main axis outwards', () => {
+    const scene = buildScene({
+      comparePriceAxisWidths: [56, 40],
+      compareSeries: [
+        compareSeries({ key: 'btc', label: 'BTC', mode: 'priceScale' }),
+        compareSeries({ key: 'sol', label: 'SOL', mode: 'priceScale' }),
+      ],
+      crosshair: { visible: true, x: 200, y: 120 },
+    });
+    const axisCommands = scene.compareAxisCommands ?? [];
+    expect(labelRects(axisCommands, 'btc')).toMatchObject([
+      { width: 56, x: 0 },
+    ]);
+    expect(labelRects(axisCommands, 'sol')).toMatchObject([
+      { width: 40, x: 56 },
+    ]);
+    // The crosshair reads on both scales.
+    expect(
+      axisCommands.flatMap((command) =>
+        command.kind === 'rect' && command.paint === 'crosshairLabelBackground'
+          ? [{ width: command.width, x: command.x }]
+          : [],
+      ),
+    ).toEqual([
+      { width: 56, x: 0 },
+      { width: 40, x: 56 },
+    ]);
+  });
+
+  it('carries the lines at the canvas edge on across the own scales', () => {
+    const options = {
+      comparePriceAxisWidths: [56],
+      compareSeries: [compareSeries({ key: 'btc', mode: 'priceScale' })],
+      subIndicatorPanes: [
+        buildTradingViewNativeComparePane({
+          color: '#3179F5',
+          symbol: {
+            color: '#3179F5',
+            key: 'pane',
+            mode: 'pane',
+            source: {
+              kind: 'hyperliquid',
+              environment: 'mainnet',
+              coin: 'SOL',
+            },
+            symbol: 'SOLUSDC',
+          },
+          title: 'SOLUSDC',
+          values: [10, 11, 12, 13],
+        }),
+      ],
+    } as const;
+    const lines = (scene: ReturnType<typeof buildScene>, x2: number) =>
+      (scene.compareAxisCommands ?? scene.commands).flatMap((command) =>
+        command.kind === 'line' &&
+        command.paint === 'gridSolidLine' &&
+        command.x2 === x2
+          ? [command.y1]
+          : [],
+      );
+    const scene = buildScene({
+      ...options,
+      extendTimeAxisBorderToCanvasEdge: true,
+    });
+    // The time axis border and the pane's divider.
+    expect(lines(scene, 56)).toHaveLength(2);
+    expect(lines(scene, 56).toSorted()).toEqual(
+      lines({ ...scene, compareAxisCommands: undefined }, 800).toSorted(),
+    );
+    expect(lines(buildScene(options), 56)).toEqual([]);
+  });
+
+  it('keeps the name of a symbol on its own scale off the main one', () => {
+    // Both series end in the middle of their scales, at the same height.
+    const scene = buildScene({
+      comparePriceAxisWidths: [56],
+      compareSeries: [
+        compareSeries({
+          key: 'btc',
+          label: 'BTC',
+          mode: 'priceScale',
+          values: [10, 13, 10, 11.5],
+        }),
+      ],
+      mainSeriesLabel: 'MAIN',
+      points: buildPoints([100, 130, 100, 115]),
+    });
+    const tagY = (name: string) =>
+      scene.commands.flatMap((command) =>
+        command.kind === 'text' &&
+        command.font === 'priceAxis' &&
+        command.text === name
+          ? [command.y]
+          : [],
+      )[0];
+    expect(Math.abs(tagY('BTC') - tagY('MAIN'))).toBeGreaterThanOrEqual(20);
+    // The value on its own scale stays beside the name.
+    const [tag] = labelRects(scene.commands, 'btc');
+    const [value] = labelRects(scene.compareAxisCommands ?? [], 'btc');
+    expect(value.y).toBe(tag.y);
   });
 
   it('leaves a hidden symbol in the legend only', () => {

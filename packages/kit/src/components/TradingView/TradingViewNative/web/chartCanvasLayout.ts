@@ -30,7 +30,7 @@ export interface ITradingViewNativeCanvasPriceAxisLabels {
   chartComponentPrice: string;
   /**
    * The widest label of each symbol compared on a price scale of its own; each
-   * gets a column of the left axis.
+   * gets a column right of the main axis.
    */
   compareColumns?: readonly string[];
   currentPrice: string;
@@ -56,8 +56,8 @@ function getWidestDigitText(text: string) {
 const MIN_PLOT_SHARE_BESIDE_COMPARE_SCALES = 0.5;
 
 /**
- * The columns, from the plot outwards, that leave the plot its share of
- * `width`, the width the plot and the left axis split.
+ * The columns, from the main axis outwards, that leave the plot its share of
+ * `width`, the width the plot and the columns split.
  */
 export function fitTradingViewNativeCanvasCompareColumnWidths(
   columnWidths: readonly number[],
@@ -77,7 +77,7 @@ export function fitTradingViewNativeCanvasCompareColumnWidths(
   return fitted;
 }
 
-/** Widths of the left axis's columns, one per symbol on a scale of its own. */
+/** Widths of the columns, one per symbol on a price scale of its own. */
 export function getTradingViewNativeCanvasCompareColumnWidths(
   canvas: HTMLCanvasElement,
   labels: Pick<
