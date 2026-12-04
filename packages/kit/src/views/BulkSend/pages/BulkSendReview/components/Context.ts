@@ -12,6 +12,7 @@ import {
 import type {
   EFeeType,
   ESendFeeStatus,
+  IEstimateFeeParams,
   IFeeSelectorItem,
   IGasEIP1559,
   IGasLegacy,
@@ -38,6 +39,9 @@ export type IBulkSendFeeState = {
   // The replay-only txs the totals were computed without: the fee shown is
   // the one of a retry only while this is the list the page holds
   estimatedReplayOnlyTxUuids?: string[];
+  // What the estimate priced the tx with besides the fee level (the compute
+  // units and base fee of a Solana tx): a fee level change prices it the same
+  estimateFeeParams?: IEstimateFeeParams;
   // Per-tx gas info from batch or per-tx estimation
   perTxFeeInfos?: { gas?: IGasLegacy[]; gasEIP1559?: IGasEIP1559[] }[];
   // ATA rent for Solana SPL token transfers

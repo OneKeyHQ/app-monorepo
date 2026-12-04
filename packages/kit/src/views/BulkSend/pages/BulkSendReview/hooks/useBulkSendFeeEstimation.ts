@@ -610,6 +610,7 @@ export function useBulkSendFeeEstimation({
           feeInfos: alignedFeeInfos,
           estimatedTxs: unsignedTxs,
           estimatedReplayOnlyTxUuids: replayOnlyTxUuids,
+          estimateFeeParams,
           perTxFeeInfos: alignedPerTxFeeInfos,
           ataRentFeeNative,
           insufficientSol,
@@ -725,7 +726,7 @@ export function useBulkSendFeeEstimation({
       const selectedFeeInfo = feeState.feeSelectorItems[presetIndex]?.feeInfo;
       if (!selectedFeeInfo) return;
 
-      const { perTxFeeInfos } = feeState;
+      const { perTxFeeInfos, estimateFeeParams } = feeState;
 
       // Recalculate total fee
       let totalNative = new BigNumber(0);
@@ -770,6 +771,9 @@ export function useBulkSendFeeEstimation({
           feeInfo: txFeeInfo,
           nativeTokenPrice: selectedFeeInfo.common?.nativeTokenPrice ?? 0,
           txSize: unsignedTx.txSize,
+          // Without them a Solana fee leaves out the priority fee the tx
+          // is signed with
+          estimateFeeParams,
         });
 
         totalNative = totalNative.plus(feeResult.totalNative);
@@ -845,6 +849,7 @@ export function useBulkSendFeeEstimation({
     [
       feeState.feeSelectorItems,
       feeState.perTxFeeInfos,
+      feeState.estimateFeeParams,
       feeState.feeInfos,
       isFeeEstimateCurrent,
       txsToEstimate,
