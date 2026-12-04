@@ -48,3 +48,36 @@ version with Yarn 4.18.1, `compressionLevel: mixed`, scripts disabled and a
 fresh cache with the mirror disabled produces the ZIP SHA-512 recorded in
 `install-scripts.json`. The archive is a Yarn ZIP, not the npm tarball.
 The Desktop release app has its own lockfile and its own 2.2.6 approval.
+
+The check also covers the published JS wrappers and uses Node resolution
+without loading them to confirm that their executable or native binding comes
+from a verified location. Wrapper-local fallback files and custom paths
+(`ESBUILD_BINARY_PATH`, `SENTRY_BINARY_PATH`, `SWC_BINARY_PATH`, and forced SWC
+WASI) are not covered by the npm approvals and are rejected at install time.
+The same check runs after an immutable install over a restored snapshot.
+
+### Reproduce the published hashes
+
+`platform-binaries-integrity.json` records the npm `dist.integrity` for each
+wrapper and platform locator. From the repo, run
+`python3 development/lavamoat/verify-platform-provenance.py` to recompute
+the recorded hashes against official npm tarballs without executing any package
+code. The audit downloads all reviewed variants, not just this host's packages.
+
+The [Desktop Bluetooth HCI 2.2.6 tarball](https://registry.npmjs.org/@stoprocent/bluetooth-hci-socket/-/bluetooth-hci-socket-2.2.6.tgz)
+is pinned separately in `apps/desktop/app/lavamoat/supply-chain/install-scripts.json`.
+To reproduce the Yarn ZIP, use a fresh Linux x64 project with
+`@stoprocent/bluetooth-hci-socket: "2.2.6"` as an exact dependency,
+`packageManager: "yarn@4.18.1"`, and these settings:
+
+```yaml
+enableScripts: false
+enableGlobalCache: false
+enableMirror: false
+compressionLevel: mixed
+```
+
+Run `yarn install --mode=skip-build` there. Pass its freshly downloaded
+`.yarn/cache/@stoprocent-bluetooth-hci-socket-npm-2.2.6-*-10.zip` to the audit
+with `--desktop-zip`. This verifies the ZIP SHA-512 and compares its 35 files
+with the npm tarball and the Desktop file allowlist.

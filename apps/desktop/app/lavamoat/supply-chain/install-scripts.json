@@ -35,6 +35,7 @@
       "allow": true,
       "reason": "Loads or builds native Bluetooth HCI bindings for hardware transport.",
       "archiveSha512": "9421020ed313378e883dc3afed7ebeb87eec6e47c0aba7fe55c7214f26037d5d39634a4be0e6cffca2e3da260919b15e9762e6eb96e807c256b701cbe2999f51",
+      "npmIntegrity": "sha512-elKIsQe78EnxXzxfA/iuqGufD02d6t3S95eNhFaPvTJs7S3IHq2CdIHwTg3BLwae7Jw14mwK0VhWVtNtzrLyoA==",
       "fileHashes": {
         "FUNDING.yml": "91c72bf5413187255f0bbe296e3ffdbb94727baa20acac4ee458d68e3b0b39ce",
         "LICENSE": "ed51aa04c897ddff4c8017c734324abaa8b2b9462afbfbaca2f2f5998634a088",

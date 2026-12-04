@@ -1,8 +1,9 @@
-// cspell:ignore LIFECYCLES Syml Unreviewed shellcode
+// cspell:ignore LIFECYCLES NAPI Syml Unreviewed shellcode
 
 const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
 const fs = require('node:fs');
+const { createRequire } = require('node:module');
 const path = require('node:path');
 
 const { LavaMoatError } = require('./error.cjs');
@@ -99,19 +100,24 @@ function verifyArchive(archivePath, expectedSha512, resolution) {
   }
 }
 
+const TOOL_WRAPPERS = /^(esbuild|@sentry\/cli|@swc\/core)@npm:/;
+
+function lockedDistributions(locked) {
+  return Object.entries(locked.dependenciesMeta || {})
+    .filter(([name, meta]) => meta.optional && locked.dependencies?.[name])
+    .map(([name]) => [name, `${name}@${locked.dependencies[name]}`]);
+}
+
 function platformBinaryResolutions(resolutions) {
   const selected = new Set();
   resolutions.forEach((locked) => {
-    if (!/^(esbuild|@sentry\/cli|@swc\/core)@npm:/.test(locked.resolution))
-      return;
-    for (const [name, meta] of Object.entries(locked.dependenciesMeta || {})) {
-      if (meta.optional && locked.dependencies?.[name]) {
-        const resolution = `${name}@${locked.dependencies[name]}`;
-        // The wrappers lock their optional distributions to exact npm versions.
-        if (!resolutions.has(resolution))
-          fail(`Missing locked platform distribution: ${resolution}`);
-        selected.add(resolution);
-      }
+    if (!TOOL_WRAPPERS.test(locked.resolution)) return;
+    selected.add(locked.resolution);
+    for (const [, resolution] of lockedDistributions(locked)) {
+      // The wrappers lock their optional distributions to exact npm versions.
+      if (!resolutions.has(resolution))
+        fail(`Missing locked platform distribution: ${resolution}`);
+      selected.add(resolution);
     }
   });
   return selected;
@@ -435,7 +441,7 @@ function verifyEntry(context, actual, executing = false) {
     platformBinaryDigest(actual.directory) !==
       context.binaryDigests[actual.resolution]
   ) {
-    fail(`Reviewed platform distribution changed: ${actual.resolution}`);
+    fail(`Reviewed build-tool package changed: ${actual.resolution}`);
   }
   const entry = context.approvals.get(actual.resolution);
   if (!Object.keys(actual.scripts).length && !entry) return;
@@ -467,9 +473,107 @@ function verifyEntry(context, actual, executing = false) {
     fail(`Lifecycle execution is denied: ${actual.resolution}`);
 }
 
+function resolveOptional(localRequire, specifier) {
+  try {
+    return localRequire.resolve(specifier);
+  } catch (error) {
+    if (error.code !== 'MODULE_NOT_FOUND') throw error;
+    return null;
+  }
+}
+
+function checkBuildToolPaths(context, installed) {
+  const reviewed = new Map(
+    installed
+      .filter(({ resolution }) => context.binaryResolutions?.has(resolution))
+      .map(({ directory, resolution }) => [
+        fs.realpathSync(directory),
+        resolution,
+      ]),
+  );
+  for (const { directory, resolution } of installed.filter((entry) =>
+    TOOL_WRAPPERS.test(entry.resolution),
+  )) {
+    const wrapper = packageName(resolution);
+    const localRequire = createRequire(path.join(directory, 'package.json'));
+    // Custom binary paths cannot inherit an approval for an npm distribution.
+    const override = {
+      esbuild: 'ESBUILD_BINARY_PATH',
+      '@sentry/cli': 'SENTRY_BINARY_PATH',
+      '@swc/core': 'SWC_BINARY_PATH',
+    }[wrapper];
+    if (
+      process.env[override] ||
+      (wrapper === '@swc/core' && process.env.NAPI_RS_FORCE_WASI)
+    )
+      fail(`Unreviewed build-tool override: ${wrapper}`);
+
+    // Wrapper-local native fallbacks are already rejected by the closed tree.
+    // SWC also tries these package names if the regular native binding fails.
+    if (
+      wrapper === '@swc/core' &&
+      ['@swc/wasm', '@swc/core-wasm32-wasi', '@swc/core-darwin-universal'].some(
+        (specifier) => resolveOptional(localRequire, specifier),
+      )
+    ) {
+      fail(`Unreviewed SWC fallback: ${resolution}`);
+    }
+    let hostFound = false;
+    lockedDistributions(context.resolutions.get(resolution)).forEach(
+      ([name, expected]) => {
+        let subpath = '';
+        if (wrapper === 'esbuild') {
+          const windows =
+            name.includes('/win32-') || name.startsWith('esbuild-windows-');
+          subpath = windows ? '/esbuild.exe' : '/bin/esbuild';
+        } else if (wrapper === '@sentry/cli') {
+          subpath = name.includes('-win32-')
+            ? '/bin/sentry-cli.exe'
+            : '/bin/sentry-cli';
+        }
+        const filename = resolveOptional(localRequire, name + subpath);
+        if (!filename) return;
+        // A matching package name alone does not prove what Node will load.
+        const packageDir = subpath.startsWith('/bin/')
+          ? path.dirname(path.dirname(filename))
+          : path.dirname(filename);
+        if (reviewed.get(fs.realpathSync(packageDir)) !== expected) {
+          fail(
+            `Build-tool distribution resolves outside its reviewed package: ${expected}`,
+          );
+        }
+        const manifest = readJson(path.join(packageDir, 'package.json'));
+        if (
+          (!manifest.os || manifest.os.includes(process.platform)) &&
+          (!manifest.cpu || manifest.cpu.includes(process.arch))
+        )
+          hostFound = true;
+      },
+    );
+    if (!hostFound) fail(`Missing reviewed host distribution: ${resolution}`);
+  }
+
+  // The Linux Web release invokes this Yarn launcher directly, not yarn run.
+  // Check it independently of the restored Yarn inventory.
+  const sentryVersion = context.manifest?.devDependencies?.['@sentry/cli'];
+  if (process.platform === 'linux' && sentryVersion) {
+    const directory = path.join(context.root, 'node_modules/@sentry/cli');
+    const launcher = path.join(context.root, 'node_modules/.bin/sentry-cli');
+    if (
+      reviewed.get(fs.realpathSync(directory)) !==
+        `@sentry/cli@npm:${sentryVersion}` ||
+      fs.realpathSync(launcher) !==
+        fs.realpathSync(path.join(directory, 'bin/sentry-cli'))
+    ) {
+      fail('Sentry CLI launcher does not point to the reviewed wrapper');
+    }
+  }
+}
+
 function checkInstalled(context, options = {}) {
   const installed = readInstalled(context, null, options);
   for (const actual of installed) verifyEntry(context, actual);
+  checkBuildToolPaths(context, installed);
   return installed;
 }
 

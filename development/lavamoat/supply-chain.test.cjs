@@ -710,7 +710,9 @@ test('non-GitHub hosts, floating Git refs and unapproved new transitive Git depe
 test('an approved Git selector requires an active locked commit and checksum', () => {
   const range = 'https://github.com/team/package#legacy';
   const descriptor = `package@${range}`;
-  const resolution = `package@https://github.com/team/package.git#commit=${'1'.repeat(40)}`;
+  const resolution = `package@https://github.com/team/package.git#commit=${'1'.repeat(
+    40,
+  )}`;
   const checksum = '10/reviewed-archive';
   const context = {
     gitDependencies: [{ lockDescriptor: descriptor, resolution, checksum }],
@@ -763,6 +765,82 @@ test('checks the full installed platform distribution before invoking build tool
   fs.writeFileSync(binary, 'different fixture bytes');
   assert.throws(
     () => checker.checkInstalled(context),
-    /Reviewed platform distribution changed/,
+    /Reviewed build-tool package changed/,
+  );
+});
+
+test('install admission checks the published wrapper and the resolved dependency location', (t) => {
+  const project = fixture(t);
+  const wrapper = 'esbuild@npm:0.27.2';
+  const name =
+    process.platform === 'win32' ? '@esbuild/win32-test' : '@esbuild/test';
+  const subpath = process.platform === 'win32' ? 'esbuild.exe' : 'bin/esbuild';
+  const dependency = `${name}@npm:0.27.2`;
+  const locations = {
+    [wrapper]: 'node_modules/esbuild',
+    [dependency]: `node_modules/${name}`,
+  };
+  const wrapperDir = path.join(project, locations[wrapper]);
+  const packageDir = path.join(project, locations[dependency]);
+  for (const directory of [wrapperDir, packageDir]) {
+    json(path.join(directory, 'package.json'), { version: '0.27.2' });
+  }
+  const wrapperFile = path.join(wrapperDir, 'index.js');
+  const binary = path.join(packageDir, subpath);
+  fs.mkdirSync(path.dirname(binary), { recursive: true });
+  fs.writeFileSync(wrapperFile, 'reviewed wrapper fixture');
+  fs.writeFileSync(binary, 'reviewed binary fixture');
+  const context = {
+    root: project,
+    resolutions: new Map([
+      [
+        wrapper,
+        {
+          version: '0.27.2',
+          dependencies: { [name]: 'npm:0.27.2' },
+          dependenciesMeta: { [name]: { optional: true } },
+        },
+      ],
+      [dependency, { version: '0.27.2' }],
+    ]),
+    approvals: new Map(),
+    binaryResolutions: new Set([wrapper, dependency]),
+    binaryDigests: {
+      [wrapper]: checker.platformBinaryDigest(wrapperDir),
+      [dependency]: checker.platformBinaryDigest(packageDir),
+    },
+    parseSyml: () => ({
+      __metadata: { version: '1' },
+      [wrapper]: { locations: [locations[wrapper]] },
+      [dependency]: { locations: [locations[dependency]] },
+    }),
+  };
+  fs.writeFileSync(path.join(project, 'node_modules/.yarn-state.yml'), '');
+  assert.equal(checker.checkInstalled(context).length, 2);
+  fs.writeFileSync(wrapperFile, 'changed wrapper fixture');
+  assert.throws(
+    () => checker.checkInstalled(context),
+    /Reviewed build-tool package changed/,
+  );
+  fs.writeFileSync(wrapperFile, 'reviewed wrapper fixture');
+  const fromState = context.parseSyml;
+  context.parseSyml = () => {
+    const state = fromState();
+    delete state[dependency];
+    return state;
+  };
+  assert.throws(
+    () => checker.checkInstalled(context),
+    /Build-tool distribution resolves outside its reviewed package/,
+  );
+  context.parseSyml = fromState;
+  // A locally inserted fallback was not shipped in the published wrapper.
+  fs.writeFileSync(
+    path.join(wrapperDir, 'fallback-fixture'),
+    'unreviewed bytes',
+  );
+  assert.throws(
+    () => checker.checkInstalled(context),
+    /Reviewed build-tool package changed/,
   );
 });

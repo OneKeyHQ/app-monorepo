@@ -145,6 +145,8 @@
   "@sentry/cli-win32-i686@npm:3.2.2": "82239d4e14b3c5d520f89946c077fb32b3f1c1581e861882bd11324ca389e4f9",
   "@sentry/cli-win32-x64@npm:2.38.2": "a1cf27713f812ac34ec8f07ed34d0b8cc3a712e1be8652ca1976123c0156ab55",
   "@sentry/cli-win32-x64@npm:3.2.2": "167dac72b5474d3dd836adde903b5933ba751599720689aa556234ff565ed8d2",
+  "@sentry/cli@npm:2.38.2": "02eb9442a7cea3282cbcd9c2b96bd85e973458e9766654d9cff1184a897736ef",
+  "@sentry/cli@npm:3.2.2": "4764f5efad066de90700e4cd974c7737c1f88e383dd153380c0cf68d51c2d8e0",
   "@swc/core-darwin-arm64@npm:1.7.6": "55ebff5e29763babce5ae73c304430730d89f5130188bff5ad88100e20d9af92",
   "@swc/core-darwin-x64@npm:1.7.6": "6261d52777926527cdd912b159972c306b8f26090e6930e7f3be9c7991e4c72d",
   "@swc/core-linux-arm-gnueabihf@npm:1.7.6": "3aebb41bb9add9c5fe5f7d17a4b864e7838def4b98b5acfddba1c7e841e46747",
@@ -155,6 +157,7 @@
   "@swc/core-win32-arm64-msvc@npm:1.7.6": "aa516afa763cbc221e11662086a3d65709026ce8d6fdc235d2967fc2b45cdd66",
   "@swc/core-win32-ia32-msvc@npm:1.7.6": "ffa4081659e9ec74176e4f21287e40d8ffefd0ab52aa2512f9ebb7f97a5f594a",
   "@swc/core-win32-x64-msvc@npm:1.7.6": "d62473ea0aef649879aae8513fd0389e38587a1628a7652d3cc0ba34352015b1",
+  "@swc/core@npm:1.7.6": "15dd08bfb7676ac884a021ce9cdc878a20e684fafa5a9b1a7f256e6d481671b0",
   "esbuild-android-64@npm:0.14.54": "b36c9a0e0bcaf7321bf40c328e1421d2ebca0ca0e148d38f1284b5d8dc8e3d64",
   "esbuild-android-arm64@npm:0.14.54": "0ded0b842568ec0d256446cefd0c68d87bbf371ddd4cd42e0ef1bb52d6de2c2e",
   "esbuild-darwin-64@npm:0.14.54": "f52293caa07f479347b6afe789c5a25cedc7fc2fd83088ca5f67fafe08a829aa",
@@ -174,5 +177,11 @@
   "esbuild-sunos-64@npm:0.14.54": "f88b55db4f1426188ce99432e3603c4b2facf4be375fcbbd9a728458032761bd",
   "esbuild-windows-32@npm:0.14.54": "afd625abb732ea358b9bb0adcc0d07b53e499c985be5e4ab5882a8f272bf3fe5",
   "esbuild-windows-64@npm:0.14.54": "f20af13e22d88755ca6278ea5268f5d13b3c641384f26c151104b2096be11e5f",
-  "esbuild-windows-arm64@npm:0.14.54": "98185c13aaaedaa550140c0d3daf7f978647fa108ddf869ca019055c140895e7"
+  "esbuild-windows-arm64@npm:0.14.54": "98185c13aaaedaa550140c0d3daf7f978647fa108ddf869ca019055c140895e7",
+  "esbuild@npm:0.14.54": "5ba979a35993c7d0c84fbc818a6852531f652cfac379fa4b80ba5db2df718500",
+  "esbuild@npm:0.25.12": "309f96db0eefb06c6016e9346d3960da4068b9f119712e1857a67c28d0c7076f",
+  "esbuild@npm:0.27.2": "5cc8694a0ff974f0b212258fdbc40ec7e7c9c46e10ad6bc7b89c9089cde62cc1",
+  "esbuild@npm:0.27.7": "8bb5bf8ad31cf31042915084c9773aaec660c875aa26b6b4159e7832d998f9b6",
+  "esbuild@npm:0.28.1": "1b622757af5d8b3ba378fd35cc182a29c9200fe36a6bcf38360f45055660ad5d",
+  "esbuild@npm:0.28.2": "fc90ef7439a2d4392f6a46d05f175f998fbef0ae69461b70f9a5b5a134ad1724"
 }
