@@ -1278,21 +1278,21 @@ describe('buildSignatureConfirmPageModel', () => {
     expect(replace(false)).toEqual({
       title: 'speedUp',
       hero: ['−0.25 ETH'],
-      rows: ['network', 'fee', 'recipient 0x7099…', 'nonce'],
+      rows: ['network', 'fee', 'from', 'recipient 0x7099…', 'nonce'],
       more: [],
     });
     // T5.10 CancelTx
     expect(replace(true)).toEqual({
       title: 'cancelTransaction',
       hero: ['cancel 0.25 ETH to 0x7099…'],
-      rows: ['network', 'fee', 'nonce', 'from'],
+      rows: ['network', 'fee', 'from', 'nonce'],
       more: [],
     });
     // A pending send that moves nothing the app can show (a contract call) keeps only its rows.
     expect(replace(false, false)).toEqual({
       title: 'speedUp',
       hero: [],
-      rows: ['network', 'fee', 'nonce'],
+      rows: ['network', 'fee', 'from', 'nonce'],
       more: [],
     });
   });
@@ -1331,7 +1331,13 @@ describe('buildSignatureConfirmPageModel', () => {
           },
         }),
       ).rows,
-    ).toEqual(['network', 'fee', 'recipient 0x7099… [Transferred]', 'nonce']);
+    ).toEqual([
+      'network',
+      'fee',
+      'from',
+      'recipient 0x7099… [Transferred]',
+      'nonce',
+    ]);
   });
 
   it('adds up a bulk send at the top when the server gives no simulation', () => {

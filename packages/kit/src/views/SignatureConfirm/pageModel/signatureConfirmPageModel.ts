@@ -1135,7 +1135,7 @@ export function buildWalletSendPreviewModel({
 }
 
 // A pending send's speed-up or cancel (T2.9, T5.10): what the pending send moves, its network fee new and old, its nonce.
-// A speed-up says where the send goes; a cancel shows the send it stops, struck through, and who pays.
+// A speed-up says where the send goes; a cancel shows the send it stops, struck through.
 export function buildReplaceTxPageModel({
   networkId,
   isCancel,
@@ -1161,29 +1161,24 @@ export function buildReplaceTxPageModel({
       ? [{ kind: 'cancelled', asset, to: send.toAddress }]
       : [{ kind: 'asset', asset }];
   }
-  const rows: ISignatureConfirmPageRow[] = isCancel
-    ? [
-        { kind: 'network', networkId },
-        { kind: 'fee' },
-        { kind: 'nonce' },
-        { kind: 'from' },
-      ]
-    : [
-        { kind: 'network', networkId },
-        { kind: 'fee' },
-        ...(send
-          ? [
-              {
-                kind: 'address' as const,
-                role: 'recipient' as const,
-                label: '',
-                address: send.toAddress,
-                tags: send.toTags ?? [],
-              },
-            ]
-          : []),
-        { kind: 'nonce' },
-      ];
+  // The frame every page has, then where a send still going goes, and last the nonce: the pending send it replaces.
+  const rows: ISignatureConfirmPageRow[] = [
+    { kind: 'network', networkId },
+    { kind: 'fee' },
+    { kind: 'from' },
+    ...(send && !isCancel
+      ? [
+          {
+            kind: 'address' as const,
+            role: 'recipient' as const,
+            label: '',
+            address: send.toAddress,
+            tags: send.toTags ?? [],
+          },
+        ]
+      : []),
+    { kind: 'nonce' },
+  ];
   return {
     title: {
       source: 'client',
