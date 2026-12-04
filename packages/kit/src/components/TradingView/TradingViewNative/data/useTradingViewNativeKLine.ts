@@ -23,6 +23,10 @@ import {
 import { getTradingViewNativeViewportPointRange } from '../utils/chartViewport';
 
 import {
+  getChartVisibilityState,
+  onChartVisibilityStateChange,
+} from './chartVisibility';
+import {
   HISTORY_RETRY_DELAYS,
   areKLinePointsEqual,
   createRealtimePricePoint,
@@ -36,10 +40,6 @@ import {
   retryHistoryRequest,
   waitForHistoryRetry,
 } from './kLinePoints';
-import {
-  getChartVisibilityState,
-  onChartVisibilityStateChange,
-} from './chartVisibility';
 import { createTradingViewNativeDataProvider } from './providers/createTradingViewNativeDataProvider';
 import { logTradingViewNativeDataError } from './tradingViewNativeDataLogger';
 import {
