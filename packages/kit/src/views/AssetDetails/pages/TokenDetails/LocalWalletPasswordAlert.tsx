@@ -2,7 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { Button, Icon, SizableText, XStack } from '@onekeyhq/components';
+import {
+  Button,
+  Icon,
+  Notice,
+  SizableText,
+  XStack,
+} from '@onekeyhq/components';
 import type { IDialogInstance } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
@@ -17,7 +23,13 @@ import {
   useLocalWalletPasswordVerify,
 } from './LocalWalletFrozenLines';
 
-type ILocalWalletPasswordAlertPresentation = 'inline' | 'tokenDetails';
+// - `inline`: one line under an amount field or a balance.
+// - `tokenDetails`: the card on the token page, which asks before it verifies.
+// - `notice`: the standard notice, for a page that stacks it with its others.
+type ILocalWalletPasswordAlertPresentation =
+  | 'inline'
+  | 'tokenDetails'
+  | 'notice';
 
 export function LocalWalletPasswordAlertContent({
   amount,
@@ -34,7 +46,7 @@ export function LocalWalletPasswordAlertContent({
 }) {
   const intl = useIntl();
   const [isConfirming, setIsConfirming] = useState(false);
-  const isCard = presentation !== 'inline';
+  const isCard = presentation === 'tokenDetails';
   const owner = useMemo<{
     mounted: boolean;
     key: string;
@@ -82,6 +94,34 @@ export function LocalWalletPasswordAlertContent({
     await onVerify();
   }, [amount, intl, isCurrentOwner, isCard, onVerify, owner]);
 
+  const verifyLabel = intl.formatMessage({
+    id: ETranslations.privacy_balance_verify__action,
+  });
+  if (presentation === 'notice') {
+    return (
+      <Notice
+        testID="privacy-password-alert"
+        type="warning"
+        title={intl.formatMessage(
+          { id: ETranslations.privacy_balance_needs_verifying__msg },
+          { amount },
+        )}
+        action={{
+          primary: verifyLabel,
+          primaryTestID: 'privacy-password-verify',
+          // The same on a phone and on a wide page: the title on one line, with
+          // the button under it.
+          placement: 'under',
+          onPrimaryPress: () => {
+            void handleVerify();
+          },
+          isPrimaryLoading: isVerifying,
+          isPrimaryDisabled: isVerifying || isConfirming,
+        }}
+      />
+    );
+  }
+
   return (
     <XStack
       testID="privacy-password-alert"
@@ -128,9 +168,7 @@ export function LocalWalletPasswordAlertContent({
         disabled={isVerifying || isConfirming}
         onPress={handleVerify}
       >
-        {intl.formatMessage({
-          id: ETranslations.privacy_balance_verify__action,
-        })}
+        {verifyLabel}
       </Button>
     </XStack>
   );
