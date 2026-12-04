@@ -4,10 +4,10 @@ import { SizableText, Stack, XStack, YStack } from '@onekeyhq/components';
 import { useCurrency } from '@onekeyhq/kit/src/components/Currency';
 import NumberSizeableTextWrapper from '@onekeyhq/kit/src/components/NumberSizeableTextWrapper';
 import { Token } from '@onekeyhq/kit/src/components/Token';
-import { PROTOCOL_TABLE_COLUMN_GAP } from '@onekeyhq/kit/src/views/Home/components/DeFiListBlock/ProtocolUnifiedTable';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import {
+  PROTOCOL_TABLE_COLUMN_GAP,
   TOTAL_CHEVRON_SLOT,
   positionTableColumns,
 } from '../desktop/positionTableLayout';

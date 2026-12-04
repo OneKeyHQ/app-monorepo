@@ -1,9 +1,3 @@
-import {
-  BALANCE_FLEX_WITHOUT_REWARDS,
-  POSITION_COLUMN_WIDTH,
-  USD_FLEX_WITHOUT_REWARDS,
-} from '@onekeyhq/kit/src/views/Home/components/DeFiListBlock/ProtocolUnifiedTable';
-
 /**
  * The columns of My portfolio's wide tables, the detail pages' holding
  * tables and the Rewards tables (demo 11-03, the product owner's pick): a
@@ -14,6 +8,13 @@ import {
 
 // The rows' own inset, the wallet table's ($2)
 const ROW_INSET = 8;
+export const PROTOCOL_TABLE_COLUMN_GAP = '$5' as const;
+// A fixed first column, so every table on a page starts its values at the
+// same x
+const POSITION_COLUMN_WIDTH = 240;
+// The amounts can be long and stacked; the value is a single number
+const BALANCE_FLEX_WITHOUT_REWARDS = 1.5;
+const USD_FLEX_WITHOUT_REWARDS = 1;
 // The first column with a button at its end, wide enough for "Sell Early"
 // beside a long symbol (PT-stk-ePendle)
 const FIRST_COLUMN_WITH_ACTIONS_WIDTH = 340;
