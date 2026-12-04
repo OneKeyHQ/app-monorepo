@@ -1,11 +1,13 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactElement } from 'react';
 
 import { useIntl } from 'react-intl';
 
 import {
   Dialog,
   IconButton,
-  ScrollView,
+  ListView,
+  Notice,
   SearchBar,
   SizableText,
   Spinner,
@@ -13,8 +15,15 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
-import type { IDialogInstance, IInputProps } from '@onekeyhq/components';
+import type {
+  IDialogInstance,
+  IInputProps,
+  IListViewRef,
+} from '@onekeyhq/components';
+import { PerpDexBadge } from '@onekeyhq/kit/src/components/PerpDexBadge';
 import { Token } from '@onekeyhq/kit/src/components/Token';
+import { TokenSelectorCategoryPill } from '@onekeyhq/kit/src/components/TokenSelectorCategoryPill';
+import { TradingBadge } from '@onekeyhq/kit/src/components/TradingModeBadge';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import {
   getKeyboardEventKey,
@@ -34,11 +43,12 @@ import type {
   ITradingViewNativeCompareSymbolProvider,
 } from './types';
 
-// TradingView's Compare dialog is 840 wide; its list keeps one height, so the
-// dialog does not jump as a query narrows it.
-const DIALOG_WIDTH = 840;
+const DIALOG_WIDTH = 600;
+// Keep the list height stable as a query narrows the results.
 const LIST_HEIGHT = 440;
 const ROW_HEIGHT = 58;
+const SECTION_HEIGHT = 40;
+const POPULAR_COUNT = 6;
 const ALL_CATEGORY_ID = '__all__';
 
 interface ICompareDialogProps {
@@ -55,13 +65,26 @@ interface ICompareDialogProps {
 }
 
 type IListEntry =
-  | { kind: 'title'; key: string; title: string }
+  | { kind: 'title'; key: string; title: string; rowIndex: number }
   | {
       kind: 'row';
       key: string;
       item: ITradingViewNativeCompareSymbolCandidate;
       rowIndex: number;
     };
+
+function getEntryLayout(
+  entries: ArrayLike<IListEntry> | null | undefined,
+  index: number,
+) {
+  const entry = entries?.[index];
+  const rowCount = entry?.rowIndex ?? 0;
+  return {
+    index,
+    length: entry?.kind === 'title' ? SECTION_HEIGHT : ROW_HEIGHT,
+    offset: rowCount * ROW_HEIGHT + (index - rowCount) * SECTION_HEIGHT,
+  };
+}
 
 function toCandidate(
   symbol: ITradingViewNativeCompareSymbol,
@@ -94,7 +117,7 @@ function useCompareCandidates(
     const requestId = requestIdRef.current;
     const request = query
       ? provider.searchSymbols(query, categoryId)
-      : provider.getDefaultSymbols();
+      : provider.getDefaultSymbols(categoryId);
     void request
       .then((items) => {
         if (requestIdRef.current === requestId) {
@@ -184,47 +207,41 @@ const CompareCandidateRow = memo(
     isAdded,
     isMainSymbol,
     item,
-    onActivate,
+    onHoverInRow,
+    onHoverOutRow,
     onAdd,
     onRemove,
     query,
-    rowIndex,
+    rowKey,
   }: {
     canAdd: boolean;
     isActive: boolean;
     isAdded: boolean;
     isMainSymbol: boolean;
     item: ITradingViewNativeCompareSymbolCandidate;
-    onActivate: (rowIndex: number) => void;
+    onHoverInRow: (key: string) => void;
+    onHoverOutRow: (key: string) => void;
     onAdd: (
       item: ITradingViewNativeCompareSymbolCandidate,
       mode: ITradingViewNativeCompareMode,
     ) => void;
     onRemove: (key: string) => void;
     query: string;
-    rowIndex: number;
+    rowKey: string;
   }) => {
     const intl = useIntl();
     const handleMode = useCallback(
       (mode: ITradingViewNativeCompareMode) => onAdd(item, mode),
       [item, onAdd],
     );
-    let trailing = (
-      <XStack gap="$2" alignItems="center" flexShrink={0}>
-        {item.venue ? (
-          <SizableText size="$bodyMd" color="$textSubdued" numberOfLines={1}>
-            {item.venue}
-          </SizableText>
-        ) : null}
-      </XStack>
-    );
+    let trailing: ReactElement | null = null;
     if (isAdded) {
       trailing = (
         <IconButton
           testID={`trading-view-native-compare-remove-${item.key}`}
           size="small"
           variant="tertiary"
-          icon="CheckLargeOutline"
+          icon="MinusCircleOutline"
           iconSize="$5"
           title={intl.formatMessage({ id: ETranslations.global_remove })}
           onPress={(event) => {
@@ -259,33 +276,44 @@ const CompareCandidateRow = memo(
         px="$2"
         gap="$4"
         alignItems="center"
-        borderRadius="$2"
-        borderCurve="continuous"
-        bg={isActive ? '$bgHover' : undefined}
         opacity={isMainSymbol ? 0.5 : 1}
         cursor={!isMainSymbol && !isAdded && canAdd ? 'pointer' : 'default'}
         userSelect="none"
-        onHoverIn={() => onActivate(rowIndex)}
+        onHoverIn={() => onHoverInRow(rowKey)}
+        onHoverOut={() => onHoverOutRow(rowKey)}
         onPress={() => {
           if (!isMainSymbol && !isAdded && canAdd) {
             onAdd(item, 'percent');
           }
         }}
       >
+        {isActive ? (
+          <Stack
+            position="absolute"
+            top="$1"
+            bottom="$1"
+            left={0}
+            right={0}
+            borderRadius="$2"
+            borderCurve="continuous"
+            bg="$bgHover"
+            pointerEvents="none"
+          />
+        ) : null}
         <Token
           size="md"
           borderRadius="$full"
           tokenImageUris={item.logoUris}
           fallbackIcon="CryptoCoinOutline"
         />
-        <YStack flex={1} minWidth={0}>
+        <YStack flex={1} minWidth={0} gap="$1">
           <HighlightedText
             query={query}
             text={item.symbol}
-            size="$bodyLg"
+            size="$bodyMdMedium"
             numberOfLines={1}
           />
-          {item.name || item.tags?.length ? (
+          {item.name || item.marketLabel || item.dexLabel ? (
             <XStack gap="$1.5" alignItems="center" minWidth={0}>
               {item.name ? (
                 <HighlightedText
@@ -297,23 +325,12 @@ const CompareCandidateRow = memo(
                   flexShrink={1}
                 />
               ) : null}
-              {item.tags?.map((tag) => (
-                <Stack
-                  key={tag}
-                  px="$1"
-                  borderRadius="$1"
-                  bg="$bgStrong"
-                  flexShrink={0}
-                >
-                  <SizableText
-                    size="$bodyXsMedium"
-                    color="$textSubdued"
-                    textTransform="uppercase"
-                  >
-                    {tag}
-                  </SizableText>
-                </Stack>
-              ))}
+              {item.marketLabel ? (
+                <TradingBadge label={item.marketLabel} bg="$bgStrong" />
+              ) : null}
+              {item.dexLabel ? (
+                <PerpDexBadge dexLabel={item.dexLabel} showUnknownLabel />
+              ) : null}
             </XStack>
           ) : null}
         </YStack>
@@ -324,41 +341,9 @@ const CompareCandidateRow = memo(
 );
 CompareCandidateRow.displayName = 'CompareCandidateRow';
 
-function CategoryChip({
-  id,
-  isSelected,
-  label,
-  onPress,
-}: {
-  id: string;
-  isSelected: boolean;
-  label: string;
-  onPress: (id: string) => void;
-}) {
-  return (
-    <XStack
-      testID={`trading-view-native-compare-category-${id}`}
-      role="button"
-      aria-pressed={isSelected}
-      h={28}
-      px="$3"
-      alignItems="center"
-      borderRadius="$full"
-      bg={isSelected ? '$bgPrimary' : '$bgStrong'}
-      cursor="pointer"
-      hoverStyle={isSelected ? undefined : { bg: '$bgStrongHover' }}
-      onPress={() => onPress(id)}
-    >
-      <SizableText size="$bodyMd" color={isSelected ? '$textInverse' : '$text'}>
-        {label}
-      </SizableText>
-    </XStack>
-  );
-}
-
 function SectionTitle({ title }: { title: string }) {
   return (
-    <XStack px="$5" pt="$4" pb="$2" h={40} alignItems="flex-end">
+    <XStack px="$5" pt="$4" pb="$2" h={SECTION_HEIGHT} alignItems="flex-end">
       <SizableText size="$bodySmMedium" color="$textSubdued">
         {title}
       </SizableText>
@@ -392,7 +377,7 @@ function TradingViewNativeCompareDialogContent({
   const candidates = useCompareCandidates(
     provider,
     query,
-    query && categoryId !== ALL_CATEGORY_ID ? categoryId : undefined,
+    categoryId !== ALL_CATEGORY_ID ? categoryId : undefined,
   );
   const addedKeys = useMemo(
     () => new Set(symbols.map((symbol) => symbol.key)),
@@ -405,61 +390,100 @@ function TradingViewNativeCompareDialogContent({
     }
     const result: IListEntry[] = [];
     let rowIndex = 0;
+    let section = 'results';
+    const addSection = (key: string, title: string) => {
+      section = key;
+      result.push({ kind: 'title', key, title, rowIndex });
+    };
     const pushRow = (item: ITradingViewNativeCompareSymbolCandidate) => {
-      result.push({ item, key: item.key, kind: 'row', rowIndex });
+      result.push({
+        item,
+        key: `${section}:${item.key}`,
+        kind: 'row',
+        rowIndex,
+      });
       rowIndex += 1;
     };
+    const isAll = categoryId === ALL_CATEGORY_ID;
+    const categoryCandidates = isAll
+      ? candidates
+      : candidates.filter((item) => item.categoryId === categoryId);
     if (query) {
-      candidates
-        .filter(
-          (item) =>
-            categoryId === ALL_CATEGORY_ID || item.categoryId === categoryId,
-        )
-        .forEach(pushRow);
+      categoryCandidates.forEach(pushRow);
       return result;
     }
     if (symbols.length) {
-      result.push({
-        key: 'title:added',
-        kind: 'title',
-        title: intl.formatMessage({ id: ETranslations.added }),
-      });
-      // The latest one first, as TradingView lists them.
-      symbols.toReversed().map(toCandidate).forEach(pushRow);
+      const byKey = new Map(categoryCandidates.map((item) => [item.key, item]));
+      for (const symbol of symbols.toReversed()) {
+        const item =
+          byKey.get(symbol.key) ?? (isAll ? toCandidate(symbol) : undefined);
+        if (item) {
+          if (!result.length) {
+            addSection(
+              'added',
+              intl.formatMessage({ id: ETranslations.added }),
+            );
+          }
+          pushRow(item);
+        }
+      }
     }
-    const others = candidates.filter((item) => !addedKeys.has(item.key));
-    if (others.length && provider.defaultListTitle) {
-      result.push({
-        key: 'title:default',
-        kind: 'title',
-        title: provider.defaultListTitle,
-      });
+    if (!isAll) {
+      const category = provider.categories?.find(({ id }) => id === categoryId);
+      if (result.length && category) {
+        addSection('category', category.label);
+      }
+      categoryCandidates.forEach(pushRow);
+      return result;
     }
-    others.forEach(pushRow);
+    const popular = candidates
+      .filter((item) => !addedKeys.has(item.key))
+      .slice(0, POPULAR_COUNT);
+    if (popular.length && provider.defaultListTitle) {
+      addSection('popular', provider.defaultListTitle);
+      popular.forEach(pushRow);
+    }
+    if (candidates.length) {
+      addSection('all', intl.formatMessage({ id: ETranslations.global_all }));
+      candidates
+        .toSorted((a, b) => a.symbol.localeCompare(b.symbol))
+        .forEach(pushRow);
+    }
     return result;
   }, [
     addedKeys,
     candidates,
     categoryId,
     intl,
+    provider.categories,
     provider.defaultListTitle,
     query,
     symbols,
   ]);
   const rows = useMemo(
     () =>
-      entries?.flatMap((entry) => (entry.kind === 'row' ? [entry.item] : [])) ??
-      [],
+      entries?.flatMap((entry, index) =>
+        entry.kind === 'row'
+          ? [{ key: entry.key, item: entry.item, index }]
+          : [],
+      ) ?? [],
     [entries],
   );
-  const [cursor, setCursor] = useState(0);
+  const [activeRowKey, setActiveRowKey] = useState<string | null>(null);
+  const handleRowLeave = useCallback((key: string) => {
+    setActiveRowKey((current) => (current === key ? null : current));
+  }, []);
+  const listRef = useRef<IListViewRef<IListEntry> | null>(null);
+  const scrollOffset = useRef(0);
   const handleSearchTextChange = useCallback((text: string) => {
     setSearchText(text);
-    setCursor(0);
+    scrollOffset.current = 0;
+    setActiveRowKey(null);
   }, []);
   const handleCategoryChange = useCallback((id: string) => {
     setCategoryId(id);
-    setCursor(0);
+    scrollOffset.current = 0;
+    setActiveRowKey(null);
   }, []);
   const handleAdd = useCallback(
     (
@@ -476,18 +500,20 @@ function TradingViewNativeCompareDialogContent({
       // TradingView clears the search for the next one.
       setSearchText('');
       setSearchKey((current) => current + 1);
-      setCursor(0);
+      listRef.current?.scrollToOffset({ offset: 0, animated: false });
+      scrollOffset.current = 0;
+      setActiveRowKey(null);
     },
     [mainSourceKey, onAdd],
   );
   const handleRemove = useCallback(
     (key: string) => {
+      setActiveRowKey(null);
       setSymbols((current) => current.filter((symbol) => symbol.key !== key));
       onRemove(key);
     },
     [onRemove],
   );
-  const rowNodesRef = useRef(new Map<number, unknown>());
   const handleKeyPress = useCallback<NonNullable<IInputProps['onKeyPress']>>(
     (event) => {
       const key = getKeyboardEventKey(event);
@@ -499,24 +525,34 @@ function TradingViewNativeCompareDialogContent({
         return;
       }
       event.preventDefault();
+      const cursor = rows.findIndex((row) => row.key === activeRowKey);
       const next = Math.min(
         rows.length - 1,
         Math.max(0, cursor + (key === 'ArrowDown' ? 1 : -1)),
       );
-      setCursor(next);
-      const node = rowNodesRef.current.get(next);
-      if (typeof HTMLElement !== 'undefined' && node instanceof HTMLElement) {
-        node.scrollIntoView({ block: 'nearest' });
+      setActiveRowKey(rows[next].key);
+      const { offset } = getEntryLayout(entries, rows[next].index);
+      if (offset < scrollOffset.current) {
+        listRef.current?.scrollToOffset({ offset, animated: false });
+      } else if (offset + ROW_HEIGHT > scrollOffset.current + LIST_HEIGHT) {
+        listRef.current?.scrollToOffset({
+          offset: offset + ROW_HEIGHT - LIST_HEIGHT,
+          animated: false,
+        });
       }
     },
-    [cursor, rows.length],
+    [activeRowKey, entries, rows],
   );
   const handleSubmit = useCallback(() => {
-    const item = rows[cursor];
-    if (item && !addedKeys.has(item.key) && !isLimitReached) {
-      handleAdd(item, 'percent');
+    const active = rows.find((row) => row.key === activeRowKey);
+    const row = active ?? rows[0];
+    if (!row || addedKeys.has(row.item.key) || isLimitReached) return;
+    if (!active) {
+      const { offset, length } = getEntryLayout(entries, row.index);
+      if (offset + length <= scrollOffset.current) return;
     }
-  }, [addedKeys, cursor, handleAdd, isLimitReached, rows]);
+    handleAdd(row.item, 'percent');
+  }, [activeRowKey, addedKeys, entries, handleAdd, isLimitReached, rows]);
 
   let list = (
     <YStack flex={1} alignItems="center" justifyContent="center">
@@ -533,41 +569,47 @@ function TradingViewNativeCompareDialogContent({
     );
   } else if (entries) {
     list = (
-      <ScrollView flex={1} contentContainerStyle={{ pb: '$3' }}>
-        {entries.map((entry) =>
+      <ListView
+        ref={listRef}
+        flex={1}
+        data={entries}
+        getItemLayout={getEntryLayout}
+        onScroll={(event) => {
+          scrollOffset.current = event.nativeEvent.contentOffset.y;
+        }}
+        scrollEventThrottle={16}
+        keyExtractor={(entry) => entry.key}
+        contentContainerStyle={{ pb: '$3' }}
+        renderItem={({ item: entry }) =>
           entry.kind === 'title' ? (
-            <SectionTitle key={entry.key} title={entry.title} />
+            <SectionTitle title={entry.title} />
           ) : (
-            <Stack
-              key={`${entry.key}:${entry.rowIndex}`}
-              ref={(node: unknown) => {
-                if (node) {
-                  rowNodesRef.current.set(entry.rowIndex, node);
-                } else {
-                  rowNodesRef.current.delete(entry.rowIndex);
-                }
-              }}
-            >
-              <CompareCandidateRow
-                canAdd={!isLimitReached}
-                isActive={entry.rowIndex === cursor}
-                isAdded={addedKeys.has(entry.item.key)}
-                isMainSymbol={entry.item.key === mainSourceKey}
-                item={entry.item}
-                onActivate={setCursor}
-                onAdd={handleAdd}
-                onRemove={handleRemove}
-                query={query}
-                rowIndex={entry.rowIndex}
-              />
-            </Stack>
-          ),
-        )}
-      </ScrollView>
+            <CompareCandidateRow
+              canAdd={!isLimitReached}
+              isActive={entry.key === activeRowKey}
+              isAdded={addedKeys.has(entry.item.key)}
+              isMainSymbol={entry.item.key === mainSourceKey}
+              item={entry.item}
+              onHoverInRow={setActiveRowKey}
+              onHoverOutRow={handleRowLeave}
+              onAdd={handleAdd}
+              onRemove={handleRemove}
+              query={query}
+              rowKey={entry.key}
+            />
+          )
+        }
+      />
     );
   }
 
-  const categories = provider.categories ?? [];
+  const categoryTabs = [
+    {
+      id: ALL_CATEGORY_ID,
+      label: intl.formatMessage({ id: ETranslations.global_all }),
+    },
+    ...(provider.categories ?? []),
+  ];
   return (
     <YStack testID="trading-view-native-compare-dialog-content">
       <YStack px="$5" pb="$1" gap="$3">
@@ -575,7 +617,7 @@ function TradingViewNativeCompareDialogContent({
           key={searchKey}
           testID="trading-view-native-compare-search"
           autoFocus
-          size="large"
+          size="medium"
           placeholder={intl.formatMessage({
             id: ETranslations.global_search_tokens,
           })}
@@ -583,34 +625,29 @@ function TradingViewNativeCompareDialogContent({
           onSearchTextChange={handleSearchTextChange}
           onKeyPress={handleKeyPress}
           onSubmitEditing={handleSubmit}
-          containerProps={{ bg: '$transparent', borderWidth: 0 }}
         />
-        {query && categories.length > 1 ? (
-          <XStack gap="$1" flexWrap="wrap">
-            <CategoryChip
-              id={ALL_CATEGORY_ID}
-              isSelected={categoryId === ALL_CATEGORY_ID}
-              label={intl.formatMessage({ id: ETranslations.global_all })}
-              onPress={handleCategoryChange}
-            />
-            {categories.map((category) => (
-              <CategoryChip
-                key={category.id}
-                id={category.id}
-                isSelected={categoryId === category.id}
-                label={category.label}
+        {provider.categories && provider.categories.length > 1 ? (
+          <XStack gap="$2" flexWrap="wrap">
+            {categoryTabs.map(({ id, label }) => (
+              <TokenSelectorCategoryPill
+                key={id}
+                testID={`trading-view-native-compare-category-${id}`}
+                id={id}
+                name={label}
+                isFocused={categoryId === id}
                 onPress={handleCategoryChange}
               />
             ))}
           </XStack>
         ) : null}
         {isLimitReached ? (
-          <SizableText size="$bodySm" color="$textCaution">
-            {intl.formatMessage(
+          <Notice
+            type="warning"
+            title={intl.formatMessage(
               { id: ETranslations.market_chart_compare_limit__msg },
               { max: maxSymbols },
             )}
-          </SizableText>
+          />
         ) : null}
       </YStack>
       <YStack h={LIST_HEIGHT}>{list}</YStack>

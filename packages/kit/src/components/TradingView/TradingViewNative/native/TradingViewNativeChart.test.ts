@@ -81,8 +81,11 @@ jest.mock('react-native-gesture-handler', () => ({
 jest.mock('@onekeyhq/components', () => ({
   Stack: ({ children }: PropsWithChildren) => children,
   useTheme: () => ({
+    bgInfo: { val: '#edf4ff' },
+    bgStrong: { val: '#eee' },
     border: { val: '#ddd' },
     text: { val: '#111' },
+    textInfo: { val: '#2864c6' },
     textSubdued: { val: '#777' },
   }),
   useThemeName: () => 'light',
