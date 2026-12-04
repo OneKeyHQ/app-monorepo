@@ -1,10 +1,12 @@
 /** @jest-environment jsdom */
 // cspell:ignore Financials
 
+import { useContext } from 'react';
 import type { ReactNode } from 'react';
 
 import { act, fireEvent, render, renderHook } from '@testing-library/react';
 
+import { TradingViewDesktopToolbarContext } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/TradingViewDesktopToolbarContext';
 import type { IMarketAccountPortfolioDisplayItem } from '@onekeyhq/shared/types/marketV2';
 
 import {
@@ -14,6 +16,7 @@ import {
 } from './StockDesktopLayout';
 
 const mockSetChartDisplayMode = jest.fn();
+let mockChartDisplayMode: 'simple' | 'pro' = 'simple';
 const mockRecordTabChange = jest.fn();
 let mockPreferPosition = false;
 let mockPortfolioData: IMarketAccountPortfolioDisplayItem[] = [];
@@ -84,18 +87,23 @@ jest.mock('@onekeyhq/components', () => {
     SizableText: Stack,
     Skeleton: Stack,
     Spinner: Stack,
+    ScrollView: Stack,
     Stack,
     XStack: Stack,
     YStack: Stack,
-    Tabs: { FlatList: Stack, ScrollView: Stack },
     useMedia: () => ({ gtLg: true }),
   };
 });
 
+jest.mock('react-native-pager-view', () => ({
+  useWebCollapsiblePagerPage: () => null,
+}));
+jest.mock('react-native-reanimated', () => ({}));
+
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useCurrencyPersistAtom: () => [{ currencyMap: {} }],
   useMarketDetailChartDisplayModePersistAtom: () => [
-    { mode: 'simple' },
+    { mode: mockChartDisplayMode },
     mockSetChartDisplayMode,
   ],
 }));
@@ -169,16 +177,18 @@ jest.mock('../hooks/StockDetailContext', () => ({
     },
   }),
 }));
-jest.mock('../hooks/useStockPortfolioData', () => ({
-  useStockPortfolioData: () => ({
-    portfolioData: mockPortfolioData,
-    hasAccount: true,
-    isRefreshing: false,
-    isPortfolioPending: mockIsPortfolioPending,
-    isPortfolioIncomplete: mockIsPortfolioIncomplete,
-    resolvedVariantKeys: [],
-  }),
-}));
+const getPortfolio = () => ({
+  accountAddress: undefined,
+  portfolioData: mockPortfolioData,
+  hasPortfolioAccount: true,
+  isRefreshing: false,
+  isPortfolioPending: mockIsPortfolioPending,
+  isPortfolioFailed: mockIsPortfolioIncomplete,
+  resolvedVariantKeys: [],
+  refreshStockPortfolio: jest
+    .fn<Promise<void>, []>()
+    .mockResolvedValue(undefined),
+});
 jest.mock('../hooks/useMarketDetailPositionTab', () => ({
   useMarketDetailPositionTab: () => ({
     preferPosition: mockPreferPosition,
@@ -243,15 +253,75 @@ jest.mock('./components/MarketDesktopChartContainer', () => ({
 }));
 
 jest.mock('./components/MarketDetailProChartControls', () => ({
-  MarketDetailProChartControls: ({ children }: { children?: ReactNode }) => (
-    <div>{children}</div>
-  ),
+  MarketDetailProChartControls: ({
+    children,
+    testID,
+  }: {
+    children?: ReactNode;
+    testID?: string;
+  }) => <div data-testid={testID}>{children}</div>,
 }));
+
+function MockProChart() {
+  const toolbar = useContext(TradingViewDesktopToolbarContext);
+  return <div data-testid="stock-pro-chart">{toolbar}</div>;
+}
 
 describe('StockChart', () => {
   beforeEach(() => {
     mockSetChartDisplayMode.mockReset();
     mockStockSimpleChart.mockClear();
+    mockChartDisplayMode = 'simple';
+  });
+
+  it('hands its mode switch and expand button to the Pro chart toolbar', () => {
+    mockChartDisplayMode = 'pro';
+    const props = {
+      chartContainerTestID: 'stock-chart',
+      priceMode: 'share',
+      chartMode: 'native',
+      onChartSwitch: jest.fn(),
+      onEnterChartFullscreen: jest.fn(),
+    } as const;
+    const view = render(
+      <StockChart
+        {...props}
+        marketTradingView={<MockProChart />}
+        isChartFullscreen={false}
+      />,
+    );
+    // Inside the chart's own row, so nothing floats over its trailing
+    // controls.
+    expect(
+      view
+        .getByTestId('stock-pro-chart')
+        .querySelector('[data-testid="stock-chart-mode-control-pro"]'),
+    ).not.toBeNull();
+    expect(view.queryByTestId('stock-chart-fallback-toolbar')).toBeNull();
+
+    // Without a Pro chart they keep a row of their own.
+    view.rerender(
+      <StockChart
+        {...props}
+        marketTradingView={null}
+        isChartFullscreen={false}
+      />,
+    );
+    expect(
+      view
+        .getByTestId('stock-chart-fallback-toolbar')
+        .querySelector('[data-testid="stock-chart-mode-control-pro"]'),
+    ).not.toBeNull();
+
+    // Fullscreen restores the chart's own controls.
+    view.rerender(
+      <StockChart
+        {...props}
+        marketTradingView={<MockProChart />}
+        isChartFullscreen
+      />,
+    );
+    expect(view.queryByTestId('stock-chart-mode-control-pro')).toBeNull();
   });
 
   it('passes All through in token mode and sizes all six ranges', () => {
@@ -392,6 +462,7 @@ describe('StockDesktopLayout price source initialization', () => {
       mockStockSimpleChart.mockClear();
       const renderLayout = () => (
         <StockDesktopLayout
+          portfolio={getPortfolio()}
           marketTradingView={<div />}
           swapToken={{
             networkId: 'evm--1',
@@ -436,6 +507,7 @@ describe('StockDesktopLayout positions', () => {
   const renderLayout = () =>
     render(
       <StockDesktopLayout
+        portfolio={getPortfolio()}
         marketTradingView={<div />}
         swapToken={{
           networkId: 'evm--1',
@@ -498,6 +570,7 @@ describe('StockDesktopLayout positions', () => {
       ];
       const view = render(
         <StockDesktopLayout
+          portfolio={getPortfolio()}
           marketTradingView={<div />}
           swapToken={{
             networkId: 'evm--1',
