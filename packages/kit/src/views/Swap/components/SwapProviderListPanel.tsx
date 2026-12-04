@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef } from 'react';
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { AnimatePresence, MotiView } from 'moti';
@@ -8,6 +8,7 @@ import { StyleSheet } from 'react-native';
 import {
   Button,
   Empty,
+  Icon,
   LottieView,
   ScrollView,
   Select,
@@ -67,7 +68,6 @@ import {
 } from '../utils/swapErrorUtils';
 
 import SwapProviderListItem from './SwapProviderListItem';
-import SwapProviderPanelHero from './SwapProviderPanelHero';
 import SwapRefreshButton from './SwapRefreshButton';
 
 interface ISwapProviderListPanelProps {
@@ -163,6 +163,73 @@ const AnimatedSkeletonItem = memo(({ index }: { index: number }) => (
   </MotiView>
 ));
 AnimatedSkeletonItem.displayName = 'AnimatedSkeletonItem';
+
+const SWAP_PANEL_FEATURES = [
+  {
+    icon: 'Shield2CheckSolid',
+    id: ETranslations.description_sim_swap_mev_protection,
+  },
+  {
+    icon: 'SplitSolid',
+    id: ETranslations.description_sim_swap_smart_routing,
+  },
+  {
+    icon: 'HandCoinsSolid',
+    id: ETranslations.description_sim_swap_high_liquidity,
+  },
+] as const;
+
+const SWAP_PANEL_TITLE_IDS = [
+  ETranslations.swap_provider_panel_title_line1,
+  ETranslations.swap_provider_panel_title_line2,
+] as const;
+
+const swapPanelStyles = StyleSheet.create({
+  title: {
+    fontSize: 32,
+    fontWeight: '900',
+    lineHeight: 38,
+    letterSpacing: -0.5,
+  },
+  compactTitle: {
+    fontSize: 24,
+    fontWeight: '900',
+    lineHeight: 30,
+    letterSpacing: -0.4,
+  },
+});
+
+const SwapPanelBadge = ({
+  highlighted,
+  children,
+}: {
+  highlighted?: boolean;
+  children: string;
+}) => (
+  <XStack
+    px="$2.5"
+    py="$1"
+    borderRadius="$full"
+    borderWidth={1}
+    borderColor={highlighted ? '$borderSuccessSubdued' : '$borderSubdued'}
+    bg={highlighted ? '$bgSuccessSubdued' : undefined}
+    alignItems="center"
+    gap="$2"
+  >
+    {highlighted ? (
+      <Stack width={8} height={8} borderRadius="$full" bg="$iconSuccess" />
+    ) : null}
+    <SizableText
+      color={highlighted ? '$textSuccess' : '$textSubdued'}
+      fontSize={10}
+      fontWeight="700"
+      textTransform="uppercase"
+      letterSpacing={0.8}
+    >
+      {children}
+    </SizableText>
+  </XStack>
+);
 
 const SwapProviderListPanel = ({
   refreshAction,
@@ -498,6 +565,82 @@ const SwapProviderListPanel = ({
     [intl],
   );
 
+  const renderInitialState = useCallback(
+    () => (
+      <XStack
+        overflow="hidden"
+        px={compact ? '$5' : '$10'}
+        py={compact ? '$5' : '$12'}
+        gap="$4"
+        justifyContent="space-between"
+      >
+        {/* Left Column */}
+        <YStack width="45%" gap="$9" mt="$2">
+          {/* Title */}
+          <YStack>
+            {SWAP_PANEL_TITLE_IDS.map((id) => (
+              <SizableText
+                key={id}
+                color="$text"
+                style={
+                  compact ? swapPanelStyles.compactTitle : swapPanelStyles.title
+                }
+                $platform-web={{
+                  // @ts-ignore
+                  WebkitTextStroke: '0.3px currentColor',
+                }}
+              >
+                {intl.formatMessage({ id })}
+              </SizableText>
+            ))}
+          </YStack>
+
+          {/* Badges */}
+          <XStack gap="$1.5" flexWrap="wrap" alignItems="center">
+            <SwapPanelBadge highlighted>
+              {intl.formatMessage({
+                id: ETranslations.swap_provider_panel_badge_dexs,
+              })}
+            </SwapPanelBadge>
+            <SwapPanelBadge>
+              {intl.formatMessage({
+                id: ETranslations.swap_provider_panel_badge_chains,
+              })}
+            </SwapPanelBadge>
+          </XStack>
+        </YStack>
+
+        {/* Right Column - Feature List */}
+        <YStack width="50%" justifyContent="center" gap="$6">
+          {SWAP_PANEL_FEATURES.map(({ icon, id }, index) => (
+            <Fragment key={id}>
+              {index > 0 ? (
+                <Stack
+                  ml="$10"
+                  height={0.5}
+                  bg="$borderSubdued"
+                  opacity={0.5}
+                />
+              ) : null}
+              <XStack alignItems="center" gap="$3">
+                <Icon
+                  name={icon}
+                  size="$7"
+                  color="$iconSuccess"
+                  flexShrink={0}
+                />
+                <SizableText flex={1} size="$headingSm" color="$text">
+                  {intl.formatMessage({ id })}
+                </SizableText>
+              </XStack>
+            </Fragment>
+          ))}
+        </YStack>
+      </XStack>
+    ),
+    [compact, intl],
+  );
+
   const hasFromAndToToken = fromToken && toToken;
   const hasFromAmount =
     fromTokenAmount.value &&
@@ -652,14 +795,10 @@ const SwapProviderListPanel = ({
     </AnimatePresence>
   );
 
-  // The desktop hero does not scroll, so the list's height cap must not clip
-  // it: the card grows with the hero's copy instead.
-  const capHeight = shouldShowContent || compact;
-
   return (
     <YStack
       minHeight={480}
-      maxHeight={capHeight ? 820 : undefined}
+      maxHeight={820}
       borderRadius="$6"
       borderWidth={1}
       borderColor="$borderSubdued"
@@ -667,7 +806,7 @@ const SwapProviderListPanel = ({
       $platform-web={{
         ...SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE,
         // Limit max height to viewport height minus some spacing
-        maxHeight: capHeight ? 'calc(100vh - 200px)' : undefined,
+        maxHeight: 'calc(100vh - 200px)',
       }}
       style={compact ? undefined : SWAP_DESKTOP_CARD_SHADOW_NATIVE_STYLE}
       {...(compact ? SWAP_PROVIDER_PANEL_COMPACT_PROPS : undefined)}
@@ -727,7 +866,11 @@ const SwapProviderListPanel = ({
       ) : null}
 
       {/* Initial state - no tokens/amount selected - rendered outside ScrollView */}
-      {!shouldShowContent ? <SwapProviderPanelHero compact={compact} /> : null}
+      {!shouldShowContent ? (
+        <Stack flex={1} justifyContent="center">
+          {renderInitialState()}
+        </Stack>
+      ) : null}
 
       {/* ScrollView only shown when content is available */}
       {shouldShowContent ? (
