@@ -96,7 +96,7 @@ const RECORDABLE_ENDPOINTS = [
   },
   {
     route: 'GET utility.onekeycn.com/utility/v2/market/basic-config',
-    query: ['configVersion'],
+    query: ['configVersion', 'timeZone'],
   },
   {
     route: 'GET utility.onekeycn.com/utility/v2/market/token/list',
