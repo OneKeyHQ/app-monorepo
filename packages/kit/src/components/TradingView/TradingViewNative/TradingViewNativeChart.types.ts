@@ -111,6 +111,11 @@ export interface ITradingViewNativeChartProps {
   ) => void;
   candleLabels: ITradingViewNativeCandleLabels;
   points: IMarketTokenKLineDataPoint[];
+  /**
+   * The feed sends zero for a bar it has no volume for, as stock feeds do
+   * after hours. The candle summary then reads a zero as not reported.
+   */
+  zeroVolumeIsMissing?: boolean;
   subIndicatorPanes?: readonly ITradingViewNativeSubIndicatorRenderPane[];
   testID?: string;
   viewportRequest?: ITradingViewNativeViewportRequest | null;

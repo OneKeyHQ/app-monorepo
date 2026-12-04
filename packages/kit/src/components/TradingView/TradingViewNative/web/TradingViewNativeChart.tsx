@@ -218,6 +218,7 @@ export const TradingViewNativeChart = memo(
     onVisiblePointRangeChange,
     candleLabels,
     points,
+    zeroVolumeIsMissing,
     subIndicatorPanes: inputSubIndicatorPanes = [],
     testID,
     viewportRequest,
@@ -320,8 +321,12 @@ export const TradingViewNativeChart = memo(
     const [cancelLoadingRegions, setCancelLoadingRegions] = useState<
       ITradingViewNativeReferenceLineHitRegion[]
     >([]);
+    const dataPanelRectRef = useRef<
+      ITradingViewNativeReferenceLineHitRegion['rect'] | undefined
+    >(undefined);
     const referenceLineInteraction = useReferenceLineInteraction({
       components: chartComponents,
+      coveredRectRef: dataPanelRectRef,
       enabled: Boolean(onReferenceLineAction) && !isSwitchingInterval,
       hitRegionsRef: referenceLineHitRegionsRef,
       projectionRef: drawingProjectionRef,
@@ -712,6 +717,7 @@ export const TradingViewNativeChart = memo(
           extendTimeAxisBorderToCanvasEdge,
           hasVolume,
           candleLabels,
+          zeroVolumeIsMissing,
           currentPriceLabel,
           priceAxisDecimalPlaces,
           priceDecimalPlaces,
@@ -772,6 +778,7 @@ export const TradingViewNativeChart = memo(
         referenceLineHitRegionsRef.current =
           scene?.referenceLineHitRegions ?? [];
         referenceLineRectsRef.current = scene?.referenceLineRects ?? [];
+        dataPanelRectRef.current = scene?.dataPanelRect;
         const loadingRegions = referenceLineHitRegionsRef.current.filter(
           (region) => region.loadingColor !== undefined,
         );
@@ -869,6 +876,7 @@ export const TradingViewNativeChart = memo(
         isMobileLayout,
         line,
         candleLabels,
+        zeroVolumeIsMissing,
         points,
         updatePriceSelectionControl,
         priceAxisFontSize,

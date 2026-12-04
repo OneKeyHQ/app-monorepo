@@ -427,6 +427,35 @@ describe('TradingViewNative crosshair data panel rows', () => {
     ]);
   });
 
+  it('leaves the change rows out when the chart hides the price change', () => {
+    expect(
+      getTradingViewNativeDataPanelRows({
+        labels,
+        point: { ...point, v: 1 },
+        previousClose: 58_934.83,
+        showChange: false,
+        showVolume: true,
+        time: '',
+      }).map((row) => row.key),
+    ).toEqual(['time', 'open', 'high', 'low', 'close', 'amplitude', 'volume']);
+  });
+
+  it('reads a zero volume as not reported where the feed says so', () => {
+    const volumeOf = (v: number, zeroVolumeIsMissing?: boolean) =>
+      getTradingViewNativeDataPanelRows({
+        labels,
+        point: { ...point, v },
+        showVolume: true,
+        time: '',
+        zeroVolumeIsMissing,
+      }).at(-1)?.value;
+
+    expect(volumeOf(0, true)).toBe('--');
+    expect(volumeOf(12, true)).toBe('12');
+    // Elsewhere a zero means nothing traded.
+    expect(volumeOf(0)).toBe('0');
+  });
+
   it('reads the change at the price precision and drops the sign of zero', () => {
     const valuesFor = (close: number, priceDecimalPlaces?: number) =>
       getTradingViewNativeDataPanelRows({

@@ -373,6 +373,11 @@ export interface IBuildTradingViewNativeChartSceneOptions {
   viewport: ITradingViewNativeChartRuntimeViewport;
   watermarkOpacity: number;
   width: number;
+  /**
+   * The feed sends zero for a bar it has no volume for, as stock feeds do
+   * after hours, so the candle summary reads a zero as not reported.
+   */
+  zeroVolumeIsMissing?: boolean;
 }
 
 const CROSSHAIR_PAINT_ID = 'chart.crosshair';
@@ -411,6 +416,11 @@ export interface ITradingViewNativeChartScene {
   customPaintStyles: Record<string, ITradingViewNativeChartScenePaintStyle>;
   priceAxisWidth: number;
   subIndicatorLegendHitRegions: ITradingViewNativeSubIndicatorLegendHitRegion[];
+  /**
+   * Where the candle summary window is drawn. It lies over the order lines,
+   * so what it covers takes no press.
+   */
+  dataPanelRect?: ITradingViewNativeChartSceneRect;
   referenceLineHitRegions?: ITradingViewNativeReferenceLineHitRegion[];
   /**
    * Every order or position line drawn, its labels and cancel buttons, also
@@ -885,6 +895,7 @@ export function buildTradingViewNativeChartScene({
   viewport,
   watermarkOpacity,
   width,
+  zeroVolumeIsMissing = false,
 }: IBuildTradingViewNativeChartSceneOptions): ITradingViewNativeChartScene {
   'worklet';
 
@@ -1643,6 +1654,7 @@ export function buildTradingViewNativeChartScene({
           point: legendPoint,
           previousClose: previousLegendPoint?.c,
           priceDecimalPlaces,
+          showChange: chartSettings?.options.priceChange !== false,
           // Decided by the candles in view, so the panel keeps its rows while
           // the crosshair moves over a candle without trades.
           showVolume:
@@ -1652,6 +1664,7 @@ export function buildTradingViewNativeChartScene({
             candleIntervalSeconds,
             dateFormatTemplate,
           ),
+          zeroVolumeIsMissing,
         })
       : null;
   const getDataPanelLayout = (top: number) =>
@@ -2201,6 +2214,7 @@ export function buildTradingViewNativeChartScene({
     customPaintStyles,
     priceAxisWidth: resolvedPriceAxisWidth,
     subIndicatorLegendHitRegions,
+    dataPanelRect: dataPanelLayout?.rect,
     referenceLineHitRegions: chartComponentCommandLayers.hitRegions,
     referenceLineRects: chartComponentCommandLayers.lineRects,
     viewport: normalizedViewport,

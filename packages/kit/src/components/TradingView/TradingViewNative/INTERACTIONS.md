@@ -225,10 +225,12 @@ under separate owners:
   settings say (`dataPanel`): in a floating window (`window`, the default),
   in the legend at the top (`top`) or not at all (`none`). The values are
   time, open, high, low, close, change, change %, amplitude and volume, or
-  the close alone for a chart type that draws closes. The shared scene draws
-  them, so the Skia and the browser renderer show the same on every platform
-  and layout, and a chart that only follows another one's crosshair in a
-  split view shows neither.
+  the close alone for a chart type that draws closes. The change rows go with
+  the settings' price change option, and a zero volume of a stock feed, which
+  sends zero for a bar it has no volume for, reads as not reported. The shared
+  scene draws them, so the Skia and the browser renderer show the same on
+  every platform and layout, and a chart that only follows another one's
+  crosshair in a split view shows neither.
   - `window` (`utils/chartDataPanel`) sits under the legend rows in the top
     corner of the plot away from the crosshair: at the left while the
     crosshair is in the right half, at the right otherwise. A plot too small
@@ -236,7 +238,10 @@ under separate owners:
     candle under the crosshair; the window replaces that row where it fits.
     The native chart reports its crosshair (`onCrosshairVisibleChange`), and
     the mobile fullscreen button, which floats over a corner the window can
-    reach, hides until the crosshair is gone.
+    reach, hides until the crosshair is gone. The window lies over the order
+    lines, so the browser chart takes no order press on what it covers
+    (`dataPanelRect`): the pointer there moves the crosshair, and the window
+    leaves the corner.
   - `top` adds what the price row lacks (amplitude, volume, time) to that row
     while the crosshair is on a candle; the row wraps as it does for any
     width.

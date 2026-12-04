@@ -12,6 +12,7 @@ import {
   TRADING_VIEW_NATIVE_LEGEND_LABEL_VALUE_GAP,
 } from '../chartConstants';
 
+import { formatTradingViewNativePercent } from './chartCompare';
 import { formatTradingViewNativePriceTick } from './chartLayout';
 import { getTradingViewNativePrimarySeriesModel } from './chartType';
 
@@ -370,23 +371,6 @@ export interface ITradingViewNativeDataPanelRow {
   valueColorRole?: 'trend';
 }
 
-function formatTradingViewNativeDataPanelPercent(
-  value: number,
-  signed: boolean,
-) {
-  'worklet';
-
-  if (!Number.isFinite(value)) {
-    return '--';
-  }
-  const text = value.toFixed(2);
-  // A value that rounds to zero keeps neither its minus sign nor a plus.
-  if (Number(text) === 0) {
-    return '0.00%';
-  }
-  return `${signed && value > 0 ? '+' : ''}${text}%`;
-}
-
 /**
  * Rows of the panel of the candle under the crosshair. The change and the
  * amplitude are measured against the legend's reference: the prior bar's
@@ -398,16 +382,22 @@ export function getTradingViewNativeDataPanelRows({
   point,
   previousClose,
   priceDecimalPlaces,
+  showChange = true,
   showVolume,
   time,
+  zeroVolumeIsMissing = false,
 }: {
   chartType?: ITradingViewNativeChartType;
   labels: ITradingViewNativeDataPanelLabels;
   point: IMarketTokenKLineDataPoint;
   previousClose?: number;
   priceDecimalPlaces?: number;
+  /** Off where the chart settings hide the price change. */
+  showChange?: boolean;
   showVolume: boolean;
   time: string;
+  /** A stock feed sends zero for a bar it has no volume for. */
+  zeroVolumeIsMissing?: boolean;
 }): ITradingViewNativeDataPanelRow[] {
   'worklet';
 
@@ -421,29 +411,36 @@ export function getTradingViewNativeDataPanelRows({
     const sign = change > 0 ? '+' : '-';
     changeText = Number(magnitude) === 0 ? magnitude : `${sign}${magnitude}`;
   }
-  const changeRows: ITradingViewNativeDataPanelRow[] = [
-    {
-      key: 'change',
-      label: labels.change,
-      value: changeText,
-      valueColorRole: 'trend',
-    },
-    {
-      key: 'changePercent',
-      label: labels.changePercent,
-      value: formatTradingViewNativeDataPanelPercent(
-        hasReference ? (change / reference) * 100 : Number.NaN,
-        true,
-      ),
-      valueColorRole: 'trend',
-    },
-  ];
+  const changeRows: ITradingViewNativeDataPanelRow[] = showChange
+    ? [
+        {
+          key: 'change',
+          label: labels.change,
+          value: changeText,
+          valueColorRole: 'trend',
+        },
+        {
+          key: 'changePercent',
+          label: labels.changePercent,
+          value: formatTradingViewNativePercent(
+            hasReference ? (change / reference) * 100 : Number.NaN,
+            { signed: true },
+          ),
+          valueColorRole: 'trend',
+        },
+      ]
+    : [];
   const volumeRows: ITradingViewNativeDataPanelRow[] = showVolume
     ? [
         {
           key: 'volume',
           label: labels.volume,
-          value: formatTradingViewNativeVolume(point.v),
+          // The rule of hasTradingViewNativeReportedVolume, which is no
+          // worklet.
+          value:
+            zeroVolumeIsMissing && !(point.v > 0)
+              ? '--'
+              : formatTradingViewNativeVolume(point.v),
         },
       ]
     : [];
@@ -475,11 +472,10 @@ export function getTradingViewNativeDataPanelRows({
     {
       key: 'amplitude',
       label: labels.amplitude,
-      value: formatTradingViewNativeDataPanelPercent(
+      value: formatTradingViewNativePercent(
         hasReference
           ? ((point.h - point.l) / Math.abs(reference)) * 100
           : Number.NaN,
-        false,
       ),
     },
     ...volumeRows,

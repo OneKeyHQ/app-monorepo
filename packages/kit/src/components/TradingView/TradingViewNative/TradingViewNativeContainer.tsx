@@ -1536,6 +1536,7 @@ const TradingViewNativeContent = memo(
           subIndicatorPanes={chartSubIndicatorPanes}
           testID={testID}
           viewportRequest={viewportRequest}
+          zeroVolumeIsMissing={source.kind === 'stock'}
         />
         {!isChartUnavailable && showChartLoadingMask ? (
           <TradingViewChartLoadingMask

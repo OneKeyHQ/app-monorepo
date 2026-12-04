@@ -8,7 +8,12 @@ import type { PropsWithChildren } from 'react';
 import { renderHook } from '@testing-library/react';
 import { I18nManager } from 'react-native';
 import { Gesture } from 'react-native-gesture-handler';
-import { withDecay, withDelay, withTiming } from 'react-native-reanimated';
+import {
+  ReduceMotion,
+  withDecay,
+  withDelay,
+  withTiming,
+} from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { HeaderScrollGestureContext } from '@onekeyhq/components/src/composite/HeaderScrollGestureContext';
@@ -138,6 +143,7 @@ jest.mock('react-native', () => ({
 }));
 
 jest.mock('react-native-reanimated', () => ({
+  ReduceMotion: { Never: 'never' },
   cancelAnimation: jest.fn(),
   useSharedValue: <T>(value: T) => ({ value }),
   withDecay: jest.fn((config: unknown) => config),
@@ -702,9 +708,11 @@ describe('useTradingViewNativeChartGestures', () => {
     leaveCrosshair(gestures);
 
     expect(gestures.chartRuntime.value.crosshair.visible).toBe(true);
+    // The wait is a timer, which Reduce Motion would otherwise skip.
     expect(withDelay).toHaveBeenLastCalledWith(
       TRADING_VIEW_NATIVE_CROSSHAIR_IDLE_HIDE_DELAY,
       expect.anything(),
+      ReduceMotion.Never,
     );
     const onIdle = jest.mocked(withTiming).mock.calls.at(-1)?.[2];
     // A timer another touch replaced ends unfinished and hides nothing.

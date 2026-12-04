@@ -234,6 +234,7 @@ export const TradingViewNativeChart = memo(
     onVisiblePointRangeChange,
     candleLabels,
     points,
+    zeroVolumeIsMissing,
     subIndicatorPanes: inputSubIndicatorPanes = EMPTY_SUB_INDICATOR_PANES,
     testID,
     viewportRequest,
@@ -743,6 +744,7 @@ export const TradingViewNativeChart = memo(
           viewport: runtime.viewport,
           watermarkOpacity: scenePalette.value.watermarkOpacity,
           width: runtime.size.width,
+          zeroVolumeIsMissing,
         });
       },
       [
@@ -773,6 +775,7 @@ export const TradingViewNativeChart = memo(
         showPriceLegend,
         timeAxisFontSize,
         timeAxisHeight,
+        zeroVolumeIsMissing,
       ],
       onSkiaError,
     );

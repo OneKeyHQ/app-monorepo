@@ -586,6 +586,26 @@ describe('TradingViewNativeContainer', () => {
     });
   });
 
+  it('tells the chart that a stock feed sends zero for a volume it lacks', () => {
+    const view = render(
+      <TradingViewNativeContainer
+        source={{ kind: 'stock', stockId: 'NVDA' }}
+      />,
+    );
+    expect(mockTradingViewNativeChart.mock.lastCall?.[0]).toMatchObject({
+      zeroVolumeIsMissing: true,
+    });
+
+    view.rerender(
+      <TradingViewNativeContainer
+        source={{ kind: 'hyperliquid', coin: 'ZEC', environment: 'mainnet' }}
+      />,
+    );
+    expect(mockTradingViewNativeChart.mock.lastCall?.[0]).toMatchObject({
+      zeroVolumeIsMissing: false,
+    });
+  });
+
   it('restores retained inline dimensions and ignores a closing fullscreen layout', () => {
     const onSizeChange = jest.fn();
     const area = (isActive: boolean) => (

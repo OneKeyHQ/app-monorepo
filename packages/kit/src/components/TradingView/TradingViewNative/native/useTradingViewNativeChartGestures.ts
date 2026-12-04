@@ -3,6 +3,7 @@ import { useContext, useMemo } from 'react';
 import { I18nManager, useWindowDimensions } from 'react-native';
 import { Gesture } from 'react-native-gesture-handler';
 import {
+  ReduceMotion,
   cancelAnimation,
   useSharedValue,
   withDecay,
@@ -211,6 +212,9 @@ export function useTradingViewNativeChartGestures({
 
           if (finished) hideCrosshair();
         }),
+        // The wait is a timer, not motion. Reduce Motion skips delays, which
+        // would hide the crosshair as the finger lifts.
+        ReduceMotion.Never,
       );
     };
 

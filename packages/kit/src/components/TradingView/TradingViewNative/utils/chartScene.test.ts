@@ -2379,6 +2379,56 @@ describe('crosshair data panel', () => {
     expect(texts).not.toContain('Volume');
   });
 
+  it('reads a zero volume as not reported for a feed that sends none', () => {
+    const points = POINTS.map((point, index) =>
+      index === 1 ? { ...point, v: 0 } : point,
+    );
+    const volumeOf = (overrides: Partial<ISceneOptions>) => {
+      const texts =
+        getPanel(holdCandle(1, { points, ...overrides }))?.texts.map(
+          ({ text }) => text,
+        ) ?? [];
+      return texts[texts.indexOf('Volume') + 1];
+    };
+
+    expect(volumeOf({ zeroVolumeIsMissing: true })).toBe('--');
+    expect(volumeOf({})).toBe('0');
+  });
+
+  it('leaves the change out where the settings hide the price change', () => {
+    const chartSettings = createTradingViewNativeChartSettings();
+    chartSettings.options.priceChange = false;
+    const texts =
+      getPanel(holdCandle(1, { chartSettings }))?.texts.map(
+        ({ text }) => text,
+      ) ?? [];
+
+    expect(texts).toContain('Amplitude');
+    expect(texts).not.toContain('Change');
+    expect(texts).not.toContain('Change %');
+  });
+
+  it('reports where the window is drawn, for what it covers to take no press', () => {
+    const scene = holdCandle(1);
+    const background = getPanel(scene)?.background;
+
+    expect(scene.dataPanelRect).toEqual({
+      height: background?.height,
+      width: background?.width,
+      x: background?.x,
+      y: background?.y,
+    });
+    expect(buildScene().dataPanelRect).toBeUndefined();
+    expect(
+      holdCandle(1, {
+        chartSettings: {
+          ...createTradingViewNativeChartSettings(),
+          dataPanel: 'top',
+        },
+      }).dataPanelRect,
+    ).toBeUndefined();
+  });
+
   it('shows in mobile and desktop layouts alike', () => {
     const mobile = getPanel(holdCandle(1, { isMobileLayout: true }));
     const desktop = getPanel(holdCandle(1, { isMobileLayout: false }));
