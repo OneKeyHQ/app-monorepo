@@ -191,20 +191,29 @@ export function TradingViewIndicatorSettings({
     return commitSettingsValue(nextValue);
   };
 
+  // Draft-only like any other edit: Confirm applies it, closing discards it.
+  const handleResetIndicator = () => {
+    if (submitInProgress || isResettingRef.current) {
+      return;
+    }
+
+    const defaultSettingsValue = createDefaultValue();
+    updateSettingsValue((currentValue) =>
+      resetTradingViewSettingsMockIndicator(
+        currentValue,
+        defaultSettingsValue,
+        effectiveSelectedIndicatorId,
+      ),
+    );
+  };
+
   const handleReset = async () => {
     if (submitInProgress || isResettingRef.current) {
       return;
     }
 
     if (displayMode === 'focused') {
-      const defaultSettingsValue = createDefaultValue();
-      updateSettingsValue((currentValue) =>
-        resetTradingViewSettingsMockIndicator(
-          currentValue,
-          defaultSettingsValue,
-          effectiveSelectedIndicatorId,
-        ),
-      );
+      handleResetIndicator();
       return;
     }
 
@@ -430,6 +439,7 @@ export function TradingViewIndicatorSettings({
         );
       }}
       onReset={() => void handleReset()}
+      onResetIndicator={handleResetIndicator}
       onConfirm={handleConfirm}
       onClose={handleClose}
       isSubmitting={submitInProgress}
