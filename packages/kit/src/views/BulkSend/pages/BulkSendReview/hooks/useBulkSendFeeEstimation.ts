@@ -33,6 +33,7 @@ import {
   getBulkSendSolanaAccountReserve,
   getBulkSendSolanaAtaRent,
   getBulkSendSolanaBalance,
+  isBulkSendReplayOnlyTx,
   normalizeGasEIP1559Presets,
 } from '../../../utils';
 
@@ -50,6 +51,10 @@ type IUseBulkSendFeeEstimationParams = {
   totalTokenAmount?: string;
   bulkSendMode?: EBulkSendMode;
   isSubmitting?: boolean;
+  // Txs an earlier attempt broadcast and a retry only finishes recording:
+  // they keep their fee entry, which is matched to the tx list by index, and
+  // add nothing to the fee a retry pays.
+  replayOnlyTxUuids?: string[];
 };
 
 type IPerTxGasInfo = IBulkSendPerTxFeeInfo;
@@ -129,6 +134,7 @@ export function useBulkSendFeeEstimation({
   totalTokenAmount,
   bulkSendMode,
   isSubmitting = false,
+  replayOnlyTxUuids,
 }: IUseBulkSendFeeEstimationParams) {
   const intl = useIntl();
   const isEstimating = useRef(false);
@@ -416,8 +422,10 @@ export function useBulkSendFeeEstimation({
             estimateFeeParams,
           });
 
-          totalNative = totalNative.plus(feeResult.totalNative);
-          totalFiat = totalFiat.plus(feeResult.totalFiat);
+          if (!isBulkSendReplayOnlyTx({ unsignedTx, replayOnlyTxUuids })) {
+            totalNative = totalNative.plus(feeResult.totalNative);
+            totalFiat = totalFiat.plus(feeResult.totalFiat);
+          }
           feeInfos.push({
             feeInfo: txFeeInfo,
             total: feeResult.total,
@@ -448,7 +456,10 @@ export function useBulkSendFeeEstimation({
 
         if (networkUtils.isSolanaNetworkByNetworkId(networkId)) {
           ataRentFeeNative = getBulkSendSolanaAtaRent({
-            unsignedTxs,
+            unsignedTxs: unsignedTxs.filter(
+              (unsignedTx) =>
+                !isBulkSendReplayOnlyTx({ unsignedTx, replayOnlyTxUuids }),
+            ),
             ataCount,
           });
 
@@ -575,17 +586,19 @@ export function useBulkSendFeeEstimation({
       totalTokenAmount,
       unsignedTxs,
       bulkSendMode,
+      replayOnlyTxUuids,
     ],
   );
 
   latestEstimateFeeRef.current = estimateFee;
 
   // Initial fee estimation, and again whenever the txs change (e.g. after a
-  // partial failure prunes sent txs or an approval recheck rebuilds them)
+  // partial failure prunes sent txs or an approval recheck rebuilds them) or
+  // the txs a retry does not pay for change
   useEffect(() => {
     void estimateFee({ forceLoading: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [unsignedTxs]);
+  }, [unsignedTxs, replayOnlyTxUuids]);
 
   // Polling for fee updates (silent, no loading state)
   useEffect(() => {
@@ -658,8 +671,10 @@ export function useBulkSendFeeEstimation({
           txSize: unsignedTx.txSize,
         });
 
-        totalNative = totalNative.plus(feeResult.totalNative);
-        totalFiat = totalFiat.plus(feeResult.totalFiat);
+        if (!isBulkSendReplayOnlyTx({ unsignedTx, replayOnlyTxUuids })) {
+          totalNative = totalNative.plus(feeResult.totalNative);
+          totalFiat = totalFiat.plus(feeResult.totalFiat);
+        }
         feeInfos.push({
           feeInfo: txFeeInfo,
           total: feeResult.total,
@@ -729,6 +744,7 @@ export function useBulkSendFeeEstimation({
       totalTokenAmount,
       unsignedTxs,
       bulkSendMode,
+      replayOnlyTxUuids,
     ],
   );
 

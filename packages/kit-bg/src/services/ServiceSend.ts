@@ -284,32 +284,62 @@ class ServiceSend extends ServiceBase {
   // no verdict: it is neither sent nor unsent, and the caller must keep it
   // as it is, because a rebuilt tx with a new uuid would pay a second time
   // if the first one landed (OK-67090).
+  // With `networkId` and `accountId` a persisted record is settled against
+  // the chain the way a retry settles it before signing, so the caller shows
+  // what a retry will do: a payload that landed is reported as sent, and one
+  // the chain ruled out as `isRuledOut`, which a retry signs again. A failed
+  // chain lookup leaves the record as the device has it.
   @backgroundMethod()
   async getBatchBroadcastedTxUuids({
     sentTxsTrackingId,
     uuids,
+    networkId,
+    accountId,
   }: {
     sentTxsTrackingId: string;
     uuids?: string[];
+    networkId?: string;
+    accountId?: string;
   }): Promise<
-    Array<{ uuid: string; recorded: boolean; isAmbiguous?: boolean }>
+    Array<{
+      uuid: string;
+      recorded: boolean;
+      isAmbiguous?: boolean;
+      isRuledOut?: boolean;
+    }>
   > {
     const broadcastedTxs = this.batchBroadcastedTxs.get(sentTxsTrackingId);
     const result: Array<{
       uuid: string;
       recorded: boolean;
       isAmbiguous?: boolean;
+      isRuledOut?: boolean;
     }> = Array.from(broadcastedTxs?.entries() ?? [], ([uuid, tx]) => ({
       uuid,
       recorded: tx.status === 'recorded',
     }));
     for (const uuid of uuids ?? []) {
       if (!broadcastedTxs?.has(uuid)) {
-        const record = await this.broadcastRecords.getRecord(uuid);
-        if (record?.isBroadcast) {
-          result.push({ uuid, recorded: record.isSettled });
-        } else if (record) {
-          result.push({ uuid, recorded: false, isAmbiguous: true });
+        const storedRecord = await this.broadcastRecords.getRecord(uuid);
+        if (storedRecord) {
+          let record: IBroadcastRecord | undefined = storedRecord;
+          if (networkId && accountId) {
+            try {
+              record = await this.resolveBroadcastRecord({
+                uuid,
+                vault: await vaultFactory.getVault({ networkId, accountId }),
+              });
+            } catch {
+              // No verdict from the chain: the stored record stands
+            }
+          }
+          if (!record) {
+            result.push({ uuid, recorded: false, isRuledOut: true });
+          } else if (record.isBroadcast) {
+            result.push({ uuid, recorded: record.isSettled });
+          } else {
+            result.push({ uuid, recorded: false, isAmbiguous: true });
+          }
         }
       }
     }
@@ -2638,6 +2668,7 @@ class ServiceSend extends ServiceBase {
       freeTrialUsage,
       progressEventId,
       devSignOnlyRequired,
+      replayOnlyTxUuids,
     } = params;
     if (devSignOnlyRequired) {
       await this.assertDevSignOnlyInForce({ accountId, sourceInfo });
@@ -2765,6 +2796,20 @@ class ServiceSend extends ServiceBase {
         const ambiguousRecord = resolvedRecord?.isBroadcast
           ? undefined
           : resolvedRecord;
+        // The caller's confirmation left this tx out as already broadcast.
+        // Nothing here can replay it, so going on would sign or send it
+        // again for recipients and an amount the user did not confirm.
+        if (
+          txUuid &&
+          replayOnlyTxUuids?.includes(txUuid) &&
+          broadcastedTx?.status !== 'broadcasted' &&
+          !broadcastRecord
+        ) {
+          throw new OneKeyLocalError({
+            message:
+              'A transaction left out of this confirmation as already sent would be sent again. Review the transfer again before confirming.',
+          });
+        }
         let signedTx: IBatchSignedTx;
         // Signed by this call for a request that broadcasts nothing. A tx
         // that nobody sent is not a pending one: its history entry would

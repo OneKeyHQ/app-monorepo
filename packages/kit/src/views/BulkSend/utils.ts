@@ -120,6 +120,22 @@ export function calculateTotalAmounts({
   };
 }
 
+// A tx that an earlier attempt broadcast and that stays listed only so that
+// the next attempt finishes its record. A retry does not pay it again: its
+// transfers, its fee and its token account rent are no part of what the
+// review shows.
+export function isBulkSendReplayOnlyTx({
+  unsignedTx,
+  replayOnlyTxUuids,
+}: {
+  unsignedTx: Pick<IUnsignedTxPro, 'uuid'>;
+  replayOnlyTxUuids: string[] | undefined;
+}): boolean {
+  return Boolean(
+    unsignedTx.uuid && replayOnlyTxUuids?.includes(unsignedTx.uuid),
+  );
+}
+
 // Transfers a retry still has to pay. A partial send drops the txs that went
 // out from the tx list, and a tx that was broadcast but is not recorded yet
 // stays in it only so that the next attempt finishes its record
@@ -144,7 +160,10 @@ export function getBulkSendRemainingTransfers({
     return transfersInfo;
   }
   const remaining = transferTxs
-    .filter((tx) => !(tx.uuid && sentTxUuids?.includes(tx.uuid)))
+    .filter(
+      (unsignedTx) =>
+        !isBulkSendReplayOnlyTx({ unsignedTx, replayOnlyTxUuids: sentTxUuids }),
+    )
     .flatMap((tx) => tx.transfersInfo ?? []);
   return remaining.length < transfersInfo.length ? remaining : transfersInfo;
 }

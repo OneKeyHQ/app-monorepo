@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { isEqual } from 'lodash';
 import { useIntl } from 'react-intl';
 
 import {
@@ -62,6 +63,7 @@ import { BulkSendTestIDs } from '../../testIDs';
 import {
   getBulkSendRemainingTotals,
   getBulkSendRemainingTransfers,
+  isBulkSendReplayOnlyTx,
 } from '../../utils';
 
 import BulkSendApprovalCard from './components/BulkSendApprovalCard';
@@ -153,7 +155,10 @@ function BaseBulkSendReview({
     const txBatches = unsignedTxs.filter(
       (tx) =>
         (tx.transfersInfo ?? []).length > 0 &&
-        !(tx.uuid && broadcastKeptTxUuids.includes(tx.uuid)),
+        !isBulkSendReplayOnlyTx({
+          unsignedTx: tx,
+          replayOnlyTxUuids: broadcastKeptTxUuids,
+        }),
     );
     return txBatches.length > 1 ? txBatches : undefined;
   }, [bulkSendMode, isTransferSplit, unsignedTxs, broadcastKeptTxUuids]);
@@ -208,6 +213,7 @@ function BaseBulkSendReview({
       totalTokenAmount: remainingTotals.totalTokenAmount,
       bulkSendMode,
       isSubmitting,
+      replayOnlyTxUuids: broadcastKeptTxUuids,
     });
 
   // Approval recheck hook - polls allowance after partial batch failure
@@ -370,6 +376,10 @@ function BaseBulkSendReview({
     { sent: number; total: number } | undefined
   >();
   const sentTransferUuidsRef = useRef<Set<string>>(new Set());
+  // A failed attempt left txs whose fate the chain decides (broadcast with
+  // the record pending, or sent with no verdict): they are settled again
+  // before a retry.
+  const hasKeptTxsRef = useRef(false);
   // Approve and transfer txs are sent in separate batches; offset the
   // transfer batch's per-batch index by the approve count.
   const progressOffsetRef = useRef(0);
@@ -422,8 +432,14 @@ function BaseBulkSendReview({
   // After a failed submit: learn which txs went out, show the partial-send
   // status, recheck the allowance if the approvals went out, and drop
   // finished txs so a retry neither re-signs nor pre-checks them.
+  // Also run before a retry that leaves broadcast txs out of its summary
+  // (`recheckApproval: false`): the background settles them against the
+  // chain as the send will. Returns the uuids of the txs left out.
   const settleAfterFailure = useCallback(
-    async (txs: IUnsignedTxPro[]) => {
+    async (
+      txs: IUnsignedTxPro[],
+      { recheckApproval = true }: { recheckApproval?: boolean } = {},
+    ) => {
       // Txs that left the device with no verdict: neither sent nor unsent.
       const ambiguousUuids = new Set<string>();
       try {
@@ -431,9 +447,18 @@ function BaseBulkSendReview({
           await backgroundApiProxy.serviceSend.getBatchBroadcastedTxUuids({
             sentTxsTrackingId,
             uuids: txs.flatMap((tx) => (tx.uuid ? [tx.uuid] : [])),
+            networkId,
+            accountId,
           });
-        for (const { uuid, recorded, isAmbiguous } of broadcasted) {
-          if (isAmbiguous) {
+        const ruledOutUuids: string[] = [];
+        for (const { uuid, recorded, isAmbiguous, isRuledOut } of broadcasted) {
+          if (isRuledOut) {
+            // The chain will never execute what was broadcast, so a retry
+            // signs this tx again: it is unsent, and counts as one.
+            ruledOutUuids.push(uuid);
+            sentTxsRef.current.delete(uuid);
+            sentTransferUuidsRef.current.delete(uuid);
+          } else if (isAmbiguous) {
             ambiguousUuids.add(uuid);
           } else {
             sentTxsRef.current.set(
@@ -441,6 +466,11 @@ function BaseBulkSendReview({
               recorded || sentTxsRef.current.get(uuid) === true,
             );
           }
+        }
+        if (ruledOutUuids.length > 0) {
+          setSentTxUuids((prev) =>
+            prev.filter((uuid) => !ruledOutUuids.includes(uuid)),
+          );
         }
       } catch {
         // Keep what this page already tracked
@@ -482,7 +512,11 @@ function BaseBulkSendReview({
           pendingTxs.push(tx);
         }
       }
-      setBroadcastKeptTxUuids(broadcastKeptUuids);
+      hasKeptTxsRef.current = keptTxs.length > 0;
+      // The same list keeps its identity, so the fee is not estimated again
+      setBroadcastKeptTxUuids((prev) =>
+        isEqual(prev, broadcastKeptUuids) ? prev : broadcastKeptUuids,
+      );
       const sentCount = sentTransferUuidsRef.current.size;
       const unsentCount = pendingTxs.length + unresolvedCount;
       setPartialSent(
@@ -494,7 +528,7 @@ function BaseBulkSendReview({
       // Polling the allowance only makes sense once the approvals went out.
       // The approval state and approve txs stay until it confirms the
       // allowance and installs the rebuilt transfers.
-      if (approveTxsSent) {
+      if (approveTxsSent && recheckApproval) {
         startApprovalRecheck({
           pendingTransfersInfo: pendingTxs.flatMap(
             (tx) => tx.transfersInfo ?? [],
@@ -508,9 +542,12 @@ function BaseBulkSendReview({
           prev.filter((tx) => !!tx.approveInfo || !isTxDone(tx)),
         );
       }
+      return broadcastKeptUuids;
     },
     [
       sentTxsTrackingId,
+      networkId,
+      accountId,
       approvesInfo.length,
       startApprovalRecheck,
       setUnsignedTxs,
@@ -730,6 +767,20 @@ function BaseBulkSendReview({
     setIsSubmitting(true);
     setSigningIndex(0);
 
+    // The summary leaves out the txs an earlier attempt broadcast and counts
+    // the ones it sent with no verdict. What the chain did with them since
+    // decides whether this retry pays them: when that changed, the summary
+    // changes with it and is confirmed again.
+    if (hasKeptTxsRef.current) {
+      const leftOutTxUuids = await settleAfterFailure(unsignedTxs, {
+        recheckApproval: false,
+      });
+      if (!isEqual(leftOutTxUuids, broadcastKeptTxUuids)) {
+        setIsSubmitting(false);
+        return;
+      }
+    }
+
     // Step 1: Pre-check unsigned transactions
     // For multi-sender modes, pre-check per accountId group
     try {
@@ -932,8 +983,12 @@ function BaseBulkSendReview({
 
         await navigateAfterSuccess();
       } catch (e) {
-        setIsSubmitting(false);
-        await settleAfterFailure(newUnsignedTxs);
+        // Confirm stays disabled until the summary shows what went out
+        try {
+          await settleAfterFailure(newUnsignedTxs);
+        } finally {
+          setIsSubmitting(false);
+        }
         // Settled once the confirm page is gone: a retry on a page left open
         // by a failed send still broadcasts with this usage, and a settled
         // usage would not count that broadcast.
@@ -1001,6 +1056,7 @@ function BaseBulkSendReview({
         sentTxsTrackingId,
         freeTrialUsage,
         progressEventId: sentTxsTrackingId,
+        replayOnlyTxUuids: broadcastKeptTxUuids,
       });
       // A resubmit that only finished broadcasts of an earlier attempt
       // (replayed through sentTxsTrackingId) used nothing, so this round's
@@ -1040,8 +1096,12 @@ function BaseBulkSendReview({
         e,
         freeTrialPrepared.analyticsRetryAttemptId,
       );
-      setIsSubmitting(false);
-      await settleAfterFailure(newUnsignedTxs);
+      // Confirm stays disabled until the summary shows what went out
+      try {
+        await settleAfterFailure(newUnsignedTxs);
+      } finally {
+        setIsSubmitting(false);
+      }
       onFail?.(e as Error);
       throw e;
     }
@@ -1062,6 +1122,7 @@ function BaseBulkSendReview({
     handleTronTxsOneByOne,
     navigateAfterSuccess,
     settleAfterFailure,
+    broadcastKeptTxUuids,
     approvesInfo.length,
     bulkSendMode,
     transfersInfo,

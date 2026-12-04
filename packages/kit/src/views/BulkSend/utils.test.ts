@@ -17,6 +17,7 @@ import {
   getBulkSendSolanaAccountReserve,
   getBulkSendSolanaAtaRent,
   getBulkSendSolanaBalance,
+  isBulkSendReplayOnlyTx,
   validateRangeInput,
 } from './utils';
 
@@ -761,6 +762,36 @@ describe('bulk send summary after a partial send', () => {
         sentTxUuids: [],
       }),
     ).toBe(transfers);
+  });
+
+  // The fee total and the token account rent leave the same txs out
+  it('tells a tx a retry only finishes recording from one it pays', () => {
+    const replayOnlyTxUuids = ['tx-0'];
+    expect(
+      isBulkSendReplayOnlyTx({
+        unsignedTx: makeTx(chunks[0], 'tx-0'),
+        replayOnlyTxUuids,
+      }),
+    ).toBe(true);
+    expect(
+      isBulkSendReplayOnlyTx({
+        unsignedTx: makeTx(chunks[1], 'tx-1'),
+        replayOnlyTxUuids,
+      }),
+    ).toBe(false);
+    // a tx without a uuid cannot have been tracked as broadcast
+    expect(
+      isBulkSendReplayOnlyTx({
+        unsignedTx: makeTx(chunks[1]),
+        replayOnlyTxUuids,
+      }),
+    ).toBe(false);
+    expect(
+      isBulkSendReplayOnlyTx({
+        unsignedTx: makeTx(chunks[0], 'tx-0'),
+        replayOnlyTxUuids: undefined,
+      }),
+    ).toBe(false);
   });
 
   it('shows nothing left to pay when every queued tx was broadcast', () => {

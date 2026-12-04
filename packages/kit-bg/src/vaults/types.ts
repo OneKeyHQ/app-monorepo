@@ -984,6 +984,12 @@ export interface IBatchSignTransactionParamsBase {
   // developer sign-only holds on its side too and the account can sign
   // without sending.
   devSignOnlyRequired?: boolean;
+  // Uuids the caller's confirmation left out as already broadcast: this call
+  // may only finish their record. It rejects before signing when one of them
+  // would have to be signed or sent again (the chain ruled the earlier
+  // payload out, or the record of it is gone), because the user confirmed an
+  // amount and recipients without it.
+  replayOnlyTxUuids?: string[];
 }
 
 // What a vault's pre-send step gets. `signOnly` and the two pre-broadcast
