@@ -61,10 +61,11 @@ Both IPC entrances require the current main window's main frame.
   extensions (macOS `.zip`, Windows `.exe`, Linux `.AppImage`), missing/invalid
   checksum, or filenames that do not match the selected version.
 - Desktop requests `x64` or `arm64` based on the Electron process. macOS
-  processes running under Rosetta request `universal`. For an eligible
-  full update with no unique architecture match, Utility returns the
-  universal macOS/Windows installer or the Linux x86_64 AppImage. If the required
-  fallback is missing, the response contains no update. For the server's
+  processes running under Rosetta request `universal`. For an eligible full
+  update without a unique architecture match, macOS and Windows can use the
+  universal installer. Linux requires a matching AppImage, with x86_64 as the
+  expected architecture for legacy requests without `arch`. If the required
+  installer is missing, the response contains no update. For the server's
   matching wire enum, see `server-service-utility/src/entity/app-update/app-version.type.ts`.
 - Keep progress/error/downloaded IPC, window progress, the native install
   confirmation dialog, manual-install fallback, ASC/GPG verification, and
