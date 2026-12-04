@@ -287,7 +287,8 @@ function HistoryHeroRow({
               {row.text}
             </SizableText>
           ) : (
-            // The sign is the confirm page's hero sign: a true minus, not a hyphen.
+            // The sign is the confirm page's hero sign: a true minus, not a hyphen. Its zeros are written out, as the fee's
+            // are.
             <SizableText
               size={heroStep.size}
               color={isIn ? '$textSuccess' : '$text'}
@@ -298,7 +299,10 @@ function HistoryHeroRow({
                 size={heroStep.size}
                 color={isIn ? '$textSuccess' : '$text'}
                 formatter="balance"
-                formatterOptions={{ tokenSymbol: row.symbol }}
+                formatterOptions={{
+                  tokenSymbol: row.symbol,
+                  keepLeadingZero: true,
+                }}
               >
                 {row.amount}
               </NumberSizeableTextWrapper>

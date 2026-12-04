@@ -61,10 +61,11 @@ function isIncreaseApproval(approval: IDisplayComponentApprove) {
   );
 }
 
+// Its leading zeros written out, as the page's amount and fee are.
 function formatTokenAmount(amount: string, symbol: string) {
   return numberFormat(amount, {
     formatter: 'balance',
-    formatterOptions: { tokenSymbol: symbol },
+    formatterOptions: { tokenSymbol: symbol, keepLeadingZero: true },
   });
 }
 
@@ -119,7 +120,7 @@ function AllowanceText({
     <NumberSizeableText
       size={size}
       formatter="balance"
-      formatterOptions={{ tokenSymbol: symbol }}
+      formatterOptions={{ tokenSymbol: symbol, keepLeadingZero: true }}
       fontVariant={TABULAR_NUMS}
     >
       {amount}

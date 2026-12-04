@@ -1305,6 +1305,7 @@ function SendReplaceTxContainer() {
                 {
                   amount: `${numberFormat(fillUpNativeBalance, {
                     formatter: 'balance',
+                    formatterOptions: { keepLeadingZero: true },
                   })} ${network?.symbol ?? ''}`,
                 },
               )}

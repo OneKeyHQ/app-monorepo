@@ -3555,8 +3555,12 @@ function TxFeeInfo(props: IProps) {
       ) {
         const isTokenFee =
           payWithTokenInfo.enabled && sendTxStatus.isInsufficientTokenBalance;
+        // Written out as the fee above it is (0.00000178, not 0.0₅178).
         const formatAmount = (amountValue: string | undefined) =>
-          numberFormat(amountValue ?? '0', { formatter: 'balance' });
+          numberFormat(amountValue ?? '0', {
+            formatter: 'balance',
+            formatterOptions: { keepLeadingZero: true },
+          });
         const amount = isTokenFee
           ? `${formatAmount(sendTxStatus.fillUpTokenBalance)} ${payWithTokenInfo.symbol ?? ''}`
           : `${formatAmount(sendTxStatus.fillUpNativeBalance)} ${nativeSymbol}`;
@@ -3625,7 +3629,10 @@ function TxFeeInfo(props: IProps) {
         ? intl.formatMessage(
             { id: ETranslations.tx_confirm_tron_activation_fee__desc },
             {
-              amount: `${numberFormat(rowFeeNative ?? '0', { formatter: 'balance' })} ${nativeSymbol}`,
+              amount: `${numberFormat(rowFeeNative ?? '0', {
+                formatter: 'balance',
+                formatterOptions: { keepLeadingZero: true },
+              })} ${nativeSymbol}`,
             },
           )
         : undefined;
