@@ -280,6 +280,11 @@ class ServiceApp extends ServiceBase {
       biologyAuthUtils.deletePassword(),
     );
     await runCleanup('syncStorage', () => appStorage.syncStorage.clearAll());
+    await runCleanup('dustSweepThreshold', async () => {
+      const { clearDustSweepThreshold } =
+        await import('./ServiceSwap/dustSweepThresholdStorage');
+      await clearDustSweepThreshold();
+    });
 
     if (platformEnv.isNative) {
       await runCleanup('jotaiStorage', async () => {
@@ -1421,6 +1426,9 @@ class ServiceApp extends ServiceBase {
         clearedKeysCount = await clearNativeJotaiStorageForReset();
       }
 
+      const { clearDustSweepThreshold } =
+        await import('./ServiceSwap/dustSweepThresholdStorage');
+      await clearDustSweepThreshold();
       defaultLogger.setting.page.clearDataStep('globalStatus-clear');
       return {
         success: true,
