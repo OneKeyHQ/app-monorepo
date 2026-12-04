@@ -26,6 +26,7 @@ import type { IDecodedTx } from '@onekeyhq/shared/types/tx';
 import {
   isSafeDelegateCallRequest,
   isSafeSettingsChangeRequest,
+  readSafeUint,
 } from '../../utils/safeTransaction';
 import { getCustomHexDataAlertTitleIds } from '../CustomHexDataAlert/utils';
 
@@ -660,6 +661,40 @@ function isHostRiskLevel(level?: EHostSecurityLevel) {
   );
 }
 
+// A Permit that sets an allowance of nothing: an EIP-2612 Permit of value 0, or a Permit2 allowance (single or batch) of
+// amount 0. A transfer signature never takes power away, whatever the server calls it.
+function isZeroAllowancePermit(unsignedMessage: IUnsignedMessage | undefined) {
+  if (!unsignedMessage) {
+    return false;
+  }
+  let typedData: { primaryType?: unknown; message?: unknown };
+  try {
+    typedData = JSON.parse(unsignedMessage.message) as typeof typedData;
+  } catch {
+    return false;
+  }
+  const message = (typedData?.message ?? {}) as Record<string, unknown>;
+  const isZero = (value: unknown) => Boolean(readSafeUint(value)?.isZero());
+  const isZeroDetails = (details: unknown) =>
+    Boolean(details) &&
+    typeof details === 'object' &&
+    isZero((details as Record<string, unknown>).amount);
+  switch (typedData?.primaryType) {
+    case 'Permit':
+      return isZero(message.value);
+    case 'PermitSingle':
+      return isZeroDetails(message.details);
+    case 'PermitBatch':
+      return (
+        Array.isArray(message.details) &&
+        message.details.length > 0 &&
+        message.details.every(isZeroDetails)
+      );
+    default:
+      return false;
+  }
+}
+
 function getPermitContext({
   kind,
   unsignedMessage,
@@ -686,7 +721,11 @@ function getPermitContext({
     isSiteVerified,
     isTrustedAuthorization:
       (isPermitSignMethod || isOrderSignMethod) && isSiteVerified,
-    isPermitRevoke: isPermitSignMethod && Boolean(isRevoke),
+    // Only a Permit whose every amount the app reads as 0, whatever the server says of it.
+    isPermitRevoke:
+      isPermitSignMethod &&
+      Boolean(isRevoke) &&
+      isZeroAllowancePermit(unsignedMessage),
   };
 }
 

@@ -87,7 +87,11 @@ function readMessage({
 }: IMessageParams) {
   const unsignedMessage = {
     type,
-    message: stableStringify({ primaryType: primaryType ?? 'Login' }),
+    message: stableStringify({
+      primaryType: primaryType ?? 'Login',
+      // A revoke sets the allowance to zero in what is signed.
+      ...(isRevoke ? { message: { value: '0' } } : {}),
+    }),
   } as IUnsignedMessage;
   const isAuthorization = primaryType === 'Permit' || primaryType === 'Order';
   const model = buildSecurityCheckModel({

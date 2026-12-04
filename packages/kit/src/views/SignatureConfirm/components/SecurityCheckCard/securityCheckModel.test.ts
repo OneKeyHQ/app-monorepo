@@ -2390,12 +2390,19 @@ describe('getCardSecurityFindings presentation', () => {
 });
 
 describe('securityCheckModel · a revoke from a site that is not verified (6.10d)', () => {
+  const typedPermit = (
+    primaryType: string,
+    message: object,
+  ): IUnsignedMessage => ({
+    type: EMessageTypesEth.TYPED_DATA_V4,
+    message: stableStringify({ primaryType, message }),
+  });
   const revoke = {
     kind: 'message' as const,
     origin: 'https://app.example.com',
     urlSecurityInfo: { level: EHostSecurityLevel.Unknown } as IHostSecurity,
     messageDisplay: parsedMessage,
-    unsignedMessage: permitMessage,
+    unsignedMessage: typedPermit('Permit', { value: '0', deadline: '1' }),
     isRiskSignMethod: true,
     isRevoke: true,
     intl,
@@ -2409,6 +2416,46 @@ describe('securityCheckModel · a revoke from a site that is not verified (6.10d
     expect(ids(model)).toContain('site-unknown');
     expect(ids(model)).not.toContain('message-permit');
   });
+
+  it('takes a Permit2 allowance of nothing as a revoke too', () => {
+    const model = buildSecurityCheckModel({
+      ...revoke,
+      unsignedMessage: typedPermit('PermitSingle', {
+        details: { token: '0xt', amount: '0x0' },
+      }),
+    });
+    expect(model.confirmation).toBe('none');
+  });
+
+  // The server's word alone doesn't waive the look: what is signed must take the power away.
+  it.each([
+    ['a Permit of a value', typedPermit('Permit', { value: '1000' })],
+    [
+      'a Permit2 transfer',
+      typedPermit('PermitTransferFrom', {
+        permitted: { token: '0xt', amount: '0' },
+      }),
+    ],
+    [
+      'a Permit2 batch with an amount',
+      typedPermit('PermitBatch', {
+        details: [
+          { token: '0xt', amount: '0' },
+          { token: '0xu', amount: '5' },
+        ],
+      }),
+    ],
+  ])(
+    'still asks for a look on %s the server calls a revoke',
+    (_name, message) => {
+      const model = buildSecurityCheckModel({
+        ...revoke,
+        unsignedMessage: message,
+      });
+      expect(model.confirmation).toBe('risk');
+      expect(ids(model)).toContain('message-permit');
+    },
+  );
 
   it('keeps today’s warning where the page doesn’t read it as a revoke', () => {
     const model = buildSecurityCheckModel({ ...revoke, isRevoke: undefined });
