@@ -316,6 +316,7 @@
     "oxc/bad-match-all-arg": "error",
     "react/error-boundaries": "error",
     "react/set-state-in-render": "error",
+    "react/use-memo": "error",
     "react/void-use-memo": "error",
 
     // Keep the remaining newly activated rules off during the upgrade.
@@ -332,7 +333,6 @@
     "react/refs": "off",
     "react/set-state-in-effect": "off",
     "react/static-components": "off",
-    "react/use-memo": "off",
     "typescript/no-generated-empty-object-type": "off",
     "typescript/no-non-null-asserted-nullish-coalescing": "off",
     "typescript/no-unsafe-class-instance-assignment": "off",
