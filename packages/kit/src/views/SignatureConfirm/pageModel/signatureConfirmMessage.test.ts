@@ -88,6 +88,59 @@ describe('getSignatureConfirmMessageContent', () => {
     });
   });
 
+  it('lists only the fields its types sign, and keeps apart names that would read alike', () => {
+    const message = JSON.stringify({
+      types: {
+        EIP712Domain: [{ name: 'name', type: 'string' }],
+        Mail: [
+          { name: 'recipient', type: 'address' },
+          { name: 'amount', type: 'uint256' },
+          { name: 'items', type: 'Item[]' },
+        ],
+        Item: [
+          { name: 'note', type: 'string' },
+          { name: 'Note', type: 'string' },
+        ],
+      },
+      primaryType: 'Mail',
+      domain: { name: 'Example' },
+      message: {
+        // Not in its type, so not signed: a site can write anything here.
+        Recipient: OWNER,
+        recipient: SPENDER,
+        amount: '5',
+        items: [{ note: 'a', Note: 'b' }],
+        extra: 'unsigned',
+      },
+    });
+    expect(
+      getSignatureConfirmMessageContent({
+        type: EMessageTypesEth.TYPED_DATA_V4,
+        message,
+      }),
+    ).toEqual({
+      kind: 'typedData',
+      title: 'Mail',
+      app: 'Example',
+      fields: [
+        { label: 'Recipient', value: SPENDER },
+        { label: 'Amount', value: '5' },
+        {
+          label: 'Items',
+          fields: [
+            {
+              label: '#1',
+              fields: [
+                { label: 'note', value: 'a' },
+                { label: 'Note', value: 'b' },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+  });
+
   it('lists v1 typed data by name', () => {
     expect(
       getSignatureConfirmMessageContent({

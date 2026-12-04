@@ -153,6 +153,67 @@ function toFieldLabel(name: string) {
   return name.charAt(0).toUpperCase() + name.slice(1);
 }
 
+// Labels as the page writes them (first letter up), unless two names side by side would then read the same: those keep
+// their names as written, so the page never shows two fields under one label.
+function toFieldLabels(names: string[]) {
+  const counts = new Map<string, number>();
+  for (const name of names) {
+    const label = toFieldLabel(name);
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+  }
+  return names.map((name) =>
+    (counts.get(toFieldLabel(name)) ?? 0) > 1 ? name : toFieldLabel(name),
+  );
+}
+
+type ITypedDataTypes = Record<string, { name: string; type: string }[]>;
+
+const ARRAY_SUFFIX = /\[\d*\]$/;
+
+// A struct's fields as EIP-712 signs them: only those its type declares, in that order. What a site adds beside them
+// isn't signed, so it isn't shown here; the message itself, under Show more, keeps everything.
+function toTypedFields(
+  value: Record<string, unknown>,
+  typeName: string,
+  types: ITypedDataTypes,
+): ISignatureConfirmMessageField[] {
+  const declared = (types[typeName] ?? []).filter(
+    (field) =>
+      typeof field?.name === 'string' && typeof field.type === 'string',
+  );
+  const labels = toFieldLabels(declared.map((field) => field.name));
+  return declared.map((field, index) =>
+    toTypedField(labels[index], value[field.name], field.type, types),
+  );
+}
+
+function toTypedField(
+  label: string,
+  item: unknown,
+  type: string,
+  types: ITypedDataTypes,
+): ISignatureConfirmMessageField {
+  if (ARRAY_SUFFIX.test(type)) {
+    const itemType = type.replace(ARRAY_SUFFIX, '');
+    return {
+      label,
+      fields: (Array.isArray(item) ? item : []).map((entry, index) =>
+        toTypedField(`#${index + 1}`, entry, itemType, types),
+      ),
+    };
+  }
+  if (Array.isArray(types[type])) {
+    return {
+      label,
+      fields:
+        item && typeof item === 'object' && !Array.isArray(item)
+          ? toTypedFields(item as Record<string, unknown>, type, types)
+          : [],
+    };
+  }
+  return { label, value: toFieldValue(item) };
+}
+
 function toFieldValue(value: unknown) {
   if (typeof value === 'string') {
     return value;
@@ -169,8 +230,9 @@ function toFields(
   const entries: [string, unknown][] = Array.isArray(value)
     ? value.map((item, index) => [`#${index + 1}`, item])
     : Object.entries(value);
-  return entries.map(([name, item]) => {
-    const label = toFieldLabel(name);
+  const labels = toFieldLabels(entries.map(([name]) => name));
+  return entries.map(([, item], index) => {
+    const label = labels[index];
     if (item && typeof item === 'object') {
       return {
         label,
@@ -193,10 +255,13 @@ function getTypedDataContent(
       if (!Array.isArray(items)) {
         return undefined;
       }
+      const labels = toFieldLabels(
+        (items as ITypedDataV1[]).map((item) => item.name),
+      );
       return {
         kind: 'typedData',
-        fields: (items as ITypedDataV1[]).map((item) => ({
-          label: toFieldLabel(item.name),
+        fields: (items as ITypedDataV1[]).map((item, index) => ({
+          label: labels[index],
           value: toFieldValue(item.value),
         })),
       };
@@ -204,19 +269,33 @@ function getTypedDataContent(
     if (!parsed || typeof parsed !== 'object') {
       return undefined;
     }
-    const { primaryType, domain, message } = parsed as {
+    const { primaryType, domain, message, types } = parsed as {
       primaryType?: unknown;
       domain?: { name?: unknown };
       message?: unknown;
+      types?: unknown;
     };
     if (!message || typeof message !== 'object') {
       return undefined;
     }
+    const schema =
+      types && typeof types === 'object'
+        ? (types as ITypedDataTypes)
+        : undefined;
     return {
       kind: 'typedData',
       title: typeof primaryType === 'string' ? primaryType : undefined,
       app: typeof domain?.name === 'string' ? domain.name : undefined,
-      fields: toFields(message as Record<string, unknown>),
+      fields:
+        schema &&
+        typeof primaryType === 'string' &&
+        Array.isArray(schema[primaryType])
+          ? toTypedFields(
+              message as Record<string, unknown>,
+              primaryType,
+              schema,
+            )
+          : toFields(message as Record<string, unknown>),
     };
   } catch {
     return undefined;
