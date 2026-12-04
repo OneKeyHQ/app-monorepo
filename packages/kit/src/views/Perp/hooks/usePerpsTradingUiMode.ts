@@ -1,10 +1,8 @@
+import { getPerpsTradingUiMode } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/utils/perpsTradingUiMode';
 import { usePerpsCustomSettingsAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IPerpsTradingUiMode } from '@onekeyhq/shared/types/hyperliquid/types';
 
 export function usePerpsTradingUiMode(): IPerpsTradingUiMode {
   const [settings] = usePerpsCustomSettingsAtom();
-  return platformEnv.isNative && settings.mobileTradingMode === 'simple'
-    ? 'simple'
-    : 'pro';
+  return getPerpsTradingUiMode(settings.mobileTradingMode);
 }

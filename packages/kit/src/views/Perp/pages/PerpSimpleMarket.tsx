@@ -37,12 +37,15 @@ import {
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import { isTradeInstrumentLoaded } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/utils/instrumentSwitch';
 import {
+  getPerpsTradingUiMode,
+  isPerpsSimpleModeAvailable,
+} from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/utils/perpsTradingUiMode';
+import {
   perpsCustomSettingsAtom,
   usePerpsActiveAccountAtom,
   usePerpsCustomSettingsAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 import type { IModalPerpParamList } from '@onekeyhq/shared/src/routes/perp';
 import {
@@ -699,9 +702,9 @@ function SimpleMarketContent() {
   const { width } = useWindowDimensions();
   const [instrument] = useActiveTradeInstrumentAtom();
   const [settings] = usePerpsCustomSettingsAtom();
-  const simpleAvailable = Boolean(platformEnv.isNative);
+  const simpleAvailable = isPerpsSimpleModeAvailable();
   const isSimpleMode =
-    simpleAvailable && settings.mobileTradingMode === 'simple';
+    getPerpsTradingUiMode(settings.mobileTradingMode) === 'simple';
   const [submitting] = useTradingLoadingAtom();
   const intl = useIntl();
   const marketFocus = useSimpleMarketFocus(

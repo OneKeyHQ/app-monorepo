@@ -115,11 +115,14 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
     },
   }),
 }));
-jest.mock('@onekeyhq/kit/src/views/Market/components/PerpsBadges', () => ({
-  LeverageBadge: () => null,
-  PerpDexBadge: () => null,
-  SubtitleText: () => null,
-}));
+jest.mock(
+  '@onekeyhq/kit/src/components/MarketPerpsTokenListItem/PerpsRowBadges',
+  () => ({
+    LeverageBadge: () => null,
+    PerpDexBadge: () => null,
+    SubtitleText: () => null,
+  }),
+);
 jest.mock('@onekeyhq/kit/src/views/Market/hooks', () => ({
   useNavigateToMarketTab: () => jest.fn(),
 }));

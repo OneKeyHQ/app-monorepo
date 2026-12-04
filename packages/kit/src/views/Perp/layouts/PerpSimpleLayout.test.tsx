@@ -150,7 +150,7 @@ const mocks = {
   '@onekeyhq/kit/src/components/LightweightChart': { LightweightChart: Empty },
   '@onekeyhq/kit/src/components/RollingNumberText': { RollingNumberText: Box },
   '@onekeyhq/kit/src/components/Token': { Token: Empty },
-  '@onekeyhq/kit/src/views/Market/components/PerpsBadges': {
+  '@onekeyhq/kit/src/components/MarketPerpsTokenListItem/PerpsRowBadges': {
     LeverageBadge: Empty,
     PerpDexBadge: Empty,
     SubtitleText: Box,

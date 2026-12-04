@@ -48,6 +48,10 @@ import {
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import { usePerpsSimpleDraftAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import {
+  getPerpsTradingUiMode,
+  isPerpsSimpleModeAvailable,
+} from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/utils/perpsTradingUiMode';
+import {
   type ISendAmountAutoSizeInputRef,
   SendAutoSizeAmountInput,
 } from '@onekeyhq/kit/src/views/Send/components/SendAutoSizeAmountInput';
@@ -327,9 +331,10 @@ function SimpleOrderContent() {
   const directSubmitLock = useRef<IDirectOrderRequest | undefined>(undefined);
   const submitting = tradingSubmitting || directSubmitting;
   const focused = useIsFocused();
-  const simpleAvailable = Boolean(platformEnv.isNative);
+  const simpleAvailable = isPerpsSimpleModeAvailable();
   const pageActive =
-    focused && simpleAvailable && perpsSettings.mobileTradingMode === 'simple';
+    focused &&
+    getPerpsTradingUiMode(perpsSettings.mobileTradingMode) === 'simple';
   useSimpleMarketFocus(route.params.coin, pageActive);
   useEffect(() => {
     if (!focused || pageActive || submitting) return;
