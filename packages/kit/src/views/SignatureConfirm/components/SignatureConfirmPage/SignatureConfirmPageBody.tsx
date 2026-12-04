@@ -694,7 +694,12 @@ function SignatureConfirmPageBody(props: IProps) {
                 {`−${assetAmountText(line.asset)}`}
               </SizableText>
             </XStack>
-            <SizableText size="$bodyMd" color="$textSubdued" pl="$13">
+            {/* At the amount's words, past the token's picture and the gap after it. */}
+            <SizableText
+              size="$bodyMd"
+              color="$textSubdued"
+              pl={line.asset.type === EParseTxComponentType.Token ? 52 : 0}
+            >
               {intl.formatMessage(
                 { id: ETranslations.tx_confirm_cancel_pending_send__desc },
                 {
