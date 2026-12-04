@@ -789,6 +789,68 @@ it('takes the keys of the window that shows the chart, but not what is typed the
   frame.remove();
 });
 
+it('leaves a key to the focused chart when the pointer is over a chart of another window', async () => {
+  // The page's chart and one in another window of the page, e.g. the floating
+  // chart's: a key reaches only the window that has the keyboard.
+  const frame = document.createElement('iframe');
+  document.body.append(frame);
+  const frameWindow = frame.contentWindow as
+    | (Window & typeof globalThis)
+    | null;
+  if (!frameWindow) throw new OneKeyLocalError('Missing frame window');
+  const frameDocument = frameWindow.document;
+  const page = setup('page');
+  const floating = setup('floating', true, frameDocument);
+  await waitFor(() => expect(page.result.current.state.ready).toBe(true));
+  await waitFor(() => expect(floating.result.current.state.ready).toBe(true));
+  const pageRoot = page.options.rootRef.current;
+  const floatingRoot = floating.options.rootRef.current;
+  document.body.append(pageRoot);
+  frameDocument.body.append(floatingRoot);
+  const focus = (root: HTMLElement) => {
+    const canvas = root.querySelector('canvas');
+    if (!canvas) throw new OneKeyLocalError('Missing chart canvas');
+    canvas.tabIndex = 0;
+    canvas.focus();
+  };
+  for (const chart of [page, floating]) {
+    act(() => {
+      chart.result.current.onPointerMove(chart.event('pointermove', 200, 180));
+    });
+  }
+  const press = (target: Document, EventClass: typeof KeyboardEvent) =>
+    act(() => {
+      target.dispatchEvent(
+        new EventClass('keydown', {
+          key: 'j',
+          code: 'KeyJ',
+          altKey: true,
+          cancelable: true,
+        }),
+      );
+    });
+
+  // The floating window has the keyboard, the pointer is over the page.
+  focus(floatingRoot);
+  const isPageHovered = jest.spyOn(pageRoot, 'matches').mockReturnValue(true);
+  press(frameDocument, frameWindow.KeyboardEvent);
+  expect(floating.result.current.state.history.present).toHaveLength(1);
+  expect(page.result.current.state.history.present).toHaveLength(0);
+
+  // And the other way round.
+  isPageHovered.mockReturnValue(false);
+  focus(pageRoot);
+  jest.spyOn(floatingRoot, 'matches').mockReturnValue(true);
+  press(document, KeyboardEvent);
+  expect(page.result.current.state.history.present).toHaveLength(1);
+  expect(floating.result.current.state.history.present).toHaveLength(1);
+
+  page.unmount();
+  floating.unmount();
+  pageRoot.remove();
+  frame.remove();
+});
+
 it('counts drawing tools placed outside the chart as part of it for key presses', async () => {
   const chart = setup('outside');
   const other = setup('other');

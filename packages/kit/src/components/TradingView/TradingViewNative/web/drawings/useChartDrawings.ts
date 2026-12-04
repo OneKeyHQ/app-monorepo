@@ -110,8 +110,14 @@ export function useChartDrawings(
       if (isEditableKeyTarget(event.target) || !rootRef.current) return;
       // With several charts on screen the key goes to the one under the
       // pointer; a focused chart only takes it when the pointer is over none.
+      // A chart in another window, e.g. the page behind a floating chart,
+      // never gets this key, so its hover holds nothing back.
       const isHovered = (chart: IChartRoots) =>
-        chart.some((ref) => Boolean(ref.current?.matches(':hover')));
+        chart.some(
+          (ref) =>
+            ref.current?.ownerDocument === ownerDocument &&
+            ref.current.matches(':hover'),
+        );
       const isFocused = roots.some((ref) =>
         Boolean(ref.current?.contains(ownerDocument.activeElement)),
       );
