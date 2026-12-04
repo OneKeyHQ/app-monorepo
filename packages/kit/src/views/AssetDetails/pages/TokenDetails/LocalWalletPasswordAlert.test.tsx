@@ -28,6 +28,7 @@ const mockGetBalance = jest.fn<
   [IAccountParams]
 >();
 const mockVerify = jest.fn<Promise<void>, [IAccountParams]>();
+let mockGtMd = true;
 const mockCloseDialog = jest.fn(async () => undefined);
 const mockShowDialog = jest.fn((_params: IVerifyDialog) => ({
   close: mockCloseDialog,
@@ -84,6 +85,7 @@ jest.mock('@onekeyhq/components', () => {
     onVisibilityStateChange: () => () => {},
     useDeferredPromise,
     useNetInfo: () => ({ isRawInternetReachable: true }),
+    useMedia: () => ({ gtMd: mockGtMd }),
     XStack: Stack,
     YStack: Stack,
     SizableText: Stack,
@@ -97,7 +99,7 @@ jest.mock('@onekeyhq/components', () => {
     }: {
       testID: string;
       title: string;
-      description: string;
+      description?: string;
       action: {
         primary: string;
         primaryTestID: string;
@@ -166,6 +168,7 @@ beforeEach(() => {
     frozen: [{ reason: 'needsPassword', amountParsed: '0.025' }],
   });
   mockVerify.mockReset().mockResolvedValue(undefined);
+  mockGtMd = true;
   mockShowDialog.mockClear();
   mockCloseDialog.mockClear();
   onVerified.mockClear();
@@ -264,6 +267,19 @@ it('says what verifying does and verifies directly as a notice in Swap', async (
 
   expect(mockShowDialog).not.toHaveBeenCalled();
   expect(mockVerify).toHaveBeenCalledWith(accountParams);
+});
+
+it('keeps the notice to its title and button on a phone', async () => {
+  mockGtMd = false;
+  render(<LocalWalletPasswordAlert {...accountParams} presentation="notice" />);
+  await screen.findByTestId('privacy-password-verify');
+  const notice = screen.getByTestId('privacy-password-alert');
+  expect(notice.textContent).toContain(
+    `${ETranslations.privacy_balance_needs_verifying__msg}: 0.025 XMR`,
+  );
+  expect(notice.textContent).not.toContain(
+    ETranslations.privacy_balance_verification_pending__msg,
+  );
 });
 
 it.each([

@@ -8,6 +8,7 @@ import {
   Notice,
   SizableText,
   XStack,
+  useMedia,
 } from '@onekeyhq/components';
 import type { IDialogInstance } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
@@ -45,6 +46,7 @@ export function LocalWalletPasswordAlertContent({
   ownerKey?: string;
 }) {
   const intl = useIntl();
+  const { gtMd } = useMedia();
   const [isConfirming, setIsConfirming] = useState(false);
   const isCard = presentation === 'tokenDetails';
   const owner = useMemo<{
@@ -106,9 +108,15 @@ export function LocalWalletPasswordAlertContent({
           { id: ETranslations.privacy_balance_needs_verifying__msg },
           { amount },
         )}
-        description={intl.formatMessage({
-          id: ETranslations.privacy_balance_verification_pending__msg,
-        })}
+        // On a phone the title already wraps beside the button, and a line
+        // under it would push the button below the text.
+        description={
+          gtMd
+            ? intl.formatMessage({
+                id: ETranslations.privacy_balance_verification_pending__msg,
+              })
+            : undefined
+        }
         action={{
           primary: verifyLabel,
           primaryTestID: 'privacy-password-verify',
