@@ -31,11 +31,13 @@ import {
 import { ANIMATE_ONLY_OPACITY_TRANSFORM } from '@onekeyhq/components/src/utils/animationConstants';
 import { useDeviceStageBurst } from '@onekeyhq/kit/src/hooks/useDeviceStageBurst';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import type { IOneKeyError } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { isKnownTranslationKey } from '@onekeyhq/shared/src/locale/translationKeys';
 import { EOnboardingPagesV2 } from '@onekeyhq/shared/src/routes/onboardingv2';
 import type { IOnboardingParamListV2 } from '@onekeyhq/shared/src/routes/onboardingv2';
 import { formatLocaleDate } from '@onekeyhq/shared/src/utils/dateUtils';
@@ -77,6 +79,26 @@ import {
 import { createFirmwareRecheckTimer } from './firmwareRecheckUtils';
 
 import type { Features, KnownDevice, SearchDevice } from '@onekeyfe/hd-core';
+import type { IntlShape } from 'react-intl';
+
+const UNKNOWN_INTERNAL_ERROR_PREFIX = 'Unknown Onekey Internal Error.';
+
+function resolveFirmwareCheckErrorMessage(
+  error: unknown,
+  intl: IntlShape,
+): string {
+  const oneKeyError = error as IOneKeyError | undefined;
+  const errorKey = oneKeyError?.key;
+  if (typeof errorKey === 'string' && isKnownTranslationKey(errorKey)) {
+    return intl.formatMessage({ id: errorKey }, oneKeyError?.info);
+  }
+  const rawMessage =
+    typeof oneKeyError?.message === 'string' ? oneKeyError.message.trim() : '';
+  if (rawMessage && !rawMessage.startsWith(UNKNOWN_INTERNAL_ERROR_PREFIX)) {
+    return rawMessage;
+  }
+  return intl.formatMessage({ id: ETranslations.global_unknown_error });
+}
 
 // Illustration glyph tint per step state (idle / in progress stay neutral).
 const STEP_STATE_TONE: Partial<
@@ -704,9 +726,7 @@ function CheckAndUpdatePage({
           newSteps[1] = {
             ...newSteps[1],
             state: ECheckAndUpdateStepState.Error,
-            errorMessage:
-              (error as Error | undefined)?.message ||
-              intl.formatMessage({ id: ETranslations.global_unknown_error }),
+            errorMessage: resolveFirmwareCheckErrorMessage(error, intl),
           };
           return newSteps;
         });

@@ -4,6 +4,9 @@ import type { ComponentProps, PropsWithChildren } from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
+import { OneKeyHardwareError } from '@onekeyhq/shared/src/errors/errors/hardwareErrors';
+import { ONEKEY_WEBUSB_DEVICE_ACCESS_ERROR_CODE } from '@onekeyhq/shared/src/errors/types/errorTypes';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EOnboardingPagesV2 } from '@onekeyhq/shared/src/routes/onboardingv2';
 import type { IOneKeyDeviceFeatures } from '@onekeyhq/shared/types/device';
 
@@ -477,5 +480,56 @@ describe('CheckAndUpdate post-update bootloader recovery', () => {
       screen.queryByTestId(OnboardingTestIDs.checkAndUpdateUpdateBtn),
     ).toBeNull();
     expect(mockOpenChangeLog).not.toHaveBeenCalled();
+  });
+
+  it('localizes firmware check errors via error.key instead of rendering Unknown Onekey Internal Error', async () => {
+    const webUsbError = new OneKeyHardwareError({
+      code: ONEKEY_WEBUSB_DEVICE_ACCESS_ERROR_CODE,
+      key: ETranslations.global_connection_failed_usb_help_text,
+      payload: { code: ONEKEY_WEBUSB_DEVICE_ACCESS_ERROR_CODE },
+    });
+    expect(webUsbError.message).toBe(
+      'Unknown Onekey Internal Error. global.connection_failed_usb_help_text',
+    );
+    mockCheckRelease.mockRejectedValueOnce(webUsbError);
+
+    const props = {
+      route: { params: { deviceData: { device: mockDevice } } },
+      navigation: mockNavigation,
+    } as unknown as ComponentProps<typeof CheckAndUpdate>;
+    render(<CheckAndUpdate {...props} />);
+
+    fireEvent.click(
+      screen.getByTestId(OnboardingTestIDs.checkAndUpdateVerifyBtn),
+    );
+    await advanceTime(1500);
+
+    expect(
+      screen.getByText(ETranslations.global_connection_failed_usb_help_text),
+    ).toBeTruthy();
+    expect(screen.queryByText(/Unknown Onekey Internal Error/i)).toBeNull();
+  });
+
+  it('falls back to global_unknown_error when an error has an unregistered key and internal fallback message', async () => {
+    const unknownKeyError = new OneKeyHardwareError({
+      code: ONEKEY_WEBUSB_DEVICE_ACCESS_ERROR_CODE,
+      key: 'nonexistent.translation.key' as ETranslations,
+      payload: { code: ONEKEY_WEBUSB_DEVICE_ACCESS_ERROR_CODE },
+    });
+    mockCheckRelease.mockRejectedValueOnce(unknownKeyError);
+
+    const props = {
+      route: { params: { deviceData: { device: mockDevice } } },
+      navigation: mockNavigation,
+    } as unknown as ComponentProps<typeof CheckAndUpdate>;
+    render(<CheckAndUpdate {...props} />);
+
+    fireEvent.click(
+      screen.getByTestId(OnboardingTestIDs.checkAndUpdateVerifyBtn),
+    );
+    await advanceTime(1500);
+
+    expect(screen.getByText(ETranslations.global_unknown_error)).toBeTruthy();
+    expect(screen.queryByText(/Unknown Onekey Internal Error/i)).toBeNull();
   });
 });
