@@ -738,6 +738,40 @@ test('an approved Git selector requires an active locked commit and checksum', (
   );
 });
 
+// Golden digests from the independent Python provenance audit.
+test('platform digest matches canonical UTF-16 path order', (t) => {
+  const directory = fixture(t);
+  const packageDir = path.join(directory, 'package');
+  fs.mkdirSync(path.join(packageDir, 'nested'), { recursive: true });
+  fs.writeFileSync(path.join(packageDir, 'z.txt'), 'first');
+  fs.writeFileSync(path.join(packageDir, '\u{1f600}.txt'), 'second');
+  fs.writeFileSync(path.join(packageDir, '\ue000.txt'), 'third');
+  fs.writeFileSync(path.join(packageDir, 'nested/readme.md'), 'fourth');
+  assert.equal(
+    checker.platformBinaryDigest(packageDir),
+    'd406af09d8e3c167dfabc8a700e5645e2644be13621ae3395f8c0dd37c188244',
+  );
+});
+
+test(
+  'platform digest matches canonical JSON path escaping',
+  { skip: process.platform === 'win32' },
+  (t) => {
+    const directory = fixture(t);
+    const packageDir = path.join(directory, 'package');
+    fs.mkdirSync(packageDir);
+    fs.writeFileSync(path.join(packageDir, 'tab\tshort\n"quote".txt'), 'first');
+    fs.writeFileSync(
+      path.join(packageDir, 'slash\\control\u0001.txt'),
+      'second',
+    );
+    assert.equal(
+      checker.platformBinaryDigest(packageDir),
+      '0ff0ac864a638204718574825d06310721b040f450d63fc49e145d8c940690b2',
+    );
+  },
+);
+
 test('checks the full installed platform distribution before invoking build tools', (t) => {
   const project = fixture(t);
   const resolution = '@esbuild/linux-x64@npm:0.27.2';

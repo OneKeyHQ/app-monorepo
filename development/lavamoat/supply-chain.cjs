@@ -123,6 +123,28 @@ function platformBinaryResolutions(resolutions) {
   return selected;
 }
 
+// The install gate runs before app dependencies (including stringUtils).
+// Canonicalize the sorted string tuples directly, keeping existing reviewed
+// hashes and the independent Python provenance audit byte-compatible.
+function quoteTreePath(name) {
+  const shortEscapes = {
+    '"': '\\"',
+    '\\': '\\\\',
+    '\b': '\\b',
+    '\t': '\\t',
+    '\n': '\\n',
+    '\f': '\\f',
+    '\r': '\\r',
+  };
+  return `"${name.replace(
+    // eslint-disable-next-line no-control-regex
+    /["\\\x00-\x1f]/g,
+    (character) =>
+      shortEscapes[character] ??
+      `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`,
+  )}"`;
+}
+
 function platformBinaryDigest(directory) {
   const entries = [];
   function visit(relative) {
@@ -149,7 +171,12 @@ function platformBinaryDigest(directory) {
     if (a === b) return 0;
     return a < b ? -1 : 1;
   });
-  return createHash('sha256').update(JSON.stringify(entries)).digest('hex');
+  const tuples = entries.map(
+    ([name, digest]) => `[${quoteTreePath(name)},"${digest}"]`,
+  );
+  return createHash('sha256')
+    .update(`[${tuples.join(',')}]`)
+    .digest('hex');
 }
 
 function loadContext(root, parseSyml, workspaces = [root]) {

@@ -21,6 +21,12 @@ INTEGRITIES = TABLE.with_name('platform-binaries-integrity.json')
 DESKTOP = ROOT / 'apps/desktop/app/lavamoat/supply-chain/install-scripts.json'
 
 
+def canonical_tree_bytes(files):
+    # Match JavaScript's UTF-16 code-unit order for non-ASCII paths.
+    entries = sorted(files.items(), key=lambda entry: entry[0].encode('utf-16-be'))
+    return json.dumps(entries, ensure_ascii=False, separators=(',', ':')).encode()
+
+
 def fetch(locator):
     name, version = locator.rsplit('@npm:', 1)
     with urlopen(f'{REGISTRY}{quote(name, safe="@")}/{quote(version)}', timeout=30) as response:
@@ -43,7 +49,7 @@ def fetch(locator):
                     or PurePosixPath(name).is_absolute()):
                 raise ValueError(f'Unexpected archive member: {locator}: {item.name}')
             files[name] = hashlib.sha256(archive.extractfile(item).read()).hexdigest()
-    data = json.dumps(sorted(files.items()), ensure_ascii=False, separators=(',', ':')).encode()
+    data = canonical_tree_bytes(files)
     return locator, {'integrity': integrity, 'treeSha256': hashlib.sha256(data).hexdigest()}, files
 
 
