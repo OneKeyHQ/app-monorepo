@@ -730,6 +730,40 @@ describe('sanitizeWebsiteEntryForTelemetry', () => {
       }),
     ).toEqual({ dappDomain: 'localhost:3000/app', dappName: 'Local dApp' });
   });
+
+  test('keeps the search text of an open results page out', () => {
+    expect(
+      uriUtils.sanitizeWebsiteEntryForTelemetry({
+        url: 'https://www.google.com/search?client=safari&q=abandon+ability',
+        title: 'abandon ability - Google Search',
+        isOpenPage: true,
+      }),
+    ).toEqual(WEB_SEARCH);
+  });
+
+  // `validateUrl` turns each of these into a web search, which is right for
+  // input and wrong for the address of a page that is already open.
+  test.each([
+    ['about:blank', 'about:'],
+    ['http://intranet/wiki?page=1', 'intranet/wiki'],
+    // Longer than the URLs `validateUrl` accepts.
+    [
+      `https://app.example.org/swap?data=${'a'.repeat(2100)}`,
+      'app.example.org/swap',
+    ],
+    ['', ''],
+  ])('keeps the domain and title of open page %#', (url, dappDomain) => {
+    expect(
+      uriUtils.sanitizeWebsiteEntryForTelemetry({ url, title: 'Page' }),
+    ).toEqual(WEB_SEARCH);
+    expect(
+      uriUtils.sanitizeWebsiteEntryForTelemetry({
+        url,
+        title: 'Page',
+        isOpenPage: true,
+      }),
+    ).toEqual({ dappDomain, dappName: 'Page' });
+  });
 });
 
 describe('sanitizeUrlForTelemetry & sanitizeTextForTelemetry', () => {

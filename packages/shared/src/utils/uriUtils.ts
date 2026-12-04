@@ -908,13 +908,20 @@ function isGoogleSearchResultsUrl(url: string): boolean {
 function sanitizeWebsiteEntryForTelemetry({
   url,
   title,
+  isOpenPage,
 }: {
   url: string;
   title: string;
+  // `url` is the address of a page that is already open (a tab or a bookmark)
+  // and is taken as is. Resolving it like input would report a page whose
+  // address `validateUrl` does not accept as a web search.
+  isOpenPage?: boolean;
 }): { dappDomain: string; dappName: string } {
   // The browser opens what `validateUrl` returns. A localhost URL is opened
   // (or blocked) as itself, never searched, so it is allowed here.
-  const destination = validateUrl(url, { allowLocalhostUrl: true }) || url;
+  const destination = isOpenPage
+    ? url
+    : validateUrl(url, { allowLocalhostUrl: true }) || url;
   const dappDomain = sanitizeUrlForTelemetry(destination);
   if (isGoogleSearchResultsUrl(destination)) {
     return { dappDomain, dappName: dappDomain };
