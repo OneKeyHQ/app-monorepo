@@ -136,6 +136,32 @@ export function isBulkSendReplayOnlyTx({
   );
 }
 
+// Fee entries are matched to the tx list by index, and a retry estimates
+// only the txs it still sends. This spreads the entries of those txs
+// (`payableEntries`, in tx order) back over the whole list; a tx the retry
+// only records gets the entry `getReplayOnlyEntry` gives it.
+export function alignBulkSendFeeEntries<T>({
+  unsignedTxs,
+  replayOnlyTxUuids,
+  payableEntries,
+  getReplayOnlyEntry,
+}: {
+  unsignedTxs: IUnsignedTxPro[];
+  replayOnlyTxUuids: string[] | undefined;
+  payableEntries: T[];
+  getReplayOnlyEntry: (unsignedTx: IUnsignedTxPro) => T;
+}): T[] {
+  let payableIndex = 0;
+  return unsignedTxs.map((unsignedTx) => {
+    if (isBulkSendReplayOnlyTx({ unsignedTx, replayOnlyTxUuids })) {
+      return getReplayOnlyEntry(unsignedTx);
+    }
+    const entry = payableEntries[payableIndex];
+    payableIndex += 1;
+    return entry;
+  });
+}
+
 // Transfers a retry still has to pay. A partial send drops the txs that went
 // out from the tx list, and a tx that was broadcast but is not recorded yet
 // stays in it only so that the next attempt finishes its record

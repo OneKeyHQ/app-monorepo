@@ -7,6 +7,7 @@ import { EAmountInputMode } from '@onekeyhq/shared/types/bulkSend';
 import type { IFeeInfoUnit, IFeesInfoUnit } from '@onekeyhq/shared/types/fee';
 
 import {
+  alignBulkSendFeeEntries,
   applyBulkSendPerTxFeeInfo,
   calculateIsAmountValid,
   generateRandomAmountsFromRange,
@@ -837,6 +838,33 @@ describe('bulk send summary after a partial send', () => {
         replayOnlyTxUuids: undefined,
       }),
     ).toBe(false);
+  });
+
+  // A retry estimates only the txs it still sends; the fee entries are
+  // matched to the whole tx list by index.
+  it('spreads the fee entries of the txs still to send over the tx list', () => {
+    const unsignedTxs = [
+      makeTx(chunks[0], 'tx-0'),
+      makeTx(chunks[1], 'tx-1'),
+      makeTx(chunks[2], 'tx-2'),
+    ];
+    expect(
+      alignBulkSendFeeEntries({
+        unsignedTxs,
+        replayOnlyTxUuids: ['tx-1'],
+        payableEntries: ['fee-0', 'fee-2'],
+        getReplayOnlyEntry: (tx) => `earlier-${tx.uuid ?? ''}`,
+      }),
+    ).toEqual(['fee-0', 'earlier-tx-1', 'fee-2']);
+    // only records left: nothing was estimated
+    expect(
+      alignBulkSendFeeEntries({
+        unsignedTxs,
+        replayOnlyTxUuids: ['tx-0', 'tx-1', 'tx-2'],
+        payableEntries: [],
+        getReplayOnlyEntry: (tx) => `earlier-${tx.uuid ?? ''}`,
+      }),
+    ).toEqual(['earlier-tx-0', 'earlier-tx-1', 'earlier-tx-2']);
   });
 
   it('shows nothing left to pay when every queued tx was broadcast', () => {

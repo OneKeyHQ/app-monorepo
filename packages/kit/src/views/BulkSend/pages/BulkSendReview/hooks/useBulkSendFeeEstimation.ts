@@ -28,6 +28,7 @@ import {
 import type { IToken } from '@onekeyhq/shared/types/token';
 
 import {
+  alignBulkSendFeeEntries,
   applyBulkSendPerTxFeeInfo,
   getBulkSendPerTxFeeInfo,
   getBulkSendSolanaAccountReserve,
@@ -150,6 +151,22 @@ export function useBulkSendFeeEstimation({
   >(undefined);
   const isFocused = useIsFocused();
   const shouldPollFeeRef = useRef(isFocused && !isSubmitting);
+  // The txs a retry may still send. A tx an earlier attempt broadcast is not
+  // simulated again: it spent the balance or allowance it was built on, so
+  // its estimate can fail, and that would block the txs that are left. It
+  // keeps the fee entry of its earlier estimate.
+  const txsToEstimate = useMemo(
+    () =>
+      replayOnlyTxUuids?.length
+        ? unsignedTxs.filter(
+            (unsignedTx) =>
+              !isBulkSendReplayOnlyTx({ unsignedTx, replayOnlyTxUuids }),
+          )
+        : unsignedTxs,
+    [unsignedTxs, replayOnlyTxUuids],
+  );
+  const feeStateRef = useRef(feeState);
+  feeStateRef.current = feeState;
 
   // Get vault settings for polling interval
   const { result: vaultSettings } = usePromiseResult(
@@ -195,7 +212,54 @@ export function useBulkSendFeeEstimation({
           }));
         }
 
-        const isMultiTxs = unsignedTxs.length > 1;
+        // Fee entries of the txs a retry only records, from the estimate
+        // they were sent with. Throws when one is missing: the entries are
+        // matched to the tx list by index.
+        const alignFeeInfosToTxs = (payableFeeInfos: ISendSelectedFeeInfo[]) =>
+          alignBulkSendFeeEntries({
+            unsignedTxs,
+            replayOnlyTxUuids,
+            payableEntries: payableFeeInfos,
+            getReplayOnlyEntry: (unsignedTx) => {
+              const { estimatedTxs, feeInfos: earlierFeeInfos } =
+                feeStateRef.current;
+              const earlierIndex =
+                estimatedTxs?.findIndex((tx) => tx.uuid === unsignedTx.uuid) ??
+                -1;
+              const earlierFeeInfo = earlierFeeInfos[earlierIndex];
+              if (!earlierFeeInfo) {
+                throw new OneKeyInternalError('No fee info available');
+              }
+              return earlierFeeInfo;
+            },
+          });
+
+        // Only records are left to finish: nothing is sent, so nothing is
+        // estimated and no fee is added.
+        if (txsToEstimate.length === 0) {
+          const feeInfos = alignFeeInfosToTxs([]);
+          setFeeState((prev) => ({
+            ...prev,
+            feeStatus: ESendFeeStatus.Success,
+            errMessage: '',
+            isInitialized: true,
+            totalFeeNative: '0',
+            totalFeeFiat: '0',
+            feeInfos,
+            estimatedTxs: unsignedTxs,
+            estimatedReplayOnlyTxUuids: replayOnlyTxUuids,
+            perTxFeeInfos: undefined,
+            ataRentFeeNative: undefined,
+            insufficientSol: undefined,
+            solBalanceNeeded: undefined,
+            singleTxFeeNative: undefined,
+            singleTxFeeFiat: undefined,
+            txCountForFeeDisplay: undefined,
+          }));
+          return null;
+        }
+
+        const isMultiTxs = txsToEstimate.length > 1;
         const isManyToManyOrManyToOne =
           bulkSendMode && bulkSendMode !== EBulkSendMode.OneToMany;
         // OneToMany multi-tx sends price every tx separately
@@ -213,7 +277,7 @@ export function useBulkSendFeeEstimation({
           });
           if (vs?.supportBatchEstimateFee?.[networkId]) {
             try {
-              const encodedTxList = unsignedTxs.map((tx) => tx.encodedTx);
+              const encodedTxList = txsToEstimate.map((tx) => tx.encodedTx);
               const multiTxsFeeResult =
                 await backgroundApiProxy.serviceGas.batchEstimateFee({
                   accountId,
@@ -264,7 +328,7 @@ export function useBulkSendFeeEstimation({
             return { fee: r, estimateFeeParams: e };
           };
 
-          const first = await estimateTxFee(unsignedTxs[0]);
+          const first = await estimateTxFee(txsToEstimate[0]);
           estimateFeeParams = first.estimateFeeParams;
           txFee = first.fee;
 
@@ -275,10 +339,10 @@ export function useBulkSendFeeEstimation({
           if (
             isPerTxFee &&
             (txFee.gas || txFee.gasEIP1559 || txFee.feeTron) &&
-            !unsignedTxs.some((tx) => tx.approveInfo)
+            !txsToEstimate.some((tx) => tx.approveInfo)
           ) {
             const cached = perTxGasCacheRef.current;
-            if (!forceLoading && cached?.txs === unsignedTxs) {
+            if (!forceLoading && cached?.txs === txsToEstimate) {
               const freshFee = getBulkSendPerTxFeeInfo(first.fee);
               perTxFeeInfos = cached.infos.map((info, index) =>
                 // A TRON estimate is taken whole, and the first tx was just
@@ -289,13 +353,13 @@ export function useBulkSendFeeEstimation({
               );
             } else {
               const restFees = await Promise.all(
-                unsignedTxs.slice(1).map(estimateTxFee),
+                txsToEstimate.slice(1).map(estimateTxFee),
               );
               perTxFeeInfos = [first, ...restFees].map(({ fee }) =>
                 getBulkSendPerTxFeeInfo(fee),
               );
               perTxGasCacheRef.current = {
-                txs: unsignedTxs,
+                txs: txsToEstimate,
                 infos: perTxFeeInfos,
               };
             }
@@ -395,10 +459,12 @@ export function useBulkSendFeeEstimation({
         let totalFiat = new BigNumber(0);
 
         // ManyToMany/ManyToOne: only calculate fee for the first tx, then multiply
-        const txCountForLoop = isManyToManyOrManyToOne ? 1 : unsignedTxs.length;
+        const txCountForLoop = isManyToManyOrManyToOne
+          ? 1
+          : txsToEstimate.length;
 
         for (let i = 0; i < txCountForLoop; i += 1) {
-          const unsignedTx = unsignedTxs[i];
+          const unsignedTx = txsToEstimate[i];
           // Use per-tx fee info if available (batch or per-tx estimation)
           // Otherwise use the shared selectedFeeInfo
           let txFeeInfo = selectedFeeInfo;
@@ -422,10 +488,8 @@ export function useBulkSendFeeEstimation({
             estimateFeeParams,
           });
 
-          if (!isBulkSendReplayOnlyTx({ unsignedTx, replayOnlyTxUuids })) {
-            totalNative = totalNative.plus(feeResult.totalNative);
-            totalFiat = totalFiat.plus(feeResult.totalFiat);
-          }
+          totalNative = totalNative.plus(feeResult.totalNative);
+          totalFiat = totalFiat.plus(feeResult.totalFiat);
           feeInfos.push({
             feeInfo: txFeeInfo,
             total: feeResult.total,
@@ -435,6 +499,22 @@ export function useBulkSendFeeEstimation({
             totalFiatForDisplay: feeResult.totalFiatForDisplay,
           });
         }
+
+        // The entries were computed for the txs still to send; the page
+        // matches them to the whole tx list by index.
+        const isPartialEstimate = txsToEstimate !== unsignedTxs;
+        const alignedFeeInfos = isPartialEstimate
+          ? alignFeeInfosToTxs(feeInfos)
+          : feeInfos;
+        const alignedPerTxFeeInfos =
+          isPartialEstimate && perTxFeeInfos
+            ? alignBulkSendFeeEntries<IPerTxGasInfo>({
+                unsignedTxs,
+                replayOnlyTxUuids,
+                payableEntries: perTxFeeInfos,
+                getReplayOnlyEntry: () => ({}),
+              })
+            : perTxFeeInfos;
 
         // ManyToMany/ManyToOne: multiply single tx fee by total tx count
         let singleTxFeeNative: string | undefined;
@@ -522,10 +602,10 @@ export function useBulkSendFeeEstimation({
           totalFeeNative: totalNative.toFixed(),
           totalFeeFiat: totalFiat.toFixed(),
           nativeSymbol: txFee.common?.nativeSymbol ?? '',
-          feeInfos,
+          feeInfos: alignedFeeInfos,
           estimatedTxs: unsignedTxs,
           estimatedReplayOnlyTxUuids: replayOnlyTxUuids,
-          perTxFeeInfos,
+          perTxFeeInfos: alignedPerTxFeeInfos,
           ataRentFeeNative,
           insufficientSol,
           solBalanceNeeded,
@@ -586,6 +666,7 @@ export function useBulkSendFeeEstimation({
       unsignedTxs,
       bulkSendMode,
       replayOnlyTxUuids,
+      txsToEstimate,
     ],
   );
 
@@ -641,13 +722,24 @@ export function useBulkSendFeeEstimation({
       let totalFiat = new BigNumber(0);
       const feeInfos: ISendSelectedFeeInfo[] = [];
 
-      const isMultiTxs = unsignedTxs.length > 1;
+      const isMultiTxs = txsToEstimate.length > 1;
       const isManyToManyOrManyToOne =
         bulkSendMode && bulkSendMode !== EBulkSendMode.OneToMany;
       const txCountForLoop = isManyToManyOrManyToOne ? 1 : unsignedTxs.length;
 
       for (let i = 0; i < txCountForLoop; i += 1) {
         const unsignedTx = unsignedTxs[i];
+        // A tx a retry only records keeps the entry it was sent with and
+        // adds nothing to the fee
+        const earlierFeeInfo = feeState.feeInfos[i];
+        if (
+          earlierFeeInfo &&
+          isBulkSendReplayOnlyTx({ unsignedTx, replayOnlyTxUuids })
+        ) {
+          feeInfos.push(earlierFeeInfo);
+          // eslint-disable-next-line no-continue
+          continue;
+        }
         // Use per-tx fee info if available (batch or per-tx estimation)
         let txFeeInfo = selectedFeeInfo;
         if (perTxFeeInfos && perTxFeeInfos[i]) {
@@ -670,10 +762,8 @@ export function useBulkSendFeeEstimation({
           txSize: unsignedTx.txSize,
         });
 
-        if (!isBulkSendReplayOnlyTx({ unsignedTx, replayOnlyTxUuids })) {
-          totalNative = totalNative.plus(feeResult.totalNative);
-          totalFiat = totalFiat.plus(feeResult.totalFiat);
-        }
+        totalNative = totalNative.plus(feeResult.totalNative);
+        totalFiat = totalFiat.plus(feeResult.totalFiat);
         feeInfos.push({
           feeInfo: txFeeInfo,
           total: feeResult.total,
@@ -737,6 +827,8 @@ export function useBulkSendFeeEstimation({
     [
       feeState.feeSelectorItems,
       feeState.perTxFeeInfos,
+      feeState.feeInfos,
+      txsToEstimate,
       networkId,
       setFeeState,
       tokenInfo?.isNative,
