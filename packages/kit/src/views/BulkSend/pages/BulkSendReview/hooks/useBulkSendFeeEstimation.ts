@@ -456,11 +456,9 @@ export function useBulkSendFeeEstimation({
 
         if (networkUtils.isSolanaNetworkByNetworkId(networkId)) {
           ataRentFeeNative = getBulkSendSolanaAtaRent({
-            unsignedTxs: unsignedTxs.filter(
-              (unsignedTx) =>
-                !isBulkSendReplayOnlyTx({ unsignedTx, replayOnlyTxUuids }),
-            ),
+            unsignedTxs,
             ataCount,
+            replayOnlyTxUuids,
           });
 
           // Skip SOL balance check for ManyToOne/ManyToMany.
@@ -526,6 +524,7 @@ export function useBulkSendFeeEstimation({
           nativeSymbol: txFee.common?.nativeSymbol ?? '',
           feeInfos,
           estimatedTxs: unsignedTxs,
+          estimatedReplayOnlyTxUuids: replayOnlyTxUuids,
           perTxFeeInfos,
           ataRentFeeNative,
           insufficientSol,

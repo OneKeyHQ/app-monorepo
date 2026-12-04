@@ -158,6 +158,32 @@ type IBatchBroadcastedTx =
       feeInfo: ISendSelectedFeeInfo | undefined;
     };
 
+// Holds a batch tx to what the caller's confirmation showed
+// (`replayOnlyTxUuids`). A tx left out as already broadcast that nothing
+// here can replay would be signed or sent again, for recipients and an
+// amount the user did not confirm. A tx shown as a payment that is on the
+// network already would only be recorded, so less would be paid than the
+// user confirmed. Either way the caller has to show the send again.
+function assertBatchTxMatchesConfirmation({
+  txUuid,
+  replayOnlyTxUuids,
+  isReplayOnly,
+}: {
+  txUuid: string | undefined;
+  replayOnlyTxUuids: string[] | undefined;
+  isReplayOnly: boolean;
+}) {
+  if (!replayOnlyTxUuids || !txUuid) {
+    return;
+  }
+  if (replayOnlyTxUuids.includes(txUuid) !== isReplayOnly) {
+    throw new OneKeyLocalError({
+      message:
+        'The transactions this confirmation covers have changed since it was shown. Review the transfer again before confirming.',
+    });
+  }
+}
+
 // The tx on the wire is the stored payload, not what the caller holds now,
 // so the decode, the local history and the pending nonce must describe it.
 const withSignedTxPayload = (
@@ -2775,6 +2801,11 @@ class ServiceSend extends ServiceBase {
       const broadcastedTx = txUuid ? broadcastedTxs?.get(txUuid) : undefined;
       if (broadcastedTx?.status === 'recorded') {
         // An earlier attempt already broadcast and recorded this tx.
+        assertBatchTxMatchesConfirmation({
+          txUuid,
+          replayOnlyTxUuids,
+          isReplayOnly: true,
+        });
         if (broadcastedTx.returnedData) {
           result.push(broadcastedTx.returnedData);
         }
@@ -2796,20 +2827,12 @@ class ServiceSend extends ServiceBase {
         const ambiguousRecord = resolvedRecord?.isBroadcast
           ? undefined
           : resolvedRecord;
-        // The caller's confirmation left this tx out as already broadcast.
-        // Nothing here can replay it, so going on would sign or send it
-        // again for recipients and an amount the user did not confirm.
-        if (
-          txUuid &&
-          replayOnlyTxUuids?.includes(txUuid) &&
-          broadcastedTx?.status !== 'broadcasted' &&
-          !broadcastRecord
-        ) {
-          throw new OneKeyLocalError({
-            message:
-              'A transaction left out of this confirmation as already sent would be sent again. Review the transfer again before confirming.',
-          });
-        }
+        assertBatchTxMatchesConfirmation({
+          txUuid,
+          replayOnlyTxUuids,
+          isReplayOnly:
+            broadcastedTx?.status === 'broadcasted' || Boolean(broadcastRecord),
+        });
         let signedTx: IBatchSignedTx;
         // Signed by this call for a request that broadcasts nothing. A tx
         // that nobody sent is not a pending one: its history entry would

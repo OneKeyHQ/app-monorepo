@@ -1645,7 +1645,7 @@ describe('ServiceSend.batchSignAndSendTransaction retry after partial failure', 
           sentTxsTrackingId: 'screen-1',
           replayOnlyTxUuids: ['u0'],
         }),
-      ).rejects.toThrow('left out of this confirmation');
+      ).rejects.toThrow('have changed since it was shown');
       expect(signedUuids(second.vault)).toEqual([]);
       expect(broadcastTxids(second.vault)).toEqual([]);
 
@@ -1656,6 +1656,62 @@ describe('ServiceSend.batchSignAndSendTransaction retry after partial failure', 
       expect(signedUuids(second.vault)).toEqual(['u0', 'u1']);
     });
 
+    // The other direction: a tx the confirmation showed as a payment.
+    it('rejects before signing when a tx shown as a payment landed since', async () => {
+      const store = createBroadcastRecordsStore();
+      const { service, vault } = makeService(store);
+      const unsignedTxs = [buildUnsignedTx('u0'), buildUnsignedTx('u1')];
+      // u0 left the device with no verdict, so the review still counts it
+      failBroadcastOnce(vault, 'timeout of 10000ms exceeded');
+      await expect(
+        batchSend(service, unsignedTxs, { sentTxsTrackingId: 'screen-1' }),
+      ).rejects.toThrow('timeout');
+      answerStatusByTxid(vault, [signatureOf('u0')]);
+
+      await expect(
+        batchSend(service, unsignedTxs, {
+          sentTxsTrackingId: 'screen-1',
+          replayOnlyTxUuids: [],
+        }),
+      ).rejects.toThrow('have changed since it was shown');
+      expect(signedUuids(vault)).toEqual(['u0']);
+      expect(broadcastTxids(vault)).toEqual([signatureOf('u0')]);
+
+      // a confirmation that leaves it out records it and pays the rest
+      await batchSend(service, unsignedTxs, {
+        sentTxsTrackingId: 'screen-1',
+        replayOnlyTxUuids: ['u0'],
+      });
+      expect(signedUuids(vault)).toEqual(['u0', 'u1']);
+    });
+
+    it('rejects a tx shown as a payment that an earlier attempt already recorded', async () => {
+      const { service, vault } = makeService();
+      const unsignedTxs = [buildUnsignedTx('u0'), buildUnsignedTx('u1')];
+      await batchSend(service, [unsignedTxs[0]], {
+        sentTxsTrackingId: 'screen-1',
+      });
+
+      await expect(
+        batchSend(service, unsignedTxs, {
+          sentTxsTrackingId: 'screen-1',
+          replayOnlyTxUuids: [],
+        }),
+      ).rejects.toThrow('have changed since it was shown');
+      expect(signedUuids(vault)).toEqual(['u0']);
+    });
+
+    it('checks nothing for a caller that names no decision', async () => {
+      const { service, vault } = makeService();
+      const unsignedTxs = [buildUnsignedTx('u0'), buildUnsignedTx('u1')];
+      await batchSend(service, [unsignedTxs[0]], {
+        sentTxsTrackingId: 'screen-1',
+      });
+
+      await batchSend(service, unsignedTxs, { sentTxsTrackingId: 'screen-1' });
+      expect(signedUuids(vault)).toEqual(['u0', 'u1']);
+    });
+
     it('rejects before signing when no record of that tx is left', async () => {
       const { service, vault } = makeService();
 
@@ -1664,7 +1720,7 @@ describe('ServiceSend.batchSignAndSendTransaction retry after partial failure', 
           sentTxsTrackingId: 'screen-1',
           replayOnlyTxUuids: ['u0'],
         }),
-      ).rejects.toThrow('left out of this confirmation');
+      ).rejects.toThrow('have changed since it was shown');
       expect(signedUuids(vault)).toEqual([]);
     });
   });

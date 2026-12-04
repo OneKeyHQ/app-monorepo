@@ -984,11 +984,14 @@ export interface IBatchSignTransactionParamsBase {
   // developer sign-only holds on its side too and the account can sign
   // without sending.
   devSignOnlyRequired?: boolean;
-  // Uuids the caller's confirmation left out as already broadcast: this call
-  // may only finish their record. It rejects before signing when one of them
+  // What the caller's confirmation decided for each tx: the uuids listed
+  // were left out as already broadcast, and this call may only finish their
+  // record; every other tx was shown as a payment. The call rejects at a tx
+  // for which that no longer holds, before signing it: one left out that
   // would have to be signed or sent again (the chain ruled the earlier
-  // payload out, or the record of it is gone), because the user confirmed an
-  // amount and recipients without it.
+  // payload out, or the record of it is gone), or one shown as a payment
+  // that turns out to be on the network already. Omitted: nothing is
+  // checked.
   replayOnlyTxUuids?: string[];
 }
 

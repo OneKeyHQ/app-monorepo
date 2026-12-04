@@ -643,6 +643,7 @@ function BaseBulkSendReview({
       txs: IUnsignedTxPro[],
       txFeeInfos: ISendSelectedFeeInfo[],
       freeTrialUsage: IPrimeFreeTrialBroadcastUsage | undefined,
+      replayOnlyTxUuids: string[],
     ) => {
       const allResults: ISendTxOnSuccessData[] = [];
       tronConfirmPageExitRef.current = Promise.resolve();
@@ -650,6 +651,31 @@ function BaseBulkSendReview({
       for (let i = 0, len = txs.length; i < len; i += 1) {
         let unsignedTx = txs[i];
         const isFirstTx = i === 0;
+
+        // An earlier attempt broadcast this tx and only its record is left.
+        // There is no payment to confirm, so no confirm page opens: the
+        // background finishes the record, and rejects if the tx would have
+        // to be signed or sent again.
+        if (isBulkSendReplayOnlyTx({ unsignedTx, replayOnlyTxUuids })) {
+          const txFeeInfo = txFeeInfos[i];
+          const replayed =
+            await backgroundApiProxy.serviceSend.batchSignAndSendTransaction({
+              accountId: accountId ?? '',
+              networkId: networkId ?? '',
+              unsignedTxs: [unsignedTx],
+              feeInfos: txFeeInfo ? [txFeeInfo] : undefined,
+              signOnly: false,
+              transferPayload: undefined,
+              sentTxsTrackingId,
+              replayOnlyTxUuids: unsignedTx.uuid ? [unsignedTx.uuid] : [],
+            });
+          if (unsignedTx.uuid) {
+            sentTxsRef.current.set(unsignedTx.uuid, true);
+          }
+          allResults.push(...replayed);
+          // eslint-disable-next-line no-continue
+          continue;
+        }
 
         // The transfers were built for this page and a node refuses a TRON
         // tx about 11 minutes after it was built, which a long list does not
@@ -734,7 +760,7 @@ function BaseBulkSendReview({
 
       return allResults;
     },
-    [navigation, accountId, networkId],
+    [navigation, accountId, networkId, sentTxsTrackingId],
   );
 
   // Navigate back to wallet home after successful transaction
@@ -759,8 +785,14 @@ function BaseBulkSendReview({
 
   const handleConfirm = useCallback(async () => {
     if (!accountId) return;
-    // feeInfos are matched to txs by index; wait for the re-estimate
-    if (feeState.estimatedTxs !== unsignedTxs) return;
+    // feeInfos are matched to txs by index, and the fee shown leaves out the
+    // txs a retry only records; wait for the re-estimate
+    if (
+      feeState.estimatedTxs !== unsignedTxs ||
+      feeState.estimatedReplayOnlyTxUuids !== broadcastKeptTxUuids
+    ) {
+      return;
+    }
 
     const { serviceSend } = backgroundApiProxy;
 
@@ -969,6 +1001,7 @@ function BaseBulkSendReview({
           newUnsignedTxs,
           feeState.feeInfos,
           freeTrialUsage,
+          broadcastKeptTxUuids,
         );
 
         defaultLogger.prime.usage.bulkSendSuccess({
@@ -1111,6 +1144,7 @@ function BaseBulkSendReview({
     unsignedTxs,
     feeState.feeInfos,
     feeState.estimatedTxs,
+    feeState.estimatedReplayOnlyTxUuids,
     feeState.selectedFee.presetIndex,
     setIsSubmitting,
     onFail,
@@ -1147,6 +1181,7 @@ function BaseBulkSendReview({
   const isConfirmDisabled =
     !feeState.isInitialized ||
     feeState.estimatedTxs !== unsignedTxs ||
+    feeState.estimatedReplayOnlyTxUuids !== broadcastKeptTxUuids ||
     (feeState.feeStatus === ESendFeeStatus.Loading &&
       !feeState.isInitialized) ||
     feeState.feeStatus === ESendFeeStatus.Error ||

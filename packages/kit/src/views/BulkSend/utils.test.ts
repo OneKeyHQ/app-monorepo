@@ -464,6 +464,52 @@ describe('generateRandomAmountsFromRange', () => {
 });
 
 describe('getBulkSendSolanaAtaRent', () => {
+
+  // A retry leaves out the txs it only finishes recording
+  describe('on a retry', () => {
+    const txs = [
+      { uuid: 'tx-0', solanaCreateTokenAccountRent: '0.002' },
+      { uuid: 'tx-1', solanaCreateTokenAccountRent: '0.004' },
+    ];
+
+    it('charges the rent of the txs still to pay', () => {
+      expect(
+        getBulkSendSolanaAtaRent({
+          unsignedTxs: txs,
+          ataCount: 3,
+          replayOnlyTxUuids: ['tx-0'],
+        }),
+      ).toBe('0.004');
+    });
+
+    it('charges nothing when only records are left to finish', () => {
+      expect(
+        getBulkSendSolanaAtaRent({
+          unsignedTxs: txs,
+          ataCount: 3,
+          replayOnlyTxUuids: ['tx-0', 'tx-1'],
+        }),
+      ).toBeUndefined();
+    });
+
+    it('falls back to no more accounts than recipients left to pay', () => {
+      const transfer = { from: 'sender', to: 'receiver', amount: '1' };
+      const withoutRent = [
+        { uuid: 'tx-0', transfersInfo: [transfer, transfer, transfer] },
+        { uuid: 'tx-1', transfersInfo: [transfer] },
+      ];
+      const wholeSend = getBulkSendSolanaAtaRent({
+        unsignedTxs: withoutRent,
+        ataCount: 4,
+      });
+      const retry = getBulkSendSolanaAtaRent({
+        unsignedTxs: withoutRent,
+        ataCount: 4,
+        replayOnlyTxUuids: ['tx-0'],
+      });
+      expect(new BigNumber(wholeSend ?? '0').div(4).toFixed()).toBe(retry);
+    });
+  });
   it('sums the on-chain rent carried by each transaction', () => {
     expect(
       getBulkSendSolanaAtaRent({

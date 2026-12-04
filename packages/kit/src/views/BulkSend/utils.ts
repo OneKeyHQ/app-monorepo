@@ -895,23 +895,47 @@ function isPositiveAmount(value: string | undefined): value is string {
 // Total rent for the token accounts a Solana bulk send creates. Each transaction
 // carries the rent read from the chain when it was built; if any of them could
 // not be read, the whole batch is priced at the legacy rent per new account.
+// `replayOnlyTxUuids`: txs a retry only finishes recording. They create no
+// account, so their rent is left out, and nothing is charged once no other
+// tx is left.
 export function getBulkSendSolanaAtaRent({
   unsignedTxs,
   ataCount,
+  replayOnlyTxUuids,
 }: {
-  unsignedTxs: Pick<IUnsignedTxPro, 'solanaCreateTokenAccountRent'>[];
+  unsignedTxs: Pick<
+    IUnsignedTxPro,
+    'solanaCreateTokenAccountRent' | 'uuid' | 'transfersInfo'
+  >[];
   ataCount?: number;
+  replayOnlyTxUuids?: string[];
 }): string | undefined {
   if (!ataCount || ataCount <= 0) return undefined;
 
-  const rents = unsignedTxs.map(
+  const payableTxs = unsignedTxs.filter(
+    (unsignedTx) => !isBulkSendReplayOnlyTx({ unsignedTx, replayOnlyTxUuids }),
+  );
+  const isPartial = payableTxs.length < unsignedTxs.length;
+  if (isPartial && payableTxs.length === 0) return undefined;
+
+  const rents = payableTxs.map(
     (tx) => new BigNumber(tx.solanaCreateTokenAccountRent ?? ''),
   );
   if (rents.length && rents.every((rent) => rent.isFinite() && rent.gte(0))) {
     return BigNumber.sum(...rents).toFixed();
   }
+  // Without the rent of each tx, the txs left create at most one account
+  // per recipient they still pay.
+  const payableRecipientCount = payableTxs.reduce(
+    (count, tx) => count + (tx.transfersInfo?.length ?? 0),
+    0,
+  );
+  const fallbackAtaCount =
+    isPartial && payableRecipientCount > 0
+      ? Math.min(ataCount, payableRecipientCount)
+      : ataCount;
   return new BigNumber(SOL_FALLBACK_TOKEN_ACCOUNT_RENT)
-    .times(ataCount)
+    .times(fallbackAtaCount)
     .toFixed();
 }
 
