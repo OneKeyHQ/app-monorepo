@@ -1723,7 +1723,10 @@ function TxConfirmActions(props: IProps) {
       return true;
     if (isBuildingDecodedTxs) return true;
 
-    if (!sendSelectedFeeInfo || sendFeeStatus.errMessage) return true;
+    // A fee that couldn't be estimated stays unavailable through the retries after it, until one lands: the fee picked
+    // until then is the last one that did, which the page no longer shows.
+    if (!sendSelectedFeeInfo || sendFeeStatus.errMessage || isFeeUnavailable)
+      return true;
     if (isGasAccountQuoteExpired) return true;
     if (preCheckTxStatus.errorMessage) return true;
     if (txAdvancedSettings.dataChanged) return true;
@@ -1749,6 +1752,7 @@ function TxConfirmActions(props: IProps) {
     isBuildingDecodedTxs,
     sendSelectedFeeInfo,
     sendFeeStatus.errMessage,
+    isFeeUnavailable,
     isGasAccountQuoteExpired,
     preCheckTxStatus.errorMessage,
     txAdvancedSettings.dataChanged,
