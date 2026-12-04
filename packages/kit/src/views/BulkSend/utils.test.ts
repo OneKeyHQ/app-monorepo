@@ -464,7 +464,6 @@ describe('generateRandomAmountsFromRange', () => {
 });
 
 describe('getBulkSendSolanaAtaRent', () => {
-
   // A retry leaves out the txs it only finishes recording
   describe('on a retry', () => {
     const txs = [
