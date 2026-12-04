@@ -3,7 +3,10 @@
 import type { ReactNode } from 'react';
 
 import { act, fireEvent, render } from '@testing-library/react';
+import { IntlProvider } from 'react-intl';
 
+import enCatalog from '@onekeyhq/shared/src/locale/json/en_US.json';
+import zhCatalog from '@onekeyhq/shared/src/locale/json/zh_CN.json';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalRoutes, EModalSwapRoutes } from '@onekeyhq/shared/src/routes';
 
@@ -13,6 +16,8 @@ const mockPushModal = jest.fn();
 const mockClosePopover = jest.fn<Promise<void>, []>();
 const mockDiscover = jest.fn<Promise<undefined>, [unknown]>();
 const mockIntlError = jest.fn<void, [unknown]>();
+const enMessages: Record<string, string> = enCatalog;
+const zhMessages: Record<string, string> = zhCatalog;
 
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
@@ -38,21 +43,6 @@ jest.mock('@onekeyhq/components', () => {
       ),
     SizableText: ({ children }: { children?: ReactNode }) =>
       createElement('span', null, children),
-  };
-});
-jest.mock('react-intl', () => {
-  const { createIntl } =
-    jest.requireActual<typeof import('react-intl')>('react-intl');
-  return {
-    useIntl: () =>
-      createIntl({
-        locale: 'zh-CN',
-        // Intentionally omit the temporary action from this partial catalog.
-        messages: {
-          'earn.not_enough_token': 'Not enough {token}?',
-        } as NonNullable<Parameters<typeof createIntl>[0]['messages']>,
-        onError: mockIntlError,
-      }),
   };
 });
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
@@ -97,9 +87,13 @@ beforeEach(() => {
 });
 
 it('waits for the native token sheet to close, then opens Swap without waiting for discovery', async () => {
-  const view = render(<SwapStockGetMore token={token} />);
+  const view = render(
+    <IntlProvider locale="en-US" messages={enMessages} onError={mockIntlError}>
+      <SwapStockGetMore token={token} />
+    </IntlProvider>,
+  );
   expect(view.getByTestId('stock-pay-get-more').textContent).toBe(
-    'Not enough USDC?Get more',
+    'Need USDC on BNB Chain?Swap it',
   );
   expect(mockIntlError).not.toHaveBeenCalled();
   fireEvent.click(view.getByTestId('stock-pay-get-more'));
@@ -117,7 +111,16 @@ it('waits for the native token sheet to close, then opens Swap without waiting f
 
 it('keeps the web and desktop navigation immediate while the popover closes', () => {
   platformEnv.isNative = false;
-  const view = render(<SwapStockGetMore token={token} />);
+  const alternateToken = { ...token, networkId: 'evm--1', symbol: 'USDT' };
+  const view = render(
+    <IntlProvider locale="zh-CN" messages={zhMessages} onError={mockIntlError}>
+      <SwapStockGetMore token={alternateToken} />
+    </IntlProvider>,
+  );
+  expect(view.getByTestId('stock-pay-get-more').textContent).toBe(
+    '需要 Ethereum 上的 USDT？去兑换',
+  );
+  expect(mockIntlError).not.toHaveBeenCalled();
   fireEvent.click(view.getByTestId('stock-pay-get-more'));
   expect(mockClosePopover).toHaveBeenCalledTimes(1);
   expect(mockPushModal).toHaveBeenCalledTimes(1);

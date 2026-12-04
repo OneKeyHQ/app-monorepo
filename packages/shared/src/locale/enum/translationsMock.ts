@@ -1,6 +1,5 @@
 export enum ETranslationsMock {
   mock_do_not_delete_this_key = 'mock',
-  stock_get_more__action = 'Get more',
 
   // ----------------------------------------------
   v4_migration_input_v4_password = 'Enter v4 password',

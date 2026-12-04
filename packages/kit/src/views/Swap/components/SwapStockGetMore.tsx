@@ -6,9 +6,10 @@ import { SizableText, XStack, usePopoverContext } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useSelectedAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
-import { ETranslations, ETranslationsMock } from '@onekeyhq/shared/src/locale';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalRoutes, EModalSwapRoutes } from '@onekeyhq/shared/src/routes';
+import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 import {
   ESwapSource,
@@ -19,6 +20,7 @@ import { buildSwapSelectedTokensColdStartAccountKeyFromSelectedAccount } from '.
 
 export function SwapStockGetMore({ token }: { token: ISwapToken }) {
   const intl = useIntl();
+  const networkName = networkUtils.getLocalNetworkInfo(token.networkId)?.name;
   const navigation = useAppNavigation();
   const { closePopover } = usePopoverContext();
   const { selectedAccount } = useSelectedAccount({ num: 0 });
@@ -73,14 +75,16 @@ export function SwapStockGetMore({ token }: { token: ISwapToken }) {
         });
       }}
     >
-      <SizableText size="$bodyMd" color="$textSubdued">
-        {intl.formatMessage(
-          { id: ETranslations.earn_not_enough_token },
-          { token: token.symbol },
-        )}
-      </SizableText>
+      {networkName ? (
+        <SizableText size="$bodyMd" color="$textSubdued">
+          {intl.formatMessage(
+            { id: ETranslations.market_need_token_on_network__desc },
+            { symbol: token.symbol, network: networkName },
+          )}
+        </SizableText>
+      ) : null}
       <SizableText size="$bodyMdMedium">
-        {ETranslationsMock.stock_get_more__action}
+        {intl.formatMessage({ id: ETranslations.market_swap_it__action })}
       </SizableText>
     </XStack>
   );
