@@ -304,6 +304,16 @@ export function TronResourceSummary({
     [handlePress],
   );
 
+  // VoiceOver and TalkBack open the details with their activate gesture.
+  const handleAccessibilityAction = useCallback(
+    (event: { nativeEvent: { actionName: string } }) => {
+      if (event.nativeEvent.actionName === 'activate') {
+        handlePress();
+      }
+    },
+    [handlePress],
+  );
+
   useEffect(() => {
     const handler = () => void run({ triggerByDeps: true });
     appEventBus.on(EAppEventBusNames.AccountDataUpdate, handler);
@@ -368,12 +378,19 @@ export function TronResourceSummary({
         outlineStyle: 'solid',
       }}
       onPress={handlePress}
-      aria-label={label}
       // A pressable stack rather than Button: the web <button> element resets
       // the app's tabular figures, and these digits change as they poll.
+      role="button"
+      aria-label={label}
       {...(platformEnv.isNative
-        ? { hitSlop: SUMMARY_HIT_SLOP }
-        : { role: 'button', tabIndex: 0, onKeyDown: handleKeyDown })}
+        ? {
+            hitSlop: SUMMARY_HIT_SLOP,
+            // One element for screen readers, read as its label.
+            accessible: true,
+            accessibilityActions: [{ name: 'activate' }],
+            onAccessibilityAction: handleAccessibilityAction,
+          }
+        : { tabIndex: 0, onKeyDown: handleKeyDown })}
     >
       {result ? (
         <>
