@@ -52,30 +52,19 @@ interface IProps {
   isNewLayout?: boolean;
 }
 
-// Topping up the token that pays the network fee: the receive page for it, and a fresh balance when it closes. A fee paid
-// in a token other than the one sent has no top-up here.
-export function useFeeTokenTopUp({
+// Topping up a token: the receive page for it, and onClose once that page closes, to read the balance again.
+export function useTokenTopUp({
   accountId,
   networkId,
-  transferPayload,
+  token,
+  onClose,
 }: {
   accountId: string;
   networkId: string;
-  transferPayload?: ITransferPayload;
+  token: IToken | undefined;
+  onClose: () => void;
 }) {
   const navigation = useAppNavigation();
-  const [sendTxStatus] = useSendTxStatusAtom();
-  const [nativeTokenInfo] = useNativeTokenInfoAtom();
-  const [payWithTokenInfo] = usePayWithTokenInfoAtom();
-  const isTokenFee =
-    payWithTokenInfo.enabled && sendTxStatus.isInsufficientTokenBalance;
-  let token: IToken | undefined = nativeTokenInfo.info;
-  if (isTokenFee) {
-    token =
-      transferPayload?.tokenInfo?.address === payWithTokenInfo.address
-        ? transferPayload.tokenInfo
-        : undefined;
-  }
   return useMemo(
     () =>
       token
@@ -99,19 +88,48 @@ export function useFeeTokenTopUp({
                   accountId,
                   walletId,
                   token,
-                  onClose: () => {
-                    appEventBus.emit(
-                      EAppEventBusNames.RefreshNativeTokenInfo,
-                      undefined,
-                    );
-                  },
+                  onClose,
                 },
               });
             })();
           }
         : undefined,
-    [accountId, navigation, networkId, token],
+    [accountId, navigation, networkId, onClose, token],
   );
+}
+
+const refreshNativeTokenInfo = () =>
+  appEventBus.emit(EAppEventBusNames.RefreshNativeTokenInfo, undefined);
+
+// Topping up the token that pays the network fee: the receive page for it, and a fresh balance when it closes. A fee paid
+// in a token other than the one sent has no top-up here.
+export function useFeeTokenTopUp({
+  accountId,
+  networkId,
+  transferPayload,
+}: {
+  accountId: string;
+  networkId: string;
+  transferPayload?: ITransferPayload;
+}) {
+  const [sendTxStatus] = useSendTxStatusAtom();
+  const [nativeTokenInfo] = useNativeTokenInfoAtom();
+  const [payWithTokenInfo] = usePayWithTokenInfoAtom();
+  const isTokenFee =
+    payWithTokenInfo.enabled && sendTxStatus.isInsufficientTokenBalance;
+  let token: IToken | undefined = nativeTokenInfo.info;
+  if (isTokenFee) {
+    token =
+      transferPayload?.tokenInfo?.address === payWithTokenInfo.address
+        ? transferPayload.tokenInfo
+        : undefined;
+  }
+  return useTokenTopUp({
+    accountId,
+    networkId,
+    token,
+    onClose: refreshNativeTokenInfo,
+  });
 }
 
 // The new page's custom RPC that isn't responding (S5.1): a notice under the network row, whose action sends this one

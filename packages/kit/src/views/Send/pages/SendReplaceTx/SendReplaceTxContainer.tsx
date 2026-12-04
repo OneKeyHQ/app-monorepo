@@ -67,6 +67,7 @@ import {
   useConfirmSheetFooterProps,
   useConfirmSheetScrollProps,
 } from '../../../SignatureConfirm/components/ConfirmSheet/ConfirmSheetHeight';
+import { useTokenTopUp } from '../../../SignatureConfirm/components/SignatureConfirmAlert/TxConfirmAlert';
 import {
   SIGNATURE_CONFIRM_TITLE_ALIGN,
   SignatureConfirmHeaderTitle,
@@ -366,41 +367,44 @@ function SendReplaceTxContainer() {
     gasPrice: undefined,
   });
 
-  const { result: nativeTokenDetails, isLoading: isLoadingTokenDetails } =
-    usePromiseResult(
-      async () => {
-        if (!network) return;
-        const nativeTokenAddress =
-          await backgroundApiProxy.serviceToken.getNativeTokenAddress({
-            networkId,
-          });
-        const withCheckInscription =
-          await backgroundApiProxy.serviceSetting.getEffectiveInscriptionProtection(
-            {
-              networkId,
-              accountId,
-            },
-          );
-        const r = await backgroundApiProxy.serviceToken.fetchTokensDetails({
+  const {
+    result: nativeTokenDetails,
+    isLoading: isLoadingTokenDetails,
+    run: rereadNativeTokenDetails,
+  } = usePromiseResult(
+    async () => {
+      if (!network) return;
+      const nativeTokenAddress =
+        await backgroundApiProxy.serviceToken.getNativeTokenAddress({
           networkId,
-          accountId,
-          contractList: [nativeTokenAddress],
-          withFrozenBalance: true,
-          withCheckInscription,
         });
-        return r[0];
-      },
-      // The policy state is an intentional invalidation signal; bg computes the final value.
-      // oxlint-disable-next-line react-hooks/exhaustive-deps
-      [
-        accountId,
-        network,
+      const withCheckInscription =
+        await backgroundApiProxy.serviceSetting.getEffectiveInscriptionProtection(
+          {
+            networkId,
+            accountId,
+          },
+        );
+      const r = await backgroundApiProxy.serviceToken.fetchTokensDetails({
         networkId,
-        inscriptionProtectionState.localEnabled,
-        inscriptionProtectionState.serverEnabled,
-      ],
-      { watchLoading: true },
-    );
+        accountId,
+        contractList: [nativeTokenAddress],
+        withFrozenBalance: true,
+        withCheckInscription,
+      });
+      return r[0];
+    },
+    // The policy state is an intentional invalidation signal; bg computes the final value.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+    [
+      accountId,
+      network,
+      networkId,
+      inscriptionProtectionState.localEnabled,
+      inscriptionProtectionState.serverEnabled,
+    ],
+    { watchLoading: true },
+  );
 
   useEffect(() => {
     const fetchFeeInfo = async () => {
@@ -625,6 +629,16 @@ function SendReplaceTxContainer() {
     nativeTokenDetails,
     newFeeInfo,
   ]);
+  // Short of the coin for the new fee: topped up as the confirmation's fee is, the balance read again once back.
+  const rereadNativeBalance = useCallback(() => {
+    void rereadNativeTokenDetails();
+  }, [rereadNativeTokenDetails]);
+  const topUpNativeToken = useTokenTopUp({
+    accountId,
+    networkId,
+    token: nativeTokenDetails?.info,
+    onClose: rereadNativeBalance,
+  });
 
   const shouldShowResetButton = useMemo(
     () =>
@@ -1158,9 +1172,9 @@ function SendReplaceTxContainer() {
     close();
   }, []);
 
-  // The new layout's fee row (T2.9): a speed-up puts the fee it replaces under the new one, struck through; a cancel
-  // already strikes the send it stops, so its row is the new fee alone (T5.10). A tap edits the new fee. Both are
-  // written money first, at today's price, so the two compare as they read; with no price, in the coin alone.
+  // The new layout's fee row (T2.9, T5.10): the fee it replaces under the new one, struck through, as what of the pending
+  // send won't happen (a cancel strikes its amount too). A tap edits the new fee. Both are written money first, at
+  // today's price, so the two compare as they read; with no price, in the coin alone.
   const nativePrice = feeInfo?.common.nativeTokenPrice;
   const replacedFeeNative = historyTx.decodedTx.totalFeeInNative;
   const replacedFeeFiat = nativePrice
@@ -1179,6 +1193,8 @@ function SendReplaceTxContainer() {
         onPress={onPress}
         valueRef={valueRef}
         trailingIcon="ChevronGrabberVerOutline"
+        // The label reads with the money, the fee's first line, as the confirmation's fee does.
+        alignTop
       >
         {feeEstimateError && !isLoadingFeeInfo ? (
           // Couldn't be estimated: no number, and Retry under it, as the confirm page's fee (T3.8).
@@ -1197,61 +1213,59 @@ function SendReplaceTxContainer() {
             isRowValue
           />
         ) : null}
-        {isCancel ? null : (
-          // The fee it replaces, struck through and written as the new one; a screen reader hears what it is, as the
-          // strike says.
-          <SizableText
+        {/* The fee it replaces, struck through and written as the new one; a screen reader hears what it is, as the
+        strike says. */}
+        <SizableText
+          size="$bodySm"
+          color="$textSubdued"
+          textDecorationLine="line-through"
+          aria-label={`${intl.formatMessage({
+            id: ETranslations.fee_original_fee,
+          })} ${
+            replacedFeeFiat === undefined
+              ? ''
+              : `${numberFormat(replacedFeeFiat, {
+                  formatter: 'value',
+                  formatterOptions: {
+                    currency: settings.currencyInfo.symbol,
+                  },
+                })} `
+          }${numberFormat(replacedFeeNative ?? '', {
+            formatter: 'balance',
+            formatterOptions: {
+              tokenSymbol: network?.symbol,
+              keepLeadingZero: true,
+            },
+          })}`}
+        >
+          {replacedFeeFiat === undefined ? null : (
+            <>
+              <NumberSizeableText
+                size="$bodySm"
+                color="$textSubdued"
+                formatter="value"
+                formatterOptions={{
+                  currency: settings.currencyInfo.symbol,
+                }}
+              >
+                {replacedFeeFiat}
+              </NumberSizeableText>{' '}
+              (
+            </>
+          )}
+          <NumberSizeableText
             size="$bodySm"
             color="$textSubdued"
-            textDecorationLine="line-through"
-            aria-label={`${intl.formatMessage({
-              id: ETranslations.fee_original_fee,
-            })} ${
-              replacedFeeFiat === undefined
-                ? ''
-                : `${numberFormat(replacedFeeFiat, {
-                    formatter: 'value',
-                    formatterOptions: {
-                      currency: settings.currencyInfo.symbol,
-                    },
-                  })} `
-            }${numberFormat(replacedFeeNative ?? '', {
-              formatter: 'balance',
-              formatterOptions: {
-                tokenSymbol: network?.symbol,
-                keepLeadingZero: true,
-              },
-            })}`}
+            formatter="balance"
+            formatterOptions={{
+              tokenSymbol: network?.symbol,
+              keepLeadingZero: true,
+            }}
           >
-            {replacedFeeFiat === undefined ? null : (
-              <>
-                <NumberSizeableText
-                  size="$bodySm"
-                  color="$textSubdued"
-                  formatter="value"
-                  formatterOptions={{
-                    currency: settings.currencyInfo.symbol,
-                  }}
-                >
-                  {replacedFeeFiat}
-                </NumberSizeableText>{' '}
-                (
-              </>
-            )}
-            <NumberSizeableText
-              size="$bodySm"
-              color="$textSubdued"
-              formatter="balance"
-              formatterOptions={{
-                tokenSymbol: network?.symbol,
-                keepLeadingZero: true,
-              }}
-            >
-              {replacedFeeNative}
-            </NumberSizeableText>
-            {replacedFeeFiat === undefined ? null : ')'}
-          </SizableText>
-        )}
+            {replacedFeeNative}
+          </NumberSizeableText>
+          {replacedFeeFiat === undefined ? null : ')'}
+        </SizableText>
       </SignatureConfirmRow>
     );
     return (
@@ -1294,6 +1308,16 @@ function SendReplaceTxContainer() {
                   })} ${network?.symbol ?? ''}`,
                 },
               )}
+              {...(topUpNativeToken
+                ? {
+                    action: {
+                      primary: intl.formatMessage({
+                        id: ETranslations.global_top_up,
+                      }),
+                      onPrimaryPress: topUpNativeToken,
+                    },
+                  }
+                : null)}
             />
           </YStack>
         ) : null}
@@ -1304,7 +1328,6 @@ function SendReplaceTxContainer() {
     fillUpNativeBalance,
     openFeeCustom,
     intl,
-    isCancel,
     isInsufficientNativeBalance,
     isLoadingFeeInfo,
     isReplaceFeeEditable,
@@ -1315,6 +1338,7 @@ function SendReplaceTxContainer() {
     replacedFeeFiat,
     replacedFeeNative,
     settings.currencyInfo.symbol,
+    topUpNativeToken,
   ]);
   const renderReplaceNonce = useCallback(
     () => (
