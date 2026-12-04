@@ -10,7 +10,7 @@ import { act, render, screen } from '@testing-library/react';
 import { useForm } from 'react-hook-form';
 
 import { DialogContext } from './context';
-import { Footer } from './Footer';
+import { Footer, FooterAction } from './Footer';
 
 import type { IDialogContextType, IDialogFooterProps } from './type';
 import type { UseFormReturn } from 'react-hook-form';
@@ -182,6 +182,40 @@ function renderFooter() {
 }
 
 describe('Dialog footer confirm button', () => {
+  it.each([true, false])(
+    'uses action props on mount and update (action comes first: %s)',
+    (actionFirst) => {
+      const contextValue: IDialogContextType = {
+        dialogInstance: {
+          close: jest.fn(),
+          ref: { current: undefined },
+          isExist: () => true,
+        },
+        footerRef: {},
+      };
+
+      function FooterActionHarness({ label }: { label: string }) {
+        const action = (
+          <FooterAction showCancelButton={false} onConfirmText={label} />
+        );
+        return (
+          <DialogContext.Provider value={contextValue}>
+            {actionFirst ? action : null}
+            <Footer showFooter={false} />
+            {actionFirst ? null : action}
+          </DialogContext.Provider>
+        );
+      }
+
+      const { rerender } = render(
+        <FooterActionHarness label="Confirm action" />,
+      );
+      expect(screen.getByText('Confirm action')).toBeTruthy();
+      rerender(<FooterActionHarness label="Confirm updated action" />);
+      expect(screen.getByText('Confirm updated action')).toBeTruthy();
+    },
+  );
+
   it('follows a form that registers after the footer mounted', () => {
     const { confirmButton, mountForm, getForm } = renderFooter();
     expect(confirmButton().disabled).toBe(true);

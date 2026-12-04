@@ -1,11 +1,12 @@
-import { useCallback, useMemo, useRef } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 
 import { useIntl } from 'react-intl';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useCurrency } from '@onekeyhq/kit/src/components/Currency';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
-import { keepRewardTokens } from '@onekeyhq/kit/src/views/Staking/components/UniversalStake/useEarnRewardTokens';
+import { keepFirstFrame } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnFirstFrameCache';
+import { buildEarnRewardTokensSnapshot } from '@onekeyhq/kit/src/views/Staking/components/UniversalStake/useEarnRewardTokens';
 import { useEarnAccount } from '@onekeyhq/kit/src/views/Staking/hooks/useEarnAccount';
 import {
   buildEarnProtocolInfo,
@@ -204,17 +205,20 @@ export function useProtocolDetailData({
     await run();
   }, [refreshAccount, run]);
 
-  // The form beside it holds a line for each token the rewards come in, from
-  // this read: kept as it lands, before the form draws with it
-  // oxlint-disable-next-line react/void-use-memo -- The sibling form reads the populated rewards cache on its first render.
-  useMemo(
+  // The inline form can read this snapshot on its first render.
+  const rewardTokensSnapshot = useMemo(
     () =>
-      keepRewardTokens(
+      buildEarnRewardTokensSnapshot(
         { networkId, providerName: provider, symbol, vault },
         detailInfo,
       ),
     [detailInfo, networkId, provider, symbol, vault],
   );
+  useLayoutEffect(() => {
+    if (rewardTokensSnapshot) {
+      keepFirstFrame(rewardTokensSnapshot.key, rewardTokensSnapshot.tokens);
+    }
+  }, [rewardTokensSnapshot]);
 
   // Shared with the positions card's Redeem, which reads the detail itself
   // to open the order picker.
@@ -258,6 +262,7 @@ export function useProtocolDetailData({
   return {
     earnAccount,
     detailInfo,
+    rewardTokensSnapshot,
     tokenInfo,
     protocolInfo,
     // Only include account loading if we actually have an account to load

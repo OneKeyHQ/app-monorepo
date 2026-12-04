@@ -21,11 +21,12 @@ import {
   EDeviceMemoryClass,
   EDevicePerformanceTier,
   type IDevicePerformanceProfile,
+  type TDeviceCpuTier,
   type TKnownDeviceCpuTier,
 } from './devicePerformanceTierTypes';
 
 export { EDeviceCpuTier, EDeviceMemoryClass, EDevicePerformanceTier };
-export type { IDevicePerformanceProfile };
+export type { IDevicePerformanceProfile, TDeviceCpuTier };
 
 // Native main and background runtimes have separate JS heaps, so each runtime
 // keeps its own snapshot and reads native-backed capability inputs at most once.
@@ -70,12 +71,12 @@ export function getDevicePerformanceProfile(): IDevicePerformanceProfile {
   return cachedProfile;
 }
 
-export function getDeviceCpuTier(): EDeviceCpuTier {
+export function getDeviceCpuTier(): TDeviceCpuTier {
   return getDevicePerformanceProfile().cpu.tier;
 }
 
 function cpuTierToLegacyPerformanceTier(
-  tier: EDeviceCpuTier,
+  tier: TDeviceCpuTier,
 ): EDevicePerformanceTier {
   if (tier === EDeviceCpuTier.high) {
     return EDevicePerformanceTier.high;
