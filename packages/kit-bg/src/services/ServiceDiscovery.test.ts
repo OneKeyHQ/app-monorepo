@@ -325,3 +325,24 @@ describe('ServiceDiscovery dApp search', () => {
     });
   });
 });
+
+describe('ServiceDiscovery browser web search check', () => {
+  const isWalletSecretSearchInput = (input: string) =>
+    ServiceDiscovery.prototype.isWalletSecretSearchInput.call(
+      {} as unknown as ServiceDiscovery,
+      input,
+    );
+
+  it.each([
+    ['recovery phrase', TEST_MNEMONIC],
+    ['private key', TEST_HEX_KEY],
+  ])('reports a %s', async (_, input) => {
+    await expect(isWalletSecretSearchInput(input)).resolves.toBe(true);
+  });
+
+  it('passes ordinary search text', async () => {
+    await expect(isWalletSecretSearchInput('how to stake eth')).resolves.toBe(
+      false,
+    );
+  });
+});

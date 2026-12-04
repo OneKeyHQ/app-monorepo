@@ -11,6 +11,7 @@ import uriUtils, {
   isLocalhostUrl,
   isPublicIpAddressUrl,
   isUrlWithoutProtocol,
+  isWebSearchInput,
   parseUrl,
   validateUrl,
 } from './uriUtils';
@@ -268,6 +269,36 @@ describe('validateUrl', () => {
     expect(validateUrl('6。6。6。6/file。json?name=a．b#part｡1')).toBe(
       'http://6.6.6.6/file。json?name=a．b#part｡1',
     );
+  });
+});
+
+describe('isWebSearchInput', () => {
+  test('is true for input that validateUrl turns into a web search', () => {
+    ['search query', 'how to code', 'test', 'localhost:3000'].forEach(
+      (input) => {
+        expect(isWebSearchInput(input)).toBe(true);
+        expect(validateUrl(input)).toBe(buildGoogleSearchUrl(input));
+      },
+    );
+  });
+
+  test('is false for input that validateUrl opens as a URL', () => {
+    [
+      'google.com',
+      'https://github.com/user/repo',
+      'https://example.com/tx?hash=0xabc',
+      '6.6.6.6:8080/path',
+    ].forEach((input) => {
+      expect(isWebSearchInput(input)).toBe(false);
+      expect(validateUrl(input)).not.toBe(buildGoogleSearchUrl(input));
+    });
+  });
+
+  test('follows the localhost option', () => {
+    expect(isWebSearchInput('localhost:3000')).toBe(true);
+    expect(
+      isWebSearchInput('localhost:3000', { allowLocalhostUrl: true }),
+    ).toBe(false);
   });
 });
 

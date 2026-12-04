@@ -133,6 +133,19 @@ export function useSearchModalData(searchValue: string) {
     return res;
   }, [searchValue, serviceDiscovery, showSearchResult, shouldSkipRemoteSearch]);
 
+  // A wallet credential is offered no web search. While a new value is being
+  // checked the row stays as it was, so it does not blink on every keystroke:
+  // opening a web search asks again.
+  const { result: withholdWebSearch } = usePromiseResult(
+    async () =>
+      Boolean(searchValue) &&
+      serviceDiscovery.isWalletSecretSearchInput(searchValue),
+    [searchValue, serviceDiscovery],
+    {
+      initResult: false,
+    },
+  );
+
   const searchActionTitle = useMemo(
     () =>
       `${intl.formatMessage({
@@ -149,6 +162,7 @@ export function useSearchModalData(searchValue: string) {
       rankingHistoryData,
       localSearchData,
       trendingData,
+      withholdWebSearch,
     }).searchList;
   }, [
     localSearchData,
@@ -157,6 +171,7 @@ export function useSearchModalData(searchValue: string) {
     searchResult,
     searchValue,
     trendingData,
+    withholdWebSearch,
   ]);
 
   useEffect(() => {
@@ -172,6 +187,7 @@ export function useSearchModalData(searchValue: string) {
         rankingHistoryData: rankingHistoryData ?? [],
         trendingData,
         searchResult,
+        withholdWebSearch,
       }),
     );
   }, [
@@ -184,6 +200,7 @@ export function useSearchModalData(searchValue: string) {
     shouldSkipRemoteSearch,
     showSearchResult,
     trendingData,
+    withholdWebSearch,
   ]);
 
   // Determine what to display
