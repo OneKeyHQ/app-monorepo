@@ -1,3 +1,5 @@
+import bs58 from 'bs58';
+
 import {
   isWalletSecretSearchInput,
   isWalletSecretTokenSearchInput,
@@ -6,6 +8,8 @@ import {
 /*
 yarn jest packages/kit-bg/src/utils/walletSecretSearchUtils.test.ts
 */
+
+// cspell:ignore yprv zprv tprv uprv vprv zpub
 
 // Public test vectors only: the BIP39 reference phrases, and the secp256k1
 // private key 1 in each format.
@@ -20,6 +24,19 @@ const HEX_KEY_0X = `0x${HEX_KEY}`;
 const WIF_UNCOMPRESSED = '5HpHagT65TZzG1PH3CSu63k8DbpvD8s5ip4nEB3kEsreAnchuDf';
 const WIF_COMPRESSED = 'KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU73sVHnoWn';
 const HEX_128 = `${'0'.repeat(127)}1`;
+// BIP32 test vector 1: the master extended private key and its public key.
+const XPRV =
+  'xprv9s21ZrQH143K3QTDL4LXw2F7HEK3wJUD2nW2nRk4stbPy6cq3jPPqjiChkVvvNKmPGJxWUtg6LnF5kejMRNNU3TGtRBeJgk33yuGBxrMPHi';
+const XPUB =
+  'xpub661MyMwAqRbcFtXgS5sYJABqqG9YLmC4Q1Rdap9gSE8NqtwybGhePY2gZ29ESFjqJoCu1Rupje8YtGqsefD265TMg7usUDFdp6W1EGMcet8';
+// The size of a Solana exported key (seed and public key), built from filler
+// bytes: only the decoded length is checked.
+const base58OfBytes = (length: number, fill: number) =>
+  bs58.encode(Buffer.alloc(length, fill));
+const SOLANA_KEY = base58OfBytes(64, 0xff);
+const SOLANA_KEY_LEADING_ZEROS = bs58.encode(
+  Buffer.concat([Buffer.alloc(31), Buffer.from([1]), Buffer.alloc(32, 2)]),
+);
 
 const APTOS = 'aptos--1';
 const STARKNET = 'starknet--mainnet';
@@ -63,6 +80,14 @@ describe('isWalletSecretSearchInput', () => {
     ['key in an env line', `PRIVATE_KEY=${HEX_KEY_0X}`],
     ['key after a label without a space', `privateKey=${HEX_KEY}`],
     ['WIF key in quotes', `'${WIF_COMPRESSED}'`],
+    ['extended private key', XPRV],
+    ...['yprv', 'zprv', 'tprv', 'uprv', 'vprv'].map((prefix) => [
+      `${prefix} extended private key`,
+      `${prefix}${XPRV.slice(4)}`,
+    ]),
+    ['Solana exported key', SOLANA_KEY],
+    ['Solana exported key with leading zero bytes', SOLANA_KEY_LEADING_ZEROS],
+    ['Solana exported key after a label', `secret key: ${SOLANA_KEY}`],
     // A transaction hash has the shape of a raw key, and no search takes one.
     ['transaction hash', `0x${'1234567890abcdef'.repeat(4)}`],
   ])('withholds a %s', (_, input) => {
@@ -84,6 +109,14 @@ describe('isWalletSecretSearchInput', () => {
     ['an EVM address', '0x63ac73816EeB38514DaE6c46008baf55f1c59C9e'],
     ['a BTC address', 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4'],
     ['a Solana address', 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'],
+    ['a Solana address of the longest size', base58OfBytes(32, 0xff)],
+    ['the Solana system program', '1'.repeat(32)],
+    // The length of an exported key in characters, but 63 bytes.
+    ['base58 of 63 bytes', base58OfBytes(63, 0xff)],
+    ['base58 of 65 bytes', base58OfBytes(65, 0xff)],
+    ['an extended public key', XPUB],
+    ['a zpub', `zpub${XPUB.slice(4)}`],
+    ['an extended private key cut short', XPRV.slice(0, 100)],
     ['a Tron address', 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t'],
     [
       'a Sui coin type',
@@ -117,6 +150,8 @@ describe('isWalletSecretSearchInput', () => {
       ['recovery phrase', MNEMONIC_12],
       ['WIF key', WIF_COMPRESSED],
       ['128 hex key', HEX_128],
+      ['extended private key', XPRV],
+      ['Solana exported key', SOLANA_KEY],
       ['WIF key next to a hex string', `${HEX_KEY_0X} ${WIF_UNCOMPRESSED}`],
     ])('still withholds a %s', (_, input) => {
       expect(isWalletSecretSearchInput(input, { allowHex64: true })).toBe(true);
@@ -151,6 +186,8 @@ describe('isWalletSecretTokenSearchInput', () => {
     ['recovery phrase', MNEMONIC_12],
     ['WIF key', WIF_COMPRESSED],
     ['128 hex key', HEX_128],
+    ['extended private key', XPRV],
+    ['Solana exported key', SOLANA_KEY],
   ])('withholds a %s on Aptos', (_, keywords) => {
     expect(isWalletSecretTokenSearchInput({ keywords, networkId: APTOS })).toBe(
       true,

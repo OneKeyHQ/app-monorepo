@@ -1,9 +1,13 @@
+import bs58 from 'bs58';
+
 import { validateMnemonic } from '@onekeyhq/core/src/secret/bip39';
 import {
   checkPrivateKey,
   isHex64KeyFormat,
 } from '@onekeyhq/shared/src/utils/privateKeyFormatUtils';
 import { isHex64TokenAddressOnNetwork } from '@onekeyhq/shared/src/utils/tokenSelectorCrossNetworkUtils';
+
+// cspell:ignore yprv zprv tprv uprv vprv
 
 // Every BIP39 phrase length, longest first.
 const MNEMONIC_WORD_COUNTS = [24, 21, 18, 15, 12];
@@ -14,6 +18,31 @@ const MNEMONIC_WORD_SHAPE = /^[a-z]{3,8}$/;
 // colon or a slash is not one: a Sui coin type (0x…::module::NAME), a TON raw
 // address (0:…) and an IBC denom (ibc/…) hold 32-byte hex and are public.
 const KEY_SEPARATORS = /[\s,;="'`()[\]{}<>]+/;
+
+// BTC-family extended private keys: xprv, yprv, zprv and the testnet tprv,
+// uprv, vprv. The public forms (xpub, …) do not match.
+const EXTENDED_PRIVATE_KEY = /^[xyztuv]prv[1-9A-HJ-NP-Za-km-z]{107,108}$/;
+const BASE58_OF_64_BYTES_SHAPE = /^[1-9A-HJ-NP-Za-km-z]{64,88}$/;
+
+// A Solana private key as wallets export it: base58 of the 64-byte seed and
+// public key. A Solana address is 32 bytes.
+function isBase58Of64Bytes(text: string): boolean {
+  if (!BASE58_OF_64_BYTES_SHAPE.test(text)) {
+    return false;
+  }
+  try {
+    return bs58.decode(text).length === 64;
+  } catch {
+    return false;
+  }
+}
+
+function isPrivateKey(text: string, allowHex64: boolean): boolean {
+  if (checkPrivateKey(text)) {
+    return !(allowHex64 && isHex64KeyFormat(text));
+  }
+  return EXTENDED_PRIVATE_KEY.test(text) || isBase58Of64Bytes(text);
+}
 
 function hasMnemonicInRun(run: string[]): boolean {
   return MNEMONIC_WORD_COUNTS.some((count) => {
@@ -44,8 +73,9 @@ function containsMnemonic(input: string): boolean {
 
 /**
  * Whether search text holds a wallet credential: a valid recovery phrase, or a
- * private key in a format `checkPrivateKey` knows. A search request must not
- * carry such text to a server, and the text must never be logged.
+ * private key in a format `checkPrivateKey` knows, as an extended private key,
+ * or as a Solana export. A search request must not carry such text to a
+ * server, and the text must never be logged.
  *
  * `allowHex64` is for a caller that knows a 32-byte hex string is a public
  * identifier: a token's own contract address, or an address from a link. Other
@@ -62,10 +92,7 @@ export function isWalletSecretSearchInput(
   return (
     input
       .split(KEY_SEPARATORS)
-      .some(
-        (part) =>
-          checkPrivateKey(part) && !(allowHex64 && isHex64KeyFormat(part)),
-      ) || containsMnemonic(input)
+      .some((part) => isPrivateKey(part, allowHex64)) || containsMnemonic(input)
   );
 }
 
