@@ -249,18 +249,23 @@ export function DeFiOverviewChips({
 }: IDeFiOverviewChipsProps) {
   useEffect(ensureProtocolCardStyle, []);
   const nodeRef = useRef<HTMLElement | null>(null);
-  // Two lines of chips hide more than the list does, so they open on their own
-  // as well as with it.
+  // Past the list's limit the cells carry More or Less, and the chips open and
+  // close with the list, its Show less included. Within it only the two lines
+  // of chips hide protocols, so the chips open on their own.
+  const listOverflows = allCells.some((cell) => cell.kind !== 'protocol');
   const [isOpen, setIsOpen] = useState(false);
+  const isChipsOpen = listOverflows
+    ? allCells.some((cell) => cell.kind === 'less')
+    : isOpen;
   const cells = useMemo<IDeFiOverviewRenderCell[]>(
     () =>
-      isOpen
+      isChipsOpen
         ? [
             ...allCells.filter((cell) => cell.kind !== 'less'),
             { kind: 'less', key: 'less' },
           ]
         : allCells.filter((cell) => cell.kind === 'protocol'),
-    [allCells, isOpen],
+    [allCells, isChipsOpen],
   );
   const protocolCells = useMemo(
     () =>
@@ -371,7 +376,7 @@ export function DeFiOverviewChips({
   };
   const handleMore = () => {
     const shownCount = getChips().length;
-    setIsOpen(true);
+    if (!listOverflows) setIsOpen(true);
     onPressMore();
     focusWhenReady(
       () => {
@@ -383,7 +388,7 @@ export function DeFiOverviewChips({
   };
   const handleLess = () => {
     const shownCount = getChips().length;
-    setIsOpen(false);
+    if (!listOverflows) setIsOpen(false);
     onPressLess();
     focusWhenReady(() => {
       const chips = getChips();
