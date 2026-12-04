@@ -1013,6 +1013,20 @@ describe('TradingViewNativeContainer', () => {
     );
   });
 
+  it('passes the market detail inset to the mobile toolbar', () => {
+    render(
+      <TradingViewNativeContainer
+        source={{ kind: 'hyperliquid', coin: 'ETH', environment: 'mainnet' }}
+        nativeChartDisplayMode="marketDetail"
+        nativeControlsLayoutMode="mobile"
+        mobileControlsPaddingHorizontal={20}
+      />,
+    );
+    expect(
+      mockTradingViewNativeChartControlsContainer.mock.calls.at(-1)?.[0],
+    ).toMatchObject({ mobileControlsPaddingHorizontal: 20 });
+  });
+
   it('only shows the quick bar when opted into a mobile layout, including fullscreen', () => {
     const source = {
       kind: 'hyperliquid',
