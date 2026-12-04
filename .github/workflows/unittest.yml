@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       nightly_replay:
-        description: Replay the nightly coverage shards with hang diagnostics (2 workers per shard)
+        description: Replay the nightly coverage shards with hang diagnostics (4 shards, 2 workers per shard)
         type: boolean
         default: false
       max_workers:
@@ -35,7 +35,6 @@ concurrency:
 
 env:
   YARN_ENABLE_GLOBAL_CACHE: true
-  JEST_SHARD_TOTAL: 3
   COLLECT_JEST_COVERAGE: ${{ github.event_name == 'schedule' || inputs.nightly_replay }}
   JEST_COVERAGE_THRESHOLD_JSON: '{"statements":10,"branches":35,"functions":10}'
 
@@ -45,7 +44,7 @@ permissions:
 
 jobs:
   unittest:
-    name: Unit Tests (${{ matrix.shard }}/3)
+    name: Unit Tests (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-24.04
     # Nightly tests retain a 30-minute soft deadline, with time to upload diagnostics.
     timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.nightly_replay) && 35 || 30 }}
@@ -53,8 +52,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node-version: [24.x]
-        shard: [1, 2, 3]
+        shard: ${{ fromJSON((github.event_name == 'schedule' || inputs.nightly_replay) && '[1,2,3,4]' || '[1,2,3]') }}
+
+    env:
+      JEST_SHARD_TOTAL: ${{ strategy.job-total }}
+    outputs:
+      shard_total: ${{ strategy.job-total }}
 
     steps:
       - name: Start nightly shard clock
@@ -66,10 +69,10 @@ jobs:
         with:
           lfs: true
 
-      - name: Use Node.js ${{ matrix.node-version }}
+      - name: Use Node.js 24.x
         uses: actions/setup-node@v6
         with:
-          node-version: ${{ matrix.node-version }}
+          node-version: 24.x
           package-manager-cache: false
           registry-url: 'https://npm.pkg.github.com'
           check-latest: true
@@ -223,6 +226,8 @@ jobs:
     timeout-minutes: 10
     needs: unittest
     if: always()
+    env:
+      JEST_SHARD_TOTAL: ${{ needs.unittest.outputs.shard_total }}
 
     steps:
       - uses: actions/checkout@v4
@@ -247,7 +252,7 @@ jobs:
         if: env.COLLECT_JEST_COVERAGE == 'true'
         uses: actions/download-artifact@v4
         with:
-          pattern: coverage-report-${{ github.sha }}-shard-*
+          pattern: coverage-report-${{ github.sha }}-shard-*-of-${{ env.JEST_SHARD_TOTAL }}
           path: coverage-shards
 
       - name: Merge Coverage Reports

@@ -6,7 +6,7 @@ const DEFAULT_CONSTRAINTS = [
   'Validate with the listed focused command, then run yarn agent:check --profile commit for changed TypeScript files.',
 ];
 
-const jestShardTotal = process.env.JEST_SHARD_TOTAL || '3';
+const jestShardTotal = process.env.JEST_SHARD_TOTAL || '4';
 
 const RUNTIME_NOTES = {
   ciOnly:
