@@ -21,6 +21,7 @@ import {
   isLegacyNativeFavorite,
 } from '@onekeyhq/shared/src/utils/marketWatchlistIdentity';
 import { getTokenSubtitle } from '@onekeyhq/shared/src/utils/perpsUtils';
+import { isMarketXmrUnavailableOnWeb } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import type {
   IMarketListingWatchlistQuote,
@@ -197,7 +198,7 @@ function watchlistMountCacheCoversSources(
 }
 
 export function useMarketWatchlistTokenList({
-  watchlist,
+  watchlist: savedWatchlist,
   isWatchlistReady = true,
   initialSortBy,
   initialSortType,
@@ -205,6 +206,16 @@ export function useMarketWatchlistTokenList({
   pollingInterval = timerUtils.getTimeDurationMs({ seconds: 30 }),
   dataCacheRef,
 }: IUseMarketWatchlistTokenListParams) {
+  const watchlist = useMemo(
+    () =>
+      platformEnv.isWeb
+        ? savedWatchlist.filter(
+            ({ assetId, chainId }) =>
+              !isMarketXmrUnavailableOnWeb({ networkId: chainId, assetId }),
+          )
+        : savedWatchlist,
+    [savedWatchlist],
+  );
   const { networkList } = useMarketBasicConfig();
   const networkLogoUriMap = useMemo(
     () => buildMarketNetworkLogoUriMap(networkList),

@@ -1,5 +1,6 @@
 import { isNil } from 'lodash';
 
+import { isXmrSwapNetwork } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import type { ISwapNetwork } from '@onekeyhq/shared/types/swap/types';
 
 function hasSwapNetworkSupportFields(network: ISwapNetwork) {
@@ -71,6 +72,12 @@ export function mergeSwapNetworksWithCachedSort({
         (item) => item.networkId === network.networkId,
       );
       const mergedNetwork = { ...network, ...fetchedNetwork };
+      if (isXmrSwapNetwork(network.networkId)) {
+        // Split-runtime replies omit undefined fields when serialized.
+        mergedNetwork.defaultSelectToken = fetchedNetwork?.defaultSelectToken;
+        mergedNetwork.defaultSelectTokenDetail =
+          fetchedNetwork?.defaultSelectTokenDetail;
+      }
       if (typeof fetchedNetwork?.isDeFiEnabled !== 'boolean') {
         delete mergedNetwork.isDeFiEnabled;
       }
