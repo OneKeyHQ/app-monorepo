@@ -569,7 +569,6 @@ function SimpleMarketQuotes({
   const hasMarketData = valid && !isLoading;
   const currentChartPerformance =
     chartPerformance?.coin === coin ? chartPerformance : undefined;
-  const changeRange = currentChartPerformance?.range ?? '1D';
   const performance = getSimpleChartDisplayPerformance(
     currentChartPerformance,
     {
@@ -577,19 +576,39 @@ function SimpleMarketQuotes({
       changePercent: hasMarketData ? assetCtx?.change24hPercent : undefined,
     },
   );
-  const change = valid ? performance?.changePercent : undefined;
+  const liveHeader = {
+    headerPrice: valid && hasMidPrice ? simplePrice(midPrice) : '--',
+    changeRange: currentChartPerformance?.range ?? '1D',
+    change: valid ? performance?.changePercent : undefined,
+    amount: valid ? performance?.change : undefined,
+    isLoading: currentChartPerformance?.isLoading,
+  };
+  const latestHeader = useRef(liveHeader);
+  useLayoutEffect(() => {
+    latestHeader.current = liveHeader;
+  });
+  const [heldHeader, setHeldHeader] = useState<typeof liveHeader>();
+  const handleScrubChange = useCallback((active: boolean) => {
+    setHeldHeader(active ? latestHeader.current : undefined);
+  }, []);
+  const {
+    headerPrice,
+    changeRange,
+    change,
+    amount,
+    isLoading: headerLoading,
+  } = heldHeader ?? liveHeader;
   const changeKnown = change !== undefined && Number.isFinite(change);
-  const changeLoading = !changeKnown && currentChartPerformance?.isLoading;
+  const changeLoading = !changeKnown && headerLoading;
   const changeLabel = changeKnown
     ? `${change >= 0 ? '+' : ''}${change.toFixed(2)}%`
     : '--';
-  const changeAmount = new BigNumber(valid ? (performance?.change ?? '') : '');
+  const changeAmount = new BigNumber(amount ?? '');
   const changeAmountLabel = changeAmount.isFinite()
     ? `${changeAmount.lt(0) ? '-' : '+'}${simplePrice(changeAmount.abs())}`
     : '--';
   const directionColor = (change ?? 0) >= 0 ? '$textSuccess' : '$textCritical';
   const changeColor = changeKnown ? directionColor : '$textSubdued';
-  const headerPrice = valid && hasMidPrice ? simplePrice(midPrice) : '--';
   useLayoutEffect(() => {
     quote.setSnapshot({
       price: headerPrice,
@@ -651,6 +670,7 @@ function SimpleMarketQuotes({
           active={focused}
           assetId={assetId}
           onPerformanceChange={setChartPerformance}
+          onScrubChange={handleScrubChange}
         />
       ) : null}
     </>

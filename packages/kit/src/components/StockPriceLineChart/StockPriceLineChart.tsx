@@ -210,9 +210,11 @@ export function StockPriceLineChart({
   hoverLabelShowsPrice = true,
   hoverLabelLargePrice = false,
   showPriceScale = true,
+  timeScaleRightOffsetPixels = LAST_POINT_RIGHT_GAP,
   showHoverLabel = true,
   clearHoverOnTouchEnd = false,
   onHoverChange,
+  onScrubChange,
   timeSpanEnd,
   trend = 'up',
 }: {
@@ -242,8 +244,10 @@ export function StockPriceLineChart({
   // Lifts the card's price to $bodyMdMedium, 2px under the time.
   hoverLabelLargePrice?: boolean;
   showPriceScale?: boolean;
+  timeScaleRightOffsetPixels?: number;
   showHoverLabel?: boolean;
   clearHoverOnTouchEnd?: boolean;
+  onScrubChange?: (active: boolean) => void;
   // Called with undefined when the pointer leaves the plot, and on unmount.
   onHoverChange?: (point: IStockPriceLineChartHoverPoint | undefined) => void;
   // Direction of the drawn range: the line, its fill, the live pulse and the
@@ -257,12 +261,23 @@ export function StockPriceLineChart({
   const useNativeScrub = platformEnv.isNative;
   const pointerTrackingRef = useRef(false);
   const startHover = useCallback(() => {
+    if (!platformEnv.isNative && !pointerTrackingRef.current)
+      onScrubChange?.(true);
     pointerTrackingRef.current = true;
-  }, []);
+  }, [onScrubChange]);
   const clearHover = useCallback(() => {
+    if (!platformEnv.isNative && pointerTrackingRef.current)
+      onScrubChange?.(false);
     pointerTrackingRef.current = false;
     setHoverData(null);
-  }, []);
+  }, [onScrubChange]);
+  useEffect(
+    () => () => {
+      if (!platformEnv.isNative && pointerTrackingRef.current)
+        onScrubChange?.(false);
+    },
+    [onScrubChange],
+  );
   const [chartWidth, setChartWidth] = useState(0);
   // Everything drawn or scrubbed reads the thinned series, so the hover snaps
   // only to points that sit on the line. Until the width is known, the full
@@ -649,7 +664,7 @@ export function StockPriceLineChart({
         // The right axis draws its labels left-aligned, so any reserved width
         // shows up as a gap after short prices. Let it fit its widest label.
         priceScaleMinimumWidth={0}
-        timeScaleRightOffsetPixels={LAST_POINT_RIGHT_GAP}
+        timeScaleRightOffsetPixels={timeScaleRightOffsetPixels}
         priceFormatter={priceFormatter}
         priceTickFormatter={priceTickFormatter}
         priceFormatBase={priceFormatBase}
@@ -659,6 +674,7 @@ export function StockPriceLineChart({
         useTimeScaleTickMarkWithoutUnit
         clearHoverOnTouchEnd={clearHoverOnTouchEnd}
         nativeScrubOptions={nativeScrubOptions}
+        onScrubChange={onScrubChange}
         onHover={
           platformEnv.isNativeAndroid && !onHoverChange
             ? undefined
