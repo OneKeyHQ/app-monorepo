@@ -257,7 +257,7 @@ export function DesktopLayout({
     enabled: active !== false && !isStockSharePrice,
   });
 
-  const { accountAddress, xpub } = useNetworkAccount(networkId);
+  const { networkAccount, accountAddress, xpub } = useNetworkAccount(networkId);
   const accountMarksContext = useMemo(
     () => ({ accountAddress, networkId, tokenAddress }),
     [accountAddress, networkId, tokenAddress],
@@ -268,6 +268,8 @@ export function DesktopLayout({
       tokenAddress,
       networkId,
       accountAddress: shouldUseStockDesktopLayout ? undefined : accountAddress,
+      accountId: shouldUseStockDesktopLayout ? undefined : networkAccount?.id,
+      tokenDetail: displayTokenDetail,
       xpub: shouldUseStockDesktopLayout ? undefined : xpub,
       isStock: Boolean(isStockToken || isStockRoute),
     });

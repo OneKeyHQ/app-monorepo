@@ -4283,6 +4283,7 @@
   "perp_ip_restriction__title": "Trading de contratos temporariamente indisponível",
   "perp_ip_restriction_perp__desc": "O trading de contratos não está disponível na sua rede ou região atual. Tente novamente em uma região ou ambiente de rede compatível.",
   "perp_ip_restriction_spot__desc": "Novas ordens spot não estão disponíveis na sua região. Você ainda pode ver os mercados, cancelar ordens e transferir fundos para fora.",
+  "perp_limit_mid_price_short__title": "Médio",
   "perp_main_signing__desc": "Cada operação é assinada e enviada com a carteira principal",
   "perp_main_wallet__title": "Carteira principal",
   "perp_manage_agents__action": "Gerenciar todas as carteiras de agente",

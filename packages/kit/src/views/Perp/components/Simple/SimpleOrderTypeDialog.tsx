@@ -160,6 +160,7 @@ function OrderTypeContent({
                   flex={1}
                   size="small"
                   px="$1"
+                  textAlign="center"
                   minHeight={40}
                   disabled={!preset}
                   onPress={() => {
@@ -168,7 +169,7 @@ function OrderTypeContent({
                 >
                   {percent === 0
                     ? intl.formatMessage({
-                        id: ETranslations.perp_order_mid_price_title,
+                        id: ETranslations.perp_limit_mid_price_short__title,
                       })
                     : `${side === 'short' ? '+' : '-'}${percent}%`}
                 </Button>
