@@ -327,21 +327,6 @@ export const TradingViewNativeChart = memo(
     const referenceLineCoverRectsRef = useRef<
       ITradingViewNativeReferenceLineHitRegion['rect'][]
     >([]);
-    const referenceLineInteraction = useReferenceLineInteraction({
-      components: chartComponents,
-      coveredRectsRef: overlayRectsRef,
-      enabled: Boolean(onReferenceLineAction) && !isSwitchingInterval,
-      hitRegionsRef: referenceLineHitRegionsRef,
-      lineCoveredRectsRef: referenceLineCoverRectsRef,
-      projectionRef: drawingProjectionRef,
-      redrawRef: drawingRedrawRef,
-      onAction: onReferenceLineAction,
-    });
-    const {
-      getComponents: getInteractiveChartComponents,
-      getPriceRange: getReferenceLinePriceRange,
-      isInteracting: isReferenceLineInteracting,
-    } = referenceLineInteraction;
     const drawingController = useChartDrawings({
       enabled: drawingsEnabled,
       projectionRef: drawingProjectionRef,
@@ -360,6 +345,23 @@ export const TradingViewNativeChart = memo(
       getRenderState: getDrawingRenderState,
       updateData,
     } = drawingController;
+    const referenceLineInteraction = useReferenceLineInteraction({
+      components: chartComponents,
+      coveredRectsRef: overlayRectsRef,
+      enabled: Boolean(onReferenceLineAction) && !isSwitchingInterval,
+      // Drawings are drawn over the lines and their labels.
+      hasCoverAt: drawingController.hasDrawingAt,
+      hitRegionsRef: referenceLineHitRegionsRef,
+      lineCoveredRectsRef: referenceLineCoverRectsRef,
+      projectionRef: drawingProjectionRef,
+      redrawRef: drawingRedrawRef,
+      onAction: onReferenceLineAction,
+    });
+    const {
+      getComponents: getInteractiveChartComponents,
+      getPriceRange: getReferenceLinePriceRange,
+      isInteracting: isReferenceLineInteracting,
+    } = referenceLineInteraction;
     const runtimeStateRef = useRef<ITradingViewNativeChartRuntimeState>(
       createTradingViewNativeChartRuntimeState({
         initialRightOffset,

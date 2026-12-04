@@ -1097,3 +1097,22 @@ it('edits anchored text in viewport percentages without changing its price coord
   void act(() => hook.result.current.editAnchor({ x: 2 }));
   expect(hook.result.current.state.history.present[0]).toEqual(first);
 });
+
+it('tells where a drawing in view is, for the layers it is drawn over', async () => {
+  const hook = setup('drawing-at');
+  await waitFor(() => expect(hook.result.current.state.ready).toBe(true));
+  // A trend line from (200, 200) to (400, 120).
+  hook.line();
+  const hasDrawingAt = (x: number, y: number) =>
+    hook.result.current.hasDrawingAt({ x, y });
+
+  expect(hook.result.current.state.history.present).toHaveLength(1);
+  expect(hasDrawingAt(300, 160)).toBe(true);
+  expect(hasDrawingAt(300, 175)).toBe(false);
+  // Past the price axis, where no drawing takes a press.
+  expect(hasDrawingAt(hook.projection.layout.priceAxisX + 1, 160)).toBe(false);
+  act(() => hook.result.current.toggle('hidden'));
+  expect(hasDrawingAt(300, 160)).toBe(false);
+  act(() => hook.result.current.toggle('hidden'));
+  expect(hasDrawingAt(300, 160)).toBe(true);
+});

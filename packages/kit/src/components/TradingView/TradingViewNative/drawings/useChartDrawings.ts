@@ -1076,6 +1076,18 @@ export function useChartDrawings({
     };
   }, [enabled, drawingHistory, historyContext]);
 
+  // Whether a drawing in view is at the point. They are drawn over the rest
+  // of the chart, so a press there is theirs.
+  const hasDrawingAt = useCallback(
+    (point: IScreenPoint) => {
+      const projection = projectionRef.current;
+      if (!projection || !isInDrawingPane(point, projection)) return false;
+      const { drawings, selectedId } = getRenderState();
+      return hitTestDrawings(drawings, point, projection, selectedId) !== null;
+    },
+    [getRenderState, projectionRef],
+  );
+
   return {
     state: state.current,
     selectDrawing,
@@ -1085,6 +1097,7 @@ export function useChartDrawings({
     togglePanel,
     updateData,
     getRenderState,
+    hasDrawingAt,
     cancel,
     selectTool,
     onPointerDown,
