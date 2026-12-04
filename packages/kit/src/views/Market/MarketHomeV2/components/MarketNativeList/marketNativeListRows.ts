@@ -209,7 +209,7 @@ function buildQuoteMetrics(
   ];
 }
 
-function marketImage(
+export function marketImage(
   uri: string | undefined,
   size: number,
   webImageSources = false,
@@ -248,7 +248,7 @@ function marketTokenFallback(
   });
 }
 
-function firstNativeImageUri(item: IMarketToken) {
+export function firstNativeImageUri(item: IMarketToken) {
   return [item.tokenImageUri, ...(item.tokenImageUris ?? [])].find(
     (uri) => uri && !uri.toLowerCase().includes('svg'),
   );

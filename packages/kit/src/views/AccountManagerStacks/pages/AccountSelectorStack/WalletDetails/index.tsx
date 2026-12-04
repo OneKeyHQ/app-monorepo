@@ -15,7 +15,7 @@ import {
   useSafeAreaInsets,
   useSafelyScrollToLocation,
 } from '@onekeyhq/components';
-import type { ISortableSectionListRef } from '@onekeyhq/components/src/layouts/SortableSectionList';
+import type { ISectionListRef } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useCreateQrWallet } from '@onekeyhq/kit/src/components/AccountSelector/hooks/useCreateQrWallet';
 import { useEnabledNetworksCompatibleWithWalletIdInAllNetworks } from '@onekeyhq/kit/src/hooks/useAllNetwork';
@@ -113,7 +113,7 @@ function WalletDetailsView({
   const { serviceAccountSelector } = backgroundApiProxy;
   const { selectedAccount } = useSelectedAccount({ num });
   const actions = useAccountSelectorActions();
-  const listRef = useRef<ISortableSectionListRef<any> | null>(null);
+  const listRef = useRef<ISectionListRef<any> | null>(null);
   const route = useAccountSelectorRoute();
   const params = selectorParams ?? route.params;
   const compact = variant === 'compact';

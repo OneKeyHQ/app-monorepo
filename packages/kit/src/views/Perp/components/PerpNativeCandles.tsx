@@ -62,6 +62,7 @@ import {
   TABULAR_NUMS_STYLE,
   getStablePriceMinWidth,
 } from './FavoritesBar/FavoriteTokenItem';
+import { PerpFloatingChartButton } from './FloatingChart/PerpFloatingChartButton';
 import { PerpChartTokenSelector } from './TokenSelector/PerpChartTokenSelector';
 
 import type { IPerpTokenSelection } from './TokenSelector/PerpTokenSelector';
@@ -370,7 +371,12 @@ function PerpNativeSplitPanel({
         isPricePrecisionLoading={metadata.priceDecimalPlaces === undefined}
         chartComponents={chartComponents}
         onReferenceLineAction={canTrade ? onReferenceLineAction : undefined}
-        nativeControlsTrailing={layoutControl}
+        nativeControlsTrailing={
+          <>
+            <PerpFloatingChartButton />
+            {layoutControl}
+          </>
+        }
       />
     </YStack>
   );

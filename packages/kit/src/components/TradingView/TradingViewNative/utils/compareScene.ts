@@ -3,6 +3,8 @@ import {
   TRADING_VIEW_NATIVE_LINE_WIDTH as COMPARE_LINE_WIDTH,
   TRADING_VIEW_NATIVE_CURRENT_PRICE_LABEL_HEIGHT as CURRENT_PRICE_LABEL_HEIGHT,
   TRADING_VIEW_NATIVE_FLOATING_PRICE_LABEL_HORIZONTAL_PADDING as FLOATING_PRICE_LABEL_HORIZONTAL_PADDING,
+  TRADING_VIEW_NATIVE_LEGEND_BACKGROUND_VERTICAL_PADDING as LEGEND_BACKGROUND_VERTICAL_PADDING,
+  TRADING_VIEW_NATIVE_LEGEND_FONT_SIZE as LEGEND_FONT_SIZE,
   TRADING_VIEW_NATIVE_PRICE_AXIS_LABEL_LEFT_PADDING as PRICE_AXIS_LABEL_LEFT_PADDING,
   TRADING_VIEW_NATIVE_PRICE_AXIS_TEXT_BASELINE_OFFSET as PRICE_AXIS_TEXT_BASELINE_OFFSET,
 } from '../chartConstants';
@@ -23,7 +25,9 @@ import {
   getTradingViewNativePriceY,
 } from './chartLayout';
 import {
+  appendLegendBadgeCommands,
   formatTradingViewNativePriceChange,
+  getCompareLegendBadges,
   getTradingViewNativeChartLegendRowLayouts,
 } from './chartLegend';
 import { mergeTradingViewNativePriceRanges } from './priceScale';
@@ -41,6 +45,8 @@ import type {
 
 export const COMPARE_TAG_HORIZONTAL_PADDING = 6;
 const COMPARE_LEGEND_BULLET = '●';
+// The web action buttons share the canvas row's hit region.
+const COMPARE_LEGEND_ROW_PADDING = 4;
 
 export interface ITradingViewNativeCompareLegendHitRegion {
   key: string;
@@ -374,8 +380,7 @@ export function appendTradingViewNativeCompareLegendCommands({
   'worklet';
 
   const hitRegions: ITradingViewNativeCompareLegendHitRegion[] = [];
-  let rowTop = top;
-  for (const series of prepared.series) {
+  const rows = prepared.series.map((series) => {
     const value = getTradingViewNativeCompareValueAt(series.values, pointIndex);
     let valueText = formatCompareValue(series, value, false);
     if (series.mode === 'priceScale' && value !== null) {
@@ -393,40 +398,75 @@ export function appendTradingViewNativeCompareLegendCommands({
       items: [
         { label: COMPARE_LEGEND_BULLET, value: '' },
         { label: series.title, value: '' },
+        ...getCompareLegendBadges(series.legendLabels),
         { label: '', value: valueText },
       ],
       maxX,
       measureTextWidth,
-      top: rowTop,
+      top: LEGEND_BACKGROUND_VERTICAL_PADDING,
     });
+    return { layouts, series };
+  });
+  const lines = rows.reduce((count, row) => count + row.layouts.length, 0);
+  if (!lines) return { bottom: top, hitRegions };
+
+  // Spend spare height on the hover controls only after all text lines fit.
+  const available = maxBottom - top;
+  const lineHeight = Math.max(
+    LEGEND_FONT_SIZE,
+    Math.min(
+      LEGEND_FONT_SIZE + 2 * LEGEND_BACKGROUND_VERTICAL_PADDING,
+      Math.floor(available / lines),
+    ),
+  );
+  const padding = Math.max(
+    0,
+    Math.min(
+      COMPARE_LEGEND_ROW_PADDING,
+      Math.floor((available - lines * lineHeight) / (2 * rows.length)),
+    ),
+  );
+  let rowTop = top;
+  for (const { series, layouts } of rows) {
     const firstLayout = layouts[0];
-    const lastLayout = layouts[layouts.length - 1];
-    if (
-      !firstLayout ||
-      !lastLayout ||
-      lastLayout.backgroundRect.y + lastLayout.backgroundRect.height > maxBottom
-    ) {
-      return { bottom: rowTop, hitRegions };
-    }
+    const bottom = rowTop + 2 * padding + layouts.length * lineHeight;
+    if (!firstLayout || bottom > maxBottom) break;
     const fillPaintId = getCompareFillPaintId(series.key);
-    let segmentIndex = 0;
+    let y = rowTop + padding;
     for (const layout of layouts) {
       commands.push(
-        { kind: 'clip', rect: layout.clipRect },
-        { ...layout.backgroundRect, kind: 'rect', paint: 'legendBackground' },
+        { kind: 'clip', rect: { ...layout.clipRect, y, height: lineHeight } },
+        {
+          ...layout.backgroundRect,
+          y,
+          height: lineHeight,
+          kind: 'rect',
+          paint: 'legendBackground',
+        },
       );
+      const centerY = y + lineHeight / 2;
+      y += lineHeight;
       for (const segment of layout.segments) {
-        const textBaselineY = segment.textBaselineY ?? layout.textBaselineY;
-        const isTitle = segmentIndex === 1;
-        if (segment.label) {
+        if (segment.badgeRect) {
+          appendLegendBadgeCommands(
+            commands,
+            { ...segment.badgeRect, y: centerY - segment.badgeRect.height / 2 },
+            segment.label,
+            segment.badge,
+            series.hidden,
+          );
+        } else if (segment.label) {
           commands.push({
-            ...(isTitle || series.hidden ? {} : { customPaintId: fillPaintId }),
+            ...(segment.label === COMPARE_LEGEND_BULLET && !series.hidden
+              ? { customPaintId: fillPaintId }
+              : {}),
             font: 'legend',
             kind: 'text',
             paint: series.hidden ? 'legendTextMuted' : 'axisText',
             text: segment.label,
             x: segment.labelX,
-            y: textBaselineY,
+            centerInk: 'vertical',
+            y: centerY,
           });
         }
         if (segment.value) {
@@ -437,24 +477,22 @@ export function appendTradingViewNativeCompareLegendCommands({
             paint: series.hidden ? 'legendTextMuted' : 'axisText',
             text: segment.value,
             x: segment.valueX,
-            y: textBaselineY,
+            centerInk: 'vertical',
+            y: centerY,
           });
         }
-        segmentIndex += 1;
       }
       commands.push({ kind: 'restore' });
     }
-    const bottom =
-      lastLayout.backgroundRect.y + lastLayout.backgroundRect.height;
     hitRegions.push({
       key: series.key,
       rect: {
-        height: bottom - firstLayout.backgroundRect.y,
+        height: bottom - rowTop,
         width: Math.max(
           ...layouts.map((layout) => layout.backgroundRect.width),
         ),
         x: firstLayout.backgroundRect.x,
-        y: firstLayout.backgroundRect.y,
+        y: rowTop,
       },
     });
     rowTop = bottom;
