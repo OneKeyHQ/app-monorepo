@@ -165,10 +165,8 @@ function NotificationItem({
   const [readedMap] = useNotificationsReadedAtom();
   const isSystem = item.topicType === ENotificationPushTopicTypes.system;
   const thumbnailUri = isSystem ? extras?.image : undefined;
-  const timeText = useMemo(
-    () => formatRelativeTimeAbbr(new Date(createdAt)),
-    [createdAt],
-  );
+  // Depends on the current clock, so compute it on every render.
+  const timeText = formatRelativeTimeAbbr(new Date(createdAt));
   const imageElement = useMemo(() => {
     if (item.icon) {
       return (
