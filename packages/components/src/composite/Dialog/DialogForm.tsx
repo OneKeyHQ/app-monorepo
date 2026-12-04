@@ -11,6 +11,7 @@ export function DialogForm({ formProps, children }: IDialogFormProps) {
   const form = useForm(formProps);
   const { dialogInstance } = useContext(DialogContext);
   // Assign during render so `getForm()` is usable from this commit onwards…
+  // oxlint-disable-next-line react/void-use-memo -- The footer reads the form during the same render.
   useMemo(() => {
     if (dialogInstance?.ref) {
       dialogInstance.ref.current = form;

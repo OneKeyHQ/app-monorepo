@@ -95,6 +95,7 @@ const PageFooterContainer = ({
 function PageFooterContext(props: IPageFooterProps) {
   const { footerRef } = useContext(PageContext);
   const wasDirectFooterActive = !!footerRef.current.directFooterActive;
+  // oxlint-disable-next-line react/void-use-memo -- Preserve the registered footer's first-render props.
   useMemo(() => {
     // Preserve the registered footer's existing initialization path unless
     // the page is switching away from an active direct footer.

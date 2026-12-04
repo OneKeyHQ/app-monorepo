@@ -312,10 +312,14 @@
       }
     ],
 
-    // Keep the existing rule set while adopting Oxlint 1.95.
-    "oxc/bad-match-all-arg": "off",
+    // Correctness checks reviewed for the Oxlint 1.95 upgrade.
+    "oxc/bad-match-all-arg": "error",
+    "react/error-boundaries": "error",
+    "react/set-state-in-render": "error",
+    "react/void-use-memo": "error",
+
+    // Keep the remaining newly activated rules off during the upgrade.
     "react/capitalized-calls": "off",
-    "react/error-boundaries": "off",
     "react/exhaustive-effect-dependencies": "off",
     "react/globals": "off",
     "react/hooks": "off",
@@ -327,10 +331,8 @@
     "react/purity": "off",
     "react/refs": "off",
     "react/set-state-in-effect": "off",
-    "react/set-state-in-render": "off",
     "react/static-components": "off",
     "react/use-memo": "off",
-    "react/void-use-memo": "off",
     "typescript/no-generated-empty-object-type": "off",
     "typescript/no-non-null-asserted-nullish-coalescing": "off",
     "typescript/no-unsafe-class-instance-assignment": "off",

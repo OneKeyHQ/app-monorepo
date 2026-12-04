@@ -4,7 +4,7 @@
 /* eslint-disable react-perf/jsx-no-new-object-as-prop, react/jsx-no-constructed-context-values, react-perf/jsx-no-new-function-as-prop */
 
 import type { ReactNode } from 'react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 
 import { act, render, screen } from '@testing-library/react';
 import { useForm } from 'react-hook-form';
@@ -73,15 +73,12 @@ const confirmButtonProps: IDialogFooterProps['confirmButtonProps'] = {
  */
 function LateForm({ controller }: { controller: IHarnessController }) {
   const form = useForm<{ text: string }>({ defaultValues: { text: '' } });
-  // Make the footer's subscription observable, so teardown can be asserted
-  // rather than inferred. Patch during render: the footer subscribes from an
-  // effect that runs after `registerForm` below.
-  useMemo(() => {
+  // Install the spy before the passive effects register and watch the form.
+  useLayoutEffect(() => {
     const spies: ISubscriptionSpy[] = [];
     controller.subscriptions.set(form, spies);
-    const originalWatch = form.watch.bind(form) as (
-      ...args: unknown[]
-    ) => unknown;
+    const watch = form.watch;
+    const originalWatch = watch.bind(form) as (...args: unknown[]) => unknown;
     form.watch = ((...args: unknown[]) => {
       const result = originalWatch(...args) as
         | { unsubscribe?: () => void }
@@ -95,6 +92,9 @@ function LateForm({ controller }: { controller: IHarnessController }) {
       spies.push(spy);
       return spy;
     }) as IResetForm['watch'];
+    return () => {
+      form.watch = watch;
+    };
   }, [controller, form]);
   useEffect(() => {
     controller.latestForm = form;

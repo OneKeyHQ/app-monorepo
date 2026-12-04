@@ -67,7 +67,7 @@ const useConfirmButtonDisabled = (
 const useDialogFooterProps = (props: IDialogFooterProps) => {
   const { footerRef, dialogInstance } = useContext(DialogContext);
   const [, setCount] = useState(0);
-  // assign notifyUpdate before component mounted
+  // oxlint-disable-next-line react/void-use-memo -- Install the notifier before the footer action publishes its initial props.
   useMemo(() => {
     footerRef.notifyUpdate = () => setCount((i) => i + 1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -218,7 +218,7 @@ function BasicFooterAction({
 }: IDialogFooterProps) {
   const intl = useIntl();
   const { footerRef } = useContext(DialogContext);
-  // assign props before component mounted
+  // oxlint-disable-next-line react/void-use-memo -- The sibling footer reads its initial props during the same render.
   useMemo(() => {
     footerRef.props = {
       showFooter,

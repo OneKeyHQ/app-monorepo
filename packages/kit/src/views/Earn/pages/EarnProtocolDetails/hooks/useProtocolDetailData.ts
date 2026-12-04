@@ -206,6 +206,7 @@ export function useProtocolDetailData({
 
   // The form beside it holds a line for each token the rewards come in, from
   // this read: kept as it lands, before the form draws with it
+  // oxlint-disable-next-line react/void-use-memo -- The sibling form reads the populated rewards cache on its first render.
   useMemo(
     () =>
       keepRewardTokens(
