@@ -1014,18 +1014,21 @@ export function getWalletSendPreview({
   if (transferPayload?.isNFT || !tokenInfo || !toAddress || !amount) {
     return undefined;
   }
-  return { tokenInfo, amount, toAddress };
+  return { tokenInfo, amount, toAddress, price: transferPayload?.tokenPrice };
 }
 
-// A send the wallet already knows (its own form, a pending send in its history), as the hero shows it: no fiat value.
+// A send the wallet already knows (its own form, a pending send in its history), as the hero shows it: its worth only
+// where the form knew the token's price.
 function knownSendAsset({
   networkId,
   tokenInfo,
   amount,
+  price,
 }: {
   networkId: string;
   tokenInfo: IToken;
   amount: string;
+  price?: string;
 }): IDisplayComponentToken {
   return {
     type: EParseTxComponentType.Token,
@@ -1035,7 +1038,7 @@ function knownSendAsset({
       balance: '0',
       balanceParsed: '0',
       fiatValue: '0',
-      price: 0,
+      price: Number(price) || 0,
     },
     amount,
     amountParsed: amount,
@@ -1103,18 +1106,20 @@ export function buildWalletSendPreviewModel({
   tokenInfo,
   amount,
   toAddress,
+  price,
 }: {
   networkId: string;
   tokenInfo: IToken;
   amount: string;
   toAddress: string;
+  price?: string;
 }): ISignatureConfirmPageModel {
   return {
     title: { source: 'client', key: 'send' },
     hero: [
       {
         kind: 'asset',
-        asset: knownSendAsset({ networkId, tokenInfo, amount }),
+        asset: knownSendAsset({ networkId, tokenInfo, amount, price }),
       },
     ],
     rows: [

@@ -4028,6 +4028,7 @@ function SendAmountInputContainer({
                 tokenDetails?.info && tokenInfo?.logoURI
                   ? { ...tokenDetails.info, logoURI: tokenInfo.logoURI }
                   : tokenDetails?.info,
+              tokenPrice: tokenDetails?.price?.toString(),
               isCustomHexData: !!(
                 submitRecipientIsContract &&
                 settings.isCustomTxMessageEnabled &&

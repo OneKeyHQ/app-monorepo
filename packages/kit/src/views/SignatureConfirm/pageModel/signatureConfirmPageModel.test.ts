@@ -19,6 +19,7 @@ import {
   buildWalletSendPreviewModel,
   findAddressTags,
   getLeadLines,
+  getWalletSendPreview,
   keepWalletSendTokenImage,
 } from './signatureConfirmPageModel';
 
@@ -1176,6 +1177,44 @@ describe('buildSignatureConfirmPageModel', () => {
       rows: ['network', 'fee', 'from', 'recipient 0x7099…'],
       more: [],
     });
+  });
+
+  it("carries the price the wallet send's form showed, for the amount's worth before the request is read", () => {
+    const tokenInfo = {
+      address: '',
+      decimals: 18,
+      isNative: true,
+      logoURI: '',
+      name: 'Ethereum',
+      symbol: 'ETH',
+    };
+    const known = getWalletSendPreview({
+      transferPayload: {
+        amountToSend: '0.0008',
+        isMaxSend: false,
+        isNFT: false,
+        originalRecipient: OTHER,
+        tokenInfo,
+        tokenPrice: '1553.35',
+      },
+    });
+    expect(known?.price).toBe('1553.35');
+    const priceOf = (price?: string) => {
+      const line = buildWalletSendPreviewModel({
+        networkId: 'evm--42161',
+        tokenInfo,
+        amount: '0.0008',
+        toAddress: OTHER,
+        price,
+      }).hero[0];
+      return line.kind === 'asset' &&
+        line.asset.type === EParseTxComponentType.Token
+        ? line.asset.token.price
+        : undefined;
+    };
+    expect(priceOf(known?.price)).toBe(1553.35);
+    // A form that knew no price leaves the worth to the read request.
+    expect(priceOf(undefined)).toBe(0);
   });
 
   it("keeps the image the wallet send's form showed once its request is read", () => {
