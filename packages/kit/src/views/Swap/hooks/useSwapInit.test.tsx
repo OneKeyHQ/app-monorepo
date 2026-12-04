@@ -1031,6 +1031,23 @@ describe('Market import with cached network capabilities', () => {
     expect(mockStore.get(swapSelectFromTokenAtom())?.networkId).toBe('evm--1');
   });
 
+  it('keeps a stock funding source empty when network defaults arrive', async () => {
+    const request = deferred<ISwapNetwork[]>();
+    mockFetchNetworks.mockReturnValue(request.promise);
+    mockStore.set(swapSelectToTokenAtom(), bnb);
+    renderMarket({
+      ...marketParams,
+      importToToken: bnb,
+      stockFunding: {
+        accountKey: 'wallet|account|default',
+        indexedAccountId: 'account',
+      },
+    });
+    await act(async () => request.resolve([cachedBsc, freshNetwork]));
+    expect(mockStore.get(swapSelectFromTokenAtom())).toBeUndefined();
+    expect(mockStore.get(swapSelectToTokenAtom())).toEqual(bnb);
+  });
+
   it.each(['from', 'to'] as const)(
     'preserves a user %s amount on the provisional complete pair',
     async (side) => {

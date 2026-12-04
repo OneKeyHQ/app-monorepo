@@ -1,4 +1,4 @@
-import type { IDustSweepThreshold } from '@onekeyhq/shared/types/swap/dustSweep';
+import { DUST_SWEEP_THRESHOLDS } from '@onekeyhq/shared/types/swap/dustSweep';
 import { ETokenRiskLevel } from '@onekeyhq/shared/types/swap/types';
 import type { IToken } from '@onekeyhq/shared/types/token';
 
@@ -6,9 +6,7 @@ import type { IToken } from '@onekeyhq/shared/types/token';
 // Dust sweep page's imports so Home can load it.
 
 // Amount presets of the threshold picker, smallest first.
-export const DUST_SWEEP_THRESHOLDS: readonly IDustSweepThreshold[] = [
-  1, 10, 100,
-];
+export { DUST_SWEEP_THRESHOLDS };
 // A network is listed only when something there is under the largest preset.
 export const DUST_SWEEP_MAX_THRESHOLD = Math.max(...DUST_SWEEP_THRESHOLDS);
 
