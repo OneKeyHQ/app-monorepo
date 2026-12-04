@@ -6500,7 +6500,6 @@ export enum ETranslations {
   swap_how_trading_works_identity__title = 'swap_how_trading_works_identity__title',
   swap_how_trading_works_provider__desc = 'swap_how_trading_works_provider__desc',
   swap_how_trading_works_provider__title = 'swap_how_trading_works_provider__title',
-  swap_max_insufficient_for_network_fees__msg = 'swap_max_insufficient_for_network_fees__msg',
   swap_now__action = 'swap_now__action',
   swap_page_account_to_address_title = 'swap_page.account_to_address_title',
   swap_page_alert_account_does_not_support_swap = 'swap_page.alert.account_does_not_support_swap',
