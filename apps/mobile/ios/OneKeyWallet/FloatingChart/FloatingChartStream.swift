@@ -23,10 +23,10 @@ final class FloatingChartStream {
   init(layer: AVSampleBufferDisplayLayer, config: FloatingChartConfig) {
     self.layer = layer
     self.config = config
-    queue.async {
-      self.enqueueFrame()
-      self.feed.start(config.instrument)
-    }
+    // In the layer before the picture is asked for: the system refuses to
+    // start a picture whose layer has yet to show a frame.
+    queue.sync { self.enqueueFrame() }
+    queue.async { self.feed.start(config.instrument) }
   }
 
   func show(_ config: FloatingChartConfig) {
