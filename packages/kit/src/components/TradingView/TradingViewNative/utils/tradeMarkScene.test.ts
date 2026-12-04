@@ -34,6 +34,12 @@ function renderMarks(
     string,
     ITradingViewNativeChartScenePaintStyle
   > = {};
+  const tooltipRects: {
+    height: number;
+    width: number;
+    x: number;
+    y: number;
+  }[] = [];
   const layouts = appendTradingViewNativeTradeMarkCommands({
     candleIntervalSeconds: 3600,
     commands,
@@ -51,8 +57,9 @@ function renderMarks(
     priceChartHeight: 500,
     priceScaleMode: 'linear',
     priceSource: 'ohlc',
+    tooltipRects,
   });
-  return { commands, customPaintStyles, layouts };
+  return { commands, customPaintStyles, layouts, tooltipRects };
 }
 
 describe('TradingViewNative trade marks', () => {
@@ -110,6 +117,7 @@ describe('TradingViewNative trade marks', () => {
       commands: [],
       customPaintStyles: {},
       layouts: [],
+      tooltipRects: [],
     });
   });
 
@@ -251,5 +259,18 @@ describe('TradingViewNative trade marks', () => {
     expect(hidden.commands).not.toContainEqual(
       expect.objectContaining(tooltip),
     );
+
+    // Where it is drawn is reported: it lies over the order lines.
+    const background = hovered.commands.find(
+      (command) =>
+        command.kind === 'rect' && command.paint === 'crosshairLabelBackground',
+    );
+    expect(hovered.tooltipRects).toEqual([
+      expect.objectContaining({ width: expect.any(Number) }),
+    ]);
+    expect(background).toEqual(
+      expect.objectContaining(hovered.tooltipRects[0]),
+    );
+    expect(initial.tooltipRects).toEqual([]);
   });
 });

@@ -40,7 +40,7 @@ export function containsPoint(
 
 export function useReferenceLineInteraction({
   components,
-  coveredRectRef,
+  coveredRectsRef,
   enabled,
   hitRegionsRef,
   projectionRef,
@@ -48,9 +48,9 @@ export function useReferenceLineInteraction({
   onAction,
 }: {
   components: readonly ITradingViewNativeChartLeafComponent[];
-  /** What the chart draws over the lines there, e.g. the candle summary. */
-  coveredRectRef?: RefObject<
-    ITradingViewNativeReferenceLineHitRegion['rect'] | undefined
+  /** What the chart draws over the lines, e.g. the candle summary. */
+  coveredRectsRef?: RefObject<
+    ITradingViewNativeReferenceLineHitRegion['rect'][]
   >;
   enabled: boolean;
   hitRegionsRef: RefObject<ITradingViewNativeReferenceLineHitRegion[]>;
@@ -153,15 +153,17 @@ export function useReferenceLineInteraction({
       const x = event.clientX - rect.left;
       const y = event.clientY - rect.top;
       // A label that cannot be seen takes no press.
-      const coveredRect = coveredRectRef?.current;
-      if (coveredRect && containsPoint(coveredRect, x, y)) return undefined;
+      if (
+        coveredRectsRef?.current.some((covered) => containsPoint(covered, x, y))
+      )
+        return undefined;
       const hit = hitRegionsRef.current.findLast((region) =>
         containsPoint(region.rect, x, y),
       );
       // A disabled label still covers neighboring order lines underneath it.
       return hit?.disabled || hit?.loadingColor !== undefined ? undefined : hit;
     },
-    [coveredRectRef, enabled, onAction, hitRegionsRef],
+    [coveredRectsRef, enabled, onAction, hitRegionsRef],
   );
   const onPointerDown = useCallback(
     (event: PointerEvent<HTMLCanvasElement>) => {

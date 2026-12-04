@@ -417,10 +417,10 @@ export interface ITradingViewNativeChartScene {
   priceAxisWidth: number;
   subIndicatorLegendHitRegions: ITradingViewNativeSubIndicatorLegendHitRegion[];
   /**
-   * Where the candle summary window is drawn. It lies over the order lines,
-   * so what it covers takes no press.
+   * What the chart draws over the order lines: a fill's tooltip and the
+   * candle summary window. What they cover takes no press.
    */
-  dataPanelRect?: ITradingViewNativeChartSceneRect;
+  overlayRects?: ITradingViewNativeChartSceneRect[];
   referenceLineHitRegions?: ITradingViewNativeReferenceLineHitRegion[];
   /**
    * Every order or position line drawn, its labels and cancel buttons, also
@@ -1997,6 +1997,7 @@ export function buildTradingViewNativeChartScene({
   commands.push(...legendCommands);
 
   const tradeMarkTooltipCommands: ITradingViewNativeChartSceneCommand[] = [];
+  const overlayRects: ITradingViewNativeChartSceneRect[] = [];
   appendTradingViewNativeTradeMarkCommands({
     candleIntervalSeconds,
     candleTimeMode,
@@ -2014,6 +2015,7 @@ export function buildTradingViewNativeChartScene({
     priceScaleMode: resolvedPriceScaleMode,
     priceSource: primarySeries.priceSource,
     tooltipCommands: tradeMarkTooltipCommands,
+    tooltipRects: overlayRects,
   });
 
   commands.push(
@@ -2194,6 +2196,7 @@ export function buildTradingViewNativeChartScene({
       layout: dataPanelLayout,
       trendValuePaint,
     });
+    overlayRects.push(dataPanelLayout.rect);
   }
 
   commands.push(...tradeMarkTooltipCommands);
@@ -2214,7 +2217,7 @@ export function buildTradingViewNativeChartScene({
     customPaintStyles,
     priceAxisWidth: resolvedPriceAxisWidth,
     subIndicatorLegendHitRegions,
-    dataPanelRect: dataPanelLayout?.rect,
+    overlayRects,
     referenceLineHitRegions: chartComponentCommandLayers.hitRegions,
     referenceLineRects: chartComponentCommandLayers.lineRects,
     viewport: normalizedViewport,

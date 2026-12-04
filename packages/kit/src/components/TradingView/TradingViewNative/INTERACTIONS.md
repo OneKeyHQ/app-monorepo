@@ -239,9 +239,9 @@ under separate owners:
     The native chart reports its crosshair (`onCrosshairVisibleChange`), and
     the mobile fullscreen button, which floats over a corner the window can
     reach, hides until the crosshair is gone. The window lies over the order
-    lines, so the browser chart takes no order press on what it covers
-    (`dataPanelRect`): the pointer there moves the crosshair, and the window
-    leaves the corner.
+    lines, as a fill's tooltip does, so the browser chart takes no order press
+    on what they cover (`overlayRects`): the pointer there moves the
+    crosshair, and the window leaves the corner or the tooltip closes.
   - `top` adds what the price row lacks (amplitude, volume, time) to that row
     while the crosshair is on a candle; the row wraps as it does for any
     width.

@@ -59,13 +59,13 @@ describe('reference line interaction', () => {
         },
       ],
     };
-    const coveredRectRef: {
-      current: ITradingViewNativeReferenceLineHitRegion['rect'] | undefined;
-    } = { current: { x: 5, y: 5, width: 100, height: 100 } };
+    const coveredRectsRef: {
+      current: ITradingViewNativeReferenceLineHitRegion['rect'][];
+    } = { current: [{ x: 5, y: 5, width: 100, height: 100 }] };
     const { result } = renderHook(() =>
       useReferenceLineInteraction({
         components: [],
-        coveredRectRef,
+        coveredRectsRef,
         enabled: true,
         hitRegionsRef,
         projectionRef: { current: null },
@@ -86,7 +86,7 @@ describe('reference line interaction', () => {
     // The part of the label beside the summary still takes it.
     expect(result.current.onPointerMove(eventAt(2))).toBe(true);
     // And all of it once the summary is gone.
-    coveredRectRef.current = undefined;
+    coveredRectsRef.current = [];
     expect(result.current.onPointerMove(eventAt(10))).toBe(true);
   });
 });

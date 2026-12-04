@@ -2412,21 +2412,64 @@ describe('crosshair data panel', () => {
     const scene = holdCandle(1);
     const background = getPanel(scene)?.background;
 
-    expect(scene.dataPanelRect).toEqual({
-      height: background?.height,
-      width: background?.width,
-      x: background?.x,
-      y: background?.y,
-    });
-    expect(buildScene().dataPanelRect).toBeUndefined();
+    expect(scene.overlayRects).toEqual([
+      {
+        height: background?.height,
+        width: background?.width,
+        x: background?.x,
+        y: background?.y,
+      },
+    ]);
+    expect(buildScene().overlayRects).toEqual([]);
     expect(
       holdCandle(1, {
         chartSettings: {
           ...createTradingViewNativeChartSettings(),
           dataPanel: 'top',
         },
-      }).dataPanelRect,
-    ).toBeUndefined();
+      }).overlayRects,
+    ).toEqual([]);
+  });
+
+  it('reports the tooltip of a fill beside the window', () => {
+    const chartComponents: ISceneOptions['chartComponents'] = [
+      {
+        id: 'trades',
+        type: 'tradeMarks',
+        props: {
+          marks: [{ id: 'buy', label: 'B', text: 'Buy 1', time: POINTS[1].t }],
+        },
+      },
+    ];
+    const mark = buildScene({ chartComponents }).commands.find(
+      (command) => command.kind === 'tradeMarkLabel',
+    );
+    const scene = buildScene({
+      chartComponents,
+      crosshair: {
+        visible: true,
+        x: mark?.kind === 'tradeMarkLabel' ? mark.cx : 0,
+        y: mark?.kind === 'tradeMarkLabel' ? mark.cy : 0,
+      },
+    });
+    const tooltipTextIndex = scene.commands.findIndex(
+      (command) => command.kind === 'text' && command.text === 'Buy 1',
+    );
+    const tooltip = scene.commands[tooltipTextIndex - 1];
+    const window = getPanel(scene)?.background;
+
+    expect(tooltip?.kind).toBe('rect');
+    expect(scene.overlayRects).toHaveLength(2);
+    expect(scene.overlayRects).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ x: window?.x, y: window?.y }),
+      ]),
+    );
+    expect(tooltip).toEqual(
+      expect.objectContaining(
+        scene.overlayRects?.find((rect) => rect.y !== window?.y) ?? {},
+      ),
+    );
   });
 
   it('shows in mobile and desktop layouts alike', () => {

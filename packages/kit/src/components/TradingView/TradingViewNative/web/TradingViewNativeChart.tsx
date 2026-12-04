@@ -321,12 +321,12 @@ export const TradingViewNativeChart = memo(
     const [cancelLoadingRegions, setCancelLoadingRegions] = useState<
       ITradingViewNativeReferenceLineHitRegion[]
     >([]);
-    const dataPanelRectRef = useRef<
-      ITradingViewNativeReferenceLineHitRegion['rect'] | undefined
-    >(undefined);
+    const overlayRectsRef = useRef<
+      ITradingViewNativeReferenceLineHitRegion['rect'][]
+    >([]);
     const referenceLineInteraction = useReferenceLineInteraction({
       components: chartComponents,
-      coveredRectRef: dataPanelRectRef,
+      coveredRectsRef: overlayRectsRef,
       enabled: Boolean(onReferenceLineAction) && !isSwitchingInterval,
       hitRegionsRef: referenceLineHitRegionsRef,
       projectionRef: drawingProjectionRef,
@@ -778,7 +778,7 @@ export const TradingViewNativeChart = memo(
         referenceLineHitRegionsRef.current =
           scene?.referenceLineHitRegions ?? [];
         referenceLineRectsRef.current = scene?.referenceLineRects ?? [];
-        dataPanelRectRef.current = scene?.dataPanelRect;
+        overlayRectsRef.current = scene?.overlayRects ?? [];
         const loadingRegions = referenceLineHitRegionsRef.current.filter(
           (region) => region.loadingColor !== undefined,
         );

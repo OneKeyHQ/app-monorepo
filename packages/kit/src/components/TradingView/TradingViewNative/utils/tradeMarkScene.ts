@@ -14,6 +14,7 @@ import type {
   ITradingViewNativeChartSceneCommand,
   ITradingViewNativeChartSceneFont,
   ITradingViewNativeChartScenePaintStyle,
+  ITradingViewNativeChartSceneRect,
   ITradingViewNativeSceneComponents,
 } from './chartScene';
 import type { ITradingViewNativePrimarySeriesPriceSource } from './chartType';
@@ -156,7 +157,7 @@ function appendTradeMarkTooltip({
   priceAxisX: number;
   priceChartTop?: number;
   priceChartHeight: number;
-}) {
+}): ITradingViewNativeChartSceneRect | undefined {
   'worklet';
 
   const padding = 8;
@@ -169,7 +170,7 @@ function appendTradeMarkTooltip({
     Math.floor((chartBottom - padding * 2) / lineHeight),
   );
   if (maxWidth <= padding * 2 || maxLines < 1) {
-    return;
+    return undefined;
   }
   const lines: string[] = [];
   let line = '';
@@ -227,6 +228,7 @@ function appendTradeMarkTooltip({
       paint: 'crosshairLabelText',
     });
   }
+  return { height, width, x, y };
 }
 
 export function appendTradingViewNativeTradeMarkCommands({
@@ -246,6 +248,7 @@ export function appendTradingViewNativeTradeMarkCommands({
   priceScaleMode,
   priceSource,
   tooltipCommands,
+  tooltipRects,
 }: {
   candleIntervalSeconds: number;
   candleTimeMode?: ITradingViewNativeCandleTimeMode;
@@ -266,6 +269,8 @@ export function appendTradingViewNativeTradeMarkCommands({
   priceScaleMode: ITradingViewNativePriceScaleMode;
   priceSource: ITradingViewNativePrimarySeriesPriceSource;
   tooltipCommands?: ITradingViewNativeChartSceneCommand[];
+  /** Takes where the tooltip is drawn. */
+  tooltipRects?: ITradingViewNativeChartSceneRect[];
 }): ITradingViewNativeTradeMarkLayout[] {
   'worklet';
 
@@ -412,7 +417,7 @@ export function appendTradingViewNativeTradeMarkCommands({
     });
   });
   if (hoveredMark?.text) {
-    appendTradeMarkTooltip({
+    const tooltipRect = appendTradeMarkTooltip({
       commands: tooltipCommands ?? commands,
       mark: hoveredMark,
       measureTextWidth,
@@ -420,6 +425,7 @@ export function appendTradingViewNativeTradeMarkCommands({
       priceChartTop,
       priceChartHeight,
     });
+    if (tooltipRect) tooltipRects?.push(tooltipRect);
   }
   return layouts;
 }
