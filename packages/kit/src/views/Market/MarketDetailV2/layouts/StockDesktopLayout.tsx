@@ -8,6 +8,7 @@ import {
   Button,
   Icon,
   NumberSizeableText,
+  ScrollView,
   SizableText,
   Skeleton,
   Spinner,
@@ -18,6 +19,7 @@ import {
 } from '@onekeyhq/components';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import type { ITradingViewChartMode } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls';
+import { TradingViewDesktopToolbarContext } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/TradingViewDesktopToolbarContext';
 import useFormatDate from '@onekeyhq/kit/src/hooks/useFormatDate';
 import { MarketTokenPrice } from '@onekeyhq/kit/src/views/Market/components/MarketTokenPrice';
 import { PriceChangePercentage } from '@onekeyhq/kit/src/views/Market/components/PriceChangePercentage';
@@ -72,7 +74,6 @@ import { useStockDetail } from '../hooks/StockDetailContext';
 import { useMarketDetailPositionTab } from '../hooks/useMarketDetailPositionTab';
 import { useMarketDetailTabMinHeight } from '../hooks/useMarketDetailTabMinHeight';
 import { useSelectedStockTokenTrading } from '../hooks/useSelectedStockTokenTrading';
-import { useStockPortfolioData } from '../hooks/useStockPortfolioData';
 import { useStockPriceSource } from '../hooks/useStockPriceSource';
 import { useTokenDetail } from '../hooks/useTokenDetail';
 import {
@@ -108,6 +109,8 @@ import {
   STOCK_DETAIL_COLUMN_GAP,
   STOCK_DETAIL_HORIZONTAL_GUTTER,
 } from './stockDesktopLayoutConstants';
+
+import type { IMarketDetailPortfolioData } from '../hooks/useMarketDetailPortfolioData';
 
 type IStockDetailTab = 'overview' | 'position';
 
@@ -550,6 +553,13 @@ function StockPriceHeader({
   );
 }
 
+const FALLBACK_TOOLBAR_CONTENT_STYLE = {
+  flexGrow: 1,
+  py: '$1',
+  alignItems: 'center',
+  justifyContent: 'flex-end',
+} as const;
+
 export function StockChart({
   active,
   chartContainerTestID,
@@ -595,6 +605,28 @@ export function StockChart({
     hasStockSimpleChartSessions(stockDetail),
   );
   const isSimpleMode = mode === 'simple';
+  const proToolbar = useMemo(
+    () =>
+      isChartFullscreen ? null : (
+        <MarketDetailProChartControls
+          inline
+          testID="stock-chart-mode-control-pro"
+          top={MARKET_CHART_TOOLBAR_VERTICAL_INSET}
+          fullscreenTestID="stock-chart-fullscreen-toggle"
+          chartMode={chartMode}
+          isChartSwitchDisabled={isChartSwitchDisabled}
+          onChartSwitch={onChartSwitch}
+          onEnterChartFullscreen={onEnterChartFullscreen}
+        />
+      ),
+    [
+      chartMode,
+      isChartFullscreen,
+      isChartSwitchDisabled,
+      onChartSwitch,
+      onEnterChartFullscreen,
+    ],
+  );
   const rangeSelectorWidth =
     chartRanges.length * MARKET_SIMPLE_CHART_RANGE_MIN_WIDTH +
     (chartRanges.length - 1) * MARKET_SIMPLE_CHART_RANGE_GAP +
@@ -701,20 +733,30 @@ export function StockChart({
           />
         ) : (
           <>
-            <Stack flex={1} minWidth={0} overflow="hidden">
-              {marketTradingView}
-            </Stack>
-            {isChartFullscreen ? null : (
-              <MarketDetailProChartControls
-                testID="stock-chart-mode-control-pro"
-                top={MARKET_CHART_TOOLBAR_VERTICAL_INSET}
-                fullscreenTestID="stock-chart-fullscreen-toggle"
-                chartMode={chartMode}
-                isChartSwitchDisabled={isChartSwitchDisabled}
-                onChartSwitch={onChartSwitch}
-                onEnterChartFullscreen={onEnterChartFullscreen}
-              />
-            )}
+            {/* Nothing hosts these controls when the Pro chart is missing, so
+                they take a row of their own rather than vanishing with it. */}
+            {marketTradingView === null || marketTradingView === undefined ? (
+              <ScrollView
+                testID="stock-chart-fallback-toolbar"
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                width="100%"
+                height={MARKET_CHART_TOOLBAR_HEIGHT}
+                flexGrow={0}
+                flexShrink={0}
+                contentContainerStyle={FALLBACK_TOOLBAR_CONTENT_STYLE}
+              >
+                {proToolbar}
+              </ScrollView>
+            ) : null}
+            {/* Rides inside the chart's own desktop toolbar, as on token
+                pages, so it never covers the row's trailing controls, e.g.
+                the chart layouts menu. */}
+            <TradingViewDesktopToolbarContext.Provider value={proToolbar}>
+              <Stack flex={1} minWidth={0} overflow="hidden">
+                {marketTradingView}
+              </Stack>
+            </TradingViewDesktopToolbarContext.Provider>
           </>
         )}
       </YStack>
@@ -1473,6 +1515,7 @@ export function StockDesktopLayout({
   onChartSwitch,
   onEnterChartFullscreen,
   initialSection,
+  portfolio,
 }: {
   active?: boolean;
   marketTradingView: ReactNode;
@@ -1490,16 +1533,17 @@ export function StockDesktopLayout({
   // control row hands its trailing slots to this page's stable overlay.
   onEnterChartFullscreen: () => void;
   initialSection?: IMarketStockDetailInitialSection;
+  portfolio: IMarketDetailPortfolioData;
 }) {
   const { selectedTokenVariant, stockDetail } = useStockDetail();
   const {
     portfolioData: stockPortfolioData,
     resolvedVariantKeys,
     isRefreshing: isStockPortfolioRefreshing,
-    hasAccount: hasStockPortfolioAccount,
+    hasPortfolioAccount: hasStockPortfolioAccount,
     isPortfolioPending: isStockPortfolioPending,
-    isPortfolioIncomplete: isStockPortfolioIncomplete,
-  } = useStockPortfolioData();
+    isPortfolioFailed: isStockPortfolioIncomplete,
+  } = portfolio;
   const {
     priceMode,
     handlePriceModeChange,

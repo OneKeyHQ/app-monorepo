@@ -26,7 +26,6 @@ import {
   Skeleton,
   XStack,
   YStack,
-  useMedia,
   useTheme,
 } from '@onekeyhq/components';
 import { RollingNumberText } from '@onekeyhq/kit/src/components/RollingNumberText';
@@ -37,6 +36,10 @@ import {
   useTradingLoadingAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import { isTradeInstrumentLoaded } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/utils/instrumentSwitch';
+import {
+  getPerpsTradingUiMode,
+  isPerpsSimpleModeAvailable,
+} from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/utils/perpsTradingUiMode';
 import {
   perpsCustomSettingsAtom,
   usePerpsActiveAccountAtom,
@@ -67,7 +70,6 @@ import { SimpleTradeHistory } from '../components/Simple/SimpleTradeHistory';
 import { FavoriteButton } from '../components/TokenSelector/PerpTokenSelectorRow';
 import { usePerpsAccountScopedPositionsState } from '../hooks/usePerpsAccountScopedActivePositions';
 import { usePerpsAssetCtx } from '../hooks/usePerpsAssetCtx';
-import { isPerpsSimpleModeAvailable } from '../hooks/usePerpsTradingUiMode';
 import { useSimpleMarketFocus } from '../hooks/useSimpleMarketFocus';
 import { useTradingPrice } from '../hooks/useTradingPrice';
 import { PerpsAccountSelectorProviderMirror } from '../PerpsAccountSelectorProviderMirror';
@@ -352,12 +354,15 @@ const SimpleMarketFooter = memo(function SimpleMarketFooter({
   return (
     <Page.Footer>
       <YStack bg={simplePageBackground}>
+        <Divider />
         {currentPosition ? (
-          <YStack testID="perps-simple-position-footer">
-            <Divider />
-            <YStack px="$5" pt="$3.5" pb="$1">
-              <SimpleMarketPositionStatus position={currentPosition.position} />
-            </YStack>
+          <YStack
+            testID="perps-simple-position-footer"
+            px="$5"
+            pt="$3.5"
+            pb="$1"
+          >
+            <SimpleMarketPositionStatus position={currentPosition.position} />
           </YStack>
         ) : null}
         <XStack px="$5" pb="$5" pt={currentPosition ? '$2.5' : '$5'} gap="$3">
@@ -569,7 +574,6 @@ function SimpleMarketQuotes({
   const hasMarketData = valid && !isLoading;
   const currentChartPerformance =
     chartPerformance?.coin === coin ? chartPerformance : undefined;
-  const changeRange = currentChartPerformance?.range ?? '1D';
   const performance = getSimpleChartDisplayPerformance(
     currentChartPerformance,
     {
@@ -577,19 +581,39 @@ function SimpleMarketQuotes({
       changePercent: hasMarketData ? assetCtx?.change24hPercent : undefined,
     },
   );
-  const change = valid ? performance?.changePercent : undefined;
+  const liveHeader = {
+    headerPrice: valid && hasMidPrice ? simplePrice(midPrice) : '--',
+    changeRange: currentChartPerformance?.range ?? '1D',
+    change: valid ? performance?.changePercent : undefined,
+    amount: valid ? performance?.change : undefined,
+    isLoading: currentChartPerformance?.isLoading,
+  };
+  const latestHeader = useRef(liveHeader);
+  useLayoutEffect(() => {
+    latestHeader.current = liveHeader;
+  });
+  const [heldHeader, setHeldHeader] = useState<typeof liveHeader>();
+  const handleScrubChange = useCallback((active: boolean) => {
+    setHeldHeader(active ? latestHeader.current : undefined);
+  }, []);
+  const {
+    headerPrice,
+    changeRange,
+    change,
+    amount,
+    isLoading: headerLoading,
+  } = heldHeader ?? liveHeader;
   const changeKnown = change !== undefined && Number.isFinite(change);
-  const changeLoading = !changeKnown && currentChartPerformance?.isLoading;
+  const changeLoading = !changeKnown && headerLoading;
   const changeLabel = changeKnown
     ? `${change >= 0 ? '+' : ''}${change.toFixed(2)}%`
     : '--';
-  const changeAmount = new BigNumber(valid ? (performance?.change ?? '') : '');
+  const changeAmount = new BigNumber(amount ?? '');
   const changeAmountLabel = changeAmount.isFinite()
     ? `${changeAmount.lt(0) ? '-' : '+'}${simplePrice(changeAmount.abs())}`
     : '--';
   const directionColor = (change ?? 0) >= 0 ? '$textSuccess' : '$textCritical';
   const changeColor = changeKnown ? directionColor : '$textSubdued';
-  const headerPrice = valid && hasMidPrice ? simplePrice(midPrice) : '--';
   useLayoutEffect(() => {
     quote.setSnapshot({
       price: headerPrice,
@@ -651,6 +675,7 @@ function SimpleMarketQuotes({
           active={focused}
           assetId={assetId}
           onPerformanceChange={setChartPerformance}
+          onScrubChange={handleScrubChange}
         />
       ) : null}
     </>
@@ -674,13 +699,12 @@ function SimpleMarketContent() {
     >();
   const navigation = useAppNavigation();
   const focused = useIsFocused();
-  const { gtMd } = useMedia();
   const { width } = useWindowDimensions();
   const [instrument] = useActiveTradeInstrumentAtom();
   const [settings] = usePerpsCustomSettingsAtom();
-  const simpleAvailable = isPerpsSimpleModeAvailable(gtMd);
+  const simpleAvailable = isPerpsSimpleModeAvailable();
   const isSimpleMode =
-    simpleAvailable && settings.mobileTradingMode === 'simple';
+    getPerpsTradingUiMode(settings.mobileTradingMode) === 'simple';
   const [submitting] = useTradingLoadingAtom();
   const intl = useIntl();
   const marketFocus = useSimpleMarketFocus(
@@ -835,9 +859,11 @@ function SimpleMarketContent() {
             positionAccountAddress={positionAccountAddress}
             initialTab={route.params.initialPortfolioTab}
           />
-          {focused && valid ? (
-            <MemoSimpleOrderBook coin={route.params.coin} />
-          ) : null}
+          <MemoSimpleOrderBook
+            coin={route.params.coin}
+            focused={focused}
+            valid={valid}
+          />
           <SimpleMarketInfo
             key={`info-${route.params.coin}`}
             coin={route.params.coin}
