@@ -76,7 +76,7 @@ import {
   copyAccountTokenGroup,
 } from '../utils/accountTokensSnapshotCache';
 import { homeTokenRequestRegistry } from '../utils/homeTokenRequestRegistry';
-import { isWalletSecretTokenSearchInput } from '../utils/walletSecretSearchUtils';
+import { isWalletSecretSearchInput } from '../utils/walletSecretSearchUtils';
 import { vaultFactory } from '../vaults/factory';
 import { getVaultSettings } from '../vaults/settings';
 
@@ -1355,7 +1355,8 @@ class ServiceToken extends ServiceBase {
     // Checked as typed: the selector may have stripped a network name, and
     // the alias queries below rewrite single words.
     if (
-      isWalletSecretTokenSearchInput({ keywords, networkId, typedKeywords })
+      isWalletSecretSearchInput(keywords) ||
+      isWalletSecretSearchInput(typedKeywords)
     ) {
       return [];
     }

@@ -1,8 +1,6 @@
 import { getNetworkIdsMap } from '../config/networkIds';
-import { IMPL_APTOS, IMPL_NEAR, IMPL_STARKNET } from '../engine/engineConsts';
 
 import { memoFn } from './cacheUtils';
-import { parseNetworkId } from './networkIdUtils';
 
 import type { IServerNetwork } from '../../types';
 import type { IAccountToken } from '../../types/token';
@@ -90,30 +88,6 @@ export function isTokenContractAddressKeywords(keywords?: string) {
       pattern.test(trimmedKeywords),
     ) || isBase58ContractAddress(trimmedKeywords)
   );
-}
-
-// Networks whose token contract address is a plain 32-byte hex string, the
-// shape of a raw private key. Sui is absent: its tokens are searched by coin
-// type (0x…::module::NAME).
-const HEX_64_TOKEN_ADDRESS_PATTERNS: Record<string, RegExp | undefined> = {
-  [IMPL_APTOS]: /^0x[0-9a-f]{64}$/i,
-  [IMPL_STARKNET]: /^0x[0-9a-f]{64}$/i,
-  [IMPL_NEAR]: /^[0-9a-f]{64}$/i,
-};
-
-// Token search blocks a 32-byte hex keyword as a private key, except as a
-// token address of the one network the search is scoped to.
-export function isHex64TokenAddressOnNetwork({
-  networkId,
-  keywords,
-}: {
-  networkId?: string;
-  keywords?: string;
-}) {
-  if (!networkId) return false;
-  const pattern =
-    HEX_64_TOKEN_ADDRESS_PATTERNS[parseNetworkId({ networkId }).impl];
-  return Boolean(pattern?.test(keywords?.trim() ?? ''));
 }
 
 // Splits a raw search string into lowercase words on whitespace, common

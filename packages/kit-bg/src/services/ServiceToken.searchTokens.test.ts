@@ -173,6 +173,7 @@ describe('ServiceToken.searchTokens with a wallet credential', () => {
     ['recovery phrase', 'evm--1', TEST_MNEMONIC],
     ['private key on one network', 'evm--1', TEST_HEX_KEY],
     ['private key on all networks', 'onekeyall--0', TEST_HEX_KEY],
+    ['32-byte hex string on Aptos', 'aptos--1', TEST_HEX_KEY],
     ['recovery phrase on Aptos', 'aptos--1', TEST_MNEMONIC],
   ])('does not query a %s', async (_, networkId, keywords) => {
     const service = buildService({
@@ -192,14 +193,12 @@ describe('ServiceToken.searchTokens with a wallet credential', () => {
       availableNetworkIds: ['evm--8453'],
       searchResults: [{ info: { networkId: 'evm--8453', address: '0xtoken' } }],
     });
-    const typedKeywords =
-      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon base abuse';
     await expect(
       service.searchTokens({
         accountId: '',
         networkId: 'evm--8453',
-        keywords: typedKeywords.replace(' base', ''),
-        typedKeywords,
+        keywords: TEST_MNEMONIC.replace(' about', ''),
+        typedKeywords: TEST_MNEMONIC,
       }),
     ).resolves.toEqual([]);
     expect(mockGetChainOnlyVault).not.toHaveBeenCalled();
@@ -222,20 +221,5 @@ describe('ServiceToken.searchTokens with a wallet credential', () => {
     expect(fetchTokenDetails).toHaveBeenCalledWith(
       expect.not.objectContaining({ typedKeywords: expect.anything() }),
     );
-  });
-
-  it('queries a 32-byte hex token address on its own network', async () => {
-    const service = buildService({
-      availableNetworkIds: ['aptos--1'],
-      searchResults: [
-        { info: { networkId: 'aptos--1', address: TEST_HEX_KEY } },
-      ],
-    });
-    const result = await service.searchTokens({
-      accountId: '',
-      networkId: 'aptos--1',
-      keywords: TEST_HEX_KEY,
-    });
-    expect(result.map((token) => token.address)).toEqual([TEST_HEX_KEY]);
   });
 });

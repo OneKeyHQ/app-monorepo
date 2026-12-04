@@ -1,8 +1,5 @@
 import type { IAllNetworkAccountInfo } from '@onekeyhq/kit-bg/src/services/ServiceAllNetwork/ServiceAllNetwork';
-import {
-  isHex64TokenAddressOnNetwork,
-  isTokenContractAddressKeywords,
-} from '@onekeyhq/shared/src/utils/tokenSelectorCrossNetworkUtils';
+import { isTokenContractAddressKeywords } from '@onekeyhq/shared/src/utils/tokenSelectorCrossNetworkUtils';
 import { swapStockTokenListMaxCount } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import {
   ESwapTabSwitchType,
@@ -12,9 +9,6 @@ import {
 // A pasted contract address searches every network, because users often do
 // not know which chain the address belongs to. The selected network is kept
 // for name/symbol searches and for Stock, whose network scope is curated.
-// A 32-byte hex address also stays on the selected network when it is a token
-// address there: the background withholds it from a wider search, where it
-// cannot be told from a private key.
 export function resolveSwapTokenSearchNetworkId({
   selectedNetworkId,
   keywords,
@@ -29,8 +23,7 @@ export function resolveSwapTokenSearchNetworkId({
   if (
     !allNetworksId ||
     swapType === ESwapTabSwitchType.STOCK ||
-    !isTokenContractAddressKeywords(keywords) ||
-    isHex64TokenAddressOnNetwork({ networkId: selectedNetworkId, keywords })
+    !isTokenContractAddressKeywords(keywords)
   ) {
     return selectedNetworkId;
   }

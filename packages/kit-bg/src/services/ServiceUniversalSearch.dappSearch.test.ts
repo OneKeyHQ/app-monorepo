@@ -54,6 +54,18 @@ describe('ServiceUniversalSearch dApp search', () => {
     expect(items[1].payload.url).toBe('https://www.google.com/search?q=uni');
   });
 
+  // The row is also how a pasted link is opened. A link the app builds for a
+  // transaction ends in its id, which has the shape of a raw key.
+  test('offers the row for a link with a transaction id', async () => {
+    const { service, searchDApp } = createService();
+    const input = `https://www.f2pool.com/user/tx-acc?from=onekey&txid=${'0'.repeat(63)}1`;
+
+    const { items } = await service.universalSearchOfDapp({ input });
+
+    expect(searchDApp).toHaveBeenCalledWith(input);
+    expect(items.map((item) => item.payload.dappId)).toEqual([SEARCH_ITEM_ID]);
+  });
+
   // Pressing that row saves the typed text to recent searches and opens a web
   // search with it.
   test.each([

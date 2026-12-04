@@ -1,9 +1,6 @@
 import bs58 from 'bs58';
 
-import {
-  isWalletSecretSearchInput,
-  isWalletSecretTokenSearchInput,
-} from './walletSecretSearchUtils';
+import { isWalletSecretSearchInput } from './walletSecretSearchUtils';
 
 /*
 yarn jest packages/kit-bg/src/utils/walletSecretSearchUtils.test.ts
@@ -37,13 +34,6 @@ const SOLANA_KEY = base58OfBytes(64, 0xff);
 const SOLANA_KEY_LEADING_ZEROS = bs58.encode(
   Buffer.concat([Buffer.alloc(31), Buffer.from([1]), Buffer.alloc(32, 2)]),
 );
-
-const APTOS = 'aptos--1';
-const STARKNET = 'starknet--mainnet';
-const NEAR = 'near--0';
-const SUI = 'sui--mainnet';
-const ETH = 'evm--1';
-const ALL_NETWORKS = 'onekeyall--0';
 
 describe('isWalletSecretSearchInput', () => {
   it.each([
@@ -88,6 +78,7 @@ describe('isWalletSecretSearchInput', () => {
     ['Solana exported key', SOLANA_KEY],
     ['Solana exported key with leading zero bytes', SOLANA_KEY_LEADING_ZEROS],
     ['Solana exported key after a label', `secret key: ${SOLANA_KEY}`],
+    ['NEAR exported key', `ed25519:${SOLANA_KEY}`],
     // A transaction hash has the shape of a raw key, and no search takes one.
     ['transaction hash', `0x${'1234567890abcdef'.repeat(4)}`],
   ])('withholds a %s', (_, input) => {
@@ -114,6 +105,7 @@ describe('isWalletSecretSearchInput', () => {
     // The length of an exported key in characters, but 63 bytes.
     ['base58 of 63 bytes', base58OfBytes(63, 0xff)],
     ['base58 of 65 bytes', base58OfBytes(65, 0xff)],
+    ['a NEAR public key', `ed25519:${base58OfBytes(32, 0xff)}`],
     ['an extended public key', XPUB],
     ['a zpub', `zpub${XPUB.slice(4)}`],
     ['an extended private key cut short', XPRV.slice(0, 100)],
@@ -127,6 +119,17 @@ describe('isWalletSecretSearchInput', () => {
     ['63 hex characters', `0x${'0'.repeat(62)}1`],
     ['a domain name', 'vitalik.eth'],
     ['a URL', 'https://app.uniswap.org/swap'],
+    // Links the app itself builds for a transaction (useReplaceTx).
+    [
+      'a link with a transaction id in its query',
+      `https://www.f2pool.com/user/tx-acc?from=onekey&txid=${HEX_KEY}`,
+    ],
+    [
+      'a link without a scheme with a transaction id',
+      `www.f2pool.com/user/tx-acc?query=${HEX_KEY}`,
+    ],
+    ['a link to a transaction', `https://mempool.space/tx/${HEX_KEY}`],
+    ['an explorer search link', `https://etherscan.io/search?q=${HEX_KEY_0X}`],
     ['an address in quotes', '"0x63ac73816EeB38514DaE6c46008baf55f1c59C9e"'],
   ])('searches %s', (_, input) => {
     expect(isWalletSecretSearchInput(input)).toBe(false);
@@ -155,92 +158,6 @@ describe('isWalletSecretSearchInput', () => {
       ['WIF key next to a hex string', `${HEX_KEY_0X} ${WIF_UNCOMPRESSED}`],
     ])('still withholds a %s', (_, input) => {
       expect(isWalletSecretSearchInput(input, { allowHex64: true })).toBe(true);
-    });
-  });
-});
-
-describe('isWalletSecretTokenSearchInput', () => {
-  it.each([
-    ['Aptos', APTOS, HEX_KEY_0X],
-    ['Starknet', STARKNET, HEX_KEY_0X],
-    ['NEAR', NEAR, HEX_KEY],
-  ])('sends a token address on %s', (_, networkId, keywords) => {
-    expect(isWalletSecretTokenSearchInput({ keywords, networkId })).toBe(false);
-  });
-
-  it.each([
-    ['all networks', ALL_NETWORKS, HEX_KEY_0X],
-    ['no network', undefined, HEX_KEY_0X],
-    ['Ethereum', ETH, HEX_KEY_0X],
-    ['Ethereum, raw hex', ETH, HEX_KEY],
-    ['Sui', SUI, HEX_KEY_0X],
-    // Not the token address format of that network.
-    ['Aptos, raw hex', APTOS, HEX_KEY],
-    ['NEAR, 0x hex', NEAR, HEX_KEY_0X],
-    ['Aptos, with a label', APTOS, `key ${HEX_KEY_0X}`],
-  ])('withholds 32-byte hex on %s', (_, networkId, keywords) => {
-    expect(isWalletSecretTokenSearchInput({ keywords, networkId })).toBe(true);
-  });
-
-  it.each([
-    ['recovery phrase', MNEMONIC_12],
-    ['WIF key', WIF_COMPRESSED],
-    ['128 hex key', HEX_128],
-    ['extended private key', XPRV],
-    ['Solana exported key', SOLANA_KEY],
-  ])('withholds a %s on Aptos', (_, keywords) => {
-    expect(isWalletSecretTokenSearchInput({ keywords, networkId: APTOS })).toBe(
-      true,
-    );
-  });
-
-  it.each([
-    ['a symbol', 'usdt', ALL_NETWORKS],
-    ['an EVM contract', '0xdAC17F958D2ee523a2206206994597C13D831ec7', ETH],
-    ['no keywords', undefined, APTOS],
-  ])('sends %s', (_, keywords, networkId) => {
-    expect(isWalletSecretTokenSearchInput({ keywords, networkId })).toBe(false);
-  });
-
-  // A caller may rewrite the typed text before it searches: the token
-  // selector strips a network name.
-  describe('typedKeywords', () => {
-    it('withholds rewritten text whose typed form is a recovery phrase', () => {
-      const words = MNEMONIC_12.split(' ');
-      expect(
-        isWalletSecretTokenSearchInput({
-          keywords: words.slice(0, 11).join(' '),
-          networkId: ETH,
-          typedKeywords: MNEMONIC_12,
-        }),
-      ).toBe(true);
-    });
-
-    it('sends rewritten ordinary text', () => {
-      expect(
-        isWalletSecretTokenSearchInput({
-          keywords: 'usdt',
-          networkId: ETH,
-          typedKeywords: 'usdt ethereum',
-        }),
-      ).toBe(false);
-    });
-
-    it('sends a 32-byte hex token address typed with its network name', () => {
-      expect(
-        isWalletSecretTokenSearchInput({
-          keywords: HEX_KEY_0X,
-          networkId: APTOS,
-          typedKeywords: `aptos ${HEX_KEY_0X}`,
-        }),
-      ).toBe(false);
-      expect(
-        isWalletSecretTokenSearchInput({
-          keywords: HEX_KEY_0X,
-          networkId: ETH,
-          typedKeywords: `ethereum ${HEX_KEY_0X}`,
-        }),
-      ).toBe(true);
     });
   });
 });

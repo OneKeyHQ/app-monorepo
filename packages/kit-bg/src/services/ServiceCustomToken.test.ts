@@ -14,6 +14,8 @@ jest.mock('@onekeyhq/shared/src/background/backgroundDecorators', () => ({
 
 jest.mock('../vaults/factory', () => ({ vaultFactory: {} }));
 
+import { vaultFactory } from '../vaults/factory';
+
 import ServiceCustomToken from './ServiceCustomToken';
 
 const rawData = { tokens: {}, hiddenMap: {}, customMap: {} };
@@ -61,6 +63,55 @@ describe('ServiceCustomToken batch getters', () => {
     expect(customTokens.getHiddenTokens).toHaveBeenCalledWith({
       ...pairs[1],
       customTokensRawData: rawData,
+    });
+  });
+});
+
+// Public test vectors: the BIP39 reference phrase, and secp256k1 private key 1
+// as hex and as WIF.
+const TEST_MNEMONIC =
+  'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+const TEST_HEX_KEY = `0x${'0'.repeat(63)}1`;
+const TEST_WIF_KEY = 'KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU73sVHnoWn';
+
+// The contract field of the Add Token form: looked up while the user types.
+describe('ServiceCustomToken.searchTokenByContractAddress', () => {
+  const fetchTokenDetails = jest.fn(async () => ({ data: { data: [] } }));
+  const getChainOnlyVault = jest.fn(async () => ({ fetchTokenDetails }));
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    Object.assign(vaultFactory, { getChainOnlyVault });
+  });
+
+  const search = (networkId: string, contractAddress: string) =>
+    createService().service.searchTokenByContractAddress({
+      walletId: 'wallet',
+      networkId,
+      contractAddress,
+      isNative: false,
+    });
+
+  it.each([
+    ['recovery phrase', TEST_MNEMONIC],
+    ['WIF key', TEST_WIF_KEY],
+    ['128 hex key', `${'0'.repeat(127)}1`],
+  ])('does not look up a %s', async (_, contractAddress) => {
+    await expect(search('evm--1', contractAddress)).resolves.toEqual([]);
+    expect(getChainOnlyVault).not.toHaveBeenCalled();
+    expect(fetchTokenDetails).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['an EVM contract', 'evm--1', '0xdAC17F958D2ee523a2206206994597C13D831ec7'],
+    // The contract address format of Aptos, Starknet and NEAR tokens.
+    ['a 32-byte hex contract', 'aptos--1', TEST_HEX_KEY],
+  ])('looks up %s', async (_, networkId, contractAddress) => {
+    await search(networkId, contractAddress);
+    expect(fetchTokenDetails).toHaveBeenCalledWith({
+      walletId: 'wallet',
+      networkId,
+      contractList: [contractAddress],
     });
   });
 });
