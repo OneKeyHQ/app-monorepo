@@ -23330,6 +23330,7 @@
     "packages/kit/src/components/RenameDialog/index.tsx": 3330,
     "packages/kit/src/components/RenameDialog/renameConsts.ts": 15543,
     "packages/kit/src/components/Resource/ResourceBannerCard.tsx": 7926,
+    "packages/kit/src/components/Resource/ResourceSummary.tsx": 3102,
     "packages/kit/src/components/Resource/TronResource.tsx": 15689,
     "packages/kit/src/components/Resource/index.ts": 17121,
     "packages/kit/src/components/ReviewControl/index.tsx": 13370,

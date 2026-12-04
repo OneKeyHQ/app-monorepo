@@ -2,16 +2,12 @@ import { useCallback, useEffect, useRef } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
-import { StyleSheet } from 'react-native';
 
-import type {
-  IDialogInstance,
-  IDialogShowProps,
-  IYStackProps,
-} from '@onekeyhq/components';
+import type { IDialogInstance, IDialogShowProps } from '@onekeyhq/components';
 import {
   Button,
   Dialog,
+  Icon,
   NumberSizeableText,
   Progress,
   SizableText,
@@ -27,6 +23,7 @@ import {
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { openUrlInApp } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import {
   swrCacheUtils,
@@ -36,15 +33,11 @@ import type { ITronAccountResources } from '@onekeyhq/shared/types/tron';
 
 import backgroundApiProxy from '../../background/instance/backgroundApiProxy';
 import { usePromiseResult } from '../../hooks/usePromiseResult';
-import { CircleProgress } from '../../views/Borrow/components/CircleProgress';
 
 const TRON_RESOURCE_DOC_URL = 'https://help.onekey.so/articles/11461319';
-const DONUT_COLOR = '#818cf8';
-const DONUT_SIZE = 20;
-const DONUT_STROKE = 2;
 
-// available is already in [0, total], and the ring/bar consumers clamp
-// internally, so no extra clamp is needed here.
+// available is already in [0, total], and the bar consumer clamps internally,
+// so no extra clamp is needed here.
 function getResourcePercentage(available: string, total: string) {
   const totalValue = new BigNumber(total);
   return totalValue.isZero()
@@ -69,7 +62,7 @@ function useTronAccountResources({
   // fresh read is in flight, and a revisit does not wait on the network.
   const swrKey = swrKeys.tronAccountResources({ accountId, networkId });
 
-  return usePromiseResult(
+  return usePromiseResult<ITronAccountResources | null>(
     async () => {
       try {
         return await backgroundApiProxy.serviceAccountProfile.fetchTronAccountResources(
@@ -83,9 +76,10 @@ function useTronAccountResources({
           // (same object reference) prevents the toast.
           (e as { autoToast?: boolean }).autoToast = false;
           // Keep this account's last known values instead of resetting the
-          // card on a transient network failure. The cache is keyed per
+          // figures on a transient network failure. The cache is keyed per
           // account, so a previous account's figures can never leak in.
-          return swrCacheUtils.get<ITronAccountResources>(swrKey);
+          // `null`: the read failed and there is nothing to fall back on.
+          return swrCacheUtils.get<ITronAccountResources>(swrKey) ?? null;
         }
         throw e;
       }
@@ -94,6 +88,8 @@ function useTronAccountResources({
     {
       pollingInterval,
       swrKey,
+      // A failed first read must not stand in for the account next time.
+      swrShouldPersist: (result) => result !== null,
     },
   );
 }
@@ -183,71 +179,6 @@ function ResourceDetailsContent({
   );
 }
 
-function ResourceRow({
-  name,
-  available,
-  total,
-}: {
-  name: string;
-  available: string;
-  total: string;
-}) {
-  const percentage = getResourcePercentage(available, total);
-
-  // Full-width row: ring + name on the left, available/total on the right.
-  // Two rows stack inside the compact 88pt card. Giving each label the full
-  // card width (instead of two cramped side-by-side columns) prevents
-  // truncation for long localized resource names.
-  return (
-    <XStack alignItems="center" gap="$2.5">
-      <CircleProgress
-        percentage={percentage}
-        size={DONUT_SIZE}
-        strokeWidth={DONUT_STROKE}
-        progressColor={DONUT_COLOR}
-      >
-        {/* Ring-only accent; exact figures are shown as text on the right. */}
-        <Stack />
-      </CircleProgress>
-      <SizableText size="$bodyMdMedium" numberOfLines={1} flex={1}>
-        {name}
-      </SizableText>
-      <XStack alignItems="center" gap="$0.5" flexShrink={0}>
-        <NumberSizeableText
-          size="$bodyMd"
-          color="$textSubdued"
-          formatter="marketCap"
-        >
-          {available}
-        </NumberSizeableText>
-        <SizableText size="$bodyMd" color="$textSubdued">
-          /
-        </SizableText>
-        <NumberSizeableText
-          size="$bodyMd"
-          color="$textSubdued"
-          formatter="marketCap"
-        >
-          {total}
-        </NumberSizeableText>
-      </XStack>
-    </XStack>
-  );
-}
-
-// Mirrors ResourceRow (ring, name, figures) at the same row height so the
-// card does not reflow when the first values replace it.
-function ResourceRowSkeleton() {
-  return (
-    <XStack alignItems="center" gap="$2.5" h={DONUT_SIZE}>
-      <Skeleton w={DONUT_SIZE} h={DONUT_SIZE} radius="round" />
-      <Skeleton h="$3" w="$14" />
-      <Stack flex={1} />
-      <Skeleton h="$3" w="$16" />
-    </XStack>
-  );
-}
-
 export function showTronResourceDetailsDialog({
   accountId,
   networkId,
@@ -281,19 +212,66 @@ export function showTronResourceDetailsDialog({
   });
 }
 
-export function TronResourceBannerCard({
+// The summary line is 24 tall; this makes it a 44 touch target without moving
+// anything: 6 above reaches the total's own press area and stops there, 14
+// below stays clear of the row underneath.
+const SUMMARY_HIT_SLOP = { top: 6, bottom: 14 };
+
+// With nothing staked the total is 0, and "0 / 0" reads as broken data: the
+// available amount then stands alone.
+function hasResourceTotal(total: string) {
+  return new BigNumber(total).gt(0);
+}
+
+function describeResource(name: string, available: string, total: string) {
+  return hasResourceTotal(total)
+    ? `${name} ${available} / ${total}`
+    : `${name} ${available}`;
+}
+
+// The name and the total recede so the amount still available carries it.
+function ResourceFigure({
+  name,
+  available,
+  total,
+}: {
+  name: string;
+  available: string;
+  total: string;
+}) {
+  return (
+    <XStack alignItems="center" gap="$1">
+      <SizableText size="$bodyMdMedium" color="$textSubdued">
+        {name}
+      </SizableText>
+      <NumberSizeableText size="$bodyMdMedium" formatter="marketCap">
+        {available}
+      </NumberSizeableText>
+      {hasResourceTotal(total) ? (
+        <>
+          <SizableText size="$bodyMdMedium" color="$textSubdued">
+            /
+          </SizableText>
+          <NumberSizeableText
+            size="$bodyMdMedium"
+            color="$textSubdued"
+            formatter="marketCap"
+          >
+            {total}
+          </NumberSizeableText>
+        </>
+      ) : null}
+    </XStack>
+  );
+}
+
+// One line under the home total: energy and bandwidth, opening the details.
+export function TronResourceSummary({
   accountId,
   networkId,
-  width,
-  height,
-  cardProps,
 }: {
   accountId: string;
   networkId: string;
-  width: number;
-  height: number;
-  // Surface overrides from the banner row (e.g. the wide web white card).
-  cardProps?: IYStackProps;
 }) {
   const intl = useIntl();
   const resourceDialogInstance = useRef<IDialogInstance | null>(null);
@@ -316,6 +294,16 @@ export function TronResourceBannerCard({
     });
   }, [accountId, networkId, run]);
 
+  const handleKeyDown = useCallback(
+    (event: { key: string; preventDefault: () => void }) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        handlePress();
+      }
+    },
+    [handlePress],
+  );
+
   useEffect(() => {
     const handler = () => void run({ triggerByDeps: true });
     appEventBus.on(EAppEventBusNames.AccountDataUpdate, handler);
@@ -326,58 +314,103 @@ export function TronResourceBannerCard({
     };
   }, [run]);
 
+  // No read has landed for this account yet: keep the skeleton rather than
+  // painting a 0/0 placeholder for the first frames (OK-64027). It holds the
+  // line's 20 so nothing below moves when the figures arrive.
+  if (result === undefined) {
+    return <Skeleton w={200} h={20} />;
+  }
+
+  const energyName = intl.formatMessage({ id: ETranslations.global_energy });
+  const bandwidthName = intl.formatMessage({
+    id: ETranslations.global_bandwidth,
+  });
+  // The read failed with nothing cached: keep the way into the details.
+  const fallbackName = intl.formatMessage({
+    id: ETranslations.global_energy_bandwidth,
+  });
+  const label = result
+    ? [
+        describeResource(
+          energyName,
+          result.energyAvailable,
+          result.energyTotal,
+        ),
+        describeResource(bandwidthName, result.netAvailable, result.netTotal),
+      ].join(', ')
+    : fallbackName;
+  const infoIcon = (
+    <Icon name="InfoCircleOutline" size="$4" color="$iconSubdued" />
+  );
+
   return (
-    <YStack
-      w={width}
-      h={height}
-      p="$4"
-      my="$px"
-      bg="$bgSubdued"
-      borderRadius="$4"
-      borderCurve="continuous"
+    <XStack
+      testID="tron-resource-summary"
+      alignItems="center"
+      flexWrap="wrap"
+      columnGap="$3"
+      borderRadius="$3"
+      // On a pill this short the rounded ends need room past the text and
+      // the icon; the negative margin keeps the text on the total's edge.
+      px="$2"
+      py="$0.5"
+      mx="$-2"
+      my="$-0.5"
+      cursor="default"
+      userSelect="none"
+      focusable
       hoverStyle={{ bg: '$bgHover' }}
       pressStyle={{ bg: '$bgActive' }}
-      focusable
       focusVisibleStyle={{
         outlineColor: '$focusRing',
         outlineWidth: 2,
+        outlineOffset: 0,
         outlineStyle: 'solid',
-        outlineOffset: -2,
-      }}
-      outlineWidth={1}
-      outlineColor="$neutral3"
-      outlineStyle="solid"
-      $platform-native={{
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: '$neutral3',
       }}
       onPress={handlePress}
-      userSelect="none"
-      justifyContent="center"
-      {...cardProps}
+      aria-label={label}
+      // A pressable stack rather than Button: the web <button> element resets
+      // the app's tabular figures, and these digits change as they poll.
+      {...(platformEnv.isNative
+        ? { hitSlop: SUMMARY_HIT_SLOP }
+        : { role: 'button', tabIndex: 0, onKeyDown: handleKeyDown })}
     >
-      {/* No result means no read has landed for this account yet: keep the
-          skeleton rather than painting a 0/0 placeholder for the first
-          frames before the loading state starts (OK-64027). */}
       {result ? (
-        <YStack gap="$3">
-          <ResourceRow
-            name={intl.formatMessage({ id: ETranslations.global_energy })}
-            total={result.energyTotal}
+        <>
+          <ResourceFigure
+            name={energyName}
             available={result.energyAvailable}
+            total={result.energyTotal}
           />
-          <ResourceRow
-            name={intl.formatMessage({ id: ETranslations.global_bandwidth })}
-            total={result.netTotal}
-            available={result.netAvailable}
-          />
-        </YStack>
+          {/* The icon stays with the last figure if the line wraps. */}
+          <XStack alignItems="center" gap="$1.5">
+            <ResourceFigure
+              name={bandwidthName}
+              available={result.netAvailable}
+              total={result.netTotal}
+            />
+            {infoIcon}
+          </XStack>
+        </>
       ) : (
-        <YStack gap="$3">
-          <ResourceRowSkeleton />
-          <ResourceRowSkeleton />
-        </YStack>
+        <XStack alignItems="center" gap="$1.5">
+          <SizableText size="$bodyMdMedium" color="$textSubdued">
+            {fallbackName}
+          </SizableText>
+          {infoIcon}
+        </XStack>
       )}
-    </YStack>
+      {platformEnv.isNative ? null : (
+        // Web has no hitSlop, so this reaches past the line instead.
+        <Stack
+          position="absolute"
+          left={0}
+          right={0}
+          top={-SUMMARY_HIT_SLOP.top}
+          bottom={-SUMMARY_HIT_SLOP.bottom}
+          aria-hidden
+        />
+      )}
+    </XStack>
   );
 }
