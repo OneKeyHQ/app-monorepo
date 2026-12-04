@@ -619,7 +619,7 @@ export function MobileLayout({
     networkId,
     tokenAddress,
   });
-  const { accountAddress, xpub } = useNetworkAccount(networkId);
+  const { networkAccount, accountAddress, xpub } = useNetworkAccount(networkId);
   const accountMarksContext = useMemo(
     () => ({ accountAddress, networkId, tokenAddress }),
     [accountAddress, networkId, tokenAddress],
@@ -630,6 +630,8 @@ export function MobileLayout({
     tokenAddress,
     networkId,
     accountAddress: isStockPortfolio ? undefined : accountAddress,
+    accountId: isStockPortfolio ? undefined : networkAccount?.id,
+    tokenDetail,
     xpub,
     isStock: Boolean(isStockToken || isStockRoute),
   });
