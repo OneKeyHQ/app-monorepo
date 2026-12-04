@@ -131,6 +131,19 @@ const mockSettingsSetters = Object.fromEntries(
   ]),
 ) as Record<ISurface, (update: SetStateAction<ISettings>) => void>;
 
+const mockRecipientSwitchSetters = {
+  tab: (value: boolean) =>
+    mockSettingsSetters.tab((prev) => ({
+      ...prev,
+      swapToAnotherAccountSwitchOn: value,
+    })),
+  modal: (value: boolean) =>
+    mockSettingsSetters.modal((prev) => ({
+      ...prev,
+      swapToAnotherAccountSwitchOn: value,
+    })),
+};
+
 const mockRecipientSetters = Object.fromEntries(
   (['tab', 'modal'] as const).map((surface) => [
     surface,
@@ -197,6 +210,13 @@ jest.mock('../../../states/jotai/contexts/swap', () => ({
   useSwapProUseSelectBuyTokenAtom: () => [undefined],
   useSwapProSellToTokenAtom: () => [undefined],
   useSwapStockFromAccountRefreshAtom: () => [undefined],
+  useSwapToAnotherAccountSwitch: () => {
+    const [settings] = useMockSettingsAtom();
+    return [
+      settings.swapToAnotherAccountSwitchOn,
+      mockRecipientSwitchSetters[useContext(mockSurfaceContext)],
+    ];
+  },
   useSwapToAnotherAccountAddressAtom: () => useMockRecipientAtom(),
 }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
