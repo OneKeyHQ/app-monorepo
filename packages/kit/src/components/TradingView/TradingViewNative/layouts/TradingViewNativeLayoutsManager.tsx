@@ -264,7 +264,9 @@ function TradingViewNativeLayoutsManagerView({
   // writes a layout's back, only in a turn: one at a time among all of them,
   // from the layouts as stored. A page that does not show the layout storage
   // has open gets none, e.g. while another tab's open is on its way here: its
-  // chart state can be either layout's. The flow then ends, undefined.
+  // chart state can be either layout's. Nor does one whose charts left while
+  // the flow waited, e.g. for the Pro chart: what it read of the chart state
+  // is as old as that. The flow then ends, undefined.
   const takeTurn = useCallback(
     <T,>(
       task: (state: ITradingViewNativeLayouts) => Promise<T>,
@@ -276,7 +278,9 @@ function TradingViewNativeLayoutsManagerView({
             namespace,
           ),
         );
-        return state.revision === revision ? task(state) : undefined;
+        return mountedRef.current && state.revision === revision
+          ? task(state)
+          : undefined;
       }),
     [namespace],
   );

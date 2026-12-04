@@ -676,6 +676,55 @@ describe('TradingViewNativeLayoutsProvider', () => {
     expect(getController().activeLayout.id).toBe('saved');
   });
 
+  it('saves nothing once its charts left, e.g. for the Pro chart', async () => {
+    const requestLock = installLocks();
+    await addSavedLayout(coin('SOL'));
+    let finishSwitch: (switched: boolean) => void = () => undefined;
+    const onSourceChange = jest.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          finishSwitch = resolve;
+        }),
+    );
+    const view = renderProvider({ onSourceChange });
+    await waitForSave(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID);
+    let opening: Promise<void> = Promise.resolve();
+    act(() => {
+      opening = getController().openLayout('saved');
+    });
+    await waitFor(() => expect(onSourceChange).toHaveBeenCalled());
+    // The opened layout's autosave waits behind the symbol switch.
+    await act(async () => {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 800);
+      });
+    });
+    view.unmount();
+    // The chart shows again, here or on another page, and saves a change.
+    await writeTradingViewNativeLayoutSnapshot('perps', 'saved', {
+      ...savedSnapshot(coin('SOL')),
+      indicatorSettings: withMa(),
+    });
+    await mockStores.layouts.set((current) =>
+      updateTradingViewNativeLayout(
+        normalizeTradingViewNativeLayouts(current),
+        'saved',
+        { updatedAt: Date.now() + 1 },
+      ),
+    );
+    const asked = mockLoadLayouts.mock.calls.length;
+    finishSwitch(true);
+    await opening;
+    // The waiting autosave gets to its turn, and the turn after it is ours.
+    await waitFor(() =>
+      expect(mockLoadLayouts.mock.calls.length).toBeGreaterThan(asked),
+    );
+    await requestLock('after', async () => undefined);
+
+    const saved = await readTradingViewNativeLayoutSnapshot('perps', 'saved');
+    expect(saved?.indicatorSettings.mainIndicators[0]?.id).toBe('MA');
+  });
+
   it('saves the chart as it is when the prompt is answered', async () => {
     await addSavedLayout(coin('BTC'));
     renderProvider();
