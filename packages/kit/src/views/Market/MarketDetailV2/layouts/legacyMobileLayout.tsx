@@ -1072,7 +1072,6 @@ export function MobileLayout({
           <YStack flex={1} height={layoutHeight}>
             <MobileInformationTabs
               showTrendingOverview={false}
-              containerWidth={layoutPageWidth}
               freezeContent={isChartFullscreen}
               renderHeader={renderInformationHeader}
               pendingHeader={informationHeader}
@@ -1108,7 +1107,6 @@ export function MobileLayout({
       );
     },
     [
-      layoutPageWidth,
       isChartFullscreen,
       layoutHeight,
       renderInformationHeader,

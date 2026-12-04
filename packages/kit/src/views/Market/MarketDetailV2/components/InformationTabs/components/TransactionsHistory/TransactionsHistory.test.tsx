@@ -73,7 +73,6 @@ jest.mock('../../layout/MarketDetailScroll', () => ({
     mockFlatListProps = props;
     return <div data-testid="transactions-list" />;
   },
-  useMarketDetailFocusedTab: () => '',
 }));
 
 jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({

@@ -4,6 +4,7 @@ import { useIntl } from 'react-intl';
 
 import { SizableText, Spinner, Stack, useMedia } from '@onekeyhq/components';
 import type { IGetWebRowHeight } from '@onekeyhq/components';
+import { useAppPager } from '@onekeyhq/kit/src/components/AppPager/context';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import {
   EMPTY_MARKET_TRANSACTIONS_REALTIME_PAUSE_STATE,
@@ -15,10 +16,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IMarketTokenTransaction } from '@onekeyhq/shared/types/marketV2';
 
-import {
-  MarketDetailList,
-  useMarketDetailFocusedTab,
-} from '../../layout/MarketDetailScroll';
+import { MarketDetailList } from '../../layout/MarketDetailScroll';
 
 import { TransactionsRelativeTimeProvider } from './components/TransactionRelativeTime';
 import { TransactionsSkeleton } from './components/TransactionsSkeleton';
@@ -418,7 +416,7 @@ export function TransactionsHistoryBase({
 
 export function TransactionsHistory(props: ITransactionsHistoryProps) {
   const intl = useIntl();
-  const focusedTab = useMarketDetailFocusedTab();
+  const { focusedName: focusedTab } = useAppPager();
   const transactionsTabName = useMemo(() => {
     return intl.formatMessage({
       id: ETranslations.dexmarket_details_transactions,

@@ -26,8 +26,6 @@ let mockStockId: string | undefined;
 let mockFinancials: ReturnType<typeof useStockFinancials>;
 
 jest.mock('./MarketDetailScroll', () => ({
-  MarketDetailHeaderGesture: ({ children }: { children?: ReactNode }) =>
-    children,
   MarketDetailList: ({
     data,
     renderItem,
@@ -86,7 +84,6 @@ jest.mock('@onekeyhq/components', () => {
   return {
     DelayedFreeze:
       jest.requireActual<typeof import('react-freeze')>('react-freeze').Freeze,
-    HeaderScrollGestureWrapper: Box,
     XStack: Box,
     YStack: ({
       children,
@@ -122,9 +119,6 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
 jest.mock('@onekeyhq/shared/src/utils/networkUtils', () => ({
   __esModule: true,
   default: { isBTCNetwork: () => false },
-}));
-jest.mock('@onekeyhq/kit/src/hooks/useTabContainerWidth', () => ({
-  useTabContainerWidth: () => 390,
 }));
 jest.mock('../../../hooks/useMarketDetailPositionTab', () => ({
   useMarketDetailPositionTab: () => ({
@@ -407,7 +401,6 @@ describe('MobileInformationTabs chart fullscreen', () => {
     const renderTabs = (isChartFullscreen: boolean) => (
       <MobileInformationTabs
         freezeContent={isChartFullscreen}
-        containerWidth={390}
         scrollEnabled={!isChartFullscreen}
         renderHeader={() => <Chart />}
         portfolioData={[]}
@@ -420,17 +413,13 @@ describe('MobileInformationTabs chart fullscreen', () => {
 
     await act(async () => rerender(renderTabs(true)));
     expect(mockContainerProps).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        width: 390,
-      }),
+      expect.objectContaining({ scrollEnabled: false }),
     );
     expect(screen.queryByTestId('information-tab-bar')).not.toBeNull();
 
     await act(async () => rerender(renderTabs(false)));
     expect(mockContainerProps).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        width: 390,
-      }),
+      expect.objectContaining({ scrollEnabled: true }),
     );
     expect(screen.queryByTestId('information-tab-bar')).not.toBeNull();
     expect(screen.getByRole('textbox', { name: 'chart viewport' })).toBe(chart);

@@ -3,6 +3,7 @@ import { memo, useMemo } from 'react';
 import { useIntl } from 'react-intl';
 
 import { Stack, useMedia } from '@onekeyhq/components';
+import { useAppPager } from '@onekeyhq/kit/src/components/AppPager/context';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
@@ -20,8 +21,6 @@ import {
   TransactionsHeaderSmall,
 } from '../components/TransactionsHistory';
 
-import { useMarketDetailFocusedTab } from './MarketDetailScroll';
-
 function BaseStickyHeader({
   detailKind = 'trending',
 }: {
@@ -29,7 +28,7 @@ function BaseStickyHeader({
 }) {
   const intl = useIntl();
   const { gtLg, gtXl } = useMedia();
-  const focusedTab = useMarketDetailFocusedTab();
+  const { focusedName: focusedTab } = useAppPager();
 
   const transactionsHeader = useMemo(() => {
     return gtXl ? <TransactionsHeaderNormal /> : <TransactionsHeaderSmall />;

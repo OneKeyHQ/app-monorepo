@@ -10,7 +10,6 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 export type IMarketDetailPagerProps = {
   children: ReactElement<{ name: string; children: ReactNode }>[];
-  width?: number;
   initialTabName?: string;
   renderHeader: () => ReactElement | null;
   renderTabBar: (props: IAppPagerTabBarProps) => ReactElement;

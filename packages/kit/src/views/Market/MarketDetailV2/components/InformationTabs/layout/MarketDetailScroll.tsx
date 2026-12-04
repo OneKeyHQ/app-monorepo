@@ -1,11 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { CSSProperties, PropsWithChildren } from 'react';
+import type { CSSProperties } from 'react';
 
 import { useScrollContentRegistration } from '@onekeyhq/components/src/composite/ScrollContentRegistration';
-import type { IHeaderScrollGestureWrapperProps } from '@onekeyhq/components/src/composite/Tabs/HeaderScrollGestureWrapper';
 import { ScrollContainerList } from '@onekeyhq/components/src/composite/Tabs/List';
 import type { IListViewport } from '@onekeyhq/components/src/composite/Tabs/List';
-import { useAppPager } from '@onekeyhq/kit/src/components/AppPager/context';
 import { useAppPagerPage } from '@onekeyhq/kit/src/components/AppPager/useAppPagerPage';
 
 import type { FlatListProps } from 'react-native';
@@ -86,18 +84,4 @@ export function MarketDetailList<T>(
       isVisible={page.isFocused}
     />
   );
-}
-
-export function MarketDetailHeaderGesture({
-  children,
-}: PropsWithChildren<IHeaderScrollGestureWrapperProps>) {
-  return children;
-}
-
-export function useMarketDetailFocusedTab() {
-  return useAppPager().focusedName;
-}
-
-export function useMarketDetailIsFocusedTab() {
-  return useAppPagerPage().isFocused;
 }

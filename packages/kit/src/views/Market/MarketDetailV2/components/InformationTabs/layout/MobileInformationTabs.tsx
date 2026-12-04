@@ -13,7 +13,6 @@ import {
 } from '@onekeyhq/components';
 import { TabBar, TabBarItem } from '@onekeyhq/components/src/composite/TabBar';
 import type { IAppPagerTabBarProps } from '@onekeyhq/kit/src/components/AppPager/types';
-import { useTabContainerWidth } from '@onekeyhq/kit/src/hooks/useTabContainerWidth';
 import { isHoldersTabSupported } from '@onekeyhq/shared/src/consts/marketConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -42,7 +41,6 @@ import {
 import { useBottomTabAnalytics } from '../hooks/useBottomTabAnalytics';
 
 import { MarketDetailPager } from './MarketDetailPager';
-import { MarketDetailHeaderGesture } from './MarketDetailScroll';
 import { MarketDetailScrollView } from './MarketDetailScrollView';
 import {
   MobileStockFinancialsPanel,
@@ -102,25 +100,23 @@ function MobileInformationTabsHeader({
   );
 
   return (
-    <MarketDetailHeaderGesture panActiveOffsetY={[-4, 4]} scrollScale={1}>
-      <YStack
-        bg="$bgApp"
-        pointerEvents="box-none"
-        {...(!platformEnv.isNative
-          ? { position: 'sticky', top: 0, zIndex: 10 }
-          : undefined)}
-      >
-        <TabBar
-          {...props}
-          scrollable={showTrendingOverview}
-          keepFocusedTabVisible={showTrendingOverview}
-          textSize={showTrendingOverview ? '$bodyLgMedium' : '$bodyMdMedium'}
-          onTabPress={handleTabPress}
-          renderItem={renderTabBarItem}
-        />
-        <StickyHeader detailKind={detailKind} />
-      </YStack>
-    </MarketDetailHeaderGesture>
+    <YStack
+      bg="$bgApp"
+      pointerEvents="box-none"
+      {...(!platformEnv.isNative
+        ? { position: 'sticky', top: 0, zIndex: 10 }
+        : undefined)}
+    >
+      <TabBar
+        {...props}
+        scrollable={showTrendingOverview}
+        keepFocusedTabVisible={showTrendingOverview}
+        textSize={showTrendingOverview ? '$bodyLgMedium' : '$bodyMdMedium'}
+        onTabPress={handleTabPress}
+        renderItem={renderTabBarItem}
+      />
+      <StickyHeader detailKind={detailKind} />
+    </YStack>
   );
 }
 
@@ -146,7 +142,6 @@ function PendingInformationTabs() {
 }
 
 export function MobileInformationTabs({
-  containerWidth,
   initialHeaderHeight,
   renderHeader,
   pendingHeader,
@@ -164,7 +159,6 @@ export function MobileInformationTabs({
   marketAssetDetail,
   isMarketAssetDetailLoading,
 }: {
-  containerWidth?: number;
   initialHeaderHeight?: number;
   renderHeader: () => ReactElement | null;
   // Shown in place of the tabs until the token's network is known.
@@ -210,9 +204,6 @@ export function MobileInformationTabs({
   }, [holdersTabName, tokenDetail?.holders]);
 
   const isBTCNetwork = networkUtils.isBTCNetwork(networkId);
-  const tabContainerWidth = useTabContainerWidth();
-  const resolvedContainerWidth =
-    containerWidth ?? (tabContainerWidth as number);
 
   const tabs = useMemo(() => {
     const overviewName = intl.formatMessage({
@@ -438,7 +429,6 @@ export function MobileInformationTabs({
         getStickyHeaderHeight={
           platformEnv.isNative ? getStickyHeaderHeight : undefined
         }
-        width={platformEnv.isNative ? resolvedContainerWidth : undefined}
         scrollEnabled={scrollEnabled}
         renderHeader={renderHeader}
         renderTabBar={renderTabBar}
