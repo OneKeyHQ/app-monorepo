@@ -75,6 +75,15 @@ export const WithAction: Story = {
   },
 };
 
+// For a narrow column, where a short title would wrap to make room for it.
+export const WithActionKeptUnder: Story = {
+  args: {
+    type: 'warning',
+    title: '0.33880113 XMR needs verifying',
+    action: { primary: 'Verify', onPrimaryPress: fn(), placement: 'under' },
+  },
+};
+
 export const WithTwoActions: Story = {
   args: {
     type: 'warning',

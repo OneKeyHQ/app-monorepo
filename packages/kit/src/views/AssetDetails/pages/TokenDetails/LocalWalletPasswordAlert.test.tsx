@@ -104,10 +104,11 @@ jest.mock('@onekeyhq/components', () => {
         primary: string;
         primaryTestID: string;
         isPrimaryDisabled: boolean;
+        placement: 'auto' | 'under';
         onPrimaryPress: () => void;
       };
     }) => (
-      <div data-testid={testID}>
+      <div data-testid={testID} data-placement={action.placement}>
         <span>{title}</span>
         <span>{description}</span>
         <button
@@ -263,13 +264,14 @@ it('says what verifying does and verifies directly as a notice in Swap', async (
   expect(notice.textContent).toContain(
     ETranslations.privacy_balance_verification_pending__msg,
   );
+  expect(notice.dataset.placement).toBe('auto');
   await act(async () => fireEvent.click(button));
 
   expect(mockShowDialog).not.toHaveBeenCalled();
   expect(mockVerify).toHaveBeenCalledWith(accountParams);
 });
 
-it('keeps the notice to its title and button on a phone', async () => {
+it('keeps the notice to its title with the button under it on a phone', async () => {
   mockGtMd = false;
   render(<LocalWalletPasswordAlert {...accountParams} presentation="notice" />);
   await screen.findByTestId('privacy-password-verify');
@@ -280,6 +282,7 @@ it('keeps the notice to its title and button on a phone', async () => {
   expect(notice.textContent).not.toContain(
     ETranslations.privacy_balance_verification_pending__msg,
   );
+  expect(notice.dataset.placement).toBe('under');
 });
 
 it.each([

@@ -108,8 +108,8 @@ export function LocalWalletPasswordAlertContent({
           { id: ETranslations.privacy_balance_needs_verifying__msg },
           { amount },
         )}
-        // On a phone the title already wraps beside the button, and a line
-        // under it would push the button below the text.
+        // A phone shows the title on one line with the button under it; a wide
+        // layout has room for the second line and for the button beside both.
         description={
           gtMd
             ? intl.formatMessage({
@@ -120,6 +120,7 @@ export function LocalWalletPasswordAlertContent({
         action={{
           primary: verifyLabel,
           primaryTestID: 'privacy-password-verify',
+          placement: gtMd ? 'auto' : 'under',
           onPrimaryPress: () => {
             void handleVerify();
           },

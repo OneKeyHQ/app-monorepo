@@ -134,6 +134,11 @@ type INoticeSecondaryAction = {
 type INoticeButtonAction = INoticeActionBase & {
   isPrimaryLoading?: boolean;
   isPrimaryDisabled?: boolean;
+  /**
+   * `under` keeps a single button under the text however short the text is, for
+   * a narrow column where the text would otherwise wrap to make room for it.
+   */
+  placement?: 'auto' | 'under';
 } & (INoticeSecondaryAction | INone<INoticeSecondaryAction>);
 
 /**
@@ -145,6 +150,7 @@ type INoticeLinkAction = INoticeActionBase &
     {
       isPrimaryLoading: boolean;
       isPrimaryDisabled: boolean;
+      placement: unknown;
     } & INoticeSecondaryAction
   >;
 
@@ -444,9 +450,15 @@ export const Notice = forwardRef<TamaguiElement, INoticeProps>(
       }
     }, [announcement, isClosed]);
 
+    const isButtonKeptUnder = action?.placement === 'under';
     const buttonPlacement = useButtonPlacement({
-      // A single button on a notice that cannot be closed.
-      enabled: Boolean(action) && !onCloseProp && !action?.secondary,
+      // A single button on a notice that cannot be closed, unless the caller
+      // has already said where it goes.
+      enabled:
+        Boolean(action) &&
+        !onCloseProp &&
+        !action?.secondary &&
+        !isButtonKeptUnder,
       words: [title, description, action?.primary].join('\n'),
     });
 
@@ -628,7 +640,8 @@ export const Notice = forwardRef<TamaguiElement, INoticeProps>(
         </XStack>
       );
     } else if (inlineButtons) {
-      const isUnder = buttonPlacement.placement === 'under';
+      const isUnder =
+        isButtonKeptUnder || buttonPlacement.placement === 'under';
       content = (
         // The same elements either way, so that moving the button doesn't
         // mount it again.
