@@ -5,6 +5,7 @@
  * subscribe to these channels without importing from the application layer.
  */
 
+// oxlint-disable-next-line no-redeclare -- The value and type share the public name in separate namespaces.
 export const EDesktopIpcChannel = {
   CLIENT_LOG_UPLOAD_PROGRESS: 'client-log/upload-progress',
   WEBVIEW_NEW_WINDOW: 'webview/newWindow',

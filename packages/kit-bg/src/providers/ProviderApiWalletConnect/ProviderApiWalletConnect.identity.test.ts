@@ -1,3 +1,4 @@
+/* eslint-disable max-classes-per-file -- Service and storage boundaries use separate test doubles. */
 import { IInjectedProviderNames } from '@onekeyfe/cross-inpage-provider-types';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
@@ -48,7 +49,6 @@ jest.mock('../../dbs/simple/base/SimpleDbEntityBase', () => ({
 }));
 jest.mock('../../services/ServiceBase', () => ({
   __esModule: true,
-  // oxlint-disable-next-line max-classes-per-file -- Service and storage boundaries use separate test doubles.
   default: class {
     backgroundApi: IBackgroundApi;
 

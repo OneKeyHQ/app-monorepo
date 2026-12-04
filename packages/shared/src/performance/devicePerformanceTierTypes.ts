@@ -4,6 +4,7 @@ export enum EDevicePerformanceTier {
   low = 'low',
 }
 
+// oxlint-disable-next-line no-redeclare -- The value and type share the public name in separate namespaces.
 export const EDeviceCpuTier = {
   high: 'high',
   medium: 'medium',

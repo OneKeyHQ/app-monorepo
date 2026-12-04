@@ -1,3 +1,4 @@
+/* eslint-disable max-classes-per-file -- The service and local database use separate test doubles. */
 import { EDeviceType } from '@onekeyfe/hd-shared';
 import { Mutex, Semaphore } from 'async-mutex';
 
@@ -894,7 +895,6 @@ describe('ServicePrimeCloudSync local writes re-check the Cloud key', () => {
     'a hardware %s change cannot overtake a server write paused at DB credential warm-up',
     async (change) => {
       // Exercise real transaction warm-up with a storage-free agent.
-      // eslint-disable-next-line max-classes-per-file
       class SyncWriteDb extends LocalDbBase {
         private agent = new MaskedLocalDbAgent();
 
