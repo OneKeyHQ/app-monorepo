@@ -900,6 +900,16 @@ function isGoogleSearchResultsUrl(url: string): boolean {
 }
 
 /**
+ * A web search results URL without its query string and fragment: the typed
+ * text is in `q`, and other parameters can repeat it. Any other URL is
+ * returned unchanged.
+ */
+function stripWebSearchQuery(url: string): string {
+  const parsed = isGoogleSearchResultsUrl(url) ? safeParseURL(url) : null;
+  return parsed ? `${parsed.protocol}//${parsed.host}${parsed.pathname}` : url;
+}
+
+/**
  * The telemetry domain and name for opening a website or dApp, taken from the
  * page the browser opens rather than the text it was given. Input that is not
  * a URL opens a web search; its query, and a title that repeats it, never
@@ -948,4 +958,5 @@ export default {
   sanitizeUrlForTelemetry,
   sanitizeTextForTelemetry,
   sanitizeWebsiteEntryForTelemetry,
+  stripWebSearchQuery,
 };

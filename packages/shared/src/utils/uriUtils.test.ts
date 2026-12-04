@@ -732,6 +732,38 @@ describe('sanitizeWebsiteEntryForTelemetry', () => {
   });
 });
 
+describe('stripWebSearchQuery', () => {
+  test.each([
+    [
+      'https://www.google.com/search?q=abandon+ability',
+      'https://www.google.com/search',
+    ],
+    [
+      'https://www.google.com/search?client=safari&q=abandon+ability',
+      'https://www.google.com/search',
+    ],
+    // Google repeats the typed text in `oq`, and a fragment can hold it too.
+    [
+      'https://google.com/search?q=abandon+ability&oq=abandon+abil#q=abandon',
+      'https://google.com/search',
+    ],
+  ])('drops the query and fragment of the results URL %p', (url, stripped) => {
+    expect(uriUtils.stripWebSearchQuery(url)).toBe(stripped);
+  });
+
+  test.each([
+    'https://app.uniswap.org/swap?chain=mainnet#/tokens',
+    'https://www.google.com/',
+    'https://www.google.com/search',
+    'https://www.google.com/maps?q=berlin',
+    'https://example.org/search?q=abandon+ability',
+    'abandon ability',
+    '',
+  ])('returns %p unchanged', (url) => {
+    expect(uriUtils.stripWebSearchQuery(url)).toBe(url);
+  });
+});
+
 describe('sanitizeUrlForTelemetry & sanitizeTextForTelemetry', () => {
   test('strips credentials, query strings, and hash fragments while keeping domain and subpath', () => {
     expect(
