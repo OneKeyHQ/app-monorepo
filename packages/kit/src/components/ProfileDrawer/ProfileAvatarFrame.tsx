@@ -6,10 +6,17 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 
-import { Stack } from '@onekeyhq/components';
+import { Haptics, ImpactFeedbackStyle, Stack } from '@onekeyhq/components';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { openProfileDrawer, profileDrawerProgress } from './profileDrawerStore';
+
+// The drawer plays its haptic only when a swipe decides; a tap opens it
+// through its open prop, so the tap plays the same light impact itself.
+function openProfileDrawerWithHaptic() {
+  Haptics.impact(ImpactFeedbackStyle.Light);
+  openProfileDrawer();
+}
 
 export const PROFILE_AVATAR_TEST_ID = 'home-profile-avatar';
 
@@ -69,7 +76,7 @@ export function ProfileAvatarFrame({
         onPressOut={() => {
           pressed.value = withTiming(0, { duration: 150 });
         }}
-        onPress={openProfileDrawer}
+        onPress={openProfileDrawerWithHaptic}
       >
         {children}
         {dot ? (

@@ -83,24 +83,6 @@ describe('Perps chart trade settings', () => {
     ).toEqual({ ...settings, showTradeMarks: false });
   });
 
-  it.each([true, false])(
-    'leaves the liquidation line alone from a settings panel beside its own switch, turned %s',
-    (value) => {
-      const settings = { showChartLines: !value };
-      const next = setPerpsChartLinesSetting(settings, value, {
-        hasLiquidationLineSwitch: true,
-      });
-
-      expect(next).toEqual(
-        setPerpsChartTradeSetting(settings, 'showChartLines', value),
-      );
-      expect(getPerpsChartTradeSettings(next)).toMatchObject({
-        showChartLines: value,
-        showLiquidationLine: !value,
-      });
-    },
-  );
-
   it.each([
     [false, undefined],
     [false, true],
@@ -109,12 +91,11 @@ describe('Perps chart trade settings', () => {
     [true, true],
     [true, false],
   ])(
-    'has one switch for both without the liquidation line switch, turned %s with %s kept for that line',
+    'has one settings panel switch for both without the liquidation line switch, turned %s with %s kept for that line',
     (value, showLiquidationLine) => {
       const next = setPerpsChartLinesSetting(
         { showChartLines: !value, showLiquidationLine },
         value,
-        { hasLiquidationLineSwitch: false },
       );
 
       expect(
