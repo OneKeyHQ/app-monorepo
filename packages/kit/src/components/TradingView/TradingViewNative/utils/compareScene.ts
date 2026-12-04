@@ -698,6 +698,61 @@ function appendCompareTagCommands({
 }
 
 /**
+ * Tops of labels stacked clear of each other and of a label that keeps its
+ * place, the main series' own. A side of that label without room for all of
+ * its labels hands the ones nearest to it over to the other side.
+ */
+function getCompareLabelTops({
+  fixedTop,
+  labels,
+  maxBottom,
+}: {
+  fixedTop: number | null;
+  labels: readonly { id: string; top: number }[];
+  maxBottom: number;
+}): Record<string, number> {
+  'worklet';
+
+  const stack = (
+    items: readonly { id: string; top: number }[],
+    minTop: number,
+    bottom: number,
+  ) =>
+    getTradingViewNativePriceLabelPositions({
+      labelHeight: CURRENT_PRICE_LABEL_HEIGHT,
+      // Higher on screen sorts first.
+      labels: items.map(({ id, top }) => ({ id, price: -top, top })),
+      maxBottom: bottom,
+      minTop,
+    });
+  if (fixedTop === null) {
+    return stack(labels, 0, maxBottom);
+  }
+  const fixedBottom = fixedTop + CURRENT_PRICE_LABEL_HEIGHT;
+  const ordered = [...labels];
+  ordered.sort(
+    (left, right) => left.top - right.top || (left.id < right.id ? -1 : 1),
+  );
+  const roomAbove = Math.floor(fixedTop / CURRENT_PRICE_LABEL_HEIGHT);
+  const roomBelow = Math.floor(
+    (maxBottom - fixedBottom) / CURRENT_PRICE_LABEL_HEIGHT,
+  );
+  // The labels that sit above stay there, joined by those the room below
+  // cannot take, up to what the room above takes.
+  const aboveCount = Math.min(
+    Math.max(
+      ordered.filter((label) => label.top <= fixedTop).length,
+      ordered.length - roomBelow,
+    ),
+    Math.max(roomAbove, 0),
+  );
+  return {
+    ...stack(ordered.slice(0, aboveCount), 0, fixedTop),
+    ...stack(ordered.slice(aboveCount), fixedBottom, maxBottom),
+  };
+}
+
+/**
  * Labels of the compared symbols at their last values. Percent symbols put
  * theirs on the main axis. A symbol on a price scale of its own gets a column
  * right of the main axis, as TradingView lines up new right scales, with its
@@ -827,27 +882,12 @@ export function appendTradingViewNativeCompareAxisCommands({
   // Labels that meet at the plot's right edge stack clear of each other and
   // of the main series' own, which keeps its place: the ones on the main
   // axis, and the ones on scales of their own that show a name there.
-  const positions = getTradingViewNativePriceLabelPositions({
-    anchorId: mainLabelTop === null ? undefined : 'main',
-    labelHeight: CURRENT_PRICE_LABEL_HEIGHT,
-    labels: [
-      ...labels
-        .filter(
-          (label) =>
-            label.columnIndex === null || (label.tag && !label.isOutlined),
-        )
-        .map(({ id, top }) => ({
-          id,
-          // Higher on screen sorts first.
-          price: -top,
-          top,
-        })),
-      ...(mainLabelTop === null
-        ? []
-        : [{ id: 'main', price: -mainLabelTop, top: mainLabelTop }]),
-    ],
+  const positions = getCompareLabelTops({
+    fixedTop: mainLabelTop,
+    labels: labels.filter(
+      (label) => label.columnIndex === null || (label.tag && !label.isOutlined),
+    ),
     maxBottom: chartBottom,
-    minTop: 0,
   });
   for (const label of labels) {
     const placed = {

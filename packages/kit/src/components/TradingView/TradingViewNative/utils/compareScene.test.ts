@@ -60,6 +60,20 @@ function labelRects(
   );
 }
 
+/** Text baseline of a name tag at the plot's right edge. */
+function tagY(
+  commands: readonly ITradingViewNativeChartSceneCommand[],
+  name: string,
+) {
+  return commands.flatMap((command) =>
+    command.kind === 'text' &&
+    command.font === 'priceAxis' &&
+    command.text === name
+      ? [command.y]
+      : [],
+  )[0];
+}
+
 function buildScene(
   options: Partial<Parameters<typeof buildTradingViewNativeChartScene>[0]>,
 ) {
@@ -425,19 +439,66 @@ describe('TradingViewNative compare scene', () => {
       mainSeriesLabel: 'MAIN',
       points: buildPoints([100, 130, 100, 115]),
     });
-    const tagY = (name: string) =>
-      scene.commands.flatMap((command) =>
-        command.kind === 'text' &&
-        command.font === 'priceAxis' &&
-        command.text === name
-          ? [command.y]
-          : [],
-      )[0];
-    expect(Math.abs(tagY('BTC') - tagY('MAIN'))).toBeGreaterThanOrEqual(20);
+    expect(
+      Math.abs(tagY(scene.commands, 'BTC') - tagY(scene.commands, 'MAIN')),
+    ).toBeGreaterThanOrEqual(20);
     // The value on its own scale stays beside the name.
     const [tag] = labelRects(scene.commands, 'btc');
     const [value] = labelRects(scene.compareAxisCommands ?? [], 'btc');
     expect(value.y).toBe(tag.y);
+  });
+
+  it('stacks a name above the main one where the chart ends below it', () => {
+    // Both series end at the low of their scales, at the chart's bottom.
+    const options = {
+      mainSeriesLabel: 'MAIN',
+      points: buildPoints([130, 120, 110, 100]),
+    };
+    const ownScale = buildScene({
+      ...options,
+      comparePriceAxisWidths: [56],
+      compareSeries: [
+        compareSeries({
+          key: 'btc',
+          label: 'BTC',
+          mode: 'priceScale',
+          values: [13, 12, 11, 10],
+        }),
+      ],
+    });
+    expect(
+      tagY(ownScale.commands, 'MAIN') - tagY(ownScale.commands, 'BTC'),
+    ).toBeGreaterThanOrEqual(20);
+    const [tag] = labelRects(ownScale.commands, 'btc');
+    const [value] = labelRects(ownScale.compareAxisCommands ?? [], 'btc');
+    expect(value.y).toBe(tag.y);
+    // The same on the main axis, for a symbol on the same % scale.
+    const percent = buildScene({
+      ...options,
+      compareSeries: [compareSeries({ values: [13, 12, 11, 9.9] })],
+    });
+    expect(
+      tagY(percent.commands, 'MAIN') - tagY(percent.commands, 'ETH'),
+    ).toBeGreaterThanOrEqual(20);
+  });
+
+  it('moves a name below the main one where the chart ends above it', () => {
+    // All three series end at the high of their scales, at the chart's top,
+    // which has room for one label above the main series' own.
+    const scene = buildScene({
+      comparePriceAxisWidths: [56, 56],
+      compareSeries: [
+        compareSeries({ key: 'btc', label: 'BTC', mode: 'priceScale' }),
+        compareSeries({ key: 'sol', label: 'SOL', mode: 'priceScale' }),
+      ],
+      mainSeriesLabel: 'MAIN',
+    });
+    const tops = ['BTC', 'MAIN', 'SOL'].map((name) =>
+      tagY(scene.commands, name),
+    );
+    expect(tops[1] - tops[0]).toBeGreaterThanOrEqual(20);
+    expect(tops[2] - tops[1]).toBeGreaterThanOrEqual(20);
+    expect(labelRects(scene.commands, 'btc')[0].y).toBeGreaterThanOrEqual(0);
   });
 
   it('leaves a hidden symbol in the legend only', () => {
