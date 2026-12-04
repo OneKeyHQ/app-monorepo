@@ -18,6 +18,7 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import {
+  Icon,
   IconButton,
   ScrollView,
   SizableText,
@@ -45,6 +46,8 @@ import {
   isChipFullyVisible,
 } from '../../pages/defiDesktopStickyDom';
 
+import { getProtocolsRisk } from './ProtocolCard/healthRisk';
+
 const CHIP_PADDING_Y = '$1' as const;
 const CHIP_PADDING_LEFT = '$1.5' as const;
 const CHIP_PADDING_RIGHT = '$3' as const;
@@ -56,6 +59,26 @@ const FADE_RIGHT =
   'linear-gradient(270deg, var(--bgApp) 40%, transparent 100%)';
 
 const LOGO_HALO_PAD = '$0.5' as const;
+
+// A loan close to liquidation: just the sign, as the strip is for moving
+// around and short of room.
+function ChipRisk({
+  protocol,
+  isActive,
+}: {
+  protocol: IDeFiProtocol;
+  isActive: boolean;
+}) {
+  const risk = useMemo(() => getProtocolsRisk([protocol])?.risk, [protocol]);
+  return risk ? (
+    <Icon
+      name="ErrorSolid"
+      size="$4"
+      // The current chip is filled, where the warning colors are hard to see.
+      color={isActive ? '$iconInverse' : risk.icon}
+    />
+  ) : null;
+}
 const CHIP_ACTIVE_HOVER_STYLE = { bg: '$bgPrimaryHover' } as const;
 const CHIP_INACTIVE_HOVER_STYLE = { bg: '$bgHover' } as const;
 const CHIP_ACTIVE_PRESS_STYLE = { bg: '$bgPrimaryActive' } as const;
@@ -184,6 +207,7 @@ function ProtocolChipBase({
       >
         {name}
       </SizableText>
+      <ChipRisk protocol={protocol} isActive={isActive} />
     </XStack>
   );
 }

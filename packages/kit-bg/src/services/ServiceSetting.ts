@@ -233,6 +233,7 @@ class ServiceSetting extends ServiceBase {
     await settingsPersistAtom.set((prev) => ({
       ...prev,
       protectCreateTransaction: value,
+      isProtectCreateTransactionConfigured: true,
     }));
   }
 
@@ -244,6 +245,7 @@ class ServiceSetting extends ServiceBase {
     await settingsPersistAtom.set((prev) => ({
       ...prev,
       protectCreateOrRemoveWallet: value,
+      isProtectCreateOrRemoveWalletConfigured: true,
     }));
   }
 
@@ -252,6 +254,7 @@ class ServiceSetting extends ServiceBase {
     await settingsPersistAtom.set((prev) => ({
       ...prev,
       isBiologyAuthSwitchOn: value,
+      isBiologyAuthConfigured: true,
     }));
   }
 

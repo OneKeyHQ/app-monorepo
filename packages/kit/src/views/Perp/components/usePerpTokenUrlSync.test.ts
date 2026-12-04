@@ -2,6 +2,8 @@
 
 import { act, renderHook } from '@testing-library/react';
 
+import { usePerpsTradingUiMode } from '../hooks/usePerpsTradingUiMode';
+
 import { usePerpTokenUrlSync } from './usePerpTokenUrlSync';
 
 const mockMedia = { gtMd: false };
@@ -56,6 +58,7 @@ jest.mock(
   }),
 );
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  usePerpsCustomSettingsAtom: () => [{ mobileTradingMode: 'simple' }],
   get perpsCustomSettingsAtom() {
     return mockSettings;
   },
@@ -116,6 +119,19 @@ beforeEach(() => {
   globalThis.history.replaceState(null, '', '/perps');
 });
 afterEach(() => jest.useRealTimers());
+
+it('opens a token URL in Pro on narrow Web with a saved Easy preference', async () => {
+  globalThis.history.replaceState(null, '', '/perps?token=ETH');
+  const { result } = renderHook(() => {
+    usePerpTokenUrlSync();
+    return usePerpsTradingUiMode();
+  });
+  await settle();
+  expect(result.current).toBe('pro');
+  expect(mockSwitch).toHaveBeenCalledWith({ coin: 'ETH', mode: 'perp' });
+  expect(mockNavigation.pushModal).not.toHaveBeenCalled();
+  expect(mockSettings.set).not.toHaveBeenCalled();
+});
 
 it('restores the traded market when going back from SOL to the ETH history entry', async () => {
   mockSwitch.mockImplementation(async ({ coin }) => {
