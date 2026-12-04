@@ -290,12 +290,10 @@ it('discounts only missing receipts in a batch with actual amounts including zer
     },
   });
   expect(mockResult).toHaveBeenCalledWith(
-    expect.objectContaining({
-      receiptAvailable: false,
-      receivedAmount: null,
-      receivedUsd: null,
-    }),
+    expect.objectContaining({ receiptAvailable: false }),
   );
+  expect(mockResult.mock.calls[0][0]).not.toHaveProperty('receivedAmount');
+  expect(mockResult.mock.calls[0][0]).not.toHaveProperty('receivedUsd');
 });
 
 it.each(['preparation', 'submission', 'confirmation'] as const)(
@@ -341,14 +339,13 @@ it.each(['preparation', 'submission', 'confirmation'] as const)(
         skippedCount: 0,
       },
     });
-    if (phase === 'confirmation')
+    if (phase === 'confirmation') {
       expect(mockResult).toHaveBeenCalledWith(
-        expect.objectContaining({
-          receiptAvailable: false,
-          receivedAmount: null,
-          receivedUsd: null,
-        }),
+        expect.objectContaining({ receiptAvailable: false }),
       );
+      expect(mockResult.mock.calls[0][0]).not.toHaveProperty('receivedAmount');
+      expect(mockResult.mock.calls[0][0]).not.toHaveProperty('receivedUsd');
+    }
     await act(async () => result.current.resume());
     expect(mockSend).toHaveBeenCalledTimes(3);
     await act(async () => result.current.leave());

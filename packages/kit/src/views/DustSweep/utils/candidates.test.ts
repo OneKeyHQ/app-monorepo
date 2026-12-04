@@ -96,10 +96,10 @@ describe('Dust Sweep candidate eligibility', () => {
     expect(
       filterDustSweepCandidates(
         tokens.map((token) => ({ ...token, networkId: 'evm--8453' })),
-        1,
+        10,
         false,
-      ).visible,
-    ).toHaveLength(2);
+      ).visible.map((token) => token.key),
+    ).toEqual(['d', 'b', 'c']);
   });
   it('excludes native, positions, duplicate balance interfaces, spam, and wrong-network entries', () => {
     const data = response([
