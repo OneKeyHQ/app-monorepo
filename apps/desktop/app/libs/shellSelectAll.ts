@@ -8,6 +8,9 @@ const textInputTypes = new Set([
   'url',
 ]);
 
+// Blink's Ctrl+A binding uses the virtual A key code, even in non-Latin layouts.
+const SELECT_ALL_VIRTUAL_KEY_CODE = 65;
+
 type ISelectAllTarget =
   | { kind: 'field'; element: HTMLInputElement | HTMLTextAreaElement }
   | { kind: 'editor'; element: HTMLElement }
@@ -72,7 +75,8 @@ export function installShellSelectAll(
       event.shiftKey ||
       event.metaKey !== options.isMac ||
       event.ctrlKey === options.isMac ||
-      event.key.toLowerCase() !== 'a'
+      (event.key.toLowerCase() !== 'a' &&
+        (options.isMac || event.keyCode !== SELECT_ALL_VIRTUAL_KEY_CODE))
     ) {
       return;
     }

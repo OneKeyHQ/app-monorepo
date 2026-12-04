@@ -2,6 +2,8 @@
 
 import { installShellSelectAll } from './shellSelectAll';
 
+const russianSelectAllKey = { key: 'ф', code: 'KeyA', keyCode: 65 };
+
 describe('wallet shell Select All', () => {
   let shell: Document;
   let selectAll: ReturnType<typeof installShellSelectAll>;
@@ -66,6 +68,24 @@ describe('wallet shell Select All', () => {
     );
   });
 
+  it('matches the layout-aware Select All key instead of the physical key', () => {
+    mount();
+    const { body } = shell;
+    expect(dispatchKey(body, russianSelectAllKey)).toBe(false);
+    expect(dispatchKey(body, { key: 'a', code: 'KeyQ', keyCode: 65 })).toBe(
+      false,
+    );
+    expect(dispatchKey(body, { key: 'q', code: 'KeyA', keyCode: 81 })).toBe(
+      true,
+    );
+    expect(dispatchKey(body, { key: 'ы', code: 'KeyS', keyCode: 83 })).toBe(
+      true,
+    );
+    expect(
+      dispatchKey(body, { ...russianSelectAllKey, isComposing: true }),
+    ).toBe(true);
+  });
+
   it('lets a page handler claim the shortcut before the shell guard', () => {
     mount();
     const customEditor = shell.createElement('div');
@@ -79,7 +99,7 @@ describe('wallet shell Select All', () => {
       event.preventDefault();
     });
 
-    expect(dispatchKey(customEditor)).toBe(false);
+    expect(dispatchKey(customEditor, russianSelectAllKey)).toBe(false);
     expect(editSelection).toHaveBeenCalledTimes(1);
   });
 
@@ -93,6 +113,7 @@ describe('wallet shell Select All', () => {
     const textarea = shadow.querySelector('textarea')!;
     textarea.focus();
     expect(dispatchKey(textarea)).toBe(true);
+    expect(dispatchKey(textarea, russianSelectAllKey)).toBe(true);
     selectAll(false);
     expect(textarea.selectionStart).toBe(0);
     expect(textarea.selectionEnd).toBe(textarea.value.length);
@@ -116,6 +137,7 @@ describe('wallet shell Select All', () => {
     Object.defineProperty(editor, 'isContentEditable', { value: true });
     editor.focus();
     expect(dispatchKey(editor)).toBe(true);
+    expect(dispatchKey(editor, russianSelectAllKey)).toBe(true);
     selectAll(false);
     expect(shell.getSelection()?.toString()).toBe('Editable text');
   });
