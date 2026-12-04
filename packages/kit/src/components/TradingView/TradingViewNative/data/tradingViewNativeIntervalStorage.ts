@@ -1,5 +1,6 @@
 import appStorage from '@onekeyhq/shared/src/storage/appStorage';
 import { EAppSyncStorageKeys } from '@onekeyhq/shared/src/storage/syncStorage';
+import type { ITradingViewNativeLayoutNamespace } from '@onekeyhq/shared/types/tradingViewNative';
 
 import {
   DEFAULT_TRADING_VIEW_NATIVE_KLINE_INTERVAL,
@@ -48,6 +49,89 @@ function getStorageKey(namespace: ITradingViewNativeIntervalStorageNamespace) {
   return namespace === 'swap' || namespace.startsWith('swap:panel:')
     ? EAppSyncStorageKeys.onekey_swap_trading_view_native_active_intervals_v1
     : EAppSyncStorageKeys.onekey_trading_view_native_active_intervals_v1;
+}
+
+// The intervals of a chart namespace sit under one storage key, e.g. every
+// Market source kind and split-view panel.
+function getLayoutStorageKey(namespace: ITradingViewNativeLayoutNamespace) {
+  return getStorageKey(namespace === 'perps' ? 'perps' : 'token');
+}
+
+const intervalChangeListeners = new Set<
+  (namespace: ITradingViewNativeIntervalStorageNamespace) => void
+>();
+
+/** Runs after an interval is saved, e.g. one the user picked. */
+export function subscribeTradingViewNativeIntervalChanges(
+  listener: (namespace: ITradingViewNativeIntervalStorageNamespace) => void,
+) {
+  intervalChangeListeners.add(listener);
+  return () => {
+    intervalChangeListeners.delete(listener);
+  };
+}
+
+export function isTradingViewNativeLayoutIntervalNamespace(
+  layoutNamespace: ITradingViewNativeLayoutNamespace,
+  namespace: ITradingViewNativeIntervalStorageNamespace,
+) {
+  return getStorageKey(namespace) === getLayoutStorageKey(layoutNamespace);
+}
+
+/** Every interval a chart namespace has saved, by interval namespace. */
+export function readTradingViewNativeIntervalSnapshot(
+  layoutNamespace: ITradingViewNativeLayoutNamespace,
+): Record<string, string> {
+  const intervals: Record<string, string> = {};
+  try {
+    const storedIntervals = appStorage.syncStorage.getObject<
+      Record<string, unknown>
+    >(getLayoutStorageKey(layoutNamespace));
+    for (const [namespace, stored] of Object.entries(storedIntervals ?? {})) {
+      const interval =
+        stored && typeof stored === 'object'
+          ? (stored as { interval?: unknown }).interval
+          : undefined;
+      const normalized =
+        typeof interval === 'string'
+          ? normalizeTradingViewStoredInterval(interval)
+          : undefined;
+      if (normalized) intervals[namespace] = normalized;
+    }
+  } catch {
+    // An unreadable preference store saves no intervals with the layout.
+  }
+  return intervals;
+}
+
+/**
+ * Replaces every interval of a chart namespace, e.g. with an opened layout's.
+ * A namespace the layout has none for starts from the default interval.
+ */
+export async function writeTradingViewNativeIntervalSnapshot(
+  layoutNamespace: ITradingViewNativeLayoutNamespace,
+  intervals: Record<string, string>,
+) {
+  const timestamp = Date.now();
+  const storedIntervals: Record<string, IStoredTradingViewNativeInterval> = {};
+  for (const [namespace, interval] of Object.entries(intervals)) {
+    const normalized = normalizeTradingViewStoredInterval(interval);
+    if (normalized) {
+      storedIntervals[namespace] = {
+        interval: normalized,
+        timestamp,
+        version: 1,
+      };
+    }
+  }
+  try {
+    await appStorage.syncStorage.setObject(
+      getLayoutStorageKey(layoutNamespace),
+      storedIntervals,
+    );
+  } catch {
+    // The charts keep the intervals they read when the store is unavailable.
+  }
 }
 
 export function getTradingViewNativeIntervalStorageNamespace(
@@ -166,5 +250,7 @@ export async function saveTradingViewActiveInterval({
     });
   } catch {
     // Keep the active in-memory interval when preference storage is unavailable.
+    return;
   }
+  for (const listener of intervalChangeListeners) listener(namespace);
 }
