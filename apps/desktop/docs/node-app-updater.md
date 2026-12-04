@@ -7,9 +7,11 @@ downloader and platform-specific install handoff. Keep the existing OneKey
 `AppUpdate` contract and UI flow. The Utility `/utility/v1/app-update` response
 is the single authority for whether a user may update, which target version is
 selected, and the platform/architecture installer artifact (`downloadUrl`,
-`fileSize`, `sha256`). Desktop clients send their runtime `arch` (including
-macOS Rosetta resolution) to `/utility/v1/app-update` and no longer fetch or
-parse `electron-feed-url` / `latest*.yml` feeds.
+`fileSize`, `sha512` / `sha256`). Desktop clients send their runtime `arch`
+(including macOS Rosetta resolution) to `/utility/v1/app-update` and no longer
+fetch or parse `electron-feed-url` / `latest*.yml` feeds. Download and sidecar
+requests are restricted to HTTPS on trusted OneKey CDN domains (including
+redirects).
 
 Desktop main and background code runs in one JS runtime. The Electron main
 process owns download files, cache metadata, the local macOS feed, and install

@@ -98,6 +98,7 @@ function matchesFailedPackageSnapshot(
     current.latestVersion === snapshot.latestVersion &&
     current.jsBundleVersion === snapshot.jsBundleVersion &&
     current.downloadUrl === snapshot.downloadUrl &&
+    current.sha256 === snapshot.sha256 &&
     current.sha512 === snapshot.sha512 &&
     current.jsBundle?.sha256 === snapshot.jsBundle?.sha256 &&
     current.downloadedEvent?.latestVersion ===
@@ -650,7 +651,8 @@ class ServiceAppUpdate extends ServiceBase {
     if (resolved.decision === 'appShellUpdate') {
       if (
         platformEnv.isDesktop &&
-        !isUsableUpdateDownloadUrl(releaseInfo.downloadUrl) &&
+        (!isUsableUpdateDownloadUrl(releaseInfo.downloadUrl) ||
+          (!releaseInfo.sha256 && !releaseInfo.sha512)) &&
         !releaseInfo.storeUrl?.startsWith('https://')
       ) {
         return false;
@@ -1289,6 +1291,24 @@ class ServiceAppUpdate extends ServiceBase {
     return appUpdatePersistAtom.get();
   }
 
+  private cachedDesktopRuntimeArch?: string;
+
+  private async getDesktopRuntimeArch(): Promise<string | undefined> {
+    if (this.cachedDesktopRuntimeArch) {
+      return this.cachedDesktopRuntimeArch;
+    }
+    const arch =
+      (await globalThis.desktopApiProxy?.appUpdate
+        ?.getRuntimeArch?.()
+        .catch(() => undefined)) ||
+      globalThis.desktopApi?.arch ||
+      undefined;
+    if (arch) {
+      this.cachedDesktopRuntimeArch = arch;
+    }
+    return arch;
+  }
+
   @backgroundMethod()
   async fetchConfig(options?: { isManualCheck?: boolean }) {
     const client = await this.getClient(EServiceEndpointEnum.Utility);
@@ -1297,12 +1317,7 @@ class ServiceAppUpdate extends ServiceBase {
       params.checkSource = 'manual';
     }
     if (platformEnv.isDesktop) {
-      const arch =
-        (await globalThis.desktopApiProxy?.appUpdate
-          ?.getRuntimeArch?.()
-          .catch(() => undefined)) ||
-        globalThis.desktopApi?.arch ||
-        undefined;
+      const arch = await this.getDesktopRuntimeArch();
       if (arch) {
         params.arch = arch;
       }
@@ -2220,9 +2235,95 @@ class ServiceAppUpdate extends ServiceBase {
    * caller treats the 401/403 as terminal rather than looping).
    */
   @backgroundMethod()
+  public async verifyDesktopAppShellBeforeDownload(options?: {
+    latestVersion?: string;
+    isManualCheck?: boolean;
+  }): Promise<{ allowed: boolean; recalled?: boolean }> {
+    if (!platformEnv.isDesktop) {
+      return { allowed: true };
+    }
+    const expectedVersion = options?.latestVersion;
+    if (!expectedVersion) {
+      return { allowed: true };
+    }
+    let latest: IResponseAppUpdateInfo | undefined;
+    try {
+      latest = await this.fetchConfig({
+        isManualCheck: options?.isManualCheck,
+      });
+    } catch {
+      // Transient network errors should not mark a release as recalled;
+      // let the download retry/offline path handle connectivity failures.
+      return { allowed: true };
+    }
+    if (!latest) {
+      return { allowed: true };
+    }
+    const decision = resolveUpdateDecision({
+      currentAppVersion: platformEnv.version,
+      currentBundleVersion: platformEnv.bundleVersion,
+      remoteAppVersion: latest.version,
+      remoteBundleVersion: latest.jsBundleVersion,
+      allowRollback: true,
+      hasActiveCustomBundle: false,
+    });
+    const isEligibleAppShell =
+      decision.decision === 'appShellUpdate' &&
+      this.shouldUpdateFromReleaseInfo(latest, false) &&
+      !!latest.version &&
+      Boolean(semver.valid(latest.version)) &&
+      Boolean(semver.valid(expectedVersion)) &&
+      !semver.lt(latest.version, expectedVersion);
+
+    if (!isEligibleAppShell) {
+      await appUpdatePersistAtom.set((prev) =>
+        prev.latestVersion === expectedVersion &&
+        getUpdateFileType(prev) === EUpdateFileType.appShell
+          ? {
+              ...prev,
+              status: EAppUpdateStatus.done,
+              downloadUrl: undefined,
+              sha256: undefined,
+              sha512: undefined,
+              fileSize: undefined,
+              downloadedEvent: undefined,
+              errorText: undefined,
+              updateError: undefined,
+              readyAt: undefined,
+              installSource: undefined,
+              blockedDownloadUrl: undefined,
+              updateAt: Date.now(),
+            }
+          : prev,
+      );
+      return { allowed: false, recalled: true };
+    }
+
+    await appUpdatePersistAtom.set((prev) =>
+      prev.latestVersion === expectedVersion &&
+      getUpdateFileType(prev) === EUpdateFileType.appShell
+        ? {
+            ...prev,
+            latestVersion: latest.version || prev.latestVersion,
+            downloadUrl: latest.downloadUrl || undefined,
+            fileSize: latest.fileSize,
+            sha256: latest.sha256 || undefined,
+            sha512: latest.sha512 || undefined,
+            storeUrl: latest.storeUrl || undefined,
+            changeLog: latest.changeLog || prev.changeLog,
+            summary: latest.summary ?? prev.summary,
+            updateAt: Date.now(),
+          }
+        : prev,
+    );
+    return { allowed: true };
+  }
+
+  @backgroundMethod()
   public async refreshDownloadUrlForRetry(): Promise<{
     refreshed: boolean;
     downloadUrl?: string;
+    sha256?: string;
     sha512?: string;
     fileSize?: number;
     jsBundleDownloadUrl?: string;
@@ -2277,6 +2378,7 @@ class ServiceAppUpdate extends ServiceBase {
     return {
       refreshed: appUrlRefreshed || bundleUrlRefreshed,
       downloadUrl,
+      sha256: appUrlRefreshed ? after.sha256 : undefined,
       sha512: appUrlRefreshed ? after.sha512 : undefined,
       fileSize: appUrlRefreshed ? after.fileSize : undefined,
       jsBundleDownloadUrl,
@@ -3420,7 +3522,11 @@ class ServiceAppUpdate extends ServiceBase {
               if (
                 prev.blockedDownloadUrl &&
                 releaseInfo.downloadUrl &&
-                releaseInfo.downloadUrl !== prev.blockedDownloadUrl
+                (releaseInfo.downloadUrl !== prev.blockedDownloadUrl ||
+                  (releaseInfo.sha512 || undefined) !==
+                    (prev.sha512 || undefined) ||
+                  (releaseInfo.sha256 || undefined) !==
+                    (prev.sha256 || undefined))
               ) {
                 return true;
               }
@@ -3519,10 +3625,14 @@ class ServiceAppUpdate extends ServiceBase {
               ? undefined
               : prev.installSource,
             // A quarantine is bound to the target that failed, so reuse it only
-            // while both the download URL and target version are unchanged.
+            // while the download URL, target version, and expected checksums
+            // are all unchanged.
             blockedDownloadUrl:
               releaseInfo.downloadUrl === prev.blockedDownloadUrl &&
-              releaseInfo.version === prev.latestVersion
+              releaseInfo.version === prev.latestVersion &&
+              (releaseInfo.sha512 || undefined) ===
+                (prev.sha512 || undefined) &&
+              (releaseInfo.sha256 || undefined) === (prev.sha256 || undefined)
                 ? prev.blockedDownloadUrl
                 : undefined,
             status: nextStatus,

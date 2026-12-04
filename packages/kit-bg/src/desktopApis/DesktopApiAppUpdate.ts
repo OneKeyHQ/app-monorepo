@@ -146,6 +146,42 @@ const MAX_ASC_BYTES = 2 * 1024 * 1024;
 const METADATA_STALL_MS = 30_000;
 const SHA256_HEX_RE = /^[a-fA-F0-9]{64}$/;
 const SHA512_BASE64_RE = /^[A-Za-z0-9+/]{86}==$/;
+const ALLOWED_DESKTOP_UPDATE_HOST_SUFFIXES = [
+  '.onekey-asset.com',
+  '.onekey.so',
+  '.onekeycn.com',
+  '.onekeytest.com',
+] as const;
+
+export function isAllowedDesktopUpdateUrl(url: URL): boolean {
+  if (
+    url.protocol !== 'https:' ||
+    url.port !== '' ||
+    url.username ||
+    url.password
+  ) {
+    return false;
+  }
+  const hostname = url.hostname.toLowerCase();
+  return ALLOWED_DESKTOP_UPDATE_HOST_SUFFIXES.some(
+    (suffix) => hostname.endsWith(suffix) && hostname.length > suffix.length,
+  );
+}
+
+function requestAllowedUpdateUrl(
+  inputUrl: string,
+  headers: Record<string, string>,
+  signal?: AbortSignal,
+  stallMs?: number,
+) {
+  return requestUpdateUrl(
+    inputUrl,
+    headers,
+    signal,
+    stallMs,
+    isAllowedDesktopUpdateUrl,
+  );
+}
 
 function getArtifactChecksumKey(
   artifact: Pick<IArtifact, 'sha256' | 'sha512'>,
@@ -212,7 +248,7 @@ function resolveDirectArtifact(
       step: 'download',
     });
   }
-  if (parsedUrl.protocol !== 'https:') {
+  if (!isAllowedDesktopUpdateUrl(parsedUrl)) {
     throw createUpdateError({
       code: EUpdateErrorCode.securityRejected,
       step: 'download',
@@ -299,7 +335,7 @@ async function requestText(
   headers: Record<string, string>,
   signal?: AbortSignal,
 ): Promise<{ text: string; url: string }> {
-  const { response, url } = await requestUpdateUrl(
+  const { response, url } = await requestAllowedUpdateUrl(
     inputUrl,
     headers,
     signal,
@@ -360,8 +396,8 @@ async function hashFile(
  *
  * Aligns with the Android APK update flow: `/utility/v1/app-update` returns
  * the platform/architecture-specific installer `downloadUrl`, `fileSize`, and
- * `sha256` directly, so the main process downloads and verifies the installer
- * without fetching or parsing an Electron YAML feed.
+ * `sha512` (or `sha256`) directly, so the main process downloads and verifies
+ * the installer without fetching or parsing an Electron YAML feed.
  */
 class DesktopApiAppUpdate {
   desktopApi: IDesktopApi;
@@ -564,7 +600,7 @@ class DesktopApiAppUpdate {
         (record.sha256 !== undefined && !hasValidSha256) ||
         (record.sha512 !== undefined && !hasValidSha512) ||
         (!hasValidSha256 && !hasValidSha512) ||
-        new URL(record.url).protocol !== 'https:'
+        !isAllowedDesktopUpdateUrl(new URL(record.url))
       ) {
         return undefined;
       }
@@ -881,7 +917,7 @@ class DesktopApiAppUpdate {
             expectedSha256: artifact.sha256,
             expectedSha512: artifact.sha512,
             expectedBytes: artifact.size,
-            transport: requestUpdateUrl,
+            transport: requestAllowedUpdateUrl,
             onProgress: (progress) => this.emitProgress(progress),
             signal: this.activeController?.signal,
           });
@@ -1470,6 +1506,14 @@ class DesktopApiAppUpdate {
     }
   }
 
+  private async abortActiveDownloadForInstall(): Promise<void> {
+    if (!this.isDownloading && !this.activeDownload) return;
+    this.activeController?.abort();
+    if (this.activeDownload) {
+      await this.activeDownload.catch(() => undefined);
+    }
+  }
+
   hasPreparedQuitInstall(): boolean {
     return Boolean(this.quitInstallParams);
   }
@@ -1480,6 +1524,7 @@ class DesktopApiAppUpdate {
     if (!params || this.installInProgress) return false;
     this.installInProgress = true;
     try {
+      await this.abortActiveDownloadForInstall();
       const record = await this.getInstallRecord(params);
       if (isWin) {
         if (getWindowsInstallScope() !== 'currentUser') return false;
@@ -1527,6 +1572,7 @@ class DesktopApiAppUpdate {
       });
       if (selection.response !== 0) return false;
     }
+    await this.abortActiveDownloadForInstall();
     const record = await this.getInstallRecord(params);
     if (isMac) {
       if (this.macInstallInProgress) return false;
@@ -1665,7 +1711,12 @@ class DesktopApiAppUpdate {
   }
 
   async manualInstallPackage(params: IInstallUpdateParams): Promise<void> {
+    const ownsInstallLock = !this.installInProgress;
+    if (ownsInstallLock) {
+      this.installInProgress = true;
+    }
     try {
+      await this.abortActiveDownloadForInstall();
       const record = await this.getInstallRecord(params);
       const openError = await shell.openPath(
         path.dirname(record.downloadedFile),
@@ -1689,6 +1740,10 @@ class DesktopApiAppUpdate {
             ? EUpdateErrorCode.installFailed
             : classified.code,
       });
+    } finally {
+      if (ownsInstallLock) {
+        this.installInProgress = false;
+      }
     }
   }
 

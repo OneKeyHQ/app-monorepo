@@ -150,7 +150,7 @@ const mockMainWindow = Object.assign(new EventEmitter(), {
 function artifactUrlFor(
   platform: NodeJS.Platform,
   version = '6.0.0',
-  origin = 'https://cdn.onekey.test/releases',
+  origin = 'https://web.onekey-asset.com/releases',
 ): string {
   if (platform === 'linux') {
     const arch = process.arch === 'x64' ? 'x86_64' : process.arch;
@@ -320,7 +320,7 @@ afterEach(async () => {
 
 test('downloads macOS ZIP directly with expectedSha256 and strips sensitive headers', async () => {
   const api = createApi('darwin');
-  const downloadUrl = `https://cdn.onekey.test/releases/OneKey-6.0.0-${process.arch}.zip`;
+  const downloadUrl = `https://web.onekey-asset.com/releases/OneKey-6.0.0-${process.arch}.zip`;
   const result = await api.downloadPackage({
     downloadUrl,
     latestVersion: '6.0.0',
@@ -355,7 +355,7 @@ test('downloads macOS ZIP directly with expectedSha256 and strips sensitive head
 
 test('downloads macOS ZIP directly with expectedSha512 when backend returns sha512', async () => {
   const api = createApi('darwin');
-  const downloadUrl = `https://cdn.onekey.test/releases/OneKey-6.0.0-${process.arch}.zip`;
+  const downloadUrl = `https://web.onekey-asset.com/releases/OneKey-6.0.0-${process.arch}.zip`;
   const result = await api.downloadPackage({
     downloadUrl,
     latestVersion: '6.0.0',
@@ -392,7 +392,7 @@ test.each([
   [
     'non-HTTPS URL',
     {
-      downloadUrl: `http://cdn.onekey.test/OneKey-6.0.0-${process.arch}.zip`,
+      downloadUrl: `http://web.onekey-asset.com/OneKey-6.0.0-${process.arch}.zip`,
       latestVersion: '6.0.0',
       sha256: mockSha256,
     },
@@ -401,7 +401,7 @@ test.each([
   [
     'macOS DMG instead of ZIP',
     {
-      downloadUrl: `https://cdn.onekey.test/OneKey-6.0.0-${process.arch}.dmg`,
+      downloadUrl: `https://web.onekey-asset.com/OneKey-6.0.0-${process.arch}.dmg`,
       latestVersion: '6.0.0',
       sha256: mockSha256,
     },
@@ -410,7 +410,7 @@ test.each([
   [
     'filename missing latestVersion',
     {
-      downloadUrl: `https://cdn.onekey.test/OneKey-5.9.9-${process.arch}.zip`,
+      downloadUrl: `https://web.onekey-asset.com/OneKey-5.9.9-${process.arch}.zip`,
       latestVersion: '6.0.0',
       sha256: mockSha256,
     },
@@ -419,7 +419,7 @@ test.each([
   [
     'missing sha256',
     {
-      downloadUrl: `https://cdn.onekey.test/OneKey-6.0.0-${process.arch}.zip`,
+      downloadUrl: `https://web.onekey-asset.com/OneKey-6.0.0-${process.arch}.zip`,
       latestVersion: '6.0.0',
     },
     '"code":"INTEGRITY_FAILED"',
@@ -427,7 +427,7 @@ test.each([
   [
     'version not newer than current app version',
     {
-      downloadUrl: `https://cdn.onekey.test/OneKey-5.9.0-${process.arch}.zip`,
+      downloadUrl: `https://web.onekey-asset.com/OneKey-5.9.0-${process.arch}.zip`,
       latestVersion: '5.9.0',
       sha256: mockSha256,
     },
@@ -436,7 +436,7 @@ test.each([
   [
     'negative fileSize',
     {
-      downloadUrl: `https://cdn.onekey.test/OneKey-6.0.0-${process.arch}.zip`,
+      downloadUrl: `https://web.onekey-asset.com/OneKey-6.0.0-${process.arch}.zip`,
       latestVersion: '6.0.0',
       sha256: mockSha256,
       fileSize: -1,
@@ -456,7 +456,7 @@ test.each([
   'Linux %s downloads the direct AppImage URL and records runtime arch',
   async (arch, artifactArch) => {
     const api = createApi('linux', 'appImage', arch);
-    const downloadUrl = `https://cdn.onekey.test/OneKey-Wallet-6.6.1-linux-${artifactArch}.AppImage`;
+    const downloadUrl = `https://web.onekey-asset.com/OneKey-Wallet-6.6.1-linux-${artifactArch}.AppImage`;
     const result = await api.downloadPackage({
       downloadUrl,
       latestVersion: '6.6.1',
@@ -1313,7 +1313,8 @@ test.each(['x64', 'arm64'] as const)(
   'Windows %s downloads a direct NSIS installer',
   async (arch) => {
     const api = createApi('win32', undefined, arch);
-    const downloadUrl = 'https://cdn.onekey.test/OneKey-Wallet-6.6.0-win.exe';
+    const downloadUrl =
+      'https://web.onekey-asset.com/OneKey-Wallet-6.6.0-win.exe';
     const result = await api.downloadPackage({
       downloadUrl,
       latestVersion: '6.6.0',
@@ -1517,7 +1518,7 @@ test('Linux retains the old package until startup and drops the candidate if the
 
 test('strips sensitive renderer headers for both direct package and ASC requests', async () => {
   const api = createApi('darwin');
-  const downloadUrl = `https://cdn.fixture.test/OneKey-6.0.0-${process.arch}.zip`;
+  const downloadUrl = `https://web.onekey-asset.com/OneKey-6.0.0-${process.arch}.zip`;
   const headers = {
     Authorization: 'private-fixture',
     Cookie: 'private-cookie',
@@ -1556,6 +1557,7 @@ test('strips sensitive renderer headers for both direct package and ASC requests
     { 'User-Agent': 'OneKey-test' },
     expect.any(AbortSignal),
     30_000,
+    expect.any(Function),
   );
 });
 
@@ -1825,5 +1827,92 @@ describe('install-stage IPC error step rebinding (missing file & SHA mismatch)',
       code: 'PACKAGE_MISSING',
       step: 'install',
     });
+  });
+
+  test('rejects untrusted HTTPS download hosts before starting download', async () => {
+    const api = createApi('darwin');
+    const { isAllowedDesktopUpdateUrl } =
+      require('./DesktopApiAppUpdate') as typeof import('./DesktopApiAppUpdate');
+
+    expect(
+      isAllowedDesktopUpdateUrl(
+        new URL('https://web.onekey-asset.com/OneKey-6.0.0-arm64.zip'),
+      ),
+    ).toBe(true);
+    expect(
+      isAllowedDesktopUpdateUrl(
+        new URL('https://cdn.onekey.so/OneKey-6.0.0-arm64.zip'),
+      ),
+    ).toBe(true);
+    expect(
+      isAllowedDesktopUpdateUrl(
+        new URL('https://evil.example/OneKey-6.0.0-arm64.zip'),
+      ),
+    ).toBe(false);
+    expect(
+      isAllowedDesktopUpdateUrl(
+        new URL(
+          'https://web.onekey-asset.com.evil.test/OneKey-6.0.0-arm64.zip',
+        ),
+      ),
+    ).toBe(false);
+    expect(
+      isAllowedDesktopUpdateUrl(
+        new URL('https://web.onekey-asset.com:8443/OneKey-6.0.0-arm64.zip'),
+      ),
+    ).toBe(false);
+    expect(
+      isAllowedDesktopUpdateUrl(
+        new URL('https://user:pass@web.onekey-asset.com/OneKey-6.0.0.zip'),
+      ),
+    ).toBe(false);
+
+    await expect(
+      api.downloadPackage({
+        downloadUrl: `https://evil.example/OneKey-6.0.0-${process.arch}.zip`,
+        latestVersion: '6.0.0',
+        sha256: mockSha256,
+      }),
+    ).rejects.toThrow(/SECURITY_REJECTED/);
+    expect(mockDownloadNodeFile).not.toHaveBeenCalled();
+  });
+
+  test('installOnQuit aborts and awaits an in-flight download before verifying the prepared installer', async () => {
+    const { api, params } = await preparePackage('win32');
+    jest.spyOn(fs, 'accessSync').mockImplementation(() => undefined);
+    await api.prepareQuitInstall(params);
+
+    let aborted = false;
+    let releaseDownload!: () => void;
+    const downloadStarted = new Promise<void>((resolve) => {
+      mockDownloadNodeFile.mockImplementationOnce(
+        async (opts: { signal?: AbortSignal }) => {
+          opts.signal?.addEventListener('abort', () => {
+            aborted = true;
+            releaseDownload();
+          });
+          resolve();
+          await new Promise<void>((done) => {
+            releaseDownload = done;
+          });
+          throw new OneKeyLocalError({ message: 'cancelled' });
+        },
+      );
+    });
+
+    const inFlight = api
+      .downloadPackage({
+        downloadUrl: `https://web.onekey-asset.com/OneKey-6.1.0-${process.arch}.exe`,
+        latestVersion: '6.1.0',
+        sha256: '1'.repeat(64),
+      })
+      .catch(() => undefined);
+    await downloadStarted;
+
+    const installed = await api.installOnQuit();
+    await inFlight;
+
+    expect(aborted).toBe(true);
+    expect(installed).toBe(true);
   });
 });

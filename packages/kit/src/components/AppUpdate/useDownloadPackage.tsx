@@ -625,9 +625,22 @@ export const useDownloadPackage = () => {
             .prepareUserUpdateRetry?.()
             .catch(() => undefined);
         }
-        const fileType = await getFileTypeFromUpdateInfo();
-        const params =
-          await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+        let fileType = await getFileTypeFromUpdateInfo();
+        let params = await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+        if (platformEnv.isDesktop && fileType === EUpdateFileType.appShell) {
+          const checkResult =
+            await backgroundApiProxy.serviceAppUpdate.verifyDesktopAppShellBeforeDownload?.(
+              {
+                latestVersion: params.latestVersion,
+                isManualCheck: options?.userInitiated,
+              },
+            );
+          if (checkResult && !checkResult.allowed) {
+            return;
+          }
+          fileType = await getFileTypeFromUpdateInfo();
+          params = await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+        }
         // Fresh attempt → rotate the attempt id so this download (and any
         // chained downloadASC / verifyASC / verifyPackage / install steps)
         // get a stable id distinct from prior attempts. Also persist it so
@@ -728,11 +741,12 @@ export const useDownloadPackage = () => {
                 activeDownloadParams = {
                   ...activeDownloadParams,
                   downloadUrl: freshUrl,
-                  ...(!isJsBundle && refreshed.sha512
-                    ? { sha512: refreshed.sha512 }
-                    : {}),
-                  ...(!isJsBundle && refreshed.fileSize !== undefined
-                    ? { fileSize: refreshed.fileSize }
+                  ...(!isJsBundle
+                    ? {
+                        sha256: refreshed.sha256,
+                        sha512: refreshed.sha512,
+                        fileSize: refreshed.fileSize ?? 0,
+                      }
                     : {}),
                 };
                 return true;
