@@ -1,4 +1,4 @@
-export const TRADING_VIEW_NATIVE_CHART_SETTINGS_SCHEMA_VERSION = 6 as const;
+export const TRADING_VIEW_NATIVE_CHART_SETTINGS_SCHEMA_VERSION = 7 as const;
 export const TRADING_VIEW_NATIVE_INDICATOR_SETTINGS_SCHEMA_VERSION = 2 as const;
 
 export const TRADING_VIEW_NATIVE_THEME_COLORS = {
@@ -223,7 +223,7 @@ export function createTradingViewNativeChartSettings(): ITradingViewNativeChartS
       previousClose: false,
       futureEvents: true,
       pastEvents: false,
-      clickInteraction: false,
+      clickInteraction: true,
       crossLine: true,
       navigationButtons: false,
     },

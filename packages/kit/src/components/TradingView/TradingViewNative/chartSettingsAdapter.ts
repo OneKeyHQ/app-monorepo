@@ -101,6 +101,9 @@ export function normalizeTradingViewNativeChartSettings(
   const shouldMigrateThemeColors = schemaVersion < 2;
   // Schema 5 saved navigation buttons as enabled by default.
   const shouldResetNavigationButtons = schemaVersion < 6;
+  // Up to schema 6 every install saved tap-to-show as off, its default then,
+  // whether or not the user had opened the settings.
+  const shouldResetClickInteraction = schemaVersion < 7;
 
   const normalizedSettings: ITradingViewNativeChartSettings = {
     schemaVersion: TRADING_VIEW_NATIVE_CHART_SETTINGS_SCHEMA_VERSION,
@@ -138,10 +141,12 @@ export function normalizeTradingViewNativeChartSettings(
         options.pastEvents,
         fallback.options.pastEvents,
       ),
-      clickInteraction: normalizeBoolean(
-        options.clickInteraction,
-        fallback.options.clickInteraction,
-      ),
+      clickInteraction: shouldResetClickInteraction
+        ? fallback.options.clickInteraction
+        : normalizeBoolean(
+            options.clickInteraction,
+            fallback.options.clickInteraction,
+          ),
       crossLine: normalizeBoolean(
         options.crossLine,
         fallback.options.crossLine,

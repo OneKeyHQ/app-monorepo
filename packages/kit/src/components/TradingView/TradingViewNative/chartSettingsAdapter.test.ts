@@ -22,6 +22,42 @@ describe('TradingViewNative chart settings adapter', () => {
     ).toBe(false);
   });
 
+  it('shows the crosshair on tap by default', () => {
+    expect(
+      createTradingViewNativeChartSettings().options.clickInteraction,
+    ).toBe(true);
+  });
+
+  it('turns tap-to-show on for settings saved by schema version 6', () => {
+    const previousSettings = createTradingViewNativeChartSettings();
+
+    // The app saved the default of that schema, off, at first launch.
+    const migrated = normalizeTradingViewNativeChartSettings({
+      ...previousSettings,
+      schemaVersion: 6,
+      options: { ...previousSettings.options, clickInteraction: false },
+    });
+
+    expect(migrated.schemaVersion).toBe(
+      TRADING_VIEW_NATIVE_CHART_SETTINGS_SCHEMA_VERSION,
+    );
+    expect(migrated.options.clickInteraction).toBe(true);
+  });
+
+  it.each([false, true])(
+    'preserves the tap-to-show preference saved since: %s',
+    (clickInteraction) => {
+      const currentSettings = createTradingViewNativeChartSettings();
+
+      expect(
+        normalizeTradingViewNativeChartSettings({
+          ...currentSettings,
+          options: { ...currentSettings.options, clickInteraction },
+        }).options.clickInteraction,
+      ).toBe(clickInteraction);
+    },
+  );
+
   it('round-trips supported chart settings without the countdown option', () => {
     const currentSettings = createTradingViewNativeChartSettings();
     currentSettings.chartType = 'area';

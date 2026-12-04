@@ -243,8 +243,9 @@ under separate owners:
 - On iOS and Android a crosshair stays after the long press that showed it,
   except on a hold-to-inspect chart (the market detail layout), where it goes
   with the finger. While it stays, a drag on the plot moves it and the chart
-  does not pan; a tap dismisses it, also with tap-to-show on, where the next
-  tap shows it again; and it hides by itself after
+  does not pan; a tap dismisses it, also with tap-to-show on (the chart
+  settings' `clickInteraction`, on by default), where the next tap shows it
+  again; and it hides by itself after
   `TRADING_VIEW_NATIVE_CROSSHAIR_IDLE_HIDE_DELAY` without a touch on it.
   Pinching and dragging an axis still move the chart and hide it. Browser
   charts keep the crosshair under the pointer.

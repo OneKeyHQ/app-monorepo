@@ -1681,7 +1681,7 @@ export function createTradingViewChartSettingsValue(): ITradingViewChartSettings
       previousClose: false,
       futureEvents: true,
       pastEvents: false,
-      clickInteraction: false,
+      clickInteraction: true,
       crossLine: true,
       navigationButtons: false,
     },
