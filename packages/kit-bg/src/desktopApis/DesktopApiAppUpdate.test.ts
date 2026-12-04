@@ -6,6 +6,7 @@ import os from 'os';
 import path from 'path';
 import { PassThrough } from 'stream';
 
+import { EDesktopUpdateArch } from '@onekeyhq/shared/src/appUpdate/desktopUpdateArch';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { UPDATE_ERROR_WIRE_PREFIX } from '@onekeyhq/shared/src/modules3rdParty/auto-update/error';
 import { EAppUpdatePackageAvailabilityStatus } from '@onekeyhq/shared/src/modules3rdParty/auto-update/type';
@@ -35,6 +36,7 @@ const mockApp = Object.assign(new EventEmitter(), {
   getPath: jest.fn(() => mockTempDir),
   getVersion: mockAppGetVersion,
   isPackaged: false,
+  runningUnderARM64Translation: false,
   quit: mockAppQuit,
   exit: mockAppExit,
   relaunch: mockAppRelaunch,
@@ -253,6 +255,7 @@ beforeEach(() => {
   mockSpawn.mockReset();
   mockExecFileSync.mockReset();
   mockApp.removeAllListeners();
+  mockApp.runningUnderARM64Translation = false;
   mockGetAllWindows.mockReturnValue([]);
   mockAppGetVersion.mockReturnValue('5.9.0');
   mockStore.getASCFile.mockReturnValue('');
@@ -377,15 +380,15 @@ test('downloads macOS ZIP directly with expectedSha512 when backend returns sha5
   );
 });
 
-test('getRuntimeArch resolves macOS Rosetta x64 to arm64', async () => {
-  mockExecFileSync.mockImplementationOnce((file: string, args: string[]) => {
-    if (file === 'sysctl' && args[1] === 'sysctl.proc_translated') {
-      return '1\n';
-    }
-    throw new OneKeyLocalError('unexpected command');
-  });
+test('getRuntimeArch requests the universal installer when running under Rosetta', async () => {
+  mockApp.runningUnderARM64Translation = true;
   const api = createApi('darwin', undefined, 'x64');
-  expect(await api.getRuntimeArch()).toBe('arm64');
+  expect(await api.getRuntimeArch()).toBe(EDesktopUpdateArch.Universal);
+});
+
+test('getRuntimeArch keeps x64 on Intel macOS', async () => {
+  const api = createApi('darwin', undefined, 'x64');
+  expect(await api.getRuntimeArch()).toBe(EDesktopUpdateArch.X64);
 });
 
 test.each([
@@ -1378,6 +1381,34 @@ test('Linux AppImage handoff keeps marker if an unrelated AppImage starts and fa
   expect(mockStore.setUpdateBuildNumber).not.toHaveBeenCalled();
   expect(fs.existsSync(marker)).toBe(true);
   expect(fs.readFileSync(current)).toEqual(mockPackage);
+});
+
+test('Linux ARM64 keeps the running AppImage when the server offers an x86_64 fallback', async () => {
+  const current = path.join(mockTempDir, 'OneKey.AppImage');
+  fs.writeFileSync(current, 'running ARM64 app');
+  process.env.APPIMAGE = current;
+  const api = createApi('linux', 'appImage', 'arm64');
+  const downloadUrl =
+    'https://web.onekey-asset.com/OneKey-Wallet-6.0.0-linux-x86_64.AppImage';
+  await api.downloadPackage({
+    downloadUrl,
+    latestVersion: '6.0.0',
+    sha256: mockSha256,
+  });
+  const params = {
+    buildNumber: '124',
+    downloadUrl,
+    latestVersion: '6.0.0',
+    skipGPGVerification: true,
+  };
+
+  await api.prepareQuitInstall(params);
+  expect(api.hasPreparedQuitInstall()).toBe(false);
+  await expect(
+    api.installPackage({ ...params, installSource: 'startup' }),
+  ).resolves.toBe(false);
+  expect(fs.readFileSync(current, 'utf8')).toBe('running ARM64 app');
+  expect(mockAppRelaunch).not.toHaveBeenCalled();
 });
 
 test('Linux permits a later verified update after the candidate AppImage is moved', async () => {

@@ -55,11 +55,17 @@ Both IPC entrances require the current main window's main frame.
 - `/utility/v1/app-update` and `ServiceAppUpdate` choose the eligible version,
   strategy, and app-shell versus JS-bundle path. Only a selected app-shell
   update invokes the desktop package downloader.
-- `/utility/v1/app-update?arch=<runtimeArch>` returns the HTTPS installer
+- `/utility/v1/app-update?arch=<EDesktopUpdateArch>` returns the HTTPS installer
   `downloadUrl`, `fileSize`, and `sha512` (or `sha256`) directly for desktop
   clients that send `arch`. Reject non-HTTPS URLs/redirects, mismatched OS
   extensions (macOS `.zip`, Windows `.exe`, Linux `.AppImage`), missing/invalid
   checksum, or filenames that do not match the selected version.
+- Desktop requests `x64` or `arm64` based on the Electron process. macOS
+  processes running under Rosetta request `universal`. For an eligible
+  full update with no unique architecture match, Utility returns the
+  universal macOS/Windows installer or the Linux x86_64 AppImage. If the required
+  fallback is missing, the response contains no update. For the server's
+  matching wire enum, see `server-service-utility/src/entity/app-update/app-version.type.ts`.
 - Keep progress/error/downloaded IPC, window progress, the native install
   confirmation dialog, manual-install fallback, ASC/GPG verification, and
   a second integrity check immediately before install. Store-channel builds

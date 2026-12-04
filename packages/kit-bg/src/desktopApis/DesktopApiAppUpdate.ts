@@ -24,6 +24,10 @@ import {
   updateWindowProgressBar,
 } from '@onekeyhq/desktop/app/windowProgressBar';
 import {
+  EDesktopUpdateArch,
+  parseDesktopUpdateArch,
+} from '@onekeyhq/shared/src/appUpdate/desktopUpdateArch';
+import {
   EUpdateErrorCode,
   createUpdateError,
   getUpdateError,
@@ -195,27 +199,9 @@ function getExpectedInstallerExtension(): string {
   return '.AppImage';
 }
 
-function getRuntimeArch(): string {
-  let arch = process.arch;
-  if (isMac && arch === 'x64') {
-    try {
-      if (
-        execFileSync('sysctl', ['-n', 'sysctl.proc_translated'], {
-          encoding: 'utf8',
-        }).trim() === '1'
-      ) {
-        arch = 'arm64';
-      }
-    } catch {
-      // Intel Macs do not expose the Rosetta translation key.
-    }
-  }
-  return arch;
-}
-
 function resolveDirectArtifact(
   params: IDesktopDownloadPackageParams,
-  arch = getRuntimeArch(),
+  arch: string,
 ): IArtifact {
   const latestVersion =
     typeof params?.latestVersion === 'string'
@@ -441,8 +427,6 @@ class DesktopApiAppUpdate {
 
   private installHandoffStarted = false;
 
-  private cachedRuntimeArch?: string;
-
   private lastVerifiedFile?: {
     filePath: string;
     size: number;
@@ -466,15 +450,20 @@ class DesktopApiAppUpdate {
     if (isAppImage) this.reconcileAppImageHandoff();
   }
 
-  private getRuntimeArchSync(): string {
-    if (!this.cachedRuntimeArch) {
-      this.cachedRuntimeArch = getRuntimeArch();
-    }
-    return this.cachedRuntimeArch;
+  private isRunningUnderRosetta(): boolean {
+    return isMac && app.runningUnderARM64Translation;
   }
 
-  async getRuntimeArch(): Promise<string> {
-    return this.getRuntimeArchSync();
+  private getRuntimeArchSync(): string {
+    return this.isRunningUnderRosetta()
+      ? EDesktopUpdateArch.Arm64
+      : process.arch;
+  }
+
+  async getRuntimeArch(): Promise<EDesktopUpdateArch> {
+    return this.isRunningUnderRosetta()
+      ? EDesktopUpdateArch.Universal
+      : (parseDesktopUpdateArch(process.arch) ?? EDesktopUpdateArch.Universal);
   }
 
   private getMainWindow(): BrowserWindow | undefined {
@@ -1272,7 +1261,14 @@ class DesktopApiAppUpdate {
     }
   }
 
-  private canAutoInstallAppImage(): boolean {
+  private canAutoInstallAppImage(record?: ICacheRecord): boolean {
+    // A Linux x86_64 fallback must not replace a running non-x64 AppImage.
+    if (
+      record?.fileName.endsWith('-x86_64.AppImage') &&
+      process.arch !== EDesktopUpdateArch.X64
+    ) {
+      return false;
+    }
     const current = process.env.APPIMAGE;
     if (!current || !path.isAbsolute(current)) return false;
     try {
@@ -1291,7 +1287,7 @@ class DesktopApiAppUpdate {
     restart = true,
   ): Promise<boolean> {
     const current = process.env.APPIMAGE;
-    if (!this.canAutoInstallAppImage() || !current) {
+    if (!this.canAutoInstallAppImage(record) || !current) {
       await this.manualInstallPackage({
         buildNumber: '',
         downloadUrl: record.url,
@@ -1495,7 +1491,8 @@ class DesktopApiAppUpdate {
       } else if (!this.canAutoInstallAppImage()) {
         return;
       }
-      await this.getInstallRecord(params);
+      const record = await this.getInstallRecord(params);
+      if (isAppImage && !this.canAutoInstallAppImage(record)) return;
       if (this.quitInstallGeneration === generation)
         this.quitInstallParams = params;
     } catch (error) {
@@ -1533,7 +1530,7 @@ class DesktopApiAppUpdate {
         store.setUpdateBuildNumber(params.buildNumber);
         return true;
       }
-      if (isAppImage && this.canAutoInstallAppImage()) {
+      if (isAppImage && this.canAutoInstallAppImage(record)) {
         return await this.installAppImage(record, params.buildNumber, false);
       }
       return false;
@@ -1699,7 +1696,7 @@ class DesktopApiAppUpdate {
     if (isAppImage) {
       if (
         params.installSource === 'startup' &&
-        !this.canAutoInstallAppImage()
+        !this.canAutoInstallAppImage(record)
       ) {
         return false;
       }

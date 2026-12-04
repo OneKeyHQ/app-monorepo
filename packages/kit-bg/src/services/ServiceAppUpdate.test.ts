@@ -15,6 +15,7 @@ import {
   EUpdateStrategy,
 } from '@onekeyhq/shared/src/appUpdate';
 import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
+import { EDesktopUpdateArch } from '@onekeyhq/shared/src/appUpdate/desktopUpdateArch';
 import { buildServiceEndpoint } from '@onekeyhq/shared/src/config/appConfig';
 import {
   EAppEventBusNames,
@@ -2387,7 +2388,9 @@ describe('ServiceAppUpdate state transitions', () => {
       platform.isDesktop = true;
       (globalThis as any).desktopApiProxy = {
         appUpdate: {
-          getRuntimeArch: jest.fn().mockResolvedValue('arm64'),
+          getRuntimeArch: jest
+            .fn()
+            .mockResolvedValue(EDesktopUpdateArch.Universal),
         },
       };
       try {
@@ -2404,7 +2407,12 @@ describe('ServiceAppUpdate state transitions', () => {
 
         expect(mockClient.get).toHaveBeenLastCalledWith(
           '/utility/v1/app-update',
-          { params: { checkSource: 'manual', arch: 'arm64' } },
+          {
+            params: {
+              checkSource: 'manual',
+              arch: EDesktopUpdateArch.Universal,
+            },
+          },
         );
         expect(result?.sha256).toBe(validSha256);
       } finally {
@@ -6801,7 +6809,9 @@ describe('update self-healing and startup self-check', () => {
 
   test('fetchConfig caches desktop runtime arch IPC lookup within the same process', async () => {
     Object.assign(platformEnv, { isDesktop: true });
-    const getRuntimeArch = jest.fn().mockResolvedValue('arm64');
+    const getRuntimeArch = jest
+      .fn()
+      .mockResolvedValue(EDesktopUpdateArch.Arm64);
     const prevDesktopApiProxy = (
       globalThis as unknown as { desktopApiProxy?: unknown }
     ).desktopApiProxy;
@@ -6819,10 +6829,10 @@ describe('update self-healing and startup self-check', () => {
       await service.fetchConfig({ isManualCheck: true });
       expect(getRuntimeArch).toHaveBeenCalledTimes(1);
       expect(mockGet).toHaveBeenNthCalledWith(1, '/utility/v1/app-update', {
-        params: { arch: 'arm64' },
+        params: { arch: EDesktopUpdateArch.Arm64 },
       });
       expect(mockGet).toHaveBeenNthCalledWith(2, '/utility/v1/app-update', {
-        params: { checkSource: 'manual', arch: 'arm64' },
+        params: { checkSource: 'manual', arch: EDesktopUpdateArch.Arm64 },
       });
     } finally {
       (globalThis as unknown as { desktopApiProxy?: unknown }).desktopApiProxy =

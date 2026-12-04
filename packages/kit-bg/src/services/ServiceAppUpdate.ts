@@ -24,6 +24,10 @@ import {
   resolveUpdateDecision,
 } from '@onekeyhq/shared/src/appUpdate';
 import {
+  type EDesktopUpdateArch,
+  parseDesktopUpdateArch,
+} from '@onekeyhq/shared/src/appUpdate/desktopUpdateArch';
+import {
   backgroundClass,
   backgroundMethod,
 } from '@onekeyhq/shared/src/background/backgroundDecorators';
@@ -1291,18 +1295,20 @@ class ServiceAppUpdate extends ServiceBase {
     return appUpdatePersistAtom.get();
   }
 
-  private cachedDesktopRuntimeArch?: string;
+  private cachedDesktopRuntimeArch?: EDesktopUpdateArch;
 
-  private async getDesktopRuntimeArch(): Promise<string | undefined> {
+  private async getDesktopRuntimeArch(): Promise<
+    EDesktopUpdateArch | undefined
+  > {
     if (this.cachedDesktopRuntimeArch) {
       return this.cachedDesktopRuntimeArch;
     }
+    const runtimeArch = await globalThis.desktopApiProxy?.appUpdate
+      ?.getRuntimeArch?.()
+      .catch(() => undefined);
     const arch =
-      (await globalThis.desktopApiProxy?.appUpdate
-        ?.getRuntimeArch?.()
-        .catch(() => undefined)) ||
-      globalThis.desktopApi?.arch ||
-      undefined;
+      parseDesktopUpdateArch(runtimeArch) ??
+      parseDesktopUpdateArch(globalThis.desktopApi?.arch);
     if (arch) {
       this.cachedDesktopRuntimeArch = arch;
     }
@@ -1312,7 +1318,7 @@ class ServiceAppUpdate extends ServiceBase {
   @backgroundMethod()
   async fetchConfig(options?: { isManualCheck?: boolean }) {
     const client = await this.getClient(EServiceEndpointEnum.Utility);
-    const params: { checkSource?: string; arch?: string } = {};
+    const params: { checkSource?: string; arch?: EDesktopUpdateArch } = {};
     if (options?.isManualCheck) {
       params.checkSource = 'manual';
     }
