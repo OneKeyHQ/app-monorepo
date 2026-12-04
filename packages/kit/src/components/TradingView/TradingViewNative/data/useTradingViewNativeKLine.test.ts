@@ -78,7 +78,9 @@ let realtimePointListener:
   | ITradingViewNativeRealtimeSubscriptionRequest['onPoint']
   | undefined;
 let mockCurrentVisibility = true;
-let mockVisibilityListener: ((isVisible: boolean) => void) | undefined;
+// The chart follows visibility and focus; outside desktop both are the same
+// signal, so every listener gets each change.
+const mockVisibilityListeners = new Set<(isVisible: boolean) => void>();
 let mockHistoryBatchSize = 1;
 let mockHistoryRequestCandleCount = 1;
 let mockInitialHistoryRequestCandleCount: number | undefined;
@@ -100,11 +102,9 @@ jest.mock('@onekeyhq/shared/src/storage/appStorage', () => ({
 jest.mock('@onekeyhq/components/src/hooks/useVisibilityChange', () => ({
   getCurrentVisibilityState: () => mockCurrentVisibility,
   onVisibilityStateChange: (listener: (isVisible: boolean) => void) => {
-    mockVisibilityListener = listener;
+    mockVisibilityListeners.add(listener);
     return () => {
-      if (mockVisibilityListener === listener) {
-        mockVisibilityListener = undefined;
-      }
+      mockVisibilityListeners.delete(listener);
     };
   },
 }));
@@ -261,7 +261,7 @@ function pushRealtimePoint(point: IMarketTokenKLineDataPoint) {
 
 function updateVisibility(isVisible: boolean) {
   mockCurrentVisibility = isVisible;
-  act(() => mockVisibilityListener?.(isVisible));
+  act(() => mockVisibilityListeners.forEach((listener) => listener(isVisible)));
 }
 
 async function renderPerpsRealtimeGap(
@@ -314,7 +314,7 @@ describe('TradingViewNative K-line data state machine', () => {
     mockRealtimeInterval = undefined;
     mockCandleTimeMode = 'calendar';
     mockCurrentVisibility = true;
-    mockVisibilityListener = undefined;
+    mockVisibilityListeners.clear();
     realtimePointListener = undefined;
     mockEnsure.mockResolvedValue(undefined);
     mockUnsubscribe.mockResolvedValue(undefined);
