@@ -23520,6 +23520,7 @@
     "packages/kit/src/components/TradingView/TradingViewNative/compare/useTradingViewNativeCompareSeries.ts": 24448,
     "packages/kit/src/components/TradingView/TradingViewNative/compare/useTradingViewNativeCompareSymbols.ts": 17030,
     "packages/kit/src/components/TradingView/TradingViewNative/config.ts": 21770,
+    "packages/kit/src/components/TradingView/TradingViewNative/data/chartVisibility.ts": 22851,
     "packages/kit/src/components/TradingView/TradingViewNative/data/getTradingViewNativeSource.ts": 9028,
     "packages/kit/src/components/TradingView/TradingViewNative/data/kLinePoints.ts": 6653,
     "packages/kit/src/components/TradingView/TradingViewNative/data/localAccountTransactionMarks.ts": 14868,

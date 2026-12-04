@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import {
-  getCurrentVisibilityState,
-  onVisibilityStateChange,
-} from '@onekeyhq/shared/src/utils/appVisibility';
 import type { IMarketTokenKLineDataPoint } from '@onekeyhq/shared/types/marketV2';
+
+import {
+  getChartVisibilityState,
+  onChartVisibilityStateChange,
+} from '../data/chartVisibility';
 
 import {
   TradingViewNativeCompareSeriesLoader,
@@ -23,17 +24,21 @@ const SELF_HEAL_INTERVAL = 30_000;
 /**
  * Candles of every shown compared symbol for the interval the main series
  * shows. Each symbol loads what the main series has loaded and stays live
- * while the page is visible; a symbol taken off the chart stops at once.
+ * while the chart is on screen, as the main series does; a symbol taken off
+ * the chart stops at once.
  */
 export function useTradingViewNativeCompareSeries({
   activeInterval,
   displayedInterval,
+  hostDocument,
   mainPoints,
   symbols,
 }: {
   /** The interval being switched to; its latest candles load alongside. */
   activeInterval: ITradingViewNativeKLineInterval | undefined;
   displayedInterval: ITradingViewNativeKLineInterval;
+  /** The document that shows the chart, when it is not the app's own. */
+  hostDocument?: Document;
   mainPoints: readonly IMarketTokenKLineDataPoint[];
   symbols: readonly ITradingViewNativeCompareSymbol[];
 }) {
@@ -41,7 +46,9 @@ export function useTradingViewNativeCompareSeries({
     new Map<string, TradingViewNativeCompareSeriesLoader>(),
   );
   const [version, setVersion] = useState(0);
-  const [isVisible, setIsVisible] = useState(() => getCurrentVisibilityState());
+  const [isVisible, setIsVisible] = useState(() =>
+    getChartVisibilityState(hostDocument),
+  );
   const shownSymbols = useMemo(
     () => symbols.filter((symbol) => !symbol.hidden),
     [symbols],
@@ -120,9 +127,9 @@ export function useTradingViewNativeCompareSeries({
     if (!hasSymbols) {
       return undefined;
     }
-    isVisibleRef.current = getCurrentVisibilityState();
+    isVisibleRef.current = getChartVisibilityState(hostDocument);
     setIsVisible(isVisibleRef.current);
-    return onVisibilityStateChange((nextVisibility) => {
+    return onChartVisibilityStateChange(hostDocument, (nextVisibility) => {
       const wasVisible = isVisibleRef.current;
       isVisibleRef.current = nextVisibility;
       setIsVisible(nextVisibility);
@@ -131,7 +138,7 @@ export function useTradingViewNativeCompareSeries({
         loadersRef.current.forEach((loader) => loader.refreshLatest());
       }
     });
-  }, [hasSymbols]);
+  }, [hasSymbols, hostDocument]);
 
   useEffect(() => {
     const loaders = loadersRef.current;

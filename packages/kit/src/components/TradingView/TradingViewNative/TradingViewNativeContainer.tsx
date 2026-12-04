@@ -700,6 +700,7 @@ const TradingViewNativeContent = memo(
     const compareSeriesData = useTradingViewNativeCompareSeries({
       activeInterval: activeKLineInterval,
       displayedInterval,
+      hostDocument,
       mainPoints: points,
       symbols: chartCompareSymbols,
     });

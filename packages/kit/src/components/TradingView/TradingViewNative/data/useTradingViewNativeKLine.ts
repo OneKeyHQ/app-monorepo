@@ -36,6 +36,10 @@ import {
   retryHistoryRequest,
   waitForHistoryRetry,
 } from './kLinePoints';
+import {
+  getChartVisibilityState,
+  onChartVisibilityStateChange,
+} from './chartVisibility';
 import { createTradingViewNativeDataProvider } from './providers/createTradingViewNativeDataProvider';
 import { logTradingViewNativeDataError } from './tradingViewNativeDataLogger';
 import {
@@ -100,9 +104,6 @@ const MAX_VIEWPORT_HISTORY_BOUNDARY_SEARCH_COUNT = 32;
 const MAX_REALTIME_BUFFER_CANDLES = 160;
 const REALTIME_SELF_HEAL_INTERVAL = 30_000;
 const REALTIME_STALE_THRESHOLD = 60_000;
-// A desktop window next to another focused app still shows the chart, so it
-// keeps streaming until the window is hidden or minimized.
-const CHART_VISIBILITY_OPTIONS = { ignoreDesktopFocus: true };
 // Focus of the desktop window; elsewhere the same as visibility. Fullscreen
 // toggles report an unknown state while the window keeps focus.
 const CHART_FOCUS_OPTIONS = { ignoreUnknownDesktopState: true };
@@ -1596,31 +1597,6 @@ function getDataState({
     status: realtimeState.status === 'live' ? 'live' : 'reconnecting',
     lastUpdatedAt,
   };
-}
-
-/**
- * Whether the chart is on screen. One in another window of the app's page,
- * such as a floating one, follows that window: it stays on screen while the
- * app itself is in the background.
- */
-function getChartVisibilityState(hostDocument: Document | undefined) {
-  return hostDocument
-    ? hostDocument.visibilityState === 'visible'
-    : getCurrentVisibilityState(CHART_VISIBILITY_OPTIONS);
-}
-
-function onChartVisibilityStateChange(
-  hostDocument: Document | undefined,
-  callback: (visible: boolean) => void,
-) {
-  if (!hostDocument) {
-    return onVisibilityStateChange(callback, CHART_VISIBILITY_OPTIONS);
-  }
-  const handleChange = () =>
-    callback(hostDocument.visibilityState === 'visible');
-  hostDocument.addEventListener('visibilitychange', handleChange);
-  return () =>
-    hostDocument.removeEventListener('visibilitychange', handleChange);
 }
 
 export function useTradingViewNativeKLine({
