@@ -13,10 +13,14 @@ const MNEMONIC_WORD_COUNTS = [24, 21, 18, 15, 12];
 // English BIP39 words are 3 to 8 lowercase letters. Only runs of such words
 // are validated, so long ordinary text costs no hashing.
 const MNEMONIC_WORD_SHAPE = /^[a-z]{3,8}$/;
-// What can stand around a pasted key: spaces, quotes, brackets, `KEY=`. A
-// colon or a slash is not one: a Sui coin type (0x…::module::NAME), a TON raw
-// address (0:…) and an IBC denom (ibc/…) hold 32-byte hex and are public.
-const KEY_SEPARATORS = /[\s,;="'`()[\]{}<>]+/;
+// What can stand around a pasted key: spaces, quotes, brackets. A colon or a
+// slash is not one: a Sui coin type (0x…::module::NAME), a TON raw address
+// (0:…) and an IBC denom (ibc/…) hold 32-byte hex and are public.
+const KEY_SEPARATORS = /[\s,;"'`()[\]{}<>]+/;
+// A `KEY=` label in front of a pasted key. A URL query (…?txid=…) is not one:
+// what precedes its `=` is no plain name, and a link to a transaction is
+// public.
+const KEY_LABEL = /^[A-Za-z_][\w-]*=/;
 
 // BTC-family extended private keys: xprv, yprv, zprv and the testnet tprv,
 // uprv, vprv. The public forms (xpub, …) do not match.
@@ -38,7 +42,8 @@ function isBase58Of64Bytes(text: string): boolean {
   }
 }
 
-function isPrivateKey(text: string, allowHex64: boolean): boolean {
+function isPrivateKey(part: string, allowHex64: boolean): boolean {
+  const text = part.replace(KEY_LABEL, '');
   if (checkPrivateKey(text)) {
     return !(allowHex64 && isHex64KeyFormat(text));
   }

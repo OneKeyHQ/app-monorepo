@@ -119,6 +119,16 @@ describe('isWalletSecretSearchInput', () => {
     ['63 hex characters', `0x${'0'.repeat(62)}1`],
     ['a domain name', 'vitalik.eth'],
     ['a URL', 'https://app.uniswap.org/swap'],
+    // Links the app itself builds for a transaction (useReplaceTx).
+    [
+      'a link with a transaction id in its query',
+      `https://www.f2pool.com/user/tx-acc?from=onekey&txid=${HEX_KEY}`,
+    ],
+    [
+      'a link without a scheme with a transaction id',
+      `www.f2pool.com/user/tx-acc?query=${HEX_KEY}`,
+    ],
+    ['a link to a transaction', `https://mempool.space/tx/${HEX_KEY}`],
     ['an address in quotes', '"0x63ac73816EeB38514DaE6c46008baf55f1c59C9e"'],
   ])('searches %s', (_, input) => {
     expect(isWalletSecretSearchInput(input)).toBe(false);
