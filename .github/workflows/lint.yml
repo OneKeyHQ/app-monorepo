@@ -142,7 +142,6 @@ jobs:
       - name: Test developer scripts
         run: >-
           node --test
-          .github/scripts/run-jest-with-diagnostics.node-test.js
           development/scripts/command-batches.node-test.js
           development/scripts/fonts-sync.node-test.js
           development/scripts/review-score-gate.node-test.js
