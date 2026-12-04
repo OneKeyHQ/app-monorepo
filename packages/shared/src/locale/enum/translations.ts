@@ -4275,6 +4275,7 @@ export enum ETranslations {
   perp_ip_restriction__title = 'perp_ip_restriction__title',
   perp_ip_restriction_perp__desc = 'perp_ip_restriction_perp__desc',
   perp_ip_restriction_spot__desc = 'perp_ip_restriction_spot__desc',
+  perp_limit_mid_price_short__title = 'perp_limit_mid_price_short__title',
   perp_main_signing__desc = 'perp_main_signing__desc',
   perp_main_wallet__title = 'perp_main_wallet__title',
   perp_manage_agents__action = 'perp_manage_agents__action',

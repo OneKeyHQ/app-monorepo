@@ -4270,6 +4270,7 @@
   "perp_ip_restriction__title": "Trading temporarily unavailable",
   "perp_ip_restriction_perp__desc": "Contract trading is currently unavailable in your current network or region. Please try again in a supported region or network environment.",
   "perp_ip_restriction_spot__desc": "New spot orders are unavailable in your region. You can still view markets, cancel orders, and transfer funds out.",
+  "perp_limit_mid_price_short__title": "Mid",
   "perp_main_signing__desc": "Each trade is signed and submitted with the main wallet",
   "perp_main_wallet__title": "Main wallet",
   "perp_manage_agents__action": "Manage all agent wallets",

@@ -4270,6 +4270,7 @@
   "perp_ip_restriction__title": "Trading temporairement indisponible",
   "perp_ip_restriction_perp__desc": "Le trading sur contrats n’est actuellement pas disponible dans votre réseau ou votre région. Veuillez réessayer dans une région ou un environnement réseau pris en charge.",
   "perp_ip_restriction_spot__desc": "Les nouveaux ordres spot ne sont pas disponibles dans votre région. Vous pouvez toujours consulter les marchés, annuler des ordres et transférer vos fonds vers l’extérieur.",
+  "perp_limit_mid_price_short__title": "Prix moyen",
   "perp_main_signing__desc": "Chaque transaction est signée et soumise avec le portefeuille principal",
   "perp_main_wallet__title": "Portefeuille principal",
   "perp_manage_agents__action": "Gérer tous les portefeuilles mandataires",

@@ -4270,6 +4270,7 @@
   "perp_ip_restriction__title": "El trading de contratos no está disponible temporalmente",
   "perp_ip_restriction_perp__desc": "El trading de contratos no está disponible actualmente en tu red o región actual. Vuelve a intentarlo en una región o entorno de red compatibles.",
   "perp_ip_restriction_spot__desc": "Las nuevas órdenes spot no están disponibles en tu región. Aún puedes ver los mercados, cancelar órdenes y retirar fondos.",
+  "perp_limit_mid_price_short__title": "Intermedio",
   "perp_main_signing__desc": "Cada operación se firma y se envía con la billetera principal",
   "perp_main_wallet__title": "Billetera principal",
   "perp_manage_agents__action": "Administrar todas las billeteras de agente",

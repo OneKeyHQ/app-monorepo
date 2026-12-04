@@ -4270,6 +4270,7 @@
   "perp_ip_restriction__title": "合约交易暂不可用",
   "perp_ip_restriction_perp__desc": "当前网络或地区暂不支持合约交易。请在受支持的地区或网络环境下重试。",
   "perp_ip_restriction_spot__desc": "当前地区无法新开现货订单。你仍可查看市场、撤单，并将资金转出。",
+  "perp_limit_mid_price_short__title": "中间价",
   "perp_main_signing__desc": "每笔交易均由主钱包签名提交",
   "perp_main_wallet__title": "主钱包",
   "perp_manage_agents__action": "管理所有代理钱包",
