@@ -658,8 +658,8 @@ describe('bulk send summary after a partial send', () => {
       to: `TReceiver${offset + i}`,
       amount,
     })) as ITransferInfo[];
-  const makeTx = (transfers: ITransferInfo[] | undefined) =>
-    ({ encodedTx: {}, transfersInfo: transfers }) as IUnsignedTxPro;
+  const makeTx = (transfers: ITransferInfo[] | undefined, uuid?: string) =>
+    ({ encodedTx: {}, transfersInfo: transfers, uuid }) as IUnsignedTxPro;
   const approveTx = {
     encodedTx: {},
     approveInfo: { owner: sender, spender: 'TSpender', amount: '5' },
@@ -676,7 +676,7 @@ describe('bulk send summary after a partial send', () => {
   it('keeps the whole send while every tx is still listed', () => {
     const remaining = getBulkSendRemainingTransfers({
       transfersInfo: transfers,
-      unsignedTxs: [approveTx, ...chunks.map(makeTx)],
+      unsignedTxs: [approveTx, ...chunks.map((chunk) => makeTx(chunk))],
     });
     expect(remaining).toBe(transfers);
     expect(
@@ -723,6 +723,60 @@ describe('bulk send summary after a partial send', () => {
         ...totals,
       }).totalTokenAmount,
     ).toBe('1');
+  });
+
+  // A tx that was broadcast but not recorded stays queued so the next
+  // attempt finishes its record; it is not a payment the retry makes.
+  it('leaves out a queued tx that was already broadcast', () => {
+    const unsignedTxs = [
+      makeTx(chunks[0], 'tx-0'),
+      makeTx(chunks[1], 'tx-1'),
+      makeTx(chunks[2], 'tx-2'),
+    ];
+    const remaining = getBulkSendRemainingTransfers({
+      transfersInfo: transfers,
+      unsignedTxs,
+      sentTxUuids: ['tx-0'],
+    });
+    expect(remaining.map((transfer) => transfer.to)).toEqual([
+      'TReceiver3',
+      'TReceiver4',
+      'TReceiver5',
+      'TReceiver6',
+      'TReceiver7',
+    ]);
+    expect(
+      getBulkSendRemainingTotals({
+        transfersInfo: transfers,
+        remainingTransfersInfo: remaining,
+        ...totals,
+      }),
+    ).toEqual({ totalTokenAmount: '7', totalFiatAmount: '17.5' });
+
+    // A tx whose outcome is unknown is not in the list and still counts
+    expect(
+      getBulkSendRemainingTransfers({
+        transfersInfo: transfers,
+        unsignedTxs,
+        sentTxUuids: [],
+      }),
+    ).toBe(transfers);
+  });
+
+  it('shows nothing left to pay when every queued tx was broadcast', () => {
+    const remaining = getBulkSendRemainingTransfers({
+      transfersInfo: transfers,
+      unsignedTxs: [makeTx(chunks[2], 'tx-2')],
+      sentTxUuids: ['tx-2'],
+    });
+    expect(remaining).toEqual([]);
+    expect(
+      getBulkSendRemainingTotals({
+        transfersInfo: transfers,
+        remainingTransfersInfo: remaining,
+        ...totals,
+      }),
+    ).toEqual({ totalTokenAmount: '0', totalFiatAmount: '0' });
   });
 
   it('keeps the whole send when a tx does not carry its transfers', () => {

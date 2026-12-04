@@ -120,17 +120,21 @@ export function calculateTotalAmounts({
   };
 }
 
-// Transfers of the transfer txs the review page still lists. A partial send
-// drops the txs that went out, so the summary (amount, sender, recipients)
-// follows the txs that are left, as the fee and the tx groups already do.
-// Returns `transfersInfo` itself while the txs cover all of it, or when a tx
-// does not say which transfers it carries.
+// Transfers a retry still has to pay. A partial send drops the txs that went
+// out from the tx list, and a tx that was broadcast but is not recorded yet
+// stays in it only so that the next attempt finishes its record
+// (`sentTxUuids`): neither is paid again. The summary (amount, sender,
+// recipients) follows the rest.
+// Returns `transfersInfo` itself while the txs to pay cover all of it, or
+// when a tx does not say which transfers it carries.
 export function getBulkSendRemainingTransfers({
   transfersInfo,
   unsignedTxs,
+  sentTxUuids,
 }: {
   transfersInfo: ITransferInfo[];
   unsignedTxs: IUnsignedTxPro[];
+  sentTxUuids?: string[];
 }): ITransferInfo[] {
   const transferTxs = unsignedTxs.filter((tx) => !tx.approveInfo);
   if (
@@ -139,7 +143,9 @@ export function getBulkSendRemainingTransfers({
   ) {
     return transfersInfo;
   }
-  const remaining = transferTxs.flatMap((tx) => tx.transfersInfo ?? []);
+  const remaining = transferTxs
+    .filter((tx) => !(tx.uuid && sentTxUuids?.includes(tx.uuid)))
+    .flatMap((tx) => tx.transfersInfo ?? []);
   return remaining.length < transfersInfo.length ? remaining : transfersInfo;
 }
 

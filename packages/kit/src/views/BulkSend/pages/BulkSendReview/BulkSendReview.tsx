@@ -135,6 +135,13 @@ function BaseBulkSendReview({
     };
   }, []);
 
+  // Txs a failed attempt broadcast without recording them. They stay in
+  // unsignedTxs so the next attempt finishes their record, and are not paid
+  // again: the recipients and the amount shown leave them out.
+  const [broadcastKeptTxUuids, setBroadcastKeptTxUuids] = useState<string[]>(
+    [],
+  );
+
   const receiverGroupTxs = useMemo(() => {
     if (
       bulkSendMode !== EBulkSendMode.OneToMany ||
@@ -144,10 +151,12 @@ function BaseBulkSendReview({
       return undefined;
     }
     const txBatches = unsignedTxs.filter(
-      (tx) => (tx.transfersInfo ?? []).length > 0,
+      (tx) =>
+        (tx.transfersInfo ?? []).length > 0 &&
+        !(tx.uuid && broadcastKeptTxUuids.includes(tx.uuid)),
     );
     return txBatches.length > 1 ? txBatches : undefined;
-  }, [bulkSendMode, isTransferSplit, unsignedTxs]);
+  }, [bulkSendMode, isTransferSplit, unsignedTxs, broadcastKeptTxUuids]);
 
   const receiverGroups = useMemo(
     () => receiverGroupTxs?.map((tx) => tx.transfersInfo ?? []),
@@ -167,9 +176,13 @@ function BaseBulkSendReview({
   const remainingTransfersInfo = useMemo(
     () =>
       bulkSendMode === EBulkSendMode.OneToMany
-        ? getBulkSendRemainingTransfers({ transfersInfo, unsignedTxs })
+        ? getBulkSendRemainingTransfers({
+            transfersInfo,
+            unsignedTxs,
+            sentTxUuids: broadcastKeptTxUuids,
+          })
         : transfersInfo,
-    [bulkSendMode, transfersInfo, unsignedTxs],
+    [bulkSendMode, transfersInfo, unsignedTxs, broadcastKeptTxUuids],
   );
   const remainingTotals = useMemo(
     () =>
@@ -447,13 +460,18 @@ function BaseBulkSendReview({
       // no verdict; pending: unsent
       const keptTxs: IUnsignedTxPro[] = [];
       const pendingTxs: IUnsignedTxPro[] = [];
+      const broadcastKeptUuids: string[] = [];
       let hasDoneTx = false;
       let unresolvedCount = 0;
       for (const tx of transferTxs) {
         if (tx.uuid && isTxSent(tx)) {
           sentTransferUuidsRef.current.add(tx.uuid);
-          if (isTxDone(tx)) hasDoneTx = true;
-          else keptTxs.push(tx);
+          if (isTxDone(tx)) {
+            hasDoneTx = true;
+          } else {
+            keptTxs.push(tx);
+            broadcastKeptUuids.push(tx.uuid);
+          }
         } else if (tx.uuid && ambiguousUuids.has(tx.uuid)) {
           // Kept with its uuid and nonce, so a retry sends the same payload
           // again. Rebuilt under a new uuid it would be a second payment if
@@ -464,6 +482,7 @@ function BaseBulkSendReview({
           pendingTxs.push(tx);
         }
       }
+      setBroadcastKeptTxUuids(broadcastKeptUuids);
       const sentCount = sentTransferUuidsRef.current.size;
       const unsentCount = pendingTxs.length + unresolvedCount;
       setPartialSent(
