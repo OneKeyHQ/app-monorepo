@@ -29,6 +29,12 @@ const SOURCE_NETWORK = 'evm--42161';
 const TARGET_NETWORK = 'tron--0x2b6653dc';
 const mockGetDeriveType = jest.fn<Promise<IAccountDeriveTypes>, []>();
 const mockSetSettings = jest.fn();
+const mockSetRecipientEnabled = (value: boolean) => {
+  mockSetSettings((prev: { swapToAnotherAccountSwitchOn: boolean }) => ({
+    ...prev,
+    swapToAnotherAccountSwitchOn: value,
+  }));
+};
 const mockSetRecipient = jest.fn();
 const mockQueryAddress = jest.fn<
   Promise<IAddressQueryResult>,
@@ -109,6 +115,10 @@ jest.mock('../../../states/jotai/contexts/swap', () => ({
   useSwapProUseSelectBuyTokenAtom: () => [undefined],
   useSwapProSellToTokenAtom: () => [undefined],
   useSwapStockFromAccountRefreshAtom: () => [undefined],
+  useSwapToAnotherAccountSwitch: () => [
+    mockSettings.swapToAnotherAccountSwitchOn,
+    mockSetRecipientEnabled,
+  ],
   useSwapToAnotherAccountAddressAtom: () => [mockRecipient, mockSetRecipient],
 }));
 jest.mock('react-intl', () => ({
