@@ -14,5 +14,22 @@
       "#14924"
     ],
     "notes": "fix: delist Manta Atlantic from the client (OK-68301) (#14884), fix: isolate Neo N3 address validation and recover URL account navigation (#14889), fix: filter spot pairs in split-view token search (OK-68268) (#14890), fix: show region warnings for private Swap and Send (OK-68317) (#14900), fix: draw the wallet market chart with the native chart (OK-68323) (#14901), feat: ask Pro 2 Prime claimers where they first heard about OneKey (OK-68119) (#14906), fix: let iOS swipe back from the native chart edge (OK-68383) (#14917), fix: remove Infini pending recovery settings entry (#14924)"
+  },
+  {
+    "seq": 2,
+    "commit": "fc6e81a1512ed769768d3d2398eb0c90784cea67",
+    "date": "2026-12-04T07:14:09Z",
+    "prs": [
+      "#14902",
+      "#14927",
+      "#14932",
+      "#14933",
+      "#14939",
+      "#14948",
+      "#14954",
+      "#14966",
+      "#14991"
+    ],
+    "notes": "feat: add expand-on-hover toggle for desktop browser tabs OK-66559 (#14902), fix: keep native K-line live in unfocused desktop windows (OK-68407) (#14927), feat: update dust sweep value thresholds (OK-67431) (#14932), fix: EVM native transfer to a deposit forwarder contract fails fee estimation with 40034 (OK-68414) (#14933), feat: add stock pay funding entry (OK-68278) (#14939), fix: use server stock trading hours OK-68425 (#14948), fix: open a search page for the universal search Google item (OK-68457) (#14954), fix: EVM transfer with a hex-digit message fails fee estimation(OK-68201) (#14966), fix: show referral cumulative rewards in the wallet currency (OK-68595) (#14991). Release branch maintenance includes the MMKV lint backport (#14964) and EAS submit configuration update (#14989)."
   }
 ]
