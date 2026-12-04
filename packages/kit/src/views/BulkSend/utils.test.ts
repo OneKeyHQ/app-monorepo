@@ -1,5 +1,6 @@
 import BigNumber from 'bignumber.js';
 
+import type { IUnsignedTxPro } from '@onekeyhq/core/src/types';
 import type { ITransferInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EAmountInputMode } from '@onekeyhq/shared/types/bulkSend';
@@ -11,6 +12,8 @@ import {
   generateRandomAmountsFromRange,
   getBulkSendEffectiveRangeMin,
   getBulkSendPerTxFeeInfo,
+  getBulkSendRemainingTotals,
+  getBulkSendRemainingTransfers,
   getBulkSendSolanaAccountReserve,
   getBulkSendSolanaAtaRent,
   getBulkSendSolanaBalance,
@@ -641,5 +644,125 @@ describe('bulk send per-tx fee info', () => {
       gas: { gasPrice: '2', gasLimit: '21000' },
       gasEIP1559: undefined,
     });
+  });
+});
+
+// OK-68314: after 8 of 17 txs went out the review page kept showing the
+// amount and the 500 recipients of the whole send next to the fee and the tx
+// groups of the 9 txs left.
+describe('bulk send summary after a partial send', () => {
+  const sender = 'TSender';
+  const makeTransfers = (count: number, amount: string, offset = 0) =>
+    Array.from({ length: count }, (_, i) => ({
+      from: sender,
+      to: `TReceiver${offset + i}`,
+      amount,
+    })) as ITransferInfo[];
+  const makeTx = (transfers: ITransferInfo[] | undefined) =>
+    ({ encodedTx: {}, transfersInfo: transfers }) as IUnsignedTxPro;
+  const approveTx = {
+    encodedTx: {},
+    approveInfo: { owner: sender, spender: 'TSpender', amount: '5' },
+  } as IUnsignedTxPro;
+
+  const chunks = [
+    makeTransfers(3, '1'),
+    makeTransfers(3, '2', 3),
+    makeTransfers(2, '0.5', 6),
+  ];
+  const transfers = chunks.flat();
+  const totals = { totalTokenAmount: '10', totalFiatAmount: '25' };
+
+  it('keeps the whole send while every tx is still listed', () => {
+    const remaining = getBulkSendRemainingTransfers({
+      transfersInfo: transfers,
+      unsignedTxs: [approveTx, ...chunks.map(makeTx)],
+    });
+    expect(remaining).toBe(transfers);
+    expect(
+      getBulkSendRemainingTotals({
+        transfersInfo: transfers,
+        remainingTransfersInfo: remaining,
+        ...totals,
+      }),
+    ).toEqual(totals);
+  });
+
+  it('follows the txs left once sent txs are dropped', () => {
+    const remaining = getBulkSendRemainingTransfers({
+      transfersInfo: transfers,
+      unsignedTxs: [makeTx(chunks[1]), makeTx(chunks[2])],
+    });
+    expect(remaining.map((transfer) => transfer.to)).toEqual([
+      'TReceiver3',
+      'TReceiver4',
+      'TReceiver5',
+      'TReceiver6',
+      'TReceiver7',
+    ]);
+    // 3 x 2 + 2 x 0.5 of 10, and the same 70% of the fiat total
+    expect(
+      getBulkSendRemainingTotals({
+        transfersInfo: transfers,
+        remainingTransfersInfo: remaining,
+        ...totals,
+      }),
+    ).toEqual({ totalTokenAmount: '7', totalFiatAmount: '17.5' });
+  });
+
+  it('shows only the last tx when one is left', () => {
+    const remaining = getBulkSendRemainingTransfers({
+      transfersInfo: transfers,
+      unsignedTxs: [makeTx(chunks[2])],
+    });
+    expect(remaining).toEqual(chunks[2]);
+    expect(
+      getBulkSendRemainingTotals({
+        transfersInfo: transfers,
+        remainingTransfersInfo: remaining,
+        ...totals,
+      }).totalTokenAmount,
+    ).toBe('1');
+  });
+
+  it('keeps the whole send when a tx does not carry its transfers', () => {
+    expect(
+      getBulkSendRemainingTransfers({
+        transfersInfo: transfers,
+        unsignedTxs: [makeTx(chunks[1]), makeTx(undefined)],
+      }),
+    ).toBe(transfers);
+    expect(
+      getBulkSendRemainingTransfers({
+        transfersInfo: transfers,
+        unsignedTxs: [approveTx],
+      }),
+    ).toBe(transfers);
+  });
+
+  it('counts a scaled-UI transfer on the display basis of the totals', () => {
+    const scaled = makeTransfers(2, '10').map((transfer) => ({
+      ...transfer,
+      tokenInfo: { balanceMultiplier: '1.5' },
+    })) as ITransferInfo[];
+    expect(
+      getBulkSendRemainingTotals({
+        transfersInfo: transfers,
+        remainingTransfersInfo: scaled,
+        totalTokenAmount: '60',
+        totalFiatAmount: '120',
+      }),
+    ).toEqual({ totalTokenAmount: '30', totalFiatAmount: '60' });
+  });
+
+  it('keeps the fiat total when the token total gives no share', () => {
+    expect(
+      getBulkSendRemainingTotals({
+        transfersInfo: transfers,
+        remainingTransfersInfo: chunks[2],
+        totalTokenAmount: '0',
+        totalFiatAmount: '25',
+      }),
+    ).toEqual({ totalTokenAmount: '1', totalFiatAmount: '25' });
   });
 });

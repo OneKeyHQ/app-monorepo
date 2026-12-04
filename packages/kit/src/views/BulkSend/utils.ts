@@ -8,6 +8,7 @@ import type {
 } from '@onekeyhq/kit-bg/src/vaults/types';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import type { IFetchAccountDetailsResp } from '@onekeyhq/shared/types/address';
 import {
@@ -116,6 +117,73 @@ export function calculateTotalAmounts({
   return {
     totalTokenAmount: total.isZero() ? '0' : total.toFixed(),
     totalFiatAmount: fiat,
+  };
+}
+
+// Transfers of the transfer txs the review page still lists. A partial send
+// drops the txs that went out, so the summary (amount, sender, recipients)
+// follows the txs that are left, as the fee and the tx groups already do.
+// Returns `transfersInfo` itself while the txs cover all of it, or when a tx
+// does not say which transfers it carries.
+export function getBulkSendRemainingTransfers({
+  transfersInfo,
+  unsignedTxs,
+}: {
+  transfersInfo: ITransferInfo[];
+  unsignedTxs: IUnsignedTxPro[];
+}): ITransferInfo[] {
+  const transferTxs = unsignedTxs.filter((tx) => !tx.approveInfo);
+  if (
+    transferTxs.length === 0 ||
+    transferTxs.some((tx) => !tx.transfersInfo?.length)
+  ) {
+    return transfersInfo;
+  }
+  const remaining = transferTxs.flatMap((tx) => tx.transfersInfo ?? []);
+  return remaining.length < transfersInfo.length ? remaining : transfersInfo;
+}
+
+// Totals of the transfers left after a partial send. The fiat total keeps
+// the price the page was opened with: it shrinks by the share of the token
+// amount that is left.
+export function getBulkSendRemainingTotals({
+  transfersInfo,
+  remainingTransfersInfo,
+  totalTokenAmount,
+  totalFiatAmount,
+}: {
+  transfersInfo: ITransferInfo[];
+  remainingTransfersInfo: ITransferInfo[];
+  totalTokenAmount: string;
+  totalFiatAmount: string;
+}): { totalTokenAmount: string; totalFiatAmount: string } {
+  if (remainingTransfersInfo === transfersInfo) {
+    return { totalTokenAmount, totalFiatAmount };
+  }
+  let remaining = new BigNumber(0);
+  for (const transfer of remainingTransfersInfo) {
+    // A submitted transfer of a scaled-UI token carries the raw amount and
+    // its multiplier; the totals are on the display basis.
+    const amount = new BigNumber(
+      tokenRebaseUtils.applyBalanceMultiplier({
+        amount: transfer.amount,
+        balanceMultiplier: tokenRebaseUtils.pickBalanceMultiplier(
+          transfer.tokenInfo,
+        ),
+      }) || '0',
+    );
+    if (amount.isFinite()) {
+      remaining = remaining.plus(amount);
+    }
+  }
+  const total = new BigNumber(totalTokenAmount);
+  const fiat = new BigNumber(totalFiatAmount);
+  return {
+    totalTokenAmount: remaining.toFixed(),
+    totalFiatAmount:
+      total.isFinite() && total.gt(0) && fiat.isFinite()
+        ? fiat.times(remaining).div(total).toFixed()
+        : totalFiatAmount,
   };
 }
 

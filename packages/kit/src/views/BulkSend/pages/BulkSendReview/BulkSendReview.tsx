@@ -59,6 +59,10 @@ import BulkSendSplitTxAlert from '../../components/BulkSendSplitTxAlert';
 import BulkSendTxDetails from '../../components/BulkSendTxDetails';
 import { useRedirectToBulkSendAddressesInput } from '../../hooks/useRedirectToBulkSendAddressesInput';
 import { BulkSendTestIDs } from '../../testIDs';
+import {
+  getBulkSendRemainingTotals,
+  getBulkSendRemainingTransfers,
+} from '../../utils';
 
 import BulkSendApprovalCard from './components/BulkSendApprovalCard';
 import BulkSendReviewAlert from './components/BulkSendReviewAlert';
@@ -158,6 +162,26 @@ function BaseBulkSendReview({
     [receiverGroupTxs, sentTxUuids],
   );
 
+  // After a partial send the sent txs leave unsignedTxs; the amount, sender
+  // and recipients shown follow the txs left, like the fee and the tx groups.
+  const remainingTransfersInfo = useMemo(
+    () =>
+      bulkSendMode === EBulkSendMode.OneToMany
+        ? getBulkSendRemainingTransfers({ transfersInfo, unsignedTxs })
+        : transfersInfo,
+    [bulkSendMode, transfersInfo, unsignedTxs],
+  );
+  const remainingTotals = useMemo(
+    () =>
+      getBulkSendRemainingTotals({
+        transfersInfo,
+        remainingTransfersInfo,
+        totalTokenAmount,
+        totalFiatAmount,
+      }),
+    [transfersInfo, remainingTransfersInfo, totalTokenAmount, totalFiatAmount],
+  );
+
   // Use fee estimation hook
   const { feeLabel, handleFeeChange, vaultSettings, forceRefreshFee } =
     useBulkSendFeeEstimation({
@@ -168,7 +192,7 @@ function BaseBulkSendReview({
       setFeeState,
       ataCount,
       tokenInfo,
-      totalTokenAmount,
+      totalTokenAmount: remainingTotals.totalTokenAmount,
       bulkSendMode,
       isSubmitting,
     });
@@ -1081,7 +1105,10 @@ function BaseBulkSendReview({
           ) : null}
 
           {/* Grand Summary - Top Section */}
-          <BulkSendReviewGrandSummary />
+          <BulkSendReviewGrandSummary
+            totalTokenAmount={remainingTotals.totalTokenAmount}
+            totalFiatAmount={remainingTotals.totalFiatAmount}
+          />
 
           {/* Approval & Cost Cards */}
           <YStack gap="$4">
@@ -1103,7 +1130,7 @@ function BaseBulkSendReview({
           <BulkSendTxDetails
             editMode={false}
             tokenInfo={tokenInfo}
-            transfersInfo={transfersInfo}
+            transfersInfo={remainingTransfersInfo}
             bulkSendMode={bulkSendMode}
             receiverGroups={receiverGroups}
             sentReceiverGroups={sentReceiverGroups}
