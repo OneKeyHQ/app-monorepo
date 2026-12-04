@@ -27,20 +27,14 @@ export type IBrowserToolbarAction =
   | 'disconnect'
   | 'closeTab';
 
-// A tab or a bookmark: `dappDomain` is the address of a page that is already
-// open and `dappName` its title. A web search results page is titled with its
-// query, so its title is not logged.
+// A tab or a bookmark is logged by its domain, also as `dappName`. Its title
+// is not logged: a web search results page is titled with the typed text, and
+// a tab can hold a new address with the previous page's title while it loads.
 function sanitizeOpenPage<T extends { dappName: string; dappDomain: string }>(
   params: T,
 ): T {
-  return {
-    ...params,
-    ...uriUtils.sanitizeWebsiteEntryForTelemetry({
-      url: params.dappDomain,
-      title: params.dappName,
-      isOpenPage: true,
-    }),
-  };
+  const dappDomain = uriUtils.sanitizeUrlForTelemetry(params.dappDomain);
+  return { ...params, dappDomain, dappName: dappDomain };
 }
 
 export class BrowserScene extends BaseScene {

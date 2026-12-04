@@ -5,8 +5,6 @@ const logTypes = expect.arrayContaining([
   expect.objectContaining({ type: 'local' }),
 ]);
 
-const WEB_SEARCH = 'www.google.com/search';
-
 describe('BrowserScene', () => {
   describe.each([
     'addBookmark',
@@ -14,64 +12,47 @@ describe('BrowserScene', () => {
     'pinTab',
     'unpinTab',
   ] as const)('%s', (event) => {
-    function expectLogged(
-      page: { dappDomain: string; dappName: string },
-      logged: { dappDomain: string; dappName: string },
-    ) {
-      const scene = new BrowserScene();
-      const emitLog = jest
-        .spyOn(scene, '_emitLog')
-        .mockImplementation(() => undefined);
-
-      scene[event]({ ...page, pinnedTabsAmount: 2 });
-
-      expect(emitLog).toHaveBeenCalledWith(
-        event,
-        [{ ...logged, pinnedTabsAmount: 2 }],
-        logTypes,
-      );
-    }
-
     it.each([
-      // The loaded results page: its title starts with the query.
+      // The loaded results page: its title starts with the typed text.
       [
         'https://www.google.com/search?q=abandon+ability',
         'abandon ability - Google Search',
+        'www.google.com/search',
       ],
-      // A search tab before the page reports its title: the typed text.
-      ['https://www.google.com/search?q=abandon%20ability', 'abandon ability'],
-      // Reopened from history, with `q` after other parameters.
+      // A result opened from that page: the tab has the new address and,
+      // until the page reports its own title, still the previous one.
       [
-        'https://www.google.com/search?client=safari&q=abandon+ability',
+        'https://example.org/wallet-guide?ref=search',
         'abandon ability - Google Search',
+        'example.org/wallet-guide',
       ],
-    ])(
-      'keeps the query of the web search page %p out',
-      (dappDomain, dappName) => {
-        expectLogged(
-          { dappDomain, dappName },
-          { dappDomain: WEB_SEARCH, dappName: WEB_SEARCH },
-        );
-      },
-    );
-
-    it.each([
       [
         'https://app.uniswap.org/#/swap?token=secret',
         'Uniswap',
         'app.uniswap.org',
       ],
-      ['https://www.google.com/', 'Google', 'www.google.com'],
-      // Addresses that would open a web search if typed into the address bar.
       ['about:blank', 'OneKey', 'about:'],
-      ['http://intranet/wiki?page=1', 'Wiki', 'intranet/wiki'],
       ['', 'OneKey', ''],
     ])(
-      'keeps the domain and title of the page %p',
+      'logs the page %p by its domain, without the title %p',
       (dappDomain, dappName, loggedDomain) => {
-        expectLogged(
-          { dappDomain, dappName },
-          { dappDomain: loggedDomain, dappName },
+        const scene = new BrowserScene();
+        const emitLog = jest
+          .spyOn(scene, '_emitLog')
+          .mockImplementation(() => undefined);
+
+        scene[event]({ dappDomain, dappName, pinnedTabsAmount: 2 });
+
+        expect(emitLog).toHaveBeenCalledWith(
+          event,
+          [
+            {
+              dappDomain: loggedDomain,
+              dappName: loggedDomain,
+              pinnedTabsAmount: 2,
+            },
+          ],
+          logTypes,
         );
       },
     );
