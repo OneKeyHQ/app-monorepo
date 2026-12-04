@@ -1,4 +1,3 @@
-/* eslint-disable max-classes-per-file -- The service and local database use separate test doubles. */
 import { EDeviceType } from '@onekeyfe/hd-shared';
 import { Mutex, Semaphore } from 'async-mutex';
 
@@ -51,16 +50,15 @@ jest.mock('@onekeyhq/shared/src/background/backgroundDecorators', () => {
 
 jest.mock('../ServiceBase', () => ({
   __esModule: true,
-  default: class ServiceBaseMock {
-    constructor({ backgroundApi }: { backgroundApi: unknown }) {
-      this.backgroundApi = backgroundApi;
-    }
-
-    backgroundApi: unknown;
-
-    showDialogLoading = jest.fn(async () => undefined);
-
-    hideDialogLoading = jest.fn(async () => undefined);
+  default: function ServiceBaseMock(
+    this: object,
+    { backgroundApi }: { backgroundApi: unknown },
+  ) {
+    Object.assign(this, {
+      backgroundApi,
+      showDialogLoading: jest.fn(async () => undefined),
+      hideDialogLoading: jest.fn(async () => undefined),
+    });
   },
 }));
 
