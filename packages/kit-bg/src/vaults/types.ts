@@ -851,6 +851,8 @@ export interface IBuildDecodedTxParams {
   saveToLocalHistory?: boolean;
   isToContract?: boolean;
   sourceInfo?: IDappSourceInfo;
+  // The new confirm page shows what activating a TRON recipient costs: only it waits for that network lookup.
+  withRecipientActivation?: boolean;
 }
 export type ISendConfirmationPreparation = {
   unsignedTxs: IUnsignedTxPro[];
