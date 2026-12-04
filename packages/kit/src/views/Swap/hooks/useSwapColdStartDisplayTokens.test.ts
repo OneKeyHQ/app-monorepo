@@ -144,6 +144,45 @@ describe('getSwapColdStartDisplayTokensFromGlobalSnapshot', () => {
     clearGlobalSnapshot();
   });
 
+  it('uses canonical XMR and fixed native ETH units in the cached display pair', () => {
+    const xmr = {
+      networkId: 'xmr--0',
+      contractAddress: '',
+      symbol: 'XMR',
+      decimals: 12,
+      isNative: true,
+    };
+    const eth = { ...fromToken, isNative: true };
+    setGlobalSnapshot({
+      [scopedKey(
+        ACCOUNT_SELECTOR_HOME_SCOPE_KEY,
+        CONTEXT_ATOM_COLD_START_CACHE_KEYS.selectedAccountsAtom,
+      )]: { 0: buildHomeSelectedAccount(xmr.networkId) },
+      [scopedKey(
+        SWAP_STORE_SCOPE_KEY,
+        CONTEXT_ATOM_COLD_START_CACHE_KEYS.swapSelectedTokensColdStartContextAtom,
+      )]: {
+        accountKey: 'wallet-1|indexed-account-1|default',
+        networkId: xmr.networkId,
+        swapType: ESwapTabSwitchType.SWAP,
+        updatedAt: 1,
+      },
+      [scopedKey(
+        SWAP_STORE_SCOPE_KEY,
+        CONTEXT_ATOM_COLD_START_CACHE_KEYS.swapSelectFromTokenAtom,
+      )]: { ...xmr, symbol: 'xmr' },
+      [scopedKey(
+        SWAP_STORE_SCOPE_KEY,
+        CONTEXT_ATOM_COLD_START_CACHE_KEYS.swapSelectToTokenAtom,
+      )]: { ...eth, balanceMultiplier: '1' },
+    });
+
+    expect(getSwapColdStartDisplayTokensFromGlobalSnapshot()).toEqual({
+      fromToken: xmr,
+      toToken: eth,
+    });
+  });
+
   it('waits for configuration before creating defaults without a selected-pair cache', () => {
     setGlobalSnapshot({
       [scopedKey(
