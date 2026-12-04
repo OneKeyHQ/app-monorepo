@@ -31,7 +31,6 @@ import { CardTextAction } from './CardTextAction';
 import { getInviteEarningsState } from './getInviteEarningsState';
 import { InviteStatCell as StatCell } from './InviteStatCell';
 import { PartDot } from './PartDot';
-import { REFERRAL_USD_SOURCE_PROPS } from './shared/getRewardSummary';
 import {
   COMPACT_ENTRY_TITLE_PROPS,
   COMPACT_ROW_BLEED_PROPS,
@@ -51,15 +50,11 @@ interface IEarningsLabels {
   nextPayout: string | null;
 }
 
-// Desktop's lead figure, in the wallet currency like every referral amount.
+// Desktop's lead figure. `cumulativeRewards` arrives already converted to the
+// wallet currency, so it is shown as is (no `sourceCurrency`).
 function LeadAmount({ amount }: { amount: string }) {
   return (
-    <Currency
-      {...REFERRAL_USD_SOURCE_PROPS}
-      size="$heading4xl"
-      numberOfLines={1}
-      flexShrink={1}
-    >
+    <Currency size="$heading4xl" numberOfLines={1} flexShrink={1}>
       {amount}
     </Currency>
   );
@@ -228,11 +223,7 @@ function DesktopEarnings({
           label={labels.distributed}
           minWidth="$16"
         >
-          <Currency
-            {...REFERRAL_USD_SOURCE_PROPS}
-            size="$headingMd"
-            numberOfLines={1}
-          >
+          <Currency size="$headingMd" numberOfLines={1}>
             {earnings.distributed}
           </Currency>
         </StatCell>
@@ -241,11 +232,7 @@ function DesktopEarnings({
           label={labels.undistributed}
           minWidth="$16"
         >
-          <Currency
-            {...REFERRAL_USD_SOURCE_PROPS}
-            size="$headingMd"
-            numberOfLines={1}
-          >
+          <Currency size="$headingMd" numberOfLines={1}>
             {earnings.undistributed}
           </Currency>
         </StatCell>
@@ -300,12 +287,7 @@ function CompactEarnings({
           <SizableText size="$bodyMd" color="$textSubdued">
             {labels.cumulative}
           </SizableText>
-          <Currency
-            {...REFERRAL_USD_SOURCE_PROPS}
-            size="$heading3xl"
-            numberOfLines={1}
-            pt="$1"
-          >
+          <Currency size="$heading3xl" numberOfLines={1} pt="$1">
             {earnings.cumulative}
           </Currency>
         </YStack>
@@ -323,11 +305,7 @@ function CompactEarnings({
           leading={<PartDot color="$iconSuccess" />}
           label={labels.distributed}
         >
-          <Currency
-            {...REFERRAL_USD_SOURCE_PROPS}
-            size="$bodyMdMedium"
-            numberOfLines={1}
-          >
+          <Currency size="$bodyMdMedium" numberOfLines={1}>
             {earnings.distributed}
           </Currency>
         </CompactFieldRow>
@@ -337,11 +315,7 @@ function CompactEarnings({
           label={labels.undistributed}
           hint={labels.nextPayout}
         >
-          <Currency
-            {...REFERRAL_USD_SOURCE_PROPS}
-            size="$bodyMdMedium"
-            numberOfLines={1}
-          >
+          <Currency size="$bodyMdMedium" numberOfLines={1}>
             {earnings.undistributed}
           </Currency>
         </CompactFieldRow>
