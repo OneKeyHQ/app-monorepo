@@ -8,6 +8,7 @@ import {
   TRON_MAX_FEE_LIMIT,
 } from '@onekeyhq/shared/src/consts/chainConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { isProtocolV2ProductType } from '@onekeyhq/shared/src/utils/hardwareDeviceTypes';
 
 import type { IDeviceType } from '@onekeyfe/hd-core';
 import type { Types } from 'tronweb';
@@ -24,16 +25,39 @@ const FEE_LIMIT_ENERGY_MARGIN = 1.2;
 const FALLBACK_ENERGY_BASE = 30_000;
 const FALLBACK_ENERGY_PER_TRANSFER = 160_000;
 
-// Firmware of the Classic line takes at most this many bytes of contract
-// call data (TronTriggerSmartContract.data max_size) and answers a longer
-// call with "bytes overflow".
+// Firmware of Classic, Classic 1S and Classic Pure takes at most this many
+// bytes of contract call data (TronTriggerSmartContract.data max_size) and
+// answers a longer call with "bytes overflow". Their protocol sends a message
+// in small packets, so the limit is the same over USB and Bluetooth.
 const CLASSIC_MAX_CALL_DATA_BYTES = 2048;
 const CLASSIC_DEVICE_TYPES = new Set<IDeviceType>([
   EDeviceType.Classic,
   EDeviceType.Classic1s,
   EDeviceType.ClassicPure,
-  EDeviceType.Mini,
 ]);
+
+// Mini firmware accepts the same 2048 bytes but packs the contract call into
+// a 1024-byte buffer without checking its end (pack_contract in
+// legacy/firmware/tron.c). The buffer holds the owner and contract address
+// fields (23 bytes each), the header of the data field (3), the call data
+// and, when TRX goes along, the call value field (up to 11). Longer call data
+// is written past the buffer, so a few bytes at its end stay unused.
+const MINI_CONTRACT_BUFFER_BYTES = 1024;
+const MINI_CONTRACT_FIELDS_BYTES = 49;
+const MINI_CALL_VALUE_FIELD_BYTES = 11;
+const MINI_BUFFER_HEADROOM_BYTES = 8;
+
+// Pro 2 and Neo take a message as one frame. A frame holds at most 4200
+// bytes over USB and 2048 over Bluetooth (PROTOCOL_V2_FRAME_MAX_BYTES and
+// PROTOCOL_V2_BLE_FRAME_MAX_BYTES of @onekeyfe/hd-transport), and the SDK
+// refuses a larger one with "Protocol V2 frame too large for transport".
+const PROTOCOL_V2_USB_FRAME_MAX_BYTES = 4200;
+const PROTOCOL_V2_BLE_FRAME_MAX_BYTES = 2048;
+// What a TronSignTx frame carries around the call data: frame header, path,
+// block reference, expiration, timestamp, fee limit, contract address and
+// call value. 111 to 116 bytes as the SDK encodes a bulk send, 130 with the
+// longest path, fee limit and call value.
+const PROTOCOL_V2_SIGN_TX_FRAME_OVERHEAD_BYTES = 144;
 
 const ABI_SELECTOR_BYTES = 4;
 const ABI_WORD_BYTES = 32;
@@ -66,16 +90,54 @@ export function getTronBulkSendFeeLimit({
   ).toNumber();
 }
 
-// Recipients that fit the call data a Classic device signs.
+// Call data the signing device takes, undefined when it sets no limit below
+// the chain limit.
+function getDeviceMaxCallDataBytes({
+  deviceType,
+  isDeviceOnUsb,
+  isNativeToken,
+}: {
+  deviceType: IDeviceType | undefined;
+  isDeviceOnUsb: boolean;
+  isNativeToken: boolean;
+}): number | undefined {
+  if (!deviceType) {
+    return undefined;
+  }
+  if (CLASSIC_DEVICE_TYPES.has(deviceType)) {
+    return CLASSIC_MAX_CALL_DATA_BYTES;
+  }
+  if (deviceType === EDeviceType.Mini) {
+    return (
+      MINI_CONTRACT_BUFFER_BYTES -
+      MINI_CONTRACT_FIELDS_BYTES -
+      (isNativeToken ? MINI_CALL_VALUE_FIELD_BYTES : 0) -
+      MINI_BUFFER_HEADROOM_BYTES
+    );
+  }
+  if (isProtocolV2ProductType(deviceType)) {
+    return (
+      (isDeviceOnUsb
+        ? PROTOCOL_V2_USB_FRAME_MAX_BYTES
+        : PROTOCOL_V2_BLE_FRAME_MAX_BYTES) -
+      PROTOCOL_V2_SIGN_TX_FRAME_OVERHEAD_BYTES
+    );
+  }
+  return undefined;
+}
+
+// Recipients whose call data fits the given size.
 // sendTRC20(address,(address,uint256)[]): 100 + 64n bytes
 // sendTRC20SameAmount(address,address[],uint256): 132 + 32n bytes
 // sendTRX((address,uint256)[]): 68 + 64n bytes
 // sendTRXSameAmount(address[],uint256): 100 + 32n bytes
 // The ViaContract variants take the same arguments.
-function getClassicMaxTransfersPerTx({
+function getMaxTransfersOfCallData({
+  maxCallDataBytes,
   isNativeToken,
   isSameAmount,
 }: {
+  maxCallDataBytes: number;
   isNativeToken: boolean;
   isSameAmount: boolean;
 }): number {
@@ -83,9 +145,7 @@ function getClassicMaxTransfersPerTx({
   const headWords = 2 + (isNativeToken ? 0 : 1) + (isSameAmount ? 1 : 0);
   const bytesPerTransfer = isSameAmount ? ABI_WORD_BYTES : ABI_WORD_BYTES * 2;
   return Math.floor(
-    (CLASSIC_MAX_CALL_DATA_BYTES -
-      ABI_SELECTOR_BYTES -
-      headWords * ABI_WORD_BYTES) /
+    (maxCallDataBytes - ABI_SELECTOR_BYTES - headWords * ABI_WORD_BYTES) /
       bytesPerTransfer,
   );
 }
@@ -95,18 +155,28 @@ function getClassicMaxTransfersPerTx({
 export function getTronBulkSendMaxTransfersPerTx({
   maxTransfersPerTx,
   deviceType,
+  isDeviceOnUsb = false,
   isNativeToken,
   isSameAmount,
 }: {
   maxTransfersPerTx: number | undefined;
   deviceType: IDeviceType | undefined;
+  // Whether a Pro 2 or Neo signs over USB. Unknown counts as Bluetooth, the
+  // link that takes less.
+  isDeviceOnUsb?: boolean;
   isNativeToken: boolean;
   isSameAmount: boolean;
 }): number | undefined {
-  if (!deviceType || !CLASSIC_DEVICE_TYPES.has(deviceType)) {
+  const maxCallDataBytes = getDeviceMaxCallDataBytes({
+    deviceType,
+    isDeviceOnUsb,
+    isNativeToken,
+  });
+  if (maxCallDataBytes === undefined) {
     return maxTransfersPerTx;
   }
-  const deviceMax = getClassicMaxTransfersPerTx({
+  const deviceMax = getMaxTransfersOfCallData({
+    maxCallDataBytes,
     isNativeToken,
     isSameAmount,
   });

@@ -1,4 +1,10 @@
+import { readFileSync } from 'fs';
+
 import { EDeviceType } from '@onekeyfe/hd-shared';
+import HardwareTransport, {
+  PROTOCOL_V2_BLE_FRAME_MAX_BYTES,
+  PROTOCOL_V2_FRAME_MAX_BYTES,
+} from '@onekeyfe/hd-transport';
 import TronWeb from 'tronweb';
 
 import {
@@ -85,28 +91,31 @@ describe('getTronBulkSendFeeLimit', () => {
 describe('getTronBulkSendMaxTransfersPerTx', () => {
   const token = { isNativeToken: false };
   const native = { isNativeToken: true };
+  const limitsOf = (
+    args: Omit<
+      Parameters<typeof getTronBulkSendMaxTransfersPerTx>[0],
+      'isNativeToken' | 'isSameAmount'
+    >,
+  ) =>
+    [token, native].flatMap((asset) =>
+      [false, true].map((isSameAmount) =>
+        getTronBulkSendMaxTransfersPerTx({ ...args, ...asset, isSameAmount }),
+      ),
+    );
 
-  it.each([
-    [EDeviceType.Pro],
-    [EDeviceType.Pro2],
-    [EDeviceType.Touch],
-    [undefined],
-  ])('keeps the chain limit for %s', (deviceType) => {
-    expect(
-      getTronBulkSendMaxTransfersPerTx({
-        maxTransfersPerTx: 50,
-        deviceType,
-        ...token,
-        isSameAmount: false,
-      }),
-    ).toBe(50);
-  });
+  it.each([[EDeviceType.Pro], [EDeviceType.Touch], [undefined]])(
+    'keeps the chain limit for %s',
+    (deviceType) => {
+      expect(limitsOf({ maxTransfersPerTx: 50, deviceType })).toEqual([
+        50, 50, 50, 50,
+      ]);
+    },
+  );
 
   it.each([
     [EDeviceType.Classic],
     [EDeviceType.Classic1s],
     [EDeviceType.ClassicPure],
-    [EDeviceType.Mini],
   ])('fits the call data %s signs', (deviceType) => {
     // 100 + 64n and 68 + 64n bytes within 2048
     expect(
@@ -147,6 +156,117 @@ describe('getTronBulkSendMaxTransfersPerTx', () => {
         isSameAmount: true,
       }),
     ).toBe(50);
+  });
+
+  it('keeps the call a Mini packs inside its 1024-byte buffer', () => {
+    // The buffer also holds 49 bytes of other fields and, with TRX, up to 11
+    // bytes of call value
+    const limits = limitsOf({
+      maxTransfersPerTx: 50,
+      deviceType: EDeviceType.Mini,
+    }) as number[];
+    expect(limits).toEqual([13, 26, 13, 26]);
+
+    const callDataBytes = [
+      100 + 64 * limits[0],
+      132 + 32 * limits[1],
+      68 + 64 * limits[2],
+      100 + 32 * limits[3],
+    ];
+    expect(Math.max(...callDataBytes.slice(0, 2)) + 49).toBeLessThan(1024);
+    expect(Math.max(...callDataBytes.slice(2)) + 49 + 11).toBeLessThan(1024);
+  });
+
+  it.each([[EDeviceType.Pro2], [EDeviceType.Neo]])(
+    'fits a Bluetooth frame for %s unless it is known to be on USB',
+    (deviceType) => {
+      // OK-68314: 50 recipients of different amounts make a 3411-byte frame,
+      // which the SDK refuses over Bluetooth
+      expect(limitsOf({ maxTransfersPerTx: 50, deviceType })).toEqual([
+        28, 50, 28, 50,
+      ]);
+      expect(
+        limitsOf({ maxTransfersPerTx: 50, deviceType, isDeviceOnUsb: false }),
+      ).toEqual([28, 50, 28, 50]);
+      expect(
+        limitsOf({ maxTransfersPerTx: 50, deviceType, isDeviceOnUsb: true }),
+      ).toEqual([50, 50, 50, 50]);
+    },
+  );
+
+  it('fits a USB frame for a Pro 2 when the chain allows more', () => {
+    expect(
+      limitsOf({
+        maxTransfersPerTx: 200,
+        deviceType: EDeviceType.Pro2,
+        isDeviceOnUsb: true,
+      }),
+    ).toEqual([61, 122, 62, 123]);
+    expect(
+      limitsOf({ maxTransfersPerTx: 200, deviceType: EDeviceType.Pro2 }),
+    ).toEqual([28, 55, 28, 56]);
+  });
+
+  it('keeps the largest frame the SDK builds within what the link takes', () => {
+    const schema = HardwareTransport.parseConfigure(
+      readFileSync(
+        require.resolve('@onekeyfe/hd-transport/messages-protocol-v2.json'),
+        'utf8',
+      ),
+    );
+    const hardened = 0x80_00_00_00;
+    // The longest path, fee limit and call value a tx can carry
+    const frameBytesOf = (callDataBytes: number, isNativeToken: boolean) =>
+      HardwareTransport.ProtocolV2.encodeFrame(
+        { protocolV1: schema, protocolV2: schema },
+        'TronSignTx',
+        {
+          address_n: [
+            hardened + 44,
+            hardened + 195,
+            0xff_ff_ff_ff,
+            0xff_ff_ff_ff,
+            0xff_ff_ff_ff,
+          ],
+          ref_block_bytes: '55a1',
+          ref_block_hash: '57f424a5a67c48c1',
+          expiration: 1_796_358_330_000,
+          timestamp: 1_796_357_670_645,
+          fee_limit: TRON_MAX_FEE_LIMIT,
+          contract: {
+            trigger_smart_contract: {
+              contract_address: 'TESTqS24yjoT4XeWcCyM3WwXCLUMXpsd1Y',
+              data: 'ab'.repeat(callDataBytes),
+              ...(isNativeToken ? { call_value: '9223372036854775807' } : null),
+            },
+          },
+        },
+        { seq: 1 },
+      ).length;
+
+    const frameBytes = (isDeviceOnUsb: boolean) => {
+      const limits = limitsOf({
+        maxTransfersPerTx: 200,
+        deviceType: EDeviceType.Pro2,
+        isDeviceOnUsb,
+      }) as number[];
+      return [
+        frameBytesOf(100 + 64 * limits[0], false),
+        frameBytesOf(132 + 32 * limits[1], false),
+        frameBytesOf(68 + 64 * limits[2], true),
+        frameBytesOf(100 + 32 * limits[3], true),
+      ];
+    };
+    expect(Math.max(...frameBytes(false))).toBeLessThanOrEqual(
+      PROTOCOL_V2_BLE_FRAME_MAX_BYTES,
+    );
+    expect(Math.max(...frameBytes(true))).toBeLessThanOrEqual(
+      PROTOCOL_V2_FRAME_MAX_BYTES,
+    );
+    // The frame that failed: sendTRC20 to 50 recipients
+    expect(frameBytesOf(100 + 64 * 50, false)).toBeGreaterThan(
+      PROTOCOL_V2_BLE_FRAME_MAX_BYTES,
+    );
   });
 
   it('applies the device limit when the vault sets none', () => {

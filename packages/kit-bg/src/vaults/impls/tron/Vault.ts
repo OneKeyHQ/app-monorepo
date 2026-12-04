@@ -26,12 +26,14 @@ import {
   OneKeyLocalError,
 } from '@onekeyhq/shared/src/errors';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import bulkSendUtils from '@onekeyhq/shared/src/utils/bulkSendUtils';
 import chainResourceUtils from '@onekeyhq/shared/src/utils/chainResourceUtils';
 import chainValueUtils from '@onekeyhq/shared/src/utils/chainValueUtils';
 import contractUtils from '@onekeyhq/shared/src/utils/contractUtils';
 import { calculateFeeForSend } from '@onekeyhq/shared/src/utils/feeUtils';
+import { isProtocolV2ProductType } from '@onekeyhq/shared/src/utils/hardwareDeviceTypes';
 import { toBigIntHex } from '@onekeyhq/shared/src/utils/numberUtils';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
@@ -85,6 +87,7 @@ import { KeyringImported } from './KeyringImported';
 import { KeyringWatching } from './KeyringWatching';
 import { KeyringQr } from './KeytringQr';
 
+import type { IDBDevice } from '../../../dbs/local/types';
 import type { IKeyringMap } from '../../base/VaultBase';
 import type {
   ESignedTxBroadcastStatus,
@@ -464,8 +467,35 @@ export default class Vault extends VaultBase {
     return getTronBulkSendMaxTransfersPerTx({
       maxTransfersPerTx: bulkSendMaxTransfersPerTx,
       deviceType: device?.deviceType,
+      isDeviceOnUsb:
+        device && isProtocolV2ProductType(device.deviceType)
+          ? await this._isProtocolV2DeviceOnUsb(device)
+          : false,
       ...params,
     });
+  }
+
+  // The link a Pro 2 or Neo signs over decides how large a tx it takes.
+  // Mobile only has Bluetooth; the extension, the web app and Linux desktop
+  // only USB. Desktop on macOS and Windows picks per hardware call: USB when
+  // the device is plugged in, Bluetooth otherwise. This asks what that pick
+  // asks, and counts a device it cannot find on USB as on Bluetooth.
+  private async _isProtocolV2DeviceOnUsb(device: IDBDevice): Promise<boolean> {
+    if (platformEnv.isNative) {
+      return false;
+    }
+    if (!platformEnv.isSupportDesktopBle) {
+      return true;
+    }
+    try {
+      return await this.backgroundApi.serviceHardware.connectionManager.detectUSBDeviceAvailability(
+        device.connectId,
+        'V2',
+      );
+    } catch (e) {
+      console.error('detect device on USB ERROR:', e);
+      return false;
+    }
   }
 
   private _energyPriceCache:
