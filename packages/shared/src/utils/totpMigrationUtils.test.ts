@@ -76,6 +76,15 @@ describe('totpMigrationUtils', () => {
       'otpauth://totp/Example:user?secret=JBSWY3DPEHPK3PXP&algorithm=MD5',
     );
     expect(md5Res).toMatchObject({ ok: false, code: 'unsupported_entry' });
+
+    // Firmware requires 10..128 byte secrets ("JBSWY3DP" decodes to only 5 bytes).
+    const shortSecretRes = parseTotpMigrationQr(
+      'otpauth://totp/Example:user?secret=JBSWY3DP',
+    );
+    expect(shortSecretRes).toMatchObject({
+      ok: false,
+      code: 'unsupported_entry',
+    });
   });
 
   it('round-trips Google Authenticator migration QR while preserving duplicate entries (no deduplication)', () => {

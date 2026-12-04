@@ -185,6 +185,9 @@ function useAuthenticatorCopy() {
           : `Writing current UTC time to ${deviceName}. Please wait.`,
       importedSuccessTitle: (count: number) =>
         isZh ? `已导入 ${count} 个账户` : `Imported ${count} accounts`,
+      importedPartialNotice: isZh
+        ? '写入过程中设备反馈部分结果不确定，请在设备上核对已保存的账户列表。'
+        : 'Some entries returned an uncertain write status. Please check the saved account list on your device.',
       syncTimeSuccessTitle: isZh ? '时间已同步' : 'Time Synced',
       syncTimeSuccessDesc: isZh
         ? '设备时间已更新，可返回身份验证器查看最新验证码。'
@@ -341,12 +344,8 @@ function DeviceAuthenticatorModalContent() {
         backgroundApiProxy.serviceHardware.getDeviceTotpStatus(params),
       importDeviceTotpAccounts: (params) =>
         backgroundApiProxy.serviceHardware.importDeviceTotpAccounts(params),
-      authorizeDeviceTotpExport: (params) =>
-        backgroundApiProxy.serviceHardware.authorizeDeviceTotpExport(params),
-      fetchDeviceTotpExportSecrets: (params) =>
-        backgroundApiProxy.serviceHardware.fetchDeviceTotpExportSecrets(params),
-      closeDeviceTotpExportSession: (params) =>
-        backgroundApiProxy.serviceHardware.closeDeviceTotpExportSession(params),
+      exportDeviceTotpAccounts: (params) =>
+        backgroundApiProxy.serviceHardware.exportDeviceTotpAccounts(params),
       syncDeviceTime: (params) =>
         backgroundApiProxy.serviceHardware.syncDeviceTime(params),
       getDeviceTime: (params) =>
@@ -555,7 +554,14 @@ function DeviceAuthenticatorModalContent() {
         );
       }
 
-      case 'import_success':
+      case 'import_success': {
+        const quotaText = copy.usedQuota(
+          state.importResult?.usedCount ?? usedCount,
+          state.importResult?.maxCount ?? maxCount,
+        );
+        const descText = state.importResult?.nextUnknown
+          ? `${quotaText}\n\n${copy.importedPartialNotice}`
+          : quotaText;
         return (
           <Empty
             icon="CheckRadioSolid"
@@ -563,13 +569,11 @@ function DeviceAuthenticatorModalContent() {
             title={copy.importedSuccessTitle(
               state.importResult?.importedCount ?? 0,
             )}
-            description={copy.usedQuota(
-              state.importResult?.usedCount ?? usedCount,
-              state.importResult?.maxCount ?? maxCount,
-            )}
+            description={descText}
             flex={1}
           />
         );
+      }
 
       case 'export_select':
         return (

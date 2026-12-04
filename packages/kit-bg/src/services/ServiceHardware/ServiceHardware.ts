@@ -161,8 +161,7 @@ import type {
   IHardwareTotpSdkBridge,
   ITotpAccountImportPayload,
   ITotpDeviceStatus,
-  ITotpExportAuthorizeResult,
-  ITotpExportSecretsResult,
+  ITotpExportResult,
   ITotpImportResult,
 } from './ServiceHardwareTotpManager';
 import type { IDBDevice, IDBDeviceSettings } from '../../dbs/local/types';
@@ -4228,69 +4227,29 @@ class ServiceHardware extends ServiceBase {
   @backgroundMethod()
   async importDeviceTotpAccounts({
     connectId,
-    requestId,
     accounts,
     timeoutMs,
   }: {
     connectId: string;
-    requestId?: string;
     accounts: ITotpAccountImportPayload[];
     timeoutMs?: number;
   }): Promise<ITotpImportResult> {
     return this.getTotpManager().importTotpAccounts({
       connectId,
-      requestId,
       accounts,
       timeoutMs,
     });
   }
 
   @backgroundMethod()
-  async authorizeDeviceTotpExport({
+  async exportDeviceTotpAccounts({
     connectId,
     timeoutMs,
   }: {
     connectId: string;
     timeoutMs?: number;
-  }): Promise<ITotpExportAuthorizeResult> {
-    return this.getTotpManager().authorizeTotpExport({ connectId, timeoutMs });
-  }
-
-  @backgroundMethod()
-  async fetchDeviceTotpExportSecrets({
-    connectId,
-    sessionId,
-    recordIds,
-    timeoutMs,
-  }: {
-    connectId: string;
-    sessionId: string;
-    recordIds: number[];
-    timeoutMs?: number;
-  }): Promise<ITotpExportSecretsResult> {
-    return this.getTotpManager().fetchTotpExportSecrets({
-      connectId,
-      sessionId,
-      recordIds,
-      timeoutMs,
-    });
-  }
-
-  @backgroundMethod()
-  async closeDeviceTotpExportSession({
-    connectId,
-    sessionId,
-    timeoutMs,
-  }: {
-    connectId: string;
-    sessionId: string;
-    timeoutMs?: number;
-  }): Promise<void> {
-    return this.getTotpManager().closeTotpExportSession({
-      connectId,
-      sessionId,
-      timeoutMs,
-    });
+  }): Promise<ITotpExportResult> {
+    return this.getTotpManager().exportTotpAccounts({ connectId, timeoutMs });
   }
 
   @backgroundMethod()

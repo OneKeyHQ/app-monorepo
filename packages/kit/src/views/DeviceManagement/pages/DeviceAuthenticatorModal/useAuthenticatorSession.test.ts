@@ -13,9 +13,17 @@ import {
   parseTotpMigrationQr,
 } from '@onekeyhq/shared/src/utils/totpMigrationUtils';
 
-import { useAuthenticatorSession } from './useAuthenticatorSession';
+import {
+  EXPORT_SESSION_TTL_MS,
+  useAuthenticatorSession,
+} from './useAuthenticatorSession';
 
 import type { IAuthenticatorHardwareClient } from './useAuthenticatorSession';
+
+const SECRET_HEX_A = '11223344556677889900';
+const SECRET_HEX_B = '5566778899aabbccdde0';
+const SECRET_HEX_C = '99aabbccddeeff001122';
+const SECRET_HEX_HELLO = '48656c6c6f21deadbeef';
 
 function createMockClient(overrides?: Partial<IAuthenticatorHardwareClient>) {
   return {
@@ -27,70 +35,53 @@ function createMockClient(overrides?: Partial<IAuthenticatorHardwareClient>) {
       maxCount: 50,
       remainingCount: 3,
       isFull: false,
-      timeSynced: true,
     })),
     importDeviceTotpAccounts: jest.fn<
       ReturnType<IAuthenticatorHardwareClient['importDeviceTotpAccounts']>,
       Parameters<IAuthenticatorHardwareClient['importDeviceTotpAccounts']>
-    >(async ({ accounts, requestId }) => ({
+    >(async ({ accounts }) => ({
       importedCount: accounts.length,
+      nextUnknown: false,
       usedCount: 47 + accounts.length,
       maxCount: 50,
-      requestId: requestId ?? 'req-1',
+      batchId: 1,
     })),
-    authorizeDeviceTotpExport: jest.fn<
-      ReturnType<IAuthenticatorHardwareClient['authorizeDeviceTotpExport']>,
-      Parameters<IAuthenticatorHardwareClient['authorizeDeviceTotpExport']>
+    exportDeviceTotpAccounts: jest.fn<
+      ReturnType<IAuthenticatorHardwareClient['exportDeviceTotpAccounts']>,
+      Parameters<IAuthenticatorHardwareClient['exportDeviceTotpAccounts']>
     >(async () => ({
-      sessionId: 'aabbccdd11223344',
-      expiresInMs: 60_000,
-      expiresAt: Date.now() + 60_000,
+      total: 3,
+      batchId: 2,
       accounts: [
         {
-          recordId: 101,
+          recordId: 0,
           issuer: 'Google',
           account: 'work@example.com',
+          secretHex: SECRET_HEX_A,
           algorithm: 'SHA1' as const,
           digits: 6 as const,
           period: 30,
         },
         {
-          recordId: 102,
+          recordId: 1,
           issuer: 'Google',
           account: 'work@example.com',
+          secretHex: SECRET_HEX_HELLO,
           algorithm: 'SHA1' as const,
           digits: 6 as const,
           period: 30,
         },
         {
-          recordId: 103,
+          recordId: 2,
           issuer: 'Slack',
           account: 'team@example.com',
+          secretHex: SECRET_HEX_C,
           algorithm: 'SHA1' as const,
           digits: 6 as const,
           period: 30,
         },
       ],
     })),
-    fetchDeviceTotpExportSecrets: jest.fn<
-      ReturnType<IAuthenticatorHardwareClient['fetchDeviceTotpExportSecrets']>,
-      Parameters<IAuthenticatorHardwareClient['fetchDeviceTotpExportSecrets']>
-    >(async ({ sessionId, recordIds }) => ({
-      sessionId,
-      accounts: recordIds.map((id) => ({
-        recordId: id,
-        issuer: id === 103 ? 'Slack' : 'Google',
-        account: id === 103 ? 'team@example.com' : 'work@example.com',
-        secretHex: '48656c6c6f21deadbeef',
-        algorithm: 'SHA1' as const,
-        digits: 6 as const,
-        period: 30,
-      })),
-    })),
-    closeDeviceTotpExportSession: jest.fn<
-      ReturnType<IAuthenticatorHardwareClient['closeDeviceTotpExportSession']>,
-      Parameters<IAuthenticatorHardwareClient['closeDeviceTotpExportSession']>
-    >(async () => undefined),
     syncDeviceTime: jest.fn<
       ReturnType<IAuthenticatorHardwareClient['syncDeviceTime']>,
       Parameters<IAuthenticatorHardwareClient['syncDeviceTime']>
@@ -163,28 +154,28 @@ describe('useAuthenticatorSession', () => {
 
     const threeAccountsQr = encodeGoogleAuthenticatorMigrationUri([
       {
-        recordId: 1,
+        recordId: 0,
         issuer: 'A',
         account: '1@test.com',
-        secretHex: '11223344',
+        secretHex: SECRET_HEX_A,
+        algorithm: 'SHA1',
+        digits: 6,
+        period: 30,
+      },
+      {
+        recordId: 1,
+        issuer: 'B',
+        account: '2@test.com',
+        secretHex: SECRET_HEX_B,
         algorithm: 'SHA1',
         digits: 6,
         period: 30,
       },
       {
         recordId: 2,
-        issuer: 'B',
-        account: '2@test.com',
-        secretHex: '55667788',
-        algorithm: 'SHA1',
-        digits: 6,
-        period: 30,
-      },
-      {
-        recordId: 3,
         issuer: 'C',
         account: '3@test.com',
-        secretHex: '99aabbcc',
+        secretHex: SECRET_HEX_C,
         algorithm: 'SHA1',
         digits: 6,
         period: 30,
@@ -220,28 +211,28 @@ describe('useAuthenticatorSession', () => {
 
     const dupBatchQr = encodeGoogleAuthenticatorMigrationUri([
       {
+        recordId: 0,
+        issuer: 'Google',
+        account: 'work@example.com',
+        secretHex: SECRET_HEX_A,
+        algorithm: 'SHA1',
+        digits: 6,
+        period: 30,
+      },
+      {
         recordId: 1,
         issuer: 'Google',
         account: 'work@example.com',
-        secretHex: '11223344',
+        secretHex: SECRET_HEX_A,
         algorithm: 'SHA1',
         digits: 6,
         period: 30,
       },
       {
         recordId: 2,
-        issuer: 'Google',
-        account: 'work@example.com',
-        secretHex: '11223344',
-        algorithm: 'SHA1',
-        digits: 6,
-        period: 30,
-      },
-      {
-        recordId: 3,
         issuer: 'GitHub',
         account: 'alex-dev',
-        secretHex: '55667788',
+        secretHex: SECRET_HEX_B,
         algorithm: 'SHA256',
         digits: 8,
         period: 30,
@@ -272,7 +263,7 @@ describe('useAuthenticatorSession', () => {
     expect(Array.from(firstSecretBytesRef).every((b) => b === 0)).toBe(true);
   });
 
-  it('runs two-stage export: fetches strictly selected recordId, generates valid static QR, and wipes on app background', async () => {
+  it('exports via TotpExport, encodes strictly selected recordId into a valid static QR, and wipes on app background', async () => {
     let appStateListener: ((state: string) => void) | undefined;
     const originalAddEventListener = AppState.addEventListener;
     (AppState as unknown as { addEventListener: jest.Mock }).addEventListener =
@@ -290,34 +281,35 @@ describe('useAuthenticatorSession', () => {
         expect(result.current.state.status?.usedCount).toBe(47),
       );
 
-      // Before export authorization, zero metadata read occurred
-      expect(client.authorizeDeviceTotpExport).not.toHaveBeenCalled();
-      expect(client.fetchDeviceTotpExportSecrets).not.toHaveBeenCalled();
+      // Before user initiates export, zero export call occurred
+      expect(client.exportDeviceTotpAccounts).not.toHaveBeenCalled();
 
       await act(async () => {
         await result.current.actions.startExportFlow();
       });
+      expect(client.exportDeviceTotpAccounts).toHaveBeenCalledWith({
+        connectId: 'pro2-1',
+      });
       expect(result.current.state.step).toBe('export_select');
       expect(result.current.state.exportAccounts).toHaveLength(3);
+      // Rendered state holds metadata only (no secretHex property)
+      expect(
+        'secretHex' in (result.current.state.exportAccounts[0] as object),
+      ).toBe(false);
 
-      // Select only recordId 102 (one of two duplicate-named entries)
+      // Select only recordId 1 (one of two duplicate-named entries)
       act(() => {
-        result.current.actions.toggleExportAccount(102);
+        result.current.actions.toggleExportAccount(1);
       });
-      expect(result.current.state.selectedExportRecordIds).toEqual([102]);
+      expect(result.current.state.selectedExportRecordIds).toEqual([1]);
 
       await act(async () => {
         await result.current.actions.generateExportQr();
       });
-      expect(client.fetchDeviceTotpExportSecrets).toHaveBeenCalledWith({
-        connectId: 'pro2-1',
-        sessionId: 'aabbccdd11223344',
-        recordIds: [102],
-      });
       expect(result.current.state.step).toBe('export_qr');
       expect(result.current.state.exportQrUri).toBeTruthy();
 
-      // Verify generated QR URI decodes cleanly back to the selected account
+      // Verify generated QR URI decodes cleanly back to the selected account only
       const decoded = parseTotpMigrationQr(result.current.state.exportQrUri!);
       expect(decoded.ok).toBe(true);
       if (decoded.ok) {
@@ -325,21 +317,18 @@ describe('useAuthenticatorSession', () => {
         expect(decoded.accounts[0]).toMatchObject({
           issuer: 'Google',
           account: 'work@example.com',
-          secretHex: '48656c6c6f21deadbeef',
+          secretHex: SECRET_HEX_HELLO,
         });
       }
 
-      // Moving app to background immediately wipes export QR and closes hardware session
+      // Moving app to background immediately wipes export QR and transient secret session
       act(() => {
         appStateListener?.('background');
       });
       expect(result.current.state.exportQrUri).toBeNull();
-      expect(result.current.state.exportSessionId).toBeNull();
+      expect(result.current.state.exportSessionActive).toBe(false);
+      expect(result.current.state.exportAccounts).toHaveLength(0);
       expect(result.current.state.step).toBe('home');
-      expect(client.closeDeviceTotpExportSession).toHaveBeenCalledWith({
-        connectId: 'pro2-1',
-        sessionId: 'aabbccdd11223344',
-      });
     } finally {
       (
         AppState as unknown as {
@@ -387,26 +376,24 @@ describe('useAuthenticatorSession', () => {
     await waitFor(() => {
       expect(result.current.state.step).toBe('error');
       expect(result.current.state.errorInfo?.kind).toBe('disconnected');
-      expect(result.current.state.exportSessionId).toBeNull();
+      expect(result.current.state.exportSessionActive).toBe(false);
     });
   });
 
-  it('ignores stale async export authorization after cancel and closes the orphaned remote session', async () => {
-    let resolveAuth:
+  it('ignores stale async export responses after cancel and wipes late-arriving secrets', async () => {
+    let resolveExport:
       | ((
           val: Awaited<
-            ReturnType<
-              IAuthenticatorHardwareClient['authorizeDeviceTotpExport']
-            >
+            ReturnType<IAuthenticatorHardwareClient['exportDeviceTotpAccounts']>
           >,
         ) => void)
       | undefined;
 
     const client = createMockClient({
-      authorizeDeviceTotpExport: jest.fn(
+      exportDeviceTotpAccounts: jest.fn(
         () =>
           new Promise((resolve) => {
-            resolveAuth = resolve;
+            resolveExport = resolve;
           }),
       ),
     });
@@ -428,33 +415,29 @@ describe('useAuthenticatorSession', () => {
     expect(result.current.state.step).toBe('home');
     expect(client.cancel).toHaveBeenCalledWith('pro2-1');
 
+    const lateRecord = {
+      recordId: 0,
+      issuer: 'Google',
+      account: 'stale@example.com',
+      secretHex: SECRET_HEX_HELLO,
+      algorithm: 'SHA1' as const,
+      digits: 6 as const,
+      period: 30,
+    };
+
     // Late hardware response arrives after cancellation
     await act(async () => {
-      resolveAuth?.({
-        sessionId: 'stale-session-999',
-        expiresInMs: 60_000,
-        expiresAt: Date.now() + 60_000,
-        accounts: [
-          {
-            recordId: 1,
-            issuer: 'Google',
-            account: 'stale@example.com',
-            algorithm: 'SHA1',
-            digits: 6,
-            period: 30,
-          },
-        ],
+      resolveExport?.({
+        total: 1,
+        batchId: 9,
+        accounts: [lateRecord],
       });
       await startPromise;
     });
 
-    // UI remains safely on home and orphaned remote export session is closed
     expect(result.current.state.step).toBe('home');
-    expect(result.current.state.exportSessionId).toBeNull();
-    expect(client.closeDeviceTotpExportSession).toHaveBeenCalledWith({
-      connectId: 'pro2-1',
-      sessionId: 'stale-session-999',
-    });
+    expect(result.current.state.exportSessionActive).toBe(false);
+    expect(lateRecord.secretHex).toBe('');
   });
 
   it('reads cold-boot BLE RTC state via getDeviceTime and updates hasSynced after manual sync', async () => {
@@ -482,44 +465,11 @@ describe('useAuthenticatorSession', () => {
     });
   });
 
-  it('rejects late export secret responses arriving after authorization expiry and enforces actual QR byte limit', async () => {
-    let resolveSecrets:
-      | ((
-          val: Awaited<
-            ReturnType<
-              IAuthenticatorHardwareClient['fetchDeviceTotpExportSecrets']
-            >
-          >,
-        ) => void)
-      | undefined;
-
+  it('rejects QR generation once the export session TTL has expired', async () => {
     const nowSpy = jest.spyOn(Date, 'now');
     nowSpy.mockReturnValue(1_796_200_000_000);
 
-    const client = createMockClient({
-      authorizeDeviceTotpExport: jest.fn(async () => ({
-        sessionId: 'aabbccdd11223344',
-        expiresInMs: 5000,
-        expiresAt: 1_796_200_005_000,
-        accounts: [
-          {
-            recordId: 101,
-            issuer: 'Google',
-            account: 'work@example.com',
-            algorithm: 'SHA1' as const,
-            digits: 6 as const,
-            period: 30,
-          },
-        ],
-      })),
-      fetchDeviceTotpExportSecrets: jest.fn(
-        () =>
-          new Promise((resolve) => {
-            resolveSecrets = resolve;
-          }),
-      ),
-    });
-
+    const client = createMockClient();
     const { result } = renderHook(() =>
       useAuthenticatorSession({ connectId: 'pro2-1', client }),
     );
@@ -529,37 +479,17 @@ describe('useAuthenticatorSession', () => {
       await result.current.actions.startExportFlow();
     });
     act(() => {
-      result.current.actions.toggleExportAccount(101);
+      result.current.actions.toggleExportAccount(0);
     });
 
-    let genPromise: Promise<void> | undefined;
-    act(() => {
-      genPromise = result.current.actions.generateExportQr();
-    });
-    expect(result.current.state.step).toBe('export_generating');
-
-    // Advance wall clock past export authorization expiry before secrets resolve
-    nowSpy.mockReturnValue(1_796_200_010_000);
+    // Advance wall clock past EXPORT_SESSION_TTL_MS before generating QR
+    nowSpy.mockReturnValue(1_796_200_000_000 + EXPORT_SESSION_TTL_MS + 1000);
     await act(async () => {
-      resolveSecrets?.({
-        sessionId: 'aabbccdd11223344',
-        accounts: [
-          {
-            recordId: 101,
-            issuer: 'Google',
-            account: 'work@example.com',
-            secretHex: '48656c6c6f21deadbeef',
-            algorithm: 'SHA1',
-            digits: 6,
-            period: 30,
-          },
-        ],
-      });
-      await genPromise;
+      await result.current.actions.generateExportQr();
     });
 
-    // Must never display an expired QR code
     expect(result.current.state.exportQrUri).toBeNull();
-    expect(result.current.state.step).not.toBe('export_qr');
+    expect(result.current.state.step).toBe('error');
+    expect(result.current.state.errorInfo?.kind).toBe('session_expired');
   });
 });

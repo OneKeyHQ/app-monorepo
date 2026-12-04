@@ -266,7 +266,10 @@ export function classifyTotpHardwareError(
       message: 'Authenticator account capacity is full.',
     };
   }
-  if (subcode === TOTP_ERROR_SUBCODE.InsufficientCapacity) {
+  if (
+    subcode === TOTP_ERROR_SUBCODE.InsufficientCapacity ||
+    lower.includes('not enough totp slots')
+  ) {
     return {
       kind: 'insufficient_capacity',
       subcode,
@@ -344,7 +347,8 @@ export function classifyTotpHardwareError(
   }
   if (
     subcode === TOTP_ERROR_SUBCODE.Busy ||
-    code === HardwareErrorCode.DeviceBusy
+    code === HardwareErrorCode.DeviceBusy ||
+    lower.includes('device busy')
   ) {
     return {
       kind: 'busy',
@@ -364,7 +368,8 @@ export function classifyTotpHardwareError(
   }
   if (
     subcode === TOTP_ERROR_SUBCODE.InvalidAccountData ||
-    code === HardwareErrorCode.CallMethodInvalidParameter
+    code === HardwareErrorCode.CallMethodInvalidParameter ||
+    lower.includes('invalid totp request')
   ) {
     return {
       kind: 'invalid_data',

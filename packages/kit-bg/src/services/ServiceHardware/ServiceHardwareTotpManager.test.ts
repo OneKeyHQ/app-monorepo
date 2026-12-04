@@ -35,7 +35,7 @@ function createHost(sdk: IHardwareTotpSdkBridge) {
 }
 
 describe('ServiceHardwareTotpManager', () => {
-  it('routes getTotpStatus, importTotpAccounts, export authorize/secrets/close, and syncDeviceTime', async () => {
+  it('routes getTotpStatus, importTotpAccounts, exportTotpAccounts, syncDeviceTime, and getDeviceTime', async () => {
     const sdk: IHardwareTotpSdkBridge = {
       deviceTotpGetStatus: jest.fn(async () => ({
         success: true as const,
@@ -44,56 +44,35 @@ describe('ServiceHardwareTotpManager', () => {
           maxCount: 50,
           remainingCount: 47,
           isFull: false,
-          timeSynced: true,
         },
       })),
       deviceTotpImport: jest.fn(async () => ({
         success: true as const,
         payload: {
           importedCount: 2,
+          nextUnknown: false,
           usedCount: 5,
           maxCount: 50,
-          requestId: 'req-1',
+          batchId: 1,
         },
       })),
-      deviceTotpExportAuthorize: jest.fn(async () => ({
+      deviceTotpExport: jest.fn(async () => ({
         success: true as const,
         payload: {
-          sessionId: 'aabbccdd',
-          expiresInMs: 120_000,
-          expiresAt: Date.now() + 120_000,
+          total: 1,
+          batchId: 2,
           accounts: [
             {
-              recordId: 1,
+              recordId: 0,
               issuer: 'Google',
               account: 'alex@example.com',
+              secretHex: '112233445566778899aa',
               algorithm: 'SHA1' as const,
               digits: 6 as const,
               period: 30,
             },
           ],
         },
-      })),
-      deviceTotpExportSecrets: jest.fn(async () => ({
-        success: true as const,
-        payload: {
-          sessionId: 'aabbccdd',
-          accounts: [
-            {
-              recordId: 1,
-              issuer: 'Google',
-              account: 'alex@example.com',
-              secretHex: '11223344',
-              algorithm: 'SHA1' as const,
-              digits: 6 as const,
-              period: 30,
-            },
-          ],
-        },
-      })),
-      deviceTotpExportClose: jest.fn(async () => ({
-        success: true as const,
-        payload: { closed: true as const },
       })),
       deviceTimeSync: jest.fn(async (_cid, params) => ({
         success: true as const,
@@ -125,38 +104,42 @@ describe('ServiceHardwareTotpManager', () => {
 
     const imported = await manager.importTotpAccounts({
       connectId: 'pro2-1',
-      requestId: 'req-1',
       accounts: [
         {
           issuer: 'Google',
-          account: 'a@b.com',
-          secretHex: 'aabb',
+          account: '',
+          secretHex: '112233445566778899aa',
           algorithm: 'SHA1',
           digits: 6,
           period: 30,
         },
       ],
     });
-    expect(imported.importedCount).toBe(2);
-
-    const auth = await manager.authorizeTotpExport({ connectId: 'pro2-1' });
-    expect(auth.sessionId).toBe('aabbccdd');
-
-    const secrets = await manager.fetchTotpExportSecrets({
-      connectId: 'pro2-1',
-      sessionId: auth.sessionId,
-      recordIds: [1],
+    expect(imported).toEqual({
+      importedCount: 2,
+      nextUnknown: false,
+      usedCount: 5,
+      maxCount: 50,
+      batchId: 1,
     });
-    expect(secrets.accounts).toHaveLength(1);
-
-    await manager.closeTotpExportSession({
-      connectId: 'pro2-1',
-      sessionId: auth.sessionId,
-    });
-    expect(sdk.deviceTotpExportClose).toHaveBeenCalledWith(
+    // Empty account falls back to issuer so firmware TotpRecord.account requirement is met.
+    expect(sdk.deviceTotpImport).toHaveBeenCalledWith(
       'resolved-pro2-1',
-      expect.objectContaining({ sessionId: 'aabbccdd' }),
+      expect.objectContaining({
+        accounts: [
+          expect.objectContaining({
+            issuer: 'Google',
+            account: 'Google',
+            secret: '112233445566778899aa',
+          }),
+        ],
+      }),
     );
+
+    const exported = await manager.exportTotpAccounts({ connectId: 'pro2-1' });
+    expect(exported.total).toBe(1);
+    expect(exported.batchId).toBe(2);
+    expect(exported.accounts).toHaveLength(1);
 
     const synced = await manager.syncDeviceTime({
       connectId: 'pro2-1',
@@ -185,7 +168,7 @@ describe('ServiceHardwareTotpManager', () => {
     });
   });
 
-  it('classifies capacity, main PIN, timeout, cancel, and session expired errors accurately', () => {
+  it('classifies capacity, main PIN, timeout, cancel, and real firmware TOTP messages accurately', () => {
     expect(
       classifyTotpHardwareError({
         code: HardwareErrorCode.RuntimeError,
@@ -204,6 +187,13 @@ describe('ServiceHardwareTotpManager', () => {
       remainingCount: 1,
       requestedCount: 3,
     });
+
+    expect(
+      classifyTotpHardwareError({
+        code: HardwareErrorCode.RuntimeError,
+        message: 'Not enough TOTP slots',
+      }),
+    ).toMatchObject({ kind: 'insufficient_capacity' });
 
     expect(
       classifyTotpHardwareError({
@@ -269,7 +259,6 @@ describe('ServiceHardwareTotpManager', () => {
   });
 
   it('preserves classified info from cross-runtime rehydrated errors and payload.params', () => {
-    // Simulates iOS/Android RPC rehydration where instanceof HardwareTotpError is false
     const rehydrated = new Error('Main PIN required') as Error & {
       info?: Record<string, unknown>;
     };
@@ -283,7 +272,6 @@ describe('ServiceHardwareTotpManager', () => {
       subcode: TOTP_ERROR_SUBCODE.MainPinRequired,
     });
 
-    // Simulates convertDeviceResponse error shape carrying payload.params
     expect(
       classifyTotpHardwareError({
         payload: {

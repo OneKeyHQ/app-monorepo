@@ -55,6 +55,8 @@ export type IExportQrBudgetEstimate = {
 
 export const TOTP_DEFAULT_MAX_ACCOUNTS = 50;
 export const TOTP_DEFAULT_PERIOD = 30;
+export const TOTP_MIN_SECRET_BYTES = 10;
+export const TOTP_MAX_SECRET_BYTES = 128;
 /**
  * Conservative byte budget for a single static migration QR code so standard mobile cameras
  * (Google Authenticator, 1Password, Authy, etc.) can reliably scan it from a phone screen.
@@ -477,12 +479,19 @@ function parseGoogleMigrationOtpParameter(
     };
   }
 
-  if (!secretBytes || secretBytes.length === 0 || secretBytes.length > 128) {
+  if (
+    !secretBytes ||
+    secretBytes.length < TOTP_MIN_SECRET_BYTES ||
+    secretBytes.length > TOTP_MAX_SECRET_BYTES
+  ) {
     wipeUint8Array(secretBytes);
     return {
       ok: false,
-      code: 'invalid_format',
-      message: 'Missing or invalid TOTP secret key.',
+      code:
+        secretBytes && secretBytes.length > 0
+          ? 'unsupported_entry'
+          : 'invalid_format',
+      message: `TOTP secret key length must be between ${TOTP_MIN_SECRET_BYTES} and ${TOTP_MAX_SECRET_BYTES} bytes.`,
     };
   }
 
@@ -725,12 +734,16 @@ function parseStandardOtpAuthUri(uri: string): ITotpQrParseResult {
 
   const rawSecret = params.get('secret') ?? '';
   const secretBytes = decodeBase32(rawSecret);
-  if (!secretBytes || secretBytes.length > 128) {
+  if (
+    !secretBytes ||
+    secretBytes.length < TOTP_MIN_SECRET_BYTES ||
+    secretBytes.length > TOTP_MAX_SECRET_BYTES
+  ) {
     wipeUint8Array(secretBytes);
     return {
       ok: false,
-      code: 'invalid_format',
-      message: 'Invalid or missing Base32 secret in otpauth URI.',
+      code: secretBytes ? 'unsupported_entry' : 'invalid_format',
+      message: `TOTP secret key length must be between ${TOTP_MIN_SECRET_BYTES} and ${TOTP_MAX_SECRET_BYTES} bytes.`,
     };
   }
 

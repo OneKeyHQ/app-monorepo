@@ -27,7 +27,8 @@ export type {
   ITotpHardwareErrorKind,
 };
 
-export const TOTP_DEFAULT_CONFIRM_TIMEOUT_MS = 60_000;
+export const TOTP_DEFAULT_CONFIRM_TIMEOUT_MS = 120_000;
+export const TOTP_EXPORT_AUTH_TIMEOUT_MS = 180_000;
 export const TOTP_SILENT_TIMEOUT_MS = 10_000;
 
 export type ITotpDeviceStatus = {
@@ -35,10 +36,6 @@ export type ITotpDeviceStatus = {
   maxCount: number;
   remainingCount: number;
   isFull: boolean;
-  timeSynced?: boolean;
-  deviceTimestamp?: number;
-  lastImportRequestId?: string;
-  requiresMainPin?: boolean;
 };
 
 export type ITotpAccountImportPayload = {
@@ -52,10 +49,10 @@ export type ITotpAccountImportPayload = {
 
 export type ITotpImportResult = {
   importedCount: number;
+  nextUnknown: boolean;
   usedCount: number;
   maxCount: number;
-  requestId: string;
-  verifiedByStatusFallback?: boolean;
+  batchId: number;
 };
 
 export type ITotpExportMetadataAccount = {
@@ -67,15 +64,9 @@ export type ITotpExportMetadataAccount = {
   period: number;
 };
 
-export type ITotpExportAuthorizeResult = {
-  sessionId: string;
-  expiresInMs: number;
-  expiresAt: number;
-  accounts: ITotpExportMetadataAccount[];
-};
-
-export type ITotpExportSecretsResult = {
-  sessionId: string;
+export type ITotpExportResult = {
+  total: number;
+  batchId: number;
   accounts: ITotpExportSecretPayload[];
 };
 
@@ -113,7 +104,6 @@ export type IHardwareTotpSdkBridge = {
   deviceTotpImport?: (
     connectId: string,
     params: {
-      requestId?: string;
       accounts: Array<{
         issuer: string;
         account: string;
@@ -125,25 +115,10 @@ export type IHardwareTotpSdkBridge = {
       timeoutMs?: number;
     },
   ) => ISdkResponse<ITotpImportResult>;
-  deviceTotpExportAuthorize?: (
+  deviceTotpExport?: (
     connectId: string,
     params?: { timeoutMs?: number },
-  ) => ISdkResponse<ITotpExportAuthorizeResult>;
-  deviceTotpExportSecrets?: (
-    connectId: string,
-    params: {
-      sessionId: string;
-      recordIds: number[];
-      timeoutMs?: number;
-    },
-  ) => ISdkResponse<ITotpExportSecretsResult>;
-  deviceTotpExportClose?: (
-    connectId: string,
-    params: {
-      sessionId: string;
-      timeoutMs?: number;
-    },
-  ) => ISdkResponse<{ closed: true }>;
+  ) => ISdkResponse<ITotpExportResult>;
   deviceTimeSync?: (
     connectId: string,
     params?: {
@@ -205,12 +180,10 @@ export class ServiceHardwareTotpManager {
 
   async importTotpAccounts({
     connectId,
-    requestId,
     accounts,
     timeoutMs = TOTP_DEFAULT_CONFIRM_TIMEOUT_MS,
   }: {
     connectId: string;
-    requestId?: string;
     accounts: ITotpAccountImportPayload[];
     timeoutMs?: number;
   }): Promise<ITotpImportResult> {
@@ -225,11 +198,11 @@ export class ServiceHardwareTotpManager {
       }
       return await this.host.convertHardwareResponse(() =>
         sdk.deviceTotpImport!(compatibleConnectId, {
-          requestId,
           timeoutMs,
           accounts: accounts.map((item) => ({
             issuer: item.issuer,
-            account: item.account,
+            // firmware-pro2 TotpRecord.account is required (1..128 bytes); fall back to issuer if needed.
+            account: item.account || item.issuer,
             secret: item.secretHex,
             algorithm: item.algorithm,
             digits: item.digits,
@@ -242,89 +215,27 @@ export class ServiceHardwareTotpManager {
     }
   }
 
-  async authorizeTotpExport({
+  async exportTotpAccounts({
     connectId,
-    timeoutMs = TOTP_DEFAULT_CONFIRM_TIMEOUT_MS,
+    timeoutMs = TOTP_EXPORT_AUTH_TIMEOUT_MS,
   }: {
     connectId: string;
     timeoutMs?: number;
-  }): Promise<ITotpExportAuthorizeResult> {
+  }): Promise<ITotpExportResult> {
     try {
       const { compatibleConnectId, sdk } =
         await this.host.resolveSdkForConnectId({ connectId, silent: false });
-      if (typeof sdk.deviceTotpExportAuthorize !== 'function') {
+      if (typeof sdk.deviceTotpExport !== 'function') {
         throw new HardwareTotpError({
           kind: 'unsupported',
-          message: 'Hardware SDK does not support deviceTotpExportAuthorize.',
+          message: 'Hardware SDK does not support deviceTotpExport.',
         });
       }
       return await this.host.convertHardwareResponse(() =>
-        sdk.deviceTotpExportAuthorize!(compatibleConnectId, { timeoutMs }),
+        sdk.deviceTotpExport!(compatibleConnectId, { timeoutMs }),
       );
     } catch (error) {
       throw new HardwareTotpError(classifyTotpHardwareError(error));
-    }
-  }
-
-  async fetchTotpExportSecrets({
-    connectId,
-    sessionId,
-    recordIds,
-    timeoutMs = TOTP_DEFAULT_CONFIRM_TIMEOUT_MS,
-  }: {
-    connectId: string;
-    sessionId: string;
-    recordIds: number[];
-    timeoutMs?: number;
-  }): Promise<ITotpExportSecretsResult> {
-    try {
-      const { compatibleConnectId, sdk } =
-        await this.host.resolveSdkForConnectId({ connectId, silent: true });
-      if (typeof sdk.deviceTotpExportSecrets !== 'function') {
-        throw new HardwareTotpError({
-          kind: 'unsupported',
-          message: 'Hardware SDK does not support deviceTotpExportSecrets.',
-        });
-      }
-      return await this.host.convertHardwareResponse(
-        () =>
-          sdk.deviceTotpExportSecrets!(compatibleConnectId, {
-            sessionId,
-            recordIds,
-            timeoutMs,
-          }),
-        { silentMode: true },
-      );
-    } catch (error) {
-      throw new HardwareTotpError(classifyTotpHardwareError(error));
-    }
-  }
-
-  async closeTotpExportSession({
-    connectId,
-    sessionId,
-    timeoutMs = TOTP_SILENT_TIMEOUT_MS,
-  }: {
-    connectId: string;
-    sessionId: string;
-    timeoutMs?: number;
-  }): Promise<void> {
-    try {
-      const { compatibleConnectId, sdk } =
-        await this.host.resolveSdkForConnectId({ connectId, silent: true });
-      if (typeof sdk.deviceTotpExportClose !== 'function') {
-        return;
-      }
-      await this.host.convertHardwareResponse(
-        () =>
-          sdk.deviceTotpExportClose!(compatibleConnectId, {
-            sessionId,
-            timeoutMs,
-          }),
-        { silentMode: true },
-      );
-    } catch {
-      // Best-effort cleanup on close/background/disconnect; never surface teardown errors.
     }
   }
 
@@ -364,7 +275,7 @@ export class ServiceHardwareTotpManager {
             mode,
             timeoutMs: effectiveTimeout,
           }),
-        isSilent ? { silentMode: true } : undefined,
+        { silentMode: isSilent },
       );
     } catch (error) {
       throw new HardwareTotpError(

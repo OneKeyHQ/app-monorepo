@@ -7,9 +7,8 @@ import type {
   IDeviceTimeSyncResult,
   ITotpAccountImportPayload,
   ITotpDeviceStatus,
-  ITotpExportAuthorizeResult,
   ITotpExportMetadataAccount,
-  ITotpExportSecretsResult,
+  ITotpExportResult,
   ITotpImportResult,
 } from '@onekeyhq/kit-bg/src/services/ServiceHardware/ServiceHardwareTotpManager';
 import {
@@ -31,8 +30,11 @@ import {
 import type {
   IExportQrBudgetEstimate,
   IParsedTotpAccount,
+  ITotpExportSecretPayload,
   ITotpQrParseErrorCode,
 } from '@onekeyhq/shared/src/utils/totpMigrationUtils';
+
+export const EXPORT_SESSION_TTL_MS = 120_000;
 
 export type IAuthenticatorStep =
   | 'home'
@@ -57,25 +59,13 @@ export type IAuthenticatorHardwareClient = {
   }) => Promise<ITotpDeviceStatus>;
   importDeviceTotpAccounts: (params: {
     connectId: string;
-    requestId?: string;
     accounts: ITotpAccountImportPayload[];
     timeoutMs?: number;
   }) => Promise<ITotpImportResult>;
-  authorizeDeviceTotpExport: (params: {
+  exportDeviceTotpAccounts: (params: {
     connectId: string;
     timeoutMs?: number;
-  }) => Promise<ITotpExportAuthorizeResult>;
-  fetchDeviceTotpExportSecrets: (params: {
-    connectId: string;
-    sessionId: string;
-    recordIds: number[];
-    timeoutMs?: number;
-  }) => Promise<ITotpExportSecretsResult>;
-  closeDeviceTotpExportSession: (params: {
-    connectId: string;
-    sessionId: string;
-    timeoutMs?: number;
-  }) => Promise<void>;
+  }) => Promise<ITotpExportResult>;
   syncDeviceTime: (params: {
     connectId: string;
     mode?: 'manual_confirm' | 'background_silent';
@@ -109,7 +99,7 @@ export type IAuthenticatorSessionState = {
   importAccounts: IParsedTotpAccount[];
   importInsufficient: IAuthenticatorInsufficientInfo | null;
   importResult: ITotpImportResult | null;
-  exportSessionId: string | null;
+  exportSessionActive: boolean;
   exportExpiresAt: number | null;
   exportRemainingSec: number | null;
   exportAccounts: ITotpExportMetadataAccount[];
@@ -122,19 +112,25 @@ export type IAuthenticatorSessionState = {
   lastAction: 'import' | 'export' | 'sync_time' | 'status' | null;
 };
 
-function generateClientRequestId(): string {
-  const randomPart = Math.random().toString(16).slice(2, 14);
-  return `app-totp-${Date.now().toString(16)}-${randomPart}`;
+function wipeExportSecretRecords(
+  records: ITotpExportSecretPayload[] | null | undefined,
+): void {
+  if (!records) return;
+  for (const item of records) {
+    item.secretHex = '';
+  }
+  records.length = 0;
 }
 
 /**
  * Pure in-memory session state machine for Pro 2 Authenticator (TOTP).
  *
  * Security invariants:
- * - Never persists scanned QR URIs, parsed secrets, or exported migration QR strings to disk,
- *   clipboard, logs, telemetry, or crash reports.
- * - Automatically wipes transient secret buffers and closes the hardware export session on
- *   unmount, app background/lock, session TTL expiration, or hardware disconnection.
+ * - Never persists scanned QR URIs, parsed secrets, exported records, or migration QR strings
+ *   to disk, clipboard, logs, telemetry, or crash reports.
+ * - Exported secret material from TotpExport (61804) lives strictly inside an in-memory ref
+ *   with a bounded TTL and is wiped immediately on unmount, app background/lock, session
+ *   expiration, cancel, completion, or hardware disconnection.
  */
 export function useAuthenticatorSession({
   connectId,
@@ -161,7 +157,7 @@ export function useAuthenticatorSession({
   const [importResult, setImportResult] = useState<ITotpImportResult | null>(
     null,
   );
-  const [exportSessionId, setExportSessionId] = useState<string | null>(null);
+  const [exportSessionActive, setExportSessionActive] = useState(false);
   const [exportExpiresAt, setExportExpiresAt] = useState<number | null>(null);
   const [exportRemainingSec, setExportRemainingSec] = useState<number | null>(
     null,
@@ -186,16 +182,17 @@ export function useAuthenticatorSession({
   >(null);
 
   const importAccountsRef = useRef<IParsedTotpAccount[]>([]);
-  const exportSessionIdRef = useRef<string | null>(null);
+  const exportedSecretsRef = useRef<ITotpExportSecretPayload[]>([]);
+  const exportSessionActiveRef = useRef(false);
   const exportExpiresAtRef = useRef<number | null>(null);
   const activeStepRef = useRef<IAuthenticatorStep>('home');
   const mountedRef = useRef(true);
   // Monotonic token incremented whenever a flow is cancelled, reset, or superseded so
-  // late-settling hardware responses cannot overwrite newer UI state or leak sessions.
+  // late-settling hardware responses cannot overwrite newer UI state or retain secrets.
   const flowGenerationRef = useRef(0);
 
   importAccountsRef.current = importAccounts;
-  exportSessionIdRef.current = exportSessionId;
+  exportSessionActiveRef.current = exportSessionActive;
   exportExpiresAtRef.current = exportExpiresAt;
   activeStepRef.current = step;
 
@@ -204,43 +201,31 @@ export function useAuthenticatorSession({
     return flowGenerationRef.current;
   }, []);
 
-  const clearTransientSecrets = useCallback(
-    (options?: { closeRemoteExportSession?: boolean }) => {
-      if (importAccountsRef.current.length > 0) {
-        wipeParsedTotpAccounts(importAccountsRef.current);
-        importAccountsRef.current = [];
-      }
-      const activeSessionId = exportSessionIdRef.current;
-      exportSessionIdRef.current = null;
-      exportExpiresAtRef.current = null;
-      if (
-        options?.closeRemoteExportSession !== false &&
-        activeSessionId &&
-        connectId
-      ) {
-        void client
-          .closeDeviceTotpExportSession({
-            connectId,
-            sessionId: activeSessionId,
-          })
-          .catch(() => undefined);
-      }
+  const clearTransientSecrets = useCallback(() => {
+    if (importAccountsRef.current.length > 0) {
+      wipeParsedTotpAccounts(importAccountsRef.current);
+      importAccountsRef.current = [];
+    }
+    if (exportedSecretsRef.current.length > 0) {
+      wipeExportSecretRecords(exportedSecretsRef.current);
+      exportedSecretsRef.current = [];
+    }
+    exportSessionActiveRef.current = false;
+    exportExpiresAtRef.current = null;
 
-      if (!mountedRef.current) return;
-      setImportAccounts([]);
-      setImportSourceLabel('');
-      setScanErrorCode(null);
-      setScanErrorMessage(null);
-      setExportSessionId(null);
-      setExportExpiresAt(null);
-      setExportRemainingSec(null);
-      setExportAccounts([]);
-      setSelectedExportRecordIds([]);
-      setExportValidationError(null);
-      setExportQrUri(null);
-    },
-    [client, connectId],
-  );
+    if (!mountedRef.current) return;
+    setImportAccounts([]);
+    setImportSourceLabel('');
+    setScanErrorCode(null);
+    setScanErrorMessage(null);
+    setExportSessionActive(false);
+    setExportExpiresAt(null);
+    setExportRemainingSec(null);
+    setExportAccounts([]);
+    setSelectedExportRecordIds([]);
+    setExportValidationError(null);
+    setExportQrUri(null);
+  }, []);
 
   const refreshStatus =
     useCallback(async (): Promise<ITotpDeviceStatus | null> => {
@@ -248,7 +233,7 @@ export function useAuthenticatorSession({
       setLoadingStatus(true);
       setLastAction('status');
       // Fetch real firmware-pro2 DeviceTimeGet (60471) independently so clock status works
-      // even on firmware that only ships feat/utc_sync before DeviceTotp* merges.
+      // even on firmware that only ships feat/utc_sync before TotpCountGet merges.
       if (client.getDeviceTime) {
         void client
           .getDeviceTime({ connectId })
@@ -283,7 +268,7 @@ export function useAuthenticatorSession({
     void refreshStatus();
     return () => {
       mountedRef.current = false;
-      clearTransientSecrets({ closeRemoteExportSession: true });
+      clearTransientSecrets();
     };
   }, [clearTransientSecrets, refreshStatus]);
 
@@ -292,7 +277,8 @@ export function useAuthenticatorSession({
     const wipeIfSensitive = () => {
       const hadSensitiveFlow =
         importAccountsRef.current.length > 0 ||
-        exportSessionIdRef.current !== null ||
+        exportedSecretsRef.current.length > 0 ||
+        exportSessionActiveRef.current ||
         activeStepRef.current === 'export_qr' ||
         activeStepRef.current === 'export_select' ||
         activeStepRef.current === 'export_confirm' ||
@@ -301,7 +287,7 @@ export function useAuthenticatorSession({
         activeStepRef.current === 'import_confirm';
       if (hadSensitiveFlow) {
         advanceFlowGeneration();
-        clearTransientSecrets({ closeRemoteExportSession: true });
+        clearTransientSecrets();
         if (mountedRef.current) {
           setStep('home');
         }
@@ -347,19 +333,17 @@ export function useAuthenticatorSession({
     };
   }, [advanceFlowGeneration, clearTransientSecrets]);
 
-  // Export session TTL countdown: auto-wipe secrets and show session-expired error on timeout.
+  // Export session TTL countdown: auto-wipe in-memory secrets and show session-expired error on timeout.
   useEffect(() => {
-    if (!exportExpiresAt || !exportSessionId) {
+    if (!exportExpiresAt || !exportSessionActive) {
       setExportRemainingSec(null);
       return;
     }
     const updateCountdown = () => {
       const remainingMs = exportExpiresAt - Date.now();
       if (remainingMs <= 0) {
-        // Invalidate any in-flight export secret request before clearing transient state so a
-        // late-settling response cannot repopulate an expired QR code without a countdown.
         advanceFlowGeneration();
-        clearTransientSecrets({ closeRemoteExportSession: true });
+        clearTransientSecrets();
         if (mountedRef.current) {
           setLastAction('export');
           setErrorInfo({
@@ -381,7 +365,7 @@ export function useAuthenticatorSession({
     advanceFlowGeneration,
     clearTransientSecrets,
     exportExpiresAt,
-    exportSessionId,
+    exportSessionActive,
   ]);
 
   // Clear active sensitive flow if hardware disconnects unexpectedly.
@@ -399,7 +383,7 @@ export function useAuthenticatorSession({
         .then((connected) => {
           if (!connected && mountedRef.current) {
             advanceFlowGeneration();
-            clearTransientSecrets({ closeRemoteExportSession: false });
+            clearTransientSecrets();
             setErrorInfo({
               kind: 'disconnected',
               message: 'Device disconnected.',
@@ -424,7 +408,7 @@ export function useAuthenticatorSession({
 
   const startImportFlow = useCallback(async () => {
     const gen = advanceFlowGeneration();
-    clearTransientSecrets({ closeRemoteExportSession: true });
+    clearTransientSecrets();
     setLastAction('import');
     setErrorInfo(null);
     setImportInsufficient(null);
@@ -489,7 +473,7 @@ export function useAuthenticatorSession({
     const remainingCount = Math.max(0, maxCount - usedCount);
     if (importAccountsRef.current.length > remainingCount) {
       const requestedCount = importAccountsRef.current.length;
-      clearTransientSecrets({ closeRemoteExportSession: false });
+      clearTransientSecrets();
       setImportInsufficient({
         requestedCount,
         remainingCount,
@@ -508,7 +492,7 @@ export function useAuthenticatorSession({
     const payloadAccounts: ITotpAccountImportPayload[] =
       importAccountsRef.current.map((item) => ({
         issuer: item.issuer,
-        account: item.account,
+        account: item.account || item.issuer,
         secretHex: item.secretHex,
         algorithm: item.algorithm,
         digits: item.digits,
@@ -518,46 +502,33 @@ export function useAuthenticatorSession({
     try {
       const res = await client.importDeviceTotpAccounts({
         connectId,
-        requestId: generateClientRequestId(),
         accounts: payloadAccounts,
       });
       // Immediately clear secret material from memory after commit.
-      clearTransientSecrets({ closeRemoteExportSession: false });
+      clearTransientSecrets();
       if (!mountedRef.current || gen !== flowGenerationRef.current) return;
       setImportResult(res);
-      setStatus((prev) => ({
-        ...(prev ?? {
-          usedCount: res.usedCount,
-          maxCount: res.maxCount,
-          remainingCount: Math.max(0, res.maxCount - res.usedCount),
-          isFull: res.usedCount >= res.maxCount,
-        }),
+      setStatus({
         usedCount: res.usedCount,
         maxCount: res.maxCount,
         remainingCount: Math.max(0, res.maxCount - res.usedCount),
         isFull: res.usedCount >= res.maxCount,
-      }));
+      });
       setStep('import_success');
     } catch (error) {
       const classified = classifyTotpHardwareError(error);
-      clearTransientSecrets({ closeRemoteExportSession: false });
+      clearTransientSecrets();
       if (!mountedRef.current || gen !== flowGenerationRef.current) return;
 
       if (classified.kind === 'capacity_full') {
         const nextMax = classified.maxCount ?? maxCount;
         const nextUsed = classified.usedCount ?? nextMax;
-        setStatus((prev) => ({
-          ...(prev ?? {
-            usedCount: nextUsed,
-            maxCount: nextMax,
-            remainingCount: 0,
-            isFull: true,
-          }),
+        setStatus({
           usedCount: nextUsed,
           maxCount: nextMax,
           remainingCount: 0,
           isFull: true,
-        }));
+        });
         setStep('import_full');
         return;
       }
@@ -590,25 +561,41 @@ export function useAuthenticatorSession({
 
   const startExportFlow = useCallback(async () => {
     const gen = advanceFlowGeneration();
-    clearTransientSecrets({ closeRemoteExportSession: true });
+    clearTransientSecrets();
     setLastAction('export');
     setErrorInfo(null);
     setStep('export_confirm');
 
     try {
-      const auth = await client.authorizeDeviceTotpExport({ connectId });
+      const exported = await client.exportDeviceTotpAccounts({ connectId });
       if (!mountedRef.current || gen !== flowGenerationRef.current) {
-        void client
-          .closeDeviceTotpExportSession({
-            connectId,
-            sessionId: auth.sessionId,
-          })
-          .catch(() => undefined);
+        wipeExportSecretRecords(exported.accounts);
         return;
       }
-      setExportSessionId(auth.sessionId);
-      setExportExpiresAt(auth.expiresAt);
-      setExportAccounts(auth.accounts);
+      // Keep raw secret records strictly inside a non-rendered in-memory ref;
+      // expose metadata-only records to React state for account selection.
+      exportedSecretsRef.current = exported.accounts.map((item) => ({
+        ...item,
+      }));
+      wipeExportSecretRecords(exported.accounts);
+
+      const metadataList: ITotpExportMetadataAccount[] =
+        exportedSecretsRef.current.map((item) => ({
+          recordId: item.recordId,
+          issuer: item.issuer,
+          account: item.account,
+          algorithm: item.algorithm,
+          digits: item.digits,
+          period: item.period,
+        }));
+      const hasAccounts = metadataList.length > 0;
+      const expiresAt = hasAccounts ? Date.now() + EXPORT_SESSION_TTL_MS : null;
+
+      exportSessionActiveRef.current = hasAccounts;
+      exportExpiresAtRef.current = expiresAt;
+      setExportSessionActive(hasAccounts);
+      setExportExpiresAt(expiresAt);
+      setExportAccounts(metadataList);
       setSelectedExportRecordIds([]);
       setStep('export_select');
     } catch (error) {
@@ -657,10 +644,9 @@ export function useAuthenticatorSession({
   }, [exportAccounts, selectedExportRecordIds]);
 
   const generateExportQr = useCallback(async () => {
-    const activeSessionId = exportSessionIdRef.current;
     const activeExpiresAt = exportExpiresAtRef.current;
     if (
-      !activeSessionId ||
+      !exportSessionActiveRef.current ||
       selectedExportRecordIds.length === 0 ||
       exportQrBudget.exceedsLimit
     ) {
@@ -669,7 +655,7 @@ export function useAuthenticatorSession({
 
     if (activeExpiresAt !== null && activeExpiresAt <= Date.now()) {
       advanceFlowGeneration();
-      clearTransientSecrets({ closeRemoteExportSession: true });
+      clearTransientSecrets();
       setLastAction('export');
       setErrorInfo({
         kind: 'session_expired',
@@ -680,74 +666,69 @@ export function useAuthenticatorSession({
     }
 
     const selectedSet = new Set(selectedExportRecordIds);
-    const hasCustomPeriod = exportAccounts.some(
+    const selectedRecords = exportedSecretsRef.current.filter((item) =>
+      selectedSet.has(item.recordId),
+    );
+    if (selectedRecords.length === 0) {
+      advanceFlowGeneration();
+      clearTransientSecrets();
+      setLastAction('export');
+      setErrorInfo({
+        kind: 'session_expired',
+        message: 'Export authorization session has expired.',
+      });
+      setStep('error');
+      return;
+    }
+
+    const hasCustomPeriod = selectedRecords.some(
       (item) =>
-        selectedSet.has(item.recordId) &&
-        item.period !== undefined &&
-        item.period !== TOTP_DEFAULT_PERIOD,
+        item.period !== undefined && item.period !== TOTP_DEFAULT_PERIOD,
     );
     if (hasCustomPeriod) {
       setExportValidationError('unsupported_period');
       return;
     }
 
-    const gen = advanceFlowGeneration();
     setLastAction('export');
     setErrorInfo(null);
     setExportValidationError(null);
-    setStep('export_generating');
 
     try {
-      const secretsRes = await client.fetchDeviceTotpExportSecrets({
-        connectId,
-        sessionId: activeSessionId,
-        recordIds: selectedExportRecordIds,
-      });
-      const uri = encodeGoogleAuthenticatorMigrationUri(secretsRes.accounts);
-      // Clear secretHex immediately after encoding QR URI.
-      for (const item of secretsRes.accounts) {
-        item.secretHex = '';
-      }
-      if (
-        !mountedRef.current ||
-        gen !== flowGenerationRef.current ||
-        exportSessionIdRef.current !== activeSessionId ||
-        (exportExpiresAtRef.current !== null &&
-          exportExpiresAtRef.current <= Date.now())
-      ) {
-        return;
-      }
-      // Re-verify actual encoded URI byte size against single static QR capacity (real secrets
+      const uri = encodeGoogleAuthenticatorMigrationUri(selectedRecords);
+      // Verify actual encoded URI byte size against single static QR capacity (real secrets
       // can exceed the 32-byte preflight estimate up to 128 bytes).
       if (measureExportQrUriBytes(uri) > MAX_EXPORT_QR_URI_BYTES) {
         setExportValidationError('oversized');
         setStep('export_select');
         return;
       }
+      if (
+        !mountedRef.current ||
+        !exportSessionActiveRef.current ||
+        (exportExpiresAtRef.current !== null &&
+          exportExpiresAtRef.current <= Date.now())
+      ) {
+        return;
+      }
       setExportQrUri(uri);
       setStep('export_qr');
     } catch (error) {
-      if (!mountedRef.current || gen !== flowGenerationRef.current) return;
+      if (!mountedRef.current) return;
       const classified = classifyTotpHardwareError(error);
-      if (classified.kind === 'session_expired') {
-        clearTransientSecrets({ closeRemoteExportSession: false });
-      }
       setErrorInfo(classified);
       setStep('error');
     }
   }, [
     advanceFlowGeneration,
     clearTransientSecrets,
-    client,
-    connectId,
-    exportAccounts,
     exportQrBudget.exceedsLimit,
     selectedExportRecordIds,
   ]);
 
   const startManualSyncTime = useCallback(async () => {
     const gen = advanceFlowGeneration();
-    clearTransientSecrets({ closeRemoteExportSession: true });
+    clearTransientSecrets();
     setLastAction('sync_time');
     setErrorInfo(null);
     setSyncTimeResult(null);
@@ -765,15 +746,6 @@ export function useAuthenticatorSession({
         lastSyncSecond: res.syncedTimestamp,
         hasSynced: res.applied,
       });
-      setStatus((prev) =>
-        prev
-          ? {
-              ...prev,
-              timeSynced: res.applied,
-              deviceTimestamp: res.syncedTimestamp,
-            }
-          : prev,
-      );
       setStep('sync_time_success');
     } catch (error) {
       if (!mountedRef.current || gen !== flowGenerationRef.current) return;
@@ -792,14 +764,14 @@ export function useAuthenticatorSession({
     if (connectId && client.cancel) {
       void client.cancel(connectId).catch(() => undefined);
     }
-    clearTransientSecrets({ closeRemoteExportSession: true });
+    clearTransientSecrets();
     setErrorInfo(null);
     setStep('home');
   }, [advanceFlowGeneration, clearTransientSecrets, client, connectId]);
 
   const returnHome = useCallback(() => {
     advanceFlowGeneration();
-    clearTransientSecrets({ closeRemoteExportSession: true });
+    clearTransientSecrets();
     setErrorInfo(null);
     setImportInsufficient(null);
     setStep('home');
@@ -808,7 +780,7 @@ export function useAuthenticatorSession({
 
   const retryScan = useCallback(() => {
     advanceFlowGeneration();
-    clearTransientSecrets({ closeRemoteExportSession: false });
+    clearTransientSecrets();
     setImportInsufficient(null);
     setErrorInfo(null);
     setStep('import_scan');
@@ -826,7 +798,7 @@ export function useAuthenticatorSession({
       importAccounts,
       importInsufficient,
       importResult,
-      exportSessionId,
+      exportSessionActive,
       exportExpiresAt,
       exportRemainingSec,
       exportAccounts,
