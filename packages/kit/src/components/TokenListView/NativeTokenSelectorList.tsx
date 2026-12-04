@@ -957,6 +957,12 @@ export function NativeTokenSelectorList({
                 horizontalPadding: 12,
                 verticalPadding: 8,
                 leadingGap: 12,
+                // Native stacks these accessories by default, and the
+                // two-line balance already fills the row height, so the
+                // processing spinner landed on the fiat line (OK-68429).
+                ...(currentProcessing
+                  ? { trailingDirection: 'horizontal' as const }
+                  : undefined),
                 image: { width: iconSize, height: iconSize, shape: 'circle' },
                 title: { token: '$bodyLg', fontWeight: 'medium', lines: 1 },
                 subtitle: {
