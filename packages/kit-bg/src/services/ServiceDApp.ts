@@ -405,11 +405,19 @@ class ServiceDApp extends ServiceBase {
           )
           .catch(() => undefined);
       }
-      const doOpenModal = () =>
-        appGlobals.$navigationRef.current?.navigate(
-          modalParams.screen,
-          modalParams.params,
-        );
+      const doOpenModal = () => {
+        const navigation = appGlobals.$navigationRef.current;
+        // A request in a confirmation sheet gets a sheet of its own: navigating would reuse the sheet on top, such as
+        // the wallet's own confirmation, and push the site's request into it.
+        if (modalParams.screen === ERootRoutes.ConfirmSheet) {
+          navigation?.dispatch({
+            type: 'PUSH',
+            payload: { name: modalParams.screen, params: modalParams.params },
+          });
+          return;
+        }
+        navigation?.navigate(modalParams.screen, modalParams.params);
+      };
       console.log('modalParams: ', modalParams);
       // TODO remove timeout after dapp request queue implemented.
       doOpenModal();

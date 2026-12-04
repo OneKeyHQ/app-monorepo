@@ -33,5 +33,15 @@ export function navigateModalFromBackground(
       )
       .catch(() => undefined);
   }
-  appGlobals.$navigationRef.current?.navigate(payload.screen, payload.params);
+  const navigation = appGlobals.$navigationRef.current;
+  // A request in a confirmation sheet gets a sheet of its own: navigating would reuse the sheet on top, such as the
+  // wallet's own confirmation, and push the site's request into it.
+  if (payload.screen === ERootRoutes.ConfirmSheet) {
+    navigation?.dispatch({
+      type: 'PUSH',
+      payload: { name: payload.screen, params: payload.params },
+    });
+    return;
+  }
+  navigation?.navigate(payload.screen, payload.params);
 }
