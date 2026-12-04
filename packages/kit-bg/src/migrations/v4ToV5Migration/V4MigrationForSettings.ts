@@ -48,7 +48,7 @@ export class V4MigrationForSettings extends V4MigrationManagerBase {
         }
       },
       {
-        name: 'migrationInstanceId',
+        stage: 'settings',
         errorResultFn: () => undefined,
       },
     );
@@ -61,7 +61,7 @@ export class V4MigrationForSettings extends V4MigrationManagerBase {
         }
       },
       {
-        name: 'migrationThemeSettings',
+        stage: 'settings',
         errorResultFn: () => undefined,
       },
     );
@@ -79,7 +79,7 @@ export class V4MigrationForSettings extends V4MigrationManagerBase {
         }
       },
       {
-        name: 'migrationLocaleSettings',
+        stage: 'settings',
         errorResultFn: () => undefined,
       },
     );
@@ -100,7 +100,7 @@ export class V4MigrationForSettings extends V4MigrationManagerBase {
           }
         },
         {
-          name: 'migrationCurrencySettings',
+          stage: 'settings',
           errorResultFn: () => undefined,
         },
       );
@@ -122,7 +122,7 @@ export class V4MigrationForSettings extends V4MigrationManagerBase {
         }
       },
       {
-        name: 'migrationCloudBackupSettings',
+        stage: 'settings',
         errorResultFn: () => undefined,
       },
     );
@@ -144,7 +144,7 @@ export class V4MigrationForSettings extends V4MigrationManagerBase {
           );
         },
         {
-          name: 'migrationAutoLockSettings',
+          stage: 'settings',
           errorResultFn: () => undefined,
         },
       );
@@ -165,7 +165,7 @@ export class V4MigrationForSettings extends V4MigrationManagerBase {
           }
         },
         {
-          name: 'migrationProtectCreateTransaction',
+          stage: 'settings',
           errorResultFn: () => undefined,
         },
       );
@@ -183,7 +183,7 @@ export class V4MigrationForSettings extends V4MigrationManagerBase {
           }
         },
         {
-          name: 'migrationProtectCreateOrRemoveWallet',
+          stage: 'settings',
           errorResultFn: () => undefined,
         },
       );
@@ -208,7 +208,7 @@ export class V4MigrationForSettings extends V4MigrationManagerBase {
           );
       },
       {
-        name: 'migrationBioAuthEnable',
+        stage: 'settings',
         errorResultFn: () => undefined,
       },
     );

@@ -90,6 +90,36 @@ describe('V4 migration after import password setup', () => {
     expect(saveAutoStartState).toHaveBeenCalledTimes(1);
   });
 
+  it('exports stage counts without account data or exception messages', async () => {
+    const service = createService();
+    await service.clearV4MigrationLogs();
+    jest.spyOn(localDb, 'getAllWallets').mockResolvedValue({ wallets: [] });
+    jest
+      .spyOn(localDb, 'getAllAccounts')
+      .mockResolvedValueOnce({
+        accounts: [
+          {
+            id: 'test-account',
+            address: 'test-address',
+            xpub: 'test-xpub',
+          } as IDBAccount,
+        ],
+      })
+      .mockRejectedValueOnce(new Error('Lookup failed for test-address'));
+
+    try {
+      await expect(service.checkV5HasUserData()).resolves.toBe(true);
+      await expect(service.checkV5HasUserData()).resolves.toBe(false);
+      await expect(service.getV4MigrationLogs()).resolves.toEqual({
+        stages: { eligibility: { started: 2, succeeded: 1, failed: 1 } },
+      });
+    } finally {
+      await service.clearV4MigrationLogs();
+    }
+
+    await expect(service.getV4MigrationLogs()).resolves.toEqual({ stages: {} });
+  });
+
   it.each([false, true])(
     'only converts the old secure password when the old passcode was adopted (%s)',
     async (adoptedV4Password) => {
