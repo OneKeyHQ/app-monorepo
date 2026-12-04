@@ -33,9 +33,10 @@ const CHART_TRADE_TOOLS = (
 );
 
 /**
- * A token's chart as the Perps page shows it, controls included. It keeps an
- * interval of its own, shares the page's indicators and settings, and shows
- * the account's lines and fills read-only: orders stay on the page.
+ * A token's chart as the Perps page shows it, controls and drawing tools
+ * included. It keeps an interval of its own, shares the page's indicators,
+ * settings and drawings, and shows the account's lines and fills read-only:
+ * orders stay on the page.
  */
 function PerpsFloatingChart({
   coin,
@@ -95,6 +96,7 @@ function PerpsFloatingChart({
             priceDecimalPlaces={priceDecimalPlaces}
             isPricePrecisionLoading={priceDecimalPlaces === undefined}
             chartComponents={chartComponents}
+            enableDrawings
             enableNativeChartSettings
             nativeControlsLayoutMode="desktop"
           />

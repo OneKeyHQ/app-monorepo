@@ -1,5 +1,5 @@
 diff --git a/node_modules/@onekeyfe/react-native-native-overlay/lib/module/OverlayView.web.js b/node_modules/@onekeyfe/react-native-native-overlay/lib/module/OverlayView.web.js
-index 658eb2c..d134f1e 100644
+index 658eb2c..7a02d1b 100644
 --- a/node_modules/@onekeyfe/react-native-native-overlay/lib/module/OverlayView.web.js
 +++ b/node_modules/@onekeyfe/react-native-native-overlay/lib/module/OverlayView.web.js
 @@ -9,7 +9,8 @@ import { OVERLAY_OWNER_ATTRIBUTE } from "./OverlayPageHost.web.js";
@@ -12,7 +12,23 @@ index 658eb2c..d134f1e 100644
  import { useKeyboardShift } from "./web/useKeyboardShift.js";
  import { useSheetDrag } from "./web/useSheetDrag.js";
  import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
-@@ -326,7 +327,13 @@ export function OverlayView(props) {
+@@ -92,8 +93,13 @@ function WebOverlayEntry({
+     const interruptedFrames = new Map();
+     for (const running of runningAnimationsRef.current) {
+       const target = running.effect?.target;
+-      if (running.playState === 'running' && target instanceof HTMLElement) {
+-        const style = getComputedStyle(target);
++      // OneKey patch: an entry in another document of the page, e.g. a floating
++      // window, has that window's element classes.
++      // if (running.playState === 'running' && target instanceof HTMLElement) {
++      //   const style = getComputedStyle(target);
++      const view = target?.ownerDocument?.defaultView ?? window;
++      if (running.playState === 'running' && target instanceof view.HTMLElement) {
++        const style = view.getComputedStyle(target);
+         interruptedFrames.set(target, {
+           opacity: style.opacity,
+           transform: style.transform
+@@ -326,7 +332,13 @@ export function OverlayView(props) {
      scope,
      hostKey,
      ownerKey
@@ -27,7 +43,7 @@ index 658eb2c..d134f1e 100644
  
    // Closed with `keepContentMounted`: the same entry stays in the layer,
    // hidden and inert, so the content keeps its state and can be measured.
-@@ -363,6 +370,9 @@ export function OverlayView(props) {
+@@ -363,6 +375,9 @@ export function OverlayView(props) {
        value: level,
        children: children
      })
@@ -40,7 +56,7 @@ index 658eb2c..d134f1e 100644
  //# sourceMappingURL=OverlayView.web.js.map
 \ No newline at end of file
 diff --git a/node_modules/@onekeyfe/react-native-native-overlay/lib/module/web/overlayLayers.js b/node_modules/@onekeyfe/react-native-native-overlay/lib/module/web/overlayLayers.js
-index 539b75c..22129bc 100644
+index 539b75c..ebe1adb 100644
 --- a/node_modules/@onekeyfe/react-native-native-overlay/lib/module/web/overlayLayers.js
 +++ b/node_modules/@onekeyfe/react-native-native-overlay/lib/module/web/overlayLayers.js
 @@ -10,8 +10,11 @@ const pageHosts = new Map();
@@ -70,7 +86,20 @@ index 539b75c..22129bc 100644
    return root;
  }
  function setInert(element, inert) {
-@@ -177,6 +182,11 @@ function onKeyDown(event) {
+@@ -47,7 +52,11 @@ export function focusOverlayEntry(entry) {
+   entry.focus({
+     preventScroll: true
+   });
+-  if (!entry.contains(entry.ownerDocument.activeElement) || activeElement === body || !(activeElement instanceof HTMLElement || activeElement instanceof SVGElement)) {
++  // OneKey patch: an entry in another document of the page, e.g. a floating
++  // window, has that window's element classes.
++  // if (!entry.contains(entry.ownerDocument.activeElement) || activeElement === body || !(activeElement instanceof HTMLElement || activeElement instanceof SVGElement)) {
++  const view = entry.ownerDocument.defaultView ?? window;
++  if (!entry.contains(entry.ownerDocument.activeElement) || activeElement === body || !(activeElement instanceof view.HTMLElement || activeElement instanceof view.SVGElement)) {
+     return;
+   }
+ 
+@@ -177,6 +186,11 @@ function onKeyDown(event) {
    if (resolution.kind === 'pass') {
      return;
    }
@@ -82,7 +111,7 @@ index 539b75c..22129bc 100644
    event.stopPropagation();
    event.preventDefault();
    if (resolution.kind === 'dismiss') {
-@@ -202,6 +212,23 @@ export function getOverlayLayerRoot(level) {
+@@ -202,6 +216,23 @@ export function getOverlayLayerRoot(level) {
    }
    return root;
  }

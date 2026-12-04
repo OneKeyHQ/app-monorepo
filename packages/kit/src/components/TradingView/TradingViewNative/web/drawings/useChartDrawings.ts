@@ -2,6 +2,7 @@ import { useCallback, useEffect } from 'react';
 import type { MouseEvent, PointerEvent, RefObject } from 'react';
 
 import { useChartDrawings as useSharedChartDrawings } from '../../drawings/useChartDrawings';
+import { getOwnerWindow, isHTMLElement } from '../ownerWindow';
 
 import { drawChartDrawings } from './geometry';
 
@@ -42,7 +43,7 @@ function drawingEvent(
 // A field, e.g. a drawing's name, keeps the keys typed into it.
 export function isEditableKeyTarget(target: EventTarget | null) {
   return (
-    target instanceof HTMLElement &&
+    isHTMLElement(target) &&
     (target.isContentEditable ||
       ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
   );
@@ -103,6 +104,8 @@ export function useChartDrawings(
     if (!enabled || !takesKeys) return undefined;
     const roots: IChartRoots = toolsRef ? [rootRef, toolsRef] : [rootRef];
     chartRoots.add(roots);
+    // Keys reach the document that shows the chart, e.g. its floating window.
+    const ownerDocument = getOwnerWindow(rootRef.current).document;
     const handle = (event: KeyboardEvent) => {
       if (isEditableKeyTarget(event.target) || !rootRef.current) return;
       // With several charts on screen the key goes to the one under the
@@ -110,15 +113,15 @@ export function useChartDrawings(
       const isHovered = (chart: IChartRoots) =>
         chart.some((ref) => Boolean(ref.current?.matches(':hover')));
       const isFocused = roots.some((ref) =>
-        Boolean(ref.current?.contains(document.activeElement)),
+        Boolean(ref.current?.contains(ownerDocument.activeElement)),
       );
       if (isHovered(roots) || (isFocused && ![...chartRoots].some(isHovered)))
         onKeyDown(event);
     };
-    document.addEventListener('keydown', handle);
+    ownerDocument.addEventListener('keydown', handle);
     return () => {
       chartRoots.delete(roots);
-      document.removeEventListener('keydown', handle);
+      ownerDocument.removeEventListener('keydown', handle);
     };
   }, [enabled, onKeyDown, rootRef, takesKeys, toolsRef]);
   const draw = useCallback(

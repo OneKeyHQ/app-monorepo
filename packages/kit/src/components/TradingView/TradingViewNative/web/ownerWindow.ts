@@ -13,3 +13,20 @@ export function getOwnerWindow(
     (globalThis as Window & typeof globalThis)
   );
 }
+
+function getNodeWindow(value: unknown) {
+  return (value as Node | null | undefined)?.ownerDocument?.defaultView;
+}
+
+// A node of another window of the page, e.g. a floating one, is no instance of
+// this window's classes, so these ask its own window.
+
+export function isNode(value: unknown): value is Node {
+  const view = getNodeWindow(value);
+  return view ? value instanceof view.Node : false;
+}
+
+export function isHTMLElement(value: unknown): value is HTMLElement {
+  const view = getNodeWindow(value);
+  return view ? value instanceof view.HTMLElement : false;
+}

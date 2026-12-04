@@ -142,10 +142,10 @@ export function TradingViewSettingsDialog({
       showFooter={false}
       onOpenAutoFocus={(event) => {
         const container = event.currentTarget;
-        if (
-          typeof HTMLElement !== 'undefined' &&
-          container instanceof HTMLElement
-        ) {
+        // Asks the dialog's own window: one of the page's other windows, e.g.
+        // a floating chart's, has classes of its own.
+        const view = (container as Node | null)?.ownerDocument?.defaultView;
+        if (view && container instanceof view.HTMLElement) {
           event.preventDefault();
           container.tabIndex = -1;
           container.focus({ preventScroll: true });
