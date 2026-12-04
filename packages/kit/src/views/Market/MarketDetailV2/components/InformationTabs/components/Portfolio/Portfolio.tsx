@@ -6,11 +6,13 @@ import { useIntl } from 'react-intl';
 import { Empty, YStack, useMedia } from '@onekeyhq/components';
 import {
   compareTradePositionFiatValues,
+  hasTradePositionBalance,
   isTradePositionVisible,
 } from '@onekeyhq/kit/src/views/Swap/utils/tradePositionUtils';
 import { useCurrencyPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { isXmrSwapNetwork } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import type { IMarketAccountPortfolioDisplayItem } from '@onekeyhq/shared/types/marketV2';
 
 import { MarketDetailList } from '../../layout/MarketDetailScroll';
@@ -133,15 +135,18 @@ function PortfolioBase({
 
   const data = useMemo(() => {
     if (!canShowPortfolio) return [];
-    const visibleItems = portfolioData.filter((item) =>
-      isTradePositionVisible({
+    const visibleItems = portfolioData.filter((item) => {
+      if (isXmrSwapNetwork(item.networkId) && item.totalPrice === '') {
+        return hasTradePositionBalance(item.amount);
+      }
+      return isTradePositionVisible({
         balance: item.amount,
         isStock,
         fiatValue: item.totalPrice,
         currency: item.currency ?? 'usd',
         currencyMap,
-      }),
-    );
+      });
+    });
     return isMarketDetail
       ? visibleItems.toSorted((left, right) =>
           compareTradePositionFiatValues(left.totalPrice, right.totalPrice),
