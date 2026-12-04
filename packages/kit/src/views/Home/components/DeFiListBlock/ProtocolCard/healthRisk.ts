@@ -1,8 +1,10 @@
 import type { ColorTokens } from '@onekeyhq/components';
+import { getHealthFactorRisk } from '@onekeyhq/kit/src/utils/defiPositionUtils';
 import type { IDeFiProtocol } from '@onekeyhq/shared/types/defi';
 
 // How close a lending position is to liquidation, for the places that show it
-// while its own line is out of sight. Same bands as DeFiPositionHealthFactorRow.
+// while its own line is out of sight. The bands are the ones that line
+// (DeFiPositionHealthFactorRow) colors with.
 export type IHealthRisk = {
   text: ColorTokens;
   // On a card's bar, where the caution text would be at 4:1.
@@ -23,8 +25,11 @@ const CAUTION: IHealthRisk = {
 };
 
 export function getHealthRisk(healthFactor?: number): IHealthRisk | undefined {
-  if (healthFactor === undefined || healthFactor >= 1.5) return undefined;
-  return healthFactor < 1.2 ? CRITICAL : CAUTION;
+  if (healthFactor === undefined) return undefined;
+  const risk = getHealthFactorRisk(healthFactor);
+  if (risk === 'critical') return CRITICAL;
+  if (risk === 'warning') return CAUTION;
+  return undefined;
 }
 
 export function formatHealthFactor(healthFactor: number) {
