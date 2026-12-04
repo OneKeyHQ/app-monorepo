@@ -1,3 +1,4 @@
+import { Children, isValidElement } from 'react';
 import type { ContextType, ReactElement, ReactNode } from 'react';
 
 import { act, render, waitFor } from '@testing-library/react-native';
@@ -26,6 +27,7 @@ import { buildActiveTradeDisplay } from '../hooks/useActiveTradeDisplayUtils';
 import { PerpTestIDs } from '../testIDs';
 
 import { CtxPriceDisplay } from './FavoritesBar/FavoriteTokenItem';
+import { PerpFloatingChartButton } from './FloatingChart/PerpFloatingChartButton';
 import {
   PerpDesktopOrderBookPanel,
   PerpMarketWorkspacePanel,
@@ -112,6 +114,10 @@ const mockChartModeSelect = jest.fn<
   null,
   [{ chartMode: ITradingViewChartMode; onChartSwitch: () => void }]
 >(() => null);
+
+jest.mock('../hooks/usePerpsChartCompareSymbolProvider', () => ({
+  usePerpsChartCompareSymbolProvider: () => undefined,
+}));
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
@@ -1156,6 +1162,54 @@ it.each([false, true])(
     }
   },
 );
+
+it.each(['native', 'tradingView'] as const)(
+  'offers the floating chart in the mobile toolbar of the %s chart',
+  (chartMode) => {
+    const nativePlatform = jest.replaceProperty(platformEnv, 'isNative', true);
+    mockCustomSettings.chartMode = chartMode;
+    const getToolbarExtra = () =>
+      (chartMode === 'native' ? mockNativeChart : mockTradingViewChart).mock
+        .lastCall?.[0].mobileToolbarExtra;
+    try {
+      const view = renderTradingViewCandles();
+      expect(getToolbarExtra()).toMatchObject({
+        type: PerpFloatingChartButton,
+      });
+
+      // Only the mobile apps have it.
+      nativePlatform.replaceValue(false);
+      view.rerender(<PerpCandles />);
+      expect(getToolbarExtra()).toBeUndefined();
+    } finally {
+      nativePlatform.restore();
+    }
+  },
+);
+
+it('offers the floating chart at the end of the desktop toolbar in both chart modes', () => {
+  const native = jest.replaceProperty(platformEnv, 'isNative', false);
+  try {
+    mockCustomSettings.chartMode = 'tradingView';
+    const view = renderTradingViewCandles();
+    expect(
+      mockTradingViewChart.mock.lastCall?.[0].nativeControlsTrailing,
+    ).toMatchObject({ type: PerpFloatingChartButton });
+
+    mockCustomSettings.chartMode = 'native';
+    view.rerender(<PerpCandles />);
+    const trailing = mockNativeChart.mock.lastCall?.[0]
+      .nativeControlsTrailing as ReactElement<{ children?: ReactNode }>;
+    expect(
+      Children.toArray(trailing.props.children).some(
+        (child) =>
+          isValidElement(child) && child.type === PerpFloatingChartButton,
+      ),
+    ).toBe(true);
+  } finally {
+    native.restore();
+  }
+});
 
 describe('PerpCandles account switch', () => {
   it('leaves the rebuild decision to the chart instead of remounting it', () => {

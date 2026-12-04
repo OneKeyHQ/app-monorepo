@@ -1,5 +1,6 @@
 import BigNumber from 'bignumber.js';
 
+import type { IPerpPortfolioParams } from '@onekeyhq/shared/src/routes/perp';
 import {
   isSpotInstrument,
   isUsdcDenominatedFee,
@@ -13,8 +14,12 @@ import type {
   IUserNonFundingLedgerUpdatesResponse,
 } from '@onekeyhq/shared/types/hyperliquid/sdk';
 
-export type IPortfolioTimePeriod = 'day' | 'week' | 'month' | 'allTime';
-export type IPortfolioChartType = 'accountValue' | 'pnl' | 'funding';
+export type IPortfolioTimePeriod = NonNullable<
+  IPerpPortfolioParams['initialTimePeriod']
+>;
+export type IPortfolioChartType = NonNullable<
+  IPerpPortfolioParams['initialChartType']
+>;
 export type IPortfolioPnlType = 'all' | 'perps' | 'spot';
 
 export type IPortfolioChartData = {

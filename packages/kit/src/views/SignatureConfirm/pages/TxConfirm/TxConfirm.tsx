@@ -4,7 +4,7 @@ import { useRoute } from '@react-navigation/core';
 import { find } from 'lodash';
 import { useIntl } from 'react-intl';
 
-import { Alert, Page, YStack } from '@onekeyhq/components';
+import { Notice, Page, YStack } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useCustomRpcAvailability } from '@onekeyhq/kit/src/hooks/useCustomRpcAvailability';
 import useDappApproveAction from '@onekeyhq/kit/src/hooks/useDappApproveAction';
@@ -447,7 +447,7 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
       return (
         <YStack gap="$5">
           {delegation.riskReason ? (
-            <Alert
+            <Notice
               type="critical"
               title={intl.formatMessage({ id: ETranslations.global_risk })}
               description={delegation.riskReason}
@@ -472,7 +472,7 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
               isNavigable: true,
             }}
           />
-          <Alert
+          <Notice
             type="critical"
             title={intl.formatMessage({
               id: intl.messages[errorKey]
@@ -490,7 +490,7 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
     return (
       <YStack gap="$5">
         {unsignedTxs[0]?.revokeDelegation?.riskReason ? (
-          <Alert
+          <Notice
             type="critical"
             title={intl.formatMessage({ id: ETranslations.global_risk })}
             description={unsignedTxs[0].revokeDelegation.riskReason}

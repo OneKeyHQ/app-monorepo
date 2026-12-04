@@ -7,8 +7,8 @@
     "initialScriptRawBytes": 15728640,
     "initialScriptGzipBytes": 3984589,
     "initialScriptBrotliBytes": 3145728,
-    "_allScriptRawBytes_note": "Raised from 122 MiB for the release/v6.7.0 #5 sync (#14805). x measured 121.96 MiB, and the sync adds 58.6 KB, about 35 KB of it small modules copied into several async chunks (psbtAuthorization x5, swapStockMarketData x3). 123 MiB leaves about 1 MiB of headroom.",
-    "allScriptRawBytes": 128974848,
+    "_allScriptRawBytes_note": "Raised from 124 MiB after the desktop wallet home redesign (#14773). #14949, whose only change between two runs was picking up #14773, measured 123.64 MiB (129643180 bytes) before it and 123.99 MiB (130013606 bytes) after: 4 more JS files, 361.7 KiB, leaving that run about 10 KB under 124 MiB. The initial scripts shrank. 125 MiB leaves about 1 MiB of headroom.",
+    "allScriptRawBytes": 131072000,
     "largestModuleBytes": 665600,
     "forbiddenSources": ["@sentry/", "@sentry-internal/"]
   },

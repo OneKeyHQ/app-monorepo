@@ -274,7 +274,7 @@ export interface IBackgroundApi extends IBackgroundApiBridge {
   serviceSignature: ServiceSignature;
   serviceNostr: ServiceNostr;
   serviceUniversalSearch: ServiceUniversalSearch;
-  serviceStaking: ServiceStaking;
+  serviceStaking: ILazyServiceProxy<ServiceStaking>;
   serviceStarknetPrivacy: ILazyServiceProxy<ServiceStarknetPrivacy>;
   serviceSignatureConfirm: ServiceSignatureConfirm;
   serviceMasterPassword: ServiceMasterPassword;

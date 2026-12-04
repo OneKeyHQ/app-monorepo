@@ -435,8 +435,7 @@ function PerpTradingPanel({ isMobile = false }: { isMobile?: boolean }) {
   const content = (
     <YStack
       gap={isMobile && tradingMode === 'spot' ? '$0.5' : '$2'}
-      pl={isMobile ? undefined : '$3'}
-      pr={isMobile ? undefined : '$5'}
+      px={isMobile ? undefined : '$4'}
       flex={isMobile ? 1 : undefined}
       justifyContent={
         isMobile && tradingMode !== 'spot' ? 'space-between' : undefined

@@ -13,6 +13,11 @@ import type { ImageErrorEvent, ImageURISource } from 'react-native';
 type IWebImageProps = {
   source?: ImageURISource;
   onError: (event: ImageErrorEvent) => void;
+  onLoadStart: () => void;
+  onLoad: (event: {
+    currentTarget: { animate: () => void };
+    nativeEvent: { source: { width: number; height: number; uri: string } };
+  }) => void;
 };
 
 const mockWebImage = jest.fn<null, [IWebImageProps]>(() => null);
@@ -111,6 +116,37 @@ describe('web ImageV2 source swap', () => {
     mockWebImage.mockClear();
     mockWebImageMount.mockClear();
   });
+
+  it.each([undefined, 0, 260])(
+    'honors fadeDuration=%p after a slow load',
+    (duration) => {
+      const animate = jest.fn();
+      const clock = jest.spyOn(performance, 'now');
+      try {
+        render(<ImageV2 source={initialSource} fadeDuration={duration} />);
+        const image = mockWebImage.mock.calls.at(-1)?.[0];
+        clock.mockReturnValue(50);
+        act(() => image?.onLoadStart());
+        clock.mockReturnValue(500);
+        act(() =>
+          image?.onLoad({
+            currentTarget: { animate },
+            nativeEvent: { source: { width: 40, height: 40, uri: initialUri } },
+          }),
+        );
+        if (duration === 0) {
+          expect(animate).not.toHaveBeenCalled();
+        } else {
+          expect(animate).toHaveBeenCalledWith(
+            [{ opacity: 0 }, { opacity: 1 }],
+            expect.objectContaining({ duration: duration ?? 140 }),
+          );
+        }
+      } finally {
+        clock.mockRestore();
+      }
+    },
+  );
 
   // react-native-web paints nothing until its own load state leaves IDLE, so a
   // remount here costs a blank frame even for an already cached image.

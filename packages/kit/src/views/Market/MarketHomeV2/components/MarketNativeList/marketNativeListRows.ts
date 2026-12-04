@@ -1,5 +1,6 @@
 import { isEqual } from 'lodash';
 
+import { getNativeListTokenFallback } from '@onekeyhq/kit/src/components/Token/nativeListTokenFallback';
 import {
   numberFormat,
   numberFormatAsRenderText,
@@ -13,7 +14,10 @@ import {
   getMarketWatchlistRowKind,
   getStockListingName,
 } from '../MarketTokenList/utils/marketWatchlistRowKind';
-import { marketTokenKey } from '../MarketTokenList/utils/tokenListHelpers';
+import {
+  marketTokenKey,
+  toMarketRowKey,
+} from '../MarketTokenList/utils/tokenListHelpers';
 
 import type { IMarketPerpsToken } from '../MarketPerpsList/hooks/useMarketPerpsTokenList';
 import type { IMarketToken } from '../MarketTokenList/MarketTokenData';
@@ -205,7 +209,7 @@ function buildQuoteMetrics(
   ];
 }
 
-function marketImage(
+export function marketImage(
   uri: string | undefined,
   size: number,
   webImageSources = false,
@@ -226,7 +230,25 @@ function marketImage(
   };
 }
 
-function firstNativeImageUri(item: IMarketToken) {
+// Market rows draw a 32px logo.
+function marketTokenFallback(
+  symbol: string | undefined,
+  presentation: IMarketNativeListPresentation,
+) {
+  return getNativeListTokenFallback({
+    symbol,
+    size: 32,
+    theme: presentation.theme,
+    fallbackIcon: {
+      name: 'CryptoCoinOutline',
+      ...(presentation.webImageSources
+        ? { tintColor: presentation.theme.iconSubdued }
+        : {}),
+    },
+  });
+}
+
+export function firstNativeImageUri(item: IMarketToken) {
   return [item.tokenImageUri, ...(item.tokenImageUris ?? [])].find(
     (uri) => uri && !uri.toLowerCase().includes('svg'),
   );
@@ -239,7 +261,7 @@ function tokenBadges(
   const badges: MarketBadgeModel[] = [];
   if (item.stock?.sourceLogoUri) {
     badges.push({
-      key: `${marketTokenKey(item)}:stock-source`,
+      key: toMarketRowKey(`${marketTokenKey(item)}:stock-source`),
       icon: marketImage(
         item.stock.sourceLogoUri,
         14,
@@ -253,7 +275,7 @@ function tokenBadges(
   }
   if (item.communityRecognized) {
     badges.push({
-      key: `${marketTokenKey(item)}:community`,
+      key: toMarketRowKey(`${marketTokenKey(item)}:community`),
       iconName: 'verified',
       style: { height: 16 },
       tone: 'success',
@@ -287,7 +309,7 @@ function perpsBadges({
   };
   if (maxLeverage) {
     badges.push({
-      key: `${key}:leverage`,
+      key: toMarketRowKey(`${key}:leverage`),
       style,
       text: `${maxLeverage}x`,
       tone: 'info',
@@ -303,7 +325,7 @@ function perpsBadges({
     normalizedDexLabel === 'io'
   ) {
     badges.push({
-      key: `${key}:dex`,
+      key: toMarketRowKey(`${key}:dex`),
       style,
       text: normalizedDexLabel,
       tone: 'info',
@@ -487,12 +509,7 @@ export function buildTokenMarketRow({
       networkImage: isPerp
         ? undefined
         : marketImage(item.networkLogoUri, 16, presentation.webImageSources),
-      fallbackIcon: {
-        name: 'CryptoCoinOutline',
-        ...(presentation.webImageSources
-          ? { tintColor: presentation.theme.iconSubdued }
-          : {}),
-      },
+      ...marketTokenFallback(item.symbol, presentation),
       shape: 'circle',
       backgroundColor: presentation.tokenBackground,
       borderColor: presentation.tokenBorderColor,
@@ -573,12 +590,7 @@ export function buildStockMarketRow({
     leading: {
       kind: 'token',
       image: marketImage(item.logoUrl, 32, presentation.webImageSources),
-      fallbackIcon: {
-        name: 'CryptoCoinOutline',
-        ...(presentation.webImageSources
-          ? { tintColor: presentation.theme.iconSubdued }
-          : {}),
-      },
+      ...marketTokenFallback(item.symbol, presentation),
       shape: 'circle',
       backgroundColor: presentation.tokenBackground,
       borderColor: presentation.tokenBorderColor,
@@ -630,12 +642,7 @@ export function buildPerpsMarketRow({
     leading: {
       kind: 'token',
       image: marketImage(item.tokenImageUrl, 32, presentation.webImageSources),
-      fallbackIcon: {
-        name: 'CryptoCoinOutline',
-        ...(presentation.webImageSources
-          ? { tintColor: presentation.theme.iconSubdued }
-          : {}),
-      },
+      ...marketTokenFallback(item.displayName, presentation),
       shape: 'circle',
       backgroundColor: presentation.tokenBackground,
       borderColor: presentation.tokenBorderColor,
@@ -720,12 +727,7 @@ export function buildTopCoinMarketRow({
     leading: {
       kind: 'token',
       image: marketImage(item.logoUrl, 32, presentation.webImageSources),
-      fallbackIcon: {
-        name: 'CryptoCoinOutline',
-        ...(presentation.webImageSources
-          ? { tintColor: presentation.theme.iconSubdued }
-          : {}),
-      },
+      ...marketTokenFallback(symbol, presentation),
       shape: 'circle',
       backgroundColor: presentation.tokenBackground,
       borderColor: presentation.tokenBorderColor,

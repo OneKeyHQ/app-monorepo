@@ -80,6 +80,8 @@ describe('ServiceSetting.clearCacheOnApp', () => {
 
   it('clears saved privacy-chain balances with tokens, and not otherwise', async () => {
     const clearLocalWalletCaches = jest.fn().mockResolvedValue(undefined);
+    const resetEarnCache = jest.fn().mockResolvedValue(undefined);
+    const clearPageBannerListCache = jest.fn().mockResolvedValue(undefined);
     const service = new ServiceSetting({
       backgroundApi: {
         simpleDb: {
@@ -87,7 +89,9 @@ describe('ServiceSetting.clearCacheOnApp', () => {
           localTokens: { clearRawData: jest.fn() },
           localNFTs: { clearRawData: jest.fn() },
           customTokens: { clearRawData: jest.fn() },
+          earnExtra: { clearPageBannerListCache },
         },
+        serviceStaking: { resetEarnCache },
         servicePrivacyChain: { clearLocalWalletCaches },
       },
     });
@@ -98,6 +102,8 @@ describe('ServiceSetting.clearCacheOnApp', () => {
       customToken: true,
     });
     expect(clearLocalWalletCaches).not.toHaveBeenCalled();
+    expect(resetEarnCache).not.toHaveBeenCalled();
+    expect(clearPageBannerListCache).not.toHaveBeenCalled();
 
     await service.clearCacheOnApp({
       ...oneKeyIdOnlyValues,
@@ -105,6 +111,8 @@ describe('ServiceSetting.clearCacheOnApp', () => {
       tokenAndNFT: true,
     });
     expect(clearLocalWalletCaches).toHaveBeenCalledTimes(1);
+    expect(resetEarnCache).toHaveBeenCalledTimes(1);
+    expect(clearPageBannerListCache).toHaveBeenCalledTimes(1);
   });
 
   it('marks OneKey ID logout failures for automatic toast and preserves the error', async () => {

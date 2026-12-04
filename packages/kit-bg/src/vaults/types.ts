@@ -505,6 +505,7 @@ export type IPrepareImportedAccountsParams = {
   importedCredential: ICoreImportedCredentialEncryptHex;
   networks?: string[]; // onlyAvailableOnCertainNetworks
   createAtNetwork: string;
+  allowRetiredNetwork?: boolean;
   name: string;
   template?: string; // TODO use deriveInfo
   deriveInfo?: IAccountDeriveInfo;
@@ -955,6 +956,7 @@ export type ISignTransactionParams = ISignTransactionParamsBase & {
 
 export interface IBatchSignTransactionParamsBase {
   unsignedTxs: IUnsignedTxPro[];
+  preserveBatchTxIds?: boolean;
   feeInfos?: ISendSelectedFeeInfo[];
   nativeAmountInfo?: INativeAmountInfo;
   signOnly?: boolean;

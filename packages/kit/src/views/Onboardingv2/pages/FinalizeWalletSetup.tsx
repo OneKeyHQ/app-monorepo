@@ -11,13 +11,13 @@ import {
 
 import type { IPageScreenProps } from '@onekeyhq/components';
 import {
-  Alert,
   AnimatePresence,
   Button,
   Dialog,
   HeightTransition,
   Icon,
   LinearGradient,
+  Notice,
   SizableText,
   Toast,
   XStack,
@@ -1623,10 +1623,10 @@ function FinalizeWalletSetupPage({
                   id: ETranslations.failed_to_create_wallet,
                 })}
               </SizableText>
-              <Alert
-                icon="InfoCircleOutline"
-                type="info"
-                description={intl.formatMessage(
+              <Notice
+                type="critical"
+                announce
+                title={intl.formatMessage(
                   {
                     id: setupError.messageId,
                     defaultMessage: setupError.messageId,
