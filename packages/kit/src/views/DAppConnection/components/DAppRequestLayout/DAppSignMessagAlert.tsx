@@ -1,23 +1,22 @@
 import { useIntl } from 'react-intl';
 
-import type { IAlertProps } from '@onekeyhq/components';
-import { Alert } from '@onekeyhq/components';
+import type { INoticeProps } from '@onekeyhq/components';
+import { Notice } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 function DAppSignMessageAlert({
   signMessageAlertProps,
 }: {
-  signMessageAlertProps?: IAlertProps;
+  signMessageAlertProps?: INoticeProps;
 }) {
   const intl = useIntl();
   return (
-    <Alert
+    <Notice
       fullBleed
-      type="critical"
-      title={intl.formatMessage({ id: ETranslations.dapp_connect_risk_sign })}
-      icon="ErrorSolid"
-      borderTopWidth={0}
-      {...signMessageAlertProps}
+      {...(signMessageAlertProps ?? {
+        type: 'critical',
+        title: intl.formatMessage({ id: ETranslations.dapp_connect_risk_sign }),
+      })}
     />
   );
 }

@@ -66,6 +66,8 @@ interface ITradingViewV2ChartControlsContainerProps {
   priceMarketCapControlMode?: ITradingViewNativePriceMarketCapControlMode;
   layoutMode?: ITradingViewNativeControlsLayoutMode;
   mobileToolbarExtra?: ReactNode;
+  /** Extra control at the end of the desktop controls row. */
+  trailingControl?: ReactNode;
   chartTimezone: string;
   isFullscreen?: boolean;
   fullscreenHeader?: ReactNode;
@@ -98,6 +100,7 @@ export const TradingViewV2ChartControlsContainer = memo(
     priceMarketCapControlMode = 'settings',
     layoutMode = 'mobile',
     mobileToolbarExtra,
+    trailingControl,
     chartTimezone,
     isFullscreen = false,
     fullscreenHeader,
@@ -388,6 +391,7 @@ export const TradingViewV2ChartControlsContainer = memo(
               ) : undefined))
             : undefined
         }
+        trailingControl={trailingControl}
         chartTimezone={chartTimezone}
         isFullscreen={isFullscreen}
         fullscreenHeader={fullscreenHeader}

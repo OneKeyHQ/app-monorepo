@@ -240,6 +240,11 @@ it('renders long bookmarks and uses their full URLs for press, reorder, and remo
 
   fireEvent.click(screen.getByRole('button'));
   expect(mockList.snapshot.capabilities?.reorderActivation).toBe('handle');
+  expect(mockList.snapshot.rows[0]).toMatchObject({
+    style: { trailingDirection: 'horizontal' },
+    leadingAction: { actionKey: 'remove' },
+    trailing: [{ actionKey: 'rename' }, { kind: 'drag' }],
+  });
   act(() =>
     mockList.onReorder?.({ key: secondRow.key, fromIndex: 1, toIndex: 0 }),
   );

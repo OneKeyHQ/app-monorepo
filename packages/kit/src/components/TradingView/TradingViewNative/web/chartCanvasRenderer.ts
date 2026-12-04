@@ -4,6 +4,7 @@ import {
   TRADING_VIEW_NATIVE_ORDER_LINE_LABEL_FONT_SIZE as ORDER_LINE_LABEL_FONT_SIZE,
   TRADING_VIEW_NATIVE_PRICE_AXIS_FONT_FAMILY as PRICE_AXIS_FONT_FAMILY,
   TRADING_VIEW_NATIVE_TRADING_LINE_LABEL_FONT_SIZE as TRADING_LINE_LABEL_FONT_SIZE,
+  TRADING_VIEW_NATIVE_LEGEND_BADGE_FONT_SIZE,
 } from '../chartConstants';
 import {
   type ITradingViewNativeChartSceneColors,
@@ -36,6 +37,9 @@ export function getTradingViewNativeCanvasFont(
   priceAxisFontSize = AXIS_FONT_SIZE,
   timeAxisFontSize = AXIS_FONT_SIZE,
 ) {
+  if (font === 'legendBadge') {
+    return `${TRADING_VIEW_NATIVE_LEGEND_BADGE_FONT_SIZE}px sans-serif`;
+  }
   if (font === 'orderLineLabel') {
     return `${ORDER_LINE_LABEL_FONT_SIZE}px sans-serif`;
   }
@@ -194,7 +198,8 @@ export function drawTradingViewNativeCanvasScene({
         context.restore();
         break;
       }
-      case 'rect': {
+      case 'rect':
+      case 'roundRect': {
         const paint = getCanvasPaintStyle(
           command,
           customPaintStyles,
@@ -202,18 +207,37 @@ export function drawTradingViewNativeCanvasScene({
         );
         context.save();
         context.globalAlpha = paint.opacity;
-        if (paint.drawStyle === 'stroke') {
-          context.strokeStyle = paint.color;
-          context.lineWidth = paint.strokeWidth ?? 1;
-          context.strokeRect(
+        if (command.kind === 'roundRect') {
+          context.beginPath();
+          context.roundRect(
             command.x,
             command.y,
             command.width,
             command.height,
+            command.radius,
           );
+        }
+        if (paint.drawStyle === 'stroke') {
+          context.strokeStyle = paint.color;
+          context.lineWidth = paint.strokeWidth ?? 1;
+          if (command.kind === 'roundRect') context.stroke();
+          else
+            context.strokeRect(
+              command.x,
+              command.y,
+              command.width,
+              command.height,
+            );
         } else {
           context.fillStyle = paint.color;
-          context.fillRect(command.x, command.y, command.width, command.height);
+          if (command.kind === 'roundRect') context.fill();
+          else
+            context.fillRect(
+              command.x,
+              command.y,
+              command.width,
+              command.height,
+            );
         }
         context.restore();
         break;
@@ -231,21 +255,43 @@ export function drawTradingViewNativeCanvasScene({
         context.save();
         context.globalAlpha = paint.opacity;
         context.fillStyle = paint.color;
-        context.font = getTradingViewNativeCanvasFont(
-          command.kind === 'tradeMarkLabel' ? 'legend' : command.font,
-          priceAxisFontSize,
-          timeAxisFontSize,
-        );
         context.textAlign = 'left';
         context.textBaseline = 'alphabetic';
         if (command.kind === 'tradeMarkLabel') {
+          const fontSize = LEGEND_FONT_SIZE * (command.scale ?? 1);
+          context.font = `${fontSize}px sans-serif`;
           context.fillText(
             command.label,
             command.cx - context.measureText(command.label).width / 2,
-            command.cy + LEGEND_FONT_SIZE * 0.35,
+            command.cy + fontSize * 0.35,
           );
         } else {
-          context.fillText(command.text, command.x, command.y);
+          context.font = getTradingViewNativeCanvasFont(
+            command.font,
+            priceAxisFontSize,
+            timeAxisFontSize,
+          );
+          const bounds = command.centerInk
+            ? context.measureText(command.text)
+            : undefined;
+          const isBadge = command.font === 'legendBadge';
+          if (isBadge) context.textBaseline = 'middle';
+          const baselineOffset =
+            bounds && !isBadge
+              ? (bounds.actualBoundingBoxAscent -
+                  bounds.actualBoundingBoxDescent) /
+                2
+              : 0;
+          context.fillText(
+            command.text,
+            command.x +
+              (bounds && command.centerInk === true
+                ? (bounds.actualBoundingBoxLeft -
+                    bounds.actualBoundingBoxRight) /
+                  2
+                : 0),
+            command.y + baselineOffset,
+          );
         }
         context.restore();
         break;

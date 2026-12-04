@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -12,7 +13,6 @@ import {
   useNavigationBuilder,
 } from '@react-navigation/core';
 import { StackView } from '@react-navigation/stack';
-import findLastIndex from 'lodash/findLastIndex';
 import { useWindowDimensions } from 'react-native';
 import { useThrottledCallback } from 'use-debounce';
 
@@ -28,24 +28,20 @@ import { ERootRoutes } from '@onekeyhq/shared/src/routes/root';
 import { useBackHandler } from '../../../hooks';
 import {
   ModalNavigatorContext,
+  RootModalRouteKeyContext,
   createPortalId,
 } from '../../../hooks/useModalNavigatorContext';
 import { Stack, XStack, YStack } from '../../../primitives/Stack';
-
-import {
-  WEB_MODAL_SIZE_TRANSITION,
-  canMorphFromWebModal,
-  syncWebModalNavigationStyles,
-} from './webModalAnimation';
 
 import type {
   IModalNavigationConfig,
   IModalNavigationEventMap,
   IModalNavigationOptions,
 } from './types';
-import type { IWebModalAnimatedElement } from './webModalAnimation';
 import type {
   DefaultNavigatorOptions,
+  NavigationProp,
+  NavigationState,
   ParamListBase,
   StackActionHelpers,
   StackNavigationState,
@@ -53,17 +49,47 @@ import type {
 } from '@react-navigation/native';
 import type { GestureResponderEvent } from 'react-native';
 
-const MODAL_ANIMATED_VIEW_REF_LIST: TamaguiElement[] = [];
-// Parallel to MODAL_ANIMATED_VIEW_REF_LIST. When the slot value is true,
-// the corresponding modal opts out of the `scale(0.95) -> scale(1)` enter
-// animation and uses only an opacity fade. Driven by the route option
-// `disableEnterScaleAnimation` (see IModalNavigationOptions).
-const MODAL_DISABLE_SCALE_LIST: boolean[] = [];
-let MODAL_ANIMATED_BACKDROP_VIEW_REF: TamaguiElement | null;
-let ROOT_NAVIGATION_INDEX_LISTENER: (() => void) | undefined;
-let ROOT_NAVIGATION_LISTENER_TARGET: unknown;
-let LATEST_IS_GT_MD = false;
-let LATEST_SCREEN_HEIGHT = 0;
+type IModalAnimationEntry = {
+  screen: HTMLElement;
+  backdrop: HTMLElement | null;
+  stackedBackdrop: HTMLElement | null;
+  index: number;
+  entering: boolean;
+  disableScale: boolean;
+  instant: boolean;
+  flat: boolean;
+};
+
+type IModalAnimationStack = {
+  entries: Map<string, IModalAnimationEntry>;
+  wide: boolean;
+  screenHeight: number;
+  unsubscribe?: () => void;
+};
+
+type IRootNavigation = NavigationProp<ParamListBase>;
+
+// Screen navigation objects share getState within the same root navigator.
+const modalAnimationStacks = new WeakMap<
+  IRootNavigation['getState'],
+  IModalAnimationStack
+>();
+
+function getModalAnimationStack(getState?: IRootNavigation['getState']) {
+  const existing = getState && modalAnimationStacks.get(getState);
+  if (existing) {
+    return existing;
+  }
+  const stack: IModalAnimationStack = {
+    entries: new Map(),
+    wide: false,
+    screenHeight: 0,
+  };
+  if (getState) {
+    modalAnimationStacks.set(getState, stack);
+  }
+  return stack;
+}
 
 type IProps = DefaultNavigatorOptions<
   ParamListBase,
@@ -106,7 +132,6 @@ const backdropId = 'app-modal-stacks-backdrop';
 
 const backdropStyle = {
   opacity: 0,
-  backgroundColor: 'rgba(0, 0, 0, 0.5)',
   transition: 'opacity .25s cubic-bezier(0.4, 0, 0.2, 1)',
   willChange: 'opacity',
 };
@@ -115,22 +140,139 @@ const dragRegionStyle = {
   WebkitAppRegion: 'drag',
 } as any;
 
-const modalStyleGtMd = {
-  transition: `opacity .25s cubic-bezier(0.175, 0.885, 0.32, 1.275), transform .25s cubic-bezier(0.175, 0.885, 0.32, 1.275), ${WEB_MODAL_SIZE_TRANSITION}`,
-  willChange: 'opacity, transform',
+// Routes inside one modal stack can declare different
+// `modalContentMaxWidth/Height` (e.g. Swap main 640 -> token selector 880x700).
+// They share a single container, so animating max-width/max-height morphs the
+// card between sizes instead of snapping. Must be appended to every transition
+// string assigned to the container, since each assignment replaces the whole
+// `transition` value.
+const modalSizeTransition =
+  'max-width .25s cubic-bezier(0.4, 0, 0.2, 1), max-height .25s cubic-bezier(0.4, 0, 0.2, 1)';
+const modalBounceInTransition = `opacity .25s cubic-bezier(0.175, 0.885, 0.32, 1.275), transform .25s cubic-bezier(0.175, 0.885, 0.32, 1.275), ${modalSizeTransition}`;
+const modalEaseOutTransition = `opacity .2s cubic-bezier(0, 0, 0.2, 1), transform .2s cubic-bezier(0, 0, 0.2, 1), ${modalSizeTransition}`;
+const modalSlideTransition = 'transform .25s cubic-bezier(0.4, 0, 0.2, 1)';
+
+// A previous route can be a screen without a modal, or still waiting for layout.
+const canMorphFrom = (
+  element: HTMLElement | undefined,
+): element is HTMLElement =>
+  !!element &&
+  element.isConnected &&
+  element.offsetWidth > 0 &&
+  element.offsetHeight > 0;
+
+// Lands a style at once: the transition is off for the change, and the
+// reflow commits the value before the transition comes back
+const setOpacityAtOnce = (element: HTMLElement, value: string) => {
+  const { transition } = element.style;
+  element.style.transition = 'none';
+  element.style.opacity = value;
+  void element.offsetHeight;
+  element.style.transition = transition;
 };
+
+const isModalRootRoute = ({ name }: { name: string }) =>
+  name === ERootRoutes.Modal || name === ERootRoutes.iOSFullScreen;
 
 // The ext standalone window is itself a freshly-opened popup hosting a single
 // dapp-approval modal — replaying the slide-up enter transition inside it
 // doubles the perceived motion, so the modal renders in place instead.
 const disableModalAnimation = platformEnv.isExtensionUiStandaloneWindow;
 
+function updateModalStack(
+  stack: IModalAnimationStack,
+  rootState: NavigationState | undefined,
+) {
+  const activeRoutes = rootState?.routes.slice(0, rootState.index + 1) ?? [];
+  const hasModalRoute = activeRoutes.some(isModalRootRoute);
+  stack.entries.forEach((entry, key) => {
+    const { screen, backdrop, stackedBackdrop, disableScale, instant, flat } =
+      entry;
+    if (!screen.isConnected) {
+      return;
+    }
+    const index = activeRoutes.findIndex((route) => route.key === key);
+    const hidden = !!rootState && index === -1;
+    if (!hidden) {
+      entry.index = index;
+      if (entry.entering) {
+        return;
+      }
+    }
+    if (!stack.wide) {
+      screen.style.opacity = '';
+      screen.style.maxWidth = '';
+      screen.style.maxHeight = '';
+      if (backdrop) {
+        backdrop.style.opacity = '0';
+      }
+      if (!disableModalAnimation) {
+        screen.style.transition = modalSlideTransition;
+        screen.style.transform = `translateY(${hidden ? stack.screenHeight : 0}px)`;
+      }
+      return;
+    }
+    if (backdrop) {
+      if (instant && hidden && !hasModalRoute) {
+        setOpacityAtOnce(backdrop, '0');
+      } else {
+        backdrop.style.opacity = hasModalRoute ? '1' : '0';
+      }
+    }
+    if (stackedBackdrop) {
+      stackedBackdrop.style.opacity = hidden ? '0' : '1';
+    }
+    if (instant && hidden) {
+      screen.style.transform = '';
+      setOpacityAtOnce(screen, '0');
+      return;
+    }
+
+    // Wait for each arriving modal's options before adding its depth.
+    const depth = hidden
+      ? 0
+      : activeRoutes.slice(index + 1).filter((route) => {
+          const above = stack.entries.get(route.key);
+          return above ? !above.flat : !isModalRootRoute(route);
+        }).length;
+    screen.style.transition = hidden
+      ? modalEaseOutTransition
+      : modalBounceInTransition;
+    screen.style.opacity = hidden ? '0' : '1';
+    if (hidden) {
+      screen.style.transform = disableScale ? '' : 'scale(0.95)';
+    } else {
+      screen.style.transform =
+        depth === 0
+          ? ''
+          : `translateY(${-30 * depth}px) scale(${1 - 0.05 * depth})`;
+    }
+
+    // A closing screen can outlive its route in the navigation state.
+    const previousRoute = activeRoutes[entry.index - 1];
+    const previousScreen =
+      previousRoute && stack.entries.get(previousRoute.key)?.screen;
+    if (hidden && !flat && canMorphFrom(previousScreen)) {
+      screen.style.maxWidth = `${previousScreen.offsetWidth}px`;
+      screen.style.maxHeight = `${previousScreen.offsetHeight}px`;
+    } else {
+      screen.style.maxWidth = '';
+      screen.style.maxHeight = '';
+    }
+  });
+}
+
+const modalStyleGtMd = {
+  transition: modalBounceInTransition,
+  willChange: 'opacity, transform',
+};
+
 const modalStyleMd = disableModalAnimation
   ? {
       willChange: 'transform',
     }
   : {
-      transition: 'transform .25s cubic-bezier(0.4, 0, 0.2, 1)',
+      transition: modalSlideTransition,
       willChange: 'transform',
     };
 
@@ -224,93 +366,20 @@ function WebModalNavigator({
     }
   }, 350);
 
-  const rootNavigation = navigation.getParent()?.getParent?.();
-  const currentRouteIndex = useMemo(
-    () =>
-      Math.max(
-        findLastIndex(
-          rootNavigation?.getState?.()?.routes,
-          (rootRoute) =>
-            state.routes.findIndex(
-              // @ts-expect-error
-              // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-              (route) => route.name === rootRoute?.params?.params?.screen,
-            ) !== -1,
-        ) ?? 1,
-        1,
-      ),
-    [rootNavigation, state.routes],
+  const rootNavigation = navigation
+    .getParent<IRootNavigation | undefined>()
+    ?.getParent<IRootNavigation | undefined>();
+  const rootRouteKey = useContext(RootModalRouteKeyContext) ?? state.key;
+  const getRootState = rootNavigation?.getState;
+  const animationStack = useMemo(
+    () => getModalAnimationStack(getRootState),
+    [getRootState],
   );
-
-  const hasModalRoute = useMemo(() => {
-    return (
-      rootNavigation
-        ?.getState?.()
-        ?.routes?.some(
-          (route) =>
-            route.name === ERootRoutes.Modal ||
-            route.name === ERootRoutes.iOSFullScreen,
-        ) ?? false
-    );
-  }, [rootNavigation]);
-
-  // Keep module-level viewport state current so the singleton root-navigation
-  // state listener never reads stale `media.gtMd` / `screenHeight` after a
-  // narrow <-> wide resize (e.g. Chrome extension side panel).
-  LATEST_IS_GT_MD = Boolean(media.gtMd);
-  LATEST_SCREEN_HEIGHT = screenHeight;
-
-  useEffect(() => {
-    if (!rootNavigation) {
-      return;
-    }
-    if (
-      ROOT_NAVIGATION_INDEX_LISTENER &&
-      ROOT_NAVIGATION_LISTENER_TARGET === rootNavigation
-    ) {
-      return;
-    }
-    ROOT_NAVIGATION_INDEX_LISTENER?.();
-    ROOT_NAVIGATION_LISTENER_TARGET = rootNavigation;
-
-    // @ts-expect-error
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-call
-    ROOT_NAVIGATION_INDEX_LISTENER = rootNavigation.addListener('state', () => {
-      const newIndex = rootNavigation?.getState?.().index ?? 0;
-      syncWebModalNavigationStyles({
-        newIndex,
-        isGtMd: LATEST_IS_GT_MD,
-        screenHeight: LATEST_SCREEN_HEIGHT,
-        backdrop:
-          MODAL_ANIMATED_BACKDROP_VIEW_REF as unknown as IWebModalAnimatedElement | null,
-        views: MODAL_ANIMATED_VIEW_REF_LIST as unknown as Array<
-          IWebModalAnimatedElement | undefined
-        >,
-        disableScaleList: MODAL_DISABLE_SCALE_LIST,
-      });
-    });
-  }, [rootNavigation]);
-
-  const prevIsGtMdRef = useRef(Boolean(media.gtMd));
-  useEffect(() => {
-    const currentIsGtMd = Boolean(media.gtMd);
-    if (prevIsGtMdRef.current === currentIsGtMd) {
-      return;
-    }
-    prevIsGtMdRef.current = currentIsGtMd;
-    const newIndex = rootNavigation?.getState?.().index ?? 0;
-    syncWebModalNavigationStyles({
-      newIndex,
-      isGtMd: currentIsGtMd,
-      screenHeight,
-      backdrop:
-        MODAL_ANIMATED_BACKDROP_VIEW_REF as unknown as IWebModalAnimatedElement | null,
-      views: MODAL_ANIMATED_VIEW_REF_LIST as unknown as Array<
-        IWebModalAnimatedElement | undefined
-      >,
-      disableScaleList: MODAL_DISABLE_SCALE_LIST,
-    });
-  }, [media.gtMd, rootNavigation, screenHeight]);
+  const rootRoutes = getRootState?.().routes;
+  const firstModalKey = rootRoutes?.find(isModalRootRoute)?.key;
+  const modalScreenRef = useRef<HTMLElement | null>(null);
+  const backdropRef = useRef<HTMLElement | null>(null);
+  const stackedBackdropRef = useRef<HTMLElement | null>(null);
 
   const stackChildrenRefList = useRef<TamaguiElement[]>([]);
 
@@ -326,6 +395,15 @@ function WebModalNavigator({
   const disableEnterScaleAnimation = state.routes.some(
     (route) => !!descriptors[route.key]?.options?.disableEnterScaleAnimation,
   );
+  // Hoisted the same way: the whole stack shows and hides at once
+  const disableEnterExitAnimation = state.routes.some(
+    (route) => !!descriptors[route.key]?.options?.disableEnterExitAnimation,
+  );
+  // And the same way: the whole stack opens over another modal as over a page
+  const stackBackdrop = state.routes
+    .map((route) => descriptors[route.key]?.options?.stackBackdrop)
+    .find((backdrop) => backdrop !== undefined);
+  const disableStackAnimation = !!stackBackdrop;
   const hasCustomContentSize =
     !!descriptor.options.modalContentMaxHeight ||
     !!descriptor.options.modalContentMaxWidth;
@@ -346,57 +424,120 @@ function WebModalNavigator({
   );
 
   useLayoutEffect(() => {
-    const element = MODAL_ANIMATED_VIEW_REF_LIST[currentRouteIndex];
-    if (!element) {
+    const screen = modalScreenRef.current;
+    if (!screen) {
       return;
     }
-    const el = element as HTMLElement;
-    // A modal pushed on top of another modal with a different declared size
-    // (e.g. Swap 640 -> token selector 880x700) starts at the underlying
-    // modal's size and grows to its own, instead of popping in at full size.
-    // offsetWidth/Height ignore the 0.95 peek scale already applied below.
-    const underlying = MODAL_ANIMATED_VIEW_REF_LIST[currentRouteIndex - 1];
-    const morphFromUnderlying =
-      media.gtMd &&
-      hasCustomContentSize &&
-      canMorphFromWebModal(
-        underlying as unknown as IWebModalAnimatedElement | undefined,
-      ) &&
-      underlying !== element;
-    if (media.gtMd) {
-      el.style.opacity = '0';
-      el.style.transform = disableEnterScaleAnimation ? '' : 'scale(0.95)';
-      if (morphFromUnderlying) {
-        const underlyingEl = underlying as unknown as HTMLElement;
-        el.style.maxWidth = `${underlyingEl.offsetWidth}px`;
-        el.style.maxHeight = `${underlyingEl.offsetHeight}px`;
+    const rootState = getRootState?.();
+    const existing = animationStack.entries.get(rootRouteKey);
+    animationStack.entries.set(rootRouteKey, {
+      screen,
+      backdrop: backdropRef.current,
+      stackedBackdrop: stackedBackdropRef.current,
+      index:
+        existing?.index ??
+        rootState?.routes.findIndex((route) => route.key === rootRouteKey) ??
+        0,
+      entering: existing?.screen === screen ? existing.entering : true,
+      disableScale: disableEnterScaleAnimation,
+      instant: disableEnterExitAnimation,
+      flat: disableStackAnimation,
+    });
+    animationStack.wide = media.gtMd;
+    animationStack.screenHeight = screenHeight;
+    if (!animationStack.unsubscribe && rootNavigation) {
+      animationStack.unsubscribe = rootNavigation.addListener('state', () => {
+        updateModalStack(animationStack, getRootState?.());
+      });
+    }
+    updateModalStack(animationStack, rootState);
+  }, [
+    animationStack,
+    disableEnterExitAnimation,
+    disableEnterScaleAnimation,
+    disableStackAnimation,
+    firstModalKey,
+    getRootState,
+    media.gtMd,
+    rootNavigation,
+    rootRouteKey,
+    screenHeight,
+  ]);
+
+  useLayoutEffect(() => {
+    const screen = modalScreenRef.current;
+    return () => {
+      if (animationStack.entries.get(rootRouteKey)?.screen !== screen) {
+        return;
       }
-    } else if (!disableModalAnimation) {
-      el.style.transform = `translateY(${screenHeight}px)`;
+      animationStack.entries.delete(rootRouteKey);
+      if (animationStack.entries.size === 0) {
+        animationStack.unsubscribe?.();
+        animationStack.unsubscribe = undefined;
+      }
+    };
+  }, [animationStack, rootRouteKey]);
+
+  useLayoutEffect(() => {
+    const screen = modalScreenRef.current;
+    if (!screen) {
+      return;
+    }
+    const finishEntering = () => {
+      const entry = animationStack.entries.get(rootRouteKey);
+      if (entry?.screen === screen) {
+        entry.entering = false;
+        updateModalStack(animationStack, getRootState?.());
+      }
+    };
+    if (media.gtMd && disableEnterExitAnimation) {
+      finishEntering();
+      setOpacityAtOnce(screen, '1');
+      const { current: backdrop } = backdropRef;
+      if (backdrop) {
+        setOpacityAtOnce(backdrop, '1');
+      }
+      const { current: stackedBackdrop } = stackedBackdropRef;
+      if (stackedBackdrop) {
+        setOpacityAtOnce(stackedBackdrop, '1');
+      }
+      return;
     }
 
-    // The initial root-navigation state can fire before this modal ref exists.
-    void el.offsetHeight;
-    const animationFrame = requestAnimationFrame(() => {
-      if (media.gtMd) {
-        el.style.opacity = '1';
-        el.style.transform = '';
-        if (morphFromUnderlying) {
-          // Release the inline override so the route's own max size takes
-          // over through the max-width/max-height transition.
-          el.style.maxWidth = '';
-          el.style.maxHeight = '';
-        }
-        if (MODAL_ANIMATED_BACKDROP_VIEW_REF) {
-          (
-            MODAL_ANIMATED_BACKDROP_VIEW_REF as unknown as HTMLElement
-          ).style.opacity = '1';
-        }
-      } else if (!disableModalAnimation) {
-        el.style.transform = 'translateY(0px)';
+    const { transition } = screen.style;
+    if (media.gtMd) {
+      screen.style.transition = 'none';
+    }
+    const routes = getRootState?.().routes;
+    const modalIndex =
+      routes?.findIndex((route) => route.key === rootRouteKey) ?? 0;
+    const previousRoute = routes?.[modalIndex - 1];
+    const previousScreen =
+      previousRoute && animationStack.entries.get(previousRoute.key)?.screen;
+    const morphFromPrevious =
+      media.gtMd &&
+      hasCustomContentSize &&
+      !disableStackAnimation &&
+      canMorphFrom(previousScreen);
+    if (media.gtMd) {
+      screen.style.opacity = '0';
+      screen.style.transform = disableEnterScaleAnimation ? '' : 'scale(0.95)';
+      if (morphFromPrevious) {
+        screen.style.maxWidth = `${previousScreen.offsetWidth}px`;
+        screen.style.maxHeight = `${previousScreen.offsetHeight}px`;
       }
-    });
+    } else if (!disableModalAnimation) {
+      screen.style.transform = `translateY(${screenHeight}px)`;
+    }
+
+    // Commit the starting geometry before reenabling the transitions.
+    void screen.offsetHeight;
+    if (media.gtMd) {
+      screen.style.transition = transition;
+    }
+    const animationFrame = requestAnimationFrame(finishEntering);
     return () => cancelAnimationFrame(animationFrame);
+    // The enter transition belongs to the mounted screen.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const contentVisibilityTimersRef = useRef<ReturnType<typeof setTimeout>[]>(
@@ -475,21 +616,19 @@ function WebModalNavigator({
   }, []);
 
   const backdropRefCallback = useCallback((ref: TamaguiElement | null) => {
-    if (ref) {
-      MODAL_ANIMATED_BACKDROP_VIEW_REF = ref;
-    }
+    backdropRef.current = ref as HTMLElement | null;
   }, []);
 
-  const modalScreenRefCallback = useCallback(
+  const stackedBackdropRefCallback = useCallback(
     (ref: TamaguiElement | null) => {
-      if (ref) {
-        MODAL_ANIMATED_VIEW_REF_LIST[currentRouteIndex] = ref;
-        MODAL_DISABLE_SCALE_LIST[currentRouteIndex] =
-          disableEnterScaleAnimation;
-      }
+      stackedBackdropRef.current = ref as HTMLElement | null;
     },
-    [currentRouteIndex, disableEnterScaleAnimation],
+    [],
   );
+
+  const modalScreenRefCallback = useCallback((ref: TamaguiElement | null) => {
+    modalScreenRef.current = ref as HTMLElement | null;
+  }, []);
 
   state.routes.forEach((route, routeIndex) => {
     const routeDescriptor = descriptors[route.key];
@@ -513,12 +652,6 @@ function WebModalNavigator({
     [],
   );
 
-  const isExistBackdrop = useMemo(() => {
-    return (
-      document.querySelectorAll(`[data-testid="${backdropId}"]`).length > 0
-    );
-  }, []);
-
   return (
     <NavigationContent>
       <ModalNavigatorContext.Provider value={contextValue}>
@@ -534,11 +667,12 @@ function WebModalNavigator({
               platformEnv.isNative ? undefined : onPageContainerPressOut
             }
           >
-            {hasModalRoute && !isExistBackdrop ? (
+            {firstModalKey === rootRouteKey ? (
               <YStack
                 testID={backdropId}
                 ref={backdropRefCallback}
                 fullscreen
+                bg="$bgBackdrop"
                 style={backdropStyle}
               >
                 {platformEnv.isDesktopMac ? (
@@ -554,6 +688,19 @@ function WebModalNavigator({
               </YStack>
             ) : null}
 
+            {firstModalKey &&
+            firstModalKey !== rootRouteKey &&
+            media.gtMd &&
+            stackBackdrop === 'separate' ? (
+              <YStack
+                fullscreen
+                pointerEvents="none"
+                testID="app-modal-stacked-backdrop"
+                ref={stackedBackdropRefCallback}
+                bg="$bgBackdrop"
+                style={backdropStyle}
+              />
+            ) : null}
             <Stack
               onPress={platformEnv.isNative ? stopPropagation : undefined}
               onPressIn={platformEnv.isNative ? undefined : onPagePressIn}

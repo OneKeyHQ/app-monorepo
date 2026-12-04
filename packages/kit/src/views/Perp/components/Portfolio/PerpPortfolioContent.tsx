@@ -72,6 +72,7 @@ import type { BaselineSeriesPartialOptions } from 'lightweight-charts';
 interface IPerpPortfolioContentProps {
   isMobile?: boolean;
   initialChartType?: IPortfolioChartType;
+  initialTimePeriod?: IPortfolioTimePeriod;
   onStartTrading?: () => void;
 }
 
@@ -260,6 +261,7 @@ function PerpPortfolioContentComponent({
   onStartTrading,
   isMobile = false,
   initialChartType = 'accountValue',
+  initialTimePeriod = 'month',
 }: IPerpPortfolioContentProps) {
   const intl = useIntl();
   const dialogButtonSize = usePerpDialogButtonSize();
@@ -360,7 +362,8 @@ function PerpPortfolioContentComponent({
     activeAccount?.accountAddress,
   ).length;
 
-  const [timePeriod, setTimePeriod] = useState<IPortfolioTimePeriod>('month');
+  const [timePeriod, setTimePeriod] =
+    useState<IPortfolioTimePeriod>(initialTimePeriod);
   const [chartType, setChartType] =
     useState<IPortfolioChartType>(initialChartType);
   const [pnlType, setPnlType] = useState<IPortfolioPnlType>('all');
@@ -1454,6 +1457,7 @@ function PerpPortfolioContentComponent({
                           ),
                         ]
                   }
+                  symbol={mostTradedTokenDisplayName}
                 />
                 <SizableText size="$headingSm" color="$text">
                   {mostTradedTokenDisplayName}

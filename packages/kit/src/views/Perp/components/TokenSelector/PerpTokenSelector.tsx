@@ -14,6 +14,7 @@ import {
 } from 'react';
 
 import { useIsFocused } from '@react-navigation/native';
+import { isEqual } from 'lodash';
 import { useIntl } from 'react-intl';
 
 import {
@@ -22,6 +23,7 @@ import {
   type IInputProps,
   type IListViewRef,
   Icon,
+  IconButton,
   ListView,
   NATIVE_HIT_SLOP,
   NumberSizeableText,
@@ -29,6 +31,7 @@ import {
   ScrollView,
   SearchBar,
   SizableText,
+  Skeleton,
   Spinner,
   Tooltip,
   XStack,
@@ -38,20 +41,25 @@ import {
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { Token } from '@onekeyhq/kit/src/components/Token';
+import { TokenSelectorCategoryPill } from '@onekeyhq/kit/src/components/TokenSelectorCategoryPill';
+import { TradingModeBadge } from '@onekeyhq/kit/src/components/TradingModeBadge';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import useListenTabFocusState from '@onekeyhq/kit/src/hooks/useListenTabFocusState';
 import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import {
+  usePerpSelectorRankingAtom,
   usePerpsAllAssetCtxsAtom,
-  usePerpsAllAssetsFilteredAtom,
   usePerpsTokenSearchAliasesAtom,
+  useSpotSelectorRankingAtom,
+  useTradeRouteViewStateAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import { prewarmPerpsTokenSelectorImages } from '@onekeyhq/kit/src/utils/coldStartImagePreload';
 import { PerpDexBadge } from '@onekeyhq/kit/src/views/Market/components/PerpsBadges';
+import { usePerpsTradingUiMode } from '@onekeyhq/kit/src/views/Perp/hooks/usePerpsTradingUiMode';
 import type { IPerpDynamicTab } from '@onekeyhq/kit-bg/src/services/ServiceWebviewPerp/ServiceWebviewPerp';
 import {
-  type ISpotAssetCtxsMap,
   spotAssetCtxsMapAtom,
+  spotPairDisplayNameMapAtom,
   usePerpTokenFavoritesPersistAtom,
   usePerpTokenSelectorConfigPersistAtom,
   usePerpTokenSelectorTabsAtom,
@@ -95,7 +103,10 @@ import type {
   IPerpsUniverse,
   ISpotUniverse,
 } from '@onekeyhq/shared/types/hyperliquid';
-import { DEFAULT_PERP_TOKEN_ACTIVE_TAB } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
+import {
+  DEFAULT_PERP_TOKEN_ACTIVE_TAB,
+  PERP_LAYOUT_CONFIG,
+} from '@onekeyhq/shared/types/hyperliquid/perp.constants';
 
 import {
   usePerpActiveTabValidation,
@@ -136,20 +147,23 @@ import {
   isPerpTokenSelectorPerpsTab,
   isPerpTokenSelectorSpotTab,
 } from '../../utils/tokenSelectorTabs';
+import { PerpOverlayScrollbar } from '../PerpOverlayScrollbar';
+import { PerpScrollableTabBar } from '../PerpScrollableTabBar';
 
 import { FavoritesEmptyState } from './FavoritesEmptyState';
 import {
   MIXED_TOKEN_SELECTOR_DESKTOP_COLUMN_LAYOUT,
   PerpTokenSelectorRow,
   SPOT_TOKEN_SELECTOR_DESKTOP_COLUMN_LAYOUT,
-  TradingModeBadge,
+  TOKEN_SELECTOR_DESKTOP_ROW_HEIGHT,
+  TOKEN_SELECTOR_SIDEBAR_PADDING,
+  TOKEN_SELECTOR_SIDEBAR_ROW_HEIGHT,
 } from './PerpTokenSelectorRow';
 import { SortableHeaderCell } from './SortableHeaderCell';
 
 export const SPOT_DEX_INDEX = -1;
 const DESKTOP_TOKEN_SELECTOR_PANEL_WIDTH = 800;
 const DESKTOP_TOKEN_SELECTOR_BODY_HEIGHT = 440;
-const TOKEN_SELECTOR_DESKTOP_ROW_HEIGHT = 48;
 const TOKEN_SELECTOR_DESKTOP_RENDER_BATCH_SIZE = 20;
 const TOKEN_SELECTOR_OPEN_PREWARM_TIMEOUT_MS = 600;
 
@@ -182,19 +196,62 @@ function waitForTokenSelectorOpenPrewarm(task: Promise<unknown>) {
   ]);
 }
 
+function SidebarTabItem({
+  name,
+  isFocused = true,
+  onPress,
+}: {
+  name: string;
+  isFocused?: boolean;
+  onPress?: () => void;
+}) {
+  return (
+    <YStack
+      justifyContent="center"
+      flexShrink={0}
+      borderBottomWidth="$0.5"
+      borderBottomColor={isFocused ? '$borderActive' : 'transparent'}
+      onPress={onPress}
+      cursor={onPress ? 'pointer' : undefined}
+      role={onPress ? 'tab' : undefined}
+      aria-selected={onPress ? isFocused : undefined}
+    >
+      <SizableText
+        size={onPress ? '$bodySmMedium' : '$bodyMdMedium'}
+        color={isFocused ? '$text' : '$textSubdued'}
+        role={onPress ? undefined : 'heading'}
+        aria-level={onPress ? undefined : 2}
+      >
+        {name}
+      </SizableText>
+    </YStack>
+  );
+}
+
 const PrimaryTabItem = memo(
   ({
     id,
     name,
     isFocused,
+    isSidebar,
     onPress,
   }: {
     id: string;
     name: string;
     isFocused: boolean;
+    isSidebar: boolean;
     onPress: (id: string) => void;
   }) => {
     const handlePress = useCallback(() => onPress(id), [id, onPress]);
+    if (isSidebar) {
+      return (
+        <SidebarTabItem
+          name={name}
+          isFocused={isFocused}
+          onPress={handlePress}
+        />
+      );
+    }
     return (
       <XStack
         py="$3"
@@ -217,47 +274,47 @@ const PrimaryTabItem = memo(
 );
 PrimaryTabItem.displayName = 'PrimaryTabItem';
 
-const CategoryTabItem = memo(
-  ({
-    id,
-    name,
-    isFocused,
-    onPress,
-  }: {
-    id: string;
-    name: string;
-    isFocused: boolean;
-    onPress: (id: string) => void;
-  }) => {
-    const handlePress = useCallback(() => onPress(id), [id, onPress]);
-    return (
-      <XStack
-        alignItems="center"
-        justifyContent="center"
-        px="$2.5"
-        py="$1.5"
-        borderRadius="$full"
-        userSelect="none"
-        cursor="pointer"
-        backgroundColor={isFocused ? '$bgActive' : '$transparent'}
-        onPress={handlePress}
-      >
-        <SizableText
-          numberOfLines={1}
-          size="$bodySmMedium"
-          color={isFocused ? '$text' : '$textSubdued'}
+function SidebarLoadingRows() {
+  const intl = useIntl();
+  return (
+    <YStack
+      flex={1}
+      overflow="hidden"
+      role="progressbar"
+      accessibilityLabel={intl.formatMessage({
+        id: ETranslations.perp_token_selector_loading,
+      })}
+    >
+      {Array.from({ length: 12 }, (_, index) => (
+        <XStack
+          key={index}
+          {...TOKEN_SELECTOR_SIDEBAR_PADDING}
+          height={TOKEN_SELECTOR_SIDEBAR_ROW_HEIGHT}
+          flexShrink={0}
+          alignItems="center"
+          gap="$2"
         >
-          {name}
-        </SizableText>
-      </XStack>
-    );
-  },
-);
-CategoryTabItem.displayName = 'CategoryTabItem';
+          <Skeleton width="$4" height="$4" />
+          <Skeleton width="$8" height="$8" radius="round" />
+          <YStack flex={1} gap="$1">
+            <Skeleton width="$12" height="$3" />
+            <Skeleton width="$10" height="$3" />
+          </YStack>
+          <YStack alignItems="flex-end" gap="$1">
+            <Skeleton width="$14" height="$3" />
+            <Skeleton width="$10" height="$3" />
+          </YStack>
+        </XStack>
+      ))}
+    </YStack>
+  );
+}
 
 function TokenListHeader({
   layoutMode = 'perp',
+  isSidebar,
 }: {
+  isSidebar?: boolean;
   layoutMode?: 'perp' | 'spot' | 'mixed';
 }) {
   const intl = useIntl();
@@ -268,6 +325,33 @@ function TokenListHeader({
     ? MIXED_TOKEN_SELECTOR_DESKTOP_COLUMN_LAYOUT
     : SPOT_TOKEN_SELECTOR_DESKTOP_COLUMN_LAYOUT;
   const mixedColumnLayout = MIXED_TOKEN_SELECTOR_DESKTOP_COLUMN_LAYOUT;
+  if (isSidebar) {
+    return (
+      <XStack
+        width="100%"
+        {...TOKEN_SELECTOR_SIDEBAR_PADDING}
+        pt="$1.5"
+        pb="$2"
+        gap="$1"
+      >
+        <SortableHeaderCell
+          field="volume24h"
+          flex={1}
+          minWidth={0}
+          compact
+          label={`${intl.formatMessage({ id: ETranslations.perp_token_selector_asset })} / ${intl.formatMessage({ id: ETranslations.perp_token_selector_volume })}`}
+        />
+        <SortableHeaderCell
+          field="change24hPercent"
+          flex={1.25}
+          minWidth={0}
+          compact
+          alignEnd
+          label={`${intl.formatMessage({ id: ETranslations.perp_token_selector_last_price })} / ${intl.formatMessage({ id: ETranslations.perp_token_selector_24h_change })}`}
+        />
+      </XStack>
+    );
+  }
   return (
     <XStack width="100%" px="$4" py="$2">
       <SortableHeaderCell
@@ -387,17 +471,102 @@ export interface IPerpTokenSelection {
   coin: string;
 }
 
-function BasePerpTokenSelectorContent() {
+// Capture one ranking per trading workspace when a picker opens or its sort changes.
+function useDesktopSelectorRanking(
+  isActive: boolean,
+  assetCtxsByDex: IPerpsAssetCtx[][],
+  spotUniverses: ISpotUniverse[],
+  config: IPerpTokenSelectorConfig | null | undefined,
+) {
+  const [perpSortSnapshot, setPerpSnapshot] = usePerpSelectorRankingAtom();
+  const [spotPriceSnapshot, setSpotSnapshot] = useSpotSelectorRankingAtom();
+  const latestPerpCtxs = useRef(assetCtxsByDex);
+  useEffect(() => {
+    latestPerpCtxs.current = assetCtxsByDex;
+  }, [assetCtxsByDex]);
+  const hasPerpData = assetCtxsByDex.some((ctxs) => ctxs?.length > 0);
+  useEffect(() => {
+    if (isActive && hasPerpData) setPerpSnapshot(latestPerpCtxs.current);
+  }, [
+    isActive,
+    hasPerpData,
+    config?.field,
+    config?.direction,
+    config?.sortSource,
+    config?.sortSourceTab,
+    setPerpSnapshot,
+  ]);
+
+  useEffect(() => {
+    if (!isActive) return;
+    let cancelled = false;
+    let initialized = false;
+    const missingVolumes = new Set(spotUniverses.map((u) => u.name));
+    let unsubscribe: (() => void) | undefined;
+    const capture = async () => {
+      const prices = await spotAssetCtxsMapAtom.get();
+      if (cancelled || !Object.keys(prices).length) return;
+      const additions = [...missingVolumes].filter(
+        (name) => prices[name]?.dayNtlVlm !== undefined,
+      );
+      for (const name of additions) missingVolumes.delete(name);
+      if (!initialized) {
+        initialized = true;
+        setSpotSnapshot(prices);
+      } else if (additions.length) {
+        // Late contexts can qualify newly listed pairs for the volume filter.
+        setSpotSnapshot((prev) => ({
+          ...prev,
+          ...Object.fromEntries(additions.map((name) => [name, prices[name]])),
+        }));
+      }
+      if (!missingVolumes.size) {
+        unsubscribe?.();
+        unsubscribe = undefined;
+      }
+    };
+    unsubscribe = spotAssetCtxsMapAtom.sub(() => {
+      void capture();
+    });
+    void capture();
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+    };
+  }, [
+    isActive,
+    config?.field,
+    config?.direction,
+    config?.sortSource,
+    config?.sortSourceTab,
+    setSpotSnapshot,
+    spotUniverses,
+  ]);
+  return { perpSortSnapshot, spotPriceSnapshot };
+}
+
+function BasePerpTokenSelectorContent({
+  sidebarMarket,
+  isActive = true,
+}: {
+  sidebarMarket?: IPerpTokenSelection;
+  isActive?: boolean;
+}) {
+  const isSidebar = !!sidebarMarket;
+  const tradingUiMode = usePerpsTradingUiMode();
   const intl = useIntl();
   const [activePerpsAccount] = usePerpsActiveAccountAtom();
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const { searchQuery, setSearchQuery, refreshAllAssets } =
-    usePerpTokenSelector();
+  const { assetsByDex, searchQuery, setSearchQuery } = usePerpTokenSelector();
   const { closePopover } = usePopoverContext();
   const actions = useHyperliquidActions();
   const inputQueryRef = useRef(searchQuery);
   const [inputQuery, setInputQuery] = useState(searchQuery);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const [showSidebarKeyboardHighlight, setShowSidebarKeyboardHighlight] =
+    useState(false);
+  const clearSidebarKeyboardHighlight = useCallback(() => {
+    setShowSidebarKeyboardHighlight(false);
+  }, []);
   const refocusSearchOnClick = useRef(false);
   const handlePointerDown = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -450,8 +619,6 @@ function BasePerpTokenSelectorContent() {
     tab: string;
   }>();
 
-  const [{ assetsByDex, query: filteredQuery }] =
-    usePerpsAllAssetsFilteredAtom();
   const [{ assetCtxsByDex }] = usePerpsAllAssetCtxsAtom();
   const [tokenSearchAliases] = usePerpsTokenSearchAliasesAtom();
   const [selectorConfig, setSelectorConfig] =
@@ -475,37 +642,47 @@ function BasePerpTokenSelectorContent() {
     [intl],
   );
 
-  // Spot data — try cache first, fallback to refresh if empty
+  const activeTab = selectorConfig?.activeTab ?? DEFAULT_PERP_TOKEN_ACTIVE_TAB;
+  const isSpotTab = isPerpTokenSelectorSpotTab(activeTab);
   const [spotUniverses, setSpotUniverses] = useState<ISpotUniverse[]>([]);
   const [spotLoading, setSpotLoading] = useState(true);
   useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      let universes: ISpotUniverse[] = [];
+    if (!isActive) return;
+    let request = 0;
+    const load = async (refreshIfEmpty: boolean) => {
+      request += 1;
+      const id = request;
       try {
-        const cachedMeta =
-          await backgroundApiProxy.serviceHyperliquid.getSpotMeta();
-        universes = cachedMeta.universes ?? [];
-        if (!universes.length) {
-          await backgroundApiProxy.serviceHyperliquid.refreshSpotMeta();
-          const res = await backgroundApiProxy.serviceHyperliquid.getSpotMeta();
-          universes = res.universes ?? universes;
+        const service = backgroundApiProxy.serviceHyperliquid;
+        let meta = await service.getSpotMeta();
+        if (id !== request) return;
+        if (!meta.universes.length && refreshIfEmpty) {
+          await service.refreshSpotMeta();
+          meta = await service.getSpotMeta();
+        }
+        if (id === request) {
+          setSpotUniverses((prev) =>
+            isEqual(prev, meta.universes) ? prev : meta.universes,
+          );
         }
       } catch (error) {
         defaultLogger.app.error.log(
           `Failed to load spot meta: ${error instanceof Error ? error.message : String(error)}`,
         );
+      } finally {
+        if (id === request) setSpotLoading(false);
       }
-      if (!cancelled) {
-        setSpotUniverses(universes);
-        setSpotLoading(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
     };
-  }, []);
-  const activeTab = selectorConfig?.activeTab ?? DEFAULT_PERP_TOKEN_ACTIVE_TAB;
+    // The service rebuilds these mappings after writing the new spot metadata.
+    const unsubscribe = spotPairDisplayNameMapAtom.sub(() => {
+      void load(false);
+    });
+    void load(true);
+    return () => {
+      request += 1;
+      unsubscribe();
+    };
+  }, [isActive, isSpotTab]);
   const listRef = useRef<IListViewRef<ITokenSelectorListItem> | null>(null);
   const primaryTabs = useMemo(
     () => buildPrimaryTabs(fixedTabNames),
@@ -557,13 +734,19 @@ function BasePerpTokenSelectorContent() {
       pendingKeyboardScroll.current = undefined;
       setKeyboardSelection(undefined);
       defaultLogger.perp.tokenSelector.perpTokenSelectorCategoryTabClick({
+        tradingUiMode,
         tab,
         previousTab: displayActiveTab,
         walletType: activePerpsAccount.walletType ?? 'unknown',
       });
       updateActiveTab(tab);
     },
-    [activePerpsAccount.walletType, displayActiveTab, updateActiveTab],
+    [
+      tradingUiMode,
+      activePerpsAccount.walletType,
+      displayActiveTab,
+      updateActiveTab,
+    ],
   );
   const setPrimaryTab = useCallback(
     (tab: string) => {
@@ -573,13 +756,19 @@ function BasePerpTokenSelectorContent() {
       pendingKeyboardScroll.current = undefined;
       setKeyboardSelection(undefined);
       defaultLogger.perp.tokenSelector.perpTokenSelectorPrimaryTabClick({
+        tradingUiMode,
         tab,
         previousTab: displayPrimaryTab,
         walletType: activePerpsAccount.walletType ?? 'unknown',
       });
       updateActiveTab(tab);
     },
-    [activePerpsAccount.walletType, displayPrimaryTab, updateActiveTab],
+    [
+      tradingUiMode,
+      activePerpsAccount.walletType,
+      displayPrimaryTab,
+      updateActiveTab,
+    ],
   );
 
   const handleSelectToken = useCallback(
@@ -590,6 +779,7 @@ function BasePerpTokenSelectorContent() {
       );
       try {
         defaultLogger.perp.tokenSelector.perpTokenSelectorTokenClick({
+          tradingUiMode,
           activeTab: displayActiveTab,
           token: symbol,
           tradeMode: isSpotToken ? 'spot' : 'perp',
@@ -615,14 +805,16 @@ function BasePerpTokenSelectorContent() {
             coin: symbol,
           });
         }
-        void closePopover?.();
+        if (!isSidebar) void closePopover?.();
       } catch (error) {
         console.error('Failed to switch token:', error);
       }
     },
     [
+      tradingUiMode,
       activePerpsAccount.walletType,
       closePopover,
+      isSidebar,
       actions,
       displayActiveTab,
       selectorConfig,
@@ -648,113 +840,30 @@ function BasePerpTokenSelectorContent() {
   const [perpFavorites, setPerpFavorites] = usePerpTokenFavoritesPersistAtom();
   const [spotFavorites, setSpotFavorites] = useSpotTokenFavoritesPersistAtom();
 
-  // Freeze sort order while popover is open; refreshed on sort change or first data arrival.
-  const ctxSnapshotRef = useRef(assetCtxsByDex);
-  const [perpSortSnapshot, setPerpSortSnapshot] = useState(assetCtxsByDex);
-  const lastSortRef = useRef<{
-    field?: string;
-    direction?: string;
-    sortSource?: IPerpTokenSelectorConfig['sortSource'];
-    sortSourceTab?: IPerpTokenSelectorConfig['sortSourceTab'];
-  } | null>(null);
+  const { perpSortSnapshot, spotPriceSnapshot } = useDesktopSelectorRanking(
+    isActive,
+    assetCtxsByDex,
+    spotUniverses,
+    selectorConfig,
+  );
   useEffect(() => {
-    const field = selectorConfig?.field;
-    const direction = selectorConfig?.direction;
-    const sortSource = selectorConfig?.sortSource;
-    const sortSourceTab = selectorConfig?.sortSourceTab;
-    const last = lastSortRef.current;
-    const sortChanged =
-      last?.field !== field ||
-      last?.direction !== direction ||
-      last?.sortSource !== sortSource ||
-      last?.sortSourceTab !== sortSourceTab;
-    // Also refresh when snapshot is empty (first WS data arrival after mount)
-    const snapshotEmpty = !ctxSnapshotRef.current?.some(
-      (arr) => arr?.length > 0,
-    );
-    if (!sortChanged && !snapshotEmpty) {
-      return;
-    }
-    lastSortRef.current = { field, direction, sortSource, sortSourceTab };
-    ctxSnapshotRef.current = assetCtxsByDex;
-    setPerpSortSnapshot(assetCtxsByDex);
-    if (sortChanged) {
-      listRef.current?.scrollToOffset?.({ offset: 0, animated: false });
-    }
+    listRef.current?.scrollToOffset?.({ offset: 0, animated: false });
   }, [
-    selectorConfig?.direction,
     selectorConfig?.field,
+    selectorConfig?.direction,
     selectorConfig?.sortSource,
     selectorConfig?.sortSourceTab,
-    assetCtxsByDex,
-  ]);
-
-  // Snapshot held in state (not ref) so the sort memo only re-runs when we
-  // explicitly bump it — sort-config change or first non-empty data arrival.
-  const [spotPriceSnapshot, setSpotPriceSnapshot] = useState<ISpotAssetCtxsMap>(
-    {},
-  );
-  const spotPriceMapRef = useRef<ISpotAssetCtxsMap>({});
-  useEffect(() => {
-    let cancelled = false;
-    const updateSpotPriceMapRef = async () => {
-      const nextSpotPriceMap = await spotAssetCtxsMapAtom.get();
-      if (cancelled) {
-        return;
-      }
-      spotPriceMapRef.current = nextSpotPriceMap;
-      setSpotPriceSnapshot((prev) => {
-        if (
-          Object.keys(prev).length === 0 &&
-          Object.keys(nextSpotPriceMap).length > 0
-        ) {
-          return nextSpotPriceMap;
-        }
-        return prev;
-      });
-    };
-    void updateSpotPriceMapRef();
-    const unsubscribe = spotAssetCtxsMapAtom.sub(() => {
-      void updateSpotPriceMapRef();
-    });
-    return () => {
-      cancelled = true;
-      unsubscribe();
-    };
-  }, []);
-  const spotLastSortRef = useRef<{
-    field?: string;
-    direction?: string;
-  } | null>(null);
-  useEffect(() => {
-    const field = selectorConfig?.field;
-    const direction = selectorConfig?.direction;
-    const last = spotLastSortRef.current;
-    const sortChanged = last?.field !== field || last?.direction !== direction;
-    const snapshotEmpty = Object.keys(spotPriceSnapshot).length === 0;
-    if (!sortChanged && !snapshotEmpty) {
-      return;
-    }
-    spotLastSortRef.current = { field, direction };
-    setSpotPriceSnapshot(spotPriceMapRef.current);
-    if (sortChanged && isPerpTokenSelectorSpotTab(displayActiveTab)) {
-      listRef.current?.scrollToOffset?.({ offset: 0, animated: false });
-    }
-  }, [
-    selectorConfig?.direction,
-    selectorConfig?.field,
-    displayActiveTab,
-    spotPriceSnapshot,
   ]);
 
   // Container-level mark instead of per-row
   useEffect(() => {
-    actions.current.markAllAssetCtxsRequired();
+    if (!isActive) return;
+    const currentActions = actions.current;
+    currentActions.markAllAssetCtxsRequired();
     return () => {
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-      actions.current.markAllAssetCtxsNotRequired();
+      currentActions.markAllAssetCtxsNotRequired();
     };
-  }, [actions]);
+  }, [actions, isActive]);
 
   useEffect(() => {
     actions.current.setTradeRouteViewState({
@@ -1076,7 +1185,7 @@ function BasePerpTokenSelectorContent() {
               order,
               spotPriceSnapshot,
               spotMarketCaps,
-              perpAssetCtxsByDex: ctxSnapshotRef.current,
+              perpAssetCtxsByDex: perpSortSnapshot,
               computePerpSortValues: computeSortValues,
             }),
         });
@@ -1089,7 +1198,7 @@ function BasePerpTokenSelectorContent() {
         const dynamicItems = getPerpTokenSelectorDynamicTabItems({
           items: perpSortedList,
           tokens: dynamicTab.tokens,
-          filteredQuery,
+          filteredQuery: searchQuery,
         });
         if (activeDynamicTabUserSort && sortField) {
           result = dynamicItems
@@ -1151,7 +1260,6 @@ function BasePerpTokenSelectorContent() {
   }, [
     displayActiveTab,
     displayPrimaryTab,
-    filteredQuery,
     activeDynamicTabUserSort,
     activeFavoritesTabUserSort,
     assetsByDex,
@@ -1161,6 +1269,7 @@ function BasePerpTokenSelectorContent() {
     favoritesOrder.sequence,
     favoriteItems,
     perpSortedList,
+    perpSortSnapshot,
     sortCompare,
     spotFavoriteSortedList,
     spotMarketCaps,
@@ -1190,10 +1299,7 @@ function BasePerpTokenSelectorContent() {
     (item: ITokenSelectorListItem) => getTokenSelectorListItemKey(item),
     [],
   );
-  const keyboardResultsReady =
-    inputQuery === searchQuery &&
-    (isPerpTokenSelectorSpotTab(displayPrimaryTab) ||
-      (filteredQuery ?? '') === searchQuery);
+  const keyboardResultsReady = inputQuery === searchQuery;
   const selectionMatchesResults =
     keyboardSelection?.query === searchQuery &&
     keyboardSelection?.tab === displayActiveTab;
@@ -1218,6 +1324,9 @@ function BasePerpTokenSelectorContent() {
     keyboardSelectedIndex >= 0
       ? keyExtractor(activeTabData[keyboardSelectedIndex])
       : undefined;
+  const rowHeight = isSidebar
+    ? TOKEN_SELECTOR_SIDEBAR_ROW_HEIGHT
+    : TOKEN_SELECTOR_DESKTOP_ROW_HEIGHT;
   const scrollToKeyboardItem = useCallback(
     (index: number) => {
       const item = activeTabData[index];
@@ -1230,12 +1339,12 @@ function BasePerpTokenSelectorContent() {
         pendingKeyboardScroll.current = coin;
         // Mount virtualized targets before their actual bounds are scrolled.
         listRef.current?.scrollToOffset?.({
-          offset: Math.max(0, (index - 3) * TOKEN_SELECTOR_DESKTOP_ROW_HEIGHT),
+          offset: Math.max(0, (index - 3) * rowHeight),
           animated: false,
         });
       }
     },
-    [activeTabData],
+    [activeTabData, rowHeight],
   );
   useEffect(() => {
     if (!keyboardSelectedKey) return;
@@ -1247,7 +1356,12 @@ function BasePerpTokenSelectorContent() {
       return;
     }
     // A removed favorite keeps its position, or falls back to the new last row.
-    if (!selectionMatchesResults || selectedKeyIndex < 0) {
+    if (
+      (!selectionMatchesResults || selectedKeyIndex < 0) &&
+      (!isSidebar ||
+        (searchInputRef.current &&
+          document.activeElement === searchInputRef.current))
+    ) {
       scrollToKeyboardItem(keyboardSelectedIndex);
     }
     setKeyboardSelection({
@@ -1261,6 +1375,7 @@ function BasePerpTokenSelectorContent() {
     keyboardSelectedIndex,
     keyboardSelectedKey,
     keyboardSelection,
+    isSidebar,
     scrollToKeyboardItem,
     searchQuery,
     selectedKeyIndex,
@@ -1268,6 +1383,7 @@ function BasePerpTokenSelectorContent() {
   ]);
   const handleMouseMove = useCallback(
     (event: ReactMouseEvent<HTMLDivElement>) => {
+      if (isSidebar) clearSidebarKeyboardHighlight();
       if (
         !keyboardResultsReady ||
         inputQueryRef.current !== searchQuery ||
@@ -1295,6 +1411,8 @@ function BasePerpTokenSelectorContent() {
     },
     [
       activeTabData,
+      clearSidebarKeyboardHighlight,
+      isSidebar,
       displayActiveTab,
       keyExtractor,
       keyboardResultsReady,
@@ -1304,12 +1422,16 @@ function BasePerpTokenSelectorContent() {
   );
   const handleSearchInputChange = useCallback<
     NonNullable<IInputProps['onChange']>
-  >((event) => {
-    inputQueryRef.current = event.nativeEvent.text.trim().slice(0, 64);
-    setInputQuery(inputQueryRef.current);
-    pendingKeyboardScroll.current = undefined;
-    setKeyboardSelection(undefined);
-  }, []);
+  >(
+    (event) => {
+      if (isSidebar) setShowSidebarKeyboardHighlight(true);
+      inputQueryRef.current = event.nativeEvent.text.trim().slice(0, 64);
+      setInputQuery(inputQueryRef.current);
+      pendingKeyboardScroll.current = undefined;
+      setKeyboardSelection(undefined);
+    },
+    [isSidebar],
+  );
   const handleSearchQueryChange = useCallback(
     (query: string) => {
       inputQueryRef.current = query.trim().slice(0, 64);
@@ -1471,6 +1593,7 @@ function BasePerpTokenSelectorContent() {
       ) {
         return;
       }
+      if (isSidebar) setShowSidebarKeyboardHighlight(true);
       let nextIndex: number;
       if (keyboardSelectedIndex < 0) {
         nextIndex = key === 'ArrowDown' ? 0 : activeTabData.length - 1;
@@ -1496,6 +1619,7 @@ function BasePerpTokenSelectorContent() {
       activeTabData,
       displayActiveTab,
       displayPrimaryTab,
+      isSidebar,
       keyExtractor,
       keyboardResultsReady,
       keyboardSelectedIndex,
@@ -1562,22 +1686,37 @@ function BasePerpTokenSelectorContent() {
     [desktopListLayout],
   );
 
+  // In the idle sidebar the browser owns hover; a default Enter target is not a highlight.
+  const useKeyboardHighlight = !isSidebar || showSidebarKeyboardHighlight;
   const renderItem = useCallback(
     ({ item: mockedToken }: { item: ITokenSelectorListItem }) => (
       <PerpTokenSelectorRow
         mockedToken={mockedToken}
         onPress={handleSelectToken}
         skipMarkRequired
-        desktopLayout={getRowDesktopLayout(mockedToken)}
-        isKeyboardSelected={keyExtractor(mockedToken) === keyboardSelectedKey}
+        desktopLayout={isSidebar ? 'sidebar' : getRowDesktopLayout(mockedToken)}
+        isCurrentMarket={
+          sidebarMarket?.mode ===
+            (mockedToken.spotUniverse ? 'spot' : 'perp') &&
+          sidebarMarket.coin ===
+            (mockedToken.spotUniverse?.name ?? mockedToken.tokenName)
+        }
+        isKeyboardSelected={
+          useKeyboardHighlight
+            ? keyExtractor(mockedToken) === keyboardSelectedKey
+            : undefined
+        }
         registerKeyboardRow={registerKeyboardRow}
       />
     ),
     [
       getRowDesktopLayout,
+      isSidebar,
+      sidebarMarket,
       handleSelectToken,
       keyExtractor,
       keyboardSelectedKey,
+      useKeyboardHighlight,
       registerKeyboardRow,
     ],
   );
@@ -1596,6 +1735,13 @@ function BasePerpTokenSelectorContent() {
   const isFavoritesLoading =
     isFavoritesTab && !searchQuery && !isFavoritesReady;
 
+  const showSidebarLoading =
+    isSidebar &&
+    activeTabData.length === 0 &&
+    (isPerpTokenSelectorSpotTab(displayPrimaryTab)
+      ? spotLoading
+      : !searchQuery && (!hasPerpTokenDataLoaded || isFavoritesLoading));
+
   const listEmptyComponent = useMemo(() => {
     if (isPerpTokenSelectorSpotTab(displayPrimaryTab) && spotLoading) {
       return (
@@ -1605,12 +1751,21 @@ function BasePerpTokenSelectorContent() {
       );
     }
     if (showFavoritesEmpty) {
-      return <FavoritesEmptyState />;
+      return (
+        <FavoritesEmptyState
+          assetsByDex={assetsByDex}
+          singleColumn={isSidebar}
+        />
+      );
     }
     let emptyMessageId: ETranslations = ETranslations.dexmarket_details_nodata;
     if (searchQuery) {
       emptyMessageId = ETranslations.perp_token_selector_empty;
-    } else if (!hasPerpTokenDataLoaded || isFavoritesLoading) {
+    } else if (
+      (!isPerpTokenSelectorSpotTab(displayPrimaryTab) &&
+        !hasPerpTokenDataLoaded) ||
+      isFavoritesLoading
+    ) {
       emptyMessageId = ETranslations.perp_token_selector_loading;
     }
     return (
@@ -1626,25 +1781,72 @@ function BasePerpTokenSelectorContent() {
     displayPrimaryTab,
     spotLoading,
     showFavoritesEmpty,
+    assetsByDex,
+    isSidebar,
     searchQuery,
     hasPerpTokenDataLoaded,
     isFavoritesLoading,
     intl,
   ]);
 
+  const CategoryTabBar = isSidebar ? PerpScrollableTabBar : ScrollView;
+  const tokenTable = (
+    <YStack flex={1} width="100%" minWidth={0} minHeight={0} overflow="hidden">
+      <YStack flexShrink={0}>
+        <TokenListHeader layoutMode={desktopListLayout} isSidebar={isSidebar} />
+      </YStack>
+      {showSidebarLoading ? (
+        <SidebarLoadingRows />
+      ) : (
+        <YStack flex={1} minWidth={0} minHeight={0} position="relative">
+          <ListView
+            ref={listRef}
+            showsVerticalScrollIndicator={false}
+            keyExtractor={keyExtractor}
+            estimatedItemSize={rowHeight}
+            windowSize={5}
+            initialNumToRender={TOKEN_SELECTOR_DESKTOP_RENDER_BATCH_SIZE}
+            maxToRenderPerBatch={TOKEN_SELECTOR_DESKTOP_RENDER_BATCH_SIZE}
+            data={activeTabData}
+            renderItem={renderItem}
+            ListEmptyComponent={listEmptyComponent}
+            contentContainerStyle={{
+              paddingBottom: 10,
+            }}
+          />
+          {isSidebar ? <PerpOverlayScrollbar scrollRef={listRef} /> : null}
+        </YStack>
+      )}
+    </YStack>
+  );
+  let listBody = tokenTable;
+  if (isSidebar && activeTabData.length === 0 && !showSidebarLoading) {
+    listBody = <ScrollView>{listEmptyComponent}</ScrollView>;
+  } else if (showFavoritesEmpty) {
+    listBody = <FavoritesEmptyState assetsByDex={assetsByDex} />;
+  }
   const content = (
-    <YStack>
-      <YStack gap="$1">
-        <XStack px="$2" pt="$2">
+    <YStack flex={isSidebar ? 1 : undefined} minHeight={0}>
+      <YStack flex={isSidebar ? 1 : undefined} minHeight={0} gap="$1">
+        <XStack
+          {...(isSidebar ? TOKEN_SELECTOR_SIDEBAR_PADDING : { px: '$2' })}
+          pt="$2"
+        >
           <SearchBar
             testID={PerpTestIDs.TokenSelectorSearch}
+            size={isSidebar ? 'small' : 'medium'}
+            addOnsItemProps={
+              isSidebar
+                ? { borderTopLeftRadius: 0, borderBottomLeftRadius: 0 }
+                : undefined
+            }
             containerProps={{
-              borderRadius: '$2',
-              mx: '$2',
+              borderRadius: isSidebar ? '$4' : '$2',
+              mx: isSidebar ? undefined : '$2',
               mt: '$2',
               flex: 1,
             }}
-            autoFocus
+            autoFocus={!isSidebar}
             onFocus={platformEnv.isNative ? undefined : handleSearchFocus}
             placeholder={intl.formatMessage({
               id: ETranslations.global_search_asset,
@@ -1665,9 +1867,13 @@ function BasePerpTokenSelectorContent() {
           />
         </XStack>
         <XStack
+          h={
+            isSidebar ? PERP_LAYOUT_CONFIG.desktop.panelHeaderHeight : undefined
+          }
+          flexShrink={0}
           borderBottomWidth="$px"
           borderBottomColor="$borderSubdued"
-          bg="$bg"
+          bg={isSidebar ? undefined : '$bg'}
         >
           <ScrollView
             horizontal
@@ -1676,32 +1882,54 @@ function BasePerpTokenSelectorContent() {
             width="100%"
             contentContainerStyle={{ minWidth: '100%' }}
           >
-            <XStack minWidth="100%">
+            <XStack
+              minWidth="100%"
+              {...(isSidebar ? TOKEN_SELECTOR_SIDEBAR_PADDING : undefined)}
+              gap={isSidebar ? '$6' : undefined}
+              role={isSidebar ? 'tablist' : undefined}
+            >
               {primaryTabs.map((tab: IPerpDynamicTab) => (
                 <PrimaryTabItem
                   key={tab.tabId}
                   id={tab.tabId}
                   name={tab.name}
                   isFocused={displayPrimaryTab === tab.tabId}
+                  isSidebar={isSidebar}
                   onPress={setPrimaryTab}
                 />
               ))}
             </XStack>
           </ScrollView>
         </XStack>
-        <YStack height={DESKTOP_TOKEN_SELECTOR_BODY_HEIGHT} gap="$1">
+        <YStack
+          height={isSidebar ? undefined : DESKTOP_TOKEN_SELECTOR_BODY_HEIGHT}
+          flex={isSidebar ? 1 : undefined}
+          minHeight={0}
+          gap="$1"
+        >
           {showCategoryTabs ? (
-            <XStack bg="$bg" flexShrink={0}>
-              <ScrollView
+            <XStack
+              bg={isSidebar ? undefined : '$bg'}
+              px={isSidebar ? '$2' : undefined}
+              flexShrink={0}
+            >
+              <CategoryTabBar
+                testID="perp-selector-category-tabs-scroll"
                 horizontal
                 showsHorizontalScrollIndicator={false}
                 bounces={false}
                 width="100%"
                 contentContainerStyle={{ minWidth: '100%' }}
               >
-                <XStack minWidth="100%" pl="$2" pr="$4" py="$1.5" gap="$2">
+                <XStack
+                  minWidth="100%"
+                  pl="$2"
+                  pr={isSidebar ? '$2' : '$4'}
+                  py="$1.5"
+                  gap={isSidebar ? '$1' : '$2'}
+                >
                   {categoryTabs.map((tab: IPerpDynamicTab) => (
-                    <CategoryTabItem
+                    <TokenSelectorCategoryPill
                       key={tab.tabId}
                       id={tab.tabId}
                       name={tab.name}
@@ -1710,48 +1938,11 @@ function BasePerpTokenSelectorContent() {
                     />
                   ))}
                 </XStack>
-              </ScrollView>
+              </CategoryTabBar>
             </XStack>
           ) : null}
           <YStack flex={1} minHeight={0}>
-            {showFavoritesEmpty ? (
-              <YStack flex={1} minHeight={0}>
-                <FavoritesEmptyState />
-              </YStack>
-            ) : (
-              <YStack
-                flex={1}
-                width="100%"
-                minWidth={0}
-                minHeight={0}
-                overflow="hidden"
-              >
-                <YStack flexShrink={0}>
-                  <TokenListHeader layoutMode={desktopListLayout} />
-                </YStack>
-                <YStack flex={1} minWidth={0} minHeight={0}>
-                  <ListView
-                    ref={listRef}
-                    showsVerticalScrollIndicator={false}
-                    keyExtractor={keyExtractor}
-                    estimatedItemSize={TOKEN_SELECTOR_DESKTOP_ROW_HEIGHT}
-                    windowSize={5}
-                    initialNumToRender={
-                      TOKEN_SELECTOR_DESKTOP_RENDER_BATCH_SIZE
-                    }
-                    maxToRenderPerBatch={
-                      TOKEN_SELECTOR_DESKTOP_RENDER_BATCH_SIZE
-                    }
-                    data={activeTabData}
-                    renderItem={renderItem}
-                    ListEmptyComponent={listEmptyComponent}
-                    contentContainerStyle={{
-                      paddingBottom: 10,
-                    }}
-                  />
-                </YStack>
-              </YStack>
-            )}
+            {listBody}
           </YStack>
         </YStack>
       </YStack>
@@ -1771,7 +1962,7 @@ function BasePerpTokenSelectorContent() {
             ''}
         </SizableText>
       ) : null}
-      {!platformEnv.isNative ? (
+      {!platformEnv.isNative && !isSidebar ? (
         <XStack
           px="$4"
           py="$2"
@@ -1840,6 +2031,7 @@ function BasePerpTokenSelectorContent() {
           style={{ display: 'contents' }}
           onPointerDownCapture={handlePointerDown}
           onMouseMoveCapture={handleMouseMove}
+          onBlurCapture={isSidebar ? clearSidebarKeyboardHighlight : undefined}
           onClickCapture={focusSearchInput}
           onKeyDownCapture={handleFavoriteShortcut}
           onWheelCapture={cancelPendingKeyboardScroll}
@@ -1853,10 +2045,70 @@ function BasePerpTokenSelectorContent() {
 
 const PerpTokenSelectorContent = memo(BasePerpTokenSelectorContent);
 
+function useTokenSelectorOpen(isOpen: boolean) {
+  const actions = useHyperliquidActions();
+  const selectorOwner = useId();
+  useEffect(() => {
+    if (!isOpen) return;
+    const { setTokenSelectorOpen } = actions.current;
+    setTokenSelectorOpen({ owner: selectorOwner, open: true });
+    return () => {
+      setTokenSelectorOpen({ owner: selectorOwner, open: false });
+    };
+  }, [actions, isOpen, selectorOwner]);
+}
+
+export function PerpTokenSelectorSidebar({
+  collapsed = false,
+  onCollapse,
+}: {
+  collapsed?: boolean;
+  onCollapse?: () => void;
+}) {
+  const market = useActiveTradeDisplay();
+  const intl = useIntl();
+  const [{ routeFocused }] = useTradeRouteViewStateAtom();
+  const collapseLabel = intl.formatMessage({
+    id: ETranslations.shortcut_hide_sidebar,
+  });
+  const isActive = routeFocused && !collapsed;
+  useTokenSelectorOpen(isActive);
+  return (
+    <>
+      <XStack
+        h={PERP_LAYOUT_CONFIG.desktop.panelHeaderHeight}
+        justifyContent="space-between"
+        flexShrink={0}
+        {...TOKEN_SELECTOR_SIDEBAR_PADDING}
+        borderBottomWidth="$px"
+        borderBottomColor="$borderSubdued"
+      >
+        <SidebarTabItem
+          name={intl.formatMessage({ id: ETranslations.global_market })}
+        />
+        {onCollapse ? (
+          <IconButton
+            alignSelf="center"
+            testID={PerpTestIDs.CollapseMarketSidebar}
+            icon="SidebarLeftArrowCustom"
+            size="small"
+            variant="tertiary"
+            accessibilityLabel={collapseLabel}
+            title={collapseLabel}
+            tooltipProps={{ triggerAsChild: 'except-style' }}
+            onPress={onCollapse}
+          />
+        ) : null}
+      </XStack>
+      <PerpTokenSelectorContent sidebarMarket={market} isActive={isActive} />
+    </>
+  );
+}
+
 function BasePerpTokenSelector() {
+  const tradingUiMode = usePerpsTradingUiMode();
   const intl = useIntl();
   const [activePerpsAccount] = usePerpsActiveAccountAtom();
-  const actions = useHyperliquidActions();
   const [isOpen, setIsOpen] = useState(false);
   const [contentGeneration, setContentGeneration] = useState(0);
   const isOpeningRef = useRef(false);
@@ -1877,15 +2129,7 @@ function BasePerpTokenSelector() {
         setBuilderFeeRate(fee);
       });
   }, []);
-  const selectorOwner = useId();
-  useEffect(() => {
-    if (!isOpen) return;
-    const { setTokenSelectorOpen } = actions.current;
-    setTokenSelectorOpen({ owner: selectorOwner, open: true });
-    return () => {
-      setTokenSelectorOpen({ owner: selectorOwner, open: false });
-    };
-  }, [actions, isOpen, selectorOwner]);
+  useTokenSelectorOpen(isOpen);
   useEffect(() => {
     const handleTrayNavigate = () => setIsOpen(false);
     appEventBus.on(
@@ -1916,6 +2160,7 @@ function BasePerpTokenSelector() {
         isOpeningRef.current = false;
       });
       defaultLogger.perp.tokenSelector.perpTokenSelectorOpen({
+        tradingUiMode,
         currentToken: baseName,
         tradeMode: mode === 'spot' ? 'spot' : 'perp',
         walletType: activePerpsAccount.walletType ?? 'unknown',
@@ -1928,6 +2173,7 @@ function BasePerpTokenSelector() {
       prewarmTokenSelectorImages,
       baseName,
       mode,
+      tradingUiMode,
       activePerpsAccount.walletType,
     ],
   );
@@ -1943,106 +2189,90 @@ function BasePerpTokenSelector() {
     if (!focused || hiddenByModal) closeOnBlur();
   });
   const triggerLabel = mode === 'spot' ? displayName : `${displayName}USDC`;
-  const content = useMemo(
-    () => (
-      <Popover
-        title={intl.formatMessage({
-          id: ETranslations.dexmarket_select_token,
-        })}
-        floatingPanelProps={{
-          width: DESKTOP_TOKEN_SELECTOR_PANEL_WIDTH,
-        }}
-        open={isOpen}
-        onOpenChange={handleOpenChange}
-        placement="bottom-start"
-        renderTrigger={
-          <Badge
-            testID={PerpTestIDs.TokenSelector}
-            gap="$3"
-            onHoverIn={
-              platformEnv.isWeb && !isOpen
-                ? () => {
-                    void prewarmTokenSelectorImages();
-                  }
-                : undefined
+  const trigger = (
+    <Badge
+      testID={PerpTestIDs.TokenSelector}
+      gap="$3"
+      onHoverIn={
+        platformEnv.isWeb && !isOpen
+          ? () => {
+              void prewarmTokenSelectorImages();
             }
-            bg="$bgApp"
-            px="$2"
-            py="$1.5"
-            borderRadius="$full"
-            cursor="default"
-            minWidth={0}
-            maxWidth={420}
-            hoverStyle={{
-              bg: '$bgHover',
-            }}
-            pressStyle={{
-              bg: '$bgActive',
-            }}
-          >
-            <Token
-              size="md"
-              borderRadius="$full"
-              {...(mode === 'spot'
-                ? { tokenImageUri: getHyperliquidTokenImageUrl(baseName) }
-                : {
-                    tokenImageUris: getHyperliquidTokenImageUris(activeCoin),
-                  })}
-              fallbackIcon="CryptoCoinOutline"
-            />
-
-            {/* Token Name */}
-            <SizableText
-              size="$heading2xl"
-              numberOfLines={1}
-              minWidth={0}
-              flexShrink={1}
-            >
-              {triggerLabel}
-            </SizableText>
-            <TradingModeBadge isSpot={mode === 'spot'} />
-            <PerpDexBadge
-              dexLabel={dexLabel}
-              testID={PerpTestIDs.ActiveDexBadge}
-            />
-            {builderFeeRate === 0 ? (
-              <Tooltip
-                placement="bottom"
-                renderTrigger={
-                  <Badge badgeType="success" badgeSize="sm">
-                    {intl.formatMessage({
-                      id: ETranslations.perp_0_fee,
-                    })}
-                  </Badge>
-                }
-                renderContent={
-                  <SizableText size="$bodySm">
-                    {intl.formatMessage({
-                      id: ETranslations.perps_0_fee_desc,
-                    })}
-                  </SizableText>
-                }
-              />
-            ) : null}
-            <Icon name="ChevronBottomOutline" size="$4" />
-          </Badge>
-        }
-        renderContent={<PerpTokenSelectorContent key={contentGeneration} />}
+          : undefined
+      }
+      bg="$bgApp"
+      px="$2"
+      py="$1.5"
+      borderRadius="$full"
+      cursor="default"
+      minWidth={0}
+      maxWidth={420}
+      hoverStyle={{
+        bg: '$bgHover',
+      }}
+      pressStyle={{
+        bg: '$bgActive',
+      }}
+    >
+      <Token
+        size="md"
+        borderRadius="$full"
+        {...(mode === 'spot'
+          ? { tokenImageUri: getHyperliquidTokenImageUrl(baseName) }
+          : {
+              tokenImageUris: getHyperliquidTokenImageUris(activeCoin),
+            })}
+        symbol={displayName}
+        fallbackIcon="CryptoCoinOutline"
       />
-    ),
-    [
-      contentGeneration,
-      isOpen,
-      triggerLabel,
-      activeCoin,
-      baseName,
-      mode,
-      dexLabel,
-      builderFeeRate,
-      intl,
-      handleOpenChange,
-      prewarmTokenSelectorImages,
-    ],
+
+      {/* Token Name */}
+      <SizableText
+        size="$heading2xl"
+        numberOfLines={1}
+        minWidth={0}
+        flexShrink={1}
+      >
+        {triggerLabel}
+      </SizableText>
+      <TradingModeBadge isSpot={mode === 'spot'} bg="$bgStrong" />
+      <PerpDexBadge dexLabel={dexLabel} testID={PerpTestIDs.ActiveDexBadge} />
+      {builderFeeRate === 0 ? (
+        <Tooltip
+          placement="bottom"
+          renderTrigger={
+            <Badge badgeType="success" badgeSize="sm">
+              {intl.formatMessage({
+                id: ETranslations.perp_0_fee,
+              })}
+            </Badge>
+          }
+          renderContent={
+            <SizableText size="$bodySm">
+              {intl.formatMessage({
+                id: ETranslations.perps_0_fee_desc,
+              })}
+            </SizableText>
+          }
+        />
+      ) : null}
+      <Icon name="ChevronBottomOutline" size="$4" />
+    </Badge>
+  );
+  const content = (
+    <Popover
+      title={intl.formatMessage({
+        id: ETranslations.dexmarket_select_token,
+      })}
+      floatingPanelProps={{
+        width: DESKTOP_TOKEN_SELECTOR_PANEL_WIDTH,
+      }}
+      open={isOpen}
+      onOpenChange={handleOpenChange}
+      placement="bottom-start"
+      renderTrigger={trigger}
+      renderContent={<PerpTokenSelectorContent key={contentGeneration} />}
+    />
   );
   return (
     <DebugRenderTracker name="PerpTokenSelector">{content}</DebugRenderTracker>
@@ -2139,7 +2369,6 @@ const BasePerpTokenSelectorMobileView = memo(
 BasePerpTokenSelectorMobileView.displayName = 'BasePerpTokenSelectorMobileView';
 function BasePerpTokenSelectorMobile() {
   const navigation = useAppNavigation();
-  const [activePerpsAccount] = usePerpsActiveAccountAtom();
   const isSplitMainActive = useIsSplitMainActive();
   const prewarmTokenSelectorImages = usePrewarmPerpsTokenSelectorImages();
   const isOpeningRef = useRef(false);
@@ -2166,25 +2395,13 @@ function BasePerpTokenSelectorMobile() {
     ).finally(() => {
       isOpeningRef.current = false;
     });
-    defaultLogger.perp.tokenSelector.perpTokenSelectorOpen({
-      currentToken: coin,
-      tradeMode: mode === 'spot' ? 'spot' : 'perp',
-      walletType: activePerpsAccount.walletType ?? 'unknown',
-    });
     const openTokenSelector = isSplitMainActive
       ? navigation.pushFullModal
       : navigation.pushModal;
     openTokenSelector(EModalRoutes.PerpModal, {
       screen: EModalPerpRoutes.MobileTokenSelector,
     });
-  }, [
-    activePerpsAccount.walletType,
-    coin,
-    isSplitMainActive,
-    mode,
-    navigation,
-    prewarmTokenSelectorImages,
-  ]);
+  }, [isSplitMainActive, navigation, prewarmTokenSelectorImages]);
 
   return (
     <BasePerpTokenSelectorMobileView

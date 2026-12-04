@@ -25,6 +25,7 @@ import { MultipleClickStack } from '@onekeyhq/kit/src/components/MultipleClickSt
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useCurrencySections } from '@onekeyhq/kit/src/hooks/useCurrencySections';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
+import { setPerpsChartLinesSetting } from '@onekeyhq/kit/src/utils/perpsChartTradeSettings';
 import { resetPerpDesktopLeftSplit } from '@onekeyhq/kit/src/views/Perp/layouts/perpLayoutUtils';
 import { useLanguageSelector } from '@onekeyhq/kit/src/views/Setting/hooks/useLanguageSelector';
 import {
@@ -347,42 +348,46 @@ function PerpsSwitchSection() {
           />
         }
       />
-      <WebAccountPanelListItem
-        renderLeft={intl.formatMessage({
-          id: ETranslations.perps_settings_shows_buy_sell_title,
-        })}
-        renderRight={
-          <Switch
-            testID="web-account-panel-settings-show-trade-marks"
-            size={ESwitchSize.small}
-            value={perpsCustomSettings.showTradeMarks ?? true}
-            onChange={(value) => {
-              setPerpsCustomSettings((prev) => ({
-                ...prev,
-                showTradeMarks: value,
-              }));
-            }}
+      {/* The desktop chart has these switches in its own menu. */}
+      {gtMd ? null : (
+        <>
+          <WebAccountPanelListItem
+            renderLeft={intl.formatMessage({
+              id: ETranslations.perps_settings_shows_buy_sell_title,
+            })}
+            renderRight={
+              <Switch
+                testID="web-account-panel-settings-show-trade-marks"
+                size={ESwitchSize.small}
+                value={perpsCustomSettings.showTradeMarks ?? true}
+                onChange={(value) => {
+                  setPerpsCustomSettings((prev) => ({
+                    ...prev,
+                    showTradeMarks: value,
+                  }));
+                }}
+              />
+            }
           />
-        }
-      />
-      <WebAccountPanelListItem
-        renderLeft={intl.formatMessage({
-          id: ETranslations.perps_settings_shows_positions_title,
-        })}
-        renderRight={
-          <Switch
-            testID="web-account-panel-settings-show-chart-lines"
-            size={ESwitchSize.small}
-            value={perpsCustomSettings.showChartLines ?? true}
-            onChange={(value) => {
-              setPerpsCustomSettings((prev) => ({
-                ...prev,
-                showChartLines: value,
-              }));
-            }}
+          <WebAccountPanelListItem
+            renderLeft={intl.formatMessage({
+              id: ETranslations.perps_settings_shows_positions_title,
+            })}
+            renderRight={
+              <Switch
+                testID="web-account-panel-settings-show-chart-lines"
+                size={ESwitchSize.small}
+                value={perpsCustomSettings.showChartLines ?? true}
+                onChange={(value) => {
+                  setPerpsCustomSettings((prev) =>
+                    setPerpsChartLinesSetting(prev, value),
+                  );
+                }}
+              />
+            }
           />
-        }
-      />
+        </>
+      )}
       {gtMd ? (
         <WebAccountPanelListItem
           renderLeft={intl.formatMessage({

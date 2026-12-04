@@ -124,6 +124,7 @@ import {
   swapSelectFromTokenAtom,
   swapSelectToTokenAtom,
   swapSelectTokenDetailFetchingAtom,
+  swapSelectTokenMultiplierRevisionAtom,
   swapSelectedFromTokenBalanceAtom,
   swapSelectedToTokenBalanceAtom,
   swapSelectedTokenBalanceMetaAtom,
@@ -864,15 +865,17 @@ describe('useSwapActions', () => {
       swapType = ESwapTabSwitchType.SWAP,
       source,
       quotedFromToken = fromToken,
+      quotedToToken = toToken,
     }: {
       swapType?: ESwapTabSwitchType;
       source?: ESwapQuoteSource;
       quotedFromToken?: typeof fromToken;
+      quotedToToken?: ISwapToken;
     } = {}) {
       const { store, Wrapper } = createWrapperWithStore((currentStore) => {
         currentStore.set(swapTypeSwitchAtom(), swapType);
         currentStore.set(swapSelectFromTokenAtom(), quotedFromToken);
-        currentStore.set(swapSelectToTokenAtom(), toToken);
+        currentStore.set(swapSelectToTokenAtom(), quotedToToken);
         currentStore.set(swapFromTokenAmountAtom(), {
           value: '1',
           isInput: true,
@@ -883,7 +886,7 @@ describe('useSwapActions', () => {
           type: swapType,
           source,
           fromToken: quotedFromToken,
-          toToken,
+          toToken: quotedToToken,
           fromTokenAmount: '1',
         });
       });
@@ -898,14 +901,14 @@ describe('useSwapActions', () => {
             ...(data ? { data: JSON.stringify(data) } : {}),
           } as ISwapQuoteEvent,
           quoteRequestId: 'price-refresh-request',
-          tokenPairs: { fromToken: quotedFromToken, toToken },
+          tokenPairs: { fromToken: quotedFromToken, toToken: quotedToToken },
           params: {
             source,
             protocol: protocols[swapType],
-            fromNetworkId: fromToken.networkId,
-            fromTokenAddress: fromToken.contractAddress,
-            toNetworkId: toToken.networkId,
-            toTokenAddress: toToken.contractAddress,
+            fromNetworkId: quotedFromToken.networkId,
+            fromTokenAddress: quotedFromToken.contractAddress,
+            toNetworkId: quotedToToken.networkId,
+            toTokenAddress: quotedToToken.contractAddress,
             fromTokenAmount: '1',
             slippagePercentage: 0.5,
           },
@@ -913,6 +916,30 @@ describe('useSwapActions', () => {
       };
       return { store, publish, actions: result.current };
     }
+
+    it('refreshes the native ETH price without accepting multiplier metadata for an XMR pair', async () => {
+      const { store, publish } = prepare({
+        quotedFromToken: {
+          ...fromToken,
+          networkId: 'xmr--0',
+          symbol: 'XMR',
+          decimals: 12,
+        },
+        quotedToToken: ethToken,
+      });
+      mockFetchSwapTokenDetails.mockResolvedValue([
+        { ...ethToken, price: '3000', balanceMultiplier: '1' },
+      ]);
+
+      await act(async () => publish('done'));
+
+      expect(store.get(swapSelectToTokenAtom())).toEqual({
+        ...ethToken,
+        price: '3000',
+        currency: 'usd',
+      });
+      expect(store.get(swapSelectTokenMultiplierRevisionAtom()).to).toBe(0);
+    });
 
     it('keeps a newer multiplier from a response without a price and accepts the pending raw balance', async () => {
       const quotedFromToken = { ...fromToken, balanceMultiplier: '2' };

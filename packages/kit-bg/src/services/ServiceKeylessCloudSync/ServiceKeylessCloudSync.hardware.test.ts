@@ -2195,6 +2195,7 @@ describe('hardware Cloud key source lifecycle', () => {
         jest
           .spyOn(localDb, 'getRecordsByIds')
           .mockResolvedValue({ records: items }),
+        jest.spyOn(localDb, 'getAllWallets').mockResolvedValue({ wallets: [] }),
       ];
       jest
         .spyOn(prime, 'syncPendingItemsToScene')

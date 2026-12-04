@@ -1291,7 +1291,7 @@ function getStubPath(projectRoot, platform, moduleId) {
 }
 
 function getRuntimeCacheKey(projectRoot, platform, repoRoot = REPO_ROOT) {
-  return `${path.resolve(projectRoot)}:${platform}:${path.resolve(repoRoot)}`;
+  return `${path.resolve(projectRoot)}:${platform}:${path.resolve(repoRoot)}:${devVendorConfig.outputRoot(projectRoot)}`;
 }
 
 function getFileIdentity(filePath) {
@@ -1895,6 +1895,7 @@ module.exports = {
   composeDevVendorBundle,
   getDevVendorStubModuleId,
   getFingerprintInputPaths,
+  getHermesCompilerExecutable,
   getNativeContractInputPaths,
   getNativeContractDescriptor,
   getNativePackageAbiInputPaths,

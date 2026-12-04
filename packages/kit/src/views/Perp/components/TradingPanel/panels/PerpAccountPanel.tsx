@@ -216,7 +216,7 @@ function PerpAccountPanel() {
   );
 
   const content = (
-    <YStack flex={1} gap="$4" px="$2.5" pb="$4">
+    <YStack flex={1} gap="$4" px="$4" pb="$4">
       <YStack flex={1} gap="$2.5">
         <PerpAccountMMRView />
         {/* Available Balance */}

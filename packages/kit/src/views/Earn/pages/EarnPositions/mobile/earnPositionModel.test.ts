@@ -29,10 +29,12 @@ import {
   position as fixtureOf,
   token as tokenOf,
 } from './earnPositionModel.fixtures';
+import { canRedeemFromCard, holdingRowActionOf } from './myPortfolio.utils';
 
 import type { IEarnPositionView, IEarnProtocolView } from './earnPositionModel';
 
 // Returns the key itself, so assertions read against ETranslations.
+
 const translate = (id: ETranslations) => id as string;
 
 const view = buildEarnPortfolioView({
@@ -450,6 +452,40 @@ describe('earn position model: one card per holding', () => {
   });
 });
 
+it('keeps an unavailable vault visible in Assets and Rewards without actionable rows', () => {
+  const response = EARN_PORTFOLIO_POSITIONS_FIXTURE;
+  const old = response.positions['evm--1'].find(
+    (position) =>
+      position.groupId ===
+      'morpho:evm--1:0xa71d08a159258553a5ac190d60fa919425ff02ea',
+  );
+  if (!old) throw new OneKeyLocalError('missing Morpho vault fixture');
+  const { protocols } = buildEarnPortfolioView({
+    response,
+    translate,
+    readOnlyPositions: new Set([old]),
+  });
+  const rewards = buildEarnClaimableRewardGroups(protocols).find(
+    (group) => group.key === 'evm--1-morpho',
+  )?.rows;
+  const stale = rewards?.find((row) => row.position.key === old.groupId);
+  if (!stale) throw new OneKeyLocalError('missing retained reward row');
+  expect(stale.asset.symbol).toBe('MORPHO');
+  expect(stale.position.isReadOnly).toBe(true);
+  expect(stale.position.action).toBeUndefined();
+  expect(canRedeemFromCard(stale.position)).toBe(false);
+  for (const section of stale.position.sections) {
+    for (const asset of section.assets) {
+      expect(
+        holdingRowActionOf({ kind: section.kind, asset, redeemable: true }),
+      ).toBeUndefined();
+    }
+  }
+  const healthy = rewards?.find((row) => row.position.key !== old.groupId);
+  expect(healthy?.position.isReadOnly).toBe(false);
+  expect(healthy?.position.action).toBeDefined();
+});
+
 describe('earn position model: rewards claimable stage', () => {
   const claimable = buildEarnClaimableRewardGroups(view.protocols);
 
@@ -589,6 +625,61 @@ describe('earn position model: rewards claimable stage', () => {
       morpho.groupId,
       morpho.groupId,
     ]);
+  });
+
+  it('keeps the priced principal subtotal distinct from an unpriced staking position', () => {
+    const priced = fixturePosition('everstake:evm--1:eth');
+    const unpriced: IEarnPortfolioPosition = {
+      ...priced,
+      groupId: 'unpriced',
+      assets: priced.assets.map((asset) => ({
+        ...asset,
+        amount: '1',
+        value: 0,
+        price: 0,
+      })),
+    };
+    const withValues = (positions: IEarnPortfolioPosition[]) =>
+      buildEarnPortfolioView({
+        response: {
+          positions: { 'evm--1': positions },
+          protocolSummaries: [],
+          errors: [],
+        },
+        translate,
+      }).principalValue;
+    const known = withValues([priced]);
+    expect(known.hasAvailableValue).toBe(true);
+    expect(known.value).toBeGreaterThan(0);
+    expect(withValues([priced, unpriced])).toEqual({
+      ...known,
+      hasUnavailableValue: true,
+    });
+    expect(withValues([unpriced])).toEqual({
+      value: 0,
+      hasAvailableValue: false,
+      hasUnavailableValue: true,
+    });
+  });
+
+  it('keeps a failed source visible while omitting its cached principal and rewards from the header', () => {
+    const position = fixturePosition('everstake:evm--1:eth');
+    const response: IEarnPortfolioPositionsResponse = {
+      positions: { 'evm--1': [position] },
+      protocolSummaries: [],
+      errors: [],
+    };
+    const fresh = buildEarnPortfolioView({ response, translate });
+    const stale = buildEarnPortfolioView({
+      response,
+      translate,
+      readOnlyPositions: new Set([position]),
+    });
+    expect(fresh.principalValue.value).toBeGreaterThan(0);
+    expect(stale.principalValue.hasAvailableValue).toBe(false);
+    expect(stale.protocols[0].positions[0].value.value).toBeGreaterThan(0);
+    expect(sumEarnClaimableRewards(stale.protocols)).toBe(0);
+    expect(sumEarnPendingRewards(stale.protocols)).toBe(0);
   });
 
   it('leaves a reward the server has not priced on the DeFi Assets card, not in the list', () => {

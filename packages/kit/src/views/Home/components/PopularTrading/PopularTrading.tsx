@@ -44,12 +44,10 @@ import {
 import { getMarketWatchlistKey } from '@onekeyhq/shared/src/utils/marketWatchlistIdentity';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { getTokenSubtitle } from '@onekeyhq/shared/src/utils/perpsUtils';
+import { isMarketXmrUnavailableOnWeb } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
-import type {
-  IMarketWatchListDataV2,
-  IMarketWatchListItemV2,
-} from '@onekeyhq/shared/types/market';
+import type { IMarketWatchListItemV2 } from '@onekeyhq/shared/types/market';
 import type { IMarketTokenListItem } from '@onekeyhq/shared/types/marketV2';
 
 import {
@@ -347,6 +345,7 @@ function RecommendCardItem({
         <Token
           size="md"
           tokenImageUri={token.logoUrl}
+          symbol={token.symbol}
           tokenImageUris={token.logoUrls}
           networkId={networkId}
           showNetworkIcon={Boolean(networkId)}
@@ -714,7 +713,7 @@ function PopularTrading({ tableLayout }: { tableLayout?: boolean }) {
         icon="StarSolid"
         size="small"
         variant="tertiary"
-        iconProps={{ color: '$iconActive' }}
+        iconProps={{ color: '$bgAccent' }}
         title={intl.formatMessage({
           id: ETranslations.market_remove_from_favorites,
         })}
@@ -748,11 +747,15 @@ function PopularTrading({ tableLayout }: { tableLayout?: boolean }) {
       );
     watchListItemsRef.current = watchList.data;
     setWatchListItems(watchList.data);
+    const visibleWatchlistItems = watchList.data.filter(
+      ({ chainId, assetId }) =>
+        !isMarketXmrUnavailableOnWeb({ networkId: chainId, assetId }),
+    );
 
     // Only membership changes may replace the current view with cached rows.
     // Quote polling must preserve recommendation choices when no quote is available.
-    if (membershipChanged && watchList.data.length > 0) {
-      const cachedTokens = watchList.data
+    if (membershipChanged && visibleWatchlistItems.length > 0) {
+      const cachedTokens = visibleWatchlistItems
         .slice(0, HOME_MARKET_CATEGORY_REQUEST_LIMIT)
         .map((item) =>
           displayTokenCacheRef.current.get(getMarketWatchlistKey(item)),
@@ -762,28 +765,28 @@ function PopularTrading({ tableLayout }: { tableLayout?: boolean }) {
         setFavoriteTokens(cachedTokens);
         setHasUserFavorites(true);
         setShowRecommendCards(false);
-        setTotalFavoritesCount(watchList.data.length);
+        setTotalFavoritesCount(visibleWatchlistItems.length);
         initializedRef.current = true;
       }
     }
-    return { watchList, refreshId };
+    return { visibleWatchlistItems, refreshId };
   }, []);
 
   const refreshFavoriteQuotes = useCallback(
     async ({
-      watchList,
+      visibleWatchlistItems,
       refreshId,
     }: {
-      watchList: IMarketWatchListDataV2;
+      visibleWatchlistItems: IMarketWatchListItemV2[];
       refreshId: number;
     }) => {
       // Check if user has any favorites
-      const userHasFavorites = watchList.data.length > 0;
+      const userHasFavorites = visibleWatchlistItems.length > 0;
 
       if (userHasFavorites) {
         // Use user's favorites (up to 3 for display)
         const userDisplayCount = 3;
-        const targetItems = watchList.data.slice(0, userDisplayCount);
+        const targetItems = visibleWatchlistItems.slice(0, userDisplayCount);
 
         // Split into spot and perps items
         const spotTargets = targetItems.filter(
@@ -976,7 +979,7 @@ function PopularTrading({ tableLayout }: { tableLayout?: boolean }) {
       // Commit the display mode with its rows so refreshes never expose an
       // empty state while the replacement recommendations are still loading.
       setHasUserFavorites(userHasFavorites);
-      setTotalFavoritesCount(watchList.data.length);
+      setTotalFavoritesCount(visibleWatchlistItems.length);
       initializedRef.current = true;
     },
     [loadRecommendations, recommendedDisplayTokens],

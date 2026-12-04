@@ -125,6 +125,40 @@ it.each(['closing', 'finalized'])(
   },
 );
 
+it('keeps the route open when the window listener wrapper drops capture options', () => {
+  const add = globalThis.addEventListener;
+  const remove = globalThis.removeEventListener;
+  globalThis.addEventListener = ((
+    type: string,
+    listener: EventListenerOrEventListenerObject,
+  ) => add(type, listener)) as typeof globalThis.addEventListener;
+  globalThis.removeEventListener = ((
+    type: string,
+    listener: EventListenerOrEventListenerObject,
+  ) => remove(type, listener)) as typeof globalThis.removeEventListener;
+  const pop = jest.fn();
+  const view = renderHook(() => useBackHandler(pop, true, false));
+  try {
+    const entry = overlayStore.request({ blocking: false, dismissible: true });
+    releaseRequesters.push(
+      registerOverlayDismissRequester(entry.id, () => {
+        overlayStore.dismiss(entry.id, 'back');
+        overlayStore.finalize(entry.id);
+      }),
+    );
+    escape('keydown');
+    escape('keyup');
+    expect(pop).not.toHaveBeenCalled();
+    escape('keydown');
+    escape('keyup');
+    expect(pop).toHaveBeenCalledTimes(1);
+  } finally {
+    view.unmount();
+    globalThis.addEventListener = add;
+    globalThis.removeEventListener = remove;
+  }
+});
+
 it('retains ownership across callback rerenders and calls the latest callback on the next pair', () => {
   const oldCallback = jest.fn();
   const latestCallback = jest.fn();

@@ -1,11 +1,14 @@
 import { useCallback, useMemo } from 'react';
 
 import BigNumber from 'bignumber.js';
+import { useIntl } from 'react-intl';
 
 import { Toast } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalReceiveRoutes, EModalRoutes } from '@onekeyhq/shared/src/routes';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import type { INetworkAccount } from '@onekeyhq/shared/types/account';
@@ -17,6 +20,7 @@ import {
 } from '@onekeyhq/shared/types/staking';
 
 import { showKYCDialog } from '../../../components/ProtocolDetails/showKYCDialog';
+import { useEarnRegistrationTask } from '../../../hooks/useEarnRegistrationTask';
 import { useHandleSwap } from '../../../hooks/useHandleSwap';
 
 import { SpecialManageContent } from './SpecialManageContent';
@@ -70,8 +74,16 @@ export function USDEManageContent({
   onActionSuccess,
   earnAccount,
 }: IUSDEManageContentProps) {
+  const intl = useIntl();
   const appNavigation = useAppNavigation();
   const { handleSwap } = useHandleSwap();
+  const activateRegistration = useEarnRegistrationTask({
+    accountId: earnAccount?.accountId,
+    networkId,
+    accountAddress: earnAccount?.accountAddress,
+    provider,
+    symbol,
+  });
 
   const holdings = managePageData?.holdings;
   const receiveAction = managePageData?.receive;
@@ -162,36 +174,31 @@ export function USDEManageContent({
   const handleActivate = useCallback(() => {
     if (!activateAction) return;
 
+    const registrationAbort = new AbortController();
     showKYCDialog({
       actionData: activateAction,
+      onCloseStart: () => registrationAbort.abort(),
       onConfirm: async (checkboxStates: boolean[]) => {
         if (checkboxStates.every(Boolean)) {
-          const resp =
-            await backgroundApiProxy.serviceStaking.verifyRegisterSignMessage({
-              networkId,
-              provider,
-              symbol,
-              accountAddress: earnAccount?.accountAddress ?? '',
-              signature: '',
-              message: '',
-            });
+          const resp = await activateRegistration({
+            mode: 'activation',
+            signal: registrationAbort.signal,
+          });
+          if (!resp) return;
           if (resp.toast) {
             Toast.success({
               title: resp.toast.text.text,
+            });
+          } else if (platformEnv.isDesktop && resp.result === true) {
+            Toast.success({
+              title: intl.formatMessage({ id: ETranslations.global_success }),
             });
           }
           onActionSuccess?.();
         }
       },
     });
-  }, [
-    activateAction,
-    networkId,
-    provider,
-    symbol,
-    earnAccount?.accountAddress,
-    onActionSuccess,
-  ]);
+  }, [activateAction, onActionSuccess, activateRegistration, intl]);
 
   // Configure buttons based on available actions
   const buttonConfig = useMemo((): ISpecialManageButtonConfig => {
