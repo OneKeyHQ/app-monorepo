@@ -4153,6 +4153,48 @@ describe('TradingViewNative K-line data state machine', () => {
     );
   });
 
+  it('has no candle in view once the plot is panned past the newest one', async () => {
+    const firstTimestamp = 100_000;
+    const newestTimestamp = firstTimestamp + 9 * 3600;
+    mockFetchHistory.mockResolvedValueOnce(
+      buildSequentialResponse({ count: 10, firstTimestamp }),
+    );
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ source: buildMarketSource() }),
+    );
+    await waitFor(() => expect(result.current.points).toHaveLength(10));
+
+    act(() =>
+      result.current.handleVisiblePointRangeChange({
+        endIndex: 10,
+        startIndex: 8,
+      }),
+    );
+    expect(
+      result.current.getVisibleTimeRange({ requireCandleInView: true }),
+    ).toEqual({
+      from: newestTimestamp - 3600,
+      to: newestTimestamp + 3600,
+    });
+
+    // A plot cropped on the left reaches its pan limit with the newest candle
+    // outside it. The chart then reports an empty range past the last point.
+    act(() =>
+      result.current.handleVisiblePointRangeChange({
+        endIndex: 10,
+        startIndex: 10,
+      }),
+    );
+    expect(
+      result.current.getVisibleTimeRange({ requireCandleInView: true }),
+    ).toBeUndefined();
+    // Callers that only need a span or an anchor keep the nearest candle.
+    expect(result.current.getVisibleTimeRange()).toEqual({
+      from: newestTimestamp,
+      to: newestTimestamp + 3600,
+    });
+  });
+
   it('continues scanning after an empty visible-gap window', async () => {
     const targetTimestamp = 100_000;
     mockHistoryBatchSize = 3;

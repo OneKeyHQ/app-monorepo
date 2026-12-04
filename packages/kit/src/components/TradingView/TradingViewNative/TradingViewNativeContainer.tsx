@@ -1145,7 +1145,9 @@ const TradingViewNativeContent = memo(
       () =>
         buildTradingViewNativeCalendarInitialTimeRange({
           interval: intervalConfig.activeInterval,
-          visibleRange: getVisibleTimeRange(),
+          // With no candle in view there is no range to open on. The time
+          // range then starts on today, and going to it shows candles again.
+          visibleRange: getVisibleTimeRange({ requireCandleInView: true }),
         }),
       [getVisibleTimeRange, intervalConfig.activeInterval],
     );

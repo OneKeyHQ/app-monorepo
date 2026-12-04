@@ -144,6 +144,9 @@ let mockCandleIntervalSeconds = 3600;
 let mockChartType: 'candlestick' | 'line' = 'candlestick';
 let mockPoints: IMarketTokenKLineDataPoint[];
 let mockVisibleTimeRange: { from: number; to: number } | undefined;
+const mockGetVisibleTimeRange = jest.fn(
+  (_options?: { requireCandleInView?: boolean }) => mockVisibleTimeRange,
+);
 let mockViewportRequest: unknown;
 let mockInitialChartSettings: ITradingViewNativeChartSettings | undefined;
 let mockPersistedChartSettings: ITradingViewNativeChartSettings | undefined;
@@ -175,7 +178,7 @@ const mockUseTradingViewNativeKLine = jest.fn(
       chartPictureVersion: 0,
       dataProviderKey: mockDataProviderKey,
       dataState: mockDataState,
-      getVisibleTimeRange: () => mockVisibleTimeRange,
+      getVisibleTimeRange: mockGetVisibleTimeRange,
       handleHistoryBoundaryPrefetch: mockHandleHistoryBoundaryPrefetch,
       handleIntervalChange: mockHandleIntervalChange,
       handleRetry: mockHandleRetry,
@@ -2736,6 +2739,10 @@ describe('TradingViewNativeContainer', () => {
       ).getCalendarInitialTimeRange();
 
     expect(getCalendarInitialTimeRange()).toBeUndefined();
+    // A plot with no candle in view must not open on the nearest loaded one.
+    expect(mockGetVisibleTimeRange).toHaveBeenLastCalledWith({
+      requireCandleInView: true,
+    });
 
     // The range in view ends at the last candle's close.
     mockVisibleTimeRange = { from: 1000, to: 1000 + 30 * daySeconds };

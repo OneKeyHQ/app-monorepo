@@ -2291,43 +2291,57 @@ export function useTradingViewNativeKLine({
     );
   }, []);
 
-  const getVisibleTimeRange = useCallback(() => {
-    const currentChartData = chartDataRef.current;
-    const visibleRange = visiblePointRangeRef.current;
-    if (
-      !visibleRange ||
-      currentChartData?.seriesKey !== seriesKey ||
-      currentChartData.interval !== activeInterval ||
-      !currentChartData.points.length
-    ) {
-      return undefined;
-    }
+  const getVisibleTimeRange = useCallback(
+    ({
+      requireCandleInView = false,
+    }: {
+      /**
+       * A plot cropped on the left can be panned until its newest candle is
+       * outside it. The range is then empty and clamps to that candle, which
+       * serves a span or an anchor. Set this to get no range instead.
+       */
+      requireCandleInView?: boolean;
+    } = {}) => {
+      const currentChartData = chartDataRef.current;
+      const visibleRange = visiblePointRangeRef.current;
+      if (
+        !visibleRange ||
+        currentChartData?.seriesKey !== seriesKey ||
+        currentChartData.interval !== activeInterval ||
+        !currentChartData.points.length ||
+        (requireCandleInView &&
+          visibleRange.endIndex <= visibleRange.startIndex)
+      ) {
+        return undefined;
+      }
 
-    const firstIndex = Math.min(
-      Math.max(Math.floor(visibleRange.startIndex), 0),
-      currentChartData.points.length - 1,
-    );
-    const lastIndex = Math.min(
-      Math.max(Math.ceil(visibleRange.endIndex) - 1, firstIndex),
-      currentChartData.points.length - 1,
-    );
-    const from = currentChartData.points[firstIndex]?.t;
-    const lastTimestamp = currentChartData.points[lastIndex]?.t;
-    const interval = getTradingViewNativeKLineInterval(activeInterval);
-    if (
-      from === undefined ||
-      lastTimestamp === undefined ||
-      !interval ||
-      lastTimestamp < from
-    ) {
-      return undefined;
-    }
+      const firstIndex = Math.min(
+        Math.max(Math.floor(visibleRange.startIndex), 0),
+        currentChartData.points.length - 1,
+      );
+      const lastIndex = Math.min(
+        Math.max(Math.ceil(visibleRange.endIndex) - 1, firstIndex),
+        currentChartData.points.length - 1,
+      );
+      const from = currentChartData.points[firstIndex]?.t;
+      const lastTimestamp = currentChartData.points[lastIndex]?.t;
+      const interval = getTradingViewNativeKLineInterval(activeInterval);
+      if (
+        from === undefined ||
+        lastTimestamp === undefined ||
+        !interval ||
+        lastTimestamp < from
+      ) {
+        return undefined;
+      }
 
-    return {
-      from,
-      to: lastTimestamp + interval.seconds,
-    };
-  }, [activeInterval, seriesKey]);
+      return {
+        from,
+        to: lastTimestamp + interval.seconds,
+      };
+    },
+    [activeInterval, seriesKey],
+  );
 
   const handleHistoryBoundaryPrefetch = useCallback(() => {
     if (!providerIsReady) {
