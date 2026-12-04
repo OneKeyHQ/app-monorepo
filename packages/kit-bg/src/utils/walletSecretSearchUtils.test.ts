@@ -129,6 +129,7 @@ describe('isWalletSecretSearchInput', () => {
       `www.f2pool.com/user/tx-acc?query=${HEX_KEY}`,
     ],
     ['a link to a transaction', `https://mempool.space/tx/${HEX_KEY}`],
+    ['an explorer search link', `https://etherscan.io/search?q=${HEX_KEY_0X}`],
     ['an address in quotes', '"0x63ac73816EeB38514DaE6c46008baf55f1c59C9e"'],
   ])('searches %s', (_, input) => {
     expect(isWalletSecretSearchInput(input)).toBe(false);

@@ -193,14 +193,12 @@ describe('ServiceToken.searchTokens with a wallet credential', () => {
       availableNetworkIds: ['evm--8453'],
       searchResults: [{ info: { networkId: 'evm--8453', address: '0xtoken' } }],
     });
-    const typedKeywords =
-      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon base abuse';
     await expect(
       service.searchTokens({
         accountId: '',
         networkId: 'evm--8453',
-        keywords: typedKeywords.replace(' base', ''),
-        typedKeywords,
+        keywords: TEST_MNEMONIC.replace(' about', ''),
+        typedKeywords: TEST_MNEMONIC,
       }),
     ).resolves.toEqual([]);
     expect(mockGetChainOnlyVault).not.toHaveBeenCalled();

@@ -127,27 +127,27 @@ describe('buildTokenSelectorSearchParams', () => {
     ).toBe('evm--1');
   });
 
-  // A synthetic valid phrase: the BIP39 reference phrase with one word
-  // replaced by a network name, and the checksum word that goes with it.
+  // The BIP39 reference phrase, with a mock network named after its last word
+  // so that one word of a valid phrase reads as a network name.
   test('hands over the typed text when a network name is stripped from a recovery phrase', () => {
     const phrase =
-      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon base abuse';
-    const base = {
+      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+    const network = {
       id: 'evm--8453',
-      name: 'Base',
-      code: 'base',
-      shortcode: 'base',
-      shortname: 'Base',
+      name: 'About',
+      code: 'about',
+      shortcode: 'about',
+      shortname: 'About',
     } as IServerNetwork;
     const crossNetworkQuery = extractCrossNetworkSearchQuery({
       keywords: phrase,
-      networks: [base],
+      networks: [network],
     });
     // What the selector would send: 11 of the 12 words, scoped to the network
     // the twelfth one names.
     expect(crossNetworkQuery).toEqual({
-      networkId: base.id,
-      keywords: phrase.replace(' base', ''),
+      networkId: network.id,
+      keywords: phrase.replace(' about', ''),
     });
 
     const params = buildTokenSelectorSearchParams({
