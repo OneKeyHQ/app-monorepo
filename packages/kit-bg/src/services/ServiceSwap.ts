@@ -98,6 +98,8 @@ import {
 } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
 import type { IMarketTokenDetailData } from '@onekeyhq/shared/types/marketV2';
 import type { ESigningScheme } from '@onekeyhq/shared/types/message';
+import { DUST_SWEEP_THRESHOLDS } from '@onekeyhq/shared/types/swap/dustSweep';
+import type { IDustSweepThreshold } from '@onekeyhq/shared/types/swap/dustSweep';
 import type {
   ISwapProviderManager,
   ISwapServiceProvider,
@@ -158,6 +160,7 @@ import {
 import type { IFetchTokenDetailItem } from '@onekeyhq/shared/types/token';
 
 import {
+  dustSweepPreferencesAtom,
   filterSwapHistoryPendingList,
   inAppNotificationAtom,
   perpsDepositOrderAtom,
@@ -754,6 +757,27 @@ export default class ServiceSwap extends ServiceBase {
 
   constructor({ backgroundApi }: { backgroundApi: any }) {
     super({ backgroundApi });
+  }
+
+  private readonly dustSweepThresholdWrites = new Semaphore(1);
+
+  @backgroundMethod()
+  @toastIfError()
+  async setDustSweepThreshold(threshold: IDustSweepThreshold) {
+    if (!DUST_SWEEP_THRESHOLDS.includes(threshold)) {
+      throw new OneKeyLocalError('Invalid Dust Sweep threshold');
+    }
+    await this.dustSweepThresholdWrites.runExclusive(async () => {
+      const { jotaiInit } = await import('../states/jotai/jotaiInit');
+      await jotaiInit();
+      const { writeDustSweepThreshold } =
+        await import('./ServiceSwap/dustSweepThresholdStorage');
+      const environment = await travelModeManager.getRuntimeEnvironment();
+      await environment.commands.run(async () => {
+        await writeDustSweepThreshold(threshold);
+        await dustSweepPreferencesAtom.set({ ready: true, threshold });
+      });
+    });
   }
 
   // --------------------- fetch

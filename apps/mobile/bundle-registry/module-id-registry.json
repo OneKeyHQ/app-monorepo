@@ -22253,6 +22253,7 @@
     "packages/kit-bg/src/services/ServiceStarknetPrivacy/types.ts": 2785,
     "packages/kit-bg/src/services/ServiceSwap.ts": 6138,
     "packages/kit-bg/src/services/ServiceSwap.utils.ts": 9926,
+    "packages/kit-bg/src/services/ServiceSwap/dustSweepThresholdStorage.native.ts": 16815,
     "packages/kit-bg/src/services/ServiceThirdPartyHardware/index.ts": 10662,
     "packages/kit-bg/src/services/ServiceToken.ts": 3013,
     "packages/kit-bg/src/services/ServiceTokenViewModel.ts": 16649,
