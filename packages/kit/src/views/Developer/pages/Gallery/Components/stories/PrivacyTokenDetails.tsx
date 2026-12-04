@@ -10,7 +10,6 @@ import {
   Dialog,
   Divider,
   Icon,
-  Notice,
   Page,
   ScrollView,
   Select,
@@ -717,102 +716,11 @@ function PrivacyTokenDetailsPreview() {
   );
 }
 
-type ISwapVerifyStage = 'pending' | 'verifying' | 'verified';
-
-const SWAP_VERIFY_STAGES: { value: ISwapVerifyStage; label: string }[] = [
-  { value: 'pending', label: 'Needs verifying' },
-  { value: 'verifying', label: 'Verifying' },
-  { value: 'verified', label: 'Verified' },
-];
-const SWAP_VERIFY_AMOUNTS = ['0.33880113', '1234.567890123456'];
-
-// Funds that wait for the password are hard to come by on a real wallet, so
-// this shows what Swap puts above its button for them, with sample figures.
-function PrivacySwapVerifyPreview() {
-  const intl = useIntl();
-  const [stage, setStage] = useState<ISwapVerifyStage>('pending');
-  const [amount, setAmount] = useState(SWAP_VERIFY_AMOUNTS[0]);
-  const [hasPendingSend, setHasPendingSend] = useState(false);
-
-  useEffect(() => {
-    if (stage !== 'verifying') return;
-    const timer = setTimeout(() => setStage('verified'), 1500);
-    return () => clearTimeout(timer);
-  }, [stage]);
-
-  return (
-    <YStack gap="$5">
-      <XStack gap="$2" flexWrap="wrap">
-        {SWAP_VERIFY_STAGES.map((option) => (
-          <Button
-            key={option.value}
-            testID={`privacy-swap-verify-${option.value}`}
-            size="small"
-            variant={stage === option.value ? 'primary' : 'secondary'}
-            onPress={() => setStage(option.value)}
-          >
-            {option.label}
-          </Button>
-        ))}
-      </XStack>
-      <XStack gap="$2" flexWrap="wrap">
-        {SWAP_VERIFY_AMOUNTS.map((option) => (
-          <Button
-            key={option}
-            testID={`privacy-swap-verify-amount-${option}`}
-            size="small"
-            variant={amount === option ? 'primary' : 'secondary'}
-            onPress={() => setAmount(option)}
-          >
-            {option}
-          </Button>
-        ))}
-        <Button
-          testID="privacy-swap-verify-pending-send"
-          size="small"
-          variant={hasPendingSend ? 'primary' : 'secondary'}
-          onPress={() => setHasPendingSend((value) => !value)}
-        >
-          Pending send
-        </Button>
-      </XStack>
-      <YStack gap="$2" maxWidth={420}>
-        {hasPendingSend ? (
-          <Notice
-            type="warning"
-            title={intl.formatMessage({
-              id: ETranslations.privacy_error_pending_send__msg,
-            })}
-          />
-        ) : null}
-        {stage === 'verified' ? null : (
-          <LocalWalletPasswordAlertContent
-            amount={`${amount} XMR`}
-            presentation="notice"
-            isVerifying={stage === 'verifying'}
-            onVerify={async () => setStage('verifying')}
-          />
-        )}
-        <Button
-          testID="privacy-swap-verify-action"
-          size="large"
-          variant="primary"
-          disabled
-        >
-          {intl.formatMessage({
-            id: ETranslations.swap_page_button_enter_amount,
-          })}
-        </Button>
-      </YStack>
-    </YStack>
-  );
-}
-
 export default function PrivacyTokenDetailsGallery() {
   const intl = useIntl();
-  const [preview, setPreview] = useState<
-    'token' | 'management' | 'home' | 'swap'
-  >('token');
+  const [preview, setPreview] = useState<'token' | 'management' | 'home'>(
+    'token',
+  );
   return (
     <Page>
       <Page.Header
@@ -847,21 +755,12 @@ export default function PrivacyTokenDetailsGallery() {
             >
               {intl.formatMessage({ id: ETranslations.global_manage_accounts })}
             </Button>
-            <Button
-              testID="privacy-preview-swap"
-              size="small"
-              variant={preview === 'swap' ? 'primary' : 'secondary'}
-              onPress={() => setPreview('swap')}
-            >
-              {intl.formatMessage({ id: ETranslations.global_swap })}
-            </Button>
           </XStack>
           {preview === 'home' ? <PrivacyHomeTokenPreview /> : null}
           {preview === 'token' ? <PrivacyTokenDetailsPreview /> : null}
           {preview === 'management' ? (
             <PrivacyAccountManagementPreview />
           ) : null}
-          {preview === 'swap' ? <PrivacySwapVerifyPreview /> : null}
         </ScrollView>
       </Page.Body>
     </Page>
