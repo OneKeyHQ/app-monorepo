@@ -341,7 +341,10 @@ describe('resolveSwapStockSelectionToken', () => {
       isStock: true,
       stock: { ...positionToken.stock, stockId: stock.stockId.toUpperCase() },
     });
-    expect(searchStocksMock).toHaveBeenCalledWith({ query: EVM_ADDRESS });
+    expect(searchStocksMock).toHaveBeenCalledWith({
+      query: EVM_ADDRESS,
+      allowHex64Query: true,
+    });
   });
 
   it('keeps the fast path for positions with an established stock identity', async () => {

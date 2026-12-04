@@ -77,6 +77,7 @@ import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import {
   extractCrossNetworkSearchQuery,
   isAddressLikeTokenSearchKeywords,
+  isHex64TokenAddressOnNetwork,
   tokenizeTokenSearchKeywords,
 } from '@onekeyhq/shared/src/utils/tokenSelectorCrossNetworkUtils';
 import {
@@ -1324,13 +1325,17 @@ function TokenSelector() {
         // Stripping success scopes to the named network in either mode. On
         // failure, single-network cross mode widens to onekeyall (status quo),
         // while all-networks mode keeps its own networkId (already onekeyall).
+        // A 32-byte hex keyword stays on the selected network when it is a
+        // token address there: the background withholds it from a wider
+        // search, where it cannot be told from a private key.
+        const widenToAllNetworks =
+          crossNetworkSearchEnabled &&
+          !isHex64TokenAddressOnNetwork({ networkId, keywords });
         let result = await backgroundApiProxy.serviceToken.searchTokens({
           accountId,
           networkId:
             crossNetworkQuery?.networkId ??
-            (crossNetworkSearchEnabled
-              ? getNetworkIdsMap().onekeyall
-              : networkId),
+            (widenToAllNetworks ? getNetworkIdsMap().onekeyall : networkId),
           keywords: crossNetworkQuery?.keywords ?? keywords,
         });
         if (othersAccountForNetworkFilter) {

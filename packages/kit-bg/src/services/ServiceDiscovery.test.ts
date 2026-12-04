@@ -293,3 +293,35 @@ describe('ServiceDiscovery', () => {
     );
   });
 });
+
+// Public test vectors: the BIP39 reference phrase and secp256k1 private key 1.
+const TEST_MNEMONIC =
+  'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+const TEST_HEX_KEY = `0x${'0'.repeat(63)}1`;
+
+describe('ServiceDiscovery dApp search', () => {
+  const searchDApp = (keyword: string, getClient: jest.Mock) =>
+    ServiceDiscovery.prototype.searchDApp.call(
+      { getClient } as unknown as ServiceDiscovery,
+      keyword,
+    );
+
+  it.each([
+    ['recovery phrase', TEST_MNEMONIC],
+    ['private key', TEST_HEX_KEY],
+  ])('does not send a %s', async (_, keyword) => {
+    const getClient = jest.fn();
+    await expect(searchDApp(keyword, getClient)).resolves.toEqual([]);
+    expect(getClient).not.toHaveBeenCalled();
+  });
+
+  it('sends an ordinary keyword', async () => {
+    const dapps = [{ dappId: 'uniswap' }];
+    const get = jest.fn().mockResolvedValue({ data: { data: dapps } });
+    const getClient = jest.fn().mockResolvedValue({ get });
+    await expect(searchDApp('uniswap', getClient)).resolves.toBe(dapps);
+    expect(get).toHaveBeenCalledWith('/utility/v1/discover/dapp/search', {
+      params: { keyword: 'uniswap' },
+    });
+  });
+});

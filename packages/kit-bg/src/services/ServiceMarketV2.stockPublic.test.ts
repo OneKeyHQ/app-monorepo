@@ -842,3 +842,45 @@ describe('ServiceMarketV2 public stock APIs', () => {
     });
   });
 });
+
+// Public test vectors: the BIP39 reference phrase and secp256k1 private key 1.
+const TEST_MNEMONIC =
+  'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+const TEST_HEX_KEY = `0x${'0'.repeat(63)}1`;
+
+describe('ServiceMarketV2 stock search with a wallet credential', () => {
+  const createSearchService = () => {
+    const service = new ServiceMarketV2({ backgroundApi: {} });
+    service.getClient = jest.fn(async () => ({ get: mockGet })) as never;
+    return service;
+  };
+
+  beforeEach(() => {
+    mockGet.mockReset();
+  });
+
+  it.each([
+    ['recovery phrase', TEST_MNEMONIC],
+    ['private key', TEST_HEX_KEY],
+  ])('does not send a %s', async (_, query) => {
+    const service = createSearchService();
+    await expect(service.searchMarketStocks({ query })).resolves.toEqual({
+      items: [],
+      total: 0,
+    });
+    expect(service.getClient).not.toHaveBeenCalled();
+  });
+
+  it("sends a token's own 32-byte hex address when the caller allows it", async () => {
+    const service = createSearchService();
+    mockGet.mockResolvedValue({ data: { data: { items: [], total: 0 } } });
+    await service.searchMarketStocks({
+      query: TEST_HEX_KEY,
+      allowHex64Query: true,
+    });
+    expect(mockGet).toHaveBeenCalledWith(
+      '/utility/v1/stocks/search',
+      expect.objectContaining({ params: { query: TEST_HEX_KEY, limit: 20 } }),
+    );
+  });
+});

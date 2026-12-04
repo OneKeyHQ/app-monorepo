@@ -158,3 +158,45 @@ describe('ServiceToken.searchTokens', () => {
     expect(result[0].address).toBe('0xusdc');
   });
 });
+
+// Public test vectors: the BIP39 reference phrase and secp256k1 private key 1.
+const TEST_MNEMONIC =
+  'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+const TEST_HEX_KEY = `0x${'0'.repeat(63)}1`;
+
+describe('ServiceToken.searchTokens with a wallet credential', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it.each([
+    ['recovery phrase', 'evm--1', TEST_MNEMONIC],
+    ['private key on one network', 'evm--1', TEST_HEX_KEY],
+    ['private key on all networks', 'onekeyall--0', TEST_HEX_KEY],
+    ['recovery phrase on Aptos', 'aptos--1', TEST_MNEMONIC],
+  ])('does not query a %s', async (_, networkId, keywords) => {
+    const service = buildService({
+      availableNetworkIds: ['evm--1', 'aptos--1'],
+      searchResults: [{ info: { networkId: 'evm--1', address: '0xtoken' } }],
+    });
+    await expect(
+      service.searchTokens({ accountId: '', networkId, keywords }),
+    ).resolves.toEqual([]);
+    expect(mockGetChainOnlyVault).not.toHaveBeenCalled();
+  });
+
+  it('queries a 32-byte hex token address on its own network', async () => {
+    const service = buildService({
+      availableNetworkIds: ['aptos--1'],
+      searchResults: [
+        { info: { networkId: 'aptos--1', address: TEST_HEX_KEY } },
+      ],
+    });
+    const result = await service.searchTokens({
+      accountId: '',
+      networkId: 'aptos--1',
+      keywords: TEST_HEX_KEY,
+    });
+    expect(result.map((token) => token.address)).toEqual([TEST_HEX_KEY]);
+  });
+});

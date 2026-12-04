@@ -34,6 +34,7 @@ import type {
 } from '@onekeyhq/shared/types/market';
 
 import { type IDBCloudSyncItem } from '../dbs/local/types';
+import { isWalletSecretSearchInput } from '../utils/walletSecretSearchUtils';
 
 import ServiceBase from './ServiceBase';
 
@@ -518,6 +519,9 @@ class ServiceMarket extends ServiceBase {
 
   @backgroundMethod()
   async searchToken(query: string) {
+    if (isWalletSecretSearchInput(query)) {
+      return [];
+    }
     const client = await this.getClient(EServiceEndpointEnum.Utility);
     const response = await client.get<{
       data: string[];
@@ -536,8 +540,21 @@ class ServiceMarket extends ServiceBase {
   @backgroundMethod()
   async searchV2Token(
     query: string,
-    options?: { autoHandleError?: boolean; resolveNativeAssetId?: boolean },
+    options?: {
+      autoHandleError?: boolean;
+      resolveNativeAssetId?: boolean;
+      // For a token's own contract address that code supplies, never for
+      // typed text.
+      allowHex64Query?: boolean;
+    },
   ) {
+    if (
+      isWalletSecretSearchInput(query, {
+        allowHex64: options?.allowHex64Query,
+      })
+    ) {
+      return [];
+    }
     try {
       const client = await this.getClient(EServiceEndpointEnum.Utility);
       const response = await client.get<{

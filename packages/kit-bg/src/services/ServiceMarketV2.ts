@@ -83,6 +83,7 @@ import {
   settingsPersistAtom,
 } from '../states/jotai/atoms';
 import { perpTokenFavoritesPersistAtom } from '../states/jotai/atoms/perps';
+import { isWalletSecretSearchInput } from '../utils/walletSecretSearchUtils';
 
 import ServiceBase from './ServiceBase';
 import { MOCK_MARKET_BANNER_LIST } from './ServiceMarketV2.const';
@@ -1282,9 +1283,19 @@ class ServiceMarketV2 extends ServiceBase {
     query,
     cursor,
     limit = 20,
-  }: IMarketStockPublicSearchRequest) {
+    allowHex64Query,
+  }: IMarketStockPublicSearchRequest & {
+    // For a token's own contract address that code supplies, never for typed
+    // text.
+    allowHex64Query?: boolean;
+  }) {
     const normalizedQuery = query.trim();
-    if (!normalizedQuery) {
+    if (
+      !normalizedQuery ||
+      isWalletSecretSearchInput(normalizedQuery, {
+        allowHex64: allowHex64Query,
+      })
+    ) {
       return { items: [], total: 0 } satisfies IMarketStockPublicListResponse;
     }
 

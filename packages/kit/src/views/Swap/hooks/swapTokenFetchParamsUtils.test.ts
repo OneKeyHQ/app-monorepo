@@ -217,6 +217,28 @@ describe('resolveSwapTokenSearchNetworkId', () => {
     ).toBe(allNetworksId);
   });
 
+  // A 32-byte hex keyword is only sent as a token address of the selected
+  // network, so it must not widen to every network there.
+  it('keeps the selected network for a 32-byte hex token address of that network', () => {
+    const hexAddress = `0x${'0'.repeat(63)}1`;
+    expect(
+      resolveSwapTokenSearchNetworkId({
+        selectedNetworkId: 'aptos--1',
+        keywords: hexAddress,
+        swapType: ESwapTabSwitchType.SWAP,
+        allNetworksId,
+      }),
+    ).toBe('aptos--1');
+    expect(
+      resolveSwapTokenSearchNetworkId({
+        selectedNetworkId: 'evm--42161',
+        keywords: hexAddress,
+        swapType: ESwapTabSwitchType.SWAP,
+        allNetworksId,
+      }),
+    ).toBe(allNetworksId);
+  });
+
   it('keeps the selected network for symbol searches and empty keywords', () => {
     expect(
       resolveSwapTokenSearchNetworkId({
