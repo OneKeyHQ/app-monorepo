@@ -10,6 +10,10 @@ const MNEMONIC_WORD_COUNTS = [24, 21, 18, 15, 12];
 // English BIP39 words are 3 to 8 lowercase letters. Only runs of such words
 // are validated, so long ordinary text costs no hashing.
 const MNEMONIC_WORD_SHAPE = /^[a-z]{3,8}$/;
+// What can stand around a pasted key: spaces, quotes, brackets, `KEY=`. A
+// colon or a slash is not one: a Sui coin type (0x…::module::NAME), a TON raw
+// address (0:…) and an IBC denom (ibc/…) hold 32-byte hex and are public.
+const KEY_SEPARATORS = /[\s,;="'`()[\]{}<>]+/;
 
 function hasMnemonicInRun(run: string[]): boolean {
   return MNEMONIC_WORD_COUNTS.some((count) => {
@@ -22,9 +26,10 @@ function hasMnemonicInRun(run: string[]): boolean {
   });
 }
 
-// A phrase pasted with a label or other text around it still counts.
-function containsMnemonic(parts: string[]): boolean {
-  const words = parts.map((part) => part.toLowerCase());
+// Reads the words alone, so a phrase still counts when it is pasted with a
+// label, in upper case, across lines, or as a numbered list.
+function containsMnemonic(input: string): boolean {
+  const words = input.toLowerCase().match(/[a-z]+/g) ?? [];
   let runStart = 0;
   for (let index = 0; index <= words.length; index += 1) {
     if (index === words.length || !MNEMONIC_WORD_SHAPE.test(words[index])) {
@@ -53,13 +58,14 @@ export function isWalletSecretSearchInput(
   if (typeof input !== 'string' || !input) {
     return false;
   }
-  const parts = input.split(/[\s,]+/).filter(Boolean);
   const allowHex64 = options?.allowHex64 === true;
   return (
-    parts.some(
-      (part) =>
-        checkPrivateKey(part) && !(allowHex64 && isHex64KeyFormat(part)),
-    ) || containsMnemonic(parts)
+    input
+      .split(KEY_SEPARATORS)
+      .some(
+        (part) =>
+          checkPrivateKey(part) && !(allowHex64 && isHex64KeyFormat(part)),
+      ) || containsMnemonic(input)
   );
 }
 

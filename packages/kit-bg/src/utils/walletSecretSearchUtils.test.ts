@@ -39,6 +39,13 @@ describe('isWalletSecretSearchInput', () => {
     ['phrase with spaces around it', `  ${MNEMONIC_24}\n`],
     ['phrase after a label', `my recovery phrase: ${MNEMONIC_12}`],
     ['phrase before other text', `${MNEMONIC_12_OTHER} (ledger)`],
+    ['phrase in quotes', `"${MNEMONIC_12}"`],
+    [
+      'numbered phrase',
+      MNEMONIC_12.split(' ')
+        .map((word, index) => `${index + 1}. ${word}`)
+        .join('\n'),
+    ],
   ])('withholds a %s', (_, input) => {
     expect(isWalletSecretSearchInput(input)).toBe(true);
   });
@@ -51,6 +58,11 @@ describe('isWalletSecretSearchInput', () => {
     ['128 hex key', HEX_128],
     ['key with spaces around it', ` ${HEX_KEY_0X}\n`],
     ['key after a label', `private key: ${WIF_COMPRESSED}`],
+    ['key in quotes', `"${HEX_KEY_0X}"`],
+    ['key in a JSON field', `{"privateKey":"${HEX_KEY}"}`],
+    ['key in an env line', `PRIVATE_KEY=${HEX_KEY_0X}`],
+    ['key after a label without a space', `privateKey=${HEX_KEY}`],
+    ['WIF key in quotes', `'${WIF_COMPRESSED}'`],
     // A transaction hash has the shape of a raw key, and no search takes one.
     ['transaction hash', `0x${'1234567890abcdef'.repeat(4)}`],
   ])('withholds a %s', (_, input) => {
@@ -77,9 +89,12 @@ describe('isWalletSecretSearchInput', () => {
       'a Sui coin type',
       '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC',
     ],
+    ['a TON raw address', `0:${HEX_KEY}`],
+    ['an IBC denom', `ibc/${HEX_KEY.toUpperCase()}`],
     ['63 hex characters', `0x${'0'.repeat(62)}1`],
     ['a domain name', 'vitalik.eth'],
     ['a URL', 'https://app.uniswap.org/swap'],
+    ['an address in quotes', '"0x63ac73816EeB38514DaE6c46008baf55f1c59C9e"'],
   ])('searches %s', (_, input) => {
     expect(isWalletSecretSearchInput(input)).toBe(false);
   });
