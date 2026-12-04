@@ -1,3 +1,4 @@
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   type ITradingViewNativeChartTypePreference,
   TRADING_VIEW_NATIVE_THEME_COLORS,
@@ -1681,7 +1682,7 @@ export function createTradingViewChartSettingsValue(): ITradingViewChartSettings
       previousClose: false,
       futureEvents: true,
       pastEvents: false,
-      clickInteraction: true,
+      clickInteraction: Boolean(platformEnv.isNative),
       crossLine: true,
       navigationButtons: false,
     },

@@ -1,3 +1,5 @@
+import platformEnv from '../src/platformEnv';
+
 export const TRADING_VIEW_NATIVE_CHART_SETTINGS_SCHEMA_VERSION = 7 as const;
 export const TRADING_VIEW_NATIVE_INDICATOR_SETTINGS_SCHEMA_VERSION = 2 as const;
 
@@ -223,7 +225,9 @@ export function createTradingViewNativeChartSettings(): ITradingViewNativeChartS
       previousClose: false,
       futureEvents: true,
       pastEvents: false,
-      clickInteraction: true,
+      // A tap shows the crosshair in the iOS and Android apps, the only charts
+      // that read this; browser charts follow the pointer.
+      clickInteraction: Boolean(platformEnv.isNative),
       crossLine: true,
       navigationButtons: false,
     },

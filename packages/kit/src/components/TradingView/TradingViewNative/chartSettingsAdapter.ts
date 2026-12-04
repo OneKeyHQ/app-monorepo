@@ -102,7 +102,8 @@ export function normalizeTradingViewNativeChartSettings(
   // Schema 5 saved navigation buttons as enabled by default.
   const shouldResetNavigationButtons = schemaVersion < 6;
   // Up to schema 6 every install saved tap-to-show as off, its default then,
-  // whether or not the user had opened the settings.
+  // whether or not the user had opened the settings. It is on by default in
+  // the iOS and Android apps now and stays off elsewhere.
   const shouldResetClickInteraction = schemaVersion < 7;
 
   const normalizedSettings: ITradingViewNativeChartSettings = {

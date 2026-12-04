@@ -1,3 +1,4 @@
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   TRADING_VIEW_NATIVE_CHART_SETTINGS_SCHEMA_VERSION,
   TRADING_VIEW_NATIVE_THEME_COLORS,
@@ -12,37 +13,64 @@ import {
   normalizeTradingViewNativeChartSettings,
 } from './chartSettingsAdapter';
 
+// Runs `test` as in the iOS and Android apps, or as elsewhere.
+function onPlatform(isNative: boolean, test: () => void) {
+  const platform = jest.replaceProperty(platformEnv, 'isNative', isNative);
+  try {
+    test();
+  } finally {
+    platform.restore();
+  }
+}
+
 describe('TradingViewNative chart settings adapter', () => {
-  it('keeps the panel defaults aligned with the persisted defaults', () => {
-    expect(
-      getTradingViewChartSettingsValue(createTradingViewNativeChartSettings()),
-    ).toEqual(createTradingViewChartSettingsValue());
-    expect(
-      createTradingViewNativeChartSettings().options.navigationButtons,
-    ).toBe(false);
-  });
+  it.each([true, false])(
+    'keeps the panel defaults aligned with the persisted defaults (apps: %s)',
+    (isNative) =>
+      onPlatform(isNative, () => {
+        expect(
+          getTradingViewChartSettingsValue(
+            createTradingViewNativeChartSettings(),
+          ),
+        ).toEqual(createTradingViewChartSettingsValue());
+        expect(
+          createTradingViewNativeChartSettings().options.navigationButtons,
+        ).toBe(false);
+      }),
+  );
 
-  it('shows the crosshair on tap by default', () => {
-    expect(
-      createTradingViewNativeChartSettings().options.clickInteraction,
-    ).toBe(true);
-  });
+  it.each([true, false])(
+    'shows the crosshair on tap by default only in the apps (apps: %s)',
+    (isNative) =>
+      onPlatform(isNative, () => {
+        expect(
+          createTradingViewNativeChartSettings().options.clickInteraction,
+        ).toBe(isNative);
+        expect(
+          createTradingViewChartSettingsValue().options.clickInteraction,
+        ).toBe(isNative);
+      }),
+  );
 
-  it('turns tap-to-show on for settings saved by schema version 6', () => {
-    const previousSettings = createTradingViewNativeChartSettings();
+  it.each([true, false])(
+    'gives settings saved by schema version 6 the tap-to-show default (apps: %s)',
+    (isNative) =>
+      onPlatform(isNative, () => {
+        const previousSettings = createTradingViewNativeChartSettings();
 
-    // The app saved the default of that schema, off, at first launch.
-    const migrated = normalizeTradingViewNativeChartSettings({
-      ...previousSettings,
-      schemaVersion: 6,
-      options: { ...previousSettings.options, clickInteraction: false },
-    });
+        // The app saved the default of that schema, off, at first launch.
+        const migrated = normalizeTradingViewNativeChartSettings({
+          ...previousSettings,
+          schemaVersion: 6,
+          options: { ...previousSettings.options, clickInteraction: false },
+        });
 
-    expect(migrated.schemaVersion).toBe(
-      TRADING_VIEW_NATIVE_CHART_SETTINGS_SCHEMA_VERSION,
-    );
-    expect(migrated.options.clickInteraction).toBe(true);
-  });
+        expect(migrated.schemaVersion).toBe(
+          TRADING_VIEW_NATIVE_CHART_SETTINGS_SCHEMA_VERSION,
+        );
+        expect(migrated.options.clickInteraction).toBe(isNative);
+      }),
+  );
 
   it.each([false, true])(
     'preserves the tap-to-show preference saved since: %s',
