@@ -8,6 +8,7 @@ import {
 } from 'react';
 
 import { useIsSplitDetailActive } from '@onekeyhq/components';
+import { useAppIsLockedAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock';
 import floatingChart from '@onekeyhq/shared/src/modules/FloatingChart';
 import type { IFloatingChartHost } from '@onekeyhq/shared/src/modules/FloatingChart/types';
 
@@ -85,6 +86,14 @@ export function PerpsFloatingChartContainer() {
   const isSplitDetailActive = useIsSplitDetailActive();
   const isSplitDetailActiveRef = useRef(isSplitDetailActive);
   isSplitDetailActiveRef.current = isSplitDetailActive;
+  // The app's own chart shows the account's positions, orders and fills,
+  // which the lock screen hides, and it is outside the page the lock covers:
+  // its window closes as the app locks.
+  const [isLocked] = useAppIsLockedAtom();
+  const hasHost = Boolean(host);
+  useEffect(() => {
+    if (isLocked && hasHost) void floatingChart.close();
+  }, [hasHost, isLocked]);
 
   // Outside of the part that only mounts with an open window: the window
   // closes as the user returns from it.
@@ -104,7 +113,9 @@ export function PerpsFloatingChartContainer() {
 
   if (!isOpen) return null;
   if (host && coin) {
-    return <OpenFloatingChartWindow coin={coin} host={host} />;
+    return isLocked ? null : (
+      <OpenFloatingChartWindow coin={coin} host={host} />
+    );
   }
   return <OpenFloatingChartSync />;
 }

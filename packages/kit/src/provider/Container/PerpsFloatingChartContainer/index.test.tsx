@@ -18,6 +18,7 @@ let mockAppearance = { locale: 'en' } as IFloatingChartAppearance;
 let mockIsSplitDetailActive = false;
 let mockSyncLoadFails = false;
 let mockWindowLoadFails = false;
+let mockIsLocked = false;
 let mockRestore: ((coin: string) => void) | undefined;
 const mockStateListeners = new Set<() => void>();
 const mockUpdate = jest.fn(async (_value: IFloatingChartAppearance) => {});
@@ -27,6 +28,9 @@ const mockOpenPerpsChartPage = jest.fn<
   [{ coin: string; getIsSplitDetailActive: () => boolean }]
 >(async () => undefined);
 
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock', () => ({
+  useAppIsLockedAtom: () => [mockIsLocked],
+}));
 jest.mock('@onekeyhq/components', () => ({
   useIsSplitDetailActive: () => mockIsSplitDetailActive,
 }));
@@ -125,6 +129,7 @@ describe('floating chart root container', () => {
     mockIsSplitDetailActive = false;
     mockSyncLoadFails = false;
     mockWindowLoadFails = false;
+    mockIsLocked = false;
   });
   afterEach(cleanup);
 
@@ -205,6 +210,34 @@ describe('floating chart root container', () => {
     } finally {
       consoleError.mockRestore();
     }
+  });
+
+  it('closes a window of the app page as the app locks', async () => {
+    const host = {
+      window: {} as Window,
+      title: 'BTC-USDC',
+      titleBarShowsTitle: false,
+    };
+    const { container, rerender } = render(<PerpsFloatingChartContainer />);
+    setState({ isOpen: true, coin: 'BTC', host });
+    await waitFor(() =>
+      expect(container.textContent).toBe('chart of BTC as BTC-USDC'),
+    );
+    expect(mockClose).not.toHaveBeenCalled();
+
+    mockIsLocked = true;
+    rerender(<PerpsFloatingChartContainer />);
+    // Nothing of the account shows meanwhile.
+    expect(container.textContent).toBe('');
+    await waitFor(() => expect(mockClose).toHaveBeenCalledTimes(1));
+  });
+
+  it('leaves a window the platform draws open as the app locks', async () => {
+    mockIsLocked = true;
+    render(<PerpsFloatingChartContainer />);
+    setState({ isOpen: true, coin: 'BTC' });
+    await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(1));
+    expect(mockClose).not.toHaveBeenCalled();
   });
 
   it('opens the chart page when the user returns from the window', async () => {
