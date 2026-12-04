@@ -682,7 +682,8 @@ class ServiceDApp extends ServiceBase {
     return result;
   }
 
-  // The new confirm page opens in its own sheet on iPhone and Android, behind the dev setting for now.
+  // The new confirm page opens in its own sheet on iPhone and Android, behind the dev setting for now. Android tablets
+  // keep the modal: the main runtime moves the request back (navigateModalFromBackground), as only it can tell them.
   async shouldOpenInConfirmSheet() {
     const hasConfirmSheet =
       (platformEnv.isNativeIOS && !platformEnv.isNativeIOSPad) ||

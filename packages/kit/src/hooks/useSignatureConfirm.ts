@@ -4,6 +4,7 @@ import { useCallback } from 'react';
 import { isEmpty, noop } from 'lodash';
 import { useIntl } from 'react-intl';
 
+import { isNativeTablet } from '@onekeyhq/components';
 import type {
   IEncodedTx,
   IUnsignedMessage,
@@ -210,14 +211,14 @@ type IUseSignatureConfirmResult = {
   normalizeTxConfirm: INavigationToTxConfirm;
 };
 
-// iPhone floats the new confirm page in its own sheet and Android attaches one to the bottom, behind the dev setting for
-// now.
+// iPhone floats the new confirm page in its own sheet and Android phones attach one to the bottom, behind the dev setting
+// for now. Tablets keep the modal: their split view pushes into its detail pane, where a root sheet has no place.
 export function useIsConfirmSheetEnabled() {
   const [devSettings] = useDevSettingsPersistAtom();
   return (
     Boolean(
       (platformEnv.isNativeIOS && !platformEnv.isNativeIOSPad) ||
-      platformEnv.isNativeAndroid,
+      (platformEnv.isNativeAndroid && !isNativeTablet()),
     ) && Boolean(devSettings.enabled && devSettings.settings?.newConfirmLayout)
   );
 }

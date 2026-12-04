@@ -1,3 +1,4 @@
+import { isNativeTablet } from '@onekeyhq/components/src/hooks/useIsTablet';
 import appGlobals from '@onekeyhq/shared/src/appGlobals';
 import type {
   EAppEventBusNames,
@@ -37,6 +38,12 @@ export function navigateModalFromBackground(
   // A request in a confirmation sheet gets a sheet of its own: navigating would reuse the sheet on top, such as the
   // wallet's own confirmation, and push the site's request into it.
   if (payload.screen === ERootRoutes.ConfirmSheet) {
+    // Tablets keep the modal, as the wallet's own confirmations do (useIsConfirmSheetEnabled). The background can't
+    // tell an Android tablet from a phone, so its request moves back to the modal here.
+    if (isNativeTablet()) {
+      navigation?.navigate(ERootRoutes.Modal, payload.params);
+      return;
+    }
     navigation?.dispatch({
       type: 'PUSH',
       payload: { name: payload.screen, params: payload.params },
