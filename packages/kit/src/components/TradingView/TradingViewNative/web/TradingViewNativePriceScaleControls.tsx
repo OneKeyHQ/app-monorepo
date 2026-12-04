@@ -1,8 +1,7 @@
 import { SizableText, Stack, XStack } from '@onekeyhq/components';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import {
-  PRICE_SCALE_CONTROL_WEB_SIZING,
+  PRICE_SCALE_CONTROL_COMPACT_SIZING,
   getTradingViewNativePriceScaleControlsLayout,
 } from '../utils/priceScaleControls';
 
@@ -38,7 +37,7 @@ export function TradingViewNativePriceScaleControls({
     : 'trading-view-native-price-scale';
   const layout = getTradingViewNativePriceScaleControlsLayout(priceAxisWidth, {
     mainChartBottomInset,
-    sizing: PRICE_SCALE_CONTROL_WEB_SIZING,
+    sizing: PRICE_SCALE_CONTROL_COMPACT_SIZING,
   });
 
   if (!layout) {
@@ -51,7 +50,6 @@ export function TradingViewNativePriceScaleControls({
 
   return (
     <XStack
-      collapsable={platformEnv.isNativeAndroid ? false : undefined}
       testID={`${testIDPrefix}-controls`}
       position="absolute"
       right={layout.right}

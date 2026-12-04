@@ -17,6 +17,7 @@ import {
   IconButton,
   SizableText,
   Stack,
+  Toast,
   XStack,
   YStack,
 } from '@onekeyhq/components';
@@ -29,6 +30,7 @@ import {
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalRoutes } from '@onekeyhq/shared/src/routes';
+import { formatTime } from '@onekeyhq/shared/src/utils/dateUtils';
 import {
   getDisplayPriceScaleDecimals,
   isSpotInstrument,
@@ -58,6 +60,15 @@ import {
   TRADING_VIEW_NATIVE_TIME_AXIS_HEIGHT,
 } from './chartConstants';
 import { normalizeTradingViewNativeChartSettings } from './chartSettingsAdapter';
+import { getTradingViewNativeSourceLabel } from './compare/compareSourceLabel';
+import { useTradingViewNativeCompareRenderData } from './compare/useTradingViewNativeCompareRenderData';
+import { useTradingViewNativeCompareSeries } from './compare/useTradingViewNativeCompareSeries';
+import {
+  TRADING_VIEW_NATIVE_MAX_COMPARE_SYMBOLS,
+  getTradingViewNativeCompareStorageKey,
+  useTradingViewNativeCompareSymbols,
+} from './compare/useTradingViewNativeCompareSymbols';
+import { getTradingViewNativeSourceKey } from './data/getTradingViewNativeSource';
 import {
   emitTradingViewNativeDebugEvent,
   getTradingViewNativeDebugErrorMessage,
@@ -80,6 +91,13 @@ import {
   updateTradingViewNativeIndicatorActiveState,
 } from './indicatorSettingsAdapter';
 import { localizeTradingViewNativeIndicatorSettingsValue } from './indicatorSettingsLocalization';
+import {
+  getTradingViewNativeLayoutDrawingKey,
+  getTradingViewNativeLayoutNamespace,
+} from './layouts/layoutStorage';
+import { TradingViewNativeLayoutMenu } from './layouts/TradingViewNativeLayoutMenu';
+import { TradingViewNativeLayoutsContext } from './layouts/TradingViewNativeLayoutsContext';
+import { useTradingViewNativeLayoutScope } from './layouts/useTradingViewNativeLayoutScope';
 import { createMobileIndicatorSettingsUpdater } from './mobileIndicatorSettingsUtils';
 import {
   TradingViewNativeMultiChartControlsContext,
@@ -90,7 +108,10 @@ import { showTradingViewNativeIndicatorSettingsDialog } from './showTradingViewN
 import { TradingViewNativeChart } from './TradingViewNativeChart';
 import { TradingViewNativeChartActiveContext } from './TradingViewNativeChartActiveContext';
 import { TradingViewNativeChartControlsContainer } from './TradingViewNativeChartControlsContainer';
-import { TradingViewNativeChartSettingsButton } from './TradingViewNativeChartSettingsButton';
+import {
+  TradingViewNativeChartSettingsButton,
+  TradingViewToolbarButtonAppearanceContext,
+} from './TradingViewNativeChartSettingsButton';
 import { TradingViewNativeFullscreenButton } from './TradingViewNativeFullscreenButton';
 import { TradingViewNativeFullscreenIndicatorPanel } from './TradingViewNativeFullscreenIndicatorPanel';
 import { TradingViewNativeFullscreenIndicatorRail } from './TradingViewNativeFullscreenIndicatorRail';
@@ -123,6 +144,7 @@ import {
   getTradingViewNativePrimarySeriesPoints,
   resolveTradingViewNativeChartType,
 } from './utils/chartType';
+import { clampTradingViewNativePriceRangeScale } from './utils/priceAxisScale';
 import {
   applyTradingViewNativeSubIndicatorDisplayPrecision,
   buildTradingViewNativeSubIndicatorRenderPanes,
@@ -131,7 +153,9 @@ import {
   resolveTradingViewNativeSubIndicatorInstance,
 } from './utils/subIndicatorRender';
 
+import type { ITradingViewNativeCompareLegendAction } from './compare/types';
 import type { ITradingViewNativeChartInterval } from './data/tradingViewNativeIntervals';
+import type { ITradingViewNativeChartData } from './layouts/chartDataExport';
 import type { ITradingViewNativeChartProps } from './TradingViewNativeChart.types';
 import type {
   ITradingViewNativeChartType,
@@ -148,10 +172,18 @@ import type {
 } from '../TradingViewChartControls/types';
 import type { LayoutChangeEvent, LayoutRectangle } from 'react-native';
 
+const PRICE_AXIS_FONT_SIZE_BY_MODE = {
+  default: undefined,
+  compact: TRADING_VIEW_NATIVE_PRICE_AXIS_FONT_SIZE,
+  marketDetail: 12,
+} as const;
+
 export function TradingViewNativeChartArea({
   children,
+  inset,
   onSizeChange,
 }: PropsWithChildren<{
+  inset?: number;
   onSizeChange: (layout: LayoutRectangle) => void;
 }>) {
   const isActive = useContext(TradingViewNativeChartActiveContext);
@@ -168,7 +200,7 @@ export function TradingViewNativeChartArea({
     if (isActive && layoutRef.current) onSizeChange(layoutRef.current);
   }, [isActive, onSizeChange]);
   return (
-    <Stack flex={1} position="relative" onLayout={handleLayout}>
+    <Stack flex={1} position="relative" mx={inset} onLayout={handleLayout}>
       {children}
     </Stack>
   );
@@ -252,6 +284,8 @@ function getDataStateDebugLevel(status: ITradingViewNativeDataState['status']) {
 type ITradingViewNativeContentProps = ITradingViewNativeProps & {
   /** Split-view panel this chart belongs to; unset for a standalone chart. */
   panelId?: string;
+  /** The open chart layout, whose drawings the chart shows. */
+  layoutId?: string;
   chartSettingsState: ReturnType<typeof useTradingViewNativeChartSettings>;
   indicatorSettingsState: ReturnType<
     typeof useTradingViewNativeIndicatorSettings
@@ -261,6 +295,8 @@ type ITradingViewNativeContentProps = ITradingViewNativeProps & {
 const TradingViewNativeContent = memo(
   ({
     testID,
+    active,
+    defaultBackgroundColor,
     source,
     priceDecimalPlaces,
     isPricePrecisionLoading,
@@ -270,6 +306,7 @@ const TradingViewNativeContent = memo(
     useFullscreenOverlay,
     storageNamespace,
     panelId,
+    layoutId,
     chartSettingsState,
     indicatorSettingsState,
     forcedChartType,
@@ -279,15 +316,21 @@ const TradingViewNativeContent = memo(
     previousClose,
     enablePreviousClose = false,
     enableNativeChartSettings,
+    compareSymbolProvider,
+    compareMainSymbolLabel,
     enableDrawings = false,
     prioritizePageScroll = false,
     nativeChartSettingsInToolbar = false,
     mobileToolbarExtra,
+    mobileControlsAppearance,
     initialRightOffset,
+    defaultPriceRangeScale,
+    initialZoomScale,
     nativeChartDisplayMode,
     showCompactMainIndicators = false,
     maxSelectableSubIndicatorCount,
     nativeControlsLayoutMode,
+    mobileControlsPaddingHorizontal,
     nativeControlsFlushHorizontalInset,
     nativeControlsLeading,
     nativeControlsTrailing,
@@ -311,6 +354,7 @@ const TradingViewNativeContent = memo(
     const navigation = useAppNavigation();
     const themeColors = useTradingViewSettingsThemeColors();
     const controlsSlot = useContext(TradingViewNativeMultiChartControlsContext);
+    const layoutsController = useContext(TradingViewNativeLayoutsContext);
     const [storedChartSettings, setStoredChartSettings] = chartSettingsState;
     const [indicatorSettings, setIndicatorSettings] = indicatorSettingsState;
     const normalizedChartSettings = useMemo(
@@ -322,8 +366,9 @@ const TradingViewNativeContent = memo(
         resolveTradingViewNativeChartThemeColors(
           normalizedChartSettings,
           themeColors,
+          defaultBackgroundColor,
         ),
-      [normalizedChartSettings, themeColors],
+      [defaultBackgroundColor, normalizedChartSettings, themeColors],
     );
     const onPriceUpdateRef = useRef(onPriceUpdate);
     const realtimePointRef = useRef<{ c: number; t: number } | undefined>(
@@ -457,6 +502,7 @@ const TradingViewNativeContent = memo(
       chartType: automaticChartType,
       chartPictureVersion,
       dataProviderKey,
+      displayedInterval,
       loadDrawingHistory,
       dataState,
       getVisibleTimeRange,
@@ -471,6 +517,7 @@ const TradingViewNativeContent = memo(
       handleVisiblePointRangeChange,
       viewportRequest,
     } = useTradingViewNativeKLine({
+      active,
       onRealtimePoint: handleRealtimePoint,
       panelId,
       source,
@@ -488,6 +535,7 @@ const TradingViewNativeContent = memo(
       () => getTradingViewNativePrimarySeriesPoints({ chartType, points }),
       [chartType, points],
     );
+    const isMarketDetail = nativeChartDisplayMode === 'marketDetail';
     const isCompactDisplayMode = nativeChartDisplayMode === 'compact';
     const timeAxisHeight = isCompactDisplayMode
       ? TRADING_VIEW_NATIVE_COMPACT_TIME_AXIS_HEIGHT
@@ -594,6 +642,108 @@ const TradingViewNativeContent = memo(
         ),
       [builtSubIndicatorPanes, subIndicatorPricePrecision],
     );
+    // TradingView's Compare: other symbols drawn beside the chart's own, on
+    // desktop layouts whose host offers some.
+    const isCompareEnabled =
+      Boolean(compareSymbolProvider) &&
+      nativeControlsLayoutMode === 'desktop' &&
+      !isCompactDisplayMode &&
+      !platformEnv.isNative;
+    const compareState = useTradingViewNativeCompareSymbols({
+      enabled: isCompareEnabled,
+      storageKey: getTradingViewNativeCompareStorageKey({
+        namespace: storageNamespace,
+        panelId,
+      }),
+    });
+    const mainSourceKey = getTradingViewNativeSourceKey(source);
+    // The chart's own symbol is not compared with itself.
+    const chartCompareSymbols = useMemo(
+      () =>
+        compareState.symbols.filter((symbol) => symbol.key !== mainSourceKey),
+      [compareState.symbols, mainSourceKey],
+    );
+    const activeKLineInterval = useMemo(
+      () => getTradingViewNativeKLineInterval(intervalConfig.activeInterval),
+      [intervalConfig.activeInterval],
+    );
+    const compareSeriesData = useTradingViewNativeCompareSeries({
+      activeInterval: activeKLineInterval,
+      displayedInterval,
+      mainPoints: points,
+      symbols: chartCompareSymbols,
+    });
+    const compareRenderData = useTradingViewNativeCompareRenderData({
+      candleIntervalSeconds,
+      chartHeight,
+      getLegendLabels: compareSymbolProvider?.getLegendLabels,
+      mainPoints: primarySeriesPoints,
+      seriesData: compareSeriesData,
+      symbols: chartCompareSymbols,
+      themeColors,
+    });
+    const chartSubIndicatorPanes = useMemo(
+      () =>
+        compareRenderData.panes.length
+          ? [...subIndicatorPanes, ...compareRenderData.panes]
+          : subIndicatorPanes,
+      [compareRenderData.panes, subIndicatorPanes],
+    );
+    const {
+      add: addCompareSymbol,
+      remove: removeCompareSymbol,
+      setHidden: setCompareSymbolHidden,
+      setMode: setCompareSymbolMode,
+    } = compareState;
+    const handleCompareLegendAction = useCallback(
+      (action: ITradingViewNativeCompareLegendAction) => {
+        if (action.type === 'remove') {
+          removeCompareSymbol(action.key);
+        } else if (action.type === 'toggleHidden') {
+          const symbol = compareState.symbols.find(
+            (item) => item.key === action.key,
+          );
+          if (symbol) {
+            setCompareSymbolHidden(action.key, !symbol.hidden);
+          }
+        } else {
+          setCompareSymbolMode(action.key, action.mode);
+        }
+      },
+      [
+        compareState.symbols,
+        removeCompareSymbol,
+        setCompareSymbolHidden,
+        setCompareSymbolMode,
+      ],
+    );
+    const handleCompareSymbolsPress = useCallback(() => {
+      if (!compareSymbolProvider) {
+        return;
+      }
+      // Loaded on first use; most charts never open it.
+      void import('./compare/TradingViewNativeCompareDialog').then(
+        ({ showTradingViewNativeCompareDialog }) =>
+          showTradingViewNativeCompareDialog({
+            title: intl.formatMessage({
+              id: ETranslations.market_chart_compare__title,
+            }),
+            mainSourceKey,
+            onAdd: addCompareSymbol,
+            onRemove: removeCompareSymbol,
+            provider: compareSymbolProvider,
+            symbols: compareState.symbols,
+            maxSymbols: TRADING_VIEW_NATIVE_MAX_COMPARE_SYMBOLS,
+          }),
+      );
+    }, [
+      addCompareSymbol,
+      compareState.symbols,
+      compareSymbolProvider,
+      intl,
+      mainSourceKey,
+      removeCompareSymbol,
+    ]);
     const latestPriceTimestamp = latestPoint?.t;
     const sourceEnvironment =
       source.kind === 'hyperliquid' ? source.environment : undefined;
@@ -1092,7 +1242,9 @@ const TradingViewNativeContent = memo(
         isMobileControlsLayout &&
         !isCompactDisplayMode ? (
           <TradingViewIndicatorQuickBar
+            backgroundColor={defaultBackgroundColor}
             activeIndicatorValues={activeIndicatorValues}
+            dense={mobileControlsAppearance?.denseIndicators}
             mainIndicators={mainIndicators}
             subIndicators={subIndicators}
             canToggleIndicatorOn={canToggleIndicatorOn}
@@ -1103,7 +1255,9 @@ const TradingViewNativeContent = memo(
                 size="small"
                 variant="tertiary"
                 icon="ChartTrending2Outline"
-                iconSize="$5"
+                iconSize={
+                  mobileControlsAppearance?.denseIndicators ? '$4' : '$5'
+                }
                 width="$10"
                 height={TRADING_VIEW_NATIVE_INDICATOR_QUICK_BAR_HEIGHT}
                 accessibilityLabel={intl.formatMessage({
@@ -1117,12 +1271,14 @@ const TradingViewNativeContent = memo(
       [
         activeIndicatorValues,
         canToggleIndicatorOn,
+        defaultBackgroundColor,
         handleIndicatorSettingsPress,
         handleQuickBarIndicatorPress,
         intl,
         isCompactDisplayMode,
         isMobileControlsLayout,
         mainIndicators,
+        mobileControlsAppearance,
         showNativeIndicatorQuickBar,
         subIndicators,
       ],
@@ -1226,10 +1382,12 @@ const TradingViewNativeContent = memo(
         storageNamespace,
       ],
     );
-    const chartSessionKey =
-      platformEnv.isNative && storageNamespace === 'perps'
-        ? dataProviderKey
-        : `${dataProviderKey}:${candleIntervalSeconds}`;
+    // A remounted Skia canvas paints an empty frame, then draws the price axis
+    // with a fallback typeface until its own resolves. The native chart swaps
+    // its runtime in place on an interval change, so only web keys on it.
+    const chartSessionKey = platformEnv.isNative
+      ? dataProviderKey
+      : `${dataProviderKey}:${candleIntervalSeconds}`;
     const [chartAvailability, setChartAvailability] = useState({
       key: chartSessionKey,
       unavailable: false,
@@ -1251,19 +1409,23 @@ const TradingViewNativeContent = memo(
       [chartSessionKey],
     );
 
-    // Drawings belong to the token, so split-view panels showing the same one
-    // share them.
-    const drawingStorageKey =
-      storageNamespace === 'perps'
-        ? `perps:${dataProviderKey}`
-        : dataProviderKey;
+    // Drawings belong to the token in the open layout, so split-view panels
+    // showing the same one share them.
+    const drawingStorageKey = getTradingViewNativeLayoutDrawingKey({
+      dataProviderKey,
+      layoutId,
+      storageNamespace,
+    });
     // Pane order and heights follow the indicator settings they arrange: one
     // set per namespace, plus one per split-view panel.
     const indicatorPanesStorageKey = `${storageNamespace ?? 'market'}${
       panelId ? `:panel:${panelId}` : ''
     }`;
     const chartArea = (
-      <TradingViewNativeChartArea onSizeChange={handleChartAreaLayout}>
+      <TradingViewNativeChartArea
+        inset={isMarketDetail ? mobileControlsPaddingHorizontal : undefined}
+        onSizeChange={handleChartAreaLayout}
+      >
         <TradingViewNativeChart
           key={chartSessionKey}
           enableDrawings={
@@ -1282,6 +1444,22 @@ const TradingViewNativeContent = memo(
           candleIntervalSeconds={candleIntervalSeconds}
           candleTimeMode={candleTimeMode}
           chartComponents={chartComponentRenderNodes}
+          compareMainSeriesLabel={
+            compareRenderData.series.length
+              ? (compareMainSymbolLabel ??
+                compareSymbolProvider?.getSymbolLabel?.(source) ??
+                getTradingViewNativeSourceLabel(source))
+              : undefined
+          }
+          compareSeries={
+            compareRenderData.series.length
+              ? compareRenderData.series
+              : undefined
+          }
+          onCompareLegendAction={
+            isCompareEnabled ? handleCompareLegendAction : undefined
+          }
+          compareSymbols={isCompareEnabled ? chartCompareSymbols : undefined}
           onReferenceLineAction={onReferenceLineAction}
           chartSettings={chartSettings}
           chartType={forcedChartType ?? chartType}
@@ -1292,11 +1470,18 @@ const TradingViewNativeContent = memo(
           onPriceSelect={onPriceSelect}
           priceSelectionLabel={priceSelectionLabel}
           onInteractionChange={onInteractionChange}
-          extendTimeAxisBorderToCanvasEdge={isCompactDisplayMode}
+          extendTimeAxisBorderToCanvasEdge={
+            isCompactDisplayMode ||
+            Boolean(platformEnv.isWeb || platformEnv.isDesktop)
+          }
           hasVolume={false}
           indicatorSeries={indicatorSeries}
           indicatorSeriesSettingsKey={mainIndicatorSettingsKey}
           initialRightOffset={initialRightOffset}
+          initialZoomScale={initialZoomScale}
+          defaultPriceRangeScale={clampTradingViewNativePriceRangeScale(
+            defaultPriceRangeScale ?? 1,
+          )}
           isMobileLayout={isMobileControlsLayout}
           resizesWithSubIndicatorPanes={Boolean(
             (nativeChartGrowsWithSubIndicators ||
@@ -1312,16 +1497,15 @@ const TradingViewNativeContent = memo(
               : undefined
           }
           priceAxisFontSize={
-            isCompactDisplayMode
-              ? TRADING_VIEW_NATIVE_PRICE_AXIS_FONT_SIZE
-              : undefined
+            PRICE_AXIS_FONT_SIZE_BY_MODE[nativeChartDisplayMode ?? 'default']
           }
           // A compact chart has no room for the candle's price row; it keeps
           // the full chart's indicator rows.
+          marketDetailLayout={isMarketDetail}
           showLegend={showMainIndicators}
           showPriceLegend={!isCompactDisplayMode}
           timeAxisFontSize={
-            isCompactDisplayMode
+            isCompactDisplayMode || isMarketDetail
               ? TRADING_VIEW_NATIVE_COMPACT_TIME_AXIS_FONT_SIZE
               : undefined
           }
@@ -1334,12 +1518,13 @@ const TradingViewNativeContent = memo(
           onVisiblePointRangeChange={handleVisiblePointRangeChange}
           candleLabels={candleLabels}
           points={primarySeriesPoints}
-          subIndicatorPanes={subIndicatorPanes}
+          subIndicatorPanes={chartSubIndicatorPanes}
           testID={testID}
           viewportRequest={viewportRequest}
         />
         {!isChartUnavailable && showChartLoadingMask ? (
           <TradingViewChartLoadingMask
+            backgroundColor={defaultBackgroundColor}
             testID={testID ? `${testID}-loading` : undefined}
           />
         ) : null}
@@ -1391,6 +1576,7 @@ const TradingViewNativeContent = memo(
         !isNativeChartFullscreen &&
         onNativeChartFullscreenChange ? (
           <TradingViewNativeFullscreenButton
+            appearance={mobileControlsAppearance?.fullscreenButton}
             chartHeight={chartHeight}
             isFullscreen={Boolean(isNativeChartFullscreen)}
             onPress={handleMobileFullscreenToggle}
@@ -1400,14 +1586,108 @@ const TradingViewNativeContent = memo(
         ) : null}
       </TradingViewNativeChartArea>
     );
+    // The export reads the chart as it is at the press, without making the
+    // menu render on every new price.
+    const chartDataRef = useRef<ITradingViewNativeChartData>({
+      points: [],
+      indicatorSeries: [],
+      subIndicatorPanes: [],
+    });
+    chartDataRef.current = {
+      points: primarySeriesPoints,
+      indicatorSeries,
+      subIndicatorPanes,
+    };
+    const exportContextRef = useRef({
+      getSourceLabel: layoutsController?.getSourceLabel,
+      interval: '',
+      source,
+    });
+    exportContextRef.current = {
+      getSourceLabel: layoutsController?.getSourceLabel,
+      // The candles' own interval: a new one shows them only once loaded.
+      interval:
+        intervalConfig.intervals.find(
+          (option) => option.value === displayedInterval.value,
+        )?.label ?? displayedInterval.value,
+      source,
+    };
+    const handleExportChartData = useCallback(() => {
+      void (async () => {
+        // Loads with the first export rather than with every chart.
+        const {
+          buildTradingViewNativeChartDataCsv,
+          getTradingViewNativeChartDataFileName,
+          saveTradingViewNativeChartDataCsv,
+        } = await import('./layouts/chartDataExport');
+        const csv = buildTradingViewNativeChartDataCsv(chartDataRef.current);
+        if (!csv) {
+          Toast.error({
+            title: intl.formatMessage({ id: ETranslations.global_no_data }),
+          });
+          return;
+        }
+        const { getSourceLabel, interval } = exportContextRef.current;
+        const exportedSource = exportContextRef.current.source;
+        const saved = await saveTradingViewNativeChartDataCsv(
+          csv,
+          getTradingViewNativeChartDataFileName({
+            interval,
+            symbol: getSourceLabel
+              ? await getSourceLabel(exportedSource)
+              : getTradingViewNativeSourceKey(exportedSource),
+            exportedAt: formatTime(new Date(), {
+              formatTemplate: 'yyyyLLdd-HHmmss',
+            }),
+          }),
+        ).catch(() => false);
+        if (saved) {
+          Toast.success({
+            title: intl.formatMessage({ id: ETranslations.global_success }),
+          });
+        } else {
+          Toast.error({
+            title: intl.formatMessage({ id: ETranslations.global_failed }),
+          });
+        }
+      })();
+    }, [intl]);
+    // A page that manages layouts gets their menu in the desktop row of
+    // every chart of its namespace; a split view shows the selected one's.
+    const layoutsControl =
+      layoutsController &&
+      layoutsController.namespace ===
+        getTradingViewNativeLayoutNamespace(storageNamespace) &&
+      nativeControlsLayoutMode === 'desktop' &&
+      !isCompactDisplayMode ? (
+        <TradingViewNativeLayoutMenu
+          onExportChartData={handleExportChartData}
+        />
+      ) : null;
     const controls = (
       <TradingViewNativeChartControlsContainer
         storageNamespace={storageNamespace}
         activeChartType={chartType}
         calendarAvailableTimeRange={calendarAvailableTimeRange}
         compactMobileLayout={isCompactDisplayMode}
+        mobileControlsPaddingHorizontal={mobileControlsPaddingHorizontal}
         enableNativeChartSettings={enableNativeChartSettings}
-        mobileSettingsControl={mobileSettingsControl}
+        renderMobileIntervals={
+          isMobileControlsLayout
+            ? mobileControlsAppearance?.renderIntervals
+            : undefined
+        }
+        mobileSettingsControl={
+          mobileSettingsControl && mobileControlsAppearance ? (
+            <TradingViewToolbarButtonAppearanceContext.Provider
+              value={mobileControlsAppearance.settingsButton}
+            >
+              {mobileSettingsControl}
+            </TradingViewToolbarButtonAppearanceContext.Provider>
+          ) : (
+            mobileSettingsControl
+          )
+        }
         enablePreviousClose={enablePreviousClose}
         enableNavigationButtons={!isCompactDisplayMode}
         intervalConfig={intervalConfig}
@@ -1417,6 +1697,7 @@ const TradingViewNativeContent = memo(
         flushDesktopControls={nativeControlsFlushHorizontalInset}
         leadingControl={nativeControlsLeading}
         trailingControl={nativeControlsTrailing}
+        layoutsControl={layoutsControl}
         showChartCloseControl={showNativeChartCloseControl}
         isFullscreen={isNativeChartFullscreen}
         fullscreenHeader={nativeChartFullscreenHeader}
@@ -1427,6 +1708,9 @@ const TradingViewNativeContent = memo(
         onIndicatorChange={handleIndicatorChange}
         onChartClose={onNativeChartClose}
         onIndicatorSettingsPress={handleIndicatorSettingsPress}
+        onCompareSymbolsPress={
+          isCompareEnabled ? handleCompareSymbolsPress : undefined
+        }
         onIndicatorSelectionConfirm={handleIndicatorSelectionConfirm}
         onCalendarPanelOpen={handleHistoryBoundaryPrefetch}
         onCalendarPanelSubmit={handleCalendarPanelSubmit}
@@ -1497,7 +1781,10 @@ const TradingViewNativeContent = memo(
 
 TradingViewNativeContent.displayName = 'TradingViewNativeContent';
 
-function DefaultTradingViewNativeContainer(props: ITradingViewNativeProps) {
+function DefaultTradingViewNativeContainer(
+  props: ITradingViewNativeProps &
+    Pick<ITradingViewNativeContentProps, 'layoutId'>,
+) {
   const chartSettingsState = useTradingViewNativeChartSettings(
     props.storageNamespace,
   );
@@ -1518,7 +1805,10 @@ function PanelTradingViewNativeContainer({
   panelId,
   ...props
 }: ITradingViewNativeProps &
-  Pick<ITradingViewNativeContentProps, 'indicatorSettingsState' | 'panelId'>) {
+  Pick<
+    ITradingViewNativeContentProps,
+    'indicatorSettingsState' | 'layoutId' | 'panelId'
+  >) {
   // Appearance stays shared with the namespace; only indicators are per panel.
   const chartSettingsState = useTradingViewNativeChartSettings(
     props.storageNamespace,
@@ -1546,22 +1836,42 @@ function SwapTradingViewNativeContainer(props: ITradingViewNativeProps) {
   );
 }
 
+// Imported here, the layout flows' chunk leaves out the chart modules this
+// chunk already loaded; see `loadTradingViewNativeContainer`.
+export const loadTradingViewNativeLayoutsManager = () =>
+  import('./layouts/TradingViewNativeLayoutsManager');
+
 export const TradingViewNativeContainer = memo(
   (props: ITradingViewNativeProps) => {
     const panelScope = useContext(TradingViewNativeMultiChartPanelContext);
+    // Opening a layout, on this page or another one, remounts the chart on
+    // the state it brought.
+    const { layoutId, ready, revision } = useTradingViewNativeLayoutScope(
+      props.storageNamespace,
+    );
     if (props.storageNamespace === 'swap') {
       return <SwapTradingViewNativeContainer {...props} />;
     }
+    // Which drawings the chart shows and saves depends on the open layout.
+    if (!ready) return null;
     if (panelScope) {
       return (
         <PanelTradingViewNativeContainer
+          key={revision}
           {...props}
+          layoutId={layoutId}
           panelId={panelScope.panelId}
           indicatorSettingsState={panelScope.indicatorSettingsState}
         />
       );
     }
-    return <DefaultTradingViewNativeContainer {...props} />;
+    return (
+      <DefaultTradingViewNativeContainer
+        key={revision}
+        {...props}
+        layoutId={layoutId}
+      />
+    );
   },
 );
 

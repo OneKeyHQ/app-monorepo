@@ -102,13 +102,7 @@ export function IntercomNotificationContainer() {
       onClose: () => {
         if (!disposed) dismissIntercomNotification(notification.id);
       },
-      actions: {
-        label: intl.formatMessage({ id: ETranslations.global_view }),
-        variant: 'primary',
-        testID: 'support-notification-open',
-        onPress: open,
-      },
-      actionsAlign: 'left',
+      // The whole card opens the conversation, as a message banner does.
     });
     return () => {
       disposed = true;

@@ -11,6 +11,7 @@ import {
 import { markMarketReactPerf } from '@onekeyhq/kit/src/views/Market/utils/marketReactPerf';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
+import { isXmrUnavailableOnWeb } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import {
   swrCacheUtils,
   swrKeys,
@@ -243,7 +244,6 @@ function refreshMarketTokenNetworkLogos({
     changed = true;
     return {
       ...token,
-      id: `${token.address}${token.name}${nextNetworkLogoUri}${token.symbol}`,
       networkLogoUri: nextNetworkLogoUri,
     };
   });
@@ -1036,8 +1036,17 @@ export function useMarketTokenList({
     return fetchMarketTokenList();
   }, [fetchMarketTokenList]);
 
+  const visibleData = useMemo(
+    () =>
+      platformEnv.isWeb
+        ? transformedData.filter(
+            (item) => !isXmrUnavailableOnWeb(item.networkId),
+          )
+        : transformedData,
+    [transformedData],
+  );
   return {
-    data: transformedData,
+    data: visibleData,
     isLoading: effectiveIsLoading,
     isError: errorQueryKey === currentQueryKey,
     isLoadingMore,

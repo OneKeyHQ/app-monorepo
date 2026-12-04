@@ -7,12 +7,12 @@ import { useIntl } from 'react-intl';
 
 import type { IPageNavigationProp } from '@onekeyhq/components';
 import {
-  Alert,
   Button,
   Dialog,
   Divider,
   Icon,
   Image,
+  Notice,
   NumberSizeableText,
   Page,
   SizableText,
@@ -33,7 +33,6 @@ import {
   getSwapDisplayRate,
 } from '@onekeyhq/kit/src/views/Swap/utils/swapAmountUtils';
 import {
-  settingsAtom,
   useCurrencyPersistAtom,
   useInAppNotificationAtom,
   useSettingsPersistAtom,
@@ -109,7 +108,7 @@ import {
   getSwapCrossChainStatusTextProps,
   getSwapHistoryStatusTextProps,
 } from '../../utils/utils';
-import { waitForSwapHistoryRecipientReset } from '../../utils/waitForSwapHistoryRecipientReset';
+import { resetSwapHistoryRecipient } from '../../utils/waitForSwapHistoryRecipientReset';
 import { useSwapHistoryTradeAgainAllowed } from '../components/SwapHistoryTradeAgainContext';
 
 import { SwapHistoryFooter } from './SwapHistoryFooter';
@@ -1418,9 +1417,8 @@ const SwapHistoryDetailModal = () => {
     }
     return (
       <Stack flex={1} flexBasis="100%" p="$2.5">
-        <Alert
+        <Notice
           type="warning"
-          icon="HourglassOutline"
           title={intl.formatMessage({
             id: ETranslations.trade_taking_longer_than_usual,
           })}
@@ -1920,16 +1918,9 @@ const SwapHistoryDetailModal = () => {
           toNetworkId: tradeAgainParams.importToToken.networkId,
           source: 'swapHistoryDetail',
         });
-        const reset = waitForSwapHistoryRecipientReset({
-          reset: () =>
-            settingsAtom.set((previous) => ({
-              ...previous,
-              swapToAnotherAccountSwitchOn: false,
-            })),
-          readIsEnabled: async () =>
-            (await settingsAtom.get()).swapToAnotherAccountSwitchOn,
-          subscribe: (callback) => settingsAtom.sub(callback),
-        });
+        const reset = resetSwapHistoryRecipient(
+          onTradeAgainFromSource?.storeName,
+        );
         cancelTradeAgainResetRef.current = reset.cancel;
         const ready = await reset.promise;
         const latestParams = latestTradeAgainParamsRef.current;
@@ -1942,8 +1933,10 @@ const SwapHistoryDetailModal = () => {
           return;
         if (onTradeAgainFromSource?.handle(latestParams)) {
           navigation.popStack();
-        } else {
+        } else if (!reset.scoped) {
           navigation.replace(EModalSwapRoutes.SwapMainLand, latestParams);
+        } else {
+          return;
         }
         navigated = true;
       } catch {

@@ -5,11 +5,13 @@ import { useIntl } from 'react-intl';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useCurrency } from '@onekeyhq/kit/src/components/Currency';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import { keepRewardTokens } from '@onekeyhq/kit/src/views/Staking/components/UniversalStake/useEarnRewardTokens';
 import { useEarnAccount } from '@onekeyhq/kit/src/views/Staking/hooks/useEarnAccount';
 import {
   buildEarnProtocolInfo,
   buildEarnTokenInfo,
 } from '@onekeyhq/kit/src/views/Staking/utils/utils';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { isRequestCanceledError } from '@onekeyhq/shared/src/errors/utils/errorUtils';
 import { swrKeys } from '@onekeyhq/shared/src/utils/swrCacheUtils';
 import type {
@@ -25,6 +27,7 @@ export function useProtocolDetailData({
   provider,
   vault,
   includeAccountContext = false,
+  validatePositionAccount = false,
   revalidateOnFocus = false,
 }: {
   accountId: string;
@@ -38,6 +41,7 @@ export function useProtocolDetailData({
   // refresh. The phone Portfolio and the wide EtherFi campaign card consume
   // these details. The wide deposit form gets its data from /earn/v1/manage-page.
   includeAccountContext?: boolean;
+  validatePositionAccount?: boolean;
   revalidateOnFocus?: boolean;
 }) {
   const { locale } = useIntl();
@@ -53,18 +57,30 @@ export function useProtocolDetailData({
     btcOnlyTaproot: true,
   });
 
-  const expectedAccountAddress = includeAccountContext
+  // The Pendle catalog only includes matured markets held by the queried account.
+  const usesAccount = includeAccountContext || validatePositionAccount;
+  const accountForValidationOnly =
+    validatePositionAccount && !includeAccountContext;
+  const requestAccountId = validatePositionAccount
+    ? earnAccount?.accountId
+    : accountId;
+  const expectedAccountAddress = usesAccount
     ? earnAccount?.accountAddress || undefined
     : undefined;
   const isAccountScopePending =
-    includeAccountContext &&
+    usesAccount &&
     Boolean(accountId || indexedAccountId) &&
     isAccountLoading === true &&
     !expectedAccountAddress;
   // An indexed account can keep the same ID while its derived address changes.
   // Scope both the visible result and in-flight requests to the resolved address.
-  const accountScopeKey = includeAccountContext
-    ? [accountId, indexedAccountId, expectedAccountAddress].join('|')
+  const accountScopeKey = usesAccount
+    ? [
+        requestAccountId,
+        indexedAccountId,
+        expectedAccountAddress,
+        accountForValidationOnly ? 'position' : 'detail',
+      ].join('|')
     : undefined;
 
   // One request identity per set of fetch inputs. usePromiseResult resets the
@@ -101,6 +117,12 @@ export function useProtocolDetailData({
       }
       const startedRequestKey = requestKeyRef.current;
       try {
+        if (
+          validatePositionAccount &&
+          (!requestAccountId || !expectedAccountAddress)
+        ) {
+          throw new OneKeyLocalError('Earn position account is unavailable');
+        }
         const result =
           await backgroundApiProxy.serviceStaking.getProtocolDetailsV2({
             networkId,
@@ -108,7 +130,14 @@ export function useProtocolDetailData({
             provider,
             vault,
             ...(expectedAccountAddress
-              ? { accountId, indexedAccountId, expectedAccountAddress }
+              ? {
+                  accountId: requestAccountId,
+                  indexedAccountId,
+                  expectedAccountAddress,
+                }
+              : {}),
+            ...(accountForValidationOnly
+              ? { accountForValidationOnly: true }
               : {}),
           });
         if (
@@ -146,9 +175,11 @@ export function useProtocolDetailData({
       currencyId,
       accountScopeKey,
       isAccountScopePending,
+      validatePositionAccount,
     ],
     {
       watchLoading: true,
+      undefinedResultIfError: validatePositionAccount,
       revalidateOnFocus: revalidateOnFocus && Boolean(expectedAccountAddress),
       swrKey: swrKeys.earnProtocolDetail({
         networkId,
@@ -163,7 +194,7 @@ export function useProtocolDetailData({
       // memory only rather than persisting them alongside the shared protocol
       // response.
       swrShouldPersist: (result) =>
-        !includeAccountContext &&
+        !usesAccount &&
         Boolean(result?.protocol || result?.subscriptionValue?.token),
     },
   );
@@ -172,6 +203,17 @@ export function useProtocolDetailData({
     await refreshAccount();
     await run();
   }, [refreshAccount, run]);
+
+  // The form beside it holds a line for each token the rewards come in, from
+  // this read: kept as it lands, before the form draws with it
+  useMemo(
+    () =>
+      keepRewardTokens(
+        { networkId, providerName: provider, symbol, vault },
+        detailInfo,
+      ),
+    [detailInfo, networkId, provider, symbol, vault],
+  );
 
   // Shared with the positions card's Redeem, which reads the detail itself
   // to open the order picker.

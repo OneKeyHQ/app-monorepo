@@ -58,10 +58,6 @@ export type IPerpsAllDexsAssetCtxsSnapshotCacheEntry = {
 // layer can hydrate atoms without conversion. We keep them defined locally
 // in this entity to avoid creating an import edge from simpledb to jotai
 // atoms.
-// Field shapes intentionally mirror the atom types: each property is
-// required to be present but its value may be undefined. Don't use `?:` here
-// or the structural compatibility check with IPerpsActiveAccountSummaryAtom
-// breaks (TS treats optional keys as a wider type).
 export interface IPerpsAccountDisplayCacheSummary {
   accountAddress: string | undefined;
   accountValue: string | undefined;
@@ -72,6 +68,7 @@ export interface IPerpsAccountDisplayCacheSummary {
   totalNtlPos: string | undefined;
   totalRawUsd: string | undefined;
   withdrawable: string | undefined;
+  usdcWithdrawable?: string;
   totalUnrealizedPnl: string | undefined;
 }
 
@@ -196,6 +193,8 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<ISimpleDbPerpData> {
   entityName = 'perp';
 
   override enableCache = true;
+
+  protected override readonly enableReferenceEqualityWriteSkip = true;
 
   private _isCacheEntryFresh(updatedAt: number | undefined, maxAgeMs: number) {
     if (!updatedAt || maxAgeMs <= 0) {

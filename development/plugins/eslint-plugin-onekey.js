@@ -1,4 +1,6 @@
-/* cspell:words oxlintrc callees reparent */
+const noUnsafeAndroidFabricFlattening = require('./onekey-android-fabric-rule');
+
+/* cspell:words oxlintrc callees quasis */
 
 /**
  * Custom oxlint JS plugin for OneKey-specific lint rules.
@@ -360,283 +362,449 @@ const noDeprecatedBufferConstructor = {
   },
 };
 
-const FABRIC_CONTAINERS = new Set([
-  'View',
-  'Stack',
-  'XStack',
-  'YStack',
-  'ZStack',
+// Shared MMKV stores (`onekey-app-storage-v1` and `onekey-jotai-states`) are
+// frozen (shrink-only) to stop unbounded growth and write amplification.
+// Clean file-backed mmap pages can be evicted by the OS, but large shared MMKV
+// instances still cause real memory and I/O pressure via:
+// 1. Full-file scan + in-memory C++ key index (`m_dic`) on open (anonymous dirty);
+// 2. Append-only dirty-page spikes and full write-backs/resizes on frequent writes;
+// 3. Whole-blob JSON.parse/JSON.stringify peaks (often 3-8x raw JSON size) and
+//    split-runtime (`main` + `bg`) duplication on iOS/Android.
+//
+// Classify new data by access pattern instead of adding to shared MMKV:
+// - Row/table/list/history data -> `tableStore` (SQLite on native / IndexedDB on web)
+// - Cold/large rebuildable caches -> `SnapshotCache` (bounded, TTL + LRU)
+// - Small, durable, key-addressed KV/maps -> `mapStore` (isolated lazy MMKV / IndexedDB)
+const SHARED_MMKV_STORAGE_GUIDANCE =
+  'Do not use shared MMKV as a DB: large shared MMKV instances build an in-memory index on open and amplify dirty-page/JSON parse-stringify memory peaks. Classify data by type: use tableStore (SQLite/DB) for row/table/list/history data, SnapshotCache for bounded cold caches, and mapStore (dedicated small MMKV / IndexedDB) for durable small KV state.';
+
+// Frozen allowlist of legacy SimpleDb entities stored in `onekey-app-storage-v1`.
+// Entries may ONLY be removed as entities are migrated out — never add new entries.
+const FROZEN_SIMPLE_DB_ENTITY_NAMES = new Set([
+  'LocalNFTs',
+  'ReferralCode',
+  'ServerNetwork',
+  'accountSelector',
+  'accountValue',
+  'addressBookItems',
+  'addressInfo',
+  'addressRiskCheck',
+  'aggregateToken',
+  'allNetworks',
+  'appCleanup',
+  'appStatus',
+  'approval',
+  'babylonSync',
+  'binanceDeposit',
+  'botWallet',
+  'broadcastRecords',
+  'browserBookmarks',
+  'browserCloseTabs',
+  'browserRiskWhilteList',
+  'browserTabs',
+  'btcFreshAddress',
+  'btcFreshAddressMeta',
+  'chainResource',
+  'changeHistory',
+  'cloudBackupPasswordCache',
+  'cloudSyncAccountIssues',
+  'customNetwork',
+  'customRpc',
+  'customTokens',
+  'dappConnection',
+  'deFi',
+  'defaultWalletSettings',
+  'deviceWarranty',
+  'earnData',
+  'earnExtraData',
+  'earnOrders',
+  'feeInfo',
+  'firmwareArtifactCache',
+  'floatingIconDomainBlockList',
+  'floatingIconSettings',
+  'hardwarePortfolioSync',
+  'hardwareTelemetry',
+  'headlessBuyOrders',
+  'ipTable',
+  'legacyWalletNames',
+  'lightning',
+  'localHistory',
+  'localTokens',
+  'marketListingWatchList',
+  'marketPresetSettings',
+  'marketTokenPreference',
+  'marketWatchList',
+  'marketWatchListV2',
+  'networkSelector',
+  'notificationSettings',
+  'perp',
+  'prime',
+  'primeFreeTrial',
+  'primeTransfer',
+  'privacyChainCache',
+  'privacyChainJournal',
+  'privacyChainKeys',
+  'privacyChainState',
+  'privacyChainXmrSent',
+  'privacyChainZcashSent',
+  'receiveArrivalConfig',
+  'recentNetworks',
+  'recentRecipients',
+  'riskTokenManagement',
+  'riskyTokens',
+  'rookieGuide',
+  'starknetPrivacy',
+  'swapConfigs',
+  'swapHistory',
+  'swapNetworksSort',
+  'swapProSelectToken',
+  'universalSearch',
+  'v4MigrationResult',
+  'walletBanner',
+  'walletConnectPay',
+  'walletStatus',
 ]);
 
-const NON_NATIVE_OR_TEST_FILE_RE =
-  /\.(web|desktop|ext|test|spec|stories)\.[jt]sx?$/i;
+// Frozen allowlist of legacy persisted Jotai atoms stored in `onekey-jotai-states`.
+// Entries may ONLY be removed as atoms are migrated out — never add new entries.
+const FROZEN_PERSISTED_JOTAI_ATOM_NAMES = new Set([
+  'addressBookPersistAtom',
+  'allNetworksPersistAtom',
+  'appUpdatePersistAtom',
+  'bannerCloseIdsAtom',
+  'borrowSelectedMarketAtom',
+  'bulkExportHistorySupportedNetworksPersistAtom',
+  'cloudBackupPersistAtom',
+  'currencyPersistAtom',
+  'demoPriceAtom',
+  'demoPriceInfoAtom',
+  'desktopBluetoothAtom',
+  'devSettingsPersistAtom',
+  'dustSweepPreferencesPersistAtom',
+  'firmwareUpdateDevSettingsPersistAtom',
+  'firmwareUpdatesDetectStatusPersistAtom',
+  'galleryPersistAtom',
+  'inscriptionProtectionControlPersistAtom',
+  'keylessBackendShareV2MigrationPersistAtom',
+  'keylessLastCancelVerifyPinTimeAtom',
+  'marketBannerListSortAtom',
+  'marketDesktopLayoutAtom',
+  'marketDetailChartDisplayModePersistAtom',
+  'marketDetailChartModePersistAtom',
+  'marketDetailPositionTabPersistAtom',
+  'marketDetailWatchlistSidebarPersistAtom',
+  'marketHomePreferencesAtom',
+  'marketSelectedTabAtom',
+  'marketTokenSelectorConfigAtom',
+  'marketTradingViewChartSettingsPersistAtom',
+  'marketTradingViewIndicatorSettingsPersistAtom',
+  'marketTradingViewSubIndicatorCountPersistAtom',
+  'notificationsAtom',
+  'notificationsDevSettingsPersistAtom',
+  'osEndOfSupportNoticePersistAtom',
+  'passwordPersistAtom',
+  'passwordPersistManualLockStateAtom',
+  'perpTokenFavoritesPersistAtom',
+  'perpTokenSelectorConfigPersistAtom',
+  'perpsAccountDisplaySnapshotAtom',
+  'perpsActiveAssetAtom',
+  'perpsCommonConfigPersistAtom',
+  'perpsCustomSettingsAtom',
+  'perpsDepositOrderAtom',
+  'perpsFavoritesOrderPersistAtom',
+  'perpsFooterTickerModePersistAtom',
+  'perpsLastUsedLeverageAtom',
+  'perpsLayoutStateAtom',
+  'perpsTradingPreferencesAtom',
+  'perpsTradingViewChartSettingsPersistAtom',
+  'perpsTradingViewIndicatorSettingsPersistAtom',
+  'perpsTradingViewMultiChartPersistAtom',
+  'perpsUnifoldActiveRecipientAtom',
+  'perpsUnifoldDepositTrackingAtom',
+  'perpsUserConfigPersistAtom',
+  'primeCloudSyncPersistAtom',
+  'primeGiftClaimSourcePersistAtom',
+  'primeGiftEligibilityPersistAtom',
+  'primeMasterPasswordPersistAtom',
+  'primePersistAtom',
+  'receivePreferencesPersistAtom',
+  'settingsFiatPaySiteWhitelistPersistAtom',
+  'settingsPersistAtom',
+  'settingsTronRentalPersistAtom',
+  'settingsValuePersistAtom',
+  'spotActiveAssetAtom',
+  'spotTokenFavoritesPersistAtom',
+  'spotTokenSelectorConfigPersistAtom',
+  'spotlightPersistAtom',
+  'swapStockIssuerPreferencePersistAtom',
+  'swapTradingViewChartSettingsPersistAtom',
+  'swapTradingViewIndicatorSettingsPersistAtom',
+  'termsConsentPersistAtom',
+  'tokenSelectorFilterPersistAtom',
+  'tradingModeAtom',
+  'translateSettingsPersistAtom',
+  'v4migrationPersistAtom',
+]);
 
-function isPlatformEnvCondition(node) {
-  if (!node || typeof node !== 'object') return false;
+function getStaticPropertyKey(prop) {
+  if (!prop || prop.computed) return null;
+  if (prop.key && prop.key.type === 'Identifier') return prop.key.name;
   if (
-    node.type === 'MemberExpression' &&
-    node.object &&
-    node.object.type === 'Identifier' &&
-    node.object.name === 'platformEnv'
+    prop.key &&
+    prop.key.type === 'Literal' &&
+    typeof prop.key.value === 'string'
   ) {
-    return true;
-  }
-  if (node.type === 'UnaryExpression' && node.operator === '!') {
-    return isPlatformEnvCondition(node.argument);
-  }
-  if (node.type === 'LogicalExpression') {
-    return (
-      isPlatformEnvCondition(node.left) && isPlatformEnvCondition(node.right)
-    );
-  }
-  return false;
-}
-
-const ANDROID_TRUE_PLATFORM_FLAGS = new Set([
-  'isNative',
-  'isNativeAndroid',
-  'isAndroid',
-]);
-
-const ANDROID_FALSE_PLATFORM_FLAGS = new Set([
-  'isWeb',
-  'isDesktop',
-  'isExtension',
-  'isNativeIOS',
-  'isIOS',
-]);
-
-// Evaluate a platformEnv boolean expression specifically on Android native.
-// Returns true, false, or null if the expression is not purely static on Android.
-function evalPlatformEnvOnAndroid(node) {
-  if (!node || typeof node !== 'object') return null;
-  if (
-    node.type === 'MemberExpression' &&
-    node.object &&
-    node.object.type === 'Identifier' &&
-    node.object.name === 'platformEnv' &&
-    node.property &&
-    node.property.type === 'Identifier'
-  ) {
-    if (ANDROID_TRUE_PLATFORM_FLAGS.has(node.property.name)) return true;
-    if (ANDROID_FALSE_PLATFORM_FLAGS.has(node.property.name)) return false;
-    return null;
-  }
-  if (node.type === 'UnaryExpression' && node.operator === '!') {
-    const inner = evalPlatformEnvOnAndroid(node.argument);
-    return inner === null ? null : !inner;
-  }
-  if (node.type === 'LogicalExpression') {
-    const left = evalPlatformEnvOnAndroid(node.left);
-    const right = evalPlatformEnvOnAndroid(node.right);
-    if (node.operator === '&&') {
-      if (left === false || right === false) return false;
-      if (left === true && right === true) return true;
-      return null;
-    }
-    if (node.operator === '||') {
-      if (left === true || right === true) return true;
-      if (left === false && right === false) return false;
-      return null;
-    }
+    return prop.key.value;
   }
   return null;
 }
 
-function isStaticOnAndroid(expr) {
-  if (!expr || typeof expr !== 'object') return true;
-  if (expr.type === 'Literal') return true;
-  if (expr.type === 'Identifier' && expr.name === 'undefined') return true;
-  if (expr.type === 'ConditionalExpression') {
-    const androidTest = evalPlatformEnvOnAndroid(expr.test);
-    if (androidTest === true) return isStaticOnAndroid(expr.consequent);
-    if (androidTest === false) return isStaticOnAndroid(expr.alternate);
-    if (isPlatformEnvCondition(expr.test)) {
-      return (
-        isStaticOnAndroid(expr.consequent) && isStaticOnAndroid(expr.alternate)
-      );
-    }
-  }
-  if (expr.type === 'LogicalExpression' && expr.operator === '&&') {
-    if (evalPlatformEnvOnAndroid(expr.left) === false) return true;
-  }
-  return false;
-}
-
-function classifyLiteralString(expr) {
-  if (!expr) return { kind: 'undef' };
-  if (expr.type === 'Identifier' && expr.name === 'undefined') {
-    return { kind: 'undef' };
-  }
-  if (expr.type === 'Literal') {
-    if (expr.value === null) return { kind: 'undef' };
-    if (typeof expr.value === 'string') {
-      return { kind: 'str', value: expr.value };
-    }
-  }
-  return { kind: 'unknown' };
-}
-
-function canFlipPointerEventsStackingContext(expr) {
-  if (isStaticOnAndroid(expr)) return false;
-  if (expr.type === 'ConditionalExpression') {
-    const a = classifyLiteralString(expr.consequent);
-    const b = classifyLiteralString(expr.alternate);
-    if (a.kind !== 'unknown' && b.kind !== 'unknown') {
-      const formsSC = (x) =>
-        x.kind === 'str' && (x.value === 'none' || x.value === 'box-only');
-      return formsSC(a) !== formsSC(b);
-    }
-  }
-  return true;
-}
-
-function canFlipCursorStackingContext(expr) {
-  if (isStaticOnAndroid(expr)) return false;
-  if (expr.type === 'ConditionalExpression') {
-    const a = classifyLiteralString(expr.consequent);
-    const b = classifyLiteralString(expr.alternate);
-    if (a.kind !== 'unknown' && b.kind !== 'unknown') {
-      const formsSC = (x) =>
-        x.kind === 'str' && x.value !== 'auto' && x.value !== '';
-      return formsSC(a) !== formsSC(b);
-    }
-  }
-  return true;
-}
-
-function getFabricContainerName(nameNode) {
-  if (!nameNode) return null;
-  if (nameNode.type === 'JSXIdentifier') {
-    return FABRIC_CONTAINERS.has(nameNode.name) ? nameNode.name : null;
+function getStaticStringValue(node) {
+  if (!node) return null;
+  if (node.type === 'Literal' && typeof node.value === 'string') {
+    return node.value;
   }
   if (
-    nameNode.type === 'JSXMemberExpression' &&
-    nameNode.object &&
-    nameNode.object.name === 'Animated' &&
-    nameNode.property &&
-    nameNode.property.name === 'View'
+    node.type === 'TemplateLiteral' &&
+    node.expressions.length === 0 &&
+    node.quasis.length === 1
   ) {
-    return 'Animated.View';
+    return node.quasis[0].value.cooked;
   }
   return null;
 }
 
-function hasPermanentStackingContext(attrs) {
-  for (const attr of attrs) {
-    const name = attr.name && attr.name.name;
-    if (name === 'collapsable') {
-      // Bare `collapsable` or `collapsable={true}` does not prevent flattening.
-      const isLiteralTrue =
-        attr.value &&
-        attr.value.type === 'JSXExpressionContainer' &&
-        attr.value.expression.type === 'Literal' &&
-        attr.value.expression.value === true;
-      if (attr.value && !isLiteralTrue) {
-        return true;
-      }
-    }
-    if (
-      name === 'overflow' &&
-      attr.value &&
-      attr.value.type === 'Literal' &&
-      attr.value.value === 'hidden'
-    ) {
-      return true;
-    }
-    if (name === 'accessible') {
-      if (!attr.value) return true;
-      if (
-        attr.value.type === 'JSXExpressionContainer' &&
-        attr.value.expression.type === 'Literal' &&
-        attr.value.expression.value === true
-      ) {
-        return true;
-      }
-    }
-    if (
-      name === 'nativeID' &&
-      attr.value &&
-      attr.value.type === 'Literal' &&
-      typeof attr.value.value === 'string' &&
-      attr.value.value.length > 0
-    ) {
-      return true;
-    }
-    if (
-      name === 'onPress' &&
-      attr.value &&
-      attr.value.type === 'JSXExpressionContainer' &&
-      (attr.value.expression.type === 'ArrowFunctionExpression' ||
-        attr.value.expression.type === 'FunctionExpression')
-    ) {
-      return true;
-    }
+function isSimpleDbEntityBase(superClass) {
+  if (!superClass) return false;
+  if (superClass.type === 'Identifier') {
+    return superClass.name === 'SimpleDbEntityBase';
+  }
+  if (
+    superClass.type === 'MemberExpression' &&
+    !superClass.computed &&
+    superClass.property &&
+    superClass.property.type === 'Identifier'
+  ) {
+    return superClass.property.name === 'SimpleDbEntityBase';
   }
   return false;
 }
 
-const noUnsafeAndroidFabricFlattening = {
+const noNewSimpleDbEntity = {
   meta: {
     type: 'problem',
     docs: {
       description:
-        'Prevent Android Fabric view-flattening reparent crashes when dynamic pointerEvents or cursor toggles formsStackingContext without collapsable stabilization',
+        'Freeze SimpleDbEntityBase subclasses (onekey-app-storage-v1) so the shared MMKV store can only shrink, never grow.',
     },
     schema: [],
   },
   create(context) {
-    const filename =
-      context.filename || (context.getFilename && context.getFilename()) || '';
-    if (NON_NATIVE_OR_TEST_FILE_RE.test(filename)) {
-      return {};
+    function checkClass(node) {
+      if (node.abstract || !isSimpleDbEntityBase(node.superClass)) return;
+
+      const bodyItems = (node.body && node.body.body) || [];
+      const entityNameProp = bodyItems.find(
+        (member) =>
+          member.type === 'PropertyDefinition' &&
+          getStaticPropertyKey(member) === 'entityName',
+      );
+      const entityName = entityNameProp
+        ? getStaticStringValue(entityNameProp.value)
+        : null;
+
+      if (entityName && FROZEN_SIMPLE_DB_ENTITY_NAMES.has(entityName)) {
+        return;
+      }
+
+      const label = entityName ? `"${entityName}"` : '<dynamic>';
+      context.report({
+        node: entityNameProp || node,
+        message: `Shared MMKV store "onekey-app-storage-v1" is frozen (shrink-only): do not add new SimpleDbEntityBase subclass ${label}. ${SHARED_MMKV_STORAGE_GUIDANCE}`,
+      });
     }
 
     return {
-      JSXOpeningElement(node) {
-        const containerName = getFabricContainerName(node.name);
-        if (!containerName) return;
+      ClassDeclaration: checkClass,
+      ClassExpression: checkClass,
+    };
+  },
+};
 
-        const attrs = node.attributes.filter((a) => a.type === 'JSXAttribute');
-        if (hasPermanentStackingContext(attrs)) return;
+function isGlobalAtomCallee(callee) {
+  if (!callee) return false;
+  if (callee.type === 'Identifier') {
+    return callee.name === 'globalAtom';
+  }
+  if (
+    callee.type === 'MemberExpression' &&
+    !callee.computed &&
+    callee.property &&
+    callee.property.type === 'Identifier'
+  ) {
+    return callee.property.name === 'globalAtom';
+  }
+  return false;
+}
 
-        const getAttr = (prop) =>
-          attrs.find((a) => a.name && a.name.name === prop);
+function extractAtomName(nameNode) {
+  if (!nameNode) return null;
+  const staticStr = getStaticStringValue(nameNode);
+  if (staticStr) return staticStr;
+  if (
+    nameNode.type === 'MemberExpression' &&
+    !nameNode.computed &&
+    nameNode.object &&
+    nameNode.object.type === 'Identifier' &&
+    nameNode.object.name === 'EAtomNames' &&
+    nameNode.property &&
+    nameNode.property.type === 'Identifier'
+  ) {
+    return nameNode.property.name;
+  }
+  return null;
+}
 
-        const pointerEventsAttr = getAttr('pointerEvents');
+const noNewPersistedJotaiAtom = {
+  meta: {
+    type: 'problem',
+    docs: {
+      description:
+        'Freeze persisted globalAtom declarations (onekey-jotai-states) so the shared MMKV store can only shrink, never grow.',
+    },
+    schema: [],
+  },
+  create(context) {
+    return {
+      CallExpression(node) {
+        if (!isGlobalAtomCallee(node.callee)) return;
+        const firstArg = node.arguments && node.arguments[0];
+        if (!firstArg || firstArg.type !== 'ObjectExpression') return;
+
+        const persistProp = firstArg.properties.find(
+          (prop) =>
+            prop.type === 'Property' &&
+            getStaticPropertyKey(prop) === 'persist',
+        );
+        if (!persistProp) return;
+
+        const persistVal = persistProp.value;
         if (
-          pointerEventsAttr &&
-          pointerEventsAttr.value &&
-          pointerEventsAttr.value.type === 'JSXExpressionContainer' &&
-          canFlipPointerEventsStackingContext(
-            pointerEventsAttr.value.expression,
-          )
+          (persistVal.type === 'Literal' && persistVal.value === false) ||
+          (persistVal.type === 'Identifier' && persistVal.name === 'undefined')
         ) {
-          context.report({
-            node: pointerEventsAttr,
-            message:
-              `Dynamic \`pointerEvents\` on <${containerName}> can toggle Android Fabric \`formsStackingContext\` ` +
-              `and crash SurfaceMountingManager.addViewAt during transitions (REACT-NATIVE-3RP). ` +
-              `Prefer \`disabled\` on child controls, or stabilize with ` +
-              `\`collapsable={platformEnv.isNativeAndroid ? false : undefined}\` ` +
-              `(and \`collapsableChildren\` if direct children also toggle \`focusable\`/\`onPress\`).`,
-          });
+          return;
         }
 
-        const cursorAttr = getAttr('cursor');
-        if (
-          cursorAttr &&
-          cursorAttr.value &&
-          cursorAttr.value.type === 'JSXExpressionContainer' &&
-          canFlipCursorStackingContext(cursorAttr.value.expression)
-        ) {
-          context.report({
-            node: cursorAttr,
-            message:
-              `Dynamic \`cursor\` on <${containerName}> is unused on Android native but toggles Fabric \`formsStackingContext\` ` +
-              `and can trigger view-flattening reparent crashes (REACT-NATIVE-3RP). ` +
-              `Gate \`cursor\` to web/desktop or stabilize with \`collapsable={platformEnv.isNativeAndroid ? false : undefined}\`.`,
-          });
+        const nameProp = firstArg.properties.find(
+          (prop) =>
+            prop.type === 'Property' && getStaticPropertyKey(prop) === 'name',
+        );
+        const atomName = nameProp ? extractAtomName(nameProp.value) : null;
+
+        if (atomName && FROZEN_PERSISTED_JOTAI_ATOM_NAMES.has(atomName)) {
+          return;
+        }
+
+        const label = atomName ? `"${atomName}"` : '<dynamic>';
+        context.report({
+          node: persistProp,
+          message: `Shared MMKV store "onekey-jotai-states" is frozen (shrink-only): do not add new persisted globalAtom ${label}. ${SHARED_MMKV_STORAGE_GUIDANCE}`,
+        });
+      },
+    };
+  },
+};
+
+// What a notice says is not pressed: its action is. Something pressable in its
+// content would be a second action, and in a notice that is pressed as a whole
+// it would sit inside another pressable.
+const PRESS_PROPS = new Set([
+  'onPress',
+  'onPressIn',
+  'onLongPress',
+  'onClick',
+  'href',
+]);
+const NOTICE_CONTENT_PROPS = new Set(['descriptionComponent', 'renderTitle']);
+// Alert is the name Notice had before, still exported for a release.
+const NOTICE_NAMES = new Set(['Notice', 'Alert']);
+
+function isNoticeContent(node) {
+  return (
+    node.type === 'JSXAttribute' &&
+    node.name &&
+    NOTICE_CONTENT_PROPS.has(node.name.name) &&
+    node.parent &&
+    node.parent.type === 'JSXOpeningElement' &&
+    node.parent.name &&
+    NOTICE_NAMES.has(node.parent.name.name)
+  );
+}
+
+const noticeContentNoPress = {
+  meta: {
+    type: 'problem',
+    docs: {
+      description:
+        "Disallow pressable elements in a Notice's content; give the Notice an action instead",
+    },
+    schema: [],
+  },
+  create(context) {
+    return {
+      JSXAttribute(node) {
+        if (!node.name || !PRESS_PROPS.has(node.name.name)) return;
+        for (let parent = node.parent; parent; parent = parent.parent) {
+          if (isNoticeContent(parent)) {
+            context.report({
+              node,
+              message:
+                "Nothing in a Notice's content can be pressed. Give the Notice an action instead.",
+            });
+            return;
+          }
+        }
+      },
+    };
+  },
+};
+
+// The names Notice and its types had before they were renamed.
+const RENAMED_NOTICE_EXPORTS = new Map([
+  ['Alert', 'Notice'],
+  ['AlertGroup', 'NoticeGroup'],
+  ['IAlertProps', 'INoticeProps'],
+  ['IAlertType', 'INoticeType'],
+  ['IAlertTypeProps', 'INoticeTypeProps'],
+  ['IAlertLayoutProps', 'INoticeLayoutProps'],
+]);
+
+const noRenamedNoticeImport = {
+  meta: {
+    type: 'suggestion',
+    docs: {
+      description:
+        'Disallow the Alert names from @onekeyhq/components; use the Notice ones that replaced them',
+    },
+    schema: [],
+  },
+  create(context) {
+    return {
+      ImportDeclaration(node) {
+        if (node.source.value !== '@onekeyhq/components') return;
+        for (const specifier of node.specifiers) {
+          const name =
+            specifier.type === 'ImportSpecifier'
+              ? specifier.imported.name
+              : undefined;
+          const next = name && RENAMED_NOTICE_EXPORTS.get(name);
+          if (next) {
+            context.report({
+              node: specifier,
+              message: `${name} was renamed to ${next}.`,
+            });
+          }
         }
       },
     };
@@ -646,12 +814,16 @@ const noUnsafeAndroidFabricFlattening = {
 const plugin = {
   meta: { name: 'onekey' },
   rules: {
+    'notice-content-no-press': noticeContentNoPress,
+    'no-renamed-notice-import': noRenamedNoticeImport,
+    'no-unsafe-android-fabric-flattening': noUnsafeAndroidFabricFlattening,
     'no-raw-error': noRawError,
     'require-testid': requireTestid,
     'no-app-locale-main-thread': noAppLocaleMainThread,
     'no-non-worklet-call-in-worklet': noNonWorkletCallInWorklet,
     'no-deprecated-buffer-constructor': noDeprecatedBufferConstructor,
-    'no-unsafe-android-fabric-flattening': noUnsafeAndroidFabricFlattening,
+    'no-new-simple-db-entity': noNewSimpleDbEntity,
+    'no-new-persisted-jotai-atom': noNewPersistedJotaiAtom,
   },
 };
 

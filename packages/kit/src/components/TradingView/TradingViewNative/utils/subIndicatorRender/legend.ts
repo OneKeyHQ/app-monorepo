@@ -5,7 +5,10 @@ import {
   TRADING_VIEW_NATIVE_SUB_INDICATOR_LEGEND_HIT_MIN_HEIGHT,
   TRADING_VIEW_NATIVE_SUB_INDICATOR_LEGEND_HIT_MIN_WIDTH,
 } from '../../chartConstants';
-import { getTradingViewNativeChartLegendRowLayout } from '../chartLegend';
+import {
+  getCompareLegendBadges,
+  getTradingViewNativeChartLegendRowLayout,
+} from '../chartLegend';
 
 import { formatTradingViewNativeSubIndicatorReadoutValue } from './coordinates';
 import {
@@ -15,14 +18,16 @@ import {
 
 import type { ITradingViewNativeSubIndicatorPaneLayout } from './layout';
 import type {
+  ITradingViewNativeSubIndicatorPaneIndicator,
   ITradingViewNativeSubIndicatorRenderPane,
   ITradingViewNativeSubIndicatorRenderSeries,
 } from './types';
-import type { ITradingViewNativeSubIndicator } from '../chartIndicators';
 import type {
   ITradingViewNativeLegendRect,
   ITradingViewNativeLegendTextSegmentLayout,
 } from '../chartLegend';
+
+const COMPARE_PANE_LEGEND_TOP_INSET = 6;
 
 export interface ITradingViewNativeSubIndicatorLegendTextEntry {
   segment: ITradingViewNativeLegendTextSegmentLayout;
@@ -39,7 +44,9 @@ export interface ITradingViewNativeSubIndicatorLegendLayout {
 }
 
 export interface ITradingViewNativeSubIndicatorLegendHitRegion {
-  indicator: ITradingViewNativeSubIndicator;
+  /** The compared symbol of a compare pane. */
+  compareKey?: string;
+  indicator: ITradingViewNativeSubIndicatorPaneIndicator;
   rect: ITradingViewNativeLegendRect;
 }
 
@@ -70,7 +77,9 @@ function getTradingViewNativeSubIndicatorLegendLayout({
 }): ITradingViewNativeSubIndicatorLegendLayout | null {
   'worklet';
 
-  if (paneLayout.height < TRADING_VIEW_NATIVE_LEGEND_FONT_SIZE + 6) {
+  const topInset =
+    paneLayout.pane.indicator === 'COMPARE' ? COMPARE_PANE_LEGEND_TOP_INSET : 0;
+  if (paneLayout.height - topInset < TRADING_VIEW_NATIVE_LEGEND_FONT_SIZE + 6) {
     return null;
   }
 
@@ -83,12 +92,14 @@ function getTradingViewNativeSubIndicatorLegendLayout({
       ? [{ series, value }]
       : [];
   });
+  const badges = getCompareLegendBadges(paneLayout.pane.legendLabels);
   const rowLayout = getTradingViewNativeChartLegendRowLayout({
     items: [
       {
         label: getTradingViewNativeSubIndicatorLegendTitle(paneLayout.pane),
         value: '',
       },
+      ...badges,
       ...visibleSeriesEntries.map(({ series, value }) => ({
         label: series.title,
         value: formatTradingViewNativeSubIndicatorReadoutValue(
@@ -100,7 +111,9 @@ function getTradingViewNativeSubIndicatorLegendLayout({
     maxX: priceAxisX,
     measureTextWidth,
     top:
-      paneLayout.top + TRADING_VIEW_NATIVE_LEGEND_BACKGROUND_VERTICAL_PADDING,
+      paneLayout.top +
+      topInset +
+      TRADING_VIEW_NATIVE_LEGEND_BACKGROUND_VERTICAL_PADDING,
   });
   if (!rowLayout) {
     return null;
@@ -114,8 +127,7 @@ function getTradingViewNativeSubIndicatorLegendLayout({
     if (segment) {
       const textBaselineY = segment.textBaselineY ?? rowLayout.textBaselineY;
       if (textBaselineY <= paneLayout.bottom) {
-        const series =
-          index > 0 ? visibleSeriesEntries[index - 1]?.series : undefined;
+        const series = visibleSeriesEntries[index - 1 - badges.length]?.series;
         textEntries.push({ segment, ...(series ? { series } : {}) });
         contentRight = Math.max(
           contentRight,
@@ -258,6 +270,9 @@ export function getTradingViewNativeSubIndicatorLegendHitRegions({
     pointIndex,
     priceAxisX,
   }).map(({ hitRect, paneLayout }) => ({
+    ...(paneLayout.pane.compareKey
+      ? { compareKey: paneLayout.pane.compareKey }
+      : {}),
     indicator: paneLayout.pane.indicator,
     rect: hitRect,
   }));
@@ -278,14 +293,40 @@ export function getTradingViewNativeSubIndicatorLegendIndicatorAtPoint({
     return null;
   }
   for (const region of regions) {
-    const { rect } = region;
+    const { indicator, rect } = region;
     if (
+      indicator !== 'COMPARE' &&
       x >= rect.x &&
       x <= rect.x + rect.width &&
       y >= rect.y &&
       y <= rect.y + rect.height
     ) {
-      return region.indicator;
+      return indicator;
+    }
+  }
+  return null;
+}
+
+/** The legend of a compare pane under the point, which opens no settings. */
+export function getTradingViewNativeSubIndicatorLegendCompareRegionAtPoint({
+  regions,
+  x,
+  y,
+}: {
+  regions: readonly ITradingViewNativeSubIndicatorLegendHitRegion[];
+  x: number;
+  y: number;
+}) {
+  for (const region of regions) {
+    const { compareKey, rect } = region;
+    if (
+      compareKey &&
+      x >= rect.x &&
+      x <= rect.x + rect.width &&
+      y >= rect.y &&
+      y <= rect.y + rect.height
+    ) {
+      return { key: compareKey, rect };
     }
   }
   return null;

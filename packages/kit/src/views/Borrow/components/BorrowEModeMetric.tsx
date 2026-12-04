@@ -6,6 +6,7 @@ import { StyleSheet } from 'react-native';
 import { Icon, SizableText, Skeleton, XStack } from '@onekeyhq/components';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IBorrowEModeStatus } from '@onekeyhq/shared/types/staking';
 
 import { getBorrowEarnAccountId } from '../borrowEarnAccount';
@@ -140,7 +141,7 @@ export function BorrowEModeMetric({
         py="$3"
         {...(canOpenEModeSwitch && {
           onPress: openEModeSwitch,
-          cursor: 'pointer',
+          cursor: platformEnv.isNativeAndroid ? undefined : 'pointer',
           hoverStyle: { bg: '$bgHover' },
           pressStyle: { bg: '$bgActive' },
         })}

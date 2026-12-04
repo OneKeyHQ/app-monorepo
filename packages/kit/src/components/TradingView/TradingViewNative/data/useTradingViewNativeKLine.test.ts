@@ -12,6 +12,7 @@ import {
 
 import { act, renderHook, waitFor } from '@testing-library/react';
 
+import { getTradingViewNativeCandleX } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/utils/chartViewport';
 import { fetchMarketStockKLineData } from '@onekeyhq/kit/src/components/TradingView/utils/fetchMarketStockKLineData';
 import type {
   IMarketTokenKLineDataPoint,
@@ -19,6 +20,12 @@ import type {
 } from '@onekeyhq/shared/types/marketV2';
 
 import { calculateTradingViewNativeSimpleMovingAverage } from '../utils/chartIndicators/ma';
+import {
+  createTradingViewNativeChartRuntimeState,
+  getTradingViewNativeChartRuntimeVisiblePointRange,
+  getTradingViewNativeViewportRequestEvent,
+  reduceTradingViewNativeChartRuntime,
+} from '../utils/chartRuntime';
 
 import { getTradingViewNativeSourceKey } from './getTradingViewNativeSource';
 import { createTradingViewNativeDataProvider } from './providers/createTradingViewNativeDataProvider';
@@ -71,7 +78,9 @@ let realtimePointListener:
   | ITradingViewNativeRealtimeSubscriptionRequest['onPoint']
   | undefined;
 let mockCurrentVisibility = true;
-let mockVisibilityListener: ((isVisible: boolean) => void) | undefined;
+// The chart follows visibility and focus; outside desktop both are the same
+// signal, so every listener gets each change.
+const mockVisibilityListeners = new Set<(isVisible: boolean) => void>();
 let mockHistoryBatchSize = 1;
 let mockHistoryRequestCandleCount = 1;
 let mockInitialHistoryRequestCandleCount: number | undefined;
@@ -93,11 +102,9 @@ jest.mock('@onekeyhq/shared/src/storage/appStorage', () => ({
 jest.mock('@onekeyhq/components/src/hooks/useVisibilityChange', () => ({
   getCurrentVisibilityState: () => mockCurrentVisibility,
   onVisibilityStateChange: (listener: (isVisible: boolean) => void) => {
-    mockVisibilityListener = listener;
+    mockVisibilityListeners.add(listener);
     return () => {
-      if (mockVisibilityListener === listener) {
-        mockVisibilityListener = undefined;
-      }
+      mockVisibilityListeners.delete(listener);
     };
   },
 }));
@@ -254,7 +261,7 @@ function pushRealtimePoint(point: IMarketTokenKLineDataPoint) {
 
 function updateVisibility(isVisible: boolean) {
   mockCurrentVisibility = isVisible;
-  act(() => mockVisibilityListener?.(isVisible));
+  act(() => mockVisibilityListeners.forEach((listener) => listener(isVisible)));
 }
 
 async function renderPerpsRealtimeGap(
@@ -307,7 +314,7 @@ describe('TradingViewNative K-line data state machine', () => {
     mockRealtimeInterval = undefined;
     mockCandleTimeMode = 'calendar';
     mockCurrentVisibility = true;
-    mockVisibilityListener = undefined;
+    mockVisibilityListeners.clear();
     realtimePointListener = undefined;
     mockEnsure.mockResolvedValue(undefined);
     mockUnsubscribe.mockResolvedValue(undefined);
@@ -340,6 +347,74 @@ describe('TradingViewNative K-line data state machine', () => {
   afterEach(() => {
     jest.useRealTimers();
     jest.restoreAllMocks();
+  });
+
+  it('keeps a panned candle at the same x when focus fills a gap beside the visible last candle', async () => {
+    jest.spyOn(Date, 'now').mockReturnValue(1_000_030_000);
+    mockReadTradingViewNativeActiveInterval.mockReturnValue('1');
+    mockHistoryRequestCandleCount = 8;
+    mockHasMoreHistory.mockReturnValue(false);
+    const candles = Array.from({ length: 7 }, (_, i) => ({
+      timestamp: 999_660 + i * 60,
+      close: 80 + i,
+    }));
+    mockFetchHistory
+      .mockResolvedValueOnce(
+        buildMultiPointResponse(candles.filter((_, i) => i !== 5)),
+      )
+      .mockResolvedValue(buildMultiPointResponse(candles));
+    const { result, rerender } = renderHook(
+      ({ active }) =>
+        useTradingViewNativeKLine({
+          active,
+          source: { kind: 'hyperliquid', coin: 'BTC', environment: 'mainnet' },
+        }),
+      { initialProps: { active: true } },
+    );
+    await waitFor(() => expect(result.current.points).toHaveLength(6));
+    const chartWidth = 140;
+    const state = reduceTradingViewNativeChartRuntime(
+      createTradingViewNativeChartRuntimeState({
+        initialRightOffset: { type: 'pointCount', value: 4 },
+      }),
+      { type: 'panMoved', chartWidth, pointCount: 6, offset: 8 },
+    );
+    const range = getTradingViewNativeChartRuntimeVisiblePointRange({
+      state,
+      chartWidth,
+      pointCount: 6,
+    });
+    expect(range).toMatchObject({ endIndex: 6, followsLive: false });
+    act(() => result.current.handleVisiblePointRangeChange(range));
+    const x = (viewport: typeof state.viewport) =>
+      getTradingViewNativeCandleX({
+        ...viewport,
+        priceAxisX: chartWidth,
+        pointCount: result.current.points.length,
+        index: result.current.points.findIndex(
+          ({ t }) => t === candles[2].timestamp,
+        ),
+      });
+    const before = x(state.viewport);
+    rerender({ active: false });
+    rerender({ active: true });
+    await waitFor(() => expect(result.current.points).toHaveLength(7));
+    const request = result.current.viewportRequest;
+    const event =
+      request &&
+      getTradingViewNativeViewportRequestEvent({
+        applied: { chartWidth, requestId: 0 },
+        chartWidth,
+        points: result.current.points,
+        request,
+      });
+    expect(
+      x(
+        event
+          ? reduceTradingViewNativeChartRuntime(state, event).viewport
+          : state.viewport,
+      ),
+    ).toBe(before);
   });
 
   it('stops after one empty stock scan and allows a manual retry', async () => {
@@ -843,6 +918,13 @@ describe('TradingViewNative K-line data state machine', () => {
       await jest.advanceTimersByTimeAsync(4001);
     });
     expect(mockFetchHistory).toHaveBeenCalledTimes(4);
+    // Only the latest candles follow the time of a rate-limited retry; the
+    // warmup range stays fixed.
+    expect(
+      mockFetchHistory.mock.calls.map(
+        ([request]) => request.followsLatest ?? false,
+      ),
+    ).toEqual([true, false, false, false]);
     expect(result.current.dataState.status).toBe('live');
     pushRealtimePoint(buildResponse(105, now - 3600).points[0]);
     expect(result.current.points.map(({ c }) => c)).toEqual([105]);
@@ -1295,6 +1377,43 @@ describe('TradingViewNative K-line data state machine', () => {
     );
   });
 
+  it('gives each chart one rate-limit retry count for all its requests', async () => {
+    mockFetchHistory.mockResolvedValue(buildResponse(100, 100_000));
+    const firstChart = renderHook(() =>
+      useTradingViewNativeKLine({ source: buildPerpsSource('BTC') }),
+    );
+    await waitFor(() =>
+      expect(firstChart.result.current.points).toHaveLength(1),
+    );
+    const firstChartCallCount = mockFetchHistory.mock.calls.length;
+    // E.g. the next split-view panel, on the same token.
+    const secondChart = renderHook(() =>
+      useTradingViewNativeKLine({ source: buildPerpsSource('BTC') }),
+    );
+    await waitFor(() =>
+      expect(secondChart.result.current.points).toHaveLength(1),
+    );
+
+    const counts = mockFetchHistory.mock.calls.map(
+      ([request]) => request.rateLimitRetries,
+    );
+    const [firstCount] = counts;
+    const secondCount = counts[firstChartCallCount];
+    expect(firstCount).toEqual({ used: 0 });
+    expect(secondCount).toEqual({ used: 0 });
+    expect(secondCount).not.toBe(firstCount);
+    expect(
+      counts.map((count) => (count === firstCount ? 'first' : 'second')),
+    ).toEqual([
+      ...Array<string>(firstChartCallCount).fill('first'),
+      ...Array<string>(counts.length - firstChartCallCount).fill('second'),
+    ]);
+    // A perps chart's realtime subscription loads 1W/1M history too.
+    expect(mockSubscribeRealtime.mock.calls[0]?.[0].rateLimitRetries).toBe(
+      firstCount,
+    );
+  });
+
   it('refines the weekly history boundary with daily data and caches it for 24 hours', async () => {
     let now = 200_000_000;
     mockHistoryBatchSize = 2;
@@ -1349,6 +1468,13 @@ describe('TradingViewNative K-line data state machine', () => {
         timeTo: 200_000,
       }),
     );
+    // No chart aborts the shared prefetch, so only its requests fail fast on
+    // a rate limit.
+    expect(
+      mockFetchHistory.mock.calls
+        .filter(([request]) => request.waitOutRateLimit === false)
+        .map(([request]) => request.interval.value),
+    ).toEqual(['1W', '1D']);
 
     now += 24 * 60 * 60 * 1000 - 1;
     act(() => result.current.handleHistoryBoundaryPrefetch());
@@ -4943,6 +5069,35 @@ describe('TradingViewNative K-line data state machine', () => {
       [middle, 118],
       [right, 120],
     ]);
+  });
+
+  it('orders a rate-limited Hyperliquid gap repair by its last send and keeps later realtime ticks', async () => {
+    const { gap, left, middle, result, right } = await renderPerpsRealtimeGap(
+      '1',
+      60,
+    );
+    await waitFor(() => expect(mockFetchHistory).toHaveBeenCalledTimes(2));
+
+    // The provider waits out the rate limit and sends the request again itself.
+    pushRealtimePoint(buildResponse(106, left).points[0]);
+    mockFetchHistory.mock.calls[1]?.[0].onRateLimitRetry?.();
+    pushRealtimePoint(buildResponse(118, middle).points[0]);
+    await act(async () => {
+      gap.resolve(
+        buildMultiPointResponse([
+          { close: 110, timestamp: left },
+          { close: 115, timestamp: middle },
+        ]),
+      );
+      await gap.promise;
+    });
+
+    expect(result.current.points.map(({ t, c }) => [t, c])).toEqual([
+      [left, 110],
+      [middle, 118],
+      [right, 120],
+    ]);
+    expect(mockFetchHistory).toHaveBeenCalledTimes(2);
   });
 
   it('updates a repaired Hyperliquid candle during date navigation and keeps later realtime ticks', async () => {

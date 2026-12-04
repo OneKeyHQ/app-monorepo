@@ -6,6 +6,7 @@ import {
   isTaprootAddress,
   isTaprootPath,
 } from '@onekeyhq/core/src/chains/btc/sdkBtc';
+// oxlint-disable-next-line no-restricted-imports -- legacy upward import; do not add new @onekeyhq/kit imports
 import type { IAccountSelectorAvailableNetworksMap } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import {
   EAppUpdateStatus,
@@ -232,6 +233,7 @@ class ServiceSetting extends ServiceBase {
     await settingsPersistAtom.set((prev) => ({
       ...prev,
       protectCreateTransaction: value,
+      isProtectCreateTransactionConfigured: true,
     }));
   }
 
@@ -243,6 +245,7 @@ class ServiceSetting extends ServiceBase {
     await settingsPersistAtom.set((prev) => ({
       ...prev,
       protectCreateOrRemoveWallet: value,
+      isProtectCreateOrRemoveWalletConfigured: true,
     }));
   }
 
@@ -251,6 +254,7 @@ class ServiceSetting extends ServiceBase {
     await settingsPersistAtom.set((prev) => ({
       ...prev,
       isBiologyAuthSwitchOn: value,
+      isBiologyAuthConfigured: true,
     }));
   }
 
@@ -355,6 +359,8 @@ class ServiceSetting extends ServiceBase {
       // clear token and nft
       await this.backgroundApi.simpleDb.localTokens.clearRawData();
       await this.backgroundApi.simpleDb.localNFTs.clearRawData();
+      await this.backgroundApi.serviceStaking.resetEarnCache();
+      await this.backgroundApi.simpleDb.earnExtra.clearPageBannerListCache();
     }
     if (values.transactionHistory) {
       // clear transaction history
@@ -1179,6 +1185,15 @@ class ServiceSetting extends ServiceBase {
       prev.newBrowserTabPosition === value
         ? prev
         : { ...prev, newBrowserTabPosition: value },
+    );
+  }
+
+  @backgroundMethod()
+  public async setBrowserTabsExpandOnHover(value: boolean) {
+    await settingsPersistAtom.set((prev) =>
+      prev.browserTabsExpandOnHover === value
+        ? prev
+        : { ...prev, browserTabsExpandOnHover: value },
     );
   }
 

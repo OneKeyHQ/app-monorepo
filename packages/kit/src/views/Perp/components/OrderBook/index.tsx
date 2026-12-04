@@ -5,6 +5,7 @@ import { colorTokens } from '@tamagui/themes';
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 import {
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -28,8 +29,12 @@ import {
   useThemeName,
 } from '@onekeyhq/components';
 import { BRAND_FONT_NATIVE_FAMILY } from '@onekeyhq/components/src/hocs/Provider/fonts/brandFont';
+import { webFontFamily } from '@onekeyhq/components/src/utils/webFontFamily';
 import { useActiveTradeInstrumentAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
-import { useSpotActiveAssetCtxAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import {
+  usePerpsCustomSettingsAtom,
+  useSpotActiveAssetCtxAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
@@ -49,6 +54,7 @@ import { useTradingPrice } from '../../hooks/useTradingPrice';
 import {
   ORDER_BOOK_SIDE_RATIO_GAP,
   ORDER_BOOK_SIDE_RATIO_RESERVED_HEIGHT,
+  ORDER_BOOK_SUMMARY_HEIGHT,
   getVerticalOrderBookLayout,
 } from '../../layouts/perpLayoutUtils';
 import {
@@ -205,13 +211,13 @@ function areSideRatioPropsEqual(
     animated?: boolean;
     bidDepth: BigNumber;
     askDepth: BigNumber;
-    size?: 'default' | 'compact' | 'mobile';
+    size?: 'default' | 'compact' | 'mobile' | 'summary';
   },
   next: {
     animated?: boolean;
     bidDepth: BigNumber;
     askDepth: BigNumber;
-    size?: 'default' | 'compact' | 'mobile';
+    size?: 'default' | 'compact' | 'mobile' | 'summary';
   },
 ): boolean {
   return (
@@ -318,7 +324,7 @@ const styles = StyleSheet.create({
     // from a custom family via fontWeight, so name the medium face explicitly.
     fontFamily: platformEnv.isNative
       ? BRAND_FONT_NATIVE_FAMILY.medium
-      : undefined,
+      : webFontFamily,
     fontVariant: TABULAR_NUMS,
     fontSize: 12,
     lineHeight: 16,
@@ -404,10 +410,12 @@ const styles = StyleSheet.create({
     alignItems: 'flex-end',
   },
   bodySm: {
+    fontFamily: platformEnv.isNative ? undefined : webFontFamily,
     fontSize: 12,
     lineHeight: 16,
   },
   desktopTickSelectorText: {
+    fontFamily: webFontFamily,
     fontSize: 13,
     lineHeight: 20,
   },
@@ -484,6 +492,7 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   hoverSummaryValue: {
+    fontFamily: webFontFamily,
     flexShrink: 0,
     fontSize: 12,
     lineHeight: 18,
@@ -525,6 +534,15 @@ const styles = StyleSheet.create({
   sideRatioTrackMobile: {
     gap: 2,
   },
+  sideRatioContainerSummary: {
+    height: ORDER_BOOK_SUMMARY_HEIGHT,
+    gap: 8,
+    marginTop: 0,
+    paddingHorizontal: 0,
+  },
+  sideRatioSegmentSummary: {
+    height: 6,
+  },
   sideRatioSegment: {
     height: 4,
   },
@@ -539,7 +557,7 @@ const styles = StyleSheet.create({
   sideRatioLabel: {
     fontFamily: platformEnv.isNative
       ? BRAND_FONT_NATIVE_FAMILY.medium
-      : undefined,
+      : webFontFamily,
     fontSize: 12,
     lineHeight: 16,
     fontWeight: '500',
@@ -642,6 +660,8 @@ const useBlockColors = () => {
   const themeName = useThemeName();
   return useMemo(() => {
     return {
+      flashRed: colorTokens[themeName].red.red5,
+      flashGreen: colorTokens[themeName].green.green5,
       red: colorTokens[themeName].red.red3,
       green: colorTokens[themeName].green.green3,
     };
@@ -898,7 +918,7 @@ const useBlockColorsMobile = () => {
   }, [themeName]);
 };
 
-const OrderBookSideRatio = memo(
+export const OrderBookSideRatio = memo(
   ({
     animated = true,
     bidDepth,
@@ -908,8 +928,9 @@ const OrderBookSideRatio = memo(
     animated?: boolean;
     bidDepth: BigNumber;
     askDepth: BigNumber;
-    size?: 'default' | 'compact' | 'mobile';
+    size?: 'default' | 'compact' | 'mobile' | 'summary';
   }) => {
+    const intl = useIntl();
     const textColor = useTextColor();
     const sideRatioColors = useSideRatioColors();
     const totalDepth = useMemo(
@@ -933,6 +954,7 @@ const OrderBookSideRatio = memo(
     }, [bidDepth, totalDepth]);
     const isCompact = size === 'compact' || size === 'mobile';
     const isMobile = size === 'mobile';
+    const isSummary = size === 'summary';
 
     return (
       <View
@@ -940,19 +962,31 @@ const OrderBookSideRatio = memo(
           styles.sideRatioContainer,
           isCompact ? styles.sideRatioContainerCompact : null,
           isMobile ? styles.sideRatioContainerMobile : null,
+          isSummary ? styles.sideRatioContainerSummary : null,
         ]}
       >
-        <PerpBookText
-          numberOfLines={1}
-          style={[
-            styles.sideRatioLabel,
-            isCompact ? styles.sideRatioLabelCompact : null,
-            isMobile ? styles.sideRatioLabelMobile : null,
-            { color: textColor.green },
-          ]}
-        >
-          B {formatSideRatioPercentage(bidPercentage)}
-        </PerpBookText>
+        {isSummary ? (
+          <SizableText
+            size="$headingSm"
+            numberOfLines={1}
+            style={{ color: textColor.green }}
+          >
+            {intl.formatMessage({ id: ETranslations.perp_position_b })}{' '}
+            {formatSideRatioPercentage(bidPercentage)}
+          </SizableText>
+        ) : (
+          <PerpBookText
+            numberOfLines={1}
+            style={[
+              styles.sideRatioLabel,
+              isCompact ? styles.sideRatioLabelCompact : null,
+              isMobile ? styles.sideRatioLabelMobile : null,
+              { color: textColor.green },
+            ]}
+          >
+            B {formatSideRatioPercentage(bidPercentage)}
+          </PerpBookText>
+        )}
 
         <View
           style={[
@@ -967,26 +1001,41 @@ const OrderBookSideRatio = memo(
             askPercentage={askPercentage}
             longColor={sideRatioColors.long}
             shortColor={sideRatioColors.short}
-            segmentStyle={styles.sideRatioSegment}
+            segmentStyle={
+              isSummary
+                ? styles.sideRatioSegmentSummary
+                : styles.sideRatioSegment
+            }
             startSegmentStyle={styles.sideRatioSegmentStart}
             endSegmentStyle={styles.sideRatioSegmentEnd}
           />
         </View>
 
-        <PerpBookText
-          numberOfLines={1}
-          style={[
-            styles.sideRatioLabel,
-            isCompact ? styles.sideRatioLabelCompact : null,
-            isMobile ? styles.sideRatioLabelMobile : null,
-            {
-              color: textColor.red,
-              textAlign: 'right',
-            },
-          ]}
-        >
-          {formatSideRatioPercentage(askPercentage)} S
-        </PerpBookText>
+        {isSummary ? (
+          <SizableText
+            size="$headingSm"
+            numberOfLines={1}
+            style={{ color: textColor.red }}
+          >
+            {formatSideRatioPercentage(askPercentage)}{' '}
+            {intl.formatMessage({ id: ETranslations.perp_position_s })}
+          </SizableText>
+        ) : (
+          <PerpBookText
+            numberOfLines={1}
+            style={[
+              styles.sideRatioLabel,
+              isCompact ? styles.sideRatioLabelCompact : null,
+              isMobile ? styles.sideRatioLabelMobile : null,
+              {
+                color: textColor.red,
+                textAlign: 'right',
+              },
+            ]}
+          >
+            {formatSideRatioPercentage(askPercentage)} S
+          </PerpBookText>
+        )}
       </View>
     );
   },
@@ -1115,6 +1164,9 @@ export function OrderBook({
 }: IOrderBookProps) {
   const isDesktopVertical =
     variant === 'web' && !platformEnv.isNative && !horizontal;
+  const [settings] = usePerpsCustomSettingsAtom();
+  const flashEnabled =
+    isDesktopVertical && (settings.animateNewOrderBookLevels ?? true);
   const [displayMode, setDisplayMode] = useState<IOrderBookDisplayMode>('both');
   const effectiveDisplayMode = isDesktopVertical ? displayMode : 'both';
   const showAsks = effectiveDisplayMode !== 'bids';
@@ -1210,6 +1262,7 @@ export function OrderBook({
     priceDecimals,
     sizeDecimals,
     verticalExtraBidLevels,
+    flashEnabled,
   );
   // Keep aggregation and the B/S sample stable when changing the visible side.
   const aggregatedData = useMemo(
@@ -1362,8 +1415,9 @@ export function OrderBook({
         calculatePercentage(item.cumSize, bidDepth),
       ),
       levels: aggregatedData.bids,
+      bookPrices: fullAggregatedData.bookPrices,
     }),
-    [aggregatedData.bids, bidDepth],
+    [aggregatedData.bids, bidDepth, fullAggregatedData.bookPrices],
   );
   const askLadderRaw = useMemo(
     () => ({
@@ -1386,14 +1440,15 @@ export function OrderBook({
         calculatePercentage(item.cumSize, askDepth),
       ),
       levels,
+      bookPrices: fullAggregatedData.bookPrices,
     };
-  }, [aggregatedData.asks, askDepth]);
+  }, [aggregatedData.asks, askDepth, fullAggregatedData.bookPrices]);
   // Mobile is already throttled to 200ms upstream, so coalescing to the frame
   // can merge nothing and only adds latency. Desktop has no such snapshot —
   // bursts still land within a frame there, which REACT-NATIVE-1JZ was about.
   const verticalVisualEpoch = useMemo(
-    () => ({ depthEpoch, resolvedMaxLevelsPerSide }),
-    [depthEpoch, resolvedMaxLevelsPerSide],
+    () => ({ depthEpoch, resolvedMaxLevelsPerSide, flashEnabled }),
+    [depthEpoch, resolvedMaxLevelsPerSide, flashEnabled],
   );
   const visualEpoch = isDesktopVertical ? verticalVisualEpoch : depthEpoch;
   const bidLadder = useRafCoalesced(
@@ -1959,6 +2014,15 @@ export function OrderBook({
             {showAsks ? (
               <View style={verticalAskSideStyle}>
                 <DepthBarColumn
+                  flash={
+                    reversedAskLadder.bookPrices
+                      ? {
+                          bookPrices: reversedAskLadder.bookPrices,
+                          levels: reversedAskLadder.levels,
+                          color: blockColors.flashRed,
+                        }
+                      : undefined
+                  }
                   percents={reversedAskPercents}
                   rowHeight={verticalRowHeight}
                   rowMarginTop={ORDER_BOOK_VERTICAL_ROW_MARGIN_TOP}
@@ -1978,6 +2042,15 @@ export function OrderBook({
             {showBids ? (
               <View style={verticalBidSideStyle}>
                 <DepthBarColumn
+                  flash={
+                    bidLadder.bookPrices
+                      ? {
+                          bookPrices: bidLadder.bookPrices,
+                          levels: bidLadder.levels,
+                          color: blockColors.flashGreen,
+                        }
+                      : undefined
+                  }
                   percents={bidPercents}
                   rowHeight={verticalRowHeight}
                   rowMarginTop={ORDER_BOOK_VERTICAL_ROW_MARGIN_TOP}
@@ -2502,7 +2575,7 @@ function MobileSpreadInfoContent({
               color: latestPriceColor,
               fontFamily: platformEnv.isNative
                 ? BRAND_FONT_NATIVE_FAMILY.semibold
-                : undefined,
+                : webFontFamily,
               fontSize: 20,
               fontWeight: '600',
               lineHeight: 24,
@@ -2670,6 +2743,8 @@ export function OrderBookMobile({
   });
   const visibleLevelsPerSide =
     displayMode === 'both' ? maxLevelsPerSide : maxLevelsPerSide * 2;
+  const ladderHeight =
+    maxLevelsPerSide * 2 * MOBILE_ROW_HEIGHT + MOBILE_SPREAD_ROW_HEIGHT;
   const aggregatedBook = useAggregatedBook(
     variant,
     bids,
@@ -2870,9 +2945,9 @@ export function OrderBookMobile({
         style={[
           styles.relativeContainer,
           {
-            height:
-              maxLevelsPerSide * 2 * MOBILE_ROW_HEIGHT +
-              MOBILE_SPREAD_ROW_HEIGHT,
+            height: ladderHeight,
+            // Web flex layout can shrink the body while its rows stay fixed.
+            minHeight: Platform.select({ web: ladderHeight }),
           },
         ]}
       >

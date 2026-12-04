@@ -51,6 +51,7 @@ function EModeCategoryRow({
     needsActionText: intl.formatMessage({
       id: ETranslations.defi_emode_need_action,
     }),
+    includeNeedsAction: !platformEnv.isDesktop,
   });
 
   return (
@@ -79,9 +80,36 @@ function EModeCategoryRow({
             </Badge>
           ) : null}
         </XStack>
-        <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
-          {subtitle}
-        </SizableText>
+        {platformEnv.isDesktop ? (
+          <XStack ai="center" gap="$2">
+            {subtitle ? (
+              <SizableText
+                size="$bodySm"
+                color="$textSubdued"
+                numberOfLines={1}
+                flexShrink={1}
+              >
+                {subtitle}
+              </SizableText>
+            ) : null}
+            {row.canSwitch === false ? (
+              <SizableText
+                size="$bodySm"
+                color="$textCaution"
+                numberOfLines={1}
+                flexShrink={1}
+              >
+                {intl.formatMessage({
+                  id: ETranslations.defi_emode_need_action,
+                })}
+              </SizableText>
+            ) : null}
+          </XStack>
+        ) : (
+          <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
+            {subtitle}
+          </SizableText>
+        )}
       </YStack>
       {isSelected ? (
         // The row already announces selection; hide the decorative checkmark.

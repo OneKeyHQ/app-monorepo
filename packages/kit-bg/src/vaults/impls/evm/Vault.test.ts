@@ -6,9 +6,13 @@ import { SEND_TX_SERVER_ERROR_CODES } from '@onekeyhq/shared/src/engine/engineCo
 import { JsonRPCResponseError } from '@onekeyhq/shared/src/errors';
 import { EOneKeyErrorClassNames } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import { GAS_ACCOUNT_SUBMIT_REJECTED_CODES } from '@onekeyhq/shared/src/errors/utils/gasAccountErrorUtils';
+import { calculateFeeForSend } from '@onekeyhq/shared/src/utils/feeUtils';
 import { convertDecodedTxActionsToSignatureConfirmTxDisplayComponents } from '@onekeyhq/shared/src/utils/txActionUtils';
 import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
-import { EParseTxComponentType } from '@onekeyhq/shared/types/signatureConfirm';
+import {
+  EParseTxComponentType,
+  EParseTxType,
+} from '@onekeyhq/shared/types/signatureConfirm';
 import { EReplaceTxType } from '@onekeyhq/shared/types/tx';
 import type { IDecodedTx } from '@onekeyhq/shared/types/tx';
 
@@ -39,6 +43,185 @@ const baseEncodedTx: IEncodedTxEvm = {
   value: '0x0',
   data: '0x',
 };
+
+describe('EIP-7702 revocation', () => {
+  const delegateAddress = baseEncodedTx.to;
+  const title = 'Revoke delegation';
+  const encodedTx: IEncodedTxEvm = {
+    ...baseEncodedTx,
+    to: baseEncodedTx.from,
+    nonce: 17,
+    txType: 4,
+    chainId: '8453',
+    authorizationList: [
+      {
+        chainId: '8453',
+        nonce: '0x12',
+        address: '0x0000000000000000000000000000000000000000',
+      },
+    ],
+  };
+  const unsignedTx = {
+    encodedTx,
+    revokeDelegation: { delegateAddress, title },
+  };
+
+  it('persists the review label and revocation type in local history', async () => {
+    const vault = buildVault();
+    jest
+      .spyOn(vault, 'getAccountAddress')
+      .mockResolvedValue(baseEncodedTx.from);
+    const decoded = await vault.buildDecodedTx({ unsignedTx });
+    expect(decoded).toMatchObject({
+      owner: baseEncodedTx.from,
+      to: baseEncodedTx.from,
+      nonce: 17,
+      txParseType: EParseTxType.RevokeDelegation,
+      actions: [{ unknownAction: { to: delegateAddress, label: title } }],
+    });
+  });
+
+  it('rejects a transfer-only fee quote and accepts a self-paid authorization quote', async () => {
+    const vault = buildVault();
+    const estimateFeeByApi = jest.fn();
+    Object.assign(vault, {
+      backgroundApi: { serviceNetwork: { isCustomNetwork: async () => false } },
+      estimateFeeByApi,
+    });
+    const params = {
+      networkId: vault.networkId,
+      accountId: 'test',
+      accountAddress: baseEncodedTx.from,
+      encodedTx,
+      gasAccountEnabled: true,
+    };
+    const quote = (gasLimit: string) => ({
+      data: { data: { gasEIP1559: [{ gasLimit }] } },
+    });
+    estimateFeeByApi
+      .mockResolvedValueOnce(quote('25464'))
+      .mockResolvedValueOnce({
+        data: {
+          data: {
+            ...quote('46000').data.data,
+            payer: 'megafuel',
+            megafuelEligible: { sponsorable: true, sponsorName: 'Sponsor' },
+            gasAccountEligible: true,
+            gasAccountQuote: { quoteId: 'unused' },
+          },
+        },
+      });
+    await expect(vault.estimateFee(params)).rejects.toThrow('Fee estimate');
+    await expect(vault.estimateFee(params)).resolves.toMatchObject({
+      data: {
+        data: {
+          ...quote('46000').data.data,
+          payer: 'user',
+          megafuelEligible: undefined,
+          gasAccountEligible: false,
+          gasAccountQuote: undefined,
+        },
+      },
+    });
+    expect(estimateFeeByApi).toHaveBeenCalledWith({
+      ...params,
+      gasAccountEnabled: false,
+    });
+  });
+
+  it('uses refunded gas for the mainnet self-revoke preview and the full limit for the balance check and signature', async () => {
+    const vault = buildVault();
+    vault.networkId = presetNetworksMap.eth.id;
+    const mainnetTx = {
+      ...encodedTx,
+      chainId: '1',
+      authorizationList: [{ ...encodedTx.authorizationList![0], chainId: '1' }],
+    };
+    const rates = {
+      baseFeePerGas: '20',
+      maxPriorityFeePerGas: '2',
+      maxFeePerGas: '40',
+    };
+    const estimateFeeByApi = jest.fn().mockResolvedValue({
+      data: { data: { gasEIP1559: [rates, { ...rates, maxFeePerGas: '45' }] } },
+    });
+    Object.assign(vault, {
+      backgroundApi: { serviceNetwork: { isCustomNetwork: async () => false } },
+      estimateFeeByApi,
+    });
+    const params = {
+      networkId: vault.networkId,
+      accountId: 'test',
+      accountAddress: mainnetTx.from,
+      encodedTx: mainnetTx,
+    };
+    const {
+      data: { data: quote },
+    } = await vault.estimateFee(params);
+    expect(estimateFeeByApi).toHaveBeenCalledWith({
+      ...params,
+      encodedTx: undefined,
+      gasAccountEnabled: false,
+    });
+    expect(quote.payer).toBe('user');
+    expect(quote.gasEIP1559).toEqual(
+      [rates, { ...rates, maxFeePerGas: '45' }].map((rate) => ({
+        ...rate,
+        gasLimit: '46000',
+        gasLimitForDisplay: '36800',
+      })),
+    );
+    const feeInfo = {
+      common: {
+        nativeSymbol: 'ETH',
+        feeSymbol: 'Gwei',
+        feeDecimals: 9,
+        nativeDecimals: 18,
+      },
+      gasEIP1559: quote.gasEIP1559![0],
+    };
+    const fee = calculateFeeForSend({ feeInfo, nativeTokenPrice: 0 });
+    expect(fee.totalNativeMinForDisplay).toBe('0.0008096');
+    expect(fee.totalNative).toBe('0.00184');
+    expect(
+      await vault._attachFeeInfoToEncodedTx({ encodedTx: mainnetTx, feeInfo }),
+    ).toMatchObject({
+      gasLimit: '0xb3b0',
+    });
+
+    estimateFeeByApi.mockResolvedValueOnce({
+      data: { data: { gasEIP1559: [{}] } },
+    });
+    await expect(vault.estimateFee(params)).rejects.toThrow(
+      'Invalid EIP-1559 fee rates',
+    );
+
+    // A non-empty call can execute code; a price-only quote is insufficient.
+    const call = { ...mainnetTx, data: '0x01' };
+    await expect(
+      vault.estimateFee({ ...params, encodedTx: call }),
+    ).rejects.toThrow('Fee estimate');
+    expect(estimateFeeByApi).toHaveBeenLastCalledWith({
+      ...params,
+      encodedTx: call,
+      gasAccountEnabled: false,
+    });
+  });
+
+  it('preserves authorization for both review and fee estimation', async () => {
+    const vault = buildVault();
+    const expected = { encodedTx: { ...encodedTx, type: '0x4' } };
+    await expect(
+      vault.buildParseTransactionParams({ encodedTx }),
+    ).resolves.toEqual(expected);
+    await expect(vault.buildEstimateFeeParams({ encodedTx })).resolves.toEqual(
+      expected,
+    );
+    await expect(
+      vault.updateUnsignedTx({ unsignedTx, nonceInfo: { nonce: 18 } }),
+    ).rejects.toThrow('nonce');
+  });
+});
 
 describe('EvmVault Swap approval confirmation', () => {
   const owner = '0x1111111111111111111111111111111111111111';
@@ -496,6 +679,54 @@ describe('EvmVault.isSignedTxRejectedByBroadcast', () => {
   });
 });
 
+// A native transfer is estimated with a placeholder value so that a max send,
+// whose value plus fee exceeds the balance, can still be simulated.
+describe('EvmVault native transfer fee estimate value', () => {
+  const estimateValue = async (
+    encodedTx: IEncodedTxEvm,
+    networkId?: string,
+  ) => {
+    const vault = buildVault();
+    if (networkId) {
+      vault.networkId = networkId;
+    }
+    const result = await vault.buildEstimateFeeParams({ encodedTx });
+    return result.encodedTx?.value;
+  };
+
+  // A zero-value call reverts on a deposit forwarder that sweeps its balance
+  // (OK-68414) and is priced lower than a value transfer on some chains.
+  it.each(['0x1', '0x1bc16d674ec80000', '1000000000000000000'])(
+    'estimates a transfer of %s with one wei instead of zero',
+    async (value) => {
+      expect(await estimateValue({ ...baseEncodedTx, value })).toBe('0x1');
+    },
+  );
+
+  it.each(['0x0', '0x', '0', '0x00'])(
+    'keeps a transfer of %s at zero value',
+    async (value) => {
+      expect(await estimateValue({ ...baseEncodedTx, value })).toBe('0x0');
+    },
+  );
+
+  it('keeps the real value of a contract call', async () => {
+    expect(
+      await estimateValue({
+        ...baseEncodedTx,
+        data: '0xd0e30db0',
+        value: '0x1bc16d674ec80000',
+      }),
+    ).toBe('0x1bc16d674ec80000');
+  });
+
+  it('keeps one wei for a zero-value transfer on Filecoin EVM', async () => {
+    expect(await estimateValue(baseEncodedTx, presetNetworksMap.fevm.id)).toBe(
+      '0x1',
+    );
+  });
+});
+
 // OK-67032: an access list is part of the signed bytes, so fee estimation
 // and replacement must describe the same transaction that gets signed.
 describe('EvmVault access list', () => {
@@ -593,4 +824,51 @@ describe('EvmVault access list', () => {
       expect(replacement).not.toHaveProperty('accessList');
     });
   });
+});
+
+describe('EvmVault native transfer hex data', () => {
+  const from = '0x1111111111111111111111111111111111111111';
+  const to = '0x2222222222222222222222222222222222222222';
+
+  const buildNativeTransfer = async (hexData?: string) => {
+    const vault = buildVault();
+    jest.spyOn(vault, 'getNetwork').mockResolvedValue(presetNetworksMap.base);
+    return vault.buildEncodedTx({
+      transfersInfo: [
+        {
+          from,
+          to,
+          amount: '0.01',
+          hexData,
+          tokenInfo: {
+            address: '',
+            name: 'Ether',
+            symbol: 'ETH',
+            networkId: presetNetworksMap.base.id,
+            decimals: 18,
+            isNative: true,
+          },
+        },
+      ],
+    });
+  };
+
+  it('attaches prefixed whole-byte data as is', async () => {
+    const encodedTx = await buildNativeTransfer('0x363636');
+    expect(encodedTx.data).toBe('0x363636');
+  });
+
+  it.each([undefined, ''])('sends empty data for %p', async (hexData) => {
+    const encodedTx = await buildNativeTransfer(hexData);
+    expect(encodedTx.data).toBe('0x');
+  });
+
+  it.each(['666', 'deadbeef', '0x666', 'hello'])(
+    'refuses %s instead of passing it on or dropping it',
+    async (hexData) => {
+      await expect(buildNativeTransfer(hexData)).rejects.toThrow(
+        'transferInfo.hexData is not a valid hex string',
+      );
+    },
+  );
 });

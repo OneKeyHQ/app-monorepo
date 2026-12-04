@@ -20,6 +20,7 @@ import type ServiceApproval from '../services/ServiceApproval';
 import type ServiceAppUpdate from '../services/ServiceAppUpdate';
 import type ServiceBatchCreateAccount from '../services/ServiceBatchCreateAccount';
 import type ServiceBatchTxSign from '../services/ServiceBatchTxSign';
+import type ServiceBinanceDeposit from '../services/ServiceBinanceDeposit';
 import type ServiceBootstrap from '../services/ServiceBootstrap';
 import type ServiceBulkSend from '../services/ServiceBulkSend';
 import type ServiceCloudBackup from '../services/ServiceCloudBackup';
@@ -95,6 +96,7 @@ import type ServiceSwap from '../services/ServiceSwap';
 import type ServiceThirdPartyHardware from '../services/ServiceThirdPartyHardware';
 import type ServiceToken from '../services/ServiceToken';
 import type ServiceTokenViewModel from '../services/ServiceTokenViewModel';
+import type ServiceTradingViewNativeLayouts from '../services/ServiceTradingViewNativeLayouts';
 import type ServiceTransaction from '../services/ServiceTransaction';
 import type ServiceTravelMode from '../services/ServiceTravelMode';
 import type ServiceUnifoldDeposit from '../services/ServiceUnifoldDeposit';
@@ -212,6 +214,10 @@ class BackgroundApiProxy
 
   get serviceUnifoldDeposit(): ServiceUnifoldDeposit {
     return this.getProxyService<ServiceUnifoldDeposit>('serviceUnifoldDeposit');
+  }
+
+  get serviceBinanceDeposit(): ServiceBinanceDeposit {
+    return this.getProxyService<ServiceBinanceDeposit>('serviceBinanceDeposit');
   }
 
   get serviceToken(): ServiceToken {
@@ -498,6 +504,12 @@ class BackgroundApiProxy
 
   get servicePrimeTransfer(): ServicePrimeTransfer {
     return this.getProxyService<ServicePrimeTransfer>('servicePrimeTransfer');
+  }
+
+  get serviceTradingViewNativeLayouts(): ServiceTradingViewNativeLayouts {
+    return this.getProxyService<ServiceTradingViewNativeLayouts>(
+      'serviceTradingViewNativeLayouts',
+    );
   }
 
   get serviceWalletBanner(): ServiceWalletBanner {

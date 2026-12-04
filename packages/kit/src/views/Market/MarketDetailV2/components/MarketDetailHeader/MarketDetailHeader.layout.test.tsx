@@ -168,6 +168,11 @@ jest.mock('@onekeyhq/components', () => {
       left: 0,
       right: 0,
     }),
+    useSettledSafeAreaInsets: () => ({
+      top: mockSafeAreaTop,
+      left: 0,
+      right: 0,
+    }),
     useShare: () => ({ shareText: mockShareText }),
   };
 });
@@ -546,6 +551,31 @@ describe('Market detail global navigation', () => {
       expect.objectContaining({ address: '0xactive' }),
     );
   });
+
+  it.each(['ios26', 'native', 'web'])(
+    'hides the native preview alias in the %s detail header',
+    (platform) => {
+      mockWidth = 402;
+      mockHeight = 874;
+      mockNetworkId = 'btc--0';
+      mockTokenAddress = 'native';
+      jest.replaceProperty(platformEnv, 'isWeb', platform === 'web');
+      jest.replaceProperty(platformEnv, 'isNative', platform !== 'web');
+      jest.replaceProperty(
+        platformEnv,
+        'isNativeIOS26Plus',
+        platform === 'ios26',
+      );
+      const view = render(<MarketDetailHeader />);
+      expect(screen.queryByText('native')).toBeNull();
+
+      mockIsNative = false;
+      mockNetworkId = 'evm--1';
+      mockTokenAddress = '0x1234';
+      view.rerender(<MarketDetailHeader />);
+      expect(screen.getByText('0x1234')).toBeTruthy();
+    },
+  );
 
   it('does not share an incomplete contract identity', () => {
     mockWidth = 767;

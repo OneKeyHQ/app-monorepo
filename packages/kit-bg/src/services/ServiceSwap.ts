@@ -20,6 +20,20 @@ import { XMR_DECIMALS } from '@onekeyhq/shared/src/config/xmr';
 import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
 import { PERPS_NETWORK_ID } from '@onekeyhq/shared/src/consts/perp';
 import {
+  IMPL_BCH,
+  IMPL_BTC,
+  IMPL_DNX,
+  IMPL_DOGE,
+  IMPL_KASPA,
+  IMPL_LIGHTNING,
+  IMPL_LTC,
+  IMPL_NEURAI,
+  IMPL_NEXA,
+  IMPL_TBTC,
+  IMPL_XMR,
+  IMPL_ZCASH,
+} from '@onekeyhq/shared/src/engine/engineConsts';
+import {
   InvalidAddress,
   OneKeyError,
   OneKeyLocalError,
@@ -43,6 +57,10 @@ import { withCustomUAHeaders } from '@onekeyhq/shared/src/request/customUA';
 import { getRequestHeaders } from '@onekeyhq/shared/src/request/Interceptor';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
+import {
+  buildRecoveredEarnSwapHistory,
+  isEarnSwapRecovery,
+} from '@onekeyhq/shared/src/utils/earnSwapRecovery';
 import { prunePerpsDepositHistoryConfirmationMarkers } from '@onekeyhq/shared/src/utils/hyperliquidDepositUtils';
 import {
   buildSwapLiveActivitySnapshot,
@@ -94,6 +112,8 @@ import {
 } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
 import type { IMarketTokenDetailData } from '@onekeyhq/shared/types/marketV2';
 import type { ESigningScheme } from '@onekeyhq/shared/types/message';
+import { DUST_SWEEP_THRESHOLDS } from '@onekeyhq/shared/types/swap/dustSweep';
+import type { IDustSweepThreshold } from '@onekeyhq/shared/types/swap/dustSweep';
 import type {
   ISwapProviderManager,
   ISwapServiceProvider,
@@ -130,6 +150,7 @@ import type {
   ISwapApproveAllowanceResponse,
   ISwapApproveTransaction,
   ISwapCheckSupportResponse,
+  ISwapInitParams,
   ISwapNativeTokenConfig,
   ISwapNetwork,
   ISwapNetworkBase,
@@ -154,6 +175,7 @@ import {
 import type { IFetchTokenDetailItem } from '@onekeyhq/shared/types/token';
 
 import {
+  dustSweepPreferencesAtom,
   filterSwapHistoryPendingList,
   inAppNotificationAtom,
   perpsDepositOrderAtom,
@@ -185,6 +207,11 @@ import {
   shouldShowSwapHistoryStatusToast,
   shouldUpdateSwapHistoryAfterTxState,
 } from './utils/swapHistoryStatusUtils';
+import {
+  getStockFundingTokenKey,
+  getStockFundingTokenValue,
+  selectStockFundingToken,
+} from './utils/swapStockFundingUtils';
 
 import type { IAllNetworkAccountInfo } from './ServiceAllNetwork/ServiceAllNetwork';
 
@@ -624,6 +651,7 @@ export default class ServiceSwap extends ServiceBase {
   >();
 
   private _activeQuoteEventRequestIds = new Set<string>();
+  private _isolatedQuoteEventRequestIds = new Set<string>();
 
   private _quoteEventRequestSequence = 0;
 
@@ -751,6 +779,27 @@ export default class ServiceSwap extends ServiceBase {
     super({ backgroundApi });
   }
 
+  private readonly dustSweepThresholdWrites = new Semaphore(1);
+
+  @backgroundMethod()
+  @toastIfError()
+  async setDustSweepThreshold(threshold: IDustSweepThreshold) {
+    if (!DUST_SWEEP_THRESHOLDS.includes(threshold)) {
+      throw new OneKeyLocalError('Invalid Dust Sweep threshold');
+    }
+    await this.dustSweepThresholdWrites.runExclusive(async () => {
+      const { jotaiInit } = await import('../states/jotai/jotaiInit');
+      await jotaiInit();
+      const { writeDustSweepThreshold } =
+        await import('./ServiceSwap/dustSweepThresholdStorage');
+      const environment = await travelModeManager.getRuntimeEnvironment();
+      await environment.commands.run(async () => {
+        await writeDustSweepThreshold(threshold);
+        await dustSweepPreferencesAtom.set({ ready: true, threshold });
+      });
+    });
+  }
+
   // --------------------- fetch
   @backgroundMethod()
   async cancelCheckTokenApproveAllowance() {
@@ -789,9 +838,12 @@ export default class ServiceSwap extends ServiceBase {
             ...this._activeQuoteEventRequestIds,
             ...this._quoteEventSources.keys(),
           ]),
+        ).filter(
+          (requestId) => !this._isolatedQuoteEventRequestIds.has(requestId),
         );
     for (const requestId of requestIds) {
       this._activeQuoteEventRequestIds.delete(requestId);
+      this._isolatedQuoteEventRequestIds.delete(requestId);
       const sources = this._quoteEventSources.get(requestId);
       reportApiAvailabilityStream(sources?.availabilityTiming, 'abandoned');
       this.removeQuoteEventSourceListeners(requestId);
@@ -1629,6 +1681,24 @@ export default class ServiceSwap extends ServiceBase {
     }
   }
 
+  @backgroundMethod()
+  async checkMainlandIp(): Promise<boolean> {
+    try {
+      const client = await this.getClient(EServiceEndpointEnum.Swap);
+      const requestOptions = { timeout: 10_000, autoHandleError: false };
+      const { data } = await client.get<
+        IFetchResponse<{ isChinaMainland?: unknown }>
+      >('/swap/v1/check/mainland-ip', requestOptions);
+      if (data?.code !== 0 || typeof data.data?.isChinaMainland !== 'boolean') {
+        throw new OneKeyLocalError('Invalid Swap mainland IP check response');
+      }
+      return data.data.isChinaMainland;
+    } catch (error) {
+      errorToastUtils.toastIfErrorDisable(error);
+      throw error;
+    }
+  }
+
   private checkTokenPrivateSendSupportedMemo = memoizee(
     async (
       networkId: string,
@@ -1714,6 +1784,7 @@ export default class ServiceSwap extends ServiceBase {
     toTokenAmount,
     userMarketPriceRate,
     quoteRequestId: inputQuoteRequestId,
+    cancelOnGlobalStop,
   }: IFetchSwapQuoteParams) {
     const quoteProtocol = getProtocolOfExchangeFromSwapTab(protocol);
     const xmrRequest = getXmrSwapRequestAddress({
@@ -1730,6 +1801,9 @@ export default class ServiceSwap extends ServiceBase {
       `service-quote-${Date.now()}-${(this._quoteEventRequestSequence += 1)}`;
     await this.cancelFetchQuoteEvents(quoteRequestId);
     this._activeQuoteEventRequestIds.add(quoteRequestId);
+    if (cancelOnGlobalStop === false) {
+      this._isolatedQuoteEventRequestIds.add(quoteRequestId);
+    }
     const denyCrossChainProvider = await this.getDenyCrossChainProvider(
       fromToken.networkId,
       toToken.networkId,
@@ -2302,6 +2376,144 @@ export default class ServiceSwap extends ServiceBase {
     }
     return mergePrivateSendOrderDetailToSwapHistory({ item, orderDetail });
   }
+
+  @backgroundMethod()
+  async getStockFundingFromToken({
+    stockFunding,
+    toToken,
+  }: {
+    stockFunding: NonNullable<ISwapInitParams['stockFunding']>;
+    toToken: ISwapToken;
+  }): Promise<ISwapToken | undefined> {
+    if (
+      !stockFunding.indexedAccountId &&
+      !stockFunding.otherWalletTypeAccountId
+    ) {
+      return undefined;
+    }
+    const { tokens, stableTokenKeys } = await this.getStockFundingTokensMemo(
+      stockFunding.accountKey,
+      stockFunding.indexedAccountId,
+      stockFunding.otherWalletTypeAccountId,
+      toToken.networkId,
+    );
+    return selectStockFundingToken({
+      tokens,
+      stableTokenKeys,
+      targetNetworkId: toToken.networkId,
+      targetSymbol: toToken.symbol,
+    });
+  }
+
+  private getStockFundingTokensMemo = memoizee(
+    async (
+      _accountKey: string,
+      indexedAccountId: string | undefined,
+      otherWalletTypeAccountId: string | undefined,
+      targetNetworkId: string,
+    ): Promise<{ tokens: ISwapToken[]; stableTokenKeys?: Set<string> }> => {
+      const [swapNetworks, { networks }] = await Promise.all([
+        this.getCacheSwapSupportNetworks(),
+        this.backgroundApi.serviceNetwork.getAllNetworks({
+          excludeTestNetwork: true,
+          excludeCustomNetwork: true,
+          excludeAllNetworkItem: true,
+        }),
+      ]);
+      const mainnetIds = new Set(networks.map((network) => network.id));
+      const excludedImpls = new Set([
+        IMPL_BTC,
+        IMPL_TBTC,
+        IMPL_BCH,
+        IMPL_DOGE,
+        IMPL_LTC,
+        IMPL_KASPA,
+        IMPL_LIGHTNING,
+        IMPL_NEURAI,
+        IMPL_NEXA,
+        IMPL_ZCASH,
+        IMPL_XMR,
+        IMPL_DNX,
+      ]);
+      const { swapSupportAccounts } = await this.getSupportSwapAllAccounts({
+        indexedAccountId,
+        otherWalletTypeAccountId,
+        swapSupportNetworks: swapNetworks.filter(
+          (network) =>
+            network.networkId !== targetNetworkId &&
+            mainnetIds.has(network.networkId) &&
+            network.supportCrossChainSwap &&
+            !excludedImpls.has(
+              networkUtils.getNetworkImpl({ networkId: network.networkId }),
+            ),
+        ),
+      });
+      const results = await Promise.allSettled(
+        swapSupportAccounts
+          .filter((account) => !account.isTestnet && account.apiAddress)
+          .map(async (account) =>
+            this.fetchSwapTokens({
+              networkId: account.networkId,
+              accountId: account.accountId,
+              accountAddress: account.apiAddress,
+              accountNetworkId: account.networkId,
+              protocol: EProtocolOfExchange.SWAP,
+              onlyAccountTokens: true,
+              onlySwapTokens: true,
+              limit: 1000,
+              currency: USD_CURRENCY_ID,
+              isAllNetworkFetchAccountTokens: true,
+              isTokenListPrefetch: true,
+              tokenListPriority: 'background',
+              throwOnError: true,
+            }),
+          ),
+      );
+      const tokens = results
+        .flatMap((result) =>
+          result.status === 'fulfilled' ? result.value : [],
+        )
+        .filter(
+          (token) =>
+            !token.isNative &&
+            Boolean(token.contractAddress) &&
+            new BigNumber(token.balanceParsed ?? '0').gt(0) &&
+            getStockFundingTokenValue(token).gte(5),
+        );
+      const addressesByNetwork = new Map<string, Set<string>>();
+      for (const token of tokens) {
+        const addresses = addressesByNetwork.get(token.networkId) ?? new Set();
+        addresses.add(token.contractAddress);
+        addressesByNetwork.set(token.networkId, addresses);
+      }
+      try {
+        const stableCoins = await this.checkStableCoinsList({
+          list: Array.from(addressesByNetwork, ([networkId, addresses]) => ({
+            networkId,
+            contractAddressList: Array.from(addresses),
+          })),
+        });
+        return {
+          tokens,
+          stableTokenKeys: new Set(
+            stableCoins.flatMap((network) =>
+              network.results
+                .filter((result) => result.isStableCoin)
+                .map((result) =>
+                  getStockFundingTokenKey({
+                    networkId: network.networkId,
+                    contractAddress: result.contractAddress,
+                  }),
+                ),
+            ),
+          ),
+        };
+      } catch {
+        return { tokens };
+      }
+    },
+    { max: 20, maxAge: 60_000, promise: true },
+  );
 
   @backgroundMethod()
   async checkStableCoinsList({
@@ -3039,6 +3251,220 @@ export default class ServiceSwap extends ServiceBase {
     return histories.find((item) => item.txInfo.txId === txId);
   }
 
+  @backgroundMethod()
+  async restoreEarnSwapHistory({
+    scope,
+    txId,
+  }: {
+    scope: string;
+    txId: string;
+  }): Promise<boolean> {
+    let attemptId: string | undefined;
+    let recoveryNetworkId: string | undefined;
+    const log = (reason: string, error?: unknown) =>
+      defaultLogger.staking.page.workflowDiagnostic(
+        {
+          flow: 'funding',
+          step: 'restoreSwapHistory',
+          attemptId,
+          networkId: recoveryNetworkId,
+          reason,
+        },
+        error,
+      );
+    const reject = (reason: string) => {
+      log(reason);
+      return false;
+    };
+    if (platformEnv.isWeb && !globalThis.navigator?.locks)
+      return reject('storageLockUnavailable');
+    if (!scope || !txId || scope.length > 2048 || txId.length > 256)
+      return reject('invalidRequest');
+    let parts: unknown;
+    try {
+      parts = JSON.parse(scope);
+    } catch {
+      return reject('invalidScope');
+    }
+    if (!Array.isArray(parts)) return reject('invalidScope');
+    const loan = parts[0] === 'loan';
+    const offset = loan ? 1 : 0;
+    const normalized = (networkId: string, address: string) =>
+      networkUtils.isEvmNetwork({ networkId })
+        ? address.toLowerCase()
+        : address;
+    const result = this.swapHistoryMutationMutex.runExclusive(async () => {
+      const funding =
+        await this.backgroundApi.serviceStaking.getEarnFunding(scope);
+      attemptId = funding?.swapTxUuid;
+      if (
+        funding?.status !== 'submitted' ||
+        funding.txId !== txId ||
+        !isEarnSwapRecovery(funding.swapRecovery) ||
+        !funding.intentAmount
+      )
+        return reject('fundingMissingOrMismatched');
+      const recovery = funding.swapRecovery;
+      const { sender, receiver } = recovery;
+      recoveryNetworkId = sender.networkId;
+      if (
+        parts[offset] !== sender.accountId ||
+        parts[offset + 1] !== sender.networkId ||
+        parts[offset + 2] !== normalized(sender.networkId, sender.address) ||
+        parts[offset + 3] !== receiver.accountId ||
+        parts[offset + 4] !== receiver.networkId ||
+        parts[offset + 5] !==
+          normalized(receiver.networkId, receiver.address) ||
+        parts[offset + 6] !==
+          normalized(sender.networkId, sender.token.contractAddress) ||
+        parts[offset + (loan ? 8 : 7)] !==
+          normalized(receiver.networkId, receiver.token.contractAddress) ||
+        (loan &&
+          ((parts[8] !== null && typeof parts[8] !== 'boolean') ||
+            (parts[10] !== null && typeof parts[10] !== 'boolean') ||
+            Boolean(parts[8]) !== Boolean(sender.token.isNative) ||
+            Boolean(parts[10]) !== Boolean(receiver.token.isNative))) ||
+        sender.token.networkId !== sender.networkId ||
+        receiver.token.networkId !== receiver.networkId ||
+        !new BigNumber(funding.intentAmount).eq(sender.amount)
+      )
+        return reject('fundingIdentityMismatch');
+      const [senderAddress, receiverAddress] = await Promise.all([
+        this.backgroundApi.serviceAccount.getAccountAddressForApi({
+          accountId: sender.accountId,
+          networkId: sender.networkId,
+        }),
+        this.backgroundApi.serviceAccount.getAccountAddressForApi({
+          accountId: receiver.accountId,
+          networkId: receiver.networkId,
+        }),
+      ]);
+      if (
+        !senderAddress ||
+        !receiverAddress ||
+        normalized(sender.networkId, senderAddress) !==
+          normalized(sender.networkId, sender.address) ||
+        normalized(receiver.networkId, receiverAddress) !==
+          normalized(receiver.networkId, receiver.address)
+      )
+        return reject('accountChanged');
+      const histories = await this.repairSwapHistoryNetworkInfo();
+      const current =
+        await this.backgroundApi.serviceStaking.getEarnFunding(scope);
+      if (
+        current?.status !== 'submitted' ||
+        current.txId !== txId ||
+        !isEqual(current.swapRecovery, recovery)
+      )
+        return reject('fundingChanged');
+      const existing = histories.find((item) => item.txInfo.txId === txId);
+      if (existing) {
+        if (!current.sourceTxFailed) return true;
+        if (
+          existing.accountInfo.sender.accountId !== sender.accountId ||
+          existing.accountInfo.sender.networkId !== sender.networkId ||
+          existing.accountInfo.receiver.accountId !== receiver.accountId ||
+          existing.accountInfo.receiver.networkId !== receiver.networkId ||
+          existing.baseInfo.fromToken.networkId !== sender.networkId ||
+          existing.baseInfo.toToken.networkId !== receiver.networkId ||
+          normalized(
+            sender.networkId,
+            existing.baseInfo.fromToken.contractAddress,
+          ) !== normalized(sender.networkId, sender.token.contractAddress) ||
+          normalized(
+            receiver.networkId,
+            existing.baseInfo.toToken.contractAddress,
+          ) !==
+            normalized(receiver.networkId, receiver.token.contractAddress) ||
+          Boolean(existing.baseInfo.fromToken.isNative) !==
+            Boolean(sender.token.isNative) ||
+          Boolean(existing.baseInfo.toToken.isNative) !==
+            Boolean(receiver.token.isNative) ||
+          normalized(sender.networkId, existing.txInfo.sender) !==
+            normalized(sender.networkId, sender.address) ||
+          normalized(receiver.networkId, existing.txInfo.receiver) !==
+            normalized(receiver.networkId, receiver.address) ||
+          ![
+            ESwapTxHistoryStatus.PENDING,
+            ESwapTxHistoryStatus.FAILED,
+            ESwapTxHistoryStatus.CANCELED,
+            ESwapTxHistoryStatus.EXPIRED,
+            ESwapTxHistoryStatus.REFUNDED,
+          ].includes(existing.status)
+        )
+          return reject('historyIdentityMismatch');
+        const updated =
+          await this.backgroundApi.simpleDb.swapHistory.markEarnSwapSourceFailed(
+            existing,
+          );
+        if (
+          !updated ||
+          !updated.sourceTxFailed ||
+          ![
+            ESwapTxHistoryStatus.FAILED,
+            ESwapTxHistoryStatus.CANCELED,
+            ESwapTxHistoryStatus.EXPIRED,
+            ESwapTxHistoryStatus.REFUNDED,
+          ].includes(updated.status)
+        )
+          return reject('sourceFailureNotPersisted');
+        this.discardSwapHistoryDurableRetry(updated);
+        await inAppNotificationAtom.set((previous) => ({
+          ...previous,
+          swapHistoryPendingList: filterSwapHistoryPendingList(
+            previous.swapHistoryPendingList,
+          ).filter((item) => item.txInfo.txId !== txId),
+        }));
+        appEventBus.emit(EAppEventBusNames.RefreshSwapHistoryList, undefined);
+        return true;
+      }
+      const history = buildRecoveredEarnSwapHistory(recovery, txId);
+      if (current.sourceTxFailed) {
+        history.status = ESwapTxHistoryStatus.FAILED;
+        history.sourceTxFailed = true;
+      }
+      const staged = await this.retrySwapHistoryPersistence(() =>
+        this.backgroundApi.simpleDb.swapHistory.stagePendingSwapHistoryItem(
+          history,
+        ),
+      );
+      if (!staged) return reject('historyNotStaged');
+      if (history.sourceTxFailed) {
+        this.discardSwapHistoryDurableRetry(history);
+      }
+      await this.backgroundApi.simpleDb.swapHistory
+        .commitPendingSwapHistoryItem(history)
+        .catch((error: unknown) => log('historyCommitFailed', error));
+      await inAppNotificationAtom
+        .set((previous) => {
+          const pending = filterSwapHistoryPendingList(
+            previous.swapHistoryPendingList,
+          );
+          if (current.sourceTxFailed) {
+            return {
+              ...previous,
+              swapHistoryPendingList: pending.filter(
+                (item) => item.txInfo.txId !== txId,
+              ),
+            };
+          }
+          if (pending.some((item) => this.isSameSwapHistoryItem(item, history)))
+            return previous;
+          return {
+            ...previous,
+            swapHistoryPendingList: [...pending, history],
+          };
+        })
+        .catch((error: unknown) => log('historyNotificationFailed', error));
+      appEventBus.emit(EAppEventBusNames.RefreshSwapHistoryList, undefined);
+      return true;
+    });
+    return result.catch((error: unknown) => {
+      log('restoreFailed', error);
+      throw error;
+    });
+  }
+
   /**
    * The failures worth retrying here — a quota rejection, a busy or briefly
    * unavailable store — do not clear within a tick, so the attempts have to be
@@ -3095,6 +3521,19 @@ export default class ServiceSwap extends ServiceBase {
     }
     this.swapHistoryDurableRetryQueue.set(key, item);
     this.syncSwapHistoryDurableRetrySchedule();
+  }
+
+  private discardSwapHistoryDurableRetry(item: ISwapTxHistory) {
+    const key = this.getSwapHistoryIntervalKey(item);
+    const queued = this.swapHistoryDurableRetryQueue.get(key);
+    if (
+      queued &&
+      queued.txInfo.txId === item.txInfo.txId &&
+      queued.baseInfo.fromToken.networkId === item.baseInfo.fromToken.networkId
+    ) {
+      this.swapHistoryDurableRetryQueue.delete(key);
+      this.syncSwapHistoryDurableRetrySchedule();
+    }
   }
 
   private clearSwapHistoryDurableRetrySchedule() {
@@ -3402,13 +3841,12 @@ export default class ServiceSwap extends ServiceBase {
     const foundHistory = await this.swapHistoryMutationMutex.runExclusive(
       async () => {
         const { swapHistoryPendingList } = await inAppNotificationAtom.get();
+        const matchesOldDeposit = (item: ISwapTxHistory) =>
+          item.baseInfo.fromToken.networkId === networkId &&
+          item.txInfo.txId === oldTxId;
         const oldHistoryItem = filterSwapHistoryPendingList(
           swapHistoryPendingList,
-        ).find(
-          (item) =>
-            item.baseInfo.fromToken.networkId === networkId &&
-            item.txInfo.txId === oldTxId,
-        );
+        ).find(matchesOldDeposit);
         if (!oldHistoryItem) return false;
         const liveActivitySnapshot = platformEnv.isNativeIOS
           ? buildSwapLiveActivitySnapshot(oldHistoryItem)
@@ -3468,11 +3906,14 @@ export default class ServiceSwap extends ServiceBase {
           );
         }
         await inAppNotificationAtom.set((pre) => {
-          const newPendingList = filterSwapHistoryPendingList(
+          const pending = filterSwapHistoryPendingList(
             pre.swapHistoryPendingList,
-          ).map((item) =>
-            item.txInfo.txId === oldTxId ? newHistoryItem : item,
           );
+          const newPendingList = persisted.sourceTxFailed
+            ? pending.filter((item) => !matchesOldDeposit(item))
+            : pending.map((item) =>
+                matchesOldDeposit(item) ? persisted : item,
+              );
           return {
             ...pre,
             swapHistoryPendingList: newPendingList,
@@ -3508,7 +3949,9 @@ export default class ServiceSwap extends ServiceBase {
     const sourceTxId = options?.rejectReplacedLiveActivityDeposit;
     const matchFn = (i: ISwapTxHistory) =>
       sourceTxId
-        ? i.txInfo.txId === sourceTxId &&
+        ? i.baseInfo.fromToken.networkId ===
+            item.baseInfo.fromToken.networkId &&
+          i.txInfo.txId === sourceTxId &&
           (!item.txInfo.useOrderId || i.txInfo.orderId === item.txInfo.orderId)
         : this.isSameSwapHistoryItem(i, item);
     let oldItem = filteredList.find(matchFn);
@@ -3525,7 +3968,7 @@ export default class ServiceSwap extends ServiceBase {
     }
     let enrichedItem = await this.enrichSwapHistoryItemNetworkInfo(item);
     const publishHistorySideEffects = () => {
-      if (oldItem) {
+      if (oldItem && !enrichedItem.sourceTxFailed) {
         if (
           enrichedItem.txInfo.receiverTransactionId &&
           !this._crossChainReceiveTxBlockNotificationMap[
@@ -3584,9 +4027,6 @@ export default class ServiceSwap extends ServiceBase {
         }
       }
     };
-    if (!options?.rejectReplacedLiveActivityDeposit) {
-      publishHistorySideEffects();
-    }
     await this.swapHistoryMutationMutex.runExclusive(async () => {
       if (
         options?.rejectReplacedLiveActivityDeposit &&
@@ -3667,6 +4107,9 @@ export default class ServiceSwap extends ServiceBase {
         publishHistorySideEffects();
       }
     });
+    if (!sourceTxId) {
+      publishHistorySideEffects();
+    }
     if (isPrivateSendSwapHistoryItem(enrichedItem)) {
       appEventBus.emit(EAppEventBusNames.HistoryTxStatusChanged, undefined);
     }
@@ -4226,6 +4669,7 @@ export default class ServiceSwap extends ServiceBase {
       }
       if (
         remoteTrackingEnabled &&
+        !currentSwapTxHistory.sourceTxFailed &&
         !this.isReplacedLiveActivityDeposit(
           swapTxHistory,
           remoteTrackingEnabled,

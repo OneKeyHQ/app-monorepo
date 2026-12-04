@@ -1,6 +1,6 @@
 import { useIntl } from 'react-intl';
 
-import { Alert, EPageType, YStack } from '@onekeyhq/components';
+import { EPageType, Notice, YStack } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import {
   useSwapTipsAtom,
@@ -72,7 +72,7 @@ const SwapTipsContainer = ({ pageType }: ISwapTipsContainerProps) => {
       }
     : undefined;
 
-  // On desktop, non-mobile web, and extension, keep the real Alert in layout
+  // On desktop, non-mobile web, and extension, keep the real Notice in layout
   // so inactive tabs reserve the active tab's exact height.
   return (
     <YStack
@@ -87,17 +87,15 @@ const SwapTipsContainer = ({ pageType }: ISwapTipsContainerProps) => {
       }
       {...(platformEnv.isNative ? {} : { inert: !shouldShowTips })}
     >
-      <Alert
+      <Notice
         key={swapTipsState.updatedAt}
         type="info"
-        fullBleed
-        borderWidth={0}
-        icon="InfoCircleSolid"
+        mx="$pagePadding"
+        mt="$2"
         title={swapTips.title}
         description={swapTips.description}
         action={action}
-        closable={!!swapTips.userCanClose}
-        onClose={handleClose}
+        onClose={swapTips.userCanClose ? handleClose : undefined}
       />
     </YStack>
   );

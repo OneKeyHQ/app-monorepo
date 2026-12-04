@@ -30,7 +30,6 @@ import {
 import {
   useCurrencyPersistAtom,
   useInAppNotificationAtom,
-  useSettingsAtom,
   useSettingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type {
@@ -140,6 +139,7 @@ import {
   useSwapRecentTokenPairAttribution,
   useSwapStepNetFeeLevelAtom,
   useSwapStepsAtom,
+  useSwapToAnotherAccountSwitch,
   useSwapToTokenAmountAtom,
   useSwapTypeSwitchAtom,
 } from '../../../states/jotai/contexts/swap';
@@ -481,7 +481,7 @@ export function useSwapBuildTx({
   const [, setSwapQuoteResultList] = useSwapQuoteListAtom();
   const [proInput, setSwapProFromAmount] = useSwapProInputAmountAtom();
   const [, setSwapQuoteEventTotalCount] = useSwapQuoteEventTotalCountAtom();
-  const [, setSettings] = useSettingsAtom();
+  const [, setRecipientEnabled] = useSwapToAnotherAccountSwitch();
   const { navigationToMessageConfirm, navigationToTxConfirm } =
     useSignatureConfirm({
       accountId: fromAccountId ?? '',
@@ -644,13 +644,9 @@ export function useSwapBuildTx({
     setSwapQuoteEventTotalCount({
       count: 0,
     });
-    setSettings((v) => ({
-      // reset account switch for reset swap receive address
-      ...v,
-      swapToAnotherAccountSwitchOn: false,
-    }));
+    setRecipientEnabled(false);
   }, [
-    setSettings,
+    setRecipientEnabled,
     setSwapFromTokenAmount,
     setSwapQuoteEventTotalCount,
     setSwapQuoteResultList,
@@ -2607,7 +2603,7 @@ export function useSwapBuildTx({
             await navigationToTxConfirm({
               isInternalSwap: true,
               isNavigationCurrent: () => canExecuteSwapReview(reviewGuard),
-              onBeforePreActions: checkReviewQuoteBeforeSend,
+              onBeforePreActions: () => checkReviewQuoteBeforeSend(),
               onBeforeSend: checkReviewQuoteBeforeSend,
               reviewQuoteValidUntil:
                 reviewGuard?.execution?.isQuoteValid?.deadline,
@@ -3748,7 +3744,7 @@ export function useSwapBuildTx({
             await navigationToTxConfirm({
               isInternalSwap: true,
               isNavigationCurrent: () => canExecuteSwapReview(reviewGuard),
-              onBeforePreActions: checkReviewQuoteBeforeSend,
+              onBeforePreActions: () => checkReviewQuoteBeforeSend(),
               onBeforeSend: checkReviewQuoteBeforeSend,
               reviewQuoteValidUntil:
                 reviewGuard?.execution?.isQuoteValid?.deadline,

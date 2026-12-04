@@ -2,7 +2,15 @@
 import { createContext, useContext } from 'react';
 import type { PropsWithChildren } from 'react';
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from '@testing-library/react';
+import { createStore } from 'jotai';
 import { IntlProvider } from 'react-intl';
 
 import { Toast } from '@onekeyhq/components';
@@ -15,6 +23,14 @@ import { TpslInput } from '../TradingPanel/inputs/TpslInput';
 import SetTpslModal from './SetTpslModal';
 
 const mockAccountAddress = '0x1111111111111111111111111111111111111111';
+let mockActiveOwner = mockAccountAddress;
+let mockRoute = {
+  coin: 'ETH',
+  assetId: 1,
+  szDecimals: 4,
+  expectedAccountAddress: mockAccountAddress,
+};
+const mockGetSymbolMeta = jest.fn<Promise<{ assetId: number }>, []>();
 const mockMidPrice = createContext('1830');
 const mockPositionSize = createContext('1');
 const mockOpenOrders = createContext<IPerpsFrontendOrder[]>([]);
@@ -64,13 +80,13 @@ jest.mock('@onekeyhq/components', () => ({
   ),
 }));
 jest.mock('@react-navigation/native', () => ({
-  useRoute: () => ({ params: { coin: 'ETH', assetId: 1, szDecimals: 4 } }),
+  useRoute: () => ({ params: mockRoute }),
   useNavigation: () => ({ goBack: jest.fn() }),
 }));
-jest.mock(
-  '@onekeyhq/kit/src/background/instance/backgroundApiProxy',
-  () => ({}),
-);
+jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
+  __esModule: true,
+  default: { serviceHyperliquid: { getSymbolMeta: () => mockGetSymbolMeta() } },
+}));
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => ({
   useHyperliquidActions: () => ({
     current: { setPositionTpsl: mockSetPositionTpsl },
@@ -83,13 +99,10 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => ({
   ],
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
-  usePerpsActiveAccountAtom: () => [{ accountAddress: mockAccountAddress }],
+  usePerpsActiveAccountAtom: () => [{ accountAddress: mockActiveOwner }],
 }));
-jest.mock('../../hooks/usePerpsAccountScopedCacheAddress', () => ({
-  usePerpsAccountScopedCacheAddress: () => mockAccountAddress,
-}));
-jest.mock('../../hooks/usePerpsAccountScopedActivePositions', () => ({
-  usePerpsAccountScopedActivePositions: () => [
+const mockUsePositions = function usePositions() {
+  return [
     {
       position: {
         coin: 'ETH',
@@ -98,7 +111,16 @@ jest.mock('../../hooks/usePerpsAccountScopedActivePositions', () => ({
         leverage: { value: 22 },
       },
     },
-  ],
+  ];
+};
+jest.mock('../../hooks/usePerpsAccountScopedCacheAddress', () => ({
+  useIsPerpsAccountSelectionResolved: () => true,
+}));
+jest.mock('../../hooks/usePerpsAccountScopedActivePositions', () => ({
+  usePerpsAccountScopedPositionsState: () => ({
+    activePositions: mockUsePositions(),
+    accountAddress: mockActiveOwner,
+  }),
 }));
 jest.mock('../../hooks/usePerpsMidPrice', () => ({
   usePerpsMidPrice: () => ({ mid: useContext(mockMidPrice) }),
@@ -148,6 +170,68 @@ function modalAtMid(
 describe('position TP/SL confirmation', () => {
   beforeEach(() => {
     mockSetPositionTpsl.mockClear();
+  });
+
+  it('cannot edit the incoming same-coin position after metadata resolves for the outgoing row', async () => {
+    const { useHyperliquidActions } =
+      await import('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/actions');
+    const { ProviderJotaiContextHyperliquid } =
+      await import('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms');
+    const store = createStore();
+    const { result } = renderHook(useHyperliquidActions, {
+      wrapper: ({ children }: PropsWithChildren) => (
+        <ProviderJotaiContextHyperliquid store={store}>
+          {children}
+        </ProviderJotaiContextHyperliquid>
+      ),
+    });
+    const metadata = Promise.withResolvers<{ assetId: number }>();
+    mockGetSymbolMeta.mockReturnValueOnce(metadata.promise);
+    const originalRoute = mockRoute;
+    const row = { coin: 'ETH', szi: '1', entryPx: '1830' } as Parameters<
+      typeof result.current.current.showSetPositionTpslUI
+    >[0]['position'];
+    const navigation = {
+      pushModal: (
+        _route: unknown,
+        { params }: { params: typeof mockRoute },
+      ) => {
+        mockRoute = params;
+      },
+    };
+    try {
+      const pending = result.current.current.showSetPositionTpslUI({
+        position: row,
+        expectedAccountAddress: mockAccountAddress,
+        isMobile: true,
+        onShowDialog: jest.fn(),
+        navigation: navigation as unknown as Parameters<
+          typeof result.current.current.showSetPositionTpslUI
+        >[0]['navigation'],
+      });
+      mockActiveOwner = '0x2222222222222222222222222222222222222222';
+      metadata.resolve({ assetId: 1 });
+      await pending;
+      expect(mockRoute).toMatchObject({
+        coin: 'ETH',
+        expectedAccountAddress: mockAccountAddress,
+      });
+      render(modalAtMid('1830'));
+      const preset = screen.queryByRole('button', { name: '+10%' });
+      if (preset) {
+        fireEvent.click(preset);
+        await act(async () =>
+          fireEvent.click(
+            screen.getByRole('button', { name: 'Confirm Order' }),
+          ),
+        );
+      }
+      expect(mockSetPositionTpsl).not.toHaveBeenCalled();
+      expect(screen.queryByPlaceholderText('TP Price')).toBeNull();
+    } finally {
+      mockActiveOwner = mockAccountAddress;
+      mockRoute = originalRoute;
+    }
   });
 
   it('rechecks the mid when a confirmation is already pending', async () => {

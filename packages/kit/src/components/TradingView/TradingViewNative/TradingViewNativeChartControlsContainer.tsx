@@ -43,6 +43,8 @@ interface ITradingViewNativeChartControlsContainerProps {
   activeIndicatorValues: Set<string>;
   calendarAvailableTimeRange?: ITradingViewChartControlsProps['calendarAvailableTimeRange'];
   compactMobileLayout?: boolean;
+  renderMobileIntervals?: ITradingViewChartControlsProps['renderMobileIntervals'];
+  mobileControlsPaddingHorizontal?: number;
   mobileSettingsControl?: ReactNode;
   enableNativeChartSettings?: boolean;
   enablePreviousClose?: boolean;
@@ -53,6 +55,7 @@ interface ITradingViewNativeChartControlsContainerProps {
   flushDesktopControls?: ITradingViewChartControlsProps['flushDesktopControls'];
   leadingControl?: ITradingViewChartControlsProps['leadingControl'];
   trailingControl?: ITradingViewChartControlsProps['trailingControl'];
+  layoutsControl?: ITradingViewChartControlsProps['layoutsControl'];
   showChartCloseControl?: boolean;
   isFullscreen?: boolean;
   fullscreenHeader?: ReactNode;
@@ -66,6 +69,8 @@ interface ITradingViewNativeChartControlsContainerProps {
     desiredActive: boolean,
   ) => void;
   onIndicatorSettingsPress: () => void;
+  /** Opens Compare; the desktop row shows its button only when set. */
+  onCompareSymbolsPress?: () => void;
   onIndicatorSelectionConfirm: (
     selection: ITradingViewNativeIndicatorSelection,
   ) => void | Promise<void>;
@@ -81,6 +86,8 @@ export const TradingViewNativeChartControlsContainer = memo(
     activeIndicatorValues,
     calendarAvailableTimeRange,
     compactMobileLayout = false,
+    renderMobileIntervals,
+    mobileControlsPaddingHorizontal,
     mobileSettingsControl,
     enableNativeChartSettings = false,
     enablePreviousClose = false,
@@ -91,6 +98,7 @@ export const TradingViewNativeChartControlsContainer = memo(
     flushDesktopControls,
     leadingControl,
     trailingControl,
+    layoutsControl,
     showChartCloseControl = true,
     isFullscreen = false,
     fullscreenHeader,
@@ -101,6 +109,7 @@ export const TradingViewNativeChartControlsContainer = memo(
     onChartClose,
     onIndicatorChange,
     onIndicatorSettingsPress,
+    onCompareSymbolsPress,
     onIndicatorSelectionConfirm,
     onCalendarPanelOpen,
     onCalendarPanelSubmit,
@@ -219,6 +228,8 @@ export const TradingViewNativeChartControlsContainer = memo(
         backgroundColor="$transparent"
         calendarAvailableTimeRange={calendarAvailableTimeRange}
         compactMobileLayout={compactMobileLayout}
+        renderMobileIntervals={renderMobileIntervals}
+        mobileControlsPaddingHorizontal={mobileControlsPaddingHorizontal}
         intervalConfig={intervalConfig}
         activeChartType={activeChartTypeValue}
         activeIndicatorValues={activeIndicatorValues}
@@ -249,6 +260,7 @@ export const TradingViewNativeChartControlsContainer = memo(
         flushDesktopControls={flushDesktopControls}
         leadingControl={leadingControl}
         trailingControl={trailingControl}
+        layoutsControl={layoutsControl}
         chartTimezone={getTradingViewTimezone()}
         isFullscreen={isFullscreen}
         fullscreenHeader={fullscreenHeader}
@@ -259,6 +271,12 @@ export const TradingViewNativeChartControlsContainer = memo(
         rightControl={closeControl ?? mobileSettingsButton}
         rightControlLabel={shouldShowChartCloseControl ? closeLabel : undefined}
         onIntervalChange={onIntervalChange}
+        onCompareSymbolsPress={
+          layoutMode === 'desktop' ? onCompareSymbolsPress : undefined
+        }
+        compareSymbolsTitle={intl.formatMessage({
+          id: ETranslations.market_chart_compare__title,
+        })}
         onIndicatorPress={handleIndicatorPress}
         onShowIndicatorsDialog={showIndicatorsDialog}
         onChartTypeChange={handleChartTypeChange}

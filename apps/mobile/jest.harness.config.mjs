@@ -77,5 +77,6 @@ export default {
     'packages/kit/src/views/ScanQrCode/utils/scanFromURLAsync/index\\.web\\.test\\.ts$',
     'packages/kit/src/views/Swap/hooks/useSwapIncognitoRecipientInput\\.test\\.ts',
     'packages/kit/src/views/Swap/pages/components/SwapReviewDialog\\.test\\.tsx',
+    'packages/kit/src/views/UniversalSearch/components/SearchResultItems/UniversalSearchDappItem\\.test\\.tsx',
   ],
 };

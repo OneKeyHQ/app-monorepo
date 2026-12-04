@@ -7,7 +7,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import type { RefObject } from 'react';
+import type { ReactNode, RefObject } from 'react';
 
 import { IconButton, XStack, YStack } from '@onekeyhq/components';
 import { TabBar } from '@onekeyhq/components/src/composite/TabBar';
@@ -66,6 +66,9 @@ interface IMobileLayoutProps {
   tabsRef?: RefObject<IAppPagerRef | null>;
   isFocused?: boolean;
   nestedPager?: boolean;
+  // Search row rendered at the top of the collapsible header, so it scrolls
+  // away with the banners.
+  searchHeader?: ReactNode;
 }
 
 // Context for dynamic tab bar values so renderTabBar stays stable.
@@ -295,6 +298,7 @@ function MobileLayoutComponent({
   tabsRef,
   isFocused = true,
   nestedPager: _nestedPager = false,
+  searchHeader,
 }: IMobileLayoutProps) {
   const openMarketWatchlistEditDialog = useOpenMarketWatchlistEditDialog();
   const isTokenCacheReady = useIsWatchlistTokenCacheReady();
@@ -380,6 +384,7 @@ function MobileLayoutComponent({
     () => ({
       renderHeader: () => (
         <YStack bg="$bgApp" pointerEvents="box-none" minHeight={1}>
+          {searchHeader}
           {hasHighlightSlot ? (
             <MarketHighlightStrip
               highlight={highlight}
@@ -391,7 +396,7 @@ function MobileLayoutComponent({
         </YStack>
       ),
     }),
-    [hasHighlightSlot, highlight, highlights],
+    [hasHighlightSlot, highlight, highlights, searchHeader],
   );
 
   // Stable renderTabBar — reads dynamic values from context, not props.

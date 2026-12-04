@@ -134,3 +134,26 @@ it('keeps stacked BTC reviews and their edits in their originating route', async
   ]);
   expect(first.result.current.get(decodedTxsInitAtom())).toBe(true);
 });
+
+it('finishes loading and keeps signing unavailable when a revocation cannot be verified', async () => {
+  const tx = {
+    ...sui,
+    networkId: 'evm--1',
+    revokeDelegation: { delegateAddress: '0x1', title: 'Revoke' },
+  };
+  const pending = Promise.withResolvers<IDecodedTx[]>();
+  service.buildDecodedTxs.mockReturnValueOnce(pending.promise);
+  const store = openReview(tx).result.current;
+  await act(async () =>
+    pending.reject(
+      Object.assign(new Error('Unable to parse'), {
+        key: 'feedback.failed_to_parse_transaction',
+      }),
+    ),
+  );
+  expect(store.get(decodedTxsAtom())).toMatchObject({
+    decodedTxs: [],
+    isBuildingDecodedTxs: false,
+  });
+  expect(store.get(decodedTxsInitAtom())).toBe(false);
+});
