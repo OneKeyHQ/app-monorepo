@@ -2,7 +2,7 @@
 // cspell:ignore Financials
 
 import { useEffect } from 'react';
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
@@ -14,16 +14,44 @@ import { Portfolio } from '../components/Portfolio';
 
 import { MobileInformationTabs } from './MobileInformationTabs';
 
+import type { IMarketDetailPagerProps } from './MarketDetailPager';
 import type { useStockFinancials } from '../../StockFinancials/useStockFinancials';
-import type { CollapsibleProps } from 'react-native-collapsible-tab-view';
 
 const mockContainerProps = jest.fn();
 const mockChartMount = jest.fn();
 const mockChartUnmount = jest.fn();
+const mockRegisterScrollContent = jest.fn();
 let mockGtLg = false;
 let mockStockId: string | undefined;
-let mockAccountAddress: string | undefined;
 let mockFinancials: ReturnType<typeof useStockFinancials>;
+
+jest.mock('./MarketDetailScroll', () => ({
+  MarketDetailList: ({
+    data,
+    renderItem,
+    ListEmptyComponent,
+  }: {
+    data: IMarketAccountPortfolioDisplayItem[];
+    renderItem: (info: {
+      item: IMarketAccountPortfolioDisplayItem;
+    }) => ReactNode;
+    ListEmptyComponent: ReactNode;
+  }) => (
+    <div>
+      {data.length > 0
+        ? data.map((item) => (
+            <div key={`${item.networkId}:${item.tokenAddress}`}>
+              {renderItem({ item })}
+            </div>
+          ))
+        : ListEmptyComponent}
+    </div>
+  ),
+}));
+
+jest.mock('react-native-pager-view', () => ({
+  useWebCollapsiblePagerPage: () => null,
+}));
 
 jest.mock('../../StockFinancials/useStockFinancials', () => ({
   useStockFinancials: () => mockFinancials,
@@ -32,14 +60,39 @@ jest.mock('../../StockFinancials/useStockFinancials', () => ({
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
+jest.mock('./MarketDetailPager', () => ({
+  MarketDetailPager: (props: IMarketDetailPagerProps) => {
+    mockContainerProps(props);
+    const headerProps = {
+      tabNames: ['transactions'],
+      focusedTab: { value: 'transactions' } as Parameters<
+        IMarketDetailPagerProps['renderTabBar']
+      >[0]['focusedTab'],
+      onTabPress: jest.fn(),
+    };
+    return (
+      <div data-testid="information-scroll-container">
+        {props.renderHeader()}
+        {props.renderTabBar(headerProps)}
+        {props.children}
+      </div>
+    );
+  },
+}));
 jest.mock('@onekeyhq/components', () => {
   const Box = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
   return {
     DelayedFreeze:
       jest.requireActual<typeof import('react-freeze')>('react-freeze').Freeze,
-    HeaderScrollGestureWrapper: Box,
     XStack: Box,
-    YStack: Box,
+    YStack: ({
+      children,
+      ref,
+    }: {
+      children?: ReactNode;
+      ref?: Ref<HTMLDivElement>;
+    }) => <div ref={ref}>{children}</div>,
+    useScrollContentRegistration: () => mockRegisterScrollContent,
     Stack: Box,
     Skeleton: Box,
     Empty: () => <div>No data</div>,
@@ -57,45 +110,6 @@ jest.mock('@onekeyhq/components', () => {
       <div data-testid={`information-tab-${name ?? ''}`}>{children}</div>
     ),
     TabBar: () => <div data-testid="information-tab-bar" />,
-    Tabs: {
-      Container: (props: CollapsibleProps) => {
-        mockContainerProps(props);
-        const headerProps = {
-          tabNames: ['transactions'],
-          focusedTab: { value: 'transactions' },
-        } as Parameters<NonNullable<CollapsibleProps['renderHeader']>>[0];
-        return (
-          <div data-testid="information-scroll-container">
-            {props.renderHeader?.(headerProps)}
-            {props.renderTabBar?.(headerProps)}
-            {props.children}
-          </div>
-        );
-      },
-
-      ScrollView: Box,
-      FlatList: ({
-        data,
-        renderItem,
-        ListEmptyComponent,
-      }: {
-        data: IMarketAccountPortfolioDisplayItem[];
-        renderItem: (info: {
-          item: IMarketAccountPortfolioDisplayItem;
-        }) => ReactNode;
-        ListEmptyComponent: ReactNode;
-      }) => (
-        <div>
-          {data.length > 0
-            ? data.map((item) => (
-                <div key={`${item.networkId}:${item.tokenAddress}`}>
-                  {renderItem({ item })}
-                </div>
-              ))
-            : ListEmptyComponent}
-        </div>
-      ),
-    },
   };
 });
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
@@ -106,9 +120,6 @@ jest.mock('@onekeyhq/shared/src/utils/networkUtils', () => ({
   __esModule: true,
   default: { isBTCNetwork: () => false },
 }));
-jest.mock('@onekeyhq/kit/src/hooks/useTabContainerWidth', () => ({
-  useTabContainerWidth: () => 390,
-}));
 jest.mock('../../../hooks/useMarketDetailPositionTab', () => ({
   useMarketDetailPositionTab: () => ({
     preferPosition: false,
@@ -117,21 +128,19 @@ jest.mock('../../../hooks/useMarketDetailPositionTab', () => ({
 }));
 let mockNetworkId = 'evm--1';
 let mockTokenAddress = '0xabc';
+let mockIsNativeToken = true;
 jest.mock('../../../hooks/useTokenDetail', () => ({
   useTokenDetail: () => ({
     networkId: mockNetworkId,
     tokenAddress: mockTokenAddress,
-    isNative: true,
+    isNative: mockIsNativeToken,
   }),
-}));
-jest.mock('../hooks/useNetworkAccountAddress', () => ({
-  useNetworkAccountAddress: () => ({ accountAddress: mockAccountAddress }),
 }));
 jest.mock('../hooks/useBottomTabAnalytics', () => ({
   useBottomTabAnalytics: () => ({ handleTabChange: jest.fn() }),
 }));
 jest.mock('../../TokenLiquidityPools', () => ({
-  TokenLiquidityPools: () => null,
+  TokenLiquidityPools: () => <div>Liquidity pools</div>,
 }));
 jest.mock('../components/Holders', () => ({ Holders: () => null }));
 jest.mock('@onekeyhq/kit/src/components/Currency', () => ({
@@ -176,12 +185,31 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockNetworkId = 'evm--1';
   mockTokenAddress = '0xabc';
+  mockIsNativeToken = true;
   mockStockId = undefined;
   mockFinancials = {
     result: undefined,
     isLoading: true,
     retry: jest.fn(),
   };
+});
+
+it('registers Liquidity content directly with the Web pager', () => {
+  mockIsNativeToken = false;
+  const wasNative = platformEnv.isNative;
+  platformEnv.isNative = false;
+  try {
+    render(
+      <MobileInformationTabs renderHeader={() => null} portfolioData={[]} />,
+    );
+
+    const liquidity = screen.getByText('Liquidity pools');
+    expect(mockRegisterScrollContent).toHaveBeenCalledWith(
+      liquidity.parentElement,
+    );
+  } finally {
+    platformEnv.isNative = wasNative;
+  }
 });
 
 describe('stock financials availability', () => {
@@ -206,7 +234,6 @@ describe('stock financials availability', () => {
       <MobileInformationTabs
         detailKind="stock"
         renderHeader={() => null}
-        onScrollEnd={jest.fn()}
         portfolioData={[]}
       />
     );
@@ -312,7 +339,6 @@ describe('stock financials availability', () => {
       <MobileInformationTabs
         detailKind="stock"
         renderHeader={() => <Chart />}
-        onScrollEnd={jest.fn()}
         portfolioData={[]}
       />
     );
@@ -346,7 +372,6 @@ it.each(['address', 'network'] as const)(
     const renderTabs = () => (
       <MobileInformationTabs
         renderHeader={() => <Chart />}
-        onScrollEnd={jest.fn()}
         portfolioData={[]}
       />
     );
@@ -376,10 +401,8 @@ describe('MobileInformationTabs chart fullscreen', () => {
     const renderTabs = (isChartFullscreen: boolean) => (
       <MobileInformationTabs
         freezeContent={isChartFullscreen}
-        containerWidth={390}
         scrollEnabled={!isChartFullscreen}
         renderHeader={() => <Chart />}
-        onScrollEnd={jest.fn()}
         portfolioData={[]}
       />
     );
@@ -390,17 +413,13 @@ describe('MobileInformationTabs chart fullscreen', () => {
 
     await act(async () => rerender(renderTabs(true)));
     expect(mockContainerProps).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        width: 390,
-      }),
+      expect.objectContaining({ scrollEnabled: false }),
     );
     expect(screen.queryByTestId('information-tab-bar')).not.toBeNull();
 
     await act(async () => rerender(renderTabs(false)));
     expect(mockContainerProps).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        width: 390,
-      }),
+      expect.objectContaining({ scrollEnabled: true }),
     );
     expect(screen.queryByTestId('information-tab-bar')).not.toBeNull();
     expect(screen.getByRole('textbox', { name: 'chart viewport' })).toBe(chart);
@@ -420,7 +439,6 @@ it('mounts stock content before the token network resolves and keeps the same ch
     <MobileInformationTabs
       detailKind="stock"
       renderHeader={() => <Chart />}
-      onScrollEnd={jest.fn()}
       portfolioData={[]}
     />
   );
@@ -473,14 +491,12 @@ describe('stock positions', () => {
   beforeEach(() => {
     mockNetworkId = 'sol--101';
     mockStockId = 'NVDA';
-    mockAccountAddress = undefined;
     mockGtLg = false;
     platformEnv.isNative = true;
   });
 
   afterEach(() => {
     mockStockId = undefined;
-    mockAccountAddress = undefined;
     mockGtLg = false;
     platformEnv.isNative = true;
   });
@@ -490,7 +506,6 @@ describe('stock positions', () => {
       <MobileInformationTabs
         detailKind="stock"
         renderHeader={() => null}
-        onScrollEnd={jest.fn()}
         portfolioData={positions}
         hasPortfolioAccount
       />,

@@ -200,6 +200,8 @@ export interface ITradingViewChartControlsProps {
   leadingControl?: ReactNode;
   /** Desktop row only: shown after every other control. */
   trailingControl?: ReactNode;
+  /** Desktop row only: the chart layouts menu, before the chart switch. */
+  layoutsControl?: ReactNode;
   chartMode?: ITradingViewChartMode;
   isChartSwitchDisabled?: boolean;
   onChartSwitch?: () => void;
@@ -285,6 +287,7 @@ export const TradingViewChartControls = memo(
     rightControlLabel,
     leadingControl,
     trailingControl,
+    layoutsControl,
     chartMode,
     isChartSwitchDisabled = false,
     onChartSwitch,
@@ -545,7 +548,10 @@ export const TradingViewChartControls = memo(
       !hasFullscreenControl &&
       !hasHistoryControls &&
       !rightControl &&
-      !(isDesktopLayout && (leadingControl || trailingControl)) &&
+      !(
+        isDesktopLayout &&
+        (leadingControl || trailingControl || layoutsControl)
+      ) &&
       !desktopChartTools &&
       !chartSwitchControl &&
       !desktopFullscreenHeader &&
@@ -696,6 +702,12 @@ export const TradingViewChartControls = memo(
               </XStack>
 
               <XStack gap="$2" alignItems="center" flexShrink={0}>
+                {layoutsControl}
+
+                {layoutsControl && (chartSwitchControl || fullscreenControl) ? (
+                  <ToolbarSeparator />
+                ) : null}
+
                 {chartSwitchControl}
 
                 {chartSwitchControl && fullscreenControl ? (

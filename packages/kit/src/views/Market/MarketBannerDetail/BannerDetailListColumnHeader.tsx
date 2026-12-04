@@ -1,12 +1,13 @@
 import { useIntl } from 'react-intl';
 
 import { Icon, SizableText, XStack } from '@onekeyhq/components';
+import type { IMarketPerpsColumnMode } from '@onekeyhq/kit/src/components/MarketPerpsTokenListItem';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import { MarketTestIDs } from '../testIDs';
 
 export type IBannerDetailSortType = 'asc' | 'desc';
-export type IBannerDetailColumnMode = 'compact' | 'two' | 'three';
+export type IBannerDetailColumnMode = IMarketPerpsColumnMode;
 
 export function resolveBannerDetailColumnMode(
   width: number,

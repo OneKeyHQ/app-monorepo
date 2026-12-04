@@ -24,6 +24,7 @@ import type { ISignedTxPro, IUnsignedTxPro } from '@onekeyhq/core/src/types';
 import { getPrivacyChainRuntimeFailure } from '@onekeyhq/core/src/utils/privacyChainWorkerClient';
 import { getPresetNetworks } from '@onekeyhq/shared/src/config/presetNetworks';
 import {
+  XMR_COINGECKO_ID,
   XMR_DECIMALS,
   XMR_DEFAULT_FEE_PRIORITY,
   XMR_HISTORY_PAGE_SIZE,
@@ -139,10 +140,6 @@ import type {
   IUpdateUnsignedTxParams,
   IValidateGeneralInputParams,
 } from '../../types';
-
-// Token details are synthesized here, so nothing else supplies the id that
-// Market pages and chart history resolve XMR from.
-const XMR_COINGECKO_ID = 'monero';
 
 function toXmrUserFacingError(error: unknown): unknown {
   if (getPrivacyChainRuntimeFailure(error)) {
@@ -275,7 +272,11 @@ export default class Vault extends VaultBase {
   }
 
   override getLocalWalletCapability(): ILocalWalletCapability {
-    return buildXmrLocalWalletCapability(this);
+    return {
+      ...buildXmrLocalWalletCapability(this),
+      getAccountTotalForDisplay: async ({ accountId }) =>
+        (await this.xmrGetBalanceForDisplay(accountId)).totalParsed,
+    };
   }
 
   override async buildAccountAddressDetail(
@@ -985,7 +986,7 @@ export default class Vault extends VaultBase {
 
   // Not enabled is a known zero. Enabled but unreadable (setting up, deleting,
   // rescanning, runtime down) throws, so pages keep the balance they show.
-  private async xmrGetBalanceForDisplay(): Promise<{
+  private async xmrGetBalanceForDisplay(accountId = this.accountId): Promise<{
     total: string;
     totalParsed: string;
     spendable: string;
@@ -995,7 +996,7 @@ export default class Vault extends VaultBase {
     try {
       const capability = this.getLocalWalletCapability();
       const state = await capability.getAccountState({
-        accountId: this.accountId,
+        accountId,
       });
       if (!state.enabled && !state.paused && !state.pendingOperation) {
         return {
@@ -1006,7 +1007,7 @@ export default class Vault extends VaultBase {
         };
       }
       balance = await capability.getAccountBalance({
-        accountId: this.accountId,
+        accountId,
       });
     } catch (error) {
       console.error('[xmr] balance unavailable', { error });

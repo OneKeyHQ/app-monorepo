@@ -20,10 +20,10 @@ import useConfigurableChainSelector from '@onekeyhq/kit/src/views/ChainSelector/
 import { CategoryFilterItem } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/CategoryFilterItem';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { DUST_SWEEP_THRESHOLDS } from '@onekeyhq/shared/types/swap/dustSweep';
 import type { IDustSweepNetwork } from '@onekeyhq/shared/types/swap/dustSweep';
 
 import { useDustSweep } from '../DustSweepProvider';
-import { DUST_SWEEP_THRESHOLDS } from '../utils/candidates';
 
 import type { LayoutChangeEvent } from 'react-native';
 

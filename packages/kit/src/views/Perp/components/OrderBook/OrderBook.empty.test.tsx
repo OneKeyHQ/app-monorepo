@@ -45,6 +45,9 @@ jest.mock('@tamagui/themes', () => ({
 }));
 
 jest.mock('react-native', () => ({
+  Platform:
+    jest.requireActual<typeof import('react-native')>('react-native-web')
+      .Platform,
   Pressable: ({
     children,
     disabled,
@@ -490,6 +493,7 @@ describe('OrderBook mobile display modes', () => {
     const body = view.getByTestId('perp-orderbook-mobile-body');
     const expectRatioAndHeight = () => {
       expect(body.style.height).toBe('148px');
+      expect(body.style.minHeight).toBe('148px');
       expect(view.getByText('B 25%')).toBeTruthy();
       expect(view.getByText('75% S')).toBeTruthy();
     };
