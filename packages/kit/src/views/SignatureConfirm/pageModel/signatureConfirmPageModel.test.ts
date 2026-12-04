@@ -96,6 +96,8 @@ function toInput(fixture: IFixture): ISignatureConfirmPageInput {
     messageFormat,
     // Only an EVM network shows a transaction's raw data, as its vault settings say.
     hasTxData: request.networkId.startsWith('evm--'),
+    // The server names the relay that protects a swap from MEV.
+    hasMevProtection: Boolean(reply.data?.display?.mevProtectionProvider),
   };
 }
 
@@ -701,7 +703,7 @@ const EXPECTED: Record<
       'from',
       'contract 0x82af… [Wrapped Ether, Interacted before]',
     ],
-    more: ['data'],
+    more: ['mev', 'data'],
   },
   // T1.1 Main · Uniswap site swap
   ur_a: {
@@ -713,7 +715,7 @@ const EXPECTED: Record<
       'from',
       'contract 0xa51a… [Uniswap, Interacted before]',
     ],
-    more: ['data'],
+    more: ['mev', 'data'],
   },
   // T1.1 Main · Uniswap site swap
   ur_b: {
@@ -725,7 +727,7 @@ const EXPECTED: Record<
       'from',
       'contract 0x5e32… [Uniswap, Interacted before]',
     ],
-    more: ['data'],
+    more: ['mev', 'data'],
   },
   // T1.1 Main · Uniswap site swap
   ur_c: {
@@ -749,7 +751,7 @@ const EXPECTED: Record<
       'from',
       'contract 0xa51a… [Uniswap, Interacted before]',
     ],
-    more: ['data'],
+    more: ['mev', 'data'],
   },
   // T5.7 Wrap
   wrap: {
@@ -761,7 +763,7 @@ const EXPECTED: Record<
       'from',
       'contract 0x82af… [Wrapped Ether, Interacted before]',
     ],
-    more: ['data'],
+    more: ['mev', 'data'],
   },
   // T2.1 SendTag · XRP with a destination tag
   xrp_tag: {
@@ -1121,6 +1123,19 @@ describe('buildSignatureConfirmPageModel', () => {
     const other = withCoin('0.00203928');
     expect(other.hero).toEqual(['−0.005 USDC', '−0.00203928 SOL']);
     expect(other.rows.filter((row) => row.startsWith('rent'))).toEqual([]);
+  });
+
+  it('folds MEV protection under Show more ahead of the data, and keeps it on the page where nothing folds', () => {
+    expect(page([], { hasMevProtection: true })).toMatchObject({
+      rows: ['network', 'fee', 'from', 'contract 0x3C44…'],
+      more: ['mev', 'data'],
+    });
+    expect(
+      page([], { hasMevProtection: true, isDeviceSigned: true }),
+    ).toMatchObject({
+      rows: ['network', 'fee', 'from', 'contract 0x3C44…', 'mev', 'data'],
+      more: [],
+    });
   });
 
   it('keeps only the nonce under the wallet’s own send, and only when it can change', () => {

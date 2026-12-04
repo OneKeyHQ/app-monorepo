@@ -208,6 +208,8 @@ type IProps = {
   renderNonce?: () => ReactNode;
   // The network fee's own row. It sits in the same place from the skeleton on, so its estimate never starts over.
   renderFee?: () => ReactNode;
+  // MEV protection's row, under Show more.
+  renderMev?: () => ReactNode;
   // What stands in the way of the network itself, under its row: a custom RPC that isn't responding (S5.1).
   renderNetworkNote?: () => ReactNode;
   // What stands in the way of the account, under the From row: a wallet that isn't backed up (S5.2).
@@ -414,6 +416,7 @@ function SignatureConfirmPageBody(props: IProps) {
     renderDetails,
     renderNonce,
     renderFee,
+    renderMev,
     renderNetworkNote,
     renderFromNote,
     onEditApproval,
@@ -925,6 +928,8 @@ function SignatureConfirmPageBody(props: IProps) {
       }
       case 'fee':
         return <YStack key={index}>{renderFee?.()}</YStack>;
+      case 'mev':
+        return <YStack key={index}>{renderMev?.()}</YStack>;
       case 'data':
         return <YStack key={index}>{renderDetails?.()}</YStack>;
       case 'nonce':

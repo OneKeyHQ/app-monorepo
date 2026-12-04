@@ -486,6 +486,39 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
   const callData = networkUtils.isEvmNetwork({ networkId })
     ? (reactiveUnsignedTxs?.[0]?.encodedTx as IEncodedTxEvm | undefined)?.data
     : undefined;
+  // A custom RPC or an external wallet sends the transaction itself, past the protected relay, so the new page claims no
+  // protection for it; until the network's RPC is known, it claims none either. The old header keeps its own rule.
+  const { result: isCustomRpcOn } = usePromiseResult(async () => {
+    if (!isNewLayoutPage) {
+      return false;
+    }
+    const customRpc =
+      await backgroundApiProxy.serviceCustomRpc.getCustomRpcForNetwork(
+        networkId,
+      );
+    return Boolean(customRpc?.rpc && customRpc.enabled);
+  }, [isNewLayoutPage, networkId]);
+  const isSentOutsideRelay =
+    isNewLayoutPage &&
+    (isCustomRpcOn !== false || accountUtils.isExternalAccount({ accountId }));
+  // MEV protection (T2.5): a row under Show more on the new page, the header's badge on today's.
+  const mevProtectionProvider = useMemo(
+    () =>
+      getTxConfirmMevProtectionProvider({
+        decodedTxs,
+        unsignedTxs,
+        effectiveFeePayer,
+        txFeeInfoInit,
+        isSentOutsideRelay,
+      }),
+    [
+      decodedTxs,
+      unsignedTxs,
+      effectiveFeePayer,
+      txFeeInfoInit,
+      isSentOutsideRelay,
+    ],
+  );
   const parsedPageModel = useMemo(() => {
     const decodedTx = decodedTxs?.[0];
     if (!isNewLayoutPage || !decodedTx) {
@@ -508,6 +541,7 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
       callData,
       isNonceEditable,
       hasTxData,
+      hasMevProtection: Boolean(mevProtectionProvider),
       isDeviceSigned:
         accountUtils.isHwAccount({ accountId }) ||
         accountUtils.isQrAccount({ accountId }),
@@ -522,6 +556,7 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
     hasTxData,
     isNewLayoutPage,
     isNonceEditable,
+    mevProtectionProvider,
     networkId,
     callData,
     sourceInfo?.origin,
@@ -777,39 +812,6 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
   );
   const isApprovalAmountShown = Boolean(
     isApprovalChoicesOpen && editedApproval,
-  );
-  // A custom RPC or an external wallet sends the transaction itself, past the protected relay, so the new page claims no
-  // protection for it; until the network's RPC is known, it claims none either. The old header keeps its own rule.
-  const { result: isCustomRpcOn } = usePromiseResult(async () => {
-    if (!isNewLayoutPage) {
-      return false;
-    }
-    const customRpc =
-      await backgroundApiProxy.serviceCustomRpc.getCustomRpcForNetwork(
-        networkId,
-      );
-    return Boolean(customRpc?.rpc && customRpc.enabled);
-  }, [isNewLayoutPage, networkId]);
-  const isSentOutsideRelay =
-    isNewLayoutPage &&
-    (isCustomRpcOn !== false || accountUtils.isExternalAccount({ accountId }));
-  // MEV protection's ⓘ opens what it is in place on a phone (T2.5); a wider screen floats it by the row.
-  const mevProtectionProvider = useMemo(
-    () =>
-      getTxConfirmMevProtectionProvider({
-        decodedTxs,
-        unsignedTxs,
-        effectiveFeePayer,
-        txFeeInfoInit,
-        isSentOutsideRelay,
-      }),
-    [
-      decodedTxs,
-      unsignedTxs,
-      effectiveFeePayer,
-      txFeeInfoInit,
-      isSentOutsideRelay,
-    ],
   );
   // Show more's Data › opens the raw data in place (S7.2), its copy in the header a frame ahead.
   const {
@@ -1150,9 +1152,10 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
                   gasAccountScenario={gasAccountScenario}
                   onOpenChoices={openFeeChoices}
                 />
-                {/* MEV protection is how the fee's transaction is sent, so it sits under the fee (T2.5). */}
-                <TxMevProtectionRow provider={mevProtectionProvider} />
               </>
+            )}
+            renderMev={() => (
+              <TxMevProtectionRow provider={mevProtectionProvider} />
             )}
           />
         ) : (

@@ -131,6 +131,8 @@ export type ISignatureConfirmPageRow =
   | { kind: 'operation'; label: string; value: string }
   // What a multisig sends of the network's own coin, in its smallest unit (T5.12).
   | { kind: 'nativeValue'; value: string }
+  // How the transaction is sent: through a relay that keeps it from being front-run (MEV protection, T2.5).
+  | { kind: 'mev' }
   | { kind: 'data' }
   // The nonce alone, for a request whose data isn't worth a look.
   | { kind: 'nonce' }
@@ -182,6 +184,8 @@ export type ISignatureConfirmPageInput = {
   isNonceEditable?: boolean;
   // Transaction only: the network shows the transaction's raw data (Data ›).
   hasTxData?: boolean;
+  // Transaction only: it goes out through the relay that protects it from MEV.
+  hasMevProtection?: boolean;
   // The account signs on a device (a hardware or QR wallet) whose screen is checked against the page: nothing it may ask
   // to check is folded under Show more (S6.1).
   isDeviceSigned?: boolean;
@@ -758,9 +762,9 @@ export function buildSignatureConfirmPageModel(
   // What is on the page and what folds under Show more, the same for every request. On the page: the frame (network, fee,
   // rent, from), what happens (the hero, how long an approval or an order lasts) and everyone the request deals with (its
   // parties, the contracts the server lists, anything flagged). Under Show more: how it is done (the token ID, the method,
-  // other times, the raw data and nonce, a described message). A request about an account or code itself keeps its
-  // details on the page, and one a device must confirm keeps everything there; the wallet's own sends and revokes have
-  // nothing to fold but a nonce to change.
+  // other times, how it is sent, the raw data and nonce, a described message). A request about an account or code itself
+  // keeps its details on the page, and one a device must confirm keeps everything there; the wallet's own sends and
+  // revokes have nothing to fold but a nonce to change.
   const isWalletOwn = !input.origin;
   const isWalletOwnSimple =
     isTransaction &&
@@ -815,6 +819,10 @@ export function buildSignatureConfirmPageModel(
     ...details,
   ];
   if (isTransaction) {
+    // MEV protection is how the transaction is sent, which changes neither what it costs nor what it does.
+    if (input.hasMevProtection) {
+      more.push({ kind: 'mev' });
+    }
     // The row holds the nonce and Data ›; a network with neither (Solana, Tron…) leaves nothing to fold under it.
     if (input.hasTxData || input.isNonceEditable) {
       more.push({ kind: 'data' });
