@@ -206,7 +206,7 @@ export const sanitizeSensitiveNavigationBreadcrumb = <
 const SEARCH_INPUT_QUERY_PARAM_REGEXP =
   /([?&](?:keyword|keywords|query)=)[^&#]*/gi;
 
-const redactSearchInputFromRequestBreadcrumb = <
+export const redactSearchInputFromRequestBreadcrumb = <
   T extends { data?: Record<string, unknown> },
 >(
   breadcrumb: T,
