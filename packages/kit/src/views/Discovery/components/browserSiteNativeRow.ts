@@ -4,6 +4,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import type {
   IdentityRow,
+  IdentityRowStyle,
   NativeListTheme,
   RowModel,
   TrailingAccessory,
@@ -60,6 +61,7 @@ export function buildBrowserSiteRow({
   editing,
   leadingAction,
   trailing,
+  trailingStyle,
   testID,
   height = BROWSER_SITE_ROW_HEIGHT,
 }: {
@@ -72,6 +74,7 @@ export function buildBrowserSiteRow({
   editing: boolean;
   leadingAction?: IdentityRow['leadingAction'];
   trailing?: readonly TrailingAccessory[];
+  trailingStyle?: Pick<IdentityRowStyle, 'trailingDirection' | 'trailingGap'>;
   testID?: string;
   height?: number;
 }): IdentityRow {
@@ -123,6 +126,7 @@ export function buildBrowserSiteRow({
       image: { cornerRadius: ICON_RADIUS },
       // ListItem.Text stacks the two lines with no gap.
       lineGap: 0,
+      ...(editing ? trailingStyle : undefined),
       title: {
         fontSize: 16,
         lineHeight: 24 + PX,

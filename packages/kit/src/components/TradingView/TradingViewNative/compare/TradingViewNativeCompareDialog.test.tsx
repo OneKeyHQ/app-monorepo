@@ -24,11 +24,17 @@ jest.mock('@onekeyhq/components', () => {
     jest.requireActual<typeof import('react')>('react');
   const Box = ({
     children,
+    'aria-pressed': pressed,
+    onHoverIn,
+    onHoverOut,
     onPress,
     role,
     testID,
   }: {
     children?: ReactNode;
+    'aria-pressed'?: boolean;
+    onHoverIn?: () => void;
+    onHoverOut?: () => void;
     onPress?: () => void;
     role?: string;
     testID?: string;
@@ -36,9 +42,12 @@ jest.mock('@onekeyhq/components', () => {
     onPress ? (
       <div
         data-testid={testID}
+        aria-pressed={pressed}
         role="button"
         tabIndex={0}
         onClick={onPress}
+        onMouseEnter={onHoverIn}
+        onMouseLeave={onHoverOut}
         onKeyDown={onPress}
       >
         {children}
@@ -55,9 +64,35 @@ jest.mock('@onekeyhq/components', () => {
         return {};
       },
     },
-    IconButton: () => null,
-    ScrollView: ({ children }: { children?: ReactNode }) => (
-      <div>{children}</div>
+    IconButton: Box,
+    Notice: ({ title }: { title: string }) => <div>{title}</div>,
+    ListView: <T,>({
+      data,
+      renderItem,
+      keyExtractor,
+      onScroll,
+    }: {
+      data: T[];
+      onScroll: (event: {
+        nativeEvent: { contentOffset: { y: number } };
+      }) => void;
+      renderItem: (info: { item: T }) => ReactNode;
+      keyExtractor: (item: T) => string;
+    }) => (
+      <div
+        data-testid="results"
+        onScroll={(event) =>
+          onScroll({
+            nativeEvent: {
+              contentOffset: { y: event.currentTarget.scrollTop },
+            },
+          })
+        }
+      >
+        {data.map((item) => (
+          <div key={keyExtractor(item)}>{renderItem({ item })}</div>
+        ))}
+      </div>
     ),
     SearchBar: ({
       onKeyPress,
@@ -114,6 +149,76 @@ function candidate(coin: string): ITradingViewNativeCompareSymbolCandidate {
     symbol: `${coin}USDC`,
   };
 }
+
+it('clears the hovered row on pointer exit and supports explicit keyboard selection', async () => {
+  const eth = candidate('ETH');
+  const sol = candidate('SOL');
+  const onAdd = jest.fn();
+  showTradingViewNativeCompareDialog({
+    mainSourceKey: 'main',
+    maxSymbols: 6,
+    onAdd,
+    onRemove: jest.fn(),
+    provider: {
+      getDefaultSymbols: async () => [eth, sol],
+      searchSymbols: async () => [],
+    },
+    symbols: [],
+    title: 'Compare',
+  });
+  await act(async () => {
+    render(<>{mockDialogContent}</>);
+  });
+  const modes = () =>
+    screen.queryAllByTestId(/^trading-view-native-compare-mode-/);
+  const row = screen.getByTestId(
+    `trading-view-native-compare-option-${sol.key}`,
+  );
+  expect(modes()).toHaveLength(0);
+  fireEvent.mouseEnter(row);
+  expect(modes()).toHaveLength(3);
+  expect(modes().every((mode) => row.contains(mode))).toBe(true);
+  fireEvent.mouseLeave(row);
+  expect(modes()).toHaveLength(0);
+
+  const field = screen.getByTestId('search');
+  fireEvent.keyDown(field, { key: 'ArrowDown' });
+  fireEvent.keyDown(field, { key: 'Enter' });
+  expect(onAdd).toHaveBeenCalledWith(eth, 'percent');
+  expect(modes()).toHaveLength(0);
+});
+
+it('does not submit an implicit first result after it scrolls out of view', async () => {
+  const items = Array.from({ length: 30 }, (_, i) => candidate(String(i)));
+  const onAdd = jest.fn();
+  showTradingViewNativeCompareDialog({
+    mainSourceKey: 'main',
+    maxSymbols: 6,
+    onAdd,
+    onRemove: jest.fn(),
+    provider: {
+      getDefaultSymbols: async () => [],
+      searchSymbols: async () => items,
+    },
+    symbols: [],
+    title: 'Compare',
+  });
+  await act(async () => {
+    render(<>{mockDialogContent}</>);
+  });
+  const field = screen.getByTestId('search');
+  fireEvent.change(field, { target: { value: 'USDC' } });
+  const row = await screen.findByTestId(
+    `trading-view-native-compare-option-${items[10].key}`,
+  );
+  fireEvent.scroll(screen.getByTestId('results'), {
+    target: { scrollTop: 580 },
+  });
+  fireEvent.mouseEnter(row);
+  fireEvent.mouseLeave(row);
+  fireEvent.keyDown(field, { key: 'Enter' });
+  expect(onAdd).not.toHaveBeenCalled();
+});
 
 it('adds on Enter only from the results of what the field shows', async () => {
   const searches = new Map<
@@ -176,6 +281,10 @@ it('searches one category before the provider cuts its results', async () => {
         resolvers.push(resolve);
       }),
   );
+  const spot = { ...candidate('PURR'), categoryId: 'spot' };
+  const getDefaultSymbols = jest.fn(async (categoryId?: string) =>
+    categoryId === 'spot' ? [spot] : [candidate('ETH')],
+  );
   showTradingViewNativeCompareDialog({
     mainSourceKey: 'hyperliquid:mainnet:BTC',
     maxSymbols: 6,
@@ -186,7 +295,7 @@ it('searches one category before the provider cuts its results', async () => {
         { id: 'perp', label: 'Perp' },
         { id: 'spot', label: 'Spot' },
       ],
-      getDefaultSymbols: async () => [],
+      getDefaultSymbols,
       searchSymbols,
     },
     symbols: [],
@@ -195,6 +304,18 @@ it('searches one category before the provider cuts its results', async () => {
   await act(async () => {
     render(<>{mockDialogContent}</>);
   });
+  const spotTab = screen.getByTestId(
+    'trading-view-native-compare-category-spot',
+  );
+  fireEvent.click(spotTab);
+  await screen.findByTestId(
+    'trading-view-native-compare-option-hyperliquid:mainnet:PURR',
+  );
+  expect(getDefaultSymbols).toHaveBeenLastCalledWith('spot');
+  expect(spotTab.getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(
+    screen.getByTestId('trading-view-native-compare-category-__all__'),
+  );
   fireEvent.change(screen.getByTestId('search'), {
     target: { value: 'usdc' },
   });
@@ -218,4 +339,102 @@ it('searches one category before the provider cuts its results', async () => {
       'trading-view-native-compare-option-hyperliquid:mainnet:PURR',
     ),
   ).toBeTruthy();
+  fireEvent.change(screen.getByTestId('search'), { target: { value: '' } });
+  await waitFor(() =>
+    expect(getDefaultSymbols).toHaveBeenLastCalledWith('spot'),
+  );
+  expect(spotTab.getAttribute('aria-pressed')).toBe('true');
+});
+
+it('groups added symbols by market and drops the section after its last removal', async () => {
+  const perp = { ...candidate('ETH'), categoryId: 'perp' };
+  const spot = { ...candidate('@17'), symbol: 'ETH/USDC', categoryId: 'spot' };
+  const onRemove = jest.fn();
+  showTradingViewNativeCompareDialog({
+    mainSourceKey: 'main',
+    maxSymbols: 2,
+    onAdd: jest.fn(),
+    onRemove,
+    provider: {
+      categories: [
+        { id: 'perp', label: 'Perp' },
+        { id: 'spot', label: 'Spot' },
+      ],
+      getDefaultSymbols: async () => [perp, spot],
+      searchSymbols: async () => [],
+    },
+    symbols: [perp, spot].map((item) => ({
+      ...item,
+      mode: 'percent',
+      color: 'blue',
+    })),
+    title: 'Compare',
+  });
+  await act(async () => {
+    render(<>{mockDialogContent}</>);
+  });
+  const limitMessage = 'market_chart_compare_limit__msg';
+  expect(screen.getByText(limitMessage)).toBeTruthy();
+  for (const item of [perp, spot]) {
+    fireEvent.click(
+      screen.getByTestId(
+        `trading-view-native-compare-category-${item.categoryId}`,
+      ),
+    );
+    await screen.findByText('added');
+    const entries = Array.from(screen.getByTestId('results').children);
+    expect(entries.map((entry) => entry.textContent)).toEqual([
+      'added',
+      item.symbol,
+      item.categoryId === 'perp' ? 'Perp' : 'Spot',
+      item.symbol,
+    ]);
+    fireEvent.click(
+      screen.getAllByTestId(
+        `trading-view-native-compare-remove-${item.key}`,
+      )[0],
+    );
+    expect(onRemove).toHaveBeenLastCalledWith(item.key);
+    expect(screen.queryByText(limitMessage)).toBeNull();
+    expect(screen.queryByText('added')).toBeNull();
+    expect(screen.getByText(item.symbol)).toBeTruthy();
+  }
+});
+
+it('lists every ticker under All, including popular and already added symbols', async () => {
+  const items = Array.from({ length: 60 }, (_, n) => candidate(`T${n}`));
+  const spot = { ...candidate('@17'), symbol: 'SOL/USDC', categoryId: 'spot' };
+  showTradingViewNativeCompareDialog({
+    mainSourceKey: 'main',
+    maxSymbols: 6,
+    onAdd: jest.fn(),
+    onRemove: jest.fn(),
+    provider: {
+      defaultListTitle: 'Popular',
+      getDefaultSymbols: async () => [...items, spot],
+      searchSymbols: async () => [],
+    },
+    symbols: [{ ...items[0], mode: 'percent', color: 'blue' }],
+    title: 'Compare',
+  });
+  await act(async () => {
+    render(<>{mockDialogContent}</>);
+  });
+  const titles = Array.from(screen.getByTestId('results').children);
+  const allStart = titles.findIndex(
+    (entry) => entry.textContent === 'global.all',
+  );
+  const popularStart = titles.findIndex(
+    (entry) => entry.textContent === 'Popular',
+  );
+  expect(popularStart).toBeGreaterThan(0);
+  expect(allStart).toBeGreaterThan(popularStart);
+  const all = titles.slice(allStart + 1);
+  expect(all).toHaveLength(61);
+  const keys = all.map((entry) =>
+    entry.querySelector('[data-testid]')?.getAttribute('data-testid'),
+  );
+  expect(new Set(keys).size).toBe(61);
+  expect(keys).toContain(`trading-view-native-compare-option-${spot.key}`);
+  expect(keys).toContain(`trading-view-native-compare-option-${items[0].key}`);
 });
