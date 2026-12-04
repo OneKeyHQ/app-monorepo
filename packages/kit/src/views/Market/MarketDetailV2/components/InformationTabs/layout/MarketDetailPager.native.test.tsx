@@ -5,10 +5,18 @@ import type { PropsWithChildren } from 'react';
 
 import { act, fireEvent, render } from '@testing-library/react';
 
-import { MarketDetailNativePageContext } from './MarketDetailNativeContext';
-import { MarketDetailPager } from './MarketDetailPager.ios';
+import { AppPager } from '@onekeyhq/kit/src/components/AppPager';
+import { AppPagerPageContext } from '@onekeyhq/kit/src/components/AppPager/context';
+
+import { MarketDetailPager } from './MarketDetailPager';
 
 import type { IMarketDetailPagerProps } from './MarketDetailPager';
+
+jest.mock('@onekeyhq/kit/src/components/AppPager', () =>
+  jest.requireActual<
+    typeof import('@onekeyhq/kit/src/components/AppPager/index.native')
+  >('@onekeyhq/kit/src/components/AppPager/index.native'),
+);
 
 const mockLayouts: Record<
   string,
@@ -18,6 +26,10 @@ const mockLayouts: Record<
 > = {};
 jest.mock('@onekeyhq/components', () => ({
   useTheme: () => ({ bgApp: { val: '#000' } }),
+}));
+jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
+  __esModule: true,
+  default: { isNative: true, isNativeAndroid: true },
 }));
 jest.mock('react-native', () => ({
   View: ({
@@ -52,11 +64,13 @@ jest.mock('react-native-pager-view', () => {
           onPageSelected,
           style,
           headerHeight,
+          stickyHeaderHeight,
           stickyHeaderHeights,
           nativeSmoothHeaderScrollEnabled,
         }: PropsWithChildren<{
           style: { opacity: number };
           headerHeight: number;
+          stickyHeaderHeight: number;
           stickyHeaderHeights?: readonly number[];
           nativeSmoothHeaderScrollEnabled: boolean;
           header: React.ReactNode;
@@ -78,6 +92,7 @@ jest.mock('react-native-pager-view', () => {
             data-testid="native-pager"
             style={style}
             data-header-height={headerHeight}
+            data-sticky-header-height={stickyHeaderHeight}
             data-sticky-header-heights={stickyHeaderHeights?.join(',')}
             data-smooth={nativeSmoothHeaderScrollEnabled}
           >
@@ -88,11 +103,81 @@ jest.mock('react-native-pager-view', () => {
         );
       },
     ),
+    NativeScroller: ({
+      children,
+      pagerScrollKey,
+    }: PropsWithChildren<{ pagerScrollKey: string }>) => (
+      <div data-testid={`scroller-${pagerScrollKey}`}>{children}</div>
+    ),
   };
 });
 
+it.each([
+  [undefined, 44],
+  [52, 52],
+])(
+  'shows a native-only tab bar with height %s after viewport layout',
+  (height, expectedHeight) => {
+    const { getByTestId } = render(
+      <AppPager
+        testID="native-only"
+        pages={[
+          { key: 'overview', name: 'Overview', children: <span>Content</span> },
+        ]}
+        nativeTabBar={{
+          items: [{ key: 'overview', title: 'Overview' }],
+          style: { height },
+        }}
+      />,
+    );
+
+    act(() =>
+      mockLayouts['native-only-container']({
+        nativeEvent: { layout: { width: 402, height: 630 } },
+      }),
+    );
+    const pager = getByTestId('native-pager');
+    expect(pager.style.opacity).toBe('1');
+    expect(pager.dataset.stickyHeaderHeight).toBe(String(expectedHeight));
+  },
+);
+
+it('places the subheader inside the focused page scroller', () => {
+  const { getByTestId, getByText } = render(
+    <AppPager
+      testID="subheader-pager"
+      pages={[
+        {
+          key: 'overview',
+          name: 'Overview',
+          children: <span>Overview content</span>,
+        },
+        {
+          key: 'position',
+          name: 'Position',
+          children: <span>Position content</span>,
+        },
+      ]}
+      renderTabBar={({ onTabPress }) => (
+        <button type="button" onClick={() => onTabPress('Position')}>
+          Position
+        </button>
+      )}
+      renderSubHeader={() => <span>Subheader</span>}
+    />,
+  );
+
+  expect(
+    getByTestId('scroller-overview').contains(getByText('Subheader')),
+  ).toBe(true);
+  fireEvent.click(getByText('Position'));
+  expect(
+    getByTestId('scroller-position').contains(getByText('Subheader')),
+  ).toBe(true);
+});
+
 function Page({ name }: { name: string }) {
-  const page = useContext(MarketDetailNativePageContext);
+  const page = useContext(AppPagerPageContext);
   const [value, setValue] = useState(0);
   return (
     <button
@@ -253,25 +338,27 @@ it.each(['Overview', 'Financials', 'Position'])(
   },
 );
 
-it('shows known header geometry before measurement and enables list ownership only after layout', () => {
+it('shows known header geometry and only forwards Android header gestures when laid out and unlocked', () => {
   function Tab({ children }: PropsWithChildren<{ name: string }>) {
     return children;
   }
-  const { getByTestId } = render(
+  const renderPager = (scrollEnabled: boolean) => (
     <MarketDetailPager
       initialHeaderHeight={454}
       initialStickyHeaderHeight={45}
       renderHeader={() => <div data-testid="early-header">Price</div>}
       renderTabBar={() => <div>Overview</div>}
       onTabChange={jest.fn()}
+      scrollEnabled={scrollEnabled}
     >
       {[
         <Tab key="overview" name="Overview">
           Body
         </Tab>,
       ]}
-    </MarketDetailPager>,
+    </MarketDetailPager>
   );
+  const { getByTestId, rerender } = render(renderPager(true));
   const header = getByTestId('early-header');
   const pager = getByTestId('native-pager');
   expect(pager.style.opacity).toBe('1');
@@ -286,6 +373,15 @@ it('shows known header geometry before measurement and enables list ownership on
       mockLayouts[id]({ nativeEvent: { layout: { width: 402, height } } });
     }
   });
+  expect(pager.dataset.smooth).toBe('true');
+  expect(getByTestId('early-header')).toBe(header);
+
+  rerender(renderPager(false));
+  expect(pager.dataset.smooth).toBe('false');
+  expect(pager.style.opacity).toBe('1');
+  expect(getByTestId('early-header')).toBe(header);
+
+  rerender(renderPager(true));
   expect(pager.dataset.smooth).toBe('true');
   expect(getByTestId('early-header')).toBe(header);
 });
