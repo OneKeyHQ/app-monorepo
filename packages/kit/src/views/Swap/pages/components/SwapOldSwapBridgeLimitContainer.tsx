@@ -64,6 +64,7 @@ interface ISwapOldSwapBridgeLimitContainerProps {
   quoteResult?: IFetchQuoteResult;
   quoteLoading: boolean;
   quoteEventFetching: boolean;
+  hasXmrQuoteAddresses: boolean;
   swapTypeSwitch: ESwapTabSwitchType;
   routeSwapType?: ESwapTabSwitchType;
   alerts: {
@@ -104,6 +105,7 @@ const SwapOldSwapBridgeLimitContainer = ({
   quoteResult,
   quoteLoading,
   quoteEventFetching,
+  hasXmrQuoteAddresses,
   swapTypeSwitch,
   routeSwapType,
   alerts,
@@ -325,7 +327,10 @@ const SwapOldSwapBridgeLimitContainer = ({
             {thirdPartyNotice}
           </YStack>
           <YStack p="$5" flexBasis="50%">
-            <SwapProviderListPanel refreshAction={refreshAction} />
+            <SwapProviderListPanel
+              refreshAction={refreshAction}
+              hasXmrQuoteAddresses={hasXmrQuoteAddresses}
+            />
           </YStack>
         </XStack>
       </ScrollView>

@@ -271,6 +271,7 @@ it.each<{
     };
     mockFromAddressInfo = {
       ...mockFromAddressInfo,
+      address: `4${'aB'.repeat(47)}`,
       networkId: xmrToken.networkId,
     };
     store.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
@@ -318,6 +319,38 @@ it.each<{
     });
     expect(result.current.label).toBe(label);
     expect(result.current.disabled).toBe(disabled);
+  },
+);
+
+it.each([
+  { address: undefined, expectedLoading: false },
+  { address: 'invalid-receiving-address', expectedLoading: false },
+  { address: `4${'aB'.repeat(47)}`, expectedLoading: true },
+])(
+  'waits for a quote only when the XMR receiving address is usable ($expectedLoading)',
+  ({ address, expectedLoading }) => {
+    const { store, Wrapper } = createWrapper();
+    const xmrToken: ISwapToken = {
+      networkId: 'xmr--0',
+      contractAddress: '',
+      isNative: true,
+      decimals: 12,
+      symbol: 'XMR',
+    };
+    mockToAddressInfo = {
+      ...mockToAddressInfo,
+      address,
+      networkId: xmrToken.networkId,
+    };
+    store.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
+    store.set(swapSelectToTokenAtom(), xmrToken);
+    store.set(swapFromTokenAmountAtom(), { value: '1', isInput: true });
+
+    const { result } = renderHook(() => useSwapActionState(), {
+      wrapper: Wrapper,
+    });
+    expect(result.current.isQuoteActionLoading).toBe(expectedLoading);
+    expect(result.current.disabled).toBe(true);
   },
 );
 

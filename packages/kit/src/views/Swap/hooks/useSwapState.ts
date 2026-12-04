@@ -71,6 +71,7 @@ import {
   SWAP_INCOGNITO_QUOTE_PROVIDER_COUNT_CAP,
   getSwapQuoteEventProgressTotalCount,
   getSwapQuoteProgressState,
+  hasRequiredXmrQuoteAddresses,
   hasSwapQuoteEventTotalCount,
   isSwapNoProviderSupportsTrade,
   isSwapOrBridgeQuoteType,
@@ -742,6 +743,14 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
     quoteActionLock.actionLock &&
     !quoteEventTotalCount.eventId,
   );
+  const hasXmrQuoteAddresses = hasRequiredXmrQuoteAddresses({
+    swapType: swapTypeSwitchValue,
+    fromNetworkId: fromToken?.networkId,
+    toNetworkId: toToken?.networkId,
+    fromAccountId: swapFromAddressInfo.accountInfo?.account?.id,
+    fromAddress: swapFromAddressInfo.address,
+    toAddress: swapToAddressInfo.address,
+  });
   const isQuoteRequestLoading = Boolean(
     shouldShowSwapQuoteRequestLoading({
       swapType: swapTypeSwitchValue,
@@ -757,6 +766,7 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
       !quoteResultNoMatchDebounce),
   );
   const isQuoteActionLoading = Boolean(
+    hasXmrQuoteAddresses &&
     !noConnectWallet &&
     !xmrFeeInsufficient &&
     !hasError &&
@@ -766,6 +776,7 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
   );
   const shouldOfferQuoteRefreshAction =
     canRefreshQuoteFromAction &&
+    hasXmrQuoteAddresses &&
     !xmrFeeInsufficient &&
     !isQuoteActionLoading &&
     !noProviderSupportsTrade;
@@ -791,7 +802,11 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
       ),
       isAddressInfoReady: swapFromAddressInfo.isAddressInfoReady,
     });
-    if (!swapFromAddressInfo.address || quoteInputAmountNoMatch) {
+    if (
+      !swapFromAddressInfo.address ||
+      quoteInputAmountNoMatch ||
+      !hasXmrQuoteAddresses
+    ) {
       infoRes.disable = true;
     }
     if (
@@ -1009,6 +1024,7 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
     quoteCurrentSelect,
     alerts.states,
     noConnectWallet,
+    hasXmrQuoteAddresses,
     intl,
     swapFromAddressInfo.address,
     swapFromAddressInfo.isAddressInfoReady,

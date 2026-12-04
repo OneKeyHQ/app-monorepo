@@ -69,6 +69,7 @@ interface ISwapSwapMbContainerProps {
   quoteResult?: IFetchQuoteResult;
   quoteLoading: boolean;
   quoteEventFetching: boolean;
+  hasXmrQuoteAddresses: boolean;
   alerts: {
     states: ISwapAlertState[];
     quoteId: string;
@@ -110,6 +111,7 @@ const SwapSwapMbContainer = ({
   quoteResult,
   quoteLoading,
   quoteEventFetching,
+  hasXmrQuoteAddresses,
   alerts,
   onTokenPress,
   onSelectRecentTokenPairs,
@@ -267,7 +269,11 @@ const SwapSwapMbContainer = ({
                 transition="quick"
                 animateOnly={ANIMATE_ONLY_OPACITY}
               >
-                <SwapProviderListPanel compact refreshAction={refreshAction} />
+                <SwapProviderListPanel
+                  compact
+                  refreshAction={refreshAction}
+                  hasXmrQuoteAddresses={hasXmrQuoteAddresses}
+                />
               </YStack>
             </YStack>
           </XStack>

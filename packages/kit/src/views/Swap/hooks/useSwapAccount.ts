@@ -13,6 +13,12 @@ import {
   useSettingsAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { IAccountDeriveTypes } from '@onekeyhq/kit-bg/src/vaults/types';
+import { IMPL_XMR } from '@onekeyhq/shared/src/engine/engineConsts';
+import {
+  EAppEventBusNames,
+  type IAppEventBusPayload,
+  appEventBus,
+} from '@onekeyhq/shared/src/eventBus/appEventBus';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ETabRoutes } from '@onekeyhq/shared/src/routes';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
@@ -512,6 +518,44 @@ export function useSwapAddressInfo(
     stockFromAccountRefresh?.scopeKey === targetNetworkAccountResolveKey
       ? stockFromAccountRefresh.revision
       : undefined;
+  const xmrAccountResolveKey = isXmrSwapNetwork(tokenNetworkId)
+    ? targetNetworkAccountResolveKey
+    : undefined;
+  const [xmrAccountRefresh, setXmrAccountRefresh] = useState<{
+    key: string;
+    revision: number;
+  }>();
+  const xmrAccountRefreshRevision =
+    xmrAccountRefresh?.key === xmrAccountResolveKey
+      ? xmrAccountRefresh?.revision
+      : undefined;
+  const walletId = activeAccount.wallet?.id;
+  const indexedAccountId = activeAccount.indexedAccount?.id;
+  useEffect(() => {
+    if (!xmrAccountResolveKey || !walletId || !indexedAccountId) return;
+    const onAccountsAdded = (
+      event: IAppEventBusPayload[EAppEventBusNames.AddDBAccountsToWallet],
+    ) => {
+      if (
+        event.walletId === walletId &&
+        event.accounts.some(
+          (account) =>
+            account.impl === IMPL_XMR &&
+            account.indexedAccountId === indexedAccountId,
+        )
+      ) {
+        // Creating the XMR address leaves the selected source account unchanged.
+        setXmrAccountRefresh((previous) => ({
+          key: xmrAccountResolveKey,
+          revision: (previous?.revision ?? 0) + 1,
+        }));
+      }
+    };
+    appEventBus.on(EAppEventBusNames.AddDBAccountsToWallet, onAccountsAdded);
+    return () => {
+      appEventBus.off(EAppEventBusNames.AddDBAccountsToWallet, onAccountsAdded);
+    };
+  }, [indexedAccountId, walletId, xmrAccountResolveKey]);
 
   const isAddressInfoReady = useMemo(() => {
     if (!activeAccount.ready) {
@@ -558,9 +602,7 @@ export function useSwapAddressInfo(
         const { account: targetAccount, deriveType: targetDeriveType } =
           await resolveSwapTargetNetworkAccountOnce({
             // Join matching trade consumers even if the original lookup is still pending.
-            key: retryRevision
-              ? `${targetNetworkAccountResolveKey}|retry:${retryRevision}`
-              : targetNetworkAccountResolveKey,
+            key: `${targetNetworkAccountResolveKey}|${retryRevision ?? 0}|${xmrAccountRefreshRevision ?? 0}`,
             resolve: () =>
               resolveSwapNetworkAccount({
                 accountId: activeAccount.account?.id,
@@ -600,6 +642,7 @@ export function useSwapAddressInfo(
     shouldResolveTargetNetworkAccount,
     targetNetworkAccountResolveKey,
     tokenNetworkId,
+    xmrAccountRefreshRevision,
   ]);
 
   const [swapToAnotherAccountAddressAtom] =

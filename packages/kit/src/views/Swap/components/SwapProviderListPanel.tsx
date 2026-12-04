@@ -72,6 +72,7 @@ import SwapRefreshButton from './SwapRefreshButton';
 
 interface ISwapProviderListPanelProps {
   refreshAction: (manual?: boolean) => void;
+  hasXmrQuoteAddresses: boolean;
   // Sits beside the mobile swap form as a third card: fills the host's height
   // instead of the desktop min/max, and uses the form cards' radius, paddings
   // and label size so the two columns line up.
@@ -165,6 +166,7 @@ AnimatedSkeletonItem.displayName = 'AnimatedSkeletonItem';
 
 const SwapProviderListPanel = ({
   refreshAction,
+  hasXmrQuoteAddresses,
   compact,
 }: ISwapProviderListPanelProps) => {
   const intl = useIntl();
@@ -531,6 +533,8 @@ const SwapProviderListPanel = ({
     quoteEventTotalCount: quoteEventProgressTotalCount,
     quoteEventCompleted,
   });
+  const isWaitingForTotal =
+    !hasReceivedTotal && (hasXmrQuoteAddresses || isLoading);
   const isZeroProviderFetching = hasZeroProviderEvent && quoteEventFetching;
   // Number of skeleton placeholders for providers not yet received
   const remainingSkeletonCount =
@@ -543,10 +547,10 @@ const SwapProviderListPanel = ({
 
   const contentArea = (
     <AnimatePresence>
-      {/* Phase 1: Spinner - no total event received yet (covers gap before loading starts) */}
+      {/* Cover quote preparation while the required addresses are available. */}
       {shouldShowContent &&
       !hasQuotes &&
-      (!hasReceivedTotal || isZeroProviderFetching) ? (
+      (isWaitingForTotal || isZeroProviderFetching) ? (
         <MotiView
           key="spinner"
           from={{ opacity: 0 }}
@@ -638,10 +642,10 @@ const SwapProviderListPanel = ({
         </MotiView>
       ) : null}
 
-      {/* Empty state - total received, all providers responded, no results */}
+      {/* Empty state when no provider results or active requests remain. */}
       {shouldShowContent &&
       !hasQuotes &&
-      hasReceivedTotal &&
+      !isWaitingForTotal &&
       !quoteEventFetching
         ? renderEmptyState()
         : null}
