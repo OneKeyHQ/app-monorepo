@@ -29,6 +29,9 @@ describe('VaultBase.fetchTokenDetailsByApi', () => {
     ['recovery phrase on one network', 'evm--1', TEST_MNEMONIC],
     ['private key on one network', 'evm--1', TEST_HEX_KEY],
     ['private key on all networks', 'onekeyall--0', TEST_HEX_KEY],
+    // 32-byte hex is also the address format there; the two cannot be told
+    // apart, so it is withheld like anywhere else.
+    ['32-byte hex string on Aptos', 'aptos--1', TEST_HEX_KEY],
     ['recovery phrase on Aptos', 'aptos--1', TEST_MNEMONIC],
   ])('does not send a %s', async (_, networkId, keywords) => {
     const { vault, post, getClient } = createVault();
@@ -39,29 +42,30 @@ describe('VaultBase.fetchTokenDetailsByApi', () => {
     expect(post).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ['a symbol', 'evm--1', 'usdt'],
-    [
-      'a 32-byte hex token address on its own network',
-      'aptos--1',
-      TEST_HEX_KEY,
-    ],
-  ])('sends %s', async (_, networkId, keywords) => {
+  it('sends a symbol', async () => {
     const { vault, post } = createVault();
-    await vault.fetchTokenDetailsByApi({ networkId, keywords });
+    await vault.fetchTokenDetailsByApi({
+      networkId: 'evm--1',
+      keywords: 'usdt',
+    });
     expect(post).toHaveBeenCalledWith(
       '/wallet/v1/account/token/search',
-      { networkId, keywords },
+      { networkId: 'evm--1', keywords: 'usdt' },
       expect.anything(),
     );
   });
 
-  it('sends a lookup by contract address', async () => {
+  // The Add Token form looks a token up by its contract, not by search text.
+  it('sends a lookup by a 32-byte hex contract address', async () => {
     const { vault, post } = createVault();
     await vault.fetchTokenDetailsByApi({
-      networkId: 'evm--1',
+      networkId: 'aptos--1',
       contractList: [TEST_HEX_KEY],
     });
-    expect(post).toHaveBeenCalledTimes(1);
+    expect(post).toHaveBeenCalledWith(
+      '/wallet/v1/account/token/search',
+      { networkId: 'aptos--1', contractList: [TEST_HEX_KEY] },
+      expect.anything(),
+    );
   });
 });

@@ -164,7 +164,7 @@ import {
   settingsPersistAtom,
   swapLimitOrdersLoadingAtom,
 } from '../states/jotai/atoms';
-import { isWalletSecretTokenSearchInput } from '../utils/walletSecretSearchUtils';
+import { isWalletSecretSearchInput } from '../utils/walletSecretSearchUtils';
 import { vaultFactory } from '../vaults/factory';
 import { isAddressWithheldFromBackend } from '../vaults/localWallet/isLocalWalletNetwork';
 
@@ -1101,7 +1101,7 @@ export default class ServiceSwap extends ServiceBase {
         throw new axios.CanceledError('Token search canceled');
     };
     throwIfCanceled();
-    if (isWalletSecretTokenSearchInput({ keywords, networkId })) {
+    if (isWalletSecretSearchInput(keywords)) {
       return [];
     }
     const accountContext = resolveSwapRequestAccountContext({

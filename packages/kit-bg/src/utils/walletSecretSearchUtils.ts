@@ -5,7 +5,6 @@ import {
   checkPrivateKey,
   isHex64KeyFormat,
 } from '@onekeyhq/shared/src/utils/privateKeyFormatUtils';
-import { isHex64TokenAddressOnNetwork } from '@onekeyhq/shared/src/utils/tokenSelectorCrossNetworkUtils';
 
 // cspell:ignore yprv zprv tprv uprv vprv
 
@@ -77,9 +76,12 @@ function containsMnemonic(input: string): boolean {
  * or as a Solana export. A search request must not carry such text to a
  * server, and the text must never be logged.
  *
- * `allowHex64` is for a caller that knows a 32-byte hex string is a public
- * identifier: a token's own contract address, or an address from a link. Other
- * key formats and recovery phrases stay blocked.
+ * 32-byte hex is also a public format (an Aptos or Starknet address, a NEAR
+ * implicit account, a transaction hash), and nothing tells the two apart, so
+ * typed text of that shape is withheld on every network. `allowHex64` is for
+ * code that supplies such a string itself, never for typed text: a token's own
+ * contract address, or the address of an account link. Other key formats and
+ * recovery phrases stay blocked.
  */
 export function isWalletSecretSearchInput(
   input: string | undefined,
@@ -93,27 +95,5 @@ export function isWalletSecretSearchInput(
     input
       .split(KEY_SEPARATORS)
       .some((part) => isPrivateKey(part, allowHex64)) || containsMnemonic(input)
-  );
-}
-
-// Token search scoped to one network whose token addresses are 32-byte hex
-// still sends such a keyword: there it is how a token is found by contract.
-// `typedKeywords` is the text before a caller rewrote it into `keywords`:
-// stripping a network name can leave most of a recovery phrase.
-export function isWalletSecretTokenSearchInput({
-  keywords,
-  networkId,
-  typedKeywords,
-}: {
-  keywords?: string;
-  networkId?: string;
-  typedKeywords?: string;
-}): boolean {
-  const options = {
-    allowHex64: isHex64TokenAddressOnNetwork({ networkId, keywords }),
-  };
-  return (
-    isWalletSecretSearchInput(keywords, options) ||
-    isWalletSecretSearchInput(typedKeywords, options)
   );
 }

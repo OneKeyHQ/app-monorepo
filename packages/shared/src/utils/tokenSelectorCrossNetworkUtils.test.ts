@@ -6,7 +6,6 @@ import {
   extractCrossNetworkSearchQuery,
   getTokenNetworkAliasMap,
   isAddressLikeTokenSearchKeywords,
-  isHex64TokenAddressOnNetwork,
   isTokenContractAddressKeywords,
   isTokenSelectorSyntheticRow,
   tokenizeTokenSearchKeywords,
@@ -511,35 +510,5 @@ describe('isTokenContractAddressKeywords', () => {
     ].forEach((keywords) => {
       expect(isTokenContractAddressKeywords(keywords)).toBe(false);
     });
-  });
-});
-
-describe('isHex64TokenAddressOnNetwork', () => {
-  // secp256k1 private key 1: the shape of a raw key and of these addresses.
-  const hex = `${'0'.repeat(63)}1`;
-  const hex0x = `0x${hex}`;
-
-  it.each([
-    ['Aptos', 'aptos--1', hex0x],
-    ['Aptos, upper case', 'aptos--1', `0x${'A'.repeat(64)}`],
-    ['Aptos, with spaces around it', 'aptos--1', ` ${hex0x} `],
-    ['Starknet', 'starknet--mainnet', hex0x],
-    ['NEAR implicit account', 'near--0', hex],
-  ])('accepts a token address on %s', (_, networkId, keywords) => {
-    expect(isHex64TokenAddressOnNetwork({ networkId, keywords })).toBe(true);
-  });
-
-  it.each([
-    ['Ethereum', 'evm--1', hex0x],
-    ['Sui', 'sui--mainnet', hex0x],
-    ['all networks', getNetworkIdsMap().onekeyall, hex0x],
-    ['no network', undefined, hex0x],
-    ['Aptos without 0x', 'aptos--1', hex],
-    ['NEAR with 0x', 'near--0', hex0x],
-    ['Aptos, shorter', 'aptos--1', '0x1'],
-    ['Aptos, with other text', 'aptos--1', `token ${hex0x}`],
-    ['Aptos, no keywords', 'aptos--1', undefined],
-  ])('rejects %s', (_, networkId, keywords) => {
-    expect(isHex64TokenAddressOnNetwork({ networkId, keywords })).toBe(false);
   });
 });

@@ -1011,6 +1011,7 @@ describe('ServiceSwap token search with a wallet credential', () => {
     ['private key on one network', 'evm--1', TEST_HEX_KEY],
     ['private key on all networks', 'onekeyall--0', TEST_HEX_KEY],
     ['private key without a network', undefined, TEST_HEX_KEY],
+    ['32-byte hex string on Aptos', 'aptos--1', TEST_HEX_KEY],
     ['recovery phrase on Aptos', 'aptos--1', TEST_MNEMONIC],
   ])('does not send a %s', async (_, networkId, keywords) => {
     const { service, sentKeywords, getClient } = createSearchService();
@@ -1026,14 +1027,14 @@ describe('ServiceSwap token search with a wallet credential', () => {
     expect(sentKeywords).toEqual([]);
   });
 
-  it('sends a 32-byte hex token address on its own network', async () => {
+  it('sends an ordinary keyword', async () => {
     const { service, sentKeywords } = createSearchService();
     await service.fetchSwapTokens({
       networkId: 'aptos--1',
-      keywords: TEST_HEX_KEY,
+      keywords: 'usdt',
       currency: 'usd',
       throwOnError: true,
     });
-    expect(sentKeywords).toEqual([TEST_HEX_KEY]);
+    expect(sentKeywords).toEqual(['usdt']);
   });
 });
