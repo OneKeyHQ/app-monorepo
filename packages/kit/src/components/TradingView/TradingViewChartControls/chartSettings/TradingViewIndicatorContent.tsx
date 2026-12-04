@@ -171,6 +171,7 @@ export function TradingViewIndicatorSettingsDialog({
   onAddIndicatorInstance,
   onRemoveIndicatorInstance,
   onReset,
+  onResetIndicator,
   onConfirm,
   onClose,
   isSubmitting = false,
@@ -208,7 +209,10 @@ export function TradingViewIndicatorSettingsDialog({
   /** Set where a sub-indicator can be shown in more than one pane. */
   onAddIndicatorInstance?: (indicatorId: string) => void;
   onRemoveIndicatorInstance?: (indicatorId: string) => void;
+  /** Resets every indicator in the full dialog, or the focused one. */
   onReset: () => void;
+  /** Resets only the selected indicator in the draft. */
+  onResetIndicator: () => void;
   onConfirm?: () => boolean | Promise<boolean>;
   onClose?: () => void;
   isSubmitting?: boolean;
@@ -294,6 +298,23 @@ export function TradingViewIndicatorSettingsDialog({
       testIDPrefix="trading-view-indicator-settings"
       title={intl.formatMessage({ id: ETranslations.market_indicators })}
       isSubmitting={isSubmitting}
+      // Focused mode edits one indicator, so its Reset is already scoped.
+      resetMenuItems={
+        !isFocused && selectedIndicator
+          ? [
+              {
+                testID: 'trading-view-indicator-settings-reset-indicator',
+                label: intl.formatMessage(
+                  {
+                    id: ETranslations.market_chart_indicator_reset_only__action,
+                  },
+                  { name: selectedIndicator.label },
+                ),
+                onPress: () => onResetIndicator(),
+              },
+            ]
+          : undefined
+      }
       onReset={onReset}
       onCancel={onClose}
       onClose={onClose}

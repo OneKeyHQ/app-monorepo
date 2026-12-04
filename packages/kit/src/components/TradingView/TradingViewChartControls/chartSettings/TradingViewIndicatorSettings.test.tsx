@@ -14,9 +14,11 @@ type IMockIndicatorSettingsDialogProps = {
   displayMode: 'focused' | 'full';
   maxActiveSubIndicatorCount: number | null;
   onAddIndicatorInstance?: (indicatorId: string) => void;
+  onClose: () => void;
   onRemoveIndicatorInstance?: (indicatorId: string) => void;
   onConfirm?: () => boolean | Promise<boolean>;
   onReset: () => void;
+  onResetIndicator: () => void;
   onToggleIndicator: (indicatorId: string, active: boolean) => void;
   selectedIndicatorId: string;
   selectedIndicatorScope: 'main' | 'sub';
@@ -236,6 +238,97 @@ describe('TradingViewIndicatorSettings', () => {
     });
     expect(onConfirm).toHaveBeenNthCalledWith(2, editedValue);
     expect(onConfirmSuccess).toHaveBeenCalledTimes(1);
+  });
+
+  it('resets only the selected indicator in the full dialog until confirmed', async () => {
+    const value = createTradingViewIndicatorSettingsValue();
+    const target = value.indicators.find(
+      (indicator) => indicator.scope === 'main' && !indicator.active,
+    );
+    const preservedIndicator = value.indicators.find(
+      (indicator) => indicator.id === 'main-ma',
+    );
+    expect(target).toBeDefined();
+    expect(preservedIndicator).toBeDefined();
+    if (!target || !preservedIndicator) {
+      return;
+    }
+    target.active = true;
+    target.lines[0].color = '#123456';
+    preservedIndicator.active = false;
+    preservedIndicator.lines[0].color = '#654321';
+    const expectedDefaultTarget =
+      createTradingViewIndicatorSettingsValue().indicators.find(
+        (indicator) => indicator.id === target.id,
+      );
+    const onConfirm = jest.fn();
+    const onConfirmSuccess = jest.fn();
+    render(
+      <TradingViewIndicatorSettings
+        initialIndicatorId={target.id}
+        value={value}
+        onConfirm={onConfirm}
+        onConfirmSuccess={onConfirmSuccess}
+      />,
+    );
+    expect(getIndicatorDialogProps().selectedIndicatorId).toBe(target.id);
+
+    act(() => {
+      getIndicatorDialogProps().onResetIndicator();
+    });
+
+    // A draft edit: nothing is saved and the dialog stays open.
+    expect(onConfirm).not.toHaveBeenCalled();
+    expect(onConfirmSuccess).not.toHaveBeenCalled();
+    const draftValue = getIndicatorDialogProps().value;
+    expect(draftValue.indicators.find(({ id }) => id === target.id)).toEqual({
+      ...expectedDefaultTarget,
+      active: true,
+    });
+    expect(
+      draftValue.indicators.find(({ id }) => id === preservedIndicator.id),
+    ).toEqual(preservedIndicator);
+
+    await act(async () => {
+      await getIndicatorDialogProps().onConfirm?.();
+    });
+    expect(onConfirm).toHaveBeenCalledWith(draftValue);
+    expect(onConfirmSuccess).toHaveBeenCalledTimes(1);
+  });
+
+  it('discards a single-indicator reset when the full dialog is closed', () => {
+    const value = createTradingViewIndicatorSettingsValue();
+    const target = value.indicators.find(({ id }) => id === 'main-ma');
+    expect(target).toBeDefined();
+    if (!target) {
+      return;
+    }
+    target.lines[0].color = '#123456';
+    const onChange = jest.fn();
+    const onConfirm = jest.fn();
+    render(
+      <TradingViewIndicatorSettings
+        initialIndicatorId={target.id}
+        value={value}
+        onChange={onChange}
+        onConfirm={onConfirm}
+      />,
+    );
+
+    act(() => {
+      getIndicatorDialogProps().onResetIndicator();
+    });
+    expect(
+      getIndicatorDialogProps().value.indicators.find(
+        ({ id }) => id === target.id,
+      )?.lines[0].color,
+    ).not.toBe('#123456');
+
+    act(() => {
+      getIndicatorDialogProps().onClose();
+    });
+    expect(onConfirm).not.toHaveBeenCalled();
+    expect(onChange).toHaveBeenLastCalledWith(value);
   });
 
   it('resets only the focused indicator and keeps it active', () => {
