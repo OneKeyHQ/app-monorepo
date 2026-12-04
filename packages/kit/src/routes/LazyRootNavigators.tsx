@@ -7,6 +7,8 @@ export const ModalNavigator = LazyLoad(async () => {
   return { default: Component };
 });
 
+export const preloadModalNavigator = () => ModalNavigator.preload();
+
 export const IOSFullScreenNavigator = LazyLoad(async () => {
   const { IOSFullScreenNavigator: Component } =
     await import('./Modal/Navigator');

@@ -9,11 +9,18 @@ import type {
   IProtocolSummary,
 } from '@onekeyhq/shared/types/defi';
 
+import { useOverviewTileSurfaceProps } from './DeFiOverviewTile';
+
+import type { IDeFiOverviewTileSurface } from './DeFiOverviewTile';
+
 export type IDeFiOverviewMoreTileProps = {
   extraProtocols: IDeFiProtocol[];
   protocolMap: Record<string, IProtocolSummary>;
   extraCount: number;
   onPress: () => void;
+  surface?: IDeFiOverviewTileSurface;
+  /** one cell wide: no chevron, so the count keeps its whole line */
+  compact?: boolean;
 };
 
 function DeFiOverviewMoreTile({
@@ -21,13 +28,13 @@ function DeFiOverviewMoreTile({
   protocolMap,
   extraCount,
   onPress,
+  surface,
+  compact,
 }: IDeFiOverviewMoreTileProps) {
   const intl = useIntl();
+  const surfaceProps = useOverviewTileSurfaceProps(surface, onPress);
 
   const moreLabel = intl.formatMessage({ id: ETranslations.global_more });
-  const protocolWord = intl.formatMessage({
-    id: ETranslations.global_protocol,
-  });
   const viewMoreLabel = intl.formatMessage({
     id: ETranslations.global_view_more,
   });
@@ -44,9 +51,8 @@ function DeFiOverviewMoreTile({
       borderColor="$borderSubdued"
       px="$4"
       py="$3"
-      alignItems="center"
-      justifyContent="space-between"
       gap="$3"
+      alignItems="center"
       cursor="pointer"
       focusable
       focusVisibleStyle={{
@@ -54,11 +60,12 @@ function DeFiOverviewMoreTile({
         outlineStyle: 'solid',
         outlineWidth: 2,
       }}
-      hoverStyle={{ bg: '$bgHover' }}
-      pressStyle={{ bg: '$bgActive' }}
+      hoverStyle={{ bg: surface?.hover ?? '$bgHover' }}
+      pressStyle={{ bg: surface?.press ?? '$bgActive' }}
       onPress={onPress}
       role="button"
       aria-label={`${viewMoreLabel} (+${extraCount})`}
+      {...surfaceProps}
     >
       <XStack flex={1} minWidth={0} alignItems="center" gap="$3">
         <Stack position="relative" width={44} height={24} flexShrink={0}>
@@ -92,19 +99,21 @@ function DeFiOverviewMoreTile({
             {moreLabel}
           </SizableText>
           <SizableText size="$bodyLgMedium" numberOfLines={1}>
-            {`+${extraCount} ${protocolWord}`}
+            {`+${extraCount}`}
           </SizableText>
         </YStack>
       </XStack>
-      <Stack
-        width={20}
-        height={20}
-        flexShrink={0}
-        alignItems="center"
-        justifyContent="center"
-      >
-        <Icon name="ChevronRightSmallSolid" size="$5" color="$iconSubdued" />
-      </Stack>
+      {compact ? null : (
+        <Stack
+          width={20}
+          height={20}
+          flexShrink={0}
+          alignItems="center"
+          justifyContent="center"
+        >
+          <Icon name="ChevronRightSmallSolid" size="$5" color="$iconSubdued" />
+        </Stack>
+      )}
     </XStack>
   );
 }

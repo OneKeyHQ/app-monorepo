@@ -1,3 +1,4 @@
+// oxlint-disable-next-line no-restricted-imports -- legacy upward import; do not add new @onekeyhq/kit imports
 import type {
   IAccountSelectorAvailableNetworks,
   IAccountSelectorRouteParams,
@@ -65,9 +66,7 @@ export type IChainSelectorParams = {
 };
 
 export type IMultiNetworkSelectorAlert = {
-  icon?: string;
-  title?: string;
-  description?: string;
+  title: string;
 };
 
 export type IMultiNetworkSelectorRouteParams = {

@@ -4,7 +4,7 @@ import { useRoute } from '@react-navigation/core';
 import { find } from 'lodash';
 import { useIntl } from 'react-intl';
 
-import { Page, YStack } from '@onekeyhq/components';
+import { Notice, Page, YStack } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useCustomRpcAvailability } from '@onekeyhq/kit/src/hooks/useCustomRpcAvailability';
 import useDappApproveAction from '@onekeyhq/kit/src/hooks/useDappApproveAction';
@@ -51,6 +51,7 @@ import {
 import { TxConfirmActions } from '../../components/SignatureConfirmActions';
 import { TxAdvancedSettings } from '../../components/SignatureConfirmAdvanced';
 import { TxConfirmAlert } from '../../components/SignatureConfirmAlert';
+import { Address, Network } from '../../components/SignatureConfirmComponents';
 import { TxConfirmDetails } from '../../components/SignatureConfirmDetails';
 import { TxConfirmExtraInfo } from '../../components/SignatureConfirmExtraInfo';
 import {
@@ -118,13 +119,15 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
     isWalletConnectRequest: sourceInfo?.isWalletConnectRequest,
   });
 
-  const { decodedTxs, isBuildingDecodedTxs } = useTxConfirmDecodedTxs({
-    accountId,
-    networkId,
-    unsignedTxs: reactiveUnsignedTxs,
-    transferPayload,
-    sourceInfo,
-  });
+  const { decodedTxs, isBuildingDecodedTxs, errorKey } = useTxConfirmDecodedTxs(
+    {
+      accountId,
+      networkId,
+      unsignedTxs: reactiveUnsignedTxs,
+      transferPayload,
+      sourceInfo,
+    },
+  );
 
   useEffect(() => {
     if (accountId && networkId && reactiveUnsignedTxs?.[0]?.uuid) {
@@ -274,7 +277,7 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
 
   const txConfirmTitle = useMemo(() => {
     if (!decodedTxs?.length) {
-      return '';
+      return unsignedTxs[0]?.revokeDelegation?.title ?? '';
     }
 
     if (stakingInfo?.tags?.includes(EEarnLabels.Borrow)) {
@@ -293,7 +296,7 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
     return intl.formatMessage({
       id: ETranslations.transaction__transaction_confirm,
     });
-  }, [decodedTxs, intl, stakingInfo]);
+  }, [decodedTxs, intl, stakingInfo, unsignedTxs]);
 
   const swapInfo = useMemo(() => {
     const swapTx = find(unsignedTxs, 'swapInfo');
@@ -439,12 +442,60 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
   }, [accountId]);
 
   const renderTxConfirmContent = useCallback(() => {
+    const delegation = unsignedTxs[0]?.revokeDelegation;
+    if (delegation && errorKey) {
+      return (
+        <YStack gap="$5">
+          {delegation.riskReason ? (
+            <Notice
+              type="critical"
+              title={intl.formatMessage({ id: ETranslations.global_risk })}
+              description={delegation.riskReason}
+            />
+          ) : null}
+          <Network
+            component={{
+              type: EParseTxComponentType.Network,
+              networkId,
+              label: intl.formatMessage({ id: ETranslations.network__network }),
+            }}
+          />
+          <Address
+            networkId={networkId}
+            component={{
+              type: EParseTxComponentType.Address,
+              label: intl.formatMessage({
+                id: ETranslations.approval__eip7702_current_delegate__title,
+              }),
+              address: delegation.delegateAddress,
+              tags: [],
+              isNavigable: true,
+            }}
+          />
+          <Notice
+            type="critical"
+            title={intl.formatMessage({
+              id: intl.messages[errorKey]
+                ? errorKey
+                : ETranslations.global_an_error_occurred_desc,
+            })}
+          />
+        </YStack>
+      );
+    }
     if (!decodedTxs?.length) {
       return <SignatureConfirmLoading />;
     }
 
     return (
       <YStack gap="$5">
+        {unsignedTxs[0]?.revokeDelegation?.riskReason ? (
+          <Notice
+            type="critical"
+            title={intl.formatMessage({ id: ETranslations.global_risk })}
+            description={unsignedTxs[0].revokeDelegation.riskReason}
+          />
+        ) : null}
         <TxConfirmAlert
           networkId={networkId}
           accountId={accountId}
@@ -486,7 +537,9 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
       </YStack>
     );
   }, [
+    intl,
     decodedTxs,
+    errorKey,
     networkId,
     accountId,
     transferPayload,
@@ -569,6 +622,7 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
       </Page.Body>
       <TxConfirmActions
         {...route.params}
+        decodeFailed={Boolean(errorKey)}
         accountId={accountId}
         networkId={networkId}
         securityCheckConfirmation={securityCheckModel.confirmation}

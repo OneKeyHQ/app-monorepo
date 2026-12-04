@@ -224,6 +224,25 @@ export function assertXmrSwapSyncReady({
   }
 }
 
+// The pay row shows spendable XMR, which sits below the wallet total while
+// part of that total cannot be spent yet. Comparing against the figure on the
+// row, not the wallet's own spendable, keeps the verdict in step with what the
+// user sees: it never clears before the row has caught up. An unknown side
+// means there is nothing to explain yet.
+export function isXmrSwapBalanceBelowWalletTotal({
+  walletTotal,
+  shownBalance,
+}: {
+  // Atomic units, as the local wallet reports them.
+  walletTotal?: string;
+  shownBalance?: string;
+}): boolean {
+  const total = new BigNumber(walletTotal || NaN).shiftedBy(-XMR_DECIMALS);
+  const shown = new BigNumber(shownBalance || NaN);
+  if (!total.isFinite() || !shown.isFinite()) return false;
+  return total.gt(shown);
+}
+
 export function assertXmrSwapBalance({
   amountAtomic,
   balance,

@@ -1,0 +1,691 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
+import BigNumber from 'bignumber.js';
+
+import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import {
+  useActiveAccount,
+  useSelectedAccount,
+} from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
+import { shouldInvalidateAccountScopedData } from '@onekeyhq/kit/src/utils/accountUpdate';
+import { isTaskAccountCurrent } from '@onekeyhq/kit/src/views/Earn/tasks/taskAccount';
+import {
+  EAppEventBusNames,
+  appEventBus,
+} from '@onekeyhq/shared/src/eventBus/appEventBus';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { checkWrappedTokenPair } from '@onekeyhq/shared/src/utils/tokenUtils';
+import { EBorrowProviderEnum } from '@onekeyhq/shared/types/staking';
+
+import { shouldUseAaveNativeGateway } from '../../../Borrow/components/borrowNativeReserve.utils';
+import {
+  countsAsLoanCollateral,
+  readLoanHealth,
+  summarizeLoanPosition,
+  summarizeLoanPositionYield,
+  toLtvFraction,
+} from '../../components/desktopHome/earnDesktopHome.utils';
+import { useEarnSelectorRevision } from '../../hooks/useEarnSelectorRevision';
+import { parseFormattedLiquidityValue } from '../../utils/availableAssetsUtils';
+
+import {
+  getLoanRouteMetrics,
+  isSameReserve,
+  parseLoanFigure,
+} from './loanRouter.utils';
+
+import type { ILoanRoute, ILoanRouteFacts } from './loanRouter.utils';
+
+// A market's figures move slowly; the position after a supply or a loan is
+// read again by the run itself
+const FACTS_POLLING_INTERVAL = 30_000;
+
+const toNumber = (value?: string | number) => {
+  const parsed = new BigNumber(value ?? 0);
+  return parsed.isFinite() ? parsed.toNumber() : 0;
+};
+
+export type ILoanRouterAccount = {
+  accountId: string;
+  indexedAccountId?: string;
+};
+
+/** The account the app shows, as the DeFi home reads it for the Loans list */
+export function useLoanRouterAccount(): ILoanRouterAccount {
+  const { selectedAccount } = useSelectedAccount({ num: 0 });
+  const {
+    activeAccount: { indexedAccount },
+  } = useActiveAccount({ num: 0 });
+  const accountId = selectedAccount.othersWalletAccountId || '';
+  const indexedAccountId =
+    selectedAccount.indexedAccountId || indexedAccount?.id;
+  return useMemo(
+    () => ({ accountId, indexedAccountId }),
+    [accountId, indexedAccountId],
+  );
+}
+
+/** The account to send from on a network, if the wallet has one there */
+export async function getLoanNetworkAccountId({
+  account,
+  networkId,
+}: {
+  account: ILoanRouterAccount;
+  networkId: string;
+}) {
+  const resolved = await getLoanNetworkAccount({ account, networkId });
+  return resolved?.accountId;
+}
+
+async function getLoanNetworkAccount({
+  account,
+  networkId,
+}: {
+  account: ILoanRouterAccount;
+  networkId: string;
+}) {
+  if (!account.accountId && !account.indexedAccountId) {
+    return undefined;
+  }
+  const earnAccount = await backgroundApiProxy.serviceStaking
+    .getEarnAccount({
+      accountId: account.accountId,
+      networkId,
+      indexedAccountId: account.indexedAccountId,
+    })
+    .catch(() => undefined);
+  return earnAccount?.accountId
+    ? {
+        accountId: earnAccount.accountId,
+        accountAddress: earnAccount.accountAddress || undefined,
+      }
+    : undefined;
+}
+
+export type ILoanRoutePosition = Omit<
+  Pick<
+    ILoanRouteFacts,
+    | 'weightedCollateral'
+    | 'debt'
+    | 'collateralValue'
+    | 'debtValue'
+    | 'collateralSupplied'
+    | 'collateralWeighted'
+    | 'borrowableNow'
+    | 'collateralAssets'
+    | 'debtAssets'
+    | 'positionNetValue'
+    | 'positionAnnualNet'
+    | 'canBorrowHere'
+    | 'walletBalance'
+    | 'wrappedWalletBalance'
+    | 'healthFactorDetail'
+    | 'hasHistory'
+  >,
+  'collateralSupplied'
+> & { collateralSupplied: string };
+
+type IMarketParams = {
+  provider: string;
+  networkId: string;
+  marketAddress: string;
+};
+
+type IPositionParams = IMarketParams & {
+  accountId: string;
+  expectedAccountAddress?: string;
+};
+
+const readMarketPosition = (params: IPositionParams) =>
+  // The health factor alongside, so a position's figure is the server's
+  Promise.all([
+    backgroundApiProxy.serviceStaking
+      .getBorrowReserves(params)
+      .catch(() => undefined),
+    backgroundApiProxy.serviceStaking
+      .getBorrowHealthFactor(params)
+      .catch(() => undefined),
+  ]);
+
+/**
+ * One read of every route's figures asks each thing once: a kind of token
+ * on either side lists many pairs in the same markets, which share the
+ * account's position there, their reserves and the network's account
+ */
+export function createLoanReads() {
+  const kept = new Map<string, Promise<unknown>>();
+  const once = <T>(key: string, read: () => Promise<T>): Promise<T> => {
+    let promise = kept.get(key) as Promise<T> | undefined;
+    if (!promise) {
+      promise = read();
+      kept.set(key, promise);
+    }
+    return promise;
+  };
+  const marketKey = (params: IMarketParams) =>
+    `${params.provider}|${params.networkId}|${params.marketAddress}`;
+  return {
+    networkAccount: (account: ILoanRouterAccount, networkId: string) =>
+      once(`account|${networkId}`, () =>
+        getLoanNetworkAccount({ account, networkId }),
+      ),
+    reserveDetails: (
+      params: IMarketParams & {
+        reserveAddress: string;
+        accountId?: string;
+        expectedAccountAddress?: string;
+      },
+    ) =>
+      once(
+        `reserve|${marketKey(params)}|${params.reserveAddress}|${params.accountId ?? ''}|${params.expectedAccountAddress ?? ''}`,
+        () =>
+          backgroundApiProxy.serviceStaking
+            .getBorrowReserveDetails(params)
+            .catch(() => undefined),
+      ),
+    position: (params: IPositionParams) =>
+      once(
+        `position|${marketKey(params)}|${params.accountId}|${params.expectedAccountAddress ?? ''}`,
+        () => readMarketPosition(params),
+      ),
+    eModeStatus: (params: IPositionParams) =>
+      once(
+        `eMode|${marketKey(params)}|${params.accountId}|${params.expectedAccountAddress ?? ''}`,
+        () =>
+          backgroundApiProxy.serviceStaking
+            .getBorrowEModeStatus(params)
+            .catch(() => undefined),
+      ),
+  };
+}
+
+export type ILoanReads = ReturnType<typeof createLoanReads>;
+
+/** The account's position in the route's market, from its reserve lists */
+export async function readLoanRoutePosition({
+  route,
+  networkAccountId,
+  expectedAccountAddress,
+  reads,
+}: {
+  route: ILoanRoute;
+  networkAccountId: string;
+  expectedAccountAddress?: string;
+  // Shared with the other routes read at the same time
+  reads?: ILoanReads;
+}): Promise<ILoanRoutePosition | undefined> {
+  const { market } = route;
+  const marketParams = {
+    provider: market.provider,
+    networkId: market.networkId,
+    marketAddress: market.marketAddress,
+    accountId: networkAccountId,
+    ...(expectedAccountAddress ? { expectedAccountAddress } : {}),
+  };
+  const [reserves, healthFactor] = reads
+    ? await reads.position(marketParams)
+    : await readMarketPosition(marketParams);
+  if (!reserves) {
+    return undefined;
+  }
+  const collateralKey = {
+    reserveAddress: route.collateral.reserveAddress,
+    symbol: route.collateral.symbol,
+  };
+  const borrowKey = {
+    reserveAddress: route.borrow.reserveAddress,
+    symbol: route.borrow.symbol,
+  };
+  let weightedCollateral = 0;
+  let collateralSupplied = new BigNumber(0);
+  let invalidCollateralAmount = false;
+  let collateralWeighted = 0;
+  (reserves.supplied?.assets ?? []).forEach((asset) => {
+    const value = toNumber(asset.suppliedAmount?.fiatValue);
+    // Off as collateral (a switch, or an asset that never counts)
+    const weighted = countsAsLoanCollateral(asset)
+      ? value * toLtvFraction(asset.liquidationLtv)
+      : 0;
+    weightedCollateral += weighted;
+    if (
+      isSameReserve(
+        { reserveAddress: asset.reserveAddress, symbol: asset.token.symbol },
+        collateralKey,
+        market.networkId,
+      )
+    ) {
+      const amount =
+        asset.suppliedAmount?.amount ?? asset.suppliedAmount?.number;
+      const supplied = new BigNumber(amount ?? '');
+      if (!supplied.isFinite() || supplied.isNegative()) {
+        invalidCollateralAmount = true;
+      } else {
+        collateralSupplied = collateralSupplied.plus(supplied);
+      }
+      collateralWeighted += weighted;
+    }
+  });
+  if (invalidCollateralAmount) return undefined;
+  const borrowed = reserves.borrowed?.assets ?? [];
+  const debt = borrowed.reduce(
+    (sum, asset) =>
+      sum +
+      toNumber(asset.borrowedAmount?.fiatValue) *
+        (toNumber(asset.borrowFactor) || 1),
+    0,
+  );
+  const { collateralValue, collateralAssets, debtValue, debtAssets } =
+    summarizeLoanPosition(reserves);
+  const { netValue: positionNetValue, annualNet: positionAnnualNet } =
+    summarizeLoanPositionYield(reserves);
+  // With an account the list holds only what it can borrow here: Aave's
+  // E-Mode leaves out the assets outside its category
+  const lent = (reserves.borrow?.assets ?? []).find((asset) =>
+    isSameReserve(
+      { reserveAddress: asset.reserveAddress, symbol: asset.token.symbol },
+      borrowKey,
+      market.networkId,
+    ),
+  );
+  const supplyAssets = reserves.supply?.assets ?? [];
+  const held = supplyAssets.find((asset) =>
+    isSameReserve(
+      { reserveAddress: asset.reserveAddress, symbol: asset.token.symbol },
+      collateralKey,
+      market.networkId,
+    ),
+  );
+  const wrapped =
+    !route.collateral.address &&
+    shouldUseAaveNativeGateway({
+      networkId: market.networkId,
+      providerName: market.provider,
+      reserveAddress: route.collateral.reserveAddress,
+    })
+      ? supplyAssets.filter(
+          ({ token, reserveAddress }) =>
+            token.address.toLowerCase() === reserveAddress.toLowerCase() &&
+            token.decimals === route.collateral.decimals &&
+            checkWrappedTokenPair({
+              fromToken: {
+                networkId: market.networkId,
+                contractAddress: token.address,
+                isNative: false,
+              },
+              toToken: {
+                networkId: market.networkId,
+                contractAddress: '',
+                isNative: true,
+              },
+            }),
+        )
+      : [];
+  const wrappedAsset = wrapped.length === 1 ? wrapped[0] : undefined;
+  const wrappedAmount = new BigNumber(
+    wrappedAsset?.walletBalance?.amount ?? '',
+  );
+  return {
+    weightedCollateral,
+    debt,
+    collateralValue,
+    debtValue,
+    collateralSupplied: collateralSupplied.toFixed(),
+    collateralWeighted,
+    borrowableNow: toNumber(lent?.available?.fiatValue),
+    collateralAssets,
+    debtAssets,
+    positionNetValue,
+    positionAnnualNet,
+    canBorrowHere: Boolean(lent),
+    walletBalance: held?.walletBalance?.amount ?? held?.walletBalance?.number,
+    wrappedWalletBalance:
+      wrappedAsset && wrappedAmount.isFinite() && !wrappedAmount.isNegative()
+        ? {
+            address: wrappedAsset.token.address,
+            amount: wrappedAmount.toFixed(),
+          }
+        : undefined,
+    healthFactorDetail:
+      debtValue > 0 ? readLoanHealth(healthFactor).detail : undefined,
+    // Listed unless the server says there is nothing, as the market's own
+    // page read it
+    hasHistory: !reserves.overview?.history?.disabled,
+  };
+}
+
+function readRiskFraction(text?: string) {
+  const value = parseLoanFigure(text);
+  return value !== undefined && value >= 0 && value <= 100
+    ? value / 100
+    : undefined;
+}
+
+async function readLoanRisk({
+  route,
+  reads,
+  accountId,
+  expectedAccountAddress,
+}: {
+  route: ILoanRoute;
+  reads: ILoanReads;
+  accountId?: string;
+  expectedAccountAddress?: string;
+}) {
+  const { networkId, provider, marketAddress } = route.market;
+  const params = {
+    networkId,
+    provider,
+    marketAddress,
+    ...(accountId ? { accountId, expectedAccountAddress } : {}),
+  };
+  const [collateral, borrowed] = await Promise.all([
+    reads.reserveDetails({
+      ...params,
+      reserveAddress: route.collateral.reserveAddress,
+    }),
+    reads.reserveDetails({
+      ...params,
+      reserveAddress: route.borrow.reserveAddress,
+    }),
+  ]);
+  const supply = collateral?.supply;
+  // Some markets return zero when current liquidity is unavailable.
+  const liquidity = parseFormattedLiquidityValue(borrowed?.liquidity);
+  return {
+    collateralPrice: parseLoanFigure(collateral?.oraclePrice),
+    borrowPrice: parseLoanFigure(borrowed?.oraclePrice),
+    maxLtv:
+      supply?.canBeCollateral === false
+        ? 0
+        : readRiskFraction(supply?.maxLtv?.text?.text),
+    liquidationLtv:
+      supply?.canBeCollateral === false
+        ? 0
+        : readRiskFraction(supply?.liquidationLtv?.text?.text),
+    liquidity: liquidity > 0 ? liquidity : undefined,
+  };
+}
+
+export async function canSupplyForLoan({
+  route,
+  accountId,
+  expectedAccountAddress,
+  position,
+  collateralAmount,
+  borrowAmount,
+}: {
+  route: ILoanRoute;
+  accountId: string;
+  expectedAccountAddress: string;
+  position: ILoanRoutePosition;
+  collateralAmount: string;
+  borrowAmount: string;
+}) {
+  const risk = await readLoanRisk({
+    route,
+    accountId,
+    expectedAccountAddress,
+    reads: createLoanReads(),
+  });
+  const metrics = getLoanRouteMetrics({
+    route,
+    collateralAmount,
+    borrowAmount,
+    facts: {
+      ...position,
+      ...risk,
+      hasAccount: true,
+      collateralSupplied: toNumber(position.collateralSupplied),
+    },
+  });
+  return !metrics.block;
+}
+
+export async function readRouteFacts({
+  route,
+  account,
+  reads,
+}: {
+  route: ILoanRoute;
+  account: ILoanRouterAccount;
+  reads: ILoanReads;
+}): Promise<ILoanRouteFacts | undefined> {
+  const { market } = route;
+  const marketParams = {
+    provider: market.provider,
+    networkId: market.networkId,
+    marketAddress: market.marketAddress,
+  };
+  const networkAccount = await reads.networkAccount(account, market.networkId);
+  const networkAccountId = networkAccount?.accountId;
+  if (networkAccount && !networkAccount.accountAddress) return undefined;
+  const [risk, position] = await Promise.all([
+    readLoanRisk({
+      route,
+      reads,
+      accountId: networkAccountId,
+      expectedAccountAddress: networkAccount?.accountAddress,
+    }),
+    networkAccount
+      ? readLoanRoutePosition({
+          route,
+          networkAccountId: networkAccount.accountId,
+          expectedAccountAddress: networkAccount.accountAddress,
+          reads,
+        })
+      : undefined,
+  ]);
+  // A failed position read is not an empty position. Leave only this route
+  // unavailable so other markets can still be selected and retried.
+  if (networkAccountId && !position) return undefined;
+  // Aave names the E-Mode that keeps the loan out
+  let eModeLabel: string | undefined;
+  if (
+    networkAccountId &&
+    position &&
+    !position.canBorrowHere &&
+    market.provider.toLowerCase() === EBorrowProviderEnum.Aave
+  ) {
+    const status = await reads.eModeStatus({
+      ...marketParams,
+      accountId: networkAccountId,
+      expectedAccountAddress: networkAccount?.accountAddress,
+    });
+    if (status?.eModeId) {
+      eModeLabel = status.categories.find(
+        (category) => category.eModeId === status.eModeId,
+      )?.label;
+    }
+  }
+  if (networkAccount?.accountAddress) {
+    const matches = await isTaskAccountCurrent({
+      accountId: networkAccount.accountId,
+      networkId: market.networkId,
+      accountAddress: networkAccount.accountAddress,
+    }).catch(() => false);
+    if (!matches) return undefined;
+  }
+  return {
+    // With no wallet at all every market shows its rates, and the window's
+    // button connects one (demo 10-29)
+    hasAccount:
+      Boolean(networkAccountId) ||
+      (!account.accountId && !account.indexedAccountId),
+    networkAccountId,
+    accountAddress: networkAccount?.accountAddress,
+    ...risk,
+    weightedCollateral: position?.weightedCollateral ?? 0,
+    debt: position?.debt ?? 0,
+    collateralValue: position?.collateralValue ?? 0,
+    debtValue: position?.debtValue ?? 0,
+    collateralSupplied: toNumber(position?.collateralSupplied),
+    collateralWeighted: position?.collateralWeighted ?? 0,
+    borrowableNow: position?.borrowableNow ?? 0,
+    collateralAssets: position?.collateralAssets ?? [],
+    debtAssets: position?.debtAssets ?? [],
+    positionNetValue: position?.positionNetValue ?? 0,
+    positionAnnualNet: position?.positionAnnualNet ?? 0,
+    // Without the account's list there is no telling: the server decides
+    canBorrowHere: position ? position.canBorrowHere : true,
+    walletBalance: position?.walletBalance,
+    wrappedWalletBalance: position?.wrappedWalletBalance,
+    healthFactorDetail: position?.healthFactorDetail,
+    hasHistory: position?.hasHistory ?? false,
+    eModeLabel,
+  };
+}
+
+/**
+ * Each route's figures for the account: prices, the collateral's Max LTV,
+ * what the market has left to lend, and the account's position there. A
+ * route keeps its last answer while the next one is read
+ */
+export function useLoanRouterFacts({ routes }: { routes: ILoanRoute[] }) {
+  const account = useLoanRouterAccount();
+  const {
+    version: selectorVersion,
+    isAligned: isSelectorAligned,
+    isCurrent: isSelectorCurrent,
+  } = useEarnSelectorRevision();
+  const [accountRevision, setAccountRevision] = useState(0);
+  const accountRevisionRef = useRef(0);
+  useEffect(() => {
+    if (!platformEnv.isDesktop) return undefined;
+    setAccountRevision(accountRevisionRef.current);
+    const onAccountUpdate = (payload: unknown) => {
+      if (!shouldInvalidateAccountScopedData(payload)) return;
+      accountRevisionRef.current += 1;
+      setAccountRevision(accountRevisionRef.current);
+    };
+    appEventBus.on(EAppEventBusNames.AccountUpdate, onAccountUpdate);
+    return () => {
+      accountRevisionRef.current += 1;
+      appEventBus.off(EAppEventBusNames.AccountUpdate, onAccountUpdate);
+    };
+  }, []);
+  const routesKey = routes.map((route) => route.key).join(',');
+  const ownerScope = JSON.stringify([
+    account.accountId,
+    account.indexedAccountId,
+  ]);
+  const scope = JSON.stringify([
+    account.accountId,
+    account.indexedAccountId,
+    accountRevision,
+    selectorVersion,
+  ]);
+  const lastRef = useRef<{
+    scope: string;
+    byRoute: Map<string, ILoanRouteFacts>;
+  }>({ scope, byRoute: new Map() });
+  const trackingRef = useRef<{
+    scope: string;
+    byRoute: Map<string, ILoanRouteFacts>;
+  }>({
+    scope: ownerScope,
+    byRoute: new Map(),
+  });
+  const requestRevisionRef = useRef(0);
+  if (lastRef.current.scope !== scope) {
+    lastRef.current = { scope, byRoute: new Map() };
+  }
+  if (trackingRef.current.scope !== ownerScope) {
+    trackingRef.current = { scope: ownerScope, byRoute: new Map() };
+  }
+
+  const { result, isLoading, run } = usePromiseResult(
+    async () => {
+      requestRevisionRef.current += 1;
+      const requestRevision = requestRevisionRef.current;
+      const reads = createLoanReads();
+      const entries = await Promise.all(
+        routes.map(
+          async (route) =>
+            [
+              route.key,
+              await readRouteFacts({ route, account, reads }),
+            ] as const,
+        ),
+      );
+      const byRoute = new Map<string, ILoanRouteFacts>();
+      const failedRoutes = new Set<string>();
+      entries.forEach(([key, facts]) => {
+        if (facts) byRoute.set(key, facts);
+        else failedRoutes.add(key);
+      });
+      return { scope, routesKey, byRoute, failedRoutes, requestRevision };
+    },
+    // routesKey stands in for the routes, rebuilt on every market poll
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [routesKey, scope],
+    {
+      watchLoading: true,
+      pollingInterval: FACTS_POLLING_INTERVAL,
+      // A token picked in the boxes' popover changes the routes while the
+      // popover still holds the page's focus: the read mustn't wait for a
+      // focus that already came back
+      checkIsFocused: false,
+    },
+  );
+
+  const byRoute = useMemo(() => {
+    const merged = new Map(lastRef.current.byRoute);
+    if (
+      result?.scope === scope &&
+      accountRevisionRef.current === accountRevision
+    ) {
+      result.failedRoutes.forEach((key) => merged.delete(key));
+      result.byRoute.forEach((facts, key) => {
+        merged.set(key, facts);
+        if (facts.networkAccountId && facts.accountAddress)
+          trackingRef.current.byRoute.set(key, facts);
+      });
+    }
+    lastRef.current.byRoute = merged;
+    return merged;
+  }, [accountRevision, result, scope]);
+  const isFactsCurrent = useCallback(
+    () =>
+      accountRevisionRef.current === accountRevision &&
+      isSelectorAligned &&
+      isSelectorCurrent() &&
+      result?.scope === scope &&
+      result.routesKey === routesKey,
+    [
+      accountRevision,
+      isSelectorAligned,
+      isSelectorCurrent,
+      result,
+      routesKey,
+      scope,
+    ],
+  );
+
+  return {
+    account,
+    byRoute,
+    trackingByRoute: trackingRef.current.byRoute,
+    // Every route asked for has an answer
+    isLoaded: routes.every(
+      (route) =>
+        byRoute.has(route.key) ||
+        (result?.scope === scope &&
+          result.routesKey === routesKey &&
+          result.failedRoutes.has(route.key)),
+    ),
+    hasFailedRoutes: Boolean(
+      result?.scope === scope &&
+      result.routesKey === routesKey &&
+      result.failedRoutes.size,
+    ),
+    isLoading: Boolean(isLoading),
+    factsRevision:
+      result?.scope === scope && result.routesKey === routesKey
+        ? result.requestRevision
+        : 0,
+    nextFactsRevision: () => requestRevisionRef.current + 1,
+    isFactsCurrent,
+    refresh: run,
+  };
+}

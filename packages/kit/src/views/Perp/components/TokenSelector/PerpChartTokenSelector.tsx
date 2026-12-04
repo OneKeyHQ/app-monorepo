@@ -29,15 +29,18 @@ import type {
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { Token } from '@onekeyhq/kit/src/components/Token';
+import { TradingModeBadge } from '@onekeyhq/kit/src/components/TradingModeBadge';
 import useListenTabFocusState from '@onekeyhq/kit/src/hooks/useListenTabFocusState';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { usePerpsAllAssetCtxsAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import { PerpDexBadge } from '@onekeyhq/kit/src/views/Market/components/PerpsBadges';
 import {
+  spotAssetCtxsMapAtom,
   usePerpTokenFavoritesPersistAtom,
   usePerpsFavoritesOrderPersistAtom,
   useSpotTokenFavoritesPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import type { ISpotAssetCtxsMap } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { ETabRoutes } from '@onekeyhq/shared/src/routes';
 import {
@@ -62,9 +65,11 @@ import type {
   ISpotUniverse,
 } from '@onekeyhq/shared/types/hyperliquid';
 
-import { filterPerpTokenSelectorSpotItemsBySearch } from '../../utils/tokenSelectorTabs';
-
-import { TradingModeBadge } from './PerpTokenSelectorRow';
+import {
+  filterPerpTokenSelectorSpotItemsBySearch,
+  filterPerpTokenSelectorSpotItemsByVolume,
+  getSpotTokenSelectorVolume24h,
+} from '../../utils/tokenSelectorTabs';
 
 import type { IPerpTokenSelection } from './PerpTokenSelector';
 import type { IPerpsChartInstrumentDisplay } from '../../hooks/usePerpsChartInstrument';
@@ -91,23 +96,28 @@ export type IPerpChartTokenItem = IPerpTokenSelection & {
   label: string;
   dexLabel?: string;
   tokenImageUris: string[];
+  /** The size decimals its price precision follows from. */
+  szDecimals?: number;
 };
 
 export interface IPerpChartTokenUniverse {
   perpsByDex: IPerpsUniverse[][];
   spot: ISpotUniverse[];
+  /** The volumes that decide which spot pairs a query can find. */
+  spotAssetCtxs: ISpotAssetCtxsMap;
   aliases?: ITokenSearchAliases;
 }
 
 // Labels as the panel's own header shows them.
-function toPerpItem(coin: string): IPerpChartTokenItem {
-  const { displayName, dexLabel } = parseDexCoin(coin);
+function toPerpItem(asset: IPerpsUniverse): IPerpChartTokenItem {
+  const { displayName, dexLabel } = parseDexCoin(asset.name);
   return {
     mode: 'perp',
-    coin,
+    coin: asset.name,
     label: `${displayName}USDC`,
     dexLabel,
-    tokenImageUris: getHyperliquidTokenImageUris(coin),
+    tokenImageUris: getHyperliquidTokenImageUris(asset.name),
+    szDecimals: asset.szDecimals,
   };
 }
 
@@ -117,13 +127,16 @@ function toSpotItem(universe: ISpotUniverse): IPerpChartTokenItem {
     coin: universe.name,
     label: formatSpotPairDisplayName(universe.baseName, universe.quoteName),
     tokenImageUris: [getHyperliquidTokenImageUrl(universe.baseName)],
+    szDecimals: universe.baseSzDecimals,
   };
 }
 
 /**
  * Without a query: the favorites in the favorites bar's order, then the perps
  * by 24h volume, as the token selector lists them. With one: the perps and
- * spot pairs it matches, those whose label starts with it first.
+ * spot pairs it matches, those whose label starts with it first. Only the spot
+ * pairs the token selector offers can match: those trading enough for its
+ * spot list and the favorites, which it lists whatever they trade.
  */
 export function getPerpChartTokenItems({
   universe,
@@ -132,6 +145,8 @@ export function getPerpChartTokenItems({
   perpFavorites,
   spotFavorites,
   favoritesOrder,
+  onlyMode,
+  fullCatalog = false,
 }: {
   universe: IPerpChartTokenUniverse;
   /** The volumes to rank the perps by. */
@@ -140,13 +155,19 @@ export function getPerpChartTokenItems({
   perpFavorites: string[];
   spotFavorites: string[];
   favoritesOrder: ITokenSelectorFavoriteOrderEntry[];
+  /** Only the perps or the spot pairs, picked before the list is cut. */
+  onlyMode?: IPerpChartTokenItem['mode'];
+  /** The compare dialog also offers long-tail spot pairs and results beyond the picker cap. */
+  fullCatalog?: boolean;
 }): IPerpChartTokenItem[] {
+  const isListed = (item: IPerpChartTokenItem) =>
+    !onlyMode || item.mode === onlyMode;
   const perps = universe.perpsByDex
     .flatMap((assets, dexIndex) =>
       assets
         .filter((asset) => !asset.isDelisted)
         .map((asset) => ({
-          item: toPerpItem(asset.name),
+          item: toPerpItem(asset),
           volume:
             Number(
               assetCtxsByDex[dexIndex]?.[toCtxIndex(asset.assetId, dexIndex)]
@@ -157,16 +178,30 @@ export function getPerpChartTokenItems({
     .toSorted((a, b) => b.volume - a.volume)
     .map(({ item }) => item);
   const search = query.trim().toLowerCase();
+  const spotVolume = (pair: ISpotUniverse) =>
+    getSpotTokenSelectorVolume24h(universe.spotAssetCtxs[pair.name]);
+  const getTradedSpot = () =>
+    filterPerpTokenSelectorSpotItemsByVolume({
+      items: universe.spot,
+      getVolume24h: spotVolume,
+    });
   if (search) {
     const aliasMatches = new Set(findTokensByAlias(search, universe.aliases));
+    const tradedSpot = fullCatalog ? undefined : new Set(getTradedSpot());
+    const favoriteSpot = new Set(spotFavorites);
     const spot = filterPerpTokenSelectorSpotItemsBySearch({
-      items: universe.spot.map((spotUniverse) => ({ spotUniverse })),
+      items: universe.spot
+        .filter(
+          (pair) =>
+            !tradedSpot || tradedSpot.has(pair) || favoriteSpot.has(pair.name),
+        )
+        .map((spotUniverse) => ({ spotUniverse })),
       searchQuery: search,
       tokenSearchAliases: universe.aliases,
     }).map(({ spotUniverse }) => toSpotItem(spotUniverse));
     const rank = (item: IPerpChartTokenItem) =>
       item.label.toLowerCase().startsWith(search) ? 0 : 1;
-    return [
+    const matches = [
       ...perps.filter(
         (item) =>
           item.coin.toLowerCase().includes(search) ||
@@ -175,8 +210,9 @@ export function getPerpChartTokenItems({
       ),
       ...spot,
     ]
-      .toSorted((a, b) => rank(a) - rank(b))
-      .slice(0, MAX_ITEMS);
+      .filter(isListed)
+      .toSorted((a, b) => rank(a) - rank(b));
+    return fullCatalog ? matches : matches.slice(0, MAX_ITEMS);
   }
   const perpByCoin = new Map(perps.map((item) => [item.coin, item]));
   const spotByCoin = new Map(universe.spot.map((pair) => [pair.name, pair]));
@@ -192,21 +228,40 @@ export function getPerpChartTokenItems({
     return item ? [item] : [];
   });
   const favoritePerps = new Set(perpFavorites);
-  return [
-    ...favorites,
-    ...perps.filter((item) => !favoritePerps.has(item.coin)),
-  ].slice(0, MAX_ITEMS);
+  const favoriteSpot = new Set(spotFavorites);
+  const items = favorites.filter(isListed);
+  if (onlyMode !== 'spot') {
+    items.push(...perps.filter((item) => !favoritePerps.has(item.coin)));
+  }
+  if (onlyMode === 'spot' || (fullCatalog && !onlyMode)) {
+    const spot = fullCatalog ? universe.spot : getTradedSpot();
+    items.push(
+      ...spot
+        .filter((pair) => !favoriteSpot.has(pair.name))
+        .toSorted((a, b) => spotVolume(b) - spotVolume(a))
+        .map(toSpotItem),
+    );
+  }
+  return fullCatalog ? items : items.slice(0, MAX_ITEMS);
 }
 
 // Already cached by the Perps page, so this resolves at once.
-async function loadPerpChartTokenUniverse(): Promise<IPerpChartTokenUniverse> {
+export async function loadPerpChartTokenUniverse(): Promise<IPerpChartTokenUniverse> {
   const { serviceHyperliquid } = backgroundApiProxy;
-  const [{ universesByDex }, { universes }, aliases] = await Promise.all([
-    serviceHyperliquid.getTradingUniverse(),
-    serviceHyperliquid.getSpotMeta(),
-    serviceHyperliquid.getTokenSearchAliases(),
-  ]);
-  return { perpsByDex: universesByDex, spot: universes, aliases };
+  const [{ universesByDex }, { universes }, aliases, spotAssetCtxs] =
+    await Promise.all([
+      serviceHyperliquid.getTradingUniverse(),
+      serviceHyperliquid.getSpotMeta(),
+      serviceHyperliquid.getTokenSearchAliases(),
+      // As of this opening, so the results hold still as the volumes tick.
+      spotAssetCtxsMapAtom.get(),
+    ]);
+  return {
+    perpsByDex: universesByDex,
+    spot: universes,
+    spotAssetCtxs,
+    aliases,
+  };
 }
 
 const PerpChartTokenRow = memo(

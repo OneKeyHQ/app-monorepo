@@ -5,14 +5,14 @@ import { useIntl } from 'react-intl';
 import { useDebouncedCallback } from 'use-debounce';
 
 import {
-  Alert,
   Dialog,
   Divider,
   Icon,
   IconButton,
   Image,
+  Notice,
+  NoticeGroup,
   NumberSizeableText,
-  Page,
   Popover,
   SegmentControl,
   SizableText,
@@ -22,16 +22,22 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import {
+  EarnText,
+  getCheckAmountAlertProps,
+} from '@onekeyhq/kit/src/components/EarnAlertContent';
 import { PercentageStageOnKeyboard } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
 import { useAmountInputFocus } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard/useAmountInputFocus';
 import SlippageSettingDialog from '@onekeyhq/kit/src/components/SlippageSettingDialog';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useBrowserAction } from '@onekeyhq/kit/src/states/jotai/contexts/discovery';
-import { EarnText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText';
+import { normalizeTaskAccountAddress } from '@onekeyhq/kit/src/views/Earn/tasks/taskAddress';
+import { EarnFormFooter } from '@onekeyhq/kit/src/views/Staking/components/EarnFormFooter';
 import { EarnTooltip } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnTooltip';
 import { StakeProgress } from '@onekeyhq/kit/src/views/Staking/components/StakeProgress';
 import { StakingAmountInput } from '@onekeyhq/kit/src/views/Staking/components/StakingAmountInput';
 import StakingFormWrapper from '@onekeyhq/kit/src/views/Staking/components/StakingFormWrapper';
+import { useCommittedEarnScopeGuard } from '@onekeyhq/kit/src/views/Staking/hooks/useCommittedEarnScopeGuard';
 import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -46,6 +52,7 @@ import { swapSlippageAutoValue } from '@onekeyhq/shared/types/swap/SwapProvider.
 import type { ISwapSlippageSegmentItem } from '@onekeyhq/shared/types/swap/types';
 import { ESwapSlippageSegmentKey } from '@onekeyhq/shared/types/swap/types';
 
+import { hasPositiveDebtBalance } from './borrowBalance.utils';
 import { BorrowInfoItem } from './BorrowInfoItem';
 import {
   appendBorrowRepaySetupState,
@@ -53,7 +60,6 @@ import {
   buildBorrowRepayWithCollateralConfirmationParams,
   getBorrowRepayProgressStep,
   getEffectiveBorrowRepayNeedsSetupLut,
-  hasPositiveDebtBalance,
   isBorrowRepayAllAmount,
   isCollateralRepayEnabled,
 } from './borrowRepayPosition.utils';
@@ -93,12 +99,14 @@ export type IRepayWithCollateralConfirmParams = {
   // future caller from silently omitting it and skipping required setup.
   needsSetupLut: boolean;
   onSetupReadyForRepay?: () => void;
+  isActionCurrent?: () => boolean;
 };
 
 type IBorrowRepayPositionProps = Omit<
   IManagePositionProps,
   'action' | 'onConfirm'
 > & {
+  accountAddress?: string;
   onWalletConfirm?: IManagePositionProps['onConfirm'];
   onRepayWithCollateralConfirm: (
     params: IRepayWithCollateralConfirmParams,
@@ -252,6 +260,7 @@ function RemainingCollateralInfo({
 
 function RepayWithCollateralForm({
   accountId,
+  accountAddress,
   networkId,
   providerName,
   borrowMarketAddress,
@@ -429,12 +438,16 @@ function RepayWithCollateralForm({
       JSON.stringify([
         accountId,
         networkId,
+        accountAddress
+          ? normalizeTaskAccountAddress(networkId, accountAddress)
+          : undefined,
         providerName,
         borrowMarketAddress,
         borrowReserveAddress,
       ]),
     [
       accountId,
+      accountAddress,
       borrowMarketAddress,
       borrowReserveAddress,
       networkId,
@@ -460,6 +473,7 @@ function RepayWithCollateralForm({
     selectedCollateral?.reserveAddress,
     slippageBps,
   ]);
+  const repayActionScope = useCommittedEarnScopeGuard(repayProgressKey);
 
   const effectiveNeedsSetupLut = useMemo(
     () =>
@@ -500,6 +514,10 @@ function RepayWithCollateralForm({
     repayScopeKey,
     selectedCollateral?.reserveAddress,
   ]);
+  const repayRequestScope = useCommittedEarnScopeGuard(repayRequestKey);
+  const checkAmountRequestScope = useCommittedEarnScopeGuard(
+    checkAmountRequestKey,
+  );
 
   const setupProgressStep = useMemo(
     () =>
@@ -547,8 +565,9 @@ function RepayWithCollateralForm({
       repayAll: boolean,
       currentSlippageBps: number,
       requestKey: string,
+      isCurrent: () => boolean,
     ) => {
-      if (repayRequestKeyRef.current !== requestKey) {
+      if (repayRequestKeyRef.current !== requestKey || !isCurrent()) {
         return;
       }
 
@@ -563,6 +582,7 @@ function RepayWithCollateralForm({
             {
               accountId,
               networkId,
+              expectedAccountAddress: accountAddress,
               provider: providerName,
               marketAddress: borrowMarketAddress,
               reserveAddress: borrowReserveAddress,
@@ -572,11 +592,11 @@ function RepayWithCollateralForm({
               slippageBps: currentSlippageBps,
             },
           );
-        if (repayRequestKeyRef.current === requestKey) {
+        if (repayRequestKeyRef.current === requestKey && isCurrent()) {
           setQuote(resp);
         }
       } catch {
-        if (repayRequestKeyRef.current === requestKey) {
+        if (repayRequestKeyRef.current === requestKey && isCurrent()) {
           setQuote(undefined);
         }
       }
@@ -593,14 +613,18 @@ function RepayWithCollateralForm({
       return;
     }
 
+    let active = true;
+    const isScopeCurrent = repayRequestScope.capture();
     void debouncedFetchQuote(
       normalizedAmount,
       selectedCollateral.reserveAddress,
       isRepayAll,
       slippageBps,
       repayRequestKey,
+      () => active && isScopeCurrent(),
     );
     return () => {
+      active = false;
       debouncedFetchQuote.cancel();
     };
   }, [
@@ -608,6 +632,7 @@ function RepayWithCollateralForm({
     isRepayAll,
     normalizedAmount,
     repayRequestKey,
+    repayRequestScope,
     selectedCollateral,
     slippageBps,
   ]);
@@ -619,31 +644,35 @@ function RepayWithCollateralForm({
       repayAll: boolean,
       currentSlippageBps: number,
       requestKey: string,
+      isCurrent: () => boolean,
     ) => {
-      if (repayRequestKeyRef.current !== requestKey) {
+      if (repayRequestKeyRef.current !== requestKey || !isCurrent()) {
         return;
       }
 
       try {
         const resp =
           await backgroundApiProxy.serviceStaking.getBorrowTransactionConfirmation(
-            buildBorrowRepayWithCollateralConfirmationParams({
-              accountId,
-              networkId,
-              provider: providerName,
-              marketAddress: borrowMarketAddress,
-              reserveAddress: borrowReserveAddress,
-              amount: value,
-              collateralReserveAddress,
-              repayAll,
-              slippageBps: currentSlippageBps,
-            }),
+            {
+              ...buildBorrowRepayWithCollateralConfirmationParams({
+                accountId,
+                networkId,
+                provider: providerName,
+                marketAddress: borrowMarketAddress,
+                reserveAddress: borrowReserveAddress,
+                amount: value,
+                collateralReserveAddress,
+                repayAll,
+                slippageBps: currentSlippageBps,
+              }),
+              expectedAccountAddress: accountAddress,
+            },
           );
-        if (repayRequestKeyRef.current === requestKey) {
+        if (repayRequestKeyRef.current === requestKey && isCurrent()) {
           setTransactionConfirmation(resp);
         }
       } catch {
-        if (repayRequestKeyRef.current === requestKey) {
+        if (repayRequestKeyRef.current === requestKey && isCurrent()) {
           setTransactionConfirmation(undefined);
         }
       }
@@ -660,14 +689,18 @@ function RepayWithCollateralForm({
       return;
     }
 
+    let active = true;
+    const isScopeCurrent = repayRequestScope.capture();
     void debouncedFetchConfirmation(
       normalizedAmount,
       selectedCollateral.reserveAddress,
       isRepayAll,
       slippageBps,
       repayRequestKey,
+      () => active && isScopeCurrent(),
     );
     return () => {
+      active = false;
       debouncedFetchConfirmation.cancel();
     };
   }, [
@@ -675,6 +708,7 @@ function RepayWithCollateralForm({
     isRepayAll,
     normalizedAmount,
     repayRequestKey,
+    repayRequestScope,
     selectedCollateral,
     slippageBps,
   ]);
@@ -685,8 +719,9 @@ function RepayWithCollateralForm({
       collateralReserveAddress: string,
       repayAll: boolean,
       requestKey: string,
+      isCurrent: () => boolean,
     ) => {
-      if (checkAmountRequestKeyRef.current !== requestKey) {
+      if (checkAmountRequestKeyRef.current !== requestKey || !isCurrent()) {
         return;
       }
 
@@ -696,6 +731,7 @@ function RepayWithCollateralForm({
           await backgroundApiProxy.serviceStaking.getBorrowCheckAmount({
             accountId,
             networkId,
+            expectedAccountAddress: accountAddress,
             provider: providerName,
             marketAddress: borrowMarketAddress,
             reserveAddress: borrowReserveAddress,
@@ -705,7 +741,7 @@ function RepayWithCollateralForm({
             collateralReserveAddress,
           });
 
-        if (checkAmountRequestKeyRef.current !== requestKey) {
+        if (checkAmountRequestKeyRef.current !== requestKey || !isCurrent()) {
           return;
         }
 
@@ -719,7 +755,7 @@ function RepayWithCollateralForm({
           setCheckAmountResult(false);
         }
       } catch {
-        if (checkAmountRequestKeyRef.current === requestKey) {
+        if (checkAmountRequestKeyRef.current === requestKey && isCurrent()) {
           setCheckAmountMessage(
             intl.formatMessage({ id: ETranslations.global_network_error }),
           );
@@ -727,7 +763,7 @@ function RepayWithCollateralForm({
           setCheckAmountResult(false);
         }
       } finally {
-        if (checkAmountRequestKeyRef.current === requestKey) {
+        if (checkAmountRequestKeyRef.current === requestKey && isCurrent()) {
           setCheckAmountLoading(false);
         }
       }
@@ -747,17 +783,22 @@ function RepayWithCollateralForm({
       return;
     }
 
+    let active = true;
+    const isScopeCurrent = checkAmountRequestScope.capture();
     void debouncedCheckAmount(
       normalizedAmount,
       selectedCollateral.reserveAddress,
       isRepayAll,
       checkAmountRequestKey,
+      () => active && isScopeCurrent(),
     );
     return () => {
+      active = false;
       debouncedCheckAmount.cancel();
     };
   }, [
     checkAmountRequestKey,
+    checkAmountRequestScope,
     debouncedCheckAmount,
     isRepayAll,
     normalizedAmount,
@@ -950,6 +991,8 @@ function RepayWithCollateralForm({
       return;
     }
     try {
+      const isActionCurrent = repayActionScope.capture();
+      if (!isActionCurrent()) return;
       setSubmitting(true);
       const submittedSuccessfully = await onRepayWithCollateralConfirm({
         amount: normalizedAmount,
@@ -960,6 +1003,7 @@ function RepayWithCollateralForm({
         collateralAmount: quote?.swapIn,
         collateralAsset: selectedCollateral,
         needsSetupLut: effectiveNeedsSetupLut,
+        isActionCurrent,
         onSetupReadyForRepay: repayProgressKey
           ? () => {
               onSetupReadyProgressKeyChange(repayProgressKey);
@@ -1107,86 +1151,63 @@ function RepayWithCollateralForm({
             </Stack>
           </Stack>
 
-          {isCheckAmountMessageError ? (
-            <Alert
-              icon="InfoCircleOutline"
-              type="critical"
-              title={checkAmountMessage}
-            />
-          ) : null}
+          <NoticeGroup>
+            {isCheckAmountMessageError ? (
+              <Notice type="critical" announce title={checkAmountMessage} />
+            ) : null}
 
-          {isRepayBlocked ? (
-            <Alert
-              type="critical"
-              renderTitle={() => (
-                <YStack>
-                  <EarnText
-                    text={{
-                      text: intl.formatMessage({
-                        id: ETranslations.defi_liquidation_reminder,
-                      }),
-                    }}
-                    size="$bodyMdMedium"
+            {isRepayBlocked ? (
+              <Notice
+                type="critical"
+                announce
+                title={intl.formatMessage({
+                  id: ETranslations.defi_liquidation_reminder,
+                })}
+                description={intl.formatMessage({
+                  id: ETranslations.defi_liquidation_withdraw_desc,
+                })}
+              />
+            ) : null}
+
+            {effectiveNeedsSetupLut ? (
+              <Notice
+                type="info"
+                title={intl.formatMessage({
+                  id: ETranslations.defi_account_activation_fee_notice,
+                })}
+              />
+            ) : null}
+
+            {checkAmountAlerts.length > 0
+              ? checkAmountAlerts.map((alert, index) => (
+                  <Notice
+                    key={`${alert.type}-${index}`}
+                    {...getCheckAmountAlertProps(alert)}
+                    action={
+                      alert.button
+                        ? {
+                            primary: alert.button.text.text,
+                            onPrimaryPress: () => {
+                              if (alert.button?.data?.link) {
+                                handleOpenWebSite({
+                                  navigation,
+                                  useCurrentWindow: false,
+                                  webSite: {
+                                    url: alert.button.data.link,
+                                    title: alert.button.data.link,
+                                    logo: undefined,
+                                    sortIndex: undefined,
+                                  },
+                                });
+                              }
+                            },
+                          }
+                        : undefined
+                    }
                   />
-                  <EarnText
-                    text={{
-                      text: intl.formatMessage({
-                        id: ETranslations.defi_liquidation_withdraw_desc,
-                      }),
-                    }}
-                    size="$bodyMdMedium"
-                  />
-                </YStack>
-              )}
-            />
-          ) : null}
-
-          {effectiveNeedsSetupLut ? (
-            <Alert
-              icon="InfoCircleOutline"
-              type="info"
-              title={intl.formatMessage({
-                id: ETranslations.defi_account_activation_fee_notice,
-              })}
-            />
-          ) : null}
-
-          {checkAmountAlerts.length > 0
-            ? checkAmountAlerts.map((alert, index) => (
-                <Alert
-                  key={`${alert.type}-${index}`}
-                  type={alert.type}
-                  renderTitle={() => (
-                    <YStack>
-                      <EarnText text={alert.title} size="$bodyMdMedium" />
-                      <EarnText text={alert.text} size="$bodyMdMedium" />
-                      <EarnText text={alert.description} size="$bodyMdMedium" />
-                    </YStack>
-                  )}
-                  action={
-                    alert.button
-                      ? {
-                          primary: alert.button.text.text,
-                          onPrimaryPress: () => {
-                            if (alert.button?.data?.link) {
-                              handleOpenWebSite({
-                                navigation,
-                                useCurrentWindow: false,
-                                webSite: {
-                                  url: alert.button.data.link,
-                                  title: alert.button.data.link,
-                                  logo: undefined,
-                                  sortIndex: undefined,
-                                },
-                              });
-                            }
-                          },
-                        }
-                      : undefined
-                  }
-                />
-              ))
-            : null}
+                ))
+              : null}
+          </NoticeGroup>
 
           <YStack
             p="$3.5"
@@ -1284,84 +1305,34 @@ function RepayWithCollateralForm({
       </StakingFormWrapper>
 
       {beforeFooter}
-      {isInModalContext ? (
-        <Page.Footer>
-          {setupProgressStep ? (
-            <Stack
-              bg="$bgApp"
-              flexDirection="column"
-              $gtMd={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                jc: 'space-between',
-              }}
-            >
-              <Stack pl="$5" $md={{ pt: '$5' }}>
-                <StakeProgress
-                  currentStep={setupProgressStep}
-                  step1LabelId={ETranslations.defi_refundable_setup_fee}
-                  step2LabelId={ETranslations.defi_repay}
-                />
-              </Stack>
-              <Page.FooterActions
-                onConfirmText={intl.formatMessage({
-                  id: ETranslations.defi_repay,
-                })}
-                confirmButtonProps={{
-                  onPress: handleSubmit,
-                  loading: submitting || checkAmountLoading,
-                  disabled: isButtonDisabled,
-                }}
-              />
-            </Stack>
-          ) : (
-            <Page.FooterActions
-              onConfirmText={intl.formatMessage({
-                id: ETranslations.defi_repay,
-              })}
-              confirmButtonProps={{
-                onPress: handleSubmit,
-                loading: submitting || checkAmountLoading,
-                disabled: isButtonDisabled,
-              }}
+      {/* As every Earn form's: one button the form's full width, in the
+          modal's footer or under the form, the steps above it */}
+      <EarnFormFooter
+        isInModalContext={Boolean(isInModalContext)}
+        progress={
+          setupProgressStep ? (
+            <StakeProgress
+              currentStep={setupProgressStep}
+              step1LabelId={ETranslations.defi_refundable_setup_fee}
+              step2LabelId={ETranslations.defi_repay}
             />
-          )}
-          {platformEnv.isNativeIOSPhone ? null : (
+          ) : null
+        }
+        confirmText={intl.formatMessage({ id: ETranslations.defi_repay })}
+        confirmButtonProps={{
+          onPress: handleSubmit,
+          loading: submitting || checkAmountLoading,
+          disabled: isButtonDisabled,
+        }}
+        keyboardStage={
+          platformEnv.isNativeIOSPhone ? null : (
             <PercentageStageOnKeyboard
               isAmountFocused={isAmountFocused && !isDisabled}
               onSelectPercentageStage={onSelectPercentageStage}
             />
-          )}
-        </Page.Footer>
-      ) : (
-        <YStack bg="$bgApp" gap="$5">
-          {setupProgressStep ? (
-            <Stack>
-              <StakeProgress
-                currentStep={setupProgressStep}
-                step1LabelId={ETranslations.defi_refundable_setup_fee}
-                step2LabelId={ETranslations.defi_repay}
-              />
-            </Stack>
-          ) : null}
-          <Page.FooterActions
-            p={0}
-            onConfirmText={intl.formatMessage({ id: ETranslations.defi_repay })}
-            buttonContainerProps={{
-              $gtMd: {
-                ml: '0',
-              },
-              w: '100%',
-            }}
-            confirmButtonProps={{
-              onPress: handleSubmit,
-              loading: submitting || checkAmountLoading,
-              disabled: isButtonDisabled,
-              w: '100%',
-            }}
-          />
-        </YStack>
-      )}
+          )
+        }
+      />
     </>
   );
 }

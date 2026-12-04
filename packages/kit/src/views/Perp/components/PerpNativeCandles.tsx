@@ -52,6 +52,7 @@ import {
   TABULAR_NUMS_STYLE,
   getStablePriceMinWidth,
 } from './FavoritesBar/FavoriteTokenItem';
+import { PerpFloatingChartButton } from './FloatingChart/PerpFloatingChartButton';
 import { PerpChartTokenSelector } from './TokenSelector/PerpChartTokenSelector';
 
 import type { IPerpTokenSelection } from './TokenSelector/PerpTokenSelector';
@@ -78,7 +79,7 @@ export function PerpNativeCandles({
 }: IPerpNativeCandlesProps) {
   const { chartComponents: lines, onReferenceLineAction } =
     usePerpsNativeChartLines(enableTradingUi);
-  const marks = usePerpsNativeChartMarks();
+  const marks = usePerpsNativeChartMarks(props.active);
   const metadata = usePerpsNativeChartMetadata();
   const orderMenu = usePerpsChartOrderMenu(enableTradingUi);
   const chartComponents = useMemo(() => [...lines, ...marks], [lines, marks]);
@@ -274,7 +275,7 @@ function PerpNativeSplitPanel({
   const canTrade = isTradeReady && enableTradingUi;
   const { chartComponents: lines, onReferenceLineAction } =
     usePerpsNativeChartLines(canTrade, instrument);
-  const marks = usePerpsNativeChartMarks(instrument);
+  const marks = usePerpsNativeChartMarks(isVisible, instrument);
   const metadata = usePerpsNativeChartMetadata(instrument);
   const orderMenu = usePerpsChartOrderMenu(canTrade);
   const chartComponents = useMemo(() => [...lines, ...marks], [lines, marks]);
@@ -339,7 +340,12 @@ function PerpNativeSplitPanel({
         isPricePrecisionLoading={metadata.priceDecimalPlaces === undefined}
         chartComponents={chartComponents}
         onReferenceLineAction={canTrade ? onReferenceLineAction : undefined}
-        nativeControlsTrailing={layoutControl}
+        nativeControlsTrailing={
+          <>
+            <PerpFloatingChartButton />
+            {layoutControl}
+          </>
+        }
       />
     </YStack>
   );

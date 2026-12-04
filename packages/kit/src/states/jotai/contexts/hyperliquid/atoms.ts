@@ -5,12 +5,16 @@ import { selectAtom } from 'jotai/utils';
 
 import { createJotaiContext } from '@onekeyhq/kit/src/states/jotai/utils/createJotaiContext';
 import { perpsActiveAccountAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import type { ISpotAssetCtxsMap } from '@onekeyhq/kit-bg/src/states/jotai/atoms/spot';
 import { CONTEXT_ATOM_COLD_START_CACHE_KEYS } from '@onekeyhq/shared/src/consts/jotaiConsts';
 import {
   getReduceOnlyPositionMaxSize,
   getScaleOrderReferencePrice,
 } from '@onekeyhq/shared/src/utils/hyperliquidScaleOrderUtils';
-import { toCtxIndex } from '@onekeyhq/shared/src/utils/perpsDexUtils';
+import {
+  getDexIndexByAssetId,
+  toCtxIndex,
+} from '@onekeyhq/shared/src/utils/perpsDexUtils';
 import {
   computeMaxTradeSize,
   getTriggerEffectivePrice,
@@ -71,27 +75,9 @@ export function usePerpsMidByCoin(coin: string): string | undefined {
   return mid;
 }
 
-export const {
-  atom: perpsAllAssetsFilteredAtom,
-  use: usePerpsAllAssetsFilteredAtom,
-} = contextAtom<{
-  assetsByDex: HL.IPerpsUniverse[][];
-  query: string;
-}>({
-  assetsByDex: [],
-  query: '',
-});
-
-export const {
-  atom: perpsAllAssetsFilteredLengthAtom,
-  use: usePerpsAllAssetsFilteredLengthAtom,
-} = contextAtomComputed((get) => {
-  const perpsAllAssetsFiltered = get(perpsAllAssetsFilteredAtom());
-  return perpsAllAssetsFiltered.assetsByDex.reduce(
-    (sum, assets) => sum + assets.length,
-    0,
-  );
-});
+export const { use: usePerpsTokenSelectorUniverseAtom } = contextAtom<
+  HL.IPerpsUniverse[][]
+>([]);
 
 export type IPerpsAllAssetCtxsAtomValue = {
   assetCtxsByDex: HL.IPerpsAssetCtx[][];
@@ -102,6 +88,12 @@ export const { atom: perpsAllAssetCtxsAtom, use: usePerpsAllAssetCtxsAtom } =
   contextAtom<IPerpsAllAssetCtxsAtomValue>({
     assetCtxsByDex: [],
   });
+
+export const { use: usePerpSelectorRankingAtom } = contextAtom<
+  HL.IPerpsAssetCtx[][]
+>([]);
+export const { use: useSpotSelectorRankingAtom } =
+  contextAtom<ISpotAssetCtxsMap>({});
 
 export const {
   atom: perpsTokenSearchAliasesAtom,
@@ -313,6 +305,7 @@ export interface ITradeRouteViewState {
   tradeHistoryDetailsOpen: boolean;
   tokenSelectorTab: string;
   infoPanelTab: string;
+  openOrdersSubTab?: 'basic' | 'twap';
   favoritesBarSpotActive: boolean;
   /** A split-view chart that is not trading shows a spot token's quote. */
   chartPanelsSpotActive: boolean;
@@ -616,20 +609,17 @@ export type IPerpsActivePositionAtom = {
   accountAddress: string | undefined;
   activePositions: HL.IPerpsAssetPosition[];
 };
+export const emptyPerpsPositions: IPerpsActivePositionAtom = {
+  accountAddress: undefined,
+  activePositions: [],
+};
 export const {
   atom: perpsActivePositionAtom,
   use: usePerpsActivePositionAtom,
-} = contextAtom<IPerpsActivePositionAtom>(
-  {
-    accountAddress: undefined,
-    activePositions: [],
-  },
-  {
-    coldStartCache: true,
-    coldStartCacheKey:
-      CONTEXT_ATOM_COLD_START_CACHE_KEYS.perpsActivePositionAtom,
-  },
-);
+} = contextAtom<IPerpsActivePositionAtom>(emptyPerpsPositions, {
+  coldStartCache: true,
+  coldStartCacheKey: CONTEXT_ATOM_COLD_START_CACHE_KEYS.perpsActivePositionAtom,
+});
 export const {
   atom: perpsActivePositionLengthAtom,
   use: usePerpsActivePositionLengthAtom,
@@ -1034,11 +1024,50 @@ function getOrCreateCtxByCoinAtom(dexIndex: number, assetId: number) {
   return entry;
 }
 
+const pausedPerpsCtxByCoinAtom = contextAtomComputed<HL.IPerpsAssetCtx | null>(
+  () => null,
+);
+
 export function usePerpsCtxByCoin(
   dexIndex: number,
   assetId: number,
+  active = true,
 ): HL.IPerpsAssetCtx | null {
-  const { use } = getOrCreateCtxByCoinAtom(dexIndex, assetId);
+  const { use } = active
+    ? getOrCreateCtxByCoinAtom(dexIndex, assetId)
+    : pausedPerpsCtxByCoinAtom;
   const [ctx] = use();
   return ctx;
 }
+
+export function useGetPerpsCtxByAssetId() {
+  const { store } = useHyperliquidContextData();
+  return useCallback(
+    (assetId: number) =>
+      store?.get(
+        getOrCreateCtxByCoinAtom(getDexIndexByAssetId(assetId), assetId).atom(),
+      ) ?? null,
+    [store],
+  );
+}
+
+export type IPerpsSimplePendingLeverage = {
+  target: Pick<HL.IActiveAssetData['leverage'], 'type' | 'value'>;
+  writing: boolean;
+  frameAtAck?: HL.IPerpsActiveAssetData;
+};
+export const {
+  atom: perpsSimplePendingLeverageAtom,
+  use: usePerpsSimplePendingLeverageAtom,
+} = contextAtom<Partial<Record<string, IPerpsSimplePendingLeverage>>>({});
+
+export type IPerpsSimpleDraft = {
+  inputUnit: 'token' | 'usd' | 'margin';
+  scope: string;
+  side: 'long' | 'short';
+} & (
+  | { source: 'manual'; inputAmount: string }
+  | { source: 'percent'; sizePercent: number }
+);
+export const { atom: perpsSimpleDraftAtom, use: usePerpsSimpleDraftAtom } =
+  contextAtom<IPerpsSimpleDraft | undefined>(undefined);

@@ -542,7 +542,7 @@ export function MobileLayout({
       tokenSymbol,
     ],
   );
-  const { accountAddress, xpub } = useNetworkAccount(networkId);
+  const { networkAccount, accountAddress, xpub } = useNetworkAccount(networkId);
   const accountMarksContext = useMemo(
     () => ({ accountAddress, networkId, tokenAddress }),
     [accountAddress, networkId, tokenAddress],
@@ -553,6 +553,8 @@ export function MobileLayout({
       tokenAddress,
       networkId,
       accountAddress,
+      accountId: networkAccount?.id,
+      tokenDetail,
       xpub,
       isStock: Boolean(isStockToken || isStockRoute),
     });

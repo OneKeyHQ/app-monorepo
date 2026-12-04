@@ -11,7 +11,7 @@ jest.mock('@onekeyhq/components', () => {
     jest.requireActual<typeof import('react-native')>('react-native');
 
   return {
-    Alert: View,
+    Notice: View,
     Icon: View,
     SizableText: Text,
     Skeleton: View,
