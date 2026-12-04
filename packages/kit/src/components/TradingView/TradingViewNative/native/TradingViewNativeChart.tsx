@@ -428,6 +428,9 @@ export const TradingViewNativeChart = memo(
       ? theme.border.val
       : undefined;
     const axisText = theme.textSubdued.val;
+    const badgeBackground = theme.bgStrong.val;
+    const dexBackground = theme.bgInfo.val;
+    const dexText = theme.textInfo.val;
     const line = theme.text.val;
     const downColor = chartSettings.candles.body.downColor;
     const upColor = chartSettings.candles.body.upColor;
@@ -437,6 +440,9 @@ export const TradingViewNativeChart = memo(
       () => ({
         colors: {
           axisText,
+          badgeBackground,
+          dexBackground,
+          dexText,
           background,
           down: downColor,
           grid,
@@ -448,6 +454,9 @@ export const TradingViewNativeChart = memo(
       }),
       [
         axisText,
+        badgeBackground,
+        dexBackground,
+        dexText,
         background,
         downColor,
         grid,

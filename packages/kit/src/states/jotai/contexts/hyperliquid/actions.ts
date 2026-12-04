@@ -77,7 +77,6 @@ import {
   getPerpsOrderAmendKind,
 } from '@onekeyhq/shared/src/utils/perpsTpSlUtils';
 import {
-  findTokensByAlias,
   formatPriceToSignificantDigits,
   formatSpotAssetCtx,
   getTriggerEffectivePrice,
@@ -85,7 +84,6 @@ import {
   isSpotInstrument,
   resolveTradingSize,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
-import type { ITokenSearchAliases } from '@onekeyhq/shared/src/utils/perpsUtils';
 import {
   getPerpsL2BookSnapshotCacheKeys,
   swrCacheUtils,
@@ -124,11 +122,9 @@ import {
   perpsActivePositionAtom,
   perpsActiveTwapOrdersAtom,
   perpsAllAssetCtxsAtom,
-  perpsAllAssetsFilteredAtom,
   perpsAllMidsAtom,
   perpsL2BookColdCacheAtom,
   perpsLedgerUpdatesAtom,
-  perpsTokenSearchAliasesAtom,
   perpsTwapHistoryAtom,
   perpsTwapSliceFillsAtom,
   subscriptionActiveAtom,
@@ -809,59 +805,6 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       assetCtxsByDex: [data.assetCtxs || []],
     });
   });
-
-  updateAllAssetsFiltered = contextAtomMethod(
-    (
-      get,
-      set,
-      data: {
-        allAssetsByDex: HL.IPerpsUniverse[][];
-        query: string;
-        tokenSearchAliases?: ITokenSearchAliases;
-      },
-    ) => {
-      const { allAssetsByDex, query, tokenSearchAliases } = data;
-      const searchQuery = query?.trim()?.toLowerCase();
-
-      // Update tokenSearchAliases atom if provided
-      if (tokenSearchAliases !== undefined) {
-        set(perpsTokenSearchAliasesAtom(), tokenSearchAliases);
-      }
-
-      // Pre-compute alias matched symbols using server aliases
-      const currentAliases =
-        tokenSearchAliases ?? get(perpsTokenSearchAliasesAtom());
-      const aliasMatchedSymbols = searchQuery
-        ? new Set(findTokensByAlias(searchQuery, currentAliases))
-        : new Set<string>();
-
-      const assetsByDex = allAssetsByDex.map((assets) => {
-        if (!searchQuery) {
-          return assets.filter((token) => !token.isDelisted);
-        }
-        return assets.filter((token) => {
-          if (token.isDelisted) return false;
-
-          // 1. Match token.name (original logic)
-          if (token.name?.toLowerCase().includes(searchQuery)) {
-            return true;
-          }
-
-          // 2. Match alias
-          if (aliasMatchedSymbols.has(token.name)) {
-            return true;
-          }
-
-          return false;
-        });
-      });
-
-      set(perpsAllAssetsFilteredAtom(), {
-        assetsByDex,
-        query,
-      });
-    },
-  );
 
   updateWebData2 = contextAtomMethod(async (get, set, data: HL.IWsWebData2) => {
     this.updateAllAssetCtxs.call(set, data);
@@ -5020,7 +4963,6 @@ export function useHyperliquidActions() {
   const setTradeRouteViewState = actions.setTradeRouteViewState.use();
   const setTokenSelectorOpen = actions.setTokenSelectorOpen.use();
   const changeActivePerpsAccount = actions.changeActivePerpsAccount.use();
-  const updateAllAssetsFiltered = actions.updateAllAssetsFiltered.use();
   const ensureTradingEnabled = actions.ensureTradingEnabled.use();
   const refreshAllPerpsData = actions.refreshAllPerpsData.use();
   const getTokenSzDecimals = actions.getTokenSzDecimals.use();
@@ -5036,7 +4978,6 @@ export function useHyperliquidActions() {
     actions.hydrateAllDexsAssetCtxsSnapshotCache.use();
 
   const currentActions = {
-    updateAllAssetsFiltered,
     updateAllMids,
     markAllAssetCtxsRequired,
     markAllAssetCtxsNotRequired,

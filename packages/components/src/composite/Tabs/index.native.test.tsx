@@ -6,9 +6,6 @@ jest.mock('react-native-collapsible-tab-view', () => ({
   Tabs: { Tab: () => null, Container: () => null, ScrollView: () => null },
 }));
 jest.mock('./TabBar', () => ({ TabBar: () => null, TabBarItem: () => null }));
-jest.mock('./TabsDraggableFlatList', () => ({
-  TabsDraggableFlatList: () => null,
-}));
 jest.mock('./hooks', () => ({}));
 jest.mock('./utils', () => ({}));
 jest.mock('./CollapsibleTabContext', () => ({}));
