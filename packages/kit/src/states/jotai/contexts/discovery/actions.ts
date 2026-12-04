@@ -172,6 +172,17 @@ function isLocalhostUrlAllowedInDAppBrowser() {
   return result;
 }
 
+// Whether the browser opens a web search for this input: `gotoSite` does so
+// for anything that is not a URL.
+export function isBrowserWebSearchInput(input: string): boolean {
+  const allowLocalhostUrl = isLocalhostUrlAllowedInDAppBrowser();
+  return (
+    // A blocked local URL is kept as it is, to show the block page.
+    (allowLocalhostUrl || !uriUtils.isLocalhostUrl(input)) &&
+    uriUtils.isWebSearchInput(input, { allowLocalhostUrl })
+  );
+}
+
 function normalizeWebNavigationUrlForComparison(
   url: string,
   allowLocalhostUrl: boolean,
@@ -1155,6 +1166,17 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
       if (url) {
         if (parseReferralLandingUrl(url)) {
           handleDeepLinkUrl({ url });
+          return false;
+        }
+
+        // A wallet credential gets no web search: the search engine would
+        // receive it.
+        if (
+          isBrowserWebSearchInput(url) &&
+          (await backgroundApiProxy.serviceDiscovery.isWalletSecretSearchInput(
+            url,
+          ))
+        ) {
           return false;
         }
 

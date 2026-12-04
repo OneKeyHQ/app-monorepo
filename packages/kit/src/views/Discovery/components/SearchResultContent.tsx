@@ -17,6 +17,7 @@ import {
   Stack,
   XStack,
 } from '@onekeyhq/components';
+import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useDevSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -315,6 +316,38 @@ export function SearchResultContent({
     [handleWebSite, onItemClick, tabId, useCurrentWindow],
   );
 
+  const openWebSearch = useCallback(
+    async (query: string) => {
+      // A wallet credential gets no web search: no search URL is built for
+      // it, and the press does nothing.
+      if (
+        await backgroundApiProxy.serviceDiscovery.isWalletSecretSearchInput(
+          query,
+        )
+      ) {
+        return;
+      }
+      const searchUrl = uriUtils.buildGoogleSearchUrl(query);
+      onItemClick?.({
+        url: searchUrl,
+        title: query,
+        logo: undefined,
+      });
+      handleWebSite({
+        webSite: {
+          url: searchUrl,
+          title: query,
+          logo: undefined,
+          sortIndex: undefined,
+        },
+        useCurrentWindow,
+        tabId,
+        enterMethod: EEnterMethod.search,
+      });
+    },
+    [handleWebSite, onItemClick, tabId, useCurrentWindow],
+  );
+
   // Handlers for different types of items
   const handleSearchItemClick = useCallback(
     (item: IDiscoverySearchListItem) => {
@@ -328,23 +361,7 @@ export function SearchResultContent({
       }
 
       if (item.type === 'search-action') {
-        const searchUrl = uriUtils.buildGoogleSearchUrl(searchValue);
-        onItemClick?.({
-          url: searchUrl,
-          title: searchValue,
-          logo: undefined,
-        });
-        handleWebSite({
-          webSite: {
-            url: searchUrl,
-            title: searchValue,
-            logo: undefined,
-            sortIndex: undefined,
-          },
-          useCurrentWindow,
-          tabId,
-          enterMethod: EEnterMethod.search,
-        });
+        void openWebSearch(searchValue);
         return;
       }
 
@@ -384,6 +401,7 @@ export function SearchResultContent({
       handleHistoryItemClick,
       handleWebSite,
       onItemClick,
+      openWebSearch,
       searchValue,
       tabId,
       useCurrentWindow,

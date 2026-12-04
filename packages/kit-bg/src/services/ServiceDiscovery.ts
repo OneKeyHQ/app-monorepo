@@ -108,6 +108,13 @@ class ServiceDiscovery extends ServiceBase {
     },
   );
 
+  // For the browser UI, which asks before it opens a web search for typed
+  // text. The check runs here because it needs the core mnemonic validation.
+  @backgroundMethod()
+  async isWalletSecretSearchInput(input: string): Promise<boolean> {
+    return isWalletSecretSearchInput(input);
+  }
+
   @backgroundMethod()
   async searchDApp(keyword: string) {
     if (!keyword || isWalletSecretSearchInput(keyword)) {

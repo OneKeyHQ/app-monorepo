@@ -8,6 +8,7 @@ interface IServiceDiscoveryMock {
   getHistoryData: jest.Mock;
   fetchDiscoveryHomePageData: jest.Mock;
   searchDApp: jest.Mock;
+  isWalletSecretSearchInput: jest.Mock;
 }
 
 type IUseSearchModalDataMockGlobal = typeof globalThis & {
@@ -57,6 +58,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => {
     getHistoryData: jest.fn(),
     fetchDiscoveryHomePageData: jest.fn(),
     searchDApp: jest.fn(),
+    isWalletSecretSearchInput: jest.fn(),
   };
 
   const testGlobal = globalThis as IUseSearchModalDataMockGlobal;
@@ -83,6 +85,10 @@ import { DISCOVERY_LOCAL_SEARCH_CANDIDATE_LIMIT } from '../utils/searchResultRan
 
 import { useSearchModalData } from './useSearchModalData';
 
+// The public BIP39 test vector.
+const TEST_MNEMONIC =
+  'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+
 const reviewControlMock = jest.mocked(useReviewControl);
 const testGlobal = globalThis as IUseSearchModalDataMockGlobal;
 const serviceDiscoveryMock = testGlobal.__useSearchModalDataMock
@@ -93,6 +99,9 @@ describe('useSearchModalData', () => {
     jest.clearAllMocks();
 
     reviewControlMock.mockReturnValue(false);
+    serviceDiscoveryMock.isWalletSecretSearchInput.mockImplementation(
+      async (input: string) => input === TEST_MNEMONIC,
+    );
     serviceDiscoveryMock.getBookmarkData.mockResolvedValue([]);
     serviceDiscoveryMock.getHistoryData.mockResolvedValue([]);
     serviceDiscoveryMock.fetchDiscoveryHomePageData.mockResolvedValue({
@@ -146,6 +155,35 @@ describe('useSearchModalData', () => {
     expect(serviceDiscoveryMock.getHistoryData).toHaveBeenCalledWith({
       generateIcon: false,
       sliceCount: 200,
+    });
+  });
+
+  it('offers no web search for a wallet credential', async () => {
+    const { result, rerender } = renderHook(
+      ({ searchValue }: { searchValue: string }) =>
+        useSearchModalData(searchValue),
+      { initialProps: { searchValue: 'uniswap' } },
+    );
+    await waitFor(() => {
+      expect(result.current.searchList).toContainEqual(
+        expect.objectContaining({ type: 'search-action' }),
+      );
+    });
+
+    rerender({ searchValue: TEST_MNEMONIC });
+
+    await waitFor(() => {
+      expect(result.current.searchList).toEqual([]);
+    });
+    expect(result.current.displaySearchList).toBe(false);
+    expect(result.current.totalItems).toBe(0);
+
+    rerender({ searchValue: 'uniswap' });
+
+    await waitFor(() => {
+      expect(result.current.searchList).toContainEqual(
+        expect.objectContaining({ type: 'search-action' }),
+      );
     });
   });
 

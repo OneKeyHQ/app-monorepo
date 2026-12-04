@@ -1,7 +1,11 @@
 import { useCallback } from 'react';
 
+import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
-import { useBrowserAction } from '@onekeyhq/kit/src/states/jotai/contexts/discovery';
+import {
+  isBrowserWebSearchInput,
+  useBrowserAction,
+} from '@onekeyhq/kit/src/states/jotai/contexts/discovery';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { EEnterMethod } from '@onekeyhq/shared/src/logger/scopes/discovery/scenes/dapp';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
@@ -46,23 +50,40 @@ export const useWebSiteHandler = () => {
         return;
       }
 
-      if (useSystemBrowser) {
-        openUrlExternal(url, { useSystemBrowser: true });
-      } else {
-        handleOpenWebSite({
-          webSite,
-          dApp,
-          navigation,
-          useCurrentWindow,
-          tabId: effectiveTabId,
-        });
-      }
+      const open = () => {
+        if (useSystemBrowser) {
+          openUrlExternal(url, { useSystemBrowser: true });
+        } else {
+          handleOpenWebSite({
+            webSite,
+            dApp,
+            navigation,
+            useCurrentWindow,
+            tabId: effectiveTabId,
+          });
+        }
 
-      defaultLogger.discovery.dapp.enterDapp({
-        dappDomain: uriUtils.sanitizeUrlForTelemetry(url),
-        dappName: uriUtils.sanitizeTextForTelemetry(title, url),
-        enterMethod,
-      });
+        defaultLogger.discovery.dapp.enterDapp({
+          dappDomain: uriUtils.sanitizeUrlForTelemetry(url),
+          dappName: uriUtils.sanitizeTextForTelemetry(title, url),
+          enterMethod,
+        });
+      };
+
+      // Text that is not a URL opens as a web search. A wallet credential
+      // gets none: the submit is dropped as a whole, before any step of
+      // `open` runs.
+      if (isBrowserWebSearchInput(url)) {
+        void backgroundApiProxy.serviceDiscovery
+          .isWalletSecretSearchInput(url)
+          .then((isWalletSecret) => {
+            if (!isWalletSecret) {
+              open();
+            }
+          });
+        return;
+      }
+      open();
     },
     [navigation, handleOpenWebSite, activeTabId],
   );
