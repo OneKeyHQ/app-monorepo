@@ -19,7 +19,10 @@ import {
   TradingViewIndicatorParameterRow,
   groupTradingViewIndicatorParameters,
 } from './TradingViewIndicatorFields';
-import { getTradingViewIndicatorInstanceTitle } from './TradingViewIndicatorInstances';
+import {
+  getTradingViewIndicatorInstanceLabel,
+  getTradingViewIndicatorInstanceTitle,
+} from './TradingViewIndicatorInstances';
 import {
   TradingViewIndicatorScopeTabs,
   TradingViewIndicatorSidebar,
@@ -308,7 +311,13 @@ export function TradingViewIndicatorSettingsDialog({
                   {
                     id: ETranslations.market_chart_indicator_reset_only__action,
                   },
-                  { name: selectedIndicator.label },
+                  {
+                    // The name its row has, numbered for an added instance.
+                    name: getTradingViewIndicatorInstanceLabel(
+                      visibleIndicators,
+                      selectedIndicator,
+                    ),
+                  },
                 ),
                 onPress: () => onResetIndicator(),
               },

@@ -5,6 +5,7 @@ import { act, render } from '@testing-library/react';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { createPromiseTarget } from '@onekeyhq/shared/src/utils/promiseUtils';
 
+import { addTradingViewIndicatorInstance } from './TradingViewIndicatorInstances';
 import { TradingViewIndicatorSettings } from './TradingViewIndicatorSettings';
 import { createTradingViewIndicatorSettingsValue } from './TradingViewSettingsMockState';
 
@@ -519,6 +520,55 @@ describe('TradingViewIndicatorSettings', () => {
     );
     expect(getInstanceIds(targetId)).toEqual([targetId, `${targetId}#3`]);
     expect(getIndicatorDialogProps().selectedIndicatorId).toBe(`${targetId}#3`);
+  });
+
+  it('resets only the selected instance from the full dialog', () => {
+    const { targetId, value: baseValue } =
+      createValueWithFirstSubIndicator(true);
+    const added = addTradingViewIndicatorInstance({
+      defaultState: createTradingViewIndicatorSettingsValue(),
+      indicatorId: targetId,
+      state: baseValue,
+    });
+    const firstEntry = added?.state.indicators.find(
+      ({ id }) => id === targetId,
+    );
+    const instance = added?.state.indicators.find(
+      ({ id }) => id === added.instanceId,
+    );
+    expect(firstEntry && instance).toBeTruthy();
+    if (!added || !firstEntry || !instance) {
+      return;
+    }
+    const defaultLineColor = instance.lines[0].color;
+    firstEntry.lines[0].color = '#654321';
+    instance.lines[0].color = '#123456';
+    render(
+      <TradingViewIndicatorSettings
+        enableIndicatorInstances
+        initialIndicatorId={added.instanceId}
+        maxActiveSubIndicatorCount={null}
+        value={added.state}
+      />,
+    );
+    expect(getIndicatorDialogProps().selectedIndicatorId).toBe(
+      added.instanceId,
+    );
+
+    act(() => getIndicatorDialogProps().onResetIndicator());
+
+    const findEntry = (entryId: string) =>
+      getIndicatorDialogProps().value.indicators.find(
+        ({ id }) => id === entryId,
+      );
+    // The instance goes back to its indicator's defaults and stays a pane.
+    expect(findEntry(added.instanceId)).toMatchObject({
+      active: true,
+      instanceOf: targetId,
+      lines: [expect.objectContaining({ color: defaultLineColor })],
+    });
+    expect(findEntry(targetId)).toEqual(firstEntry);
+    expect(getInstanceIds(targetId)).toEqual([targetId, added.instanceId]);
   });
 
   it('drops added instances on a full reset', async () => {
