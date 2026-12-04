@@ -5,7 +5,10 @@ import {
   TRADING_VIEW_NATIVE_SUB_INDICATOR_LEGEND_HIT_MIN_HEIGHT,
   TRADING_VIEW_NATIVE_SUB_INDICATOR_LEGEND_HIT_MIN_WIDTH,
 } from '../../chartConstants';
-import { getTradingViewNativeChartLegendRowLayout } from '../chartLegend';
+import {
+  getCompareLegendBadges,
+  getTradingViewNativeChartLegendRowLayout,
+} from '../chartLegend';
 
 import { formatTradingViewNativeSubIndicatorReadoutValue } from './coordinates';
 import {
@@ -23,6 +26,8 @@ import type {
   ITradingViewNativeLegendRect,
   ITradingViewNativeLegendTextSegmentLayout,
 } from '../chartLegend';
+
+const COMPARE_PANE_LEGEND_TOP_INSET = 6;
 
 export interface ITradingViewNativeSubIndicatorLegendTextEntry {
   segment: ITradingViewNativeLegendTextSegmentLayout;
@@ -74,7 +79,9 @@ function getTradingViewNativeSubIndicatorLegendLayout({
 }): ITradingViewNativeSubIndicatorLegendLayout | null {
   'worklet';
 
-  if (paneLayout.height < TRADING_VIEW_NATIVE_LEGEND_FONT_SIZE + 6) {
+  const topInset =
+    paneLayout.pane.indicator === 'COMPARE' ? COMPARE_PANE_LEGEND_TOP_INSET : 0;
+  if (paneLayout.height - topInset < TRADING_VIEW_NATIVE_LEGEND_FONT_SIZE + 6) {
     return null;
   }
 
@@ -87,12 +94,14 @@ function getTradingViewNativeSubIndicatorLegendLayout({
       ? [{ series, value }]
       : [];
   });
+  const badges = getCompareLegendBadges(paneLayout.pane.legendLabels);
   const rowLayout = getTradingViewNativeChartLegendRowLayout({
     items: [
       {
         label: getTradingViewNativeSubIndicatorLegendTitle(paneLayout.pane),
         value: '',
       },
+      ...badges,
       ...visibleSeriesEntries.map(({ series, value }) => ({
         label: series.title,
         value: formatTradingViewNativeSubIndicatorReadoutValue(
@@ -104,7 +113,9 @@ function getTradingViewNativeSubIndicatorLegendLayout({
     maxX: priceAxisX,
     measureTextWidth,
     top:
-      paneLayout.top + TRADING_VIEW_NATIVE_LEGEND_BACKGROUND_VERTICAL_PADDING,
+      paneLayout.top +
+      topInset +
+      TRADING_VIEW_NATIVE_LEGEND_BACKGROUND_VERTICAL_PADDING,
   });
   if (!rowLayout) {
     return null;
@@ -118,8 +129,7 @@ function getTradingViewNativeSubIndicatorLegendLayout({
     if (segment) {
       const textBaselineY = segment.textBaselineY ?? rowLayout.textBaselineY;
       if (textBaselineY <= paneLayout.bottom) {
-        const series =
-          index > 0 ? visibleSeriesEntries[index - 1]?.series : undefined;
+        const series = visibleSeriesEntries[index - 1 - badges.length]?.series;
         textEntries.push({ segment, ...(series ? { series } : {}) });
         contentRight = Math.max(
           contentRight,

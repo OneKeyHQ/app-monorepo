@@ -574,6 +574,9 @@ export const TradingViewNativeChart = memo(
     const timeAxisBorder =
       timeAxisBorderWidth !== undefined ? theme.border.val : undefined;
     const axisText = theme.textSubdued.val;
+    const badgeBackground = theme.bgStrong.val;
+    const dexBackground = theme.bgInfo.val;
+    const dexText = theme.textInfo.val;
     const line = theme.text.val;
     const watermarkOpacity =
       themeName === 'dark' ? WATERMARK_DARK_OPACITY : WATERMARK_LIGHT_OPACITY;
@@ -699,6 +702,9 @@ export const TradingViewNativeChart = memo(
           compareSeries,
           colors: {
             axisText,
+            badgeBackground,
+            dexBackground,
+            dexText,
             background,
             down: chartSettings.candles.body.downColor,
             grid,
@@ -746,6 +752,9 @@ export const TradingViewNativeChart = memo(
             canvas: leftAxisCanvas,
             colors: {
               axisText,
+              badgeBackground,
+              dexBackground,
+              dexText,
               background,
               down: chartSettings.candles.body.downColor,
               grid,
@@ -831,6 +840,9 @@ export const TradingViewNativeChart = memo(
       },
       [
         axisText,
+        badgeBackground,
+        dexBackground,
+        dexText,
         background,
         dateFormatTemplate,
         candleIntervalSeconds,
@@ -2283,7 +2295,6 @@ export const TradingViewNativeChart = memo(
           hoveredCompareLegend &&
           onCompareLegendAction ? (
             <TradingViewNativeCompareLegendActions
-              backgroundColor={background}
               borderColor={theme.borderSubdued.val}
               hidden={Boolean(hoveredCompareSeries.hidden)}
               mode={hoveredCompareSeries.mode}

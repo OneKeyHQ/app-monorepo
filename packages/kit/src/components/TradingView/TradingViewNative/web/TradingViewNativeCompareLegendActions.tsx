@@ -18,15 +18,15 @@ import type {
 import type { ITradingViewNativeCompareLegendHitRegion } from '../utils/compareScene';
 
 const MENU_PANEL_PROPS = { width: 180 };
-// Room above and below the row for its 20px buttons.
-const CARD_VERTICAL_INSET = 3;
 
 function LegendActionButton({
+  height,
   icon,
   label,
   onPress,
   testID,
 }: {
+  height: number;
   icon: IKeyOfIcons;
   label: string;
   onPress?: () => void;
@@ -38,11 +38,13 @@ function LegendActionButton({
       size="small"
       variant="tertiary"
       icon={icon}
-      iconSize="$4"
+      height={height}
+      iconSize={Math.min(16, height)}
       title={label}
       onPress={onPress}
       m="$0"
-      p="$0.5"
+      px="$0.5"
+      py="$0"
     />
   );
 }
@@ -55,7 +57,6 @@ function LegendActionButton({
  */
 export const TradingViewNativeCompareLegendActions = memo(
   ({
-    backgroundColor,
     borderColor,
     hidden,
     mode,
@@ -63,7 +64,6 @@ export const TradingViewNativeCompareLegendActions = memo(
     onLeave,
     region,
   }: {
-    backgroundColor: string;
     borderColor: string;
     hidden: boolean;
     mode: ITradingViewNativeCompareMode;
@@ -75,6 +75,7 @@ export const TradingViewNativeCompareLegendActions = memo(
     const isHoveredRef = useRef(true);
     const isMenuOpenRef = useRef(false);
     const { key, rect } = region;
+    const buttonHeight = Math.min(20, rect.height - 2);
     const modeItems = useMemo<IActionListItemProps[]>(
       () =>
         TRADING_VIEW_NATIVE_COMPARE_MODES.map((option) => ({
@@ -121,22 +122,18 @@ export const TradingViewNativeCompareLegendActions = memo(
           borderRadius: 4,
           boxSizing: 'border-box',
           display: 'flex',
-          height: rect.height + CARD_VERTICAL_INSET * 2,
+          height: rect.height,
           left: rect.x - 1,
           position: 'absolute',
-          top: Math.max(rect.y - CARD_VERTICAL_INSET, 0),
+          top: rect.y,
           zIndex: 2,
         }}
       >
         {/* Keeps the row under the pointer while it moves to the buttons. */}
         <div style={{ height: '100%', width: rect.width }} />
-        <XStack
-          gap="$0.5"
-          pr="$0.5"
-          alignItems="center"
-          style={{ backgroundColor }}
-        >
+        <XStack gap="$0.5" pr="$0.5" alignItems="center">
           <LegendActionButton
+            height={buttonHeight}
             testID="trading-view-native-compare-legend-visibility"
             icon={hidden ? 'EyeOffOutline' : 'EyeOutline'}
             label={hideLabel}
@@ -152,6 +149,7 @@ export const TradingViewNativeCompareLegendActions = memo(
             onOpenChange={handleMenuOpenChange}
             renderTrigger={
               <LegendActionButton
+                height={buttonHeight}
                 testID="trading-view-native-compare-legend-mode"
                 icon="DotHorOutline"
                 label={intl.formatMessage({ id: ETranslations.global_more })}
@@ -159,6 +157,7 @@ export const TradingViewNativeCompareLegendActions = memo(
             }
           />
           <LegendActionButton
+            height={buttonHeight}
             testID="trading-view-native-compare-legend-remove"
             icon="CrossedSmallOutline"
             label={intl.formatMessage({ id: ETranslations.global_remove })}

@@ -7,7 +7,10 @@ import { alignTradingViewNativeCompareCloses } from '../utils/chartCompare';
 import { TRADING_VIEW_NATIVE_COMPARE_PANE_INDICATOR } from '../utils/subIndicatorRender/types';
 
 import type { ITradingViewNativeCompareSeriesSnapshot } from './compareSeriesLoader';
-import type { ITradingViewNativeCompareSymbol } from './types';
+import type {
+  ITradingViewNativeCompareSymbol,
+  ITradingViewNativeCompareSymbolProvider,
+} from './types';
 import type { ITradingViewSettingsThemeColorMap } from '../../TradingViewChartControls/chartSettings/TradingViewSettingsThemeColors';
 import type { ITradingViewNativeCompareRenderSeries } from '../utils/chartCompare';
 import type { ITradingViewNativeSubIndicatorRenderPane } from '../utils/subIndicatorRender';
@@ -47,28 +50,27 @@ function getAlignedValues({
   return values;
 }
 
-export function getTradingViewNativeCompareTitle(
-  symbol: Pick<ITradingViewNativeCompareSymbol, 'name' | 'symbol'>,
-) {
-  return symbol.name ? `${symbol.symbol} · ${symbol.name}` : symbol.symbol;
-}
-
 /** A pane of its own for a symbol compared in a new pane, as an indicator's. */
 export function buildTradingViewNativeComparePane({
   color,
+  legendLabels,
   preferredHeight,
   symbol,
+  title,
   values,
 }: {
   color: string;
+  legendLabels?: readonly string[];
   preferredHeight?: number;
   symbol: ITradingViewNativeCompareSymbol;
+  title: string;
   values: (number | null)[];
 }): ITradingViewNativeSubIndicatorRenderPane {
   return {
     ...(preferredHeight ? { preferredHeight } : {}),
     bands: [],
     compareKey: symbol.key,
+    legendLabels,
     fills: [],
     format: {
       type: 'price',
@@ -105,8 +107,8 @@ export function buildTradingViewNativeComparePane({
         zOrder: 0,
       },
     ],
-    shortTitle: getTradingViewNativeCompareTitle(symbol),
-    title: getTradingViewNativeCompareTitle(symbol),
+    shortTitle: title,
+    title,
   };
 }
 
@@ -118,6 +120,7 @@ export function buildTradingViewNativeComparePane({
 export function useTradingViewNativeCompareRenderData({
   candleIntervalSeconds,
   chartHeight,
+  getLegendLabels,
   mainPoints,
   seriesData,
   symbols,
@@ -126,6 +129,7 @@ export function useTradingViewNativeCompareRenderData({
   candleIntervalSeconds: number;
   /** The chart's height; a new pane takes a third, as on TradingView. */
   chartHeight: number;
+  getLegendLabels?: ITradingViewNativeCompareSymbolProvider['getLegendLabels'];
   mainPoints: readonly IMarketTokenKLineDataPoint[];
   seriesData: ReadonlyMap<string, ITradingViewNativeCompareSeriesSnapshot>;
   symbols: readonly ITradingViewNativeCompareSymbol[];
@@ -135,6 +139,10 @@ export function useTradingViewNativeCompareRenderData({
     const series: ITradingViewNativeCompareRenderSeries[] = [];
     const panes: ITradingViewNativeSubIndicatorRenderPane[] = [];
     for (const symbol of symbols) {
+      const title = symbol.name
+        ? `${symbol.symbol} · ${symbol.name}`
+        : symbol.symbol;
+      const legendLabels = getLegendLabels?.(symbol.source);
       const comparePoints = seriesData.get(symbol.key)?.points ?? [];
       const values = getAlignedValues({
         candleIntervalSeconds,
@@ -149,9 +157,11 @@ export function useTradingViewNativeCompareRenderData({
         panes.push(
           buildTradingViewNativeComparePane({
             color,
+            legendLabels,
             preferredHeight:
               chartHeight > 0 ? Math.round(chartHeight / 3) : undefined,
             symbol,
+            title,
             values,
           }),
         );
@@ -161,11 +171,12 @@ export function useTradingViewNativeCompareRenderData({
           hidden: Boolean(symbol.hidden),
           key: symbol.key,
           label: symbol.symbol,
+          legendLabels,
           mode: symbol.mode,
           ...(symbol.priceDecimalPlaces === undefined
             ? {}
             : { priceDecimalPlaces: symbol.priceDecimalPlaces }),
-          title: getTradingViewNativeCompareTitle(symbol),
+          title,
           values,
         });
       }
@@ -174,6 +185,7 @@ export function useTradingViewNativeCompareRenderData({
   }, [
     candleIntervalSeconds,
     chartHeight,
+    getLegendLabels,
     mainPoints,
     seriesData,
     symbols,

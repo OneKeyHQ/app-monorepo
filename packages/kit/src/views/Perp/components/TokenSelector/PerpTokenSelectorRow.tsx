@@ -8,8 +8,6 @@ import {
   useMemo,
 } from 'react';
 
-import { useIntl } from 'react-intl';
-
 import {
   DebugRenderTracker,
   type IIconProps,
@@ -22,6 +20,7 @@ import {
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { Token } from '@onekeyhq/kit/src/components/Token';
+import { TradingModeBadge } from '@onekeyhq/kit/src/components/TradingModeBadge';
 import {
   LeverageBadge,
   PerpDexBadge,
@@ -35,7 +34,6 @@ import {
   useSpotTokenFavoritesPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
-import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { markPerpsColdStartPerfOnce } from '@onekeyhq/shared/src/performance/perpsColdStartPerf';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
@@ -268,43 +266,6 @@ export const FavoriteButton = memo(
 );
 
 FavoriteButton.displayName = 'FavoriteButton';
-
-export const TradingModeBadge = memo(
-  ({
-    isSpot,
-    px = '$1',
-    bg = '$bgSubdued',
-    color = '$textSubdued',
-  }: {
-    isSpot: boolean;
-    px?: string | number;
-    bg?: string;
-    color?: string;
-  }) => {
-    const intl = useIntl();
-
-    return (
-      <XStack
-        borderRadius="$1"
-        bg={bg}
-        justifyContent="center"
-        alignItems="center"
-        px={px}
-      >
-        <SizableText color={color} fontSize={10} lineHeight={16}>
-          {isSpot
-            ? intl.formatMessage({
-                id: ETranslations.dexmarket_spot,
-              })
-            : intl.formatMessage({
-                id: ETranslations.perp_label_perp,
-              })}
-        </SizableText>
-      </XStack>
-    );
-  },
-);
-TradingModeBadge.displayName = 'TradingModeBadge';
 
 function TokenCompactVolume() {
   const { assetCtx, isLoading, desktopLayout } = useTokenSelectorRowContext();
