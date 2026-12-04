@@ -27,6 +27,8 @@ import {
   configureReanimatedLogger,
 } from 'react-native-reanimated';
 
+import { installShellTextSelection } from './installShellTextSelection';
+
 installDesktopWatchdog();
 
 const DEFERRED_SENTRY_INIT_DELAY_MS = 6000;
@@ -128,14 +130,17 @@ const AgentationDev =
     ? lazy(() => import('agentation').then((m) => ({ default: m.Agentation })))
     : () => null;
 
-// Runs at module load so splash is gone before React mounts.
-if (
-  typeof globalThis !== 'undefined' &&
+const isTrayPanel =
   typeof globalThis.location !== 'undefined' &&
-  new URLSearchParams(globalThis.location.search).get('render') === 'tray'
-) {
-  const splash = document.querySelector('.onekey-index-html-preload-image');
-  if (splash) splash.remove();
+  new URLSearchParams(globalThis.location.search).get('render') === 'tray';
+
+if (typeof globalThis.document !== 'undefined') {
+  if (isTrayPanel) {
+    // Remove the splash before React mounts.
+    document.querySelector('.onekey-index-html-preload-image')?.remove();
+  } else {
+    installShellTextSelection(document);
+  }
 }
 
 function TrayPanelApp() {
@@ -183,11 +188,6 @@ function TrayPanelApp() {
 }
 
 export default function App(props: ComponentProps<typeof IKitProvider>) {
-  const isTrayPanel =
-    typeof globalThis !== 'undefined' &&
-    typeof globalThis.location !== 'undefined' &&
-    new URLSearchParams(globalThis.location.search).get('render') === 'tray';
-
   if (isTrayPanel) {
     return <TrayPanelApp />;
   }

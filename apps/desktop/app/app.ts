@@ -573,7 +573,13 @@ const initMenu = () => {
     showSaveImageAs: true,
     showSearchWithGoogle: false,
     showLookUpSelection: false,
-    showSelectAll: true,
+    showSelectAll: false,
+    prepend: (actions, { frame, isEditable, editFlags }, window) =>
+      window !== getMainWindow() ||
+      frame?.parent ||
+      (isEditable && editFlags.canSelectAll)
+        ? [actions.selectAll()]
+        : [],
     labels: {
       cut: i18nText(ElectronTranslations.menu_cut),
       copy: i18nText(ElectronTranslations.global_copy),

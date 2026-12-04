@@ -83,6 +83,9 @@ const DIRECT_TAB_PRESS_ANIMATION_DURATION = 220;
 const DIRECT_TAB_PRESS_NATIVE_SYNC_TIMEOUT = 900;
 const DIRECT_TAB_PRESS_SETTLE_TIMEOUT = 450;
 const TAB_BAR_POSITION = platformEnv.isNative ? 'relative' : 'sticky';
+const DESKTOP_TAB_LABEL_STYLE = platformEnv.isDesktop
+  ? ({ userSelect: 'none' } as const)
+  : undefined;
 
 export type ITabBarVariant = 'default' | 'pill' | 'text';
 export type IDirectTabPressAnimationMode = 'timing' | 'instant';
@@ -166,7 +169,7 @@ function AnimatedTabBarItemText({
   }, [isTextVariant, isFocused]);
 
   const combinedStyle = useMemo(
-    () => [baseTextStyle, animatedColorStyle],
+    () => [baseTextStyle, animatedColorStyle, DESKTOP_TAB_LABEL_STYLE],
     [baseTextStyle, animatedColorStyle],
   );
 
@@ -332,6 +335,7 @@ export function TabBarItem({
           isFocused ? (focusedTextSize ?? resolvedTextSize) : resolvedTextSize
         }
         color={isFocused ? '$text' : '$textSubdued'}
+        userSelect={DESKTOP_TAB_LABEL_STYLE?.userSelect}
       >
         {displayLabel}
       </SizableText>
@@ -395,7 +399,7 @@ function AnimatedTabBarItem({
   );
 
   const combinedTextStyle = useMemo(
-    () => [animatedTextStyles.text, animatedTextStyle],
+    () => [animatedTextStyles.text, animatedTextStyle, DESKTOP_TAB_LABEL_STYLE],
     [animatedTextStyle],
   );
 
@@ -535,7 +539,7 @@ function AnimatedPillTabBarItem({
   );
 
   const combinedPillTextStyle = useMemo(
-    () => [animatedTextStyles.text, animatedTextStyle],
+    () => [animatedTextStyles.text, animatedTextStyle, DESKTOP_TAB_LABEL_STYLE],
     [animatedTextStyle],
   );
 
