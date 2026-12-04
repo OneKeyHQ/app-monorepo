@@ -1704,20 +1704,23 @@ class ServiceUniversalSearch extends ServiceBase {
       searchResult?.filter((item) => item.isExactUrl) || [];
     const otherResults = searchResult?.filter((item) => !item.isExactUrl) || [];
 
-    // Add Google search item if there is input
-    const googleSearchDapp = input.trim()
-      ? {
-          dappId: SEARCH_ITEM_ID,
-          name: `${appLocale.intl.formatMessage({
-            id: ETranslations.explore_search_placeholder,
-          })} "${input}"`,
-          url: uriUtils.buildGoogleSearchUrl(input),
-          logo: GOOGLE_LOGO_URL,
-          description: '',
-          networkIds: [],
-          tags: [],
-        }
-      : null;
+    // Add Google search item if there is input. A wallet credential gets no
+    // such row: pressing it saves the typed text to recent searches and opens
+    // a web search with it.
+    const googleSearchDapp =
+      input.trim() && !isWalletSecretSearchInput(input)
+        ? {
+            dappId: SEARCH_ITEM_ID,
+            name: `${appLocale.intl.formatMessage({
+              id: ETranslations.explore_search_placeholder,
+            })} "${input}"`,
+            url: uriUtils.buildGoogleSearchUrl(input),
+            logo: GOOGLE_LOGO_URL,
+            description: '',
+            networkIds: [],
+            tags: [],
+          }
+        : null;
 
     // Format results into universal search format
     const allDapps = [
