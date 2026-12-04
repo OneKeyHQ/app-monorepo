@@ -151,6 +151,7 @@ export function getSwapBackendDefaultTokensForSeed({
     !equalTokenNoCaseSensitive({ token1: seed.toToken, token2: toToken }) ||
     !getSwapNetworkDefaultTokenPair(
       swapNetworks.find((network) => network.networkId === configNetworkId),
+      swapNetworks,
     )
   ) {
     return undefined;

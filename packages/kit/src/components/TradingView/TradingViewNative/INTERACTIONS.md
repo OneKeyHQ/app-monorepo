@@ -8,6 +8,17 @@ under separate owners:
   the data controller and native viewport remain alive.
 - `useTradingViewNativeSettings` isolates indicator/chart settings by Market,
   Perps, or Swap namespace through the existing persisted atom transport.
+- On iOS the native chart leaves the logical start edge
+  (`BACK_SWIPE_EDGE_WIDTH`) to the swipe-back of the screen it renders on,
+  whenever that screen has another one below it in its stack
+  (`useBackSwipeEdgeWidth`): its pans, taps and axis gestures fail on a touch
+  that starts there, so every host page swipes back from the edge without
+  opting in. A page can reserve a wider edge through
+  `HeaderScrollGestureContext`. Stack and tab roots, app-root overlays and the
+  fullscreen chart, which renders on a page of its own outside that provider,
+  keep the whole width. Before iOS 26 a screen only swipes back from the
+  system edge, narrower than the reserved one, unless the page extends it
+  (Market detail sets `fullScreenGestureEnabled` with a response distance).
 - `multiChart` is the split view for several tokens (web, extension and
   desktop). `TradingViewNativeMultiChart` lays out a grid and tracks the
   selected panel: the host persists the layout, supplies the selected panel's
@@ -210,6 +221,107 @@ under separate owners:
     just its prices leaves the lead where it is. When the leading chart
     unmounts, as on an interval change, the first panel or else another one
     carries on, and the panel's next chart lines up with it.
+- `layouts` keeps named chart layouts per Market and Perps namespace, as
+  TradingView does: a page that manages them wraps its charts in
+  `TradingViewNativeLayoutsProvider`, and every chart of that namespace
+  inside shows the layouts menu in its desktop controls row (a split view
+  shows the selected panel's). The menu saves (Cmd/Ctrl+S while its chart is
+  on screen), turns autosave on or off, makes a copy, renames, creates a new
+  layout, exports the chart's candles and indicator plots as CSV, lists the
+  layouts opened last and opens the full list, where layouts are searched,
+  sorted and deleted. Swap and iOS/Android pages show no menu.
+  - The provider only shows the charts and remounts them on `revision`. Its
+    flows (`TradingViewNativeLayoutsManager`) read and normalize every chart
+    setting, as the charts do, so they load lazily beside the charts and stay
+    out of the page's startup bundle; the menu appears once they have loaded.
+    Pages import the provider from its own module: the `TradingViewNative`
+    index is part of Swap's startup bundle.
+  - The namespace's chart state is the open layout as it is now: chart
+    settings, indicators, every interval and pane height of the namespace,
+    the page's split view (`multiChart`) and its symbol (`onSourceChange`; a
+    page without it, such as a Market detail page, keeps its own token and
+    the symbol is no part of the layout's changes). Each layout keeps a
+    snapshot of that state from its last save, beside a small list kept by
+    `ServiceTradingViewNativeLayouts` in bg: a table row per layout and the
+    open layout and autosave in a map store, never the frozen shared Jotai
+    store. The namespace's layouts atom holds the list in memory and stays
+    null until bg has read it; charts and the layout flows wait for it, and
+    iOS/Android, which show no layouts menu, skip it. A page stores only the
+    fields each step changed, so another web tab's older list cannot drop
+    layouts. Each save reads, merges and writes back its rows and settings
+    under a Web Lock, so tabs saving at once keep each other's fields.
+    Web tabs and desktop windows run a background each, so the service
+    shares the namespace's chart settings, indicators and split view between
+    them over a BroadcastChannel: a change in one is taken by the others at
+    once (the later of two changes wins in both), as extension pages share
+    one background. Opening, copying, saving and autosave then work on one
+    chart state in every tab, and the opener's unsaved-changes prompt covers
+    every tab's edits. A tab reads those atoms back from storage before it
+    starts sharing them. The layouts themselves are not sent whole, as two
+    tabs changing different fields at once would drop one of them: after
+    each save every tab, the saving one too, shows what is stored, with its
+    own steps still on their way to storage on top, and a layout another tab
+    opened opens there as well, also the one that is open there: its state
+    was written back.
+    A flow reads the chart state into a layout, or writes a layout's back,
+    only in a turn. A Web Lock per namespace gives the turn to one page at a
+    time, among the pages of a tab, web tabs, desktop windows and extension
+    pages, and each turn starts from the layouts as stored (`loadLayouts`
+    shows them again). A page that does not show the layout storage has open,
+    e.g. while another tab's open is on its way to it, gets no turn, as its
+    chart state can be either layout's; its flow ends there. Autosave, Save,
+    a copy, turning autosave on and a delete are one turn each; opening or
+    creating a layout leaves the open one, writes the new one's state and
+    stores the open in one turn, so no page saves the chart state between
+    those. The unsaved-changes prompt waits between two turns, and the second
+    starts over: a layout another page opened meanwhile is not left, one it
+    deleted is not opened, both before anything is saved or unsaved drawings
+    are dropped, and the prompt's Save captures the chart as it is then. The
+    host's symbol switch comes after the turn. Where Web Locks are missing
+    turns can overlap; storage then still keeps a layout another tab opened
+    when a delete of it arrives (and the page keeps its snapshot and
+    drawings). The split view's grids take the layouts' revision as
+    `layoutGeneration`, so a selection the host answers after another page
+    replaced the split view is not saved into the new one. The bg service loads
+    lazily, with the pages that use layouts; the layout flows load from the
+    chart's chunk (`loadTradingViewNativeContainer`), so their chunk leaves
+    out the chart modules; the layout dialogs and the CSV export load on the
+    press that needs them.
+    Drawings are no part of the snapshot:
+    each layout keeps its own under storage keys of its own, per token, and
+    the default layout, which the state saved before layouts existed became,
+    keeps the keys drawings had then.
+  - Opening a layout first leaves the open one: with autosave it is saved,
+    without it the user saves, drops or keeps the unsaved changes. The page
+    then takes its charts down, writes the opened layout's snapshot back as
+    the chart state, swaps in its split view (dropping what the grids still
+    had on their way, panel switches answered late included) and switches to
+    its symbol, and moves the atom's `revision` on: every chart of the
+    namespace, on any page, remounts on it and reads the layout's intervals,
+    pane heights and drawings. The page is asked for the symbol even when it
+    shows it, so a trade switch still on its way gives way. A new layout
+    starts from the default chart with the symbol on screen; a copy takes the
+    chart as it is, drawings and the symbol on screen included, and its
+    original goes back to what it saved last.
+  - A page's symbol becomes the open layout's once the page switches symbols
+    while the layout is open, opens it on its symbol, or copies it. Until then
+    the layout keeps the symbol saved last, also by another page since: on a
+    page that mounts on another symbol, e.g. a second tab, on a page another
+    page opened the layout for, and after a switch to the layout's symbol that
+    failed. So no page writes its own symbol over a layout it did not pick it
+    for.
+  - Each page compares the chart with the open layout's last save as stored,
+    read again whenever the layout's modified time moves. Without autosave a
+    save by another page is the new baseline of the unsaved changes; with it
+    a page saves on changes of its chart state only, never in reply to another
+    page's save, so two pages never keep saving over each other.
+  - Autosave saves the open layout a moment after the chart state changes.
+    Without it the layout has unsaved changes while its state differs from
+    its snapshot, apart from a chart saving the default interval it shows,
+    or while its drawings were edited since the last save: the first write
+    of a token's drawings keeps what they were (`setTradingViewNativeLayoutPolicy`
+    tells the writes which layout is open), so dropping the changes can put
+    them back.
 - `drawings/model` and `drawings/geometry` are shared time/price calculations. The
   browser Canvas renderer and native Skia renderer consume the same geometry.
 - `drawings/useChartDrawings` owns editing and selection. Browser
@@ -270,8 +382,9 @@ event listeners and resize observers belong to the mounted chart and are removed
 on unmount.
 
 On iOS/Android, main and bg initialize independently and have separate JavaScript
-heaps. The drawing controller, live drawing documents, local write queue, and
-indicator-pane preferences belong to main. Native storage may share its underlying resource across runtimes;
+heaps. The drawing controller, live drawing documents, local write queue,
+indicator-pane preferences, and saved layout snapshots and drawing backups
+belong to main; the layout list belongs to bg (unused on iOS/Android). Native storage may share its underlying resource across runtimes;
 the queue is not a cross-runtime lock. These chart-local keys have no bg writer.
 Persisted settings atoms use the existing main/bg transport rather than sharing JS
 objects. Native gestures and Skia use a separate worklet runtime with serialized
@@ -286,7 +399,10 @@ ownership, split-view panel state (token, interval, indicators, sizes,
 selection) across preset changes and reloads, selecting a panel without a chart
 remount, maximizing every panel and back by its corner button and by a double
 click anywhere on its plot, drawing in every split-view panel with live sync
-between panels showing one token, every sync option on and off across a
+between panels showing one token, opening, creating, copying, renaming and
+deleting layouts with and without autosave (unsaved changes kept, saved and
+dropped, drawings included, a split view and symbol switch on Perps), every
+sync option on and off across a
 reload (symbol and interval changed from the first and from another panel; the
 crosshair between panels of different tokens and intervals, with its price
 line for the same token only; panning and zooming one chart with time and with

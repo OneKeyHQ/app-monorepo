@@ -36,6 +36,7 @@ import {
 
 import { usePerpsChartCompareSymbolProvider } from '../hooks/usePerpsChartCompareSymbolProvider';
 
+import { PerpFloatingChartButton } from './FloatingChart/PerpFloatingChartButton';
 import { PerpChartTradeSettingsPopover } from './PerpChartTradeSettingsPopover';
 import { PerpNativeCandles, PerpNativeSplitCandles } from './PerpNativeCandles';
 import { PerpOrderBook } from './PerpOrderBook';
@@ -231,6 +232,9 @@ export function PerpCandles({
   const NativeCandles = isDesktopLayout
     ? PerpNativeSplitCandles
     : PerpNativeCandles;
+  const mobileToolbarExtra = platformEnv.isNative ? (
+    <PerpFloatingChartButton />
+  ) : undefined;
   const nativeChartProps: IPerpNativeCandlesProps = {
     source,
     storageNamespace: 'perps',
@@ -244,6 +248,7 @@ export function PerpCandles({
     prioritizePageScroll: platformEnv.isNativeIOS,
     nativeControlsLayoutMode: isDesktopLayout ? 'desktop' : 'mobile',
     nativeChartSettingsInToolbar: platformEnv.isNative,
+    mobileToolbarExtra,
     showNativeIndicatorQuickBar: platformEnv.isNative,
     nativeChartGrowsWithSubIndicators,
     onChartSwitch: showChartModeSelect ? handleChartSwitch : undefined,
@@ -266,7 +271,7 @@ export function PerpCandles({
       !enableNativeChartControls ? (
         <XStack
           h={TRADING_VIEW_CHART_CONTROLS_HEIGHT}
-          px="$2"
+          px={isDesktopLayout ? '$4' : '$2'}
           flexShrink={0}
           alignItems="center"
           justifyContent="flex-end"
@@ -300,6 +305,10 @@ export function PerpCandles({
             isDesktopLayout ? handleFullscreenChange : undefined
           }
           onChartSwitch={showChartModeSelect ? handleChartSwitch : undefined}
+          nativeControlsTrailing={
+            isDesktopLayout ? <PerpFloatingChartButton /> : undefined
+          }
+          mobileToolbarExtra={mobileToolbarExtra}
           reloadOnSymbolChange={platformEnv.isNativeAndroid}
           symbol={activeTradeInstrument.coin}
           displayPair={displayPair}
@@ -336,7 +345,7 @@ export function PerpCandles({
             {showDepthChart ? (
               <XStack
                 h={TRADING_VIEW_CHART_CONTROLS_HEIGHT}
-                px="$2"
+                px={isDesktopLayout ? '$4' : '$2'}
                 flexShrink={0}
                 alignItems="center"
                 justifyContent="flex-end"

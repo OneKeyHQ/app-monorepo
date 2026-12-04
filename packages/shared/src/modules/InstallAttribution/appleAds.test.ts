@@ -79,6 +79,24 @@ describe('Apple Ads install attribution', () => {
     );
   });
 
+  it('truncates sub-millisecond native installation timestamps to integer ms', async () => {
+    getInstallationTimeMock.mockResolvedValueOnce(installationTimeMs + 0.789);
+
+    await reportAppleAdsInstallAttribution(
+      'https://utility.onekey.so',
+      'installation-123',
+    );
+
+    expect(postMock).toHaveBeenCalledWith(
+      '/utility/v1/install-attribution/apple-ads',
+      {
+        attributionToken: 'QXBwbGVBdHRyaWJ1dGlvbkRhdGE=',
+        installedAt: installationTimeMs,
+      },
+      { headers: { 'x-onekey-instance-id': 'installation-123' } },
+    );
+  });
+
   it.each([
     undefined,
     { handled: false, delivery: 'server' },

@@ -160,11 +160,6 @@ jest.mock(
 jest.mock('../components/InformationTabs/hooks/useNetworkAccount', () => ({
   useNetworkAccount: () => ({}),
 }));
-jest.mock('../components/InformationTabs/layout/MarketDetailScroll', () => ({
-  MarketDetailHeaderGesture: ({ children }: { children?: ReactNode }) => (
-    <>{children}</>
-  ),
-}));
 jest.mock('../components/InformationTabs/layout/MobileInformationTabs', () => ({
   MobileInformationTabs: ({
     renderHeader,
@@ -172,12 +167,6 @@ jest.mock('../components/InformationTabs/layout/MobileInformationTabs', () => ({
     renderHeader: () => ReactNode;
   }) => <>{renderHeader()}</>,
 }));
-jest.mock(
-  '../components/InformationTabs/layout/legacyMobileInformationTabs',
-  () => ({
-    MobileInformationTabs: () => null,
-  }),
-);
 jest.mock(
   '../components/PerpetualTradingBanner/PerpetualTradingBanner',
   () => ({

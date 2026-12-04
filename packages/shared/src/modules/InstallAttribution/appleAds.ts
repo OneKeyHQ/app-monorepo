@@ -38,7 +38,9 @@ export async function reportAppleAdsInstallAttribution(
     return;
   }
 
-  const installedAt = await ReactNativeDeviceUtils.getInstallationTime();
+  const installedAt = Math.trunc(
+    await ReactNativeDeviceUtils.getInstallationTime(),
+  );
   if (!isRecentInstall(installedAt)) {
     await markAttributionHandled();
     return;

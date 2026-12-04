@@ -152,6 +152,12 @@ body {
   border-radius: 2px;
 }
 
+[data-testid='perp-desktop-table-scroll']::-webkit-scrollbar-thumb:hover,
+[data-testid='perp-desktop-table-scroll']::-webkit-scrollbar-thumb:active {
+  background: linear-gradient(var(--textDisabled), var(--textDisabled)),
+    var(--bgApp);
+}
+
 [data-testid='perp-desktop-table-scroll']::-webkit-scrollbar-corner {
   background: var(--bgApp);
 }
@@ -314,11 +320,6 @@ textarea {
   -webkit-app-region: drag;
 }
 
-/* react-beautiful-dnd */
-[data-rbd-drag-handle-context-id] {
-  cursor: default !important;
-}
-
 /* @onekeyfe/react-native-native-list ships `cursor: pointer` on its icon
    buttons. The account row's more button follows the app's buttons, which keep
    the default cursor and signal interactivity through their hover background.
@@ -440,6 +441,7 @@ w3m-modal {
   height: 28px;
   border-radius: 4px;
   cursor: pointer;
+  user-select: none;
   transition: background-color 0.15s ease;
 }
 
@@ -482,6 +484,7 @@ w3m-modal {
   margin: 0 4px;
   border-radius: 4px;
   cursor: pointer;
+  user-select: none;
   color: var(--menu-text, #e5e5e5);
   font-size: 13px;
   line-height: 1.4;

@@ -230,6 +230,7 @@ export interface ILightweightChartProps {
   clearHoverOnTouchEnd?: boolean;
   // Native only: keep the solid line and tooltip in the chart's touch runtime.
   nativeScrubOptions?: ILightweightChartNativeScrubOptions;
+  onScrubChange?: (active: boolean) => void;
   onHover?: (data: {
     time?: number;
     price?: number;
