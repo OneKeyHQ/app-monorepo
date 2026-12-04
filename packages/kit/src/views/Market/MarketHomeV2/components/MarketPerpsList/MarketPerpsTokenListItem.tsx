@@ -27,20 +27,51 @@ import type { IBannerDetailColumnMode } from '../../../MarketBannerDetail/Banner
 const MARKET_PERPS_LIST_ITEM_HEIGHT = 72;
 
 interface IMarketPerpsTokenListItemProps {
-  item: IMarketPerpsToken;
+  item: Pick<
+    IMarketPerpsToken,
+    'displayName' | 'subtitle' | 'maxLeverage' | 'dexLabel'
+  > &
+    Partial<
+      Pick<
+        IMarketPerpsToken,
+        'tokenImageUrl' | 'markPrice' | 'volume24h' | 'change24hPercent'
+      >
+    >;
+  quotePlaceholder?: 'skeleton' | 'dashes';
+  tokenImageUris?: string[];
+  testID?: string;
   onPress: () => void;
   bannerColumnMode?: IBannerDetailColumnMode;
 }
 
 const BasicMarketPerpsTokenListItem: FC<IMarketPerpsTokenListItemProps> = ({
   item,
+  quotePlaceholder = 'skeleton',
+  tokenImageUris,
+  testID,
   onPress,
   bannerColumnMode = 'compact',
 }) => {
-  const hasRealTimeData = item.markPrice !== undefined;
+  const showQuoteSkeleton =
+    quotePlaceholder === 'skeleton' && item.markPrice === undefined;
+  const changeBadge =
+    quotePlaceholder === 'dashes' && item.change24hPercent === undefined ? (
+      <SizableText
+        size="$bodySm"
+        color="$textSubdued"
+        width="$20"
+        textAlign="center"
+      >
+        --
+      </SizableText>
+    ) : (
+      <PriceChangeBadge change={item.change24hPercent ?? '-'} />
+    );
 
   return (
     <XStack
+      testID={testID}
+      accessibilityRole="button"
       pressStyle={{ opacity: 0.8 }}
       onPress={onPress}
       px="$5"
@@ -62,6 +93,7 @@ const BasicMarketPerpsTokenListItem: FC<IMarketPerpsTokenListItemProps> = ({
           size="md"
           borderRadius="$full"
           tokenImageUri={item.tokenImageUrl}
+          tokenImageUris={tokenImageUris}
           symbol={item.displayName}
           fallbackIcon="CryptoCoinOutline"
         />
@@ -78,7 +110,9 @@ const BasicMarketPerpsTokenListItem: FC<IMarketPerpsTokenListItemProps> = ({
             >
               {item.displayName}
             </SizableText>
-            <LeverageBadge leverage={item.maxLeverage} compact />
+            {item.maxLeverage > 0 ? (
+              <LeverageBadge leverage={item.maxLeverage} compact />
+            ) : null}
             <PerpDexBadge dexLabel={item.dexLabel} compact />
           </XStack>
           <XStack
@@ -90,7 +124,7 @@ const BasicMarketPerpsTokenListItem: FC<IMarketPerpsTokenListItemProps> = ({
           >
             {item.subtitle ? <SubtitleText subtitle={item.subtitle} /> : null}
             {bannerColumnMode === 'three' ? null : (
-              <SkeletonContainer isLoading={!hasRealTimeData}>
+              <SkeletonContainer isLoading={showQuoteSkeleton}>
                 <NumberSizeableText
                   size="$bodySm"
                   color="$textSubdued"
@@ -100,7 +134,8 @@ const BasicMarketPerpsTokenListItem: FC<IMarketPerpsTokenListItemProps> = ({
                   formatterOptions={{ currency: '$' }}
                   userSelect="none"
                 >
-                  {item.volume24h ?? '0'}
+                  {item.volume24h ??
+                    (quotePlaceholder === 'dashes' ? '--' : '0')}
                 </NumberSizeableText>
               </SkeletonContainer>
             )}
@@ -110,7 +145,7 @@ const BasicMarketPerpsTokenListItem: FC<IMarketPerpsTokenListItemProps> = ({
 
       {/* Right side: Price + Change */}
       {bannerColumnMode === 'compact' ? (
-        <SkeletonContainer isLoading={!hasRealTimeData}>
+        <SkeletonContainer isLoading={showQuoteSkeleton}>
           <XStack alignItems="center" gap="$2" flexShrink={0}>
             <NumberSizeableText
               userSelect="none"
@@ -120,15 +155,15 @@ const BasicMarketPerpsTokenListItem: FC<IMarketPerpsTokenListItemProps> = ({
               formatter="price"
               formatterOptions={{ currency: '$' }}
             >
-              {item.markPrice ?? '0'}
+              {item.markPrice ?? '--'}
             </NumberSizeableText>
-            <PriceChangeBadge change={item.change24hPercent ?? 0} />
+            {changeBadge}
           </XStack>
         </SkeletonContainer>
       ) : (
         <>
           <XStack flex={1} jc="flex-end" minWidth={0}>
-            <SkeletonContainer isLoading={!hasRealTimeData}>
+            <SkeletonContainer isLoading={showQuoteSkeleton}>
               <NumberSizeableText
                 textAlign="right"
                 numberOfLines={1}
@@ -136,18 +171,18 @@ const BasicMarketPerpsTokenListItem: FC<IMarketPerpsTokenListItemProps> = ({
                 formatter="price"
                 formatterOptions={{ currency: '$' }}
               >
-                {item.markPrice ?? '0'}
+                {item.markPrice ?? '--'}
               </NumberSizeableText>
             </SkeletonContainer>
           </XStack>
           <XStack flex={1} jc="flex-end" minWidth={0}>
-            <SkeletonContainer isLoading={!hasRealTimeData}>
-              <PriceChangeBadge change={item.change24hPercent ?? 0} />
+            <SkeletonContainer isLoading={showQuoteSkeleton}>
+              {changeBadge}
             </SkeletonContainer>
           </XStack>
           {bannerColumnMode === 'three' ? (
             <XStack flex={1} jc="flex-end" minWidth={0}>
-              <SkeletonContainer isLoading={!hasRealTimeData}>
+              <SkeletonContainer isLoading={showQuoteSkeleton}>
                 {item.volume24h && Number.isFinite(Number(item.volume24h)) ? (
                   <NumberSizeableText
                     textAlign="right"

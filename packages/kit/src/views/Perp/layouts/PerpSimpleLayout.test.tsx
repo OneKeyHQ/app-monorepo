@@ -2,7 +2,7 @@
 
 import type { ComponentProps, PropsWithChildren } from 'react';
 
-import { act, fireEvent, render } from '@testing-library/react';
+import { act, fireEvent, render, within } from '@testing-library/react';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -98,6 +98,11 @@ const mocks = {
     Select: Empty,
     SizableText: Box,
     Skeleton: Empty,
+    SkeletonContainer: ({
+      isLoading,
+      children,
+    }: PropsWithChildren<{ isLoading: boolean }>) =>
+      isLoading ? null : children,
     Spinner: Empty,
     XStack: Box,
     YStack: Box,
@@ -146,6 +151,7 @@ const mocks = {
   '@onekeyhq/kit/src/components/RollingNumberText': { RollingNumberText: Box },
   '@onekeyhq/kit/src/components/Token': { Token: Empty },
   '@onekeyhq/kit/src/views/Market/components/PerpsBadges': {
+    LeverageBadge: Empty,
     PerpDexBadge: Empty,
     SubtitleText: Box,
   },
@@ -338,7 +344,9 @@ it('recovers an uncached market list on reconnect and reloads it on pull', async
     listedMarkets = ['ETH'];
     online = true;
     view.rerender(<PerpSimpleLayout />);
-    await view.findByText('ETH');
+    const ethRow = within(await view.findByTestId('perps-simple-market-ETH'));
+    expect(ethRow.getByText('ETH')).toBeTruthy();
+    expect(ethRow.getAllByText('--')).toHaveLength(3);
     listedMarkets = ['SOL'];
     await act(async () => {
       fireEvent.click(view.getByTestId('pull'));

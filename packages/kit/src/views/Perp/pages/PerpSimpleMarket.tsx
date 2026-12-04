@@ -26,7 +26,6 @@ import {
   Skeleton,
   XStack,
   YStack,
-  useMedia,
   useTheme,
 } from '@onekeyhq/components';
 import { RollingNumberText } from '@onekeyhq/kit/src/components/RollingNumberText';
@@ -43,6 +42,7 @@ import {
   usePerpsCustomSettingsAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 import type { IModalPerpParamList } from '@onekeyhq/shared/src/routes/perp';
 import {
@@ -67,7 +67,6 @@ import { SimpleTradeHistory } from '../components/Simple/SimpleTradeHistory';
 import { FavoriteButton } from '../components/TokenSelector/PerpTokenSelectorRow';
 import { usePerpsAccountScopedPositionsState } from '../hooks/usePerpsAccountScopedActivePositions';
 import { usePerpsAssetCtx } from '../hooks/usePerpsAssetCtx';
-import { isPerpsSimpleModeAvailable } from '../hooks/usePerpsTradingUiMode';
 import { useSimpleMarketFocus } from '../hooks/useSimpleMarketFocus';
 import { useTradingPrice } from '../hooks/useTradingPrice';
 import { PerpsAccountSelectorProviderMirror } from '../PerpsAccountSelectorProviderMirror';
@@ -352,12 +351,15 @@ const SimpleMarketFooter = memo(function SimpleMarketFooter({
   return (
     <Page.Footer>
       <YStack bg={simplePageBackground}>
+        <Divider />
         {currentPosition ? (
-          <YStack testID="perps-simple-position-footer">
-            <Divider />
-            <YStack px="$5" pt="$3.5" pb="$1">
-              <SimpleMarketPositionStatus position={currentPosition.position} />
-            </YStack>
+          <YStack
+            testID="perps-simple-position-footer"
+            px="$5"
+            pt="$3.5"
+            pb="$1"
+          >
+            <SimpleMarketPositionStatus position={currentPosition.position} />
           </YStack>
         ) : null}
         <XStack px="$5" pb="$5" pt={currentPosition ? '$2.5' : '$5'} gap="$3">
@@ -694,11 +696,10 @@ function SimpleMarketContent() {
     >();
   const navigation = useAppNavigation();
   const focused = useIsFocused();
-  const { gtMd } = useMedia();
   const { width } = useWindowDimensions();
   const [instrument] = useActiveTradeInstrumentAtom();
   const [settings] = usePerpsCustomSettingsAtom();
-  const simpleAvailable = isPerpsSimpleModeAvailable(gtMd);
+  const simpleAvailable = Boolean(platformEnv.isNative);
   const isSimpleMode =
     simpleAvailable && settings.mobileTradingMode === 'simple';
   const [submitting] = useTradingLoadingAtom();
@@ -855,9 +856,11 @@ function SimpleMarketContent() {
             positionAccountAddress={positionAccountAddress}
             initialTab={route.params.initialPortfolioTab}
           />
-          {focused && valid ? (
-            <MemoSimpleOrderBook coin={route.params.coin} />
-          ) : null}
+          <MemoSimpleOrderBook
+            coin={route.params.coin}
+            focused={focused}
+            valid={valid}
+          />
           <SimpleMarketInfo
             key={`info-${route.params.coin}`}
             coin={route.params.coin}

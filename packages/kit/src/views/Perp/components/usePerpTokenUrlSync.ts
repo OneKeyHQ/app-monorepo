@@ -2,21 +2,16 @@ import { useEffect, useMemo, useRef } from 'react';
 
 import { useIsFocused, useNavigation } from '@react-navigation/native';
 
-import { useMedia } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
-import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useDebouncedCallback } from '@onekeyhq/kit/src/hooks/useDebounce';
 import {
   useActiveTradeInstrumentAtom,
   useHyperliquidActions,
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import { capturePerpsInstrumentChangeGuard } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/actions';
-import { perpsCustomSettingsAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { useSpotActiveAssetCtxAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/spot';
 import { PERPS_ROUTE_PATH } from '@onekeyhq/shared/src/consts/perp';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
-import { EModalRoutes } from '@onekeyhq/shared/src/routes';
-import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 import { LRUCache } from '@onekeyhq/shared/src/utils/cacheUtils';
 import {
   getDocumentTitle,
@@ -31,7 +26,6 @@ import type { ISpotUniverse } from '@onekeyhq/shared/types/hyperliquid';
 
 import { useActiveTradeDisplay } from '../hooks/useActiveTradeDisplay';
 import { usePerpsActiveAssetCtxDisplay } from '../hooks/usePerpsActiveAssetCtxDisplay';
-import { isPerpsSimpleModeAvailable } from '../hooks/usePerpsTradingUiMode';
 
 import {
   decodeCoinFromUrl,
@@ -172,12 +166,10 @@ function isValidPrice(price: string): boolean {
 export function usePerpTokenUrlSync(): void {
   const isFocused = useIsFocused();
   const { isFocused: isRouteFocused } = useNavigation();
-  const { pushModal } = useAppNavigation();
-  const { gtMd } = useMedia();
   const actions = useHyperliquidActions();
   const [activeTradeInstrument] = useActiveTradeInstrumentAtom();
-  const screenRef = useRef({ gtMd, pushModal, activeTradeInstrument });
-  screenRef.current = { gtMd, pushModal, activeTradeInstrument };
+  const instrumentRef = useRef(activeTradeInstrument);
+  instrumentRef.current = activeTradeInstrument;
   const { displayName } = useActiveTradeDisplay();
   const { assetCtx: activeAssetCtxDisplay } = usePerpsActiveAssetCtxDisplay(
     activeTradeInstrument.mode === 'perp' ? activeTradeInstrument.coin : '',
@@ -238,7 +230,7 @@ export function usePerpTokenUrlSync(): void {
         currentPerpsUrl() === url &&
         (retryGuard?.() ?? true);
       const synced = url ? syncedUrls.get(getHistoryEntryId()) : undefined;
-      const active = screenRef.current.activeTradeInstrument;
+      const active = instrumentRef.current;
       if (
         !url ||
         !token ||
@@ -283,31 +275,8 @@ export function usePerpTokenUrlSync(): void {
           if (onlineEvents !== onlineAtStart) retryOnOnline();
           return;
         }
-        await perpsCustomSettingsAtom.ready();
-        const { mobileTradingMode } = await perpsCustomSettingsAtom.get();
-        const simple =
-          mobileTradingMode === 'simple' &&
-          isPerpsSimpleModeAvailable(screenRef.current.gtMd);
-        if (!isCurrent() || !isInstrumentCurrent()) return;
-        const entryId = getHistoryEntryId();
         pendingBrowserVisit.current = false;
-        if (simple && instrument.mode === 'spot') {
-          defaultLogger.perp.common.perpTradingModeSwitch({
-            fromMode: 'simple',
-            toMode: 'pro',
-            source: 'spotEntry',
-          });
-          await perpsCustomSettingsAtom.set((previous) => ({
-            ...previous,
-            mobileTradingMode: 'pro',
-          }));
-        } else if (simple) {
-          screenRef.current.pushModal(EModalRoutes.PerpModal, {
-            screen: EModalPerpRoutes.MobilePerpSimpleMarket,
-            params: { coin: instrument.coin },
-          });
-        }
-        syncedUrls.set(entryId, {
+        syncedUrls.set(getHistoryEntryId(), {
           url,
           coin: instrument.coin,
           mode: instrument.mode,

@@ -26,6 +26,7 @@ import NumberSizeableTextWrapper from '@onekeyhq/kit/src/components/NumberSizeab
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
+import { isPerpsSimpleModeEnabled } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/utils/perpsTradingUiMode';
 import {
   LeverageBadge,
   PerpDexBadge,
@@ -37,9 +38,8 @@ import {
   MARKET_CELL_SUBTITLE_SIZE,
 } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketListCell';
 import { useMarketPerpsTokenList } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketPerpsList/hooks/useMarketPerpsTokenList';
-import { TokenIdentityItem } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketTokenList/components/TokenIdentityItem';
+import { MarketPerpsTokenListItem } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketPerpsList/MarketPerpsTokenListItem';
 import { isSpotHoldingVisible } from '@onekeyhq/kit/src/views/Perp/components/OrderInfoPanel/utils';
-import { isPerpsSimpleModeAvailable } from '@onekeyhq/kit/src/views/Perp/hooks/usePerpsTradingUiMode';
 import { useShowDepositWithdrawModal } from '@onekeyhq/kit/src/views/Perp/hooks/useShowDepositWithdrawModal';
 import {
   perpsCustomSettingsAtom,
@@ -205,7 +205,6 @@ let homePerpsNavigationInFlight = false;
 function useOpenPerpAsset() {
   const navigation = useAppNavigation();
   const { isFocused, addListener } = useNavigation();
-  const { gtMd } = useMedia();
   const ensureHomePerpsAccount = useEnsureHomePerpsAccount();
   const generation = useRef(0);
   const currentAccount = useRef(ensureHomePerpsAccount);
@@ -247,13 +246,8 @@ function useOpenPerpAsset() {
             (coin && !activePerpsAccount.accountAddress)
           )
             return;
-          await perpsCustomSettingsAtom.ready();
+          const simple = await isPerpsSimpleModeEnabled();
           if (!isCurrent()) return;
-          const settings = await perpsCustomSettingsAtom.get();
-          if (!isCurrent()) return;
-          const simple =
-            isPerpsSimpleModeAvailable(gtMd) &&
-            settings.mobileTradingMode === 'simple';
           if (coin && mode === 'perp') {
             const { capturePerpsInstrumentChangeGuard } =
               await import('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/actions');
@@ -385,7 +379,7 @@ function useOpenPerpAsset() {
         }
       })();
     },
-    [ensureHomePerpsAccount, gtMd, isFocused, navigation],
+    [ensureHomePerpsAccount, isFocused, navigation],
   );
 }
 
@@ -1039,67 +1033,15 @@ function PerpsEmptyRecommendSection() {
         ))}
       </YStack>
       <YStack display="flex" $gtMd={{ display: 'none' }}>
-        {displayTokens.map((token) => {
-          const hasChange24hPercent =
-            token.change24hPercent !== undefined &&
-            token.change24hPercent !== null;
-          let change24hPercentColor = '$textSubdued';
-          if (hasChange24hPercent) {
-            change24hPercentColor =
-              token.change24hPercent >= 0 ? '$textSuccess' : '$textCritical';
-          }
-          return (
-            <Stack key={token.name}>
-              <XStack
-                hoverStyle={{ bg: '$bgHover' }}
-                pressStyle={{ bg: '$bgActive' }}
-                onPress={() => openPerp(token.name, 'perp', false)}
-                cursor="default"
-                role="button"
-                borderRadius="$3"
-                mx="$-3"
-                px="$3"
-                py="$3"
-                alignItems="center"
-                alignSelf="stretch"
-              >
-                <Stack flex={1} minWidth={0}>
-                  <TokenIdentityItem
-                    tokenLogoURI={token.tokenImageUrl}
-                    symbol={token.displayName}
-                    address=""
-                    showVolume
-                    volume={Number(token.volume24h)}
-                    maxLeverage={token.maxLeverage}
-                    perpsSubtitle={token.subtitle}
-                    perpsDexLabel={token.dexLabel}
-                  />
-                </Stack>
-
-                <YStack alignItems="flex-end">
-                  <NumberSizeableText
-                    userSelect="none"
-                    flexShrink={1}
-                    numberOfLines={1}
-                    size="$bodyLgMedium"
-                    formatter="price"
-                    formatterOptions={{ currency: '$' }}
-                  >
-                    {token.markPrice ?? '-'}
-                  </NumberSizeableText>
-                  <NumberSizeableText
-                    size="$bodyMd"
-                    color={change24hPercentColor}
-                    formatter="priceChange"
-                    formatterOptions={{ showPlusMinusSigns: true }}
-                  >
-                    {token.change24hPercent ?? '-'}
-                  </NumberSizeableText>
-                </YStack>
-              </XStack>
-            </Stack>
-          );
-        })}
+        <YStack mx="$-5">
+          {displayTokens.map((token) => (
+            <MarketPerpsTokenListItem
+              key={token.name}
+              item={token}
+              onPress={() => openPerp(token.name, 'perp', false)}
+            />
+          ))}
+        </YStack>
         <XStack
           px="$0"
           pt="$2"

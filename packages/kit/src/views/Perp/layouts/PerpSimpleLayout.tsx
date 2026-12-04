@@ -15,7 +15,6 @@ import { useIntl } from 'react-intl';
 import {
   Button,
   Icon,
-  NumberSizeableText,
   Select,
   SizableText,
   Skeleton,
@@ -29,7 +28,6 @@ import { useAccountSelectorTrigger } from '@onekeyhq/kit/src/components/AccountS
 import { LightweightChart } from '@onekeyhq/kit/src/components/LightweightChart';
 import { getChartColorWithAlpha } from '@onekeyhq/kit/src/components/LightweightChart/utils/chartColor';
 import { RollingNumberText } from '@onekeyhq/kit/src/components/RollingNumberText';
-import { Token } from '@onekeyhq/kit/src/components/Token';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector/atoms';
@@ -38,10 +36,7 @@ import {
   useGetPerpsCtxByAssetId,
   usePerpsActiveOpenOrdersAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
-import {
-  PerpDexBadge,
-  SubtitleText,
-} from '@onekeyhq/kit/src/views/Market/components/PerpsBadges';
+import { MarketPerpsTokenListItem } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketPerpsList/MarketPerpsTokenListItem';
 import {
   settingsValuePersistAtom,
   usePerpTokenSelectorTabsAtom,
@@ -56,7 +51,6 @@ import { EModalRoutes } from '@onekeyhq/shared/src/routes';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 import type { IPerpSimplePortfolioTab } from '@onekeyhq/shared/src/routes/perp';
 import perpsUtils, {
-  formatPerpsCompactUsd,
   getHyperliquidTokenImageUris,
   getTokenSubtitle,
   isSpotInstrument,
@@ -66,7 +60,6 @@ import type { IPerpsUniverse } from '@onekeyhq/shared/types/hyperliquid';
 
 import { PerpActionButton } from '../components/PerpActionButton';
 import { buildPortfolioChartData } from '../components/Portfolio/portfolioStats';
-import { SimpleLeverageBadge } from '../components/Simple/SimpleLeverageBadge';
 import { SimpleMarketCategories } from '../components/Simple/SimpleMarketCategories';
 import { SimpleMarketList } from '../components/Simple/SimpleMarketList';
 import { SimpleNetworkAlert } from '../components/Simple/SimpleNetworkAlert';
@@ -196,93 +189,25 @@ const SimpleMarketRow = memo(function SimpleMarketRow({
     }
   }
   const { displayName, dexLabel } = parseDexCoin(market.name);
-  const change = assetCtx?.change24hPercent;
-  const hasChange =
-    !isLoading && change !== undefined && Number.isFinite(change);
+  const quote = isLoading ? undefined : assetCtx;
   return (
-    <Button
+    <MarketPerpsTokenListItem
       testID={`perps-simple-market-${market.name}`}
-      variant="tertiary"
-      childrenAsText={false}
-      minHeight={60}
-      height="auto"
-      py="$2.5"
-      mx="$-2"
-      my="$0"
-      px="$2"
-      borderRadius="$3"
-      alignItems="center"
-      justifyContent="space-between"
-      gap="$2.5"
+      quotePlaceholder="dashes"
+      item={{
+        displayName,
+        dexLabel,
+        subtitle,
+        maxLeverage: market.maxLeverage,
+        markPrice: quote?.markPrice,
+        volume24h: quote?.volume24h,
+        change24hPercent: Number.isFinite(quote?.change24hPercent)
+          ? quote?.change24hPercent
+          : undefined,
+      }}
+      tokenImageUris={getHyperliquidTokenImageUris(market.name)}
       onPress={() => onPress(market.name)}
-      accessible
-      accessibilityRole="button"
-      accessibilityLabel={parseDexCoin(market.name).displayName}
-    >
-      <Token
-        size="lg"
-        borderRadius="$full"
-        tokenImageUris={getHyperliquidTokenImageUris(market.name)}
-        fallbackIcon="CryptoCoinOutline"
-      />
-      <YStack flex={1} minWidth={0} gap="$1">
-        <XStack gap="$1.5" alignItems="center">
-          <SizableText size="$bodyLgMedium" numberOfLines={1} flexShrink={1}>
-            {displayName}
-          </SizableText>
-          <XStack gap="$1" alignItems="center">
-            {market.maxLeverage > 0 ? (
-              <SimpleLeverageBadge leverage={market.maxLeverage} />
-            ) : null}
-            <PerpDexBadge dexLabel={dexLabel} />
-          </XStack>
-        </XStack>
-        <XStack gap="$1" alignItems="center" minWidth={0}>
-          {subtitle ? (
-            <SubtitleText subtitle={subtitle} size="$bodySm" maxWidth={120} />
-          ) : null}
-          <SizableText
-            size="$bodySm"
-            color="$textSubdued"
-            numberOfLines={1}
-            flexShrink={0}
-          >
-            {!isLoading && assetCtx?.volume24h !== undefined
-              ? formatPerpsCompactUsd(Number(assetCtx.volume24h))
-              : '--'}
-          </SizableText>
-        </XStack>
-      </YStack>
-      <YStack alignItems="flex-end" gap="$1" flexShrink={0}>
-        {!isLoading && assetCtx?.markPrice ? (
-          <NumberSizeableText
-            formatter="price"
-            size="$bodyLgMedium"
-            color="$text"
-          >
-            {assetCtx.markPrice}
-          </NumberSizeableText>
-        ) : (
-          <SizableText size="$bodyLgMedium" color="$text">
-            --
-          </SizableText>
-        )}
-        {hasChange ? (
-          <NumberSizeableText
-            size="$bodySm"
-            color={change > 0 ? '$green11' : '$red11'}
-            formatter="priceChange"
-            formatterOptions={{ showPlusMinusSigns: true }}
-          >
-            {change.toString()}
-          </NumberSizeableText>
-        ) : (
-          <SizableText size="$bodySm" color="$textSubdued">
-            --
-          </SizableText>
-        )}
-      </YStack>
-    </Button>
+    />
   );
 });
 

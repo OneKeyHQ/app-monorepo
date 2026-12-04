@@ -70,6 +70,7 @@ jest.mock('@onekeyhq/components', () => {
       </span>
     ),
     SizableText: Text,
+    SkeletonContainer: Box,
     Skeleton: {
       BodySm: Nothing,
       BodyMd: Nothing,
@@ -130,10 +131,6 @@ jest.mock(
       isLoading: false,
     }),
   }),
-);
-jest.mock(
-  '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketTokenList/components/TokenIdentityItem',
-  () => ({ TokenIdentityItem: () => null }),
 );
 jest.mock(
   '@onekeyhq/kit/src/views/Perp/components/OrderInfoPanel/utils',
@@ -321,7 +318,7 @@ describe('PerpsContainer asset values and positions', () => {
       expect(screen.getByText('BTC')).toBeTruthy();
       expect(screen.getByText(/2x$/)).toBeTruthy();
       expect(screen.getAllByText('USDC')).toHaveLength(2);
-      expect(screen.getByText('ETH')).toBeTruthy();
+      expect(screen.getAllByText('ETH')).toHaveLength(2);
 
       mockValueSettings.hideValue = false;
       rerender(<PerpsContainer />);
