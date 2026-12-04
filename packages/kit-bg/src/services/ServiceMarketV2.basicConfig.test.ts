@@ -1,3 +1,5 @@
+import { AxiosError } from 'axios';
+
 import ServiceMarketV2 from './ServiceMarketV2';
 
 const mockGet = jest.fn();
@@ -38,10 +40,14 @@ jest.mock('@onekeyhq/shared/src/eventBus/appEventBus', () => ({
   },
 }));
 
+const validUntil = Math.floor(Date.now() / 1000) + 3600;
 const configFor = (name: string) => ({
   code: 0,
   message: 'OK',
-  data: { spotCategories: [{ type: 'trending', name }] },
+  data: {
+    spotCategories: [{ type: 'trending', name }],
+    stockTradingHours: { US: { validUntil } },
+  },
 });
 
 describe('ServiceMarketV2 basic config', () => {
@@ -98,6 +104,53 @@ describe('ServiceMarketV2 basic config', () => {
       'x-onekey-request-locale': 'fr-fr',
     });
   });
+
+  it.each([
+    {
+      type: 'HTTP 422',
+      error: Object.assign(new AxiosError(), { response: { status: 422 } }),
+    },
+    { type: 'business code 422', error: undefined },
+  ])(
+    'preserves market config when timeZone is rejected with $type',
+    async ({ error }) => {
+      const service = createService();
+      if (error) {
+        mockGet.mockRejectedValueOnce(error);
+      } else {
+        mockGet.mockResolvedValueOnce({
+          data: { code: 422, message: 'Invalid query parameter' },
+        });
+      }
+      const legacy = {
+        ...configFor('Trending'),
+        data: { spotCategories: [{ type: 'trending', name: 'Trending' }] },
+      };
+      mockGet.mockResolvedValueOnce({ data: legacy });
+
+      await expect(
+        service.fetchMarketBasicConfig({ autoHandleError: false }),
+      ).resolves.toEqual(legacy);
+      expect(mockGet).toHaveBeenCalledTimes(2);
+      expect(mockGet).toHaveBeenNthCalledWith(
+        1,
+        '/utility/v2/market/basic-config',
+        expect.objectContaining({
+          autoHandleError: false,
+          params: { configVersion: 2, timeZone: expect.any(String) },
+        }),
+      );
+      expect(mockGet).toHaveBeenNthCalledWith(
+        2,
+        '/utility/v2/market/basic-config',
+        {
+          params: { configVersion: 2 },
+          headers: { 'x-onekey-request-locale': 'en' },
+          autoHandleError: false,
+        },
+      );
+    },
+  );
 
   it('retries a failed request for the same locale', async () => {
     const service = createService();

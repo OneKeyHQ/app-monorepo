@@ -1,10 +1,11 @@
 /** @jest-environment jsdom */
 
-import type { PropsWithChildren, ReactNode } from 'react';
+import type { ComponentProps, PropsWithChildren, ReactNode } from 'react';
 
 import { act, fireEvent, render, renderHook } from '@testing-library/react';
 import { atom, createStore } from 'jotai';
 
+import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 import type { IPerpsAssetPosition } from '@onekeyhq/shared/types/hyperliquid';
 
 import {
@@ -12,6 +13,8 @@ import {
   perpsTestSdk,
   perpsTestSdkModule,
 } from '../__fixtures__/perpsTestExchange';
+
+import type { SimpleMarketChart } from '../components/Simple/SimpleMarketChart';
 
 const externalId = 'external--60--test-connection';
 const route = { params: { coin: 'BTC' } };
@@ -38,7 +41,7 @@ const positionItem: IPerpsAssetPosition = {
   },
 };
 let positions: IPerpsAssetPosition[] = [];
-const midPrice = '120';
+const liveQuote = { midPrice: '120', isValid: true };
 const assetCtx = { markPrice: '120', change24h: '20', change24hPercent: 20 };
 let positionOwner = 'account-a';
 let accountAddress = 'account-a';
@@ -88,6 +91,10 @@ const Box = ({
 const Empty = () => null;
 const Mirror = ({ children }: PropsWithChildren) => children;
 
+const renderChart = jest.fn(
+  (_props: ComponentProps<typeof SimpleMarketChart>) => null,
+);
+
 const mocks = {
   '@nktkas/hyperliquid': perpsTestSdkModule,
   '@onekeyhq/kit-bg/src/services/ServiceHyperLiquid/hyperLiquidApiClients': {
@@ -114,7 +121,7 @@ const mocks = {
     Toast: { success: jest.fn(), error: jest.fn() },
     DebugRenderTracker: Box,
     DashText: Box,
-    IconButton: Empty,
+    IconButton: Box,
     Tooltip: Empty,
     useInPageDialog: () => ({}),
     Dialog: {
@@ -184,6 +191,8 @@ const mocks = {
     }),
   },
   '@onekeyhq/kit-bg/src/states/jotai/atoms': {
+    useSettingsValuePersistAtom: () => [{ hideValue: true }],
+    usePerpsAccountDisplaySnapshotAtom: () => [{ entries: {} }],
     usePerpsAccountLoadingInfoAtom: () => [{ selectAccountLoading: false }],
     perpsActiveAccountAtom: {
       atom: () => atom({ accountAddress }),
@@ -218,10 +227,7 @@ const mocks = {
     }),
   },
   '../hooks/useTradingPrice': {
-    useTradingPrice: () => ({
-      midPrice: midPrice,
-      isValid: true,
-    }),
+    useTradingPrice: () => liveQuote,
   },
   '../PerpsAccountSelectorProviderMirror': {
     PerpsAccountSelectorProviderMirror: Mirror,
@@ -251,6 +257,7 @@ const mocks = {
     },
   },
   '@onekeyhq/kit/src/components/ListItem': { ListItem: Box },
+  '@onekeyhq/kit/src/components/Token': { Token: Empty },
   '../hooks/usePerpsMidPrice': {
     usePerpsMidPrice: () => ({ midFormattedByDecimals: '50000' }),
   },
@@ -282,8 +289,11 @@ const mocks = {
   '../components/Simple/SimpleMarketHeader': {
     SimpleMarketHeader: Empty,
   },
-  '../components/Simple/SimpleMarketPortfolio': {
-    SimpleMarketPortfolio: Empty,
+  '../hooks/usePerpsAccountScopedActiveTwapOrders': {
+    usePerpsAccountScopedActiveTwapOrders: () => ({ twapOrders: [] }),
+  },
+  '../components/OrderInfoPanel/hooks/useOpenOrderActions': {
+    useOpenOrderActions: () => ({}),
   },
   '../components/Simple/SimpleOrderBook': {
     SimpleOrderBook: Empty,
@@ -295,12 +305,120 @@ const mocks = {
     FavoriteButton: Empty,
   },
   '../components/Simple/SimpleMarketChart': {
-    SimpleMarketChart: Empty,
+    SimpleMarketChart: renderChart,
   },
 };
 Object.entries(mocks).forEach(([path, mock]) => jest.doMock(path, () => mock));
 const { default: PerpSimpleMarket } =
   require('./PerpSimpleMarket') as typeof import('./PerpSimpleMarket');
+
+it('shows the position in both the card and footer with assets hidden on home', () => {
+  const { locale, messages } = appLocale.intl;
+  appLocale.setLocale('de', messages);
+  positions = [
+    {
+      ...positionItem,
+      position: {
+        ...positionItem.position,
+        leverage: { type: 'isolated', value: 31, rawUsd: '2.21' },
+      },
+    },
+  ];
+  try {
+    const view = render(<PerpSimpleMarket />);
+    expect(view.getAllByText('67.55')).toHaveLength(2);
+    expect(view.getAllByText('+0.18')).toHaveLength(2);
+    expect(view.getByText('0,00104 BTC')).toBeTruthy();
+    expect(view.getByText('+8,33%')).toBeTruthy();
+    expect(
+      view.getByTestId('perps-simple-position-margin').textContent,
+    ).toContain('2.21');
+    expect(
+      view
+        .getByTestId('perps-simple-position-share-BTC')
+        .hasAttribute('disabled'),
+    ).toBe(false);
+  } finally {
+    appLocale.setLocale(locale, messages);
+    positions = [];
+  }
+});
+
+it('keeps the headline on the live quote while chart performance changes', () => {
+  const view = render(<PerpSimpleMarket />);
+  const headline = view.getByTestId('perps-simple-market-price');
+  const report = renderChart.mock.lastCall?.[0].onPerformanceChange;
+  expect(headline.textContent).toBe('120');
+  try {
+    act(() => report?.({ coin: 'BTC', range: '1W', changePercent: -7 }));
+    expect(view.getByTestId('perps-simple-market-change').textContent).toBe(
+      '(-7.00%)',
+    );
+    expect(headline.textContent).toBe('120');
+    liveQuote.midPrice = '121';
+    act(() => report?.({ coin: 'BTC', range: '1W', changePercent: -3 }));
+    expect(headline.textContent).toBe('121');
+    liveQuote.isValid = false;
+    act(() => report?.({ coin: 'BTC', range: '1Y', changePercent: 15 }));
+    expect(headline.textContent).toBe('--');
+  } finally {
+    liveQuote.midPrice = '120';
+    liveQuote.isValid = true;
+  }
+});
+
+it('holds the displayed quote and both changes until the scrub ends', () => {
+  const view = render(<PerpSimpleMarket />);
+  const chart = renderChart.mock.lastCall?.[0];
+  const headline = view.getByTestId('perps-simple-market-price');
+  const percent = view.getByTestId('perps-simple-market-change');
+  try {
+    act(() =>
+      chart?.onPerformanceChange?.({
+        coin: 'BTC',
+        range: '1W',
+        change: '20',
+        changePercent: 10,
+      }),
+    );
+    act(() => chart?.onScrubChange?.(true));
+    liveQuote.midPrice = '117';
+    act(() =>
+      chart?.onPerformanceChange?.({
+        coin: 'BTC',
+        range: '1W',
+        change: '17',
+        changePercent: 8.5,
+      }),
+    );
+    expect(headline.textContent).toBe('120');
+    expect(percent.textContent).toBe('(+10.00%)');
+    expect(percent.previousElementSibling?.textContent).toBe('+20');
+    act(() => chart?.onScrubChange?.(false));
+    expect(headline.textContent).toBe('117');
+    expect(percent.textContent).toBe('(+8.50%)');
+    expect(percent.previousElementSibling?.textContent).toBe('+17');
+  } finally {
+    liveQuote.midPrice = '120';
+  }
+});
+
+it('opens the long and short order forms in footer order without a position', () => {
+  const view = render(<PerpSimpleMarket />);
+  const long = view.getByTestId('PerpSimpleMarket-3');
+  const short = view.getByTestId('PerpSimpleMarket-4');
+  expect(long.nextElementSibling).toBe(short);
+  fireEvent.click(long);
+  expect(navigation.push).toHaveBeenLastCalledWith('MobilePerpSimpleOrder', {
+    coin: 'BTC',
+    side: 'long',
+  });
+  fireEvent.click(short);
+  expect(navigation.push).toHaveBeenLastCalledWith('MobilePerpSimpleOrder', {
+    coin: 'BTC',
+    side: 'short',
+  });
+});
 
 it.each(['Easy', 'Pro'] as const)(
   'closes the displayed row for its owner from %s',

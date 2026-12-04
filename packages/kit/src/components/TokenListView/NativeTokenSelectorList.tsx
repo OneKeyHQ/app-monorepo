@@ -8,10 +8,7 @@ import {
 } from 'react';
 import type { ReactElement, ReactNode } from 'react';
 
-import {
-  NativeList,
-  planNativeListPatches,
-} from '@onekeyfe/react-native-native-list';
+import { NativeList } from '@onekeyfe/react-native-native-list';
 import { useIntl } from 'react-intl';
 
 import {
@@ -47,6 +44,7 @@ import {
 import type { IServerNetwork } from '@onekeyhq/shared/types';
 import type { IAccountToken, ITokenFiat } from '@onekeyhq/shared/types/token';
 
+import { useNativeListSnapshot } from '../../hooks/useNativeListSnapshot';
 import {
   useCreateAccountStateAtom,
   useProcessingTokenStateAtom,
@@ -1311,25 +1309,11 @@ export function NativeTokenSelectorList({
     rowCacheRef.current = rowCache;
   }, [rowCache]);
 
-  const appliedSnapshotRef = useRef<NativeListSnapshot | undefined>(undefined);
-  const propSnapshotRef = useRef<NativeListSnapshot | undefined>(undefined);
-  const appliedOwnerKeyRef = useRef<string | undefined>(undefined);
-  const rowPatches =
-    appliedSnapshotRef.current && appliedOwnerKeyRef.current === ownerKey
-      ? planNativeListPatches(appliedSnapshotRef.current, snapshot)
-      : undefined;
-  const snapshotForList =
-    rowPatches !== undefined ? (propSnapshotRef.current ?? snapshot) : snapshot;
-  useLayoutEffect(() => {
-    if (rowPatches?.length) {
-      listRef.current?.applyPatches(rowPatches);
-    }
-    appliedSnapshotRef.current = snapshot;
-    if (rowPatches === undefined) {
-      propSnapshotRef.current = snapshot;
-    }
-    appliedOwnerKeyRef.current = ownerKey;
-  }, [rowPatches, ownerKey, snapshot]);
+  const snapshotForList = useNativeListSnapshot({
+    snapshot,
+    listRef,
+    ownerKey,
+  });
 
   const closeIconTooltip = useCallback(() => {
     const token = activeTooltipToken.current;

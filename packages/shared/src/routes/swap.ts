@@ -19,6 +19,7 @@ import type { EEnterWay } from '../logger/scopes/dex';
 
 export enum EModalSwapRoutes {
   SwapMainLand = 'SwapMainLand',
+  SwapStockFunding = 'SwapStockFunding',
   SwapTokenSelect = 'SwapTokenSelect',
   SwapProSelectToken = 'SwapProSelectToken',
   SwapNetworkSelect = 'SwapNetworkSelect',
@@ -36,14 +37,19 @@ export enum EModalSwapRoutes {
 }
 
 export type ISwapHistoryTradeAgainHandler = {
+  storeName?: EJotaiContextStoreNames;
   isAllowed: (params: ISwapInitParams) => boolean;
   refreshEligibility?: (params: ISwapInitParams) => Promise<number | undefined>;
   handle: (params: ISwapInitParams) => boolean;
 };
 
 export type IModalSwapParamList = {
+  [EModalSwapRoutes.SwapStockFunding]: IModalSwapParamList[EModalSwapRoutes.SwapMainLand] & {
+    stockFunding: NonNullable<ISwapInitParams['stockFunding']>;
+  };
   [EModalSwapRoutes.DustSweep]: IDustSweepRouteParams | undefined;
   [EModalSwapRoutes.SwapMainLand]: {
+    stockFunding?: ISwapInitParams['stockFunding'];
     marketSwapDirection?: 'from' | 'to';
     marketStockTrade?: boolean;
     marketNonStockTrade?: boolean;
