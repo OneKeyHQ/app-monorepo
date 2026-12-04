@@ -431,7 +431,9 @@ describe('picker', () => {
   });
 });
 
-it('includes long-tail perps and low-volume spot pairs in the complete compare catalog and search', () => {
+it('lists every perp but only the spot pairs the token selector offers in the compare catalog and search', () => {
+  // @1 and @2 trade under the selector's minimum, but @2 is a favorite;
+  // PURR trades above it.
   const catalog = {
     ...universe,
     perpsByDex: [
@@ -440,25 +442,39 @@ it('includes long-tail perps and low-volume spot pairs in the complete compare c
         perp('OLD', 65, true),
       ],
     ],
-    spotAssetCtxs: {
-      '@1': { markPx: '1', dayNtlVlm: '10' },
-      'PURR/USDC': { markPx: '1', dayNtlVlm: '2000' },
-    },
+    spot: [...universe.spot, spot('@2', 'HFUN')],
   };
-  const list = (query: string, onlyMode?: 'spot' | 'perp') =>
+  const spotAssetCtxs = {
+    '@1': { markPx: '1', dayNtlVlm: '10' },
+    'PURR/USDC': { markPx: '1', dayNtlVlm: '2000' },
+    '@2': { markPx: '1', dayNtlVlm: '5' },
+  };
+  const list = (
+    query: string,
+    onlyMode?: 'spot' | 'perp',
+    ctxs: IPerpChartTokenUniverse['spotAssetCtxs'] = spotAssetCtxs,
+  ) =>
     getPerpChartTokenItems({
-      universe: catalog,
+      universe: { ...catalog, spotAssetCtxs: ctxs },
       query,
       onlyMode,
       fullCatalog: true,
       assetCtxsByDex: [],
       perpFavorites: ['T64'],
-      spotFavorites: ['PURR/USDC'],
+      spotFavorites: ['@2'],
       favoritesOrder: [],
     }).map((item) => item.coin);
+  // The 65 listed perps, PURR and the favorite @2, past the picker's 50 rows.
   expect(new Set(list('')).size).toBe(67);
   expect(list('')).toHaveLength(67);
   expect(list('')).not.toContain('OLD');
+  expect(list('')).not.toContain('@1');
+  expect(list('', 'spot')).toEqual(['@2', 'PURR/USDC']);
   expect(list('usdc')).toHaveLength(67);
-  expect(list('solv', 'spot')).toEqual(['@1']);
+  expect(list('usdc')).not.toContain('@1');
+  expect(list('solv', 'spot')).toEqual([]);
+  expect(list('hfun', 'spot')).toEqual(['@2']);
+  // Every pair while no spot volume has arrived, as in the selector.
+  expect(list('', 'spot', {})).toEqual(['@2', '@1', 'PURR/USDC']);
+  expect(list('solv', 'spot', {})).toEqual(['@1']);
 });
