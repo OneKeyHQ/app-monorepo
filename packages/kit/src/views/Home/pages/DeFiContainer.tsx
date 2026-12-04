@@ -138,7 +138,10 @@ function DeFiContainer() {
   const reducedMotion = useReducedMotion();
   const intl = useIntl();
 
-  const tableLayout = media.gtMd;
+  // The protocol cards are web-only, so native keeps the list at any width:
+  // the media clamp keeps tablets under gtMd, but an unfolded foldable or the
+  // iPad onboarding's real-width mode still reports it.
+  const tableLayout = !platformEnv.isNative && media.gtMd;
 
   const { result: extensionActiveTabDAppInfo } = useActiveTabDAppInfo();
   const addPaddingOnListFooter = useMemo(
