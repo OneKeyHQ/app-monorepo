@@ -1560,7 +1560,6 @@ const SwapActionsState = ({
     [actionLabel, isActionDisabled, shouldShowQuoteActionLoading, themeVariant],
   );
 
-  const xmrWalletId = xmrAddressInfo.accountInfo?.wallet?.id;
   const xmrFromAmount = isXmrSource ? fromTokenAmount.value : undefined;
   const xmrPrivacyNotice = useMemo(
     () =>
@@ -1568,7 +1567,6 @@ const SwapActionsState = ({
         <SwapXmrPrivacyNotice
           accountId={xmrAccountId}
           networkId={xmrNetworkId}
-          walletId={xmrWalletId}
           fromAmount={xmrFromAmount}
           onBalanceVerified={requestSelectedTokenBalanceRefresh}
         />
@@ -1579,7 +1577,6 @@ const SwapActionsState = ({
       xmrAccountId,
       xmrFromAmount,
       xmrNetworkId,
-      xmrWalletId,
     ],
   );
 
