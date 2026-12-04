@@ -1,8 +1,8 @@
 diff --git a/node_modules/@onekeyfe/react-native-native-list/lib/module/validation.js b/node_modules/@onekeyfe/react-native-native-list/lib/module/validation.js
-index 8b23c61..9478f96 100644
+index 12b21d4..368d834 100644
 --- a/node_modules/@onekeyfe/react-native-native-list/lib/module/validation.js
 +++ b/node_modules/@onekeyfe/react-native-native-list/lib/module/validation.js
-@@ -1635,7 +1635,9 @@ function isAllowedImageUri(value) {
+@@ -1639,7 +1639,9 @@ function isAllowedImageUri(value) {
  }
  const IMAGE_FIELDS = ['uri', 'width', 'height', 'headers', 'contentFit', 'cachePolicy', 'autoplay', 'optimizeTos', 'overscan', 'loadingStrategy', 'fallbackUri', 'fallbackUris', 'retryTimes'];
  const ICON_FIELDS = ['name', 'tintColor', 'backgroundColor', 'size', 'accessibilityLabel', 'hoverActionKey'];
@@ -13,7 +13,7 @@ index 8b23c61..9478f96 100644
  const TEXT_STYLE_FIELDS = ['token', 'fontSize', 'fontWeight', 'color', 'lineHeight', 'lines', 'truncate', 'alignment', 'verticalAlignment', 'offsetY', 'letterSpacing', 'tabularNumbers'];
  const ACCESSORY_FIELDS = {
    value: ['kind', 'text', 'secondary', 'textSegments'],
-@@ -1868,7 +1870,9 @@ function sanitizeDecoration(value, field) {
+@@ -1873,7 +1875,9 @@ function sanitizeDecoration(value, field) {
    if (['leading', 'visual', 'secondaryLeading'].includes(field)) {
      if (next.kind === 'image' && !next.image) return {
        kind: 'token',
@@ -25,7 +25,7 @@ index 8b23c61..9478f96 100644
      if (next.kind === 'stackedImages' && (!Array.isArray(next.images) || next.images.length < 2)) return {
        kind: 'token'
 diff --git a/node_modules/@onekeyfe/react-native-native-list/lib/module/web/NativeListWebEngine.js b/node_modules/@onekeyfe/react-native-native-list/lib/module/web/NativeListWebEngine.js
-index 7c26144..4bc7d3d 100644
+index e68848d..b371ade 100644
 --- a/node_modules/@onekeyfe/react-native-native-list/lib/module/web/NativeListWebEngine.js
 +++ b/node_modules/@onekeyfe/react-native-native-list/lib/module/web/NativeListWebEngine.js
 @@ -875,6 +875,12 @@ function createVisual(context, visual, selectorPresentation) {
@@ -54,10 +54,10 @@ index 7c26144..4bc7d3d 100644
      };
      if (image) image.addEventListener('error', showFallback, {
 diff --git a/node_modules/@onekeyfe/react-native-native-list/lib/typescript/src/models.d.ts b/node_modules/@onekeyfe/react-native-native-list/lib/typescript/src/models.d.ts
-index b1a4bfb..896fb60 100644
+index 5ac1c62..558d090 100644
 --- a/node_modules/@onekeyfe/react-native-native-list/lib/typescript/src/models.d.ts
 +++ b/node_modules/@onekeyfe/react-native-native-list/lib/typescript/src/models.d.ts
-@@ -265,6 +265,10 @@ type VisualWithImage = Readonly<{
+@@ -266,6 +266,10 @@ type VisualWithImage = Readonly<{
      image?: ImageSource;
      fallbackText?: string;
      fallbackTextColor?: string;
@@ -69,10 +69,10 @@ index b1a4bfb..896fb60 100644
      shape?: 'circle' | 'rounded' | 'square';
      cornerIcon?: Readonly<{
 diff --git a/node_modules/@onekeyfe/react-native-native-list/src/models.ts b/node_modules/@onekeyfe/react-native-native-list/src/models.ts
-index 73a2e4f..6dd5b3f 100644
+index a88a789..fe167c1 100644
 --- a/node_modules/@onekeyfe/react-native-native-list/src/models.ts
 +++ b/node_modules/@onekeyfe/react-native-native-list/src/models.ts
-@@ -385,6 +385,10 @@ type VisualWithImage = Readonly<{
+@@ -386,6 +386,10 @@ type VisualWithImage = Readonly<{
    image?: ImageSource;
    fallbackText?: string;
    fallbackTextColor?: string;
@@ -84,10 +84,10 @@ index 73a2e4f..6dd5b3f 100644
    shape?: 'circle' | 'rounded' | 'square';
    cornerIcon?: Readonly<{
 diff --git a/node_modules/@onekeyfe/react-native-native-list/src/validation.ts b/node_modules/@onekeyfe/react-native-native-list/src/validation.ts
-index 7b7ec0b..eb7fb51 100644
+index b8f90e6..88c21c2 100644
 --- a/node_modules/@onekeyfe/react-native-native-list/src/validation.ts
 +++ b/node_modules/@onekeyfe/react-native-native-list/src/validation.ts
-@@ -3670,6 +3670,9 @@ const VISUAL_FIELDS = [
+@@ -3677,6 +3677,9 @@ const VISUAL_FIELDS = [
    'fallbackIcon',
    'fallbackText',
    'fallbackTextColor',
@@ -97,7 +97,7 @@ index 7b7ec0b..eb7fb51 100644
    'overlays',
    'borderStyle',
    'borderColor',
-@@ -4331,6 +4334,9 @@ function sanitizeDecoration(value: unknown, field: string): unknown {
+@@ -4345,6 +4348,9 @@ function sanitizeDecoration(value: unknown, field: string): unknown {
            'fallbackIcon',
            'fallbackText',
            'fallbackTextColor',
@@ -108,7 +108,7 @@ index 7b7ec0b..eb7fb51 100644
        };
      if (
 diff --git a/node_modules/@onekeyfe/react-native-native-list/src/web/NativeListWebEngine.ts b/node_modules/@onekeyfe/react-native-native-list/src/web/NativeListWebEngine.ts
-index b14024d..94d8099 100644
+index e3f3b27..c212ee5 100644
 --- a/node_modules/@onekeyfe/react-native-native-list/src/web/NativeListWebEngine.ts
 +++ b/node_modules/@onekeyfe/react-native-native-list/src/web/NativeListWebEngine.ts
 @@ -1447,6 +1447,16 @@ function createVisual(

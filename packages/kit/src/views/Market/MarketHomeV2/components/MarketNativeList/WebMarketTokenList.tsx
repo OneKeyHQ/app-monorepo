@@ -28,6 +28,7 @@ import { useAppPagerPage } from '@onekeyhq/kit/src/components/AppPager/useAppPag
 import { getNativeListTokenFallback } from '@onekeyhq/kit/src/components/Token/nativeListTokenFallback';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 import { useMarketWatchListV2Atom } from '@onekeyhq/kit/src/states/jotai/contexts/marketV2';
+import { getCopyableMarketTokenAddress } from '@onekeyhq/kit/src/views/Market/utils/marketContractAddress';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
@@ -39,6 +40,7 @@ import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { getMarketWatchlistKey } from '@onekeyhq/shared/src/utils/marketWatchlistIdentity';
 import { numberFormatAsRenderText } from '@onekeyhq/shared/src/utils/numberUtils';
 import { parseDexCoin } from '@onekeyhq/shared/src/utils/perpsUtils';
+import { moveItemByKey } from '@onekeyhq/shared/src/utils/sortUtils';
 import type { IMarketAssetListItem } from '@onekeyhq/shared/types/market';
 import type { IMarketStockPublicItem } from '@onekeyhq/shared/types/marketV2';
 
@@ -318,7 +320,7 @@ export function WebMarketTokenList({
       icon: theme.icon.val,
       iconSubdued: theme.iconSubdued.val,
       separator: theme.borderSubdued.val,
-      accent: theme.iconActive.val,
+      accent: theme.bgAccent.val,
       positive: theme.textSuccess.val,
       negative: theme.textCritical.val,
       criticalBackground: theme.bgCritical.val,
@@ -442,6 +444,7 @@ export function WebMarketTokenList({
           (item.perpsCoin
             ? watchlist.some((entry) => entry.perpsCoin === item.perpsCoin)
             : watched.has(getMarketWatchlistKey(identity)));
+        const copyableAddress = getCopyableMarketTokenAddress(item);
         const cells = webColumns.map<WebMarketTableCell>((column) => {
           const key = column.key;
           if (key === 'star')
@@ -527,9 +530,9 @@ export function WebMarketTokenList({
             if (kind === 'token') subtitle = item.name?.trim();
             else if (kind === 'perps') subtitle = item.perpsSubtitle;
             const address =
-              kind === 'token' && item.address
+              kind === 'token' && copyableAddress
                 ? accountUtils.shortenAddress({
-                    address: item.address,
+                    address: copyableAddress,
                     leadingLength: 6,
                     trailingLength: 4,
                   })
@@ -988,7 +991,7 @@ export function WebMarketTokenList({
                   style: { fontWeight: 'medium' },
                 },
               ];
-            } else if (!item.address) {
+            } else if (!copyableAddress) {
               secondary = [{ text: '--', tone: 'primary' }];
             }
             return {
@@ -1027,19 +1030,21 @@ export function WebMarketTokenList({
               },
               title: { text: item.symbol },
               secondary,
-              hoverSecondary: [
-                {
-                  text: accountUtils.shortenAddress({
-                    address: item.address,
-                    leadingLength: 6,
-                    trailingLength: 4,
-                  }),
-                },
-              ],
-              hoverActionKey: 'copy',
-              hoverActionLabel: intl.formatMessage({
-                id: ETranslations.global_copy,
-              }),
+              hoverSecondary: copyableAddress
+                ? [
+                    {
+                      text: accountUtils.shortenAddress({
+                        address: copyableAddress,
+                        leadingLength: 6,
+                        trailingLength: 4,
+                      }),
+                    },
+                  ]
+                : undefined,
+              hoverActionKey: copyableAddress ? 'copy' : undefined,
+              hoverActionLabel: copyableAddress
+                ? intl.formatMessage({ id: ETranslations.global_copy })
+                : undefined,
               badges: item.communityRecognized
                 ? [
                     {
@@ -1273,10 +1278,12 @@ export function WebMarketTokenList({
         return;
       }
       if (event.actionKey === 'copy') {
-        copyText(item.address);
+        const copyableAddress = getCopyableMarketTokenAddress(item);
+        if (!copyableAddress) return;
+        copyText(copyableAddress);
         defaultLogger.dex.actions.dexCopyCA({
           copyFrom,
-          copiedContent: item.address,
+          copiedContent: copyableAddress,
         });
         return;
       }
@@ -1418,21 +1425,22 @@ export function WebMarketTokenList({
           onScrollBegin?.();
         }}
         onReorder={(event) => {
-          const from = data.findIndex(
-            (item) => marketTokenKey(item) === event.key,
+          const move = moveItemByKey(
+            data,
+            event.key,
+            event.toIndex,
+            marketTokenKey,
           );
-          if (from < 0) return;
-          const next = [...data];
-          const [dragItem] = next.splice(from, 1);
-          next.splice(event.toIndex, 0, dragItem);
-          onDragEnd?.({
-            data: next,
+          if (!move) return;
+          const {
+            items: next,
+            item: dragItem,
             from,
-            to: event.toIndex,
-            dragItem,
-            prevItem: next[event.toIndex - 1],
-            nextItem: next[event.toIndex + 1],
-          });
+            to,
+            prevItem,
+            nextItem,
+          } = move;
+          onDragEnd?.({ data: next, from, to, dragItem, prevItem, nextItem });
         }}
         style={{ width: '100%' }}
       />

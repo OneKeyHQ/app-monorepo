@@ -30,7 +30,7 @@ export function getPerpsChartTradeSettings(
 /**
  * Whether the layout has a liquidation line switch of its own: only the
  * desktop layout does, in its chart menu. The chart reads its lines by this
- * and the switches write by it.
+ * and the mobile chart settings write by it.
  */
 export function hasPerpsChartLiquidationLineSwitch({
   gtMd,
@@ -76,19 +76,14 @@ export function setPerpsChartTradeSetting<
 }
 
 /**
- * The settings panels' switch for positions and orders. Layouts without a
- * liquidation line switch leave the value the others keep for that line.
+ * The settings panels' switch for positions and orders. Only layouts without a
+ * liquidation line switch show it, so it leaves the value the others keep for
+ * that line.
  */
 export function setPerpsChartLinesSetting<
   T extends IStoredPerpsChartTradeSettings,
->(
-  settings: T,
-  value: boolean,
-  { hasLiquidationLineSwitch }: { hasLiquidationLineSwitch: boolean },
-): T {
-  return hasLiquidationLineSwitch
-    ? setPerpsChartTradeSetting(settings, 'showChartLines', value)
-    : { ...settings, showChartLines: value };
+>(settings: T, value: boolean): T {
+  return { ...settings, showChartLines: value };
 }
 
 export function filterPerpsChartLines(

@@ -39,12 +39,11 @@ function useTradeSettingOptions() {
     value: settings[key],
     onChange: (value: boolean) => {
       void setCustomSettings((prev) =>
-        key === 'showChartLines'
-          ? setPerpsChartLinesSetting(prev, value, {
-              hasLiquidationLineSwitch: hasPerpsChartLiquidationLineSwitch({
-                gtMd,
-              }),
-            })
+        // A page left open while the window grows into the desktop layout
+        // writes like that layout's chart menu.
+        key === 'showChartLines' &&
+        !hasPerpsChartLiquidationLineSwitch({ gtMd })
+          ? setPerpsChartLinesSetting(prev, value)
           : setPerpsChartTradeSetting(prev, key, value),
       );
     },

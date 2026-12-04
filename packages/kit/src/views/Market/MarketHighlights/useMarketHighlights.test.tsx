@@ -154,6 +154,54 @@ it('shows the previous native headline before a fresh response arrives', async (
 });
 
 it.each(['response', 'preview'])(
+  'filters both XMR identities from Web %s and keeps the headline',
+  async (source) => {
+    jest.replaceProperty(platformEnv, 'isWeb', true);
+    const chainToken: IMarketHighlightAsset = {
+      type: 'token',
+      chainId: 'xmr--0',
+      contractAddress: '',
+      symbol: 'XMR',
+      favorite: { chainId: 'xmr--0', contractAddress: '' },
+    };
+    const asset: IMarketHighlightAsset = {
+      type: 'asset',
+      assetId: 'monero',
+      symbol: 'XMR',
+      favorite: { assetId: 'monero', chainId: '', contractAddress: '' },
+    };
+    const control: IMarketHighlightAsset = {
+      ...asset,
+      assetId: 'btc',
+      symbol: 'BTC',
+      favorite: { ...asset.favorite, assetId: 'btc' },
+    };
+    const headline = {
+      highlightId: 'headline',
+      title: 'Market news',
+      description: '',
+      publishedAt: '2026-11-04T00:00:00Z',
+      assets: [chainToken, asset, control],
+      links: [{ title: 'Read the update', url: 'https://example.com/news' }],
+    };
+    service.fetchMarketHighlights.mockResolvedValue([headline]);
+    const { result } = renderHook(() =>
+      useMarketHighlights(
+        source === 'preview'
+          ? { locale: 'en-US', items: [headline] }
+          : undefined,
+      ),
+    );
+    if (source === 'response') {
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(0);
+      });
+    }
+    expect(result.current.items).toEqual([{ ...headline, assets: [control] }]);
+  },
+);
+
+it.each(['response', 'preview'])(
   'provides consistent native flags to detail and favorites from the %s',
   async (source) => {
     const token: IMarketHighlightAsset = {
