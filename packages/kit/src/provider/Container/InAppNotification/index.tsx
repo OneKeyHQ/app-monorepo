@@ -145,8 +145,14 @@ const InAppNotification = () => {
   const approvingSuccessActionConfirm = useCallback(async () => {
     toastRef.current?.close();
     handleSwapNavigation(
-      ({ isInSwapTab, isHasSwapModal, isSwapModalOnTheTop, hasModal }) => {
-        if (isInSwapTab) {
+      ({
+        isInSwapTab,
+        isHasSwapModal,
+        isSwapModalOnTheTop,
+        isStockFundingModal,
+        hasModal,
+      }) => {
+        if (isInSwapTab && !isStockFundingModal) {
           if (hasModal) {
             // 2.swap tab have modal   关闭当前的所有 modal  通知 swap 进行询价
             rootNavigationRef.current?.goBack();
@@ -313,6 +319,7 @@ const InAppNotification = () => {
             isInHomeTab,
             isHasSwapModal,
             isSwapModalOnTheTop,
+            isStockFundingModal,
             hasModal,
           }) => {
             if (
@@ -322,6 +329,7 @@ const InAppNotification = () => {
                 isInHomeTab,
                 isHasSwapModal,
                 isSwapModalOnTheTop,
+                isStockFundingModal,
                 hasModal,
                 marketSwapApprovalFlowId:
                   swapApprovingTransactionRef.current?.marketSwapApprovalFlowId,

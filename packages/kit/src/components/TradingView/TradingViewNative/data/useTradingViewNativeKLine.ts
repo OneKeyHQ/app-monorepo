@@ -100,6 +100,12 @@ const MAX_VIEWPORT_HISTORY_BOUNDARY_SEARCH_COUNT = 32;
 const MAX_REALTIME_BUFFER_CANDLES = 160;
 const REALTIME_SELF_HEAL_INTERVAL = 30_000;
 const REALTIME_STALE_THRESHOLD = 60_000;
+// A desktop window next to another focused app still shows the chart, so it
+// keeps streaming until the window is hidden or minimized.
+const CHART_VISIBILITY_OPTIONS = { ignoreDesktopFocus: true };
+// Focus of the desktop window; elsewhere the same as visibility. Fullscreen
+// toggles report an unknown state while the window keeps focus.
+const CHART_FOCUS_OPTIONS = { ignoreUnknownDesktopState: true };
 // Native Market history is capped at 200 points. Keep two slots before the
 // target so a newest-page response still retains the requested candle.
 const VIEWPORT_TARGET_FORWARD_CANDLE_COUNT =
@@ -1600,14 +1606,16 @@ function getDataState({
 function getChartVisibilityState(hostDocument: Document | undefined) {
   return hostDocument
     ? hostDocument.visibilityState === 'visible'
-    : getCurrentVisibilityState();
+    : getCurrentVisibilityState(CHART_VISIBILITY_OPTIONS);
 }
 
 function onChartVisibilityStateChange(
   hostDocument: Document | undefined,
   callback: (visible: boolean) => void,
 ) {
-  if (!hostDocument) return onVisibilityStateChange(callback);
+  if (!hostDocument) {
+    return onVisibilityStateChange(callback, CHART_VISIBILITY_OPTIONS);
+  }
   const handleChange = () =>
     callback(hostDocument.visibilityState === 'visible');
   hostDocument.addEventListener('visibilitychange', handleChange);
@@ -2043,6 +2051,11 @@ export function useTradingViewNativeKLine({
   const isVisible = active && isAppVisible;
   const isVisibleRef = useRef(isVisible);
   const isAppVisibleRef = useRef(isAppVisible);
+  const isFocusedRef = useRef(true);
+  // A chart without a realtime feed refreshes once per return to the window,
+  // whether the window is shown first or focused first.
+  const refreshedOnShowRef = useRef(false);
+  const supportsRealtimeRef = useRef(supportsRealtime);
   const [historyRefreshRevision, setHistoryRefreshRevision] = useState(0);
   const [realtimeRetryRevision, setRealtimeRetryRevision] = useState(0);
   const [subscriberId] = useState(() => {
@@ -2067,6 +2080,10 @@ export function useTradingViewNativeKLine({
     currentSeriesKeyRef.current = seriesKey;
     onRealtimePointRef.current = onRealtimePoint;
   }, [onRealtimePoint, seriesKey]);
+
+  useLayoutEffect(() => {
+    supportsRealtimeRef.current = supportsRealtime;
+  }, [supportsRealtime]);
 
   useEffect(() => {
     emitTradingViewNativeDebugEvent({
@@ -2111,21 +2128,57 @@ export function useTradingViewNativeKLine({
     });
     isAppVisibleRef.current = currentVisibility;
     setIsAppVisible(currentVisibility);
-    return onChartVisibilityStateChange(hostDocument, (nextVisibility) => {
-      const wasVisible = isAppVisibleRef.current;
-      emitTradingViewNativeDebugEvent({
-        details: { from: wasVisible, to: nextVisibility },
-        name: 'visibility.changed',
-      });
-      isAppVisibleRef.current = nextVisibility;
-      setIsAppVisible(nextVisibility);
-    });
+    isFocusedRef.current = getCurrentVisibilityState();
+    const refreshHistory = () =>
+      setHistoryRefreshRevision((current) => current + 1);
+    // Showing the window again refreshes through the isVisible effect below,
+    // which also covers a chart without a realtime feed.
+    const removeVisibilityListener = onChartVisibilityStateChange(
+      hostDocument,
+      (nextVisibility) => {
+        const wasVisible = isAppVisibleRef.current;
+        emitTradingViewNativeDebugEvent({
+          details: { from: wasVisible, to: nextVisibility },
+          name: 'visibility.changed',
+        });
+        isAppVisibleRef.current = nextVisibility;
+        setIsAppVisible(nextVisibility);
+      },
+    );
+    // The app window's focus says nothing of another window that shows the
+    // chart, e.g. a floating one: only its visibility counts there.
+    if (hostDocument) return removeVisibilityListener;
+    // Nothing updates a chart without a realtime feed, so it also refreshes
+    // when the user comes back to a desktop window that stayed on screen.
+    const removeFocusListener = onVisibilityStateChange((nextFocus) => {
+      const wasFocused = isFocusedRef.current;
+      isFocusedRef.current = nextFocus;
+      if (!nextFocus) {
+        refreshedOnShowRef.current = false;
+      } else if (
+        !wasFocused &&
+        isVisibleRef.current &&
+        !supportsRealtimeRef.current
+      ) {
+        // Showing the window already refreshed this chart; do not fetch twice.
+        if (refreshedOnShowRef.current) {
+          refreshedOnShowRef.current = false;
+        } else {
+          refreshHistory();
+        }
+      }
+    }, CHART_FOCUS_OPTIONS);
+    return () => {
+      removeVisibilityListener();
+      removeFocusListener();
+    };
   }, [hostDocument]);
 
   useEffect(() => {
     if (!isVisibleRef.current && isVisible) {
       // Pre-blur ticks must not override the completed candles in fresh history.
       realtimePointBufferRef.current.clear();
+      refreshedOnShowRef.current = true;
       setHistoryRefreshRevision((current) => current + 1);
     }
     isVisibleRef.current = isVisible;
