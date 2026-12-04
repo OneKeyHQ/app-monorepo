@@ -1050,6 +1050,24 @@ describe('TradingViewNative data providers', () => {
     });
   });
 
+  it('refreshes Market history on a timer and leaves Hyperliquid to its feed', () => {
+    const marketProvider = createTradingViewNativeDataProvider({
+      kind: 'market',
+      networkId: 'evm--1',
+      tokenAddress: '0xabc',
+      symbol: 'TOKEN',
+      realtime: 'disabled',
+    });
+    const hyperliquidProvider = createTradingViewNativeDataProvider({
+      kind: 'hyperliquid',
+      coin: 'BTC',
+      environment: 'mainnet',
+    });
+
+    expect(marketProvider.historyRefreshInterval).toBe(30_000);
+    expect(hyperliquidProvider.historyRefreshInterval).toBeUndefined();
+  });
+
   it('routes stock sources to a history-only provider', () => {
     const provider = createTradingViewNativeDataProvider({
       kind: 'stock',

@@ -332,7 +332,10 @@ describe('TradingViewNative K-line data state machine', () => {
       getInitialHistoryRequestCandleCount: () =>
         mockInitialHistoryRequestCandleCount ?? mockHistoryRequestCandleCount,
       hasMoreHistory: mockHasMoreHistory,
-      historyRefreshInterval: source.kind === 'asset' ? 30_000 : undefined,
+      historyRefreshInterval:
+        source.kind === 'asset' || source.kind === 'market'
+          ? 30_000
+          : undefined,
       isReady: true,
       key: buildProviderKey(source),
       realtimeInterval: mockRealtimeInterval,
