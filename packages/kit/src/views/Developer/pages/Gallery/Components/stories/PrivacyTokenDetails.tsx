@@ -51,6 +51,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IAccountToken, ITokenFiat } from '@onekeyhq/shared/types/token';
 
 import { PrivacyAccountManagementPreview } from './PrivacyAccountManagement';
+import { PrivacySwapVerifyPreview } from './PrivacySwapVerify';
 
 type IPreviewChain = 'zec' | 'xmr';
 
@@ -718,9 +719,9 @@ function PrivacyTokenDetailsPreview() {
 
 export default function PrivacyTokenDetailsGallery() {
   const intl = useIntl();
-  const [preview, setPreview] = useState<'token' | 'management' | 'home'>(
-    'token',
-  );
+  const [preview, setPreview] = useState<
+    'token' | 'management' | 'home' | 'swap'
+  >('token');
   return (
     <Page>
       <Page.Header
@@ -755,12 +756,21 @@ export default function PrivacyTokenDetailsGallery() {
             >
               {intl.formatMessage({ id: ETranslations.global_manage_accounts })}
             </Button>
+            <Button
+              testID="privacy-preview-swap"
+              size="small"
+              variant={preview === 'swap' ? 'primary' : 'secondary'}
+              onPress={() => setPreview('swap')}
+            >
+              {intl.formatMessage({ id: ETranslations.global_swap })}
+            </Button>
           </XStack>
           {preview === 'home' ? <PrivacyHomeTokenPreview /> : null}
           {preview === 'token' ? <PrivacyTokenDetailsPreview /> : null}
           {preview === 'management' ? (
             <PrivacyAccountManagementPreview />
           ) : null}
+          {preview === 'swap' ? <PrivacySwapVerifyPreview /> : null}
         </ScrollView>
       </Page.Body>
     </Page>
