@@ -4267,6 +4267,7 @@
   "perp_ip_restriction__title": "Giao dịch hợp đồng tạm thời không khả dụng",
   "perp_ip_restriction_perp__desc": "Giao dịch hợp đồng hiện không khả dụng trong mạng hoặc khu vực hiện tại của bạn. Vui lòng thử lại trong khu vực hoặc môi trường mạng được hỗ trợ.",
   "perp_ip_restriction_spot__desc": "Lệnh spot mới không khả dụng tại khu vực của bạn. Bạn vẫn có thể xem thị trường, hủy lệnh và chuyển tiền ra ngoài.",
+  "perp_limit_mid_price_short__title": "Giá giữa",
   "perp_main_signing__desc": "Mỗi giao dịch đều được ký và gửi bằng ví chính",
   "perp_main_wallet__title": "Ví chính",
   "perp_manage_agents__action": "Quản lý tất cả ví đại diện",

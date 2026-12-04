@@ -4267,6 +4267,7 @@
   "perp_ip_restriction__title": "Trading kontrak sementara tidak tersedia",
   "perp_ip_restriction_perp__desc": "Trading kontrak saat ini tidak tersedia di jaringan atau wilayah Anda. Silakan coba lagi di wilayah atau lingkungan jaringan yang didukung.",
   "perp_ip_restriction_spot__desc": "Order spot baru tidak tersedia di wilayah Anda. Anda masih dapat melihat pasar, membatalkan order, dan mentransfer dana keluar.",
+  "perp_limit_mid_price_short__title": "Tengah",
   "perp_main_signing__desc": "Setiap transaksi ditandatangani dan dikirim menggunakan dompet utama",
   "perp_main_wallet__title": "Dompet utama",
   "perp_manage_agents__action": "Kelola semua dompet agen",
