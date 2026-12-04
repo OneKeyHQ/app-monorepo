@@ -6,7 +6,7 @@ import { DUST_SWEEP_THRESHOLDS } from '@onekeyhq/shared/types/swap/dustSweep';
 import type { IDustSweepThreshold } from '@onekeyhq/shared/types/swap/dustSweep';
 
 const STORAGE_ID = 'onekey-dust-sweep';
-const KEY = 'threshold';
+const THRESHOLD_RECORD_NAME = 'threshold';
 let storage: ReturnType<typeof createMMKV> | undefined;
 
 function getStorage() {
@@ -18,7 +18,7 @@ export async function readDustSweepThreshold(
   migrateThreshold?: IDustSweepThreshold,
 ) {
   const stored = storage ?? (existsMMKV(STORAGE_ID) ? getStorage() : undefined);
-  const value = stored?.getNumber(KEY);
+  const value = stored?.getNumber(THRESHOLD_RECORD_NAME);
   const threshold = DUST_SWEEP_THRESHOLDS.find((preset) => preset === value);
   if (threshold === undefined && migrateThreshold !== undefined) {
     await writeDustSweepThreshold(migrateThreshold);
@@ -30,8 +30,8 @@ export async function readDustSweepThreshold(
 export async function writeDustSweepThreshold(threshold: IDustSweepThreshold) {
   resetUtils.checkNotInResetting();
   const instance = getStorage();
-  instance.set(KEY, threshold);
-  if (instance.getNumber(KEY) !== threshold) {
+  instance.set(THRESHOLD_RECORD_NAME, threshold);
+  if (instance.getNumber(THRESHOLD_RECORD_NAME) !== threshold) {
     throw new OneKeyLocalError('Failed to save the Dust Sweep threshold');
   }
 }
@@ -39,8 +39,8 @@ export async function writeDustSweepThreshold(threshold: IDustSweepThreshold) {
 export async function clearDustSweepThreshold() {
   if (storage || existsMMKV(STORAGE_ID)) {
     const instance = getStorage();
-    instance.remove(KEY);
-    if (instance.getNumber(KEY) !== undefined) {
+    instance.remove(THRESHOLD_RECORD_NAME);
+    if (instance.getNumber(THRESHOLD_RECORD_NAME) !== undefined) {
       throw new OneKeyLocalError('Failed to clear the Dust Sweep threshold');
     }
   }
