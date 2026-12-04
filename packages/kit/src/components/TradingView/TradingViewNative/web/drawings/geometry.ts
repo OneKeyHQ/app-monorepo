@@ -2,6 +2,7 @@ import { getDrawingAxisGeometry } from '../../drawings/axisGeometry';
 import {
   getDrawingFillOpacity,
   getDrawingGeometry,
+  getDrawingPathOpacity,
 } from '../../drawings/geometry';
 import {
   getDrawingLabelBackground,
@@ -52,7 +53,7 @@ export function drawChartDrawings(
       context.strokeStyle = path.color ?? drawing.color;
       context.fillStyle = path.color ?? drawing.color;
       context.lineWidth = path.width ?? drawing.width;
-      context.globalAlpha = path.opacity ?? drawing.opacity ?? 1;
+      context.globalAlpha = getDrawingPathOpacity(drawing, path);
       let dash: number[] = [];
       if (path.dashed || drawing.dash === 'dashed') dash = [6, 4];
       else if (drawing.dash === 'dotted') dash = [1, 4];
@@ -68,7 +69,7 @@ export function drawChartDrawings(
           path.fillColor ?? path.color ?? drawing.fillColor ?? drawing.color;
         context.globalAlpha = getDrawingFillOpacity(drawing, path);
         context.fill();
-        context.globalAlpha = path.opacity ?? drawing.opacity ?? 1;
+        context.globalAlpha = getDrawingPathOpacity(drawing, path);
       }
       if (path.stroke !== false) context.stroke();
     }

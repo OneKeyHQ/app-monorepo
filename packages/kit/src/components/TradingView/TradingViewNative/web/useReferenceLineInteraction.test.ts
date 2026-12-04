@@ -197,6 +197,43 @@ describe('reference line interaction', () => {
     await expect(dragFrom(50, 103)).resolves.toBe('second');
   });
 
+  it.each([true, false])(
+    'leaves a press with Shift to measuring on a chart with drawings: %s',
+    (shiftMeasures) => {
+      const canvas = document.createElement('canvas');
+      const { result } = renderHook(() =>
+        useReferenceLineInteraction({
+          components: [],
+          enabled: true,
+          hitRegionsRef: {
+            current: [
+              {
+                id: 'order-1',
+                action: 'cancel',
+                price: 100,
+                rect: { x: 0, y: 0, width: 20, height: 20 },
+              },
+            ],
+          },
+          projectionRef: { current: null },
+          redrawRef: { current: jest.fn() },
+          shiftMeasures,
+          onAction: jest.fn(),
+        }),
+      );
+      const eventAt = (shiftKey: boolean) =>
+        ({
+          currentTarget: canvas,
+          clientX: 10,
+          clientY: 10,
+          shiftKey,
+        }) as PointerEvent<HTMLCanvasElement>;
+
+      expect(result.current.onPointerMove(eventAt(false))).toBe(true);
+      expect(result.current.onPointerMove(eventAt(true))).toBe(!shiftMeasures);
+    },
+  );
+
   it('takes no press where a drawing is', () => {
     const canvas = document.createElement('canvas');
     const label: ITradingViewNativeReferenceLineHitRegion = {

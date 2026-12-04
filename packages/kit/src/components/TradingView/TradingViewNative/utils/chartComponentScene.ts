@@ -89,6 +89,21 @@ export interface ITradingViewNativeReferenceLineHitRegion {
   isLine?: boolean;
 }
 
+/** Where a line across the plot at `lineY` takes a press. */
+export function getTradingViewNativeLineHitRect(
+  lineY: number,
+  priceAxisX: number,
+): ITradingViewNativeChartSceneRect {
+  'worklet';
+
+  return {
+    x: CHART_HORIZONTAL_PADDING,
+    y: lineY - 4,
+    width: priceAxisX - CHART_HORIZONTAL_PADDING,
+    height: 8,
+  };
+}
+
 function getReferenceLinePaintId(id: string, part: 'label' | 'line' | 'text') {
   'worklet';
 
@@ -648,12 +663,10 @@ export function appendTradingViewNativeChartComponentCommands({
       y2: priceLayout.lineY,
     });
 
-    const lineRect = {
-      x: CHART_HORIZONTAL_PADDING,
-      y: priceLayout.lineY - 4,
-      width: priceAxisX - CHART_HORIZONTAL_PADDING,
-      height: 8,
-    };
+    const lineRect = getTradingViewNativeLineHitRect(
+      priceLayout.lineY,
+      priceAxisX,
+    );
     lineRects.push(lineRect);
     // A line that takes no press, e.g. a pending order's, still takes a press
     // from a line next to it that it is nearer.

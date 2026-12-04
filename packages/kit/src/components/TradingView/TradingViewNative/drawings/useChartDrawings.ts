@@ -106,6 +106,7 @@ export function useChartDrawings({
   enabled,
   loadHistory,
   historyContext,
+  measureText,
 }: {
   projectionRef: RefObject<IDrawingProjection | null>;
   redrawRef: RefObject<() => void>;
@@ -113,6 +114,8 @@ export function useChartDrawings({
   enabled: boolean;
   loadHistory?: IDrawingHistoryLoader;
   historyContext?: Pick<IDrawingProjection, 'points' | 'interval'>;
+  /** How labels' text is measured where the drawings are painted. */
+  measureText?: (text: string, size: number) => number;
 }) {
   const [, refresh] = useReducer((version: number) => version + 1, 0);
   const state = useRef({
@@ -330,7 +333,8 @@ export function useChartDrawings({
               point,
               projection,
               model.selectedId,
-              event.touch ? 18 : 8,
+              event.touch ? 18 : DRAWING_HIT_TOLERANCE,
+              measureText,
             );
         const previousSelection = model.selectedIds;
         if (hit && (event.ctrlKey || event.metaKey)) {
@@ -454,7 +458,7 @@ export function useChartDrawings({
       update();
       return true;
     },
-    [completeDraft, enabled, projectionRef, update],
+    [completeDraft, enabled, measureText, projectionRef, update],
   );
 
   const onPointerMove = useCallback(
@@ -553,7 +557,8 @@ export function useChartDrawings({
               point,
               projection,
               model.selectedId,
-              event.touch ? 18 : 8,
+              event.touch ? 18 : DRAWING_HIT_TOLERANCE,
+              measureText,
             );
       if (hit && !hit.drawing.locked) {
         event.setCursor?.(
@@ -565,7 +570,7 @@ export function useChartDrawings({
       }
       return false;
     },
-    [enabled, projectionRef, redraw],
+    [enabled, measureText, projectionRef, redraw],
   );
 
   const onPointerUp = useCallback(
@@ -668,6 +673,8 @@ export function useChartDrawings({
         { x: event.x, y: event.y },
         projection,
         model.selectedId,
+        DRAWING_HIT_TOLERANCE,
+        measureText,
       );
       if (!hit) return false;
       model.selectedId = hit.drawing.id;
@@ -676,7 +683,7 @@ export function useChartDrawings({
       update();
       return true;
     },
-    [finishPath, projectionRef, update],
+    [finishPath, measureText, projectionRef, update],
   );
 
   const editPoint = useCallback(
@@ -1078,15 +1085,11 @@ export function useChartDrawings({
     };
   }, [enabled, drawingHistory, historyContext]);
 
-  // Whether a drawing in view is drawn over the point: its lines, its labels
-  // with the text measured as where they are painted, a fill nothing shows
-  // through, and the handles of every selected drawing. Drawings are drawn
+  // Whether a drawing in view is drawn at the point, as a press there would
+  // select it, and the handles of every selected drawing. Drawings are drawn
   // over the rest of the chart, so a press there is theirs.
   const hasDrawingAt = useCallback(
-    (
-      point: IScreenPoint,
-      measureText?: (text: string, size: number) => number,
-    ) => {
+    (point: IScreenPoint) => {
       const projection = projectionRef.current;
       if (!projection || !isInDrawingPane(point, projection)) return false;
       const { drawings, selectedId, selectedIds } = getRenderState();
@@ -1097,7 +1100,7 @@ export function useChartDrawings({
           projection,
           selectedId,
           DRAWING_HIT_TOLERANCE,
-          { measureText, opaqueFillsOnly: true },
+          measureText,
         ) !== null ||
         drawings.some(
           (drawing) =>
@@ -1112,7 +1115,7 @@ export function useChartDrawings({
         )
       );
     },
-    [getRenderState, projectionRef],
+    [getRenderState, measureText, projectionRef],
   );
 
   return {

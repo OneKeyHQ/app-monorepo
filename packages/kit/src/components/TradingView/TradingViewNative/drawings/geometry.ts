@@ -444,12 +444,19 @@ export function distanceToSegment(
   return Math.hypot(point.x - a.x - t * dx, point.y - a.y - t * dy);
 }
 
+/** How opaque a path's stroke is painted. */
+export function getDrawingPathOpacity(drawing: IDrawing, path: IDrawingPath) {
+  'worklet';
+
+  return path.opacity ?? drawing.opacity ?? 1;
+}
+
 /** How opaque a path's fill is painted. */
 export function getDrawingFillOpacity(drawing: IDrawing, path: IDrawingPath) {
   'worklet';
 
   return (
-    (path.opacity ?? drawing.opacity ?? 1) *
+    getDrawingPathOpacity(drawing, path) *
     (path.fillOpacity ?? drawing.fillOpacity ?? 0.2)
   );
 }
@@ -460,15 +467,8 @@ export function hitTestDrawings(
   projection: IDrawingProjection,
   selectedId: string | null,
   tolerance = 8,
-  {
-    measureText,
-    opaqueFillsOnly = false,
-  }: {
-    /** How the labels' text is measured where they are painted. */
-    measureText?: (text: string, size: number) => number;
-    /** Leaves out fills that let what is under them show through. */
-    opaqueFillsOnly?: boolean;
-  } = {},
+  /** How the labels' text is measured where they are painted. */
+  measureText?: (text: string, size: number) => number,
 ) {
   'worklet';
 
@@ -489,15 +489,17 @@ export function hitTestDrawings(
     const drawing = visibleDrawings[index];
     const geometry = getDrawingGeometry(drawing, projection);
     const hit =
+      // A fill or a line at 0% is not painted, as a background turned off.
       geometry.paths.some(
         (path) =>
           path.fill &&
-          (!opaqueFillsOnly || getDrawingFillOpacity(drawing, path) >= 1) &&
+          getDrawingFillOpacity(drawing, path) > 0 &&
           containsPoint(point, path.points),
       ) ||
       geometry.paths.some(
         (path) =>
           path.stroke !== false &&
+          getDrawingPathOpacity(drawing, path) > 0 &&
           path.points.some(
             (anchor, anchorIndex) =>
               anchorIndex > 0 &&

@@ -247,14 +247,18 @@ under separate owners:
     no press there, so a drag from one of them pans the chart, and a label
     still takes its own. A label that takes no press, e.g. a position's,
     covers the lines under it the same way. Drawings are drawn over all of
-    it, so an order takes no press where one is painted (`hasDrawingAt`: its
-    lines, its labels with the text as the canvas measures it, a fill nothing
-    shows through and the handles of every selected drawing): the press
-    selects or moves the drawing. A translucent fill, e.g. a rectangle's
-    default background, leaves the order under it its press. Lines close
-    together share their margins: a press there goes to the nearest line,
-    and to none when two are as near, e.g. orders at one price, which keep
-    their labels, or when the nearest takes no press, e.g. a pending order's.
+    it, so an order takes no press where a press would select one
+    (`hasDrawingAt`: its lines, fills and labels, with the labels' text as the
+    canvas measures it, and the handles of every selected drawing): the press
+    selects or moves the drawing. The drawings take the canvas measure for
+    their own presses too, so a press on a note's painted edge selects it. A
+    line or fill at 0% is not painted and, as a background turned off, takes
+    no press there. With drawings on, a press
+    with Shift measures and is no order's either. Lines close together share
+    their margins: a press there goes to the nearest line, and to none when
+    two are as near, e.g. orders at one price, which keep their labels, or
+    when the nearest takes no press, e.g. a pending order's or the latest
+    price's.
   - `top` adds what the price row lacks (amplitude, volume, time) to that row
     while the crosshair is on a candle; the row wraps as it does for any
     width. A chart without the price row, e.g. a compact one, has no place

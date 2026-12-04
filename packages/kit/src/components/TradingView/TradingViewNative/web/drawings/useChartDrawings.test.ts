@@ -70,6 +70,9 @@ function setup(storageKey = 'ASTER', enabled = true) {
     rootRef: { current: root },
     toolsRef: undefined as { current: HTMLDivElement } | undefined,
     takesKeys: undefined as boolean | undefined,
+    measureText: undefined as
+      | ((text: string, size: number) => number)
+      | undefined,
   };
   const hook = renderHook((props) => useChartDrawings(props), {
     initialProps: options,
@@ -1133,10 +1136,13 @@ it('finds a drawing where its label and each selected handle are painted', async
   act(() => hook.result.current.selectDrawing(placed.id));
   act(() => hook.result.current.changeStyle({ text: 'TAKE PROFIT' }));
   const note = hook.result.current.state.history.present[1];
-  const hasDrawingAt = (
-    point: { x: number; y: number },
-    measure?: (text: string, size: number) => number,
-  ) => hook.result.current.hasDrawingAt(point, measure);
+  const hasDrawingAt = (point: { x: number; y: number }) =>
+    hook.result.current.hasDrawingAt(point);
+  const pressAt = ({ x, y }: { x: number; y: number }) =>
+    act(() => {
+      hook.result.current.onPointerDown(hook.event('pointerdown', x, y));
+      hook.result.current.onPointerUp(hook.event('pointerup', x, y));
+    });
 
   // Upper-case text is wider on the canvas than the estimate.
   const measure = (text: string, size: number) => text.length * size * 0.8;
@@ -1148,8 +1154,13 @@ it('finds a drawing where its label and each selected handle are painted', async
     x: estimated.x + estimated.width + 10,
     y: painted.y + painted.height / 2,
   };
+  pressAt({ x: 600, y: 60 });
   expect(hasDrawingAt(edge)).toBe(false);
-  expect(hasDrawingAt(edge, measure)).toBe(true);
+  hook.rerender({ ...hook.options, measureText: measure });
+  expect(hasDrawingAt(edge)).toBe(true);
+  // A press there selects the note too.
+  pressAt(edge);
+  expect(hook.result.current.state.selectedIds).toEqual([note.id]);
 
   // The note's handle is apart from its label.
   const [handle] = getDrawingGeometry(note, hook.projection).handles;
@@ -1162,7 +1173,31 @@ it('finds a drawing where its label and each selected handle are painted', async
   expect(hasDrawingAt(handle)).toBe(true);
 });
 
-it('counts the fill of a drawing only where nothing under it shows through', async () => {
+it('takes no press on a line drawn at 0%, also for its selection', async () => {
+  const hook = setup('drawing-hidden-line');
+  await waitFor(() => expect(hook.result.current.state.ready).toBe(true));
+  // A trend line from (200, 200) to (400, 120).
+  hook.line();
+  const [line] = hook.result.current.state.history.present;
+  const pressAt = (x: number, y: number) =>
+    act(() => {
+      hook.result.current.onPointerDown(hook.event('pointerdown', x, y));
+      hook.result.current.onPointerUp(hook.event('pointerup', x, y));
+    });
+  act(() => hook.result.current.selectDrawing(line.id));
+  act(() => hook.result.current.changeStyle({ opacity: 0 }));
+  pressAt(600, 60);
+
+  expect(hook.result.current.hasDrawingAt({ x: 300, y: 160 })).toBe(false);
+  pressAt(300, 160);
+  expect(hook.result.current.state.selectedIds).toEqual([]);
+  act(() => hook.result.current.selectDrawing(line.id));
+  act(() => hook.result.current.changeStyle({ opacity: 1 }));
+  pressAt(600, 60);
+  expect(hook.result.current.hasDrawingAt({ x: 300, y: 160 })).toBe(true);
+});
+
+it('takes a press on the fill of a drawing where it is painted, also for its selection', async () => {
   const hook = setup('drawing-fill');
   await waitFor(() => expect(hook.result.current.state.ready).toBe(true));
   act(() => hook.result.current.selectTool('rectangle'));
@@ -1178,23 +1213,30 @@ it('counts the fill of a drawing only where nothing under it shows through', asy
   });
   const [rectangle] = hook.result.current.state.history.present;
   expect(rectangle?.tool).toBe('rectangle');
-  // A press on a bare place leaves nothing selected, so no handle is drawn.
-  const deselect = () =>
+  const press = (x: number, y: number) =>
     act(() => {
-      hook.result.current.onPointerDown(hook.event('pointerdown', 600, 60));
-      hook.result.current.onPointerUp(hook.event('pointerup', 600, 60));
+      hook.result.current.onPointerDown(hook.event('pointerdown', x, y));
+      hook.result.current.onPointerUp(hook.event('pointerup', x, y));
     });
-  deselect();
-  expect(hook.result.current.state.selectedIds).toEqual([]);
+  // Nothing selected, so no handle is drawn.
+  const deselect = () => press(600, 60);
   const inside = { x: 300, y: 225 };
 
-  // The default fill lets what is under it show through; the border does not.
-  expect(hook.result.current.hasDrawingAt(inside)).toBe(false);
-  expect(hook.result.current.hasDrawingAt({ x: 300, y: 150 })).toBe(true);
-  for (const fillOpacity of [0, 1]) {
-    act(() => hook.result.current.selectDrawing(rectangle.id));
-    act(() => hook.result.current.changeStyle({ fillOpacity }));
+  for (const fillOpacity of [undefined, 1, 0]) {
+    if (fillOpacity !== undefined) {
+      act(() => hook.result.current.selectDrawing(rectangle.id));
+      act(() => hook.result.current.changeStyle({ fillOpacity }));
+    }
     deselect();
-    expect(hook.result.current.hasDrawingAt(inside)).toBe(fillOpacity === 1);
+    expect(hook.result.current.state.selectedIds).toEqual([]);
+    // The default 20%, a full and an unpainted background.
+    const painted = fillOpacity !== 0;
+    expect(hook.result.current.hasDrawingAt(inside)).toBe(painted);
+    press(inside.x, inside.y);
+    expect(hook.result.current.state.selectedIds).toEqual(
+      painted ? [rectangle.id] : [],
+    );
+    deselect();
+    expect(hook.result.current.hasDrawingAt({ x: 300, y: 150 })).toBe(true);
   }
 });

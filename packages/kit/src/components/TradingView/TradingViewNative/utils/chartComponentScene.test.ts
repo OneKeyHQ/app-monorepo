@@ -964,11 +964,12 @@ describe('TradingViewNative trading line labels', () => {
 
   it('tells the line of an order from its label', () => {
     const scene = buildTradingLineScene(700);
-    const lines = (scene.referenceLineHitRegions ?? []).filter(
-      (region) => region.isLine,
+    const regions = (scene.referenceLineHitRegions ?? []).filter(
+      (region) => region.id === 'limit-order',
     );
+    const lines = regions.filter((region) => region.isLine);
 
-    expect(scene.referenceLineHitRegions).toHaveLength(3);
+    expect(regions).toHaveLength(3);
     expect(lines).toEqual([
       expect.objectContaining({
         action: 'drag',
@@ -998,7 +999,9 @@ describe('TradingViewNative trading line labels', () => {
         },
       ],
     });
-    const [line, region, ...others] = scene.referenceLineHitRegions ?? [];
+    const [line, region, ...others] = (
+      scene.referenceLineHitRegions ?? []
+    ).filter((hit) => hit.id === 'position');
 
     expect(others).toEqual([]);
     expect(region).toEqual(
@@ -1045,10 +1048,46 @@ describe('TradingViewNative trading line labels', () => {
     );
 
     expect(lines).toEqual([
+      // The latest price's line takes no press either.
+      expect.objectContaining({ id: 'chart.latestPrice.line', disabled: true }),
       expect.objectContaining({ id: 'pending', disabled: true }),
       expect.objectContaining({ id: 'editable', disabled: false }),
     ]);
   });
+
+  it.each([true, false])(
+    'keeps the latest price line among the lines a press can be nearest: %s',
+    (latestPrice) => {
+      const chartSettings = createTradingViewNativeChartSettings();
+      chartSettings.options.latestPrice = latestPrice;
+      const scene = buildPreviousCloseScene(101, { chartSettings, width: 700 });
+      const line = scene.referenceLineHitRegions?.find(
+        (region) => region.id === 'chart.latestPrice.line',
+      );
+      const stroke = scene.commands.find(
+        (command) =>
+          command.kind === 'line' &&
+          (command.paint === 'upCurrentPriceLine' ||
+            command.paint === 'downCurrentPriceLine'),
+      );
+
+      if (!latestPrice) {
+        expect(line).toBeUndefined();
+        return;
+      }
+      expect(stroke?.kind).toBe('line');
+      expect(line).toEqual(
+        expect.objectContaining({
+          disabled: true,
+          isLine: true,
+          rect: expect.objectContaining({
+            y: stroke?.kind === 'line' ? stroke.y1 - 4 : undefined,
+            height: 8,
+          }),
+        }),
+      );
+    },
+  );
 
   // The chart tells a press on a line from one on the plot by the line rects
   // alone, so they must hold every place a line takes a press.
@@ -1076,7 +1115,9 @@ describe('TradingViewNative trading line labels', () => {
         },
       ],
     });
-    const hitRegions = scene.referenceLineHitRegions ?? [];
+    const hitRegions = (scene.referenceLineHitRegions ?? []).filter(
+      (hit) => hit.id === 'limit-order',
+    );
     expect(hitRegions.map((hit) => hit.action)).toEqual(
       expect.arrayContaining(['cancel', 'drag']),
     );

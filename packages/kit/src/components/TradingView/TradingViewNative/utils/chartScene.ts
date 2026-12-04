@@ -57,7 +57,10 @@ import {
   formatTradingViewNativePercent,
   getTradingViewNativePercentChange,
 } from './chartCompare';
-import { appendTradingViewNativeChartComponentCommands } from './chartComponentScene';
+import {
+  appendTradingViewNativeChartComponentCommands,
+  getTradingViewNativeLineHitRect,
+} from './chartComponentScene';
 import { getTradingViewNativeChartComponentPriceAxisLabel } from './chartComponentTree';
 import {
   appendTradingViewNativeDataPanelCommands,
@@ -387,6 +390,7 @@ const LATEST_PRICE_LINE_PAINT_IDS = {
   down: 'chart.latestPrice.line.down',
   up: 'chart.latestPrice.line.up',
 } as const;
+const LATEST_PRICE_LINE_HIT_REGION_ID = 'chart.latestPrice.line';
 const LATEST_PRICE_LABEL_PAINT_IDS = {
   down: 'chart.latestPrice.label.down',
   up: 'chart.latestPrice.label.up',
@@ -1911,6 +1915,11 @@ export function buildTradingViewNativeChartScene({
 
   const currentPriceLabelCommands: ITradingViewNativeChartSceneCommand[] = [];
   let mainPriceLabelTop: number | null = null;
+  // The latest price's line is drawn over the order lines. It takes no press,
+  // and a press nearest it is no order's.
+  let latestPriceLineHitRegion:
+    | ITradingViewNativeReferenceLineHitRegion
+    | undefined;
   if (currentPriceLayout && showLatestPrice) {
     const direction = isTradingViewNativePriceUp(latestPoint) ? 'up' : 'down';
     commands.push({
@@ -1924,6 +1933,17 @@ export function buildTradingViewNativeChartScene({
       y1: currentPriceLayout.lineY,
       y2: currentPriceLayout.lineY,
     });
+    latestPriceLineHitRegion = {
+      id: LATEST_PRICE_LINE_HIT_REGION_ID,
+      action: 'drag',
+      price: latestPoint.c,
+      rect: getTradingViewNativeLineHitRect(
+        currentPriceLayout.lineY,
+        priceAxisX,
+      ),
+      isLine: true,
+      disabled: true,
+    };
     if (showYAxis) {
       const labelPadding = marketDetailLayout
         ? MARKET_DETAIL_BADGE_PADDING_X
@@ -2241,7 +2261,9 @@ export function buildTradingViewNativeChartScene({
     subIndicatorLegendHitRegions,
     overlayRects,
     referenceLineCoverRects,
-    referenceLineHitRegions: chartComponentCommandLayers.hitRegions,
+    referenceLineHitRegions: latestPriceLineHitRegion
+      ? [latestPriceLineHitRegion, ...chartComponentCommandLayers.hitRegions]
+      : chartComponentCommandLayers.hitRegions,
     referenceLineRects: chartComponentCommandLayers.lineRects,
     viewport: normalizedViewport,
     visiblePointRange,

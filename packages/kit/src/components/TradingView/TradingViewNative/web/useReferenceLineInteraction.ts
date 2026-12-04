@@ -72,6 +72,7 @@ export function useReferenceLineInteraction({
   lineCoveredRectsRef,
   projectionRef,
   redrawRef,
+  shiftMeasures = false,
   onAction,
 }: {
   components: readonly ITradingViewNativeChartLeafComponent[];
@@ -89,6 +90,8 @@ export function useReferenceLineInteraction({
   >;
   projectionRef: RefObject<IDrawingProjection | null>;
   redrawRef: RefObject<() => void>;
+  /** A press with Shift measures, so it is no order's. */
+  shiftMeasures?: boolean;
   onAction?: (action: ITradingViewNativeReferenceLineAction) => Promise<void>;
 }) {
   const pointerRef = useRef<ILinePointer | null>(null);
@@ -181,7 +184,8 @@ export function useReferenceLineInteraction({
 
   const hitTest = useCallback(
     (event: PointerEvent<HTMLCanvasElement>) => {
-      if (!enabled || !onAction) return undefined;
+      if (!enabled || !onAction || (shiftMeasures && event.shiftKey))
+        return undefined;
       const rect = event.currentTarget.getBoundingClientRect();
       const x = event.clientX - rect.left;
       const y = event.clientY - rect.top;
@@ -210,6 +214,7 @@ export function useReferenceLineInteraction({
       onAction,
       hitRegionsRef,
       lineCoveredRectsRef,
+      shiftMeasures,
     ],
   );
   const onPointerDown = useCallback(

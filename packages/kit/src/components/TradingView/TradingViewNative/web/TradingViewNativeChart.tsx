@@ -26,6 +26,7 @@ import {
   TRADING_VIEW_NATIVE_WATERMARK_DARK_OPACITY as WATERMARK_DARK_OPACITY,
   TRADING_VIEW_NATIVE_WATERMARK_LIGHT_OPACITY as WATERMARK_LIGHT_OPACITY,
 } from '../chartConstants';
+import { estimateDrawingTextWidth } from '../drawings/labelLayout';
 import { useDrawingCanvasText } from '../drawings/useDrawingCanvasText';
 import { IndicatorPaneHandles } from '../indicatorPanes/IndicatorPaneHandles';
 import { useIndicatorPanes } from '../indicatorPanes/useIndicatorPanes';
@@ -328,8 +329,16 @@ export const TradingViewNativeChart = memo(
     const referenceLineCoverRectsRef = useRef<
       ITradingViewNativeReferenceLineHitRegion['rect'][]
     >([]);
+    // Labels' text as the canvas paints it, for presses on drawings.
+    const measureDrawingText = useCallback((text: string, size: number) => {
+      const context = canvasRef.current?.getContext('2d');
+      return context
+        ? getDrawingTextMeasure(context)(text, size)
+        : estimateDrawingTextWidth(text, size);
+    }, []);
     const drawingController = useChartDrawings({
       enabled: drawingsEnabled,
+      measureText: measureDrawingText,
       projectionRef: drawingProjectionRef,
       redrawRef: drawingRedrawRef,
       storageKey: drawingStorageKey,
@@ -351,17 +360,12 @@ export const TradingViewNativeChart = memo(
       coveredRectsRef: overlayRectsRef,
       enabled: Boolean(onReferenceLineAction) && !isSwitchingInterval,
       // Drawings are drawn over the lines and their labels.
-      hasCoverAt: (point) => {
-        const context = canvasRef.current?.getContext('2d');
-        return drawingController.hasDrawingAt(
-          point,
-          context ? getDrawingTextMeasure(context) : undefined,
-        );
-      },
+      hasCoverAt: drawingController.hasDrawingAt,
       hitRegionsRef: referenceLineHitRegionsRef,
       lineCoveredRectsRef: referenceLineCoverRectsRef,
       projectionRef: drawingProjectionRef,
       redrawRef: drawingRedrawRef,
+      shiftMeasures: drawingsEnabled,
       onAction: onReferenceLineAction,
     });
     const {
