@@ -2215,7 +2215,7 @@ describe('ServiceApp privacy database reset ordering', () => {
   });
 
   it('tries the SimpleDB bucket before enumeration finishes without blocking reset', async () => {
-    jest.useFakeTimers();
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
     jest.replaceProperty(platformEnv, 'isExtensionBackground', true);
     jest.spyOn(appStorage, 'clear').mockResolvedValue(undefined);
     jest.spyOn(appStorage.syncStorage, 'clearAll').mockResolvedValue(undefined);
@@ -2225,18 +2225,13 @@ describe('ServiceApp privacy database reset ordering', () => {
       .spyOn(IndexedDBPromised, 'clearDatabaseForReset')
       .mockResolvedValue(undefined);
     jest.spyOn(globalThis.indexedDB, 'databases').mockResolvedValue([]);
-    const names = [
-      'simple-db_onekey-bucket',
-      'onekey-ui-snapshot',
-      'other-bucket',
-    ];
-    const listed = new Promise<string[]>((resolve) =>
-      setTimeout(() => resolve(names), 5000),
-    );
-    const keys = jest.fn().mockReturnValue(listed);
-    const deleteBucket = jest
-      .fn()
-      .mockRejectedValue(new Error('Bucket locked'));
+    const listed = Promise.withResolvers<string[]>();
+    const keys = jest.fn().mockReturnValue(listed.promise);
+    const attempted = Promise.withResolvers<void>();
+    const deleteBucket = jest.fn(() => {
+      attempted.resolve();
+      return Promise.reject(new Error('Bucket locked'));
+    });
     const navigator = globalThis.navigator;
     const descriptor = Object.getOwnPropertyDescriptor(
       navigator,
@@ -2260,31 +2255,28 @@ describe('ServiceApp privacy database reset ordering', () => {
         },
       }) as unknown as { resetData: (logger: typeof log) => Promise<void> };
       const outcome = service.resetData(log).catch((error: unknown) => error);
+      await attempted.promise;
+      expect(keys).toHaveBeenCalledTimes(1);
+      expect(deleteBucket.mock.calls).toEqual([['simple-db_onekey-bucket']]);
+
       await jest.advanceTimersByTimeAsync(5000);
       expect(await outcome).toBeUndefined();
-      expect(deleteBucket).toHaveBeenCalledTimes(1);
-      expect(deleteBucket).toHaveBeenCalledWith('simple-db_onekey-bucket');
       expect(log).toHaveBeenCalledWith(
         'optionalBucket:simple-db_onekey-bucket',
         'failed',
         expect.anything(),
       );
-      for (const stage of [
-        'optionalBucket:onekey-ui-snapshot',
-        'optionalBucket:other-bucket',
-      ]) {
-        expect(log).toHaveBeenCalledWith(
-          stage,
-          'timeout',
-          expect.objectContaining({ deadlineMs: 0 }),
-        );
-        expect(log).not.toHaveBeenCalledWith(
-          stage,
-          'completed',
-          expect.anything(),
-        );
-      }
+      expect(log).toHaveBeenCalledWith(
+        'listStorageBuckets',
+        'timeout',
+        expect.objectContaining({ deadlineMs: 5000 }),
+      );
+      listed.resolve(['simple-db_onekey-bucket', 'other-bucket']);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(deleteBucket).toHaveBeenCalledTimes(1);
     } finally {
+      listed.resolve([]);
+      jest.useRealTimers();
       if (descriptor)
         Object.defineProperty(navigator, 'storageBuckets', descriptor);
       else Reflect.deleteProperty(navigator, 'storageBuckets');
@@ -2445,17 +2437,22 @@ describe('ServiceApp privacy database reset ordering', () => {
     expect(checkIfV4DbExist).not.toHaveBeenCalled();
   });
 
-  it('retains the pending reset marker after wallet credential cleanup times out at five seconds', async () => {
-    jest.useFakeTimers();
+  it('reports wallet credential cleanup timeout at the five-second deadline', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+    jest.replaceProperty(platformEnv, 'isWeb', true);
+    jest.replaceProperty(platformEnv, 'isDesktop', false);
     jest.spyOn(appStorage, 'clear').mockResolvedValue(undefined);
     jest.spyOn(appStorage.syncStorage, 'clearAll').mockResolvedValue(undefined);
     jest.spyOn(biologyAuthUtils, 'deletePassword').mockResolvedValue(undefined);
     jest
       .spyOn(IndexedDBPromised, 'clearDatabaseForReset')
       .mockResolvedValue(undefined);
-    jest
-      .mocked(localDb.reset)
-      .mockImplementationOnce(() => new Promise<void>(() => {}));
+    const entered = Promise.withResolvers<void>();
+    const erase = Promise.withResolvers<void>();
+    jest.mocked(localDb.reset).mockImplementationOnce(() => {
+      entered.resolve();
+      return erase.promise;
+    });
     const service = new ServiceApp({
       backgroundApi: {
         servicePrivacyChain: {
@@ -2477,6 +2474,7 @@ describe('ServiceApp privacy database reset ordering', () => {
         }
       ).resetData(log);
       const outcome = reset.catch((error: unknown) => error);
+      await entered.promise;
       await jest.advanceTimersByTimeAsync(4999);
       expect(log).not.toHaveBeenCalledWith(
         'walletDatabase',
@@ -2493,6 +2491,7 @@ describe('ServiceApp privacy database reset ordering', () => {
         expect.objectContaining({ deadlineMs: 5000 }),
       );
     } finally {
+      erase.resolve();
       jest.useRealTimers();
     }
   });
