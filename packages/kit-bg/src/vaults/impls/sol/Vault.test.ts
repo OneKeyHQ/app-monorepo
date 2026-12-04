@@ -12,6 +12,7 @@ as a fallback.
 */
 import {
   AuthorityType,
+  TOKEN_PROGRAM_ID,
   createAssociatedTokenAccountInstruction,
   createSetAuthorityInstruction,
 } from '@solana/spl-token';
@@ -1238,6 +1239,33 @@ describe('isAccountHandoverInstruction', () => {
           AuthorityType.AccountOwner,
           other,
         ),
+      ),
+    ).toBe(true);
+  });
+
+  it('flags an owner change padded past its length, which the token program still runs', () => {
+    const exact = createSetAuthorityInstruction(
+      tokenAccount,
+      owner,
+      AuthorityType.AccountOwner,
+      other,
+    );
+    const padded = new TransactionInstruction({
+      programId: exact.programId,
+      keys: exact.keys,
+      data: Buffer.concat([exact.data, Buffer.from([0])]),
+    });
+    expect(isAccountHandoverInstruction(padded)).toBe(true);
+  });
+
+  it('flags a token batch, whose own instructions it does not read', () => {
+    expect(
+      isAccountHandoverInstruction(
+        new TransactionInstruction({
+          programId: TOKEN_PROGRAM_ID,
+          keys: [],
+          data: Buffer.from([255, 1, 2]),
+        }),
       ),
     ).toBe(true);
   });

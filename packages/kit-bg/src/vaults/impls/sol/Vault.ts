@@ -280,6 +280,9 @@ function hasSolBlockhashExpiry(encodedTx: IDecodedTx['encodedTx']): boolean {
   }
 }
 
+// The token programs' instruction that carries other instructions inside it.
+const TOKEN_BATCH_INSTRUCTION = 255;
+
 // An instruction that gives another address control of an account: the system program's assign (its owner program),
 // or a token account's owner changed. Drainers ask for either; wallets and sites almost never do.
 export function isAccountHandoverInstruction(
@@ -295,12 +298,14 @@ export function isAccountHandoverInstruction(
       programId === TOKEN_PROGRAM_ID.toString() ||
       programId === TOKEN_2022_PROGRAM_ID.toString()
     ) {
-      const { data } = decodeInstruction(instruction, instruction.programId);
-      return (
-        data.instruction === TokenInstruction.SetAuthority &&
-        'authorityType' in data &&
-        data.authorityType === AuthorityType.AccountOwner
-      );
+      // Read by its leading bytes, as the token programs read it: they ignore what follows the new owner, so a strict
+      // decoder that rejects extra bytes would miss an owner change the program still makes.
+      const [tag, authorityType] = instruction.data;
+      if (tag === TokenInstruction.SetAuthority) {
+        return authorityType === AuthorityType.AccountOwner;
+      }
+      // A batch's own instructions aren't read here, so it counts as a handover rather than pass unread.
+      return tag === TOKEN_BATCH_INSTRUCTION;
     }
   } catch {
     // Not one this can read.
