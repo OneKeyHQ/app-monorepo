@@ -167,6 +167,11 @@ export function useBulkSendFeeEstimation({
   );
   const feeStateRef = useRef(feeState);
   feeStateRef.current = feeState;
+  // feeInfos are matched to the tx list by index: they describe the txs on
+  // the page only while both lists are the ones they were estimated for
+  const isFeeEstimateCurrent =
+    feeState.estimatedTxs === unsignedTxs &&
+    feeState.estimatedReplayOnlyTxUuids === replayOnlyTxUuids;
 
   // Get vault settings for polling interval
   const { result: vaultSettings } = usePromiseResult(
@@ -712,6 +717,11 @@ export function useBulkSendFeeEstimation({
   // Handle fee level change
   const handleFeeChange = useCallback(
     (presetIndex: number) => {
+      // The fee entries on hand are indexed for an earlier tx list until the
+      // re-estimate lands; rewriting them by the current indexes would leave
+      // a retry without the entry of a tx it only records
+      if (!isFeeEstimateCurrent) return;
+
       const selectedFeeInfo = feeState.feeSelectorItems[presetIndex]?.feeInfo;
       if (!selectedFeeInfo) return;
 
@@ -788,6 +798,14 @@ export function useBulkSendFeeEstimation({
       }
 
       setFeeState((prev) => {
+        // An estimate for another tx list landed since this was computed
+        if (
+          prev.estimatedTxs !== unsignedTxs ||
+          prev.estimatedReplayOnlyTxUuids !== replayOnlyTxUuids
+        ) {
+          return prev;
+        }
+
         const updated: Partial<IBulkSendFeeState> = {
           selectedFee: {
             feeType: EFeeType.Standard,
@@ -828,6 +846,7 @@ export function useBulkSendFeeEstimation({
       feeState.feeSelectorItems,
       feeState.perTxFeeInfos,
       feeState.feeInfos,
+      isFeeEstimateCurrent,
       txsToEstimate,
       networkId,
       setFeeState,
@@ -853,6 +872,7 @@ export function useBulkSendFeeEstimation({
   return {
     feeState,
     feeLabel,
+    isFeeEstimateCurrent,
     handleFeeChange,
     estimateFee,
     forceRefreshFee,

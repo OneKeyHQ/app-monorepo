@@ -201,20 +201,25 @@ function BaseBulkSendReview({
   );
 
   // Use fee estimation hook
-  const { feeLabel, handleFeeChange, vaultSettings, forceRefreshFee } =
-    useBulkSendFeeEstimation({
-      networkId,
-      accountId,
-      unsignedTxs,
-      feeState,
-      setFeeState,
-      ataCount,
-      tokenInfo,
-      totalTokenAmount: remainingTotals.totalTokenAmount,
-      bulkSendMode,
-      isSubmitting,
-      replayOnlyTxUuids: broadcastKeptTxUuids,
-    });
+  const {
+    feeLabel,
+    isFeeEstimateCurrent,
+    handleFeeChange,
+    vaultSettings,
+    forceRefreshFee,
+  } = useBulkSendFeeEstimation({
+    networkId,
+    accountId,
+    unsignedTxs,
+    feeState,
+    setFeeState,
+    ataCount,
+    tokenInfo,
+    totalTokenAmount: remainingTotals.totalTokenAmount,
+    bulkSendMode,
+    isSubmitting,
+    replayOnlyTxUuids: broadcastKeptTxUuids,
+  });
 
   // Approval recheck hook - polls allowance after partial batch failure
   const { isRecheckingApproval, startApprovalRecheck } = useApprovalRecheck({
@@ -787,12 +792,7 @@ function BaseBulkSendReview({
     if (!accountId) return;
     // feeInfos are matched to txs by index, and the fee shown leaves out the
     // txs a retry only records; wait for the re-estimate
-    if (
-      feeState.estimatedTxs !== unsignedTxs ||
-      feeState.estimatedReplayOnlyTxUuids !== broadcastKeptTxUuids
-    ) {
-      return;
-    }
+    if (!isFeeEstimateCurrent) return;
 
     const { serviceSend } = backgroundApiProxy;
 
@@ -1143,8 +1143,7 @@ function BaseBulkSendReview({
     networkId,
     unsignedTxs,
     feeState.feeInfos,
-    feeState.estimatedTxs,
-    feeState.estimatedReplayOnlyTxUuids,
+    isFeeEstimateCurrent,
     feeState.selectedFee.presetIndex,
     setIsSubmitting,
     onFail,
@@ -1180,8 +1179,7 @@ function BaseBulkSendReview({
   // 4. Currently submitting
   const isConfirmDisabled =
     !feeState.isInitialized ||
-    feeState.estimatedTxs !== unsignedTxs ||
-    feeState.estimatedReplayOnlyTxUuids !== broadcastKeptTxUuids ||
+    !isFeeEstimateCurrent ||
     (feeState.feeStatus === ESendFeeStatus.Loading &&
       !feeState.isInitialized) ||
     feeState.feeStatus === ESendFeeStatus.Error ||
@@ -1233,7 +1231,9 @@ function BaseBulkSendReview({
             <BulkSendReviewCostCard
               feeLevel={feeLabel}
               isMultiTxs={isMultiTxs}
-              onFeeChange={handleFeeChange}
+              // The fee level is fixed while the fee shown is still the
+              // one of an earlier tx list
+              onFeeChange={isFeeEstimateCurrent ? handleFeeChange : undefined}
               editFeeEnabled={vaultSettings?.editFeeEnabled}
               transferTxCount={transferTxCount}
               isTransferSplit={isTransferSplit}
