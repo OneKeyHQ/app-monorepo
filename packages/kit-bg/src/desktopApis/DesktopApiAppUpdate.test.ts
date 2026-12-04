@@ -6,7 +6,7 @@ import os from 'os';
 import path from 'path';
 import { PassThrough } from 'stream';
 
-import { EDesktopUpdateArch } from '@onekeyhq/shared/src/appUpdate/desktopUpdateArch';
+import { EDesktopUpdateArch } from '@onekeyhq/shared/src/appUpdate/type';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { UPDATE_ERROR_WIRE_PREFIX } from '@onekeyhq/shared/src/modules3rdParty/auto-update/error';
 import { EAppUpdatePackageAvailabilityStatus } from '@onekeyhq/shared/src/modules3rdParty/auto-update/type';
@@ -388,6 +388,17 @@ test('getRuntimeArch requests the universal installer when running under Rosetta
 
 test('getRuntimeArch keeps x64 on Intel macOS', async () => {
   const api = createApi('darwin', undefined, 'x64');
+  expect(await api.getRuntimeArch()).toBe(EDesktopUpdateArch.X64);
+});
+
+test('getRuntimeArch keeps arm64 on native Apple Silicon', async () => {
+  const api = createApi('darwin', undefined, 'arm64');
+  expect(await api.getRuntimeArch()).toBe(EDesktopUpdateArch.Arm64);
+});
+
+test('getRuntimeArch keeps x64 under Windows ARM64 translation', async () => {
+  mockApp.runningUnderARM64Translation = true;
+  const api = createApi('win32', undefined, 'x64');
   expect(await api.getRuntimeArch()).toBe(EDesktopUpdateArch.X64);
 });
 

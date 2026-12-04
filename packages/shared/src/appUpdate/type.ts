@@ -3,6 +3,19 @@ import type { ETranslations } from '../locale';
 import type { IUpdateDownloadedEvent } from '../modules3rdParty/auto-update';
 import type { IUpdateErrorDTO } from '../modules3rdParty/auto-update/error';
 
+// Wire values match EDesktopUpdateArch in server-service-utility/src/entity/app-update/app-version.type.ts.
+export enum EDesktopUpdateArch {
+  X64 = 'x64',
+  Arm64 = 'arm64',
+  Universal = 'universal',
+}
+
+export function parseDesktopUpdateArch(
+  value: unknown,
+): EDesktopUpdateArch | undefined {
+  return Object.values(EDesktopUpdateArch).find((arch) => arch === value);
+}
+
 export enum EUpdateStrategy {
   // Download and install silently in the background; only show UI when ready to install.
   silent = 0,

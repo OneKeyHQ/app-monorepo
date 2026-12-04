@@ -26,7 +26,7 @@ import {
 import {
   type EDesktopUpdateArch,
   parseDesktopUpdateArch,
-} from '@onekeyhq/shared/src/appUpdate/desktopUpdateArch';
+} from '@onekeyhq/shared/src/appUpdate/type';
 import {
   backgroundClass,
   backgroundMethod,

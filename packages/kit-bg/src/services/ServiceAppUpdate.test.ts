@@ -15,7 +15,7 @@ import {
   EUpdateStrategy,
 } from '@onekeyhq/shared/src/appUpdate';
 import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
-import { EDesktopUpdateArch } from '@onekeyhq/shared/src/appUpdate/desktopUpdateArch';
+import { EDesktopUpdateArch } from '@onekeyhq/shared/src/appUpdate/type';
 import { buildServiceEndpoint } from '@onekeyhq/shared/src/config/appConfig';
 import {
   EAppEventBusNames,
