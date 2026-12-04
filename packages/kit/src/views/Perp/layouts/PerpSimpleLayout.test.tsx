@@ -40,9 +40,9 @@ const initialAccountValue = {
   accountValue: '500',
   withdrawable: '90',
   availableUsdc: '90',
-  isAccountValuePartial: false,
 };
 let hideValue = false;
+let balanceNeedsMarks = false;
 const twap = { twapId: 1, state: { coin: 'BTC', timestamp: 1 } };
 let ordinaryOrders = [order];
 let activeTwapOrders: (typeof twap)[] = [];
@@ -178,6 +178,7 @@ const mocks = {
     useSettingsValuePersistAtom: () => [{ hideValue }],
     usePerpsActiveAccountAtom: () => [accountA],
     usePerpsAccountLoadingInfoAtom: () => [{ selectAccountLoading: false }],
+    usePerpsBalanceNeedsMarksAtom: () => [balanceNeedsMarks],
     usePerpsComputedAccountValueAtom: () => [initialAccountValue],
     usePerpsAccountDisplaySnapshotAtom: () => [{ entries: {} }],
     getPerpsAccountDisplaySnapshotEntry: () => undefined,
@@ -293,6 +294,26 @@ it('shows the matching position leverage on open orders for the same contract', 
     ).not.toContain('7x');
   } finally {
     ordinaryOrders = [order];
+  }
+});
+
+it('renders the marked value without an approximation and keeps a funded zero account visible', () => {
+  const previous = initialAccountValue.accountValue;
+  balanceNeedsMarks = true;
+  try {
+    initialAccountValue.accountValue = '102.50';
+    const view = render(<PerpSimpleLayout />);
+    const balance = view.getByTestId('perps-simple-toggle-assets');
+    expect(balance.textContent).toBe('$102.50');
+    initialAccountValue.accountValue = '0';
+    view.rerender(<PerpSimpleLayout />);
+    expect(balance.textContent).toBe('$0.00');
+    expect(view.getByTestId('PerpSimpleLayout-2').textContent).toBe(
+      ETranslations.perp_trade_withdraw,
+    );
+  } finally {
+    initialAccountValue.accountValue = previous;
+    balanceNeedsMarks = false;
   }
 });
 

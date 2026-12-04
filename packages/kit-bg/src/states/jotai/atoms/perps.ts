@@ -4,6 +4,7 @@ import BigNumber from 'bignumber.js';
 import { PERPS_ACCOUNT_DISPLAY_CACHE_MAX_AGE_MS } from '@onekeyhq/shared/src/consts/perpCache';
 import type { IPerpsRecallProgress } from '@onekeyhq/shared/src/referralCode/recall';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import { spotBalancesNeedPriceRefresh } from '@onekeyhq/shared/src/utils/hyperliquidPortfolioUtils';
 import { computePerpsCrossMarginRatio } from '@onekeyhq/shared/src/utils/perpsMarginRatioUtils';
 import type { IPerpsCrossMarginRatio } from '@onekeyhq/shared/src/utils/perpsMarginRatioUtils';
 import type {
@@ -176,7 +177,7 @@ export interface IPerpsAccountDisplaySnapshotEntry {
   account: IPerpsActiveAccountAtom;
   accountValue: string | undefined;
   withdrawable: string | undefined;
-  isAccountValuePartial?: boolean;
+  usesSpotMarks?: true;
   activeAsset:
     | {
         coin: string;
@@ -383,7 +384,7 @@ export const { target: perpsSpotDustingAtom, use: usePerpsSpotDustingAtom } =
 // #region Spot Balances
 export interface ISpotBalanceItem {
   coin: string;
-  token: number;
+  token?: number;
   total: string;
   hold: string;
   entryNtl: string;
@@ -394,12 +395,24 @@ export const { target: perpsSpotBalancesAtom, use: usePerpsSpotBalancesAtom } =
         accountAddress: IHex | undefined;
         balances: ISpotBalanceItem[];
         spotTotalUsd: string | undefined;
-        hasUnsupportedBalances?: boolean;
       }
     | undefined
   >({
     name: EAtomNames.perpsSpotBalancesAtom,
     initialValue: undefined,
+  });
+export const { use: usePerpsBalanceNeedsMarksAtom } =
+  globalAtomComputedR<boolean>({
+    read: (get) => {
+      const data = get(perpsSpotBalancesAtom.atom());
+      const account = get(perpsActiveAccountAtom.atom());
+      return Boolean(
+        data?.accountAddress &&
+        data.accountAddress.toLowerCase() ===
+          account.accountAddress?.toLowerCase() &&
+        spotBalancesNeedPriceRefresh(data.balances),
+      );
+    },
   });
 // #endregion
 
@@ -454,7 +467,6 @@ export const {
   withdrawable: string | undefined;
   availableUsdc: string | undefined;
   isLoading: boolean;
-  isAccountValuePartial?: boolean;
 }>({
   read: (get) => {
     const account = get(perpsActiveAccountAtom.atom());
@@ -494,11 +506,10 @@ export const {
       };
     }
 
-    // Mode unknown or DEFAULT: use existing clearinghouse value as fallback, mark loading
-    // DEFAULT is treated like disabled (spot+perps) until auto-correction sets it to unified
-    if (!mode || mode === EHyperLiquidAbstractionMode.DEFAULT) {
+    // Wait for the account mode before choosing the equity formula.
+    if (!mode) {
       return {
-        accountValue: activeSummary?.accountValue,
+        accountValue: undefined,
         withdrawable: activeSummary?.withdrawable,
         availableUsdc: undefined,
         isLoading: true,
@@ -515,8 +526,7 @@ export const {
       // are not meaningful when collateral is shared, and HL's true PM withdrawable
       // is health-factor-capped — a value absent from every feed we fetch. So both
       // modes fall back to the spot-side USDC proxy; do not swap in summary.withdrawable.
-      if (activeSpotData?.spotTotalUsd === undefined) {
-        // Spot data not yet loaded: return undefined for skeleton screen
+      if (!activeSpotData) {
         return {
           accountValue: undefined,
           withdrawable: undefined,
@@ -530,22 +540,24 @@ export const {
         : '0';
       return {
         accountValue: activeSpotData.spotTotalUsd,
-        isAccountValuePartial: activeSpotData.hasUnsupportedBalances,
         withdrawable: usdcWithdrawable,
         availableUsdc: usdcWithdrawable,
-        isLoading: false,
+        isLoading: activeSpotData.spotTotalUsd === undefined,
       };
     }
 
     // disabled / dexAbstraction: account value = spot + perps clearinghouse
-    const perpsValue = new BigNumber(activeSummary?.accountValue || '0');
-    const spotValue = new BigNumber(activeSpotData?.spotTotalUsd || '0');
+    const perpEquity = activeSummary?.accountValue;
+    const spotEquity = activeSpotData?.spotTotalUsd;
+    const accountValue =
+      perpEquity !== undefined && spotEquity !== undefined
+        ? new BigNumber(perpEquity).plus(spotEquity).toFixed()
+        : undefined;
     return {
-      accountValue: spotValue.plus(perpsValue).toFixed(),
-      isAccountValuePartial: activeSpotData?.hasUnsupportedBalances,
+      accountValue,
       withdrawable: activeSummary?.withdrawable,
       availableUsdc: activeSummary?.usdcWithdrawable,
-      isLoading: activeSpotData?.spotTotalUsd === undefined,
+      isLoading: accountValue === undefined,
     };
   },
 });
@@ -591,10 +603,9 @@ export const {
       crossMaintenanceMarginUsed: activeSummary?.crossMaintenanceMarginUsed,
       crossAccountValue: activeSummary?.crossAccountValue,
       isolatedMarginUsed: activeSummary?.isolatedMarginUsed,
-      spotCollateralTotal:
-        activeSpotData?.spotTotalUsd === undefined
-          ? undefined
-          : (usdcBalance?.total ?? '0'),
+      spotCollateralTotal: activeSpotData
+        ? (usdcBalance?.total ?? '0')
+        : undefined,
     });
   },
 });

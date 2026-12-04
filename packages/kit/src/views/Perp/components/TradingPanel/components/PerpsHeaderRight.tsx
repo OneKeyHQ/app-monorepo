@@ -35,6 +35,7 @@ import {
   usePerpsAccountDisplayReadyAtom,
   usePerpsAccountDisplaySnapshotAtom,
   usePerpsActiveAccountAtom,
+  usePerpsBalanceNeedsMarksAtom,
   usePerpsComputedAccountValueAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -110,6 +111,7 @@ function DepositButton() {
   const theme = useTheme();
   const layoutRef = useRef<IPerpsMobileLayoutTraceRect | undefined>(undefined);
   const [computedValue] = usePerpsComputedAccountValueAtom();
+  const [balanceNeedsMarks] = usePerpsBalanceNeedsMarksAtom();
   const [displayReady] = usePerpsAccountDisplayReadyAtom();
   const [displaySnapshot] = usePerpsAccountDisplaySnapshotAtom();
   const { activeAccount: selectedWalletAccount } = useActiveAccount({ num: 0 });
@@ -122,7 +124,6 @@ function DepositButton() {
     | {
         accountKey: string;
         value: string;
-        isPartial?: boolean;
       }
     | undefined
   >(undefined);
@@ -177,17 +178,15 @@ function DepositButton() {
     ],
   );
   const isUsingSnapshotValue =
-    !displayReady.summaryReady && snapshotEntry?.accountValue !== undefined;
+    !displayReady.summaryReady &&
+    snapshotEntry?.usesSpotMarks &&
+    snapshotEntry.accountValue !== undefined;
   const liveAccountValue = isActivePerpsAccountForSelectedWallet
     ? computedValue?.accountValue
     : undefined;
   const accountValue = isUsingSnapshotValue
     ? snapshotEntry?.accountValue
     : liveAccountValue;
-  const isAccountValuePartial = isUsingSnapshotValue
-    ? snapshotEntry?.isAccountValuePartial
-    : isActivePerpsAccountForSelectedWallet &&
-      computedValue?.isAccountValuePartial;
   const accountDisplayKey =
     snapshotEntry?.account.accountAddress?.toLowerCase() ??
     (isActivePerpsAccountForSelectedWallet ? activeAccountAddress : undefined);
@@ -199,9 +198,6 @@ function DepositButton() {
   const isUsingStableAccountValue =
     accountValue === undefined && stableAccountValue !== undefined;
   const displayAccountValue = accountValue ?? stableAccountValue;
-  const isDisplayAccountValuePartial = isUsingStableAccountValue
-    ? lastAccountValueRef.current?.isPartial
-    : isAccountValuePartial;
   const hasActiveAccount = Boolean(
     activeAccount?.accountAddress || snapshotEntry?.account.accountAddress,
   );
@@ -211,10 +207,9 @@ function DepositButton() {
       lastAccountValueRef.current = {
         accountKey: accountDisplayKey,
         value: accountValue,
-        isPartial: isAccountValuePartial,
       };
     }
-  }, [accountDisplayKey, accountValue, isAccountValuePartial]);
+  }, [accountDisplayKey, accountValue]);
 
   // Treat unknown as "still loading" rather than "empty" so the green
   // Deposit badge only appears once we definitively know the account is
@@ -226,9 +221,9 @@ function DepositButton() {
   const shouldDisplayAccountValueDuringLoading =
     displayAccountValue !== undefined;
   const isEmptyAccount =
-    !isUnknownAccountValue &&
-    !isDisplayAccountValuePartial &&
-    new BigNumber(displayAccountValue ?? '0').lte(0);
+    liveAccountValue !== undefined &&
+    !balanceNeedsMarks &&
+    new BigNumber(displayAccountValue ?? '0').isZero();
   const isDepositVariant = isEmptyAccount && !isDepositDisabled;
   let badgeVariant: 'unknown' | 'deposit' | 'portfolio' = 'portfolio';
   if (isUnknownAccountValue) {
@@ -362,7 +357,6 @@ function DepositButton() {
             <Icon name="ChartLine2Outline" size="$4" />
             <PerpsAccountNumberValue
               value={displayAccountValue ?? ''}
-              isPartial={isDisplayAccountValuePartial}
               skeletonWidth={60}
               textSize="$bodySmMedium"
               allowValueDuringAccountLoading={

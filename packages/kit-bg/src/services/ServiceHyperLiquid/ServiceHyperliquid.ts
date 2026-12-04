@@ -46,9 +46,10 @@ import {
   buildSpotPriceMap,
   getActivePerpPositionsUnrealizedPnl,
   getIsolatedPerpPositionsMarginUsed,
+  hasSpotOutcomeBalances,
   isHyperliquidPortfolioSnapshotFresh,
   isUnifiedPortfolioMode,
-  spotHasPositiveBalance,
+  spotBalancesNeedPriceRefresh,
   spotNeedsPrices,
 } from '@onekeyhq/shared/src/utils/hyperliquidPortfolioUtils';
 import {
@@ -285,10 +286,6 @@ type ISpotMetaSnapshot = {
 const HIDE_SELECT_ACCOUNT_LOADING_DELAY_MS = timerUtils.getTimeDurationMs({
   seconds: 0.3,
 });
-const SPOT_TOTAL_USD_MISSING_PRICE_FALLBACK_DELAY_MS =
-  timerUtils.getTimeDurationMs({
-    seconds: 3,
-  });
 const PERPS_ACTIVE_ASSET_CTX_DISPLAY_THROTTLE_MS = 500;
 
 let perpsActiveAssetCtxDisplayLastSetAt = 0;
@@ -719,6 +716,7 @@ export default class ServiceHyperliquid extends ServiceBase {
 
   private beginActivePerpsAccountChange(): number {
     this.activePerpsAccountChangeRequestId += 1;
+    this.spotBalanceSequence += 1;
     return this.activePerpsAccountChangeRequestId;
   }
 
@@ -846,10 +844,32 @@ export default class ServiceHyperliquid extends ServiceBase {
 
   private _spotPriceFlushTimer: ReturnType<typeof setTimeout> | null = null;
 
-  private _spotTotalUsdFallbackTimer: ReturnType<typeof setTimeout> | null =
-    null;
+  private spotValuationPrices: Record<string, string> | undefined;
 
-  private _spotTotalUsdFallbackAccountAddress: string | null = null;
+  private latestSpotContexts?: IWsSpotAssetCtxs;
+
+  private fallbackOutcomeIds?: ReadonlySet<number>;
+
+  private spotBalanceSequence = 0;
+
+  private getFallbackOutcomes = cacheUtils.memoizee(
+    async () => {
+      const { questions } =
+        await hyperLiquidApiClients.infoClient.outcomeMeta();
+      this.fallbackOutcomeIds = new Set(
+        questions.map((question) => question.fallbackOutcome),
+      );
+      return this.fallbackOutcomeIds;
+    },
+    {
+      max: 1,
+      maxAge: timerUtils.getTimeDurationMs({ seconds: 30 }),
+      promise: true,
+      dispose: () => {
+        this.fallbackOutcomeIds = undefined;
+      },
+    },
+  );
 
   private _fetchSpotExternalMarketCaps = cacheUtils.memoizee(
     async (): Promise<Record<string, string>> => {
@@ -1463,27 +1483,12 @@ export default class ServiceHyperliquid extends ServiceBase {
   }
 
   // Shared across addresses: non-USDC spot pricing is account-independent.
-  _getSpotPriceMapMemo = cacheUtils.memoizee(
+  private _refreshSpotPricesMemo = cacheUtils.memoizee(
     async () => {
+      const previousContexts = this.latestSpotContexts;
       const result =
         await hyperLiquidApiClients.infoClient.spotMetaAndAssetCtxs();
-      await this._applySpotMetaAndAssetCtxsResult(result);
-      return buildSpotPriceMap(result);
-    },
-    {
-      max: 1,
-      maxAge: timerUtils.getTimeDurationMs({ seconds: 30 }),
-      promise: true,
-    },
-  );
-
-  _getAllMidsMemo = cacheUtils.memoizee(
-    async () => {
-      const allMids = await hyperLiquidApiClients.infoClient.allMids();
-      hyperLiquidCache.allMids = {
-        mids: allMids,
-      };
-      return allMids;
+      await this._applySpotMetaAndAssetCtxsResult(result, previousContexts);
     },
     {
       max: 1,
@@ -1579,25 +1584,12 @@ export default class ServiceHyperliquid extends ServiceBase {
           'Hyperliquid portfolio clearinghouse state unavailable',
         );
       }
-      await this._ensureSpotMappings();
-      const needsPrices = spotNeedsPrices(spot);
-      const needsSpotMeta =
-        needsPrices ||
-        (spotHasPositiveBalance(spot) &&
-          Object.keys(this._spotMappings.baseNameToPairName).length === 0);
-      const priceMapPromise: Promise<Record<string, string>> = needsSpotMeta
-        ? this._getSpotPriceMapMemo().catch(
-            (): Record<string, string> => ({
-              USDC: '1',
-            }),
-          )
-        : Promise.resolve({ USDC: '1' });
-      const [priceMap, mids, abstractionMode] = await Promise.all([
-        priceMapPromise,
-        needsPrices
-          ? this._getAllMidsMemo().catch(() => hyperLiquidCache.allMids?.mids)
-          : Promise.resolve(undefined),
+      const [abstractionMode, fallbackOutcomes] = await Promise.all([
         abstractionModePromise,
+        hasSpotOutcomeBalances(spot?.balances)
+          ? this.getFallbackOutcomes()
+          : undefined,
+        spotNeedsPrices(spot) ? this._refreshSpotPricesMemo() : undefined,
       ]);
       if (!abstractionMode) {
         throw new OneKeyLocalError(
@@ -1613,9 +1605,8 @@ export default class ServiceHyperliquid extends ServiceBase {
         address: user,
         clearinghouse,
         spot,
-        priceMap,
-        getSpotMarkPrice: (coin) =>
-          this.getSpotBalanceMarkPrice(coin, mids) ?? priceMap[coin],
+        priceMap: this.spotValuationPrices ?? { USDC: '1' },
+        fallbackOutcomes,
         getSpotUniverseName: (coin) =>
           this._spotMappings.baseNameToPairName[coin],
         abstractionMode,
@@ -2556,8 +2547,15 @@ export default class ServiceHyperliquid extends ServiceBase {
   }
 
   async updateSpotAssetCtxsMap(data: IWsSpotAssetCtxs) {
-    if (!Array.isArray(data) || data.length === 0) return;
-
+    if (!Array.isArray(data)) return;
+    this.latestSpotContexts = data;
+    this.spotValuationPrices = buildSpotPriceMap([
+      {
+        tokens: this.runtimeSpotMeta?.tokens ?? [],
+        universe: this.runtimeSpotMeta?.universes ?? [],
+      },
+      data,
+    ]);
     const map: Record<string, ISpotAssetCtxEntry> = {};
     data.forEach((ctx) => {
       if (ctx?.coin && ctx?.markPx) {
@@ -2572,7 +2570,7 @@ export default class ServiceHyperliquid extends ServiceBase {
     });
     Object.keys(map).forEach((coin) => this._spotContextPriceCoins.add(coin));
     this._flushSpotPrices(map);
-    void this.recalculateSpotTotalUsd({ force: true });
+    await this.recalculateSpotTotalUsd({ force: true });
   }
 
   async extractSpotPricesFromAllMids(
@@ -2884,6 +2882,8 @@ export default class ServiceHyperliquid extends ServiceBase {
     // Active-account alignment: only process data for current account
     if (!activeAddress || activeAddress !== dataUser) return;
 
+    this.spotBalanceSequence += 1;
+    const sequence = this.spotBalanceSequence;
     const tokenToAvailableAfterMaintenance =
       buildTokenAvailableAfterMaintenanceMap(
         spotStateData.spotState?.tokenToAvailableAfterMaintenance,
@@ -2898,239 +2898,109 @@ export default class ServiceHyperliquid extends ServiceBase {
     const balances = allBalances.filter(
       (balance): balance is ISpotBalance => 'token' in balance,
     );
-    // Outcome holdings have no supported valuation path yet. Keep the known
-    // total usable, but carry its incompleteness through live and cached UI.
-    const hasUnsupportedBalances = allBalances.some(
-      (balance) => !('token' in balance) && new BigNumber(balance.total).gt(0),
-    );
-
+    if (sequence !== this.spotBalanceSequence) return;
     await spotBalancesAtom.set({ balances, isLoaded: true });
 
-    await this._ensureSpotMappings();
-
-    // Calculate total USD value from spot balances.
-    // Price lookup order:
-    // 1. spot pair ctx markPx from spotAssetCtxs (e.g. BTC/USDC)
-    // 2. token/perp mid fallback from allMids (e.g. HYPE)
-    // Missing non-stable prices briefly keep spotTotalUsd undefined so
-    // consumers show loading instead of a USDC-only account value. A fallback
-    // timer below writes the known partial total if prices never arrive.
-    const mids = hyperLiquidCache.allMids?.mids;
-    const spotTotal = calculateSpotBalancesTotalUsd({
-      balances,
-      getMarkPrice: (coin) => this.getSpotBalanceMarkPrice(coin, mids),
-    });
-    const normalizedBalances = balances.map((b) => ({
-      coin: b.coin,
-      token: b.token,
-      total: b.total,
-      hold: b.hold,
-      entryNtl: b.entryNtl,
+    const holdings: ISpotBalanceItem[] = allBalances.map((balance) => ({
+      coin: balance.coin,
+      ...('token' in balance && { token: balance.token }),
+      total: balance.total,
+      hold: balance.hold,
+      entryNtl: balance.entryNtl,
     }));
-
-    if (spotTotal.missingPriceCoins.length > 0) {
-      const previousSpotData = await perpsSpotBalancesAtom.get();
-      const previousSpotTotalUsd =
-        previousSpotData?.accountAddress?.toLowerCase() === activeAddress
-          ? previousSpotData.spotTotalUsd
-          : undefined;
-      await perpsSpotBalancesAtom.set({
-        accountAddress: activeAddress as IHex,
-        balances: normalizedBalances,
-        spotTotalUsd: previousSpotTotalUsd,
-        hasUnsupportedBalances,
-      });
-      this._scheduleSpotTotalUsdFallback(activeAddress);
+    if (
+      sequence !== this.spotBalanceSequence ||
+      (await perpsActiveAccountAtom.get())?.accountAddress?.toLowerCase() !==
+        activeAddress
+    )
       return;
-    }
-
-    this._clearSpotTotalUsdFallbackTimer(activeAddress);
-    const spotTotalUsd = spotTotal.totalUsd;
-    await perpsSpotBalancesAtom.set({
-      accountAddress: activeAddress as IHex,
-      balances: normalizedBalances,
-      spotTotalUsd,
-      hasUnsupportedBalances,
-    });
-    void this.cacheService
-      .writePerpsAccountDisplaySnapshot({
-        accountAddress: activeAddress,
-      })
-      .catch((error: unknown) => {
-        console.warn(
-          '[updateSpotBalances] failed to persist display snapshot:',
-          error,
-        );
-      });
-    void this.cacheService
-      .writePerpsAccountDisplaySpotBalances({
-        accountAddress: activeAddress,
-        balances: normalizedBalances,
-        spotTotalUsd,
-        hasUnsupportedBalances,
-      })
-      .catch((error: unknown) => {
-        console.warn(
-          '[updateSpotBalances] failed to persist display cache:',
-          error,
-        );
-      });
+    await perpsSpotBalancesAtom.set((prev) =>
+      sequence !== this.spotBalanceSequence
+        ? prev
+        : {
+            accountAddress: activeAddress as IHex,
+            balances: holdings,
+            spotTotalUsd: this.getMarkedSpotTotal(holdings),
+          },
+    );
+    await this.recalculateSpotTotalUsd({ force: true, balancesChanged: true });
   }
 
-  // Re-calculate spotTotalUsd from cached balances when price data becomes available
-  async recalculateSpotTotalUsd({ force = false }: { force?: boolean } = {}) {
-    const spotData = await perpsSpotBalancesAtom.get();
+  private needsSpotTokenPrices(balances: ISpotBalanceItem[]) {
+    return (
+      (!this.spotValuationPrices || !this.runtimeSpotMeta) &&
+      spotBalancesNeedPriceRefresh(
+        balances.filter(({ coin }) => !coin.startsWith('+')),
+      )
+    );
+  }
+
+  private getMarkedSpotTotal(balances: ISpotBalanceItem[]) {
     if (
-      !spotData?.balances?.length ||
-      (!force && spotData.spotTotalUsd !== undefined)
-    ) {
-      return;
-    }
-
-    const activeAccount = await perpsActiveAccountAtom.get();
-    const activeAddress = activeAccount?.accountAddress?.toLowerCase();
-    const spotAddress = spotData.accountAddress?.toLowerCase();
-    if (!activeAddress || activeAddress !== spotAddress) return;
-
-    await this._ensureSpotMappings();
-
-    const mids = hyperLiquidCache.allMids?.mids;
-    const { balances } = spotData;
-    const spotTotal = calculateSpotBalancesTotalUsd({
+      (!this.spotValuationPrices && spotBalancesNeedPriceRefresh(balances)) ||
+      this.needsSpotTokenPrices(balances) ||
+      (!this.fallbackOutcomeIds && hasSpotOutcomeBalances(balances))
+    )
+      return undefined;
+    return calculateSpotBalancesTotalUsd({
       balances,
-      getMarkPrice: (coin) => this.getSpotBalanceMarkPrice(coin, mids),
-    });
-    if (spotTotal.missingPriceCoins.length > 0) {
-      this._scheduleSpotTotalUsdFallback(activeAddress);
-      return;
-    }
-
-    this._clearSpotTotalUsdFallbackTimer(activeAddress);
-    const computed = spotTotal.totalUsd;
-    // Functional updater: only write if spotTotalUsd is still undefined
-    // (avoids overwriting fresher data from a concurrent SPOT_STATE event)
-    let didWrite = false;
-    let hasUnsupportedBalances: boolean | undefined;
-    await perpsSpotBalancesAtom.set((prev) => {
-      if (!prev || (!force && prev.spotTotalUsd !== undefined)) return prev;
-      if (prev.accountAddress?.toLowerCase() !== activeAddress) return prev;
-      if (prev.spotTotalUsd === computed) return prev;
-      didWrite = true;
-      hasUnsupportedBalances = prev.hasUnsupportedBalances;
-      return { ...prev, spotTotalUsd: computed };
-    });
-    if (didWrite) {
-      void this.cacheService
-        .writePerpsAccountDisplaySnapshot({
-          accountAddress: activeAddress,
-        })
-        .catch((error: unknown) => {
-          console.warn(
-            '[recalculateSpotTotalUsd] failed to persist display snapshot:',
-            error,
-          );
-        });
-      void this.cacheService
-        .writePerpsAccountDisplaySpotBalances({
-          accountAddress: activeAddress,
-          balances,
-          spotTotalUsd: computed,
-          hasUnsupportedBalances,
-        })
-        .catch((error: unknown) => {
-          console.warn(
-            '[recalculateSpotTotalUsd] failed to persist display cache:',
-            error,
-          );
-        });
-    }
+      getMarkPrice: (coin) => this.spotValuationPrices?.[coin],
+      fallbackOutcomes: this.fallbackOutcomeIds,
+    }).totalUsd;
   }
 
-  private _clearSpotTotalUsdFallbackTimer(accountAddress?: string) {
-    const normalizedAddress = accountAddress?.toLowerCase();
+  async recalculateSpotTotalUsd({
+    force = false,
+    balancesChanged = false,
+  } = {}) {
+    const data = await perpsSpotBalancesAtom.get();
+    if (!data?.accountAddress || (!force && data.spotTotalUsd !== undefined))
+      return;
+    const { accountAddress, balances } = data;
+    try {
+      await Promise.all([
+        this.needsSpotTokenPrices(balances)
+          ? this._refreshSpotPricesMemo()
+          : undefined,
+        hasSpotOutcomeBalances(balances)
+          ? this.getFallbackOutcomes()
+          : undefined,
+      ]);
+    } catch {
+      // An unavailable feed is retried on the next balance or price update.
+      return;
+    }
     if (
-      normalizedAddress &&
-      this._spotTotalUsdFallbackAccountAddress !== normalizedAddress
-    ) {
+      (await perpsActiveAccountAtom.get())?.accountAddress?.toLowerCase() !==
+      accountAddress.toLowerCase()
+    )
       return;
-    }
-    if (this._spotTotalUsdFallbackTimer) {
-      clearTimeout(this._spotTotalUsdFallbackTimer);
-    }
-    this._spotTotalUsdFallbackTimer = null;
-    this._spotTotalUsdFallbackAccountAddress = null;
-  }
-
-  private _scheduleSpotTotalUsdFallback(accountAddress: string) {
-    const normalizedAddress = accountAddress.toLowerCase();
-    if (
-      this._spotTotalUsdFallbackTimer &&
-      this._spotTotalUsdFallbackAccountAddress === normalizedAddress
-    ) {
-      return;
-    }
-
-    this._clearSpotTotalUsdFallbackTimer();
-    this._spotTotalUsdFallbackAccountAddress = normalizedAddress;
-    this._spotTotalUsdFallbackTimer = setTimeout(() => {
-      void this._applySpotTotalUsdFallback(normalizedAddress);
-    }, SPOT_TOTAL_USD_MISSING_PRICE_FALLBACK_DELAY_MS);
-  }
-
-  private async _applySpotTotalUsdFallback(accountAddress: string) {
-    this._clearSpotTotalUsdFallbackTimer(accountAddress);
-
-    const activeAccount = await perpsActiveAccountAtom.get();
-    const activeAddress = activeAccount?.accountAddress?.toLowerCase();
-    if (!activeAddress || activeAddress !== accountAddress) {
-      return;
-    }
-
-    await this._ensureSpotMappings();
-
-    const mids = hyperLiquidCache.allMids?.mids;
-    let computed: string | undefined;
-    let balancesToPersist: ISpotBalanceItem[] | undefined;
-    let hasUnsupportedBalances: boolean | undefined;
+    let totalUsd: string | undefined;
     await perpsSpotBalancesAtom.set((prev) => {
-      if (!prev || prev.accountAddress?.toLowerCase() !== accountAddress) {
+      if (prev?.balances !== balances || prev.accountAddress !== accountAddress)
         return prev;
-      }
-
-      const spotTotal = calculateSpotBalancesTotalUsd({
-        balances: prev.balances,
-        getMarkPrice: (coin) => this.getSpotBalanceMarkPrice(coin, mids),
-      });
-      computed = spotTotal.totalUsd;
-      balancesToPersist = prev.balances;
-      hasUnsupportedBalances = prev.hasUnsupportedBalances;
-      return { ...prev, spotTotalUsd: computed };
+      const nextTotal = this.getMarkedSpotTotal(balances);
+      if (nextTotal === undefined) return prev;
+      if (balancesChanged || nextTotal !== prev.spotTotalUsd)
+        totalUsd = nextTotal;
+      return nextTotal === prev.spotTotalUsd
+        ? prev
+        : { ...prev, spotTotalUsd: nextTotal };
     });
-
-    if (computed && balancesToPersist) {
-      void this.cacheService
-        .writePerpsAccountDisplaySnapshot({
+    if (totalUsd !== undefined) {
+      await Promise.all([
+        this.cacheService.writePerpsAccountDisplaySnapshot({ accountAddress }),
+        this.cacheService.writePerpsAccountDisplaySpotBalances({
           accountAddress,
-        })
-        .catch((error: unknown) => {
-          console.warn(
-            '[applySpotTotalUsdFallback] failed to persist display snapshot:',
-            error,
-          );
-        });
-      void this.cacheService
-        .writePerpsAccountDisplaySpotBalances({
-          accountAddress,
-          balances: balancesToPersist,
-          spotTotalUsd: computed,
-          hasUnsupportedBalances,
-        })
-        .catch((error: unknown) => {
-          console.warn(
-            '[applySpotTotalUsdFallback] failed to persist display cache:',
-            error,
-          );
-        });
+          balances,
+          spotTotalUsd: totalUsd,
+        }),
+      ]).catch((error: unknown) => {
+        console.warn(
+          '[recalculateSpotTotalUsd] failed to persist display cache:',
+          error,
+        );
+      });
     }
   }
 
@@ -3166,6 +3036,7 @@ export default class ServiceHyperliquid extends ServiceBase {
 
   private async _applySpotMetaAndAssetCtxsResult(
     result: ISpotMetaAndAssetCtxsResponse,
+    previousContexts: IWsSpotAssetCtxs | undefined,
   ) {
     const spotMeta = this._buildSpotMetaFromResponse(result);
     if (spotMeta) {
@@ -3174,12 +3045,12 @@ export default class ServiceHyperliquid extends ServiceBase {
       this._rebuildSpotMappings(spotMeta.universes);
     }
 
-    // Reuse the assetCtxs from this REST call so the first spot view doesn't
-    // wait 2-3s for the WS SPOT_ASSET_CTXS message and flash a skeleton.
-    const assetCtxs = result[1];
-    if (Array.isArray(assetCtxs) && assetCtxs.length > 0) {
-      void this.updateSpotAssetCtxsMap(assetCtxs);
-    }
+    // A full WS frame received during the REST request is already newer.
+    const contexts =
+      this.latestSpotContexts !== previousContexts
+        ? this.latestSpotContexts
+        : result[1];
+    if (contexts) void this.updateSpotAssetCtxsMap(contexts);
   }
 
   private _rebuildSpotMappings(universes: ISpotUniverse[]) {
@@ -3249,18 +3120,6 @@ export default class ServiceHyperliquid extends ServiceBase {
     return this._spotMappings.baseNameToPairName[tokenName];
   }
 
-  private getSpotBalanceMarkPrice(coin: string, mids?: Record<string, string>) {
-    const spotPairName = this._spotMappings.baseNameToPairName[coin];
-    const displayName = perpsUtils.getSpotTokenDisplayName(coin);
-
-    return (
-      (spotPairName ? this._spotPriceCache[spotPairName]?.markPx : undefined) ??
-      this._spotPriceCache[coin]?.markPx ??
-      mids?.[coin] ??
-      mids?.[displayName]
-    );
-  }
-
   @backgroundMethod()
   async getSpotMeta() {
     const persisted = await this.backgroundApi.simpleDb.perp.getSpotMeta();
@@ -3300,13 +3159,14 @@ export default class ServiceHyperliquid extends ServiceBase {
   private async _refreshSpotMeta() {
     const { infoClient } = hyperLiquidApiClients;
     markPerpsColdStartPerf('service_refresh_spot_meta_start');
+    const previousContexts = this.latestSpotContexts;
     const result = await infoClient.spotMetaAndAssetCtxs();
     markPerpsColdStartPerf('service_refresh_spot_meta_response', {
       tokenCount: result[0]?.tokens?.length ?? 0,
       universeCount: result[0]?.universe?.length ?? 0,
       assetCtxCount: result[1]?.length ?? 0,
     });
-    await this._applySpotMetaAndAssetCtxsResult(result);
+    await this._applySpotMetaAndAssetCtxsResult(result, previousContexts);
     void this.refreshSpotExternalMarketCaps();
     markPerpsColdStartPerf('service_refresh_spot_meta_end');
   }

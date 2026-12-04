@@ -6,10 +6,7 @@ import {
   PERPS_HL_PORTFOLIO_SNAPSHOT_MAX_AGE_MS,
 } from '../consts/perpCache';
 
-import {
-  calculateSpotBalancesTotalUsd,
-  isHyperliquidSpotStableCoin,
-} from './perpsUtils';
+import { calculateSpotBalancesTotalUsd } from './perpsUtils';
 
 import type {
   IHyperliquidPerpPositionSnapshot,
@@ -151,30 +148,52 @@ export function buildSpotPriceMap(
   if (!meta?.universe || !meta?.tokens || !Array.isArray(ctxs)) return priceMap;
   const tokenByIndex = new Map(meta.tokens.map((t) => [t.index, t]));
   const ctxByCoin = new Map(ctxs.map((c) => [c.coin, c]));
-  meta.universe.forEach((uni) => {
-    const baseToken = tokenByIndex.get(uni.tokens[0]);
-    const quoteToken = tokenByIndex.get(uni.tokens[1]);
-    const baseName = baseToken?.name;
-    if (!baseName || baseName === USDC) return;
-    const px = ctxByCoin.get(uni.name)?.markPx;
-    if (!px || !new BigNumber(px).isFinite() || new BigNumber(px).lte(0))
-      return;
-    // Token/token markPx is quote-token denominated, so only store USD prices.
-    if (quoteToken?.name !== USDC) return;
-    priceMap[baseName] = px;
+  const pairs = new Map<string, Map<string, string>>();
+  meta.universe.forEach((pair) => {
+    const base = tokenByIndex.get(pair.tokens[0])?.name;
+    const quote = tokenByIndex.get(pair.tokens[1])?.name;
+    if (!base || !quote) return;
+    const quotes = pairs.get(base) ?? new Map<string, string>();
+    quotes.set(quote, pair.name);
+    pairs.set(base, quotes);
   });
+  // The trading UI prefers a USDC market. Otherwise it converts the first
+  // quoted market using that quote token's direct USDC mark.
+  pairs.forEach((quotes, base) => {
+    if (base === USDC) return;
+    const quote = quotes.has(USDC) ? USDC : quotes.keys().next().value;
+    if (!quote) return;
+    const mark = ctxByCoin.get(quotes.get(quote) ?? '')?.markPx;
+    const conversion =
+      quote === USDC
+        ? '1'
+        : ctxByCoin.get(pairs.get(quote)?.get(USDC) ?? '')?.markPx;
+    if (mark !== undefined && conversion !== undefined) {
+      const usd = new BigNumber(mark).times(conversion);
+      if (usd.isFinite() && usd.gte(0)) priceMap[base] = usd.toFixed();
+    }
+  });
+  for (const ctx of ctxs) {
+    if (ctx.coin.startsWith('#')) priceMap[ctx.coin] = ctx.markPx;
+  }
   return priceMap;
 }
 
 export function spotBalancesNeedPriceRefresh(
-  spotBalances: IHyperliquidSpotBalanceSnapshot[] | undefined,
+  balances: ReadonlyArray<{ coin: string; total: string }> | undefined,
 ): boolean {
   return Boolean(
-    spotBalances?.some(
-      (b) =>
-        b.token !== 0 &&
-        !isHyperliquidSpotStableCoin(b.coin) &&
-        safeBN(b.total).gt(0),
+    balances?.some((b) => b.coin !== USDC && !safeBN(b.total).isZero()),
+  );
+}
+
+export function hasSpotOutcomeBalances(
+  balances: ReadonlyArray<{ coin: string; total: string }> | undefined,
+) {
+  return Boolean(
+    balances?.some(
+      (balance) =>
+        balance.coin.startsWith('+') && !safeBN(balance.total).isZero(),
     ),
   );
 }
@@ -182,31 +201,18 @@ export function spotBalancesNeedPriceRefresh(
 export function spotNeedsPrices(
   spot: ISpotClearinghouseStateResponse | undefined,
 ): boolean {
-  return Boolean(
-    spot?.balances?.some(
-      (b) =>
-        isSupportedSpotBalance(b) &&
-        b.token !== 0 &&
-        !isHyperliquidSpotStableCoin(b.coin) &&
-        safeBN(b.total).gt(0),
-    ),
-  );
-}
-
-export function spotHasPositiveBalance(
-  spot: ISpotClearinghouseStateResponse | undefined,
-): boolean {
-  return Boolean(spot?.balances?.some((b) => safeBN(b.total).gt(0)));
+  return spotBalancesNeedPriceRefresh(spot?.balances);
 }
 
 export function getHyperliquidPortfolioSnapshotMaxAge(
   snapshot: Pick<
     IHyperliquidPortfolioSnapshot,
-    'isDegraded' | 'perpPositions' | 'spotBalances'
+    'isDegraded' | 'perpPositions' | 'spotBalances' | 'hasOutcomeBalances'
   >,
 ): number {
   if (
     snapshot.isDegraded ||
+    snapshot.hasOutcomeBalances ||
     snapshot.perpPositions.length > 0 ||
     spotBalancesNeedPriceRefresh(snapshot.spotBalances)
   ) {
@@ -219,7 +225,11 @@ export function getHyperliquidPortfolioSnapshotMaxAge(
 export function isHyperliquidPortfolioSnapshotFresh(
   snapshot: Pick<
     IHyperliquidPortfolioSnapshot,
-    'fetchedAt' | 'isDegraded' | 'perpPositions' | 'spotBalances'
+    | 'fetchedAt'
+    | 'isDegraded'
+    | 'perpPositions'
+    | 'spotBalances'
+    | 'hasOutcomeBalances'
   >,
   now = Date.now(),
 ): boolean {
@@ -322,7 +332,7 @@ export function assembleHyperliquidSnapshot(args: {
   clearinghouse: IClearinghouseStateResponse | undefined;
   spot: ISpotClearinghouseStateResponse | undefined;
   priceMap: Record<string, string>;
-  getSpotMarkPrice?: (coin: string) => string | undefined;
+  fallbackOutcomes?: ReadonlySet<number>;
   getSpotUniverseName?: (coin: string) => string | undefined;
   abstractionMode?: EHyperLiquidAbstractionMode | string | undefined;
   isDegraded?: boolean;
@@ -332,7 +342,7 @@ export function assembleHyperliquidSnapshot(args: {
     clearinghouse,
     spot,
     priceMap,
-    getSpotMarkPrice,
+    fallbackOutcomes,
     getSpotUniverseName,
     now,
   } = args;
@@ -365,19 +375,11 @@ export function assembleHyperliquidSnapshot(args: {
   );
 
   let degraded = Boolean(args.isDegraded);
-  const getMarkPrice = (coin: string) =>
-    getSpotMarkPrice?.(coin) ?? priceMap[coin];
+  const getMarkPrice = (coin: string) => priceMap[coin];
   const isUnified = isUnifiedPortfolioMode(args.abstractionMode);
   const allSpotBalances = spot?.balances ?? [];
   const rawSpotBalances = allSpotBalances.filter(isSupportedSpotBalance);
-  if (
-    allSpotBalances.some(
-      (balance) =>
-        !isSupportedSpotBalance(balance) && safeBN(balance.total).gt(0),
-    )
-  ) {
-    degraded = true;
-  }
+  const hasOutcomeBalances = hasSpotOutcomeBalances(allSpotBalances);
   // Keep raw spot balances for totals; the merged USDC row is display-only
   // because non-unified clearinghouse accountValue already includes perps USDC.
   const displaySpotBalances = isUnified
@@ -388,7 +390,8 @@ export function assembleHyperliquidSnapshot(args: {
         perpsWithdrawable: clearinghouse?.withdrawable ?? '0',
       });
   const spotTotal = calculateSpotBalancesTotalUsd({
-    balances: rawSpotBalances,
+    balances: allSpotBalances,
+    fallbackOutcomes,
     getMarkPrice,
   });
   if (spotTotal.missingPriceCoins.length > 0) {
@@ -396,14 +399,11 @@ export function assembleHyperliquidSnapshot(args: {
   }
   const spotBalances: IHyperliquidSpotBalanceSnapshot[] =
     displaySpotBalances.map((b) => {
-      const rawPrice =
-        b.token === 0 || isHyperliquidSpotStableCoin(b.coin)
-          ? '1'
-          : getMarkPrice(b.coin);
+      const rawPrice = b.coin === USDC ? '1' : getMarkPrice(b.coin);
       const priceBN =
         rawPrice !== undefined ? new BigNumber(rawPrice) : undefined;
       const priceUsable =
-        priceBN !== undefined && priceBN.isFinite() && priceBN.gt(0);
+        priceBN !== undefined && priceBN.isFinite() && priceBN.gte(0);
       const totalBN = safeBN(b.total);
       const valueUsd = priceUsable
         ? totalBN.times(priceBN).toFixed()
@@ -432,11 +432,11 @@ export function assembleHyperliquidSnapshot(args: {
     : safeBN(clearinghouseAccountValue).plus(spotTotalUsd).toFixed();
   const hasPerp =
     safeBN(clearinghouseAccountValue).gt(0) || perpPositions.length > 0;
-  const hasSpot = spotBalances.some((b) => safeBN(b.total).gt(0));
+  const hasSpot = spotBalances.some((b) => !safeBN(b.total).isZero());
 
   return {
     address,
-    isEmpty: !degraded && !hasPerp && !hasSpot,
+    isEmpty: !degraded && !hasPerp && !hasSpot && !hasOutcomeBalances,
     accountValue,
     withdrawable,
     totalMarginUsed,
@@ -444,6 +444,11 @@ export function assembleHyperliquidSnapshot(args: {
     perpPositions,
     spotBalances,
     spotTotalUsd,
+    hasOutcomeBalances,
+    // Equity needs spot balances in every mode and all clearinghouses only in non-unified modes.
+    hasCompleteNetWorth: Boolean(
+      spot && (isUnified || (clearinghouse && !args.isDegraded)),
+    ),
     netWorthUsd,
     abstractionMode: args.abstractionMode,
     source: 'rest',

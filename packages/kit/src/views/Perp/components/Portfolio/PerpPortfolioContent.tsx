@@ -51,7 +51,6 @@ import { usePerpUserFundingHistory } from '../../hooks/usePerpOrderInfoPanel';
 import { usePerpsActivePositionsByAddress } from '../../hooks/usePerpsActivePositionsByAddress';
 import { useShowDepositWithdrawModal } from '../../hooks/useShowDepositWithdrawModal';
 import { usePerpDialogButtonSize } from '../PerpDialogLayout';
-import { PerpsPartialAccountValueWarning } from '../TradingPanel/components/PerpsAccountNumberValue';
 
 import { PerpFundingBreakdown } from './PerpFundingBreakdown';
 import {
@@ -1289,9 +1288,6 @@ function PerpPortfolioContentComponent({
           <SizableText size="$heading4xl" color="$text">
             {accountValue}
           </SizableText>
-          {computedValue?.isAccountValuePartial ? (
-            <PerpsPartialAccountValueWarning />
-          ) : null}
         </XStack>
         <XStack gap="$1.5" alignItems="center">
           <SizableText size="$bodySm" color="$textSubdued">
@@ -1318,9 +1314,6 @@ function PerpPortfolioContentComponent({
             <SizableText size="$heading2xl" color="$text">
               {accountValue}
             </SizableText>
-            {computedValue?.isAccountValuePartial ? (
-              <PerpsPartialAccountValueWarning />
-            ) : null}
           </XStack>
         </YStack>
         <YStack gap="$0.5" alignItems="flex-end">

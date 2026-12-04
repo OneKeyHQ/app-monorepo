@@ -74,7 +74,7 @@ export interface IPerpsAccountDisplayCacheSummary {
 
 export interface IPerpsAccountDisplayCacheSpotBalanceItem {
   coin: string;
-  token: number;
+  token?: number;
   total: string;
   hold: string;
   entryNtl: string;
@@ -84,7 +84,7 @@ export interface IPerpsAccountDisplayCacheSpotBalances {
   accountAddress: string;
   balances: IPerpsAccountDisplayCacheSpotBalanceItem[];
   spotTotalUsd: string | undefined;
-  hasUnsupportedBalances?: boolean;
+  usesSpotMarks?: true;
 }
 
 export interface IPerpsAccountDisplayCacheEntry {
@@ -880,7 +880,7 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<ISimpleDbPerpData> {
       return;
     }
     // Don't persist a half-loaded snapshot. spotTotalUsd undefined means the
-    // mids aren't ready yet and using it would re-introduce the unknown-as-
+    // marks aren't ready yet and using it would re-introduce the unknown-as-
     // empty flicker.
     if (data.spotTotalUsd === undefined) {
       return;
@@ -922,8 +922,13 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<ISimpleDbPerpData> {
       return undefined;
     }
     const config = await this.getPerpData();
+    // Older snapshots omit outcome holdings and use different spot prices.
     const entry = config.hyperliquidPortfolioSnapshotByAddress?.[key];
-    if (!entry || this._normalizePerpsAccountKey(entry.address) !== key) {
+    if (
+      !entry ||
+      entry.hasOutcomeBalances === undefined ||
+      this._normalizePerpsAccountKey(entry.address) !== key
+    ) {
       return undefined;
     }
     return entry;

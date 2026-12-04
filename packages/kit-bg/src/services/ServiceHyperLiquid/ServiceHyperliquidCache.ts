@@ -630,6 +630,8 @@ export default class ServiceHyperliquidCache extends ServiceBase {
     }
 
     const computedValue = await perpsComputedAccountValueAtom.get();
+    // The equity read can resolve after a different account has been selected.
+    if ((await perpsActiveAccountAtom.get()) !== activeAccount) return;
     const activeAssetData = await perpsActiveAssetDataAtom.get();
     const availableToTrade =
       activeAssetData?.accountAddress?.toLowerCase() === targetAddress
@@ -650,14 +652,15 @@ export default class ServiceHyperliquidCache extends ServiceBase {
     const displaySnapshot = await perpsAccountDisplaySnapshotAtom.get();
     const prevEntries = displaySnapshot?.entries ?? {};
     const prevEntry = prevEntries[targetAddress];
+    const cachedAccountValue = prevEntry?.usesSpotMarks
+      ? prevEntry.accountValue
+      : undefined;
     const nextEntry = {
       account: activeAccount,
       accountValue: shouldUseComputedValue
         ? computedValue.accountValue
-        : prevEntry?.accountValue,
-      isAccountValuePartial: shouldUseComputedValue
-        ? computedValue.isAccountValuePartial
-        : prevEntry?.isAccountValuePartial,
+        : cachedAccountValue,
+      usesSpotMarks: true as const,
       withdrawable: shouldUseComputedValue
         ? computedValue.withdrawable
         : prevEntry?.withdrawable,
@@ -676,7 +679,7 @@ export default class ServiceHyperliquidCache extends ServiceBase {
       !this._shouldWriteAccountDisplayCache({
         accountAddress: targetAddress,
         type: 'snapshot',
-        isPartial: Boolean(nextEntry.isAccountValuePartial),
+        isPartial: nextEntry.accountValue === undefined,
       })
     ) {
       return;
@@ -763,7 +766,7 @@ export default class ServiceHyperliquidCache extends ServiceBase {
 
       const spot = cache.spotBalances;
       if (
-        spot?.data &&
+        spot?.data?.usesSpotMarks &&
         spot.data.accountAddress.toLowerCase() === normalized &&
         spot.data.spotTotalUsd !== undefined &&
         now - spot.updatedAt <= PERPS_ACCOUNT_DISPLAY_CACHE_MAX_AGE_MS
@@ -778,7 +781,6 @@ export default class ServiceHyperliquidCache extends ServiceBase {
             accountAddress: targetAddress,
             balances: spot.data.balances,
             spotTotalUsd: spot.data.spotTotalUsd,
-            hasUnsupportedBalances: spot.data.hasUnsupportedBalances,
           };
         });
       }
@@ -826,24 +828,21 @@ export default class ServiceHyperliquidCache extends ServiceBase {
     accountAddress,
     balances,
     spotTotalUsd,
-    hasUnsupportedBalances,
   }: {
     accountAddress: string;
     balances: ISpotBalanceItem[];
     spotTotalUsd: string;
-    hasUnsupportedBalances?: boolean;
   }) {
     const data: IPerpsAccountDisplayCacheSpotBalances = {
       accountAddress,
       balances,
       spotTotalUsd,
-      hasUnsupportedBalances,
+      usesSpotMarks: true,
     };
     if (
       !this._shouldWriteAccountDisplayCache({
         accountAddress,
         type: 'spotBalances',
-        isPartial: Boolean(hasUnsupportedBalances),
       })
     ) {
       return;

@@ -15,6 +15,7 @@ import {
   buildPerpsCrossMarginByDex,
   buildPreferredSpotUniverseByBaseNameMap,
   buildTokenAvailableAfterMaintenanceMap,
+  calculateOutcomeBalancesTotalUsd,
   calculatePriceScale,
   calculateSpotBalancesTotalUsd,
   compareSpotMarketCapValues,
@@ -241,6 +242,35 @@ describe('calculateSpotBalancesTotalUsd', () => {
 
     expect(result.missingPriceCoins).toEqual([]);
     expect(new BigNumber(result.totalUsd).toFixed(2)).toBe('487.06');
+  });
+
+  test('values prediction holdings independently of USDC and fallback outcomes', () => {
+    const params = {
+      balances: [
+        { coin: 'USDC', total: '100' },
+        { coin: '+1', total: '10' },
+        { coin: '+141', total: '20' },
+      ],
+      getMarkPrice: () => '0.55',
+      fallbackOutcomes: new Set([14]),
+    };
+    expect(calculateOutcomeBalancesTotalUsd(params).totalUsd).toBe('5.5');
+    expect(calculateSpotBalancesTotalUsd(params).totalUsd).toBe('105.5');
+  });
+
+  test('subtracts borrowed balances and distinguishes missing outcomes from a zero mark', () => {
+    const marks: Record<string, string> = { USDT: '0.98', '#42': '0' };
+    expect(
+      calculateSpotBalancesTotalUsd({
+        balances: [
+          { coin: 'USDC', total: '100' },
+          { coin: 'USDT', total: '-20' },
+          { coin: '+42', total: '5' },
+          { coin: '+50', total: '11' },
+        ],
+        getMarkPrice: (coin) => marks[coin],
+      }),
+    ).toEqual({ totalUsd: '80.4', missingPriceCoins: ['+50'] });
   });
 
   test('keeps total unresolved when a positive non-stable token price is missing', () => {

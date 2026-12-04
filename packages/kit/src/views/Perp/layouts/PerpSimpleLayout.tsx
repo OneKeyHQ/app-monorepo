@@ -42,6 +42,7 @@ import {
   usePerpTokenSelectorTabsAtom,
   usePerpsAccountLoadingInfoAtom,
   usePerpsActiveAccountAtom,
+  usePerpsBalanceNeedsMarksAtom,
   usePerpsComputedAccountValueAtom,
   useSettingsValuePersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -318,6 +319,7 @@ export default function PerpSimpleLayout() {
   if (pnl !== undefined && pnl > 0) pnlColor = '$textSuccess';
   if (pnl !== undefined && pnl < 0) pnlColor = '$textCritical';
   const [value] = usePerpsComputedAccountValueAtom();
+  const [balanceNeedsMarks] = usePerpsBalanceNeedsMarksAtom();
   const positions = usePerpsAccountScopedActivePositions();
   const leverageByCoin = useMemo(
     () =>
@@ -472,14 +474,10 @@ export default function PerpSimpleLayout() {
   );
   const isEmptyAccount =
     hasAccount &&
-    !value?.isAccountValuePartial &&
+    !balanceNeedsMarks &&
     value?.accountValue !== undefined &&
-    new BigNumber(value.accountValue).lte(0);
+    new BigNumber(value.accountValue).isZero();
   const accountValue = simpleUsd(hasAccount ? value?.accountValue : undefined);
-  const formattedAccountValue =
-    hasAccount && value?.isAccountValuePartial && accountValue !== '--'
-      ? `≈${accountValue}`
-      : accountValue;
   const pnlAmount = hasAccount ? simpleUsd(pnl) : '--';
   const pnlPercent =
     hasAccount && currentAccountHistory?.pnlPercent !== undefined
@@ -599,7 +597,7 @@ export default function PerpSimpleLayout() {
                       adjustsFontSizeToFit
                       flexShrink={1}
                     >
-                      {hideValue ? '****' : formattedAccountValue}
+                      {hideValue ? '****' : accountValue}
                     </RollingNumberText>
                   </XStack>
                   <XStack gap="$1" alignItems="baseline">

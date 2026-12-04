@@ -22,7 +22,14 @@ import { generateSubscriptionKey } from './utils/SubscriptionConfig';
 jest.mock('p-timeout', () => ({ __esModule: true, default: jest.fn() }));
 jest.mock('@nktkas/hyperliquid', () => ({}));
 jest.mock('./hyperLiquidApiClients', () => ({
-  hyperLiquidApiClients: { infoClient: { spotMetaAndAssetCtxs: jest.fn() } },
+  hyperLiquidApiClients: {
+    infoClient: {
+      spotMetaAndAssetCtxs: jest.fn(),
+      outcomeMeta: jest.fn(),
+      clearinghouseState: jest.fn(),
+      spotClearinghouseState: jest.fn(),
+    },
+  },
 }));
 jest.mock('../../states/jotai/atoms', () => {
   const actual = jest.requireActual<typeof import('../../states/jotai/atoms')>(
@@ -210,6 +217,7 @@ describe('ServiceHyperliquid outcome balance completeness', () => {
 
   beforeEach(async () => {
     jest.restoreAllMocks();
+    jest.clearAllMocks();
     jest.useFakeTimers();
     writeSpotCache.mockClear();
     globalJotaiStorageReadyHandler.resolveReady(true);
@@ -218,7 +226,13 @@ describe('ServiceHyperliquid outcome balance completeness', () => {
     ).$onekeyIsInBackground = true;
     service = new ServiceHyperliquid({
       backgroundApi: {
-        simpleDb: { perp: { getPerpData: async () => ({}) } },
+        simpleDb: {
+          perp: {
+            getPerpData: async () => ({}),
+            setSpotMeta: jest.fn(),
+            setUserAbstractionMode: jest.fn(),
+          },
+        },
         serviceHyperliquidCache: {
           writePerpsAccountDisplaySpotBalances: writeSpotCache,
           writePerpsAccountDisplaySnapshot: jest.fn(async () => undefined),
@@ -226,8 +240,26 @@ describe('ServiceHyperliquid outcome balance completeness', () => {
       },
     });
     jest
-      .spyOn(service, 'getSpotMeta')
-      .mockResolvedValue({ tokens: [], universes: [] });
+      .spyOn(hyperLiquidApiClients.infoClient, 'spotMetaAndAssetCtxs')
+      .mockResolvedValue([
+        { tokens: [], universe: [] },
+        [{ ...spotCtx, coin: '#1', markPx: '0.25' }],
+      ]);
+    jest
+      .spyOn(hyperLiquidApiClients.infoClient, 'outcomeMeta')
+      .mockResolvedValue({
+        questions: [
+          {
+            question: 1,
+            name: '',
+            description: '',
+            fallbackOutcome: 14,
+            namedOutcomes: [],
+            settledNamedOutcomes: [],
+          },
+        ],
+        outcomes: [],
+      });
     await perpsActiveAccountAtom.set({
       accountAddress: '0xabc',
       accountId: null,
@@ -252,78 +284,143 @@ describe('ServiceHyperliquid outcome balance completeness', () => {
     ).$onekeyIsInBackground;
   });
 
-  it('marks live and cached totals partial without blocking USDC withdrawals, then recovers', async () => {
-    await receive([usdc, outcome]);
+  it('keeps withdrawal available before the first WS mark and values duplicate frames once', async () => {
+    const requestSpotPrices = jest.spyOn(
+      hyperLiquidApiClients.infoClient,
+      'spotMetaAndAssetCtxs',
+    );
+    await receive([usdc, outcome, { ...outcome, coin: '+141', total: '200' }]);
     await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject({
-      accountValue: '100',
+      accountValue: undefined,
       withdrawable: '75',
-      isLoading: false,
-      isAccountValuePartial: true,
+      availableUsdc: '75',
+      isLoading: true,
     });
+    const frame = [
+      { ...spotCtx, coin: '#1', markPx: '0.4' },
+      { ...spotCtx, coin: '#141', markPx: '0.7' },
+    ];
+    await service.updateSpotAssetCtxsMap(frame);
     expect(writeSpotCache).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        spotTotalUsd: '100',
-        hasUnsupportedBalances: true,
+        balances: expect.arrayContaining([outcome]),
+        spotTotalUsd: '104',
       }),
     );
-    await receive([usdc, { ...outcome, total: '0' }]);
+    writeSpotCache.mockClear();
+    await service.updateSpotAssetCtxsMap(frame);
+    expect(writeSpotCache).not.toHaveBeenCalled();
     await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject({
-      accountValue: '100',
+      accountValue: '104',
       withdrawable: '75',
       isLoading: false,
-      isAccountValuePartial: false,
     });
-    expect(writeSpotCache).toHaveBeenLastCalledWith(
-      expect.objectContaining({ hasUnsupportedBalances: false }),
-    );
+    expect(requestSpotPrices).not.toHaveBeenCalled();
+    await service.updateSpotAssetCtxsMap([{ ...spotCtx, coin: '#141' }]);
+    await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject({
+      accountValue: '100',
+    });
   });
 
-  it('does not label an outcome-only account as a complete zero balance', async () => {
+  it('keeps a newer WS frame when startup REST completes later', async () => {
+    const request = jest.spyOn(
+      hyperLiquidApiClients.infoClient,
+      'spotMetaAndAssetCtxs',
+    );
+    const pending =
+      Promise.withResolvers<
+        Awaited<
+          ReturnType<
+            typeof hyperLiquidApiClients.infoClient.spotMetaAndAssetCtxs
+          >
+        >
+      >();
+    request.mockReturnValueOnce(pending.promise);
+    const summary = {
+      accountValue: '0',
+      totalNtlPos: '0',
+      totalRawUsd: '0',
+      totalMarginUsed: '0',
+    };
+    jest
+      .spyOn(hyperLiquidApiClients.infoClient, 'clearinghouseState')
+      .mockResolvedValue({
+        assetPositions: [],
+        marginSummary: summary,
+        crossMarginSummary: summary,
+        crossMaintenanceMarginUsed: '0',
+        withdrawable: '0',
+        time: 1,
+      });
+    jest
+      .spyOn(hyperLiquidApiClients.infoClient, 'spotClearinghouseState')
+      .mockResolvedValue({ balances: [outcome] });
+    jest
+      .spyOn(service, 'fetchUserAbstractionRawWithCache')
+      .mockResolvedValue(EHyperLiquidAbstractionMode.UNIFIED_ACCOUNT);
+    const fetching = service.fetchHyperliquidPortfolioByAddress('0xabc');
+    await jest.advanceTimersByTimeAsync(1);
+    expect(request).toHaveBeenCalled();
+    await service.updateSpotAssetCtxsMap([
+      { ...spotCtx, coin: '#1', markPx: '0.55' },
+    ]);
+    pending.resolve([
+      { tokens: [], universe: [] },
+      [{ ...spotCtx, coin: '#1', markPx: '0.1' }],
+    ]);
+    await expect(fetching).resolves.toMatchObject({ netWorthUsd: '5.5' });
     await receive([outcome]);
     await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject({
-      accountValue: '0',
-      withdrawable: '0',
-      isLoading: false,
-      isAccountValuePartial: true,
+      accountValue: '5.5',
     });
   });
 
-  it.each(['price', 'fallback'] as const)(
-    'preserves the partial flag when %s resolves a missing spot price',
-    async (recovery) => {
-      const getPrice = jest
-        .spyOn(
-          service as unknown as {
-            getSpotBalanceMarkPrice: (coin: string) => string | undefined;
-          },
-          'getSpotBalanceMarkPrice',
-        )
-        .mockReturnValue(undefined);
-      await receive([
-        usdc,
-        outcome,
-        { coin: 'HYPE', token: 1, total: '2', hold: '0', entryNtl: '1' },
-      ]);
-      await expect(perpsSpotBalancesAtom.get()).resolves.toMatchObject({
-        spotTotalUsd: undefined,
-        hasUnsupportedBalances: true,
-      });
-      if (recovery === 'price') {
-        getPrice.mockReturnValue('5');
-        await service.recalculateSpotTotalUsd();
-      } else {
-        await jest.advanceTimersByTimeAsync(3000);
-      }
-      const spotTotalUsd = recovery === 'price' ? '110' : '100';
-      await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject({
-        accountValue: spotTotalUsd,
-        withdrawable: '75',
-        isLoading: false,
-        isAccountValuePartial: true,
-      });
-      expect(writeSpotCache).toHaveBeenLastCalledWith(
-        expect.objectContaining({ spotTotalUsd, hasUnsupportedBalances: true }),
-      );
-    },
-  );
+  it('discards a valuation when the active address changes while fetching metadata', async () => {
+    const request = jest.spyOn(hyperLiquidApiClients.infoClient, 'outcomeMeta');
+    const pending =
+      Promise.withResolvers<
+        Awaited<ReturnType<typeof hyperLiquidApiClients.infoClient.outcomeMeta>>
+      >();
+    request.mockReturnValueOnce(pending.promise);
+    const update = receive([outcome]);
+    await jest.advanceTimersByTimeAsync(1);
+    await perpsActiveAccountAtom.set({
+      ...(await perpsActiveAccountAtom.get()),
+      accountAddress: '0xdef',
+    });
+    pending.resolve({ questions: [], outcomes: [] });
+    await update;
+    expect(writeSpotCache).not.toHaveBeenCalled();
+    await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject({
+      accountValue: undefined,
+    });
+  });
+
+  it('waits for outcome metadata and retries without using cost or mids', async () => {
+    jest
+      .spyOn(hyperLiquidApiClients.infoClient, 'outcomeMeta')
+      .mockRejectedValue(new Error('offline'));
+    await service.updateSpotAssetCtxsMap([
+      { ...spotCtx, coin: '#1', markPx: '0.25' },
+    ]);
+    await receive([usdc, outcome]);
+    await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject({
+      accountValue: undefined,
+      withdrawable: '75',
+      availableUsdc: '75',
+    });
+    await expect(perpsSpotBalancesAtom.get()).resolves.toMatchObject({
+      spotTotalUsd: undefined,
+    });
+    expect(writeSpotCache).not.toHaveBeenCalled();
+    jest
+      .spyOn(hyperLiquidApiClients.infoClient, 'outcomeMeta')
+      .mockResolvedValue({ outcomes: [], questions: [] });
+    await jest.advanceTimersByTimeAsync(1);
+    await service.recalculateSpotTotalUsd({ force: true });
+    await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject({
+      accountValue: '102.5',
+      withdrawable: '75',
+    });
+  });
 });
