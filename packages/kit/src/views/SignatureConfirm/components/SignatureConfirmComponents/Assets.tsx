@@ -33,6 +33,7 @@ import {
   useSignatureConfirmActions,
   useSignatureConfirmContextData,
 } from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
+import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { IApproveInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -127,6 +128,23 @@ function formatHeroAmount(value: string, isHero?: boolean) {
   });
 }
 
+// What a hero amount is worth at its token's price, written as the app writes money; nothing without a price.
+function useHeroAmountValue(
+  amount: string,
+  price: number | string | undefined,
+) {
+  const [{ currencyInfo }] = useSettingsPersistAtom();
+  const priceBN = new BigNumber(price ?? Number.NaN);
+  const worth = new BigNumber(amount).abs().times(priceBN);
+  if (!priceBN.gt(0) || !worth.isFinite()) {
+    return undefined;
+  }
+  return numberFormat(worth.toFixed(), {
+    formatter: 'value',
+    formatterOptions: { currency: currencyInfo.symbol },
+  });
+}
+
 // The fewest characters a cut name keeps.
 const MIN_NAME_KEEP = 8;
 
@@ -160,6 +178,7 @@ function SignatureAssetDetailItem({
   inSimulation,
   isSmallSize,
   isHero,
+  price,
   ...rest
 }: {
   type?: 'token' | 'nft';
@@ -184,6 +203,8 @@ function SignatureAssetDetailItem({
   inSimulation?: boolean;
   isSmallSize?: boolean;
   isHero?: boolean;
+  // The token's price: a hero amount shows what it is worth on its line.
+  price?: number | string;
 } & ISignatureConfirmItemType) {
   const { network } = useAccountData({
     networkId: tokenProps?.networkId,
@@ -201,9 +222,14 @@ function SignatureAssetDetailItem({
     : undefined;
   const isLastHeroStep = (heroFit?.step ?? 0) >= HERO_AMOUNT_LAST_STEP;
   const [isSymbolBelow, setIsSymbolBelow] = useState(false);
-  // A fit that starts again from a larger size starts with the symbol on the line.
+  // Past the last step, the amount's worth takes a line of its own under it, before the symbol does.
+  const [isValueBelow, setIsValueBelow] = useState(false);
+  // A fit that starts again from a larger size starts with the symbol and the worth on the line.
   if (isSymbolBelow && !isLastHeroStep) {
     setIsSymbolBelow(false);
+  }
+  if (isValueBelow && !isLastHeroStep) {
+    setIsValueBelow(false);
   }
   const amountBlockRef = useRef<TamaguiElement>(null);
   const isWide = useIsConfirmWide();
@@ -242,16 +268,27 @@ function SignatureAssetDetailItem({
     transferDirection === ETransferDirection.Out
       ? nativeTokenTransferAmountToUpdate.amountToUpdate
       : amount;
+  const heroValue = useHeroAmountValue(shownAmount, isHero ? price : undefined);
+  // A line that carries its worth fits only whole: any wrap steps the amounts down, and past the last step the worth
+  // takes its own line, close under the amount. A line without one fits until its symbol wraps.
+  const isValueOnLine = Boolean(heroValue) && !isValueBelow;
+  const wrapLimit = isValueOnLine ? 1.25 : 1.5;
   // A zero amount moves nothing, so the new page gives it no sign.
   const isSigned = !isHero || !new BigNumber(shownAmount).isZero();
 
   const fitToHeight = useCallback(
     (height: number) => {
-      if (!heroFit || !heroStep || height <= fs(heroStep.lineHeight) * 1.5) {
+      if (
+        !heroFit ||
+        !heroStep ||
+        height <= fs(heroStep.lineHeight) * wrapLimit
+      ) {
         return;
       }
       if (heroFit.step < HERO_AMOUNT_LAST_STEP) {
         heroFit.onWrap(heroFit.step);
+      } else if (isValueOnLine) {
+        setIsValueBelow(true);
       } else if (isLoneName && heroName) {
         const lineHeight = fs(heroStep.lineHeight);
         if (isNameOpen || height <= lineHeight * (maxNameLines + 0.5)) {
@@ -275,7 +312,16 @@ function SignatureAssetDetailItem({
         setIsSymbolBelow(true);
       }
     },
-    [heroFit, heroName, heroStep, isLoneName, isNameOpen, maxNameLines],
+    [
+      heroFit,
+      heroName,
+      heroStep,
+      isLoneName,
+      isNameOpen,
+      isValueOnLine,
+      maxNameLines,
+      wrapLimit,
+    ],
   );
   // Each step, and new text, is measured before it is shown, so only the size that fits is ever seen.
   useLayoutEffect(() => {
@@ -284,10 +330,12 @@ function SignatureAssetDetailItem({
     fitToHeight,
     isLoading,
     isSymbolBelow,
+    isValueBelow,
     shownAmount,
     symbol,
     name,
     nameKeep,
+    heroValue,
   ]);
   // A later change of width (a window resized) comes as a layout.
   const handleAmountLayout = useCallback(
@@ -351,6 +399,16 @@ function SignatureAssetDetailItem({
       labelGap = hasAmount ? ' ' : signGap;
     }
 
+    // The amount's worth follows its symbol on the line, a space of the amount's size after it, small and subdued.
+    const heroWorth = isValueOnLine ? (
+      <>
+        <SizableText size={symbolTextProps.size}> </SizableText>
+        <SizableText size="$bodyLg" color="$textSubdued">
+          {heroValue}
+        </SizableText>
+      </>
+    ) : null;
+
     const amountLine = (
       <SizableText
         maxWidth={editable && !heroStep ? '80%' : '100%'}
@@ -395,6 +453,7 @@ function SignatureAssetDetailItem({
             {...textProps}
           >{`${labelGap}${labelText}`}</SizableText>
         ) : null}
+        {isLabelBelow ? null : heroWorth}
       </SizableText>
     );
 
@@ -487,6 +546,8 @@ function SignatureAssetDetailItem({
     toggleName,
     amountMaxWidth,
     isHeroEdit,
+    heroValue,
+    isValueOnLine,
   ]);
 
   const tokenSize = useMemo(() => {
@@ -565,6 +626,11 @@ function SignatureAssetDetailItem({
               renderDetails()
             )}
           </XStack>
+          {heroValue && isValueBelow ? (
+            <SizableText size="$bodyLg" color="$textSubdued">
+              {heroValue}
+            </SizableText>
+          ) : null}
           {showNetwork ? (
             <SizableText size="$bodyMd">{network?.name}</SizableText>
           ) : null}
@@ -590,6 +656,7 @@ function AssetsToken(props: IAssetsTokenProps) {
       showNetwork={component.showNetwork ?? showNetwork}
       transferDirection={component.transferDirection}
       isSmallSize={component.isSmallSize}
+      price={component.token.price}
       {...rest}
     />
   );

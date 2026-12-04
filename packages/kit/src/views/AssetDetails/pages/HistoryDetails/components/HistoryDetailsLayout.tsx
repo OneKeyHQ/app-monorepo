@@ -222,20 +222,32 @@ function HistoryHeroRow({
   const isFitted =
     row.kind !== 'overflow' && !(isSingle && row.kind === 'approval');
   const amountRef = useRef<TamaguiElement>(null);
+  // A line that carries its worth fits only whole, as the confirm page's: any wrap steps the amounts down, and past the
+  // last step the worth takes its own line, close under the amount.
+  const [isWorthBelow, setIsWorthBelow] = useState(false);
+  if (isWorthBelow && step < HERO_AMOUNT_LAST_STEP) {
+    setIsWorthBelow(false);
+  }
+  const isWorthOnLine =
+    row.kind === 'transfer' && Boolean(row.fiatValue) && !isWorthBelow;
+  const wrapLimit = isWorthOnLine ? 1.25 : 1.5;
   const fitToHeight = useCallback(
     (height: number) => {
-      if (
-        isFitted &&
-        step < HERO_AMOUNT_LAST_STEP &&
-        height > fs(heroStep.lineHeight) * 1.5
-      ) {
+      if (!isFitted || height <= fs(heroStep.lineHeight) * wrapLimit) {
+        return;
+      }
+      if (step < HERO_AMOUNT_LAST_STEP) {
         onWrap(step);
+      } else if (isWorthOnLine) {
+        setIsWorthBelow(true);
       }
     },
-    [heroStep.lineHeight, isFitted, onWrap, step],
+    [heroStep.lineHeight, isFitted, isWorthOnLine, onWrap, step, wrapLimit],
   );
   const rowText =
-    row.kind === 'transfer' ? `${row.amount} ${row.symbol}` : row.text;
+    row.kind === 'transfer'
+      ? `${row.amount} ${row.symbol} ${row.fiatValue ?? ''}`
+      : row.text;
   useLayoutEffect(() => {
     readHeroAmountHeight(amountRef.current, fitToHeight);
   }, [fitToHeight, rowText]);
@@ -306,13 +318,28 @@ function HistoryHeroRow({
               >
                 {row.amount}
               </NumberSizeableTextWrapper>
+              {/* Its worth follows on the line, a space of the amount's size after it, small and subdued. */}
+              {isWorthOnLine ? (
+                <>
+                  {' '}
+                  <NumberSizeableTextWrapper
+                    hideValue
+                    size="$bodyLg"
+                    color="$textSubdued"
+                    formatter="value"
+                    formatterOptions={{ currency: currencySymbol }}
+                  >
+                    {row.fiatValue}
+                  </NumberSizeableTextWrapper>
+                </>
+              ) : null}
             </SizableText>
           )}
         </YStack>
-        {row.kind === 'transfer' && row.fiatValue ? (
+        {row.kind === 'transfer' && row.fiatValue && isWorthBelow ? (
           <NumberSizeableTextWrapper
             hideValue
-            size="$bodyMd"
+            size="$bodyLg"
             color="$textSubdued"
             formatter="value"
             formatterOptions={{ currency: currencySymbol }}
@@ -325,8 +352,8 @@ function HistoryHeroRow({
   );
 }
 
-// What moved, as the confirm page's result: all the amounts step down together until each fits one line (one amount
-// 40, 32, 28; several 28, 24, 20; a Bitcoin amount often needs it), and history adds each one's fiat value under it.
+// What moved, as the confirm page's result: all the amounts step down together until each fits one line with its fiat
+// value (one amount 40, 32, 28; several 28, 24, 20; a Bitcoin amount often needs it).
 function HistoryHero({
   hero,
   networkId,
