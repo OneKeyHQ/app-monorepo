@@ -1,10 +1,15 @@
 import {
   buildPerpsFloatingChartInstrument,
   getPerpsFloatingChartInterval,
+  startPerpsFloatingChartOnInterval,
 } from './perpsFloatingChartInstrument';
 
 let mockStoredInterval: string | undefined;
 let mockPanelInterval: string | undefined;
+const mockSetObject = jest.fn<
+  Promise<void>,
+  [string, Record<string, { interval: string }>]
+>(async () => undefined);
 
 // The interval both chart modes remember for Perps, and one a split view's
 // extra panel remembers.
@@ -28,12 +33,15 @@ jest.mock('@onekeyhq/shared/src/storage/appStorage', () => ({
             }
           : {}),
       }),
+      setObject: (...args: Parameters<typeof mockSetObject>) =>
+        mockSetObject(...args),
     },
   },
 }));
 
 describe('perps floating chart instrument', () => {
   beforeEach(() => {
+    jest.clearAllMocks();
     mockStoredInterval = undefined;
     mockPanelInterval = undefined;
   });
@@ -133,6 +141,39 @@ describe('perps floating chart instrument', () => {
     mockStoredInterval = '15';
     expect(build('tradingView')).toBe('15m');
     expect(build('native')).toBe('15m');
+  });
+
+  it('starts the chart of the web window on the interval of the chart it opens from', () => {
+    const savedIntervals = () =>
+      mockSetObject.mock.calls.map(
+        ([, intervals]) => intervals['perps:panel:floating']?.interval,
+      );
+    mockStoredInterval = '15';
+    mockPanelInterval = '240';
+    startPerpsFloatingChartOnInterval({ chartMode: 'native', coin: 'BTC' });
+    startPerpsFloatingChartOnInterval({
+      chartMode: 'native',
+      coin: 'BTC',
+      panelId: 'panel-2',
+    });
+    // The page's own intervals stay as they are.
+    expect(mockSetObject.mock.calls[0][1]).toMatchObject({
+      perps: { interval: '15' },
+      'perps:panel:panel-2': { interval: '240' },
+    });
+    expect(savedIntervals()).toEqual(['15', '240']);
+
+    // Left on 3m in TradingView, which the window's own chart does not have.
+    mockSetObject.mockClear();
+    mockStoredInterval = '3';
+    startPerpsFloatingChartOnInterval({
+      chartMode: 'tradingView',
+      coin: 'BTC',
+    });
+    expect(mockSetObject).not.toHaveBeenCalled();
+    // The Original chart shows its default meanwhile.
+    startPerpsFloatingChartOnInterval({ chartMode: 'native', coin: 'BTC' });
+    expect(savedIntervals()).toEqual(['60']);
   });
 
   it('shows the interval of the split view panel it is in', () => {

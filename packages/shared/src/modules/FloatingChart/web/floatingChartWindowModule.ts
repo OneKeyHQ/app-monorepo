@@ -1,7 +1,6 @@
 import { OneKeyLocalError } from '../../../errors';
 import { travelModeManager } from '../../../travelMode';
 
-import type { IFloatingChartWindowController } from './floatingChartWindow';
 import type {
   IFloatingChartAppearance,
   IFloatingChartInstrument,
@@ -13,26 +12,26 @@ const CLOSED_STATE: IFloatingChartState = { isOpen: false };
 
 interface ISession {
   chartWindow: Window;
-  instrument: IFloatingChartInstrument;
-  appearance: IFloatingChartAppearance;
-  controller?: IFloatingChartWindowController;
   isEnded: boolean;
-  /** The window shows what the app's page draws, which ends with the page. */
+  /** The window shows what the app's page renders, which ends with the page. */
   closeWithPage: () => void;
 }
 
 /**
- * A floating chart the app draws into a window of its own page, which the
- * platform keeps above other windows and apps. It gets its candles from the
- * exchange, as the iOS and Android windows do.
+ * A floating chart in a window of the app's own page, which the platform keeps
+ * above other windows and apps. The module opens the window; the app renders
+ * its chart into it, toolbar and all, as it does on its pages.
  */
 export function createFloatingChartWindowModule({
   isAvailable,
   requestWindow,
+  titleBarShowsTitle,
 }: {
   isAvailable: () => boolean;
   /** Opens an empty window. Called first, while the press is the user's. */
   requestWindow: () => Promise<Window>;
+  /** Whether the window's title bar shows its page title. */
+  titleBarShowsTitle: boolean;
 }): IFloatingChartModule {
   let state = CLOSED_STATE;
   let session: ISession | undefined;
@@ -44,10 +43,22 @@ export function createFloatingChartWindowModule({
     stateListeners.forEach((listener) => listener());
   };
 
+  const show = (current: ISession, instrument: IFloatingChartInstrument) => {
+    current.chartWindow.document.title = instrument.title;
+    setState({
+      isOpen: true,
+      coin: instrument.coin,
+      host: {
+        window: current.chartWindow,
+        title: instrument.title,
+        titleBarShowsTitle,
+      },
+    });
+  };
+
   const end = (ended: ISession) => {
     if (ended.isEnded) return;
     ended.isEnded = true;
-    ended.controller?.dispose();
     globalThis.removeEventListener('pagehide', ended.closeWithPage);
     if (session === ended) {
       session = undefined;
@@ -62,8 +73,6 @@ export function createFloatingChartWindowModule({
     const chartWindow = await requestWindow();
     const current: ISession = {
       chartWindow,
-      instrument,
-      appearance,
       isEnded: false,
       closeWithPage: () => chartWindow.close(),
     };
@@ -73,24 +82,15 @@ export function createFloatingChartWindowModule({
       once: true,
     });
     globalThis.addEventListener('pagehide', current.closeWithPage);
-    // In the app's look at once, while the drawing loads.
-    chartWindow.document.body.style.background = appearance.colors.background;
-    try {
-      // Loaded once a window is open, so the app does not carry it at startup.
-      const { mountFloatingChartWindow } =
-        await import('./floatingChartWindow');
-      if (current.isEnded) return;
-      current.controller = mountFloatingChartWindow(chartWindow, {
-        instrument: current.instrument,
-        appearance: current.appearance,
-      });
-    } catch (error) {
-      // An empty window shows nothing; the next press tries again.
-      chartWindow.close();
-      end(current);
-      throw error;
-    }
-    setState({ isOpen: true, coin: current.instrument.coin });
+    const { documentElement, body } = chartWindow.document;
+    documentElement.lang = appearance.locale;
+    documentElement.style.height = '100%';
+    body.style.margin = '0';
+    body.style.height = '100%';
+    body.style.overflow = 'hidden';
+    // In the app's look at once, while the chart loads.
+    body.style.background = appearance.colors.background;
+    show(current, instrument);
   };
 
   const floatingChart: IFloatingChartModule = {
@@ -109,10 +109,7 @@ export function createFloatingChartWindowModule({
         await opening.catch(() => undefined);
       }
       if (session && !session.isEnded) {
-        session.instrument = instrument;
-        session.appearance = appearance;
-        session.controller?.show({ instrument, appearance });
-        setState({ isOpen: true, coin: instrument.coin });
+        show(session, instrument);
         return;
       }
       opening = openWindow(instrument, appearance);
@@ -122,14 +119,8 @@ export function createFloatingChartWindowModule({
         opening = undefined;
       }
     },
-    async update(appearance) {
-      if (!session || session.isEnded) return;
-      session.appearance = appearance;
-      session.controller?.show({
-        instrument: session.instrument,
-        appearance,
-      });
-    },
+    // The app renders the window's chart in its own current look.
+    update: async () => undefined,
     async close() {
       const current = session;
       if (!current) return;

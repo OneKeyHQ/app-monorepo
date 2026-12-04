@@ -1592,14 +1592,40 @@ function getDataState({
   };
 }
 
+/**
+ * Whether the chart is on screen. One in another window of the app's page,
+ * such as a floating one, follows that window: it stays on screen while the
+ * app itself is in the background.
+ */
+function getChartVisibilityState(hostDocument: Document | undefined) {
+  return hostDocument
+    ? hostDocument.visibilityState === 'visible'
+    : getCurrentVisibilityState();
+}
+
+function onChartVisibilityStateChange(
+  hostDocument: Document | undefined,
+  callback: (visible: boolean) => void,
+) {
+  if (!hostDocument) return onVisibilityStateChange(callback);
+  const handleChange = () =>
+    callback(hostDocument.visibilityState === 'visible');
+  hostDocument.addEventListener('visibilitychange', handleChange);
+  return () =>
+    hostDocument.removeEventListener('visibilitychange', handleChange);
+}
+
 export function useTradingViewNativeKLine({
   active = true,
+  hostDocument,
   onRealtimePoint,
   panelId,
   source,
   storageNamespace,
 }: {
   active?: boolean;
+  /** The document that shows the chart, when it is not the app's own. */
+  hostDocument?: Document;
   onRealtimePoint?: (point: IMarketTokenKLineDataPoint) => void;
   /** Split-view panel whose interval is remembered separately. */
   panelId?: string;
@@ -2012,7 +2038,7 @@ export function useTradingViewNativeKLine({
     setHistoryBoundaryAvailableTimeRange,
   ] = useState<IHistoryBoundaryAvailableTimeRange | null>(null);
   const [isAppVisible, setIsAppVisible] = useState(() =>
-    getCurrentVisibilityState(),
+    getChartVisibilityState(hostDocument),
   );
   const isVisible = active && isAppVisible;
   const isVisibleRef = useRef(isVisible);
@@ -2078,14 +2104,14 @@ export function useTradingViewNativeKLine({
   }, [intervalStorageNamespace, restoredActiveInterval]);
 
   useEffect(() => {
-    const currentVisibility = getCurrentVisibilityState();
+    const currentVisibility = getChartVisibilityState(hostDocument);
     emitTradingViewNativeDebugEvent({
       details: { visible: currentVisibility },
       name: 'visibility.initial',
     });
     isAppVisibleRef.current = currentVisibility;
     setIsAppVisible(currentVisibility);
-    return onVisibilityStateChange((nextVisibility) => {
+    return onChartVisibilityStateChange(hostDocument, (nextVisibility) => {
       const wasVisible = isAppVisibleRef.current;
       emitTradingViewNativeDebugEvent({
         details: { from: wasVisible, to: nextVisibility },
@@ -2094,7 +2120,7 @@ export function useTradingViewNativeKLine({
       isAppVisibleRef.current = nextVisibility;
       setIsAppVisible(nextVisibility);
     });
-  }, []);
+  }, [hostDocument]);
 
   useEffect(() => {
     if (!isVisibleRef.current && isVisible) {

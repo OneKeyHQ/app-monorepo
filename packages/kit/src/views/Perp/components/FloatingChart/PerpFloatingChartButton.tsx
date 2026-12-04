@@ -14,7 +14,10 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { useActiveTradeDisplay } from '../../hooks/useActiveTradeDisplay';
 import { PerpTestIDs } from '../../testIDs';
 
-import { buildPerpsFloatingChartInstrument } from './perpsFloatingChartInstrument';
+import {
+  buildPerpsFloatingChartInstrument,
+  startPerpsFloatingChartOnInterval,
+} from './perpsFloatingChartInstrument';
 import { usePerpsFloatingChartAppearance } from './usePerpsFloatingChartAppearance';
 
 function SupportedPerpFloatingChartButton() {
@@ -42,6 +45,10 @@ function SupportedPerpFloatingChartButton() {
         !(await floatingChart.requestPermission())
       ) {
         return;
+      }
+      // The web's and the desktop app's window shows the app's own chart.
+      if (!platformEnv.isNative) {
+        startPerpsFloatingChartOnInterval({ chartMode, coin, panelId });
       }
       await floatingChart.open(
         buildPerpsFloatingChartInstrument({

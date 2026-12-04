@@ -9,6 +9,7 @@ import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import type {
   IFloatingChartAppearance,
+  IFloatingChartHost,
   IFloatingChartState,
 } from '@onekeyhq/shared/src/modules/FloatingChart/types';
 
@@ -16,9 +17,11 @@ let mockState: IFloatingChartState = { isOpen: false };
 let mockAppearance = { locale: 'en' } as IFloatingChartAppearance;
 let mockIsSplitDetailActive = false;
 let mockSyncLoadFails = false;
+let mockWindowLoadFails = false;
 let mockRestore: ((coin: string) => void) | undefined;
 const mockStateListeners = new Set<() => void>();
 const mockUpdate = jest.fn(async (_value: IFloatingChartAppearance) => {});
+const mockClose = jest.fn(async () => {});
 const mockOpenPerpsChartPage = jest.fn<
   Promise<void>,
   [{ coin: string; getIsSplitDetailActive: () => boolean }]
@@ -64,6 +67,22 @@ jest.mock(
     };
   },
 );
+jest.mock(
+  '../../../views/Perp/components/FloatingChart/PerpsFloatingChartWindow',
+  () => ({
+    get PerpsFloatingChartWindow() {
+      // As a chunk that fails to load.
+      if (mockWindowLoadFails) {
+        throw new OneKeyLocalError('Loading chunk failed');
+      }
+      return ({ coin, host }: { coin: string; host: IFloatingChartHost }) => (
+        <span>
+          chart of {coin} as {host.title}
+        </span>
+      );
+    },
+  }),
+);
 jest.mock('@onekeyhq/shared/src/modules/FloatingChart', () => ({
   __esModule: true,
   default: {
@@ -79,6 +98,7 @@ jest.mock('@onekeyhq/shared/src/modules/FloatingChart', () => ({
       };
     },
     update: (value: IFloatingChartAppearance) => mockUpdate(value),
+    close: () => mockClose(),
   },
 }));
 jest.mock(
@@ -104,6 +124,7 @@ describe('floating chart root container', () => {
     mockAppearance = { locale: 'en' } as IFloatingChartAppearance;
     mockIsSplitDetailActive = false;
     mockSyncLoadFails = false;
+    mockWindowLoadFails = false;
   });
   afterEach(cleanup);
 
@@ -123,6 +144,67 @@ describe('floating chart root container', () => {
     mockAppearance = { locale: 'ja' } as IFloatingChartAppearance;
     rerender(<PerpsFloatingChartContainer />);
     expect(mockUpdate).toHaveBeenCalledTimes(2);
+  });
+
+  it('renders the chart for a window of the app page', async () => {
+    const host = {
+      window: {} as Window,
+      title: 'BTC-USDC',
+      titleBarShowsTitle: false,
+    };
+    const { container } = render(<PerpsFloatingChartContainer />);
+    setState({ isOpen: true, coin: 'BTC', host });
+    await waitFor(() =>
+      expect(container.textContent).toBe('chart of BTC as BTC-USDC'),
+    );
+    // The chart is the app's, in its look already.
+    expect(mockUpdate).not.toHaveBeenCalled();
+
+    // The window moves to another token.
+    setState({
+      isOpen: true,
+      coin: 'ETH',
+      host: { ...host, title: 'ETH-USDC' },
+    });
+    expect(container.textContent).toBe('chart of ETH as ETH-USDC');
+
+    setState({ isOpen: false });
+    expect(container.textContent).toBe('');
+    expect(mockClose).not.toHaveBeenCalled();
+  });
+
+  it('closes a window it cannot render the chart into', async () => {
+    const consoleError = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined);
+    try {
+      mockWindowLoadFails = true;
+      const host = {
+        window: {} as Window,
+        title: 'BTC-USDC',
+        titleBarShowsTitle: false,
+      };
+      const { container } = render(
+        <>
+          <PerpsFloatingChartContainer />
+          <span>app</span>
+        </>,
+      );
+      setState({ isOpen: true, coin: 'BTC', host });
+      await waitFor(() => expect(mockClose).toHaveBeenCalledTimes(1));
+      expect(container.textContent).toBe('app');
+
+      // The next window loads the chart again.
+      setState({ isOpen: false });
+      mockWindowLoadFails = false;
+      setState({ isOpen: true, coin: 'BTC', host });
+      await waitFor(() =>
+        expect(container.textContent).toBe('chart of BTC as BTC-USDCapp'),
+      );
+      expect(mockClose).toHaveBeenCalledTimes(1);
+    } finally {
+      consoleError.mockRestore();
+    }
   });
 
   it('opens the chart page when the user returns from the window', async () => {

@@ -1,13 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { ComponentProps, PropsWithChildren } from 'react';
 
-import {
-  OverlayView,
-  overlayStore,
-} from '@onekeyfe/react-native-native-overlay';
+import { overlayStore } from '@onekeyfe/react-native-native-overlay';
 import { Platform, useWindowDimensions } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
+import { useHostDocument } from '@onekeyhq/shared/src/hostDocument';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { useSafeAreaFrame, useSafeAreaInsets } from '../../hooks/useLayout';
@@ -15,6 +13,7 @@ import { OVERLAY_SHEET_MAX_WIDTH } from '../../hooks/useOverlayWidthClass';
 import { useTheme } from '../../hooks/useStyle';
 import { ScrollView } from '../../layouts/ScrollView';
 import { ThemeableStack } from '../../primitives';
+import { HostedOverlayView as OverlayView } from '../../shared/HostedOverlayView';
 
 import { DialogSheetPresentationContext } from './context';
 
@@ -32,6 +31,12 @@ const SHEET_CORNER_RADIUS = 24;
 const CENTER_SIDE_GUTTER = 20;
 const CENTER_THEME_DARK = { outlineColor: '$neutral5' } as const;
 const CENTER_CARD_STYLE = { outlineStyle: 'solid' } as const;
+// Another window of the page, e.g. a floating one, has a size of its own and
+// is small: the card may fill it.
+const HOSTED_CENTER_CARD_PROPS = {
+  maxWidth: '100%',
+  maxHeight: '100%',
+} as const;
 const GESTURE_ROOT_FIT_STYLE = { flexGrow: 0, flexShrink: 1 } as const;
 // The overlay's default sheet cap, passed explicitly so content can fit it.
 const NATIVE_SHEET_MAX_HEIGHT_RATIO = 0.92;
@@ -130,6 +135,7 @@ export function OverlayDialogPresentation({
   }, [open, onVisible, page, notifyVisible]);
 
   const theme = useTheme();
+  const hostDocument = useHostDocument();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const { width: contentWidth } = useSafeAreaFrame();
   const { bottom: safeAreaBottom } = useSafeAreaInsets();
@@ -299,6 +305,7 @@ export function OverlayDialogPresentation({
           $theme-dark={CENTER_THEME_DARK}
           style={CENTER_CARD_STYLE}
           {...cardProps}
+          {...(hostDocument ? HOSTED_CENTER_CARD_PROPS : undefined)}
         >
           {needsGestureRoot ? (
             <GestureHandlerRootView style={GESTURE_ROOT_FIT_STYLE}>

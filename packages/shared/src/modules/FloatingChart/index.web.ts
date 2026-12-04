@@ -11,10 +11,10 @@ interface IDocumentPictureInPicture {
 }
 
 /**
- * The window's size at first, in the chart's proportions: Chrome makes the
- * window at least 240 wide.
+ * The window's size at first: room for the chart's controls in one row. The
+ * browser keeps the size the user gives the window afterwards.
  */
-const INITIAL_WINDOW_SIZE = { width: 240, height: 367 };
+const INITIAL_WINDOW_SIZE = { width: 640, height: 540 };
 
 function getPictureInPicture(): IDocumentPictureInPicture | undefined {
   return (
@@ -37,6 +37,9 @@ const floatingChart = createFloatingChartWindowModule({
     }
     return pictureInPicture.requestWindow(INITIAL_WINDOW_SIZE);
   },
+  // The browser's title bar shows the site's address, so that no page can
+  // pass for another site.
+  titleBarShowsTitle: false,
 });
 
 export default floatingChart;

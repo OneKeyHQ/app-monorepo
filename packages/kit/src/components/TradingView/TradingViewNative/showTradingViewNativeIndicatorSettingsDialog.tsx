@@ -19,6 +19,7 @@ import type { ITradingViewSettingsDialogRef } from '../TradingViewChartControls/
 
 export function showTradingViewNativeIndicatorSettingsDialog({
   displayMode = 'full',
+  hostDocument,
   initialIndicatorId,
   intl,
   onConfirm,
@@ -26,6 +27,8 @@ export function showTradingViewNativeIndicatorSettingsDialog({
   value,
 }: {
   displayMode?: 'focused' | 'full';
+  /** The chart's document when that is not the app's own. */
+  hostDocument?: Document;
   initialIndicatorId?: ITradingViewNativeAnyIndicator;
   intl: IIndicatorSettingsIntl;
   onConfirm: (
@@ -74,6 +77,7 @@ export function showTradingViewNativeIndicatorSettingsDialog({
   const dialogInstance = Dialog.show(
     isFocused
       ? {
+          hostDocument,
           title: value.indicators.find(
             (indicator) => indicator.id === initialIndicatorId,
           )?.title,
@@ -93,7 +97,7 @@ export function showTradingViewNativeIndicatorSettingsDialog({
           },
           renderContent: renderContent(),
         }
-      : { dialogContainer: ({ ref }) => renderContent(ref) },
+      : { hostDocument, dialogContainer: ({ ref }) => renderContent(ref) },
   );
   dialogInstanceRef.current = dialogInstance;
 

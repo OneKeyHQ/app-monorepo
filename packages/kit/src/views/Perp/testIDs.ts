@@ -152,6 +152,10 @@ export const PerpTestIDs = {
 
   // -- Floating chart --
   FloatingChartButton: 'perp-floating-chart-button',
+  // In the floating window's document on the web and the desktop app.
+  FloatingChartWindow: 'perp-floating-chart-window',
+  FloatingChartWindowTitle: 'perp-floating-chart-window-title',
+  FloatingChartWindowChart: 'perp-floating-chart-window-chart',
 
   // -- Portfolio --
   PortfolioButton: 'perp-portfolio-button',

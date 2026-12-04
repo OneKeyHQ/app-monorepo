@@ -30,6 +30,10 @@ describe('floating chart on desktop', () => {
     expect(mockOptions?.isAvailable()).toBe(true);
   });
 
+  it('names the instrument in the title bar of the window', () => {
+    expect(mockOptions?.titleBarShowsTitle).toBe(true);
+  });
+
   it('opens the window the app main process keeps on top', async () => {
     const chartWindow = {} as Window;
     const mockOpen = jest.fn(() => chartWindow as Window | null);
@@ -38,7 +42,7 @@ describe('floating chart on desktop', () => {
     expect(mockOpen).toHaveBeenCalledWith(
       'about:blank',
       'onekey-floating-chart',
-      'width=240,height=367',
+      'width=640,height=540',
     );
 
     // An app that does not allow it.

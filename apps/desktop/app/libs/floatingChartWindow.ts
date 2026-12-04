@@ -17,8 +17,8 @@ const EDGE_MARGIN = 24;
 let lastBounds: Rectangle | undefined;
 
 /**
- * The Perps floating chart: an empty window of the app's page, which draws
- * the chart into it (see FloatingChart/index.desktop.ts).
+ * The Perps floating chart: an empty window of the app's page, which renders
+ * its chart into it (see FloatingChart/index.desktop.ts).
  */
 export function isFloatingChartWindowRequest({
   url,
@@ -36,6 +36,8 @@ export function getFloatingChartWindowOptions(): BrowserWindowConstructorOptions
   return {
     width: FLOATING_CHART_DESKTOP_WINDOW.width,
     height: FLOATING_CHART_DESKTOP_WINDOW.height,
+    minWidth: FLOATING_CHART_DESKTOP_WINDOW.minWidth,
+    minHeight: FLOATING_CHART_DESKTOP_WINDOW.minHeight,
     useContentSize: true,
     // Shown once it is in place.
     show: false,
@@ -68,7 +70,7 @@ function isOnScreen(bounds: Rectangle) {
 
 /**
  * Keeps the window above the others and closes it with the app's page, whose
- * drawing it shows. Only the page itself may open it, not a frame it embeds.
+ * chart it shows. Only the page itself may open it, not a frame it embeds.
  */
 export function setupFloatingChartWindow(
   chartWindow: BrowserWindow,
@@ -80,9 +82,6 @@ export function setupFloatingChartWindow(
   }
   chartWindow.removeMenu();
   chartWindow.setAlwaysOnTop(true, 'floating');
-  chartWindow.setAspectRatio(
-    FLOATING_CHART_DESKTOP_WINDOW.width / FLOATING_CHART_DESKTOP_WINDOW.height,
-  );
   chartWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   const blockNavigation = (event: Electron.Event) => event.preventDefault();
   chartWindow.webContents.on('will-navigate', blockNavigation);

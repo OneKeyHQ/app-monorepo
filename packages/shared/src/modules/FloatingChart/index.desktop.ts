@@ -4,9 +4,9 @@ import { FLOATING_CHART_DESKTOP_WINDOW } from './desktopWindow';
 import { createFloatingChartWindowModule } from './web/floatingChartWindowModule';
 
 /**
- * The desktop app's floating chart: a window of the app's page that the app's
- * main process keeps above other windows and apps. Electron opens no Document
- * Picture-in-Picture window.
+ * The desktop app's floating chart: an empty window of the app's page that the
+ * app's main process keeps above other windows and apps. Electron opens no
+ * Document Picture-in-Picture window.
  */
 const floatingChart = createFloatingChartWindowModule({
   // Declared by the installed app, which a newer page can run on.
@@ -23,6 +23,8 @@ const floatingChart = createFloatingChartWindowModule({
     }
     return chartWindow;
   },
+  // The window's native title bar shows its page title.
+  titleBarShowsTitle: true,
 });
 
 export default floatingChart;

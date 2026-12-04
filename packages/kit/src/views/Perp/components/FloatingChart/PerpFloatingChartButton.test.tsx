@@ -26,6 +26,10 @@ const mockOpen = jest.fn<
 const mockClose = jest.fn(async () => undefined);
 const mockToastError = jest.fn<void, [unknown]>();
 const mockAppearance = { locale: 'en' };
+const mockSaveInterval = jest.fn<
+  Promise<void>,
+  [{ interval: string; namespace: string }]
+>(async () => undefined);
 let mockChartMode: 'native' | 'tradingView' | undefined;
 
 jest.mock('react-intl', () => {
@@ -101,6 +105,9 @@ jest.mock(
     // The Original chart has no 3m; the extra panel is on 4H.
     readTradingViewNativeActiveInterval: (namespace: string) =>
       namespace === 'perps:panel:panel-2' ? '240' : '15',
+    saveTradingViewNativeActiveInterval: (
+      ...args: Parameters<typeof mockSaveInterval>
+    ) => mockSaveInterval(...args),
   }),
 );
 
@@ -173,6 +180,38 @@ describe('floating chart button', () => {
       label: '4H',
       source: '4h',
     });
+  });
+
+  it('starts the chart of the window on the interval of the chart it opens from', async () => {
+    // Before the window opens, whose chart reads it as it mounts.
+    mockOpen.mockImplementationOnce(async () => {
+      expect(mockSaveInterval).toHaveBeenCalledTimes(1);
+    });
+    const { getByRole, rerender } = render(<PerpFloatingChartButton />);
+    await press(getByRole('button'));
+    expect(mockSaveInterval).toHaveBeenLastCalledWith({
+      interval: '15',
+      namespace: 'perps:panel:floating',
+    });
+
+    rerender(
+      <TradingViewNativeMultiChartPanelContext.Provider value={extraPanel}>
+        <PerpFloatingChartButton />
+      </TradingViewNativeMultiChartPanelContext.Provider>,
+    );
+    await press(getByRole('button'));
+    expect(mockSaveInterval).toHaveBeenLastCalledWith({
+      interval: '240',
+      namespace: 'perps:panel:floating',
+    });
+  });
+
+  it('leaves the chart of the window on its interval when only TradingView has the one shown', async () => {
+    mockChartMode = 'tradingView';
+    const { getByRole } = render(<PerpFloatingChartButton />);
+    await press(getByRole('button'));
+    expect(mockOpen).toHaveBeenCalledTimes(1);
+    expect(mockSaveInterval).not.toHaveBeenCalled();
   });
 
   it('names a spot pair as it trades', async () => {

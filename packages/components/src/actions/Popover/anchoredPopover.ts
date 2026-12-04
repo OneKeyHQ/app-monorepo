@@ -244,9 +244,15 @@ export function useOutsidePress({
       }
       onOutsidePressRef.current();
     };
-    document.addEventListener('pointerdown', onPointerDown, true);
+    // The app also renders into other windows of its page, where the press
+    // happens in the trigger's document.
+    const ownerDocument =
+      (triggerRef.current as HTMLElement | null)?.ownerDocument ??
+      panelRef.current?.ownerDocument ??
+      document;
+    ownerDocument.addEventListener('pointerdown', onPointerDown, true);
     return () => {
-      document.removeEventListener('pointerdown', onPointerDown, true);
+      ownerDocument.removeEventListener('pointerdown', onPointerDown, true);
     };
   }, [enabled, panelRef, triggerRef]);
 }
