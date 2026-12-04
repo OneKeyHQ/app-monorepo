@@ -2302,16 +2302,48 @@ class ServiceAppUpdate extends ServiceBase {
       return { allowed: false, recalled: true };
     }
 
+    const current = await appUpdatePersistAtom.get();
+    const isSameVersion = latest.version === expectedVersion;
+    const isStrategyChanged =
+      latest.updateStrategy !== undefined &&
+      latest.updateStrategy !== current.updateStrategy;
+    if (!isSameVersion || (!options?.isManualCheck && isStrategyChanged)) {
+      // Target version or background strategy changed: abort this download and
+      // let the normal release transition publish the new target with its own
+      // updateStrategy so optional updates never bypass user confirmation.
+      await appUpdatePersistAtom.set((prev) =>
+        matchesTarget(prev)
+          ? {
+              ...prev,
+              status:
+                prev.status === EAppUpdateStatus.downloadPackage
+                  ? EAppUpdateStatus.notify
+                  : prev.status,
+              ...(isSameVersion && latest.updateStrategy !== undefined
+                ? { updateStrategy: latest.updateStrategy }
+                : null),
+              updateAt: Date.now(),
+            }
+          : prev,
+      );
+      await this.fetchAppUpdateInfo(true, {
+        isManualCheck: options?.isManualCheck,
+      }).catch(() => undefined);
+      return { allowed: false };
+    }
+
     await appUpdatePersistAtom.set((prev) =>
       matchesTarget(prev)
         ? {
             ...prev,
-            latestVersion: latest.version || prev.latestVersion,
             downloadUrl: latest.downloadUrl || undefined,
             fileSize: latest.fileSize,
             sha256: latest.sha256 || undefined,
             sha512: latest.sha512 || undefined,
             storeUrl: latest.storeUrl || undefined,
+            ...(latest.updateStrategy !== undefined
+              ? { updateStrategy: latest.updateStrategy }
+              : null),
             changeLog: latest.changeLog || prev.changeLog,
             summary: latest.summary ?? prev.summary,
             updateAt: Date.now(),

@@ -6735,6 +6735,70 @@ describe('update self-healing and startup self-check', () => {
     expect(atomValue.fileSize).toBe(4096);
   });
 
+  test('verifyDesktopAppShellBeforeDownload aborts silent download when superseded by newer optional release or strategy downgrade', async () => {
+    Object.assign(platformEnv, { isDesktop: true });
+    const newerSha512 = `${'C'.repeat(86)}==`;
+    resetAtom({
+      latestVersion: '2.0.0',
+      status: EAppUpdateStatus.downloadPackage,
+      updateStrategy: EUpdateStrategy.silent,
+      downloadUrl: 'https://cdn.onekey.so/app-2.0.0.exe',
+      sha512: `${'A'.repeat(86)}==`,
+    });
+    jest.spyOn(service, 'isNeedSyncAppUpdateInfo').mockResolvedValue(true);
+    jest.spyOn(service, 'fetchConfig').mockResolvedValueOnce({
+      version: '2.1.0',
+      updateStrategy: EUpdateStrategy.manual,
+      downloadUrl: 'https://cdn.onekey.so/app-2.1.0.exe',
+      sha512: newerSha512,
+    });
+    jest.spyOn(service, 'getAppLatestInfo').mockResolvedValueOnce({
+      version: '2.1.0',
+      updateStrategy: EUpdateStrategy.manual,
+      downloadUrl: 'https://cdn.onekey.so/app-2.1.0.exe',
+      sha512: newerSha512,
+    });
+
+    const superseded = await service.verifyDesktopAppShellBeforeDownload({
+      latestVersion: '2.0.0',
+      isManualCheck: false,
+    });
+    expect(superseded).toEqual({ allowed: false });
+    expect(atomValue.latestVersion).toBe('2.1.0');
+    expect(atomValue.updateStrategy).toBe(EUpdateStrategy.manual);
+    expect(atomValue.status).toBe(EAppUpdateStatus.notify);
+
+    // Same version downgraded from silent to manual during background check
+    resetAtom({
+      latestVersion: '2.1.0',
+      status: EAppUpdateStatus.downloadPackage,
+      updateStrategy: EUpdateStrategy.silent,
+      downloadUrl: 'https://cdn.onekey.so/app-2.1.0.exe',
+      sha512: newerSha512,
+    });
+    jest.spyOn(service, 'fetchConfig').mockResolvedValueOnce({
+      version: '2.1.0',
+      updateStrategy: EUpdateStrategy.manual,
+      downloadUrl: 'https://cdn.onekey.so/app-2.1.0.exe',
+      sha512: newerSha512,
+    });
+    jest.spyOn(service, 'getAppLatestInfo').mockResolvedValueOnce({
+      version: '2.1.0',
+      updateStrategy: EUpdateStrategy.manual,
+      downloadUrl: 'https://cdn.onekey.so/app-2.1.0.exe',
+      sha512: newerSha512,
+    });
+
+    const strategyDowngraded =
+      await service.verifyDesktopAppShellBeforeDownload({
+        latestVersion: '2.1.0',
+        isManualCheck: false,
+      });
+    expect(strategyDowngraded).toEqual({ allowed: false });
+    expect(atomValue.updateStrategy).toBe(EUpdateStrategy.manual);
+    expect(atomValue.status).toBe(EAppUpdateStatus.notify);
+  });
+
   test('fetchConfig caches desktop runtime arch IPC lookup within the same process', async () => {
     Object.assign(platformEnv, { isDesktop: true });
     const getRuntimeArch = jest.fn().mockResolvedValue('arm64');
