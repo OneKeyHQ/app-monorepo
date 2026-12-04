@@ -30,6 +30,7 @@ import { LazyTooltip } from '@onekeyhq/components/src/actions/LazyTooltip';
 import type { ITooltipRef } from '@onekeyhq/components/src/actions/Tooltip';
 import useFormatDate from '@onekeyhq/kit/src/hooks/useFormatDate';
 import { useUSMarketStatus } from '@onekeyhq/kit/src/hooks/useUSMarketStatus';
+import { useUSMarketTradingHours } from '@onekeyhq/kit/src/hooks/useUSMarketTradingHours';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
@@ -402,11 +403,15 @@ const STOCK_MARKET_STATUS_CHIPS: Record<
 export function USStockMarketStatusIcon() {
   const intl = useIntl();
   const status = useUSMarketStatus();
-  if (!status || status.unavailable) return null;
+  const { tradingHours: marketTradingHours } = useUSMarketTradingHours();
+  if (!marketTradingHours && (!status || status.unavailable)) return null;
   const variant = resolveUSMarketStatusVariant({
     isUSListing: true,
-    isOpen: status.open,
+    isOpen: marketTradingHours
+      ? marketTradingHours.activeRow !== 'closed'
+      : status?.open,
     status,
+    marketTradingHours,
   });
   if (!variant) return null;
   const chip = STOCK_MARKET_STATUS_CHIPS[variant];
@@ -452,6 +457,11 @@ function useStockTokenStatus(
 ): IResolvedStockTokenStatus | undefined {
   const intl = useIntl();
   const rawTradingHours = tokenTrading?.tradingHours;
+  const { tradingHours: marketTradingHours } = useUSMarketTradingHours({
+    enabled:
+      Boolean(rawTradingHours) &&
+      !isAlwaysOpenTradingDays(rawTradingHours?.days),
+  });
   const isStale = Boolean(tokenTrading?.isStale);
   // A failed refresh keeps the cached token, but not its live fields: the
   // schedule still holds, while the open flag and next open fall back to the
@@ -479,8 +489,9 @@ function useStockTokenStatus(
         tradingHours,
         isTradingDisabled,
         status: marketStatus,
+        marketTradingHours,
       }),
-    [isTradingDisabled, marketStatus, tradingHours],
+    [isTradingDisabled, marketStatus, tradingHours, marketTradingHours],
   );
   if (!tokenTrading || !tradingHours || !variant) {
     return undefined;
@@ -559,10 +570,10 @@ const StockIsOpenBadge = memo(
   }) => {
     const intl = useIntl();
     const { isUSListing, isOpen, isPaused, description } = stock;
-    // Every isOpen === true resolution (paused or not) may need the backend
-    // status — the 60s poll is also what re-runs the memo below, unfreezing
-    // gap-transient variants once the gap ends. Other isOpen values resolve
-    // clock-free (Closed / Halted / no chip), so skip the fetch for them.
+    const { tradingHours: marketTradingHours } = useUSMarketTradingHours({
+      enabled: !tokenStatus && isUSListing !== false,
+    });
+    // Keep live status as a fallback while the configured windows are unavailable.
     const marketStatus = useUSMarketStatus({
       enabled: !tokenStatus && isOpen === true && isUSListing !== false,
     });
@@ -577,8 +588,16 @@ const StockIsOpenBadge = memo(
               isOpen,
               isPaused,
               status: marketStatus,
+              marketTradingHours,
             }),
-      [isUSListing, isOpen, isPaused, marketStatus, tokenStatus],
+      [
+        isUSListing,
+        isOpen,
+        isPaused,
+        marketStatus,
+        tokenStatus,
+        marketTradingHours,
+      ],
     );
     const variant = tokenStatus ? tokenStatus.variant : marketVariant;
 
@@ -652,13 +671,24 @@ const StockIsOpenBadge = memo(
       [],
     );
 
+    let nextOpenTime = stock.nextOpenTime;
+    if (tokenStatus) nextOpenTime = tokenStatus.nextOpenTime;
+    else if (
+      marketTradingHours?.activeRow === 'closed' &&
+      marketTradingHours.closedEndInstant
+    ) {
+      nextOpenTime = new Date(
+        marketTradingHours.closedEndInstant,
+      ).toISOString();
+    }
+
     // Only the inline chip has room for it, and only a closed market has
     // something to count down to.
     const nextOpenText = useNextOpenCountdownText({
       enabled:
         displayVariant === 'inline' &&
         variant === EUSMarketStatusVariant.Closed,
-      nextOpenTime: tokenStatus ? tokenStatus.nextOpenTime : stock.nextOpenTime,
+      nextOpenTime,
       nextOpenMinutes: tokenStatus
         ? tokenStatus.nextOpenMinutes
         : stock.nextOpenMinutes,
