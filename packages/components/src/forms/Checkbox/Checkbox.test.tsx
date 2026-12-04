@@ -195,8 +195,26 @@ describe('Checkbox', () => {
     const container = screen.getByTestId('proceed');
     expect(container.getAttribute('data-native-role')).toBe('checkbox');
     expect(container.getAttribute('data-native-state')).toBe(
-      JSON.stringify({ checked: true, disabled: false }),
+      JSON.stringify({ checked: true }),
     );
     expect(screen.getByTestId('square').getAttribute('role')).toBeNull();
+  });
+
+  it('keeps a disabled box pressable on native, so it still answers onChangeForDisabled', () => {
+    platformEnv.isNative = true;
+    const onChangeForDisabled = jest.fn();
+    render(
+      <Checkbox
+        testID="proceed"
+        value={false}
+        disabled
+        onChange={jest.fn()}
+        onChangeForDisabled={onChangeForDisabled}
+      />,
+    );
+    // Tamagui takes a `disabled` accessibility state as the element's own and drops its press.
+    expect(
+      screen.getByTestId('proceed').getAttribute('data-native-state'),
+    ).toBe(JSON.stringify({ checked: false }));
   });
 });

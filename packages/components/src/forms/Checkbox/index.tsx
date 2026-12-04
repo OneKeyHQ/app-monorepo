@@ -117,10 +117,9 @@ function RawCheckbox({
         ? {
             accessible: true,
             accessibilityRole: 'checkbox' as const,
-            accessibilityState: {
-              checked: checkedState,
-              disabled: Boolean(disabled),
-            },
+            // Not `disabled`: Tamagui would take it as the container's own and drop its press, so a disabled box would
+            // no longer answer onChangeForDisabled, and the tap would fall through to what is under it.
+            accessibilityState: { checked: checkedState },
           }
         : undefined)}
       {...containerProps}
