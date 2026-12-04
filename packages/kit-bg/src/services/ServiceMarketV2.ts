@@ -11,6 +11,7 @@ import {
   DEFAULT_MARKET_STOCK_SORT_TYPE,
   MARKET_STOCK_BATCH_MAX_IDS,
 } from '@onekeyhq/shared/src/consts/marketConsts';
+import { IMPL_XMR } from '@onekeyhq/shared/src/engine/engineConsts';
 import { OneKeyError, OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import {
@@ -25,6 +26,7 @@ import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
 import { normalizeMarketApiKLineInterval } from '@onekeyhq/shared/src/utils/marketKLineUtils';
 import { toMarketTokenBatchRequestItems } from '@onekeyhq/shared/src/utils/marketTokenBatchUtils';
 import { getMarketWatchlistKey } from '@onekeyhq/shared/src/utils/marketWatchlistIdentity';
+import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { dedupeTokenSelectorFavoriteCoins } from '@onekeyhq/shared/src/utils/perpsTokenSelectorFavorites';
 import sortUtils from '@onekeyhq/shared/src/utils/sortUtils';
 import { getDefaultStockTokenVariant } from '@onekeyhq/shared/src/utils/stockTokenVariant';
@@ -84,6 +86,7 @@ import {
 } from '../states/jotai/atoms';
 import { perpTokenFavoritesPersistAtom } from '../states/jotai/atoms/perps';
 import { isWalletSecretSearchInput } from '../utils/walletSecretSearchUtils';
+import { isAddressWithheldFromBackend } from '../vaults/localWallet/isLocalWalletNetwork';
 
 import ServiceBase from './ServiceBase';
 import { MOCK_MARKET_BANNER_LIST } from './ServiceMarketV2.const';
@@ -548,7 +551,14 @@ class ServiceMarketV2 extends ServiceBase {
     cursor?: string;
     timeFrom?: number;
     timeTo?: number;
-  }) {
+  }): Promise<IMarketAccountTokenTransactionsResponse> {
+    // Keep XMR private even if the vault settings fail to load.
+    if (
+      networkUtils.getNetworkImpl({ networkId }) === IMPL_XMR ||
+      (await isAddressWithheldFromBackend({ networkId }))
+    ) {
+      return { list: [] };
+    }
     const client = await this.getClient(EServiceEndpointEnum.Utility);
     const response = await client.get<{
       code: number;
