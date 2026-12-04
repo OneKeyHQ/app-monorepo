@@ -2588,6 +2588,33 @@ describe('crosshair data panel', () => {
       );
     });
 
+    it.each([
+      ['a compact chart, which has no price row', { showPriceLegend: false }],
+      ['a chart without legend rows', { showLegend: false }],
+    ])('draws the window for the top style on %s', (_name, overrides) => {
+      const top = holdCandle(1, {
+        chartSettings: settingsWith('top'),
+        ...overrides,
+      });
+
+      // The top style has no row to go in there, so the candle is described
+      // as the window style describes it.
+      expect(getPanel(top)).toEqual(
+        getPanel(
+          holdCandle(1, {
+            chartSettings: settingsWith('window'),
+            ...overrides,
+          }),
+        ),
+      );
+      expect(getPanel(top)).not.toBeNull();
+      expect(
+        getPanel(
+          holdCandle(1, { chartSettings: settingsWith('none'), ...overrides }),
+        ),
+      ).toBeNull();
+    });
+
     it('describes nothing for the none style', () => {
       const chartSettings = settingsWith('none');
       const held = holdCandle(1, { chartSettings });

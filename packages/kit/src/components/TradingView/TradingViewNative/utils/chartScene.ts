@@ -1644,6 +1644,11 @@ export function buildTradingViewNativeChartScene({
   // window or in the legend at the top, as the settings say. A crosshair
   // followed from another chart shows neither: that chart has it.
   const dataPanelStyle = chartSettings?.dataPanel ?? 'window';
+  // The top style goes in the price row. A chart without that row, e.g. a
+  // compact one, has no place for it and shows the window.
+  const showsDataPanelWindow =
+    dataPanelStyle === 'window' ||
+    (dataPanelStyle === 'top' && !(showLegend && showPriceLegend));
   const dataPanelLabels =
     dataPanelStyle === 'none' ? undefined : candleLabels.dataPanel;
   const dataPanelRows =
@@ -1668,7 +1673,7 @@ export function buildTradingViewNativeChartScene({
         })
       : null;
   const getDataPanelLayout = (top: number) =>
-    dataPanelStyle === 'window' && dataPanelRows && crosshairX !== null
+    showsDataPanelWindow && dataPanelRows && crosshairX !== null
       ? getTradingViewNativeDataPanelLayout({
           crosshairX,
           maxBottom: timeAxisY,

@@ -244,7 +244,8 @@ under separate owners:
     crosshair, and the window leaves the corner or the tooltip closes.
   - `top` adds what the price row lacks (amplitude, volume, time) to that row
     while the crosshair is on a candle; the row wraps as it does for any
-    width.
+    width. A chart without the price row, e.g. a compact one, has no place
+    for it and shows the window.
 - On iOS and Android a crosshair stays after the long press that showed it,
   except on a hold-to-inspect chart (the market detail layout), where it goes
   with the finger. While it stays, a drag on the plot moves it and the chart
