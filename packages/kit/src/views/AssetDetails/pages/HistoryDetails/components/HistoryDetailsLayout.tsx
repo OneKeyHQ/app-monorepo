@@ -678,16 +678,21 @@ function HistoryDetailsContent({
             isOpen={isMoreOpen}
             onPress={() => setIsMoreOpen((open) => !open)}
           />
-          <HeightTransition hide={!isMoreOpen}>
-            {/* Folded away, its rows are neither read out nor reached with Tab. */}
-            <YStack
-              ref={moreRef}
-              testID="history-details-more"
-              aria-hidden={!isMoreOpen}
-            >
-              {moreContent}
-            </YStack>
-          </HeightTransition>
+          {/* The transition clips what it opens, and a row's hover reaches a little past its words: the clip reaches as
+          far, the rows keeping their place. */}
+          <YStack mx="$-2">
+            <HeightTransition hide={!isMoreOpen}>
+              {/* Folded away, its rows are neither read out nor reached with Tab. */}
+              <YStack
+                ref={moreRef}
+                testID="history-details-more"
+                px="$2"
+                aria-hidden={!isMoreOpen}
+              >
+                {moreContent}
+              </YStack>
+            </HeightTransition>
+          </YStack>
         </>
       ) : null}
     </YStack>
