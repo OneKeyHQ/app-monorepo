@@ -78,6 +78,7 @@ describe('isWalletSecretSearchInput', () => {
     ['Solana exported key', SOLANA_KEY],
     ['Solana exported key with leading zero bytes', SOLANA_KEY_LEADING_ZEROS],
     ['Solana exported key after a label', `secret key: ${SOLANA_KEY}`],
+    ['NEAR exported key', `ed25519:${SOLANA_KEY}`],
     // A transaction hash has the shape of a raw key, and no search takes one.
     ['transaction hash', `0x${'1234567890abcdef'.repeat(4)}`],
   ])('withholds a %s', (_, input) => {
@@ -104,6 +105,7 @@ describe('isWalletSecretSearchInput', () => {
     // The length of an exported key in characters, but 63 bytes.
     ['base58 of 63 bytes', base58OfBytes(63, 0xff)],
     ['base58 of 65 bytes', base58OfBytes(65, 0xff)],
+    ['a NEAR public key', `ed25519:${base58OfBytes(32, 0xff)}`],
     ['an extended public key', XPUB],
     ['a zpub', `zpub${XPUB.slice(4)}`],
     ['an extended private key cut short', XPRV.slice(0, 100)],

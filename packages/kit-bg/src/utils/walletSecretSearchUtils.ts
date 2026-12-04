@@ -24,13 +24,15 @@ const EXTENDED_PRIVATE_KEY = /^[xyztuv]prv[1-9A-HJ-NP-Za-km-z]{107,108}$/;
 const BASE58_OF_64_BYTES_SHAPE = /^[1-9A-HJ-NP-Za-km-z]{64,88}$/;
 
 // A Solana private key as wallets export it: base58 of the 64-byte seed and
-// public key. A Solana address is 32 bytes.
+// public key. A NEAR export is the same after an `ed25519:` prefix. An address
+// or a public key is 32 bytes.
 function isBase58Of64Bytes(text: string): boolean {
-  if (!BASE58_OF_64_BYTES_SHAPE.test(text)) {
+  const payload = text.replace(/^ed25519:/, '');
+  if (!BASE58_OF_64_BYTES_SHAPE.test(payload)) {
     return false;
   }
   try {
-    return bs58.decode(text).length === 64;
+    return bs58.decode(payload).length === 64;
   } catch {
     return false;
   }
@@ -73,8 +75,8 @@ function containsMnemonic(input: string): boolean {
 /**
  * Whether search text holds a wallet credential: a valid recovery phrase, or a
  * private key in a format `checkPrivateKey` knows, as an extended private key,
- * or as a Solana export. A search request must not carry such text to a
- * server, and the text must never be logged.
+ * or as a Solana or NEAR export. A search request must not carry such text to
+ * a server, and the text must never be logged.
  *
  * 32-byte hex is also a public format (an Aptos or Starknet address, a NEAR
  * implicit account, a transaction hash), and nothing tells the two apart, so
