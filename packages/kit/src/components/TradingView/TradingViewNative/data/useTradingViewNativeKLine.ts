@@ -2024,6 +2024,9 @@ export function useTradingViewNativeKLine({
   const isVisibleRef = useRef(isVisible);
   const isAppVisibleRef = useRef(isAppVisible);
   const isFocusedRef = useRef(true);
+  // A chart without a realtime feed refreshes once per return to the window,
+  // whether the window is shown first or focused first.
+  const refreshedOnShowRef = useRef(false);
   const supportsRealtimeRef = useRef(supportsRealtime);
   const [historyRefreshRevision, setHistoryRefreshRevision] = useState(0);
   const [realtimeRetryRevision, setRealtimeRetryRevision] = useState(0);
@@ -2102,9 +2105,8 @@ export function useTradingViewNativeKLine({
     isFocusedRef.current = getCurrentVisibilityState();
     const refreshHistory = () =>
       setHistoryRefreshRevision((current) => current + 1);
-    // A chart with a realtime feed missed updates while hidden. A chart
-    // without one refreshes when the window is both shown and focused, so
-    // returning to a restored window refreshes it once, whichever comes first.
+    // Showing the window again refreshes through the isVisible effect below,
+    // which also covers a chart without a realtime feed.
     const removeVisibilityListener = onVisibilityStateChange(
       (nextVisibility) => {
         const wasVisible = isAppVisibleRef.current;
@@ -2114,13 +2116,6 @@ export function useTradingViewNativeKLine({
         });
         isAppVisibleRef.current = nextVisibility;
         setIsAppVisible(nextVisibility);
-        if (
-          !wasVisible &&
-          nextVisibility &&
-          (supportsRealtimeRef.current || isFocusedRef.current)
-        ) {
-          refreshHistory();
-        }
       },
       CHART_VISIBILITY_OPTIONS,
     );
@@ -2129,13 +2124,19 @@ export function useTradingViewNativeKLine({
     const removeFocusListener = onVisibilityStateChange((nextFocus) => {
       const wasFocused = isFocusedRef.current;
       isFocusedRef.current = nextFocus;
-      if (
+      if (!nextFocus) {
+        refreshedOnShowRef.current = false;
+      } else if (
         !wasFocused &&
-        nextFocus &&
         isVisibleRef.current &&
         !supportsRealtimeRef.current
       ) {
-        refreshHistory();
+        // Showing the window already refreshed this chart; do not fetch twice.
+        if (refreshedOnShowRef.current) {
+          refreshedOnShowRef.current = false;
+        } else {
+          refreshHistory();
+        }
       }
     }, CHART_FOCUS_OPTIONS);
     return () => {
@@ -2148,6 +2149,7 @@ export function useTradingViewNativeKLine({
     if (!isVisibleRef.current && isVisible) {
       // Pre-blur ticks must not override the completed candles in fresh history.
       realtimePointBufferRef.current.clear();
+      refreshedOnShowRef.current = true;
       setHistoryRefreshRevision((current) => current + 1);
     }
     isVisibleRef.current = isVisible;
