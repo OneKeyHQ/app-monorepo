@@ -27,8 +27,6 @@ import {
   configureReanimatedLogger,
 } from 'react-native-reanimated';
 
-import { installShellTextSelection } from './installShellTextSelection';
-
 installDesktopWatchdog();
 
 const DEFERRED_SENTRY_INIT_DELAY_MS = 6000;
@@ -134,13 +132,9 @@ const isTrayPanel =
   typeof globalThis.location !== 'undefined' &&
   new URLSearchParams(globalThis.location.search).get('render') === 'tray';
 
-if (typeof globalThis.document !== 'undefined') {
-  if (isTrayPanel) {
-    // Remove the splash before React mounts.
-    document.querySelector('.onekey-index-html-preload-image')?.remove();
-  } else {
-    installShellTextSelection(document);
-  }
+if (isTrayPanel && typeof globalThis.document !== 'undefined') {
+  // Remove the splash before React mounts.
+  document.querySelector('.onekey-index-html-preload-image')?.remove();
 }
 
 function TrayPanelApp() {
