@@ -1,3 +1,6 @@
+const { existsSync } = require('node:fs');
+const path = require('node:path');
+
 const {
   ALLOCATION_VERSION,
   MODULE_ID_RANGES,
@@ -31,18 +34,24 @@ function createRegistry({ modules = {}, tombstones = {} } = {}) {
 }
 
 describe('module ID registry CLI helpers', () => {
+  const marketDetailTabs =
+    'packages/kit/src/views/Market/MarketDetailV2/components/InformationTabs';
   it.each([
-    'HoldersTableHeader.tsx',
-    'HoldersLayoutContext.tsx',
-    'holderTable.ts',
-    'useHoldersScrollHost.native.ts',
-  ])('resolves Holders module %s in strict mobile builds', (filename) => {
+    `${marketDetailTabs}/components/Holders/HoldersTableHeader.tsx`,
+    `${marketDetailTabs}/components/Holders/HoldersLayoutContext.tsx`,
+    `${marketDetailTabs}/components/Holders/holderTable.ts`,
+    `${marketDetailTabs}/layout/MarketDetailPager.tsx`,
+    `${marketDetailTabs}/layout/MarketDetailScrollView.native.tsx`,
+    'packages/kit/src/components/AppPager/index.native.tsx',
+    'packages/kit/src/hooks/useNativeListSnapshot.ts',
+    'packages/kit/src/hooks/useNativeListTheme.ts',
+    'packages/kit/src/utils/nativeListText.ts',
+  ])('resolves %s in strict mobile builds', (filename) => {
     const map = createFileToIdMap({ registry: loadRegistry(), strict: true });
-    expect(
-      map.get(
-        `packages/kit/src/views/Market/MarketDetailV2/components/InformationTabs/components/Holders/${filename}`,
-      ),
-    ).toEqual(expect.any(Number));
+    expect(existsSync(path.resolve(__dirname, '../../../..', filename))).toBe(
+      true,
+    );
+    expect(map.get(filename)).toEqual(expect.any(Number));
   });
   it('resolves the legacy favorite hook in strict mobile builds', () => {
     const map = createFileToIdMap({ registry: loadRegistry(), strict: true });

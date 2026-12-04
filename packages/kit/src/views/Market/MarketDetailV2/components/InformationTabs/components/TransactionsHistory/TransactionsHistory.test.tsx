@@ -64,7 +64,6 @@ jest.mock('@onekeyhq/components', () => {
         return <div data-testid="transactions-list" />;
       },
     },
-    useCurrentTabScrollY: () => ({ value: 0 }),
     useMedia: () => mockMedia,
   };
 });
@@ -74,7 +73,6 @@ jest.mock('../../layout/MarketDetailScroll', () => ({
     mockFlatListProps = props;
     return <div data-testid="transactions-list" />;
   },
-  useMarketDetailScrollY: () => ({ value: 0 }),
   useMarketDetailFocusedTab: () => '',
 }));
 
@@ -97,15 +95,6 @@ jest.mock('react-intl', () => ({
   useIntl: () => ({
     formatMessage: ({ id }: { id: string }) => id,
   }),
-}));
-
-jest.mock('react-native-reanimated', () => ({
-  runOnJS: (callback: (...args: unknown[]) => void) => callback,
-  useAnimatedReaction: jest.fn(),
-}));
-
-jest.mock('use-debounce', () => ({
-  useDebouncedCallback: (callback: (...args: unknown[]) => void) => callback,
 }));
 
 jest.mock('./components/TransactionRelativeTime', () => ({

@@ -6,6 +6,7 @@ import type {
   IAppPagerChange,
   IAppPagerTabBarProps,
 } from '@onekeyhq/kit/src/components/AppPager/types';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 export type IMarketDetailPagerProps = {
   children: ReactElement<{ name: string; children: ReactNode }>[];
@@ -27,6 +28,9 @@ export function MarketDetailPager({
   renderTabBar,
   onTabChange,
   scrollEnabled,
+  initialHeaderHeight,
+  initialStickyHeaderHeight,
+  getStickyHeaderHeight,
 }: IMarketDetailPagerProps) {
   const pages = useMemo(
     () =>
@@ -34,17 +38,25 @@ export function MarketDetailPager({
         key: String(tab.key),
         name: tab.props.name,
         children: tab.props.children,
+        nativeOwnsScroll: true,
       })),
     [children],
   );
   return (
     <AppPager
-      testID="market-detail-information-pager"
+      testID={
+        platformEnv.isNative
+          ? 'market-detail-native-pager'
+          : 'market-detail-information-pager'
+      }
       pages={pages}
       initialTabName={initialTabName}
       renderHeader={renderHeader}
       renderTabBar={renderTabBar}
       onTabChange={onTabChange}
+      initialHeaderHeight={initialHeaderHeight}
+      initialStickyHeaderHeight={initialStickyHeaderHeight}
+      getStickyHeaderHeight={getStickyHeaderHeight}
       disableScroll={scrollEnabled === false}
       disableVerticalScroll={scrollEnabled === false}
     />

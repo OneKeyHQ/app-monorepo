@@ -258,6 +258,7 @@ export function DesktopLayout({
   const portfolio = useMarketDetailPortfolioData({
     tokenAddress,
     networkId,
+    tokenDetail: displayTokenDetail,
     isStock: Boolean(isStockToken || isStockRoute),
     useStockVariants: shouldUseStockDesktopLayout,
   });

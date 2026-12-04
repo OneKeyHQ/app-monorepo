@@ -1,9 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 
-import { noop } from 'lodash';
 import { useIntl } from 'react-intl';
-import { runOnJS, useAnimatedReaction } from 'react-native-reanimated';
-import { useDebouncedCallback } from 'use-debounce';
 
 import { SizableText, Spinner, Stack, useMedia } from '@onekeyhq/components';
 import type { IGetWebRowHeight } from '@onekeyhq/components';
@@ -21,7 +18,6 @@ import type { IMarketTokenTransaction } from '@onekeyhq/shared/types/marketV2';
 import {
   MarketDetailList,
   useMarketDetailFocusedTab,
-  useMarketDetailScrollY,
 } from '../../layout/MarketDetailScroll';
 
 import { TransactionsRelativeTimeProvider } from './components/TransactionRelativeTime';
@@ -37,12 +33,10 @@ import type {
   NativeScrollEvent,
   NativeSyntheticEvent,
 } from 'react-native';
-import type { SharedValue } from 'react-native-reanimated';
 
 interface ITransactionsHistoryProps {
   tokenAddress: string;
   networkId: string;
-  onScrollEnd?: () => void;
   scrollEnabled?: boolean;
 }
 
@@ -69,27 +63,9 @@ function getScrollableParent(element: HTMLElement | null) {
   return null;
 }
 
-const useScrollEnd = platformEnv.isNative
-  ? (onScrollEnd: () => void) => {
-      const scrollY = useMarketDetailScrollY();
-
-      const debouncedOnScrollEnd = useDebouncedCallback(onScrollEnd, 150);
-      useAnimatedReaction(
-        () => (scrollY as SharedValue<number>).value,
-        (current, prev) => {
-          if (current !== prev) {
-            runOnJS(debouncedOnScrollEnd)();
-          }
-        },
-        [onScrollEnd],
-      );
-    }
-  : () => {};
-
 export function TransactionsHistoryBase({
   tokenAddress,
   networkId,
-  onScrollEnd,
   scrollEnabled = true,
   isTabFocused = true,
 }: ITransactionsHistoryBaseProps) {
@@ -369,8 +345,6 @@ export function TransactionsHistoryBase({
     }
   }, [hasMore, isLoadingMore, isVisible, loadMore]);
   const isRelativeTimeTickingEnabled = isVisible && transactions.length > 0;
-
-  useScrollEnd(onScrollEnd ?? noop);
 
   return (
     <TransactionsRelativeTimeProvider

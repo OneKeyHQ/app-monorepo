@@ -9,7 +9,6 @@ import {
 } from 'react';
 import type { ComponentProps, ReactNode } from 'react';
 
-import { noop } from 'lodash';
 import { useIntl } from 'react-intl';
 import {
   type GestureResponderEvent,
@@ -549,6 +548,7 @@ export function MobileLayout({
   } = useMarketDetailPortfolioData({
     tokenAddress,
     networkId,
+    tokenDetail,
     isStock: Boolean(isStockToken || isStockRoute),
   });
   const accountMarksContext = useMemo(
@@ -1074,7 +1074,6 @@ export function MobileLayout({
               showTrendingOverview={false}
               containerWidth={layoutPageWidth}
               freezeContent={isChartFullscreen}
-              onScrollEnd={noop}
               renderHeader={renderInformationHeader}
               pendingHeader={informationHeader}
               scrollEnabled={!isChartFullscreen && !isTradingViewScrollLocked}

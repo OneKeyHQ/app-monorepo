@@ -91,11 +91,10 @@ jest.mock('@onekeyhq/components', () => {
   };
 });
 
-jest.mock('../components/InformationTabs/layout/MarketDetailScroll', () => ({
-  MarketDetailList: ({ children }: { children?: ReactNode }) => (
-    <div>{children}</div>
-  ),
+jest.mock('react-native-pager-view', () => ({
+  useWebCollapsiblePagerPage: () => null,
 }));
+jest.mock('react-native-reanimated', () => ({}));
 
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useCurrencyPersistAtom: () => [{ currencyMap: {} }],

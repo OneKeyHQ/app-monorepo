@@ -1,3 +1,5 @@
+import { memo } from 'react';
+
 import { useIntl } from 'react-intl';
 
 import { SizableText, XStack } from '@onekeyhq/components';
@@ -6,7 +8,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { useHoldersWidth } from './HoldersLayoutContext';
 import { holderLayout } from './holderTable';
 
-export function HoldersTableHeader() {
+export const HoldersTableHeader = memo(function HoldersTableHeader() {
   const intl = useIntl();
   const { width } = useHoldersWidth();
   const layout = holderLayout(width);
@@ -54,4 +56,4 @@ export function HoldersTableHeader() {
       </SizableText>
     </XStack>
   );
-}
+});

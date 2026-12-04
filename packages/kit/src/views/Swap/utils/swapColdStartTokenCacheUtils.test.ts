@@ -2,6 +2,7 @@ import type { IAccountSelectorSelectedAccount } from '@onekeyhq/kit-bg/src/dbs/s
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { SolanaUSDC } from '@onekeyhq/shared/src/consts/addresses';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { getSwapNetworkDefaultTokenPair } from '@onekeyhq/shared/src/utils/swapEntryUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import type {
@@ -70,6 +71,40 @@ describe('isSwapAccountSelectionSyncAccepted', () => {
 });
 
 describe('Swap default configuration readiness', () => {
+  it.each([
+    { isWeb: true, xmrSupported: true, ethSupported: true },
+    { isWeb: false, xmrSupported: false, ethSupported: true },
+    { isWeb: false, xmrSupported: true, ethSupported: false },
+  ])(
+    'requires app support and two cross-chain networks for XMR defaults (%j)',
+    ({ isWeb, xmrSupported, ethSupported }) => {
+      const platform = jest.replaceProperty(platformEnv, 'isWeb', isWeb);
+      try {
+        expect(
+          resolveSwapDefaultTokensState({
+            networkId: 'xmr--0',
+            swapNetworks: [
+              {
+                networkId: 'xmr--0',
+                name: 'Monero',
+                symbol: 'XMR',
+                supportCrossChainSwap: xmrSupported,
+              },
+              {
+                networkId: 'evm--1',
+                name: 'Ethereum',
+                symbol: 'ETH',
+                supportCrossChainSwap: ethSupported,
+              },
+            ],
+          }),
+        ).toEqual({ status: 'empty' });
+      } finally {
+        platform.restore();
+      }
+    },
+  );
+
   const configuredFromToken: ISwapToken = {
     networkId: 'evm--1',
     contractAddress: '0xconfigured-usdt',

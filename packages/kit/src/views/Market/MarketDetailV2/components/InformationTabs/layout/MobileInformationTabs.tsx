@@ -150,7 +150,6 @@ export function MobileInformationTabs({
   initialHeaderHeight,
   renderHeader,
   pendingHeader,
-  onScrollEnd,
   portfolioData,
   accountAddress,
   hasPortfolioAccount,
@@ -170,7 +169,6 @@ export function MobileInformationTabs({
   renderHeader: () => ReactElement | null;
   // Shown in place of the tabs until the token's network is known.
   pendingHeader?: ReactNode;
-  onScrollEnd: () => void;
   portfolioData: IMarketAccountPortfolioItem[];
   accountAddress?: string;
   hasPortfolioAccount?: boolean;
@@ -312,7 +310,6 @@ export function MobileInformationTabs({
             <TransactionsHistory
               tokenAddress={tokenAddress}
               networkId={networkId}
-              onScrollEnd={onScrollEnd}
               scrollEnabled={scrollEnabled}
             />
           </DelayedFreeze>
@@ -355,7 +352,6 @@ export function MobileInformationTabs({
     intl,
     tokenAddress,
     networkId,
-    onScrollEnd,
     holdersTabName,
     accountAddress,
     portfolioData,

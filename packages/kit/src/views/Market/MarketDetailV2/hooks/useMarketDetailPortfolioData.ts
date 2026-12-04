@@ -1,3 +1,5 @@
+import type { IMarketTokenDetail } from '@onekeyhq/shared/types/marketV2';
+
 import { usePortfolioData } from '../components/InformationTabs/components/Portfolio/hooks/usePortfolioData';
 import { useNetworkAccount } from '../components/InformationTabs/hooks/useNetworkAccount';
 
@@ -6,19 +8,23 @@ import { useStockPortfolioData } from './useStockPortfolioData';
 export function useMarketDetailPortfolioData({
   tokenAddress,
   networkId,
+  tokenDetail,
   isStock,
   useStockVariants = false,
 }: {
   tokenAddress: string;
   networkId: string;
+  tokenDetail?: Pick<IMarketTokenDetail, 'networkId' | 'address' | 'price'>;
   isStock: boolean;
   useStockVariants?: boolean;
 }) {
-  const { accountAddress, xpub } = useNetworkAccount(networkId);
+  const { networkAccount, accountAddress, xpub } = useNetworkAccount(networkId);
   const token = usePortfolioData({
     tokenAddress,
     networkId,
     accountAddress: useStockVariants ? undefined : accountAddress,
+    accountId: useStockVariants ? undefined : networkAccount?.id,
+    tokenDetail,
     xpub: useStockVariants ? undefined : xpub,
     isStock,
   });

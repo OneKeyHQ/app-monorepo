@@ -206,11 +206,7 @@ it('registers Liquidity content directly with the Web pager', () => {
   platformEnv.isNative = false;
   try {
     render(
-      <MobileInformationTabs
-        renderHeader={() => null}
-        onScrollEnd={jest.fn()}
-        portfolioData={[]}
-      />,
+      <MobileInformationTabs renderHeader={() => null} portfolioData={[]} />,
     );
 
     const liquidity = screen.getByText('Liquidity pools');
@@ -244,7 +240,6 @@ describe('stock financials availability', () => {
       <MobileInformationTabs
         detailKind="stock"
         renderHeader={() => null}
-        onScrollEnd={jest.fn()}
         portfolioData={[]}
       />
     );
@@ -350,7 +345,6 @@ describe('stock financials availability', () => {
       <MobileInformationTabs
         detailKind="stock"
         renderHeader={() => <Chart />}
-        onScrollEnd={jest.fn()}
         portfolioData={[]}
       />
     );
@@ -384,7 +378,6 @@ it.each(['address', 'network'] as const)(
     const renderTabs = () => (
       <MobileInformationTabs
         renderHeader={() => <Chart />}
-        onScrollEnd={jest.fn()}
         portfolioData={[]}
       />
     );
@@ -417,7 +410,6 @@ describe('MobileInformationTabs chart fullscreen', () => {
         containerWidth={390}
         scrollEnabled={!isChartFullscreen}
         renderHeader={() => <Chart />}
-        onScrollEnd={jest.fn()}
         portfolioData={[]}
       />
     );
@@ -458,7 +450,6 @@ it('mounts stock content before the token network resolves and keeps the same ch
     <MobileInformationTabs
       detailKind="stock"
       renderHeader={() => <Chart />}
-      onScrollEnd={jest.fn()}
       portfolioData={[]}
     />
   );
@@ -526,7 +517,6 @@ describe('stock positions', () => {
       <MobileInformationTabs
         detailKind="stock"
         renderHeader={() => null}
-        onScrollEnd={jest.fn()}
         portfolioData={positions}
         hasPortfolioAccount
       />,

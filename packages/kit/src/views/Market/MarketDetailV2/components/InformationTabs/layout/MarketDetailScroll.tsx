@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { CSSProperties, PropsWithChildren } from 'react';
 
-import { useSharedValue } from 'react-native-reanimated';
-
 import { useScrollContentRegistration } from '@onekeyhq/components/src/composite/ScrollContentRegistration';
 import type { IHeaderScrollGestureWrapperProps } from '@onekeyhq/components/src/composite/Tabs/HeaderScrollGestureWrapper';
 import { ScrollContainerList } from '@onekeyhq/components/src/composite/Tabs/List';
@@ -102,13 +100,4 @@ export function useMarketDetailFocusedTab() {
 
 export function useMarketDetailIsFocusedTab() {
   return useAppPagerPage().isFocused;
-}
-
-export function useMarketDetailScrollY() {
-  const { scrollTop } = useAppPagerPage();
-  const scrollY = useSharedValue(scrollTop);
-  useEffect(() => {
-    scrollY.value = scrollTop;
-  }, [scrollTop, scrollY]);
-  return scrollY;
 }

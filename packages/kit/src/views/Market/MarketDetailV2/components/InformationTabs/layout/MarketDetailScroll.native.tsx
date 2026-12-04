@@ -3,7 +3,6 @@ import type { ReactNode } from 'react';
 
 import { FlatList } from 'react-native';
 import { NativeScroller } from 'react-native-pager-view';
-import { useSharedValue } from 'react-native-reanimated';
 
 import { Tabs } from '@onekeyhq/components';
 import { useAppPager } from '@onekeyhq/kit/src/components/AppPager/context';
@@ -21,29 +20,20 @@ export function MarketDetailHeaderGesture({
 }
 
 export function MarketDetailList<T>(props: FlatListProps<T>) {
-  const page = useAppPagerPage();
+  const { key } = useAppPagerPage();
   const renderScrollComponent = useCallback(
     (scrollProps: ScrollViewProps) => (
-      <NativeScroller
-        {...scrollProps}
-        pagerScrollKey={page.key}
-        // FlatList retains virtualization and owns its content/viewport events.
-        onScroll={(event) => {
-          if (page.scrollY)
-            page.scrollY.value = event.nativeEvent.contentOffset.y;
-          scrollProps.onScroll?.(event);
-        }}
-      />
+      <NativeScroller {...scrollProps} pagerScrollKey={key} />
     ),
-    [page],
+    [key],
   );
-  if (!page.key) {
+  if (!key) {
     return <Tabs.FlatList<T> {...props} />;
   }
   return (
     <FlatList<T>
       {...props}
-      testID={props.testID ?? `market-detail-list-${page.key}`}
+      testID={props.testID ?? `market-detail-list-${key}`}
       style={[{ flex: 1 }, props.style]}
       renderScrollComponent={renderScrollComponent}
     />
@@ -56,10 +46,4 @@ export function useMarketDetailFocusedTab() {
 
 export function useMarketDetailIsFocusedTab() {
   return useAppPagerPage().isFocused;
-}
-
-export function useMarketDetailScrollY() {
-  const { scrollY } = useAppPagerPage();
-  const fallback = useSharedValue(0);
-  return scrollY ?? fallback;
 }

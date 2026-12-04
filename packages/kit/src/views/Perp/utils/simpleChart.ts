@@ -9,6 +9,7 @@ const DAY_SECONDS = 24 * 60 * 60;
 export type ISimpleChartPerformance = {
   coin: string;
   range: IMobileSimpleChartRange;
+  isLoading?: boolean;
   change?: string;
   changePercent?: number;
 };

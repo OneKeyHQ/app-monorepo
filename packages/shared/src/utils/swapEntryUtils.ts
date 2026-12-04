@@ -5,8 +5,11 @@ import {
   swapDefaultSetTokens,
 } from '../../types/swap/SwapProvider.constants';
 import { getNetworkIdsMap } from '../config/networkIds';
+import { XMR_DECIMALS } from '../config/xmr';
 
 import { generateUUID } from './miscUtils';
+import { isXmrSwapNetwork, normalizeXmrSwapToken } from './swapXmrUtils';
+import tokenRebaseUtils from './tokenRebaseUtils';
 import { equalTokenNoCaseSensitive } from './tokenUtils';
 
 import type {
@@ -88,9 +91,41 @@ export function getSwapConfiguredDefaultToToken(
   return defaultTokens.toToken;
 }
 
-export function getSwapNetworkDefaultTokenPair(network?: ISwapNetwork) {
+export function getSwapNetworkDefaultTokenPair(
+  network?: ISwapNetwork,
+  swapNetworks?: ISwapNetwork[],
+) {
   const fromToken = network?.defaultSelectTokenDetail?.from;
   const toToken = network?.defaultSelectTokenDetail?.to;
+  if (swapNetworks && network && isXmrSwapNetwork(network.networkId)) {
+    if (
+      fromToken?.isNative !== true ||
+      fromToken.networkId !== network.networkId ||
+      fromToken.contractAddress !== '' ||
+      !fromToken.symbol ||
+      fromToken.decimals !== XMR_DECIMALS
+    ) {
+      return undefined;
+    }
+    const counterpart = getConfiguredNativeCrossChainCounterpart({
+      fromToken,
+      swapNetworks,
+    });
+    if (!counterpart) {
+      return undefined;
+    }
+    // Only seed multiplier metadata for tokens Swap can revalidate.
+    const toTokenCanScale =
+      counterpart.isNative !== true &&
+      tokenRebaseUtils.supportsBalanceMultiplierLookup(counterpart);
+    return {
+      fromToken: normalizeXmrSwapToken(fromToken),
+      toToken:
+        counterpart.balanceMultiplier !== undefined && !toTokenCanScale
+          ? { ...counterpart, balanceMultiplier: undefined }
+          : counterpart,
+    };
+  }
   if (
     !network ||
     !fromToken ||
@@ -186,9 +221,9 @@ function getConfiguredNativeCrossChainCounterpart({
   const targetNetwork = swapNetworks.find(
     (network) => network.networkId === configuredTo.networkId,
   );
-  return targetNetwork?.supportSingleSwap ||
-    targetNetwork?.supportCrossChainSwap
-    ? configuredTo
+  return targetNetwork?.supportCrossChainSwap ||
+    (targetNetwork?.supportSingleSwap && !isXmrSwapNetwork(fromToken.networkId))
+    ? normalizeXmrSwapToken(configuredTo)
     : undefined;
 }
 

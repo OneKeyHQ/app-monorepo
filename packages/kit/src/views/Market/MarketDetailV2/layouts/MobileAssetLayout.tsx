@@ -10,7 +10,6 @@ import {
 } from 'react';
 import type { ComponentProps, ReactNode } from 'react';
 
-import { noop } from 'lodash';
 import { useIntl } from 'react-intl';
 import { Keyboard, View, useWindowDimensions } from 'react-native';
 
@@ -630,6 +629,7 @@ export function MobileLayout({
   } = useMarketDetailPortfolioData({
     tokenAddress,
     networkId,
+    tokenDetail,
     isStock: Boolean(isStockToken || isStockRoute),
     useStockVariants,
   });
@@ -1381,7 +1381,6 @@ export function MobileLayout({
                   : undefined
               }
               freezeContent={isChartFullscreen && !platformEnv.isNativeIOS}
-              onScrollEnd={noop}
               renderHeader={renderInformationHeader}
               pendingHeader={informationHeader}
               scrollEnabled={!isChartFullscreen && !isTradingViewScrollLocked}

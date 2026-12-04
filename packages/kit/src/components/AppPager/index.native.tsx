@@ -2,7 +2,6 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 
 import { View } from 'react-native';
 import { CollapsiblePagerView, NativeScroller } from 'react-native-pager-view';
-import { useSharedValue } from 'react-native-reanimated';
 
 import { useTheme } from '@onekeyhq/components';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -18,27 +17,34 @@ function AppPagerPage({
   page,
   isFocused,
   disableVerticalScroll,
+  renderSubHeader,
 }: {
   page: IAppPagerPage;
   isFocused: boolean;
   disableVerticalScroll?: boolean;
+  renderSubHeader?: IAppPagerProps['renderSubHeader'];
 }) {
-  const scrollY = useSharedValue(0);
   const value = useMemo(
-    () => ({ key: page.key, name: page.name, isFocused, scrollY }),
-    [page.key, page.name, isFocused, scrollY],
+    () => ({ key: page.key, name: page.name, isFocused }),
+    [page.key, page.name, isFocused],
+  );
+  const content = (
+    <>
+      {isFocused ? renderSubHeader?.() : null}
+      {page.children}
+    </>
   );
   return (
     <AppPagerPageContext.Provider value={value}>
       {page.nativeOwnsScroll ? (
-        page.children
+        content
       ) : (
         <NativeScroller
           pagerScrollKey={page.key}
           scrollEnabled={!disableVerticalScroll}
           style={{ flex: 1 }}
         >
-          {page.children}
+          {content}
         </NativeScroller>
       )}
     </AppPagerPageContext.Provider>
@@ -86,10 +92,12 @@ export function AppPager({
     onSelectionChange: onTabChange,
     onBeforeCommand,
   });
+  const nativeTabBarHeight = nativeTabBar?.items.length
+    ? (nativeTabBar.style?.height ?? 44)
+    : 0;
   const stickyHeaderHeight =
     getStickyHeaderHeight?.(pages[controller.selectedIndex]?.key ?? '') ??
-    measuredStickyHeaderHeight ??
-    (renderTabBar || renderSubHeader || nativeTabBar ? null : 0);
+    (renderTabBar ? measuredStickyHeaderHeight : nativeTabBarHeight);
   const resolvedHeaderHeight = renderHeader ? headerHeight : 0;
   const isLayoutReady =
     hasViewport && resolvedHeaderHeight !== null && stickyHeaderHeight !== null;
@@ -179,7 +187,6 @@ export function AppPager({
                 tabNames: pages.map((page) => page.name),
                 onTabPress: controller.jumpToTab,
               })}
-              {renderSubHeader?.()}
             </View>
           }
           onPageScroll={({ nativeEvent }) => {
@@ -205,6 +212,7 @@ export function AppPager({
                 page={page}
                 isFocused={isRouteFocused && index === controller.selectedIndex}
                 disableVerticalScroll={disableVerticalScroll}
+                renderSubHeader={renderSubHeader}
               />
             </View>
           ))}

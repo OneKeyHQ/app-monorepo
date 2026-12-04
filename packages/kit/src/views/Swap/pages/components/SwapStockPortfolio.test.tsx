@@ -55,14 +55,11 @@ jest.mock('@onekeyhq/components', () => {
     useMedia: () => ({ gtLg: mockLargeLayout }),
   };
 });
-jest.mock(
-  '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/InformationTabs/layout/MarketDetailScroll',
-  () => ({
-    MarketDetailList: ({ children }: PropsWithChildren) => (
-      <div>{children}</div>
-    ),
-  }),
-);
+jest.mock('react-native-pager-view', () => ({
+  useWebCollapsiblePagerPage: () => null,
+}));
+jest.mock('react-native-reanimated', () => ({}));
+
 jest.mock('@onekeyhq/kit/src/components/Currency', () => ({
   Currency: ({ children }: PropsWithChildren) => <span>{children}</span>,
 }));

@@ -10,6 +10,7 @@ const mockPage = { width: 512, height: 200, scrollTop: 0, isFocused: true };
 jest.mock('@onekeyhq/kit/src/components/AppPager/useAppPagerPage', () => ({
   useAppPagerPage: () => mockPage,
 }));
+jest.mock('react-native-reanimated', () => ({}));
 jest.mock('@onekeyhq/components', () => ({
   ...jest.requireActual<
     typeof import('../../../../../../../../components/src/composite/Tabs/List')
@@ -19,9 +20,6 @@ jest.mock('@onekeyhq/components', () => ({
   >(
     '../../../../../../../../components/src/composite/ScrollContentRegistration',
   ),
-}));
-jest.mock('react-native-reanimated', () => ({
-  useSharedValue: (value: unknown) => ({ value }),
 }));
 jest.mock('react-virtualized', () => ({
   ...jest.requireActual<typeof import('react-virtualized')>(
