@@ -1113,6 +1113,7 @@ const icons = {
   Layout3RowsSolid: 'Layout3RowsSolid',
   LayoutBottomOutline: 'LayoutBottomOutline',
   LayoutBottomSolid: 'LayoutBottomSolid',
+  LayoutColumn2RowsOutline: 'LayoutColumn2RowsOutline',
   LayoutColumnOutline: 'LayoutColumnOutline',
   LayoutColumnSolid: 'LayoutColumnSolid',
   LayoutDashboardOutline: 'LayoutDashboardOutline',
