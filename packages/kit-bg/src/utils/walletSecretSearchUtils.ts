@@ -5,6 +5,7 @@ import {
   checkPrivateKey,
   isHex64KeyFormat,
 } from '@onekeyhq/shared/src/utils/privateKeyFormatUtils';
+import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
 
 // cspell:ignore yprv zprv tprv uprv vprv
 
@@ -17,10 +18,6 @@ const MNEMONIC_WORD_SHAPE = /^[a-z]{3,8}$/;
 // slash is not one: a Sui coin type (0x…::module::NAME), a TON raw address
 // (0:…) and an IBC denom (ibc/…) hold 32-byte hex and are public.
 const KEY_SEPARATORS = /[\s,;"'`()[\]{}<>]+/;
-// A `KEY=` label in front of a pasted key. A URL query (…?txid=…) is not one:
-// what precedes its `=` is no plain name, and a link to a transaction is
-// public.
-const KEY_LABEL = /^[A-Za-z_][\w-]*=/;
 
 // BTC-family extended private keys: xprv, yprv, zprv and the testnet tprv,
 // uprv, vprv. The public forms (xpub, …) do not match.
@@ -42,12 +39,23 @@ function isBase58Of64Bytes(text: string): boolean {
   }
 }
 
-function isPrivateKey(part: string, allowHex64: boolean): boolean {
-  const text = part.replace(KEY_LABEL, '');
+function isPrivateKey(text: string, allowHex64: boolean): boolean {
   if (checkPrivateKey(text)) {
     return !(allowHex64 && isHex64KeyFormat(text));
   }
   return EXTENDED_PRIVATE_KEY.test(text) || isBase58Of64Bytes(text);
+}
+
+// What the browser would open as a link, by the check its address bar uses.
+function isLink(text: string): boolean {
+  return uriUtils.validateUrl(text) !== uriUtils.buildGoogleSearchUrl(text);
+}
+
+// `KEY=value` is split at the `=`, wherever the spaces are. A link is not: a
+// transaction id in its query (…?txid=…) is public.
+function containsPrivateKey(part: string, allowHex64: boolean): boolean {
+  const pieces = part.includes('=') && !isLink(part) ? part.split('=') : [part];
+  return pieces.some((piece) => isPrivateKey(piece, allowHex64));
 }
 
 function hasMnemonicInRun(run: string[]): boolean {
@@ -101,6 +109,7 @@ export function isWalletSecretSearchInput(
   return (
     input
       .split(KEY_SEPARATORS)
-      .some((part) => isPrivateKey(part, allowHex64)) || containsMnemonic(input)
+      .some((part) => containsPrivateKey(part, allowHex64)) ||
+    containsMnemonic(input)
   );
 }

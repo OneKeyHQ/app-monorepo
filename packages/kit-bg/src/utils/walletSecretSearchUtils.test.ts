@@ -69,6 +69,14 @@ describe('isWalletSecretSearchInput', () => {
     ['key in a JSON field', `{"privateKey":"${HEX_KEY}"}`],
     ['key in an env line', `PRIVATE_KEY=${HEX_KEY_0X}`],
     ['key after a label without a space', `privateKey=${HEX_KEY}`],
+    ['key after a label and a space', `PRIVATE_KEY =${HEX_KEY_0X}`],
+    ['key after a label, spaces around the sign', `PRIVATE_KEY = ${HEX_KEY}`],
+    [
+      'key after a label, space after the sign',
+      `PRIVATE_KEY= ${WIF_COMPRESSED}`,
+    ],
+    ['key after a bare sign', `=${WIF_COMPRESSED}`],
+    ['key after a dotted label', `wallet.key=${HEX_KEY}`],
     ['WIF key in quotes', `'${WIF_COMPRESSED}'`],
     ['extended private key', XPRV],
     ...['yprv', 'zprv', 'tprv', 'uprv', 'vprv'].map((prefix) => [
@@ -119,6 +127,7 @@ describe('isWalletSecretSearchInput', () => {
     ['63 hex characters', `0x${'0'.repeat(62)}1`],
     ['a domain name', 'vitalik.eth'],
     ['a URL', 'https://app.uniswap.org/swap'],
+    ['an assignment without a key', 'slippage=0.5'],
     // Links the app itself builds for a transaction (useReplaceTx).
     [
       'a link with a transaction id in its query',
