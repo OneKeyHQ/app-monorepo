@@ -1068,10 +1068,14 @@ class ServiceV4Migration extends ServiceBase {
       }));
 
       if (isFirstTimeMigration) {
+        // A V5 passcode set before migration keeps its security preferences.
+        const migrateSecuritySettings =
+          this.migrationPayload?.migrateV4PasswordOk === true;
         // **** migrate settings
         await timerUtils.wait(600);
         await v4dbHubs.logger.runAsyncWithCatch(
-          async () => this.migrationSettings.migrateSettings(),
+          async () =>
+            this.migrationSettings.migrateSettings({ migrateSecuritySettings }),
           {
             stage: 'settings',
             errorResultFn: () => undefined,
@@ -1083,13 +1087,15 @@ class ServiceV4Migration extends ServiceBase {
         }));
 
         // **** migrate secure password for desktop
-        await v4dbHubs.logger.runAsyncWithCatch(
-          async () => this.migrationSecurePassword.writeSecurePasswordToV5(),
-          {
-            stage: 'password',
-            errorResultFn: () => undefined,
-          },
-        );
+        if (migrateSecuritySettings) {
+          await v4dbHubs.logger.runAsyncWithCatch(
+            async () => this.migrationSecurePassword.writeSecurePasswordToV5(),
+            {
+              stage: 'password',
+              errorResultFn: () => undefined,
+            },
+          );
+        }
       }
 
       // ----------------------------------------------

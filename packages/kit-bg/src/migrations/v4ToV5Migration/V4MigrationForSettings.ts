@@ -128,13 +128,21 @@ export class V4MigrationForSettings extends V4MigrationManagerBase {
     );
   }
 
-  async migrateSettings() {
+  async migrateSettings({
+    migrateSecuritySettings,
+  }: {
+    migrateSecuritySettings: boolean;
+  }) {
     const v4Settings = await this.getV4Settings();
     if (!v4Settings) {
       return;
     }
 
     await this.migrateBaseSettings();
+    if (!migrateSecuritySettings) {
+      return;
+    }
+
     // Auto Lock
     if (v4Settings.enableAppLock && !Number.isNaN(v4Settings.appLockDuration)) {
       await this.v4dbHubs.logger.runAsyncWithCatch(
