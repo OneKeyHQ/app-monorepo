@@ -75,7 +75,7 @@ export const WithAction: Story = {
   },
 };
 
-// For a narrow column, where a short title would wrap to make room for it.
+// Where a short title should keep the whole line to itself.
 export const WithActionKeptUnder: Story = {
   args: {
     type: 'warning',

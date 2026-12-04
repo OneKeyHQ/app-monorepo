@@ -135,10 +135,10 @@ type INoticeButtonAction = INoticeActionBase & {
   isPrimaryLoading?: boolean;
   isPrimaryDisabled?: boolean;
   /**
-   * `under` keeps a single button under the text however short the text is, for
-   * a narrow column where the text would otherwise wrap to make room for it.
+   * Keeps a single button under the text however short the text is, where the
+   * text should keep the whole line instead of wrapping to make room for it.
    */
-  placement?: 'auto' | 'under';
+  placement?: 'under';
 } & (INoticeSecondaryAction | INone<INoticeSecondaryAction>);
 
 /**

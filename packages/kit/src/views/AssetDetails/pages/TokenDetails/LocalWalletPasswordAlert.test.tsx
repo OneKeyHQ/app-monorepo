@@ -102,7 +102,7 @@ jest.mock('@onekeyhq/components', () => {
         primary: string;
         primaryTestID: string;
         isPrimaryDisabled: boolean;
-        placement: 'auto' | 'under';
+        placement?: 'under';
         onPrimaryPress: () => void;
       };
     }) => (
