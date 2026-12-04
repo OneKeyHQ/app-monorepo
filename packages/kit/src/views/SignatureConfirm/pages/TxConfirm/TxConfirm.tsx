@@ -181,6 +181,7 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
     gasAccountScenario,
     opening,
     transactionStep,
+    signOnly,
   } = route.params;
 
   const {
@@ -1075,6 +1076,7 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
             transferPayload={transferPayload}
             gasAccountScenario={gasAccountScenario}
             isNewLayout={isNewLayoutPage}
+            isSignTimeCountedDown={!sourceInfo?.origin && !signOnly}
           />
         ) : null}
         {/* The new page carries the site in its header. */}
@@ -1231,6 +1233,7 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
     transferPayload,
     gasAccountScenario,
     sourceInfo,
+    signOnly,
     urlSecurityInfo,
     visibleSimulationComponents,
     securityCheckRequestKey,

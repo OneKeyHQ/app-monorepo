@@ -50,6 +50,9 @@ interface IProps {
   gasAccountScenario?: IGasAccountScenario;
   // The new confirm page says a fee it can't estimate, and a balance short of it, under its network fee row.
   isNewLayout?: boolean;
+  // The wallet's own send, which it signs and sends itself: its Solana blockhash is stamped again just before a device
+  // signs, and the device's prompt counts that time down.
+  isSignTimeCountedDown?: boolean;
 }
 
 // Topping up a token: the receive page for it, and onClose once that page closes, to read the balance again.
@@ -175,6 +178,7 @@ function TxConfirmAlert(props: IProps) {
     transferPayload,
     gasAccountScenario,
     isNewLayout,
+    isSignTimeCountedDown,
   } = props;
 
   const intl = useIntl();
@@ -501,10 +505,16 @@ function TxConfirmAlert(props: IProps) {
     // longer is rejected at broadcast ("Blockhash not found"). The new page
     // counts it down in a hardware wallet's prompt while the device asks
     // (S6.6), when the time is really running; a QR wallet has no such prompt.
+    // A site's transaction may not be stamped again (signed only, several
+    // signers, a durable nonce), so it keeps the notice.
     if (
       networkUtils.isSolanaNetworkByNetworkId(networkId) &&
       accountUtils.isHwOrQrAccount({ accountId }) &&
-      !(isNewLayout && accountUtils.isHwAccount({ accountId }))
+      !(
+        isNewLayout &&
+        isSignTimeCountedDown &&
+        accountUtils.isHwAccount({ accountId })
+      )
     ) {
       return (
         <Notice
@@ -591,6 +601,7 @@ function TxConfirmAlert(props: IProps) {
     accountId,
     intl,
     isNewLayout,
+    isSignTimeCountedDown,
     networkId,
     sendSelectedFeeInfo?.totalNative,
     starknetPrivacyWarnings,
