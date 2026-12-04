@@ -128,8 +128,9 @@ export function SignGuardClickGate({
     <YStack
       role="button"
       aria-label={text}
-      // While it fills, a click doesn't count yet.
-      aria-disabled={stage === 'filling'}
+      // While it fills, a click doesn't count yet (handlePress ignores it). Busy rather than disabled: Tamagui drops a
+      // disabled element's events, its blur among them, and focus leaving mid-fill must still start it over.
+      aria-busy={stage === 'filling'}
       {...getSignGuardKeyProps(handlePress)}
       h={height}
       {...(isWide
