@@ -1,8 +1,4 @@
 import { ReactNativeDeviceUtils } from '@onekeyfe/react-native-device-utils';
-import {
-  getAppleStoreEnvironmentAsync,
-  getInstallationTimeAsync,
-} from 'expo-application';
 
 import {
   EServiceEndpointEnum,
@@ -25,8 +21,8 @@ async function markAttributionHandled(): Promise<void> {
   await appStorage.setItem(REPORTED_STORAGE_KEY, '1');
 }
 
-function isRecentInstall(installationTime: Date): boolean {
-  return Date.now() - installationTime.getTime() <= MAX_INSTALL_AGE_MS;
+function isRecentInstall(installedAt: number): boolean {
+  return Date.now() - installedAt <= MAX_INSTALL_AGE_MS;
 }
 
 export async function reportAppleAdsInstallAttribution(
@@ -37,17 +33,13 @@ export async function reportAppleAdsInstallAttribution(
     return;
   }
 
-  const installer = ReactNativeDeviceUtils.getInstallerPackageName();
+  const installer = await ReactNativeDeviceUtils.getInstallerPackageNameAsync();
   if (installer !== 'appStore') {
-    if (installer !== 'unknown') return;
-    const environment = await getAppleStoreEnvironmentAsync().catch(
-      () => undefined,
-    );
-    if (environment !== 'production') return;
+    return;
   }
 
-  const installationTime = await getInstallationTimeAsync();
-  if (!isRecentInstall(installationTime)) {
+  const installedAt = await ReactNativeDeviceUtils.getInstallationTime();
+  if (!isRecentInstall(installedAt)) {
     await markAttributionHandled();
     return;
   }
@@ -66,7 +58,7 @@ export async function reportAppleAdsInstallAttribution(
     IApiClientResponse<IAppleAdsAttributionResponse>
   >(
     APPLE_ADS_ATTRIBUTION_PATH,
-    { attributionToken, installedAt: installationTime.getTime() },
+    { attributionToken, installedAt },
     { headers: { [INSTANCE_ID_HEADER]: installationId } },
   );
   const result = response.data?.data;
