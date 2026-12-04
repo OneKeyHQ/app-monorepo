@@ -1706,6 +1706,7 @@ export default class ServicePassword extends ServiceBase {
     await passwordPersistAtom.set((prev) => ({
       ...prev,
       appLockDuration: value,
+      isAppLockDurationConfigured: true,
     }));
   }
 
