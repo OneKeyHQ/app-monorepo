@@ -86,3 +86,17 @@ it('ignores an insufficient response from the previous account', async () => {
   expect(result.current).toBe('checking');
   await waitFor(() => expect(result.current).toBe('sufficient'));
 });
+
+it('checks a trailing decimal without rechecking the same atomic amount', async () => {
+  mockCheck.mockRejectedValueOnce(insufficient);
+  const { result, rerender } = renderHook(useSwapXmrPaymentCheck, {
+    initialProps: { ...payment, amount: '1.', balance: '1.000000000001' },
+  });
+  await waitFor(() => expect(result.current).toBe('insufficient'));
+  expect(mockCheck).toHaveBeenCalledWith(
+    expect.objectContaining({ amountAtomic: '1000000000000' }),
+  );
+  rerender({ ...payment, amount: '1', balance: '1.000000000001' });
+  expect(result.current).toBe('insufficient');
+  expect(mockCheck).toHaveBeenCalledTimes(1);
+});

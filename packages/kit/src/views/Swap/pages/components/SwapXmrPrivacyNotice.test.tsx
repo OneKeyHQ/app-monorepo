@@ -162,16 +162,35 @@ it('shows the sync requirement while the wallet cannot send', () => {
 });
 
 it.each([
-  { status: 'off', isSource: true, label: 'Enable' },
-  { status: 'accountPaused', isSource: true, label: 'Resume' },
-  { status: 'chainPaused', isSource: false, label: 'Resume' },
+  { status: 'off', isSource: true, label: 'Enable', message: undefined },
+  {
+    status: 'accountPaused',
+    isSource: true,
+    label: 'Resume',
+    message: undefined,
+  },
+  {
+    status: 'off',
+    isSource: false,
+    label: 'Enable',
+    message: 'Enable syncing to update your balance.',
+  },
+  {
+    status: 'chainPaused',
+    isSource: false,
+    label: 'Resume',
+    message: 'Syncing Paused',
+  },
 ] as const)(
   'uses the Home sync action on Swap for $status',
-  async ({ status, isSource, label }) => {
+  async ({ status, isSource, label, message }) => {
     mockSyncStatus = status;
     mockIsSource = isSource;
     renderNotice();
     expect(mockTrigger).toHaveBeenCalledWith('fixture-account', 'home');
+    if (message) {
+      expect(screen.getByText(message)).toBeTruthy();
+    }
     fireEvent.click(screen.getByRole('button', { name: label }));
     expect(mockSyncAction).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(mockRun).toHaveBeenCalledTimes(1));

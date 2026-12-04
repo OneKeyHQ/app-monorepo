@@ -1,5 +1,6 @@
 import BigNumber from 'bignumber.js';
 
+import { isXmrSwapNetwork } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import type {
@@ -177,10 +178,14 @@ export function getSwapMinimumDisplayAmount(token: {
 
 export function getSwapRawInputAmount(
   amount: string,
-  token: { balanceMultiplier?: string; decimals: number },
+  token: { balanceMultiplier?: string; decimals: number; networkId?: string },
   rounding: 'down' | 'up',
 ): string | undefined {
-  if (token.balanceMultiplier === undefined) return amount;
+  if (token.balanceMultiplier === undefined) {
+    return isXmrSwapNetwork(token.networkId)
+      ? amount.replace(/\.$/, '')
+      : amount;
+  }
   if (!tokenRebaseUtils.isValidBalanceMultiplier(token.balanceMultiplier))
     return undefined;
   if (

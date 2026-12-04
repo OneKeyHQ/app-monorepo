@@ -327,7 +327,7 @@ export default class Vault extends VaultBase {
   }
 
   // Must be synced before building: an unscanned block may already have spent the outputs this send would pick.
-  private async xmrAssertSyncedForSend(): Promise<void> {
+  private async xmrAssertSyncedForSend(): Promise<number | undefined> {
     await ensureLocalWalletPrivacyAvailable(this);
     const capability = this.getLocalWalletCapability();
     const { sendMaxBlocksLeft } = capability.syncPolicy;
@@ -369,6 +369,7 @@ export default class Vault extends VaultBase {
         },
       );
     }
+    return liveTip;
   }
 
   private async buildXmrEncodedTxFromTransfer(params: {
@@ -518,7 +519,7 @@ export default class Vault extends VaultBase {
     { syncKeyImages = true }: { syncKeyImages?: boolean } = {},
   ): Promise<IEncodedTxXmr> {
     // Here, where outputs are picked, so a rebuild from a saved request is checked too.
-    await this.xmrAssertSyncedForSend();
+    const verifiedTip = await this.xmrAssertSyncedForSend();
     const privacyEpoch = await this.xmrPreparedEpoch();
     const api = await this.getXmrRuntimeApi();
     const identityId = await getXmrIdentityId({
@@ -529,7 +530,10 @@ export default class Vault extends VaultBase {
     if (syncKeyImages) {
       await this.xmrEnsureKeyImages({ api, identityId });
     }
-    const chainTip = await getXmrChainTip(api);
+    const chainTip =
+      !syncKeyImages && verifiedTip !== undefined
+        ? verifiedTip
+        : await getXmrChainTip(api);
 
     // A hardware account gets a plan instead: the device builds the outputs.
     const isDevice = this.keyring instanceof KeyringHardware;

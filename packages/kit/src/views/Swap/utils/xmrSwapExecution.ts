@@ -40,6 +40,12 @@ export function readXmrSwapAmountAtomic(amount?: string): string | undefined {
   return atomic.toFixed();
 }
 
+export function readXmrSwapInputAmountAtomic(
+  amount?: string,
+): string | undefined {
+  return readXmrSwapAmountAtomic(amount?.replace(/\.$/, ''));
+}
+
 export function readXmrSwapTransfer({
   build,
   quote,

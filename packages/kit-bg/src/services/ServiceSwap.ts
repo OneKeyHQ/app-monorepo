@@ -2504,6 +2504,21 @@ export default class ServiceSwap extends ServiceBase {
     return vault;
   }
 
+  private throwXmrSwapPreviewError(error: unknown): never {
+    // The form owns feedback for the current input and drops stale results.
+    if (error instanceof OneKeyError) {
+      error.autoToast = false;
+      throw error;
+    }
+    throw new OneKeyLocalError({
+      autoToast: false,
+      key: ETranslations.privacy_error_build_failed__msg,
+      message: appLocale.intl.formatMessage({
+        id: ETranslations.privacy_error_build_failed__msg,
+      }),
+    });
+  }
+
   @backgroundMethod()
   async previewXmrSwapMaxAmount({
     networkId,
@@ -2514,8 +2529,12 @@ export default class ServiceSwap extends ServiceBase {
     accountId: string;
     fromAddress: string;
   }): Promise<string> {
-    const vault = await this.getXmrSwapVault(networkId, accountId);
-    return vault.previewSwapMaxAmount(fromAddress);
+    try {
+      const vault = await this.getXmrSwapVault(networkId, accountId);
+      return await vault.previewSwapMaxAmount(fromAddress);
+    } catch (error) {
+      return this.throwXmrSwapPreviewError(error);
+    }
   }
 
   @backgroundMethod()
@@ -2534,18 +2553,7 @@ export default class ServiceSwap extends ServiceBase {
       const vault = await this.getXmrSwapVault(networkId, accountId);
       await vault.checkSwapPaymentWithFee(fromAddress, amountAtomic);
     } catch (error) {
-      // Only the form can tell if the failed request still owns the input.
-      if (error instanceof OneKeyError) {
-        error.autoToast = false;
-        throw error;
-      }
-      throw new OneKeyLocalError({
-        autoToast: false,
-        key: ETranslations.privacy_error_build_failed__msg,
-        message: appLocale.intl.formatMessage({
-          id: ETranslations.privacy_error_build_failed__msg,
-        }),
-      });
+      this.throwXmrSwapPreviewError(error);
     }
   }
 

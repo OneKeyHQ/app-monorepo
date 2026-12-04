@@ -23,7 +23,7 @@ import {
   XmrSwapPreflightError,
   assertXmrSwapBalance,
   assertXmrSwapSyncReady,
-  readXmrSwapAmountAtomic,
+  readXmrSwapInputAmountAtomic,
 } from '../../utils/xmrSwapExecution';
 
 const SyncActionNotice = withPrivacyChainPoolProvider(
@@ -167,19 +167,17 @@ export function SwapXmrPrivacyNotice({
     readiness?.status !== 'storageUnsupported' &&
     (!state.enabled || state.paused || readiness?.status === 'chainPaused');
   let showPasswordAlert = false;
-  if (isSource || needsSyncAction) {
+  if (isSource) {
     try {
       assertXmrSwapSyncReady({ state, readiness, intl });
     } catch (error) {
       if (!(error instanceof XmrSwapPreflightError)) throw error;
       message = error.message;
     }
-  }
-  if (isSource) {
     showPasswordAlert =
       !message &&
       balance?.frozen?.some((part) => part.reason === 'needsPassword') === true;
-    const amountAtomic = readXmrSwapAmountAtomic(fromAmount);
+    const amountAtomic = readXmrSwapInputAmountAtomic(fromAmount);
     if (
       !message &&
       amountAtomic &&
@@ -192,9 +190,12 @@ export function SwapXmrPrivacyNotice({
         message = error.message;
       }
     }
-  } else if (!message && (!state.enabled || state.paused)) {
+  } else if (needsSyncAction || !state.enabled || state.paused) {
     message = intl.formatMessage({
-      id: ETranslations.privacy_receive_needs_sync__msg,
+      id:
+        state.paused || readiness?.status === 'chainPaused'
+          ? ETranslations.syncing_paused__title
+          : ETranslations.monero_enable_home__desc,
     });
   }
   if (!message && !showPasswordAlert) return null;

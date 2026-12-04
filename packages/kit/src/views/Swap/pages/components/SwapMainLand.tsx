@@ -223,7 +223,10 @@ import {
 } from '../../utils/swapReviewState';
 import { getSwapAnalyticsTokenListType } from '../../utils/swapStockAnalytics';
 import { getSwapExecutionTypeFromQuoteResult } from '../../utils/swapTypeUtils';
-import { readXmrSwapAmountAtomic } from '../../utils/xmrSwapExecution';
+import {
+  readXmrSwapAmountAtomic,
+  readXmrSwapInputAmountAtomic,
+} from '../../utils/xmrSwapExecution';
 import { SwapProviderMirror } from '../SwapProviderMirror';
 
 import PreSwapDialogContent from './PreSwapDialogContent';
@@ -1771,7 +1774,7 @@ const SwapMainLoad = ({
       const payNetworkId = currentQuoteRes.fromTokenInfo.networkId;
       const hasCheckedQuoteAmount =
         isXmrSwapNetwork(payNetworkId) &&
-        readXmrSwapAmountAtomic(xmrPaymentAmount) ===
+        readXmrSwapInputAmountAtomic(xmrPaymentAmount) ===
           readXmrSwapAmountAtomic(currentQuoteRes.fromAmount);
       if (
         hasCheckedQuoteAmount &&

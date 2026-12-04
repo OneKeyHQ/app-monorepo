@@ -7,7 +7,7 @@ import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { XMR_DECIMALS } from '@onekeyhq/shared/src/config/xmr';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
-import { readXmrSwapAmountAtomic } from '../utils/xmrSwapExecution';
+import { readXmrSwapInputAmountAtomic } from '../utils/xmrSwapExecution';
 
 export type IXmrSwapPaymentStatus =
   | 'checking'
@@ -28,7 +28,7 @@ export function useSwapXmrPaymentCheck({
   amount?: string;
   balance?: string;
 }): IXmrSwapPaymentStatus | undefined {
-  const amountAtomic = readXmrSwapAmountAtomic(amount);
+  const amountAtomic = readXmrSwapInputAmountAtomic(amount);
   // When the payment exhausts the verified balance, no fee estimate is needed.
   const scope = useMemo(() => {
     const balanceAtomic = new BigNumber(balance ?? NaN).shiftedBy(XMR_DECIMALS);
