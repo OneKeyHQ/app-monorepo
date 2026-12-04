@@ -549,7 +549,7 @@ function DeFiContainer() {
   // protocols.length >= 2 but portfolioStats.slices === [] (exposure
   // total is zero, so buildPortfolioStats short-circuits). Without
   // the slice check, the bar would render its empty-state strip while
-  // the bento grid below shows N tiles all at $0 — two conflicting
+  // the chips below show N protocols all at $0 — two conflicting
   // statements about the same wallet. Require at least one slice so
   // the AllocationCard only appears when it has something to allocate.
   const shouldShowOverview =
@@ -999,7 +999,9 @@ function DeFiContainer() {
       <>
         <YStack
           testID={DEFI_TAB_CONTENT_TEST_ID}
-          pt="$4"
+          // The title stays where the Perps title is, so it doesn't jump when
+          // switching between the tabs.
+          pt="$3"
           pb="$8"
           width="100%"
           $gtMd={{
@@ -1026,9 +1028,7 @@ function DeFiContainer() {
                 // approximate a typical "$XX,XXX.XX" measurement.
                 <Skeleton.HeadingXl w={120} />
               ) : (
-                <SizableText size="$headingXl" color="$textSubdued">
-                  {totalText}
-                </SizableText>
+                <SizableText size="$headingXl">{totalText}</SizableText>
               )
             }
             // pb=0 cancels RichBlockHeader's own py="$3" bottom padding so the
@@ -1039,7 +1039,7 @@ function DeFiContainer() {
             plainContentContainer
           />
           {shouldShowOverview ? (
-            <YStack px="$pagePadding" mt="$5">
+            <YStack px="$pagePadding" mt="$3">
               <DeFiAllocationCard
                 stats={portfolioStats}
                 protocols={protocols}
