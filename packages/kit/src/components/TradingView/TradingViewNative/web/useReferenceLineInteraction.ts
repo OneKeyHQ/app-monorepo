@@ -43,17 +43,22 @@ export function useReferenceLineInteraction({
   coveredRectsRef,
   enabled,
   hitRegionsRef,
+  lineCoveredRectsRef,
   projectionRef,
   redrawRef,
   onAction,
 }: {
   components: readonly ITradingViewNativeChartLeafComponent[];
-  /** What the chart draws over the lines, e.g. the candle summary. */
+  /** What the chart draws over the lines and labels, e.g. the candle summary. */
   coveredRectsRef?: RefObject<
     ITradingViewNativeReferenceLineHitRegion['rect'][]
   >;
   enabled: boolean;
   hitRegionsRef: RefObject<ITradingViewNativeReferenceLineHitRegion[]>;
+  /** What the chart draws over the lines and under their labels, e.g. a fill marker. */
+  lineCoveredRectsRef?: RefObject<
+    ITradingViewNativeReferenceLineHitRegion['rect'][]
+  >;
   projectionRef: RefObject<IDrawingProjection | null>;
   redrawRef: RefObject<() => void>;
   onAction?: (action: ITradingViewNativeReferenceLineAction) => Promise<void>;
@@ -152,18 +157,21 @@ export function useReferenceLineInteraction({
       const rect = event.currentTarget.getBoundingClientRect();
       const x = event.clientX - rect.left;
       const y = event.clientY - rect.top;
+      const isCovered = (
+        coveredRects?: ITradingViewNativeReferenceLineHitRegion['rect'][],
+      ) => coveredRects?.some((covered) => containsPoint(covered, x, y));
       // A label that cannot be seen takes no press.
-      if (
-        coveredRectsRef?.current.some((covered) => containsPoint(covered, x, y))
-      )
-        return undefined;
+      if (isCovered(coveredRectsRef?.current)) return undefined;
       const hit = hitRegionsRef.current.findLast((region) =>
         containsPoint(region.rect, x, y),
       );
+      // Nor does a line under a legend row or a fill marker.
+      if (hit?.isLine && isCovered(lineCoveredRectsRef?.current))
+        return undefined;
       // A disabled label still covers neighboring order lines underneath it.
       return hit?.disabled || hit?.loadingColor !== undefined ? undefined : hit;
     },
-    [coveredRectsRef, enabled, onAction, hitRegionsRef],
+    [coveredRectsRef, enabled, onAction, hitRegionsRef, lineCoveredRectsRef],
   );
   const onPointerDown = useCallback(
     (event: PointerEvent<HTMLCanvasElement>) => {

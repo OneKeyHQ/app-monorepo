@@ -2472,6 +2472,48 @@ describe('crosshair data panel', () => {
     );
   });
 
+  it('reports the legend rows and the fill markers, drawn over the order lines', () => {
+    const scene = buildScene({
+      chartComponents: [
+        {
+          id: 'trades',
+          type: 'tradeMarks',
+          props: {
+            marks: [
+              { id: 'buy', label: 'B', text: 'Buy 1', time: POINTS[1].t },
+            ],
+          },
+        },
+      ],
+      hasVolume: true,
+    });
+    const legendRows = scene.commands.flatMap((command) =>
+      command.kind === 'rect' && command.paint === 'legendBackground'
+        ? [command]
+        : [],
+    );
+    const mark = scene.commands.find((command) => command.kind === 'circle');
+
+    // The price row and the volume row.
+    expect(legendRows).toHaveLength(2);
+    expect(mark?.kind).toBe('circle');
+    expect(scene.referenceLineCoverRects).toEqual([
+      ...legendRows.map(({ height, width, x, y }) => ({ height, width, x, y })),
+      ...(mark?.kind === 'circle'
+        ? [
+            {
+              height: mark.radius * 2,
+              width: mark.radius * 2,
+              x: mark.cx - mark.radius,
+              y: mark.cy - mark.radius,
+            },
+          ]
+        : []),
+    ]);
+    // Neither is over the labels of a line, as the window is.
+    expect(scene.overlayRects).toEqual([]);
+  });
+
   it('shows in mobile and desktop layouts alike', () => {
     const mobile = getPanel(holdCandle(1, { isMobileLayout: true }));
     const desktop = getPanel(holdCandle(1, { isMobileLayout: false }));

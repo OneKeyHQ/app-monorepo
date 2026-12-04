@@ -239,6 +239,7 @@ export function appendTradingViewNativeTradeMarkCommands({
   crosshair,
   customPaintStyles,
   getPointX,
+  markRects,
   maxPrice,
   measureTextWidth,
   minPrice,
@@ -257,6 +258,8 @@ export function appendTradingViewNativeTradeMarkCommands({
   crosshair: ITradingViewNativeChartRuntimeCrosshair;
   customPaintStyles: Record<string, ITradingViewNativeChartScenePaintStyle>;
   getPointX: (index: number) => number;
+  /** Takes the box around each mark, as far as the mark is drawn. */
+  markRects?: ITradingViewNativeChartSceneRect[];
   maxPrice: number;
   measureTextWidth: (
     text: string,
@@ -371,20 +374,33 @@ export function appendTradingViewNativeTradeMarkCommands({
         };
       }
       customPaintStyles[TEXT_PAINT_ID] = { color: '#FFFFFF', opacity: 1 };
-      commands.push({
-        kind: 'clip',
-        rect: {
-          x: TRADING_VIEW_NATIVE_CHART_HORIZONTAL_PADDING,
-          y: tag ? plotTop : 0,
-          width: priceAxisX - TRADING_VIEW_NATIVE_CHART_HORIZONTAL_PADDING,
-          height: tag ? chartBottom - plotTop : chartBottom,
-        },
-      });
+      const clipRect = {
+        x: TRADING_VIEW_NATIVE_CHART_HORIZONTAL_PADDING,
+        y: tag ? plotTop : 0,
+        width: priceAxisX - TRADING_VIEW_NATIVE_CHART_HORIZONTAL_PADDING,
+        height: tag ? chartBottom - plotTop : chartBottom,
+      };
+      const radius = tag ? COMPACT_MARK_SIZE / 2 : MARK_RADIUS;
+      const markLeft = Math.max(x - radius, clipRect.x);
+      const markTop = Math.max(y - radius, clipRect.y);
+      const markWidth =
+        Math.min(x + radius, clipRect.x + clipRect.width) - markLeft;
+      const markHeight =
+        Math.min(y + radius, clipRect.y + clipRect.height) - markTop;
+      if (markWidth > 0 && markHeight > 0) {
+        markRects?.push({
+          height: markHeight,
+          width: markWidth,
+          x: markLeft,
+          y: markTop,
+        });
+      }
+      commands.push({ kind: 'clip', rect: clipRect });
       commands.push({
         kind: 'circle',
         cx: x,
         cy: y,
-        radius: tag ? COMPACT_MARK_SIZE / 2 : MARK_RADIUS,
+        radius,
         customPaintId: marketDetailLayout ? undefined : paintId,
         paint: isBuy ? 'up' : 'down',
       });

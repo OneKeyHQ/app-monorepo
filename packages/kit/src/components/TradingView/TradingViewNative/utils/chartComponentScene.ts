@@ -82,6 +82,11 @@ export interface ITradingViewNativeReferenceLineHitRegion {
   rect: ITradingViewNativeChartSceneRect;
   loadingColor?: string;
   disabled?: boolean;
+  /**
+   * The line itself and not one of its labels. A legend row or a fill marker
+   * drawn over it takes its press.
+   */
+  isLine?: boolean;
 }
 
 function getReferenceLinePaintId(id: string, part: 'label' | 'line' | 'text') {
@@ -313,15 +318,14 @@ function appendTradingLineLabelCommands({
       },
     );
   }
-  if (interactive && draggable) {
-    hitRegions.push({
-      id: component.id,
-      action: 'drag',
-      price: anchor.price,
-      rect: { ...labelRect, width: titleWidth + quantityWidth },
-      disabled: Boolean(pending),
-    });
-  }
+  // A label that takes no press still covers the lines under it.
+  hitRegions.push({
+    id: component.id,
+    action: 'drag',
+    price: anchor.price,
+    rect: { ...labelRect, width: titleWidth + quantityWidth },
+    disabled: !interactive || !draggable || Boolean(pending),
+  });
   if (cancelWidth > 0) {
     const cancelRect = {
       ...labelRect,
@@ -657,6 +661,7 @@ export function appendTradingViewNativeChartComponentCommands({
         action: 'drag',
         price: anchor.price,
         rect: lineRect,
+        isLine: true,
       });
     }
     const cancelButtonWidth = canCancel ? PRICE_LABEL_HEIGHT : 0;
@@ -703,15 +708,13 @@ export function appendTradingViewNativeChartComponentCommands({
           y: labelTop,
         };
         lineRects.push(titleRect);
-        if (interactive && draggable) {
-          hitRegions.push({
-            id: component.id,
-            action: 'drag',
-            price: anchor.price,
-            rect: titleRect,
-            disabled: Boolean(pending),
-          });
-        }
+        hitRegions.push({
+          id: component.id,
+          action: 'drag',
+          price: anchor.price,
+          rect: titleRect,
+          disabled: !interactive || !draggable || Boolean(pending),
+        });
         textLabelCommands.push(
           { kind: 'clip', rect: titleRect },
           {

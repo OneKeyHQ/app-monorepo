@@ -962,6 +962,57 @@ describe('TradingViewNative trading line labels', () => {
     },
   );
 
+  it('tells the line of an order from its label', () => {
+    const scene = buildTradingLineScene(700);
+    const lines = (scene.referenceLineHitRegions ?? []).filter(
+      (region) => region.isLine,
+    );
+
+    expect(scene.referenceLineHitRegions).toHaveLength(3);
+    expect(lines).toEqual([
+      expect.objectContaining({
+        action: 'drag',
+        rect: expect.objectContaining({ height: 8 }),
+      }),
+    ]);
+  });
+
+  it.each([
+    { name: 'a position label', label: { ...orderLabel, variant: undefined } },
+    { name: 'a title', label: undefined },
+  ])('lets $name that takes no press cover the lines under it', ({ label }) => {
+    const scene = buildPreviousCloseScene(101, {
+      width: 700,
+      chartComponents: [
+        {
+          id: 'position',
+          type: 'referenceLine',
+          props: {
+            anchor: { type: 'price', price: 101 },
+            color: '#30A46C',
+            interactive: false,
+            style: 'dashed',
+            title: 'PnL +1.20',
+            label,
+          },
+        },
+      ],
+    });
+    const [region, ...others] = scene.referenceLineHitRegions ?? [];
+
+    expect(others).toEqual([]);
+    expect(region).toEqual(
+      expect.objectContaining({
+        id: 'position',
+        disabled: true,
+        rect: expect.objectContaining({ width: expect.any(Number) }),
+      }),
+    );
+    expect(region?.isLine).toBeUndefined();
+    // The whole label, which the line rects list as well.
+    expect(scene.referenceLineRects).toContainEqual(region?.rect);
+  });
+
   // The chart tells a press on a line from one on the plot by the line rects
   // alone, so they must hold every place a line takes a press.
   it.each([

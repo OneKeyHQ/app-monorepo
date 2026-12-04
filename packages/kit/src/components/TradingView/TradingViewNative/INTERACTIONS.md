@@ -241,7 +241,12 @@ under separate owners:
     reach, hides until the crosshair is gone. The window lies over the order
     lines, as a fill's tooltip does, so the browser chart takes no order press
     on what they cover (`overlayRects`): the pointer there moves the
-    crosshair, and the window leaves the corner or the tooltip closes.
+    crosshair, and the window leaves the corner or the tooltip closes. The
+    legend rows, the fill markers and the names of compared symbols lie over
+    the lines and under their labels (`referenceLineCoverRects`): a line takes
+    no press there, so a drag from one of them pans the chart, and a label
+    still takes its own. A label that takes no press, e.g. a position's,
+    covers the lines under it the same way.
   - `top` adds what the price row lacks (amplitude, volume, time) to that row
     while the crosshair is on a candle; the row wraps as it does for any
     width. A chart without the price row, e.g. a compact one, has no place

@@ -324,11 +324,15 @@ export const TradingViewNativeChart = memo(
     const overlayRectsRef = useRef<
       ITradingViewNativeReferenceLineHitRegion['rect'][]
     >([]);
+    const referenceLineCoverRectsRef = useRef<
+      ITradingViewNativeReferenceLineHitRegion['rect'][]
+    >([]);
     const referenceLineInteraction = useReferenceLineInteraction({
       components: chartComponents,
       coveredRectsRef: overlayRectsRef,
       enabled: Boolean(onReferenceLineAction) && !isSwitchingInterval,
       hitRegionsRef: referenceLineHitRegionsRef,
+      lineCoveredRectsRef: referenceLineCoverRectsRef,
       projectionRef: drawingProjectionRef,
       redrawRef: drawingRedrawRef,
       onAction: onReferenceLineAction,
@@ -779,6 +783,8 @@ export const TradingViewNativeChart = memo(
           scene?.referenceLineHitRegions ?? [];
         referenceLineRectsRef.current = scene?.referenceLineRects ?? [];
         overlayRectsRef.current = scene?.overlayRects ?? [];
+        referenceLineCoverRectsRef.current =
+          scene?.referenceLineCoverRects ?? [];
         const loadingRegions = referenceLineHitRegionsRef.current.filter(
           (region) => region.loadingColor !== undefined,
         );

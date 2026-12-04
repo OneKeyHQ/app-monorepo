@@ -417,10 +417,16 @@ export interface ITradingViewNativeChartScene {
   priceAxisWidth: number;
   subIndicatorLegendHitRegions: ITradingViewNativeSubIndicatorLegendHitRegion[];
   /**
-   * What the chart draws over the order lines: a fill's tooltip and the
-   * candle summary window. What they cover takes no press.
+   * What the chart draws over the order lines and their labels: a fill's
+   * tooltip and the candle summary window. What they cover takes no press.
    */
   overlayRects?: ITradingViewNativeChartSceneRect[];
+  /**
+   * What the chart draws over the order lines and under their labels: the
+   * legend rows, the fill markers and the names of compared symbols. A line
+   * takes no press there. Its label does.
+   */
+  referenceLineCoverRects?: ITradingViewNativeChartSceneRect[];
   referenceLineHitRegions?: ITradingViewNativeReferenceLineHitRegion[];
   /**
    * Every order or position line drawn, its labels and cancel buttons, also
@@ -1702,6 +1708,7 @@ export function buildTradingViewNativeChartScene({
   // Where the rows of the main legend end, for the data panel under them.
   let mainLegendBottom = PRICE_LEGEND_TOP - LEGEND_BACKGROUND_VERTICAL_PADDING;
   let compareLegendHitRegions: ITradingViewNativeCompareLegendHitRegion[] = [];
+  const referenceLineCoverRects: ITradingViewNativeChartSceneRect[] = [];
   const appendLegendRows = (
     layouts: ITradingViewNativeChartLegendRowLayout[],
     maxBottom = Number.POSITIVE_INFINITY,
@@ -1713,6 +1720,7 @@ export function buildTradingViewNativeChartScene({
       ) {
         return;
       }
+      referenceLineCoverRects.push(rowLayout.backgroundRect);
       appendLegendCommands({
         commands: legendCommands,
         layout: rowLayout,
@@ -1807,6 +1815,9 @@ export function buildTradingViewNativeChartScene({
         top: mainIndicatorLegendTop,
       });
       compareLegendHitRegions = compareLegend.hitRegions;
+      for (const region of compareLegendHitRegions) {
+        referenceLineCoverRects.push(region.rect);
+      }
       mainLegendBottom = compareLegend.bottom;
     }
     if (hasVolume) {
@@ -1942,17 +1953,21 @@ export function buildTradingViewNativeChartScene({
         const tagWidth =
           measureTextWidth(mainSeriesLabel, 'priceAxis') +
           COMPARE_TAG_HORIZONTAL_PADDING * 2;
+        const tagRect = {
+          height: CURRENT_PRICE_LABEL_HEIGHT,
+          width: tagWidth,
+          x: priceAxisX - tagWidth,
+          y: labelTop,
+        };
+        referenceLineCoverRects.push(tagRect);
         currentPriceLabelCommands.push(
           {
+            ...tagRect,
             ...(chartSettings
               ? { customPaintId: LATEST_PRICE_LABEL_PAINT_IDS[direction] }
               : {}),
-            height: CURRENT_PRICE_LABEL_HEIGHT,
             kind: 'rect',
             paint: direction,
-            width: tagWidth,
-            x: priceAxisX - tagWidth,
-            y: labelTop,
           },
           {
             font: 'priceAxis',
@@ -2011,6 +2026,7 @@ export function buildTradingViewNativeChartScene({
     crosshair,
     customPaintStyles,
     getPointX,
+    markRects: referenceLineCoverRects,
     maxPrice,
     measureTextWidth,
     minPrice,
@@ -2056,6 +2072,7 @@ export function buildTradingViewNativeChartScene({
       prepared: compareScene,
       priceAxisFontSize,
       showYAxis,
+      tagRects: referenceLineCoverRects,
       visiblePointRange,
       width,
     });
@@ -2223,6 +2240,7 @@ export function buildTradingViewNativeChartScene({
     priceAxisWidth: resolvedPriceAxisWidth,
     subIndicatorLegendHitRegions,
     overlayRects,
+    referenceLineCoverRects,
     referenceLineHitRegions: chartComponentCommandLayers.hitRegions,
     referenceLineRects: chartComponentCommandLayers.lineRects,
     viewport: normalizedViewport,
