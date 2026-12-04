@@ -158,6 +158,11 @@ const TRAVEL_MODE_ALLOWED_METHODS: Readonly<
     'getEarnPageBannerListFromCache',
     'getFAQListForHome',
   ]),
+  // Its table and map stores skip persistence while Travel Mode masks it.
+  serviceTradingViewNativeLayouts: new Set([
+    'loadLayouts',
+    'saveLayoutChanges',
+  ]),
   serviceTravelMode: new Set([
     'enterPage',
     'leavePage',
