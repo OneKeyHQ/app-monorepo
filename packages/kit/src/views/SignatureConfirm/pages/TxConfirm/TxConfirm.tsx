@@ -469,7 +469,7 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
   // Show more lists the contract a request calls from the transaction itself, which a site may send in lowercase. It is
   // shown in the checksum form the server's addresses are given (EVM only), as today's page shows every address.
   const contractAddress = decodedTxs?.[0]?.to;
-  const { result: contractDisplayAddress } = usePromiseResult(async () => {
+  const { result: contractDisplay } = usePromiseResult(async () => {
     if (
       !isNewLayoutPage ||
       !contractAddress ||
@@ -482,8 +482,16 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
         networkId,
         address: contractAddress,
       });
-    return validation.isValid ? validation.displayAddress : undefined;
+    return validation.isValid
+      ? { address: contractAddress, displayAddress: validation.displayAddress }
+      : undefined;
   }, [contractAddress, isNewLayoutPage, networkId]);
+  // The checksum written for this request's contract only: the next request in a row keeps the one before until its own
+  // is read.
+  const contractDisplayAddress =
+    contractDisplay?.address === contractAddress
+      ? contractDisplay?.displayAddress
+      : undefined;
   const callData = networkUtils.isEvmNetwork({ networkId })
     ? (reactiveUnsignedTxs?.[0]?.encodedTx as IEncodedTxEvm | undefined)?.data
     : undefined;
