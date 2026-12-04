@@ -20,13 +20,25 @@ import {
 import { invalidateDustSweepNetworksCache } from './utils/networkCache';
 
 function useMockPreferences() {
-  return useState<{ threshold: IDustSweepThreshold }>({ threshold: 10 });
+  return useState<{ ready: boolean; threshold: IDustSweepThreshold }>({
+    ready: true,
+    threshold: 10,
+  });
 }
 jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
   useRouteIsFocused: () => true,
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useDustSweepPreferencesPersistAtom: () => useMockPreferences(),
+  useDustSweepPreferencesAtom: () => useMockPreferences(),
+}));
+jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
+  __esModule: true,
+  default: {
+    serviceSwap: {
+      setDustSweepThreshold: jest.fn().mockResolvedValue(undefined),
+    },
+  },
 }));
 jest.mock('@onekeyhq/shared/src/errors', () => ({ OneKeyLocalError: Error }));
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
