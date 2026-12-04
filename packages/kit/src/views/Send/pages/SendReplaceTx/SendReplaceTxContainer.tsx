@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { RefObject } from 'react';
 
 import { useRoute } from '@react-navigation/core';
 import BigNumber from 'bignumber.js';
@@ -25,6 +26,7 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import type { IPageNavigationProp } from '@onekeyhq/components';
+import type { TamaguiElement } from '@onekeyhq/components/src/shared/tamagui';
 import type { IEncodedTxEvm } from '@onekeyhq/core/src/chains/evm/types';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useAccountData } from '@onekeyhq/kit/src/hooks/useAccountData';
@@ -69,11 +71,13 @@ import {
   SIGNATURE_CONFIRM_TITLE_ALIGN,
   SignatureConfirmHeaderTitle,
 } from '../../../SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmHeaderTitle';
+import { SignatureConfirmMenuSave } from '../../../SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmMenu';
 import {
   SignatureConfirmPageBody,
   getSignatureConfirmPageTitle,
 } from '../../../SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmPageBody';
 import {
+  SignatureConfirmLabelColumn,
   SignatureConfirmRow,
   SignatureConfirmValueText,
 } from '../../../SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmRow';
@@ -85,7 +89,10 @@ import {
   getHeaderLeftProps,
   useInPlaceBack,
 } from '../../../SignatureConfirm/components/SignatureConfirmPage/useInPlaceHeader';
-import { TxFeeAmount } from '../../../SignatureConfirm/components/TxFee/TxFeeChoices';
+import {
+  TxFeeAmount,
+  TxFeeMenu,
+} from '../../../SignatureConfirm/components/TxFee/TxFeeChoices';
 import { TxFeeEditor } from '../../../SignatureConfirm/components/TxFee/TxFeeEditor';
 import {
   buildReplaceTxPageModel,
@@ -886,6 +893,68 @@ function SendReplaceTxContainer() {
     isInPlace: isNewLayout && isFeeCustomOpen,
     goBack: closeFeeCustom,
   });
+  // The fee's custom fields: pushed in place, or in the desktop menu under the fee. Saved, they apply and close.
+  const renderReplaceFeeEditor = useCallback(
+    (onSaved: () => void) =>
+      replaceFeeEditorInput ? (
+        <TxFeeEditor
+          selectedFee={undefined}
+          feeSelectorItems={replaceFeeEditorInput.feeSelectorItems}
+          networkId={networkId}
+          sendSelectedFee={{
+            feeType: EFeeType.Custom,
+            presetIndex: 0,
+          }}
+          unsignedTxs={[]}
+          originalCustomFee={replaceFeeEditorInput.customFee}
+          onApplyFeeInfo={handleApplyFeeInfo}
+          replaceTxMode
+          replaceTxOriginalFeeInfo={
+            replaceFeeEditorInput.replaceTxOriginalFeeInfo
+          }
+          layout="rows"
+          onSaveChange={setFeeCustomSave}
+          onSaved={onSaved}
+        />
+      ) : null,
+    [handleApplyFeeInfo, networkId, replaceFeeEditorInput],
+  );
+  // In the desktop modal the fee drops down under its value, as the confirmation's does: with no speeds to pick (the new
+  // fee must beat the one it replaces), it opens on the custom fields, Save at its foot and Reset before it once a fee
+  // was set by hand.
+  const renderReplaceFeeMenu = useCallback(
+    (close: () => void) => (
+      <SignatureConfirmLabelColumn isEnabled={false}>
+        <YStack p="$1">
+          <YStack px="$2" pt="$2">
+            {renderReplaceFeeEditor(close)}
+            <SignatureConfirmMenuSave
+              testID={SignatureConfirmTestIDs.TxFeeCustomSave}
+              isDisabled={!feeCustomSave || feeCustomSave.isDisabled}
+              onSave={() => feeCustomSave?.onSave()}
+              reset={
+                shouldShowResetButton
+                  ? {
+                      testID: SendTestIDs.replaceTxFeeReset,
+                      onReset: () => {
+                        handleResetFeeInfo();
+                        close();
+                      },
+                    }
+                  : undefined
+              }
+            />
+          </YStack>
+        </YStack>
+      </SignatureConfirmLabelColumn>
+    ),
+    [
+      feeCustomSave,
+      handleResetFeeInfo,
+      renderReplaceFeeEditor,
+      shouldShowResetButton,
+    ],
+  );
 
   const renderContent = useCallback(() => {
     // Today's page keeps waiting when the estimate fails, as it always has.
@@ -1097,89 +1166,106 @@ function SendReplaceTxContainer() {
   const replacedFeeFiat = nativePrice
     ? new BigNumber(replacedFeeNative ?? 0).times(nativePrice).toFixed()
     : undefined;
-  const renderReplaceFee = useCallback(
-    () => (
-      <YStack>
-        <SignatureConfirmRow
-          label={intl.formatMessage({
-            id: ETranslations.swap_history_detail_network_fee,
-          })}
-          onPress={isLoadingFeeInfo || !newFeeInfo ? undefined : openFeeCustom}
-          trailingIcon="ChevronGrabberVerOutline"
-        >
-          {feeEstimateError && !isLoadingFeeInfo ? (
-            // Couldn't be estimated: no number, and Retry under it, as the confirm page's fee (T3.8).
-            <SizableText size="$bodyMd" color="$textSubdued">
-              —
-            </SizableText>
-          ) : null}
-          {(isLoadingFeeInfo || !newFeeInfo) && !feeEstimateError ? (
-            <Skeleton width={120} height="$3" radius={8} />
-          ) : null}
-          {newFeeInfo && !isLoadingFeeInfo ? (
-            <TxFeeAmount
-              native={newFeeInfo.totalNative}
-              nativeSymbol={network?.symbol}
-              fiat={nativePrice ? newFeeInfo.totalFiat : undefined}
-              isRowValue
-            />
-          ) : null}
-          {isCancel ? null : (
-            // The fee it replaces, struck through and written as the new one; a screen reader hears what it is, as the
-            // strike says.
-            <SizableText
+  const isReplaceFeeEditable = !isLoadingFeeInfo && Boolean(newFeeInfo);
+  const renderReplaceFee = useCallback(() => {
+    const renderRow = (
+      onPress?: () => void,
+      valueRef?: RefObject<TamaguiElement | null>,
+    ) => (
+      <SignatureConfirmRow
+        label={intl.formatMessage({
+          id: ETranslations.swap_history_detail_network_fee,
+        })}
+        onPress={onPress}
+        valueRef={valueRef}
+        trailingIcon="ChevronGrabberVerOutline"
+      >
+        {feeEstimateError && !isLoadingFeeInfo ? (
+          // Couldn't be estimated: no number, and Retry under it, as the confirm page's fee (T3.8).
+          <SizableText size="$bodyMd" color="$textSubdued">
+            —
+          </SizableText>
+        ) : null}
+        {(isLoadingFeeInfo || !newFeeInfo) && !feeEstimateError ? (
+          <Skeleton width={120} height="$3" radius={8} />
+        ) : null}
+        {newFeeInfo && !isLoadingFeeInfo ? (
+          <TxFeeAmount
+            native={newFeeInfo.totalNative}
+            nativeSymbol={network?.symbol}
+            fiat={nativePrice ? newFeeInfo.totalFiat : undefined}
+            isRowValue
+          />
+        ) : null}
+        {isCancel ? null : (
+          // The fee it replaces, struck through and written as the new one; a screen reader hears what it is, as the
+          // strike says.
+          <SizableText
+            size="$bodySm"
+            color="$textSubdued"
+            textDecorationLine="line-through"
+            aria-label={`${intl.formatMessage({
+              id: ETranslations.fee_original_fee,
+            })} ${
+              replacedFeeFiat === undefined
+                ? ''
+                : `${numberFormat(replacedFeeFiat, {
+                    formatter: 'value',
+                    formatterOptions: {
+                      currency: settings.currencyInfo.symbol,
+                    },
+                  })} `
+            }${numberFormat(replacedFeeNative ?? '', {
+              formatter: 'balance',
+              formatterOptions: {
+                tokenSymbol: network?.symbol,
+                keepLeadingZero: true,
+              },
+            })}`}
+          >
+            {replacedFeeFiat === undefined ? null : (
+              <>
+                <NumberSizeableText
+                  size="$bodySm"
+                  color="$textSubdued"
+                  formatter="value"
+                  formatterOptions={{
+                    currency: settings.currencyInfo.symbol,
+                  }}
+                >
+                  {replacedFeeFiat}
+                </NumberSizeableText>{' '}
+                (
+              </>
+            )}
+            <NumberSizeableText
               size="$bodySm"
               color="$textSubdued"
-              textDecorationLine="line-through"
-              aria-label={`${intl.formatMessage({
-                id: ETranslations.fee_original_fee,
-              })} ${
-                replacedFeeFiat === undefined
-                  ? ''
-                  : `${numberFormat(replacedFeeFiat, {
-                      formatter: 'value',
-                      formatterOptions: {
-                        currency: settings.currencyInfo.symbol,
-                      },
-                    })} `
-              }${numberFormat(replacedFeeNative ?? '', {
-                formatter: 'balance',
-                formatterOptions: {
-                  tokenSymbol: network?.symbol,
-                  keepLeadingZero: true,
-                },
-              })}`}
+              formatter="balance"
+              formatterOptions={{
+                tokenSymbol: network?.symbol,
+                keepLeadingZero: true,
+              }}
             >
-              {replacedFeeFiat === undefined ? null : (
-                <>
-                  <NumberSizeableText
-                    size="$bodySm"
-                    color="$textSubdued"
-                    formatter="value"
-                    formatterOptions={{
-                      currency: settings.currencyInfo.symbol,
-                    }}
-                  >
-                    {replacedFeeFiat}
-                  </NumberSizeableText>{' '}
-                  (
-                </>
-              )}
-              <NumberSizeableText
-                size="$bodySm"
-                color="$textSubdued"
-                formatter="balance"
-                formatterOptions={{
-                  tokenSymbol: network?.symbol,
-                  keepLeadingZero: true,
-                }}
-              >
-                {replacedFeeNative}
-              </NumberSizeableText>
-              {replacedFeeFiat === undefined ? null : ')'}
-            </SizableText>
-          )}
-        </SignatureConfirmRow>
+              {replacedFeeNative}
+            </NumberSizeableText>
+            {replacedFeeFiat === undefined ? null : ')'}
+          </SizableText>
+        )}
+      </SignatureConfirmRow>
+    );
+    return (
+      <YStack>
+        {isReplaceFeeEditable ? (
+          <TxFeeMenu
+            onOpenPage={openFeeCustom}
+            renderContent={renderReplaceFeeMenu}
+          >
+            {renderRow}
+          </TxFeeMenu>
+        ) : (
+          renderRow()
+        )}
         {feeEstimateError && !isLoadingFeeInfo ? (
           <YStack pb="$3">
             <Notice
@@ -1212,23 +1298,24 @@ function SendReplaceTxContainer() {
           </YStack>
         ) : null}
       </YStack>
-    ),
-    [
-      feeEstimateError,
-      fillUpNativeBalance,
-      openFeeCustom,
-      intl,
-      isCancel,
-      isInsufficientNativeBalance,
-      isLoadingFeeInfo,
-      nativePrice,
-      network?.symbol,
-      newFeeInfo,
-      replacedFeeFiat,
-      replacedFeeNative,
-      settings.currencyInfo.symbol,
-    ],
-  );
+    );
+  }, [
+    feeEstimateError,
+    fillUpNativeBalance,
+    openFeeCustom,
+    intl,
+    isCancel,
+    isInsufficientNativeBalance,
+    isLoadingFeeInfo,
+    isReplaceFeeEditable,
+    nativePrice,
+    network?.symbol,
+    newFeeInfo,
+    renderReplaceFeeMenu,
+    replacedFeeFiat,
+    replacedFeeNative,
+    settings.currencyInfo.symbol,
+  ]);
   const renderReplaceNonce = useCallback(
     () => (
       <SignatureConfirmRow
@@ -1322,27 +1409,7 @@ function SendReplaceTxContainer() {
                 </YStack>
               }
               details={
-                isFeeCustomOpen && replaceFeeEditorInput ? (
-                  <TxFeeEditor
-                    selectedFee={undefined}
-                    feeSelectorItems={replaceFeeEditorInput.feeSelectorItems}
-                    networkId={networkId}
-                    sendSelectedFee={{
-                      feeType: EFeeType.Custom,
-                      presetIndex: 0,
-                    }}
-                    unsignedTxs={[]}
-                    originalCustomFee={replaceFeeEditorInput.customFee}
-                    onApplyFeeInfo={handleApplyFeeInfo}
-                    replaceTxMode
-                    replaceTxOriginalFeeInfo={
-                      replaceFeeEditorInput.replaceTxOriginalFeeInfo
-                    }
-                    layout="rows"
-                    onSaveChange={setFeeCustomSave}
-                    onSaved={closeFeeCustom}
-                  />
-                ) : null
+                isFeeCustomOpen ? renderReplaceFeeEditor(closeFeeCustom) : null
               }
             />
           </Page.Body>

@@ -482,16 +482,31 @@ export function SignatureConfirmMenu({
 }
 
 // Custom's Save, at the panel's foot: when its fields run past the window, they scroll under it and it stays in view.
+// A speed-up's fee set by hand has Reset before it, as the page's footer does (D5).
 export function SignatureConfirmMenuSave({
   isDisabled,
   onSave,
   testID,
+  reset,
 }: {
   isDisabled: boolean;
   onSave: () => void;
   testID: string;
+  reset?: { onReset: () => void; testID: string };
 }) {
   const intl = useIntl();
+  const save = (
+    <Button
+      testID={testID}
+      variant="primary"
+      size="medium"
+      flex={reset ? 1 : undefined}
+      disabled={isDisabled}
+      onPress={onSave}
+    >
+      {intl.formatMessage({ id: ETranslations.action_save })}
+    </Button>
+  );
   return (
     <YStack
       position="sticky"
@@ -504,15 +519,22 @@ export function SignatureConfirmMenuSave({
       pb="$3"
       mb="$-1"
     >
-      <Button
-        testID={testID}
-        variant="primary"
-        size="medium"
-        disabled={isDisabled}
-        onPress={onSave}
-      >
-        {intl.formatMessage({ id: ETranslations.action_save })}
-      </Button>
+      {reset ? (
+        <XStack gap="$2.5">
+          <Button
+            testID={reset.testID}
+            variant="secondary"
+            size="medium"
+            flex={1}
+            onPress={reset.onReset}
+          >
+            {intl.formatMessage({ id: ETranslations.global_reset })}
+          </Button>
+          {save}
+        </XStack>
+      ) : (
+        save
+      )}
     </YStack>
   );
 }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ReactNode, RefObject } from 'react';
+import type { ReactElement, ReactNode, RefObject } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
@@ -362,9 +362,12 @@ function TxFeeMenuChoices({ onClose }: { onClose: () => void }) {
 // focused opens them too. Everywhere else the row pushes the choices in place.
 export function TxFeeMenu({
   onOpenPage,
+  renderContent,
   children,
 }: {
   onOpenPage: () => void;
+  // What drops down, where the page has its own (a speed-up's fee): the fee's choices otherwise.
+  renderContent?: (close: () => void) => ReactElement;
   children: (
     onPress: () => void,
     valueRef: RefObject<TamaguiElement | null>,
@@ -453,7 +456,13 @@ export function TxFeeMenu({
         webAnchorElement={anchor}
         placement="bottom-start"
         floatingPanelProps={panelProps}
-        renderContent={<TxFeeMenuChoices onClose={close} />}
+        renderContent={
+          renderContent ? (
+            renderContent(close)
+          ) : (
+            <TxFeeMenuChoices onClose={close} />
+          )
+        }
       />
     </>
   );
