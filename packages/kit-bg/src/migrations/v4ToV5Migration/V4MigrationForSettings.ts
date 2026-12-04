@@ -1,8 +1,9 @@
 import { LOCALES_OPTION } from '@onekeyhq/shared/src/locale';
 
-import { biologyAuthUtils } from '../../services/ServicePassword/biologyAuthUtils';
 import {
   cloudBackupPersistAtom,
+  passwordAtomInitialValue,
+  passwordPersistAtom,
   settingsPersistAtom,
 } from '../../states/jotai/atoms';
 
@@ -31,20 +32,20 @@ export class V4MigrationForSettings extends V4MigrationManagerBase {
     // instanceId
     await this.v4dbHubs.logger.runAsyncWithCatch(
       async () => {
-        if (v4Settings.instanceId) {
-          const v5settings = await settingsPersistAtom.get();
-          if (!v5settings.instanceIdBackup) {
-            v5settings.instanceIdBackup = {
-              v4MigratedInstanceId: v4Settings.instanceId,
-              v5InitializedInstanceId: v5settings.instanceId,
-            };
-            v5settings.instanceId = v4Settings.instanceId;
-            await settingsPersistAtom.set((v) => ({
-              ...v,
-              ...v5settings,
-              instanceId: v4Settings.instanceId,
-            }));
-          }
+        const { instanceId } = v4Settings;
+        if (instanceId) {
+          await settingsPersistAtom.set((prev) =>
+            prev.instanceIdBackup
+              ? prev
+              : {
+                  ...prev,
+                  instanceIdBackup: {
+                    v4MigratedInstanceId: instanceId,
+                    v5InitializedInstanceId: prev.instanceId,
+                  },
+                  instanceId,
+                },
+          );
         }
       },
       {
@@ -129,9 +130,9 @@ export class V4MigrationForSettings extends V4MigrationManagerBase {
   }
 
   async migrateSettings({
-    migrateSecuritySettings,
+    migrateBiometricSettings,
   }: {
-    migrateSecuritySettings: boolean;
+    migrateBiometricSettings: boolean;
   }) {
     const v4Settings = await this.getV4Settings();
     if (!v4Settings) {
@@ -139,16 +140,22 @@ export class V4MigrationForSettings extends V4MigrationManagerBase {
     }
 
     await this.migrateBaseSettings();
-    if (!migrateSecuritySettings) {
-      return;
-    }
 
-    // Auto Lock
-    if (v4Settings.enableAppLock && !Number.isNaN(v4Settings.appLockDuration)) {
+    const appLockDuration = Number(v4Settings.appLockDuration);
+    const defaultAppLockDuration = passwordAtomInitialValue.appLockDuration;
+    if (
+      v4Settings.enableAppLock &&
+      Number.isFinite(appLockDuration) &&
+      appLockDuration >= 0 &&
+      appLockDuration < defaultAppLockDuration
+    ) {
       await this.v4dbHubs.logger.runAsyncWithCatch(
         async () => {
-          await this.backgroundApi.servicePassword.setAppLockDuration(
-            Number(v4Settings.appLockDuration),
+          await passwordPersistAtom.set((prev) =>
+            prev.isAppLockDurationConfigured ||
+            prev.appLockDuration !== defaultAppLockDuration
+              ? prev
+              : { ...prev, appLockDuration },
           );
         },
         {
@@ -158,62 +165,31 @@ export class V4MigrationForSettings extends V4MigrationManagerBase {
       );
     }
 
-    // Protection
-    if (v4Settings.validationSetting) {
-      // Protection - Create Transaction
-      await this.v4dbHubs.logger.runAsyncWithCatch(
-        async () => {
-          if (
-            v4Settings.validationSetting?.Payment !== undefined &&
-            v4Settings.validationSetting?.Payment !== null
-          ) {
-            await this.backgroundApi.serviceSetting.setProtectCreateTransaction(
-              v4Settings.validationSetting.Payment,
-            );
-          }
-        },
-        {
-          stage: 'settings',
-          errorResultFn: () => undefined,
-        },
-      );
-
-      // Protection - Create / Remove Wallets
-      await this.v4dbHubs.logger.runAsyncWithCatch(
-        async () => {
-          if (
-            v4Settings.validationSetting?.Wallet !== undefined &&
-            v4Settings.validationSetting?.Wallet !== null
-          ) {
-            await this.backgroundApi.serviceSetting.setProtectCreateOrRemoveWallet(
-              v4Settings.validationSetting.Wallet,
-            );
-          }
-        },
-        {
-          stage: 'settings',
-          errorResultFn: () => undefined,
-        },
-      );
-    }
-
-    // bio auth enable
     await this.v4dbHubs.logger.runAsyncWithCatch(
       async () => {
-        let currentV5BioAuthEnable =
-          await this.backgroundApi.serviceSetting.getBiologyAuthSwitchOn();
-        if (currentV5BioAuthEnable) {
-          try {
-            const securePassword = await biologyAuthUtils.getPassword();
-            currentV5BioAuthEnable = !!securePassword;
-          } catch (_e) {
-            currentV5BioAuthEnable = false;
+        await settingsPersistAtom.set((prev) => {
+          const next = { ...prev };
+          if (
+            !prev.isProtectCreateTransactionConfigured &&
+            v4Settings.validationSetting?.Payment === true
+          ) {
+            next.protectCreateTransaction = true;
           }
-        }
-        if (!currentV5BioAuthEnable)
-          await this.backgroundApi.serviceSetting.setBiologyAuthSwitchOn(
-            !!v4Settings.enableLocalAuthentication,
-          );
+          if (
+            !prev.isProtectCreateOrRemoveWalletConfigured &&
+            v4Settings.validationSetting?.Wallet === true
+          ) {
+            next.protectCreateOrRemoveWallet = true;
+          }
+          if (
+            migrateBiometricSettings &&
+            !prev.isBiologyAuthConfigured &&
+            !v4Settings.enableLocalAuthentication
+          ) {
+            next.isBiologyAuthSwitchOn = false;
+          }
+          return next;
+        });
       },
       {
         stage: 'settings',

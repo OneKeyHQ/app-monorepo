@@ -562,19 +562,18 @@ class ServiceV4Migration extends ServiceBase {
     this.migrationPayload = undefined;
     await this.clearV4MigrationPayload();
 
-    let migrateV4PasswordOk = false;
     let migrateV4SecurePasswordOk = false;
 
-    migrateV4PasswordOk = await v4dbHubs.logger.runAsyncWithCatch(
+    const passwordAdoption = await v4dbHubs.logger.runAsyncWithCatch(
       async () => this.migrationAccount.migrateV4PasswordToV5(),
       {
         stage: 'password',
-        errorResultFn: () => false,
+        errorResultFn: 'throwError',
       },
     );
 
-    if (migrateV4PasswordOk) {
-      // Preserve the secure password for an existing V5 passcode.
+    if (passwordAdoption === 'adopted') {
+      // V4 and V5 use the same secure-storage key. Convert the old value once.
       migrateV4SecurePasswordOk = await v4dbHubs.logger.runAsyncWithCatch(
         async () => this.migrationSecurePassword.convertV4SecurePasswordToV5(),
         {
@@ -647,7 +646,8 @@ class ServiceV4Migration extends ServiceBase {
           v5password,
           v4password: isV4PasswordEqualToV5 === true ? v5password : '',
           isV4PasswordEqualToV5,
-          migrateV4PasswordOk,
+          migrateV4PasswordOk:
+            passwordAdoption !== 'unchanged' && isV4PasswordEqualToV5 === true,
           migrateV4SecurePasswordOk,
           shouldBackup: walletsForBackup.length > 0,
           wallets,
@@ -1068,14 +1068,15 @@ class ServiceV4Migration extends ServiceBase {
       }));
 
       if (isFirstTimeMigration) {
-        // A V5 passcode set before migration keeps its security preferences.
-        const migrateSecuritySettings =
+        const migrateBiometricSettings =
           this.migrationPayload?.migrateV4PasswordOk === true;
         // **** migrate settings
         await timerUtils.wait(600);
         await v4dbHubs.logger.runAsyncWithCatch(
           async () =>
-            this.migrationSettings.migrateSettings({ migrateSecuritySettings }),
+            this.migrationSettings.migrateSettings({
+              migrateBiometricSettings,
+            }),
           {
             stage: 'settings',
             errorResultFn: () => undefined,
@@ -1087,7 +1088,7 @@ class ServiceV4Migration extends ServiceBase {
         }));
 
         // **** migrate secure password for desktop
-        if (migrateSecuritySettings) {
+        if (migrateBiometricSettings) {
           await v4dbHubs.logger.runAsyncWithCatch(
             async () => this.migrationSecurePassword.writeSecurePasswordToV5(),
             {
@@ -1110,6 +1111,7 @@ class ServiceV4Migration extends ServiceBase {
       await v4migrationPersistAtom.set((v) => ({
         ...v,
         v4migrationAutoStartDisabled: true,
+        v4PasswordAdopted: false,
       }));
 
       return {

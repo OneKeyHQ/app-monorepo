@@ -41,8 +41,11 @@ export type ISettingsPersistAtom = {
   };
   sensitiveEncodeKey: string;
   isBiologyAuthSwitchOn: boolean;
+  isBiologyAuthConfigured?: boolean;
   protectCreateTransaction: boolean;
+  isProtectCreateTransactionConfigured?: boolean;
   protectCreateOrRemoveWallet: boolean;
+  isProtectCreateOrRemoveWalletConfigured?: boolean;
   tokenRiskReminder: boolean;
   transferAllowList: boolean;
   spendDustUTXO: boolean;

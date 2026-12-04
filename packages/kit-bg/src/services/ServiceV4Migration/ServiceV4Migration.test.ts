@@ -1,15 +1,31 @@
-import { WALLET_TYPE_IMPORTED } from '@onekeyhq/shared/src/consts/dbConsts';
+import {
+  DB_MAIN_CONTEXT_ID,
+  WALLET_TYPE_IMPORTED,
+} from '@onekeyhq/shared/src/consts/dbConsts';
+import { PasswordPromptDialogCancel } from '@onekeyhq/shared/src/errors/errors/appErrors';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
 import localDb from '../../dbs/local/localDb';
 import {
+  passwordAtomInitialValue,
+  passwordPersistAtom,
+} from '../../states/jotai/atoms/passwordLock';
+import {
+  settingsAtomInitialValue,
+  settingsPersistAtom,
+} from '../../states/jotai/atoms/settings';
+import {
   v4migrationAtom,
   v4migrationPersistAtom,
 } from '../../states/jotai/atoms/v4migration';
+import { biologyAuthUtils } from '../ServicePassword/biologyAuthUtils';
 
 import ServiceV4Migration from './ServiceV4Migration';
 
 import type { IDBAccount, IDBWallet } from '../../dbs/local/types';
+import type { IPasswordPersistAtom } from '../../states/jotai/atoms/passwordLock';
+import type { ISettingsPersistAtom } from '../../states/jotai/atoms/settings';
+import type { IV4MigrationPersistAtom } from '../../states/jotai/atoms/v4migration';
 
 describe('V4 migration after import password setup', () => {
   const previousIsInBackground = globalThis.$onekeyIsInBackground;
@@ -121,28 +137,34 @@ describe('V4 migration after import password setup', () => {
     await expect(service.getV4MigrationLogs()).resolves.toEqual({ stages: {} });
   });
 
-  it.each([false, true])(
-    'only applies V4 security settings when the old passcode was adopted (%s)',
-    async (adoptedV4Password) => {
+  it.each([
+    { scenario: 'existing', configured: false, legacyBiometrics: true },
+    { scenario: 'existing', configured: true, legacyBiometrics: true },
+    { scenario: 'first', configured: false, legacyBiometrics: true },
+    { scenario: 'retry', configured: false, legacyBiometrics: false },
+  ])(
+    'preserves V5 choices and carries forward untouched protections ($scenario, configured=$configured)',
+    async ({ scenario, configured, legacyBiometrics }) => {
+      const isLegacyPasscode = scenario !== 'existing';
       const setTheme = jest.fn().mockResolvedValue(undefined);
-      const setAppLockDuration = jest.fn().mockResolvedValue(undefined);
-      const setBiologyAuthSwitchOn = jest.fn().mockResolvedValue(undefined);
-      const setProtectCreateTransaction = jest
+      const promptPasswordVerify = jest
         .fn()
-        .mockResolvedValue(undefined);
-      const setProtectCreateOrRemoveWallet = jest
-        .fn()
-        .mockResolvedValue(undefined);
+        .mockResolvedValue({ password: 'synthetic-password-response' });
+      if (scenario === 'retry') {
+        promptPasswordVerify.mockRejectedValueOnce(
+          new PasswordPromptDialogCancel(),
+        );
+      }
       const service = new ServiceV4Migration({
         backgroundApi: {
-          serviceSetting: {
-            setTheme,
-            getBiologyAuthSwitchOn: jest.fn().mockResolvedValue(false),
-            setBiologyAuthSwitchOn,
-            setProtectCreateTransaction,
-            setProtectCreateOrRemoveWallet,
+          serviceSetting: { setTheme },
+          servicePassword: {
+            promptPasswordVerify,
+            unLockApp: jest.fn().mockResolvedValue(undefined),
+            getCachedPassword: jest
+              .fn()
+              .mockResolvedValue('synthetic-password-response'),
           },
-          servicePassword: { setAppLockDuration },
         },
       });
       const v4ReduxDb = service.migrationSettings.v4dbHubs.v4reduxDb;
@@ -153,10 +175,10 @@ describe('V4 migration after import password setup', () => {
           v4ReduxDb.parseReduxData({
             settings: JSON.stringify({
               theme: 'dark',
-              enableLocalAuthentication: true,
+              enableLocalAuthentication: legacyBiometrics,
               enableAppLock: true,
               appLockDuration: 60,
-              validationSetting: { Payment: false, Wallet: false },
+              validationSetting: { Payment: true, Wallet: true },
             }),
             contacts: 'null',
             discover: 'null',
@@ -168,31 +190,74 @@ describe('V4 migration after import password setup', () => {
 
       jest.spyOn(timerUtils, 'wait').mockResolvedValue(undefined);
       jest.spyOn(v4migrationAtom, 'set').mockResolvedValue(undefined);
-      jest.spyOn(v4migrationPersistAtom, 'get').mockResolvedValue({
+      let migrationState: IV4MigrationPersistAtom = {
         v4migrationAutoStartDisabled: false,
         v4migrationAutoStartCount: 1,
         downgradeWarningConfirmed: true,
+        v4PasswordAdopted: false,
+      };
+      let settings: ISettingsPersistAtom = {
+        ...settingsAtomInitialValue,
+        isBiologyAuthSwitchOn: isLegacyPasscode,
+        isBiologyAuthConfigured: configured,
+        isProtectCreateTransactionConfigured: configured,
+        isProtectCreateOrRemoveWalletConfigured: configured,
+      };
+      let passwordSettings: IPasswordPersistAtom = {
+        ...passwordAtomInitialValue,
+        isAppLockDurationConfigured: configured,
+      };
+      jest
+        .spyOn(v4migrationPersistAtom, 'get')
+        .mockImplementation(() => Promise.resolve(migrationState));
+      jest.spyOn(v4migrationPersistAtom, 'set').mockImplementation((update) => {
+        migrationState =
+          typeof update === 'function' ? update(migrationState) : update;
+        return Promise.resolve();
       });
-      const persistMigration = jest
-        .spyOn(v4migrationPersistAtom, 'set')
-        .mockResolvedValue(undefined);
+      jest.spyOn(settingsPersistAtom, 'set').mockImplementation((update) => {
+        settings = typeof update === 'function' ? update(settings) : update;
+        return Promise.resolve();
+      });
+      jest
+        .spyOn(settingsPersistAtom, 'get')
+        .mockImplementation(() => Promise.resolve(settings));
+      jest.spyOn(passwordPersistAtom, 'set').mockImplementation((update) => {
+        passwordSettings =
+          typeof update === 'function' ? update(passwordSettings) : update;
+        return Promise.resolve();
+      });
       jest
         .spyOn(service.migrationHistory, 'migrateLocalPendingTxs')
         .mockResolvedValue(undefined);
       jest
-        .spyOn(service.migrationAccount, 'migrateV4PasswordToV5')
-        .mockResolvedValue(adoptedV4Password);
+        .spyOn(service.migrationAccount, 'getV4LocalDbContext')
+        .mockResolvedValue({
+          id: DB_MAIN_CONTEXT_ID,
+          nextHD: 1,
+          verifyString: 'legacy-verifier-fixture',
+          backupUUID: '',
+        });
+      const adoptVerifier = jest
+        .spyOn(localDb, 'adoptV4PasswordVerifier')
+        .mockResolvedValue('unchanged');
+      if (isLegacyPasscode) {
+        adoptVerifier.mockResolvedValueOnce('adopted');
+      }
       const convertSecurePassword = jest
         .spyOn(service.migrationSecurePassword, 'convertV4SecurePasswordToV5')
         .mockResolvedValue(true);
-      const writeSecurePassword = jest
-        .spyOn(service.migrationSecurePassword, 'writeSecurePasswordToV5')
+      const saveSecurePassword = jest
+        .spyOn(biologyAuthUtils, 'savePassword')
         .mockResolvedValue(undefined);
       jest.spyOn(service, 'shouldMigratePassword').mockResolvedValue({
-        isV4PasswordSet: false,
+        isV4PasswordSet: true,
         isV4AddressBookAvailable: false,
-        shouldMigratePassword: false,
+        shouldMigratePassword: true,
       });
+      jest
+        .spyOn(service, 'verifyV4PasswordEqualToV5')
+        .mockResolvedValue(isLegacyPasscode);
       jest
         .spyOn(service.migrationAccount, 'getV4Wallets')
         .mockResolvedValue([]);
@@ -200,32 +265,36 @@ describe('V4 migration after import password setup', () => {
         .spyOn(service.migrationAccount, 'buildV4WalletsForBackup')
         .mockResolvedValue([]);
 
+      if (scenario === 'retry') {
+        await expect(
+          service.prepareMigration({ isAutoStartOnMount: true }),
+        ).rejects.toBeInstanceOf(PasswordPromptDialogCancel);
+        expect(migrationState.v4PasswordAdopted).toBe(true);
+      }
+
       await expect(
         service.prepareMigration({ isAutoStartOnMount: true }),
-      ).resolves.toMatchObject({
-        migrateV4SecurePasswordOk: adoptedV4Password,
-      });
+      ).resolves.toMatchObject({ migrateV4PasswordOk: isLegacyPasscode });
       expect(convertSecurePassword).toHaveBeenCalledTimes(
-        Number(adoptedV4Password),
+        Number(isLegacyPasscode),
       );
 
       await expect(service.startV4MigrationFlow()).resolves.toBeDefined();
-      expect(persistMigration).toHaveBeenCalledTimes(1);
+      expect(migrationState).toMatchObject({
+        v4migrationAutoStartDisabled: true,
+        v4PasswordAdopted: false,
+      });
       expect(setTheme).toHaveBeenCalledWith('dark');
-      expect(setBiologyAuthSwitchOn.mock.calls).toEqual(
-        adoptedV4Password ? [[true]] : [],
+      expect(settings).toMatchObject({
+        isBiologyAuthSwitchOn: isLegacyPasscode && legacyBiometrics,
+        protectCreateTransaction: !configured,
+        protectCreateOrRemoveWallet: !configured,
+      });
+      expect(passwordSettings.appLockDuration).toBe(
+        configured ? passwordAtomInitialValue.appLockDuration : 60,
       );
-      expect(setAppLockDuration.mock.calls).toEqual(
-        adoptedV4Password ? [[60]] : [],
-      );
-      expect(setProtectCreateTransaction.mock.calls).toEqual(
-        adoptedV4Password ? [[false]] : [],
-      );
-      expect(setProtectCreateOrRemoveWallet.mock.calls).toEqual(
-        adoptedV4Password ? [[false]] : [],
-      );
-      expect(writeSecurePassword).toHaveBeenCalledTimes(
-        Number(adoptedV4Password),
+      expect(saveSecurePassword).toHaveBeenCalledTimes(
+        Number(isLegacyPasscode && legacyBiometrics),
       );
     },
   );

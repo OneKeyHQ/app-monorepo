@@ -17,7 +17,10 @@ import {
   ECoreApiExportedSecretKeyType,
   type ICoreCredentialsInfo,
 } from '@onekeyhq/core/src/types';
-import { WALLET_TYPE_HD } from '@onekeyhq/shared/src/consts/dbConsts';
+import {
+  DEFAULT_VERIFY_STRING,
+  WALLET_TYPE_HD,
+} from '@onekeyhq/shared/src/consts/dbConsts';
 import { v4CoinTypeToNetworkId } from '@onekeyhq/shared/src/consts/v4CoinTypeToNetworkId';
 import {
   COINTYPE_ADA,
@@ -44,6 +47,7 @@ import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { EDBAccountType } from '../../dbs/local/consts';
 import v5localDb from '../../dbs/local/localDb';
 import simpleDb from '../../dbs/simple/simpleDb';
+import { v4migrationPersistAtom } from '../../states/jotai/atoms/v4migration';
 import { vaultFactory } from '../../vaults/factory';
 
 import v4dbHubs from './v4dbHubs';
@@ -278,24 +282,30 @@ export class V4MigrationForAccount extends V4MigrationManagerBase {
   }
 
   async migrateV4PasswordToV5() {
-    const isPasswordSet = await v5localDb.isPasswordSet();
-    if (!isPasswordSet) {
-      const v4context = await this.getV4LocalDbContext();
-      if (v4context?.verifyString) {
-        await v5localDb.updateContextVerifyString({
-          verifyString: fixV4VerifyStringToV5({
-            verifyString: v4context.verifyString,
-          }),
-        });
-        await this.backgroundApi.servicePassword.unLockApp();
-      }
-      // TODO migrate backupUUID?
-      // v4context?.backupUUID;
-
-      // TODO migrate settings.instanceId
-      return true;
+    const v4context = await this.getV4LocalDbContext();
+    if (
+      !v4context?.verifyString ||
+      v4context.verifyString === DEFAULT_VERIFY_STRING
+    ) {
+      return 'unchanged';
     }
-    return false;
+    const { v4PasswordAdopted } = await v4migrationPersistAtom.get();
+    const status = await v5localDb.adoptV4PasswordVerifier(
+      fixV4VerifyStringToV5({ verifyString: v4context.verifyString }),
+    );
+    if (status === 'unchanged') {
+      return v4PasswordAdopted ? 'resumed' : status;
+    }
+    if (!v4PasswordAdopted) {
+      await v4migrationPersistAtom.set((prev) => ({
+        ...prev,
+        v4PasswordAdopted: true,
+      }));
+    }
+    if (status === 'adopted') {
+      await this.backgroundApi.servicePassword.unLockApp();
+    }
+    return status;
   }
 
   async fixV4AccountMissingFields({ v4account }: { v4account: IV4DBAccount }) {
