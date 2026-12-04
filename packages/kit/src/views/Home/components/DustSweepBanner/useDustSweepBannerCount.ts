@@ -75,9 +75,7 @@ export function useDustSweepBannerCount(
   // The banner's count must use the same amount setting as the Dust sweep page:
   // the new preferences atom, with the legacy persisted preset as a fallback.
   const threshold =
-    DUST_SWEEP_THRESHOLDS.find(
-      (value) => value === preferences.threshold,
-    ) ??
+    DUST_SWEEP_THRESHOLDS.find((value) => value === preferences.threshold) ??
     (legacyPreferences.threshold === 100 ? 100 : DUST_SWEEP_THRESHOLDS[0]);
   const [{ currencyMap }] = useCurrencyPersistAtom();
   const ownerKey = useHomeTokenListOwnerKey();
