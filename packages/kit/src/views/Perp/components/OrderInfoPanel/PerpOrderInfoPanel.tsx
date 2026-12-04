@@ -32,6 +32,7 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { isSpotInstrument } from '@onekeyhq/shared/src/utils/perpsUtils';
 
 import { usePerpsAccountScopedActiveTwapOrders } from '../../hooks/usePerpsAccountScopedActiveTwapOrders';
@@ -111,6 +112,7 @@ function DesktopHoldingsTabCount({
     <SizableText
       size="$bodyMdMedium"
       color={isHighlighted ? '$text' : '$textSubdued'}
+      userSelect={platformEnv.isDesktop ? 'none' : undefined}
     >
       {`(${holdingsCount})`}
     </SizableText>
@@ -201,6 +203,7 @@ function TabBarItem({
         <SizableText
           size="$bodyMdMedium"
           color={isHighlighted ? '$text' : '$textSubdued'}
+          userSelect={platformEnv.isDesktop ? 'none' : undefined}
         >
           {displayTitle}
         </SizableText>

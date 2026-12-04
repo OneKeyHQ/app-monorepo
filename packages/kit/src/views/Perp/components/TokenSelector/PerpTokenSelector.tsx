@@ -221,6 +221,7 @@ function SidebarTabItem({
         color={isFocused ? '$text' : '$textSubdued'}
         role={onPress ? undefined : 'heading'}
         aria-level={onPress ? undefined : 2}
+        userSelect={platformEnv.isDesktop && onPress ? 'none' : undefined}
       >
         {name}
       </SizableText>
@@ -265,6 +266,7 @@ const PrimaryTabItem = memo(
         <SizableText
           size="$headingXs"
           color={isFocused ? '$text' : '$textSubdued'}
+          userSelect={platformEnv.isDesktop ? 'none' : undefined}
         >
           {name}
         </SizableText>
