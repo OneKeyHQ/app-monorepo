@@ -1,7 +1,13 @@
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
-import { Button, SizableText, XStack, YStack } from '@onekeyhq/components';
+import {
+  Button,
+  SizableText,
+  XStack,
+  YStack,
+  useInPageDialog,
+} from '@onekeyhq/components';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
@@ -37,6 +43,7 @@ export function SimplePositionCard({
   const { position } = item;
   const intl = useIntl();
   const navigation = useAppNavigation();
+  const dialog = useInPageDialog();
   const actions = useHyperliquidActions();
   const [activeAccount] = usePerpsActiveAccountAtom();
   const side = new BigNumber(position.szi).gt(0) ? 'long' : 'short';
@@ -204,6 +211,7 @@ export function SimplePositionCard({
               onPress={() => {
                 if (!owner) return;
                 showAdjustPositionMarginDialog({
+                  dialog,
                   expectedAccountAddress: owner,
                   coin: position.coin,
                   intl,

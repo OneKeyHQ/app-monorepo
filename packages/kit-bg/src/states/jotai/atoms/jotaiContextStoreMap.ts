@@ -18,6 +18,7 @@ export enum EJotaiContextStoreNames {
   discoveryBrowser = 'discoveryBrowser',
   swap = 'swap',
   swapModal = 'swapModal',
+  swapStockFunding = 'swapStockFunding',
   swapHomeMore = 'swapHomeMore',
   swapHomeToken = 'swapHomeToken',
   // The home's docked trade column, apart from the token-row Swap modal.

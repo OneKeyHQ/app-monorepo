@@ -46,6 +46,7 @@ import {
   useSwapProSelectTokenAtom,
   useSwapProTradeTypeAtom,
   useSwapQuoteActionLockAtom,
+  useSwapRecipientAddressSetting,
   useSwapSelectFromTokenAtom,
   useSwapSelectToTokenAtom,
   useSwapStockExecutionTokensAtom,
@@ -98,7 +99,6 @@ import { useSwapLimitOrdersLocalDataVisibility } from '../../hooks/useSwapLocalD
 import { useSwapMarketDetailToken } from '../../hooks/useSwapMarketDetailToken';
 import { useSwapSlippagePercentageModeInfo } from '../../hooks/useSwapState';
 import { SwapTestIDs } from '../../testIDs';
-import { buildSwapRecipientAddressSettingsUpdate } from '../../utils/incognitoSettings';
 import {
   filterSwapMarketHistoryItems,
   getSwapLimitOpenOrderCount,
@@ -398,8 +398,9 @@ const SwapSettingsDialogContent = ({
 }) => {
   const intl = useIntl();
   const { slippageItem } = useSwapSlippagePercentageModeInfo();
-  const [{ swapEnableRecipientAddress }, setNoPersistSettings] =
-    useSettingsAtom();
+  const [, setNoPersistSettings] = useSettingsAtom();
+  const [swapEnableRecipientAddress, setRecipientAddressSetting] =
+    useSwapRecipientAddressSetting();
   const [{ swapBatchApproveAndSwap }, setPersistSettings] =
     useSettingsPersistAtom();
   const [swapTypeSwitch] = useSwapTypeSwitchAtom();
@@ -568,11 +569,7 @@ const SwapSettingsDialogContent = ({
               id: ETranslations.swap_page_settings_recipient_content,
             })}
             value={swapEnableRecipientAddress}
-            onChange={(v) => {
-              setNoPersistSettings((s) =>
-                buildSwapRecipientAddressSettingsUpdate(s, v),
-              );
-            }}
+            onChange={setRecipientAddressSetting}
           />
         )}
         {resolvedSwapType !== ESwapTabSwitchType.LIMIT &&

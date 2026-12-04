@@ -53,9 +53,8 @@ const SimpleMarketPage = memo(function SimpleMarketPage({
   const tabOffset = useScrollContentTabBarOffset();
   const [viewportHeight, setViewportHeight] = useState(0);
   const renderItem = useCallback(
-    ({ item }: { item: IPerpsUniverse }) => (
-      <YStack mx="$5">{renderMarket(item, isSelected, swipeRevision)}</YStack>
-    ),
+    ({ item }: { item: IPerpsUniverse }) =>
+      renderMarket(item, isSelected, swipeRevision),
     [isSelected, renderMarket, swipeRevision],
   );
   const renderScrollComponent = useCallback(
@@ -90,7 +89,6 @@ const SimpleMarketPage = memo(function SimpleMarketPage({
         minHeight: platformEnv.isNative
           ? Math.max(0, viewportHeight - stickyHeaderHeight)
           : viewportHeight,
-        paddingTop: 8,
         paddingBottom: (tabOffset ?? 0) + 16,
       }}
       onLayout={(event) => setViewportHeight(event.nativeEvent.layout.height)}
@@ -238,7 +236,8 @@ export function SimpleMarketList({
           left={0}
           right={0}
           bg={themeVariant === 'light' ? '$bgSubdued' : '$bgApp'}
-          py="$2"
+          pt="$2"
+          pb="$4"
           onLayout={({ nativeEvent }) => {
             const height = Math.ceil(nativeEvent.layout.height);
             if (Number.isFinite(height) && height > 0) {

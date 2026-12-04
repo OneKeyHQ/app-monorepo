@@ -1,0 +1,112 @@
+import {
+  buildTradingViewNativeChartDataCsv,
+  getTradingViewNativeChartDataFileName,
+} from './chartDataExport';
+
+import type { ITradingViewNativeChartData } from './chartDataExport';
+import type { ITradingViewNativeIndicatorSeries } from '../utils/chartIndicators/types';
+import type { ITradingViewNativeSubIndicatorRenderPane } from '../utils/subIndicatorRender';
+
+const points: ITradingViewNativeChartData['points'] = [
+  { t: 1_700_000_000, o: 1, h: 2, l: 0.5, c: 1.5, v: 10 },
+  { t: 1_700_003_600, o: 1.5, h: 3, l: 1, c: 2.5, v: 20 },
+];
+
+function mainSeries(
+  patch: Partial<ITradingViewNativeIndicatorSeries>,
+): ITradingViewNativeIndicatorSeries {
+  return {
+    indicator: 'MA',
+    key: 'ma-7',
+    kind: 'line',
+    paint: 'indicatorOrangeStroke',
+    values: [null, 1.25],
+    ...patch,
+  };
+}
+
+function pane(
+  patch: Partial<ITradingViewNativeSubIndicatorRenderPane>,
+): ITradingViewNativeSubIndicatorRenderPane {
+  return {
+    bands: [],
+    fills: [],
+    format: {
+      precision: 2,
+    } as ITradingViewNativeSubIndicatorRenderPane['format'],
+    indicator: 'MACD',
+    inputValues: {},
+    instanceId: 'MACD',
+    isVisible: true,
+    key: 'MACD',
+    scale: {} as ITradingViewNativeSubIndicatorRenderPane['scale'],
+    series: [],
+    shortTitle: 'MACD',
+    title: 'MACD',
+    ...patch,
+  };
+}
+
+describe('buildTradingViewNativeChartDataCsv', () => {
+  it('writes nothing without candles', () => {
+    expect(
+      buildTradingViewNativeChartDataCsv({
+        points: [],
+        indicatorSeries: [],
+        subIndicatorPanes: [],
+      }),
+    ).toBe('');
+  });
+
+  it('writes a row per candle with every indicator plot on screen', () => {
+    const series = (id: string, title: string, values: Array<number | null>) =>
+      ({
+        id,
+        key: id,
+        title,
+        values,
+        zOrder: 0,
+      }) as unknown as ITradingViewNativeSubIndicatorRenderPane['series'][number];
+    const csv = buildTradingViewNativeChartDataCsv({
+      points,
+      indicatorSeries: [
+        mainSeries({ legendLabel: 'MA(7)' }),
+        mainSeries({ key: 'hidden', visible: false }),
+        mainSeries({ key: 'ema,"x"', values: [Number.NaN, 2] }),
+      ],
+      subIndicatorPanes: [
+        pane({
+          series: [
+            series('dif', 'DIF', [0.1, 0.2]),
+            series('macd', 'MACD', [null, 0.3]),
+          ],
+        }),
+        pane({ isVisible: false, series: [series('x', 'X', [1, 1])] }),
+      ],
+    });
+    expect(csv.split('\n')).toEqual([
+      'time,open,high,low,close,volume,MA(7),"ema,""x""",MACD DIF,MACD',
+      '2023-11-14T22:13:20.000Z,1,2,0.5,1.5,10,,,0.1,',
+      '2023-11-14T23:13:20.000Z,1.5,3,1,2.5,20,1.25,2,0.2,0.3',
+    ]);
+  });
+});
+
+describe('getTradingViewNativeChartDataFileName', () => {
+  it('keeps names safe for every file system', () => {
+    expect(
+      getTradingViewNativeChartDataFileName({
+        exportedAt: '20261202-143000',
+        interval: '1H',
+        symbol: 'PURR/USDC',
+      }),
+    ).toBe('PURR_USDC_1H_20261202-143000.csv');
+    expect(
+      getTradingViewNativeChartDataFileName({
+        exportedAt: '20261202-143000',
+        interval: '4H',
+        symbol: '//',
+      }),
+    ).toBe('chart_4H_20261202-143000.csv');
+  });
+});

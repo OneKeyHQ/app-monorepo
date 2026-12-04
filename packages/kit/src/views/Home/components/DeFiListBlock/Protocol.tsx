@@ -1,19 +1,7 @@
-import {
-  forwardRef,
-  memo,
-  useCallback,
-  useEffect,
-  useImperativeHandle,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { forwardRef, memo, useCallback, useMemo } from 'react';
 
 import { useIntl } from 'react-intl';
-import { StyleSheet } from 'react-native';
 
-import { Accordion, Stack, YStack } from '@onekeyhq/components';
-import { preloadProtocolLendingActionDialog } from '@onekeyhq/kit/src/components/DeFi/ProtocolLendingActionDialog';
 import type { IProtocolPositionProviderDisplayInfo } from '@onekeyhq/kit/src/components/DeFi/ProtocolPositionActionButton';
 import type { IProtocolPositionActionSuccessParams } from '@onekeyhq/kit/src/components/DeFi/ProtocolPositionActionDialog';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
@@ -22,7 +10,6 @@ import {
   useDeFiListSupportedActionsAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/deFiList';
 import {
-  type IDeFiProtocolDisplayInfo,
   type ILocalizedProtocolCategoryGroup,
   buildLocalizedProtocolCategoryGroups,
   buildProtocolDisplayInfo,
@@ -34,13 +21,13 @@ import { EModalAssetDetailRoutes } from '@onekeyhq/shared/src/routes/assetDetail
 import defiUtils from '@onekeyhq/shared/src/utils/defiUtils';
 import type {
   IDeFiProtocol,
-  IDeFiSupportedProtocolAction,
   IProtocolSummary,
 } from '@onekeyhq/shared/types/defi';
 
-import { ProtocolCategoryGroup } from './ProtocolCategoryGroup';
-import { ProtocolHeaderRow } from './ProtocolHeaderRow';
+import { ProtocolCard } from './ProtocolCard/ProtocolCard';
 import { ProtocolRow } from './ProtocolRow';
+
+import type { IProtocolCardHandle } from './ProtocolCard/types';
 
 type IProtocolProps = {
   accountId?: string;
@@ -53,11 +40,7 @@ type IProtocolProps = {
   ) => void | Promise<void>;
 };
 
-export type IProtocolHandle = {
-  expand: () => void;
-  collapse: () => void;
-  getAnchor: () => HTMLElement | null;
-};
+export type IProtocolHandle = IProtocolCardHandle;
 
 const ProtocolListLayout = memo(
   ({
@@ -82,169 +65,6 @@ const ProtocolListLayout = memo(
   },
 );
 ProtocolListLayout.displayName = 'ProtocolListLayout';
-
-const ACCORDION_OPEN_VALUE = 'protocol';
-
-const ProtocolDesktopLayout = memo(
-  forwardRef<
-    IProtocolHandle,
-    {
-      protocol: IDeFiProtocol;
-      accountId?: string;
-      indexedAccountId?: string;
-      protocolDisplayInfo: IDeFiProtocolDisplayInfo;
-      providerDisplayInfo?: IProtocolPositionProviderDisplayInfo;
-      isAllNetworks?: boolean;
-      currencySymbol: string;
-      positionCountText: string;
-      priceUnavailableLabel: string;
-      partialPriceUnavailableLabel: string;
-      categoryGroups: ILocalizedProtocolCategoryGroup[];
-      supportedActions: IDeFiSupportedProtocolAction[];
-      onActionSuccess?: (
-        params: IProtocolPositionActionSuccessParams,
-      ) => void | Promise<void>;
-    }
-  >(
-    (
-      {
-        protocol,
-        accountId,
-        indexedAccountId,
-        protocolDisplayInfo,
-        providerDisplayInfo,
-        isAllNetworks,
-        currencySymbol,
-        positionCountText,
-        priceUnavailableLabel,
-        partialPriceUnavailableLabel,
-        categoryGroups,
-        supportedActions,
-        onActionSuccess,
-      },
-      forwardedRef,
-    ) => {
-      // Container's pin tracker reads getBoundingClientRect() because the
-      // web pager's overflow:hidden ancestor blocks CSS sticky.
-      const anchorRef = useRef<HTMLElement | null>(null);
-      const [accordionValue, setAccordionValue] =
-        useState<string>(ACCORDION_OPEN_VALUE);
-      const shouldPreloadProtocolLendingActionDialog = categoryGroups.some(
-        (group) => group.kind === 'sectioned',
-      );
-
-      useEffect(() => {
-        if (shouldPreloadProtocolLendingActionDialog) {
-          preloadProtocolLendingActionDialog();
-        }
-      }, [shouldPreloadProtocolLendingActionDialog]);
-
-      useImperativeHandle(
-        forwardedRef,
-        () => ({
-          expand: () => {
-            setAccordionValue(ACCORDION_OPEN_VALUE);
-          },
-          collapse: () => {
-            setAccordionValue('');
-          },
-          getAnchor: () => anchorRef.current,
-        }),
-        [],
-      );
-
-      return (
-        <Stack
-          ref={(node) => {
-            // Outer card DOM node on web. Tamagui's ref union accepts HTMLElement
-            // via the web adapter; cast to capture it for the imperative handle.
-            anchorRef.current = node as unknown as HTMLElement | null;
-          }}
-          borderRadius="$3"
-          borderCurve="continuous"
-          overflow="hidden"
-          // Body and header bg follow the mobile Figma card surface.
-          bg="$bgApp"
-          borderWidth={StyleSheet.hairlineWidth}
-          borderColor="$border"
-          $platform-web={{
-            boxShadow: 'none',
-          }}
-          $platform-ios={{
-            shadowColor: '#000',
-            shadowOffset: { width: 0, height: 0.5 },
-            shadowOpacity: 0.2,
-            shadowRadius: 0.5,
-          }}
-          $theme-dark={{
-            borderWidth: StyleSheet.hairlineWidth,
-            borderColor: '$borderSubdued',
-          }}
-        >
-          <Accordion
-            key={`${protocol.protocol}-${protocol.networkId}`}
-            collapsible
-            overflow="hidden"
-            width="100%"
-            type="single"
-            value={accordionValue}
-            onValueChange={setAccordionValue}
-          >
-            <Accordion.Item value={ACCORDION_OPEN_VALUE}>
-              <Accordion.Trigger
-                bg="$transparent"
-                borderWidth={0}
-                p="$0"
-                hoverStyle={{ bg: '$transparent' }}
-                pressStyle={{ bg: '$transparent' }}
-                focusStyle={{ bg: '$transparent' }}
-                cursor="pointer"
-              >
-                {({ open }: { open: boolean }) => (
-                  <ProtocolHeaderRow
-                    name={protocolDisplayInfo.protocolName}
-                    logo={protocolDisplayInfo.protocolLogo}
-                    networkId={protocol.networkId}
-                    currencySymbol={currencySymbol}
-                    netWorth={protocolDisplayInfo.netWorth}
-                    protocolUrl={protocolDisplayInfo.protocolUrl}
-                    isAllNetworks={isAllNetworks}
-                    positionCountText={positionCountText}
-                    open={open}
-                  />
-                )}
-              </Accordion.Trigger>
-              <Accordion.Content exitStyle={{ opacity: 0 }} px="$0" py="$0">
-                <YStack pb="$3" gap="$3">
-                  {categoryGroups.map((group) => (
-                    <ProtocolCategoryGroup
-                      key={group.groupKey}
-                      accountId={protocol.accountId ?? accountId}
-                      indexedAccountId={
-                        protocol.indexedAccountId ?? indexedAccountId
-                      }
-                      protocol={protocol}
-                      providerDisplayInfo={providerDisplayInfo}
-                      group={group}
-                      currencySymbol={currencySymbol}
-                      priceUnavailableLabel={priceUnavailableLabel}
-                      partialPriceUnavailableLabel={
-                        partialPriceUnavailableLabel
-                      }
-                      supportedActions={supportedActions}
-                      onActionSuccess={onActionSuccess}
-                    />
-                  ))}
-                </YStack>
-              </Accordion.Content>
-            </Accordion.Item>
-          </Accordion>
-        </Stack>
-      );
-    },
-  ),
-);
-ProtocolDesktopLayout.displayName = 'ProtocolDesktopLayout';
 
 function useProtocolViewModel({
   protocol,
@@ -284,7 +104,7 @@ function useProtocolViewModel({
       }),
     [protocol, translate],
   );
-  // Position count drives the header sub-label and is independent of the
+  // Position count drives the card bar's sub-label and is independent of the
   // category grouping; we still want the raw count of upstream positions, not
   // the merged row count.
   const positionsLength = protocol.positions.length;
@@ -368,7 +188,6 @@ const Protocol = forwardRef<IProtocolHandle, IProtocolProps>(
       accountId,
       indexedAccountId,
     });
-
     if (!tableLayout) {
       // Small-screen list has no Accordion/anchor to drive. forwardedRef
       // is intentionally dropped; callers should only pass a ref on the
@@ -385,7 +204,7 @@ const Protocol = forwardRef<IProtocolHandle, IProtocolProps>(
     }
 
     return (
-      <ProtocolDesktopLayout
+      <ProtocolCard
         ref={forwardedRef}
         accountId={accountId}
         indexedAccountId={indexedAccountId}
