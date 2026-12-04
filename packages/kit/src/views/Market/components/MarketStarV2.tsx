@@ -170,7 +170,7 @@ function BasicMarketStarV2({
       size={size}
       iconSize={size ? undefined : '$5'}
       iconProps={{
-        color: checked ? '$bgAccent' : '$iconSubdued',
+        color: checked ? '$iconActive' : '$iconSubdued',
         ...(customIconSize ? { size: customIconSize } : {}),
       }}
       onPress={onPress}
@@ -244,7 +244,7 @@ function BasicMarketPerpsStarV2({
       size={size}
       iconSize={size ? undefined : '$5'}
       iconProps={{
-        color: checked ? '$bgAccent' : '$iconSubdued',
+        color: checked ? '$iconActive' : '$iconSubdued',
         ...(customIconSize ? { size: customIconSize } : {}),
       }}
       onPress={onPress}
