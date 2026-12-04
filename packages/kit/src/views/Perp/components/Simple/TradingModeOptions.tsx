@@ -1,18 +1,9 @@
-import { useCallback, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 import { useWindowDimensions } from 'react-native';
 
-import {
-  ButtonFrame,
-  Carousel,
-  Dialog,
-  SizableText,
-  XStack,
-  YStack,
-  getSharedButtonStyles,
-} from '@onekeyhq/components';
-import type { ICarouselInstance } from '@onekeyhq/components';
+import { SizableText, YStack } from '@onekeyhq/components';
 import { useTradingLoadingAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import { usePerpsCustomSettingsAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -23,8 +14,6 @@ import { PerpActionButton } from '../PerpActionButton';
 import { TradingModeIllustration } from './TradingModeIllustration';
 
 const TRADING_MODES = ['simple', 'pro'] as const;
-const PREVIEW_MODES = [...TRADING_MODES];
-const PREVIEW_PAGE_PADDING = 20;
 
 export function TradingModeOptions({
   onSelect,
@@ -32,171 +21,86 @@ export function TradingModeOptions({
   onSelect: (mode: 'simple' | 'pro') => void;
 }) {
   const intl = useIntl();
-  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const [settings] = usePerpsCustomSettingsAtom();
-  const [selectedMode, setSelectedMode] = useState<'simple' | 'pro'>(
+  const [selectedMode, setSelectedMode] = useState(
     settings.mobileTradingMode ?? 'pro',
   );
   const [submitting] = useTradingLoadingAtom();
-  const disabled = submitting;
-  const carouselRef = useRef<ICarouselInstance | null>(null);
-  const initialPage = useRef(TRADING_MODES.indexOf(selectedMode));
-  const [previewWidth, setPreviewWidth] = useState(Math.min(400, windowWidth));
-  const [headlineHeight, setHeadlineHeight] = useState(28);
-  const illustrationSize = Math.min(
-    360,
-    windowHeight * 0.42,
-    previewWidth - PREVIEW_PAGE_PADDING * 2,
-  );
-  const handlePageChanged = useCallback(
-    (index: number) => {
-      const mode = TRADING_MODES[index];
-      if (!disabled && mode) setSelectedMode(mode);
-    },
-    [disabled],
-  );
+  const closing = useRef(false);
+  const { height, width } = useWindowDimensions();
+  const previewHeight = Math.min(228, height * 0.25, width * 0.57);
+
   return (
-    <YStack gap="$4">
-      <Dialog.Header>
-        <XStack
-          width={200}
-          maxWidth="100%"
-          alignSelf="flex-start"
-          p="$0.5"
-          gap="$0.5"
-          bg="$bgStrong"
-          borderRadius="$full"
-          accessibilityRole="radiogroup"
-          accessibilityLabel={intl.formatMessage({
-            id: ETranslations.perp_simple_mode__title,
-          })}
-        >
-          {TRADING_MODES.map((mode, index) => {
-            const selected = selectedMode === mode;
-            const { sharedFrameStyles, color } = getSharedButtonStyles({
-              variant: selected ? 'accent' : 'tertiary',
-              disabled,
-            });
-            const label = intl.formatMessage({
-              id:
-                mode === 'simple'
-                  ? ETranslations.perp_simple_easy__title
-                  : ETranslations.dexmarket_pro,
-            });
-            return (
-              <ButtonFrame
-                key={mode}
-                {...sharedFrameStyles}
-                flex={1}
-                px="$2.5"
-                py="$1"
-                minHeight={28}
-                mx="$0"
-                my="$0"
-                borderRadius="$full"
-                disabled={disabled}
-                testID={`perps-mode-dialog-${mode}`}
-                accessibilityRole="radio"
-                accessibilityLabel={label}
-                accessibilityState={{ checked: selected, disabled }}
-                onPress={(event) => {
-                  event.stopPropagation();
-                  if (disabled) return;
-                  setSelectedMode(mode);
-                  carouselRef.current?.scrollTo({ index });
-                  defaultLogger.ui.button.click({
-                    trackId: `perps-mode-dialog-${mode}`,
-                  });
-                }}
-              >
-                <SizableText size="$bodyMdMedium" color={color}>
-                  {label}
-                </SizableText>
-              </ButtonFrame>
-            );
-          })}
-        </XStack>
-      </Dialog.Header>
+    <YStack gap="$5" px="$5">
       <YStack
-        testID="perps-mode-preview-carousel"
-        width="100%"
+        height={previewHeight}
+        bg="$bgSuccessSubdued"
+        borderRadius="$5"
         overflow="hidden"
-        pointerEvents={disabled ? 'none' : 'auto'}
-        onLayout={({ nativeEvent }) => {
-          if (nativeEvent.layout.width > 0) {
-            setPreviewWidth(nativeEvent.layout.width);
-          }
-        }}
+        alignItems="center"
+        pointerEvents="none"
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
       >
-        <Carousel
-          ref={carouselRef}
-          data={PREVIEW_MODES}
-          defaultIndex={initialPage.current}
-          pageWidth={previewWidth}
-          containerStyle={{ height: illustrationSize + 16 + headlineHeight }}
-          loop={false}
-          autoPlayEnabled={false}
-          showPagination={false}
-          disableAnimation
-          pagerProps={{ scrollEnabled: !disabled }}
-          onPageChanged={handlePageChanged}
-          renderItem={({ item: mode }) => (
+        <TradingModeIllustration mode={selectedMode} />
+      </YStack>
+      <YStack gap="$3" accessibilityRole="radiogroup">
+        {TRADING_MODES.map((mode) => {
+          const selected = selectedMode === mode;
+          const simple = mode === 'simple';
+          const label = intl.formatMessage({
+            id: simple
+              ? ETranslations.perp_simple_easy__title
+              : ETranslations.dexmarket_pro,
+          });
+          const description = intl.formatMessage({
+            id: simple
+              ? ETranslations.perp_simple_easy_headline__title
+              : ETranslations.perp_simple_pro_headline__title,
+          });
+          return (
             <YStack
-              width={previewWidth}
-              px={PREVIEW_PAGE_PADDING}
-              gap="$4"
-              accessibilityElementsHidden={mode !== selectedMode}
-              importantForAccessibility={
-                mode === selectedMode ? 'auto' : 'no-hide-descendants'
-              }
+              key={mode}
+              testID={`perps-mode-dialog-${mode}`}
+              accessibilityRole="radio"
+              accessibilityLabel={label}
+              accessibilityHint={description}
+              accessibilityState={{ checked: selected, disabled: submitting }}
+              disabled={submitting}
+              px="$4"
+              py="$3"
+              gap="$1"
+              borderRadius="$5"
+              borderWidth="$px"
+              borderColor={selected ? '$bgAccent' : '$transparent'}
+              bg="$bgSubdued"
+              pressStyle={{ bg: '$bgActive' }}
+              onPress={() => {
+                if (submitting || closing.current) return;
+                setSelectedMode(mode);
+                defaultLogger.ui.button.click({
+                  trackId: `perps-mode-dialog-${mode}`,
+                });
+              }}
             >
-              <YStack
-                width={illustrationSize}
-                height={illustrationSize}
-                alignSelf="center"
-                p="$8"
-                bg="$bgStrong"
-                borderRadius="$6"
-                pointerEvents="none"
-                accessibilityElementsHidden
-                importantForAccessibility="no-hide-descendants"
-              >
-                <YStack
-                  testID={`perps-mode-preview-${mode}`}
-                  flex={1}
-                  borderRadius="$5"
-                >
-                  <TradingModeIllustration mode={mode} />
-                </YStack>
-              </YStack>
-              <YStack
-                onLayout={({ nativeEvent }) => {
-                  setHeadlineHeight((height) =>
-                    Math.max(height, nativeEvent.layout.height),
-                  );
-                }}
-              >
-                <SizableText size="$headingLg" accessibilityRole="header">
-                  {intl.formatMessage({
-                    id:
-                      mode === 'simple'
-                        ? ETranslations.perp_simple_easy_headline__title
-                        : ETranslations.perp_simple_pro_headline__title,
-                  })}
-                </SizableText>
-              </YStack>
+              <SizableText size="$headingMd">{label}</SizableText>
+              <SizableText size="$bodyMd" color="$textSubdued">
+                {description}
+              </SizableText>
             </YStack>
-          )}
-        />
+          );
+        })}
       </YStack>
       <PerpActionButton
         testID="perps-mode-dialog-confirm"
-        mx="$5"
         size="large"
+        borderRadius="$full"
         variant="accent"
-        disabled={disabled}
+        disabled={submitting}
         onPress={() => {
-          if (!disabled) onSelect(selectedMode);
+          if (submitting || closing.current) return;
+          closing.current = true;
+          onSelect(selectedMode);
         }}
       >
         {intl.formatMessage({ id: ETranslations.global_confirm })}
