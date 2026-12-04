@@ -14,6 +14,7 @@ import type {
   ITradingViewNativeCandleTimeMode,
   ITradingViewNativeChartLeafComponent,
   ITradingViewNativeChartType,
+  ITradingViewNativeDrawingToolsCollapse,
   ITradingViewNativeInitialRightOffset,
   ITradingViewNativePriceSelection,
   ITradingViewNativeReferenceLineAction,
@@ -40,6 +41,8 @@ export interface ITradingViewNativeChartProps {
   indicatorPanesStorageKey?: string;
   loadDrawingHistory?: IDrawingHistoryLoader;
   enableDrawings?: boolean;
+  /** Web: the drawing tools column's collapse state, kept by the host. */
+  drawingToolsCollapse?: ITradingViewNativeDrawingToolsCollapse;
   enableNavigationControls?: boolean;
   prioritizePageScroll?: boolean;
   /** Owned by the data controller so native presentation changes retain the viewport. */

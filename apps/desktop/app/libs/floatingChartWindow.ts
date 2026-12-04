@@ -32,10 +32,36 @@ export function isFloatingChartWindowRequest({
   );
 }
 
-export function getFloatingChartWindowOptions(): BrowserWindowConstructorOptions {
+// A size the page's window.open features ask for, e.g. `width=840,height=550`.
+function getRequestedSize(features: string, name: 'width' | 'height') {
+  const value = Number(
+    features
+      .split(',')
+      .map((feature) => feature.split('='))
+      .find(([key]) => key?.trim().toLowerCase() === name)?.[1],
+  );
+  return Number.isFinite(value) && value > 0 ? Math.round(value) : undefined;
+}
+
+/**
+ * Opens the window at the size the page asks for, its chart's on the page,
+ * which setupFloatingChartWindow keeps on screen.
+ */
+export function getFloatingChartWindowOptions(
+  features = '',
+): BrowserWindowConstructorOptions {
+  const { minWidth, minHeight } = FLOATING_CHART_DESKTOP_WINDOW;
   return {
-    width: FLOATING_CHART_DESKTOP_WINDOW.width,
-    height: FLOATING_CHART_DESKTOP_WINDOW.height,
+    width: Math.max(
+      minWidth,
+      getRequestedSize(features, 'width') ??
+        FLOATING_CHART_DESKTOP_WINDOW.width,
+    ),
+    height: Math.max(
+      minHeight,
+      getRequestedSize(features, 'height') ??
+        FLOATING_CHART_DESKTOP_WINDOW.height,
+    ),
     minWidth: FLOATING_CHART_DESKTOP_WINDOW.minWidth,
     minHeight: FLOATING_CHART_DESKTOP_WINDOW.minHeight,
     useContentSize: true,
@@ -90,13 +116,18 @@ export function setupFloatingChartWindow(
   if (lastBounds && isOnScreen(lastBounds)) {
     chartWindow.setBounds(lastBounds);
   } else {
-    // At the bottom right of the app's screen, as a picture in picture opens.
+    // At the bottom right of the app's screen, as a picture in picture opens,
+    // and no larger than the screen.
     const { workArea } = screen.getDisplayMatching(mainWindow.getBounds());
-    const { width, height } = chartWindow.getBounds();
-    chartWindow.setPosition(
-      workArea.x + workArea.width - width - EDGE_MARGIN,
-      workArea.y + workArea.height - height - EDGE_MARGIN,
-    );
+    const bounds = chartWindow.getBounds();
+    const width = Math.min(bounds.width, workArea.width - 2 * EDGE_MARGIN);
+    const height = Math.min(bounds.height, workArea.height - 2 * EDGE_MARGIN);
+    chartWindow.setBounds({
+      x: workArea.x + workArea.width - width - EDGE_MARGIN,
+      y: workArea.y + workArea.height - height - EDGE_MARGIN,
+      width,
+      height,
+    });
   }
   // Leaves the focus where the user pressed the button.
   chartWindow.showInactive();

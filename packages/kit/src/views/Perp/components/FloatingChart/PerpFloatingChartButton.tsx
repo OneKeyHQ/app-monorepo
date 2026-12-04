@@ -1,4 +1,9 @@
-import { useCallback, useContext, useSyncExternalStore } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useSyncExternalStore,
+} from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -9,6 +14,7 @@ import { usePerpsCustomSettingsAtom } from '@onekeyhq/kit-bg/src/states/jotai/at
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import floatingChart from '@onekeyhq/shared/src/modules/FloatingChart';
+import type { IFloatingChartSize } from '@onekeyhq/shared/src/modules/FloatingChart/types';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { useActiveTradeDisplay } from '../../hooks/useActiveTradeDisplay';
@@ -20,6 +26,14 @@ import {
 } from './perpsFloatingChartInstrument';
 import { usePerpsFloatingChartAppearance } from './usePerpsFloatingChartAppearance';
 
+/**
+ * The size of the chart the button is in, controls included, as the page shows
+ * it. The web's and the desktop app's window opens at it.
+ */
+export const PerpFloatingChartSizeContext = createContext<
+  (() => IFloatingChartSize | undefined) | null
+>(null);
+
 function SupportedPerpFloatingChartButton() {
   const intl = useIntl();
   const { coin, displayName, mode } = useActiveTradeDisplay();
@@ -27,6 +41,7 @@ function SupportedPerpFloatingChartButton() {
   // In the split view, the selected panel's controls show the button.
   const panelId = useContext(TradingViewNativeMultiChartPanelContext)?.panelId;
   const appearance = usePerpsFloatingChartAppearance();
+  const getChartSize = useContext(PerpFloatingChartSizeContext);
   const state = useSyncExternalStore(
     floatingChart.subscribe,
     floatingChart.getState,
@@ -64,6 +79,7 @@ function SupportedPerpFloatingChartButton() {
           }),
         }),
         appearance,
+        { chartSize: getChartSize?.() },
       );
     } catch (error) {
       defaultLogger.app.error.log(
@@ -82,6 +98,7 @@ function SupportedPerpFloatingChartButton() {
     chartMode,
     coin,
     displayName,
+    getChartSize,
     intl,
     isShowingCoin,
     isSpot,

@@ -38,8 +38,16 @@ describe('floating chart on desktop', () => {
     const chartWindow = {} as Window;
     const mockOpen = jest.fn(() => chartWindow as Window | null);
     globalThis.open = mockOpen;
+    await expect(
+      mockOptions?.requestWindow({ width: 840, height: 550 }),
+    ).resolves.toBe(chartWindow);
+    expect(mockOpen).toHaveBeenLastCalledWith(
+      'about:blank',
+      'onekey-floating-chart',
+      'width=840,height=550',
+    );
     await expect(mockOptions?.requestWindow()).resolves.toBe(chartWindow);
-    expect(mockOpen).toHaveBeenCalledWith(
+    expect(mockOpen).toHaveBeenLastCalledWith(
       'about:blank',
       'onekey-floating-chart',
       'width=640,height=540',

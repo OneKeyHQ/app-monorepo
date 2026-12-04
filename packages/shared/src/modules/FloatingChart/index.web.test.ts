@@ -20,13 +20,19 @@ describe('floating chart on the web', () => {
     delete global.documentPictureInPicture;
   });
 
-  it('opens a Document Picture-in-Picture window with room for the chart controls', async () => {
+  it('opens a Document Picture-in-Picture window at the size asked for', async () => {
     const chartWindow = {} as Window;
     const requestWindow = jest.fn(async () => chartWindow);
     global.documentPictureInPicture = { requestWindow };
     expect(mockOptions?.isAvailable()).toBe(true);
+    await expect(
+      mockOptions?.requestWindow({ width: 840, height: 580 }),
+    ).resolves.toBe(chartWindow);
+    expect(requestWindow).toHaveBeenLastCalledWith({ width: 840, height: 580 });
+
+    // Room for the chart controls without one.
     await expect(mockOptions?.requestWindow()).resolves.toBe(chartWindow);
-    expect(requestWindow).toHaveBeenCalledWith({ width: 640, height: 540 });
+    expect(requestWindow).toHaveBeenLastCalledWith({ width: 640, height: 540 });
   });
 
   it('heads the chart itself, as the browser titles the window with the site', () => {

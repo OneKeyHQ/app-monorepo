@@ -11,7 +11,10 @@ import type {
   IFloatingChartState,
 } from '@onekeyhq/shared/src/modules/FloatingChart/types';
 
-import { PerpFloatingChartButton } from './PerpFloatingChartButton';
+import {
+  PerpFloatingChartButton,
+  PerpFloatingChartSizeContext,
+} from './PerpFloatingChartButton';
 
 let mockSupported = true;
 let mockState: IFloatingChartState = { isOpen: false };
@@ -116,6 +119,9 @@ const extraPanel = { panelId: 'panel-2' } as ContextType<
   typeof TradingViewNativeMultiChartPanelContext
 >;
 
+// The size of the page chart the button is in.
+const getMeasuredChartSize = () => ({ width: 840, height: 550 });
+
 function setState(state: IFloatingChartState) {
   act(() => {
     mockState = state;
@@ -157,6 +163,23 @@ describe('floating chart button', () => {
     });
     expect(mockOpen.mock.calls[0][1]).toBe(mockAppearance);
     expect(mockRequestPermission).not.toHaveBeenCalled();
+  });
+
+  it('opens the window at the size of the chart it is in', async () => {
+    const { getByRole, rerender } = render(
+      <PerpFloatingChartSizeContext.Provider value={getMeasuredChartSize}>
+        <PerpFloatingChartButton />
+      </PerpFloatingChartSizeContext.Provider>,
+    );
+    await press(getByRole('button'));
+    expect(mockOpen.mock.calls[0][2]).toEqual({
+      chartSize: { width: 840, height: 550 },
+    });
+
+    // Outside a measured chart the window takes its own size.
+    rerender(<PerpFloatingChartButton />);
+    await press(getByRole('button'));
+    expect(mockOpen.mock.calls[1][2]).toEqual({ chartSize: undefined });
   });
 
   it('opens on the interval of the TradingView chart in that mode', async () => {

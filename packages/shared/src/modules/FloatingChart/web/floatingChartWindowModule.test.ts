@@ -1,10 +1,14 @@
 import { OneKeyLocalError } from '../../../errors';
 
-import { createFloatingChartWindowModule } from './floatingChartWindowModule';
+import {
+  FLOATING_CHART_TITLE_HEIGHT,
+  createFloatingChartWindowModule,
+} from './floatingChartWindowModule';
 
 import type {
   IFloatingChartAppearance,
   IFloatingChartInstrument,
+  IFloatingChartSize,
 } from '../types';
 
 let mockMasked = false;
@@ -53,7 +57,7 @@ describe('floating chart in a window of the page', () => {
   const pageListeners = new Set<() => void>();
   const leavePage = () => [...pageListeners].forEach((listener) => listener());
   let windows: FakeWindow[];
-  let requestWindow: jest.Mock<Promise<Window>, []>;
+  let requestWindow: jest.Mock<Promise<Window>, [IFloatingChartSize?]>;
   let isAvailable: boolean;
   let floatingChart: ReturnType<typeof createFloatingChartWindowModule>;
 
@@ -143,6 +147,44 @@ describe('floating chart in a window of the page', () => {
     );
     expect(windows[0].document.title).toBe('ETH-USDC');
     expect(desktopChart.getState().host?.titleBarShowsTitle).toBe(true);
+  });
+
+  it('opens the window at the size of the chart on the page', async () => {
+    // A browser's window adds the row naming the instrument.
+    await floatingChart.open(instrument, appearance, {
+      chartSize: { width: 840.4, height: 549.6 },
+    });
+    expect(requestWindow).toHaveBeenLastCalledWith({
+      width: 840,
+      height: 550 + FLOATING_CHART_TITLE_HEIGHT,
+    });
+    await floatingChart.close();
+
+    // Without a measured chart, the platform's own size.
+    await floatingChart.open(instrument, appearance, {
+      chartSize: { width: 0, height: 0 },
+    });
+    expect(requestWindow).toHaveBeenLastCalledWith(undefined);
+    await floatingChart.close();
+    await floatingChart.open(instrument, appearance);
+    expect(requestWindow).toHaveBeenLastCalledWith(undefined);
+
+    // Moving the open window to another token keeps its size.
+    await floatingChart.open(instrument, appearance, {
+      chartSize: { width: 900, height: 600 },
+    });
+    expect(requestWindow).toHaveBeenCalledTimes(3);
+
+    // The desktop app's title bar names it instead.
+    const desktopChart = createFloatingChartWindowModule({
+      isAvailable: () => true,
+      requestWindow,
+      titleBarShowsTitle: true,
+    });
+    await desktopChart.open(instrument, appearance, {
+      chartSize: { width: 840, height: 550 },
+    });
+    expect(requestWindow).toHaveBeenLastCalledWith({ width: 840, height: 550 });
   });
 
   it('moves the one window between tokens', async () => {

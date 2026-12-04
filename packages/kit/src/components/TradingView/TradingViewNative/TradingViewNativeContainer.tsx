@@ -346,6 +346,7 @@ const TradingViewNativeContent = memo(
     compareSymbolProvider,
     compareMainSymbolLabel,
     enableDrawings = false,
+    drawingToolsCollapse,
     prioritizePageScroll = false,
     nativeChartSettingsInToolbar = false,
     mobileToolbarExtra,
@@ -757,6 +758,7 @@ const TradingViewNativeContent = memo(
             title: intl.formatMessage({
               id: ETranslations.market_chart_compare__title,
             }),
+            hostDocument,
             mainSourceKey,
             onAdd: addCompareSymbol,
             onRemove: removeCompareSymbol,
@@ -769,6 +771,7 @@ const TradingViewNativeContent = memo(
       addCompareSymbol,
       compareState.symbols,
       compareSymbolProvider,
+      hostDocument,
       intl,
       mainSourceKey,
       removeCompareSymbol,
@@ -1464,6 +1467,7 @@ const TradingViewNativeContent = memo(
             !isCompactDisplayMode &&
             storageNamespace !== 'swap'
           }
+          drawingToolsCollapse={drawingToolsCollapse}
           enableNavigationControls={!isCompactDisplayMode}
           drawingStorageKey={drawingStorageKey}
           indicatorPanesStorageKey={indicatorPanesStorageKey}

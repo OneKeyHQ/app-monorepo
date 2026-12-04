@@ -1,18 +1,25 @@
-import { useLayoutEffect, useMemo, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useState } from 'react';
 
 import { createPortal } from 'react-dom';
 
 import { SizableText, XStack, YStack } from '@onekeyhq/components';
 import { TradingViewDesktopChartToolsContext } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/TradingViewDesktopChartToolsContext';
 import { TradingViewNative } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
-import type { ITradingViewNativeSource } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
+import type {
+  ITradingViewNativeDrawingToolsCollapse,
+  ITradingViewNativeSource,
+} from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
 import { TradingViewNativeMultiChartPanelContext } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/multiChart/TradingViewNativeMultiChartPanelContext';
 import type { ITradingViewNativeMultiChartPanelScope } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/multiChart/TradingViewNativeMultiChartPanelContext';
 import { useTradingViewNativeIndicatorSettings } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/useTradingViewNativeSettings';
 import { HostDocumentProvider } from '@onekeyhq/shared/src/hostDocument';
 import type { IFloatingChartHost } from '@onekeyhq/shared/src/modules/FloatingChart/types';
+import { FLOATING_CHART_TITLE_HEIGHT } from '@onekeyhq/shared/src/modules/FloatingChart/web/floatingChartWindowModule';
 import { mirrorDocument } from '@onekeyhq/shared/src/modules/FloatingChart/web/mirrorDocument';
+import appStorage from '@onekeyhq/shared/src/storage/appStorage';
+import { EAppSyncStorageKeys } from '@onekeyhq/shared/src/storage/syncStorage';
 
+import { usePerpsChartCompareSymbolProvider } from '../../hooks/usePerpsChartCompareSymbolProvider';
 import { usePerpsChartPanelInstrument } from '../../hooks/usePerpsChartPanelInstrument';
 import { usePerpsNativeChartLines } from '../../hooks/usePerpsNativeChartLines';
 import { usePerpsNativeChartMarks } from '../../hooks/usePerpsNativeChartMarks';
@@ -24,19 +31,51 @@ import { PerpChartTradeSettingsPopover } from '../PerpChartTradeSettingsPopover'
 
 import { PERPS_FLOATING_CHART_PANEL_ID } from './perpsFloatingChartInstrument';
 
-// As tall as the chart's controls row under it.
-const TITLE_HEIGHT = 36;
-
 // The account's lines and fills show read-only, so no quick order to offer.
 const CHART_TRADE_TOOLS = (
   <PerpChartTradeSettingsPopover showQuickOrder={false} />
 );
 
+const DRAWING_TOOLS_COLLAPSED_KEY =
+  EAppSyncStorageKeys.onekey_floating_chart_drawing_toolbar_collapsed;
+
+function readDrawingToolsCollapsed() {
+  try {
+    return (
+      appStorage.syncStorage.getBoolean(DRAWING_TOOLS_COLLAPSED_KEY) !== false
+    );
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * The window's drawing tools column: collapsed until the user opens it there,
+ * apart from the page charts' column.
+ */
+function useDrawingToolsCollapse(): ITradingViewNativeDrawingToolsCollapse {
+  const [isCollapsed, setIsCollapsed] = useState(readDrawingToolsCollapsed);
+  const onCollapsedChange = useCallback((nextCollapsed: boolean) => {
+    setIsCollapsed(nextCollapsed);
+    try {
+      void Promise.resolve(
+        appStorage.syncStorage.set(DRAWING_TOOLS_COLLAPSED_KEY, nextCollapsed),
+      ).catch(() => undefined);
+    } catch {
+      // The column still follows the press without preference storage.
+    }
+  }, []);
+  return useMemo(
+    () => ({ isCollapsed, onCollapsedChange }),
+    [isCollapsed, onCollapsedChange],
+  );
+}
+
 /**
  * A token's chart as the Perps page shows it, controls and drawing tools
- * included. It keeps an interval of its own, shares the page's indicators,
- * settings and drawings, and shows the account's lines and fills read-only:
- * orders stay on the page.
+ * included. It keeps an interval and compared symbols of its own, shares the
+ * page's indicators, settings and drawings, and shows the account's lines and
+ * fills read-only: orders stay on the page.
  */
 function PerpsFloatingChart({
   coin,
@@ -58,6 +97,8 @@ function PerpsFloatingChart({
     () => ({ kind: 'hyperliquid', coin, environment: 'mainnet' }),
     [coin],
   );
+  const compareSymbolProvider = usePerpsChartCompareSymbolProvider(true);
+  const drawingToolsCollapse = useDrawingToolsCollapse();
   const [indicatorSettings, setIndicatorSettings] =
     useTradingViewNativeIndicatorSettings('perps');
   const panelScope = useMemo<ITradingViewNativeMultiChartPanelScope>(
@@ -75,9 +116,14 @@ function PerpsFloatingChart({
       testID={PerpTestIDs.FloatingChartWindow}
     >
       {title ? (
-        <XStack h={TITLE_HEIGHT} px="$4" alignItems="center" flexShrink={0}>
+        <XStack
+          h={FLOATING_CHART_TITLE_HEIGHT}
+          px="$3"
+          alignItems="center"
+          flexShrink={0}
+        >
           <SizableText
-            size="$headingMd"
+            size="$headingSm"
             numberOfLines={1}
             testID={PerpTestIDs.FloatingChartWindowTitle}
           >
@@ -96,7 +142,9 @@ function PerpsFloatingChart({
             priceDecimalPlaces={priceDecimalPlaces}
             isPricePrecisionLoading={priceDecimalPlaces === undefined}
             chartComponents={chartComponents}
+            compareSymbolProvider={compareSymbolProvider}
             enableDrawings
+            drawingToolsCollapse={drawingToolsCollapse}
             enableNativeChartSettings
             nativeControlsLayoutMode="desktop"
           />

@@ -10,6 +10,8 @@ import {
   waitFor,
 } from '@testing-library/react';
 
+import { HostDocumentProvider } from '@onekeyhq/shared/src/hostDocument';
+
 import { showTradingViewNativeCompareDialog } from './TradingViewNativeCompareDialog';
 
 import type {
@@ -134,9 +136,19 @@ jest.mock('@onekeyhq/components', () => {
     Spinner: () => null,
     Stack: Box,
     XStack: Box,
-    YStack: Box,
+    YStack: ({
+      maxHeight,
+      ...props
+    }: Parameters<typeof Box>[0] & { maxHeight?: number }) => (
+      <div data-max-height={maxHeight}>
+        <Box {...props} />
+      </div>
+    ),
   };
 });
+jest.mock('react-native', () => ({
+  useWindowDimensions: () => ({ height: 900, width: 1440 }),
+}));
 jest.mock('@onekeyhq/kit/src/components/Token', () => ({ Token: () => null }));
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
@@ -437,4 +449,46 @@ it('lists every ticker under All, including popular and already added symbols', 
   expect(new Set(keys).size).toBe(61);
   expect(keys).toContain(`trading-view-native-compare-option-${spot.key}`);
   expect(keys).toContain(`trading-view-native-compare-option-${items[0].key}`);
+});
+
+it('leaves the list what a short window has room for', async () => {
+  const show = () =>
+    showTradingViewNativeCompareDialog({
+      mainSourceKey: 'main',
+      maxSymbols: 6,
+      onAdd: jest.fn(),
+      onRemove: jest.fn(),
+      provider: {
+        getDefaultSymbols: async () => [candidate('ETH')],
+        searchSymbols: async () => [],
+      },
+      symbols: [],
+      title: 'Compare',
+    });
+  const getMaxHeight = () =>
+    Number(
+      screen.getByTestId('trading-view-native-compare-dialog-content')
+        .parentElement?.dataset.maxHeight,
+    );
+
+  // The page's window.
+  show();
+  let view: ReturnType<typeof render> | undefined;
+  await act(async () => {
+    view = render(<>{mockDialogContent}</>);
+  });
+  expect(getMaxHeight()).toBe(900 * 0.9 - 70);
+  view?.unmount();
+
+  // A floating chart's window, 524 tall.
+  show();
+  const hostDocument = { defaultView: { innerHeight: 524 } } as Document;
+  await act(async () => {
+    render(
+      <HostDocumentProvider value={hostDocument}>
+        {mockDialogContent}
+      </HostDocumentProvider>,
+    );
+  });
+  expect(getMaxHeight()).toBeCloseTo(524 * 0.9 - 70);
 });

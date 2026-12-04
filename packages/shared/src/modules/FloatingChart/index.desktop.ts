@@ -11,8 +11,11 @@ import { createFloatingChartWindowModule } from './web/floatingChartWindowModule
 const floatingChart = createFloatingChartWindowModule({
   // Declared by the installed app, which a newer page can run on.
   isAvailable: () => Boolean(globalThis.desktopApi?.supportsFloatingChart),
-  async requestWindow() {
-    const { name, width, height } = FLOATING_CHART_DESKTOP_WINDOW;
+  async requestWindow(size) {
+    const { name } = FLOATING_CHART_DESKTOP_WINDOW;
+    // The app's main process keeps the window on screen and above its
+    // smallest size.
+    const { width, height } = size ?? FLOATING_CHART_DESKTOP_WINDOW;
     const chartWindow = globalThis.open(
       'about:blank',
       name,

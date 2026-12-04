@@ -5,10 +5,17 @@ import type {
   IFloatingChartAppearance,
   IFloatingChartInstrument,
   IFloatingChartModule,
+  IFloatingChartSize,
   IFloatingChartState,
 } from '../types';
 
 const CLOSED_STATE: IFloatingChartState = { isOpen: false };
+
+/**
+ * The row naming the instrument above the chart, in a window whose title bar
+ * does not show it.
+ */
+export const FLOATING_CHART_TITLE_HEIGHT = 30;
 
 interface ISession {
   chartWindow: Window;
@@ -28,8 +35,11 @@ export function createFloatingChartWindowModule({
   titleBarShowsTitle,
 }: {
   isAvailable: () => boolean;
-  /** Opens an empty window. Called first, while the press is the user's. */
-  requestWindow: () => Promise<Window>;
+  /**
+   * Opens an empty window, `size` large if given. Called first, while the
+   * press is the user's.
+   */
+  requestWindow: (size?: IFloatingChartSize) => Promise<Window>;
   /** Whether the window's title bar shows its page title. */
   titleBarShowsTitle: boolean;
 }): IFloatingChartModule {
@@ -66,11 +76,29 @@ export function createFloatingChartWindowModule({
     }
   };
 
+  // The chart's size on the page, with the row naming the instrument where
+  // the title bar does not.
+  const getWindowSize = (
+    chartSize: IFloatingChartSize | undefined,
+  ): IFloatingChartSize | undefined => {
+    if (!chartSize || !(chartSize.width > 0) || !(chartSize.height > 0)) {
+      return undefined;
+    }
+    return {
+      width: Math.round(chartSize.width),
+      height: Math.round(
+        chartSize.height +
+          (titleBarShowsTitle ? 0 : FLOATING_CHART_TITLE_HEIGHT),
+      ),
+    };
+  };
+
   const openWindow = async (
     instrument: IFloatingChartInstrument,
     appearance: IFloatingChartAppearance,
+    chartSize: IFloatingChartSize | undefined,
   ) => {
-    const chartWindow = await requestWindow();
+    const chartWindow = await requestWindow(getWindowSize(chartSize));
     const current: ISession = {
       chartWindow,
       isEnded: false,
@@ -100,7 +128,7 @@ export function createFloatingChartWindowModule({
     // Nothing is asked before the window opens.
     hasPermission: async () => true,
     requestPermission: async () => true,
-    async open(instrument, appearance) {
+    async open(instrument, appearance, options) {
       if (!floatingChart.isSupported()) {
         throw new OneKeyLocalError('The floating chart is unavailable');
       }
@@ -112,7 +140,7 @@ export function createFloatingChartWindowModule({
         show(session, instrument);
         return;
       }
-      opening = openWindow(instrument, appearance);
+      opening = openWindow(instrument, appearance, options?.chartSize);
       try {
         await opening;
       } finally {

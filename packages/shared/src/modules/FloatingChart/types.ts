@@ -80,6 +80,20 @@ export interface IFloatingChartHost {
   titleBarShowsTitle: boolean;
 }
 
+export interface IFloatingChartSize {
+  width: number;
+  height: number;
+}
+
+export interface IFloatingChartOpenOptions {
+  /**
+   * The size of the chart on the page, controls included. The web's and the
+   * desktop app's window first opens at it, so the chart comes out of the page
+   * as it is.
+   */
+  chartSize?: IFloatingChartSize;
+}
+
 export interface IFloatingChartState {
   isOpen: boolean;
   /** The coin the open window shows. */
@@ -106,6 +120,7 @@ export interface IFloatingChartModule {
   open: (
     instrument: IFloatingChartInstrument,
     appearance: IFloatingChartAppearance,
+    options?: IFloatingChartOpenOptions,
   ) => Promise<void>;
   /** Restyles the window a platform draws itself. */
   update: (appearance: IFloatingChartAppearance) => Promise<void>;

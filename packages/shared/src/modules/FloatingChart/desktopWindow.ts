@@ -4,7 +4,7 @@
  */
 export const FLOATING_CHART_DESKTOP_WINDOW = {
   name: 'onekey-floating-chart',
-  // The size at first: room for the chart's controls in one row.
+  // The size at first when the page does not give its chart's.
   width: 640,
   height: 540,
   // Below this the chart's controls and price scale no longer fit.

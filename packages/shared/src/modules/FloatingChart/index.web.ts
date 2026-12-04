@@ -11,7 +11,7 @@ interface IDocumentPictureInPicture {
 }
 
 /**
- * The window's size at first: room for the chart's controls in one row. The
+ * The window's size at first when the page does not give its chart's. The
  * browser keeps the size the user gives the window afterwards.
  */
 const INITIAL_WINDOW_SIZE = { width: 640, height: 540 };
@@ -30,12 +30,13 @@ const floatingChart = createFloatingChartWindowModule({
   isAvailable: () =>
     typeof getPictureInPicture()?.requestWindow === 'function' &&
     globalThis.isSecureContext !== false,
-  async requestWindow() {
+  async requestWindow(size) {
     const pictureInPicture = getPictureInPicture();
     if (!pictureInPicture) {
       throw new OneKeyLocalError('The floating chart is unavailable');
     }
-    return pictureInPicture.requestWindow(INITIAL_WINDOW_SIZE);
+    // The browser keeps the window on screen and above its smallest size.
+    return pictureInPicture.requestWindow(size ?? INITIAL_WINDOW_SIZE);
   },
   // The browser's title bar shows the site's address, so that no page can
   // pass for another site.

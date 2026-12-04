@@ -179,6 +179,7 @@ export const TradingViewNativeChart = memo(
     indicatorPanesStorageKey,
     loadDrawingHistory,
     enableDrawings: drawingsEnabled = false,
+    drawingToolsCollapse,
     enableNavigationControls = true,
     candleIntervalSeconds,
     candleTimeMode,
@@ -2026,8 +2027,12 @@ export const TradingViewNativeChart = memo(
             }
             toolsContainer={sharedDrawingTools?.container}
             toolsRef={drawingToolsRef}
-            isCollapsed={sharedDrawingTools?.isCollapsed}
-            onCollapsedChange={sharedDrawingTools?.onCollapsedChange}
+            isCollapsed={
+              (sharedDrawingTools ?? drawingToolsCollapse)?.isCollapsed
+            }
+            onCollapsedChange={
+              (sharedDrawingTools ?? drawingToolsCollapse)?.onCollapsedChange
+            }
           />
         ) : null}
         {leftAxisWidth > 0 && chartSettings.options.yAxis ? (
