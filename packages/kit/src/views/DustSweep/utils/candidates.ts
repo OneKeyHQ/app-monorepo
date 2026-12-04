@@ -13,10 +13,6 @@ import type { IFetchAccountTokensResp } from '@onekeyhq/shared/types/token';
 
 import { isSwapTokenRisky } from '../../Swap/utils/swapTokenRiskUtils';
 
-// Amount presets of the threshold picker, smallest first.
-export const DUST_SWEEP_THRESHOLDS: readonly IDustSweepThreshold[] = [
-  1, 10, 100,
-];
 export const DUST_SWEEP_MIN_SLIPPAGE = 5;
 export const DUST_SWEEP_MAX_SLIPPAGE = 50;
 
