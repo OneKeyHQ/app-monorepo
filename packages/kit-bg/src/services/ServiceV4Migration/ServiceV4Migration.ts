@@ -219,13 +219,7 @@ class ServiceV4Migration extends ServiceBase {
   async checkV5HasUserData(): Promise<boolean> {
     return v4dbHubs.logger.runAsyncWithCatch(
       async () => {
-        // Check if V5 password is set (similar to V4 password check)
-        // If password is set, consider migration as completed
-        const isV5PasswordSet = await localDb.isPasswordSet();
-        if (isV5PasswordSet) {
-          return true;
-        }
-
+        // Onboarding can set the app password before importing any wallet.
         // Check if V5 has user-created wallets (HD, HW, Imported, Watching)
         // Exclude system default wallets (imported, watching, external)
         const { wallets } = await localDb.getAllWallets();
@@ -586,13 +580,16 @@ class ServiceV4Migration extends ServiceBase {
       },
     );
 
-    migrateV4SecurePasswordOk = await v4dbHubs.logger.runAsyncWithCatch(
-      async () => this.migrationSecurePassword.convertV4SecurePasswordToV5(),
-      {
-        name: 'migrate v4 secure password to v5',
-        errorResultFn: () => false,
-      },
-    );
+    if (migrateV4PasswordOk) {
+      // Preserve the secure password for an existing V5 passcode.
+      migrateV4SecurePasswordOk = await v4dbHubs.logger.runAsyncWithCatch(
+        async () => this.migrationSecurePassword.convertV4SecurePasswordToV5(),
+        {
+          name: 'migrate v4 secure password to v5',
+          errorResultFn: () => false,
+        },
+      );
+    }
 
     const { shouldMigratePassword } = await this.shouldMigratePassword();
 
