@@ -367,6 +367,42 @@ it('keeps the headline on the live quote while chart performance changes', () =>
   }
 });
 
+it('holds the displayed quote and both changes until the scrub ends', () => {
+  const view = render(<PerpSimpleMarket />);
+  const chart = renderChart.mock.lastCall?.[0];
+  const headline = view.getByTestId('perps-simple-market-price');
+  const percent = view.getByTestId('perps-simple-market-change');
+  try {
+    act(() =>
+      chart?.onPerformanceChange?.({
+        coin: 'BTC',
+        range: '1W',
+        change: '20',
+        changePercent: 10,
+      }),
+    );
+    act(() => chart?.onScrubChange?.(true));
+    liveQuote.midPrice = '117';
+    act(() =>
+      chart?.onPerformanceChange?.({
+        coin: 'BTC',
+        range: '1W',
+        change: '17',
+        changePercent: 8.5,
+      }),
+    );
+    expect(headline.textContent).toBe('120');
+    expect(percent.textContent).toBe('(+10.00%)');
+    expect(percent.previousElementSibling?.textContent).toBe('+20');
+    act(() => chart?.onScrubChange?.(false));
+    expect(headline.textContent).toBe('117');
+    expect(percent.textContent).toBe('(+8.50%)');
+    expect(percent.previousElementSibling?.textContent).toBe('+17');
+  } finally {
+    liveQuote.midPrice = '120';
+  }
+});
+
 it('opens the long and short order forms in footer order without a position', () => {
   const view = render(<PerpSimpleMarket />);
   const long = view.getByTestId('PerpSimpleMarket-3');

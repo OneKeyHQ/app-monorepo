@@ -72,7 +72,11 @@ export function SimpleMarketHeader({
           <SizableText size="$headingMd" numberOfLines={1} flexShrink={1}>
             {displayName}
           </SizableText>
-          <PerpDexBadge dexLabel={dexLabel} borderRadius="$full" />
+          <PerpDexBadge
+            dexLabel={dexLabel}
+            borderRadius="$full"
+            interactive={!onPress}
+          />
           {onPress ? (
             <Icon
               name="ChevronDownSmallOutline"
