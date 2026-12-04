@@ -171,6 +171,13 @@ describe('Notice props', () => {
       { type: 'info', title, action: { ...action, onSecondaryPress: noop } },
       // @ts-expect-error -- a button of its own
       { type: 'info', title, action: { ...action, primaryVariant: 'primary' } },
+      {
+        type: 'info',
+        title,
+        onClose: noop,
+        // @ts-expect-error -- no button to place on a notice that can be closed
+        action: { ...action, placement: 'under' },
+      },
       // @ts-expect-error -- can be closed, but nobody remembers
       { type: 'info', title, closable: true },
       // @ts-expect-error -- a surface of its own
@@ -340,6 +347,21 @@ describe('Notice action', () => {
       textHeight.mockReturnValue(THREE_LINES);
       const { container } = render(
         <Notice type="info" title="Title" action={action} />,
+      );
+      expect(placementOf(container)).toBe('column');
+      expect(
+        getTextColumn().contains(screen.getByTestId('alert-primary-btn')),
+      ).toBe(false);
+    });
+
+    it('stays under the text when asked to, however short the text is', () => {
+      textHeight.mockReturnValue(TWO_LINES);
+      const { container } = render(
+        <Notice
+          type="info"
+          title="Title"
+          action={{ ...action, placement: 'under' }}
+        />,
       );
       expect(placementOf(container)).toBe('column');
       expect(
