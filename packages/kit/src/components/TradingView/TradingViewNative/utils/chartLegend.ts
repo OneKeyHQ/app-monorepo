@@ -19,6 +19,7 @@ import type { ITradingViewNativeChartSceneCommand } from './chartScene';
 import type {
   ITradingViewNativeCandleLabels,
   ITradingViewNativeChartType,
+  ITradingViewNativeDataPanelLabels,
 } from '../types';
 
 export interface ITradingViewNativeLegendItem {
@@ -360,6 +361,129 @@ export function getTradingViewNativeChartLegend(
       value: formatTradingViewNativeVolume(point.v),
     },
   };
+}
+
+export interface ITradingViewNativeDataPanelRow {
+  key: keyof ITradingViewNativeDataPanelLabels;
+  label: string;
+  value: string;
+  valueColorRole?: 'trend';
+}
+
+function formatTradingViewNativeDataPanelPercent(
+  value: number,
+  signed: boolean,
+) {
+  'worklet';
+
+  if (!Number.isFinite(value)) {
+    return '--';
+  }
+  const text = value.toFixed(2);
+  // A value that rounds to zero keeps neither its minus sign nor a plus.
+  if (Number(text) === 0) {
+    return '0.00%';
+  }
+  return `${signed && value > 0 ? '+' : ''}${text}%`;
+}
+
+/**
+ * Rows of the panel of the candle under the crosshair. The change and the
+ * amplitude are measured against the legend's reference: the prior bar's
+ * close, or this bar's open when there is no prior bar.
+ */
+export function getTradingViewNativeDataPanelRows({
+  chartType = 'candlestick',
+  labels,
+  point,
+  previousClose,
+  priceDecimalPlaces,
+  showVolume,
+  time,
+}: {
+  chartType?: ITradingViewNativeChartType;
+  labels: ITradingViewNativeDataPanelLabels;
+  point: IMarketTokenKLineDataPoint;
+  previousClose?: number;
+  priceDecimalPlaces?: number;
+  showVolume: boolean;
+  time: string;
+}): ITradingViewNativeDataPanelRow[] {
+  'worklet';
+
+  const reference = previousClose ?? point.o;
+  const hasReference = Number.isFinite(reference) && reference !== 0;
+  const change = point.c - reference;
+  let changeText = '--';
+  if (hasReference && Number.isFinite(change)) {
+    // The change reads at the precision of the prices it is the difference of.
+    const magnitude = formatPrice(Math.abs(change), priceDecimalPlaces);
+    const sign = change > 0 ? '+' : '-';
+    changeText = Number(magnitude) === 0 ? magnitude : `${sign}${magnitude}`;
+  }
+  const changeRows: ITradingViewNativeDataPanelRow[] = [
+    {
+      key: 'change',
+      label: labels.change,
+      value: changeText,
+      valueColorRole: 'trend',
+    },
+    {
+      key: 'changePercent',
+      label: labels.changePercent,
+      value: formatTradingViewNativeDataPanelPercent(
+        hasReference ? (change / reference) * 100 : Number.NaN,
+        true,
+      ),
+      valueColorRole: 'trend',
+    },
+  ];
+  const volumeRows: ITradingViewNativeDataPanelRow[] = showVolume
+    ? [
+        {
+          key: 'volume',
+          label: labels.volume,
+          value: formatTradingViewNativeVolume(point.v),
+        },
+      ]
+    : [];
+  const priceRow = (
+    key: 'close' | 'high' | 'low' | 'open' | 'price',
+    price: number,
+  ): ITradingViewNativeDataPanelRow => ({
+    key,
+    label: labels[key],
+    value: formatPrice(price, priceDecimalPlaces),
+  });
+  const timeRow: ITradingViewNativeDataPanelRow = {
+    key: 'time',
+    label: labels.time,
+    value: time,
+  };
+  if (
+    getTradingViewNativePrimarySeriesModel(chartType).priceSource === 'close'
+  ) {
+    return [timeRow, priceRow('price', point.c), ...changeRows, ...volumeRows];
+  }
+  return [
+    timeRow,
+    priceRow('open', point.o),
+    priceRow('high', point.h),
+    priceRow('low', point.l),
+    priceRow('close', point.c),
+    ...changeRows,
+    {
+      key: 'amplitude',
+      label: labels.amplitude,
+      value: formatTradingViewNativeDataPanelPercent(
+        hasReference
+          ? ((point.h - point.l) / Math.abs(reference)) * 100
+          : Number.NaN,
+        false,
+      ),
+    },
+    ...volumeRows,
+  ];
 }
 
 function getLegendRowLayout({

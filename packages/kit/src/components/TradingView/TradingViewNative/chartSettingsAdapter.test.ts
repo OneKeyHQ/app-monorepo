@@ -231,6 +231,39 @@ describe('TradingViewNative chart settings adapter', () => {
     });
   });
 
+  it.each([
+    ['settings saved before the option existed', undefined, 'window'],
+    ['an unknown style', 'sidebar', 'window'],
+    ['the top style', 'top', 'top'],
+    ['no data panel', 'none', 'none'],
+  ])('reads the data panel style of %s', (_name, dataPanel, expected) => {
+    const { dataPanel: _default, ...saved } =
+      createTradingViewNativeChartSettings();
+
+    expect(
+      normalizeTradingViewNativeChartSettings({
+        ...saved,
+        ...(dataPanel === undefined ? {} : { dataPanel }),
+      }).dataPanel,
+    ).toBe(expected);
+  });
+
+  it('carries the data panel style to the settings form and back', () => {
+    const currentSettings = {
+      ...createTradingViewNativeChartSettings(),
+      dataPanel: 'top' as const,
+    };
+    const value = getTradingViewChartSettingsValue(currentSettings);
+
+    expect(value.dataPanel).toBe('top');
+    expect(
+      getTradingViewNativeChartSettings({
+        currentSettings,
+        value: { ...value, dataPanel: 'none' },
+      }).dataPanel,
+    ).toBe('none');
+  });
+
   it('falls back safely when the persisted root is invalid', () => {
     expect(normalizeTradingViewNativeChartSettings(null)).toEqual(
       createTradingViewNativeChartSettings(),

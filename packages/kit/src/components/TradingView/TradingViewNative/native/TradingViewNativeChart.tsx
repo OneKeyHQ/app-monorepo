@@ -201,6 +201,7 @@ export const TradingViewNativeChart = memo(
     candleTimeMode = 'calendar',
     chartComponents,
     onInteractionChange,
+    onCrosshairVisibleChange,
     onSkiaError,
     chartSettings,
     chartType,
@@ -395,6 +396,18 @@ export const TradingViewNativeChart = memo(
         onInteractionChange?.(false);
       };
     }, [onInteractionChange]);
+    useAnimatedReaction(
+      () => chartRuntime.value.crosshair.visible,
+      (visible, previous) => {
+        if (onCrosshairVisibleChange && visible !== (previous ?? false))
+          scheduleOnRN(onCrosshairVisibleChange, visible);
+      },
+      [chartRuntime, onCrosshairVisibleChange],
+    );
+    useEffect(
+      () => () => onCrosshairVisibleChange?.(false),
+      [onCrosshairVisibleChange],
+    );
     useEffect(() => {
       reportInteraction(
         'drawingTool',

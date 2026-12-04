@@ -23596,6 +23596,7 @@
     "packages/kit/src/components/TradingView/TradingViewNative/utils/chartCompare.ts": 3771,
     "packages/kit/src/components/TradingView/TradingViewNative/utils/chartComponentScene.ts": 2502,
     "packages/kit/src/components/TradingView/TradingViewNative/utils/chartComponentTree.ts": 11395,
+    "packages/kit/src/components/TradingView/TradingViewNative/utils/chartDataPanel.ts": 18585,
     "packages/kit/src/components/TradingView/TradingViewNative/utils/chartIndicators/atr.ts": 318,
     "packages/kit/src/components/TradingView/TradingViewNative/utils/chartIndicators/boll.ts": 15976,
     "packages/kit/src/components/TradingView/TradingViewNative/utils/chartIndicators/brar.ts": 2285,

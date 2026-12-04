@@ -26,6 +26,12 @@ export type ITradingViewNativeThemeColor =
   (typeof TRADING_VIEW_NATIVE_THEME_COLORS)[keyof typeof TRADING_VIEW_NATIVE_THEME_COLORS];
 
 export type ITradingViewNativeChartLineStyle = 'solid' | 'dashed';
+/**
+ * How the chart describes the candle under its crosshair: in a floating
+ * window in a top corner of the plot, in the legend rows at the top, or not
+ * at all.
+ */
+export type ITradingViewNativeChartDataPanelStyle = 'window' | 'top' | 'none';
 
 export type ITradingViewNativeChartBackgroundStyle = 'solid' | 'gradient';
 
@@ -182,6 +188,7 @@ export type ITradingViewNativeChartSettings = {
     color: string;
     style: ITradingViewNativeChartLineStyle;
   };
+  dataPanel: ITradingViewNativeChartDataPanelStyle;
   colorMode: ITradingViewNativeChartColorMode;
   priceColorMode: ITradingViewNativeChartPriceColorMode;
 };
@@ -238,6 +245,7 @@ export function createTradingViewNativeChartSettings(): ITradingViewNativeChartS
       color: colors.crosshair,
       style: 'dashed',
     },
+    dataPanel: 'window',
     colorMode: 'classic',
     priceColorMode: 'greenUpRedDown',
   };

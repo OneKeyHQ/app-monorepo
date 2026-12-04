@@ -72,6 +72,11 @@ export interface ITradingViewNativeChartProps {
   onPriceSelect?: (selection: ITradingViewNativePriceSelection) => void;
   priceSelectionLabel?: string;
   onInteractionChange?: (isInteracting: boolean) => void;
+  /**
+   * Reports when the native chart shows or hides its own crosshair, so
+   * controls floating over the plot can give way to the crosshair data panel.
+   */
+  onCrosshairVisibleChange?: (isVisible: boolean) => void;
   extendTimeAxisBorderToCanvasEdge?: boolean;
   hasVolume: boolean;
   indicatorSeries: ITradingViewNativeIndicatorSeries[];

@@ -1621,6 +1621,18 @@ describe('TradingViewNativeContainer', () => {
           high: 'market.high_abbr',
           low: 'market.low_abbr',
           open: 'market.open_abbr',
+          dataPanel: {
+            amplitude: 'market_chart_amplitude__title',
+            change: 'market.stock_change__title',
+            changePercent: 'market.drawing_change_percent__title',
+            close: 'market.chart_indicator_source_close__option',
+            high: 'market.drawing_high__title',
+            low: 'market.drawing_low__title',
+            open: 'market.chart_indicator_source_open__option',
+            price: 'global.price',
+            time: 'global.time',
+            volume: 'market.chart_indicator_vol__title',
+          },
         },
         locale: 'zh-CN',
       }),
@@ -2459,6 +2471,42 @@ describe('TradingViewNativeContainer', () => {
       screen.getByTestId('trading-view-native-fullscreen-toggle'),
     );
     expect(handleFullscreenChange).toHaveBeenCalledWith(true);
+  });
+
+  it('hides the mobile fullscreen control while the chart shows its crosshair', () => {
+    mockDataState = { status: 'live' };
+    mockPoints = [{ c: 100, h: 101, l: 99, o: 100, t: 1, v: 10 }];
+    render(
+      <TradingViewNativeContainer
+        source={{
+          kind: 'market',
+          networkId: 'evm--1',
+          tokenAddress: '0xabc',
+          symbol: 'TOKEN',
+          realtime: 'disabled',
+        }}
+        nativeControlsLayoutMode="mobile"
+        onNativeChartFullscreenChange={jest.fn()}
+      />,
+    );
+    const reportCrosshair = (isVisible: boolean) =>
+      act(() =>
+        (
+          mockTradingViewNativeChart.mock.calls.at(
+            -1,
+          )?.[0] as ITradingViewNativeChartProps
+        ).onCrosshairVisibleChange?.(isVisible),
+      );
+    const queryFullscreenToggle = () =>
+      screen.queryByTestId('trading-view-native-fullscreen-toggle');
+    expect(queryFullscreenToggle()).not.toBeNull();
+
+    // The crosshair data panel can reach the corner the control sits in.
+    reportCrosshair(true);
+    expect(queryFullscreenToggle()).toBeNull();
+
+    reportCrosshair(false);
+    expect(queryFullscreenToggle()).not.toBeNull();
   });
 
   it('reuses the native runtime across fullscreen and resets it for another data provider', () => {

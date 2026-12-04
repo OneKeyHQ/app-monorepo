@@ -25,6 +25,7 @@ const CANDLE_PARTS = new Set<ITradingViewNativeCandlePart>([
 const LINE_STYLES = ['solid', 'dashed'] as const;
 const BACKGROUND_STYLES = ['solid', 'gradient'] as const;
 const GRID_STYLES = ['both', 'horizontal', 'vertical', 'none'] as const;
+const DATA_PANEL_STYLES = ['window', 'top', 'none'] as const;
 const COLOR_MODES = ['modern', 'classic'] as const;
 const PRICE_COLOR_MODES = ['greenUpRedDown', 'redUpGreenDown'] as const;
 const THEME_COLORS = new Set<string>(
@@ -197,6 +198,12 @@ export function normalizeTradingViewNativeChartSettings(
         fallback.crossLine.style,
       ),
     },
+    // Settings saved before the data panel existed take the default.
+    dataPanel: normalizeStringUnion(
+      record.dataPanel,
+      DATA_PANEL_STYLES,
+      fallback.dataPanel,
+    ),
     colorMode: normalizeStringUnion(
       record.colorMode,
       COLOR_MODES,
@@ -364,6 +371,7 @@ export function getTradingViewChartSettingsValue(
     },
     grid: { ...normalizedSettings.grid },
     crossLine: { ...normalizedSettings.crossLine },
+    dataPanel: normalizedSettings.dataPanel,
     colorMode: normalizedSettings.colorMode,
     priceColorMode: normalizedSettings.priceColorMode,
   };
@@ -421,6 +429,7 @@ export function getTradingViewNativeChartSettings({
     },
     grid: { ...value.grid },
     crossLine: { ...value.crossLine },
+    dataPanel: value.dataPanel,
     colorMode: value.colorMode,
     priceColorMode: value.priceColorMode,
   };
