@@ -72,7 +72,8 @@ const ciFailureConfigs = {
     promptIntro:
       'Fix the OneKey Jest unit test failure by starting from the failing shard log and preserving test coverage intent.',
     diagnostics: [
-      'Download the matching ci-ai-unittest-diagnostics-shard-* artifact and inspect jest-shard-*.log first.',
+      'Download the ci-ai-unittest-diagnostics-shard-* artifact for the failed shard and run attempt and inspect jest-shard-*.log for assertions or errors.',
+      'For a timeout, open jest-nightly-diagnostics-shard-* for the same shard and run attempt. Use the last heartbeat to locate startup, active suites, or finalization, then correlate pending dispatches with process CPU/RSS and cgroup OOM counters. A pending suite alone does not establish the cause.',
       'Use test-report.html for the same shard when the raw log does not show the full assertion context.',
       'Identify whether the failure is assertion behavior, async timing, module mocking, snapshot drift, TypeScript transform, or environment setup.',
       'For storage, startup, native, or background-service tests, explicitly label whether the behavior concerns main runtime, background runtime, both, or test-only setup.',
@@ -80,9 +81,11 @@ const ciFailureConfigs = {
     ],
     commands: [
       'yarn install --immutable',
-      'FAILED_SHARD=1',
+      process.env.JEST_SHARD
+        ? `FAILED_SHARD=${process.env.JEST_SHARD}`
+        : 'read -r -p "Failed shard number: " FAILED_SHARD',
       `JEST_SHARD_TOTAL=${jestShardTotal}`,
-      `yarn test --coverage --shard="\${FAILED_SHARD}/\${JEST_SHARD_TOTAL}" --coverageDirectory="coverage/shard-\${FAILED_SHARD}" --coverageReporters=text --coverageReporters=lcov --coverageReporters=json-summary --coverageReporters=json --coverageThreshold={}`,
+      `yarn test --maxWorkers=3 --coverage --shard="\${FAILED_SHARD}/\${JEST_SHARD_TOTAL}" --coverageDirectory="coverage/shard-\${FAILED_SHARD}" --coverageReporters=text --coverageReporters=lcov --coverageReporters=json-summary --coverageReporters=json --coverageThreshold={}`,
       'yarn agent:check --profile commit',
     ],
     constraints: [

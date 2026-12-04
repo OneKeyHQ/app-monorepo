@@ -1,9 +1,13 @@
 name: 02-unittest
-run-name: ${{ inputs.max_workers && format('Unit test worker benchmark ({0})', inputs.max_workers) || '' }}
+run-name: ${{ inputs.nightly_replay && 'Unit test nightly replay' || inputs.max_workers && format('Unit test worker benchmark ({0})', inputs.max_workers) || '' }}
 
 on:
   workflow_dispatch:
     inputs:
+      nightly_replay:
+        description: Replay the nightly coverage shards with hang diagnostics (3 workers per shard)
+        type: boolean
+        default: false
       max_workers:
         description: Jest workers per shard (100% uses the runner CPU count)
         type: choice
@@ -26,13 +30,13 @@ on:
 # Cancel a currently running workflow from the same PR/branch/tag
 # when a new workflow is triggered
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ inputs.max_workers || 'default' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ inputs.nightly_replay && 'nightly-replay' || inputs.max_workers || 'default' }}
   cancel-in-progress: true
 
 env:
   YARN_ENABLE_GLOBAL_CACHE: true
   JEST_SHARD_TOTAL: 3
-  COLLECT_JEST_COVERAGE: ${{ github.event_name == 'schedule' }}
+  COLLECT_JEST_COVERAGE: ${{ github.event_name == 'schedule' || inputs.nightly_replay }}
   JEST_COVERAGE_THRESHOLD_JSON: '{"statements":10,"branches":35,"functions":10}'
 
 permissions:
@@ -43,8 +47,8 @@ jobs:
   unittest:
     name: Unit Tests (${{ matrix.shard }}/3)
     runs-on: ubuntu-24.04
-    # Allow a cold immutable install and the heaviest shard to finish.
-    timeout-minutes: 30
+    # Nightly tests retain a 30-minute soft deadline, with time to upload diagnostics.
+    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.nightly_replay) && 35 || 30 }}
 
     strategy:
       fail-fast: false
@@ -53,6 +57,11 @@ jobs:
         shard: [1, 2, 3]
 
     steps:
+      - name: Start nightly shard clock
+        if: env.COLLECT_JEST_COVERAGE == 'true'
+        id: shard-clock
+        run: echo "started_at_ms=$(date +%s%3N)" >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@v4
         with:
           lfs: true
@@ -67,6 +76,8 @@ jobs:
           scope: '@onekeyhq'
 
       - name: Write unit test AI prompt
+        env:
+          JEST_SHARD: ${{ matrix.shard }}
         run: |
           mkdir -p ci-ai
           node .github/scripts/ciFailureIssue.js prompt unittest > ci-ai/unittest-ai-prompt.md || \
@@ -87,12 +98,13 @@ jobs:
         env:
           NODE_OPTIONS: '--max_old_space_size=8192'
           BENCHMARK_WORKERS: ${{ inputs.max_workers }}
+          SHARD_STARTED_AT_MS: ${{ steps.shard-clock.outputs.started_at_ms }}
         run: |
           mkdir -p ci-ai
           # Cold four-core runners have missed prebundle deadlines with three
           # workers; drop back to two if that recurs.
           test_command=(yarn test --maxWorkers=3)
-          if [ -n "$BENCHMARK_WORKERS" ]; then
+          if [[ "$COLLECT_JEST_COVERAGE" != true && -n "$BENCHMARK_WORKERS" ]]; then
             node <<'NODE' > ci-ai/runner.json
           const os = require('node:os');
           console.log(JSON.stringify({
@@ -110,7 +122,7 @@ jobs:
               --cacheDirectory="$RUNNER_TEMP/jest-worker-benchmark"
               --json --outputFile=ci-ai/test-results.json)
           fi
-          # Branch runs collect coverage for the merged threshold check; PR runs
+          # Nightly runs collect coverage for the merged threshold check; PR runs
           # skip the instrumentation cost.
           coverage_args=()
           if [[ "$COLLECT_JEST_COVERAGE" == true ]]; then
@@ -124,6 +136,12 @@ jobs:
               --coverageThreshold='{}'
             )
           fi
+          if [[ "$COLLECT_JEST_COVERAGE" == true ]]; then
+            deadline_ms=$((SHARD_STARTED_AT_MS + 30 * 60 * 1000))
+            exec node .github/scripts/run-jest-with-diagnostics.cjs \
+              "$SHARD_STARTED_AT_MS" "$deadline_ms" ci-ai "ci-ai/jest-shard-${{ matrix.shard }}.log" \
+              "${test_command[@]}" "${coverage_args[@]}" --shard="${{ matrix.shard }}/${JEST_SHARD_TOTAL}"
+          fi
           set +e
           "${test_command[@]}" "${coverage_args[@]}" \
             --shard="${{ matrix.shard }}/${JEST_SHARD_TOTAL}" \
@@ -132,8 +150,44 @@ jobs:
           set -e
           exit "$status"
 
+      - name: Upload nightly Jest timeline and heartbeats
+        if: always() && env.COLLECT_JEST_COVERAGE == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: jest-nightly-diagnostics-shard-${{ matrix.shard }}-of-${{ env.JEST_SHARD_TOTAL }}-attempt-${{ github.run_attempt }}
+          path: |
+            ci-ai/jest-timeline.jsonl
+            ci-ai/jest-heartbeat.jsonl
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload unit test AI diagnostics
+        uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: ci-ai-unittest-diagnostics-shard-${{ matrix.shard }}-of-${{ env.JEST_SHARD_TOTAL }}-attempt-${{ github.run_attempt }}
+          path: |
+            ci-ai/unittest-ai-prompt.md
+            ci-ai/jest-shard-${{ matrix.shard }}.log
+            test-report.html
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Explain unit test failure diagnostics
+        if: failure()
+        run: |
+          {
+            echo "### CI diagnostics"
+            echo "- Download artifact: \`ci-ai-unittest-diagnostics-shard-${{ matrix.shard }}-of-${{ env.JEST_SHARD_TOTAL }}-attempt-${{ github.run_attempt }}\`"
+            if [[ "$COLLECT_JEST_COVERAGE" == true ]]; then
+              echo "- For nightly diagnostics, download \`jest-nightly-diagnostics-shard-${{ matrix.shard }}-of-${{ env.JEST_SHARD_TOTAL }}-attempt-${{ github.run_attempt }}\`"
+            fi
+            echo "- Open: \`jest-shard-${{ matrix.shard }}.log\`, \`test-report.html\`, and \`unittest-ai-prompt.md\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=CI diagnostics::Download ci-ai-unittest-diagnostics-shard-${{ matrix.shard }}-of-${{ env.JEST_SHARD_TOTAL }}-attempt-${{ github.run_attempt }} and inspect jest-shard-${{ matrix.shard }}.log"
+
       - name: Upload worker benchmark measurements
-        if: always() && github.event_name == 'workflow_dispatch'
+        if: always() && github.event_name == 'workflow_dispatch' && !inputs.nightly_replay
         uses: actions/upload-artifact@v4
         with:
           name: worker-benchmark-${{ inputs.max_workers }}-shard-${{ matrix.shard }}
@@ -159,28 +213,6 @@ jobs:
           path: coverage/shard-${{ matrix.shard }}/
           if-no-files-found: error
 
-      - name: Upload unit test AI diagnostics
-        uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: ci-ai-unittest-diagnostics-shard-${{ matrix.shard }}-of-${{ env.JEST_SHARD_TOTAL }}
-          path: |
-            ci-ai/unittest-ai-prompt.md
-            ci-ai/jest-shard-${{ matrix.shard }}.log
-            test-report.html
-          if-no-files-found: warn
-          retention-days: 14
-
-      - name: Explain unit test failure diagnostics
-        if: failure()
-        run: |
-          {
-            echo "### CI diagnostics"
-            echo "- Download artifact: \`ci-ai-unittest-diagnostics-shard-${{ matrix.shard }}-of-${{ env.JEST_SHARD_TOTAL }}\`"
-            echo "- Open: \`jest-shard-${{ matrix.shard }}.log\`, \`test-report.html\`, and \`unittest-ai-prompt.md\`"
-          } >> "$GITHUB_STEP_SUMMARY"
-          echo "::notice title=CI diagnostics::Download ci-ai-unittest-diagnostics-shard-${{ matrix.shard }}-of-${{ env.JEST_SHARD_TOTAL }} and inspect jest-shard-${{ matrix.shard }}.log"
-
       - name: Unmount dependency image
         if: always() && steps.dependencies.outcome != 'skipped'
         run: python3 .github/scripts/ci-dependencies.py cleanup
@@ -202,7 +234,7 @@ jobs:
             exit 1
           fi
 
-      # PR runs gate on the shard results only; branch runs also merge coverage
+      # PR runs gate on the shard results only; nightly runs also merge coverage
       # and check its thresholds.
       - name: Use Node.js 24.x
         if: env.COLLECT_JEST_COVERAGE == 'true'

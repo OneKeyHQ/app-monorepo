@@ -132,6 +132,9 @@ module.exports = async () => {
       ],
     },
     reporters: [
+      ...(process.env.JEST_TIMELINE_PATH
+        ? ['<rootDir>/.github/scripts/jest-timeline-reporter.cjs']
+        : []),
       'default',
       [
         './node_modules/jest-html-reporter',
