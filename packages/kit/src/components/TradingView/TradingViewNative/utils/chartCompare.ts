@@ -17,6 +17,7 @@ export interface ITradingViewNativeCompareRenderSeries {
   hidden?: boolean;
   /** Short name for the price axis tag, e.g. `ETH`. */
   label: string;
+  legendLabels?: readonly string[];
   mode: Exclude<ITradingViewNativeCompareMode, 'pane'>;
   priceDecimalPlaces?: number;
   /** Legend name, e.g. `ETH · Hyperliquid`. */
