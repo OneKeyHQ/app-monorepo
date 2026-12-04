@@ -18,6 +18,7 @@ import {
 import { setLastBrowserRoute } from '@onekeyhq/components/src/layouts/Navigation/Tab/TabBar/lastBrowserRoute';
 import { SidebarAppearanceContext } from '@onekeyhq/components/src/layouts/Navigation/Tab/TabBar/SidebarAppearanceContext';
 import { showIntercom } from '@onekeyhq/kit/src/views/Intercom/client';
+import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -144,9 +145,14 @@ function DesktopSidebarAppearanceProvider({
   children: ReactNode;
 }) {
   const showLabels = useSidebarShowLabels();
+  const [{ browserTabsExpandOnHover }] = useSettingsPersistAtom();
   const value = useMemo(
-    () => ({ showLabels, setShowLabels: setShowLabelsFromSidebar }),
-    [showLabels],
+    () => ({
+      showLabels,
+      setShowLabels: setShowLabelsFromSidebar,
+      browserTabsExpandOnHover: browserTabsExpandOnHover !== false,
+    }),
+    [showLabels, browserTabsExpandOnHover],
   );
   return (
     <SidebarAppearanceContext.Provider value={value}>

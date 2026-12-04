@@ -157,6 +157,7 @@ jest.mock('../../../states/jotai/contexts/swap', () => {
   ).__swapQuoteLifecycleActions = actions;
   return {
     useSwapActions: () => actions,
+    useSwapRecipientAddressSetting: () => [false, setter],
     useSwapLimitPriceUseRateAtom: () => [{}],
     useSwapQuoteActionLockAtom: () => [{ quoteRequestId: 'quote-1' }, setter],
     useSwapTypeSwitchAtom: () => [

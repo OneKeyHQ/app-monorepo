@@ -8,7 +8,6 @@ import {
   StatCard,
 } from '@onekeyhq/kit/src/views/ReferFriends/components';
 import { useNextDistributionLabel } from '@onekeyhq/kit/src/views/ReferFriends/hooks/useNextDistributionLabel';
-import { REFERRAL_USD_SOURCE_PROPS } from '@onekeyhq/kit/src/views/ReferFriends/pages/InviteReward/components/shared/getRewardSummary';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IHardwareCumulativeRewards } from '@onekeyhq/shared/src/referralCode/type';
 
@@ -26,6 +25,8 @@ export function HardwareSalesRewardHeader({
   const intl = useIntl();
   const { md } = useMedia();
 
+  // The server converts these to the request (wallet) currency, so they are
+  // shown as is, not converted from USD again.
   const distributed = cumulativeRewards.distributed || '0';
   const undistributed = cumulativeRewards.undistributed || '0';
   const pending = cumulativeRewards.pending || '0';
@@ -52,7 +53,6 @@ export function HardwareSalesRewardHeader({
             id: ETranslations.referral_cumulative_rewards,
           })}
           value={totalEarned}
-          sourceCurrency={REFERRAL_USD_SOURCE_PROPS.sourceCurrency}
           isLoading={isLoading}
           onRefresh={onRefresh}
           rows={[
@@ -61,13 +61,11 @@ export function HardwareSalesRewardHeader({
                 id: ETranslations.referral_undistributed,
               }),
               value: undistributed,
-              sourceCurrency: REFERRAL_USD_SOURCE_PROPS.sourceCurrency,
               hint: unpaidHint,
             },
             {
               label: intl.formatMessage({ id: ETranslations.referral_pending }),
               value: pending,
-              sourceCurrency: REFERRAL_USD_SOURCE_PROPS.sourceCurrency,
               prefix: isPendingZero ? undefined : '~',
               hint: pendingHint,
             },
@@ -81,7 +79,6 @@ export function HardwareSalesRewardHeader({
     <RewardHeaderLayout
       primaryCard={
         <StatCard
-          sourceCurrency={REFERRAL_USD_SOURCE_PROPS.sourceCurrency}
           title={intl.formatMessage({
             id: ETranslations.referral_cumulative_rewards,
           })}
@@ -94,7 +91,6 @@ export function HardwareSalesRewardHeader({
       secondaryCards={
         <>
           <StatCard
-            sourceCurrency={REFERRAL_USD_SOURCE_PROPS.sourceCurrency}
             title={intl.formatMessage({
               id: ETranslations.referral_undistributed,
             })}
@@ -102,7 +98,6 @@ export function HardwareSalesRewardHeader({
             subtitle={unpaidHint}
           />
           <StatCard
-            sourceCurrency={REFERRAL_USD_SOURCE_PROPS.sourceCurrency}
             title={intl.formatMessage({
               id: ETranslations.referral_pending,
             })}

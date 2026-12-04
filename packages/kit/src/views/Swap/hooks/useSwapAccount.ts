@@ -8,10 +8,7 @@ import {
 } from 'react';
 
 import { useRouteIsFocused as useIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
-import {
-  EJotaiContextStoreNames,
-  useSettingsAtom,
-} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { IAccountDeriveTypes } from '@onekeyhq/kit-bg/src/vaults/types';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ETabRoutes } from '@onekeyhq/shared/src/routes';
@@ -49,6 +46,7 @@ import {
   useSwapSelectedTokensColdStartContextAtom,
   useSwapStockFromAccountRefreshAtom,
   useSwapToAnotherAccountAddressAtom,
+  useSwapToAnotherAccountSwitch,
   useSwapToTokenAmountAtom,
   useSwapTypeSwitchAtom,
 } from '../../../states/jotai/contexts/swap';
@@ -130,7 +128,7 @@ export function useSwapFromAccountNetworkSync(prefillPending = false) {
     useSwapToAnotherAccountAddressAtom();
   const [swapProviderSupportReceiveAddress] =
     useSwapProviderSupportReceiveAddressAtom();
-  const [, setSettings] = useSettingsAtom();
+  const [, setRecipientEnabled] = useSwapToAnotherAccountSwitch();
   const [toToken] = useSwapSelectToTokenAtom();
   const [selectedTokensColdStartContext] =
     useSwapSelectedTokensColdStartContextAtom();
@@ -264,10 +262,7 @@ export function useSwapFromAccountNetworkSync(prefillPending = false) {
             swapProviderSupportReceiveAddressRef.current,
         })
       ) {
-        setSettings((v) => ({
-          ...v,
-          swapToAnotherAccountSwitchOn: false,
-        }));
+        setRecipientEnabled(false);
         setSwapToAnotherAccount((v) => ({ ...v, address: undefined }));
         // should wait account async finish
         clearTimeout(recipientRetryRef.current);
@@ -385,7 +380,7 @@ export function useSwapAddressInfo(
     networkScope?: 'trade' | 'selector';
   } = {},
 ) {
-  const [{ swapToAnotherAccountSwitchOn }] = useSettingsAtom();
+  const [swapToAnotherAccountSwitchOn] = useSwapToAnotherAccountSwitch();
   const [fromToken] = useSwapSelectFromTokenAtom();
   const [toToken] = useSwapSelectToTokenAtom();
   const [currentSelectNetwork] = useSwapSelectTokenNetworkAtom();
@@ -824,7 +819,7 @@ export function useSwapAddressInfo(
 export function useSwapRecipientAddressInfo(enable: boolean) {
   const swapToAddressInfo = useSwapAddressInfo(ESwapDirectionType.TO);
   const [toToken] = useSwapSelectToTokenAtom();
-  const [{ swapToAnotherAccountSwitchOn }] = useSettingsAtom();
+  const [swapToAnotherAccountSwitchOn] = useSwapToAnotherAccountSwitch();
   const [swapToAnotherAddressInfo] = useSwapToAnotherAccountAddressAtom();
 
   const getToAddressAccountInfos = usePromiseResult(
