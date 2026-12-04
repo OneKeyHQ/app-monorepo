@@ -884,6 +884,42 @@ describe('buildSignatureConfirmPageModel', () => {
     expect(rows(exec('0', '2'))).toEqual(unread);
     expect(rows(`0x6a761202${'f'.repeat(64 * 5)}`)).toEqual(unread);
     expect(rows(undefined)).toEqual(unread);
+    // The multisig reads its address's low 20 bytes, whatever stands above them.
+    expect(
+      rows(
+        exec('0', '1').replace(
+          `0x6a761202${'0'.repeat(24)}`,
+          `0x6a761202${'f'.repeat(24)}`,
+        ),
+      ),
+    ).toEqual(rows(exec('0', '1')));
+  });
+
+  it('reads a multisig signature’s call however its amount and address are written (T5.12)', () => {
+    const rows = (message: Record<string, unknown>) =>
+      page([addressComponent(CONTRACT)], {
+        kind: 'message',
+        parseType: 'multiSignature',
+        messageFormat: 'typedData',
+        typedData: {
+          primaryType: 'SafeTx',
+          domain: { chainId: '1', verifyingContract: CONTRACT },
+          types: {},
+          message: { data: '0x', operation: '0', ...message },
+        } as ISignatureConfirmPageInput['typedData'],
+      }).rows;
+    const canonical = rows({ to: OTHER, value: '1000000000000000000' });
+    expect(canonical).toContain('counterparty 0x7099…');
+    expect(canonical).toContain('nativeValue 1000000000000000000');
+    // EIP-712 signs these the same: a hex value and an address padded to 32 bytes.
+    expect(
+      rows({
+        to: `0x${OTHER.slice(2).toLowerCase().padStart(64, '0')}`,
+        value: '0xde0b6b3a7640000',
+      }),
+    ).toEqual(canonical);
+    // What can't be read still shows, as it was written.
+    expect(rows({ to: OTHER, value: 'lots' })).toContain('nativeValue lots');
   });
 
   it('offers the explorer where the server does, and for what the app adds itself', () => {

@@ -1594,6 +1594,48 @@ describe('a multisig request that runs another contract’s code as the account'
     expect(unanswered.confirmation).toBe('risk');
     expect(sign('0')).toMatchObject({ findings: [], confirmation: 'none' });
   });
+
+  // EIP-712 hashes a number written in hex, padded or as a number the same as '1': each is the same signature.
+  it.each(['0x1', '01', '0x01', 1])(
+    'warns of a delegate call written as %p',
+    (operation) => {
+      const model = buildSecurityCheckModel({
+        kind: 'message',
+        checksRequestRisks: true,
+        origin: 'https://app.safe.global',
+        urlSecurityInfo: verifiedSite,
+        messageDisplay: parsedMessage,
+        unsignedMessage: {
+          type: EMessageTypesEth.TYPED_DATA_V4,
+          message: stableStringify({
+            primaryType: 'SafeTx',
+            domain: { chainId: '42161', verifyingContract: SAFE },
+            message: { to: `0x${TO}`, value: '0', data: '0x', operation },
+          }),
+        },
+        intl,
+      });
+      expect(model.findings).toEqual([RISKY]);
+    },
+  );
+
+  it('reads a submission as the multisig does, whatever stands above its address and operation', () => {
+    const dirty = `0x6a761202${'f'.repeat(24)}${TO}${'0'.repeat(128)}${'f'.repeat(62)}01`;
+    const model = buildSecurityCheckModel({
+      kind: 'transaction',
+      checksRequestRisks: true,
+      origin: 'https://app.safe.global',
+      urlSecurityInfo: verifiedSite,
+      decodedTxs: [
+        buildDecodedTx({
+          networkId: 'evm--42161',
+          encodedTx: { from: '0xme', to: SAFE, data: dirty },
+        } as Partial<IDecodedTx>),
+      ],
+      intl,
+    });
+    expect(model.findings).toEqual([RISKY]);
+  });
 });
 
 describe('what a request hands over, read by the app itself', () => {
@@ -1675,6 +1717,23 @@ describe('what a request hands over, read by the app itself', () => {
         encodedTx: { to: SAFE, data: execData(OTHER, ENABLE_MODULE) },
       } as Partial<IDecodedTx>).findings,
     ).toHaveLength(0);
+  });
+
+  it('knows the multisig however its own address is written in what it signs or submits', () => {
+    // Zero-padded to 32 bytes, as EIP-712 still hashes it.
+    expect(sign(`0x${word(SAFE.slice(2))}`, ENABLE_MODULE).findings).toEqual([
+      finding('safe-settings-change', 'warning'),
+    ]);
+    const dirty = execData(SAFE, ENABLE_MODULE).replace(
+      `0x6a761202${'0'.repeat(24)}`,
+      `0x6a761202${'e'.repeat(24)}`,
+    );
+    expect(
+      submit({
+        networkId: 'evm--42161',
+        encodedTx: { to: SAFE, data: dirty },
+      } as Partial<IDecodedTx>).findings,
+    ).toEqual([finding('safe-settings-change', 'warning')]);
   });
 
   it('treats an account handed to another address as malicious, whatever else the server says', () => {

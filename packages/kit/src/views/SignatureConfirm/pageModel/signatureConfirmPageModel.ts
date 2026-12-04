@@ -22,7 +22,11 @@ import type {
 import type { IToken } from '@onekeyhq/shared/types/token';
 import { EApproveType } from '@onekeyhq/shared/types/tx';
 
-import { parseSafeExecCall } from '../utils/safeTransaction';
+import {
+  parseSafeExecCall,
+  readSafeAddress,
+  readSafeUint,
+} from '../utils/safeTransaction';
 
 import type { ISafeCall } from '../utils/safeTransaction';
 
@@ -252,6 +256,15 @@ const TIME_FIELDS: Record<string, ISignatureConfirmPageTimeRole> = {
 
 const EVM_ADDRESS = /^0x[\da-f]{40}$/i;
 
+// A SafeTx value as signed: what EIP-712 reads (hex or decimal, however padded), written as the page writes it. One it
+// can't read keeps its own text, so a row never goes missing for how it is written.
+function readSafeTxValue(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === '') {
+    return undefined;
+  }
+  return readSafeUint(value)?.toFixed() ?? String(value);
+}
+
 // A Safe transaction the multisig account is asked to sign: the address it calls and the coin it sends, read from the
 // signed message itself because the server describes neither. Anything that doesn't look like a SafeTx is left out.
 function getSafeTx(input: ISignatureConfirmPageInput): ISafeCall | undefined {
@@ -264,12 +277,17 @@ function getSafeTx(input: ISignatureConfirmPageInput): ISafeCall | undefined {
     return undefined;
   }
   const { to, value } = typedData.message as Record<string, unknown>;
-  const amount =
-    typeof value === 'string' || typeof value === 'number' ? String(value) : '';
+  const amount = readSafeTxValue(value);
+  let address: string | undefined;
+  if (typeof to === 'string' && EVM_ADDRESS.test(to)) {
+    // Written as the site wrote it, its checksum case kept.
+    address = to;
+  } else if (to !== undefined && to !== null && to !== '') {
+    address = readSafeAddress(to) ?? String(to);
+  }
   return {
-    to: typeof to === 'string' && EVM_ADDRESS.test(to) ? to : undefined,
-    value:
-      /^\d+$/.test(amount) && new BigNumber(amount).gt(0) ? amount : undefined,
+    to: address,
+    value: amount && new BigNumber(amount).isZero() ? undefined : amount,
   };
 }
 

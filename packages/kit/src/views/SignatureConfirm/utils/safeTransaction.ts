@@ -18,28 +18,61 @@ type ITypedData =
   | { primaryType?: unknown; message?: unknown; domain?: unknown }
   | undefined;
 
+const ADDRESS_LIMIT = new BigNumber(2).pow(160);
+
+// A number as EIP-712 hashes one: hex with 0x or decimal, however it is padded. Anything else can't be read.
+export function readSafeUint(value: unknown): BigNumber | undefined {
+  let amount: BigNumber | undefined;
+  if (typeof value === 'number') {
+    amount = new BigNumber(value);
+  } else if (typeof value === 'string') {
+    amount = /^0x[\da-f]+$/i.test(value)
+      ? new BigNumber(value.slice(2), 16)
+      : new BigNumber(/^\d+$/.test(value) ? value : Number.NaN);
+  }
+  return amount?.isInteger() && !amount.isNegative() ? amount : undefined;
+}
+
+// An address as EIP-712 hashes one (a number under 2^160, in hex or decimal, however padded), written as 20 bytes.
+export function readSafeAddress(value: unknown): string | undefined {
+  const address = readSafeUint(value);
+  return address?.lt(ADDRESS_LIMIT)
+    ? `0x${address.toString(16).padStart(40, '0')}`
+    : undefined;
+}
+
 // execTransaction(to, value, data, operation, …), as it is submitted (T5.13). A multisig that takes one signature has
 // no signing step before it, so this is where what it does is accepted.
-const SAFE_EXEC =
-  /^0x6a7612020{24}([\da-f]{40})([\da-f]{64})[\da-f]{64}0{63}([01])/i;
+const SAFE_EXEC_SELECTOR = '0x6a761202';
+const WORD = 64;
 
 export function parseSafeExecCall(
   callData: string | undefined,
 ): ISafeCall | undefined {
-  const match = SAFE_EXEC.exec(callData ?? '');
-  if (!match) {
+  if (!callData?.toLowerCase().startsWith(SAFE_EXEC_SELECTOR)) {
     return undefined;
   }
-  const [, to, value, operation] = match;
-  const amount = new BigNumber(`0x${value}`);
+  const body = callData.slice(SAFE_EXEC_SELECTOR.length);
+  if (body.length < WORD * 4 || !/^[\da-f]+$/i.test(body)) {
+    return undefined;
+  }
+  const word = (index: number) => body.slice(index * WORD, (index + 1) * WORD);
+  // The multisig reads an address as its low 20 bytes and the operation as its low byte, whatever stands above them, so
+  // they are read the same way here. An operation Safe doesn't have can't run, and is left unread.
+  const operation = Number.parseInt(word(3).slice(-2), 16);
+  if (operation !== 0 && operation !== 1) {
+    return undefined;
+  }
+  const amount = new BigNumber(`0x${word(1)}`);
   return {
-    to: `0x${to}`,
+    to: `0x${word(0).slice(-40)}`,
     value: amount.gt(0) ? amount.toFixed() : undefined,
-    operation: operation === '1' ? 'DELEGATECALL' : 'CALL',
+    operation: operation === 1 ? 'DELEGATECALL' : 'CALL',
   };
 }
 
 // A SafeTx to sign that runs another contract's code as the account (operation 1); T5.12 names it a risky operation.
+// The operation is read as EIP-712 hashes it, so '0x1' or '01' count as 1; one that can't be read counts as risky.
 export function isSafeTxDelegateCall(typedData: ITypedData) {
   if (
     typedData?.primaryType !== 'SafeTx' ||
@@ -48,9 +81,12 @@ export function isSafeTxDelegateCall(typedData: ITypedData) {
   ) {
     return false;
   }
-  return (
-    String((typedData.message as Record<string, unknown>).operation) === '1'
-  );
+  const { operation } = typedData.message as Record<string, unknown>;
+  if (operation === undefined || operation === null) {
+    return false;
+  }
+  const value = readSafeUint(operation);
+  return !value?.isZero();
 }
 
 function readTypedData(unsignedMessage: IUnsignedMessage): ITypedData {
@@ -86,13 +122,10 @@ function readSafeExecData(callData: string) {
   return `0x${body.slice(start + 64, start + 64 + length)}`;
 }
 
+// Two addresses the same however each is written (checksum case, padding, hex or decimal), as EIP-712 hashes them.
 function isSameAddress(a: unknown, b: unknown) {
-  return (
-    typeof a === 'string' &&
-    typeof b === 'string' &&
-    a.length > 0 &&
-    a.toLowerCase() === b.toLowerCase()
-  );
+  const first = readSafeAddress(a);
+  return Boolean(first) && first === readSafeAddress(b);
 }
 
 function hasCallData(data: unknown) {
@@ -112,7 +145,13 @@ function isSafeTxSettingsChange(typedData: ITypedData) {
   }
   const { to, data } = typedData.message as Record<string, unknown>;
   const { verifyingContract } = typedData.domain as Record<string, unknown>;
-  return isSameAddress(to, verifyingContract) && hasCallData(data);
+  // An address the page can't read could be the multisig itself: it counts as one.
+  const isToUnreadable =
+    to !== undefined && to !== null && !readSafeAddress(to);
+  return (
+    (isToUnreadable || isSameAddress(to, verifyingContract)) &&
+    hasCallData(data)
+  );
 }
 
 function getEvmCalls(decodedTxs: IDecodedTx[] | undefined) {

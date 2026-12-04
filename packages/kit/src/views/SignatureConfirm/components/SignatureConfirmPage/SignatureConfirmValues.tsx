@@ -133,13 +133,20 @@ export function NativeAmountValue({
   if (!network) {
     return null;
   }
+  const amount = new BigNumber(value);
+  // A value that isn't a number is shown as it was written, never left out.
+  if (!amount.isFinite()) {
+    return (
+      <SignatureConfirmValueText>{`${value} ${network.symbol}`}</SignatureConfirmValueText>
+    );
+  }
   return (
     <NumberSizeableText
       size={valueSize}
       formatter="balance"
       formatterOptions={{ tokenSymbol: network.symbol, keepLeadingZero: true }}
     >
-      {new BigNumber(value).shiftedBy(-network.decimals).toFixed()}
+      {amount.shiftedBy(-network.decimals).toFixed()}
     </NumberSizeableText>
   );
 }
