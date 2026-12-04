@@ -8,7 +8,6 @@ import {
   Notice,
   SizableText,
   XStack,
-  useMedia,
 } from '@onekeyhq/components';
 import type { IDialogInstance } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
@@ -46,7 +45,6 @@ export function LocalWalletPasswordAlertContent({
   ownerKey?: string;
 }) {
   const intl = useIntl();
-  const { gtMd } = useMedia();
   const [isConfirming, setIsConfirming] = useState(false);
   const isCard = presentation === 'tokenDetails';
   const owner = useMemo<{
@@ -108,19 +106,12 @@ export function LocalWalletPasswordAlertContent({
           { id: ETranslations.privacy_balance_needs_verifying__msg },
           { amount },
         )}
-        // A phone shows the title on one line with the button under it; a wide
-        // layout has room for the second line and for the button beside both.
-        description={
-          gtMd
-            ? intl.formatMessage({
-                id: ETranslations.privacy_balance_verification_pending__msg,
-              })
-            : undefined
-        }
         action={{
           primary: verifyLabel,
           primaryTestID: 'privacy-password-verify',
-          placement: gtMd ? 'auto' : 'under',
+          // The same on a phone and on a wide page: the title on one line, with
+          // the button under it.
+          placement: 'under',
           onPrimaryPress: () => {
             void handleVerify();
           },

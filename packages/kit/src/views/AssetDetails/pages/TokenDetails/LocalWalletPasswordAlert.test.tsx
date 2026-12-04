@@ -28,7 +28,6 @@ const mockGetBalance = jest.fn<
   [IAccountParams]
 >();
 const mockVerify = jest.fn<Promise<void>, [IAccountParams]>();
-let mockGtMd = true;
 const mockCloseDialog = jest.fn(async () => undefined);
 const mockShowDialog = jest.fn((_params: IVerifyDialog) => ({
   close: mockCloseDialog,
@@ -85,7 +84,6 @@ jest.mock('@onekeyhq/components', () => {
     onVisibilityStateChange: () => () => {},
     useDeferredPromise,
     useNetInfo: () => ({ isRawInternetReachable: true }),
-    useMedia: () => ({ gtMd: mockGtMd }),
     XStack: Stack,
     YStack: Stack,
     SizableText: Stack,
@@ -169,7 +167,6 @@ beforeEach(() => {
     frozen: [{ reason: 'needsPassword', amountParsed: '0.025' }],
   });
   mockVerify.mockReset().mockResolvedValue(undefined);
-  mockGtMd = true;
   mockShowDialog.mockClear();
   mockCloseDialog.mockClear();
   onVerified.mockClear();
@@ -254,27 +251,9 @@ it('keeps the existing inline action direct for Home and Send', async () => {
   expect(mockVerify).toHaveBeenCalledWith(accountParams);
 });
 
-it('says what verifying does and verifies directly as a notice in Swap', async () => {
+it('shows the amount over the button and verifies directly as a notice in Swap', async () => {
   render(<LocalWalletPasswordAlert {...accountParams} presentation="notice" />);
   const button = await screen.findByTestId('privacy-password-verify');
-  const notice = screen.getByTestId('privacy-password-alert');
-  expect(notice.textContent).toContain(
-    `${ETranslations.privacy_balance_needs_verifying__msg}: 0.025 XMR`,
-  );
-  expect(notice.textContent).toContain(
-    ETranslations.privacy_balance_verification_pending__msg,
-  );
-  expect(notice.dataset.placement).toBe('auto');
-  await act(async () => fireEvent.click(button));
-
-  expect(mockShowDialog).not.toHaveBeenCalled();
-  expect(mockVerify).toHaveBeenCalledWith(accountParams);
-});
-
-it('keeps the notice to its title with the button under it on a phone', async () => {
-  mockGtMd = false;
-  render(<LocalWalletPasswordAlert {...accountParams} presentation="notice" />);
-  await screen.findByTestId('privacy-password-verify');
   const notice = screen.getByTestId('privacy-password-alert');
   expect(notice.textContent).toContain(
     `${ETranslations.privacy_balance_needs_verifying__msg}: 0.025 XMR`,
@@ -283,6 +262,10 @@ it('keeps the notice to its title with the button under it on a phone', async ()
     ETranslations.privacy_balance_verification_pending__msg,
   );
   expect(notice.dataset.placement).toBe('under');
+  await act(async () => fireEvent.click(button));
+
+  expect(mockShowDialog).not.toHaveBeenCalled();
+  expect(mockVerify).toHaveBeenCalledWith(accountParams);
 });
 
 it.each([
