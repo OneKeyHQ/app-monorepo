@@ -85,7 +85,7 @@ const ciFailureConfigs = {
         ? `FAILED_SHARD=${process.env.JEST_SHARD}`
         : 'read -r -p "Failed shard number: " FAILED_SHARD',
       `JEST_SHARD_TOTAL=${jestShardTotal}`,
-      `yarn test --maxWorkers=3 --coverage --shard="\${FAILED_SHARD}/\${JEST_SHARD_TOTAL}" --coverageDirectory="coverage/shard-\${FAILED_SHARD}" --coverageReporters=text --coverageReporters=lcov --coverageReporters=json-summary --coverageReporters=json --coverageThreshold={}`,
+      `yarn test --maxWorkers=2 --coverage --shard="\${FAILED_SHARD}/\${JEST_SHARD_TOTAL}" --coverageDirectory="coverage/shard-\${FAILED_SHARD}" --coverageReporters=text --coverageReporters=lcov --coverageReporters=json-summary --coverageReporters=json --coverageThreshold={}`,
       'yarn agent:check --profile commit',
     ],
     constraints: [
