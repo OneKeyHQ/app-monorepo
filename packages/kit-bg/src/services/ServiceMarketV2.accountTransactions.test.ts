@@ -30,6 +30,22 @@ describe('ServiceMarketV2 account transactions', () => {
     jest.restoreAllMocks();
   });
 
+  it('keeps XMR account transactions local', async () => {
+    const service = new ServiceMarketV2({ backgroundApi: {} });
+    const getClient = jest
+      .spyOn(service, 'getClient')
+      .mockRejectedValue(new Error('Unexpected HTTP client access'));
+
+    await expect(
+      service.fetchMarketAccountTokenTransactions({
+        ...params,
+        networkId: 'xmr--0',
+        tokenAddress: '',
+      }),
+    ).resolves.toEqual({ list: [] });
+    expect(getClient).not.toHaveBeenCalled();
+  });
+
   it('propagates request failures instead of returning a successful empty list', async () => {
     const service = new ServiceMarketV2({ backgroundApi: {} });
     const client = axios.create();

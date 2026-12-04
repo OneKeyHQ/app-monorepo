@@ -572,7 +572,7 @@ function useCategoryStarButtonRenderer({
           icon={checked ? 'StarSolid' : 'StarOutline'}
           variant="tertiary"
           size="small"
-          iconProps={{ color: checked ? '$iconActive' : '$iconSubdued' }}
+          iconProps={{ color: checked ? '$bgAccent' : '$iconSubdued' }}
           m="$0"
           onPress={() => void onStarPress(record)}
           {...(shouldUseTableLayout

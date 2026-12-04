@@ -286,6 +286,23 @@ describe('TradingViewNative chart legend', () => {
     ]);
   });
 
+  it('scales the picker badge geometry around the same vertical center', () => {
+    const rows = getTradingViewNativeChartLegendRowLayouts({
+      items: [
+        { label: 'Perp', badge: 'market', value: '' },
+        { label: 'xyz', badge: 'dex', value: '' },
+      ],
+      measureTextWidth: (text) => text.length * 5.5,
+      maxX: 64,
+      top: 2,
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].segments.map((segment) => segment.badgeRect)).toEqual([
+      { x: 8, y: 0.5, width: 24.5, height: 14 },
+      { x: 37.75, y: 0.5, width: 23.625, height: 14 },
+    ]);
+  });
+
   it('moves overflowing legend items to a visible second row', () => {
     const layout = getTradingViewNativeChartLegendRowLayout({
       items: [
