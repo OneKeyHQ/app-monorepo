@@ -171,16 +171,16 @@ function CheckAndUpdatePage({
   const firmwareCheckDelayTimerRef = useRef<ReturnType<
     typeof setTimeout
   > | null>(null);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
       isMountedRef.current = false;
       if (firmwareCheckDelayTimerRef.current) {
         clearTimeout(firmwareCheckDelayTimerRef.current);
         firmwareCheckDelayTimerRef.current = null;
       }
-    },
-    [],
-  );
+    };
+  }, []);
   // One-shot timestamp for the focus-effect recheck after firmware runtime state
   // may change. Clear it when the timer fires or the user explicitly skips; it only
   // drives scheduling and delay calculations.
@@ -889,6 +889,9 @@ function CheckAndUpdatePage({
             setTimeout(resolve, 1200);
           }),
         ]);
+        if (!isMountedRef.current) {
+          return;
+        }
         const latestDevice =
           getActiveDevice() ??
           currentDevice ??

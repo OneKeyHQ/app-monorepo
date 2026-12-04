@@ -180,7 +180,10 @@ function truncatePortfolioTokenText(
  * typographic punctuation) are sent as `unknown` so the device never renders
  * replacement glyphs; the length limit still applies to the accepted names.
  */
-function normalizePortfolioTokenName(value: string): string {
+function normalizePortfolioTokenName(value: string | null | undefined): string {
+  if (typeof value !== 'string') {
+    return PORTFOLIO_TOKEN_NAME_FALLBACK;
+  }
   const trimmed = value.trim();
   if (!trimmed || !isPrintableASCIIString(trimmed)) {
     return PORTFOLIO_TOKEN_NAME_FALLBACK;

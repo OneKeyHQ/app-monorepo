@@ -349,6 +349,8 @@ describe('buildPortfolioPayload', () => {
     ['Ｅｔｈｅｒ (full-width)'],
     [''],
     ['   '],
+    [null as unknown as string],
+    [undefined as unknown as string],
   ])(
     'sends unknown for token name %s outside the wallet-label character set',
     (name) => {
