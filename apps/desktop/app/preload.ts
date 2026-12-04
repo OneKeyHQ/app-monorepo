@@ -167,6 +167,7 @@ const platformInfo = ipcRenderer.sendSync(ipcMessageKeys.GET_PLATFORM_INFO) as {
   deskChannel: string;
   processStartAt: number;
   supportsShareImageFile: boolean;
+  supportsFloatingChart: boolean;
 };
 
 const isDev = ipcRenderer.sendSync(ipcMessageKeys.IS_DEV);
@@ -211,6 +212,7 @@ const desktopApi = {
     }
   },
   supportsShareImageFile: platformInfo.supportsShareImageFile,
+  supportsFloatingChart: platformInfo.supportsFloatingChart,
   supportsCustomUserAgent: true,
   isDev,
   channel: platformInfo.channel,

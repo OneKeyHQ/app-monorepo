@@ -12,3 +12,7 @@ export const BRAND_FONT_NATIVE_FAMILY = {
 } as const;
 export const BRAND_FONT_WEB_FAMILY = 'OneKeySans';
 export const BRAND_FONT_SOURCE = 'fallback';
+// Toast subpaths map here too; the app lock clears and pauses toasts.
+export const setToastsSuppressed = () => {};
+export const areToastsSuppressed = () => false;
+export const subscribeToastsSuppressed = () => () => {};

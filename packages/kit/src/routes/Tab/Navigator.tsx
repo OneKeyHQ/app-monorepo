@@ -18,6 +18,7 @@ import {
 import { setLastBrowserRoute } from '@onekeyhq/components/src/layouts/Navigation/Tab/TabBar/lastBrowserRoute';
 import { SidebarAppearanceContext } from '@onekeyhq/components/src/layouts/Navigation/Tab/TabBar/SidebarAppearanceContext';
 import { showIntercom } from '@onekeyhq/kit/src/views/Intercom/client';
+import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -26,12 +27,16 @@ import { ERootRoutes } from '@onekeyhq/shared/src/routes/root';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 
 import { Footer } from '../../components/Footer';
+import { useProfileTabDrawer } from '../../components/ProfileDrawer/useProfileTabDrawer';
 import { useGlobalShortcuts } from '../../hooks/useGlobalShortcuts';
 import {
   setSidebarShowLabels,
   useSidebarShowLabels,
 } from '../../hooks/useSidebarShowLabels';
-import { BottomMenu } from '../../provider/Container/PortalBodyContainer/BottomMenu';
+import {
+  BottomMenu,
+  DeviceTabBadge,
+} from '../../provider/Container/PortalBodyContainer/BottomMenu';
 import { WebPageTabBar } from '../../provider/Container/PortalBodyContainer/WebPageTabBar';
 import { TabFreezeOnBlurContext } from '../../provider/Container/TabFreezeOnBlurContainer';
 
@@ -140,9 +145,14 @@ function DesktopSidebarAppearanceProvider({
   children: ReactNode;
 }) {
   const showLabels = useSidebarShowLabels();
+  const [{ browserTabsExpandOnHover }] = useSettingsPersistAtom();
   const value = useMemo(
-    () => ({ showLabels, setShowLabels: setShowLabelsFromSidebar }),
-    [showLabels],
+    () => ({
+      showLabels,
+      setShowLabels: setShowLabelsFromSidebar,
+      browserTabsExpandOnHover: browserTabsExpandOnHover !== false,
+    }),
+    [showLabels, browserTabsExpandOnHover],
   );
   return (
     <SidebarAppearanceContext.Provider value={value}>
@@ -180,6 +190,7 @@ export function TabNavigator() {
     [intl, isTravelMode],
   );
   const isLandscape = useIsSplitView();
+  const profileDrawer = useProfileTabDrawer();
   const routerConfigParams = useMemo(() => ({ freezeOnBlur }), [freezeOnBlur]);
   const config = useTabRouterConfig(routerConfigParams);
   const isShowWebTabBar = platformEnv.isDesktop;
@@ -273,8 +284,11 @@ export function TabNavigator() {
             !(isTabletDetailView && isLandscape) && !shouldHideExtTabBar,
           )}
           bottomMenu={<BottomMenu />}
+          deviceTabBadge={<DeviceTabBadge />}
           webPageTabBar={<WebPageTabBar />}
           sideAccessory={sideAccessory}
+          // The phone profile drawer (OneKey ID, account and app entries).
+          drawer={profileDrawer}
         />
       </SidebarAppearanceProvider>
       {isShowWebTabBar ? <LastBrowserRouteTracker /> : null}

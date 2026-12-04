@@ -55,6 +55,7 @@ import {
   useSwapQuoteEventTotalCountAtom,
   useSwapQuoteFetchingAtom,
   useSwapQuoteListAtom,
+  useSwapRecipientAddressSetting,
   useSwapSelectFromTokenAtom,
   useSwapSelectToTokenAtom,
   useSwapSelectTokenNetworkAtom,
@@ -105,10 +106,12 @@ export function isSwapQuoteTabEffectivelyVisible({
  * This hook coordinates state and side effects related to swap quote retrieval, token and amount changes, slippage settings, and user interactions. It integrates with Jotai atoms, event bus listeners, and debounced input handling to ensure accurate and efficient quote updates. The hook also manages cleanup and event subscriptions based on tab focus and modal state.
  */
 export function useSwapQuote({
-  isMarketEmbeddedSwap = false,
+  isEmbeddedSwap = false,
   storeName = EJotaiContextStoreNames.swap,
 }: {
-  isMarketEmbeddedSwap?: boolean;
+  // A form embedded in another page (Market's, the desktop home's trade
+  // column) quotes while that page is in view, not while the Trade tab is.
+  isEmbeddedSwap?: boolean;
   storeName?: EJotaiContextStoreNames;
 } = {}) {
   const {
@@ -183,6 +186,9 @@ export function useSwapQuote({
   const [swapQuoteFetching, setSwapQuoteFetching] = useSwapQuoteFetchingAtom();
   const [swapShouldRefresh] = useSwapShouldRefreshQuoteAtom();
   const [settingsAtom] = useSettingsAtom();
+  const [swapEnableRecipientAddress] = useSwapRecipientAddressSetting();
+  const swapEnableRecipientAddressRef = useRef(swapEnableRecipientAddress);
+  swapEnableRecipientAddressRef.current = swapEnableRecipientAddress;
   const [settingsPersistAtom] = useSettingsPersistAtom();
 
   const settingsAtomRef = useRef(settingsAtom);
@@ -265,7 +271,7 @@ export function useSwapQuote({
   const [appIsLocked] = useAppIsLockedAtom();
   const isFocused = isRouteFocused && !appIsLocked;
   const isModalPage = useIsOverlayPage();
-  const shouldUseRouteQuoteLifecycle = isModalPage || isMarketEmbeddedSwap;
+  const shouldUseRouteQuoteLifecycle = isModalPage || isEmbeddedSwap;
   const isTabVisibleRef = useRef(isRouteFocused);
   const isProviderSelectRouteActive = useCallback(
     () => isSwapProviderSelectRouteActive(storeName),
@@ -994,7 +1000,7 @@ export function useSwapQuote({
         receivedChain: toTokenRef.current?.networkId ?? '',
         sourceTokenSymbol: fromTokenRef.current?.symbol ?? '',
         receivedTokenSymbol: toTokenRef.current?.symbol ?? '',
-        isAddReceiveAddress: settingsAtomRef.current.swapEnableRecipientAddress,
+        isAddReceiveAddress: swapEnableRecipientAddressRef.current,
         isSmartMode: settingsPersistAtomRef.current.swapBatchApproveAndSwap,
         status: finalStatus,
         providerQuoteResult,
@@ -1013,7 +1019,10 @@ export function useSwapQuote({
   swapQuoteMixEventActionRef.current = swapQuoteMixEventAction;
   const swapQuoteMixEvent = useCallback(
     async (event: ISwapQuoteEventPayload) => {
-      if (event?.type === 'error') {
+      if (
+        event?.type === 'error' &&
+        event.quoteRequestId === swapQuoteActionLockRef.current.quoteRequestId
+      ) {
         swapQuoteMixEventActionRef.current(JSON.stringify(event.event));
       }
     },

@@ -26,6 +26,10 @@ const PANEL_IDS = [
   'panel-4',
 ] as const;
 
+/** Every panel of the largest preset, the first one included. */
+export const TRADING_VIEW_NATIVE_MULTI_CHART_PANEL_IDS: readonly string[] =
+  PANEL_IDS;
+
 export const TRADING_VIEW_NATIVE_MULTI_CHART_MIN_PANEL_WIDTH = 240;
 export const TRADING_VIEW_NATIVE_MULTI_CHART_MIN_PANEL_HEIGHT = 160;
 
@@ -107,7 +111,10 @@ export function isTradingViewNativeMultiChartPreset(
   );
 }
 
-function normalizeSource(value: unknown): ITradingViewNativeSource | undefined {
+/** Persisted sources are untrusted: older builds and other runtimes write them. */
+export function normalizeTradingViewNativeSource(
+  value: unknown,
+): ITradingViewNativeSource | undefined {
   if (!isRecord(value)) return undefined;
   if (value.kind === 'hyperliquid') {
     return isNonEmptyString(value.coin) &&
@@ -182,7 +189,7 @@ export function normalizeTradingViewNativeMultiChartLayout(
     for (const id of PANEL_IDS) {
       const panel = input.panels[id];
       if (isRecord(panel)) {
-        const source = normalizeSource(panel.source);
+        const source = normalizeTradingViewNativeSource(panel.source);
         const next: ITradingViewNativeMultiChartPanelState = {};
         if (source) next.source = source;
         // The first panel keeps the host's own indicators.
@@ -433,16 +440,6 @@ export function getTradingViewNativeMultiChartRects(
   return PRESET_DEFINITIONS[preset].cells.map((item) =>
     getCellRect(item, sizes),
   );
-}
-
-export function getTradingViewNativeMultiChartEqualRects(
-  preset: ITradingViewNativeMultiChartPreset,
-) {
-  const definition = PRESET_DEFINITIONS[preset];
-  return getTradingViewNativeMultiChartRects(preset, {
-    columns: getEqualTracks(definition.columns),
-    rows: getEqualTracks(definition.rows),
-  });
 }
 
 export function getTradingViewNativeMultiChartDividers(

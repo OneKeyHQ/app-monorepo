@@ -1,10 +1,12 @@
 import {
   TRADING_VIEW_NATIVE_AXIS_FONT_SIZE,
   TRADING_VIEW_NATIVE_CHART_HORIZONTAL_PADDING,
+  TRADING_VIEW_NATIVE_LEGEND_FONT_SIZE,
   TRADING_VIEW_NATIVE_PRICE_AXIS_LABEL_LEFT_PADDING,
   TRADING_VIEW_NATIVE_PRICE_AXIS_MIN_TICK_SPACING,
   TRADING_VIEW_NATIVE_PRICE_AXIS_TEXT_BASELINE_OFFSET,
 } from '../../chartConstants';
+import { appendLegendBadgeCommands } from '../chartLegend';
 import { getTradingViewNativePriceAtProgress } from '../priceScale';
 
 import {
@@ -885,25 +887,44 @@ export function appendTradingViewNativeSubIndicatorLegendCommands({
     priceAxisX,
   });
   for (const legendLayout of legendLayouts) {
+    const isCompare = legendLayout.paneLayout.pane.indicator === 'COMPARE';
+    const contentOffsetY = isCompare
+      ? (legendLayout.hitRect.height - legendLayout.backgroundRect.height) / 2
+      : 0;
     commands.push({ kind: 'clip', rect: legendLayout.clipRect });
     if (legendLayout.paneLayout.pane.indicator !== 'MACD') {
       commands.push({
         ...legendLayout.backgroundRect,
+        y: legendLayout.backgroundRect.y + contentOffsetY,
         kind: 'rect',
         paint: 'legendBackground',
       });
     }
     for (const { segment, series } of legendLayout.textEntries) {
-      const textBaselineY = segment.textBaselineY ?? legendLayout.textBaselineY;
+      const textBaselineY =
+        (segment.textBaselineY ?? legendLayout.textBaselineY) + contentOffsetY;
+      const textPosition = isCompare
+        ? {
+            centerInk: 'vertical' as const,
+            y: textBaselineY - TRADING_VIEW_NATIVE_LEGEND_FONT_SIZE / 2,
+          }
+        : { y: textBaselineY };
       if (!series) {
-        if (segment.label) {
+        if (segment.badgeRect) {
+          appendLegendBadgeCommands(
+            commands,
+            { ...segment.badgeRect, y: segment.badgeRect.y + contentOffsetY },
+            segment.label,
+            segment.badge,
+          );
+        } else if (segment.label) {
           commands.push({
             font: 'legend',
             kind: 'text',
             paint: 'axisText',
             text: segment.label,
             x: segment.labelX,
-            y: textBaselineY,
+            ...textPosition,
           });
         }
       } else {
@@ -924,7 +945,7 @@ export function appendTradingViewNativeSubIndicatorLegendCommands({
             paint: 'axisText',
             text: segment.label,
             x: segment.labelX,
-            y: textBaselineY,
+            ...textPosition,
           });
         }
         if (segment.value) {
@@ -935,7 +956,7 @@ export function appendTradingViewNativeSubIndicatorLegendCommands({
             paint: 'axisText',
             text: segment.value,
             x: segment.valueX,
-            y: textBaselineY,
+            ...textPosition,
           });
         }
       }
@@ -944,6 +965,9 @@ export function appendTradingViewNativeSubIndicatorLegendCommands({
   }
 
   return legendLayouts.map(({ hitRect, paneLayout }) => ({
+    ...(paneLayout.pane.compareKey
+      ? { compareKey: paneLayout.pane.compareKey }
+      : {}),
     indicator: paneLayout.pane.indicator,
     rect: hitRect,
   }));

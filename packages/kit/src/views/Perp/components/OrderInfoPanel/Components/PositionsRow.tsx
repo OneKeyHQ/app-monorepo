@@ -69,6 +69,7 @@ import type { IColumnConfig, IRenderMode } from '../List/CommonTableListView';
 
 export interface IPositionRowItem {
   index: number;
+  accountAddress: string | undefined;
   activePosition: IPerpsAssetPosition;
   assetId?: number;
 }
@@ -1678,22 +1679,32 @@ const PositionRow = memo(
 
     const dialog = useInPageDialog();
 
+    const rowOwner = mockedPosition.accountAddress;
+    const owner =
+      rowOwner &&
+      activeAccount?.accountAddress?.toLowerCase() === rowOwner.toLowerCase()
+        ? rowOwner
+        : undefined;
     const handleAdjustMargin = useCallback(() => {
+      if (!owner) return;
       showAdjustPositionMarginDialog({
         coin,
+        expectedAccountAddress: owner,
         dialog,
         intl,
       });
-    }, [coin, dialog, intl]);
+    }, [owner, coin, dialog, intl]);
 
     const handleSetTpsl = useCallback(async () => {
+      if (!owner) return;
       await actions.current.showSetPositionTpslUI({
+        expectedAccountAddress: owner,
         position: pos,
         isMobile: isMobile ?? false,
         onShowDialog: (params) => showSetTpslDialog({ ...params, intl }),
         navigation,
       });
-    }, [isMobile, navigation, actions, pos, intl]);
+    }, [owner, isMobile, navigation, actions, pos, intl]);
 
     const handleAddPosition = useCallback(() => {
       if (!activeAccount?.accountAddress) {
@@ -1727,9 +1738,15 @@ const PositionRow = memo(
 
     const handleClosePosition = useCallback(
       (type: 'market' | 'limit') => {
-        showClosePositionDialog({ position: pos, type, intl });
+        if (!owner) return;
+        showClosePositionDialog({
+          position: pos,
+          type,
+          intl,
+          expectedAccountAddress: owner,
+        });
       },
-      [pos, intl],
+      [pos, intl, owner],
     );
 
     const { showPositionShare } = useShowPositionShare();

@@ -24,6 +24,11 @@ import {
   loadPerpsMobileTokenSelectorPage,
 } from '../utils/preloadPerpsTokenSelector';
 
+import {
+  MobilePerpSimpleMarketPage,
+  MobilePerpSimpleOrderPage,
+} from './simplePerpPages';
+
 const PerpTradersHistoryList = LazyLoadPage(
   () => import('../components/OrderInfoPanel/PerpTradersHistoryListModal'),
 );
@@ -96,6 +101,14 @@ export const perpRouters: ITabSubNavigatorConfig<any, any>[] = [
     component: PagePerp,
   },
   {
+    name: EModalPerpRoutes.MobilePerpSimpleMarket,
+    component: MobilePerpSimpleMarketPage,
+  },
+  {
+    name: EModalPerpRoutes.MobilePerpSimpleOrder,
+    component: MobilePerpSimpleOrderPage,
+  },
+  {
     name: EModalPerpRoutes.MobilePerpMarket,
     component: MobilePerpMarketRoute,
   },
@@ -141,6 +154,15 @@ export const ModalPerpStack: IModalFlowNavigatorConfig<
   EModalPerpRoutes,
   IModalPerpParamList
 >[] = [
+  {
+    name: EModalPerpRoutes.MobilePerpSimpleMarket,
+    component: MobilePerpSimpleMarketPage,
+  },
+  {
+    name: EModalPerpRoutes.MobilePerpSimpleOrder,
+    component: MobilePerpSimpleOrderPage,
+    options: { gestureEnabled: false },
+  },
   {
     name: EModalPerpRoutes.PerpTradersHistoryList,
     component: PerpTradersHistoryList,

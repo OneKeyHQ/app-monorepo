@@ -12,6 +12,7 @@ import {
 
 import { act, renderHook, waitFor } from '@testing-library/react';
 
+import { getTradingViewNativeCandleX } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/utils/chartViewport';
 import { fetchMarketStockKLineData } from '@onekeyhq/kit/src/components/TradingView/utils/fetchMarketStockKLineData';
 import type {
   IMarketTokenKLineDataPoint,
@@ -19,6 +20,12 @@ import type {
 } from '@onekeyhq/shared/types/marketV2';
 
 import { calculateTradingViewNativeSimpleMovingAverage } from '../utils/chartIndicators/ma';
+import {
+  createTradingViewNativeChartRuntimeState,
+  getTradingViewNativeChartRuntimeVisiblePointRange,
+  getTradingViewNativeViewportRequestEvent,
+  reduceTradingViewNativeChartRuntime,
+} from '../utils/chartRuntime';
 
 import { getTradingViewNativeSourceKey } from './getTradingViewNativeSource';
 import { createTradingViewNativeDataProvider } from './providers/createTradingViewNativeDataProvider';
@@ -71,7 +78,9 @@ let realtimePointListener:
   | ITradingViewNativeRealtimeSubscriptionRequest['onPoint']
   | undefined;
 let mockCurrentVisibility = true;
-let mockVisibilityListener: ((isVisible: boolean) => void) | undefined;
+// The chart follows visibility and focus; outside desktop both are the same
+// signal, so every listener gets each change.
+const mockVisibilityListeners = new Set<(isVisible: boolean) => void>();
 let mockHistoryBatchSize = 1;
 let mockHistoryRequestCandleCount = 1;
 let mockInitialHistoryRequestCandleCount: number | undefined;
@@ -93,11 +102,9 @@ jest.mock('@onekeyhq/shared/src/storage/appStorage', () => ({
 jest.mock('@onekeyhq/components/src/hooks/useVisibilityChange', () => ({
   getCurrentVisibilityState: () => mockCurrentVisibility,
   onVisibilityStateChange: (listener: (isVisible: boolean) => void) => {
-    mockVisibilityListener = listener;
+    mockVisibilityListeners.add(listener);
     return () => {
-      if (mockVisibilityListener === listener) {
-        mockVisibilityListener = undefined;
-      }
+      mockVisibilityListeners.delete(listener);
     };
   },
 }));
@@ -254,7 +261,7 @@ function pushRealtimePoint(point: IMarketTokenKLineDataPoint) {
 
 function updateVisibility(isVisible: boolean) {
   mockCurrentVisibility = isVisible;
-  act(() => mockVisibilityListener?.(isVisible));
+  act(() => mockVisibilityListeners.forEach((listener) => listener(isVisible)));
 }
 
 async function renderPerpsRealtimeGap(
@@ -307,7 +314,7 @@ describe('TradingViewNative K-line data state machine', () => {
     mockRealtimeInterval = undefined;
     mockCandleTimeMode = 'calendar';
     mockCurrentVisibility = true;
-    mockVisibilityListener = undefined;
+    mockVisibilityListeners.clear();
     realtimePointListener = undefined;
     mockEnsure.mockResolvedValue(undefined);
     mockUnsubscribe.mockResolvedValue(undefined);
@@ -340,6 +347,74 @@ describe('TradingViewNative K-line data state machine', () => {
   afterEach(() => {
     jest.useRealTimers();
     jest.restoreAllMocks();
+  });
+
+  it('keeps a panned candle at the same x when focus fills a gap beside the visible last candle', async () => {
+    jest.spyOn(Date, 'now').mockReturnValue(1_000_030_000);
+    mockReadTradingViewNativeActiveInterval.mockReturnValue('1');
+    mockHistoryRequestCandleCount = 8;
+    mockHasMoreHistory.mockReturnValue(false);
+    const candles = Array.from({ length: 7 }, (_, i) => ({
+      timestamp: 999_660 + i * 60,
+      close: 80 + i,
+    }));
+    mockFetchHistory
+      .mockResolvedValueOnce(
+        buildMultiPointResponse(candles.filter((_, i) => i !== 5)),
+      )
+      .mockResolvedValue(buildMultiPointResponse(candles));
+    const { result, rerender } = renderHook(
+      ({ active }) =>
+        useTradingViewNativeKLine({
+          active,
+          source: { kind: 'hyperliquid', coin: 'BTC', environment: 'mainnet' },
+        }),
+      { initialProps: { active: true } },
+    );
+    await waitFor(() => expect(result.current.points).toHaveLength(6));
+    const chartWidth = 140;
+    const state = reduceTradingViewNativeChartRuntime(
+      createTradingViewNativeChartRuntimeState({
+        initialRightOffset: { type: 'pointCount', value: 4 },
+      }),
+      { type: 'panMoved', chartWidth, pointCount: 6, offset: 8 },
+    );
+    const range = getTradingViewNativeChartRuntimeVisiblePointRange({
+      state,
+      chartWidth,
+      pointCount: 6,
+    });
+    expect(range).toMatchObject({ endIndex: 6, followsLive: false });
+    act(() => result.current.handleVisiblePointRangeChange(range));
+    const x = (viewport: typeof state.viewport) =>
+      getTradingViewNativeCandleX({
+        ...viewport,
+        priceAxisX: chartWidth,
+        pointCount: result.current.points.length,
+        index: result.current.points.findIndex(
+          ({ t }) => t === candles[2].timestamp,
+        ),
+      });
+    const before = x(state.viewport);
+    rerender({ active: false });
+    rerender({ active: true });
+    await waitFor(() => expect(result.current.points).toHaveLength(7));
+    const request = result.current.viewportRequest;
+    const event =
+      request &&
+      getTradingViewNativeViewportRequestEvent({
+        applied: { chartWidth, requestId: 0 },
+        chartWidth,
+        points: result.current.points,
+        request,
+      });
+    expect(
+      x(
+        event
+          ? reduceTradingViewNativeChartRuntime(state, event).viewport
+          : state.viewport,
+      ),
+    ).toBe(before);
   });
 
   it('stops after one empty stock scan and allows a manual retry', async () => {

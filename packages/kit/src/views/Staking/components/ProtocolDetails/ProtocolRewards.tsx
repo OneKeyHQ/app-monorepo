@@ -86,6 +86,7 @@ function RewardItem({
               mr="$1.5"
               size="sm"
               tokenImageUri={rewardToken.info?.logoURI}
+              symbol={rewardToken.info?.symbol}
             />
             <XStack flex={1} flexWrap="wrap" alignItems="center">
               <NumberSizeableText
@@ -120,7 +121,6 @@ function RewardItem({
             onPress={() => {
               onClaim?.({
                 amount: validClaimableNow.toFixed(),
-                isMorphoClaim: true,
                 claimTokenAddress: rewardTokenAddress,
               });
             }}
@@ -169,7 +169,6 @@ export function ProtocolRewards({
     amount: string;
     claimTokenAddress?: string;
     isReward?: boolean;
-    isMorphoClaim?: boolean;
   }) => void;
 }) {
   const intl = useIntl();

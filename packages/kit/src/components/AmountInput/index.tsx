@@ -76,9 +76,15 @@ export type IAmountInputFormItemProps = IFormFieldProps<
       actionIconName?: IKeyOfIcons;
       // Spins the action icon in place while its request runs.
       actionLoading?: boolean;
+      // Web: Tab reaches the balance's action and Enter or Space press it
+      isKeyboardPressable?: boolean;
+      // Words in place of the figure and its icon, where a 0 would say too
+      // little (Earn's Pay with: nothing on the network at all)
+      valueText?: string;
     };
     balanceHelperProps?: {
       onPress?: () => void;
+      testID?: string;
     };
     tokenSelectorTriggerProps?: {
       selectedTokenImageUri?: string;
@@ -98,6 +104,7 @@ export type IAmountInputFormItemProps = IFormFieldProps<
       showNetworkIconBorder?: boolean;
       loading?: boolean;
       disabled?: boolean;
+      showDisabledChevron?: boolean;
       popover?: ITokenSelectorPopoverProps;
     } & IXStackProps;
     reversible?: boolean;
@@ -217,6 +224,8 @@ export function AmountInput({
           size={footerText}
           color={valueProps.color ?? '$textSubdued'}
           pr="$0.5"
+          numberOfLines={1}
+          flexShrink={1}
         >
           {valueProps.value || '0.00'}
         </NumberSizeableText>
@@ -228,6 +237,9 @@ export function AmountInput({
     );
   }, [valueProps, reversible, footerSkeletonPy, footerText]);
 
+  // A token list in a popover opens from the keyboard too (web): the
+  // trigger takes focus, and Enter or Space opens the list
+  const [isTokenPopoverOpen, setIsTokenPopoverOpen] = useState(false);
   const TokenSelectorTrigger = useMemo(() => {
     const {
       popover: popoverProps,
@@ -241,6 +253,7 @@ export function AmountInput({
       showNetworkIconBorder = true,
       loading,
       disabled,
+      showDisabledChevron,
       onPress,
       ...triggerStackProps
     } = tokenSelectorTriggerProps ?? {};
@@ -258,6 +271,31 @@ export function AmountInput({
 
     const hasPopover = !!popoverProps?.content;
     const hasOnPress = !!onPress || hasPopover;
+    const popoverKeyboardProps =
+      hasPopover && !disabled && platformEnv.isRuntimeBrowser
+        ? {
+            tabIndex: 0,
+            focusVisibleStyle: {
+              outlineColor: '$focusRing',
+              outlineWidth: 2,
+              outlineStyle: 'solid',
+            },
+            onKeyDown: (event: {
+              key: string;
+              target?: unknown;
+              currentTarget?: unknown;
+              preventDefault: () => void;
+            }) => {
+              if (event.target !== event.currentTarget) {
+                return;
+              }
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                setIsTokenPopoverOpen(true);
+              }
+            },
+          }
+        : undefined;
 
     const triggerContent = (
       <XStack
@@ -282,6 +320,7 @@ export function AmountInput({
         })}
         disabled={disabled}
         onPress={hasPopover ? undefined : onPress}
+        {...popoverKeyboardProps}
       >
         <Stack mr="$2">
           {selectedTokenImageLoading ? (
@@ -355,7 +394,7 @@ export function AmountInput({
           {selectedTokenSymbol ||
             intl.formatMessage({ id: ETranslations.token_selector_title })}
         </SizableText>
-        {hasOnPress && !disabled ? (
+        {hasOnPress && (!disabled || showDisabledChevron) ? (
           <Icon
             flexShrink={0}
             name="ChevronDownSmallOutline"
@@ -372,6 +411,8 @@ export function AmountInput({
       return (
         <Popover
           title={popoverProps.title}
+          open={isTokenPopoverOpen}
+          onOpenChange={setIsTokenPopoverOpen}
           renderTrigger={triggerContent}
           renderContent={popoverProps.content}
           floatingPanelProps={{
@@ -382,7 +423,7 @@ export function AmountInput({
     }
 
     return triggerContent;
-  }, [intl, tokenSelectorTriggerProps]);
+  }, [intl, isTokenPopoverOpen, tokenSelectorTriggerProps]);
 
   const BalanceElement = useMemo(() => {
     if (!balanceProps) {
@@ -415,7 +456,7 @@ export function AmountInput({
             {balanceProps.iconText}
           </SizableText>
         );
-      } else if (!balanceProps.hideIcon) {
+      } else if (!balanceProps.hideIcon && !balanceProps.valueText) {
         balanceLeadingElement = (
           <Icon name="WalletOutline" size="$4" color="$iconSubdued" mr="$1" />
         );
@@ -428,6 +469,33 @@ export function AmountInput({
       const balanceActionColor = balanceProps.onPress
         ? '$textInteractive'
         : '$textPlaceholder';
+      const balanceKeyboardProps =
+        balanceProps.isKeyboardPressable &&
+        balanceActionPress &&
+        platformEnv.isRuntimeBrowser
+          ? {
+              tabIndex: 0,
+              focusVisibleStyle: {
+                outlineColor: '$focusRing',
+                outlineWidth: 2,
+                outlineStyle: 'solid',
+              },
+              onKeyDown: (event: {
+                key: string;
+                target?: unknown;
+                currentTarget?: unknown;
+                preventDefault: () => void;
+              }) => {
+                if (event.target !== event.currentTarget) {
+                  return;
+                }
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault();
+                  balanceActionPress();
+                }
+              },
+            }
+          : undefined;
       const contentComponent = (
         <XStack
           alignItems="center"
@@ -436,6 +504,7 @@ export function AmountInput({
           py="$1"
           borderRadius={6}
           onPress={balanceActionPress}
+          {...balanceKeyboardProps}
           // A button while it has an action, so a surrounding press target
           // leaves the press to it.
           role={balanceActionPress ? 'button' : undefined}
@@ -457,7 +526,11 @@ export function AmountInput({
           })}
         >
           {balanceLeadingElement}
-          <>
+          {balanceProps.valueText ? (
+            <SizableText size={footerText} color="$textSubdued">
+              {balanceProps.valueText}
+            </SizableText>
+          ) : (
             <NumberSizeableText
               size={footerText}
               color="$textSubdued"
@@ -465,7 +538,7 @@ export function AmountInput({
             >
               {balanceProps.value ?? 0}
             </NumberSizeableText>
-          </>
+          )}
           {balanceProps.tokenSymbol ? (
             <SizableText pl="$1" size={footerText} color="$textSubdued">
               {balanceProps.tokenSymbol}
@@ -523,10 +596,15 @@ export function AmountInput({
 
     return (
       <Stack
-        mx="$2"
+        // The glyph sits 8pt after the balance action and ends on the 14pt
+        // inset the balance text keeps without a helper (the 16pt icon box
+        // has a 1.33pt inset of its own).
+        ml="$1"
+        mr={9}
         p="$1"
         borderRadius={6}
         {...(balanceHelperProps?.onPress && {
+          cursor: 'pointer',
           hoverStyle: {
             bg: '$bgHover',
           },
@@ -535,11 +613,18 @@ export function AmountInput({
           },
         })}
         onPress={balanceHelperProps?.onPress}
+        testID={balanceHelperProps?.testID}
+        aria-label={intl.formatMessage({
+          id: ETranslations.balance_detail_button_balance,
+        })}
+        // A button while it has an action, so a surrounding press target
+        // leaves the press to it.
+        role={balanceHelperProps?.onPress ? 'button' : undefined}
       >
         <Icon name="InfoCircleOutline" color="$iconSubdued" size="$4" />
       </Stack>
     );
-  }, [balanceHelperProps]);
+  }, [balanceHelperProps, intl]);
 
   return (
     <Stack
@@ -555,9 +640,12 @@ export function AmountInput({
         {InputElement}
         {TokenSelectorTrigger}
       </XStack>
+      {/* A long value gives way, so the balance and Max keep their place */}
       <XStack alignItems="center" justifyContent="space-between">
         <XStack
           alignItems="center"
+          flexShrink={1}
+          minWidth={0}
           m="$1"
           px="$2.5"
           py="$1"
@@ -576,7 +664,7 @@ export function AmountInput({
         >
           {AmountElement}
         </XStack>
-        <XStack alignItems="center">
+        <XStack alignItems="center" flexShrink={0}>
           {BalanceElement}
           {balanceHelper}
         </XStack>

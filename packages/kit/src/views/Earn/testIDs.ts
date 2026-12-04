@@ -83,6 +83,9 @@ export const EarnTestIDs = {
   // Protocol intro section
   protocolIntroLinkButton: (title: string) =>
     `earn-protocol-intro-link-${title}`,
+  protocolIntroDescriptionToggle: 'earn-protocol-intro-description-toggle',
+  protocolIntroDescriptionFitMeasure:
+    'earn-protocol-intro-description-fit-measure',
   protocolIntroAuditButton: (title: string) =>
     `earn-protocol-intro-audit-${title}`,
 

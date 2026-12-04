@@ -42,6 +42,14 @@ import { whenAppUnlocked } from '../../../utils/passwordUtils';
 import { isSwapApprovalFlowActive } from '../../../views/Swap/hooks/swapNavigationUtils';
 import { handleSwapNavigation } from '../../../views/Swap/hooks/useSwapNavigation';
 
+const NOTIFICATION_TOPIC_ICONS: Partial<
+  Record<ENotificationPushTopicTypes, IKeyOfIcons>
+> = {
+  [ENotificationPushTopicTypes.accountActivity]: 'SwitchHorOutline',
+  [ENotificationPushTopicTypes.coinPriceAlert]: 'ChartTrendingUpOutline',
+  [ENotificationPushTopicTypes.system]: 'SpeakerPromoteOutline',
+};
+
 const InAppNotification = () => {
   const [
     {
@@ -137,8 +145,14 @@ const InAppNotification = () => {
   const approvingSuccessActionConfirm = useCallback(async () => {
     toastRef.current?.close();
     handleSwapNavigation(
-      ({ isInSwapTab, isHasSwapModal, isSwapModalOnTheTop, hasModal }) => {
-        if (isInSwapTab) {
+      ({
+        isInSwapTab,
+        isHasSwapModal,
+        isSwapModalOnTheTop,
+        isStockFundingModal,
+        hasModal,
+      }) => {
+        if (isInSwapTab && !isStockFundingModal) {
           if (hasModal) {
             // 2.swap tab have modal   关闭当前的所有 modal  通知 swap 进行询价
             rootNavigationRef.current?.goBack();
@@ -302,16 +316,20 @@ const InAppNotification = () => {
           ({
             isInSwapTab,
             isInMarketDetail,
+            isInHomeTab,
             isHasSwapModal,
             isSwapModalOnTheTop,
+            isStockFundingModal,
             hasModal,
           }) => {
             if (
               isSwapApprovalFlowActive({
                 isInSwapTab,
                 isInMarketDetail,
+                isInHomeTab,
                 isHasSwapModal,
                 isSwapModalOnTheTop,
+                isStockFundingModal,
                 hasModal,
                 marketSwapApprovalFlowId:
                   swapApprovingTransactionRef.current?.marketSwapApprovalFlowId,
@@ -444,7 +462,6 @@ const InAppNotification = () => {
       notificationId,
       title,
       description,
-      icon,
       remotePushMessageInfo,
     }: {
       notificationId: string | undefined;
@@ -453,10 +470,10 @@ const InAppNotification = () => {
       icon: string | undefined;
       remotePushMessageInfo: INotificationPushMessageInfo;
     }) => {
-      const topicType = remotePushMessageInfo?.extras?.topic;
-      const isSystemTopic =
-        (topicType as ENotificationPushTopicTypes) ===
-        ENotificationPushTopicTypes.system;
+      // `extras.topic` is typed as account activity but carries any topic.
+      const topicType = remotePushMessageInfo?.extras?.topic as
+        | ENotificationPushTopicTypes
+        | undefined;
 
       // Check if this is an Earn/Borrow transaction by looking up local history
       let earnAction: IToastAction | undefined;
@@ -514,10 +531,9 @@ const InAppNotification = () => {
       const toast = Toast.notification({
         title,
         message: description,
-        icon: isSystemTopic ? undefined : (icon as IKeyOfIcons),
-        iconImageUri: isSystemTopic
-          ? undefined
-          : remotePushMessageInfo?.extras?.image,
+        // The push image shows once, as the thumbnail; the badge keeps the
+        // topic icon. `icon` of the event is that image URL, not an icon name.
+        icon: topicType ? NOTIFICATION_TOPIC_ICONS[topicType] : undefined,
         duration: 10 * 1000,
         imageUri: remotePushMessageInfo?.extras?.image,
         actions: earnAction,
@@ -531,7 +547,7 @@ const InAppNotification = () => {
               notificationId: notificationId || '',
               notificationAccountId:
                 remotePushMessageInfo?.extras?.params?.accountId,
-              topicType: topicType as ENotificationPushTopicTypes,
+              topicType,
               navigation,
               mode: remotePushMessageInfo?.extras?.mode,
               payload: remotePushMessageInfo?.extras?.payload,

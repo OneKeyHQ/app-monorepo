@@ -25,9 +25,11 @@ import type ServiceHyperliquidSubscription from '../services/ServiceHyperLiquid/
 import type ServiceHyperliquidWallet from '../services/ServiceHyperLiquid/ServiceHyperliquidWallet';
 import type ServiceIdentityExit from '../services/ServiceIdentityExit/ServiceIdentityExit';
 import type ServiceLiveActivity from '../services/ServiceLiveActivity';
+import type ServiceStaking from '../services/ServiceStaking';
 import type ServiceStarknetPrivacy from '../services/ServiceStarknetPrivacy';
 import type ServiceSwap from '../services/ServiceSwap';
 import type ServiceThirdPartyHardware from '../services/ServiceThirdPartyHardware';
+import type ServiceTradingViewNativeLayouts from '../services/ServiceTradingViewNativeLayouts';
 import type ServiceUnifoldDeposit from '../services/ServiceUnifoldDeposit';
 
 type ILazyServiceModule<T extends object> = {
@@ -841,14 +843,11 @@ class BackgroundApi extends BackgroundApiBase implements IBackgroundApi {
     return value;
   }
 
-  get serviceStaking() {
-    const ServiceStaking =
-      require('../services/ServiceStaking') as typeof import('../services/ServiceStaking');
-    const value = new ServiceStaking.default({
-      backgroundApi: this,
-    });
-    Object.defineProperty(this, 'serviceStaking', { value });
-    return value;
+  get serviceStaking(): ILazyServiceProxy<ServiceStaking> {
+    return this.buildLazyService(
+      'serviceStaking',
+      () => import('../services/ServiceStaking'),
+    );
   }
 
   get serviceExplorer() {
@@ -939,6 +938,14 @@ class BackgroundApi extends BackgroundApiBase implements IBackgroundApi {
     });
     Object.defineProperty(this, 'servicePrimeTransfer', { value });
     return value;
+  }
+
+  // Only pages with chart layouts use it; it loads with them, not at startup.
+  get serviceTradingViewNativeLayouts(): ILazyServiceProxy<ServiceTradingViewNativeLayouts> {
+    return this.buildLazyService(
+      'serviceTradingViewNativeLayouts',
+      () => import('../services/ServiceTradingViewNativeLayouts'),
+    );
   }
 
   get serviceWalletBanner() {

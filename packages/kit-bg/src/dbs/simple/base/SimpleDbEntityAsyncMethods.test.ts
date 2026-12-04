@@ -102,7 +102,7 @@ describe('SimpleDb entity async method contract', () => {
       });
     });
 
-    expect(entityClassCount).toBe(84);
+    expect(entityClassCount).toBe(86);
     expect(violations).toEqual([]);
   });
 });

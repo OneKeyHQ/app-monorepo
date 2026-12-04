@@ -55,7 +55,10 @@ jest.mock('@onekeyhq/kit/src/hooks/useFormatDate', () => ({
 }));
 
 jest.mock('@onekeyhq/kit/src/hooks/useUSMarketStatus', () => ({
-  useUSMarketStatus: () => undefined,
+  useUSMarketStatus: () => ({ open: false, session: 'CLOSED', reason: null }),
+}));
+jest.mock('@onekeyhq/kit/src/hooks/useUSMarketTradingHours', () => ({
+  useUSMarketTradingHours: () => ({ tradingHours: undefined }),
 }));
 
 const mockResolveVariant = jest.fn<
@@ -163,8 +166,11 @@ describe('StockIsOpenBadge last update segment', () => {
       const actual = jest.requireActual<
         typeof import('@onekeyhq/shared/src/utils/tradingHoursUtils')
       >('@onekeyhq/shared/src/utils/tradingHoursUtils');
-      mockResolveVariant.mockImplementation(
-        actual.resolveUSMarketStatusVariant,
+      mockResolveVariant.mockImplementation((params) =>
+        actual.resolveUSMarketStatusVariant({
+          ...params,
+          status: { open: true, session: 'REGULAR', reason: null },
+        }),
       );
 
       renderBadge({ source, isOpen: true });

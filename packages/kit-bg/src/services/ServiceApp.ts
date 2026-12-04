@@ -285,11 +285,37 @@ class ServiceApp extends ServiceBase {
       }
     }
 
-    await runCleanup('appStorage', () => appStorage.clear());
+    if (platformEnv.isNative) {
+      await runCleanup('earnStorage', async () => {
+        const { resetNativeEarnStorageForAppReset } =
+          await import('../dbs/simple/base/nativeEarnStorage');
+        await resetNativeEarnStorageForAppReset();
+      });
+    }
+    await runCleanup('tableStores', async () => {
+      const { clearAllTableStoresForAppReset } =
+        await import('../dbs/simple/tableStore/createTableStore');
+      await clearAllTableStoresForAppReset();
+    });
+    await runCleanup('mapStores', async () => {
+      const { clearAllMapStoresForAppReset } =
+        await import('../dbs/simple/mapStore/createMapStore');
+      await clearAllMapStoresForAppReset();
+    });
+    // Preserve AppStorage and its recovery marker if the preview file
+    // could not be erased. Otherwise a later launch could import it again.
+    if (!failedStages.has('earnStorage')) {
+      await runCleanup('appStorage', () => appStorage.clear());
+    }
     await runCleanup('biometricStorage', () =>
       biologyAuthUtils.deletePassword(),
     );
     await runCleanup('syncStorage', () => appStorage.syncStorage.clearAll());
+    await runCleanup('dustSweepThreshold', async () => {
+      const { clearDustSweepThreshold } =
+        await import('./ServiceSwap/dustSweepThresholdStorage');
+      await clearDustSweepThreshold();
+    });
 
     if (platformEnv.isNative) {
       await runCleanup('jotaiStorage', async () => {
@@ -1431,6 +1457,9 @@ class ServiceApp extends ServiceBase {
         clearedKeysCount = await clearNativeJotaiStorageForReset();
       }
 
+      const { clearDustSweepThreshold } =
+        await import('./ServiceSwap/dustSweepThresholdStorage');
+      await clearDustSweepThreshold();
       defaultLogger.setting.page.clearDataStep('globalStatus-clear');
       return {
         success: true,

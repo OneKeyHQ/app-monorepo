@@ -24,6 +24,7 @@ import type { ISignedTxPro, IUnsignedTxPro } from '@onekeyhq/core/src/types';
 import { getPrivacyChainRuntimeFailure } from '@onekeyhq/core/src/utils/privacyChainWorkerClient';
 import { getPresetNetworks } from '@onekeyhq/shared/src/config/presetNetworks';
 import {
+  XMR_COINGECKO_ID,
   XMR_DECIMALS,
   XMR_DEFAULT_FEE_PRIORITY,
   XMR_HISTORY_PAGE_SIZE,
@@ -87,6 +88,7 @@ import { fetchLocalWalletNativeTokenQuote } from '../../localWallet/nativeTokenP
 import { resolveLocalWalletNodeUrl } from '../../localWallet/nodeUrl';
 import {
   isLocalWalletCacheEpochCurrent,
+  notifyLocalWalletBalanceChanged,
   readLocalWalletCacheEpoch,
 } from '../../localWallet/privacyChainCacheStore';
 import { ensureLocalWalletPrivacyAvailable } from '../../localWallet/remoteConfig';
@@ -139,10 +141,6 @@ import type {
   IValidateGeneralInputParams,
 } from '../../types';
 
-// Token details are synthesized here, so nothing else supplies the id that
-// Market pages and chart history resolve XMR from.
-const XMR_COINGECKO_ID = 'monero';
-
 function toXmrUserFacingError(error: unknown): unknown {
   if (getPrivacyChainRuntimeFailure(error)) {
     return new OneKeyLocalError(
@@ -159,11 +157,32 @@ function toXmrUserFacingError(error: unknown): unknown {
       detail: runtime.detail,
     });
   }
-  if (runtime.params?.reason === 'insufficientUnlockedFunds') {
+  if (
+    runtime.params?.reason === 'insufficientUnlockedFunds' ||
+    (typeof runtime.detail === 'string' &&
+      runtime.detail.toLowerCase().includes('not enough funds'))
+  ) {
     return new OneKeyLocalError({
       key: ETranslations.send_error_insufficient_balance,
       info: { token: 'XMR' },
+      message: localWalletText(ETranslations.send_error_insufficient_balance, {
+        token: 'XMR',
+      }),
     });
+  }
+  if (
+    runtime.params?.field === 'recipient.amountAtomic' &&
+    runtime.params?.reason === 'mustBePositive'
+  ) {
+    return new OneKeyLocalError({
+      key: ETranslations.send_amount_too_small,
+      message: localWalletText(ETranslations.send_amount_too_small),
+    });
+  }
+  if (runtime.code === 'TRANSACTION_BUILD_ERROR') {
+    return new OneKeyLocalError(
+      localWalletText(ETranslations.privacy_error_build_failed__msg),
+    );
   }
   if (runtime.code === 'NODE_NOT_CONFIGURED') {
     return new OneKeyLocalError(
@@ -253,7 +272,11 @@ export default class Vault extends VaultBase {
   }
 
   override getLocalWalletCapability(): ILocalWalletCapability {
-    return buildXmrLocalWalletCapability(this);
+    return {
+      ...buildXmrLocalWalletCapability(this),
+      getAccountTotalForDisplay: async ({ accountId }) =>
+        (await this.xmrGetBalanceForDisplay(accountId)).totalParsed,
+    };
   }
 
   override async buildAccountAddressDetail(
@@ -629,10 +652,18 @@ export default class Vault extends VaultBase {
           hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
         }),
       );
-      await this.backgroundApi.serviceHardwareUI.withHardwareProcessing(
-        () => this.xmrImportKeyImagesFromDevice({ deviceParams }),
-        { deviceParams, debugMethodName: 'xmr.syncKeyImagesBeforeSend' },
-      );
+      const changed =
+        await this.backgroundApi.serviceHardwareUI.withHardwareProcessing(
+          () => this.localWalletDoDeviceWork({ deviceParams }),
+          { deviceParams, debugMethodName: 'xmr.syncKeyImagesBeforeSend' },
+        );
+      if (changed) {
+        notifyLocalWalletBalanceChanged({
+          backgroundApi: this.backgroundApi,
+          networkId: this.networkId,
+          accountId: this.accountId,
+        });
+      }
       return;
     }
     const { password } =
@@ -640,7 +671,13 @@ export default class Vault extends VaultBase {
         accountId: this.accountId,
         reason: EReasonForNeedPassword.CreateTransaction,
       });
-    await this.xmrImportKeyImages({ password });
+    if (await this.localWalletDoPasswordWork({ password })) {
+      notifyLocalWalletBalanceChanged({
+        backgroundApi: this.backgroundApi,
+        networkId: this.networkId,
+        accountId: this.accountId,
+      });
+    }
   }
 
   override async buildDecodedTx(
@@ -949,7 +986,7 @@ export default class Vault extends VaultBase {
 
   // Not enabled is a known zero. Enabled but unreadable (setting up, deleting,
   // rescanning, runtime down) throws, so pages keep the balance they show.
-  private async xmrGetBalanceForDisplay(): Promise<{
+  private async xmrGetBalanceForDisplay(accountId = this.accountId): Promise<{
     total: string;
     totalParsed: string;
     spendable: string;
@@ -959,7 +996,7 @@ export default class Vault extends VaultBase {
     try {
       const capability = this.getLocalWalletCapability();
       const state = await capability.getAccountState({
-        accountId: this.accountId,
+        accountId,
       });
       if (!state.enabled && !state.paused && !state.pendingOperation) {
         return {
@@ -970,7 +1007,7 @@ export default class Vault extends VaultBase {
         };
       }
       balance = await capability.getAccountBalance({
-        accountId: this.accountId,
+        accountId,
       });
     } catch (error) {
       console.error('[xmr] balance unavailable', { error });
