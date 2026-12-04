@@ -1,6 +1,7 @@
 import type { ISwapErrorMessage, ISwapNetwork, ISwapToken } from './types';
 
 export const DUST_SWEEP_PROVIDER = 'SwapOKX';
+export const DUST_SWEEP_THRESHOLDS = [10, 100, 500] as const;
 
 export type IDustSweepEntry = 'lowValueRow' | 'tokenListHeader';
 export type IDustSweepRouteParams = {
@@ -10,7 +11,7 @@ export type IDustSweepRouteParams = {
   networkId?: string;
   entry: IDustSweepEntry;
 };
-export type IDustSweepThreshold = 1 | 10 | 100;
+export type IDustSweepThreshold = (typeof DUST_SWEEP_THRESHOLDS)[number];
 export type IDustSweepReason =
   | 'priceImpact'
   | 'valueDrop'
