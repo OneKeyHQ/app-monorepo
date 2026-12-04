@@ -58,7 +58,11 @@ import {
   useUnsignedTxsAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
 import { useGasAccountAnalyticsContext } from '@onekeyhq/kit/src/views/SignatureConfirm/hooks/useGasAccountAnalyticsContext';
-import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import {
+  useDevSettingsPersistAtom,
+  useSettingsPersistAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { getDevSettingsSkipInsufficientBalanceCheck } from '@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings';
 import type { ITransferPayload } from '@onekeyhq/kit-bg/src/vaults/types';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { BeforeSendAbortError } from '@onekeyhq/shared/src/errors/BeforeSendAbortError';
@@ -259,6 +263,20 @@ function TxConfirmActions(props: IProps) {
   );
   const { bottom } = useSafeAreaInsets();
   const [tronResourceRentalInfo] = useTronResourceRentalInfoAtom();
+  const [devSettings] = useDevSettingsPersistAtom();
+  // Developer setting for QA: a tx that is only signed needs no funds. A
+  // TRON resource rental is paid before the signing whatever that setting
+  // says, and an external account's connector sends the tx while signing
+  // it, so the balance check stays for both. It stays for a request from a
+  // site as well: the site is handed what was signed and can send it.
+  const skipInsufficientBalanceCheck =
+    getDevSettingsSkipInsufficientBalanceCheck(devSettings) &&
+    !sourceInfo &&
+    !accountUtils.isExternalAccount({ accountId }) &&
+    !(
+      tronResourceRentalInfo?.isResourceRentalNeeded &&
+      tronResourceRentalInfo?.isResourceRentalEnabled
+    );
   const [txFeeInfoInit] = useTxFeeInfoInitAtom();
   const [decodedTxsInit] = useDecodedTxsInitAtom();
   const [customRpcStatus] = useCustomRpcStatusAtom();
@@ -870,6 +888,7 @@ function TxConfirmActions(props: IProps) {
           unsignedTxs: newUnsignedTxs,
           feeInfos: sendSelectedFeeInfo?.feeInfos,
           signOnly,
+          devSignOnlyRequired: skipInsufficientBalanceCheck,
           sourceInfo,
           replaceTxInfo,
           transferPayload,
@@ -1158,6 +1177,7 @@ function TxConfirmActions(props: IProps) {
     checkFeeInfoIsOverflow,
     showFeeInfoOverflowConfirm,
     signOnly,
+    skipInsufficientBalanceCheck,
     transferPayload,
     sentTxsTrackingId,
     handleGasAccountSubmitError,
@@ -1416,10 +1436,11 @@ function TxConfirmActions(props: IProps) {
     // A result-unknown Gas Account send may already be on chain: never allow
     // a second attempt from this page.
     if (gasAccountSubmitResultUnknown) return true;
+    if (nativeTokenInfo.isLoading) return true;
     if (
-      nativeTokenInfo.isLoading ||
-      sendTxStatus.isInsufficientNativeBalance ||
-      sendTxStatus.isInsufficientTokenBalance
+      !skipInsufficientBalanceCheck &&
+      (sendTxStatus.isInsufficientNativeBalance ||
+        sendTxStatus.isInsufficientTokenBalance)
     )
       return true;
     if (isBuildingDecodedTxs) return true;
@@ -1445,6 +1466,7 @@ function TxConfirmActions(props: IProps) {
     gasAccountSubmitResultUnknown,
     sendTxStatus.isInsufficientNativeBalance,
     sendTxStatus.isInsufficientTokenBalance,
+    skipInsufficientBalanceCheck,
     nativeTokenInfo.isLoading,
     isBuildingDecodedTxs,
     sendSelectedFeeInfo,
