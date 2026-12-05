@@ -121,12 +121,10 @@ function ApprovalList() {
       ignoreEmptySingletonWalletAccounts: true,
       ignoreNonBackedUpWallets: true,
     });
-    return wallets.filter(
-      (w) =>
-        !accountUtils.isQrWallet({ walletId: w.id }) &&
-        !accountUtils.isOthersWallet({ walletId: w.id }) &&
-        !w.deprecated,
-    );
+    // Unlike the Prime bulk tools, this list is opened for the active account,
+    // so QR and singleton wallets count too: with only one of those the modal
+    // showed the "No wallet" guide and never requested approvals (OK-68150).
+    return wallets.filter((w) => !w.deprecated);
   }, []);
 
   const canQuerySingletonWallet =
