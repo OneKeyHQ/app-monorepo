@@ -4,7 +4,7 @@
 
 import { render } from '@testing-library/react';
 
-import { NetworkAvatar } from './NetworkAvatar';
+import { NetworkAvatar, NetworkAvatarBase } from './NetworkAvatar';
 
 /*
 yarn jest packages/kit/src/components/NetworkAvatar/NetworkAvatar.test.tsx
@@ -16,8 +16,36 @@ jest.mock('@onekeyhq/components', () => {
   );
   return {
     Badge: Passthrough,
-    Icon: ({ name }: { name: string }) => <span data-icon={name} />,
-    Image: ({ src }: { src?: string }) => <img alt="" data-src={src} />,
+    Icon: ({
+      name,
+      size,
+      width,
+      height,
+    }: {
+      name: string;
+      size?: string | number;
+      width?: string | number;
+      height?: string | number;
+    }) => (
+      <span
+        data-icon={name}
+        data-size={size}
+        data-width={width}
+        data-height={height}
+      />
+    ),
+    Image: ({
+      src,
+      fallback,
+    }: {
+      src?: string;
+      fallback?: React.ReactNode;
+    }) => (
+      <>
+        <img alt="" data-src={src} />
+        {fallback}
+      </>
+    ),
     Stack: Passthrough,
     Tooltip: Passthrough,
     XStack: Passthrough,
@@ -71,5 +99,29 @@ describe('NetworkAvatar', () => {
     expect(
       container.querySelector('img')?.getAttribute('data-src'),
     ).toBeTruthy();
+  });
+
+  // `Icon` ignores a numeric `size` and draws 24px, so a pixel avatar size
+  // reaches its icons as width and height.
+  it('draws the All Networks icon at a numeric avatar size', () => {
+    const { container } = render(
+      <NetworkAvatar networkId="onekeyall--0" size={16} />,
+    );
+    const icon = container.querySelector('[data-icon="AllNetworksSolid"]');
+
+    expect(icon?.getAttribute('data-width')).toBe('16');
+    expect(icon?.getAttribute('data-height')).toBe('16');
+    expect(icon?.hasAttribute('data-size')).toBe(false);
+  });
+
+  it('draws the logo fallback at the avatar size', () => {
+    const { container } = render(
+      <NetworkAvatarBase logoURI="https://example.com/logo.png" size={16} />,
+    );
+    const icon = container.querySelector('[data-icon="GlobusOutline"]');
+
+    expect(icon?.getAttribute('data-width')).toBe('16');
+    expect(icon?.getAttribute('data-height')).toBe('16');
+    expect(icon?.hasAttribute('data-size')).toBe(false);
   });
 });

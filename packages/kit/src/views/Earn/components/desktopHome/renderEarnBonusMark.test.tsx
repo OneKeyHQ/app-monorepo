@@ -21,7 +21,9 @@ jest.mock('@onekeyhq/components', () => ({
       {children}
     </span>
   ),
-  Icon: ({ name }: { name: string }) => <span>{name}</span>,
+  Icon: ({ name, size }: { name: string; size?: string | number }) => (
+    <span data-size={size}>{name}</span>
+  ),
 }));
 
 it('uses the configured Bonus key even when another French tag has the same label', () => {
@@ -49,4 +51,15 @@ it('recognizes a keyed bonus alongside an older unkeyed badge', () => {
     ]),
   );
   expect(screen.getByRole('img', { name: 'Bonus' })).toBeTruthy();
+});
+
+// `Icon` ignores a numeric `size` and draws 24px; the 14px star is a token.
+it('draws the bonus star at 14px', () => {
+  render(renderEarnBonusMark([{ tag: 'Bonus', tagKey: 'earn_bonus' }]));
+  expect(
+    screen
+      .getByRole('img', { name: 'Bonus' })
+      .querySelector('[data-size]')
+      ?.getAttribute('data-size'),
+  ).toBe('$3.5');
 });

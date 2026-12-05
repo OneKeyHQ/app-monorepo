@@ -1,11 +1,7 @@
 import type { ComponentProps } from 'react';
 import { useMemo } from 'react';
 
-import type {
-  IImageProps,
-  IXStackProps,
-  SizeTokens,
-} from '@onekeyhq/components';
+import type { IImageProps, IXStackProps } from '@onekeyhq/components';
 import {
   Badge,
   Icon,
@@ -22,8 +18,6 @@ import { useNetworkLogoUri } from '../../hooks/useNetworkLogoUri';
 import { usePromiseResult } from '../../hooks/usePromiseResult';
 import { LetterAvatar } from '../LetterAvatar';
 import { useTokenListViewContext } from '../TokenListView/TokenListViewContext';
-
-import type { FontSizeTokens } from 'tamagui';
 
 export const NetworkAvatarBase = ({
   logoURI,
@@ -43,10 +37,13 @@ export const NetworkAvatarBase = ({
   isAggregateToken?: boolean;
 }) => {
   const placeholder = useMemo(() => <Stack width="100%" height="100%" />, []);
+  // Icon's `size` takes size tokens only (a number falls back to 24px), and
+  // `size` here may be pixels, so the icons get it as width and height.
   const fallback = useMemo(
     () => (
       <Icon
-        size={size as FontSizeTokens}
+        width={size}
+        height={size}
         name="GlobusOutline"
         color="$iconSubdued"
       />
@@ -61,7 +58,8 @@ export const NetworkAvatarBase = ({
       return (
         <Icon
           name="AllNetworksSolid"
-          size={size as SizeTokens}
+          width={size}
+          height={size}
           color="$iconActive"
           {...allNetworksIconProps}
         />
