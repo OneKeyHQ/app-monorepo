@@ -962,3 +962,79 @@ describe('ServiceSwap token search', () => {
     expect(showToast).toHaveBeenCalledTimes(1);
   });
 });
+
+// Public test vectors: the BIP39 reference phrase and secp256k1 private key 1.
+const TEST_MNEMONIC =
+  'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+const TEST_HEX_KEY = `0x${'0'.repeat(63)}1`;
+
+describe('ServiceSwap token search with a wallet credential', () => {
+  const previousBackgroundScope = globalThis.$onekeyIsInBackground;
+
+  beforeAll(() => {
+    globalThis.$onekeyIsInBackground = true;
+  });
+
+  afterAll(() => {
+    globalThis.$onekeyIsInBackground = previousBackgroundScope;
+  });
+
+  const createSearchService = () => {
+    const sentKeywords: (string | undefined)[] = [];
+    const client = axios.create({
+      adapter: async (config) => {
+        sentKeywords.push((config.params as IFetchTokenListParams).keywords);
+        return {
+          data: { data: [] },
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          config,
+        };
+      },
+    });
+    const service = new ServiceSwap({
+      backgroundApi: {
+        serviceAccountProfile: {
+          _getWalletTypeHeader: jest.fn().mockResolvedValue({}),
+        },
+      },
+    });
+    const getClient = jest
+      .spyOn(service, 'getClient')
+      .mockResolvedValue(client);
+    return { service, sentKeywords, getClient };
+  };
+
+  it.each([
+    ['recovery phrase on one network', 'evm--1', TEST_MNEMONIC],
+    ['private key on one network', 'evm--1', TEST_HEX_KEY],
+    ['private key on all networks', 'onekeyall--0', TEST_HEX_KEY],
+    ['private key without a network', undefined, TEST_HEX_KEY],
+    ['32-byte hex string on Aptos', 'aptos--1', TEST_HEX_KEY],
+    ['recovery phrase on Aptos', 'aptos--1', TEST_MNEMONIC],
+  ])('does not send a %s', async (_, networkId, keywords) => {
+    const { service, sentKeywords, getClient } = createSearchService();
+    await expect(
+      service.fetchSwapTokens({
+        networkId,
+        keywords,
+        currency: 'usd',
+        throwOnError: true,
+      }),
+    ).resolves.toEqual([]);
+    expect(getClient).not.toHaveBeenCalled();
+    expect(sentKeywords).toEqual([]);
+  });
+
+  it('sends an ordinary keyword', async () => {
+    const { service, sentKeywords } = createSearchService();
+    await service.fetchSwapTokens({
+      networkId: 'aptos--1',
+      keywords: 'usdt',
+      currency: 'usd',
+      throwOnError: true,
+    });
+    expect(sentKeywords).toEqual(['usdt']);
+  });
+});

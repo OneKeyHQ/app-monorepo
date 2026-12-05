@@ -119,6 +119,7 @@ import {
   EDecodedTxDirection,
 } from '@onekeyhq/shared/types/tx';
 
+import { isWalletSecretSearchInput } from '../../utils/walletSecretSearchUtils';
 import { ESignedTxBroadcastStatus } from '../types';
 
 import { VaultContext } from './VaultContext';
@@ -407,6 +408,9 @@ export abstract class VaultBaseChainOnly extends VaultContext {
   async fetchTokenDetailsByApi(
     params: IFetchServerTokenDetailParams,
   ): Promise<IFetchServerTokenDetailResponse> {
+    if (isWalletSecretSearchInput(params.keywords)) {
+      return { data: { data: [] } };
+    }
     const client = await this.backgroundApi.serviceToken.getClient(
       EServiceEndpointEnum.Wallet,
     );

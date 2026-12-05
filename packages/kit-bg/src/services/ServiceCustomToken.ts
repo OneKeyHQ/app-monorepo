@@ -10,6 +10,10 @@ import {
 } from '@onekeyhq/shared/types/token';
 
 import { type IDBCloudSyncItem } from '../dbs/local/types';
+import {
+  isHex64TokenContractOnNetwork,
+  isWalletSecretSearchInput,
+} from '../utils/walletSecretSearchUtils';
 import { vaultFactory } from '../vaults/factory';
 
 import ServiceBase from './ServiceBase';
@@ -328,6 +332,19 @@ class ServiceCustomToken extends ServiceBase {
     isNative: boolean;
   }) {
     if (!contractAddress && !isNative) {
+      return [];
+    }
+    // The contract field of the Add Token form is looked up while the user
+    // types. A wallet credential pasted there is not sent. 32-byte hex is sent
+    // only on a network where a token contract can have that form.
+    if (
+      isWalletSecretSearchInput(contractAddress, {
+        allowHex64: isHex64TokenContractOnNetwork({
+          networkId,
+          contractAddress,
+        }),
+      })
+    ) {
       return [];
     }
     return this._searchTokens({

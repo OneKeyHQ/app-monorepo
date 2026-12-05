@@ -165,3 +165,28 @@ describe('ServiceUniversalSearch perps asset capability', () => {
     ).toEqual(expected);
   });
 });
+
+// Public test vectors: the BIP39 reference phrase and secp256k1 private key 1.
+const TEST_MNEMONIC =
+  'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+const TEST_HEX_KEY = `0x${'0'.repeat(63)}1`;
+
+describe('ServiceUniversalSearch perps search with a wallet credential', () => {
+  test.each([
+    ['recovery phrase', TEST_MNEMONIC],
+    ['private key', TEST_HEX_KEY],
+  ])('does not send a %s', async (_, input) => {
+    const Ctor = ServiceUniversalSearch as unknown as new (args: {
+      backgroundApi: unknown;
+    }) => ServiceUniversalSearch;
+    const service = new Ctor({ backgroundApi: {} });
+    const getClient = jest.fn();
+    (service as any).getClient = getClient;
+
+    await expect(service.universalSearchOfPerp({ input })).resolves.toEqual({
+      items: [],
+    });
+
+    expect(getClient).not.toHaveBeenCalled();
+  });
+});

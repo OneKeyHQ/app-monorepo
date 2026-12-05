@@ -3,6 +3,7 @@ import wordLists from 'bip39/src/wordlists/english.json';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { PRIME_PURCHASE_COMPLETE_PATH } from '@onekeyhq/shared/src/routes/tabHome';
 import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
+import { checkPrivateKey } from '@onekeyhq/shared/src/utils/privateKeyFormatUtils';
 
 import { EOneKeyErrorClassNames } from '../../errors/types/errorTypes';
 
@@ -11,21 +12,6 @@ import type { BrowserOptions, Stacktrace } from '@sentry/browser';
 export { navigationIntegration } from './navigationIntegration';
 
 // cspell:ignore Sanitizable
-
-// Check for common private key formats
-const PRIVATE_KEY_PATTERNS = [
-  /^0x[a-fA-F0-9]{64}$/, // Ethereum private key (hex with 0x prefix)
-  /^[a-fA-F0-9]{64}$/, // Raw 32-byte hex private key
-  /^[5KL][1-9A-HJ-NP-Za-km-z]{50,51}$/, // Bitcoin WIF format
-  /^[a-fA-F0-9]{128}$/, // 64-byte extended key hex
-];
-
-const checkPrivateKey = (text: string): boolean => {
-  if (typeof text !== 'string' || text.length < 50) {
-    return false;
-  }
-  return PRIVATE_KEY_PATTERNS.some((pattern) => pattern.test(text));
-};
 
 const lazyLoadWordSet = memoizee(() => new Set(wordLists));
 

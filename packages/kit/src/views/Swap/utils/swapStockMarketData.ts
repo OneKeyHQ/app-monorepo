@@ -155,6 +155,8 @@ export async function fetchSwapStockTokenIdentity(
   if (cached) return cached;
   const response = await backgroundApiProxy.serviceMarketV2.searchMarketStocks({
     query: token.contractAddress,
+    // The token's own contract address, not typed text.
+    allowHex64Query: true,
   });
   const stock = response.items.length === 1 ? response.items[0] : undefined;
   if (!stock || !resolveMarketStockId(stock)) {

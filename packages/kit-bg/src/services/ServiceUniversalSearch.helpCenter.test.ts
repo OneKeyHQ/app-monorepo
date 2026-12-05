@@ -171,3 +171,27 @@ describe('ServiceUniversalSearch help center search', () => {
     expect(get).toHaveBeenCalledTimes(2);
   });
 });
+
+// Public test vectors: the BIP39 reference phrase and secp256k1 private key 1.
+const TEST_MNEMONIC =
+  'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+const TEST_HEX_KEY = `0x${'0'.repeat(63)}1`;
+
+describe('ServiceUniversalSearch help center search with a wallet credential', () => {
+  test.each([
+    ['recovery phrase', TEST_MNEMONIC],
+    // Longer than the keyword limit: the cut must not send its first words.
+    ['24-word recovery phrase', `${Array(23).fill('abandon').join(' ')} art`],
+    ['private key', TEST_HEX_KEY],
+  ])('does not send a %s', async (_, input) => {
+    const get = jest.fn();
+    const service = createService(get);
+
+    await expect(
+      service.universalSearchOfHelpCenter({ input }),
+    ).resolves.toEqual({ items: [] });
+
+    expect(service.getClient).not.toHaveBeenCalled();
+    expect(get).not.toHaveBeenCalled();
+  });
+});

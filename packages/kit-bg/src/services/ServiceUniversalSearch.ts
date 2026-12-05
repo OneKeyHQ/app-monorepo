@@ -57,6 +57,7 @@ import type {
 import { EUniversalSearchType } from '@onekeyhq/shared/types/search';
 import type { IAccountToken, ITokenFiat } from '@onekeyhq/shared/types/token';
 
+import { isWalletSecretSearchInput } from '../utils/walletSecretSearchUtils';
 import { mayBeLocalWalletAddress } from '../vaults/localWallet/isLocalWalletNetwork';
 import { getVaultSettings } from '../vaults/settings';
 
@@ -218,6 +219,7 @@ class ServiceUniversalSearch extends ServiceBase {
     tokenListCacheMap,
     aggregateTokenListCacheMap,
     includeAllNetworks,
+    allowHex64Address,
   }: {
     input: string;
     networkId?: string;
@@ -231,6 +233,10 @@ class ServiceUniversalSearch extends ServiceBase {
     // callers that infer a network (address-only account links), not for
     // search suggestions.
     includeAllNetworks?: boolean;
+    // For an address that code supplies (an account link), never for typed
+    // text: a 32-byte hex input is then checked as an address, not withheld as
+    // a private key.
+    allowHex64Address?: boolean;
   }): Promise<IUniversalSearchBatchResult> {
     const result: IUniversalSearchBatchResult = {};
     const promiseResults = await Promise.allSettled([
@@ -239,6 +245,7 @@ class ServiceUniversalSearch extends ServiceBase {
             input,
             networkId,
             includeAllNetworks,
+            allowHex64Address,
           })
         : Promise.resolve([]),
       searchTypes.includes(EUniversalSearchType.V2MarketToken)
@@ -629,10 +636,12 @@ class ServiceUniversalSearch extends ServiceBase {
     input,
     networkId,
     includeAllNetworks,
+    allowHex64Address,
   }: {
     input: string;
     networkId?: string;
     includeAllNetworks?: boolean;
+    allowHex64Address?: boolean;
   }): Promise<IUniversalSearchSingleResult> {
     const { serviceValidator } = this.backgroundApi;
     const trimmedInput = input.trim();
@@ -662,6 +671,7 @@ class ServiceUniversalSearch extends ServiceBase {
           ? await serviceValidator.validateAddressBatch({
               networkIdList,
               accountAddress: trimmedInput,
+              allowHex64Address,
             })
           : undefined;
         if (batchValidateResult?.isValid) {
@@ -1593,6 +1603,9 @@ class ServiceUniversalSearch extends ServiceBase {
   }: {
     input: string;
   }): Promise<IUniversalSearchPerpResult> {
+    if (isWalletSecretSearchInput(input)) {
+      return { items: [] };
+    }
     return this.universalSearchOfPerpCached(input);
   }
 
@@ -1658,6 +1671,10 @@ class ServiceUniversalSearch extends ServiceBase {
   }: {
     input: string;
   }): Promise<IUniversalSearchHelpCenterResult> {
+    // Checked before the cut below, which would leave part of a phrase.
+    if (isWalletSecretSearchInput(input)) {
+      return { items: [] };
+    }
     let keyword = input.trim().slice(0, HELP_CENTER_SEARCH_KEYWORD_MAX_LENGTH);
     // A cut through a surrogate pair leaves a lone half that URL encoding
     // rejects.
@@ -1687,20 +1704,23 @@ class ServiceUniversalSearch extends ServiceBase {
       searchResult?.filter((item) => item.isExactUrl) || [];
     const otherResults = searchResult?.filter((item) => !item.isExactUrl) || [];
 
-    // Add Google search item if there is input
-    const googleSearchDapp = input.trim()
-      ? {
-          dappId: SEARCH_ITEM_ID,
-          name: `${appLocale.intl.formatMessage({
-            id: ETranslations.explore_search_placeholder,
-          })} "${input}"`,
-          url: uriUtils.buildGoogleSearchUrl(input),
-          logo: GOOGLE_LOGO_URL,
-          description: '',
-          networkIds: [],
-          tags: [],
-        }
-      : null;
+    // Add Google search item if there is input. A wallet credential gets no
+    // such row: pressing it saves the typed text to recent searches and opens
+    // a web search with it.
+    const googleSearchDapp =
+      input.trim() && !isWalletSecretSearchInput(input)
+        ? {
+            dappId: SEARCH_ITEM_ID,
+            name: `${appLocale.intl.formatMessage({
+              id: ETranslations.explore_search_placeholder,
+            })} "${input}"`,
+            url: uriUtils.buildGoogleSearchUrl(input),
+            logo: GOOGLE_LOGO_URL,
+            description: '',
+            networkIds: [],
+            tags: [],
+          }
+        : null;
 
     // Format results into universal search format
     const allDapps = [

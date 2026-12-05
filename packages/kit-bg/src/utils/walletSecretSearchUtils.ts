@@ -1,0 +1,149 @@
+import bs58 from 'bs58';
+
+import { validateMnemonic } from '@onekeyhq/core/src/secret/bip39';
+import {
+  IMPL_ADA,
+  IMPL_APTOS,
+  IMPL_CKB,
+  IMPL_NEAR,
+  IMPL_STARKNET,
+} from '@onekeyhq/shared/src/engine/engineConsts';
+import { parseNetworkId } from '@onekeyhq/shared/src/utils/networkIdUtils';
+import {
+  checkPrivateKey,
+  isHex64KeyFormat,
+} from '@onekeyhq/shared/src/utils/privateKeyFormatUtils';
+import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
+
+// cspell:ignore yprv zprv tprv uprv vprv
+
+// Every BIP39 phrase length, longest first.
+const MNEMONIC_WORD_COUNTS = [24, 21, 18, 15, 12];
+// English BIP39 words are 3 to 8 lowercase letters. Only runs of such words
+// are validated, so long ordinary text costs no hashing.
+const MNEMONIC_WORD_SHAPE = /^[a-z]{3,8}$/;
+// What can stand around a pasted key: spaces, quotes, brackets. A colon or a
+// slash is not one: a Sui coin type (0x…::module::NAME), a TON raw address
+// (0:…) and an IBC denom (ibc/…) hold 32-byte hex and are public.
+const KEY_SEPARATORS = /[\s,;"'`()[\]{}<>]+/;
+
+// BTC-family extended private keys: xprv, yprv, zprv and the testnet tprv,
+// uprv, vprv. The public forms (xpub, …) do not match.
+const EXTENDED_PRIVATE_KEY = /^[xyztuv]prv[1-9A-HJ-NP-Za-km-z]{107,108}$/;
+const BASE58_OF_64_BYTES_SHAPE = /^[1-9A-HJ-NP-Za-km-z]{64,88}$/;
+
+// A Solana private key as wallets export it: base58 of the 64-byte seed and
+// public key. A NEAR export is the same after an `ed25519:` prefix. An address
+// or a public key is 32 bytes.
+function isBase58Of64Bytes(text: string): boolean {
+  const payload = text.replace(/^ed25519:/, '');
+  if (!BASE58_OF_64_BYTES_SHAPE.test(payload)) {
+    return false;
+  }
+  try {
+    return bs58.decode(payload).length === 64;
+  } catch {
+    return false;
+  }
+}
+
+function isPrivateKey(text: string, allowHex64: boolean): boolean {
+  if (checkPrivateKey(text)) {
+    return !(allowHex64 && isHex64KeyFormat(text));
+  }
+  return EXTENDED_PRIVATE_KEY.test(text) || isBase58Of64Bytes(text);
+}
+
+// What the browser would open as a link, by the check its address bar uses.
+function isLink(text: string): boolean {
+  return uriUtils.validateUrl(text) !== uriUtils.buildGoogleSearchUrl(text);
+}
+
+// `KEY=value` is split at the `=`, wherever the spaces are. A link is not: a
+// transaction id in its query (…?txid=…) is public.
+function containsPrivateKey(part: string, allowHex64: boolean): boolean {
+  const pieces = part.includes('=') && !isLink(part) ? part.split('=') : [part];
+  return pieces.some((piece) => isPrivateKey(piece, allowHex64));
+}
+
+function hasMnemonicInRun(run: string[]): boolean {
+  return MNEMONIC_WORD_COUNTS.some((count) => {
+    for (let start = 0; start + count <= run.length; start += 1) {
+      if (validateMnemonic(run.slice(start, start + count).join(' '))) {
+        return true;
+      }
+    }
+    return false;
+  });
+}
+
+// Reads the words alone, so a phrase still counts when it is pasted with a
+// label, in upper case, across lines, or as a numbered list.
+function containsMnemonic(input: string): boolean {
+  const words = input.toLowerCase().match(/[a-z]+/g) ?? [];
+  let runStart = 0;
+  for (let index = 0; index <= words.length; index += 1) {
+    if (index === words.length || !MNEMONIC_WORD_SHAPE.test(words[index])) {
+      if (hasMnemonicInRun(words.slice(runStart, index))) {
+        return true;
+      }
+      runStart = index + 1;
+    }
+  }
+  return false;
+}
+
+/**
+ * Whether search text holds a wallet credential: a valid recovery phrase, or a
+ * private key in a format `checkPrivateKey` knows, as an extended private key,
+ * or as a Solana or NEAR export. A search request must not carry such text to
+ * a server, and the text must never be logged.
+ *
+ * 32-byte hex is also a public format (an Aptos or Starknet address, a NEAR
+ * implicit account, a transaction hash), and nothing tells the two apart, so
+ * typed text of that shape is withheld on every network. `allowHex64` is for
+ * code that supplies such a string itself, never for typed text: a token's own
+ * contract address, or the address of an account link. Other key formats and
+ * recovery phrases stay blocked.
+ */
+export function isWalletSecretSearchInput(
+  input: string | undefined,
+  options?: { allowHex64?: boolean },
+): boolean {
+  if (typeof input !== 'string' || !input) {
+    return false;
+  }
+  const allowHex64 = options?.allowHex64 === true;
+  return (
+    input
+      .split(KEY_SEPARATORS)
+      .some((part) => containsPrivateKey(part, allowHex64)) ||
+    containsMnemonic(input)
+  );
+}
+
+// Networks where a token contract can be a plain 32-byte hex string, and the
+// form it takes there: an Aptos fungible asset, a Starknet token and the type
+// args of a Nervos token (0x…); a NEAR implicit account and a Cardano asset
+// unit with a 4-byte name (no prefix).
+const HEX_64_TOKEN_CONTRACT_FORMS: Record<string, RegExp | undefined> = {
+  [IMPL_APTOS]: /^0x[0-9a-f]{64}$/i,
+  [IMPL_STARKNET]: /^0x[0-9a-f]{64}$/i,
+  [IMPL_CKB]: /^0x[0-9a-f]{64}$/i,
+  [IMPL_NEAR]: /^[0-9a-f]{64}$/i,
+  [IMPL_ADA]: /^[0-9a-f]{64}$/i,
+};
+
+// For a contract address field, never for a search box: whether 32-byte hex
+// can be a token contract on that network. On any other network (an EVM
+// contract is 20 bytes) such a string is no contract and is treated as a key.
+export function isHex64TokenContractOnNetwork({
+  networkId,
+  contractAddress,
+}: {
+  networkId: string;
+  contractAddress: string;
+}): boolean {
+  const form = HEX_64_TOKEN_CONTRACT_FORMS[parseNetworkId({ networkId }).impl];
+  return Boolean(form?.test(contractAddress.trim()));
+}
