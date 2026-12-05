@@ -176,6 +176,7 @@ export const TradingViewNativeChart = memo(
     locale,
     drawingStorageKey,
     indicatorPanesStorageKey,
+    indicatorPanesCache,
     loadDrawingHistory,
     enableDrawings: drawingsEnabled = false,
     enableNavigationControls = true,
@@ -228,6 +229,7 @@ export const TradingViewNativeChart = memo(
       inputSubIndicatorPanes,
       indicatorPanesStorageKey ?? drawingStorageKey,
       measuredChartHeight,
+      indicatorPanesCache,
     );
     const { panes: subIndicatorPanes } = indicatorPanes;
     const subIndicatorWheelHandlers = useMemo(

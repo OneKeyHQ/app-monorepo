@@ -15,6 +15,8 @@ import { createTradingViewNativeSubIndicatorRenderSnapshots } from '../utils/sub
 import { parseIndicatorPanePreferences } from './model';
 import { useIndicatorPanes } from './useIndicatorPanes';
 
+import type { IIndicatorPanePreferencesCache } from './model';
+
 jest.mock('@onekeyhq/shared/src/storage/appStorage', () => ({
   __esModule: true,
   default: { getItem: jest.fn(), setItem: jest.fn() },
@@ -75,6 +77,51 @@ it('persists resize only on release and restores order/heights independently for
     'rsi',
   ]);
   expect(restored.result.current.panes[2].preferredHeight).toBe(150);
+});
+
+it('lays out a remounted chart with the pane heights its owner kept before storage answers', async () => {
+  const cache: IIndicatorPanePreferencesCache = new Map();
+  const first = renderHook(() =>
+    useIndicatorPanes(panes, 'chart', undefined, cache),
+  );
+  await waitFor(() => expect(first.result.current.ready).toBe(true));
+  act(() => first.result.current.resize({ rsi: 140 }, true));
+  first.unmount();
+
+  // Web remounts the chart on every interval change; storage answers frames
+  // after the new chart's first one.
+  jest
+    .mocked(appStorage.getItem)
+    .mockReturnValue(new Promise<string | null>(() => undefined));
+  const rsiHeight = (hook: { result: { current: { panes: typeof panes } } }) =>
+    hook.result.current.panes.find((pane) => pane.instanceId === 'rsi')
+      ?.preferredHeight;
+  const remounted = renderHook(() =>
+    useIndicatorPanes(panes, 'chart', undefined, cache),
+  );
+  expect(rsiHeight(remounted)).toBe(140);
+  // Without the owner's copy the first frame has the default heights.
+  const withoutCache = renderHook(() => useIndicatorPanes(panes, 'chart'));
+  expect(rsiHeight(withoutCache)).toBeUndefined();
+});
+
+it("takes the stored pane heights over the owner's copy once storage answers", async () => {
+  const key = 'trading-view-indicator-panes:v1:chart';
+  const cache: IIndicatorPanePreferencesCache = new Map([
+    [key, { order: [], heights: { rsi: 140 } }],
+  ]);
+  // Another window of the app saved other heights meanwhile.
+  stored.set(key, JSON.stringify({ order: [], heights: { rsi: 90 } }));
+  const hook = renderHook(() =>
+    useIndicatorPanes(panes, 'chart', undefined, cache),
+  );
+  const rsiHeight = () =>
+    hook.result.current.panes.find((pane) => pane.instanceId === 'rsi')
+      ?.preferredHeight;
+  expect(rsiHeight()).toBe(140);
+  await waitFor(() => expect(hook.result.current.ready).toBe(true));
+  expect(rsiHeight()).toBe(90);
+  expect(cache.get(key)?.heights).toEqual({ rsi: 90 });
 });
 
 it('retains preferences when an indicator is hidden and enabled again', async () => {

@@ -12,7 +12,10 @@ import {
   setIndicatorPaneHeights,
 } from './model';
 
-import type { IIndicatorPanePreferences } from './model';
+import type {
+  IIndicatorPanePreferences,
+  IIndicatorPanePreferencesCache,
+} from './model';
 import type { ITradingViewNativeSubIndicatorRenderPane } from '../utils/subIndicatorRender';
 
 export function useIndicatorPanes(
@@ -20,10 +23,12 @@ export function useIndicatorPanes(
   storageKey?: string,
   /** Measured chart height; saved pane heights scale with it. */
   chartHeight?: number,
+  /** Kept by the chart's owner, so a remounted chart starts on them. */
+  preferencesCache?: IIndicatorPanePreferencesCache,
 ) {
   const key = `trading-view-indicator-panes:v1:${storageKey ?? 'default'}`;
   const [preferences, setPreferences] = useState<IIndicatorPanePreferences>(
-    () => parseIndicatorPanePreferences(null),
+    () => preferencesCache?.get(key) ?? parseIndicatorPanePreferences(null),
   );
   const [readyKey, setReadyKey] = useState<string | null>(null);
   const current = useRef(preferences);
@@ -34,31 +39,37 @@ export function useIndicatorPanes(
     let active = true;
     setReadyKey(null);
     void (async () => {
-      const saved = await readChartLocalStorage(key);
+      const saved = parseIndicatorPanePreferences(
+        await readChartLocalStorage(key),
+      );
       if (active) {
-        setPreferences(parseIndicatorPanePreferences(saved));
+        preferencesCache?.set(key, saved);
+        setPreferences(saved);
         setReadyKey(key);
       }
     })().catch(() => {
       if (active) {
-        setPreferences(parseIndicatorPanePreferences(null));
+        setPreferences(
+          preferencesCache?.get(key) ?? parseIndicatorPanePreferences(null),
+        );
         setReadyKey(key);
       }
     });
     return () => {
       active = false;
     };
-  }, [key]);
+  }, [key, preferencesCache]);
   const commit = useCallback(
     (next: IIndicatorPanePreferences) => {
       if (readyKey !== key) return;
       current.current = next;
+      preferencesCache?.set(key, next);
       setPreferences(next);
       void writeChartLocalStorage(key, JSON.stringify(next)).catch(
         () => undefined,
       );
     },
-    [key, readyKey],
+    [key, preferencesCache, readyKey],
   );
   const panes = useMemo(
     () => arrangeIndicatorPanes(input, preferences, chartHeight),

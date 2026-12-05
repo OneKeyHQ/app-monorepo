@@ -61,6 +61,7 @@ import {
 } from './chartConstants';
 import { normalizeTradingViewNativeChartSettings } from './chartSettingsAdapter';
 import { getTradingViewNativeSourceLabel } from './compare/compareSourceLabel';
+import { useTradingViewNativeCompareIntervalHandoff } from './compare/useTradingViewNativeCompareIntervalHandoff';
 import { useTradingViewNativeCompareRenderData } from './compare/useTradingViewNativeCompareRenderData';
 import { useTradingViewNativeCompareSeries } from './compare/useTradingViewNativeCompareSeries';
 import {
@@ -155,6 +156,7 @@ import {
 
 import type { ITradingViewNativeCompareLegendAction } from './compare/types';
 import type { ITradingViewNativeChartInterval } from './data/tradingViewNativeIntervals';
+import type { IIndicatorPanePreferencesCache } from './indicatorPanes/model';
 import type { ITradingViewNativeChartData } from './layouts/chartDataExport';
 import type { ITradingViewNativeChartProps } from './TradingViewNativeChart.types';
 import type {
@@ -497,31 +499,73 @@ const TradingViewNativeContent = memo(
     );
     const {
       calendarAvailableTimeRange,
-      candleIntervalSeconds,
       candleTimeMode,
-      chartType: automaticChartType,
-      chartPictureVersion,
       dataProviderKey,
-      displayedInterval,
-      loadDrawingHistory,
       dataState,
       getVisibleTimeRange,
-      points,
       intervalConfig,
-      isSwitchingInterval,
       handleHistoryBoundaryPrefetch,
       handleIntervalChange,
       handleRetry,
       handleViewportTargetChange,
-      handleViewportRequestApplied,
-      handleVisiblePointRangeChange,
-      viewportRequest,
+      // The chart's own candles and what goes with them. The chart shows them
+      // once compared symbols have their interval too, see below.
+      ...loadedChartView
     } = useTradingViewNativeKLine({
       active,
       onRealtimePoint: handleRealtimePoint,
       panelId,
       source,
       storageNamespace,
+    });
+    const isMarketDetail = nativeChartDisplayMode === 'marketDetail';
+    const isCompactDisplayMode = nativeChartDisplayMode === 'compact';
+    // TradingView's Compare: other symbols drawn beside the chart's own, on
+    // desktop layouts whose host offers some.
+    const isCompareEnabled =
+      Boolean(compareSymbolProvider) &&
+      nativeControlsLayoutMode === 'desktop' &&
+      !isCompactDisplayMode &&
+      !platformEnv.isNative;
+    const compareState = useTradingViewNativeCompareSymbols({
+      enabled: isCompareEnabled,
+      storageKey: getTradingViewNativeCompareStorageKey({
+        namespace: storageNamespace,
+        panelId,
+      }),
+    });
+    const mainSourceKey = getTradingViewNativeSourceKey(source);
+    // The chart's own symbol is not compared with itself.
+    const chartCompareSymbols = useMemo(
+      () =>
+        compareState.symbols.filter((symbol) => symbol.key !== mainSourceKey),
+      [compareState.symbols, mainSourceKey],
+    );
+    const activeKLineInterval = useMemo(
+      () => getTradingViewNativeKLineInterval(intervalConfig.activeInterval),
+      [intervalConfig.activeInterval],
+    );
+    const loadedCompareSeriesData = useTradingViewNativeCompareSeries({
+      activeInterval: activeKLineInterval,
+      displayedInterval: loadedChartView.displayedInterval,
+      mainPoints: loadedChartView.points,
+      symbols: chartCompareSymbols,
+    });
+    const {
+      candleIntervalSeconds,
+      chartPictureVersion,
+      chartType: automaticChartType,
+      compareSeriesData,
+      displayedInterval,
+      handleViewportRequestApplied,
+      handleVisiblePointRangeChange,
+      isSwitchingInterval,
+      loadDrawingHistory,
+      points,
+      viewportRequest,
+    } = useTradingViewNativeCompareIntervalHandoff({
+      seriesKey: dataProviderKey,
+      view: { ...loadedChartView, compareSeriesData: loadedCompareSeriesData },
     });
     const chartType = useMemo(
       () =>
@@ -535,8 +579,6 @@ const TradingViewNativeContent = memo(
       () => getTradingViewNativePrimarySeriesPoints({ chartType, points }),
       [chartType, points],
     );
-    const isMarketDetail = nativeChartDisplayMode === 'marketDetail';
-    const isCompactDisplayMode = nativeChartDisplayMode === 'compact';
     const timeAxisHeight = isCompactDisplayMode
       ? TRADING_VIEW_NATIVE_COMPACT_TIME_AXIS_HEIGHT
       : TRADING_VIEW_NATIVE_TIME_AXIS_HEIGHT;
@@ -642,37 +684,6 @@ const TradingViewNativeContent = memo(
         ),
       [builtSubIndicatorPanes, subIndicatorPricePrecision],
     );
-    // TradingView's Compare: other symbols drawn beside the chart's own, on
-    // desktop layouts whose host offers some.
-    const isCompareEnabled =
-      Boolean(compareSymbolProvider) &&
-      nativeControlsLayoutMode === 'desktop' &&
-      !isCompactDisplayMode &&
-      !platformEnv.isNative;
-    const compareState = useTradingViewNativeCompareSymbols({
-      enabled: isCompareEnabled,
-      storageKey: getTradingViewNativeCompareStorageKey({
-        namespace: storageNamespace,
-        panelId,
-      }),
-    });
-    const mainSourceKey = getTradingViewNativeSourceKey(source);
-    // The chart's own symbol is not compared with itself.
-    const chartCompareSymbols = useMemo(
-      () =>
-        compareState.symbols.filter((symbol) => symbol.key !== mainSourceKey),
-      [compareState.symbols, mainSourceKey],
-    );
-    const activeKLineInterval = useMemo(
-      () => getTradingViewNativeKLineInterval(intervalConfig.activeInterval),
-      [intervalConfig.activeInterval],
-    );
-    const compareSeriesData = useTradingViewNativeCompareSeries({
-      activeInterval: activeKLineInterval,
-      displayedInterval,
-      mainPoints: points,
-      symbols: chartCompareSymbols,
-    });
     const compareRenderData = useTradingViewNativeCompareRenderData({
       candleIntervalSeconds,
       chartHeight,
@@ -1421,6 +1432,11 @@ const TradingViewNativeContent = memo(
     const indicatorPanesStorageKey = `${storageNamespace ?? 'market'}${
       panelId ? `:panel:${panelId}` : ''
     }`;
+    // Outlives the chart, which web remounts on every interval change, so the
+    // new chart keeps the user's pane heights from its first frame.
+    const [indicatorPanesCache] = useState<IIndicatorPanePreferencesCache>(
+      () => new Map(),
+    );
     const chartArea = (
       <TradingViewNativeChartArea
         inset={isMarketDetail ? mobileControlsPaddingHorizontal : undefined}
@@ -1436,6 +1452,7 @@ const TradingViewNativeContent = memo(
           enableNavigationControls={!isCompactDisplayMode}
           drawingStorageKey={drawingStorageKey}
           indicatorPanesStorageKey={indicatorPanesStorageKey}
+          indicatorPanesCache={indicatorPanesCache}
           loadDrawingHistory={loadDrawingHistory}
           prioritizePageScroll={
             prioritizePageScroll && !isNativeChartFullscreen

@@ -8,6 +8,7 @@ import type {
   ITradingViewNativeCompareSymbol,
 } from './compare/types';
 import type { IDrawingHistoryLoader } from './drawings/drawingHistory';
+import type { IIndicatorPanePreferencesCache } from './indicatorPanes/model';
 import type { ITradingViewNativeChartRuntime } from './native/chartRuntime';
 import type {
   ITradingViewNativeCandleLabels,
@@ -38,6 +39,13 @@ export interface ITradingViewNativeChartProps {
    * change with the token. Falls back to `drawingStorageKey`.
    */
   indicatorPanesStorageKey?: string;
+  /**
+   * The panes' order and heights as the chart last read or saved them, kept
+   * by the owner across the chart's remounts, e.g. the one web does on every
+   * interval change. The new chart's first frame then keeps the user's pane
+   * heights instead of the defaults it shows until storage answers.
+   */
+  indicatorPanesCache?: IIndicatorPanePreferencesCache;
   loadDrawingHistory?: IDrawingHistoryLoader;
   enableDrawings?: boolean;
   enableNavigationControls?: boolean;
