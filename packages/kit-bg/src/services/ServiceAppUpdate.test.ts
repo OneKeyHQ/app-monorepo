@@ -690,6 +690,42 @@ describe('ServiceAppUpdate state transitions', () => {
       expect(AppUpdate.checkPackageAvailability).not.toHaveBeenCalled();
     });
 
+    test('first launch after a manual Linux update preserves completion with an incompatible cached installer', async () => {
+      const { isDesktop, isDesktopLinux } = platformEnv;
+      const desktopApi = globalThis.desktopApi;
+      Object.assign(platformEnv, { isDesktop: true, isDesktopLinux: true });
+      Object.assign(globalThis, {
+        desktopApi: { arch: EDesktopUpdateArch.Arm64 },
+      });
+      try {
+        const downloadUrl =
+          'https://cdn.onekey.so/app-1.0.0-linux-x86_64.AppImage';
+        resetAtom({
+          latestVersion: '1.0.0',
+          status: EAppUpdateStatus.manualInstall,
+          updateStrategy: EUpdateStrategy.manual,
+          downloadUrl,
+          downloadedEvent: { downloadUrl, latestVersion: '1.0.0' },
+        });
+        const completedUpdate = atomValue;
+        const fetchConfig = jest
+          .spyOn(service, 'fetchConfig')
+          .mockResolvedValue({
+            version: '1.0.0',
+            updateStrategy: EUpdateStrategy.manual,
+          });
+
+        expect(await service.reconcileAppShellPackage()).toMatchObject(
+          completedUpdate,
+        );
+        expect(atomValue).toMatchObject(completedUpdate);
+        expect(fetchConfig).not.toHaveBeenCalled();
+      } finally {
+        Object.assign(platformEnv, { isDesktop, isDesktopLinux });
+        globalThis.desktopApi = desktopApi;
+      }
+    });
+
     test('missing manual package invalidates ready state and clears matching pending task', async () => {
       const {
         AppUpdate,

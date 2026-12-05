@@ -864,6 +864,7 @@ class ServiceAppUpdate extends ServiceBase {
       platformEnv.isDesktopLinux &&
       !isJsBundle &&
       snapshot.status !== EAppUpdateStatus.done &&
+      !isFirstLaunchAfterUpdated(snapshot) &&
       snapshot.downloadUrl &&
       !snapshot.storeUrl &&
       !this.hasCompatibleDesktopDownload(snapshot.downloadUrl)
