@@ -212,7 +212,7 @@ function SidebarTabItem({
       borderBottomWidth="$0.5"
       borderBottomColor={isFocused ? '$borderActive' : 'transparent'}
       onPress={onPress}
-      cursor={onPress ? 'pointer' : undefined}
+      cursor={!platformEnv.isNativeAndroid && onPress ? 'pointer' : undefined}
       role={onPress ? 'tab' : undefined}
       aria-selected={onPress ? isFocused : undefined}
     >
