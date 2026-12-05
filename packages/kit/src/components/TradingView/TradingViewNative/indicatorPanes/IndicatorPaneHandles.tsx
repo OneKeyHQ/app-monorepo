@@ -20,9 +20,15 @@ import type { useIndicatorPanes } from './useIndicatorPanes';
 export function IndicatorPaneHandles({
   controller,
   timeAxisHeight,
+  trailingWidth = 0,
 }: {
   controller: ReturnType<typeof useIndicatorPanes>;
   timeAxisHeight: number;
+  /**
+   * Width right of the chart that the pane borders cross too, e.g. the price
+   * scales of compared symbols.
+   */
+  trailingWidth?: number;
 }) {
   const [height, setHeight] = useState(0);
   const { panes, resize, snapshot, restore, resetHeights, ready } = controller;
@@ -54,7 +60,7 @@ export function IndicatorPaneHandles({
       position="absolute"
       top={0}
       left={0}
-      right={0}
+      right={trailingWidth > 0 ? -trailingWidth : 0}
       bottom={0}
       pointerEvents="box-none"
       onLayout={(event) => setHeight(event.nativeEvent.layout.height)}

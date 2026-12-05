@@ -316,7 +316,7 @@ export interface IBuildTradingViewNativeChartSceneOptions {
   compareSeries?: readonly ITradingViewNativeCompareRenderSeries[];
   /**
    * Widths of the price scales of the symbols compared on a scale of their
-   * own: columns of the left axis, in their order from the plot outwards.
+   * own: columns right of the main axis, in their order from it outwards.
    */
   comparePriceAxisWidths?: readonly number[];
   crosshair: ITradingViewNativeChartRuntimeCrosshair;
@@ -384,10 +384,10 @@ export interface ITradingViewNativeChartScene {
   /** Legend rows of the compared symbols, for their hover actions. */
   compareLegendHitRegions?: ITradingViewNativeCompareLegendHitRegion[];
   /**
-   * The left axis of symbols compared on a price scale of their own, for a
-   * canvas of its own left of the plot.
+   * The price scales of symbols compared on a scale of their own, for a
+   * canvas of its own right of the main axis.
    */
-  leftAxisCommands?: ITradingViewNativeChartSceneCommand[];
+  compareAxisCommands?: ITradingViewNativeChartSceneCommand[];
   crosshairPointIndex: number | null;
   /** Where this chart's own crosshair points; null while it only follows. */
   crosshairPosition: ITradingViewNativeCrosshairPosition | null;
@@ -1916,30 +1916,45 @@ export function buildTradingViewNativeChartScene({
     ...chartComponentCommandLayers.priceLabelCommands,
     ...currentPriceLabelCommands,
   );
-  const leftAxisWidth = comparePriceAxisWidths.reduce(
+  const compareAxisWidth = comparePriceAxisWidths.reduce(
     (total, columnWidth) => total + columnWidth,
     0,
   );
-  const leftAxisCommands: ITradingViewNativeChartSceneCommand[] = [];
-  if (leftAxisWidth > 0) {
-    leftAxisCommands.push({
+  const compareAxisCommands: ITradingViewNativeChartSceneCommand[] = [];
+  if (compareAxisWidth > 0) {
+    compareAxisCommands.push({
       ...(chartSettings ? { customPaintId: BACKGROUND_PAINT_ID } : {}),
       height,
       kind: 'rect',
       paint: 'background',
-      width: leftAxisWidth,
+      width: compareAxisWidth,
       x: 0,
       y: 0,
     });
+    if (extendTimeAxisBorderToCanvasEdge) {
+      // The lines that run to the main canvas's edge go on across the scales.
+      for (const y of [
+        ...(marketDetailLayout ? [] : [timeAxisY]),
+        ...subIndicatorLayouts.map((paneLayout) => paneLayout.top),
+      ]) {
+        compareAxisCommands.push({
+          kind: 'line',
+          paint: 'gridSolidLine',
+          x1: 0,
+          x2: compareAxisWidth,
+          y1: y,
+          y2: y,
+        });
+      }
+    }
   }
   if (compareScene) {
     appendTradingViewNativeCompareAxisCommands({
       columnWidths: comparePriceAxisWidths,
       commands,
+      compareAxisCommands,
       crosshairY: crosshairX === null ? null : crosshairY,
       layout,
-      leftAxisCommands,
-      leftAxisWidth,
       mainLabelTop: mainPriceLabelTop,
       measureTextWidth: (text) => measureTextWidth(text, 'priceAxis'),
       prepared: compareScene,
@@ -2088,7 +2103,7 @@ export function buildTradingViewNativeChartScene({
     layout,
     commands,
     compareLegendHitRegions,
-    leftAxisCommands,
+    compareAxisCommands,
     crosshairPointIndex,
     crosshairPosition:
       isOwnCrosshairVisible &&

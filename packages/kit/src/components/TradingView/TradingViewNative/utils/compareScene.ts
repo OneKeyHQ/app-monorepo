@@ -655,9 +655,7 @@ function appendCompareTagCommands({
   measureTextWidth,
   priceAxisFontSize,
   x,
-  align,
 }: {
-  align: 'left' | 'right';
   commands: ITradingViewNativeChartSceneCommand[];
   label: ICompareAxisLabel;
   measureTextWidth: (text: string) => number;
@@ -672,7 +670,7 @@ function appendCompareTagCommands({
   const tagWidth =
     measureTextWidth(label.tag) + COMPARE_TAG_HORIZONTAL_PADDING * 2;
   // One pixel apart from the value, as TradingView keeps them.
-  const left = align === 'right' ? x - tagWidth - 1 : x + 1;
+  const left = x - tagWidth - 1;
   commands.push(
     {
       customPaintId: getCompareFillPaintId(label.key),
@@ -700,20 +698,101 @@ function appendCompareTagCommands({
 }
 
 /**
+ * Tops of labels stacked clear of each other and of a label that keeps its
+ * place, the main series' own. The labels split between the two sides of
+ * that label the way they overlap least, each keeping its own side where
+ * that costs nothing, and a side too short for one label takes none. When
+ * they do not all fit they overlap each other inside `maxBottom`, as the
+ * chart's other price labels do, rather than being left out.
+ */
+function getCompareLabelTops({
+  fixedTop,
+  labels,
+  maxBottom,
+}: {
+  fixedTop: number | null;
+  labels: readonly { id: string; top: number }[];
+  maxBottom: number;
+}): Record<string, number> {
+  'worklet';
+
+  const stack = (
+    items: readonly { id: string; top: number }[],
+    minTop: number,
+    bottom: number,
+  ) =>
+    getTradingViewNativePriceLabelPositions({
+      labelHeight: CURRENT_PRICE_LABEL_HEIGHT,
+      // Higher on screen sorts first.
+      labels: items.map(({ id, top }) => ({ id, price: -top, top })),
+      maxBottom: bottom,
+      minTop,
+    });
+  if (fixedTop === null) {
+    return stack(labels, 0, maxBottom);
+  }
+  const fixedBottom = fixedTop + CURRENT_PRICE_LABEL_HEIGHT;
+  const ordered = [...labels];
+  ordered.sort(
+    (left, right) => left.top - right.top || (left.id < right.id ? -1 : 1),
+  );
+  const naturalAboveCount = ordered.filter(
+    (label) => label.top <= fixedTop,
+  ).length;
+  // How far apart `count` labels sit on a side `height` tall, as the stacking
+  // spaces them: a label's height while they fit, less as they overlap, and
+  // -1 when the side cannot hold one.
+  const getSpacing = (height: number, count: number) => {
+    if (count === 0) {
+      return CURRENT_PRICE_LABEL_HEIGHT;
+    }
+    if (height < CURRENT_PRICE_LABEL_HEIGHT) {
+      return -1;
+    }
+    return count === 1
+      ? CURRENT_PRICE_LABEL_HEIGHT
+      : Math.min(
+          CURRENT_PRICE_LABEL_HEIGHT,
+          (height - CURRENT_PRICE_LABEL_HEIGHT) / (count - 1),
+        );
+  };
+  let aboveCount = naturalAboveCount;
+  let bestSpacing = Number.NEGATIVE_INFINITY;
+  for (let count = 0; count <= ordered.length; count += 1) {
+    const spacing = Math.min(
+      getSpacing(fixedTop, count),
+      getSpacing(maxBottom - fixedBottom, ordered.length - count),
+    );
+    if (
+      spacing > bestSpacing ||
+      (spacing === bestSpacing &&
+        Math.abs(count - naturalAboveCount) <
+          Math.abs(aboveCount - naturalAboveCount))
+    ) {
+      aboveCount = count;
+      bestSpacing = spacing;
+    }
+  }
+  return {
+    ...stack(ordered.slice(0, aboveCount), 0, fixedTop),
+    ...stack(ordered.slice(aboveCount), fixedBottom, maxBottom),
+  };
+}
+
+/**
  * Labels of the compared symbols at their last values. Percent symbols put
- * theirs on the main axis with the symbol's name beside it in the plot. A
- * symbol on a price scale of its own gets a column of the left axis, as
- * TradingView adds a new scale on the left, with its ticks and value there
- * and its name at the plot's left edge. While the latest bar is off screen a
- * symbol shows the value of the last visible one, outlined.
+ * theirs on the main axis. A symbol on a price scale of its own gets a column
+ * right of the main axis, as TradingView lines up new right scales, with its
+ * ticks and value there. Every symbol's name sits beside its value at the
+ * plot's right edge. While the latest bar is off screen a symbol shows the
+ * value of the last visible one, outlined.
  */
 export function appendTradingViewNativeCompareAxisCommands({
   columnWidths,
   commands,
+  compareAxisCommands,
   crosshairY,
   layout,
-  leftAxisCommands,
-  leftAxisWidth,
   mainLabelTop,
   measureTextWidth,
   prepared,
@@ -722,14 +801,13 @@ export function appendTradingViewNativeCompareAxisCommands({
   visiblePointRange,
   width,
 }: {
-  /** Widths of the left axis's columns, from the plot outwards. */
+  /** Widths of the own scales' columns, from the main axis outwards. */
   columnWidths: readonly number[];
   commands: ITradingViewNativeChartSceneCommand[];
+  /** Drawn on the own scales' canvas, which starts at the main axis's right. */
+  compareAxisCommands: ITradingViewNativeChartSceneCommand[];
   crosshairY: number | null;
   layout: ITradingViewNativeChartLayout;
-  /** Drawn on the left axis's own canvas, which starts at its left edge. */
-  leftAxisCommands: ITradingViewNativeChartSceneCommand[];
-  leftAxisWidth: number;
   /** Top of the main series' own label, to keep the compared ones off it. */
   mainLabelTop: number | null;
   measureTextWidth: (text: string) => number;
@@ -748,12 +826,11 @@ export function appendTradingViewNativeCompareAxisCommands({
   const chartTop = layout.priceChartTop ?? CHART_TOP_PADDING;
   const chartBottom = chartTop + priceChartHeight;
   const getColumn = (columnIndex: number) => {
-    let right = leftAxisWidth;
+    let left = 0;
     for (let index = 0; index < columnIndex; index += 1) {
-      right -= columnWidths[index] ?? 0;
+      left += columnWidths[index] ?? 0;
     }
-    const columnWidth = columnWidths[columnIndex] ?? 0;
-    return { left: right - columnWidth, right, width: columnWidth };
+    return { left, width: columnWidths[columnIndex] ?? 0 };
   };
 
   // The own scales' ticks, at the heights of the main ones' slots.
@@ -775,15 +852,12 @@ export function appendTradingViewNativeCompareAxisCommands({
           4,
           series.priceDecimalPlaces,
         );
-        leftAxisCommands.push({
+        compareAxisCommands.push({
           font: 'priceAxis',
           kind: 'text',
           paint: 'axisText',
           text,
-          x:
-            column.right -
-            PRICE_AXIS_LABEL_LEFT_PADDING -
-            measureTextWidth(text),
+          x: column.left + PRICE_AXIS_LABEL_LEFT_PADDING,
           y:
             chartTop +
             priceChartHeight * progress +
@@ -794,8 +868,8 @@ export function appendTradingViewNativeCompareAxisCommands({
     }
   }
 
-  const rightLabels: ICompareAxisLabel[] = [];
-  const leftLabels: (ICompareAxisLabel & { columnIndex: number })[] = [];
+  // `columnIndex` is null for a label on the main axis.
+  const labels: (ICompareAxisLabel & { columnIndex: number | null })[] = [];
   for (const series of prepared.series) {
     const last = series.hidden
       ? null
@@ -822,80 +896,66 @@ export function appendTradingViewNativeCompareAxisCommands({
         top: y - CURRENT_PRICE_LABEL_HEIGHT / 2,
       };
       if (series.mode === 'percent') {
-        rightLabels.push(label);
+        labels.push({ ...label, columnIndex: null });
       } else if (
         series.columnIndex !== null &&
         (columnWidths[series.columnIndex] ?? 0) > 0
       ) {
-        leftLabels.push({ ...label, columnIndex: series.columnIndex });
+        labels.push({ ...label, columnIndex: series.columnIndex });
       }
     }
   }
 
-  // Labels on the main axis stack clear of each other and of the main
-  // series' own, which keeps its place.
-  const positions = getTradingViewNativePriceLabelPositions({
-    anchorId: mainLabelTop === null ? undefined : 'main',
-    labelHeight: CURRENT_PRICE_LABEL_HEIGHT,
-    labels: [
-      ...rightLabels.map(({ id, top }) => ({
-        id,
-        // Higher on screen sorts first.
-        price: -top,
-        top,
-      })),
-      ...(mainLabelTop === null
-        ? []
-        : [{ id: 'main', price: -mainLabelTop, top: mainLabelTop }]),
-    ],
+  // Labels that meet at the plot's right edge stack clear of each other and
+  // of the main series' own, which keeps its place: the ones on the main
+  // axis, and the ones on scales of their own that show a name there.
+  const positions = getCompareLabelTops({
+    fixedTop: mainLabelTop,
+    labels: labels.filter(
+      (label) => label.columnIndex === null || (label.tag && !label.isOutlined),
+    ),
     maxBottom: chartBottom,
-    minTop: 0,
   });
-  for (const label of rightLabels) {
-    const placed = { ...label, top: positions[label.id] ?? label.top };
-    const labelWidth =
-      measureTextWidth(placed.text) +
-      FLOATING_PRICE_LABEL_HORIZONTAL_PADDING * 2;
-    appendCompareLabelCommands({
-      commands,
-      label: placed,
-      left: Math.min(priceAxisX, width - labelWidth),
-      priceAxisFontSize,
-      width: labelWidth,
-    });
+  const placedLabels = labels.map((label) => ({
+    ...label,
+    top:
+      positions[label.id] ??
+      Math.min(
+        Math.max(label.top, 0),
+        chartBottom - CURRENT_PRICE_LABEL_HEIGHT,
+      ),
+  }));
+  // Drawn from the bottom up: where the labels had to overlap, each covers
+  // only the top of the one below it, so every label stays partly in view.
+  placedLabels.sort((left, right) => right.top - left.top);
+  for (const placed of placedLabels) {
+    if (placed.columnIndex === null) {
+      const labelWidth =
+        measureTextWidth(placed.text) +
+        FLOATING_PRICE_LABEL_HORIZONTAL_PADDING * 2;
+      appendCompareLabelCommands({
+        commands,
+        label: placed,
+        left: Math.min(priceAxisX, width - labelWidth),
+        priceAxisFontSize,
+        width: labelWidth,
+      });
+    } else {
+      const column = getColumn(placed.columnIndex);
+      appendCompareLabelCommands({
+        commands: compareAxisCommands,
+        label: placed,
+        left: column.left,
+        priceAxisFontSize,
+        width: column.width,
+      });
+    }
     appendCompareTagCommands({
-      align: 'right',
       commands,
       label: placed,
       measureTextWidth,
       priceAxisFontSize,
       x: priceAxisX,
-    });
-  }
-  for (const label of leftLabels) {
-    const column = getColumn(label.columnIndex);
-    const placed = {
-      ...label,
-      top: Math.min(
-        Math.max(label.top, 0),
-        chartBottom - CURRENT_PRICE_LABEL_HEIGHT,
-      ),
-    };
-    appendCompareLabelCommands({
-      commands: leftAxisCommands,
-      label: placed,
-      left: column.left,
-      priceAxisFontSize,
-      width: column.width,
-    });
-    // The name at the plot's left edge, beside the value on the left axis.
-    appendCompareTagCommands({
-      align: 'left',
-      commands,
-      label: placed,
-      measureTextWidth,
-      priceAxisFontSize,
-      x: 0,
     });
   }
 
@@ -926,7 +986,7 @@ export function appendTradingViewNativeCompareAxisCommands({
           Math.max(crosshairY - CURRENT_PRICE_LABEL_HEIGHT / 2, 0),
           chartBottom - CURRENT_PRICE_LABEL_HEIGHT,
         );
-        leftAxisCommands.push(
+        compareAxisCommands.push(
           {
             height: CURRENT_PRICE_LABEL_HEIGHT,
             kind: 'rect',
