@@ -21,6 +21,7 @@ import { HEADER_ICON_BUTTON_STYLE_PROPS } from '../utils/NativeChartControlsShar
 import {
   buildChartTimestamp,
   clampCalendarDateToRange,
+  getCalendarInitialRangeFields,
   getCalendarMaximumTimestamp,
   getChartDateFromTimestamp,
   isCalendarDateInRange,
@@ -45,6 +46,13 @@ export interface ICalendarPanelAvailableTimeRange {
   from?: number;
   to?: number;
 }
+
+export interface ICalendarPanelTimeRange {
+  from: number;
+  to: number;
+}
+
+type ICalendarRangeField = 'from' | 'to';
 
 type ICalendarDateContext = {
   maximumDate?: Date;
@@ -468,12 +476,18 @@ function CalendarGrid({
 export function CalendarPanelPopover({
   availableTimeRange,
   chartTimezone,
+  getInitialTimeRange,
   onSubmit,
   onOpen,
   onControlInteraction,
 }: {
   availableTimeRange?: ICalendarPanelAvailableTimeRange;
   chartTimezone: string;
+  /**
+   * The range the chart shows when the panel opens, which the time range
+   * starts from. Without it the time range starts on today.
+   */
+  getInitialTimeRange?: () => ICalendarPanelTimeRange | undefined;
   onSubmit: (payload: ICalendarPanelSubmitPayload) => void;
   onOpen?: () => void;
   onControlInteraction?: () => void;
@@ -545,29 +559,47 @@ export function CalendarPanelPopover({
   const [rangeEndDate, setRangeEndDate] = useState(today);
   const [rangeStartTime, setRangeStartTime] = useState(0);
   const [rangeEndTime, setRangeEndTime] = useState(0);
-  const [activeRangeField, setActiveRangeField] = useState<'from' | 'to'>(
-    'from',
-  );
+  const [activeRangeField, setActiveRangeField] =
+    useState<ICalendarRangeField>('from');
+  // Fields that still hold the chart's range, as the panel opened with them.
+  // Picking a day for one starts it at midnight, as a range that opened on
+  // today does.
+  const [rangeFieldFromChart, setRangeFieldFromChart] = useState<
+    Record<ICalendarRangeField, boolean>
+  >({ from: false, to: false });
 
   const resetPanelState = useCallback(
-    ({
-      maximumDate: nextMaximumDate,
-      minimumDate: nextMinimumDate,
-      today: nextCalendarToday,
-    }: ICalendarDateContext) => {
-      const nextToday = clampCalendarDateToRange({
-        date: nextCalendarToday,
+    (
+      {
         maximumDate: nextMaximumDate,
         minimumDate: nextMinimumDate,
-      });
+        today: nextCalendarToday,
+      }: ICalendarDateContext,
+      initialRange: ReturnType<typeof getCalendarInitialRangeFields>,
+    ) => {
+      const clampDate = (date: Date) =>
+        clampCalendarDateToRange({
+          date,
+          maximumDate: nextMaximumDate,
+          minimumDate: nextMinimumDate,
+        });
+      const nextToday = clampDate(nextCalendarToday);
       setActivePanel('goToDate');
       setMonthDate(nextToday);
       setGoToDate(nextToday);
       setGoToTime(0);
-      setRangeStartDate(nextToday);
-      setRangeEndDate(nextToday);
-      setRangeStartTime(0);
-      setRangeEndTime(0);
+      setRangeStartDate(
+        initialRange ? clampDate(initialRange.start.date) : nextToday,
+      );
+      setRangeEndDate(
+        initialRange ? clampDate(initialRange.end.date) : nextToday,
+      );
+      setRangeStartTime(initialRange?.start.totalMinutes ?? 0);
+      setRangeEndTime(initialRange?.end.totalMinutes ?? 0);
+      setRangeFieldFromChart({
+        from: Boolean(initialRange),
+        to: Boolean(initialRange),
+      });
       setActiveRangeField('from');
     },
     [],
@@ -614,18 +646,43 @@ export function CalendarPanelPopover({
         setCalendarNowTimestamp(nextNowTimestamp);
         onControlInteraction?.();
         onOpen?.();
-        resetPanelState(nextDateContext);
+        resetPanelState(
+          nextDateContext,
+          getCalendarInitialRangeFields({
+            timeRange: getInitialTimeRange?.(),
+            timeZone: chartTimezone,
+          }),
+        );
       }
       setIsOpen(open);
     },
     [
       chartTimezone,
+      getInitialTimeRange,
       onControlInteraction,
       onOpen,
       rangeMaximumTimestamp,
       rangeMinimumTimestamp,
       resetPanelState,
     ],
+  );
+
+  const handleRangeTimeChange = useCallback(
+    (field: ICalendarRangeField, totalMinutes: number) => {
+      (field === 'from' ? setRangeStartTime : setRangeEndTime)(totalMinutes);
+      setRangeFieldFromChart((current) =>
+        current[field] ? { ...current, [field]: false } : current,
+      );
+    },
+    [],
+  );
+  const handleRangeStartTimeChange = useCallback(
+    (totalMinutes: number) => handleRangeTimeChange('from', totalMinutes),
+    [handleRangeTimeChange],
+  );
+  const handleRangeEndTimeChange = useCallback(
+    (totalMinutes: number) => handleRangeTimeChange('to', totalMinutes),
+    [handleRangeTimeChange],
   );
 
   const handleDatePress = useCallback(
@@ -645,10 +702,22 @@ export function CalendarPanelPopover({
         return;
       }
 
+      // A day picked here, or moved to keep the range ordered, no longer
+      // belongs to the chart's range, so its time from that range goes too.
+      const startAtMidnight = (...fields: ICalendarRangeField[]) => {
+        fields.forEach((field) => {
+          if (rangeFieldFromChart[field]) {
+            handleRangeTimeChange(field, 0);
+          }
+        });
+      };
       if (activeRangeField === 'from') {
         setRangeStartDate(nextDate);
         if (compareDay(nextDate, rangeEndDate) > 0) {
           setRangeEndDate(nextDate);
+          startAtMidnight('from', 'to');
+        } else {
+          startAtMidnight('from');
         }
         setActiveRangeField('to');
         return;
@@ -660,15 +729,22 @@ export function CalendarPanelPopover({
       });
       setRangeStartDate(nextRange.rangeStartDate);
       setRangeEndDate(nextRange.rangeEndDate);
+      if (nextRange.rangeStartDate !== rangeStartDate) {
+        startAtMidnight('from', 'to');
+      } else {
+        startAtMidnight('to');
+      }
       setActiveRangeField('from');
     },
     [
       activePanel,
       activeRangeField,
+      handleRangeTimeChange,
       maximumDate,
       minimumDate,
       rangeEndDate,
       rangeStartDate,
+      rangeFieldFromChart,
     ],
   );
 
@@ -786,7 +862,7 @@ export function CalendarPanelPopover({
                 />
                 <TimeField
                   value={rangeStartTime}
-                  onChange={setRangeStartTime}
+                  onChange={handleRangeStartTimeChange}
                 />
               </XStack>
               <XStack gap="$3">
@@ -797,7 +873,10 @@ export function CalendarPanelPopover({
                   onPress={() => setActiveRangeField('to')}
                   testID="trading-view-calendar-range-end-date"
                 />
-                <TimeField value={rangeEndTime} onChange={setRangeEndTime} />
+                <TimeField
+                  value={rangeEndTime}
+                  onChange={handleRangeEndTimeChange}
+                />
               </XStack>
             </YStack>
           )}
@@ -832,7 +911,15 @@ export function CalendarPanelPopover({
               size="medium"
               variant="primary"
               onPress={() => {
-                onSubmit(submit());
+                // An untouched time range is the one in view, so there is
+                // nowhere to go: fitting it again would only rescale the chart.
+                const isRangeInView =
+                  activePanel === 'timeRange' &&
+                  rangeFieldFromChart.from &&
+                  rangeFieldFromChart.to;
+                if (!isRangeInView) {
+                  onSubmit(submit());
+                }
                 closePopover();
               }}
             >
@@ -852,6 +939,8 @@ export function CalendarPanelPopover({
       goToDate,
       goToTime,
       handleDatePress,
+      handleRangeEndTimeChange,
+      handleRangeStartTimeChange,
       maximumDate,
       minimumDate,
       monthDate,
@@ -859,6 +948,7 @@ export function CalendarPanelPopover({
       panelOptions,
       rangeEndDate,
       rangeEndTime,
+      rangeFieldFromChart,
       rangeStartDate,
       rangeStartTime,
       submit,

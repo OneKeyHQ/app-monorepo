@@ -367,11 +367,13 @@ describe('TradingViewNative chart controls', () => {
   it('enables calendar navigation in desktop controls', () => {
     const handleCalendarPanelOpen = jest.fn();
     const handleCalendarPanelSubmit = jest.fn();
+    const getCalendarInitialTimeRange = jest.fn();
     render(
       <TradingViewNativeChartControlsContainer
         {...defaultIndicatorSettingsProps}
         activeIndicatorValues={new Set(['MA'])}
         calendarAvailableTimeRange={{ from: 100 }}
+        getCalendarInitialTimeRange={getCalendarInitialTimeRange}
         intervalConfig={{ activeInterval: '60', intervals: [] }}
         layoutMode="desktop"
         onIndicatorChange={jest.fn()}
@@ -385,6 +387,7 @@ describe('TradingViewNative chart controls', () => {
       expect.objectContaining({
         calendarAvailableTimeRange: { from: 100 },
         chartTimezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        getCalendarInitialTimeRange,
         onCalendarPanelOpen: handleCalendarPanelOpen,
         onCalendarPanelSubmit: handleCalendarPanelSubmit,
       }),
