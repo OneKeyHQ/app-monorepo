@@ -1,9 +1,19 @@
 /**
  * @jest-environment jsdom
  */
-import { act, renderHook, waitFor } from '@testing-library/react-native';
+import {
+  act,
+  render,
+  renderHook,
+  waitFor,
+} from '@testing-library/react-native';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import {
+  EarnRewardTokensContext,
+  readRewardTokens,
+  useEarnRewardTokens,
+} from '@onekeyhq/kit/src/views/Staking/components/UniversalStake/useEarnRewardTokens';
 import { swrCacheUtils } from '@onekeyhq/shared/src/utils/swrCacheUtils';
 import type { IStakeEarnDetail } from '@onekeyhq/shared/types/staking';
 
@@ -101,6 +111,81 @@ beforeEach(() => {
   getDetails.mockReset();
   getDetails.mockResolvedValue({});
   getWithTimestamp.mockClear();
+});
+
+it('provides cached detail rewards on the form’s first render', async () => {
+  const params = {
+    ...detailParams,
+    symbol: 'FIRST-FRAME',
+    includeAccountContext: false,
+  };
+  const target = {
+    networkId: params.networkId,
+    providerName: params.provider,
+    symbol: params.symbol,
+    vault: params.vault,
+  };
+  const token = {
+    price: '1',
+    info: {
+      uniqueKey: 'reward-token',
+      address: '0xReward',
+      decimals: 6,
+      isNative: false,
+      logoURI: '',
+      name: 'Reward token',
+      symbol: 'USDC',
+      totalSupply: '0',
+      riskLevel: 0,
+      coingeckoId: '',
+      networkId: params.networkId,
+    },
+  };
+  const detail: IStakeEarnDetail = {
+    apyDetail: {
+      type: 'default',
+      token,
+      fiatValue: '',
+      formattedValue: '3%',
+      title: { text: 'APY' },
+      badge: {
+        badgeType: 'success',
+        badgeSize: 'sm',
+        text: { text: '3%' },
+      },
+      button: {
+        type: 'popup',
+        data: {
+          items: [
+            { kind: 'base', title: { text: 'Base rate' }, value: '3%', token },
+          ],
+        },
+      },
+    },
+  };
+  mockIsFocused = false;
+  getWithTimestamp.mockReturnValueOnce({ data: detail, updatedAt: Date.now() });
+
+  const onRender = jest.fn();
+  function RewardTokensProbe() {
+    const tokens = useEarnRewardTokens(target);
+    onRender(tokens, readRewardTokens(target));
+    return null;
+  }
+
+  function DetailWithForm() {
+    const { rewardTokensSnapshot } = useProtocolDetailData(params);
+    return (
+      <EarnRewardTokensContext.Provider value={rewardTokensSnapshot}>
+        <RewardTokensProbe />
+      </EarnRewardTokensContext.Provider>
+    );
+  }
+
+  render(<DetailWithForm />);
+  await act(async () => {});
+  expect(onRender).toHaveBeenNthCalledWith(1, ['USDC'], undefined);
+  expect(readRewardTokens(target)).toEqual(['USDC']);
 });
 
 it('validates a Pendle holding with its chain account before loading public details', async () => {

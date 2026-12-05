@@ -114,13 +114,13 @@ jest.mock('./ServicePrime/primeAuthSessionAccess', () => ({
 }));
 
 import {
-  IDBFactory,
-  IDBRequest,
-  IDBDatabase,
-  IDBObjectStore,
-  IDBTransaction,
-  IDBIndex,
   IDBCursor,
+  IDBDatabase,
+  IDBFactory,
+  IDBIndex,
+  IDBObjectStore,
+  IDBRequest,
+  IDBTransaction,
 } from 'fake-indexeddb';
 
 import { ECloudBackupProviderType } from '@onekeyhq/shared/src/cloudBackup/cloudBackupTypes';

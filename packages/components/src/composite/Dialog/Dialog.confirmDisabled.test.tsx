@@ -4,13 +4,13 @@
 /* eslint-disable react-perf/jsx-no-new-object-as-prop, react/jsx-no-constructed-context-values, react-perf/jsx-no-new-function-as-prop */
 
 import type { ReactNode } from 'react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 
 import { act, render, screen } from '@testing-library/react';
 import { useForm } from 'react-hook-form';
 
 import { DialogContext } from './context';
-import { Footer } from './Footer';
+import { Footer, FooterAction } from './Footer';
 
 import type { IDialogContextType, IDialogFooterProps } from './type';
 import type { UseFormReturn } from 'react-hook-form';
@@ -73,15 +73,12 @@ const confirmButtonProps: IDialogFooterProps['confirmButtonProps'] = {
  */
 function LateForm({ controller }: { controller: IHarnessController }) {
   const form = useForm<{ text: string }>({ defaultValues: { text: '' } });
-  // Make the footer's subscription observable, so teardown can be asserted
-  // rather than inferred. Patch during render: the footer subscribes from an
-  // effect that runs after `registerForm` below.
-  useMemo(() => {
+  // Install the spy before the passive effects register and watch the form.
+  useLayoutEffect(() => {
     const spies: ISubscriptionSpy[] = [];
     controller.subscriptions.set(form, spies);
-    const originalWatch = form.watch.bind(form) as (
-      ...args: unknown[]
-    ) => unknown;
+    const watch = form.watch;
+    const originalWatch = watch.bind(form) as (...args: unknown[]) => unknown;
     form.watch = ((...args: unknown[]) => {
       const result = originalWatch(...args) as
         | { unsubscribe?: () => void }
@@ -95,6 +92,9 @@ function LateForm({ controller }: { controller: IHarnessController }) {
       spies.push(spy);
       return spy;
     }) as IResetForm['watch'];
+    return () => {
+      form.watch = watch;
+    };
   }, [controller, form]);
   useEffect(() => {
     controller.latestForm = form;
@@ -182,6 +182,40 @@ function renderFooter() {
 }
 
 describe('Dialog footer confirm button', () => {
+  it.each([true, false])(
+    'uses action props on mount and update (action comes first: %s)',
+    (actionFirst) => {
+      const contextValue: IDialogContextType = {
+        dialogInstance: {
+          close: jest.fn(),
+          ref: { current: undefined },
+          isExist: () => true,
+        },
+        footerRef: {},
+      };
+
+      function FooterActionHarness({ label }: { label: string }) {
+        const action = (
+          <FooterAction showCancelButton={false} onConfirmText={label} />
+        );
+        return (
+          <DialogContext.Provider value={contextValue}>
+            {actionFirst ? action : null}
+            <Footer showFooter={false} />
+            {actionFirst ? null : action}
+          </DialogContext.Provider>
+        );
+      }
+
+      const { rerender } = render(
+        <FooterActionHarness label="Confirm action" />,
+      );
+      expect(screen.getByText('Confirm action')).toBeTruthy();
+      rerender(<FooterActionHarness label="Confirm updated action" />);
+      expect(screen.getByText('Confirm updated action')).toBeTruthy();
+    },
+  );
+
   it('follows a form that registers after the footer mounted', () => {
     const { confirmButton, mountForm, getForm } = renderFooter();
     expect(confirmButton().disabled).toBe(true);
