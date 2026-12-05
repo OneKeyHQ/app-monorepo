@@ -1,0 +1,200 @@
+/** @jest-environment jsdom */
+
+import { act, renderHook } from '@testing-library/react';
+
+import { getTradingViewNativeKLineInterval } from '../data/tradingViewNativeIntervals';
+
+import {
+  TRADING_VIEW_NATIVE_COMPARE_INTERVAL_HANDOFF_TIMEOUT,
+  useTradingViewNativeCompareIntervalHandoff,
+} from './useTradingViewNativeCompareIntervalHandoff';
+
+import type { ITradingViewNativeCompareSeriesSnapshot } from './compareSeriesLoader';
+import type { ITradingViewNativeCompareIntervalView } from './useTradingViewNativeCompareIntervalHandoff';
+import type { ITradingViewNativeKLineInterval } from '../data/tradingViewNativeIntervals';
+
+const HOUR = getTradingViewNativeKLineInterval(
+  '60',
+) as ITradingViewNativeKLineInterval;
+const FOUR_HOURS = getTradingViewNativeKLineInterval(
+  '240',
+) as ITradingViewNativeKLineInterval;
+const DAY = getTradingViewNativeKLineInterval(
+  '1D',
+) as ITradingViewNativeKLineInterval;
+const MAIN_SERIES = 'hyperliquid:mainnet:SOL';
+
+function candle(t: number, c: number) {
+  return { c, h: c, l: c, o: c, t, v: 1 };
+}
+
+function compared(
+  status: ITradingViewNativeCompareSeriesSnapshot['status'],
+  points = status === 'ready' ? [candle(0, 1)] : [],
+) {
+  return new Map<string, ITradingViewNativeCompareSeriesSnapshot>([
+    ['hyperliquid:mainnet:ETH', { points, status }],
+  ]);
+}
+
+function chartView(
+  interval: ITradingViewNativeKLineInterval,
+  compareSeriesData: ITradingViewNativeCompareIntervalView['compareSeriesData'],
+): ITradingViewNativeCompareIntervalView {
+  return {
+    candleIntervalSeconds: interval.seconds,
+    chartPictureVersion: 0,
+    chartType: 'candlestick',
+    compareSeriesData,
+    displayedInterval: interval,
+    handleViewportRequestApplied: jest.fn(),
+    handleVisiblePointRangeChange: jest.fn(),
+    isSwitchingInterval: false,
+    loadDrawingHistory: jest.fn(),
+    points: [candle(interval.seconds, 1)],
+    viewportRequest: null,
+  };
+}
+
+function renderHandoff(view: ITradingViewNativeCompareIntervalView) {
+  return renderHook(
+    ({
+      seriesKey,
+      view: currentView,
+    }: {
+      seriesKey: string;
+      view: ITradingViewNativeCompareIntervalView;
+    }) =>
+      useTradingViewNativeCompareIntervalHandoff({
+        seriesKey,
+        view: currentView,
+      }),
+    { initialProps: { seriesKey: MAIN_SERIES, view } },
+  );
+}
+
+describe('TradingViewNative compare interval handoff', () => {
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('shows a new interval at once when every compared symbol has its candles', () => {
+    const { rerender, result } = renderHandoff(
+      chartView(HOUR, compared('ready')),
+    );
+    const fourHours = chartView(FOUR_HOURS, compared('ready'));
+    rerender({ seriesKey: MAIN_SERIES, view: fourHours });
+    expect(result.current).toBe(fourHours);
+  });
+
+  it('keeps the interval before until a compared symbol has the new one', () => {
+    const hour = chartView(HOUR, compared('ready'));
+    const { rerender, result } = renderHandoff(hour);
+
+    // The chart's own candles of 4H are in; ETH's are still loading.
+    const fourHours = {
+      ...chartView(FOUR_HOURS, compared('loading')),
+      viewportRequest: {
+        interval: FOUR_HOURS.value,
+        requestId: 1,
+        seriesKey: MAIN_SERIES,
+        target: { kind: 'timestamp' as const, timestamp: FOUR_HOURS.seconds },
+      },
+    };
+    rerender({ seriesKey: MAIN_SERIES, view: fourHours });
+    expect(result.current).toMatchObject({
+      candleIntervalSeconds: HOUR.seconds,
+      compareSeriesData: hour.compareSeriesData,
+      displayedInterval: HOUR,
+      isSwitchingInterval: true,
+      points: hour.points,
+      viewportRequest: null,
+    });
+    // What the chart reports about the hour candles is not about 4H's.
+    result.current.handleVisiblePointRangeChange({
+      endIndex: 1,
+      startIndex: 0,
+    });
+    result.current.handleViewportRequestApplied(1);
+    expect(fourHours.handleVisiblePointRangeChange).not.toHaveBeenCalled();
+    expect(fourHours.handleViewportRequestApplied).not.toHaveBeenCalled();
+
+    const loaded = { ...fourHours, compareSeriesData: compared('ready') };
+    rerender({ seriesKey: MAIN_SERIES, view: loaded });
+    expect(result.current).toBe(loaded);
+  });
+
+  it('shows the new interval a second after its own candles came, without the compared ones', () => {
+    jest.useFakeTimers();
+    const { rerender, result } = renderHandoff(
+      chartView(HOUR, compared('ready')),
+    );
+    const fourHours = chartView(FOUR_HOURS, compared('loading'));
+    rerender({ seriesKey: MAIN_SERIES, view: fourHours });
+
+    act(() => {
+      jest.advanceTimersByTime(
+        TRADING_VIEW_NATIVE_COMPARE_INTERVAL_HANDOFF_TIMEOUT - 1,
+      );
+    });
+    expect(result.current.displayedInterval).toBe(HOUR);
+    act(() => {
+      jest.advanceTimersByTime(1);
+    });
+    // ETH's line fills in when its candles come.
+    expect(result.current).toBe(fourHours);
+  });
+
+  it('waits a second from the latest interval when another is picked meanwhile', () => {
+    jest.useFakeTimers();
+    const { rerender, result } = renderHandoff(
+      chartView(HOUR, compared('ready')),
+    );
+    rerender({
+      seriesKey: MAIN_SERIES,
+      view: chartView(FOUR_HOURS, compared('loading')),
+    });
+    act(() => {
+      jest.advanceTimersByTime(
+        TRADING_VIEW_NATIVE_COMPARE_INTERVAL_HANDOFF_TIMEOUT / 2,
+      );
+    });
+    const day = chartView(DAY, compared('loading'));
+    rerender({ seriesKey: MAIN_SERIES, view: day });
+    act(() => {
+      jest.advanceTimersByTime(
+        TRADING_VIEW_NATIVE_COMPARE_INTERVAL_HANDOFF_TIMEOUT / 2,
+      );
+    });
+    expect(result.current.displayedInterval).toBe(HOUR);
+    act(() => {
+      jest.advanceTimersByTime(
+        TRADING_VIEW_NATIVE_COMPARE_INTERVAL_HANDOFF_TIMEOUT / 2,
+      );
+    });
+    expect(result.current).toBe(day);
+  });
+
+  it('does not wait for a compared symbol whose candles failed or that it already has', () => {
+    const { rerender, result } = renderHandoff(
+      chartView(HOUR, compared('ready')),
+    );
+    const failed = chartView(FOUR_HOURS, compared('error'));
+    rerender({ seriesKey: MAIN_SERIES, view: failed });
+    expect(result.current).toBe(failed);
+
+    // Candles kept from an earlier visit, while the latest ones reload.
+    const refreshing = chartView(DAY, compared('loading', [candle(0, 1)]));
+    rerender({ seriesKey: MAIN_SERIES, view: refreshing });
+    expect(result.current).toBe(refreshing);
+  });
+
+  it('shows another symbol of the chart at once', () => {
+    const { rerender, result } = renderHandoff(
+      chartView(HOUR, compared('ready')),
+    );
+    const otherSymbol = chartView(FOUR_HOURS, compared('loading'));
+    rerender({ seriesKey: 'hyperliquid:mainnet:BTC', view: otherSymbol });
+    expect(result.current).toBe(otherSymbol);
+  });
+});

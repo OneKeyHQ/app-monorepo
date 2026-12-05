@@ -23520,6 +23520,7 @@
     "packages/kit/src/components/TradingView/TradingViewNative/compare/compareModeLabels.ts": 23620,
     "packages/kit/src/components/TradingView/TradingViewNative/compare/compareSeriesLoader.ts": 4750,
     "packages/kit/src/components/TradingView/TradingViewNative/compare/compareSourceLabel.ts": 12983,
+    "packages/kit/src/components/TradingView/TradingViewNative/compare/useTradingViewNativeCompareIntervalHandoff.ts": 17936,
     "packages/kit/src/components/TradingView/TradingViewNative/compare/useTradingViewNativeCompareRenderData.ts": 18927,
     "packages/kit/src/components/TradingView/TradingViewNative/compare/useTradingViewNativeCompareSeries.ts": 24448,
     "packages/kit/src/components/TradingView/TradingViewNative/compare/useTradingViewNativeCompareSymbols.ts": 17030,
