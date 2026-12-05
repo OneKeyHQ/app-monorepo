@@ -22,6 +22,7 @@ import {
   ELogUploadStage,
   LOG_UPLOAD_TIMEOUT_ERROR_CODE,
 } from '@onekeyhq/shared/src/logger/types';
+import { createSupportLogFilter } from '@onekeyhq/shared/src/logger/utils/supportLogFilter';
 import { withCustomUAHeaders } from '@onekeyhq/shared/src/request/customUA';
 import type {
   IDesktopMainProcessDevOnlyApiParams,
@@ -91,7 +92,11 @@ class DesktopApiDev {
     return { filePath: digest.filePath };
   }
 
-  async collectLoggerDigest(params: { fileBaseName: string }): Promise<{
+  async collectLoggerDigest(params: {
+    fileBaseName: string;
+    support?: boolean;
+  }): Promise<{
+    support?: true;
     filePath: string;
     fileName: string;
     mimeType: string;
@@ -141,11 +146,25 @@ class DesktopApiDev {
     }
 
     const zip = new AdmZip();
-    logFiles
-      .filter((fileName) => fileName.endsWith('.log'))
-      .forEach((fileName) => {
-        zip.addLocalFile(path.join(logDir, fileName), '', fileName);
-      });
+    const sources = logFiles.filter((fileName) => fileName.endsWith('.log'));
+    for (const [index, fileName] of sources.entries()) {
+      const source = path.join(logDir, fileName);
+      if (params.support === true) {
+        const filter = createSupportLogFilter();
+        const entries: string[] = [];
+        const stream = fs.createReadStream(source, { encoding: 'latin1' });
+        for await (const chunk of stream) {
+          if (typeof chunk !== 'string') {
+            throw new OneKeyLocalError('Invalid support log data');
+          }
+          entries.push(filter.push(chunk));
+        }
+        entries.push(filter.finish());
+        zip.addFile(`events-${index + 1}.log`, Buffer.from(entries.join('')));
+      } else {
+        zip.addLocalFile(source, '', fileName);
+      }
+    }
     zip.writeZip(zipPath);
 
     const fileBuffer = await fsPromises.readFile(zipPath);
@@ -165,6 +184,7 @@ class DesktopApiDev {
       mimeType: 'application/zip',
       sizeBytes,
       sha256: sha256Hex,
+      ...(params.support === true ? { support: true as const } : {}),
     };
   }
 

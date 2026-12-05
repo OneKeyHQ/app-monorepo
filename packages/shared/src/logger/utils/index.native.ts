@@ -23,6 +23,10 @@ import RNFS from '@onekeyhq/shared/src/modules3rdParty/react-native-fs';
 import { zip } from '@onekeyhq/shared/src/modules3rdParty/react-native-zip-archive';
 
 import platformEnv from '../../platformEnv';
+import bufferUtils from '../../utils/bufferUtils';
+import { generateUUID } from '../../utils/miscUtils';
+
+import { createSupportLogFilter } from './supportLogFilter';
 
 import type { IUtilsType } from './types';
 
@@ -80,7 +84,38 @@ const consoleFunc = (msg: string) => {
   NativeLogger.write(LogLevel.Info, msg);
 };
 
-const getLogFilePath = async (filename: string) => {
+async function zipSupportLogs(
+  nativeFs: NonNullable<typeof RNFS>,
+  archivePath: string,
+) {
+  const tempDir = `${NATIVE_LOG_ZIP_PATH}/support-${generateUUID()}`;
+  await nativeFs.mkdir(tempDir, IOS_FILE_PROTECTION_OPTIONS);
+  try {
+    const sourcePaths = await NativeLogger.getLogFilePaths();
+    for (const [index, filePath] of sourcePaths.entries()) {
+      const filter = createSupportLogFilter();
+      const source = normalizeFilePath(filePath);
+      const { size } = await nativeFs.stat(source);
+      const out = `${tempDir}/events-${index + 1}.log`;
+      await nativeFs.writeFile(out, '', 'utf8');
+      const chunkSize = 64 * 1024;
+      for (let offset = 0; offset < Number(size); offset += chunkSize) {
+        const base64 = await nativeFs.read(source, chunkSize, offset, 'base64');
+        const chunk = bufferUtils
+          .toBuffer(bufferUtils.base64ToBytes(base64))
+          .toString('latin1');
+        const events = filter.push(chunk);
+        if (events) await nativeFs.appendFile(out, events, 'utf8');
+      }
+      await nativeFs.appendFile(out, filter.finish(), 'utf8');
+    }
+    return await zip(tempDir, archivePath);
+  } finally {
+    await nativeFs.unlink(tempDir).catch(() => {});
+  }
+}
+
+const getLogFilePath = async (filename: string, support = false) => {
   if (!RNFS) {
     throw new OneKeyLocalError('RNFS is not available');
   }
@@ -106,7 +141,9 @@ const getLogFilePath = async (filename: string) => {
   try {
     await RNFS.unlink(finalArchivePath).catch(() => {});
     await RNFS.unlink(stagingArchivePath).catch(() => {});
-    const filepath = await zip(NATIVE_LOG_DIR_PATH, stagingArchivePath);
+    const filepath = support
+      ? await zipSupportLogs(RNFS, stagingArchivePath)
+      : await zip(NATIVE_LOG_DIR_PATH, stagingArchivePath);
     await RNFS.moveFile(
       filepath,
       finalArchivePath,
@@ -115,6 +152,9 @@ const getLogFilePath = async (filename: string) => {
     archivePath = finalArchivePath;
   } catch (error) {
     await RNFS.unlink(stagingArchivePath).catch(() => {});
+    if (support) {
+      throw new OneKeyLocalError('Failed to generate support log archive');
+    }
     // If zip fails, return the latest log file from NATIVE_LOG_DIR_PATH
     console.error(
       'Failed to zip logs, falling back to latest log file:',

@@ -6,7 +6,7 @@ import { presentIntercomSupportUi } from './supportUi';
 type IRoute = {
   name: string;
   params?: Record<string, unknown>;
-  state?: { index?: number; routes: { name: string }[] };
+  state?: { key?: string; index?: number; routes: IRoute[] };
 };
 
 const mockDispatch = jest.fn<void, [unknown]>();
@@ -193,5 +193,42 @@ it('reads the last route of a partial modal state as focused', () => {
   ]);
   expect(presentIntercomSupportUi({ userId: null })).toBe(true);
   expect(mockDispatch).toHaveBeenCalledTimes(1);
+  expect(mockNavigate).not.toHaveBeenCalled();
+});
+
+it('pushes a transferred draft without replacing an existing conversation', () => {
+  stack([
+    { name: ERootRoutes.Main },
+    {
+      name: ERootRoutes.Modal,
+      state: {
+        index: 0,
+        routes: [
+          {
+            name: EModalRoutes.IntercomModal,
+            state: {
+              key: 'support-stack',
+              index: 0,
+              routes: [
+                {
+                  name: EIntercomRoutes.Conversation,
+                  params: { conversationId: '7' },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ]);
+  const route = { userId: 'A', conversationId: '7', composeId: 'popup-draft' };
+  expect(presentIntercomSupportUi(route, { preserveSupportStack: true })).toBe(
+    true,
+  );
+  expect(mockDispatch).toHaveBeenCalledWith({
+    type: 'PUSH',
+    payload: { name: EIntercomRoutes.Conversation, params: route },
+    target: 'support-stack',
+  });
   expect(mockNavigate).not.toHaveBeenCalled();
 });

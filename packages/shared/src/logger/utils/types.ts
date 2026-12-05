@@ -1,6 +1,6 @@
 export type IUtilsType = {
   consoleFunc: (msg: string) => void;
-  getLogFilePath: (filename: string) => Promise<string>;
+  getLogFilePath: (filename: string, support?: boolean) => Promise<string>;
   removeLogFilePath: (filePath: string) => Promise<void>;
   cleanupLogArchives: (createdBefore: number) => Promise<void>;
   getDeviceInfo: () => string;

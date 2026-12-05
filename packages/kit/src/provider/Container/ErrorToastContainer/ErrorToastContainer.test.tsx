@@ -2,13 +2,16 @@
 
 import { HardwareErrorCode } from '@onekeyfe/hd-shared';
 import { act, render } from '@testing-library/react';
+import { createIntl } from 'react-intl';
 
 import { Dialog, Toast, globalNetInfo } from '@onekeyhq/components';
 import type { IToastAction } from '@onekeyhq/components';
 import { showOneKeyIdLoginDialog } from '@onekeyhq/kit/src/components/OneKeyAuth/oneKeyIdLoginDialogs';
+import { contactSupportForError } from '@onekeyhq/kit/src/views/Intercom/supportLog/supportRequest';
 import {
   InvalidPIN,
   NeedFirmwareUpgradeFromWeb,
+  OneKeyLocalError,
   UnknownHardwareError,
 } from '@onekeyhq/shared/src/errors';
 import {
@@ -60,6 +63,9 @@ jest.mock(
   () => ({}),
 );
 jest.mock('@onekeyhq/kit/src/views/Intercom/client', () => ({}));
+jest.mock('@onekeyhq/kit/src/views/Intercom/supportLog/supportRequest', () => ({
+  contactSupportForError: jest.fn(async () => {}),
+}));
 jest.mock('@onekeyhq/shared/src/utils/openUrlUtils', () => ({}));
 
 jest.mock('react-intl', () => {
@@ -432,6 +438,67 @@ describe('ErrorToastContainer', () => {
       connectId: 'PORTFOLIO_DEVICE_ID',
     });
     unmount();
+  });
+
+  it('only formats approved support fields from an error toast', () => {
+    const { formatSupportErrorDetails } =
+      jest.requireActual<typeof import('./ErrorToasts')>('./ErrorToasts');
+    const occurredAt = Date.UTC(2026, 10, 30, 10);
+    const requestId = '3d509111-e1dc-47c0-a6f1-1c4e47e73121';
+    expect(
+      formatSupportErrorDetails({ requestId, errorCode: 40_034, occurredAt }),
+    ).toEqual({
+      requestId,
+      text: `RequestId: ${
+        requestId
+      }\nError Code: 40034\nTimestamp: 2026-11-30T10:00:00.000Z`,
+    });
+    expect(
+      formatSupportErrorDetails({
+        requestId: 'custom-private-value',
+        errorCode: 'unstructured error payload',
+        occurredAt,
+      }),
+    ).toEqual({
+      requestId: undefined,
+      text: 'Timestamp: 2026-11-30T10:00:00.000Z',
+    });
+  });
+
+  it('passes only allowlisted diagnostics to support while the copy button keeps its own data', () => {
+    const { getErrorAction: getActualErrorAction } =
+      jest.requireActual<typeof import('./ErrorToasts')>('./ErrorToasts');
+    const requestId = '3d509111-e1dc-47c0-a6f1-1c4e47e73121';
+    const occurredAt = Date.UTC(2026, 10, 30, 10);
+    const diagnosticText =
+      'URL: https://example.test/private-path\nMessage: arbitrary error context';
+    const copyText = jest.fn();
+    const actions = getActualErrorAction(
+      { requestId, diagnosticText, occurredAt, errorCode: 40_034 },
+      {
+        intl: createIntl({ locale: 'en', onError: jest.fn() }),
+        copyText,
+        openChangeLogModal: mockOpenChangeLogModal,
+      },
+    );
+    if (!Array.isArray(actions)) {
+      throw new OneKeyLocalError('Missing error toast actions');
+    }
+    void actions[0].onPress?.();
+    expect(contactSupportForError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        requestId,
+        errorContext: {
+          title: '',
+          occurredAt,
+          diagnosticText: `RequestId: ${
+            requestId
+          }\nError Code: 40034\nTimestamp: 2026-11-30T10:00:00.000Z`,
+        },
+      }),
+    );
+    void actions[1].onPress?.();
+    expect(copyText).toHaveBeenCalledWith(diagnosticText);
   });
 
   it('shows a diagnostic toast for a blocked AsyncStorage API', () => {

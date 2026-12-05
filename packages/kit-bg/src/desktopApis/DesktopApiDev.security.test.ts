@@ -2,6 +2,8 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
+import AdmZip from 'adm-zip';
+
 import DesktopApiDev from './DesktopApiDev';
 
 import type { IDesktopApi } from './instance/IDesktopApi';
@@ -164,4 +166,30 @@ test('rejects a collected archive replaced with a symlink before a network reque
   ).rejects.toThrow('changed');
   expect(fetchSpy).not.toHaveBeenCalled();
   expect(mockOpenedPaths).toEqual([]);
+});
+
+it('builds a support archive with only metadata from desktop log records', async () => {
+  fs.writeFileSync(
+    mockLogFile,
+    [
+      '[2026-11-30 12:03:14.000] [warn] unstructured password',
+      '12:04:00 | ERROR : swap => quote => failed : private payload',
+    ].join('\n'),
+  );
+  const result = await api.collectLoggerDigest({
+    fileBaseName: 'OneKeySupport-test',
+    support: true,
+  });
+  expect(result.support).toBe(true);
+  const zip = new AdmZip(result.filePath);
+  expect(
+    zip
+      .getEntries()
+      .map((entry) => [entry.entryName, entry.getData().toString()]),
+  ).toEqual([
+    [
+      'events-1.log',
+      '2026-11-30 12:03:14.000 | WARN | app\n12:04:00 | ERROR | swap\n',
+    ],
+  ]);
 });
