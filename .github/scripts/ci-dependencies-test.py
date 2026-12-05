@@ -43,15 +43,16 @@ class SnapshotTests(unittest.TestCase):
         environment.start()
         self.addCleanup(environment.stop)
 
-    def test_archive_only_install_ignores_snapshot_key(self):
+    def test_archive_only_install_rechecks_cache_and_ignores_snapshot_key(self):
         snapshot = dependencies.Snapshot()
         with patch.dict(os.environ, {'DEPENDENCY_SNAPSHOT_KEY': 'old-snapshot'}), \
                 patch.object(snapshot, 'mount') as mount, \
                 patch.object(dependencies.subprocess, 'run') as run:
             snapshot.install_from_archives()
         mount.assert_not_called()
-        run.assert_called_once_with(['yarn', 'install', '--immutable'], cwd=self.root, check=True)
-        self.assertIn('without an installed snapshot', (self.runner / 'summary').read_text())
+        run.assert_called_once_with(['yarn', 'install', '--immutable', '--check-cache'],
+                                    cwd=self.root, check=True)
+        self.assertIn('Verified Yarn package archives against their sources', (self.runner / 'summary').read_text())
 
     def test_archive_only_install_refuses_existing_roots_and_install_state(self):
         for name, create in [

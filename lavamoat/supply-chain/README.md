@@ -56,10 +56,11 @@ from a verified location. Wrapper-local fallback files and custom paths
 (`ESBUILD_BINARY_PATH`, `SENTRY_BINARY_PATH`, `SWC_BINARY_PATH`, and forced SWC
 WASI) are not covered by the npm approvals and are rejected at install time.
 Linux CI restores only the Yarn package archive cache, not the installed
-dependency tree or install state. Yarn checks the locked archives and links
-dependencies before running approved lifecycle scripts or repo setup.
-A warm archive cache avoids downloading every dependency again, but it no
-longer skips linking or the approved builds.
+dependency tree or install state. The shared CI installer uses
+`yarn install --immutable --check-cache` to compare cached archives with fresh
+copies from their sources before linking, including available host-specific
+packages without lockfile checksums. This adds registry traffic even with a warm
+cache but does not change local development or build commands.
 
 ### Reproduce the published hashes
 

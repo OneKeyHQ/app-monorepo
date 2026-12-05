@@ -318,10 +318,13 @@ class Snapshot:
         if dependency_roots(self.root) or install_state.exists() or install_state.is_symlink():
             raise RuntimeError('Archive-only dependency installation requires a clean checkout')
         start = time.monotonic()
-        subprocess.run(['yarn', 'install', '--immutable'], cwd=self.root, check=True)
+        # Host-specific optional packages can lack a lockfile checksum.
+        # Check cached archives against fresh sources before Yarn links them.
+        subprocess.run(['yarn', 'install', '--immutable', '--check-cache'],
+                       cwd=self.root, check=True)
         with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
             summary.write('### Dependencies\n\n'
-                          '- Installed from Yarn package archives without an installed snapshot.\n'
+                          '- Verified Yarn package archives against their sources; no installed snapshot reused.\n'
                           f'- Immutable install and postinstall: {time.monotonic() - start:.1f}s\n')
 
     def install(self):
