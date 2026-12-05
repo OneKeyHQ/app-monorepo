@@ -182,6 +182,7 @@ export enum EDesktopStoreKeys {
   UpdateBuildNumber = 'updateBuildNumber',
   UpdateBundleData = 'updateBundleData',
   FallbackUpdateBundleData = 'fallbackUpdateBundleData',
+  FailedOtaBundles = 'failedOtaBundles',
   NativeVersion = 'nativeVersion',
   NativeBuildNumber = 'nativeBuildNumber',
   AppInstanceMetaBackup = INSTANCE_META_BACKUP_KEY,
@@ -226,10 +227,16 @@ export type IDesktopStoreMap = {
   };
   [EDesktopStoreKeys.ASCFile]: string;
   [EDesktopStoreKeys.UpdateBuildNumber]: string;
+  [EDesktopStoreKeys.NativeVersion]: string;
   [EDesktopStoreKeys.NativeBuildNumber]: string;
   [EDesktopStoreKeys.AppInstanceMetaBackup]: IInstanceMetaBackup;
   [EDesktopStoreKeys.UpdateBundleData]: IDesktopStoreUpdateBundleData;
   [EDesktopStoreKeys.FallbackUpdateBundleData]: IDesktopStoreFallbackUpdateBundleData;
+  [EDesktopStoreKeys.FailedOtaBundles]: {
+    appVersion: string;
+    buildNumber: string;
+    bundleVersions: string[];
+  };
   // GPU Crash Statistics
   [EDesktopStoreKeys.GPUCrashCount]: number;
   [EDesktopStoreKeys.LastGPUCrashTime]: number;

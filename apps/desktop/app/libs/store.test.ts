@@ -10,7 +10,7 @@ import type { IDesktopApi } from '@onekeyhq/kit-bg/src/desktopApis/instance/IDes
 import { EDesktopStoreKeys } from '@onekeyhq/shared/types/desktop';
 
 jest.mock('electron', () => ({
-  app: { getPath: jest.fn(() => '/later-app-name') },
+  app: { getPath: jest.fn(() => '/later-app-name'), getVersion: () => '6.7.0' },
   safeStorage: { isEncryptionAvailable: jest.fn(() => false) },
 }));
 
@@ -27,6 +27,15 @@ jest.mock('electron-store', () => ({
     return {
       path: path.join(cwd ?? '/original-profile', `${name}.json`),
       data,
+      get store() {
+        return Object.fromEntries(data);
+      },
+      set store(value: Record<string, unknown>) {
+        data.clear();
+        for (const [key, entry] of Object.entries(value)) {
+          data.set(key, entry);
+        }
+      },
       get: jest.fn((key: string, defaultValue?: unknown) =>
         data.has(key) ? data.get(key) : defaultValue,
       ),
@@ -127,8 +136,7 @@ describe('desktop store file boundaries', () => {
     preferences.data.set(EDesktopStoreKeys.EncryptedData, {
       fixture: 'opaque-test-ciphertext',
     });
-    store.setNativeVersion('6.7.0');
-    store.setUpdateBundleData({
+    store.activateOtaBundle({
       appVersion: '6.7.0',
       bundleVersion: '2',
       signature: 'test-signature',
@@ -173,7 +181,7 @@ describe('desktop store file boundaries', () => {
     });
     expect(store.getGPUCrashStats()).toEqual({ count: 0, lastCrashTime: 0 });
     expect(store.getConsecutiveBootFailCount()).toBe(0);
-    expect(store.getUpdateBundleData()).toEqual({});
+    expect(store.getUpdateBundleData()).toBeUndefined();
     expect(preferences.get).not.toHaveBeenCalled();
   });
 

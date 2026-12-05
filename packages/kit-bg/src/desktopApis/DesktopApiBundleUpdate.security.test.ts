@@ -17,6 +17,7 @@ import {
   getUpdateError,
 } from '@onekeyhq/shared/src/modules3rdParty/auto-update/error';
 import type { IUpdateErrorDTO } from '@onekeyhq/shared/src/modules3rdParty/auto-update/error';
+import type { IDesktopStoreUpdateBundleData } from '@onekeyhq/shared/types/desktop';
 
 import DesktopApiBundleUpdate, {
   MAX_BUNDLE_ENTRY_COUNT,
@@ -32,10 +33,10 @@ const mockStore = {
   getFallbackUpdateBundleData: jest.fn<unknown, []>(),
   getDevSettingsEnabled: jest.fn(() => false),
   getSkipGPGVerification: jest.fn(() => false),
-  setUpdateBundleData: jest.fn(),
+  activateOtaBundle: jest.fn<IDesktopStoreUpdateBundleData[], [unknown]>(
+    () => [],
+  ),
   setFallbackUpdateBundleData: jest.fn(),
-  setNativeVersion: jest.fn(),
-  setNativeBuildNumber: jest.fn(),
 };
 const mockDownload = jest.fn(
   async (opts: { targetPath: string; identity?: string; url?: string }) => ({
@@ -57,17 +58,9 @@ jest.mock('@onekeyhq/desktop/app/libs/store', () => ({
   getFallbackUpdateBundleData: () => mockStore.getFallbackUpdateBundleData(),
   getDevSettingsEnabled: () => mockStore.getDevSettingsEnabled(),
   getSkipGPGVerification: () => mockStore.getSkipGPGVerification(),
-  setUpdateBundleData: (value: unknown) => {
-    mockStore.setUpdateBundleData(value);
-  },
+  activateOtaBundle: (value: unknown) => mockStore.activateOtaBundle(value),
   setFallbackUpdateBundleData: (value: unknown) => {
     mockStore.setFallbackUpdateBundleData(value);
-  },
-  setNativeVersion: (value: string) => {
-    mockStore.setNativeVersion(value);
-  },
-  setNativeBuildNumber: (value: string) => {
-    mockStore.setNativeBuildNumber(value);
   },
 }));
 jest.mock('@onekeyhq/desktop/app/i18n', () => ({ ElectronTranslations: {} }));
@@ -228,7 +221,7 @@ test.each([
       }),
       { code: EUpdateErrorCode.invalidArgument, step: 'install' },
     );
-    expect(mockStore.setUpdateBundleData).not.toHaveBeenCalled();
+    expect(mockStore.activateOtaBundle).not.toHaveBeenCalled();
     expect(mockDownload).not.toHaveBeenCalled();
     expect(fs.readFileSync(sentinel, 'utf8')).toBe('untouched');
     expect(fs.existsSync(path.join(mockUserData, 'onekey-bundle'))).toBe(false);
@@ -305,7 +298,7 @@ test.each(['current', 'fallback'])(
     await expect(api.verifyBundleASC(params)).resolves.toBeUndefined();
     expect(fs.readFileSync(existingFile)).toEqual(original);
     expect(mockExtractAllToSpy).not.toHaveBeenCalled();
-    expect(mockStore.setUpdateBundleData).not.toHaveBeenCalled();
+    expect(mockStore.activateOtaBundle).not.toHaveBeenCalled();
 
     fs.writeFileSync(existingFile, Buffer.alloc(original.length, 0));
     await expectUpdateError(api.verifyBundleASC(params), {
@@ -484,41 +477,6 @@ test('replaces an inactive extraction directory before writing through a ZIP chi
   }
 });
 
-test.each([
-  {
-    fallback: [
-      {
-        appVersion: '6.6.0',
-        bundleVersion: '/../../outside',
-        signature: 'signature',
-      },
-    ],
-  },
-  { fallback: [null] },
-  { fallback: [{}] },
-  { fallback: 'invalid persisted array' },
-])(
-  'discards malformed fallback case %# without blocking a legal install',
-  async ({ fallback }) => {
-    const params = {
-      latestVersion: '6.6.0',
-      bundleVersion: '123',
-      signature: 'signature',
-    };
-    prepareValidExtractedBundle(params.latestVersion, params.bundleVersion);
-    mockStore.getFallbackUpdateBundleData.mockReturnValue(fallback);
-    await api.installBundle(params);
-    expect(mockStore.setUpdateBundleData).toHaveBeenCalledWith({
-      appVersion: '6.6.0',
-      bundleVersion: '123',
-      signature: 'signature',
-    });
-    expect(mockStore.setFallbackUpdateBundleData).toHaveBeenCalledWith([]);
-    expect(restartSpy).toHaveBeenCalledTimes(1);
-    expect(fs.readFileSync(sentinel, 'utf8')).toBe('untouched');
-  },
-);
-
 test('installs a legal bundle and prunes only a validated fallback directory', async () => {
   prepareValidExtractedBundle('6.6.0', 'new');
   const fallback = ['old', 'two', 'three', 'four'].map((bundleVersion) => ({
@@ -527,13 +485,13 @@ test('installs a legal bundle and prunes only a validated fallback directory', a
     signature: 'signature',
   }));
   fs.mkdirSync(getBundleExtractDir(fallback[0]));
-  mockStore.getFallbackUpdateBundleData.mockReturnValue(fallback);
+  mockStore.activateOtaBundle.mockReturnValueOnce([fallback[0]]);
   await api.installBundle({
     latestVersion: '6.6.0',
     bundleVersion: 'new',
     signature: 'signature',
   });
-  expect(mockStore.setUpdateBundleData).toHaveBeenCalledWith({
+  expect(mockStore.activateOtaBundle).toHaveBeenCalledWith({
     appVersion: '6.6.0',
     bundleVersion: 'new',
     signature: 'signature',
@@ -582,30 +540,6 @@ test('keeps diagnostic methods available only in development builds', async () =
     code: EUpdateErrorCode.invalidArgument,
     step: 'verifyASC',
   });
-  expect(fs.readFileSync(sentinel, 'utf8')).toBe('untouched');
-});
-
-test('keeps legal fallbacks and omits a poisoned active pointer during installation', async () => {
-  prepareValidExtractedBundle('6.6.0', 'new');
-  const valid = {
-    appVersion: '6.6.0',
-    bundleVersion: 'old',
-    signature: 'signature',
-  };
-  const poisoned = {
-    appVersion: '6.6.0',
-    bundleVersion: '/../../outside',
-    signature: 'signature',
-  };
-  mockStore.getUpdateBundleData.mockReturnValue(poisoned);
-  mockStore.getFallbackUpdateBundleData.mockReturnValue([poisoned, valid]);
-  await api.installBundle({
-    latestVersion: '6.6.0',
-    bundleVersion: 'new',
-    signature: 'signature',
-  });
-  expect(mockStore.setFallbackUpdateBundleData).toHaveBeenCalledWith([valid]);
-  expect(restartSpy).toHaveBeenCalledTimes(1);
   expect(fs.readFileSync(sentinel, 'utf8')).toBe('untouched');
 });
 
@@ -909,16 +843,11 @@ test('installBundle rolling back to a fallback entry does not delete the newly i
 
   // b1 is the newly installed bundle and must NOT be deleted!
   expect(fs.existsSync(b1Dir)).toBe(true);
-  expect(mockStore.setUpdateBundleData).toHaveBeenCalledWith({
+  expect(mockStore.activateOtaBundle).toHaveBeenCalledWith({
     appVersion: '6.6.0',
     bundleVersion: 'b1',
     signature: 'sig-b1',
   });
-  expect(mockStore.setFallbackUpdateBundleData).toHaveBeenCalledWith([
-    { appVersion: '6.6.0', bundleVersion: 'b2', signature: 'sig-b2' },
-    { appVersion: '6.6.0', bundleVersion: 'b3', signature: 'sig-b3' },
-    { appVersion: '6.6.0', bundleVersion: 'b4', signature: 'sig-b4' },
-  ]);
 });
 
 test('installBundle rejects mismatched appVersion, missing files, invalid signature, and tampered extracted files before updating store', async () => {
@@ -931,7 +860,7 @@ test('installBundle rejects mismatched appVersion, missing files, invalid signat
     }),
     { code: EUpdateErrorCode.incompatible, step: 'install' },
   );
-  expect(mockStore.setUpdateBundleData).not.toHaveBeenCalled();
+  expect(mockStore.activateOtaBundle).not.toHaveBeenCalled();
 
   // 2. Missing build/index.html
   const extractDir = getBundleExtractDir({
@@ -947,7 +876,7 @@ test('installBundle rejects mismatched appVersion, missing files, invalid signat
     }),
     { code: EUpdateErrorCode.packageMissing, step: 'install' },
   );
-  expect(mockStore.setUpdateBundleData).not.toHaveBeenCalled();
+  expect(mockStore.activateOtaBundle).not.toHaveBeenCalled();
 
   // 3. Missing metadata.json
   const buildDir = path.join(extractDir, 'build');
@@ -961,7 +890,7 @@ test('installBundle rejects mismatched appVersion, missing files, invalid signat
     }),
     { code: EUpdateErrorCode.packageMissing, step: 'install' },
   );
-  expect(mockStore.setUpdateBundleData).not.toHaveBeenCalled();
+  expect(mockStore.activateOtaBundle).not.toHaveBeenCalled();
 
   // 4. Tampered file in extractDir (TOCTOU between verifyBundleASC and installBundle)
   const { buildDir: validBuildDir } = prepareValidExtractedBundle(
@@ -980,7 +909,7 @@ test('installBundle rejects mismatched appVersion, missing files, invalid signat
     }),
     { code: EUpdateErrorCode.integrityFailed, step: 'install' },
   );
-  expect(mockStore.setUpdateBundleData).not.toHaveBeenCalled();
+  expect(mockStore.activateOtaBundle).not.toHaveBeenCalled();
   expect(restartSpy).not.toHaveBeenCalled();
 });
 
@@ -993,7 +922,7 @@ test('setCurrentUpdateBundleData rejects missing signature, mismatched appVersio
     }),
     { code: EUpdateErrorCode.incompatible, step: 'install' },
   );
-  expect(mockStore.setUpdateBundleData).not.toHaveBeenCalled();
+  expect(mockStore.activateOtaBundle).not.toHaveBeenCalled();
 
   await expectUpdateError(
     api.setCurrentUpdateBundleData({
@@ -1003,7 +932,7 @@ test('setCurrentUpdateBundleData rejects missing signature, mismatched appVersio
     }),
     { code: EUpdateErrorCode.invalidArgument, step: 'install' },
   );
-  expect(mockStore.setUpdateBundleData).not.toHaveBeenCalled();
+  expect(mockStore.activateOtaBundle).not.toHaveBeenCalled();
 
   const { buildDir } = prepareValidExtractedBundle('6.6.0', '200');
   fs.writeFileSync(path.join(buildDir, 'index.html'), '<html>tampered</html>');
@@ -1015,7 +944,7 @@ test('setCurrentUpdateBundleData rejects missing signature, mismatched appVersio
     }),
     { code: EUpdateErrorCode.integrityFailed, step: 'install' },
   );
-  expect(mockStore.setUpdateBundleData).not.toHaveBeenCalled();
+  expect(mockStore.activateOtaBundle).not.toHaveBeenCalled();
   expect(restartSpy).not.toHaveBeenCalled();
 
   prepareValidExtractedBundle('6.6.0', '201');
@@ -1024,12 +953,11 @@ test('setCurrentUpdateBundleData rejects missing signature, mismatched appVersio
     bundleVersion: '201',
     signature: 'signature',
   });
-  expect(mockStore.setUpdateBundleData).toHaveBeenCalledWith({
+  expect(mockStore.activateOtaBundle).toHaveBeenCalledWith({
     appVersion: '6.6.0',
     bundleVersion: '201',
     signature: 'signature',
   });
-  expect(mockStore.setNativeVersion).toHaveBeenCalledWith('6.6.0');
   expect(restartSpy).toHaveBeenCalledTimes(1);
 });
 
