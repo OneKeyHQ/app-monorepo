@@ -170,6 +170,9 @@ private func initializeNativeSentry() {
     options.environment = "production"
 #endif
     options.maxBreadcrumbs = 100
+    // JS already records the app's requests with search text redacted; the
+    // native network breadcrumbs keep the raw query string.
+    options.enableNetworkBreadcrumbs = false
     options.maxCacheItems = 60
     options.enableAppHangTracking = true
     options.appHangTimeoutInterval = 5.0
