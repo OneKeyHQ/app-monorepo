@@ -36,6 +36,7 @@ export function createRenderProcessGoneHandler(params: {
   isBleQuitStarted: () => boolean;
   isSoftRestarting: () => boolean;
   setAppReady: (ready: boolean) => void;
+  onReloadLimitReached: (browserWindow: BrowserWindow) => void;
 }): (event: unknown, details: IRenderProcessGoneDetails) => void {
   return (_event, details) => {
     if (
@@ -56,19 +57,19 @@ export function createRenderProcessGoneHandler(params: {
       exitCode: details.exitCode,
       recentReloads: params.state.reloadTimestamps.length,
     };
-    if (
+    const reloadLimitReached =
       params.state.reloadTimestamps.length >=
-      MAIN_RENDERER_MAX_RELOADS_IN_WINDOW
-    ) {
+      MAIN_RENDERER_MAX_RELOADS_IN_WINDOW;
+    if (reloadLimitReached) {
       logger.error(
-        '[RendererRecovery] main renderer keeps crashing, not reloading',
+        '[RendererRecovery] main renderer reload limit reached',
         logData,
       );
-      return;
+    } else {
+      params.state.reloadTimestamps.push(now);
+      logger.warn('[RendererRecovery] main renderer gone, reloading', logData);
     }
-    params.state.reloadTimestamps.push(now);
-    logger.warn('[RendererRecovery] main renderer gone, reloading', logData);
-    // Start the reload after Electron finishes dispatching this event.
+    // Change windows or start navigation after Electron dispatches the event.
     setImmediate(() => {
       const safelyBrowserWindow = params.getSafelyBrowserWindow();
       if (
@@ -79,8 +80,12 @@ export function createRenderProcessGoneHandler(params: {
       ) {
         return;
       }
-      // Deep links received while the page reboots wait for dom-ready.
       params.setAppReady(false);
+      if (reloadLimitReached) {
+        params.onReloadLimitReached(safelyBrowserWindow);
+        return;
+      }
+      // Deep links received while the page reboots wait for dom-ready.
       void safelyBrowserWindow.loadURL(params.getAppShellUrl());
     });
   };
