@@ -5,6 +5,7 @@ import { colorTokens } from '@tamagui/themes';
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 import {
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -53,6 +54,7 @@ import { useTradingPrice } from '../../hooks/useTradingPrice';
 import {
   ORDER_BOOK_SIDE_RATIO_GAP,
   ORDER_BOOK_SIDE_RATIO_RESERVED_HEIGHT,
+  ORDER_BOOK_SUMMARY_HEIGHT,
   getVerticalOrderBookLayout,
 } from '../../layouts/perpLayoutUtils';
 import {
@@ -533,7 +535,7 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   sideRatioContainerSummary: {
-    height: 28,
+    height: ORDER_BOOK_SUMMARY_HEIGHT,
     gap: 8,
     marginTop: 0,
     paddingHorizontal: 0,
@@ -2741,6 +2743,8 @@ export function OrderBookMobile({
   });
   const visibleLevelsPerSide =
     displayMode === 'both' ? maxLevelsPerSide : maxLevelsPerSide * 2;
+  const ladderHeight =
+    maxLevelsPerSide * 2 * MOBILE_ROW_HEIGHT + MOBILE_SPREAD_ROW_HEIGHT;
   const aggregatedBook = useAggregatedBook(
     variant,
     bids,
@@ -2941,9 +2945,9 @@ export function OrderBookMobile({
         style={[
           styles.relativeContainer,
           {
-            height:
-              maxLevelsPerSide * 2 * MOBILE_ROW_HEIGHT +
-              MOBILE_SPREAD_ROW_HEIGHT,
+            height: ladderHeight,
+            // Web flex layout can shrink the body while its rows stay fixed.
+            minHeight: Platform.select({ web: ladderHeight }),
           },
         ]}
       >

@@ -191,7 +191,7 @@
     "react-native-quick-crypto": "^1.1.3",
     "react-native-reanimated": "4.7.1",
     "react-native-safe-area-context": "~5.10.1",
-    "react-native-screens": "~4.30.0",
+    "react-native-screens": "4.30.1",
     "react-native-svg": "15.16.0",
     "react-native-svg-transformer": "^1.5.3",
     "react-native-tcp-socket": "npm:@onekeyfe/react-native-tcp-socket@6.9.0-2",
