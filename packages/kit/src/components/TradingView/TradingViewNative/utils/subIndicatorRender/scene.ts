@@ -6,6 +6,7 @@ import {
   TRADING_VIEW_NATIVE_PRICE_AXIS_MIN_TICK_SPACING,
   TRADING_VIEW_NATIVE_PRICE_AXIS_TEXT_BASELINE_OFFSET,
 } from '../../chartConstants';
+import { isTradingViewNativeUnloadedBar } from '../chartCompare';
 import { appendLegendBadgeCommands } from '../chartLegend';
 import { getTradingViewNativePriceAtProgress } from '../priceScale';
 
@@ -17,6 +18,7 @@ import {
 } from './coordinates';
 import { getTradingViewNativeSubIndicatorPaneLayoutAtY } from './layout';
 import { getTradingViewNativeSubIndicatorLegendLayouts } from './legend';
+import { TRADING_VIEW_NATIVE_COMPARE_PANE_INDICATOR } from './types';
 
 import type { ITradingViewNativeSubIndicatorPaneLayout } from './layout';
 import type {
@@ -236,12 +238,28 @@ function appendLineSeriesCommands({
   let linePoints: { x: number; y: number }[] = [];
   let linePaintId: string | null = null;
   const appendLine = () => {
+    const [point] = linePoints;
     if (linePoints.length > 1 && linePaintId) {
       commands.push({
         customPaintId: linePaintId,
         kind: 'polyline',
         paint: 'axisText',
         points: linePoints,
+      });
+    } else if (
+      point &&
+      linePaintId &&
+      layout.pane.indicator === TRADING_VIEW_NATIVE_COMPARE_PANE_INDICATOR
+    ) {
+      // A compared symbol's lone point, e.g. its live candle after a stretch
+      // not loaded; the legend paint is the fill version of the line's.
+      commands.push({
+        customPaintId: `${linePaintId}:legend`,
+        cx: point.x,
+        cy: point.y,
+        kind: 'circle',
+        paint: 'axisText',
+        radius: Math.max(series.style.lineWidth, 1),
       });
     }
     linePoints = [];
@@ -269,7 +287,10 @@ function appendLineSeriesCommands({
       }
       linePaintId = pointPaintId;
       linePoints.push(point);
-    } else if (!series.style.joinPoints) {
+    } else if (
+      !series.style.joinPoints ||
+      isTradingViewNativeUnloadedBar(series.unloadedBars, index)
+    ) {
       appendLine();
     }
   }

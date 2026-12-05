@@ -178,6 +178,83 @@ describe('TradingViewNative compare scene', () => {
   it('reads a value from the bar or the last one before it', () => {
     expect(getTradingViewNativeCompareValueAt([1, null, null], 2)).toBe(1);
     expect(getTradingViewNativeCompareValueAt([null, 2], 0)).toBeNull();
+    // None on a bar the symbol has not loaded, nor carried across one.
+    const unloadedBars = [{ endIndex: 3, startIndex: 1 }];
+    expect(
+      getTradingViewNativeCompareValueAt(
+        [1, null, null, null],
+        2,
+        unloadedBars,
+      ),
+    ).toBeNull();
+    expect(
+      getTradingViewNativeCompareValueAt(
+        [1, null, null, null],
+        3,
+        unloadedBars,
+      ),
+    ).toBeNull();
+    expect(
+      getTradingViewNativeCompareValueAt([1, null, null, 4], 3, unloadedBars),
+    ).toBe(4);
+  });
+
+  it('breaks the lines over bars a symbol has not loaded', () => {
+    const unloadedBars = [{ endIndex: 4, startIndex: 2 }];
+    const symbol = {
+      color: '#3179F5',
+      key: 'btc',
+      mode: 'pane' as const,
+      source: {
+        coin: 'BTC',
+        environment: 'mainnet' as const,
+        kind: 'hyperliquid' as const,
+      },
+      symbol: 'BTCUSDC',
+    };
+    // Points of each line and dots, on the main chart and in the pane.
+    const draw = (values: (number | null)[], bars?: typeof unloadedBars) => {
+      const scene = buildScene({
+        compareSeries: [
+          compareSeries({ values, ...(bars ? { unloadedBars: bars } : {}) }),
+        ],
+        points: buildPoints(values.map((_, index) => 100 + index * 10)),
+        subIndicatorPanes: [
+          buildTradingViewNativeComparePane({
+            color: '#3179F5',
+            symbol,
+            title: 'BTCUSDC',
+            ...(bars ? { unloadedBars: bars } : {}),
+            values,
+          }),
+        ],
+      });
+      return (['chart.compare.eth', 'btc'] as const).map((id) =>
+        scene.commands.flatMap((command): (number | 'dot')[] => {
+          if (
+            command.kind === 'polyline' &&
+            command.customPaintId?.includes(id)
+          ) {
+            return [command.points.length];
+          }
+          return command.kind === 'circle' &&
+            command.customPaintId?.includes(id)
+            ? ['dot']
+            : [];
+        }),
+      );
+    };
+    // Across bars the symbol did not trade in, each line joins.
+    expect(draw([10, 11, null, null, 14, 15])).toEqual([[4], [4]]);
+    expect(draw([10, 11, null, null, 14, 15], unloadedBars)).toEqual([
+      [2, 2],
+      [2, 2],
+    ]);
+    // The first live candle after the stretch shows as a dot.
+    expect(draw([10, 11, null, null, 14], unloadedBars)).toEqual([
+      [2, 'dot'],
+      [2, 'dot'],
+    ]);
   });
 
   it('picks the label text color by the color behind it', () => {

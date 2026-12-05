@@ -33,6 +33,12 @@ export type ITradingViewNativeCompareSeriesStatus =
 export interface ITradingViewNativeCompareSeriesSnapshot {
   points: IMarketTokenKLineDataPoint[];
   status: ITradingViewNativeCompareSeriesStatus;
+  /**
+   * Stretches between the first and the last candle that no history read
+   * has covered, e.g. the time before live candles that went on while a
+   * reload failed: what the symbol did there is not known yet.
+   */
+  unloadedRanges: readonly ITimeRange[];
 }
 
 /** A stretch of the main series the compared symbol has to cover. */
@@ -231,7 +237,7 @@ export class TradingViewNativeCompareSeriesLoader {
   ): ITradingViewNativeCompareSeriesSnapshot {
     const state = this.intervals.get(interval);
     if (!state) {
-      return { points: [], status: 'idle' };
+      return { points: [], status: 'idle', unloadedRanges: [] };
     }
     let status: ITradingViewNativeCompareSeriesStatus = 'ready';
     if (state.latest === 'failed') {
@@ -239,7 +245,20 @@ export class TradingViewNativeCompareSeriesLoader {
     } else if (state.latest !== 'loaded') {
       status = 'loading';
     }
-    return { points: state.points, status };
+    const { covered, points } = state;
+    return {
+      points,
+      status,
+      unloadedRanges:
+        points.length > 1
+          ? getTradingViewNativeCompareMissingRanges(covered, {
+              // A feed can send a candle from before the time asked for, e.g.
+              // a sparse token's last one, and nothing between the two.
+              from: Math.max(points[0].t, covered[0]?.from ?? points[0].t),
+              to: points[points.length - 1].t,
+            })
+          : [],
+    };
   }
 
   /** Loads the interval's latest candles and the blocks the main series has. */
@@ -516,6 +535,12 @@ export class TradingViewNativeCompareSeriesLoader {
       }
       logTradingViewNativeDataError('compare latest history', error);
       state.latest = 'failed';
+      if (!state.points.length) {
+        // The live candles held back for this read are all there is.
+        state.points = normalizeKLinePoints(
+          Array.from(state.realtimeBuffer.values(), ({ point }) => point),
+        );
+      }
       this.emit();
     }
   }
@@ -653,7 +678,11 @@ export class TradingViewNativeCompareSeriesLoader {
       const oldest = Math.min(...state.realtimeBuffer.keys());
       state.realtimeBuffer.delete(oldest);
     }
-    if (state.latest !== 'loaded') {
+    // Only the first read, with no history yet, holds live candles back: it
+    // lays them over what it returns. Once there is history they go on at
+    // once, also while a reload is on its way or keeps failing, so the line
+    // follows the live feed; the stretch no read has covered stays unloaded.
+    if (!state.points.length && state.latest === 'loading') {
       return;
     }
     const { points } = mergeRealtimePoint(state.points, point);

@@ -17,6 +17,7 @@ import {
   getTradingViewNativePercentDecimals,
   getTradingViewNativePercentTicks,
   getTradingViewNativeScaledValueRange,
+  isTradingViewNativeUnloadedBar,
 } from './chartCompare';
 import {
   type ITradingViewNativeChartLayout,
@@ -44,6 +45,8 @@ import type {
 } from './chartViewport';
 
 export const COMPARE_TAG_HORIZONTAL_PADDING = 6;
+// A line's lone point, the size of an indicator line's lone point.
+const COMPARE_POINT_RADIUS = COMPARE_LINE_WIDTH;
 const COMPARE_LEGEND_BULLET = '●';
 // The web action buttons share the canvas row's hit region.
 const COMPARE_LEGEND_ROW_PADDING = 4;
@@ -270,8 +273,31 @@ export function appendTradingViewNativeCompareLineCommands({
     const linePaintId = getCompareLinePaintId(series.key);
     if (!series.hidden) {
       // One line through the bars the symbol has, across those it lacks, as
-      // TradingView joins a stock over the weekend of a crypto chart.
-      const linePoints: { x: number; y: number }[] = [];
+      // TradingView joins a stock over the weekend of a crypto chart; only
+      // bars it has not loaded break it.
+      let linePoints: { x: number; y: number }[] = [];
+      const appendLine = () => {
+        const [point] = linePoints;
+        if (linePoints.length > 1) {
+          commands.push({
+            customPaintId: linePaintId,
+            kind: 'polyline',
+            paint: 'lineStroke',
+            points: linePoints,
+          });
+        } else if (point) {
+          // A lone point, e.g. the live candle after a stretch not loaded.
+          commands.push({
+            customPaintId: getCompareFillPaintId(series.key),
+            cx: point.x,
+            cy: point.y,
+            kind: 'circle',
+            paint: 'lineStroke',
+            radius: COMPARE_POINT_RADIUS,
+          });
+        }
+        linePoints = [];
+      };
       let firstIndex = startIndex;
       while (
         firstIndex > 0 &&
@@ -300,24 +326,23 @@ export function appendTradingViewNativeCompareLineCommands({
           if (y !== null && Number.isFinite(y)) {
             linePoints.push({ x: getPointX(index), y });
           }
+        } else if (isTradingViewNativeUnloadedBar(series.unloadedBars, index)) {
+          appendLine();
         }
       }
-      if (linePoints.length > 1) {
-        commands.push({
-          customPaintId: linePaintId,
-          kind: 'polyline',
-          paint: 'lineStroke',
-          points: linePoints,
-        });
-      }
+      appendLine();
     }
   }
 }
 
-/** The value a symbol shows for a bar: its own, or the last one before it. */
+/**
+ * The value a symbol shows for a bar: its own, or the last one before it,
+ * none for a bar it has not loaded.
+ */
 export function getTradingViewNativeCompareValueAt(
   values: readonly (number | null)[],
   index: number,
+  unloadedBars?: ITradingViewNativeCompareRenderSeries['unloadedBars'],
 ) {
   'worklet';
 
@@ -326,6 +351,9 @@ export function getTradingViewNativeCompareValueAt(
     current >= 0;
     current -= 1
   ) {
+    if (isTradingViewNativeUnloadedBar(unloadedBars, current)) {
+      return null;
+    }
     const value = values[current];
     if (value !== null && value !== undefined && Number.isFinite(value)) {
       return value;
@@ -381,13 +409,18 @@ export function appendTradingViewNativeCompareLegendCommands({
 
   const hitRegions: ITradingViewNativeCompareLegendHitRegion[] = [];
   const rows = prepared.series.map((series) => {
-    const value = getTradingViewNativeCompareValueAt(series.values, pointIndex);
+    const value = getTradingViewNativeCompareValueAt(
+      series.values,
+      pointIndex,
+      series.unloadedBars,
+    );
     let valueText = formatCompareValue(series, value, false);
     if (series.mode === 'priceScale' && value !== null) {
       // Its own price with the change from the bar before, as the main row.
       const previous = getTradingViewNativeCompareValueAt(
         series.values,
         pointIndex - 1,
+        series.unloadedBars,
       );
       valueText = `${valueText} ${formatTradingViewNativePriceChange({
         close: value,
@@ -807,6 +840,7 @@ export function appendTradingViewNativeCompareAxisCommands({
       : getTradingViewNativeCompareValueAt(
           series.values,
           visiblePointRange.endIndex - 1,
+          series.unloadedBars,
         );
     const y =
       value === null
