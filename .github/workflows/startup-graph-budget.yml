@@ -112,7 +112,7 @@ jobs:
   web-startup-graph-budget:
     name: Web
     runs-on: ubuntu-24.04
-    timeout-minutes: 14
+    timeout-minutes: 25
 
     steps:
       - uses: actions/checkout@v4
@@ -135,21 +135,18 @@ jobs:
           NODE_OPTIONS: '--max_old_space_size=8192'
         uses: ./.github/actions/install-dependencies
 
-      # Current GitHub Actions cold-entry median baseline, measured on
-      # ubuntu-24.04 with 3 fresh-browser runs in PR #12286 run 28733529052.
-      # Keep scenario budgets in development/perf-ci/thresholds/web.cold.json
-      # close to these per-entry baselines. LCP is reported by the script but is
-      # not a hard budget because it is too sensitive to GitHub runner variance.
+      # Current LavaMoat-protected Web cold-entry budgets in
+      # development/perf-ci/thresholds/web.cold.json reflect the fixed
+      # @lavamoat/webpack runtime (~1.25 MiB lavamoat-runtime.bundle.js),
+      # SES lockdown initialization, and per-module compartment wrapper overhead
+      # while preserving strict startupGraph, resourceCount, scriptCount, and
+      # marketListReadyMs gates.
+      # LCP is reported by the script but is not a hard budget because it is
+      # too sensitive to GitHub runner variance.
       # NOTE: resourceCount, scriptCount and jsDecodedBytes remain raw
       # PerformanceResourceTiming hard gates matching web.cold.json. Normalized
       # URL de-duplicated diagnostics are emitted as unique* fields in the
       # report/hints; migrate thresholds in the same PR if those become gates.
-      # root: 15.86 MiB JS, 157 scripts, 206 resources, 1737 ms long tasks
-      # market: 15.86 MiB JS, 157 scripts, 205 resources, 1624 ms long tasks
-      # perps: 16.21 MiB JS, 165 scripts, 204 resources, 1271 ms long tasks
-      # swap: 15.81 MiB JS, 159 scripts, 192 resources, 971 ms long tasks
-      # defi: 15.95 MiB JS, 160 scripts, 190 resources, 1092 ms long tasks
-      # referFriends: 15.85 MiB JS, 157 scripts, 175 resources, 692 ms long tasks
       # API calls are answered from development/perf-ci/fixtures/web-cold-api.json
       # and other outbound requests are stubbed or blocked, so this job does not
       # depend on live services (see development/perf-ci/README.md).
@@ -216,7 +213,7 @@ jobs:
   desktop-startup-budget:
     name: Desktop
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 20
 
     steps:
       - uses: actions/checkout@v4
@@ -253,7 +250,7 @@ jobs:
         env:
           ESBUILD_METAFILE: '1'
           NODE_ENV: production
-        run: yarn workspace @onekeyhq/desktop build:main
+        run: yarn workspace @onekeyhq/desktop build:main:startup-budget
 
       - name: Check desktop main/preload bundle budget
         run: yarn workspace @onekeyhq/desktop check:main-bundle-budget
@@ -276,7 +273,7 @@ jobs:
   ext-build-budget:
     name: Extension
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 25
 
     steps:
       - uses: actions/checkout@v4

@@ -101,6 +101,13 @@ const init = (times = 0) => {
       } else {
         printMessageToBody('web-embed init failed! encoded key is empty');
       }
+    })
+    .catch((error: unknown) => {
+      defaultLogger.app.webembed.webEmbedWebViewLoadEvent({
+        event: 'initRequestFailed',
+        error: error instanceof Error ? error.message : String(error),
+      });
+      printMessageToBody('web-embed init failed! request error');
     });
 };
 
