@@ -33,6 +33,9 @@ const MARKET_WS_INTERVAL_SECONDS = 15 * 60;
 const MARKET_CONTRACT_HISTORY_PAGE_SIZE = 299;
 const MARKET_NATIVE_HISTORY_PAGE_SIZE = 200;
 const MARKET_HISTORY_REQUEST_CANDLE_COUNT = 2000;
+// A chart without the websocket feed reloads its latest candles on this
+// timer; one refresh is one request. Same pace as the Asset provider.
+const MARKET_HISTORY_REFRESH_INTERVAL = 30_000;
 const MARKET_HISTORY_SOURCE_CACHE_MAX_SIZE = 100;
 
 // This main-runtime cache survives chart remounts and resets with the UI runtime.
@@ -105,6 +108,7 @@ export function createTradingViewNativeMarketDataProvider({
         ? fallbackHistoryProvider.hasMoreHistory(page)
         : !primaryHistoryUnavailable &&
           page.receivedPointCount >= marketHistoryPageSize,
+    historyRefreshInterval: MARKET_HISTORY_REFRESH_INTERVAL,
     isReady: canUseMarketHistory || Boolean(normalizedFallbackCoinGeckoId),
     key: getTradingViewNativeSourceKey(source),
     realtimeInterval: '15',
