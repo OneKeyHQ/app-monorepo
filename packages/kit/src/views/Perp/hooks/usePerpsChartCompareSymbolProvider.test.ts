@@ -9,15 +9,17 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { usePerpsChartCompareSymbolProvider } from './usePerpsChartCompareSymbolProvider';
 
 const mockGetPerpChartTokenItems = jest.fn<unknown, unknown[]>();
+const mockLoadPerpChartTokenUniverse = jest.fn(async (_options: unknown) => ({
+  perpsByDex: [],
+  spot: [],
+  spotAssetCtxs: {},
+}));
 
 jest.mock('../components/TokenSelector/PerpChartTokenSelector', () => ({
   getPerpChartTokenItems: (...args: unknown[]) =>
     mockGetPerpChartTokenItems(...args),
-  loadPerpChartTokenUniverse: async () => ({
-    perpsByDex: [],
-    spot: [],
-    spotAssetCtxs: {},
-  }),
+  loadPerpChartTokenUniverse: (options: unknown) =>
+    mockLoadPerpChartTokenUniverse(options),
 }));
 jest.mock('@onekeyhq/kit/src/components/TradingView/TradingViewNative', () => ({
   getTradingViewNativeSourceKey: ({ coin }: { coin: string }) =>
@@ -83,4 +85,13 @@ it('gives each symbol its market price precision and searches one category', asy
   expect(mockGetPerpChartTokenItems).toHaveBeenLastCalledWith(
     expect.objectContaining({ onlyMode: undefined, query: 'hype' }),
   );
+});
+
+it('lists spot pairs by volumes at most a minute old as the dialog opens', async () => {
+  mockGetPerpChartTokenItems.mockReturnValue([]);
+  const { result } = renderHook(() => usePerpsChartCompareSymbolProvider(true));
+  await result.current?.getDefaultSymbols('spot');
+  expect(mockLoadPerpChartTokenUniverse).toHaveBeenLastCalledWith({
+    spotVolumeMaxAgeMs: 60_000,
+  });
 });

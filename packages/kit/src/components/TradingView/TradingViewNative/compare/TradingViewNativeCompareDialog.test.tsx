@@ -401,6 +401,38 @@ it('groups added symbols by market and drops the section after its last removal'
   }
 });
 
+it('keeps an added symbol the provider no longer lists under Added in All', async () => {
+  // E.g. a spot pair compared before it fell under the host's volume rule.
+  const kept = { ...candidate('@310'), symbol: 'KITE/USDC' };
+  const onRemove = jest.fn();
+  showTradingViewNativeCompareDialog({
+    mainSourceKey: 'main',
+    maxSymbols: 6,
+    onAdd: jest.fn(),
+    onRemove,
+    provider: {
+      getDefaultSymbols: async () => [candidate('ETH')],
+      searchSymbols: async () => [],
+    },
+    symbols: [{ ...kept, mode: 'percent', color: 'blue' }],
+    title: 'Compare',
+  });
+  await act(async () => {
+    render(<>{mockDialogContent}</>);
+  });
+  const entries = Array.from(screen.getByTestId('results').children);
+  expect(entries.map((entry) => entry.textContent)).toEqual([
+    'added',
+    'KITE/USDC',
+    'global.all',
+    'ETHUSDC',
+  ]);
+  fireEvent.click(
+    screen.getByTestId(`trading-view-native-compare-remove-${kept.key}`),
+  );
+  expect(onRemove).toHaveBeenCalledWith(kept.key);
+});
+
 it('lists every ticker under All, including popular and already added symbols', async () => {
   const items = Array.from({ length: 60 }, (_, n) => candidate(`T${n}`));
   const spot = { ...candidate('@17'), symbol: 'SOL/USDC', categoryId: 'spot' };

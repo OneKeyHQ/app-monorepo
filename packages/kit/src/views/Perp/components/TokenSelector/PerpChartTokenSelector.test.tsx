@@ -14,6 +14,7 @@ import type {
 import {
   PerpChartTokenSelector,
   getPerpChartTokenItems,
+  loadPerpChartTokenUniverse,
 } from './PerpChartTokenSelector';
 
 import type { IPerpChartTokenUniverse } from './PerpChartTokenSelector';
@@ -42,6 +43,11 @@ const mockPickerUniverse = {
 const mockPickerCtxs = [
   Array.from({ length: 60 }, (_, index) => ({ dayNtlVlm: String(60 - index) })),
 ];
+// The volumes the page holds, and newer ones the background fetches.
+const mockCachedSpotCtxs = { '@1': { markPx: '1', dayNtlVlm: '10' } };
+const mockGetRecentSpotAssetCtxsMap = jest.fn(async (_params: unknown) => ({
+  '@1': { markPx: '1', dayNtlVlm: '1500' },
+}));
 
 jest.mock('@onekeyhq/components', () => {
   const { useImperativeHandle } =
@@ -112,7 +118,15 @@ jest.mock('@onekeyhq/components', () => {
 });
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
-  default: {},
+  default: {
+    serviceHyperliquid: {
+      getTradingUniverse: async () => ({ universesByDex: [] }),
+      getSpotMeta: async () => ({ tokens: [], universes: [] }),
+      getTokenSearchAliases: async () => undefined,
+      getRecentSpotAssetCtxsMap: (params: unknown) =>
+        mockGetRecentSpotAssetCtxsMap(params),
+    },
+  },
 }));
 jest.mock('@onekeyhq/kit/src/components/Token', () => ({ Token: () => null }));
 jest.mock('@onekeyhq/kit/src/hooks/useListenTabFocusState', () => ({
@@ -129,6 +143,7 @@ jest.mock('@onekeyhq/kit/src/views/Market/components/PerpsBadges', () => ({
   PerpDexBadge: () => null,
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  spotAssetCtxsMapAtom: { get: async () => mockCachedSpotCtxs },
   usePerpTokenFavoritesPersistAtom: () => [{ favorites: [] }],
   useSpotTokenFavoritesPersistAtom: () => [{ favorites: [] }],
   usePerpsFavoritesOrderPersistAtom: () => [{ sequence: [] }],
@@ -364,6 +379,23 @@ it('carries the size decimals that set the price precision', () => {
   ]);
 });
 
+it('reads the spot volumes the page holds, or ones at most a given age', async () => {
+  // The split-view picker.
+  await expect(loadPerpChartTokenUniverse()).resolves.toMatchObject({
+    spotAssetCtxs: mockCachedSpotCtxs,
+  });
+  expect(mockGetRecentSpotAssetCtxsMap).not.toHaveBeenCalled();
+  // The compare dialog.
+  await expect(
+    loadPerpChartTokenUniverse({ spotVolumeMaxAgeMs: 60_000 }),
+  ).resolves.toMatchObject({
+    spotAssetCtxs: { '@1': { dayNtlVlm: '1500' } },
+  });
+  expect(mockGetRecentSpotAssetCtxsMap).toHaveBeenCalledWith({
+    maxAgeMs: 60_000,
+  });
+});
+
 describe('picker', () => {
   // The panel is on T30, far down the default list.
   function openPicker() {
@@ -431,7 +463,9 @@ describe('picker', () => {
   });
 });
 
-it('includes long-tail perps and low-volume spot pairs in the complete compare catalog and search', () => {
+it('lists every perp but only the spot pairs the token selector offers in the compare catalog and search', () => {
+  // @1 and @2 trade under the selector's minimum, but @2 is a favorite;
+  // PURR trades above it.
   const catalog = {
     ...universe,
     perpsByDex: [
@@ -440,25 +474,39 @@ it('includes long-tail perps and low-volume spot pairs in the complete compare c
         perp('OLD', 65, true),
       ],
     ],
-    spotAssetCtxs: {
-      '@1': { markPx: '1', dayNtlVlm: '10' },
-      'PURR/USDC': { markPx: '1', dayNtlVlm: '2000' },
-    },
+    spot: [...universe.spot, spot('@2', 'HFUN')],
   };
-  const list = (query: string, onlyMode?: 'spot' | 'perp') =>
+  const spotAssetCtxs = {
+    '@1': { markPx: '1', dayNtlVlm: '10' },
+    'PURR/USDC': { markPx: '1', dayNtlVlm: '2000' },
+    '@2': { markPx: '1', dayNtlVlm: '5' },
+  };
+  const list = (
+    query: string,
+    onlyMode?: 'spot' | 'perp',
+    ctxs: IPerpChartTokenUniverse['spotAssetCtxs'] = spotAssetCtxs,
+  ) =>
     getPerpChartTokenItems({
-      universe: catalog,
+      universe: { ...catalog, spotAssetCtxs: ctxs },
       query,
       onlyMode,
       fullCatalog: true,
       assetCtxsByDex: [],
       perpFavorites: ['T64'],
-      spotFavorites: ['PURR/USDC'],
+      spotFavorites: ['@2'],
       favoritesOrder: [],
     }).map((item) => item.coin);
+  // The 65 listed perps, PURR and the favorite @2, past the picker's 50 rows.
   expect(new Set(list('')).size).toBe(67);
   expect(list('')).toHaveLength(67);
   expect(list('')).not.toContain('OLD');
+  expect(list('')).not.toContain('@1');
+  expect(list('', 'spot')).toEqual(['@2', 'PURR/USDC']);
   expect(list('usdc')).toHaveLength(67);
-  expect(list('solv', 'spot')).toEqual(['@1']);
+  expect(list('usdc')).not.toContain('@1');
+  expect(list('solv', 'spot')).toEqual([]);
+  expect(list('hfun', 'spot')).toEqual(['@2']);
+  // Every pair while no spot volume has arrived, as in the selector.
+  expect(list('', 'spot', {})).toEqual(['@2', '@1', 'PURR/USDC']);
+  expect(list('solv', 'spot', {})).toEqual(['@1']);
 });

@@ -19,6 +19,7 @@ import {
   isSpotInstrument,
   parseDexCoin,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
+import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import {
   MAX_DECIMALS_PERP,
   MAX_DECIMALS_SPOT,
@@ -34,6 +35,10 @@ import type {
   IPerpChartTokenItem,
   IPerpChartTokenUniverse,
 } from '../components/TokenSelector/PerpChartTokenSelector';
+
+// The spot volumes the dialog's lists follow. Nothing streams them while no
+// spot market is in view, so older ones are fetched again as it opens.
+const SPOT_VOLUME_MAX_AGE_MS = timerUtils.getTimeDurationMs({ minute: 1 });
 
 function getHyperliquidSource(coin: string): ITradingViewNativeSource {
   return { kind: 'hyperliquid', coin, environment: 'mainnet' };
@@ -110,7 +115,9 @@ export function usePerpsChartCompareSymbolProvider(
     const list = async (query: string, categoryId?: string) => {
       // Loaded again as the dialog opens, then kept for its queries.
       if (!query || !universeRef.current) {
-        universeRef.current = await loadPerpChartTokenUniverse();
+        universeRef.current = await loadPerpChartTokenUniverse({
+          spotVolumeMaxAgeMs: SPOT_VOLUME_MAX_AGE_MS,
+        });
       }
       const state = listStateRef.current;
       return getPerpChartTokenItems({

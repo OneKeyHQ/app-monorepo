@@ -135,7 +135,7 @@ function toSpotItem(universe: ISpotUniverse): IPerpChartTokenItem {
  * Without a query: the favorites in the favorites bar's order, then the perps
  * by 24h volume, as the token selector lists them. With one: the perps and
  * spot pairs it matches, those whose label starts with it first. Only the spot
- * pairs the token selector offers can match: those trading enough for its
+ * pairs the token selector offers are listed: those trading enough for its
  * spot list and the favorites, which it lists whatever they trade.
  */
 export function getPerpChartTokenItems({
@@ -157,7 +157,7 @@ export function getPerpChartTokenItems({
   favoritesOrder: ITokenSelectorFavoriteOrderEntry[];
   /** Only the perps or the spot pairs, picked before the list is cut. */
   onlyMode?: IPerpChartTokenItem['mode'];
-  /** The compare dialog also offers long-tail spot pairs and results beyond the picker cap. */
+  /** The compare dialog lists every row past the picker cap, and spot pairs with no mode picked. */
   fullCatalog?: boolean;
 }): IPerpChartTokenItem[] {
   const isListed = (item: IPerpChartTokenItem) =>
@@ -187,14 +187,11 @@ export function getPerpChartTokenItems({
     });
   if (search) {
     const aliasMatches = new Set(findTokensByAlias(search, universe.aliases));
-    const tradedSpot = fullCatalog ? undefined : new Set(getTradedSpot());
+    const tradedSpot = new Set(getTradedSpot());
     const favoriteSpot = new Set(spotFavorites);
     const spot = filterPerpTokenSelectorSpotItemsBySearch({
       items: universe.spot
-        .filter(
-          (pair) =>
-            !tradedSpot || tradedSpot.has(pair) || favoriteSpot.has(pair.name),
-        )
+        .filter((pair) => tradedSpot.has(pair) || favoriteSpot.has(pair.name))
         .map((spotUniverse) => ({ spotUniverse })),
       searchQuery: search,
       tokenSearchAliases: universe.aliases,
@@ -234,9 +231,8 @@ export function getPerpChartTokenItems({
     items.push(...perps.filter((item) => !favoritePerps.has(item.coin)));
   }
   if (onlyMode === 'spot' || (fullCatalog && !onlyMode)) {
-    const spot = fullCatalog ? universe.spot : getTradedSpot();
     items.push(
-      ...spot
+      ...getTradedSpot()
         .filter((pair) => !favoriteSpot.has(pair.name))
         .toSorted((a, b) => spotVolume(b) - spotVolume(a))
         .map(toSpotItem),
@@ -245,17 +241,29 @@ export function getPerpChartTokenItems({
   return fullCatalog ? items : items.slice(0, MAX_ITEMS);
 }
 
-// Already cached by the Perps page, so this resolves at once.
-export async function loadPerpChartTokenUniverse(): Promise<IPerpChartTokenUniverse> {
+/**
+ * Already cached by the Perps page, so this resolves at once, unless the spot
+ * volumes must be at most `spotVolumeMaxAgeMs` old and are not: they and the
+ * spot pairs are fetched again first.
+ */
+export async function loadPerpChartTokenUniverse({
+  spotVolumeMaxAgeMs,
+}: {
+  spotVolumeMaxAgeMs?: number;
+} = {}): Promise<IPerpChartTokenUniverse> {
   const { serviceHyperliquid } = backgroundApiProxy;
-  const [{ universesByDex }, { universes }, aliases, spotAssetCtxs] =
-    await Promise.all([
-      serviceHyperliquid.getTradingUniverse(),
-      serviceHyperliquid.getSpotMeta(),
-      serviceHyperliquid.getTokenSearchAliases(),
-      // As of this opening, so the results hold still as the volumes tick.
-      spotAssetCtxsMapAtom.get(),
-    ]);
+  // As of this opening, so the results hold still as the volumes tick.
+  const spotAssetCtxs =
+    spotVolumeMaxAgeMs === undefined
+      ? await spotAssetCtxsMapAtom.get()
+      : await serviceHyperliquid.getRecentSpotAssetCtxsMap({
+          maxAgeMs: spotVolumeMaxAgeMs,
+        });
+  const [{ universesByDex }, { universes }, aliases] = await Promise.all([
+    serviceHyperliquid.getTradingUniverse(),
+    serviceHyperliquid.getSpotMeta(),
+    serviceHyperliquid.getTokenSearchAliases(),
+  ]);
   return {
     perpsByDex: universesByDex,
     spot: universes,

@@ -74,7 +74,9 @@ import perpsUtils, {
   isHyperLiquidAbstractionModeEnabled,
   parseDexCoin,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
-import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
+import timerUtils, {
+  resolveBeforeTimeout,
+} from '@onekeyhq/shared/src/utils/timerUtils';
 import type { IApiClientResponse } from '@onekeyhq/shared/types/endpoint';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 import type { EHyperLiquidAbstractionMode } from '@onekeyhq/shared/types/hyperliquid';
@@ -289,6 +291,9 @@ const SPOT_TOTAL_USD_MISSING_PRICE_FALLBACK_DELAY_MS =
   timerUtils.getTimeDurationMs({
     seconds: 3,
   });
+const SPOT_CONTEXTS_REFRESH_TIMEOUT_MS = timerUtils.getTimeDurationMs({
+  seconds: 3,
+});
 const PERPS_ACTIVE_ASSET_CTX_DISPLAY_THROTTLE_MS = 500;
 
 let perpsActiveAssetCtxDisplayLastSetAt = 0;
@@ -841,6 +846,9 @@ export default class ServiceHyperliquid extends ServiceBase {
 
   // The price cache also holds mids, so track which marks came from contexts.
   private _spotContextPriceCoins = new Set<string>();
+
+  // When spot contexts last came in, from a snapshot or the subscription.
+  private _spotContextsReceivedAt = 0;
 
   private _spotPriceDirty = false;
 
@@ -2571,6 +2579,7 @@ export default class ServiceHyperliquid extends ServiceBase {
       }
     });
     Object.keys(map).forEach((coin) => this._spotContextPriceCoins.add(coin));
+    this._spotContextsReceivedAt = Date.now();
     this._flushSpotPrices(map);
     void this.recalculateSpotTotalUsd({ force: true });
   }
@@ -3296,6 +3305,34 @@ export default class ServiceHyperliquid extends ServiceBase {
   }
 
   private refreshSpotMetaPromise: Promise<void> | undefined = undefined;
+
+  /**
+   * The spot contexts, fetched again first when none came in within
+   * `maxAgeMs`: nothing streams them while no spot market is in view, so their
+   * 24h volumes can be as old as the page. The cached ones when the fetch
+   * fails or is slow.
+   */
+  @backgroundMethod()
+  async getRecentSpotAssetCtxsMap({
+    maxAgeMs,
+  }: {
+    maxAgeMs: number;
+  }): Promise<Record<string, ISpotAssetCtxEntry>> {
+    if (Date.now() - this._spotContextsReceivedAt > maxAgeMs) {
+      await resolveBeforeTimeout(
+        this.refreshSpotMeta().catch((error: unknown) => {
+          defaultLogger.app.error.log(
+            `Failed to refresh spot contexts: ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          );
+        }),
+        SPOT_CONTEXTS_REFRESH_TIMEOUT_MS,
+      );
+    }
+    // Not the atom, which takes up to a second to catch up.
+    return { ...this._spotPriceCache };
+  }
 
   private async _refreshSpotMeta() {
     const { infoClient } = hyperLiquidApiClients;
