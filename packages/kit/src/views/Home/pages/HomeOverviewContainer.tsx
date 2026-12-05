@@ -55,7 +55,7 @@ import {
   HERO_BALANCE_FIT_PROPS,
   useHeroBalanceRowFit,
 } from '../../../components/NumberSizeableTextWrapper/heroBalanceFit';
-import { showResourceDetailsDialog } from '../../../components/Resource';
+import { ResourceSummary } from '../../../components/Resource';
 import { useDebounce } from '../../../hooks/useDebounce';
 import {
   useAccountDeFiOverviewAtom,
@@ -114,17 +114,6 @@ function HomeOverviewContainer() {
     activeAccount;
   const localSecretEnvelopeCredentialId =
     getActiveWalletLocalSecretEnvelopeCredentialId(activeAccount);
-  const resourceDialogInstance = useRef<IDialogInstance | null>(null);
-  const handleResourceDetailsOnPress = useCallback(() => {
-    if (resourceDialogInstance.current) return;
-    resourceDialogInstance.current = showResourceDetailsDialog({
-      accountId: account?.id ?? '',
-      networkId: network?.id ?? '',
-      onClose: () => {
-        resourceDialogInstance.current = null;
-      },
-    });
-  }, [account?.id, network?.id]);
   const intl = useIntl();
 
   const [isRefreshingWorth, setIsRefreshingWorth] = useState(false);
@@ -1395,6 +1384,16 @@ function HomeOverviewContainer() {
           })}
         </Button>
       ) : undefined}
+      {vaultSettings?.hasResource &&
+      account?.id &&
+      network?.id &&
+      !network.isAllNetworks ? (
+        <ResourceSummary
+          key={`${account.id}-${network.id}`}
+          accountId={account.id}
+          networkId={network.id}
+        />
+      ) : null}
       {vaultSettings?.localWallet &&
       account?.id &&
       network?.id &&
@@ -1407,22 +1406,6 @@ function HomeOverviewContainer() {
           />
         </YStack>
       ) : null}
-      {isWalletNotBackedUp && vaultSettings?.hasResource ? (
-        <Button
-          testID="home-btn"
-          onPress={handleResourceDetailsOnPress}
-          variant="tertiary"
-          size="small"
-          iconAfter="InfoCircleOutline"
-          px="$1"
-          py="$0.5"
-          mx="$-1"
-        >
-          {intl.formatMessage({
-            id: vaultSettings.resourceKey,
-          })}
-        </Button>
-      ) : undefined}
     </YStack>
   );
 }
