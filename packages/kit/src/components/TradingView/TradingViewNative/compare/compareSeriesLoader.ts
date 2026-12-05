@@ -9,6 +9,7 @@ import {
   retryHistoryRequest,
 } from '../data/kLinePoints';
 import { createTradingViewNativeDataProvider } from '../data/providers/createTradingViewNativeDataProvider';
+import { isHyperliquidCalendarInterval } from '../data/providers/hyperliquid/hyperliquidCandleUtils';
 import { logTradingViewNativeDataError } from '../data/tradingViewNativeDataLogger';
 import { getTradingViewNativeKLineInterval } from '../data/tradingViewNativeIntervals';
 
@@ -73,6 +74,8 @@ interface IRealtimeState {
   failed: boolean;
   interval: ITradingViewNativeKLineInterval;
   lastPointAt: number;
+  // The interval streamed; candles of another one only give their close.
+  liveInterval: ITradingViewNativeKLineInterval;
   subscription: ITradingViewNativeRealtimeSubscription | null;
 }
 
@@ -176,6 +179,11 @@ export class TradingViewNativeCompareSeriesLoader {
   // through a websocket instance of its own, as the main series does.
   private readonly realtimeProvider: ITradingViewNativeDataProvider | null;
 
+  // Hyperliquid builds a live week or month from its days after reading the
+  // period's earlier days, so it stops while history reads fail. A compared
+  // symbol only needs the close, which the latest day's close is.
+  private readonly streamsDaysForCalendar: boolean;
+
   private readonly rateLimitRetries: ITradingViewNativeRateLimitRetries = {
     used: 0,
   };
@@ -215,6 +223,7 @@ export class TradingViewNativeCompareSeriesLoader {
     } else {
       this.realtimeProvider = null;
     }
+    this.streamsDaysForCalendar = source.kind === 'hyperliquid';
     compareSubscriberSequence += 1;
     this.subscriberId = `trading-view-native-compare-${compareSubscriberSequence}`;
   }
@@ -337,23 +346,29 @@ export class TradingViewNativeCompareSeriesLoader {
       return;
     }
     const abortController = new AbortController();
+    let liveInterval =
+      (realtimeProvider.realtimeInterval &&
+        getTradingViewNativeKLineInterval(realtimeProvider.realtimeInterval)) ||
+      interval;
+    if (
+      this.streamsDaysForCalendar &&
+      isHyperliquidCalendarInterval(interval.hyperliquidValue)
+    ) {
+      liveInterval = getTradingViewNativeKLineInterval('1D') ?? liveInterval;
+    }
     const realtime: IRealtimeState = {
       abortController,
       failed: false,
       interval,
       lastPointAt: Date.now(),
+      liveInterval,
       subscription: null,
     };
     this.realtime = realtime;
     void realtimeProvider
       .subscribeRealtime({
         getActiveInterval: () => interval,
-        interval:
-          (realtimeProvider.realtimeInterval &&
-            getTradingViewNativeKLineInterval(
-              realtimeProvider.realtimeInterval,
-            )) ||
-          interval,
+        interval: liveInterval,
         onPoint: (point) => this.handleRealtimePoint(realtime, point),
         rateLimitRetries: this.rateLimitRetries,
         signal: abortController.signal,
@@ -611,11 +626,10 @@ export class TradingViewNativeCompareSeriesLoader {
     }
     let point: IMarketTokenKLineDataPoint | undefined;
     if (isCandleUpdate(update)) {
-      // Candles of another interval (a provider's own live interval) are
-      // only good for their close.
-      const liveInterval = this.realtimeProvider?.realtimeInterval;
+      // Candles of another interval (a provider's own live interval, or the
+      // days of a Hyperliquid week or month) are only good for their close.
       point =
-        liveInterval === undefined || liveInterval === realtime.interval.value
+        realtime.liveInterval.value === realtime.interval.value
           ? update
           : undefined;
       if (!point) {
