@@ -518,6 +518,30 @@ function checkBuildToolPaths(context, installed) {
         resolution,
       ]),
   );
+  // Verify the wrapper resolved from the Desktop release entry, not just the
+  // esbuild locations recorded in the Yarn install inventory.
+  const desktopManifest = path.join(context.root, 'apps/desktop/package.json');
+  const desktopBuild = path.join(context.root, 'apps/desktop/scripts/build.js');
+  if (fs.existsSync(desktopManifest)) {
+    const version = readJson(desktopManifest).devDependencies?.esbuild;
+    const expected = `esbuild@npm:${version}`;
+    const desktopRequire = createRequire(desktopBuild);
+    const manifest = resolveOptional(desktopRequire, 'esbuild/package.json');
+    const entry = resolveOptional(desktopRequire, 'esbuild');
+    const directory = manifest && fs.realpathSync(path.dirname(manifest));
+    const relative =
+      directory && entry && path.relative(directory, fs.realpathSync(entry));
+    if (
+      !directory ||
+      reviewed.get(directory) !== expected ||
+      !relative ||
+      relative === '..' ||
+      relative.startsWith(`..${path.sep}`) ||
+      path.isAbsolute(relative)
+    ) {
+      fail('Desktop release esbuild does not resolve to its reviewed wrapper');
+    }
+  }
   for (const { directory, resolution } of installed.filter((entry) =>
     TOOL_WRAPPERS.test(entry.resolution),
   )) {

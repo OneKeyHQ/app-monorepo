@@ -850,7 +850,21 @@ test('install admission checks the published wrapper and the resolved dependency
     }),
   };
   fs.writeFileSync(path.join(project, 'node_modules/.yarn-state.yml'), '');
+  json(path.join(project, 'apps/desktop/package.json'), {
+    devDependencies: { esbuild: '0.27.2' },
+  });
   assert.equal(checker.checkInstalled(context).length, 2);
+  const originalState = context.parseSyml;
+  context.parseSyml = () => {
+    const state = originalState();
+    delete state[wrapper];
+    return state;
+  };
+  assert.throws(
+    () => checker.checkInstalled(context),
+    /Desktop release esbuild does not resolve to its reviewed wrapper/,
+  );
+  context.parseSyml = originalState;
   fs.writeFileSync(wrapperFile, 'changed wrapper fixture');
   assert.throws(
     () => checker.checkInstalled(context),
