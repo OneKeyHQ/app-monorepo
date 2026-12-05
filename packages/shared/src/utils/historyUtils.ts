@@ -14,6 +14,7 @@ import { ETranslations } from '../locale';
 import { TX_RISKY_LEVEL_SPAM } from '../walletConnect/constant';
 
 import { formatDate } from './dateUtils';
+import networkUtils from './networkUtils';
 
 import type { ICurrencyItem } from '../../types/currency';
 import type {
@@ -24,7 +25,7 @@ import type {
   IOnChainHistoryTxToken,
   IOnChainHistoryTxTransfer,
 } from '../../types/history';
-import type { IDecodedTxTransferInfo } from '../../types/tx';
+import type { IDecodedTx, IDecodedTxTransferInfo } from '../../types/tx';
 
 // usd
 const LOW_VALUE_RECEIVE_TX_THRESHOLD = 0.01;
@@ -682,4 +683,39 @@ export function getUtxoHistoryDisplayValue({
     return value;
   }
   return moved.toFixed();
+}
+
+export function getPrivateSendHistoryDisplaySends({
+  decodedTx,
+  sends,
+}: {
+  decodedTx: IDecodedTx;
+  sends: IDecodedTxTransferInfo[];
+}): IDecodedTxTransferInfo[] {
+  const [firstSend] = sends;
+  if (
+    !firstSend ||
+    !networkUtils.isBTCNetwork(decodedTx.networkId) ||
+    !decodedTx.isFinal ||
+    decodedTx.status !== EDecodedTxStatus.Confirmed ||
+    !sends.every((send) => send.isNative && send.isOwn)
+  ) {
+    return sends;
+  }
+
+  // Indexed BTC sends are per-address debits. The account net debit already
+  // excludes change and includes the network fee, which is shown separately.
+  const netDebit = new BigNumber(decodedTx.utxoNetAmount ?? '').abs();
+  const fee = new BigNumber(decodedTx.totalFeeInNative ?? '');
+  const payment = netDebit.minus(fee);
+  if (
+    !fee.isFinite() ||
+    fee.isNegative() ||
+    !payment.isFinite() ||
+    !payment.gt(0)
+  ) {
+    return sends;
+  }
+
+  return [{ ...firstSend, amount: payment.toFixed(), rawAmount: undefined }];
 }

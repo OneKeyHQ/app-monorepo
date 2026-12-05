@@ -3,9 +3,12 @@ import BigNumber from 'bignumber.js';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { EModalRoutes, EModalSwapRoutes } from '@onekeyhq/shared/src/routes';
 import type { IModalSwapParamList } from '@onekeyhq/shared/src/routes/swap';
+import { getPrivateSendHistoryDisplaySends } from '@onekeyhq/shared/src/utils/historyUtils';
+import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import {
   getSwapProviderOrderIdFromContext,
   isPrivateSendSwapHistoryItem,
+  matchesPrivateSendHistorySource,
 } from '@onekeyhq/shared/src/utils/swapHistoryUtils';
 import type { IAccountHistoryTx } from '@onekeyhq/shared/types/history';
 import { EOnChainHistoryTxType } from '@onekeyhq/shared/types/history';
@@ -235,11 +238,13 @@ function mergePrivateSendHistoryReplayFields({
   replayItem,
   shouldMergeReplayBaseInfo,
   isReplayFeeConfirmed,
+  shouldMergeReplayAmounts,
 }: {
   item: ISwapTxHistory;
   replayItem: ISwapTxHistory;
   shouldMergeReplayBaseInfo?: boolean;
   isReplayFeeConfirmed: boolean;
+  shouldMergeReplayAmounts: boolean;
 }) {
   const replayRocketXOrderId = getSwapProviderOrderIdFromContext(
     privateSendProvider,
@@ -257,10 +262,12 @@ function mergePrivateSendHistoryReplayFields({
   const currentDisplayTransfers = getPrivateSendDisplayTransfersFromCtx(
     item.ctx,
   );
-  const shouldMergeDisplayTransfers = shouldMergePrivateSendDisplayTransfers({
-    currentTransfers: currentDisplayTransfers,
-    replayTransfers: replayDisplayTransfers,
-  });
+  const shouldMergeDisplayTransfers =
+    shouldMergeReplayAmounts &&
+    shouldMergePrivateSendDisplayTransfers({
+      currentTransfers: currentDisplayTransfers,
+      replayTransfers: replayDisplayTransfers,
+    });
   const shouldMergeGasFeeInNative = shouldUsePrivateSendReplayFeeValue({
     currentValue: item.txInfo.gasFeeInNative,
     replayValue: replayItem.txInfo.gasFeeInNative,
@@ -329,6 +336,7 @@ function mergePrivateSendHistoryReplayFields({
 
   if (
     shouldMergeReplayBaseInfo &&
+    shouldMergeReplayAmounts &&
     (shouldMergePrivateSendReplayBaseInfo({
       item: nextItem,
       replayItem,
@@ -461,14 +469,11 @@ function isSamePrivateSendSwapToken({
   );
 }
 
-function getPrivateSendHistoryTransfers(historyTx: IAccountHistoryTx) {
+function getPrivateSendHistoryReceiveTransfers(historyTx: IAccountHistoryTx) {
   return historyTx.decodedTx.actions.reduce<IDecodedTxTransferInfo[]>(
     (result, action) => {
       if (action.assetTransfer) {
-        result.push(
-          ...action.assetTransfer.sends,
-          ...action.assetTransfer.receives,
-        );
+        result.push(...action.assetTransfer.receives);
       }
       return result;
     },
@@ -476,8 +481,8 @@ function getPrivateSendHistoryTransfers(historyTx: IAccountHistoryTx) {
   );
 }
 
-function getPrivateSendHistorySendTransfers(historyTx: IAccountHistoryTx) {
-  return historyTx.decodedTx.actions.reduce<IDecodedTxTransferInfo[]>(
+function getPrivateSendHistorySendData(historyTx: IAccountHistoryTx) {
+  const sends = historyTx.decodedTx.actions.reduce<IDecodedTxTransferInfo[]>(
     (result, action) => {
       if (action.assetTransfer) {
         result.push(...action.assetTransfer.sends);
@@ -486,6 +491,11 @@ function getPrivateSendHistorySendTransfers(historyTx: IAccountHistoryTx) {
     },
     [],
   );
+  const transfers = getPrivateSendHistoryDisplaySends({
+    decodedTx: historyTx.decodedTx,
+    sends,
+  });
+  return { transfers, hasIndexedBtcPayment: transfers !== sends };
 }
 
 function getPrivateSendCreateTokenAccountFee(historyTx: IAccountHistoryTx) {
@@ -569,7 +579,7 @@ function buildPrivateSendDisplayTransfers({
   network?: IPrivateSendHistoryNetwork;
   nativeTokenInfo?: IToken;
 }) {
-  const sendTransfers = getPrivateSendHistorySendTransfers(historyTx);
+  const { transfers: sendTransfers } = getPrivateSendHistorySendData(historyTx);
   const createTokenAccountFee = getPrivateSendCreateTokenAccountFee(historyTx);
   if (!createTokenAccountFee) {
     return sendTransfers;
@@ -602,11 +612,11 @@ function getPrivateSendHistoryTransfer(
   tokenInfo?: IPrivateSendKnownToken,
 ) {
   const privateSendPayload = getPrivateSendHistoryPayload(historyTx);
-  const sendTransfers = getPrivateSendHistorySendTransfers(historyTx);
-  const allTransfers = getPrivateSendHistoryTransfers(historyTx);
+  const { transfers: sendTransfers } = getPrivateSendHistorySendData(historyTx);
+  const receiveTransfers = getPrivateSendHistoryReceiveTransfers(historyTx);
   const findTransfer = (
     predicate: (transfer: IDecodedTxTransferInfo) => boolean,
-  ) => sendTransfers.find(predicate) ?? allTransfers.find(predicate);
+  ) => sendTransfers.find(predicate) ?? receiveTransfers.find(predicate);
 
   const payinAddress = privateSendPayload?.payinAddress;
   const payinTransfer = payinAddress
@@ -648,7 +658,7 @@ function getPrivateSendHistoryTransfer(
     }),
   );
 
-  return nativeTransfer ?? sendTransfers[0] ?? allTransfers[0];
+  return nativeTransfer ?? sendTransfers[0] ?? receiveTransfers[0];
 }
 
 function getPositivePriceValue(value?: number | string) {
@@ -859,7 +869,6 @@ function canFetchPrivateSendOrderDetail(item: ISwapTxHistory) {
 export async function maybeOpenPrivateSendHistoryDetail({
   historyTx,
   navigation,
-  accountId,
   accountAddress,
   network,
   tokenInfo,
@@ -867,24 +876,23 @@ export async function maybeOpenPrivateSendHistoryDetail({
 }: {
   historyTx: IAccountHistoryTx;
   navigation: IPrivateSendHistoryNavigation;
-  accountId: string;
   accountAddress?: string;
   network?: IPrivateSendHistoryNetwork;
   tokenInfo?: IToken;
   currencySymbol?: string;
 }) {
-  const txId = historyTx.decodedTx.txid;
+  const { txid: txId, accountId, networkId } = historyTx.decodedTx;
+  const source = { txId, accountId, networkId };
   let txHistoryItem: ISwapTxHistory | undefined;
-  if (txId) {
+  if (txId && accountId && networkId) {
     try {
-      txHistoryItem = await backgroundApiProxy.serviceSwap.getSwapHistoryByTxId(
-        { txId },
-      );
+      txHistoryItem =
+        await backgroundApiProxy.serviceSwap.getPrivateSendSwapHistory(source);
     } catch {
       txHistoryItem = undefined;
     }
   }
-  if (!isPrivateSendSwapHistoryItem(txHistoryItem)) {
+  if (!matchesPrivateSendHistorySource(txHistoryItem, source)) {
     txHistoryItem = undefined;
   }
   if (!isPrivateSendHistoryTx(historyTx) && !txHistoryItem) return false;
@@ -965,6 +973,10 @@ export async function maybeOpenPrivateSendHistoryDetail({
           item: txHistoryItem,
           replayItem: replayTxHistoryItem,
           shouldMergeReplayBaseInfo: !!resolvedTokenInfo,
+          shouldMergeReplayAmounts:
+            !historyTx.decodedTx.isFinal ||
+            !networkUtils.isBTCNetwork(networkId) ||
+            getPrivateSendHistorySendData(historyTx).hasIndexedBtcPayment,
           isReplayFeeConfirmed:
             historyTx.decodedTx.status === EDecodedTxStatus.Confirmed ||
             historyTx.decodedTx.status === EDecodedTxStatus.Failed,

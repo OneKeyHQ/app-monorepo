@@ -64,6 +64,23 @@ describe('swap amount units', () => {
     ).toBeUndefined();
   });
 
+  it('normalizes a trailing decimal only for XMR quotes', () => {
+    expect(
+      getSwapRawInputAmount(
+        '1.',
+        { decimals: 12, networkId: 'xmr--0' },
+        'down',
+      ),
+    ).toBe('1');
+    expect(
+      getSwapRawInputAmount(
+        '1.',
+        { decimals: 18, networkId: 'evm--1' },
+        'down',
+      ),
+    ).toBe('1.');
+  });
+
   it('retains display precision for multipliers below one', () => {
     expect(getSwapDisplayDecimals(2, '0.001')).toBe(5);
     expect(getSwapDisplayAmount('0.01', '0.001')).toBe('0.00001');
