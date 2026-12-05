@@ -4,6 +4,8 @@
 
 import { render } from '@testing-library/react';
 
+import { TradingViewMobileChartSettingsHostContext } from '../TradingViewChartControls/TradingViewMobileChartSettingsHostContext';
+
 import {
   TradingViewNativeChartSettingsButton,
   getTradingViewNativeChartSettingsButtonRight,
@@ -34,6 +36,8 @@ jest.mock(
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => () => ({
   pushModal: mockPushModal,
 }));
+
+const HOST_SETTINGS = { pageGroups: <div />, dialogRows: <div /> };
 
 const pressSettingsButton = () => {
   const buttonProps = mockIconButton.mock.calls[0][0] as {
@@ -102,6 +106,26 @@ describe('TradingViewNativeChartSettingsButton', () => {
       });
     },
   );
+
+  it('carries the host page groups into the chart settings page', () => {
+    render(
+      <TradingViewMobileChartSettingsHostContext.Provider value={HOST_SETTINGS}>
+        <TradingViewNativeChartSettingsButton priceAxisWidth={52} />
+      </TradingViewMobileChartSettingsHostContext.Provider>,
+    );
+
+    pressSettingsButton();
+
+    expect(mockPushModal).toHaveBeenCalledWith('MarketModal', {
+      screen: 'MarketChartSettings',
+      params: {
+        showPreviousClose: false,
+        showNavigationButtons: false,
+        showChartType: true,
+        hostGroups: HOST_SETTINGS.pageGroups,
+      },
+    });
+  });
 
   it('carries the Prev close opt-in into the chart settings page', () => {
     render(

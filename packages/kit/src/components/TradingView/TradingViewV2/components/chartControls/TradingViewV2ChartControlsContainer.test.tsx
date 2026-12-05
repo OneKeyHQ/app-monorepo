@@ -1,16 +1,29 @@
 /** @jest-environment jsdom */
 
-import type { ReactElement } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 
 import { render } from '@testing-library/react';
+
+import { TradingViewMobileChartSettingsHostContext } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/TradingViewMobileChartSettingsHostContext';
 
 import { TradingViewV2ChartControlsContainer } from './TradingViewV2ChartControlsContainer';
 
 type IMobileSettingsProps = {
   chartMode: 'tradingView';
+  hostRows?: ReactNode;
   onChartSwitch?: () => void;
   onOpenSettings: () => void;
 };
+
+const HOST_SETTINGS = { pageGroups: <div />, dialogRows: <div /> };
+
+function HostSettingsProvider({ children }: { children: ReactNode }) {
+  return (
+    <TradingViewMobileChartSettingsHostContext.Provider value={HOST_SETTINGS}>
+      {children}
+    </TradingViewMobileChartSettingsHostContext.Provider>
+  );
+}
 
 type IDialogConfig = {
   renderContent: ReactElement<Record<string, unknown>>;
@@ -102,6 +115,7 @@ function renderControls({
   onControlInteraction,
   onOpenChartSettings,
   isControlsReady = true,
+  wrapper,
 }: {
   enableNativeChartSettings?: boolean;
   layoutMode?: 'mobile' | 'desktop';
@@ -109,6 +123,7 @@ function renderControls({
   onControlInteraction?: () => void;
   onOpenChartSettings?: () => void;
   isControlsReady?: boolean;
+  wrapper?: typeof HostSettingsProvider;
 }) {
   return render(
     <TradingViewV2ChartControlsContainer
@@ -135,6 +150,7 @@ function renderControls({
       onPriceScaleModeChange={jest.fn()}
       onPriceMarketCapModeChange={jest.fn()}
     />,
+    { wrapper },
   );
 }
 
@@ -305,6 +321,19 @@ describe('TradingViewV2ChartControlsContainer', () => {
     );
     settingsProps.onOpenSettings();
     expect(mockShowTradingViewChartSettingsDialog).toHaveBeenCalledTimes(1);
+  });
+
+  it('lists the host page rows in the mobile settings dialog', () => {
+    renderControls({ onChartSwitch: jest.fn(), wrapper: HostSettingsProvider });
+
+    const controlsProps = mockTradingViewChartControls.mock.calls[0][0] as {
+      onSettingsPress: () => void;
+    };
+    controlsProps.onSettingsPress();
+
+    const settingsProps = mockDialogShow.mock.calls[0][0].renderContent
+      .props as IMobileSettingsProps;
+    expect(settingsProps.hostRows).toBe(HOST_SETTINGS.dialogRows);
   });
 
   it('moves mobile chart style options into the settings dialog', () => {

@@ -1,11 +1,14 @@
 import { useMemo } from 'react';
 
+import { TradingViewMobileChartSettingsHostContext } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/TradingViewMobileChartSettingsHostContext';
 import { TradingViewNative } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
 import type { ITradingViewNativeProps } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
 
 import { usePerpsNativeChartLines } from '../hooks/usePerpsNativeChartLines';
 import { usePerpsNativeChartMarks } from '../hooks/usePerpsNativeChartMarks';
 import { usePerpsNativeChartMetadata } from '../hooks/usePerpsNativeChartMetadata';
+
+import { PERP_MOBILE_CHART_TRADE_SETTINGS } from './PerpMobileChartTradeSettings';
 
 export function usePerpsNativeChartLayers({
   enableTradingUi,
@@ -32,12 +35,16 @@ export function PerpsNativeChart(props: ITradingViewNativeProps) {
   const chartComponents = useMemo(() => [...lines, ...marks], [lines, marks]);
 
   return (
-    <TradingViewNative
-      {...props}
-      {...metadata}
-      chartComponents={chartComponents}
-      onReferenceLineAction={undefined}
-      isPricePrecisionLoading={metadata.priceDecimalPlaces === undefined}
-    />
+    <TradingViewMobileChartSettingsHostContext.Provider
+      value={PERP_MOBILE_CHART_TRADE_SETTINGS}
+    >
+      <TradingViewNative
+        {...props}
+        {...metadata}
+        chartComponents={chartComponents}
+        onReferenceLineAction={undefined}
+        isPricePrecisionLoading={metadata.priceDecimalPlaces === undefined}
+      />
+    </TradingViewMobileChartSettingsHostContext.Provider>
   );
 }

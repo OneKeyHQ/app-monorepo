@@ -367,6 +367,12 @@ export type ITradingViewChartSettingsProps = {
   renderChartDisplayLeadingRow?: (helpers: {
     confirmDraft: () => Promise<boolean>;
   }) => ReactNode;
+  /**
+   * Groups of the consuming page, after the color preferences, such as a
+   * trading chart's display switches. They save on their own, not with the
+   * draft.
+   */
+  hostGroups?: ReactNode;
   /** Hide sections that the consuming chart does not currently implement. */
   hiddenAppearanceSectionIds?: readonly ITradingViewSettingsMockAppearanceSectionId[];
   /** Hide options that the consuming chart does not currently implement. */
@@ -388,6 +394,7 @@ export function TradingViewChartSettings({
   mobileLayout = false,
   showChartType = false,
   renderChartDisplayLeadingRow,
+  hostGroups,
   hiddenAppearanceSectionIds,
   hiddenOptionIds,
 }: ITradingViewChartSettingsProps) {
@@ -611,6 +618,8 @@ export function TradingViewChartSettings({
           />
         </SettingsRow>
       </SettingsGroup>
+
+      {hostGroups}
 
       <SettingsGroup
         title={intl.formatMessage({
