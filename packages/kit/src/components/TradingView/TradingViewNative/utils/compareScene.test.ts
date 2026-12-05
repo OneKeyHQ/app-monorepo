@@ -200,7 +200,6 @@ describe('TradingViewNative compare scene', () => {
   });
 
   it('breaks the lines over bars a symbol has not loaded', () => {
-    const values = [10, 11, null, null, 14, 15];
     const unloadedBars = [{ endIndex: 4, startIndex: 2 }];
     const symbol = {
       color: '#3179F5',
@@ -213,38 +212,48 @@ describe('TradingViewNative compare scene', () => {
       },
       symbol: 'BTCUSDC',
     };
-    const getLines = (loaded: boolean) => {
+    // Points of each line and dots, on the main chart and in the pane.
+    const draw = (values: (number | null)[], bars?: typeof unloadedBars) => {
       const scene = buildScene({
         compareSeries: [
-          compareSeries({
-            values,
-            ...(loaded ? {} : { unloadedBars }),
-          }),
+          compareSeries({ values, ...(bars ? { unloadedBars: bars } : {}) }),
         ],
-        points: buildPoints([100, 110, 120, 130, 140, 150]),
+        points: buildPoints(values.map((_, index) => 100 + index * 10)),
         subIndicatorPanes: [
           buildTradingViewNativeComparePane({
             color: '#3179F5',
             symbol,
             title: 'BTCUSDC',
-            ...(loaded ? {} : { unloadedBars }),
+            ...(bars ? { unloadedBars: bars } : {}),
             values,
           }),
         ],
       });
       return (['chart.compare.eth', 'btc'] as const).map((id) =>
-        scene.commands.flatMap((command) =>
-          command.kind === 'polyline' && command.customPaintId?.includes(id)
-            ? [command.points.length]
-            : [],
-        ),
+        scene.commands.flatMap((command): (number | 'dot')[] => {
+          if (
+            command.kind === 'polyline' &&
+            command.customPaintId?.includes(id)
+          ) {
+            return [command.points.length];
+          }
+          return command.kind === 'circle' &&
+            command.customPaintId?.includes(id)
+            ? ['dot']
+            : [];
+        }),
       );
     };
     // Across bars the symbol did not trade in, each line joins.
-    expect(getLines(true)).toEqual([[4], [4]]);
-    expect(getLines(false)).toEqual([
+    expect(draw([10, 11, null, null, 14, 15])).toEqual([[4], [4]]);
+    expect(draw([10, 11, null, null, 14, 15], unloadedBars)).toEqual([
       [2, 2],
       [2, 2],
+    ]);
+    // The first live candle after the stretch shows as a dot.
+    expect(draw([10, 11, null, null, 14], unloadedBars)).toEqual([
+      [2, 'dot'],
+      [2, 'dot'],
     ]);
   });
 

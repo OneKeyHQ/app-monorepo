@@ -45,6 +45,8 @@ import type {
 } from './chartViewport';
 
 export const COMPARE_TAG_HORIZONTAL_PADDING = 6;
+// A line's lone point, the size of an indicator line's lone point.
+const COMPARE_POINT_RADIUS = COMPARE_LINE_WIDTH;
 const COMPARE_LEGEND_BULLET = '●';
 // The web action buttons share the canvas row's hit region.
 const COMPARE_LEGEND_ROW_PADDING = 4;
@@ -275,12 +277,23 @@ export function appendTradingViewNativeCompareLineCommands({
       // bars it has not loaded break it.
       let linePoints: { x: number; y: number }[] = [];
       const appendLine = () => {
+        const [point] = linePoints;
         if (linePoints.length > 1) {
           commands.push({
             customPaintId: linePaintId,
             kind: 'polyline',
             paint: 'lineStroke',
             points: linePoints,
+          });
+        } else if (point) {
+          // A lone point, e.g. the live candle after a stretch not loaded.
+          commands.push({
+            customPaintId: getCompareFillPaintId(series.key),
+            cx: point.x,
+            cy: point.y,
+            kind: 'circle',
+            paint: 'lineStroke',
+            radius: COMPARE_POINT_RADIUS,
           });
         }
         linePoints = [];
