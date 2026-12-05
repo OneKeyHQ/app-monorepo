@@ -43,6 +43,37 @@ class SnapshotTests(unittest.TestCase):
         environment.start()
         self.addCleanup(environment.stop)
 
+    def test_archive_only_install_ignores_snapshot_key(self):
+        snapshot = dependencies.Snapshot()
+        with patch.dict(os.environ, {'DEPENDENCY_SNAPSHOT_KEY': 'old-snapshot'}), \
+                patch.object(snapshot, 'mount') as mount, \
+                patch.object(dependencies.subprocess, 'run') as run:
+            snapshot.install_from_archives()
+        mount.assert_not_called()
+        run.assert_called_once_with(['yarn', 'install', '--immutable'], cwd=self.root, check=True)
+        self.assertIn('without an installed snapshot', (self.runner / 'summary').read_text())
+
+    def test_archive_only_install_refuses_existing_roots_and_install_state(self):
+        for name, create in [
+            ('node_modules', Path.mkdir),
+            ('apps/web/node_modules', Path.mkdir),
+            ('.yarn/install-state.gz', Path.touch),
+        ]:
+            with self.subTest(name=name):
+                target = self.root / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                create(target)
+                try:
+                    with patch.object(dependencies.subprocess, 'run') as run:
+                        with self.assertRaisesRegex(RuntimeError, 'requires a clean checkout'):
+                            dependencies.Snapshot().install_from_archives()
+                    run.assert_not_called()
+                finally:
+                    if target.is_dir():
+                        target.rmdir()
+                    else:
+                        target.unlink()
+
     def test_key_changes_for_dependencies_and_runtime_but_not_source(self):
         runtime = {'node': 'v24.21.0', 'arch': 'x86_64'}
         key = dependencies.fingerprint(self.root, runtime)

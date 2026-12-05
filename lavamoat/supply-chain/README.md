@@ -55,7 +55,11 @@ without loading them to confirm that their executable or native binding comes
 from a verified location. Wrapper-local fallback files and custom paths
 (`ESBUILD_BINARY_PATH`, `SENTRY_BINARY_PATH`, `SWC_BINARY_PATH`, and forced SWC
 WASI) are not covered by the npm approvals and are rejected at install time.
-The same check runs after an immutable install over a restored snapshot.
+Linux CI restores only the Yarn package archive cache, not the installed
+dependency tree or install state. Yarn checks the locked archives and links
+dependencies before running approved lifecycle scripts or repo setup.
+A warm archive cache avoids downloading every dependency again, but it no
+longer skips linking or the approved builds.
 
 ### Reproduce the published hashes
 
