@@ -4,59 +4,35 @@ Automates the creation of test version branches with hardcoded build configurati
 
 ## Workflow
 
-### Step 1: Gather Version Information
+### Step 1: Select the Build Number
 
-Ask the user for the test version number using AskUserQuestion:
+Follow the [version and build number rule](../../SKILL.md#version-and-build-number) and set `BUILD_NUMBER` to the selected value.
 
-```
-Question: "What test version number should be used?"
-Options:
-- "9005.20.0" (example format)
-- Custom input
-```
+For example, on UTC date `20260113`, if the highest relevant build number is `2026011307`, choose `2026011308`. If the highest is `2026011399` or already has a later date, there is no valid number for that day.
 
-The version should follow the pattern `9XXX.YY.Z` where:
-- `9XXX` indicates a test version (e.g., 9005)
-- `YY.Z` matches the production version being tested
+### Step 2: Create and Checkout Branch
 
-### Step 2: Calculate Build Number
-
-Calculate the build number as: **current date (YYYYMMDD) + "00" suffix + 30**
-
-The build number must be 10 digits in format: `YYYYMMDD00 + 30 = YYYYMMDD30`
-
-Example: If today is `20260113`, the build number is `2026011300 + 30 = 2026011330`
+Include the selected build number in the branch name so multiple builds can use the same app version:
 
 ```bash
-# Calculate build number (10 digits)
-DATE=$(date +%Y%m%d)
-BUILD_NUMBER=$((${DATE}00 + 30))
-echo "Build number: $BUILD_NUMBER"  # Output: 2026011330
+TEST_BRANCH="v9906.17.2-${BUILD_NUMBER}"
+git switch -c "$TEST_BRANCH"
 ```
 
-### Step 3: Create and Checkout Branch
-
-Create a new branch named after the test version:
-
-```bash
-git checkout -b <test_version>
-# Example: git checkout -b 9005.20.0
-```
-
-### Step 4: Modify Configuration Files
+### Step 3: Modify Configuration Files
 
 Modify the following files in order:
 
-#### 4.1 Update `.env.version`
+#### 3.1 Update `.env.version`
 
-Change the `VERSION` field to the test version:
+Set the fixed test version:
 
 ```
-VERSION=<test_version>
+VERSION=9906.17.2
 BUNDLE_VERSION=1
 ```
 
-#### 4.2 Update `.github/actions/shared-env/action.yml`
+#### 3.2 Update `.github/actions/shared-env/action.yml`
 
 In the "Setup ENV BUILD_NUMBER" steps, replace ALL build number logic with a hardcoded value. Remove the if/else conditions and simplify to:
 
@@ -73,7 +49,7 @@ Remove both:
 
 Replace with single step that hardcodes the build number.
 
-#### 4.3 Update `.github/workflows/release-android.yml`
+#### 3.3 Update `.github/workflows/release-android.yml`
 
 In the "Write .env.version" step, change:
 
@@ -87,7 +63,7 @@ To:
 echo "BUILD_NUMBER=<calculated_build_number>" >> .env.version
 ```
 
-#### 4.4 Update `.github/workflows/release-ios.yml`
+#### 3.4 Update `.github/workflows/release-ios.yml`
 
 Same as release-android. In the "Write .env.version" step, change:
 
@@ -101,7 +77,7 @@ To:
 echo "BUILD_NUMBER=<calculated_build_number>" >> .env.version
 ```
 
-#### 4.5 Update `.github/workflows/daily-build.yml`
+#### 3.5 Update `.github/workflows/daily-build.yml`
 
 In the "Setup ENV" step, replace the BUILD_NUMBER calculation logic with a hardcoded value:
 
@@ -114,27 +90,22 @@ In the "Setup ENV" step, replace the BUILD_NUMBER calculation logic with a hardc
 
 This ensures the entire CI pipeline from source to downstream workflows uses the same build number.
 
-#### 4.6 Update `apps/mobile/android/app/build.gradle`
+#### 3.6 Update `apps/mobile/android/app/build.gradle`
 
-In the `defaultConfig` block, update:
+In the `defaultConfig` block, set `versionCode` to the selected build number and `versionName` to `9906.17.2`. For the example build above:
 
 ```gradle
-versionCode <calculated_build_number>
-versionName "<test_version>"
+versionCode 2026011308
+versionName "9906.17.2"
 ```
 
-Example:
-```gradle
-versionCode 2026011330
-versionName "9005.20.0"
-```
+### Step 4: Commit and Push
 
-### Step 5: Commit and Push
+Run the validation checklist below and stage only the test-build configuration files. Commit and push the test branch only as authorized.
 
 ```bash
-git add -A
-git commit -m "chore: prepare test version <test_version> with build number <build_number>"
-git push -u origin <test_version>
+git commit -m "chore: prepare upgrade test 9906.17.2 build ${BUILD_NUMBER}"
+git push -u origin "$TEST_BRANCH"
 ```
 
 ## File Locations Summary
@@ -151,11 +122,11 @@ git push -u origin <test_version>
 ## Validation Checklist
 
 Before pushing, verify:
-- [ ] Branch name matches test version
-- [ ] `.env.version` VERSION field updated
+- [ ] Branch name contains `9906.17.2` and the selected build number
+- [ ] `.env.version` sets `VERSION=9906.17.2`
+- [ ] Build number uses today's UTC date and exceeds the checked build numbers without overflowing the two-digit suffix
 - [ ] Build number conditionals removed from shared-env
 - [ ] Build number hardcoded in release-android workflow
 - [ ] Build number hardcoded in release-ios workflow
 - [ ] Build number hardcoded in daily-build workflow
-- [ ] versionCode is numeric (build number)
-- [ ] versionName is quoted string (test version)
+- [ ] Android `versionCode` is the selected build number and `versionName` is `"9906.17.2"`
