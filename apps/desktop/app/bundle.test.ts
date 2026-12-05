@@ -52,7 +52,6 @@ import {
   calculateSHA256,
   checkFileHash,
   checkFileSha512,
-  getBundleIndexHtmlPath,
   getMetadata,
   lastSHA256FailureReason,
   parseMetadataBuffer,
@@ -67,7 +66,6 @@ import {
   clearUpdateBundleData,
   getDevSettingsEnabled,
   getSkipGPGVerification,
-  setNativeVersion,
 } from './libs/store';
 import { createVerifiedFileCache } from './libs/verifiedFileCache';
 
@@ -364,7 +362,7 @@ describe('testExtractedSha256FromVerifyAscFile', () => {
   });
 });
 
-test('checkFileHash clears update bundle data when tampered or missing file is detected', () => {
+test('checkFileHash rejects a missing file without mutating the OTA pointer', () => {
   jest.mocked(clearUpdateBundleData).mockClear();
   expect(() =>
     checkFileHash({
@@ -374,7 +372,7 @@ test('checkFileHash clears update bundle data when tampered or missing file is d
       url: 'index.html',
     }),
   ).toThrow('File index.html sha512 mismatch');
-  expect(clearUpdateBundleData).toHaveBeenCalled();
+  expect(clearUpdateBundleData).not.toHaveBeenCalled();
 });
 
 test.each(['constructor', 'toString', 'valueOf', '__proto__'])(
@@ -480,16 +478,6 @@ describe('checkFileHash Windows file URL regression (#13329)', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
-});
-
-test('getBundleIndexHtmlPath clears bundle data when appVersion mismatches currentAppVersion', () => {
-  jest.mocked(clearUpdateBundleData).mockClear();
-  jest.mocked(setNativeVersion).mockClear();
-  expect(
-    getBundleIndexHtmlPath({ appVersion: '2.0.0', bundleVersion: '10' }),
-  ).toBeUndefined();
-  expect(clearUpdateBundleData).toHaveBeenCalledTimes(1);
-  expect(setNativeVersion).toHaveBeenCalledWith('1.0.0');
 });
 
 test('getMetadata enforces GPG verification unless both build env and devSetting skipGPG are enabled', async () => {
@@ -747,19 +735,19 @@ test('readMetadataFileSha256 rejects empty expected appVersion or bundleVersion'
   ).rejects.toThrow('Signed metadata bundleVersion mismatch');
 });
 
-test.each(['../outside', 'bad/version', 'a..b'])(
-  'falls back to the built-in bundle for an invalid persisted pointer %s',
-  (bundleVersion) => {
-    jest.mocked(clearUpdateBundleData).mockClear();
-    const exists = jest.spyOn(fs, 'existsSync');
-    try {
-      expect(
-        getBundleIndexHtmlPath({ appVersion: '1.0.0', bundleVersion }),
-      ).toBeUndefined();
-      expect(clearUpdateBundleData).toHaveBeenCalledTimes(1);
-      expect(exists).not.toHaveBeenCalled();
-    } finally {
-      exists.mockRestore();
-    }
-  },
-);
+test('requires signed proof of the native build when explicitly requested', async () => {
+  const expected = {
+    appVersion: '6.1.0',
+    bundleVersion: '7701116',
+    buildNumber: '2026032032',
+  };
+  await expect(readMetadataFileSha256(TEST_SIGNATURE, expected)).resolves.toBe(
+    'bf3734ac6e59388fe23c40ce2960b6fd197c596af05dd08b3ccc8b201b78c52b',
+  );
+  await expect(
+    readMetadataFileSha256(TEST_SIGNATURE, {
+      ...expected,
+      buildNumber: '2026032033',
+    }),
+  ).rejects.toThrow('Signed metadata buildNumber mismatch');
+});

@@ -51,11 +51,7 @@ export interface ISoftRestartRenderer {
 // MAS / Mac App Store builds cannot call `app.relaunch()` (sandbox forbids it),
 // so a JS bundle update there cannot hard-restart. Instead we "soft restart":
 // destroy the renderer and recreate it in-process. createMainWindow() re-runs
-// processPreLaunchPendingTask() + getUpdateBundleData() + getBundleIndexHtmlPath()
-// and (after the P0-1 uninterceptProtocol fix) rebinds the file:// interceptor to
-// the new bundle, so the recreated window loads the freshly-installed bundle.
-// The active bundle pointer was already written to the main-process store
-// (store.setUpdateBundleData) before this runs, so no extra path wiring is needed.
+// startup OTA verification and rebinds the file protocol to the selection.
 export function createSoftRestartRenderer(
   deps: ISoftRestartRendererDeps,
 ): ISoftRestartRenderer {

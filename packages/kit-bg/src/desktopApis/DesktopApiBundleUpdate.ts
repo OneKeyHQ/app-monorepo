@@ -1332,40 +1332,6 @@ class DesktopApiAppBundleUpdate {
         step: 'install',
       });
     }
-    const isValidStoredBundle = (
-      entry: IDesktopStoreUpdateBundleData | undefined,
-    ) => {
-      try {
-        assertSafeBundleVersion(entry?.appVersion);
-        assertSafeBundleVersion(entry?.bundleVersion);
-        return true;
-      } catch {
-        logger.warn('bundle-install', 'Discarding invalid stored bundle');
-        return false;
-      }
-    };
-    const storedCurrentBundle = store.getUpdateBundleData();
-    const currentUpdateBundleData =
-      storedCurrentBundle && isValidStoredBundle(storedCurrentBundle)
-        ? storedCurrentBundle
-        : undefined;
-    const storedFallbacks = store.getFallbackUpdateBundleData();
-    const fallbackUpdateBundleData = Array.isArray(storedFallbacks)
-      ? storedFallbacks.filter(
-          (entry) =>
-            isValidStoredBundle(entry) &&
-            !(
-              entry.appVersion === appVersion &&
-              entry.bundleVersion === bundleVersion
-            ) &&
-            !(
-              currentUpdateBundleData &&
-              entry.appVersion === currentUpdateBundleData.appVersion &&
-              entry.bundleVersion === currentUpdateBundleData.bundleVersion
-            ),
-        )
-      : [];
-
     // Security: Verify bundle directory and integrity before updating store
     const extractDir = getBundleExtractDir({ appVersion, bundleVersion });
     if (!fs.existsSync(extractDir)) {
@@ -1417,51 +1383,21 @@ class DesktopApiAppBundleUpdate {
       : readUnsignedMetadata(metadataFilePath, 'install');
     this.verifyAllExtractedFiles(extractDir, metadata, extractDir);
 
-    store.setUpdateBundleData({
+    const evicted = store.activateOtaBundle({
       appVersion,
       bundleVersion,
       signature: signature ?? '',
     });
-    logger.info('installBundle', {
-      appVersion,
-      bundleVersion,
-      signature,
-    });
-    store.setNativeVersion(app.getVersion());
-    const buildNumber = process.env.BUILD_NUMBER ?? '';
-    store.setNativeBuildNumber(buildNumber);
-    logger.info('installBundle setNativeVersion', {
-      nativeVersion: app.getVersion(),
-      buildNumber,
-    });
-    if (
-      currentUpdateBundleData &&
-      currentUpdateBundleData.appVersion &&
-      currentUpdateBundleData.bundleVersion &&
-      currentUpdateBundleData.signature &&
-      (currentUpdateBundleData.appVersion !== appVersion ||
-        currentUpdateBundleData.bundleVersion !== bundleVersion)
-    ) {
-      fallbackUpdateBundleData.push(currentUpdateBundleData);
-    }
-
-    if (fallbackUpdateBundleData.length > 3) {
-      const shiftUpdateBundleData = fallbackUpdateBundleData.shift();
-      if (
-        shiftUpdateBundleData &&
-        !(
-          shiftUpdateBundleData.appVersion === appVersion &&
-          shiftUpdateBundleData.bundleVersion === bundleVersion
-        )
-      ) {
-        const bundleDirPath = getBundleExtractDir(shiftUpdateBundleData);
-        if (fs.existsSync(bundleDirPath)) {
-          fs.rmSync(bundleDirPath, { recursive: true, force: true });
-        }
+    for (const bundle of evicted) {
+      try {
+        fs.rmSync(getBundleExtractDir(bundle), {
+          recursive: true,
+          force: true,
+        });
+      } catch (error) {
+        logger.warn('installBundle: could not remove old OTA directory', error);
       }
     }
-    logger.info('fallbackUpdateBundleData', fallbackUpdateBundleData);
-    store.setFallbackUpdateBundleData(fallbackUpdateBundleData);
     await this.restartAppForBundleUpdate();
   }
 
@@ -1563,9 +1499,7 @@ class DesktopApiAppBundleUpdate {
       : readUnsignedMetadata(metadataFilePath, 'install');
     this.verifyAllExtractedFiles(extractDir, metadata, extractDir);
 
-    store.setUpdateBundleData(updateBundleData);
-    store.setNativeVersion(app.getVersion());
-    store.setNativeBuildNumber(process.env.BUILD_NUMBER ?? '');
+    store.activateOtaBundle(updateBundleData);
     if (appVersion && bundleVersion) {
       await this.restartAppForBundleUpdate();
     }
@@ -1602,7 +1536,7 @@ class DesktopApiAppBundleUpdate {
   }
 
   // Single choke point for "restart the app to load the just-written bundle".
-  // The active bundle pointer (store.setUpdateBundleData) must already be
+  // The active bundle pointer (store.activateOtaBundle) must already be
   // written before calling this.
   // - Normal builds: hard restart (destroy renderer + relaunch process).
   // - MAS / Mac App Store builds: app.relaunch() is forbidden by the sandbox,
