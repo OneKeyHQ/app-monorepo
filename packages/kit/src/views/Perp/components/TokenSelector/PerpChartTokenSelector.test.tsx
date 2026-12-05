@@ -14,6 +14,7 @@ import type {
 import {
   PerpChartTokenSelector,
   getPerpChartTokenItems,
+  loadPerpChartTokenUniverse,
 } from './PerpChartTokenSelector';
 
 import type { IPerpChartTokenUniverse } from './PerpChartTokenSelector';
@@ -42,6 +43,11 @@ const mockPickerUniverse = {
 const mockPickerCtxs = [
   Array.from({ length: 60 }, (_, index) => ({ dayNtlVlm: String(60 - index) })),
 ];
+// The volumes the page holds, and newer ones the background fetches.
+const mockCachedSpotCtxs = { '@1': { markPx: '1', dayNtlVlm: '10' } };
+const mockGetRecentSpotAssetCtxsMap = jest.fn(async (_params: unknown) => ({
+  '@1': { markPx: '1', dayNtlVlm: '1500' },
+}));
 
 jest.mock('@onekeyhq/components', () => {
   const { useImperativeHandle } =
@@ -112,7 +118,15 @@ jest.mock('@onekeyhq/components', () => {
 });
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
-  default: {},
+  default: {
+    serviceHyperliquid: {
+      getTradingUniverse: async () => ({ universesByDex: [] }),
+      getSpotMeta: async () => ({ tokens: [], universes: [] }),
+      getTokenSearchAliases: async () => undefined,
+      getRecentSpotAssetCtxsMap: (params: unknown) =>
+        mockGetRecentSpotAssetCtxsMap(params),
+    },
+  },
 }));
 jest.mock('@onekeyhq/kit/src/components/Token', () => ({ Token: () => null }));
 jest.mock('@onekeyhq/kit/src/hooks/useListenTabFocusState', () => ({
@@ -129,6 +143,7 @@ jest.mock('@onekeyhq/kit/src/views/Market/components/PerpsBadges', () => ({
   PerpDexBadge: () => null,
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  spotAssetCtxsMapAtom: { get: async () => mockCachedSpotCtxs },
   usePerpTokenFavoritesPersistAtom: () => [{ favorites: [] }],
   useSpotTokenFavoritesPersistAtom: () => [{ favorites: [] }],
   usePerpsFavoritesOrderPersistAtom: () => [{ sequence: [] }],
@@ -362,6 +377,23 @@ it('carries the size decimals that set the price precision', () => {
     { coin: 'HYPE', mode: 'perp', szDecimals: 2 },
     { coin: '@107', mode: 'spot', szDecimals: 2 },
   ]);
+});
+
+it('reads the spot volumes the page holds, or ones at most a given age', async () => {
+  // The split-view picker.
+  await expect(loadPerpChartTokenUniverse()).resolves.toMatchObject({
+    spotAssetCtxs: mockCachedSpotCtxs,
+  });
+  expect(mockGetRecentSpotAssetCtxsMap).not.toHaveBeenCalled();
+  // The compare dialog.
+  await expect(
+    loadPerpChartTokenUniverse({ spotVolumeMaxAgeMs: 60_000 }),
+  ).resolves.toMatchObject({
+    spotAssetCtxs: { '@1': { dayNtlVlm: '1500' } },
+  });
+  expect(mockGetRecentSpotAssetCtxsMap).toHaveBeenCalledWith({
+    maxAgeMs: 60_000,
+  });
 });
 
 describe('picker', () => {

@@ -188,6 +188,67 @@ describe('ServiceHyperliquid spot price source', () => {
   });
 });
 
+describe('ServiceHyperliquid recent spot contexts', () => {
+  const maxAgeMs = 60_000;
+  let service: ServiceHyperliquid;
+  const request = () =>
+    jest.spyOn(hyperLiquidApiClients.infoClient, 'spotMetaAndAssetCtxs');
+  const volume = () =>
+    service
+      .getRecentSpotAssetCtxsMap({ maxAgeMs })
+      .then((map) => map['@241']?.dayNtlVlm);
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.clearAllMocks();
+    service = new ServiceHyperliquid({
+      backgroundApi: {
+        simpleDb: {
+          perp: { setSpotMeta: jest.fn(), getPerpData: async () => ({}) },
+        },
+      },
+    });
+    jest.spyOn(service, 'refreshSpotExternalMarketCaps').mockResolvedValue({});
+    jest.spyOn(service, 'recalculateSpotTotalUsd').mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    jest.clearAllTimers();
+    jest.useRealTimers();
+  });
+
+  it('fetches the contexts again once none came in within the max age', async () => {
+    request().mockResolvedValue([
+      { tokens: [], universe: [] },
+      [{ ...spotCtx, dayNtlVlm: '1500' }],
+    ] as never);
+    // The snapshot the page opened with, then nothing streams them.
+    await service.updateSpotAssetCtxsMap([spotCtx]);
+    await expect(volume()).resolves.toBe(spotCtx.dayNtlVlm);
+    expect(request()).not.toHaveBeenCalled();
+
+    jest.advanceTimersByTime(maxAgeMs + 1);
+    await expect(volume()).resolves.toBe('1500');
+    expect(request()).toHaveBeenCalledTimes(1);
+    // Fresh again, so no second fetch.
+    await expect(volume()).resolves.toBe('1500');
+    expect(request()).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the cached contexts when the fetch fails or is slow', async () => {
+    await service.updateSpotAssetCtxsMap([spotCtx]);
+    jest.advanceTimersByTime(maxAgeMs + 1);
+
+    request().mockRejectedValueOnce(new Error('Spot metadata unavailable'));
+    await expect(volume()).resolves.toBe(spotCtx.dayNtlVlm);
+
+    request().mockReturnValueOnce(new Promise(() => {}) as never);
+    const slow = volume();
+    await jest.advanceTimersByTimeAsync(3000);
+    await expect(slow).resolves.toBe(spotCtx.dayNtlVlm);
+  });
+});
+
 describe('ServiceHyperliquid outcome balance completeness', () => {
   let service: ServiceHyperliquid;
   const writeSpotCache = jest.fn(async () => undefined);
