@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { fileURLToPath, format as formatUrl } from 'url';
+import { pathToFileURL } from 'url';
 
 import { BrowserWindow, app, ipcMain, session } from 'electron';
 import electronIsDev from 'electron-is-dev';
@@ -12,6 +12,8 @@ import { registerInfoHandlers } from './libs/registerInfoHandlers';
 import * as store from './libs/store';
 import { getAppStaticResourcesPath } from './resoucePath';
 
+import type { IpcMainInvokeEvent } from 'electron';
+
 const isDev = !app?.isPackaged && electronIsDev;
 
 const isMac = process.platform === 'darwin';
@@ -19,9 +21,7 @@ const isWin = process.platform === 'win32';
 const isLinux = process.platform === 'linux';
 
 /**
- * Create a standalone recovery window with its own IPC handlers.
- * This is completely independent from the normal createMainWindow flow —
- * no getMetadata, no interceptFileProtocol, no bundle verification.
+ * Create a standalone recovery window with its own file handler and IPC.
  */
 export function createRecoveryWindow(): BrowserWindow {
   const { screen } = require('electron');
@@ -29,6 +29,22 @@ export function createRecoveryWindow(): BrowserWindow {
   const display = screen.getPrimaryDisplay();
   const dimensions = display.workAreaSize;
   const appStaticResourcesPath = getAppStaticResourcesPath();
+  const recoverySession = session.fromPartition('onekey-recovery');
+  const recoveryPath = path.join(__dirname, 'recovery.html');
+  const logoPath = path.join(
+    __dirname,
+    '../build/static/images/icons/512x512.png',
+  );
+  const src = pathToFileURL(recoveryPath).href;
+  const recoveryFiles = new Map([
+    [src, recoveryPath],
+    [
+      pathToFileURL(logoPath).href,
+      isDev
+        ? path.join(appStaticResourcesPath, 'images/icons/512x512.png')
+        : logoPath,
+    ],
+  ]);
 
   registerInfoHandlers(isDev, () => false);
 
@@ -53,6 +69,7 @@ export function createRecoveryWindow(): BrowserWindow {
     backgroundColor: '#0F0F0F',
     webPreferences: {
       spellcheck: false,
+      session: recoverySession,
       webviewTag: false,
       webSecurity: true,
       contextIsolation: true,
@@ -63,43 +80,33 @@ export function createRecoveryWindow(): BrowserWindow {
     icon: path.join(appStaticResourcesPath, 'images/icons/512x512.png'),
   });
 
-  // Chromium's default file:// handler cannot read files inside app.asar
-  // because the OS treats the .asar as a regular file, not a directory.
-  // Register interceptFileProtocol so Electron resolves paths through its
-  // asar-aware fs layer. The main window's interceptor (app.ts:1050) is
-  // registered inside did-finish-load — which never runs when the recovery
-  // path is taken — so there is no conflict.
-  try {
-    clearProtocolHandlerIfNeeded(session.defaultSession.protocol, PROTOCOL);
-  } catch (e) {
-    logger.warn('[recoveryWindow] clearProtocolHandlerIfNeeded failed', e);
-  }
-  session.defaultSession.protocol.interceptFileProtocol(
+  // Serve the asar assets without replacing the running app's file handler.
+  clearProtocolHandlerIfNeeded(recoverySession.protocol, PROTOCOL);
+  recoverySession.protocol.interceptFileProtocol(
     PROTOCOL,
     (request, callback) => {
-      try {
-        callback(fileURLToPath(request.url));
-      } catch {
-        callback(request.url);
-      }
+      callback(recoveryFiles.get(request.url) ?? { error: -10 }); // ERR_ACCESS_DENIED
     },
   );
-
-  const src = formatUrl({
-    pathname: path.join(__dirname, 'recovery.html'),
-    protocol: PROTOCOL,
-    slashes: true,
-  });
-  void browserWindow.loadURL(src);
+  browserWindow.webContents.on('will-navigate', (event) =>
+    event.preventDefault(),
+  );
+  browserWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 
   if (isDev) {
     browserWindow.webContents.openDevTools();
   }
 
   // === IPC Handlers ===
+  const isRecoverySender = (event: IpcMainInvokeEvent) =>
+    !browserWindow.isDestroyed() &&
+    event.sender === browserWindow.webContents &&
+    event.senderFrame === event.sender.mainFrame &&
+    event.senderFrame?.url === src;
 
   ipcMain.removeHandler(ipcMessageKeys.RECOVERY_EXPORT_LOGS);
-  ipcMain.handle(ipcMessageKeys.RECOVERY_EXPORT_LOGS, async () => {
+  ipcMain.handle(ipcMessageKeys.RECOVERY_EXPORT_LOGS, async (event) => {
+    if (!isRecoverySender(event)) return { error: 'Invalid recovery sender' };
     try {
       const { dialog } = await import('electron');
       const logDir = path.dirname(logger.transports.file.getFile().path);
@@ -129,7 +136,8 @@ export function createRecoveryWindow(): BrowserWindow {
   });
 
   ipcMain.removeHandler(ipcMessageKeys.RECOVERY_TRY_AGAIN);
-  ipcMain.handle(ipcMessageKeys.RECOVERY_TRY_AGAIN, async () => {
+  ipcMain.handle(ipcMessageKeys.RECOVERY_TRY_AGAIN, async (event) => {
+    if (!isRecoverySender(event)) return { error: 'Invalid recovery sender' };
     store.resetConsecutiveBootFailCount();
     if (process.mas) {
       return { needsManualRestart: true };
@@ -139,7 +147,8 @@ export function createRecoveryWindow(): BrowserWindow {
   });
 
   ipcMain.removeHandler(ipcMessageKeys.RECOVERY_AUTO_REPAIR);
-  ipcMain.handle(ipcMessageKeys.RECOVERY_AUTO_REPAIR, async () => {
+  ipcMain.handle(ipcMessageKeys.RECOVERY_AUTO_REPAIR, async (event) => {
+    if (!isRecoverySender(event)) return { error: 'Invalid recovery sender' };
     const errors: string[] = [];
     try {
       store.clearUpdateBundleData();
@@ -202,5 +211,8 @@ export function createRecoveryWindow(): BrowserWindow {
     }
   });
 
+  void browserWindow.loadURL(src).catch((error) => {
+    logger.error('[recoveryWindow] Failed to load recovery page', error);
+  });
   return browserWindow;
 }
