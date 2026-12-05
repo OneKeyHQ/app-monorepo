@@ -72,7 +72,7 @@ export const TradingViewNativeCompareLegendActions = memo(
     region: ITradingViewNativeCompareLegendHitRegion;
   }) => {
     const intl = useIntl();
-    const isHoveredRef = useRef(true);
+    const cardRef = useRef<HTMLDivElement>(null);
     const isMenuOpenRef = useRef(false);
     const { key, rect } = region;
     const buttonHeight = Math.min(20, rect.height - 2);
@@ -92,7 +92,11 @@ export const TradingViewNativeCompareLegendActions = memo(
     const handleMenuOpenChange = useCallback(
       (isOpen: boolean) => {
         isMenuOpenRef.current = isOpen;
-        if (!isOpen && !isHoveredRef.current) {
+        // React counts the menu, rendered in a portal, as part of the card,
+        // so the pointer moving onto it fires no mouse leave here. Ask the
+        // page whether the pointer is on the card once the menu closes: a
+        // display mode picked there moves the row out from under the card.
+        if (!isOpen && !cardRef.current?.matches(':hover')) {
           onLeave();
         }
       },
@@ -105,12 +109,9 @@ export const TradingViewNativeCompareLegendActions = memo(
     });
     return (
       <div
+        ref={cardRef}
         data-testid={`trading-view-native-compare-legend-${key}`}
-        onMouseEnter={() => {
-          isHoveredRef.current = true;
-        }}
         onMouseLeave={() => {
-          isHoveredRef.current = false;
           if (!isMenuOpenRef.current) {
             onLeave();
           }
