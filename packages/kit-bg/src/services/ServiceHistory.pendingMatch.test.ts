@@ -10,8 +10,8 @@ import {
   type ISwapTxHistory,
 } from '@onekeyhq/shared/types/swap/types';
 import {
-  EDecodedTxStatus,
   EDecodedTxActionType,
+  EDecodedTxStatus,
 } from '@onekeyhq/shared/types/tx';
 
 const ServiceHistory = require('./ServiceHistory')

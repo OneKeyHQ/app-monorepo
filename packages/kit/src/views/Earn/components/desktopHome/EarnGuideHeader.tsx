@@ -11,6 +11,7 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { ANIMATE_ONLY_BG_COLOR } from './earnDesktopColorEase';
 import {
@@ -75,6 +76,7 @@ export function EarnGuideHeader({
         pt="$4"
         pb="$5"
         gap="$4"
+        collapsable={platformEnv.isNativeAndroid ? false : undefined}
         pointerEvents={isCopy ? 'none' : undefined}
         // Where the card's ink ends as it grows into this
         onLayout={
@@ -147,7 +149,11 @@ export function EarnGuideHeader({
                   // The shown step's light moves over as its body fades in
                   transition={reduceMotion ? undefined : 'quick'}
                   animateOnly={ANIMATE_ONLY_BG_COLOR}
-                  cursor={canOpen && !isShown ? 'pointer' : undefined}
+                  cursor={
+                    !platformEnv.isNativeAndroid && canOpen && !isShown
+                      ? 'pointer'
+                      : undefined
+                  }
                   hoverStyle={
                     canOpen && !isShown ? { bg: '$whiteA2' } : undefined
                   }

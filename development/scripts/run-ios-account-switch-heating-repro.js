@@ -336,8 +336,8 @@ function startNativeLogCapture({ logPath, outputDir }) {
   const manifestPath = path.join(outputDir, 'native-log-capture.json');
   const directory = path.dirname(logPath);
   const identity = (stat) => `${stat.dev}:${stat.ino}`;
-  const inventory = () =>
-    fs
+  const inventory = () => {
+    const entries = fs
       .readdirSync(directory)
       .filter((name) => /^app.*\.log$/.test(name))
       .flatMap((name) => {
@@ -349,8 +349,10 @@ function startNativeLogCapture({ logPath, outputDir }) {
           if (error.code === 'ENOENT') return [];
           throw error;
         }
-      })
-      .sort((a, b) => a.stat.birthtimeMs - b.stat.birthtimeMs);
+      });
+    entries.sort((a, b) => a.stat.birthtimeMs - b.stat.birthtimeMs);
+    return entries;
+  };
   const ignored = new Set(inventory().map(({ stat }) => identity(stat)));
   const initialFd = fs.openSync(logPath, 'r');
   const initialStat = fs.fstatSync(initialFd);

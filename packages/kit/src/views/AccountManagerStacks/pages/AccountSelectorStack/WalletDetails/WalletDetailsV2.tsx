@@ -288,14 +288,16 @@ function WalletDetailsViewV2({ num }: IWalletDetailsProps) {
     [listDataResult?.sectionData],
   );
   const indexedAccountIdsKey = useMemo(
-    () => sectionDataOriginal.flatMap((s) => s.data.map((item) => item.id)),
+    () =>
+      JSON.stringify(
+        sectionDataOriginal.flatMap((s) => s.data.map((item) => item.id)),
+      ),
     [sectionDataOriginal],
   );
-  // Stabilize reference — only produce a new array when content changes
+  // Keep the address-map request stable when the IDs are unchanged.
   const indexedAccountIds = useMemo(
-    () => indexedAccountIdsKey,
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [indexedAccountIdsKey.join(',')],
+    () => JSON.parse(indexedAccountIdsKey) as string[],
+    [indexedAccountIdsKey],
   );
 
   // Lazy-load address map only when searching (avoids DB read on every wallet/network switch)

@@ -474,7 +474,7 @@ function EarnPositionDesktopBlockCmp({
               onPress: openDetail,
               onHoverIn: () => setIsHovered(true),
               onHoverOut: () => setIsHovered(false),
-              cursor: 'pointer',
+              cursor: platformEnv.isNativeAndroid ? undefined : 'pointer',
               pressStyle: { opacity: 0.6 },
               ...buildKeyboardPressProps(openDetail, 2),
             }

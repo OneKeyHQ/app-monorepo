@@ -1,4 +1,9 @@
-import { useLayoutEffect, useMemo, useState } from 'react';
+import {
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useSyncExternalStore,
+} from 'react';
 
 import { throttle } from 'lodash';
 
@@ -48,16 +53,14 @@ class MarketTokenPriceEvent {
     }
   }
 
-  public getTokenPrice(
+  public getCachedTokenPrice(
     tokenName: string,
     tokenSymbol: string,
     cacheKey?: string,
   ) {
-    const priceCacheKey = this.buildKey(tokenName, tokenSymbol, cacheKey);
-    const cachedData = this.tokenPriceMap.get(priceCacheKey);
-    const price = cachedData?.price || '-';
-
-    return price;
+    return this.tokenPriceMap.get(
+      this.buildKey(tokenName, tokenSymbol, cacheKey),
+    );
   }
 
   public onPriceChange(
@@ -72,6 +75,7 @@ class MarketTokenPriceEvent {
     listeners.push(throttleCallback);
     this.priceChangedListenerMap.set(priceCacheKey, listeners);
     return () => {
+      throttleCallback.cancel();
       const callbacks = this.priceChangedListenerMap.get(priceCacheKey) || [];
       this.priceChangedListenerMap.set(
         priceCacheKey,
@@ -96,9 +100,31 @@ export const useTokenPrice = ({
   lastUpdated: number;
   cacheKey?: string;
 }) => {
-  const [count, setCount] = useState(0);
+  const subscribe = useCallback(
+    (onChange: () => void) =>
+      marketTokenPriceEvent.onPriceChange(
+        tokenName,
+        tokenSymbol,
+        onChange,
+        cacheKey,
+      ),
+    [cacheKey, tokenName, tokenSymbol],
+  );
+  const getSnapshot = useCallback(() => {
+    const cached = marketTokenPriceEvent.getCachedTokenPrice(
+      tokenName,
+      tokenSymbol,
+      cacheKey,
+    );
+    // The producer can show its latest price before the commit publishes it to subscribers.
+    const price =
+      tokenLastUpdated > (cached?.lastUpdated ?? 0)
+        ? tokenPrice
+        : cached?.price;
+    return price || '-';
+  }, [cacheKey, tokenLastUpdated, tokenName, tokenPrice, tokenSymbol]);
 
-  useMemo(() => {
+  useLayoutEffect(() => {
     marketTokenPriceEvent.updateTokenPrice({
       name: tokenName,
       symbol: tokenSymbol,
@@ -108,33 +134,7 @@ export const useTokenPrice = ({
     });
   }, [cacheKey, tokenLastUpdated, tokenName, tokenPrice, tokenSymbol]);
 
-  useLayoutEffect(() => {
-    const removeListener = marketTokenPriceEvent.onPriceChange(
-      tokenName,
-      tokenSymbol,
-      () => {
-        setCount((i) => i + 1);
-      },
-      cacheKey,
-    );
-
-    return () => {
-      removeListener();
-    };
-  }, [cacheKey, tokenLastUpdated, tokenName, tokenPrice, tokenSymbol]);
-
-  return useMemo(
-    () => {
-      const price = marketTokenPriceEvent.getTokenPrice(
-        tokenName,
-        tokenSymbol,
-        cacheKey,
-      );
-      return price;
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [cacheKey, tokenName, tokenSymbol, count],
-  );
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 };
 
 export function MarketTokenPrice({
