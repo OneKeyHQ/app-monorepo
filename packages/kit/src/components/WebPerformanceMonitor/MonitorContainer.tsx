@@ -152,7 +152,7 @@ export const MonitorContainer = () => {
           tabIndex={0}
           aria-label="Close Performance Monitor"
         >
-          <Icon name="CrossedSmallOutline" size={24} />
+          <Icon name="CrossedSmallOutline" size="$6" />
         </button>
       ) : null}
     </button>,

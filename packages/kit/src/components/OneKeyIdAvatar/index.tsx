@@ -29,6 +29,8 @@ type IOneKeyIdAvatarProps = Omit<IImageProps, 'size' | 'source'> & {
   showSocialBadge?: boolean;
 };
 
+// Pixel sizes: the badge width adds them up, and the icons take them as width
+// and height because Icon's `size` takes size tokens only.
 function getSocialBadgeMetrics(size: IImageProps['width']) {
   if (size === '$20') {
     return { badgeSize: 30, iconSize: 16, right: -1, bottom: -1 };
@@ -133,7 +135,8 @@ function BasicOneKeyIdAvatar({
             <Icon
               key={provider}
               name={getOneKeyIdOAuthProviderIcon(provider)}
-              size={iconSize}
+              width={iconSize}
+              height={iconSize}
               color="$icon"
             />
           ))}

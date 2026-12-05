@@ -796,7 +796,7 @@ function OneKeyIdOAuthBindStatus({
               <Icon
                 key={provider}
                 name={getOneKeyIdOAuthProviderIcon(provider)}
-                size={providers.length > 1 ? 12 : 18}
+                size={providers.length > 1 ? '$3' : '$4.5'}
                 color="$iconSubdued"
               />
             ))}

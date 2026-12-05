@@ -422,7 +422,8 @@ function ProtocolLogo({
 
   return item.icon ? (
     <XStack w={size} h={size} ai="center" jc="center">
-      <EarnIcon icon={item.icon} size={size} />
+      {/* Icon's `size` takes size tokens only, so pixels go in as width/height. */}
+      <EarnIcon icon={item.icon} width={size} height={size} />
     </XStack>
   ) : (
     <XStack

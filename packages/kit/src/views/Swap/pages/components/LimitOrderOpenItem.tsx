@@ -75,7 +75,7 @@ const LimitOrderOpenItem = ({
       }}
     >
       <XStack gap="$2" alignItems="center">
-        <Icon size={20} name="ClockTimeHistorySolid" color="$iconSubdued" />
+        <Icon size="$5" name="ClockTimeHistorySolid" color="$iconSubdued" />
         <SizableText size="$bodyMdMedium" color="$text">
           {intl.formatMessage(
             {
@@ -88,7 +88,7 @@ const LimitOrderOpenItem = ({
       {swapLimitOrdersLoading ? (
         <Spinner size="small" color="$iconSubdued" />
       ) : (
-        <Icon size={20} name="ArrowRightOutline" color="$iconSubdued" />
+        <Icon size="$5" name="ArrowRightOutline" color="$iconSubdued" />
       )}
     </XStack>
   ) : null;

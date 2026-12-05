@@ -55,7 +55,7 @@ const ConnectedSiteItem = ({ item }: { item: IConnectedSite }) => (
           source={{ uri: item.logo }}
           fallback={
             <Image.Fallback>
-              <Icon size={40} name="GlobusOutline" color="$iconSubdued" />
+              <Icon size="$10" name="GlobusOutline" color="$iconSubdued" />
             </Image.Fallback>
           }
         />

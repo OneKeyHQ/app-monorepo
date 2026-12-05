@@ -87,7 +87,7 @@ export function PerpScrollableTabBar({
               icon={
                 isLeft ? 'ChevronLeftSmallOutline' : 'ChevronRightSmallOutline'
               }
-              iconSize={14}
+              iconSize="$3.5"
               iconProps={{
                 color: '$iconSubdued',
                 '$group-hover': { color: '$iconHover' },

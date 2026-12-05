@@ -919,7 +919,7 @@ export function SwapSettingsHeaderButton({
     }
     return null;
   }, [showHeaderSlippageValue, slippageItem.key, slippageItem.value]);
-  const resolvedIconSize = iconSize ?? (compact ? 24 : 20);
+  const resolvedIconSize = iconSize ?? (compact ? '$6' : '$5');
   const resolvedButtonSize = compact ? 'small' : 'medium';
   const onOpenSwapSettings = useCallback(() => {
     if (shouldRedirectOnboardingToTravelMode()) {
@@ -1181,7 +1181,7 @@ const SwapHeaderRightActionContainer = ({
     : 0;
   const focusSwapPro =
     platformEnv.isNative && swapTypeSwitch === ESwapTabSwitchType.LIMIT;
-  const resolvedIconSize = iconSize ?? (compact ? 24 : 20);
+  const resolvedIconSize = iconSize ?? (compact ? '$6' : '$5');
   const resolvedButtonSize = compact ? 'small' : 'medium';
   const isStockType = swapTypeSwitch === ESwapTabSwitchType.STOCK;
   // Settings is the only hub entry outside the wide desktop header, so it has to

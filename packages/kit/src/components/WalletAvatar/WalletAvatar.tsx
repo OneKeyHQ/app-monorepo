@@ -44,7 +44,9 @@ export function WalletAvatarBase({
   });
 
   if (isHidden) {
-    return <Icon size={size || '$10'} name="LockSolid" />;
+    // Icon's `size` takes size tokens only (a number falls back to 24px).
+    const lockSize = size || '$10';
+    return <Icon width={lockSize} height={lockSize} name="LockSolid" />;
   }
 
   return (

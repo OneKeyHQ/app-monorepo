@@ -10,7 +10,7 @@ export function renderEarnBonusMark(badges?: IEarnBadges) {
       renderContent={bonus.tag}
       renderTrigger={
         <Stack role="img" aria-label={bonus.tag}>
-          <Icon name="StarSolid" size={14} color="$iconSuccess" />
+          <Icon name="StarSolid" size="$3.5" color="$iconSuccess" />
         </Stack>
       }
     />

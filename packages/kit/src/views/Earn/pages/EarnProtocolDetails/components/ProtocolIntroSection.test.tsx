@@ -155,10 +155,11 @@ jest.mock('@onekeyhq/components', () => {
   };
 });
 
+const mockEarnIcon = jest.fn<null, [Record<string, unknown>]>(() => null);
 jest.mock(
   '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnIcon',
   () => ({
-    EarnIcon: () => null,
+    EarnIcon: (props: Record<string, unknown>) => mockEarnIcon(props),
   }),
 );
 jest.mock(
@@ -274,6 +275,32 @@ it('keeps desktop provider switching independent of hidden keyword tags', () => 
   fireEvent.click(screen.getByText('Pendle'));
   expect(screen.getAllByText('Pendle description').length).toBeGreaterThan(0);
   expect(screen.queryByText('yield')).toBeNull();
+});
+
+// `Icon` ignores a numeric `size` and draws 24px, so a logo drawn from an
+// icon name takes the logo size as width and height.
+it.each([
+  // One protocol: the 24px title logo; several: the 28px provider tabs.
+  [['Spark'], 24],
+  [['Spark', 'Pendle'], 28],
+])('draws icon-only logos for %j at %ipx', (names, pixels) => {
+  platformEnv.isDesktop = true;
+  mockEarnIcon.mockClear();
+  render(
+    <ProtocolIntroSection
+      protocolInfo={names.map((name) => ({
+        name,
+        description: name,
+        icon: { icon: 'CoinsOutline' as const },
+      }))}
+    />,
+  );
+  expect(mockEarnIcon).toHaveBeenCalled();
+  for (const [props] of mockEarnIcon.mock.calls) {
+    expect(props.size).toBeUndefined();
+    expect(props.width).toBe(pixels);
+    expect(props.height).toBe(pixels);
+  }
 });
 
 it('does not guess truncation while waiting for measurement', () => {
