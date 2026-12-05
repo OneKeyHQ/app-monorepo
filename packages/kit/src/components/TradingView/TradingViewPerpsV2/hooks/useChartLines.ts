@@ -29,6 +29,8 @@ interface IUseChartLinesParams {
 
 interface IUseChartLinesReturn {
   hasAccountLinesRef: React.RefObject<boolean>;
+  // The lines the chart was last given, by line ID.
+  sentLinesRef: React.RefObject<Map<string, ITVLine>>;
   sendLinesSync: () => void;
   sendLinesClear: () => void;
 }
@@ -298,6 +300,12 @@ export function useChartLines({
         clearTimeout(symbolChangeTimeoutRef.current);
         symbolChangeTimeoutRef.current = null;
       }
+      // A sync still pending from the chart becoming ready holds the previous
+      // symbol's lines and would replace the record of what the chart shows.
+      if (reloadSyncTimeoutRef.current) {
+        clearTimeout(reloadSyncTimeoutRef.current);
+        reloadSyncTimeoutRef.current = null;
+      }
 
       if (isReady) {
         sendLinesClear();
@@ -425,6 +433,7 @@ export function useChartLines({
 
   return {
     hasAccountLinesRef,
+    sentLinesRef: prevLinesRef,
     sendLinesSync,
     sendLinesClear,
   };

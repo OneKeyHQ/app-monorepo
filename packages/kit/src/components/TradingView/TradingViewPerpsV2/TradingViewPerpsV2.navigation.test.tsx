@@ -25,6 +25,7 @@ const mockChartLines = jest.fn<
   Parameters<typeof useChartLines>
 >(() => ({
   hasAccountLinesRef: { current: false },
+  sentLinesRef: { current: new Map() },
   sendLinesSync: jest.fn(),
   sendLinesClear: jest.fn(),
 }));
@@ -130,6 +131,12 @@ jest.mock('./hooks', () => ({
   useChartLines: (...args: Parameters<typeof useChartLines>) =>
     mockChartLines(...args),
   useTradeUpdates: () => ({}),
+}));
+jest.mock('./hooks/useChartOrderLineActions', () => ({
+  useChartOrderLineActions: () => ({
+    onOrderCancel: jest.fn(),
+    onOrderPriceUpdate: jest.fn(),
+  }),
 }));
 jest.mock('./hooks/usePerpsNativeChartControls', () => ({
   usePerpsNativeChartControls: () => ({

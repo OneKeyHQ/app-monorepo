@@ -113,6 +113,25 @@ export function getTwapHistoryEventTimeMs(record: {
   return normalizeEpochMs(record.time) ?? record.state.timestamp;
 }
 
+export function getOpenOrderTypeLabel(orderType: string, intl: IntlShape) {
+  switch (orderType) {
+    case 'Market':
+      return intl.formatMessage({ id: ETranslations.perp_position_market });
+    case 'Limit':
+      return intl.formatMessage({ id: ETranslations.perp_position_limit });
+    case 'Stop Market':
+      return intl.formatMessage({ id: ETranslations.perp_order_stop_market });
+    case 'Stop Limit':
+      return intl.formatMessage({ id: ETranslations.perp_order_stop_limit });
+    case 'Take Profit Market':
+      return intl.formatMessage({ id: ETranslations.perp_order_tp_market });
+    case 'Take Profit Limit':
+      return intl.formatMessage({ id: ETranslations.perp_order_tp_limit });
+    default:
+      return orderType;
+  }
+}
+
 export function getTwapSideInfo(
   state: Pick<ITwapState, 'coin' | 'side' | 'reduceOnly'>,
   intl: IntlShape,
