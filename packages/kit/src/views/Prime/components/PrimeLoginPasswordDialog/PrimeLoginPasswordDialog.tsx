@@ -271,7 +271,7 @@ export function PrimeLoginPasswordDialog({
             email: {
               url: undefined,
               textDecorationLine: 'underline',
-              color: '$textDefault',
+              color: '$text',
             },
           }}
         >
