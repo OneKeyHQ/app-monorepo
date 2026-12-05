@@ -12,10 +12,7 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
-import {
-  formatLocalizedNumberString,
-  numberFormat,
-} from '@onekeyhq/shared/src/utils/numberUtils';
+import { formatLocalizedNumberString } from '@onekeyhq/shared/src/utils/numberUtils';
 import { classifyTpSlOrder } from '@onekeyhq/shared/src/utils/perpsTpSlUtils';
 import {
   formatPriceToSignificantDigits,
@@ -45,6 +42,8 @@ interface IOrderChangeConfirmContentProps {
   accountAddress: string;
   szDecimals: number;
   isSpot: boolean;
+  // Spot prices are in the pair's quote token; perp prices are in USD.
+  quoteName?: string;
   // The price the order moves to; omitted when the order is cancelled.
   newPrice?: string;
 }
@@ -146,6 +145,7 @@ function OrderChangeConfirmContent({
   accountAddress,
   szDecimals,
   isSpot,
+  quoteName,
   newPrice,
   onConfirm,
 }: IOrderChangeConfirmContentProps & {
@@ -156,12 +156,14 @@ function OrderChangeConfirmContent({
   const [spotPairDisplayNameMap] = useSpotPairDisplayNameMapAtom();
   const accountText = useAccountDisplayText(accountAddress);
   const side = getTwapSideInfo(order, intl);
-  const formatPrice = (price: string) =>
-    `$${formatLocalizedNumberString(
+  const formatPrice = (price: string) => {
+    const value = formatLocalizedNumberString(
       isSpot
         ? formatSpotPriceToValid(price, szDecimals)
         : formatPriceToSignificantDigits(price, szDecimals),
-    )}`;
+    );
+    return isSpot ? `${value} ${quoteName ?? ''}`.trim() : `$${value}`;
+  };
   const formattedNewPrice = newPrice ? formatPrice(newPrice) : undefined;
   // Zero sizes on position TP/SL orders follow the entire position.
   const isPositionSized =
@@ -201,9 +203,9 @@ function OrderChangeConfirmContent({
         value={
           isPositionSized
             ? '--'
-            : `${numberFormat(order.sz, {
-                formatter: 'balance',
-              })} ${getOrderSizeDisplayName(order.coin, spotDisplayMap)}`
+            : `${formatLocalizedNumberString(
+                order.sz,
+              )} ${getOrderSizeDisplayName(order.coin, spotDisplayMap)}`
         }
       />
       {order.isTrigger ? (

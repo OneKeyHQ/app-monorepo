@@ -4239,6 +4239,12 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
         oid: number;
         newPrice: string;
         expectedAccountAddress?: string;
+        // The order as the user approved it. A fill or another change since
+        // then must not be signed, since the request carries the live size.
+        expectedOrder?: Pick<
+          HL.IPerpsFrontendOrder,
+          'sz' | 'reduceOnly' | 'orderType'
+        >;
       },
     ) => {
       // Side stays as placed — HL rejects modify that flips isBuy.
@@ -4249,6 +4255,15 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
             throw new OneKeyLocalError(getPerpsOrderChangedMessage());
           }
           if (existing.coin !== params.coin) {
+            throw new OneKeyLocalError(getPerpsOrderChangedMessage());
+          }
+          const { expectedOrder } = params;
+          if (
+            expectedOrder &&
+            (!new BigNumber(existing.sz).eq(expectedOrder.sz) ||
+              existing.reduceOnly !== expectedOrder.reduceOnly ||
+              existing.orderType !== expectedOrder.orderType)
+          ) {
             throw new OneKeyLocalError(getPerpsOrderChangedMessage());
           }
           if (params.expectedAccountAddress) {

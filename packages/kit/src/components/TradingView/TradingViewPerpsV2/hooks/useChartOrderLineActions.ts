@@ -147,6 +147,7 @@ export function useChartOrderLineActions({
           accountAddress,
           szDecimals,
           isSpot,
+          quoteName: isSpot ? symbolMeta.spotUniverse?.quoteName : undefined,
           newPrice: amendPrice,
           onCancel: restoreLine,
           onConfirm: async (isOpen) => {
@@ -168,6 +169,7 @@ export function useChartOrderLineActions({
                   oid,
                   newPrice: amendPrice,
                   expectedAccountAddress: accountAddress,
+                  expectedOrder: order,
                 });
               }
             } catch {

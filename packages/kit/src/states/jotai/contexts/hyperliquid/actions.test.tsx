@@ -3164,6 +3164,75 @@ describe('useHyperliquidActions.chaseOrder', () => {
   );
 });
 
+describe('useHyperliquidActions.amendChartOrder', () => {
+  const accountAddress = '0xabcd';
+  const order: HL.IPerpsFrontendOrder = {
+    coin: 'BTC',
+    oid: 1,
+    orderType: 'Limit',
+    tif: 'Gtc',
+    side: 'B',
+    limitPx: '100',
+    sz: '0.25',
+    origSz: '1',
+    reduceOnly: false,
+    isTrigger: false,
+    isPositionTpsl: false,
+    triggerCondition: '',
+    triggerPx: '0',
+    timestamp: 1,
+    cloid: null,
+    children: [],
+  };
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it.each([
+    ['the approved order', {}, true],
+    ['a partly filled order', { sz: '0.2' }, false],
+    ['a reduce-only order', { reduceOnly: true }, false],
+    ['an order of another type', { orderType: 'Stop Limit' }, false],
+  ] as const)('amends %s: %s', async (_name, change, shouldAmend) => {
+    jest.spyOn(perpsActiveAccountAtom, 'get').mockResolvedValue({
+      accountId: null,
+      indexedAccountId: null,
+      deriveType: 'default',
+      accountAddress,
+    });
+    const live = { ...order, ...change };
+    const store = createStore();
+    store.set(perpsActiveOpenOrdersAtom(), {
+      accountAddress,
+      openOrders: [live],
+      openOrdersByCoin: { BTC: [live] },
+    });
+    mockAmendOrderPriceByOid.mockReset().mockResolvedValue({
+      status: 'ok',
+      response: { type: 'default' },
+    });
+    const { result } = renderHook(() => useHyperliquidActions(), {
+      wrapper: createWrapper(store),
+    });
+
+    const amend = result.current.current.amendChartOrder({
+      coin: 'BTC',
+      oid: 1,
+      newPrice: '101',
+      expectedAccountAddress: accountAddress,
+      expectedOrder: order,
+    });
+    if (shouldAmend) {
+      await act(async () => {
+        await amend;
+      });
+    } else {
+      await expect(amend).rejects.toThrow();
+    }
+
+    expect(mockAmendOrderPriceByOid).toHaveBeenCalledTimes(shouldAmend ? 1 : 0);
+  });
+});
+
 describe('bulk close confirmed account', () => {
   const owner = '0xAbCd';
   const positions: HL.IPerpsAssetPosition[] = [

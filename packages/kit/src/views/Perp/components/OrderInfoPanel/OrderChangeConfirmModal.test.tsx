@@ -130,6 +130,25 @@ it('shows the account, the order and its old and new price', () => {
   expect(lastFooter().onCancelText).toBeUndefined();
 });
 
+it('shows the exact size and prices a spot order in its quote token', () => {
+  const { content } = showDialog({
+    newPrice: '2.6',
+    isSpot: true,
+    quoteName: 'HYPE',
+    szDecimals: 0,
+    order: {
+      ...limitOrder,
+      coin: 'PURR/HYPE',
+      sz: '0.12345',
+      limitPx: '2.5',
+    } as IPerpsFrontendOrder,
+  });
+
+  expect(content.textContent).toContain('Size0.12345 PURR');
+  expect(content.textContent).toContain('Price2.5 HYPE→2.6 HYPE');
+  expect(content.textContent).not.toContain('$');
+});
+
 it('shows both prices a limit TP/SL amendment moves', () => {
   const { content } = showDialog({
     newPrice: '90000',

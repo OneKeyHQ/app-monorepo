@@ -201,6 +201,8 @@ describe('order line drags', () => {
     expect(lastDialog()).toMatchObject({
       order: appOrder,
       accountAddress: ACCOUNT,
+      isSpot: false,
+      quoteName: undefined,
       newPrice: '96000',
     });
     expect(mockEnsureTradingEnabled).not.toHaveBeenCalled();
@@ -209,13 +211,32 @@ describe('order line drags', () => {
     await confirm();
 
     expect(mockEnsureTradingEnabled).toHaveBeenCalledTimes(1);
+    // The approved order goes along, so a fill since then is not signed.
     expect(mockAmendChartOrder).toHaveBeenCalledWith({
       coin: 'BTC',
       oid: 42,
       newPrice: '96000',
       expectedAccountAddress: ACCOUNT,
+      expectedOrder: appOrder,
     });
     expect(mockSendMessage).not.toHaveBeenCalled();
+  });
+
+  it('prices a spot order in its quote token', async () => {
+    mockGetSymbolMeta.mockResolvedValue({
+      isSpot: true,
+      spotUniverse: { baseSzDecimals: 2, quoteName: 'HYPE' },
+    });
+    const { result } = renderActions();
+
+    act(() => result.current.onOrderPriceUpdate(priceUpdate));
+    await flush();
+
+    expect(lastDialog()).toMatchObject({
+      isSpot: true,
+      quoteName: 'HYPE',
+      szDecimals: 2,
+    });
   });
 
   it('puts the line back and keeps the order when the dialog is dismissed', async () => {
