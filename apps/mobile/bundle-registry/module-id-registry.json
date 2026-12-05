@@ -23994,6 +23994,7 @@
     "packages/kit/src/provider/Container/HardwareUiStateContainer/hardwareUiCancelPolicy.ts": 18826,
     "packages/kit/src/provider/Container/HardwareUiStateContainer/hardwareUiStateDialogLifecycle.ts": 16105,
     "packages/kit/src/provider/Container/InAppNotification/index.tsx": 15228,
+    "packages/kit/src/provider/Container/InAppNotification/notificationBadgeIcon.ts": 7300,
     "packages/kit/src/provider/Container/IntercomNotificationContainer/IntercomLockGuard.tsx": 17655,
     "packages/kit/src/provider/Container/IntercomNotificationContainer/IntercomNotificationContainer.tsx": 15342,
     "packages/kit/src/provider/Container/IntercomNotificationContainer/index.native.tsx": 103,
