@@ -12,7 +12,7 @@ import { withCustomUAHeaders } from '../customUA';
 
 import { getSelectedIpForHost } from './ipTableAdapter';
 import { isSniFailClosedError } from './sniFailClosedError';
-import { safeSniLogValue } from './sniLogRedaction';
+import { getCfRay, safeSniLogValue } from './sniLogRedaction';
 import { isProxyActiveForUrl, isSniSupported, sniRequest } from './sniRequest';
 
 import type {
@@ -256,6 +256,10 @@ export async function healthCheckRequest(
       return await fallbackToFetch(normalizedConfig);
     }
 
+    const cfRay =
+      sniResponse.statusCode === 403
+        ? getCfRay(sniResponse.headers)
+        : undefined;
     logHealthCheckSniDecision('info', {
       hostname,
       method,
@@ -270,6 +274,7 @@ export async function healthCheckRequest(
       decision: 'sni',
       reason: 'success',
       statusCode: sniResponse.statusCode,
+      ...(cfRay ? { cfRay } : {}),
       durationMs: Date.now() - startedAt,
     });
     return {

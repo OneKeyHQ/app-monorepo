@@ -36,6 +36,7 @@ const mockedLogger = jest.requireMock('../../logger/logger') as {
   defaultLogger: {
     ipTable: {
       request: {
+        info: jest.Mock;
         warn: jest.Mock;
         error: jest.Mock;
       };
@@ -105,6 +106,47 @@ describe('healthCheckRequest.sni proxy preflight and fail-closed behavior', () =
     expect(mockedGetSelectedIpForHost).toHaveBeenCalledWith('api.example.com');
     expect(mockedSniRequest).toHaveBeenCalledTimes(1);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  test('records the Ray ID from a forbidden SNI response without falling back', async () => {
+    mockedSniRequest.mockResolvedValue({
+      statusCode: 403,
+      headers: { 'CF-Ray': '230b030023ae2822-SJC' },
+      body: '',
+    });
+
+    await expect(
+      healthCheckRequest({
+        url: 'https://wallet.onekeycn.com/wallet/v1/health',
+      }),
+    ).resolves.toEqual({ status: 403, ok: false });
+
+    expect(
+      mockedLogger.defaultLogger.ipTable.request.info,
+    ).toHaveBeenLastCalledWith({
+      info: expect.stringMatching(
+        /hostname=wallet\.onekeycn\.com.*decision=sni.*statusCode=403 cfRay=230b030023ae2822-SJC/,
+      ),
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  test('omits the Ray ID from successful SNI response logs', async () => {
+    mockedSniRequest.mockResolvedValue({
+      statusCode: 200,
+      headers: { 'cf-ray': '230b030023ae2822-SJC' },
+      body: '',
+    });
+
+    await healthCheckRequest({
+      url: 'https://wallet.onekeycn.com/wallet/v1/health',
+    });
+
+    expect(
+      mockedLogger.defaultLogger.ipTable.request.info,
+    ).toHaveBeenLastCalledWith({
+      info: expect.not.stringContaining('cfRay='),
+    });
   });
 
   test('removes non-string headers before crossing the native boundary', async () => {
