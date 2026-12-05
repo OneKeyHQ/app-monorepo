@@ -120,7 +120,7 @@ beforeEach(() => {
 it('shows the account, the order and its old and new price', () => {
   const { props, content } = showDialog({ newPrice: '96000' });
 
-  expect(props.title).toBe('Confirm Order');
+  expect(props.title).toBe('Modify Order');
   expect(content.textContent).toContain('AccountAccount #1 (0x1111...2222)');
   expect(content.textContent).toContain('AssetBTC');
   expect(content.textContent).toContain('DirectionShort');
@@ -171,7 +171,7 @@ it('shows both prices a limit TP/SL amendment moves', () => {
 it('names the cancellation and offers Back instead of Cancel', () => {
   const { props, content } = showDialog();
 
-  expect(props.title).toBe('Cancel order');
+  expect(props.title).toBe('Cancel Order');
   expect(content.textContent).toContain('Price$95,000');
   expect(content.textContent).not.toContain('→');
   expect(lastFooter().onCancelText).toBe('Back');

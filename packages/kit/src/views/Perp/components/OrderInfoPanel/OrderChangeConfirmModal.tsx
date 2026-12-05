@@ -273,8 +273,8 @@ export function showOrderChangeConfirmDialog({
     title: intl.formatMessage({
       id:
         contentProps.newPrice === undefined
-          ? ETranslations.limit_cancel_order_title
-          : ETranslations.perp_confirm_order,
+          ? ETranslations.perp_cancel_order__title
+          : ETranslations.perp_modify_order__title,
     }),
     renderContent: (
       <PerpsAccountSelectorProviderMirror>
