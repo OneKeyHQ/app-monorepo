@@ -14,6 +14,7 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
+import { usePro2FindMyTestPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EOnboardingPagesV2 } from '@onekeyhq/shared/src/routes/onboardingv2';
@@ -68,6 +69,20 @@ enum EDeviceSetupState {
   NeedSetup = 'needSetup',
   Error = 'error',
   Success = 'success',
+}
+
+// Find My test build: dev-firmware Pro 2 / Neo lab devices report onboarding
+// and lock states that never settle (step UNKNOWN, pin_set false), so this
+// page treats them as already set up and goes straight to wallet setup.
+function isFindMyDevDevice(
+  device: SearchDevice | undefined,
+  skipDeviceVerify: boolean,
+) {
+  return (
+    skipDeviceVerify &&
+    (device?.deviceType === EDeviceType.Pro2 ||
+      device?.deviceType === EDeviceType.Neo)
+  );
 }
 
 // Macro-phase swap (checking → stepper → ready): a sequenced ("mode=wait")
@@ -128,6 +143,7 @@ function DeviceSetupPage({
   const checkDeviceRunIdRef = useRef(0);
 
   const { getActiveDevice } = useDeviceConnect({ setCurrentDevice });
+  const [pro2FindMyTest] = usePro2FindMyTestPersistAtom();
 
   const ensureTransportType = useCallback(async () => {
     if (!tabValue) {
@@ -183,6 +199,12 @@ function DeviceSetupPage({
         );
       }
       setCurrentDevice(device);
+      if (isFindMyDevDevice(device, pro2FindMyTest.skipDeviceVerify)) {
+        setErrorMessage(undefined);
+        setSetupState(EDeviceSetupState.Success);
+        navigateToFinalize(device);
+        return;
+      }
       const status =
         await backgroundApiProxy.serviceHardware.getPro2OnboardingStatus({
           connectId: device.connectId,
@@ -218,6 +240,7 @@ function DeviceSetupPage({
     getActiveDevice,
     intl,
     navigateToFinalize,
+    pro2FindMyTest.skipDeviceVerify,
   ]);
 
   // Legacy fallback instructions, shown for devices without the device-driven
@@ -328,6 +351,11 @@ function DeviceSetupPage({
       }
       const latestDevice = getActiveDevice() ?? baseDevice;
       setCurrentDevice(latestDevice);
+      if (isFindMyDevDevice(latestDevice, pro2FindMyTest.skipDeviceVerify)) {
+        setSetupState(EDeviceSetupState.Success);
+        navigateToFinalize(latestDevice);
+        return;
+      }
       if (latestDevice.connectId) {
         const [features] = await Promise.all([
           backgroundApiProxy.serviceHardware.getFeaturesWithoutCache({
@@ -384,6 +412,7 @@ function DeviceSetupPage({
     currentDevice,
     deviceData,
     navigateToFinalize,
+    pro2FindMyTest.skipDeviceVerify,
   ]);
 
   const handleDeviceSetupDone = useCallback(() => {
