@@ -1,0 +1,2 @@
+"use strict";(self.rspackChunkweb=self.rspackChunkweb||[]).push([[95012],{386063(t,a,e){e.r(a);var r=e(361047),s=e(922876);e.d(a,{},{default:async(t,a)=>{let e=a?.urlResult;if(e?.data?.urlParamList){let t=e?.data?.origin;if([r.rq,r.$U,r.km].includes(t)&&e?.data?.pathname.startsWith("/market/tokens/")){let a=e?.data?.pathname.split("/market/tokens/").pop();return{type:s.Wb.MARKET_DETAIL,data:{origin:t,coinGeckoId:a}}}}return null}})}}]);
+//# sourceMappingURL=95012.b117c399ca.chunk.js.map

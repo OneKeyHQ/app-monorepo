@@ -1,0 +1,2 @@
+"use strict";(self.rspackChunkweb=self.rspackChunkweb||[]).push([[75392],{699875(e,t,a){a.r(t);var r=a(247783),l=a(922876);a.d(t,{},{default:async e=>{if(!e||"string"!=typeof e)return null;let t=!1;try{if((0,r.RG)(e)){let{isPaymentLink:r}=await Promise.all([a.e(25157),a.e(66132),a.e(11704)]).then(()=>a(343531));t=r(e)}}catch{t=!1}return t?{type:l.Wb.WALLET_CONNECT_PAY,data:{paymentLink:e}}:null}})}}]);
+//# sourceMappingURL=75392.819d23470a.chunk.js.map
