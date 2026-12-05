@@ -3,6 +3,27 @@ import type { ETranslations } from '../locale';
 import type { IUpdateDownloadedEvent } from '../modules3rdParty/auto-update';
 import type { IUpdateErrorDTO } from '../modules3rdParty/auto-update/error';
 
+// Wire values match EDesktopUpdateArch in server-service-utility/src/entity/app-update/app-version.type.ts.
+export enum EDesktopUpdateArch {
+  X64 = 'x64',
+  Arm64 = 'arm64',
+  Universal = 'universal',
+}
+
+export function parseDesktopUpdateArch(
+  value: unknown,
+): EDesktopUpdateArch | undefined {
+  return Object.values(EDesktopUpdateArch).find((arch) => arch === value);
+}
+
+export function matchesLinuxAppImageArch(fileName: string, arch: unknown) {
+  return (
+    (arch === EDesktopUpdateArch.X64 &&
+      fileName.endsWith('-x86_64.AppImage')) ||
+    (arch === EDesktopUpdateArch.Arm64 && fileName.endsWith('-arm64.AppImage'))
+  );
+}
+
 export enum EUpdateStrategy {
   // Download and install silently in the background; only show UI when ready to install.
   silent = 0,
@@ -136,6 +157,8 @@ export interface IBasicAppUpdateInfo {
   summary?: string;
   jsBundleVersion?: string;
   fileSize?: number;
+  sha256?: string;
+  sha512?: string;
   jsBundle?: {
     downloadUrl?: string;
     fileSize?: number;

@@ -40,68 +40,57 @@ const withUpdateError = <T>(
   callback: () => Promise<T>,
 ): Promise<T> =>
   new Promise((resolve, reject) => {
-    const errorSubscription = electronUpdateListeners.onUpdateError?.(
-      (error) => {
-        if (platformEnv.isDev) {
-          return;
-        }
-        errorSubscription?.();
-        reject(createUpdateError(getUpdateError(error, step)));
-      },
-    );
+    let errorSubscription: (() => void) | undefined;
+    const releaseErrorSubscription = () => {
+      errorSubscription?.();
+      errorSubscription = undefined;
+    };
+    errorSubscription = electronUpdateListeners.onUpdateError?.((error) => {
+      if (platformEnv.isDev) {
+        return;
+      }
+      releaseErrorSubscription();
+      reject(createUpdateError(getUpdateError(error, step)));
+    });
     void callback()
       .then((result) => {
-        errorSubscription?.();
+        releaseErrorSubscription();
         resolve(result);
       })
       .catch((error) => {
-        errorSubscription?.();
+        releaseErrorSubscription();
         reject(createUpdateError(getUpdateError(error, step)));
       });
   });
 
 const downloadPackage: IDownloadPackage = async ({
-  headers,
+  downloadUrl,
   latestVersion,
+  fileSize,
+  sha256,
+  sha512,
+  headers,
 }) => {
-  let onDownloadedSubscription: (() => void) | undefined;
-  const releaseDownloaded = () => {
-    onDownloadedSubscription?.();
-    onDownloadedSubscription = undefined;
-  };
-  try {
-    const result = await withUpdateError('download', async () => {
-      const updateInfo =
-        await globalThis.desktopApiProxy.appUpdate.checkForUpdates(
-          false,
-          headers,
-          latestVersion || '',
-        );
-      if (!updateInfo) {
-        return null;
-      }
-      return new Promise<IUpdateDownloadedEvent>((resolve, reject) => {
-        onDownloadedSubscription = electronUpdateListeners.onDownloaded?.(
-          (params) => {
-            if (params?.bundleVersion) {
-              return;
-            }
-            releaseDownloaded();
-            resolve(params);
-          },
-        );
-        void globalThis.desktopApiProxy.appUpdate
-          .downloadUpdate()
-          .catch((error) => {
-            releaseDownloaded();
-            reject(error);
-          });
-      });
+  const normalizedUrl =
+    typeof downloadUrl === 'string' ? downloadUrl.trim() : '';
+  const normalizedVersion =
+    typeof latestVersion === 'string' ? latestVersion.trim() : '';
+  if (!normalizedUrl || !normalizedVersion) {
+    throw createUpdateError({
+      code: EUpdateErrorCode.invalidArgument,
+      step: 'download',
     });
-    return result;
-  } finally {
-    releaseDownloaded();
   }
+  return withUpdateError('download', () =>
+    globalThis.desktopApiProxy.appUpdate.downloadPackage({
+      downloadUrl: normalizedUrl,
+      latestVersion: normalizedVersion,
+      fileSize,
+      sha256,
+      sha512,
+      headers,
+    }),
+  );
 };
 
 const downloadASC: IDownloadASC = async (params) => {
