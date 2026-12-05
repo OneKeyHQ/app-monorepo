@@ -34,7 +34,6 @@ import {
 } from '@onekeyhq/components';
 import { DESKTOP_MODE_UI_PAGE_BORDER_WIDTH } from '@onekeyhq/components/src/utils/sidebar';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
-import { ResourceBannerCard } from '@onekeyhq/kit/src/components/Resource';
 import { useBotWalletDeactivatedStatus } from '@onekeyhq/kit/src/hooks/useBotWalletDeactivatedStatus';
 import useListenTabFocusState from '@onekeyhq/kit/src/hooks/useListenTabFocusState';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
@@ -71,9 +70,6 @@ import type { IWalletBanner } from '@onekeyhq/shared/types/walletBanner';
 const PERPS_REFERRAL_BANNER_ID = 'local-perps-referral';
 
 const BANNER_PADDING_H = 20;
-// The Tron resource card beside the wide strip; above the stacked cards it
-// spans the row instead.
-const TRON_CARD_WIDTH = 220;
 
 // A placeholder (not loadingStrategy="skeleton") shows only once a load runs
 // past ImageV2's short delay. The skeleton strategy paints a gray square on
@@ -111,17 +107,6 @@ const STRIP_CARD_PROPS: IYStackProps = {
   my: '$0',
   boxShadow: STRIP_SHADOW,
   hoverStyle: { bg: '$bg', boxShadow: STRIP_SHADOW_HOVER },
-};
-// The Tron resource card beside the strip: same surface, rows fit in 72. It
-// has no controls inside, so a CSS press state is safe; it settles the shadow
-// without moving, which also suits reduced motion.
-const STRIP_RESOURCE_CARD_PROPS: IYStackProps = {
-  ...STRIP_CARD_PROPS,
-  px: '$4',
-  py: '$2.5',
-  pressStyle: { bg: '$bg', boxShadow: STRIP_SHADOW },
-  transition: 'popoverQuick',
-  animateOnly: ANIMATE_ONLY_STRIP_CARD_REDUCED,
 };
 
 const readLastShownBannerId = () =>
@@ -273,12 +258,10 @@ function DesktopBannerStrip({
   banners,
   handleBannerOnPress,
   handleDismiss,
-  leadingContent,
 }: {
   banners: IWalletBanner[];
   handleBannerOnPress: (item: IWalletBanner) => void;
   handleDismiss: (item: IWalletBanner) => void;
-  leadingContent?: ReactNode;
 }) {
   const intl = useIntl();
   const reduceMotion = useReducedMotion();
@@ -287,9 +270,8 @@ function DesktopBannerStrip({
   const count = banners.length;
   const [closingId, setClosingId] = useState<string>();
   const closing = !!item && closingId === item.id;
-  // The row folds away only with motion and without the Tron card beside it;
-  // otherwise just the card fades out.
-  const collapseRow = closing && !leadingContent && !reduceMotion;
+  // The row folds away only with motion; otherwise just the card fades out.
+  const collapseRow = closing && !reduceMotion;
   // Tracked in JS: a CSS :active state would also fire while the close button
   // or an indicator bar inside the card is pressed.
   const [pressed, setPressed] = useState(false);
@@ -343,7 +325,7 @@ function DesktopBannerStrip({
 
   const onDismiss = useCallback(() => {
     // Only a second close of the banner already leaving waits for its exit; a
-    // banner that shows up after it (beside the Tron card) closes as usual.
+    // banner that shows up after it closes as usual.
     if (!item || closingId === item.id) return;
     // Show the banner that followed the closed one instead of jumping back.
     const after = banners[index + 1];
@@ -407,7 +389,6 @@ function DesktopBannerStrip({
       })}
     >
       <XStack px="$pagePadding" gap="$3" bg="$bgApp">
-        {leadingContent}
         {item ? (
           <XStack
             testID="home-wallet-banner-strip"
@@ -1522,12 +1503,10 @@ function BannerStack({
   banners,
   handleBannerOnPress,
   handleDismiss,
-  leadingContent,
 }: {
   banners: IWalletBanner[];
   handleBannerOnPress: (item: IWalletBanner) => void;
   handleDismiss: (item: IWalletBanner) => void;
-  leadingContent?: ReactNode;
 }) {
   const shadows = useStackCardShadows();
   const reduceMotion = useReducedMotion();
@@ -1729,7 +1708,7 @@ function BannerStack({
       const list = listRef.current;
       const item = list.find((banner) => banner.id === id);
       if (!item) return;
-      if (list.length <= 1 && !leadingContent && !reduceMotion) {
+      if (list.length <= 1 && !reduceMotion) {
         endFoldMotion.current = beginHomeHeaderMotion();
         foldItem.current = item;
         setFolding(true);
@@ -1737,7 +1716,7 @@ function BannerStack({
       }
       handleDismiss(item);
     },
-    [handleDismiss, leadingContent, reduceMotion],
+    [handleDismiss, reduceMotion],
   );
   // A banner listed while the last one folded away brings the band back.
   useEffect(() => {
@@ -1864,9 +1843,6 @@ function BannerStack({
           setWidth(e.nativeEvent.layout.width - 2 * BANNER_PADDING_H)
         }
       >
-        {leadingContent ? (
-          <Stack px={BANNER_PADDING_H}>{leadingContent}</Stack>
-        ) : null}
         {cards && STACK_DRAG_WITH_RESPONDER ? (
           // Room above and below for the shadows and the lift on Close,
           // which the scroll view would otherwise clip.
@@ -1900,7 +1876,7 @@ function BannerStack({
 
 function WalletBanner({ hidden = false }: { hidden?: boolean } = {}) {
   const {
-    activeAccount: { account, network, wallet, vaultSettings, indexedAccount },
+    activeAccount: { account, network, wallet, indexedAccount },
   } = useActiveAccount({ num: 0 });
 
   const intl = useIntl();
@@ -2335,49 +2311,6 @@ function WalletBanner({ hidden = false }: { hidden?: boolean } = {}) {
 
   const { gtMd } = useMedia();
   const isStripLayout = !platformEnv.isNative && gtMd;
-  const stackShadows = useStackCardShadows();
-  const reduceMotion = useReducedMotion();
-
-  const tronCard = useMemo(
-    () =>
-      vaultSettings?.hasResource && account?.id && network?.id ? (
-        <ResourceBannerCard
-          key={`${account.id}-${network.id}`}
-          accountId={account.id}
-          networkId={network.id}
-          width={TRON_CARD_WIDTH}
-          height={STRIP_HEIGHT}
-          cardProps={
-            isStripLayout
-              ? STRIP_RESOURCE_CARD_PROPS
-              : {
-                  // Above the stacked cards: full width, on their surface.
-                  ...STRIP_RESOURCE_CARD_PROPS,
-                  w: '100%',
-                  borderRadius: STACK_CARD_RADIUS,
-                  boxShadow: stackShadows.rest,
-                  hoverStyle: { bg: '$bg', boxShadow: stackShadows.hover },
-                  // It gives under the finger like the banner cards.
-                  pressStyle: {
-                    bg: '$bg',
-                    boxShadow: stackShadows.rest,
-                    scale: reduceMotion ? 1 : STACK_PRESS_SCALE,
-                  },
-                  animateOnly: ANIMATE_ONLY_STRIP_CARD,
-                  '$platform-native': { borderWidth: 0 },
-                }
-          }
-        />
-      ) : null,
-    [
-      vaultSettings?.hasResource,
-      account?.id,
-      network?.id,
-      isStripLayout,
-      stackShadows,
-      reduceMotion,
-    ],
-  );
 
   const { isBotWallet, isBotWalletDeactivated } = useBotWalletDeactivatedStatus(
     {
@@ -2416,7 +2349,7 @@ function WalletBanner({ hidden = false }: { hidden?: boolean } = {}) {
     return null;
   }
 
-  if (banners.length === 0 && !tronCard) {
+  if (banners.length === 0) {
     return null;
   }
 
@@ -2426,7 +2359,6 @@ function WalletBanner({ hidden = false }: { hidden?: boolean } = {}) {
         banners={banners}
         handleBannerOnPress={wrappedHandleBannerOnPress}
         handleDismiss={handleDismiss}
-        leadingContent={tronCard}
       />
     );
   }
@@ -2436,7 +2368,6 @@ function WalletBanner({ hidden = false }: { hidden?: boolean } = {}) {
       banners={banners}
       handleBannerOnPress={wrappedHandleBannerOnPress}
       handleDismiss={handleDismiss}
-      leadingContent={tronCard}
     />
   );
 }
