@@ -23154,6 +23154,7 @@
     "packages/kit/src/components/DeFi/ProtocolPositionActionButton.tsx": 22446,
     "packages/kit/src/components/DeFi/ProtocolPositionActionDialog.tsx": 272,
     "packages/kit/src/components/DeFi/ProtocolPositionActionDialogContent.tsx": 15021,
+    "packages/kit/src/components/DeFi/ProtocolPositionActionDialogShared.tsx": 8939,
     "packages/kit/src/components/DeFi/ProtocolPositionAssetPill.tsx": 9324,
     "packages/kit/src/components/DeFi/ProtocolPositionSection.tsx": 4768,
     "packages/kit/src/components/DeFi/ProtocolValueCell.tsx": 17436,
