@@ -45,7 +45,9 @@ export class IndexedDBTransactionPromised<
         unListen?.();
       };
 
-      const error = () => {
+      const error = (event: Event) => {
+        // A request handler can explicitly recover inside the transaction.
+        if (event.type === 'error' && event.defaultPrevented) return;
         const err = tx.error || indexedDBPromisedUtils.newAbortError();
         // Commit-time abort is the usual shape of a quota failure on a named
         // Storage Bucket, so this is the path that most needs to record WHICH

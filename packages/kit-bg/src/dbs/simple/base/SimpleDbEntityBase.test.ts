@@ -1,6 +1,7 @@
 import { CanceledError } from 'axios';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import { TravelModeManager } from '@onekeyhq/shared/src/travelMode/TravelModeManager';
 import { waitAsync } from '@onekeyhq/shared/src/utils/promiseUtils';
@@ -1034,4 +1035,48 @@ describe('SimpleDbEntityBase unreadable-record self-heal', () => {
     });
     expect(defaultSetItem).toHaveBeenCalledTimes(1);
   });
+});
+
+test.each([
+  new DOMException('Failed to read large IndexedDB value', 'UnknownError'),
+  new DOMException(
+    'Data lost due to missing file. Affected record should be considered irrecoverable',
+    'NotReadableError',
+  ),
+])(
+  'preserves a desktop SimpleDB record on a failed read (%s)',
+  async (error) => {
+    const desktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      const entity = new TestEntity();
+      const getItem = jest.fn().mockRejectedValue(error);
+      const removeItem = jest.fn();
+      const setItem = jest.fn();
+      entity.appStorage = { getItem, setItem, removeItem };
+      await expect(entity.getRawData()).rejects.toBe(error);
+      expect(removeItem).not.toHaveBeenCalled();
+      expect(setItem).not.toHaveBeenCalled();
+    } finally {
+      platformEnv.isDesktop = desktop;
+    }
+  },
+);
+
+test('a refused desktop SimpleDB write does not publish a default in memory', async () => {
+  const desktop = platformEnv.isDesktop;
+  platformEnv.isDesktop = true;
+  try {
+    const entity = new TestEntity({ enableCache: true });
+    const error = new DOMException('Record unreadable', 'NotReadableError');
+    entity.appStorage = {
+      getItem: jest.fn().mockRejectedValue(error),
+      setItem: jest.fn().mockRejectedValue(error),
+      removeItem: jest.fn(),
+    };
+    await expect(entity.setRawData({ v: 1 })).rejects.toBe(error);
+    await expect(entity.getRawData()).rejects.toBe(error);
+  } finally {
+    platformEnv.isDesktop = desktop;
+  }
 });

@@ -18,13 +18,22 @@ import type {
   IndexedDBTransactionPromised,
 } from '@onekeyhq/shared/src/IndexedDBPromised';
 import { IndexedDBPromised } from '@onekeyhq/shared/src/IndexedDBPromised';
+import { reportDesktopIndexedDbStartupFault } from '@onekeyhq/shared/src/IndexedDBPromised/desktopIndexedDbFaults';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
+import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
 
 import indexedToBucketsMigration from '../../../migrations/indexedToBucketsMigration/indexedToBucketsMigration';
+import { ownsDesktopAppResetLock } from '../../../services/appResetState';
 import { localDbOpenErrorAtom } from '../../../states/jotai/atoms/localDb';
-import { INDEXED_DB_VERSION, storeNameSupportCreatedAt } from '../consts';
+import {
+  DESKTOP_INDEXED_DB_BUCKET_VERSION,
+  DESKTOP_LEGACY_MIGRATION_STORE,
+  INDEXED_DB_VERSION,
+  storeNameSupportCreatedAt,
+} from '../consts';
 import { LocalDbBase } from '../LocalDbBase';
 import { ELocalDBStoreNames } from '../localDBStoreNames';
 import { maskedLocalDbAgent } from '../MaskedLocalDbAgent';
@@ -38,14 +47,23 @@ import indexedDBUtils from './indexedDBUtils';
 
 import type { ICheckCurrentDBIsMigratedToBucketResult } from '../../../migrations/indexedToBucketsMigration/indexedToBucketsMigration';
 import type {
+  IDBContext,
   IDBWalletIdSingleton,
   IIndexedBucketsMap,
   IIndexedDBSchemaMap,
   ILocalDBAgent,
 } from '../types';
 
+const singletonWalletIds = [
+  WALLET_TYPE_IMPORTED,
+  WALLET_TYPE_WATCHING,
+  WALLET_TYPE_EXTERNAL,
+] as const;
+
 export abstract class LocalDbIndexedBase extends LocalDbBase {
   private realDbPromise: Promise<IndexedDBAgent> | undefined;
+
+  private desktopResetDbPromise: Promise<IndexedDBAgent> | undefined;
 
   override get readyDb(): Promise<ILocalDBAgent> {
     return this.getReadyDb();
@@ -64,6 +82,12 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
   }
 
   private getRealDb(): Promise<IndexedDBAgent> {
+    if (resetUtils.getIsResetting() && ownsDesktopAppResetLock()) {
+      // The erasure path may need to read wallet IDs while holding the lock.
+      // Do not join a regular open that could already be waiting for it.
+      this.desktopResetDbPromise ??= this._openDb({ forDesktopReset: true });
+      return this.desktopResetDbPromise;
+    }
     this.realDbPromise ??= this._openDb();
     return this.realDbPromise;
   }
@@ -79,7 +103,7 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
     newVersion: number | null;
     transaction: IndexedDBTransactionPromised<
       IIndexedDBSchemaMap,
-      ArrayLike<ELocalDBStoreNames>,
+      ArrayLike<ELocalDBStoreNames | typeof DESKTOP_LEGACY_MIGRATION_STORE>,
       'versionchange'
     >;
   }): null {
@@ -94,6 +118,16 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
         tx: transaction,
         storeName,
         bucketName,
+      });
+    }
+
+    if (
+      platformEnv.isDesktop &&
+      bucketName !== EIndexedDBBucketNames.backupAccount &&
+      !nativeDB.objectStoreNames.contains(DESKTOP_LEGACY_MIGRATION_STORE)
+    ) {
+      nativeDB.createObjectStore(DESKTOP_LEGACY_MIGRATION_STORE, {
+        keyPath: 'id',
       });
     }
 
@@ -154,7 +188,9 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
     return null;
   }
 
-  private async _openDb(): Promise<IndexedDBAgent> {
+  private async _openDb({
+    forDesktopReset = false,
+  }: { forDesktopReset?: boolean } = {}): Promise<IndexedDBAgent> {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const self = this;
 
@@ -169,12 +205,17 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
     const bucketNames = Object.values(EIndexedDBBucketNames);
 
     // Open all IndexedDB buckets in parallel for faster DB initialization
+    let openingFailed = false;
     await Promise.all(
       bucketNames.map(async (bucketName) => {
         const indexed = new IndexedDBPromised<IIndexedDBSchemaMap>({
           bucketName,
           name: indexedDBUtils.buildDbName(bucketName),
-          version: INDEXED_DB_VERSION,
+          version:
+            platformEnv.isDesktop &&
+            bucketName !== EIndexedDBBucketNames.backupAccount
+              ? DESKTOP_INDEXED_DB_BUCKET_VERSION
+              : INDEXED_DB_VERSION,
           upgrade: (params) => {
             return self._handleDbUpgrade({
               bucketName,
@@ -189,6 +230,7 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
         try {
           await indexed.open();
         } catch (error) {
+          reportDesktopIndexedDbStartupFault(indexed.name, 'open', error);
           // Any failure to open the local database is re-thrown as a generic
           // LocalDbOpenError. A version downgrade (on-disk DB newer than this
           // build) is only one possible cause — disk corruption, I/O errors,
@@ -207,25 +249,35 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
             `[LocalDbIndexed] open failed: ${rawMessage}`,
           );
           void localDbOpenErrorAtom.set({ errorMessage: rawMessage });
-          throw new LocalDbOpenError({ message: rawMessage });
+          throw new LocalDbOpenError({ message: rawMessage, cause: error });
         }
 
+        if (openingFailed) {
+          indexed.close();
+          return;
+        }
         buckets[bucketName] = indexed;
       }),
-    );
+    ).catch((error: unknown) => {
+      openingFailed = true;
+      Object.values(buckets).forEach((bucket) => bucket?.close());
+      throw error;
+    });
     if (process.env.NODE_ENV !== 'production') {
       appGlobals.$$indexedDBBuckets = buckets;
     }
 
-    // add initial records to store
-
     const db = new IndexedDBAgent(buckets);
-    try {
-      await this._initDBRecords(db);
-    } catch (error) {
-      throw new OneKeyLocalError(
-        `Failed to init db records: ${(error as Error)?.message}`,
-      );
+    if (forDesktopReset) return db;
+    if (!platformEnv.isDesktop) {
+      try {
+        await this._initDBRecords(db);
+      } catch (error) {
+        Object.values(buckets).forEach((bucket) => bucket.close());
+        throw new OneKeyLocalError(
+          `Failed to init db records: ${(error as Error)?.message}`,
+        );
+      }
     }
 
     try {
@@ -234,11 +286,22 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
           buckets,
         });
       if (checkMigratedResult) {
+        if (platformEnv.isDesktop) {
+          checkMigratedResult.desktopInitialRecords = {
+            context: this.buildInitialContext(),
+            wallets: singletonWalletIds.map((walletId) =>
+              this.buildSingletonWalletRecord({ walletId }),
+            ),
+          };
+        }
+        let hasMigratedLegacyData: boolean | undefined;
         try {
-          await indexedToBucketsMigration.migrateOneKeyV5LegacyDBToBucket(
-            checkMigratedResult,
-          );
+          hasMigratedLegacyData =
+            await indexedToBucketsMigration.migrateOneKeyV5LegacyDBToBucket(
+              checkMigratedResult,
+            );
         } catch (error) {
+          if (platformEnv.isDesktop) throw error;
           console.error(
             'migrateOneKeyV5LegacyDBToBucket ERROR: ',
             error,
@@ -246,10 +309,13 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
           );
         }
         try {
-          await indexedToBucketsMigration.migrateBackupedDataToBucket(
-            checkMigratedResult,
-          );
+          if (!platformEnv.isDesktop || !hasMigratedLegacyData) {
+            await indexedToBucketsMigration.migrateBackupedDataToBucket(
+              checkMigratedResult,
+            );
+          }
         } catch (error) {
+          if (platformEnv.isDesktop) throw error;
           console.error(
             'migrateBackupedDataToBucket ERROR: ',
             error,
@@ -259,7 +325,13 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
 
         globalThis.$indexedDBIsMigratedToBucket = checkMigratedResult;
       }
+      // Validate the saved desktop layout before filling default records.
+      if (platformEnv.isDesktop) await this._initDBRecords(db);
     } catch (error) {
+      if (platformEnv.isDesktop) {
+        Object.values(buckets).forEach((bucket) => bucket.close());
+        throw error;
+      }
       console.error('checkCurrentDBIsMigrated ERROR: ', error);
     }
 
@@ -286,8 +358,24 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
     );
   }
 
+  private buildInitialContext(): IDBContext {
+    return {
+      id: DB_MAIN_CONTEXT_ID,
+      nextHD: 1,
+      nextWalletNo: 1,
+      verifyString: DEFAULT_VERIFY_STRING,
+      localSecretEnvelopeCredentialMigrated: false,
+      localSecretEnvelopeCredentialMigratedTargetVersion: 0,
+      localSecretEnvelopeCredentialMigrationLastScannedCredentialId: '',
+      backupUUID: generateUUID(),
+      nextSignatureMessageId: 1,
+      nextSignatureTransactionId: 1,
+      nextConnectedSiteId: 1,
+    };
+  }
+
   private async _initDBRecords(db: IndexedDBAgent) {
-    const { tx } = await db._buildTransactionAndStores({
+    const { tx, dbTx } = await db._buildTransactionAndStores({
       bucketName: EIndexedDBBucketNames.account,
       alwaysCreate: true,
     });
@@ -296,32 +384,12 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
     }
     const { Context: contextStore, Wallet: walletStore } = tx.stores;
     await Promise.all([
-      this._getOrAddRecord(contextStore, {
-        id: DB_MAIN_CONTEXT_ID,
-        nextHD: 1,
-        nextWalletNo: 1,
-        verifyString: DEFAULT_VERIFY_STRING,
-        localSecretEnvelopeCredentialMigrated: false,
-        localSecretEnvelopeCredentialMigratedTargetVersion: 0,
-        localSecretEnvelopeCredentialMigrationLastScannedCredentialId: '',
-        backupUUID: generateUUID(),
-        nextSignatureMessageId: 1,
-        nextSignatureTransactionId: 1,
-        nextConnectedSiteId: 1,
-      }),
-      this._addSingletonWalletRecord({
-        walletStore,
-        walletId: WALLET_TYPE_IMPORTED,
-      }),
-      this._addSingletonWalletRecord({
-        walletStore,
-        walletId: WALLET_TYPE_WATCHING,
-      }),
-      this._addSingletonWalletRecord({
-        walletStore,
-        walletId: WALLET_TYPE_EXTERNAL,
-      }),
+      this._getOrAddRecord(contextStore, this.buildInitialContext()),
+      ...singletonWalletIds.map((walletId) =>
+        this._addSingletonWalletRecord({ walletStore, walletId }),
+      ),
     ]);
+    await dbTx.done;
   }
 
   private _createObjectStoreAtVersionChange<
@@ -331,7 +399,7 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
     nativeDB: IDBDatabase;
     tx: IndexedDBTransactionPromised<
       IIndexedDBSchemaMap,
-      ArrayLike<ELocalDBStoreNames>,
+      ArrayLike<ELocalDBStoreNames | typeof DESKTOP_LEGACY_MIGRATION_STORE>,
       'versionchange'
     >;
     storeName: T;
@@ -343,7 +411,7 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
   private _getObjectStoreAtVersionChange<T extends ELocalDBStoreNames>(
     tx: IndexedDBTransactionPromised<
       IIndexedDBSchemaMap,
-      ArrayLike<ELocalDBStoreNames>,
+      ArrayLike<ELocalDBStoreNames | typeof DESKTOP_LEGACY_MIGRATION_STORE>,
       'versionchange'
     >,
     storeName: T,
@@ -365,7 +433,7 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
     nativeDB: IDBDatabase;
     tx: IndexedDBTransactionPromised<
       IIndexedDBSchemaMap,
-      ArrayLike<ELocalDBStoreNames>,
+      ArrayLike<ELocalDBStoreNames | typeof DESKTOP_LEGACY_MIGRATION_STORE>,
       'versionchange'
     >;
     storeName: T;

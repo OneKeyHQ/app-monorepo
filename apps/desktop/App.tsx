@@ -72,13 +72,33 @@ const removeEarlySentryErrorBuffer =
 
 function loadSentry() {
   void import('@onekeyhq/shared/src/modules3rdParty/sentry')
-    .then(({ addBreadcrumb, captureException, initSentry }) => {
+    .then(async ({ addBreadcrumb, captureException, initSentry }) => {
       initSentry();
       removeEarlySentryErrorBuffer?.();
       for (const error of earlySentryErrors.splice(0)) {
         captureException(error);
       }
       flushDesktopWatchdogBreadcrumbs(addBreadcrumb);
+      const { setDesktopIndexedDbFaultReporter } =
+        await import('@onekeyhq/shared/src/IndexedDBPromised/desktopIndexedDbFaults');
+      setDesktopIndexedDbFaultReporter((fault) => {
+        captureException(new Error('Desktop IndexedDB storage failure'), {
+          fingerprint: [
+            'desktop-indexeddb',
+            fault.database,
+            fault.store,
+            fault.phase,
+            fault.category,
+          ],
+          tags: {
+            indexeddb_database: fault.database,
+            indexeddb_store: fault.store,
+            indexeddb_phase: fault.phase,
+            indexeddb_category: fault.category,
+            install_channel: fault.channel,
+          },
+        });
+      });
     })
     .catch((error: unknown) => {
       defaultLogger.app.error.log(

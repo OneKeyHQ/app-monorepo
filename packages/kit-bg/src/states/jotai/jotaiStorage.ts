@@ -61,6 +61,13 @@ export function mergeStoredValue<Value>(
 
 const mockStorage = storageHub._mockStorage;
 
+function isPasswordStartupKey(key: string) {
+  return (
+    key === buildJotaiStorageKey(EAtomNames.passwordPersistAtom) ||
+    key === buildJotaiStorageKey(EAtomNames.passwordPersistManualLockStateAtom)
+  );
+}
+
 class JotaiStorage implements AsyncStorage<any> {
   async getItem(key: string, initialValue: any): Promise<any> {
     const read = async () => {
@@ -126,10 +133,20 @@ class JotaiStorage implements AsyncStorage<any> {
               try {
                 parsedMap.set(key, JSON.parse(value));
               } catch {
+                if (platformEnv.isDesktop && isPasswordStartupKey(key)) {
+                  throw new OneKeyLocalError(
+                    'Invalid persisted password lock state',
+                  );
+                }
                 parsedMap.set(key, undefined);
               }
             } else {
-              parsedMap.set(key, value ?? undefined);
+              parsedMap.set(
+                key,
+                platformEnv.isDesktop && isPasswordStartupKey(key)
+                  ? value
+                  : (value ?? undefined),
+              );
             }
           }
           return parsedMap;

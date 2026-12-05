@@ -1,7 +1,12 @@
 import { cloneDeep, isEqual, isNil, isPlainObject } from 'lodash';
 
 import appGlobals from '@onekeyhq/shared/src/appGlobals';
+import { DEFAULT_VERIFY_STRING } from '@onekeyhq/shared/src/consts/dbConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import {
+  clearDesktopIndexedDbStartupFault,
+  reportDesktopIndexedDbStartupFault,
+} from '@onekeyhq/shared/src/IndexedDBPromised/desktopIndexedDbFaults';
 import { debugLandingLog } from '@onekeyhq/shared/src/performance/init';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
@@ -47,7 +52,63 @@ async function initLocalDbForJotaiIfNeeded() {
     return;
   }
 
-  await import('../../dbs/local/localDb');
+  const { default: localDb } = await import('../../dbs/local/localDb');
+  if (platformEnv.isDesktop) {
+    try {
+      // Reading the context starts and awaits the wallet DB open and recovery.
+      // Prime the collections the first account selector will read as well.
+      const [context] = await Promise.all([
+        localDb.getContext(),
+        localDb.getAllWallets(),
+        localDb.getAllDevices(),
+        localDb.getAllIndexedAccounts(),
+        localDb.getAllAccounts(),
+      ]);
+      if (typeof context.verifyString !== 'string' || !context.verifyString) {
+        throw new OneKeyLocalError(
+          'Invalid wallet password verification state',
+        );
+      }
+      return context.verifyString !== DEFAULT_VERIFY_STRING;
+    } catch (error) {
+      reportDesktopIndexedDbStartupFault('OneKeyV5-account', 'read', error);
+      throw error;
+    }
+  }
+}
+
+function reconcileDesktopPasswordState(
+  storage: Map<string, unknown>,
+  walletHasPassword: boolean,
+) {
+  const passwordKey = buildJotaiStorageKey(EAtomNames.passwordPersistAtom);
+  const lockKey = buildJotaiStorageKey(
+    EAtomNames.passwordPersistManualLockStateAtom,
+  );
+  const passwordState = storage.get(passwordKey);
+  const lockState = storage.get(lockKey);
+  const passwordIsValid =
+    passwordState === undefined ||
+    (isPlainObject(passwordState) &&
+      typeof (passwordState as { isPasswordSet?: unknown }).isPasswordSet ===
+        'boolean');
+  const lockIsValid =
+    lockState === undefined ||
+    (isPlainObject(lockState) &&
+      typeof (lockState as { manualLocking?: unknown }).manualLocking ===
+        'boolean');
+  if (!passwordIsValid || !lockIsValid) {
+    throw new OneKeyLocalError('Invalid persisted password lock state');
+  }
+  const savedPassword = passwordState as { isPasswordSet: boolean } | undefined;
+  if (!walletHasPassword && savedPassword?.isPasswordSet) {
+    throw new OneKeyLocalError(
+      'Wallet and persisted password state do not agree',
+    );
+  }
+  if (walletHasPassword && !savedPassword?.isPasswordSet) {
+    storage.set(passwordKey, { ...savedPassword, isPasswordSet: true });
+  }
 }
 
 function checkAtomNameMatched(key: string, value: string) {
@@ -169,9 +230,10 @@ async function jotaiInitImpl() {
   const runtimeProfile = await travelModeManager.getRuntimeProfile();
   const isTravelModeActive = runtimeProfile.persistence === 'masked';
 
-  if (!isTravelModeActive) {
-    await initLocalDbForJotaiIfNeeded();
-  }
+  const walletPassword = !isTravelModeActive
+    ? initLocalDbForJotaiIfNeeded()
+    : Promise.resolve(undefined);
+  if (!platformEnv.isDesktop) await walletPassword;
 
   // Native: proactively migrate AsyncStorage → MMKV per-key before reading.
   // Must complete before preloadAtomStorageValues() so MMKV has all data.
@@ -180,10 +242,14 @@ async function jotaiInitImpl() {
   }
 
   // Parallelize: import atoms + preload all storage values at the same time
-  const [allAtoms, preloadedStorage] = await Promise.all([
+  const [allAtoms, preloadedStorage, walletHasPassword] = await Promise.all([
     import('./atoms'),
     preloadAtomStorageValues(isTravelModeActive),
+    walletPassword,
   ]);
+  if (walletHasPassword !== undefined) {
+    reconcileDesktopPasswordState(preloadedStorage, walletHasPassword);
+  }
   let dustSweepThreshold: IDustSweepThreshold | undefined;
   if (!isTravelModeActive) {
     try {
@@ -390,6 +456,7 @@ async function jotaiInitImpl() {
     debugLandingLog('jotaiInit done');
   }
 
+  clearDesktopIndexedDbStartupFault();
   globalJotaiStorageReadyHandler.resolveReady(true);
 
   if (process.env.NODE_ENV !== 'production') {
@@ -402,6 +469,9 @@ async function jotaiInitImpl() {
 export async function jotaiInit() {
   jotaiInitPromise ??= jotaiInitImpl().catch((error: unknown) => {
     jotaiInitPromise = undefined;
+    if (platformEnv.isDesktop) {
+      reportDesktopIndexedDbStartupFault('OneKeyGlobalStates', 'read', error);
+    }
     throw error;
   });
   return jotaiInitPromise;
