@@ -10,8 +10,12 @@ import { contextBridge, ipcRenderer } from 'electron';
 import { OAUTH_CALLBACK_DESKTOP_CHANNEL } from '@onekeyhq/shared/src/consts/authConsts';
 import type { IFetchStreamRequest } from '@onekeyhq/shared/types/fetchStream';
 
-import { ipcMessageKeys } from './config';
+import { WALLET_SHELL_PRELOAD_ARGUMENT, ipcMessageKeys } from './config';
 import { createNativeQrScannerBridge } from './libs/nativeQrScannerPreload';
+import {
+  installShellSelectAll,
+  selectAllInFocusedWebview,
+} from './libs/shellSelectAll';
 
 import type { EBleDisconnectReason } from '@onekeyfe/hd-shared';
 import type { NobleBleAPI } from '@onekeyfe/hd-transport-electron';
@@ -181,6 +185,30 @@ const isTrayWindow =
   typeof location !== 'undefined' &&
   // eslint-disable-next-line no-restricted-globals
   new URLSearchParams(location.search).get('render') === 'tray';
+
+// Renderer-created about:blank windows can inherit the wallet's arguments.
+if (
+  process.isMainFrame &&
+  !isTrayWindow &&
+  globalThis.window.opener === null &&
+  process.argv.includes(WALLET_SHELL_PRELOAD_ARGUMENT)
+) {
+  const selectAll = installShellSelectAll(document, {
+    isMac: platformInfo.platform === 'darwin',
+    selectInWebview: () => {
+      contextBridge.executeInMainWorld({ func: selectAllInFocusedWebview });
+    },
+    selectInChildFrame: () => {
+      ipcRenderer.send(ipcMessageKeys.EDIT_SELECT_ALL_IN_CHILD_FRAME);
+    },
+  });
+  ipcRenderer.on(
+    ipcMessageKeys.EDIT_SELECT_ALL,
+    (_event, fromContextMenu: boolean) => {
+      selectAll(fromContextMenu);
+    },
+  );
+}
 
 // --- desktopApi: legacy API surface (plain object, contextBridge-compatible) ---
 

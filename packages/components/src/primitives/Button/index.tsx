@@ -10,6 +10,7 @@ import {
   useProps,
   withStaticProperties,
 } from '@onekeyhq/components/src/shared/tamagui';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { Icon } from '../Icon';
 import { SizableText } from '../SizeableText';
@@ -303,6 +304,11 @@ const ButtonComponent = ButtonFrame.styleable<IButtonProps, any, any>(
     const leadingPx = icon || isLoading ? iconEdgePx : framePx;
     const trailingPx = iconAfter ? iconEdgePx : framePx;
     const labelGap = hasLabel ? iconGap : '$2';
+    const hasOnlyTextChildren =
+      childrenAsText &&
+      Children.toArray(children).every(
+        (child) => typeof child === 'string' || typeof child === 'number',
+      );
 
     const { sharedFrameStyles, iconColor, color } = getSharedButtonStyles({
       variant,
@@ -313,10 +319,7 @@ const ButtonComponent = ButtonFrame.styleable<IButtonProps, any, any>(
       // color, so only plain text counts as text here. A caller that sets
       // the opacity decides how its disabled button looks.
       disabledColors:
-        childrenAsText &&
-        Children.toArray(children).every(
-          (child) => typeof child === 'string' || typeof child === 'number',
-        ) &&
+        hasOnlyTextChildren &&
         !outerColor &&
         !outerIconColor &&
         !iconProps?.color &&
@@ -438,6 +441,11 @@ const ButtonComponent = ButtonFrame.styleable<IButtonProps, any, any>(
             }
             textAlign={textAlign}
             ellipsis={textEllipsis}
+            userSelect={
+              !platformEnv.isNative && hasOnlyTextChildren
+                ? (rest.userSelect ?? 'none')
+                : undefined
+            }
           >
             {children}
           </SizableText>

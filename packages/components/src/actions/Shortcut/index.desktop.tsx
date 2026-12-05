@@ -26,6 +26,7 @@ function ShortcutKey(props: IShortcutKeyProps) {
         size="$headingXs"
         color="$textPlaceholder"
         textAlign="center"
+        userSelect="none"
         {...rest}
       >
         {children}

@@ -72,7 +72,7 @@ import {
   readVerifiedFileSha512,
   verifyBundleDirectoryStructure,
 } from './bundle';
-import { ipcMessageKeys } from './config';
+import { WALLET_SHELL_PRELOAD_ARGUMENT, ipcMessageKeys } from './config';
 import { ElectronTranslations, i18nText, initLocale } from './i18n';
 import { createBeforeQuitHandler } from './libs/appQuitHandlers';
 import {
@@ -366,6 +366,93 @@ const toggleFocusedWebViewDevTools = () => {
   target.toggleDevTools();
 };
 
+function getWalletShellWindow(): BrowserWindow | undefined {
+  const window =
+    globalThis.$desktopMainAppFunctions?.getSafelyBrowserWindow?.();
+  return window === getMainWindow() ? window : undefined;
+}
+
+function getFocusedWalletShellContents(window: BrowserWindow) {
+  if (window === getWalletShellWindow() && window.isFocused()) {
+    const contents = window.webContents;
+    if (!contents.isDevToolsFocused()) return contents;
+  }
+}
+
+function sendShellSelectAll(window: BrowserWindow, fromContextMenu: boolean) {
+  const contents = getFocusedWalletShellContents(window);
+  if (!contents) return;
+
+  const frame = contents.mainFrame;
+  if (
+    globalThis.$desktopMainAppFunctions.isTrustedMainWindowSender?.(
+      contents.id,
+      frame,
+      frame,
+    )
+  ) {
+    frame.send(ipcMessageKeys.EDIT_SELECT_ALL, fromContextMenu);
+  }
+}
+
+function selectAllInFocusedChildFrame(
+  window: BrowserWindow,
+  contextMenuFrame?: Electron.WebFrameMain,
+) {
+  const contents = getFocusedWalletShellContents(window);
+  if (!contents) return;
+
+  const frame = contents.focusedFrame;
+  if (
+    frame &&
+    !frame.detached &&
+    frame.parent &&
+    frame.top === contents.mainFrame &&
+    (!contextMenuFrame || frame === contextMenuFrame)
+  ) {
+    contents.selectAll();
+  }
+}
+
+function selectAllFromApplicationMenu(
+  _item: Electron.MenuItem,
+  invokedFromWindow: Electron.BaseWindow | undefined,
+) {
+  const walletWindow = getWalletShellWindow();
+  const window = BrowserWindow.getFocusedWindow();
+  if (
+    walletWindow === invokedFromWindow &&
+    walletWindow &&
+    window !== walletWindow
+  ) {
+    return;
+  }
+
+  if (window) {
+    const contents = window.webContents;
+    if (contents.isDevToolsFocused()) {
+      contents.devToolsWebContents?.selectAll();
+    } else if (window === walletWindow) {
+      sendShellSelectAll(window, false);
+    } else if (isMac) {
+      Menu.sendActionToFirstResponder('selectAll:');
+    } else {
+      contents.selectAll();
+    }
+  } else {
+    // Detached DevTools belonging to a webview have no focused BrowserWindow.
+    const inspected = electronWebContents
+      .getAllWebContents()
+      .find((contents) => contents.isDevToolsFocused());
+    const devTools = inspected?.devToolsWebContents;
+    if (devTools) {
+      devTools.selectAll();
+    } else if (isMac) {
+      Menu.sendActionToFirstResponder('selectAll:');
+    }
+  }
+}
+
 const initMenu = () => {
   const template = [
     {
@@ -456,8 +543,10 @@ const initMenu = () => {
           label: i18nText(ElectronTranslations.global_delete),
         },
         {
-          role: 'selectAll',
           label: i18nText(ElectronTranslations.menu_select_all),
+          accelerator: 'CmdOrCtrl+A',
+          registerAccelerator: false,
+          click: selectAllFromApplicationMenu,
         },
       ],
     },
@@ -573,7 +662,29 @@ const initMenu = () => {
     showSaveImageAs: true,
     showSearchWithGoogle: false,
     showLookUpSelection: false,
-    showSelectAll: true,
+    showSelectAll: false,
+    prepend: (actions, { frame, isEditable, editFlags }, window) => {
+      const walletWindow = getWalletShellWindow();
+      if (!walletWindow || walletWindow !== window)
+        return [actions.selectAll()];
+
+      if (frame?.parent) {
+        return [
+          {
+            ...actions.selectAll(),
+            click: () => selectAllInFocusedChildFrame(walletWindow, frame),
+          },
+        ];
+      }
+      return isEditable && editFlags.canSelectAll
+        ? [
+            {
+              ...actions.selectAll(),
+              click: () => sendShellSelectAll(walletWindow, true),
+            },
+          ]
+        : [];
+    },
     labels: {
       cut: i18nText(ElectronTranslations.menu_cut),
       copy: i18nText(ElectronTranslations.global_copy),
@@ -771,6 +882,7 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
     minHeight: isDevServer ? undefined : minHeight / ratio,
     backgroundColor: getBackgroundColor(theme),
     webPreferences: {
+      additionalArguments: [WALLET_SHELL_PRELOAD_ARGUMENT],
       spellcheck: false,
       webviewTag: true,
       // Disabling origin checks breaks Turnstile child-frame commits in
@@ -1090,6 +1202,18 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
       return false;
     }
   };
+
+  browserWindow.webContents.ipc.on(
+    ipcMessageKeys.EDIT_SELECT_ALL_IN_CHILD_FRAME,
+    (event) => {
+      if (
+        event.sender === browserWindow.webContents &&
+        isTrustedMainSender(event)
+      ) {
+        selectAllInFocusedChildFrame(browserWindow);
+      }
+    },
+  );
 
   ipcMain.removeAllListeners(ipcMessageKeys.APP_READY);
   ipcMain.on(ipcMessageKeys.APP_READY, (event) => {
