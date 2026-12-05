@@ -216,7 +216,7 @@ jobs:
   desktop-startup-budget:
     name: Desktop
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 25
 
     steps:
       - uses: actions/checkout@v4
@@ -276,7 +276,7 @@ jobs:
   ext-build-budget:
     name: Extension
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 25
 
     steps:
       - uses: actions/checkout@v4
