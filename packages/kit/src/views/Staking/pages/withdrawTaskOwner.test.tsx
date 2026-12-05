@@ -90,8 +90,8 @@ import { act, render } from '@testing-library/react';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import type {
-  IProtocolInfo,
   IEarnTokenInfo,
+  IProtocolInfo,
 } from '@onekeyhq/shared/types/staking';
 
 import { WithdrawSection } from './ManagePosition/components/WithdrawSection';

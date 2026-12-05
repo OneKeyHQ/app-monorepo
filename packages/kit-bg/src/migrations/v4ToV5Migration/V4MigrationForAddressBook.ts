@@ -69,9 +69,7 @@ export class V4MigrationForAddressBook extends V4MigrationManagerBase {
           );
         },
         {
-          name: 'migration address book item',
-          logResultFn: (result) =>
-            `${result?.name || ''} ${result?.address || ''}`,
+          stage: 'addressBook',
           errorResultFn: () => undefined,
         },
       );
