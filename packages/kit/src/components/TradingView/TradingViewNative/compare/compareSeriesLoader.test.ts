@@ -371,6 +371,9 @@ describe('TradingViewNative compare series loader', () => {
       c: 105,
       t: week,
     });
+    // A late update of the day before is not the week's close.
+    onPoint?.(candle(week + DAY, 104));
+    expect(loader.getSnapshot('1W').points.at(-1)?.c).toBe(105);
     // A day of the next week starts its candle.
     onPoint?.(candle(week + WEEK, 106));
     expect(loader.getSnapshot('1W').points.at(-1)).toMatchObject({
@@ -382,6 +385,46 @@ describe('TradingViewNative compare series loader', () => {
     expect(subscribeRealtime.mock.calls[1][0].interval.value).toBe('1D');
     loader.setRealtimeInterval(HOUR_INTERVAL);
     expect(subscribeRealtime.mock.calls[2][0].interval.value).toBe('60');
+    loader.dispose();
+  });
+
+  it('puts the first days of a symbol with no history in their week', async () => {
+    const DAY = 24 * HOUR;
+    const weekInterval = getTradingViewNativeKLineInterval(
+      '1W',
+    ) as ITradingViewNativeKLineInterval;
+    const monday = Date.UTC(2027, 0, 11) / 1000;
+    let onPoint: ((point: unknown) => void) | undefined;
+    mockProvider.current = {
+      // A new pair before its first trade.
+      fetchHistory: jest.fn(async () => ({ points: [], total: 0 })),
+      getHistoryRequestCandleCount: () => 100,
+      hasMoreHistory: () => false,
+      isReady: true,
+      key: 'test',
+      subscribeRealtime: jest.fn(async (request) => {
+        onPoint = request.onPoint as (point: unknown) => void;
+        return {
+          ensure: async () => undefined,
+          unsubscribe: async () => undefined,
+        };
+      }),
+      supportsRealtime: true,
+    };
+    const loader = new TradingViewNativeCompareSeriesLoader(
+      { coin: '@300', environment: 'mainnet', kind: 'hyperliquid' },
+      'hyperliquid:mainnet:@300',
+    );
+    loader.sync({ blocks: [], interval: weekInterval });
+    loader.setRealtimeInterval(weekInterval);
+    await flushPromises();
+    await flushPromises();
+    expect(loader.getSnapshot('1W').status).toBe('ready');
+    onPoint?.(candle(monday + 2 * DAY, 7));
+    onPoint?.(candle(monday + 3 * DAY, 8));
+    expect(loader.getSnapshot('1W').points).toEqual([
+      { c: 8, h: 8, l: 7, o: 7, t: monday, v: 0 },
+    ]);
     loader.dispose();
   });
 });

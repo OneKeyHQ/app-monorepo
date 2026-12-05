@@ -9,7 +9,10 @@ import {
   retryHistoryRequest,
 } from '../data/kLinePoints';
 import { createTradingViewNativeDataProvider } from '../data/providers/createTradingViewNativeDataProvider';
-import { isHyperliquidCalendarInterval } from '../data/providers/hyperliquid/hyperliquidCandleUtils';
+import {
+  getHyperliquidCalendarBucketStart,
+  isHyperliquidCalendarInterval,
+} from '../data/providers/hyperliquid/hyperliquidCandleUtils';
 import { logTradingViewNativeDataError } from '../data/tradingViewNativeDataLogger';
 import { getTradingViewNativeKLineInterval } from '../data/tradingViewNativeIntervals';
 
@@ -76,6 +79,8 @@ interface IRealtimeState {
   lastPointAt: number;
   // The interval streamed; candles of another one only give their close.
   liveInterval: ITradingViewNativeKLineInterval;
+  // Start of the newest such candle taken for its close.
+  closeFrom: number;
   subscription: ITradingViewNativeRealtimeSubscription | null;
 }
 
@@ -358,6 +363,7 @@ export class TradingViewNativeCompareSeriesLoader {
     }
     const realtime: IRealtimeState = {
       abortController,
+      closeFrom: 0,
       failed: false,
       interval,
       lastPointAt: Date.now(),
@@ -633,16 +639,37 @@ export class TradingViewNativeCompareSeriesLoader {
           ? update
           : undefined;
       if (!point) {
+        // Only the newest of them holds the close: an older one, e.g. a late
+        // update of the day before, would set it back.
+        if (update.t < realtime.closeFrom) {
+          return;
+        }
+        realtime.closeFrom = update.t;
         const latestPoint = state.points[state.points.length - 1];
-        point = latestPoint
-          ? createRealtimePricePoint({
-              candleTimeMode: this.provider.getCandleTimeMode?.() ?? 'calendar',
-              interval: realtime.interval,
-              latestPoint,
-              price: update.c,
-              timestamp: update.t,
-            })
-          : undefined;
+        const calendarInterval = realtime.interval.hyperliquidValue;
+        if (latestPoint) {
+          point = createRealtimePricePoint({
+            candleTimeMode: this.provider.getCandleTimeMode?.() ?? 'calendar',
+            interval: realtime.interval,
+            latestPoint,
+            price: update.c,
+            timestamp: update.t,
+          });
+        } else if (
+          this.streamsDaysForCalendar &&
+          isHyperliquidCalendarInterval(calendarInterval)
+        ) {
+          // With no history yet, e.g. before a new pair's first trade, the
+          // day's own week or month holds its close.
+          point = {
+            c: update.c,
+            h: update.c,
+            l: update.c,
+            o: update.c,
+            t: getHyperliquidCalendarBucketStart(update.t, calendarInterval),
+            v: 0,
+          };
+        }
       }
     } else {
       const latestPoint = state.points[state.points.length - 1];
