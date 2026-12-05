@@ -10,6 +10,7 @@ import {
   drawTradingViewNativeCanvasScene,
   getTradingViewNativeCanvasFont,
 } from './chartCanvasRenderer';
+import { getOwnerWindow } from './ownerWindow';
 
 import type { IDrawing } from '../drawings/model';
 import type {
@@ -123,7 +124,7 @@ export function drawTradingViewNativeCanvasChart({
   if (width <= 0 || height <= 0) {
     return;
   }
-  const pixelRatio = Math.max(globalThis.devicePixelRatio || 1, 1);
+  const pixelRatio = Math.max(getOwnerWindow(canvas).devicePixelRatio || 1, 1);
   const pixelWidth = Math.round(width * pixelRatio);
   const pixelHeight = Math.round(height * pixelRatio);
   if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
@@ -228,7 +229,7 @@ export function drawTradingViewNativeCanvasLeftAxis({
   if (width <= 0 || height <= 0) {
     return;
   }
-  const pixelRatio = Math.max(globalThis.devicePixelRatio || 1, 1);
+  const pixelRatio = Math.max(getOwnerWindow(canvas).devicePixelRatio || 1, 1);
   const pixelWidth = Math.round(width * pixelRatio);
   const pixelHeight = Math.round(height * pixelRatio);
   if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {

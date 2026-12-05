@@ -44,6 +44,7 @@ import {
   DrawingStyleOptions,
 } from '../../drawings/DrawingStyleOptions';
 import { DRAWING_ICON_STROKE_WIDTH } from '../../drawings/iconPaths';
+import { getOwnerWindow, isHTMLElement, isNode } from '../ownerWindow';
 
 import { TRADING_VIEW_DRAWING_ICONS } from './icons';
 import {
@@ -478,7 +479,7 @@ export function DrawingToolbar({
     (position: IPropertiesPosition): IPropertiesPosition => {
       const panel = propertiesRef.current;
       const container = panel?.offsetParent;
-      if (!panel || !(container instanceof HTMLElement)) return position;
+      if (!panel || !isHTMLElement(container)) return position;
       const minLeft = getOverlayMinLeft();
       return {
         left: Math.max(
@@ -502,9 +503,10 @@ export function DrawingToolbar({
   useEffect(() => {
     const panel = propertiesRef.current;
     const container = panel?.offsetParent;
-    if (!propertiesVisible || !panel || !(container instanceof HTMLElement))
+    if (!propertiesVisible || !panel || !isHTMLElement(container))
       return undefined;
-    const resizeObserver = new ResizeObserver(() => {
+    // The observer of the window that shows the tools, e.g. a floating one.
+    const resizeObserver = new (getOwnerWindow(panel).ResizeObserver)(() => {
       setPropertiesPosition((current) => {
         const next = clampPropertiesPosition(current);
         return next.left === current.left && next.top === current.top
@@ -524,12 +526,7 @@ export function DrawingToolbar({
     const panel = propertiesRef.current;
     const dialog = coordinatesRef.current;
     const container = panel?.offsetParent;
-    if (
-      !settingsVisible ||
-      !panel ||
-      !dialog ||
-      !(container instanceof HTMLElement)
-    )
+    if (!settingsVisible || !panel || !dialog || !isHTMLElement(container))
       return undefined;
     const body = settingsBodyRef.current;
     const updateSettingsPosition = () => {
@@ -559,7 +556,9 @@ export function DrawingToolbar({
         : `${container.clientHeight - panel.offsetTop + 6}px`;
     };
     updateSettingsPosition();
-    const resizeObserver = new ResizeObserver(updateSettingsPosition);
+    const resizeObserver = new (getOwnerWindow(panel).ResizeObserver)(
+      updateSettingsPosition,
+    );
     resizeObserver.observe(panel);
     resizeObserver.observe(dialog);
     resizeObserver.observe(container);
@@ -727,20 +726,16 @@ export function DrawingToolbar({
   };
   useEffect(() => {
     if (!menu) return undefined;
+    // Presses and keys reach the document that shows the tools.
+    const ownerDocument = getOwnerWindow(rootRef.current).document;
     const close = (event: globalThis.PointerEvent) => {
-      if (
-        event.target instanceof Node &&
-        !rootRef.current?.contains(event.target)
-      )
+      if (isNode(event.target) && !rootRef.current?.contains(event.target))
         setMenu(null);
     };
-    document.addEventListener('pointerdown', close);
+    ownerDocument.addEventListener('pointerdown', close);
     const root = rootRef.current;
     const leave = (event: globalThis.FocusEvent) => {
-      if (
-        event.relatedTarget instanceof Node &&
-        !root?.contains(event.relatedTarget)
-      )
+      if (isNode(event.relatedTarget) && !root?.contains(event.relatedTarget))
         setMenu(null);
     };
     root?.addEventListener('focusout', leave);
@@ -751,15 +746,17 @@ export function DrawingToolbar({
       }
       // Several toolbars can be on screen. Keys pressed while focus is in
       // another one, or anywhere else on the page, are not for this menu.
-      const focused = document.activeElement;
-      if (focused && focused !== document.body && !root?.contains(focused))
+      const focused = ownerDocument.activeElement;
+      if (focused && focused !== ownerDocument.body && !root?.contains(focused))
         return;
       const items = Array.from(
         rootRef.current?.querySelectorAll<HTMLButtonElement>(
           '[role="menuitemradio"]',
         ) ?? [],
       );
-      const index = items.findIndex((item) => item === document.activeElement);
+      const index = items.findIndex(
+        (item) => item === ownerDocument.activeElement,
+      );
       if (event.key === 'ArrowDown') items[(index + 1) % items.length]?.focus();
       else if (event.key === 'ArrowUp')
         items[(index + items.length - 1) % items.length]?.focus();
@@ -769,11 +766,11 @@ export function DrawingToolbar({
       event.preventDefault();
       event.stopImmediatePropagation();
     };
-    document.addEventListener('keydown', navigate, true);
+    ownerDocument.addEventListener('keydown', navigate, true);
     return () => {
-      document.removeEventListener('pointerdown', close);
+      ownerDocument.removeEventListener('pointerdown', close);
       root?.removeEventListener('focusout', leave);
-      document.removeEventListener('keydown', navigate, true);
+      ownerDocument.removeEventListener('keydown', navigate, true);
     };
   }, [menu, rootRef]);
   // Tools that go off screen, e.g. with the selection to another chart of a

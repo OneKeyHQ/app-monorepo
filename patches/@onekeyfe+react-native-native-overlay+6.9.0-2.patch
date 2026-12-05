@@ -1,0 +1,137 @@
+diff --git a/node_modules/@onekeyfe/react-native-native-overlay/lib/module/OverlayView.web.js b/node_modules/@onekeyfe/react-native-native-overlay/lib/module/OverlayView.web.js
+index 658eb2c..7a02d1b 100644
+--- a/node_modules/@onekeyfe/react-native-native-overlay/lib/module/OverlayView.web.js
++++ b/node_modules/@onekeyfe/react-native-native-overlay/lib/module/OverlayView.web.js
+@@ -9,7 +9,8 @@ import { OVERLAY_OWNER_ATTRIBUTE } from "./OverlayPageHost.web.js";
+ import { overlayStore } from "./OverlayStore.js";
+ import { useOverlayController } from "./useOverlayController.js";
+ import { animateBackdrop, animateTransition } from "./web/animateTransition.js";
+-import { ENTRY_ATTRIBUTE, focusOverlayEntry, getOverlayLayerRoot, getOverlayPageHost, registerOverlayDismissRequester, restoreOverlayEntryFocus, scheduleOverlayInertSync, subscribeOverlayPageHost } from "./web/overlayLayers.js";
++// OneKey patch: getOverlayHostDocumentLayerRoot
++import { ENTRY_ATTRIBUTE, focusOverlayEntry, getOverlayHostDocumentLayerRoot, getOverlayLayerRoot, getOverlayPageHost, registerOverlayDismissRequester, restoreOverlayEntryFocus, scheduleOverlayInertSync, subscribeOverlayPageHost } from "./web/overlayLayers.js";
+ import { useKeyboardShift } from "./web/useKeyboardShift.js";
+ import { useSheetDrag } from "./web/useSheetDrag.js";
+ import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
+@@ -92,8 +93,13 @@ function WebOverlayEntry({
+     const interruptedFrames = new Map();
+     for (const running of runningAnimationsRef.current) {
+       const target = running.effect?.target;
+-      if (running.playState === 'running' && target instanceof HTMLElement) {
+-        const style = getComputedStyle(target);
++      // OneKey patch: an entry in another document of the page, e.g. a floating
++      // window, has that window's element classes.
++      // if (running.playState === 'running' && target instanceof HTMLElement) {
++      //   const style = getComputedStyle(target);
++      const view = target?.ownerDocument?.defaultView ?? window;
++      if (running.playState === 'running' && target instanceof view.HTMLElement) {
++        const style = view.getComputedStyle(target);
+         interruptedFrames.set(target, {
+           opacity: style.opacity,
+           transform: style.transform
+@@ -326,7 +332,13 @@ export function OverlayView(props) {
+     scope,
+     hostKey,
+     ownerKey
+-  } = useOverlayController(props);
++  // OneKey patch: an overlay in another document's layers does not block the
++  // app's own page.
++  // } = useOverlayController(props);
++  } = useOverlayController(props.hostDocument ? {
++    ...props,
++    blocking: false
++  } : props);
+ 
+   // Closed with `keepContentMounted`: the same entry stays in the layer,
+   // hidden and inert, so the content keeps its state and can be measured.
+@@ -363,6 +375,9 @@ export function OverlayView(props) {
+       value: level,
+       children: children
+     })
+-  }, "entry"), scope === 'page' ? pageHost : getOverlayLayerRoot(level));
++  // OneKey patch: `hostDocument` names the document whose layers show a
++  // global overlay.
++  // }, "entry"), scope === 'page' ? pageHost : getOverlayLayerRoot(level));
++  }, "entry"), scope === 'page' ? pageHost : props.hostDocument ? getOverlayHostDocumentLayerRoot(level, props.hostDocument) : getOverlayLayerRoot(level));
+ }
+ //# sourceMappingURL=OverlayView.web.js.map
+\ No newline at end of file
+diff --git a/node_modules/@onekeyfe/react-native-native-overlay/lib/module/web/overlayLayers.js b/node_modules/@onekeyfe/react-native-native-overlay/lib/module/web/overlayLayers.js
+index 539b75c..ebe1adb 100644
+--- a/node_modules/@onekeyfe/react-native-native-overlay/lib/module/web/overlayLayers.js
++++ b/node_modules/@onekeyfe/react-native-native-overlay/lib/module/web/overlayLayers.js
+@@ -10,8 +10,11 @@ const pageHosts = new Map();
+ const pageHostListeners = new Map();
+ const dismissRequesters = new Map();
+ let installed = false;
+-function createLayerRoot(level) {
+-  const root = document.createElement('div');
++// OneKey patch: the layers of another document take the document and its map.
++// function createLayerRoot(level) {
++//   const root = document.createElement('div');
++function createLayerRoot(level, hostDocument = document, roots = layerRoots) {
++  const root = hostDocument.createElement('div');
+   root.setAttribute(LAYER_ATTRIBUTE, level);
+   Object.assign(root.style, {
+     position: 'fixed',
+@@ -21,8 +24,10 @@ function createLayerRoot(level) {
+     isolation: 'isolate'
+   });
+   // Keep DOM order equal to level order so equal z-index ties stay correct.
+-  const next = OVERLAY_LEVELS.slice(OVERLAY_LEVELS.indexOf(level) + 1).map(l => layerRoots.get(l)).find(Boolean);
+-  document.body.insertBefore(root, next ?? null);
++  // const next = OVERLAY_LEVELS.slice(OVERLAY_LEVELS.indexOf(level) + 1).map(l => layerRoots.get(l)).find(Boolean);
++  // document.body.insertBefore(root, next ?? null);
++  const next = OVERLAY_LEVELS.slice(OVERLAY_LEVELS.indexOf(level) + 1).map(l => roots.get(l)).find(Boolean);
++  hostDocument.body.insertBefore(root, next ?? null);
+   return root;
+ }
+ function setInert(element, inert) {
+@@ -47,7 +52,11 @@ export function focusOverlayEntry(entry) {
+   entry.focus({
+     preventScroll: true
+   });
+-  if (!entry.contains(entry.ownerDocument.activeElement) || activeElement === body || !(activeElement instanceof HTMLElement || activeElement instanceof SVGElement)) {
++  // OneKey patch: an entry in another document of the page, e.g. a floating
++  // window, has that window's element classes.
++  // if (!entry.contains(entry.ownerDocument.activeElement) || activeElement === body || !(activeElement instanceof HTMLElement || activeElement instanceof SVGElement)) {
++  const view = entry.ownerDocument.defaultView ?? window;
++  if (!entry.contains(entry.ownerDocument.activeElement) || activeElement === body || !(activeElement instanceof view.HTMLElement || activeElement instanceof view.SVGElement)) {
+     return;
+   }
+ 
+@@ -177,6 +186,11 @@ function onKeyDown(event) {
+   if (resolution.kind === 'pass') {
+     return;
+   }
++  // OneKey patch: the key closes an overlay of the document it is pressed in,
++  // not one in another window of the page.
++  if (resolution.kind === 'dismiss' && !Array.from(event.currentTarget.querySelectorAll(`[${ENTRY_ATTRIBUTE}]`)).some(entry => entry.getAttribute(ENTRY_ATTRIBUTE) === resolution.id)) {
++    return;
++  }
+   event.stopPropagation();
+   event.preventDefault();
+   if (resolution.kind === 'dismiss') {
+@@ -202,6 +216,23 @@ export function getOverlayLayerRoot(level) {
+   }
+   return root;
+ }
++// OneKey patch: an overlay opened from another document the app renders into,
++// e.g. a floating window, shows in layers of that document.
++const hostDocumentLayerRoots = new WeakMap();
++export function getOverlayHostDocumentLayerRoot(level, hostDocument) {
++  let roots = hostDocumentLayerRoots.get(hostDocument);
++  if (!roots) {
++    roots = new Map();
++    hostDocumentLayerRoots.set(hostDocument, roots);
++    hostDocument.addEventListener('keydown', onKeyDown, true);
++  }
++  let root = roots.get(level);
++  if (!root || !root.isConnected) {
++    root = createLayerRoot(level, hostDocument, roots);
++    roots.set(level, root);
++  }
++  return root;
++}
+ export function registerOverlayDismissRequester(id, requester) {
+   dismissRequesters.set(id, requester);
+   return () => {

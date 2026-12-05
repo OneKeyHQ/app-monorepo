@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 import { BackHandler } from 'react-native';
@@ -28,6 +28,7 @@ import {
   usePerpsLayoutStateAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import type { IFloatingChartSize } from '@onekeyhq/shared/src/modules/FloatingChart/types';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   formatSpotPairDisplayName,
@@ -36,12 +37,16 @@ import {
 
 import { usePerpsChartCompareSymbolProvider } from '../hooks/usePerpsChartCompareSymbolProvider';
 
-import { PerpFloatingChartButton } from './FloatingChart/PerpFloatingChartButton';
+import {
+  PerpFloatingChartButton,
+  PerpFloatingChartSizeContext,
+} from './FloatingChart/PerpFloatingChartButton';
 import { PerpChartTradeSettingsPopover } from './PerpChartTradeSettingsPopover';
 import { PerpNativeCandles, PerpNativeSplitCandles } from './PerpNativeCandles';
 import { PerpOrderBook } from './PerpOrderBook';
 
 import type { IPerpNativeCandlesProps } from './PerpNativeCandles';
+import type { LayoutChangeEvent } from 'react-native';
 
 export function PerpCandles({
   chartMode,
@@ -123,6 +128,14 @@ export function PerpCandles({
       displayCoin: getSpotTokenDisplayName(baseName),
     };
   }, [activeTradeInstrument]);
+
+  // The chart's size, controls included, which its floating window opens at.
+  const chartSizeRef = useRef<IFloatingChartSize | undefined>(undefined);
+  const getChartSize = useCallback(() => chartSizeRef.current, []);
+  const handleContentLayout = useCallback((event: LayoutChangeEvent) => {
+    const { width, height } = event.nativeEvent.layout;
+    chartSizeRef.current = { width, height };
+  }, []);
 
   const handleFullscreenChange = useCallback(
     (isFullscreen: boolean) => {
@@ -265,6 +278,8 @@ export function PerpCandles({
       flex={1}
       minHeight={0}
       display={showDepthChart ? 'none' : 'flex'}
+      // Only the large web and desktop layouts offer the floating window.
+      onLayout={isDesktopLayout ? handleContentLayout : undefined}
     >
       {!isTradingViewNative &&
       showChartModeSelect &&
@@ -333,7 +348,9 @@ export function PerpCandles({
     >
       <TradingViewChartModeSelectContext.Provider value={workspaceChartSelect}>
         <TradingViewDesktopChartToolsContext.Provider value={chartTradeTools}>
-          {content}
+          <PerpFloatingChartSizeContext.Provider value={getChartSize}>
+            {content}
+          </PerpFloatingChartSizeContext.Provider>
         </TradingViewDesktopChartToolsContext.Provider>
         {supportsDepthChart ? (
           <Stack

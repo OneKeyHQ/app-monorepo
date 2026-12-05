@@ -2,10 +2,13 @@ import { EAppSyncStorageKeys } from '@onekeyhq/shared/src/storage/syncStorage';
 
 import {
   getTradingViewNativeIntervalStorageNamespace,
+  isTradingViewNativeLayoutIntervalNamespace,
   readStoredTradingViewActiveInterval,
   readTradingViewNativeActiveInterval,
+  readTradingViewNativeIntervalSnapshot,
   saveTradingViewActiveInterval,
   saveTradingViewNativeActiveInterval,
+  writeTradingViewNativeIntervalSnapshot,
 } from './tradingViewNativeIntervalStorage';
 
 jest.mock('@onekeyhq/shared/src/storage/appStorage', () => ({
@@ -30,6 +33,48 @@ const mockSyncStorage = jest.requireMock<{
 describe('TradingViewNative active interval storage', () => {
   beforeEach(() => {
     jest.resetAllMocks();
+  });
+
+  it('leaves the interval of a chart outside the split view out of layouts', async () => {
+    // The chart in the Perps floating window keeps an interval of its own.
+    const floating = { interval: '1D', timestamp: 1, version: 1 };
+    mockSyncStorage.getObject.mockReturnValue({
+      perps: { interval: '240', timestamp: 1, version: 1 },
+      'perps:panel:panel-2': { interval: '15', timestamp: 1, version: 1 },
+      'perps:panel:floating': floating,
+    });
+    expect(readTradingViewNativeIntervalSnapshot('perps')).toEqual({
+      perps: '240',
+      'perps:panel:panel-2': '15',
+    });
+    expect(isTradingViewNativeLayoutIntervalNamespace('perps', 'perps')).toBe(
+      true,
+    );
+    expect(
+      isTradingViewNativeLayoutIntervalNamespace(
+        'perps',
+        'perps:panel:panel-2',
+      ),
+    ).toBe(true);
+    expect(
+      isTradingViewNativeLayoutIntervalNamespace(
+        'perps',
+        'perps:panel:floating',
+      ),
+    ).toBe(false);
+
+    // An opened layout replaces the page's intervals only.
+    await writeTradingViewNativeIntervalSnapshot('perps', {
+      perps: '60',
+      'perps:panel:floating': '5',
+    });
+    expect(mockSyncStorage.setObject).toHaveBeenCalledWith(
+      EAppSyncStorageKeys.onekey_perps_trading_view_native_active_intervals_v1,
+      {
+        'perps:panel:floating': floating,
+        perps: { interval: '60', timestamp: expect.any(Number), version: 1 },
+      },
+    );
   });
 
   it('uses separate V2-compatible namespaces for each source type', () => {

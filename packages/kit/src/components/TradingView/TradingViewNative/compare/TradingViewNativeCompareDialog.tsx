@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 
 import { useIntl } from 'react-intl';
+import { useWindowDimensions } from 'react-native';
 
 import {
   Dialog,
@@ -24,6 +25,7 @@ import { PerpDexBadge } from '@onekeyhq/kit/src/components/PerpDexBadge';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { TokenSelectorCategoryPill } from '@onekeyhq/kit/src/components/TokenSelectorCategoryPill';
 import { TradingBadge } from '@onekeyhq/kit/src/components/TradingModeBadge';
+import { useHostDocument } from '@onekeyhq/shared/src/hostDocument';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import {
   getKeyboardEventKey,
@@ -46,6 +48,10 @@ import type {
 const DIALOG_WIDTH = 600;
 // Keep the list height stable as a query narrows the results.
 const LIST_HEIGHT = 440;
+// The dialog's title row above the content, and the share of its window the
+// dialog may take.
+const DIALOG_HEADER_HEIGHT = 70;
+const DIALOG_WINDOW_HEIGHT_RATIO = 0.9;
 const ROW_HEIGHT = 58;
 const SECTION_HEIGHT = 40;
 const POPULAR_COUNT = 6;
@@ -366,6 +372,13 @@ function TradingViewNativeCompareDialogContent({
   symbols: initialSymbols,
 }: ICompareDialogProps) {
   const intl = useIntl();
+  const { height: appWindowHeight } = useWindowDimensions();
+  // The dialog can open in another window of the page, e.g. a floating
+  // chart's, which can be short: the list then gives up what does not fit.
+  const windowHeight =
+    useHostDocument()?.defaultView?.innerHeight ?? appWindowHeight;
+  const contentMaxHeight =
+    windowHeight * DIALOG_WINDOW_HEIGHT_RATIO - DIALOG_HEADER_HEIGHT;
   const [symbols, setSymbols] =
     useState<readonly ITradingViewNativeCompareSymbol[]>(initialSymbols);
   // Held here, not after the field's pause, so Enter adds from the results
@@ -475,6 +488,12 @@ function TradingViewNativeCompareDialogContent({
   }, []);
   const listRef = useRef<IListViewRef<IListEntry> | null>(null);
   const scrollOffset = useRef(0);
+  // The list's height on screen, less than its own in a short window.
+  const getListHeight = useCallback(() => {
+    const node: unknown = listRef.current?.getScrollableNode?.();
+    const height = (node as { clientHeight?: unknown } | null)?.clientHeight;
+    return typeof height === 'number' && height > 0 ? height : LIST_HEIGHT;
+  }, []);
   const handleSearchTextChange = useCallback((text: string) => {
     setSearchText(text);
     scrollOffset.current = 0;
@@ -532,16 +551,17 @@ function TradingViewNativeCompareDialogContent({
       );
       setActiveRowKey(rows[next].key);
       const { offset } = getEntryLayout(entries, rows[next].index);
+      const listHeight = getListHeight();
       if (offset < scrollOffset.current) {
         listRef.current?.scrollToOffset({ offset, animated: false });
-      } else if (offset + ROW_HEIGHT > scrollOffset.current + LIST_HEIGHT) {
+      } else if (offset + ROW_HEIGHT > scrollOffset.current + listHeight) {
         listRef.current?.scrollToOffset({
-          offset: offset + ROW_HEIGHT - LIST_HEIGHT,
+          offset: offset + ROW_HEIGHT - listHeight,
           animated: false,
         });
       }
     },
-    [activeRowKey, entries, rows],
+    [activeRowKey, entries, getListHeight, rows],
   );
   const handleSubmit = useCallback(() => {
     const active = rows.find((row) => row.key === activeRowKey);
@@ -611,8 +631,11 @@ function TradingViewNativeCompareDialogContent({
     ...(provider.categories ?? []),
   ];
   return (
-    <YStack testID="trading-view-native-compare-dialog-content">
-      <YStack px="$5" pb="$1" gap="$3">
+    <YStack
+      testID="trading-view-native-compare-dialog-content"
+      maxHeight={contentMaxHeight}
+    >
+      <YStack px="$5" pb="$1" gap="$3" flexShrink={0}>
         <SearchBar
           key={searchKey}
           testID="trading-view-native-compare-search"
@@ -650,17 +673,25 @@ function TradingViewNativeCompareDialogContent({
           />
         ) : null}
       </YStack>
-      <YStack h={LIST_HEIGHT}>{list}</YStack>
+      <YStack h={LIST_HEIGHT} flexShrink={1} minHeight={ROW_HEIGHT}>
+        {list}
+      </YStack>
     </YStack>
   );
 }
 
 export function showTradingViewNativeCompareDialog({
   title,
+  hostDocument,
   ...props
-}: ICompareDialogProps & { title: string }): IDialogInstance {
+}: ICompareDialogProps & {
+  title: string;
+  /** The document of the chart's window, when it is not the page's. */
+  hostDocument?: Document;
+}): IDialogInstance {
   return Dialog.show({
     title,
+    hostDocument,
     showFooter: false,
     testID: 'trading-view-native-compare-dialog',
     floatingPanelProps: { width: DIALOG_WIDTH, maxWidth: '100%' },

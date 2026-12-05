@@ -23,6 +23,10 @@ import {
 import { getTradingViewNativeViewportPointRange } from '../utils/chartViewport';
 
 import {
+  getChartVisibilityState,
+  onChartVisibilityStateChange,
+} from './chartVisibility';
+import {
   HISTORY_RETRY_DELAYS,
   areKLinePointsEqual,
   createRealtimePricePoint,
@@ -100,9 +104,6 @@ const MAX_VIEWPORT_HISTORY_BOUNDARY_SEARCH_COUNT = 32;
 const MAX_REALTIME_BUFFER_CANDLES = 160;
 const REALTIME_SELF_HEAL_INTERVAL = 30_000;
 const REALTIME_STALE_THRESHOLD = 60_000;
-// A desktop window next to another focused app still shows the chart, so it
-// keeps streaming until the window is hidden or minimized.
-const CHART_VISIBILITY_OPTIONS = { ignoreDesktopFocus: true };
 // Focus of the desktop window; elsewhere the same as visibility. Fullscreen
 // toggles report an unknown state while the window keeps focus.
 const CHART_FOCUS_OPTIONS = { ignoreUnknownDesktopState: true };
@@ -1600,12 +1601,15 @@ function getDataState({
 
 export function useTradingViewNativeKLine({
   active = true,
+  hostDocument,
   onRealtimePoint,
   panelId,
   source,
   storageNamespace,
 }: {
   active?: boolean;
+  /** The document that shows the chart, when it is not the app's own. */
+  hostDocument?: Document;
   onRealtimePoint?: (point: IMarketTokenKLineDataPoint) => void;
   /** Split-view panel whose interval is remembered separately. */
   panelId?: string;
@@ -2018,7 +2022,7 @@ export function useTradingViewNativeKLine({
     setHistoryBoundaryAvailableTimeRange,
   ] = useState<IHistoryBoundaryAvailableTimeRange | null>(null);
   const [isAppVisible, setIsAppVisible] = useState(() =>
-    getCurrentVisibilityState(CHART_VISIBILITY_OPTIONS),
+    getChartVisibilityState(hostDocument),
   );
   const isVisible = active && isAppVisible;
   const isVisibleRef = useRef(isVisible);
@@ -2093,9 +2097,7 @@ export function useTradingViewNativeKLine({
   }, [intervalStorageNamespace, restoredActiveInterval]);
 
   useEffect(() => {
-    const currentVisibility = getCurrentVisibilityState(
-      CHART_VISIBILITY_OPTIONS,
-    );
+    const currentVisibility = getChartVisibilityState(hostDocument);
     emitTradingViewNativeDebugEvent({
       details: { visible: currentVisibility },
       name: 'visibility.initial',
@@ -2107,7 +2109,8 @@ export function useTradingViewNativeKLine({
       setHistoryRefreshRevision((current) => current + 1);
     // Showing the window again refreshes through the isVisible effect below,
     // which also covers a chart without a realtime feed.
-    const removeVisibilityListener = onVisibilityStateChange(
+    const removeVisibilityListener = onChartVisibilityStateChange(
+      hostDocument,
       (nextVisibility) => {
         const wasVisible = isAppVisibleRef.current;
         emitTradingViewNativeDebugEvent({
@@ -2117,8 +2120,10 @@ export function useTradingViewNativeKLine({
         isAppVisibleRef.current = nextVisibility;
         setIsAppVisible(nextVisibility);
       },
-      CHART_VISIBILITY_OPTIONS,
     );
+    // The app window's focus says nothing of another window that shows the
+    // chart, e.g. a floating one: only its visibility counts there.
+    if (hostDocument) return removeVisibilityListener;
     // Nothing updates a chart without a realtime feed, so it also refreshes
     // when the user comes back to a desktop window that stayed on screen.
     const removeFocusListener = onVisibilityStateChange((nextFocus) => {
@@ -2143,7 +2148,7 @@ export function useTradingViewNativeKLine({
       removeVisibilityListener();
       removeFocusListener();
     };
-  }, []);
+  }, [hostDocument]);
 
   useEffect(() => {
     if (!isVisibleRef.current && isVisible) {

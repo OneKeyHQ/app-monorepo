@@ -9,6 +9,8 @@ import { Dialog, useInTabDialog } from '.';
 
 import { renderHook } from '@testing-library/react';
 
+import { HostDocumentProvider } from '@onekeyhq/shared/src/hostDocument';
+
 import { renderToContainer } from './renderToContainer';
 
 const mockPageScope: { hostKey?: string; ownerKey?: string } = {};
@@ -144,6 +146,34 @@ describe('Dialog.show closing lifecycle', () => {
   it('opens a lock screen dialog at the lock level', () => {
     const { element } = openLockDialog();
     expect(element.props.overlayLevel).toBe('lock');
+  });
+
+  it('opens in another window of the page and closes with that window', async () => {
+    const hostDocument = document.implementation.createHTMLDocument('');
+    const hostWindow = new EventTarget();
+    Object.defineProperty(hostDocument, 'defaultView', { value: hostWindow });
+    const onClose = jest.fn();
+    Dialog.show({ hostDocument, onClose });
+    const element = jest
+      .mocked(renderToContainer)
+      .mock.calls.at(-1)?.[1] as ReactElement<{ value: Document }>;
+    // The dialog and what opens from it find the document from here.
+    expect(element.type).toBe(HostDocumentProvider);
+    expect(element.props.value).toBe(hostDocument);
+    expect(onClose).not.toHaveBeenCalled();
+
+    hostWindow.dispatchEvent(new Event('pagehide'));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens in the app document without a host', () => {
+    Dialog.show({});
+    const element = jest
+      .mocked(renderToContainer)
+      .mock.calls.at(-1)?.[1] as ReactElement;
+    expect(element.type).not.toBe(HostDocumentProvider);
   });
 
   it('notifies close start synchronously and cleans up after the exit animation', async () => {

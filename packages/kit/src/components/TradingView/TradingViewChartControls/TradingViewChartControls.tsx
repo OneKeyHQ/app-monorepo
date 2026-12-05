@@ -30,6 +30,7 @@ import { IndicatorPopover } from './indicatorSelector/NativeIndicatorSelector';
 import { TradingViewNativeIntervalSelector } from './intervalSelector/NativeIntervalSelector';
 import { WIDE_MOBILE_INTERVAL_AREA_MIN_WIDTH } from './intervalSelector/NativeIntervalUtils';
 import { PriceMarketCapSelect } from './priceMarketCap/PriceMarketCapSelect';
+import { ToolbarScrollView } from './ToolbarScrollView';
 import { TradingViewDesktopChartToolsContext } from './TradingViewDesktopChartToolsContext';
 import { TradingViewDesktopToolbarContext } from './TradingViewDesktopToolbarContext';
 import { HEADER_ICON_BUTTON_STYLE_PROPS } from './utils/NativeChartControlsShared';
@@ -596,8 +597,9 @@ export const TradingViewChartControls = memo(
     ) : null;
 
     if (isDesktopLayout) {
-      const ToolbarContainer = desktopToolbar ? ScrollView : Stack;
-      const IntervalContainer = desktopToolbar ? Stack : ScrollView;
+      // The part of the row that scrolls when its controls do not fit.
+      const ToolbarContainer = desktopToolbar ? ToolbarScrollView : Stack;
+      const IntervalContainer = desktopToolbar ? Stack : ToolbarScrollView;
       return (
         <Stack
           testID="trading-view-chart-controls"
@@ -617,11 +619,7 @@ export const TradingViewChartControls = memo(
             width={desktopToolbar ? '100%' : undefined}
             minWidth={desktopToolbar ? 0 : undefined}
             {...(desktopToolbar
-              ? {
-                  horizontal: true,
-                  showsHorizontalScrollIndicator: false,
-                  contentContainerStyle: { flexGrow: 1 },
-                }
+              ? { contentContainerStyle: { flexGrow: 1 } }
               : {})}
           >
             <XStack
@@ -650,12 +648,6 @@ export const TradingViewChartControls = memo(
                 pointerEvents={isControlsReady ? 'auto' : 'none'}
               >
                 <IntervalContainer
-                  {...(desktopToolbar
-                    ? {}
-                    : {
-                        horizontal: true,
-                        showsHorizontalScrollIndicator: false,
-                      })}
                   flexGrow={1}
                   flexShrink={desktopToolbar ? 0 : 1}
                   flexBasis={desktopToolbar ? 'auto' : 0}

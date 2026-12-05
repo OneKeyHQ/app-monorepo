@@ -2,10 +2,7 @@
 import type { ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import {
-  OverlayView,
-  useNestedOverlayLevel,
-} from '@onekeyfe/react-native-native-overlay';
+import { useNestedOverlayLevel } from '@onekeyfe/react-native-native-overlay';
 import { FocusScope } from '@tamagui/focus-scope';
 import { useWindowDimensions } from 'react-native';
 
@@ -18,6 +15,7 @@ import { OVERLAY_SHEET_MAX_WIDTH } from '../../hooks/useOverlayWidthClass';
 import { ScrollView } from '../../layouts/ScrollView';
 import { SizableText, XStack, YStack } from '../../primitives';
 import { assertOverlayProps } from '../../shared/assertOverlayProps';
+import { HostedOverlayView as OverlayView } from '../../shared/HostedOverlayView';
 import { IconButton } from '../IconButton';
 import { Trigger } from '../Trigger';
 
