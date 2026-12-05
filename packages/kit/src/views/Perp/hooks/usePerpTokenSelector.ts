@@ -151,7 +151,6 @@ export function usePerpTokenSelector() {
 
           defaultLogger.perp.tokenSelector.perpTokenSelectorSearch({
             tradingUiMode,
-            query: params.query,
             resultCount: params.resultCount,
             activeTab: params.activeTab,
             sortField: params.sortField,

@@ -411,9 +411,7 @@ function ChainListSearch() {
       }
 
       debounceTimerRef.current = setTimeout(async () => {
-        defaultLogger.setting.page.chainListSearchPerformed({
-          keywords,
-        });
+        defaultLogger.setting.page.chainListSearchPerformed();
         await loadChainList({
           append: false,
           keywords,

@@ -128,9 +128,15 @@ jest.mock('@onekeyhq/components', () => ({
   useIsOverlayPage: () => false,
   useMedia: () => ({ gtMd: mockGtMd }),
 }));
+const mockLogTokenSelectorSearch = jest.fn<void, [unknown]>();
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
-    swap: { tokenSelectorSearch: { swapTokenSelectorSearch: jest.fn() } },
+    swap: {
+      tokenSelectorSearch: {
+        swapTokenSelectorSearch: (params: unknown) =>
+          mockLogTokenSelectorSearch(params),
+      },
+    },
   },
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
@@ -1491,6 +1497,30 @@ describe('useSwapTokenList loading lifecycle', () => {
     rerender({ query: 'TOKEN', round: 1 });
     expect(mockFetchTokenList).toHaveBeenCalledTimes(1);
     expect(getDisplayedTokens(result.current)).toEqual([updatedToken]);
+    unmount();
+  });
+
+  it('logs a finished search without the typed text', async () => {
+    mockSelectedNetwork = network;
+    mockFetchTokenList.mockResolvedValue([token]);
+    const { result, unmount } = renderSearchList(
+      'abandon ability able about above absent',
+      1,
+    );
+    await waitFor(() =>
+      expect(getDisplayedTokens(result.current)).toEqual([token]),
+    );
+    expect(mockLogTokenSelectorSearch).toHaveBeenCalledTimes(1);
+    expect(mockLogTokenSelectorSearch).toHaveBeenCalledWith({
+      resultCount: 1,
+      networkId: network.networkId,
+      networkName: network.name,
+      network: network.name,
+      direction: ESwapDirectionType.FROM,
+      from: ESwapTabSwitchType.SWAP,
+      tokenRole: 'from',
+      tokenListType: 'swap',
+    });
     unmount();
   });
 
