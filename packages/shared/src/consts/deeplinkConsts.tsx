@@ -19,6 +19,8 @@ export enum EOneKeyDeepLinkPath {
   // Value MUST equal the on-wire URL segment (compared as a raw string in the
   // deeplink switch); hence the hyphenated literal, not an underscore alias.
   preview_featured_changelog = 'preview-featured-changelog',
+  // Web "open in App" entries (Smart App Banner, mobile web banner).
+  web_open = 'web_open',
 }
 export type IEOneKeyDeepLinkParams = {
   [EOneKeyDeepLinkPath.swap_activity]:
@@ -54,6 +56,10 @@ export type IEOneKeyDeepLinkParams = {
   };
   [EOneKeyDeepLinkPath.preview_featured_changelog]: {
     version?: string;
+  };
+  [EOneKeyDeepLinkPath.web_open]: {
+    /** The app.onekey.so page the user was on. */
+    url: string;
   };
 };
 
