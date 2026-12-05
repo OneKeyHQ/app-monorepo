@@ -2,6 +2,7 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access */
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { reportDesktopIndexedDbStartupFault } from '@onekeyhq/shared/src/IndexedDBPromised/desktopIndexedDbFaults';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import externalWalletFactory from '../connectors/externalWalletFactory';
@@ -38,13 +39,22 @@ type ILazyServiceModule<T extends object> = {
 
 class BackgroundApi extends BackgroundApiBase implements IBackgroundApi {
   constructor() {
-    super();
+    const storageResetReady = platformEnv.isDesktop
+      ? Promise.withResolvers<void>()
+      : undefined;
+    super(storageResetReady?.promise);
     vaultFactory.setBackgroundApi(this);
     externalWalletFactory.setBackgroundApi(this);
     localDb.setBackgroundApi(this);
-    void initializeBackgroundApiAfterRuntimeLaunchGate(
-      () => this.serviceBootstrap,
-    );
+    const bootstrap = initializeBackgroundApiAfterRuntimeLaunchGate(() => ({
+      init: () => this.serviceBootstrap.init(storageResetReady?.resolve),
+    }));
+    if (storageResetReady) {
+      void bootstrap.catch((error: unknown) => {
+        storageResetReady.reject(error);
+        reportDesktopIndexedDbStartupFault('OneKeyV5-account', 'open', error);
+      });
+    }
   }
 
   simpleDb = simpleDb;

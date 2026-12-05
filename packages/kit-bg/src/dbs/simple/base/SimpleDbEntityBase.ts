@@ -186,6 +186,9 @@ abstract class SimpleDbEntityBase<T> {
         savedDataStr = await this.appStorage.getItem(this.entityKey);
       } catch (error) {
         if (
+          // Desktop persistent entities share a store. An unreadable value
+          // is not permission to erase settings, history, or signing state.
+          platformEnv.isDesktop ||
           !this.enableUnreadableRecordSelfHeal ||
           !isUnreadableStorageValueError(error)
         ) {
@@ -322,7 +325,7 @@ abstract class SimpleDbEntityBase<T> {
           // The lock, read and builder can all yield after the caller's check.
           // Admit the write only while its owner is still current.
           assertCanCommit?.();
-          if (this.enableCache) {
+          if (this.enableCache && !platformEnv.isDesktop) {
             this.cachedRawData = data;
           }
           this.cachedRawDataPromise = null;
@@ -346,6 +349,11 @@ abstract class SimpleDbEntityBase<T> {
             this.pendingWrites -= 1;
           }
 
+          // A refused desktop write must not make an unreadable record look
+          // recovered from memory when the same entity is read again.
+          if (this.enableCache && platformEnv.isDesktop) {
+            this.cachedRawData = data;
+          }
           this.updatedAt = updatedAt;
           onCommitted?.(data);
           return data;

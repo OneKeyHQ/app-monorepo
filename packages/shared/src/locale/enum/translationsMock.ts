@@ -44,5 +44,11 @@ export enum ETranslationsMock {
   wallet_lse_import_again__desc = 'Please reimport your wallet.',
   wallet_lse_unavailable_status__title = 'Wallet unavailable',
   wallet_lse_import_again__action = 'Import Wallet Again',
+  desktop_indexeddb_read_error__title = 'A local record could not be read',
+  desktop_indexeddb_open_error__title = 'Local storage could not be opened',
+  desktop_indexeddb_recovery__desc = 'OneKey could not read local storage. Retry to reload this profile. If the problem continues, close OneKey and contact support before resetting or restoring your wallet.',
+  desktop_indexeddb_backup_confirmation__title = 'A local wallet backup needs confirmation',
+  desktop_indexeddb_backup_confirmation__desc = 'OneKey found a wallet backup but could not verify the current wallet profile. Keep this profile and contact support before restoring the backup.',
+  desktop_indexeddb_retry_failed__desc = 'Quit and reopen OneKey to retry. If the problem continues, contact support.',
   // ----------------------------------------------
 }

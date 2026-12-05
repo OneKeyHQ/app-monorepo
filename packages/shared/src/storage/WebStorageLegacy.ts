@@ -2,6 +2,7 @@
 import localforage from 'localforage';
 
 import appGlobals from '../appGlobals';
+import { reportDesktopIndexedDbFault } from '../IndexedDBPromised/desktopIndexedDbFaults';
 
 import type {
   AsyncStorageStatic,
@@ -22,28 +23,60 @@ if (process.env.NODE_ENV !== 'production') {
 class WebStorageLegacy implements AsyncStorageStatic {
   isMigrated = false;
 
-  localforage = localforage;
+  constructor(strictIndexedDb = false) {
+    this.localforage = strictIndexedDb
+      ? localforage.createInstance({
+          name: 'OneKeyStorage',
+          driver: localforage.INDEXEDDB,
+        })
+      : localforage;
+  }
+
+  localforage: typeof localforage;
+
+  private async read<T>(operation: () => Promise<T>): Promise<T> {
+    try {
+      if (this.localforage !== localforage) await this.localforage.ready();
+    } catch (error) {
+      reportDesktopIndexedDbFault('OneKeyStorage', 'open', error);
+      throw error;
+    }
+    try {
+      return await operation();
+    } catch (error) {
+      reportDesktopIndexedDbFault(
+        'OneKeyStorage',
+        'read',
+        error,
+        'keyvaluepairs',
+      );
+      throw error;
+    }
+  }
 
   isIndexedDB() {
-    return localforage.driver() === localforage.INDEXEDDB;
+    return this.localforage.driver() === localforage.INDEXEDDB;
   }
 
   async clear(callback: Callback | undefined): Promise<void> {
-    await localforage.clear();
+    await this.localforage.clear();
     return Promise.resolve(undefined);
   }
 
   async getAllKeys(
     callback: CallbackWithResult<readonly string[]> | undefined,
   ): Promise<readonly string[]> {
-    return localforage.keys();
+    return this.read(() => this.localforage.keys());
   }
 
   async getItem(
     key: string,
     callback: CallbackWithResult<string> | undefined,
   ): Promise<string | null> {
-    const result = (await localforage.getItem(key, callback)) ?? null;
+    const result =
+      (await this.read(() =>
+        this.localforage.getItem<string>(key, callback),
+      )) ?? null;
     return result;
   }
 
@@ -52,12 +85,12 @@ class WebStorageLegacy implements AsyncStorageStatic {
     value: string,
     callback: Callback | undefined,
   ): Promise<void> {
-    await localforage.setItem(key, value, callback);
+    await this.localforage.setItem(key, value, callback);
     return Promise.resolve(undefined);
   }
 
   async removeItem(key: string, callback: Callback | undefined): Promise<void> {
-    await localforage.removeItem(key, callback);
+    await this.localforage.removeItem(key, callback);
     return Promise.resolve(undefined);
   }
 
