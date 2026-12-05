@@ -1,0 +1,395 @@
+/** @jest-environment jsdom */
+
+import { act, renderHook } from '@testing-library/react';
+
+import { Toast } from '@onekeyhq/components';
+import type { IDialogInstance } from '@onekeyhq/components';
+import type { showOrderChangeConfirmDialog } from '@onekeyhq/kit/src/views/Perp/components/OrderInfoPanel/OrderChangeConfirmModal';
+import type { IPerpsFrontendOrder } from '@onekeyhq/shared/types/hyperliquid/sdk';
+
+import { MESSAGE_TYPES } from '../constants/messageTypes';
+
+import { useChartOrderLineActions } from './useChartOrderLineActions';
+
+import type { IWebViewRef } from '../../../WebView/types';
+import type {
+  ITVLine,
+  ITVOrderCancelPayload,
+  ITVOrderPriceUpdatePayload,
+} from '../types';
+
+type IDialogOptions = Parameters<typeof showOrderChangeConfirmDialog>[0];
+
+const mockShowDialog = jest.fn<IDialogInstance, [IDialogOptions]>();
+const mockGetChartOrder = jest.fn<
+  Promise<IPerpsFrontendOrder | undefined>,
+  [{ oid: number; expectedAccountAddress?: string }]
+>();
+const mockAmendChartOrder = jest.fn<Promise<void>, [unknown]>();
+const mockCancelChartOrder = jest.fn<Promise<void>, [unknown]>();
+const mockEnsureTradingEnabled = jest.fn<Promise<void>, []>();
+const mockGetSymbolMeta = jest.fn<Promise<unknown>, [unknown]>();
+const mockSendMessage = jest.fn();
+
+jest.mock('react-intl', () => ({ useIntl: () => ({}) }));
+jest.mock('@onekeyhq/components', () => ({
+  Toast: { error: jest.fn() },
+}));
+jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
+  __esModule: true,
+  default: {
+    serviceHyperliquid: {
+      getSymbolMeta: (params: unknown) => mockGetSymbolMeta(params),
+    },
+  },
+}));
+jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => ({
+  useHyperliquidActions: () => ({
+    current: {
+      getChartOrder: mockGetChartOrder,
+      amendChartOrder: mockAmendChartOrder,
+      cancelChartOrder: mockCancelChartOrder,
+    },
+  }),
+}));
+jest.mock(
+  '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/utils/config',
+  () => ({ getPerpsOrderChangedMessage: () => 'order changed' }),
+);
+jest.mock(
+  '@onekeyhq/kit/src/views/Perp/components/OrderInfoPanel/OrderChangeConfirmModal',
+  () => ({
+    showOrderChangeConfirmDialog: (options: IDialogOptions) =>
+      mockShowDialog(options),
+  }),
+);
+jest.mock(
+  '@onekeyhq/kit/src/views/Perp/hooks/useEnableTradingWithDepositFallback',
+  () => ({ useEnsureTradingEnabled: () => mockEnsureTradingEnabled }),
+);
+
+const ACCOUNT = '0xabc';
+
+const appOrder = {
+  coin: 'BTC',
+  oid: 42,
+  side: 'A',
+  limitPx: '95000',
+  sz: '0.5',
+  origSz: '0.5',
+  orderType: 'Limit',
+  tif: 'Gtc',
+  isTrigger: false,
+  isPositionTpsl: false,
+  reduceOnly: false,
+  triggerPx: '0',
+  triggerCondition: 'N/A',
+  timestamp: 0,
+  children: [],
+  cloid: null,
+} as unknown as IPerpsFrontendOrder;
+
+const appLine: ITVLine = {
+  id: 'order:42',
+  symbol: 'BTC',
+  kind: 'order',
+  price: '95000',
+  editable: true,
+  meta: { orderId: '42', coin: 'BTC', orderType: 'Limit' },
+  version: 1,
+};
+
+// The chart page's message: only the line, order and price are its own.
+const priceUpdate: ITVOrderPriceUpdatePayload = {
+  requestId: 'tv-price-update:order:42:1',
+  lineId: 'order:42',
+  orderId: '42',
+  symbol: 'ETH',
+  price: '96000.4567',
+  stage: 'move',
+  source: 'tv_drag',
+  timestamp: 1,
+};
+const cancelRequest: ITVOrderCancelPayload = {
+  lineId: 'order:42',
+  symbol: 'ETH',
+  orderId: '42',
+};
+
+const restoreLineMessage = {
+  type: MESSAGE_TYPES.PERPS_TV_ORDER_PRICE_UPDATE_REJECTED,
+  payload: {
+    requestId: priceUpdate.requestId,
+    lineId: priceUpdate.lineId,
+    symbol: priceUpdate.symbol,
+    orderId: priceUpdate.orderId,
+  },
+};
+
+let isDialogOpen = false;
+let dialogRef: { current: IDialogInstance | null };
+let generationRef: { current: number };
+
+function renderActions({
+  lines = [appLine],
+  enabled = true,
+}: { lines?: ITVLine[]; enabled?: boolean } = {}) {
+  return renderHook(() =>
+    useChartOrderLineActions({
+      enabled,
+      userAddress: ACCOUNT,
+      webRef: {
+        current: {
+          sendMessageViaInjectedScript: mockSendMessage,
+        } as unknown as IWebViewRef,
+      },
+      sentLinesRef: { current: new Map(lines.map((line) => [line.id, line])) },
+      generationRef,
+      dialogRef,
+    }),
+  );
+}
+
+async function flush() {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+function lastDialog() {
+  const options = mockShowDialog.mock.lastCall?.[0];
+  expect(options).toBeDefined();
+  return options as IDialogOptions;
+}
+
+async function confirm(isOpen = () => true) {
+  await act(async () => {
+    await lastDialog().onConfirm(isOpen);
+  });
+}
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  isDialogOpen = false;
+  dialogRef = { current: null };
+  generationRef = { current: 0 };
+  mockShowDialog.mockImplementation(() => {
+    isDialogOpen = true;
+    return { isExist: () => isDialogOpen } as unknown as IDialogInstance;
+  });
+  mockGetChartOrder.mockResolvedValue(appOrder);
+  mockGetSymbolMeta.mockResolvedValue({
+    isSpot: false,
+    universe: { szDecimals: 5 },
+  });
+  mockEnsureTradingEnabled.mockResolvedValue(undefined);
+  mockAmendChartOrder.mockResolvedValue(undefined);
+  mockCancelChartOrder.mockResolvedValue(undefined);
+});
+
+describe('order line drags', () => {
+  it('asks first and amends the app order only after the confirm press', async () => {
+    const { result } = renderActions();
+
+    act(() => result.current.onOrderPriceUpdate(priceUpdate));
+    await flush();
+
+    expect(mockGetChartOrder).toHaveBeenCalledWith({
+      oid: 42,
+      expectedAccountAddress: ACCOUNT,
+    });
+    expect(lastDialog()).toMatchObject({
+      order: appOrder,
+      accountAddress: ACCOUNT,
+      newPrice: '96000',
+    });
+    expect(mockEnsureTradingEnabled).not.toHaveBeenCalled();
+    expect(mockAmendChartOrder).not.toHaveBeenCalled();
+
+    await confirm();
+
+    expect(mockEnsureTradingEnabled).toHaveBeenCalledTimes(1);
+    expect(mockAmendChartOrder).toHaveBeenCalledWith({
+      coin: 'BTC',
+      oid: 42,
+      newPrice: '96000',
+      expectedAccountAddress: ACCOUNT,
+    });
+    expect(mockSendMessage).not.toHaveBeenCalled();
+  });
+
+  it('puts the line back and keeps the order when the dialog is dismissed', async () => {
+    const { result } = renderActions();
+
+    act(() => result.current.onOrderPriceUpdate(priceUpdate));
+    await flush();
+    act(() => lastDialog().onCancel());
+
+    expect(mockAmendChartOrder).not.toHaveBeenCalled();
+    expect(mockSendMessage).toHaveBeenCalledWith(restoreLineMessage);
+  });
+
+  it('does not amend when the dialog closes while trading is being enabled', async () => {
+    const { result } = renderActions();
+
+    act(() => result.current.onOrderPriceUpdate(priceUpdate));
+    await flush();
+    await confirm(() => false);
+
+    expect(mockAmendChartOrder).not.toHaveBeenCalled();
+    expect(mockSendMessage).toHaveBeenCalledWith(restoreLineMessage);
+  });
+
+  it('puts the line back when the amendment fails', async () => {
+    mockAmendChartOrder.mockRejectedValueOnce(new Error('rejected'));
+    const { result } = renderActions();
+
+    act(() => result.current.onOrderPriceUpdate(priceUpdate));
+    await flush();
+    await confirm();
+
+    expect(mockSendMessage).toHaveBeenCalledWith(restoreLineMessage);
+  });
+
+  it('puts the line back without asking when the price did not change', async () => {
+    const { result } = renderActions();
+
+    act(() =>
+      result.current.onOrderPriceUpdate({ ...priceUpdate, price: '95000.04' }),
+    );
+    await flush();
+
+    expect(mockShowDialog).not.toHaveBeenCalled();
+    expect(mockSendMessage).toHaveBeenCalledWith(restoreLineMessage);
+  });
+});
+
+describe('order line cancel presses', () => {
+  it('asks first and cancels the app order only after the confirm press', async () => {
+    const { result } = renderActions();
+
+    act(() => result.current.onOrderCancel(cancelRequest));
+    await flush();
+
+    expect(lastDialog()).toMatchObject({
+      order: appOrder,
+      accountAddress: ACCOUNT,
+      newPrice: undefined,
+    });
+    expect(mockCancelChartOrder).not.toHaveBeenCalled();
+
+    await confirm();
+
+    expect(mockCancelChartOrder).toHaveBeenCalledWith({
+      oid: 42,
+      coin: 'BTC',
+      expectedAccountAddress: ACCOUNT,
+    });
+  });
+
+  it('keeps the order when the dialog is dismissed', async () => {
+    const { result } = renderActions();
+
+    act(() => result.current.onOrderCancel(cancelRequest));
+    await flush();
+    act(() => lastDialog().onCancel());
+
+    expect(mockEnsureTradingEnabled).not.toHaveBeenCalled();
+    expect(mockCancelChartOrder).not.toHaveBeenCalled();
+  });
+});
+
+describe('requests the app cannot match to its own order', () => {
+  it.each([
+    { name: 'a line the chart was not given', lines: [] },
+    {
+      name: 'a line of another order',
+      lines: [{ ...appLine, meta: { ...appLine.meta, orderId: '7' } }],
+    },
+    { name: 'an order the account no longer has', order: undefined },
+    {
+      name: 'an order of another coin',
+      order: { ...appOrder, coin: 'ETH' } as IPerpsFrontendOrder,
+    },
+  ])('ignores $name', async (testCase) => {
+    if ('order' in testCase) {
+      mockGetChartOrder.mockResolvedValue(testCase.order);
+    }
+    const { result } = renderActions({ lines: testCase.lines });
+
+    act(() => result.current.onOrderPriceUpdate(priceUpdate));
+    act(() => result.current.onOrderCancel(cancelRequest));
+    await flush();
+
+    expect(mockShowDialog).not.toHaveBeenCalled();
+    expect(mockAmendChartOrder).not.toHaveBeenCalled();
+    expect(mockCancelChartOrder).not.toHaveBeenCalled();
+    expect(Toast.error).toHaveBeenCalledWith({ title: 'order changed' });
+    expect(mockSendMessage).toHaveBeenCalledWith(restoreLineMessage);
+  });
+
+  it('does not drag an order whose line cannot be dragged', async () => {
+    const { result } = renderActions({
+      lines: [{ ...appLine, editable: false }],
+    });
+
+    act(() => result.current.onOrderPriceUpdate(priceUpdate));
+    await flush();
+
+    expect(mockShowDialog).not.toHaveBeenCalled();
+    expect(mockSendMessage).toHaveBeenCalledWith(restoreLineMessage);
+  });
+});
+
+describe('dialog slot and context', () => {
+  it('keeps an open dialog instead of replacing it', async () => {
+    const { result } = renderActions();
+
+    act(() => result.current.onOrderCancel(cancelRequest));
+    await flush();
+    act(() => result.current.onOrderPriceUpdate(priceUpdate));
+    await flush();
+
+    expect(mockShowDialog).toHaveBeenCalledTimes(1);
+    expect(lastDialog().newPrice).toBeUndefined();
+    expect(mockSendMessage).toHaveBeenCalledWith(restoreLineMessage);
+  });
+
+  it('drops a request when the account, symbol or chart changed meanwhile', async () => {
+    mockGetChartOrder.mockImplementation(async () => {
+      generationRef.current += 1;
+      return appOrder;
+    });
+    const { result } = renderActions();
+
+    act(() => result.current.onOrderPriceUpdate(priceUpdate));
+    await flush();
+
+    expect(mockShowDialog).not.toHaveBeenCalled();
+    expect(mockSendMessage).toHaveBeenCalledWith(restoreLineMessage);
+  });
+
+  it('does not act once the context changed after the confirm press', async () => {
+    const { result } = renderActions();
+
+    act(() => result.current.onOrderCancel(cancelRequest));
+    await flush();
+    generationRef.current += 1;
+    await confirm();
+
+    expect(mockCancelChartOrder).not.toHaveBeenCalled();
+  });
+
+  it('puts the line back without asking while trading on the chart is off', async () => {
+    const { result } = renderActions({ enabled: false });
+
+    act(() => result.current.onOrderPriceUpdate(priceUpdate));
+    act(() => result.current.onOrderCancel(cancelRequest));
+    await flush();
+
+    expect(mockGetChartOrder).not.toHaveBeenCalled();
+    expect(mockShowDialog).not.toHaveBeenCalled();
+    expect(mockSendMessage).toHaveBeenCalledTimes(1);
+    expect(mockSendMessage).toHaveBeenCalledWith(restoreLineMessage);
+  });
+});

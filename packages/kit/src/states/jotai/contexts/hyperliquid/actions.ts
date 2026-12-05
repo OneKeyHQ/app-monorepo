@@ -4221,6 +4221,15 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
     },
   );
 
+  // The open order that amendChartOrder and cancelChartOrder act on.
+  getChartOrder = contextAtomMethod(
+    async (
+      get,
+      _set,
+      params: { oid: number; expectedAccountAddress?: string },
+    ) => this.findChartOrder(get, params.oid, params.expectedAccountAddress),
+  );
+
   amendChartOrder = contextAtomMethod(
     async (
       get,
@@ -4940,6 +4949,7 @@ export function useHyperliquidActions() {
   const updateAccountAbstractionMode =
     actions.updateAccountAbstractionMode.use();
   const ordersClose = actions.ordersClose.use();
+  const getChartOrder = actions.getChartOrder.use();
   const amendChartOrder = actions.amendChartOrder.use();
   const chaseOrder = actions.chaseOrder.use();
   const cancelChartOrder = actions.cancelChartOrder.use();
@@ -5020,6 +5030,7 @@ export function useHyperliquidActions() {
     updateIsolatedMargin,
     updateAccountAbstractionMode,
     ordersClose,
+    getChartOrder,
     amendChartOrder,
     chaseOrder,
     cancelChartOrder,

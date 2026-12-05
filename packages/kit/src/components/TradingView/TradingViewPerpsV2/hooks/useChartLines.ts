@@ -29,6 +29,8 @@ interface IUseChartLinesParams {
 
 interface IUseChartLinesReturn {
   hasAccountLinesRef: React.RefObject<boolean>;
+  // The lines the chart was last given, by line ID.
+  sentLinesRef: React.RefObject<Map<string, ITVLine>>;
   sendLinesSync: () => void;
   sendLinesClear: () => void;
 }
@@ -425,6 +427,7 @@ export function useChartLines({
 
   return {
     hasAccountLinesRef,
+    sentLinesRef: prevLinesRef,
     sendLinesSync,
     sendLinesClear,
   };

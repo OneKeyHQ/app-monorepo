@@ -7,13 +7,9 @@ import { useIntl } from 'react-intl';
 import { Stack, useTheme } from '@onekeyhq/components';
 import type { IDialogInstance, IStackStyle } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
-import {
-  useActiveTradeInstrumentAtom,
-  useHyperliquidActions,
-} from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
+import { useActiveTradeInstrumentAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import { showSetTpslDialog } from '@onekeyhq/kit/src/views/Perp/components/OrderInfoPanel/SetTpslModal';
 import { showLimitOrderDialog } from '@onekeyhq/kit/src/views/Perp/components/TradingPanel/panels/LimitOrderForm';
-import { useEnsureTradingEnabled } from '@onekeyhq/kit/src/views/Perp/hooks/useEnableTradingWithDepositFallback';
 import { usePerpsCandlesWebviewMountedAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import {
   EAppEventBusNames,
@@ -41,14 +37,13 @@ import {
 import { MESSAGE_TYPES } from './constants/messageTypes';
 import { useChartLines, useTradeUpdates } from './hooks';
 import { useChartOrderContext } from './hooks/useChartOrderContext';
+import { useChartOrderLineActions } from './hooks/useChartOrderLineActions';
 import { usePerpsNativeChartControls } from './hooks/usePerpsNativeChartControls';
 import { usePerpsTradingViewMessageHandler } from './messageHandlers';
 
 import type {
   ITVChartOrderIntentPayload,
-  ITVOrderCancelPayload,
   ITVOrderDraftCreatePayload,
-  ITVOrderPriceUpdatePayload,
   ITradeEvent,
 } from './types';
 import type { IWebViewProps } from '../../WebView';
@@ -335,8 +330,6 @@ export function TradingViewPerpsV2(
   onLoadEndRef.current = onLoadEnd;
   const themeColors = useTheme();
   const tradingViewBackgroundColor = themeColors.bgApp.val;
-  const actions = useHyperliquidActions();
-  const ensureTradingEnabled = useEnsureTradingEnabled();
   const intl = useIntl();
   const sourcePage = useOverlayPageScope();
   const { restoreNonce } = useNetworkRestore();
@@ -615,32 +608,6 @@ export function TradingViewPerpsV2(
     setChartContentReadyWebviewKey(_webviewKey);
   }, [_webviewKey]);
 
-  const onOrderCancel = useCallback(
-    async (payload: ITVOrderCancelPayload) => {
-      const oid = Number.parseInt(payload.orderId ?? '', 10);
-      if (!Number.isFinite(oid)) return;
-      if (!enablePerpsTradingUi) return;
-
-      const generation = chartOrderGenerationRef.current;
-      // Message handler invokes this without await — swallow rejections to
-      // avoid leaking them as unhandled; errors are already surfaced via
-      // the enable-trading flow or cancelChartOrder.
-      try {
-        await ensureTradingEnabled();
-        if (generation !== chartOrderGenerationRef.current) return;
-        await actions.current.cancelChartOrder({ oid });
-      } catch {
-        // intentional: toast owns the user-facing message
-      }
-    },
-    [
-      actions,
-      chartOrderGenerationRef,
-      enablePerpsTradingUi,
-      ensureTradingEnabled,
-    ],
-  );
-
   const onOrderDraftCreate = useCallback(
     (_payload: ITVOrderDraftCreatePayload) => {
       // No-op kept for version skew: an old chart still emitting the legacy
@@ -705,61 +672,23 @@ export function TradingViewPerpsV2(
     ],
   );
 
-  const onOrderPriceUpdate = useCallback(
-    async (payload: ITVOrderPriceUpdatePayload) => {
-      const oid = Number.parseInt(payload.orderId ?? '', 10);
-      if (!Number.isFinite(oid)) return;
-      if (!enablePerpsTradingUi) {
-        webRef.current?.sendMessageViaInjectedScript({
-          type: MESSAGE_TYPES.PERPS_TV_ORDER_PRICE_UPDATE_REJECTED,
-          payload: {
-            requestId: payload.requestId,
-            lineId: payload.lineId,
-            symbol: payload.symbol,
-            orderId: payload.orderId,
-          },
-        });
-        return;
-      }
-
-      const generation = chartOrderGenerationRef.current;
-      try {
-        await ensureTradingEnabled();
-        if (generation !== chartOrderGenerationRef.current) return;
-        await actions.current.amendChartOrder({
-          coin: payload.symbol,
-          oid,
-          newPrice: payload.price,
-        });
-      } catch {
-        webRef.current?.sendMessageViaInjectedScript({
-          type: MESSAGE_TYPES.PERPS_TV_ORDER_PRICE_UPDATE_REJECTED,
-          payload: {
-            requestId: payload.requestId,
-            lineId: payload.lineId,
-            symbol: payload.symbol,
-            orderId: payload.orderId,
-          },
-        });
-      }
-    },
-    [
-      actions,
-      chartOrderGenerationRef,
-      enablePerpsTradingUi,
-      ensureTradingEnabled,
-      webRef,
-    ],
-  );
-
   // Chart lines management (liquidation, position, orders)
-  const { hasAccountLinesRef } = useChartLines({
+  const { hasAccountLinesRef, sentLinesRef } = useChartLines({
     symbol,
     szDecimals: szDecimals ?? 2,
     userAddress,
     webRef,
     isReady: isChartLinesReady,
     chartInstanceKey: _webviewKey,
+  });
+
+  const { onOrderCancel, onOrderPriceUpdate } = useChartOrderLineActions({
+    enabled: enablePerpsTradingUi,
+    userAddress,
+    webRef,
+    sentLinesRef,
+    generationRef: chartOrderGenerationRef,
+    dialogRef: chartOrderDialogRef,
   });
 
   const { customReceiveHandler } = usePerpsTradingViewMessageHandler({
