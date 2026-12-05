@@ -98,6 +98,11 @@ module.exports = {
         '$SNAP/gpu-2404/usr/lib/x86_64-linux-gnu/dri',
         '$SNAP/gpu-2404/usr/lib/aarch64-linux-gnu/dri',
       ].join(':'),
+      // Mesa GBM backend search path (gpu-2404 content snap).
+      'GBM_BACKENDS_PATH': [
+        '$SNAP/gpu-2404/usr/lib/x86_64-linux-gnu/gbm',
+        '$SNAP/gpu-2404/usr/lib/aarch64-linux-gnu/gbm',
+      ].join(':'),
       // EGL vendor ICD discovery for GLVND (gpu-2404 content snap). // cspell:disable-line
       // desktop-common.sh only sets this if /var/lib/snapd/lib/glvnd exists, // cspell:disable-line
       // which is empty on most systems. Without this, libEGL cannot find
