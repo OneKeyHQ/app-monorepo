@@ -888,6 +888,52 @@ function sanitizeTextForTelemetry(rawText: string, rawUrl?: string): string {
   return rawText;
 }
 
+// A Google results page, as opened for non-URL input or reopened from
+// history and bookmarks, where Google can put other parameters before `q`.
+function isGoogleSearchResultsUrl(url: string): boolean {
+  const parsed = safeParseURL(url);
+  return Boolean(
+    parsed &&
+    (parsed.hostname === 'www.google.com' ||
+      parsed.hostname === 'google.com') &&
+    parsed.pathname === '/search' &&
+    parsed.searchParams.has('q'),
+  );
+}
+
+/**
+ * A web search results URL without its query string and fragment: the typed
+ * text is in `q`, and other parameters can repeat it. Any other URL is
+ * returned unchanged.
+ */
+function stripWebSearchQuery(url: string): string {
+  const parsed = isGoogleSearchResultsUrl(url) ? safeParseURL(url) : null;
+  return parsed ? `${parsed.protocol}//${parsed.host}${parsed.pathname}` : url;
+}
+
+/**
+ * The telemetry domain and name for opening a website or dApp, taken from the
+ * page the browser opens rather than the text it was given. Input that is not
+ * a URL opens a web search; its query, and a title that repeats it, never
+ * reach telemetry (the text can be a recovery phrase or a private key).
+ */
+function sanitizeWebsiteEntryForTelemetry({
+  url,
+  title,
+}: {
+  url: string;
+  title: string;
+}): { dappDomain: string; dappName: string } {
+  // The browser opens what `validateUrl` returns. A localhost URL is opened
+  // (or blocked) as itself, never searched, so it is allowed here.
+  const destination = validateUrl(url, { allowLocalhostUrl: true }) || url;
+  const dappDomain = sanitizeUrlForTelemetry(destination);
+  if (isGoogleSearchResultsUrl(destination)) {
+    return { dappDomain, dappName: dappDomain };
+  }
+  return { dappDomain, dappName: sanitizeTextForTelemetry(title, url) };
+}
+
 export default {
   getOriginFromUrl,
   getHostNameFromUrl,
@@ -913,4 +959,6 @@ export default {
   buildGoogleSearchUrl,
   sanitizeUrlForTelemetry,
   sanitizeTextForTelemetry,
+  sanitizeWebsiteEntryForTelemetry,
+  stripWebSearchQuery,
 };

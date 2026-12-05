@@ -186,10 +186,13 @@ class ServiceDiscovery extends ServiceBase {
       } as IHostSecurity;
     }
     try {
+      // The query of a web search results URL holds the typed text. The check
+      // is about the page, so that query is not sent.
+      const requestParams = { url: uriUtils.stripWebSearchQuery(url), from };
       if (from === 'script') {
-        return await this._checkUrlSecurityInScript(params);
+        return await this._checkUrlSecurityInScript(requestParams);
       }
-      return await this._checkUrlSecurity(params);
+      return await this._checkUrlSecurity(requestParams);
     } catch (_e) {
       return {
         host: url,
