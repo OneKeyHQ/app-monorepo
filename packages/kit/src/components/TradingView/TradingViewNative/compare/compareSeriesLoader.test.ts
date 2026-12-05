@@ -222,6 +222,146 @@ describe('TradingViewNative compare series loader', () => {
     loader.dispose();
   });
 
+  it('follows the live feed while a reload after coming back keeps failing', async () => {
+    const latest = 1_800_000_000 - (1_800_000_000 % HOUR);
+    jest.useFakeTimers({ now: (latest + 600) * 1000 });
+    try {
+      let onPoint: ((point: unknown) => void) | undefined;
+      const fetchHistory = jest.fn().mockResolvedValueOnce({
+        points: [candle(latest - HOUR, 100), candle(latest, 101)],
+        total: 2,
+      });
+      mockProvider.current = {
+        fetchHistory,
+        getHistoryRequestCandleCount: () => 100,
+        hasMoreHistory: () => false,
+        isReady: true,
+        key: 'test',
+        subscribeRealtime: jest.fn(async (request) => {
+          onPoint = request.onPoint as (point: unknown) => void;
+          return {
+            ensure: async () => undefined,
+            unsubscribe: async () => undefined,
+          };
+        }),
+        supportsRealtime: true,
+      };
+      const loader = new TradingViewNativeCompareSeriesLoader(
+        { coin: 'ETH', environment: 'mainnet', kind: 'hyperliquid' },
+        'hyperliquid:mainnet:ETH',
+      );
+      loader.sync({ blocks: [], interval: HOUR_INTERVAL });
+      loader.setRealtimeInterval(HOUR_INTERVAL);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(loader.getSnapshot('60')).toMatchObject({
+        status: 'ready',
+        unloadedRanges: [],
+      });
+
+      // Hidden for five hours, then back: the reload fails every time.
+      loader.setRealtimeInterval(null);
+      jest.setSystemTime((latest + 5 * HOUR + 600) * 1000);
+      fetchHistory.mockRejectedValue(new Error('offline'));
+      loader.refreshLatest();
+      loader.setRealtimeInterval(HOUR_INTERVAL);
+      await jest.advanceTimersByTimeAsync(0);
+      // The feed is back before the reload gives up.
+      onPoint?.(candle(latest + 5 * HOUR, 102));
+      expect(loader.getSnapshot('60').points.at(-1)).toMatchObject({
+        c: 102,
+        t: latest + 5 * HOUR,
+      });
+      await jest.advanceTimersByTimeAsync(5000);
+      expect(loader.getSnapshot('60').status).toBe('error');
+      onPoint?.(candle(latest + 5 * HOUR, 103));
+      loader.heal(HOUR_INTERVAL);
+      await jest.advanceTimersByTimeAsync(0);
+      // A heal reloading again does not hold the feed back either.
+      onPoint?.(candle(latest + 5 * HOUR, 104));
+      await jest.advanceTimersByTimeAsync(5000);
+      const snapshot = loader.getSnapshot('60');
+      expect(snapshot.points.map(({ c }) => c)).toEqual([100, 101, 104]);
+      // What the symbol did while hidden has not loaded.
+      expect(snapshot.unloadedRanges).toEqual([
+        { from: latest + 600, to: latest + 5 * HOUR },
+      ]);
+
+      // Once a reload gets through, it fills the hidden stretch in.
+      fetchHistory.mockImplementation(
+        async ({ timeFrom, timeTo }: { timeFrom: number; timeTo: number }) => {
+          const points = [];
+          for (
+            let t = Math.ceil(timeFrom / HOUR) * HOUR;
+            t <= timeTo;
+            t += HOUR
+          ) {
+            points.push(candle(t, 90));
+          }
+          return { points, total: points.length };
+        },
+      );
+      loader.heal(HOUR_INTERVAL);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(loader.getSnapshot('60')).toMatchObject({
+        status: 'ready',
+        unloadedRanges: [],
+      });
+      expect(
+        loader
+          .getSnapshot('60')
+          .points.filter(({ t }) => t > latest && t < latest + 5 * HOUR),
+      ).toHaveLength(4);
+      onPoint?.(candle(latest + 5 * HOUR, 105));
+      expect(loader.getSnapshot('60').points.at(-1)?.c).toBe(105);
+      loader.dispose();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('shows live candles when the first read keeps failing', async () => {
+    jest.useFakeTimers();
+    try {
+      let onPoint: ((point: unknown) => void) | undefined;
+      const latest = Math.floor(Date.now() / 1000 / HOUR) * HOUR;
+      mockProvider.current = {
+        fetchHistory: jest.fn().mockRejectedValue(new Error('offline')),
+        getHistoryRequestCandleCount: () => 100,
+        hasMoreHistory: () => false,
+        isReady: true,
+        key: 'test',
+        subscribeRealtime: jest.fn(async (request) => {
+          onPoint = request.onPoint as (point: unknown) => void;
+          return {
+            ensure: async () => undefined,
+            unsubscribe: async () => undefined,
+          };
+        }),
+        supportsRealtime: true,
+      };
+      const loader = new TradingViewNativeCompareSeriesLoader(
+        { coin: 'ETH', environment: 'mainnet', kind: 'hyperliquid' },
+        'hyperliquid:mainnet:ETH',
+      );
+      loader.sync({ blocks: [], interval: HOUR_INTERVAL });
+      loader.setRealtimeInterval(HOUR_INTERVAL);
+      await jest.advanceTimersByTimeAsync(0);
+      // With no history yet, the first read holds it back.
+      onPoint?.(candle(latest, 50));
+      expect(loader.getSnapshot('60').points).toEqual([]);
+      await jest.advanceTimersByTimeAsync(5000);
+      expect(loader.getSnapshot('60')).toMatchObject({
+        points: [candle(latest, 50)],
+        status: 'error',
+      });
+      onPoint?.(candle(latest, 51));
+      expect(loader.getSnapshot('60').points).toEqual([candle(latest, 51)]);
+      loader.dispose();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('starts a live subscription again on a heal after it failed', async () => {
     const subscribeRealtime = jest
       .fn()

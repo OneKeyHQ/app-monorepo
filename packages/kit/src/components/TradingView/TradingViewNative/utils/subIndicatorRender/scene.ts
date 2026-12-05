@@ -6,6 +6,7 @@ import {
   TRADING_VIEW_NATIVE_PRICE_AXIS_MIN_TICK_SPACING,
   TRADING_VIEW_NATIVE_PRICE_AXIS_TEXT_BASELINE_OFFSET,
 } from '../../chartConstants';
+import { isTradingViewNativeUnloadedBar } from '../chartCompare';
 import { appendLegendBadgeCommands } from '../chartLegend';
 import { getTradingViewNativePriceAtProgress } from '../priceScale';
 
@@ -269,7 +270,10 @@ function appendLineSeriesCommands({
       }
       linePaintId = pointPaintId;
       linePoints.push(point);
-    } else if (!series.style.joinPoints) {
+    } else if (
+      !series.style.joinPoints ||
+      isTradingViewNativeUnloadedBar(series.unloadedBars, index)
+    ) {
       appendLine();
     }
   }

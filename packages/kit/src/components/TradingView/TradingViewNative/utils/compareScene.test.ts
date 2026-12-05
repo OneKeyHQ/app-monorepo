@@ -178,6 +178,74 @@ describe('TradingViewNative compare scene', () => {
   it('reads a value from the bar or the last one before it', () => {
     expect(getTradingViewNativeCompareValueAt([1, null, null], 2)).toBe(1);
     expect(getTradingViewNativeCompareValueAt([null, 2], 0)).toBeNull();
+    // None on a bar the symbol has not loaded, nor carried across one.
+    const unloadedBars = [{ endIndex: 3, startIndex: 1 }];
+    expect(
+      getTradingViewNativeCompareValueAt(
+        [1, null, null, null],
+        2,
+        unloadedBars,
+      ),
+    ).toBeNull();
+    expect(
+      getTradingViewNativeCompareValueAt(
+        [1, null, null, null],
+        3,
+        unloadedBars,
+      ),
+    ).toBeNull();
+    expect(
+      getTradingViewNativeCompareValueAt([1, null, null, 4], 3, unloadedBars),
+    ).toBe(4);
+  });
+
+  it('breaks the lines over bars a symbol has not loaded', () => {
+    const values = [10, 11, null, null, 14, 15];
+    const unloadedBars = [{ endIndex: 4, startIndex: 2 }];
+    const symbol = {
+      color: '#3179F5',
+      key: 'btc',
+      mode: 'pane' as const,
+      source: {
+        coin: 'BTC',
+        environment: 'mainnet' as const,
+        kind: 'hyperliquid' as const,
+      },
+      symbol: 'BTCUSDC',
+    };
+    const getLines = (loaded: boolean) => {
+      const scene = buildScene({
+        compareSeries: [
+          compareSeries({
+            values,
+            ...(loaded ? {} : { unloadedBars }),
+          }),
+        ],
+        points: buildPoints([100, 110, 120, 130, 140, 150]),
+        subIndicatorPanes: [
+          buildTradingViewNativeComparePane({
+            color: '#3179F5',
+            symbol,
+            title: 'BTCUSDC',
+            ...(loaded ? {} : { unloadedBars }),
+            values,
+          }),
+        ],
+      });
+      return (['chart.compare.eth', 'btc'] as const).map((id) =>
+        scene.commands.flatMap((command) =>
+          command.kind === 'polyline' && command.customPaintId?.includes(id)
+            ? [command.points.length]
+            : [],
+        ),
+      );
+    };
+    // Across bars the symbol did not trade in, each line joins.
+    expect(getLines(true)).toEqual([[4], [4]]);
+    expect(getLines(false)).toEqual([
+      [2, 2],
+      [2, 2],
+    ]);
   });
 
   it('picks the label text color by the color behind it', () => {

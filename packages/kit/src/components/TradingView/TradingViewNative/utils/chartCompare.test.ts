@@ -3,10 +3,12 @@ import {
   formatTradingViewNativePercent,
   getTradingViewNativeCompareBaseValue,
   getTradingViewNativeCompareLastValue,
+  getTradingViewNativeCompareUnloadedBars,
   getTradingViewNativePercentChange,
   getTradingViewNativePercentDecimals,
   getTradingViewNativePercentTicks,
   getTradingViewNativeScaledValueRange,
+  isTradingViewNativeUnloadedBar,
 } from './chartCompare';
 
 const HOUR = 3600;
@@ -66,6 +68,38 @@ describe('TradingViewNative compare', () => {
         }),
       ).toEqual([null, null]);
     });
+  });
+
+  it('marks the empty bars of stretches no read has covered', () => {
+    const mainPoints = Array.from({ length: 8 }, (_, index) => ({
+      t: index * HOUR,
+    }));
+    expect(
+      getTradingViewNativeCompareUnloadedBars({
+        mainPoints,
+        // Read up to 1H; live candles at 4H and 6H, none at 5H.
+        unloadedRanges: [{ from: HOUR + 600, to: 6 * HOUR }],
+        values: [10, 11, null, null, 14, null, 16, null],
+      }),
+    ).toEqual([
+      { endIndex: 4, startIndex: 2 },
+      { endIndex: 6, startIndex: 5 },
+    ]);
+    // A bar a read covered without a candle is one the symbol did not trade in.
+    expect(
+      getTradingViewNativeCompareUnloadedBars({
+        mainPoints,
+        unloadedRanges: [],
+        values: [10, 11, null, null, 14, null, 16, null],
+      }),
+    ).toEqual([]);
+    expect(
+      isTradingViewNativeUnloadedBar([{ endIndex: 4, startIndex: 2 }], 3),
+    ).toBe(true);
+    expect(
+      isTradingViewNativeUnloadedBar([{ endIndex: 4, startIndex: 2 }], 4),
+    ).toBe(false);
+    expect(isTradingViewNativeUnloadedBar(undefined, 3)).toBe(false);
   });
 
   it('finds the base value from the first visible bar on', () => {
