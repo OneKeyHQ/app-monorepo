@@ -77,7 +77,11 @@ jobs:
   # Fetches the licensed brand font without running repository code; build
   # jobs below restore it from an encrypted artifact.
   private-fonts:
-    if: ${{ !github.event.workflow_run || github.event.workflow_run.conclusion == 'success' }}
+    if: >-
+      ${{
+        (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' &&
+          github.event.workflow_run.head_repository.full_name == github.repository))
+      }}
     uses: ./.github/workflows/private-fonts.yml
     secrets:
       PRIVATE_FONTS_TOKEN: ${{ secrets.PRIVATE_FONTS_TOKEN }}
@@ -89,19 +93,18 @@ jobs:
     env:
       TEST_ENDPOINT: ${{ inputs.test_endpoint || 'app.onekeytest.com' }}
 
-    if: ${{ !github.event.workflow_run || (github.event.workflow_run && github.event.workflow_run.conclusion == 'success') }}
+    if: >-
+      ${{
+        (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' &&
+          github.event.workflow_run.head_repository.full_name == github.repository)) &&
+        (!inputs.checkout_ref || (github.event_name == 'workflow_dispatch' &&
+          (inputs.checkout_ref == github.sha || (github.repository == 'OneKeyHQ/app-monorepo' &&
+            github.ref_protected && startsWith(github.workflow_ref, 'OneKeyHQ/app-monorepo/.github/workflows/release-app-bundles.yml@refs/heads/')))))
+      }}
     steps:
       - name: Show executed time
         run: |
           echo "Executed at: $(date '+%Y-%m-%d %H:%M:%S')"
-
-      - name: Validate workflow_run source
-        if: github.event_name == 'workflow_run'
-        run: |
-          if [ "${{ github.event.workflow_run.head_repository.full_name }}" != "${{ github.repository }}" ]; then
-            echo "::error::Rejecting workflow_run from fork repository"
-            exit 1
-          fi
 
       - name: Checkout Source Code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -386,16 +389,15 @@ jobs:
     needs: private-fonts
     runs-on: ubuntu-24.04
 
-    if: ${{ !github.event.workflow_run || (github.event.workflow_run && github.event.workflow_run.conclusion == 'success') }}
+    if: >-
+      ${{
+        (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' &&
+          github.event.workflow_run.head_repository.full_name == github.repository)) &&
+        (!inputs.checkout_ref || (github.event_name == 'workflow_dispatch' &&
+          (inputs.checkout_ref == github.sha || (github.repository == 'OneKeyHQ/app-monorepo' &&
+            github.ref_protected && startsWith(github.workflow_ref, 'OneKeyHQ/app-monorepo/.github/workflows/release-app-bundles.yml@refs/heads/')))))
+      }}
     steps:
-      - name: Validate workflow_run source
-        if: github.event_name == 'workflow_run'
-        run: |
-          if [ "${{ github.event.workflow_run.head_repository.full_name }}" != "${{ github.repository }}" ]; then
-            echo "::error::Rejecting workflow_run from fork repository"
-            exit 1
-          fi
-
       - name: Checkout Source Code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -697,16 +699,15 @@ jobs:
   notify:
     runs-on: ubuntu-24.04
     needs: [test-web, build-production]
-    if: ${{ always() && (github.event.workflow_run || inputs.build_number) }}
+    if: >-
+      ${{
+        always() && (github.event.workflow_run || inputs.build_number) &&
+        (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) &&
+        (!inputs.checkout_ref || (github.event_name == 'workflow_dispatch' &&
+          (inputs.checkout_ref == github.sha || (github.repository == 'OneKeyHQ/app-monorepo' &&
+            github.ref_protected && startsWith(github.workflow_ref, 'OneKeyHQ/app-monorepo/.github/workflows/release-app-bundles.yml@refs/heads/')))))
+      }}
     steps:
-      - name: Validate workflow_run source
-        if: github.event_name == 'workflow_run'
-        run: |
-          if [ "${{ github.event.workflow_run.head_repository.full_name }}" != "${{ github.repository }}" ]; then
-            echo "::error::Rejecting workflow_run from fork repository"
-            exit 1
-          fi
-
       - name: Checkout Source Code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
