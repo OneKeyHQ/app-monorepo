@@ -20,6 +20,11 @@ const DeviceDetail = LazyLoadRootTabPage(
   createElement(DeviceDetailsRouteFallback),
 );
 
+const DeviceAuthenticator = LazyLoadRootTabPage(
+  () =>
+    import('../../../views/DeviceManagement/pages/DeviceAuthenticatorModal'),
+);
+
 const HardwareTroubleshooting = LazyLoadRootTabPage(
   () =>
     import('../../../views/DeviceManagement/pages/HardwareTroubleshootingModal'),
@@ -39,6 +44,11 @@ export const deviceManagementRouters: ITabSubNavigatorConfig<any, any>[] = [
   {
     name: ETabDeviceManagementRoutes.DeviceDetail,
     component: DeviceDetail,
+    headerShown: !platformEnv.isNative,
+  },
+  {
+    name: ETabDeviceManagementRoutes.DeviceAuthenticator,
+    component: DeviceAuthenticator,
     headerShown: !platformEnv.isNative,
   },
   {

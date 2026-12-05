@@ -1702,3 +1702,9 @@ panva
 subchannels
 undeposited
 multicall
+totp
+hotp
+otpauth
+Authy
+uart
+mgmt

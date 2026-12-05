@@ -27,6 +27,15 @@ export const DeviceManagementTestIDs = {
 
   // --- Security Section ---
   changePinItem: 'device-mgmt-change-pin-item',
+  authenticatorItem: 'device-mgmt-authenticator-item',
+
+  // --- Authenticator Modal ---
+  authenticatorImportEntry: 'device-mgmt-authenticator-import-entry',
+  authenticatorExportEntry: 'device-mgmt-authenticator-export-entry',
+  authenticatorSyncTimeEntry: 'device-mgmt-authenticator-sync-time-entry',
+  authenticatorImportSubmitBtn: 'device-mgmt-authenticator-import-submit-btn',
+  authenticatorExportGenerateBtn:
+    'device-mgmt-authenticator-export-generate-btn',
 
   // --- Advance Section ---
   passphraseSwitch: 'device-mgmt-passphrase-switch',

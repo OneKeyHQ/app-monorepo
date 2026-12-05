@@ -11,6 +11,10 @@ const DeviceDetailModal = LazyLoadPage(
   () => import('../pages/DeviceDetailsModal'),
 );
 
+const DeviceAuthenticatorModal = LazyLoadPage(
+  () => import('../pages/DeviceAuthenticatorModal'),
+);
+
 const BuyOneKeyHardwareWallet = LazyLoadPage(
   () =>
     import('@onekeyhq/kit/src/views/Onboarding/pages/ConnectHardwareWallet/OneKeyHardwareWallet'),
@@ -31,6 +35,10 @@ export const DeviceManagementStacks: IModalFlowNavigatorConfig<
   {
     name: EModalDeviceManagementRoutes.DeviceDetailModal,
     component: DeviceDetailModal,
+  },
+  {
+    name: EModalDeviceManagementRoutes.DeviceAuthenticatorModal,
+    component: DeviceAuthenticatorModal,
   },
   {
     name: EModalDeviceManagementRoutes.BuyOneKeyHardwareWallet,
