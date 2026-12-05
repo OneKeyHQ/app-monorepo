@@ -46,6 +46,7 @@ const LastActivityTracker = () => {
   );
 
   useEffect(() => {
+    let isCancelled = false;
     // Not behind the analytics bootstrap below: a fresh install's invite code
     // should already be stored when onboarding asks for it, and a failing
     // endpoint lookup must not hold it back. Keep it the first thing this
@@ -61,6 +62,9 @@ const LastActivityTracker = () => {
         await backgroundApiProxy.serviceApp.getEndpointInfo({
           name: EServiceEndpointEnum.Utility,
         });
+      if (isCancelled) {
+        return;
+      }
       analytics.init({
         instanceId,
         baseURL: utilityEndpointInfo.endpoint,
@@ -113,6 +117,7 @@ const LastActivityTracker = () => {
       githubSHA: platformEnv.githubSHA ?? '',
     });
     return () => {
+      isCancelled = true;
       retryAppleAdsRef.current = undefined;
       clearTimeout(timer);
     };
