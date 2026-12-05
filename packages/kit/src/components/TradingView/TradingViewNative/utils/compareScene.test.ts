@@ -235,6 +235,24 @@ describe('TradingViewNative compare scene', () => {
     expect(scene.compareLegendHitRegions?.[0]?.key).toBe('eth');
   });
 
+  it('leaves the name off the main price label while the chart has none', () => {
+    const named = buildScene({
+      compareSeries: [compareSeries()],
+      mainSeriesLabel: 'BTC',
+    });
+    const unnamed = buildScene({
+      compareSeries: [compareSeries()],
+      mainSeriesLabel: '',
+    });
+    expect(texts(unnamed.commands)).toEqual(
+      texts(named.commands).filter((text) => text !== 'BTC'),
+    );
+    // Nor an empty tag in its place.
+    const countRects = (scene: typeof named) =>
+      scene.commands.filter((command) => command.kind === 'rect').length;
+    expect(countRects(unnamed)).toBe(countRects(named) - 1);
+  });
+
   it.each([
     { height: 160, overlays: 6, panes: 0 },
     { height: 170, overlays: 4, panes: 2 },
