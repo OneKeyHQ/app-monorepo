@@ -11,9 +11,10 @@ runtime compartments or change any default production bundler or build command.
   already supplies the binary. A checksum-less package with a permitted hook
   must have a reviewed archive digest and a closed set of published file
   hashes. Do not approve a hash from an unexplained CI failure.
-- Review Git dependencies against the immutable commit and the locked packed
-  checksum. The existing reviewed branch descriptor is accepted only with its
-  specific locked locator and checksum, not as permission for future versions.
+- Use the [reviewed prepacked artifacts](vendor/README.md) in place of the four
+  previous Git dependencies. This prevents Yarn from running external project
+  preparation before the packed checksum is checked. Do not reintroduce remote
+  Git resolution for these dependencies.
 - Document why each lifecycle script is needed or denied. Review package
   source, version, new code executed by the hook, and the lockfile together.
   `yarn supply-chain inventory` is an inventory, not an approval tool.

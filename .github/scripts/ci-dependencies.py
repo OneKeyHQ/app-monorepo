@@ -41,6 +41,7 @@ def dependency_inputs(root, ref=None, legacy=False):
             'development/lavamoat/supply-chain-plugin.cjs',
             'development/lavamoat/error.cjs',
             'lavamoat/supply-chain/install-scripts.json',
+            'lavamoat/supply-chain/vendor',
         ])
     if ref is None:
         names = subprocess.check_output(

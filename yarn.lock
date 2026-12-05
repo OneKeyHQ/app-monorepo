@@ -10657,9 +10657,9 @@ __metadata:
     "@react-native/metro-config": "npm:0.88.0"
     "@rehookify/datepicker": "npm:^6.6.8"
     "@reown/appkit": "npm:1.8.9"
-    "@reown/appkit-ethers5-react-native": "https://github.com/OneKeyHQ/app-modules#9d96daccc13625e5b3c8b236f9357956b049b884"
-    "@reown/appkit-scaffold-react-native": "https://github.com/OneKeyHQ/app-modules#ef39e1c6682f8b50dc019a851f6e2211392d353a"
-    "@reown/appkit-scaffold-utils-react-native": "https://github.com/OneKeyHQ/app-modules#aa31ef69e5058bb822c40f0a706ee9bdd191b005"
+    "@reown/appkit-ethers5-react-native": "file:lavamoat/supply-chain/vendor/reown-appkit-ethers5-react-native.tgz"
+    "@reown/appkit-scaffold-react-native": "file:lavamoat/supply-chain/vendor/reown-appkit-scaffold-react-native.tgz"
+    "@reown/appkit-scaffold-utils-react-native": "file:lavamoat/supply-chain/vendor/reown-appkit-scaffold-utils-react-native.tgz"
     "@reown/walletkit": "npm:1.5.6"
     "@revenuecat/purchases-js": "npm:0.15.1"
     "@rspack/cli": "npm:2.3.4"
@@ -11163,7 +11163,7 @@ __metadata:
     "@react-native-google-signin/google-signin": "npm:16.1.0"
     "@react-native-masked-view/masked-view": "npm:0.3.2"
     "@react-native/metro-config": "npm:0.88.0"
-    "@reown/appkit-ethers5-react-native": "https://github.com/OneKeyHQ/app-modules#9d96daccc13625e5b3c8b236f9357956b049b884"
+    "@reown/appkit-ethers5-react-native": "file:lavamoat/supply-chain/vendor/reown-appkit-ethers5-react-native.tgz"
     "@rozenite/metro": "npm:1.0.0-alpha.16"
     "@rozenite/network-activity-plugin": "npm:1.0.0-alpha.16"
     "@rozenite/react-navigation-plugin": "npm:1.0.0-alpha.16"
@@ -15485,9 +15485,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@reown/appkit-ethers5-react-native@https://github.com/OneKeyHQ/app-modules#9d96daccc13625e5b3c8b236f9357956b049b884":
+"@reown/appkit-ethers5-react-native@file:lavamoat/supply-chain/vendor/reown-appkit-ethers5-react-native.tgz::locator=%40onekeyhq%2Fapp-monorepo%40workspace%3A.":
   version: 1.3.1
-  resolution: "@reown/appkit-ethers5-react-native@https://github.com/OneKeyHQ/app-modules.git#commit=9d96daccc13625e5b3c8b236f9357956b049b884"
+  resolution: "@reown/appkit-ethers5-react-native@file:lavamoat/supply-chain/vendor/reown-appkit-ethers5-react-native.tgz#lavamoat/supply-chain/vendor/reown-appkit-ethers5-react-native.tgz::hash=ca7a38&locator=%40onekeyhq%2Fapp-monorepo%40workspace%3A."
   dependencies:
     "@reown/appkit-common-react-native": "npm:1.3.1"
     "@reown/appkit-scaffold-react-native": "npm:1.3.1"
@@ -15530,9 +15530,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@reown/appkit-scaffold-react-native@https://github.com/OneKeyHQ/app-modules#ef39e1c6682f8b50dc019a851f6e2211392d353a":
+"@reown/appkit-scaffold-react-native@file:lavamoat/supply-chain/vendor/reown-appkit-scaffold-react-native.tgz::locator=%40onekeyhq%2Fapp-monorepo%40workspace%3A.":
   version: 1.3.1
-  resolution: "@reown/appkit-scaffold-react-native@https://github.com/OneKeyHQ/app-modules.git#commit=ef39e1c6682f8b50dc019a851f6e2211392d353a"
+  resolution: "@reown/appkit-scaffold-react-native@file:lavamoat/supply-chain/vendor/reown-appkit-scaffold-react-native.tgz#lavamoat/supply-chain/vendor/reown-appkit-scaffold-react-native.tgz::hash=877cda&locator=%40onekeyhq%2Fapp-monorepo%40workspace%3A."
   dependencies:
     "@reown/appkit-common-react-native": "npm:1.3.1"
     "@reown/appkit-core-react-native": "npm:1.3.1"
@@ -15560,9 +15560,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@reown/appkit-scaffold-utils-react-native@https://github.com/OneKeyHQ/app-modules#aa31ef69e5058bb822c40f0a706ee9bdd191b005":
+"@reown/appkit-scaffold-utils-react-native@file:lavamoat/supply-chain/vendor/reown-appkit-scaffold-utils-react-native.tgz::locator=%40onekeyhq%2Fapp-monorepo%40workspace%3A.":
   version: 1.3.1
-  resolution: "@reown/appkit-scaffold-utils-react-native@https://github.com/OneKeyHQ/app-modules.git#commit=aa31ef69e5058bb822c40f0a706ee9bdd191b005"
+  resolution: "@reown/appkit-scaffold-utils-react-native@file:lavamoat/supply-chain/vendor/reown-appkit-scaffold-utils-react-native.tgz#lavamoat/supply-chain/vendor/reown-appkit-scaffold-utils-react-native.tgz::hash=c7fbc6&locator=%40onekeyhq%2Fapp-monorepo%40workspace%3A."
   dependencies:
     "@reown/appkit-common-react-native": "npm:1.3.1"
     "@reown/appkit-scaffold-react-native": "npm:1.3.1"
@@ -24698,10 +24698,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"avsc@https://github.com/Irys-xyz/avsc#csp-fixes":
+"avsc@file:lavamoat/supply-chain/vendor/avsc.tgz::locator=%40onekeyhq%2Fapp-monorepo%40workspace%3A.":
   version: 5.4.7
-  resolution: "avsc@https://github.com/Irys-xyz/avsc.git#commit=a730cc8018b79e114b6a3381bbb57760a24c6cef"
-  checksum: 10/49c1796264ea46bbcad6740bc6bc5c9925a92eb35b0795cbef608e7e7c1cb385abbe88f8eba36a4a734fccaa80813d2cb5d33abbbb1ccdd968a00ec7b3a23a1e
+  resolution: "avsc@file:lavamoat/supply-chain/vendor/avsc.tgz#lavamoat/supply-chain/vendor/avsc.tgz::hash=428ebd&locator=%40onekeyhq%2Fapp-monorepo%40workspace%3A."
+  checksum: 10/24d01ce817f20a9699ea8901e581ed782c81713f0ab78085fdf32dc26796be4378e747f3626be28801201e5a326c3c8ff30c4b1466094665dbd5898337ebf9d1
   languageName: node
   linkType: hard
 

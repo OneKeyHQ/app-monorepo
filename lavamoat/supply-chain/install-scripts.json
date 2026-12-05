@@ -1,28 +1,6 @@
 {
   "version": 1,
-  "gitDependencies": [
-    {
-      "resolution": "@reown/appkit-ethers5-react-native@https://github.com/OneKeyHQ/app-modules.git#commit=9d96daccc13625e5b3c8b236f9357956b049b884",
-      "checksum": "10/153b7783394a95395c603b0567accac2c6a316988d79b6011d026edce1230aa693a9a812ed49f2e75d4b7430c60613ac0d5fbc59007d48f9f3eae329a02ffe60",
-      "reason": "Existing pinned source dependency; preserve the reviewed commit and packed artifact checksum."
-    },
-    {
-      "resolution": "@reown/appkit-scaffold-react-native@https://github.com/OneKeyHQ/app-modules.git#commit=ef39e1c6682f8b50dc019a851f6e2211392d353a",
-      "checksum": "10/2fa4d7c618def687eaf064321e0cd93f8006276cacfaa381dfcde5e7257b86ed667567b67a7dbbf09024a1fdc3307639e5f063c0c4d3212eced5241cacdb41ed",
-      "reason": "Existing pinned source dependency; preserve the reviewed commit and packed artifact checksum."
-    },
-    {
-      "resolution": "@reown/appkit-scaffold-utils-react-native@https://github.com/OneKeyHQ/app-modules.git#commit=aa31ef69e5058bb822c40f0a706ee9bdd191b005",
-      "checksum": "10/a653ab141ba389acd9e4a28360c6bb779df7c56e0ece38d9c9297ff96f818ec2102b9b7085505d1b722e753d183a064993ea0cefd28675868aac64c4a7674e76",
-      "reason": "Existing pinned source dependency; preserve the reviewed commit and packed artifact checksum."
-    },
-    {
-      "resolution": "avsc@https://github.com/Irys-xyz/avsc.git#commit=a730cc8018b79e114b6a3381bbb57760a24c6cef",
-      "lockDescriptor": "avsc@https://github.com/Irys-xyz/avsc#csp-fixes",
-      "checksum": "10/49c1796264ea46bbcad6740bc6bc5c9925a92eb35b0795cbef608e7e7c1cb385abbe88f8eba36a4a734fccaa80813d2cb5d33abbbb1ccdd968a00ec7b3a23a1e",
-      "reason": "Existing pinned source dependency; preserve the reviewed commit and packed artifact checksum."
-    }
-  ],
+  "gitDependencies": [],
   "packages": [
     {
       "resolution": "@onekeyfe/electron-mac-icloud@npm:1.2.6",
