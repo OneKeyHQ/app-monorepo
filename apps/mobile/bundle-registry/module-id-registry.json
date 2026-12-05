@@ -23460,6 +23460,7 @@
     "packages/kit/src/components/TradingView/TradingViewChartControls/chartSettings/TradingViewChartSettings.tsx": 11231,
     "packages/kit/src/components/TradingView/TradingViewChartControls/chartSettings/TradingViewIndicatorContent.tsx": 9267,
     "packages/kit/src/components/TradingView/TradingViewChartControls/chartSettings/TradingViewIndicatorFields.tsx": 8923,
+    "packages/kit/src/components/TradingView/TradingViewChartControls/chartSettings/TradingViewIndicatorInstances.ts": 10762,
     "packages/kit/src/components/TradingView/TradingViewChartControls/chartSettings/TradingViewIndicatorNavigation.tsx": 16227,
     "packages/kit/src/components/TradingView/TradingViewChartControls/chartSettings/TradingViewIndicatorSettings.tsx": 5570,
     "packages/kit/src/components/TradingView/TradingViewChartControls/chartSettings/TradingViewSettingsDialog.tsx": 2821,

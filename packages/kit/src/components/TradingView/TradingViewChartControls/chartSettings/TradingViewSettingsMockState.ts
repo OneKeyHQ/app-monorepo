@@ -1,3 +1,4 @@
+// cspell:ignore MACD
 import {
   type ITradingViewNativeChartTypePreference,
   TRADING_VIEW_NATIVE_THEME_COLORS,
@@ -63,6 +64,12 @@ export type ITradingViewSettingsMockNumberParam = {
 
 export type ITradingViewSettingsMockIndicator = {
   id: string;
+  /**
+   * The indicator this entry is another instance of, e.g. `MACD` for a second
+   * MACD pane. It shares that indicator's label and settings layout, while
+   * `id` stays unique in the list.
+   */
+  instanceOf?: string;
   label: string;
   title: string;
   scope: ITradingViewSettingsMockIndicatorScope;
@@ -1753,8 +1760,10 @@ export function resetTradingViewSettingsMockIndicator(
   const currentIndicator = state.indicators.find(
     (indicator) => indicator.id === indicatorId,
   );
+  // Another instance of an indicator resets to that indicator's defaults.
+  const defaultIndicatorId = currentIndicator?.instanceOf ?? indicatorId;
   const defaultIndicator = defaultState.indicators.find(
-    (indicator) => indicator.id === indicatorId,
+    (indicator) => indicator.id === defaultIndicatorId,
   );
   if (!currentIndicator || !defaultIndicator) {
     return state;
@@ -1766,6 +1775,10 @@ export function resetTradingViewSettingsMockIndicator(
       indicator.id === indicatorId
         ? {
             ...defaultIndicator,
+            id: currentIndicator.id,
+            ...(currentIndicator.instanceOf
+              ? { instanceOf: currentIndicator.instanceOf }
+              : {}),
             active: currentIndicator.active,
           }
         : indicator,
