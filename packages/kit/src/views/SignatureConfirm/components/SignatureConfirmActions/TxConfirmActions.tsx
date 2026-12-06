@@ -1020,7 +1020,17 @@ function TxConfirmActions(props: IProps) {
 
       void dappApprove.resolve({ result: signedTx });
 
-      if (accountUtils.isQrAccount({ accountId })) {
+      // A QR account may still have the legacy scanner page on top, which
+      // is closed here before the confirm page leaves below. A confirm page
+      // pushed onto a flow that goes on (popStack: false, e.g. the txs of a
+      // split bulk send) closes nothing else: with no scanner on top this
+      // would take the confirm page, and the pop below the page under it.
+      if (
+        accountUtils.isQrAccount({ accountId }) &&
+        (popStack ||
+          rootNavigationRef.current?.getCurrentRoute()?.name ===
+            EScanQrCodeModalPages.ScanQrCodeStack)
+      ) {
         navigation.popStack();
       }
 

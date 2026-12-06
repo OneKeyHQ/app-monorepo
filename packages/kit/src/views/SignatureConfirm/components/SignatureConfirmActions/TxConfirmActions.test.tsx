@@ -16,6 +16,7 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import { EScanQrCodeModalPages } from '@onekeyhq/shared/src/routes/scanQrCode';
 import type { IWcPayPreBroadcastRecord } from '@onekeyhq/shared/src/walletConnect/payTypes';
 import type { IPrimeInfiniBeforeBroadcastAction } from '@onekeyhq/shared/types/prime/primeTypes';
 
@@ -1816,5 +1817,74 @@ describe('TxConfirmActions sign-only balance check override', () => {
     expect(mockBatchSend).toHaveBeenCalledWith(
       expect.objectContaining({ devSignOnlyRequired: false }),
     );
+  });
+});
+
+// A QR account signs through a scanner page that may still sit on top of
+// the confirm page when the send returns. That page is closed first; the
+// confirm page then leaves the way its caller asked.
+describe('TxConfirmActions QR account success exit', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.clearAllMocks();
+    mockCurrentRoute.mockReturnValue({ name: 'Confirm' });
+    mockAfterSendEnabled = false;
+    mockGetWallet.mockReset().mockResolvedValue(undefined);
+    mockGetDevice.mockReset().mockResolvedValue(undefined);
+    mockBatchSend.mockResolvedValue([
+      {
+        signedTx: { uuid: 'tx-uuid-1', txid: 'txid-1' },
+        decodedTx: { actions: [] },
+      },
+    ]);
+  });
+  afterEach(() => {
+    cleanup();
+    mockCurrentRoute.mockReturnValue({ name: 'Confirm' });
+    jest.runOnlyPendingTimers();
+    jest.useRealTimers();
+  });
+
+  const confirmQrSend = async (popStack?: boolean) => {
+    const onSuccess = jest.fn();
+    render(
+      <TxConfirmActions
+        accountId="qr-1--0"
+        networkId="evm--1"
+        securityCheckConfirmation="none"
+        securityCheckAcknowledgementKey="tx-1"
+        popStack={popStack}
+        onSuccess={onSuccess}
+      />,
+    );
+    await act(async () => {
+      await getFooterActions().onConfirm?.();
+    });
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+  };
+
+  it('only leaves the confirm page when it was pushed onto a flow that goes on', async () => {
+    await confirmQrSend(false);
+
+    expect(mockNavigation.popStack).not.toHaveBeenCalled();
+    expect(mockNavigation.pop).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes a scanner page still on top before leaving the confirm page', async () => {
+    mockCurrentRoute.mockReturnValue({
+      name: EScanQrCodeModalPages.ScanQrCodeStack,
+    });
+
+    await confirmQrSend(false);
+
+    expect(mockNavigation.popStack).toHaveBeenCalledTimes(1);
+    expect(mockNavigation.pop).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes the stack as before when the confirm page owns it', async () => {
+    await confirmQrSend();
+
+    expect(mockNavigation.popStack).toHaveBeenCalledTimes(2);
+    expect(mockNavigation.pop).not.toHaveBeenCalled();
   });
 });
