@@ -2,6 +2,7 @@
 
 import type { ComponentProps, PropsWithChildren } from 'react';
 
+import { EDeviceType } from '@onekeyfe/hd-shared';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import { EOnboardingPagesV2 } from '@onekeyhq/shared/src/routes/onboardingv2';
@@ -19,10 +20,10 @@ const mockDevice = {
   serialNo: 'same-serial',
   uuid: 'same-uuid',
   deviceId: 'same-device-id',
-  deviceType: 'pro2',
+  deviceType: EDeviceType.Pro2,
   name: 'OneKey Pro 2',
   commType: 'usb',
-} as SearchDevice;
+} satisfies SearchDevice;
 const mockReconnectedDevice = {
   ...mockDevice,
   connectId: 'usb-after-update',
@@ -50,6 +51,17 @@ const mockConnection = {
   verifyHardware: jest.fn(),
   ensureActiveConnection: jest.fn(),
 };
+let mockAndroid = false;
+let mockUseRealVerification = false;
+const mockConnect = jest.fn<
+  Promise<IOneKeyDeviceFeatures | undefined>,
+  unknown[]
+>();
+const mockGetConnectedDeviceType = jest.fn<
+  Promise<SearchDevice['deviceType']>,
+  []
+>();
+const mockShouldAuthenticateFirmware = jest.fn<Promise<boolean>, unknown[]>();
 const mockDeviceScanner = { stopScanAndWait: jest.fn(), stopScan: jest.fn() };
 const mockResolveTransport = jest.fn(
   async ({ connectId }: { connectId: string }) => ({
@@ -101,6 +113,7 @@ jest.mock('@onekeyhq/components', () => {
     YStack: Container,
     Dialog: { show: jest.fn() },
     DialogContainer: Container,
+    Toast: { error: jest.fn() },
     EInPageDialogType: { inOnboardingPage: 'onboarding' },
     useInPageDialog: () => ({ show: jest.fn() }),
     Button: ({
@@ -144,14 +157,29 @@ jest.mock('@onekeyhq/shared/src/utils/deviceUtils', () => ({
     getDefaultDeviceLabel: () => 'OneKey Pro 2',
     getDeviceScanner: () => mockDeviceScanner,
     getDeviceColorFromSearchDevice: () => undefined,
+    isBootloaderModeFromSearchDevice: async () => false,
+    isBootloaderModeByFeatures: async () => false,
+    getDeviceTypeFromFeatures: () => mockGetConnectedDeviceType(),
+    getDeviceModeFromFeatures: async () => 'normal',
     getDeviceSerialNoFromFeatures: (features?: { onekey_serial_no?: string }) =>
       features?.onekey_serial_no,
+  },
+}));
+jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
+  __esModule: true,
+  default: {
+    get isNativeAndroid() {
+      return mockAndroid;
+    },
   },
 }));
 jest.mock('../../../background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
     serviceHardware: {
+      connect: (...args: unknown[]) => mockConnect(...args),
+      shouldAuthenticateFirmware: (...args: unknown[]) =>
+        mockShouldAuthenticateFirmware(...args),
       searchDevices: jest.fn(async () => ({
         success: true,
         payload: [mockReconnectedDevice],
@@ -162,6 +190,12 @@ jest.mock('../../../background/instance/backgroundApiProxy', () => ({
       ) => mockResolveTransport(...args),
       cancel: jest.fn(),
       clearForceTransportType: jest.fn(),
+    },
+    serviceHardwareUI: {
+      showCheckingDeviceDialog: jest.fn(),
+      closeHardwareUiStateDialog: jest.fn(),
+      cleanHardwareUiState: jest.fn(),
+      deviceStageDismissUnowned: jest.fn(),
     },
     serviceFirmwareUpdate: {
       checkAllFirmwareRelease: (...args: unknown[]) =>
@@ -203,7 +237,7 @@ jest.mock('../hooks/useDeviceConnect', () => ({
     mockActualRebind = connection.rebindDeviceAfterFirmwareUpdate;
     return {
       ...connection,
-      ...mockConnection,
+      ...(mockUseRealVerification ? undefined : mockConnection),
       rebindDeviceAfterFirmwareUpdate: mockRebind,
     };
   },
@@ -212,7 +246,11 @@ jest.mock('../hooks/useDeviceConnect', () => ({
 jest.mock('../hooks/usePrepareUSBConnectForFirmwareUpdate', () => ({
   usePrepareUSBConnectForFirmwareUpdate: () => mockTransport,
 }));
-jest.mock('../utils', () => ({ getForceTransportType: jest.fn() }));
+jest.mock('../utils', () => ({
+  getForceTransportType: jest.fn(),
+  getHardwareCommunicationTypeString: jest.fn(),
+  trackHardwareWalletConnection: jest.fn(async () => undefined),
+}));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useSettingsPersistAtom: () => [{}],
 }));
@@ -223,6 +261,7 @@ jest.mock('@onekeyhq/shared/src/errors/utils/errorToastUtils', () => ({
 }));
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
+    account: { wallet: { addWalletStarted: jest.fn() } },
     hardware: { sdkLog: { log: jest.fn() } },
   },
 }));
@@ -262,15 +301,19 @@ async function advanceTime(ms: number) {
   });
 }
 
-async function startUpdateAttempt() {
+function renderHardwareCheck(device: SearchDevice) {
   const props = {
-    route: { params: { deviceData: { device: mockDevice } } },
+    route: { params: { deviceData: { device } } },
     navigation: mockNavigation,
   } as unknown as ComponentProps<typeof CheckAndUpdate>;
   render(<CheckAndUpdate {...props} />);
   fireEvent.click(
     screen.getByTestId(OnboardingTestIDs.checkAndUpdateVerifyBtn),
   );
+}
+
+async function startUpdateAttempt() {
+  renderHardwareCheck(mockDevice);
   await advanceTime(1500);
   expect(
     screen.getByTestId(OnboardingTestIDs.checkAndUpdateUpdateBtn),
@@ -286,6 +329,12 @@ describe('CheckAndUpdate post-update bootloader recovery', () => {
     jest.useFakeTimers();
     jest.clearAllMocks();
     mockEventHandlers.clear();
+    mockAndroid = false;
+    mockUseRealVerification = false;
+    mockConnect.mockReset().mockResolvedValue(mockApplicationFeatures);
+    mockGetConnectedDeviceType
+      .mockReset()
+      .mockResolvedValue(mockDevice.deviceType);
     mockGetFeatures.mockReset().mockResolvedValue({
       ...mockApplicationFeatures,
       bootloader_mode: true,
@@ -447,5 +496,61 @@ describe('CheckAndUpdate post-update bootloader recovery', () => {
       screen.queryByTestId(OnboardingTestIDs.checkAndUpdateUpdateBtn),
     ).toBeNull();
     expect(mockOpenChangeLog).not.toHaveBeenCalled();
+  });
+
+  it.each([EDeviceType.Pro2, EDeviceType.Unknown])(
+    'continues an initially unrecognized Android device as unverified when connected as %s',
+    async (deviceType) => {
+      mockAndroid = true;
+      mockUseRealVerification = true;
+      mockGetConnectedDeviceType.mockResolvedValue(deviceType);
+      mockCheckRelease.mockResolvedValue({
+        hasUpgrade: false,
+        features: mockApplicationFeatures,
+      });
+      renderHardwareCheck({ ...mockDevice, deviceType: EDeviceType.Unknown });
+      await advanceTime(1500);
+
+      expect(mockConnect).not.toHaveBeenCalled();
+      fireEvent.click(
+        screen.getByTestId(OnboardingTestIDs.checkAndUpdateSkipStepBtn),
+      );
+      await advanceTime(2000);
+
+      expect(mockConnect).toHaveBeenCalledTimes(1);
+      expect(mockShouldAuthenticateFirmware).not.toHaveBeenCalled();
+      fireEvent.click(
+        screen.getByTestId(OnboardingTestIDs.checkAndUpdateContinueToSetupBtn),
+      );
+      expect(mockNavigation.push).toHaveBeenCalledWith(
+        EOnboardingPagesV2.DeviceSetup,
+        expect.objectContaining({
+          deviceData: { device: { ...mockDevice, deviceType } },
+          isFirmwareVerified: false,
+        }),
+      );
+    },
+  );
+
+  it('does not continue or check firmware if the unrecognized device cannot connect', async () => {
+    mockAndroid = true;
+    mockUseRealVerification = true;
+    mockConnect.mockResolvedValue(undefined);
+    renderHardwareCheck({ ...mockDevice, deviceType: EDeviceType.Unknown });
+    await advanceTime(1500);
+
+    fireEvent.click(
+      screen.getByTestId(OnboardingTestIDs.checkAndUpdateSkipStepBtn),
+    );
+    await advanceTime(2000);
+
+    expect(mockConnect).toHaveBeenCalledTimes(1);
+    expect(mockCheckRelease).not.toHaveBeenCalled();
+    expect(
+      screen.queryByTestId(OnboardingTestIDs.checkAndUpdateContinueToSetupBtn),
+    ).toBeNull();
+    expect(
+      screen.getByTestId(OnboardingTestIDs.checkAndUpdateRetryBtn),
+    ).toBeTruthy();
   });
 });

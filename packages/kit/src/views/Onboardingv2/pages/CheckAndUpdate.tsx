@@ -36,6 +36,7 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EOnboardingPagesV2 } from '@onekeyhq/shared/src/routes/onboardingv2';
 import type { IOnboardingParamListV2 } from '@onekeyhq/shared/src/routes/onboardingv2';
 import { formatLocaleDate } from '@onekeyhq/shared/src/utils/dateUtils';
@@ -261,6 +262,7 @@ function CheckAndUpdatePage({
       description?: string;
       state?: ECheckAndUpdateStepState;
       errorMessage?: string;
+      canSkipUnknownDeviceVerification?: boolean;
     }[]
   >(() => [
     {
@@ -879,39 +881,42 @@ function CheckAndUpdatePage({
   }, [getActiveDeviceFeatures, intl]);
 
   const runGenuineCheck = useCallback(
-    async (checkFirmwareAfterSuccess: boolean) => {
-      // Double-check: ensure device scanning is fully stopped before starting verification
-      await ensureStopScan();
-      await ensureTransportType();
-      // One stage for the whole check: the genuine run and the firmware
-      // check that follows are one conversation with the device, and the
-      // seam between them must not show.
-      const burstDevice = (getActiveDevice() ??
-        currentDevice ??
-        deviceData.device) as SearchDevice | undefined;
-      await ensureBurst({
-        connectId: burstDevice?.connectId ?? undefined,
-        deviceType: burstDevice?.deviceType,
-        deviceName: burstDevice?.name ?? undefined,
-        deviceColor: deviceUtils.getDeviceColorFromSearchDevice(burstDevice),
-      });
-
+    async (
+      checkFirmwareAfterSuccess: boolean,
+      skipUnknownDeviceVerification = false,
+    ) => {
       setSteps((prev) => {
         const newSteps = [...prev];
         newSteps[0] = {
           ...newSteps[0],
           state: ECheckAndUpdateStepState.InProgress,
           errorMessage: undefined,
+          canSkipUnknownDeviceVerification: false,
         };
         return newSteps;
       });
       setWarrantyLine(undefined);
 
       try {
-        const verificationDevice =
-          getActiveDevice() ?? currentDevice ?? deviceData.device;
+        await ensureStopScan();
+        await ensureTransportType();
+        const verificationDevice = (getActiveDevice() ??
+          currentDevice ??
+          deviceData.device) as SearchDevice | undefined;
+        // Keep the stage open across the genuine check and the firmware check.
+        await ensureBurst({
+          connectId: verificationDevice?.connectId ?? undefined,
+          deviceType: verificationDevice?.deviceType,
+          deviceName: verificationDevice?.name ?? undefined,
+          deviceColor:
+            deviceUtils.getDeviceColorFromSearchDevice(verificationDevice),
+        });
         const [result] = await Promise.all([
-          verifyHardware(verificationDevice as SearchDevice, tabValue),
+          verifyHardware(
+            verificationDevice as SearchDevice,
+            tabValue,
+            skipUnknownDeviceVerification,
+          ),
           new Promise<void>((resolve) => {
             setTimeout(resolve, 1200);
           }),
@@ -966,15 +971,23 @@ function CheckAndUpdatePage({
           void endBurst();
         }
         isFirmwareVerifiedRef.current = !!result.verified;
-      } catch (_error) {
+      } catch (error) {
         // The run is over with no follow-up: release the hold, or the
         // stage stands there forever after a cancelled check.
         void endBurst();
+        const canSkipUnknownDeviceVerification =
+          Boolean(platformEnv.isNativeAndroid) &&
+          error instanceof OneKeyLocalError &&
+          error.key === ETranslations.hardware_connect_unknown_device_error;
         setSteps((prev) => {
           const newSteps = [...prev];
           newSteps[0] = {
             ...newSteps[0],
             state: ECheckAndUpdateStepState.Error,
+            canSkipUnknownDeviceVerification,
+            ...(canSkipUnknownDeviceVerification
+              ? { errorMessage: error.message }
+              : {}),
           };
           return newSteps;
         });
@@ -1131,10 +1144,7 @@ function CheckAndUpdatePage({
       return newSteps;
     });
     setTimeout(() => {
-      // GenuineCheck has no skip affordance today, but keep the chain intact
-      // defensively. Skipping a failed FirmwareCheck marks it Skipped above,
-      // which still reveals "Continue" (isReady accepts Skipped) without the
-      // success visuals.
+      // Keep the chain intact if both the genuine and firmware steps failed.
       if (currentStepId === ECheckAndUpdateStepId.GenuineCheck) {
         void checkFirmwareUpdate();
       }
@@ -1376,10 +1386,22 @@ function CheckAndUpdatePage({
                       id: ETranslations.global_retry,
                     })}
                   </Button>
-                  {step.id !== ECheckAndUpdateStepId.GenuineCheck ? (
+                  {step.canSkipUnknownDeviceVerification ||
+                  step.id !== ECheckAndUpdateStepId.GenuineCheck ? (
                     <Button
                       testID={OnboardingTestIDs.checkAndUpdateSkipStepBtn}
-                      onPress={handleSkipCurrentStep}
+                      onPress={
+                        step.canSkipUnknownDeviceVerification
+                          ? () =>
+                              runGenuineCheck(
+                                !isCheckAndUpdateStepAccepted(
+                                  firmwareStepState,
+                                ),
+                                true,
+                              )
+                          : handleSkipCurrentStep
+                      }
+                      disabled={isAnyStepInProgress}
                     >
                       {intl.formatMessage({
                         id: ETranslations.global_skip,

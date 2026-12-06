@@ -544,7 +544,11 @@ export function useDeviceConnect({
 
   // Shared device connection handler
   const verifyHardware = useCallback(
-    async (device: SearchDevice, tabValue: EConnectDeviceChannel) => {
+    async (
+      device: SearchDevice,
+      tabValue: EConnectDeviceChannel,
+      skipUnknownDeviceVerification = false,
+    ) => {
       // Ensure all scanning and polling activities are stopped before connecting
       console.log('handleDeviceConnect: Starting device connection process');
 
@@ -568,17 +572,16 @@ export function useDeviceConnect({
         isSoftwareWalletOnlyUser,
       });
 
-      if (device.deviceType === 'unknown') {
-        Toast.error({
-          title: intl.formatMessage({
-            id: ETranslations.hardware_connect_unknown_device_error,
-          }),
-        });
-        throw new OneKeyLocalError(
-          intl.formatMessage({
-            id: ETranslations.hardware_connect_unknown_device_error,
-          }),
-        );
+      const isUnknownDevice = device.deviceType === 'unknown';
+      const skipVerification =
+        platformEnv.isNativeAndroid &&
+        isUnknownDevice &&
+        skipUnknownDeviceVerification;
+      if (isUnknownDevice && !skipVerification) {
+        const key = ETranslations.hardware_connect_unknown_device_error;
+        const message = intl.formatMessage({ id: key });
+        Toast.error({ title: message });
+        throw new OneKeyLocalError({ key, message });
       }
 
       let connectionFailureTracked = false;
@@ -704,7 +707,7 @@ export function useDeviceConnect({
             : { forceProtocolDetection: true },
         );
         // Get the latest device reference after connection (it may have been updated)
-        const latestDevice = getActiveDevice() ?? device;
+        let latestDevice = getActiveDevice() ?? device;
 
         if (!features) {
           await trackHardwareWalletConnection({
@@ -754,8 +757,15 @@ export function useDeviceConnect({
           throw new OneKeyLocalError('Device is in backup mode');
         }
 
+        if (skipVerification && deviceType !== latestDevice.deviceType) {
+          latestDevice = { ...latestDevice, deviceType };
+          activeDeviceRef.current = latestDevice;
+          setCurrentDevice?.(latestDevice);
+        }
+
         const shouldAuthenticateFirmware =
-          await backgroundApiProxy.serviceHardware.shouldAuthenticateFirmware({
+          !skipVerification &&
+          (await backgroundApiProxy.serviceHardware.shouldAuthenticateFirmware({
             device: {
               ...latestDevice,
               deviceId: deviceUtils.getRawDeviceId({
@@ -763,7 +773,7 @@ export function useDeviceConnect({
                 features,
               }),
             },
-          });
+          }));
 
         if (shouldAuthenticateFirmware) {
           const closeCheckingDialogForVerify = async () =>
@@ -914,6 +924,7 @@ export function useDeviceConnect({
       prepareUSBConnect,
       getActiveDevice,
       getBootloaderDialogHost,
+      setCurrentDevice,
     ],
   );
 
