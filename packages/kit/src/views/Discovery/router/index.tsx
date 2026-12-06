@@ -1,5 +1,6 @@
 import type { IModalFlowNavigatorConfig } from '@onekeyhq/components/src/layouts/Navigation/Navigator';
 import { LazyLoadPage } from '@onekeyhq/kit/src/components/LazyLoadPage';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IDiscoveryModalParamList } from '@onekeyhq/shared/src/routes';
 import { EDiscoveryModalRoutes } from '@onekeyhq/shared/src/routes';
 
@@ -23,6 +24,30 @@ export const ModalDiscoveryStack: IModalFlowNavigatorConfig<
   EDiscoveryModalRoutes,
   IDiscoveryModalParamList
 >[] = [
+  ...(platformEnv.isNative && platformEnv.isDev
+    ? [
+        {
+          name: EDiscoveryModalRoutes.GachaDemo,
+          component: LazyLoadPage(() => import('../pages/GachaDemo')),
+        },
+        {
+          name: EDiscoveryModalRoutes.GachaAllPacks,
+          component: LazyLoadPage(() => import('../pages/GachaDemo/AllPacks')),
+        },
+        {
+          name: EDiscoveryModalRoutes.GachaCollection,
+          component: LazyLoadPage(
+            () => import('../pages/GachaDemo/Collection'),
+          ),
+        },
+        {
+          name: EDiscoveryModalRoutes.GachaPack,
+          component: LazyLoadPage(
+            () => import('../pages/GachaDemo/PackDetails'),
+          ),
+        },
+      ]
+    : []),
   {
     name: EDiscoveryModalRoutes.MobileTabList,
     component: MobileTabListModal,
