@@ -1,6 +1,13 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
+import type { Ref } from 'react';
 
-import { Button, SizableText, XStack, YStack } from '@onekeyhq/components';
+import {
+  Button,
+  Divider,
+  SizableText,
+  XStack,
+  YStack,
+} from '@onekeyhq/components';
 import type { IGachaDemoPack } from '@onekeyhq/shared/src/routes';
 
 import { loadPackMetrics } from './catalog';
@@ -35,9 +42,11 @@ function duration(seconds: number) {
 export function PackOverview({
   pack,
   visible,
+  nextPageRef,
 }: {
   pack: IGachaDemoPack;
   visible: boolean;
+  nextPageRef: Ref<() => void>;
 }) {
   const [section, setSection] =
     useState<(typeof sections)[number]['value']>('pool');
@@ -62,19 +71,29 @@ export function PackOverview({
     <YStack px="$5" gap="$3" display={visible ? 'flex' : 'none'}>
       {visible ? (
         <>
-          <XStack gap="$3" pb="$2">
-            {columns.map(([field, label]) => (
-              <YStack key={field} flex={1} gap="$1">
-                <SizableText size="$bodyXs" color="$textSubdued">
-                  {label}
-                </SizableText>
-                <SizableText
-                  size="$bodyLgMedium"
-                  fontVariant={['tabular-nums']}
-                >
-                  {metrics?.[field] ?? '—'}
-                </SizableText>
-              </YStack>
+          <XStack ai="center" pb="$5">
+            {columns.map(([field, label], index) => (
+              <Fragment key={field}>
+                {index > 0 ? (
+                  <Divider vertical h="$3" alignSelf="center" />
+                ) : null}
+                <YStack flex={1} minWidth={0} ai="center" gap="$1" px="$1">
+                  <SizableText
+                    size="$headingMd"
+                    textAlign="center"
+                    fontVariant={['tabular-nums']}
+                  >
+                    {metrics?.[field] ?? '—'}
+                  </SizableText>
+                  <SizableText
+                    size="$bodySm"
+                    color="$textSubdued"
+                    textAlign="center"
+                  >
+                    {label}
+                  </SizableText>
+                </YStack>
+              </Fragment>
             ))}
           </XStack>
           {failed ? (
@@ -118,6 +137,7 @@ export function PackOverview({
             slug={pack.slug}
             tiers={metrics?.tiers}
             visible={visible && section === 'pool'}
+            nextPageRef={nextPageRef}
           />
         ) : null}
       </YStack>

@@ -100,8 +100,12 @@ const packMetricsSchema = z.object({
   }),
 });
 
-export function formatUsdCents(cents: BigNumber.Value) {
-  return `$${new BigNumber(cents).shiftedBy(-2).toFormat(2)}`;
+export function formatUsdCents(
+  cents: BigNumber.Value,
+  trimTrailingZeros = false,
+) {
+  const dollars = new BigNumber(cents).shiftedBy(-2);
+  return `$${trimTrailingZeros ? dollars.toFormat() : dollars.toFormat(2)}`;
 }
 
 export async function loadPackMetrics(slug: string, signal: AbortSignal) {

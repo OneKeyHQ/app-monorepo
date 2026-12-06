@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useImperativeHandle, useState } from 'react';
+import type { Ref } from 'react';
 
 import {
   Button,
@@ -30,10 +31,12 @@ function TierCards({
   slug,
   tier,
   visible,
+  nextPageRef,
 }: {
   slug: string;
   tier?: string;
   visible: boolean;
+  nextPageRef?: Ref<() => void>;
 }) {
   const [contents, setContents] =
     useState<Awaited<ReturnType<typeof loadContents>>>();
@@ -70,11 +73,18 @@ function TierCards({
     return () => controller.abort();
   }, [slug, tier, offset, attempt]);
 
-  if (!visible) return null;
   const cards = contents?.collectibles ?? [];
   const more = contents && cards.length < contents.pagination.total;
   const loading = !failed && (!contents || (more && offset === cards.length));
+  useImperativeHandle(
+    visible ? nextPageRef : undefined,
+    () => () => {
+      if (more && !loading && !failed) setOffset(cards.length);
+    },
+    [cards.length, failed, loading, more],
+  );
 
+  if (!visible) return null;
   return (
     <YStack gap="$3">
       <XStack flexWrap="wrap" jc="space-between" rowGap="$3">
@@ -82,11 +92,6 @@ function TierCards({
           <CardTile key={card.tokenId} card={card} inGrid />
         ))}
       </XStack>
-      {contents && cards.length ? (
-        <SizableText size="$bodySm" color="$textSubdued" textAlign="center">
-          已展示 {cards.length} / {contents.pagination.total} 张
-        </SizableText>
-      ) : null}
       {loading ? <Spinner /> : null}
       {failed ? (
         <Button
@@ -95,15 +100,6 @@ function TierCards({
           onPress={() => setAttempt((v) => v + 1)}
         >
           重新加载预览
-        </Button>
-      ) : null}
-      {more && !loading && !failed ? (
-        <Button
-          testID="gacha-preview-more"
-          variant="tertiary"
-          onPress={() => setOffset(cards.length)}
-        >
-          查看更多卡片
         </Button>
       ) : null}
       {contents && !cards.length ? (
@@ -119,10 +115,12 @@ export function PrizePreview({
   slug,
   tiers,
   visible = true,
+  nextPageRef,
 }: {
   slug: string;
   tiers?: ITiers;
   visible?: boolean;
+  nextPageRef?: Ref<() => void>;
 }) {
   const [selected, setSelected] = useState<string>();
   const active = selected ?? tiers?.[0]?.name;
@@ -182,6 +180,7 @@ export function PrizePreview({
         slug={slug}
         tier={active}
         visible={visible}
+        nextPageRef={nextPageRef}
       />
     </YStack>
   );

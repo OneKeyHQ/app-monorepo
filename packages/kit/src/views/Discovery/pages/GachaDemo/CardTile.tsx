@@ -21,7 +21,7 @@ export function CardTile({
       onPress={() => showCardDetails(card)}
       pressStyle={{ opacity: 0.8 }}
       width={inGrid ? '48.5%' : '100%'}
-      borderRadius="$3"
+      borderRadius={inGrid ? '$5' : '$3'}
       overflow="hidden"
       bg="$bg"
       $theme-dark={{ bg: '$bgSubdued' }}

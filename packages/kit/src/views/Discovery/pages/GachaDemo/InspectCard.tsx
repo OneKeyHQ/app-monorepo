@@ -18,7 +18,19 @@ import { useCardTilt } from './useCardTilt';
 import { usePackTexture } from './usePackTexture';
 
 import type { IDemoDraw } from './catalog';
+import type { SkRuntimeEffect } from '@shopify/react-native-skia';
 import type { NativeGesture } from 'react-native-gesture-handler';
+
+let cachedCardTiltSource: string | undefined;
+let cachedCardTiltEffect: SkRuntimeEffect | null = null;
+
+function getCardTiltEffect() {
+  if (!cachedCardTiltEffect || cachedCardTiltSource !== cardTiltShader) {
+    cachedCardTiltSource = cardTiltShader;
+    cachedCardTiltEffect = Skia.RuntimeEffect.Make(cardTiltShader);
+  }
+  return cachedCardTiltEffect;
+}
 
 export function InspectCard({
   card,
@@ -31,7 +43,7 @@ export function InspectCard({
   const [failed, setFailed] = useState(false);
   const fail = useCallback(() => setFailed(true), []);
   const photo = usePackTexture(card.frontImageUrl, fail);
-  const effect = useMemo(() => Skia.RuntimeEffect.Make(cardTiltShader), []);
+  const effect = useMemo(() => getCardTiltEffect(), []);
   const iw = photo?.width() ?? 1;
   const ih = photo?.height() ?? 1;
   // Leave a small gutter for the closest corner under perspective.

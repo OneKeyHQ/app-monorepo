@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
 
@@ -46,6 +46,7 @@ export default function GachaDemo({
   const [openError, setOpenError] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
+  const nextPageRef = useRef<() => void>(null);
   const theme = useTheme();
   const pageBackground =
     useThemeVariant() === 'light' ? '$bgSubdued' : '$bgApp';
@@ -153,6 +154,25 @@ export default function GachaDemo({
           }
         >
           <ScrollView
+            testID="gacha-catalog-scroll"
+            onScroll={({ nativeEvent }) => {
+              const { contentOffset, contentSize, layoutMeasurement } =
+                nativeEvent;
+              if (
+                layoutMeasurement.height > 0 &&
+                contentSize.height -
+                  layoutMeasurement.height -
+                  contentOffset.y <=
+                  80
+              ) {
+                nextPageRef.current?.();
+              }
+            }}
+            onContentSizeChange={(_, contentHeight) => {
+              if (height > 0 && contentHeight <= height) {
+                nextPageRef.current?.();
+              }
+            }}
             contentContainerStyle={{
               flexGrow: 1,
               justifyContent: selected ? 'flex-start' : 'center',
@@ -174,8 +194,8 @@ export default function GachaDemo({
               </SizableText>
             ) : null}
             {selected && packs ? (
-              <YStack gap="$4" pt="$3" pb="$6">
-                <YStack gap="$4">
+              <YStack gap="$9" pt="$7" pb="$6">
+                <YStack gap="$7">
                   {width > 0 && height > 0 ? (
                     <PackShelf
                       packs={packs}
@@ -186,10 +206,14 @@ export default function GachaDemo({
                     />
                   ) : null}
                   <YStack mx="$5" gap="$1">
-                    <SizableText size="$heading3xl">
+                    <SizableText size="$heading3xl" textAlign="center">
                       {selected.name}
                     </SizableText>
-                    <SizableText size="$bodyMdMedium" color="$textSubdued">
+                    <SizableText
+                      size="$bodyMdMedium"
+                      color="$textSubdued"
+                      textAlign="center"
+                    >
                       {selected.price} USDT
                     </SizableText>
                   </YStack>
@@ -199,6 +223,7 @@ export default function GachaDemo({
                     key={pack.slug}
                     pack={pack}
                     visible={pack.slug === selected.slug}
+                    nextPageRef={nextPageRef}
                   />
                 ))}
               </YStack>

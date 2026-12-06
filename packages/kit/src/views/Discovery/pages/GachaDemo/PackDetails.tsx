@@ -19,7 +19,7 @@ import type {
   IDiscoveryModalParamList,
 } from '@onekeyhq/shared/src/routes';
 
-import { loadContents, readLastDraws } from './catalog';
+import { formatUsdCents, loadContents, readLastDraws } from './catalog';
 import { PackOpening } from './PackOpening';
 import { MAX_PACK_QUANTITY } from './PackQuantitySelector';
 import { PackStage } from './PackStage';
@@ -114,11 +114,6 @@ export default function PackDetails({
     openLabel = visibleDraw ? `再开 ${quantity} 包` : `试玩开 ${quantity} 包`;
   if (!contents && !loadingPack) openLabel = '重新加载卡包';
   if (contents?.pagination.total === 0) openLabel = '卡池暂无卡片';
-  const sampleValue = visibleDraw
-    ? new BigNumber(visibleDraw.card.buybackBaseValueInUsd)
-        .shiftedBy(-2)
-        .toFixed(2)
-    : '';
   return (
     <Page>
       <Page.Header title={showDraw ? '开包结果' : pack.name} />
@@ -197,7 +192,10 @@ export default function PackDetails({
                       {resultLabels[visibleDraw.status]}
                     </SizableText>
                     <SizableText size="$headingMd">
-                      {sampleValue} 试玩额度
+                      {formatUsdCents(
+                        visibleDraw.card.buybackBaseValueInUsd,
+                        true,
+                      )}
                     </SizableText>
                   </XStack>
                 </YStack>
@@ -278,7 +276,7 @@ export default function PackDetails({
                 disabled={busy}
                 onPress={() => settle('sold')}
               >
-                模拟回购
+                回购
               </Button>
             </XStack>
           ) : null}
@@ -300,13 +298,18 @@ export default function PackDetails({
               换个卡包
             </Button>
           ) : null}
-          {!opening && firstPending < 0 ? (
+          {opening || firstPending < 0 ? (
             <Button
               testID="gacha-open"
               size="large"
               variant="primary"
-              loading={loadingPack || busy}
-              disabled={loadingPack || busy || contents?.pagination.total === 0}
+              loading={opening || loadingPack || busy}
+              disabled={
+                opening ||
+                loadingPack ||
+                busy ||
+                contents?.pagination.total === 0
+              }
               onPress={contents ? openPack : () => setReload((v) => v + 1)}
             >
               {openLabel}

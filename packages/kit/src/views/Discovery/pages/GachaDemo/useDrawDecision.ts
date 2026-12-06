@@ -5,9 +5,9 @@ import { saveLastDraws } from './catalog';
 import type { IDemoDraw } from './catalog';
 
 export const resultLabels: Record<IDemoDraw['status'], string> = {
-  sold: '模拟回购完成',
+  sold: '回购完成',
   kept: '已保留卡片',
-  revealed: '模拟回购参考值',
+  revealed: '回购参考值',
 };
 
 export function useDrawDecision(

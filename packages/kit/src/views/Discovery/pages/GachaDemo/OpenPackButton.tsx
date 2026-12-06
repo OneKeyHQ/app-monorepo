@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -8,7 +8,15 @@ import Animated, {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
-import { Icon, SizableText, Stack, XStack } from '@onekeyhq/components';
+import {
+  Haptics,
+  Icon,
+  ImpactFeedbackStyle,
+  SizableText,
+  Spinner,
+  Stack,
+  XStack,
+} from '@onekeyhq/components';
 
 const HANDLE_SIZE = 44;
 const INSET = 4;
@@ -28,15 +36,23 @@ export function OpenPackButton({
   const [travel, setTravel] = useState(0);
   const offset = useSharedValue(0);
   const triggered = useSharedValue(false);
+  const triggerOpen = useCallback(() => {
+    if (busy) return;
+    Haptics.impact(ImpactFeedbackStyle.Light);
+    onOpen();
+  }, [busy, onOpen]);
+  useEffect(() => {
+    if (!busy) offset.value = withTiming(0, { duration: 160 });
+  }, [busy, offset]);
   const handleStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: offset.value }],
+    transform: [{ translateX: busy ? travel : offset.value }],
   }));
   const gesture = useMemo(() => {
     const tap = Gesture.Tap()
       .enabled(!busy)
       .maxDistance(8)
       .onEnd((_event, success) => {
-        if (success) scheduleOnRN(onOpen);
+        if (success) scheduleOnRN(triggerOpen);
       });
     const pan = Gesture.Pan()
       .enabled(travel > 0 && !busy)
@@ -47,17 +63,18 @@ export function OpenPackButton({
         triggered.value = false;
       })
       .onUpdate((event) => {
+        if (triggered.value) return;
         offset.value = Math.max(0, Math.min(travel, event.translationX));
-        if (!triggered.value && offset.value >= travel) {
+        if (offset.value >= travel) {
           triggered.value = true;
-          scheduleOnRN(onOpen);
+          scheduleOnRN(triggerOpen);
         }
       })
       .onFinalize(() => {
-        offset.value = withTiming(0, { duration: 160 });
+        if (!triggered.value) offset.value = withTiming(0, { duration: 160 });
       });
     return Gesture.Race(pan, tap);
-  }, [busy, travel, offset, onOpen, triggered]);
+  }, [busy, travel, offset, triggerOpen, triggered]);
 
   return (
     <GestureDetector gesture={gesture}>
@@ -70,7 +87,7 @@ export function OpenPackButton({
         accessibilityState={{ busy }}
         accessibilityActions={[{ name: 'activate' }]}
         onAccessibilityAction={({ nativeEvent }) => {
-          if (nativeEvent.actionName === 'activate') onOpen();
+          if (nativeEvent.actionName === 'activate') triggerOpen();
         }}
         onLayout={({ nativeEvent: { layout } }) =>
           setTravel(Math.max(0, layout.width - HANDLE_SIZE - INSET * 2))
@@ -81,6 +98,7 @@ export function OpenPackButton({
         ai="center"
         jc="center"
         bg="$bgAccent"
+        opacity={busy ? 0.72 : 1}
         borderRadius="$full"
       >
         <SizableText size="$headingMd" color="$textInverse">
@@ -98,7 +116,11 @@ export function OpenPackButton({
             bg="$bgApp"
             borderRadius="$full"
           >
-            <Icon name="ArrowRightOutline" size="$6" color="$icon" />
+            {busy ? (
+              <Spinner size="small" />
+            ) : (
+              <Icon name="ArrowRightOutline" size="$6" color="$icon" />
+            )}
           </Stack>
         </Animated.View>
       </XStack>

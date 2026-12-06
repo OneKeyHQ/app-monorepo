@@ -8,6 +8,7 @@ import { Stack } from '@onekeyhq/components';
 import type { IGachaDemoPack } from '@onekeyhq/shared/src/routes';
 
 import { PackArtwork } from './PackArtwork';
+import { PackFoilLight } from './PackFoilLight';
 import { PackShelfBackdrop } from './PackShelfBackdrop';
 
 import type { ScrollViewInstance } from 'react-native';
@@ -25,35 +26,35 @@ export function PackShelf({
   height: number;
   onSelect: (slug: string) => void;
 }) {
-  const artHeight = Math.min(height * 0.62, width * 1.04);
-  const stride = Math.round(width / 2 + artHeight * 0.12);
+  const artHeight = Math.min(height * 0.62, width * 0.9);
+  const stride = Math.round(width * 0.51);
   const shelf = useRef<ScrollViewInstance>(null);
   const position = useRef<{ index: number; stride: number } | null>(null);
   const dragging = useRef(false);
   const reduceMotion = useReducedMotion();
   const [offset] = useState(() => new Animated.Value(selectedIndex * stride));
-  const [lift] = useState(() => new Animated.Value(0));
+  const [floatPhase] = useState(() => new Animated.Value(0));
   const isFocused = useIsFocused();
   useEffect(() => {
     if (reduceMotion || !isFocused) return;
     const timing = {
-      duration: 2100,
+      duration: 2400,
       easing: Easing.inOut((value) => Easing.sin(value)),
       useNativeDriver: Platform.OS !== 'web',
       isInteraction: false,
     };
     const float = Animated.loop(
       Animated.sequence([
-        Animated.timing(lift, { ...timing, toValue: -6 }),
-        Animated.timing(lift, { ...timing, toValue: 0 }),
+        Animated.timing(floatPhase, { ...timing, toValue: 1 }),
+        Animated.timing(floatPhase, { ...timing, toValue: 0 }),
       ]),
     );
     float.start();
     return () => {
       float.stop();
-      lift.setValue(0);
+      floatPhase.setValue(0);
     };
-  }, [isFocused, lift, reduceMotion]);
+  }, [floatPhase, isFocused, reduceMotion]);
 
   const onScroll = useMemo(
     () =>
@@ -89,25 +90,37 @@ export function PackShelf({
           flex: 1,
           opacity: offset.interpolate({
             ...range,
-            outputRange: [0.45, 1, 0.45],
+            outputRange: [0.55, 1, 0.55],
           }),
           transform: [
             {
-              translateY: Animated.multiply(
-                lift,
-                offset.interpolate({ ...range, outputRange: [0, 1, 0] }),
+              translateY: Animated.add(
+                offset.interpolate({
+                  ...range,
+                  outputRange: [artHeight * 0.04, 0, artHeight * 0.04],
+                }),
+                Animated.multiply(
+                  Animated.multiply(floatPhase, -14),
+                  offset.interpolate({ ...range, outputRange: [0, 1, 0] }),
+                ),
               ),
             },
             {
               scale: offset.interpolate({
                 ...range,
-                outputRange: [0.78, 1, 0.78],
+                outputRange: [0.72, 1, 0.72],
+              }),
+            },
+            {
+              rotate: offset.interpolate({
+                ...range,
+                outputRange: ['6deg', '0deg', '-6deg'],
               }),
             },
           ],
         };
       }),
-    [lift, offset, packs, stride],
+    [artHeight, floatPhase, offset, packs, stride],
   );
 
   return (
@@ -122,7 +135,10 @@ export function PackShelf({
         decelerationRate="fast"
         disableIntervalMomentum
         snapToInterval={stride}
-        contentContainerStyle={{ paddingHorizontal: (width - stride) / 2 }}
+        contentContainerStyle={{
+          paddingHorizontal: (width - stride) / 2,
+          paddingTop: 8,
+        }}
         scrollEventThrottle={16}
         onScroll={onScroll}
         onScrollBeginDrag={() => {
@@ -165,6 +181,12 @@ export function PackShelf({
           >
             <Animated.View style={styles[index]}>
               <PackArtwork pack={pack} fill />
+              {index === selectedIndex && isFocused && !reduceMotion ? (
+                <PackFoilLight
+                  phase={floatPhase}
+                  travel={Math.min(stride, artHeight * 0.58) * 0.08}
+                />
+              ) : null}
             </Animated.View>
           </Stack>
         ))}

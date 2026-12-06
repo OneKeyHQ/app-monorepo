@@ -11,7 +11,7 @@ import {
 import axios from 'axios';
 import { Animated } from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
-import { useReducedMotion } from 'react-native-reanimated';
+import { useReducedMotion, withTiming } from 'react-native-reanimated';
 
 import { Dialog, Haptics, Image } from '@onekeyhq/components';
 import GachaDemo from '@onekeyhq/kit/src/views/Discovery/pages/GachaDemo';
@@ -22,6 +22,7 @@ import appStorage from '@onekeyhq/shared/src/storage/appStorage';
 import AllPacks from './AllPacks';
 import {
   drawSample,
+  formatUsdCents,
   listPacks,
   loadCardDetails,
   loadContents,
@@ -32,6 +33,7 @@ import {
   saveLastDraws,
 } from './catalog';
 import Collection from './Collection';
+import { OPENING_END, PARTICLES_END } from './openingShader';
 import { preloadPackCovers } from './PackArtwork';
 import PackDetails from './PackDetails';
 import { PackOpeningModal } from './PackOpeningModal';
@@ -41,6 +43,14 @@ import { PrizePreview } from './PrizePreview';
 import type { IDemoDraw } from './catalog';
 
 jest.mock('./catalog');
+beforeEach(() => {
+  jest
+    .mocked(formatUsdCents)
+    .mockImplementation(
+      jest.requireActual<typeof import('./catalog')>('./catalog')
+        .formatUsdCents,
+    );
+});
 jest.mock('@react-navigation/native', () => ({ useIsFocused: () => true }));
 jest.mock('react-native', () => ({
   ...jest.requireActual<typeof import('react-native')>('react-native'),
@@ -86,12 +96,13 @@ jest.mock('./PackArtwork', () => ({
   PackArtwork: () => null,
   preloadPackCovers: jest.fn(),
 }));
-let mockArtworkMode: 'ready' | 'loading' | 'failed' = 'ready';
+let mockArtworkMode: 'ready' | 'loading' | 'back-pending' | 'failed' = 'ready';
 jest.mock('./useOpeningArtwork', () => ({
   useOpeningArtwork: (_slug: string, cardUrl?: string) => ({
     foil: true,
     effect: mockArtworkMode !== 'failed',
-    prize: mockArtworkMode === 'ready' ? cardUrl : undefined,
+    prize: mockArtworkMode === 'loading' ? undefined : cardUrl,
+    backReady: mockArtworkMode !== 'back-pending',
   }),
 }));
 jest.mock('./PackOpeningScene', () => ({
@@ -114,18 +125,19 @@ jest.mock('react-native-reanimated', () => {
     interpolate: jest.fn(() => 0),
     Easing: { linear: (n: number) => n },
     cancelAnimation: jest.fn(),
+    withRepeat: (value: number) => value,
+    withSpring: (value: number) => value,
     withSequence: (...values: number[]) => values.at(-1),
-    withTiming: (
-      value: number,
-      _config: unknown,
-      done?: (finished: boolean) => void,
-    ) => {
-      if (done) queueMicrotask(() => done(true));
-      return value;
-    },
+    withTiming: jest.fn(
+      (value: number, _config: unknown, done?: (finished: boolean) => void) => {
+        if (done) queueMicrotask(() => done(true));
+        return value;
+      },
+    ),
     useReducedMotion: jest.fn(() => false),
   };
 });
+const mockShareText = jest.fn();
 jest.mock('@onekeyhq/components', () => {
   const Box = ({
     children,
@@ -153,6 +165,10 @@ jest.mock('@onekeyhq/components', () => {
       <div>{children}</div>
     );
   return {
+    useShare: () => ({ shareText: mockShareText }),
+    GlassButtonCapsule: Box,
+    Divider: () => null,
+    NavCloseButton: Box,
     HeaderIconButton: ({
       accessibilityLabel,
       onPress,
@@ -177,6 +193,38 @@ jest.mock('@onekeyhq/components', () => {
         </>
       ),
       Footer: Box,
+      FooterActions: ({
+        onConfirmText,
+        onCancelText,
+        onConfirm,
+        onCancel,
+        confirmButtonProps,
+        cancelButtonProps,
+      }: {
+        onConfirmText: string;
+        onCancelText: string;
+        onConfirm: () => void;
+        onCancel: () => void;
+        confirmButtonProps?: { disabled?: boolean };
+        cancelButtonProps?: { disabled?: boolean };
+      }) => (
+        <>
+          <button
+            type="button"
+            disabled={confirmButtonProps?.disabled}
+            onClick={onConfirm}
+          >
+            {onConfirmText}
+          </button>
+          <button
+            type="button"
+            disabled={cancelButtonProps?.disabled}
+            onClick={onCancel}
+          >
+            {onCancelText}
+          </button>
+        </>
+      ),
     }),
     Badge: Object.assign(Box, { Text: Box }),
     Icon: () => null,
@@ -205,10 +253,13 @@ jest.mock('@onekeyhq/components', () => {
       bgSubdued: { val: '#eee' },
       bgApp: { val: '#fff' },
     }),
+    Theme: Box,
     XStack: Box,
     Stack: Box,
     YStack: Box,
-    ScrollView: Box,
+    ScrollView:
+      jest.requireActual<typeof import('react-native')>('react-native')
+        .ScrollView,
     ListView: ({
       data,
       renderItem,
@@ -307,12 +358,14 @@ it('scales both packs continuously while dragging between them', () => {
     />,
   );
   const shelf = screen.getByTestId('gacha-pack-shelf');
-  fireEvent.scroll(shelf, { target: { scrollLeft: 136 } });
-  for (const item of packs) {
+  fireEvent.scroll(shelf, { target: { scrollLeft: 112 } });
+  for (const [index, item] of packs.entries()) {
     const artwork = screen.getByRole('button', {
       name: item.name,
     }).firstElementChild;
-    expect(artwork?.getAttribute('style')).toContain('scale(0.89)');
+    const style = artwork?.getAttribute('style');
+    expect(style).toContain('scale(0.86)');
+    expect(style).toContain(index === 0 ? 'rotate(-3deg)' : 'rotate(3deg)');
   }
   expect(onSelect).not.toHaveBeenCalled();
 });
@@ -337,13 +390,13 @@ it('animates to the tapped pack and realigns it immediately after a resize', () 
   expect(onSelect).toHaveBeenCalledWith(packs[1].slug);
   shelf.rerender(<PackShelf {...props} selectedIndex={1} />);
   expect(scroll).toHaveBeenLastCalledWith({
-    left: 272,
+    left: 224,
     top: 0,
     behavior: 'smooth',
   });
   shelf.rerender(<PackShelf {...props} width={320} selectedIndex={1} />);
   expect(scroll).toHaveBeenLastCalledWith({
-    left: 200,
+    left: 163,
     top: 0,
     behavior: 'auto',
   });
@@ -667,18 +720,41 @@ it('filters the gallery by tier before paging and retries without losing earlier
       collectibles: cards.slice(12),
       pagination: { total: 13 },
     });
-  render(<PrizePreview slug={pack.slug} tiers={tiers} />);
-  await screen.findByText('Rare card');
-  expect(screen.getByRole('tab', { selected: true }).textContent).toContain(
-    'S 档',
+  jest.mocked(listPacks).mockResolvedValueOnce([pack]);
+  jest.mocked(loadPackMetrics).mockResolvedValueOnce({
+    tiers,
+    offers: [],
+    maxValue: '$50.00',
+    firstOffer: '90%',
+    expectedValue: '$1.20',
+  });
+  render(
+    <GachaDemo
+      route={{ key: 'picker', name: EDiscoveryModalRoutes.GachaDemo }}
+      navigation={
+        navigation as unknown as ComponentProps<typeof GachaDemo>['navigation']
+      }
+    />,
   );
+  await screen.findByText('Rare card');
+  expect(
+    screen.getByRole('tab', { selected: true, name: /S 档/ }),
+  ).toBeTruthy();
   fireEvent.click(screen.getByText('C 档'));
   await screen.findByText('Card 12');
   expect(screen.queryByText('Rare card')).toBeNull();
-  expect(screen.getByRole('tab', { selected: true }).textContent).toContain(
-    'C 档',
-  );
-  fireEvent.click(screen.getByText('查看更多卡片'));
+  expect(
+    screen.getByRole('tab', { selected: true, name: /C 档/ }),
+  ).toBeTruthy();
+  const scroll = screen.getByTestId('gacha-catalog-scroll');
+  Object.defineProperties(scroll, {
+    scrollHeight: { value: 2000 },
+    clientHeight: { value: 600 },
+    offsetHeight: { value: 600 },
+  });
+  fireEvent.scroll(scroll, { target: { scrollTop: 200 } });
+  expect(request).toHaveBeenCalledTimes(2);
+  fireEvent.scroll(scroll, { target: { scrollTop: 1400 } });
   fireEvent.click(await screen.findByText('重新加载预览'));
   await screen.findByText('Card 13');
   expect(screen.getByText('Card 1')).toBeTruthy();
@@ -745,7 +821,7 @@ it('opens the tapped card, loads both faces and expands its grading details', as
 
 it.each([
   ['保留卡片', 'kept', '已保留卡片'],
-  ['模拟回购', 'sold', '模拟回购完成'],
+  ['回购', 'sold', '回购完成'],
 ] as const)(
   'restores the selected pack before resolving %s',
   async (action, status, receipt) => {
@@ -803,14 +879,14 @@ it.each([
     await screen.findByText('Test card');
     fireEvent.click(screen.getByText(action));
     await screen.findByText(receipt);
-    expect(screen.getByText('12.34 试玩额度')).toBeTruthy();
+    expect(screen.getByText('$12.34')).toBeTruthy();
     expect(saved[0]?.status).toBe(status);
     restored.unmount();
 
     render(detail);
     fireEvent.click(await screen.findByText('查看上次开包'));
     await screen.findByText(receipt);
-    expect(screen.queryByText('模拟回购')).toBeNull();
+    expect(screen.queryByText('回购')).toBeNull();
     expect(drawSample).toHaveBeenCalledTimes(1);
   },
 );
@@ -866,12 +942,12 @@ it('retries a failed batch as a unit and restores each card decision', async () 
   jest.mocked(Haptics.success).mockClear();
   fireEvent.click(screen.getByText('试玩开 2 包'));
   await screen.findByText('First card');
+  await waitFor(() => expect(Haptics.success).toHaveBeenCalledTimes(1));
   expect(Haptics.impact).toHaveBeenCalledTimes(1);
-  expect(Haptics.success).toHaveBeenCalledTimes(1);
   expect(saved).toHaveLength(2);
   fireEvent.click(screen.getByText('下一张'));
   await screen.findByText('Second card');
-  fireEvent.click(screen.getByText('模拟回购'));
+  fireEvent.click(screen.getByText('回购'));
   await screen.findByText('First card');
   view.unmount();
   render(detail);
@@ -881,27 +957,42 @@ it('retries a failed batch as a unit and restores each card decision', async () 
   expect(drawSample).toHaveBeenCalledTimes(4);
 });
 
-it('presents only after the drawn card loads and completes once, including on image failure', async () => {
+it('waits on the shelf for the front and back before playing the entire reveal once', async () => {
   const reveal = jest.fn();
+  const tear = jest.fn();
   const burst = jest.fn();
   const card = {
     name: 'Reveal card',
     tier: 'S',
     tokenId: '42',
     frontImageUrl: 'https://example.org/reveal.jpg',
-    buybackBaseValueInUsd: '1000',
+    buybackBaseValueInUsd: '120',
   };
   const modal = (
     <PackOpeningModal
       pack={pack}
       card={card}
+      onTear={tear}
       onBurst={burst}
       onReveal={reveal}
     />
   );
   mockArtworkMode = 'loading';
   const opening = render(modal);
+  expect(screen.queryByAltText('待揭晓卡面')).toBeNull();
+  mockArtworkMode = 'back-pending';
+  opening.rerender(
+    <PackOpeningModal
+      pack={pack}
+      card={card}
+      onTear={tear}
+      onBurst={burst}
+      onReveal={reveal}
+    />,
+  );
+  expect(screen.queryByAltText('待揭晓卡面')).toBeNull();
   expect(screen.queryByText('跳过')).toBeNull();
+  expect(tear).not.toHaveBeenCalled();
   expect(reveal).not.toHaveBeenCalled();
   expect(burst).not.toHaveBeenCalled();
   mockArtworkMode = 'ready';
@@ -909,15 +1000,45 @@ it('presents only after the drawn card loads and completes once, including on im
     <PackOpeningModal
       pack={pack}
       card={card}
+      onTear={tear}
       onBurst={burst}
       onReveal={reveal}
     />,
   );
   await waitFor(() => expect(reveal).toHaveBeenCalledTimes(1));
+  expect(tear).toHaveBeenCalledTimes(1);
   expect(burst).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByText('跳过'));
   expect(reveal).toHaveBeenCalledTimes(1);
+  const resultModal = (
+    <PackOpeningModal
+      pack={pack}
+      card={card}
+      onBurst={burst}
+      onReveal={reveal}
+      result={<button type="button">Keep</button>}
+    />
+  );
+  jest.mocked(withTiming).mockClear();
+  opening.rerender(resultModal);
+  expect(screen.getByRole('button', { name: 'Keep' })).toBeTruthy();
+  expect(screen.getByText('S 档')).toBeTruthy();
+  expect(screen.getByText('价值')).toBeTruthy();
+  expect(screen.getByText('$1.2')).toBeTruthy();
+  expect(screen.queryByText('回购参考值')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '分享卡片' }));
+  expect(mockShareText).toHaveBeenCalledWith(`${pack.name} · Reveal card`);
+  fireEvent.click(screen.getByRole('button', { name: '翻看卡背' }));
+  expect(screen.getByRole('button', { name: '翻回正面' })).toBeTruthy();
+  expect(withTiming).toHaveBeenCalledWith(
+    PARTICLES_END,
+    expect.objectContaining({ duration: (PARTICLES_END - OPENING_END) * 1000 }),
+  );
   opening.unmount();
+  jest.mocked(withTiming).mockClear();
+  const restored = render(resultModal);
+  expect(withTiming).not.toHaveBeenCalledWith(PARTICLES_END, expect.anything());
+  restored.unmount();
   reveal.mockClear();
   mockArtworkMode = 'failed';
   render(modal);
