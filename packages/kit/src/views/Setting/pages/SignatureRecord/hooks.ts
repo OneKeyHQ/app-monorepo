@@ -162,10 +162,11 @@ export const useGetSignatureSections = <T extends { createdAt: number }>(
     () => ({
       sections,
       isLoading: isSectionsLoading,
+      hasMore: !ending,
       hasError,
       onRetry,
       onEndReached,
     }),
-    [sections, isSectionsLoading, hasError, onRetry, onEndReached],
+    [sections, isSectionsLoading, ending, hasError, onRetry, onEndReached],
   );
 };
