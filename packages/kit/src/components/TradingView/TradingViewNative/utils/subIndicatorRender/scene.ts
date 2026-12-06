@@ -937,12 +937,15 @@ export function appendTradingViewNativeSubIndicatorLegendCommands({
           series.style.type === 'line'
             ? `${pointPaintId}:legend`
             : pointPaintId;
+        // A hidden compared symbol's value, faded as on the main chart.
+        const textPaint = series.style.visible
+          ? { customPaintId: legendPaintId, paint: 'axisText' as const }
+          : { paint: 'legendTextMuted' as const };
         if (segment.label) {
           commands.push({
-            customPaintId: legendPaintId,
+            ...textPaint,
             font: 'legend',
             kind: 'text',
-            paint: 'axisText',
             text: segment.label,
             x: segment.labelX,
             ...textPosition,
@@ -950,10 +953,9 @@ export function appendTradingViewNativeSubIndicatorLegendCommands({
         }
         if (segment.value) {
           commands.push({
-            customPaintId: legendPaintId,
+            ...textPaint,
             font: 'legend',
             kind: 'text',
-            paint: 'axisText',
             text: segment.value,
             x: segment.valueX,
             ...textPosition,

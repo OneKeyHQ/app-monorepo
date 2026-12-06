@@ -525,7 +525,7 @@ export const TradingViewNativeChart = memo(
           priceDecimalPlaces,
         ),
         compareColumns: (compareSeries ?? [])
-          .filter((series) => series.mode === 'priceScale')
+          .filter((series) => series.mode === 'priceScale' && !series.hidden)
           .map(getTradingViewNativeCompareAxisColumnLabel),
         currentPrice: chartSettings.options.latestPrice
           ? currentPriceLabel
