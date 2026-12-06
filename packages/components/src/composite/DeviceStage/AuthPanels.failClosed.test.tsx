@@ -9,11 +9,15 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { AuthFailureCard } from './AuthPanels';
 
 let mockIsDev = false;
+let mockIsNativeAndroid = false;
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
   default: {
     get isDev() {
       return mockIsDev;
+    },
+    get isNativeAndroid() {
+      return mockIsNativeAndroid;
     },
   },
 }));
@@ -47,15 +51,17 @@ jest.mock('../../primitives', () => {
     testID,
     onPress,
     size,
+    disabled,
   }: {
     children?: ReactNode;
     testID?: string;
     onPress?: () => void;
     size?: string;
+    disabled?: boolean;
   }) =>
     React.createElement(
       'button',
-      { onClick: onPress, 'data-testid': testID, 'data-size': size },
+      { onClick: onPress, 'data-testid': testID, 'data-size': size, disabled },
       children,
     );
 
@@ -83,6 +89,31 @@ jest.mock('./StepText', () => ({
 describe('AuthFailureCard fail-closed actions', () => {
   beforeEach(() => {
     mockIsDev = false;
+    mockIsNativeAndroid = false;
+  });
+
+  it('shows the Android preview before the developer action is unlocked', () => {
+    mockIsNativeAndroid = true;
+    const onContinueAnyway = jest.fn();
+    render(
+      <AuthFailureCard
+        reason="unofficialDevice"
+        onContinueAnyway={onContinueAnyway}
+      />,
+    );
+
+    const skip = screen.getByTestId<HTMLButtonElement>(
+      'device-stage-auth-dev-skip',
+    );
+    expect(skip.disabled).toBe(true);
+    fireEvent.click(skip);
+    expect(onContinueAnyway).not.toHaveBeenCalled();
+
+    const trigger = screen.getByTestId('device-stage-auth-dev-skip-trigger');
+    for (let i = 0; i < 10; i += 1) fireEvent.click(trigger);
+    expect(skip.disabled).toBe(false);
+    fireEvent.click(skip);
+    expect(onContinueAnyway).toHaveBeenCalledTimes(1);
   });
 
   it.each(['unknown', 'unofficialDevice'] as const)(

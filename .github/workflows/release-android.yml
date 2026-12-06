@@ -203,6 +203,7 @@ jobs:
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
           IS_WORKFLOW_RUN: ${{ github.event_name == 'workflow_run' }}
+          EAS_WAIT_FOR_BUILD: ${{ github.event_name == 'workflow_dispatch' }}
         run: bash .github/scripts/mobile-release.sh android
 
       - name: Unmount dependency image

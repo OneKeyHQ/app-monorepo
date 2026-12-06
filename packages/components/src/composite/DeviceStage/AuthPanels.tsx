@@ -130,6 +130,10 @@ export function AuthFailureCard({
   const [devSkipUnlocked, setDevSkipUnlocked] = useState(false);
   const allowsDevSkip =
     reason === 'unofficialDevice' || reason === 'unofficialFirmware';
+  const canDevSkip =
+    platformEnv.isDev || allowDevSkip || (allowsDevSkip && devSkipUnlocked);
+  // This Android QA build previews the control with its usual permissions.
+  const showDevSkip = canDevSkip || platformEnv.isNativeAndroid;
   const handleDevSkipTrigger = useCallback(() => {
     if (!allowsDevSkip) return;
     clickCountRef.current += 1;
@@ -247,15 +251,13 @@ export function AuthFailureCard({
                 })}
               </Button>
             ) : null}
-            {(platformEnv.isDev ||
-              allowDevSkip ||
-              (allowsDevSkip && devSkipUnlocked)) &&
-            onContinueAnyway ? (
+            {showDevSkip && onContinueAnyway ? (
               <Button
                 testID="device-stage-auth-dev-skip"
                 size="large"
                 variant="secondary"
-                onPress={onContinueAnyway}
+                disabled={!canDevSkip}
+                onPress={canDevSkip ? onContinueAnyway : undefined}
               >
                 Skip it And Create Wallet(Only in Dev)
               </Button>

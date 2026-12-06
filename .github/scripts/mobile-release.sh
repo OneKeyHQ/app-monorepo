@@ -98,7 +98,12 @@ unset ASC_API_KEY CREDENTIALS_JSON DIST_CERT_P12 ADHOC_PROFILE \
   ADHOC_MARKET_WIDGET_PROFILE APPSTORE_MARKET_WIDGET_PROFILE \
   ADHOC_LIVE_ACTIVITY_PROFILE APPSTORE_LIVE_ACTIVITY_PROFILE
 
-ARGS=(build --platform "$PLATFORM" --non-interactive --no-wait)
+ARGS=(build --platform "$PLATFORM" --non-interactive)
+if [[ "${EAS_WAIT_FOR_BUILD:-false}" == true ]]; then
+  ARGS+=(--wait)
+else
+  ARGS+=(--no-wait)
+fi
 if [[ "$PLATFORM" == android ]]; then
   ARGS+=(--resource-class large)
   if [[ "$PROFILE" == "$STORE_PROFILE" ]]; then

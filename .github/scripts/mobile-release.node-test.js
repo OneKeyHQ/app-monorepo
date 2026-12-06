@@ -246,6 +246,18 @@ test('does not submit Android after the internal build fails', (t) => {
   assert.equal(calls[0].args.includes('--auto-submit'), false);
 });
 
+test('can wait for a manually dispatched Android APK without submitting it', (t) => {
+  const { result, calls } = runRelease(t, 'android', {
+    EAS_WAIT_FOR_BUILD: 'true',
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(calls.length, 1);
+  const [{ args }] = calls;
+  assert.ok(args.includes('--wait'));
+  assert.ok(args.includes('--profile=production'));
+  assert.ok(!args.includes('--auto-submit'));
+});
+
 for (const platform of ['ios', 'android']) {
   test(`${platform} installs tools before exposing Expo/signing secrets`, () => {
     const workflow = YAML.parse(
