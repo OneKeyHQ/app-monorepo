@@ -21,7 +21,8 @@ const appDeviceInfo: IAppDeviceInfo = {
     const uaResult = await getUAParserResult();
     const ExpoDevice = getExpoDeviceResult();
     let desktopSystemInfo: IDesktopSystemInfo | undefined;
-    if (platformEnv.isDesktop) {
+    // The tray renderer has its own IPC channels and can use the UA fallback.
+    if (platformEnv.isDesktop && !globalThis.desktopApi?.sendTrayReady) {
       desktopSystemInfo =
         await globalThis.desktopApiProxy?.system?.getSystemInfo();
     }

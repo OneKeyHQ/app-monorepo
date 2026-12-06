@@ -5,6 +5,10 @@ import { PRIME_PURCHASE_COMPLETE_PATH } from '@onekeyhq/shared/src/routes/tabHom
 import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
 
 import { EOneKeyErrorClassNames } from '../../errors/types/errorTypes';
+import {
+  DESKTOP_API_UNTRUSTED_SENDER_MESSAGE,
+  getDesktopIpcCallContext,
+} from '../../errors/utils/electronIpcError';
 
 import type { BrowserOptions, Stacktrace } from '@sentry/browser';
 
@@ -270,6 +274,82 @@ const FILTERED_ERROR_TYPES = new Set([
   EOneKeyErrorClassNames.FirmwareUpdateTasksClear,
 ]);
 
+const USER_REJECTED_REQUEST = 'User rejected the request.';
+const PURCHASE_CANCELLED = 'Purchase was cancelled.';
+const TRAY_IPC_REJECTION =
+  /^DESKTOP_API_CALL not available in tray renderer: [A-Za-z][A-Za-z0-9_]*\.[A-Za-z][A-Za-z0-9_]*$/;
+
+function isExpectedUserCancellation(error: {
+  name?: unknown;
+  message?: unknown;
+  code?: unknown;
+  data?: unknown;
+}): boolean {
+  const { name, message, code, data } = error;
+  if (message === PURCHASE_CANCELLED) return true;
+  if (
+    name === 'ImageCropPickerError' &&
+    (code === 'E_PICKER_CANCELLED' ||
+      (code === undefined && message === 'User cancelled image selection'))
+  ) {
+    return true;
+  }
+  if (
+    data &&
+    typeof data === 'object' &&
+    'revenueCat' in data &&
+    data.revenueCat === true &&
+    'userCancelled' in data &&
+    data.userCancelled === true
+  ) {
+    return true;
+  }
+  if (code === 4001) {
+    return (
+      message === USER_REJECTED_REQUEST ||
+      message === 'User Reject' ||
+      message === 'Reject Session'
+    );
+  }
+  if (code === 5000) {
+    return (
+      message === 'User rejected.' ||
+      message === 'User rejected. User rejected the request.'
+    );
+  }
+  return (
+    code === undefined &&
+    ((message === USER_REJECTED_REQUEST &&
+      (name === 'Error' ||
+        name === 'BackgroundThreadError' ||
+        name === 'UserRejectedRequestError')) ||
+      (message === 'User Reject' && name === 'BackgroundThreadError') ||
+      (name === 'Error' &&
+        (message === 'User canceled' || message === 'User cancelled')))
+  );
+}
+
+function shouldDropExpectedUserCancellation(
+  event: ISentrySanitizableEvent,
+  originalException: unknown,
+): boolean {
+  if (originalException && typeof originalException === 'object') {
+    const original = originalException as Parameters<
+      typeof isExpectedUserCancellation
+    >[0];
+    if (isExpectedUserCancellation(original)) return true;
+    // Keep a real error even if its cause was a cancellation.
+    if (original.code !== undefined || typeof original.message === 'string') {
+      return false;
+    }
+  }
+  const primary = event.exception?.values?.at(-1);
+  return isExpectedUserCancellation({
+    name: primary?.type,
+    message: primary?.value,
+  });
+}
+
 const isFilteredOriginalException = (originalException: unknown): boolean => {
   let current: unknown = originalException;
   for (let depth = 0; depth < 4 && current; depth += 1) {
@@ -354,7 +434,23 @@ export const sanitizeSentryEvent = <T extends ISentrySanitizableEvent>(
   onError: ISentrySanitizationErrorHandler,
   hint?: { originalException?: unknown },
 ): T | null => {
-  const shouldSkipSentry = isFilteredOriginalException(hint?.originalException);
+  const expectedCancellation = shouldDropExpectedUserCancellation(
+    event,
+    hint?.originalException,
+  );
+  // WebEmbed forwards errors to its host in onError.
+  if (expectedCancellation && platformEnv.isWebEmbed) return null;
+
+  const primary = event.exception?.values?.at(-1);
+  const expectedTrayRejection =
+    platformEnv.isDesktop &&
+    primary?.type === 'Error' &&
+    typeof primary.value === 'string' &&
+    TRAY_IPC_REJECTION.test(primary.value);
+  const shouldSkipSentry =
+    expectedCancellation ||
+    expectedTrayRejection ||
+    isFilteredOriginalException(hint?.originalException);
   if (Array.isArray(event.exception?.values)) {
     for (let index = 0; index < event.exception.values.length; index += 1) {
       const exceptionValue = event.exception.values[index];
@@ -403,12 +499,16 @@ export const sanitizeSentryEvent = <T extends ISentrySanitizableEvent>(
   return event;
 };
 
+const MAS_IPC_REPORT_INTERVAL_MS = 60_000;
+const MAX_MAS_IPC_REPORT_KEYS = 128;
+
 export const buildBasicOptions = ({
   onError,
 }: {
   onError: ISentrySanitizationErrorHandler;
-}) =>
-  ({
+}) => {
+  const lastMasIpcReport = new Map<string, number>();
+  return {
     enabled: true,
     maxBreadcrumbs: 100,
     // Performance tracing/profiling disabled: in the long-lived renderer the
@@ -419,8 +519,36 @@ export const buildBasicOptions = ({
     // zeroing the sample rate alone does NOT stop span creation.
     tracesSampleRate: 0,
     profilesSampleRate: 0,
-    beforeSend: (event, hint) => sanitizeSentryEvent(event, onError, hint),
-  }) satisfies BrowserOptions;
+    beforeSend: (event, hint) => {
+      const primary = event.exception?.values?.at(-1);
+      const isMasGateRejection =
+        platformEnv.isMas &&
+        primary?.type === 'UnwrappedIpcError' &&
+        primary.value === DESKTOP_API_UNTRUSTED_SENDER_MESSAGE;
+      const sanitized = sanitizeSentryEvent(event, onError, hint);
+      if (!sanitized || !isMasGateRejection) return sanitized;
+
+      // Keep the first rejection per method so main-window regressions are visible.
+      const call = getDesktopIpcCallContext(hint?.originalException);
+      const key = call ? `${call.ipcModule}.${call.ipcMethod}` : '';
+      const now = Date.now();
+      const last = lastMasIpcReport.get(key);
+      if (last !== undefined && now - last < MAS_IPC_REPORT_INTERVAL_MS) {
+        return null;
+      }
+      if (lastMasIpcReport.size >= MAX_MAS_IPC_REPORT_KEYS) {
+        for (const [oldKey, time] of lastMasIpcReport) {
+          if (now - time >= MAS_IPC_REPORT_INTERVAL_MS) {
+            lastMasIpcReport.delete(oldKey);
+          }
+        }
+        if (lastMasIpcReport.size >= MAX_MAS_IPC_REPORT_KEYS) return sanitized;
+      }
+      lastMasIpcReport.set(key, now);
+      return sanitized;
+    },
+  } satisfies BrowserOptions;
+};
 
 type ISentryTransportBuilder = Pick<
   typeof import('@sentry/react'),

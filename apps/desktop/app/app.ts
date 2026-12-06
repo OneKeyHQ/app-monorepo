@@ -57,7 +57,10 @@ import {
 } from '@onekeyhq/shared/src/consts/appMenuConsts';
 import { DESKTOP_WEBVIEW_OVERLAY_PARTITION } from '@onekeyhq/shared/src/consts/desktopWebviewPartitions';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
-import { makeIpcSafeError } from '@onekeyhq/shared/src/errors/utils/electronIpcError';
+import {
+  DESKTOP_API_UNTRUSTED_SENDER_MESSAGE,
+  makeIpcSafeError,
+} from '@onekeyhq/shared/src/errors/utils/electronIpcError';
 import { sanitizeTrezorThpModuleLogData } from '@onekeyhq/shared/src/hardware/trezorThpLogRedact';
 import { resolveDesktopCustomUAHeaders } from '@onekeyhq/shared/src/request/customUA';
 import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
@@ -1299,9 +1302,7 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
           '[DESKTOP_API_CALL] Rejected call from non-main renderer',
           senderId,
         );
-        throw new OneKeyLocalError(
-          'DESKTOP_API_CALL is only allowed from the main window',
-        );
+        throw new OneKeyLocalError(DESKTOP_API_UNTRUSTED_SENDER_MESSAGE);
       }
       const { module, method, params } = payload;
       if (!allowedModules.has(module)) {
@@ -2577,6 +2578,7 @@ function reportWatchdogToSentry(params: {
   cpuTrend?: number[];
   episodeEscalated?: boolean;
 }) {
+  if (params.reason === 'sustained-high-cpu-mild') return;
   try {
     const { captureMessage, setContext } = require('@sentry/electron/main') as {
       captureMessage: (msg: string, level?: string) => void;

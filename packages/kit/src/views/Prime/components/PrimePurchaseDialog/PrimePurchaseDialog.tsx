@@ -45,6 +45,7 @@ import {
 } from '../../hooks/primeInfiniExternalCheckoutGuard';
 import { getPrimeInfiniPaymentAssets } from '../../hooks/primeInfiniPaymentUtils';
 import { createPrimeInfiniRemotePendingPaymentResolver } from '../../hooks/primeInfiniRemotePendingPayment';
+import primePaymentUtils from '../../hooks/primePaymentUtils';
 import { retirePrimeWebCheckout } from '../../hooks/retirePrimeWebCheckout';
 import { usePrimeInfiniPurchase } from '../../hooks/usePrimeInfiniPurchase';
 import { usePrimePayment } from '../../hooks/usePrimePayment';
@@ -342,6 +343,12 @@ export function usePrimePurchaseCallback({
             paymentElementState: getStripePaymentElementState(),
           });
           if (!fallbackTrigger) {
+            if (
+              primePaymentUtils.classifyPurchaseError(error).reason ===
+              'userCancelled'
+            ) {
+              return;
+            }
             throw error;
           }
           void fallbackToHostedLink({
