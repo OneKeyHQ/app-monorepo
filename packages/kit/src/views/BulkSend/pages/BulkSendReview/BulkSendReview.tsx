@@ -769,12 +769,7 @@ function BaseBulkSendReview({
   );
 
   // Navigate back to wallet home after successful transaction
-  const navigateAfterSuccess = useCallback(async () => {
-    if (accountUtils.isQrAccount({ accountId: accountId ?? '' })) {
-      navigation.popStack();
-      return;
-    }
-
+  const navigateToWalletHome = useCallback(async () => {
     // ext popup/sidebar && native
     if (isInModal) {
       // Mobile: close the entire bulk send modal stack
@@ -786,7 +781,15 @@ function BaseBulkSendReview({
       await timerUtils.wait(50);
       await popToTabRootScreen();
     }
-  }, [isInModal, navigation, accountId]);
+  }, [isInModal, navigation]);
+
+  const navigateAfterSuccess = useCallback(async () => {
+    if (accountUtils.isQrAccount({ accountId: accountId ?? '' })) {
+      navigation.popStack();
+      return;
+    }
+    await navigateToWalletHome();
+  }, [navigateToWalletHome, navigation, accountId]);
 
   const handleConfirm = useCallback(async () => {
     if (!accountId) return;
@@ -1014,7 +1017,10 @@ function BaseBulkSendReview({
         setIsSubmitting(false);
         onSuccess?.(results);
 
-        await navigateAfterSuccess();
+        // Every tx left through its own confirm page, which also closed the
+        // scanner page of a QR account: nothing is left on top of this page
+        // for the QR handoff of navigateAfterSuccess to close.
+        await navigateToWalletHome();
       } catch (e) {
         // Confirm stays disabled until the summary shows what went out
         try {
@@ -1154,6 +1160,7 @@ function BaseBulkSendReview({
     navigation,
     handleTronTxsOneByOne,
     navigateAfterSuccess,
+    navigateToWalletHome,
     settleAfterFailure,
     broadcastKeptTxUuids,
     approvesInfo.length,
