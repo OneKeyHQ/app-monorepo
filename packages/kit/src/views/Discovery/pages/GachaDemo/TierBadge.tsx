@@ -1,3 +1,5 @@
+import { memo } from 'react';
+
 import { Icon, SizableText, XStack } from '@onekeyhq/components';
 import type { IColorTokens } from '@onekeyhq/components';
 
@@ -11,7 +13,7 @@ const tierColors: Partial<
   C: { icon: '$iconSubdued', bg: '$bgStrong' },
 };
 
-export function TierBadge({
+export const TierBadge = memo(function TierBadge({
   tier,
   inline = false,
 }: {
@@ -39,4 +41,4 @@ export function TierBadge({
       </SizableText>
     </XStack>
   );
-}
+});

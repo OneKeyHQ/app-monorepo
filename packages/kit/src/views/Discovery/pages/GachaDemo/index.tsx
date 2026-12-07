@@ -37,7 +37,12 @@ import { useRenaissOpening } from './useRenaissOpening';
 import { useRenaissUsdtBalance, useRenaissWallet } from './useRenaissWallet';
 
 import type { IPackView } from './PackOverview';
-import type { ScrollViewInstance } from 'react-native';
+import type {
+  LayoutChangeEvent,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
+  ScrollViewInstance,
+} from 'react-native';
 
 type IProps = IPageScreenProps<
   IDiscoveryModalParamList,
@@ -57,19 +62,22 @@ function GachaShelfPage({ navigation, route }: IProps) {
   const wallet = useRenaissWallet();
   const { network, owner } = wallet;
   const { handleOnReceive } = useReceiveToken(wallet);
-  const receiveUsdt = () =>
-    handleOnReceive({
-      useSelector: true,
-      token: {
-        networkId: wallet.networkId,
-        address: networks[network].usdt,
-        decimals: 18,
-        isNative: false,
-        name: 'USDT',
-        symbol: 'USDT',
-        logoURI: usdtLogoURI,
-      },
-    });
+  const receiveUsdt = useCallback(
+    () =>
+      handleOnReceive({
+        useSelector: true,
+        token: {
+          networkId: wallet.networkId,
+          address: networks[network].usdt,
+          decimals: 18,
+          isNative: false,
+          name: 'USDT',
+          symbol: 'USDT',
+          logoURI: usdtLogoURI,
+        },
+      }),
+    [handleOnReceive, wallet.networkId, network],
+  );
   const { balance, refresh } = useRenaissUsdtBalance(network, owner);
   const opening = useRenaissOpening(wallet, refresh);
   const load = useCallback(
@@ -94,12 +102,44 @@ function GachaShelfPage({ navigation, route }: IProps) {
   const [packViews, setPackViews] = useState<Record<string, IPackView>>({});
   const updateView = useCallback(
     (slug: string, changes: Partial<IPackView>) => {
-      setPackViews((views) => ({
-        ...views,
-        [slug]: { ...views[slug], ...changes },
-      }));
+      setPackViews((views) => {
+        const current = views[slug];
+        if (
+          current &&
+          (Object.keys(changes) as (keyof IPackView)[]).every(
+            (key) => current[key] === changes[key],
+          )
+        ) {
+          return views;
+        }
+        return {
+          ...views,
+          [slug]: { ...current, ...changes },
+        };
+      });
     },
     [],
+  );
+  const packViewsRef = useRef(packViews);
+  packViewsRef.current = packViews;
+  const summaryHeightRef = useRef(summaryHeight);
+  summaryHeightRef.current = summaryHeight;
+  const updateControlsView = useCallback(
+    (slug: string, changes: Partial<IPackView>) => {
+      if (
+        changes.section &&
+        changes.section !== (packViewsRef.current[slug]?.section ?? 'pool') &&
+        summaryHeightRef.current > 0 &&
+        scrollY.current > summaryHeightRef.current
+      ) {
+        scrollRef.current?.scrollTo({
+          y: summaryHeightRef.current,
+          animated: false,
+        });
+      }
+      updateView(slug, changes);
+    },
+    [updateView],
   );
   const nextPageRef = useRef<() => void>(null);
   const theme = useTheme();
@@ -115,6 +155,17 @@ function GachaShelfPage({ navigation, route }: IProps) {
   );
   const selected = packs?.[selectedIndex];
   const selectedSlug = selected?.slug;
+  // Keep loaded previews mounted so returning to a pack preserves its pages.
+  const previewPacks = useMemo(
+    () =>
+      packs?.filter(
+        (pack, index) =>
+          packs.length <= 3 ||
+          Math.abs(index - selectedIndex) <= 1 ||
+          packViews[pack.slug] !== undefined,
+      ),
+    [packs, selectedIndex, packViews],
+  );
   useEffect(() => {
     if (!selectedSlug) return;
     const timer = setTimeout(() => {
@@ -129,10 +180,61 @@ function GachaShelfPage({ navigation, route }: IProps) {
     },
     [navigation],
   );
-  const startOpening = () => {
-    if (selected && navigation.isFocused())
-      void opening.open(selected, quantity);
-  };
+  const openPack = opening.open;
+  const startOpening = useCallback(() => {
+    if (selected && navigation.isFocused()) void openPack(selected, quantity);
+  }, [selected, navigation, openPack, quantity]);
+  const totalPrice = useMemo(
+    () =>
+      selected ? new BigNumber(selected.price).times(quantity).toFixed() : '',
+    [selected, quantity],
+  );
+  const handleViewportLayout = useCallback(
+    ({ nativeEvent: { layout } }: LayoutChangeEvent) =>
+      setViewport((prev) =>
+        prev.width === layout.width && prev.height === layout.height
+          ? prev
+          : { width: layout.width, height: layout.height },
+      ),
+    [],
+  );
+  const handleSummaryLayout = useCallback(
+    ({ nativeEvent: { layout } }: LayoutChangeEvent) =>
+      setSummaryHeight(layout.height),
+    [],
+  );
+  const handleScroll = useCallback(
+    ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const { contentOffset, contentSize, layoutMeasurement } = nativeEvent;
+      scrollY.current = contentOffset.y;
+      if (
+        layoutMeasurement.height > 0 &&
+        contentSize.height - layoutMeasurement.height - contentOffset.y <= 80
+      ) {
+        nextPageRef.current?.();
+      }
+    },
+    [],
+  );
+  const handleContentSizeChange = useCallback(
+    (_: number, contentHeight: number) => {
+      if (height > 0 && contentHeight <= height) {
+        nextPageRef.current?.();
+      }
+    },
+    [height],
+  );
+  const scrollContentStyle = useMemo(
+    () => ({
+      flexGrow: 1,
+      // Reserve a full viewport below the summary so short sections can keep the tabs pinned.
+      minHeight: selected ? summaryHeight + height : undefined,
+      justifyContent: (selected ? 'flex-start' : 'center') as
+        | 'flex-start'
+        | 'center',
+    }),
+    [selected, summaryHeight, height],
+  );
   const renderCollectionButton = useCallback(
     () => (
       <HeaderIconButton
@@ -190,46 +292,18 @@ function GachaShelfPage({ navigation, route }: IProps) {
           width="100%"
           maxWidth={640}
           alignSelf="center"
-          onLayout={({ nativeEvent: { layout } }) =>
-            setViewport({ width: layout.width, height: layout.height })
-          }
+          onLayout={handleViewportLayout}
         >
           <ScrollView
             ref={scrollRef}
             testID="gacha-catalog-scroll"
             stickyHeaderIndices={selected ? [1] : undefined}
             scrollEventThrottle={16}
-            onScroll={({ nativeEvent }) => {
-              const { contentOffset, contentSize, layoutMeasurement } =
-                nativeEvent;
-              scrollY.current = contentOffset.y;
-              if (
-                layoutMeasurement.height > 0 &&
-                contentSize.height -
-                  layoutMeasurement.height -
-                  contentOffset.y <=
-                  80
-              ) {
-                nextPageRef.current?.();
-              }
-            }}
-            onContentSizeChange={(_, contentHeight) => {
-              if (height > 0 && contentHeight <= height) {
-                nextPageRef.current?.();
-              }
-            }}
-            contentContainerStyle={{
-              flexGrow: 1,
-              // Reserve a full viewport below the summary so short sections can keep the tabs pinned.
-              minHeight: selected ? summaryHeight + height : undefined,
-              justifyContent: selected ? 'flex-start' : 'center',
-            }}
+            onScroll={handleScroll}
+            onContentSizeChange={handleContentSizeChange}
+            contentContainerStyle={scrollContentStyle}
           >
-            <YStack
-              onLayout={({ nativeEvent: { layout } }) =>
-                setSummaryHeight(layout.height)
-              }
-            >
+            <YStack onLayout={handleSummaryLayout}>
               {failed ? (
                 <Button
                   testID="gacha-retry-list"
@@ -271,7 +345,7 @@ function GachaShelfPage({ navigation, route }: IProps) {
                       </XStack>
                     </YStack>
                   </YStack>
-                  {packs.map((pack) => (
+                  {previewPacks?.map((pack) => (
                     <PackSummary
                       key={pack.slug}
                       slug={pack.slug}
@@ -289,26 +363,12 @@ function GachaShelfPage({ navigation, route }: IProps) {
                   key={selected.slug}
                   slug={selected.slug}
                   view={packViews[selected.slug]}
-                  updateView={(slug, changes) => {
-                    if (
-                      changes.section &&
-                      changes.section !==
-                        (packViews[slug]?.section ?? 'pool') &&
-                      summaryHeight > 0 &&
-                      scrollY.current > summaryHeight
-                    ) {
-                      scrollRef.current?.scrollTo({
-                        y: summaryHeight,
-                        animated: false,
-                      });
-                    }
-                    updateView(slug, changes);
-                  }}
+                  updateView={updateControlsView}
                 />
               </YStack>
             ) : null}
             <YStack>
-              {packs?.map((pack) => (
+              {previewPacks?.map((pack) => (
                 <PackOverview
                   key={pack.slug}
                   pack={pack}
@@ -342,9 +402,7 @@ function GachaShelfPage({ navigation, route }: IProps) {
               onReceive={owner && wallet.accountId ? receiveUsdt : undefined}
             />
             <OpenPackButton
-              totalPrice={new BigNumber(selected.price)
-                .times(quantity)
-                .toFixed()}
+              totalPrice={totalPrice}
               quantity={quantity}
               busy={opening.busy}
               onOpen={startOpening}

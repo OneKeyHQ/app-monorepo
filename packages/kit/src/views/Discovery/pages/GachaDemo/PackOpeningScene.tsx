@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { Canvas, Fill, ImageShader, Shader } from '@shopify/react-native-skia';
 import { AppState, StyleSheet, View } from 'react-native';
@@ -18,7 +18,7 @@ import type { useOpeningArtwork } from './useOpeningArtwork';
 import type { PanGesture } from 'react-native-gesture-handler';
 import type { FrameInfo, SharedValue } from 'react-native-reanimated';
 
-export function PackOpeningScene({
+export const PackOpeningScene = memo(function PackOpeningScene({
   artwork: { effect, foil, prize, back, cardUrl, backUrl },
   time,
   flipAngle,
@@ -26,6 +26,7 @@ export function PackOpeningScene({
   width,
   height,
   inspect,
+  focused,
   cardName,
   cardCenter,
   maxCardWidth,
@@ -41,6 +42,7 @@ export function PackOpeningScene({
   width: number;
   height: number;
   inspect: boolean;
+  focused: boolean;
   cardName?: string;
   cardCenter: number;
   maxCardWidth: number;
@@ -61,25 +63,28 @@ export function PackOpeningScene({
   const [particleSeed] = useState(() => Math.random());
   const fw = foil?.width() ?? 1;
   const fh = foil?.height() ?? 1;
-  const frontFrame = getCardImageFrame(
-    cardUrl,
-    prize?.width() ?? 1,
-    prize?.height() ?? 1,
+  const prizeWidth = prize?.width() ?? 1;
+  const prizeHeight = prize?.height() ?? 1;
+  const backWidth = back?.width() ?? 1;
+  const backHeight = back?.height() ?? 1;
+  const frontFrame = useMemo(
+    () => getCardImageFrame(cardUrl, prizeWidth, prizeHeight),
+    [cardUrl, prizeWidth, prizeHeight],
   );
-  const backFrame = getCardImageFrame(
-    backUrl,
-    back?.width() ?? 1,
-    back?.height() ?? 1,
+  const backFrame = useMemo(
+    () => getCardImageFrame(backUrl, backWidth, backHeight),
+    [backUrl, backWidth, backHeight],
   );
   const { width: cw, height: ch } = frontFrame;
   const fit = Math.min(maxCardWidth / cw, maxCardHeight / ch);
   const cardWidth = cw * fit;
   const cardHeight = ch * fit;
+  const animateResult = inspect && focused && appActive;
   const { tilt, pan } = useCardTilt(
     cardWidth,
     cardHeight,
     undefined,
-    inspect && appActive && Boolean(prize),
+    animateResult && Boolean(prize),
   );
 
   const inspectionSeconds = useSharedValue(0);
@@ -94,9 +99,9 @@ export function PackOpeningScene({
     false,
   );
   useEffect(() => {
-    ambientClock.setActive(inspect && appActive);
+    ambientClock.setActive(animateResult);
     return () => ambientClock.setActive(false);
-  }, [ambientClock, appActive, inspect]);
+  }, [ambientClock, animateResult]);
 
   const cardGesture = useMemo(() => {
     const drag = swipe ? Gesture.Simultaneous(pan, swipe) : pan;
@@ -130,6 +135,16 @@ export function PackOpeningScene({
     inspecting: inspect ? 1 : 0,
     ambientTime: inspect ? OPENING_END + inspectionSeconds.value : time.value,
   }));
+  const cardTouchStyle = useMemo(
+    () => ({
+      position: 'absolute' as const,
+      width: cardWidth,
+      height: cardHeight,
+      left: (width - cardWidth) / 2,
+      top: cardCenter - cardHeight / 2,
+    }),
+    [cardWidth, cardHeight, width, cardCenter],
+  );
   if (!effect || !foil) return null;
   return (
     <>
@@ -154,16 +169,10 @@ export function PackOpeningScene({
                 ? '左右滑动可切换卡片，双击可翻看卡背'
                 : '拖动可倾斜卡片，双击可翻看卡背'
             }
-            style={{
-              position: 'absolute',
-              width: cardWidth,
-              height: cardHeight,
-              left: (width - cardWidth) / 2,
-              top: cardCenter - cardHeight / 2,
-            }}
+            style={cardTouchStyle}
           />
         </GestureDetector>
       ) : null}
     </>
   );
-}
+});

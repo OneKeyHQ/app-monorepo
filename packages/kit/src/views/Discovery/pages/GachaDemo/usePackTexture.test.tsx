@@ -18,8 +18,11 @@ type IMockTexture = {
 const mockFromURI = jest.fn<Promise<IMockData>, [string]>();
 const mockMakeImageFromEncoded = jest.fn<IMockTexture | null, [IMockData]>();
 
-const mockCardDetails = jest.fn<Promise<{ backImageUrl?: string }>, []>();
-jest.mock('./catalog', () => ({ loadCardDetails: () => mockCardDetails() }));
+const mockCardDetails = jest.fn<Promise<{ backImageUrl?: string }>, [string]>();
+jest.mock('./catalog', () => ({
+  loadCardDetails: (id: string) => mockCardDetails(id),
+  peekCardDetails: () => undefined,
+}));
 jest.mock('./PackArtwork', () => ({ getPackArtwork: () => 1 }));
 jest.mock('react-native', () => ({
   Image: { resolveAssetSource: () => ({ uri: 'foil' }) },
@@ -169,6 +172,87 @@ describe('opening back readiness', () => {
     await act(async () => resolveBack({ uri: 'back' }));
     expect(result.current.back).toBeDefined();
     expect(result.current.backReady).toBe(true);
+  });
+
+  it.each(['details', 'texture'])(
+    'uses one deadline when %s is slow and ignores late completions',
+    async (slow) => {
+      jest.useFakeTimers();
+      try {
+        let resolveDetails!: (value: { backImageUrl: string }) => void;
+        let resolveBack!: (value: IMockData) => void;
+        mockCardDetails.mockImplementation(
+          () =>
+            new Promise((resolve) => {
+              resolveDetails = resolve;
+            }),
+        );
+        mockFromURI.mockImplementation(async (uri) =>
+          uri === 'back'
+            ? new Promise<IMockData>((resolve) => {
+                resolveBack = resolve;
+              })
+            : { uri },
+        );
+        const { result } = renderHook(() =>
+          useOpeningArtwork('pack', 'front', '1', true, jest.fn()),
+        );
+        await act(async () => jest.advanceTimersByTime(1500));
+        if (slow === 'texture') {
+          await act(async () => resolveDetails({ backImageUrl: 'back' }));
+        }
+        act(() => jest.advanceTimersByTime(499));
+        expect(result.current.backReady).toBe(false);
+        act(() => jest.advanceTimersByTime(1));
+        expect(result.current.backReady).toBe(true);
+        if (slow === 'texture') {
+          await act(async () => resolveBack({ uri: 'back' }));
+        } else {
+          await act(async () => resolveDetails({ backImageUrl: 'back' }));
+          expect(mockFromURI).not.toHaveBeenCalledWith('back');
+        }
+        expect(result.current.back).toBeUndefined();
+        expect(result.current.backReady).toBe(true);
+      } finally {
+        jest.useRealTimers();
+      }
+    },
+  );
+
+  it('limits a ten-card order to the revealed card and its neighbors', async () => {
+    const cards = Array.from({ length: 10 }, (_, i) => ({
+      frontImageUrl: `front-${i}`,
+      tokenId: String(i),
+    }));
+    mockFromURI.mockImplementation(async (uri) => ({ uri }));
+    mockCardDetails.mockImplementation(async (id) => ({
+      backImageUrl: `back-${id}`,
+    }));
+    const { result, rerender } = renderHook(
+      ({ index, revealed }) =>
+        useOpeningArtwork(
+          'pack',
+          cards[index].frontImageUrl,
+          cards[index].tokenId,
+          true,
+          jest.fn(),
+          revealed ? cards : undefined,
+          index,
+        ),
+      { initialProps: { index: 0, revealed: false } },
+    );
+    await waitFor(() => expect(result.current.backReady).toBe(true));
+    expect(mockFromURI.mock.calls.flat()).toEqual([
+      'foil',
+      'front-0',
+      'back-0',
+    ]);
+    rerender({ index: 0, revealed: true });
+    await waitFor(() => expect(mockFromURI).toHaveBeenCalledWith('back-1'));
+    expect(mockFromURI).toHaveBeenCalledTimes(5);
+    rerender({ index: 1, revealed: true });
+    await waitFor(() => expect(mockFromURI).toHaveBeenCalledWith('back-2'));
+    expect(mockFromURI).toHaveBeenCalledTimes(7);
   });
 
   it.each(['missing', 'request-error', 'decode-error'])(

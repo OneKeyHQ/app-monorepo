@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, memo, useEffect, useState } from 'react';
 import type { Ref } from 'react';
 
 import {
@@ -38,7 +38,7 @@ export type IPackView = {
 
 type IUpdatePackView = (slug: string, changes: Partial<IPackView>) => void;
 
-export function PackSummary({
+export const PackSummary = memo(function PackSummary({
   slug,
   visible,
   metrics,
@@ -105,9 +105,9 @@ export function PackSummary({
       ) : null}
     </YStack>
   );
-}
+});
 
-export function PackControls({
+export const PackControls = memo(function PackControls({
   slug,
   view,
   updateView,
@@ -141,9 +141,9 @@ export function PackControls({
       ) : null}
     </YStack>
   );
-}
+});
 
-export function PackOverview({
+export const PackOverview = memo(function PackOverview({
   pack,
   view,
   visible,
@@ -181,4 +181,4 @@ export function PackOverview({
       ) : null}
     </YStack>
   );
-}
+});

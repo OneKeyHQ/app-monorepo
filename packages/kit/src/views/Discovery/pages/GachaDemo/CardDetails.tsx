@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { Dimensions } from 'react-native';
@@ -48,15 +48,18 @@ function CardDetails({ card }: { card: IDemoDraw['card'] }) {
   const { data: details, failed, retry } = useLoadable(load);
 
   const front = details?.frontImageUrl ?? card.frontImageUrl;
-  const rows = [
-    ...(details?.attributes ?? []).map(({ key, value }) => ({
-      label: attributeLabels[key] ?? key,
-      value,
-      copyable: false,
-    })),
-    { label: '合约', value: networks[network].nft, copyable: true },
-    { label: 'ID', value: card.tokenId, copyable: true },
-  ];
+  const rows = useMemo(
+    () => [
+      ...(details?.attributes ?? []).map(({ key, value }) => ({
+        label: attributeLabels[key] ?? key,
+        value,
+        copyable: false,
+      })),
+      { label: '合约', value: networks[network].nft, copyable: true },
+      { label: 'ID', value: card.tokenId, copyable: true },
+    ],
+    [details?.attributes, network, card.tokenId],
+  );
   return (
     <YStack gap="$5">
       <CardDetailArtwork front={front} back={details?.backImageUrl} />

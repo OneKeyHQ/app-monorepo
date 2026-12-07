@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 
 import BigNumber from 'bignumber.js';
 
@@ -13,9 +13,24 @@ import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 
+import { formatUsdtAmount } from './formatUsdtAmount';
 import { networks, permit2, useRenaissNetwork } from './renaissNetwork';
 
+import type { IEIP712TypedData } from './renaissCheckout';
 import type { IRenaissNetwork } from './renaissNetwork';
+import type { Interface } from '@ethersproject/abi';
+
+let usdtAbi: Interface | undefined;
+async function getUsdtAbi() {
+  if (!usdtAbi) {
+    const { Interface: AbiInterface } = await import('@ethersproject/abi');
+    usdtAbi = new AbiInterface([
+      'function balanceOf(address owner) view returns(uint256)',
+      'function allowance(address owner,address spender) view returns(uint256)',
+    ]);
+  }
+  return usdtAbi;
+}
 
 async function readUsdtAmount(
   network: IRenaissNetwork,
@@ -23,11 +38,7 @@ async function readUsdtAmount(
   method: 'balanceOf' | 'allowance',
 ) {
   const { chainId, usdt } = networks[network];
-  const { Interface } = await import('@ethersproject/abi');
-  const abi = new Interface([
-    'function balanceOf(address owner) view returns(uint256)',
-    'function allowance(address owner,address spender) view returns(uint256)',
-  ]);
+  const abi = await getUsdtAbi();
   const [raw] = await backgroundApiProxy.serviceDApp.proxyRPCCall<unknown>({
     networkId: `evm--${chainId}`,
     origin: 'onekey://renaiss',
@@ -59,7 +70,7 @@ export function useRenaissUsdtBalance(network: IRenaissNetwork, owner: string) {
     async () => {
       if (!owner) return undefined;
       const raw = await readUsdtAmount(network, owner, 'balanceOf');
-      return { network, owner, balance: raw.shiftedBy(-18).toFixed() };
+      return { network, owner, balance: formatUsdtAmount(raw) };
     },
     [network, owner],
     {
@@ -132,16 +143,30 @@ export function useRenaissAccount() {
   const accountId = account?.id ?? '';
   const identity = [networkId, accountId, owner].join(':');
   const loading = !ready || Boolean(lookup && result?.lookup !== lookup);
-  return {
-    network,
-    networkId,
-    accountId,
-    indexedAccountId: indexedAccountId ?? '',
-    walletId: activeAccount.wallet?.id ?? '',
-    owner,
-    identity,
-    loading,
-  };
+  const walletId = activeAccount.wallet?.id ?? '';
+  const resolvedIndexedAccountId = indexedAccountId ?? '';
+  return useMemo(
+    () => ({
+      network,
+      networkId,
+      accountId,
+      indexedAccountId: resolvedIndexedAccountId,
+      walletId,
+      owner,
+      identity,
+      loading,
+    }),
+    [
+      network,
+      networkId,
+      accountId,
+      resolvedIndexedAccountId,
+      walletId,
+      owner,
+      identity,
+      loading,
+    ],
+  );
 }
 
 export function useRenaissWallet() {
@@ -161,85 +186,84 @@ export function useRenaissWallet() {
       accountId,
       networkId,
     });
-  function check() {
+  const check = useCallback(() => {
     if (!owner || !accountId)
       throw new OneKeyLocalError('当前首页账户没有可用的 EVM 地址。');
     if (current.current !== identity)
       throw new OneKeyLocalError('钱包账户或网络已更改，请重新确认。');
-  }
-  async function approve(total: string) {
-    async function sufficient() {
+  }, [owner, accountId, identity]);
+  const approve = useCallback(
+    async (total: string) => {
+      async function sufficient() {
+        check();
+        return (await readUsdtAmount(network, owner, 'allowance')).gte(total);
+      }
+      if (await sufficient()) return false;
       check();
-      return (await readUsdtAmount(network, owner, 'allowance')).gte(total);
-    }
-    if (await sufficient()) return false;
-    check();
-    await new Promise<void>((resolve, reject) => {
-      void navigationToTxConfirm({
-        onBeforeSend: check,
-        approvesInfo: [
-          {
-            owner,
-            spender: permit2,
-            amount: new BigNumber(total).shiftedBy(-18).toFixed(),
-            isMax: false,
-            tokenInfo: {
-              address: cfg.usdt,
-              decimals: 18,
-              symbol: 'USDT',
-              name: 'USDT',
-              isNative: false,
+      await new Promise<void>((resolve, reject) => {
+        void navigationToTxConfirm({
+          onBeforeSend: check,
+          approvesInfo: [
+            {
+              owner,
+              spender: permit2,
+              amount: formatUsdtAmount(total),
+              isMax: false,
+              tokenInfo: {
+                address: cfg.usdt,
+                decimals: 18,
+                symbol: 'USDT',
+                name: 'USDT',
+                isNative: false,
+              },
             },
-          },
-        ],
-        onSuccess: () => resolve(),
-        onFail: reject,
-        onConfirmationFail: reject,
-        onCancel: () => reject(new OneKeyLocalError('已取消 USDT 授权')),
-      }).catch(reject);
-    });
-    const until = Date.now() + 120_000;
-    do {
-      if (await sufficient()) return true;
-      await timerUtils.wait(1500);
-    } while (Date.now() < until);
-    throw new OneKeyLocalError('USDT 授权尚未确认，请稍后重试。');
-  }
-  async function sign(typed: {
-    domain: {
-      name: string;
-      version?: string;
-      chainId: number;
-      verifyingContract: string;
-    };
-    types: Record<string, { name: string; type: string }[]>;
-    primaryType: string;
-    message: object;
-  }) {
-    check();
-    const message = stringUtils.stableStringify({
-      ...typed,
-      types: {
-        ...typed.types,
-        EIP712Domain: [
-          { name: 'name', type: 'string' },
-          ...(typed.domain.version
-            ? [{ name: 'version', type: 'string' }]
-            : []),
-          { name: 'chainId', type: 'uint256' },
-          { name: 'verifyingContract', type: 'address' },
-        ],
-      },
-    });
-    return navigationToMessageConfirmAsync({
-      accountId,
-      networkId,
-      unsignedMessage: {
-        type: EMessageTypesEth.TYPED_DATA_V4,
-        message,
-        payload: [owner, message],
-      },
-    });
-  }
-  return { ...account, check, approve, sign };
+          ],
+          onSuccess: () => resolve(),
+          onFail: reject,
+          onConfirmationFail: reject,
+          onCancel: () => reject(new OneKeyLocalError('已取消 USDT 授权')),
+        }).catch(reject);
+      });
+      const until = Date.now() + 120_000;
+      do {
+        if (await sufficient()) return true;
+        await timerUtils.wait(1500);
+      } while (Date.now() < until);
+      throw new OneKeyLocalError('USDT 授权尚未确认，请稍后重试。');
+    },
+    [check, network, owner, navigationToTxConfirm, cfg.usdt],
+  );
+  const sign = useCallback(
+    async (typed: IEIP712TypedData) => {
+      check();
+      const message = stringUtils.stableStringify({
+        ...typed,
+        types: {
+          ...typed.types,
+          EIP712Domain: [
+            { name: 'name', type: 'string' },
+            ...(typed.domain.version
+              ? [{ name: 'version', type: 'string' }]
+              : []),
+            { name: 'chainId', type: 'uint256' },
+            { name: 'verifyingContract', type: 'address' },
+          ],
+        },
+      });
+      return navigationToMessageConfirmAsync({
+        accountId,
+        networkId,
+        unsignedMessage: {
+          type: EMessageTypesEth.TYPED_DATA_V4,
+          message,
+          payload: [owner, message],
+        },
+      });
+    },
+    [check, navigationToMessageConfirmAsync, accountId, networkId, owner],
+  );
+  return useMemo(
+    () => ({ ...account, check, approve, sign }),
+    [account, check, approve, sign],
+  );
 }

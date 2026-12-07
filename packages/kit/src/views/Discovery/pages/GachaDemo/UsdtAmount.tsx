@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import type { ComponentProps } from 'react';
 
 import { SizableText, XStack } from '@onekeyhq/components';
@@ -6,7 +7,7 @@ import type { ITokenSize } from '@onekeyhq/kit/src/components/Token';
 
 import { usdtLogoURI } from './renaissNetwork';
 
-export function UsdtAmount({
+export const UsdtAmount = memo(function UsdtAmount({
   amount,
   size,
   iconSize = 'xxs',
@@ -39,4 +40,4 @@ export function UsdtAmount({
       </SizableText>
     </XStack>
   );
-}
+});

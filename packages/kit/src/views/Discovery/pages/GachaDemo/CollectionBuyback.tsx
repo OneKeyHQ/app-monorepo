@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
 
-import BigNumber from 'bignumber.js';
-
 import {
   Button,
   SizableText,
@@ -10,6 +8,7 @@ import {
 } from '@onekeyhq/components';
 import { useInterval } from '@onekeyhq/kit/src/hooks/useInterval';
 
+import { formatUsdtAmount } from './formatUsdtAmount';
 import { showRenaissError } from './showRenaissError';
 
 import type { buyback } from './renaissCheckout';
@@ -63,7 +62,7 @@ export function CollectionBuyback({
   if (result === 'failed') label = '重新获取回购报价';
   else if (result === 'unavailable') label = '暂无回购报价';
   else if (available)
-    label = `卖出 ${new BigNumber(offer.amountInUsdt).shiftedBy(-18).toFixed()} USDT`;
+    label = `卖出 ${formatUsdtAmount(offer.amountInUsdt)} USDT`;
 
   return (
     <YStack

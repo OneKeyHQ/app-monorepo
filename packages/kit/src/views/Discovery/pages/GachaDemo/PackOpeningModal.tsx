@@ -48,7 +48,10 @@ import { PackResultOverlay } from './PackResultOverlay';
 import { useOpeningArtwork } from './useOpeningArtwork';
 
 import type { IDemoDraw } from './catalog';
+import type { LayoutChangeEvent } from 'react-native';
 import type { SharedValue } from 'react-native-reanimated';
+
+const flexOneStyle = { flex: 1 } as const;
 
 export function PackOpeningModal({
   pack,
@@ -65,8 +68,7 @@ export function PackOpeningModal({
   onPageReady,
   onClose,
   card,
-  preloadCardUrls,
-  preloadTokenIds,
+  cards,
   onTear,
   onBurst,
 }: {
@@ -84,8 +86,7 @@ export function PackOpeningModal({
   onPageReady?: () => void;
   onClose?: () => void;
   card?: IDemoDraw['card'];
-  preloadCardUrls?: (string | undefined)[];
-  preloadTokenIds?: string[];
+  cards?: readonly IDemoDraw['card'][];
   onTear?: () => void;
   onBurst: () => void;
 }) {
@@ -163,8 +164,8 @@ export function PackOpeningModal({
     card?.tokenId,
     !reduced,
     fail,
-    preloadCardUrls,
-    preloadTokenIds,
+    hasResult ? cards : undefined,
+    resultIndex,
   );
 
   const ready = Boolean(artwork.foil && artwork.effect && artwork.prize);
@@ -299,6 +300,20 @@ export function PackOpeningModal({
     return () => clearTimeout(timeout);
   }, [canPresent, reduced, card, ready, failed, fail, finish]);
 
+  const handleSceneLayout = useCallback(
+    ({ nativeEvent: { layout } }: LayoutChangeEvent) => {
+      const { width: w, height: h } = layout;
+      if (w > 0 && h > 0)
+        setSceneSize((previous) =>
+          previous?.width === w && previous.height === h
+            ? previous
+            : { width: w, height: h },
+        );
+    },
+    [],
+  );
+  const handleModalShow = useCallback(() => setPresented(true), []);
+
   if (!canPresent || (!hasResult && (!playbackReady || failed || reduced)))
     return null;
 
@@ -312,18 +327,10 @@ export function PackOpeningModal({
         hidden={!hasResult && Platform.OS === 'ios'}
         barStyle={light ? 'dark-content' : 'light-content'}
       />
-      <GestureHandlerRootView style={{ flex: 1 }}>
+      <GestureHandlerRootView style={flexOneStyle}>
         <Stack
           flex={1}
-          onLayout={({ nativeEvent: { layout } }) => {
-            const { width: w, height: h } = layout;
-            if (w > 0 && h > 0)
-              setSceneSize((previous) =>
-                previous?.width === w && previous.height === h
-                  ? previous
-                  : { width: w, height: h },
-              );
-          }}
+          onLayout={handleSceneLayout}
           bg={light ? '$bgApp' : '#10141C'}
         >
           {!reduced && !failed ? (
@@ -331,6 +338,7 @@ export function PackOpeningModal({
               width={width}
               height={height}
               inspect={hasResult}
+              focused={focused}
               swipe={onStepCard ? swipe : undefined}
               cardName={card?.name}
               artwork={artwork}
@@ -415,7 +423,7 @@ export function PackOpeningModal({
       visible
       presentationStyle="fullScreen"
       animationType="none"
-      onShow={() => setPresented(true)}
+      onShow={handleModalShow}
       statusBarTranslucent
       navigationBarTranslucent
       onRequestClose={finish}

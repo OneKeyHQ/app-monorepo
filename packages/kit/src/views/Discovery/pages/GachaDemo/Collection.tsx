@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useMemo, useRef, useState } from 'react';
 
 import { z } from 'zod';
 
@@ -32,7 +32,7 @@ import { buyback } from './renaissCheckout';
 import { proxyUrl, renaiss } from './renaissNetwork';
 import { RenaissWalletScope } from './RenaissWalletScope';
 import { sellWithToast } from './sellWithToast';
-import { useAlbumPages } from './useAlbumPages';
+import { usePagedItems } from './usePagedItems';
 import { useRenaissWallet } from './useRenaissWallet';
 
 import type { IQuoteResult } from './CollectionBuyback';
@@ -61,6 +61,45 @@ const page = z.object({
       })),
   ),
   pagination: z.object({ hasMore: z.boolean() }),
+});
+
+type ICollectionCard = z.infer<typeof page>['collectibles'][number];
+
+const COLLECTION_STATUS_LABELS: Record<
+  ICollectionCard['state']['status'],
+  string
+> = {
+  IN_WALLET: '已在钱包',
+  AWAITING_DELIVERY: '等待转入钱包',
+  IN_BUYBACK_WINDOW: '回购期内',
+};
+
+const extractTokenId = (item: ICollectionCard) => item.tokenId;
+
+const AlbumCardItem = memo(function AlbumCardItem({
+  item,
+  index,
+  onSelect,
+}: {
+  item: ICollectionCard;
+  index: number;
+  onSelect: (item: ICollectionCard) => void;
+}) {
+  const handlePress = useCallback(() => onSelect(item), [onSelect, item]);
+  return (
+    <YStack
+      width={platformEnv.isNative ? '100%' : '50%'}
+      pt={index >= 2 ? '$4' : undefined}
+      ai={index % 2 ? 'flex-end' : 'flex-start'}
+    >
+      <CardTile
+        card={item}
+        width="96%"
+        onPress={handlePress}
+        status={COLLECTION_STATUS_LABELS[item.state.status]}
+      />
+    </YStack>
+  );
 });
 
 function Album({
@@ -96,53 +135,66 @@ function Album({
     },
     [owner, network],
   );
-  const { items: data, loading, failed, retry, loadMore } = useAlbumPages(load);
-  function openDetails(item: z.infer<typeof page>['collectibles'][number]) {
-    if (selling.current) return;
-    const packId = item.pull?.packId;
-    const api =
-      packId && item.state.status === 'IN_BUYBACK_WINDOW'
-        ? buyback(wallet, packId)
-        : undefined;
-    if (!api) {
-      showCardDetails(item, { dialog });
-      return;
-    }
-    const controller = new AbortController();
-    const requestQuote = async (): Promise<IQuoteResult> => {
-      try {
-        return (
-          (await api.findOffer(item.tokenId, undefined, controller.signal)) ??
-          'unavailable'
-        );
-      } catch {
-        return 'failed';
+  const { items: data, loading, failed, retry, loadMore } = usePagedItems(load);
+  const openDetails = useCallback(
+    (item: ICollectionCard) => {
+      if (selling.current) return;
+      const packId = item.pull?.packId;
+      const api =
+        packId && item.state.status === 'IN_BUYBACK_WINDOW'
+          ? buyback(wallet, packId)
+          : undefined;
+      if (!api) {
+        showCardDetails(item, { dialog });
+        return;
       }
-    };
-    const firstRequest = requestQuote();
-    showCardDetails(item, {
-      dialog,
-      onCloseRequested: () => controller.abort(),
-      action: (
-        <CollectionBuyback
-          firstRequest={firstRequest}
-          requestQuote={requestQuote}
-          onSell={async (offer, close) => {
-            if (selling.current) return;
-            selling.current = true;
-            try {
-              wallet.check();
-              await sellWithToast(api, offer, offer.amountInUsdt);
-              if (!controller.signal.aborted) await close();
-              onRefresh();
-            } finally {
-              selling.current = false;
-            }
-          }}
-        />
-      ),
-    });
-  }
+      const controller = new AbortController();
+      const requestQuote = async (): Promise<IQuoteResult> => {
+        try {
+          return (
+            (await api.findOffer(item.tokenId, undefined, controller.signal)) ??
+            'unavailable'
+          );
+        } catch {
+          return 'failed';
+        }
+      };
+      const firstRequest = requestQuote();
+      showCardDetails(item, {
+        dialog,
+        onCloseRequested: () => controller.abort(),
+        action: (
+          <CollectionBuyback
+            firstRequest={firstRequest}
+            requestQuote={requestQuote}
+            onSell={async (offer, close) => {
+              if (selling.current) return;
+              selling.current = true;
+              try {
+                wallet.check();
+                await sellWithToast(api, offer, offer.amountInUsdt);
+                if (!controller.signal.aborted) await close();
+                onRefresh();
+              } finally {
+                selling.current = false;
+              }
+            }}
+          />
+        ),
+      });
+    },
+    [dialog, onRefresh, wallet],
+  );
+  const renderItem = useCallback(
+    ({ item, index }: { item: ICollectionCard; index: number }) => (
+      <AlbumCardItem item={item} index={index} onSelect={openDetails} />
+    ),
+    [openDetails],
+  );
+  const listContentStyle = useMemo(
+    () => ({ px: '$5' as const, pt: '$3' as const, pb: bottom + 16 }),
+    [bottom],
+  );
   const retryButton = (
     <Button testID="gacha-retry-collection" onPress={retry}>
       重新加载卡册
@@ -176,28 +228,9 @@ function Album({
       ListFooterComponent={failed ? retryButton : footer}
       numColumns={2}
       estimatedItemSize={270}
-      keyExtractor={(c) => c.tokenId}
-      contentContainerStyle={{ px: '$5', pt: '$3', pb: bottom + 16 }}
-      renderItem={({ item, index }) => (
-        <YStack
-          width={platformEnv.isNative ? '100%' : '50%'}
-          pt={index >= 2 ? '$4' : undefined}
-          ai={index % 2 ? 'flex-end' : 'flex-start'}
-        >
-          <CardTile
-            card={item}
-            width="96%"
-            onPress={() => openDetails(item)}
-            status={
-              {
-                IN_WALLET: '已在钱包',
-                AWAITING_DELIVERY: '等待转入钱包',
-                IN_BUYBACK_WINDOW: '回购期内',
-              }[item.state.status]
-            }
-          />
-        </YStack>
-      )}
+      keyExtractor={extractTokenId}
+      contentContainerStyle={listContentStyle}
+      renderItem={renderItem}
     />
   );
 }
@@ -215,6 +248,10 @@ function WalletAlbum({ onOpenPack }: { onOpenPack: () => void }) {
     () => ({ backgroundColor: background }),
     [background],
   );
+  const handleRefresh = useCallback(
+    () => setRevision((value) => value + 1),
+    [],
+  );
   let content;
   if (wallet.loading)
     content = <AlbumLoading activities={tab === 'Activities'} />;
@@ -227,7 +264,7 @@ function WalletAlbum({ onOpenPack }: { onOpenPack: () => void }) {
             key={`${wallet.identity}:${revision}`}
             wallet={wallet}
             onOpenPack={onOpenPack}
-            onRefresh={() => setRevision((value) => value + 1)}
+            onRefresh={handleRefresh}
           />
         </YStack>
         {visitedActivities ? (
@@ -286,9 +323,10 @@ export default function Collection({
   >,
   'navigation'
 >) {
+  const handleOpenPack = useCallback(() => navigation.goBack(), [navigation]);
   return (
     <RenaissWalletScope>
-      <WalletAlbum onOpenPack={() => navigation.goBack()} />
+      <WalletAlbum onOpenPack={handleOpenPack} />
     </RenaissWalletScope>
   );
 }

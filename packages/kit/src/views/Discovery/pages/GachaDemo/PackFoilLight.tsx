@@ -1,9 +1,9 @@
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 
 import { Animated, StyleSheet } from 'react-native';
 import Svg, { Defs, Ellipse, RadialGradient, Stop } from 'react-native-svg';
 
-export function PackFoilLight({
+export const PackFoilLight = memo(function PackFoilLight({
   phase,
   travel,
 }: {
@@ -52,4 +52,4 @@ export function PackFoilLight({
       </Svg>
     </Animated.View>
   );
-}
+});

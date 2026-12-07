@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -27,7 +27,7 @@ function emitDragHaptic() {
   Haptics.impact(ImpactFeedbackStyle.Medium);
 }
 
-export function OpenPackButton({
+export const OpenPackButton = memo(function OpenPackButton({
   totalPrice,
   quantity,
   onOpen,
@@ -47,11 +47,13 @@ export function OpenPackButton({
   const offset = useSharedValue(0);
   const triggered = useSharedValue(false);
   const lastHapticTime = useSharedValue(0);
+  const onOpenRef = useRef(onOpen);
+  onOpenRef.current = onOpen;
   const triggerOpen = useCallback(() => {
     if (busy) return;
     Haptics.impact(ImpactFeedbackStyle.Light);
-    onOpen();
-  }, [busy, onOpen]);
+    onOpenRef.current();
+  }, [busy]);
   useEffect(() => {
     if (!busy) offset.value = withTiming(0, { duration: 160 });
   }, [busy, offset]);
@@ -147,4 +149,4 @@ export function OpenPackButton({
       </XStack>
     </GestureDetector>
   );
-}
+});

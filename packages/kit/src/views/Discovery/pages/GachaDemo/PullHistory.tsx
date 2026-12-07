@@ -1,4 +1,4 @@
-import { useCallback, useImperativeHandle, useState } from 'react';
+import { memo, useCallback, useImperativeHandle } from 'react';
 import type { Ref } from 'react';
 
 import {
@@ -16,11 +16,9 @@ import { CroppedCardImage } from './CroppedCardImage';
 import { PackSkeleton } from './PackSkeleton';
 import { useRenaissNetwork } from './renaissNetwork';
 import { UsdtAmount } from './UsdtAmount';
-import { useLoadable } from './useLoadable';
+import { usePagedItems } from './usePagedItems';
 
-type IHistoryPage = Awaited<ReturnType<typeof loadPullHistory>>;
-
-export function PullHistory({
+export const PullHistory = memo(function PullHistory({
   slug,
   nextPageRef,
 }: {
@@ -28,34 +26,30 @@ export function PullHistory({
   nextPageRef: Ref<() => void>;
 }) {
   const network = useRenaissNetwork();
-  const [pulls, setPulls] = useState<IHistoryPage['pulls']>([]);
-  const [offset, setOffset] = useState(0);
   const load = useCallback(
-    async (signal: AbortSignal) => ({
-      ...(await loadPullHistory(slug, signal, offset, network)),
-      offset,
-    }),
-    [slug, network, offset],
-  );
-  const append = useCallback((page: IHistoryPage) => {
-    setPulls((previous) => [...previous, ...page.pulls]);
-  }, []);
-  const { data: page, failed, retry } = useLoadable(load, append);
-  const loading = page?.offset !== offset;
-  useImperativeHandle(
-    nextPageRef,
-    () => () => {
-      if (
-        !failed &&
-        !loading &&
-        page?.pagination.hasMore &&
-        page.pulls.length
-      ) {
-        setOffset(pulls.length);
-      }
+    async (cursor: number | null, signal: AbortSignal) => {
+      const offset = cursor ?? 0;
+      const { pulls, pagination } = await loadPullHistory(
+        slug,
+        signal,
+        offset,
+        network,
+      );
+      return {
+        items: pulls,
+        next: pagination.hasMore && pulls.length ? offset + pulls.length : null,
+      };
     },
-    [failed, loading, page, pulls.length],
+    [slug, network],
   );
+  const {
+    items: pulls,
+    loading,
+    failed,
+    retry,
+    loadMore,
+  } = usePagedItems(load);
+  useImperativeHandle(nextPageRef, () => loadMore, [loadMore]);
 
   if (!pulls.length && !failed) {
     if (loading) {
@@ -131,4 +125,4 @@ export function PullHistory({
       {!failed && loading ? <Spinner /> : null}
     </YStack>
   );
-}
+});

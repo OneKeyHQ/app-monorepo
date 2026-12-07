@@ -91,6 +91,11 @@ export function usePackTexture(uri: string | undefined, onError?: () => void) {
   const [loaded, setLoaded] = useState<{ source: string; texture: SkImage }>();
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
+  const texture = !uri
+    ? undefined
+    : (cachedTexture ?? (loaded?.source === uri ? loaded.texture : undefined));
+  const renderedTextureRef = useRef(texture);
+  renderedTextureRef.current = texture;
 
   useEffect(() => {
     if (!uri) return;
@@ -101,11 +106,13 @@ export function usePackTexture(uri: string | undefined, onError?: () => void) {
       entry.refs += 1;
       retainedEntry = entry;
       touchCacheEntry(uri, entry);
-      setLoaded((prev) =>
-        prev?.source === uri && prev.texture === entry.texture
-          ? prev
-          : { source: uri, texture: entry.texture },
-      );
+      if (renderedTextureRef.current !== entry.texture) {
+        setLoaded((prev) =>
+          prev?.source === uri && prev.texture === entry.texture
+            ? prev
+            : { source: uri, texture: entry.texture },
+        );
+      }
     };
 
     const existing = textureCache.get(uri);
@@ -132,7 +139,5 @@ export function usePackTexture(uri: string | undefined, onError?: () => void) {
     };
   }, [uri]);
 
-  if (!uri) return undefined;
-  if (cachedTexture) return cachedTexture;
-  return loaded?.source === uri ? loaded.texture : undefined;
+  return texture;
 }

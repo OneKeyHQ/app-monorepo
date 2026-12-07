@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 
 import { View } from 'react-native';
 
@@ -6,7 +6,7 @@ import { Icon, Image } from '@onekeyhq/components';
 
 import { getCardImageFrame } from './cardImageFrame';
 
-export function CroppedCardImage({
+export const CroppedCardImage = memo(function CroppedCardImage({
   uri,
   maxWidth,
   maxHeight,
@@ -19,7 +19,8 @@ export function CroppedCardImage({
   accessibilityLabel?: string;
   onLoad?: () => void;
 }) {
-  const [sourceRatio, setSourceRatio] = useState(1);
+  const [measured, setMeasured] = useState<{ uri: string; ratio: number }>();
+  const sourceRatio = measured?.uri === uri ? measured.ratio : 1;
   const frame = getCardImageFrame(uri, sourceRatio, 1);
   const scale = Math.min(maxWidth / frame.width, maxHeight / frame.height);
   return (
@@ -41,8 +42,12 @@ export function CroppedCardImage({
         contentFit="contain"
         source={{ uri }}
         onLoad={({ source }) => {
-          if (source.width > 0 && source.height > 0)
-            setSourceRatio(source.width / source.height);
+          if (source.width > 0 && source.height > 0) {
+            const ratio = source.width / source.height;
+            setMeasured((prev) =>
+              prev?.uri === uri && prev.ratio === ratio ? prev : { uri, ratio },
+            );
+          }
           onLoad?.();
         }}
         accessibilityLabel={accessibilityLabel}
@@ -51,4 +56,4 @@ export function CroppedCardImage({
       />
     </View>
   );
-}
+});

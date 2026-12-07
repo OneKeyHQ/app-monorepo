@@ -44,6 +44,7 @@ import PackDetails from './PackDetails';
 import { PackOpeningModal } from './PackOpeningModal';
 import { PackShelf } from './PackShelf';
 import { PrizePreview } from './PrizePreview';
+import { PullHistory } from './PullHistory';
 
 import type { IDemoDraw } from './catalog';
 import type { LayoutChangeEvent } from 'react-native';
@@ -1010,83 +1011,91 @@ it('returns from the catalog with a static pack title and opens the selected qua
   expect(screen.queryByText(/再开/)).toBeNull();
 });
 
-it('warms all three pack previews before selection and reuses them on return', async () => {
-  const catalog = [
-    ...packs,
-    { slug: 'third', name: 'Third pack', price: '88' },
-  ];
-  jest.mocked(listPacks).mockResolvedValue(catalog);
-  const metrics = jest
-    .mocked(loadPackMetrics)
-    .mockClear()
-    .mockImplementation(async (slug) => ({
-      tiers: [
-        {
-          name: slug === 'third' ? 'C' : 'S',
-          chance: 100,
-          priceRangeInUsd: { min: '100', max: '100' },
-        },
-      ],
-      offers: [],
-      maxValue: '1.00',
-      firstOffer: '90%',
-      expectedValue: '1.00',
-    }));
-  const preview = jest
-    .mocked(loadContents)
-    .mockClear()
-    .mockImplementation(async (slug) => ({
-      pagination: { total: 1 },
-      collectibles: [
-        {
-          tokenId: slug,
-          name: `Card ${slug}`,
-          tier: 'S',
-          frontImageUrl: `https://example.org/${slug}.jpg`,
-          buybackBaseValueInUsd: '100',
-        },
-      ],
-    }));
-  const props: ComponentProps<typeof GachaDemo> = {
-    route: { key: 'picker', name: EDiscoveryModalRoutes.GachaDemo },
-    navigation: navigation as unknown as ComponentProps<
-      typeof GachaDemo
-    >['navigation'],
-  };
-  const view = render(<GachaDemo {...props} />);
-  await screen.findByText('Card pandora-28');
-  expect(preloadPackCovers).toHaveBeenCalledWith(catalog);
-  expect(metrics.mock.calls.map(([slug]) => slug)).toEqual(
-    catalog.map((item) => item.slug),
-  );
-  expect(
-    preview.mock.calls.map(([slug, , limit, offset, tier]) => [
-      slug,
-      limit,
-      offset,
-      tier,
-    ]),
-  ).toEqual([
-    ['pandora-28', 12, 0, 'S'],
-    ['second', 12, 0, 'S'],
-    ['third', 12, 0, 'C'],
-  ]);
-  expect(Image.preloadImages).toHaveBeenCalledWith([
-    { uri: 'https://example.org/third.jpg', optimize: false },
-  ]);
-  expect(screen.queryByText('Card third')).toBeNull();
-  for (const selectedSlug of ['third', 'second', 'pandora-28']) {
-    view.rerender(
-      <GachaDemo
-        {...props}
-        route={{ ...props.route, params: { selectedSlug } }}
-      />,
+it.each([3, 8])(
+  'bounds preview requests in a catalog of %i packs and reuses them on return',
+  async (count) => {
+    const catalog = [
+      ...packs,
+      { slug: 'third', name: 'Third pack', price: '88' },
+      ...Array.from({ length: count - 3 }, (_, index) => ({
+        slug: `extra-${index}`,
+        name: `Extra ${index}`,
+        price: '99',
+      })),
+    ];
+    jest.mocked(listPacks).mockResolvedValue(catalog);
+    const metrics = jest
+      .mocked(loadPackMetrics)
+      .mockClear()
+      .mockImplementation(async (slug) => ({
+        tiers: [
+          {
+            name: slug === 'third' ? 'C' : 'S',
+            chance: 100,
+            priceRangeInUsd: { min: '100', max: '100' },
+          },
+        ],
+        offers: [],
+        maxValue: '1.00',
+        firstOffer: '90%',
+        expectedValue: '1.00',
+      }));
+    const preview = jest
+      .mocked(loadContents)
+      .mockClear()
+      .mockImplementation(async (slug) => ({
+        pagination: { total: 1 },
+        collectibles: [
+          {
+            tokenId: slug,
+            name: `Card ${slug}`,
+            tier: 'S',
+            frontImageUrl: `https://example.org/${slug}.jpg`,
+            buybackBaseValueInUsd: '100',
+          },
+        ],
+      }));
+    const props: ComponentProps<typeof GachaDemo> = {
+      route: { key: 'picker', name: EDiscoveryModalRoutes.GachaDemo },
+      navigation: navigation as unknown as ComponentProps<
+        typeof GachaDemo
+      >['navigation'],
+    };
+    const view = render(<GachaDemo {...props} />);
+    await screen.findByText('Card pandora-28');
+    expect(preloadPackCovers).toHaveBeenCalledWith(catalog);
+    const initial = count === 3 ? catalog : catalog.slice(0, 2);
+    await waitFor(() => expect(preview).toHaveBeenCalledTimes(initial.length));
+    expect(metrics.mock.calls.map(([slug]) => slug)).toEqual(
+      initial.map(({ slug }) => slug),
     );
-    expect(screen.getByText(`Card ${selectedSlug}`)).toBeTruthy();
-  }
-  expect(metrics).toHaveBeenCalledTimes(3);
-  expect(preview).toHaveBeenCalledTimes(3);
-});
+    expect(
+      preview.mock.calls.map(([slug, , limit, offset, tier]) => [
+        slug,
+        limit,
+        offset,
+        tier,
+      ]),
+    ).toEqual(
+      initial.map(({ slug }) => [slug, 12, 0, slug === 'third' ? 'C' : 'S']),
+    );
+    expect(Image.preloadImages).toHaveBeenCalledWith([
+      { uri: 'https://example.org/second.jpg', optimize: false },
+    ]);
+    expect(screen.queryByText('Card third')).toBeNull();
+    for (const selectedSlug of [catalog.at(-1)!.slug, 'pandora-28']) {
+      view.rerender(
+        <GachaDemo
+          {...props}
+          route={{ ...props.route, params: { selectedSlug } }}
+        />,
+      );
+      await screen.findByText(`Card ${selectedSlug}`);
+    }
+    expect(metrics).toHaveBeenCalledTimes(count === 3 ? 3 : 4);
+    expect(preview).toHaveBeenCalledTimes(count === 3 ? 3 : 4);
+  },
+);
 
 it('filters the gallery by tier before paging and retries without losing earlier cards', async () => {
   const cards = Array.from({ length: 13 }, (_, index) => ({
@@ -1174,6 +1183,41 @@ it('filters the gallery by tier before paging and retries without losing earlier
     [12, 12, 'C'],
     [12, 12, 'C'],
   ]);
+});
+
+it('keeps history rows on a paging error and stops on an empty trailing page', async () => {
+  const request = jest
+    .mocked(loadPullHistory)
+    .mockClear()
+    .mockResolvedValueOnce({
+      pulls: [
+        {
+          tokenId: '1',
+          name: 'First pull',
+          tier: 'C',
+          frontImageUrl: 'https://example.org/first.jpg',
+          buybackBaseValueInUsd: '125',
+        },
+      ],
+      pagination: { hasMore: true },
+    })
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce({ pulls: [], pagination: { hasMore: true } });
+  const next = { current: null as (() => void) | null };
+  render(<PullHistory slug="pack" nextPageRef={next} />);
+  await screen.findByText('First pull');
+  act(() => {
+    next.current?.();
+    next.current?.();
+  });
+  const retry = await screen.findByText('重新加载记录');
+  expect(screen.getByText('First pull')).toBeTruthy();
+  await act(async () => {
+    fireEvent.click(retry);
+  });
+  act(() => next.current?.());
+  expect(request.mock.calls.map(([, , offset]) => offset)).toEqual([0, 1, 1]);
+  expect(screen.queryByText('重新加载记录')).toBeNull();
 });
 
 it('keeps the tabs pinned when the pool switches to a shorter history', async () => {

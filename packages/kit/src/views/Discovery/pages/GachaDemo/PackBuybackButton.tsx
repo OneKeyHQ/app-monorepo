@@ -1,9 +1,8 @@
 import { useCallback, useEffect } from 'react';
 
-import BigNumber from 'bignumber.js';
-
 import { Button, SizableText } from '@onekeyhq/components';
 
+import { formatUsdtAmount } from './formatUsdtAmount';
 import { useLoadable } from './useLoadable';
 
 import type { IRenaissCard, buyback } from './renaissCheckout';
@@ -70,9 +69,7 @@ export function PackBuybackButton({
     );
 
   const available = offer && Date.parse(offer.expiresAt) >= Date.now();
-  const amount = available
-    ? new BigNumber(offer.amountInUsdt).shiftedBy(-18).toFixed()
-    : undefined;
+  const amount = available ? formatUsdtAmount(offer.amountInUsdt) : undefined;
   const quoteStatus = quote === null ? '暂无回购报价' : '获取报价中…';
   return (
     <Button

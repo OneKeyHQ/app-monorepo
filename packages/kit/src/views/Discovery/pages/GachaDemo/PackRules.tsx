@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import type { PropsWithChildren } from 'react';
 
 import {
@@ -69,7 +70,7 @@ function RuleItem({
   );
 }
 
-export function PackRules({
+export const PackRules = memo(function PackRules({
   pack,
   metrics,
 }: {
@@ -200,4 +201,4 @@ export function PackRules({
       </XStack>
     </YStack>
   );
-}
+});

@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useState } from 'react';
+import { memo, useCallback, useImperativeHandle } from 'react';
 import type { Ref } from 'react';
 
 import {
@@ -15,13 +15,14 @@ import { CardTile } from './CardTile';
 import { formatUsdCents, loadContents } from './catalog';
 import { useRenaissNetwork } from './renaissNetwork';
 import { TierBadge } from './TierBadge';
+import { usePagedItems } from './usePagedItems';
 
 import type { loadPackMetrics } from './catalog';
 
 const PAGE_SIZE = 12;
 type ITiers = Awaited<ReturnType<typeof loadPackMetrics>>['tiers'];
 
-export function PrizePreview({
+export const PrizePreview = memo(function PrizePreview({
   slug,
   tier,
   visible = true,
@@ -33,51 +34,43 @@ export function PrizePreview({
   nextPageRef?: Ref<() => void>;
 }) {
   const network = useRenaissNetwork();
-  const [contents, setContents] =
-    useState<Awaited<ReturnType<typeof loadContents>>>();
-  const [offset, setOffset] = useState(0);
-  const [attempt, setAttempt] = useState(0);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    const controller = new AbortController();
-    setFailed(false);
-    void loadContents(slug, controller.signal, PAGE_SIZE, offset, tier, network)
-      .then((page) => {
-        if (controller.signal.aborted) return;
-        if (offset === 0) {
-          void Image.preloadImages(
-            page.collectibles.slice(0, 2).map((card) => ({
-              uri: card.frontImageUrl,
-              optimize: false as const,
-            })),
-          );
-        }
-        setContents((previous) => ({
-          collectibles: [
-            ...(previous?.collectibles ?? []),
-            ...page.collectibles,
-          ],
-          pagination: {
-            total: page.collectibles.length ? page.pagination.total : offset,
-          },
-        }));
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setFailed(true);
-      });
-    return () => controller.abort();
-  }, [slug, tier, offset, attempt, network]);
-
-  const cards = contents?.collectibles ?? [];
-  const more = contents && cards.length < contents.pagination.total;
-  const loading = !failed && (!contents || (more && offset === cards.length));
-  useImperativeHandle(
-    visible ? nextPageRef : undefined,
-    () => () => {
-      if (more && !loading && !failed) setOffset(cards.length);
+  const load = useCallback(
+    async (cursor: number | null, signal: AbortSignal) => {
+      const offset = cursor ?? 0;
+      const { collectibles, pagination } = await loadContents(
+        slug,
+        signal,
+        PAGE_SIZE,
+        offset,
+        tier,
+        network,
+      );
+      if (!signal.aborted && offset === 0 && collectibles.length) {
+        void Image.preloadImages(
+          collectibles.slice(0, 2).map((card) => ({
+            uri: card.frontImageUrl,
+            optimize: false as const,
+          })),
+        );
+      }
+      const end = offset + collectibles.length;
+      return {
+        items: collectibles,
+        next: collectibles.length && end < pagination.total ? end : null,
+      };
     },
-    [cards.length, failed, loading, more],
+    [slug, tier, network],
   );
+  const {
+    items: cards,
+    failed,
+    loading,
+    retry,
+    loadMore,
+  } = usePagedItems(load);
+  useImperativeHandle(visible ? nextPageRef : undefined, () => loadMore, [
+    loadMore,
+  ]);
 
   if (!visible) return null;
   return (
@@ -89,24 +82,20 @@ export function PrizePreview({
       </XStack>
       {loading ? <Spinner /> : null}
       {failed ? (
-        <Button
-          testID="gacha-retry-preview"
-          variant="tertiary"
-          onPress={() => setAttempt((v) => v + 1)}
-        >
+        <Button testID="gacha-retry-preview" variant="tertiary" onPress={retry}>
           重新加载预览
         </Button>
       ) : null}
-      {contents && !cards.length ? (
+      {!loading && !failed && !cards.length ? (
         <SizableText size="$bodyMd" color="$textSubdued">
           暂无卡片
         </SizableText>
       ) : null}
     </YStack>
   );
-}
+});
 
-export function TierSelector({
+export const TierSelector = memo(function TierSelector({
   tiers,
   active,
   onSelect,
@@ -161,4 +150,4 @@ export function TierSelector({
       </XStack>
     </ScrollView>
   );
-}
+});

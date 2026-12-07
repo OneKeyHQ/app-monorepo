@@ -71,7 +71,8 @@ float3 engravedBack(float2 uv, float2 size, float light, float aa) {
   arm = float2(max(arm.x,arm.y),min(arm.x,arm.y));
   float star = 1.-smoothstep(.097-aa,.097+aa,arm.x+3.4*arm.y);
   float facet = .57+.43*smoothstep(-aa,aa,sin(4.*angle)*r);
-  float reflection = exp(-12.*pow(abs(p.x+.40*p.y-.28*light),2.));
+  float reflDist = p.x+.40*p.y-.28*light;
+  float reflection = exp(-12.*reflDist*reflDist);
   float3 foil = mix(float3(.46,.39,.26),float3(.91,.85,.66),reflection);
   return mix(ink,foil,max(.52*frame,max(.82*stamp,star*facet)));
 }
@@ -79,20 +80,23 @@ float3 engravedBack(float2 uv, float2 size, float light, float aa) {
 // Sample one intersection of the viewing ray with the rolled seal.
 // Arc length maps back to the original crimp so its ridges turn with the foil.
 half4 sealSurface(float2 texel, float angle, float bend, float coverage, float aa) {
-  if (coverage <= 0. || texel.y < 0. || texel.y > seam(clamp(texel.x,0.,1.))+aa) return half4(0.);
+  if (coverage <= 0. || texel.y < 0.) return half4(0.);
+  float cutY = seam(clamp(texel.x,0.,1.));
+  if (texel.y > cutY+aa) return half4(0.);
   half4 ink = foilImage.eval(texel*foilSize);
   float facing = cos(angle);
   float3 normal = float3(-.22*sin(angle),-.975*sin(angle),facing);
-  float glint = pow(abs(dot(normal,float3(-.24,-.57,.786))),16.);
+  float g = abs(dot(normal,float3(-.24,-.57,.786)));
+  g *= g; g *= g; g *= g; g *= g;
   float printed = dot(ink.rgb,float3(.25,.56,.19));
-  float3 outer = ink.rgb*(.79+.21*max(facing,0.))+ink.a*glint*.24;
+  float3 outer = ink.rgb*(.79+.21*max(facing,0.))+ink.a*g*.24;
   float3 reflected = reflect(float3(0.,0.,-1.),normal);
   float softbox = smoothstep(-.37,.45,reflected.y);
   float stripLight = exp(-24.*(reflected.y-.65)*(reflected.y-.65));
   float crimp = .032*cos(texel.x*394.)*(1.-smoothstep(.05,.09,texel.y));
   float3 lining = float3(.85,.88,.89)*(ink.a*(.26+.45*softbox+.25*stripLight+crimp)+.18*printed);
   float3 surface = mix(outer,lining,smoothstep(-.08,.08,-facing));
-  float edge = 1.-smoothstep(0.,.003+aa,abs(texel.y-seam(clamp(texel.x,0.,1.))));
+  float edge = 1.-smoothstep(0.,.003+aa,abs(texel.y-cutY));
   surface = mix(ink.rgb,surface+ink.a*edge*float3(.55,.58,.57),bend);
   return half4(surface,ink.a)*coverage;
 }
@@ -146,12 +150,16 @@ float3 particleBackdrop(float2 p, float aspect, float rip, float settle, float c
   float quiet = 1.-.82*smoothstep(.05,.34,p.y/aspect)*settle;
   float2 drift = float2(-.014*ambientTime,.033*ambientTime-.20*cameraY);
   float fine = lightDust(p+drift,8.5,17.+seed,ambientTime);
-  float3 color = float3(16.,20.,28.)/255.+quiet*fine*float3(.35,.38,.43);
-  float paperTone = smoothstep(-.38,.32,p.y/aspect);
-  float3 paper = mix(float3(.910,.941,.898),float3(.984,.991,.980),paperTone);
-  color = mix(color,paper-fine*float3(.20,.23,.26),lightTheme);
-  float glow = smoothstep(2.72,2.98,time)*(1.-smoothstep(3.14,4.42,time));
+  float3 color;
+  if (lightTheme > .5) {
+    float paperTone = smoothstep(-.38,.32,p.y/aspect);
+    float3 paper = mix(float3(.910,.941,.898),float3(.984,.991,.980),paperTone);
+    color = paper-fine*float3(.20,.23,.26);
+  } else {
+    color = float3(16.,20.,28.)/255.+quiet*fine*float3(.35,.38,.43);
+  }
   if (time >= 4.42) return color;
+  float glow = smoothstep(2.72,2.98,time)*(1.-smoothstep(3.14,4.42,time));
 
   // The reveal sends light through suspended dust; only the illuminated area expands.
   float2 v = p-float2(0.,-.125*aspect);
@@ -166,7 +174,8 @@ half4 main(float2 xy) {
   float t = time;
   float2 p = (xy-.5*viewport)/viewport.x;
   float aspect = viewport.y/viewport.x;
-  float entry = 1.-pow(1.-clamp(t/.65,0.,1.),3.);
+  float entryRem = 1.-clamp(t/.65,0.,1.);
+  float entry = 1.-entryRem*entryRem*entryRem;
   float tension = smoothstep(.42,.88,t);
   float rip = smoothstep(.88,1.56,t);
   float release = smoothstep(1.48,1.88,t);
@@ -196,58 +205,61 @@ half4 main(float2 xy) {
     float2 size = cardSize*mix(packedFit,finalFit,hero);
     // Carry the hero into its inspection pose before the result controls arrive.
     size = mix(size,resultFrame.yz/viewport.x,settle);
-    // Lift with the back in view before turning the face toward the camera.
-    float windup = smoothstep(2.23,2.90,t);
-    float revealAngle = (-3.05+.42*windup)*(1.-flip);
-    float angle = revealAngle+flipAngle;
-    float yaw = sin(angle), facing = cos(angle);
-    float bank = .064*sin(3.14159*flip);
-    float2 q = turn(p-center,.038*(1.-hero)+bank+.043*settle);
-    q = projectCard(q,tilt);
+    float2 fromCenter = p-center;
+    if (abs(fromCenter.x) < .75*size.x+.25*size.y+.2 && abs(fromCenter.y) < .75*size.y+.25*size.x+.2) {
+      // Lift with the back in view before turning the face toward the camera.
+      float windup = smoothstep(2.23,2.90,t);
+      float revealAngle = (-3.05+.42*windup)*(1.-flip);
+      float angle = revealAngle+flipAngle;
+      float yaw = sin(angle), facing = cos(angle);
+      float bank = .064*sin(3.14159*flip);
+      float2 q = turn(fromCenter,.038*(1.-hero)+bank+.043*settle);
+      q = projectCard(q,tilt);
 
-    // Project the two vertical edges, then interpolate reciprocal depth between them.
-    // The photo on each side reads left to right even as the nearer edge changes sides.
-    float depth = .5*size.x*yaw*sign(facing)/2.6;
-    float leftScale = 1./(1.-depth), rightScale = 1./(1.+depth);
-    float span = .5*size.x*abs(facing);
-    float left = -span*leftScale, right = span*rightScale;
-    float across = clamp((q.x-left)/max(right-left,.00001),0.,1.);
-    float scale = mix(leftScale,rightScale,across);
-    float2 halfSize = float2(.5*(right-left),.5*size.y*scale);
-    float2 local = q-float2(.5*(left+right),0.);
-    if (abs(local.x) < halfSize.x+.12 && abs(local.y) < halfSize.y+.12) {
-      float2 uv = float2(across*rightScale/scale, q.y/(size.y*scale)+.5);
-      float rim = .0022*abs(yaw);
-      float aa = 1./viewport.x;
-      float radius = min(size.x*cornerRatio,min(halfSize.x,halfSize.y));
-      col *= 1.-.13*softBox(local-float2(.012,.022),halfSize,radius,.036);
-      float edge = softBox(local,halfSize+float2(rim,0.),radius,aa);
-      // The bevel catches light as it turns edge-on, first at one end, then the other.
-      float bevelY = local.y/size.y-mix(-.48,.48,flip);
-      float bevelSheen = abs(yaw)*exp(-16.*bevelY*bevelY);
-      col = mix(col,float3(.48,.50,.51)+.32*bevelSheen,edge);
-      float coverage = softBox(local,halfSize,radius,aa)*smoothstep(0.,aa,right-left);
-      if (coverage > 0.) {
-        // A narrow light source travels further across the foil than the card itself turns.
-        float2 lightTilt = clamp(tilt*mix(1.,2.8,inspecting),-1.,1.);
-        if (facing < 0.) {
-          float3 reverse;
-          if (backSize.x > 0.) {
-            float backFit = min(size.x/backSize.x,size.y/backSize.y);
-            float2 coord = (uv-.5)*size/backFit+.5*backSize;
-            half4 photo = half4(0.);
-            if (coord.x >= 0. && coord.y >= 0. && coord.x < backSize.x && coord.y < backSize.y)
-              photo = backImage.eval(backOrigin+coord);
-            photo = finishCard(photo,float2(1.-uv.x,uv.y),lightTilt*inspecting);
-            reverse = float3(.075,.083,.085)*(1.-photo.a)+photo.rgb;
+      // Project the two vertical edges, then interpolate reciprocal depth between them.
+      // The photo on each side reads left to right even as the nearer edge changes sides.
+      float depth = .5*size.x*yaw*sign(facing)/2.6;
+      float leftScale = 1./(1.-depth), rightScale = 1./(1.+depth);
+      float span = .5*size.x*abs(facing);
+      float left = -span*leftScale, right = span*rightScale;
+      float across = clamp((q.x-left)/max(right-left,.00001),0.,1.);
+      float scale = mix(leftScale,rightScale,across);
+      float2 halfSize = float2(.5*(right-left),.5*size.y*scale);
+      float2 local = q-float2(.5*(left+right),0.);
+      if (abs(local.x) < halfSize.x+.12 && abs(local.y) < halfSize.y+.12) {
+        float2 uv = float2(across*rightScale/scale, q.y/(size.y*scale)+.5);
+        float rim = .0022*abs(yaw);
+        float aa = 1./viewport.x;
+        float radius = min(size.x*cornerRatio,min(halfSize.x,halfSize.y));
+        col *= 1.-.13*softBox(local-float2(.012,.022),halfSize,radius,.036);
+        float edge = softBox(local,halfSize+float2(rim,0.),radius,aa);
+        // The bevel catches light as it turns edge-on, first at one end, then the other.
+        float bevelY = local.y/size.y-mix(-.48,.48,flip);
+        float bevelSheen = abs(yaw)*exp(-16.*bevelY*bevelY);
+        col = mix(col,float3(.48,.50,.51)+.32*bevelSheen,edge);
+        float coverage = softBox(local,halfSize,radius,aa)*smoothstep(0.,aa,right-left);
+        if (coverage > 0.) {
+          // A narrow light source travels further across the foil than the card itself turns.
+          float2 lightTilt = clamp(tilt*mix(1.,2.8,inspecting),-1.,1.);
+          if (facing < 0.) {
+            float3 reverse;
+            if (backSize.x > 0.) {
+              float backFit = min(size.x/backSize.x,size.y/backSize.y);
+              float2 coord = (uv-.5)*size/backFit+.5*backSize;
+              half4 photo = half4(0.);
+              if (coord.x >= 0. && coord.y >= 0. && coord.x < backSize.x && coord.y < backSize.y)
+                photo = backImage.eval(backOrigin+coord);
+              photo = finishCard(photo,float2(1.-uv.x,uv.y),lightTilt*inspecting);
+              reverse = float3(.075,.083,.085)*(1.-photo.a)+photo.rgb;
+            } else {
+              float printAA = min(.022,aa/max(right-left,.001)*size.x/min(size.x,size.y));
+              reverse = engravedBack(uv,size,yaw+lightTilt.x,printAA);
+            }
+            col = mix(col,reverse,coverage);
           } else {
-            float printAA = min(.022,aa/max(right-left,.001)*size.x/min(size.x,size.y));
-            reverse = engravedBack(uv,size,yaw+lightTilt.x,printAA);
+            half4 face = finishCard(prizeImage.eval(cardOrigin+uv*cardSize),uv,float2(.66*yaw,.10*yaw)*(1.-settle)+lightTilt);
+            col = col*(1.-face.a*coverage)+face.rgb*coverage;
           }
-          col = mix(col,reverse,coverage);
-        } else {
-          half4 face = finishCard(prizeImage.eval(cardOrigin+uv*cardSize),uv,float2(.66*yaw,.10*yaw)*(1.-settle)+lightTilt);
-          col = col*(1.-face.a*coverage)+face.rgb*coverage;
         }
       }
     }
@@ -274,7 +286,7 @@ half4 main(float2 xy) {
         half4 body = foilImage.eval(uv*foilSize);
         float sweep = uv.x+.24*uv.y-mix(-.27,1.35,entry);
         float luminance = dot(body.rgb,float3(.25,.56,.19));
-        float spec = exp(-8.*sweep*sweep*12.)*(.12+.29*luminance)*(1.-tension);
+        float spec = exp(-96.*sweep*sweep)*(.12+.29*luminance)*(1.-tension);
         float3 wrapper = body.rgb*(.88+.12*entry)+body.a*spec;
         col = col*(1.-body.a)+wrapper;
       }
@@ -298,11 +310,9 @@ half4 main(float2 xy) {
         float bodyCut = seam(clamp(bodyUV.x,0.,1.));
         half4 body = foilImage.eval(bodyUV*foilSize)*smoothstep(-aa,aa,bodyUV.y-bodyCut);
 
-        float sweep = uv.x+.24*uv.y-mix(-.27,1.35,entry);
-        float luminance = dot(body.rgb,float3(.25,.56,.19));
-        float spec = exp(-8.*sweep*sweep*12.)*(.12+.29*luminance)*(1.-tension);
         float crease = sin((x-tip)*62.+(uv.y-cut)*23.)*strain*.14;
-        float3 wrapper = body.rgb*(.88+.12*entry+crease)+body.a*spec;
+        // For t > .88 entry and tension are both 1, so the entry specular sweep is 0.
+        float3 wrapper = body.rgb*(1.+crease);
         // A soft shadow under the raised seal grounds it against the front wall.
         float shadowY = cut+.015*freed;
         float penumbra = .009+.018*freed;

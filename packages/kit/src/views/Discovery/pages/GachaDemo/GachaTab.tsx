@@ -1,6 +1,8 @@
+import { memo } from 'react';
+
 import { SizableText, XStack } from '@onekeyhq/components';
 
-export function GachaTab({
+export const GachaTab = memo(function GachaTab({
   label,
   selected,
   testID,
@@ -30,4 +32,4 @@ export function GachaTab({
       </SizableText>
     </XStack>
   );
-}
+});

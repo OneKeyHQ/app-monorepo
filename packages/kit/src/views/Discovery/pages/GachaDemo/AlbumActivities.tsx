@@ -1,6 +1,5 @@
-import { useCallback } from 'react';
+import { memo, useCallback, useMemo } from 'react';
 
-import BigNumber from 'bignumber.js';
 import { z } from 'zod';
 
 import {
@@ -17,9 +16,10 @@ import { formatDateFns } from '@onekeyhq/shared/src/utils/dateUtils';
 
 import { AlbumLoading } from './AlbumLoading';
 import { CroppedCardImage } from './CroppedCardImage';
+import { formatUsdtAmount } from './formatUsdtAmount';
 import { networks, proxyUrl, renaiss } from './renaissNetwork';
 import { UsdtAmount } from './UsdtAmount';
-import { useAlbumPages } from './useAlbumPages';
+import { usePagedItems } from './usePagedItems';
 
 import type { IRenaissNetwork } from './renaissNetwork';
 
@@ -50,6 +50,7 @@ const labels: Record<(typeof types)[number], string> = {
   'redeem-dispatch': '兑换已发货',
 };
 
+const ACTIVITY_TYPES_PARAM = types.join(',');
 const units = z.string().regex(/^\d+$/);
 const activityPage = z.object({
   nextCursor: units.nullable(),
@@ -83,11 +84,16 @@ const activityPage = z.object({
   ),
 });
 
-function ActivityRow({
+type IActivity = z.infer<typeof activityPage>['activities'][number];
+
+const extractActivityKey = (item: IActivity, index: number) =>
+  `${item.txHash}-${item.type}-${index}`;
+
+const ActivityRow = memo(function ActivityRow({
   activity,
   network,
 }: {
-  activity: z.infer<typeof activityPage>['activities'][number];
+  activity: IActivity;
   network: IRenaissNetwork;
 }) {
   const cards = activity.collectibles;
@@ -129,7 +135,7 @@ function ActivityRow({
             金额
           </SizableText>
           <UsdtAmount
-            amount={new BigNumber(amount).shiftedBy(-18).toFormat()}
+            amount={formatUsdtAmount(amount, { grouped: true })}
             size="$bodyMdMedium"
           />
         </XStack>
@@ -144,9 +150,9 @@ function ActivityRow({
       </XStack>
     </YStack>
   );
-}
+});
 
-export function AlbumActivities({
+export const AlbumActivities = memo(function AlbumActivities({
   active,
   owner,
   network,
@@ -165,7 +171,7 @@ export function AlbumActivities({
           params: {
             cursor: cursor ?? undefined,
             limit: 20,
-            types: types.join(','),
+            types: ACTIVITY_TYPES_PARAM,
           },
         },
       );
@@ -174,7 +180,17 @@ export function AlbumActivities({
     },
     [owner, network],
   );
-  const { items, loading, failed, retry, loadMore } = useAlbumPages(load);
+  const { items, loading, failed, retry, loadMore } = usePagedItems(load);
+  const renderItem = useCallback(
+    ({ item }: { item: IActivity }) => (
+      <ActivityRow activity={item} network={network} />
+    ),
+    [network],
+  );
+  const listContentStyle = useMemo(
+    () => ({ px: '$5' as const, pb: bottom + 16 }),
+    [bottom],
+  );
   const retryButton = (
     <Button testID="gacha-retry-activities" onPress={retry}>
       重新加载活动
@@ -198,14 +214,12 @@ export function AlbumActivities({
     <ListView
       data={items}
       estimatedItemSize={184}
-      contentContainerStyle={{ px: '$5', pb: bottom + 16 }}
-      keyExtractor={(item, index) => `${item.txHash}-${item.type}-${index}`}
-      renderItem={({ item }) => (
-        <ActivityRow activity={item} network={network} />
-      )}
+      contentContainerStyle={listContentStyle}
+      keyExtractor={extractActivityKey}
+      renderItem={renderItem}
       onEndReached={active ? loadMore : undefined}
       onEndReachedThreshold={0.4}
       ListFooterComponent={failed ? retryButton : footer}
     />
   );
-}
+});

@@ -1,8 +1,10 @@
+import { memo } from 'react';
+
 import Svg, { Defs, Ellipse, RadialGradient, Stop } from 'react-native-svg';
 
 import { Stack } from '@onekeyhq/components';
 
-export function PackShelfBackdrop() {
+export const PackShelfBackdrop = memo(function PackShelfBackdrop() {
   return (
     <Stack position="absolute" inset={0} pointerEvents="none" aria-hidden>
       <Svg
@@ -50,4 +52,4 @@ export function PackShelfBackdrop() {
       </Svg>
     </Stack>
   );
-}
+});

@@ -1,3 +1,5 @@
+import { memo } from 'react';
+
 import {
   IconButton,
   NumberSizeableText,
@@ -44,7 +46,7 @@ function QuantityButton({
   );
 }
 
-export function PackQuantitySelector({
+export const PackQuantitySelector = memo(function PackQuantitySelector({
   balance,
   quantity,
   disabled,
@@ -129,4 +131,4 @@ export function PackQuantitySelector({
       </XStack>
     </XStack>
   );
-}
+});

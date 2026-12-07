@@ -1,7 +1,6 @@
-import { useEffect } from 'react';
+import { memo, useCallback, useEffect, useMemo } from 'react';
 import type { ReactNode } from 'react';
 
-import BigNumber from 'bignumber.js';
 import { StyleSheet } from 'react-native';
 import Animated, {
   useAnimatedStyle,
@@ -24,12 +23,13 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IGachaDemoPack } from '@onekeyhq/shared/src/routes';
 
 import { formatUsdCents } from './catalog';
+import { formatUsdtAmount } from './formatUsdtAmount';
 import { TierBadge } from './TierBadge';
 import { UsdtAmount } from './UsdtAmount';
 
 import type { IDemoDraw } from './catalog';
 
-export function PackResultOverlay({
+export const PackResultOverlay = memo(function PackResultOverlay({
   pack,
   card,
   saleAmount,
@@ -69,14 +69,28 @@ export function PackResultOverlay({
       duration: reduced ? 0 : 220,
     });
   }, [hasResult, opacity, reduced]);
+  const containerPadding = useMemo(
+    () => ({ paddingTop: top + 4, paddingBottom: bottom + 8 }),
+    [top, bottom],
+  );
+  const handleShare = useCallback(
+    () => shareText(`${pack.name} · ${card.name}`),
+    [shareText, pack.name, card.name],
+  );
+  const handleCardSlotLayout = useCallback(
+    ({
+      nativeEvent: {
+        layout: { y, height: slotHeight },
+      },
+    }: {
+      nativeEvent: { layout: { y: number; height: number } };
+    }) => onCardSlotLayout({ y, height: slotHeight }),
+    [onCardSlotLayout],
+  );
 
   return (
     <Animated.View
-      style={[
-        StyleSheet.absoluteFill,
-        { paddingTop: top + 4, paddingBottom: bottom + 8 },
-        animatedStyle,
-      ]}
+      style={[StyleSheet.absoluteFill, containerPadding, animatedStyle]}
       collapsable={platformEnv.isNativeAndroid ? false : undefined}
       pointerEvents={hasResult ? 'box-none' : 'none'}
       accessibilityElementsHidden={!hasResult}
@@ -91,7 +105,7 @@ export function PackResultOverlay({
             testID="gacha-result-share"
             icon="ShareOutline"
             accessibilityLabel="分享卡片"
-            onPress={() => shareText(`${pack.name} · ${card.name}`)}
+            onPress={handleShare}
           />
         </GlassButtonCapsule>
       </XStack>
@@ -111,11 +125,7 @@ export function PackResultOverlay({
         flex={1}
         minHeight={0}
         pointerEvents="box-none"
-        onLayout={({
-          nativeEvent: {
-            layout: { y, height: slotHeight },
-          },
-        }) => onCardSlotLayout({ y, height: slotHeight })}
+        onLayout={handleCardSlotLayout}
       >
         {canFlip ? (
           <Stack position="absolute" bottom="$1" right="$5">
@@ -151,7 +161,7 @@ export function PackResultOverlay({
           iconSize="md"
           amount={
             saleAmount !== undefined
-              ? new BigNumber(saleAmount).shiftedBy(-18).toFixed()
+              ? formatUsdtAmount(saleAmount)
               : formatUsdCents(card.buybackBaseValueInUsd, {
                   trimTrailingZeros: true,
                 })
@@ -163,4 +173,4 @@ export function PackResultOverlay({
       </Stack>
     </Animated.View>
   );
-}
+});

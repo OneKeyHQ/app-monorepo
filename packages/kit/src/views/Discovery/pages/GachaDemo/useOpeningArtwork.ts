@@ -10,6 +10,7 @@ import { getPackArtwork } from './PackArtwork';
 import { useRenaissNetwork } from './renaissNetwork';
 import { preloadPackTextures, usePackTexture } from './usePackTexture';
 
+import type { IDemoDraw } from './catalog';
 import type { SkRuntimeEffect } from '@shopify/react-native-skia';
 
 let cachedOpeningSource: string | undefined;
@@ -35,70 +36,50 @@ export function useOpeningArtwork(
   tokenId: string | undefined,
   enabled: boolean,
   onError: () => void,
-  preloadCardUrls?: (string | undefined)[],
-  preloadTokenIds?: string[],
+  cards?: readonly Pick<IDemoDraw['card'], 'tokenId' | 'frontImageUrl'>[],
+  index = 0,
 ) {
   const network = useRenaissNetwork();
   const effect = useMemo(
     () => (enabled ? getOpeningEffect() : null),
     [enabled],
   );
-  const foil = usePackTexture(
-    enabled ? Image.resolveAssetSource(getPackArtwork(slug))?.uri : undefined,
-    onError,
+  const foilUri = useMemo(
+    () =>
+      enabled ? Image.resolveAssetSource(getPackArtwork(slug))?.uri : undefined,
+    [enabled, slug],
   );
-  useEffect(() => {
-    if (!enabled || !preloadCardUrls?.length) return;
-    preloadPackTextures(preloadCardUrls);
-  }, [enabled, preloadCardUrls]);
-  useEffect(() => {
-    if (!enabled || !preloadTokenIds?.length) return;
-    const controller = new AbortController();
-    for (const id of preloadTokenIds) {
-      if (id && id !== tokenId) {
-        const cached = peekCardDetails?.(id, network);
-        if (cached) {
-          if (cached.backImageUrl) preloadPackTextures([cached.backImageUrl]);
-        } else {
-          void loadCardDetails(id, controller.signal, network)
-            .then(({ backImageUrl }) => {
-              if (!controller.signal.aborted && backImageUrl) {
-                preloadPackTextures([backImageUrl]);
-              }
-            })
-            .catch(() => {
-              // Optional reverse prefetch; foreground card loads on demand if needed.
-            });
-        }
-      }
-    }
-    return () => controller.abort();
-  }, [enabled, preloadTokenIds, tokenId, network]);
-
-  const cachedDetails =
-    enabled && tokenId ? peekCardDetails?.(tokenId, network) : undefined;
+  const foil = usePackTexture(foilUri, onError);
+  const cachedDetails = useMemo(
+    () => (enabled && tokenId ? peekCardDetails(tokenId, network) : undefined),
+    [enabled, tokenId, network],
+  );
   const [backEntry, setBackEntry] = useState<{
     tokenId: string;
-    url?: string | null;
+    backImageUrl?: string | null;
   }>();
   useEffect(() => {
     if (!enabled || !tokenId || cachedDetails) return;
     const controller = new AbortController();
     void loadCardDetails(tokenId, controller.signal, network)
       .then(({ backImageUrl }) => {
-        if (!controller.signal.aborted)
-          setBackEntry({ tokenId, url: backImageUrl });
+        if (!controller.signal.aborted) {
+          // A late response must not replace the printed back during the reveal.
+          setBackEntry((previous) =>
+            previous?.tokenId === tokenId && previous.backImageUrl === undefined
+              ? previous
+              : { tokenId, backImageUrl },
+          );
+        }
       })
       .catch(() => {
         if (!controller.signal.aborted) setBackEntry({ tokenId });
       });
     return () => controller.abort();
   }, [cachedDetails, enabled, tokenId, network]);
-  const hasBackOverride = Boolean(tokenId) && backEntry?.tokenId === tokenId;
-  const hasBackRecord = hasBackOverride || Boolean(cachedDetails);
-  let backUrl: string | null | undefined;
-  if (hasBackOverride) backUrl = backEntry?.url;
-  else if (cachedDetails) backUrl = cachedDetails.backImageUrl;
+  const backDetails =
+    backEntry && backEntry.tokenId === tokenId ? backEntry : cachedDetails;
+  const backUrl = backDetails?.backImageUrl;
   // A failed or stalled optional texture settles on the printed back before playback.
   const selectPrintedBack = useCallback(() => {
     if (tokenId) setBackEntry({ tokenId });
@@ -107,12 +88,35 @@ export function useOpeningArtwork(
     enabled ? (backUrl ?? undefined) : undefined,
     selectPrintedBack,
   );
-  useEffect(() => {
-    if (!enabled || !tokenId || !backUrl || back) return;
-    const timer = setTimeout(() => setBackEntry({ tokenId }), 2000);
-    return () => clearTimeout(timer);
-  }, [enabled, tokenId, backUrl, back]);
-  const backReady = !tokenId || (hasBackRecord && (!backUrl || Boolean(back)));
+  const backReady =
+    !tokenId || (Boolean(backDetails) && (!backUrl || Boolean(back)));
   const prize = usePackTexture(enabled ? cardUrl : undefined, onError);
-  return { effect, foil, prize, back, backReady, cardUrl, backUrl };
+  useEffect(() => {
+    if (!enabled || backReady) return;
+    // One budget covers both the details request and the optional reverse texture.
+    const timer = setTimeout(selectPrintedBack, 2000);
+    return () => clearTimeout(timer);
+  }, [enabled, backReady, selectPrintedBack]);
+
+  useEffect(() => {
+    if (!enabled || !cards || !prize || !backReady) return;
+    const controller = new AbortController();
+    [cards[index + 1], cards[index - 1]].forEach((neighbor) => {
+      if (!neighbor) return;
+      preloadPackTextures([neighbor.frontImageUrl]);
+      void loadCardDetails(neighbor.tokenId, controller.signal, network)
+        .then(({ backImageUrl }) => {
+          if (!controller.signal.aborted && backImageUrl)
+            preloadPackTextures([backImageUrl]);
+        })
+        .catch(() => {
+          // A failed prefetch is retried when that card becomes active.
+        });
+    });
+    return () => controller.abort();
+  }, [enabled, cards, index, prize, backReady, network]);
+  return useMemo(
+    () => ({ effect, foil, prize, back, backReady, cardUrl, backUrl }),
+    [effect, foil, prize, back, backReady, cardUrl, backUrl],
+  );
 }

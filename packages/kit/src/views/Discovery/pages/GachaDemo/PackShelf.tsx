@@ -78,52 +78,58 @@ export function PackShelf({
     });
   }, [reduceMotion, selectedIndex, stride]);
 
-  const styles = useMemo(
-    () =>
-      packs.map((_, index) => {
-        const range = {
-          inputRange: [
-            (index - 1) * stride,
-            index * stride,
-            (index + 1) * stride,
-          ],
-          extrapolate: 'clamp' as const,
-        };
-        return {
-          flex: 1,
-          opacity: offset.interpolate({
-            ...range,
-            outputRange: [0.55, 1, 0.55],
-          }),
-          transform: [
-            {
-              translateY: Animated.add(
-                offset.interpolate({
-                  ...range,
-                  outputRange: [artHeight * 0.04, 0, artHeight * 0.04],
-                }),
-                Animated.multiply(
-                  Animated.multiply(floatPhase, -14),
-                  offset.interpolate({ ...range, outputRange: [0, 1, 0] }),
-                ),
+  const styles = useMemo(() => {
+    const floatLift = Animated.multiply(floatPhase, -14);
+    return packs.map((_, index) => {
+      const range = {
+        inputRange: [
+          (index - 1) * stride,
+          index * stride,
+          (index + 1) * stride,
+        ],
+        extrapolate: 'clamp' as const,
+      };
+      return {
+        flex: 1,
+        opacity: offset.interpolate({
+          ...range,
+          outputRange: [0.55, 1, 0.55],
+        }),
+        transform: [
+          {
+            translateY: Animated.add(
+              offset.interpolate({
+                ...range,
+                outputRange: [artHeight * 0.04, 0, artHeight * 0.04],
+              }),
+              Animated.multiply(
+                floatLift,
+                offset.interpolate({ ...range, outputRange: [0, 1, 0] }),
               ),
-            },
-            {
-              scale: offset.interpolate({
-                ...range,
-                outputRange: [0.72, 1, 0.72],
-              }),
-            },
-            {
-              rotate: offset.interpolate({
-                ...range,
-                outputRange: ['6deg', '0deg', '-6deg'],
-              }),
-            },
-          ],
-        };
-      }),
-    [artHeight, floatPhase, offset, packs, stride],
+            ),
+          },
+          {
+            scale: offset.interpolate({
+              ...range,
+              outputRange: [0.72, 1, 0.72],
+            }),
+          },
+          {
+            rotate: offset.interpolate({
+              ...range,
+              outputRange: ['6deg', '0deg', '-6deg'],
+            }),
+          },
+        ],
+      };
+    });
+  }, [artHeight, floatPhase, offset, packs, stride]);
+  const contentContainerStyle = useMemo(
+    () => ({
+      paddingHorizontal: (width - stride) / 2,
+      paddingTop: 8,
+    }),
+    [width, stride],
   );
 
   return (
@@ -138,10 +144,7 @@ export function PackShelf({
         decelerationRate="fast"
         disableIntervalMomentum
         snapToInterval={stride}
-        contentContainerStyle={{
-          paddingHorizontal: (width - stride) / 2,
-          paddingTop: 8,
-        }}
+        contentContainerStyle={contentContainerStyle}
         scrollEventThrottle={16}
         onScroll={onScroll}
         onScrollBeginDrag={() => {

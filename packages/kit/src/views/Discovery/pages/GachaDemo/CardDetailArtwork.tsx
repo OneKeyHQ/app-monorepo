@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { memo, useCallback, useMemo, useState } from 'react';
 
 import { Modal, StyleSheet, View, useWindowDimensions } from 'react-native';
 import {
@@ -28,8 +28,13 @@ import { CroppedCardImage } from './CroppedCardImage';
 import type { SharedValue } from 'react-native-reanimated';
 
 const cardPerspective = 1200;
+const faceLayoutStyle = {
+  alignItems: 'center',
+  justifyContent: 'center',
+} as const;
+const flexOneStyle = { flex: 1 } as const;
 
-function CardFace({
+const CardFace = memo(function CardFace({
   uri,
   back = false,
   angle,
@@ -59,11 +64,7 @@ function CardFace({
   });
   return (
     <Animated.View
-      style={[
-        StyleSheet.absoluteFill,
-        { alignItems: 'center', justifyContent: 'center' },
-        style,
-      ]}
+      style={[StyleSheet.absoluteFill, faceLayoutStyle, style]}
       pointerEvents="none"
     >
       <CroppedCardImage
@@ -75,7 +76,7 @@ function CardFace({
       />
     </Animated.View>
   );
-}
+});
 
 export function CardDetailArtwork({
   front,
@@ -131,6 +132,13 @@ export function CardDetailArtwork({
     [angle, origin, width, canFlip, reduced],
   );
 
+  const handleBackLoad = useCallback(
+    () => setLoadedBack(back ?? undefined),
+    [back],
+  );
+  const handleToggleLarge = useCallback(() => setLarge((v) => !v), []);
+  const handleCloseLarge = useCallback(() => setLarge(false), []);
+
   const artwork = (
     <YStack gap="$1">
       <View
@@ -170,7 +178,7 @@ export function CardDetailArtwork({
                 reduced={reduced}
                 maxHeight={photoHeight}
                 maxWidth={photoWidth}
-                onLoad={() => setLoadedBack(back)}
+                onLoad={handleBackLoad}
               />
             ) : null}
           </Stack>
@@ -183,7 +191,7 @@ export function CardDetailArtwork({
           variant="tertiary"
           icon={large ? 'ZoomOutOutline' : 'ZoomInOutline'}
           accessibilityLabel={large ? '退出全屏' : '放大卡片'}
-          onPress={() => setLarge((v) => !v)}
+          onPress={handleToggleLarge}
         />
       </View>
       {canFlip ? (
@@ -237,9 +245,9 @@ export function CardDetailArtwork({
         animationType={reduced ? 'none' : 'fade'}
         statusBarTranslucent
         navigationBarTranslucent
-        onRequestClose={() => setLarge(false)}
+        onRequestClose={handleCloseLarge}
       >
-        <GestureHandlerRootView style={{ flex: 1 }}>
+        <GestureHandlerRootView style={flexOneStyle}>
           <YStack
             flex={1}
             bg="$bgApp"

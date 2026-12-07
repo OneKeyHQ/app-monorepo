@@ -1,3 +1,5 @@
+import { memo } from 'react';
+
 import { Image as NativeImage } from 'react-native';
 
 import { Image } from '@onekeyhq/components';
@@ -20,8 +22,9 @@ export function getPackArtwork(slug: string) {
 
 export function preloadPackCovers(packs: IGachaDemoPack[]) {
   // Metro serves bundled artwork over HTTP in development.
-  const sources = packs.flatMap(({ slug }) => {
-    const uri = NativeImage.resolveAssetSource(getPackArtwork(slug))?.uri;
+  const assets = new Set(packs.map(({ slug }) => getPackArtwork(slug)));
+  const sources = Array.from(assets).flatMap((asset) => {
+    const uri = NativeImage.resolveAssetSource(asset)?.uri;
     return uri && /^https?:\/\//.test(uri)
       ? [{ uri, optimize: false as const }]
       : [];
@@ -29,7 +32,7 @@ export function preloadPackCovers(packs: IGachaDemoPack[]) {
   void Image.preloadImages(sources);
 }
 
-export function PackArtwork({
+export const PackArtwork = memo(function PackArtwork({
   pack,
   fill,
 }: {
@@ -45,4 +48,4 @@ export function PackArtwork({
       contentFit="contain"
     />
   );
-}
+});

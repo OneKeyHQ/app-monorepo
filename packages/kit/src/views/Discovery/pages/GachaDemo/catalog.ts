@@ -4,11 +4,13 @@ import { z } from 'zod';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import type { IGachaDemoPack } from '@onekeyhq/shared/src/routes';
 
+import { formatUsdtAmount } from './formatUsdtAmount';
 import { proxyUrl, renaiss } from './renaissNetwork';
 
 import type { IRenaissNetwork } from './renaissNetwork';
 
 const DEMO_PACK_LIMIT = 3;
+const usdCents = z.string().regex(/^\d+$/);
 const mediaUrl = z.string().url().startsWith('https://');
 const displayName = z
   .string()
@@ -23,7 +25,7 @@ const cardSchema = z.object({
   name: displayName,
   tier: z.string(),
   frontImageUrl: mediaUrl,
-  buybackBaseValueInUsd: z.string().regex(/^\d+$/),
+  buybackBaseValueInUsd: usdCents,
 });
 const packSchema = z
   .object({
@@ -32,7 +34,7 @@ const packSchema = z
     slug: z.string().min(1),
     name: displayName,
     stage: z.string(),
-    priceInUsdt: z.string().regex(/^\d+$/),
+    priceInUsdt: usdCents,
   })
   .transform((item) => ({
     id: item.id,
@@ -40,8 +42,13 @@ const packSchema = z
     slug: item.slug,
     name: item.name,
     active: item.stage === 'active',
-    price: new BigNumber(item.priceInUsdt).shiftedBy(-18).toFixed(),
+    price: formatUsdtAmount(item.priceInUsdt),
   }));
+
+const packPageSchema = z.object({
+  cardPacks: z.array(packSchema),
+  pagination: z.object({ hasMore: z.boolean() }),
+});
 
 const contentsSchema = z.object({
   collectibles: z.array(cardSchema),
@@ -57,10 +64,6 @@ export async function listPacks(
   network: IRenaissNetwork = 'testnet',
 ) {
   const packs = new Map<string, IGachaDemoPack>();
-  const pageSchema = z.object({
-    cardPacks: z.array(packSchema),
-    pagination: z.object({ hasMore: z.boolean() }),
-  });
   let offset = 0;
   for (;;) {
     const { data } = await renaiss.get<unknown>(
@@ -71,7 +74,7 @@ export async function listPacks(
         params: { limit: 50, offset },
       },
     );
-    const page = pageSchema.parse(data);
+    const page = packPageSchema.parse(data);
     for (const pack of page.cardPacks) {
       if (pack.active) packs.set(pack.slug, pack);
     }
@@ -85,7 +88,6 @@ export async function listPacks(
     .slice(0, network === 'testnet' ? DEMO_PACK_LIMIT : undefined);
 }
 
-const usdCents = z.string().regex(/^\d+$/);
 const packMetricsSchema = z.object({
   cardPack: z.object({
     packType: z.string(),
