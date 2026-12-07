@@ -1,51 +1,89 @@
-import { memo } from 'react';
+import { memo, useState } from 'react';
 
-import { Image, SizableText, YStack } from '@onekeyhq/components';
+import { Image, SizableText, XStack, YStack } from '@onekeyhq/components';
 
 import { showCardDetails } from './CardDetails';
 import { formatUsdCents } from './catalog';
+import { UsdtAmount } from './UsdtAmount';
 
 import type { IDemoDraw } from './catalog';
 
 export const CardTile = memo(function CardTile({
   card,
-  inGrid = false,
+  width = '100%',
+  onPress,
+  status,
 }: {
   card: IDemoDraw['card'];
-  inGrid?: boolean;
+  width?: `${number}%`;
+  onPress?: () => void;
+  status?: string;
 }) {
+  const [portraitScanUri, setPortraitScanUri] = useState<string>();
   return (
     <YStack
       testID={`gacha-card-${card.tokenId}`}
       accessible
       accessibilityRole="button"
       accessibilityLabel={`查看 ${card.name} 详情`}
-      onPress={() => showCardDetails(card)}
+      onPress={onPress ?? (() => showCardDetails(card))}
       pressStyle={{ opacity: 0.8 }}
-      width={inGrid ? '48.5%' : '100%'}
-      borderRadius={inGrid ? '$5' : '$3'}
+      width={width}
+      borderRadius="$5"
       overflow="hidden"
       bg="$bg"
       $theme-dark={{ bg: '$bgSubdued' }}
     >
-      <Image
-        width="100%"
-        aspectRatio={0.94}
-        source={card.frontImageUrl}
-        contentFit="contain"
-        accessibilityLabel={card.name}
-      />
+      <YStack width="100%" aspectRatio={1} bg="#151515" jc="center">
+        <Image
+          width="100%"
+          height={portraitScanUri === card.frontImageUrl ? '80%' : '100%'}
+          source={{ uri: card.frontImageUrl }}
+          contentFit="contain"
+          accessibilityLabel={card.name}
+          onLoad={({ source }) => {
+            // Square studio renders already include space around the card.
+            if (source.width > 0 && source.height > source.width)
+              setPortraitScanUri(card.frontImageUrl);
+          }}
+        />
+      </YStack>
       <YStack flex={1} jc="space-between" p="$3" gap="$2">
-        <SizableText size="$bodyMdMedium" numberOfLines={2}>
+        <SizableText size="$bodyMdMedium" numberOfLines={1}>
           {card.name}
         </SizableText>
         <YStack>
-          <SizableText size="$bodyXs" color="$textSubdued">
-            回购基准值
-          </SizableText>
-          <SizableText size="$headingMd">
-            {formatUsdCents(card.buybackBaseValueInUsd)}
-          </SizableText>
+          <XStack height="$4" ai="center" jc="space-between" columnGap="$1">
+            {card.buybackBaseValueInUsd ? (
+              <SizableText
+                size="$bodyXs"
+                color="$textSubdued"
+                numberOfLines={1}
+                flexShrink={1}
+              >
+                回购基准值
+              </SizableText>
+            ) : null}
+            {status ? (
+              <SizableText
+                size="$bodyXs"
+                color="$textSubdued"
+                numberOfLines={1}
+                flexShrink={1}
+              >
+                {status}
+              </SizableText>
+            ) : null}
+          </XStack>
+          <YStack height="$6" jc="center">
+            {card.buybackBaseValueInUsd ? (
+              <UsdtAmount
+                size="$headingMd"
+                numberOfLines={1}
+                amount={formatUsdCents(card.buybackBaseValueInUsd)}
+              />
+            ) : null}
+          </YStack>
         </YStack>
       </YStack>
     </YStack>

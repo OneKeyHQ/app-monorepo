@@ -2370,6 +2370,15 @@ const BaseDevSettingsSection = () => {
                         <Switch size={ESwitchSize.small} />
                       </SectionFieldItem>
 
+                      <SectionFieldItem
+                        icon="GlobusOutline"
+                        name="renaissUseMainnet"
+                        title="Renaiss Mainnet"
+                        subtitle="Off: BNB Testnet (97). On: BNB Smart Chain (56), real USDT."
+                      >
+                        <Switch size={ESwitchSize.small} />
+                      </SectionFieldItem>
+
                       <SearchFilterItem keywords="Discovery Search Factors Browser Search QA Export Analysis 联想 因素 分析">
                         <DiscoverySearchDebugTool />
                       </SearchFilterItem>

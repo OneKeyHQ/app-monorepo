@@ -130,6 +130,7 @@ export interface IDevSettings {
   disableIpTableFailover?: boolean;
   // Enable mock market banner data for UI testing
   enableMockMarketBanner?: boolean;
+  renaissUseMainnet?: boolean;
   // Test accounts for OneKey ID login testing
   testAccounts?: ITestAccount[];
   // Ignore server bundle update info (prevents rollback when dev-switching bundles)

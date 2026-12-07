@@ -7,6 +7,7 @@ import { Image } from 'react-native';
 import { loadCardDetails, peekCardDetails } from './catalog';
 import { openingShader } from './openingShader';
 import { getPackArtwork } from './PackArtwork';
+import { useRenaissNetwork } from './renaissNetwork';
 import { preloadPackTextures, usePackTexture } from './usePackTexture';
 
 import type { SkRuntimeEffect } from '@shopify/react-native-skia';
@@ -37,6 +38,7 @@ export function useOpeningArtwork(
   preloadCardUrls?: (string | undefined)[],
   preloadTokenIds?: string[],
 ) {
+  const network = useRenaissNetwork();
   const effect = useMemo(
     () => (enabled ? getOpeningEffect() : null),
     [enabled],
@@ -54,11 +56,11 @@ export function useOpeningArtwork(
     const controller = new AbortController();
     for (const id of preloadTokenIds) {
       if (id && id !== tokenId) {
-        const cached = peekCardDetails?.(id);
+        const cached = peekCardDetails?.(id, network);
         if (cached) {
           if (cached.backImageUrl) preloadPackTextures([cached.backImageUrl]);
         } else {
-          void loadCardDetails(id, controller.signal)
+          void loadCardDetails(id, controller.signal, network)
             .then(({ backImageUrl }) => {
               if (!controller.signal.aborted && backImageUrl) {
                 preloadPackTextures([backImageUrl]);
@@ -71,10 +73,10 @@ export function useOpeningArtwork(
       }
     }
     return () => controller.abort();
-  }, [enabled, preloadTokenIds, tokenId]);
+  }, [enabled, preloadTokenIds, tokenId, network]);
 
   const cachedDetails =
-    enabled && tokenId ? peekCardDetails?.(tokenId) : undefined;
+    enabled && tokenId ? peekCardDetails?.(tokenId, network) : undefined;
   const [backEntry, setBackEntry] = useState<{
     tokenId: string;
     url?: string | null;
@@ -82,7 +84,7 @@ export function useOpeningArtwork(
   useEffect(() => {
     if (!enabled || !tokenId || cachedDetails) return;
     const controller = new AbortController();
-    void loadCardDetails(tokenId, controller.signal)
+    void loadCardDetails(tokenId, controller.signal, network)
       .then(({ backImageUrl }) => {
         if (!controller.signal.aborted)
           setBackEntry({ tokenId, url: backImageUrl });
@@ -91,7 +93,7 @@ export function useOpeningArtwork(
         if (!controller.signal.aborted) setBackEntry({ tokenId });
       });
     return () => controller.abort();
-  }, [cachedDetails, enabled, tokenId]);
+  }, [cachedDetails, enabled, tokenId, network]);
   const hasBackOverride = Boolean(tokenId) && backEntry?.tokenId === tokenId;
   const hasBackRecord = hasBackOverride || Boolean(cachedDetails);
   let backUrl: string | null | undefined;
@@ -112,5 +114,5 @@ export function useOpeningArtwork(
   }, [enabled, tokenId, backUrl, back]);
   const backReady = !tokenId || (hasBackRecord && (!backUrl || Boolean(back)));
   const prize = usePackTexture(enabled ? cardUrl : undefined, onError);
-  return { effect, foil, prize, back, backReady };
+  return { effect, foil, prize, back, backReady, cardUrl, backUrl };
 }

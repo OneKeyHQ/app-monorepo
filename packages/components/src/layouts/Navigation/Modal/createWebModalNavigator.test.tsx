@@ -22,7 +22,11 @@ type IModalFixture = {
   instant?: boolean;
 };
 
-type IRootRoute = { key: string; name: string };
+type IRootRoute = {
+  key: string;
+  name: string;
+  params?: { presentation: string };
+};
 type IRootState = { index: number; routes: IRootRoute[] };
 type IRootFixture = {
   getState: () => IRootState;
@@ -88,10 +92,15 @@ jest.mock('../../../primitives/Stack', () => {
   const React = jest.requireActual<typeof import('react')>('react');
   const Stack = React.forwardRef<
     HTMLDivElement,
-    { children?: ReactNode; testID?: string; style?: React.CSSProperties }
-  >(function TestStack({ children, testID, style }, ref) {
+    {
+      children?: ReactNode;
+      testID?: string;
+      height?: string;
+      style?: React.CSSProperties;
+    }
+  >(function TestStack({ children, testID, height, style }, ref) {
     return (
-      <div data-testid={testID} ref={ref} style={style}>
+      <div data-testid={testID} ref={ref} data-height={height} style={style}>
         {children}
       </div>
     );
@@ -238,6 +247,21 @@ it('resyncs an open modal across the breakpoint and uses the latest layout when 
     const backdrop = view.getByTestId('app-modal-stacks-backdrop');
     expect(screen.style.transform).toBe('translateY(0px)');
     expect(backdrop.style.opacity).toBe('0');
+    expect(screen.dataset.height).toBe('100%');
+
+    state = {
+      index: 1,
+      routes: [
+        mainRoute,
+        {
+          key: modal.key,
+          name: ERootRoutes.Modal,
+          params: { presentation: 'formSheet' },
+        },
+      ],
+    };
+    view.rerender(renderModal(root, modal));
+    expect(screen.dataset.height).toBe('72%');
 
     mockIsWide = true;
     view.rerender(renderModal(root, modal));

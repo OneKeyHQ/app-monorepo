@@ -3,7 +3,6 @@ import type { Ref } from 'react';
 
 import {
   Button,
-  Icon,
   Image,
   ScrollView,
   SizableText,
@@ -11,33 +10,29 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
-import type { IIconProps } from '@onekeyhq/components';
 
 import { CardTile } from './CardTile';
 import { formatUsdCents, loadContents } from './catalog';
+import { useRenaissNetwork } from './renaissNetwork';
+import { TierBadge } from './TierBadge';
 
 import type { loadPackMetrics } from './catalog';
 
 const PAGE_SIZE = 12;
 type ITiers = Awaited<ReturnType<typeof loadPackMetrics>>['tiers'];
-const tierColors: Partial<Record<string, IIconProps['color']>> = {
-  TOP: '$iconCaution',
-  S: '$iconCaution',
-  A: '$purple10',
-  B: '$iconInfo',
-};
 
-function TierCards({
+export function PrizePreview({
   slug,
   tier,
-  visible,
+  visible = true,
   nextPageRef,
 }: {
   slug: string;
   tier?: string;
-  visible: boolean;
+  visible?: boolean;
   nextPageRef?: Ref<() => void>;
 }) {
+  const network = useRenaissNetwork();
   const [contents, setContents] =
     useState<Awaited<ReturnType<typeof loadContents>>>();
   const [offset, setOffset] = useState(0);
@@ -46,7 +41,7 @@ function TierCards({
   useEffect(() => {
     const controller = new AbortController();
     setFailed(false);
-    void loadContents(slug, controller.signal, PAGE_SIZE, offset, tier)
+    void loadContents(slug, controller.signal, PAGE_SIZE, offset, tier, network)
       .then((page) => {
         if (controller.signal.aborted) return;
         if (offset === 0) {
@@ -71,7 +66,7 @@ function TierCards({
         if (!controller.signal.aborted) setFailed(true);
       });
     return () => controller.abort();
-  }, [slug, tier, offset, attempt]);
+  }, [slug, tier, offset, attempt, network]);
 
   const cards = contents?.collectibles ?? [];
   const more = contents && cards.length < contents.pagination.total;
@@ -87,9 +82,9 @@ function TierCards({
   if (!visible) return null;
   return (
     <YStack gap="$3">
-      <XStack flexWrap="wrap" jc="space-between" rowGap="$3">
+      <XStack flexWrap="wrap" jc="space-between" rowGap="$4">
         {cards.map((card) => (
-          <CardTile key={card.tokenId} card={card} inGrid />
+          <CardTile key={card.tokenId} card={card} width="48%" />
         ))}
       </XStack>
       {loading ? <Spinner /> : null}
@@ -111,77 +106,59 @@ function TierCards({
   );
 }
 
-export function PrizePreview({
-  slug,
+export function TierSelector({
   tiers,
-  visible = true,
-  nextPageRef,
+  active,
+  onSelect,
 }: {
-  slug: string;
-  tiers?: ITiers;
-  visible?: boolean;
-  nextPageRef?: Ref<() => void>;
+  tiers: ITiers;
+  active?: string;
+  onSelect: (name: string) => void;
 }) {
-  const [selected, setSelected] = useState<string>();
-  const active = selected ?? tiers?.[0]?.name;
   return (
-    <YStack gap="$4">
-      {visible && tiers?.length ? (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-          <XStack gap="$2" accessibilityRole="tablist">
-            {tiers.map(({ name, priceRangeInUsd, chance }) => {
-              const focused = name === active;
-              return (
-                <YStack
-                  key={name}
-                  testID={`gacha-tier-${name}`}
-                  accessible
-                  accessibilityRole="tab"
-                  accessibilityState={{ selected: focused }}
-                  onPress={() => setSelected(name)}
-                  bg={focused ? '$bgStrong' : '$transparent'}
-                  borderRadius="$3"
-                  px="$3"
-                  py="$2"
-                  gap="$1"
+    <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+      <XStack px="$5" gap="$1.5" accessibilityRole="tablist">
+        {tiers.map(({ name, priceRangeInUsd, chance }) => {
+          const focused = name === active;
+          return (
+            <YStack
+              key={name}
+              testID={`gacha-tier-${name}`}
+              accessible
+              accessibilityRole="tab"
+              accessibilityState={{ selected: focused }}
+              onPress={() => onSelect(name)}
+              width={144}
+              minHeight={44}
+              jc="center"
+              flexShrink={0}
+              bg={focused ? '$bgStrong' : '$transparent'}
+              borderRadius="$2"
+              px="$2.5"
+              py="$1.5"
+              gap="$0.5"
+            >
+              <TierBadge tier={name} inline />
+              <XStack flexWrap="wrap" columnGap="$1.5">
+                <SizableText
+                  size="$bodyXs"
+                  color="$textSubdued"
+                  maxWidth="100%"
+                  fontVariant={['tabular-nums']}
                 >
-                  <XStack ai="center" gap="$1.5">
-                    <Icon
-                      name="DiamondSolid"
-                      size="$4"
-                      color={tierColors[name] ?? '$iconSubdued'}
-                    />
-                    <SizableText size="$headingMd">{name} 档</SizableText>
-                  </XStack>
-                  <XStack gap="$2">
-                    <SizableText size="$bodySm" color="$textSubdued">
-                      {formatUsdCents(priceRangeInUsd.min)}
-                      {priceRangeInUsd.min !== priceRangeInUsd.max
-                        ? ` – ${formatUsdCents(priceRangeInUsd.max)}`
-                        : ''}
-                    </SizableText>
-                    <SizableText size="$bodySm" color="$textSubdued">
-                      {chance === 'UNDER-1-PERCENT' ? '<1%' : `${chance}%`}
-                    </SizableText>
-                  </XStack>
-                </YStack>
-              );
-            })}
-          </XStack>
-        </ScrollView>
-      ) : null}
-      {visible && tiers?.length === 0 ? (
-        <SizableText size="$bodySm" color="$textSubdued">
-          本包暂无分档数据。
-        </SizableText>
-      ) : null}
-      <TierCards
-        key={active ?? 'all'}
-        slug={slug}
-        tier={active}
-        visible={visible}
-        nextPageRef={nextPageRef}
-      />
-    </YStack>
+                  ${formatUsdCents(priceRangeInUsd.min)}
+                  {priceRangeInUsd.min !== priceRangeInUsd.max
+                    ? ` – $${formatUsdCents(priceRangeInUsd.max)}`
+                    : ''}
+                </SizableText>
+                <SizableText size="$bodyXs" color="$textSubdued">
+                  {chance === 'UNDER-1-PERCENT' ? '<1%' : `${chance}%`}
+                </SizableText>
+              </XStack>
+            </YStack>
+          );
+        })}
+      </XStack>
+    </ScrollView>
   );
 }

@@ -1,64 +1,113 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
+import { ScrollView } from 'react-native';
 
 import {
   Button,
   Page,
-  ScrollView,
   SizableText,
   Spinner,
   Stack,
+  XStack,
   YStack,
   useTheme,
 } from '@onekeyhq/components';
 import type { IPageScreenProps } from '@onekeyhq/components';
 import { HeaderIconButton } from '@onekeyhq/components/src/layouts/Navigation/Header';
+import { useReceiveToken } from '@onekeyhq/kit/src/hooks/useReceiveToken';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EDiscoveryModalRoutes } from '@onekeyhq/shared/src/routes';
-import type {
-  IDiscoveryModalParamList,
-  IGachaDemoPack,
-} from '@onekeyhq/shared/src/routes';
+import type { IDiscoveryModalParamList } from '@onekeyhq/shared/src/routes';
+import { MAX_GACHA_PACK_QUANTITY } from '@onekeyhq/shared/src/routes/discovery';
 
 import { listPacks } from './catalog';
 import { OpenPackButton } from './OpenPackButton';
 import { preloadPackCovers } from './PackArtwork';
-import { PackOpening } from './PackOpening';
-import { PackOverview } from './PackOverview';
+import { PackControls, PackOverview, PackSummary } from './PackOverview';
 import { PackQuantitySelector } from './PackQuantitySelector';
 import { PackShelf } from './PackShelf';
+import { networks, usdtLogoURI, useRenaissNetwork } from './renaissNetwork';
+import { RenaissWalletScope } from './RenaissWalletScope';
+import { UsdtAmount } from './UsdtAmount';
 import { useLoadable } from './useLoadable';
 import { warmOpeningStage } from './useOpeningArtwork';
+import { useRenaissOpening } from './useRenaissOpening';
+import { useRenaissUsdtBalance, useRenaissWallet } from './useRenaissWallet';
 
-export default function GachaDemo({
-  navigation,
-  route,
-}: IPageScreenProps<
+import type { IPackView } from './PackOverview';
+import type { ScrollViewInstance } from 'react-native';
+
+type IProps = IPageScreenProps<
   IDiscoveryModalParamList,
   EDiscoveryModalRoutes.GachaDemo
->) {
+>;
+const catalogTitle = '全部卡包';
+
+export default function GachaDemo(props: IProps) {
+  const network = useRenaissNetwork();
+  return (
+    <RenaissWalletScope>
+      <GachaShelfPage key={network} {...props} />
+    </RenaissWalletScope>
+  );
+}
+function GachaShelfPage({ navigation, route }: IProps) {
+  const wallet = useRenaissWallet();
+  const { network, owner } = wallet;
+  const { handleOnReceive } = useReceiveToken(wallet);
+  const receiveUsdt = () =>
+    handleOnReceive({
+      useSelector: true,
+      token: {
+        networkId: wallet.networkId,
+        address: networks[network].usdt,
+        decimals: 18,
+        isNative: false,
+        name: 'USDT',
+        symbol: 'USDT',
+        logoURI: usdtLogoURI,
+      },
+    });
+  const { balance, refresh } = useRenaissUsdtBalance(network, owner);
+  const opening = useRenaissOpening(wallet, refresh);
+  const load = useCallback(
+    (signal: AbortSignal) => listPacks(signal, network),
+    [network],
+  );
   const {
     data: packs,
     failed,
     retry: retryPacks,
-  } = useLoadable(listPacks, preloadPackCovers);
-  const [quantity, setQuantity] = useState(1);
-  const [opening, setOpening] = useState<{
-    pack: IGachaDemoPack;
-    quantity: number;
-  }>();
-  const [openError, setOpenError] = useState('');
+  } = useLoadable(load, preloadPackCovers);
+  const [quantity, setQuantity] = useState(
+    Math.min(
+      MAX_GACHA_PACK_QUANTITY,
+      Math.max(1, Math.trunc(route.params?.quantity || 1)),
+    ),
+  );
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
+  const [summaryHeight, setSummaryHeight] = useState(0);
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const scrollY = useRef(0);
+  const [packViews, setPackViews] = useState<Record<string, IPackView>>({});
+  const updateView = useCallback(
+    (slug: string, changes: Partial<IPackView>) => {
+      setPackViews((views) => ({
+        ...views,
+        [slug]: { ...views[slug], ...changes },
+      }));
+    },
+    [],
+  );
   const nextPageRef = useRef<() => void>(null);
   const theme = useTheme();
   const pageBackground =
-    useThemeVariant() === 'light' ? '$bgSubdued' : '$bgApp';
-  const headerColor =
-    pageBackground === '$bgSubdued' ? theme.bgSubdued.val : theme.bgApp.val;
+    useThemeVariant() === 'light' ? theme.gray3.val : theme.bgApp.val;
   const headerStyle = useMemo(
-    () => ({ backgroundColor: headerColor }),
-    [headerColor],
+    () => ({ backgroundColor: pageBackground }),
+    [pageBackground],
   );
   const selectedIndex = Math.max(
     0,
@@ -80,20 +129,10 @@ export default function GachaDemo({
     },
     [navigation],
   );
-  const startOpening = useCallback(() => {
-    if (selected && navigation.isFocused()) {
-      setOpenError('');
-      setOpening((current) => current ?? { pack: selected, quantity });
-    }
-  }, [selected, quantity, navigation]);
-  const closeOpening = useCallback(() => setOpening(undefined), []);
-  const openingFailed = useCallback(
-    (message: string) => {
-      setOpenError(message);
-      closeOpening();
-    },
-    [closeOpening],
-  );
+  const startOpening = () => {
+    if (selected && navigation.isFocused())
+      void opening.open(selected, quantity);
+  };
   const renderCollectionButton = useCallback(
     () => (
       <HeaderIconButton
@@ -111,37 +150,42 @@ export default function GachaDemo({
         <Button
           testID="gacha-all-packs"
           variant="tertiary"
+          childrenAsText={false}
+          accessibilityLabel={catalogTitle}
+          iconColor="$text"
           iconAfter="ChevronDownSmallOutline"
           minHeight={44}
           onPress={() =>
             navigation.push(EDiscoveryModalRoutes.GachaAllPacks, { packs })
           }
         >
-          全部卡包
+          <SizableText size="$headingLg" color="$text">
+            {catalogTitle}
+          </SizableText>
         </Button>
       ) : null,
     [navigation, packs],
   );
 
   return (
-    <Page backgroundColor={pageBackground}>
+    <Page
+      backgroundColor={pageBackground}
+      safeAreaEnabled={!opening.showingResult}
+    >
       <Page.Header
-        title="选择卡包"
+        headerShown={!opening.showingResult}
+        title={catalogTitle}
         headerRight={renderCollectionButton}
         headerStyle={headerStyle}
-        headerContainerBackgroundColor={headerColor}
+        headerContainerBackgroundColor={pageBackground}
         headerTitle={packs?.length ? renderCatalogButton : undefined}
       />
       <Page.Body>
-        {opening ? (
-          <PackOpening
-            key={`${opening.pack.slug}-${opening.quantity}`}
-            {...opening}
-            onComplete={closeOpening}
-            onError={openingFailed}
-          />
-        ) : null}
+        {opening.modal}
         <Stack
+          collapsable={platformEnv.isNativeAndroid ? false : undefined}
+          display={opening.showingResult ? 'none' : 'flex'}
+          pointerEvents={opening.busy ? 'none' : 'auto'}
           flex={1}
           width="100%"
           maxWidth={640}
@@ -151,11 +195,14 @@ export default function GachaDemo({
           }
         >
           <ScrollView
+            ref={scrollRef}
             testID="gacha-catalog-scroll"
-            scrollEventThrottle={100}
+            stickyHeaderIndices={selected ? [1] : undefined}
+            scrollEventThrottle={16}
             onScroll={({ nativeEvent }) => {
               const { contentOffset, contentSize, layoutMeasurement } =
                 nativeEvent;
+              scrollY.current = contentOffset.y;
               if (
                 layoutMeasurement.height > 0 &&
                 contentSize.height -
@@ -173,64 +220,108 @@ export default function GachaDemo({
             }}
             contentContainerStyle={{
               flexGrow: 1,
+              // Reserve a full viewport below the summary so short sections can keep the tabs pinned.
+              minHeight: selected ? summaryHeight + height : undefined,
               justifyContent: selected ? 'flex-start' : 'center',
             }}
           >
-            {failed ? (
-              <Button
-                testID="gacha-retry-list"
-                alignSelf="center"
-                onPress={retryPacks}
-              >
-                重新加载卡包
-              </Button>
-            ) : null}
-            {!failed && !packs ? <Spinner /> : null}
-            {packs?.length === 0 ? (
-              <SizableText color="$textSubdued" textAlign="center">
-                暂无可用卡包
-              </SizableText>
-            ) : null}
-            {selected && packs ? (
-              <YStack gap="$9" pt="$7" pb="$6">
-                <YStack gap="$7">
-                  {width > 0 && height > 0 ? (
-                    <PackShelf
-                      packs={packs}
-                      selectedIndex={selectedIndex}
-                      width={width}
-                      height={height}
-                      paused={Boolean(opening)}
-                      onSelect={selectPack}
-                    />
-                  ) : null}
-                  <YStack mx="$5" gap="$1">
-                    <SizableText size="$heading3xl" textAlign="center">
-                      {selected.name}
-                    </SizableText>
-                    <SizableText
-                      size="$bodyMdMedium"
-                      color="$textSubdued"
-                      textAlign="center"
-                    >
-                      {selected.price} USDT
-                    </SizableText>
+            <YStack
+              onLayout={({ nativeEvent: { layout } }) =>
+                setSummaryHeight(layout.height)
+              }
+            >
+              {failed ? (
+                <Button
+                  testID="gacha-retry-list"
+                  alignSelf="center"
+                  onPress={retryPacks}
+                >
+                  重新加载卡包
+                </Button>
+              ) : null}
+              {!failed && !packs ? <Spinner /> : null}
+              {packs?.length === 0 ? (
+                <SizableText color="$textSubdued" textAlign="center">
+                  暂无可用卡包
+                </SizableText>
+              ) : null}
+              {selected && packs ? (
+                <YStack gap="$11" pt="$7">
+                  <YStack gap="$9">
+                    {width > 0 && height > 0 ? (
+                      <PackShelf
+                        packs={packs}
+                        selectedIndex={selectedIndex}
+                        width={width}
+                        height={height}
+                        paused={opening.busy}
+                        onSelect={selectPack}
+                      />
+                    ) : null}
+                    <YStack mx="$5" gap="$2">
+                      <SizableText size="$heading3xl" textAlign="center">
+                        {selected.name}
+                      </SizableText>
+                      <XStack jc="center">
+                        <UsdtAmount
+                          amount={selected.price}
+                          size="$headingXl"
+                          iconSize="xs"
+                        />
+                      </XStack>
+                    </YStack>
                   </YStack>
+                  {packs.map((pack) => (
+                    <PackSummary
+                      key={pack.slug}
+                      slug={pack.slug}
+                      visible={pack.slug === selected.slug}
+                      metrics={packViews[pack.slug]?.metrics}
+                      updateView={updateView}
+                    />
+                  ))}
                 </YStack>
-                {packs.map((pack) => (
-                  <PackOverview
-                    key={pack.slug}
-                    pack={pack}
-                    visible={pack.slug === selected.slug}
-                    nextPageRef={nextPageRef}
-                  />
-                ))}
+              ) : null}
+            </YStack>
+            {selected ? (
+              <YStack bg={pageBackground} pb="$3">
+                <PackControls
+                  key={selected.slug}
+                  slug={selected.slug}
+                  view={packViews[selected.slug]}
+                  updateView={(slug, changes) => {
+                    if (
+                      changes.section &&
+                      changes.section !==
+                        (packViews[slug]?.section ?? 'pool') &&
+                      summaryHeight > 0 &&
+                      scrollY.current > summaryHeight
+                    ) {
+                      scrollRef.current?.scrollTo({
+                        y: summaryHeight,
+                        animated: false,
+                      });
+                    }
+                    updateView(slug, changes);
+                  }}
+                />
               </YStack>
             ) : null}
+            <YStack>
+              {packs?.map((pack) => (
+                <PackOverview
+                  key={pack.slug}
+                  pack={pack}
+                  visible={pack.slug === selectedSlug}
+                  view={packViews[pack.slug]}
+                  nextPageRef={nextPageRef}
+                />
+              ))}
+            </YStack>
           </ScrollView>
         </Stack>
       </Page.Body>
-      {selected ? (
+      {selected && !opening.showingResult ? (
         <Page.Footer>
           <YStack
             bg={pageBackground}
@@ -241,18 +332,21 @@ export default function GachaDemo({
             alignSelf="center"
             px="$5"
             py="$3"
-            gap="$2"
+            gap="$4"
           >
-            {openError ? (
-              <SizableText color="$textCritical">{openError}</SizableText>
-            ) : null}
-            <PackQuantitySelector quantity={quantity} onChange={setQuantity} />
+            <PackQuantitySelector
+              balance={balance}
+              disabled={opening.busy}
+              quantity={quantity}
+              onChange={setQuantity}
+              onReceive={owner && wallet.accountId ? receiveUsdt : undefined}
+            />
             <OpenPackButton
               totalPrice={new BigNumber(selected.price)
                 .times(quantity)
                 .toFixed()}
               quantity={quantity}
-              busy={Boolean(opening)}
+              busy={opening.busy}
               onOpen={startOpening}
             />
           </YStack>

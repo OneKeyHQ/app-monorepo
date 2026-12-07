@@ -1,56 +1,294 @@
-import { useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
+
+import { z } from 'zod';
 
 import {
-  Icon,
+  Button,
+  Empty,
   ListView,
   Page,
-  SizableText,
+  Spinner,
+  XStack,
   YStack,
+  useInPageDialog,
   useSafeAreaInsets,
+  useTheme,
 } from '@onekeyhq/components';
+import type { IPageScreenProps } from '@onekeyhq/components';
+import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import type {
+  EDiscoveryModalRoutes,
+  IDiscoveryModalParamList,
+} from '@onekeyhq/shared/src/routes';
 
+import { AlbumActivities } from './AlbumActivities';
+import { AlbumLoading } from './AlbumLoading';
+import { showCardDetails } from './CardDetails';
 import { CardTile } from './CardTile';
-import { readKeptCards } from './catalog';
+import { CollectionBuyback } from './CollectionBuyback';
+import { GachaTab } from './GachaTab';
+import { buyback } from './renaissCheckout';
+import { proxyUrl, renaiss } from './renaissNetwork';
+import { RenaissWalletScope } from './RenaissWalletScope';
+import { sellWithToast } from './sellWithToast';
+import { useAlbumPages } from './useAlbumPages';
+import { useRenaissWallet } from './useRenaissWallet';
 
-export default function Collection() {
-  const [cards] = useState(readKeptCards);
+import type { IQuoteResult } from './CollectionBuyback';
+
+const page = z.object({
+  collectibles: z.array(
+    z
+      .object({
+        tokenId: z.string(),
+        name: z.string(),
+        frontImageUrl: z.string().url().startsWith('https://'),
+        pull: z.object({ packId: z.string().uuid() }).nullish(),
+        state: z.object({
+          status: z.enum([
+            'IN_WALLET',
+            'AWAITING_DELIVERY',
+            'IN_BUYBACK_WINDOW',
+          ]),
+          buybackBaseValueInUSD: z.string().optional(),
+        }),
+      })
+      .transform((item) => ({
+        ...item,
+        tier: '',
+        buybackBaseValueInUsd: item.state.buybackBaseValueInUSD ?? '',
+      })),
+  ),
+  pagination: z.object({ hasMore: z.boolean() }),
+});
+
+function Album({
+  active,
+  wallet,
+  onOpenPack,
+  onRefresh,
+}: {
+  active: boolean;
+  wallet: ReturnType<typeof useRenaissWallet>;
+  onOpenPack: () => void;
+  onRefresh: () => void;
+}) {
+  const { owner, network } = wallet;
+  const dialog = useInPageDialog();
+  const selling = useRef(false);
   const { bottom } = useSafeAreaInsets();
-  return (
-    <Page>
-      <Page.Header title="我的卡册" />
-      <Page.Body>
-        {cards.length ? (
-          <ListView
-            data={cards}
-            numColumns={2}
-            estimatedItemSize={280}
-            keyExtractor={(card) => card.tokenId}
-            contentContainerStyle={{ px: '$4', pt: '$4', pb: bottom + 16 }}
-            ListHeaderComponent={
-              <SizableText size="$headingMd" pb="$3">
-                试玩收藏 · {cards.length} 张
-              </SizableText>
+  const load = useCallback(
+    async (cursor: number | null, signal: AbortSignal) => {
+      const offset = cursor ?? 0;
+      const response = await renaiss.get<unknown>(
+        `${proxyUrl(network)}/users/${owner}/collectibles`,
+        { signal, params: { limit: 30, offset } },
+      );
+      const result = page.parse(response.data);
+      return {
+        items: result.collectibles,
+        next:
+          result.pagination.hasMore && result.collectibles.length
+            ? offset + result.collectibles.length
+            : null,
+      };
+    },
+    [owner, network],
+  );
+  const { items: data, loading, failed, retry, loadMore } = useAlbumPages(load);
+  function openDetails(item: z.infer<typeof page>['collectibles'][number]) {
+    if (selling.current) return;
+    const packId = item.pull?.packId;
+    const api =
+      packId && item.state.status === 'IN_BUYBACK_WINDOW'
+        ? buyback(wallet, packId)
+        : undefined;
+    if (!api) {
+      showCardDetails(item, { dialog });
+      return;
+    }
+    const controller = new AbortController();
+    const requestQuote = async (): Promise<IQuoteResult> => {
+      try {
+        return (
+          (await api.findOffer(item.tokenId, undefined, controller.signal)) ??
+          'unavailable'
+        );
+      } catch {
+        return 'failed';
+      }
+    };
+    const firstRequest = requestQuote();
+    showCardDetails(item, {
+      dialog,
+      onCloseRequested: () => controller.abort(),
+      action: (
+        <CollectionBuyback
+          firstRequest={firstRequest}
+          requestQuote={requestQuote}
+          onSell={async (offer, close) => {
+            if (selling.current) return;
+            selling.current = true;
+            try {
+              wallet.check();
+              await sellWithToast(api, offer, offer.amountInUsdt);
+              if (!controller.signal.aborted) await close();
+              onRefresh();
+            } finally {
+              selling.current = false;
             }
-            renderItem={({ item, index }) => (
-              <YStack
-                pl={index % 2 ? '$1.5' : 0}
-                pr={index % 2 ? 0 : '$1.5'}
-                pb="$3"
-              >
-                <CardTile card={item} />
-              </YStack>
-            )}
+          }}
+        />
+      ),
+    });
+  }
+  const retryButton = (
+    <Button testID="gacha-retry-collection" onPress={retry}>
+      重新加载卡册
+    </Button>
+  );
+  if (!data.length) {
+    if (failed)
+      return <Empty flex={1} title="卡册加载失败" button={retryButton} />;
+    if (loading) return <AlbumLoading />;
+    return (
+      <Empty
+        flex={1}
+        illustration="Nft"
+        title="当前钱包还没有收藏卡片"
+        description="开包后保留的卡片会显示在这里。"
+        buttonProps={{
+          testID: 'gacha-empty-open-pack',
+          children: '去开包',
+          variant: 'accent',
+          onPress: onOpenPack,
+        }}
+      />
+    );
+  }
+  const footer = loading ? <Spinner /> : null;
+  return (
+    <ListView
+      data={data}
+      onEndReached={active ? loadMore : undefined}
+      onEndReachedThreshold={0.4}
+      ListFooterComponent={failed ? retryButton : footer}
+      numColumns={2}
+      estimatedItemSize={270}
+      keyExtractor={(c) => c.tokenId}
+      contentContainerStyle={{ px: '$5', pt: '$3', pb: bottom + 16 }}
+      renderItem={({ item, index }) => (
+        <YStack
+          width={platformEnv.isNative ? '100%' : '50%'}
+          pt={index >= 2 ? '$4' : undefined}
+          ai={index % 2 ? 'flex-end' : 'flex-start'}
+        >
+          <CardTile
+            card={item}
+            width="96%"
+            onPress={() => openDetails(item)}
+            status={
+              {
+                IN_WALLET: '已在钱包',
+                AWAITING_DELIVERY: '等待转入钱包',
+                IN_BUYBACK_WINDOW: '回购期内',
+              }[item.state.status]
+            }
           />
-        ) : (
-          <YStack flex={1} jc="center" ai="center" gap="$2" px="$5">
-            <Icon name="AlbumsOutline" size="$10" color="$iconSubdued" />
-            <SizableText size="$headingMd">卡册还是空的</SizableText>
-            <SizableText size="$bodyMd" color="$textSubdued" textAlign="center">
-              试玩开包后，点「保留卡片」即可加入卡册。
-            </SizableText>
+        </YStack>
+      )}
+    />
+  );
+}
+const tabs = ['Collections', 'Activities'] as const;
+
+function WalletAlbum({ onOpenPack }: { onOpenPack: () => void }) {
+  const [tab, setTab] = useState<(typeof tabs)[number]>('Collections');
+  const [visitedActivities, setVisitedActivities] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const wallet = useRenaissWallet();
+  const theme = useTheme();
+  const background =
+    useThemeVariant() === 'light' ? theme.gray3.val : theme.bgApp.val;
+  const headerStyle = useMemo(
+    () => ({ backgroundColor: background }),
+    [background],
+  );
+  let content;
+  if (wallet.loading)
+    content = <AlbumLoading activities={tab === 'Activities'} />;
+  else if (wallet.owner)
+    content = (
+      <>
+        <YStack flex={1} display={tab === 'Collections' ? 'flex' : 'none'}>
+          <Album
+            active={tab === 'Collections'}
+            key={`${wallet.identity}:${revision}`}
+            wallet={wallet}
+            onOpenPack={onOpenPack}
+            onRefresh={() => setRevision((value) => value + 1)}
+          />
+        </YStack>
+        {visitedActivities ? (
+          <YStack flex={1} display={tab === 'Activities' ? 'flex' : 'none'}>
+            <AlbumActivities
+              active={tab === 'Activities'}
+              key={`${wallet.identity}:${revision}`}
+              owner={wallet.owner}
+              network={wallet.network}
+            />
           </YStack>
-        )}
+        ) : null}
+      </>
+    );
+  else
+    content = (
+      <Empty
+        flex={1}
+        illustration="WalletAdd"
+        title="当前首页账户没有可用的 EVM 地址"
+      />
+    );
+  return (
+    <Page backgroundColor={background} safeAreaEnabled={false}>
+      <Page.Header
+        title="我的卡册"
+        headerStyle={headerStyle}
+        headerContainerBackgroundColor={background}
+      />
+      <Page.Body width="100%" maxWidth={640} alignSelf="center">
+        <XStack accessibilityRole="tablist" px="$5" gap="$5" flexWrap="wrap">
+          {tabs.map((name) => (
+            <GachaTab
+              key={name}
+              testID={`gacha-album-tab-${name}`}
+              label={name}
+              selected={tab === name}
+              onPress={() => {
+                if (name === 'Activities') setVisitedActivities(true);
+                setTab(name);
+              }}
+            />
+          ))}
+        </XStack>
+        {content}
       </Page.Body>
     </Page>
+  );
+}
+export default function Collection({
+  navigation,
+}: Pick<
+  IPageScreenProps<
+    IDiscoveryModalParamList,
+    EDiscoveryModalRoutes.GachaCollection
+  >,
+  'navigation'
+>) {
+  return (
+    <RenaissWalletScope>
+      <WalletAlbum onOpenPack={() => navigation.goBack()} />
+    </RenaissWalletScope>
   );
 }

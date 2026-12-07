@@ -2,16 +2,23 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
 import type { ReactNode } from 'react';
 
+import { useIsFocused } from '@react-navigation/native';
 import { Modal, Platform, StatusBar, useWindowDimensions } from 'react-native';
-import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import {
+  Gesture,
+  GestureDetector,
+  GestureHandlerRootView,
+} from 'react-native-gesture-handler';
+import Animated, {
   Easing,
   cancelAnimation,
+  useAnimatedStyle,
   useSharedValue,
   withSequence,
   withSpring,
@@ -21,14 +28,15 @@ import { scheduleOnRN } from 'react-native-worklets';
 
 import {
   Button,
-  Image,
   Spinner,
   Stack,
+  useBackHandler,
   useSafeAreaInsets,
 } from '@onekeyhq/components';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 import type { IGachaDemoPack } from '@onekeyhq/shared/src/routes';
 
+import { CroppedCardImage } from './CroppedCardImage';
 import {
   OPENING_END,
   PARTICLES_END,
@@ -40,16 +48,21 @@ import { PackResultOverlay } from './PackResultOverlay';
 import { useOpeningArtwork } from './useOpeningArtwork';
 
 import type { IDemoDraw } from './catalog';
+import type { SharedValue } from 'react-native-reanimated';
 
 export function PackOpeningModal({
   pack,
   onReveal,
   canPresent = true,
   result,
+  resultPager,
+  onStepCard,
   showResult = Boolean(result),
-  status = 'revealed',
+  saleAmount,
   reduced = false,
   resultIndex = 0,
+  pageOffset,
+  onPageReady,
   onClose,
   card,
   preloadCardUrls,
@@ -61,10 +74,14 @@ export function PackOpeningModal({
   onReveal: () => void;
   canPresent?: boolean;
   result?: ReactNode;
+  resultPager?: ReactNode;
+  onStepCard?: (direction: -1 | 1) => void;
   showResult?: boolean;
-  status?: IDemoDraw['status'];
+  saleAmount?: string;
   reduced?: boolean;
   resultIndex?: number;
+  pageOffset?: SharedValue<number>;
+  onPageReady?: () => void;
   onClose?: () => void;
   card?: IDemoDraw['card'];
   preloadCardUrls?: (string | undefined)[];
@@ -72,11 +89,43 @@ export function PackOpeningModal({
   onTear?: () => void;
   onBurst: () => void;
 }) {
-  const { height, width } = useWindowDimensions();
+  const window = useWindowDimensions();
+  const [sceneSize, setSceneSize] = useState<{
+    width: number;
+    height: number;
+  }>();
+  const { width, height } = sceneSize ?? window;
   const [failedIndex, setFailedIndex] = useState<number>();
   const { top } = useSafeAreaInsets();
   const light = useThemeVariant() === 'light';
   const hasResult = Boolean(result) && showResult;
+  const focused = useIsFocused();
+  useBackHandler(
+    useCallback(() => {
+      onClose?.();
+      return true;
+    }, [onClose]),
+    hasResult && canPresent && focused,
+  );
+  const swipe = useMemo(
+    () =>
+      Gesture.Pan()
+        .enabled(hasResult && Boolean(onStepCard))
+        .maxPointers(1)
+        .activeOffsetX([-12, 12])
+        .failOffsetY([-20, 20])
+        .onEnd(({ translationX, translationY }, success) => {
+          if (
+            success &&
+            onStepCard &&
+            Math.abs(translationX) >= 48 &&
+            Math.abs(translationX) > 1.5 * Math.abs(translationY)
+          ) {
+            scheduleOnRN(onStepCard, translationX < 0 ? 1 : -1);
+          }
+        }),
+    [hasResult, onStepCard],
+  );
 
   const [cardSlot, setCardSlot] = useState({
     y: height * 0.28,
@@ -145,11 +194,28 @@ export function PackOpeningModal({
     });
   }, [flipAngle]);
 
-  // Reset card flip smoothly when stepping between cards in multi-pack results.
-  useEffect(() => {
-    setFlipped(false);
-    flipAngle.value = withTiming(0, { duration: 180 });
-  }, [resultIndex, flipAngle]);
+  const displayedIndex = useRef(resultIndex);
+  const waitingForPage = useRef(false);
+  useLayoutEffect(() => {
+    if (displayedIndex.current !== resultIndex) {
+      if (pageOffset) {
+        pageOffset.value = reduced
+          ? 0
+          : Math.sign(resultIndex - displayedIndex.current);
+      }
+      displayedIndex.current = resultIndex;
+      waitingForPage.current = !reduced;
+      setFlipped(false);
+      flipAngle.value = 0;
+    }
+    if (waitingForPage.current && (ready || failed)) {
+      waitingForPage.current = false;
+      onPageReady?.();
+    }
+  }, [failed, flipAngle, onPageReady, pageOffset, ready, reduced, resultIndex]);
+  const fallbackSlide = useAnimatedStyle(() => ({
+    transform: [{ translateX: (pageOffset?.value ?? 0) * width }],
+  }));
 
   const finishWithParticles = useCallback(() => {
     if (finished.current) return;
@@ -240,29 +306,37 @@ export function PackOpeningModal({
   const maxCardWidth = width * 0.63;
   const maxCardHeight = Math.min(height * 0.378, cardSlot.height * 0.756);
 
-  return (
-    <Modal
-      visible
-      presentationStyle="fullScreen"
-      animationType="none"
-      onShow={() => setPresented(true)}
-      statusBarTranslucent
-      navigationBarTranslucent
-      onRequestClose={hasResult ? onClose : finish}
-    >
+  const content = (
+    <>
       <StatusBar
         hidden={!hasResult && Platform.OS === 'ios'}
         barStyle={light ? 'dark-content' : 'light-content'}
       />
       <GestureHandlerRootView style={{ flex: 1 }}>
-        <Stack flex={1} bg={light ? '$bgApp' : '#10141C'}>
+        <Stack
+          flex={1}
+          onLayout={({ nativeEvent: { layout } }) => {
+            const { width: w, height: h } = layout;
+            if (w > 0 && h > 0)
+              setSceneSize((previous) =>
+                previous?.width === w && previous.height === h
+                  ? previous
+                  : { width: w, height: h },
+              );
+          }}
+          bg={light ? '$bgApp' : '#10141C'}
+        >
           {!reduced && !failed ? (
             <PackOpeningScene
+              width={width}
+              height={height}
               inspect={hasResult}
+              swipe={onStepCard ? swipe : undefined}
               cardName={card?.name}
               artwork={artwork}
               time={time}
               flipAngle={flipAngle}
+              pageOffset={pageOffset}
               cardCenter={cardCenter}
               maxCardWidth={maxCardWidth}
               maxCardHeight={maxCardHeight}
@@ -271,16 +345,28 @@ export function PackOpeningModal({
             />
           ) : null}
           {hasResult && card && (reduced || failed) ? (
-            <Image
-              position="absolute"
-              alignSelf="center"
-              width={maxCardWidth}
-              height={maxCardHeight}
-              top={cardCenter - maxCardHeight / 2}
-              source={{ uri: card.frontImageUrl }}
-              contentFit="contain"
-              accessibilityLabel={card.name}
-            />
+            <GestureDetector gesture={swipe}>
+              <Stack
+                collapsable={false}
+                position="absolute"
+                alignSelf="center"
+                width={maxCardWidth}
+                height={maxCardHeight}
+                top={cardCenter - maxCardHeight / 2}
+                ai="center"
+                jc="center"
+              >
+                <Animated.View style={fallbackSlide}>
+                  <CroppedCardImage
+                    key={card.frontImageUrl}
+                    uri={card.frontImageUrl}
+                    maxWidth={maxCardWidth}
+                    maxHeight={maxCardHeight}
+                    accessibilityLabel={card.name}
+                  />
+                </Animated.View>
+              </Stack>
+            </GestureDetector>
           ) : null}
           {hasResult && !reduced && !failed && !ready ? (
             <Stack position="absolute" alignSelf="center" top={cardCenter}>
@@ -291,13 +377,14 @@ export function PackOpeningModal({
             <PackResultOverlay
               pack={pack}
               card={card}
-              status={status}
+              saleAmount={saleAmount}
               hasResult={hasResult}
               reduced={reduced}
               canFlip={!reduced && !failed && playbackReady}
               flipped={flipped}
               windowHeight={height}
               result={result}
+              resultPager={resultPager}
               onClose={onClose}
               onToggleFlip={toggleFlip}
               onCardSlotLayout={handleCardSlotLayout}
@@ -318,6 +405,22 @@ export function PackOpeningModal({
           ) : null}
         </Stack>
       </GestureHandlerRootView>
+    </>
+  );
+
+  // Keep the result in the navigation tree so wallet confirmation can cover it.
+  if (hasResult) return content;
+  return (
+    <Modal
+      visible
+      presentationStyle="fullScreen"
+      animationType="none"
+      onShow={() => setPresented(true)}
+      statusBarTranslucent
+      navigationBarTranslucent
+      onRequestClose={finish}
+    >
+      {content}
     </Modal>
   );
 }

@@ -17,9 +17,15 @@ import {
   Stack,
   XStack,
 } from '@onekeyhq/components';
+import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 
 const HANDLE_SIZE = 44;
 const INSET = 4;
+const HAPTIC_INTERVAL_MS = 50;
+
+function emitDragHaptic() {
+  Haptics.impact(ImpactFeedbackStyle.Medium);
+}
 
 export function OpenPackButton({
   totalPrice,
@@ -32,10 +38,15 @@ export function OpenPackButton({
   onOpen: () => void;
   busy: boolean;
 }) {
-  const label = quantity === 1 ? '立即开包' : `开 ${quantity} 包`;
+  const dark = useThemeVariant() === 'dark';
+  const handleIconColor = dark ? '$iconOnColor' : '$icon';
+  const buttonLabel = busy
+    ? '正在开包…'
+    : `支付 ${totalPrice} USDT 开 ${quantity} 包`;
   const [travel, setTravel] = useState(0);
   const offset = useSharedValue(0);
   const triggered = useSharedValue(false);
+  const lastHapticTime = useSharedValue(0);
   const triggerOpen = useCallback(() => {
     if (busy) return;
     Haptics.impact(ImpactFeedbackStyle.Light);
@@ -48,33 +59,37 @@ export function OpenPackButton({
     transform: [{ translateX: busy ? travel : offset.value }],
   }));
   const gesture = useMemo(() => {
-    const tap = Gesture.Tap()
-      .enabled(!busy)
-      .maxDistance(8)
-      .onEnd((_event, success) => {
-        if (success) scheduleOnRN(triggerOpen);
-      });
-    const pan = Gesture.Pan()
+    return Gesture.Pan()
       .enabled(travel > 0 && !busy)
       .hitSlop({ left: 0, width: HANDLE_SIZE + INSET * 2 })
       .activeOffsetX(8)
       .failOffsetY([-14, 14])
       .onStart(() => {
         triggered.value = false;
+        lastHapticTime.value = 0;
       })
       .onUpdate((event) => {
         if (triggered.value) return;
+        const previous = offset.value;
         offset.value = Math.max(0, Math.min(travel, event.translationX));
         if (offset.value >= travel) {
           triggered.value = true;
           scheduleOnRN(triggerOpen);
+        } else if (
+          Math.round((100 * offset.value) / travel) !==
+          Math.round((100 * previous) / travel)
+        ) {
+          const now = Date.now();
+          if (now - lastHapticTime.value >= HAPTIC_INTERVAL_MS) {
+            lastHapticTime.value = now;
+            scheduleOnRN(emitDragHaptic);
+          }
         }
       })
       .onFinalize(() => {
         if (!triggered.value) offset.value = withTiming(0, { duration: 160 });
       });
-    return Gesture.Race(pan, tap);
-  }, [busy, travel, offset, triggerOpen, triggered]);
+  }, [busy, travel, offset, triggerOpen, triggered, lastHapticTime]);
 
   return (
     <GestureDetector gesture={gesture}>
@@ -83,7 +98,9 @@ export function OpenPackButton({
         collapsable={false}
         accessible
         accessibilityRole="button"
-        accessibilityLabel={`${label}，合计 ${totalPrice} USDT，免费试玩`}
+        accessibilityLabel={
+          busy ? buttonLabel : `${buttonLabel}，继续到钱包确认`
+        }
         accessibilityState={{ busy }}
         accessibilityActions={[{ name: 'activate' }]}
         onAccessibilityAction={({ nativeEvent }) => {
@@ -102,7 +119,7 @@ export function OpenPackButton({
         borderRadius="$full"
       >
         <SizableText size="$headingMd" color="$textInverse">
-          {label} · {totalPrice} USDT
+          {buttonLabel}
         </SizableText>
         <Animated.View
           pointerEvents="none"
@@ -113,13 +130,17 @@ export function OpenPackButton({
             height={HANDLE_SIZE}
             ai="center"
             jc="center"
-            bg="$bgApp"
+            bg={dark ? '#1B4A16' : '$bgApp'}
             borderRadius="$full"
           >
             {busy ? (
-              <Spinner size="small" />
+              <Spinner size="small" color={handleIconColor} />
             ) : (
-              <Icon name="ArrowRightOutline" size="$6" color="$icon" />
+              <Icon
+                name="ArrowRightOutline"
+                size="$6"
+                color={handleIconColor}
+              />
             )}
           </Stack>
         </Animated.View>

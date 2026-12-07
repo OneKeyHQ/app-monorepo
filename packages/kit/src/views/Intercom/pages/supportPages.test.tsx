@@ -65,7 +65,7 @@ const mockSession: IIntercomMessengerSession = createMessengerApi({
 const mockRoute: {
   name: string;
   key: string;
-  params: IIntercomSupportRoute;
+  params?: IIntercomSupportRoute;
 } = {
   name: 'IntercomConversation',
   key: 'chat',
@@ -717,6 +717,35 @@ beforeEach(() => {
       };
     throw new OneKeyLocalError(`Unexpected request: ${path}`);
   });
+});
+
+it('waits for route params before opening an anonymous support session', async () => {
+  mockRoute.name = 'IntercomHome';
+  delete mockRoute.params;
+  mockFocused = false;
+  const view = render(<SupportScreen />);
+  expect(mockCreateSession).not.toHaveBeenCalled();
+  expect(mockNavigation.popStack).not.toHaveBeenCalled();
+
+  mockRoute.params = { userId: null };
+  mockFocused = true;
+  view.rerender(<SupportScreen />);
+  await screen.findByTestId('support-conversation-42');
+});
+
+it('keeps the parent modal open while its target route is being resolved', () => {
+  delete mockRoute.params;
+  render(<SupportScreen />);
+  expect(mockCreateSession).not.toHaveBeenCalled();
+  expect(mockRequest).not.toHaveBeenCalled();
+  expect(mockNavigation.popStack).not.toHaveBeenCalled();
+});
+
+it('dismisses support opened for a different identity', () => {
+  mockRoute.params = { userId: 'previous-user' };
+  render(<SupportScreen />);
+  expect(mockCreateSession).not.toHaveBeenCalled();
+  expect(mockNavigation.popStack).toHaveBeenCalledTimes(1);
 });
 
 it('opens the RN home, message list and an existing conversation', async () => {

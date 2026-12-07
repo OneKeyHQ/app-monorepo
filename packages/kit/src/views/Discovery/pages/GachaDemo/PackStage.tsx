@@ -29,7 +29,7 @@ export function PackStage({
         source={{ uri: draw.card.frontImageUrl }}
         accessibilityLabel={draw.card.name}
         contentFit="contain"
-        loadingStrategy="skeleton"
+        loadingStrategy="static"
         fallback={
           <Icon
             name="ImageSquareWavesOutline"

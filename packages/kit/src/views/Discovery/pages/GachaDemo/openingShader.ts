@@ -14,12 +14,16 @@ uniform float lightTheme;
 uniform float2 foilSize;
 uniform float2 cardSize;
 uniform float2 backSize;
+uniform float2 cardOrigin;
+uniform float cornerRatio;
+uniform float2 backOrigin;
 uniform shader foilImage;
 uniform shader prizeImage;
 uniform shader backImage;
 uniform float time;
 uniform float2 tilt;
 uniform float flipAngle;
+uniform float pageOffset;
 uniform float particleSeed;
 uniform float inspecting;
 uniform float ambientTime;
@@ -33,9 +37,9 @@ float seam(float x) {
   // A shallow tear caught just below the crimp. Fine burrs follow the cut.
   return .094+.026*x+.004*sin(x*28.)+.0025*sin(x*81.)+.0018*sin(x*189.);
 }
-float softBox(float2 p, float2 halfSize, float blur) {
-  float2 d = abs(p)-halfSize;
-  float distance = length(max(d,0.))+min(max(d.x,d.y),0.);
+float softBox(float2 p, float2 halfSize, float radius, float blur) {
+  float2 d = abs(p)-halfSize+radius;
+  float distance = length(max(d,0.))+min(max(d.x,d.y),0.)-radius;
   return 1.-smoothstep(-blur,blur,distance);
 }
 // Printed reverse used when the catalog has no back photo ready for this reveal.
@@ -110,6 +114,7 @@ half4 tornSeal(float2 q, float2 size, float rip, float release, float aa) {
   float arc = .015+1.36*bend+.45*release;
   float radius = root/arc;
   float sine = sin(twist)+(edgeY-uv.y)/radius;
+  if (abs(sine) >= 1.+aa/radius) return half4(0.);
   float frontAngle = asin(clamp(sine,-1.,1.));
   float reverseAngle = 3.14159-frontAngle;
   float contour = 1.-smoothstep(1.-aa/radius,1.+aa/radius,abs(sine));
@@ -130,6 +135,8 @@ float lightDust(float2 p, float density, float seed, float clock) {
   float2 delta = fract(grid)-(.18+.64*noise);
   float radius = max(density/viewport.x*.65,.014+.035*noise.y);
   float distanceSq = dot(delta,delta)/(radius*radius);
+  // Outside this radius the halo contributes less than one 8-bit color step.
+  if (distanceSq > 32.) return 0.;
   float focus = .65+.35*sin(1.2*clock+6.28*noise.x);
   return focus*(.82*exp(-1.8*distanceSq)+.18*exp(-.26*distanceSq));
 }
@@ -180,6 +187,8 @@ half4 main(float2 xy) {
 
   float2 center = float2(.012*sin(3.14159*liftOut),mix(mix(.17,-.08*aspect,liftOut), (resultFrame.x-.5*viewport.y)/viewport.x,settle));
 
+  center.x += pageOffset;
+
   // Render the prize first. The wrapper below occludes it until it clears the mouth.
   if (t > 1.72) {
     float packedFit = min(foilWidth*.80/cardSize.x,foilHeight*.75/cardSize.y);
@@ -210,13 +219,14 @@ half4 main(float2 xy) {
       float2 uv = float2(across*rightScale/scale, q.y/(size.y*scale)+.5);
       float rim = .0022*abs(yaw);
       float aa = 1./viewport.x;
-      col *= 1.-.13*softBox(local-float2(.012,.022),halfSize,.036);
-      float edge = softBox(local,halfSize+float2(rim,0.),aa);
+      float radius = min(size.x*cornerRatio,min(halfSize.x,halfSize.y));
+      col *= 1.-.13*softBox(local-float2(.012,.022),halfSize,radius,.036);
+      float edge = softBox(local,halfSize+float2(rim,0.),radius,aa);
       // The bevel catches light as it turns edge-on, first at one end, then the other.
       float bevelY = local.y/size.y-mix(-.48,.48,flip);
       float bevelSheen = abs(yaw)*exp(-16.*bevelY*bevelY);
       col = mix(col,float3(.48,.50,.51)+.32*bevelSheen,edge);
-      float coverage = softBox(local,halfSize,aa)*smoothstep(0.,aa,right-left);
+      float coverage = softBox(local,halfSize,radius,aa)*smoothstep(0.,aa,right-left);
       if (coverage > 0.) {
         // A narrow light source travels further across the foil than the card itself turns.
         float2 lightTilt = clamp(tilt*mix(1.,2.8,inspecting),-1.,1.);
@@ -224,7 +234,10 @@ half4 main(float2 xy) {
           float3 reverse;
           if (backSize.x > 0.) {
             float backFit = min(size.x/backSize.x,size.y/backSize.y);
-            half4 photo = backImage.eval((uv-.5)*size/backFit+.5*backSize);
+            float2 coord = (uv-.5)*size/backFit+.5*backSize;
+            half4 photo = half4(0.);
+            if (coord.x >= 0. && coord.y >= 0. && coord.x < backSize.x && coord.y < backSize.y)
+              photo = backImage.eval(backOrigin+coord);
             photo = finishCard(photo,float2(1.-uv.x,uv.y),lightTilt*inspecting);
             reverse = float3(.075,.083,.085)*(1.-photo.a)+photo.rgb;
           } else {
@@ -233,7 +246,7 @@ half4 main(float2 xy) {
           }
           col = mix(col,reverse,coverage);
         } else {
-          half4 face = finishCard(prizeImage.eval(uv*cardSize),uv,float2(.66*yaw,.10*yaw)*(1.-settle)+lightTilt);
+          half4 face = finishCard(prizeImage.eval(cardOrigin+uv*cardSize),uv,float2(.66*yaw,.10*yaw)*(1.-settle)+lightTilt);
           col = col*(1.-face.a*coverage)+face.rgb*coverage;
         }
       }

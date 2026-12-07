@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import type { ReactNode } from 'react';
 
+import BigNumber from 'bignumber.js';
 import { StyleSheet } from 'react-native';
 import Animated, {
   useAnimatedStyle,
@@ -9,7 +10,6 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import {
-  Badge,
   GlassButtonCapsule,
   HeaderIconButton,
   NavCloseButton,
@@ -24,33 +24,36 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IGachaDemoPack } from '@onekeyhq/shared/src/routes';
 
 import { formatUsdCents } from './catalog';
-import { resultLabels } from './useDrawDecision';
+import { TierBadge } from './TierBadge';
+import { UsdtAmount } from './UsdtAmount';
 
 import type { IDemoDraw } from './catalog';
 
 export function PackResultOverlay({
   pack,
   card,
-  status,
+  saleAmount,
   hasResult,
   reduced,
   canFlip,
   flipped,
   windowHeight,
   result,
+  resultPager,
   onClose,
   onToggleFlip,
   onCardSlotLayout,
 }: {
   pack: IGachaDemoPack;
   card: IDemoDraw['card'];
-  status: IDemoDraw['status'];
+  saleAmount?: string;
   hasResult: boolean;
   reduced: boolean;
   canFlip: boolean;
   flipped: boolean;
   windowHeight: number;
   result?: ReactNode;
+  resultPager?: ReactNode;
   onClose?: () => void;
   onToggleFlip: () => void;
   onCardSlotLayout: (slot: { y: number; height: number }) => void;
@@ -93,9 +96,7 @@ export function PackResultOverlay({
         </GlassButtonCapsule>
       </XStack>
       <Stack ai="center" px="$6" pt={windowHeight < 700 ? '$1' : '$4'} gap="$2">
-        <Badge badgeType="warning">
-          <Badge.Text>{card.tier} 档</Badge.Text>
-        </Badge>
+        {card.tier ? <TierBadge tier={card.tier} /> : null}
         <SizableText
           size="$headingXl"
           textAlign="center"
@@ -127,23 +128,35 @@ export function PackResultOverlay({
           </Stack>
         ) : null}
       </Stack>
+      {resultPager ? (
+        <Stack
+          ai="center"
+          pb={windowHeight < 700 ? '$5' : '$6'}
+          pointerEvents="box-none"
+        >
+          {resultPager}
+        </Stack>
+      ) : null}
       <Stack
         ai="center"
         gap="$0.5"
         px="$5"
-        pb={windowHeight < 700 ? '$3' : '$6'}
+        pb={windowHeight < 700 ? '$4' : '$10'}
       >
-        {status !== 'revealed' ? (
-          <SizableText size="$bodySmMedium" color="$textSubdued">
-            {resultLabels[status]}
-          </SizableText>
-        ) : null}
         <SizableText size="$bodySmMedium" color="$textSubdued">
-          价值
+          {saleAmount !== undefined ? '回购成功' : '价值'}
         </SizableText>
-        <SizableText size="$heading4xl" color="$text" textAlign="center">
-          {formatUsdCents(card.buybackBaseValueInUsd, true)}
-        </SizableText>
+        <UsdtAmount
+          size="$heading4xl"
+          iconSize="md"
+          amount={
+            saleAmount !== undefined
+              ? new BigNumber(saleAmount).shiftedBy(-18).toFixed()
+              : formatUsdCents(card.buybackBaseValueInUsd, {
+                  trimTrailingZeros: true,
+                })
+          }
+        />
       </Stack>
       <Stack px="$5" pt="$3" maxHeight={windowHeight * 0.32}>
         <ScrollView bounces={false}>{result}</ScrollView>

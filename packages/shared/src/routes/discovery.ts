@@ -9,14 +9,20 @@ export enum EDiscoveryModalRoutes {
   HistoryListModal = 'HistoryListModal',
 }
 
+export const MAX_GACHA_PACK_QUANTITY = 10;
+
 export type IGachaDemoPack = {
+  id?: string;
+  onChainPackId?: string;
   slug: string;
   name: string;
   price: string;
 };
 
 export type IDiscoveryModalParamList = {
-  [EDiscoveryModalRoutes.GachaDemo]: { selectedSlug?: string } | undefined;
+  [EDiscoveryModalRoutes.GachaDemo]:
+    | { selectedSlug?: string; quantity?: number }
+    | undefined;
   [EDiscoveryModalRoutes.GachaAllPacks]: { packs: IGachaDemoPack[] };
   [EDiscoveryModalRoutes.GachaCollection]: undefined;
   [EDiscoveryModalRoutes.GachaPack]: {

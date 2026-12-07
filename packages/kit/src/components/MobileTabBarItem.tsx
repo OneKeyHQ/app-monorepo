@@ -1,15 +1,18 @@
 import { memo } from 'react';
 
 import { SizableText, XStack } from '@onekeyhq/components';
+import type { ISizableTextProps } from '@onekeyhq/components';
 
-export const PerpMobileTabBarItem = memo(
+export const MobileTabBarItem = memo(
   ({
     label,
+    labelSize = '$headingXs',
     isFocused,
     onPress,
     testID,
   }: {
     label: string;
+    labelSize?: ISizableTextProps['size'];
     isFocused: boolean;
     onPress: () => void;
     testID?: string;
@@ -25,7 +28,7 @@ export const PerpMobileTabBarItem = memo(
       cursor="pointer"
     >
       <SizableText
-        size="$headingXs"
+        size={labelSize}
         textTransform="none"
         letterSpacing={0}
         color={isFocused ? '$text' : '$textSubdued'}
@@ -37,4 +40,4 @@ export const PerpMobileTabBarItem = memo(
   ),
 );
 
-PerpMobileTabBarItem.displayName = 'PerpMobileTabBarItem';
+MobileTabBarItem.displayName = 'MobileTabBarItem';

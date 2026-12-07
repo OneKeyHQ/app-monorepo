@@ -1,21 +1,22 @@
-import axios from 'axios';
 import BigNumber from 'bignumber.js';
 import { z } from 'zod';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import type { IGachaDemoPack } from '@onekeyhq/shared/src/routes';
-import appStorage from '@onekeyhq/shared/src/storage/appStorage';
-import { EAppSyncStorageKeys } from '@onekeyhq/shared/src/storage/syncStorageKeys';
 
-const API_URL = 'https://dev-api.renaiss.xyz/v2';
-const PACKS_URL = `${API_URL}/gacha/packs`;
+import { proxyUrl, renaiss } from './renaissNetwork';
+
+import type { IRenaissNetwork } from './renaissNetwork';
+
 const DEMO_PACK_LIMIT = 3;
 const mediaUrl = z.string().url().startsWith('https://');
 const displayName = z
   .string()
   .min(1)
   .transform((name) =>
-    name.replace(/\s*[(（](?:testnet|测试网)[)）]\s*$/i, '').trim(),
+    name
+      .replace(/\s*[(（](?:testnet|mainnet|测试网|主网)[)）]\s*$/i, '')
+      .trim(),
   );
 const cardSchema = z.object({
   tokenId: z.string(),
@@ -26,12 +27,16 @@ const cardSchema = z.object({
 });
 const packSchema = z
   .object({
+    id: z.string().uuid(),
+    onChainPackId: z.string().regex(/^0x[0-9a-f]{64}$/i),
     slug: z.string().min(1),
     name: displayName,
     stage: z.string(),
     priceInUsdt: z.string().regex(/^\d+$/),
   })
   .transform((item) => ({
+    id: item.id,
+    onChainPackId: item.onChainPackId,
     slug: item.slug,
     name: item.name,
     active: item.stage === 'active',
@@ -42,13 +47,15 @@ const contentsSchema = z.object({
   collectibles: z.array(cardSchema),
   pagination: z.object({ total: z.number().int().nonnegative() }),
 });
-const drawSchema = z.object({
-  card: cardSchema,
-  status: z.enum(['revealed', 'kept', 'sold']),
-});
-export type IDemoDraw = z.infer<typeof drawSchema>;
+export type IDemoDraw = {
+  card: z.infer<typeof cardSchema>;
+  status: 'revealed' | 'kept' | 'sold';
+};
 
-export async function listPacks(signal: AbortSignal) {
+export async function listPacks(
+  signal: AbortSignal,
+  network: IRenaissNetwork = 'testnet',
+) {
   const packs = new Map<string, IGachaDemoPack>();
   const pageSchema = z.object({
     cardPacks: z.array(packSchema),
@@ -56,11 +63,14 @@ export async function listPacks(signal: AbortSignal) {
   });
   let offset = 0;
   for (;;) {
-    const { data } = await axios.get<unknown>(PACKS_URL, {
-      signal,
-      timeout: 12_000,
-      params: { limit: 50, offset },
-    });
+    const { data } = await renaiss.get<unknown>(
+      `${proxyUrl(network)}/gacha/packs`,
+      {
+        signal,
+        timeout: 12_000,
+        params: { limit: 50, offset },
+      },
+    );
     const page = pageSchema.parse(data);
     for (const pack of page.cardPacks) {
       if (pack.active) packs.set(pack.slug, pack);
@@ -72,7 +82,7 @@ export async function listPacks(signal: AbortSignal) {
     .toSorted(
       (left, right) => new BigNumber(left.price).comparedTo(right.price) ?? 0,
     )
-    .slice(0, DEMO_PACK_LIMIT);
+    .slice(0, network === 'testnet' ? DEMO_PACK_LIMIT : undefined);
 }
 
 const usdCents = z.string().regex(/^\d+$/);
@@ -102,15 +112,19 @@ const packMetricsSchema = z.object({
 
 export function formatUsdCents(
   cents: BigNumber.Value,
-  trimTrailingZeros = false,
+  { trimTrailingZeros = false }: { trimTrailingZeros?: boolean } = {},
 ) {
   const dollars = new BigNumber(cents).shiftedBy(-2);
-  return `$${trimTrailingZeros ? dollars.toFormat() : dollars.toFormat(2)}`;
+  return trimTrailingZeros ? dollars.toFormat() : dollars.toFormat(2);
 }
 
-export async function loadPackMetrics(slug: string, signal: AbortSignal) {
-  const { data } = await axios.get<unknown>(
-    `${PACKS_URL}/${encodeURIComponent(slug)}`,
+export async function loadPackMetrics(
+  slug: string,
+  signal: AbortSignal,
+  network: IRenaissNetwork = 'testnet',
+) {
+  const { data } = await renaiss.get<unknown>(
+    `${proxyUrl(network)}/gacha/packs/${encodeURIComponent(slug)}`,
     { signal, timeout: 12_000 },
   );
   const { cardPack } = packMetricsSchema.parse(data);
@@ -133,43 +147,42 @@ export async function loadPackMetrics(slug: string, signal: AbortSignal) {
   };
 }
 
-const historySchema = z.object({ pulls: z.array(cardSchema) });
+const historySchema = z.object({
+  pulls: z.array(cardSchema),
+  pagination: z.object({ hasMore: z.boolean() }),
+});
 
-export async function loadPullHistory(slug: string, signal: AbortSignal) {
-  const { data } = await axios.get<unknown>(
-    `${PACKS_URL}/${encodeURIComponent(slug)}/pull-history`,
-    { signal, timeout: 12_000, params: { limit: 8 } },
+export async function loadPullHistory(
+  slug: string,
+  signal: AbortSignal,
+  offset: number,
+  network: IRenaissNetwork = 'testnet',
+) {
+  const { data } = await renaiss.get<unknown>(
+    `${proxyUrl(network)}/gacha/packs/${encodeURIComponent(slug)}/pull-history`,
+    { signal, timeout: 12_000, params: { limit: 12, offset } },
   );
-  return historySchema.parse(data).pulls;
+  return historySchema.parse(data);
 }
 
 const MAX_CARD_DETAILS_CACHE = 50;
-const poolTotalCache = new Map<string, number>();
-
-export function getCachedPoolSize(slug: string) {
-  return poolTotalCache.get(slug);
-}
-
 export async function loadContents(
   slug: string,
   signal: AbortSignal,
   limit: number,
   offset = 0,
   tier?: string,
+  network: IRenaissNetwork = 'testnet',
 ) {
-  const { data } = await axios.get<unknown>(
-    `${PACKS_URL}/${encodeURIComponent(slug)}/content`,
+  const { data } = await renaiss.get<unknown>(
+    `${proxyUrl(network)}/gacha/packs/${encodeURIComponent(slug)}/content`,
     {
       signal,
       timeout: 12_000,
       params: { limit, offset, tier },
     },
   );
-  const parsed = contentsSchema.parse(data);
-  if (!tier && parsed.pagination.total > 0) {
-    poolTotalCache.set(slug, parsed.pagination.total);
-  }
-  return parsed;
+  return contentsSchema.parse(data);
 }
 
 const collectibleDetailsSchema = z.object({
@@ -195,115 +208,51 @@ function storeCardDetails(tokenId: string, value: ICardDetails) {
   }
 }
 
-export function peekCardDetails(tokenId: string) {
-  const cached = cardDetailsCache.get(tokenId);
+export function peekCardDetails(
+  tokenId: string,
+  network: IRenaissNetwork = 'testnet',
+) {
+  const key = `${network}:${tokenId}`;
+  const cached = cardDetailsCache.get(key);
   if (!cached) return undefined;
-  storeCardDetails(tokenId, cached);
+  storeCardDetails(key, cached);
   return cached;
 }
 
 export function clearCatalogCacheForTest() {
-  poolTotalCache.clear();
   cardDetailsCache.clear();
   pendingCardDetails.clear();
 }
 
-export async function loadCardDetails(tokenId: string, signal: AbortSignal) {
-  const cached = peekCardDetails(tokenId);
+export async function loadCardDetails(
+  tokenId: string,
+  signal: AbortSignal,
+  network: IRenaissNetwork = 'testnet',
+) {
+  const key = `${network}:${tokenId}`;
+  const cached = peekCardDetails(tokenId, network);
   if (cached) return cached;
   if (signal.aborted) throw new OneKeyLocalError('Request aborted');
-  const inflight = pendingCardDetails.get(tokenId);
+  const inflight = pendingCardDetails.get(key);
   if (inflight) return inflight;
 
   // Omit individual caller signals so aborting a background prefetch does not cancel foreground reads.
-  const request = axios
+  const request = renaiss
     .get<unknown>(
-      `${API_URL}/marketplace/collectibles/${encodeURIComponent(tokenId)}`,
+      `${proxyUrl(network)}/marketplace/collectibles/${encodeURIComponent(tokenId)}`,
       { timeout: 12_000 },
     )
     .then(({ data }) => {
       const { collectible } = collectibleDetailsSchema.parse(data);
       if (collectible.tokenId !== tokenId)
         throw new OneKeyLocalError('Card ID mismatch');
-      storeCardDetails(tokenId, collectible);
+      storeCardDetails(key, collectible);
       return collectible;
     })
     .finally(() => {
-      pendingCardDetails.delete(tokenId);
+      pendingCardDetails.delete(key);
     });
 
-  pendingCardDetails.set(tokenId, request);
+  pendingCardDetails.set(key, request);
   return request;
-}
-
-export async function drawSample(
-  slug: string,
-  count: number,
-  signal: AbortSignal,
-) {
-  // Uniform catalog sampling is for this simulator only. No order is submitted.
-  const offset = Math.floor(Math.random() * count);
-  const { collectibles } = await loadContents(slug, signal, 1, offset);
-  const card = collectibles[0];
-  if (!card) throw new OneKeyLocalError('The pack contents changed');
-  return card;
-}
-
-const storageKey = EAppSyncStorageKeys.onekey_gacha_demo_last_draw;
-
-const batchSchema = z.union([
-  z.array(drawSchema),
-  drawSchema.transform((draw) => [draw]),
-]);
-
-const librarySchema = z.object({
-  byPack: z.record(batchSchema),
-  collection: z.array(cardSchema).optional(),
-});
-
-function keptCards(draws: IDemoDraw[]) {
-  return draws
-    .filter((draw) => draw.status === 'kept')
-    .map((draw) => draw.card);
-}
-
-function uniqueCards(cards: IDemoDraw['card'][]) {
-  return Array.from(
-    new Map(cards.map((card) => [card.tokenId, card])).values(),
-  );
-}
-
-function readLibrary() {
-  const raw = appStorage.syncStorage.getObject(storageKey);
-  const saved = librarySchema.safeParse(raw);
-  if (saved.success) {
-    const { byPack, collection } = saved.data;
-    return {
-      byPack,
-      collection:
-        collection ?? uniqueCards(keptCards(Object.values(byPack).flat())),
-    };
-  }
-  // The original demo stored a single PANDORA 28 draw.
-  const legacy = drawSchema.safeParse(raw);
-  const byPack: Record<string, IDemoDraw[]> = legacy.success
-    ? { 'pandora-28': [legacy.data] }
-    : {};
-  return { byPack, collection: legacy.success ? keptCards([legacy.data]) : [] };
-}
-
-export function readLastDraws(slug: string): IDemoDraw[] {
-  return readLibrary().byPack[slug] ?? [];
-}
-
-export function readKeptCards() {
-  return readLibrary().collection;
-}
-
-export async function saveLastDraws(slug: string, draws: IDemoDraw[]) {
-  const { byPack, collection } = readLibrary();
-  await appStorage.syncStorage.setObject(storageKey, {
-    byPack: { ...byPack, [slug]: draws },
-    collection: uniqueCards([...keptCards(draws), ...collection]),
-  });
 }

@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 import type { ComponentProps, PropsWithChildren, ReactNode } from 'react';
 
+import { TamaguiProvider, createTamagui } from '@tamagui/web';
 import {
   act,
   fireEvent,
@@ -13,24 +14,28 @@ import { Animated } from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
 import { useReducedMotion, withTiming } from 'react-native-reanimated';
 
-import { Dialog, Haptics, Image } from '@onekeyhq/components';
+import {
+  Dialog,
+  Haptics,
+  Image,
+  ImpactFeedbackStyle,
+  Stack,
+  Toast,
+  YStack,
+} from '@onekeyhq/components';
 import GachaDemo from '@onekeyhq/kit/src/views/Discovery/pages/GachaDemo';
 import type { IGachaDemoPack } from '@onekeyhq/shared/src/routes';
 import { EDiscoveryModalRoutes } from '@onekeyhq/shared/src/routes';
-import appStorage from '@onekeyhq/shared/src/storage/appStorage';
 
 import AllPacks from './AllPacks';
+import { CardTile } from './CardTile';
 import {
-  drawSample,
   formatUsdCents,
   listPacks,
   loadCardDetails,
   loadContents,
   loadPackMetrics,
   loadPullHistory,
-  readKeptCards,
-  readLastDraws,
-  saveLastDraws,
 } from './catalog';
 import Collection from './Collection';
 import { OPENING_END, PARTICLES_END } from './openingShader';
@@ -41,7 +46,63 @@ import { PackShelf } from './PackShelf';
 import { PrizePreview } from './PrizePreview';
 
 import type { IDemoDraw } from './catalog';
+import type { LayoutChangeEvent } from 'react-native';
+import type { PanGesture } from 'react-native-gesture-handler';
 
+const mockReceive = jest.fn();
+jest.mock('@onekeyhq/kit/src/hooks/useReceiveToken', () => ({
+  useReceiveToken: () => ({ handleOnReceive: mockReceive }),
+}));
+jest.mock('@onekeyhq/kit/src/components/Token', () => ({ Token: () => null }));
+const mockPull = jest.fn();
+const mockSell = jest.fn();
+const mockFinish = jest.fn();
+const mockQuote = jest.fn();
+const mockFindOffer = jest.fn();
+const mockCloseDetails = jest.fn();
+const mockPageDialogShow = jest.fn<
+  ReturnType<typeof Dialog.show>,
+  Parameters<typeof Dialog.show>
+>();
+jest.mock('./renaissCheckout', () => ({
+  buyback: () => ({ findOffer: mockFindOffer, sell: mockSell }),
+  checkout: () => ({
+    pull: mockPull,
+    sell: mockSell,
+    offerForReview: mockQuote,
+  }),
+}));
+jest.mock('./renaissNetwork', () => ({
+  networks: {
+    testnet: {
+      nft: '0x57ee95884ac93e6d081fd9366afef9891c8eceb4',
+      usdt: '0x3d2745c844cee4a62b66df18b5fd93781c26958b',
+    },
+  },
+  useRenaissNetwork: () => 'testnet',
+  proxyUrl: (network: string) => `http://localhost/${network}/v2`,
+  renaiss: jest.requireActual('axios').default,
+}));
+jest.mock('./RenaissWalletScope', () => ({
+  RenaissWalletScope: ({ children }: PropsWithChildren) => children,
+}));
+jest.mock('./useRenaissWallet', () => ({
+  useRenaissUsdtBalance: () => ({ balance: '12.45', refresh: jest.fn() }),
+  useRenaissAccount: () => ({
+    network: 'testnet',
+    owner: `0x${'1'.repeat(40)}`,
+    identity: 'wallet',
+    loading: false,
+  }),
+  useRenaissWallet: () => ({
+    accountId: 'evm-account',
+    networkId: 'evm--97',
+    check: jest.fn(),
+    network: 'testnet',
+    owner: `0x${'1'.repeat(40)}`,
+    identity: 'wallet',
+  }),
+}));
 jest.mock('./catalog');
 beforeEach(() => {
   jest
@@ -70,7 +131,7 @@ jest.mock('./OpenPackButton', () => ({
     onOpen: () => void;
   }) => (
     <button type="button" onClick={onOpen}>
-      {quantity === 1 ? '立即开包' : `开 ${quantity} 包`} · {totalPrice} USDT
+      支付 {totalPrice} USDT 开 {quantity} 包
     </button>
   ),
 }));
@@ -107,9 +168,20 @@ jest.mock('./useOpeningArtwork', () => ({
   }),
 }));
 jest.mock('./PackOpeningScene', () => ({
-  PackOpeningScene: ({ artwork }: { artwork: { prize: string } }) => (
-    <img alt="待揭晓卡面" src={artwork.prize} />
-  ),
+  PackOpeningScene: ({
+    artwork,
+    swipe,
+  }: {
+    artwork: { prize: string };
+    swipe?: PanGesture;
+  }) => {
+    const image = <img alt="待揭晓卡面" src={artwork.prize} />;
+    return swipe ? (
+      <GestureDetector gesture={swipe}>{image}</GestureDetector>
+    ) : (
+      image
+    );
+  },
 }));
 jest.mock('react-native-worklets', () => ({
   scheduleOnRN: (fn: (...args: unknown[]) => void, ...args: unknown[]) =>
@@ -139,6 +211,7 @@ jest.mock('react-native-reanimated', () => {
   };
 });
 const mockShareText = jest.fn();
+const mockCopyText = jest.fn();
 jest.mock('@onekeyhq/components', () => {
   const Box = ({
     children,
@@ -163,9 +236,17 @@ jest.mock('@onekeyhq/components', () => {
         {children}
       </button>
     ) : (
-      <div>{children}</div>
+      <div aria-label={accessibilityLabel}>{children}</div>
     );
   return {
+    Accordion:
+      jest.requireActual<typeof import('@tamagui/accordion')>(
+        '@tamagui/accordion',
+      ).Accordion,
+    Toast: { error: jest.fn(), success: jest.fn(), loading: jest.fn() },
+    useInPageDialog: () => ({ show: mockPageDialogShow }),
+    useDialogInstance: () => ({ close: mockCloseDetails }),
+    useClipboard: () => ({ copyText: mockCopyText }),
     useShare: () => ({ shareText: mockShareText }),
     GlassButtonCapsule: Box,
     Divider: () => null,
@@ -230,8 +311,9 @@ jest.mock('@onekeyhq/components', () => {
     Badge: Object.assign(Box, { Text: Box }),
     Icon: () => null,
     Haptics: { impact: jest.fn(), success: jest.fn() },
-    ImpactFeedbackStyle: { Light: 'light' },
-    useSafeAreaInsets: () => ({ bottom: 34, top: 52 }),
+    ImpactFeedbackStyle: { Light: 'light', Medium: 'medium' },
+    useBackHandler: jest.fn(),
+    useSafeAreaInsets: () => ({ bottom: 34, top: 52, left: 0, right: 0 }),
     IconButton: ({
       accessibilityLabel,
       disabled,
@@ -249,15 +331,15 @@ jest.mock('@onekeyhq/components', () => {
       />
     ),
     Dialog: { show: jest.fn() },
-    Carousel: ({ data }: { data: string[] }) => <div>{data.join(' ')}</div>,
     useTheme: () => ({
+      gray3: { val: '#f0f0f0' },
       bgSubdued: { val: '#eee' },
       bgApp: { val: '#fff' },
     }),
     Theme: Box,
     XStack: Box,
-    Stack: Box,
-    YStack: Box,
+    Stack: jest.fn(Box),
+    YStack: jest.fn(Box),
     ScrollView:
       jest.requireActual<typeof import('react-native')>('react-native')
         .ScrollView,
@@ -275,28 +357,79 @@ jest.mock('@onekeyhq/components', () => {
         <div key={item.tokenId}>{renderItem({ item, index })}</div>
       )),
     SizableText: Box,
+    NumberSizeableText: Box,
     Spinner: () => null,
+    Skeleton: () => <div aria-hidden="true" />,
+    Empty: ({
+      title,
+      description,
+      buttonProps,
+      button,
+    }: {
+      title?: string;
+      description?: string;
+      buttonProps?: { children: string; onPress: () => void };
+      button?: ReactNode;
+    }) => (
+      <div>
+        <div>{title}</div>
+        <div>{description}</div>
+        {buttonProps ? (
+          <button type="button" onClick={buttonProps.onPress}>
+            {buttonProps.children}
+          </button>
+        ) : (
+          button
+        )}
+      </div>
+    ),
     Image: Object.assign(
       ({
         accessibilityLabel,
         onLoad,
         source,
+        left,
+        height,
       }: {
         accessibilityLabel?: string;
-        onLoad?: () => void;
+        onLoad?: (event: { source: { width: number; height: number } }) => void;
         source?: { uri?: string };
+        left?: string | number;
+        height?: string | number;
       }) =>
         onLoad ? (
-          <img alt={accessibilityLabel} src={source?.uri} onLoad={onLoad} />
+          <img
+            alt={accessibilityLabel}
+            src={source?.uri}
+            style={{ left, height }}
+            onLoad={({ currentTarget }) =>
+              onLoad({
+                source: {
+                  width: currentTarget.naturalWidth,
+                  height: currentTarget.naturalHeight,
+                },
+              })
+            }
+          />
         ) : null,
       { preloadImages: jest.fn() },
     ),
     Button: ({
+      accessibilityLabel,
       children,
       disabled,
       onPress,
-    }: PropsWithChildren<{ disabled?: boolean; onPress: () => void }>) => (
-      <button type="button" disabled={disabled} onClick={onPress}>
+    }: PropsWithChildren<{
+      accessibilityLabel?: string;
+      disabled?: boolean;
+      onPress: () => void;
+    }>) => (
+      <button
+        type="button"
+        aria-label={accessibilityLabel}
+        disabled={disabled}
+        onClick={onPress}
+      >
         {children}
       </button>
     ),
@@ -313,13 +446,19 @@ const packs: IGachaDemoPack[] = [
 ];
 const pack = packs[1];
 const navigation = {
+  replace: jest.fn(),
   push: jest.fn(),
   navigate: jest.fn(),
   isFocused: () => true,
   popTo: jest.fn(),
   pop: jest.fn(),
+  goBack: jest.fn(),
   setParams: jest.fn(),
 };
+
+const collectionNavigation = navigation as unknown as ComponentProps<
+  typeof Collection
+>['navigation'];
 
 it('stops the idle float when reduced motion is enabled', () => {
   const loop = jest.spyOn(Animated, 'loop');
@@ -415,12 +554,12 @@ it('opens on reaching the end of a drag, once per gesture and before release', (
   const detector = jest.mocked(GestureDetector);
   const defaultDetector = detector.getMockImplementation()!;
   detector.mockImplementation(({ gesture, children }) => {
-    const composed = gesture as unknown as { gestures: { handlers: IPan }[] };
+    expect((gesture as PanGesture).handlerName).toBe('PanGestureHandler');
     measure = (
       children as React.ReactElement<{ onLayout: (event: ILayout) => void }>
     ).props.onLayout;
-    pan = composed.gestures[0].handlers;
-    return <span />;
+    pan = (gesture as unknown as { handlers: IPan }).handlers;
+    return <>{children}</>;
   });
   jest.doMock('react-native-worklets', () => ({
     scheduleOnRN: (fn: (...args: unknown[]) => void, ...args: unknown[]) =>
@@ -429,20 +568,45 @@ it('opens on reaching the end of a drag, once per gesture and before release', (
   const { OpenPackButton } =
     jest.requireActual<typeof import('./OpenPackButton')>('./OpenPackButton');
   const open = jest.fn();
-  render(
+  const button = render(
     <OpenPackButton totalPrice="1" quantity={1} busy={false} onOpen={open} />,
   );
   act(() => measure({ nativeEvent: { layout: { width: 252 } } }));
+  jest.mocked(Haptics.impact).mockClear();
+  fireEvent.click(screen.getByText('支付 1 USDT 开 1 包'));
+  pan!.onFinalize();
+  expect(open).not.toHaveBeenCalled();
+  expect(Haptics.impact).not.toHaveBeenCalled();
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(1000);
   pan!.onStart();
+  pan!.onUpdate({ translationX: 20 });
+  clock.mockReturnValue(1020);
+  pan!.onUpdate({ translationX: 40 });
+  expect(Haptics.impact).toHaveBeenCalledTimes(1);
+  clock.mockReturnValue(1050);
   pan!.onUpdate({ translationX: 190 });
+  expect(Haptics.impact).toHaveBeenCalledTimes(2);
+  expect(Haptics.impact).toHaveBeenLastCalledWith(ImpactFeedbackStyle.Medium);
+  clock.mockRestore();
   pan!.onFinalize();
   expect(open).not.toHaveBeenCalled();
   pan!.onStart();
   pan!.onUpdate({ translationX: 200 });
   expect(open).toHaveBeenCalledTimes(1);
+  expect(Haptics.impact).toHaveBeenLastCalledWith(ImpactFeedbackStyle.Light);
   pan!.onUpdate({ translationX: 208 });
   pan!.onFinalize();
   expect(open).toHaveBeenCalledTimes(1);
+  expect(screen.getByText('支付 1 USDT 开 1 包')).toBeTruthy();
+  button.rerender(
+    <OpenPackButton totalPrice="3" quantity={3} busy onOpen={open} />,
+  );
+  expect(screen.getByText('正在开包…')).toBeTruthy();
+  expect(screen.queryByText('支付 3 USDT 开 3 包')).toBeNull();
+  button.rerender(
+    <OpenPackButton totalPrice="3" quantity={3} busy={false} onOpen={open} />,
+  );
+  expect(screen.getByText('支付 3 USDT 开 3 包')).toBeTruthy();
   detector.mockImplementation(defaultDetector);
 });
 
@@ -460,17 +624,21 @@ it('returns from the catalog with a static pack title and opens the selected qua
     ],
     pagination: { total: 1 },
   }));
-  jest.mocked(loadPullHistory).mockImplementation(async (slug) =>
-    slug === 'second'
-      ? []
-      : ['First', 'Second', 'Third'].map((name) => ({
+  const historyRequest = jest
+    .mocked(loadPullHistory)
+    .mockImplementation(async (slug, _signal, offset) => {
+      const names = slug === 'second' ? [] : ['First', 'Second', 'Third'];
+      return {
+        pulls: names.slice(offset, offset + 2).map((name) => ({
           name,
           tier: 'A',
           tokenId: name,
           frontImageUrl: 'https://example.org/card.jpg',
           buybackBaseValueInUsd: '2222',
         })),
-  );
+        pagination: { hasMore: offset + 2 < names.length },
+      };
+    });
   jest
     .mocked(loadPackMetrics)
     .mockResolvedValueOnce({
@@ -481,17 +649,21 @@ it('returns from the catalog with a static pack title and opens the selected qua
           priceRangeInUsd: { min: '3000', max: '46120' },
         },
       ],
-      offers: [{ buybackPercentage: 90, buybackExpiredInSeconds: 240 }],
-      maxValue: '$461.20',
+      offers: [
+        { buybackPercentage: 90, buybackExpiredInSeconds: 240 },
+        { buybackPercentage: 85, buybackExpiredInSeconds: 300 },
+        { buybackPercentage: 50, buybackExpiredInSeconds: 3600 },
+      ],
+      maxValue: '461.20',
       firstOffer: '90%',
-      expectedValue: '$30.62',
+      expectedValue: '30.62',
     })
     .mockResolvedValueOnce({
       tiers: [],
       offers: [],
-      maxValue: '$600.00',
+      maxValue: '600.00',
       firstOffer: '85%',
-      expectedValue: '$48.50',
+      expectedValue: '48.50',
     });
   const props: ComponentProps<typeof GachaDemo> = {
     route: { key: 'picker', name: EDiscoveryModalRoutes.GachaDemo },
@@ -499,18 +671,87 @@ it('returns from the catalog with a static pack title and opens the selected qua
       typeof GachaDemo
     >['navigation'],
   };
-  const home = render(<GachaDemo {...props} />);
+  const dimension = { true: 4 };
+  const config = createTamagui({
+    tokens: {
+      space: dimension,
+      size: dimension,
+      radius: dimension,
+      zIndex: dimension,
+      color: {},
+    },
+    themes: { light: { background: '#fff', color: '#000' } },
+  });
+  const home = render(<GachaDemo {...props} />, {
+    wrapper: ({ children }) => (
+      <TamaguiProvider config={config} defaultTheme="light">
+        {children}
+      </TamaguiProvider>
+    ),
+  });
   await screen.findByText('$30.62');
+  expect(screen.getByText('$461.20')).toBeTruthy();
+  expect(screen.getByText('$30.00 – $461.20')).toBeTruthy();
   await screen.findByText('<1%');
-  expect(screen.queryByText(/开包后 4 分钟内/)).toBeNull();
+  expect(screen.queryByText('4 分钟内')).toBeNull();
   fireEvent.click(screen.getByText('玩法规则'));
-  expect(screen.getByText(/开包后 4 分钟内/)).toBeTruthy();
+  const openingRule = screen.getByRole('button', {
+    name: '怎么开包？每包能抽几张卡？',
+  });
+  const buybackRule = screen.getByRole('button', {
+    name: '回购报价怎么算？从什么时候开始计时？',
+  });
+  expect(openingRule.getAttribute('aria-expanded')).toBe('true');
+  expect(buybackRule.getAttribute('aria-expanded')).toBe('false');
+  fireEvent.click(
+    screen.getByRole('button', {
+      name: '哪里能看卡池？每档的百分比是什么意思？',
+    }),
+  );
+  expect(screen.getByText(/这一档在整组卡片中的占比/)).toBeTruthy();
+  fireEvent.click(buybackRule);
+  expect(openingRule.getAttribute('aria-expanded')).toBe('false');
+  expect(screen.getByText('4 分钟内')).toBeTruthy();
+  expect(screen.getByText('超过 4 分钟 至 5 分钟')).toBeTruthy();
+  expect(screen.getByText('超过 5 分钟 至 1 小时')).toBeTruthy();
+  expect(screen.getByText('85%')).toBeTruthy();
+  expect(screen.getByText('50%')).toBeTruthy();
+  const expiryRule = screen.getByRole('button', {
+    name: '如果一直保留卡片，到期后会怎样？',
+  });
+  fireEvent.click(expiryRule);
+  expect(buybackRule.getAttribute('aria-expanded')).toBe('false');
+  expect(
+    screen.getByText(/超过 1 小时，本卡包的回购报价就会失效/),
+  ).toBeTruthy();
+  fireEvent.click(expiryRule);
+  expect(expiryRule.getAttribute('aria-expanded')).toBe('false');
+  expect(screen.getByText('Powered by Renaiss')).toBeTruthy();
   fireEvent.click(screen.getByText('开包记录'));
   await screen.findByText('First');
   expect(screen.queryByText('Third')).toBeNull();
-  fireEvent.click(screen.getByText('查看最近 3 条'));
-  expect(screen.getByText('Third')).toBeTruthy();
-  fireEvent.click(await screen.findByText('全部卡包'));
+  expect(screen.queryByText('最近公开开包')).toBeNull();
+  expect(screen.queryByText(/查看最近/)).toBeNull();
+  const historyScroll = screen.getByTestId('gacha-catalog-scroll');
+  Object.defineProperties(historyScroll, {
+    scrollHeight: { value: 2000 },
+    clientHeight: { value: 600 },
+    offsetHeight: { value: 600 },
+  });
+  historyRequest.mockRejectedValueOnce(new Error('offline'));
+  fireEvent.scroll(historyScroll, { target: { scrollTop: 1400 } });
+  const retryHistory = await screen.findByText('重新加载记录');
+  expect(screen.getByText('First')).toBeTruthy();
+  fireEvent.click(retryHistory);
+  await screen.findByText('Third');
+  expect(screen.getByText('First')).toBeTruthy();
+  expect(historyRequest).toHaveBeenLastCalledWith(
+    packs[0].slug,
+    expect.anything(),
+    2,
+    'testnet',
+  );
+  fireEvent.click(await screen.findByRole('button', { name: '全部卡包' }));
   expect(navigation.push).toHaveBeenCalledWith(
     EDiscoveryModalRoutes.GachaAllPacks,
     { packs },
@@ -544,10 +785,21 @@ it('returns from the catalog with a static pack title and opens the selected qua
     screen.getByRole('tab', { name: '卡池一览', selected: true }),
   ).toBeTruthy();
   fireEvent.click(screen.getByText('开包记录'));
-  await screen.findByText('本包暂无公开开包记录。');
+  await screen.findByText('本包暂无公开开包记录');
   expect(screen.queryByText('Third')).toBeNull();
   fireEvent.click(screen.getByText('玩法规则'));
-  expect(screen.getByText(/Second pack 每包标价 48 USDT/)).toBeTruthy();
+  expect(screen.getByText(/Second pack 每包 48 USDT/)).toBeTruthy();
+  expect(
+    screen.queryByRole('button', { name: '如果一直保留卡片，到期后会怎样？' }),
+  ).toBeNull();
+  fireEvent.click(
+    screen.getByRole('button', {
+      name: '回购报价怎么算？从什么时候开始计时？',
+    }),
+  );
+  expect(
+    screen.getByText('Renaiss 暂未提供这个卡包的回购时间表。'),
+  ).toBeTruthy();
   fireEvent.click(screen.getByText('卡池一览'));
   expect(screen.getByText('本包暂无分档数据。')).toBeTruthy();
   expect(screen.queryByText('$30.62')).toBeNull();
@@ -555,9 +807,22 @@ it('returns from the catalog with a static pack title and opens the selected qua
   expect(navigation.push).toHaveBeenCalledWith(
     EDiscoveryModalRoutes.GachaCollection,
   );
+  fireEvent.click(screen.getByText('12.45'));
+  expect(mockReceive).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: '接收 USDT' }));
+  expect(mockReceive).toHaveBeenCalledWith({
+    useSelector: true,
+    token: expect.objectContaining({
+      networkId: 'evm--97',
+      symbol: 'USDT',
+      address: '0x3d2745c844cee4a62b66df18b5fd93781c26958b',
+    }),
+  });
   expect(screen.getByText('85%')).toBeTruthy();
   expect(screen.getByText(pack.name)).toBeTruthy();
-  expect(screen.getByText(`${pack.price} USDT`)).toBeTruthy();
+  expect(screen.getByLabelText(`${pack.price} USDT`).textContent).toBe(
+    pack.price,
+  );
   expect(await screen.findByText(`Preview ${pack.slug}`)).toBeTruthy();
   expect(screen.queryByText('Preview pandora-28')).toBeNull();
   expect(screen.getByText(pack.name).closest('button')).toBeNull();
@@ -567,52 +832,182 @@ it('returns from the catalog with a static pack title and opens the selected qua
     { pack },
   );
   expect(screen.queryByText('免费试玩 · 无需支付')).toBeNull();
-  expect(screen.getByText('立即开包 · 48 USDT')).toBeTruthy();
+  expect(screen.getByText('支付 48 USDT 开 1 包')).toBeTruthy();
   const plus = screen.getByRole('button', { name: '增加一包' });
   const minus = screen.getByRole('button', { name: '减少一包' });
   expect(minus.hasAttribute('disabled')).toBe(true);
   for (let i = 1; i < 10; i += 1) fireEvent.click(plus);
   expect(plus.hasAttribute('disabled')).toBe(true);
-  expect(screen.getByText('开 10 包 · 480 USDT')).toBeTruthy();
+  expect(screen.getByText('支付 480 USDT 开 10 包')).toBeTruthy();
   for (let i = 10; i > 2; i -= 1) fireEvent.click(minus);
-  jest.mocked(readLastDraws).mockReturnValue([]);
-  jest.mocked(drawSample).mockResolvedValue({
+  const card = {
     name: 'Test card',
     tokenId: '2',
     tier: 'B',
     frontImageUrl: 'https://example.org/2.jpg',
     buybackBaseValueInUsd: '120',
+    settlementId: '0xab',
+  };
+  mockPull
+    .mockRejectedValueOnce(new Error('用户已拒绝'))
+    .mockResolvedValueOnce({
+      cards: [
+        card,
+        { ...card, tokenId: '3', settlementId: '0xcd', name: 'Next card' },
+      ],
+      finish: mockFinish,
+    });
+  mockQuote.mockImplementation(async ({ tokenId }: { tokenId: string }) => ({
+    amountInUsdt:
+      tokenId === '2' ? '1080000000000000000' : '2000000000000000000',
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+  }));
+  const slider = screen.getByText('支付 96 USDT 开 2 包');
+  fireEvent.mouseDown(slider);
+  expect(mockPull).not.toHaveBeenCalled();
+  fireEvent.click(slider);
+  await waitFor(() =>
+    expect(Toast.error).toHaveBeenCalledWith({ title: '用户已拒绝' }),
+  );
+  expect(Toast.error).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText('用户已拒绝')).toBeNull();
+  expect(mockPull).toHaveBeenLastCalledWith(2);
+  expect(screen.queryByRole('checkbox')).toBeNull();
+  fireEvent.click(slider);
+  await screen.findByText('保留卡片');
+  expect(mockPull).toHaveBeenLastCalledWith(2);
+  const sellButton = await screen.findByRole('button', {
+    name: '卖出 1.08 USDT',
   });
-  let finishSave: (() => void) | undefined;
-  jest.mocked(saveLastDraws).mockImplementation(
-    () =>
-      new Promise<void>((resolve) => {
-        finishSave = resolve;
+  expect(sellButton.textContent).toBe('卖出 $1.08');
+  const previous = screen.getByRole('button', { name: '上一张' });
+  const next = screen.getByRole('button', { name: '下一张' });
+  expect(previous.hasAttribute('disabled')).toBe(true);
+  expect(screen.getByText('1 / 2')).toBeTruthy();
+  const swipeCard = (
+    translationX: number,
+    translationY = 0,
+    success = true,
+  ) => {
+    const { handlers } = jest.mocked(GestureDetector).mock.lastCall![0]
+      .gesture as unknown as {
+      handlers: {
+        onEnd(
+          event: { translationX: number; translationY: number },
+          success: boolean,
+        ): void;
+      };
+    };
+    act(() => handlers.onEnd({ translationX, translationY }, success));
+  };
+  swipeCard(80);
+  swipeCard(-18);
+  swipeCard(-80, 100);
+  swipeCard(-80, 0, false);
+  expect(screen.getByText('1 / 2')).toBeTruthy();
+  jest.mocked(withTiming).mockClear();
+  swipeCard(-80);
+  expect(screen.getByText('1 / 2')).toBeTruthy();
+  expect(withTiming).toHaveBeenCalledWith(
+    -1,
+    expect.anything(),
+    expect.any(Function),
+  );
+  await screen.findByRole('button', { name: '卖出 2 USDT' });
+  expect(withTiming).toHaveBeenCalledWith(0, { duration: 210 });
+  swipeCard(-80);
+  expect(screen.getByText('2 / 2')).toBeTruthy();
+  swipeCard(80);
+  expect(withTiming).toHaveBeenCalledWith(
+    1,
+    expect.anything(),
+    expect.any(Function),
+  );
+  await screen.findByRole('button', { name: '卖出 1.08 USDT' });
+  fireEvent.click(next);
+  await screen.findByRole('button', { name: '卖出 2 USDT' });
+  expect(screen.queryByRole('button', { name: '卖出 1.08 USDT' })).toBeNull();
+  expect(next.hasAttribute('disabled')).toBe(true);
+  expect(screen.getByText('2 / 2')).toBeTruthy();
+  fireEvent.click(previous);
+  mockSell.mockRejectedValueOnce(new Error('用户取消本次回购'));
+  const resultTitle = await screen.findByText('Test card');
+  fireEvent.click(
+    await screen.findByRole('button', { name: '卖出 1.08 USDT' }),
+  );
+  await waitFor(() =>
+    expect(Toast.error).toHaveBeenCalledWith({ title: '用户取消本次回购' }),
+  );
+  expect(screen.getByText('Test card')).toBe(resultTitle);
+  expect(Toast.loading).not.toHaveBeenCalled();
+  const settleToast = jest.fn().mockReturnValue(true);
+  jest
+    .mocked(Toast.loading)
+    .mockReturnValueOnce({ close: jest.fn(), settle: settleToast });
+  let confirmSale!: (amount: string) => void;
+  mockSell.mockImplementationOnce(
+    (_card, _amount, onProcessing: () => void) =>
+      new Promise<string>((resolve) => {
+        onProcessing();
+        confirmSale = resolve;
       }),
   );
-  const slider = screen.getByText('开 2 包 · 96 USDT');
-  fireEvent.mouseDown(slider);
-  fireEvent.mouseLeave(slider);
-  expect(drawSample).not.toHaveBeenCalled();
-  expect(finishSave).toBeUndefined();
-  expect(screen.queryByAltText('待揭晓卡面')).toBeNull();
-  fireEvent.click(slider);
-  expect(navigation.push).not.toHaveBeenCalledWith(
-    EDiscoveryModalRoutes.GachaPack,
-    expect.anything(),
+  fireEvent.click(
+    await screen.findByRole('button', { name: '卖出 1.08 USDT' }),
   );
-  await waitFor(() => expect(finishSave).toBeDefined());
-  expect(drawSample).toHaveBeenCalledTimes(2);
-  finishSave?.();
-  const revealImage = await screen.findByAltText('待揭晓卡面');
-  await screen.findByText('保留卡片');
-  expect(screen.getByAltText('待揭晓卡面')).toBe(revealImage);
-  expect(navigation.push).not.toHaveBeenCalledWith(
-    EDiscoveryModalRoutes.GachaPack,
-    expect.anything(),
+  expect(screen.getByText('Test card')).toBe(resultTitle);
+  expect(screen.getByText('保留卡片').closest('button')?.disabled).toBe(true);
+  expect(Toast.loading).toHaveBeenCalledWith({
+    title: '回购中…',
+    duration: Infinity,
+  });
+  expect(mockSell).toHaveBeenCalledWith(
+    card,
+    '1080000000000000000',
+    expect.any(Function),
   );
-  fireEvent.click(screen.getByRole('button', { name: '关闭开包结果' }));
+  await act(async () => confirmSale('1080000000000000000'));
+  expect(settleToast).toHaveBeenCalledWith(
+    'success',
+    { title: '回购成功' },
+    { showAtFront: true },
+  );
+  expect(screen.getByText('Test card')).toBe(resultTitle);
+  expect(screen.getByText('回购成功')).toBeTruthy();
+  expect(screen.getByLabelText('1.08 USDT')).toBeTruthy();
+  expect(screen.queryByText('价值')).toBeNull();
+  fireEvent.click(screen.getByText('完成'));
+  await screen.findByText('Next card');
+  mockSell.mockResolvedValueOnce('2000000000000000000');
+  fireEvent.click(await screen.findByRole('button', { name: '卖出 2 USDT' }));
+  await screen.findByText('回购成功');
+  expect(screen.getByLabelText('2 USDT')).toBeTruthy();
+  expect(screen.queryByText(/再开/)).toBeNull();
+  fireEvent.click(screen.getByText('完成'));
+  await waitFor(() => expect(mockFinish).toHaveBeenCalledTimes(1));
+
+  // Keeping a card closes the result even when another card is still available.
+  const finishKeptOrder = jest
+    .fn()
+    .mockRejectedValueOnce(new Error('订单暂时无法关闭'))
+    .mockResolvedValueOnce(undefined);
+  mockPull.mockResolvedValueOnce({
+    cards: [card, { ...card, tokenId: '3', settlementId: '0xcd' }],
+    finish: finishKeptOrder,
+  });
+  fireEvent.click(await screen.findByText('支付 96 USDT 开 2 包'));
+  const keep = await screen.findByText('保留卡片');
+  const keptToast = { title: '保留成功', message: '可在「我的卡册」中查看' };
+  fireEvent.click(keep);
+  await waitFor(() =>
+    expect(Toast.error).toHaveBeenCalledWith({ title: '订单暂时无法关闭' }),
+  );
+  expect(Toast.success).not.toHaveBeenCalledWith(keptToast);
+  fireEvent.click(await screen.findByText('保留卡片'));
+  await waitFor(() => expect(Toast.success).toHaveBeenCalledWith(keptToast));
   expect(screen.queryByText('保留卡片')).toBeNull();
+  expect(screen.queryByText('完成')).toBeNull();
+  expect(screen.queryByText(/再开/)).toBeNull();
 });
 
 it('warms all three pack previews before selection and reuses them on return', async () => {
@@ -633,9 +1028,9 @@ it('warms all three pack previews before selection and reuses them on return', a
         },
       ],
       offers: [],
-      maxValue: '$1.00',
+      maxValue: '1.00',
       firstOffer: '90%',
-      expectedValue: '$1.00',
+      expectedValue: '1.00',
     }));
   const preview = jest
     .mocked(loadContents)
@@ -725,9 +1120,9 @@ it('filters the gallery by tier before paging and retries without losing earlier
   jest.mocked(loadPackMetrics).mockResolvedValueOnce({
     tiers,
     offers: [],
-    maxValue: '$50.00',
+    maxValue: '50.00',
     firstOffer: '90%',
-    expectedValue: '$1.20',
+    expectedValue: '1.20',
   });
   render(
     <GachaDemo
@@ -738,6 +1133,14 @@ it('filters the gallery by tier before paging and retries without losing earlier
     />,
   );
   await screen.findByText('Rare card');
+  const scroll = screen.getByTestId('gacha-catalog-scroll');
+  const stickyHeader = Array.from(scroll.querySelectorAll('div')).find(
+    (element) => getComputedStyle(element).position === 'sticky',
+  );
+  expect(stickyHeader?.contains(screen.getByText('卡池一览'))).toBe(true);
+  expect(stickyHeader?.contains(screen.getByText('S 档'))).toBe(true);
+  expect(stickyHeader?.contains(screen.getByText('最高卡值'))).toBe(false);
+  expect(stickyHeader?.contains(screen.getByText('Rare card'))).toBe(false);
   expect(
     screen.getByRole('tab', { selected: true, name: /S 档/ }),
   ).toBeTruthy();
@@ -747,7 +1150,6 @@ it('filters the gallery by tier before paging and retries without losing earlier
   expect(
     screen.getByRole('tab', { selected: true, name: /C 档/ }),
   ).toBeTruthy();
-  const scroll = screen.getByTestId('gacha-catalog-scroll');
   Object.defineProperties(scroll, {
     scrollHeight: { value: 2000 },
     clientHeight: { value: 600 },
@@ -774,8 +1176,68 @@ it('filters the gallery by tier before paging and retries without losing earlier
   ]);
 });
 
+it('keeps the tabs pinned when the pool switches to a shorter history', async () => {
+  jest.mocked(listPacks).mockResolvedValueOnce([pack]);
+  jest.mocked(loadPackMetrics).mockResolvedValueOnce({
+    tiers: [
+      { name: 'S', chance: 2, priceRangeInUsd: { min: '100', max: '500' } },
+    ],
+    offers: [],
+    maxValue: '5.00',
+    firstOffer: '90%',
+    expectedValue: '1.20',
+  });
+  jest.mocked(loadContents).mockResolvedValueOnce({
+    collectibles: [],
+    pagination: { total: 0 },
+  });
+  jest.mocked(loadPullHistory).mockResolvedValueOnce({
+    pulls: [],
+    pagination: { hasMore: false },
+  });
+  jest.mocked(Stack).mockClear();
+  jest.mocked(YStack).mockClear();
+  render(
+    <GachaDemo
+      route={{ key: 'picker', name: EDiscoveryModalRoutes.GachaDemo }}
+      navigation={
+        navigation as unknown as ComponentProps<typeof GachaDemo>['navigation']
+      }
+    />,
+  );
+  await screen.findByText('S 档');
+  const measureViewport = jest
+    .mocked(Stack)
+    .mock.calls.find(([props]) => props.onLayout)?.[0].onLayout;
+  const measureSummary = jest
+    .mocked(YStack)
+    .mock.calls.find(([props]) => props.onLayout)?.[0].onLayout;
+  const layoutEvent = (height: number) =>
+    ({
+      nativeEvent: { layout: { height, width: 440, x: 0, y: 0 } },
+    }) as LayoutChangeEvent;
+  act(() => {
+    measureViewport!(layoutEvent(600));
+    measureSummary!(layoutEvent(450));
+  });
+  const scroll = screen.getByTestId('gacha-catalog-scroll');
+  const scrollTo = jest.fn();
+  Object.defineProperty(scroll, 'scroll', { value: scrollTo });
+  expect(getComputedStyle(scroll.firstElementChild!).minHeight).toBe('1050px');
+  fireEvent.scroll(scroll, { target: { scrollTop: 780 } });
+  fireEvent.click(screen.getByText('开包记录'));
+  expect(scrollTo).toHaveBeenCalledWith({
+    top: 450,
+    left: 0,
+    behavior: 'auto',
+  });
+  await screen.findByText('本包暂无公开开包记录');
+  expect(getComputedStyle(scroll.firstElementChild!).minHeight).toBe('1050px');
+});
+
 it('opens the tapped card, loads both faces and expands its grading details', async () => {
-  const front = 'https://example.org/second.jpg';
+  const front =
+    'https://example.org/graded-cards-renders/PSA133985670/nft_image_silver.jpg';
   const back = 'https://example.org/back.jpg';
   const card = {
     tokenId: '2',
@@ -804,15 +1266,76 @@ it('opens the tapped card, loads both faces and expands its grading details', as
   );
   const options = jest.mocked(Dialog.show).mock.calls.at(-1)?.[0];
   expect(options?.title).toBe('卡片详情');
+  expect(options?.showFooter).toBe(false);
   const sheet = render(<>{options?.renderContent}</>);
-  expect(loadCardDetails).toHaveBeenCalledWith('2', expect.anything());
+  expect(loadCardDetails).toHaveBeenCalledWith(
+    '2',
+    expect.anything(),
+    'testnet',
+  );
   fireEvent.click(await screen.findByText('重新加载卡片资料'));
   await screen.findByText('Second graded card');
-  expect(screen.getByText(`${front} ${back}`)).toBeTruthy();
+  const frontMask = () => screen.getByAltText('卡片正面').parentElement;
+  const faceHeight = () => Number.parseFloat(frontMask()?.style.height ?? '');
+  const expectRoomToTurn = () => {
+    const faceWidth = Number.parseFloat(frontMask()?.style.width ?? '');
+    const projectedHeight = faceHeight() / (1 - faceWidth / (2 * 1200));
+    expect(projectedHeight).toBeLessThan(
+      Number.parseFloat(screen.getByTestId('gacha-card-stage').style.height),
+    );
+  };
+  const initialHeight = faceHeight();
+  expect(initialHeight).toBeGreaterThan(375);
+  expectRoomToTurn();
+  const backImage = screen.getByAltText('卡片背面');
+  expect(backImage.getAttribute('src')).toBe(back);
+  expect(screen.queryByRole('button', { name: '翻看卡背' })).toBeNull();
+  Object.defineProperties(backImage, {
+    naturalWidth: { value: 570 },
+    naturalHeight: { value: 956 },
+  });
+  fireEvent.load(backImage);
+  expect(Number.parseFloat(backImage.style.left)).toBeLessThan(0);
+  const { config, handlers } = jest.mocked(GestureDetector).mock.lastCall![0]
+    .gesture as unknown as {
+    config: { failOffsetYStart: number; failOffsetYEnd: number };
+    handlers: {
+      onStart(): void;
+      onUpdate(event: { translationX: number }): void;
+      onEnd(event: object, success: boolean): void;
+    };
+  };
+  expect(config).toMatchObject({ failOffsetYStart: -12, failOffsetYEnd: 12 });
+  act(() => {
+    handlers.onStart();
+    handlers.onUpdate({ translationX: -180 });
+    handlers.onEnd({}, true);
+  });
+  fireEvent.click(screen.getByRole('button', { name: '翻回正面' }));
+  expect(screen.getByRole('button', { name: '翻看卡背' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: '翻看卡背' }));
+  fireEvent.click(screen.getByRole('button', { name: '放大卡片' }));
+  const viewer = await screen.findByTestId('gacha-card-fullscreen');
+  expect(viewer.contains(screen.getByTestId('gacha-card-stage'))).toBe(true);
+  expect(viewer.contains(screen.getByText('Second graded card'))).toBe(false);
+  expect(faceHeight()).toBeGreaterThan(initialHeight);
+  expectRoomToTurn();
+  fireEvent.click(screen.getByRole('button', { name: '翻回正面' }));
+  fireEvent.click(screen.getByRole('button', { name: '退出全屏' }));
+  expect(screen.queryByTestId('gacha-card-fullscreen')).toBeNull();
+  expect(screen.getByRole('button', { name: '翻看卡背' })).toBeTruthy();
+  expect(faceHeight()).toBe(initialHeight);
+  fireEvent.click(screen.getByRole('button', { name: '复制ID 2' }));
+  expect(mockCopyText).toHaveBeenCalledWith('2');
+  const contract = '0x57ee95884ac93e6d081fd9366afef9891c8eceb4';
+  fireEvent.click(screen.getByRole('button', { name: `复制合约 ${contract}` }));
+  expect(mockCopyText).toHaveBeenCalledWith(contract);
   expect(screen.getByText('PSA')).toBeTruthy();
   fireEvent.click(screen.getByText('卡片资料'));
   expect(screen.queryByText('PSA')).toBeNull();
+  expect(screen.queryByRole('button', { name: /^复制(合约|ID)/ })).toBeNull();
   fireEvent.click(screen.getByText('卡片资料'));
+  expect(screen.getByRole('button', { name: '复制ID 2' })).toBeTruthy();
   expect(screen.getByText('评级机构')).toBeTruthy();
   sheet.unmount();
   expect(
@@ -820,142 +1343,25 @@ it('opens the tapped card, loads both faces and expands its grading details', as
   ).toBeTruthy();
 });
 
-it.each([
-  ['保留卡片', 'kept', '已保留卡片'],
-  ['回购', 'sold', '回购完成'],
-] as const)(
-  'restores the selected pack before resolving %s',
-  async (action, status, receipt) => {
-    let saved: IDemoDraw[] = [];
-    jest
-      .mocked(readLastDraws)
-      .mockImplementation((slug) => (slug === pack.slug ? saved : []));
-    jest.mocked(saveLastDraws).mockImplementation(async (slug, next) => {
-      expect(slug).toBe(pack.slug);
-      saved = next;
-    });
-    jest
-      .mocked(loadContents)
-      .mockResolvedValue({ collectibles: [], pagination: { total: 2 } });
-    jest.mocked(drawSample).mockClear().mockResolvedValue({
-      name: 'Test card',
-      tokenId: '42',
-      tier: 'B',
-      frontImageUrl: 'https://example.org/card.jpg',
-      buybackBaseValueInUsd: '1234',
-    });
-    const detail = (
-      <PackDetails
-        route={{
-          key: 'details',
-          name: EDiscoveryModalRoutes.GachaPack,
-          params: { pack },
-        }}
-        navigation={
-          navigation as unknown as ComponentProps<
-            typeof PackDetails
-          >['navigation']
-        }
-      />
-    );
-    const first = render(
-      <PackDetails
-        route={{
-          key: 'opening',
-          name: EDiscoveryModalRoutes.GachaPack,
-          params: { pack, openOnEntry: true },
-        }}
-        navigation={
-          navigation as unknown as ComponentProps<
-            typeof PackDetails
-          >['navigation']
-        }
-      />,
-    );
-    await waitFor(() => expect(saved[0]?.status).toBe('revealed'));
-    expect(drawSample).toHaveBeenCalledWith(pack.slug, 2, expect.anything());
-    first.unmount();
-
-    const restored = render(detail);
-    await screen.findByText('Test card');
-    fireEvent.click(screen.getByText(action));
-    await screen.findByText(receipt);
-    expect(screen.getByText('$12.34')).toBeTruthy();
-    expect(saved[0]?.status).toBe(status);
-    restored.unmount();
-
-    render(detail);
-    fireEvent.click(await screen.findByText('查看上次开包'));
-    await screen.findByText(receipt);
-    expect(screen.queryByText('回购')).toBeNull();
-    expect(drawSample).toHaveBeenCalledTimes(1);
-  },
-);
-
-it('retries a failed batch as a unit and restores each card decision', async () => {
-  let saved: IDemoDraw[] = [];
-  jest.mocked(readLastDraws).mockImplementation(() => saved);
-  jest
-    .mocked(saveLastDraws)
-    .mockClear()
-    .mockImplementation(async (_slug, next) => {
-      saved = next;
-    });
-  jest
-    .mocked(loadContents)
-    .mockResolvedValue({ collectibles: [], pagination: { total: 25 } });
-  const card = {
-    name: 'First card',
-    tokenId: '1',
-    tier: 'A',
-    frontImageUrl: 'https://example.org/1.jpg',
-    buybackBaseValueInUsd: '100',
-  };
-  jest
-    .mocked(drawSample)
-    .mockReset()
-    .mockResolvedValueOnce(card)
-    .mockRejectedValueOnce(new Error('offline'))
-    .mockResolvedValueOnce(card)
-    .mockResolvedValueOnce({ ...card, name: 'Second card', tokenId: '2' });
-  const detail = (
+it('reloads a legacy detail route on the shelf before offering checkout', () => {
+  render(
     <PackDetails
       route={{
-        key: 'batch',
+        key: 'legacy',
         name: EDiscoveryModalRoutes.GachaPack,
-        params: {
-          pack,
-          openOnEntry: true,
-          quantity: 2,
-        },
+        params: { pack, openOnEntry: true, quantity: 2 },
       }}
       navigation={
         navigation as unknown as ComponentProps<
           typeof PackDetails
         >['navigation']
       }
-    />
+    />,
   );
-  const view = render(detail);
-  await screen.findByText('开包失败，请检查连接后重试。');
-  expect(saveLastDraws).not.toHaveBeenCalled();
-  jest.mocked(Haptics.impact).mockClear();
-  jest.mocked(Haptics.success).mockClear();
-  fireEvent.click(screen.getByText('试玩开 2 包'));
-  await screen.findByText('First card');
-  await waitFor(() => expect(Haptics.success).toHaveBeenCalledTimes(1));
-  expect(Haptics.impact).toHaveBeenCalledTimes(1);
-  expect(saved).toHaveLength(2);
-  fireEvent.click(screen.getByText('下一张'));
-  await screen.findByText('Second card');
-  fireEvent.click(screen.getByText('回购'));
-  await screen.findByText('First card');
-  view.unmount();
-  render(detail);
-  fireEvent.click(await screen.findByText('保留卡片'));
-  await screen.findByText('再开 2 包');
-  expect(saved.map((item) => item.status)).toEqual(['kept', 'sold']);
-  expect(drawSample).toHaveBeenCalledTimes(4);
+  expect(navigation.replace).toHaveBeenCalledWith(
+    EDiscoveryModalRoutes.GachaDemo,
+    { selectedSlug: pack.slug, quantity: 2 },
+  );
 });
 
 it('waits on the shelf for the front and back before playing the entire reveal once', async () => {
@@ -1025,7 +1431,7 @@ it('waits on the shelf for the front and back before playing the entire reveal o
   expect(screen.getByRole('button', { name: 'Keep' })).toBeTruthy();
   expect(screen.getByText('S 档')).toBeTruthy();
   expect(screen.getByText('价值')).toBeTruthy();
-  expect(screen.getByText('$1.2')).toBeTruthy();
+  expect(screen.getByText('1.2')).toBeTruthy();
   expect(screen.queryByText('回购参考值')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '分享卡片' }));
   expect(mockShareText).toHaveBeenCalledWith(`${pack.name} · Reveal card`);
@@ -1047,87 +1453,260 @@ it('waits on the shelf for the front and back before playing the entire reveal o
   mockArtworkMode = 'ready';
 });
 
-it('restores legacy single draws alongside saved batches', () => {
-  const catalog = jest.requireActual<typeof import('./catalog')>('./catalog');
-  const draw: IDemoDraw = {
-    card: {
-      name: 'Legacy card',
-      tokenId: '7',
-      tier: 'B',
-      frontImageUrl: 'https://example.org/7.jpg',
-      buybackBaseValueInUsd: '50',
-    },
-    status: 'kept',
-  };
-  const read = jest.spyOn(appStorage.syncStorage, 'getObject');
+it('reads the wallet collection and opens a card from it', async () => {
+  const request = jest.spyOn(axios, 'get').mockResolvedValueOnce({
+    data: { collectibles: [], pagination: { hasMore: false } },
+  });
   try {
-    read.mockReturnValueOnce(draw);
-    expect(catalog.readLastDraws('pandora-28')).toEqual([draw]);
-    read.mockReturnValue({ byPack: { old: draw, batch: [draw, draw] } });
-    expect(catalog.readLastDraws('old')).toEqual([draw]);
-    expect(catalog.readLastDraws('batch')).toEqual([draw, draw]);
+    const empty = render(<Collection navigation={collectionNavigation} />);
+    await screen.findByText('当前钱包还没有收藏卡片');
+    request.mockResolvedValueOnce({
+      data: { activities: [], nextCursor: null },
+    });
+    fireEvent.click(screen.getByRole('tab', { name: 'Activities' }));
+    await screen.findByText('暂无活动记录');
+    fireEvent.click(screen.getByRole('tab', { name: 'Collections' }));
+    expect(request).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole('button', { name: '去开包' }));
+    expect(navigation.goBack).toHaveBeenCalled();
+    empty.unmount();
+    request.mockResolvedValueOnce({
+      data: {
+        collectibles: [
+          {
+            tokenId: '2',
+            name: 'Kept card',
+            frontImageUrl: 'https://example.org/2.jpg',
+            rixPriceInUsd: null,
+            state: { status: 'IN_WALLET' },
+          },
+        ],
+        pagination: { hasMore: false },
+      },
+    });
+    render(<Collection navigation={collectionNavigation} />);
+    await screen.findByText('已在钱包');
+    expect(screen.queryByText('回购基准值')).toBeNull();
+    fireEvent.click(
+      await screen.findByRole('button', { name: '查看 Kept card 详情' }),
+    );
+    expect(mockPageDialogShow).toHaveBeenCalledWith(
+      expect.objectContaining({ title: '卡片详情' }),
+    );
   } finally {
-    read.mockRestore();
+    request.mockRestore();
   }
 });
 
-it('opens a saved card from the album and explains how to start an empty one', () => {
-  jest.mocked(readKeptCards).mockReturnValue([]);
-  const empty = render(<Collection />);
-  expect(screen.getByText('卡册还是空的')).toBeTruthy();
-  empty.unmount();
-  jest.mocked(readKeptCards).mockReturnValue([
-    {
-      tokenId: '2',
-      name: 'Kept card',
-      tier: 'A',
-      frontImageUrl: 'https://example.org/2.jpg',
-      buybackBaseValueInUsd: '100',
-    },
-  ]);
-  render(<Collection />);
-  jest.mocked(Dialog.show).mockClear();
-  fireEvent.click(screen.getByRole('button', { name: '查看 Kept card 详情' }));
-  expect(Dialog.show).toHaveBeenCalledWith(
-    expect.objectContaining({ title: '卡片详情' }),
+it('centers a portrait scan with vertical margins and keeps square artwork full size when the tile is reused', () => {
+  const card = {
+    name: 'Wooloo',
+    tokenId: '1',
+    tier: 'C',
+    buybackBaseValueInUsd: '2775',
+    frontImageUrl: 'https://example.org/scan.jpg',
+  };
+  const tile = render(<CardTile card={card} />);
+  const scan = screen.getByAltText(card.name);
+  Object.defineProperties(scan, {
+    naturalWidth: { value: 570, configurable: true },
+    naturalHeight: { value: 956, configurable: true },
+  });
+  fireEvent.load(scan);
+  expect(scan.style.height).toBe('80%');
+
+  tile.rerender(
+    <CardTile
+      card={{
+        ...card,
+        name: 'Studio card',
+        frontImageUrl: 'https://example.org/studio.jpg',
+      }}
+    />,
   );
+  const studio = screen.getByAltText('Studio card');
+  Object.defineProperties(studio, {
+    naturalWidth: { value: 2000, configurable: true },
+    naturalHeight: { value: 2000, configurable: true },
+  });
+  fireEvent.load(studio);
+  expect(studio.style.height).toBe('100%');
 });
 
-it('keeps a collection across rounds and packs, including previously saved kept cards', async () => {
-  const catalog = jest.requireActual<typeof import('./catalog')>('./catalog');
-  const card = {
-    tokenId: '1',
-    name: 'First',
-    tier: 'A',
-    frontImageUrl: 'https://example.org/1.jpg',
-    buybackBaseValueInUsd: '100',
-  };
-  let stored: unknown = { byPack: { first: [{ card, status: 'kept' }] } };
-  const read = jest
-    .spyOn(appStorage.syncStorage, 'getObject')
-    .mockImplementation(() => stored);
-  const write = jest
-    .spyOn(appStorage.syncStorage, 'setObject')
-    .mockImplementation(async (_key, value) => {
-      stored = value;
+it('reads wallet activities across empty cursor pages and retries failed requests', async () => {
+  const request = jest
+    .spyOn(axios, 'get')
+    .mockResolvedValueOnce({
+      data: { collectibles: [], pagination: { hasMore: false } },
+    })
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce({ data: { activities: [], nextCursor: '18' } })
+    .mockResolvedValueOnce({
+      data: {
+        activities: [
+          {
+            type: 'gacha-v3-buyback',
+            txHash: '0x123',
+            timestamp: '1796600000',
+            token: '0x3d2745c844cee4a62b66df18b5fd93781c26958b',
+            priceInUsdt: '28107000000000000000',
+            collectibles: [
+              {
+                name: 'Pikachu',
+                subtitle: 'VSTAR Universe',
+                frontImageUrl: 'https://example.org/pika.jpg',
+              },
+            ],
+          },
+        ],
+        nextCursor: null,
+      },
     });
   try {
-    await catalog.saveLastDraws('first', [
-      { card: { ...card, tokenId: '2' }, status: 'sold' },
-    ]);
-    const batch: IDemoDraw[] = [
-      { card: { ...card, tokenId: '3' }, status: 'kept' },
-      { card: { ...card, tokenId: '4' }, status: 'revealed' },
-    ];
-    await catalog.saveLastDraws('second', batch);
-    await catalog.saveLastDraws('second', batch);
-    expect(catalog.readKeptCards().map((item) => item.tokenId)).toEqual([
-      '3',
-      '1',
-    ]);
+    render(<Collection navigation={collectionNavigation} />);
+    await screen.findByText('当前钱包还没有收藏卡片');
+    fireEvent.click(screen.getByRole('tab', { name: 'Activities' }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: '重新加载活动' }),
+    );
+    await screen.findByText('Pikachu');
+    expect(screen.getByText('28.107')).toBeTruthy();
+    expect(
+      screen.getByRole('tab', { name: 'Activities', selected: true }),
+    ).toBeTruthy();
+    expect(request).toHaveBeenLastCalledWith(
+      expect.stringContaining(`/users/0x${'1'.repeat(40)}/activities`),
+      expect.objectContaining({
+        params: expect.objectContaining({ cursor: '18' }),
+      }),
+    );
   } finally {
-    read.mockRestore();
-    write.mockRestore();
+    request.mockRestore();
+  }
+});
+
+it('shows an actionable live buyback quote for a kept collectible and refreshes after settlement', async () => {
+  const card = {
+    tokenId: '22',
+    name: 'Saved card',
+    frontImageUrl: 'https://example.org/22.jpg',
+  };
+  const offer = {
+    tokenId: card.tokenId,
+    settlementId: 'settlement',
+    amountInUsdt: '1080000000000000000',
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+  };
+  const request = jest
+    .spyOn(axios, 'get')
+    .mockResolvedValueOnce({
+      data: {
+        collectibles: [
+          {
+            ...card,
+            state: {
+              status: 'IN_BUYBACK_WINDOW',
+              buybackBaseValueInUSD: '2775',
+            },
+            pull: { packId: '99999999-50cc-4e00-8000-000000000001' },
+          },
+        ],
+        pagination: { hasMore: false },
+      },
+    })
+    .mockResolvedValueOnce({
+      data: { collectibles: [], pagination: { hasMore: false } },
+    });
+  try {
+    let resolveQuote!: (value: typeof offer) => void;
+    mockFindOffer
+      .mockImplementationOnce(
+        () =>
+          new Promise<typeof offer>((resolve) => {
+            resolveQuote = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(offer);
+    jest
+      .mocked(loadCardDetails)
+      .mockResolvedValueOnce({ ...card, attributes: [] });
+    render(<Collection navigation={collectionNavigation} />);
+    await screen.findByText('27.75');
+    expect(screen.getByText('回购期内')).toBeTruthy();
+    fireEvent.click(
+      await screen.findByRole('button', { name: '查看 Saved card 详情' }),
+    );
+    const dialog = mockPageDialogShow.mock.calls.at(-1)?.[0];
+    render(<>{dialog?.renderContent}</>);
+    expect(dialog?.showFooter).toBe(true);
+    expect(mockFindOffer).toHaveBeenCalledWith(
+      card.tokenId,
+      undefined,
+      expect.anything(),
+    );
+    render(<>{dialog?.leadingContent}</>);
+    expect(
+      screen
+        .getByRole('button', { name: '获取回购报价中…' })
+        .hasAttribute('disabled'),
+    ).toBe(true);
+    await act(async () => {
+      resolveQuote({ ...offer, expiresAt: new Date(0).toISOString() });
+    });
+    await screen.findByText(/当前报价剩余/);
+    expect(mockFindOffer).toHaveBeenCalledTimes(2);
+    mockSell.mockRejectedValueOnce(new Error('已取消签名'));
+    mockFindOffer.mockResolvedValueOnce(offer);
+    fireEvent.click(screen.getByRole('button', { name: '卖出 1.08 USDT' }));
+    await waitFor(() =>
+      expect(Toast.error).toHaveBeenCalledWith({ title: '已取消签名' }),
+    );
+    expect(mockCloseDetails).not.toHaveBeenCalled();
+    expect(request).toHaveBeenCalledTimes(1);
+    let completeSale!: () => void;
+    const settle = jest.fn().mockReturnValue(true);
+    jest
+      .mocked(Toast.loading)
+      .mockReturnValueOnce({ close: jest.fn(), settle });
+    mockSell.mockImplementationOnce(
+      async (_card, _amount, onProcessing: () => void) => {
+        onProcessing();
+        await new Promise<void>((resolve) => {
+          completeSale = resolve;
+        });
+      },
+    );
+    fireEvent.click(
+      await screen.findByRole('button', { name: '卖出 1.08 USDT' }),
+    );
+    await waitFor(() =>
+      expect(Toast.loading).toHaveBeenCalledWith({
+        title: '回购中…',
+        duration: Infinity,
+      }),
+    );
+    expect(mockCloseDetails).not.toHaveBeenCalled();
+    expect(
+      screen
+        .getByRole('button', { name: '卖出 1.08 USDT' })
+        .hasAttribute('disabled'),
+    ).toBe(true);
+    expect(settle).not.toHaveBeenCalled();
+    completeSale();
+    await screen.findByText('当前钱包还没有收藏卡片');
+    expect(settle).toHaveBeenCalledWith(
+      'success',
+      { title: '回购成功' },
+      { showAtFront: true },
+    );
+    expect(mockSell).toHaveBeenCalledWith(
+      offer,
+      offer.amountInUsdt,
+      expect.any(Function),
+    );
+    expect(mockCloseDetails).toHaveBeenCalled();
+  } finally {
+    request.mockRestore();
   }
 });
 
@@ -1174,16 +1753,16 @@ it('uses the catalog ceiling, immediate buyback tier and active-set EV for v3 pa
       });
     const signal = new AbortController().signal;
     expect(await catalog.loadPackMetrics('pandora-28', signal)).toMatchObject({
-      maxValue: '$461.20',
+      maxValue: '461.20',
       firstOffer: '90%',
-      expectedValue: '$30.62',
+      expectedValue: '30.62',
     });
     expect(await catalog.loadPackMetrics('empty', signal)).toEqual({
       offers: [],
       tiers: [],
       maxValue: '—',
       firstOffer: '—',
-      expectedValue: '$0.00',
+      expectedValue: '0.00',
     });
   } finally {
     request.mockRestore();
@@ -1196,12 +1775,16 @@ it('lists the three cheapest active packs with their original identifiers and di
     data: {
       cardPacks: [
         ...[88, 48, 28, 0].map((price) => ({
+          id: '99999999-50cc-4e00-8000-000000000001',
+          onChainPackId: `0x${'b'.repeat(64)}`,
           slug: `pandora-${price}`,
           name: `PANDORA ${price}`,
           stage: price ? 'active' : 'closed',
           priceInUsdt: `${price}000000000000000000`,
         })),
         {
+          id: '99999999-50cc-4e00-8000-000000000001',
+          onChainPackId: `0x${'a'.repeat(64)}`,
           slug: 'soccer-canary-testnet',
           name: 'SOCCER CANARY (Testnet)',
           stage: 'active',
@@ -1225,7 +1808,7 @@ it('lists the three cheapest active packs with their original identifiers and di
   }
 });
 
-it('caches card details and unfiltered pool totals without caching failures', async () => {
+it('caches card details by network without caching failures', async () => {
   const catalog = jest.requireActual<typeof import('./catalog')>('./catalog');
   catalog.clearCatalogCacheForTest();
   const request = jest.spyOn(axios, 'get');
@@ -1255,8 +1838,7 @@ it('caches card details and unfiltered pool totals without caching failures', as
     expect(catalog.peekCardDetails('42')).toBe(first);
     expect(request).toHaveBeenCalledTimes(2);
 
-    await catalog.loadContents('pandora-28', signal, 1);
-    expect(catalog.getCachedPoolSize('pandora-28')).toBe(18);
+    expect(catalog.peekCardDetails('42', 'mainnet')).toBeUndefined();
   } finally {
     catalog.clearCatalogCacheForTest();
     request.mockRestore();
