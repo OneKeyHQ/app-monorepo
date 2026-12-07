@@ -6,11 +6,8 @@ import {
 } from '@onekeyhq/core/src/chains/btc/sdkBtc';
 import appCrypto from '@onekeyhq/shared/src/appCrypto';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
-import {
-  IMPL_LIGHTNING,
-  IMPL_LIGHTNING_TESTNET,
-} from '@onekeyhq/shared/src/engine/engineConsts';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 import { normalizeFullWalletXfp } from '@onekeyhq/shared/src/utils/walletXfpUtils';
 import type { ICloudPublicAccountSnapshot } from '@onekeyhq/shared/types/prime/publicAccountSnapshot';
@@ -44,12 +41,6 @@ export const PUBLIC_ACCOUNT_SNAPSHOT_PREFIX = 'cloud-public-account:';
 export const PUBLIC_ACCOUNT_SNAPSHOT_MAX_BYTES = 16 * 1024;
 export const PUBLIC_ACCOUNT_IMPORT_BATCH_SIZE = 50;
 export const normalizePublicAccountWalletXfp = normalizeFullWalletXfp;
-
-// Lightning accounts require per-device LNDHub auth/registration and cannot be
-// used from synced public metadata alone, so cloud sync skips them explicitly.
-export function isLightningAccountImpl(impl: string | undefined): boolean {
-  return impl === IMPL_LIGHTNING || impl === IMPL_LIGHTNING_TESTNET;
-}
 
 export function getPublicAccountWalletMatchKey({
   kind,
@@ -582,7 +573,9 @@ export function buildPublicAccountSnapshot({
   account: IDBAccount;
 }): ICloudPublicAccountSnapshot | undefined {
   if (wallet.isMocked || wallet.isTemp) return undefined;
-  if (isLightningAccountImpl(account.impl)) return undefined;
+  // Lightning accounts require per-device LNDHub auth/registration and cannot be
+  // used from synced public metadata alone, so cloud sync skips them explicitly.
+  if (networkUtils.isLightningNetworkByImpl(account.impl)) return undefined;
   let kind: ICloudPublicAccountSnapshot['wallet']['kind'] | undefined;
   if (accountUtils.isHwWallet({ walletId: wallet.id })) kind = 'hardware';
   else if (accountUtils.isQrWallet({ walletId: wallet.id })) kind = 'qr';

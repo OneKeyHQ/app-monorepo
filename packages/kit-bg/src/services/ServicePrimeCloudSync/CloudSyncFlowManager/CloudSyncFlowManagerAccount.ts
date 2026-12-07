@@ -9,6 +9,7 @@ import {
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { ICloudAccountRestoreDeferredReason } from '@onekeyhq/shared/src/logger/scopes/cloudSync/scenes/account';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { EHardwareVendor } from '@onekeyhq/shared/types/device';
 import type {
@@ -33,7 +34,6 @@ import {
   buildPublicAccountSnapshot,
   getPublicAccountSnapshotId,
   getPublicAccountSnapshotIdentityHash,
-  isLightningAccountImpl,
   normalizePublicAccountSnapshot,
   normalizePublicAccountSnapshotRecord,
   normalizePublicAccountWalletXfp,
@@ -116,7 +116,7 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
 
     if (
       accountUtils.isUrlAccountFn({ accountId: account.id }) ||
-      isLightningAccountImpl(account.impl)
+      networkUtils.isLightningNetworkByImpl(account.impl)
     ) {
       return false;
     }
@@ -732,7 +732,7 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
         }
         // Lightning accounts are excluded from cloud sync; acknowledge legacy
         // remote snapshots without importing/deleting or raising needsUpdate.
-        if (isLightningAccountImpl(snapshot.account.impl)) {
+        if (networkUtils.isLightningNetworkByImpl(snapshot.account.impl)) {
           ignored.push({
             item: decrypted.dbItem,
             snapshot,
