@@ -28,11 +28,62 @@ describe('WalletConnect native socket cancellation', () => {
     jest.useFakeTimers();
     ControlledWalletConnectSocket.instances = [];
     ControlledWalletConnectSocket.behavior = 'hang';
+    ControlledWalletConnectSocket.constructionError = undefined;
   });
 
   afterEach(() => {
     jest.restoreAllMocks();
     jest.useRealTimers();
+  });
+
+  it('closes an idle or already closed connection without emitting another close', async () => {
+    const connection = new WsConnection(WALLET_CONNECT_RELAY_URLS[0]);
+    const onClose = jest.fn();
+    connection.on('close', onClose);
+    await expect(connection.close()).resolves.toBeUndefined();
+    expect(onClose).not.toHaveBeenCalled();
+
+    const opening = connection.open();
+    const socket = ControlledWalletConnectSocket.instances[0];
+    socket.finishOpen();
+    await opening;
+    await Promise.all([connection.close(), connection.close()]);
+    expect(socket.closeCalls).toBe(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(connection.connected).toBe(false);
+    expect(connection.connecting).toBe(false);
+  });
+
+  it('preserves socket construction errors and permits retry on the same connection', async () => {
+    const connection = new WsConnection(WALLET_CONNECT_RELAY_URLS[0]);
+    const error = new Error('Synthetic WebSocket constructor failure');
+    ControlledWalletConnectSocket.constructionError = () => error;
+    await expect(connection.open()).rejects.toBe(error);
+    expect(connection.connecting).toBe(false);
+    await expect(connection.close()).resolves.toBeUndefined();
+
+    ControlledWalletConnectSocket.constructionError = undefined;
+    const retry = connection.open();
+    ControlledWalletConnectSocket.instances[0].finishOpen();
+    await retry;
+    expect(connection.connected).toBe(true);
+    await connection.close();
+  });
+
+  it('preserves a real native close error while retiring its socket', async () => {
+    const connection = new WsConnection(WALLET_CONNECT_RELAY_URLS[0]);
+    const opening = connection.open();
+    const socket = ControlledWalletConnectSocket.instances[0];
+    socket.finishOpen();
+    await opening;
+
+    const error = new Error('Synthetic WebSocket close failure');
+    jest.spyOn(socket, 'close').mockImplementationOnce(() => {
+      throw error;
+    });
+    await expect(connection.close()).rejects.toBe(error);
+    expect(connection.connected).toBe(false);
+    await expect(connection.close()).resolves.toBeUndefined();
   });
 
   it('cancels an unopened socket and every registration waiter without a native acknowledgment', async () => {
@@ -126,6 +177,42 @@ describe('WalletConnect native socket cancellation', () => {
     old.finishOpen();
     expect(core.relayer.connected).toBe(true);
     expect(core.relayer.transportExplicitlyClosed).toBe(false);
+    await core.relayer.transportClose();
+  });
+
+  it('switches relays after WebSocket constructors fail on the first relay', async () => {
+    const [primary, fallback] = WALLET_CONNECT_RELAY_URLS;
+    const core = new Core({
+      relayUrl: primary,
+      logger: 'silent',
+      customStoragePrefix: 'socket-constructor-relay-recovery',
+    });
+    jest.spyOn(core.crypto, 'signJWT').mockResolvedValue('test-auth');
+    jest.spyOn(core.relayer, 'confirmOnlineStateOrThrow').mockResolvedValue();
+    jest
+      .spyOn(core.relayer.subscriber, 'hasAnyTopics', 'get')
+      .mockReturnValue(true);
+    jest.spyOn(core.relayer.subscriber, 'start').mockResolvedValue();
+    jest.spyOn(core.relayer.subscriber, 'stop').mockResolvedValue();
+    WalletConnectRelayController.attach(core, primary);
+
+    const error = new Error('Synthetic WebSocket constructor failure');
+    const attempts: string[] = [];
+    ControlledWalletConnectSocket.behavior = 'open';
+    ControlledWalletConnectSocket.constructionError = (url) => {
+      const relay = new URL(url).origin;
+      attempts.push(relay);
+      return relay === primary ? error : undefined;
+    };
+
+    const opened = jest.fn();
+    const failed = jest.fn();
+    void core.relayer.transportOpen().then(opened, failed);
+    await jest.advanceTimersByTimeAsync(120_000);
+    expect(failed).not.toHaveBeenCalled();
+    expect(opened).toHaveBeenCalledTimes(1);
+    expect(attempts).toEqual([...Array<string>(5).fill(primary), fallback]);
+    expect(core.relayer.connected).toBe(true);
     await core.relayer.transportClose();
   });
 
