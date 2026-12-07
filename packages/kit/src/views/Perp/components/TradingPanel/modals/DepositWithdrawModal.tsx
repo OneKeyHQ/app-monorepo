@@ -302,6 +302,7 @@ function DepositWithdrawContent({
   const [depositInputUnit, setDepositInputUnit] = useState<'token' | 'usd'>(
     'usd',
   );
+  const submittingRef = useRef(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showMinAmountError, setShowMinAmountError] = useState(false);
   const [
@@ -1446,6 +1447,7 @@ function DepositWithdrawContent({
 
   const handleConfirm = useCallback(async () => {
     if (
+      submittingRef.current ||
       !isValidAmount ||
       !selectedAccount.accountAddress ||
       !checkAccountSupport ||
@@ -1455,19 +1457,6 @@ function DepositWithdrawContent({
 
     const canSubmit = validateAmountBeforeSubmit();
     if (!canSubmit) return;
-
-    // Bot Wallet deactivated warning
-    if (selectedAccount.accountId) {
-      const isDeactivatedBot = await isAccountIdDeactivatedBotWallet({
-        accountId: selectedAccount.accountId,
-      });
-      if (isDeactivatedBot) {
-        const confirmed = await showBotWalletDeactivatedWarningDialog();
-        if (!confirmed) {
-          return;
-        }
-      }
-    }
 
     const directDepositAmount = tokenAmount || amount;
     const directDepositToken =
@@ -1504,7 +1493,22 @@ function DepositWithdrawContent({
       });
     };
 
+    submittingRef.current = true;
+    let withdrawalSubmitted = false;
     try {
+      setIsSubmitting(true);
+      // Bot Wallet deactivated warning
+      if (selectedAccount.accountId) {
+        const isDeactivatedBot = await isAccountIdDeactivatedBotWallet({
+          accountId: selectedAccount.accountId,
+        });
+        if (isDeactivatedBot) {
+          const confirmed = await showBotWalletDeactivatedWarningDialog();
+          if (!confirmed) {
+            return;
+          }
+        }
+      }
       if (isDepositQuotePendingDebounce) {
         return;
       }
@@ -1518,7 +1522,6 @@ function DepositWithdrawContent({
       ) {
         return;
       }
-      setIsSubmitting(true);
       if (selectedAction === 'deposit') {
         if (isArbitrumUsdcToken) {
           await normalizeTxConfirm({
@@ -1589,6 +1592,7 @@ function DepositWithdrawContent({
           expectedCctpFee:
             withdrawRoute === 'cctp' ? cctpFeeComponent?.amount : undefined,
         });
+        withdrawalSubmitted = true;
         void backgroundApiProxy.serviceHyperliquidSubscription.enableLedgerUpdatesSubscription();
         onClose?.();
       }
@@ -1607,7 +1611,11 @@ function DepositWithdrawContent({
       console.error(`[DepositWithdrawModal.${selectedAction}] Failed:`, error);
       throw error;
     } finally {
-      setIsSubmitting(false);
+      // A successful withdrawal stays locked until the closing form unmounts.
+      if (!withdrawalSubmitted) {
+        submittingRef.current = false;
+        setIsSubmitting(false);
+      }
     }
   }, [
     tradingUiMode,
