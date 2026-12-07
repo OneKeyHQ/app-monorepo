@@ -16,6 +16,7 @@ import {
 
 import appGlobals from '../../appGlobals';
 import { setNativePromiseRejectionTrackingOptions } from '../../errors/nativePromiseRejectionTracker.native';
+import platformEnv from '../../platformEnv';
 
 import {
   buildBasicOptions,
@@ -119,6 +120,25 @@ export const initSentry = () => {
     const sanitizedEvent = sanitizeSentryEvent(event, onError, hint);
     if (sanitizedEvent) {
       sanitizedEvent.breadcrumbs = [];
+      const original = hint?.originalException;
+      if (
+        sanitizedEvent.exception?.values?.at(-1)?.type === 'BleError' &&
+        original instanceof Error &&
+        original.name === 'BleError' &&
+        'errorCode' in original &&
+        typeof original.errorCode === 'number' &&
+        Number.isSafeInteger(original.errorCode) &&
+        original.errorCode >= 0 &&
+        original.errorCode <= 999
+      ) {
+        sanitizedEvent.tags = {
+          ...sanitizedEvent.tags,
+          'ble.error_code': original.errorCode,
+          'ble.js_runtime': platformEnv.isNativeBackgroundThread
+            ? 'bg'
+            : 'main',
+        };
+      }
     }
     return sanitizedEvent;
   };

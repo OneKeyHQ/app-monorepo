@@ -1,3 +1,5 @@
+import { ERRORS, HardwareErrorCode } from '@onekeyfe/hd-shared';
+
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import {
@@ -859,6 +861,44 @@ describe('buildBasicOptions', () => {
         ),
       ).toBeNull();
     });
+
+    test('keeps a local log for the SDK polling stop and drops its Sentry event', () => {
+      const onError = jest.fn();
+      const options = buildBasicOptions({ onError });
+      const originalException = ERRORS.TypedError(
+        HardwareErrorCode.PollingStop,
+      );
+      const event = {
+        type: undefined,
+        exception: {
+          values: [{ type: 'HardwareError', value: 'Polling stop' }],
+        },
+      };
+      expect(options.beforeSend?.(event, { originalException })).toBeNull();
+      expect(onError).toHaveBeenCalledWith('Polling stop', undefined);
+    });
+
+    test.each([
+      undefined,
+      new Error('Polling stop'),
+      ERRORS.TypedError(HardwareErrorCode.PollingTimeout, 'Polling stop'),
+      ERRORS.TypedError(HardwareErrorCode.PollingStop, 'Connection failed'),
+      new Error('Connection failed', {
+        cause: ERRORS.TypedError(HardwareErrorCode.PollingStop),
+      }),
+    ])(
+      'keeps unverified polling stops and polling failures',
+      (originalException) => {
+        const options = buildBasicOptions({ onError: jest.fn() });
+        const event = {
+          type: undefined,
+          exception: {
+            values: [{ type: 'HardwareError', value: 'Polling stop' }],
+          },
+        };
+        expect(options.beforeSend?.(event, { originalException })).toBe(event);
+      },
+    );
 
     test('does not forward expected cancellations from WebEmbed to the host', () => {
       const wasWebEmbed = platformEnv.isWebEmbed;

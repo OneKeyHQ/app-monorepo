@@ -1,3 +1,4 @@
+import { HardwareErrorCode } from '@onekeyfe/hd-shared';
 import wordLists from 'bip39/src/wordlists/english.json';
 
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -279,13 +280,21 @@ const PURCHASE_CANCELLED = 'Purchase was cancelled.';
 const TRAY_IPC_REJECTION =
   /^DESKTOP_API_CALL not available in tray renderer: [A-Za-z][A-Za-z0-9_]*\.[A-Za-z][A-Za-z0-9_]*$/;
 
-function isExpectedUserCancellation(error: {
+function isExpectedCancellation(error: {
   name?: unknown;
   message?: unknown;
   code?: unknown;
+  errorCode?: unknown;
   data?: unknown;
 }): boolean {
-  const { name, message, code, data } = error;
+  const { name, message, code, errorCode, data } = error;
+  if (
+    name === 'HardwareError' &&
+    errorCode === HardwareErrorCode.PollingStop &&
+    message === 'Polling stop'
+  ) {
+    return true;
+  }
   if (message === PURCHASE_CANCELLED) return true;
   if (
     name === 'ImageCropPickerError' &&
@@ -329,22 +338,26 @@ function isExpectedUserCancellation(error: {
   );
 }
 
-function shouldDropExpectedUserCancellation(
+function shouldDropExpectedCancellation(
   event: ISentrySanitizableEvent,
   originalException: unknown,
 ): boolean {
   if (originalException && typeof originalException === 'object') {
     const original = originalException as Parameters<
-      typeof isExpectedUserCancellation
+      typeof isExpectedCancellation
     >[0];
-    if (isExpectedUserCancellation(original)) return true;
+    if (isExpectedCancellation(original)) return true;
     // Keep a real error even if its cause was a cancellation.
-    if (original.code !== undefined || typeof original.message === 'string') {
+    if (
+      original.code !== undefined ||
+      original.errorCode !== undefined ||
+      typeof original.message === 'string'
+    ) {
       return false;
     }
   }
   const primary = event.exception?.values?.at(-1);
-  return isExpectedUserCancellation({
+  return isExpectedCancellation({
     name: primary?.type,
     message: primary?.value,
   });
@@ -434,7 +447,7 @@ export const sanitizeSentryEvent = <T extends ISentrySanitizableEvent>(
   onError: ISentrySanitizationErrorHandler,
   hint?: { originalException?: unknown },
 ): T | null => {
-  const expectedCancellation = shouldDropExpectedUserCancellation(
+  const expectedCancellation = shouldDropExpectedCancellation(
     event,
     hint?.originalException,
   );

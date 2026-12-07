@@ -216,4 +216,45 @@ describe('initSentry', () => {
     );
     expect(event.breadcrumbs).toEqual([]);
   });
+
+  test.each([
+    [false, 2, 'Operation was cancelled', 'main'],
+    [true, 2, 'Operation was cancelled', 'bg'],
+    [true, 201, 'Device was disconnected', 'bg'],
+    [false, 102, 'Bluetooth is powered off', 'main'],
+    [false, '2', 'Operation was cancelled', undefined],
+    [false, 1000, 'Operation was cancelled', undefined],
+  ])(
+    'keeps the BLE rejection and adds bounded diagnostics: bg=%s, code=%s',
+    (isBackground, errorCode, message, runtime) => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { default: platformEnv } =
+        require('../../platformEnv') as typeof import('../../platformEnv');
+      platformEnv.isNativeBackgroundThread = isBackground;
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { initSentry } =
+        require('./index.native') as typeof import('./index.native');
+      initSentry();
+
+      const event = {
+        type: undefined,
+        exception: { values: [{ type: 'BleError', value: message }] },
+        tags: { existing: 'tag' },
+      };
+      const originalException = Object.assign(new Error(message), {
+        name: 'BleError',
+        errorCode,
+        reason: 'fixture with private native details',
+      });
+      const beforeSend = initMock.mock.calls[0][0].beforeSend;
+      expect(beforeSend?.(event, { originalException })).toBe(event);
+      expect(event.tags).toEqual({
+        existing: 'tag',
+        ...(runtime && {
+          'ble.error_code': errorCode,
+          'ble.js_runtime': runtime,
+        }),
+      });
+    },
+  );
 });
