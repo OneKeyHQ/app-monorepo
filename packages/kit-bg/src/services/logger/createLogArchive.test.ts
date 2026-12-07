@@ -1,7 +1,10 @@
 import { randomBytes } from 'crypto';
 import { inflateRawSync } from 'zlib';
 
+import AdmZip from 'adm-zip';
+
 import { createLogArchive } from './createLogArchive';
+import { filterSupportLogSnapshot } from './redactLogSnapshot';
 
 jest.mock('@onekeyhq/shared/src/errors', () => ({ OneKeyLocalError: Error }));
 
@@ -40,4 +43,22 @@ describe('streaming diagnostic ZIP', () => {
       createLogArchive(new Blob(['old']), () => true),
     ).rejects.toThrow('cancelled');
   });
+});
+
+it('archives only safe support records, even when payloads cross page boundaries', async () => {
+  const input = [
+    '12:34:56 | WARN : account => wallet => restore : arbitrary password',
+    `12:34:57 | ERROR : unapprovedScope => foo => bar : ${'a'.repeat(70_000)}`,
+    'free-form wallet material without a valid header',
+    '12:34:58 | INFO : setting => device => model : another unstructured value',
+  ].join('\n');
+  const snapshot = await filterSupportLogSnapshot(
+    new Blob([input]),
+    () => false,
+  );
+  const archive = await createLogArchive(snapshot);
+  const zip = new AdmZip(Buffer.from(await archive.arrayBuffer()));
+  expect(zip.getEntries().map((entry) => entry.getData().toString())).toEqual([
+    '12:34:56 | WARN | account\n12:34:57 | ERROR | app\n12:34:58 | INFO | setting\n',
+  ]);
 });

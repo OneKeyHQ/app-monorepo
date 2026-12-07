@@ -64,7 +64,7 @@ export interface IScene {
 }
 export const NO_LOG_OUTPUT = '$$_NO_LOG_OUTPUT_8888888';
 
-export type ILogExportScope = 'recent' | 'full';
+export type ILogExportScope = 'recent' | 'full' | 'support';
 export const RECENT_LOG_EXPORT_BYTES = 10 * 1024 * 1024;
 export const BROWSER_LOG_MAX_BYTES = 40 * 1024 * 1024;
 

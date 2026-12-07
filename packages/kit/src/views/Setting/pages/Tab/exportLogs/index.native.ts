@@ -10,6 +10,7 @@ import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
   ELogUploadStage,
   type ILogDigest,
+  type ILogExportScope,
   type ILogUploadPath,
   type ILogUploadResponse,
   type ILogUploadViaIpTableResult,
@@ -101,6 +102,7 @@ export const exportLogs = async (filename: string) => {
 
 export const collectLogDigest = async (
   fileBaseName?: string,
+  scope: ILogExportScope = 'recent',
 ): Promise<ILogDigest> => {
   appEventBus.emit(EAppEventBusNames.ClientLogUploadProgress, {
     stage: ELogUploadStage.Collecting,
@@ -109,7 +111,7 @@ export const collectLogDigest = async (
   const baseName = fileBaseName ?? buildDefaultFileBaseName();
   await prepareNativeLogExport();
 
-  const filePath = await utils.getLogFilePath(baseName);
+  const filePath = await utils.getLogFilePath(baseName, scope === 'support');
   if (!filePath) {
     throw new OneKeyLocalError('Failed to generate native log archive');
   }

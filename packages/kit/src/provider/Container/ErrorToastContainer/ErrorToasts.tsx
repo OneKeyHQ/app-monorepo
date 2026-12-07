@@ -3,7 +3,7 @@ import { HardwareErrorCode } from '@onekeyfe/hd-shared';
 import { Dialog, Toast, rootNavigationRef } from '@onekeyhq/components';
 import type { IToastAction } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
-import { showIntercom } from '@onekeyhq/kit/src/views/Intercom/client';
+import { contactSupportForError } from '@onekeyhq/kit/src/views/Intercom/supportLog/supportRequest';
 import { FIRMWARE_UPDATE_WEB_TOOLS_URL } from '@onekeyhq/shared/src/config/appConfig';
 import { CLOUD_SYNC_ID_SUNSET_REMINDER_TOAST_ID } from '@onekeyhq/shared/src/consts/primeConsts';
 import {
@@ -27,6 +27,9 @@ interface IErrorActionParams {
   requestId?: string;
   diagnosticText?: string;
   i18nKey?: ETranslations;
+  // The toast's own title and time, carried into the support conversation.
+  title?: string;
+  occurredAt?: number;
 }
 
 /**
@@ -78,6 +81,45 @@ function clearPendingTransactionsAction(intl: IntlShape): IToastAction {
   };
 }
 
+export function formatSupportErrorDetails({
+  requestId,
+  errorCode,
+  occurredAt,
+}: {
+  requestId?: string;
+  errorCode?: number | string;
+  occurredAt: number;
+}) {
+  const safeRequestId =
+    typeof requestId === 'string' &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      requestId,
+    )
+      ? requestId
+      : undefined;
+  const code =
+    typeof errorCode === 'number' || /^\d{1,6}$/.test(errorCode ?? '')
+      ? Number(errorCode)
+      : undefined;
+  const safeCode =
+    code !== undefined &&
+    Number.isSafeInteger(code) &&
+    code > 0 &&
+    code < 1_000_000
+      ? code
+      : undefined;
+  return {
+    requestId: safeRequestId,
+    text: [
+      safeRequestId && `RequestId: ${safeRequestId}`,
+      safeCode !== undefined && `Error Code: ${safeCode}`,
+      `Timestamp: ${new Date(occurredAt).toISOString()}`,
+    ]
+      .filter(Boolean)
+      .join('\n'),
+  };
+}
+
 export function getErrorAction(
   {
     errorCode,
@@ -85,6 +127,8 @@ export function getErrorAction(
     requestId,
     diagnosticText,
     i18nKey,
+    title,
+    occurredAt,
   }: IErrorActionParams,
   { intl, copyText, openChangeLogModal }: IErrorActionDeps,
 ): IToastAction | IToastAction[] | undefined {
@@ -147,7 +191,21 @@ export function getErrorAction(
         icon: 'HelpSupportOutline',
         label: intl.formatMessage({ id: ETranslations.global_contact_us }),
         onPress: () => {
-          void showIntercom({ requestId });
+          const timestamp = occurredAt ?? Date.now();
+          const details = formatSupportErrorDetails({
+            requestId,
+            errorCode,
+            occurredAt: timestamp,
+          });
+          void contactSupportForError({
+            intl,
+            requestId: details.requestId,
+            errorContext: {
+              title: title ?? '',
+              diagnosticText: details.text,
+              occurredAt: timestamp,
+            },
+          });
         },
       },
       {

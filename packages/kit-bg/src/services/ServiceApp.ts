@@ -20,6 +20,15 @@ import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { EEnterWay } from '@onekeyhq/shared/src/logger/scopes/dex';
 import { appRestart } from '@onekeyhq/shared/src/modules3rdParty/appRestart';
 import { EAppRestartMode } from '@onekeyhq/shared/src/modules3rdParty/appRestart/types';
+import {
+  SUPPORT_LOG_HANDOFF_TTL_MS,
+  supportLogHandoffKey,
+  withSupportLogHandoffLock,
+} from '@onekeyhq/shared/src/modules3rdParty/intercom/extensionSupportLogHandoff';
+import type {
+  ISupportLogHandoff,
+  ISupportLogHandoffRequest,
+} from '@onekeyhq/shared/src/modules3rdParty/intercom/extensionSupportLogHandoff';
 import { resetIntercomVisitorStorage } from '@onekeyhq/shared/src/modules3rdParty/intercom/visitorStorage';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { flushAvailabilitySnapshotOnHidden } from '@onekeyhq/shared/src/request/availabilityAggregator';
@@ -139,6 +148,7 @@ type IExtensionPrimeWebCheckoutContext = {
 // Only the background owns this critical section; extension UIs have separate
 // heaps. Persist the chosen tab before letting another surface look it up.
 const extensionPrimeWebCheckoutTabMutex = new Semaphore(1);
+const extensionSupportTabMutex = new Semaphore(1);
 
 function getExtensionCheckoutTab(tabId: number) {
   return new Promise<chrome.tabs.Tab | undefined>((resolve) => {
@@ -1013,6 +1023,42 @@ class ServiceApp extends ServiceBase {
   @backgroundMethod()
   async openExtensionExpandTab(routeInfo: IOpenUrlRouteInfo) {
     return extUtils.openExpandTab(routeInfo);
+  }
+
+  @backgroundMethod()
+  async handOffExtensionSupportLogs(handoff: ISupportLogHandoffRequest) {
+    if (!platformEnv.isExtension) {
+      throw new OneKeyLocalError('Support handoff requires an extension tab');
+    }
+    return extensionSupportTabMutex.runExclusive(async () => {
+      const tabId = await extUtils.getOrCreateInactiveExpandTabId();
+      if (tabId === undefined) {
+        throw new OneKeyLocalError('Support tab could not be opened');
+      }
+      const key = supportLogHandoffKey(tabId);
+      const storage = globalThis.chrome.storage.session;
+      await withSupportLogHandoffLock(key, async () => {
+        const pending = (await storage.get(key))[key] as
+          | ISupportLogHandoff
+          | undefined;
+        if (pending && pending.expiresAt > Date.now()) {
+          throw new OneKeyLocalError('A support handoff is already pending');
+        }
+        await storage.set({
+          [key]: {
+            ...handoff,
+            expiresAt: Date.now() + SUPPORT_LOG_HANDOFF_TTL_MS,
+          } satisfies ISupportLogHandoff,
+        });
+        // Focusing the target dismisses the source popup. Its background
+        // request must own the record before that can happen.
+        const focused = await extUtils.focusTab(tabId).catch(() => false);
+        if (!focused) {
+          await storage.remove(key);
+          throw new OneKeyLocalError('Support tab could not be opened');
+        }
+      });
+    });
   }
 
   @backgroundMethod()

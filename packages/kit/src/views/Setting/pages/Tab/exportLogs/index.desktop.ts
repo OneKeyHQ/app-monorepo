@@ -16,6 +16,7 @@ import {
 } from '@onekeyhq/shared/src/logger/types';
 import type {
   ILogDigest,
+  ILogExportScope,
   ILogUploadPath,
   ILogUploadResponse,
   ILogUploadViaIpTableResult,
@@ -101,6 +102,7 @@ function trackDomainUpload() {
 
 export const collectLogDigest = async (
   fileBaseName?: string,
+  scope: ILogExportScope = 'recent',
 ): Promise<ILogDigest> => {
   const baseName = fileBaseName ?? buildDefaultFileBaseName();
   defaultLogger.setting.device.logDeviceInfo();
@@ -125,7 +127,15 @@ export const collectLogDigest = async (
   await prepareLoggerExport();
   const result = await globalThis.desktopApiProxy.dev.collectLoggerDigest({
     fileBaseName: baseName,
+    ...(scope === 'support' ? { support: true } : {}),
   });
+  // A renderer can update before the Electron shell. An older shell would
+  // return an ordinary log archive when it ignores the support option.
+  if (scope === 'support' && result?.support !== true) {
+    throw new OneKeyLocalError(
+      'Support log export is unavailable in this build',
+    );
+  }
   if (!result || !result.filePath) {
     throw new OneKeyLocalError('Failed to collect desktop log files');
   }

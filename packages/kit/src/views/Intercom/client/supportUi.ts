@@ -8,15 +8,18 @@ import type { IIntercomSupportRoute } from '@onekeyhq/shared/src/routes/intercom
 
 export function presentIntercomSupportUi(
   params: IIntercomSupportRoute,
-  { hasUnread = false }: { hasUnread?: boolean } = {},
+  {
+    hasUnread = false,
+    preserveSupportStack = false,
+  }: { hasUnread?: boolean; preserveSupportStack?: boolean } = {},
 ) {
   const navigation = rootNavigationRef.current;
   if (!navigation?.isReady()) return false;
-  // A targeted conversation wins; otherwise unread replies open the message
-  // list directly instead of the support home.
+  // A targeted or newly composed conversation wins; otherwise unread replies
+  // open the message list directly instead of the support home.
   let screen = EIntercomRoutes.Home;
   let selectedBranch: 'rn-conversation' | 'rn-messages' | 'rn-home' = 'rn-home';
-  if (params.conversationId) {
+  if (params.conversationId || params.composeId) {
     screen = EIntercomRoutes.Conversation;
     selectedBranch = 'rn-conversation';
   } else if (hasUnread) {
@@ -39,7 +42,14 @@ export function presentIntercomSupportUi(
       (current.params &&
         'screen' in current.params &&
         current.params.screen === EModalRoutes.IntercomModal));
-  if (isSupportOpen) {
+  const supportStackKey = focusedModal?.state?.key;
+  if (isSupportOpen && preserveSupportStack && supportStackKey) {
+    // A separate route keeps the previous composer's unsent text and photo.
+    navigation.dispatch({
+      ...StackActions.push(screen, params),
+      target: supportStackKey,
+    });
+  } else if (isSupportOpen && !preserveSupportStack) {
     navigation.navigate({
       name: ERootRoutes.Modal,
       params: modalParams,
