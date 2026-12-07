@@ -6318,7 +6318,7 @@
   "subsidy_daily_claim__title": "每日領取",
   "subsidy_daily_limit__desc": "每個地址每日最多領取一次",
   "subsidy_daily_per_address__desc": "每日按地址領取",
-  "subsidy_daily_reset__desc": "每個地址每日可領取 1 次，領取資格每日 00:00（GMT+8）重設。",
+  "subsidy_daily_reset__desc": "每個地址每日可領取 1 次，領取資格每日 00:00（UTC+8）重設。",
   "subsidy_eligible_operations__desc": "指定網路上的部分轉帳與兌換",
   "subsidy_eligible_transfers__desc": "支援的轉帳與兌換可享有補貼",
   "subsidy_energy_count__title": "能量領取次數",

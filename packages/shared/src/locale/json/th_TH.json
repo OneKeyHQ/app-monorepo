@@ -6318,7 +6318,7 @@
   "subsidy_daily_claim__title": "รับรายวัน",
   "subsidy_daily_limit__desc": "แต่ละที่อยู่รับได้วันละครั้ง",
   "subsidy_daily_per_address__desc": "รับทุกวันตามที่อยู่",
-  "subsidy_daily_reset__desc": "แต่ละที่อยู่รับได้วันละครั้ง สิทธิ์จะรีเซ็ตเวลา 00:00 น. (GMT+8)",
+  "subsidy_daily_reset__desc": "แต่ละที่อยู่รับได้วันละครั้ง สิทธิ์จะรีเซ็ตเวลา 00:00 น. (UTC+8)",
   "subsidy_eligible_operations__desc": "การโอนและสวอปบางรายการบนเครือข่ายที่รองรับ",
   "subsidy_eligible_transfers__desc": "สำหรับการโอนและสวอปที่เข้าเกณฑ์",
   "subsidy_energy_count__title": "ครั้งที่รับพลังงาน",

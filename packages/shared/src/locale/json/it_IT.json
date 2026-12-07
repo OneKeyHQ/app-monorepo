@@ -6318,7 +6318,7 @@
   "subsidy_daily_claim__title": "Richiesta giornaliera",
   "subsidy_daily_limit__desc": "Una richiesta per indirizzo al giorno",
   "subsidy_daily_per_address__desc": "Richiedi ogni giorno per indirizzo",
-  "subsidy_daily_reset__desc": "Ogni indirizzo può fare una richiesta al giorno. La disponibilità si ripristina alle 00:00 (GMT+8).",
+  "subsidy_daily_reset__desc": "Ogni indirizzo può fare una richiesta al giorno. La disponibilità si ripristina alle 00:00 (UTC+8).",
   "subsidy_eligible_operations__desc": "Trasferimenti e swap selezionati sulle reti supportate",
   "subsidy_eligible_transfers__desc": "Per trasferimenti e swap idonei",
   "subsidy_energy_count__title": "Richieste di energia",
