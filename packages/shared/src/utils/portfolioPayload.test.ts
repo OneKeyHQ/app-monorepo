@@ -414,6 +414,10 @@ describe('buildPortfolioPayload', () => {
     ['trailing emoji', 'Token😀'],
     ['full-width', 'ＢＴＣ'],
     ['control character', '\u0007BTC'],
+    ['zero-width space', '\u200B'],
+    ['zero-width characters', '\u200B\u200C\u200D'],
+    ['bidi override', '\u202EBTC'],
+    ['soft hyphen', '\u00ADBTC'],
   ])(
     'sends unknown for %s token symbol outside the firmware font set',
     (_label, symbol) => {

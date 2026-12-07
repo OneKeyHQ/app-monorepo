@@ -127,6 +127,10 @@ const PORTFOLIO_FIRMWARE_FONT_RANGES = [
 const PORTFOLIO_FIRMWARE_EXTRA_GLYPHS = new Set(
   Array.from('€₩₹₽₺₫฿₱₦₴₪₿₸₡₲₵₭₮₼₾₨৳៛؋'),
 );
+// Exclude invisible Unicode control, format (e.g. zero-width spaces, bidi
+// overrides, soft hyphen), and unassigned code points that fall inside the
+// broad punctuation and Latin-1 ranges above.
+const PORTFOLIO_INVISIBLE_CONTROL_PATTERN = /\p{C}/u;
 
 function toPortfolioAllocationValue(value: BigNumber.Value): BigNumber {
   const valueBn = new BigNumber(value);
@@ -137,6 +141,9 @@ function toPortfolioAllocationValue(value: BigNumber.Value): BigNumber {
 }
 
 function isPortfolioFirmwareFontSupported(value: string): boolean {
+  if (PORTFOLIO_INVISIBLE_CONTROL_PATTERN.test(value)) {
+    return false;
+  }
   return Array.from(value).every((character) => {
     const codePoint = character.codePointAt(0);
     return (
