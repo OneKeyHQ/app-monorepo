@@ -21,6 +21,7 @@ import { LRUCache } from '@onekeyhq/shared/src/utils/cacheUtils';
 import type { IMarketTokenChart } from '@onekeyhq/shared/types/market';
 import type {
   IMarketStockPublicDetail,
+  IMarketStockTradingHours,
   IMarketTokenDetail,
 } from '@onekeyhq/shared/types/marketV2';
 
@@ -38,6 +39,7 @@ import {
   buildStockSimpleChartAssetKey,
   buildStockSimpleChartScopeKey,
   fetchStockSimpleChartPoints,
+  getStockSimpleChartSessionWindow,
   hasStockSimpleChartSessions,
   isStockSimpleChartSessionFromPreviousDay,
   isStockSimpleChartSessionRunning,
@@ -108,6 +110,7 @@ type IStockSimpleChartProps = {
   // Share price only: a slice of the latest trading day, drawn instead of
   // `range`.
   session?: IStockSimpleChartSession;
+  tradingHours?: IMarketStockTradingHours;
   priceMode: IMarketPriceSource;
   priceScaleFormat?: 'stock' | 'full';
   onPriceUpdate?: (price: number | undefined) => void;
@@ -143,6 +146,7 @@ export function StockSimpleChartContent({
   marketAssetId,
   range,
   session,
+  tradingHours,
   priceMode,
   priceScaleFormat,
   onPriceUpdate,
@@ -482,6 +486,20 @@ export function StockSimpleChartContent({
     range: displayedRange,
   });
   const marketSession = stockDetail?.marketStatus?.session;
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const sessionWindow = useMemo(
+    () =>
+      displayedSession
+        ? getStockSimpleChartSessionWindow(tradingHours, displayedSession)
+        : undefined,
+    [displayedSession, tradingHours],
+  );
+  const activeSessionWindow =
+    sessionWindow &&
+    sessionWindow.start <= nowSeconds &&
+    nowSeconds < sessionWindow.end
+      ? sessionWindow
+      : undefined;
   const isSessionRunning =
     requestPriceMode === 'share' &&
     isStockSimpleChartSessionRunning({
@@ -489,9 +507,10 @@ export function StockSimpleChartContent({
       session: displayedSession,
     });
   const isSessionSeriesCurrent = isStockSimpleChartSessionSeriesCurrent({
-    nowSeconds: Math.floor(Date.now() / 1000),
+    nowSeconds,
     points: displayedChartState.data,
     session: displayedSession,
+    sessionWindow: activeSessionWindow,
   });
   // The market is in the session and the series is today's run of it.
   const isSessionLive = isSessionRunning && isSessionSeriesCurrent;
@@ -565,8 +584,9 @@ export function StockSimpleChartContent({
         isSessionLive,
         points: chartData,
         session: displayedSession,
+        sessionWindow: activeSessionWindow,
       }),
-    [chartData, displayedSession, isSessionLive],
+    [activeSessionWindow, chartData, displayedSession, isSessionLive],
   );
 
   const renderChartError = () => (

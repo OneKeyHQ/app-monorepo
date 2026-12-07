@@ -169,6 +169,9 @@ jest.mock('../hooks/StockDetailContext', () => ({
     },
   }),
 }));
+jest.mock('../../hooks/useMarketBasicConfig', () => ({
+  useMarketBasicConfig: () => ({}),
+}));
 jest.mock('../hooks/useStockPortfolioData', () => ({
   useStockPortfolioData: () => ({
     portfolioData: mockPortfolioData,

@@ -570,7 +570,7 @@ export function StockChart({
   const intl = useIntl();
   const [{ mode }, setChartDisplayMode] =
     useMarketDetailChartDisplayModePersistAtom();
-  const { stockDetail } = useStockDetail();
+  const { stockDetail, stockId } = useStockDetail();
   const chartAnalytics = useMarketDetailChartAnalytics();
   const {
     range,
@@ -581,10 +581,12 @@ export function StockChart({
     selectSession,
     showsSessions,
     chartRanges,
+    tradingHours,
   } = useStockSimpleChartSelection(
     priceMode,
     stockDetail?.marketStatus?.session,
     hasStockSimpleChartSessions(stockDetail),
+    stockId,
   );
   const isSimpleMode = mode === 'simple';
   const rangeSelectorWidth =
@@ -624,6 +626,7 @@ export function StockChart({
             height={32}
             capsuleSession={capsuleSession}
             session={session}
+            tradingHours={tradingHours}
             onSessionChange={selectSession}
           />
         ) : null}
@@ -688,6 +691,7 @@ export function StockChart({
             active={active}
             range={range}
             session={session}
+            tradingHours={tradingHours}
             priceMode={priceMode}
             priceScaleFormat="full"
           />

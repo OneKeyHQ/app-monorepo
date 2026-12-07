@@ -8,6 +8,7 @@ import type { IMarketTokenChart } from '@onekeyhq/shared/types/market';
 import type {
   IMarketStockPublicChartPeriod,
   IMarketStockPublicChartSession,
+  IMarketStockTradingHours,
 } from '@onekeyhq/shared/types/marketV2';
 
 import { getMarketStockPreviousClose } from '../../utils/marketStockPreviousClose';
@@ -26,11 +27,46 @@ export type IStockSimpleChartRange =
 export type IStockSimpleChartSession = IMarketStockPublicChartSession;
 
 export const STOCK_SIMPLE_CHART_SESSIONS = [
+  'overnight',
   'preMarket',
   'regular',
   'postMarket',
   'fullHours',
 ] as const satisfies readonly IStockSimpleChartSession[];
+
+type IStockSimpleChartSessionWindow = {
+  start: number;
+  end: number;
+  spansPreviousDay: boolean;
+};
+
+export function getStockSimpleChartSessionWindow(
+  tradingHours: IMarketStockTradingHours | undefined,
+  session: IStockSimpleChartSession,
+): IStockSimpleChartSessionWindow | undefined {
+  const sessions = tradingHours?.sessions.filter(
+    ({ start, end }) => start > 0 && end > start,
+  );
+  const overnight = sessions?.find(({ key }) => key === 'overnight');
+  const allSessions = session === 'fullHours';
+  const endWindow = sessions?.find(
+    ({ key }) => key === (allSessions ? 'postMarket' : session),
+  );
+  const startWindow = allSessions
+    ? (overnight ?? sessions?.find(({ key }) => key === 'preMarket'))
+    : endWindow;
+  if (!startWindow || !endWindow) {
+    return undefined;
+  }
+  // The config can already show the next occurrence of an ended session.
+  // These instants always provide the display hours, but can fall on
+  // different trading days even when the menu row describes one.
+  return {
+    start: startWindow.start,
+    end: endWindow.end,
+    spansPreviousDay: allSessions && Boolean(overnight),
+  };
+}
 
 /**
  * What the range toolbar has picked. A session and a range are one exclusive
@@ -49,26 +85,19 @@ export type IStockSimpleChartSelection = {
 export const STOCK_SIMPLE_CHART_DEFAULT_SELECTION: IStockSimpleChartSelection =
   { range: '1D', session: 'fullHours', lastSession: 'fullHours' };
 
-const STOCK_SIMPLE_CHART_PRE_MARKET_SELECTION: IStockSimpleChartSelection = {
+const STOCK_SIMPLE_CHART_OVERNIGHT_SELECTION: IStockSimpleChartSelection = {
   range: '1D',
-  session: 'preMarket',
-  lastSession: 'preMarket',
+  session: 'overnight',
+  lastSession: 'overnight',
 };
 
-/**
- * What the toolbar shows until the user picks something. During pre-market the
- * trading day holds nothing but pre-market, so that session draws the same
- * series on a third of the time span instead of leaving most of the day empty.
- * From the regular open on, and outside trading hours, it is all sessions.
- */
 export function resolveStockSimpleChartDefaultSelection({
   marketSession,
 }: {
-  // The raw backend enum on the quote's market status, e.g. `PRE_MARKET`.
   marketSession?: string;
 }): IStockSimpleChartSelection {
-  return marketSession === 'PRE_MARKET'
-    ? STOCK_SIMPLE_CHART_PRE_MARKET_SELECTION
+  return marketSession === 'OVERNIGHT'
+    ? STOCK_SIMPLE_CHART_OVERNIGHT_SELECTION
     : STOCK_SIMPLE_CHART_DEFAULT_SELECTION;
 }
 
@@ -145,6 +174,7 @@ const STOCK_SIMPLE_CHART_LIVE_MARKET_SESSIONS: Record<
   IStockSimpleChartSession,
   string | undefined
 > = {
+  overnight: 'OVERNIGHT',
   preMarket: 'PRE_MARKET',
   regular: 'REGULAR',
   postMarket: 'POST_MARKET',
@@ -155,6 +185,7 @@ const STOCK_SIMPLE_CHART_LIVE_MARKET_SESSIONS: Record<
 // The trading day's sessions in the order they run, as the quote's market
 // status names them.
 const STOCK_SIMPLE_CHART_MARKET_SESSION_ORDER = [
+  'OVERNIGHT',
   'PRE_MARKET',
   'REGULAR',
   'POST_MARKET',
@@ -164,9 +195,10 @@ const STOCK_SIMPLE_CHART_SESSION_ORDER: Record<
   IStockSimpleChartSession,
   number | undefined
 > = {
-  preMarket: 0,
-  regular: 1,
-  postMarket: 2,
+  overnight: 0,
+  preMarket: 1,
+  regular: 2,
+  postMarket: 3,
   // Starts with the trading day itself, so it never waits on a later session.
   fullHours: undefined,
 };
@@ -202,15 +234,16 @@ const STOCK_SIMPLE_CHART_SESSION_SECONDS: Record<
   IStockSimpleChartSession,
   number
 > = {
+  overnight: 7 * 60 * 60,
   preMarket: 5.5 * 60 * 60,
   regular: 6.5 * 60 * 60,
   postMarket: 4 * 60 * 60,
-  fullHours: 16 * 60 * 60,
+  fullHours: 23 * 60 * 60,
 };
 
 /**
  * Whether the market is in the session right now, so its series is still
- * gaining buckets. All sessions runs for as long as any of the three does.
+ * gaining buckets. All sessions runs during any trading session.
  */
 export function isStockSimpleChartSessionRunning({
   marketSession,
@@ -247,14 +280,19 @@ export function isStockSimpleChartSessionSeriesCurrent({
   nowSeconds,
   points,
   session,
+  sessionWindow,
 }: {
   nowSeconds: number;
   points: IMarketTokenChart;
   session?: IStockSimpleChartSession;
+  sessionWindow?: IStockSimpleChartSessionWindow;
 }): boolean {
   const first = points[0]?.[0];
   if (!session || first === undefined || !Number.isFinite(nowSeconds)) {
     return false;
+  }
+  if (sessionWindow) {
+    return first >= sessionWindow.start && first <= nowSeconds;
   }
   return (
     nowSeconds - first <=
@@ -266,24 +304,27 @@ export function isStockSimpleChartSessionSeriesCurrent({
 /**
  * When the session a series belongs to ends (unix seconds), or undefined when
  * the series is complete and should span the chart. Only today's run of a
- * session the market is in right now is still filling in. Measured from the
- * series' own first point, which is the session open, so no exchange clock is
- * needed.
+ * session the market is in right now is still filling in. If the schedule is
+ * unavailable, estimate the end from the first point and session length.
  */
 export function resolveStockSimpleChartSessionEnd({
   isSessionLive,
   points,
   session,
+  sessionWindow,
 }: {
   // The market is in the session and the series is today's run of it.
   isSessionLive: boolean;
   points: IMarketTokenChart;
   session?: IStockSimpleChartSession;
+  sessionWindow?: IStockSimpleChartSessionWindow;
 }): number | undefined {
   if (!isSessionLive || !session || points.length === 0) {
     return undefined;
   }
-  const sessionEnd = points[0][0] + STOCK_SIMPLE_CHART_SESSION_SECONDS[session];
+  const sessionEnd =
+    sessionWindow?.end ??
+    points[0][0] + STOCK_SIMPLE_CHART_SESSION_SECONDS[session];
   return sessionEnd > points[points.length - 1][0] ? sessionEnd : undefined;
 }
 
@@ -932,8 +973,7 @@ function resolveStockShareChartRequest({
           : STOCK_SHARE_CHART_PERIODS[range],
     };
   }
-  // Full hours is the endpoint's plain `1d`, so it goes out without the
-  // session parameter and keeps working on a server that predates it.
+  // Explicit fullHours excludes overnight. The unfiltered trading day includes it.
   return session === 'fullHours' ? { period: '1d' } : { period: '1d', session };
 }
 

@@ -119,10 +119,12 @@ export function MobileSimpleChart({
     selectSession,
     showsSessions,
     chartRanges,
+    tradingHours,
   } = useStockSimpleChartSelection(
     priceMode,
     stockDetail?.marketStatus?.session,
     hasStockSimpleChartSessions(stockDetail),
+    stockId,
   );
 
   return (
@@ -147,6 +149,7 @@ export function MobileSimpleChart({
               activateOnPress
               capsuleSession={capsuleSession}
               session={session}
+              tradingHours={tradingHours}
               onSessionChange={selectSession}
             />
           ) : null}
@@ -181,6 +184,7 @@ export function MobileSimpleChart({
           marketAssetId={marketAssetId}
           range={range}
           session={session}
+          tradingHours={tradingHours}
           priceMode={priceMode}
           priceScaleFormat={stockId ? 'stock' : 'full'}
         />

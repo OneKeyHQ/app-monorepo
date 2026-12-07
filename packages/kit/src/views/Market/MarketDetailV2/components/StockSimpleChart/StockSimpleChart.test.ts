@@ -155,6 +155,7 @@ describe('fetchStockSimpleChartPoints', () => {
   );
 
   it.each([
+    ['overnight', { period: '1d', session: 'overnight' }],
     ['preMarket', { period: '1d', session: 'preMarket' }],
     ['regular', { period: '1d', session: 'regular' }],
     ['postMarket', { period: '1d', session: 'postMarket' }],
@@ -763,8 +764,12 @@ describe('isStockSimpleChartSessionFromPreviousDay', () => {
     ['regular', 'REGULAR', false],
     ['regular', 'POST_MARKET', false],
     ['postMarket', 'POST_MARKET', false],
-    // Outside trading hours every session is the same last trading day.
-    ['regular', 'OVERNIGHT', false],
+    // The overnight run starts the new trading day before the other sessions.
+    ['overnight', 'OVERNIGHT', false],
+    ['preMarket', 'OVERNIGHT', true],
+    ['regular', 'OVERNIGHT', true],
+    ['overnight', 'PRE_MARKET', false],
+    // During closure every session belongs to the same last trading day.
     ['postMarket', 'CLOSED', false],
     ['regular', undefined, false],
     // Full hours opens with the trading day.
@@ -802,6 +807,8 @@ describe('isStockSimpleChartSessionFromPreviousDay', () => {
 
 describe('isStockSimpleChartSessionRunning', () => {
   it.each([
+    ['overnight', 'OVERNIGHT', true],
+    ['overnight', 'PRE_MARKET', false],
     ['preMarket', 'PRE_MARKET', true],
     ['preMarket', 'REGULAR', false],
     ['regular', 'REGULAR', true],
@@ -811,7 +818,7 @@ describe('isStockSimpleChartSessionRunning', () => {
     ['fullHours', 'PRE_MARKET', true],
     ['fullHours', 'REGULAR', true],
     ['fullHours', 'POST_MARKET', true],
-    ['fullHours', 'OVERNIGHT', false],
+    ['fullHours', 'OVERNIGHT', true],
     ['fullHours', 'CLOSED', false],
     ['fullHours', undefined, false],
     [undefined, 'REGULAR', false],
@@ -907,7 +914,7 @@ describe('resolveStockSimpleChartSessionEnd', () => {
         points: after(4),
         session: 'fullHours',
       }),
-    ).toBe(open + 16 * hour);
+    ).toBe(open + 23 * hour);
   });
 
   it('spans the chart when the session is not live, done, or empty', () => {
@@ -938,6 +945,21 @@ describe('resolveStockSimpleChartSessionEnd', () => {
         points: after(3),
       }),
     ).toBeUndefined();
+  });
+
+  it('ends at the server boundary on an early-close trading day', () => {
+    expect(
+      resolveStockSimpleChartSessionEnd({
+        isSessionLive: true,
+        points: after(3),
+        session: 'fullHours',
+        sessionWindow: {
+          start: open,
+          end: open + 20 * hour,
+          spansPreviousDay: true,
+        },
+      }),
+    ).toBe(open + 20 * hour);
   });
 });
 
