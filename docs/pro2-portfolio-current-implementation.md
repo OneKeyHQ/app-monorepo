@@ -378,7 +378,7 @@ Name rules:
 2. A miss keeps the upstream `token.name` and `iconName = null`
 3. The App never assigns a canonical name or icon from a normal contract token `symbol` alone
 4. Aggregate symbols `TRX` and `TRON` both normalize to `name = "TRON"` and `iconName = "TRON"`
-5. A token `name` or `symbol` outside the Pro 2 wallet-label character set (printable ASCII) is sent as `unknown`, matching the wallet-label rule; accepted names and symbols are still bounded to the firmware 47-byte and 15-byte limits respectively
+5. A token `name` outside the Pro 2 wallet-label character set (printable ASCII) is sent as `unknown`, bounded to the firmware 47-byte limit; a token `symbol` outside the verified firmware Portfolio font glyph set (Section 9) is sent as `unknown`, while supported symbols (such as `USD₮0` and `Café`) are preserved within the firmware 15-byte UTF-8 limit
 
 Local mock Portfolio keeps the resolved `iconName`. Production server submit clears `iconName` but keeps the canonical `name`:
 
@@ -596,7 +596,7 @@ Production signing keys stay on the server. The App does not hold the production
 - [ ] Token order matches UI order
 - [ ] Allowlisted tokens use canonical `name`
 - [ ] Non-allowlisted tokens keep the original `name` and `iconName = null`
-- [ ] Non-printable-ASCII token names and symbols are sent as `unknown`
+- [ ] Non-printable-ASCII token names and token symbols outside the firmware Portfolio font set are sent as `unknown` (preserving firmware-renderable symbols such as `USD₮0`)
 - [ ] Percentages sum correctly
 - [ ] Content hash excludes `ts`
 - [ ] Silent All Networks USB / WebUSB uses the 60-second cooldown and does not show hardware processing UI

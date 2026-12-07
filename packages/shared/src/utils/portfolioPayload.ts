@@ -106,9 +106,9 @@ const PORTFOLIO_TOKEN_LIMIT = 5;
 const PORTFOLIO_TOKEN_SYMBOL_MAX_BYTES = 15;
 // Firmware uses char name[48], reserving one byte for the trailing null.
 const PORTFOLIO_TOKEN_NAME_MAX_BYTES = 47;
-// Token names and symbols follow the same character set as Pro 2 wallet labels:
-// printable ASCII only. Firmware has no glyphs for anything else, so an
-// unsupported value is sent as this placeholder instead of a corrupted string.
+// Token names use printable ASCII (wallet-label rule) and token symbols use
+// the verified Pro 2 Portfolio font glyph set. Any unsupported value is sent as
+// this placeholder instead of a corrupted string.
 const PORTFOLIO_TOKEN_TEXT_FALLBACK = 'unknown';
 // Firmware uses char account_label[48], reserving one byte for the trailing null.
 const PORTFOLIO_ACCOUNT_LABEL_MAX_BYTES = 47;
@@ -174,40 +174,52 @@ function truncatePortfolioTokenText(
   return `${result}${suffix}`;
 }
 
-/**
- * The firmware can only render printable ASCII in token text fields (name and
- * symbol), the same character set it accepts for a wallet label. Values outside
- * it (CJK, emoji, typographic punctuation) are sent as `unknown` so the device
- * never renders replacement glyphs; the length limit still applies to accepted
- * values.
- */
 function normalizePortfolioTokenText(
   value: string | null | undefined,
   maxBytes: number,
+  isSupported: (text: string) => boolean,
   suffix = '',
 ): string {
   if (typeof value !== 'string') {
     return PORTFOLIO_TOKEN_TEXT_FALLBACK;
   }
   const trimmed = value.trim();
-  if (!trimmed || !isPrintableASCIIString(trimmed)) {
+  if (!trimmed || !isSupported(trimmed)) {
     return PORTFOLIO_TOKEN_TEXT_FALLBACK;
   }
   return truncatePortfolioTokenText(trimmed, maxBytes, suffix);
 }
 
+/**
+ * The firmware can only render printable ASCII in a token name, the same
+ * character set it accepts for a wallet label. Names outside it (CJK, emoji,
+ * typographic punctuation) are sent as `unknown` so the device never renders
+ * replacement glyphs; the length limit still applies to the accepted names.
+ */
 function normalizePortfolioTokenName(value: string | null | undefined): string {
   return normalizePortfolioTokenText(
     value,
     PORTFOLIO_TOKEN_NAME_MAX_BYTES,
+    isPrintableASCIIString,
     '...',
   );
 }
 
+/**
+ * Portfolio detail titles render token symbols with Roobert SemiBold using the
+ * verified firmware Portfolio glyph set (including currency symbols like `₮` in
+ * `USD₮0` and accented Latin letters like `é`). Symbols containing characters
+ * outside that set (CJK, emoji, full-width, control characters) are sent as
+ * `unknown`; accepted symbols are bounded to the firmware 15-byte UTF-8 limit.
+ */
 function normalizePortfolioTokenSymbol(
   value: string | null | undefined,
 ): string {
-  return normalizePortfolioTokenText(value, PORTFOLIO_TOKEN_SYMBOL_MAX_BYTES);
+  return normalizePortfolioTokenText(
+    value,
+    PORTFOLIO_TOKEN_SYMBOL_MAX_BYTES,
+    isPortfolioFirmwareFontSupported,
+  );
 }
 
 function isPortfolioTokenSymbolEligible(value: string): boolean {

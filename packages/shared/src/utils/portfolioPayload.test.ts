@@ -377,8 +377,12 @@ describe('buildPortfolioPayload', () => {
   test.each([
     ['123456789012345', '123456789012345'],
     ['1234567890123456', '123456789012345'],
+    ['USD₮0', 'USD₮0'],
+    ['Café', 'Café'],
+    ['USD₮0USD₮0₮', 'USD₮0USD₮0'],
+    ['USD₮0USD₮0USD₮0', 'USD₮0USD₮0U'],
   ])(
-    'truncates token symbol %s to the firmware 15-byte limit',
+    'preserves firmware-renderable token symbol %s within the 15-byte limit',
     (symbol, expected) => {
       const token = buildToken({ $key: 'token', symbol });
       const payload = buildPortfolioPayload({
@@ -411,7 +415,7 @@ describe('buildPortfolioPayload', () => {
     ['full-width', 'ＢＴＣ'],
     ['control character', '\u0007BTC'],
   ])(
-    'sends unknown for %s token symbol outside the wallet-label character set',
+    'sends unknown for %s token symbol outside the firmware font set',
     (_label, symbol) => {
       const token = buildToken({ $key: 'token', symbol });
       const payload = buildPortfolioPayload({
