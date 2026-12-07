@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { memoize, uniqBy } from 'lodash';
+import { isEqual, memoize, uniqBy } from 'lodash';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useOneKeyAuth } from '@onekeyhq/kit/src/components/OneKeyAuth/useOneKeyAuth';
@@ -756,40 +756,79 @@ export function useSubsidyHistoryPage(
 // The desktop panel packs local pages by height. Continue from the server
 // cursor only when the user reaches the end of the buffered records.
 //
-// A poll asks for the newest batch only: a pending record is a recent one,
-// and that batch carries the total. Later batches the user already loaded
-// stay in the buffer, with their cursor, so the local page stays in place.
+// The panel reports the rows of the local page on screen with `setPageRows`.
+// Only a record among them that is pending in the buffer keeps the poll
+// running: one on another local page asks for nothing until the user turns
+// to it.
+//
+// A poll asks for the newest batch, which carries the total, and for each
+// later batch that holds a pending row of that page. Their rows are replaced
+// where they are, and every batch stays in the buffer with its cursor, so the
+// local page stays in place.
 export function useDesktopSubsidyHistory(identity: string | undefined) {
   type IBuffer = ISubsidyHistoryView & {
     batch: number;
     emptyBatches: number;
     // The newest batch misses records. `isPartial` also covers later batches.
     isHeadPartial: boolean;
+    // The batches after the newest: the cursor each was loaded with and the
+    // records it added to the buffer.
+    laterBatches: { cursor: string; ids: string[] }[];
   };
   const appendFrom = useRef<{ identity: string; data: IBuffer } | undefined>(
     undefined,
   );
   const shownRef = useRef<IBuffer | undefined>(undefined);
+  const [pageIds, setPageIds] = useState<string[]>([]);
+  const pendingPageIdsRef = useRef<string[]>([]);
   const query = useSubsidyQuery<IBuffer>({
     identity,
     scope: `${HISTORY_PAGE_SCOPE}:desktop`,
     followRefresh: false,
     getRecords: getHistoryRecords,
+    // The buffer holds more than the screen shows: the local page decides.
+    startsPoll: false,
     // A buffer that is already partial further down still takes a complete
     // newest batch.
     isPartialData: (buffer) => buffer.isHeadPartial,
     fetcher: async (onekeyUserId, { isPoll }) => {
       const shown = isPoll ? shownRef.current : undefined;
       if (shown && shown.batch > 1) {
-        const head = await fetchSubsidyHistoryView({
-          page: 1,
-          limit: SUBSIDY_PAGE_SIZE_MAX,
-          onekeyUserId,
-        });
+        const pendingIds = new Set(pendingPageIdsRef.current);
+        const [head, ...later] = await Promise.all([
+          fetchSubsidyHistoryView({
+            page: 1,
+            limit: SUBSIDY_PAGE_SIZE_MAX,
+            onekeyUserId,
+          }),
+          ...shown.laterBatches.flatMap(({ cursor, ids }, index) =>
+            ids.some((id) => pendingIds.has(id))
+              ? [
+                  fetchSubsidyHistoryView({
+                    page: index + 2,
+                    limit: SUBSIDY_PAGE_SIZE_MAX,
+                    cursor,
+                    onekeyUserId,
+                  }),
+                ]
+              : [],
+          ),
+        ]);
+        // A later batch only refreshes rows the buffer already holds: a row
+        // it no longer returns (it answered partial) keeps its place.
+        const refreshed = new Map(
+          later.flatMap((view) => view.items).map((row) => [row.id, row]),
+        );
         return {
           ...shown,
           // The fresh rows win, and records issued since come first.
-          items: uniqBy([...head.items, ...shown.items], 'id'),
+          items: uniqBy(
+            [
+              ...head.items,
+              ...shown.items.map((row) => refreshed.get(row.id) ?? row),
+            ],
+            'id',
+          ),
           total: head.total,
           isPartial: shown.isPartial || head.isPartial,
           isHeadPartial: head.isPartial,
@@ -816,6 +855,10 @@ export function useDesktopSubsidyHistory(identity: string | undefined) {
         items.length === (previous?.items.length ?? 0)
           ? (previous?.emptyBatches ?? 0) + 1
           : 0;
+      const laterBatches = previous?.laterBatches ?? [];
+      const addedIds = items
+        .slice(previous?.items.length ?? 0)
+        .map((row) => row.id);
       return {
         ...next,
         batch,
@@ -825,11 +868,29 @@ export function useDesktopSubsidyHistory(identity: string | undefined) {
         isPartial: Boolean(previous?.isPartial || next.isPartial || stalled),
         isHeadPartial: previous ? previous.isHeadPartial : next.isPartial,
         hasMore: next.hasMore && !stalled,
+        laterBatches:
+          previous?.nextCursor && addedIds.length
+            ? [...laterBatches, { cursor: previous.nextCursor, ids: addedIds }]
+            : laterBatches,
       };
     },
   });
   const { data, reload } = query;
   shownRef.current = data;
+  // Read from the buffer, so a row that a poll settled ends the poll without
+  // the panel reporting its page again.
+  const pendingPageIds = useMemo(() => {
+    const ids = new Set(pageIds);
+    return (data?.items ?? [])
+      .filter((row) => row.isPending && ids.has(row.id))
+      .map((row) => row.id);
+  }, [data, pageIds]);
+  pendingPageIdsRef.current = pendingPageIds;
+  useSubsidyPendingPoll(identity, pendingPageIds.length > 0);
+  const setPageRows = useCallback((rows: ISubsidyRecordRow[] | undefined) => {
+    const ids = (rows ?? []).map((row) => row.id);
+    setPageIds((prev) => (isEqual(prev, ids) ? prev : ids));
+  }, []);
   const loadMore = useCallback(() => {
     if (identity && data?.hasMore) {
       appendFrom.current = { identity, data };
@@ -843,5 +904,5 @@ export function useDesktopSubsidyHistory(identity: string | undefined) {
   // After three consecutive empty or duplicate-only batches, continue at the
   // saved cursor on demand instead of making unbounded background requests.
   const needsManualLoad = Boolean(data?.hasMore && data.emptyBatches >= 3);
-  return { ...query, loadMore, restart, needsManualLoad };
+  return { ...query, loadMore, restart, needsManualLoad, setPageRows };
 }

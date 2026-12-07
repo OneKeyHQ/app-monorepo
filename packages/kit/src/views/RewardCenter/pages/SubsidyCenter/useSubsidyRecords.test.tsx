@@ -1517,6 +1517,7 @@ describe('pending record poll', () => {
     expect(result.current.data?.items[0].statusId).toBe(
       ETranslations.subsidy_settling__title,
     );
+    act(() => result.current.setPageRows(result.current.data?.items));
 
     await waitOnePoll();
 
@@ -1554,6 +1555,7 @@ describe('pending record poll', () => {
       pendingGaRecord.id,
       'older',
     ]);
+    act(() => result.current.setPageRows(result.current.data?.items));
 
     // A record was issued meanwhile, so the newest batch ends earlier now.
     mockFetchSubsidyHistory.mockResolvedValueOnce(
@@ -1601,6 +1603,7 @@ describe('pending record poll', () => {
     await flush();
     const before = result.current.data;
     expect(before?.isPartial).toBe(true);
+    act(() => result.current.setPageRows(result.current.data?.items));
 
     mockFetchSubsidyHistory.mockResolvedValueOnce(
       historyResponse({ items: [], complete: false, total: null }),
@@ -1643,6 +1646,7 @@ describe('pending record poll', () => {
     await flush();
     act(() => result.current.loadMore());
     await flush();
+    act(() => result.current.setPageRows(result.current.data?.items));
 
     mockFetchSubsidyHistory.mockResolvedValueOnce(
       historyResponse({ items: [settledGaRecord], nextCursor: 'a' }),
@@ -1665,6 +1669,125 @@ describe('pending record poll', () => {
       'oldest',
     ]);
     expect(result.current.data?.items[0].amountUsd).toBe('0.08');
+  });
+
+  it('starts no poll for a pending desktop record on another local page', async () => {
+    const settled = { ...tronRecord, id: 'settled' };
+    mockFetchSubsidyHistory.mockResolvedValueOnce(
+      historyResponse({ items: [settled, pendingGaRecord], total: 2 }),
+    );
+    const { result } = renderHook(() => useDesktopSubsidyHistory('user-a'));
+    await flush();
+    // Nothing is on screen until the panel has been laid out.
+    expect(jest.getTimerCount()).toBe(0);
+
+    act(() =>
+      result.current.setPageRows(result.current.data?.items.slice(0, 1)),
+    );
+    await waitOnePoll();
+    expect(mockFetchSubsidyHistory).toHaveBeenCalledTimes(1);
+    expect(jest.getTimerCount()).toBe(0);
+
+    // The user turns to the local page that shows the pending record.
+    mockFetchSubsidyHistory.mockResolvedValueOnce(
+      historyResponse({ items: [settled, settledGaRecord], total: 2 }),
+    );
+    act(() => result.current.setPageRows(result.current.data?.items.slice(1)));
+    await waitOnePoll();
+    expect(mockFetchSubsidyHistory).toHaveBeenCalledTimes(2);
+    expect(result.current.data?.items[1].amountUsd).toBe('0.08');
+
+    // Settled: the poll is over.
+    await waitOnePoll();
+    expect(mockFetchSubsidyHistory).toHaveBeenCalledTimes(2);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('refreshes the later desktop batch that holds a pending record on screen', async () => {
+    const olderPending = { ...pendingGaRecord, id: 'older-pending' };
+    const olderSettled = { ...settledGaRecord, id: 'older-pending' };
+    const oldest = { ...tronRecord, id: 'oldest' };
+    mockFetchSubsidyHistory.mockResolvedValueOnce(
+      historyResponse({ nextCursor: 'a', total: 3 }),
+    );
+    mockFetchSubsidyHistory.mockResolvedValueOnce(
+      historyResponse({ items: [olderPending], nextCursor: 'b' }),
+    );
+    mockFetchSubsidyHistory.mockResolvedValueOnce(
+      historyResponse({ items: [oldest] }),
+    );
+    const { result } = renderHook(() => useDesktopSubsidyHistory('user-a'));
+    await flush();
+    act(() => result.current.loadMore());
+    await flush();
+    act(() => result.current.loadMore());
+    await flush();
+    expect(result.current.data?.items.map((item) => item.id)).toEqual([
+      tronRecord.id,
+      'older-pending',
+      'oldest',
+    ]);
+    expect(mockFetchSubsidyHistory).toHaveBeenCalledTimes(3);
+
+    // The local page on screen shows the pending record of the second batch.
+    act(() => result.current.setPageRows(result.current.data?.items.slice(1)));
+    mockFetchSubsidyHistory.mockResolvedValueOnce(
+      historyResponse({ nextCursor: 'a', total: 3 }),
+    );
+    mockFetchSubsidyHistory.mockResolvedValueOnce(
+      historyResponse({ items: [olderSettled], nextCursor: 'b' }),
+    );
+    await waitOnePoll();
+
+    // The newest batch and the batch of the pending record, not the third.
+    expect(
+      mockFetchSubsidyHistory.mock.calls.slice(3).map(([request]) => request),
+    ).toEqual([
+      { onekeyUserId: 'user-a', limit: 50, page: undefined },
+      { onekeyUserId: 'user-a', limit: 50, cursor: 'a' },
+    ]);
+    // The row is replaced where it is.
+    expect(result.current.data?.items.map((item) => item.id)).toEqual([
+      tronRecord.id,
+      'older-pending',
+      'oldest',
+    ]);
+    expect(result.current.data?.items[1].amountUsd).toBe('0.08');
+    expect(result.current.data?.hasMore).toBe(false);
+
+    // Settled: the poll is over.
+    await waitOnePoll();
+    expect(mockFetchSubsidyHistory).toHaveBeenCalledTimes(5);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('asks only for the newest desktop batch while the pending record of a later one is off screen', async () => {
+    const olderPending = { ...pendingGaRecord, id: 'older-pending' };
+    mockFetchSubsidyHistory.mockResolvedValueOnce(
+      historyResponse({ items: [pendingGaRecord], nextCursor: 'a', total: 2 }),
+    );
+    mockFetchSubsidyHistory.mockResolvedValueOnce(
+      historyResponse({ items: [olderPending] }),
+    );
+    const { result } = renderHook(() => useDesktopSubsidyHistory('user-a'));
+    await flush();
+    act(() => result.current.loadMore());
+    await flush();
+
+    act(() =>
+      result.current.setPageRows(result.current.data?.items.slice(0, 1)),
+    );
+    mockFetchSubsidyHistory.mockResolvedValueOnce(
+      historyResponse({ items: [pendingGaRecord], nextCursor: 'a', total: 2 }),
+    );
+    await waitOnePoll();
+
+    expect(mockFetchSubsidyHistory).toHaveBeenCalledTimes(3);
+    expect(mockFetchSubsidyHistory).toHaveBeenLastCalledWith({
+      onekeyUserId: 'user-a',
+      limit: 50,
+      page: undefined,
+    });
   });
 
   it('stops when the page is closed', async () => {
