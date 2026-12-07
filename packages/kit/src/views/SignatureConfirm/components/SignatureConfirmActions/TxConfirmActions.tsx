@@ -243,13 +243,14 @@ type IProps = {
   // The new confirm page: one button carries SignGuard's check, and grows into a card when something was found.
   isNewLayout?: boolean;
   // A page open in place of the request: the network fee's choices have no button until a pick brings the request back
-  // (T3.2), their custom fields have Save (T3.3), the raw data has none (S7.2).
+  // (T3.2), their custom fields have Save (T3.3), the raw data has none (S7.2), and neither has a finding's own page.
   inPlacePage?:
     | 'feeChoices'
     | 'feeCustom'
     | 'approvalChoices'
     | 'approvalCustom'
-    | 'data';
+    | 'data'
+    | 'finding';
   // The approval amount's Custom: its Save, while its field is open (T4.2).
   approvalCustomSave?: ITxFeeCustomSave;
   // The fee's choices were opened for an unusually high fee: a hold goes ahead with it (T3.10).
@@ -1936,7 +1937,7 @@ function TxConfirmActions(props: IProps) {
   const previousGuardSurface = useSignGuardPreviousSurface(guardSurface);
   const renderGuardButton = (page: IProps['inPlacePage']) => {
     // Words to read, not a choice: no button until back on the request.
-    if (page === 'data') {
+    if (page === 'data' || page === 'finding') {
       return undefined;
     }
     if (page === 'feeCustom' || page === 'approvalCustom') {

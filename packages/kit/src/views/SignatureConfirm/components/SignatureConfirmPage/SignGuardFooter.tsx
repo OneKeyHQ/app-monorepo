@@ -29,7 +29,6 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
-import type { IIconProps, IKeyOfIcons } from '@onekeyhq/components';
 import type { TamaguiElement } from '@onekeyhq/components/src/shared/tamagui';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -50,6 +49,11 @@ import {
   SignGuardCardSurface,
   SignGuardFindingsBox,
 } from './SignGuardCardParts';
+import {
+  SIGN_GUARD_MARK,
+  useSignGuardFindingsRenderer,
+  useSignGuardLeaving,
+} from './signGuardFindings';
 import { SIGN_GUARD_EASE_OUT } from './SignGuardWords';
 
 import type {
@@ -81,6 +85,8 @@ export type ISignGuardFooterState = {
   key: string;
   // What a screen reader hears as the card lands.
   heard: string[];
+  // The card a check run again cleared, fading where it stands.
+  isLeaving?: boolean;
 };
 
 function land(tone: ISignGuardTone) {
@@ -181,7 +187,7 @@ export function useSignGuardFooter({
     }
   }, [heard, key, worst]);
 
-  return {
+  return useSignGuardLeaving({
     isChecking: isRunning && !isLanded,
     isWaiting: isRunning && isLanded,
     lines,
@@ -193,27 +199,22 @@ export function useSignGuardFooter({
     hasFlaggedRow: Boolean(isCard && landed?.hasFlaggedRow),
     key,
     heard,
-  };
+  });
 }
 
-// Two marks: a circled question mark for what isn't known, a triangle for what was found, amber or red by how bad.
-const LINE: Record<
-  ISignGuardTone,
-  { icon: IKeyOfIcons; iconColor: IIconProps['color'] }
-> = {
-  neutral: { icon: 'QuestionmarkSolid', iconColor: '$iconSubdued' },
-  caution: { icon: 'ErrorSolid', iconColor: '$iconCaution' },
-  critical: { icon: 'ErrorSolid', iconColor: '$iconCritical' },
-};
-
-// What was found: each finding has its mark on the card's left edge and its words on a second one.
+// What was found: each finding has its mark on the card's left edge and its words on a second one. The page draws them
+// itself where a finding opens or a failed check runs again.
 function Findings({ lines }: { lines: ISignGuardLine[] }) {
+  const renderLines = useSignGuardFindingsRenderer();
+  if (renderLines) {
+    return renderLines(lines);
+  }
   return lines.map((line) => (
     <XStack key={line.id} gap="$2" alignItems="flex-start">
       <Icon
-        name={LINE[line.tone].icon}
+        name={SIGN_GUARD_MARK[line.tone].icon}
         size="$5"
-        color={LINE[line.tone].iconColor}
+        color={SIGN_GUARD_MARK[line.tone].iconColor}
       />
       <YStack flex={1} minWidth={0} gap="$0.5">
         <SizableText
@@ -562,6 +563,7 @@ export function SignGuardFooter({
     <YStack
       position="relative"
       zIndex={0}
+      className={state.isLeaving ? 'sg-card-leaving' : undefined}
       // In the desktop modal, the button alone keeps its own width at the footer's right.
       {...(isWide && !isCard ? null : GROW)}
     >

@@ -85,6 +85,8 @@ import {
   getSignatureConfirmSiteState,
 } from '../../components/SignatureConfirmPage/SignatureConfirmHeaderTitle';
 import { SignatureConfirmRow } from '../../components/SignatureConfirmPage/SignatureConfirmRow';
+import { useSignGuardFindingDetails } from '../../components/SignatureConfirmPage/SignGuardFindingDetails';
+import { SignGuardFindingsProvider } from '../../components/SignatureConfirmPage/signGuardFindings';
 import {
   SignGuardPush,
   useInPlacePageWithHeaderButton,
@@ -496,12 +498,20 @@ function MessageConfirm() {
   const messageTitle = intl.formatMessage({
     id: ETranslations.dapp_connect_message,
   });
+  const findingDetails = useSignGuardFindingDetails({
+    host: siteHost,
+    verdict: signGuardVerdict,
+    urlSecurityInfo,
+    transactionSecurityInfo,
+    onRetry: retryTransactionSecurityCheck,
+    isRetrying: isTransactionSecurityPending,
+  });
   const inPlaceHeaderProps = useInPlaceHeader({
     isEnabled: Boolean(pageModel),
     renderRequestTitle,
     pushedPage: isMessageOpen
       ? { title: messageTitle, onBack: closeMessage }
-      : undefined,
+      : findingDetails.pushedPage,
   });
   const messageDataGroup = useMemo(
     () => [{ title: 'DATA', data: getMessagePageText(unsignedMessage) }],
@@ -607,11 +617,20 @@ function MessageConfirm() {
         ) : null}
       </YStack>
     );
-    // The new page: the message opens over the request, in the same sheet.
+    // The new page: the message, or a finding's own page, opens over the request, in the same sheet.
+    let roomPage = 'request';
+    if (inPlaceDetails) {
+      roomPage = 'message';
+    } else if (findingDetails.page) {
+      roomPage = 'finding';
+    }
     return isNewConfirmLayout ? (
       <>
-        <SignGuardPush page={content} details={inPlaceDetails} />
-        <ConfirmFooterRoom page={inPlaceDetails ? 'message' : 'request'} />
+        <SignGuardPush
+          page={content}
+          details={inPlaceDetails ?? findingDetails.page}
+        />
+        <ConfirmFooterRoom page={roomPage} />
       </>
     ) : (
       content
@@ -637,6 +656,7 @@ function MessageConfirm() {
     messageTitle,
     openMessage,
     inPlaceDetails,
+    findingDetails.page,
   ]);
 
   const handleOnClose = useCallback(
@@ -690,48 +710,50 @@ function MessageConfirm() {
   return (
     <ConfirmModalSizeProvider value={confirmModal.contextValue}>
       <ConfirmFooterProvider isEnabled={isNewConfirmLayout}>
-        <Page
-          scrollEnabled
-          scrollProps={confirmSheetScrollProps}
-          onClose={handleOnClose}
-          safeAreaEnabled
-          testID={SignatureConfirmTestIDs.MessageConfirmPage}
-        >
-          <Page.Header
-            title={pageTitle}
-            headerRight={isMessageCopyShown ? renderMessageCopy : undefined}
-            {...(isHeaderLoading
-              ? SIGNATURE_CONFIRM_LOADING_HEADER
-              : inPlaceHeaderProps)}
-            {...confirmModal.headerProps}
-          />
-          <Page.Body
-            testID={SignatureConfirmTestIDs.MessageConfirmBody}
-            px="$5"
+        <SignGuardFindingsProvider value={findingDetails.renderLines}>
+          <Page
+            scrollEnabled
+            scrollProps={confirmSheetScrollProps}
+            onClose={handleOnClose}
+            safeAreaEnabled
+            testID={SignatureConfirmTestIDs.MessageConfirmPage}
           >
-            {renderMessageConfirmContent()}
-          </Page.Body>
-          <MessageConfirmActions
-            accountId={accountId}
-            networkId={networkId}
-            unsignedMessage={unsignedMessage}
-            securityCheckConfirmation={securityCheckModel.confirmation}
-            securityCheckAcknowledgementKey={
-              securityCheckModel.acknowledgementKey
-            }
-            isNewLayout={isNewConfirmLayout}
-            isWalletNotBackedUp={backupBlock.isNotBackedUp}
-            isPageLoading={!pageModel}
-            isInPlacePageOpen={isMessageOpen}
-            signGuardVerdict={signGuardVerdict}
-            sourceInfo={sourceInfo}
-            walletInternalSign={walletInternalSign}
-            skipBackupCheck={skipBackupCheck}
-            onSuccess={onSuccess}
-            onFail={onFail}
-            onCancel={onCancel}
-          />
-        </Page>
+            <Page.Header
+              title={pageTitle}
+              headerRight={isMessageCopyShown ? renderMessageCopy : undefined}
+              {...(isHeaderLoading
+                ? SIGNATURE_CONFIRM_LOADING_HEADER
+                : inPlaceHeaderProps)}
+              {...confirmModal.headerProps}
+            />
+            <Page.Body
+              testID={SignatureConfirmTestIDs.MessageConfirmBody}
+              px="$5"
+            >
+              {renderMessageConfirmContent()}
+            </Page.Body>
+            <MessageConfirmActions
+              accountId={accountId}
+              networkId={networkId}
+              unsignedMessage={unsignedMessage}
+              securityCheckConfirmation={securityCheckModel.confirmation}
+              securityCheckAcknowledgementKey={
+                securityCheckModel.acknowledgementKey
+              }
+              isNewLayout={isNewConfirmLayout}
+              isWalletNotBackedUp={backupBlock.isNotBackedUp}
+              isPageLoading={!pageModel}
+              isInPlacePageOpen={isMessageOpen || findingDetails.isOpen}
+              signGuardVerdict={signGuardVerdict}
+              sourceInfo={sourceInfo}
+              walletInternalSign={walletInternalSign}
+              skipBackupCheck={skipBackupCheck}
+              onSuccess={onSuccess}
+              onFail={onFail}
+              onCancel={onCancel}
+            />
+          </Page>
+        </SignGuardFindingsProvider>
       </ConfirmFooterProvider>
     </ConfirmModalSizeProvider>
   );

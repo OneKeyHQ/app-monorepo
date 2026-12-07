@@ -72,10 +72,15 @@ const CARD_CSS = `
 }
 .sg-card-findings {
   overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable;
+  /* A line's hover reaches a little past its words, which the box would cut off at its left edge. */
+  margin-left: -4px; padding-left: 4px;
 }
 .sg-card-findings::-webkit-scrollbar { width: 4px; }
 .sg-card-findings::-webkit-scrollbar-track { margin: ${PAD}px 0; background: transparent; }
 .sg-card-findings::-webkit-scrollbar-thumb { border-radius: 2px; background: var(--borderStrong); }
+.sg-card-leaving .sg-card-glass, .sg-card-leaving .sg-card-findings, .sg-card-leaving .sg-card-findings + div {
+  opacity: 0; transition: opacity 160ms ease-out;
+}
 `;
 
 // Injected once at import: this module only ever loads in web bundles, and the guard covers node-side renders.

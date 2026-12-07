@@ -126,6 +126,8 @@ import {
   getSignatureConfirmSiteHost,
   getSignatureConfirmSiteState,
 } from '../../components/SignatureConfirmPage/SignatureConfirmHeaderTitle';
+import { useSignGuardFindingDetails } from '../../components/SignatureConfirmPage/SignGuardFindingDetails';
+import { SignGuardFindingsProvider } from '../../components/SignatureConfirmPage/signGuardFindings';
 import {
   SignGuardNextRequest,
   SignGuardPush,
@@ -876,6 +878,7 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
     | 'approvalChoices'
     | 'approvalCustom'
     | 'data'
+    | 'finding'
     | undefined;
   if (isDataOpen) {
     pushedPage = { title: dataTitle, onBack: closeData };
@@ -895,6 +898,18 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
       ? { title: feeCustomTitle, onBack: closeFeeCustom, depth: 2 }
       : { title: feeChoicesTitle, onBack: closeFeeChoices };
     inPlacePage = isFeeCustomOpen ? 'feeCustom' : 'feeChoices';
+  }
+  const findingDetails = useSignGuardFindingDetails({
+    host: siteHost,
+    verdict: signGuardVerdict,
+    urlSecurityInfo,
+    transactionSecurityInfo,
+    onRetry: retryTransactionSecurityCheck,
+    isRetrying: isTransactionSecurityPending,
+  });
+  if (!inPlacePage && findingDetails.isOpen) {
+    pushedPage = findingDetails.pushedPage;
+    inPlacePage = 'finding';
   }
   const inPlaceHeaderProps = useInPlaceHeader({
     // From the wallet send's preview on, so the header is the same one before and after the request is read; the next
@@ -1235,7 +1250,7 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
               content
             )
           }
-          details={inPlaceDetails}
+          details={inPlaceDetails ?? findingDetails.page}
         />
         <ConfirmFooterRoom page={inPlacePage ?? 'request'} />
       </>
@@ -1275,6 +1290,7 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
     isSendNativeTokenOnly,
     nativeTokenTransferAmountToUpdate,
     inPlaceDetails,
+    findingDetails.page,
     openData,
     openFeeChoices,
     mevProtectionProvider,
@@ -1390,54 +1406,56 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
   return (
     <ConfirmModalSizeProvider value={confirmModal.contextValue}>
       <ConfirmFooterProvider isEnabled={isNewLayoutPage}>
-        <Page
-          scrollEnabled
-          scrollProps={confirmSheetScrollProps}
-          // iOS lifts the whole sheet above the keyboard; the page scrolling too would push a field out of view.
-          scrollFollowsKeyboard={!confirmSheetScrollProps}
-          onClose={handleOnClose}
-          safeAreaEnabled
-          testID={SignatureConfirmTestIDs.TxConfirmPage}
-        >
-          <Page.Header
-            title={
-              transactionStep && pageTitle && !isNewLayoutPage
-                ? `${pageTitle} · ${intl.formatMessage(
-                    { id: ETranslations.defi_lending_step_of_total },
-                    transactionStep,
-                  )}`
-                : pageTitle
-            }
-            headerRight={headerRight}
-            unstable_headerRightItems={undefined}
-            {...(isHeaderLoading
-              ? SIGNATURE_CONFIRM_LOADING_HEADER
-              : inPlaceHeaderProps)}
-            {...confirmModal.headerProps}
-          />
-          <Page.Body testID={SignatureConfirmTestIDs.TxConfirmBody} px="$5">
-            {renderTxQueueController()}
-            {renderTxConfirmContent()}
-          </Page.Body>
-          <TxConfirmActions
-            {...route.params}
-            decodeFailed={Boolean(errorKey)}
-            accountId={accountId}
-            networkId={networkId}
-            isWalletNotBackedUp={backupBlock.isNotBackedUp}
-            securityCheckConfirmation={securityCheckModel.confirmation}
-            securityCheckAcknowledgementKey={
-              securityCheckModel.acknowledgementKey
-            }
-            isNewLayout={isNewLayoutPage}
-            inPlacePage={inPlacePage}
-            approvalCustomSave={approvalCustomSave}
-            isHighFeeReview={feeChoicesMode === 'highFee'}
-            onReviewHighFee={reviewHighFee}
-            signGuardVerdict={signGuardVerdict}
-            signGuardRequestKey={securityCheckRequestKey}
-          />
-        </Page>
+        <SignGuardFindingsProvider value={findingDetails.renderLines}>
+          <Page
+            scrollEnabled
+            scrollProps={confirmSheetScrollProps}
+            // iOS lifts the whole sheet above the keyboard; the page scrolling too would push a field out of view.
+            scrollFollowsKeyboard={!confirmSheetScrollProps}
+            onClose={handleOnClose}
+            safeAreaEnabled
+            testID={SignatureConfirmTestIDs.TxConfirmPage}
+          >
+            <Page.Header
+              title={
+                transactionStep && pageTitle && !isNewLayoutPage
+                  ? `${pageTitle} · ${intl.formatMessage(
+                      { id: ETranslations.defi_lending_step_of_total },
+                      transactionStep,
+                    )}`
+                  : pageTitle
+              }
+              headerRight={headerRight}
+              unstable_headerRightItems={undefined}
+              {...(isHeaderLoading
+                ? SIGNATURE_CONFIRM_LOADING_HEADER
+                : inPlaceHeaderProps)}
+              {...confirmModal.headerProps}
+            />
+            <Page.Body testID={SignatureConfirmTestIDs.TxConfirmBody} px="$5">
+              {renderTxQueueController()}
+              {renderTxConfirmContent()}
+            </Page.Body>
+            <TxConfirmActions
+              {...route.params}
+              decodeFailed={Boolean(errorKey)}
+              accountId={accountId}
+              networkId={networkId}
+              isWalletNotBackedUp={backupBlock.isNotBackedUp}
+              securityCheckConfirmation={securityCheckModel.confirmation}
+              securityCheckAcknowledgementKey={
+                securityCheckModel.acknowledgementKey
+              }
+              isNewLayout={isNewLayoutPage}
+              inPlacePage={inPlacePage}
+              approvalCustomSave={approvalCustomSave}
+              isHighFeeReview={feeChoicesMode === 'highFee'}
+              onReviewHighFee={reviewHighFee}
+              signGuardVerdict={signGuardVerdict}
+              signGuardRequestKey={securityCheckRequestKey}
+            />
+          </Page>
+        </SignGuardFindingsProvider>
       </ConfirmFooterProvider>
     </ConfirmModalSizeProvider>
   );
