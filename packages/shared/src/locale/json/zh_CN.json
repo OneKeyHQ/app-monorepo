@@ -6318,7 +6318,7 @@
   "subsidy_daily_claim__title": "每日领取",
   "subsidy_daily_limit__desc": "每个地址每日最多领取一次",
   "subsidy_daily_per_address__desc": "每日按地址领取",
-  "subsidy_daily_reset__desc": "每个地址每日可领取 1 次，领取资格每日 00:00（GMT+8）重置。",
+  "subsidy_daily_reset__desc": "每个地址每日可领取 1 次，领取资格每日 00:00（UTC+8）重置。",
   "subsidy_eligible_operations__desc": "指定网络上的部分转账与兑换",
   "subsidy_eligible_transfers__desc": "支持的转账与兑换可享补贴",
   "subsidy_energy_count__title": "能量领取次数",
