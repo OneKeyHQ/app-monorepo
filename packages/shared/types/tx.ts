@@ -170,6 +170,8 @@ export type IDecodedTx = {
 
   tokenIdOnNetwork?: string; // indicates this tx belongs to which token
   nativeAmount?: string;
+  /** Account net amount reported by indexed UTXO history before display projection. */
+  utxoNetAmount?: string;
   nativeAmountValue?: string;
   riskyLevel?: number;
   /** Setup with no principal movement; the vault ignores native amount updates for it. */

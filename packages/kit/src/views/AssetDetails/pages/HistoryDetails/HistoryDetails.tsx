@@ -489,19 +489,12 @@ function HistoryDetails() {
       return maybeOpenPrivateSendHistoryDetail({
         historyTx,
         navigation,
-        accountId,
         accountAddress,
         network,
         currencySymbol: settings.currencyInfo.symbol,
       });
     },
-    [
-      accountAddress,
-      accountId,
-      navigation,
-      network,
-      settings.currencyInfo.symbol,
-    ],
+    [accountAddress, navigation, network, settings.currencyInfo.symbol],
   );
 
   const { result, isLoading } = usePromiseResult(
