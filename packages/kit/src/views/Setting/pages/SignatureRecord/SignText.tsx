@@ -15,6 +15,7 @@ import {
   SIGNATURE_ROW_ACTION,
   buildSignedMessageRows,
 } from './signatureRecordRows';
+import { showSignTextDetailDialog } from './SignTextDetailDialog';
 
 import type { RowActionEvent } from '@onekeyfe/react-native-native-list';
 
@@ -66,10 +67,14 @@ export const SignText = () => {
 
   const onRowAction = useCallback(
     (event: RowActionEvent) => {
-      if (event.actionKey !== SIGNATURE_ROW_ACTION.copy || !event.rowKey)
-        return;
-      const item = itemsByKey.get(event.rowKey.replace(/:footer$/, ''));
-      if (item) copyText(item.message);
+      if (!event.rowKey) return;
+      const item = itemsByKey.get(
+        event.rowKey.replace(/:(header|body|footer)$/, ''),
+      );
+      if (!item) return;
+      if (event.actionKey === SIGNATURE_ROW_ACTION.copy) copyText(item.message);
+      else if (event.actionKey === 'press' && event.rowKey.endsWith(':body'))
+        showSignTextDetailDialog(item);
     },
     [itemsByKey, copyText],
   );

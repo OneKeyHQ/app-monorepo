@@ -246,9 +246,9 @@ describe('buildSignedTransactionRows', () => {
     expect(swap.amounts).toEqual([
       expect.objectContaining({ text: '+3 B', secondaryText: '-2 A' }),
     ]);
-    expect(
-      byKey<ActivityRow>(rows, 'approve:body').amounts?.[0].text,
-    ).toBe(`t:${ETranslations.swap_page_provider_approve_amount_un_limit}`);
+    expect(byKey<ActivityRow>(rows, 'approve:body').amounts?.[0].text).toBe(
+      `t:${ETranslations.swap_page_provider_approve_amount_un_limit}`,
+    );
     const earn = byKey<ActivityRow>(rows, 'earn:body');
     expect(earn.title).toBe('earn:stake');
     expect(earn.amounts?.map((amount) => amount.text)).toEqual(['-5 A']);
@@ -289,7 +289,10 @@ describe('buildSignedMessageRows', () => {
     );
     assertValid(rows);
     const key = `${item.createdAt}:${item.address}`;
-    expect(byKey<MessageRow>(rows, `${key}:body`).title).toBe('');
+    const body = byKey<MessageRow>(rows, `${key}:body`);
+    expect(body.title).toBe('');
+    // The body opens the full-content dialog.
+    expect(body.pressDisabled).toBeUndefined();
     expect(byKey<ActionRow>(rows, `${key}:header`).trailing?.[0]).toMatchObject(
       { actionKey: 'copy' },
     );

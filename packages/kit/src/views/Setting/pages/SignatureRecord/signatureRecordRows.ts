@@ -549,7 +549,8 @@ export function buildSignedMessageRows(
         time: '',
         body: truncateText(getSignedMessageDisplayText(item)),
         bodyLines: 3,
-        pressDisabled: true,
+        // Opens the full content; the card shows only the first lines.
+        accessibilityLabel: truncateText(item.title),
         style: {
           // The TextArea adds its own inset inside the 12-point block.
           horizontalPadding: CARD_PADDING * 2,
