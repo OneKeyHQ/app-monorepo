@@ -1,0 +1,39 @@
+diff --git a/node_modules/@onekeyfe/hd-core/dist/index.js b/node_modules/@onekeyfe/hd-core/dist/index.js
+index d9700e9..544e491 100644
+--- a/node_modules/@onekeyfe/hd-core/dist/index.js
++++ b/node_modules/@onekeyfe/hd-core/dist/index.js
+@@ -68828,7 +68828,13 @@ const onCallDevice = (context, message, method) => __awaiter(void 0, void 0, voi
+                         checkPassphraseEnableState(method, device.features);
+                         if (shouldCheckPassphraseState(method, device)) {
+                             const support = device.supportNewPassphrase();
+-                            if (!support.support) {
++                            // OneKey patch: the V1 version floor does not describe an unregistered V2 prototype.
++                            const canCheckV2StandardWallet = method.payload.useEmptyPassphrase === true &&
++                                device.isProtocolV2() &&
++                                device.getCurrentDeviceType() === hdShared.EDeviceType.Unknown &&
++                                method.protocolV2UnlockContext?.preflightStatusRefreshed === true &&
++                                device.state?.raw?.protocolV2DeviceStatus?.unlocked === true;
++                            if (!support.support && !canCheckV2StandardWallet) {
+                                 throw hdShared.ERRORS.TypedError(hdShared.HardwareErrorCode.DeviceNotSupportPassphrase, `Device not support passphrase, please update to ${support.require}`, {
+                                     require: support.require,
+                                 });
+diff --git a/node_modules/@onekeyfe/hd-core/src/core/index.ts b/node_modules/@onekeyfe/hd-core/src/core/index.ts
+index 5e2cd75..1a693b4 100644
+--- a/node_modules/@onekeyfe/hd-core/src/core/index.ts
++++ b/node_modules/@onekeyfe/hd-core/src/core/index.ts
+@@ -702,7 +702,14 @@ const onCallDevice = async (
+             if (shouldCheckPassphraseState(method, device)) {
+               // check version
+               const support = device.supportNewPassphrase();
+-              if (!support.support) {
++              // OneKey patch: the V1 version floor does not describe an unregistered V2 prototype.
++              const canCheckV2StandardWallet =
++                method.payload.useEmptyPassphrase === true &&
++                device.isProtocolV2() &&
++                device.getCurrentDeviceType() === EDeviceType.Unknown &&
++                method.protocolV2UnlockContext?.preflightStatusRefreshed === true &&
++                device.state?.raw?.protocolV2DeviceStatus?.unlocked === true;
++              if (!support.support && !canCheckV2StandardWallet) {
+                 throw ERRORS.TypedError(
+                   HardwareErrorCode.DeviceNotSupportPassphrase,
+                   `Device not support passphrase, please update to ${support.require}`,
