@@ -11979,11 +11979,7 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
           errorUtils.autoPrintErrorIgnore(error);
         }
       }
-      const resultSorted = [...result].toSorted((a, b) => a.order - b.order);
-      if (process.env.NODE_ENV !== 'production') {
-        console.log('getAccountNameFromAddress', { resultSorted, result });
-      }
-      return resultSorted;
+      return result.toSorted((a, b) => a.order - b.order);
     } catch (error) {
       errorUtils.autoPrintErrorIgnore(error);
       return [];

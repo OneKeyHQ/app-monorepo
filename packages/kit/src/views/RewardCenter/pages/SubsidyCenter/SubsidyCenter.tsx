@@ -122,7 +122,7 @@ function SubsidyCenter() {
   // arrange them.
   const multichainTitle = intl.formatMessage({ id: multichainBenefit.title });
   const multichainDetails = <MultichainDetails />;
-  const faq = <SubsidyFAQ />;
+  const faq = <SubsidyFAQ alignChevronToEdge={!wide} />;
   const totalLabel = intl.formatMessage({ id: summaryCopy.totalLabel });
   // Desktop and web show no counts, only the retry when the totals failed.
   const summaryStats =
