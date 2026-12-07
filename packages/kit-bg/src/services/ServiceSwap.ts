@@ -1741,8 +1741,15 @@ export default class ServiceSwap extends ServiceBase {
     }
     return normalizeSwapTokenListCurrency({
       tokens: answers
-        .flatMap((answer) =>
-          answer.status === 'fulfilled' ? (answer.value ?? []) : [],
+        .flatMap((answer, index) =>
+          answer.status === 'fulfilled'
+            ? // An answer is a token on the network that was asked. Its
+              // contract is not compared: the service can name an asset by
+              // another id than the address looked up (a native coin's).
+              (answer.value ?? []).filter(
+                (token) => token.networkId === lookups[index].networkId,
+              )
+            : [],
         )
         // For a contract it does not know, the service answers an account's
         // request with the balance alone: no symbol, no decimals, no token.

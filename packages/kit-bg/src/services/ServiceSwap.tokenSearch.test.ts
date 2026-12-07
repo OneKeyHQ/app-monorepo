@@ -1205,6 +1205,42 @@ describe('ServiceSwap token lookup by contract address', () => {
     expect(requests).toHaveLength(1);
   });
 
+  it('finds no token in an answer for another network', async () => {
+    const { service, requests } = createLookupService([], {
+      networkId: 'evm--1',
+      symbol: 'TKN',
+      decimals: 6,
+      price: '1',
+    });
+    await expect(
+      service.fetchSwapTokensByHex64Contract({
+        contractAddress: CONTRACT_0X,
+        networks: NETWORKS,
+        currency: 'usd',
+      }),
+    ).resolves.toEqual([]);
+    expect(requests).toHaveLength(1);
+  });
+
+  it('keeps a token the service names by another id on that network', async () => {
+    // As for the fungible asset address of a native coin.
+    const { service } = createLookupService([], {
+      contractAddress: '0x1::aptos_coin::AptosCoin',
+      isNative: true,
+      symbol: 'APT',
+      decimals: 8,
+      price: '1',
+    });
+    const tokens = await service.fetchSwapTokensByHex64Contract({
+      contractAddress: CONTRACT_0X,
+      networks: NETWORKS,
+      currency: 'usd',
+    });
+    expect(tokens.map((token) => [token.networkId, token.symbol])).toEqual([
+      ['aptos--1', 'APT'],
+    ]);
+  });
+
   it('keeps the answers that arrived when another network fails', async () => {
     const { service } = createLookupService(['starknet--mainnet']);
     const tokens = await service.fetchSwapTokensByHex64Contract({
