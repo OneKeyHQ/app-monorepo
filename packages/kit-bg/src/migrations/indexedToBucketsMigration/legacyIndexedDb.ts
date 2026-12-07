@@ -3,9 +3,16 @@ import {
   type IDBPObjectStore,
   type IDBPTransaction,
   openDB,
+  unwrap,
 } from 'idb';
 
 import errorUtils from '@onekeyhq/shared/src/errors/utils/errorUtils';
+import {
+  clearDesktopIndexedDbBlockedFault,
+  observeDesktopIndexedDbRequests,
+  reportDesktopIndexedDbFault,
+} from '@onekeyhq/shared/src/IndexedDBPromised/desktopIndexedDbFaults';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import {
   INDEXED_DB_VERSION,
@@ -16,32 +23,49 @@ import { ELocalDBStoreNames } from '../../dbs/local/localDBStoreNames';
 
 import type { IIndexedDBSchemaMap } from '../../dbs/local/types';
 
+type ILegacyIndexedDBSchemaMap = Pick<IIndexedDBSchemaMap, ELocalDBStoreNames>;
+
 class LegacyIndexedDb {
-  legacyDb!: Promise<IDBPDatabase<IIndexedDBSchemaMap>>;
+  private legacyDb:
+    | Promise<IDBPDatabase<ILegacyIndexedDBSchemaMap>>
+    | undefined;
 
-  async open(): Promise<IDBPDatabase<IIndexedDBSchemaMap>> {
-    // eslint-disable-next-line @typescript-eslint/no-misused-promises
+  async open(): Promise<IDBPDatabase<ILegacyIndexedDBSchemaMap>> {
     if (!this.legacyDb) {
-      // eslint-disable-next-line no-async-promise-executor
-      this.legacyDb = new Promise(async (resolve) => {
-        const legacyDb = await openDB<IIndexedDBSchemaMap>(
-          LEGACY_INDEXED_DB_NAME,
-          INDEXED_DB_VERSION,
-          {
-            upgrade: (db, oldVersion, newVersion, transaction) => {
-              this._handleDbUpgrade({
-                db,
-                oldVersion,
-                newVersion,
-                transaction,
-              });
-            },
+      const opening = openDB<ILegacyIndexedDBSchemaMap>(
+        LEGACY_INDEXED_DB_NAME,
+        INDEXED_DB_VERSION,
+        {
+          blocked: () =>
+            reportDesktopIndexedDbFault(
+              LEGACY_INDEXED_DB_NAME,
+              'blocked',
+              undefined,
+            ),
+          upgrade: (db, oldVersion, newVersion, transaction) => {
+            this._handleDbUpgrade({ db, oldVersion, newVersion, transaction });
           },
-        );
-        resolve(legacyDb);
-      });
+        },
+      );
+      this.legacyDb = opening
+        .then((db) => {
+          if (platformEnv.isDesktop) {
+            const nativeDb = unwrap(opening).result;
+            clearDesktopIndexedDbBlockedFault(LEGACY_INDEXED_DB_NAME);
+            observeDesktopIndexedDbRequests(nativeDb);
+            nativeDb.addEventListener('versionchange', () => {
+              db.close();
+              this.legacyDb = undefined;
+            });
+          }
+          return db;
+        })
+        .catch((error) => {
+          this.legacyDb = undefined;
+          reportDesktopIndexedDbFault(LEGACY_INDEXED_DB_NAME, 'open', error);
+          throw error;
+        });
     }
-
     return this.legacyDb;
   }
 
@@ -51,6 +75,7 @@ class LegacyIndexedDb {
       return await legacyDb.count(name);
     } catch (error) {
       console.error(error);
+      if (platformEnv.isDesktop) throw error;
       return 0;
     }
   }
@@ -61,6 +86,7 @@ class LegacyIndexedDb {
       return await legacyDb.getAll(name);
     } catch (error) {
       console.error(error);
+      if (platformEnv.isDesktop) throw error;
       return [];
     }
   }
@@ -76,26 +102,26 @@ class LegacyIndexedDb {
 
   private _getObjectStoreAtVersionChange<T extends ELocalDBStoreNames>(
     tx: IDBPTransaction<
-      IIndexedDBSchemaMap,
+      ILegacyIndexedDBSchemaMap,
       ELocalDBStoreNames[],
       'versionchange'
     >,
     storeName: T,
-  ): IDBPObjectStore<IIndexedDBSchemaMap, T[], T, 'versionchange'> {
+  ): IDBPObjectStore<ILegacyIndexedDBSchemaMap, T[], T, 'versionchange'> {
     const store = tx.objectStore(storeName);
     // @ts-ignore
     return store;
   }
 
   private _getOrCreateObjectStoreAtVersionChange<T extends ELocalDBStoreNames>(
-    db: IDBPDatabase<IIndexedDBSchemaMap>,
+    db: IDBPDatabase<ILegacyIndexedDBSchemaMap>,
     tx: IDBPTransaction<
-      IIndexedDBSchemaMap,
+      ILegacyIndexedDBSchemaMap,
       ELocalDBStoreNames[],
       'versionchange'
     >,
     storeName: T,
-  ): IDBPObjectStore<IIndexedDBSchemaMap, T[], T, 'versionchange'> {
+  ): IDBPObjectStore<ILegacyIndexedDBSchemaMap, T[], T, 'versionchange'> {
     try {
       const store = this._getObjectStoreAtVersionChange(tx, storeName);
       // const dd = await store.get('');
@@ -117,11 +143,11 @@ class LegacyIndexedDb {
   }
 
   private _handleDbUpgrade(options: {
-    db: IDBPDatabase<IIndexedDBSchemaMap>;
+    db: IDBPDatabase<ILegacyIndexedDBSchemaMap>;
     oldVersion: number;
     newVersion: number | null;
     transaction: IDBPTransaction<
-      IIndexedDBSchemaMap,
+      ILegacyIndexedDBSchemaMap,
       ELocalDBStoreNames[],
       'versionchange'
     >;

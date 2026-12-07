@@ -15,12 +15,38 @@
  */
 import { OneKeyLocalError } from '../../errors';
 import { IndexedDBPromised } from '../../IndexedDBPromised';
+import {
+  isIndexedDbMissingRecordFile,
+  reportDesktopIndexedDbFault,
+} from '../../IndexedDBPromised/desktopIndexedDbFaults';
+import platformEnv from '../../platformEnv';
 
 import type { IDisplaySnapshotStorageSyncBackend } from './types';
 
 const DB_NAME = 'onekey-ui-snapshot';
 const DB_VERSION = 1;
 const RECORD_STORE = 'records';
+const SNAPSHOT_WRITE_LOCK = 'onekey-ui-snapshot-write';
+
+function withSnapshotWriteLock<T>(
+  task: (locked: boolean) => Promise<T>,
+): Promise<T> {
+  const locks = platformEnv.isDesktop ? globalThis.navigator?.locks : undefined;
+  if (!locks) return task(false);
+
+  let acquired = false;
+  return locks
+    .request(SNAPSHOT_WRITE_LOCK, () => {
+      acquired = true;
+      return task(true);
+    })
+    .catch((error: unknown) => {
+      if (acquired) throw error;
+      // If the platform disallows Web Locks, keep serving the cache but skip
+      // repair deletions, which require exclusive access across renderers.
+      return task(false);
+    });
+}
 const FLUSH_DEBOUNCE_MS = 2000;
 
 // Held on globalThis so a second copy of this module — an isolated registry
@@ -153,7 +179,7 @@ export function flushUiSnapshotStoreNow(): Promise<boolean> {
   dirtyKeys.clear();
   const namespaces = [...dirtyNamespaces];
   dirtyNamespaces.clear();
-  const next = (async () => {
+  const next = withSnapshotWriteLock(async () => {
     const map = getMap();
     const writes: { key: string; value: string }[] = [];
     const removals: string[] = [];
@@ -278,7 +304,7 @@ export function flushUiSnapshotStoreNow(): Promise<boolean> {
     failedKeys.forEach((key) => dirtyKeys.add(key));
     failedNamespaces.forEach((namespace) => dirtyNamespaces.add(namespace));
     return false;
-  })().finally(() => {
+  }).finally(() => {
     flushPromise = undefined;
     if (isClearing) {
       return;
@@ -336,42 +362,111 @@ export async function readWebUiSnapshotEntriesFromIdb(options?: {
   namespaces?: readonly string[];
 }): Promise<Map<string, string>> {
   const database = await getDatabase();
+  const ranges = options?.namespaces
+    ? [...new Set(options.namespaces)].map((namespace) =>
+        IDBKeyRange.bound(`${namespace}:`, `${namespace};`, false, true),
+      )
+    : [undefined];
   const result = new Map<string, string>();
-  const collect = (key: unknown, value: unknown) => {
-    if (typeof key === 'string' && typeof value === 'string') {
-      result.set(key, value);
-    }
-  };
-  if (!options?.namespaces) {
-    const entries = (await database.getAllEntries(RECORD_STORE)) as Map<
-      string,
-      unknown
-    >;
-    entries.forEach((value, key) => collect(key, value));
+  try {
+    const transaction = await database.createBucketTransaction(
+      [RECORD_STORE],
+      'readonly',
+    );
+    const store = transaction.objectStore(RECORD_STORE);
+    await Promise.all(
+      ranges.map(async (range) => {
+        const [keys, values] = await Promise.all([
+          store.getAllKeys(range),
+          store.getAll(range),
+        ]);
+        keys.forEach((key, index) => {
+          const value = values[index];
+          if (typeof key === 'string' && typeof value === 'string') {
+            result.set(key, value);
+          }
+        });
+      }),
+    );
+    await transaction.done;
     return result;
+  } catch (error) {
+    if (!platformEnv.isDesktop || !isIndexedDbMissingRecordFile(error)) {
+      throw error;
+    }
+    return recoverUnreadableSnapshots(database, ranges);
   }
-  const transaction = await database.createBucketTransaction(
-    [RECORD_STORE],
-    'readonly',
-  );
-  const store = transaction.objectStore(RECORD_STORE);
-  await Promise.all(
-    options.namespaces.map(async (namespace) => {
-      const range = IDBKeyRange.bound(
-        `${namespace}:`,
-        `${namespace};`,
-        false,
-        true,
-      );
-      const [keys, values] = await Promise.all([
-        store.getAllKeys(range),
-        store.getAll(range),
-      ]);
-      keys.forEach((key, index) => collect(key, values[index]));
-    }),
-  );
-  await transaction.done;
-  return result;
+}
+
+async function recoverUnreadableSnapshots(
+  database: IndexedDBPromised,
+  ranges: (IDBKeyRange | undefined)[],
+): Promise<Map<string, string>> {
+  return withSnapshotWriteLock(async (locked) => {
+    const tx = await database.createBucketTransaction(
+      [RECORD_STORE],
+      'readonly',
+    );
+    const store = tx.objectStore(RECORD_STORE);
+    const result = new Map<string, string>();
+    const unreadableKeys: IDBValidKey[] = [];
+
+    const keys = await Promise.all(
+      ranges.map((range) => store.getAllKeys(range)),
+    );
+    await Promise.all(
+      keys.flat().map(
+        (key) =>
+          new Promise<void>((resolve, reject) => {
+            const request = store.store.get(key);
+            request.onsuccess = () => {
+              const value: unknown = request.result;
+              if (typeof key === 'string' && typeof value === 'string') {
+                result.set(key, value);
+              }
+              resolve();
+            };
+            request.onerror = (event) => {
+              const { error } = request;
+              if (!isIndexedDbMissingRecordFile(error)) {
+                reject(error);
+                return;
+              }
+              event.preventDefault();
+              unreadableKeys.push(key);
+              resolve();
+            };
+          }),
+      ),
+    );
+    // Chromium can still abort after delivering every requested value.
+    // All requests were accounted for and this transaction had no writes.
+    await tx.done.catch((error: unknown) => {
+      if (unreadableKeys.length === 0) throw error;
+    });
+
+    // Chromium may abort a transaction that has encountered a missing
+    // value file even if the error event was canceled. Issue only
+    // deletions in the second transaction. The origin-wide lock also covers
+    // flushes and resets, so no writer can replace a key between the two.
+    if (unreadableKeys.length > 0 && locked && !isClearing) {
+      try {
+        const repair = await database.createBucketTransaction(
+          [RECORD_STORE],
+          'readwrite',
+          {
+            allowWhenStorageFull: true,
+          },
+        );
+        const repairStore = repair.objectStore(RECORD_STORE);
+        await Promise.all(unreadableKeys.map((key) => repairStore.delete(key)));
+        await repair.done;
+      } catch (error) {
+        reportDesktopIndexedDbFault(DB_NAME, 'repair', error, RECORD_STORE);
+      }
+    }
+    return result;
+  });
 }
 
 /**
@@ -431,18 +526,20 @@ export async function resetWebUiSnapshotStore(): Promise<void> {
       await transaction.objectStore(RECORD_STORE).clear();
       await transaction.done;
     };
-    try {
-      await clearDatabase();
-    } catch {
-      // A cached handle may belong to a Storage Bucket deleted by another tab
-      // or an earlier reset attempt. Drop it and retry once on a fresh bucket.
-      await closeAndResetDatabase();
-      await clearDatabase();
-    } finally {
-      // Close before later reset stages delete the origin's Storage Buckets so
-      // retries never reuse an invalidated handle.
-      await closeAndResetDatabase();
-    }
+    await withSnapshotWriteLock(async () => {
+      try {
+        await clearDatabase();
+      } catch {
+        // A cached handle may belong to a Storage Bucket deleted by another tab
+        // or an earlier reset attempt. Drop it and retry once on a fresh bucket.
+        await closeAndResetDatabase();
+        await clearDatabase();
+      } finally {
+        // Close before later reset stages delete the origin's Storage Buckets so
+        // retries never reuse an invalidated handle.
+        await closeAndResetDatabase();
+      }
+    });
   } finally {
     isClearing = false;
   }

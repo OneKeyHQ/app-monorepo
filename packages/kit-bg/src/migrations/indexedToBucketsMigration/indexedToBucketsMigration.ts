@@ -3,6 +3,7 @@ import {
   DEFAULT_VERIFY_STRING,
 } from '@onekeyhq/shared/src/consts/dbConsts';
 import type { IndexedDBPromised } from '@onekeyhq/shared/src/IndexedDBPromised';
+import { reportDesktopIndexedDbFault } from '@onekeyhq/shared/src/IndexedDBPromised/desktopIndexedDbFaults';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
@@ -14,12 +15,17 @@ import {
 import { ELocalDBStoreNames } from '../../dbs/local/localDBStoreNames';
 import { EIndexedDBBucketNames } from '../../dbs/local/types';
 
+import {
+  checkDesktopWalletBackup,
+  migrateDesktopLegacyData,
+} from './desktopLegacyMigration';
 import legacyIndexedDb from './legacyIndexedDb';
 import {
   migrateAccountBucketRecords,
   migrateRecords,
 } from './migrateRecordsFn';
 
+import type { IDesktopMigrationInitialRecords } from './desktopLegacyMigration';
 import type { IMigrateRecordsResult } from './types';
 import type {
   IDBAccount,
@@ -41,7 +47,11 @@ async function legacyDbExists(): Promise<boolean> {
   try {
     const databases = await globalThis.indexedDB.databases();
     return databases.some((db) => db.name === LEGACY_INDEXED_DB_NAME);
-  } catch (_error) {
+  } catch (error) {
+    if (platformEnv.isDesktop) {
+      reportDesktopIndexedDbFault(LEGACY_INDEXED_DB_NAME, 'open', error);
+      throw error;
+    }
     return false;
   }
 }
@@ -60,6 +70,7 @@ export type ICheckCurrentDBIsMigratedToBucketResult = {
   walletCount: number;
   contextCount: number;
   context: IDBContext | undefined;
+  desktopInitialRecords?: IDesktopMigrationInitialRecords;
 };
 
 async function checkCurrentDBIsMigrated({
@@ -90,7 +101,7 @@ async function checkCurrentDBIsMigrated({
     walletCount > 3 ||
     credentialCount > 0 ||
     accountCount > 0 ||
-    context?.verifyString !== DEFAULT_VERIFY_STRING ||
+    Boolean(context && context.verifyString !== DEFAULT_VERIFY_STRING) ||
     Boolean(context?.nextHD && context?.nextHD > 1) ||
     Boolean(context?.nextWalletNo && context?.nextWalletNo > 1);
 
@@ -108,11 +119,10 @@ async function checkCurrentDBIsMigrated({
   };
 }
 
-async function migrateBackupedDataToBucket({
-  isMigrated,
-  accountBucket,
-  backupAccountBucket,
-}: ICheckCurrentDBIsMigratedToBucketResult) {
+async function migrateBackupedDataToBucket(
+  result: ICheckCurrentDBIsMigratedToBucketResult,
+) {
+  const { isMigrated, accountBucket, backupAccountBucket } = result;
   if (platformEnv.isWebDappMode) {
     return;
   }
@@ -121,6 +131,10 @@ async function migrateBackupedDataToBucket({
       'migrateBackupedDataToBucket skipped:  bucketDB is migrated already',
     );
     return;
+  }
+
+  if (platformEnv.isDesktop) {
+    return checkDesktopWalletBackup(result);
   }
 
   const backupDB = backupAccountBucket;
@@ -177,16 +191,21 @@ async function migrateBackupedDataToBucket({
   await timerUtils.wait(1000);
 }
 
-async function migrateOneKeyV5LegacyDBToBucket({
-  isMigrated,
-  accountBucket,
-  addressBucket,
-  archiveBucket,
-  accountCount,
-  walletCount,
-  contextCount,
-  context,
-}: ICheckCurrentDBIsMigratedToBucketResult) {
+async function migrateOneKeyV5LegacyDBToBucket(
+  result: ICheckCurrentDBIsMigratedToBucketResult,
+) {
+  if (platformEnv.isDesktop) {
+    return migrateDesktopLegacyData({ result, legacyExists: legacyDbExists });
+  }
+  const {
+    isMigrated,
+    accountBucket,
+    addressBucket,
+    archiveBucket,
+    accountCount,
+    walletCount,
+    contextCount,
+  } = result;
   if (isMigrated) {
     console.log(
       'migrateOneKeyV5LegacyDBToBucket skipped:  bucketDB is migrated already',
@@ -358,10 +377,8 @@ async function migrateOneKeyV5LegacyDBToBucket({
     accountCount,
     walletCount,
     contextCount,
-    context,
 
     _legacy: {
-      legacyAccounts,
       legacyContextCount,
       legacyAccountCount,
       legacyWalletCount,

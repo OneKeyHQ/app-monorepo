@@ -1,0 +1,279 @@
+import platformEnv from '../platformEnv';
+import resetUtils from '../utils/resetUtils';
+
+const walletStores = [
+  'Context',
+  'Credential',
+  'Wallet',
+  'Account',
+  'AccountDerivation',
+  'IndexedAccount',
+  'Device',
+  'CloudSyncItem',
+];
+const archiveStores = [
+  'SignedMessage',
+  'SignedTransaction',
+  'ConnectedSite',
+  'HardwareHomeScreen',
+];
+const storesByDatabase = new Map<string, readonly string[]>([
+  ['OneKeyV5', [...walletStores, ...archiveStores, 'Address']],
+  ['OneKeyV5-account', [...walletStores, 'LegacyBucketMigration']],
+  ['OneKeyV5-backup-account', walletStores],
+  ['OneKeyV5-address', ['Address', 'LegacyBucketMigration']],
+  ['OneKeyV5-archive', [...archiveStores, 'LegacyBucketMigration']],
+  ['OneKeyStorage', ['keyvaluepairs']],
+  ['onekey-app-reset-control', ['control']],
+  ['OneKeyAppStorage', ['keyvaluepairs']],
+  ['OneKeySimpleDB', ['keyvaluepairs']],
+  ['OneKeyGlobalStates', ['keyvaluepairs']],
+  ['OneKeyLocalSecretEnvelopeCryptoKey', ['CryptoKey']],
+  ['onekey-map-transfer-recipients-cache-v1', ['entries']],
+  ['onekey-map-trading-view-native-layouts-v1', ['entries']],
+  ['onekey-table-store-browser_history-v1', ['browser_history']],
+  [
+    'onekey-table-store-trading_view_native_layouts-v1',
+    ['trading_view_native_layouts'],
+  ],
+  ['onekey-ui-snapshot', ['records']],
+]);
+
+export function isIndexedDbMissingRecordFile(error: unknown): boolean {
+  const { name, message } = (error as Partial<DOMException> | null) ?? {};
+  return (
+    name === 'NotReadableError' &&
+    message ===
+      'Data lost due to missing file. Affected record should be considered irrecoverable'
+  );
+}
+
+export function isIndexedDbUnreadableValue(error: unknown): boolean {
+  const { name, message } = (error as Partial<DOMException> | null) ?? {};
+  return (
+    name === 'NotReadableError' ||
+    (name === 'UnknownError' &&
+      !!message?.includes('Failed to read large IndexedDB value'))
+  );
+}
+
+function classify(error: unknown) {
+  const { name, message } = (error as Partial<DOMException> | null) ?? {};
+  if (isIndexedDbMissingRecordFile(error)) return 'missing-record-file';
+  if (isIndexedDbUnreadableValue(error)) return 'unreadable';
+  if (
+    name === 'QuotaExceededError' ||
+    message?.includes('Encountered disk full') ||
+    message?.includes('Encountered full disk')
+  ) {
+    return 'quota-or-disk-full';
+  }
+  if (name === 'SecurityError' || name === 'NotAllowedError') {
+    return 'access-denied';
+  }
+  if (
+    name === 'UnknownError' &&
+    message === 'Internal error opening backing store for indexedDB.open.'
+  ) {
+    return 'backing-store-open';
+  }
+  if (name === 'VersionError') return 'version';
+  if (name === 'TimeoutError') return 'timeout';
+  if (name === 'WalletBucketMissing') return 'wallet-bucket-missing';
+  if (name === 'WalletBackupConfirmationRequired') return 'backup-confirmation';
+  if (name === 'LegacyMigrationStateUnknown')
+    return 'legacy-migration-ambiguous';
+  if (name === 'AbortError' || name === 'InvalidStateError')
+    return 'aborted-or-invalid-state';
+  return 'unknown';
+}
+
+type IIndexedDbPhase =
+  | 'bucket'
+  | 'open'
+  | 'blocked'
+  | 'read'
+  | 'request'
+  | 'commit'
+  | 'repair';
+export type IDesktopIndexedDbFault = {
+  database: string;
+  store: string;
+  phase: IIndexedDbPhase;
+  category: ReturnType<typeof classify> | 'blocked';
+  channel: 'mas' | 'ms-store' | 'snap' | 'flatpak' | 'appImage' | 'other';
+};
+
+function getChannel(): IDesktopIndexedDbFault['channel'] {
+  const api = globalThis.desktopApi;
+  if (api?.isMas) return 'mas';
+  if (api?.deskChannel === 'ms-store') return 'ms-store';
+  if (
+    api?.channel === 'snap' ||
+    api?.channel === 'flatpak' ||
+    api?.channel === 'appImage'
+  ) {
+    return api.channel;
+  }
+  return 'other';
+}
+
+const reported = new Map<string, IDesktopIndexedDbFault>();
+let reporter: ((fault: IDesktopIndexedDbFault) => void) | undefined;
+let recoveryFault: IDesktopIndexedDbFault | undefined;
+let startupFault: IDesktopIndexedDbFault | undefined;
+const listeners = new Set<() => void>();
+
+export function getDesktopIndexedDbRecoveryFault() {
+  return startupFault ?? recoveryFault;
+}
+
+export function getDesktopIndexedDbStartupFault() {
+  return startupFault;
+}
+
+export function reportDesktopIndexedDbStartupFault(
+  database: string,
+  phase: 'open' | 'read',
+  error: unknown,
+  store?: string,
+) {
+  if (!platformEnv.isDesktop || startupFault || resetUtils.getIsResetting())
+    return;
+  const fault = normalizeFault(database, phase, error, store);
+  startupFault =
+    fault.category === 'unknown' &&
+    recoveryFault?.database === database &&
+    recoveryFault.phase !== 'blocked'
+      ? recoveryFault
+      : fault;
+  listeners.forEach((listener) => listener());
+  recordFault(fault);
+}
+
+export function clearDesktopIndexedDbStartupFault() {
+  if (startupFault) {
+    startupFault = undefined;
+    listeners.forEach((listener) => listener());
+  }
+}
+
+export function subscribeDesktopIndexedDbRecovery(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export function clearDesktopIndexedDbBlockedFault(database: string) {
+  if (
+    recoveryFault?.phase === 'blocked' &&
+    recoveryFault.database === database
+  ) {
+    recoveryFault = undefined;
+    listeners.forEach((listener) => listener());
+  }
+}
+
+export function setDesktopIndexedDbFaultReporter(send: typeof reporter) {
+  reporter = send;
+  reported.forEach(sendFault);
+}
+
+function normalizeFault(
+  databaseName: string,
+  phase: IIndexedDbPhase,
+  error: unknown,
+  storeName?: string,
+): IDesktopIndexedDbFault {
+  const knownStores = storesByDatabase.get(databaseName);
+  return {
+    database: knownStores ? databaseName : 'other',
+    store: storeName && knownStores?.includes(storeName) ? storeName : 'other',
+    phase,
+    category: phase === 'blocked' ? 'blocked' : classify(error),
+    channel: getChannel(),
+  };
+}
+
+export function reportDesktopIndexedDbFault(
+  databaseName: string,
+  phase: IIndexedDbPhase,
+  error: unknown,
+  storeName?: string,
+) {
+  if (!platformEnv.isDesktop || resetUtils.getIsResetting()) return;
+  const fault = normalizeFault(databaseName, phase, error, storeName);
+  const { category } = fault;
+
+  if (
+    (!recoveryFault ||
+      (recoveryFault.phase === 'blocked' && phase !== 'blocked')) &&
+    fault.database !== 'other' &&
+    databaseName !== 'onekey-ui-snapshot' &&
+    category !== 'quota-or-disk-full' &&
+    // The wallet open path reports downgrades to the startup recovery surface.
+    !(databaseName.startsWith('OneKeyV5') && category === 'version') &&
+    (phase === 'bucket' ||
+      phase === 'open' ||
+      phase === 'blocked' ||
+      phase === 'read')
+  ) {
+    recoveryFault = fault;
+    listeners.forEach((listener) => listener());
+  }
+
+  recordFault(fault);
+}
+
+function recordFault(fault: IDesktopIndexedDbFault) {
+  const key = JSON.stringify(fault);
+  if (reported.has(key) || reported.size >= 64) return;
+  reported.set(key, fault);
+  sendFault(fault);
+}
+
+function sendFault(fault: IDesktopIndexedDbFault) {
+  try {
+    reporter?.(fault);
+  } catch {
+    // Diagnostics must not change the result of the IndexedDB request.
+  }
+}
+
+export function observeDesktopIndexedDbRequests(db: IDBDatabase) {
+  if (!platformEnv.isDesktop) return;
+  db.addEventListener('abort', (event) => {
+    const tx = event.target;
+    if (!(tx instanceof IDBTransaction) || tx.mode === 'readonly') return;
+    const category = classify(tx.error);
+    if (category === 'quota-or-disk-full' || category === 'access-denied') {
+      reportDesktopIndexedDbFault(
+        db.name,
+        'commit',
+        tx.error,
+        tx.objectStoreNames.length === 1 ? tx.objectStoreNames[0] : undefined,
+      );
+    }
+  });
+  db.addEventListener('error', (event) => {
+    if (!(event.target instanceof IDBRequest)) return;
+    const { error, source } = event.target;
+    const storeSource = source instanceof IDBCursor ? source.source : source;
+    let store: string | undefined;
+    if (storeSource instanceof IDBIndex) {
+      store = storeSource.objectStore.name;
+    } else if (storeSource instanceof IDBObjectStore) {
+      store = storeSource.name;
+    }
+    const category = classify(error);
+    if (category === 'missing-record-file' || category === 'unreadable') {
+      reportDesktopIndexedDbFault(db.name, 'read', error, store);
+    } else if (
+      category === 'quota-or-disk-full' ||
+      category === 'access-denied'
+    ) {
+      reportDesktopIndexedDbFault(db.name, 'request', error, store);
+    }
+  });
+}

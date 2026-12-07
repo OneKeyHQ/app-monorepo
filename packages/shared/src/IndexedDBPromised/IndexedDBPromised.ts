@@ -7,6 +7,11 @@ import appGlobals from '../appGlobals';
 import platformEnv from '../platformEnv';
 import storageChecker from '../storageChecker/storageChecker';
 
+import {
+  clearDesktopIndexedDbBlockedFault,
+  observeDesktopIndexedDbRequests,
+  reportDesktopIndexedDbFault,
+} from './desktopIndexedDbFaults';
 import { IndexedDBObjectStorePromised } from './IndexedDBObjectStorePromised';
 import indexedDBPromisedUtils from './indexedDBPromisedUtils';
 import { IndexedDBTransactionPromised } from './IndexedDBTransactionPromised';
@@ -241,8 +246,7 @@ export class IndexedDBPromised<
       : undefined;
     const storeNamesArray = Array.from(storeNames) as unknown as string[];
 
-    const openTransaction = async () => {
-      const nativeDB = await this.open();
+    const openTransaction = (nativeDB: IDBDatabase) => {
       const transaction = nativeDB.transaction(
         storeNamesArray,
         mode,
@@ -252,9 +256,10 @@ export class IndexedDBPromised<
       return transaction;
     };
 
+    const nativeDB = await this.open();
     let tx: IDBTransaction;
     try {
-      tx = await openTransaction();
+      tx = openTransaction(nativeDB);
     } catch (error) {
       if (!storageChecker.isConnectionClosingError(error)) {
         throw error;
@@ -262,8 +267,10 @@ export class IndexedDBPromised<
       // The cached handle was force-closed by the browser without our
       // `close()` running, so it can never serve a transaction again. Drop it
       // and reopen once rather than failing every later read and write.
-      this.invalidateNativeDB('transactionOnClosingConnection');
-      tx = await openTransaction();
+      if (this.nativeDB === nativeDB) {
+        this.invalidateNativeDB('transactionOnClosingConnection');
+      }
+      tx = openTransaction(await this.open());
     }
 
     return new IndexedDBTransactionPromised({
@@ -560,17 +567,26 @@ export class IndexedDBPromised<
   private async doOpen(): Promise<IDBDatabase> {
     if (!this.nativeDBFactory) {
       // TODO should always open bucket or database? can we cache the bucket instance?
-      const dbFactory = await IndexedDBPromised.getBucketIndexedDBFactory(
-        this.bucketName,
-      );
-      this.nativeDBFactory = dbFactory;
+      try {
+        this.nativeDBFactory =
+          await IndexedDBPromised.getBucketIndexedDBFactory(this.bucketName);
+      } catch (error) {
+        reportDesktopIndexedDbFault(this.name, 'bucket', error);
+        throw error;
+      }
     }
-    const request: IDBOpenDBRequest = this.nativeDBFactory.open(
-      this.name,
-      this.version,
-    );
+    let request: IDBOpenDBRequest;
+    try {
+      request = this.nativeDBFactory.open(this.name, this.version);
+    } catch (error) {
+      reportDesktopIndexedDbFault(this.name, 'open', error);
+      throw error;
+    }
 
     return new Promise((resolve, reject) => {
+      request.onblocked = () => {
+        reportDesktopIndexedDbFault(this.name, 'blocked', undefined);
+      };
       request.onerror = (event) => {
         const target = event.target as IDBOpenDBRequest;
         const error = target?.error || indexedDBPromisedUtils.newDBOpenError();
@@ -584,6 +600,7 @@ export class IndexedDBPromised<
         // `onupgradeneeded` may already have published a handle for the
         // upgrade callback; a failed open must not leave it cached.
         this.invalidateNativeDB('openFailed');
+        reportDesktopIndexedDbFault(this.name, 'open', error);
         reject(error);
       };
 
@@ -595,6 +612,8 @@ export class IndexedDBPromised<
         // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
         nativeDB.$$nonce = Date.now();
 
+        clearDesktopIndexedDbBlockedFault(this.name);
+        observeDesktopIndexedDbRequests(nativeDB);
         this.attachConnectionInvalidationHandlers(nativeDB);
         this.nativeDB = nativeDB;
         resolve(nativeDB);

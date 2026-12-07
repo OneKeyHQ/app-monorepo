@@ -30,6 +30,7 @@ import { SystemLocaleTracker } from '../components/SystemLocaleTracker';
 
 import { Container } from './Container';
 import { ColdStartByNotification } from './Container/ColdStartByNotification';
+import { DesktopIndexedDbRecovery } from './Container/DesktopIndexedDbRecovery';
 import { NetworkReachabilityTracker } from './Container/NetworkReachabilityTracker';
 import { KeyboardProvider } from './KeyboardProvider';
 import { navigateModalFromBackground } from './navigateModalFromBackground';
@@ -117,6 +118,7 @@ export function KitProvider(props: any = {}) {
 
   const content = (
     <SafeAreaProvider>
+      {platformEnv.isDesktop ? <DesktopIndexedDbRecovery /> : null}
       <GlobalJotaiReady>
         <SupabaseAuthProvider>
           <KeyboardProvider>
