@@ -1967,10 +1967,22 @@ index 5da1196..5e4641a 100644
  
  #pragma mark methods connected to transitioning
 diff --git a/node_modules/react-native-screens/ios/RNSScreenStackHeaderConfig.mm b/node_modules/react-native-screens/ios/RNSScreenStackHeaderConfig.mm
-index e217b24..de6a97d 100644
+index 12f2272..f91cccd 100644
 --- a/node_modules/react-native-screens/ios/RNSScreenStackHeaderConfig.mm
 +++ b/node_modules/react-native-screens/ios/RNSScreenStackHeaderConfig.mm
-@@ -415,7 +415,18 @@ + (UINavigationBarAppearance *)buildAppearance:(UIViewController *)vc withConfig
+@@ -213,7 +213,10 @@ - (void)updateHeaderStateInShadowTreeInContextOfNavigationBar:(nullable UINaviga
+   [self updateShadowStateWithSize:navigationBar.frame.size
+                        edgeInsets:[self computeEdgeInsetsOfNavigationBar:navigationBar]
+                       frameOrigin:navBarFrameInScreenView.origin];
+-  for (RNSScreenStackHeaderSubview *subview in self.reactSubviews) {
++  // Iterate over a copy. Updating a subview's shadow state can trigger a synchronous commit that mounts or
++  // unmounts header subviews, which mutates `reactSubviews` while we're still enumerating it.
++  // See: https://github.com/software-mansion/react-native-screens/issues/4811
++  for (RNSScreenStackHeaderSubview *subview in [self.reactSubviews copy]) {
+     [subview updateShadowStateInContextOfAncestorView:navigationBar];
+   }
+ }
+@@ -416,7 +419,18 @@ + (UINavigationBarAppearance *)buildAppearance:(UIViewController *)vc withConfig
        appearance.shadowImage = shadowImage;
      }
    } else {
@@ -1990,7 +2002,7 @@ index e217b24..de6a97d 100644
    }
  
    // set background color if specified
-@@ -425,7 +436,16 @@ + (UINavigationBarAppearance *)buildAppearance:(UIViewController *)vc withConfig
+@@ -426,7 +440,16 @@ + (UINavigationBarAppearance *)buildAppearance:(UIViewController *)vc withConfig
  
    switch (config.blurEffect) {
      case RNSBlurEffectStyleNone:
@@ -2008,7 +2020,7 @@ index e217b24..de6a97d 100644
        break;
  
      case RNSBlurEffectStyleSystemDefault:
-@@ -551,6 +571,14 @@ + (void)updateViewController:(UIViewController *)vc
+@@ -620,6 +643,14 @@ + (void)updateViewController:(UIViewController *)vc
      return;
    }
  

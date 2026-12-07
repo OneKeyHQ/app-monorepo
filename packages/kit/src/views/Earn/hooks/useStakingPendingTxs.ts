@@ -815,7 +815,7 @@ export const useStakingPendingTxsByInfo = ({
   });
 
   const pendingNetworkIds = useMemo(
-    () => Object.keys(networkAccountMap).sort(),
+    () => Object.keys(networkAccountMap).toSorted(),
     [networkAccountMap],
   );
 

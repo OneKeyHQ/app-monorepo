@@ -357,7 +357,11 @@ function BasicHoldRow({
         bg={surface}
         transition={colorTransition}
         animateOnly={ANIMATE_ONLY_BG_COLOR}
-        cursor={row.offersUnavailable ? undefined : 'pointer'}
+        cursor={
+          !platformEnv.isNativeAndroid && !row.offersUnavailable
+            ? 'pointer'
+            : undefined
+        }
         userSelect="none"
         onPress={row.offersUnavailable ? undefined : onPress}
         // Reached by Tab, Enter comes next: as the pointer resting on it
