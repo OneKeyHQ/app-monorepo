@@ -89,8 +89,21 @@ function readMessage({
     type,
     message: stableStringify({
       primaryType: primaryType ?? 'Login',
-      // A revoke sets the allowance to zero in what is signed.
-      ...(isRevoke ? { message: { value: '0' } } : {}),
+      // A revoke sets the allowance to zero in what is signed, a field its EIP-2612 schema declares.
+      ...(isRevoke
+        ? {
+            types: {
+              Permit: [
+                { name: 'owner', type: 'address' },
+                { name: 'spender', type: 'address' },
+                { name: 'value', type: 'uint256' },
+                { name: 'nonce', type: 'uint256' },
+                { name: 'deadline', type: 'uint256' },
+              ],
+            },
+            message: { value: '0' },
+          }
+        : {}),
     }),
   } as IUnsignedMessage;
   const isAuthorization = primaryType === 'Permit' || primaryType === 'Order';

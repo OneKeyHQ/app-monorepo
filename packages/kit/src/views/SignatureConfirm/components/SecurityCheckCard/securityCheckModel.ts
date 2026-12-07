@@ -661,18 +661,61 @@ function isHostRiskLevel(level?: EHostSecurityLevel) {
   );
 }
 
+// The fields each Permit signs, as EIP-2612 and Permit2 declare them, in their order. A zero is read only from a field
+// the signature commits to: an amount set beside the declared types (a DAI-style Permit that signs `allowed`) is not
+// what is signed.
+type ITypedField = { name: string; type: string };
+const EIP2612_PERMIT_FIELDS: ITypedField[] = [
+  { name: 'owner', type: 'address' },
+  { name: 'spender', type: 'address' },
+  { name: 'value', type: 'uint256' },
+  { name: 'nonce', type: 'uint256' },
+  { name: 'deadline', type: 'uint256' },
+];
+const PERMIT2_DETAILS_FIELDS: ITypedField[] = [
+  { name: 'token', type: 'address' },
+  { name: 'amount', type: 'uint160' },
+  { name: 'expiration', type: 'uint48' },
+  { name: 'nonce', type: 'uint48' },
+];
+const permit2Fields = (detailsType: string): ITypedField[] => [
+  { name: 'details', type: detailsType },
+  { name: 'spender', type: 'address' },
+  { name: 'sigDeadline', type: 'uint256' },
+];
+
+function hasTypedFields(
+  types: unknown,
+  typeName: string,
+  fields: ITypedField[],
+) {
+  const declared = (types as Record<string, unknown> | null | undefined)?.[
+    typeName
+  ];
+  return (
+    Array.isArray(declared) &&
+    declared.length === fields.length &&
+    fields.every((field, index) => {
+      const item = declared[index] as Partial<ITypedField> | null | undefined;
+      return item?.name === field.name && item?.type === field.type;
+    })
+  );
+}
+
 // A Permit that sets an allowance of nothing: an EIP-2612 Permit of value 0, or a Permit2 allowance (single or batch) of
-// amount 0. A transfer signature never takes power away, whatever the server calls it.
+// amount 0, each in the schema it is signed with. A transfer signature never takes power away, whatever the server calls
+// it.
 function isZeroAllowancePermit(unsignedMessage: IUnsignedMessage | undefined) {
   if (!unsignedMessage) {
     return false;
   }
-  let typedData: { primaryType?: unknown; message?: unknown };
+  let typedData: { primaryType?: unknown; types?: unknown; message?: unknown };
   try {
     typedData = JSON.parse(unsignedMessage.message) as typeof typedData;
   } catch {
     return false;
   }
+  const types = typedData?.types;
   const message = (typedData?.message ?? {}) as Record<string, unknown>;
   const isZero = (value: unknown) => Boolean(readSafeUint(value)?.isZero());
   const isZeroDetails = (details: unknown) =>
@@ -681,11 +724,24 @@ function isZeroAllowancePermit(unsignedMessage: IUnsignedMessage | undefined) {
     isZero((details as Record<string, unknown>).amount);
   switch (typedData?.primaryType) {
     case 'Permit':
-      return isZero(message.value);
+      return (
+        hasTypedFields(types, 'Permit', EIP2612_PERMIT_FIELDS) &&
+        isZero(message.value)
+      );
     case 'PermitSingle':
-      return isZeroDetails(message.details);
+      return (
+        hasTypedFields(types, 'PermitSingle', permit2Fields('PermitDetails')) &&
+        hasTypedFields(types, 'PermitDetails', PERMIT2_DETAILS_FIELDS) &&
+        isZeroDetails(message.details)
+      );
     case 'PermitBatch':
       return (
+        hasTypedFields(
+          types,
+          'PermitBatch',
+          permit2Fields('PermitDetails[]'),
+        ) &&
+        hasTypedFields(types, 'PermitDetails', PERMIT2_DETAILS_FIELDS) &&
         Array.isArray(message.details) &&
         message.details.length > 0 &&
         message.details.every(isZeroDetails)

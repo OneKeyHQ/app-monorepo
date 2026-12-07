@@ -2390,12 +2390,50 @@ describe('getCardSecurityFindings presentation', () => {
 });
 
 describe('securityCheckModel · a revoke from a site that is not verified (6.10d)', () => {
+  const PERMIT2_DETAILS = [
+    { name: 'token', type: 'address' },
+    { name: 'amount', type: 'uint160' },
+    { name: 'expiration', type: 'uint48' },
+    { name: 'nonce', type: 'uint48' },
+  ];
+  // Each primary type as its standard declares it, the fields the signature commits to.
+  const SCHEMAS: Record<
+    string,
+    Record<string, { name: string; type: string }[]>
+  > = {
+    Permit: {
+      Permit: [
+        { name: 'owner', type: 'address' },
+        { name: 'spender', type: 'address' },
+        { name: 'value', type: 'uint256' },
+        { name: 'nonce', type: 'uint256' },
+        { name: 'deadline', type: 'uint256' },
+      ],
+    },
+    PermitSingle: {
+      PermitSingle: [
+        { name: 'details', type: 'PermitDetails' },
+        { name: 'spender', type: 'address' },
+        { name: 'sigDeadline', type: 'uint256' },
+      ],
+      PermitDetails: PERMIT2_DETAILS,
+    },
+    PermitBatch: {
+      PermitBatch: [
+        { name: 'details', type: 'PermitDetails[]' },
+        { name: 'spender', type: 'address' },
+        { name: 'sigDeadline', type: 'uint256' },
+      ],
+      PermitDetails: PERMIT2_DETAILS,
+    },
+  };
   const typedPermit = (
     primaryType: string,
     message: object,
+    types: object | undefined = SCHEMAS[primaryType],
   ): IUnsignedMessage => ({
     type: EMessageTypesEth.TYPED_DATA_V4,
-    message: stableStringify({ primaryType, message }),
+    message: stableStringify({ primaryType, types, message }),
   });
   const revoke = {
     kind: 'message' as const,
@@ -2444,6 +2482,32 @@ describe('securityCheckModel · a revoke from a site that is not verified (6.10d
           { token: '0xu', amount: '5' },
         ],
       }),
+    ],
+    // A zero beside what is signed: the signature commits to `allowed`, not to the `value` it is shown with.
+    [
+      'a DAI-style Permit that signs an allowance',
+      typedPermit(
+        'Permit',
+        { value: '0', allowed: true },
+        {
+          Permit: [
+            { name: 'holder', type: 'address' },
+            { name: 'spender', type: 'address' },
+            { name: 'nonce', type: 'uint256' },
+            { name: 'expiry', type: 'uint256' },
+            { name: 'allowed', type: 'bool' },
+          ],
+        },
+      ),
+    ],
+    ['a Permit without its types', typedPermit('Permit', { value: '0' }, {})],
+    [
+      'a Permit2 allowance whose amount isn’t declared',
+      typedPermit(
+        'PermitSingle',
+        { details: { token: '0xt', amount: '0' } },
+        { PermitSingle: SCHEMAS.PermitSingle.PermitSingle },
+      ),
     ],
   ])(
     'still asks for a look on %s the server calls a revoke',
