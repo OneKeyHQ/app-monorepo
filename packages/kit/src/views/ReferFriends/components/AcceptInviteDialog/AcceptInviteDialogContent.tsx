@@ -45,10 +45,7 @@ import {
 } from '../../hooks/useWalletBoundReferralCode';
 import { isBindWindowExpiredError } from '../../hooks/useWalletBoundReferralCode/referralBindStatusUtils';
 import { ReferFriendsTestIDs } from '../../testIDs';
-import {
-  formatInviteeDiscountFromConfig,
-  isInviteeDiscountDeclined,
-} from '../../utils';
+import { formatInviteeDiscountFromConfig } from '../../utils';
 import { collapseNicknameMask } from '../../utils/inviterNickname';
 
 import { getAcceptInviteViewState } from './getAcceptInviteViewState';
@@ -341,11 +338,14 @@ export function AcceptInviteDialogContent({
   // usual one: same icon size and rhythm as the inviter's avatar.
   const nickname = lookup.profile?.nickname?.trim();
   const inviterName = nickname ? collapseNicknameMask(nickname) : undefined;
-  // A rate of zero means the server has paused the invitee rebate: promise
-  // nothing rather than "0%".
-  const isRebateDeclined = isInviteeDiscountDeclined(
-    postConfig?.inviteeDiscount,
-  );
+  // Promise a rebate only once the server has given a positive rate: a zero
+  // rate means it is paused, and an unknown one (a slow or failed read) must
+  // not fall back to a default the user could bind on.
+  const inviteeDiscount = postConfig?.inviteeDiscount;
+  const canPromiseRebate =
+    typeof inviteeDiscount?.amount === 'number' &&
+    inviteeDiscount.amount > 0 &&
+    Boolean(inviteeDiscount.unit);
   const header = (
     <Dialog.Header
       icon={lookup.profile ? undefined : 'GiftOutline'}
@@ -366,16 +366,12 @@ export function AcceptInviteDialogContent({
             })
       }
       description={
-        isRebateDeclined
-          ? undefined
-          : intl.formatMessage(
+        canPromiseRebate
+          ? intl.formatMessage(
               { id: ETranslations.referral_accept_invite__desc },
-              {
-                amount: formatInviteeDiscountFromConfig(
-                  postConfig?.inviteeDiscount,
-                ),
-              },
+              { amount: formatInviteeDiscountFromConfig(inviteeDiscount) },
             )
+          : undefined
       }
     />
   );

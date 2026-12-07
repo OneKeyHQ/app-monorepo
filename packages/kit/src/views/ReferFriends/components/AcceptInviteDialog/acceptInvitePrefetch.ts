@@ -3,6 +3,7 @@ import type {
   IInviteCodeLookupResult,
   IInvitePostConfig,
 } from '@onekeyhq/shared/src/referralCode/type';
+import { resolveBeforeTimeout } from '@onekeyhq/shared/src/utils/timerUtils';
 
 export type IAcceptInvitePrefetch = {
   lookup: IInviteCodeLookupResult;
@@ -31,23 +32,14 @@ type IPrefetchEntry = {
 const prefetches = new Map<string, IPrefetchEntry>();
 
 async function readWithin<T>(read: () => Promise<T>, fallback: T): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      (async () => {
-        try {
-          return await read();
-        } catch {
-          return fallback;
-        }
-      })(),
-      new Promise<T>((resolve) => {
-        timer = setTimeout(() => resolve(fallback), READ_WAIT_MS);
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
+  const settled = (async () => {
+    try {
+      return await read();
+    } catch {
+      return fallback;
+    }
+  })();
+  return (await resolveBeforeTimeout(settled, READ_WAIT_MS)) ?? fallback;
 }
 
 function deleteIfCurrent(referralCode: string, entry: IPrefetchEntry) {
