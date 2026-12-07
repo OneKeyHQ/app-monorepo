@@ -1,3 +1,5 @@
+import BigNumber from 'bignumber.js';
+
 import {
   getSwapDisplayAmount,
   getSwapDisplayDecimals,
@@ -6,6 +8,7 @@ import {
   getSwapRawAmount,
   getSwapRawInputAmount,
   isSwapReviewMultiplierCurrent,
+  resolveSwapMaxAmountWithGasReserve,
 } from './swapAmountUtils';
 
 describe('swap amount units', () => {
@@ -119,5 +122,54 @@ describe('swap amount units', () => {
         rounding: 'down',
       }),
     ).toBeUndefined();
+  });
+});
+
+describe('swap max amount with a gas reserve', () => {
+  const resolve = (balance: string, reserveGas: number | undefined) => {
+    const { maxAmount, notice } = resolveSwapMaxAmountWithGasReserve({
+      balance: new BigNumber(balance),
+      reserveGas,
+      decimals: 8,
+    });
+    return { maxAmount: maxAmount.toFixed(), notice };
+  };
+
+  it('deducts the reserve without a notice when balance is left to trade', () => {
+    expect(resolve('0.5', 0.000_04)).toEqual({
+      maxAmount: '0.49996',
+      notice: 'none',
+    });
+  });
+
+  it('rounds the deducted amount down to the token decimals', () => {
+    expect(resolve('1', 0.000_000_001)).toEqual({
+      maxAmount: '0.99999999',
+      notice: 'none',
+    });
+  });
+
+  it('flags a reserve that uses up the whole balance', () => {
+    expect(resolve('0.0000367', 0.000_04)).toEqual({
+      maxAmount: '0',
+      notice: 'reserveExceedsBalance',
+    });
+    expect(resolve('0.00004', 0.000_04)).toEqual({
+      maxAmount: '0',
+      notice: 'reserveExceedsBalance',
+    });
+  });
+
+  it('stays quiet on an empty balance', () => {
+    expect(resolve('0', 0.000_04)).toEqual({ maxAmount: '0', notice: 'none' });
+  });
+
+  it('keeps the full balance and flags a missing reserve', () => {
+    for (const reserveGas of [undefined, 0, Number.NaN]) {
+      expect(resolve('0.5', reserveGas)).toEqual({
+        maxAmount: '0.5',
+        notice: 'reserveUnknown',
+      });
+    }
   });
 });

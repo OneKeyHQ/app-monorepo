@@ -10,7 +10,6 @@ import {
   useSwapProTradeTypeAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 import { shouldReserveSwapGas } from '@onekeyhq/shared/src/utils/swapEntryUtils';
 
 import {
@@ -228,8 +227,9 @@ export function useSwapProAmountSlider({
     isDraggingRef.current = true;
   }, []);
 
-  // Toast once on release at 100% instead of during the drag, mirroring the
-  // native-token reserve tips shown by the balance max press.
+  // Warn once on release at 100% instead of during the drag. Like the balance
+  // max press, a configured reserve is deducted silently: the filled amount
+  // already shows it.
   const onSlideComplete = useCallback(() => {
     const completedPercent = lastDragPercentRef.current;
     isDraggingRef.current = false;
@@ -256,18 +256,6 @@ export function useSwapProAmountSlider({
     }
     const reserveGasBN = new BigNumber(reserveGas ?? '');
     if (reserveGasBN.isFinite() && reserveGasBN.gt(0)) {
-      const reserveGasFormatted = numberFormat(reserveGasBN.toFixed(), {
-        formatter: 'balance',
-        formatterOptions: {
-          tokenSymbol: inputToken?.symbol,
-        },
-      });
-      Toast.message({
-        title: intl.formatMessage(
-          { id: ETranslations.swap_native_token_max_tip_already },
-          { num_token: reserveGasFormatted },
-        ),
-      });
       return;
     }
     // Native token without a configured reserve: 100% drains the gas budget,
@@ -283,7 +271,6 @@ export function useSwapProAmountSlider({
     availableBalance,
     reserveGas,
     shouldReserveInputGas,
-    inputToken?.symbol,
     intl,
   ]);
 

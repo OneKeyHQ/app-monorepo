@@ -87,6 +87,7 @@ import {
   hasScaledSwapLimitPair,
   isSwapMaxAmountCurrent,
   isSwapReviewMultiplierCurrent,
+  resolveSwapMaxAmountWithGasReserve,
 } from '@onekeyhq/kit/src/views/Swap/utils/swapAmountUtils';
 import { calcSwapPercentageStageAmount } from '@onekeyhq/kit/src/views/Swap/utils/swapProAmountSliderUtils';
 import {
@@ -115,7 +116,6 @@ import {
 } from '@onekeyhq/shared/src/routes/swap';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import { retireSwapTabPrefill } from '@onekeyhq/shared/src/utils/notificationsUtils';
-import type { INumberFormatProps } from '@onekeyhq/shared/src/utils/numberUtils';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 import { equalsIgnoreCase } from '@onekeyhq/shared/src/utils/stringUtils';
 import { shouldReserveSwapGas } from '@onekeyhq/shared/src/utils/swapEntryUtils';
@@ -1026,58 +1026,39 @@ const SwapMainLoad = ({
     toAddressInfo?.address,
   ]);
 
-  const reserveGasFormatter: INumberFormatProps = useMemo(() => {
-    return {
-      formatter: 'balance',
-      formatterOptions: {
-        tokenSymbol: fromSelectToken?.symbol,
-      },
-    };
-  }, [fromSelectToken?.symbol]);
-
   const shouldReserveFromTokenGas = shouldReserveSwapGas(fromSelectToken);
   const checkNativeTokenGasToast = useCallback(() => {
-    let maxAmount = safeFromTokenBalanceAmount;
-    if (!maxAmount) {
+    if (!safeFromTokenBalanceAmount) {
       return undefined;
     }
-    if (shouldReserveFromTokenGas) {
-      const reserveGas = swapNativeTokenReserveGas.find(
-        (item) => item.networkId === fromSelectToken?.networkId,
-      )?.reserveGas;
-      const reserveGasBN = new BigNumber(reserveGas ?? '');
-      if (
-        reserveGasBN.isFinite() &&
-        !reserveGasBN.isNaN() &&
-        reserveGasBN.gt(0)
-      ) {
-        maxAmount = BigNumber.max(
-          0,
-          maxAmount.minus(reserveGasBN),
-        ).decimalPlaces(
-          Number(fromSelectToken?.decimals ?? 6),
-          BigNumber.ROUND_DOWN,
-        );
-      }
-      let reserveGasFormatted: string | undefined | number = reserveGas;
-      if (reserveGas) {
-        reserveGasFormatted = numberFormat(
-          reserveGas.toString(),
-          reserveGasFormatter,
-        );
-      }
-      const message = intl.formatMessage(
-        {
-          id: reserveGasFormatted
-            ? ETranslations.swap_native_token_max_tip_already
-            : ETranslations.swap_native_token_max_tip,
-        },
-        {
-          num_token: reserveGasFormatted,
-        },
-      );
+    if (!shouldReserveFromTokenGas) {
+      return safeFromTokenBalanceAmount;
+    }
+    const reserveGas = swapNativeTokenReserveGas.find(
+      (item) => item.networkId === fromSelectToken?.networkId,
+    )?.reserveGas;
+    const { maxAmount, notice } = resolveSwapMaxAmountWithGasReserve({
+      balance: safeFromTokenBalanceAmount,
+      reserveGas,
+      decimals: fromSelectToken?.decimals,
+    });
+    if (notice === 'reserveExceedsBalance' && reserveGas) {
       Toast.message({
-        title: message,
+        title: intl.formatMessage(
+          { id: ETranslations.swap_max_insufficient_for_network_fees__msg },
+          {
+            token: fromSelectToken?.symbol ?? '',
+            amount: numberFormat(reserveGas.toString(), {
+              formatter: 'balance',
+            }),
+          },
+        ),
+      });
+    } else if (notice === 'reserveUnknown') {
+      Toast.message({
+        title: intl.formatMessage({
+          id: ETranslations.swap_native_token_max_tip,
+        }),
       });
     }
     return maxAmount;
@@ -1086,9 +1067,9 @@ const SwapMainLoad = ({
     shouldReserveFromTokenGas,
     fromSelectToken?.networkId,
     fromSelectToken?.decimals,
+    fromSelectToken?.symbol,
     swapNativeTokenReserveGas,
     intl,
-    reserveGasFormatter,
   ]);
 
   const maxAccountId = focusSwapPro
