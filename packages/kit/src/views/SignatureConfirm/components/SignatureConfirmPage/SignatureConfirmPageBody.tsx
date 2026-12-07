@@ -568,6 +568,8 @@ function SignatureConfirmPageBody(props: IProps) {
           networkId={networkId}
           hideLabel
           isHero
+          isSendNativeTokenOnly={isSendNativeTokenOnly}
+          nativeTokenTransferAmountToUpdate={nativeTokenTransferAmountToUpdate}
         />
       );
     }
