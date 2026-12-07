@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import {
   EParseTxComponentType,
   ETransferDirection,
@@ -17,6 +18,7 @@ import {
   buildReplaceTxPageModel,
   buildSignatureConfirmPageModel,
   buildWalletSendPreviewModel,
+  combineSignatureConfirmPageModels,
   findAddressTags,
   getLeadLines,
   getWalletSendPreview,
@@ -1522,6 +1524,55 @@ describe('buildSignatureConfirmPageModel', () => {
     expect(message('text')).toBe('signMessage');
     expect(message('typedData')).toBe('signMessage');
     expect(message('hex')).toBe('signatureRequest');
+  });
+});
+
+describe('combineSignatureConfirmPageModels', () => {
+  const modelOf = (name: string) => {
+    const fixture = fixtures.find((item) => item.name === name);
+    if (!fixture) throw new OneKeyLocalError(`missing fixture ${name}`);
+    return buildSignatureConfirmPageModel(toInput(fixture));
+  };
+
+  it('leaves one transaction as it is', () => {
+    const model = modelOf('swap_self');
+    expect(combineSignatureConfirmPageModels([model])).toBe(model);
+  });
+
+  it('puts each of several under its own number with its own rows, and the network, the fee and the account once', () => {
+    const approve = modelOf('approve_1000');
+    const swap = modelOf('swap_self');
+    const model = combineSignatureConfirmPageModels([approve, swap]);
+    if (!model) throw new OneKeyLocalError('no model');
+    // Titled by the last, what the approval before it is for.
+    expect(summarize(model)).toMatchObject({
+      title: 'contractInteraction',
+      rows: ['network', 'fee', 'from'],
+      // One Data ›: its page lists every transaction's data.
+      more: ['data'],
+    });
+    expect(
+      model.sections?.map((section) => ({
+        hero: section.hero.map(heroText),
+        rows: section.rows.map(rowText),
+        more: section.more.map(rowText),
+      })),
+    ).toEqual([
+      {
+        hero: ['approve 1000 USDC (editable)'],
+        rows: ['spender 0x68b3… [Uniswap, Initial interact]'],
+        more: [],
+      },
+      {
+        hero: ['−0.0001 ETH', '+0.224065 USDC'],
+        rows: ['contract 0x68b3… [Uniswap, Initial interact]'],
+        more: ['operation exactInputSingle'],
+      },
+    ]);
+    expect(model.sections?.map((section) => section.title)).toEqual([
+      approve.title,
+      swap.title,
+    ]);
   });
 });
 

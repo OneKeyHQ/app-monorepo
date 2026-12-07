@@ -150,6 +150,15 @@ export type ISignatureConfirmPageRecipient = {
   asset?: ISignatureConfirmPageAsset;
 };
 
+// One of several transactions signed together: what it does, what it moves, and its own rows (who gets it, the contract
+// it calls) and details; the network, the fee and the account are the page's.
+export type ISignatureConfirmPageSection = {
+  title: ISignatureConfirmPageTitle;
+  hero: ISignatureConfirmPageHero[];
+  rows: ISignatureConfirmPageRow[];
+  more: ISignatureConfirmPageRow[];
+};
+
 export type ISignatureConfirmPageModel = {
   title: ISignatureConfirmPageTitle;
   hero: ISignatureConfirmPageHero[];
@@ -158,6 +167,9 @@ export type ISignatureConfirmPageModel = {
   recipients: ISignatureConfirmPageRecipient[];
   // Show more.
   more: ISignatureConfirmPageRow[];
+  // Several transactions signed together, in the order they run: each one's lead and own rows under its number and
+  // what it does. The page's rows and Show more then hold only what is once for them all.
+  sections?: ISignatureConfirmPageSection[];
 };
 
 export type ISignatureConfirmPageInput = {
@@ -939,6 +951,68 @@ export function buildSignatureConfirmPageModel(
 
 // An approval of an unlimited amount outright, whose line says Unlimited; one that raises an allowance by an unlimited
 // amount says +Unlimited instead.
+// What a page of several transactions has once for them all, in the order one page has it: the network, the fee of them
+// all, the rent and the account; MEV protection, Data › (its page lists every transaction's data) and the nonce.
+const PAGE_WIDE_ROW_KINDS: ISignatureConfirmPageRow['kind'][] = [
+  'network',
+  'fee',
+  'rent',
+  'from',
+  'mev',
+  'data',
+  'nonce',
+];
+
+function isPageWideRow(row: ISignatureConfirmPageRow) {
+  return PAGE_WIDE_ROW_KINDS.includes(row.kind);
+}
+
+// The page-wide rows of them all, each once, in their order.
+function takePageWide(rows: ISignatureConfirmPageRow[]) {
+  const seen = new Set<string>();
+  return rows
+    .filter((row) => {
+      const key =
+        row.kind === 'network' ? `network:${row.networkId}` : row.kind;
+      if (!isPageWideRow(row) || seen.has(key)) {
+        return false;
+      }
+      seen.add(key);
+      return true;
+    })
+    .toSorted(
+      (a, b) =>
+        PAGE_WIDE_ROW_KINDS.indexOf(a.kind) -
+        PAGE_WIDE_ROW_KINDS.indexOf(b.kind),
+    );
+}
+
+// Several transactions signed on one page (the wallet's swap and the approval it needs, sent together when their fees
+// can't be estimated together): each one in the order they run, under its number and what it does, as OKX shows them
+// (10-28), with what it moves and its own rows, who gets it or the contract it calls, in one page's order; its details
+// under Show more by its number too. The network, the fee of them all and the account are the page's, once. Its title
+// is the last one's, what the others are for.
+export function combineSignatureConfirmPageModels(
+  models: ISignatureConfirmPageModel[],
+): ISignatureConfirmPageModel | undefined {
+  if (models.length <= 1) {
+    return models[0];
+  }
+  return {
+    title: models[models.length - 1].title,
+    hero: models.flatMap((model) => model.hero),
+    rows: takePageWide(models.flatMap((model) => model.rows)),
+    recipients: models.flatMap((model) => model.recipients),
+    more: takePageWide(models.flatMap((model) => model.more)),
+    sections: models.map((model) => ({
+      title: model.title,
+      hero: model.hero,
+      rows: model.rows.filter((row) => !isPageWideRow(row)),
+      more: model.more.filter((row) => !isPageWideRow(row)),
+    })),
+  };
+}
+
 export function isUnlimitedApproval(approval: IDisplayComponentApprove) {
   if (
     approval.approveType === EApproveType.IncreaseAllowance ||

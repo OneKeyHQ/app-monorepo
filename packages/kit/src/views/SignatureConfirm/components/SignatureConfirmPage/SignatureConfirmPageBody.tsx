@@ -467,8 +467,15 @@ function SignatureConfirmPageBody(props: IProps) {
     isRevealPendingRef.current = true;
     setIsMoreShown(true);
   }, [cancelFold, fold, isMoreOpen, isMoreShown, reveal]);
+  // Show more holds the page's own details and, on a page of several transactions, each one's by its number.
+  const moreCount =
+    (model?.more.length ?? 0) +
+    (model?.sections ?? []).reduce(
+      (count, section) => count + section.more.length,
+      0,
+    );
   // Folded away, Show more's rows are neither reached with Tab nor read out.
-  const isFoldable = !isWide && Boolean(model?.more.length);
+  const isFoldable = !isWide && moreCount > 0;
   useEffect(() => {
     if (isFoldable) {
       setInertOnWeb(moreRowsRef.current, !isMoreShown);
@@ -482,7 +489,15 @@ function SignatureConfirmPageBody(props: IProps) {
       ),
     [model?.hero],
   );
-  const amountCount = heroLines.filter((line) =>
+  // Several transactions: each one's lines under its number, every amount sized as one of several.
+  const sectionLines = useMemo(
+    () =>
+      model?.sections?.map((section) =>
+        getLeadLines(section.hero).filter((line) => line.kind !== 'unreadable'),
+      ),
+    [model?.sections],
+  );
+  const amountCount = (sectionLines?.flat() ?? heroLines).filter((line) =>
     HERO_AMOUNT_KINDS.has(line.kind),
   ).length;
   // An order that sells an NFT is paid for; one of tokens buys the other side (T5.9, T1.11).
@@ -494,9 +509,10 @@ function SignatureConfirmPageBody(props: IProps) {
   );
   const [heroStep, setHeroStep] = useState(0);
   // A new lead is fitted from the largest size again within the same render, so the reset itself is never shown.
-  const [fittedHero, setFittedHero] = useState(model?.hero);
-  if (fittedHero !== model?.hero) {
-    setFittedHero(model?.hero);
+  const leadIdentity = model?.sections ?? model?.hero;
+  const [fittedHero, setFittedHero] = useState(leadIdentity);
+  if (fittedHero !== leadIdentity) {
+    setFittedHero(leadIdentity);
     setHeroStep(0);
   }
   const heroFit = useMemo(
@@ -961,6 +977,62 @@ function SignatureConfirmPageBody(props: IProps) {
   // In the desktop modal, the line under the amount has 24 on each side; the first row brings 12 of its own.
   const heroPb = isWide ? '$6' : '$4';
   const rowsPt = isWide ? '$3' : '$1';
+  const sectionCaption = (
+    section: NonNullable<ISignatureConfirmPageModel['sections']>[number],
+    index: number,
+  ) =>
+    `${intl.formatMessage(
+      { id: ETranslations.batch_psbt_transaction_number__title },
+      { number: index + 1 },
+    )} · ${getSignatureConfirmPageTitle({
+      intl,
+      title: section.title,
+      fallback: '',
+    })}`;
+  // Show more's rows: each transaction's details under its number, then what is the page's once for them all.
+  const renderMoreRows = () => (
+    <>
+      {model?.sections?.map((section, index) =>
+        section.more.length ? (
+          <YStack key={`section-${index}`}>
+            <SizableText size="$bodyMd" color="$textSubdued" pt="$2">
+              {sectionCaption(section, index)}
+            </SizableText>
+            {section.more.map(renderRow)}
+          </YStack>
+        ) : null,
+      )}
+      {model?.more.map(renderRow)}
+    </>
+  );
+  const renderLeadGroup = (lines: ISignatureConfirmPageLeadLine[]) => {
+    // One going out and one coming in read as one swap, the arrow leading from the first to the second (T1.1, T5.7);
+    // two going out stack as they are (T2.11).
+    const [paid, got] = lines;
+    const isSwapPair =
+      lines.length === 2 &&
+      paid.kind === 'asset' &&
+      got.kind === 'asset' &&
+      paid.asset.transferDirection === ETransferDirection.Out &&
+      got.asset.transferDirection === ETransferDirection.In;
+    if (isSwapPair) {
+      return (
+        <YStack>
+          {renderHero(paid, 0)}
+          <SwapArrow />
+          {renderHero(got, 1)}
+        </YStack>
+      );
+    }
+    // An order's two sides are each a label over its amount, so they stand further apart than plain lines.
+    return (
+      <YStack
+        gap={lines.some((line) => line.kind === 'orderSide') ? '$6' : '$3'}
+      >
+        {lines.map(renderHero)}
+      </YStack>
+    );
+  };
   if (!model) {
     hero = (
       <XStack gap="$3" alignItems="center" pb={heroPb}>
@@ -968,35 +1040,40 @@ function SignatureConfirmPageBody(props: IProps) {
         <Skeleton width={160} height={24} radius={8} />
       </XStack>
     );
-  } else if (heroLines.length) {
-    // One going out and one coming in read as one swap, the arrow leading from the first to the second (T1.1, T5.7);
-    // two going out stack as they are (T2.11).
-    const [paid, got] = heroLines;
-    const isSwapPair =
-      heroLines.length === 2 &&
-      paid.kind === 'asset' &&
-      got.kind === 'asset' &&
-      paid.asset.transferDirection === ETransferDirection.Out &&
-      got.asset.transferDirection === ETransferDirection.In;
+  } else if (model.sections && sectionLines) {
     hero = (
       <HeroAmountFitContext.Provider value={heroFit}>
-        {isSwapPair ? (
-          <YStack pb={heroPb}>
-            {renderHero(paid, 0)}
-            <SwapArrow />
-            {renderHero(got, 1)}
-          </YStack>
-        ) : (
-          // An order's two sides are each a label over its amount, so they stand further apart than plain lines.
-          <YStack
-            gap={
-              heroLines.some((line) => line.kind === 'orderSide') ? '$6' : '$3'
-            }
-            pb={heroPb}
-          >
-            {heroLines.map(renderHero)}
-          </YStack>
-        )}
+        <YStack gap="$5" pb={heroPb}>
+          {model.sections.map((section, index) => (
+            <YStack key={index}>
+              <YStack gap="$2">
+                {/* Its number and what it does, as the device's prompt counts them (T2.10). */}
+                <SizableText size="$bodyMd" color="$textSubdued">
+                  {sectionCaption(section, index)}
+                </SizableText>
+                {sectionLines[index]?.length ? (
+                  renderLeadGroup(sectionLines[index])
+                ) : (
+                  <SizableText size="$bodyLg" color="$textSubdued">
+                    {intl.formatMessage({
+                      id: ETranslations.tx_confirm_no_asset_changes__title,
+                    })}
+                  </SizableText>
+                )}
+              </YStack>
+              {/* Its own rows under what it moves, in one page's order: who gets it, then the contract it calls. */}
+              {section.rows.length ? (
+                <YStack pt="$1">{section.rows.map(renderRow)}</YStack>
+              ) : null}
+            </YStack>
+          ))}
+        </YStack>
+      </HeroAmountFitContext.Provider>
+    );
+  } else if (heroLines.length) {
+    hero = (
+      <HeroAmountFitContext.Provider value={heroFit}>
+        <YStack pb={heroPb}>{renderLeadGroup(heroLines)}</YStack>
       </HeroAmountFitContext.Provider>
     );
   } else if (model.hero.some((line) => line.kind === 'unreadable')) {
@@ -1028,16 +1105,16 @@ function SignatureConfirmPageBody(props: IProps) {
   // Show more comes with what it folds: the skeleton has none, so a page with nothing to fold (a revoke, a plain send)
   // never shows one that then goes away; one that has it grows the line once read (C1.5).
   let more: ReactNode = null;
-  if (model?.more.length && isWide) {
+  if (model && moreCount && isWide) {
     more = (
       // In the desktop modal the details always show, every request keeping them in one place: under a line of their
       // own, as far from it on each side as rows are from each other. A long page scrolls under its fixed button.
       <YStack mt="$3" pt="$3" {...CONFIRM_WIDE_LINE}>
-        {model.more.map(renderRow)}
+        {renderMoreRows()}
       </YStack>
     );
-  } else if (model?.more.length) {
-    const moreRows = model.more.map(renderRow);
+  } else if (model && moreCount) {
+    const moreRows = renderMoreRows();
     more = (
       <YStack ref={moreRef} mt="$1" pb={isMoreShown ? 0 : FOLDED_MORE_PB}>
         <SignatureConfirmMoreToggle
@@ -1155,19 +1232,18 @@ function SignatureConfirmPageBody(props: IProps) {
     );
   }
 
+  // Each group of rows starts under a line: in the desktop modal the line the details keep, on a phone a hairline.
+  const groupLine = isWide
+    ? CONFIRM_WIDE_LINE
+    : ({
+        borderTopWidth: CONFIRM_HAIRLINE_WIDTH,
+        borderTopColor: '$borderSubdued',
+      } as const);
   return (
     <SignatureConfirmLabelColumn isEnabled={isWide}>
       <YStack>
         {hero}
-        <YStack
-          {...(isWide
-            ? CONFIRM_WIDE_LINE
-            : ({
-                borderTopWidth: CONFIRM_HAIRLINE_WIDTH,
-                borderTopColor: '$borderSubdued',
-              } as const))}
-          pt={rowsPt}
-        >
+        <YStack {...groupLine} pt={rowsPt}>
           {rows}
         </YStack>
         {recipientsBlock}

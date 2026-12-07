@@ -143,6 +143,7 @@ import { useTransactionSecurityCheck } from '../../hooks/useTransactionSecurityC
 import {
   buildSignatureConfirmPageModel,
   buildWalletSendPreviewModel,
+  combineSignatureConfirmPageModels,
   getWalletSendPreview,
   keepWalletSendTokenImage,
 } from '../../pageModel/signatureConfirmPageModel';
@@ -421,12 +422,10 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
   const [nativeTokenTransferAmountToUpdate] =
     useNativeTokenTransferAmountToUpdateAtom();
   const [{ isSendNativeTokenOnly, isSubmitting }] = useSendTxStatusAtom();
-  // The new layout reads one request; several in a row keep today's list. It is known from the request before it is
-  // read, so the page is new from its first frame, and from before the request is built on a page that opens at once.
-  const isNewLayoutPage =
-    isNewConfirmLayout &&
-    (Boolean(opening) || unsignedTxs?.length === 1) &&
-    (!decodedTxs?.length || decodedTxs.length === 1);
+  // The setting alone decides, so the page is new from its first frame, and from before the request is built on a page
+  // that opens at once. Several transactions signed together lead each under its number on the same page.
+  const isNewLayoutPage = isNewConfirmLayout;
+  const isSeveralTxs = (unsignedTxs?.length ?? 0) > 1;
   // A site's request waits for the wallet's backup (S5.2).
   const backupBlock = useSiteRequestBackupBlock({
     accountId,
@@ -529,33 +528,49 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
     ],
   );
   const parsedPageModel = useMemo(() => {
-    const decodedTx = decodedTxs?.[0];
-    if (!isNewLayoutPage || !decodedTx) {
+    if (!isNewLayoutPage || !decodedTxs?.length) {
       return undefined;
     }
-    const rent = (decodedTx.extraInfo as IDecodedTxExtraSol | null | undefined)
-      ?.createTokenAccountFee;
-    const model = buildSignatureConfirmPageModel({
-      kind: 'transaction',
-      display: decodedTx.txDisplay,
-      accountRent: rent
-        ? { amount: rent.amount, symbol: rent.symbol }
-        : undefined,
-      parseType: decodedTx.txParseType ?? getLocalParseType(decodedTx),
-      isLocalParsed: decodedTx.isLocalParsed,
-      networkId,
-      accountAddress: decodedTx.signer,
-      origin: sourceInfo?.origin,
-      toAddress: contractDisplayAddress ?? decodedTx.to,
-      callData,
-      isNonceEditable,
-      hasTxData,
-      hasMevProtection: Boolean(mevProtectionProvider),
-      isDeviceSigned:
-        accountUtils.isHwAccount({ accountId }) ||
-        accountUtils.isQrAccount({ accountId }),
+    // Each transaction is read as one request would be; several are then put on one page.
+    const models = decodedTxs.map((decodedTx, index) => {
+      const rent = (
+        decodedTx.extraInfo as IDecodedTxExtraSol | null | undefined
+      )?.createTokenAccountFee;
+      const txCallData =
+        index === 0
+          ? callData
+          : (
+              reactiveUnsignedTxs?.[index]?.encodedTx as
+                | IEncodedTxEvm
+                | undefined
+            )?.data;
+      return buildSignatureConfirmPageModel({
+        kind: 'transaction',
+        display: decodedTx.txDisplay,
+        accountRent: rent
+          ? { amount: rent.amount, symbol: rent.symbol }
+          : undefined,
+        parseType: decodedTx.txParseType ?? getLocalParseType(decodedTx),
+        isLocalParsed: decodedTx.isLocalParsed,
+        networkId,
+        accountAddress: decodedTx.signer,
+        origin: sourceInfo?.origin,
+        toAddress:
+          index === 0 ? (contractDisplayAddress ?? decodedTx.to) : decodedTx.to,
+        callData: networkUtils.isEvmNetwork({ networkId })
+          ? txCallData
+          : undefined,
+        // One nonce row can't say which of several it is: their nonces stay as they are built, as on today's page.
+        isNonceEditable: isNonceEditable && decodedTxs.length === 1,
+        hasTxData,
+        hasMevProtection: Boolean(mevProtectionProvider),
+        isDeviceSigned:
+          accountUtils.isHwAccount({ accountId }) ||
+          accountUtils.isQrAccount({ accountId }),
+      });
     });
-    return walletSendKnown
+    const model = combineSignatureConfirmPageModels(models);
+    return walletSendKnown && model
       ? keepWalletSendTokenImage(model, walletSendKnown.tokenInfo)
       : model;
   }, [
@@ -568,6 +583,7 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
     mevProtectionProvider,
     networkId,
     callData,
+    reactiveUnsignedTxs,
     sourceInfo?.origin,
     walletSendKnown,
   ]);
@@ -765,7 +781,10 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
   // A site's approval: a tap on its amount opens the choices in place of the request (T4.1); Custom pushes its field
   // over them (T4.2) and Save goes back to the request. The wallet's own approval before a swap does the same with the
   // swap's amount (18.1); its other approvals keep today's dialog.
-  const approvalLine = pageModel?.hero.find((line) => line.kind === 'approval');
+  // Several transactions keep their approval as it was built, as today's page does: the amount goes into one request.
+  const approvalLine = isSeveralTxs
+    ? undefined
+    : pageModel?.hero.find((line) => line.kind === 'approval');
   const ownApproveInfo = unsignedTxs?.[0]?.approveInfo;
   const swapApprovalNeedNow =
     ownApproveInfo &&
