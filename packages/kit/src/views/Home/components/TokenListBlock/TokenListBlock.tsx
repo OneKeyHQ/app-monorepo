@@ -24,6 +24,7 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { EmptyAccount } from '@onekeyhq/kit/src/components/Empty';
 import { TokenListView } from '@onekeyhq/kit/src/components/TokenListView';
 import { perfTokenListView } from '@onekeyhq/kit/src/components/TokenListView/perfTokenListView';
+import { HomeAggregateSwapContext } from '@onekeyhq/kit/src/components/TokenListView/TokenListViewContext';
 import {
   type IScopedActiveTokenList,
   type IScopedActiveTokenListState,
@@ -429,6 +430,7 @@ function TokenListBlock({
     seedAndFlushCache,
     setEnabledKeys: setPipelineEnabledKeys,
     ingestLiveRound,
+    readAggregateSwapMembers,
     buildAuthoritativeSnapshot,
     commitAuthoritativeIngest,
   } = pipeline;
@@ -442,6 +444,31 @@ function TokenListBlock({
   const showLpTokensOnly = showLpTokenFilterSwitch
     ? tokenSelectorFilter.homeShowLpTokensOnly
     : false;
+  const enableHomeAggregateSwap = Boolean(
+    network?.isAllNetworks && !showLpTokensOnly,
+  );
+  const { result: homeSwapNetworks } = usePromiseResult(async () => {
+    if (!enableHomeAggregateSwap) return undefined;
+    const cached = await backgroundApiProxy.simpleDb.swapNetworksSort
+      .getRawData()
+      .catch(() => undefined);
+    if (
+      cached?.data?.some(
+        (chain) => chain.supportSingleSwap || chain.supportCrossChainSwap,
+      )
+    )
+      return cached.data;
+    return backgroundApiProxy.serviceSwap
+      .fetchSwapNetworks({ autoHandleError: false })
+      .catch(() => []);
+  }, [enableHomeAggregateSwap]);
+  const homeSwapSelectionRef = useRef(0);
+  const beginHomeSwapSelection = useCallback(() => {
+    homeSwapSelectionRef.current += 1;
+    const selection = homeSwapSelectionRef.current;
+    return () =>
+      selection === homeSwapSelectionRef.current && isHomeRequestCurrent();
+  }, [isHomeRequestCurrent]);
   const [scopedLpTokenList, setScopedLpTokenList] =
     useState<IScopedActiveTokenList>({
       tokens: [],
@@ -884,6 +911,30 @@ function TokenListBlock({
   // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
   const tokenListStore = useTokenListContextData().store!;
   const [listStructure] = useListStructureAtom();
+  const readHomeSwapMembers = useCallback(
+    (aggregateKey: string) =>
+      readAggregateSwapMembers(
+        aggregateKey,
+        latestAllNetworksGenerationRef.current,
+      ),
+    [readAggregateSwapMembers],
+  );
+  const homeAggregateSwap = useMemo(
+    () =>
+      enableHomeAggregateSwap
+        ? {
+            readMembers: readHomeSwapMembers,
+            swapNetworks: homeSwapNetworks,
+            beginSelection: beginHomeSwapSelection,
+          }
+        : null,
+    [
+      beginHomeSwapSelection,
+      enableHomeAggregateSwap,
+      homeSwapNetworks,
+      readHomeSwapMembers,
+    ],
+  );
 
   const { result: homeDefaultTokenMap, run: reloadHomeDefaultTokens } =
     usePromiseResult(
@@ -4886,7 +4937,7 @@ function TokenListBlock({
   ]);
 
   const renderContent = useCallback(() => {
-    return (
+    const content = (
       <TokenListView
         tokenItemTestIDPrefix={HomeTestIDs.tokenItemTestIDPrefix}
         nativeTokenStatus={nativeTokenStatus}
@@ -4953,6 +5004,11 @@ function TokenListBlock({
         refreshing={platformEnv.isNative ? nativeRefreshing : undefined}
       />
     );
+    return (
+      <HomeAggregateSwapContext.Provider value={homeAggregateSwap}>
+        {content}
+      </HomeAggregateSwapContext.Provider>
+    );
   }, [
     account?.id,
     accountName,
@@ -4962,6 +5018,7 @@ function TokenListBlock({
     deriveInfo?.labelKey,
     handleOnManageToken,
     handleOnPressToken,
+    homeAggregateSwap,
     homeDefaultTokenMap,
     indexedAccount?.id,
     intl,

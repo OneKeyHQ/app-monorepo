@@ -2,6 +2,7 @@ import type { IAccountToken } from '@onekeyhq/shared/types/token';
 
 import {
   buildTokenActionSwapFromToken,
+  getHomeAggregateSwapOptions,
   getResolvedTokenActionToken,
   isResolvedTokenActionReady,
 } from './TokenActionsView.utils';
@@ -95,6 +96,72 @@ describe('getResolvedTokenActionToken', () => {
         aggregateTokens: [currentToken],
       }),
     ).toBe(currentToken);
+  });
+});
+
+describe('getHomeAggregateSwapOptions', () => {
+  const ethereum = {
+    networkId: 'evm--1',
+    name: 'Ethereum',
+    symbol: 'ETH',
+    supportSingleSwap: true,
+  };
+  const polygon = {
+    networkId: 'evm--137',
+    name: 'Polygon',
+    symbol: 'POL',
+    supportCrossChainSwap: true,
+  };
+  const ethToken = buildAccountToken({
+    $key: 'eth',
+    networkId: ethereum.networkId,
+    accountId: 'eth-account',
+    order: 1,
+  });
+  const polygonToken = buildAccountToken({
+    $key: 'polygon',
+    networkId: polygon.networkId,
+    accountId: 'polygon-account',
+    order: 2,
+  });
+
+  it.each([
+    { balanceParsed: '0', balanceKnown: true },
+    { balanceParsed: undefined, balanceKnown: false },
+  ])(
+    'prefers a funded bridge chain when the same-chain balance is $balanceParsed',
+    ({ balanceParsed, balanceKnown }) => {
+      const options = getHomeAggregateSwapOptions({
+        members: [
+          { token: ethToken, balanceParsed },
+          { token: polygonToken, balanceParsed: '0.000000000000000001' },
+        ],
+        networks: [ethereum, polygon],
+      });
+
+      expect(options.find(({ funded }) => funded)?.token).toBe(polygonToken);
+      expect(options.find(({ network }) => network === ethereum)).toMatchObject(
+        { funded: false, balanceKnown },
+      );
+    },
+  );
+
+  it('preserves same-chain priority and excludes unsupported networks', () => {
+    const unsupported = buildAccountToken({
+      networkId: 'evm--42161',
+      accountId: 'arbitrum-account',
+    });
+    const options = getHomeAggregateSwapOptions({
+      members: [
+        { token: polygonToken, balanceParsed: '22' },
+        { token: unsupported, balanceParsed: '99' },
+        { token: ethToken, balanceParsed: '1' },
+      ],
+      networks: [polygon, ethereum],
+    });
+
+    expect(options.map(({ token }) => token)).toEqual([ethToken, polygonToken]);
+    expect(options.find(({ funded }) => funded)?.token).toBe(ethToken);
   });
 });
 

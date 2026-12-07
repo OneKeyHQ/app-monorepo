@@ -1,5 +1,55 @@
-import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
+import BigNumber from 'bignumber.js';
+
+import { isSwapEntryDisabledToken } from '@onekeyhq/shared/src/utils/swapEntryUtils';
+import { sortTokensByOrder } from '@onekeyhq/shared/src/utils/tokenUtils';
+import type {
+  ISwapNetwork,
+  ISwapToken,
+} from '@onekeyhq/shared/types/swap/types';
 import type { IAccountToken } from '@onekeyhq/shared/types/token';
+
+import type { IHomeAggregateSwapMember } from './TokenListViewContext';
+
+export function getHomeAggregateSwapOptions({
+  members,
+  networks,
+}: {
+  members: IHomeAggregateSwapMember[];
+  networks: ISwapNetwork[];
+}) {
+  const networksById = new Map(
+    networks.map((network) => [network.networkId, network]),
+  );
+  const balances = new Map(
+    members.map(({ token, balanceParsed }) => [token, balanceParsed]),
+  );
+  const tokens = sortTokensByOrder({
+    tokens: members.map(({ token }) => token),
+  });
+  const options = tokens.flatMap((token) => {
+    const network = networksById.get(token.networkId ?? '');
+    if (
+      !token.accountId ||
+      !network ||
+      (!network.supportSingleSwap && !network.supportCrossChainSwap) ||
+      isSwapEntryDisabledToken({
+        contractAddress: token.address,
+        isNative: token.isNative,
+        networkId: network.networkId,
+      })
+    )
+      return [];
+    const balance = new BigNumber(balances.get(token) ?? '');
+    const balanceKnown = balance.isFinite() && !balance.isNegative();
+    return [
+      { token, network, balanceKnown, funded: balanceKnown && balance.gt(0) },
+    ];
+  });
+  return [
+    ...options.filter(({ network }) => network.supportSingleSwap),
+    ...options.filter(({ network }) => !network.supportSingleSwap),
+  ];
+}
 
 export function buildTokenActionSwapFromToken({
   token,

@@ -1,8 +1,15 @@
-import { memo, useCallback, useContext, useEffect, useState } from 'react';
+import {
+  memo,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { Button, XStack } from '@onekeyhq/components';
+import { Button, Toast, XStack } from '@onekeyhq/components';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -23,13 +30,16 @@ import { useAccountData } from '../../hooks/useAccountData';
 import { useUserWalletProfile } from '../../hooks/useUserWalletProfile';
 import { useActiveAccount } from '../../states/jotai/contexts/accountSelector';
 import { useAggregateSubTokenFiat } from '../../states/jotai/contexts/tokenList/cells/useAggregateSubTokenFiatMap';
+import { resolveSwapNetworkAccount } from '../../views/Swap/hooks/useSwapAccount';
 
 import {
   buildTokenActionSwapFromToken,
+  getHomeAggregateSwapOptions,
   getResolvedTokenActionToken,
   isResolvedTokenActionReady,
 } from './TokenActionsView.utils';
 import {
+  HomeAggregateSwapContext,
   TokenSwapHandoffContext,
   useTokenListViewContext,
 } from './TokenListViewContext';
@@ -54,6 +64,10 @@ function TokenActionsView(props: IProps) {
   const { token, nativeActionState, ...rest } = props;
   const intl = useIntl();
   const { activeAccount } = useActiveAccount({ num: 0 });
+  const homeAggregateSwap = useContext(HomeAggregateSwapContext);
+  const isHomeAggregateSwap = Boolean(
+    homeAggregateSwap && token.isAggregateToken,
+  );
   const { tokenListMap: contextTokenListMap, ownedAggregateTokenListMap } =
     useTokenListViewContext();
   // PR-6/PR-7: the legacy `tokenListMapAtom` / `aggregateTokensListMapAtom` are
@@ -68,11 +82,13 @@ function TokenActionsView(props: IProps) {
     activeToken,
     aggregateTokens,
   });
-  const accountDataToken = resolvedActiveToken ?? token;
+  const accountDataToken = isHomeAggregateSwap
+    ? undefined
+    : (resolvedActiveToken ?? token);
 
   const { account, network, deriveType } = useAccountData({
-    accountId: accountDataToken.accountId,
-    networkId: accountDataToken.networkId,
+    accountId: accountDataToken?.accountId,
+    networkId: accountDataToken?.networkId,
   });
   const isTokenActionReady = isResolvedTokenActionReady({
     token,
@@ -102,6 +118,7 @@ function TokenActionsView(props: IProps) {
   });
 
   useEffect(() => {
+    if (isHomeAggregateSwap) return;
     let isStale = false;
     const setActiveAggregateToken = async () => {
       if (!token.isAggregateToken) {
@@ -161,69 +178,185 @@ function TokenActionsView(props: IProps) {
     return () => {
       isStale = true;
     };
-  }, [aggregateTokens, token, tokenListMap]);
+  }, [aggregateTokens, isHomeAggregateSwap, token, tokenListMap]);
 
   const { isSoftwareWalletOnlyUser } = useUserWalletProfile();
   const navigation = useAppNavigation();
   const swapHandoff = useContext(TokenSwapHandoffContext);
 
-  const handleTokenOnSwap = useCallback(() => {
-    if (!resolvedActiveToken || !isTokenActionReady || isSwapEntryDisabled) {
+  const openSwap = useCallback(
+    ({
+      fromToken,
+      fromNetworkId,
+      fromNetworkLogoURI,
+      fromDeriveType,
+    }: {
+      fromToken: IAccountToken;
+      fromNetworkId: string;
+      fromNetworkLogoURI?: string;
+      fromDeriveType?: typeof deriveType;
+    }) => {
+      const importAccountKey =
+        buildSwapSelectedTokensColdStartAccountKey(activeAccount);
+      const importFromToken = buildTokenActionSwapFromToken({
+        token: fromToken,
+        networkId: fromNetworkId,
+        networkLogoURI: fromNetworkLogoURI ?? activeAccount.network?.logoURI,
+      });
+      defaultLogger.wallet.walletActions.actionTrade({
+        walletType: activeAccount?.wallet?.type ?? '',
+        networkId: fromNetworkId,
+        source: 'homeTokenList',
+        tradeType: ESwapTabSwitchType.SWAP,
+        isSoftwareWalletOnlyUser,
+      });
+      const swapParams: ITokenSwapHandoffParams = {
+        importNetworkId: fromNetworkId,
+        importAccountKey,
+        importFromToken,
+        // A merged Bitcoin row carries whichever derive type answered
+        // first, so it must not decide the type Swap uses (or the default).
+        importDeriveType:
+          deriveTypeCollapseUtils.isDeriveTypeCollapseSupportedNetwork({
+            networkId: fromNetworkId,
+          })
+            ? undefined
+            : fromDeriveType,
+        swapTabSwitchType: ESwapTabSwitchType.SWAP,
+        swapSource: ESwapSource.WALLET_HOME_TOKEN_LIST,
+      };
+      if (swapHandoff) {
+        swapHandoff(swapParams);
+        return;
+      }
+      navigation.pushModal(EModalRoutes.SwapModal, {
+        screen: EModalSwapRoutes.SwapMainLand,
+        params: swapParams,
+      });
+    },
+    [activeAccount, isSoftwareWalletOnlyUser, navigation, swapHandoff],
+  );
+
+  const selectingRef = useRef(false);
+  const [isSelecting, setIsSelecting] = useState(false);
+  const handleHomeAggregateSwap = useCallback(async () => {
+    if (!homeAggregateSwap || selectingRef.current) return;
+    const isCurrent = homeAggregateSwap.beginSelection();
+    if (!isCurrent()) return;
+    const { swapNetworks, readMembers } = homeAggregateSwap;
+    const members = readMembers(token.$key);
+    if (!swapNetworks || !members.length) {
+      Toast.message({
+        title: intl.formatMessage({ id: ETranslations.global_updating }),
+      });
       return;
     }
 
-    const importAccountKey =
-      buildSwapSelectedTokensColdStartAccountKey(activeAccount);
-    const importFromToken = buildTokenActionSwapFromToken({
-      token: { ...resolvedActiveToken, balanceMultiplier },
-      networkId,
-      networkLogoURI: network?.logoURI ?? activeAccount?.network?.logoURI,
-    });
-    defaultLogger.wallet.walletActions.actionTrade({
-      walletType: activeAccount?.wallet?.type ?? '',
-      networkId,
-      source: 'homeTokenList',
-      tradeType: ESwapTabSwitchType.SWAP,
-      isSoftwareWalletOnlyUser,
-    });
-    const swapParams: ITokenSwapHandoffParams = {
-      importNetworkId: networkId,
-      importAccountKey,
-      importFromToken,
-      // A merged Bitcoin row carries whichever derive type answered
-      // first, so it must not decide the type Swap uses (or the default).
-      importDeriveType:
-        deriveTypeCollapseUtils.isDeriveTypeCollapseSupportedNetwork({
-          networkId,
-        })
-          ? undefined
-          : deriveType,
-      swapTabSwitchType: ESwapTabSwitchType.SWAP,
-      swapSource: ESwapSource.WALLET_HOME_TOKEN_LIST,
-    };
-    if (swapHandoff) {
-      swapHandoff(swapParams);
+    const readOptions = () =>
+      getHomeAggregateSwapOptions({
+        members: readMembers(token.$key),
+        networks: swapNetworks,
+      });
+    const options = readOptions();
+    if (!options.length) {
+      Toast.message({
+        title: intl.formatMessage({
+          id: ETranslations.trading_unavailable__action,
+        }),
+      });
       return;
     }
-    navigation.pushModal(EModalRoutes.SwapModal, {
-      screen: EModalSwapRoutes.SwapMainLand,
-      params: swapParams,
+    const fundedOptions = options.filter(({ funded }) => funded);
+    if (!fundedOptions.length) {
+      Toast.message({
+        title: intl.formatMessage({
+          id: options.every(({ balanceKnown }) => balanceKnown)
+            ? ETranslations.swap_page_button_insufficient_balance
+            : ETranslations.global_updating,
+        }),
+      });
+      return;
+    }
+    const resolveAccount = (targetNetwork: string) =>
+      resolveSwapNetworkAccount({
+        accountId: activeAccount.account?.id,
+        indexedAccountId: activeAccount.indexedAccount?.id,
+        dbAccount: activeAccount.dbAccount,
+        networkId: targetNetwork,
+      })
+        .then((result) => result.account)
+        .catch(() => undefined);
+
+    selectingRef.current = true;
+    setIsSelecting(true);
+    try {
+      for (const option of fundedOptions) {
+        if (!isCurrent()) return;
+        const targetNetwork = option.network.networkId;
+        const targetAccount = await resolveAccount(targetNetwork);
+        if (!isCurrent()) return;
+        if (targetAccount && targetAccount.id === option.token.accountId) {
+          const latest = readOptions().find(
+            ({ token: member, funded }) =>
+              funded &&
+              member.networkId === targetNetwork &&
+              member.$key === option.token.$key &&
+              member.accountId === targetAccount.id,
+          );
+          if (latest) {
+            openSwap({
+              fromToken: latest.token,
+              fromNetworkId: targetNetwork,
+              fromNetworkLogoURI: option.network.logoURI,
+            });
+            return;
+          }
+        }
+      }
+
+      if (!isCurrent()) return;
+      Toast.message({
+        title: intl.formatMessage({
+          id: ETranslations.trading_unavailable__action,
+        }),
+      });
+    } finally {
+      selectingRef.current = false;
+      setIsSelecting(false);
+    }
+  }, [activeAccount, homeAggregateSwap, intl, openSwap, token.$key]);
+
+  const handleTokenOnSwap = useCallback(() => {
+    if (isHomeAggregateSwap) {
+      void handleHomeAggregateSwap();
+      return;
+    }
+    if (!resolvedActiveToken || !isTokenActionReady || isSwapEntryDisabled)
+      return;
+    homeAggregateSwap?.beginSelection();
+    openSwap({
+      fromToken: { ...resolvedActiveToken, balanceMultiplier },
+      fromNetworkId: networkId,
+      fromNetworkLogoURI: network?.logoURI,
+      fromDeriveType: deriveType,
     });
   }, [
-    activeAccount,
     balanceMultiplier,
-    isSoftwareWalletOnlyUser,
-    swapHandoff,
-    navigation,
     network,
     deriveType,
+    handleHomeAggregateSwap,
+    homeAggregateSwap,
+    isHomeAggregateSwap,
     isTokenActionReady,
     isSwapEntryDisabled,
     networkId,
+    openSwap,
     resolvedActiveToken,
   ]);
 
-  const swapDisabled = !isTokenActionReady || isSwapEntryDisabled;
+  const swapDisabled = isHomeAggregateSwap
+    ? !activeAccount.ready || isSelecting
+    : !isTokenActionReady || isSwapEntryDisabled;
   useEffect(() => {
     nativeActionState?.({
       disabled: swapDisabled,
@@ -248,6 +381,7 @@ function TokenActionsView(props: IProps) {
         cursor="pointer"
         onPress={handleTokenOnSwap}
         disabled={swapDisabled}
+        loading={isSelecting}
       >
         {intl.formatMessage({ id: ETranslations.global_swap })}
       </Button>
