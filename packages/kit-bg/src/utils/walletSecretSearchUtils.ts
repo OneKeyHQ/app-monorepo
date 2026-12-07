@@ -21,9 +21,10 @@ const MNEMONIC_WORD_SHAPE = /^[a-z]{3,8}$/;
 const KEY_SEPARATORS = /[\s,;"'`()[\]{}<>]+/;
 
 // The formats below are the ones the import flow reads a private key in
-// (networkDetectUtils), kept to those no public value can take. An unpadded
-// Starknet key (0x and fewer than 64 hex) is left out for that reason: an
-// unpadded address has the same form.
+// (networkDetectUtils), kept to those no public value can take. Two are left
+// out for that reason: an unpadded Starknet key (0x and fewer than 64 hex),
+// the form of an unpadded address, and an XRP Ledger key (00 and 64 hex), the
+// form of a Cardano asset unit with a 5-byte name.
 
 // BTC-family extended private keys: xprv, yprv, zprv, the testnet tprv, uprv,
 // vprv, and the Litecoin (Ltpv, Mtpv) and Dogecoin (dgpv) ones. The public
@@ -33,14 +34,12 @@ const EXTENDED_PRIVATE_KEY =
 // A Cardano extended private key: Bech32 with the prefix xprv. The public
 // forms start with xpub1 or addr1.
 const CARDANO_EXTENDED_PRIVATE_KEY = /^xprv1[0-9a-z]{150,}$/;
-// An XRP Ledger private key as wallets export it: 00, then the 32-byte key in
-// hex. A public key of that length starts with 02, 03 or ED.
-const XRP_PRIVATE_KEY = /^00[0-9a-f]{64}$/i;
 // A Stellar secret seed: 56 base32 characters starting with S. An account id
 // starts with G, a contract id with C.
 const STELLAR_SECRET_SEED = /^S[A-Z2-7]{55}$/;
-// The hex of a small JSON object, the form of a Filecoin key (below).
-const HEX_OF_SMALL_JSON = /^(?:0x)?(?:[0-9a-f]{2}){75,200}$/i;
+// The hex of a small JSON object, the form of a Filecoin key (below). The
+// shortest holds an empty PrivateKey field, 17 bytes.
+const HEX_OF_SMALL_JSON = /^(?:0x)?(?:[0-9a-f]{2}){17,400}$/i;
 const BASE58_OF_64_BYTES_SHAPE = /^[1-9A-HJ-NP-Za-km-z]{64,88}$/;
 // An Aptos private key in the AIP-80 form, as wallets export it: the curve
 // name, `-priv-`, then the 32-byte key in hex.
@@ -90,7 +89,6 @@ function isPrivateKey(text: string, allowHex64: boolean): boolean {
     EXTENDED_PRIVATE_KEY.test(text) ||
     CARDANO_EXTENDED_PRIVATE_KEY.test(text) ||
     AIP80_PRIVATE_KEY.test(text) ||
-    XRP_PRIVATE_KEY.test(text) ||
     STELLAR_SECRET_SEED.test(text) ||
     isBase58Of64Bytes(text) ||
     isFilecoinExportedKey(text)
@@ -167,9 +165,9 @@ function containsMnemonic(input: string): boolean {
 /**
  * Whether search text holds a wallet credential: a valid recovery phrase, or a
  * private key in a format `checkPrivateKey` knows or in one of the export
- * formats above (extended private keys, Solana, NEAR, Aptos AIP-80, XRP,
- * Stellar, Filecoin, Algorand). A search request must not carry such text to a
- * server, and the text must never be logged.
+ * formats above (extended private keys, Solana, NEAR, Aptos AIP-80, Stellar,
+ * Filecoin, Algorand). A search request must not carry such text to a server,
+ * and the text must never be logged.
  *
  * 32-byte hex is also a public format (an Aptos or Starknet address, a NEAR
  * implicit account, a transaction hash), and nothing tells the two apart, so

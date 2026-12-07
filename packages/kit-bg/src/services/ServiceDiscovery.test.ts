@@ -298,6 +298,13 @@ describe('ServiceDiscovery', () => {
 const TEST_MNEMONIC =
   'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 const TEST_HEX_KEY = `0x${'0'.repeat(63)}1`;
+// That key as a Filecoin BLS export, the shortest one: hex of 74 bytes of JSON.
+const TEST_FILECOIN_BLS_KEY = Buffer.from(
+  JSON.stringify({
+    Type: 'bls',
+    PrivateKey: Buffer.from(TEST_HEX_KEY.slice(2), 'hex').toString('base64'),
+  }),
+).toString('hex');
 
 describe('ServiceDiscovery dApp search', () => {
   const searchDApp = (keyword: string, getClient: jest.Mock) =>
@@ -309,6 +316,7 @@ describe('ServiceDiscovery dApp search', () => {
   it.each([
     ['recovery phrase', TEST_MNEMONIC],
     ['private key', TEST_HEX_KEY],
+    ['Filecoin exported BLS key', TEST_FILECOIN_BLS_KEY],
   ])('does not send a %s', async (_, keyword) => {
     const getClient = jest.fn();
     await expect(searchDApp(keyword, getClient)).resolves.toEqual([]);

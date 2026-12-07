@@ -27,12 +27,15 @@ const AIP80_SECP256K1_KEY = `secp256k1-priv-${HEX_KEY_0X}`;
 // Formats checked by their form alone are built from filler characters.
 const CARDANO_XPRV = `xprv1${'q'.repeat(160)}`;
 const STELLAR_SEED = `S${'A'.repeat(55)}`;
-const XRP_KEY = `00${HEX_KEY}`;
 // A Filecoin key as Lotus exports it: hex of a JSON object.
 const hexOfJson = (value: object) =>
   Buffer.from(JSON.stringify(value)).toString('hex');
 const FILECOIN_KEY = hexOfJson({
   Type: 'secp256k1',
+  PrivateKey: Buffer.from(HEX_KEY, 'hex').toString('base64'),
+});
+const FILECOIN_BLS_KEY = hexOfJson({
+  Type: 'bls',
   PrivateKey: Buffer.from(HEX_KEY, 'hex').toString('base64'),
 });
 // The Algorand phrase of the all-zero key, a published test vector.
@@ -112,14 +115,13 @@ describe('isWalletSecretSearchInput', () => {
     ]),
     ['Cardano extended private key', CARDANO_XPRV],
     ['Cardano extended private key after a label', `xprv: ${CARDANO_XPRV}`],
-    ['XRP private key', XRP_KEY],
-    ['XRP private key with hex letters', `00${'AB'.repeat(32)}`],
-    ['XRP private key in an env line', `XRP_SECRET=${XRP_KEY}`],
     ['Stellar secret seed', STELLAR_SEED],
     ['Stellar secret seed in quotes', `"${STELLAR_SEED}"`],
     ['Filecoin exported key', FILECOIN_KEY],
     ['Filecoin exported key with 0x', `0x${FILECOIN_KEY}`],
     ['Filecoin exported key in upper case', FILECOIN_KEY.toUpperCase()],
+    // The shortest export: a BLS key, 74 bytes of JSON.
+    ['Filecoin exported BLS key', FILECOIN_BLS_KEY],
     ['hex key with an upper-case 0X', `0X${HEX_KEY}`],
     ['AIP-80 key with an upper-case 0X', `ed25519-priv-0X${HEX_KEY}`],
     ['Solana exported key', SOLANA_KEY],
@@ -173,11 +175,16 @@ describe('isWalletSecretSearchInput', () => {
     ['a Cardano extended public key', `xpub1${'q'.repeat(160)}`],
     ['a Cardano extended private key cut short', CARDANO_XPRV.slice(0, 100)],
     ['a Cardano address', `addr1${'q'.repeat(98)}`],
-    // 33 bytes in hex are a public key when they start with 02, 03 or ED.
+    // 33 bytes in hex are a public value: a public key (02, 03 or ED first),
+    // or a Cardano asset unit of a 28-byte policy id and a 5-byte name, which
+    // can start with 00 as an XRP Ledger key does.
     ['a compressed public key', `02${HEX_KEY}`],
     ['another compressed public key', `03${'AB'.repeat(32)}`],
     ['an XRP Ledger ed25519 public key', `ED${'AB'.repeat(32)}`],
-    ['an XRP private key cut short', XRP_KEY.slice(0, 65)],
+    [
+      'a Cardano asset unit that starts with 00',
+      `00${'ab'.repeat(27)}${Buffer.from('HOSKY').toString('hex')}`,
+    ],
     ['a Stellar account id', `G${'A'.repeat(55)}`],
     ['a Stellar contract id', `C${'A'.repeat(55)}`],
     ['a Stellar secret seed cut short', STELLAR_SEED.slice(0, 55)],
@@ -255,9 +262,9 @@ describe('isWalletSecretSearchInput', () => {
       ['Aptos AIP-80 key', AIP80_ED25519_KEY],
       ['Aptos AIP-80 secp256k1 key', AIP80_SECP256K1_KEY],
       ['Cardano extended private key', CARDANO_XPRV],
-      ['XRP private key', XRP_KEY],
       ['Stellar secret seed', STELLAR_SEED],
       ['Filecoin exported key', FILECOIN_KEY],
+      ['Filecoin exported BLS key', FILECOIN_BLS_KEY],
       ['Algorand phrase', ALGORAND_PHRASE],
       ['WIF key next to a hex string', `${HEX_KEY_0X} ${WIF_UNCOMPRESSED}`],
     ])('still withholds a %s', (_, input) => {
