@@ -2511,6 +2511,9 @@ class ServiceAccount extends ServiceBase {
           nextAccountId,
         }),
     });
+    await this.backgroundApi.serviceDappSide.clearExternalAccountsDisconnected({
+      accountIds: accounts.map((item) => item.id),
+    });
     appEventBus.emit(EAppEventBusNames.AccountUpdate, undefined);
 
     if (notSupportedNetworkIds && notSupportedNetworkIds?.length > 0) {
@@ -5781,6 +5784,7 @@ class ServiceAccount extends ServiceBase {
     ) {
       await this.backgroundApi.serviceDappSide.disconnectExternalWallet({
         account,
+        skipRemoveAccount: true,
       });
     }
 
