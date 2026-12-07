@@ -34,12 +34,19 @@ export type ITotpQrParseErrorCode =
   | 'unsupported_entry'
   | 'empty_accounts';
 
+export type ITotpQrBatchMeta = {
+  batchId: number;
+  batchSize: number;
+  batchIndex: number;
+};
+
 export type ITotpQrParseResult =
   | {
       ok: true;
       source: 'google_migration' | 'otpauth_totp';
       sourceLabel: string;
       accounts: IParsedTotpAccount[];
+      batch?: ITotpQrBatchMeta;
     }
   | {
       ok: false;
@@ -51,6 +58,7 @@ export type IExportQrBudgetEstimate = {
   byteLength: number;
   maxBytes: number;
   exceedsLimit: boolean;
+  estimatedQrCount: number;
 };
 
 export const TOTP_DEFAULT_MAX_ACCOUNTS = 50;
@@ -571,6 +579,7 @@ function parseGoogleMigrationUri(uri: string): ITotpQrParseResult {
   const rawEntries: Uint8Array[] = [];
   let batchSize = 1;
   let batchIndex = 0;
+  let batchId = 0;
 
   try {
     while (!reader.eof) {
@@ -602,7 +611,7 @@ function parseGoogleMigrationUri(uri: string): ITotpQrParseResult {
         case 5:
           if (wireType !== 0)
             throw new OneKeyLocalError('Invalid batch_id wire type');
-          reader.readVarint();
+          batchId = reader.readVarint();
           break;
         default:
           reader.skipField(wireType);
@@ -621,14 +630,19 @@ function parseGoogleMigrationUri(uri: string): ITotpQrParseResult {
 
   wipeUint8Array(payloadBytes);
 
-  // OK-68373: Multi-QR split batches are not supported; reject entire batch cleanly.
-  if (batchSize > 1 || batchIndex > 0) {
+  if (
+    !Number.isInteger(batchSize) ||
+    batchSize < 1 ||
+    batchSize > TOTP_DEFAULT_MAX_ACCOUNTS ||
+    !Number.isInteger(batchIndex) ||
+    batchIndex < 0 ||
+    batchIndex >= batchSize
+  ) {
     rawEntries.forEach(wipeUint8Array);
     return {
       ok: false,
-      code: 'split_batch_unsupported',
-      message:
-        'Split multi-QR migration codes are not supported. Export fewer accounts into a single QR code and rescan.',
+      code: 'invalid_format',
+      message: 'Invalid multi-QR migration batch metadata.',
     };
   }
 
@@ -659,6 +673,11 @@ function parseGoogleMigrationUri(uri: string): ITotpQrParseResult {
     source: 'google_migration',
     sourceLabel: 'Google Authenticator',
     accounts,
+    batch: {
+      batchId,
+      batchSize,
+      batchIndex,
+    },
   };
 }
 
@@ -889,12 +908,12 @@ function encodeOtpParameter(item: {
 }
 
 /**
- * Encodes selected exported TOTP accounts into a single static Google Authenticator compatible
- * `otpauth-migration://offline?data=...` URI (batch_size=1, batch_index=0).
+ * Encodes selected exported TOTP accounts into a Google Authenticator compatible
+ * `otpauth-migration://offline?data=...` URI (supports both single-QR and multi-QR shards).
  */
 export function encodeGoogleAuthenticatorMigrationUri(
   accounts: ITotpExportSecretPayload[],
-  options?: { batchId?: number },
+  options?: { batchId?: number; batchSize?: number; batchIndex?: number },
 ): string {
   if (!Array.isArray(accounts) || accounts.length === 0) {
     throw new OneKeyLocalError(
@@ -925,9 +944,19 @@ export function encodeGoogleAuthenticatorMigrationUri(
     }
   }
 
+  const batchSize =
+    typeof options?.batchSize === 'number' && options.batchSize >= 1
+      ? Math.floor(options.batchSize)
+      : 1;
+  const batchIndex =
+    typeof options?.batchIndex === 'number' &&
+    options.batchIndex >= 0 &&
+    options.batchIndex < batchSize
+      ? Math.floor(options.batchIndex)
+      : 0;
   writeVarintField(payloadOut, 2, 1); // version = 1
-  writeVarintField(payloadOut, 3, 1); // batch_size = 1 (single static QR)
-  writeVarintField(payloadOut, 4, 0); // batch_index = 0
+  writeVarintField(payloadOut, 3, batchSize);
+  writeVarintField(payloadOut, 4, batchIndex);
   const batchId =
     typeof options?.batchId === 'number'
       ? options.batchId >>> 0
@@ -947,13 +976,67 @@ export function encodeGoogleAuthenticatorMigrationUri(
   }
 }
 
+/**
+ * Encodes any number of exported TOTP accounts into 1..N Google Authenticator migration
+ * QR URIs sharing one batch_id so every QR stays within scannable single-QR byte density.
+ */
+export function encodeGoogleAuthenticatorMigrationUris(
+  accounts: ITotpExportSecretPayload[],
+  options?: { batchId?: number; maxBytes?: number },
+): string[] {
+  if (!Array.isArray(accounts) || accounts.length === 0) {
+    throw new OneKeyLocalError(
+      'At least one TOTP account is required to encode a migration QR code.',
+    );
+  }
+
+  const maxBytes = options?.maxBytes ?? MAX_EXPORT_QR_URI_BYTES;
+  const batchId =
+    typeof options?.batchId === 'number'
+      ? options.batchId >>> 0
+      : Math.floor(Math.random() * 0x7f_ff_ff_ff);
+
+  const chunks: ITotpExportSecretPayload[][] = [];
+  let current: ITotpExportSecretPayload[] = [];
+
+  for (const item of accounts) {
+    const candidate = [...current, item];
+    const candidateUri = encodeGoogleAuthenticatorMigrationUri(candidate, {
+      batchId,
+      batchSize: Math.max(2, chunks.length + 1),
+      batchIndex: chunks.length,
+    });
+    if (
+      current.length > 0 &&
+      measureExportQrUriBytes(candidateUri) > maxBytes
+    ) {
+      chunks.push(current);
+      current = [item];
+    } else {
+      current = candidate;
+    }
+  }
+  if (current.length > 0) {
+    chunks.push(current);
+  }
+
+  const totalShards = chunks.length;
+  return chunks.map((chunk, idx) =>
+    encodeGoogleAuthenticatorMigrationUri(chunk, {
+      batchId,
+      batchSize: totalShards,
+      batchIndex: idx,
+    }),
+  );
+}
+
 export function measureExportQrUriBytes(uri: string): number {
   return Buffer.byteLength(uri, 'utf8');
 }
 
 /**
- * Estimates whether the selected metadata entries will fit inside a single static migration QR code
- * before requesting secrets from the hardware device.
+ * Estimates total serialized byte length and how many static migration QR codes
+ * will be needed for the selected metadata entries.
  */
 export function estimateExportQrBudget(
   accounts: Array<{
@@ -965,12 +1048,17 @@ export function estimateExportQrBudget(
   maxBytes = MAX_EXPORT_QR_URI_BYTES,
 ): IExportQrBudgetEstimate {
   if (accounts.length === 0) {
-    return { byteLength: 0, maxBytes, exceedsLimit: false };
+    return {
+      byteLength: 0,
+      maxBytes,
+      exceedsLimit: false,
+      estimatedQrCount: 0,
+    };
   }
   // Use a conservative 32-byte placeholder secret (256-bit, covers SHA1/SHA256 keys) for upper-bound sizing.
   const placeholderSecretHex = '00'.repeat(32);
-  const sampleUri = encodeGoogleAuthenticatorMigrationUri(
-    accounts.map((item, idx) => ({
+  const sampleAccounts: ITotpExportSecretPayload[] = accounts.map(
+    (item, idx) => ({
       recordId: idx,
       issuer: item.issuer,
       account: item.account,
@@ -978,13 +1066,23 @@ export function estimateExportQrBudget(
       algorithm: item.algorithm ?? 'SHA1',
       digits: item.digits ?? 6,
       period: TOTP_DEFAULT_PERIOD,
-    })),
-    { batchId: 123_456_789 },
+    }),
   );
+  const sampleUri = encodeGoogleAuthenticatorMigrationUri(sampleAccounts, {
+    batchId: 123_456_789,
+  });
   const byteLength = Buffer.byteLength(sampleUri, 'utf8');
+  const exceedsLimit = byteLength > maxBytes;
+  const estimatedQrCount = exceedsLimit
+    ? encodeGoogleAuthenticatorMigrationUris(sampleAccounts, {
+        batchId: 123_456_789,
+        maxBytes,
+      }).length
+    : 1;
   return {
     byteLength,
     maxBytes,
-    exceedsLimit: byteLength > maxBytes,
+    exceedsLimit,
+    estimatedQrCount,
   };
 }

@@ -6,7 +6,9 @@ import {
   bytesToHex,
   decodeBase32,
   encodeGoogleAuthenticatorMigrationUri,
+  encodeGoogleAuthenticatorMigrationUris,
   estimateExportQrBudget,
+  measureExportQrUriBytes,
   parseTotpMigrationQr,
   wipeParsedTotpAccounts,
 } from './totpMigrationUtils';
@@ -157,21 +159,64 @@ describe('totpMigrationUtils', () => {
     }
   });
 
-  it('rejects split multi-QR Google migration batches cleanly', () => {
-    const splitUri = buildMultiBatchGoogleMigrationUri(2, 0);
+  it('parses and encodes multi-QR Google migration batches with shared batchId and ordered shards', () => {
+    const splitUri = buildMultiBatchGoogleMigrationUri(2, 1);
     const parsed = parseTotpMigrationQr(splitUri);
-    expect(parsed).toMatchObject({
-      ok: false,
-      code: 'split_batch_unsupported',
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.batch).toEqual({
+        batchId: 42,
+        batchSize: 2,
+        batchIndex: 1,
+      });
+      expect(parsed.accounts).toHaveLength(1);
+    }
+
+    // Encode 25 long-named accounts into multiple scannable QR shards
+    const manyAccounts = Array.from({ length: 25 }, (_, i) => ({
+      recordId: i,
+      issuer: `EnterpriseServiceProvider-${i}`,
+      account: `very.long.user.email.address.${i}@corp.example.com`,
+      secretHex: '48656c6c6f21deadbeef00112233445566778899',
+      algorithm: 'SHA1' as const,
+      digits: 6 as const,
+      period: 30,
+    }));
+    const uris = encodeGoogleAuthenticatorMigrationUris(manyAccounts, {
+      batchId: 9001,
     });
+    expect(uris.length).toBeGreaterThan(1);
+
+    const reassembled: Array<{ issuer: string; account: string }> = [];
+    uris.forEach((uri, idx) => {
+      expect(measureExportQrUriBytes(uri)).toBeLessThanOrEqual(
+        MAX_EXPORT_QR_URI_BYTES,
+      );
+      const shard = parseTotpMigrationQr(uri);
+      expect(shard.ok).toBe(true);
+      if (shard.ok) {
+        expect(shard.batch).toEqual({
+          batchId: 9001,
+          batchSize: uris.length,
+          batchIndex: idx,
+        });
+        for (const acc of shard.accounts) {
+          reassembled.push({ issuer: acc.issuer, account: acc.account });
+        }
+      }
+    });
+    expect(reassembled).toHaveLength(25);
+    expect(reassembled[0].issuer).toBe('EnterpriseServiceProvider-0');
+    expect(reassembled[24].issuer).toBe('EnterpriseServiceProvider-24');
   });
 
-  it('estimates single static QR capacity budget accurately', () => {
+  it('estimates multi-QR shard count accurately', () => {
     const small = estimateExportQrBudget([
       { issuer: 'Google', account: 'a@example.com' },
       { issuer: 'GitHub', account: 'dev' },
     ]);
     expect(small.exceedsLimit).toBe(false);
+    expect(small.estimatedQrCount).toBe(1);
     expect(small.byteLength).toBeGreaterThan(0);
 
     const oversized = estimateExportQrBudget(
@@ -182,6 +227,7 @@ describe('totpMigrationUtils', () => {
     );
     expect(oversized.maxBytes).toBe(MAX_EXPORT_QR_URI_BYTES);
     expect(oversized.exceedsLimit).toBe(true);
+    expect(oversized.estimatedQrCount).toBeGreaterThan(1);
   });
 
   it('rejects non-30s custom periods when encoding Google Authenticator migration QR', () => {

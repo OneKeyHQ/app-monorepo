@@ -136,10 +136,15 @@ export type IHardwareTotpSdkBridge = {
   ) => ISdkResponse<IDeviceTimeGetResult>;
 };
 
+export type ITotpHardwareCallMode =
+  | 'interactive'
+  | 'interactive_no_ble_dialog'
+  | 'background_silent';
+
 export type ITotpServiceHost = {
   resolveSdkForConnectId: (params: {
     connectId: string;
-    silent: boolean;
+    callMode: ITotpHardwareCallMode;
   }) => Promise<{
     compatibleConnectId: string;
     sdk: IHardwareTotpSdkBridge;
@@ -148,30 +153,94 @@ export type ITotpServiceHost = {
     fn: () => ISdkResponse<T>,
     options?: { silentMode?: boolean },
   ) => Promise<T>;
+  runOperation?: <T>(
+    params: {
+      connectId: string;
+      callMode: ITotpHardwareCallMode;
+      debugMethodName: string;
+    },
+    operation: () => Promise<T>,
+  ) => Promise<T>;
+  isDeviceUnlocked?: (params: {
+    compatibleConnectId: string;
+    callMode: ITotpHardwareCallMode;
+  }) => Promise<boolean | undefined>;
 };
 
 export class ServiceHardwareTotpManager {
   constructor(private readonly host: ITotpServiceHost) {}
 
+  private runWithHostLease<T>(
+    params: {
+      connectId: string;
+      callMode: ITotpHardwareCallMode;
+      debugMethodName: string;
+    },
+    operation: () => Promise<T>,
+  ): Promise<T> {
+    if (typeof this.host.runOperation === 'function') {
+      return this.host.runOperation(params, operation);
+    }
+    return operation();
+  }
+
   async getTotpStatus({
     connectId,
-    timeoutMs = TOTP_SILENT_TIMEOUT_MS,
+    timeoutMs,
+    interactive = false,
   }: {
     connectId: string;
     timeoutMs?: number;
+    interactive?: boolean;
   }): Promise<ITotpDeviceStatus> {
+    const callMode: ITotpHardwareCallMode = interactive
+      ? 'interactive'
+      : 'interactive_no_ble_dialog';
+    const effectiveTimeout =
+      timeoutMs ??
+      (interactive ? TOTP_DEFAULT_CONFIRM_TIMEOUT_MS : TOTP_SILENT_TIMEOUT_MS);
     try {
-      const { compatibleConnectId, sdk } =
-        await this.host.resolveSdkForConnectId({ connectId, silent: true });
-      if (typeof sdk.deviceTotpGetStatus !== 'function') {
-        throw new HardwareTotpError({
-          kind: 'unsupported',
-          message: 'Hardware SDK does not support deviceTotpGetStatus.',
-        });
-      }
-      return await this.host.convertHardwareResponse(
-        () => sdk.deviceTotpGetStatus!(compatibleConnectId, { timeoutMs }),
-        { silentMode: true },
+      return await this.runWithHostLease(
+        {
+          connectId,
+          callMode,
+          debugMethodName: 'serviceHardware.getDeviceTotpStatus',
+        },
+        async () => {
+          const { compatibleConnectId, sdk } =
+            await this.host.resolveSdkForConnectId({ connectId, callMode });
+          if (typeof sdk.deviceTotpGetStatus !== 'function') {
+            throw new HardwareTotpError({
+              kind: 'unsupported',
+              message: 'Hardware SDK does not support deviceTotpGetStatus.',
+            });
+          }
+          // Non-interactive mount probes check live runtime unlock state first so
+          // opening the Authenticator page does not ambush a locked device with a PIN dialog.
+          if (
+            !interactive &&
+            typeof this.host.isDeviceUnlocked === 'function'
+          ) {
+            const unlocked = await this.host.isDeviceUnlocked({
+              compatibleConnectId,
+              callMode,
+            });
+            if (unlocked === false) {
+              throw new HardwareTotpError({
+                kind: 'device_locked',
+                subcode: TOTP_ERROR_SUBCODE.DeviceLocked,
+                message: 'Device is locked.',
+              });
+            }
+          }
+          return this.host.convertHardwareResponse(
+            () =>
+              sdk.deviceTotpGetStatus!(compatibleConnectId, {
+                timeoutMs: effectiveTimeout,
+              }),
+            { silentMode: !interactive },
+          );
+        },
       );
     } catch (error) {
       throw new HardwareTotpError(classifyTotpHardwareError(error));
@@ -188,18 +257,25 @@ export class ServiceHardwareTotpManager {
     timeoutMs?: number;
   }): Promise<ITotpImportResult> {
     try {
-      const { compatibleConnectId, sdk } =
-        await this.host.resolveSdkForConnectId({ connectId, silent: false });
-      if (typeof sdk.deviceTotpImport !== 'function') {
-        throw new HardwareTotpError({
-          kind: 'unsupported',
-          message: 'Hardware SDK does not support deviceTotpImport.',
-        });
-      }
-      return await this.host.convertHardwareResponse(() =>
-        sdk.deviceTotpImport!(compatibleConnectId, {
-          timeoutMs,
-          accounts: accounts.map((item) => ({
+      return await this.runWithHostLease(
+        {
+          connectId,
+          callMode: 'interactive',
+          debugMethodName: 'serviceHardware.importDeviceTotpAccounts',
+        },
+        async () => {
+          const { compatibleConnectId, sdk } =
+            await this.host.resolveSdkForConnectId({
+              connectId,
+              callMode: 'interactive',
+            });
+          if (typeof sdk.deviceTotpImport !== 'function') {
+            throw new HardwareTotpError({
+              kind: 'unsupported',
+              message: 'Hardware SDK does not support deviceTotpImport.',
+            });
+          }
+          const sdkAccounts = accounts.map((item) => ({
             issuer: item.issuer,
             // firmware-pro2 TotpRecord.account is required (1..128 bytes); fall back to issuer if needed.
             account: item.account || item.issuer,
@@ -207,8 +283,21 @@ export class ServiceHardwareTotpManager {
             algorithm: item.algorithm,
             digits: item.digits,
             period: item.period,
-          })),
-        }),
+          }));
+          try {
+            return await this.host.convertHardwareResponse(() =>
+              sdk.deviceTotpImport!(compatibleConnectId, {
+                timeoutMs,
+                accounts: sdkAccounts,
+              }),
+            );
+          } finally {
+            for (const item of sdkAccounts) {
+              item.secret = '';
+            }
+            sdkAccounts.length = 0;
+          }
+        },
       );
     } catch (error) {
       throw new HardwareTotpError(classifyTotpHardwareError(error));
@@ -223,16 +312,28 @@ export class ServiceHardwareTotpManager {
     timeoutMs?: number;
   }): Promise<ITotpExportResult> {
     try {
-      const { compatibleConnectId, sdk } =
-        await this.host.resolveSdkForConnectId({ connectId, silent: false });
-      if (typeof sdk.deviceTotpExport !== 'function') {
-        throw new HardwareTotpError({
-          kind: 'unsupported',
-          message: 'Hardware SDK does not support deviceTotpExport.',
-        });
-      }
-      return await this.host.convertHardwareResponse(() =>
-        sdk.deviceTotpExport!(compatibleConnectId, { timeoutMs }),
+      return await this.runWithHostLease(
+        {
+          connectId,
+          callMode: 'interactive',
+          debugMethodName: 'serviceHardware.exportDeviceTotpAccounts',
+        },
+        async () => {
+          const { compatibleConnectId, sdk } =
+            await this.host.resolveSdkForConnectId({
+              connectId,
+              callMode: 'interactive',
+            });
+          if (typeof sdk.deviceTotpExport !== 'function') {
+            throw new HardwareTotpError({
+              kind: 'unsupported',
+              message: 'Hardware SDK does not support deviceTotpExport.',
+            });
+          }
+          return this.host.convertHardwareResponse(() =>
+            sdk.deviceTotpExport!(compatibleConnectId, { timeoutMs }),
+          );
+        },
       );
     } catch (error) {
       throw new HardwareTotpError(classifyTotpHardwareError(error));
@@ -253,29 +354,41 @@ export class ServiceHardwareTotpManager {
     timeoutMs?: number;
   }): Promise<IDeviceTimeSyncResult> {
     const isSilent = mode === 'background_silent';
+    const callMode: ITotpHardwareCallMode = isSilent
+      ? 'background_silent'
+      : 'interactive';
     const effectiveTimeout =
       timeoutMs ??
       (isSilent ? TOTP_SILENT_TIMEOUT_MS : TOTP_DEFAULT_CONFIRM_TIMEOUT_MS);
     const resolvedUnixSecond =
       unixSecond ?? unixTimestamp ?? Math.floor(Date.now() / 1000);
     try {
-      const { compatibleConnectId, sdk } =
-        await this.host.resolveSdkForConnectId({ connectId, silent: isSilent });
-      if (typeof sdk.deviceTimeSync !== 'function') {
-        throw new HardwareTotpError({
-          kind: 'unsupported',
-          message: 'Hardware SDK does not support deviceTimeSync.',
-        });
-      }
-      return await this.host.convertHardwareResponse(
-        () =>
-          sdk.deviceTimeSync!(compatibleConnectId, {
-            unixSecond: resolvedUnixSecond,
-            unixTimestamp: resolvedUnixSecond,
-            mode,
-            timeoutMs: effectiveTimeout,
-          }),
-        { silentMode: isSilent },
+      return await this.runWithHostLease(
+        {
+          connectId,
+          callMode,
+          debugMethodName: 'serviceHardware.syncDeviceTime',
+        },
+        async () => {
+          const { compatibleConnectId, sdk } =
+            await this.host.resolveSdkForConnectId({ connectId, callMode });
+          if (typeof sdk.deviceTimeSync !== 'function') {
+            throw new HardwareTotpError({
+              kind: 'unsupported',
+              message: 'Hardware SDK does not support deviceTimeSync.',
+            });
+          }
+          return this.host.convertHardwareResponse(
+            () =>
+              sdk.deviceTimeSync!(compatibleConnectId, {
+                unixSecond: resolvedUnixSecond,
+                unixTimestamp: resolvedUnixSecond,
+                mode,
+                timeoutMs: effectiveTimeout,
+              }),
+            { silentMode: isSilent },
+          );
+        },
       );
     } catch (error) {
       throw new HardwareTotpError(
@@ -292,17 +405,29 @@ export class ServiceHardwareTotpManager {
     timeoutMs?: number;
   }): Promise<IDeviceTimeGetResult> {
     try {
-      const { compatibleConnectId, sdk } =
-        await this.host.resolveSdkForConnectId({ connectId, silent: true });
-      if (typeof sdk.deviceTimeGet !== 'function') {
-        throw new HardwareTotpError({
-          kind: 'unsupported',
-          message: 'Hardware SDK does not support deviceTimeGet.',
-        });
-      }
-      return await this.host.convertHardwareResponse(
-        () => sdk.deviceTimeGet!(compatibleConnectId, { timeoutMs }),
-        { silentMode: true },
+      return await this.runWithHostLease(
+        {
+          connectId,
+          callMode: 'interactive_no_ble_dialog',
+          debugMethodName: 'serviceHardware.getDeviceTime',
+        },
+        async () => {
+          const { compatibleConnectId, sdk } =
+            await this.host.resolveSdkForConnectId({
+              connectId,
+              callMode: 'interactive_no_ble_dialog',
+            });
+          if (typeof sdk.deviceTimeGet !== 'function') {
+            throw new HardwareTotpError({
+              kind: 'unsupported',
+              message: 'Hardware SDK does not support deviceTimeGet.',
+            });
+          }
+          return this.host.convertHardwareResponse(
+            () => sdk.deviceTimeGet!(compatibleConnectId, { timeoutMs }),
+            { silentMode: true },
+          );
+        },
       );
     } catch (error) {
       throw new HardwareTotpError(

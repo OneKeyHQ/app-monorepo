@@ -424,24 +424,72 @@ class ServiceHardware extends ServiceBase {
 
   private getTotpManager(): ServiceHardwareTotpManager {
     if (!this.totpManagerInstance) {
+      const resolveCallContext = (
+        callMode:
+          | 'interactive'
+          | 'interactive_no_ble_dialog'
+          | 'background_silent',
+      ) => {
+        if (callMode === 'background_silent') {
+          return EHardwareCallContext.BACKGROUND_NON_INTERACTIVE;
+        }
+        if (callMode === 'interactive_no_ble_dialog') {
+          return EHardwareCallContext.USER_INTERACTION_NO_BLE_DIALOG;
+        }
+        return EHardwareCallContext.USER_INTERACTION;
+      };
+
       this.totpManagerInstance = new ServiceHardwareTotpManager({
-        resolveSdkForConnectId: async ({ connectId, silent }) => {
-          const hardwareCallContext = silent
-            ? EHardwareCallContext.BACKGROUND_NON_INTERACTIVE
-            : EHardwareCallContext.USER_INTERACTION;
+        runOperation: async ({ connectId, callMode, debugMethodName }, op) => {
+          if (callMode === 'background_silent') {
+            return op();
+          }
+          const dbDevice = await localDb
+            .getDeviceByQuery({ connectId })
+            .catch(() => undefined);
+          return this.backgroundApi.serviceHardwareUI.withHardwareProcessing(
+            () => op(),
+            {
+              deviceParams: dbDevice ? { dbDevice } : undefined,
+              hideCheckingDeviceLoading: true,
+              skipDeviceCancel: callMode === 'interactive_no_ble_dialog',
+              debugMethodName,
+            },
+          );
+        },
+        resolveSdkForConnectId: async ({ connectId, callMode }) => {
+          const hardwareCallContext = resolveCallContext(callMode);
           const compatibleConnectId = await this.getCompatibleConnectId({
             connectId,
             hardwareCallContext,
           });
           const hardwareSDK = await this.getSDKInstance({
             connectId: compatibleConnectId,
+            connectProtocol: 'V2',
             hardwareCallContext,
-            ...(silent ? { persistTransportType: false } : {}),
+            ...(callMode === 'background_silent'
+              ? { persistTransportType: false }
+              : {}),
           });
           return {
             compatibleConnectId,
             sdk: hardwareSDK as unknown as IHardwareTotpSdkBridge,
           };
+        },
+        isDeviceUnlocked: async ({ compatibleConnectId, callMode }) => {
+          try {
+            const state = await this.getDeviceState({
+              connectId: compatibleConnectId,
+              params: { scope: 'runtime' },
+              hardwareCallContext: resolveCallContext(callMode),
+              silentMode: true,
+            });
+            return typeof state?.status?.unlocked === 'boolean'
+              ? state.status.unlocked
+              : undefined;
+          } catch {
+            return undefined;
+          }
         },
         convertHardwareResponse: (fn, options) =>
           this.convertHardwareResponse(fn as any, options),
@@ -4217,11 +4265,17 @@ class ServiceHardware extends ServiceBase {
   async getDeviceTotpStatus({
     connectId,
     timeoutMs,
+    interactive,
   }: {
     connectId: string;
     timeoutMs?: number;
+    interactive?: boolean;
   }): Promise<ITotpDeviceStatus> {
-    return this.getTotpManager().getTotpStatus({ connectId, timeoutMs });
+    return this.getTotpManager().getTotpStatus({
+      connectId,
+      timeoutMs,
+      interactive,
+    });
   }
 
   @backgroundMethod()

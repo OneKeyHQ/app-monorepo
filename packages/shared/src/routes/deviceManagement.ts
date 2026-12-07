@@ -19,6 +19,8 @@ export type IModalDeviceManagementParamList = {
     walletId: string;
     connectId: string;
     deviceName?: string;
+    deviceType?: string;
+    deviceColor?: string;
   };
   [EModalDeviceManagementRoutes.BuyOneKeyHardwareWallet]: undefined;
   [EModalDeviceManagementRoutes.HardwareTroubleshootingModal]: {

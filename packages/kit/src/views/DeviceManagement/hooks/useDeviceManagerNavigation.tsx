@@ -52,6 +52,8 @@ export const useDeviceManagerNavigation = () => {
     walletId: string;
     connectId: string;
     deviceName?: string;
+    deviceType?: string;
+    deviceColor?: string;
   }) => {
     if (isModalStack) {
       navigation.pushModal(EModalRoutes.DeviceManagementModal, {

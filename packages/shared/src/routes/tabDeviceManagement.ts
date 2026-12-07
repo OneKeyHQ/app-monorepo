@@ -21,6 +21,8 @@ export type ITabDeviceManagementParamList = {
     walletId: string;
     connectId: string;
     deviceName?: string;
+    deviceType?: string;
+    deviceColor?: string;
   };
   [ETabDeviceManagementRoutes.BuyOneKeyHardwareWallet]: undefined;
   [ETabDeviceManagementRoutes.HardwareTroubleshooting]: {

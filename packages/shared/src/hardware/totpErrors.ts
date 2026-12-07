@@ -39,6 +39,7 @@ export type ITotpHardwareErrorKind =
   | 'capacity_full'
   | 'insufficient_capacity'
   | 'cancelled'
+  | 'device_locked'
   | 'main_pin_required'
   | 'pin_invalid'
   | 'session_expired'
@@ -48,6 +49,7 @@ export type ITotpHardwareErrorKind =
   | 'not_initialized'
   | 'unsupported'
   | 'invalid_data'
+  | 'se_error'
   | 'unknown';
 
 export type ITotpHardwareErrorInfo = {
@@ -64,6 +66,7 @@ const VALID_ERROR_KINDS: ReadonlySet<string> = new Set<ITotpHardwareErrorKind>([
   'capacity_full',
   'insufficient_capacity',
   'cancelled',
+  'device_locked',
   'main_pin_required',
   'pin_invalid',
   'session_expired',
@@ -73,6 +76,7 @@ const VALID_ERROR_KINDS: ReadonlySet<string> = new Set<ITotpHardwareErrorKind>([
   'not_initialized',
   'unsupported',
   'invalid_data',
+  'se_error',
   'unknown',
 ]);
 
@@ -219,13 +223,28 @@ export function classifyTotpHardwareError(
       };
     }
     if (
+      subcode === DEVICE_CONTROL_ERROR_SUBCODE.DeviceLocked ||
+      lower.includes('device locked')
+    ) {
+      return {
+        kind: 'device_locked',
+        subcode,
+        message: 'Device is locked.',
+      };
+    }
+    if (
       code === HardwareErrorCode.BleDeviceDisconnected ||
-      lower.includes('disconnect')
+      code === HardwareErrorCode.BridgeDeviceDisconnected ||
+      code === HardwareErrorCode.DeviceNotFound ||
+      code === HardwareErrorCode.WebDeviceNotFoundOrNeedsPermission ||
+      lower.includes('disconnect') ||
+      lower.includes('not found') ||
+      lower.includes('connection_failed')
     ) {
       return {
         kind: 'disconnected',
         subcode,
-        message: 'Device disconnected.',
+        message: 'Device is not connected.',
       };
     }
     if (
@@ -336,13 +355,39 @@ export function classifyTotpHardwareError(
     };
   }
   if (
+    subcode === TOTP_ERROR_SUBCODE.DeviceLocked ||
+    lower.includes('device locked')
+  ) {
+    return {
+      kind: 'device_locked',
+      subcode,
+      message: 'Device is locked.',
+    };
+  }
+  if (
+    subcode === TOTP_ERROR_SUBCODE.PersistFailed ||
+    lower.includes('se request failed') ||
+    lower.includes('persist')
+  ) {
+    return {
+      kind: 'se_error',
+      subcode,
+      message: 'Hardware secure element could not complete the request.',
+    };
+  }
+  if (
     code === HardwareErrorCode.BleDeviceDisconnected ||
-    lower.includes('disconnect')
+    code === HardwareErrorCode.BridgeDeviceDisconnected ||
+    code === HardwareErrorCode.DeviceNotFound ||
+    code === HardwareErrorCode.WebDeviceNotFoundOrNeedsPermission ||
+    lower.includes('disconnect') ||
+    lower.includes('not found') ||
+    lower.includes('connection_failed')
   ) {
     return {
       kind: 'disconnected',
       subcode,
-      message: 'Device disconnected.',
+      message: 'Device is not connected.',
     };
   }
   if (
@@ -381,6 +426,7 @@ export function classifyTotpHardwareError(
   return {
     kind: 'unknown',
     subcode,
-    message: 'Authenticator operation failed.',
+    message:
+      'Unable to complete the request. Please check device connection and retry.',
   };
 }

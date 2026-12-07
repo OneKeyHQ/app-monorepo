@@ -18,7 +18,23 @@ import {
   useAuthenticatorSession,
 } from './useAuthenticatorSession';
 
-import type { IAuthenticatorHardwareClient } from './useAuthenticatorSession';
+import type {
+  IAuthenticatorHardwareClient,
+  IAuthenticatorSnapshotStorage,
+} from './useAuthenticatorSession';
+
+function createMemoryStorage(): IAuthenticatorSnapshotStorage & {
+  store: Map<string, string>;
+} {
+  const store = new Map<string, string>();
+  return {
+    store,
+    getItem: jest.fn(async (key: string) => store.get(key) ?? null),
+    setItem: jest.fn(async (key: string, value: string) => {
+      store.set(key, value);
+    }),
+  };
+}
 
 const SECRET_HEX_A = '11223344556677889900';
 const SECRET_HEX_B = '5566778899aabbccdde0';
@@ -107,6 +123,63 @@ describe('useAuthenticatorSession', () => {
     jest.useRealTimers();
   });
 
+  it('does not poll hardware automatically on mount and hydrates persisted non-sensitive metadata', async () => {
+    const client = createMockClient();
+    const storage = createMemoryStorage();
+
+    // First session: mount should make zero hardware calls until user initiates an action.
+    const first = renderHook(() =>
+      useAuthenticatorSession({ connectId: 'pro2-1', client, storage }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(client.getDeviceTotpStatus).not.toHaveBeenCalled();
+    expect(client.getDeviceTime).not.toHaveBeenCalled();
+    expect(first.result.current.state.status).toBeNull();
+
+    // User manually refreshes status: fetches live quota & time and persists snapshot.
+    await act(async () => {
+      await first.result.current.actions.refreshStatus({ interactive: true });
+    });
+    expect(client.getDeviceTotpStatus).toHaveBeenCalledTimes(1);
+    expect(client.getDeviceTime).toHaveBeenCalledTimes(1);
+    expect(first.result.current.state.status?.usedCount).toBe(47);
+    expect(first.result.current.state.deviceTime?.hasSynced).toBe(false);
+    expect(storage.setItem).toHaveBeenCalled();
+
+    // Ensure no secret material is ever stored in persistence.
+    const persistedValues = Array.from(storage.store.values()).join('');
+    expect(persistedValues).not.toContain(SECRET_HEX_A);
+    expect(persistedValues).not.toContain(SECRET_HEX_HELLO);
+
+    first.unmount();
+
+    // Second session: mounts with cached status & time immediately, still zero hardware calls.
+    const secondClient = createMockClient();
+    const second = renderHook(() =>
+      useAuthenticatorSession({
+        connectId: 'pro2-1',
+        client: secondClient,
+        storage,
+      }),
+    );
+    await waitFor(() =>
+      expect(second.result.current.state.status?.usedCount).toBe(47),
+    );
+    expect(second.result.current.state.deviceTime).toEqual({
+      unixSecond: 1_796_000_000,
+      lastSyncSecond: 0,
+      hasSynced: false,
+    });
+    expect(secondClient.getDeviceTotpStatus).not.toHaveBeenCalled();
+    expect(secondClient.getDeviceTime).not.toHaveBeenCalled();
+
+    // Returning home also does not trigger unsolicited hardware polling.
+    act(() => {
+      second.result.current.actions.returnHome();
+    });
+    expect(secondClient.getDeviceTotpStatus).not.toHaveBeenCalled();
+  });
+
   it('blocks opening camera when device already holds 50/50 accounts', async () => {
     const client = createMockClient({
       getDeviceTotpStatus: jest.fn(async () => ({
@@ -118,15 +191,20 @@ describe('useAuthenticatorSession', () => {
     });
 
     const { result } = renderHook(() =>
-      useAuthenticatorSession({ connectId: 'pro2-1', client }),
+      useAuthenticatorSession({
+        connectId: 'pro2-1',
+        client,
+        storage: createMemoryStorage(),
+      }),
     );
 
-    await waitFor(() => expect(result.current.state.status?.isFull).toBe(true));
+    expect(client.getDeviceTotpStatus).not.toHaveBeenCalled();
 
     await act(async () => {
       await result.current.actions.startImportFlow();
     });
 
+    expect(result.current.state.status?.isFull).toBe(true);
     expect(result.current.state.step).toBe('import_full');
   });
 
@@ -141,15 +219,17 @@ describe('useAuthenticatorSession', () => {
     });
 
     const { result } = renderHook(() =>
-      useAuthenticatorSession({ connectId: 'pro2-1', client }),
-    );
-    await waitFor(() =>
-      expect(result.current.state.status?.usedCount).toBe(49),
+      useAuthenticatorSession({
+        connectId: 'pro2-1',
+        client,
+        storage: createMemoryStorage(),
+      }),
     );
 
     await act(async () => {
       await result.current.actions.startImportFlow();
     });
+    expect(result.current.state.status?.usedCount).toBe(49);
     expect(result.current.state.step).toBe('import_scan');
 
     const threeAccountsQr = encodeGoogleAuthenticatorMigrationUri([
@@ -199,15 +279,17 @@ describe('useAuthenticatorSession', () => {
   it('imports 47 + 3 without deduplication and clears transient secrets after commit', async () => {
     const client = createMockClient();
     const { result } = renderHook(() =>
-      useAuthenticatorSession({ connectId: 'pro2-1', client }),
-    );
-    await waitFor(() =>
-      expect(result.current.state.status?.usedCount).toBe(47),
+      useAuthenticatorSession({
+        connectId: 'pro2-1',
+        client,
+        storage: createMemoryStorage(),
+      }),
     );
 
     await act(async () => {
       await result.current.actions.startImportFlow();
     });
+    expect(result.current.state.status?.usedCount).toBe(47);
 
     const dupBatchQr = encodeGoogleAuthenticatorMigrationUri([
       {
@@ -275,14 +357,16 @@ describe('useAuthenticatorSession', () => {
     try {
       const client = createMockClient();
       const { result } = renderHook(() =>
-        useAuthenticatorSession({ connectId: 'pro2-1', client }),
-      );
-      await waitFor(() =>
-        expect(result.current.state.status?.usedCount).toBe(47),
+        useAuthenticatorSession({
+          connectId: 'pro2-1',
+          client,
+          storage: createMemoryStorage(),
+        }),
       );
 
-      // Before user initiates export, zero export call occurred
+      // Before user initiates export, zero hardware calls occurred
       expect(client.exportDeviceTotpAccounts).not.toHaveBeenCalled();
+      expect(client.getDeviceTotpStatus).not.toHaveBeenCalled();
 
       await act(async () => {
         await result.current.actions.startExportFlow();
@@ -321,14 +405,16 @@ describe('useAuthenticatorSession', () => {
         });
       }
 
-      // Moving app to background immediately wipes export QR and transient secret session
+      // Moving app to background immediately wipes export QR and transient secret session,
+      // and transitions to a persistent export_expired screen instead of silently dumping to home.
       act(() => {
         appStateListener?.('background');
       });
       expect(result.current.state.exportQrUri).toBeNull();
       expect(result.current.state.exportSessionActive).toBe(false);
       expect(result.current.state.exportAccounts).toHaveLength(0);
-      expect(result.current.state.step).toBe('home');
+      expect(result.current.state.step).toBe('export_expired');
+      expect(result.current.state.exportExpiredReason).toBe('background');
     } finally {
       (
         AppState as unknown as {
@@ -338,7 +424,44 @@ describe('useAuthenticatorSession', () => {
     }
   });
 
-  it('surfaces timeout error clearly and wipes active flow on hardware disconnect', async () => {
+  it('ignores hardware disconnect during offline steps and interrupts only active hardware communication', async () => {
+    let resolvePendingExport:
+      | ((
+          val: Awaited<
+            ReturnType<IAuthenticatorHardwareClient['exportDeviceTotpAccounts']>
+          >,
+        ) => void)
+      | undefined;
+
+    const exportMock = jest
+      .fn<
+        ReturnType<IAuthenticatorHardwareClient['exportDeviceTotpAccounts']>,
+        Parameters<IAuthenticatorHardwareClient['exportDeviceTotpAccounts']>
+      >()
+      // First call resolves immediately to enter export_select
+      .mockResolvedValueOnce({
+        total: 1,
+        batchId: 1,
+        accounts: [
+          {
+            recordId: 0,
+            issuer: 'GitHub',
+            account: 'alice@example.com',
+            secretHex: SECRET_HEX_HELLO,
+            algorithm: 'SHA1',
+            digits: 6,
+            period: 30,
+          },
+        ],
+      })
+      // Second call stays pending on export_confirm
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolvePendingExport = resolve;
+          }),
+      );
+
     const client = createMockClient({
       syncDeviceTime: jest.fn(async () => {
         throw new HardwareTotpError({
@@ -346,13 +469,17 @@ describe('useAuthenticatorSession', () => {
           message: 'Device confirmation timed out.',
         });
       }),
+      exportDeviceTotpAccounts: exportMock,
       isHardwareDeviceConnected: jest.fn(async () => false),
     });
 
     const { result } = renderHook(() =>
-      useAuthenticatorSession({ connectId: 'pro2-1', client }),
+      useAuthenticatorSession({
+        connectId: 'pro2-1',
+        client,
+        storage: createMemoryStorage(),
+      }),
     );
-    await waitFor(() => expect(result.current.state.status).not.toBeNull());
 
     await act(async () => {
       await result.current.actions.startManualSyncTime();
@@ -360,11 +487,71 @@ describe('useAuthenticatorSession', () => {
     expect(result.current.state.step).toBe('error');
     expect(result.current.state.errorInfo?.kind).toBe('timeout');
 
-    // Start export then simulate hardware disconnect event
+    // Enter import_scan and scan 1/2 multi-QR shard -> disconnect MUST NOT interrupt or wipe shard!
+    await act(async () => {
+      await result.current.actions.startImportFlow();
+    });
+    expect(result.current.state.step).toBe('import_scan');
+
+    const shard0 = encodeGoogleAuthenticatorMigrationUri(
+      [
+        {
+          recordId: 0,
+          issuer: 'MultiA',
+          account: 'a@example.com',
+          secretHex: SECRET_HEX_A,
+          algorithm: 'SHA1',
+          digits: 6,
+          period: 30,
+        },
+      ],
+      { batchId: 888, batchSize: 2, batchIndex: 0 },
+    );
+    await act(async () => {
+      await result.current.actions.handleScannedQr(shard0);
+    });
+    expect(result.current.state.importBatchProgress?.scannedIndices).toEqual([
+      0,
+    ]);
+
+    act(() => {
+      appEventBus.emit(
+        EAppEventBusNames.HardwareConnectionStateUpdate,
+        undefined,
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(result.current.state.step).toBe('import_scan');
+    expect(result.current.state.importBatchProgress?.scannedIndices).toEqual([
+      0,
+    ]);
+
+    // Enter export_select -> disconnect MUST NOT interrupt selecting or viewing export QR codes!
     await act(async () => {
       await result.current.actions.startExportFlow();
     });
     expect(result.current.state.step).toBe('export_select');
+
+    act(() => {
+      appEventBus.emit(
+        EAppEventBusNames.HardwareConnectionStateUpdate,
+        undefined,
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(result.current.state.step).toBe('export_select');
+    expect(result.current.state.exportSessionActive).toBe(true);
+
+    // Start second export (stays on export_confirm) -> disconnect DOES interrupt active RPC!
+    let pendingPromise: Promise<void> | undefined;
+    act(() => {
+      pendingPromise = result.current.actions.startExportFlow();
+    });
+    expect(result.current.state.step).toBe('export_confirm');
 
     act(() => {
       appEventBus.emit(
@@ -378,6 +565,113 @@ describe('useAuthenticatorSession', () => {
       expect(result.current.state.errorInfo?.kind).toBe('disconnected');
       expect(result.current.state.exportSessionActive).toBe(false);
     });
+
+    // Cleanly settle the orphaned promise
+    await act(async () => {
+      resolvePendingExport?.({ total: 0, batchId: 2, accounts: [] });
+      await pendingPromise;
+    });
+  });
+
+  it('tracks independent statusUpdatedAt and deviceTimeUpdatedAt timestamps across manual sync and hydration', async () => {
+    const storage = createMemoryStorage();
+    const client = createMockClient();
+
+    const { result, unmount } = renderHook(() =>
+      useAuthenticatorSession({
+        connectId: 'pro2-ts',
+        client,
+        storage,
+      }),
+    );
+
+    expect(result.current.state.statusUpdatedAt).toBeNull();
+    expect(result.current.state.deviceTimeUpdatedAt).toBeNull();
+
+    await act(async () => {
+      await result.current.actions.refreshStatus({ interactive: true });
+    });
+
+    const recordedStatusAt = result.current.state.statusUpdatedAt;
+    const recordedTimeAt = result.current.state.deviceTimeUpdatedAt;
+    expect(typeof recordedStatusAt).toBe('number');
+    expect(typeof recordedTimeAt).toBe('number');
+
+    unmount();
+
+    // Reopen page: timestamps hydrate from storage without polling hardware
+    const client2 = createMockClient();
+    const { result: result2 } = renderHook(() =>
+      useAuthenticatorSession({
+        connectId: 'pro2-ts',
+        client: client2,
+        storage,
+      }),
+    );
+    await waitFor(() => {
+      expect(result2.current.state.statusUpdatedAt).toBe(recordedStatusAt);
+      expect(result2.current.state.deviceTimeUpdatedAt).toBe(recordedTimeAt);
+    });
+    expect(client2.getDeviceTotpStatus).not.toHaveBeenCalled();
+  });
+
+  it('preserves scanned accounts when import commit hits a recoverable disconnect so Retry submits directly', async () => {
+    const importMock = jest
+      .fn<
+        ReturnType<IAuthenticatorHardwareClient['importDeviceTotpAccounts']>,
+        Parameters<IAuthenticatorHardwareClient['importDeviceTotpAccounts']>
+      >()
+      .mockRejectedValueOnce(
+        new HardwareTotpError({
+          kind: 'disconnected',
+          message: 'Device disconnected.',
+        }),
+      )
+      .mockResolvedValueOnce({
+        importedCount: 1,
+        usedCount: 3,
+        maxCount: 50,
+        nextUnknown: false,
+        batchId: 1,
+      });
+
+    const client = createMockClient({
+      importDeviceTotpAccounts: importMock,
+    });
+
+    const { result } = renderHook(() =>
+      useAuthenticatorSession({
+        connectId: 'pro2-1',
+        client,
+        storage: createMemoryStorage(),
+      }),
+    );
+
+    await act(async () => {
+      await result.current.actions.startImportFlow();
+    });
+    await act(async () => {
+      await result.current.actions.handleScannedQr(
+        'otpauth://totp/GitHub:alice@example.com?secret=JBSWY3DPEHPK3PXP&issuer=GitHub',
+      );
+    });
+    expect(result.current.state.step).toBe('import_review');
+
+    // First submit hits disconnect -> goes to error but retains importAccounts in RAM
+    await act(async () => {
+      await result.current.actions.confirmImportToDevice();
+    });
+    expect(result.current.state.step).toBe('error');
+    expect(result.current.state.errorInfo?.kind).toBe('disconnected');
+    expect(result.current.state.importAccounts).toHaveLength(1);
+
+    // Retry submits directly without re-scanning!
+    await act(async () => {
+      await result.current.actions.confirmImportToDevice();
+    });
+    expect(result.current.state.step).toBe('import_success');
+    expect(result.current.state.importAccounts).toHaveLength(0);
+    expect(importMock).toHaveBeenCalledTimes(2);
   });
 
   it('ignores stale async export responses after cancel and wipes late-arriving secrets', async () => {
@@ -399,9 +693,12 @@ describe('useAuthenticatorSession', () => {
     });
 
     const { result } = renderHook(() =>
-      useAuthenticatorSession({ connectId: 'pro2-1', client }),
+      useAuthenticatorSession({
+        connectId: 'pro2-1',
+        client,
+        storage: createMemoryStorage(),
+      }),
     );
-    await waitFor(() => expect(result.current.state.status).not.toBeNull());
 
     let startPromise: Promise<void> | undefined;
     act(() => {
@@ -440,18 +737,20 @@ describe('useAuthenticatorSession', () => {
     expect(lateRecord.secretHex).toBe('');
   });
 
-  it('reads cold-boot BLE RTC state via getDeviceTime and updates hasSynced after manual sync', async () => {
+  it('reads cold-boot BLE RTC state on manual refresh and persists hasSynced after manual sync', async () => {
     const client = createMockClient();
+    const storage = createMemoryStorage();
     const { result } = renderHook(() =>
-      useAuthenticatorSession({ connectId: 'pro2-1', client }),
+      useAuthenticatorSession({ connectId: 'pro2-1', client, storage }),
     );
-    await waitFor(() =>
-      expect(result.current.state.deviceTime).toEqual({
-        unixSecond: 1_796_000_000,
-        lastSyncSecond: 0,
-        hasSynced: false,
-      }),
-    );
+    await act(async () => {
+      await result.current.actions.refreshStatus({ interactive: true });
+    });
+    expect(result.current.state.deviceTime).toEqual({
+      unixSecond: 1_796_000_000,
+      lastSyncSecond: 0,
+      hasSynced: false,
+    });
 
     await act(async () => {
       await result.current.actions.startManualSyncTime();
@@ -471,9 +770,12 @@ describe('useAuthenticatorSession', () => {
 
     const client = createMockClient();
     const { result } = renderHook(() =>
-      useAuthenticatorSession({ connectId: 'pro2-1', client }),
+      useAuthenticatorSession({
+        connectId: 'pro2-1',
+        client,
+        storage: createMemoryStorage(),
+      }),
     );
-    await waitFor(() => expect(result.current.state.status).not.toBeNull());
 
     await act(async () => {
       await result.current.actions.startExportFlow();
@@ -489,7 +791,206 @@ describe('useAuthenticatorSession', () => {
     });
 
     expect(result.current.state.exportQrUri).toBeNull();
-    expect(result.current.state.step).toBe('error');
-    expect(result.current.state.errorInfo?.kind).toBe('session_expired');
+    expect(result.current.state.step).toBe('export_expired');
+    expect(result.current.state.exportExpiredReason).toBe('timeout');
+  });
+
+  it('supports step-level back navigation and returns home gracefully when import pre-check is cancelled', async () => {
+    const client = createMockClient();
+    const { result } = renderHook(() =>
+      useAuthenticatorSession({
+        connectId: 'pro2-1',
+        client,
+        storage: createMemoryStorage(),
+      }),
+    );
+
+    // On home, stepBack returns false so the nav header exits the modal.
+    expect(result.current.actions.stepBack()).toBe(false);
+
+    // Export flow: export_qr -> stepBack -> export_select (session kept active).
+    await act(async () => {
+      await result.current.actions.startExportFlow();
+    });
+    act(() => {
+      result.current.actions.toggleExportAccount(0);
+    });
+    await act(async () => {
+      await result.current.actions.generateExportQr();
+    });
+    expect(result.current.state.step).toBe('export_qr');
+
+    let handled = false;
+    act(() => {
+      handled = result.current.actions.stepBack();
+    });
+    expect(handled).toBe(true);
+    expect(result.current.state.step).toBe('export_select');
+    expect(result.current.state.exportQrUri).toBeNull();
+    expect(result.current.state.exportSessionActive).toBe(true);
+
+    // Import pre-check uses interactive=true and returns to home if user cancels PIN.
+    (client.getDeviceTotpStatus as jest.Mock).mockRejectedValueOnce(
+      new HardwareTotpError({
+        kind: 'cancelled',
+        message: 'Cancelled on device.',
+      }),
+    );
+    await act(async () => {
+      await result.current.actions.startImportFlow();
+    });
+    expect(client.getDeviceTotpStatus).toHaveBeenLastCalledWith({
+      connectId: 'pro2-1',
+      interactive: true,
+    });
+    expect(result.current.state.step).toBe('home');
+  });
+
+  it('collects multi-QR migration shards in any scan order, ignores duplicate shard scans, and merges in batch_index order', async () => {
+    const client = createMockClient({
+      getDeviceTotpStatus: jest.fn(async () => ({
+        usedCount: 0,
+        maxCount: 50,
+        remainingCount: 50,
+        isFull: false,
+      })),
+    });
+    const { result } = renderHook(() =>
+      useAuthenticatorSession({
+        connectId: 'pro2-1',
+        client,
+        storage: createMemoryStorage(),
+      }),
+    );
+
+    await act(async () => {
+      await result.current.actions.startImportFlow();
+    });
+    expect(result.current.state.step).toBe('import_scan');
+
+    const shard0 = encodeGoogleAuthenticatorMigrationUri(
+      [
+        {
+          recordId: 0,
+          issuer: 'ShardOne',
+          account: 'first@example.com',
+          secretHex: SECRET_HEX_A,
+          algorithm: 'SHA1',
+          digits: 6,
+          period: 30,
+        },
+      ],
+      { batchId: 555, batchSize: 2, batchIndex: 0 },
+    );
+    const shard1 = encodeGoogleAuthenticatorMigrationUri(
+      [
+        {
+          recordId: 1,
+          issuer: 'ShardTwo',
+          account: 'second@example.com',
+          secretHex: SECRET_HEX_B,
+          algorithm: 'SHA256',
+          digits: 8,
+          period: 30,
+        },
+      ],
+      { batchId: 555, batchSize: 2, batchIndex: 1 },
+    );
+
+    // Scan shard 1 first (out of order) -> stays on import_scan with 1/2 progress
+    let res1: { retry?: boolean } = {};
+    await act(async () => {
+      res1 = await result.current.actions.handleScannedQr(shard1);
+    });
+    expect(res1.retry).toBe(true);
+    expect(result.current.state.step).toBe('import_scan');
+    expect(result.current.state.importBatchProgress).toMatchObject({
+      batchId: 555,
+      batchSize: 2,
+      scannedIndices: [1],
+      collectedAccountCount: 1,
+      lastScanNotice: 'shard_added',
+    });
+
+    // Re-scan shard 1 -> duplicate notice, still 1/2
+    await act(async () => {
+      await result.current.actions.handleScannedQr(shard1);
+    });
+    expect(result.current.state.importBatchProgress).toMatchObject({
+      scannedIndices: [1],
+      collectedAccountCount: 1,
+      lastScanNotice: 'shard_duplicate',
+    });
+
+    // Scan shard 0 -> completes batch, merges [shard0, shard1] in exact order -> import_review
+    await act(async () => {
+      await result.current.actions.handleScannedQr(shard0);
+    });
+    expect(result.current.state.step).toBe('import_review');
+    expect(result.current.state.importBatchProgress).toBeNull();
+    // Verify React state exposes metadata only and never leaks secretHex into render state.
+    expect('secretHex' in result.current.state.importAccounts[0]).toBe(false);
+    expect(result.current.state.importAccounts.map((a) => a.issuer)).toEqual([
+      'ShardOne',
+      'ShardTwo',
+    ]);
+  });
+
+  it('splits large export selections into multiple migration QR codes with pagination', async () => {
+    const manyAccounts = Array.from({ length: 25 }, (_, idx) => ({
+      recordId: idx,
+      issuer: `Service-${String(idx).padStart(2, '0')}-EnterpriseAuth`,
+      account: `user.${idx}.authenticator@organization.example.com`,
+      secretHex: SECRET_HEX_HELLO.repeat(4),
+      algorithm: 'SHA1' as const,
+      digits: 6 as const,
+      period: 30,
+    }));
+
+    const client = createMockClient({
+      exportDeviceTotpAccounts: jest.fn(async () => ({
+        total: manyAccounts.length,
+        batchId: 77,
+        accounts: manyAccounts,
+      })),
+    });
+
+    const { result } = renderHook(() =>
+      useAuthenticatorSession({
+        connectId: 'pro2-1',
+        client,
+        storage: createMemoryStorage(),
+      }),
+    );
+
+    await act(async () => {
+      await result.current.actions.startExportFlow();
+    });
+    expect(result.current.state.step).toBe('export_select');
+
+    act(() => {
+      result.current.actions.toggleSelectAllExportAccounts();
+    });
+    expect(
+      result.current.state.exportQrBudget.estimatedQrCount,
+    ).toBeGreaterThan(1);
+
+    await act(async () => {
+      await result.current.actions.generateExportQr();
+    });
+    expect(result.current.state.step).toBe('export_qr');
+    expect(result.current.state.exportQrUris.length).toBeGreaterThan(1);
+    expect(result.current.state.exportQrIndex).toBe(0);
+    expect(result.current.state.exportQrUri).toBe(
+      result.current.state.exportQrUris[0],
+    );
+
+    act(() => {
+      result.current.actions.setExportQrIndex(1);
+    });
+    expect(result.current.state.exportQrIndex).toBe(1);
+    expect(result.current.state.exportQrUri).toBe(
+      result.current.state.exportQrUris[1],
+    );
   });
 });

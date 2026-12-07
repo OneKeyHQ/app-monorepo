@@ -101,6 +101,41 @@ describe('ServiceHardwareTotpManager', () => {
     const status = await manager.getTotpStatus({ connectId: 'pro2-1' });
     expect(status.usedCount).toBe(3);
     expect(status.maxCount).toBe(50);
+    expect(host.resolveSdkForConnectId).toHaveBeenLastCalledWith({
+      connectId: 'pro2-1',
+      callMode: 'interactive_no_ble_dialog',
+    });
+
+    const interactiveStatus = await manager.getTotpStatus({
+      connectId: 'pro2-1',
+      interactive: true,
+    });
+    expect(interactiveStatus.usedCount).toBe(3);
+    expect(host.resolveSdkForConnectId).toHaveBeenLastCalledWith({
+      connectId: 'pro2-1',
+      callMode: 'interactive',
+    });
+    expect(host.convertHardwareResponse).toHaveBeenLastCalledWith(
+      expect.any(Function),
+      { silentMode: false },
+    );
+
+    const capturedSdkImports: Array<{
+      connectId: string;
+      accounts: Array<{ issuer: string; account: string; secret: string }>;
+    }> = [];
+    const originalImportMock = sdk.deviceTotpImport;
+    sdk.deviceTotpImport = jest.fn(async (cid, params) => {
+      capturedSdkImports.push({
+        connectId: cid,
+        accounts: params.accounts.map((item) => ({
+          issuer: item.issuer,
+          account: item.account,
+          secret: item.secret,
+        })),
+      });
+      return originalImportMock!(cid, params);
+    });
 
     const imported = await manager.importTotpAccounts({
       connectId: 'pro2-1',
@@ -123,17 +158,22 @@ describe('ServiceHardwareTotpManager', () => {
       batchId: 1,
     });
     // Empty account falls back to issuer so firmware TotpRecord.account requirement is met.
-    expect(sdk.deviceTotpImport).toHaveBeenCalledWith(
-      'resolved-pro2-1',
-      expect.objectContaining({
+    expect(capturedSdkImports).toEqual([
+      {
+        connectId: 'resolved-pro2-1',
         accounts: [
-          expect.objectContaining({
+          {
             issuer: 'Google',
             account: 'Google',
             secret: '112233445566778899aa',
-          }),
+          },
         ],
-      }),
+      },
+    ]);
+    // Verify transient SDK payload array was zeroed immediately in finally.
+    expect(sdk.deviceTotpImport).toHaveBeenCalledWith(
+      'resolved-pro2-1',
+      expect.objectContaining({ accounts: [] }),
     );
 
     const exported = await manager.exportTotpAccounts({ connectId: 'pro2-1' });
@@ -145,6 +185,10 @@ describe('ServiceHardwareTotpManager', () => {
       connectId: 'pro2-1',
       mode: 'background_silent',
       unixSecond: 1_796_200_999,
+    });
+    expect(host.resolveSdkForConnectId).toHaveBeenLastCalledWith({
+      connectId: 'pro2-1',
+      callMode: 'background_silent',
     });
     expect(sdk.deviceTimeSync).toHaveBeenCalledWith(
       'resolved-pro2-1',
@@ -161,6 +205,10 @@ describe('ServiceHardwareTotpManager', () => {
     });
 
     const deviceTime = await manager.getDeviceTime({ connectId: 'pro2-1' });
+    expect(host.resolveSdkForConnectId).toHaveBeenLastCalledWith({
+      connectId: 'pro2-1',
+      callMode: 'interactive_no_ble_dialog',
+    });
     expect(deviceTime).toEqual({
       unixSecond: 1_796_200_999,
       lastSyncSecond: 1_796_200_900,
@@ -221,6 +269,20 @@ describe('ServiceHardwareTotpManager', () => {
         params: { subcode: TOTP_ERROR_SUBCODE.SessionExpired },
       }),
     ).toMatchObject({ kind: 'session_expired' });
+
+    expect(
+      classifyTotpHardwareError({
+        code: HardwareErrorCode.RuntimeError,
+        message: 'SE request failed',
+      }),
+    ).toMatchObject({ kind: 'se_error' });
+
+    expect(
+      classifyTotpHardwareError({
+        code: HardwareErrorCode.RuntimeError,
+        message: 'Device locked',
+      }),
+    ).toMatchObject({ kind: 'device_locked' });
   });
 
   it('isolates device_control subcodes from TotpErrorCode so DeviceError_Busy(1) is never misclassified as capacity_full', () => {
