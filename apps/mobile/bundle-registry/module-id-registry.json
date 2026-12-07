@@ -23793,6 +23793,7 @@
     "packages/kit/src/components/TxHistoryListView/TxHistoryAddressInfo.tsx": 308,
     "packages/kit/src/components/TxHistoryListView/TxHistoryListItem.tsx": 20960,
     "packages/kit/src/components/TxHistoryListView/TxHistoryListItemErrorBoundary.tsx": 13280,
+    "packages/kit/src/components/TxHistoryListView/TxHistorySectionHeader.tsx": 6500,
     "packages/kit/src/components/TxHistoryListView/index.tsx": 685,
     "packages/kit/src/components/TxHistoryListView/showBtcSpeedUpTxDialog.tsx": 19977,
     "packages/kit/src/components/UnitSwitch/LightningUnitSwitch.tsx": 17024,
