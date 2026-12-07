@@ -55,7 +55,10 @@ import {
 } from '../../utils/deepLinkLaunchUtils';
 
 import { REFERRAL_STEP2_ANCHOR_ID, ReferralWebLanding } from './components';
-import { openReferralAcceptInviteWithGuard } from './referralLandingModalGuard';
+import {
+  openReferralAcceptInviteWithGuard,
+  prefetchReferralAcceptInvite,
+} from './referralLandingModalGuard';
 
 import type { IReferralVariant } from './components';
 
@@ -518,6 +521,7 @@ function ReferralLandingPage() {
         ? REFERRAL_UTM_SOURCE.deepLink
         : REFERRAL_UTM_SOURCE.appLanding;
       logEnter(utmSource);
+      prefetchReferralAcceptInvite(code);
 
       if (
         !(await syncPerpReferralCodeForActiveRequest({
@@ -553,7 +557,7 @@ function ReferralLandingPage() {
         if (!shouldContinueReferralRequest()) {
           return;
         }
-        openReferralAcceptInviteWithGuard({
+        void openReferralAcceptInviteWithGuard({
           code,
           navigation,
           shouldContinue: shouldContinueReferralRequest,

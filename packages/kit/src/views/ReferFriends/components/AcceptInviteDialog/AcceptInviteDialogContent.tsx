@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 import { StyleSheet } from 'react-native';
@@ -28,7 +28,10 @@ import { EOneKeyErrorClassNames } from '@onekeyhq/shared/src/errors/types/errorT
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
-import type { IInviteCodeLookupResult } from '@onekeyhq/shared/src/referralCode/type';
+import type {
+  IInviteCodeLookupResult,
+  IInvitePostConfig,
+} from '@onekeyhq/shared/src/referralCode/type';
 import {
   EAccountManagerStacksRoutes,
   EModalRoutes,
@@ -47,19 +50,13 @@ import {
   formatInviteeDiscountFromConfig,
   isInviteeDiscountDeclined,
 } from '../../utils';
+import { collapseNicknameMask } from '../../utils/inviterNickname';
 
 import { getAcceptInviteViewState } from './getAcceptInviteViewState';
 import { InviterAvatar } from './InviterAvatar';
 
 import type { IAcceptInviteViewState } from './getAcceptInviteViewState';
 import type { IWalletWithReferralBindStatus } from '../../hooks/useWalletBoundReferralCode/useFetchWalletsWithBoundStatus';
-
-const POST_CONFIG_WAIT_MS = 3000;
-
-const UNKNOWN_LOOKUP: IInviteCodeLookupResult = {
-  validity: 'unknown',
-  profile: null,
-};
 
 function useWalletStatusLabel() {
   const intl = useIntl();
@@ -92,7 +89,7 @@ function DetailRow({
   children: React.ReactNode;
 }) {
   return (
-    <XStack ai="center" jc="space-between" gap="$4" minHeight="$9">
+    <XStack ai="center" jc="space-between" gap="$4" minHeight="$10">
       <SizableText size="$bodyMd" color="$textSubdued" flexShrink={0}>
         {label}
       </SizableText>
@@ -101,22 +98,15 @@ function DetailRow({
   );
 }
 
-function HeaderSkeleton() {
-  return (
-    <YStack>
-      <Skeleton w="$12" h="$12" radius="round" mb="$5" />
-      <Skeleton.HeadingXl />
-      <YStack mt="$2.5">
-        <Skeleton.BodyLg />
-      </YStack>
-    </YStack>
-  );
-}
-
 export function AcceptInviteDialogContent({
   referralCode,
+  lookup,
+  initialPostConfig,
 }: {
   referralCode: string;
+  // Read before the dialog opens, so the header is final on first paint.
+  lookup: IInviteCodeLookupResult;
+  initialPostConfig: IInvitePostConfig | undefined;
 }) {
   const intl = useIntl();
   const navigation = useAppNavigation();
@@ -125,26 +115,10 @@ export function AcceptInviteDialogContent({
   const { confirmBindReferralCode } = useWalletBoundReferralCode();
   const getWalletStatusLabel = useWalletStatusLabel();
 
-  const { result: lookup } = usePromiseResult(async () => {
-    try {
-      return await backgroundApiProxy.serviceReferralCode.lookupInviteCode({
-        code: referralCode,
-      });
-    } catch {
-      return UNKNOWN_LOOKUP;
-    }
-  }, [referralCode]);
-  const { postConfig, isSettled: isPostConfigSettled } = useInvitePostConfig();
-  // A first launch has no cached rate and fetches it; past this wait the
-  // description falls back to the default rate instead of a long skeleton.
-  const [isPostConfigWaitOver, setIsPostConfigWaitOver] = useState(false);
-  useEffect(() => {
-    const timer = setTimeout(
-      () => setIsPostConfigWaitOver(true),
-      POST_CONFIG_WAIT_MS,
-    );
-    return () => clearTimeout(timer);
-  }, []);
+  // The hook follows a background refresh of the rate; until it has read
+  // the cache, the rate read before opening stands in.
+  const { postConfig: latestPostConfig } = useInvitePostConfig();
+  const postConfig = latestPostConfig ?? initialPostConfig;
   const { walletsWithStatus, refreshWalletsWithStatus } =
     useFetchWalletsWithBoundStatus();
 
@@ -158,14 +132,14 @@ export function AcceptInviteDialogContent({
   const viewState: IAcceptInviteViewState = useMemo(
     () =>
       getAcceptInviteViewState({
-        validity: lookup?.validity,
+        validity: lookup.validity,
         walletsWithStatus,
         pickedWalletId,
         activeWalletId: activeAccount?.wallet?.id,
       }),
     [
       activeAccount?.wallet?.id,
-      lookup?.validity,
+      lookup.validity,
       pickedWalletId,
       walletsWithStatus,
     ],
@@ -320,42 +294,30 @@ export function AcceptInviteDialogContent({
   );
 
   // --- Header ---
-  const isHeaderReady =
-    lookup !== undefined && (isPostConfigSettled || isPostConfigWaitOver);
-  const inviterName = lookup?.profile?.nickname;
-  let header: React.ReactElement;
-  if (viewState.kind === 'invalid') {
-    header = (
+  // Most inviters keep their profile private, so the gift version is the
+  // usual one: same icon size and rhythm as the inviter's avatar.
+  const inviterName = lookup.profile?.nickname
+    ? collapseNicknameMask(lookup.profile.nickname)
+    : undefined;
+  // A rate of zero means the server has paused the invitee rebate: promise
+  // nothing rather than "0%".
+  const isRebateDeclined = isInviteeDiscountDeclined(
+    postConfig?.inviteeDiscount,
+  );
+  const header =
+    viewState.kind === 'invalid' ? (
       <Dialog.Header
         icon="BrokenLinkOutline"
         title={intl.formatMessage({
           id: ETranslations.referral_accept_invite_invalid__title,
         })}
-        description={intl.formatMessage(
-          { id: ETranslations.referral_accept_invite_invalid__desc },
-          { code: referralCode },
-        )}
       />
-    );
-  } else if (!isHeaderReady) {
-    // Held until the profile and the rebate rate have answered, so the title
-    // and the promise under it never swap after the user starts reading.
-    header = (
-      <Dialog.Header>
-        <HeaderSkeleton />
-      </Dialog.Header>
-    );
-  } else {
-    // A rate of zero means the server has paused the invitee rebate:
-    // promise nothing rather than "0%".
-    const isRebateDeclined = isInviteeDiscountDeclined(
-      postConfig?.inviteeDiscount,
-    );
-    header = (
+    ) : (
       <Dialog.Header
-        icon={lookup?.profile ? undefined : 'GiftOutline'}
+        icon={lookup.profile ? undefined : 'GiftOutline'}
+        tone="success"
         renderIcon={
-          lookup?.profile ? (
+          lookup.profile ? (
             <InviterAvatar avatar={lookup.profile.avatar} />
           ) : undefined
         }
@@ -383,12 +345,20 @@ export function AcceptInviteDialogContent({
         }
       />
     );
-  }
 
   if (viewState.kind === 'invalid') {
     return (
       <>
         {header}
+        {/* In the body rather than the header: an empty body would still
+            add its bottom padding above the button. Pulled up to sit where
+            a header description would. */}
+        <Dialog.Description mt="$-3.5">
+          {intl.formatMessage(
+            { id: ETranslations.referral_accept_invite_invalid__desc },
+            { code: referralCode },
+          )}
+        </Dialog.Description>
         <Dialog.Footer
           showCancelButton={false}
           onConfirmText={intl.formatMessage({
@@ -521,7 +491,7 @@ export function AcceptInviteDialogContent({
       <YStack gap="$3">
         <YStack
           px="$4"
-          py="$1.5"
+          py="$1"
           borderRadius="$3"
           borderCurve="continuous"
           borderWidth={StyleSheet.hairlineWidth}
@@ -555,7 +525,9 @@ export function AcceptInviteDialogContent({
             {errorMessage}
           </SizableText>
         ) : null}
-        {viewState.kind === 'ready' ? (
+        {/* Kept while the wallets load, so the dialog does not grow when
+            they arrive. */}
+        {viewState.kind === 'ready' || viewState.kind === 'loading' ? (
           <SizableText size="$bodySm" color="$textSubdued">
             {intl.formatMessage({ id: ETranslations.referral_apply_code_desc })}
           </SizableText>

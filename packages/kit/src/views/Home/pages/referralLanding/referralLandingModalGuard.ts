@@ -2,7 +2,11 @@ import { CommonActions } from '@react-navigation/native';
 
 import type { IAppNavigation } from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { showReferralBlockingOverlayToast } from '@onekeyhq/kit/src/routes/config/deeplink/referralLandingOverlayGuard';
-import { showAcceptInviteDialog } from '@onekeyhq/kit/src/views/ReferFriends/components/AcceptInviteDialog';
+import {
+  prefetchAcceptInvite,
+  showAcceptInviteDialog,
+  takeAcceptInvitePrefetch,
+} from '@onekeyhq/kit/src/views/ReferFriends/components/AcceptInviteDialog';
 import appGlobals from '@onekeyhq/shared/src/appGlobals';
 import {
   ERootRoutes,
@@ -84,7 +88,9 @@ function resetReferralLandingFromRootNavigation() {
   return true;
 }
 
-export function openReferralAcceptInviteWithGuard({
+// Resolves `true` when the dialog was not opened right away (stale
+// request, or an open overlay put the decision in a toast).
+export async function openReferralAcceptInviteWithGuard({
   code,
   navigation,
   shouldContinue,
@@ -92,17 +98,25 @@ export function openReferralAcceptInviteWithGuard({
   code: string | undefined;
   navigation: IAppNavigation;
   shouldContinue: () => boolean;
-}) {
+}): Promise<boolean> {
+  if (!shouldContinue() || !code) {
+    return true;
+  }
+  // Read the header data before anything else: the overlay check below must
+  // see the screen as it is when the dialog would appear, and leaving the
+  // landing page (the reset) unmounts the request that may continue.
+  const prefetched = await takeAcceptInvitePrefetch(code);
+  if (!shouldContinue()) {
+    return true;
+  }
+
   const openAcceptInviteDialog = ({
     resetLanding,
   }: {
     resetLanding: () => void;
   }) => {
-    if (!shouldContinue() || !code) {
-      return;
-    }
     resetLanding();
-    showAcceptInviteDialog({ referralCode: code });
+    showAcceptInviteDialog({ referralCode: code, prefetched });
   };
   const resetLandingWithLocalNavigation = () => {
     navigation.reset({
@@ -111,15 +125,11 @@ export function openReferralAcceptInviteWithGuard({
     });
   };
 
-  if (!shouldContinue()) {
-    return true;
-  }
-
   if (
     showReferralBlockingOverlayToast({
       shouldContinue,
       onContinue: ({ shouldContinue: shouldContinueToast }) => {
-        if (!shouldContinueToast()) {
+        if (!shouldContinueToast() || !shouldContinue()) {
           return;
         }
         openAcceptInviteDialog({
@@ -137,4 +147,12 @@ export function openReferralAcceptInviteWithGuard({
 
   openAcceptInviteDialog({ resetLanding: resetLandingWithLocalNavigation });
   return false;
+}
+
+// Starts reading the dialog's header data while the landing page switches
+// tabs, so the dialog opens with it in hand.
+export function prefetchReferralAcceptInvite(code: string | undefined) {
+  if (code) {
+    void prefetchAcceptInvite(code);
+  }
 }

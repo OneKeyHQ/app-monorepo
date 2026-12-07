@@ -4,7 +4,7 @@ import {
   isOneKeyIdPlaceholderAvatar,
 } from '@onekeyhq/kit/src/components/OneKeyIdAvatar';
 
-const AVATAR_SIZE = '$12';
+const AVATAR_SIZE = '$14';
 
 // The inviter's OneKey ID photo from the public invite profile. Not the
 // signed-in user's avatar, so it does not read the local OneKey ID state.

@@ -192,6 +192,7 @@ jest.mock('./components', () => ({
 
 jest.mock('./referralLandingModalGuard', () => ({
   openReferralAcceptInviteWithGuard: jest.fn(),
+  prefetchReferralAcceptInvite: jest.fn(),
 }));
 
 const mockedOpenReferralAcceptInviteWithGuard =

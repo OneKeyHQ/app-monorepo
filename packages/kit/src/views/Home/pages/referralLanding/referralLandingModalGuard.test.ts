@@ -3,7 +3,10 @@ import {
   type IReferralBlockingOverlayContinueParams,
   showReferralBlockingOverlayToast,
 } from '@onekeyhq/kit/src/routes/config/deeplink/referralLandingOverlayGuard';
-import { showAcceptInviteDialog } from '@onekeyhq/kit/src/views/ReferFriends/components/AcceptInviteDialog';
+import {
+  showAcceptInviteDialog,
+  takeAcceptInvitePrefetch,
+} from '@onekeyhq/kit/src/views/ReferFriends/components/AcceptInviteDialog';
 import appGlobals from '@onekeyhq/shared/src/appGlobals';
 import {
   ERootRoutes,
@@ -24,6 +27,8 @@ jest.mock(
   '@onekeyhq/kit/src/views/ReferFriends/components/AcceptInviteDialog',
   () => ({
     showAcceptInviteDialog: jest.fn(),
+    prefetchAcceptInvite: jest.fn(),
+    takeAcceptInvitePrefetch: jest.fn(),
   }),
 );
 
@@ -36,6 +41,15 @@ jest.mock('@react-navigation/native', () => ({
   },
 }));
 
+const PREFETCHED = {
+  lookup: { validity: 'valid' as const, profile: null },
+  postConfig: undefined,
+};
+const mockedTakeAcceptInvitePrefetch =
+  takeAcceptInvitePrefetch as jest.MockedFunction<
+    typeof takeAcceptInvitePrefetch
+  >;
+const flushPromises = () => new Promise((resolve) => setImmediate(resolve));
 const mockedShowAcceptInviteDialog =
   showAcceptInviteDialog as jest.MockedFunction<typeof showAcceptInviteDialog>;
 const mockedShowReferralBlockingOverlayToast =
@@ -158,25 +172,29 @@ describe('openReferralAcceptInviteWithGuard', () => {
       undefined as unknown as typeof appGlobals.$navigationRef;
     mockedShowReferralBlockingOverlayToast.mockReset();
     mockedShowAcceptInviteDialog.mockReset();
+    mockedTakeAcceptInvitePrefetch.mockReset();
+    mockedTakeAcceptInvitePrefetch.mockResolvedValue(PREFETCHED);
   });
 
   afterEach(() => {
     appGlobals.$navigationRef = originalNavigationRef;
   });
 
-  it('opens the accept-invite dialog immediately when no overlay blocks it', () => {
+  it('opens the accept-invite dialog immediately when no overlay blocks it', async () => {
     mockedShowReferralBlockingOverlayToast.mockReturnValue(false);
     const navigation = createNavigation();
 
-    const blocked = openReferralAcceptInviteWithGuard({
+    const blocked = await openReferralAcceptInviteWithGuard({
       code: 'R7EKUT',
       navigation: asAppNavigation(navigation),
       shouldContinue: () => true,
     });
 
     expect(blocked).toBe(false);
+    expect(mockedTakeAcceptInvitePrefetch).toHaveBeenCalledWith('R7EKUT');
     expect(mockedShowAcceptInviteDialog).toHaveBeenCalledWith({
       referralCode: 'R7EKUT',
+      prefetched: PREFETCHED,
     });
     expect(navigation.reset).toHaveBeenCalledWith({
       index: 0,
@@ -198,7 +216,7 @@ describe('openReferralAcceptInviteWithGuard', () => {
     );
     const navigation = createNavigation();
 
-    const blocked = openReferralAcceptInviteWithGuard({
+    const blocked = await openReferralAcceptInviteWithGuard({
       code: 'R7EKUT',
       navigation: asAppNavigation(navigation),
       shouldContinue: () => true,
@@ -215,6 +233,7 @@ describe('openReferralAcceptInviteWithGuard', () => {
 
     expect(mockedShowAcceptInviteDialog).toHaveBeenCalledWith({
       referralCode: 'R7EKUT',
+      prefetched: PREFETCHED,
     });
     expect(navigation.reset).toHaveBeenCalledWith({
       index: 0,
@@ -241,7 +260,7 @@ describe('openReferralAcceptInviteWithGuard', () => {
     appGlobals.$navigationRef =
       rootNavigationRef as unknown as typeof appGlobals.$navigationRef;
 
-    const blocked = openReferralAcceptInviteWithGuard({
+    const blocked = await openReferralAcceptInviteWithGuard({
       code: 'R7EKUT',
       navigation: asAppNavigation(staleNavigation),
       shouldContinue: () => true,
@@ -257,6 +276,7 @@ describe('openReferralAcceptInviteWithGuard', () => {
     expect(rootNavigationRef.current.dispatch).toHaveBeenCalledTimes(1);
     expect(mockedShowAcceptInviteDialog).toHaveBeenCalledWith({
       referralCode: 'R7EKUT',
+      prefetched: PREFETCHED,
     });
 
     const resetAction = rootNavigationRef.current.dispatch.mock
@@ -275,17 +295,57 @@ describe('openReferralAcceptInviteWithGuard', () => {
     ]);
   });
 
-  it('does not open the accept-invite dialog after unmount', () => {
+  it('checks for blocking overlays after the header data is read', async () => {
+    mockedShowReferralBlockingOverlayToast.mockReturnValue(true);
+    const navigation = createNavigation();
+
+    const blocked = await openReferralAcceptInviteWithGuard({
+      code: 'R7EKUT',
+      navigation: asAppNavigation(navigation),
+      shouldContinue: () => true,
+    });
+
+    expect(blocked).toBe(true);
+    expect(
+      mockedTakeAcceptInvitePrefetch.mock.invocationCallOrder[0],
+    ).toBeLessThan(
+      mockedShowReferralBlockingOverlayToast.mock.invocationCallOrder[0],
+    );
+    expect(mockedShowAcceptInviteDialog).not.toHaveBeenCalled();
+  });
+
+  it('stays on the landing page when the request goes stale while reading', async () => {
+    mockedShowReferralBlockingOverlayToast.mockReturnValue(false);
+    const navigation = createNavigation();
+    let isActive = true;
+    mockedTakeAcceptInvitePrefetch.mockImplementation(async () => {
+      isActive = false;
+      return PREFETCHED;
+    });
+
+    await openReferralAcceptInviteWithGuard({
+      code: 'R7EKUT',
+      navigation: asAppNavigation(navigation),
+      shouldContinue: () => isActive,
+    });
+    await flushPromises();
+
+    expect(navigation.reset).not.toHaveBeenCalled();
+    expect(mockedShowAcceptInviteDialog).not.toHaveBeenCalled();
+  });
+
+  it('does not open the accept-invite dialog after unmount', async () => {
     mockedShowReferralBlockingOverlayToast.mockReturnValue(false);
     const navigation = createNavigation();
 
-    const blocked = openReferralAcceptInviteWithGuard({
+    const blocked = await openReferralAcceptInviteWithGuard({
       code: 'R7EKUT',
       navigation: asAppNavigation(navigation),
       shouldContinue: () => false,
     });
 
     expect(blocked).toBe(true);
+    expect(mockedTakeAcceptInvitePrefetch).not.toHaveBeenCalled();
     expect(mockedShowReferralBlockingOverlayToast).not.toHaveBeenCalled();
     expect(mockedShowAcceptInviteDialog).not.toHaveBeenCalled();
     expect(navigation.reset).not.toHaveBeenCalled();
@@ -318,13 +378,14 @@ describe('openReferralAcceptInviteWithGuard', () => {
       );
       const navigation = createNavigation();
 
-      openReferralAcceptInviteWithGuard({
+      await openReferralAcceptInviteWithGuard({
         code: 'R7EKUT',
         navigation: asAppNavigation(navigation),
         shouldContinue: shouldContinueModal,
       });
 
       await continueBinding?.({ shouldContinue: shouldContinueToast });
+      await flushPromises();
 
       expect(mockedShowAcceptInviteDialog).not.toHaveBeenCalled();
       expect(navigation.reset).not.toHaveBeenCalled();
