@@ -9,6 +9,7 @@ import {
 } from '@onekeyhq/shared/src/consts/chainConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { isProtocolV2ProductType } from '@onekeyhq/shared/src/utils/hardwareDeviceTypes';
+import { EHardwareVendor } from '@onekeyhq/shared/types/device';
 
 import type { IDeviceType } from '@onekeyfe/hd-core';
 import type { Types } from 'tronweb';
@@ -27,8 +28,7 @@ const FALLBACK_ENERGY_PER_TRANSFER = 160_000;
 
 // Firmware of Classic, Classic 1S and Classic Pure takes at most this many
 // bytes of contract call data (TronTriggerSmartContract.data max_size) and
-// answers a longer call with "bytes overflow". Their protocol sends a message
-// in small packets, so the limit is the same over USB and Bluetooth.
+// answers a longer call with "bytes overflow".
 const CLASSIC_MAX_CALL_DATA_BYTES = 2048;
 const CLASSIC_DEVICE_TYPES = new Set<IDeviceType>([
   EDeviceType.Classic,
@@ -40,12 +40,15 @@ const CLASSIC_DEVICE_TYPES = new Set<IDeviceType>([
 // a 1024-byte buffer without checking its end (pack_contract in
 // legacy/firmware/tron.c). The buffer holds the owner and contract address
 // fields (23 bytes each), the header of the data field (3), the call data
-// and, when TRX goes along, the call value field (up to 11). Longer call data
-// is written past the buffer, so a few bytes at its end stay unused.
+// and, when TRX goes along, the call value field. Longer call data is written
+// past the buffer, so a few bytes at its end stay unused.
 const MINI_CONTRACT_BUFFER_BYTES = 1024;
 const MINI_CONTRACT_FIELDS_BYTES = 49;
-const MINI_CALL_VALUE_FIELD_BYTES = 11;
 const MINI_BUFFER_HEADROOM_BYTES = 8;
+
+// The call value field of a call that sends TRX along: a tag and up to 10
+// bytes of varint.
+const CALL_VALUE_FIELD_BYTES = 11;
 
 // Pro 2 and Neo firmware keeps 2048 bytes of contract call data as well, but
 // drops the rest without an error (decode_bytes_field in
@@ -63,6 +66,34 @@ const PROTOCOL_V2_BLE_FRAME_MAX_BYTES = 2048;
 // call value. 111 to 116 bytes as the SDK encodes a bulk send, 130 with the
 // longest path, fee limit and call value.
 const PROTOCOL_V2_SIGN_TX_FRAME_OVERHEAD_BYTES = 144;
+
+// Pro, Touch and Classic answer a signing call with the signature and the
+// whole tx they signed (TronSignedTx.serialized_tx). Over Bluetooth the
+// answer goes through the Bluetooth chip, which holds less than the device
+// takes in: a larger tx is confirmed and signed on the device, the answer
+// never arrives and the app keeps waiting. USB has no such step.
+// The Bluetooth chip of a Pro drops an answer longer than its 3072-byte
+// buffer less 3 (spi_read_data in bluetooth-firmware-pro). That is 43
+// recipients of different amounts, which is also the most QA got signed.
+const PRO_BLE_MAX_SIGNED_TX_RESPONSE_BYTES = 3069;
+// For Touch and Classic the hardware team puts the chip's limit near 1024
+// bytes. The largest answer QA got through on either is the one to a
+// sendTRC20 call with 10 recipients.
+const TOUCH_BLE_MAX_SIGNED_TX_RESPONSE_BYTES = 956;
+const BLE_MAX_SIGNED_TX_RESPONSE_BYTES = new Map<IDeviceType, number>([
+  [EDeviceType.Pro, PRO_BLE_MAX_SIGNED_TX_RESPONSE_BYTES],
+  [EDeviceType.Touch, TOUCH_BLE_MAX_SIGNED_TX_RESPONSE_BYTES],
+  [EDeviceType.Classic, TOUCH_BLE_MAX_SIGNED_TX_RESPONSE_BYTES],
+]);
+// What a TronSignedTx answer carries around the call data: the signature
+// field (67), the header of the serialized tx field (3) and the tx fields
+// other than the call data and the call value (146 with the highest fee
+// limit).
+const SIGNED_TX_RESPONSE_OVERHEAD_BYTES = 216;
+
+// The largest call QA got signed on a Keystone 3 Pro over USB: sendTRC20 to 7
+// recipients (100 + 64 * 7 bytes). What sets the limit is not known.
+const KEYSTONE_MAX_CALL_DATA_BYTES = 548;
 
 const ABI_SELECTOR_BYTES = 4;
 const ABI_WORD_BYTES = 32;
@@ -95,28 +126,42 @@ export function getTronBulkSendFeeLimit({
   ).toNumber();
 }
 
+// Whether the device takes another tx size over Bluetooth than over USB.
+export function isTronBulkSendLimitPerLink(
+  deviceType: IDeviceType | undefined,
+): boolean {
+  return (
+    isProtocolV2ProductType(deviceType) ||
+    (deviceType !== undefined &&
+      BLE_MAX_SIGNED_TX_RESPONSE_BYTES.has(deviceType))
+  );
+}
+
 // Call data the signing device takes, undefined when it sets no limit below
 // the chain limit.
 function getDeviceMaxCallDataBytes({
   deviceType,
+  vendor,
   isDeviceOnUsb,
   isNativeToken,
 }: {
   deviceType: IDeviceType | undefined;
+  vendor: EHardwareVendor | undefined;
   isDeviceOnUsb: boolean;
   isNativeToken: boolean;
 }): number | undefined {
+  const callValueBytes = isNativeToken ? CALL_VALUE_FIELD_BYTES : 0;
+  if (vendor === EHardwareVendor.keystone) {
+    return KEYSTONE_MAX_CALL_DATA_BYTES - callValueBytes;
+  }
   if (!deviceType) {
     return undefined;
-  }
-  if (CLASSIC_DEVICE_TYPES.has(deviceType)) {
-    return CLASSIC_MAX_CALL_DATA_BYTES;
   }
   if (deviceType === EDeviceType.Mini) {
     return (
       MINI_CONTRACT_BUFFER_BYTES -
       MINI_CONTRACT_FIELDS_BYTES -
-      (isNativeToken ? MINI_CALL_VALUE_FIELD_BYTES : 0) -
+      callValueBytes -
       MINI_BUFFER_HEADROOM_BYTES
     );
   }
@@ -129,7 +174,20 @@ function getDeviceMaxCallDataBytes({
       frameMaxBytes - PROTOCOL_V2_SIGN_TX_FRAME_OVERHEAD_BYTES,
     );
   }
-  return undefined;
+  const classicMaxBytes = CLASSIC_DEVICE_TYPES.has(deviceType)
+    ? CLASSIC_MAX_CALL_DATA_BYTES
+    : undefined;
+  const bleMaxResponseBytes = isDeviceOnUsb
+    ? undefined
+    : BLE_MAX_SIGNED_TX_RESPONSE_BYTES.get(deviceType);
+  if (bleMaxResponseBytes === undefined) {
+    return classicMaxBytes;
+  }
+  const bleMaxBytes =
+    bleMaxResponseBytes - SIGNED_TX_RESPONSE_OVERHEAD_BYTES - callValueBytes;
+  return classicMaxBytes === undefined
+    ? bleMaxBytes
+    : Math.min(classicMaxBytes, bleMaxBytes);
 }
 
 // Recipients whose call data fits the given size.
@@ -161,20 +219,24 @@ function getMaxTransfersOfCallData({
 export function getTronBulkSendMaxTransfersPerTx({
   maxTransfersPerTx,
   deviceType,
+  vendor,
   isDeviceOnUsb = false,
   isNativeToken,
   isSameAmount,
 }: {
   maxTransfersPerTx: number | undefined;
   deviceType: IDeviceType | undefined;
-  // Whether a Pro 2 or Neo signs over USB. Unknown counts as Bluetooth, the
-  // link that takes less.
+  // Maker of the signing device
+  vendor?: EHardwareVendor;
+  // Whether a device that also has Bluetooth signs over USB. Unknown counts
+  // as Bluetooth, the link that takes less.
   isDeviceOnUsb?: boolean;
   isNativeToken: boolean;
   isSameAmount: boolean;
 }): number | undefined {
   const maxCallDataBytes = getDeviceMaxCallDataBytes({
     deviceType,
+    vendor,
     isDeviceOnUsb,
     isNativeToken,
   });

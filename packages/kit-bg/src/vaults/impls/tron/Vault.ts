@@ -76,6 +76,7 @@ import {
   assertTronTransferTx,
   getTronBulkSendFeeLimit,
   getTronBulkSendMaxTransfersPerTx,
+  isTronBulkSendLimitPerLink,
 } from './bulkSendUtils';
 import { KeyringExternal } from './KeyringExternal';
 import { KeyringHardware } from './KeyringHardware';
@@ -467,20 +468,23 @@ export default class Vault extends VaultBase {
     return getTronBulkSendMaxTransfersPerTx({
       maxTransfersPerTx: bulkSendMaxTransfersPerTx,
       deviceType: device?.deviceType,
+      vendor: device?.vendor,
       isDeviceOnUsb:
-        device && isProtocolV2ProductType(device.deviceType)
-          ? await this._isProtocolV2DeviceOnUsb(device)
+        device && isTronBulkSendLimitPerLink(device.deviceType)
+          ? await this._isDeviceOnUsb(device)
           : false,
       ...params,
     });
   }
 
-  // The link a Pro 2 or Neo signs over decides how large a tx it takes.
-  // Mobile only has Bluetooth; the extension, the web app and Linux desktop
-  // only USB. Desktop on macOS and Windows picks per hardware call: USB when
-  // the device is plugged in, Bluetooth otherwise. This asks what that pick
-  // asks, and counts a device it cannot find on USB as on Bluetooth.
-  private async _isProtocolV2DeviceOnUsb(device: IDBDevice): Promise<boolean> {
+  // The link a device signs over decides how large a tx it takes: a Pro 2 or
+  // Neo takes less in over Bluetooth, a Pro, Touch or Classic answers with
+  // less. Mobile only has Bluetooth; the extension, the web app and Linux
+  // desktop only USB. Desktop on macOS and Windows picks per hardware call:
+  // USB when the device is plugged in, Bluetooth otherwise. This asks what
+  // that pick asks, and counts a device it cannot find on USB as on
+  // Bluetooth.
+  private async _isDeviceOnUsb(device: IDBDevice): Promise<boolean> {
     if (platformEnv.isNative) {
       return false;
     }
@@ -490,7 +494,7 @@ export default class Vault extends VaultBase {
     try {
       return await this.backgroundApi.serviceHardware.connectionManager.detectUSBDeviceAvailability(
         device.connectId,
-        'V2',
+        isProtocolV2ProductType(device.deviceType) ? 'V2' : 'V1',
       );
     } catch (e) {
       console.error('detect device on USB ERROR:', e);

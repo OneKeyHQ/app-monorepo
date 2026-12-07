@@ -2,6 +2,7 @@ import { readFileSync } from 'fs';
 
 import { EDeviceType } from '@onekeyfe/hd-shared';
 import HardwareTransport, {
+  PROTOCOL_V1_MESSAGE_HEADER_SIZE,
   PROTOCOL_V2_BLE_FRAME_MAX_BYTES,
   PROTOCOL_V2_FRAME_MAX_BYTES,
 } from '@onekeyfe/hd-transport';
@@ -11,6 +12,7 @@ import {
   TRON_DEFAULT_FEE_LIMIT,
   TRON_MAX_FEE_LIMIT,
 } from '@onekeyhq/shared/src/consts/chainConsts';
+import { EHardwareVendor } from '@onekeyhq/shared/types/device';
 
 import {
   assertTronContractCallTx,
@@ -103,38 +105,183 @@ describe('getTronBulkSendMaxTransfersPerTx', () => {
       ),
     );
 
-  it.each([[EDeviceType.Pro], [EDeviceType.Touch], [undefined]])(
-    'keeps the chain limit for %s',
+  it('keeps the chain limit for a software wallet', () => {
+    expect(limitsOf({ maxTransfersPerTx: 50, deviceType: undefined })).toEqual([
+      50, 50, 50, 50,
+    ]);
+  });
+
+  it.each([[EDeviceType.Pro], [EDeviceType.Touch]])(
+    'keeps the chain limit for %s on USB',
     (deviceType) => {
+      expect(
+        limitsOf({ maxTransfersPerTx: 50, deviceType, isDeviceOnUsb: true }),
+      ).toEqual([50, 50, 50, 50]);
+    },
+  );
+
+  it('fits the answer a Pro sends back over Bluetooth', () => {
+    // OK-68314: QA signed 43 recipients of different amounts, not more
+    expect(
+      limitsOf({ maxTransfersPerTx: 50, deviceType: EDeviceType.Pro }),
+    ).toEqual([43, 50, 43, 50]);
+    expect(
+      limitsOf({ maxTransfersPerTx: 200, deviceType: EDeviceType.Pro }),
+    ).toEqual([43, 85, 43, 85]);
+  });
+
+  it.each([[EDeviceType.Touch], [EDeviceType.Classic]])(
+    'fits the answer %s sends back over Bluetooth',
+    (deviceType) => {
+      // OK-68314: QA signed 10 recipients of different amounts on both
       expect(limitsOf({ maxTransfersPerTx: 50, deviceType })).toEqual([
-        50, 50, 50, 50,
+        10, 19, 10, 19,
       ]);
     },
   );
 
-  it.each([
-    [EDeviceType.Classic],
-    [EDeviceType.Classic1s],
-    [EDeviceType.ClassicPure],
-  ])('fits the call data %s signs', (deviceType) => {
-    // 100 + 64n and 68 + 64n bytes within 2048
-    expect(
-      getTronBulkSendMaxTransfersPerTx({
-        maxTransfersPerTx: 50,
+  it('keeps the largest answer within what the Bluetooth chip passes on', () => {
+    const schema = HardwareTransport.parseConfigure(
+      readFileSync(
+        require.resolve('@onekeyfe/hd-transport/messages-protocol-v2.json'),
+        'utf8',
+      ),
+    );
+    // The answer to a call: the signature and the tx as the device
+    // serialized it, with the highest fee limit and call value a tx carries
+    const responseBytesOf = (callDataBytes: number, isNativeToken: boolean) => {
+      const transaction = {
+        visible: false,
+        raw_data: {
+          ref_block_bytes: '876b',
+          ref_block_hash: '9da843b197f44c6c',
+          expiration: 1_796_199_918_000,
+          timestamp: 1_796_199_258_952,
+          fee_limit: TRON_MAX_FEE_LIMIT,
+          contract: [
+            {
+              type: 'TriggerSmartContract',
+              parameter: {
+                type_url: 'type.googleapis.com/protocol.TriggerSmartContract',
+                value: {
+                  owner_address: '4174472e7d35395a6b5add427eecb7f4b62ad2b071',
+                  contract_address:
+                    '4131081dee75b55cf7cfb0a1740defca6b1f092f58',
+                  data: 'ab'.repeat(callDataBytes),
+                  ...(isNativeToken
+                    ? { call_value: Number.MAX_SAFE_INTEGER }
+                    : null),
+                },
+              },
+            },
+          ],
+        },
+      } as unknown as Types.Transaction;
+      const serializedTx = TronWeb.utils.transaction.txPbToRawDataHex(
+        TronWeb.utils.transaction.txJsonToPb(transaction),
+      );
+      // Message type and length, then the message
+      const envelopeHex = HardwareTransport.ProtocolV1.encodeEnvelope(
+        schema,
+        'TronSignedTx',
+        {
+          signature: 'ab'.repeat(65),
+          serialized_tx: serializedTx.replace(/^0x/, ''),
+        },
+      ).toString('hex');
+      return envelopeHex.length / 2 - PROTOCOL_V1_MESSAGE_HEADER_SIZE;
+    };
+    const responseBytes = (deviceType: EDeviceType) => {
+      const limits = limitsOf({
+        maxTransfersPerTx: 200,
         deviceType,
-        ...token,
-        isSameAmount: false,
-      }),
-    ).toBe(30);
-    expect(
-      getTronBulkSendMaxTransfersPerTx({
-        maxTransfersPerTx: 50,
-        deviceType,
-        ...native,
-        isSameAmount: false,
-      }),
-    ).toBe(30);
+      }) as number[];
+      return [
+        responseBytesOf(100 + 64 * limits[0], false),
+        responseBytesOf(132 + 32 * limits[1], false),
+        responseBytesOf(68 + 64 * limits[2], true),
+        responseBytesOf(100 + 32 * limits[3], true),
+      ];
+    };
+
+    // bluetooth-firmware-pro drops a message longer than its 3072-byte
+    // buffer less 3
+    expect(Math.max(...responseBytes(EDeviceType.Pro))).toBeLessThanOrEqual(
+      3069,
+    );
+    expect(responseBytesOf(100 + 64 * 44, false)).toBeGreaterThan(3069);
+    // The answer QA got through on a Touch and a Classic: sendTRC20 to 10
+    // recipients
+    const measuredBytes = responseBytesOf(100 + 64 * 10, false);
+    expect(Math.max(...responseBytes(EDeviceType.Touch))).toBeLessThanOrEqual(
+      measuredBytes,
+    );
+    expect(Math.max(...responseBytes(EDeviceType.Classic))).toBeLessThanOrEqual(
+      measuredBytes,
+    );
   });
+
+  it('keeps the calls a Keystone signs within the largest one QA got signed', () => {
+    // OK-68314: sendTRC20 to 7 recipients over USB
+    const limits = limitsOf({
+      maxTransfersPerTx: 50,
+      deviceType: EDeviceType.Unknown,
+      vendor: EHardwareVendor.keystone,
+    }) as number[];
+    expect(limits).toEqual([7, 13, 7, 13]);
+    expect(
+      Math.max(
+        100 + 64 * limits[0],
+        132 + 32 * limits[1],
+        68 + 64 * limits[2],
+        100 + 32 * limits[3],
+      ),
+    ).toBeLessThanOrEqual(100 + 64 * 7);
+  });
+
+  it.each([[EHardwareVendor.ledger], [EHardwareVendor.trezor]])(
+    'keeps the chain limit for a %s',
+    (vendor) => {
+      expect(
+        limitsOf({
+          maxTransfersPerTx: 50,
+          deviceType: EDeviceType.Unknown,
+          vendor,
+        }),
+      ).toEqual([50, 50, 50, 50]);
+    },
+  );
+
+  it.each([
+    [EDeviceType.Classic, true],
+    [EDeviceType.Classic1s, true],
+    [EDeviceType.Classic1s, false],
+    [EDeviceType.ClassicPure, true],
+    [EDeviceType.ClassicPure, false],
+  ])(
+    'fits the call data %s signs (on USB: %s)',
+    (deviceType, isDeviceOnUsb) => {
+      // 100 + 64n and 68 + 64n bytes within 2048
+      expect(
+        getTronBulkSendMaxTransfersPerTx({
+          maxTransfersPerTx: 50,
+          deviceType,
+          isDeviceOnUsb,
+          ...token,
+          isSameAmount: false,
+        }),
+      ).toBe(30);
+      expect(
+        getTronBulkSendMaxTransfersPerTx({
+          maxTransfersPerTx: 50,
+          deviceType,
+          isDeviceOnUsb,
+          ...native,
+          isSameAmount: false,
+        }),
+      ).toBe(30);
+    },
+  );
 
   it('lets a Classic take more recipients of one shared amount', () => {
     // 132 + 32n and 100 + 32n bytes within 2048: 59 and 60 recipients
@@ -299,6 +446,7 @@ describe('getTronBulkSendMaxTransfersPerTx', () => {
       getTronBulkSendMaxTransfersPerTx({
         maxTransfersPerTx: undefined,
         deviceType: EDeviceType.Pro,
+        isDeviceOnUsb: true,
         ...token,
         isSameAmount: false,
       }),
