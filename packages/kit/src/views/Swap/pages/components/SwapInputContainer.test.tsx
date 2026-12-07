@@ -20,7 +20,11 @@ const mockFocus = jest.fn();
 let mockRouteFocused = true;
 type IMockTokenState =
   | { status: 'empty' }
-  | { status: 'ready'; token: { symbol: string; networkId: string } };
+  | {
+      status: 'ready';
+      token: Pick<ISwapToken, 'symbol' | 'networkId'> &
+        Partial<Pick<ISwapToken, 'isNative' | 'contractAddress' | 'logoURI'>>;
+    };
 let mockFromTokenState: IMockTokenState = { status: 'empty' };
 let mockSwapNetworks: { networkId: string; name: string }[] = [];
 let mockLocalNetworkName: string | undefined;
@@ -87,7 +91,11 @@ jest.mock('@onekeyhq/kit/src/components/AmountInput', () => {
       balanceHelperProps?: { onPress?: () => void };
       balanceProps?: { onPress?: () => void; testID?: string };
       inputProps?: IMockInputProps;
-      tokenSelectorTriggerProps?: { 'aria-label'?: string };
+      tokenSelectorTriggerProps?: {
+        'aria-label'?: string;
+        selectedTokenImageUri?: string;
+        selectedTokenFallbackImageSource?: unknown;
+      };
       value?: string;
     }) => {
       // Stand in for the real <Input ref>: expose focus() on the ref the
@@ -107,6 +115,11 @@ jest.mock('@onekeyhq/kit/src/components/AmountInput', () => {
             'data-testid': 'amount',
             'data-accessory-id': inputProps?.inputAccessoryViewID,
             'data-selector-label': tokenSelectorTriggerProps?.['aria-label'],
+            'data-primary-image':
+              tokenSelectorTriggerProps?.selectedTokenImageUri,
+            'data-bundled-fallback': Boolean(
+              tokenSelectorTriggerProps?.selectedTokenFallbackImageSource,
+            ),
           },
           value,
         ),
@@ -424,6 +437,29 @@ const xmrToken: ISwapToken = {
   decimals: 12,
   isNative: true,
 };
+
+it.each([undefined, 'https://example.com/xmr.png'])(
+  'provides the bundled Monero fallback with primary URI %s',
+  (logoURI) => {
+    mockFromTokenState = { status: 'ready', token: { ...xmrToken, logoURI } };
+    const view = render(<Page fillAfterMs={undefined} />);
+    const row = view.getByTestId('amount');
+    expect(row.getAttribute('data-bundled-fallback')).toBe('true');
+    expect(row.getAttribute('data-primary-image')).toBe(logoURI ?? null);
+  },
+);
+
+it('does not use the Monero fallback for a similarly named token on another network', () => {
+  mockFromTokenState = {
+    status: 'ready',
+    token: { ...xmrToken, networkId: 'evm--1' },
+  };
+  const view = render(<Page fillAfterMs={undefined} />);
+  expect(view.getByTestId('amount').getAttribute('data-bundled-fallback')).toBe(
+    'false',
+  );
+});
+
 const xmrAddressInfo: IMockAddressInfo = {
   address: 'monero-address',
   networkId: 'xmr--0',

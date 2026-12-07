@@ -19,6 +19,7 @@ import {
 import { XStack, YStack, getFontSize } from '@onekeyhq/components';
 import type { IInputRef } from '@onekeyhq/components';
 import { DESKTOP_MODE_UI_PAGE_BORDER_WIDTH } from '@onekeyhq/components/src/utils/sidebar';
+import moneroSymbol from '@onekeyhq/kit/assets/monero-symbol.png';
 import { AmountInput } from '@onekeyhq/kit/src/components/AmountInput';
 import { useDebounce } from '@onekeyhq/kit/src/hooks/useDebounce';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
@@ -234,6 +235,10 @@ const SwapInputContainer = ({
   const selectedTokenImageRecyclingKey = platformEnv.isDesktop
     ? getTokenIdentityKey(tokenSelectorDisplayToken) || undefined
     : undefined;
+  const isNativeXmr =
+    isXmrSwapNetwork(tokenSelectorDisplayToken?.networkId) &&
+    tokenSelectorDisplayToken?.isNative === true &&
+    tokenSelectorDisplayToken.contractAddress === '';
   const balanceDisplayToken = token?.symbol ? token : tokenSelectorDisplayToken;
   const isXmrBalance = isXmrSwapNetwork(balanceDisplayToken?.networkId);
   const [balanceDisplayCache] = useSwapBalanceDisplayCacheAtom();
@@ -310,6 +315,7 @@ const SwapInputContainer = ({
       ...SWAP_TOKEN_PILL_EDGE,
       loading: showTokenSelectorSkeleton,
       selectedTokenImageUri: tokenSelectorDisplayToken?.logoURI,
+      selectedTokenFallbackImageSource: isNativeXmr ? moneroSymbol : undefined,
       selectedTokenImageRecyclingKey,
       selectedNetworkImageUri: tokenSelectorNetworkLogoURI,
       selectedTokenSymbol: tokenSelectorDisplayToken?.symbol,
@@ -325,6 +331,7 @@ const SwapInputContainer = ({
     [
       direction,
       handleSelectToken,
+      isNativeXmr,
       selectedTokenImageRecyclingKey,
       showTokenSelectorSkeleton,
       tokenSelectorDisplayToken?.logoURI,
