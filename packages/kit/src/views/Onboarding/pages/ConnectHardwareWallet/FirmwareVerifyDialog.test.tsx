@@ -175,8 +175,8 @@ import {
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import {
-  EnumBasicDialogContentContainer,
   EFirmwareAuthenticationDialogContentType,
+  EnumBasicDialogContentContainer,
   FirmwareAuthenticationDialogContent,
   type IFirmwareVerifyDialogHost,
   useFirmwareVerifyDialog,

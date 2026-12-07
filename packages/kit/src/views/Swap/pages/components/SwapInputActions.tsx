@@ -18,10 +18,6 @@ import {
 import type { IAccountSelectorActiveAccountInfo } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import {
-  getXmrSwapPercentageStages,
-  isXmrSwapNetwork,
-} from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 import { SwapPercentageInputStage } from '@onekeyhq/shared/types/swap/types';
 
@@ -59,14 +55,10 @@ const SwapInputActions = ({
 }) => {
   const intl = useIntl();
   const { gtSm } = useMedia();
-  const isXmrSource = isXmrSwapNetwork(fromToken?.networkId);
-
-  const needSwapPercentageInputStage = useMemo(() => {
-    const stages = gtSm
-      ? SwapPercentageInputStage
-      : SwapPercentageInputStage.slice(1);
-    return isXmrSource ? getXmrSwapPercentageStages(stages) : stages;
-  }, [gtSm, isXmrSource]);
+  const needSwapPercentageInputStage = useMemo(
+    () => (gtSm ? SwapPercentageInputStage : SwapPercentageInputStage.slice(1)),
+    [gtSm],
+  );
 
   const handleBuyPress = useSwapDepositEntryPress({
     token: fromToken,

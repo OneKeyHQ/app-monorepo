@@ -79,10 +79,7 @@ import { equalsIgnoreCase } from '@onekeyhq/shared/src/utils/stringUtils';
 import { buildSwapSelectedTokensColdStartAccountKey } from '@onekeyhq/shared/src/utils/swapColdStartCacheSnapshotUtils';
 import { getSwapDefaultCounterpartToken } from '@onekeyhq/shared/src/utils/swapEntryUtils';
 import { getVisibleSwapTabSwitchType } from '@onekeyhq/shared/src/utils/swapTypeUtils';
-import {
-  hasXmrMainnetPrimaryAddressShape,
-  isXmrSwapNetwork,
-} from '@onekeyhq/shared/src/utils/swapXmrUtils';
+import { isXmrSwapNetwork } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
 import {
   buildSwapAllNetworkTokenListCacheKey,
@@ -230,6 +227,7 @@ import {
   buildSwapQuoteProviderKey,
   getSwapQuoteEventProgressTotalCount,
   getSwapQuoteProgressState,
+  hasRequiredXmrQuoteAddresses,
   hasSwapCurrentEventProvider,
   hasSwapZeroProviderQuoteEvent,
   isSameSwapQuoteAmountValue,
@@ -1848,7 +1846,11 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
           const priceBN = new BigNumber(price ?? '');
           const hasValidPrice = price && priceBN.isFinite() && priceBN.gt(0);
           const balanceMultiplier =
-            tokenRebaseUtils.pickBalanceMultiplier(detail);
+            direction === ESwapDirectionType.TO &&
+            token.isNative &&
+            isXmrSwapNetwork(event.tokenPairs.fromToken.networkId)
+              ? undefined
+              : tokenRebaseUtils.pickBalanceMultiplier(detail);
           const selectedToken = get(selectedTokenAtom);
           if (
             (!hasValidPrice && balanceMultiplier === undefined) ||
@@ -2847,12 +2849,23 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
           (quoteKind === ESwapQuoteKind.BUY &&
             !Number.isNaN(toTokenAmountNumber) &&
             toTokenAmountNumber > 0));
+      const hasXmrQuoteAddresses = hasRequiredXmrQuoteAddresses({
+        swapType: swapTabSwitchType,
+        fromNetworkId: fromToken?.networkId,
+        toNetworkId: toToken?.networkId,
+        fromAccountId: accountId,
+        fromAddress: address,
+        toAddress: receivingAddress,
+      });
 
       if (
         isSwapOrBridgeQuoteType(swapTabSwitchType) &&
         quoteOverride?.source !== ESwapQuoteSource.MARKET
       ) {
-        if (get(swapSelectedTokenMultiplierStatusAtom()) !== 'ready') {
+        if (
+          hasXmrQuoteAddresses &&
+          get(swapSelectedTokenMultiplierStatusAtom()) !== 'ready'
+        ) {
           // A timer for the previous quote cannot replace a newer input or
           // an explicit Refresh tap while Wallet is verifying the pair.
           if (!isAutomaticRefresh || !get(swapDeferredQuoteAtom())) {
@@ -2908,18 +2921,11 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
       set(swapBuildTxFetchingAtom(), false);
       set(swapShouldRefreshQuoteAtom(), false);
 
-      if (!hasValidQuoteInput || !fromToken || !toToken) {
-        void this.resetQuoteAction.call(set);
-        return;
-      }
-      const isXmrFrom = isXmrSwapNetwork(fromToken.networkId);
-      const isXmrTo = isXmrSwapNetwork(toToken.networkId);
       if (
-        (isXmrFrom || isXmrTo) &&
-        (!isSwapOrBridgeQuoteType(swapTabSwitchType) ||
-          (isXmrFrom &&
-            (!accountId || !hasXmrMainnetPrimaryAddressShape(address))) ||
-          (isXmrTo && !hasXmrMainnetPrimaryAddressShape(receivingAddress)))
+        !hasValidQuoteInput ||
+        !fromToken ||
+        !toToken ||
+        !hasXmrQuoteAddresses
       ) {
         void this.resetQuoteAction.call(set);
         return;
@@ -4511,7 +4517,12 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
                 condition.balanceParsed = detail.balanceParsed;
               }
               const balanceMultiplier =
-                tokenRebaseUtils.pickBalanceMultiplier(detail);
+                type === ESwapDirectionType.TO &&
+                token.isNative &&
+                isSwapOrBridgeQuoteType(currentSwapType) &&
+                isXmrSwapNetwork(get(swapSelectFromTokenAtom())?.networkId)
+                  ? undefined
+                  : tokenRebaseUtils.pickBalanceMultiplier(detail);
               multiplierVerified = balanceMultiplier !== undefined;
               if (
                 balanceMultiplier !== undefined &&

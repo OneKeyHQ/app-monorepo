@@ -151,9 +151,9 @@ export async function getLocalUsedAddressFromLocalPendingTxs({
     }
   });
 
-  Object.values(localUsedAddressesMap).forEach((txIds) =>
-    txIds.sort((a, b) => a.localeCompare(b)),
-  );
+  for (const txIds of Object.values(localUsedAddressesMap)) {
+    txIds.sort((a, b) => a.localeCompare(b));
+  }
 
   const sortedEntries = Object.entries(localUsedAddressesMap)
     .toSorted(([addressA], [addressB]) => addressA.localeCompare(addressB))

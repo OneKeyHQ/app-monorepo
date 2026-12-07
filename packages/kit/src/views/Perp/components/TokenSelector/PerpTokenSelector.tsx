@@ -41,6 +41,8 @@ import {
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { Token } from '@onekeyhq/kit/src/components/Token';
+import { TokenSelectorCategoryPill } from '@onekeyhq/kit/src/components/TokenSelectorCategoryPill';
+import { TradingModeBadge } from '@onekeyhq/kit/src/components/TradingModeBadge';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import useListenTabFocusState from '@onekeyhq/kit/src/hooks/useListenTabFocusState';
 import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
@@ -156,7 +158,6 @@ import {
   TOKEN_SELECTOR_DESKTOP_ROW_HEIGHT,
   TOKEN_SELECTOR_SIDEBAR_PADDING,
   TOKEN_SELECTOR_SIDEBAR_ROW_HEIGHT,
-  TradingModeBadge,
 } from './PerpTokenSelectorRow';
 import { SortableHeaderCell } from './SortableHeaderCell';
 
@@ -211,7 +212,7 @@ function SidebarTabItem({
       borderBottomWidth="$0.5"
       borderBottomColor={isFocused ? '$borderActive' : 'transparent'}
       onPress={onPress}
-      cursor={onPress ? 'pointer' : undefined}
+      cursor={!platformEnv.isNativeAndroid && onPress ? 'pointer' : undefined}
       role={onPress ? 'tab' : undefined}
       aria-selected={onPress ? isFocused : undefined}
     >
@@ -272,44 +273,6 @@ const PrimaryTabItem = memo(
   },
 );
 PrimaryTabItem.displayName = 'PrimaryTabItem';
-
-const CategoryTabItem = memo(
-  ({
-    id,
-    name,
-    isFocused,
-    onPress,
-  }: {
-    id: string;
-    name: string;
-    isFocused: boolean;
-    onPress: (id: string) => void;
-  }) => {
-    const handlePress = useCallback(() => onPress(id), [id, onPress]);
-    return (
-      <XStack
-        alignItems="center"
-        justifyContent="center"
-        px="$2.5"
-        py="$1.5"
-        borderRadius="$full"
-        userSelect="none"
-        cursor="pointer"
-        backgroundColor={isFocused ? '$bgActive' : '$transparent'}
-        onPress={handlePress}
-      >
-        <SizableText
-          numberOfLines={1}
-          size="$bodySmMedium"
-          color={isFocused ? '$text' : '$textSubdued'}
-        >
-          {name}
-        </SizableText>
-      </XStack>
-    );
-  },
-);
-CategoryTabItem.displayName = 'CategoryTabItem';
 
 function SidebarLoadingRows() {
   const intl = useIntl();
@@ -1966,7 +1929,7 @@ function BasePerpTokenSelectorContent({
                   gap={isSidebar ? '$1' : '$2'}
                 >
                   {categoryTabs.map((tab: IPerpDynamicTab) => (
-                    <CategoryTabItem
+                    <TokenSelectorCategoryPill
                       key={tab.tabId}
                       id={tab.tabId}
                       name={tab.name}
@@ -2272,7 +2235,7 @@ function BasePerpTokenSelector() {
       >
         {triggerLabel}
       </SizableText>
-      <TradingModeBadge isSpot={mode === 'spot'} />
+      <TradingModeBadge isSpot={mode === 'spot'} bg="$bgStrong" />
       <PerpDexBadge dexLabel={dexLabel} testID={PerpTestIDs.ActiveDexBadge} />
       {builderFeeRate === 0 ? (
         <Tooltip

@@ -20,10 +20,7 @@ import { HeaderIconButton } from '@onekeyhq/components/src/layouts/Navigation/He
 import { TabletHomeContainer } from '@onekeyhq/kit/src/components/TabletHomeContainer';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 import { usePerpsActivePositionAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
-import {
-  isPerpsSimpleModeAvailable,
-  usePerpsTradingUiMode,
-} from '@onekeyhq/kit/src/views/Perp/hooks/usePerpsTradingUiMode';
+import { usePerpsTradingUiMode } from '@onekeyhq/kit/src/views/Perp/hooks/usePerpsTradingUiMode';
 import {
   useAccountIsAutoCreatingAtom,
   useIndexedAccountAddressCreationStateAtom,
@@ -93,10 +90,9 @@ const PERP_NATIVE_HEADER_TOP_OFFSET = 20;
 
 function PerpLayout() {
   const { gtMd } = useMedia();
-  if (gtMd && !platformEnv.isNative) {
-    return <PerpDesktopLayout />;
+  if (!platformEnv.isNative) {
+    return gtMd ? <PerpDesktopLayout /> : <PerpMobileLayout />;
   }
-  if (!isPerpsSimpleModeAvailable(gtMd)) return <PerpMobileLayout />;
   return (
     <PerpsMobileMode>
       {(mode) =>
@@ -272,7 +268,7 @@ function PerpContent() {
       <SizableText size="$headingXl">
         {intl.formatMessage({ id: ETranslations.global_perp })}
       </SizableText>
-      {isPerpsSimpleModeAvailable(gtMd) ? (
+      {platformEnv.isNative ? (
         <PerpsAccountSelectorProviderMirror>
           <PerpsProviderMirror>
             <PerpsMobileModeSelector />
@@ -341,20 +337,7 @@ function PerpContent() {
           </YStack>
         </>
       ) : (
-        <>
-          {header}
-          {platformEnv.isWebDappMode && !gtMd ? (
-            <XStack
-              alignItems="center"
-              justifyContent="space-between"
-              px="$4"
-              h={44}
-            >
-              {headerLeftItems}
-              {headerRightItems}
-            </XStack>
-          ) : null}
-        </>
+        header
       )}
       <Page.Body>
         <LazyPageContainer>

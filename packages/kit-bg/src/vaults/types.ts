@@ -380,7 +380,6 @@ export type IVaultSettings = {
 
   hasResource?: boolean;
   hasRewardCenter?: boolean;
-  resourceKey?: MessageDescriptor['id'];
 
   withL1BaseFee?: boolean;
 

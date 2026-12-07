@@ -17,6 +17,7 @@ import {
 import type { IKeyOfIcons } from '@onekeyhq/components';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { ProtocolImage } from '../../../Staking/components/ProtocolDisplayShared';
 import { buildKeyboardPressProps } from '../../components/desktopHome/earnDesktopPressable';
@@ -217,7 +218,7 @@ export function EarnOfferOptionCard({
       borderRadius="$3"
       borderCurve="continuous"
       userSelect={isChoice ? 'none' : undefined}
-      cursor={isChoice ? 'pointer' : undefined}
+      cursor={!platformEnv.isNativeAndroid && isChoice ? 'pointer' : undefined}
       hoverStyle={isChoice && !isSelected ? { bg: '$bgHover' } : undefined}
       pressStyle={isChoice ? { bg: '$bgActive' } : undefined}
       onPress={isChoice ? handlePress : undefined}

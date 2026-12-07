@@ -25,26 +25,6 @@ import type { IntlShape } from 'react-intl';
 
 export class XmrSwapPreflightError extends OneKeyLocalError {}
 
-type IXmrSwapTranslationId =
-  | 'error_privacy_sync_required_to_swap'
-  | 'error_privacy_sync_in_progress'
-  | 'error_privacy_sync_paused'
-  | 'error_privacy_funds_not_yet_spendable'
-  | 'error_swap_provider_requires_memo';
-
-function formatXmrSwapCopy(
-  intl: IntlShape,
-  id: IXmrSwapTranslationId,
-  defaultMessage: string,
-  values: Record<string, number | string>,
-) {
-  // These Jira keys can use the generated catalog after translations are synced.
-  return intl.formatMessage(
-    { id: id as ETranslations, defaultMessage },
-    values,
-  );
-}
-
 export function readXmrSwapAmountAtomic(amount?: string): string | undefined {
   if (typeof amount !== 'string' || !/^\d+(?:\.\d+)?$/.test(amount)) {
     return undefined;
@@ -58,6 +38,12 @@ export function readXmrSwapAmountAtomic(amount?: string): string | undefined {
     return undefined;
   }
   return atomic.toFixed();
+}
+
+export function readXmrSwapInputAmountAtomic(
+  amount?: string,
+): string | undefined {
+  return readXmrSwapAmountAtomic(amount?.replace(/\.$/, ''));
 }
 
 export function readXmrSwapTransfer({
@@ -113,10 +99,8 @@ export function readXmrSwapTransfer({
     changellyOrder.payinExtraId !== ''
   ) {
     throw new XmrSwapPreflightError(
-      formatXmrSwapCopy(
-        intl,
-        'error_swap_provider_requires_memo',
-        'This provider requires a memo, which {symbol} can’t include. Choose another provider.',
+      intl.formatMessage(
+        { id: ETranslations.swap_provider_requires_memo__msg },
         { symbol: token.symbol },
       ),
     );
@@ -190,20 +174,16 @@ export function assertXmrSwapSyncReady({
   }
   if (state.paused || readiness?.status === 'chainPaused') {
     throw new XmrSwapPreflightError(
-      formatXmrSwapCopy(
-        intl,
-        'error_privacy_sync_paused',
-        'Sync paused. Resume to swap {symbol}.',
+      intl.formatMessage(
+        { id: ETranslations.swap_privacy_sync_paused__msg },
         { symbol },
       ),
     );
   }
   if (!state.enabled && !state.pendingOperation) {
     throw new XmrSwapPreflightError(
-      formatXmrSwapCopy(
-        intl,
-        'error_privacy_sync_required_to_swap',
-        'Turn on privacy sync to swap {symbol}.',
+      intl.formatMessage(
+        { id: ETranslations.swap_privacy_sync_required__msg },
         { symbol },
       ),
     );
@@ -211,10 +191,8 @@ export function assertXmrSwapSyncReady({
   if (!readiness?.canSend || state.pendingOperation) {
     throw new XmrSwapPreflightError(
       typeof readiness?.blocksLeft === 'number'
-        ? formatXmrSwapCopy(
-            intl,
-            'error_privacy_sync_in_progress',
-            'Syncing, {blocks} blocks left. You can swap once sync finishes.',
+        ? intl.formatMessage(
+            { id: ETranslations.swap_privacy_sync_in_progress__msg },
             { blocks: readiness.blocksLeft },
           )
         : intl.formatMessage({
@@ -274,10 +252,12 @@ export function assertXmrSwapBalance({
   );
   if (locked.isFinite() && locked.gt(0)) {
     throw new XmrSwapPreflightError(
-      formatXmrSwapCopy(
-        intl,
-        'error_privacy_funds_not_yet_spendable',
-        '{amount} {symbol} not yet spendable. Received funds and change unlock in about 20 minutes.',
+      intl.formatMessage(
+        {
+          id: 'error_privacy_funds_not_yet_spendable' as ETranslations,
+          defaultMessage:
+            '{amount} {symbol} not yet spendable. Received funds and change unlock in about 20 minutes.',
+        },
         { amount: locked.toFixed(), symbol: 'XMR' },
       ),
     );

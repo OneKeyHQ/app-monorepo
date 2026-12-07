@@ -7,7 +7,10 @@ import { EPageType, Page } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
-import { useSettingsAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import {
+  EJotaiContextStoreNames,
+  useSettingsAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type {
@@ -23,8 +26,14 @@ import type { RouteProp } from '@react-navigation/core';
 const SwapMainLandModalPage = () => {
   const intl = useIntl();
   const route =
-    useRoute<RouteProp<IModalSwapParamList, EModalSwapRoutes.SwapMainLand>>();
+    useRoute<
+      RouteProp<
+        IModalSwapParamList,
+        EModalSwapRoutes.SwapMainLand | EModalSwapRoutes.SwapStockFunding
+      >
+    >();
   const {
+    stockFunding,
     importAccountKey,
     importFromToken,
     importNetworkId,
@@ -48,14 +57,14 @@ const SwapMainLandModalPage = () => {
   const [{ swapToAnotherAccountSwitchOn }, setSettings] = useSettingsAtom();
   useEffect(() => {
     // when modal swap open, reset swapToAnotherAccountSwitchOn
-    if (swapToAnotherAccountSwitchOn) {
+    if (!stockFunding && swapToAnotherAccountSwitchOn) {
       setSettings((v) => ({
         ...v,
         swapToAnotherAccountSwitchOn: false,
       }));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [setSettings]);
+  }, [setSettings, stockFunding]);
   useEffect(() => {
     if (importDeriveType && importNetworkId && activeAccount.ready) {
       void backgroundApiProxy.serviceNetwork.saveGlobalDeriveTypeForNetwork({
@@ -79,11 +88,15 @@ const SwapMainLandModalPage = () => {
         title={intl.formatMessage({ id: ETranslations.global_trade })}
       />
       <SwapMainLandWithPageType
+        storeName={
+          stockFunding ? EJotaiContextStoreNames.swapStockFunding : undefined
+        }
         pageType={EPageType.modal}
         clearInputAmounts={clearInputAmounts}
         marketStockTrade={marketStockTrade}
         marketNonStockTrade={marketNonStockTrade}
         swapInitParams={{
+          stockFunding,
           importAccountKey,
           importFromToken,
           importNetworkId,

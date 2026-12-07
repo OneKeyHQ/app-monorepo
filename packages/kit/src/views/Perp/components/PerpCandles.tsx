@@ -36,6 +36,7 @@ import {
 
 import { usePerpsChartCompareSymbolProvider } from '../hooks/usePerpsChartCompareSymbolProvider';
 
+import { PerpFloatingChartButton } from './FloatingChart/PerpFloatingChartButton';
 import { PerpChartTradeSettingsPopover } from './PerpChartTradeSettingsPopover';
 import { PerpNativeCandles, PerpNativeSplitCandles } from './PerpNativeCandles';
 import { PerpOrderBook } from './PerpOrderBook';
@@ -231,6 +232,9 @@ export function PerpCandles({
   const NativeCandles = isDesktopLayout
     ? PerpNativeSplitCandles
     : PerpNativeCandles;
+  const mobileToolbarExtra = platformEnv.isNative ? (
+    <PerpFloatingChartButton />
+  ) : undefined;
   const nativeChartProps: IPerpNativeCandlesProps = {
     source,
     storageNamespace: 'perps',
@@ -240,10 +244,13 @@ export function PerpCandles({
     onInteractionChange: setIsChartInteracting,
     enableNativeChartSettings: true,
     compareSymbolProvider,
-    enableDrawings: !platformEnv.isNative,
+    // Drawing tools are a desktop feature, as split view and Compare are: the
+    // mobile layout of a small web or desktop window has none, like the apps.
+    enableDrawings: isDesktopLayout,
     prioritizePageScroll: platformEnv.isNativeIOS,
     nativeControlsLayoutMode: isDesktopLayout ? 'desktop' : 'mobile',
     nativeChartSettingsInToolbar: platformEnv.isNative,
+    mobileToolbarExtra,
     showNativeIndicatorQuickBar: platformEnv.isNative,
     nativeChartGrowsWithSubIndicators,
     onChartSwitch: showChartModeSelect ? handleChartSwitch : undefined,
@@ -300,6 +307,10 @@ export function PerpCandles({
             isDesktopLayout ? handleFullscreenChange : undefined
           }
           onChartSwitch={showChartModeSelect ? handleChartSwitch : undefined}
+          nativeControlsTrailing={
+            isDesktopLayout ? <PerpFloatingChartButton /> : undefined
+          }
+          mobileToolbarExtra={mobileToolbarExtra}
           reloadOnSymbolChange={platformEnv.isNativeAndroid}
           symbol={activeTradeInstrument.coin}
           displayPair={displayPair}

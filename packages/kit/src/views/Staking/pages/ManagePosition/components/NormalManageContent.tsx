@@ -249,6 +249,7 @@ function TabContentFade({
           return (
             <YStack
               key={index}
+              collapsable={platformEnv.isNativeAndroid ? false : undefined}
               {...(isShown ? null : TAB_CONTENT_OVERLAY_STYLE)}
               // The prepared side mounts invisible (a first value doesn't
               // animate); the other two cross-fade. The transition is there

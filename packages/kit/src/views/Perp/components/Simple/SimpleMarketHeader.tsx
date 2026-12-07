@@ -8,6 +8,7 @@ import {
 import type { ISizableTextProps } from '@onekeyhq/components';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { PerpDexBadge } from '@onekeyhq/kit/src/views/Market/components/PerpsBadges';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   getHyperliquidTokenImageUris,
   parseDexCoin,
@@ -72,7 +73,11 @@ export function SimpleMarketHeader({
           <SizableText size="$headingMd" numberOfLines={1} flexShrink={1}>
             {displayName}
           </SizableText>
-          <PerpDexBadge dexLabel={dexLabel} borderRadius="$full" />
+          <PerpDexBadge
+            dexLabel={dexLabel}
+            borderRadius="$full"
+            interactive={!onPress}
+          />
           {onPress ? (
             <Icon
               name="ChevronDownSmallOutline"
@@ -89,6 +94,7 @@ export function SimpleMarketHeader({
           opacity={showPrice ? 1 : 0}
           y={priceOffset}
           transition={transition}
+          collapsable={platformEnv.isNativeAndroid ? false : undefined}
           pointerEvents={priceVisibility ? 'none' : undefined}
           accessibilityElementsHidden={!showPrice}
           importantForAccessibility={showPrice ? 'auto' : 'no-hide-descendants'}

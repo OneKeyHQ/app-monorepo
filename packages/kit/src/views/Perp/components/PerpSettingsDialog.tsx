@@ -395,52 +395,55 @@ function PerpSettingsMainContent({
 
       <SpotDustingOptOutSetting />
 
-      <ListItem
-        mx="$0"
-        px="$3"
-        titleProps={{ size: '$bodyMdMedium' }}
-        subtitleProps={{ size: '$bodySm' }}
-        title={intl.formatMessage({
-          id: ETranslations.perps_settings_shows_buy_sell_title,
-        })}
-        cursor="default"
-      >
-        <Switch
-          testID="perp-switch"
-          size={ESwitchSize.small}
-          value={perpsCustomSettings.showTradeMarks ?? true}
-          onChange={(value) => {
-            setPerpsCustomSettings((prev) => ({
-              ...prev,
-              showTradeMarks: value,
-            }));
-          }}
-        />
-      </ListItem>
+      {/* The desktop chart has these switches in its own menu. */}
+      {isDesktopLayout ? null : (
+        <>
+          <ListItem
+            mx="$0"
+            px="$3"
+            titleProps={{ size: '$bodyMdMedium' }}
+            subtitleProps={{ size: '$bodySm' }}
+            title={intl.formatMessage({
+              id: ETranslations.perps_settings_shows_buy_sell_title,
+            })}
+            cursor="default"
+          >
+            <Switch
+              testID="perp-switch"
+              size={ESwitchSize.small}
+              value={perpsCustomSettings.showTradeMarks ?? true}
+              onChange={(value) => {
+                setPerpsCustomSettings((prev) => ({
+                  ...prev,
+                  showTradeMarks: value,
+                }));
+              }}
+            />
+          </ListItem>
 
-      <ListItem
-        mx="$0"
-        px="$3"
-        titleProps={{ size: '$bodyMdMedium' }}
-        subtitleProps={{ size: '$bodySm' }}
-        title={intl.formatMessage({
-          id: ETranslations.perps_settings_shows_positions_title,
-        })}
-        cursor="default"
-      >
-        <Switch
-          testID="perp-switch"
-          size={ESwitchSize.small}
-          value={perpsCustomSettings.showChartLines ?? true}
-          onChange={(value) => {
-            setPerpsCustomSettings((prev) =>
-              setPerpsChartLinesSetting(prev, value, {
-                hasLiquidationLineSwitch: isDesktopLayout,
-              }),
-            );
-          }}
-        />
-      </ListItem>
+          <ListItem
+            mx="$0"
+            px="$3"
+            titleProps={{ size: '$bodyMdMedium' }}
+            subtitleProps={{ size: '$bodySm' }}
+            title={intl.formatMessage({
+              id: ETranslations.perps_settings_shows_positions_title,
+            })}
+            cursor="default"
+          >
+            <Switch
+              testID="perp-switch"
+              size={ESwitchSize.small}
+              value={perpsCustomSettings.showChartLines ?? true}
+              onChange={(value) => {
+                setPerpsCustomSettings((prev) =>
+                  setPerpsChartLinesSetting(prev, value),
+                );
+              }}
+            />
+          </ListItem>
+        </>
+      )}
 
       {isDesktopLayout ? (
         <ListItem

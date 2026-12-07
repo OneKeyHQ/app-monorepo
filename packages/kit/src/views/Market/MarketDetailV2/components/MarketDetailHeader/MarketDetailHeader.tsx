@@ -31,6 +31,7 @@ import { Token } from '@onekeyhq/kit/src/components/Token';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useNetworkLogoUri } from '@onekeyhq/kit/src/hooks/useNetworkLogoUri';
 import { useTabContainerWidth } from '@onekeyhq/kit/src/hooks/useTabContainerWidth';
+import { getCopyableMarketTokenAddress } from '@onekeyhq/kit/src/views/Market/utils/marketContractAddress';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
@@ -209,17 +210,22 @@ export function MarketDetailHeader({
     });
   }, [listingAssetId, listingStockId, navigation, showFavoriteButton]);
 
+  const isNativeToken = isNative || tokenDetail?.isNative;
+  const copyableAddress = getCopyableMarketTokenAddress({
+    address: tokenDetail?.address,
+    isNative: isNativeToken,
+    networkId,
+  });
   const handleCopyAddress = useCallback(() => {
-    const address = tokenDetail?.address;
-    if (!address) {
+    if (!copyableAddress) {
       return;
     }
-    copyText(address);
+    copyText(copyableAddress);
     defaultLogger.dex.actions.dexCopyCA({
       copyFrom: ECopyFrom.Detail,
-      copiedContent: address,
+      copiedContent: copyableAddress,
     });
-  }, [copyText, tokenDetail?.address]);
+  }, [copyText, copyableAddress]);
 
   // Stabilize logoUrls to prevent re-renders from polling returning fresh array references
   const logoUrls = tokenDetail?.logoUrls;
@@ -320,7 +326,7 @@ export function MarketDetailHeader({
               onPress: onPressTokenSelector,
               hoverStyle: { opacity: 0.8 },
               pressStyle: { opacity: 0.6 },
-              cursor: 'pointer',
+              cursor: platformEnv.isNativeAndroid ? undefined : 'pointer',
             })}
           >
             <SizableText size="$headingLg" numberOfLines={1} flexShrink={1}>
@@ -360,7 +366,7 @@ export function MarketDetailHeader({
               {headerSubtitle || '--'}
             </SizableText>
           ) : null}
-          {detailKind === 'trending' && (tokenDetail?.address || !isNative) ? (
+          {detailKind === 'trending' && (copyableAddress || !isNativeToken) ? (
             <XStack ai="center" gap="$1" minWidth={0}>
               {tokenAgeLabel ? (
                 <>
@@ -371,7 +377,7 @@ export function MarketDetailHeader({
                   >
                     {tokenAgeLabel}
                   </SizableText>
-                  {tokenDetail?.address ? (
+                  {copyableAddress ? (
                     <Divider
                       vertical
                       backgroundColor="$borderSubdued"
@@ -381,7 +387,7 @@ export function MarketDetailHeader({
                   ) : null}
                 </>
               ) : null}
-              {tokenDetail?.address ? (
+              {copyableAddress ? (
                 <XStack ai="center" gap="$1" flexShrink={1} minWidth={0}>
                   <SizableText
                     size="$bodySm"
@@ -394,7 +400,7 @@ export function MarketDetailHeader({
                     onPress={handleCopyAddress}
                   >
                     {accountUtils.shortenAddress({
-                      address: tokenDetail.address,
+                      address: copyableAddress,
                       leadingLength: 6,
                       trailingLength: 4,
                     })}
@@ -407,7 +413,7 @@ export function MarketDetailHeader({
                   />
                 </XStack>
               ) : null}
-              {!tokenDetail?.address && !isNative ? (
+              {!copyableAddress && !isNativeToken ? (
                 <AddressLineSkeleton />
               ) : null}
             </XStack>
@@ -424,8 +430,8 @@ export function MarketDetailHeader({
       tokenAgeLabel,
       tokenDetail?.communityRecognized,
       tokenDetail?.launchpad,
-      tokenDetail?.address,
-      isNative,
+      copyableAddress,
+      isNativeToken,
       headerNetworkLogoUri,
       isOverlayPage,
       onPressTokenSelector,
@@ -486,6 +492,7 @@ export function MarketDetailHeader({
             glassBarItem(
               <HeaderIconButton
                 icon={starChecked ? 'StarSolid' : 'StarOutline'}
+                iconProps={starChecked ? { color: '$iconActive' } : undefined}
                 onPress={handleStarNative}
               />,
             ),
@@ -569,6 +576,7 @@ export function MarketDetailHeader({
               {showFavoriteButton ? (
                 <HeaderIconButton
                   icon={starChecked ? 'StarSolid' : 'StarOutline'}
+                  iconProps={starChecked ? { color: '$iconActive' } : undefined}
                   onPress={handleStarNative}
                   borderWidth={0}
                   hitSlop={4}
@@ -646,7 +654,7 @@ export function MarketDetailHeader({
                     onPress: onPressTokenSelector,
                     hoverStyle: { opacity: 0.8 },
                     pressStyle: { opacity: 0.6 },
-                    cursor: 'pointer',
+                    cursor: platformEnv.isNativeAndroid ? undefined : 'pointer',
                   })}
                 >
                   <SizableText size="$headingLg" numberOfLines={1}>
@@ -675,7 +683,7 @@ export function MarketDetailHeader({
                       }
                     />
                   ) : null}
-                  {tokenDetail?.address ? (
+                  {copyableAddress ? (
                     <XStack ai="center" gap="$1">
                       <SizableText
                         size="$bodySm"
@@ -687,7 +695,7 @@ export function MarketDetailHeader({
                         onPress={handleCopyAddress}
                       >
                         {accountUtils.shortenAddress({
-                          address: tokenDetail.address,
+                          address: copyableAddress,
                           leadingLength: 6,
                           trailingLength: 4,
                         })}
@@ -700,7 +708,7 @@ export function MarketDetailHeader({
                       />
                     </XStack>
                   ) : null}
-                  {!tokenDetail?.address && !isNative ? (
+                  {!copyableAddress && !isNativeToken ? (
                     <AddressLineSkeleton />
                   ) : null}
                 </XStack>

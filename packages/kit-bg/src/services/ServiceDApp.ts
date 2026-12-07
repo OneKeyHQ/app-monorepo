@@ -1546,13 +1546,11 @@ class ServiceDApp extends ServiceBase {
             implToNamespaceMap[
               accountInfo.networkImpl as keyof typeof implToNamespaceMap
             ];
-          const namespaces = activeSessions?.[item.walletConnectTopic ?? ''];
-          if (namespaces) {
-            const { requiredNamespaces, optionalNamespaces } = namespaces;
+          const session = activeSessions?.[item.walletConnectTopic];
+          if (session) {
             const networkIds =
-              await this.backgroundApi.serviceWalletConnect.getAvailableNetworkIdsForNamespace(
-                requiredNamespaces,
-                optionalNamespaces,
+              await serviceWalletConnect.getApprovedNetworkIdsForNamespace(
+                session.namespaces,
                 namespace,
               );
             networksMap[num] = { networkIds };

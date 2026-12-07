@@ -70,7 +70,8 @@ export function MobileSubsidyLayout({
                   childrenAsText={false}
                   variant="tertiary"
                   size="small"
-                  mx="$0"
+                  ml="$0"
+                  mr="$-1.5"
                   my="$0"
                   px="$0"
                   py="$0"

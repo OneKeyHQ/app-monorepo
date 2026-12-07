@@ -3025,13 +3025,30 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     });
   }
 
-  async updateContextVerifyString({ verifyString }: { verifyString: string }) {
+  async adoptV4PasswordVerifier(
+    verifyString: string,
+  ): Promise<'adopted' | 'resumed' | 'unchanged'> {
+    if (verifyString === DEFAULT_VERIFY_STRING) {
+      return 'unchanged';
+    }
+
+    let status: 'adopted' | 'resumed' | 'unchanged' = 'unchanged';
     await this.withTransaction(EIndexedDBBucketNames.account, async (tx) => {
-      await this.txUpdateContextVerifyString({
+      await this.txUpdateContext({
         tx,
-        verifyString,
+        updater: (record) => {
+          if (record.verifyString === DEFAULT_VERIFY_STRING) {
+            record.verifyString = verifyString;
+            status = 'adopted';
+          } else if (record.verifyString === verifyString) {
+            // Recover an adoption interrupted before its migration checkpoint.
+            status = 'resumed';
+          }
+          return record;
+        },
       });
     });
+    return status;
   }
 
   async txUpdateContextVerifyString({
@@ -11962,11 +11979,7 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
           errorUtils.autoPrintErrorIgnore(error);
         }
       }
-      const resultSorted = [...result].toSorted((a, b) => a.order - b.order);
-      if (process.env.NODE_ENV !== 'production') {
-        console.log('getAccountNameFromAddress', { resultSorted, result });
-      }
-      return resultSorted;
+      return result.toSorted((a, b) => a.order - b.order);
     } catch (error) {
       errorUtils.autoPrintErrorIgnore(error);
       return [];

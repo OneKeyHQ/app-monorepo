@@ -20,7 +20,10 @@ import {
   createPicture,
 } from '@shopify/react-native-skia';
 
-import { TRADING_VIEW_NATIVE_ORDER_LINE_LABEL_FONT_SIZE } from '../chartConstants';
+import {
+  TRADING_VIEW_NATIVE_LEGEND_BADGE_FONT_SIZE,
+  TRADING_VIEW_NATIVE_ORDER_LINE_LABEL_FONT_SIZE,
+} from '../chartConstants';
 import {
   type IBuildTradingViewNativeChartSceneOptions,
   type ITradingViewNativeChartScene,
@@ -370,6 +373,10 @@ export function createTradingViewNativeSkiaResources({
     fonts: {
       axis: axisFont,
       legend: legendFont,
+      legendBadge: Skia.Font(
+        legendFont.getTypeface() ?? undefined,
+        TRADING_VIEW_NATIVE_LEGEND_BADGE_FONT_SIZE,
+      ),
       priceAxis: priceAxisFont,
       referenceLineLabel: Skia.Font(
         legendFont.getTypeface() ?? undefined,
@@ -602,10 +609,18 @@ function drawTradingViewNativeSkiaCommands({
         const bounds = command.centerInk
           ? font.measureText(command.text)
           : undefined;
+        let verticalOffset = bounds ? bounds.y + bounds.height / 2 : 0;
+        if (command.font === 'legendBadge') {
+          const { ascent, descent } = font.getMetrics();
+          verticalOffset = (ascent + descent) / 2;
+        }
         canvas.drawText(
           command.text,
-          command.x - (bounds ? bounds.x + bounds.width / 2 : 0),
-          command.y - (bounds ? bounds.y + bounds.height / 2 : 0),
+          command.x -
+            (bounds && command.centerInk === true
+              ? bounds.x + bounds.width / 2
+              : 0),
+          command.y - verticalOffset,
           getTradingViewNativeSkiaCommandPaint({
             customPaintId: command.customPaintId,
             fallbackPaint: command.paint,

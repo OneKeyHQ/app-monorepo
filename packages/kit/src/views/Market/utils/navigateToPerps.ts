@@ -85,7 +85,6 @@ export async function navigateToPerps({
   navigation,
   source,
   perpTabShowWeb,
-  gtMd,
   intl,
 }: {
   coin: string | undefined;
@@ -98,7 +97,6 @@ export async function navigateToPerps({
   navigation: ReturnType<typeof useAppNavigation>;
   source?: EPerpPageEnterSource;
   perpTabShowWeb: boolean | undefined;
-  gtMd: boolean;
   intl: IntlShape;
 }) {
   if (closingSelectorKey) {
@@ -275,7 +273,7 @@ export async function navigateToPerps({
         coin,
       });
       if (!isCurrentTarget()) return;
-      if (await isPerpsSimpleModeEnabled(gtMd)) {
+      if (await isPerpsSimpleModeEnabled()) {
         if (!isCurrentTarget() || !isInstrumentCurrent()) return;
         const details = {
           screen: EModalPerpRoutes.MobilePerpSimpleMarket,

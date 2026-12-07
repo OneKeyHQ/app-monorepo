@@ -2,7 +2,7 @@
 
 import type { ComponentProps, PropsWithChildren } from 'react';
 
-import { act, fireEvent, render } from '@testing-library/react';
+import { act, fireEvent, render, within } from '@testing-library/react';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -25,8 +25,15 @@ const usePromiseResult = jest.fn().mockReturnValue({ run: refresh });
 let online = false;
 let listedMarkets: string[] = [];
 let cachedMarkets: string[] = [];
-const position = { position: { coin: 'ETH' } };
-const order = { oid: 1, coin: 'xyz:GOLD' };
+const position = { position: { coin: 'ETH', leverage: { value: 7 } } };
+const order = {
+  oid: 1,
+  coin: 'xyz:GOLD',
+  side: 'B',
+  orderType: 'Limit',
+  sz: '1',
+  limitPx: '10',
+};
 const accountA = { accountAddress: 'account-a', accountId: 'wallet-a' };
 const walletA = { account: { id: 'wallet-a' }, ready: true };
 const initialAccountValue = {
@@ -91,6 +98,11 @@ const mocks = {
     Select: Empty,
     SizableText: Box,
     Skeleton: Empty,
+    SkeletonContainer: ({
+      isLoading,
+      children,
+    }: PropsWithChildren<{ isLoading: boolean }>) =>
+      isLoading ? null : children,
     Spinner: Empty,
     XStack: Box,
     YStack: Box,
@@ -138,7 +150,8 @@ const mocks = {
   '@onekeyhq/kit/src/components/LightweightChart': { LightweightChart: Empty },
   '@onekeyhq/kit/src/components/RollingNumberText': { RollingNumberText: Box },
   '@onekeyhq/kit/src/components/Token': { Token: Empty },
-  '@onekeyhq/kit/src/views/Market/components/PerpsBadges': {
+  '@onekeyhq/kit/src/components/MarketPerpsTokenListItem/PerpsRowBadges': {
+    LeverageBadge: Empty,
     PerpDexBadge: Empty,
     SubtitleText: Box,
   },
@@ -199,11 +212,12 @@ const mocks = {
   '../hooks/useShowPortfolio': {
     useShowPortfolio: () => ({ showPortfolio: jest.fn() }),
   },
-  '../utils/simpleOrderSummary': {
-    getSimpleOrderSummary: () => ({ coin: order.coin }),
-  },
   '../components/PerpActionButton': { PerpActionButton: Box },
-  '../components/Simple/SimpleLeverageBadge': { SimpleLeverageBadge: Empty },
+  '../components/Simple/SimpleLeverageBadge': {
+    SimpleLeverageBadge: ({ leverage }: { leverage: number }) => (
+      <span>{leverage}x</span>
+    ),
+  },
   '../components/Simple/SimpleMarketCategories': {
     SimpleMarketCategories: Empty,
   },
@@ -233,11 +247,6 @@ const mocks = {
     },
   },
   '../components/Simple/SimpleNetworkAlert': { SimpleNetworkAlert: Empty },
-  '../components/Simple/SimpleOrderSummary': {
-    SimpleOrderSummary: ({ onPress }: { onPress: () => void }) => (
-      <Box testID="order" onPress={onPress} />
-    ),
-  },
   '../components/Simple/SimplePositionCard': {
     SimplePositionSummary: ({ onPress }: { onPress: () => void }) => (
       <Box testID="position" onPress={onPress} />
@@ -265,6 +274,25 @@ it('masks the account balance when privacy is enabled', () => {
     expect(balance.textContent).toBe('****');
   } finally {
     hideValue = false;
+  }
+});
+
+it('shows the matching position leverage on open orders for the same contract', () => {
+  ordinaryOrders = [
+    { ...order, coin: 'ETH' },
+    { ...order, oid: 2, coin: 'xyz:ETH' },
+  ];
+  try {
+    const view = render(<PerpSimpleLayout />);
+    fireEvent.click(view.getByTestId('perps-simple-orders-tab'));
+    expect(view.getByTestId('perps-simple-order-ETH').textContent).toContain(
+      '7x',
+    );
+    expect(
+      view.getByTestId('perps-simple-order-xyz:ETH').textContent,
+    ).not.toContain('7x');
+  } finally {
+    ordinaryOrders = [order];
   }
 });
 
@@ -316,7 +344,9 @@ it('recovers an uncached market list on reconnect and reloads it on pull', async
     listedMarkets = ['ETH'];
     online = true;
     view.rerender(<PerpSimpleLayout />);
-    await view.findByText('ETH');
+    const ethRow = within(await view.findByTestId('perps-simple-market-ETH'));
+    expect(ethRow.getByText('ETH')).toBeTruthy();
+    expect(ethRow.getAllByText('--')).toHaveLength(3);
     listedMarkets = ['SOL'];
     await act(async () => {
       fireEvent.click(view.getByTestId('pull'));

@@ -4,6 +4,8 @@ import {
   TRADING_VIEW_NATIVE_CHART_HORIZONTAL_PADDING,
   TRADING_VIEW_NATIVE_LEGEND_BACKGROUND_HORIZONTAL_PADDING,
   TRADING_VIEW_NATIVE_LEGEND_BACKGROUND_VERTICAL_PADDING,
+  TRADING_VIEW_NATIVE_LEGEND_BADGE_FONT_SIZE,
+  TRADING_VIEW_NATIVE_LEGEND_BADGE_SCALE,
   TRADING_VIEW_NATIVE_LEGEND_FONT_SIZE,
   TRADING_VIEW_NATIVE_LEGEND_HORIZONTAL_PADDING,
   TRADING_VIEW_NATIVE_LEGEND_ITEM_GAP,
@@ -13,12 +15,14 @@ import {
 import { formatTradingViewNativePriceTick } from './chartLayout';
 import { getTradingViewNativePrimarySeriesModel } from './chartType';
 
+import type { ITradingViewNativeChartSceneCommand } from './chartScene';
 import type {
   ITradingViewNativeCandleLabels,
   ITradingViewNativeChartType,
 } from '../types';
 
 export interface ITradingViewNativeLegendItem {
+  badge?: 'market' | 'dex';
   customPaintId?: string;
   label: string;
   value: string;
@@ -39,6 +43,7 @@ export interface ITradingViewNativeLegendRect {
 }
 
 export interface ITradingViewNativeLegendTextSegmentLayout extends ITradingViewNativeLegendItem {
+  badgeRect?: ITradingViewNativeLegendRect;
   labelX: number;
   textBaselineY?: number;
   valueX: number;
@@ -53,6 +58,81 @@ export interface ITradingViewNativeChartLegendRowLayout {
 
 export type ITradingViewNativeChartLegendRowLayouts =
   ITradingViewNativeChartLegendRowLayout[];
+
+const BADGE_HEIGHT = 16 * TRADING_VIEW_NATIVE_LEGEND_BADGE_SCALE;
+
+export function getCompareLegendBadges(
+  labels: readonly string[] = [],
+): ITradingViewNativeLegendItem[] {
+  'worklet';
+  return labels.map((label, index) => ({
+    badge: index === 0 ? 'market' : 'dex',
+    label,
+    value: '',
+  }));
+}
+
+function getBadgePadding(item: ITradingViewNativeLegendItem) {
+  'worklet';
+  return (
+    (item.badge === 'dex' ? 6 : 4) * TRADING_VIEW_NATIVE_LEGEND_BADGE_SCALE
+  );
+}
+const BADGE_TEXT_SCALE =
+  TRADING_VIEW_NATIVE_LEGEND_BADGE_FONT_SIZE /
+  TRADING_VIEW_NATIVE_LEGEND_FONT_SIZE;
+
+function getLegendLabelWidth(
+  item: ITradingViewNativeLegendItem,
+  measuredWidth: number,
+) {
+  'worklet';
+
+  return item.badge
+    ? measuredWidth * BADGE_TEXT_SCALE + getBadgePadding(item) * 2
+    : measuredWidth + TRADING_VIEW_NATIVE_LEGEND_LABEL_VALUE_GAP;
+}
+
+function getLegendItemGap(
+  previous: ITradingViewNativeLegendItem | undefined,
+  item: ITradingViewNativeLegendItem,
+) {
+  'worklet';
+
+  if (!previous) return 0;
+  return previous.badge && item.badge
+    ? 6 * TRADING_VIEW_NATIVE_LEGEND_BADGE_SCALE
+    : TRADING_VIEW_NATIVE_LEGEND_ITEM_GAP;
+}
+
+export function appendLegendBadgeCommands(
+  commands: ITradingViewNativeChartSceneCommand[],
+  rect: ITradingViewNativeLegendRect,
+  label: string,
+  badge: ITradingViewNativeLegendItem['badge'],
+  hidden = false,
+) {
+  'worklet';
+
+  const textPaint = badge === 'dex' ? 'legendDexText' : 'legendBadgeText';
+  commands.push(
+    {
+      ...rect,
+      kind: 'roundRect',
+      radius: 4 * TRADING_VIEW_NATIVE_LEGEND_BADGE_SCALE,
+      paint: badge === 'dex' ? 'legendDexBackground' : 'legendBadgeBackground',
+    },
+    {
+      kind: 'text',
+      font: 'legendBadge',
+      paint: hidden ? 'legendTextMuted' : textPaint,
+      text: label,
+      centerInk: true,
+      x: rect.x + rect.width / 2,
+      y: rect.y + rect.height / 2,
+    },
+  );
+}
 
 const VOLUME_UNITS = [
   { divisor: 1_000_000_000_000, suffix: 'T' },
@@ -310,20 +390,29 @@ function getLegendRowLayout({
   }
 
   let x = TRADING_VIEW_NATIVE_LEGEND_HORIZONTAL_PADDING;
-  const segments = items.map((item) => {
-    const labelX = x;
-    const valueX =
-      labelX +
-      measureTextWidth(item.label) +
-      TRADING_VIEW_NATIVE_LEGEND_LABEL_VALUE_GAP;
-    x =
-      valueX +
-      measureTextWidth(item.value) +
-      TRADING_VIEW_NATIVE_LEGEND_ITEM_GAP;
-    return { ...item, labelX, valueX };
+  const segments = items.map((item, index) => {
+    x += getLegendItemGap(items[index - 1], item);
+    const labelLeft = x;
+    const labelX = x + (item.badge ? getBadgePadding(item) : 0);
+    const labelWidth = getLegendLabelWidth(item, measureTextWidth(item.label));
+    const valueX = x + labelWidth;
+    x = valueX + measureTextWidth(item.value);
+    return {
+      ...item,
+      labelX,
+      valueX,
+      ...(item.badge && {
+        badgeRect: {
+          x: labelLeft,
+          y: top + (TRADING_VIEW_NATIVE_LEGEND_FONT_SIZE - BADGE_HEIGHT) / 2,
+          width: labelWidth,
+          height: BADGE_HEIGHT,
+        },
+      }),
+    };
   });
   const contentRight = Math.max(
-    x - TRADING_VIEW_NATIVE_LEGEND_ITEM_GAP,
+    x,
     TRADING_VIEW_NATIVE_LEGEND_HORIZONTAL_PADDING,
   );
   const rowHeight =
@@ -387,13 +476,12 @@ export function getTradingViewNativeChartLegendRowLayouts({
   let currentWidth = 0;
   for (const item of items) {
     const itemWidth =
-      measureTextWidth(item.label) +
-      TRADING_VIEW_NATIVE_LEGEND_LABEL_VALUE_GAP +
+      getLegendLabelWidth(item, measureTextWidth(item.label)) +
       measureTextWidth(item.value);
     const nextWidth =
-      currentRow.length === 0
-        ? itemWidth
-        : currentWidth + TRADING_VIEW_NATIVE_LEGEND_ITEM_GAP + itemWidth;
+      currentWidth +
+      getLegendItemGap(currentRow[currentRow.length - 1], item) +
+      itemWidth;
     if (
       currentRow.length > 0 &&
       ((separateChange && item.valueColorRole === 'trend') ||
@@ -404,10 +492,7 @@ export function getTradingViewNativeChartLegendRowLayouts({
       currentWidth = 0;
     }
     currentRow.push(item);
-    currentWidth =
-      currentRow.length === 1
-        ? itemWidth
-        : currentWidth + TRADING_VIEW_NATIVE_LEGEND_ITEM_GAP + itemWidth;
+    currentWidth = currentRow.length === 1 ? itemWidth : nextWidth;
   }
   if (currentRow.length > 0) {
     rows.push(currentRow);

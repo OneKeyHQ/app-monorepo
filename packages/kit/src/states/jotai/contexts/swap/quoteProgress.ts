@@ -1,6 +1,10 @@
 import BigNumber from 'bignumber.js';
 
 import { selectBestQuote } from '@onekeyhq/shared/src/utils/swapQuoteSortUtils';
+import {
+  hasXmrMainnetPrimaryAddressShape,
+  isXmrSwapNetwork,
+} from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import {
   ESwapQuoteKind,
@@ -529,6 +533,34 @@ export function isSwapOrBridgeQuoteType(swapType: ESwapTabSwitchType) {
   return (
     swapType === ESwapTabSwitchType.SWAP ||
     swapType === ESwapTabSwitchType.BRIDGE
+  );
+}
+
+export function hasRequiredXmrQuoteAddresses({
+  swapType,
+  fromNetworkId,
+  toNetworkId,
+  fromAccountId,
+  fromAddress,
+  toAddress,
+}: {
+  swapType: ESwapTabSwitchType;
+  fromNetworkId?: string;
+  toNetworkId?: string;
+  fromAccountId?: string;
+  fromAddress?: string;
+  toAddress?: string;
+}) {
+  const isXmrFrom = isXmrSwapNetwork(fromNetworkId);
+  const isXmrTo = isXmrSwapNetwork(toNetworkId);
+  return (
+    (!isXmrFrom && !isXmrTo) ||
+    (isSwapOrBridgeQuoteType(swapType) &&
+      (!isXmrFrom ||
+        Boolean(
+          fromAccountId && hasXmrMainnetPrimaryAddressShape(fromAddress),
+        )) &&
+      (!isXmrTo || hasXmrMainnetPrimaryAddressShape(toAddress)))
   );
 }
 

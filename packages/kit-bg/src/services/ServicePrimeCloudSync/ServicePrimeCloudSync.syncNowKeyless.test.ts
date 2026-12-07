@@ -50,16 +50,15 @@ jest.mock('@onekeyhq/shared/src/background/backgroundDecorators', () => {
 
 jest.mock('../ServiceBase', () => ({
   __esModule: true,
-  default: class ServiceBaseMock {
-    constructor({ backgroundApi }: { backgroundApi: unknown }) {
-      this.backgroundApi = backgroundApi;
-    }
-
-    backgroundApi: unknown;
-
-    showDialogLoading = jest.fn(async () => undefined);
-
-    hideDialogLoading = jest.fn(async () => undefined);
+  default: function ServiceBaseMock(
+    this: object,
+    { backgroundApi }: { backgroundApi: unknown },
+  ) {
+    Object.assign(this, {
+      backgroundApi,
+      showDialogLoading: jest.fn(async () => undefined),
+      hideDialogLoading: jest.fn(async () => undefined),
+    });
   },
 }));
 
@@ -894,7 +893,6 @@ describe('ServicePrimeCloudSync local writes re-check the Cloud key', () => {
     'a hardware %s change cannot overtake a server write paused at DB credential warm-up',
     async (change) => {
       // Exercise real transaction warm-up with a storage-free agent.
-      // eslint-disable-next-line max-classes-per-file
       class SyncWriteDb extends LocalDbBase {
         private agent = new MaskedLocalDbAgent();
 
