@@ -17,6 +17,7 @@ const { collectClosedThreadContext } = require('./review-closed-threads');
 const {
   evaluateReview,
   extractObservedProfile,
+  normalizeTitleForDedup,
 } = require('./review-score-gate');
 
 const COMMENT_MARKER = '<!-- onekey-pr-review-score-gate -->';
@@ -360,11 +361,24 @@ function evaluatePrReviewThreads(
       .map((t) => [t.id, t]),
   );
 
+  const keptOpenThreadIds = new Set();
+  const seenOpenGroupKeys = new Set();
+
   const items = softResult.allScored.map((scored) => {
     const closedMatch = closedByTitle.get(scored.title) || null;
     const closedThread = closedMatch?.threadId
       ? resolvedThreadsById.get(closedMatch.threadId) || null
       : null;
+    const groupKey = `${scored.file}::${normalizeTitleForDedup(scored.title)}`;
+    const isCrossBotDuplicate =
+      Boolean(scored.duplicateOfThreadId) &&
+      (keptOpenThreadIds.has(scored.duplicateOfThreadId) ||
+        seenOpenGroupKeys.has(groupKey));
+
+    if (!isCrossBotDuplicate && scored.sourceThreadId) {
+      keptOpenThreadIds.add(scored.sourceThreadId);
+      seenOpenGroupKeys.add(groupKey);
+    }
 
     let triageBucket = 'LOW_SIGNAL';
     let triageAction = scored.decision;
@@ -374,7 +388,7 @@ function evaluatePrReviewThreads(
     } else if (closedMatch?.action === 'KEEP_CLOSED') {
       triageBucket = 'CLOSED_DUPLICATE';
       triageAction = 'KEEP_CLOSED';
-    } else if (scored.duplicateOfThreadId) {
+    } else if (isCrossBotDuplicate) {
       triageBucket = 'CROSS_BOT_DUPLICATE';
       triageAction = 'CROSS_BOT_DUP';
     } else if (scored.isPreExisting) {
@@ -447,6 +461,7 @@ function evaluatePrReviewThreads(
 
 function escapeCell(value) {
   return String(value || '')
+    .replace(/<!--[\s\S]*?-->/g, '')
     .replace(/\|/g, '\\|')
     .replace(/\r?\n/g, ' ')
     .trim();

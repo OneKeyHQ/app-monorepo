@@ -863,76 +863,6 @@ function scanFilePatterns(fromRef, toRef, files, oxcParser) {
   return { netStateFlags, netBranches, scopeCreepWarnings };
 }
 
-export function computeRebaseFallbackStats(origStats, currentStats) {
-  const origByFile = new Map();
-  for (const entry of origStats?.entries || []) {
-    origByFile.set(entry.file, entry);
-  }
-  const seenOrig = new Set();
-  const entries = [];
-  let added = 0;
-  let deleted = 0;
-  const paths = new Set();
-
-  for (const curr of currentStats?.entries || []) {
-    const prev =
-      origByFile.get(curr.file) ||
-      (curr.previousFile ? origByFile.get(curr.previousFile) : null);
-    if (prev) seenOrig.add(prev.file);
-    const prevAdded = prev ? prev.added : 0;
-    const prevDeleted = prev ? prev.deleted : 0;
-    const dAdded =
-      Math.max(0, curr.added - prevAdded) +
-      Math.max(0, prevDeleted - curr.deleted);
-    const dDeleted =
-      Math.max(0, curr.deleted - prevDeleted) +
-      Math.max(0, prevAdded - curr.added);
-    if (dAdded > 0 || dDeleted > 0) {
-      added += dAdded;
-      deleted += dDeleted;
-      paths.add(curr.file);
-      if (curr.previousFile) paths.add(curr.previousFile);
-      entries.push({
-        file: curr.file,
-        ...(curr.previousFile ? { previousFile: curr.previousFile } : {}),
-        added: dAdded,
-        deleted: dDeleted,
-        net: dAdded - dDeleted,
-      });
-    }
-  }
-
-  for (const prev of origStats?.entries || []) {
-    if (!seenOrig.has(prev.file)) {
-      // File was completely reverted from the PR diff after review.
-      const dAdded = prev.deleted;
-      const dDeleted = prev.added;
-      if (dAdded > 0 || dDeleted > 0) {
-        added += dAdded;
-        deleted += dDeleted;
-        paths.add(prev.file);
-        entries.push({
-          file: prev.file,
-          added: dAdded,
-          deleted: dDeleted,
-          net: dAdded - dDeleted,
-        });
-      }
-    }
-  }
-
-  return {
-    added,
-    deleted,
-    net: added - deleted,
-    paths,
-    untrackedFiles: currentStats?.untrackedFiles || [],
-    entries,
-    fileCount: entries.length,
-    hotspots: entries.toSorted((a, b) => b.net - a.net).slice(0, 5),
-  };
-}
-
 export function evaluateAmplification({
   origNet: rawOrigNet,
   origAdded = 0,
@@ -1278,55 +1208,25 @@ function main() {
     return;
   }
 
-  const origStats = collectDiffStats(snap.origBase, snap.preReviewSha);
   const { tree: fixBase, conflicts } = alignReviewTree(snap);
-  let fixStats =
+  const fixStats =
     fixBase &&
     collectDiffStats(fixBase, snap.targetRef, {
       includeUntracked: snap.targetRef === null,
     });
-  let baselineAlignment = 'aligned_tree';
-  let patternDelta = null;
-
-  // When rebasing onto an active base branch causes merge-tree conflicts,
-  // compare each PR snapshot against its own merge-base so upstream commits
-  // cancel out instead of silently downgrading the gate to INCOMPLETE.
+  // An excluded conflict can still matter if the fix renamed it into a code path.
   if (!fixStats || conflicts.some((file) => fixStats.paths.has(file))) {
-    const currentStats = collectDiffStats(snap.currentBase, snap.targetRef, {
-      includeUntracked: snap.targetRef === null,
-    });
-    fixStats = computeRebaseFallbackStats(origStats, currentStats);
-    baselineAlignment = 'rebase_diff_fallback';
-    if (fixStats.fileCount) {
-      const origPatterns = scanPatterns(
-        snap.origBase,
-        snap.preReviewSha,
-        origStats,
-      );
-      const currPatterns = scanPatterns(
-        snap.currentBase,
-        snap.targetRef,
-        currentStats,
-      );
-      const origWarningKeys = new Set(
-        origPatterns.scopeCreepWarnings.map(
-          (w) => `${w.file}|${w.type}|${w.detail}`,
-        ),
-      );
-      patternDelta = {
-        netStateFlags: currPatterns.netStateFlags - origPatterns.netStateFlags,
-        netBranches: currPatterns.netBranches - origPatterns.netBranches,
-        scopeCreepWarnings: currPatterns.scopeCreepWarnings.filter(
-          (w) => !origWarningKeys.has(`${w.file}|${w.type}|${w.detail}`),
-        ),
-      };
-    }
+    printSkipped(
+      incompleteReport(snap, 'review_tree_conflicts_with_current_base'),
+      opts.json,
+    );
+    return;
   }
+  const origStats = collectDiffStats(snap.origBase, snap.preReviewSha);
   if (!fixStats.fileCount) {
     printSkipped(
       {
         ...snap,
-        baselineAlignment,
         outcome: 'NO_CODE_CHANGES',
         skipped: true,
         skipReason: 'no_code_changes_since_review',
@@ -1344,8 +1244,11 @@ function main() {
     fixDeleted: fixStats.deleted,
     fixNet: fixStats.net,
   });
-  const { netStateFlags, netBranches, scopeCreepWarnings } =
-    patternDelta || scanPatterns(fixBase, snap.targetRef, fixStats);
+  const { netStateFlags, netBranches, scopeCreepWarnings } = scanPatterns(
+    fixBase,
+    snap.targetRef,
+    fixStats,
+  );
   const stateTriggered = netStateFlags >= THRESHOLDS.maxNetStateFlags;
   const complexity = evaluateComplexityScore({
     fixAdded: fixStats.added,
@@ -1363,7 +1266,6 @@ function main() {
 
   const report = {
     ...snap,
-    baselineAlignment,
     verdict: failed ? 'REFACTOR_REQUIRED' : 'PASS',
     outcome: failed ? 'REFACTOR_REQUIRED' : 'PASS',
     skipped: false,

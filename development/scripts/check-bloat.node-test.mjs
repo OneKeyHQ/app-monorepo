@@ -1,36 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import {
-  computeRebaseFallbackStats,
-  evaluateAmplification,
-} from './check-bloat.mjs';
-
-test('computeRebaseFallbackStats preserves exact net delta across rebased snapshots', () => {
-  const origStats = {
-    entries: [
-      { file: 'packages/kit/src/a.ts', added: 100, deleted: 20, net: 80 },
-      { file: 'packages/kit/src/reverted.ts', added: 40, deleted: 5, net: 35 },
-    ],
-    untrackedFiles: [],
-  };
-  const currentStats = {
-    entries: [
-      { file: 'packages/kit/src/a.ts', added: 290, deleted: 20, net: 270 },
-      { file: 'packages/kit/src/new.ts', added: 50, deleted: 0, net: 50 },
-    ],
-    untrackedFiles: [],
-  };
-
-  const fallback = computeRebaseFallbackStats(origStats, currentStats);
-  // a.ts: +190/-0 (net +190), new.ts: +50/-0 (net +50), reverted.ts: +5/-40 (net -35)
-  assert.equal(fallback.added, 245);
-  assert.equal(fallback.deleted, 40);
-  assert.equal(fallback.net, 205);
-  assert.equal(fallback.fileCount, 3);
-  assert.equal(fallback.hotspots[0].file, 'packages/kit/src/a.ts');
-  assert.equal(fallback.hotspots[0].net, 190);
-});
+import { evaluateAmplification } from './check-bloat.mjs';
 
 test('evaluateAmplification avoids false zero-baseline trigger on deletion-heavy refactor PRs', () => {
   // PR #14911-like refactor: pre-review diff deleted more lines than it added (origNet <= 0),

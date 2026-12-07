@@ -231,3 +231,120 @@ test('evaluatePrReviewThreads triages actionable, closed-thread duplicates, P0 a
   assert.match(md, /📜 历史遗留/);
   assert.match(md, /2\*\* 条外部 Bot 报错\/禁用提示/);
 });
+
+test('keeps one actionable representative per cross-bot duplicate, matches emoji/markdown closed headings, and strips HTML markers from titles', () => {
+  const file = 'packages/kit/src/views/Swap/useSwapAccount.ts';
+  const diffText = [
+    `diff --git a/${file} b/${file}`,
+    `--- a/${file}`,
+    `+++ b/${file}`,
+    '@@ -10,0 +11,4 @@',
+    '+syncSwapOverride(next);',
+    '+refreshCapabilities();',
+    '+checkBackupGate();',
+    '+renderRow();',
+  ].join('\n');
+
+  const prContext = {
+    number: 15_059,
+    headRefOid: 'head-sha-15059',
+    title: 'fix: sync swap account override and capabilities',
+    author: { login: 'pr-author' },
+    files: [file],
+    diffText,
+    existingThreads: [
+      // Closed Devin-format thread (raw heading retains emoji + severity)
+      {
+        id: 'closed-devin',
+        isResolved: true,
+        path: file,
+        title: '🟠 P1: Cached capabilities block funded swaps',
+        reviewerDecision: {
+          id: 'dec-devin',
+          author: 'reviewer-alice',
+          byPrAuthor: false,
+          body: 'Final decision: intentional caching window.',
+        },
+      },
+      // Closed CodexCN-format thread (raw heading retains # [🟠 P1])
+      {
+        id: 'closed-cn',
+        isResolved: true,
+        path: file,
+        title: '# [🟠 P1] 审批弹窗需按当前钱包执行备份门槛',
+        reviewerDecision: {
+          id: 'dec-cn',
+          author: 'reviewer-alice',
+          byPrAuthor: false,
+          body: '最终结论：已在独立路由层校验。',
+        },
+      },
+      // Re-raised Devin thread (should match closed-devin despite emoji heading)
+      {
+        id: 'open-devin-rerun',
+        isResolved: false,
+        isOutdated: false,
+        path: file,
+        line: 12,
+        diffSide: 'RIGHT',
+        author: 'sidmorizon',
+        title: '🟠 P1: Cached capabilities block funded swaps',
+        body: '🟠 P1: Cached capabilities block funded swaps\n\nSeverity: `severe`\n\nCached list blocks newly supported chains.',
+      },
+      // Re-raised CodexCN thread (should match closed-cn despite markdown/emoji heading)
+      {
+        id: 'open-cn-rerun',
+        isResolved: false,
+        isOutdated: false,
+        path: file,
+        line: 13,
+        diffSide: 'RIGHT',
+        author: 'sidmorizon',
+        title: '# [🟠 P1] 审批弹窗需按当前钱包执行备份门槛',
+        body: '# [🟠 P1] 审批弹窗需按当前钱包执行备份门槛\n\n审批请求仍以全局钱包列表判断资格，导致绕过门槛。',
+      },
+      // Two bots flag the exact same actionable P1 (plus embedded bloat marker in title)
+      {
+        id: 'dup-bot-a',
+        isResolved: false,
+        isOutdated: false,
+        path: file,
+        line: 11,
+        diffSide: 'RIGHT',
+        author: 'sidmorizon',
+        title:
+          '🟠 P1: Stale swap override ignores account switch <!-- onekey-pr-review-bloat-gate -->',
+        body: '🟠 P1: Stale swap override ignores account switch <!-- onekey-pr-review-bloat-gate -->\n\nSeverity: `severe`\n\nSwitching pay address causes a race condition that overwrites the selected account.',
+      },
+      {
+        id: 'dup-bot-b',
+        isResolved: false,
+        isOutdated: false,
+        path: file,
+        line: 11,
+        diffSide: 'RIGHT',
+        author: 'originalix',
+        title: 'P1: [Stale swap override ignores account switch]',
+        body: 'P1: [Stale swap override ignores account switch]\n\nSwitching pay address causes a race condition that overwrites the selected account.',
+      },
+    ],
+  };
+
+  const triage = evaluatePrReviewThreads(prContext);
+  const byId = Object.fromEntries(
+    triage.items.map((item) => [item.sourceThreadId, item]),
+  );
+
+  assert.equal(byId['open-devin-rerun'].triageBucket, 'CLOSED_DUPLICATE');
+  assert.equal(byId['open-cn-rerun'].triageBucket, 'CLOSED_DUPLICATE');
+
+  // Exactly ONE of the two cross-bot duplicates remains ACTIONABLE; the other is CROSS_BOT_DUPLICATE
+  const dupBuckets = [
+    byId['dup-bot-a'].triageBucket,
+    byId['dup-bot-b'].triageBucket,
+  ].toSorted();
+  assert.deepEqual(dupBuckets, ['ACTIONABLE', 'CROSS_BOT_DUPLICATE']);
+
+  const md = renderTriageComment(triage);
+  assert.doesNotMatch(md, /<!-- onekey-pr-review-bloat-gate -->/);
+});

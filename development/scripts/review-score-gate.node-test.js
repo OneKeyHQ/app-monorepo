@@ -193,6 +193,74 @@ test('closed-thread shadow never silently keeps P0 closed on PR-author-only deci
     renderMarkdownReport(result),
     /SUMMARY_ONLY \(P0 需非作者确认\)/,
   );
+
+  // Unanchored author-closed P0 with diff newEvidence stays SUMMARY_ONLY + requiresNonAuthorConfirm
+  // (never silently falls back to KEEP_CLOSED when it cannot REPLY_THREAD), and an independent anchored P2
+  // reports NEW_THREAD as its ordinary-shadow baselineAction.
+  const edgeResult = evaluateReview(
+    {
+      prNumber: context.number,
+      headSha: context.headRefOid,
+      characterization: {
+        type: 'targeted_bugfix',
+        summary: 'Harden signing verification.',
+        focusAreas: ['security'],
+      },
+      findings: [
+        {
+          severity: 'P0',
+          confidence: 'high',
+          category: 'security',
+          file,
+          line: 99,
+          existingThreadId: 'author-closed-p0',
+          newEvidence: {
+            file,
+            line: 10,
+            explanation: 'Updated signing call still omits check.',
+          },
+          title: 'Verify destination before signing',
+          problem: 'Destination is not verified against user request.',
+          evidence: { executionPath: 'signPayload signs server-rebuilt tx' },
+        },
+        {
+          severity: 'P2',
+          confidence: 'medium',
+          category: 'edge_case',
+          file,
+          line: 10,
+          title: 'Log fee cap fallback reason for debugging',
+          problem: 'Fallback branch does not log diagnostic detail.',
+          evidence: { executionPath: 'applyFeeCap falls back silently' },
+        },
+      ],
+    },
+    context,
+    { mode: 'shadow', closedThreadShadow: true },
+  );
+  const edgeActions = Object.fromEntries(
+    edgeResult.closedThreadShadow.map((entry) => [entry.title, entry]),
+  );
+  assert.equal(
+    edgeActions['Verify destination before signing'].action,
+    'SUMMARY_ONLY',
+  );
+  assert.equal(
+    edgeActions['Verify destination before signing'].requiresNonAuthorConfirm,
+    true,
+  );
+  assert.equal(
+    edgeActions['Verify destination before signing'].baselineAction,
+    'UNANCHORED',
+  );
+  assert.equal(
+    edgeActions['Log fee cap fallback reason for debugging'].baselineAction,
+    'NEW_THREAD',
+  );
+  assert.equal(
+    edgeActions['Log fee cap fallback reason for debugging'].action,
+    'NEW_THREAD',
+  );
 });
 
 test('closed-thread shadow keeps a decided issue closed, routes new evidence to the old thread, and preserves independent findings', () => {

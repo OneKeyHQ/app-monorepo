@@ -148,6 +148,7 @@ jobs:
           script: |
             const fs = require('fs');
             const marker = '<!-- onekey-pr-review-bloat-gate -->';
+            const failedMarker = '<!-- onekey-bloat-gate-state:failed -->';
             const pullRequest = context.payload.pull_request;
             const prNumber = pullRequest.number;
             const { owner, repo } = context.repo;
@@ -163,7 +164,7 @@ jobs:
               existing = comments.find(
                 (c) =>
                   c.user?.login === 'github-actions[bot]' &&
-                  (c.body || '').includes(marker),
+                  (c.body || '').trimStart().startsWith(marker),
               );
             } catch (err) {
               core.warning(`Unable to list PR comments: ${err.message}`);
@@ -212,15 +213,15 @@ jobs:
             const report = JSON.parse(fs.readFileSync('/tmp/bloat-report.json', 'utf8'));
 
             if (report.outcome === 'INCOMPLETE') {
-              const previouslyFailed = Boolean(
-                existing?.body &&
-                  existing.body.includes(
-                    'Review-Fix Bloat Gate: Refactor Recommended',
-                  ),
-              );
+              const existingBody = existing?.body || '';
+              const previouslyFailed =
+                existingBody.includes(failedMarker) ||
+                /^### ⚠️ Review-Fix Bloat Gate: (?:Refactor Recommended|Incomplete After Failure)\s*$/m.test(
+                  existingBody,
+                );
               if (previouslyFailed) {
                 await upsertComment(
-                  `${marker}\n### ⚠️ Review-Fix Bloat Gate: Incomplete After Failure\n\nUnable to compare the reviewed tree (\`${report.skipReason}\`, \`${report.baselineSource}\`) after a previous \`REFACTOR_REQUIRED\` verdict. Rebasing does not clear a failed bloat gate; refactor boundaries or have a non-author reviewer apply the \`bloat-reviewed\` label.`,
+                  `${marker}\n${failedMarker}\n### ⚠️ Review-Fix Bloat Gate: Incomplete After Failure\n\nUnable to compare the reviewed tree (\`${report.skipReason}\`, \`${report.baselineSource}\`) after a previous \`REFACTOR_REQUIRED\` verdict. Rebasing does not clear a failed bloat gate; refactor boundaries or have a non-author reviewer apply the \`bloat-reviewed\` label.`,
                 );
                 core.setFailed(
                   'Previous REFACTOR_REQUIRED verdict cannot be cleared by an INCOMPLETE rebase diff. Refactor or have a non-author reviewer add `bloat-reviewed`.',
@@ -279,6 +280,7 @@ jobs:
                 : '';
             const lines = [
               marker,
+              ...(failed ? [failedMarker] : []),
               failed
                 ? '### ⚠️ Review-Fix Bloat Gate: Refactor Recommended'
                 : '### ℹ️ Review-Fix Notice',

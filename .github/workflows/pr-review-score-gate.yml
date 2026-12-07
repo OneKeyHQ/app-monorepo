@@ -131,7 +131,7 @@ jobs:
             const existing = comments.find(
               (c) =>
                 c.user?.login === 'github-actions[bot]' &&
-                (c.body || '').includes(marker),
+                (c.body || '').trimStart().startsWith(marker),
             );
 
             // Avoid posting empty comments on PRs that have not received any review threads.

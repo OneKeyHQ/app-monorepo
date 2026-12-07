@@ -291,8 +291,13 @@ function stripLineSuffix(target) {
 function normalizeTitleForDedup(title) {
   return String(title || '')
     .toLowerCase()
-    .replace(/^p[0-2]\s*:\s*/i, '')
+    .replace(
+      /^\*{0,2}<sub><sub>!\[[^\]]*\]\([^)]*\)<\/sub><\/sub>\*{0,2}\s*/i,
+      '',
+    )
     .replace(/[^a-z0-9\u4e00-\u9fff]+/g, ' ')
+    .trim()
+    .replace(/^p[0-3]\s+/i, '')
     .trim();
 }
 
@@ -1078,8 +1083,9 @@ function closedThreadActions(scored, threads, fileHunks) {
     (thread) => thread?.isResolved === true && thread.reviewerDecision?.id,
   );
   return scored.map((finding) => {
-    const baselineAction =
-      finding.decision === 'PUBLISH' ? finding.publishAction : finding.decision;
+    const baselineAction = canAttachInlineComment(finding)
+      ? finding.publishAction
+      : 'UNANCHORED';
     const matches = closed.filter((thread) => {
       if (normalizePath(thread.path) !== finding.file) return false;
       if (finding.existingThreadId)
@@ -1107,12 +1113,13 @@ function closedThreadActions(scored, threads, fileHunks) {
       Boolean(evidence.explanation.trim()) &&
       Number.isInteger(evidence.line) &&
       isLineInDiffHunks(fileHunks, evidence.file, evidence.line);
+    const canReplyThread = hasNewEvidence && finding.decision === 'PUBLISH';
     const requiresNonAuthorConfirm =
-      !hasNewEvidence &&
+      !canReplyThread &&
       finding.severity === 'P0' &&
       thread.reviewerDecision.byPrAuthor === true;
     let nextAction = 'KEEP_CLOSED';
-    if (hasNewEvidence && finding.decision === 'PUBLISH') {
+    if (canReplyThread) {
       nextAction = 'REPLY_THREAD';
     } else if (requiresNonAuthorConfirm) {
       nextAction = 'SUMMARY_ONLY';
@@ -1820,6 +1827,7 @@ module.exports = {
   TYPE_ALIGNMENT_MATRIX,
   THRESHOLDS,
   parseConfidence,
+  normalizeTitleForDedup,
   parseReviewDraftSafely,
   parseUnifiedDiffHunks,
   extractObservedProfile,
