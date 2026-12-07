@@ -51,6 +51,40 @@ export function buildSwapMaxAmountSnapshot({
   };
 }
 
+export type ISwapMaxGasReserveNotice =
+  | 'none'
+  | 'reserveExceedsBalance'
+  | 'reserveUnknown';
+
+// Max for a token that pays its own network fee. A reserve that still leaves
+// an amount to trade is deducted silently: the filled amount already shows it.
+// Only the two outcomes the user cannot read off the input carry a notice.
+export function resolveSwapMaxAmountWithGasReserve({
+  balance,
+  reserveGas,
+  decimals,
+}: {
+  balance: BigNumber;
+  reserveGas: number | undefined;
+  decimals: number | undefined;
+}): { maxAmount: BigNumber; notice: ISwapMaxGasReserveNotice } {
+  const reserveGasBN = new BigNumber(reserveGas ?? '');
+  if (!reserveGasBN.isFinite() || !reserveGasBN.gt(0)) {
+    // Nothing is set aside, so Max is the whole balance and the fee has to be
+    // kept manually.
+    return { maxAmount: balance, notice: 'reserveUnknown' };
+  }
+  const maxAmount = BigNumber.max(0, balance.minus(reserveGasBN)).decimalPlaces(
+    Number(decimals ?? 6),
+    BigNumber.ROUND_DOWN,
+  );
+  return {
+    maxAmount,
+    notice:
+      balance.gt(0) && maxAmount.isZero() ? 'reserveExceedsBalance' : 'none',
+  };
+}
+
 export function isSwapMaxAmountCurrent({
   snapshot,
   displayAmount,
