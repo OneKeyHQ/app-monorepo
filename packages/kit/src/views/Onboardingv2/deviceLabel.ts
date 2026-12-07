@@ -16,6 +16,8 @@ export const getDeviceLabel = (
         return 'OneKey Classic';
       case EDeviceType.Classic1s:
         return 'OneKey Classic 1S';
+      case EDeviceType.Classic2:
+        return 'OneKey Classic 2';
       case EDeviceType.ClassicPure:
         return '1S Pure';
       case EDeviceType.Mini:

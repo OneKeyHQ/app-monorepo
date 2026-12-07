@@ -7,7 +7,7 @@ import {
   getPro2DeviceColor,
   getPro2DeviceColorFromCode,
 } from './hardwareDeviceColors';
-import { NEO_DEVICE_TYPE } from './hardwareDeviceTypes';
+import { CLASSIC2_DEVICE_TYPE, NEO_DEVICE_TYPE } from './hardwareDeviceTypes';
 import thirdPartyDeviceUtils from './thirdPartyDeviceUtils';
 
 import type { INeoDeviceColor, IPro2DeviceColor } from './hardwareDeviceColors';
@@ -90,6 +90,7 @@ export const HwWalletAvatarImages: Record<
   // defaults the stage replicas wear.
   [EDeviceType.Pro2]: require('../assets/wallet/avatar/Pro2Black.png'),
   [NEO_DEVICE_TYPE]: require('../assets/wallet/avatar/NeoWhite.png'),
+  [CLASSIC2_DEVICE_TYPE]: require('../assets/wallet/avatar/Classic.png'),
   [`${EDeviceType.Pro}Black`]: require('../assets/wallet/avatar/ProBlack.png'),
   [`${EDeviceType.Pro}White`]: require('../assets/wallet/avatar/ProWhite.png'),
   [`${EDeviceType.Pro2}Black`]: require('../assets/wallet/avatar/Pro2Black.png'),

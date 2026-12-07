@@ -556,7 +556,8 @@ function DeviceVideo({ deviceTypeItems }: { deviceTypeItems: EDeviceType[] }) {
       (deviceType) =>
         deviceType === EDeviceType.Classic ||
         deviceType === EDeviceType.Classic1s ||
-        deviceType === EDeviceType.ClassicPure,
+        deviceType === EDeviceType.ClassicPure ||
+        deviceType === EDeviceType.Classic2,
     );
   }, [deviceTypeItems]);
 

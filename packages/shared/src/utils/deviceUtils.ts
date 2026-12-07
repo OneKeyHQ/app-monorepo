@@ -26,6 +26,7 @@ import {
   getHardwareDeviceColorFromCode,
 } from './hardwareDeviceColors';
 import {
+  CLASSIC2_DEVICE_TYPE,
   NEO_DEVICE_TYPE,
   isProtocolV2ProductType,
 } from './hardwareDeviceTypes';
@@ -75,6 +76,7 @@ function getDefaultDeviceLabel(deviceType: IDeviceType): string {
     [EDeviceType.Pro]: 'OneKey Pro',
     [EDeviceType.Pro2]: 'OneKey Pro 2',
     [NEO_DEVICE_TYPE]: 'OneKey Neo',
+    [CLASSIC2_DEVICE_TYPE]: 'OneKey Classic 2',
     [EDeviceType.Unknown]: '',
   };
   return defaultLabelsByDeviceType[deviceType] || '';
@@ -510,6 +512,7 @@ const DEVICE_MODEL_NAMES_BY_TYPE: Record<IOneKeyDeviceType, string> = {
   [EDeviceType.Pro]: 'OneKey Pro',
   [EDeviceType.Pro2]: 'OneKey Pro 2',
   [NEO_DEVICE_TYPE]: 'OneKey Neo',
+  [CLASSIC2_DEVICE_TYPE]: 'OneKey Classic 2',
   [EDeviceType.Unknown]: '',
 };
 

@@ -76,6 +76,7 @@ const KNOWN_DEVICE_TYPES = new Set<IHardwareDeviceType>([
   'pro',
   'pro2',
   'neo',
+  'classic2',
 ]);
 
 function toStageDeviceType(
