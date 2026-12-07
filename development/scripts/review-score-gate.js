@@ -4,6 +4,8 @@
 const fs = require('fs');
 const path = require('path');
 
+const { collectClosedThreadContext } = require('./review-closed-threads');
+
 const PR_TYPES = [
   'revert',
   'deps_or_ci',
@@ -1068,11 +1070,68 @@ function scoreFinding(finding, options = {}) {
   };
 }
 
+function closedThreadActions(scored, threads, fileHunks) {
+  const closed = threads.filter(
+    (thread) => thread?.isResolved === true && thread.reviewerDecision?.id,
+  );
+  return scored.map((finding) => {
+    const baselineAction =
+      finding.decision === 'PUBLISH' ? finding.publishAction : finding.decision;
+    const matches = closed.filter((thread) => {
+      if (normalizePath(thread.path) !== finding.file) return false;
+      if (finding.existingThreadId)
+        return thread.id === finding.existingThreadId;
+      const title = normalizeTitleForDedup(finding.title);
+      return (
+        title.length >= 8 && normalizeTitleForDedup(thread.title) === title
+      );
+    });
+    const action = {
+      title: finding.title,
+      baselineAction,
+      action: baselineAction,
+    };
+    if (
+      matches.length !== 1 ||
+      (baselineAction === 'REPLY_THREAD' && !finding.existingThreadId)
+    )
+      return action;
+
+    const [thread] = matches;
+    const evidence = finding.newEvidence;
+    const hasNewEvidence =
+      typeof evidence?.explanation === 'string' &&
+      Boolean(evidence.explanation.trim()) &&
+      Number.isInteger(evidence.line) &&
+      isLineInDiffHunks(fileHunks, evidence.file, evidence.line);
+    const requiresNonAuthorConfirm =
+      !hasNewEvidence &&
+      finding.severity === 'P0' &&
+      thread.reviewerDecision.byPrAuthor === true;
+    let nextAction = 'KEEP_CLOSED';
+    if (hasNewEvidence && finding.decision === 'PUBLISH') {
+      nextAction = 'REPLY_THREAD';
+    } else if (requiresNonAuthorConfirm) {
+      nextAction = 'SUMMARY_ONLY';
+    }
+    return {
+      ...action,
+      action: nextAction,
+      threadId: thread.id,
+      decisionCommentId: thread.reviewerDecision.id,
+      decisionByPrAuthor: thread.reviewerDecision.byPrAuthor,
+      ...(requiresNonAuthorConfirm && { requiresNonAuthorConfirm: true }),
+    };
+  });
+}
+
 /**
  * Evaluate a full review draft against PR context and diff.
  */
 function evaluateReview(draft, prContext = {}, options = {}) {
   const mode = GATE_MODES.has(options.mode) ? options.mode : 'soft';
+  const closedThreadShadow =
+    mode === 'shadow' && options.closedThreadShadow === true;
   const inputErrors = Array.isArray(options.initialErrors)
     ? options.initialErrors.filter(
         (err) => isPlainObject(err) && typeof err.code === 'string',
@@ -1093,6 +1152,20 @@ function evaluateReview(draft, prContext = {}, options = {}) {
   const resolvedPrNumber = contextPrNumber ?? safeDraft.prNumber ?? null;
   const contextSha = safeContext.headSha ?? safeContext.headRefOid;
   const resolvedHeadSha = contextSha ?? safeDraft.headSha ?? null;
+  if (
+    closedThreadShadow &&
+    (!contextPrNumber ||
+      !safeDraft.prNumber ||
+      !contextSha ||
+      !safeDraft.headSha ||
+      !safeContext.diffText)
+  ) {
+    inputErrors.push({
+      code: 'E_CLOSED_THREAD_SHADOW_CONTEXT',
+      message:
+        'Closed-thread shadow requires matching PR number and head SHA in draft and context, and the current PR diff.',
+    });
+  }
   if (
     contextPrNumber !== undefined &&
     contextPrNumber !== null &&
@@ -1256,6 +1329,18 @@ function evaluateReview(draft, prContext = {}, options = {}) {
 
   return {
     mode,
+    ...(closedThreadShadow && {
+      closedThreadShadow:
+        inputErrors.length === 0
+          ? closedThreadActions(
+              scored,
+              Array.isArray(safeContext.existingThreads)
+                ? safeContext.existingThreads
+                : [],
+              fileHunks,
+            )
+          : [],
+    }),
     status: gateErrors.length === 0 ? 'ok' : 'validation_errors',
     gateErrors,
     prNumber: resolvedPrNumber,
@@ -1318,6 +1403,8 @@ function canAttachInlineComment(f) {
 }
 
 function buildPublishPayload(result) {
+  if (result.closedThreadShadow) return null;
+
   // In shadow mode, pass through all anchored findings while keeping unanchored ones separate (never trigger 422)
   const sourceItems =
     result.mode === 'shadow'
@@ -1388,6 +1475,30 @@ function renderMarkdownReport(result) {
     `### 量化门禁评分附录${result.prNumber ? `（PR #${result.prNumber}）` : ''}`,
   );
   lines.push('');
+  if (result.closedThreadShadow) {
+    lines.push('#### 已关闭线程影子判定（只读）', '');
+    for (const err of result.gateErrors) {
+      lines.push(`- \`${err.code}\` ${err.message}`);
+    }
+    if (result.closedThreadShadow.length === 0) {
+      lines.push('本次没有可对照的发评动作。');
+      return lines.join('\n');
+    }
+    lines.push(
+      '| 发现 | 原有动作 | 试跑动作 | 原线程 |',
+      '| --- | --- | --- | --- |',
+    );
+    for (const item of result.closedThreadShadow) {
+      const actionLabel = item.requiresNonAuthorConfirm
+        ? `${item.action} (P0 需非作者确认)`
+        : item.action;
+      lines.push(
+        `| ${escapeMdCell(item.title)} | ${item.baselineAction} | ${actionLabel} | ${item.threadId ?? '–'} |`,
+      );
+    }
+    lines.push('');
+    return lines.join('\n');
+  }
   lines.push(
     `- **门禁模式**: \`${result.mode}\` | **PR 定性（已核验）**: \`${result.characterizationCheck.effectiveType}\` ${result.characterizationCheck.valid ? '✅' : '⚠️ (已按客观信号自动纠偏)'}`,
   );
@@ -1514,14 +1625,43 @@ function parseCliArgs(argv) {
 function runCli(argv) {
   const args = parseCliArgs(argv);
   const cmd = args._[0] || 'evaluate';
+  if (cmd === 'collect-context') {
+    try {
+      if (
+        typeof args['github-repo'] !== 'string' ||
+        typeof args.pr !== 'string'
+      ) {
+        throw new Error(
+          'Usage: review-score-gate.js collect-context --github-repo OWNER/REPO --pr NUMBER [--out-json FILE]',
+        );
+      }
+      const context = collectClosedThreadContext(
+        args['github-repo'],
+        Number(args.pr),
+      );
+      const json = `${JSON.stringify(context, null, 2)}\n`;
+      if (typeof args['out-json'] === 'string')
+        fs.writeFileSync(args['out-json'], json);
+      else process.stdout.write(json);
+    } catch (error) {
+      process.stderr.write(`${error.message}\n`);
+      process.exitCode = 1;
+    }
+    return;
+  }
   if (cmd !== 'evaluate' || typeof args.input !== 'string' || !args.input) {
     process.stderr.write(
-      'Usage: node development/scripts/review-score-gate.js evaluate --input <draft.json> [--mode shadow|soft|strict] [--context <pr-context.json>] [--diff <pr.diff>] [--repo <path>] [--out-json <validated.json>] [--out-md <appendix.md>] [--strict]\n',
+      'Usage: node development/scripts/review-score-gate.js evaluate --input <draft.json> [--mode shadow|soft|strict] [--closed-thread-shadow] [--context <pr-context.json>] [--diff <pr.diff>] [--repo <path>] [--out-json <validated.json>] [--out-md <appendix.md>] [--strict]\n',
     );
     process.exit(1);
   }
 
   let mode = 'soft';
+  const closedThreadShadow = args['closed-thread-shadow'] === true;
+  if (args['closed-thread-shadow'] !== undefined && !closedThreadShadow) {
+    process.stderr.write('--closed-thread-shadow does not take a value.\n');
+    process.exit(2);
+  }
   if (args.strict) {
     mode = 'strict';
   } else if (args.mode !== undefined) {
@@ -1532,6 +1672,15 @@ function runCli(argv) {
       process.exit(1);
     }
     mode = args.mode;
+  }
+  if (
+    closedThreadShadow &&
+    (mode !== 'shadow' || typeof args.context !== 'string' || args.diff)
+  ) {
+    process.stderr.write(
+      '--closed-thread-shadow requires --mode shadow and collected --context containing the PR diff.\n',
+    );
+    process.exit(2);
   }
 
   const rawDraftText = fs.readFileSync(args.input, 'utf8');
@@ -1548,6 +1697,10 @@ function runCli(argv) {
   if (!parsed.ok) {
     const fallbackResult = {
       mode,
+      ...(closedThreadShadow && {
+        closedThreadShadow: [],
+        publishPayload: null,
+      }),
       status: 'fallback_passthrough',
       gateErrors: [{ code: 'E_INVALID_DRAFT_JSON', message: parsed.error }],
       rawDraft: rawDraftText,
@@ -1622,6 +1775,7 @@ function runCli(argv) {
   const result = evaluateReview(draft, prContext, {
     repoRoot: typeof args.repo === 'string' ? args.repo : process.cwd(),
     mode,
+    closedThreadShadow,
     initialErrors: contextErrors,
   });
 

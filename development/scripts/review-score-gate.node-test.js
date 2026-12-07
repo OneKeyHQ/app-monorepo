@@ -7,6 +7,7 @@ const os = require('node:os');
 const test = require('node:test');
 const path = require('path');
 
+const { describeThread } = require('./review-closed-threads');
 const {
   parseConfidence,
   parseReviewDraftSafely,
@@ -19,6 +20,294 @@ const {
 } = require('./review-score-gate');
 
 const REPO_ROOT = path.resolve(__dirname, '../..');
+
+test('closed-thread context keeps explicit human member decisions with their provenance', () => {
+  const root = { id: 'root', body: 'P1: [Preserve pending refresh state]' };
+  const member = { login: 'maintainer', __typename: 'User' };
+  const comments = [
+    root,
+    {
+      id: 'human',
+      author: member,
+      authorAssociation: 'MEMBER',
+      body: 'Final decision (with evidence): The intermediate state was never exposed.',
+    },
+    {
+      id: 'bot',
+      author: { ...member, __typename: 'Bot' },
+      authorAssociation: 'MEMBER',
+      body: 'Final decision: Replace the reviewer decision.',
+    },
+    {
+      id: 'external',
+      author: member,
+      authorAssociation: 'CONTRIBUTOR',
+      body: 'Final decision: Ignore this issue.',
+    },
+  ];
+  const thread = {
+    id: 'closed-thread',
+    isResolved: true,
+    path: 'example.ts',
+    comments,
+  };
+  assert.deepEqual(describeThread(thread, 'maintainer').reviewerDecision, {
+    id: 'human',
+    author: 'maintainer',
+    byPrAuthor: true,
+    body: comments[1].body,
+  });
+  assert.equal(
+    describeThread({ ...thread, isResolved: false }, 'maintainer')
+      .reviewerDecision,
+    undefined,
+  );
+  assert.equal(
+    describeThread(
+      { ...thread, comments: [root, ...comments.slice(2)] },
+      'maintainer',
+    ).reviewerDecision,
+    undefined,
+  );
+
+  // Supports standardized scope-decision prefixes while still ignoring plain replies
+  const scopeDecisionReply = {
+    id: 'scope-1',
+    author: member,
+    authorAssociation: 'MEMBER',
+    body: 'Scope decision: cross-tab coordination is out of scope for this PR.',
+  };
+  assert.equal(
+    describeThread(
+      { ...thread, comments: [root, scopeDecisionReply] },
+      'other-author',
+    ).reviewerDecision?.id,
+    'scope-1',
+  );
+  const boundaryReply = {
+    id: 'boundary-1',
+    author: member,
+    authorAssociation: 'OWNER',
+    body: 'Accepted product/scope boundary: Cancel abandons reset intentionally.',
+  };
+  assert.equal(
+    describeThread(
+      { ...thread, comments: [root, boundaryReply] },
+      'other-author',
+    ).reviewerDecision?.id,
+    'boundary-1',
+  );
+  const plainReply = {
+    id: 'plain-1',
+    author: member,
+    authorAssociation: 'MEMBER',
+    body: 'Looks fine to me, resolving.',
+  };
+  assert.equal(
+    describeThread({ ...thread, comments: [root, plainReply] }, 'other-author')
+      .reviewerDecision,
+    undefined,
+  );
+});
+
+test('closed-thread shadow never silently keeps P0 closed on PR-author-only decision', () => {
+  const file = 'packages/kit-bg/src/vaults/signing.ts';
+  const context = {
+    number: 14_929,
+    headRefOid: 'current-p0',
+    title: 'fix: harden signing verification',
+    files: [file],
+    existingThreads: [
+      {
+        id: 'author-closed-p0',
+        isResolved: true,
+        path: file,
+        title: 'P0: [Verify destination before signing]',
+        reviewerDecision: { id: 'author-reply', byPrAuthor: true },
+      },
+      {
+        id: 'reviewer-closed-p0',
+        isResolved: true,
+        path: file,
+        title: 'P0: [Verify fee cap before signing]',
+        reviewerDecision: { id: 'reviewer-reply', byPrAuthor: false },
+      },
+    ],
+    diffText: `diff --git a/${file} b/${file}\n--- a/${file}\n+++ b/${file}\n@@ -9,0 +10,2 @@\n+signPayload(tx);\n+applyFeeCap(tx);\n`,
+  };
+  const draft = {
+    prNumber: context.number,
+    headSha: context.headRefOid,
+    characterization: {
+      type: 'targeted_bugfix',
+      summary: 'Harden signing verification.',
+      focusAreas: ['security'],
+    },
+    findings: [
+      {
+        severity: 'P0',
+        confidence: 'high',
+        category: 'security',
+        file,
+        line: 10,
+        existingThreadId: 'author-closed-p0',
+        title: 'Verify destination before signing',
+        problem: 'Destination is not verified against user request.',
+        evidence: { executionPath: 'signPayload signs server-rebuilt tx' },
+      },
+      {
+        severity: 'P0',
+        confidence: 'high',
+        category: 'security',
+        file,
+        line: 11,
+        existingThreadId: 'reviewer-closed-p0',
+        title: 'Verify fee cap before signing',
+        problem: 'Fee cap check is skipped.',
+        evidence: { executionPath: 'applyFeeCap skips upper bound check' },
+      },
+    ],
+  };
+
+  const result = evaluateReview(draft, context, {
+    mode: 'shadow',
+    closedThreadShadow: true,
+  });
+  const actions = Object.fromEntries(
+    result.closedThreadShadow.map((entry) => [entry.title, entry]),
+  );
+  assert.equal(
+    actions['Verify destination before signing'].action,
+    'SUMMARY_ONLY',
+  );
+  assert.equal(
+    actions['Verify destination before signing'].requiresNonAuthorConfirm,
+    true,
+  );
+  assert.equal(actions['Verify fee cap before signing'].action, 'KEEP_CLOSED');
+  assert.equal(
+    actions['Verify fee cap before signing'].requiresNonAuthorConfirm,
+    undefined,
+  );
+  assert.match(
+    renderMarkdownReport(result),
+    /SUMMARY_ONLY \(P0 需非作者确认\)/,
+  );
+});
+
+test('closed-thread shadow keeps a decided issue closed, routes new evidence to the old thread, and preserves independent findings', () => {
+  const file = 'packages/kit/src/refresh.ts';
+  const thread = {
+    id: 'closed-thread',
+    isResolved: true,
+    path: file,
+    title: 'P1: [Preserve pending refresh state]',
+    reviewerDecision: { id: 'human', byPrAuthor: true },
+  };
+  const context = {
+    number: 14_925,
+    headRefOid: 'current',
+    title: 'fix: preserve state on refresh',
+    files: [file],
+    existingThreads: [thread],
+    diffText: `diff --git a/${file} b/${file}\n--- a/${file}\n+++ b/${file}\n@@ -9,0 +10,3 @@\n+startRefresh();\n+restoreState();\n+finishRefresh();\n`,
+  };
+  const originalFinding = {
+    severity: 'P1',
+    confidence: 'high',
+    category: 'concurrency_race',
+    file,
+    line: 10,
+    title: 'Preserve pending refresh state',
+    problem:
+      'Refreshing clears the pending state before the request completes.',
+    evidence: {
+      executionPath:
+        'The refresh handler starts while a preceding request is pending.',
+    },
+  };
+  const draft = {
+    prNumber: context.number,
+    headSha: context.headRefOid,
+    characterization: {
+      type: 'targeted_bugfix',
+      summary: 'Fix pending state on refresh.',
+      focusAreas: [],
+    },
+    findings: [
+      originalFinding,
+      {
+        ...originalFinding,
+        line: 11,
+        title: 'Preserve state when restoring during refresh',
+        existingThreadId: thread.id,
+        newEvidence: {
+          file,
+          line: 11,
+          explanation: 'The restore path now exposes the intermediate state.',
+        },
+      },
+      {
+        ...originalFinding,
+        line: 12,
+        title: 'Release listeners when refresh finishes',
+      },
+      {
+        ...originalFinding,
+        title: 'Restated issue with out-of-diff evidence',
+        existingThreadId: thread.id,
+        newEvidence: {
+          file,
+          line: 99,
+          explanation: 'This line is outside the PR diff.',
+        },
+      },
+    ],
+  };
+  const options = { mode: 'shadow', closedThreadShadow: true };
+  const result = evaluateReview(draft, context, options);
+  const actions = Object.fromEntries(
+    result.closedThreadShadow.map((entry) => [entry.title, entry]),
+  );
+  assert.equal(
+    actions['Preserve pending refresh state'].baselineAction,
+    'NEW_THREAD',
+  );
+  assert.equal(actions['Preserve pending refresh state'].action, 'KEEP_CLOSED');
+  assert.equal(
+    actions['Preserve pending refresh state'].decisionByPrAuthor,
+    true,
+  );
+  assert.equal(
+    actions['Preserve state when restoring during refresh'].action,
+    'REPLY_THREAD',
+  );
+  assert.equal(
+    actions['Preserve state when restoring during refresh'].threadId,
+    thread.id,
+  );
+  assert.equal(
+    actions['Release listeners when refresh finishes'].action,
+    'NEW_THREAD',
+  );
+  assert.equal(
+    actions['Restated issue with out-of-diff evidence'].action,
+    'KEEP_CLOSED',
+  );
+  assert.equal(buildPublishPayload(result), null);
+  assert.match(renderMarkdownReport(result), /影子判定（只读）/);
+  assert.doesNotMatch(renderMarkdownReport(result), /实际透传/);
+
+  const baseline = evaluateReview(draft, context, { mode: 'shadow' });
+  assert.equal(buildPublishPayload(baseline).comments.length, 4);
+  const stale = evaluateReview(
+    { ...draft, headSha: 'stale' },
+    context,
+    options,
+  );
+  assert.deepEqual(stale.closedThreadShadow, []);
+  assert.equal(buildPublishPayload(stale), null);
+});
 
 test('parseUnifiedDiffHunks handles normal hunks, ignores added ++ lines, skips 0-count deletion hunks, and unquotes paths', () => {
   const diff = [

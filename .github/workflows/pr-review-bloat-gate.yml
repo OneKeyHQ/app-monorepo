@@ -28,15 +28,49 @@ jobs:
       pull-requests: read
     outputs:
       bypassed: ${{ steps.label_check.outputs.bypassed }}
+      self_bypass_rejected: ${{ steps.label_check.outputs.self_bypass_rejected }}
     steps:
       - name: Check bloat-reviewed label bypass
         id: label_check
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         with:
           script: |
-            const labels = context.payload.pull_request?.labels ?? [];
-            const bypassed = labels.some((l) => l?.name === 'bloat-reviewed');
+            const pr = context.payload.pull_request;
+            const labels = pr?.labels ?? [];
+            const hasLabel = labels.some((l) => l?.name === 'bloat-reviewed');
+            let bypassed = false;
+            let selfBypassRejected = false;
+            if (hasLabel) {
+              const prAuthor = pr?.user?.login || '';
+              const { owner, repo } = context.repo;
+              const events = await github.paginate(github.rest.issues.listEvents, {
+                owner,
+                repo,
+                issue_number: pr.number,
+                per_page: 100,
+              });
+              const latestLabelEvent = [...events]
+                .reverse()
+                .find(
+                  (event) =>
+                    event.event === 'labeled' &&
+                    event.label?.name === 'bloat-reviewed',
+                );
+              const labelActor = latestLabelEvent?.actor?.login || '';
+              if (labelActor && labelActor !== prAuthor) {
+                bypassed = true;
+              } else {
+                selfBypassRejected = true;
+                core.warning(
+                  `Ignoring bloat-reviewed label applied by PR author or unknown actor (${labelActor || 'unknown'}). A non-author reviewer must apply the label.`,
+                );
+              }
+            }
             core.setOutput('bypassed', bypassed ? 'true' : 'false');
+            core.setOutput(
+              'self_bypass_rejected',
+              selfBypassRejected ? 'true' : 'false',
+            );
 
       - name: Checkout PR head commit
         if: steps.label_check.outputs.bypassed != 'true'
@@ -109,6 +143,7 @@ jobs:
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         env:
           BYPASSED: ${{ needs.analyze.outputs.bypassed }}
+          SELF_BYPASS_REJECTED: ${{ needs.analyze.outputs.self_bypass_rejected }}
         with:
           script: |
             const fs = require('fs');
@@ -177,6 +212,21 @@ jobs:
             const report = JSON.parse(fs.readFileSync('/tmp/bloat-report.json', 'utf8'));
 
             if (report.outcome === 'INCOMPLETE') {
+              const previouslyFailed = Boolean(
+                existing?.body &&
+                  existing.body.includes(
+                    'Review-Fix Bloat Gate: Refactor Recommended',
+                  ),
+              );
+              if (previouslyFailed) {
+                await upsertComment(
+                  `${marker}\n### ⚠️ Review-Fix Bloat Gate: Incomplete After Failure\n\nUnable to compare the reviewed tree (\`${report.skipReason}\`, \`${report.baselineSource}\`) after a previous \`REFACTOR_REQUIRED\` verdict. Rebasing does not clear a failed bloat gate; refactor boundaries or have a non-author reviewer apply the \`bloat-reviewed\` label.`,
+                );
+                core.setFailed(
+                  'Previous REFACTOR_REQUIRED verdict cannot be cleared by an INCOMPLETE rebase diff. Refactor or have a non-author reviewer add `bloat-reviewed`.',
+                );
+                return;
+              }
               await upsertComment(
                 `${marker}\n### ℹ️ Review-Fix Bloat Gate: Incomplete\n\nUnable to compare the reviewed tree (\`${report.skipReason}\`, \`${report.baselineSource}\`). Please review diff growth manually.`,
               );
@@ -215,10 +265,14 @@ jobs:
             }
             const amplificationLimit =
               `net ≥ ${thresholds.minFixNetLines} and (${growthLimits.join(' or ')}) and del/add < ${percent(thresholds.minDeletionRatio)}`;
+            const baselineLabel =
+              amp.origNet > 0
+                ? `orig +${amp.origNet}`
+                : `orig churn ${amp.baselineScale ?? amp.origNet}`;
             const ratioText =
               amp.amplificationRatio === null || amp.amplificationRatio === undefined
                 ? 'N/A (baseline net growth is zero)'
-                : `${(amp.amplificationRatio * 100).toFixed(0)}% of orig +${amp.origNet}`;
+                : `${(amp.amplificationRatio * 100).toFixed(0)}% of ${baselineLabel}`;
             const branchText =
               typeof st.netBranches === 'number'
                 ? `, ${st.netBranches >= 0 ? '+' : ''}${st.netBranches} branches`
@@ -265,7 +319,13 @@ jobs:
               lines.push(
                 '',
                 '> **Action:** Stop stacking review patches. Cluster root causes and consider refactoring the state machine or module boundary.',
-                '> If a human reviewer confirms this growth is intentional, add the **`bloat-reviewed`** label to pass this gate.',
+                '> If a non-author human reviewer confirms this growth is intentional, they can add the **`bloat-reviewed`** label to pass this gate.',
+              );
+            }
+            if (process.env.SELF_BYPASS_REJECTED === 'true') {
+              lines.push(
+                '',
+                '> **Note:** A `bloat-reviewed` label applied by the PR author does not bypass this gate. Ask another reviewer to confirm and re-apply the label.',
               );
             }
 

@@ -188,6 +188,7 @@ NEVER report or post comments about any of the following **unless the PR's expli
 Do not rely solely on prose discipline to enforce PR characterization, noise filtering, or publication thresholds. Emit structured findings and run `development/scripts/review-score-gate.js` to verify PR characterization against independent `--context` (`gh pr view --json number,title,body,headRefOid,labels,files`), compute each finding's `SignalScore (0–100)`, and output score-driven `publishPayload` + a `### 量化门禁评分附录` appendix.
 
 - Supports progressive rollout modes `--mode shadow | soft | strict` (default `soft`: fail-open `exit 0`, high-risk non-speculative P0 safety valve, and collapsible `<details>` audit drawer).
+- For the opt-in closed-thread shadow pilot, use `collect-context` before drafting to read explicit decisions from resolved threads, then evaluate with `--mode shadow --closed-thread-shadow`. Report the simulated actions locally. Skip the GH Comment step in this pilot.
 - See [references/score-gate.md](references/score-gate.md) for the exact CLI flags, `--context`/`--input` JSON schemas, `SignalScore` formula, and publishing thresholds.
 
 ## Triage: Which Checks to Run
