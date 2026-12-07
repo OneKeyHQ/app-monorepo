@@ -34,9 +34,9 @@ import { resolveSwapNetworkAccount } from '../../views/Swap/hooks/useSwapAccount
 
 import {
   buildTokenActionSwapFromToken,
-  getHomeAggregateSwapOptions,
   getResolvedTokenActionToken,
   isResolvedTokenActionReady,
+  selectHomeAggregateSwapSource,
 } from './TokenActionsView.utils';
 import {
   HomeAggregateSwapContext,
@@ -190,11 +190,13 @@ function TokenActionsView(props: IProps) {
       fromNetworkId,
       fromNetworkLogoURI,
       fromDeriveType,
+      importFromAccount,
     }: {
       fromToken: IAccountToken;
       fromNetworkId: string;
       fromNetworkLogoURI?: string;
       fromDeriveType?: typeof deriveType;
+      importFromAccount?: ITokenSwapHandoffParams['importFromAccount'];
     }) => {
       const importAccountKey =
         buildSwapSelectedTokensColdStartAccountKey(activeAccount);
@@ -214,6 +216,7 @@ function TokenActionsView(props: IProps) {
         importNetworkId: fromNetworkId,
         importAccountKey,
         importFromToken,
+        importFromAccount,
         // A merged Bitcoin row carries whichever derive type answered
         // first, so it must not decide the type Swap uses (or the default).
         importDeriveType:
@@ -243,82 +246,86 @@ function TokenActionsView(props: IProps) {
     if (!homeAggregateSwap || selectingRef.current) return;
     const isCurrent = homeAggregateSwap.beginSelection();
     if (!isCurrent()) return;
-    const { swapNetworks, readMembers } = homeAggregateSwap;
-    const members = readMembers(token.$key);
-    if (!swapNetworks || !members.length) {
-      Toast.message({
-        title: intl.formatMessage({ id: ETranslations.global_updating }),
-      });
-      return;
-    }
-
-    const readOptions = () =>
-      getHomeAggregateSwapOptions({
-        members: readMembers(token.$key),
-        networks: swapNetworks,
-      });
-    const options = readOptions();
-    if (!options.length) {
-      Toast.message({
-        title: intl.formatMessage({
-          id: ETranslations.trading_unavailable__action,
-        }),
-      });
-      return;
-    }
-    const fundedOptions = options.filter(({ funded }) => funded);
-    if (!fundedOptions.length) {
-      Toast.message({
-        title: intl.formatMessage({
-          id: options.every(({ balanceKnown }) => balanceKnown)
-            ? ETranslations.swap_page_button_insufficient_balance
-            : ETranslations.global_updating,
-        }),
-      });
-      return;
-    }
-    const resolveAccount = (targetNetwork: string) =>
-      resolveSwapNetworkAccount({
-        accountId: activeAccount.account?.id,
-        indexedAccountId: activeAccount.indexedAccount?.id,
-        dbAccount: activeAccount.dbAccount,
-        networkId: targetNetwork,
-      })
-        .then((result) => result.account)
-        .catch(() => undefined);
+    const { swapNetworks, refreshSwapNetworks, readMembers } =
+      homeAggregateSwap;
+    const indexedAccountId = activeAccount.indexedAccount?.id;
+    const walletId = activeAccount.wallet?.id;
+    let bitcoinAccountsRequest:
+      | ReturnType<
+          typeof backgroundApiProxy.serviceAccount.getNetworkAccountsInSameIndexedAccountIdWithDeriveTypes
+        >
+      | undefined;
 
     selectingRef.current = true;
     setIsSelecting(true);
     try {
-      for (const option of fundedOptions) {
-        if (!isCurrent()) return;
-        const targetNetwork = option.network.networkId;
-        const targetAccount = await resolveAccount(targetNetwork);
-        if (!isCurrent()) return;
-        if (targetAccount && targetAccount.id === option.token.accountId) {
-          const latest = readOptions().find(
-            ({ token: member, funded }) =>
-              funded &&
-              member.networkId === targetNetwork &&
-              member.$key === option.token.$key &&
-              member.accountId === targetAccount.id,
-          );
-          if (latest) {
-            openSwap({
-              fromToken: latest.token,
-              fromNetworkId: targetNetwork,
-              fromNetworkLogoURI: option.network.logoURI,
-            });
-            return;
+      const selection = await selectHomeAggregateSwapSource({
+        readMembers: () => readMembers(token.$key),
+        swapNetworks,
+        refreshSwapNetworks,
+        isCurrent,
+        resolveSource: async (targetNetworkId, member) => {
+          if (
+            member.isNative &&
+            indexedAccountId &&
+            walletId &&
+            deriveTypeCollapseUtils.isDeriveTypeCollapseSupportedNetwork({
+              networkId: targetNetworkId,
+            })
+          ) {
+            bitcoinAccountsRequest ??=
+              backgroundApiProxy.serviceAccount.getNetworkAccountsInSameIndexedAccountIdWithDeriveTypes(
+                {
+                  networkId: targetNetworkId,
+                  indexedAccountId,
+                  excludeEmptyAccount: true,
+                },
+              );
+            const { networkAccounts } = await bitcoinAccountsRequest;
+            const matched = networkAccounts.find(
+              (entry) => entry.account?.id === member.accountId,
+            );
+            if (!matched?.account) return undefined;
+            return {
+              accountId: matched.account.id,
+              importFromAccount: {
+                accountId: matched.account.id,
+                deriveType: matched.deriveType,
+                indexedAccountId,
+                networkId: targetNetworkId,
+                walletId,
+              },
+            };
           }
-        }
+
+          const { account: targetAccount } = await resolveSwapNetworkAccount({
+            accountId: activeAccount.account?.id,
+            indexedAccountId,
+            dbAccount: activeAccount.dbAccount,
+            networkId: targetNetworkId,
+          });
+          return targetAccount ? { accountId: targetAccount.id } : undefined;
+        },
+      });
+      if (!selection || !isCurrent()) return;
+      if (selection.status === 'selected') {
+        openSwap({
+          fromToken: selection.token,
+          fromNetworkId: selection.network.networkId,
+          fromNetworkLogoURI: selection.network.logoURI,
+          importFromAccount: selection.importFromAccount,
+        });
+        return;
       }
 
-      if (!isCurrent()) return;
+      const message = {
+        insufficient: ETranslations.swap_page_button_insufficient_balance,
+        networkError: ETranslations.global_network_error,
+        unavailable: ETranslations.trading_unavailable__action,
+        updating: ETranslations.global_updating,
+      }[selection.status];
       Toast.message({
-        title: intl.formatMessage({
-          id: ETranslations.trading_unavailable__action,
-        }),
+        title: intl.formatMessage({ id: message }),
       });
     } finally {
       selectingRef.current = false;

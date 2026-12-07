@@ -3,6 +3,7 @@ import BigNumber from 'bignumber.js';
 import { isSwapEntryDisabledToken } from '@onekeyhq/shared/src/utils/swapEntryUtils';
 import { sortTokensByOrder } from '@onekeyhq/shared/src/utils/tokenUtils';
 import type {
+  ISwapInitParams,
   ISwapNetwork,
   ISwapToken,
 } from '@onekeyhq/shared/types/swap/types';
@@ -49,6 +50,84 @@ export function getHomeAggregateSwapOptions({
     ...options.filter(({ network }) => network.supportSingleSwap),
     ...options.filter(({ network }) => !network.supportSingleSwap),
   ];
+}
+
+type IHomeSwapSource = {
+  accountId: string;
+  importFromAccount?: ISwapInitParams['importFromAccount'];
+};
+
+export async function selectHomeAggregateSwapSource({
+  readMembers,
+  swapNetworks,
+  refreshSwapNetworks,
+  isCurrent,
+  resolveSource,
+}: {
+  readMembers: () => IHomeAggregateSwapMember[];
+  swapNetworks?: ISwapNetwork[];
+  refreshSwapNetworks: () => Promise<ISwapNetwork[] | undefined>;
+  isCurrent: () => boolean;
+  resolveSource: (
+    networkId: string,
+    token: IAccountToken,
+  ) => Promise<IHomeSwapSource | undefined>;
+}) {
+  if (!isCurrent()) return undefined;
+  let members = readMembers();
+  if (!members.length) return { status: 'updating' } as const;
+
+  let networks = swapNetworks ?? [];
+  let options = getHomeAggregateSwapOptions({ members, networks });
+  if (!options.some(({ funded }) => funded)) {
+    const refreshed = await refreshSwapNetworks();
+    if (!isCurrent()) return undefined;
+    if (!refreshed) return { status: 'networkError' } as const;
+    networks = refreshed;
+    members = readMembers();
+    if (!members.length) return { status: 'updating' } as const;
+    options = getHomeAggregateSwapOptions({ members, networks });
+  }
+
+  if (!options.length) return { status: 'unavailable' } as const;
+  const fundedOptions = options.filter(({ funded }) => funded);
+  if (!fundedOptions.length) {
+    return {
+      status: options.every(({ balanceKnown }) => balanceKnown)
+        ? 'insufficient'
+        : 'updating',
+    } as const;
+  }
+
+  for (const option of fundedOptions) {
+    const { token, network } = option;
+    const source = await resolveSource(network.networkId, token).catch(
+      () => undefined,
+    );
+    if (!isCurrent()) return undefined;
+    if (source && source.accountId === token.accountId) {
+      const latest = getHomeAggregateSwapOptions({
+        members: readMembers(),
+        networks,
+      }).find(
+        ({ token: member, funded }) =>
+          funded &&
+          member.networkId === network.networkId &&
+          member.$key === token.$key &&
+          member.accountId === source.accountId,
+      );
+      if (latest) {
+        return {
+          status: 'selected',
+          token: latest.token,
+          network,
+          importFromAccount: source.importFromAccount,
+        } as const;
+      }
+    }
+  }
+
+  return { status: 'unavailable' } as const;
 }
 
 export function buildTokenActionSwapFromToken({

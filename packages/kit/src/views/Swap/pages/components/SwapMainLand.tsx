@@ -167,6 +167,7 @@ import TransactionLossNetworkFeeExceedDialog from '../../components/TransactionL
 import { registerMarketSwapApprovalFlow } from '../../hooks/swapNavigationUtils';
 import { useMarketPresetSwapOverridesEffect } from '../../hooks/useMarketPresetSwapOverridesEffect';
 import {
+  SwapImportedSourceAccountContext,
   SwapTabPrefillPendingContext,
   useSwapAddressInfo,
 } from '../../hooks/useSwapAccount';
@@ -3113,13 +3114,23 @@ const SwapMainLandWithPageType = (props: ISwapMainLoadProps) => {
                   <SwapTabPrefillPendingContext.Provider
                     value={isSwapTabPrefillPending}
                   >
-                    <SwapMainLoad
-                      {...props}
-                      storeName={storeName}
-                      pageType={pageType}
-                      pendingSwapDraft={pendingSwapDraft}
-                      swapInitParams={effectiveSwapInitParams}
-                    />
+                    <SwapImportedSourceAccountContext.Provider
+                      value={
+                        !effectiveSwapInitParams?.tradeAgainFromHistory &&
+                        effectiveSwapInitParams?.swapSource ===
+                          ESwapSource.WALLET_HOME_TOKEN_LIST
+                          ? effectiveSwapInitParams.importFromAccount
+                          : undefined
+                      }
+                    >
+                      <SwapMainLoad
+                        {...props}
+                        storeName={storeName}
+                        pageType={pageType}
+                        pendingSwapDraft={pendingSwapDraft}
+                        swapInitParams={effectiveSwapInitParams}
+                      />
+                    </SwapImportedSourceAccountContext.Provider>
                   </SwapTabPrefillPendingContext.Provider>
                 </SwapHistoryScrollRefContext.Provider>
               </SwapHistoryChannelIntentContext.Provider>

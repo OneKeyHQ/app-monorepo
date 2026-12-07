@@ -36,6 +36,7 @@ import type { IAllNetworkRunResult } from '@onekeyhq/kit/src/hooks/useAllNetwork
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useDeviceStageBurst } from '@onekeyhq/kit/src/hooks/useDeviceStageBurst';
 import { useIsDeFiEnabled } from '@onekeyhq/kit/src/hooks/useIsDeFiEnabled';
+import { useIsMounted } from '@onekeyhq/kit/src/hooks/useIsMounted';
 import { useManageToken } from '@onekeyhq/kit/src/hooks/useManageToken';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
@@ -123,6 +124,7 @@ import {
   type IMergedAllNetworkSnapshot,
   buildMergedAllNetworkSnapshot,
 } from '@onekeyhq/shared/src/utils/buildMergedAllNetworkSnapshot';
+import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
 import { isProtocolV2ProductType } from '@onekeyhq/shared/src/utils/hardwareDeviceTypes';
 import {
   createHomeTokenRequest,
@@ -144,6 +146,7 @@ import {
 } from '@onekeyhq/shared/src/utils/tokenUtils';
 import { sumTokenGroupsFiatValueIgnoringUnavailable } from '@onekeyhq/shared/src/utils/tokenValueUtils';
 import { EHomeTab } from '@onekeyhq/shared/types';
+import type { ISwapNetwork } from '@onekeyhq/shared/types/swap/types';
 import type {
   IAccountToken,
   ICustomTokenItem,
@@ -197,6 +200,21 @@ import type {
 } from './portfolioSyncRequestState';
 
 const networkIdsMap = getNetworkIdsMap();
+
+const fetchHomeSwapNetworks = memoizee(
+  async () => {
+    const networks = await backgroundApiProxy.serviceSwap.fetchSwapNetworks({
+      refreshClientNetworks: true,
+      autoHandleError: false,
+    });
+    if (!networks.length) {
+      // An empty result cannot establish that a network is unsupported.
+      throw new OneKeyLocalError('Swap network capabilities are unavailable');
+    }
+    return networks;
+  },
+  { promise: true, maxAge: 30_000 },
+);
 
 /**
  * TokenList cells Phase-2 BG — `ingestRound` kill-switch (design §5 step 2, D5).
@@ -447,7 +465,17 @@ function TokenListBlock({
   const enableHomeAggregateSwap = Boolean(
     network?.isAllNetworks && !showLpTokensOnly,
   );
-  const { result: homeSwapNetworks } = usePromiseResult(async () => {
+  const [refreshedHomeSwapNetworks, setRefreshedHomeSwapNetworks] =
+    useState<ISwapNetwork[]>();
+  const isMountedRef = useIsMounted();
+  const refreshHomeSwapNetworks = useCallback(async () => {
+    const networks = await fetchHomeSwapNetworks().catch(() => undefined);
+    if (networks && isMountedRef.current) {
+      setRefreshedHomeSwapNetworks(networks);
+    }
+    return networks;
+  }, [isMountedRef]);
+  const { result: cachedHomeSwapNetworks } = usePromiseResult(async () => {
     if (!enableHomeAggregateSwap) return undefined;
     const cached = await backgroundApiProxy.simpleDb.swapNetworksSort
       .getRawData()
@@ -458,10 +486,9 @@ function TokenListBlock({
       )
     )
       return cached.data;
-    return backgroundApiProxy.serviceSwap
-      .fetchSwapNetworks({ autoHandleError: false })
-      .catch(() => []);
-  }, [enableHomeAggregateSwap]);
+    return refreshHomeSwapNetworks();
+  }, [enableHomeAggregateSwap, refreshHomeSwapNetworks]);
+  const homeSwapNetworks = refreshedHomeSwapNetworks ?? cachedHomeSwapNetworks;
   const homeSwapSelectionRef = useRef(0);
   const beginHomeSwapSelection = useCallback(() => {
     homeSwapSelectionRef.current += 1;
@@ -925,6 +952,7 @@ function TokenListBlock({
         ? {
             readMembers: readHomeSwapMembers,
             swapNetworks: homeSwapNetworks,
+            refreshSwapNetworks: refreshHomeSwapNetworks,
             beginSelection: beginHomeSwapSelection,
           }
         : null,
@@ -933,6 +961,7 @@ function TokenListBlock({
       enableHomeAggregateSwap,
       homeSwapNetworks,
       readHomeSwapMembers,
+      refreshHomeSwapNetworks,
     ],
   );
 

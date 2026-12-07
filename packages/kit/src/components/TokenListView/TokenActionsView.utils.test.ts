@@ -5,6 +5,7 @@ import {
   getHomeAggregateSwapOptions,
   getResolvedTokenActionToken,
   isResolvedTokenActionReady,
+  selectHomeAggregateSwapSource,
 } from './TokenActionsView.utils';
 
 function buildAccountToken(
@@ -162,6 +163,136 @@ describe('getHomeAggregateSwapOptions', () => {
 
     expect(options.map(({ token }) => token)).toEqual([ethToken, polygonToken]);
     expect(options.find(({ funded }) => funded)?.token).toBe(ethToken);
+  });
+
+  it('refreshes stale capabilities before ruling out a funded member', async () => {
+    const refreshedMember: IAccountToken = {
+      ...polygonToken,
+      balanceMultiplier: '2',
+    };
+    const readMembers = jest
+      .fn(() => [{ token: refreshedMember, balanceParsed: '2' }])
+      .mockReturnValueOnce([
+        { token: ethToken, balanceParsed: '0' },
+        { token: polygonToken, balanceParsed: '2' },
+      ]);
+    const refreshSwapNetworks = jest.fn(async () => [ethereum, polygon]);
+    const resolveSource = jest.fn(async () => ({
+      accountId: 'polygon-account',
+    }));
+
+    await expect(
+      selectHomeAggregateSwapSource({
+        readMembers,
+        refreshSwapNetworks,
+        swapNetworks: [ethereum],
+        isCurrent: () => true,
+        resolveSource,
+      }),
+    ).resolves.toMatchObject({
+      status: 'selected',
+      token: refreshedMember,
+      network: polygon,
+    });
+    expect(refreshSwapNetworks).toHaveBeenCalledTimes(1);
+    expect(resolveSource).toHaveBeenCalledWith(
+      polygon.networkId,
+      refreshedMember,
+    );
+  });
+
+  it('distinguishes a failed capability refresh from a confirmed unsupported network', async () => {
+    const params = {
+      readMembers: () => [{ token: polygonToken, balanceParsed: '2' }],
+      swapNetworks: [ethereum],
+      resolveSource: jest.fn(async () => undefined),
+      isCurrent: () => true,
+    };
+    await expect(
+      selectHomeAggregateSwapSource({
+        ...params,
+        refreshSwapNetworks: async () => undefined,
+      }),
+    ).resolves.toEqual({ status: 'networkError' });
+    await expect(
+      selectHomeAggregateSwapSource({
+        ...params,
+        refreshSwapNetworks: async () => [ethereum],
+      }),
+    ).resolves.toEqual({ status: 'unavailable' });
+    expect(params.resolveSource).not.toHaveBeenCalled();
+  });
+
+  it('discards a refresh result superseded by a newer Home selection', async () => {
+    let current = true;
+    const resolveSource = jest.fn(async () => undefined);
+    await expect(
+      selectHomeAggregateSwapSource({
+        readMembers: () => [{ token: polygonToken, balanceParsed: '2' }],
+        swapNetworks: [ethereum],
+        refreshSwapNetworks: async () => {
+          current = false;
+          return [ethereum, polygon];
+        },
+        isCurrent: () => current,
+        resolveSource,
+      }),
+    ).resolves.toBeUndefined();
+    expect(resolveSource).not.toHaveBeenCalled();
+  });
+
+  it('hands off the funded BTC account and rechecks its balance after lookup', async () => {
+    const bitcoin = {
+      networkId: 'btc--0',
+      name: 'Bitcoin',
+      symbol: 'BTC',
+      supportCrossChainSwap: true,
+    };
+    const funded = buildAccountToken({ accountId: 'funded-btc-account' });
+    const source = {
+      accountId: 'funded-btc-account',
+      deriveType: 'BIP84' as const,
+      indexedAccountId: 'indexed-account',
+      networkId: bitcoin.networkId,
+      walletId: 'wallet',
+    };
+    const refreshSwapNetworks = jest.fn(async () => [bitcoin]);
+    const params = {
+      refreshSwapNetworks,
+      swapNetworks: [bitcoin],
+      isCurrent: () => true,
+      resolveSource: async () => ({
+        accountId: source.accountId,
+        importFromAccount: source,
+      }),
+    };
+    const members = [
+      { token: funded, balanceParsed: '0.01' },
+      {
+        token: buildAccountToken({ accountId: 'global-btc-account' }),
+        balanceParsed: '0',
+      },
+    ];
+
+    await expect(
+      selectHomeAggregateSwapSource({
+        ...params,
+        readMembers: () => members,
+      }),
+    ).resolves.toMatchObject({
+      status: 'selected',
+      token: funded,
+      importFromAccount: source,
+    });
+    await expect(
+      selectHomeAggregateSwapSource({
+        ...params,
+        readMembers: jest
+          .fn(() => [{ token: funded, balanceParsed: '0' }])
+          .mockReturnValueOnce(members),
+      }),
+    ).resolves.toEqual({ status: 'unavailable' });
+    expect(refreshSwapNetworks).not.toHaveBeenCalled();
   });
 });
 

@@ -89,6 +89,7 @@ export type IHomeAggregateSwapMember = {
 export const HomeAggregateSwapContext = createContext<{
   readMembers: (aggregateKey: string) => IHomeAggregateSwapMember[];
   swapNetworks?: ISwapNetwork[];
+  refreshSwapNetworks: () => Promise<ISwapNetwork[] | undefined>;
   beginSelection: () => () => boolean;
 } | null>(null);
 
