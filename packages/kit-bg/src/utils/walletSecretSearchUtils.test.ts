@@ -36,7 +36,8 @@ const FILECOIN_KEY = hexOfJson({
   PrivateKey: Buffer.from(HEX_KEY, 'hex').toString('base64'),
 });
 // The Algorand phrase of the all-zero key, a published test vector.
-const ALGORAND_PHRASE = `${Array(24).fill('abandon').join(' ')} invest`;
+const ALGORAND_KEY_WORDS = Array(24).fill('abandon').join(' ');
+const ALGORAND_PHRASE = `${ALGORAND_KEY_WORDS} invest`;
 // BIP32 test vector 1: the master extended private key and its public key.
 const XPRV =
   'xprv9s21ZrQH143K3QTDL4LXw2F7HEK3wJUD2nW2nRk4stbPy6cq3jPPqjiChkVvvNKmPGJxWUtg6LnF5kejMRNNU3TGtRBeJgk33yuGBxrMPHi';
@@ -66,6 +67,9 @@ describe('isWalletSecretSearchInput', () => {
     ['Algorand phrase', ALGORAND_PHRASE],
     ['Algorand phrase after a label', `algo key: ${ALGORAND_PHRASE}`],
     ['Algorand phrase across lines', ALGORAND_PHRASE.split(' ').join('\n')],
+    // The first 24 words hold the whole key; the 25th only checks them.
+    ['Algorand phrase without its last word', ALGORAND_KEY_WORDS],
+    ['Algorand phrase with a wrong last word', `${ALGORAND_KEY_WORDS} zoo`],
     [
       'numbered phrase',
       MNEMONIC_12.split(' ')
@@ -183,11 +187,12 @@ describe('isWalletSecretSearchInput', () => {
       'hex of JSON without a private key',
       hexOfJson({ Type: 'secp256k1', PublicKey: 'A'.repeat(60) }),
     ],
-    // An Algorand phrase needs its checksum word, and every word from the list.
+    // An Algorand key is 24 list words that hold 32 bytes and no more.
     [
-      '25 list words with a wrong checksum',
-      Array(25).fill('abandon').join(' '),
+      '24 list words that hold more than a key',
+      Array(24).fill('zoo').join(' '),
     ],
+    ['23 list words', Array(23).fill('abandon').join(' ')],
     [
       '25 words with one outside the list',
       `${Array(23).fill('abandon').join(' ')} onekey invest`,

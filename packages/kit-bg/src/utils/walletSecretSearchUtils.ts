@@ -1,4 +1,3 @@
-import { sha512_256 } from '@noble/hashes/sha512';
 import { wordlists } from 'bip39';
 import bs58 from 'bs58';
 
@@ -118,35 +117,32 @@ function containsPrivateKey(part: string, allowHex64: boolean): boolean {
   return pieces.some((piece) => isPrivateKey(piece, allowHex64));
 }
 
-// An Algorand private key as wallets export it: 25 words of the BIP39 list.
-// The first 24 hold the 32-byte key, 11 bits a word, lowest first; the last is
-// the checksum, the first 11 bits of the key's SHA-512/256.
-const ALGORAND_WORD_COUNT = 25;
-function isAlgorandMnemonic(words: string[]): boolean {
+// An Algorand private key as wallets export it is 25 words of the BIP39 list.
+// The first 24 hold the whole 32-byte key, 11 bits a word, lowest first, and
+// the last only checks them. So 24 list words that hold 32 bytes and no more
+// are a key, with or without a valid last word.
+const ALGORAND_KEY_WORD_COUNT = 24;
+// 2^256, written without `**`: a compiled Math.pow rejects a BigInt.
+const ALGORAND_KEY_LIMIT = BigInt(`0x1${'0'.repeat(64)}`);
+function isAlgorandKeyWords(words: string[]): boolean {
   const indexes = words.map((word) => wordlists.english.indexOf(word));
   if (indexes.includes(-1)) {
     return false;
   }
   let bits = 0n;
-  for (let i = ALGORAND_WORD_COUNT - 2; i >= 0; i -= 1) {
+  for (let i = ALGORAND_KEY_WORD_COUNT - 1; i >= 0; i -= 1) {
     bits = bits * 2048n + BigInt(indexes[i]);
   }
-  const key = new Uint8Array(32);
-  for (let i = 0; i < key.length; i += 1) {
-    key[i] = Number(bits % 256n);
-    bits /= 256n;
-  }
-  // 24 words hold 33 bytes; a key leaves the last one empty.
-  if (bits !== 0n) {
-    return false;
-  }
-  const hash = sha512_256(key);
-  return indexes[ALGORAND_WORD_COUNT - 1] === (hash[0] + hash[1] * 256) % 2048;
+  return bits < ALGORAND_KEY_LIMIT;
 }
 
 function hasMnemonicInRun(run: string[]): boolean {
-  for (let start = 0; start + ALGORAND_WORD_COUNT <= run.length; start += 1) {
-    if (isAlgorandMnemonic(run.slice(start, start + ALGORAND_WORD_COUNT))) {
+  for (
+    let start = 0;
+    start + ALGORAND_KEY_WORD_COUNT <= run.length;
+    start += 1
+  ) {
+    if (isAlgorandKeyWords(run.slice(start, start + ALGORAND_KEY_WORD_COUNT))) {
       return true;
     }
   }
