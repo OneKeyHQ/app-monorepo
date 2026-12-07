@@ -303,6 +303,9 @@ export async function discardTradingViewNativeLayoutDrawingChanges(
           const current = await readDrawingBackup(namespace, layoutId);
           // Saved or dropped meanwhile: the drawings are the saved ones.
           if (!(key in current)) return;
+          // First: when storage turns the drawings down, e.g. on a full
+          // disk, their entry stays for another try.
+          await store(current[key]);
           const kept = Object.entries(current).filter(
             ([keptKey]) => keptKey !== key,
           );
@@ -313,9 +316,6 @@ export async function discardTradingViewNativeLayoutDrawingChanges(
                 { silent: true },
               )
             : removeChartLocalStorage(backupKey, { silent: true }));
-          // Last, so a write another tab recorded before this change lands
-          // before it.
-          await store(current[key]);
         }),
       ),
     ),

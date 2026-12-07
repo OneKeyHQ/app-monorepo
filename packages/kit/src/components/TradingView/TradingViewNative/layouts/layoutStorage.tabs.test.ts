@@ -14,11 +14,27 @@ function mockSharedStorage() {
   return holder.mockLayoutTabsStorage;
 }
 
+// Keys whose writes storage turns down, as a full disk does; removals still
+// go through.
+function mockFullFor() {
+  const holder = globalThis as unknown as {
+    mockLayoutTabsFullFor?: Set<string>;
+  };
+  holder.mockLayoutTabsFullFor ??= new Set();
+  return holder.mockLayoutTabsFullFor;
+}
+
 // A storage request settles in a later task, as an IndexedDB one does, so
 // requests of two tabs made at once overlap.
 function mockStorageRequest<T>(run: () => T) {
-  return new Promise<T>((resolve) => {
-    setTimeout(() => resolve(run()), 0);
+  return new Promise<T>((resolve, reject) => {
+    setTimeout(() => {
+      try {
+        resolve(run());
+      } catch (error) {
+        reject(error);
+      }
+    }, 0);
   });
 }
 
@@ -29,6 +45,9 @@ jest.mock('@onekeyhq/shared/src/storage/appStorage', () => ({
       mockStorageRequest(() => mockSharedStorage().get(key) ?? null),
     setItem: (key: string, value: string) =>
       mockStorageRequest(() => {
+        if (mockFullFor().has(key)) {
+          throw new DOMException('No room left.', 'QuotaExceededError');
+        }
         mockSharedStorage().set(key, value);
       }),
     removeItem: (key: string) =>
@@ -91,6 +110,7 @@ const navigatorDescriptor = Object.getOwnPropertyDescriptor(
 
 beforeEach(() => {
   mockSharedStorage().clear();
+  mockFullFor().clear();
   installNavigator({ locks: createFakeLocks() });
 });
 
@@ -215,6 +235,31 @@ describe('layout drawing changes across tabs', () => {
       expect(mockSharedStorage().get(BTC_KEY)).toBe('["saved BTC"]');
     },
   );
+
+  it('keeps what it could not put back for another try', async () => {
+    mockSharedStorage().set(BTC_KEY, '["saved BTC"]');
+    const tab = openTab();
+    await tab.writeChartLocalStorage(BTC_KEY, '["BTC line"]');
+    await tab.writeChartLocalStorage(ETH_KEY, '["ETH line"]');
+
+    mockFullFor().add(BTC_KEY);
+    await expect(
+      tab.discardTradingViewNativeLayoutDrawingChanges('perps', 'l1'),
+    ).rejects.toMatchObject({ name: 'QuotaExceededError' });
+    expect(mockSharedStorage().get(BTC_KEY)).toBe('["BTC line"]');
+    await expect(
+      tab.hasTradingViewNativeLayoutDrawingChanges('perps', 'l1'),
+    ).resolves.toBe(true);
+
+    // Once there is room again, the same drop puts everything back.
+    mockFullFor().clear();
+    await tab.discardTradingViewNativeLayoutDrawingChanges('perps', 'l1');
+    expect(mockSharedStorage().get(BTC_KEY)).toBe('["saved BTC"]');
+    expect(mockSharedStorage().has(ETH_KEY)).toBe(false);
+    await expect(
+      tab.hasTradingViewNativeLayoutDrawingChanges('perps', 'l1'),
+    ).resolves.toBe(false);
+  });
 
   it('works as before where Web Locks are missing', async () => {
     installNavigator({});
