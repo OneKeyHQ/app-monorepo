@@ -333,7 +333,10 @@ under separate owners:
     meanwhile, on the page or in another tab, is dropped with the rest or
     counts as a new change, and never keeps the dropped drawings as the saved
     ones. Drawings storage turns down, e.g. on a full disk, stay in the
-    entry, so the drop can be tried again.
+    entry, so the drop can be tried again. Once drawings are back the drop
+    has done its work: an entry storage will not let go stays until the next
+    drop or save and only keeps the layout marked as changed, so a copy or an
+    open that drops the changes still goes through.
 - `drawings/model` and `drawings/geometry` are shared time/price calculations. The
   browser Canvas renderer and native Skia renderer consume the same geometry.
 - `drawings/useChartDrawings` owns editing and selection. Browser

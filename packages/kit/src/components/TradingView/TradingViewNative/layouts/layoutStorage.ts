@@ -309,13 +309,19 @@ export async function discardTradingViewNativeLayoutDrawingChanges(
           const kept = Object.entries(current).filter(
             ([keptKey]) => keptKey !== key,
           );
-          await (kept.length
-            ? writeChartLocalStorage(
-                backupKey,
-                JSON.stringify(Object.fromEntries(kept)),
-                { silent: true },
-              )
-            : removeChartLocalStorage(backupKey, { silent: true }));
+          try {
+            await (kept.length
+              ? writeChartLocalStorage(
+                  backupKey,
+                  JSON.stringify(Object.fromEntries(kept)),
+                  { silent: true },
+                )
+              : removeChartLocalStorage(backupKey, { silent: true }));
+          } catch {
+            // The drawings are back, so the drop is done. An entry storage
+            // would not let go only keeps the layout marked as changed until
+            // the next drop or save.
+          }
         }),
       ),
     ),

@@ -261,6 +261,29 @@ describe('layout drawing changes across tabs', () => {
     ).resolves.toBe(false);
   });
 
+  it('puts the drawings back even when the backup cannot be updated', async () => {
+    mockSharedStorage().set(BTC_KEY, '["saved BTC"]');
+    const tab = openTab();
+    await tab.writeChartLocalStorage(BTC_KEY, '["BTC line"]');
+    await tab.writeChartLocalStorage(ETH_KEY, '["ETH line"]');
+
+    // Taking one token out of the backup writes the rest of it back.
+    const backupKey = 'trading-view-native-layout-drawings:v1:perps:l1';
+    mockFullFor().add(backupKey);
+    await tab.discardTradingViewNativeLayoutDrawingChanges('perps', 'l1');
+    expect(mockSharedStorage().get(BTC_KEY)).toBe('["saved BTC"]');
+    expect(mockSharedStorage().has(ETH_KEY)).toBe(false);
+
+    // What stayed in the backup goes with the next drop.
+    mockFullFor().clear();
+    await tab.discardTradingViewNativeLayoutDrawingChanges('perps', 'l1');
+    expect(mockSharedStorage().get(BTC_KEY)).toBe('["saved BTC"]');
+    expect(mockSharedStorage().has(ETH_KEY)).toBe(false);
+    await expect(
+      tab.hasTradingViewNativeLayoutDrawingChanges('perps', 'l1'),
+    ).resolves.toBe(false);
+  });
+
   it('works as before where Web Locks are missing', async () => {
     installNavigator({});
     mockSharedStorage().set(BTC_KEY, '["saved BTC"]');
