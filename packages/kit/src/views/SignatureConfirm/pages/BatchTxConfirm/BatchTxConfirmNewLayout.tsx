@@ -13,6 +13,7 @@ import {
 } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { ETranslationsMock } from '@onekeyhq/shared/src/locale/enum/translationsMock';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { EBatchTxSignItemStatus } from '@onekeyhq/shared/types/batchTxSign';
 import type { IBatchTxSignItemSummary } from '@onekeyhq/shared/types/batchTxSign';
 import {
@@ -52,6 +53,8 @@ import {
 } from '../../components/SignatureConfirmPage/SignGuardPush';
 import { useInPlaceHeader } from '../../components/SignatureConfirmPage/useInPlaceHeader';
 import { SignatureConfirmTestIDs } from '../../testIDs';
+
+import { formatRecipientLine } from './utils';
 
 import type { useConfirmSheetScrollProps } from '../../components/ConfirmSheet/ConfirmSheetHeight';
 import type { ISignatureConfirmSiteState } from '../../components/SignatureConfirmPage/SignatureConfirmHeaderTitle';
@@ -173,12 +176,27 @@ function BatchTransactionRows({
               }
               onPress={canOpen ? () => onRowPress(item) : undefined}
             >
-              <SignatureConfirmValueText
-                opacity={isSigned ? 0.4 : 1}
-                textAlign="right"
-              >
-                {formatOutgoingAmount(item.amountValue)}
-              </SignatureConfirmValueText>
+              <YStack alignItems="flex-end" opacity={isSigned ? 0.4 : 1}>
+                <SignatureConfirmValueText textAlign="right">
+                  {formatOutgoingAmount(item.amountValue)}
+                </SignatureConfirmValueText>
+                {/* Where it goes, read before all are signed at once: the address by its ends, and how many more, as
+                    today's list writes it. */}
+                <SizableText
+                  size="$bodySm"
+                  color="$textSubdued"
+                  textAlign="right"
+                  numberOfLines={1}
+                >
+                  {formatRecipientLine({
+                    recipient: accountUtils.shortenAddress({
+                      address: item.recipient,
+                    }),
+                    extraRecipientCount: item.extraRecipientCount,
+                    intl,
+                  })}
+                </SizableText>
+              </YStack>
             </SignatureConfirmRow>
           </YStack>
         );
