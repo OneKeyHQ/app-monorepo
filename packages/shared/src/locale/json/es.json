@@ -6318,7 +6318,7 @@
   "subsidy_daily_claim__title": "Reclamación diaria",
   "subsidy_daily_limit__desc": "Una reclamación por dirección al día",
   "subsidy_daily_per_address__desc": "Reclama a diario por dirección",
-  "subsidy_daily_reset__desc": "Cada dirección puede reclamar una vez al día. La disponibilidad se restablece a las 00:00 (GMT+8).",
+  "subsidy_daily_reset__desc": "Cada dirección puede reclamar una vez al día. La disponibilidad se restablece a las 00:00 (UTC+8).",
   "subsidy_eligible_operations__desc": "Transferencias y swaps seleccionados en redes compatibles",
   "subsidy_eligible_transfers__desc": "Para transferencias y swaps elegibles",
   "subsidy_energy_count__title": "Solicitudes de energía",
