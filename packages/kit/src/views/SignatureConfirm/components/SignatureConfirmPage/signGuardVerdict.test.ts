@@ -662,6 +662,33 @@ describe('getSignGuardVerdict · the request', () => {
     ).toEqual([true, false]);
   });
 
+  it('says beside what Prime found that another transaction went unscanned, as today’s card does', () => {
+    const scan = (level: EHostSecurityLevel) =>
+      readMessage({
+        level: EHostSecurityLevel.Security,
+        prime: {
+          level,
+          detail: {
+            code: 'result' as ETransactionSecurityResultCode,
+            title: 'What it found',
+            content: 'Why it matters',
+            features: [],
+          },
+          coverage: { hasUncoveredRequests: true, hasFailedRequests: false },
+        },
+      }).lines.map(({ id, tone }) => ({ id, tone }));
+    expect(scan(EHostSecurityLevel.Medium)).toEqual([
+      expect.objectContaining({ tone: 'caution' }),
+      { id: 'tx-security-partial-coverage', tone: 'neutral' },
+    ]);
+    // Nothing found in what was scanned: the scan as a whole is unknown, and the line would add nothing.
+    expect(
+      scan(EHostSecurityLevel.Unknown).some(
+        ({ id }) => id === 'tx-security-partial-coverage',
+      ),
+    ).toBe(false);
+  });
+
   it.each([
     [EHostSecurityLevel.High, 'critical', true],
     [EHostSecurityLevel.Medium, 'caution', true],

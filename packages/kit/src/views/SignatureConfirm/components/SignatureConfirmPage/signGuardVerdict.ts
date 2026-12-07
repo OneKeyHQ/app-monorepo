@@ -46,7 +46,7 @@ export type ISignGuardVerdict = {
 type ISignGuardVerdictParams = {
   model: Pick<
     ISecurityCheckViewModel,
-    'findings' | 'confirmation' | 'acknowledgementKey'
+    'findings' | 'confirmation' | 'acknowledgementKey' | 'status'
   >;
   // The site as the header names it.
   host: string;
@@ -320,7 +320,9 @@ export function getSignGuardVerdict({
     if (
       category === 'site' ||
       status === 'info' ||
-      id === PARTIAL_SCAN_ID ||
+      // A transaction left out of Prime's scan is said beside what the scan found in the others, as today's card says it;
+      // with nothing found anywhere, the scan as a whole is unknown and the line adds nothing.
+      (id === PARTIAL_SCAN_ID && model.status === 'unknown') ||
       (id === UNREADABLE_MESSAGE_ID && isReadable)
     ) {
       // The site has its line, and the others say nothing on their own.
