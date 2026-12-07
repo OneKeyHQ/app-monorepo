@@ -1306,7 +1306,9 @@ function TxConfirmActions(props: IProps) {
         return;
       }
 
-      if (isOverSendForm && closeConfirmSheetWithSendForm()) {
+      // Only the send itself takes its form away; a step before it (a Starknet account's deployment) leaves the form,
+      // which goes on to the send.
+      if (popStack && isOverSendForm && closeConfirmSheetWithSendForm()) {
         return;
       }
       if (popStack) {

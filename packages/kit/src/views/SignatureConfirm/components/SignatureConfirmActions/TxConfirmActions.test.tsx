@@ -2859,7 +2859,7 @@ describe('TxConfirmActions over the send form', () => {
     mockRootState.mockReset();
   });
 
-  const sendFromSheet = async () => {
+  const sendFromSheet = async ({ popStack }: { popStack?: boolean } = {}) => {
     const onSuccess = jest.fn();
     render(
       <TxConfirmActions
@@ -2868,6 +2868,7 @@ describe('TxConfirmActions over the send form', () => {
         securityCheckConfirmation="none"
         securityCheckAcknowledgementKey="tx-1"
         isOverSendForm
+        popStack={popStack}
         onSuccess={onSuccess}
       />,
     );
@@ -2897,6 +2898,25 @@ describe('TxConfirmActions over the send form', () => {
       routes: [{ name: ERootRoutes.Main }],
     });
     expect(mockNavigation.popStack).not.toHaveBeenCalled();
+  });
+
+  it('leaves the form after a step before the send, which goes on from it', async () => {
+    mockRootState.mockReturnValue({
+      key: 'root',
+      index: 2,
+      routes: [
+        { name: ERootRoutes.Main },
+        { name: ERootRoutes.Modal },
+        { name: ERootRoutes.ConfirmSheet },
+      ],
+    });
+
+    // A Starknet account's deployment is confirmed first, with popStack off.
+    const onSuccess = await sendFromSheet({ popStack: false });
+
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+    expect(mockRootReset).not.toHaveBeenCalled();
+    expect(mockNavigation.pop).toHaveBeenCalledTimes(1);
   });
 
   it('closes as before when the form is no longer under the sheet', async () => {
