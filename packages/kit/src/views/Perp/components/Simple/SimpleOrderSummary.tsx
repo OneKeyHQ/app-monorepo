@@ -10,6 +10,7 @@ import {
 } from '@onekeyhq/components';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   getHyperliquidTokenImageUris,
   parseDexCoin,
@@ -78,7 +79,7 @@ export function SimpleOrderSummary({
       hoverStyle={onPress ? { bg: '$bgHover' } : undefined}
       pressStyle={onPress ? { bg: '$bgActive' } : undefined}
       accessibilityRole={onPress ? 'button' : undefined}
-      cursor={onPress ? 'pointer' : undefined}
+      cursor={!platformEnv.isNativeAndroid && onPress ? 'pointer' : undefined}
     >
       <XStack width="100%" gap="$2.5" alignItems="center">
         <Token

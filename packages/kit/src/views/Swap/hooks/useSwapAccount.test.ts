@@ -7,6 +7,10 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import type { IAddressQueryResult } from '@onekeyhq/kit/src/components/AddressInput';
 import type { IAccountDeriveTypes } from '@onekeyhq/kit-bg/src/vaults/types';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import {
+  EAppEventBusNames,
+  appEventBus,
+} from '@onekeyhq/shared/src/eventBus/appEventBus';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { INetworkAccount } from '@onekeyhq/shared/types/account';
 import type { IQueryCheckAddressArgs } from '@onekeyhq/shared/types/address';
@@ -29,6 +33,12 @@ const SOURCE_NETWORK = 'evm--42161';
 const TARGET_NETWORK = 'tron--0x2b6653dc';
 const mockGetDeriveType = jest.fn<Promise<IAccountDeriveTypes>, []>();
 const mockSetSettings = jest.fn();
+const mockSetRecipientEnabled = (value: boolean) => {
+  mockSetSettings((prev: { swapToAnotherAccountSwitchOn: boolean }) => ({
+    ...prev,
+    swapToAnotherAccountSwitchOn: value,
+  }));
+};
 const mockSetRecipient = jest.fn();
 const mockQueryAddress = jest.fn<
   Promise<IAddressQueryResult>,
@@ -109,6 +119,10 @@ jest.mock('../../../states/jotai/contexts/swap', () => ({
   useSwapProUseSelectBuyTokenAtom: () => [undefined],
   useSwapProSellToTokenAtom: () => [undefined],
   useSwapStockFromAccountRefreshAtom: () => [undefined],
+  useSwapToAnotherAccountSwitch: () => [
+    mockSettings.swapToAnotherAccountSwitchOn,
+    mockSetRecipientEnabled,
+  ],
   useSwapToAnotherAccountAddressAtom: () => [mockRecipient, mockSetRecipient],
 }));
 jest.mock('react-intl', () => ({
@@ -255,6 +269,71 @@ describe('useSwapAddressInfo recipient validation context', () => {
       }),
     );
   });
+
+  it.each(['settled', 'pending'] as const)(
+    'resolves the newly created XMR address after a %s lookup without changing the selected source account',
+    async (initialLookup) => {
+      const walletId = 'hd--wallet';
+      const indexedAccountId = 'hd--wallet--0';
+      mockTargetNetwork = 'xmr--0';
+      mockAccounts[0] = {
+        ...mockAccounts[0],
+        wallet: { id: walletId } as IAccountSelectorActiveAccountInfo['wallet'],
+        indexedAccount: {
+          id: indexedAccountId,
+        } as IAccountSelectorActiveAccountInfo['indexedAccount'],
+      };
+      let resolveInitialLookup: (() => void) | undefined;
+      if (initialLookup === 'pending') {
+        mockGetNetworkAccount.mockReturnValueOnce(
+          new Promise((resolve) => {
+            resolveInitialLookup = () => resolve(undefined);
+          }),
+        );
+      } else {
+        mockGetNetworkAccount.mockResolvedValue(undefined);
+      }
+      const { result } = renderAddressContexts();
+      if (initialLookup === 'settled') {
+        await waitFor(() =>
+          expect(result.current.execution.isAddressInfoReady).toBe(true),
+        );
+      }
+      await waitFor(() =>
+        expect(mockGetNetworkAccount).toHaveBeenCalledTimes(1),
+      );
+      expect(result.current.execution.address).toBeUndefined();
+
+      const address = `4${'aB'.repeat(47)}`;
+      const created = {
+        ...buildNetworkAccount('created-xmr', address),
+        indexedAccountId,
+        impl: 'xmr',
+      };
+      mockGetNetworkAccount.mockResolvedValue(created);
+      act(() => {
+        appEventBus.emit(EAppEventBusNames.AddDBAccountsToWallet, {
+          walletId,
+          accounts: [{ ...created, indexedAccountId: 'hd--wallet--1' }],
+        });
+      });
+      expect(mockGetNetworkAccount).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        appEventBus.emit(EAppEventBusNames.AddDBAccountsToWallet, {
+          walletId,
+          accounts: [created],
+        });
+      });
+      await waitFor(() => {
+        expect(result.current.execution.address).toBe(address);
+        expect(result.current.validation.address).toBe(address);
+      });
+      expect(mockGetNetworkAccount).toHaveBeenCalledTimes(2);
+      await act(async () => resolveInitialLookup?.());
+      expect(result.current.execution.address).toBe(address);
+    },
+  );
 
   it('preserves the prior custom recipient on native LIMIT when the active account network remains compatible', () => {
     Object.assign(platformEnv, { isNative: true });

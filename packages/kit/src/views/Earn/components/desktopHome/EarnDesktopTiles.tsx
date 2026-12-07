@@ -193,6 +193,7 @@ function TileHead({
       ai="center"
       gap="$0.5"
       alignSelf="flex-start"
+      // oxlint-disable-next-line onekey/no-unsafe-android-fabric-flattening -- EarnHome only mounts these tiles outside native.
       {...(onPress
         ? {
             role: 'button' as const,
@@ -269,6 +270,7 @@ function TileRow({
         // Eases with the badges' rings, which ease the same way
         transition={reduceMotion ? undefined : 'quick'}
         animateOnly={ANIMATE_ONLY_BG_COLOR}
+        // oxlint-disable-next-line onekey/no-unsafe-android-fabric-flattening -- EarnHome only mounts these tiles outside native.
         {...(onPress
           ? {
               // Highlights like the table rows. The negative margin lets the

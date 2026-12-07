@@ -1029,6 +1029,9 @@ export abstract class VaultBase extends VaultBaseChainOnly {
           : {}),
 
         nativeAmount: vaultSettings.isUtxo ? historyValue : undefined,
+        utxoNetAmount: vaultSettings.isUtxo
+          ? onChainHistoryTx.value
+          : undefined,
 
         extraInfo: await this.buildOnChainHistoryTxExtraInfo({
           onChainHistoryTx,

@@ -10,19 +10,18 @@ import type { IOverviewCols } from './overviewColsResolver';
 export const OVERVIEW_MORE_PREVIEW_COUNT = 3;
 export const OVERVIEW_MORE_CELL_SPAN = 1 as const;
 
-// The wallet's collapsed grid is three rows deep and its More cell one cell
-// wide, so it never outweighs the positions it stands for. A page that only
-// needs the largest protocols at a glance asks for fewer rows (My portfolio:
-// one row), and a page may still ask for a wider More cell.
+// The wallet's overview keeps three rows' worth of protocols and a More cell
+// one cell wide. A page that only needs the largest protocols at a glance
+// asks for fewer rows, and a page may still ask for a wider More cell.
 export const OVERVIEW_COLLAPSED_ROWS = 3;
 export type IOverviewMoreSpan = 1 | 2;
 
 /**
  * The collapsed-state cap is `rows × cols` (3 rows unless asked otherwise),
  * leaving the trailing cells for the More button (one cell unless asked
- * otherwise). When the protocol list overflows that cap the grid renders
- * `(rows × cols − moreSpan)` protocol tiles + 1 More cell, filling the rows
- * cleanly.
+ * otherwise). When the protocol list overflows that cap the overview keeps
+ * `(rows × cols − moreSpan)` protocols and a More cell for the rest; the
+ * chips then show as many of them as two lines hold.
  */
 export function getOverviewCellsLimit(
   cols: IOverviewCols,

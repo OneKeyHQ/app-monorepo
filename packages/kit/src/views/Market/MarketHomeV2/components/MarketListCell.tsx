@@ -2,6 +2,12 @@ import type { ReactNode } from 'react';
 
 import { SizableText, XStack, YStack } from '@onekeyhq/components';
 import type { ISizableTextProps } from '@onekeyhq/components';
+import {
+  MARKET_CELL_LINE_GAP,
+  MARKET_CELL_LOGO_GAP,
+} from '@onekeyhq/kit/src/components/MarketPerpsTokenListItem/spacing';
+
+export { MARKET_CELL_LINE_GAP, MARKET_CELL_LOGO_GAP };
 
 // Figma `Market / ListPageTable / TBody`, shared by every desktop list page:
 // a 16/24 primary over an optional 12/16 secondary, 4px apart, and 14px from
@@ -12,8 +18,6 @@ export const MARKET_CELL_SECONDARY_SIZE = '$bodySmMedium';
 // from a metric's secondary line. Stocks sets the scale.
 export const MARKET_CELL_SUBTITLE_SIZE = '$bodyMd';
 export const MARKET_CELL_SUBTITLE_LINE_HEIGHT = 20;
-export const MARKET_CELL_LINE_GAP = '$1';
-export const MARKET_CELL_LOGO_GAP = 14;
 export const MARKET_CELL_SECONDARY_LINE_HEIGHT = 16;
 // What a list cell shows when the value is missing.
 export const EMPTY_MARKET_VALUE = '--';

@@ -29,6 +29,9 @@ type IProtocolValueCellProps = {
   textAlign?: INumberSizeableTextProps['textAlign'];
   numberOfLines?: INumberSizeableTextProps['numberOfLines'];
   fontVariant?: INumberSizeableTextProps['fontVariant'];
+  // Dash a partial value on its own bottom edge, so it stays as tall as the
+  // plain values it is lined up with.
+  dashOverlay?: boolean;
 };
 
 const ProtocolValueCell = memo(
@@ -45,6 +48,7 @@ const ProtocolValueCell = memo(
     textAlign,
     numberOfLines,
     fontVariant,
+    dashOverlay,
   }: IProtocolValueCellProps) => {
     const [{ hideValue }] = useSettingsValuePersistAtom();
     const valueBN = new BigNumber(value);
@@ -90,6 +94,7 @@ const ProtocolValueCell = memo(
           numberOfLines={numberOfLines}
           fontVariant={fontVariant}
           dashThickness={0.5}
+          dashOverlay={dashOverlay}
         >
           {formattedValue}
         </DashText>

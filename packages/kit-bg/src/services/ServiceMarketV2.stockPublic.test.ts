@@ -1,8 +1,16 @@
 // cspell:ignore financials
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { getDeviceTimeZone } from '@onekeyhq/shared/src/utils/timeZoneUtils';
 import type { INotificationWatchlistToken } from '@onekeyhq/shared/types/notification';
 
 import ServiceMarketV2 from './ServiceMarketV2';
+
+jest.mock('@onekeyhq/shared/src/utils/timeZoneUtils', () => ({
+  ...jest.requireActual<
+    typeof import('@onekeyhq/shared/src/utils/timeZoneUtils')
+  >('@onekeyhq/shared/src/utils/timeZoneUtils'),
+  getDeviceTimeZone: jest.fn(() => 'Asia/Shanghai'),
+}));
 
 const mockGet = jest.fn();
 const mockPost = jest.fn();
@@ -69,6 +77,7 @@ describe('ServiceMarketV2 public stock APIs', () => {
   };
 
   beforeEach(() => {
+    jest.mocked(getDeviceTimeZone).mockReturnValue('Asia/Shanghai');
     jest.clearAllMocks();
     mockGet.mockReset();
     mockPost.mockReset();
@@ -258,6 +267,75 @@ describe('ServiceMarketV2 public stock APIs', () => {
     mockGet.mockResolvedValue({ data: response });
     await expect(service.fetchMarketBasicConfig()).resolves.toEqual(response);
     expect(mockGet).toHaveBeenCalledTimes(2);
+  });
+
+  it('refreshes expired trading windows once for concurrent consumers', async () => {
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(100_000);
+    const service = createService();
+    const response = (validUntil: number) => ({
+      code: 0,
+      message: 'OK',
+      data: { stockTradingHours: { US: { validUntil } } },
+    });
+    mockGet.mockResolvedValueOnce({ data: response(101) });
+    await service.fetchMarketBasicConfig();
+    await service.fetchMarketBasicConfig();
+    expect(mockGet).toHaveBeenCalledTimes(1);
+    clock.mockReturnValue(101_000);
+    mockGet.mockResolvedValueOnce({ data: response(200) });
+    await expect(
+      Promise.all([
+        service.fetchMarketBasicConfig(),
+        service.fetchMarketBasicConfig(),
+      ]),
+    ).resolves.toEqual([response(200), response(200)]);
+    expect(mockGet).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not retain a configuration without US hours during recovery', async () => {
+    const service = createService();
+    const missing = { code: 0, data: {} };
+    const recovered = {
+      code: 0,
+      data: {
+        stockTradingHours: { US: { validUntil: Date.now() / 1000 + 3600 } },
+      },
+    };
+    mockGet.mockResolvedValueOnce({ data: missing });
+    await expect(
+      Promise.all([
+        service.fetchMarketBasicConfig(),
+        service.fetchMarketBasicConfig(),
+      ]),
+    ).resolves.toEqual([missing, missing]);
+    expect(mockGet).toHaveBeenCalledTimes(1);
+    mockGet.mockResolvedValueOnce({ data: recovered });
+    await expect(service.fetchMarketBasicConfig()).resolves.toEqual(recovered);
+    await expect(service.fetchMarketBasicConfig()).resolves.toEqual(recovered);
+    expect(mockGet).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps configuration descriptions scoped to the device time zone', async () => {
+    const service = createService();
+    const hours = { US: { validUntil: Date.now() / 1000 + 3600 } };
+    const shanghai = {
+      code: 0,
+      data: { marker: 'Shanghai', stockTradingHours: hours },
+    };
+    const utc = { code: 0, data: { marker: 'UTC', stockTradingHours: hours } };
+    mockGet
+      .mockResolvedValueOnce({ data: shanghai })
+      .mockResolvedValueOnce({ data: utc });
+    await expect(service.fetchMarketBasicConfig()).resolves.toEqual(shanghai);
+    jest.mocked(getDeviceTimeZone).mockReturnValue('Etc/UTC');
+    await expect(service.fetchMarketBasicConfig()).resolves.toEqual(utc);
+    jest.mocked(getDeviceTimeZone).mockReturnValue('Asia/Shanghai');
+    await expect(service.fetchMarketBasicConfig()).resolves.toEqual(shanghai);
+    expect(mockGet).toHaveBeenCalledTimes(2);
+    expect(mockGet.mock.calls[1]?.[1]?.params).toEqual({
+      configVersion: 2,
+      timeZone: 'Etc/UTC',
+    });
   });
 
   it('suppresses optional basic-config errors for the detail lookup', async () => {
