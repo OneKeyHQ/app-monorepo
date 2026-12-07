@@ -52,9 +52,11 @@ const TRUSTED_ROOT_PATH = path.join(
   REPO_ROOT,
   'apps/mobile/bundle-registry/metro-dev-prebundle-trusted-root.jsonl',
 );
-const INPUT_PATHS = [
+const ICON_INPUT_PATHS = [
   'packages/components/svg',
   'development/onekey-icons',
+];
+const INPUT_PATHS = [
   'apps/ext/src/assets/preload-html-head.js',
   'apps/web-embed/babel.config.js',
   'apps/web-embed/index.js',
@@ -64,6 +66,20 @@ const INPUT_PATHS = [
   'apps/web-embed/sentry.js',
   'packages/shared/src/web/index.html.ejs',
 ];
+const BINARY_EXTENSIONS = new Set([
+  '.bin',
+  '.gif',
+  '.gz',
+  '.ico',
+  '.jpeg',
+  '.jpg',
+  '.png',
+  '.ttf',
+  '.wasm',
+  '.webp',
+  '.woff',
+  '.woff2',
+]);
 const EXCLUDED_DIRECTORY_NAMES = new Set([
   '.cache',
   '.tamagui',
@@ -439,6 +455,7 @@ function getWebEmbedInputDescriptor({
   const visited = new Set();
   const externalPackages = new Map();
   const packageRoots = new Map();
+  let includedIconInputs = false;
   while (pending.length > 0) {
     const filePath = pending.pop();
     if (!visited.has(filePath)) {
@@ -451,6 +468,17 @@ function getWebEmbedInputDescriptor({
       ) {
         const specifiers = parseModuleSpecifiers(filePath, snapshot);
         for (const specifier of specifiers) {
+          if (specifier === '#onekey-icon-assets' && !includedIconInputs) {
+            includedIconInputs = true;
+            for (const iconFile of listFiles(
+              ICON_INPUT_PATHS,
+              root,
+              snapshot,
+            )) {
+              repoFiles.add(iconFile);
+              snapshot?.fileDependencies.add(iconFile);
+            }
+          }
           let resolved;
           try {
             resolved = resolveWebEmbedSpecifier(
@@ -540,6 +568,21 @@ function getWebEmbedInputDescriptor({
   };
 }
 
+function normalizeFileContent(filePath, content) {
+  if (
+    BINARY_EXTENSIONS.has(path.extname(filePath).toLowerCase()) ||
+    content.includes(0)
+  ) {
+    return content;
+  }
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(content);
+    return Buffer.from(text.replaceAll('\r\n', '\n'));
+  } catch {
+    return content;
+  }
+}
+
 function hashFiles(absolutePaths, root = REPO_ROOT) {
   const hash = crypto.createHash('sha256');
   for (const absolutePath of absolutePaths) {
@@ -555,7 +598,9 @@ function hashFiles(absolutePaths, root = REPO_ROOT) {
       hash.update(fs.readlinkSync(absolutePath));
     } else {
       hash.update(stat.mode & 0o111 ? 'executable\0' : 'file\0');
-      hash.update(fs.readFileSync(absolutePath));
+      hash.update(
+        normalizeFileContent(absolutePath, fs.readFileSync(absolutePath)),
+      );
     }
     hash.update('\0');
   }

@@ -207,6 +207,9 @@ function createTemporaryRuntimeFixture() {
   );
   const fixtureFiles = new Set([
     ...devVendorConfig.fingerprintFiles,
+    ...devVendorConfig.metroLockfileWorkspaceManifests,
+    'package.json',
+    'yarn.lock',
     ...['android', 'ios'].flatMap((platform) =>
       getNativeContractInputPaths(platform, repoRoot),
     ),
@@ -220,7 +223,10 @@ function createTemporaryRuntimeFixture() {
     fs.mkdirSync(path.dirname(destination), { recursive: true });
     fs.copyFileSync(path.join(repoRoot, relativePath), destination);
   }
-  for (const relativeDirectory of devVendorConfig.fingerprintDirectories) {
+  for (const relativeDirectory of [
+    ...devVendorConfig.fingerprintDirectories,
+    'patches',
+  ]) {
     fs.mkdirSync(path.join(temporaryRepoRoot, relativeDirectory), {
       recursive: true,
     });
@@ -1240,15 +1246,123 @@ describe('devVendor', () => {
         'utf8',
       );
       const installIndex = workflow.indexOf(
-        'yarn install --immutable --mode=skip-build',
+        'uses: ./.github/actions/install-dependencies',
       );
       const resolveIndex = workflow.indexOf('Resolve exact OCI shell');
       expect(installIndex).toBeGreaterThan(-1);
       expect(resolveIndex).toBeGreaterThan(installIndex);
+      expect(workflow).toContain('schedule:');
       expect(workflow).not.toContain("jq -er '.exists'");
       expect(workflow).toContain(
         'if (.exists | type) == "boolean" then .exists',
       );
+    }
+
+    const iosWorkflow = fs.readFileSync(
+      path.join(
+        repoRoot,
+        '.github/workflows/mobile-dev-shell-ios-simulator.yml',
+      ),
+      'utf8',
+    );
+    expect(iosWorkflow).toContain('yarn install --immutable --mode=skip-build');
+    expect(iosWorkflow).toContain('~/.cocoapods/repos');
+    expect(iosWorkflow).toContain('~/Library/Caches/CocoaPods');
+  });
+
+  it('scopes yarn.lock and patch fingerprints to relevant mobile dependencies', () => {
+    const fixture = createTemporaryRuntimeFixture();
+    try {
+      const { computeNativeShellYarnLockDigest } = require('../devVendor');
+      const androidLockBaseline = computeNativeShellYarnLockDigest(
+        'android',
+        fixture.repoRoot,
+      );
+      const iosLockBaseline = computeNativeShellYarnLockDigest(
+        'ios',
+        fixture.repoRoot,
+      );
+      const metroConfigBaseline = computeConfigInputsDigest(fixture.repoRoot);
+
+      // Updating a non-mobile tool in yarn.lock or root package.json scripts
+      // must not invalidate Android, iOS, or Metro caches.
+      const yarnLockPath = path.join(fixture.repoRoot, 'yarn.lock');
+      const originalYarnLock = fs.readFileSync(yarnLockPath, 'utf8');
+      const nonMobileUpdate = `${originalYarnLock}\n"oxlint@npm:9.9.9":\n  version: 9.9.9\n  resolution: "oxlint@npm:9.9.9"\n  checksum: 10/${'f'.repeat(128)}\n`;
+      fs.writeFileSync(yarnLockPath, nonMobileUpdate);
+
+      const rootPackagePath = path.join(fixture.repoRoot, 'package.json');
+      const originalRootPackage = fs.readFileSync(rootPackagePath, 'utf8');
+      const editedRootPackage = JSON.parse(originalRootPackage);
+      editedRootPackage.scripts = {
+        ...editedRootPackage.scripts,
+        'unrelated:script': 'echo ok',
+      };
+      editedRootPackage.devDependencies = {
+        ...editedRootPackage.devDependencies,
+        oxlint: '9.9.9',
+      };
+      fs.writeFileSync(rootPackagePath, JSON.stringify(editedRootPackage));
+
+      expect(
+        computeNativeShellYarnLockDigest('android', fixture.repoRoot),
+      ).toBe(androidLockBaseline);
+      expect(computeNativeShellYarnLockDigest('ios', fixture.repoRoot)).toBe(
+        iosLockBaseline,
+      );
+      expect(computeConfigInputsDigest(fixture.repoRoot)).toBe(
+        metroConfigBaseline,
+      );
+
+      // Adding a desktop-only patch must not invalidate the Metro dev vendor cache.
+      const desktopPatchPath = path.join(
+        fixture.repoRoot,
+        'patches/app-builder-lib+99.0.0.patch',
+      );
+      fs.writeFileSync(
+        desktopPatchPath,
+        'diff --git a/node_modules/app-builder-lib/out/snap.js b/node_modules/app-builder-lib/out/snap.js\n',
+      );
+      expect(computeConfigInputsDigest(fixture.repoRoot)).toBe(
+        metroConfigBaseline,
+      );
+
+      // Adding a mobile package patch must invalidate the Metro dev vendor cache.
+      const mobilePatchPath = path.join(
+        fixture.repoRoot,
+        'patches/react-native+0.88.0+999.patch',
+      );
+      fs.writeFileSync(
+        mobilePatchPath,
+        'diff --git a/node_modules/react-native/index.js b/node_modules/react-native/index.js\n',
+      );
+      expect(computeConfigInputsDigest(fixture.repoRoot)).not.toBe(
+        metroConfigBaseline,
+      );
+      fs.unlinkSync(mobilePatchPath);
+      expect(computeConfigInputsDigest(fixture.repoRoot)).toBe(
+        metroConfigBaseline,
+      );
+
+      // Changing a native dependency in yarn.lock must invalidate both native
+      // shells and Metro.
+      const nativeUpdate = originalYarnLock.replace(
+        /("react-native@npm:0\.88\.0":[\s\S]*?\n  checksum: )[^\n]+/u,
+        `$1${`10/${'b'.repeat(128)}`}`,
+      );
+      expect(nativeUpdate).not.toBe(originalYarnLock);
+      fs.writeFileSync(yarnLockPath, nativeUpdate);
+      expect(
+        computeNativeShellYarnLockDigest('android', fixture.repoRoot),
+      ).not.toBe(androidLockBaseline);
+      expect(
+        computeNativeShellYarnLockDigest('ios', fixture.repoRoot),
+      ).not.toBe(iosLockBaseline);
+      expect(computeConfigInputsDigest(fixture.repoRoot)).not.toBe(
+        metroConfigBaseline,
+      );
+    } finally {
+      fs.rmSync(fixture.repoRoot, { recursive: true, force: true });
     }
   });
 

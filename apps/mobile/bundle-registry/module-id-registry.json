@@ -28359,6 +28359,7 @@
     "packages/shared/src/consts/perp.ts": 3696,
     "packages/shared/src/consts/perpCache.ts": 9955,
     "packages/shared/src/consts/primeConsts.ts": 15027,
+    "packages/shared/src/consts/primeRouteConsts.ts": 22868,
     "packages/shared/src/consts/requestConsts.ts": 23521,
     "packages/shared/src/consts/tokenConsts.ts": 21106,
     "packages/shared/src/consts/urlProtocolConsts.tsx": 14902,
