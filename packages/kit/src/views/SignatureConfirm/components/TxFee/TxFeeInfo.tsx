@@ -3102,17 +3102,31 @@ function TxFeeInfo(props: IProps) {
     sendSelectedFee.source,
   ]);
   const feeChoices = useMemo<ITxFeeChoice[]>(() => {
-    if (!isRowLayout || isMultiTxs) {
+    if (!isRowLayout) {
       return [];
     }
-    const totalsOf = (feeInfo: IFeeInfoUnit) => {
-      const totals = computeFeeTotals([feeInfo]);
+    const totalsOf = (feeInfos: IFeeInfoUnit[]) => {
+      const totals = computeFeeTotals(feeInfos);
       return {
         totalNative: totals.totalNativeMinForDisplay,
         totalFiat: totals.totalFiatMinForDisplay,
       };
     };
     const isCustomPicked = sendSelectedFee.feeType === EFeeType.Custom;
+    // Several transactions signed together share one speed: each choice is what all of them cost at it, as today's
+    // editor offers them.
+    if (isMultiTxs) {
+      const pickedIndex = getPickedPresetIndex(
+        multiTxsFeeSelectorItems,
+        sendSelectedFee.presetIndex,
+      );
+      return multiTxsFeeSelectorItems.map((item, index) => ({
+        key: String(index),
+        label: item.label,
+        isSelected: !isCustomPicked && pickedIndex === index,
+        ...totalsOf(item.feeInfos),
+      }));
+    }
     const isDappPicked = isCustomPicked && sendSelectedFee.source === 'dapp';
     const pickedPresetIndex = getPickedPresetIndex(
       feeSelectorItems,
@@ -3126,7 +3140,7 @@ function TxFeeInfo(props: IProps) {
           id: ETranslations.network_fee_suggested_by_dapp_label,
         }),
         isSelected: isDappPicked,
-        ...totalsOf(dappSuggestedFee),
+        ...totalsOf([dappSuggestedFee]),
       });
     }
     feeSelectorItems.forEach((item, index) => {
@@ -3137,7 +3151,7 @@ function TxFeeInfo(props: IProps) {
         key: String(index),
         label: item.label,
         isSelected: !isCustomPicked && pickedPresetIndex === index,
-        ...totalsOf(item.feeInfo),
+        ...totalsOf([item.feeInfo]),
       });
     });
     if (customSelectorItem) {
@@ -3148,7 +3162,7 @@ function TxFeeInfo(props: IProps) {
         isSelected: isOwnCustomPicked,
         isCustom: true,
         // In use, Custom says what it costs like the others; otherwise it only opens its fields.
-        ...(isOwnCustomPicked ? totalsOf(customSelectorItem.feeInfo) : null),
+        ...(isOwnCustomPicked ? totalsOf([customSelectorItem.feeInfo]) : null),
       });
     }
     return choices;
@@ -3160,6 +3174,7 @@ function TxFeeInfo(props: IProps) {
     intl,
     isMultiTxs,
     isRowLayout,
+    multiTxsFeeSelectorItems,
     sendSelectedFee.feeType,
     sendSelectedFee.presetIndex,
     sendSelectedFee.source,
@@ -3178,6 +3193,17 @@ function TxFeeInfo(props: IProps) {
         return;
       }
       const index = Number(key);
+      if (isMultiTxs) {
+        const multiItem = multiTxsFeeSelectorItems[index];
+        if (multiItem) {
+          handleApplyFeeInfo({
+            feeType: multiItem.type,
+            presetIndex: index,
+            customFeeInfo: multiItem.feeInfos[0],
+          });
+        }
+        return;
+      }
       const item = feeSelectorItems[index];
       if (item) {
         handleApplyFeeInfo({
@@ -3187,7 +3213,13 @@ function TxFeeInfo(props: IProps) {
         });
       }
     },
-    [dappSuggestedFee, feeSelectorItems, handleApplyFeeInfo],
+    [
+      dappSuggestedFee,
+      feeSelectorItems,
+      handleApplyFeeInfo,
+      isMultiTxs,
+      multiTxsFeeSelectorItems,
+    ],
   );
   useEffect(() => {
     if (!isRowLayout) {
