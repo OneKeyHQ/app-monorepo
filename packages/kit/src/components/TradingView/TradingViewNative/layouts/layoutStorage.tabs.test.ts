@@ -165,19 +165,51 @@ describe('layout drawing changes across tabs', () => {
     expect(mockSharedStorage().has(ETH_KEY)).toBe(false);
   });
 
-  it('drops the changes while a write of the same drawings is on its way', async () => {
-    mockSharedStorage().set(BTC_KEY, '["saved BTC"]');
-    const tab = openTab();
-    await tab.writeChartLocalStorage(BTC_KEY, '["BTC line"]');
+  // An edit of the same drawings on the same tab, started before, with or
+  // after the drop: it is dropped with the rest, or it is a change of its own
+  // that keeps the drawings as they were put back.
+  it.each(
+    [true, false].flatMap((withLocks) =>
+      [-2, -1, 0, 1, 2, 3, 4].map((gap) => ({ gap, withLocks })),
+    ),
+  )(
+    'drops the changes around a write of the same drawings ($gap requests apart, Web Locks: $withLocks)',
+    async ({ gap, withLocks }) => {
+      if (!withLocks) installNavigator({});
+      mockSharedStorage().set(BTC_KEY, '["saved BTC"]');
+      const tab = openTab();
+      await tab.writeChartLocalStorage(BTC_KEY, '["BTC line"]');
 
-    // The restore queues behind the write, which records its backup first:
-    // neither waits for the other.
-    await Promise.all([
-      tab.writeChartLocalStorage(BTC_KEY, '["BTC line 2"]'),
-      tab.discardTradingViewNativeLayoutDrawingChanges('perps', 'l1'),
-    ]);
-    expect(mockSharedStorage().get(BTC_KEY)).toBe('["saved BTC"]');
-  });
+      const wait = async (requests: number) => {
+        for (let i = 0; i < requests; i += 1) {
+          await mockStorageRequest(() => undefined);
+        }
+      };
+      const drop = async () => {
+        await wait(Math.max(0, -gap));
+        await tab.discardTradingViewNativeLayoutDrawingChanges('perps', 'l1');
+      };
+      const edit = async () => {
+        await wait(Math.max(0, gap));
+        await tab.writeChartLocalStorage(BTC_KEY, '["BTC line 2"]');
+      };
+      await Promise.all([drop(), edit()]);
+
+      const stored = mockSharedStorage().get(BTC_KEY);
+      const changed = await tab.hasTradingViewNativeLayoutDrawingChanges(
+        'perps',
+        'l1',
+      );
+      expect([stored, changed]).toEqual(
+        stored === '["saved BTC"]'
+          ? ['["saved BTC"]', false]
+          : ['["BTC line 2"]', true],
+      );
+      // Never the line that was dropped.
+      await tab.discardTradingViewNativeLayoutDrawingChanges('perps', 'l1');
+      expect(mockSharedStorage().get(BTC_KEY)).toBe('["saved BTC"]');
+    },
+  );
 
   it('works as before where Web Locks are missing', async () => {
     installNavigator({});

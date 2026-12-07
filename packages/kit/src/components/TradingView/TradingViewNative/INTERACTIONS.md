@@ -322,12 +322,16 @@ under separate owners:
     of a token's drawings keeps what they were (`setTradingViewNativeLayoutPolicy`
     tells the writes which layout is open), so dropping the changes can put
     them back. A layout keeps them in one stored entry for all its tokens.
-    Every page adds to it, and a save or a drop empties it, under a Web Lock
-    of that entry, so tabs editing different tokens at once keep each other's
-    part and a save in one tab does not come back with another tab's edit.
-    It is a lock of its own: a turn empties the entry itself and puts
-    drawings back behind the writes that add to it, so under the turn's lock
-    each would wait for the other.
+    Every page adds to it, a save empties it and a drop takes out what it
+    puts back, each under a Web Lock of that entry, so tabs editing different
+    tokens at once keep each other's part and a save in one tab does not come
+    back with another tab's edit. It is a lock of its own: a turn changes the
+    entry itself and puts drawings back behind the writes that add to it, so
+    under the turn's lock each would wait for the other. A drop puts a
+    token's drawings back and takes them out of the entry in one step of that
+    token's write queue, so an edit made on the page meanwhile is dropped
+    with the rest or counts as a new change, and never keeps the dropped
+    drawings as the saved ones.
 - `drawings/model` and `drawings/geometry` are shared time/price calculations. The
   browser Canvas renderer and native Skia renderer consume the same geometry.
 - `drawings/useChartDrawings` owns editing and selection. Browser
