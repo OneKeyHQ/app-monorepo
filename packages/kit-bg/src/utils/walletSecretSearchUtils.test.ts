@@ -21,6 +21,9 @@ const HEX_KEY_0X = `0x${HEX_KEY}`;
 const WIF_UNCOMPRESSED = '5HpHagT65TZzG1PH3CSu63k8DbpvD8s5ip4nEB3kEsreAnchuDf';
 const WIF_COMPRESSED = 'KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU73sVHnoWn';
 const HEX_128 = `${'0'.repeat(127)}1`;
+// AIP-80, the form Aptos wallets export a private key in.
+const AIP80_ED25519_KEY = `ed25519-priv-${HEX_KEY_0X}`;
+const AIP80_SECP256K1_KEY = `secp256k1-priv-${HEX_KEY_0X}`;
 // BIP32 test vector 1: the master extended private key and its public key.
 const XPRV =
   'xprv9s21ZrQH143K3QTDL4LXw2F7HEK3wJUD2nW2nRk4stbPy6cq3jPPqjiChkVvvNKmPGJxWUtg6LnF5kejMRNNU3TGtRBeJgk33yuGBxrMPHi';
@@ -87,6 +90,18 @@ describe('isWalletSecretSearchInput', () => {
     ['Solana exported key with leading zero bytes', SOLANA_KEY_LEADING_ZEROS],
     ['Solana exported key after a label', `secret key: ${SOLANA_KEY}`],
     ['NEAR exported key', `ed25519:${SOLANA_KEY}`],
+    ['Aptos AIP-80 key', AIP80_ED25519_KEY],
+    ['Aptos AIP-80 secp256k1 key', AIP80_SECP256K1_KEY],
+    ['AIP-80 key in upper-case hex', `ed25519-priv-0x${'AB'.repeat(32)}`],
+    ['AIP-80 key without 0x', `ed25519-priv-${HEX_KEY}`],
+    ['AIP-80 key after a label', `aptos key: ${AIP80_ED25519_KEY}`],
+    ['AIP-80 key in quotes', `"${AIP80_SECP256K1_KEY}"`],
+    ['AIP-80 key in a JSON field', `{"privateKey":"${AIP80_ED25519_KEY}"}`],
+    ['AIP-80 key in an env line', `APTOS_PRIVATE_KEY=${AIP80_ED25519_KEY}`],
+    [
+      'AIP-80 key after a label, spaces around the sign',
+      `PRIVATE_KEY = ${AIP80_SECP256K1_KEY}`,
+    ],
     // A transaction hash has the shape of a raw key, and no search takes one.
     ['transaction hash', `0x${'1234567890abcdef'.repeat(4)}`],
   ])('withholds a %s', (_, input) => {
@@ -125,6 +140,11 @@ describe('isWalletSecretSearchInput', () => {
     ['a TON raw address', `0:${HEX_KEY}`],
     ['an IBC denom', `ibc/${HEX_KEY.toUpperCase()}`],
     ['63 hex characters', `0x${'0'.repeat(62)}1`],
+    ['a short Aptos address', '0x1'],
+    ['an Aptos coin type', '0x1::aptos_coin::AptosCoin'],
+    ['an AIP-80 prefix alone', 'ed25519-priv-'],
+    ['an AIP-80 key cut short', `ed25519-priv-0x${'0'.repeat(62)}1`],
+    ['an AIP-80 key with a character too many', `${AIP80_ED25519_KEY}0`],
     ['a domain name', 'vitalik.eth'],
     ['a URL', 'https://app.uniswap.org/swap'],
     ['an assignment without a key', 'slippage=0.5'],
@@ -152,6 +172,8 @@ describe('isWalletSecretSearchInput', () => {
     it.each([
       ['raw hex', HEX_KEY],
       ['0x hex', HEX_KEY_0X],
+      // The address of the APT fungible asset, 0xa, in its long form.
+      ['plain Aptos address', `0x${'0'.repeat(63)}a`],
     ])('lets a %s string through', (_, input) => {
       expect(isWalletSecretSearchInput(input, { allowHex64: true })).toBe(
         false,
@@ -164,6 +186,8 @@ describe('isWalletSecretSearchInput', () => {
       ['128 hex key', HEX_128],
       ['extended private key', XPRV],
       ['Solana exported key', SOLANA_KEY],
+      ['Aptos AIP-80 key', AIP80_ED25519_KEY],
+      ['Aptos AIP-80 secp256k1 key', AIP80_SECP256K1_KEY],
       ['WIF key next to a hex string', `${HEX_KEY_0X} ${WIF_UNCOMPRESSED}`],
     ])('still withholds a %s', (_, input) => {
       expect(isWalletSecretSearchInput(input, { allowHex64: true })).toBe(true);

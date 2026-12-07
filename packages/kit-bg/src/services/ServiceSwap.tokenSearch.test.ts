@@ -1012,6 +1012,7 @@ describe('ServiceSwap token search with a wallet credential', () => {
     ['private key on all networks', 'onekeyall--0', TEST_HEX_KEY],
     ['private key without a network', undefined, TEST_HEX_KEY],
     ['32-byte hex string on Aptos', 'aptos--1', TEST_HEX_KEY],
+    ['Aptos AIP-80 private key', 'aptos--1', `ed25519-priv-${TEST_HEX_KEY}`],
     ['recovery phrase on Aptos', 'aptos--1', TEST_MNEMONIC],
   ])('does not send a %s', async (_, networkId, keywords) => {
     const { service, sentKeywords, getClient } = createSearchService();
