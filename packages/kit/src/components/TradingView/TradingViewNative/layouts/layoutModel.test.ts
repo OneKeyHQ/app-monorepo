@@ -334,6 +334,19 @@ describe('layout names', () => {
         state: list,
       }),
     ).toBe(false);
+    // The stored form typed as it is would be shown as the same name.
+    for (const [name, taken] of [
+      ['{default} (2)', true],
+      ['{default} (3)', false],
+    ] as const) {
+      expect(
+        isTradingViewNativeLayoutNameTaken({
+          defaultName: 'Default',
+          name,
+          state: list,
+        }),
+      ).toBe(taken);
+    }
   });
 
   it('migrates default names an older build stored as shown', () => {

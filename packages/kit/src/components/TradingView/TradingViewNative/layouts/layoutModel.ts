@@ -272,7 +272,12 @@ export function isTradingViewNativeLayoutNameTaken({
   name: string;
   state: ITradingViewNativeLayouts;
 }) {
-  const wanted = normalizeTradingViewNativeLayoutName(name).toLowerCase();
+  // Compared as the name would be shown: the stored form of a default name
+  // with a copy number, typed as it is, names the same layout as the name.
+  const wanted = getTradingViewNativeLayoutName(
+    { name: normalizeTradingViewNativeLayoutName(name) },
+    defaultName,
+  ).toLowerCase();
   return getTradingViewNativeLayoutList(state).some(
     (layout) =>
       layout.id !== exceptId &&
