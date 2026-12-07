@@ -454,10 +454,11 @@ function deferred() {
 function cacheAllNetworks(
   tokens: ISwapToken[],
   protocol = ESwapTabSwitchType.SWAP,
+  lpToken = false,
 ) {
   const key = buildSwapAllNetworkTokenListCacheKey({
     accountId: mockAccountInfo.indexedAccount.id,
-    lpToken: false,
+    lpToken,
     currency: 'usd',
     protocol,
   });
@@ -1696,7 +1697,12 @@ describe('useSwapTokenList search text that is 32-byte hex', () => {
     {
       networks = [allNetwork, network, aptosNetwork],
       from = ESwapTabSwitchType.SWAP,
-    }: { networks?: ISwapNetwork[]; from?: ESwapTabSwitchType } = {},
+      lpToken = false,
+    }: {
+      networks?: ISwapNetwork[];
+      from?: ESwapTabSwitchType;
+      lpToken?: boolean;
+    } = {},
   ) {
     mockNetworks = networks;
     mockSelectedNetwork = network;
@@ -1706,7 +1712,7 @@ describe('useSwapTokenList search text that is 32-byte hex', () => {
         network.networkId,
         query,
         from,
-        false,
+        lpToken,
         undefined,
         undefined,
         1,
@@ -1815,6 +1821,62 @@ describe('useSwapTokenList search text that is 32-byte hex', () => {
     logoURI: aptosNetwork.logoURI,
     isLookingUp: false,
   };
+
+  describe('with the DeFi tokens switch on', () => {
+    it('shows no popular token and suggests no lookup', async () => {
+      const popular = swapPopularTokens[aptosNetwork.networkId].find(
+        (item) =>
+          !item.isNative && /^0x[0-9a-f]{64}$/.test(item.contractAddress),
+      );
+      const { result, unmount } = renderHexSearch(
+        popular?.contractAddress ?? '',
+        { lpToken: true },
+      );
+      await settle();
+
+      expect(getDisplayedTokens(result.current)).toEqual([]);
+      expect(result.current.contractLookup.suggestions).toEqual([]);
+      expect(result.current.fetchLoading).toBe(false);
+      expect(searchedKeywords()).toEqual([]);
+      expect(mockLookUpByContract).not.toHaveBeenCalled();
+      unmount();
+    });
+
+    it('suggests no lookup for an unknown contract', async () => {
+      const { result, unmount } = renderHexSearch(contract, { lpToken: true });
+      await settle();
+
+      expect(getDisplayedTokens(result.current)).toEqual([]);
+      expect(result.current.contractLookup.suggestions).toEqual([]);
+      await act(async () => {
+        await result.current.contractLookup.lookUp(aptosNetwork.networkId);
+      });
+      expect(searchedKeywords()).toEqual([]);
+      expect(mockLookUpByContract).not.toHaveBeenCalled();
+      unmount();
+    });
+
+    it('shows a DeFi token the wallet holds with that contract', async () => {
+      const deFiNetwork: ISwapNetwork = {
+        ...aptosNetwork,
+        backendIndex: true,
+        isDeFiEnabled: true,
+      };
+      const heldDeFi = { ...aptosToken, symbol: 'LP', balanceParsed: '3' };
+      cacheAllNetworks([heldDeFi], ESwapTabSwitchType.SWAP, true);
+      const { result, unmount } = renderHexSearch(contract, {
+        networks: [allNetwork, network, deFiNetwork],
+        lpToken: true,
+      });
+      await settle();
+
+      expect(getDisplayedTokens(result.current)).toEqual([heldDeFi]);
+      expect(result.current.contractLookup.suggestions).toEqual([]);
+      expect(searchedKeywords()).toEqual([]);
+      expect(mockLookUpByContract).not.toHaveBeenCalled();
+      unmount();
+    });
+  });
 
   it('suggests the lookup for an unknown contract and sends it only when asked', async () => {
     mockGetSupportAccounts.mockResolvedValue({

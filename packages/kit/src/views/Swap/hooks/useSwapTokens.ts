@@ -97,9 +97,13 @@ import {
   shouldLoadSwapAllNetworkTokenList,
 } from './useSwapTokens.utils';
 
+import type { ISwapTokenContractLookupNetwork } from './useSwapTokenContractLookup';
+
 const EMPTY_SWAP_SUPPORT_ALL_ACCOUNTS: IAllNetworkAccountInfo[] = [];
 const EMPTY_SWAP_TOKEN_LIST: ISwapToken[] = [];
 const EMPTY_SWAP_TOKEN_SOURCES: (ISwapToken[] | undefined)[] = [];
+const EMPTY_SWAP_TOKEN_CONTRACT_LOOKUP_NETWORKS: ISwapTokenContractLookupNetwork[] =
+  [];
 const swapSupportAllAccountsCache = new LRUCache<
   string,
   IAllNetworkAccountInfo[]
@@ -985,7 +989,9 @@ export function useSwapTokenList(
         !isAllNetworkListReady);
 
   // What the selector already has on the device: the wallet's holdings, the
-  // list shown without search text, and the popular tokens.
+  // list shown without search text, and the popular tokens. With the DeFi
+  // tokens switch on, the first two hold the wallet's DeFi tokens only, and
+  // these are all the switch lets through: no popular token, and no lookup.
   const contractKnownTokenSources = useMemo(() => {
     if (!contractKeyword) {
       return EMPTY_SWAP_TOKEN_SOURCES;
@@ -996,35 +1002,40 @@ export function useSwapTokenList(
     return [
       swapAllNetworkTokenList,
       unfilteredTokens,
-      [...networkIds].flatMap(
-        (networkId) => swapPopularTokens[networkId] ?? [],
-      ),
+      lpToken
+        ? undefined
+        : [...networkIds].flatMap(
+            (networkId) => swapPopularTokens[networkId] ?? [],
+          ),
     ].map((tokens) =>
       tokens?.filter((token) => networkIds.has(token.networkId)),
     );
   }, [
     contractKeyword,
+    lpToken,
     swapAllNetworkTokenList,
     swapSupportAllNetworks,
     unfilteredTokens,
   ]);
   const contractLookupNetworks = useMemo(
     () =>
-      swapSupportAllNetworks
-        .filter((network) => !network.isAllNetworks)
-        .map((network) => {
-          const account = swapSupportAllAccounts.find(
-            (item) => item.networkId === network.networkId,
-          );
-          return {
-            networkId: network.networkId,
-            name: network.name,
-            logoURI: network.logoURI,
-            accountAddress: account?.apiAddress,
-            accountId: account?.accountId,
-          };
-        }),
-    [swapSupportAllAccounts, swapSupportAllNetworks],
+      lpToken
+        ? EMPTY_SWAP_TOKEN_CONTRACT_LOOKUP_NETWORKS
+        : swapSupportAllNetworks
+            .filter((network) => !network.isAllNetworks)
+            .map((network) => {
+              const account = swapSupportAllAccounts.find(
+                (item) => item.networkId === network.networkId,
+              );
+              return {
+                networkId: network.networkId,
+                name: network.name,
+                logoURI: network.logoURI,
+                accountAddress: account?.apiAddress,
+                accountId: account?.accountId,
+              };
+            }),
+    [lpToken, swapSupportAllAccounts, swapSupportAllNetworks],
   );
   const contractLookup = useSwapTokenContractLookup({
     keywords: contractKeyword,

@@ -699,7 +699,9 @@ function EarnPayWithTokenSelectPage() {
   // Search text that is 32-byte hex may be a private key and is not searched.
   // On one network the picker matches it against the tokens it already has
   // there, and looks it up by contract only when asked. All Networks lists
-  // the wallet's own tokens, which the filter above already matches.
+  // the wallet's own tokens, which the filter above already matches. With the
+  // DeFi tokens switch on, the list holds the wallet's DeFi tokens only, and
+  // these are all the switch lets through: no other token, and no lookup.
   const fullList =
     request && !isAllNetworksView
       ? payWithPickerTokenLists.get(
@@ -707,17 +709,20 @@ function EarnPayWithTokenSelectPage() {
         )
       : undefined;
   const contractKnownTokenSources = useMemo(
-    () => [
-      heldSwapTokens.filter((token) => token.networkId === networkId),
-      heldDeFiTokens,
-      fullList,
-      swapPopularTokens[networkId],
-    ],
-    [fullList, heldDeFiTokens, heldSwapTokens, networkId],
+    () =>
+      requestLpToken
+        ? [fullList]
+        : [
+            heldSwapTokens.filter((token) => token.networkId === networkId),
+            heldDeFiTokens,
+            fullList,
+            swapPopularTokens[networkId],
+          ],
+    [fullList, heldDeFiTokens, heldSwapTokens, networkId, requestLpToken],
   );
   const contractLookupNetworks = useMemo(
     () =>
-      accountAddress === undefined || isAllNetworksView
+      accountAddress === undefined || isAllNetworksView || requestLpToken
         ? []
         : [
             {
@@ -735,6 +740,7 @@ function EarnPayWithTokenSelectPage() {
       network?.logoURI,
       network?.name,
       networkId,
+      requestLpToken,
     ],
   );
   const isContractAnswerCurrent = useCallback(
