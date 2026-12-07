@@ -6321,7 +6321,7 @@
   "subsidy_daily_claim__title": "매일 수령",
   "subsidy_daily_limit__desc": "주소당 하루 한 번 수령 가능",
   "subsidy_daily_per_address__desc": "주소별 매일 수령",
-  "subsidy_daily_reset__desc": "각 주소는 하루 한 번 수령할 수 있습니다. 수령 자격은 매일 00:00(GMT+8)에 초기화됩니다.",
+  "subsidy_daily_reset__desc": "각 주소는 하루 한 번 수령할 수 있습니다. 수령 자격은 매일 00:00(UTC+8)에 초기화됩니다.",
   "subsidy_eligible_operations__desc": "지원 네트워크의 일부 전송 및 스왑",
   "subsidy_eligible_transfers__desc": "대상 전송 및 스왑에 적용",
   "subsidy_energy_count__title": "에너지 수령 횟수",

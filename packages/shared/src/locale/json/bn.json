@@ -6321,7 +6321,7 @@
   "subsidy_daily_claim__title": "দৈনিক দাবি",
   "subsidy_daily_limit__desc": "প্রতি ঠিকানায় দিনে একটি দাবি",
   "subsidy_daily_per_address__desc": "ঠিকানা অনুযায়ী প্রতিদিন দাবি করুন",
-  "subsidy_daily_reset__desc": "প্রতিটি ঠিকানা দিনে একবার দাবি করতে পারে। যোগ্যতা 00:00 (GMT+8)-এ রিসেট হয়।",
+  "subsidy_daily_reset__desc": "প্রতিটি ঠিকানা দিনে একবার দাবি করতে পারে। যোগ্যতা 00:00 (UTC+8)-এ রিসেট হয়।",
   "subsidy_eligible_operations__desc": "সমর্থিত নেটওয়ার্কে নির্বাচিত ট্রান্সফার ও সোয়াপ",
   "subsidy_eligible_transfers__desc": "যোগ্য ট্রান্সফার ও সোয়াপের জন্য",
   "subsidy_energy_count__title": "এনার্জি গ্রহণ",

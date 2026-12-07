@@ -6321,7 +6321,7 @@
   "subsidy_daily_claim__title": "Nhận hàng ngày",
   "subsidy_daily_limit__desc": "Mỗi địa chỉ được nhận một lần mỗi ngày",
   "subsidy_daily_per_address__desc": "Nhận hàng ngày theo địa chỉ",
-  "subsidy_daily_reset__desc": "Mỗi địa chỉ được nhận một lần mỗi ngày. Quyền nhận được đặt lại lúc 00:00 (GMT+8).",
+  "subsidy_daily_reset__desc": "Mỗi địa chỉ được nhận một lần mỗi ngày. Quyền nhận được đặt lại lúc 00:00 (UTC+8).",
   "subsidy_eligible_operations__desc": "Một số giao dịch chuyển và hoán đổi trên các mạng được hỗ trợ",
   "subsidy_eligible_transfers__desc": "Cho chuyển tiền và hoán đổi đủ điều kiện",
   "subsidy_energy_count__title": "Lượt nhận năng lượng",

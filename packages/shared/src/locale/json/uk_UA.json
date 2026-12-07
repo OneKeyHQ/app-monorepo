@@ -6321,7 +6321,7 @@
   "subsidy_daily_claim__title": "Щоденне отримання",
   "subsidy_daily_limit__desc": "Одне отримання на адресу на день",
   "subsidy_daily_per_address__desc": "Отримуйте щодня для кожної адреси",
-  "subsidy_daily_reset__desc": "Кожна адреса може отримувати енергію раз на день. Право на отримання поновлюється о 00:00 (GMT+8).",
+  "subsidy_daily_reset__desc": "Кожна адреса може отримувати енергію раз на день. Право на отримання поновлюється о 00:00 (UTC+8).",
   "subsidy_eligible_operations__desc": "Окремі перекази й обміни в підтримуваних мережах",
   "subsidy_eligible_transfers__desc": "Для відповідних переказів і обмінів",
   "subsidy_energy_count__title": "Отримання енергії",

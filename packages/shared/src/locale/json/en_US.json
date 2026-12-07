@@ -6321,7 +6321,7 @@
   "subsidy_daily_claim__title": "Daily claim",
   "subsidy_daily_limit__desc": "One claim per address per day",
   "subsidy_daily_per_address__desc": "Claim daily per address",
-  "subsidy_daily_reset__desc": "Each address can claim once a day. Eligibility resets at 00:00 (GMT+8).",
+  "subsidy_daily_reset__desc": "Each address can claim once a day. Eligibility resets at 00:00 (UTC+8).",
   "subsidy_eligible_operations__desc": "Selected transfers and swaps on supported networks",
   "subsidy_eligible_transfers__desc": "For eligible transfers and swaps",
   "subsidy_energy_count__title": "Energy claims",

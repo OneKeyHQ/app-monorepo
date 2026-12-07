@@ -6321,7 +6321,7 @@
   "subsidy_daily_claim__title": "Pedido diário",
   "subsidy_daily_limit__desc": "Um pedido por endereço por dia",
   "subsidy_daily_per_address__desc": "Um pedido diário por endereço",
-  "subsidy_daily_reset__desc": "Cada endereço pode fazer um pedido por dia. A elegibilidade é reposta às 00:00 (GMT+8).",
+  "subsidy_daily_reset__desc": "Cada endereço pode fazer um pedido por dia. A elegibilidade é reposta às 00:00 (UTC+8).",
   "subsidy_eligible_operations__desc": "Transferências e swaps selecionados nas redes suportadas",
   "subsidy_eligible_transfers__desc": "Para transferências e swaps elegíveis",
   "subsidy_energy_count__title": "Pedidos de energia",

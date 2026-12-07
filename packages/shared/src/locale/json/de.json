@@ -6321,7 +6321,7 @@
   "subsidy_daily_claim__title": "Täglicher Abruf",
   "subsidy_daily_limit__desc": "Ein Abruf pro Adresse und Tag",
   "subsidy_daily_per_address__desc": "Täglich pro Adresse abrufen",
-  "subsidy_daily_reset__desc": "Jede Adresse kann einmal täglich Energie anfordern. Die Berechtigung wird um 00:00 Uhr (GMT+8) zurückgesetzt.",
+  "subsidy_daily_reset__desc": "Jede Adresse kann einmal täglich Energie anfordern. Die Berechtigung wird um 00:00 Uhr (UTC+8) zurückgesetzt.",
   "subsidy_eligible_operations__desc": "Ausgewählte Überweisungen und Swaps in unterstützten Netzwerken",
   "subsidy_eligible_transfers__desc": "Für berechtigte Transfers und Swaps",
   "subsidy_energy_count__title": "Energieabrufe",
