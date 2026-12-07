@@ -1184,6 +1184,102 @@ describe('TradingViewNativeLayoutsProvider', () => {
     );
   });
 
+  it('keeps the default layout unnamed when a rename keeps its default name', async () => {
+    renderProvider();
+    await waitForSave(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID);
+    // The mocked app language names the default layout by its message id.
+    const defaultName = getController().defaultLayoutName;
+    mockSaveLayoutChanges.mockClear();
+    await act(async () => {
+      await getController().renameLayout(
+        TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
+        ` ${defaultName} `,
+      );
+    });
+    expect(layoutsState().layouts[0].name).toBeUndefined();
+    expect(mockSaveLayoutChanges).not.toHaveBeenCalled();
+
+    // A typed name is stored, and the default name takes it back out.
+    await act(async () => {
+      await getController().renameLayout(
+        TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
+        'Main',
+      );
+      await getController().renameLayout(
+        TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
+        defaultName,
+      );
+    });
+    expect(layoutsState().layouts[0].name).toBeUndefined();
+    expect(getController().getLayoutName(getController().activeLayout)).toBe(
+      defaultName,
+    );
+    expect(mockSaveLayoutChanges.mock.calls.at(-1)).toEqual([
+      'perps',
+      {
+        layouts: [
+          {
+            layout: expect.not.objectContaining({ name: expect.anything() }),
+            fields: ['name'],
+          },
+        ],
+      },
+    ]);
+
+    // Another layout keeps the name as typed.
+    await addSavedLayout(coin('ETH'));
+    await act(async () => {
+      await getController().renameLayout('saved', defaultName);
+    });
+    expect(layoutsState().layouts[1].name).toBe(defaultName);
+  });
+
+  it('clears a default name an older build stored, once', async () => {
+    const withDefaultNamed = (name: string) => ({
+      ...createTradingViewNativeLayouts(),
+      layouts: [
+        {
+          id: TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
+          name,
+          createdAt: 0,
+          updatedAt: 0,
+        },
+        { id: 'copy', name: 'Default (2)', createdAt: 1, updatedAt: 1 },
+      ],
+    });
+    await mockStores.layouts.set(withDefaultNamed('Default'));
+    const first = renderProvider();
+    await waitFor(() =>
+      expect(mockSaveLayoutChanges).toHaveBeenCalledWith('perps', {
+        layouts: [
+          {
+            layout: expect.objectContaining({
+              id: TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
+            }),
+            fields: ['name'],
+          },
+        ],
+      }),
+    );
+    expect(layoutsState().layouts.map(({ name }) => name)).toEqual([
+      undefined,
+      'Default (2)',
+    ]);
+    expect(getController().getLayoutName(getController().activeLayout)).toBe(
+      getController().defaultLayoutName,
+    );
+    await waitForSave(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID);
+    first.unmount();
+
+    // A default name of another language typed since is the user's.
+    await act(async () => {
+      await mockStores.layouts.set(withDefaultNamed('Standard'));
+    });
+    renderProvider();
+    await changeAndWaitForSave(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID);
+    expect(layoutsState().layouts[0].name).toBe('Standard');
+  });
+
   it('stores each step with only the fields it changed', async () => {
     renderProvider();
     await waitForSave(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID);

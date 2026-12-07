@@ -37,10 +37,12 @@ import {
 import {
   addTradingViewNativeLayout,
   canDeleteTradingViewNativeLayout,
+  clearTradingViewNativeLayoutLegacyDefaultName,
   deleteTradingViewNativeLayout,
   getActiveTradingViewNativeLayout,
   getTradingViewNativeLayoutList,
   getTradingViewNativeLayoutName,
+  getTradingViewNativeLayoutStoredName,
   getTradingViewNativeLayoutsChanges,
   normalizeTradingViewNativeLayoutName,
   normalizeTradingViewNativeLayouts,
@@ -61,6 +63,8 @@ import {
   hasTradingViewNativeLayoutDrawingChanges,
   isTradingViewNativeLayoutDrawingKey,
   isTradingViewNativeLayoutIndicatorPaneKey,
+  isTradingViewNativeLayoutLegacyDefaultNameCleared,
+  markTradingViewNativeLayoutLegacyDefaultNameCleared,
   readTradingViewNativeLayoutIndicatorPanes,
   readTradingViewNativeLayoutSnapshot,
   writeTradingViewNativeLayoutIndicatorPanes,
@@ -866,12 +870,30 @@ function TradingViewNativeLayoutsManagerView({
       runExclusive(async () => {
         await updateLayouts((state) =>
           updateTradingViewNativeLayout(state, id, {
-            name: normalizeTradingViewNativeLayoutName(name),
+            name: getTradingViewNativeLayoutStoredName({
+              defaultName: defaultLayoutName,
+              id,
+              name,
+            }),
           }),
         );
       }),
-    [runExclusive, updateLayouts],
+    [defaultLayoutName, runExclusive, updateLayouts],
   );
+
+  // Once per namespace: older builds stored the default layout's name.
+  useEffect(() => {
+    void runExclusive(async () => {
+      if (await isTradingViewNativeLayoutLegacyDefaultNameCleared(namespace)) {
+        return;
+      }
+      const { layouts: shown } = latest.current;
+      if (clearTradingViewNativeLayoutLegacyDefaultName(shown) !== shown) {
+        await updateLayouts(clearTradingViewNativeLayoutLegacyDefaultName);
+      }
+      await markTradingViewNativeLayoutLegacyDefaultNameCleared(namespace);
+    }).catch(() => undefined);
+  }, [namespace, runExclusive, updateLayouts]);
 
   const deleteLayout = useCallback(
     (id: string) =>

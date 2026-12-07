@@ -161,6 +161,69 @@ export function getTradingViewNativeLayoutName(
   return layout.name ?? defaultName;
 }
 
+/**
+ * The name a rename stores. The default layout renamed to its default name
+ * keeps none, so it stays named in the app language.
+ */
+export function getTradingViewNativeLayoutStoredName({
+  defaultName,
+  id,
+  name,
+}: {
+  defaultName: string;
+  id: string;
+  name: string;
+}) {
+  const stored = normalizeTradingViewNativeLayoutName(name);
+  return id === TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID && stored === defaultName
+    ? undefined
+    : stored;
+}
+
+// The default layout's name in each app language, as builds before
+// `getTradingViewNativeLayoutStoredName` stored it.
+const LEGACY_STORED_DEFAULT_NAMES = new Set([
+  'Default',
+  'ডিফল্ট',
+  'Standard',
+  'Por defecto',
+  'Défaut',
+  'डिफ़ॉल्ट',
+  'Bawaan',
+  'Predefinito',
+  'デフォルト',
+  '기본',
+  'Padrão',
+  'По умолчанию',
+  'ค่าเริ่มต้น',
+  'За замовчуванням',
+  'Mặc định',
+  '默认',
+  '默認',
+  '預設',
+]);
+
+/**
+ * Older builds stored the default name a rename of the default layout kept,
+ * in the app language of that time, and showed it in every language since.
+ * The layout goes back to having no name. For lists those builds stored only:
+ * a name typed since is the user's, also one of these.
+ */
+export function clearTradingViewNativeLayoutLegacyDefaultName(
+  state: ITradingViewNativeLayouts,
+): ITradingViewNativeLayouts {
+  const name = state.layouts.find(
+    (layout) => layout.id === TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
+  )?.name;
+  return name && LEGACY_STORED_DEFAULT_NAMES.has(name)
+    ? updateTradingViewNativeLayout(
+        state,
+        TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
+        { name: undefined },
+      )
+    : state;
+}
+
 export function isTradingViewNativeLayoutNameTaken({
   defaultName,
   exceptId,

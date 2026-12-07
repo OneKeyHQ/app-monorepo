@@ -40,6 +40,30 @@ const MARKET_DRAWING_SOURCE_KINDS = [
   'stock:',
 ];
 
+// Set once a namespace's list had its legacy default name cleared.
+const LEGACY_DEFAULT_NAME_CLEARED_KEY_PREFIX =
+  'trading-view-native-layout-default-name:v1:';
+
+export async function isTradingViewNativeLayoutLegacyDefaultNameCleared(
+  namespace: ITradingViewNativeLayoutNamespace,
+) {
+  return Boolean(
+    await readChartLocalStorage(
+      `${LEGACY_DEFAULT_NAME_CLEARED_KEY_PREFIX}${namespace}`,
+    ),
+  );
+}
+
+export function markTradingViewNativeLayoutLegacyDefaultNameCleared(
+  namespace: ITradingViewNativeLayoutNamespace,
+) {
+  return writeChartLocalStorage(
+    `${LEGACY_DEFAULT_NAME_CLEARED_KEY_PREFIX}${namespace}`,
+    '1',
+    { silent: true },
+  );
+}
+
 export function getTradingViewNativeLayoutNamespace(
   storageNamespace: ITradingViewNativeStorageNamespace | undefined,
 ): ITradingViewNativeLayoutNamespace | undefined {

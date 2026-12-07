@@ -11,6 +11,7 @@ import {
   TRADING_VIEW_NATIVE_LAYOUT_NAME_MAX_LENGTH,
   addTradingViewNativeLayout,
   canDeleteTradingViewNativeLayout,
+  clearTradingViewNativeLayoutLegacyDefaultName,
   deleteTradingViewNativeLayout,
   filterTradingViewNativeLayouts,
   getActiveTradingViewNativeLayout,
@@ -18,6 +19,7 @@ import {
   getTradingViewNativeLayoutCopyName,
   getTradingViewNativeLayoutList,
   getTradingViewNativeLayoutName,
+  getTradingViewNativeLayoutStoredName,
   getTradingViewNativeLayoutsChanges,
   isTradingViewNativeLayoutNameTaken,
   normalizeTradingViewNativeLayoutName,
@@ -237,6 +239,69 @@ describe('layout names', () => {
     });
     expect(long).toHaveLength(TRADING_VIEW_NATIVE_LAYOUT_NAME_MAX_LENGTH);
     expect(long.endsWith(' (2)')).toBe(true);
+  });
+
+  it('stores no name for the default layout renamed to its default name', () => {
+    const stored = (id: string, name: string, defaultName = DEFAULT_NAME) =>
+      getTradingViewNativeLayoutStoredName({ defaultName, id, name });
+    expect(
+      stored(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID, ' Default '),
+    ).toBeUndefined();
+    expect(
+      stored(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID, '默认', '默认'),
+    ).toBeUndefined();
+    // Typed names stay as typed: another case, another language's word, and
+    // any name of another layout.
+    expect(stored(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID, 'default')).toBe(
+      'default',
+    );
+    expect(
+      stored(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID, 'Default', '默认'),
+    ).toBe('Default');
+    expect(stored(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID, ' Main  chart ')).toBe(
+      'Main chart',
+    );
+    expect(stored('a', 'Default')).toBe('Default');
+  });
+
+  it('clears a default name an older build stored for the default layout', () => {
+    const named = (name: string | undefined, id: string) =>
+      layout(id, { name });
+    for (const name of ['Default', '默认', '預設', 'По умолчанию']) {
+      const list = state([
+        named(name, TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID),
+        named('Swing', 'a'),
+      ]);
+      const cleared = clearTradingViewNativeLayoutLegacyDefaultName(list);
+      expect(cleared.layouts.map(getName)).toEqual([DEFAULT_NAME, 'Swing']);
+      expect(getTradingViewNativeLayoutsChanges(list, cleared)).toEqual({
+        layouts: [
+          {
+            layout: expect.objectContaining({ id: 'default' }),
+            fields: ['name'],
+          },
+        ],
+      });
+    }
+  });
+
+  it('keeps every other name while clearing legacy default names', () => {
+    const lists = [
+      // No name stored, or a typed one.
+      state([
+        layout(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID, { name: undefined }),
+      ]),
+      state([layout(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID, { name: 'Main' })]),
+      state([
+        layout(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID, { name: 'Default (2)' }),
+      ]),
+      // Other layouts are named by the user, also with a default name.
+      state([layout('a', { name: 'Default' }), layout('b', { name: '默认' })]),
+      state([]),
+    ];
+    for (const list of lists) {
+      expect(clearTradingViewNativeLayoutLegacyDefaultName(list)).toBe(list);
+    }
   });
 });
 
