@@ -48,17 +48,13 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { buildSwapSelectedTokensColdStartAccountKey } from '@onekeyhq/shared/src/utils/swapColdStartCacheSnapshotUtils';
-import {
-  getXmrSwapPercentageStages,
-  isXmrSwapNetwork,
-} from '@onekeyhq/shared/src/utils/swapXmrUtils';
+import { isXmrSwapNetwork } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import { checkWrappedTokenPair } from '@onekeyhq/shared/src/utils/tokenUtils';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 import {
   ESwapDirectionType,
   ESwapQuoteKind,
   ESwapTabSwitchType,
-  SwapPercentageInputStageForNative,
 } from '@onekeyhq/shared/types/swap/types';
 
 import {
@@ -138,10 +134,6 @@ const SWAP_PAY_CARD_DARK_BG = '$gray3';
 // press goes to the amount.
 const SWAP_PAY_CARD_CONTROLS =
   'button, a, input, textarea, select, [role="button"], [role="link"], [role="switch"], [role="checkbox"], [role="slider"], [tabindex]:not([tabindex="-1"])';
-
-const SWAP_XMR_KEYBOARD_PERCENTAGE_STAGES = getXmrSwapPercentageStages(
-  SwapPercentageInputStageForNative,
-);
 
 // Lets the page transition settle before the input takes the focus.
 const SWAP_AMOUNT_AUTO_FOCUS_DELAY_MS = 350;
@@ -635,7 +627,7 @@ const SwapInputContainer = ({
           isUnavailable: isXmrBalance && !!address && !displayBalance,
           refreshing: !!balanceLoading,
           onRefresh: refreshTokenBalance,
-          onMax: isXmrBalance ? undefined : onBalanceMaxPress,
+          onMax: onBalanceMaxPress,
         })
       : undefined;
 
@@ -790,9 +782,6 @@ const SwapInputContainer = ({
         nativeID={keyboardBarID}
         disabled={multiplierStatus !== 'ready'}
         onSelectPercentageStage={onSelectPercentageStage}
-        stageList={
-          isXmrBalance ? SWAP_XMR_KEYBOARD_PERCENTAGE_STAGES : undefined
-        }
       />
     </YStack>
   );

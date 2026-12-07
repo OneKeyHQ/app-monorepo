@@ -91,10 +91,14 @@ jest.mock('@onekeyhq/components', () => {
     Stack,
     XStack: Stack,
     YStack: Stack,
-    Tabs: { FlatList: Stack, ScrollView: Stack },
     useMedia: () => ({ gtLg: true }),
   };
 });
+
+jest.mock('react-native-pager-view', () => ({
+  useWebCollapsiblePagerPage: () => null,
+}));
+jest.mock('react-native-reanimated', () => ({}));
 
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useCurrencyPersistAtom: () => [{ currencyMap: {} }],
@@ -173,16 +177,18 @@ jest.mock('../hooks/StockDetailContext', () => ({
     },
   }),
 }));
-jest.mock('../hooks/useStockPortfolioData', () => ({
-  useStockPortfolioData: () => ({
-    portfolioData: mockPortfolioData,
-    hasAccount: true,
-    isRefreshing: false,
-    isPortfolioPending: mockIsPortfolioPending,
-    isPortfolioIncomplete: mockIsPortfolioIncomplete,
-    resolvedVariantKeys: [],
-  }),
-}));
+const getPortfolio = () => ({
+  accountAddress: undefined,
+  portfolioData: mockPortfolioData,
+  hasPortfolioAccount: true,
+  isRefreshing: false,
+  isPortfolioPending: mockIsPortfolioPending,
+  isPortfolioFailed: mockIsPortfolioIncomplete,
+  resolvedVariantKeys: [],
+  refreshStockPortfolio: jest
+    .fn<Promise<void>, []>()
+    .mockResolvedValue(undefined),
+});
 jest.mock('../hooks/useMarketDetailPositionTab', () => ({
   useMarketDetailPositionTab: () => ({
     preferPosition: mockPreferPosition,
@@ -456,6 +462,7 @@ describe('StockDesktopLayout price source initialization', () => {
       mockStockSimpleChart.mockClear();
       const renderLayout = () => (
         <StockDesktopLayout
+          portfolio={getPortfolio()}
           marketTradingView={<div />}
           swapToken={{
             networkId: 'evm--1',
@@ -500,6 +507,7 @@ describe('StockDesktopLayout positions', () => {
   const renderLayout = () =>
     render(
       <StockDesktopLayout
+        portfolio={getPortfolio()}
         marketTradingView={<div />}
         swapToken={{
           networkId: 'evm--1',
@@ -562,6 +570,7 @@ describe('StockDesktopLayout positions', () => {
       ];
       const view = render(
         <StockDesktopLayout
+          portfolio={getPortfolio()}
           marketTradingView={<div />}
           swapToken={{
             networkId: 'evm--1',

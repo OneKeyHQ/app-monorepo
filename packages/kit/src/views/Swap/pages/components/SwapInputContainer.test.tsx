@@ -79,11 +79,13 @@ jest.mock('@onekeyhq/kit/src/components/AmountInput', () => {
   return {
     AmountInput: ({
       balanceHelperProps,
+      balanceProps,
       inputProps,
       tokenSelectorTriggerProps,
       value,
     }: {
       balanceHelperProps?: { onPress?: () => void };
+      balanceProps?: { onPress?: () => void; testID?: string };
       inputProps?: IMockInputProps;
       tokenSelectorTriggerProps?: { 'aria-label'?: string };
       value?: string;
@@ -113,6 +115,13 @@ jest.mock('@onekeyhq/kit/src/components/AmountInput', () => {
               type: 'button',
               'data-testid': 'balance-helper',
               onClick: balanceHelperProps.onPress,
+            })
+          : null,
+        balanceProps?.onPress
+          ? React.createElement('button', {
+              type: 'button',
+              'data-testid': balanceProps.testID,
+              onClick: balanceProps.onPress,
             })
           : null,
       );
@@ -181,6 +190,9 @@ jest.mock('../../components/PercentageStageOnKeyboard', () => ({
 // hands it.
 jest.mock('../../components/SwapAmountKeyboardBar', () => {
   const { createElement } = jest.requireActual<typeof import('react')>('react');
+  const { SwapPercentageInputStageForNative } = jest.requireActual<
+    typeof import('@onekeyhq/shared/types/swap/types')
+  >('@onekeyhq/shared/types/swap/types');
   return {
     useSwapAmountKeyboardBarID: (enabled: boolean) =>
       enabled ? 'pay-amount-bar' : undefined,
@@ -188,7 +200,7 @@ jest.mock('../../components/SwapAmountKeyboardBar', () => {
       nativeID,
       disabled,
       onSelectPercentageStage,
-      stageList,
+      stageList = SwapPercentageInputStageForNative,
     }: {
       nativeID?: string;
       disabled?: boolean;
@@ -200,7 +212,7 @@ jest.mock('../../components/SwapAmountKeyboardBar', () => {
             type: 'button',
             'data-testid': 'keyboard-stages',
             'data-native-id': nativeID,
-            'data-stages': stageList ? stageList.join(',') : 'default',
+            'data-stages': stageList.join(','),
             'data-disabled': String(!!disabled),
             onClick: () => onSelectPercentageStage?.(50),
           })
@@ -226,9 +238,6 @@ jest.mock('../../hooks/useSwapTokens', () => ({
 jest.mock('../../hooks/useSwapXmrBalanceDetails', () => ({
   useSwapXmrBalanceDetails: (params: IMockBalanceDetailsParams) =>
     mockUseXmrBalanceDetails(params),
-}));
-jest.mock('../../utils/swapBalanceActionUtils', () => ({
-  getSwapBalanceActionProps: () => ({}),
 }));
 jest.mock('../../utils/swapBalanceDisplayCacheUtils', () => ({
   resolveSwapBalanceDisplayAccountKey: () => 'k',
@@ -426,7 +435,12 @@ const xmrAddressInfo: IMockAddressInfo = {
 function renderBalanceRow({
   direction = ESwapDirectionType.FROM,
   token = xmrToken,
-}: { direction?: ESwapDirectionType; token?: ISwapToken } = {}) {
+  onBalanceMaxPress,
+}: {
+  direction?: ESwapDirectionType;
+  token?: ISwapToken;
+  onBalanceMaxPress?: () => void;
+} = {}) {
   return render(
     <SwapInputContainer
       direction={direction}
@@ -434,6 +448,7 @@ function renderBalanceRow({
       amountValue=""
       balance="0.2354"
       onSelectToken={jest.fn()}
+      onBalanceMaxPress={onBalanceMaxPress}
     />,
   );
 }
@@ -514,16 +529,20 @@ it('the receive amount gets no keyboard bar', () => {
   ).toBeNull();
 });
 
-it('the XMR keyboard bar leaves out the 100% stage', () => {
+it('XMR can use Max from the balance row and 100% from the keyboard', () => {
   mockAddressInfo = xmrAddressInfo;
-  const view = renderBalanceRow();
+  mockVerifiedBalance = '0.2354';
+  const onBalanceMaxPress = jest.fn();
+  const view = renderBalanceRow({ onBalanceMaxPress });
 
   const stages = view
     .getByTestId('keyboard-stages')
     .getAttribute('data-stages')
     ?.split(',');
   expect(stages).toContain('50');
-  expect(stages).not.toContain('100');
+  expect(stages).toContain('100');
+  view.getByTestId('swap-max-button').click();
+  expect(onBalanceMaxPress).toHaveBeenCalledTimes(1);
 });
 
 it('focusing the pay amount raises the Android percentage bar and blur lowers it', () => {

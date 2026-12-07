@@ -74,7 +74,6 @@ import { useStockDetail } from '../hooks/StockDetailContext';
 import { useMarketDetailPositionTab } from '../hooks/useMarketDetailPositionTab';
 import { useMarketDetailTabMinHeight } from '../hooks/useMarketDetailTabMinHeight';
 import { useSelectedStockTokenTrading } from '../hooks/useSelectedStockTokenTrading';
-import { useStockPortfolioData } from '../hooks/useStockPortfolioData';
 import { useStockPriceSource } from '../hooks/useStockPriceSource';
 import { useTokenDetail } from '../hooks/useTokenDetail';
 import {
@@ -110,6 +109,8 @@ import {
   STOCK_DETAIL_COLUMN_GAP,
   STOCK_DETAIL_HORIZONTAL_GUTTER,
 } from './stockDesktopLayoutConstants';
+
+import type { IMarketDetailPortfolioData } from '../hooks/useMarketDetailPortfolioData';
 
 type IStockDetailTab = 'overview' | 'position';
 
@@ -1514,6 +1515,7 @@ export function StockDesktopLayout({
   onChartSwitch,
   onEnterChartFullscreen,
   initialSection,
+  portfolio,
 }: {
   active?: boolean;
   marketTradingView: ReactNode;
@@ -1531,16 +1533,17 @@ export function StockDesktopLayout({
   // control row hands its trailing slots to this page's stable overlay.
   onEnterChartFullscreen: () => void;
   initialSection?: IMarketStockDetailInitialSection;
+  portfolio: IMarketDetailPortfolioData;
 }) {
   const { selectedTokenVariant, stockDetail } = useStockDetail();
   const {
     portfolioData: stockPortfolioData,
     resolvedVariantKeys,
     isRefreshing: isStockPortfolioRefreshing,
-    hasAccount: hasStockPortfolioAccount,
+    hasPortfolioAccount: hasStockPortfolioAccount,
     isPortfolioPending: isStockPortfolioPending,
-    isPortfolioIncomplete: isStockPortfolioIncomplete,
-  } = useStockPortfolioData();
+    isPortfolioFailed: isStockPortfolioIncomplete,
+  } = portfolio;
   const {
     priceMode,
     handlePriceModeChange,

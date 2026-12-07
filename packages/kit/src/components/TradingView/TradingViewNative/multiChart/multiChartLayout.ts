@@ -442,16 +442,6 @@ export function getTradingViewNativeMultiChartRects(
   );
 }
 
-export function getTradingViewNativeMultiChartEqualRects(
-  preset: ITradingViewNativeMultiChartPreset,
-) {
-  const definition = PRESET_DEFINITIONS[preset];
-  return getTradingViewNativeMultiChartRects(preset, {
-    columns: getEqualTracks(definition.columns),
-    rows: getEqualTracks(definition.rows),
-  });
-}
-
 export function getTradingViewNativeMultiChartDividers(
   preset: ITradingViewNativeMultiChartPreset,
   sizes: ITradingViewNativeMultiChartSizes,

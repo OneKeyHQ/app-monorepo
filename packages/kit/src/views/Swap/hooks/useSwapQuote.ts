@@ -55,6 +55,7 @@ import {
   useSwapQuoteEventTotalCountAtom,
   useSwapQuoteFetchingAtom,
   useSwapQuoteListAtom,
+  useSwapRecipientAddressSetting,
   useSwapSelectFromTokenAtom,
   useSwapSelectToTokenAtom,
   useSwapSelectTokenNetworkAtom,
@@ -185,6 +186,9 @@ export function useSwapQuote({
   const [swapQuoteFetching, setSwapQuoteFetching] = useSwapQuoteFetchingAtom();
   const [swapShouldRefresh] = useSwapShouldRefreshQuoteAtom();
   const [settingsAtom] = useSettingsAtom();
+  const [swapEnableRecipientAddress] = useSwapRecipientAddressSetting();
+  const swapEnableRecipientAddressRef = useRef(swapEnableRecipientAddress);
+  swapEnableRecipientAddressRef.current = swapEnableRecipientAddress;
   const [settingsPersistAtom] = useSettingsPersistAtom();
 
   const settingsAtomRef = useRef(settingsAtom);
@@ -996,7 +1000,7 @@ export function useSwapQuote({
         receivedChain: toTokenRef.current?.networkId ?? '',
         sourceTokenSymbol: fromTokenRef.current?.symbol ?? '',
         receivedTokenSymbol: toTokenRef.current?.symbol ?? '',
-        isAddReceiveAddress: settingsAtomRef.current.swapEnableRecipientAddress,
+        isAddReceiveAddress: swapEnableRecipientAddressRef.current,
         isSmartMode: settingsPersistAtomRef.current.swapBatchApproveAndSwap,
         status: finalStatus,
         providerQuoteResult,

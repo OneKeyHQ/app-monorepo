@@ -221,12 +221,10 @@ function NetworkFilterControl({
 
   const sortedNetworks = useMemo(
     () =>
-      networks
-        ?.slice()
-        .sort(
-          (a, b) =>
-            (networkAssetCounts[b.id] ?? 0) - (networkAssetCounts[a.id] ?? 0),
-        ),
+      networks?.toSorted(
+        (a, b) =>
+          (networkAssetCounts[b.id] ?? 0) - (networkAssetCounts[a.id] ?? 0),
+      ),
     [networks, networkAssetCounts],
   );
 

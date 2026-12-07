@@ -590,6 +590,31 @@ export interface IMarketBasicConfigHyperLiquidKlineSourceToken {
   symbol: string;
 }
 
+export type IMarketStockTradingSessionKey =
+  | 'preMarket'
+  | 'regular'
+  | 'postMarket'
+  | 'legacyOvernight'
+  | 'overnight'
+  | 'closed'
+  | 'halted';
+
+export interface IMarketStockTradingSession {
+  key: IMarketStockTradingSessionKey;
+  description: string;
+  /** Unix seconds, inclusive; 0/0 denotes an unavailable window. */
+  start: number;
+  /** Unix seconds, exclusive. */
+  end: number;
+}
+
+export interface IMarketStockTradingHours {
+  timeZone: string;
+  /** Exclusive Unix-second deadline for refreshing these windows. */
+  validUntil: number;
+  sessions: IMarketStockTradingSession[];
+}
+
 export interface IMarketBasicConfigData {
   tradingViewUrl: string;
   networkList: IMarketBasicConfigNetwork[];
@@ -608,6 +633,7 @@ export interface IMarketBasicConfigData {
   spotCategories?: IMarketSpotCategory[];
   stockCategories?: IMarketStockCategory[];
   assetCategories?: IMarketAssetCategory[];
+  stockTradingHours?: { US: IMarketStockTradingHours };
 }
 
 export type IMarketBasicConfigHomeTabType =

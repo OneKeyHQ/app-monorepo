@@ -544,6 +544,7 @@ async function runOne({
 }) {
   const context = await browser.newContext({
     locale: process.env.PERF_WEB_COLD_LOCALE || 'zh-CN',
+    timezoneId: 'Asia/Shanghai',
     serviceWorkers: 'block',
     viewport: {
       width: numberEnv('PERF_WEB_COLD_VIEWPORT_WIDTH', 1440),
