@@ -124,21 +124,21 @@ export function removeChartLocalStorage(
 }
 
 /**
- * Puts back what `key` held, nothing for null, without telling the observers,
- * then runs `settle`. Both are one step of the key's queue: a write of the
- * key comes before them or after them, never in between.
+ * Runs `step` as one step of the key's queue: a write of the key comes before
+ * it or after it, never in between. `store` puts a value under the key,
+ * nothing for null, without telling the observers.
  */
-export function restoreChartLocalStorage(
+export function runChartLocalStorageStep<T>(
   key: string,
-  saved: string | null,
-  settle: () => Promise<void>,
+  step: (store: (serialized: string | null) => Promise<void>) => Promise<T>,
 ) {
-  return enqueueChartLocalStorageTask(key, async () => {
-    await (saved === null
-      ? appStorage.removeItem(key)
-      : appStorage.setItem(key, saved));
-    await settle();
-  });
+  return enqueueChartLocalStorageTask(key, () =>
+    step((serialized) =>
+      serialized === null
+        ? appStorage.removeItem(key)
+        : appStorage.setItem(key, serialized),
+    ),
+  );
 }
 
 /** Every stored key that starts with `prefix`, e.g. a layout's drawings. */

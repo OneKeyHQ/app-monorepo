@@ -165,19 +165,24 @@ describe('layout drawing changes across tabs', () => {
     expect(mockSharedStorage().has(ETH_KEY)).toBe(false);
   });
 
-  // An edit of the same drawings on the same tab, started before, with or
-  // after the drop: it is dropped with the rest, or it is a change of its own
-  // that keeps the drawings as they were put back.
+  // An edit of the same drawings, started before, with or after the drop: it
+  // is dropped with the rest, or it is a change of its own that keeps the
+  // drawings as they were put back.
   it.each(
-    [true, false].flatMap((withLocks) =>
-      [-2, -1, 0, 1, 2, 3, 4].map((gap) => ({ gap, withLocks })),
+    [
+      { editor: 'the same tab', withLocks: true },
+      { editor: 'the same tab', withLocks: false },
+      { editor: 'another tab', withLocks: true },
+    ].flatMap((scene) =>
+      [-3, -2, -1, 0, 1, 2, 3, 4, 5].map((gap) => ({ ...scene, gap })),
     ),
   )(
-    'drops the changes around a write of the same drawings ($gap requests apart, Web Locks: $withLocks)',
-    async ({ gap, withLocks }) => {
+    'drops the changes around an edit of the same drawings on $editor ($gap requests apart, Web Locks: $withLocks)',
+    async ({ editor, gap, withLocks }) => {
       if (!withLocks) installNavigator({});
       mockSharedStorage().set(BTC_KEY, '["saved BTC"]');
       const tab = openTab();
+      const editing = editor === 'the same tab' ? tab : openTab();
       await tab.writeChartLocalStorage(BTC_KEY, '["BTC line"]');
 
       const wait = async (requests: number) => {
@@ -191,7 +196,7 @@ describe('layout drawing changes across tabs', () => {
       };
       const edit = async () => {
         await wait(Math.max(0, gap));
-        await tab.writeChartLocalStorage(BTC_KEY, '["BTC line 2"]');
+        await editing.writeChartLocalStorage(BTC_KEY, '["BTC line 2"]');
       };
       await Promise.all([drop(), edit()]);
 

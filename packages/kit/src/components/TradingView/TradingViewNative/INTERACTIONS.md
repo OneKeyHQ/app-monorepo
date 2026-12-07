@@ -327,11 +327,12 @@ under separate owners:
     tokens at once keep each other's part and a save in one tab does not come
     back with another tab's edit. It is a lock of its own: a turn changes the
     entry itself and puts drawings back behind the writes that add to it, so
-    under the turn's lock each would wait for the other. A drop puts a
-    token's drawings back and takes them out of the entry in one step of that
-    token's write queue, so an edit made on the page meanwhile is dropped
-    with the rest or counts as a new change, and never keeps the dropped
-    drawings as the saved ones.
+    under the turn's lock each would wait for the other. A drop takes a
+    token's drawings out of the entry and puts them back in one step of that
+    token's write queue and one change of the entry, so an edit made
+    meanwhile, on the page or in another tab, is dropped with the rest or
+    counts as a new change, and never keeps the dropped drawings as the saved
+    ones.
 - `drawings/model` and `drawings/geometry` are shared time/price calculations. The
   browser Canvas renderer and native Skia renderer consume the same geometry.
 - `drawings/useChartDrawings` owns editing and selection. Browser

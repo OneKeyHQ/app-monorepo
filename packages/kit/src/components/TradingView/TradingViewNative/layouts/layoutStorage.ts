@@ -6,7 +6,7 @@ import {
   observeChartLocalStorageWrites,
   readChartLocalStorage,
   removeChartLocalStorage,
-  restoreChartLocalStorage,
+  runChartLocalStorageStep,
   writeChartLocalStorage,
 } from '../chartLocalStorage';
 import { parseIndicatorPanePreferences } from '../indicatorPanes/model';
@@ -292,16 +292,20 @@ export async function discardTradingViewNativeLayoutDrawingChanges(
   const backupKey = getDrawingBackupKey(namespace, layoutId);
   const backup = await readDrawingBackup(namespace, layoutId);
   await Promise.all(
-    Object.entries(backup).map(([key, saved]) =>
-      // One step of the drawings' own queue: an edit of them on this runtime
-      // comes before it and is dropped with the rest, or after it and keeps
-      // the drawings as put back. Each entry leaves the backup by itself, so
-      // one another tab adds meanwhile stays.
-      restoreChartLocalStorage(key, saved, () =>
+    Object.keys(backup).map((key) =>
+      // One step of the drawings' own queue and one change of the backup: an
+      // edit of them, on this page or another, comes before it and is dropped
+      // with the rest, or after it and keeps the drawings as put back. Each
+      // entry leaves the backup by itself, so one another tab adds meanwhile
+      // stays.
+      runChartLocalStorageStep(key, (store) =>
         changeDrawingBackup(backupKey, async () => {
-          const kept = Object.entries(
-            await readDrawingBackup(namespace, layoutId),
-          ).filter(([keptKey]) => keptKey !== key);
+          const current = await readDrawingBackup(namespace, layoutId);
+          // Saved or dropped meanwhile: the drawings are the saved ones.
+          if (!(key in current)) return;
+          const kept = Object.entries(current).filter(
+            ([keptKey]) => keptKey !== key,
+          );
           await (kept.length
             ? writeChartLocalStorage(
                 backupKey,
@@ -309,6 +313,9 @@ export async function discardTradingViewNativeLayoutDrawingChanges(
                 { silent: true },
               )
             : removeChartLocalStorage(backupKey, { silent: true }));
+          // Last, so a write another tab recorded before this change lands
+          // before it.
+          await store(current[key]);
         }),
       ),
     ),
