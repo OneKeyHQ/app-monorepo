@@ -3,7 +3,10 @@ import {
   backgroundMethod,
 } from '@onekeyhq/shared/src/background/backgroundDecorators';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
-import { isHex64TokenContractOnNetwork } from '@onekeyhq/shared/src/utils/tokenSelectorCrossNetworkUtils';
+import {
+  isHex64TokenContractOnNetwork,
+  isXrpKeyFormTokenContractOnNetwork,
+} from '@onekeyhq/shared/src/utils/tokenSelectorCrossNetworkUtils';
 import {
   ECustomTokenStatus,
   type IAccountToken,
@@ -333,11 +336,16 @@ class ServiceCustomToken extends ServiceBase {
       return [];
     }
     // The contract field of the Add Token form is looked up while the user
-    // types. A wallet credential pasted there is not sent. 32-byte hex is sent
-    // only on a network where a token contract can have that form.
+    // types. A wallet credential pasted there is not sent. 32-byte hex, and
+    // 00 followed by 32 bytes in hex, are sent only on a network where a token
+    // contract can have that form.
     if (
       isWalletSecretSearchInput(contractAddress, {
         allowHex64: isHex64TokenContractOnNetwork({
+          networkId,
+          contractAddress,
+        }),
+        allowXrpKeyForm: isXrpKeyFormTokenContractOnNetwork({
           networkId,
           contractAddress,
         }),

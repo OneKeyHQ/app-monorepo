@@ -72,6 +72,11 @@ describe('ServiceCustomToken batch getters', () => {
 const TEST_MNEMONIC =
   'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 const TEST_HEX_KEY = `0x${'0'.repeat(63)}1`;
+// A Cardano asset unit of a policy id that starts with 00 and a 5-byte name
+// has this form, and so has an exported XRP Ledger private key.
+const TEST_XRP_KEY_FORM = `00${'ab'.repeat(27)}${Buffer.from('HOSKY').toString(
+  'hex',
+)}`;
 const TEST_WIF_KEY = 'KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU73sVHnoWn';
 
 // The contract field of the Add Token form: looked up while the user types.
@@ -105,6 +110,11 @@ describe('ServiceCustomToken.searchTokenByContractAddress', () => {
     // Not the form a contract takes on that network.
     ['32-byte hex without 0x on Aptos', 'aptos--1', TEST_HEX_KEY.slice(2)],
     ['32-byte hex with 0x on NEAR', 'near--0', TEST_HEX_KEY],
+    // 00 and 32 bytes in hex: an XRP Ledger private key as wallets export it.
+    ['XRP key form on the XRP Ledger', 'xrp--0', TEST_XRP_KEY_FORM],
+    ['XRP key form on Ethereum', 'evm--1', TEST_XRP_KEY_FORM],
+    ['XRP key form on Aptos', 'aptos--1', TEST_XRP_KEY_FORM],
+    ['XRP key form on all networks', 'onekeyall--0', TEST_XRP_KEY_FORM],
   ])('does not look up a %s', async (_, networkId, contractAddress) => {
     await expect(search(networkId, contractAddress)).resolves.toEqual([]);
     expect(getChainOnlyVault).not.toHaveBeenCalled();
@@ -119,6 +129,8 @@ describe('ServiceCustomToken.searchTokenByContractAddress', () => {
     ['a 32-byte hex contract on Nervos', 'nervos--mainnet', TEST_HEX_KEY],
     ['a 32-byte hex contract on NEAR', 'near--0', TEST_HEX_KEY.slice(2)],
     ['a 32-byte hex asset unit on Cardano', 'ada--0', TEST_HEX_KEY.slice(2)],
+    // A policy id that starts with 00 and a 5-byte name: the XRP key form.
+    ['a 33-byte asset unit on Cardano', 'ada--0', TEST_XRP_KEY_FORM],
   ])('looks up %s', async (_, networkId, contractAddress) => {
     await search(networkId, contractAddress);
     expect(fetchTokenDetails).toHaveBeenCalledWith({

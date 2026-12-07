@@ -124,6 +124,26 @@ export function isHex64TokenContractOnNetwork({
   return Boolean(form?.test(contractAddress.trim()));
 }
 
+// A Cardano asset unit is the 28-byte policy id and the asset name, in hex.
+// With a policy id that starts with 00 and a 5-byte name it has the form an
+// XRP Ledger private key is exported in: 00, then 32 bytes.
+const XRP_KEY_FORM_ASSET_UNIT = /^00[0-9a-f]{64}$/i;
+
+// For a contract address, never for search text: whether text in the form of
+// an exported XRP Ledger key can be a token on that network.
+export function isXrpKeyFormTokenContractOnNetwork({
+  networkId,
+  contractAddress,
+}: {
+  networkId: string;
+  contractAddress: string;
+}): boolean {
+  return (
+    parseNetworkId({ networkId }).impl === IMPL_ADA &&
+    XRP_KEY_FORM_ASSET_UNIT.test(contractAddress.trim())
+  );
+}
+
 // Splits a raw search string into lowercase words on whitespace, common
 // symbol-network separators (- _ / +), and ASCII↔CJK boundaries, so grassroots
 // spellings like "USDT-Trc20" or "usdt波场" become ['usdt', 'trc20'-like]

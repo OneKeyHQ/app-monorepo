@@ -27,6 +27,12 @@ const AIP80_SECP256K1_KEY = `secp256k1-priv-${HEX_KEY_0X}`;
 // Formats checked by their form alone are built from filler characters.
 const CARDANO_XPRV = `xprv1${'q'.repeat(160)}`;
 const STELLAR_SEED = `S${'A'.repeat(55)}`;
+const XRP_KEY = `00${HEX_KEY}`;
+// A Cardano asset unit: a 28-byte policy id that starts with 00, then a
+// 5-byte name. It has the form of an exported XRP Ledger key.
+const CARDANO_UNIT_IN_XRP_KEY_FORM = `00${'ab'.repeat(27)}${Buffer.from(
+  'HOSKY',
+).toString('hex')}`;
 // A Filecoin key as Lotus exports it: hex of a JSON object.
 const hexOfJson = (value: object) =>
   Buffer.from(JSON.stringify(value)).toString('hex');
@@ -115,6 +121,12 @@ describe('isWalletSecretSearchInput', () => {
     ]),
     ['Cardano extended private key', CARDANO_XPRV],
     ['Cardano extended private key after a label', `xprv: ${CARDANO_XPRV}`],
+    ['XRP private key', XRP_KEY],
+    ['XRP private key with hex letters', `00${'AB'.repeat(32)}`],
+    ['XRP private key in an env line', `XRP_SECRET=${XRP_KEY}`],
+    // Search text in that form is withheld also when it is a Cardano asset
+    // unit: nothing in the text tells the two apart.
+    ['Cardano asset unit in the XRP key form', CARDANO_UNIT_IN_XRP_KEY_FORM],
     ['Stellar secret seed', STELLAR_SEED],
     ['Stellar secret seed in quotes', `"${STELLAR_SEED}"`],
     ['Filecoin exported key', FILECOIN_KEY],
@@ -175,16 +187,11 @@ describe('isWalletSecretSearchInput', () => {
     ['a Cardano extended public key', `xpub1${'q'.repeat(160)}`],
     ['a Cardano extended private key cut short', CARDANO_XPRV.slice(0, 100)],
     ['a Cardano address', `addr1${'q'.repeat(98)}`],
-    // 33 bytes in hex are a public value: a public key (02, 03 or ED first),
-    // or a Cardano asset unit of a 28-byte policy id and a 5-byte name, which
-    // can start with 00 as an XRP Ledger key does.
+    // 33 bytes in hex are a public key when they start with 02, 03 or ED.
     ['a compressed public key', `02${HEX_KEY}`],
     ['another compressed public key', `03${'AB'.repeat(32)}`],
     ['an XRP Ledger ed25519 public key', `ED${'AB'.repeat(32)}`],
-    [
-      'a Cardano asset unit that starts with 00',
-      `00${'ab'.repeat(27)}${Buffer.from('HOSKY').toString('hex')}`,
-    ],
+    ['an XRP private key cut short', XRP_KEY.slice(0, 65)],
     ['a Stellar account id', `G${'A'.repeat(55)}`],
     ['a Stellar contract id', `C${'A'.repeat(55)}`],
     ['a Stellar secret seed cut short', STELLAR_SEED.slice(0, 55)],
@@ -262,6 +269,7 @@ describe('isWalletSecretSearchInput', () => {
       ['Aptos AIP-80 key', AIP80_ED25519_KEY],
       ['Aptos AIP-80 secp256k1 key', AIP80_SECP256K1_KEY],
       ['Cardano extended private key', CARDANO_XPRV],
+      ['XRP private key', XRP_KEY],
       ['Stellar secret seed', STELLAR_SEED],
       ['Filecoin exported key', FILECOIN_KEY],
       ['Filecoin exported BLS key', FILECOIN_BLS_KEY],
@@ -269,6 +277,33 @@ describe('isWalletSecretSearchInput', () => {
       ['WIF key next to a hex string', `${HEX_KEY_0X} ${WIF_UNCOMPRESSED}`],
     ])('still withholds a %s', (_, input) => {
       expect(isWalletSecretSearchInput(input, { allowHex64: true })).toBe(true);
+    });
+  });
+
+  describe('allowXrpKeyForm', () => {
+    it.each([
+      ['Cardano asset unit in that form', CARDANO_UNIT_IN_XRP_KEY_FORM],
+      ['unit in upper case', CARDANO_UNIT_IN_XRP_KEY_FORM.toUpperCase()],
+    ])('lets a %s through', (_, input) => {
+      expect(isWalletSecretSearchInput(input, { allowXrpKeyForm: true })).toBe(
+        false,
+      );
+    });
+
+    it.each([
+      ['recovery phrase', MNEMONIC_12],
+      ['32-byte hex key', HEX_KEY],
+      ['32-byte hex key with 0x', HEX_KEY_0X],
+      ['WIF key', WIF_COMPRESSED],
+      ['128 hex key', HEX_128],
+      ['extended private key', XPRV],
+      ['Aptos AIP-80 key', AIP80_ED25519_KEY],
+      ['Stellar secret seed', STELLAR_SEED],
+      ['WIF key next to a unit', `${XRP_KEY} ${WIF_UNCOMPRESSED}`],
+    ])('still withholds a %s', (_, input) => {
+      expect(isWalletSecretSearchInput(input, { allowXrpKeyForm: true })).toBe(
+        true,
+      );
     });
   });
 });

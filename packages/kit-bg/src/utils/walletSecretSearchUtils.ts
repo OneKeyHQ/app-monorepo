@@ -21,10 +21,9 @@ const MNEMONIC_WORD_SHAPE = /^[a-z]{3,8}$/;
 const KEY_SEPARATORS = /[\s,;"'`()[\]{}<>]+/;
 
 // The formats below are the ones the import flow reads a private key in
-// (networkDetectUtils), kept to those no public value can take. Two are left
-// out for that reason: an unpadded Starknet key (0x and fewer than 64 hex),
-// the form of an unpadded address, and an XRP Ledger key (00 and 64 hex), the
-// form of a Cardano asset unit with a 5-byte name.
+// (networkDetectUtils), kept to those no public value can take. An unpadded
+// Starknet key (0x and fewer than 64 hex) is left out for that reason: an
+// unpadded address has the same form.
 
 // BTC-family extended private keys: xprv, yprv, zprv, the testnet tprv, uprv,
 // vprv, and the Litecoin (Ltpv, Mtpv) and Dogecoin (dgpv) ones. The public
@@ -34,6 +33,11 @@ const EXTENDED_PRIVATE_KEY =
 // A Cardano extended private key: Bech32 with the prefix xprv. The public
 // forms start with xpub1 or addr1.
 const CARDANO_EXTENDED_PRIVATE_KEY = /^xprv1[0-9a-z]{150,}$/;
+// An XRP Ledger private key as wallets export it: 00, then the 32-byte key in
+// hex. A public key of that length starts with 02, 03 or ED. A Cardano asset
+// unit can have this form (a policy id that starts with 00 and a 5-byte
+// name), which `allowXrpKeyForm` is for.
+const XRP_PRIVATE_KEY = /^00[0-9a-f]{64}$/i;
 // A Stellar secret seed: 56 base32 characters starting with S. An account id
 // starts with G, a contract id with C.
 const STELLAR_SECRET_SEED = /^S[A-Z2-7]{55}$/;
@@ -81,9 +85,14 @@ function isFilecoinExportedKey(text: string): boolean {
   }
 }
 
-function isPrivateKey(text: string, allowHex64: boolean): boolean {
+type IAllowedKeyForms = { hex64: boolean; xrpKeyForm: boolean };
+
+function isPrivateKey(text: string, allowed: IAllowedKeyForms): boolean {
   if (checkPrivateKey(text)) {
-    return !(allowHex64 && isHex64KeyFormat(text));
+    return !(allowed.hex64 && isHex64KeyFormat(text));
+  }
+  if (XRP_PRIVATE_KEY.test(text)) {
+    return !allowed.xrpKeyForm;
   }
   return (
     EXTENDED_PRIVATE_KEY.test(text) ||
@@ -102,9 +111,9 @@ function isLink(text: string): boolean {
 
 // `KEY=value` is split at the `=`, wherever the spaces are. A link is not: a
 // transaction id in its query (…?txid=…) is public.
-function containsPrivateKey(part: string, allowHex64: boolean): boolean {
+function containsPrivateKey(part: string, allowed: IAllowedKeyForms): boolean {
   const pieces = part.includes('=') && !isLink(part) ? part.split('=') : [part];
-  return pieces.some((piece) => isPrivateKey(piece, allowHex64));
+  return pieces.some((piece) => isPrivateKey(piece, allowed));
 }
 
 // An Algorand private key as wallets export it is 25 words of the BIP39 list.
@@ -165,29 +174,33 @@ function containsMnemonic(input: string): boolean {
 /**
  * Whether search text holds a wallet credential: a valid recovery phrase, or a
  * private key in a format `checkPrivateKey` knows or in one of the export
- * formats above (extended private keys, Solana, NEAR, Aptos AIP-80, Stellar,
- * Filecoin, Algorand). A search request must not carry such text to a server,
- * and the text must never be logged.
+ * formats above (extended private keys, Solana, NEAR, Aptos AIP-80, XRP,
+ * Stellar, Filecoin, Algorand). A search request must not carry such text to a
+ * server, and the text must never be logged.
  *
  * 32-byte hex is also a public format (an Aptos or Starknet address, a NEAR
  * implicit account, a transaction hash), and nothing tells the two apart, so
  * typed text of that shape is withheld on every network. `allowHex64` is for
  * code that supplies such a string itself, never for typed text: a token's own
- * contract address, or the address of an account link. Other key formats and
- * recovery phrases stay blocked.
+ * contract address, or the address of an account link. `allowXrpKeyForm` is
+ * for the contract field of the Add Token form on Cardano, where 00 and 64 hex
+ * is an asset unit. Other key formats and recovery phrases stay blocked.
  */
 export function isWalletSecretSearchInput(
   input: string | undefined,
-  options?: { allowHex64?: boolean },
+  options?: { allowHex64?: boolean; allowXrpKeyForm?: boolean },
 ): boolean {
   if (typeof input !== 'string' || !input) {
     return false;
   }
-  const allowHex64 = options?.allowHex64 === true;
+  const allowed: IAllowedKeyForms = {
+    hex64: options?.allowHex64 === true,
+    xrpKeyForm: options?.allowXrpKeyForm === true,
+  };
   return (
     input
       .split(KEY_SEPARATORS)
-      .some((part) => containsPrivateKey(part, allowHex64)) ||
+      .some((part) => containsPrivateKey(part, allowed)) ||
     containsMnemonic(input)
   );
 }
