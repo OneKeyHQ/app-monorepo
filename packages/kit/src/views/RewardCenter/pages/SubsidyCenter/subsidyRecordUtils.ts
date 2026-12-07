@@ -1,5 +1,6 @@
 import type { IKeyOfIcons } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
 import {
   ESubsidyGaAmountStatus,
   ESubsidyRecordKind,
@@ -82,11 +83,47 @@ export type ISubsidyRecordRow = {
   icon: IKeyOfIcons;
   titleId: ETranslations;
   networkId: string;
+  accountLabel?: string;
   createdAt: string;
   // A row shows either a USD amount or a status label, never both.
   amountUsd?: string;
   statusId?: ETranslations;
 };
+
+export const desktopRecordHeight = 52;
+export const pagedDateHeaderHeight = 20;
+export const dateGroupGap = 16;
+
+export function getRecordDay(record: ISubsidyRecordRow) {
+  return formatDate(record.createdAt, { hideTimeForever: true });
+}
+
+export function getDesktopRecordPages(
+  items: ISubsidyRecordRow[],
+  height: number,
+) {
+  const pages: ISubsidyRecordRow[][] = [];
+  let rows: ISubsidyRecordRow[] = [];
+  let occupied = 0;
+  let lastDay: string | undefined;
+  for (const item of items) {
+    const day = getRecordDay(item);
+    const heading = day === lastDay ? 0 : pagedDateHeaderHeight;
+    const gap = heading && rows.length ? dateGroupGap : 0;
+    const nextHeight = occupied + heading + gap + desktopRecordHeight;
+    if (rows.length && nextHeight > height) {
+      pages.push(rows);
+      rows = [];
+      occupied = pagedDateHeaderHeight + desktopRecordHeight;
+    } else {
+      occupied = nextHeight;
+    }
+    rows.push(item);
+    lastDay = day;
+  }
+  if (rows.length) pages.push(rows);
+  return pages;
+}
 
 // The label tables are Maps, read with a server value the App may not know:
 // on a plain object a value such as `constructor` would find the inherited
