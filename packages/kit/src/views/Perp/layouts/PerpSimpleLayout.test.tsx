@@ -26,6 +26,10 @@ let online = false;
 let listedMarkets: string[] = [];
 let cachedMarkets: string[] = [];
 const position = { position: { coin: 'ETH', leverage: { value: 7 } } };
+let activePositions = [position];
+const getActiveAssetDataByCoin = jest.fn(async () => ({
+  leverage: { value: 12 },
+}));
 const order = {
   oid: 1,
   coin: 'xyz:GOLD',
@@ -130,6 +134,7 @@ const mocks = {
     default: {
       serviceHyperliquid: {
         getPortfolioHistory: async () => [],
+        getActiveAssetDataByCoin,
         getTokenSearchAliases: async () => ({}),
         getTradingUniverse: async () => ({
           universesByDex: [
@@ -159,7 +164,7 @@ const mocks = {
     useHyperliquidActions: () => actions,
     useActiveTradeInstrumentAtom: () => [{ mode: 'perp', coin: 'BTC' }],
     usePerpsActivePositionAtom: () => [
-      { accountAddress: 'account-a', activePositions: [position] },
+      { accountAddress: 'account-a', activePositions },
     ],
   },
   '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms': {
@@ -264,6 +269,31 @@ Object.entries(mocks).forEach(([path, exports]) =>
 );
 const { default: PerpSimpleLayout } =
   jest.requireActual<typeof import('./PerpSimpleLayout')>('./PerpSimpleLayout');
+it('disables withdrawal for a watch-only account and enables it after switching back', () => {
+  const previousId = accountA.accountId;
+  const watchingId = 'watching--60--0x1111111111111111111111111111111111111111';
+  accountA.accountId = watchingId;
+  walletA.account.id = watchingId;
+  showDepositWithdrawModal.mockClear();
+  try {
+    const view = render(<PerpSimpleLayout />);
+    const withdraw = () => view.getByTestId('PerpSimpleLayout-2');
+    expect(withdraw()).toHaveProperty('disabled', true);
+    fireEvent.click(withdraw());
+    expect(showDepositWithdrawModal).not.toHaveBeenCalled();
+
+    accountA.accountId = previousId;
+    walletA.account.id = previousId;
+    view.rerender(<PerpSimpleLayout />);
+    expect(withdraw()).toHaveProperty('disabled', false);
+    fireEvent.click(withdraw());
+    expect(showDepositWithdrawModal).toHaveBeenCalledWith('withdraw');
+  } finally {
+    accountA.accountId = previousId;
+    walletA.account.id = previousId;
+  }
+});
+
 it('masks the account balance when privacy is enabled', () => {
   const view = render(<PerpSimpleLayout />);
   const balance = view.getByTestId('perps-simple-toggle-assets');
@@ -293,6 +323,28 @@ it('shows the matching position leverage on open orders for the same contract', 
     ).not.toContain('7x');
   } finally {
     ordinaryOrders = [order];
+  }
+});
+
+it('loads the account leverage once for two orders on the same contract without a position', async () => {
+  const actual = jest.requireActual<
+    typeof import('@onekeyhq/kit/src/hooks/usePromiseResult')
+  >('@onekeyhq/kit/src/hooks/usePromiseResult');
+  usePromiseResult.mockImplementation(actual.usePromiseResult);
+  activePositions = [];
+  ordinaryOrders = [order, { ...order, oid: 2 }];
+  try {
+    const view = render(<PerpSimpleLayout />);
+    expect(await view.findAllByText('12x')).toHaveLength(2);
+    expect(getActiveAssetDataByCoin).toHaveBeenCalledTimes(1);
+    expect(getActiveAssetDataByCoin).toHaveBeenCalledWith({
+      user: accountA.accountAddress,
+      coin: order.coin,
+    });
+  } finally {
+    activePositions = [position];
+    ordinaryOrders = [order];
+    usePromiseResult.mockReset().mockReturnValue({ run: refresh });
   }
 });
 

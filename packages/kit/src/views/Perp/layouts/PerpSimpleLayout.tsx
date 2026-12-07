@@ -50,6 +50,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EModalRoutes } from '@onekeyhq/shared/src/routes';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 import type { IPerpSimplePortfolioTab } from '@onekeyhq/shared/src/routes/perp';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import perpsUtils, {
   getHyperliquidTokenImageUris,
   getTokenSubtitle,
@@ -59,7 +60,7 @@ import perpsUtils, {
 import type { IPerpsUniverse } from '@onekeyhq/shared/types/hyperliquid';
 
 import { PerpActionButton } from '../components/PerpActionButton';
-import { buildPortfolioChartData } from '../components/Portfolio/portfolioStats';
+import { getPortfolioPeriodSummary } from '../components/Portfolio/portfolioStats';
 import { SimpleMarketCategories } from '../components/Simple/SimpleMarketCategories';
 import { SimpleMarketList } from '../components/Simple/SimpleMarketList';
 import { SimpleNetworkAlert } from '../components/Simple/SimpleNetworkAlert';
@@ -279,38 +280,7 @@ export default function PerpSimpleLayout() {
   );
   const currentAccountHistory = useMemo(() => {
     if (!address || accountHistory?.address !== address) return undefined;
-    const { portfolioData } = accountHistory;
-    const periodData = buildPortfolioChartData({
-      portfolioData,
-      timePeriod,
-    });
-    const periodPnl = periodData?.pnlHistory;
-    const startingValue = periodData?.accountValueHistory.find(
-      ([timestamp]) => timestamp === periodPnl?.[0]?.[0],
-    )?.[1];
-    const first = periodPnl?.[0]?.[1];
-    const last = periodPnl?.[periodPnl.length - 1]?.[1];
-    const pnl =
-      periodPnl &&
-      periodPnl.length > 1 &&
-      first !== undefined &&
-      last !== undefined &&
-      Number.isFinite(first) &&
-      Number.isFinite(last)
-        ? last - first
-        : undefined;
-    return {
-      address,
-      chart: periodData?.accountValueHistory,
-      pnl,
-      pnlPercent:
-        pnl !== undefined &&
-        startingValue !== undefined &&
-        Number.isFinite(startingValue) &&
-        startingValue > 0
-          ? (pnl / startingValue) * 100
-          : undefined,
-    };
+    return getPortfolioPeriodSummary(accountHistory.portfolioData, timePeriod);
   }, [accountHistory, address, timePeriod]);
   const pnl = currentAccountHistory?.pnl;
   let pnlColor: '$textSubdued' | '$textSuccess' | '$textCritical' =
@@ -760,6 +730,9 @@ export default function PerpSimpleLayout() {
                   minHeight={48}
                   borderRadius="$full"
                   variant="secondary"
+                  disabled={accountUtils.isWatchingAccount({
+                    accountId: account.accountId ?? '',
+                  })}
                   onPress={() => showDepositWithdrawModal('withdraw')}
                 >
                   {intl.formatMessage({
@@ -782,6 +755,7 @@ export default function PerpSimpleLayout() {
                       <SimpleOrderSummary
                         key={order.oid}
                         {...getSimpleOrderSummary(order)}
+                        accountAddress={accountScopedAddress}
                         leverage={leverageByCoin.get(order.coin)}
                         hideValue={hideValue}
                         onPress={() => {

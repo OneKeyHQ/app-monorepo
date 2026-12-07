@@ -202,6 +202,7 @@ export function SimpleMarketPortfolio({
                     <SimpleOrderSummary
                       key={order.oid}
                       {...summary}
+                      accountAddress={accountAddress}
                       leverage={position?.position.leverage.value}
                       details={details}
                       actions={

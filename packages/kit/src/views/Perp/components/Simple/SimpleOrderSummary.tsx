@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 
+import pLimit from 'p-limit';
 import { useIntl } from 'react-intl';
 
 import {
@@ -8,13 +9,17 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
+import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { Token } from '@onekeyhq/kit/src/components/Token';
+import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
 import {
   getHyperliquidTokenImageUris,
   parseDexCoin,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
+import type { IHex } from '@onekeyhq/shared/types/hyperliquid/sdk';
 
 import { simplePrice } from '../../utils/simpleDisplay';
 
@@ -23,6 +28,41 @@ import { simplePerpsCardStyle, simplePerpsDividerStyle } from './simpleStyles';
 import { SimpleValue } from './SimpleValue';
 
 import type { ISimpleOrderSummaryData } from '../../utils/simpleOrderSummary';
+
+const limitLeverageRequests = pLimit(4);
+const getOrderLeverage = memoizee(
+  (user: IHex, coin: string) =>
+    limitLeverageRequests(async () => {
+      const asset =
+        await backgroundApiProxy.serviceHyperliquid.getActiveAssetDataByCoin({
+          user,
+          coin,
+        });
+      return asset.leverage.value;
+    }),
+  { promise: true, maxAge: 1000 },
+);
+
+function OrderLeverageBadge({
+  address,
+  coin,
+}: {
+  address: IHex;
+  coin: string;
+}) {
+  const { result } = usePromiseResult(
+    () => getOrderLeverage(address, coin),
+    [address, coin],
+    {
+      revalidateOnFocus: true,
+      revalidateOnReconnect: true,
+      undefinedResultIfError: true,
+    },
+  );
+  return result !== undefined ? (
+    <SimpleLeverageBadge leverage={result} />
+  ) : null;
+}
 
 export function SimpleOrderSummary({
   coin,
@@ -36,12 +76,14 @@ export function SimpleOrderSummary({
   actions,
   hideValue = false,
   leverage,
+  accountAddress,
 }: ISimpleOrderSummaryData & {
   onPress?: () => void;
   details?: { label: string; value: string }[];
   actions?: ReactNode;
   hideValue?: boolean;
   leverage?: number;
+  accountAddress: IHex | null;
 }) {
   const intl = useIntl();
   const priceDisplay = price ? simplePrice(price) : '--';
@@ -100,6 +142,13 @@ export function SimpleOrderSummary({
               </SizableText>
               {leverage !== undefined ? (
                 <SimpleLeverageBadge leverage={leverage} />
+              ) : null}
+              {leverage === undefined && accountAddress ? (
+                <OrderLeverageBadge
+                  key={`${accountAddress}:${coin}`}
+                  address={accountAddress}
+                  coin={coin}
+                />
               ) : null}
             </XStack>
             <SizableText

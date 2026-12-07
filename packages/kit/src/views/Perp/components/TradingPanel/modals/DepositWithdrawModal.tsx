@@ -960,6 +960,12 @@ function DepositWithdrawContent({
 
   const isUsdInput = selectedAction === 'deposit' && depositInputUnit === 'usd';
   const shouldUseNativeAmountKeypad = platformEnv.isNative;
+  const canEditAmount =
+    !isSubmitting && (selectedAction === 'withdraw' || checkAccountSupport);
+  const amountDecimals =
+    selectedAction === 'withdraw'
+      ? USDC_TOKEN_INFO.decimals
+      : currentPerpsDepositSelectedToken?.decimals;
 
   const tokenAmount = useMemo(
     () =>
@@ -1171,31 +1177,15 @@ function DepositWithdrawContent({
 
   const handleAmountChange = useCallback(
     (value: string) => {
-      const decimals =
-        selectedAction === 'deposit' && depositInputUnit === 'usd'
-          ? 2
-          : currentPerpsDepositSelectedToken?.decimals;
-      if (validateAmountInput(value, decimals)) {
+      if (validateAmountInput(value, isUsdInput ? 2 : amountDecimals)) {
         setAmount(value);
       }
     },
-    [
-      currentPerpsDepositSelectedToken?.decimals,
-      selectedAction,
-      depositInputUnit,
-      setAmount,
-    ],
+    [amountDecimals, isUsdInput, setAmount],
   );
 
   const handleNativeAmountKeyPress = useCallback(
     (key: string) => {
-      if (
-        !shouldUseNativeAmountKeypad ||
-        isSubmitting ||
-        !checkAccountSupport
-      ) {
-        return;
-      }
       if (key === 'backspace') {
         handleAmountChange(amount.slice(0, -1));
         return;
@@ -1210,26 +1200,12 @@ function DepositWithdrawContent({
       const nextValue = amount === '0' ? key : `${amount}${key}`;
       handleAmountChange(nextValue);
     },
-    [
-      amount,
-      checkAccountSupport,
-      handleAmountChange,
-      isSubmitting,
-      shouldUseNativeAmountKeypad,
-    ],
+    [amount, handleAmountChange],
   );
 
   const handleNativeAmountBackspaceLongPress = useCallback(() => {
-    if (!shouldUseNativeAmountKeypad || isSubmitting || !checkAccountSupport) {
-      return;
-    }
     setAmount('');
-  }, [
-    checkAccountSupport,
-    isSubmitting,
-    setAmount,
-    shouldUseNativeAmountKeypad,
-  ]);
+  }, [setAmount]);
   const handleAmountBlur = useCallback(() => {
     if (amount && !amountBN.isNaN() && amountBN.gt(0)) {
       if (selectedAction === 'deposit' && !checkFromTokenFiatValue.value) {
@@ -1707,6 +1683,11 @@ function DepositWithdrawContent({
   }, [selectedAccount.accountId]);
 
   const buttonText = useMemo(() => {
+    if (selectedAction === 'withdraw' && !checkAccountSupport) {
+      return intl.formatMessage({
+        id: ETranslations.tx_confirm_watch_only_cant_sign__title,
+      });
+    }
     if (isInsufficientBalance)
       return intl.formatMessage({
         id: ETranslations.earn_insufficient_balance,
@@ -1750,6 +1731,7 @@ function DepositWithdrawContent({
       ? depositActionText
       : intl.formatMessage({ id: ETranslations.perp_trade_withdraw });
   }, [
+    checkAccountSupport,
     isInsufficientBalance,
     intl,
     multipleStepText,
@@ -2339,6 +2321,7 @@ function DepositWithdrawContent({
   );
 
   const withdrawSubmitDisabled =
+    !checkAccountSupport ||
     !isValidAmount ||
     isSubmitting ||
     shouldShowWithdrawableSkeleton ||
@@ -2512,6 +2495,7 @@ function DepositWithdrawContent({
 
         {shouldUseNativeAmountKeypad ? (
           <PerpsDepositWithdrawAmountKeypad
+            disabled={!canEditAmount}
             onKeyPress={handleNativeAmountKeyPress}
             onBackspaceLongPress={handleNativeAmountBackspaceLongPress}
             ctaLabel={nativeAmountCtaLabel}
@@ -2645,6 +2629,7 @@ function DepositWithdrawContent({
 
         {shouldUseNativeAmountKeypad ? (
           <PerpsDepositWithdrawAmountKeypad
+            disabled={!canEditAmount}
             onKeyPress={handleNativeAmountKeyPress}
             onBackspaceLongPress={handleNativeAmountBackspaceLongPress}
             ctaLabel={nativeAmountCtaLabel}
@@ -2770,9 +2755,7 @@ function DepositWithdrawContent({
                 inputProps={{
                   ...nativeInputProps,
                   placeholder: '0',
-                  editable: shouldUseNativeAmountKeypad
-                    ? false
-                    : !isSubmitting && checkAccountSupport,
+                  editable: !shouldUseNativeAmountKeypad && canEditAmount,
                   onBlur: handleAmountBlur,
                   keyboardType: 'decimal-pad',
                   ...(isUsdInput && {
@@ -2831,9 +2814,7 @@ function DepositWithdrawContent({
                 inputProps={{
                   ...nativeInputProps,
                   placeholder: '0',
-                  editable: shouldUseNativeAmountKeypad
-                    ? false
-                    : !isSubmitting && checkAccountSupport,
+                  editable: !shouldUseNativeAmountKeypad && canEditAmount,
                   onBlur: handleAmountBlur,
                   keyboardType: 'decimal-pad',
                 }}
