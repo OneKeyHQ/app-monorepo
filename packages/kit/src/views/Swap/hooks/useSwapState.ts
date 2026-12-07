@@ -194,14 +194,21 @@ function useSwapWarningCheck() {
     }
   }, [swapFromAddressInfo, swapToAddressInfo]);
 
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const checkSwapWarningDeb = useCallback(
-    debounce((fromAddressInfo, toAddressInfo, allowNoConnect: boolean) => {
-      void checkSwapWarning(fromAddressInfo, toAddressInfo, {
-        allowNoConnectWallet: allowNoConnect,
-      });
-    }, 300),
-    [],
+  const checkSwapWarningDeb = useMemo(
+    () =>
+      debounce(
+        (
+          fromAddressInfo: ISwapCheckWarningDef['swapFromAddressInfo'],
+          toAddressInfo: ISwapCheckWarningDef['swapToAddressInfo'],
+          allowNoConnect: boolean,
+        ) => {
+          void checkSwapWarning(fromAddressInfo, toAddressInfo, {
+            allowNoConnectWallet: allowNoConnect,
+          });
+        },
+        300,
+      ),
+    [checkSwapWarning],
   );
 
   useEffect(() => {

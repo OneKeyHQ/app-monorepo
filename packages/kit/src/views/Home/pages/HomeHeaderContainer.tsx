@@ -45,13 +45,18 @@ export function useHomeHeaderLayout() {
 
   // Mirror WalletBanner's own render condition so the placeholder height
   // matches what the banner will actually display. WalletBanner returns null
-  // when there's no banner content (no banners and no Tron-resource card);
-  // otherwise the banner band is ~110pt and the header settles at 292pt.
+  // when there are no banners; otherwise the banner band is ~110pt and the
+  // header settles at 292pt.
   const [{ banners }] = useWalletTopBannersAtom();
-  const hasTronCard = Boolean(
-    vaultSettings?.hasResource && account?.id && network?.id,
+  const hasWalletBannerContent = banners.length > 0;
+  // Mirrors HomeOverviewContainer: the energy / bandwidth line under the total
+  // adds a row, so its header height is measured and cached apart.
+  const hasResourceSummary = Boolean(
+    vaultSettings?.hasResource &&
+    account?.id &&
+    network?.id &&
+    !network.isAllNetworks,
   );
-  const hasWalletBannerContent = banners.length > 0 || hasTronCard;
 
   const isWalletNotBackedUp = useMemo(() => {
     if (wallet && wallet.type === WALLET_TYPE_HD && !wallet.backuped) {
@@ -105,6 +110,9 @@ export function useHomeHeaderLayout() {
   let variant = isWalletNotBackedUp
     ? 'backup:plain'
     : `home:${shouldShowBanner ? 'banner' : homeBalanceState}`;
+  if (hasResourceSummary) {
+    variant = `${variant}:resource`;
+  }
   // Zero-balance Enable and Add Money share the description-and-button layout.
   // Keep that measurement when activation completes instead of resetting the header.
   if (

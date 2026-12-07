@@ -900,16 +900,18 @@ function computeSessionSpanHotspots(
     return spanStart < endTs && spanEnd > startTs;
   });
 
-  const buildSortedMarks = (prefix) =>
-    windowMarks
+  const buildSortedMarks = (prefix) => {
+    const matchingMarks = windowMarks
       .filter((m) => typeof m.name === 'string' && m.name.startsWith(prefix))
       .map((m) => ({
         t: m.t,
         name: m.name,
         duration: Number(m.detail?.duration ?? 0) || 0,
         detail: m.detail ?? null,
-      }))
-      .sort((a, b) => b.duration - a.duration);
+      }));
+    matchingMarks.sort((a, b) => b.duration - a.duration);
+    return matchingMarks;
+  };
 
   const bgcallMarks = buildSortedMarks('bgcall:');
   const jsblockMarks = buildSortedMarks('jsblock:');

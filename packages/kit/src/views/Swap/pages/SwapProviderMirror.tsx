@@ -1,7 +1,11 @@
 import { type PropsWithChildren, type RefObject, memo, useRef } from 'react';
 
 import type { IAccountSelectorSelectedAccount } from '@onekeyhq/kit-bg/src/dbs/simple/entity/SimpleDbEntityAccountSelector';
-import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import {
+  EJotaiContextStoreNames,
+  settingsAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { jotaiDefaultStore } from '@onekeyhq/kit-bg/src/states/jotai/utils/jotaiDefaultStore';
 import { isSwapSelectedTokensColdStartContextMatched } from '@onekeyhq/shared/src/utils/swapColdStartCacheSnapshotUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import {
@@ -149,6 +153,16 @@ export const SwapProviderMirror = memo(
         hasInitializedSelectedTokensRef.current = true;
       }
       if (initialSelectedTokensOnInit) {
+        if (storeName === EJotaiContextStoreNames.swapStockFunding) {
+          store.set(swapToAnotherAccountAddressAtom(), {
+            enabled: false,
+            showCustomRecipient: jotaiDefaultStore.get(settingsAtom.atom())
+              .swapEnableRecipientAddress,
+            address: undefined,
+            networkId: undefined,
+            accountInfo: undefined,
+          });
+        }
         const initialSwapType =
           getVisibleSwapTabSwitchType(initialSelectedTokensOnInit.swapType) ??
           ESwapTabSwitchType.SWAP;

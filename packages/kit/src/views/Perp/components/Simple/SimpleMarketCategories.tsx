@@ -121,7 +121,7 @@ function CategoryTab({
           <Animated.View
             style={[{ position: 'absolute', top: 0, left: 0 }, starStyle]}
           >
-            <Icon name="StarSolid" size="$5" color="$bgAccent" />
+            <Icon name="StarSolid" size="$5" color="$iconActive" />
           </Animated.View>
         </XStack>
       ) : (
@@ -149,8 +149,12 @@ export function SimpleMarketCategories({
   const scrollRef = useRef<IScrollViewRef>(null);
   const layouts = useRef(new Map<string, { x: number; width: number }>());
   const viewportWidth = useRef(0);
+  const initialTabAtStart = useRef<string | undefined>(selectedId);
   const lastReveal = useRef<{ tabId: string; x: number } | null>(null);
   const revealTab = useCallback((tabId: string, force = false) => {
+    // Late-arriving categories can move the initial tab without changing selection.
+    if (!force && tabId === initialTabAtStart.current) return;
+    initialTabAtStart.current = undefined;
     const layout = layouts.current.get(tabId);
     if (!layout || !viewportWidth.current || !scrollRef.current) return;
     const x = Math.max(
@@ -194,7 +198,7 @@ export function SimpleMarketCategories({
         revealSelected();
       }}
     >
-      <XStack gap="$3" py="$1" px="$5">
+      <XStack gap="$3" pt="$1" px="$5">
         {tabs.map((tab, index) => (
           <CategoryTab
             key={tab.tabId}

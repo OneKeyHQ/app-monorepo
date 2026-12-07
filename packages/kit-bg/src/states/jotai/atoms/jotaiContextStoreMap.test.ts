@@ -20,9 +20,9 @@ import {
   JOTAI_CONTEXT_STORE_REGISTRATION_LEASE_MS,
   JotaiContextStoreRegistrationRegistry,
   getJotaiContextTrackerMap,
-  useJotaiContextTrackerMap,
   jotaiContextStoreMapAtom,
   updateJotaiContextStoreRegistration,
+  useJotaiContextTrackerMap,
 } from './jotaiContextStoreMap';
 
 import type { IJotaiContextStoreMap } from './jotaiContextStoreMap';

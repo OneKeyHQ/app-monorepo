@@ -252,7 +252,7 @@ export const FavoriteButton = memo(
         variant="tertiary"
         size="small"
         iconProps={{
-          color: isFavorite ? '$bgAccent' : '$iconSubdued',
+          color: isFavorite ? '$iconActive' : '$iconSubdued',
           size: iconSize ?? (isMobile ? '$5' : '$3'),
         }}
         onPress={handleToggle}

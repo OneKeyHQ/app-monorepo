@@ -54,10 +54,12 @@ import {
   useSwapQuoteEventCompletedAtom,
   useSwapQuoteEventTotalCountAtom,
   useSwapQuoteListAtom,
+  useSwapRecipientAddressSetting,
   useSwapSelectFromTokenAtom,
   useSwapSelectToTokenAtom,
   useSwapSelectedTokenMultiplierStatusAtom,
   useSwapToAnotherAccountAddressAtom,
+  useSwapToAnotherAccountSwitch,
   useSwapToTokenAmountAtom,
   useSwapTypeSwitchAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
@@ -505,14 +507,10 @@ const SwapActionsState = ({
   const hasEverShownCostSavingsRef = useRef(false);
   const [swapProviderSupportReceiveAddress] =
     useSwapProviderSupportReceiveAddressAtom();
-  const [
-    {
-      swapEnableRecipientAddress,
-      swapIncognitoMode,
-      swapToAnotherAccountSwitchOn,
-    },
-    setSettings,
-  ] = useSettingsAtom();
+  const [{ swapIncognitoMode }, setSettings] = useSettingsAtom();
+  const [swapEnableRecipientAddress] = useSwapRecipientAddressSetting();
+  const [swapToAnotherAccountSwitchOn, setRecipientEnabled] =
+    useSwapToAnotherAccountSwitch();
   const isPrivacyModeActive =
     swapIncognitoMode && isSwapOrBridgeQuoteType(swapTypeSwitch);
   const localPrivacyRegion = usePrivacyRegionCheck(
@@ -1012,11 +1010,15 @@ const SwapActionsState = ({
         value,
       );
 
-      setSettings((settings) =>
-        settings.swapIncognitoMode === value
-          ? settings
-          : buildSwapIncognitoSettingsUpdate(settings, value),
-      );
+      setSettings((settings) => {
+        if (settings.swapIncognitoMode === value) return settings;
+        const update = buildSwapIncognitoSettingsUpdate(settings, value);
+        return {
+          ...update,
+          swapToAnotherAccountSwitchOn: settings.swapToAnotherAccountSwitchOn,
+        };
+      });
+      setRecipientEnabled(nextSettings.swapToAnotherAccountSwitchOn);
 
       cleanQuoteInterval();
       closeQuoteEvent(quoteActionLock.quoteRequestId);
@@ -1050,6 +1052,7 @@ const SwapActionsState = ({
       quoteAction,
       quoteActionLock.quoteRequestId,
       setSettings,
+      setRecipientEnabled,
       setSwapManualSelectQuoteProvider,
       setSwapQuoteEventTotalCount,
       setSwapQuoteList,

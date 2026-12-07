@@ -20,6 +20,20 @@ import { XMR_DECIMALS } from '@onekeyhq/shared/src/config/xmr';
 import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
 import { PERPS_NETWORK_ID } from '@onekeyhq/shared/src/consts/perp';
 import {
+  IMPL_BCH,
+  IMPL_BTC,
+  IMPL_DNX,
+  IMPL_DOGE,
+  IMPL_KASPA,
+  IMPL_LIGHTNING,
+  IMPL_LTC,
+  IMPL_NEURAI,
+  IMPL_NEXA,
+  IMPL_TBTC,
+  IMPL_XMR,
+  IMPL_ZCASH,
+} from '@onekeyhq/shared/src/engine/engineConsts';
+import {
   InvalidAddress,
   OneKeyError,
   OneKeyLocalError,
@@ -103,6 +117,8 @@ import {
 } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
 import type { IMarketTokenDetailData } from '@onekeyhq/shared/types/marketV2';
 import type { ESigningScheme } from '@onekeyhq/shared/types/message';
+import { DUST_SWEEP_THRESHOLDS } from '@onekeyhq/shared/types/swap/dustSweep';
+import type { IDustSweepThreshold } from '@onekeyhq/shared/types/swap/dustSweep';
 import type {
   ISwapProviderManager,
   ISwapServiceProvider,
@@ -139,6 +155,7 @@ import type {
   ISwapApproveAllowanceResponse,
   ISwapApproveTransaction,
   ISwapCheckSupportResponse,
+  ISwapInitParams,
   ISwapNativeTokenConfig,
   ISwapNetwork,
   ISwapNetworkBase,
@@ -163,6 +180,7 @@ import {
 import type { IFetchTokenDetailItem } from '@onekeyhq/shared/types/token';
 
 import {
+  dustSweepPreferencesAtom,
   filterSwapHistoryPendingList,
   inAppNotificationAtom,
   perpsDepositOrderAtom,
@@ -194,6 +212,11 @@ import {
   shouldShowSwapHistoryStatusToast,
   shouldUpdateSwapHistoryAfterTxState,
 } from './utils/swapHistoryStatusUtils';
+import {
+  getStockFundingTokenKey,
+  getStockFundingTokenValue,
+  selectStockFundingToken,
+} from './utils/swapStockFundingUtils';
 
 import type { IAllNetworkAccountInfo } from './ServiceAllNetwork/ServiceAllNetwork';
 
@@ -757,6 +780,27 @@ export default class ServiceSwap extends ServiceBase {
 
   constructor({ backgroundApi }: { backgroundApi: any }) {
     super({ backgroundApi });
+  }
+
+  private readonly dustSweepThresholdWrites = new Semaphore(1);
+
+  @backgroundMethod()
+  @toastIfError()
+  async setDustSweepThreshold(threshold: IDustSweepThreshold) {
+    if (!DUST_SWEEP_THRESHOLDS.includes(threshold)) {
+      throw new OneKeyLocalError('Invalid Dust Sweep threshold');
+    }
+    await this.dustSweepThresholdWrites.runExclusive(async () => {
+      const { jotaiInit } = await import('../states/jotai/jotaiInit');
+      await jotaiInit();
+      const { writeDustSweepThreshold } =
+        await import('./ServiceSwap/dustSweepThresholdStorage');
+      const environment = await travelModeManager.getRuntimeEnvironment();
+      await environment.commands.run(async () => {
+        await writeDustSweepThreshold(threshold);
+        await dustSweepPreferencesAtom.set({ ready: true, threshold });
+      });
+    });
   }
 
   // --------------------- fetch
@@ -2348,6 +2392,144 @@ export default class ServiceSwap extends ServiceBase {
     }
     return mergePrivateSendOrderDetailToSwapHistory({ item, orderDetail });
   }
+
+  @backgroundMethod()
+  async getStockFundingFromToken({
+    stockFunding,
+    toToken,
+  }: {
+    stockFunding: NonNullable<ISwapInitParams['stockFunding']>;
+    toToken: ISwapToken;
+  }): Promise<ISwapToken | undefined> {
+    if (
+      !stockFunding.indexedAccountId &&
+      !stockFunding.otherWalletTypeAccountId
+    ) {
+      return undefined;
+    }
+    const { tokens, stableTokenKeys } = await this.getStockFundingTokensMemo(
+      stockFunding.accountKey,
+      stockFunding.indexedAccountId,
+      stockFunding.otherWalletTypeAccountId,
+      toToken.networkId,
+    );
+    return selectStockFundingToken({
+      tokens,
+      stableTokenKeys,
+      targetNetworkId: toToken.networkId,
+      targetSymbol: toToken.symbol,
+    });
+  }
+
+  private getStockFundingTokensMemo = memoizee(
+    async (
+      _accountKey: string,
+      indexedAccountId: string | undefined,
+      otherWalletTypeAccountId: string | undefined,
+      targetNetworkId: string,
+    ): Promise<{ tokens: ISwapToken[]; stableTokenKeys?: Set<string> }> => {
+      const [swapNetworks, { networks }] = await Promise.all([
+        this.getCacheSwapSupportNetworks(),
+        this.backgroundApi.serviceNetwork.getAllNetworks({
+          excludeTestNetwork: true,
+          excludeCustomNetwork: true,
+          excludeAllNetworkItem: true,
+        }),
+      ]);
+      const mainnetIds = new Set(networks.map((network) => network.id));
+      const excludedImpls = new Set([
+        IMPL_BTC,
+        IMPL_TBTC,
+        IMPL_BCH,
+        IMPL_DOGE,
+        IMPL_LTC,
+        IMPL_KASPA,
+        IMPL_LIGHTNING,
+        IMPL_NEURAI,
+        IMPL_NEXA,
+        IMPL_ZCASH,
+        IMPL_XMR,
+        IMPL_DNX,
+      ]);
+      const { swapSupportAccounts } = await this.getSupportSwapAllAccounts({
+        indexedAccountId,
+        otherWalletTypeAccountId,
+        swapSupportNetworks: swapNetworks.filter(
+          (network) =>
+            network.networkId !== targetNetworkId &&
+            mainnetIds.has(network.networkId) &&
+            network.supportCrossChainSwap &&
+            !excludedImpls.has(
+              networkUtils.getNetworkImpl({ networkId: network.networkId }),
+            ),
+        ),
+      });
+      const results = await Promise.allSettled(
+        swapSupportAccounts
+          .filter((account) => !account.isTestnet && account.apiAddress)
+          .map(async (account) =>
+            this.fetchSwapTokens({
+              networkId: account.networkId,
+              accountId: account.accountId,
+              accountAddress: account.apiAddress,
+              accountNetworkId: account.networkId,
+              protocol: EProtocolOfExchange.SWAP,
+              onlyAccountTokens: true,
+              onlySwapTokens: true,
+              limit: 1000,
+              currency: USD_CURRENCY_ID,
+              isAllNetworkFetchAccountTokens: true,
+              isTokenListPrefetch: true,
+              tokenListPriority: 'background',
+              throwOnError: true,
+            }),
+          ),
+      );
+      const tokens = results
+        .flatMap((result) =>
+          result.status === 'fulfilled' ? result.value : [],
+        )
+        .filter(
+          (token) =>
+            !token.isNative &&
+            Boolean(token.contractAddress) &&
+            new BigNumber(token.balanceParsed ?? '0').gt(0) &&
+            getStockFundingTokenValue(token).gte(5),
+        );
+      const addressesByNetwork = new Map<string, Set<string>>();
+      for (const token of tokens) {
+        const addresses = addressesByNetwork.get(token.networkId) ?? new Set();
+        addresses.add(token.contractAddress);
+        addressesByNetwork.set(token.networkId, addresses);
+      }
+      try {
+        const stableCoins = await this.checkStableCoinsList({
+          list: Array.from(addressesByNetwork, ([networkId, addresses]) => ({
+            networkId,
+            contractAddressList: Array.from(addresses),
+          })),
+        });
+        return {
+          tokens,
+          stableTokenKeys: new Set(
+            stableCoins.flatMap((network) =>
+              network.results
+                .filter((result) => result.isStableCoin)
+                .map((result) =>
+                  getStockFundingTokenKey({
+                    networkId: network.networkId,
+                    contractAddress: result.contractAddress,
+                  }),
+                ),
+            ),
+          ),
+        };
+      } catch {
+        return { tokens };
+      }
+    },
+    { max: 20, maxAge: 60_000, promise: true },
+  );
 
   @backgroundMethod()
   async checkStableCoinsList({

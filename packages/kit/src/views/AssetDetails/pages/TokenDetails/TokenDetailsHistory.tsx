@@ -105,11 +105,8 @@ function TokenDetailsHistoryContent({
     [historyCacheKey],
   );
 
-  const [historyInit, setHistoryInit] = useState(cachedHistory !== undefined);
-
-  useEffect(() => {
-    setHistoryInit(cachedHistory !== undefined);
-  }, [cachedHistory]);
+  const [completedHistoryCacheKey, setCompletedHistoryCacheKey] =
+    useState<string>();
 
   /**
    * since some tokens are slow to load history,
@@ -191,7 +188,7 @@ function TokenDetailsHistoryContent({
         return r.txs ?? [];
       } finally {
         if (isCurrentRequest()) {
-          setHistoryInit(true);
+          setCompletedHistoryCacheKey(historyCacheKey);
         }
       }
     },
@@ -262,9 +259,8 @@ function TokenDetailsHistoryContent({
   // filters / currency), which must drop the frozen baseline.
   const { displayedHistoryData: displayedHistory, onAwayFromTopChange } =
     useFrozenTopHistoryData(resolvedHistory, frozenTopEnabled, historyCacheKey);
-  // Derive initialized synchronously to avoid one-frame flash of empty history
-  // when historyCacheKey changes and cachedHistory becomes undefined
-  const effectiveInit = historyInit || cachedHistory !== undefined;
+  const effectiveInit =
+    completedHistoryCacheKey === historyCacheKey || cachedHistory !== undefined;
   const historyKeyRef = useRef(historyCacheKey);
   historyKeyRef.current = historyCacheKey;
   const actionFocusRef = useRef({ focusParam, isRouteFocused });
