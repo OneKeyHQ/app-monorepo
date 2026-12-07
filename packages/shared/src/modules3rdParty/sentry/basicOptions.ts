@@ -185,6 +185,38 @@ export const sanitizeSensitiveNavigationBreadcrumb = <
   };
 };
 
+// A token selector's lookup by contract address sends 32-byte hex as the
+// contract address of this request, and such text may be a private key.
+const TOKEN_DETAIL_REQUEST_PATH = '/swap/v1/token/detail';
+const HEX_64_CONTRACT_ADDRESS_PARAM =
+  /((?:^|[?&])contractAddress=)(?:0x)?[0-9a-f]{64}(?=[&#]|$)/giu;
+
+export const sanitizeSensitiveHttpBreadcrumb = <
+  T extends { category?: string; data?: Record<string, unknown> },
+>(
+  breadcrumb: T,
+): T => {
+  const { data } = breadcrumb;
+  if (
+    typeof data?.url !== 'string' ||
+    !data.url.includes(TOKEN_DETAIL_REQUEST_PATH)
+  ) {
+    return breadcrumb;
+  }
+  // The query is part of the URL, or a field of its own beside it.
+  return {
+    ...breadcrumb,
+    data: Object.fromEntries(
+      Object.entries(data).map(([key, value]) => [
+        key,
+        typeof value === 'string'
+          ? value.replace(HEX_64_CONTRACT_ADDRESS_PARAM, '$1****')
+          : value,
+      ]),
+    ),
+  };
+};
+
 export type ISentrySanitizationErrorHandler = (
   errorMessage: string,
   stacktrace?: ISentrySanitizableStacktrace,
@@ -406,6 +438,8 @@ export const buildBasicOptions = ({
     tracesSampleRate: 0,
     profilesSampleRate: 0,
     beforeSend: (event, hint) => sanitizeSentryEvent(event, onError, hint),
+    beforeBreadcrumb: (breadcrumb) =>
+      sanitizeSensitiveHttpBreadcrumb(breadcrumb),
   }) satisfies BrowserOptions;
 
 type ISentryTransportBuilder = Pick<
