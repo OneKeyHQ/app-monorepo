@@ -377,8 +377,6 @@ describe('buildPortfolioPayload', () => {
   test.each([
     ['123456789012345', '123456789012345'],
     ['1234567890123456', '123456789012345'],
-    ['币币币币A币', '币币币币A'],
-    ['ABC😀DEF😀GHI', 'ABC😀DEF😀G'],
   ])(
     'truncates token symbol %s to the firmware 15-byte limit',
     (symbol, expected) => {
@@ -401,8 +399,66 @@ describe('buildPortfolioPayload', () => {
       expect(
         Buffer.byteLength(payload.tokens[0].symbol, 'utf8'),
       ).toBeLessThanOrEqual(15);
+      expect(token.symbol).toBe(symbol);
     },
   );
+
+  test.each([
+    ['CJK', '币安人生'],
+    ['mixed CJK', '币币币币A币'],
+    ['mixed emoji', 'ABC😀DEF😀GHI'],
+    ['trailing emoji', 'Token😀'],
+    ['full-width', 'ＢＴＣ'],
+    ['control character', '\u0007BTC'],
+  ])(
+    'sends unknown for %s token symbol outside the wallet-label character set',
+    (_label, symbol) => {
+      const token = buildToken({ $key: 'token', symbol });
+      const payload = buildPortfolioPayload({
+        account: { label: 'Account #1', addressMasked: '0x12...ab' },
+        aggregateTokenMap: {},
+        currencyMap,
+        displayCurrency: { id: 'usd', symbol: '$' },
+        totalFiat: '1',
+        totalTokenCount: 1,
+        timestamp: 1_780_900_000,
+        tokenMap: {
+          token: buildFiat({ fiatValue: '1' }),
+        },
+        tokens: [token],
+      });
+
+      expect(payload.tokens[0].symbol).toBe('unknown');
+      expect(token.symbol).toBe(symbol);
+    },
+  );
+
+  test('sends unknown when aggregate token commonSymbol is outside printable ASCII', () => {
+    const token = buildToken({
+      $key: 'agg-token',
+      commonSymbol: '币安人生',
+      isAggregateToken: true,
+      name: '币安人生',
+      symbol: 'CNTOKEN',
+    });
+    const payload = buildPortfolioPayload({
+      account: { label: 'Account #1', addressMasked: '0x12...ab' },
+      aggregateTokenMap: {
+        'agg-token': buildFiat({ fiatValue: '1' }),
+      },
+      currencyMap,
+      displayCurrency: { id: 'usd', symbol: '$' },
+      totalFiat: '1',
+      totalTokenCount: 1,
+      timestamp: 1_780_900_000,
+      tokenMap: {},
+      tokens: [token],
+    });
+
+    expect(payload.tokens[0].symbol).toBe('unknown');
+    expect(payload.tokens[0].name).toBe('unknown');
+    expect(token.commonSymbol).toBe('币安人生');
+  });
 
   test('excludes advertising and zero-fiat tokens before selecting the hardware top five', () => {
     const advertising = buildToken({

@@ -106,10 +106,10 @@ const PORTFOLIO_TOKEN_LIMIT = 5;
 const PORTFOLIO_TOKEN_SYMBOL_MAX_BYTES = 15;
 // Firmware uses char name[48], reserving one byte for the trailing null.
 const PORTFOLIO_TOKEN_NAME_MAX_BYTES = 47;
-// Token names follow the same character set as Pro 2 wallet labels: printable
-// ASCII only. Firmware has no glyphs for anything else, so an unsupported name
-// is sent as this placeholder instead of a corrupted string.
-const PORTFOLIO_TOKEN_NAME_FALLBACK = 'unknown';
+// Token names and symbols follow the same character set as Pro 2 wallet labels:
+// printable ASCII only. Firmware has no glyphs for anything else, so an
+// unsupported value is sent as this placeholder instead of a corrupted string.
+const PORTFOLIO_TOKEN_TEXT_FALLBACK = 'unknown';
 // Firmware uses char account_label[48], reserving one byte for the trailing null.
 const PORTFOLIO_ACCOUNT_LABEL_MAX_BYTES = 47;
 // Token symbols must not carry contact details, URLs, or advertising copy.
@@ -175,24 +175,39 @@ function truncatePortfolioTokenText(
 }
 
 /**
- * The firmware can only render printable ASCII in a token name, the same
- * character set it accepts for a wallet label. Names outside it (CJK, emoji,
- * typographic punctuation) are sent as `unknown` so the device never renders
- * replacement glyphs; the length limit still applies to the accepted names.
+ * The firmware can only render printable ASCII in token text fields (name and
+ * symbol), the same character set it accepts for a wallet label. Values outside
+ * it (CJK, emoji, typographic punctuation) are sent as `unknown` so the device
+ * never renders replacement glyphs; the length limit still applies to accepted
+ * values.
  */
-function normalizePortfolioTokenName(value: string | null | undefined): string {
+function normalizePortfolioTokenText(
+  value: string | null | undefined,
+  maxBytes: number,
+  suffix = '',
+): string {
   if (typeof value !== 'string') {
-    return PORTFOLIO_TOKEN_NAME_FALLBACK;
+    return PORTFOLIO_TOKEN_TEXT_FALLBACK;
   }
   const trimmed = value.trim();
   if (!trimmed || !isPrintableASCIIString(trimmed)) {
-    return PORTFOLIO_TOKEN_NAME_FALLBACK;
+    return PORTFOLIO_TOKEN_TEXT_FALLBACK;
   }
-  return truncatePortfolioTokenText(
-    trimmed,
+  return truncatePortfolioTokenText(trimmed, maxBytes, suffix);
+}
+
+function normalizePortfolioTokenName(value: string | null | undefined): string {
+  return normalizePortfolioTokenText(
+    value,
     PORTFOLIO_TOKEN_NAME_MAX_BYTES,
     '...',
   );
+}
+
+function normalizePortfolioTokenSymbol(
+  value: string | null | undefined,
+): string {
+  return normalizePortfolioTokenText(value, PORTFOLIO_TOKEN_SYMBOL_MAX_BYTES);
 }
 
 function isPortfolioTokenSymbolEligible(value: string): boolean {
@@ -512,10 +527,7 @@ export function buildPortfolioPayload({
     const isAllNetworks = Boolean(token.isAggregateToken);
     const isNative = isAllNetworks ? false : Boolean(token.isNative);
     const networkId = isAllNetworks ? '' : (token.networkId ?? '');
-    const symbol = truncatePortfolioTokenText(
-      sourceSymbol,
-      PORTFOLIO_TOKEN_SYMBOL_MAX_BYTES,
-    );
+    const symbol = normalizePortfolioTokenSymbol(sourceSymbol);
     const contractAddress = getPortfolioTokenContractAddress({
       isAllNetworks,
       isNative,
