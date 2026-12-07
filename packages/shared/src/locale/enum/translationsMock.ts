@@ -2,6 +2,10 @@ export enum ETranslationsMock {
   mock_do_not_delete_this_key = 'mock',
 
   // ----------------------------------------------
+  // The new confirm page, behind its dev setting until translated.
+  batch_psbt_sign_transactions__title = 'Sign {count, plural, one {# transaction} other {# transactions}}',
+
+  // ----------------------------------------------
   v4_migration_input_v4_password = 'Enter v4 password',
   v4_migration_input_v4_password_desc = 'Your v5 password has been changed, please enter your v4 password to continue',
   // ----------------------------------------------

@@ -21,8 +21,10 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import useDappApproveAction from '@onekeyhq/kit/src/hooks/useDappApproveAction';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import { useScopedAcknowledgement } from '@onekeyhq/kit/src/hooks/useScopedAcknowledgement';
 import {
   useBatchTxSignAtom,
+  useDevSettingsPersistAtom,
   useSettingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { BTC_TX_PLACEHOLDER_VSIZE } from '@onekeyhq/shared/src/consts/chainConsts';
@@ -63,8 +65,15 @@ import {
   SecurityCheckCard,
   buildSecurityCheckModel,
 } from '../../components/SecurityCheckCard';
+import {
+  getSignatureConfirmSiteHost,
+  getSignatureConfirmSiteState,
+} from '../../components/SignatureConfirmPage/SignatureConfirmHeaderTitle';
+import { useSignGuardFooter } from '../../components/SignatureConfirmPage/SignGuardFooter';
+import { useSignGuardVerdict } from '../../components/SignatureConfirmPage/useSignGuardVerdict';
 import { SignatureConfirmTestIDs } from '../../testIDs';
 
+import { BatchTxConfirmNewLayout } from './BatchTxConfirmNewLayout';
 import { BatchSigningProgress, SummaryRow, TransactionRow } from './components';
 import {
   MINUS_SIGN,
@@ -98,6 +107,8 @@ function BatchTxConfirm() {
 
   const {
     urlSecurityInfo,
+    isRiskCheckFailed,
+    riskDetail,
     showContinueOperate,
     continueOperate,
     setContinueOperate,
@@ -138,7 +149,6 @@ function BatchTxConfirm() {
   // underneath cannot protect them — a High verdict landing after the
   // dialog opened must still block at confirm time.
   const isSignExitBlockedRef = useRef(isSignExitBlocked);
-  isSignExitBlockedRef.current = isSignExitBlocked;
 
   const [settings] = useSettingsPersistAtom();
   const [atomProgress] = useBatchTxSignAtom();
@@ -303,6 +313,41 @@ function BatchTxConfirm() {
 
   const isSigningNow = batch?.status === EBatchTxSignStatus.Signing;
   const isComplete = batch?.status === EBatchTxSignStatus.Complete;
+
+  // The new confirm page (T2.10): SignGuard's check rides the one button, and what it found grows into a card over it;
+  // a finding that asks for a tick holds every way out that signs or hands back, as the risk checkbox does today.
+  const [devSettings] = useDevSettingsPersistAtom();
+  const isNewLayout = Boolean(
+    devSettings.enabled && devSettings.settings?.newConfirmLayout,
+  );
+  const siteHost = getSignatureConfirmSiteHost({
+    sourceInfo,
+    origin: sourceInfo?.origin,
+  });
+  const signGuardRequestKey = String(sourceInfo?.id ?? batchId);
+  const signGuardVerdict = useSignGuardVerdict({
+    isEnabled: isNewLayout && Boolean(batch),
+    requestKey: signGuardRequestKey,
+    model: securityCheckModel,
+    host: siteHost,
+    siteDetail: riskDetail,
+    isSiteCheckFailed: isRiskCheckFailed,
+  });
+  const guard = useSignGuardFooter({
+    verdict: signGuardVerdict,
+    isPending: Boolean(securityCheckModel.isPending),
+    isLoading: !batch,
+    requestKey: signGuardRequestKey,
+    isInFront: true,
+  });
+  const { isAccepted: isGuardTicked, setAccepted: setGuardTicked } =
+    useScopedAcknowledgement(guard.key);
+  const isGuardBlocked =
+    guard.isChecking ||
+    guard.isWaiting ||
+    (guard.isTickNeeded && !isGuardTicked);
+  const isExitBlocked = isNewLayout ? isGuardBlocked : isSignExitBlocked;
+  isSignExitBlockedRef.current = isExitBlocked;
   // Hardware shows per-item progress; software authorizes once and signs the
   // remaining queue in the background while staying on the overview screen.
   const showHwProgressStage = isHw && isSigningNow;
@@ -822,6 +867,55 @@ function BatchTxConfirm() {
           </Stack>
         </Page.Body>
       </Page>
+    );
+  }
+
+  if (isNewLayout) {
+    return (
+      <BatchTxConfirmNewLayout
+        accountId={accountId}
+        networkId={networkId}
+        network={network}
+        symbol={symbol}
+        decimals={decimals}
+        nativePrice={nativePrice}
+        siteHost={siteHost}
+        siteState={
+          signGuardVerdict
+            ? getSignatureConfirmSiteState({
+                origin: sourceInfo?.origin,
+                urlSecurityInfo,
+              })
+            : 'none'
+        }
+        isSiteRequest={Boolean(sourceInfo?.origin)}
+        items={items}
+        totalCount={totalCount}
+        remainingCount={remainingCount}
+        hasSignedAny={hasSignedAny}
+        isHw={isHw}
+        isSigningNow={isSigningNow}
+        isComplete={isComplete}
+        currentIndex={batch.currentIndex}
+        totalOutgoing={totalOutgoingSatoshi}
+        totalFee={totalFeeSatoshi}
+        formatAmount={formatAmount}
+        formatOutgoingAmount={formatOutgoingAmount}
+        formatFiat={formatFiat}
+        guard={guard}
+        isTicked={isGuardTicked}
+        onTick={setGuardTicked}
+        isExitBlocked={isExitBlocked}
+        isDoneLoading={isDoneLoading}
+        confirmSheetScrollProps={confirmSheetScrollProps}
+        onPageClose={handlePageClose}
+        onRowPress={(item) => void handleRowPress(item)}
+        // One tap signs them all: the button says how many, so no dialog asks again (T2.10).
+        onSignAll={startSigning}
+        onRejectAll={handleRejectAll}
+        onCancelRequest={handleCancelRequest}
+        onDone={(closePageStack) => void handleDone(closePageStack)}
+      />
     );
   }
 

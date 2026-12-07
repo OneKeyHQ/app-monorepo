@@ -216,6 +216,8 @@ type IProps = {
   renderFromNote?: () => ReactNode;
   // A tap on an approval's amount opens its choices in place (T4.1), or in the desktop modal under the amount.
   onEditApproval?: (anchor: TamaguiElement | null) => void;
+  // Rows of the page's own, after the request's under a line of their own: a batch's transactions (T2.10).
+  renderGroup?: () => ReactNode;
 };
 
 const ADDRESS_PATTERN = /^0x[\da-f]{40}$/i;
@@ -420,6 +422,7 @@ function SignatureConfirmPageBody(props: IProps) {
     renderNetworkNote,
     renderFromNote,
     onEditApproval,
+    renderGroup,
   } = props;
   const intl = useIntl();
   const isWide = useIsConfirmWide();
@@ -1247,6 +1250,11 @@ function SignatureConfirmPageBody(props: IProps) {
           {rows}
         </YStack>
         {recipientsBlock}
+        {model && renderGroup ? (
+          <YStack {...groupLine} mt="$1" pt={rowsPt}>
+            {renderGroup()}
+          </YStack>
+        ) : null}
         {more}
       </YStack>
     </SignatureConfirmLabelColumn>
