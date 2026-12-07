@@ -21,17 +21,23 @@ jest.mock('@onekeyhq/shared/src/locale/getDefaultLocale', () => ({
   getDefaultLocale: () => 'zh-CN',
 }));
 
-jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
-  ...jest.requireActual('@onekeyhq/shared/src/platformEnv'),
-  __esModule: true,
-  default: {
-    ...jest.requireActual('@onekeyhq/shared/src/platformEnv').default,
-    appPlatform: 'web',
-    appChannel: undefined,
-    version: '6.9.0',
-    buildNumber: '2026120704',
-  },
-}));
+jest.mock('@onekeyhq/shared/src/platformEnv', () => {
+  type IPlatformEnvModule = typeof import('@onekeyhq/shared/src/platformEnv');
+  const actual = jest.requireActual<IPlatformEnvModule>(
+    '@onekeyhq/shared/src/platformEnv',
+  );
+  return {
+    ...actual,
+    __esModule: true,
+    default: {
+      ...actual.default,
+      appPlatform: 'web',
+      appChannel: undefined,
+      version: '6.9.0',
+      buildNumber: '2026120704',
+    },
+  };
+});
 
 const local = new URL('http://127.0.0.1:3003/keyless-deletion');
 const testSite = new URL('https://app.onekeytest.com/keyless-deletion');
