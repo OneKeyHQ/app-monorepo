@@ -182,7 +182,7 @@ test('EIP-712 diagnostics require developer mode before accessing hardware', asy
   await expect(
     createService().testHardwareEip712({
       connectId: 'test-device',
-      preset: 'pro_oversized_string_v4',
+      preset: 'oversized_string_v4',
     }),
   ).rejects.toThrow('Developer mode is required.');
 });

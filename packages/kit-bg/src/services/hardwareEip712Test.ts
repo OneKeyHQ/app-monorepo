@@ -1,6 +1,5 @@
 import {
   TypedDataUtils,
-  recoverTypedSignature,
   recoverTypedSignature_v4 as recoverTypedSignatureV4,
 } from 'eth-sig-util';
 
@@ -21,177 +20,89 @@ import type { TypedMessage } from 'eth-sig-util';
 
 const TEST_PATH = "m/44'/60'/0'/0/0";
 const TEST_CHAIN_ID = 1;
+const DOMAIN_FIELDS = [
+  { name: 'name', type: 'string' },
+  { name: 'version', type: 'string' },
+  { name: 'chainId', type: 'uint256' },
+];
 
 export type IHardwareEip712TestPreset =
-  | 'pro_oversized_string_v4'
-  | 'pro_oversized_bytes_v4'
-  | 'normal_v4'
-  | 'pro_oversized_string_v3'
-  | 'domain_only_oversized_v4';
+  | 'oversized_string_v4'
+  | 'oversized_bytes_v4'
+  | 'normal_v4';
 
 export interface IHardwareEip712TestParams {
   connectId: string;
   preset: IHardwareEip712TestPreset;
-  omitHashes?: boolean;
 }
 
-const VALID_PRESETS = new Set<IHardwareEip712TestPreset>([
-  'pro_oversized_string_v4',
-  'pro_oversized_bytes_v4',
-  'normal_v4',
-  'pro_oversized_string_v3',
-  'domain_only_oversized_v4',
-]);
-
-function buildOversizedSpotTermsText(): string {
-  const header =
-    'OneKey Dev EIP-712 Test (OK-66706) — Extended Spot Terms verification payload (超过1536字节测试). ';
-  const chunk =
-    'By signing this typed message you verify that OneKey Pro routes dynamic values over 1536 bytes to typed-hash signing and produces a recoverable signature. ';
-  let text = header;
-  while (Buffer.byteLength(text, 'utf8') <= 2048) {
-    text += chunk;
-  }
-  return text;
-}
-
-export function buildHardwareEip712TestCase(
-  preset: IHardwareEip712TestPreset,
-): {
-  metamaskV4Compat: boolean;
+function buildTestCase(preset: IHardwareEip712TestPreset): {
   maxFieldBytes: number;
   data: EthereumSignTypedDataMessage<EthereumSignTypedDataTypes>;
 } {
-  switch (preset) {
-    case 'pro_oversized_string_v4':
-    case 'pro_oversized_string_v3': {
-      const terms = buildOversizedSpotTermsText();
-      return {
-        metamaskV4Compat: preset === 'pro_oversized_string_v4',
-        maxFieldBytes: Buffer.byteLength(terms, 'utf8'),
-        data: {
-          types: {
-            EIP712Domain: [
-              { name: 'name', type: 'string' },
-              { name: 'version', type: 'string' },
-              { name: 'chainId', type: 'uint256' },
-            ],
-            SpotTerms: [
-              { name: 'account', type: 'address' },
-              { name: 'terms', type: 'string' },
-              { name: 'nonce', type: 'uint256' },
-            ],
-          },
-          primaryType: 'SpotTerms',
-          domain: {
-            name: 'Extended Spot Terms Dev Test',
-            version: '1',
-            chainId: TEST_CHAIN_ID,
-          },
-          message: {
-            account: '0x000000000000000000000000000000000000dEaD',
-            terms,
-            nonce: 66_706,
-          },
-        } as EthereumSignTypedDataMessage<EthereumSignTypedDataTypes>,
-      };
-    }
-
-    case 'pro_oversized_bytes_v4': {
-      const byteLength = 2048;
-      const payloadHex = `0x${'ab'.repeat(byteLength)}`;
-      return {
-        metamaskV4Compat: true,
-        maxFieldBytes: byteLength,
-        data: {
-          types: {
-            EIP712Domain: [
-              { name: 'name', type: 'string' },
-              { name: 'version', type: 'string' },
-              { name: 'chainId', type: 'uint256' },
-            ],
-            BlobEntry: [{ name: 'payload', type: 'bytes' }],
-            BlobBatch: [{ name: 'entries', type: 'BlobEntry[]' }],
-          },
-          primaryType: 'BlobBatch',
-          domain: {
-            name: 'OneKey EIP-712 Bytes Dev Test',
-            version: '1',
-            chainId: TEST_CHAIN_ID,
-          },
-          message: {
-            entries: [{ payload: payloadHex }],
-          },
-        } as EthereumSignTypedDataMessage<EthereumSignTypedDataTypes>,
-      };
-    }
-
-    case 'normal_v4': {
-      const terms = 'OneKey Dev EIP-712 normal-length structured signing test.';
-      return {
-        metamaskV4Compat: true,
-        maxFieldBytes: Buffer.byteLength(terms, 'utf8'),
-        data: {
-          types: {
-            EIP712Domain: [
-              { name: 'name', type: 'string' },
-              { name: 'version', type: 'string' },
-              { name: 'chainId', type: 'uint256' },
-            ],
-            SpotTerms: [
-              { name: 'account', type: 'address' },
-              { name: 'terms', type: 'string' },
-              { name: 'nonce', type: 'uint256' },
-            ],
-          },
-          primaryType: 'SpotTerms',
-          domain: {
-            name: 'OneKey EIP-712 Normal Test',
-            version: '1',
-            chainId: TEST_CHAIN_ID,
-          },
-          message: {
-            account: '0x000000000000000000000000000000000000dEaD',
-            terms,
-            nonce: 1,
-          },
-        } as EthereumSignTypedDataMessage<EthereumSignTypedDataTypes>,
-      };
-    }
-
-    case 'domain_only_oversized_v4': {
-      const domainName = buildOversizedSpotTermsText();
-      return {
-        metamaskV4Compat: true,
-        maxFieldBytes: Buffer.byteLength(domainName, 'utf8'),
-        data: {
-          types: {
-            EIP712Domain: [
-              { name: 'name', type: 'string' },
-              { name: 'version', type: 'string' },
-              { name: 'chainId', type: 'uint256' },
-            ],
-          },
-          primaryType: 'EIP712Domain',
-          domain: {
-            name: domainName,
-            version: '1',
-            chainId: TEST_CHAIN_ID,
-          },
-          message: {},
-        } as EthereumSignTypedDataMessage<EthereumSignTypedDataTypes>,
-      };
-    }
-
-    default:
-      throw new OneKeyLocalError('Unsupported EIP-712 test preset.');
+  if (preset === 'oversized_bytes_v4') {
+    return {
+      maxFieldBytes: 2048,
+      data: {
+        types: {
+          EIP712Domain: DOMAIN_FIELDS,
+          BlobEntry: [{ name: 'payload', type: 'bytes' }],
+          BlobBatch: [{ name: 'entries', type: 'BlobEntry[]' }],
+        },
+        primaryType: 'BlobBatch',
+        domain: {
+          name: 'OneKey EIP-712 Dev Test',
+          version: '1',
+          chainId: TEST_CHAIN_ID,
+        },
+        message: { entries: [{ payload: `0x${'ab'.repeat(2048)}` }] },
+      } as EthereumSignTypedDataMessage<EthereumSignTypedDataTypes>,
+    };
   }
+
+  const terms =
+    preset === 'oversized_string_v4'
+      ? `OneKey Dev EIP-712 Test (OK-66706) 超过1536字节测试: ${'OneKey Pro oversized EIP-712 spot-terms payload. '.repeat(45)}`
+      : 'OneKey Dev EIP-712 normal-length structured signing test.';
+
+  return {
+    maxFieldBytes: Buffer.byteLength(terms, 'utf8'),
+    data: {
+      types: {
+        EIP712Domain: DOMAIN_FIELDS,
+        SpotTerms: [
+          { name: 'account', type: 'address' },
+          { name: 'terms', type: 'string' },
+          { name: 'nonce', type: 'uint256' },
+        ],
+      },
+      primaryType: 'SpotTerms',
+      domain: {
+        name: 'OneKey EIP-712 Dev Test',
+        version: '1',
+        chainId: TEST_CHAIN_ID,
+      },
+      message: {
+        account: '0x000000000000000000000000000000000000dEaD',
+        terms,
+        nonce: preset === 'oversized_string_v4' ? 66_706 : 1,
+      },
+    } as EthereumSignTypedDataMessage<EthereumSignTypedDataTypes>,
+  };
 }
 
-export function computeEip712Hashes(
-  data: EthereumSignTypedDataMessage<EthereumSignTypedDataTypes>,
-  useV4: boolean,
-): { domainHash: string; messageHash?: string } {
+export async function testHardwareEip712(
+  backgroundApi: IBackgroundApi,
+  { connectId: selectedConnectId, preset }: IHardwareEip712TestParams,
+) {
+  if (
+    !selectedConnectId ||
+    !['oversized_string_v4', 'oversized_bytes_v4', 'normal_v4'].includes(preset)
+  ) {
+    throw new OneKeyLocalError('Select a device and a valid EIP-712 preset.');
+  }
+
+  const { maxFieldBytes, data } = buildTestCase(preset);
   const sanitized = TypedDataUtils.sanitizeData(
     data as unknown as TypedMessage<any>,
   );
@@ -199,50 +110,14 @@ export function computeEip712Hashes(
     'EIP712Domain',
     sanitized.domain,
     sanitized.types,
-    useV4,
+    true,
   ).toString('hex');
-  if (sanitized.primaryType === 'EIP712Domain') {
-    return { domainHash };
-  }
   const messageHash = TypedDataUtils.hashStruct(
     sanitized.primaryType as string,
     sanitized.message,
     sanitized.types,
-    useV4,
+    true,
   ).toString('hex');
-  return { domainHash, messageHash };
-}
-
-export function recoverEip712SignerAddress(
-  data: EthereumSignTypedDataMessage<EthereumSignTypedDataTypes>,
-  signature: string,
-  useV4: boolean,
-): string {
-  const sig = hexUtils.addHexPrefix(signature);
-  const recover = useV4 ? recoverTypedSignatureV4 : recoverTypedSignature;
-  return recover({
-    data: data as unknown as TypedMessage<any>,
-    sig,
-  });
-}
-
-export async function testHardwareEip712(
-  backgroundApi: IBackgroundApi,
-  {
-    connectId: selectedConnectId,
-    preset,
-    omitHashes = false,
-  }: IHardwareEip712TestParams,
-) {
-  if (!selectedConnectId || !VALID_PRESETS.has(preset)) {
-    throw new OneKeyLocalError('Select a device and a valid EIP-712 preset.');
-  }
-  const { metamaskV4Compat, maxFieldBytes, data } =
-    buildHardwareEip712TestCase(preset);
-  const { domainHash, messageHash } = computeEip712Hashes(
-    data,
-    metamaskV4Compat,
-  );
 
   const hardware = backgroundApi.serviceHardware;
   const dbDevice = await localDb.getDeviceByQuery({
@@ -297,34 +172,26 @@ export async function testHardwareEip712(
         const signResult = await convertDeviceResponse(() =>
           sdk.evmSignTypedData(connectId, session.deviceId, {
             path: TEST_PATH,
-            metamaskV4Compat,
+            metamaskV4Compat: true,
             data,
-            ...(omitHashes
-              ? {}
-              : {
-                  domainHash,
-                  ...(messageHash ? { messageHash } : {}),
-                }),
+            domainHash,
+            messageHash,
             chainId: TEST_CHAIN_ID,
             useEmptyPassphrase: true,
           }),
         );
         assertActive();
-        const durationMs = Date.now() - startedAt;
 
-        const signature = hexUtils.addHexPrefix(signResult.signature || '');
-        const recoveredAddress = recoverEip712SignerAddress(
-          data,
-          signature,
-          metamaskV4Compat,
-        );
+        const recoveredAddress = recoverTypedSignatureV4({
+          data: data as unknown as TypedMessage<any>,
+          sig: hexUtils.addHexPrefix(signResult.signature || ''),
+        });
         const expectedAddress = addressResp.address;
-        const signedAddress = signResult.address;
         const signatureVerified =
           recoveredAddress.toLowerCase() === expectedAddress.toLowerCase() &&
-          (!signedAddress ||
-            recoveredAddress.toLowerCase() === signedAddress.toLowerCase());
-
+          (!signResult.address ||
+            recoveredAddress.toLowerCase() ===
+              signResult.address.toLowerCase());
         const { firmwareVersion } = await deviceUtils.getDeviceVersion({
           device: undefined,
           features,
@@ -334,17 +201,13 @@ export async function testHardwareEip712(
           preset,
           deviceType: await deviceUtils.getDeviceTypeFromFeatures({ features }),
           firmwareVersion,
-          path: TEST_PATH,
-          metamaskV4Compat,
-          omitHashes,
           maxFieldBytes,
           domainHash: `0x${domainHash}`,
-          messageHash: messageHash ? `0x${messageHash}` : undefined,
+          messageHash: `0x${messageHash}`,
           expectedAddress,
-          signedAddress,
           recoveredAddress,
           signatureVerified,
-          durationMs,
+          durationMs: Date.now() - startedAt,
         };
       } finally {
         if (sessionAcquired) {
