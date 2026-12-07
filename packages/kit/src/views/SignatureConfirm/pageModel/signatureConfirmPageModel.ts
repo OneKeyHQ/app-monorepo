@@ -948,8 +948,6 @@ export function buildSignatureConfirmPageModel(
   };
 }
 
-// An approval of an unlimited amount outright, whose line says Unlimited; one that raises an allowance by an unlimited
-// amount says +Unlimited instead.
 // What a page of several transactions has once for them all, in the order one page has it: the network, the fee of them
 // all, the rent and the account; MEV protection and Data › (its page lists every transaction's data).
 const PAGE_WIDE_ROW_KINDS: ISignatureConfirmPageRow['kind'][] = [
@@ -965,24 +963,48 @@ function isPageWideRow(row: ISignatureConfirmPageRow) {
   return PAGE_WIDE_ROW_KINDS.includes(row.kind);
 }
 
-// The page-wide rows of them all, each once, in their order.
+// The page-wide rows of them all, each once, in their order. Rent is the exception that adds up: each transaction pays
+// for the account it opens, so the page says what they pay in all, as its fee does.
 function takePageWide(rows: ISignatureConfirmPageRow[]) {
+  const taken: ISignatureConfirmPageRow[] = [];
   const seen = new Set<string>();
-  return rows
-    .filter((row) => {
+  for (const row of rows.filter(isPageWideRow)) {
+    if (row.kind === 'rent') {
+      const index = taken.findIndex(
+        (other) => other.kind === 'rent' && other.symbol === row.symbol,
+      );
+      const other = taken[index];
+      if (other?.kind === 'rent') {
+        taken[index] = {
+          ...other,
+          amount: new BigNumber(other.amount).plus(row.amount).toFixed(),
+        };
+      } else {
+        taken.push(row);
+      }
+    } else {
       const key =
         row.kind === 'network' ? `network:${row.networkId}` : row.kind;
-      if (!isPageWideRow(row) || seen.has(key)) {
-        return false;
+      if (!seen.has(key)) {
+        seen.add(key);
+        taken.push(row);
       }
-      seen.add(key);
-      return true;
-    })
-    .toSorted(
-      (a, b) =>
-        PAGE_WIDE_ROW_KINDS.indexOf(a.kind) -
-        PAGE_WIDE_ROW_KINDS.indexOf(b.kind),
-    );
+    }
+  }
+  return taken.toSorted(
+    (a, b) =>
+      PAGE_WIDE_ROW_KINDS.indexOf(a.kind) - PAGE_WIDE_ROW_KINDS.indexOf(b.kind),
+  );
+}
+
+// Several transactions keep each approval as it was built, as today's page does: an amount edited in one couldn't be
+// built into the others signed with it.
+function keepApprovalsAsBuilt(hero: ISignatureConfirmPageHero[]) {
+  return hero.map((line) =>
+    line.kind === 'approval' && line.approval.isEditable
+      ? { ...line, approval: { ...line.approval, isEditable: false } }
+      : line,
+  );
 }
 
 // Several transactions signed on one page (the wallet's swap and the approval it needs, sent together when their fees
@@ -996,21 +1018,24 @@ export function combineSignatureConfirmPageModels(
   if (models.length <= 1) {
     return models[0];
   }
+  const heroes = models.map((model) => keepApprovalsAsBuilt(model.hero));
   return {
     title: models[models.length - 1].title,
-    hero: models.flatMap((model) => model.hero),
+    hero: heroes.flat(),
     rows: takePageWide(models.flatMap((model) => model.rows)),
     recipients: models.flatMap((model) => model.recipients),
     more: takePageWide(models.flatMap((model) => model.more)),
-    sections: models.map((model) => ({
+    sections: models.map((model, index) => ({
       title: model.title,
-      hero: model.hero,
+      hero: heroes[index],
       rows: model.rows.filter((row) => !isPageWideRow(row)),
       more: model.more.filter((row) => !isPageWideRow(row)),
     })),
   };
 }
 
+// An approval of an unlimited amount outright, whose line says Unlimited; one that raises an allowance by an unlimited
+// amount says +Unlimited instead.
 export function isUnlimitedApproval(approval: IDisplayComponentApprove) {
   if (
     approval.approveType === EApproveType.IncreaseAllowance ||

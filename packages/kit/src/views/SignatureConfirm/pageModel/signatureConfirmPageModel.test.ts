@@ -1580,7 +1580,8 @@ describe('combineSignatureConfirmPageModels', () => {
       })),
     ).toEqual([
       {
-        hero: ['approve 1000 USDC (editable)'],
+        // Kept as it was built, as today's page keeps it: the amount can't be edited into the swap signed with it.
+        hero: ['approve 1000 USDC'],
         rows: ['spender 0x68b3… [Uniswap, Initial interact]'],
         more: [],
       },
@@ -1593,6 +1594,36 @@ describe('combineSignatureConfirmPageModels', () => {
     expect(model.sections?.map((section) => section.title)).toEqual([
       approve.title,
       swap.title,
+    ]);
+    // The approval alone is still edited as before.
+    expect(approve.hero.map(heroText)).toEqual([
+      'approve 1000 USDC (editable)',
+    ]);
+  });
+
+  it('adds up the rent of every account the transactions open', () => {
+    const opensAccount = (amount: string): ISignatureConfirmPageModel => ({
+      title: { source: 'client', key: 'send' },
+      hero: [],
+      rows: [
+        { kind: 'network', networkId: 'sol--101' },
+        { kind: 'fee' },
+        { kind: 'rent', amount, symbol: 'SOL' },
+        { kind: 'from' },
+      ],
+      recipients: [],
+      more: [],
+    });
+    expect(
+      combineSignatureConfirmPageModels([
+        opensAccount('0.00148844'),
+        opensAccount('0.00148844'),
+      ])?.rows,
+    ).toEqual([
+      { kind: 'network', networkId: 'sol--101' },
+      { kind: 'fee' },
+      { kind: 'rent', amount: '0.00297688', symbol: 'SOL' },
+      { kind: 'from' },
     ]);
   });
 });
