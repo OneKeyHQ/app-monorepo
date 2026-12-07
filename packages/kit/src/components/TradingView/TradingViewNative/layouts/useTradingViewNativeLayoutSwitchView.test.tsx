@@ -1,0 +1,323 @@
+/**
+ * @jest-environment jsdom
+ */
+
+import { useMemo, useRef, useState } from 'react';
+
+import { act, render, screen } from '@testing-library/react';
+
+import { TradingViewNativeLayoutChartsFrame } from './TradingViewNativeLayoutChartsFrame';
+import { TradingViewNativeLayoutsContext } from './TradingViewNativeLayoutsContext';
+import { copyTradingViewNativeChartsPicture } from './TradingViewNativeLayoutSwitchCover';
+import { useTradingViewNativeChartSettled } from './useTradingViewNativeChartSettled';
+import { useTradingViewNativeLayoutSwitchView } from './useTradingViewNativeLayoutSwitchView';
+
+import type { ITradingViewNativeLayoutsController } from './TradingViewNativeLayoutsContext';
+import type { ITradingViewNativeLayoutChartsView } from './TradingViewNativeLayoutsProvider';
+
+jest.mock('../../TradingViewChartLoadingMask', () => ({
+  TradingViewChartLoadingMask: ({ testID }: { testID?: string }) => (
+    <span data-testid={testID ?? 'loading-mask'} />
+  ),
+}));
+
+const COVER = 'trading-view-native-layout-switch';
+const LOADING = 'trading-view-native-layout-loading';
+
+type ISwitchView = ReturnType<typeof useTradingViewNativeLayoutSwitchView>;
+
+let switchView: ISwitchView;
+// What each mounted chart reports, by its label.
+let settled: Record<string, boolean> = {};
+let rerenderCharts: () => void = () => undefined;
+const drawImage = jest.fn();
+
+function Chart({ label }: { label: string }) {
+  useTradingViewNativeChartSettled(Boolean(settled[label]));
+  return (
+    <div data-testid={`chart-${label}`}>
+      <span>{label}</span>
+      <canvas width={20} height={10} />
+    </div>
+  );
+}
+
+// A page as the layouts provider builds it, showing `charts`.
+function Page({ charts }: { charts: string[] }) {
+  const [view, setView] = useState<ITradingViewNativeLayoutChartsView>({
+    hasCharts: true,
+    cover: null,
+  });
+  const [, setVersion] = useState(0);
+  rerenderCharts = () => setVersion((version) => version + 1);
+  const chartsRef = useRef<HTMLDivElement>(null);
+  switchView = useTradingViewNativeLayoutSwitchView({
+    chartsRef,
+    onChartsViewChange: setView,
+  });
+  const { chartSettle } = switchView;
+  const controller = useMemo(
+    () => ({ chartSettle }) as ITradingViewNativeLayoutsController,
+    [chartSettle],
+  );
+  return (
+    <TradingViewNativeLayoutsContext.Provider value={controller}>
+      <TradingViewNativeLayoutChartsFrame
+        chartsRef={chartsRef}
+        cover={view.cover}
+      >
+        {view.hasCharts
+          ? charts.map((label) => <Chart key={label} label={label} />)
+          : null}
+      </TradingViewNativeLayoutChartsFrame>
+    </TradingViewNativeLayoutsContext.Provider>
+  );
+}
+
+const cover = () => screen.queryByTestId(COVER);
+const liveChart = (label: string) => screen.queryByTestId(`chart-${label}`);
+// The charts' own element: hidden while they draw under the cover.
+const chartsElement = (label: string) => liveChart(label)?.parentElement;
+
+function settle(label: string) {
+  settled[label] = true;
+  act(() => rerenderCharts());
+}
+
+// A chart draws the state it reported in the next frame; the page waits two.
+const passFrames = () => act(() => jest.advanceTimersByTime(40));
+
+beforeEach(() => {
+  jest.useFakeTimers();
+  settled = {};
+  drawImage.mockClear();
+  jest
+    .spyOn(HTMLCanvasElement.prototype, 'getContext')
+    // The spy takes the method's last overload, which is not the 2D one.
+    .mockReturnValue({ drawImage } as unknown as ReturnType<
+      HTMLCanvasElement['getContext']
+    >);
+});
+
+afterEach(() => {
+  jest.useRealTimers();
+  jest.restoreAllMocks();
+});
+
+describe('useTradingViewNativeLayoutSwitchView', () => {
+  it('keeps the picture of the charts it left until the opened ones have drawn', () => {
+    const view = render(<Page charts={['BTC']} />);
+    const drawn = liveChart('BTC')?.querySelector('canvas');
+    act(() => switchView.hideCharts());
+    // The charts are away; their picture stands in, canvas included.
+    expect(liveChart('BTC')).toBeNull();
+    expect(cover()?.textContent).toBe('BTC');
+    expect(drawImage).toHaveBeenCalledWith(drawn, 0, 0);
+    expect(screen.queryByTestId(LOADING)).toBeNull();
+
+    // The opened layout's charts mount under the picture and draw there.
+    view.rerender(<Page charts={['ETH', 'SOL']} />);
+    act(() => switchView.returnCharts());
+    expect(liveChart('ETH')).not.toBeNull();
+    expect(chartsElement('ETH')?.style.visibility).toBe('hidden');
+    expect(cover()?.textContent).toBe('BTC');
+
+    // One chart drawn is not the layout drawn.
+    settle('ETH');
+    passFrames();
+    expect(cover()).not.toBeNull();
+
+    settle('SOL');
+    passFrames();
+    expect(cover()).toBeNull();
+    expect(chartsElement('ETH')?.style.visibility).toBe('');
+  });
+
+  it('waits for a chart that started loading again before it showed', () => {
+    render(<Page charts={['BTC']} />);
+    act(() => switchView.hideCharts());
+    act(() => switchView.returnCharts());
+    settle('BTC');
+    // E.g. its candles are replaced before the frame that would show them.
+    settled.BTC = false;
+    act(() => rerenderCharts());
+    passFrames();
+    expect(cover()).not.toBeNull();
+    settle('BTC');
+    passFrames();
+    expect(cover()).toBeNull();
+  });
+
+  it('shows the charts as they are once they take long to draw', () => {
+    render(<Page charts={['BTC']} />);
+    act(() => switchView.hideCharts());
+    // The page takes long to bring them back: the wait starts with them.
+    act(() => jest.advanceTimersByTime(1900));
+    act(() => switchView.returnCharts());
+    act(() => jest.advanceTimersByTime(1900));
+    expect(cover()).not.toBeNull();
+    act(() => jest.advanceTimersByTime(100));
+    expect(cover()).toBeNull();
+    expect(liveChart('BTC')).not.toBeNull();
+  });
+
+  it('says the layout is loading once the switch takes long', () => {
+    render(<Page charts={['BTC']} />);
+    act(() => switchView.hideCharts());
+    act(() => jest.advanceTimersByTime(600));
+    // Also while the charts are back and drawing.
+    act(() => switchView.returnCharts());
+    act(() => jest.advanceTimersByTime(399));
+    expect(screen.queryByTestId(LOADING)).toBeNull();
+    act(() => jest.advanceTimersByTime(1));
+    // Over the picture, which stays.
+    expect(screen.queryByTestId(LOADING)).not.toBeNull();
+    expect(cover()?.textContent).toBe('BTC');
+    // The page still changes once, when the charts have drawn.
+    settle('BTC');
+    passFrames();
+    expect(cover()).toBeNull();
+    expect(screen.queryByTestId(LOADING)).toBeNull();
+  });
+
+  it('keeps the picture on screen for a layout opened before the last one drew', () => {
+    const view = render(<Page charts={['BTC']} />);
+    act(() => switchView.hideCharts());
+    view.rerender(<Page charts={['ETH']} />);
+    act(() => switchView.returnCharts());
+    // ETH has not drawn yet: its picture would be an empty chart.
+    act(() => switchView.hideCharts());
+    expect(liveChart('ETH')).toBeNull();
+    expect(cover()?.textContent).toBe('BTC');
+    view.rerender(<Page charts={['SOL']} />);
+    act(() => switchView.returnCharts());
+    settle('SOL');
+    passFrames();
+    expect(cover()).toBeNull();
+    expect(liveChart('SOL')).not.toBeNull();
+  });
+
+  it('shows a page that mounts no chart at once', () => {
+    const view = render(<Page charts={['BTC']} />);
+    act(() => switchView.hideCharts());
+    view.rerender(<Page charts={[]} />);
+    act(() => switchView.returnCharts());
+    passFrames();
+    expect(cover()).toBeNull();
+  });
+
+  it('shows the loading state at once where it has no picture to keep', () => {
+    function Empty() {
+      const [view, setView] = useState<ITradingViewNativeLayoutChartsView>({
+        hasCharts: true,
+        cover: null,
+      });
+      const chartsRef = useRef<HTMLDivElement>(null);
+      switchView = useTradingViewNativeLayoutSwitchView({
+        chartsRef,
+        onChartsViewChange: setView,
+      });
+      return (
+        <TradingViewNativeLayoutChartsFrame
+          chartsRef={chartsRef}
+          cover={view.cover}
+        >
+          {view.hasCharts ? <span data-testid="chart" /> : null}
+        </TradingViewNativeLayoutChartsFrame>
+      );
+    }
+    render(<Empty />);
+    act(() => switchView.hideCharts());
+    expect(screen.queryByTestId('chart')).toBeNull();
+    expect(screen.queryByTestId(LOADING)).not.toBeNull();
+    // Nothing covers the charts once they are back: they show as they load.
+    act(() => switchView.returnCharts());
+    expect(cover()).toBeNull();
+    expect(screen.queryByTestId('chart')).not.toBeNull();
+  });
+
+  it('shows the charts again when its flows leave the page', () => {
+    function Host({ hasFlows }: { hasFlows: boolean }) {
+      const [view, setView] = useState<ITradingViewNativeLayoutChartsView>({
+        hasCharts: true,
+        cover: null,
+      });
+      const chartsRef = useRef<HTMLDivElement>(null);
+      return (
+        <>
+          {hasFlows ? (
+            <Flows chartsRef={chartsRef} onChartsViewChange={setView} />
+          ) : null}
+          <TradingViewNativeLayoutChartsFrame
+            chartsRef={chartsRef}
+            cover={view.cover}
+          >
+            {view.hasCharts ? <Chart label="BTC" /> : null}
+          </TradingViewNativeLayoutChartsFrame>
+        </>
+      );
+    }
+    function Flows(
+      props: Parameters<typeof useTradingViewNativeLayoutSwitchView>[0],
+    ) {
+      switchView = useTradingViewNativeLayoutSwitchView(props);
+      return null;
+    }
+    const view = render(<Host hasFlows />);
+    act(() => switchView.hideCharts());
+    expect(liveChart('BTC')).toBeNull();
+    view.rerender(<Host hasFlows={false} />);
+    expect(cover()).toBeNull();
+    expect(liveChart('BTC')).not.toBeNull();
+  });
+});
+
+describe('copyTradingViewNativeChartsPicture', () => {
+  it('copies what is drawn, out of reach of tests, focus and readers', () => {
+    const charts = document.createElement('div');
+    charts.innerHTML =
+      '<div data-testid="controls" style="overflow:auto"><button data-testid="tool">Tool</button></div><canvas width="20" height="10"></canvas>';
+    document.body.appendChild(charts);
+    const controls = charts.firstElementChild as HTMLElement;
+    controls.scrollLeft = 40;
+    const picture = copyTradingViewNativeChartsPicture(charts);
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const remove = picture?.show(host);
+    const copy = host.firstElementChild as HTMLElement;
+    expect(copy.textContent).toBe('Tool');
+    expect(copy.querySelector('[data-testid]')).toBeNull();
+    expect(copy.hasAttribute('inert')).toBe(true);
+    expect(copy.getAttribute('aria-hidden')).toBe('true');
+    // Scrolled as the page's own row was.
+    expect((copy.firstElementChild as HTMLElement).scrollLeft).toBe(40);
+    expect(drawImage).toHaveBeenCalledWith(
+      charts.querySelector('canvas'),
+      0,
+      0,
+    );
+    // The page's own elements keep their test IDs.
+    expect(charts.querySelector('[data-testid="tool"]')).not.toBeNull();
+    remove?.();
+    expect(host.childElementCount).toBe(0);
+    charts.remove();
+    host.remove();
+  });
+
+  it('takes no picture where nothing is drawn', () => {
+    const charts = document.createElement('div');
+    charts.innerHTML = '<span>Loading</span>';
+    expect(copyTradingViewNativeChartsPicture(charts)).toBeNull();
+    expect(copyTradingViewNativeChartsPicture(null)).toBeNull();
+  });
+
+  it('keeps a canvas it cannot read blank', () => {
+    drawImage.mockImplementation(() => {
+      throw new DOMException('The canvas has been tainted', 'SecurityError');
+    });
+    const charts = document.createElement('div');
+    charts.innerHTML = '<canvas width="20" height="10"></canvas>';
+    expect(copyTradingViewNativeChartsPicture(charts)).not.toBeNull();
+    drawImage.mockReset();
+  });
+});

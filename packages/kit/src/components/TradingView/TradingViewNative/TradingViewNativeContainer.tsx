@@ -1490,6 +1490,7 @@ const TradingViewNativeContent = memo(
             !isNativeChartFullscreen,
           )}
           isSwitchingInterval={isSwitchingInterval}
+          isLoading={showChartLoadingMask}
           locale={intl.locale}
           priceAxisTickCount={
             isCompactDisplayMode

@@ -80,6 +80,8 @@ export interface ITradingViewNativeChartProps {
   initialZoomScale?: number;
   defaultPriceRangeScale?: number;
   isSwitchingInterval: boolean;
+  /** The page shows its loading state over the chart, e.g. without candles. */
+  isLoading?: boolean;
   isMobileLayout?: boolean;
   resizesWithSubIndicatorPanes?: boolean;
   locale: string;

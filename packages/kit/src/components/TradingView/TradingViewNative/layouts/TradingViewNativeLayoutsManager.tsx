@@ -1,9 +1,9 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { RefObject } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { Stack, Toast } from '@onekeyhq/components';
+import { Toast } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
@@ -16,7 +16,6 @@ import type {
   ITradingViewNativeSource,
 } from '@onekeyhq/shared/types/tradingViewNative';
 
-import { TradingViewChartLoadingMask } from '../../TradingViewChartLoadingMask';
 import { observeChartLocalStorageWrites } from '../chartLocalStorage';
 import { normalizeTradingViewNativeChartSettings } from '../chartSettingsAdapter';
 import { getTradingViewNativeSourceLabel } from '../compare/compareSourceLabel';
@@ -67,11 +66,15 @@ import {
   writeTradingViewNativeLayoutSnapshot,
 } from './layoutStorage';
 import { useTradingViewNativeLayouts } from './useTradingViewNativeLayouts';
+import { useTradingViewNativeLayoutSwitchView } from './useTradingViewNativeLayoutSwitchView';
 
 import type { ITradingViewNativeLayoutSnapshot } from './layoutSnapshot';
 import type { ITradingViewNativeLayoutUnsavedChoice } from './tradingViewNativeLayoutDialogs';
 import type { ITradingViewNativeLayoutsController } from './TradingViewNativeLayoutsContext';
-import type { ITradingViewNativeLayoutsProviderProps } from './TradingViewNativeLayoutsProvider';
+import type {
+  ITradingViewNativeLayoutChartsView,
+  ITradingViewNativeLayoutsProviderProps,
+} from './TradingViewNativeLayoutsProvider';
 
 // Saves after a burst of changes, e.g. a divider drag or several indicator
 // toggles, rather than on each of them.
@@ -84,10 +87,12 @@ export interface ITradingViewNativeLayoutsManagerProps extends Omit<
   /** Receives the controller the page's charts read, as it changes. */
   onControllerChange: (controller: ITradingViewNativeLayoutsController) => void;
   /**
-   * Receives what the page shows in place of its charts while a layout is
-   * written back, or null to show them again.
+   * Receives what the page shows in the place of its charts: they leave
+   * while a layout's state is written back.
    */
-  onPlaceholderChange: (placeholder: ReactNode) => void;
+  onChartsViewChange: (view: ITradingViewNativeLayoutChartsView) => void;
+  /** The element that holds the page's charts, where it has one. */
+  chartsRef: RefObject<HTMLElement | null>;
 }
 
 type ISavedSnapshot = {
@@ -146,32 +151,18 @@ function runTurn<T>(
     : task();
 }
 
-// The charts leave while a layout's state is written back, so none of them
-// saves its old state over it; they remount on the new one.
-const BUSY_PLACEHOLDER = (
-  <Stack
-    flex={1}
-    width="100%"
-    height="100%"
-    minHeight={0}
-    position="relative"
-    testID="trading-view-native-layout-loading"
-  >
-    <TradingViewChartLoadingMask />
-  </Stack>
-);
-
 /**
  * The flows of TradingViewNativeLayoutsProvider: what each layout saves,
  * opening, copying and deleting them. It renders nothing; the provider shows
  * the page's charts and hands them the controller.
  */
 function TradingViewNativeLayoutsManagerView({
+  chartsRef,
   getSourceLabel,
   multiChart,
   namespace,
+  onChartsViewChange,
   onControllerChange,
-  onPlaceholderChange,
   onSourceChange,
   source,
 }: ITradingViewNativeLayoutsManagerProps) {
@@ -219,7 +210,6 @@ function TradingViewNativeLayoutsManagerView({
     getLayoutName,
     layouts,
     multiChart,
-    onPlaceholderChange,
     onSourceChange,
     source,
   });
@@ -230,7 +220,6 @@ function TradingViewNativeLayoutsManagerView({
     getLayoutName,
     layouts,
     multiChart,
-    onPlaceholderChange,
     onSourceChange,
     source,
   };
@@ -285,12 +274,20 @@ function TradingViewNativeLayoutsManagerView({
     [namespace],
   );
 
-  const setBusy = useCallback((busy: boolean) => {
-    if (mountedRef.current) {
-      setIsBusy(busy);
-      latest.current.onPlaceholderChange(busy ? BUSY_PLACEHOLDER : null);
-    }
-  }, []);
+  // The charts leave while a layout's state is written back, so none of them
+  // saves its old state over it; they remount on the new one.
+  const { chartSettle, hideCharts, returnCharts } =
+    useTradingViewNativeLayoutSwitchView({ chartsRef, onChartsViewChange });
+  const setBusy = useCallback(
+    (busy: boolean) => {
+      if (mountedRef.current) {
+        setIsBusy(busy);
+        if (busy) hideCharts();
+        else returnCharts();
+      }
+    },
+    [hideCharts, returnCharts],
+  );
 
   const getSignature = useCallback(
     (snapshot: ITradingViewNativeLayoutSnapshot) =>
@@ -908,9 +905,11 @@ function TradingViewNativeLayoutsManagerView({
       copyLayout,
       renameLayout,
       deleteLayout,
+      chartSettle,
     }),
     [
       activeLayout,
+      chartSettle,
       copyLayout,
       createLayout,
       defaultLayoutName,

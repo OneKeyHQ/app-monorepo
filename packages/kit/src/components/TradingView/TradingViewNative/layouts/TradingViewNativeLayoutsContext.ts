@@ -7,6 +7,21 @@ import type {
   ITradingViewNativeSource,
 } from '@onekeyhq/shared/types/tradingViewNative';
 
+/**
+ * Where the page's charts tell whether they have drawn. After a layout opens,
+ * the page keeps the picture of the charts it left on screen until those of
+ * the opened layout are settled, so the switch shows in one step.
+ */
+export interface ITradingViewNativeChartSettle {
+  /**
+   * `chart` is on the page. It is settled once it shows what it will go on
+   * showing: its candles with the saved panes, or that it has none.
+   */
+  report: (chart: object, isSettled: boolean) => void;
+  /** `chart` left the page. */
+  leave: (chart: object) => void;
+}
+
 export interface ITradingViewNativeLayoutsController {
   namespace: ITradingViewNativeLayoutNamespace;
   layouts: ITradingViewNativeLayouts;
@@ -32,6 +47,8 @@ export interface ITradingViewNativeLayoutsController {
   renameLayout: (id: string, name: string) => Promise<void>;
   /** The open layout cannot be deleted. */
   deleteLayout: (id: string) => Promise<void>;
+  /** The same one for as long as the page is mounted. */
+  chartSettle: ITradingViewNativeChartSettle;
 }
 
 // Set by a page that manages chart layouts, around its charts. A chart inside

@@ -1664,6 +1664,10 @@ describe('TradingViewNativeContainer', () => {
     expect(
       screen.getByTestId('trading-view-native-loading-animation'),
     ).toBeTruthy();
+    // The chart knows it is covered: it has not drawn what it will show.
+    expect(mockTradingViewNativeChart.mock.calls.at(-1)?.[0]).toEqual(
+      expect.objectContaining({ isLoading: true }),
+    );
 
     mockDataState = { status: 'loading' };
     rerender(
@@ -1677,6 +1681,9 @@ describe('TradingViewNativeContainer', () => {
       <TradingViewNativeContainer source={{ ...source }} testID="chart" />,
     );
     expect(screen.queryByTestId('chart-loading')).toBeNull();
+    expect(mockTradingViewNativeChart.mock.calls.at(-1)?.[0]).toEqual(
+      expect.objectContaining({ isLoading: false }),
+    );
   });
 
   it('emits history prices when the latest point changes, not when the callback changes', () => {
