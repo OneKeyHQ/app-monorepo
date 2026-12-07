@@ -19,6 +19,7 @@ import { getDefaultDrawingLevels } from './fibonacci';
 import {
   DRAWING_FONT_SIZES,
   DRAWING_TOOLS,
+  isDrawingLevelDrawn,
   isFibonacciTool,
   isRangeTool,
   isTextDrawingTool,
@@ -152,7 +153,9 @@ export function DrawingStyleOptions({
       'projection',
       'longPosition',
       'shortPosition',
-    ].includes(tool) || group === 'Patterns';
+    ].includes(tool) ||
+    // ABCD and Three Drives are lines and labels only.
+    (group === 'Patterns' && tool !== 'abcd' && tool !== 'threeDrives');
   const bubble =
     isTextDrawingTool(tool) &&
     tool !== 'text' &&
@@ -172,6 +175,7 @@ export function DrawingStyleOptions({
     range ||
     (fibonacci &&
       tool !== 'fibSpiral' &&
+      tool !== 'gannSquareFixed' &&
       group !== 'Pitchforks' &&
       tool !== 'pitchfan') ||
     [
@@ -324,6 +328,14 @@ export function DrawingStyleOptions({
       }),
       fallback: true,
     });
+  // What the tool's labels show until a text color is picked.
+  let defaultTextColor = style.color;
+  if (tool === 'volumeProfile') defaultTextColor = '#F23645';
+  else if (
+    range ||
+    ['info', 'longPosition', 'shortPosition', 'forecast'].includes(tool)
+  )
+    defaultTextColor = '#FFFFFF';
   let defaultFillOpacity = 0.2;
   if (bubble) defaultFillOpacity = 1;
   else if (range || group === 'Patterns') defaultFillOpacity = 0.15;
@@ -581,24 +593,24 @@ export function DrawingStyleOptions({
           />
         </XStack>
       ) : null}
+      {hasLabels && !text ? (
+        <XStack alignItems="center" justifyContent="space-between">
+          <SizableText size="$bodySm">
+            {intl.formatMessage({
+              id: ETranslations.market_drawing_text_color__title,
+            })}
+          </SizableText>
+          <StyleColor
+            label="Text color"
+            value={style.textColor ?? defaultTextColor}
+            disabled={disabled}
+            onChange={(textColor) => onChange({ textColor })}
+          />
+        </XStack>
+      ) : null}
+      {/* An icon has no text; its font size is the size it is drawn at. */}
       {(hasLabels && !text) || group === 'Icons' ? (
         <>
-          <XStack alignItems="center" justifyContent="space-between">
-            <SizableText size="$bodySm">
-              {intl.formatMessage({
-                id: ETranslations.market_drawing_text_color__title,
-              })}
-            </SizableText>
-            <StyleColor
-              label="Text color"
-              value={
-                style.textColor ??
-                (range || tool === 'info' ? '#FFFFFF' : style.color)
-              }
-              disabled={disabled}
-              onChange={(textColor) => onChange({ textColor })}
-            />
-          </XStack>
           <SizableText size="$bodySm">
             {intl.formatMessage({
               id: ETranslations.market_drawing_font_size__title,
@@ -663,6 +675,10 @@ export function DrawingStyleOptions({
               { id: ETranslations.market_drawing_level_index__title },
               { index: index + 1 },
             );
+            // A level the tool does not draw keeps its value field only, as
+            // the way to make it one that is drawn.
+            const levelDisabled =
+              disabled || !isDrawingLevelDrawn(tool, level.value);
             return (
               <XStack
                 key={index}
@@ -674,7 +690,7 @@ export function DrawingStyleOptions({
                   testID={`drawing-level-visible-${index}`}
                   accessibilityLabel={levelLabel}
                   value={level.visible}
-                  disabled={disabled}
+                  disabled={levelDisabled}
                   onChange={(visible) =>
                     changeLevel(index, { visible: Boolean(visible) })
                   }
@@ -692,7 +708,7 @@ export function DrawingStyleOptions({
                 <StyleColor
                   label={`Level ${index + 1} color`}
                   value={level.color}
-                  disabled={disabled}
+                  disabled={levelDisabled}
                   onChange={(color) => changeLevel(index, { color })}
                 />
               </XStack>

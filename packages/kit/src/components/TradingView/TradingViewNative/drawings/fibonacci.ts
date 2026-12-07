@@ -1,5 +1,9 @@
 import { formatDrawingNumber } from './measurement';
-import { DEFAULT_DRAWING_STYLE, drawingPointToScreen } from './model';
+import {
+  DEFAULT_DRAWING_STYLE,
+  drawingPointToScreen,
+  isDrawingLevelDrawn,
+} from './model';
 import { extendDrawingLine } from './pathUtils';
 
 import type { IDrawingGeometry, IDrawingPath } from './geometry';
@@ -53,7 +57,10 @@ export function getDefaultDrawingLevels(tool: IDrawingTool): IDrawingLevel[] {
           '#9C27B0',
           '#E91E63',
         ];
-  return values.map((value, index) => {
+  // A level keeps the color of its place in the list when the levels before
+  // it are not offered.
+  return values.flatMap((value, index) => {
+    if (!isDrawingLevelDrawn(tool, value)) return [];
     let color = colors[index % colors.length];
     if (tool === 'fibTime' || pitchfork) color = '#2962FF';
     if (tool === 'gannSquareFixed')
@@ -65,7 +72,7 @@ export function getDefaultDrawingLevels(tool: IDrawingTool): IDrawingLevel[] {
         '#F23645',
         '#9C27B0',
       ][index % 6];
-    return { value, color, visible: true };
+    return [{ value, color, visible: true }];
   });
 }
 

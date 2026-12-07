@@ -292,7 +292,7 @@ export function appendProjectionGeometry(
               : '0.00',
           }),
           fontSize: drawing.fontSize,
-          color: '#FFFFFF',
+          color: drawing.textColor ?? '#FFFFFF',
           background: color,
           align: 'center',
           verticalAlign: y < a.y ? 'bottom' : 'top',
@@ -308,7 +308,7 @@ export function appendProjectionGeometry(
           quantity: formatDrawingNumber(stats.quantity, 4),
           ratio: stats.ratio.toFixed(2),
         }),
-        color: '#FFFFFF',
+        color: drawing.textColor ?? '#FFFFFF',
         background: stats.pnl >= 0 ? '#089981' : '#F23645',
         fontSize: drawing.fontSize,
         align: 'center',
@@ -329,7 +329,8 @@ export function appendProjectionGeometry(
         x: b.x,
         y: b.y - 12,
         text: `${formatDrawingNumber(drawing.points[1]?.price ?? drawing.points[0].price, getDrawingPricePrecision(projection))}\n${measurement.priceText}`,
-        color: '#FFFFFF',
+        color: drawing.textColor ?? '#FFFFFF',
+        fontSize: drawing.fontSize,
         background: measurement.delta >= 0 ? '#089981' : '#F23645',
         align: 'center',
         verticalAlign: 'bottom',
@@ -540,7 +541,8 @@ export function appendProjectionGeometry(
           x: right + 4,
           y: priceY(pocPrice),
           text: `POC ${formatDrawingNumber(pocPrice, getDrawingPricePrecision(projection))}`,
-          color: '#F23645',
+          color: drawing.textColor ?? '#F23645',
+          fontSize: drawing.fontSize,
         });
     }
     return true;

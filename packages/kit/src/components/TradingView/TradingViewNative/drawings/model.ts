@@ -305,6 +305,13 @@ export function isFibonacciTool(tool: IDrawingTool | 'cursor') {
   return tool.startsWith('fib');
 }
 
+// Circles, arcs and wedges draw a level as a radius, so one at or below zero
+// has nothing to draw.
+export function isDrawingLevelDrawn(tool: IDrawingTool, value: number) {
+  'worklet';
+  return value > 0 || !['fibCircles', 'fibArcs', 'fibWedge'].includes(tool);
+}
+
 export function isRangeTool(tool: IDrawingTool | 'cursor') {
   'worklet';
   return (
