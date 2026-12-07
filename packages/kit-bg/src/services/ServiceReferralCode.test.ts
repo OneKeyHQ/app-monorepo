@@ -1804,6 +1804,21 @@ describe('ServiceReferralCode.lookupInviteCode', () => {
     );
   });
 
+  test('treats a body without a validity answer as unknown', async () => {
+    const { service } = createService();
+    const get = mockGet({
+      '/rebate/v1/invite-codes/validate': async () => ({ data: { data: {} } }),
+      '/rebate/v1/invite-codes/profile': async () => ({
+        data: { data: { profile: null } },
+      }),
+    });
+    jest.spyOn(service, 'getClient').mockResolvedValue({ get } as any);
+
+    await expect(service.lookupInviteCode({ code: 'VIP999' })).resolves.toEqual(
+      { validity: 'unknown', profile: null },
+    );
+  });
+
   test('never fails: a failed check is unknown and a failed profile is null', async () => {
     const { service } = createService();
     const get = mockGet({

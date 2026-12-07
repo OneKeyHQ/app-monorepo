@@ -2,8 +2,12 @@ import { Dialog } from '@onekeyhq/components';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 
-import { AcceptInviteDialogContent } from './AcceptInviteDialogContent';
+import {
+  AcceptInviteDialogContent,
+  InvalidInviteDialogContent,
+} from './AcceptInviteDialogContent';
 
+import type { IAcceptInviteCloseGuard } from './AcceptInviteDialogContent';
 import type { IAcceptInvitePrefetch } from './acceptInvitePrefetch';
 
 export {
@@ -25,8 +29,16 @@ export function showAcceptInviteDialog({
   referralCode: string;
   prefetched: IAcceptInvitePrefetch;
 }) {
+  if (lookup.validity === 'invalid') {
+    return Dialog.show({
+      testID: 'accept-referral-invite-dialog',
+      renderContent: <InvalidInviteDialogContent referralCode={referralCode} />,
+    });
+  }
+  const closeGuard: IAcceptInviteCloseGuard = { isBinding: false };
   return Dialog.show({
     testID: 'accept-referral-invite-dialog',
+    onBeforeClose: () => !closeGuard.isBinding,
     renderContent: (
       <AccountSelectorProviderMirror
         config={{
@@ -39,6 +51,7 @@ export function showAcceptInviteDialog({
           referralCode={referralCode}
           lookup={lookup}
           initialPostConfig={postConfig}
+          closeGuard={closeGuard}
         />
       </AccountSelectorProviderMirror>
     ),

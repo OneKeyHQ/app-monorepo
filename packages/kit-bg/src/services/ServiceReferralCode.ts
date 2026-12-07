@@ -1068,10 +1068,14 @@ class ServiceReferralCode extends ServiceBase {
           '/rebate/v1/invite-codes/validate',
           { params: { code }, timeout: INVITE_CODE_LOOKUP_TIMEOUT_MS },
         )
-        .then(
-          (response): IInviteCodeValidity =>
-            response.data.data.valid ? 'valid' : 'invalid',
-        )
+        .then((response): IInviteCodeValidity => {
+          // Only an explicit answer decides; a malformed body binds as usual.
+          const { valid } = response.data.data ?? {};
+          if (valid === true) {
+            return 'valid';
+          }
+          return valid === false ? 'invalid' : 'unknown';
+        })
         .catch((): IInviteCodeValidity => 'unknown'),
       client
         .get<{ data: { profile: IInviteCodeProfile | null } }>(

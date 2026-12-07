@@ -22,7 +22,6 @@ import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import type { INavigationToMessageConfirmParams } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
 import { useSignatureConfirm } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
-import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import type { OneKeyError } from '@onekeyhq/shared/src/errors';
 import { EOneKeyErrorClassNames } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
@@ -98,15 +97,55 @@ function DetailRow({
   );
 }
 
+// Set while a bind is in flight; the dialog refuses to close meanwhile, so
+// an accept cannot be half-declined by a swipe or the close button.
+export type IAcceptInviteCloseGuard = { isBinding: boolean };
+
+// A dead code: no wallet or rate to read, so none of the bind hooks mount.
+export function InvalidInviteDialogContent({
+  referralCode,
+}: {
+  referralCode: string;
+}) {
+  const intl = useIntl();
+  return (
+    <>
+      <Dialog.Header
+        icon="BrokenLinkOutline"
+        title={intl.formatMessage({
+          id: ETranslations.referral_accept_invite_invalid__title,
+        })}
+      />
+      {/* In the body rather than the header: an empty body would still add
+          its bottom padding above the button. Pulled up to sit where a
+          header description would. */}
+      <Dialog.Description mt="$-3.5">
+        {intl.formatMessage(
+          { id: ETranslations.referral_accept_invite_invalid__desc },
+          { code: referralCode },
+        )}
+      </Dialog.Description>
+      <Dialog.Footer
+        showCancelButton={false}
+        onConfirmText={intl.formatMessage({
+          id: ETranslations.global_continue,
+        })}
+      />
+    </>
+  );
+}
+
 export function AcceptInviteDialogContent({
   referralCode,
   lookup,
   initialPostConfig,
+  closeGuard,
 }: {
   referralCode: string;
   // Read before the dialog opens, so the header is final on first paint.
   lookup: IInviteCodeLookupResult;
   initialPostConfig: IInvitePostConfig | undefined;
+  closeGuard: IAcceptInviteCloseGuard;
 }) {
   const intl = useIntl();
   const navigation = useAppNavigation();
@@ -123,7 +162,11 @@ export function AcceptInviteDialogContent({
     useFetchWalletsWithBoundStatus();
 
   const [pickedWalletId, setPickedWalletId] = useState<string | undefined>();
-  const [errorMessage, setErrorMessage] = useState<string | undefined>();
+  // Tied to the wallet it was about: a refresh can move the selection or
+  // leave nothing to bind, and the message must not outlive that.
+  const [bindError, setBindError] = useState<
+    { walletId: string; message: string } | undefined
+  >();
   // State alone lets two taps in one frame both start a bind.
   const isBindingRef = useRef(false);
   const [isBinding, setIsBinding] = useState(false);
@@ -187,8 +230,9 @@ export function AcceptInviteDialogContent({
         return;
       }
       isBindingRef.current = true;
+      closeGuard.isBinding = true;
       setIsBinding(true);
-      setErrorMessage(undefined);
+      setBindError(undefined);
       defaultLogger.referral.page.clickAcceptInviteButton({
         referralCode,
         acceptMethod: 'local_app',
@@ -198,16 +242,13 @@ export function AcceptInviteDialogContent({
       });
       // Hardware wallets, or an HD wallet without a cached password, sign on
       // the message confirm page. It opens beneath this global dialog, so the
-      // dialog steps aside first and the outcome is reported by toast. A
-      // dialog the user already dismissed means the invite was declined.
+      // dialog steps aside first and the outcome is reported by toast.
       let isDialogClosed = false;
       const confirmMessageAfterClosingDialog = async (
         params: INavigationToMessageConfirmParams,
       ) => {
-        if (!dialogInstance.isExist()) {
-          throw new OneKeyLocalError(userRejectedMessage);
-        }
         isDialogClosed = true;
+        closeGuard.isBinding = false;
         await dialogInstance.close();
         return navigationToMessageConfirmAsync(params);
       };
@@ -235,15 +276,15 @@ export function AcceptInviteDialogContent({
           : err?.message;
         const isServerRejection =
           err?.className === EOneKeyErrorClassNames.OneKeyServerApiError;
-        const isDialogVisible = !isDialogClosed && dialogInstance.isExist();
+        const bindingWalletId = walletInfo.walletId;
         // Cancelling the signature is a decision, not a failure.
         const isUserCancel =
           message === userRejectedMessage ||
           errorToastUtils.isUserCancelStyleError(e);
-        if (isDialogVisible && isServerRejection && message) {
+        if (!isDialogClosed && isServerRejection && message) {
           // Shown next to the button; the list may be stale too (bound
           // elsewhere, or the window closed), so read it again.
-          setErrorMessage(message);
+          setBindError({ walletId: bindingWalletId, message });
           void refreshWalletsWithStatus();
         } else if (message && !isUserCancel) {
           Toast.error({ title: message });
@@ -251,10 +292,12 @@ export function AcceptInviteDialogContent({
         preventClose();
       } finally {
         isBindingRef.current = false;
+        closeGuard.isBinding = false;
         setIsBinding(false);
       }
     },
     [
+      closeGuard,
       confirmBindReferralCode,
       dialogInstance,
       intl,
@@ -296,78 +339,46 @@ export function AcceptInviteDialogContent({
   // --- Header ---
   // Most inviters keep their profile private, so the gift version is the
   // usual one: same icon size and rhythm as the inviter's avatar.
-  const inviterName = lookup.profile?.nickname
-    ? collapseNicknameMask(lookup.profile.nickname)
-    : undefined;
+  const nickname = lookup.profile?.nickname?.trim();
+  const inviterName = nickname ? collapseNicknameMask(nickname) : undefined;
   // A rate of zero means the server has paused the invitee rebate: promise
   // nothing rather than "0%".
   const isRebateDeclined = isInviteeDiscountDeclined(
     postConfig?.inviteeDiscount,
   );
-  const header =
-    viewState.kind === 'invalid' ? (
-      <Dialog.Header
-        icon="BrokenLinkOutline"
-        title={intl.formatMessage({
-          id: ETranslations.referral_accept_invite_invalid__title,
-        })}
-      />
-    ) : (
-      <Dialog.Header
-        icon={lookup.profile ? undefined : 'GiftOutline'}
-        tone="success"
-        renderIcon={
-          lookup.profile ? (
-            <InviterAvatar avatar={lookup.profile.avatar} />
-          ) : undefined
-        }
-        title={
-          inviterName
-            ? intl.formatMessage(
-                { id: ETranslations.referral_accept_invite_from__title },
-                { name: inviterName },
-              )
-            : intl.formatMessage({
-                id: ETranslations.referral_accept_invite__title,
-              })
-        }
-        description={
-          isRebateDeclined
-            ? undefined
-            : intl.formatMessage(
-                { id: ETranslations.referral_accept_invite__desc },
-                {
-                  amount: formatInviteeDiscountFromConfig(
-                    postConfig?.inviteeDiscount,
-                  ),
-                },
-              )
-        }
-      />
-    );
-
-  if (viewState.kind === 'invalid') {
-    return (
-      <>
-        {header}
-        {/* In the body rather than the header: an empty body would still
-            add its bottom padding above the button. Pulled up to sit where
-            a header description would. */}
-        <Dialog.Description mt="$-3.5">
-          {intl.formatMessage(
-            { id: ETranslations.referral_accept_invite_invalid__desc },
-            { code: referralCode },
-          )}
-        </Dialog.Description>
-        <Dialog.Footer
-          showCancelButton={false}
-          onConfirmText={intl.formatMessage({
-            id: ETranslations.global_continue,
-          })}
-        />
-      </>
-    );
-  }
+  const header = (
+    <Dialog.Header
+      icon={lookup.profile ? undefined : 'GiftOutline'}
+      tone="success"
+      renderIcon={
+        lookup.profile ? (
+          <InviterAvatar avatar={lookup.profile.avatar} />
+        ) : undefined
+      }
+      title={
+        inviterName
+          ? intl.formatMessage(
+              { id: ETranslations.referral_accept_invite_from__title },
+              { name: inviterName },
+            )
+          : intl.formatMessage({
+              id: ETranslations.referral_accept_invite__title,
+            })
+      }
+      description={
+        isRebateDeclined
+          ? undefined
+          : intl.formatMessage(
+              { id: ETranslations.referral_accept_invite__desc },
+              {
+                amount: formatInviteeDiscountFromConfig(
+                  postConfig?.inviteeDiscount,
+                ),
+              },
+            )
+      }
+    />
+  );
 
   // --- Body and footer ---
   let walletValue: React.ReactNode = null;
@@ -461,7 +472,7 @@ export function AcceptInviteDialogContent({
           onChange={(walletId) => {
             if (typeof walletId === 'string') {
               setPickedWalletId(walletId);
-              setErrorMessage(undefined);
+              setBindError(undefined);
             }
           }}
           renderTrigger={() => trigger}
@@ -520,9 +531,11 @@ export function AcceptInviteDialogContent({
             {notice}
           </SizableText>
         ) : null}
-        {errorMessage ? (
+        {bindError &&
+        viewState.kind === 'ready' &&
+        bindError.walletId === viewState.walletId ? (
           <SizableText size="$bodyMd" color="$textCritical">
-            {errorMessage}
+            {bindError.message}
           </SizableText>
         ) : null}
         {/* Kept while the wallets load, so the dialog does not grow when

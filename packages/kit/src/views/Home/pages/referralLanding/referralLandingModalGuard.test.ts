@@ -295,22 +295,27 @@ describe('openReferralAcceptInviteWithGuard', () => {
     ]);
   });
 
-  it('checks for blocking overlays after the header data is read', async () => {
+  it('checks for blocking overlays only after the header data is read', async () => {
     mockedShowReferralBlockingOverlayToast.mockReturnValue(true);
+    let resolvePrefetch: (value: typeof PREFETCHED) => void = () => {};
+    mockedTakeAcceptInvitePrefetch.mockReturnValue(
+      new Promise((resolve) => {
+        resolvePrefetch = resolve;
+      }),
+    );
     const navigation = createNavigation();
 
-    const blocked = await openReferralAcceptInviteWithGuard({
+    const result = openReferralAcceptInviteWithGuard({
       code: 'R7EKUT',
       navigation: asAppNavigation(navigation),
       shouldContinue: () => true,
     });
+    await flushPromises();
+    expect(mockedShowReferralBlockingOverlayToast).not.toHaveBeenCalled();
 
-    expect(blocked).toBe(true);
-    expect(
-      mockedTakeAcceptInvitePrefetch.mock.invocationCallOrder[0],
-    ).toBeLessThan(
-      mockedShowReferralBlockingOverlayToast.mock.invocationCallOrder[0],
-    );
+    resolvePrefetch(PREFETCHED);
+    await expect(result).resolves.toBe(true);
+    expect(mockedShowReferralBlockingOverlayToast).toHaveBeenCalledTimes(1);
     expect(mockedShowAcceptInviteDialog).not.toHaveBeenCalled();
   });
 
@@ -353,18 +358,18 @@ describe('openReferralAcceptInviteWithGuard', () => {
 
   it.each([
     {
-      name: 'unmounted before the toast action continues',
-      shouldContinueModal: () => false,
+      name: 'the landing page unmounted before the toast action',
+      unmountLanding: true,
       shouldContinueToast: () => true,
     },
     {
-      name: 'the referral request is stale',
-      shouldContinueModal: () => true,
+      name: 'the toast is stale',
+      unmountLanding: false,
       shouldContinueToast: () => false,
     },
   ])(
     'does not open the accept-invite dialog when $name',
-    async ({ shouldContinueModal, shouldContinueToast }) => {
+    async ({ unmountLanding, shouldContinueToast }) => {
       let continueBinding:
         | ((
             params: IReferralBlockingOverlayContinueParams,
@@ -377,13 +382,18 @@ describe('openReferralAcceptInviteWithGuard', () => {
         },
       );
       const navigation = createNavigation();
+      let isLandingMounted = true;
 
       await openReferralAcceptInviteWithGuard({
         code: 'R7EKUT',
         navigation: asAppNavigation(navigation),
-        shouldContinue: shouldContinueModal,
+        shouldContinue: () => isLandingMounted,
       });
+      expect(continueBinding).toBeDefined();
 
+      if (unmountLanding) {
+        isLandingMounted = false;
+      }
       await continueBinding?.({ shouldContinue: shouldContinueToast });
       await flushPromises();
 
