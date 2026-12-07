@@ -1509,6 +1509,164 @@ describe('pending record poll', () => {
     expect(jest.getTimerCount()).toBe(0);
   });
 
+  it('polls the desktop list while it shows a pending record', async () => {
+    mockFetchSubsidyHistory.mockResolvedValueOnce(pendingHistory());
+    mockFetchSubsidyHistory.mockResolvedValueOnce(settledHistory());
+    const { result } = renderHook(() => useDesktopSubsidyHistory('user-a'));
+    await flush();
+    expect(result.current.data?.items[0].statusId).toBe(
+      ETranslations.subsidy_settling__title,
+    );
+
+    await waitOnePoll();
+
+    expect(mockFetchSubsidyHistory).toHaveBeenLastCalledWith({
+      onekeyUserId: 'user-a',
+      limit: 50,
+      page: undefined,
+    });
+    expect(result.current.data?.items[0].amountUsd).toBe('0.08');
+    expect(result.current.isFetching).toBe(false);
+
+    // Settled: the poll is over.
+    await waitOnePoll();
+    expect(mockFetchSubsidyHistory).toHaveBeenCalledTimes(2);
+  });
+
+  it('refreshes the newest batch of the desktop list and keeps the batches loaded after it', async () => {
+    const older = { ...tronRecord, id: 'older' };
+    const newer = { ...tronRecord, id: 'newer' };
+    mockFetchSubsidyHistory.mockResolvedValueOnce(
+      historyResponse({
+        items: [pendingGaRecord],
+        nextCursor: 'next',
+        total: 2,
+      }),
+    );
+    mockFetchSubsidyHistory.mockResolvedValueOnce(
+      historyResponse({ items: [older] }),
+    );
+    const { result } = renderHook(() => useDesktopSubsidyHistory('user-a'));
+    await flush();
+    act(() => result.current.loadMore());
+    await flush();
+    expect(result.current.data?.items.map((item) => item.id)).toEqual([
+      pendingGaRecord.id,
+      'older',
+    ]);
+
+    // A record was issued meanwhile, so the newest batch ends earlier now.
+    mockFetchSubsidyHistory.mockResolvedValueOnce(
+      historyResponse({
+        items: [newer, settledGaRecord],
+        nextCursor: 'moved',
+        total: 3,
+      }),
+    );
+    await waitOnePoll();
+
+    // The newest batch, not the continuation the list loaded last.
+    expect(mockFetchSubsidyHistory).toHaveBeenLastCalledWith({
+      onekeyUserId: 'user-a',
+      limit: 50,
+      page: undefined,
+    });
+    expect(result.current.data?.items.map((item) => item.id)).toEqual([
+      'newer',
+      settledGaRecord.id,
+      'older',
+    ]);
+    expect(result.current.data?.items[1].amountUsd).toBe('0.08');
+    expect(result.current.data?.total).toBe(3);
+    // The end of the buffer is still where the list had reached.
+    expect(result.current.data?.hasMore).toBe(false);
+    expect(result.current.data?.isPartial).toBe(false);
+
+    await waitOnePoll();
+    expect(mockFetchSubsidyHistory).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps the desktop rows and keeps asking when the newest batch of a poll is partial', async () => {
+    const older = { ...tronRecord, id: 'older' };
+    mockFetchSubsidyHistory.mockResolvedValueOnce(
+      historyResponse({ items: [pendingGaRecord], nextCursor: 'next' }),
+    );
+    // A later batch that misses records leaves the buffer partial.
+    mockFetchSubsidyHistory.mockResolvedValueOnce(
+      historyResponse({ items: [older], complete: false }),
+    );
+    const { result } = renderHook(() => useDesktopSubsidyHistory('user-a'));
+    await flush();
+    act(() => result.current.loadMore());
+    await flush();
+    const before = result.current.data;
+    expect(before?.isPartial).toBe(true);
+
+    mockFetchSubsidyHistory.mockResolvedValueOnce(
+      historyResponse({ items: [], complete: false, total: null }),
+    );
+    await waitOnePoll();
+
+    expect(result.current.data).toBe(before);
+    expect(mockSubsidyLog).toHaveBeenCalledWith(
+      'recordsQuery',
+      expect.objectContaining({ phase: 'skipped', isPoll: true }),
+    );
+
+    // A complete newest batch is shown although the buffer stays partial.
+    mockFetchSubsidyHistory.mockResolvedValueOnce(
+      historyResponse({ items: [settledGaRecord], nextCursor: 'next' }),
+    );
+    await waitOnePoll();
+
+    expect(result.current.data?.items.map((item) => item.id)).toEqual([
+      settledGaRecord.id,
+      'older',
+    ]);
+    expect(result.current.data?.items[0].amountUsd).toBe('0.08');
+    expect(result.current.data?.isPartial).toBe(true);
+
+    await waitOnePoll();
+    expect(mockFetchSubsidyHistory).toHaveBeenCalledTimes(4);
+  });
+
+  it('continues the desktop list from the rows a poll refreshed', async () => {
+    const older = { ...tronRecord, id: 'older' };
+    const oldest = { ...tronRecord, id: 'oldest' };
+    mockFetchSubsidyHistory.mockResolvedValueOnce(
+      historyResponse({ items: [pendingGaRecord], nextCursor: 'a' }),
+    );
+    mockFetchSubsidyHistory.mockResolvedValueOnce(
+      historyResponse({ items: [older], nextCursor: 'b' }),
+    );
+    const { result } = renderHook(() => useDesktopSubsidyHistory('user-a'));
+    await flush();
+    act(() => result.current.loadMore());
+    await flush();
+
+    mockFetchSubsidyHistory.mockResolvedValueOnce(
+      historyResponse({ items: [settledGaRecord], nextCursor: 'a' }),
+    );
+    await waitOnePoll();
+    mockFetchSubsidyHistory.mockResolvedValueOnce(
+      historyResponse({ items: [oldest] }),
+    );
+    act(() => result.current.loadMore());
+    await flush();
+
+    expect(mockFetchSubsidyHistory).toHaveBeenLastCalledWith({
+      onekeyUserId: 'user-a',
+      limit: 50,
+      cursor: 'b',
+    });
+    expect(result.current.data?.items.map((item) => item.id)).toEqual([
+      settledGaRecord.id,
+      'older',
+      'oldest',
+    ]);
+    expect(result.current.data?.items[0].amountUsd).toBe('0.08');
+  });
+
   it('stops when the page is closed', async () => {
     mockFetchSubsidyHistory.mockResolvedValue(pendingHistory());
     const { unmount } = renderHook(() => useSubsidyRecentHistory('user-a'));

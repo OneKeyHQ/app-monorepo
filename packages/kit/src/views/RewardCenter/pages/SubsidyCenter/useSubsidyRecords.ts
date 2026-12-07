@@ -339,8 +339,12 @@ function useSubsidyQuery<T>({
   // show such an answer: the complete list on screen is the better one.
   isPartialData?: (data: T) => boolean;
   // `onekeyUserId` is the member the result will be shown and cached for;
-  // the request must be answered for that member or fail.
-  fetcher: (onekeyUserId: string | undefined) => Promise<T>;
+  // the request must be answered for that member or fail. `isPoll` tells a
+  // query that refreshes less than it loads when the poll is asking.
+  fetcher: (
+    onekeyUserId: string | undefined,
+    request: { isPoll: boolean },
+  ) => Promise<T>;
 }): ISubsidyQuery<T> {
   const [state, setState] = useState<ISubsidyQueryState<T>>(() =>
     getInitialQueryState<T>({ identity, scope, enabled }),
@@ -464,7 +468,9 @@ function useSubsidyQuery<T>({
         });
       }
       try {
-        const data = await fetcherRef.current(getSubsidyMemberId(identity));
+        const data = await fetcherRef.current(getSubsidyMemberId(identity), {
+          isPoll,
+        });
         const isCurrent = requestRef.current === request;
         // A partial list can miss the very record the poll is waiting for.
         // Shown, it would replace complete rows with a retry notice nobody
@@ -749,17 +755,48 @@ export function useSubsidyHistoryPage(
 
 // The desktop panel packs local pages by height. Continue from the server
 // cursor only when the user reaches the end of the buffered records.
+//
+// A poll asks for the newest batch only: a pending record is a recent one,
+// and that batch carries the total. Later batches the user already loaded
+// stay in the buffer, with their cursor, so the local page stays in place.
 export function useDesktopSubsidyHistory(identity: string | undefined) {
-  type IBuffer = ISubsidyHistoryView & { batch: number; emptyBatches: number };
+  type IBuffer = ISubsidyHistoryView & {
+    batch: number;
+    emptyBatches: number;
+    // The newest batch misses records. `isPartial` also covers later batches.
+    isHeadPartial: boolean;
+  };
   const appendFrom = useRef<{ identity: string; data: IBuffer } | undefined>(
     undefined,
   );
+  const shownRef = useRef<IBuffer | undefined>(undefined);
   const query = useSubsidyQuery<IBuffer>({
     identity,
     scope: `${HISTORY_PAGE_SCOPE}:desktop`,
     followRefresh: false,
-    fetcher: async (onekeyUserId) => {
-      const continuation = appendFrom.current;
+    getRecords: getHistoryRecords,
+    // A buffer that is already partial further down still takes a complete
+    // newest batch.
+    isPartialData: (buffer) => buffer.isHeadPartial,
+    fetcher: async (onekeyUserId, { isPoll }) => {
+      const shown = isPoll ? shownRef.current : undefined;
+      if (shown && shown.batch > 1) {
+        const head = await fetchSubsidyHistoryView({
+          page: 1,
+          limit: SUBSIDY_PAGE_SIZE_MAX,
+          onekeyUserId,
+        });
+        return {
+          ...shown,
+          // The fresh rows win, and records issued since come first.
+          items: uniqBy([...head.items, ...shown.items], 'id'),
+          total: head.total,
+          isPartial: shown.isPartial || head.isPartial,
+          isHeadPartial: head.isPartial,
+        };
+      }
+      // A poll of a single batch loads it again in place of continuing.
+      const continuation = isPoll ? undefined : appendFrom.current;
       const previous =
         continuation && continuation.identity === identity
           ? continuation.data
@@ -786,11 +823,13 @@ export function useDesktopSubsidyHistory(identity: string | undefined) {
         items,
         total: previous ? previous.total : next.total,
         isPartial: Boolean(previous?.isPartial || next.isPartial || stalled),
+        isHeadPartial: previous ? previous.isHeadPartial : next.isPartial,
         hasMore: next.hasMore && !stalled,
       };
     },
   });
   const { data, reload } = query;
+  shownRef.current = data;
   const loadMore = useCallback(() => {
     if (identity && data?.hasMore) {
       appendFrom.current = { identity, data };
