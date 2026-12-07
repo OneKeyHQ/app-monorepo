@@ -104,6 +104,7 @@ export type IOnboardingParamListV2 = {
   [EOnboardingPagesV2.ConnectYourDevice]: {
     deviceType: EDeviceType[];
     vendor?: EHardwareVendor;
+    classicV2Test?: boolean;
   };
   [EOnboardingPagesV2.ConnectQRCode]: undefined;
   [EOnboardingPagesV2.ConnectKeystoneDevice]: undefined;

@@ -7,6 +7,7 @@ import { useIntl } from 'react-intl';
 import type { IKeyOfIcons } from '@onekeyhq/components';
 import {
   Anchor,
+  Button,
   Icon,
   Image,
   Page,
@@ -306,6 +307,22 @@ export default function PickYourDevice() {
           </YStack>
         ))}
       </YStack>
+      {platformEnv.isNativeAndroid ? (
+        <Button
+          testID="onboarding-device-card-classic-v2-test"
+          mx="$5"
+          mt="$5"
+          onPress={() => {
+            defaultLogger.onboarding.page.pickYourDevice('classic-v2-test');
+            navigation.push(EOnboardingPagesV2.ConnectYourDevice, {
+              deviceType: [],
+              classicV2Test: true,
+            });
+          }}
+        >
+          Classic V2 Test
+        </Button>
+      ) : null}
     </YStack>
   );
 

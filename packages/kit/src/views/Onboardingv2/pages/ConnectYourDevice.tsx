@@ -21,6 +21,7 @@ import {
   Popover,
   SegmentControl,
   SizableText,
+  Toast,
   Video,
   XStack,
   YStack,
@@ -104,6 +105,7 @@ interface IDeviceConnectionProps {
   tabValue: EConnectDeviceChannel;
   deviceTypeItems: EDeviceType[];
   vendor?: EHardwareVendor;
+  classicV2Test?: boolean;
   connectDevice: (
     item: IConnectYourDeviceItem,
     innerTabValue: EConnectDeviceChannel,
@@ -114,6 +116,14 @@ interface IDeviceConnectionProps {
     innerTabValue: EConnectDeviceChannel,
   ) => Promise<void> | void;
   variant?: IConnectionIndicatorVariant;
+}
+
+function isClassicV2TestDevice(item: IConnectYourDeviceItem) {
+  return (
+    item.device?.commType === 'ble' &&
+    Boolean(item.device.connectId) &&
+    /^classic/iu.test(item.device.name)
+  );
 }
 
 // Common device list and connection logic
@@ -607,6 +617,7 @@ function USBOrBLEConnectionIndicator({
   connectDevice,
   onWebDeviceConnected,
   vendor,
+  classicV2Test,
   variant,
 }: IDeviceConnectionProps) {
   const intl = useIntl();
@@ -774,12 +785,16 @@ function USBOrBLEConnectionIndicator({
 
   // Callers that accept any model pass no device types.
   const deviceLabel = useMemo(() => {
-    return getDeviceLabel(deviceTypeItems) || 'OneKey';
-  }, [deviceTypeItems]);
+    return classicV2Test
+      ? 'Classic'
+      : getDeviceLabel(deviceTypeItems) || 'OneKey';
+  }, [classicV2Test, deviceTypeItems]);
 
   const sortedDevicesData = useMemo(() => {
-    return sortDevicesData(devicesData, deviceTypeItems);
-  }, [deviceTypeItems, devicesData]);
+    return classicV2Test
+      ? devicesData.filter(isClassicV2TestDevice)
+      : sortDevicesData(devicesData, deviceTypeItems);
+  }, [classicV2Test, deviceTypeItems, devicesData]);
 
   return (
     <>
@@ -1038,6 +1053,7 @@ function BluetoothConnectionIndicator({
 export function ConnectDeviceChannels({
   deviceTypeItems,
   vendor,
+  classicV2Test,
   connectDevice,
   onWebDeviceConnected,
   variant,
@@ -1088,6 +1104,7 @@ export function ConnectDeviceChannels({
           connectDevice={connectDevice}
           onWebDeviceConnected={onWebDeviceConnected}
           vendor={vendor}
+          classicV2Test={classicV2Test}
           variant={variant}
         />
       ) : null}
@@ -1165,6 +1182,9 @@ function ConnectYourDevicePage({
   EOnboardingPagesV2.ConnectYourDevice
 >) {
   const { deviceType: deviceTypeItems, vendor } = routeParams?.params || {};
+  const classicV2Test = Boolean(
+    platformEnv.isNativeAndroid && routeParams?.params?.classicV2Test,
+  );
   const navigation = useAppNavigation();
   const reactNavigation = useNavigation();
   const intl = useIntl();
@@ -1211,7 +1231,7 @@ function ConnectYourDevicePage({
       item: IConnectYourDeviceItem,
       innerTabValue: EConnectDeviceChannel,
     ) => {
-      if (!item.device) {
+      if (!item.device || (classicV2Test && !isClassicV2TestDevice(item))) {
         return;
       }
       defaultLogger.onboarding.page.connectFoundDevice(
@@ -1283,11 +1303,19 @@ function ConnectYourDevicePage({
           } else {
             void showCheckingDeviceDialog();
           }
+          if (classicV2Test) {
+            // A live V1 session can be reused by the SDK even with an explicit
+            // protocol. Start fresh so the selected device has to answer a V2 probe.
+            await backgroundApiProxy.serviceHardware.resetHardwareSDK();
+          }
           const features =
             await backgroundApiProxy.serviceHardware.getFeaturesWithoutCache({
               connectId,
               params: {
-                forceProtocolDetection: true,
+                // Automatic detection takes precedence over the requested protocol.
+                ...(classicV2Test
+                  ? { connectProtocol: 'V2' as const }
+                  : { forceProtocolDetection: true }),
                 // 首次定向扫描可能恰好落在设备广播间隔中，允许一次受控
                 // 重试；不要恢复 SDK 默认的五次重试，以免 onboarding 久等。
                 retryCount: 1,
@@ -1295,6 +1323,10 @@ function ConnectYourDevicePage({
               },
               hardwareTransportType,
             });
+          if (classicV2Test && features.protocol !== 'V2') {
+            Toast.error({ title: 'Classic V2 handshake failed' });
+            return;
+          }
           detectedConnectProtocol =
             features.protocol === 'V1' || features.protocol === 'V2'
               ? features.protocol
@@ -1359,7 +1391,7 @@ function ConnectYourDevicePage({
         }
       }
     },
-    [beginStageBurst, endStageBurst, navigation],
+    [beginStageBurst, classicV2Test, endStageBurst, navigation],
   );
 
   const onWebDeviceConnected = useCallback(
@@ -1379,6 +1411,7 @@ function ConnectYourDevicePage({
     <ConnectDeviceChannels
       deviceTypeItems={deviceTypeItems}
       vendor={vendor}
+      classicV2Test={classicV2Test}
       connectDevice={connectDevice}
       onWebDeviceConnected={onWebDeviceConnected}
       accessory={
