@@ -530,8 +530,8 @@ function useAuthenticatorCopy() {
         ? '无法启用防截屏保护，为保障密钥安全已暂停显示二维码与扫码界面。请返回重试。'
         : 'Screen-capture protection could not be activated. Credential QR display and scanning are paused for your security.',
       captureProtectionWebWarning: isZh
-        ? '浏览器环境无法阻止系统截屏或录屏，请确保周围环境安全后再操作。'
-        : 'Browser environments cannot block OS screenshots or screen recording. Make sure your surroundings are private.',
+        ? '当前平台无法阻止系统截屏或录屏，请确保周围环境安全后再操作。'
+        : 'This platform cannot block OS screenshots or screen recording. Make sure your surroundings are private.',
       exportExpiredTimeoutTitle: isZh
         ? '导出授权已超时'
         : 'Export Session Timed Out',
@@ -760,11 +760,19 @@ function DeviceAuthenticatorModalContent() {
     dialogType: 'sensitiveInformation',
     enabled: shouldProtectCapture,
   });
-  const captureStatus = captureProtection?.status ?? 'unsupported';
-  const isCapturePending = shouldProtectCapture && captureStatus === 'pending';
+  const captureStatus = captureProtection?.status ?? 'idle';
+  const isCaptureActive = captureStatus === 'active';
   const isCaptureBlocked = shouldProtectCapture && captureStatus === 'failed';
   const isCaptureWebUnsupported =
     shouldProtectCapture && captureStatus === 'unsupported';
+  // Fail-closed: on platforms supporting OS capture protection (macOS/Windows
+  // Desktop, iOS, Android), hold the camera preview and QR plate until status
+  // is explicitly 'active' (never render during 'idle' or 'pending').
+  const isCapturePending =
+    shouldProtectCapture &&
+    !isCaptureActive &&
+    !isCaptureBlocked &&
+    !isCaptureWebUnsupported;
 
   const [hardwareUiState] = useHardwareUiStateAtom();
   const isDeviceRequestingPin =

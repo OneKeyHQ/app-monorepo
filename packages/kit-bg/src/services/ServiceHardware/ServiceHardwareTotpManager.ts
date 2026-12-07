@@ -186,6 +186,31 @@ export class ServiceHardwareTotpManager {
     return operation();
   }
 
+  /**
+   * Sensitive TOTP import/export calls MUST NOT route through the shared
+   * `convertHardwareResponse` / `convertDeviceResponse` helper, because that
+   * helper logs rejected SDK errors verbatim and forwards unmapped raw device
+   * messages into `UnknownHardwareError` / `DeviceStageBurst`. Classify every
+   * failure right at the SDK boundary into a `HardwareTotpError` carrying only
+   * an app-authored message and allowlisted numeric metadata.
+   */
+  private async callSensitiveTotpSdk<T>(fn: () => ISdkResponse<T>): Promise<T> {
+    let response: Awaited<ISdkResponse<T>>;
+    try {
+      response = await fn();
+    } catch (error) {
+      throw new HardwareTotpError(classifyTotpHardwareError(error));
+    }
+    if (!response || response.success !== true) {
+      const failurePayload =
+        response && response.success === false ? response.payload : undefined;
+      throw new HardwareTotpError(
+        classifyTotpHardwareError({ payload: failurePayload }),
+      );
+    }
+    return response.payload;
+  }
+
   async getTotpStatus({
     connectId,
     timeoutMs,
@@ -267,38 +292,42 @@ export class ServiceHardwareTotpManager {
           suppressResultLog: true,
         },
         async () => {
-          const { compatibleConnectId, sdk } =
-            await this.host.resolveSdkForConnectId({
-              connectId,
-              callMode: 'interactive',
-            });
-          if (typeof sdk.deviceTotpImport !== 'function') {
-            throw new HardwareTotpError({
-              kind: 'unsupported',
-              message: 'Hardware SDK does not support deviceTotpImport.',
-            });
-          }
-          const sdkAccounts = accounts.map((item) => ({
-            issuer: item.issuer,
-            // firmware-pro2 TotpRecord.account is required (1..128 bytes); fall back to issuer if needed.
-            account: item.account || item.issuer,
-            secret: item.secretHex,
-            algorithm: item.algorithm,
-            digits: item.digits,
-            period: item.period,
-          }));
           try {
-            return await this.host.convertHardwareResponse(() =>
-              sdk.deviceTotpImport!(compatibleConnectId, {
-                timeoutMs,
-                accounts: sdkAccounts,
-              }),
-            );
-          } finally {
-            for (const item of sdkAccounts) {
-              item.secret = '';
+            const { compatibleConnectId, sdk } =
+              await this.host.resolveSdkForConnectId({
+                connectId,
+                callMode: 'interactive',
+              });
+            if (typeof sdk.deviceTotpImport !== 'function') {
+              throw new HardwareTotpError({
+                kind: 'unsupported',
+                message: 'Hardware SDK does not support deviceTotpImport.',
+              });
             }
-            sdkAccounts.length = 0;
+            const sdkAccounts = accounts.map((item) => ({
+              issuer: item.issuer,
+              // firmware-pro2 TotpRecord.account is required (1..128 bytes); fall back to issuer if needed.
+              account: item.account || item.issuer,
+              secret: item.secretHex,
+              algorithm: item.algorithm,
+              digits: item.digits,
+              period: item.period,
+            }));
+            try {
+              return await this.callSensitiveTotpSdk(() =>
+                sdk.deviceTotpImport!(compatibleConnectId, {
+                  timeoutMs,
+                  accounts: sdkAccounts,
+                }),
+              );
+            } finally {
+              for (const item of sdkAccounts) {
+                item.secret = '';
+              }
+              sdkAccounts.length = 0;
+            }
+          } catch (error) {
+            throw new HardwareTotpError(classifyTotpHardwareError(error));
           }
         },
       );
@@ -323,20 +352,24 @@ export class ServiceHardwareTotpManager {
           suppressResultLog: true,
         },
         async () => {
-          const { compatibleConnectId, sdk } =
-            await this.host.resolveSdkForConnectId({
-              connectId,
-              callMode: 'interactive',
-            });
-          if (typeof sdk.deviceTotpExport !== 'function') {
-            throw new HardwareTotpError({
-              kind: 'unsupported',
-              message: 'Hardware SDK does not support deviceTotpExport.',
-            });
+          try {
+            const { compatibleConnectId, sdk } =
+              await this.host.resolveSdkForConnectId({
+                connectId,
+                callMode: 'interactive',
+              });
+            if (typeof sdk.deviceTotpExport !== 'function') {
+              throw new HardwareTotpError({
+                kind: 'unsupported',
+                message: 'Hardware SDK does not support deviceTotpExport.',
+              });
+            }
+            return await this.callSensitiveTotpSdk(() =>
+              sdk.deviceTotpExport!(compatibleConnectId, { timeoutMs }),
+            );
+          } catch (error) {
+            throw new HardwareTotpError(classifyTotpHardwareError(error));
           }
-          return this.host.convertHardwareResponse(() =>
-            sdk.deviceTotpExport!(compatibleConnectId, { timeoutMs }),
-          );
         },
       );
     } catch (error) {

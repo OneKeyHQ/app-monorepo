@@ -229,5 +229,17 @@ export const useRecoveryPhraseProtected = ({
     };
   }, [enabled, showRef]);
 
-  return { status: enabled ? status : 'idle' };
+  // Synchronously report 'pending' on the first render when `enabled` flips
+  // false -> true (before useEffect fires) so sensitive views never mount
+  // unprotected during the transition frame.
+  let effectiveStatus: ICaptureProtectionStatus;
+  if (!enabled) {
+    effectiveStatus = 'idle';
+  } else if (status === 'idle') {
+    effectiveStatus = 'pending';
+  } else {
+    effectiveStatus = status;
+  }
+
+  return { status: effectiveStatus };
 };

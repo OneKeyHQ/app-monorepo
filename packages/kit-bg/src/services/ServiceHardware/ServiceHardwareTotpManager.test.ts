@@ -433,4 +433,69 @@ describe('ServiceHardwareTotpManager', () => {
       },
     ]);
   });
+
+  it('classifies import/export SDK failures at the TOTP boundary without calling convertHardwareResponse or forwarding raw error text', async () => {
+    const convertSpy = jest.fn();
+    const leakedSecret = 'deadbeef001122334455';
+    const leakedAccount = 'ceo@privatecorp.example';
+    const baseHost = createHost({
+      deviceTotpImport: jest.fn(async () => ({
+        success: false as const,
+        payload: {
+          code: 999_999,
+          error: `raw device failure secret=${leakedSecret} ${leakedAccount}`,
+        },
+      })),
+      deviceTotpExport: jest.fn(() =>
+        Promise.reject(
+          Object.assign(Object.create(Error.prototype) as Error, {
+            message: `raw rejected sdk failure secret=${leakedSecret} ${leakedAccount}`,
+          }),
+        ),
+      ),
+    });
+    const manager = new ServiceHardwareTotpManager({
+      ...baseHost,
+      convertHardwareResponse: convertSpy,
+    });
+
+    let importError: unknown;
+    try {
+      await manager.importTotpAccounts({
+        connectId: 'pro2-1',
+        accounts: [
+          {
+            issuer: 'PrivateCorp',
+            account: leakedAccount,
+            secretHex: leakedSecret,
+            algorithm: 'SHA1',
+            digits: 6,
+            period: 30,
+          },
+        ],
+      });
+    } catch (err) {
+      importError = err;
+    }
+
+    let exportError: unknown;
+    try {
+      await manager.exportTotpAccounts({ connectId: 'pro2-1' });
+    } catch (err) {
+      exportError = err;
+    }
+
+    expect(convertSpy).not.toHaveBeenCalled();
+    for (const err of [importError, exportError]) {
+      expect(err).toBeInstanceOf(HardwareTotpError);
+      const totpErr = err as HardwareTotpError;
+      expect(totpErr.info.kind).toBe('unknown');
+      const serialized = JSON.stringify({
+        message: totpErr.message,
+        info: totpErr.info,
+      });
+      expect(serialized).not.toContain(leakedSecret);
+      expect(serialized).not.toContain(leakedAccount);
+    }
+  });
 });

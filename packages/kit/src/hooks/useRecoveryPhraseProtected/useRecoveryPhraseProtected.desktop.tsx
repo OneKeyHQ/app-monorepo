@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+
 type IRecoveryPhraseProtectedDialogType =
   | 'recoveryPhrase'
   | 'sensitiveInformation';
@@ -39,6 +41,11 @@ const setProtectionStatus = (next: ICaptureProtectionStatus) => {
 const activateContentProtection = () => {
   protectionGeneration += 1;
   const gen = protectionGeneration;
+  // Electron's BrowserWindow.setContentProtection is a documented no-op on Linux.
+  if (platformEnv.isDesktopLinux) {
+    setProtectionStatus('unsupported');
+    return;
+  }
   const setContentProtection =
     globalThis.desktopApiProxy?.security?.setContentProtection;
   if (typeof setContentProtection !== 'function') {
@@ -63,6 +70,9 @@ const activateContentProtection = () => {
 const deactivateContentProtection = () => {
   protectionGeneration += 1;
   setProtectionStatus('idle');
+  if (platformEnv.isDesktopLinux) {
+    return;
+  }
   const setContentProtection =
     globalThis.desktopApiProxy?.security?.setContentProtection;
   if (typeof setContentProtection === 'function') {
@@ -78,12 +88,19 @@ export const useRecoveryPhraseProtected = (
     if (!enabled) {
       return 'idle';
     }
+    if (platformEnv.isDesktopLinux) {
+      return 'unsupported';
+    }
     return activeConsumerCount > 0 ? protectionStatus : 'pending';
   });
 
   useEffect(() => {
     if (!enabled) {
       setStatus('idle');
+      return;
+    }
+    if (platformEnv.isDesktopLinux) {
+      setStatus('unsupported');
       return;
     }
     statusListeners.add(setStatus);
@@ -101,5 +118,19 @@ export const useRecoveryPhraseProtected = (
     };
   }, [enabled]);
 
-  return { status: enabled ? status : 'idle' };
+  // Synchronously report 'pending' on the first render when `enabled` flips
+  // false -> true (before useEffect fires) so sensitive views never mount
+  // unprotected during the transition frame.
+  let effectiveStatus: ICaptureProtectionStatus;
+  if (!enabled) {
+    effectiveStatus = 'idle';
+  } else if (platformEnv.isDesktopLinux) {
+    effectiveStatus = 'unsupported';
+  } else if (status === 'idle') {
+    effectiveStatus = 'pending';
+  } else {
+    effectiveStatus = status;
+  }
+
+  return { status: effectiveStatus };
 };
