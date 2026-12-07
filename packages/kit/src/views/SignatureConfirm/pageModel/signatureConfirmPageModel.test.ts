@@ -302,7 +302,7 @@ const EXPECTED: Record<
     title: 'send',
     hero: ['−0 ETH'],
     rows: ['network', 'fee', 'from', 'recipient 0xf39f… [Transferred]'],
-    more: [],
+    more: ['data'],
   },
   // T5.8 Claim
   claim: {
@@ -397,7 +397,7 @@ const EXPECTED: Record<
     title: 'send',
     hero: ['−BoredApeYachtClub'],
     rows: ['network', 'fee', 'from', 'recipient 0x7099… [Transferred]'],
-    more: ['tokenId 1'],
+    more: ['tokenId 1', 'data'],
   },
   // (3) order paid to another address
   order_other: {
@@ -548,7 +548,7 @@ const EXPECTED: Record<
     title: 'send',
     hero: ['−0.0001 ETH'],
     rows: ['network', 'fee', 'from', 'recipient 0x7099… [Transferred]'],
-    more: [],
+    more: ['data'],
   },
   // T1.10 SignTyped
   sign_typed: {
@@ -647,7 +647,7 @@ const EXPECTED: Record<
     title: 'send',
     hero: ['−1.281969 USDC'],
     rows: ['network', 'fee', 'from', 'recipient 0x7099… [Transferred]'],
-    more: [],
+    more: ['data'],
   },
   // T2.1 SendTag · TON with a comment
   ton_memo: {
@@ -1067,7 +1067,7 @@ describe('buildSignatureConfirmPageModel', () => {
       ),
     ).toMatchObject({
       rows: ['network', 'fee', 'from', 'recipient 0x7099…', flaggedRow],
-      more: [],
+      more: ['data'],
     });
   });
 
@@ -1177,22 +1177,35 @@ describe('buildSignatureConfirmPageModel', () => {
     });
   });
 
-  it('keeps only the nonce under the wallet’s own send, and only when it can change', () => {
-    const walletSend = (isNonceEditable: boolean) =>
+  it('keeps the wallet’s own send and revoke their data row, which holds the nonce, where a site’s request has it', () => {
+    const walletOwn = (
+      parseType: string,
+      input: Partial<ISignatureConfirmPageInput>,
+    ) =>
       page([addressComponent(OTHER)], {
-        parseType: 'send',
+        parseType,
         origin: undefined,
         toAddress: OTHER,
-        isNonceEditable,
+        ...input,
       }).more;
-    expect(walletSend(false)).toEqual([]);
-    expect(walletSend(true)).toEqual(['nonce']);
-    // A site's request keeps its data row, which holds the nonce.
+    for (const parseType of ['send', 'revokeApproval']) {
+      expect(walletOwn(parseType, {})).toEqual(['data']);
+      expect(walletOwn(parseType, { isNonceEditable: true })).toEqual(['data']);
+      // A network with neither (Solana, Tron…) folds nothing.
+      expect(walletOwn(parseType, { hasTxData: false })).toEqual([]);
+      expect(
+        walletOwn(parseType, { hasTxData: false, isNonceEditable: true }),
+      ).toEqual(['data']);
+    }
     expect(page([], { isNonceEditable: true }).more).toEqual(['data']);
   });
 
   it('previews the wallet send from its form as the read page lays it out', () => {
-    expect(
+    const preview = (input: {
+      hasTxData?: boolean;
+      isNonceEditable?: boolean;
+      isDeviceSigned?: boolean;
+    }) =>
       summarize(
         buildWalletSendPreviewModel({
           networkId: 'evm--1',
@@ -1206,13 +1219,21 @@ describe('buildSignatureConfirmPageModel', () => {
           },
           amount: '0.0001',
           toAddress: OTHER,
+          ...input,
         }),
-      ),
-    ).toEqual({
+      );
+    expect(preview({ hasTxData: true })).toEqual({
       title: 'send',
       hero: ['−0.0001 ETH'],
       // The read page adds the recipient's tags, as for a token send.
       rows: ['network', 'fee', 'from', 'recipient 0x7099…'],
+      more: ['data'],
+    });
+    // The data row is where the read page has it: none on a network with neither, on the page for a device to check.
+    expect(preview({}).more).toEqual([]);
+    expect(preview({ isNonceEditable: true }).more).toEqual(['data']);
+    expect(preview({ hasTxData: true, isDeviceSigned: true })).toMatchObject({
+      rows: ['network', 'fee', 'from', 'recipient 0x7099…', 'data'],
       more: [],
     });
   });

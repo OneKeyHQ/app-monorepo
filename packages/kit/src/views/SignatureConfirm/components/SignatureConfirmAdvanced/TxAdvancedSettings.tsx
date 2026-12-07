@@ -462,10 +462,4 @@ function TxDataPage({
   );
 }
 
-export {
-  TxAdvancedSettings,
-  TxDataPage,
-  TxMoreRows,
-  TxNonceRow,
-  useTxNonceEditable,
-};
+export { TxAdvancedSettings, TxDataPage, TxMoreRows, useTxNonceEditable };

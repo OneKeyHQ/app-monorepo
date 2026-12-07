@@ -1122,8 +1122,8 @@ function SignatureConfirmPageBody(props: IProps) {
           />
         ),
       ];
-  // Show more comes with what it folds: the skeleton has none, so a page with nothing to fold (a revoke, a plain send)
-  // never shows one that then goes away; one that has it grows the line once read (C1.5).
+  // Show more comes with what it folds: the skeleton has none, so a page with nothing to fold never shows one that then
+  // goes away; one that has it grows the line once read (C1.5).
   let more: ReactNode = null;
   if (model && moreCount && isWide) {
     more = (

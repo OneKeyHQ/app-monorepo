@@ -794,7 +794,7 @@ export function buildSignatureConfirmPageModel(
   // parties, the contracts the server lists, anything flagged). Under Show more: how it is done (the token ID, the method,
   // other times, how it is sent, the raw data and nonce, a described message). A request about an account or code itself
   // keeps its details on the page, and one a device must confirm keeps everything there; the wallet's own sends and
-  // revokes have nothing to fold but a nonce to change.
+  // revokes fold only their raw data and nonce.
   const isWalletOwn = !input.origin;
   const isWalletOwnSimple =
     isTransaction &&
@@ -861,15 +861,14 @@ export function buildSignatureConfirmPageModel(
     more.push({ kind: 'message' });
   }
   if (isWalletOwnSimple) {
-    // An NFT the wallet sends still names its contract and token ID.
-    more =
-      parseType === 'send' && singleNft
-        ? more.filter((row) => row.kind === 'address' || row.kind === 'tokenId')
-        : [];
-    // With the custom nonce setting on, the nonce is still there to change (S7.1).
-    if (input.isNonceEditable) {
-      more.push({ kind: 'nonce' });
-    }
+    // The raw data and nonce stay where a site's request has them; an NFT the wallet sends still names its contract and
+    // token ID.
+    const isNftSend = parseType === 'send' && Boolean(singleNft);
+    more = more.filter(
+      (row) =>
+        row.kind === 'data' ||
+        (isNftSend && (row.kind === 'address' || row.kind === 'tokenId')),
+    );
   }
 
   const rows: ISignatureConfirmPageRow[] = [
@@ -952,7 +951,7 @@ export function buildSignatureConfirmPageModel(
 // An approval of an unlimited amount outright, whose line says Unlimited; one that raises an allowance by an unlimited
 // amount says +Unlimited instead.
 // What a page of several transactions has once for them all, in the order one page has it: the network, the fee of them
-// all, the rent and the account; MEV protection, Data › (its page lists every transaction's data) and the nonce.
+// all, the rent and the account; MEV protection and Data › (its page lists every transaction's data).
 const PAGE_WIDE_ROW_KINDS: ISignatureConfirmPageRow['kind'][] = [
   'network',
   'fee',
@@ -960,7 +959,6 @@ const PAGE_WIDE_ROW_KINDS: ISignatureConfirmPageRow['kind'][] = [
   'from',
   'mev',
   'data',
-  'nonce',
 ];
 
 function isPageWideRow(row: ISignatureConfirmPageRow) {
@@ -1199,13 +1197,22 @@ export function buildWalletSendPreviewModel({
   amount,
   toAddress,
   price,
+  hasTxData,
+  isNonceEditable,
+  isDeviceSigned,
 }: {
   networkId: string;
   tokenInfo: IToken;
   amount: string;
   toAddress: string;
   price?: string;
+  // As the read page has them: the row of the raw data and nonce, on the page where a device confirms the send.
+  hasTxData?: boolean;
+  isNonceEditable?: boolean;
+  isDeviceSigned?: boolean;
 }): ISignatureConfirmPageModel {
+  const more: ISignatureConfirmPageRow[] =
+    hasTxData || isNonceEditable ? [{ kind: 'data' }] : [];
   return {
     title: { source: 'client', key: 'send' },
     hero: [
@@ -1225,9 +1232,10 @@ export function buildWalletSendPreviewModel({
         address: toAddress,
         tags: [],
       },
+      ...(isDeviceSigned ? more : []),
     ],
     recipients: [],
-    more: [],
+    more: isDeviceSigned ? [] : more,
   };
 }
 

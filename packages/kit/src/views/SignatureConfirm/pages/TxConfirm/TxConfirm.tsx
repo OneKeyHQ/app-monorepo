@@ -96,7 +96,6 @@ import {
   TxAdvancedSettings,
   TxDataPage,
   TxMoreRows,
-  TxNonceRow,
   useTxDataGroups,
   useTxNonceEditable,
 } from '../../components/SignatureConfirmAdvanced';
@@ -529,6 +528,9 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
       isSentOutsideRelay,
     ],
   );
+  const isDeviceSigned =
+    accountUtils.isHwAccount({ accountId }) ||
+    accountUtils.isQrAccount({ accountId });
   const parsedPageModel = useMemo(() => {
     if (!isNewLayoutPage || !decodedTxs?.length) {
       return undefined;
@@ -566,9 +568,7 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
         isNonceEditable: isNonceEditable && decodedTxs.length === 1,
         hasTxData,
         hasMevProtection: Boolean(mevProtectionProvider),
-        isDeviceSigned:
-          accountUtils.isHwAccount({ accountId }) ||
-          accountUtils.isQrAccount({ accountId }),
+        isDeviceSigned,
       });
     });
     const model = combineSignatureConfirmPageModels(models);
@@ -576,10 +576,10 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
       ? keepWalletSendTokenImage(model, walletSendKnown.tokenInfo)
       : model;
   }, [
-    accountId,
     contractDisplayAddress,
     decodedTxs,
     hasTxData,
+    isDeviceSigned,
     isNewLayoutPage,
     isNonceEditable,
     mevProtectionProvider,
@@ -595,8 +595,22 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
     if (!isNewLayoutPage || pageModel || !walletSendKnown) {
       return undefined;
     }
-    return buildWalletSendPreviewModel({ networkId, ...walletSendKnown });
-  }, [isNewLayoutPage, networkId, pageModel, walletSendKnown]);
+    return buildWalletSendPreviewModel({
+      networkId,
+      ...walletSendKnown,
+      hasTxData,
+      isNonceEditable,
+      isDeviceSigned,
+    });
+  }, [
+    hasTxData,
+    isDeviceSigned,
+    isNewLayoutPage,
+    isNonceEditable,
+    networkId,
+    pageModel,
+    walletSendKnown,
+  ]);
   const shownModel = pageModel ?? walletSendPreview;
 
   const pageTitle = useMemo(() => {
@@ -1173,9 +1187,6 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
                 networkId={networkId}
                 onOpenData={openData}
               />
-            )}
-            renderNonce={() => (
-              <TxNonceRow accountId={accountId} networkId={networkId} />
             )}
             renderFee={() => (
               <>
