@@ -30,6 +30,7 @@ import {
   swapSelectToTokenAtom,
   swapSelectedFromTokenBalanceAtom,
   swapSelectedTokenBalanceMetaAtom,
+  swapShouldRefreshQuoteAtom,
   swapStockSelectedFromTokenBalanceAtom,
   swapToTokenAmountAtom,
   swapTypeSwitchAtom,
@@ -355,6 +356,134 @@ it.each([
 );
 
 describe('useSwapActionState zero-balance deposit gate', () => {
+  const btcToken: ISwapToken = {
+    networkId: 'btc--0',
+    contractAddress: '',
+    symbol: 'BTC',
+    decimals: 8,
+    isNative: true,
+  };
+
+  it('keeps the cached zero balance from offering a deposit while the form source resolves', () => {
+    const { store, Wrapper } = createWrapper();
+    store.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
+    store.set(swapSelectFromTokenAtom(), btcToken);
+    store.set(swapSelectedFromTokenBalanceAtom(), '0');
+    store.set(swapSelectedTokenBalanceMetaAtom(), (meta) => ({
+      ...meta,
+      from: {
+        ...buildSwapBalanceOwner({
+          token: btcToken,
+          accountAddress: 'preferred-btc-address',
+          accountIdentity: buildSwapBalanceAccountIdentity(fromAccountInfo),
+        }),
+        unverified: false,
+      },
+    }));
+    mockFromAddressInfo = {
+      ...mockFromAddressInfo,
+      address: undefined,
+      networkId: btcToken.networkId,
+      accountInfo: { ...fromAccountInfo, account: undefined },
+      isAddressInfoReady: false,
+    };
+    const { result, rerender } = renderHook(() => useSwapActionState(), {
+      wrapper: Wrapper,
+    });
+    expect(result.current.shouldDepositToTrade).toBe(true);
+
+    // This cached zero is for a different address in the same wallet.
+    mockFromAddressInfo = {
+      ...mockFromAddressInfo,
+      isImportedSourceAccountUnresolved: true,
+    };
+    act(() => rerender());
+
+    expect(result.current.shouldDepositToTrade).toBe(false);
+  });
+
+  it('waits for the selected BTC address balance before evaluating an actionable quote', () => {
+    const { store, Wrapper } = createWrapper();
+    const setBalance = (accountAddress: string, balance: string) => {
+      store.set(swapSelectedFromTokenBalanceAtom(), balance);
+      store.set(swapSelectedTokenBalanceMetaAtom(), (meta) => ({
+        ...meta,
+        from: {
+          ...buildSwapBalanceOwner({
+            token: btcToken,
+            accountAddress,
+            accountIdentity: buildSwapBalanceAccountIdentity(fromAccountInfo),
+          }),
+          unverified: false,
+        },
+      }));
+    };
+    mockFromAddressInfo = {
+      ...mockFromAddressInfo,
+      address: 'legacy-btc-address',
+      networkId: btcToken.networkId,
+      isImportedSourceAccountUnresolved: false,
+    };
+    store.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
+    store.set(swapSelectFromTokenAtom(), btcToken);
+    store.set(swapSelectToTokenAtom(), payToken);
+    store.set(swapFromTokenAmountAtom(), { value: '0.02', isInput: true });
+    store.set(swapToTokenAmountAtom(), { value: '10', isInput: false });
+    store.set(swapQuoteActionLockAtom(), {
+      actionLock: false,
+      type: ESwapTabSwitchType.SWAP,
+      fromToken: btcToken,
+      toToken: payToken,
+      fromTokenAmount: '0.02',
+      accountId: fromAccountInfo.account?.id,
+      address: mockFromAddressInfo.address,
+      receivingAddress: mockToAddressInfo.address,
+    });
+    store.set(swapQuoteListAtom(), [
+      {
+        protocol: EProtocolOfExchange.SWAP,
+        kind: ESwapQuoteKind.SELL,
+        fromTokenInfo: btcToken,
+        toTokenInfo: payToken,
+        fromAmount: '0.02',
+        toAmount: '10',
+        info: { provider: 'SwapChangelly', providerName: 'Changelly' },
+      },
+    ]);
+    store.set(swapQuoteEventCompletedAtom(), true);
+    setBalance('segwit-btc-address', '0.01');
+
+    const { result } = renderHook(() => useSwapActionState(), {
+      wrapper: Wrapper,
+    });
+    expect(result.current).toMatchObject({
+      label: ETranslations.global_review,
+      disabled: true,
+      shouldDepositToTrade: false,
+    });
+
+    act(() => store.set(swapShouldRefreshQuoteAtom(), true));
+    expect(result.current).toMatchObject({
+      label: ETranslations.swap_page_button_refresh_quotes,
+      disabled: false,
+    });
+
+    act(() => {
+      store.set(swapShouldRefreshQuoteAtom(), false);
+      setBalance('legacy-btc-address', '0.01');
+    });
+    expect(result.current).toMatchObject({
+      label: ETranslations.send_toast_btc_fork_insufficient_fund,
+      disabled: true,
+    });
+
+    act(() => setBalance('legacy-btc-address', '0.04'));
+    expect(result.current).toMatchObject({
+      label: ETranslations.global_review,
+      disabled: false,
+    });
+  });
+
   it.each([ESwapDirectionType.FROM, ESwapDirectionType.TO])(
     'does not override a current %s unsupported-account error when addresses exist',
     (directionType) => {
