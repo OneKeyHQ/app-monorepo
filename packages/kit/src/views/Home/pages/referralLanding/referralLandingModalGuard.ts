@@ -2,10 +2,9 @@ import { CommonActions } from '@react-navigation/native';
 
 import type { IAppNavigation } from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { showReferralBlockingOverlayToast } from '@onekeyhq/kit/src/routes/config/deeplink/referralLandingOverlayGuard';
+import { showAcceptInviteDialog } from '@onekeyhq/kit/src/views/ReferFriends/components/AcceptInviteDialog';
 import appGlobals from '@onekeyhq/shared/src/appGlobals';
 import {
-  EModalReferFriendsRoutes,
-  EModalRoutes,
   ERootRoutes,
   ETabHomeRoutes,
   ETabRoutes,
@@ -23,22 +22,6 @@ type IReferralNavigationState = {
   routes: IReferralNavigationRoute[];
   [key: string]: unknown;
 };
-
-function buildInvitedByFriendModalParams({
-  code,
-  page,
-}: {
-  code: string | undefined;
-  page: string | undefined;
-}) {
-  return {
-    screen: EModalReferFriendsRoutes.InvitedByFriend,
-    params: {
-      code,
-      page,
-    },
-  };
-}
 
 function resetReferralLandingHomeRoute(route: IReferralNavigationRoute) {
   if (route.name !== ETabRoutes.Home || !route.state) {
@@ -76,13 +59,10 @@ function resetReferralLandingMainRoute(route: IReferralNavigationRoute) {
   };
 }
 
-function openInvitedByFriendModalFromRootNavigation({
-  code,
-  page,
-}: {
-  code: string | undefined;
-  page: string | undefined;
-}) {
+// Drops the landing route from the Home stack through root navigation: once
+// the blocking overlays are closed, the landing page's own navigation may be
+// stale.
+function resetReferralLandingFromRootNavigation() {
   const rootNavigation = appGlobals.$navigationRef?.current;
   const rootState = rootNavigation?.getRootState() as
     | IReferralNavigationState
@@ -91,51 +71,40 @@ function openInvitedByFriendModalFromRootNavigation({
     return false;
   }
 
-  const mainRoutes = rootState.routes
-    .filter((route) => route.name === ERootRoutes.Main)
-    .map(resetReferralLandingMainRoute);
-  if (!mainRoutes.length) {
+  if (!rootState.routes.some((route) => route.name === ERootRoutes.Main)) {
     return false;
   }
 
   rootNavigation.dispatch(
     CommonActions.reset({
       ...rootState,
-      routes: [
-        ...mainRoutes,
-        {
-          name: ERootRoutes.Modal,
-          params: {
-            screen: EModalRoutes.ReferFriendsModal,
-            params: buildInvitedByFriendModalParams({ code, page }),
-          },
-        },
-      ],
-      index: mainRoutes.length,
+      routes: rootState.routes.map(resetReferralLandingMainRoute),
     } as Parameters<typeof CommonActions.reset>[0]),
   );
   return true;
 }
 
-export function openReferralInvitedByFriendModalWithGuard({
+export function openReferralAcceptInviteWithGuard({
   code,
-  page,
   navigation,
   shouldContinue,
 }: {
   code: string | undefined;
-  page: string | undefined;
   navigation: IAppNavigation;
   shouldContinue: () => boolean;
 }) {
-  const openInvitedByFriendModal = () => {
-    if (!shouldContinue()) {
+  const openAcceptInviteDialog = ({
+    resetLanding,
+  }: {
+    resetLanding: () => void;
+  }) => {
+    if (!shouldContinue() || !code) {
       return;
     }
-    navigation.pushModal(
-      EModalRoutes.ReferFriendsModal,
-      buildInvitedByFriendModalParams({ code, page }),
-    );
+    resetLanding();
+    showAcceptInviteDialog({ referralCode: code });
+  };
+  const resetLandingWithLocalNavigation = () => {
     navigation.reset({
       index: 0,
       routes: [{ name: ETabHomeRoutes.TabHome }],
@@ -153,19 +122,19 @@ export function openReferralInvitedByFriendModalWithGuard({
         if (!shouldContinueToast()) {
           return;
         }
-        if (!shouldContinue()) {
-          return;
-        }
-        if (openInvitedByFriendModalFromRootNavigation({ code, page })) {
-          return;
-        }
-        openInvitedByFriendModal();
+        openAcceptInviteDialog({
+          resetLanding: () => {
+            if (!resetReferralLandingFromRootNavigation()) {
+              resetLandingWithLocalNavigation();
+            }
+          },
+        });
       },
     })
   ) {
     return true;
   }
 
-  openInvitedByFriendModal();
+  openAcceptInviteDialog({ resetLanding: resetLandingWithLocalNavigation });
   return false;
 }

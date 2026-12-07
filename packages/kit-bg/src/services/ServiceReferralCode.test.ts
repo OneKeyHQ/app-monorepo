@@ -3,6 +3,7 @@
 import axios from 'axios';
 
 import { appApiClient } from '@onekeyhq/shared/src/appApiClient/appApiClient';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { buildLegacyWalletCreatedAtFallback } from '@onekeyhq/shared/src/referralCode/creationRecordUtils';
 import type { IPerpsRecallProgress } from '@onekeyhq/shared/src/referralCode/recall';
 import {
@@ -1745,5 +1746,78 @@ describe('ServiceReferralCode Perps recall progress', () => {
     await oldRequest;
     expect(snapshot.instanceId).toBe('another-instance');
     expect(snapshot.progress).toBeNull();
+  });
+});
+
+describe('ServiceReferralCode.lookupInviteCode', () => {
+  const profile = {
+    nickname: 'Y**i',
+    avatar: 'https://example.com/a.png',
+    code: 'VIP999',
+  };
+
+  function mockGet(
+    handlers: Record<string, () => Promise<unknown>>,
+  ): jest.Mock {
+    return jest.fn((url: string) => handlers[url]());
+  }
+
+  test('reads validity and profile with a bounded wait', async () => {
+    const { service } = createService();
+    const get = mockGet({
+      '/rebate/v1/invite-codes/validate': async () => ({
+        data: { data: { valid: true, code: 'VIP999' } },
+      }),
+      '/rebate/v1/invite-codes/profile': async () => ({
+        data: { data: { profile } },
+      }),
+    });
+    jest.spyOn(service, 'getClient').mockResolvedValue({ get } as any);
+
+    await expect(service.lookupInviteCode({ code: 'VIP999' })).resolves.toEqual(
+      { validity: 'valid', profile },
+    );
+    expect(get).toHaveBeenCalledWith('/rebate/v1/invite-codes/validate', {
+      params: { code: 'VIP999' },
+      timeout: 3000,
+    });
+    expect(get).toHaveBeenCalledWith('/rebate/v1/invite-codes/profile', {
+      params: { code: 'VIP999' },
+      timeout: 3000,
+    });
+  });
+
+  test('reports an unknown code as invalid without a profile', async () => {
+    const { service } = createService();
+    const get = mockGet({
+      '/rebate/v1/invite-codes/validate': async () => ({
+        data: { data: { valid: false } },
+      }),
+      '/rebate/v1/invite-codes/profile': async () => ({
+        data: { data: { profile: null } },
+      }),
+    });
+    jest.spyOn(service, 'getClient').mockResolvedValue({ get } as any);
+
+    await expect(service.lookupInviteCode({ code: 'NOPE99' })).resolves.toEqual(
+      { validity: 'invalid', profile: null },
+    );
+  });
+
+  test('never fails: a failed check is unknown and a failed profile is null', async () => {
+    const { service } = createService();
+    const get = mockGet({
+      '/rebate/v1/invite-codes/validate': async () => {
+        throw new OneKeyLocalError('timeout');
+      },
+      '/rebate/v1/invite-codes/profile': async () => {
+        throw new OneKeyLocalError('rate limited');
+      },
+    });
+    jest.spyOn(service, 'getClient').mockResolvedValue({ get } as any);
+
+    await expect(service.lookupInviteCode({ code: 'VIP999' })).resolves.toEqual(
+      { validity: 'unknown', profile: null },
+    );
   });
 });
