@@ -16,11 +16,6 @@ import type {
   IHardwareEip712TestResult,
 } from '@onekeyhq/kit-bg/src/services/hardwareEip712Test';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import {
-  EModalRoutes,
-  EModalSettingRoutes,
-  ERootRoutes,
-} from '@onekeyhq/shared/src/routes';
 
 const PRESET_OPTIONS: { label: string; value: IHardwareEip712TestPreset }[] = [
   {
@@ -48,13 +43,10 @@ export function HardwareEip712DevSettings() {
       platformEnv.isExtensionUiSidePanel ||
       platformEnv.isExtensionUiStandaloneWindow
     ) {
-      // WebUSB device chooser requires a full extension tab.
+      // WebUSB device chooser requires a full extension tab; Settings rewrites
+      // to /settings (routerPathConfig.ts).
       await backgroundApiProxy.serviceApp.openExtensionExpandTab({
-        routes: [
-          ERootRoutes.Modal,
-          EModalRoutes.SettingModal,
-          EModalSettingRoutes.SettingListModal,
-        ],
+        path: '/settings',
       });
       return;
     }
@@ -103,7 +95,8 @@ export function HardwareEip712DevSettings() {
   return (
     <YStack gap="$3" testID="hardware-eip712-test-panel">
       <SizableText size="$bodySm" color="$textSubdued">
-        Connect OneKey Pro/Pro2 (Blind Signing enabled for oversized cases).
+        Connect OneKey Pro (fw &gt;= 4.2.0, Blind Signing enabled for oversized
+        cases; Pro 2 oversized fallback requires SDK with hardware-js-sdk#1012).
         Signs on m/44&apos;/60&apos;/0&apos;/0/0 and verifies ecrecover.
       </SizableText>
       <Button
