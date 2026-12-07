@@ -277,7 +277,11 @@ function TradingViewNativeLayoutsManagerView({
   // The charts leave while a layout's state is written back, so none of them
   // saves its old state over it; they remount on the new one.
   const { chartSettle, hideCharts, returnCharts } =
-    useTradingViewNativeLayoutSwitchView({ chartsRef, onChartsViewChange });
+    useTradingViewNativeLayoutSwitchView({
+      chartsRef,
+      onChartsViewChange,
+      sourceKey,
+    });
   const setBusy = useCallback(
     (busy: boolean) => {
       if (mountedRef.current) {

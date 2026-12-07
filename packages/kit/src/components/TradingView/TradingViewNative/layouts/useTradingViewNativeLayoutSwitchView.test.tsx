@@ -42,8 +42,15 @@ function Chart({ label }: { label: string }) {
   );
 }
 
-// A page as the layouts provider builds it, showing `charts`.
-function Page({ charts }: { charts: string[] }) {
+// A page as the layouts provider builds it, showing `charts` while it is on
+// `symbol`.
+function Page({
+  charts,
+  symbol = 'BTC',
+}: {
+  charts: string[];
+  symbol?: string;
+}) {
   const [view, setView] = useState<ITradingViewNativeLayoutChartsView>({
     hasCharts: true,
     cover: null,
@@ -54,6 +61,7 @@ function Page({ charts }: { charts: string[] }) {
   switchView = useTradingViewNativeLayoutSwitchView({
     chartsRef,
     onChartsViewChange: setView,
+    sourceKey: symbol,
   });
   const { chartSettle } = switchView;
   const controller = useMemo(
@@ -180,6 +188,43 @@ describe('useTradingViewNativeLayoutSwitchView', () => {
     expect(screen.queryByTestId(LOADING)).toBeNull();
   });
 
+  it('takes the picture down once the page is on another symbol', () => {
+    const view = render(<Page charts={['BTC']} />);
+    act(() => switchView.hideCharts());
+    expect(cover()?.textContent).toBe('BTC');
+    // The page switches to the opened layout's symbol: beside its quote and
+    // order form the candles of the symbol before would pass for its own.
+    view.rerender(<Page charts={['BTC']} symbol="ETH" />);
+    expect(cover()?.textContent).toBe('');
+    expect(screen.queryByTestId(LOADING)).not.toBeNull();
+    expect(liveChart('ETH')).toBeNull();
+    // The loading state covers the charts until they have drawn, as the
+    // picture would.
+    view.rerender(<Page charts={['ETH']} symbol="ETH" />);
+    act(() => switchView.returnCharts());
+    expect(chartsElement('ETH')?.style.visibility).toBe('hidden');
+    expect(screen.queryByTestId(LOADING)).not.toBeNull();
+    settle('ETH');
+    passFrames();
+    expect(cover()).toBeNull();
+    expect(chartsElement('ETH')?.style.visibility).toBe('');
+  });
+
+  it('takes the picture down when the symbol changes under charts that are back', () => {
+    const view = render(<Page charts={['BTC']} />);
+    act(() => switchView.hideCharts());
+    act(() => switchView.returnCharts());
+    expect(cover()?.textContent).toBe('BTC');
+    // E.g. a token picked from the page's market list meanwhile.
+    view.rerender(<Page charts={['BTC']} symbol="SOL" />);
+    expect(cover()?.textContent).toBe('');
+    expect(screen.queryByTestId(LOADING)).not.toBeNull();
+    expect(liveChart('BTC')).not.toBeNull();
+    settle('BTC');
+    passFrames();
+    expect(cover()).toBeNull();
+  });
+
   it('keeps the picture on screen for a layout opened before the last one drew', () => {
     const view = render(<Page charts={['BTC']} />);
     act(() => switchView.hideCharts());
@@ -216,6 +261,7 @@ describe('useTradingViewNativeLayoutSwitchView', () => {
       switchView = useTradingViewNativeLayoutSwitchView({
         chartsRef,
         onChartsViewChange: setView,
+        sourceKey: 'BTC',
       });
       return (
         <TradingViewNativeLayoutChartsFrame
@@ -246,7 +292,11 @@ describe('useTradingViewNativeLayoutSwitchView', () => {
       return (
         <>
           {hasFlows ? (
-            <Flows chartsRef={chartsRef} onChartsViewChange={setView} />
+            <Flows
+              chartsRef={chartsRef}
+              onChartsViewChange={setView}
+              sourceKey="BTC"
+            />
           ) : null}
           <TradingViewNativeLayoutChartsFrame
             chartsRef={chartsRef}
@@ -301,6 +351,38 @@ describe('copyTradingViewNativeChartsPicture', () => {
     remove?.();
     expect(host.childElementCount).toBe(0);
     charts.remove();
+    host.remove();
+  });
+
+  it('shows the page’s own icon nodes once the charts are gone', () => {
+    const charts = document.createElement('div');
+    charts.innerHTML =
+      '<button><svg data-testid="file-icon"><use href="/icons/Fx.svg#onekey-Fx"></use></svg></button><svg><use href="#onekey-Inline"></use></svg><canvas width="20" height="10"></canvas>';
+    document.body.appendChild(charts);
+    const [fileIcon, inlineIcon] = charts.querySelectorAll('svg');
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    // While the page still shows the charts, the picture has copies only.
+    const early = copyTradingViewNativeChartsPicture(charts);
+    const removeEarly = early?.show(host);
+    expect(charts.contains(fileIcon)).toBe(true);
+    expect(host.querySelectorAll('svg')).toHaveLength(2);
+    removeEarly?.();
+
+    // A copy of an icon from a file shows late: the charts' own node, free
+    // once they left the page, shows at once.
+    const picture = copyTradingViewNativeChartsPicture(charts);
+    charts.remove();
+    const remove = picture?.show(host);
+    const shown = host.querySelectorAll('svg');
+    expect(shown[0]).toBe(fileIcon);
+    expect(shown[0].hasAttribute('data-testid')).toBe(false);
+    // An icon of this document needs no lookup; its copy stays.
+    expect(shown[1]).not.toBe(inlineIcon);
+    // Shown again, e.g. by a development double mount, it is the same.
+    remove?.();
+    picture?.show(host);
+    expect(host.querySelectorAll('svg')[0]).toBe(fileIcon);
     host.remove();
   });
 

@@ -48,10 +48,24 @@ export function copyTradingViewNativeChartsPicture(
       scrolled.push([index, element.scrollLeft, element.scrollTop]);
     }
   });
-  // Tests and tools address the page's own elements, never their picture.
-  copy.querySelectorAll('[data-testid]').forEach((element) => {
-    element.removeAttribute('data-testid');
+  // An icon drawn from another file shows in a clone a frame or two late,
+  // once the file is looked up again. The page's own node shows at once, and
+  // is free to take once the charts have left the page.
+  const icons: [copied: Element, own: Element][] = [];
+  const ownIcons = charts.querySelectorAll('svg');
+  copy.querySelectorAll('svg').forEach((icon, index) => {
+    if (icon.querySelector('use:not([href^="#"])')) {
+      icons.push([icon, ownIcons[index]]);
+    }
   });
+  // Tests and tools address the page's own elements, never their picture.
+  const dropTestIds = (root: Element) => {
+    root.removeAttribute('data-testid');
+    root.querySelectorAll('[data-testid]').forEach((element) => {
+      element.removeAttribute('data-testid');
+    });
+  };
+  dropTestIds(copy);
   // Nothing in the picture takes focus or is read out.
   copy.setAttribute('inert', '');
   copy.setAttribute('aria-hidden', 'true');
@@ -64,6 +78,14 @@ export function copyTradingViewNativeChartsPicture(
         if (element) {
           element.scrollLeft = left;
           element.scrollTop = top;
+        }
+      }
+      for (const [copied, own] of icons) {
+        // Only from charts that are gone, and once: a page still showing the
+        // icon keeps it.
+        if (copied.isConnected && !own.isConnected) {
+          dropTestIds(own);
+          copied.replaceWith(own);
         }
       }
       return () => copy.remove();
@@ -95,9 +117,9 @@ const PICTURE_STYLE: CSSProperties = {
 
 /**
  * Stands in for the page's charts while a layout opens: their last picture,
- * and a loading state over it once the switch takes long. Without a picture
- * the loading state shows at once. It takes every press, so none reaches a
- * chart under it that has yet to draw.
+ * and a loading state over it once the switch takes long. Without a picture,
+ * or once it is taken away, the loading state shows at once. It takes every
+ * press, so none reaches a chart under it that has yet to draw.
  */
 export function TradingViewNativeLayoutSwitchCover({
   picture,
@@ -105,7 +127,7 @@ export function TradingViewNativeLayoutSwitchCover({
   picture: ITradingViewNativeChartsPicture | null;
 }) {
   const pictureRef = useRef<HTMLDivElement>(null);
-  const [isLong, setIsLong] = useState(!picture);
+  const [isLong, setIsLong] = useState(false);
   useLayoutEffect(() => {
     const host = pictureRef.current;
     if (host && picture) return picture.show(host);
@@ -115,8 +137,9 @@ export function TradingViewNativeLayoutSwitchCover({
     const timer = setTimeout(() => setIsLong(true), LOADING_DELAY_MS);
     return () => clearTimeout(timer);
   }, [picture]);
+  const isLoading = isLong || !picture;
   let loadingOpacity = 0;
-  if (isLong) loadingOpacity = picture ? LOADING_OPACITY : 1;
+  if (isLoading) loadingOpacity = picture ? LOADING_OPACITY : 1;
   return (
     <div style={COVER_STYLE} data-testid="trading-view-native-layout-switch">
       {picture ? <div ref={pictureRef} style={PICTURE_STYLE} /> : null}
@@ -125,10 +148,11 @@ export function TradingViewNativeLayoutSwitchCover({
           position: 'absolute',
           inset: 0,
           opacity: loadingOpacity,
+          // Only over a picture: without one nothing else is on screen.
           transition: picture ? `opacity ${LOADING_FADE_MS}ms ease` : undefined,
         }}
       >
-        {isLong ? (
+        {isLoading ? (
           <TradingViewChartLoadingMask testID="trading-view-native-layout-loading" />
         ) : null}
       </div>

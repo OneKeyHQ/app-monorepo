@@ -1,5 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react';
-import type { ReactNode, RefObject } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+} from 'react';
+import type { RefObject } from 'react';
 
 import {
   TradingViewNativeLayoutSwitchCover,
@@ -8,6 +14,7 @@ import {
 
 import type { ITradingViewNativeChartSettle } from './TradingViewNativeLayoutsContext';
 import type { ITradingViewNativeLayoutChartsView } from './TradingViewNativeLayoutsProvider';
+import type { ITradingViewNativeChartsPicture } from './TradingViewNativeLayoutSwitchCover';
 
 // How long the charts of an opened layout get to draw under the picture of
 // the ones before, from when they are back on the page. Past it they show as
@@ -24,9 +31,23 @@ type ISwitchState =
   // The charts are on screen.
   | { phase: 'shown' }
   // A layout's state is written back and the charts are away, or they are
-  // back under the cover and drawing. The cover is the same all along, with
-  // the picture of the charts the page left where it could take one.
-  | { phase: 'away' | 'settling'; cover: ReactNode; hasPicture: boolean };
+  // back under the cover and drawing.
+  | {
+      phase: 'away' | 'settling';
+      /**
+       * The charts the page left, for as long as the cover shows them; the
+       * cover is its loading state without.
+       */
+      picture: ITradingViewNativeChartsPicture | null;
+      /** The symbol the page was on when the picture was taken. */
+      sourceKey: string;
+      /**
+       * The page can lay a cover over its charts: it took a picture of them.
+       * Where it cannot, e.g. in the apps, the cover only stands in for
+       * charts that are away.
+       */
+      covers: boolean;
+    };
 
 /**
  * What the page shows in the place of its charts while a layout opens.
@@ -36,17 +57,25 @@ type ISwitchState =
  * empty page, charts that load and then the charts: the page instead keeps a
  * picture of the charts it left until the ones it opened are settled, and
  * swaps them in one step.
+ *
+ * The picture shows the symbol the page was on. Once the page is on another
+ * one, e.g. the opened layout's, its candles and prices would pass for that
+ * symbol's beside the page's quote and order form: the cover then drops the
+ * picture for its loading state.
  */
 export function useTradingViewNativeLayoutSwitchView({
   chartsRef,
   onChartsViewChange,
+  sourceKey,
 }: {
   /** The element that holds the page's charts, where it has one. */
   chartsRef: RefObject<HTMLElement | null>;
   onChartsViewChange: (view: ITradingViewNativeLayoutChartsView) => void;
+  /** The symbol the page is on. */
+  sourceKey: string;
 }) {
-  const latest = useRef({ chartsRef, onChartsViewChange });
-  latest.current = { chartsRef, onChartsViewChange };
+  const latest = useRef({ chartsRef, onChartsViewChange, sourceKey });
+  latest.current = { chartsRef, onChartsViewChange, sourceKey };
   const stateRef = useRef<ISwitchState>({ phase: 'shown' });
   // Every chart on the page, and whether it is settled.
   const chartsStateRef = useRef(new Map<object, boolean>());
@@ -99,32 +128,57 @@ export function useTradingViewNativeLayoutSwitchView({
       );
       state = {
         phase: 'away',
-        cover: <TradingViewNativeLayoutSwitchCover picture={picture} />,
-        hasPicture: Boolean(picture),
+        picture,
+        sourceKey: latest.current.sourceKey,
+        covers: Boolean(picture),
       };
     } else {
-      // A layout opened while the one before was still drawing keeps the
-      // picture on screen, now for this one.
+      // A layout opened while the one before was still drawing keeps what is
+      // on screen, now for this one.
       state = { ...state, phase: 'away' };
     }
     stateRef.current = state;
-    latest.current.onChartsViewChange({ hasCharts: false, cover: state.cover });
+    latest.current.onChartsViewChange({
+      hasCharts: false,
+      cover: <TradingViewNativeLayoutSwitchCover picture={state.picture} />,
+    });
   }, [stopWaiting]);
 
   /** The charts are back, on the opened layout's state. */
   const returnCharts = useCallback(() => {
     const state = stateRef.current;
     if (state.phase !== 'away') return;
-    // Without a picture nothing covers them: they show as they load.
-    if (!state.hasPicture) {
+    // Nothing can cover them: they show as they load.
+    if (!state.covers) {
       showCharts();
       return;
     }
     stateRef.current = { ...state, phase: 'settling' };
-    latest.current.onChartsViewChange({ hasCharts: true, cover: state.cover });
+    latest.current.onChartsViewChange({
+      hasCharts: true,
+      cover: <TradingViewNativeLayoutSwitchCover picture={state.picture} />,
+    });
     // For a page that mounts no chart.
     showChartsOnceSettled();
   }, [showCharts, showChartsOnceSettled]);
+
+  // Before the page paints its new symbol, so no frame shows the picture of
+  // the symbol before beside it.
+  useLayoutEffect(() => {
+    const state = stateRef.current;
+    if (
+      state.phase === 'shown' ||
+      !state.picture ||
+      state.sourceKey === sourceKey
+    ) {
+      return;
+    }
+    stateRef.current = { ...state, picture: null };
+    latest.current.onChartsViewChange({
+      hasCharts: state.phase === 'settling',
+      cover: <TradingViewNativeLayoutSwitchCover picture={null} />,
+    });
+  }, [sourceKey]);
 
   const chartSettle = useMemo<ITradingViewNativeChartSettle>(
     () => ({

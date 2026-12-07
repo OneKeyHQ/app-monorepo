@@ -746,6 +746,57 @@ describe('TradingViewNativeLayoutsProvider', () => {
     jest.restoreAllMocks();
   });
 
+  it('shows no picture of the symbol the page left once it is on the layout’s', async () => {
+    // The spy takes the method's last overload, which is not the 2D one.
+    jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      drawImage: jest.fn(),
+    } as unknown as ReturnType<HTMLCanvasElement['getContext']>);
+    await addSavedLayout(coin('SOL'));
+    let finishSwitch: (switched: boolean) => void = () => undefined;
+    const onSourceChange = jest.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          finishSwitch = resolve;
+        }),
+    );
+    const page = (source: ITradingViewNativeSource) => (
+      <TradingViewNativeLayoutsProvider
+        namespace="perps"
+        source={source}
+        onSourceChange={onSourceChange}
+      >
+        <Probe />
+        <div data-testid="drawn-chart">
+          <span>{source.kind === 'hyperliquid' ? source.coin : ''}</span>
+          <canvas width={20} height={10} />
+        </div>
+      </TradingViewNativeLayoutsProvider>
+    );
+    const view = render(page(coin('BTC')));
+    await waitForSave(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID);
+    const cover = () =>
+      screen.queryByTestId('trading-view-native-layout-switch');
+    let opening: Promise<void> = Promise.resolve();
+    act(() => {
+      opening = getController().openLayout('saved');
+    });
+    await waitFor(() => expect(onSourceChange).toHaveBeenCalled());
+    // Still on BTC: its chart's picture stands in.
+    expect(cover()?.textContent).toBe('BTC');
+    // The trade instrument is SOL before the switch has finished.
+    view.rerender(page(coin('SOL')));
+    expect(cover()?.textContent).toBe('');
+    expect(
+      screen.queryByTestId('trading-view-native-layout-loading'),
+    ).not.toBeNull();
+    await act(async () => {
+      finishSwitch(true);
+      await opening;
+    });
+    expect(screen.getByTestId('drawn-chart').textContent).toBe('SOL');
+    jest.restoreAllMocks();
+  });
+
   it('saves nothing once its charts left, e.g. for the Pro chart', async () => {
     const requestLock = installLocks();
     await addSavedLayout(coin('SOL'));
