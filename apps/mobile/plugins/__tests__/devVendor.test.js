@@ -1268,7 +1268,7 @@ describe('devVendor', () => {
     expect(iosWorkflow).toContain('yarn install --immutable --mode=skip-build');
     expect(iosWorkflow).toContain('~/.cocoapods/repos');
     expect(iosWorkflow).toContain('~/Library/Caches/CocoaPods');
-    expect(iosWorkflow).toContain('pod _1.17.0_ repo update');
+    expect(iosWorkflow).not.toContain('repo update');
   });
 
   it('scopes yarn.lock and patch fingerprints to relevant mobile dependencies', () => {
