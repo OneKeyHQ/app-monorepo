@@ -90,6 +90,9 @@ export function usePerpsChartCompareSymbolProvider(
     spotFavorites.favorites,
   ]);
   const universeRef = useRef<IPerpChartTokenUniverse | undefined>(undefined);
+  const universeLoadRef = useRef<Promise<IPerpChartTokenUniverse> | undefined>(
+    undefined,
+  );
 
   return useMemo(() => {
     if (!enabled) {
@@ -113,12 +116,16 @@ export function usePerpsChartCompareSymbolProvider(
       };
     };
     const list = async (query: string, categoryId?: string) => {
-      // Loaded again as the dialog opens, then kept for its queries.
-      if (!query || !universeRef.current) {
-        universeRef.current = await loadPerpChartTokenUniverse({
+      // Loaded again as the dialog opens, then kept for its queries. They wait
+      // for that load, which may still be fetching the volumes, so the
+      // results and the default list come from one snapshot.
+      if (!query || !universeLoadRef.current) {
+        universeLoadRef.current = loadPerpChartTokenUniverse({
           spotVolumeMaxAgeMs: SPOT_VOLUME_MAX_AGE_MS,
         });
       }
+      const universe = await universeLoadRef.current;
+      universeRef.current = universe;
       const state = listStateRef.current;
       return getPerpChartTokenItems({
         assetCtxsByDex: state.assetCtxsByDex,
@@ -128,7 +135,7 @@ export function usePerpsChartCompareSymbolProvider(
         perpFavorites: state.perpFavorites,
         query,
         spotFavorites: state.spotFavorites,
-        universe: universeRef.current,
+        universe,
       }).map(toCandidate);
     };
     return {

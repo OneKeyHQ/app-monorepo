@@ -8,12 +8,16 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import { usePerpsChartCompareSymbolProvider } from './usePerpsChartCompareSymbolProvider';
 
+import type { IPerpChartTokenUniverse } from '../components/TokenSelector/PerpChartTokenSelector';
+
 const mockGetPerpChartTokenItems = jest.fn<unknown, unknown[]>();
-const mockLoadPerpChartTokenUniverse = jest.fn(async (_options: unknown) => ({
-  perpsByDex: [],
-  spot: [],
-  spotAssetCtxs: {},
-}));
+const mockLoadPerpChartTokenUniverse = jest.fn(
+  async (_options: unknown): Promise<IPerpChartTokenUniverse> => ({
+    perpsByDex: [],
+    spot: [],
+    spotAssetCtxs: {},
+  }),
+);
 
 jest.mock('../components/TokenSelector/PerpChartTokenSelector', () => ({
   getPerpChartTokenItems: (...args: unknown[]) =>
@@ -95,3 +99,45 @@ it('lists spot pairs by volumes at most a minute old as the dialog opens', async
     spotVolumeMaxAgeMs: 60_000,
   });
 });
+
+it.each([
+  ['fetched again', '330000'],
+  // A failed or slow fetch leaves what the page last received, here what the
+  // token selector's subscription brought in.
+  ['cached', '327000'],
+])(
+  'lists a search typed while the dialog opens by the volumes it loads: %s',
+  async (_source, xrpVolume) => {
+    const withXrpVolume = (dayNtlVlm: string): IPerpChartTokenUniverse => ({
+      perpsByDex: [],
+      spot: [],
+      spotAssetCtxs: { '@267': { markPx: '2', dayNtlVlm } },
+    });
+    mockGetPerpChartTokenItems.mockReturnValue([]);
+    const { result } = renderHook(() =>
+      usePerpsChartCompareSymbolProvider(true),
+    );
+    // XRP/USDC as the page's first fetch had it, trading nothing.
+    const lastOpening = withXrpVolume('0');
+    mockLoadPerpChartTokenUniverse.mockResolvedValueOnce(lastOpening);
+    await result.current?.getDefaultSymbols();
+    // Opened again a minute on, a name is pasted before the volumes come in.
+    const load = Promise.withResolvers<IPerpChartTokenUniverse>();
+    mockLoadPerpChartTokenUniverse
+      .mockClear()
+      .mockReturnValueOnce(load.promise);
+    mockGetPerpChartTokenItems.mockClear();
+    const opening = result.current?.getDefaultSymbols();
+    const search = result.current?.searchSymbols('xrp');
+    const loaded = withXrpVolume(xrpVolume);
+    load.resolve(loaded);
+    await Promise.all([opening, search]);
+    expect(mockLoadPerpChartTokenUniverse).toHaveBeenCalledTimes(1);
+    expect(mockGetPerpChartTokenItems).toHaveBeenCalledWith(
+      expect.objectContaining({ query: 'xrp', universe: loaded }),
+    );
+    expect(mockGetPerpChartTokenItems).not.toHaveBeenCalledWith(
+      expect.objectContaining({ universe: lastOpening }),
+    );
+  },
+);
