@@ -68,6 +68,49 @@ export function getStockSimpleChartSessionWindow(
   };
 }
 
+type IStockSimpleChartActiveSessionWindow = { start?: number; end: number };
+
+export function getStockSimpleChartActiveSessionWindow({
+  nowSeconds,
+  session,
+  tradingHours,
+}: {
+  nowSeconds: number;
+  session?: IStockSimpleChartSession;
+  tradingHours?: IMarketStockTradingHours;
+}): IStockSimpleChartActiveSessionWindow | undefined {
+  if (!session || !tradingHours || tradingHours.validUntil <= nowSeconds) {
+    return undefined;
+  }
+  const window = getStockSimpleChartSessionWindow(tradingHours, session);
+  if (!window || nowSeconds >= window.end) return undefined;
+  if (window.start <= nowSeconds) return window;
+  if (
+    session !== 'fullHours' ||
+    !window.spansPreviousDay ||
+    window.start < window.end
+  ) {
+    return undefined;
+  }
+
+  // Once overnight ends, the schedule advances that row to the next day.
+  // Link the remaining daytime windows to this close without borrowing that
+  // next opening as a freshness bound for the current chart.
+  const postMarket = getStockSimpleChartSessionWindow(
+    tradingHours,
+    'postMarket',
+  );
+  if (!postMarket) return undefined;
+  let daytimeStart = postMarket.start;
+  for (const key of ['regular', 'preMarket'] as const) {
+    const previous = getStockSimpleChartSessionWindow(tradingHours, key);
+    if (previous?.end === daytimeStart) {
+      daytimeStart = previous.start;
+    }
+  }
+  return daytimeStart <= nowSeconds ? { end: window.end } : undefined;
+}
+
 /**
  * What the range toolbar has picked. A session and a range are one exclusive
  * choice: picking a range clears the session. While a session is picked the
@@ -285,13 +328,13 @@ export function isStockSimpleChartSessionSeriesCurrent({
   nowSeconds: number;
   points: IMarketTokenChart;
   session?: IStockSimpleChartSession;
-  sessionWindow?: IStockSimpleChartSessionWindow;
+  sessionWindow?: IStockSimpleChartActiveSessionWindow;
 }): boolean {
   const first = points[0]?.[0];
   if (!session || first === undefined || !Number.isFinite(nowSeconds)) {
     return false;
   }
-  if (sessionWindow) {
+  if (sessionWindow?.start !== undefined) {
     return first >= sessionWindow.start && first <= nowSeconds;
   }
   return (
@@ -317,7 +360,7 @@ export function resolveStockSimpleChartSessionEnd({
   isSessionLive: boolean;
   points: IMarketTokenChart;
   session?: IStockSimpleChartSession;
-  sessionWindow?: IStockSimpleChartSessionWindow;
+  sessionWindow?: IStockSimpleChartActiveSessionWindow;
 }): number | undefined {
   if (!isSessionLive || !session || points.length === 0) {
     return undefined;

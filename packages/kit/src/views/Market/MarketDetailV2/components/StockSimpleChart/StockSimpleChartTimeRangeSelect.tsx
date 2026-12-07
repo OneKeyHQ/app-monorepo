@@ -58,6 +58,21 @@ const STOCK_SIMPLE_CHART_TRADING_DAY_SELECTION: IStockSimpleChartSelection = {
 // The mobile chart remounts when switching to Pro or re-entering a stock page.
 const stockChartSelections = new Map<string, IStockSimpleChartSelection>();
 
+type IStockChartEntry = {
+  stockId?: string;
+  enteredAt: number;
+  marketSession?: string;
+  selection?: IStockSimpleChartSelection;
+};
+
+function createStockChartEntry(stockId?: string): IStockChartEntry {
+  return {
+    stockId,
+    enteredAt: Date.now(),
+    selection: stockId ? stockChartSelections.get(stockId) : undefined,
+  };
+}
+
 function isStockSimpleChartSession(
   value: string,
 ): value is IStockSimpleChartSession {
@@ -76,46 +91,45 @@ export function useStockSimpleChartSelection(
   // Whether the listing has trading sessions (US listings only so far).
   sessionsSupported = true,
   stockId?: string,
+  quoteRequestedAt?: number,
 ) {
   const showsSessions = priceMode === 'share' && sessionsSupported;
   const { basicConfig } = useMarketBasicConfig({ enabled: sessionsSupported });
   const tradingHours = basicConfig?.stockTradingHours?.US;
-  const [stockSelection, setStockSelection] = useState(() => ({
-    stockId,
-    selection: stockId ? stockChartSelections.get(stockId) : undefined,
-  }));
-  if (stockSelection.stockId !== stockId) {
-    setStockSelection({
-      stockId,
-      selection: stockId ? stockChartSelections.get(stockId) : undefined,
-    });
+  const [storedEntry, setStockEntry] = useState(() =>
+    createStockChartEntry(stockId),
+  );
+  const entry =
+    storedEntry.stockId === stockId
+      ? storedEntry
+      : createStockChartEntry(stockId);
+  let entryMarketSession = entry.marketSession;
+  if (entryMarketSession === undefined && sessionsSupported) {
+    const schedule = getUSMarketTradingHours(
+      new Date(entry.enteredAt),
+      tradingHours,
+    );
+    if (schedule) {
+      entryMarketSession =
+        schedule.activeRow === EUSMarketSessionKey.Overnight
+          ? 'OVERNIGHT'
+          : 'CLOSED';
+    } else if (
+      // Cached stock detail may have been fetched before this entry.
+      quoteRequestedAt !== undefined &&
+      quoteRequestedAt >= entry.enteredAt
+    ) {
+      entryMarketSession = marketSession;
+    }
   }
-  const [enteredAt] = useState(Date.now);
-  const [entryMarketSession, setEntryMarketSession] = useState<string>();
-  // The schedule and the first quote can both arrive after the page mounts.
-  const entrySchedule =
-    entryMarketSession === undefined && sessionsSupported
-      ? getUSMarketTradingHours(new Date(enteredAt), tradingHours)
-      : undefined;
-  let initialMarketSession = marketSession;
-  if (entrySchedule) {
-    initialMarketSession =
-      entrySchedule.activeRow === EUSMarketSessionKey.Overnight
-        ? 'OVERNIGHT'
-        : 'CLOSED';
-  }
-  if (
-    entryMarketSession === undefined &&
-    sessionsSupported &&
-    initialMarketSession !== undefined
-  ) {
-    setEntryMarketSession(initialMarketSession);
+  if (entry !== storedEntry || entryMarketSession !== entry.marketSession) {
+    setStockEntry({ ...entry, marketSession: entryMarketSession });
   }
   const selection =
-    stockSelection.selection ??
+    entry.selection ??
     (sessionsSupported
       ? resolveStockSimpleChartDefaultSelection({
-          marketSession: entryMarketSession ?? initialMarketSession,
+          marketSession: entryMarketSession,
         })
       : STOCK_SIMPLE_CHART_TRADING_DAY_SELECTION);
   const selectionRef = useRef(selection);
@@ -137,7 +151,9 @@ export function useStockSimpleChartSelection(
   const range = isShareWithoutRange ? '1D' : modeRange;
   const pickSelection = useCallback(
     (next: IStockSimpleChartSelection) => {
-      setStockSelection({ stockId, selection: next });
+      setStockEntry((current) =>
+        current.stockId === stockId ? { ...current, selection: next } : current,
+      );
       if (showsSessions && stockId) {
         stockChartSelections.set(stockId, next);
       }

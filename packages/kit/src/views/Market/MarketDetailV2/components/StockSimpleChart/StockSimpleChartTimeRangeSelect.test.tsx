@@ -89,9 +89,37 @@ describe('StockSimpleChartTimeRangeSelect', () => {
   );
 });
 
+function useStockSelection(
+  ...args: Parameters<typeof useStockSimpleChartSelection>
+) {
+  const [
+    priceMode,
+    marketSession,
+    sessionsSupported,
+    stockId,
+    quoteRequestedAt = Date.now(),
+  ] = args;
+  return useStockSimpleChartSelection(
+    priceMode,
+    marketSession,
+    sessionsSupported,
+    stockId,
+    quoteRequestedAt,
+  );
+}
+
 describe('useStockSimpleChartSelection', () => {
+  beforeEach(() => {
+    jest.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-07T02:00:00Z'));
+  });
+
+  afterEach(() => {
+    mockTradingHours = undefined;
+    jest.restoreAllMocks();
+  });
+
   it('opens a share on the full trading day', () => {
-    const { result } = renderHook(() => useStockSimpleChartSelection('share'));
+    const { result } = renderHook(() => useStockSelection('share'));
     expect(result.current).toMatchObject({
       range: '1D',
       session: 'fullHours',
@@ -101,7 +129,7 @@ describe('useStockSimpleChartSelection', () => {
   });
 
   it('keeps naming the last session after a range is picked', () => {
-    const { result } = renderHook(() => useStockSimpleChartSelection('share'));
+    const { result } = renderHook(() => useStockSelection('share'));
     act(() => result.current.selectSession('preMarket'));
     expect(result.current).toMatchObject({
       range: '1D',
@@ -128,7 +156,7 @@ describe('useStockSimpleChartSelection', () => {
 
   it('opens on overnight while the market is in overnight', () => {
     const { result } = renderHook(() =>
-      useStockSimpleChartSelection('share', 'OVERNIGHT'),
+      useStockSelection('share', 'OVERNIGHT'),
     );
     expect(result.current).toMatchObject({
       range: '1D',
@@ -140,7 +168,7 @@ describe('useStockSimpleChartSelection', () => {
   it('keeps the entry default after the market moves on', () => {
     const { result, rerender } = renderHook(
       ({ marketSession }: { marketSession?: string }) =>
-        useStockSimpleChartSelection('share', marketSession),
+        useStockSelection('share', marketSession),
       { initialProps: { marketSession: 'OVERNIGHT' } },
     );
     rerender({ marketSession: 'PRE_MARKET' });
@@ -153,13 +181,53 @@ describe('useStockSimpleChartSelection', () => {
   it('uses the first loaded market session when the quote is pending on entry', () => {
     const { result, rerender } = renderHook(
       ({ marketSession }: { marketSession?: string }) =>
-        useStockSimpleChartSelection('share', marketSession),
+        useStockSelection('share', marketSession),
       { initialProps: {} as { marketSession?: string } },
     );
     rerender({ marketSession: 'OVERNIGHT' });
     expect(result.current.session).toBe('overnight');
     rerender({ marketSession: 'PRE_MARKET' });
     expect(result.current.session).toBe('overnight');
+  });
+
+  it.each([
+    ['2026-12-07T02:00:00Z', 'REGULAR', 'overnight'],
+    ['2026-12-07T09:00:00Z', 'OVERNIGHT', 'fullHours'],
+  ] as const)(
+    'uses the entry schedule at %s even after a cached %s quote',
+    (entryTime, cachedSession, expectedSession) => {
+      const enteredAt = Date.parse(entryTime);
+      jest.spyOn(Date, 'now').mockReturnValue(enteredAt);
+      const { result, rerender } = renderHook(() =>
+        useStockSelection(
+          'share',
+          cachedSession,
+          true,
+          'NVDA',
+          enteredAt - 60_000,
+        ),
+      );
+      mockTradingHours = US_MARKET_23X5_CONFIG;
+      rerender();
+      expect(result.current.session).toBe(expectedSession);
+    },
+  );
+
+  it('recomputes the entry default when switching tickers in place', () => {
+    const now = jest
+      .spyOn(Date, 'now')
+      .mockReturnValue(Date.parse('2026-12-07T08:59:00Z'));
+    mockTradingHours = US_MARKET_23X5_CONFIG;
+    const { result, rerender } = renderHook(
+      ({ stockId }) => useStockSelection('share', undefined, true, stockId),
+      { initialProps: { stockId: 'META' } },
+    );
+    expect(result.current.session).toBe('overnight');
+    now.mockReturnValue(Date.parse('2026-12-07T09:01:00Z'));
+    rerender({ stockId: 'META' });
+    expect(result.current.session).toBe('overnight');
+    rerender({ stockId: 'GOOG' });
+    expect(result.current.session).toBe('fullHours');
   });
 
   it.each([
@@ -172,25 +240,18 @@ describe('useStockSimpleChartSelection', () => {
       const now = jest
         .spyOn(Date, 'now')
         .mockReturnValue(Date.parse(enteredAt));
-      try {
-        const { result, rerender } = renderHook(() =>
-          useStockSimpleChartSelection('share'),
-        );
-        now.mockReturnValue(Date.parse(enteredAt) + 60_000);
-        mockTradingHours = US_MARKET_23X5_CONFIG;
-        rerender();
-        expect(result.current.session).toBe(expected);
-      } finally {
-        mockTradingHours = undefined;
-        now.mockRestore();
-      }
+      const { result, rerender } = renderHook(() => useStockSelection('share'));
+      now.mockReturnValue(Date.parse(enteredAt) + 60_000);
+      mockTradingHours = US_MARKET_23X5_CONFIG;
+      rerender();
+      expect(result.current.session).toBe(expected);
     },
   );
 
   it('keeps a picked selection when the market moves on', () => {
     const { result, rerender } = renderHook(
       ({ marketSession }: { marketSession?: string }) =>
-        useStockSimpleChartSelection('share', marketSession),
+        useStockSelection('share', marketSession),
       { initialProps: { marketSession: 'OVERNIGHT' } },
     );
     // A range picked from the default still names the default's session.
@@ -209,16 +270,16 @@ describe('useStockSimpleChartSelection', () => {
 
   it('restores a manual share selection on remount for the same stock', () => {
     const first = renderHook(() =>
-      useStockSimpleChartSelection('share', 'REGULAR', true, 'AAPL'),
+      useStockSelection('share', 'REGULAR', true, 'AAPL'),
     );
     act(() => first.result.current.selectSession('postMarket'));
     first.unmount();
 
     const reopened = renderHook(() =>
-      useStockSimpleChartSelection('share', 'OVERNIGHT', true, 'AAPL'),
+      useStockSelection('share', 'OVERNIGHT', true, 'AAPL'),
     );
     const another = renderHook(() =>
-      useStockSimpleChartSelection('share', 'OVERNIGHT', true, 'MSFT'),
+      useStockSelection('share', 'OVERNIGHT', true, 'MSFT'),
     );
     expect(reopened.result.current.session).toBe('postMarket');
     expect(another.result.current.session).toBe('overnight');
@@ -228,7 +289,7 @@ describe('useStockSimpleChartSelection', () => {
     'opens on all sessions while the market is %s',
     (marketSession) => {
       const { result } = renderHook(() =>
-        useStockSimpleChartSelection('share', marketSession),
+        useStockSelection('share', marketSession),
       );
       expect(result.current.session).toBe('fullHours');
     },
@@ -237,7 +298,7 @@ describe('useStockSimpleChartSelection', () => {
   it('returns a token 1H to the capsule session on the share price', () => {
     const { result, rerender } = renderHook(
       ({ priceMode }: { priceMode: 'share' | 'token' }) =>
-        useStockSimpleChartSelection(priceMode, 'REGULAR'),
+        useStockSelection(priceMode, 'REGULAR'),
       { initialProps: { priceMode: 'token' } },
     );
     act(() => result.current.selectRange('1H'));
@@ -256,7 +317,7 @@ describe('useStockSimpleChartSelection', () => {
   it('returns a token 1H to the share default session of the market', () => {
     const { result, rerender } = renderHook(
       ({ priceMode }: { priceMode: 'share' | 'token' }) =>
-        useStockSimpleChartSelection(priceMode, 'OVERNIGHT'),
+        useStockSelection(priceMode, 'OVERNIGHT'),
       { initialProps: { priceMode: 'token' } },
     );
     act(() => result.current.selectRange('1H'));
@@ -270,7 +331,7 @@ describe('useStockSimpleChartSelection', () => {
   it('maps a token All to the share 5Y rather than a session', () => {
     const { result, rerender } = renderHook(
       ({ priceMode }: { priceMode: 'share' | 'token' }) =>
-        useStockSimpleChartSelection(priceMode, 'REGULAR'),
+        useStockSelection(priceMode, 'REGULAR'),
       { initialProps: { priceMode: 'token' } },
     );
     act(() => result.current.selectRange('All'));
@@ -285,7 +346,7 @@ describe('useStockSimpleChartSelection', () => {
   it('keeps a listing without sessions on its trading-day ranges', () => {
     // A Hong Kong share still reports the US market session.
     const { result } = renderHook(() =>
-      useStockSimpleChartSelection('share', 'PRE_MARKET', false),
+      useStockSelection('share', 'PRE_MARKET', false),
     );
     expect(result.current).toMatchObject({
       range: '1D',
@@ -299,7 +360,7 @@ describe('useStockSimpleChartSelection', () => {
   });
 
   it('reads a session as the plain 1D range on the token price', () => {
-    const { result } = renderHook(() => useStockSimpleChartSelection('token'));
+    const { result } = renderHook(() => useStockSelection('token'));
     expect(result.current).toMatchObject({
       range: '1D',
       session: undefined,

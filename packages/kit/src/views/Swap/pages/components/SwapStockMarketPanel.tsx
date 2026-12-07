@@ -557,6 +557,7 @@ export function SwapStockMarketPanel({
   const {
     stockDetail,
     stockId,
+    stockQuoteFetchedAt,
     isStockDetailReady,
     isStockDetailStatusError,
     selectedTokenVariant,
@@ -578,6 +579,7 @@ export function SwapStockMarketPanel({
     stockDetail?.marketStatus?.session,
     hasStockSimpleChartSessions(stockDetail),
     stockId,
+    stockQuoteFetchedAt,
   );
   const { displayStockTokenDetail: tokenDetail, currentStockToken } =
     useSwapStockTradeContext();

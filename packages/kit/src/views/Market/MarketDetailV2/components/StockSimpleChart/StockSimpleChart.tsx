@@ -39,7 +39,7 @@ import {
   buildStockSimpleChartAssetKey,
   buildStockSimpleChartScopeKey,
   fetchStockSimpleChartPoints,
-  getStockSimpleChartSessionWindow,
+  getStockSimpleChartActiveSessionWindow,
   hasStockSimpleChartSessions,
   isStockSimpleChartSessionFromPreviousDay,
   isStockSimpleChartSessionRunning,
@@ -487,19 +487,15 @@ export function StockSimpleChartContent({
   });
   const marketSession = stockDetail?.marketStatus?.session;
   const nowSeconds = Math.floor(Date.now() / 1000);
-  const sessionWindow = useMemo(
+  const activeSessionWindow = useMemo(
     () =>
-      displayedSession
-        ? getStockSimpleChartSessionWindow(tradingHours, displayedSession)
-        : undefined,
-    [displayedSession, tradingHours],
+      getStockSimpleChartActiveSessionWindow({
+        nowSeconds,
+        session: displayedSession,
+        tradingHours,
+      }),
+    [displayedSession, nowSeconds, tradingHours],
   );
-  const activeSessionWindow =
-    sessionWindow &&
-    sessionWindow.start <= nowSeconds &&
-    nowSeconds < sessionWindow.end
-      ? sessionWindow
-      : undefined;
   const isSessionRunning =
     requestPriceMode === 'share' &&
     isStockSimpleChartSessionRunning({

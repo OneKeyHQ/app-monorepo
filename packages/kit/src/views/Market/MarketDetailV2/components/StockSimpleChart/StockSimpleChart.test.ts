@@ -956,7 +956,6 @@ describe('resolveStockSimpleChartSessionEnd', () => {
         sessionWindow: {
           start: open,
           end: open + 20 * hour,
-          spansPreviousDay: true,
         },
       }),
     ).toBe(open + 20 * hour);
