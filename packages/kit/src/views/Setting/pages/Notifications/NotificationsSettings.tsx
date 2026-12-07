@@ -32,7 +32,7 @@ import {
   buildMarketingUpdate,
   buildNextNotificationSettings,
   getMarketingState,
-  isSplitMarketingSupported,
+  isNotificationCategoryV2Supported,
 } from '@onekeyhq/shared/src/utils/notificationSettingsUtils';
 import {
   NOTIFICATION_ACCOUNT_ACTIVITY_DEFAULT_MAX_ACCOUNT_COUNT,
@@ -117,7 +117,8 @@ export default function NotificationsSettings() {
     useNotificationPushSettings();
   const [devAppSettings] = useDevSettingsPersistAtom();
   const [appSettings] = useSettingsPersistAtom();
-  const [{ maxAccountCount }, setNotificationsData] = useNotificationsAtom();
+  const [{ maxAccountCount, lastSettingsUpdateTime }, setNotificationsData] =
+    useNotificationsAtom();
   const [shouldShowDevPanel, setShouldShowDevPanel] = useState(false);
 
   const { result: pushClient } = usePromiseResult(() => {
@@ -133,19 +134,22 @@ export default function NotificationsSettings() {
     : undefined;
   const isMasterOn = !!displaySettings?.pushEnabled;
   const isCategoryDisabled = !isLoading && !isMasterOn;
-  const isSplitMarketing = isSplitMarketingSupported(settings);
+  const isCategoryV2 = isNotificationCategoryV2Supported(settings);
   const accountLimit =
     settings?.maxAccount ??
     maxAccountCount ??
     NOTIFICATION_ACCOUNT_ACTIVITY_DEFAULT_MAX_ACCOUNT_COUNT;
-  const chooseAccountsDesc =
+  const chooseAccountsHint =
     !isPrimeActive &&
     accountLimit < NOTIFICATION_ACCOUNT_ACTIVITY_PRIME_MAX_ACCOUNT_COUNT
-      ? formatDraftCopy(copy.chooseAccountsPrimeDesc, {
-          count: accountLimit,
+      ? formatDraftCopy(copy.chooseAccountsPrimeHint, {
           primeCount: NOTIFICATION_ACCOUNT_ACTIVITY_PRIME_MAX_ACCOUNT_COUNT,
         })
-      : formatDraftCopy(copy.chooseAccountsDesc, { count: accountLimit });
+      : copy.chooseAccountsDesc;
+  const { result: enabledAccountCount } = usePromiseResult(() => {
+    noop(lastSettingsUpdateTime);
+    return backgroundApiProxy.simpleDb.notificationSettings.getEnabledAccountCount();
+  }, [lastSettingsUpdateTime]);
 
   return (
     <Page scrollEnabled>
@@ -197,9 +201,9 @@ export default function NotificationsSettings() {
           title={intl.formatMessage({
             id: ETranslations.notifications_notifications_account_activity_label,
           })}
-          // Payouts, orders and support replies move here with the split.
+          // KYT alerts and payouts are listed once the server routes them here.
           description={
-            isSplitMarketing
+            isCategoryV2
               ? copy.accountActivityDesc
               : intl.formatMessage({
                   id: ETranslations.notifications_notifications_account_activity_desc,
@@ -216,14 +220,23 @@ export default function NotificationsSettings() {
           <ListItem
             testID="notifications-manage-accounts"
             title={copy.chooseAccounts}
-            subtitle={chooseAccountsDesc}
+            subtitle={chooseAccountsHint}
             subtitleProps={{ maxWidth: '$96' }}
             drillIn
             disabled={isCategoryDisabled}
             onPress={() => {
               navigation.push(EModalSettingRoutes.SettingManageAccountActivity);
             }}
-          />
+          >
+            {enabledAccountCount === undefined ? null : (
+              <SizableText size="$bodyMd" color="$textSubdued" flexShrink={0}>
+                {formatDraftCopy(copy.chooseAccountsCount, {
+                  enabled: enabledAccountCount,
+                  max: accountLimit,
+                })}
+              </SizableText>
+            )}
+          </ListItem>
         ) : null}
         <NotificationSwitchRow
           testID="notifications-perps-switch"
@@ -247,6 +260,18 @@ export default function NotificationsSettings() {
             updateSettings({ priceAlertsEnabled: checked });
           }}
         />
+        {isCategoryV2 && displaySettings ? (
+          <NotificationSwitchRow
+            testID="notifications-service-switch"
+            title={copy.serviceUpdates}
+            description={copy.serviceUpdatesDesc}
+            disabled={isCategoryDisabled}
+            value={displaySettings.serviceNotificationEnabled ?? true}
+            onChange={(checked) => {
+              updateSettings({ serviceNotificationEnabled: checked });
+            }}
+          />
+        ) : null}
 
         {/* Sent by OneKey from the push dashboard, which skips the extension */}
         {platformEnv.isExtension ? null : (
@@ -265,7 +290,7 @@ export default function NotificationsSettings() {
                 updateSettings({ announcementEnabled: checked });
               }}
             />
-            {isSplitMarketing && displaySettings ? (
+            {isCategoryV2 && displaySettings ? (
               <>
                 <ListItem
                   testID="notifications-market-updates"

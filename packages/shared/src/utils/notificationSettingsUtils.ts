@@ -16,6 +16,13 @@ export const SPLIT_MARKETING_KEYS = [
   'campaignsEnabled',
 ] as const satisfies readonly (keyof INotificationPushSettings)[];
 
+// Every field added by the category redesign. Servers return all of them or
+// none, so one check tells which page layout to show.
+export const NOTIFICATION_CATEGORY_V2_KEYS = [
+  ...SPLIT_MARKETING_KEYS,
+  'serviceNotificationEnabled',
+] as const satisfies readonly (keyof INotificationPushSettings)[];
+
 // Category switches written by the settings page. `maxAccount` and
 // `supportedNetworks` are returned for an unregistered client too, so they do
 // not mean the server holds a config yet.
@@ -26,7 +33,7 @@ const NOTIFICATION_TOGGLE_KEYS = [
   'perpsEnabled',
   'announcementEnabled',
   'dailyUpdateEnabled',
-  ...SPLIT_MARKETING_KEYS,
+  ...NOTIFICATION_CATEGORY_V2_KEYS,
 ] as const satisfies readonly (keyof INotificationPushSettings)[];
 
 export const NOTIFICATION_SETTINGS_DEFAULTS = {
@@ -47,12 +54,12 @@ export function hasNotificationToggleSettings(
   );
 }
 
-// Servers with split marketing return every split field as a resolved
-// boolean. Anything less keeps the page on the single legacy switch.
-export function isSplitMarketingSupported(
+// Servers with the redesigned categories return every new field as a resolved
+// boolean. Anything less keeps the page on the current categories.
+export function isNotificationCategoryV2Supported(
   settings: INotificationPushSettings | undefined,
 ) {
-  return SPLIT_MARKETING_KEYS.every(
+  return NOTIFICATION_CATEGORY_V2_KEYS.every(
     (key) => typeof settings?.[key] === 'boolean',
   );
 }

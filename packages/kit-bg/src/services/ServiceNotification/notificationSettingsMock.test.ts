@@ -62,6 +62,15 @@ describe('notificationSettingsMock', () => {
     splitKeys.forEach((key) => expect(next[key]).toBe(false));
   });
 
+  it('keeps the service switch out of the legacy mapping', () => {
+    const next = applyMockServerNotificationSettingsUpdate({
+      mode: 'split',
+      current: { ...split, serviceNotificationEnabled: false },
+      params: { pushEnabled: true, dailyUpdateEnabled: false },
+    });
+    expect(next.serviceNotificationEnabled).toBe(false);
+  });
+
   it('drops split fields on the legacy mock', () => {
     const next = applyMockServerNotificationSettingsUpdate({
       mode: 'legacy',

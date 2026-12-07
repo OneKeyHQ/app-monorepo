@@ -207,6 +207,8 @@ export type INotificationPushSettings = {
   marketUpdatesDefiEnabled?: boolean;
   marketUpdatesMarketEnabled?: boolean;
   campaignsEnabled?: boolean;
+  // Support replies, shop orders and export results; absent on older servers.
+  serviceNotificationEnabled?: boolean;
   maxAccount?: number;
   supportedNetworks?: {
     networkId: string;

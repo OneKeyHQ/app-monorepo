@@ -42,6 +42,15 @@ export default function NotificationMarketUpdatesSettings() {
               updateSettings(
                 buildMarketingUpdate(displaySettings, {
                   marketUpdatesEnabled: checked,
+                  // Turning the parent on with every topic off would still
+                  // deliver nothing, so bring all topics back.
+                  ...(checked &&
+                  marketing &&
+                  !Object.values(marketing.topics).some(Boolean)
+                    ? Object.fromEntries(
+                        MARKET_UPDATE_TOPIC_KEYS.map((key) => [key, true]),
+                      )
+                    : {}),
                 }),
               );
             }
@@ -60,8 +69,19 @@ export default function NotificationMarketUpdatesSettings() {
             value={!!marketing?.topics[key]}
             onChange={(checked) => {
               if (displaySettings) {
+                const isLastTopicOn =
+                  !checked &&
+                  MARKET_UPDATE_TOPIC_KEYS.every(
+                    (topicKey) =>
+                      topicKey === key || !marketing?.topics[topicKey],
+                  );
                 updateSettings(
-                  buildMarketingUpdate(displaySettings, { [key]: checked }),
+                  buildMarketingUpdate(displaySettings, {
+                    [key]: checked,
+                    // Closing the last topic closes the parent too, so the
+                    // page never shows market updates on with nothing in it.
+                    ...(isLastTopicOn ? { marketUpdatesEnabled: false } : {}),
+                  }),
                 );
               }
             }}

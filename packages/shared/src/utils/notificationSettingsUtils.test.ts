@@ -3,7 +3,7 @@ import {
   buildNextNotificationSettings,
   getMarketingState,
   hasNotificationToggleSettings,
-  isSplitMarketingSupported,
+  isNotificationCategoryV2Supported,
 } from './notificationSettingsUtils';
 
 const allSplitOn = {
@@ -13,6 +13,7 @@ const allSplitOn = {
   marketUpdatesDefiEnabled: true,
   marketUpdatesMarketEnabled: true,
   campaignsEnabled: true,
+  serviceNotificationEnabled: true,
 };
 
 describe('notificationSettingsUtils', () => {
@@ -44,15 +45,17 @@ describe('notificationSettingsUtils', () => {
     ).toEqual({ pushEnabled: true, perpsEnabled: false, maxAccount: 20 });
   });
 
-  it('detects split marketing only when every split field is returned', () => {
-    expect(isSplitMarketingSupported({ dailyUpdateEnabled: true })).toBe(false);
+  it('detects the new categories only when every new field is returned', () => {
     expect(
-      isSplitMarketingSupported({
+      isNotificationCategoryV2Supported({ dailyUpdateEnabled: true }),
+    ).toBe(false);
+    expect(
+      isNotificationCategoryV2Supported({
         marketUpdatesEnabled: true,
         campaignsEnabled: true,
       }),
     ).toBe(false);
-    expect(isSplitMarketingSupported(allSplitOn)).toBe(true);
+    expect(isNotificationCategoryV2Supported(allSplitOn)).toBe(true);
   });
 
   it('falls back to the legacy switch for missing split fields', () => {

@@ -1,4 +1,5 @@
 import {
+  NOTIFICATION_CATEGORY_V2_KEYS,
   SPLIT_MARKETING_KEYS,
   getMarketingState,
   isAnyMarketingDelivered,
@@ -27,7 +28,9 @@ export function buildMockServerNotificationSettings(
   }
   return {
     ...legacy,
-    ...Object.fromEntries(SPLIT_MARKETING_KEYS.map((key) => [key, true])),
+    ...Object.fromEntries(
+      NOTIFICATION_CATEGORY_V2_KEYS.map((key) => [key, true]),
+    ),
   };
 }
 
@@ -46,7 +49,7 @@ export function applyMockServerNotificationSettingsUpdate({
     maxAccount: current.maxAccount,
   };
   if (mode === 'legacy') {
-    for (const key of SPLIT_MARKETING_KEYS) {
+    for (const key of NOTIFICATION_CATEGORY_V2_KEYS) {
       delete next[key];
     }
     return next;
@@ -69,6 +72,11 @@ export function applyMockServerNotificationSettingsUpdate({
       next[key] = params[key] ?? current[key] ?? currentLegacy;
     }
   }
+  // No legacy switch covers service pushes, so older clients just echo it.
+  next.serviceNotificationEnabled =
+    params.serviceNotificationEnabled ??
+    current.serviceNotificationEnabled ??
+    true;
   next.dailyUpdateEnabled = isAnyMarketingDelivered(getMarketingState(next));
   return next;
 }
