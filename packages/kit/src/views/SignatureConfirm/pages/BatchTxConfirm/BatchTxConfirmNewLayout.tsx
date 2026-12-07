@@ -86,6 +86,8 @@ type IBatchTxConfirmNewLayoutProps = {
   guard: ISignGuardFooterState;
   isTicked: boolean;
   onTick: (isTicked: boolean) => void;
+  // The site is rated malicious: nothing is signed for it, whatever is ticked or held.
+  isBlockingRisk: boolean;
   // Nothing may be signed or handed back: the check hasn't ended, or what it found isn't accepted.
   isExitBlocked: boolean;
   isDoneLoading: boolean;
@@ -196,6 +198,7 @@ function BatchTxConfirmFooter({
   guard,
   isTicked,
   onTick,
+  isBlockingRisk,
   isExitBlocked,
   isDoneLoading,
   onSignAll,
@@ -214,6 +217,7 @@ function BatchTxConfirmFooter({
   | 'guard'
   | 'isTicked'
   | 'onTick'
+  | 'isBlockingRisk'
   | 'isExitBlocked'
   | 'isDoneLoading'
   | 'onSignAll'
@@ -280,7 +284,7 @@ function BatchTxConfirmFooter({
         glyph={isComplete ? undefined : glyph}
         isInternalRequest={!isSiteRequest}
         isSending={isSigningNow || isDoneLoading}
-        isBlocked={!isComplete && remainingCount === 0}
+        isBlocked={isBlockingRisk || (!isComplete && remainingCount === 0)}
         isTicked={isTicked}
         tickTestID={SignatureConfirmTestIDs.BatchTxConfirmRiskCheckbox}
         onTick={onTick}

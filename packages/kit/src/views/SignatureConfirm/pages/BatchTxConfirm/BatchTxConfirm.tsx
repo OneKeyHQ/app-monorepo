@@ -126,7 +126,7 @@ function BatchTxConfirm() {
   // "risk query still pending" state that keeps every signing exit disabled
   // until checkUrlSecurity settles (it always does; failures fall back to
   // Unknown, so this cannot deadlock the page).
-  const { isSignExitBlocked } = computeSignExitGate({
+  const { isSignExitBlocked, isBlockingRisk } = computeSignExitGate({
     origin: sourceInfo?.origin ?? '',
     urlSecurityInfo,
     showContinueOperate,
@@ -346,7 +346,10 @@ function BatchTxConfirm() {
     guard.isChecking ||
     guard.isWaiting ||
     (guard.isTickNeeded && !isGuardTicked);
-  const isExitBlocked = isNewLayout ? isGuardBlocked : isSignExitBlocked;
+  // A site rated malicious is refused outright, as today's page refuses it: no tick or hold signs a batch for it.
+  const isExitBlocked = isNewLayout
+    ? isGuardBlocked || isBlockingRisk
+    : isSignExitBlocked;
   isSignExitBlockedRef.current = isExitBlocked;
   // Hardware shows per-item progress; software authorizes once and signs the
   // remaining queue in the background while staying on the overview screen.
@@ -905,6 +908,7 @@ function BatchTxConfirm() {
         guard={guard}
         isTicked={isGuardTicked}
         onTick={setGuardTicked}
+        isBlockingRisk={isBlockingRisk}
         isExitBlocked={isExitBlocked}
         isDoneLoading={isDoneLoading}
         confirmSheetScrollProps={confirmSheetScrollProps}
