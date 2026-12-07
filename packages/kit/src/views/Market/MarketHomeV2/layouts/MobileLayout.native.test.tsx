@@ -268,13 +268,22 @@ jest.mock('../../MarketHighlights/useMarketHighlights', () => ({
   }),
 }));
 jest.mock('../../MarketHighlights/MarketHighlightStrip', () => ({
+  MARKET_HIGHLIGHT_CAPSULE_HEADER_HEIGHT: 56,
   MARKET_HIGHLIGHT_MOBILE_HEADER_HEIGHT: 52,
-  MarketHighlightStrip: ({ highlight }: { highlight?: IMarketHighlight }) =>
-    highlight ? (
-      <div>{highlight.title}</div>
-    ) : (
-      <div>Loading market hotspot</div>
-    ),
+  MarketHighlightStrip: ({
+    highlight,
+    capsule,
+    trailingAction,
+  }: {
+    highlight?: IMarketHighlight;
+    capsule?: boolean;
+    trailingAction?: ReactNode;
+  }) => (
+    <div data-testid="highlight-strip" data-capsule={String(Boolean(capsule))}>
+      <div>{highlight ? highlight.title : 'Loading market hotspot'}</div>
+      {trailingAction}
+    </div>
+  ),
 }));
 jest.mock('../components/MarketBanner/MarketBannerList', () => ({
   MarketBannerList: () => null,
@@ -743,6 +752,13 @@ it('keeps the header height stable while the first hotspot loads', () => {
   expect(mockPagerProps?.headerHeight).toBe(1);
 });
 
+it('keeps the inline highlight strip without a search button', () => {
+  mockHighlights = undefined;
+  mockHighlightsLoading = undefined;
+  const { getByTestId } = renderLayout();
+  expect(getByTestId('highlight-strip').dataset.capsule).toBe('false');
+});
+
 it('scrolls the search row away with the collapsible header', () => {
   const { getByTestId } = render(
     <MobileLayout
@@ -752,6 +768,56 @@ it('scrolls the search row away with the collapsible header', () => {
       searchHeader={<div data-testid="search-header" />}
     />,
   );
+  expect(
+    getByTestId('pager-header').contains(getByTestId('search-header')),
+  ).toBe(true);
+  expect(mockPagerProps?.headerHeight).toBe(48);
+});
+
+it('puts the search button and the highlight in one header row', () => {
+  const layout = () => (
+    <MobileLayout
+      filterBarProps={filterBarProps}
+      selectedNetworkId="evm--1"
+      onTabChange={jest.fn()}
+      searchHeader={<div data-testid="search-header" />}
+      searchButton={<div data-testid="search-button" />}
+    />
+  );
+  mockHighlights = undefined;
+  mockHighlightsLoading = undefined;
+  const { getByTestId, queryByTestId, rerender } = render(layout());
+  // The row is there from the loading state on, so it does not jump.
+  expect(getByTestId('highlight-strip').dataset.capsule).toBe('true');
+  expect(
+    getByTestId('highlight-strip').contains(getByTestId('search-button')),
+  ).toBe(true);
+  expect(queryByTestId('search-header')).toBeNull();
+  expect(mockPagerProps?.headerHeight).toBe(56);
+
+  mockHighlights = [
+    {
+      highlightId: 'highlight-1',
+      title: 'Market hotspot',
+      description: '',
+      publishedAt: '2026-11-04T02:00:00Z',
+      assets: [],
+      links: [],
+    },
+  ];
+  mockHighlightsLoading = false;
+  rerender(layout());
+  expect(
+    getByTestId('highlight-strip').contains(getByTestId('search-button')),
+  ).toBe(true);
+  expect(queryByTestId('search-header')).toBeNull();
+  expect(mockPagerProps?.headerHeight).toBe(56);
+
+  // Nothing to show beside the button: the search row takes its place.
+  mockHighlights = [];
+  rerender(layout());
+  expect(queryByTestId('highlight-strip')).toBeNull();
+  expect(queryByTestId('search-button')).toBeNull();
   expect(
     getByTestId('pager-header').contains(getByTestId('search-header')),
   ).toBe(true);

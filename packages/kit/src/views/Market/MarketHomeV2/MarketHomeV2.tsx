@@ -5,8 +5,11 @@ import { useIntl } from 'react-intl';
 
 import {
   DelayedFreeze,
+  GlassButtonCapsule,
   Page,
+  XStack,
   YStack,
+  isLiquidGlassAvailable,
   useMedia,
   useSafeAreaInsets,
 } from '@onekeyhq/components';
@@ -45,6 +48,10 @@ import {
   useMarketHomePageEnterAnalytics,
   useMarketHomeViewAnalytics,
 } from '../hooks/useMarketEnterAnalytics';
+import {
+  MARKET_HIGHLIGHT_CAPSULE_HEIGHT,
+  MarketHighlightStrip,
+} from '../MarketHighlights/MarketHighlightStrip';
 import { MarketWatchListProviderMirrorV2 } from '../MarketWatchListProviderMirrorV2';
 import { MarketTestIDs } from '../testIDs';
 import { preloadMarketHomeTokenListSeed } from '../utils/marketHomeTokenListSeed';
@@ -391,12 +398,54 @@ const collapsibleSearchHeader = (
   </YStack>
 );
 
+// The icon button is 36; the glass capsule adds its 4 inset on each side.
+const MARKET_HOME_SEARCH_BUTTON_BOX = MARKET_HIGHLIGHT_CAPSULE_HEIGHT - 8;
+
+// Search as a round button that ends the highlight row: in Liquid Glass on
+// iOS 26, on a plain pill elsewhere.
+function MarketHomeSearchButton() {
+  const search = (
+    <XStack
+      w={MARKET_HOME_SEARCH_BUTTON_BOX}
+      h={MARKET_HOME_SEARCH_BUTTON_BOX}
+      alignItems="center"
+      justifyContent="center"
+    >
+      <LegacyUniversalSearchInput
+        size="small"
+        initialTab="market"
+        tabRoute={ETabRoutes.Market}
+      />
+    </XStack>
+  );
+  if (isLiquidGlassAvailable()) {
+    return <GlassButtonCapsule circular>{search}</GlassButtonCapsule>;
+  }
+  return (
+    <XStack
+      w={MARKET_HIGHLIGHT_CAPSULE_HEIGHT}
+      h={MARKET_HIGHLIGHT_CAPSULE_HEIGHT}
+      alignItems="center"
+      justifyContent="center"
+      bg="$bgStrong"
+      borderRadius="$full"
+    >
+      {search}
+    </XStack>
+  );
+}
+
+// Hoisted like the search row above.
+const collapsibleSearchButton = <MarketHomeSearchButton />;
+
 function MarketHomeLayoutContent({
   isLayoutActive,
   searchHeader,
+  searchButton,
 }: {
   isLayoutActive: boolean;
   searchHeader?: ReactNode;
+  searchButton?: ReactNode;
 }) {
   const { isLoading: isBannerPending } = useMarketBannerState();
   markMarketPerf('market-home-base-layout-render');
@@ -414,7 +463,19 @@ function MarketHomeLayoutContent({
       <LazyPageContainer eager={platformEnv.isWeb}>
         {md || platformEnv.isNative ? (
           <YStack flex={1}>
-            {searchHeader}
+            {searchButton ? (
+              // The highlights load with the layout; until then the row keeps
+              // its place with the capsule's loading state.
+              <MarketHighlightStrip
+                highlight={undefined}
+                highlights={undefined}
+                compact
+                capsule
+                trailingAction={searchButton}
+              />
+            ) : (
+              searchHeader
+            )}
             <MarketHomeLoadingFallback />
           </YStack>
         ) : null}
@@ -429,6 +490,7 @@ function MarketHomeLayoutContent({
           {...layoutProps}
           isFocused={isFocused}
           searchHeader={searchHeader}
+          searchButton={searchButton}
         />
       ) : (
         <DesktopLayout {...layoutProps} isLayoutActive={isLayoutActive} />
@@ -440,14 +502,17 @@ function MarketHomeLayoutContent({
 function BaseMarketHomeLayout({
   freeze,
   searchHeader,
+  searchButton,
 }: {
   freeze: boolean;
   searchHeader?: ReactNode;
+  searchButton?: ReactNode;
 }) {
   const content = (
     <MarketHomeLayoutContent
       isLayoutActive={!freeze}
       searchHeader={searchHeader}
+      searchButton={searchButton}
     />
   );
   if (!platformEnv.isDesktop) {
@@ -488,6 +553,12 @@ function BaseMarketHome() {
   // Beside the window controls the search row stays pinned: once it scrolled
   // away, the sticky tab bar would slide under the controls.
   const isSearchPinned = windowControlsOffset > 0;
+  // Search rides in the collapsible header on native. On the other platforms
+  // only their small-screen layout uses it, and only where the page header
+  // has no search entry of its own: the web dapp header has one.
+  const collapsesSearch = platformEnv.isNative
+    ? !isSearchPinned
+    : !platformEnv.isWebDappMode;
   let searchTop = top;
   if (platformEnv.isNativeAndroid) {
     searchTop = top + 5;
@@ -523,11 +594,8 @@ function BaseMarketHome() {
       <Page.Body testID={MarketTestIDs.marketPage}>
         <BaseMarketHomeLayout
           freeze={!platformEnv.isNative && !isFocused && !isCoveredByModal}
-          searchHeader={
-            platformEnv.isNative && !isSearchPinned
-              ? collapsibleSearchHeader
-              : undefined
-          }
+          searchHeader={collapsesSearch ? collapsibleSearchHeader : undefined}
+          searchButton={collapsesSearch ? collapsibleSearchButton : undefined}
         />
       </Page.Body>
     </Page>

@@ -12,6 +12,10 @@ let mockCategoryLoading = false;
 let mockSplitViewType: 'main' | 'sub' | undefined;
 let mockIsSplitView = false;
 let mockIsNative = true;
+let mockIsIOS = true;
+let mockLiquidGlass = true;
+let mockMd = false;
+let mockIsWebDappMode = false;
 let mockIsFocused = true;
 let mockRootRoutersLength = 1;
 const mockSetSelection = jest.fn();
@@ -22,9 +26,11 @@ let mockLayoutProps:
       externalTopOverlayTag?: number;
       externalTopOverlayHeight?: number;
       searchHeader?: ReactNode;
+      searchButton?: ReactNode;
     }
   | undefined;
 let mockSearchInputProps: Record<string, unknown> | undefined;
+let mockSearchButtonProps: Record<string, unknown> | undefined;
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
@@ -49,13 +55,16 @@ jest.mock('@onekeyhq/components', () => {
       Body: Wrapper,
     }),
     DelayedFreeze: Freeze,
+    GlassButtonCapsule: ({ children }: PropsWithChildren) => (
+      <div data-testid="glass-capsule">{children}</div>
+    ),
     XStack: Wrapper,
-    isLiquidGlassAvailable: () => true,
+    isLiquidGlassAvailable: () => mockLiquidGlass,
     isNativeTablet: () => false,
     useIsSplitView: () => mockIsSplitView,
     useSplitViewType: () => mockSplitViewType,
     useSafeAreaInsets: () => ({ top: 44 }),
-    useMedia: () => ({ md: false }),
+    useMedia: () => ({ md: mockMd }),
     YStack: React.forwardRef<
       HTMLDivElement,
       PropsWithChildren<{
@@ -97,7 +106,13 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
     return mockIsNative;
   },
   get isNativeIOS() {
-    return mockIsNative;
+    return mockIsNative && mockIsIOS;
+  },
+  get isNativeAndroid() {
+    return mockIsNative && !mockIsIOS;
+  },
+  get isWebDappMode() {
+    return mockIsWebDappMode;
   },
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
@@ -136,6 +151,10 @@ jest.mock(
   '../../../components/TabPageHeader/LegacyUniversalSearchInput',
   () => ({
     LegacyUniversalSearchInput: (props: Record<string, unknown>) => {
+      if (props.size === 'small') {
+        mockSearchButtonProps = props;
+        return <span data-testid="market-search-button" />;
+      }
       mockSearchInputProps = props;
       return <span data-testid="market-search-input" />;
     },
@@ -159,6 +178,23 @@ jest.mock('../hooks/marketNetworkUtils', () => ({
 jest.mock('../hooks/useMarketEnterAnalytics', () => ({
   useMarketHomePageEnterAnalytics: jest.fn(),
   useMarketHomeViewAnalytics: jest.fn(),
+}));
+jest.mock('../MarketHighlights/MarketHighlightStrip', () => ({
+  MARKET_HIGHLIGHT_CAPSULE_HEIGHT: 44,
+  MarketHighlightStrip: ({
+    highlight,
+    trailingAction,
+  }: {
+    highlight?: unknown;
+    trailingAction?: ReactNode;
+  }) => (
+    <div
+      data-testid="highlight-capsule-row"
+      data-loading={String(highlight === undefined)}
+    >
+      {trailingAction}
+    </div>
+  ),
 }));
 jest.mock('../MarketWatchListProviderMirrorV2', () => ({
   MarketWatchListProviderMirrorV2: ({ children }: PropsWithChildren) =>
@@ -196,7 +232,12 @@ jest.mock('./layouts/DesktopLayout', () => ({
 jest.mock('./layouts/MobileLayout', () => ({
   MobileLayout: (props: typeof mockLayoutProps) => {
     mockLayoutProps = props;
-    return <span data-testid="pager">{props?.searchHeader}</span>;
+    return (
+      <span data-testid="pager">
+        {props?.searchHeader}
+        {props?.searchButton}
+      </span>
+    );
   },
 }));
 jest.mock('./utils', () => ({
@@ -208,6 +249,10 @@ jest.mock('./utils', () => ({
 beforeEach(() => {
   platformEnv.isDesktop = false;
   mockIsNative = true;
+  mockIsIOS = true;
+  mockLiquidGlass = true;
+  mockMd = false;
+  mockIsWebDappMode = false;
   mockIsFocused = true;
   mockRootRoutersLength = 1;
   mockIsSplitView = false;
@@ -270,33 +315,107 @@ it('still freezes desktop Market when navigating away and restores it on return'
   expect(isInaccessible(layout)).toBe(false);
 });
 
-it.each(['banner', 'category'])(
-  'keeps the native search row above the %s loading fallback',
-  (kind) => {
-    mockBannerLoading = kind === 'banner';
-    mockCategoryLoading = kind === 'category';
-    const screen = render(<MarketHomeV2 />);
-    const loading = screen.getByTestId('loading');
-    const header = screen.getByTestId('market-search-input').parentElement;
-    expect(header?.getAttribute('data-background')).toBe('$bgApp');
-    expect(header?.getAttribute('data-height')).toBe('48');
-    expect(header?.getAttribute('data-position')).toBeNull();
-    expect(header?.nextElementSibling).toBe(loading);
-    expect(loading.parentElement?.getAttribute('data-padding-top')).toBeNull();
+it.each([
+  ['iOS', 'banner'],
+  ['iOS', 'category'],
+  ['Android', 'banner'],
+  ['Android', 'category'],
+])('keeps the %s highlight row above the %s loading fallback', (os, kind) => {
+  mockIsIOS = os === 'iOS';
+  mockLiquidGlass = mockIsIOS;
+  mockBannerLoading = kind === 'banner';
+  mockCategoryLoading = kind === 'category';
+  const screen = render(<MarketHomeV2 />);
+  const loading = screen.getByTestId('loading');
+  // The row the loaded header opens with, in its loading state, so the
+  // search entry does not change shape once the highlights arrive.
+  const row = screen.getByTestId('highlight-capsule-row');
+  expect(row.getAttribute('data-loading')).toBe('true');
+  expect(row.contains(screen.getByTestId('market-search-button'))).toBe(true);
+  expect(row.nextElementSibling).toBe(loading);
+  expect(screen.queryByTestId('market-search-input')).toBeNull();
+  expect(loading.parentElement?.getAttribute('data-padding-top')).toBeNull();
 
+  mockBannerLoading = false;
+  mockCategoryLoading = false;
+  screen.rerender(<MarketHomeV2 />);
+  expect(screen.queryByTestId('loading')).toBeNull();
+  expect(screen.queryByTestId('highlight-capsule-row')).toBeNull();
+  // The layout picks between the two by whether a highlight exists.
+  const pager = screen.getByTestId('pager');
+  expect(pager.contains(screen.getByTestId('market-search-button'))).toBe(true);
+  expect(pager.contains(screen.getByTestId('market-search-input'))).toBe(true);
+  expect(mockLayoutProps).not.toHaveProperty('externalTopOverlayTag');
+  expect(mockLayoutProps).not.toHaveProperty('externalTopOverlayHeight');
+});
+
+it.each([
+  ['iOS with Liquid Glass', true, true],
+  ['iOS before Liquid Glass', true, false],
+  ['Android', false, false],
+])(
+  'hands the collapsible header a round Market search button on %s',
+  (_name, isIOS, liquidGlass) => {
+    mockIsIOS = isIOS;
+    mockLiquidGlass = liquidGlass;
     mockBannerLoading = false;
     mockCategoryLoading = false;
-    screen.rerender(<MarketHomeV2 />);
-    expect(screen.queryByTestId('loading')).toBeNull();
+    mockLayoutProps = undefined;
+    mockSearchButtonProps = undefined;
+
+    const screen = render(<MarketHomeV2 />);
+    const button = screen.getByTestId('market-search-button');
+    expect(screen.getByTestId('pager').contains(button)).toBe(true);
+    expect(mockSearchButtonProps).toMatchObject({
+      size: 'small',
+      initialTab: 'market',
+      tabRoute: 'Market',
+    });
+    // Liquid Glass where the system has it, a plain pill elsewhere.
     expect(
-      screen
-        .getByTestId('pager')
-        .contains(screen.getByTestId('market-search-input')),
-    ).toBe(true);
-    expect(mockLayoutProps).not.toHaveProperty('externalTopOverlayTag');
-    expect(mockLayoutProps).not.toHaveProperty('externalTopOverlayHeight');
+      screen.queryByTestId('glass-capsule')?.contains(button) ?? false,
+    ).toBe(liquidGlass);
   },
 );
+
+it('hands the small-screen web layout its search where the page header has none', () => {
+  mockIsNative = false;
+  mockMd = true;
+  mockLiquidGlass = false;
+  mockBannerLoading = false;
+  mockCategoryLoading = false;
+  mockLayoutProps = undefined;
+  mockSearchButtonProps = undefined;
+
+  const screen = render(<MarketHomeV2 />);
+  const pager = screen.getByTestId('pager');
+  const button = screen.getByTestId('market-search-button');
+  expect(pager.contains(button)).toBe(true);
+  expect(mockSearchButtonProps).toMatchObject({
+    size: 'small',
+    initialTab: 'market',
+    tabRoute: 'Market',
+  });
+  expect(screen.queryByTestId('glass-capsule')).toBeNull();
+  // The search row stands in when there is no highlight to share a row with.
+  expect(pager.contains(screen.getByTestId('market-search-input'))).toBe(true);
+});
+
+it('leaves search to the dapp header on small-screen web', () => {
+  mockIsNative = false;
+  mockMd = true;
+  mockIsWebDappMode = true;
+  mockBannerLoading = false;
+  mockCategoryLoading = false;
+
+  const screen = render(<MarketHomeV2 />);
+  // The pager rendering is what fills in the layout props read below.
+  expect(screen.getByTestId('pager')).toBeTruthy();
+  expect(mockLayoutProps?.searchButton).toBeUndefined();
+  expect(mockLayoutProps?.searchHeader).toBeUndefined();
+  expect(screen.queryByTestId('market-search-button')).toBeNull();
+  expect(screen.queryByTestId('market-search-input')).toBeNull();
+});
 
 it('hands the opaque native search row to the collapsible Market header', () => {
   mockBannerLoading = false;
@@ -341,6 +460,9 @@ it('keeps the native search row pinned beside the window controls', () => {
   expect(header?.getAttribute('data-padding-top')).toBe('44');
   expect(header?.getAttribute('data-position')).toBeNull();
   expect(mockLayoutProps?.searchHeader).toBeUndefined();
+  // The pinned row keeps the search bar; no button joins the highlights.
+  expect(mockLayoutProps?.searchButton).toBeUndefined();
+  expect(screen.queryByTestId('market-search-button')).toBeNull();
 });
 
 it('controls tablet split-view panes across landscape entry, detail back return, and portrait/landscape rotation', () => {

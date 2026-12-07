@@ -34,6 +34,7 @@ import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import {
+  MARKET_HIGHLIGHT_CAPSULE_HEADER_HEIGHT,
   MARKET_HIGHLIGHT_MOBILE_HEADER_HEIGHT,
   MarketHighlightStrip,
 } from '../../MarketHighlights/MarketHighlightStrip';
@@ -113,6 +114,10 @@ interface IMobileLayoutProps {
   // Search row rendered at the top of the collapsible header, so it scrolls
   // away with the banners. It must be MARKET_MOBILE_SEARCH_HEADER_HEIGHT tall.
   searchHeader?: ReactNode;
+  // The search entry as a round button. While there is a highlight to show,
+  // the highlight capsule and this button share one row, which replaces both
+  // the search row and the highlight strip.
+  searchButton?: ReactNode;
 }
 
 interface ITabBarDynamicContext {
@@ -392,6 +397,7 @@ function MobileLayoutComponent({
   isFocused = true,
   nestedPager = false,
   searchHeader,
+  searchButton,
 }: IMobileLayoutProps) {
   const intl = useIntl();
   const openMarketWatchlistEditDialog = useOpenMarketWatchlistEditDialog();
@@ -567,13 +573,17 @@ function MobileLayoutComponent({
     isFetched: isBannerFetched,
     bannerCount: bannerList.length,
   });
+  const sharesSearchRow = Boolean(searchButton) && hasHighlightSlot;
+  const searchAndHighlightHeight = sharesSearchRow
+    ? MARKET_HIGHLIGHT_CAPSULE_HEADER_HEIGHT
+    : (searchHeader ? MARKET_MOBILE_SEARCH_HEADER_HEIGHT : 0) +
+      (hasHighlightSlot ? MARKET_HIGHLIGHT_MOBILE_HEADER_HEIGHT : 0);
   const headerHeight = Math.max(
     1,
-    (searchHeader ? MARKET_MOBILE_SEARCH_HEADER_HEIGHT : 0) +
+    searchAndHighlightHeight +
       (bannerDecisionRef.current.hasBanners
         ? bannerHeaderHeightRef.current.height
-        : 0) +
-      (hasHighlightSlot ? MARKET_HIGHLIGHT_MOBILE_HEADER_HEIGHT : 0),
+        : 0),
   );
   const [measuredStickyHeaderHeight, setMeasuredStickyHeaderHeight] = useState(
     MARKET_TAB_BAR_HEIGHT + getMarketMobileSecondaryHeaderHeight(),
@@ -986,12 +996,14 @@ function MobileLayoutComponent({
           onPageScrollStateChanged={handlePagerScrollStateChanged}
           header={
             <YStack bg="$bgApp" pointerEvents="box-none" minHeight={1}>
-              {searchHeader}
+              {sharesSearchRow ? null : searchHeader}
               {hasHighlightSlot ? (
                 <MarketHighlightStrip
                   highlight={highlight}
                   highlights={highlights}
                   compact
+                  capsule={sharesSearchRow}
+                  trailingAction={sharesSearchRow ? searchButton : undefined}
                 />
               ) : null}
               <MarketBannerList />

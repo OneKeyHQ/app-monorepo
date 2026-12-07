@@ -69,6 +69,10 @@ interface IMobileLayoutProps {
   // Search row rendered at the top of the collapsible header, so it scrolls
   // away with the banners.
   searchHeader?: ReactNode;
+  // The search entry as a round button. While there is a highlight to show,
+  // it ends the highlight capsule's row, which then replaces the search row.
+  // Left out where the page already offers search above this layout.
+  searchButton?: ReactNode;
 }
 
 // Context for dynamic tab bar values so renderTabBar stays stable.
@@ -299,6 +303,7 @@ function MobileLayoutComponent({
   isFocused = true,
   nestedPager: _nestedPager = false,
   searchHeader,
+  searchButton,
 }: IMobileLayoutProps) {
   const openMarketWatchlistEditDialog = useOpenMarketWatchlistEditDialog();
   const isTokenCacheReady = useIsWatchlistTokenCacheReady();
@@ -380,23 +385,33 @@ function MobileLayoutComponent({
   const highlight = highlights?.[0];
   const hasHighlightSlot =
     Boolean(highlight) || (!highlights && isHighlightsLoading !== false);
+  const sharesSearchRow = Boolean(searchButton) && hasHighlightSlot;
   const containerProps = useMemo(
     () => ({
       renderHeader: () => (
         <YStack bg="$bgApp" pointerEvents="box-none" minHeight={1}>
-          {searchHeader}
+          {sharesSearchRow ? null : searchHeader}
           {hasHighlightSlot ? (
             <MarketHighlightStrip
               highlight={highlight}
               highlights={highlights}
               compact
+              capsule
+              trailingAction={sharesSearchRow ? searchButton : undefined}
             />
           ) : null}
           <MarketBannerList />
         </YStack>
       ),
     }),
-    [hasHighlightSlot, highlight, highlights, searchHeader],
+    [
+      hasHighlightSlot,
+      highlight,
+      highlights,
+      searchButton,
+      searchHeader,
+      sharesSearchRow,
+    ],
   );
 
   // Stable renderTabBar — reads dynamic values from context, not props.

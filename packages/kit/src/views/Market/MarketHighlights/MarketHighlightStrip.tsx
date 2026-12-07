@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { PropsWithChildren, ReactNode, RefObject } from 'react';
 
 import Animated, {
   Easing,
@@ -14,13 +14,18 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import {
+  GlassView,
+  LinearGradient,
   NumberSizeableText,
   SizableText,
   Skeleton,
   XStack,
   YStack,
+  isLiquidGlassAvailable,
+  useTheme,
 } from '@onekeyhq/components';
 import type { IElement, IXStackProps } from '@onekeyhq/components';
+import { getChartColorWithAlpha } from '@onekeyhq/kit/src/components/LightweightChart/utils/chartColor';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useLocaleVariant } from '@onekeyhq/kit/src/hooks/useLocaleVariant';
@@ -48,6 +53,11 @@ export const MARKET_HIGHLIGHT_MOBILE_HEADER_HEIGHT = 52;
 // 24 top + 48 strip, matching the Market desktop design; the banner list
 // below supplies its own top gap.
 export const MARKET_HIGHLIGHT_DESKTOP_HEADER_HEIGHT = 72;
+// The capsule row: the strip as a two-line capsule beside a trailing control,
+// both as tall as a system bar button and centered in a row as tall as the
+// wallet home header's, so its glass buttons keep their place across tabs.
+export const MARKET_HIGHLIGHT_CAPSULE_HEIGHT = 44;
+export const MARKET_HIGHLIGHT_CAPSULE_HEADER_HEIGHT = 56;
 
 const STRIP_MAX_WIDTH = 960;
 const STRIP_HEIGHT_DESKTOP = 48;
@@ -62,6 +72,9 @@ const CAROUSEL_TRANSITION_MS = 600;
 // Rows only travel the height of the content (28px asset chips) instead of
 // the full strip, so the slide stays tight around the text.
 const CAROUSEL_ROW_HEIGHT = 28;
+// A stacked row is the title line (20) above the asset line (16).
+const CAROUSEL_STACKED_ASSET_LINE_HEIGHT = 16;
+const CAROUSEL_STACKED_ROW_HEIGHT = 20 + CAROUSEL_STACKED_ASSET_LINE_HEIGHT;
 // Keeps a long symbol from squeezing out the highlight title.
 const ASSET_SYMBOL_MAX_WIDTH = 84;
 
@@ -81,10 +94,22 @@ function isKeyboardFocused(target: unknown): boolean {
   }
 }
 
+type IPressEvent = Parameters<NonNullable<IXStackProps['onPress']>>[0];
+
+// Drops the focus a mouse click leaves behind, so closing the modal does not
+// restore it onto the pressed element and keep the carousel paused.
+function blurPointerFocus(event: IPressEvent) {
+  const target = event?.currentTarget as unknown as {
+    blur?: () => void;
+  } | null;
+  if (!isKeyboardFocused(target)) target?.blur?.();
+}
+
 function CarouselItem({
   highlight,
   quotes,
   compact,
+  stacked,
   itemProps,
   active,
   onItemPress,
@@ -92,31 +117,50 @@ function CarouselItem({
   highlight: IMarketHighlight;
   quotes: Map<string, IMarketHighlightQuote> | undefined;
   compact: boolean;
+  // The title above the assets instead of beside them, inside a capsule that
+  // takes the press for whichever headline is in view.
+  stacked: boolean;
   itemProps: IXStackProps;
   active: boolean;
   onItemPress: (highlight: IMarketHighlight) => void;
 }) {
-  const assets = highlight.assets.slice(0, compact ? 1 : 2);
+  // The capsule's asset line holds one asset: its name, price and change.
+  const assets = highlight.assets.slice(0, compact || stacked ? 1 : 2);
+  // That line shows the price while it has room for it. Its full width is only
+  // measured with the price in it, so a wider capsule brings the price back.
+  const [assetLineWidth, setAssetLineWidth] = useState(0);
+  const [assetFullWidth, setAssetFullWidth] = useState(0);
+  const priceFits =
+    assetLineWidth === 0 || assetFullWidth <= assetLineWidth + 0.5;
+  const showsPrice = stacked ? priceFits : !compact;
+  // Without the price, a line still too long gives up the end of the symbol.
+  const stackedShrinkProps =
+    stacked && !showsPrice ? { flexShrink: 1, minWidth: 0 } : undefined;
+  const stackedAssetLineProps: IXStackProps = {
+    h: CAROUSEL_STACKED_ASSET_LINE_HEIGHT,
+    overflow: 'hidden',
+    onLayout: (event) => setAssetLineWidth(event.nativeEvent.layout.width),
+  };
+  const stackedAssetProps: IXStackProps = stackedShrinkProps ?? {
+    onLayout: (event) => setAssetFullWidth(event.nativeEvent.layout.width),
+  };
+  const itemLayoutAndPressProps: IXStackProps = stacked
+    ? { flex: 1, flexDirection: 'column' }
+    : {
+        flexShrink: 1,
+        alignItems: 'center',
+        gap: '$3',
+        role: 'button',
+        tabIndex: active ? 0 : -1,
+        cursor: 'pointer',
+        ...itemProps,
+        onPress: (event) => {
+          blurPointerFocus(event);
+          onItemPress(highlight);
+        },
+      };
   return (
-    <XStack
-      role="button"
-      tabIndex={active ? 0 : -1}
-      cursor="pointer"
-      flexShrink={1}
-      minWidth={0}
-      alignItems="center"
-      gap="$3"
-      {...itemProps}
-      onPress={(event) => {
-        // Drop the focus a mouse click leaves behind, so closing the modal
-        // does not restore it onto the item and keep the carousel paused.
-        const target = event?.currentTarget as unknown as {
-          blur?: () => void;
-        } | null;
-        if (!isKeyboardFocused(target)) target?.blur?.();
-        onItemPress(highlight);
-      }}
-    >
+    <XStack minWidth={0} {...itemLayoutAndPressProps}>
       <SizableText
         flexShrink={1}
         minWidth={0}
@@ -125,7 +169,11 @@ function CarouselItem({
       >
         {highlight.title}
       </SizableText>
-      <XStack alignItems="center" flexShrink={0}>
+      <XStack
+        alignItems="center"
+        flexShrink={0}
+        {...(stacked ? stackedAssetLineProps : null)}
+      >
         {assets.map((asset, index) => {
           const identity = getMarketWatchlistKey(asset.favorite);
           const quote = quotes?.get(identity);
@@ -136,33 +184,40 @@ function CarouselItem({
               key={`${identity}:${index}`}
               alignItems="center"
               gap="$1.5"
-              px="$2"
-              py="$1"
+              // Stacked, the asset starts on the title's leading edge.
+              {...(stacked ? stackedAssetProps : { px: '$2', py: '$1' })}
             >
               <Token size="xxs" tokenImageUri={quote?.logoUrl} />
-              <XStack alignItems="center" gap="$2">
+              <XStack alignItems="center" gap="$2" {...stackedShrinkProps}>
                 <SizableText
-                  size="$headingSm"
+                  size={stacked ? '$bodySmMedium' : '$headingSm'}
+                  // The 12pt heading token would uppercase the symbol.
+                  fontWeight="600"
                   numberOfLines={1}
                   maxWidth={ASSET_SYMBOL_MAX_WIDTH}
+                  {...stackedShrinkProps}
                 >
                   {asset.symbol}
                 </SizableText>
-                {maxLeverage && maxLeverage > 0 ? (
+                {!stacked && maxLeverage && maxLeverage > 0 ? (
                   <LeverageBadge leverage={maxLeverage} compact />
                 ) : null}
                 <XStack alignItems="center" gap="$1.5">
-                  {compact ? null : (
+                  {showsPrice ? (
                     <NumberSizeableText
-                      size="$bodyMd"
+                      size={stacked ? '$bodySm' : '$bodyMd'}
+                      color={stacked ? '$textSubdued' : undefined}
                       formatter="price"
                       formatterOptions={{ currency: '$' }}
                       numberOfLines={1}
                     >
                       {quote?.price ?? '-'}
                     </NumberSizeableText>
-                  )}
-                  <PriceChangePercentage numberOfLines={1}>
+                  ) : null}
+                  <PriceChangePercentage
+                    numberOfLines={1}
+                    size={stacked ? '$bodySm' : '$bodyMd'}
+                  >
                     {quote?.priceChange24hPercent}
                   </PriceChangePercentage>
                 </XStack>
@@ -217,20 +272,25 @@ function HighlightCarousel({
   items,
   quotes,
   compact,
+  stacked = false,
   paused,
   isFocused,
   height,
   itemProps,
   onItemPress,
+  activeItemRef,
 }: {
   items: IMarketHighlight[];
   quotes: Map<string, IMarketHighlightQuote> | undefined;
   compact: boolean;
+  stacked?: boolean;
   paused: boolean;
   isFocused: boolean;
   height: number;
   itemProps: IXStackProps;
   onItemPress: (highlight: IMarketHighlight) => void;
+  // Kept on the headline in view, for a press on the capsule around it.
+  activeItemRef?: RefObject<IMarketHighlight | undefined>;
 }) {
   const reducedMotion = useReducedMotion();
   const count = items.length;
@@ -321,6 +381,7 @@ function HighlightCarousel({
   }));
 
   const rows = count > 1 ? [...items, items[0]] : items;
+  if (activeItemRef) activeItemRef.current = rows[activeIndex] ?? items[0];
 
   return (
     <YStack ref={clipRef} flex={1} minWidth={0} h={height} overflow="hidden">
@@ -337,6 +398,7 @@ function HighlightCarousel({
               highlight={item}
               quotes={quotes}
               compact={compact}
+              stacked={stacked}
               itemProps={itemProps}
               active={rowIndex === activeIndex}
               onItemPress={onItemPress}
@@ -348,14 +410,94 @@ function HighlightCarousel({
   );
 }
 
+const capsuleGlassStyle = {
+  flex: 1,
+  height: MARKET_HIGHLIGHT_CAPSULE_HEIGHT,
+  borderRadius: 9999,
+} as const;
+
+// The strip's surface in the capsule row: Liquid Glass on iOS 26, a plain pill
+// like the search bar's elsewhere. The whole capsule is one press target.
+function HighlightCapsule({
+  children,
+  pressProps,
+}: PropsWithChildren<{ pressProps?: IXStackProps }>) {
+  const contentProps: IXStackProps = {
+    alignItems: 'center',
+    gap: '$2.5',
+    pl: '$3.5',
+    pr: '$4',
+    ...pressProps,
+  };
+  if (isLiquidGlassAvailable()) {
+    return (
+      <GlassView
+        isInteractive
+        glassEffectStyle="regular"
+        style={capsuleGlassStyle}
+      >
+        {/* Inside the glass, so a touch also drives its own press animation. */}
+        <XStack flex={1} {...contentProps}>
+          {children}
+        </XStack>
+      </GlassView>
+    );
+  }
+  return (
+    <XStack
+      flex={1}
+      h={MARKET_HIGHLIGHT_CAPSULE_HEIGHT}
+      borderRadius="$full"
+      bg="$bgStrong"
+      {...(pressProps
+        ? {
+            hoverStyle: { bg: '$bgStrongHover' },
+            pressStyle: { bg: '$bgStrongActive' },
+          }
+        : null)}
+      {...contentProps}
+    >
+      {children}
+    </XStack>
+  );
+}
+
+// Liquid Glass casts a wide soft shadow, and the scroller that holds this row
+// clips it along the row's top edge. Fading the gap above the capsule into the
+// page color turns that hard line into a gradient.
+function CapsuleRowTopFade() {
+  const color = useTheme().bgApp.val;
+  return (
+    <LinearGradient
+      position="absolute"
+      top={0}
+      left={0}
+      right={0}
+      height={
+        (MARKET_HIGHLIGHT_CAPSULE_HEADER_HEIGHT -
+          MARKET_HIGHLIGHT_CAPSULE_HEIGHT) /
+        2
+      }
+      pointerEvents="none"
+      colors={[color, getChartColorWithAlpha(color, 0)]}
+    />
+  );
+}
+
 export function MarketHighlightStrip({
   highlight,
   highlights,
   compact,
+  capsule = false,
+  trailingAction,
 }: {
   highlight: IMarketHighlight | undefined;
   highlights: IMarketHighlight[] | undefined;
   compact: boolean;
+  // The small-screen layouts: the strip as a two-line capsule.
+  capsule?: boolean;
+  // A control that shares the capsule's row, such as the search button.
+  trailingAction?: ReactNode;
 }) {
   const navigation = useAppNavigation();
   const locale = useLocaleVariant();
@@ -365,6 +507,7 @@ export function MarketHighlightStrip({
   // Keyboard focus also pauses rotation, otherwise the focused item would
   // rotate out of view and leave focus on a hidden row.
   const [focused, setFocused] = useState(false);
+  const activeItemRef = useRef<IMarketHighlight | undefined>(undefined);
   const pressTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
   );
@@ -395,7 +538,8 @@ export function MarketHighlightStrip({
   }, [quotes]);
 
   const containerPt = compact ? '$3' : '$6';
-  // Only the visible text block is interactive, not the whole strip width.
+  // Inline, only the visible text block is interactive, not the whole strip
+  // width. In the capsule row these go on the capsule.
   const itemProps: IXStackProps = {
     onHoverIn: () => setHovered(true),
     onHoverOut: () => setHovered(false),
@@ -428,6 +572,58 @@ export function MarketHighlightStrip({
       },
     });
   };
+
+  if (capsule) {
+    return (
+      <XStack
+        testID="market-highlights-strip"
+        px="$5"
+        h={MARKET_HIGHLIGHT_CAPSULE_HEADER_HEIGHT}
+        alignItems="center"
+        gap="$2"
+      >
+        <HighlightCapsule
+          pressProps={
+            highlight
+              ? {
+                  role: 'button',
+                  tabIndex: 0,
+                  cursor: 'pointer',
+                  ...itemProps,
+                  onPress: (event) => {
+                    blurPointerFocus(event);
+                    onItemPress(activeItemRef.current ?? highlight);
+                  },
+                }
+              : undefined
+          }
+        >
+          <MarketHighlightSpeaker />
+          {highlight ? (
+            <HighlightCarousel
+              items={carouselItems}
+              quotes={quotes}
+              compact={compact}
+              stacked
+              paused={hovered || pressing || focused}
+              isFocused={isFocused}
+              height={CAROUSEL_STACKED_ROW_HEIGHT}
+              itemProps={itemProps}
+              onItemPress={onItemPress}
+              activeItemRef={activeItemRef}
+            />
+          ) : (
+            <YStack flex={1} gap="$1.5">
+              <Skeleton h="$3" w="70%" borderRadius="$1" />
+              <Skeleton h="$2.5" w="40%" borderRadius="$1" />
+            </YStack>
+          )}
+        </HighlightCapsule>
+        {trailingAction}
+        {isLiquidGlassAvailable() ? <CapsuleRowTopFade /> : null}
+      </XStack>
+    );
+  }
 
   if (!highlight) {
     return (

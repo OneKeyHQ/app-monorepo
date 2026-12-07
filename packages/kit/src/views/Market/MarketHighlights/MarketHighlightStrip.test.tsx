@@ -9,9 +9,16 @@ import type { IMarketHighlight } from '@onekeyhq/shared/types/marketV2';
 import { MarketHighlightStrip } from './MarketHighlightStrip';
 
 let mockRouteFocused = true;
+let mockLiquidGlass = false;
 const mockPushModal = jest.fn();
 const mockHighlightClick = jest.fn();
 const mockQuote = { price: '123', logoUrl: 'https://example.com/token.png' };
+
+type ILayoutHandler = (event: {
+  nativeEvent: { layout: { width: number } };
+}) => void;
+// The latest `onLayout` of each rendered stack, for a test to report a width.
+const mockLayoutHandlers = new WeakMap<Element, ILayoutHandler>();
 
 type IStackProps = PropsWithChildren<{
   role?: AriaRole;
@@ -19,14 +26,30 @@ type IStackProps = PropsWithChildren<{
   onPress?: () => void;
   'aria-hidden'?: boolean;
   pointerEvents?: 'auto' | 'none';
+  flexDirection?: 'row' | 'column';
+  onLayout?: ILayoutHandler;
 }>;
 
 jest.mock('@onekeyhq/components', () => {
   const { forwardRef } = jest.requireActual<typeof import('react')>('react');
   const Stack = forwardRef<HTMLDivElement, IStackProps>(function MockStack(
-    { children, role, tabIndex, onPress, 'aria-hidden': hidden, pointerEvents },
+    {
+      children,
+      role,
+      tabIndex,
+      onPress,
+      'aria-hidden': hidden,
+      pointerEvents,
+      flexDirection,
+      onLayout,
+    },
     ref,
   ) {
+    const setRef = (node: HTMLDivElement | null) => {
+      if (node && onLayout) mockLayoutHandlers.set(node, onLayout);
+      if (typeof ref === 'function') ref(node);
+      else if (ref) ref.current = node;
+    };
     if (onPress) {
       return (
         <button
@@ -42,10 +65,12 @@ jest.mock('@onekeyhq/components', () => {
     }
     return (
       <div
-        ref={ref}
+        ref={setRef}
         role={role}
         tabIndex={tabIndex}
         aria-hidden={hidden}
+        data-direction={flexDirection}
+        data-measured={onLayout ? '' : undefined}
         style={{ pointerEvents }}
       >
         {children}
@@ -56,7 +81,17 @@ jest.mock('@onekeyhq/components', () => {
     XStack: Stack,
     YStack: Stack,
     SizableText: ({ children }: PropsWithChildren) => <span>{children}</span>,
+    NumberSizeableText: ({ children }: PropsWithChildren) => (
+      <span data-testid="price">{children}</span>
+    ),
     Icon: () => null,
+    GlassView: ({ children }: PropsWithChildren) => (
+      <div data-testid="glass">{children}</div>
+    ),
+    LinearGradient: () => <div data-testid="top-fade" />,
+    Skeleton: () => <div data-testid="skeleton" />,
+    isLiquidGlassAvailable: () => mockLiquidGlass,
+    useTheme: () => ({ bgApp: { val: '#FFFFFF' } }),
   };
 });
 jest.mock('react-native-reanimated', () => {
@@ -108,12 +143,15 @@ jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
 
 beforeEach(() => {
   mockRouteFocused = true;
+  mockLiquidGlass = false;
 });
 
 jest.mock('@onekeyhq/kit/src/hooks/useLocaleVariant', () => ({
   useLocaleVariant: () => 'en-US',
 }));
-jest.mock('../components/PerpsBadges', () => ({ LeverageBadge: () => null }));
+jest.mock('../components/PerpsBadges', () => ({
+  LeverageBadge: () => <span data-testid="leverage" />,
+}));
 jest.mock('../components/PriceChangePercentage', () => ({
   PriceChangePercentage: () => null,
 }));
@@ -123,10 +161,11 @@ jest.mock('../MarketDetailV2/utils/marketDetailImagePreload', () => ({
 jest.mock('./useMarketHighlightQuotes', () => ({
   useMarketHighlightQuotes: (assets?: IMarketHighlight['assets']) =>
     new Map(
-      assets?.map((asset) => [
-        `stock:${asset.type === 'stock' ? asset.stockId : ''}`,
-        mockQuote,
-      ]),
+      assets?.map((asset) =>
+        asset.type === 'perp'
+          ? [`perps:${asset.perpsCoin}`, { ...mockQuote, maxLeverage: 25 }]
+          : [`stock:${asset.type === 'stock' ? asset.stockId : ''}`, mockQuote],
+      ),
     ),
 }));
 
@@ -323,4 +362,187 @@ it('reports the pressed headline before opening the details', () => {
   } finally {
     view.unmount();
   }
+});
+
+describe('capsule row', () => {
+  const items: IMarketHighlight[] = ['First', 'Later'].map((title) => ({
+    highlightId: title,
+    title,
+    description: '',
+    publishedAt: '2026-11-16T00:00:00Z',
+    assets: [],
+    links: [],
+  }));
+  const capsuleRow = (
+    highlights: IMarketHighlight[] | undefined,
+    withTrailingAction = true,
+  ) => (
+    <MarketHighlightStrip
+      highlight={highlights?.[0]}
+      highlights={highlights}
+      compact
+      capsule
+      trailingAction={
+        withTrailingAction ? <span data-testid="trailing" /> : undefined
+      }
+    />
+  );
+
+  it('keeps the title beside its assets and each headline pressable without the capsule', () => {
+    const view = render(
+      <MarketHighlightStrip highlight={items[0]} highlights={items} compact />,
+    );
+    // The two headlines and the copy of the first that closes the loop.
+    expect(view.getAllByRole('button', { hidden: true })).toHaveLength(3);
+    expect(
+      view.container.querySelector('[data-direction="column"]'),
+    ).toBeNull();
+    expect(view.queryByTestId('glass')).toBeNull();
+    expect(view.queryByTestId('top-fade')).toBeNull();
+  });
+
+  it.each([false, true])(
+    'stacks the headline in one pressable capsule beside the trailing action (Liquid Glass: %s)',
+    (liquidGlass) => {
+      mockLiquidGlass = liquidGlass;
+      const view = render(capsuleRow(items));
+      // The capsule is the only press target: no pressable inside another.
+      const buttons = view.getAllByRole('button', { hidden: true });
+      expect(buttons).toHaveLength(1);
+      const [capsule] = buttons;
+      const headline = view.getAllByText('First')[0];
+      expect(capsule.contains(headline)).toBe(true);
+      expect(headline.parentElement?.dataset.direction).toBe('column');
+      const trailing = view.getByTestId('trailing');
+      expect(capsule.contains(trailing)).toBe(false);
+      // The glass holds the press target; the fade only covers its shadow.
+      expect(view.queryByTestId('glass')?.contains(capsule) ?? false).toBe(
+        liquidGlass,
+      );
+      expect(view.queryByTestId('top-fade') !== null).toBe(liquidGlass);
+    },
+  );
+
+  const withAsset: IMarketHighlight[] = [
+    {
+      ...items[0],
+      assets: [
+        {
+          type: 'perp',
+          symbol: 'PERP',
+          perpsCoin: 'PERP',
+          favorite: { perpsCoin: 'PERP', chainId: '', contractAddress: '' },
+        },
+        {
+          type: 'stock',
+          symbol: 'STOCK',
+          stockId: 'STOCK',
+          favorite: { stockId: 'STOCK', chainId: '', contractAddress: '' },
+        },
+      ],
+    },
+  ];
+
+  it('gives the capsule one asset with its price and without its leverage', () => {
+    const inline = render(
+      <MarketHighlightStrip
+        highlight={withAsset[0]}
+        highlights={withAsset}
+        compact={false}
+      />,
+    );
+    expect(inline.getByText('PERP')).toBeTruthy();
+    expect(inline.getByText('STOCK')).toBeTruthy();
+    expect(inline.getAllByTestId('price')).toHaveLength(2);
+    expect(inline.getByTestId('leverage')).toBeTruthy();
+    inline.unmount();
+
+    const compact = render(
+      <MarketHighlightStrip
+        highlight={withAsset[0]}
+        highlights={withAsset}
+        compact
+      />,
+    );
+    expect(compact.queryByTestId('price')).toBeNull();
+    expect(compact.getByTestId('leverage')).toBeTruthy();
+    compact.unmount();
+
+    const capsule = render(capsuleRow(withAsset));
+    expect(capsule.getByText('PERP')).toBeTruthy();
+    expect(capsule.queryByText('STOCK')).toBeNull();
+    expect(capsule.getByTestId('price').textContent).toBe(mockQuote.price);
+    expect(capsule.queryByTestId('leverage')).toBeNull();
+  });
+
+  it('drops the price while the asset line is too narrow for it', () => {
+    const view = render(capsuleRow(withAsset));
+    const report = (node: Element, width: number) =>
+      act(() =>
+        mockLayoutHandlers.get(node)?.({ nativeEvent: { layout: { width } } }),
+      );
+    const [line, asset] = view.container.querySelectorAll('[data-measured]');
+    report(line, 170);
+    report(asset, 170);
+    expect(view.getByTestId('price')).toBeTruthy();
+
+    // A longer price makes the line wider than the capsule has room for.
+    report(asset, 190);
+    expect(view.queryByTestId('price')).toBeNull();
+    expect(view.getByText('PERP')).toBeTruthy();
+    // The narrower line without its price says nothing about the full one.
+    expect(view.container.querySelectorAll('[data-measured]')).toHaveLength(1);
+
+    report(line, 200);
+    expect(view.getByTestId('price')).toBeTruthy();
+  });
+
+  it('stands alone where the page already offers search', () => {
+    const view = render(capsuleRow(items, false));
+    expect(view.getAllByRole('button', { hidden: true })).toHaveLength(1);
+    expect(view.queryByTestId('trailing')).toBeNull();
+    expect(view.getAllByText('First')[0].parentElement?.dataset.direction).toBe(
+      'column',
+    );
+  });
+
+  it('opens the headline in view with one press on the capsule', () => {
+    jest.useFakeTimers();
+    mockPushModal.mockClear();
+    mockHighlightClick.mockClear();
+    const view = render(capsuleRow(items));
+    try {
+      const [capsule] = view.getAllByRole('button', { hidden: true });
+      fireEvent.click(capsule);
+      expect(mockPushModal).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          params: expect.objectContaining({ initialHighlightId: 'First' }),
+        }),
+      );
+      expect(mockPushModal).toHaveBeenCalledTimes(1);
+      expect(mockHighlightClick).toHaveBeenCalledTimes(1);
+
+      act(() => jest.advanceTimersByTime(4600));
+      fireEvent.click(capsule);
+      expect(mockPushModal).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          params: expect.objectContaining({ initialHighlightId: 'Later' }),
+        }),
+      );
+      expect(mockPushModal).toHaveBeenCalledTimes(2);
+    } finally {
+      view.unmount();
+      jest.useRealTimers();
+    }
+  });
+
+  it('holds the row with a loading capsule until the highlights arrive', () => {
+    const view = render(capsuleRow(undefined));
+    expect(view.getAllByTestId('skeleton').length).toBeGreaterThan(0);
+    expect(view.getByTestId('trailing')).toBeTruthy();
+    // Nothing to open yet.
+    expect(view.queryByRole('button')).toBeNull();
+  });
 });
