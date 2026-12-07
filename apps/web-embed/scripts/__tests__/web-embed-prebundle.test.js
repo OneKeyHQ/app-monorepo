@@ -678,6 +678,22 @@ describe('web-embed-prebundle', () => {
     expect(hashFiles([firstPath, secondPath], temporaryDirectory)).not.toBe(
       digest,
     );
+
+    // Length-prefixed framing prevents NUL-delimited file content from spoofing
+    // a second file entry boundary.
+    const singleTreeRoot = path.join(temporaryDirectory, 'single-tree');
+    const twoFileTreeRoot = path.join(temporaryDirectory, 'two-file-tree');
+    fs.mkdirSync(singleTreeRoot, { recursive: true });
+    fs.mkdirSync(twoFileTreeRoot, { recursive: true });
+    const spoofedFirst = path.join(singleTreeRoot, 'a.txt');
+    fs.writeFileSync(spoofedFirst, 'foo\0b.txt\0file\0bar');
+    const splitFirst = path.join(twoFileTreeRoot, 'a.txt');
+    const splitSecond = path.join(twoFileTreeRoot, 'b.txt');
+    fs.writeFileSync(splitFirst, 'foo');
+    fs.writeFileSync(splitSecond, 'bar');
+    expect(hashFiles([spoofedFirst], singleTreeRoot)).not.toBe(
+      hashFiles([splitFirst, splitSecond], twoFileTreeRoot),
+    );
   });
 
   it('rejects unsafe archive entries and extraction limit overflows', () => {

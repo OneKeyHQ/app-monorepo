@@ -27,7 +27,8 @@ const {
 const execFileAsync = promisify(execFile);
 const REPO_ROOT = path.resolve(__dirname, '../../..');
 const WEB_EMBED_ROOT = path.resolve(__dirname, '..');
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
+const TREE_DIGEST_FORMAT = 'onekey-tree-digest-v2';
 const RELEASE_SCHEMA_VERSION = 1;
 const OCI_ARTIFACT_TYPE = 'application/vnd.onekey.web-embed-prebundle.v1';
 const OCI_MANIFEST_MEDIA_TYPE = 'application/vnd.oci.image.manifest.v1+json';
@@ -589,26 +590,32 @@ function hashFiles(
   { normalizeLineEndings = false } = {},
 ) {
   const hash = crypto.createHash('sha256');
+  hash.update(`${TREE_DIGEST_FORMAT}\0${String(absolutePaths.length)}\0`);
   for (const absolutePath of absolutePaths) {
     const stat = fs.lstatSync(absolutePath);
     const relativePath = path
       .relative(root, absolutePath)
       .split(path.sep)
       .join('/');
-    hash.update(relativePath);
-    hash.update('\0');
+    const pathBytes = Buffer.from(relativePath, 'utf8');
+    let mode;
+    let payload;
     if (stat.isSymbolicLink()) {
-      hash.update('symlink\0');
-      hash.update(fs.readlinkSync(absolutePath));
+      mode = 'symlink';
+      payload = Buffer.from(fs.readlinkSync(absolutePath), 'utf8');
     } else {
-      hash.update(stat.mode & 0o111 ? 'executable\0' : 'file\0');
+      mode = stat.mode & 0o111 ? 'executable' : 'file';
       const content = fs.readFileSync(absolutePath);
-      hash.update(
-        normalizeLineEndings
-          ? normalizeFileContent(absolutePath, content)
-          : content,
-      );
+      payload = normalizeLineEndings
+        ? normalizeFileContent(absolutePath, content)
+        : content;
     }
+    hash.update(
+      `${String(pathBytes.length)}:${mode}:${String(payload.length)}\0`,
+    );
+    hash.update(pathBytes);
+    hash.update('\0');
+    hash.update(payload);
     hash.update('\0');
   }
   return hash.digest('hex');
