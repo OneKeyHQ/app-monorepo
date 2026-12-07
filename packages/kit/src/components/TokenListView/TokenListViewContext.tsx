@@ -5,6 +5,7 @@ import type {
   IModalSwapParamList,
 } from '@onekeyhq/shared/src/routes';
 import type { IServerNetwork } from '@onekeyhq/shared/types';
+import type { ISwapNetwork } from '@onekeyhq/shared/types/swap/types';
 import type { IAccountToken, ITokenFiat } from '@onekeyhq/shared/types/token';
 
 export interface ITokenListViewContextValue {
@@ -79,6 +80,18 @@ export const TokenListViewContext = createContext<ITokenListViewContextValue>({
 });
 
 export const useTokenListViewContext = () => useContext(TokenListViewContext);
+
+export type IHomeAggregateSwapMember = {
+  token: IAccountToken;
+  balanceParsed?: string;
+};
+
+export const HomeAggregateSwapContext = createContext<{
+  readMembers: (aggregateKey: string) => IHomeAggregateSwapMember[];
+  swapNetworks?: ISwapNetwork[];
+  refreshSwapNetworks: () => Promise<ISwapNetwork[] | undefined>;
+  beginSelection: () => () => boolean;
+} | null>(null);
 
 export type ITokenSwapHandoffParams =
   IModalSwapParamList[EModalSwapRoutes.SwapMainLand];

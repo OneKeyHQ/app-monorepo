@@ -1,10 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { memoize, uniqBy } from 'lodash';
+
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useOneKeyAuth } from '@onekeyhq/kit/src/components/OneKeyAuth/useOneKeyAuth';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import type { ISubsidyRecord } from '@onekeyhq/shared/types/subsidy';
 
 import {
+  SUBSIDY_PAGE_SIZE_MAX,
   SUBSIDY_RECENT_RECORD_LIMIT,
   buildSubsidyRecordRow,
   buildSubsidySummaryView,
@@ -38,6 +43,7 @@ export type ISubsidyHistoryView = {
   isPartial: boolean;
   // More records exist after this page.
   hasMore: boolean;
+  nextCursor?: string;
   // Records in the 90-day window. A number on a first page (0 = none), null
   // when the server could not count them, undefined on every later page.
   total: number | null | undefined;
@@ -371,20 +377,52 @@ async function fetchSubsidySummaryView(
   );
 }
 
+async function getSubsidyRecordRows(
+  records: ISubsidyRecord[],
+): Promise<ISubsidyRecordRow[]> {
+  if (!records.length) return [];
+
+  // Share lookups within this page. A later refresh can pick up account renames.
+  const getAccountLabel = memoize(
+    async (networkId: string, address: string | null) => {
+      if (!address) return undefined;
+      const matches = await backgroundApiProxy.serviceAccount
+        .getAccountNameFromAddress({ networkId, address })
+        .catch(() => undefined);
+      const account = matches?.length === 1 ? matches[0] : undefined;
+      if (!account?.accountName)
+        return accountUtils.shortenAddress({ address });
+      return [account.walletName, account.accountName]
+        .filter(Boolean)
+        .join(' · ');
+    },
+    (networkId, address) => `${networkId}:${address}`,
+  );
+
+  return Promise.all(
+    records.map(async (record) => ({
+      ...buildSubsidyRecordRow(record),
+      accountLabel: await getAccountLabel(record.networkId, record.address),
+    })),
+  );
+}
+
 async function fetchSubsidyHistoryView({
   page,
   limit,
+  cursor,
   onekeyUserId,
 }: {
   page: number;
   limit: number;
+  cursor?: string;
   onekeyUserId: string | undefined;
 }): Promise<ISubsidyHistoryView> {
   const history = await backgroundApiProxy.serviceGas.fetchSubsidyHistory({
     onekeyUserId,
     limit,
     // The plain first page is the one that carries `total`.
-    page: page > 1 ? page : undefined,
+    ...(cursor ? { cursor } : { page: page > 1 ? page : undefined }),
   });
   let total: number | null | undefined;
   if (page === 1) {
@@ -394,12 +432,12 @@ async function fetchSubsidyHistoryView({
         : null;
   }
   const view: ISubsidyHistoryView = {
-    // A row carries its network ID; the list resolves the icon from it.
-    items: (Array.isArray(history?.items) ? history.items : []).map(
-      buildSubsidyRecordRow,
+    items: await getSubsidyRecordRows(
+      Array.isArray(history?.items) ? history.items : [],
     ),
     isPartial: history?.complete === false,
     hasMore: Boolean(history?.nextCursor),
+    ...(history?.nextCursor && { nextCursor: history.nextCursor }),
     total,
   };
   defaultLogger.reward.subsidy.historyPageLoaded({
@@ -462,4 +500,64 @@ export function useSubsidyHistoryPage(
     fetcher: (onekeyUserId) =>
       fetchSubsidyHistoryView({ page, limit: pageSize ?? 1, onekeyUserId }),
   });
+}
+
+// The desktop panel packs local pages by height. Continue from the server
+// cursor only when the user reaches the end of the buffered records.
+export function useDesktopSubsidyHistory(identity: string | undefined) {
+  type IBuffer = ISubsidyHistoryView & { batch: number; emptyBatches: number };
+  const appendFrom = useRef<{ identity: string; data: IBuffer } | undefined>(
+    undefined,
+  );
+  const query = useSubsidyQuery<IBuffer>({
+    identity,
+    scope: `${HISTORY_PAGE_SCOPE}:desktop`,
+    followRefresh: false,
+    fetcher: async (onekeyUserId) => {
+      const continuation = appendFrom.current;
+      const previous =
+        continuation && continuation.identity === identity
+          ? continuation.data
+          : undefined;
+      const batch = (previous?.batch ?? 0) + 1;
+      const next = await fetchSubsidyHistoryView({
+        page: batch,
+        limit: SUBSIDY_PAGE_SIZE_MAX,
+        cursor: previous?.nextCursor,
+        onekeyUserId,
+      });
+      const items = previous
+        ? uniqBy([...previous.items, ...next.items], 'id')
+        : next.items;
+      const stalled = next.hasMore && next.nextCursor === previous?.nextCursor;
+      const emptyBatches =
+        items.length === (previous?.items.length ?? 0)
+          ? (previous?.emptyBatches ?? 0) + 1
+          : 0;
+      return {
+        ...next,
+        batch,
+        emptyBatches,
+        items,
+        total: previous ? previous.total : next.total,
+        isPartial: Boolean(previous?.isPartial || next.isPartial || stalled),
+        hasMore: next.hasMore && !stalled,
+      };
+    },
+  });
+  const { data, reload } = query;
+  const loadMore = useCallback(() => {
+    if (identity && data?.hasMore) {
+      appendFrom.current = { identity, data };
+      reload();
+    }
+  }, [data, identity, reload]);
+  const restart = useCallback(() => {
+    appendFrom.current = undefined;
+    reload();
+  }, [reload]);
+  // After three consecutive empty or duplicate-only batches, continue at the
+  // saved cursor on demand instead of making unbounded background requests.
+  const needsManualLoad = Boolean(data?.hasMore && data.emptyBatches >= 3);
+  return { ...query, loadMore, restart, needsManualLoad };
 }
