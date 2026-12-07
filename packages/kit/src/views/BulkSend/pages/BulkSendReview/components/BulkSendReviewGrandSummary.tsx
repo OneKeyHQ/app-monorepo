@@ -12,10 +12,15 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import { useBulkSendReviewContext } from './Context';
 
-function BulkSendReviewGrandSummary() {
+function BulkSendReviewGrandSummary({
+  totalTokenAmount,
+  totalFiatAmount,
+}: {
+  totalTokenAmount: string;
+  totalFiatAmount: string;
+}) {
   const intl = useIntl();
-  const { tokenInfo, networkImageUri, totalTokenAmount, totalFiatAmount } =
-    useBulkSendReviewContext();
+  const { tokenInfo, networkImageUri } = useBulkSendReviewContext();
   const currencyInfo = useCurrency();
   return (
     <YStack gap="$1" alignItems="center">
