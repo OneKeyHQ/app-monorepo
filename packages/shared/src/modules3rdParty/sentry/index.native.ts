@@ -26,11 +26,15 @@ import {
 
 import type { ISentrySanitizationErrorHandler } from './basicOptions';
 import type { FallbackRender } from '@sentry/react';
+import type { BleError } from 'react-native-ble-plx';
 
 // oxlint-disable-next-line import/export -- re-export from third-party module
 export * from '@sentry/react-native';
 
 export * from './basicOptions';
+
+// react-native-ble-plx BleErrorCode.OperationCancelled.
+const BLE_OPERATION_CANCELLED = 2;
 
 function getNativePromiseIntegrations(): ReturnType<
   typeof reactNativeErrorHandlersIntegration
@@ -120,23 +124,43 @@ export const initSentry = () => {
     const sanitizedEvent = sanitizeSentryEvent(event, onError, hint);
     if (sanitizedEvent) {
       sanitizedEvent.breadcrumbs = [];
-      const original = hint?.originalException;
+      const primary = sanitizedEvent.exception?.values?.at(-1);
+      const original = hint?.originalException as
+        | (Error & Partial<BleError>)
+        | undefined;
       if (
-        sanitizedEvent.exception?.values?.at(-1)?.type === 'BleError' &&
+        primary?.type === 'BleError' &&
         original instanceof Error &&
         original.name === 'BleError' &&
-        'errorCode' in original &&
         typeof original.errorCode === 'number' &&
         Number.isSafeInteger(original.errorCode) &&
         original.errorCode >= 0 &&
         original.errorCode <= 999
       ) {
+        if (
+          primary.mechanism?.type === 'onunhandledrejection' &&
+          primary.value === 'Operation was cancelled' &&
+          original.message === 'Operation was cancelled' &&
+          original.errorCode === BLE_OPERATION_CANCELLED &&
+          [
+            original.reason,
+            original.attErrorCode,
+            original.iosErrorCode,
+            original.androidErrorCode,
+            original.cause,
+          ].every((detail) => detail === null || detail === undefined)
+        ) {
+          return null;
+        }
         sanitizedEvent.tags = {
           ...sanitizedEvent.tags,
           'ble.error_code': original.errorCode,
           'ble.js_runtime': platformEnv.isNativeBackgroundThread
             ? 'bg'
             : 'main',
+          ...(original.reason === 'BLE frame write transaction replaced' && {
+            'ble.frame_write_replaced': true,
+          }),
         };
       }
     }

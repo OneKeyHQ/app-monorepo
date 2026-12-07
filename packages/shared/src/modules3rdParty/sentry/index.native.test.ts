@@ -257,4 +257,65 @@ describe('initSentry', () => {
       });
     },
   );
+
+  test.each([
+    ['onunhandledrejection', 2, {}, true],
+    [
+      'onunhandledrejection',
+      2,
+      { reason: 'BLE frame write transaction replaced' },
+      false,
+    ],
+    ['onunhandledrejection', 2, { attErrorCode: 3 }, false],
+    ['onunhandledrejection', 2, { iosErrorCode: 7 }, false],
+    ['onunhandledrejection', 2, { androidErrorCode: 133 }, false],
+    [
+      'onunhandledrejection',
+      2,
+      { cause: new Error('GATT write failed') },
+      false,
+    ],
+    ['onunhandledrejection', 3, {}, false],
+    ['onunhandledrejection', 201, {}, false],
+    ['generic', 2, {}, false],
+  ])(
+    'filters bare BLE cancellations only: %s code=%s details=%o',
+    (mechanism, errorCode, details, expectedDrop) => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { initSentry } =
+        require('./index.native') as typeof import('./index.native');
+      initSentry();
+
+      const message = 'Operation was cancelled';
+      const event = {
+        type: undefined,
+        exception: {
+          values: [
+            {
+              type: 'BleError',
+              value: message,
+              mechanism: { type: mechanism },
+            },
+          ],
+        },
+      };
+      const originalException = Object.assign(new Error(message), {
+        name: 'BleError',
+        errorCode,
+        attErrorCode: null,
+        iosErrorCode: null,
+        androidErrorCode: null,
+        reason: null,
+        ...details,
+      });
+      const beforeSend = initMock.mock.calls[0][0].beforeSend;
+      const result = beforeSend?.(event, { originalException });
+      expect(result).toBe(expectedDrop ? null : event);
+      if (originalException.reason === 'BLE frame write transaction replaced') {
+        expect(result).toMatchObject({
+          tags: { 'ble.frame_write_replaced': true },
+        });
+      }
+    },
+  );
 });

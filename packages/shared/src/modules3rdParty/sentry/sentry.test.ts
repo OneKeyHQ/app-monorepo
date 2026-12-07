@@ -786,6 +786,8 @@ describe('buildBasicOptions', () => {
       { code: 4001, message: 'Reject Session' },
       { code: 5000, message: 'User rejected. User rejected the request.' },
       { name: 'BackgroundThreadError', code: 4001, message: 'User Reject' },
+      { code: 0, message: 'Proposal expired' },
+      new Error('Proposal expired'),
       new Error('Purchase was cancelled.'),
       new Error('User canceled'),
       new Error('User cancelled'),
@@ -817,6 +819,9 @@ describe('buildBasicOptions', () => {
     test.each([
       { code: 4001, message: 'Requested chains are not supported' },
       { code: -32_603, message: 'RPC internal error' },
+      { code: 0, message: 'Unexpected session response' },
+      { code: 4001, message: 'Proposal expired' },
+      { name: 'ApiRequestError', message: 'Referrer already set' },
       { code: 1, message: 'Store connection failed' },
       { name: 'BleError', message: 'Operation was cancelled' },
       {
@@ -860,6 +865,27 @@ describe('buildBasicOptions', () => {
           {},
         ),
       ).toBeNull();
+    });
+
+    test('filters known extension view transition cancellations only', () => {
+      const wasExtension = platformEnv.isExtension;
+      try {
+        platformEnv.isExtension = true;
+        const type = 'Error';
+        const value =
+          'InvalidStateError: Transition was aborted because of invalid state. Document hidden';
+        expect(isFilterErrorAndSkipSentry({ type, value })).toBe(true);
+        expect(
+          isFilterErrorAndSkipSentry({
+            type,
+            value: 'AbortError: The connection was closed.',
+          }),
+        ).toBe(false);
+        platformEnv.isExtension = false;
+        expect(isFilterErrorAndSkipSentry({ type, value })).toBe(false);
+      } finally {
+        platformEnv.isExtension = wasExtension;
+      }
     });
 
     test('keeps a local log for the SDK polling stop and drops its Sentry event', () => {

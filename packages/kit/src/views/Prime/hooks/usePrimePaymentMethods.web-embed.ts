@@ -300,14 +300,16 @@ export function usePrimePaymentMethods(): IUsePrimePayment {
         // visa: 4242424242424242
         return purchase;
       } catch (error) {
-        console.error('purchasePaywallPackage ERROR', error);
-        primePaymentUtils.trackPrimeSubscriptionFailed({
+        const { reason } = primePaymentUtils.trackPrimeSubscriptionFailed({
           error,
           paymentMethod: 'stripe',
           subscriptionPeriod,
           featureName,
           cardCheckoutFlow: 'embedded',
         });
+        if (reason !== 'userCancelled') {
+          console.error('purchasePaywallPackage ERROR', error);
+        }
         // TODO alert error
         // errorToastUtils.toastIfError(error);
         throw error;

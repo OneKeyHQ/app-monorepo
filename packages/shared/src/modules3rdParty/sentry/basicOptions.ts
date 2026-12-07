@@ -279,6 +279,12 @@ const USER_REJECTED_REQUEST = 'User rejected the request.';
 const PURCHASE_CANCELLED = 'Purchase was cancelled.';
 const TRAY_IPC_REJECTION =
   /^DESKTOP_API_CALL not available in tray renderer: [A-Za-z][A-Za-z0-9_]*\.[A-Za-z][A-Za-z0-9_]*$/;
+const EXTENSION_VIEW_TRANSITION_CANCELLATIONS = new Set([
+  'AbortError: Transition was skipped',
+  'AbortError: Transition was skipped. New ViewTransition started',
+  'InvalidStateError: Transition was aborted because of invalid state',
+  'InvalidStateError: Transition was aborted because of invalid state. Document hidden',
+]);
 
 function isExpectedCancellation(error: {
   name?: unknown;
@@ -325,6 +331,12 @@ function isExpectedCancellation(error: {
       message === 'User rejected.' ||
       message === 'User rejected. User rejected the request.'
     );
+  }
+  if (
+    message === 'Proposal expired' &&
+    (code === 0 || (code === undefined && name === 'Error'))
+  ) {
+    return true;
   }
   return (
     code === undefined &&
@@ -434,7 +446,9 @@ const isFilterErrorAndSkipSentry = (error?: {
   if (
     error.type === 'Error' &&
     error.value &&
-    FILTER_ERROR_VALUES.has(error.value)
+    (FILTER_ERROR_VALUES.has(error.value) ||
+      (platformEnv.isExtension &&
+        EXTENSION_VIEW_TRANSITION_CANCELLATIONS.has(error.value)))
   ) {
     return true;
   }
