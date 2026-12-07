@@ -26,8 +26,16 @@ function describeThread(thread, prAuthor) {
   return {
     id: thread.id,
     isResolved: thread.isResolved,
+    isOutdated: Boolean(thread.isOutdated),
     path: thread.path,
+    line: thread.line ?? null,
+    startLine: thread.startLine ?? null,
+    diffSide: thread.diffSide || 'RIGHT',
+    author: root?.author?.login || '',
+    authorType: root?.author?.__typename || '',
     title: root?.body?.split(/\r?\n/, 1)[0],
+    body: root?.body || '',
+    replyCount: replies.length,
     ...(decision && {
       reviewerDecision: {
         id: decision.id,

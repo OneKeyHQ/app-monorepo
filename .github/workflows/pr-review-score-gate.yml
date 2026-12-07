@@ -1,0 +1,183 @@
+name: pr-review-score-gate
+
+on:
+  pull_request_review:
+    types:
+      - submitted
+      - edited
+  pull_request_review_comment:
+    types:
+      - created
+      - edited
+  pull_request:
+    branches:
+      - 'x'
+    types:
+      - synchronize
+      - ready_for_review
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-review-score-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    if: >-
+      github.event.pull_request.base.ref == 'x' &&
+      github.actor != 'github-actions[bot]' &&
+      !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      available: ${{ steps.triage.outputs.available }}
+      total_threads: ${{ steps.triage.outputs.total_threads }}
+    steps:
+      - name: Checkout PR head (read-only for repo path verification)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run read-only review score gate triage from trusted base
+        id: triage
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_BASE: ${{ github.event.pull_request.base.ref }}
+          REPO: ${{ github.repository }}
+        run: |
+          git fetch origin "$PR_BASE" --depth=1 --no-tags
+          if ! git cat-file -e "origin/$PR_BASE:development/scripts/review-thread-triage.js" 2>/dev/null; then
+            echo "review-thread-triage.js is not yet installed on origin/$PR_BASE; skipping."
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "total_threads=0" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          GATE_DIR=$(mktemp -d "$RUNNER_TEMP/review-score-gate.XXXXXX")
+          for script in agent-github-review.js review-closed-threads.js review-score-gate.js review-thread-triage.js; do
+            git show "origin/$PR_BASE:development/scripts/$script" > "$GATE_DIR/$script"
+          done
+          node "$GATE_DIR/review-thread-triage.js" \
+            --github-repo "$REPO" \
+            --pr "$PR_NUMBER" \
+            --repo "$GITHUB_WORKSPACE" \
+            --out-json /tmp/review-triage.json \
+            --out-md /tmp/review-triage.md
+          TOTAL=$(node -p 'JSON.parse(require("node:fs").readFileSync("/tmp/review-triage.json","utf8")).totalThreadsEvaluated')
+          echo "available=true" >> "$GITHUB_OUTPUT"
+          echo "total_threads=$TOTAL" >> "$GITHUB_OUTPUT"
+          cat /tmp/review-triage.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload triage report artifact
+        if: steps.triage.outputs.available == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: review-triage-report
+          path: |
+            /tmp/review-triage.json
+            /tmp/review-triage.md
+          retention-days: 1
+
+  report:
+    needs: analyze
+    if: >-
+      needs.analyze.outputs.available == 'true' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Download triage report artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: review-triage-report
+          path: /tmp
+
+      - name: Upsert read-only sticky triage comment
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
+        with:
+          script: |
+            const fs = require('fs');
+            const marker = '<!-- onekey-pr-review-score-gate -->';
+            const pullRequest = context.payload.pull_request;
+            const prNumber = pullRequest.number;
+            const { owner, repo } = context.repo;
+
+            const triage = JSON.parse(
+              fs.readFileSync('/tmp/review-triage.json', 'utf8'),
+            );
+            let body = fs.readFileSync('/tmp/review-triage.md', 'utf8').trim();
+
+            const comments = await github.paginate(
+              github.rest.issues.listComments,
+              {
+                owner,
+                repo,
+                issue_number: prNumber,
+                per_page: 100,
+              },
+            );
+            const existing = comments.find(
+              (c) =>
+                c.user?.login === 'github-actions[bot]' &&
+                (c.body || '').includes(marker),
+            );
+
+            // Avoid posting empty comments on PRs that have not received any review threads.
+            if (triage.totalThreadsEvaluated === 0 && !existing) {
+              core.info('No unresolved external review threads and no existing sticky comment; skipping.');
+              return;
+            }
+
+            const noiseCount = comments.filter((c) => {
+              const text = c.body || '';
+              return (
+                text.includes('cursor-review-failure') ||
+                text.includes('cursor_permission_denied') ||
+                text.includes('Skipping Bugbot: Bugbot is disabled')
+              );
+            }).length;
+
+            if (noiseCount > 0) {
+              body = body.replace(
+                /\n> \*\*说明\*\*：/,
+                `\n> ℹ️ 检测到本 PR 存在 **${noiseCount}** 条外部 Bot 报错/禁用提示（如 Cursor 403 / 禁用提醒），已自动忽略。\n\n> **说明**：`,
+              );
+            }
+
+            const { data: currentPr } = await github.rest.pulls.get({
+              owner,
+              repo,
+              pull_number: prNumber,
+            });
+            if (triage.headSha && currentPr.head.sha !== triage.headSha) {
+              core.info('Skipping sticky comment update because the PR head commit changed.');
+              return;
+            }
+
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner,
+                repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: prNumber,
+                body,
+              });
+            }

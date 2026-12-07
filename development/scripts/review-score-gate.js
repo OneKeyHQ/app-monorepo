@@ -970,6 +970,9 @@ function scoreFinding(finding, options = {}) {
   const minDedupLen = /[\u4e00-\u9fff]/.test(normTitle) ? 4 : 8;
   const matchedThread = existingThreads.find((th) => {
     if (!isPlainObject(th) || th.isResolved || !th.id) return false;
+    if (finding.sourceThreadId && th.id === finding.sourceThreadId) {
+      return false;
+    }
     if (finding.existingThreadId && th.id === finding.existingThreadId) {
       return true;
     }

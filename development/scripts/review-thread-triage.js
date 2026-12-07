@@ -1,0 +1,634 @@
+#!/usr/bin/env node
+'use strict';
+
+/**
+ * Post-review thread triage orchestrator for GitHub PRs.
+ *
+ * Collects existing PR review threads (from any bot or human reviewer) without
+ * requiring changes to external bot pipelines, converts unresolved external
+ * threads into structured candidates, evaluates them with `review-score-gate.js`,
+ * cross-checks against explicit closed-thread decisions, and renders a single
+ * read-only Sticky PR comment.
+ */
+
+const fs = require('node:fs');
+
+const { collectClosedThreadContext } = require('./review-closed-threads');
+const {
+  evaluateReview,
+  extractObservedProfile,
+} = require('./review-score-gate');
+
+const COMMENT_MARKER = '<!-- onekey-pr-review-score-gate -->';
+
+const PRE_EXISTING_RE =
+  /\b(?:predates|pre-?existing|already existed)\b|此前已存在|原有代码/i;
+
+const SPECULATIVE_ONLY_RE =
+  /^\s*(?:confirm|verify|check|double[- ]check|ensure|could this|might this|is this intentional)\b/i;
+
+const DECLARATIVE_PROOF_RE =
+  /\b(?:will|causes?|breaks?|throws?|returns?|fails?|blocks?|ignores?|drops?|leaks?|overwrites?|leaves?|skips?|allows?|exposes?|keeps?)\b|导致|无法|会|未|跳过|泄露|阻塞|忽略/i;
+
+const REPO_PATH_RE =
+  /\b(?:packages|apps|development|\.github)\/[A-Za-z0-9._/@-]+\.(?:[cm]?[jt]sx?|json|ya?ml|py|sh|md)\b/g;
+
+function detectPipeline(author, body) {
+  const login = String(author || 'unknown');
+  const text = String(body || '');
+  if (login === 'chatgpt-codex-connector') return 'Codex App';
+  if (login === 'github-advanced-security') return 'CodeQL';
+  if (login === 'devin-ai-integration') return 'Devin Bot';
+  if (
+    text.includes('devin-finding-id') ||
+    /Severity:\s*`?(?:severe|non-severe|moderate|low|critical)`?/i.test(text)
+  ) {
+    return `${login} (Devin)`;
+  }
+  if (/^#\s*\[?[🔴🟠🟡🔵]/mu.test(text)) {
+    return `${login} (CodexCN)`;
+  }
+  if (/^P[0-2]:\s*\[/.test(text.trim())) {
+    return `${login} (AI)`;
+  }
+  return login;
+}
+
+function extractSeverity(author, body) {
+  if (author === 'github-advanced-security') return 'P0';
+  const head = String(body || '').slice(0, 260);
+  if (/\bP0\b|🔴\s*P0|!\[P0\s+Badge\]|Severity:\s*`?critical`?/i.test(head)) {
+    return 'P0';
+  }
+  if (/\bP1\b|🟠\s*P1|!\[P1\s+Badge\]|Severity:\s*`?severe`?/i.test(head)) {
+    return 'P1';
+  }
+  return 'P2';
+}
+
+function extractCleanTitle(rawTitle, body) {
+  const firstLine =
+    String(rawTitle || '')
+      .split(/\r?\n/, 1)[0]
+      .trim() ||
+    String(body || '')
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find(Boolean) ||
+    'Untitled review thread';
+
+  let cleaned = firstLine
+    .replace(
+      /^\*{0,2}<sub><sub>!\[[^\]]*\]\([^)]*\)<\/sub><\/sub>\*{0,2}\s*/i,
+      '',
+    )
+    .replace(/^#+\s*/, '')
+    .replace(/^\*\*|\*\*$/g, '')
+    .replace(/^\[?[🔴🟠🟡🔵⚪]\s*P[0-3]\]?\s*[:：-]?\s*/iu, '')
+    .replace(/^\[?P[0-3]\]?\s*[:：-]\s*/i, '')
+    .replace(/^CodeQL\s*\/\s*/i, 'CodeQL: ')
+    .trim();
+
+  if (cleaned.startsWith('[') && cleaned.endsWith(']') && cleaned.length > 2) {
+    cleaned = cleaned.slice(1, -1).trim();
+  }
+  return cleaned.replace(/\*\*$/g, '').trim() || firstLine;
+}
+
+function inferConfidence(author, severity, body, hasProof) {
+  const text = String(body || '');
+  if (/🔵\s*High/i.test(text)) return 'high';
+  if (/🟠\s*Medium/i.test(text)) return 'medium';
+  if (/⚪\s*Low/i.test(text)) return 'low';
+  if (author === 'github-advanced-security') return 'high';
+  if (/Severity:\s*`?(?:critical|severe)`?/i.test(text)) return 'high';
+  if (severity === 'P0') return hasProof ? 'high' : 'medium';
+  if (severity === 'P1') return hasProof ? 'high' : 'medium';
+  return hasProof ? 'medium' : 'low';
+}
+
+function inferCategory(author, severity, body, filePath) {
+  const text = String(body || '');
+  const pathText = String(filePath || '');
+  if (author === 'github-advanced-security') return 'security';
+
+  if (
+    /\b(?:voiceover|talkback|screen reader|assistive technology|reduce motion|reduced[- ]motion|focus ring|aria-hidden|tabindex|keyboard navigation|foldable|hinge)\b|屏幕阅读器|无障碍|折叠屏/i.test(
+      text,
+    ) &&
+    !/\b(?:security|signing|xss|injection|redact|token|credential)\b|安全|隐私/i.test(
+      text,
+    )
+  ) {
+    return 'a11y_or_motion';
+  }
+
+  if (
+    /\b(?:verify\b[^\n]*\bbefore\b[^\n]*\bsigning|unverified|bypass|spoof|phish|xss|html.*injection|sanitiz|redirect.*approved|allowlist|trivy|cve|vulnerab|auth.*check|backup.*gate|credential|erasure|delegation|eip-?7702|redact|telemetry|analytics.*(?:token|address|balance|wallet)|x-onekey-request-token|account-bearing|travel mode|eval\(|dangerouslySetInnerHTML)\b|安全|漏洞|注入|鉴权|隐私|脱敏|备份门槛|写入控制台/i.test(
+      text,
+    )
+  ) {
+    return 'security';
+  }
+
+  if (
+    /\b(?:funds|fee limit|destination tag|wrong recipient|amount|bignumber|decimal|truncat|overflow|balance.*wrong|overpay|double spend)\b|资金|手续费上限|收款地址|金额/i.test(
+      text,
+    )
+  ) {
+    return 'funds_loss';
+  }
+
+  if (
+    /\b(?:module[- ]id|strict mobile builds|import hierarchy|circular dep|podfile|lockfile|yarn\.lock|bundle|metro.*registry|i18n pull workflow)\b|循环依赖|分层|注册表/i.test(
+      text,
+    )
+  ) {
+    return 'build_registry';
+  }
+
+  if (
+    /\b(?:duplicate|duplicat|third copy|reuse|share the|shared implementation)\b|重复实现|复用/i.test(
+      text,
+    )
+  ) {
+    return 'code_duplication';
+  }
+
+  if (
+    /\b(?:half[- ]migration|legacy|v4 migration|v5|indexeddb|mmkv|realm|LOCAL_DB_VERSION)\b|半迁移|历史迁移/i.test(
+      text,
+    )
+  ) {
+    return 'half_migration';
+  }
+
+  if (
+    /\b(?:race condition|concurrent|in-flight|out[- ]of[- ]order|stale.*(?:quote|response|request|state)|nonce|deadlock|re-entrancy)\b|竞态|并发|时序/i.test(
+      text,
+    )
+  ) {
+    return 'concurrency_race';
+  }
+
+  if (
+    /\b(?:memory leak|lease|evict|unsubscribe|dispose|teardown|listener.*leak|cleanup.*unmount)\b|内存泄漏|租约|未清理/i.test(
+      text,
+    )
+  ) {
+    return 'memory_leak';
+  }
+
+  if (
+    /\b(?:kit-bg|background thread|split[- ]heap|main thread|mv2|mv3|firefox|cross[- ]platform|fabric)\b|跨端|三端|后台线程/i.test(
+      text,
+    )
+  ) {
+    return /\b(?:kit-bg|background|split[- ]heap|main thread|mv2|mv3)\b|后台/i.test(
+      text,
+    )
+      ? 'runtime_boundary'
+      : 'cross_platform_divergence';
+  }
+
+  if (
+    /\b(?:crash|throws?|unhandled|null|undefined|freeze|hang|infinite loop|blank)\b|崩溃|空指针|卡死/i.test(
+      text,
+    )
+  ) {
+    return 'crash';
+  }
+
+  if (
+    /\b(?:corrupt|overwrite|cached|stale cache|persist|invalidation|reset.*leave|erasure|override.*stays|ignores.*changes|blocks?.*swap|wrong account|stale account)\b|数据损坏|缓存|覆盖|阻塞/i.test(
+      text,
+    )
+  ) {
+    return 'data_corruption';
+  }
+
+  if (
+    /\b(?:error handling|catch|timeout|retry|fallback|reject)\b|异常处理|超时/i.test(
+      text,
+    )
+  ) {
+    return 'error_handling';
+  }
+
+  if (/\b(?:performance|re-render|slow|lag|fps|jank)\b|性能|卡顿/i.test(text)) {
+    return 'performance';
+  }
+
+  if (/\/(?:vaults|signing|crypto|auth)\//i.test(pathText)) {
+    return 'security';
+  }
+  return severity === 'P0' || severity === 'P1'
+    ? 'error_handling'
+    : 'edge_case';
+}
+
+function extractExecutionPath(body, title) {
+  const lines = String(body || '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(
+      (line) =>
+        Boolean(line) &&
+        !line.startsWith('<!--') &&
+        !/^Severity:/i.test(line) &&
+        !/^#+\s*(?:Problem|Impact|Recommendation|Suggested Fix)/i.test(line),
+    );
+  const detailLines = lines.slice(1);
+  const candidate = detailLines.find((line) => line.length >= 20) || '';
+  if (!candidate) return '';
+  if (
+    SPECULATIVE_ONLY_RE.test(title) &&
+    !DECLARATIVE_PROOF_RE.test(candidate)
+  ) {
+    return '';
+  }
+  if (!DECLARATIVE_PROOF_RE.test(candidate) && detailLines.length < 2) {
+    return '';
+  }
+  return candidate.slice(0, 240);
+}
+
+function extractCodeReferences(body) {
+  const matches = String(body || '').match(REPO_PATH_RE) || [];
+  return [...new Set(matches)].slice(0, 8);
+}
+
+function parseThreadToFinding(thread) {
+  const body = String(thread.body || '');
+  const title = extractCleanTitle(thread.title, body);
+  const severity = extractSeverity(thread.author, body);
+  const executionPath = extractExecutionPath(body, title);
+  const hasProof = Boolean(executionPath);
+  const confidence = inferConfidence(thread.author, severity, body, hasProof);
+  const category = inferCategory(thread.author, severity, body, thread.path);
+  const isPreExisting = PRE_EXISTING_RE.test(body);
+  const codeReferences = extractCodeReferences(body);
+
+  return {
+    sourceThreadId: thread.id,
+    sourceAuthor: thread.author || 'unknown',
+    sourcePipeline: detectPipeline(thread.author, body),
+    isOutdated: Boolean(thread.isOutdated),
+    severity,
+    confidence,
+    category,
+    file: thread.path || '',
+    line: Number.isInteger(thread.line) ? thread.line : null,
+    side: thread.diffSide === 'LEFT' ? 'LEFT' : 'RIGHT',
+    isPreExisting,
+    title,
+    problem: executionPath || title,
+    evidence: {
+      inDiff: !thread.isOutdated && Number.isInteger(thread.line),
+      side: thread.diffSide === 'LEFT' ? 'LEFT' : 'RIGHT',
+      ...(executionPath ? { executionPath } : {}),
+      ...(codeReferences.length > 0 ? { codeReferences } : {}),
+    },
+  };
+}
+
+function inferPrimaryType(observed) {
+  if (observed.isRevert) return 'revert';
+  if (observed.isDepsOrCi) return 'deps_or_ci';
+  if (observed.isCrossPlatform) return 'cross_platform_migration';
+  if (observed.isTargetedBugfix) return 'targeted_bugfix';
+  if (observed.isCoreFeature) return 'core_feature';
+  return 'general';
+}
+
+function buildTriageDraft(prContext, { includeResolved = false } = {}) {
+  const prAuthor = prContext.author?.login || '';
+  const allThreads = Array.isArray(prContext.existingThreads)
+    ? prContext.existingThreads
+    : [];
+  const targetThreads = allThreads.filter((thread) => {
+    if (!thread || !thread.id) return false;
+    if (!includeResolved && thread.isResolved) return false;
+    if (prAuthor && thread.author === prAuthor) return false;
+    return Boolean(thread.body && String(thread.body).trim());
+  });
+
+  const observed = extractObservedProfile(prContext);
+  const findings = targetThreads.map((thread) => parseThreadToFinding(thread));
+  return {
+    prNumber: prContext.number ?? prContext.prNumber ?? null,
+    headSha: prContext.headRefOid ?? prContext.headSha ?? null,
+    characterization: {
+      type: inferPrimaryType(observed),
+      summary: String(prContext.title || 'PR review thread triage'),
+      focusAreas: observed.touchesSecurityPaths ? ['security'] : [],
+    },
+    findings,
+  };
+}
+
+function evaluatePrReviewThreads(
+  prContext,
+  { repoRoot = null, includeResolved = false } = {},
+) {
+  const draft = buildTriageDraft(prContext, { includeResolved });
+  const softResult = evaluateReview(draft, prContext, {
+    repoRoot,
+    mode: 'soft',
+  });
+  const shadowResult = evaluateReview(draft, prContext, {
+    repoRoot,
+    mode: 'shadow',
+    closedThreadShadow: true,
+  });
+
+  const closedActionByIndex = shadowResult.closedThreadShadow || [];
+  const closedByTitle = new Map();
+  for (const entry of closedActionByIndex) {
+    if (
+      entry.action === 'KEEP_CLOSED' ||
+      entry.requiresNonAuthorConfirm ||
+      entry.threadId
+    ) {
+      closedByTitle.set(entry.title, entry);
+    }
+  }
+
+  const resolvedThreadsById = new Map(
+    (prContext.existingThreads || [])
+      .filter((t) => t?.isResolved && t.reviewerDecision?.id)
+      .map((t) => [t.id, t]),
+  );
+
+  const items = softResult.allScored.map((scored) => {
+    const closedMatch = closedByTitle.get(scored.title) || null;
+    const closedThread = closedMatch?.threadId
+      ? resolvedThreadsById.get(closedMatch.threadId) || null
+      : null;
+
+    let triageBucket = 'LOW_SIGNAL';
+    let triageAction = scored.decision;
+    if (closedMatch?.requiresNonAuthorConfirm) {
+      triageBucket = 'CLOSED_P0_CONFIRM';
+      triageAction = 'SUMMARY_ONLY (P0 需非作者确认)';
+    } else if (closedMatch?.action === 'KEEP_CLOSED') {
+      triageBucket = 'CLOSED_DUPLICATE';
+      triageAction = 'KEEP_CLOSED';
+    } else if (scored.duplicateOfThreadId) {
+      triageBucket = 'CROSS_BOT_DUPLICATE';
+      triageAction = 'CROSS_BOT_DUP';
+    } else if (scored.isPreExisting) {
+      triageBucket = 'PRE_EXISTING';
+      triageAction = 'OUT_OF_SCOPE_PRE_EXISTING';
+    } else if (scored.decision === 'PUBLISH') {
+      triageBucket = 'ACTIONABLE';
+      triageAction = 'MUST_FIX';
+    } else if (scored.decision === 'SUMMARY_ONLY') {
+      triageBucket = 'ADVISORY';
+      triageAction = 'REVIEW_ADVISORY';
+    }
+
+    return {
+      sourceThreadId: scored.sourceThreadId || null,
+      sourceAuthor: scored.sourceAuthor || 'unknown',
+      sourcePipeline: scored.sourcePipeline || 'unknown',
+      severity: scored.severity,
+      confidence: scored.confidence,
+      category: scored.effectiveCategory,
+      signalScore: scored.signalScore,
+      file: scored.file,
+      line: scored.line,
+      title: scored.title,
+      isPreExisting: Boolean(scored.isPreExisting),
+      duplicateOfThreadId: scored.duplicateOfThreadId || null,
+      closedDecisionThreadId: closedMatch?.threadId || null,
+      closedDecisionAuthor: closedThread?.reviewerDecision?.author || null,
+      closedDecisionByPrAuthor: Boolean(closedMatch?.decisionByPrAuthor),
+      requiresNonAuthorConfirm: Boolean(closedMatch?.requiresNonAuthorConfirm),
+      triageBucket,
+      triageAction,
+      gateDecision: scored.decision,
+    };
+  });
+
+  const pipelineCounts = {};
+  for (const item of items) {
+    pipelineCounts[item.sourcePipeline] =
+      (pipelineCounts[item.sourcePipeline] || 0) + 1;
+  }
+
+  return {
+    prNumber: softResult.prNumber,
+    headSha: softResult.headSha,
+    prType: softResult.characterizationCheck.effectiveType,
+    includeResolved,
+    totalThreadsEvaluated: items.length,
+    pipelineCounts,
+    verdict: softResult.verdict,
+    counts: {
+      actionable: items.filter((i) => i.triageBucket === 'ACTIONABLE').length,
+      closedP0Confirm: items.filter(
+        (i) => i.triageBucket === 'CLOSED_P0_CONFIRM',
+      ).length,
+      closedDuplicate: items.filter(
+        (i) => i.triageBucket === 'CLOSED_DUPLICATE',
+      ).length,
+      crossBotDuplicate: items.filter(
+        (i) => i.triageBucket === 'CROSS_BOT_DUPLICATE',
+      ).length,
+      preExisting: items.filter((i) => i.triageBucket === 'PRE_EXISTING')
+        .length,
+      advisory: items.filter((i) => i.triageBucket === 'ADVISORY').length,
+      lowSignal: items.filter((i) => i.triageBucket === 'LOW_SIGNAL').length,
+    },
+    items,
+  };
+}
+
+function escapeCell(value) {
+  return String(value || '')
+    .replace(/\|/g, '\\|')
+    .replace(/\r?\n/g, ' ')
+    .trim();
+}
+
+function renderTriageComment(triage, { noiseCommentCount = 0 } = {}) {
+  const lines = [
+    COMMENT_MARKER,
+    '### 🧭 Review Score Gate 统一仲裁视图（只读观测）',
+    '',
+  ];
+  const headShort = triage.headSha
+    ? `\`${String(triage.headSha).slice(0, 10)}\``
+    : '`unknown`';
+  const sourcesText = Object.entries(triage.pipelineCounts)
+    .map(([name, count]) => `${name} (${count})`)
+    .join(' · ');
+
+  lines.push(
+    `- **PR 定性**: \`${triage.prType}\` | **Head**: ${headShort} | **扫描未解决线程**: **${triage.totalThreadsEvaluated}** 条${sourcesText ? `（${sourcesText}）` : ''}`,
+    `- **仲裁汇总**: 🔴 需重点处理 **${triage.counts.actionable}** · ⚠️ P0 需非作者确认 **${triage.counts.closedP0Confirm}** · 🔁 已裁决复发 **${triage.counts.closedDuplicate}** · 🔁 跨源重复 **${triage.counts.crossBotDuplicate}** · 📜 历史遗留 **${triage.counts.preExisting}** · ℹ️ 建议/低分 **${triage.counts.advisory + triage.counts.lowSignal}**`,
+    '',
+  );
+
+  if (triage.totalThreadsEvaluated === 0) {
+    lines.push('当前无未解决的外部评审线程。');
+  }
+
+  const actionable = triage.items.filter(
+    (i) =>
+      i.triageBucket === 'ACTIONABLE' || i.triageBucket === 'CLOSED_P0_CONFIRM',
+  );
+  if (actionable.length > 0) {
+    lines.push('#### 🔴 高优待处理（建议优先修复或非作者确认）', '');
+    lines.push('| 级别 | Score | 来源 | 类别 | 位置 | 问题 | 动作 |');
+    lines.push('|---|---:|---|---|---|---|---|');
+    for (const item of actionable) {
+      const loc = item.line
+        ? `\`${item.file}:${item.line}\``
+        : `\`${item.file}\``;
+      const actionLabel =
+        item.triageBucket === 'CLOSED_P0_CONFIRM'
+          ? '⚠️ P0 需非作者确认'
+          : '🔴 建议修复';
+      lines.push(
+        `| **${item.severity}** | **${item.signalScore}** | ${escapeCell(item.sourcePipeline)} | \`${item.category}\` | ${loc} | ${escapeCell(item.title)} | ${actionLabel} |`,
+      );
+    }
+    lines.push('');
+  }
+
+  const closedDuplicates = triage.items.filter(
+    (i) => i.triageBucket === 'CLOSED_DUPLICATE',
+  );
+  if (closedDuplicates.length > 0) {
+    lines.push('#### 🔁 命中已关闭线程裁决（建议保持关闭）', '');
+    lines.push('| 级别 | 来源 | 位置 | 问题 | 原裁决线程 | 裁决者 |');
+    lines.push('|---|---|---|---|---|---|');
+    for (const item of closedDuplicates) {
+      const loc = item.line
+        ? `\`${item.file}:${item.line}\``
+        : `\`${item.file}\``;
+      lines.push(
+        `| ${item.severity} | ${escapeCell(item.sourcePipeline)} | ${loc} | ${escapeCell(item.title)} | \`${item.closedDecisionThreadId}\` | ${item.closedDecisionAuthor ? `@${item.closedDecisionAuthor}` : '–'} |`,
+      );
+    }
+    lines.push('');
+  }
+
+  const secondary = triage.items.filter((i) =>
+    ['CROSS_BOT_DUPLICATE', 'PRE_EXISTING', 'ADVISORY', 'LOW_SIGNAL'].includes(
+      i.triageBucket,
+    ),
+  );
+  if (secondary.length > 0) {
+    lines.push('<details>');
+    lines.push(
+      `<summary>📦 非阻塞 / 重复 / 历史遗留明细（共 ${secondary.length} 条，点击展开）</summary>`,
+    );
+    lines.push('');
+    lines.push('| 归类 | 级别 | Score | 来源 | 位置 | 问题 |');
+    lines.push('|---|---|---:|---|---|---|');
+    const bucketLabel = {
+      CROSS_BOT_DUPLICATE: '🔁 跨源重复',
+      PRE_EXISTING: '📜 历史遗留',
+      ADVISORY: 'ℹ️ 建议参考',
+      LOW_SIGNAL: '⬇️ 低分过滤',
+    };
+    for (const item of secondary) {
+      const loc = item.line
+        ? `\`${item.file}:${item.line}\``
+        : `\`${item.file}\``;
+      lines.push(
+        `| ${bucketLabel[item.triageBucket] || item.triageBucket} | ${item.severity} | ${item.signalScore} | ${escapeCell(item.sourcePipeline)} | ${loc} | ${escapeCell(item.title)} |`,
+      );
+    }
+    lines.push('');
+    lines.push('</details>');
+    lines.push('');
+  }
+
+  if (noiseCommentCount > 0) {
+    lines.push(
+      `> ℹ️ 检测到本 PR 存在 **${noiseCommentCount}** 条外部 Bot 报错/禁用提示（如 Cursor 403 / 禁用提醒），已自动忽略。`,
+      '',
+    );
+  }
+
+  lines.push(
+    '> **说明**：当前处于只读影子观测阶段，仅汇总评分与防复发建议，不自动关闭线程、不阻断合并。若需正式裁决某条非修复项，请在对应线程以 `Final decision:` / `Scope decision:` / `最终结论：` 开头回复并关闭。',
+  );
+  return lines.join('\n');
+}
+
+function parseCliArgs(argv) {
+  const args = {};
+  for (let i = 0; i < argv.length; i += 1) {
+    const token = argv[i];
+    if (token.startsWith('--')) {
+      const key = token.slice(2);
+      const next = argv[i + 1];
+      if (!next || next.startsWith('--')) {
+        args[key] = true;
+      } else {
+        args[key] = next;
+        i += 1;
+      }
+    }
+  }
+  return args;
+}
+
+function runCli(argv) {
+  const args = parseCliArgs(argv);
+  let prContext;
+  if (typeof args.context === 'string' && args.context) {
+    prContext = JSON.parse(fs.readFileSync(args.context, 'utf8'));
+  } else if (
+    typeof args['github-repo'] === 'string' &&
+    typeof args.pr === 'string'
+  ) {
+    prContext = collectClosedThreadContext(
+      args['github-repo'],
+      Number(args.pr),
+    );
+  } else {
+    process.stderr.write(
+      'Usage: node development/scripts/review-thread-triage.js (--context FILE | --github-repo OWNER/REPO --pr NUMBER) [--repo PATH] [--include-resolved] [--noise-count N] [--out-json FILE] [--out-md FILE]\n',
+    );
+    process.exit(1);
+  }
+
+  const triage = evaluatePrReviewThreads(prContext, {
+    repoRoot: typeof args.repo === 'string' ? args.repo : process.cwd(),
+    includeResolved: args['include-resolved'] === true,
+  });
+  const noiseCommentCount = Number(args['noise-count'] || 0) || 0;
+  const markdown = renderTriageComment(triage, { noiseCommentCount });
+
+  if (typeof args['out-json'] === 'string') {
+    fs.writeFileSync(args['out-json'], `${JSON.stringify(triage, null, 2)}\n`);
+  }
+  if (typeof args['out-md'] === 'string') {
+    fs.writeFileSync(args['out-md'], `${markdown}\n`);
+  }
+  if (!args['out-json'] && !args['out-md']) {
+    process.stdout.write(`${markdown}\n`);
+  }
+}
+
+if (require.main === module) {
+  runCli(process.argv.slice(2));
+}
+
+module.exports = {
+  COMMENT_MARKER,
+  detectPipeline,
+  extractSeverity,
+  extractCleanTitle,
+  inferCategory,
+  parseThreadToFinding,
+  buildTriageDraft,
+  evaluatePrReviewThreads,
+  renderTriageComment,
+};
