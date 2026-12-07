@@ -1,6 +1,8 @@
 import type { ReactElement } from 'react';
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 
+import { useWindowDimensions } from 'react-native';
+
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { Popover, Trigger } from '../../actions';
@@ -525,6 +527,7 @@ export function ColorPicker({
   ...paletteProps
 }: IColorPickerProps) {
   const { md } = useMedia();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const [innerValue, setInnerValue] = useState(defaultValue);
   const [innerOpen, setInnerOpen] = useState(false);
   const [shouldRenderMobileDialog, setShouldRenderMobileDialog] =
@@ -556,7 +559,14 @@ export function ColorPicker({
     [swatchSize],
   );
 
-  const resolvedFullWidth = fullWidth ?? (md && swatchSize === undefined);
+  // In a portrait window the dialog is a sheet as wide as the window, and the
+  // palette fills it. A phone in landscape still reports `md`, but its dialog
+  // is a centered card sized by its content, or a sheet on a short window: a
+  // palette that takes its width from the dialog collapses in the first and
+  // outgrows the window in the second, so the swatches keep their size there.
+  const resolvedFullWidth =
+    fullWidth ??
+    (md && swatchSize === undefined && windowWidth <= windowHeight);
 
   useEffect(() => {
     if (!md) {
