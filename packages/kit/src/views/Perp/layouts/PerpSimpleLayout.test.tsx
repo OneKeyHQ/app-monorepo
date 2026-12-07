@@ -26,7 +26,7 @@ let online = false;
 let listedMarkets: string[] = [];
 let cachedMarkets: string[] = [];
 const position = { position: { coin: 'ETH', leverage: { value: 7 } } };
-let activePositions = [position];
+const activePositions = [position];
 const getOrderDisplayLeverage = jest.fn(async () => 12);
 const order = {
   oid: 1,
