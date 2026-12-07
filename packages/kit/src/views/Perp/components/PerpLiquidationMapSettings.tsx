@@ -34,67 +34,84 @@ import type { IPerpLiquidationMapPreset } from '../utils/perpLiquidationMap';
 
 type ISettings = Required<IPerpsLiquidationMapSettings>;
 
-// Placeholder copy in English, word for word the provider's own panel: none
-// of it has a translation yet, and the map is only offered in dev mode.
-const COPY = {
-  title: 'Liquidations',
-  preset: 'Preset',
-  presets: {
-    minimal: 'Minimal',
-    standard: 'Standard',
-    detailed: 'Detailed',
-  } satisfies Record<IPerpLiquidationMapPreset, string>,
-  layout: 'Layout',
-  layouts: {
-    dock: 'Dock',
-    rail: 'Rail',
-    axis: 'Axis',
-    ribbons: 'Ribbons',
-  } satisfies Record<ISettings['layout'], string>,
-  layoutHint: 'Where the levels are drawn on the chart.',
-  side: 'Side',
-  sides: { right: 'Right', left: 'Left' } satisfies Record<
-    ISettings['side'],
-    string
-  >,
-  sideHint: 'The edge of the chart the bars sit on.',
-  grouping: 'Grouping',
-  groupingAuto: 'Auto',
-  groupingHint: 'Bar width as a percent of price. Auto fits it to the zoom.',
-  display: 'Display',
-  cumulative: 'Cumulative lines',
-  cumulativeHint: 'Running total of liquidations away from price.',
-  cumulativeStyle: 'Cumulative style',
-  cumulativeStyles: { line: 'Line', area: 'Area' } satisfies Record<
-    ISettings['cumulativeStyle'],
-    string
-  >,
-  cumulativeStyleHint: 'Fill under the running total, or the line only.',
-  legend:
-    'Shade: position size · Faded: already traded through · Strip: mostly isolated margin',
-  more: 'More',
-  moreHint: 'width, tooltip, colors, what-if line, changes',
-  width: 'Width',
-  widthHint: 'How far the bars reach into the chart.',
-  tooltip: 'Tooltip',
-  tooltipHint: 'Level totals in a card as you hover.',
-  extras: 'Extras',
-  whatIf: 'What-if line',
-  whatIfHint: 'A draggable line that shows what liquidates there.',
-  changes: 'Changes',
-  changesHint: 'Marks levels that grew, shrank or appeared.',
-  changesLegend: 'Grew · Shrank · New level',
-  colors: 'Colors',
-  palettes: {
-    standard: 'Standard',
-    colorBlind: 'Color-blind safe',
-  } satisfies Record<ISettings['palette'], string>,
-  reset: 'Reset Liquidations',
-};
+function useSettingsCopy() {
+  const intl = useIntl();
+  return useMemo(() => {
+    const text = (id: ETranslations) => intl.formatMessage({ id });
+    return {
+      title: text(ETranslations.perp_liquidation_map__title),
+      preset: text(ETranslations.perp_liquidation_map_preset__title),
+      presets: {
+        minimal: text(ETranslations.perp_liquidation_map_preset_minimal__title),
+        standard: text(ETranslations.global_standard),
+        detailed: text(
+          ETranslations.perp_liquidation_map_preset_detailed__title,
+        ),
+      } satisfies Record<IPerpLiquidationMapPreset, string>,
+      layout: text(ETranslations.perp_liquidation_map_layout__title),
+      layouts: {
+        dock: text(ETranslations.perp_liquidation_map_layout_dock__title),
+        rail: text(ETranslations.perp_liquidation_map_layout_rail__title),
+        axis: text(ETranslations.perp_liquidation_map_layout_axis__title),
+        ribbons: text(ETranslations.perp_liquidation_map_layout_ribbons__title),
+      } satisfies Record<ISettings['layout'], string>,
+      layoutHint: text(ETranslations.perp_liquidation_map_layout__desc),
+      side: text(ETranslations.perp_liquidation_map_side__title),
+      sides: {
+        right: text(ETranslations.market_drawing_right__title),
+        left: text(ETranslations.market_drawing_left__title),
+      } satisfies Record<ISettings['side'], string>,
+      sideHint: text(ETranslations.perp_liquidation_map_side__desc),
+      grouping: text(ETranslations.perp_liquidation_map_grouping__title),
+      groupingAuto: text(ETranslations.global_auto),
+      groupingHint: text(ETranslations.perp_liquidation_map_grouping__desc),
+      display: text(ETranslations.perp_liquidation_map_display__title),
+      cumulative: text(
+        ETranslations.perp_liquidation_map_cumulative_total__title,
+      ),
+      cumulativeHint: text(
+        ETranslations.perp_liquidation_map_cumulative_total__desc,
+      ),
+      cumulativeStyle: text(
+        ETranslations.perp_liquidation_map_cumulative_style__title,
+      ),
+      cumulativeStyles: {
+        line: text(ETranslations.market_line),
+        area: text(ETranslations.market_area),
+      } satisfies Record<ISettings['cumulativeStyle'], string>,
+      cumulativeStyleHint: text(
+        ETranslations.perp_liquidation_map_cumulative_style__desc,
+      ),
+      legend: text(ETranslations.perp_liquidation_map_legend__desc),
+      more: text(ETranslations.global_more),
+      moreHint: text(ETranslations.perp_liquidation_map_more__desc),
+      width: text(ETranslations.perp_liquidation_map_width__title),
+      widthHint: text(ETranslations.perp_liquidation_map_width__desc),
+      tooltip: text(ETranslations.perp_liquidation_map_hover_details__title),
+      tooltipHint: text(ETranslations.perp_liquidation_map_hover_details__desc),
+      tools: text(ETranslations.perp_liquidation_map_tools__title),
+      whatIf: text(ETranslations.perp_liquidation_map_what_if__title),
+      whatIfHint: text(ETranslations.perp_liquidation_map_what_if__desc),
+      changes: text(ETranslations.perp_liquidation_map_changes__title),
+      changesHint: text(ETranslations.perp_liquidation_map_changes__desc),
+      changesLegend: text(
+        ETranslations.perp_liquidation_map_changes_legend__desc,
+      ),
+      colors: text(ETranslations.market_drawing_color__title),
+      palettes: {
+        standard: text(ETranslations.global_standard),
+        colorBlind: text(
+          ETranslations.perp_liquidation_map_palette_color_blind__title,
+        ),
+      } satisfies Record<ISettings['palette'], string>,
+      reset: text(ETranslations.global_reset),
+    };
+  }, [intl]);
+}
 
-// Grid steps per bar: 0.05% each.
-const GROUPING_OPTIONS: { value: ISettings['grouping']; label: string }[] = [
-  { value: 'auto', label: COPY.groupingAuto },
+// Grid steps per bar: 0.05% each. Auto takes its label from the copy.
+const GROUPING_OPTIONS: { value: ISettings['grouping']; label?: string }[] = [
+  { value: 'auto' },
   { value: 1, label: '0.05%' },
   { value: 2, label: '0.1%' },
   { value: 5, label: '0.25%' },
@@ -286,6 +303,7 @@ function SettingsPanel({
   onToggle: (isOn: boolean) => void;
   settings: ISettings;
 }) {
+  const copy = useSettingsCopy();
   const [isMoreOpen, setIsMoreOpen] = useState(false);
   const preset = getPerpLiquidationMapPreset(settings);
   const testID = PerpTestIDs.LiquidationMapSettings;
@@ -297,10 +315,10 @@ function SettingsPanel({
         alignItems="center"
         justifyContent="space-between"
       >
-        <SizableText size="$headingSm">{COPY.title}</SizableText>
+        <SizableText size="$headingSm">{copy.title}</SizableText>
         <Switch
           testID={PerpTestIDs.LiquidationMapSwitch}
-          accessibilityLabel={COPY.title}
+          accessibilityLabel={copy.title}
           size={ESwitchSize.small}
           value={isOn}
           onChange={(checked) => onToggle(Boolean(checked))}
@@ -310,12 +328,12 @@ function SettingsPanel({
       <ScrollView maxHeight={PANEL_MAX_HEIGHT}>
         <YStack px="$4" py="$3" gap="$4">
           <YStack gap="$2">
-            <SectionTitle>{COPY.preset}</SectionTitle>
+            <SectionTitle>{copy.preset}</SectionTitle>
             <SegmentControl
               fullWidth
               value={preset ?? ''}
               options={PRESETS.map((item) => ({
-                label: COPY.presets[item],
+                label: copy.presets[item],
                 value: item,
                 testID: `${testID}-preset-${item}`,
               }))}
@@ -330,7 +348,7 @@ function SettingsPanel({
           </YStack>
 
           <YStack gap="$2">
-            <SectionTitle>{COPY.layout}</SectionTitle>
+            <SectionTitle>{copy.layout}</SectionTitle>
             <XStack gap="$2">
               {LAYOUTS.map((layout) => {
                 const isActive = settings.layout === layout;
@@ -361,24 +379,24 @@ function SettingsPanel({
                       size="$bodySm"
                       color={isActive ? '$text' : '$textSubdued'}
                     >
-                      {COPY.layouts[layout]}
+                      {copy.layouts[layout]}
                     </SizableText>
                   </YStack>
                 );
               })}
             </XStack>
-            <Hint>{COPY.layoutHint}</Hint>
+            <Hint>{copy.layoutHint}</Hint>
           </YStack>
 
           {/* The axis is on the right only. */}
           {settings.layout === 'axis' ? null : (
             <YStack gap="$2">
               <XStack alignItems="center" justifyContent="space-between">
-                <SizableText size="$bodyMd">{COPY.side}</SizableText>
+                <SizableText size="$bodyMd">{copy.side}</SizableText>
                 <SegmentControl
                   value={settings.side}
                   options={(['right', 'left'] as const).map((side) => ({
-                    label: COPY.sides[side],
+                    label: copy.sides[side],
                     value: side,
                     testID: `${testID}-side-${side}`,
                   }))}
@@ -387,32 +405,32 @@ function SettingsPanel({
                   }
                 />
               </XStack>
-              <Hint>{COPY.sideHint}</Hint>
+              <Hint>{copy.sideHint}</Hint>
             </YStack>
           )}
 
           <YStack gap="$2">
-            <SizableText size="$bodyMd">{COPY.grouping}</SizableText>
+            <SizableText size="$bodyMd">{copy.grouping}</SizableText>
             <XStack gap="$1.5" flexWrap="wrap">
               {GROUPING_OPTIONS.map((option) => (
                 <Chip
                   key={String(option.value)}
                   testID={`${testID}-grouping-${option.value}`}
-                  label={option.label}
+                  label={option.label ?? copy.groupingAuto}
                   isActive={settings.grouping === option.value}
                   onPress={() => onSettingsChange({ grouping: option.value })}
                 />
               ))}
             </XStack>
-            <Hint>{COPY.groupingHint}</Hint>
+            <Hint>{copy.groupingHint}</Hint>
           </YStack>
 
           <YStack gap="$3">
-            <SectionTitle>{COPY.display}</SectionTitle>
+            <SectionTitle>{copy.display}</SectionTitle>
             <SwitchRow
               testID={`${testID}-cumulative`}
-              label={COPY.cumulative}
-              hint={COPY.cumulativeHint}
+              label={copy.cumulative}
+              hint={copy.cumulativeHint}
               value={settings.cumulative}
               onChange={(cumulative) => onSettingsChange({ cumulative })}
             />
@@ -420,12 +438,12 @@ function SettingsPanel({
               <YStack gap="$2">
                 <XStack alignItems="center" justifyContent="space-between">
                   <SizableText size="$bodyMd">
-                    {COPY.cumulativeStyle}
+                    {copy.cumulativeStyle}
                   </SizableText>
                   <SegmentControl
                     value={settings.cumulativeStyle}
                     options={(['line', 'area'] as const).map((style) => ({
-                      label: COPY.cumulativeStyles[style],
+                      label: copy.cumulativeStyles[style],
                       value: style,
                       testID: `${testID}-cumulative-style-${style}`,
                     }))}
@@ -436,10 +454,10 @@ function SettingsPanel({
                     }
                   />
                 </XStack>
-                <Hint>{COPY.cumulativeStyleHint}</Hint>
+                <Hint>{copy.cumulativeStyleHint}</Hint>
               </YStack>
             ) : null}
-            <Hint>{COPY.legend}</Hint>
+            <Hint>{copy.legend}</Hint>
           </YStack>
 
           <YStack gap="$3">
@@ -453,14 +471,16 @@ function SettingsPanel({
               userSelect="none"
               onPress={() => setIsMoreOpen((current) => !current)}
             >
-              <SizableText size="$bodyMdMedium">{COPY.more}</SizableText>
+              <SizableText size="$bodyMdMedium" flexShrink={0}>
+                {copy.more}
+              </SizableText>
               <SizableText
                 size="$bodySm"
                 color="$textSubdued"
                 flex={1}
                 numberOfLines={1}
               >
-                {COPY.moreHint}
+                {copy.moreHint}
               </SizableText>
               <Icon
                 name={
@@ -474,10 +494,10 @@ function SettingsPanel({
             </XStack>
             {isMoreOpen ? (
               <YStack gap="$3">
-                <SectionTitle>{COPY.layout}</SectionTitle>
+                <SectionTitle>{copy.layout}</SectionTitle>
                 <YStack gap="$2">
                   <XStack alignItems="center" justifyContent="space-between">
-                    <SizableText size="$bodyMd">{COPY.width}</SizableText>
+                    <SizableText size="$bodyMd">{copy.width}</SizableText>
                     <XStack
                       alignItems="center"
                       gap="$1"
@@ -533,25 +553,25 @@ function SettingsPanel({
                       />
                     </XStack>
                   </XStack>
-                  <Hint>{COPY.widthHint}</Hint>
+                  <Hint>{copy.widthHint}</Hint>
                 </YStack>
 
-                <SectionTitle>{COPY.display}</SectionTitle>
+                <SectionTitle>{copy.display}</SectionTitle>
                 <SwitchRow
                   testID={`${testID}-tooltip`}
-                  label={COPY.tooltip}
-                  hint={COPY.tooltipHint}
+                  label={copy.tooltip}
+                  hint={copy.tooltipHint}
                   value={settings.tooltip}
                   onChange={(tooltip) => onSettingsChange({ tooltip })}
                 />
                 <YStack gap="$2">
                   <XStack alignItems="center" justifyContent="space-between">
-                    <SizableText size="$bodyMd">{COPY.colors}</SizableText>
+                    <SizableText size="$bodyMd">{copy.colors}</SizableText>
                     <SegmentControl
                       value={settings.palette}
                       options={(['standard', 'colorBlind'] as const).map(
                         (palette) => ({
-                          label: COPY.palettes[palette],
+                          label: copy.palettes[palette],
                           value: palette,
                           testID: `${testID}-palette-${palette}`,
                         }),
@@ -565,22 +585,22 @@ function SettingsPanel({
                   </XStack>
                 </YStack>
 
-                <SectionTitle>{COPY.extras}</SectionTitle>
+                <SectionTitle>{copy.tools}</SectionTitle>
                 <SwitchRow
                   testID={`${testID}-what-if`}
-                  label={COPY.whatIf}
-                  hint={COPY.whatIfHint}
+                  label={copy.whatIf}
+                  hint={copy.whatIfHint}
                   value={settings.whatIf}
                   onChange={(whatIf) => onSettingsChange({ whatIf })}
                 />
                 <SwitchRow
                   testID={`${testID}-changes`}
-                  label={COPY.changes}
-                  hint={COPY.changesHint}
+                  label={copy.changes}
+                  hint={copy.changesHint}
                   value={settings.changes}
                   onChange={(changes) => onSettingsChange({ changes })}
                 />
-                {settings.changes ? <Hint>{COPY.changesLegend}</Hint> : null}
+                {settings.changes ? <Hint>{copy.changesLegend}</Hint> : null}
               </YStack>
             ) : null}
             <Stack
@@ -592,7 +612,7 @@ function SettingsPanel({
               onPress={() => onSettingsChange(null)}
             >
               <SizableText size="$bodyMd" color="$textSubdued">
-                {COPY.reset}
+                {copy.reset}
               </SizableText>
             </Stack>
           </YStack>
@@ -642,7 +662,7 @@ export const PerpLiquidationMapSettings = memo(() => {
 
   if (!devSettings.enabled) return null;
   const title = intl.formatMessage({
-    id: ETranslations.perp_account_history_liquidation,
+    id: ETranslations.perp_liquidation_map__title,
   });
   return (
     <Popover
