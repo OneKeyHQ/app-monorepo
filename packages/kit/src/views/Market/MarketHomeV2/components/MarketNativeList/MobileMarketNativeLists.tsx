@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { RefObject } from 'react';
+import type { ReactElement, RefObject } from 'react';
 
 import { NativeList } from '@onekeyfe/react-native-native-list';
 import { useIntl } from 'react-intl';
@@ -94,13 +94,11 @@ import {
 
 import type {
   IMarketNativeListPresentation,
+  IPerpsMarketRowItem,
   IResponsiveMarketRow,
 } from './marketNativeListRows';
 import type { IMarketTimeRangeValue } from '../../types';
-import type {
-  IMarketPerpsDataCache,
-  IMarketPerpsToken,
-} from '../MarketPerpsList/hooks/useMarketPerpsTokenList';
+import type { IMarketPerpsDataCache } from '../MarketPerpsList/hooks/useMarketPerpsTokenList';
 import type { IMarketToken } from '../MarketTokenList/MarketTokenData';
 import type { IWatchlistFilterType } from '../MarketTokenList/MarketWatchlistCategorySelector';
 import type { IMarketTopCoinsDataCache } from '../MarketTopCoinsList/hooks/useMarketTopCoins';
@@ -211,6 +209,10 @@ type INativeMarketListProps = {
   onRowAction: (event: RowActionEvent) => void;
   onActionAnchorInvalidated?: (event: ActionAnchorInvalidatedEvent) => void;
   onEndReached?: () => void;
+  onRefresh?: () => void;
+  refreshing?: boolean;
+  listEmpty?: ReactElement;
+  backgroundColor?: string;
   changeColumnTitle?: string;
   onColumnModeChange?: (mode: IMarketColumnMode) => void;
 };
@@ -231,11 +233,29 @@ function NativeMarketList({
   onRowAction,
   onActionAnchorInvalidated,
   onEndReached,
+  onRefresh,
+  refreshing,
+  listEmpty,
+  backgroundColor,
   changeColumnTitle,
   onColumnModeChange,
 }: INativeMarketListProps) {
   const intl = useIntl();
-  const presentation = useMarketNativeListPresentation();
+  const basePresentation = useMarketNativeListPresentation();
+  const presentation = useMemo(
+    () =>
+      backgroundColor
+        ? {
+            ...basePresentation,
+            theme: {
+              ...basePresentation.theme,
+              background: backgroundColor,
+              rowBackground: backgroundColor,
+            },
+          }
+        : basePresentation,
+    [backgroundColor, basePresentation],
+  );
   const [listWidth, setListWidth] = useState(0);
   const hasLeadingAction = rows.some((row) => Boolean(row.leadingAction));
   const columnMode = platformEnv.isNative
@@ -278,42 +298,47 @@ function NativeMarketList({
     rows.length === 0 ? (emptyContentHeight ?? 0) : 0
   }`;
   const generation = useSnapshotGeneration(structuralIdentity);
-  const snapshot = useMemo(
-    () =>
-      buildMarketNativeSnapshot({
-        rows: responsiveRows,
-        generation,
-        presentation,
-        loading,
-        loadingMore,
-        loadMoreError,
-        errorMessage,
-        noDataMessage: intl.formatMessage({
-          id: ETranslations.global_no_data,
-        }),
-        retryMessage: intl.formatMessage({ id: ETranslations.global_retry }),
-        canLoadMore,
-        showEnd,
-        contentPaddingBottom,
-        emptyContentHeight,
-        emptyContentTopSpacing,
-      }),
-    [
-      canLoadMore,
-      contentPaddingBottom,
-      emptyContentHeight,
-      emptyContentTopSpacing,
-      errorMessage,
+  const hasCustomEmpty = Boolean(listEmpty);
+  const snapshot = useMemo(() => {
+    const result = buildMarketNativeSnapshot({
+      rows: responsiveRows,
       generation,
-      intl,
-      loadMoreError,
+      presentation,
       loading,
       loadingMore,
-      presentation,
-      responsiveRows,
+      loadMoreError,
+      errorMessage,
+      noDataMessage: intl.formatMessage({
+        id: ETranslations.global_no_data,
+      }),
+      retryMessage: intl.formatMessage({ id: ETranslations.global_retry }),
+      canLoadMore,
       showEnd,
-    ],
-  );
+      contentPaddingBottom,
+      canRefresh: Boolean(onRefresh),
+      refreshing,
+      emptyContentHeight,
+      emptyContentTopSpacing,
+    });
+    return hasCustomEmpty ? { ...result, emptyState: undefined } : result;
+  }, [
+    canLoadMore,
+    contentPaddingBottom,
+    emptyContentHeight,
+    emptyContentTopSpacing,
+    errorMessage,
+    hasCustomEmpty,
+    refreshing,
+    onRefresh,
+    generation,
+    intl,
+    loadMoreError,
+    loading,
+    loadingMore,
+    presentation,
+    responsiveRows,
+    showEnd,
+  ]);
   const nativeSnapshot = useNativeListSnapshot({
     snapshot,
     listRef,
@@ -373,6 +398,8 @@ function NativeMarketList({
       style={NATIVE_LIST_STYLE.fill}
       snapshot={nativeSnapshot}
       listHeader={listHeader}
+      listEmpty={listEmpty}
+      onRefresh={onRefresh}
       testID={testID}
       onLayout={onListLayout}
       onRowAction={onRowAction}
@@ -708,7 +735,7 @@ function topCoinToFavoriteMenuTarget(
 }
 
 function perpsToFavoriteMenuTarget(
-  item: IMarketPerpsToken,
+  item: IPerpsMarketRowItem,
 ): IFavoriteMenuTarget {
   return {
     chainId: '',
@@ -740,6 +767,11 @@ function isFavoriteMenuEnabled() {
  * Long-press menu for the non-Favorites lists: one entry that adds the row to
  * Favorites, or removes it when it is already there.
  */
+type IFavoriteReorderAction = {
+  isFirstItem: boolean;
+  moveToTop: () => Promise<void>;
+};
+
 function useNativeFavoriteMenu(listRef: RefObject<NativeListRef | null>) {
   const intl = useIntl();
   const watchListActions = useWatchListV2Action();
@@ -759,11 +791,13 @@ function useNativeFavoriteMenu(listRef: RefObject<NativeListRef | null>) {
     [watchListData],
   );
   const getContextMenu = useCallback(
-    (target: IFavoriteMenuTarget) => {
+    (target: IFavoriteMenuTarget, canMoveToTop = false) => {
       if (!contextMenus || !isEnabled || !isMounted) return undefined;
-      return watchlistKeys.has(getMarketWatchlistKey(target))
-        ? contextMenus.remove
-        : contextMenus.add;
+      if (!watchlistKeys.has(getMarketWatchlistKey(target)))
+        return contextMenus.add;
+      return canMoveToTop
+        ? contextMenus.moveToTopOrRemove
+        : contextMenus.remove;
     },
     [contextMenus, isEnabled, isMounted, watchlistKeys],
   );
@@ -842,8 +876,43 @@ function useNativeFavoriteMenu(listRef: RefObject<NativeListRef | null>) {
     [intl, rawWatchListActions],
   );
 
+  const moveFavorite = useCallback(
+    async (target: IFavoriteMenuTarget, reorder: IFavoriteReorderAction) => {
+      if (
+        reorder.isFirstItem ||
+        !isFavoriteMenuEnabled() ||
+        !stateRef.current.isMounted
+      )
+        return;
+      const key = getMarketWatchlistKey(target);
+      if (
+        !stateRef.current.watchListData.some(
+          (entry) => getMarketWatchlistKey(entry) === key,
+        )
+      )
+        return;
+      try {
+        await reorder.moveToTop();
+        Toast.success({
+          title: intl.formatMessage({ id: ETranslations.market_move_to_top }),
+        });
+      } catch {
+        Toast.error({
+          title: intl.formatMessage({
+            id: ETranslations.global_an_error_occurred,
+          }),
+        });
+      }
+    },
+    [intl],
+  );
+
   const show = useCallback(
-    (target: IFavoriteMenuTarget, anchor?: NativeListActionAnchor) => {
+    (
+      target: IFavoriteMenuTarget,
+      anchor?: NativeListActionAnchor,
+      reorder?: IFavoriteReorderAction,
+    ) => {
       close(false);
       if (!isFavoriteMenuEnabled() || !stateRef.current.isMounted) return;
       const targetKey = getMarketWatchlistKey(target);
@@ -863,6 +932,15 @@ function useNativeFavoriteMenu(listRef: RefObject<NativeListRef | null>) {
         node: (
           <InlineActionBar
             isInWatchlist={isInWatchlist}
+            isFirstItem={reorder?.isFirstItem}
+            onMoveToTop={
+              reorder && isInWatchlist
+                ? () => {
+                    close();
+                    void moveFavorite(target, reorder);
+                  }
+                : undefined
+            }
             anchor={getFavoriteMenuAnchorPoint(anchor)}
             onToggleWatchlist={() => {
               close();
@@ -875,15 +953,22 @@ function useNativeFavoriteMenu(listRef: RefObject<NativeListRef | null>) {
         ),
       });
     },
-    [close, listRef, toggleFavorite],
+    [close, listRef, moveFavorite, toggleFavorite],
   );
 
   /** Runs a favorite action; false leaves the event to the list. */
   const handleAction = useCallback(
-    (event: RowActionEvent, target: IFavoriteMenuTarget) => {
+    (
+      event: RowActionEvent,
+      target: IFavoriteMenuTarget,
+      reorder?: IFavoriteReorderAction,
+    ) => {
       switch (event.actionKey) {
         case 'favorite-menu':
-          show(target, event.anchor);
+          show(target, event.anchor, reorder);
+          return true;
+        case WATCHLIST_MOVE_TO_TOP_ACTION:
+          if (reorder) void moveFavorite(target, reorder);
           return true;
         case WATCHLIST_ADD_ACTION:
         case WATCHLIST_REMOVE_ACTION:
@@ -899,7 +984,7 @@ function useNativeFavoriteMenu(listRef: RefObject<NativeListRef | null>) {
           return false;
       }
     },
-    [show, toggleFavorite],
+    [moveFavorite, show, toggleFavorite],
   );
 
   const onActionAnchorInvalidated = useCallback(
@@ -1630,49 +1715,117 @@ function MobileMarketNativePerpsListImpl({
   onColumnModeChange,
   shouldSuppressItemPress,
 }: IMobileMarketNativePerpsListProps) {
-  const intl = useIntl();
-  const listRef = useRef<NativeListRef>(null);
-  const presentation = useMarketNativeListPresentation();
   const { navigateToPerps } = usePerpsNavigation();
   const { tokens, isLoading, isError, refresh } = useMarketPerpsTokenList({
     dataCacheRef,
     selectedCategoryId,
   });
+  return (
+    <NativePerpsMarketList
+      tokens={tokens}
+      isLoading={Boolean(isLoading)}
+      isError={isError}
+      retry={refresh}
+      onOpen={navigateToPerps}
+      listContainerProps={listContainerProps}
+      onColumnModeChange={onColumnModeChange}
+      shouldSuppressItemPress={shouldSuppressItemPress}
+    />
+  );
+}
+
+export function NativePerpsMarketList({
+  tokens,
+  isLoading,
+  isError,
+  retry,
+  onOpen,
+  onMoveFavoriteToTop,
+  listContainerProps,
+  onColumnModeChange,
+  shouldSuppressItemPress,
+  refreshing,
+  onRefresh,
+  listEmpty,
+  testID,
+  backgroundColor,
+}: ISharedListProps & {
+  tokens: IPerpsMarketRowItem[];
+  isLoading?: boolean;
+  isError?: boolean;
+  retry?: () => void;
+  onOpen: (coin: string) => void;
+  onMoveFavoriteToTop?: (coin: string) => Promise<void>;
+  refreshing?: boolean;
+  onRefresh?: () => void;
+  listEmpty?: ReactElement;
+  testID?: string;
+  backgroundColor?: string;
+}) {
+  const intl = useIntl();
+  const listRef = useRef<NativeListRef>(null);
+  const presentation = useMarketNativeListPresentation();
   const isFavoriteMenuOn = isFavoriteMenuEnabled();
   const favoriteMenu = useNativeFavoriteMenu(listRef);
   const { getContextMenu } = favoriteMenu;
+  const buildRow = useMemo(() => {
+    const cache = new WeakMap<IPerpsMarketRowItem, IResponsiveMarketRow>();
+    return (item: IPerpsMarketRowItem) => {
+      let row = cache.get(item);
+      if (!row) {
+        row = buildPerpsMarketRow({
+          item,
+          presentation,
+          favoriteMenu: isFavoriteMenuOn,
+          responsive: true,
+        });
+        cache.set(item, row);
+      }
+      return row;
+    };
+  }, [isFavoriteMenuOn, presentation]);
   const rows = useMemo(
     () =>
-      tokens.map((item) =>
+      tokens.map((item, index) =>
         withContextMenu(
-          buildPerpsMarketRow({
-            item,
-            presentation,
-            favoriteMenu: isFavoriteMenuOn,
-            responsive: true,
-          }),
-          getContextMenu(perpsToFavoriteMenuTarget(item)),
+          buildRow(item),
+          getContextMenu(
+            perpsToFavoriteMenuTarget(item),
+            Boolean(onMoveFavoriteToTop) && index > 0,
+          ),
         ),
       ),
-    [getContextMenu, isFavoriteMenuOn, presentation, tokens],
+    [buildRow, getContextMenu, onMoveFavoriteToTop, tokens],
   );
   const itemsByKey = useMemo(
     () =>
-      new Map<string, IMarketPerpsToken>(
+      new Map<string, IPerpsMarketRowItem>(
         tokens.map((item) => [item.name, item]),
       ),
     [tokens],
   );
+  const firstCoin = tokens[0]?.name;
   const badgeInfo = useNativeMarketBadgeInfo(listRef);
   const handleRowAction = useCallback(
     (event: RowActionEvent) => {
       if (event.actionKey === 'retry') {
-        void refresh();
+        retry?.();
         return;
       }
       const item = event.rowKey ? itemsByKey.get(event.rowKey) : undefined;
       if (!item) return;
-      if (favoriteMenu.handleAction(event, perpsToFavoriteMenuTarget(item))) {
+      if (
+        favoriteMenu.handleAction(
+          event,
+          perpsToFavoriteMenuTarget(item),
+          onMoveFavoriteToTop
+            ? {
+                isFirstItem: item.name === firstCoin,
+                moveToTop: () => onMoveFavoriteToTop(item.name),
+              }
+            : undefined,
+        )
+      ) {
         return;
       }
       if (event.actionKey === 'perps-dex-info') {
@@ -1681,15 +1834,17 @@ function MobileMarketNativePerpsListImpl({
         event.actionKey === 'open-detail' &&
         !shouldSuppressItemPress?.()
       ) {
-        navigateToPerps(item.name);
+        onOpen(item.name);
       }
     },
     [
       badgeInfo,
       favoriteMenu,
+      firstCoin,
+      onMoveFavoriteToTop,
       itemsByKey,
-      navigateToPerps,
-      refresh,
+      onOpen,
+      retry,
       shouldSuppressItemPress,
     ],
   );
@@ -1714,7 +1869,12 @@ function MobileMarketNativePerpsListImpl({
         }
         contentPaddingBottom={listContainerProps.paddingBottom}
         emptyContentHeight={listContainerProps.emptyContentHeight}
-        testID={MarketTestIDs.perpsList}
+        testID={testID ?? MarketTestIDs.perpsList}
+        backgroundColor={backgroundColor}
+        refreshing={refreshing}
+        onRefresh={onRefresh}
+        listEmpty={listEmpty}
+        showEnd={listEmpty ? false : undefined}
         onRowAction={handleRowAction}
         onActionAnchorInvalidated={onPerpsListAnchorInvalidated}
       />

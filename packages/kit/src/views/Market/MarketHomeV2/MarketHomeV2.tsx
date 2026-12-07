@@ -38,7 +38,7 @@ import {
   getFoldableIPhoneHeaderTop,
 } from '../../../components/TabPageHeader/headerLayout';
 import { LegacyUniversalSearchInput } from '../../../components/TabPageHeader/LegacyUniversalSearchInput';
-import { useWatchListV2Actions } from '../../../states/jotai/contexts/marketV2';
+import { useRefreshWatchListV2OnFocus } from '../components/watchListHooksV2';
 import { useMarketBasicConfig } from '../hooks';
 import { resolveMarketHomeNetworkSelection } from '../hooks/marketNetworkUtils';
 import {
@@ -72,16 +72,6 @@ import type { ILiquidityFilter, IMarketCategoryItem } from './types';
 
 markMarketPerf('market-home-module-eval');
 preloadMarketHomeTokenListSeed();
-
-function useRefreshWatchListV2OnFocus(isFocused: boolean) {
-  const actions = useWatchListV2Actions();
-
-  useEffect(() => {
-    if (isFocused) {
-      void actions.current.refreshWatchListV2();
-    }
-  }, [actions, isFocused]);
-}
 
 const useMarketHomeLayoutProps = () => {
   markMarketPerf('market-home-layout-props-render');

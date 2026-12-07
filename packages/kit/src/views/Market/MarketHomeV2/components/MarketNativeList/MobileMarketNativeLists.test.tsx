@@ -13,6 +13,7 @@ import {
   MobileMarketNativeTokenList,
   MobileMarketNativeTopCoinsList,
   MobileMarketNativeWatchlist,
+  NativePerpsMarketList,
   resolveMarketColumnMode,
 } from './MobileMarketNativeLists';
 
@@ -1239,7 +1240,7 @@ describe('native market listing favorites', () => {
   });
 });
 
-describe('native menus of the non-Favorites lists', () => {
+describe('native listing favorite menus', () => {
   const listContainerProps = { paddingBottom: 20 };
   const trendingToken: IMarketToken = {
     ...mockWatchlistData[0],
@@ -1305,6 +1306,29 @@ describe('native menus of the non-Favorites lists', () => {
       removed: ['', '', { assetId: 'bitcoin', stockId: undefined }],
     },
     {
+      name: 'Perps Easy',
+      list: (
+        <NativePerpsMarketList
+          tokens={[
+            {
+              name: 'xyz:GOLD',
+              displayName: 'GOLD',
+              tokenImageUrl: '',
+              maxLeverage: 20,
+            },
+          ]}
+          onOpen={() => {}}
+          listEmpty={<div />}
+          listContainerProps={listContainerProps}
+        />
+      ),
+      stored: favorite({ perpsCoin: 'xyz:GOLD' }),
+      add: () => mockActions.current.addPerpsIntoWatchListV2,
+      remove: () => mockActions.current.removePerpsFromWatchListV2,
+      added: ['xyz:GOLD'],
+      removed: ['xyz:GOLD'],
+    },
+    {
       name: 'perps',
       list: (
         <MobileMarketNativePerpsList
@@ -1336,6 +1360,64 @@ describe('native menus of the non-Favorites lists', () => {
     mockWatchlistMounted = true;
     mockTravelMode = false;
     mockIsNativeAndroid = false;
+  });
+
+  it('offers Move to top below the first Perps favorite in both menu presentations', async () => {
+    const coins = ['GOLD', 'xyz:GOLD'];
+    const tokens = coins.map((name) => ({
+      name,
+      displayName: 'GOLD',
+      tokenImageUrl: '',
+      maxLeverage: 20,
+    }));
+    const onOpen = jest.fn();
+    const onMoveFavoriteToTop = jest.fn().mockResolvedValue(undefined);
+    mockWatchlistData.push(
+      ...coins.map((perpsCoin) => favorite({ perpsCoin })),
+    );
+    const list = (items: typeof tokens) => (
+      <NativePerpsMarketList
+        tokens={items}
+        listEmpty={<div />}
+        listContainerProps={listContainerProps}
+        onOpen={onOpen}
+        onMoveFavoriteToTop={onMoveFavoriteToTop}
+      />
+    );
+    const { rerender } = render(list(tokens));
+    const rows = () => mockNativeSnapshot?.rows as MarketRow[];
+    const menuKeysByRow = () =>
+      rows().map((row) => [
+        row.key,
+        row.contextMenu?.actions.map((action) => action.actionKey),
+      ]);
+    expect(menuKeysByRow()).toEqual([
+      ['GOLD', ['watchlist-remove']],
+      ['xyz:GOLD', ['watchlist-move-to-top', 'watchlist-remove']],
+    ]);
+    await act(async () =>
+      mockRowAction?.({
+        rowKey: 'xyz:GOLD',
+        actionKey: 'watchlist-move-to-top',
+      }),
+    );
+    expect(onMoveFavoriteToTop).toHaveBeenCalledWith('xyz:GOLD');
+    rerender(list([tokens[1], tokens[0]]));
+    expect(menuKeysByRow()).toEqual([
+      ['xyz:GOLD', ['watchlist-remove']],
+      ['GOLD', ['watchlist-move-to-top', 'watchlist-remove']],
+    ]);
+    await act(async () =>
+      mockRowAction?.({ rowKey: 'GOLD', actionKey: 'favorite-menu' }),
+    );
+    const bar = mockPortalRender.mock.calls.at(-1)?.[1] as ReactElement<{
+      isFirstItem: boolean;
+      onMoveToTop: () => void;
+    }>;
+    expect(bar.props.isFirstItem).toBe(false);
+    await act(async () => bar.props.onMoveToTop());
+    expect(onMoveFavoriteToTop).toHaveBeenLastCalledWith('GOLD');
+    expect(onOpen).not.toHaveBeenCalled();
   });
 
   it.each(

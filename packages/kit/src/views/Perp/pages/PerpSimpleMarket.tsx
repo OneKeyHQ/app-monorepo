@@ -424,7 +424,7 @@ const SimpleMarketFooter = memo(function SimpleMarketFooter({
                 minHeight={48}
                 borderRadius="$full"
                 variant="accent"
-                disabled={!valid || submitting}
+                disabled={submitting}
                 onPress={() => order(coin, 'long')}
               >
                 {intl.formatMessage({ id: ETranslations.perp_trade_long })}
@@ -436,7 +436,7 @@ const SimpleMarketFooter = memo(function SimpleMarketFooter({
                 minHeight={48}
                 borderRadius="$full"
                 variant="destructive"
-                disabled={!valid || submitting}
+                disabled={submitting}
                 onPress={() => order(coin, 'short')}
               >
                 {intl.formatMessage({ id: ETranslations.perp_trade_short })}

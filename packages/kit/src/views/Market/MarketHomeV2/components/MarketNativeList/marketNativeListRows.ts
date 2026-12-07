@@ -597,13 +597,26 @@ export function buildStockMarketRow({
   };
 }
 
+export type IPerpsMarketRowItem = Pick<
+  IMarketPerpsToken,
+  | 'name'
+  | 'displayName'
+  | 'dexLabel'
+  | 'maxLeverage'
+  | 'subtitle'
+  | 'tokenImageUrl'
+> &
+  Partial<
+    Pick<IMarketPerpsToken, 'markPrice' | 'volume24h' | 'change24hPercent'>
+  > & { testID?: string };
+
 export function buildPerpsMarketRow({
   item,
   presentation,
   favoriteMenu = false,
   responsive = false,
 }: {
-  item: IMarketPerpsToken;
+  item: IPerpsMarketRowItem;
   presentation: IMarketNativeListPresentation;
   favoriteMenu?: boolean;
   responsive?: boolean;
@@ -615,7 +628,7 @@ export function buildPerpsMarketRow({
     type: 'market',
     variant: 'perp',
     height: 72,
-    testID: `market-perps-row-${item.name}`,
+    testID: item.testID ?? `market-perps-row-${item.name}`,
     accessibilityLabel: `${item.displayName}, ${price.text}, ${change.text}`,
     leading: {
       kind: 'token',
@@ -626,7 +639,7 @@ export function buildPerpsMarketRow({
       borderColor: presentation.tokenBorderColor,
     },
     title: item.displayName,
-    subtitle: formatVolume(item.volume24h ?? '0', true),
+    subtitle: formatVolume(item.volume24h, true) ?? '--',
     subtitlePrefix: item.subtitle
       ? {
           text: item.subtitle,
