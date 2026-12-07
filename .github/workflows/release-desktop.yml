@@ -156,7 +156,7 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_OPTIONS: '--max_old_space_size=8192'
         run: |
-          yarn install --immutable
+          yarn install --immutable --check-cache
 
       - name: Compile macOS Liquid Glass Icon
         run: |
