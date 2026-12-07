@@ -97,8 +97,95 @@ function isSameSwapRecipientAddress({
 
 export const SwapTabPrefillPendingContext = createContext(false);
 
-export const SwapImportedSourceAccountContext =
-  createContext<ISwapInitParams['importFromAccount']>(undefined);
+type ISwapFormSourceAccount = NonNullable<ISwapInitParams['importFromAccount']>;
+
+type ISwapFormAddressType = {
+  account: INetworkAccount | undefined;
+  deriveType: IAccountDeriveTypes;
+};
+
+export const SwapFormSourceAccountContext = createContext<
+  | {
+      account: ISwapFormSourceAccount;
+      selectAddressType: (selection: ISwapFormAddressType) => boolean;
+    }
+  | undefined
+>(undefined);
+
+export function useSwapFormSourceAccountState(
+  initialAccount?: ISwapFormSourceAccount,
+) {
+  const [selection, setSelection] = useState({
+    initialAccount,
+    account: initialAccount,
+  });
+  const account =
+    selection.initialAccount === initialAccount
+      ? selection.account
+      : initialAccount;
+  if (selection.initialAccount !== initialAccount) {
+    setSelection({ initialAccount, account: initialAccount });
+  }
+
+  const selectAddressType = useCallback(
+    ({ account: selectedAccount, deriveType }: ISwapFormAddressType) => {
+      if (
+        !initialAccount ||
+        !selectedAccount?.id ||
+        selectedAccount.indexedAccountId !== initialAccount.indexedAccountId ||
+        selectedAccount.addressDetail.networkId !== initialAccount.networkId ||
+        (selectedAccount.id === account?.accountId &&
+          deriveType === account?.deriveType)
+      ) {
+        return false;
+      }
+
+      setSelection((previous) =>
+        previous.initialAccount === initialAccount
+          ? {
+              initialAccount,
+              account: {
+                ...initialAccount,
+                accountId: selectedAccount.id,
+                deriveType,
+              },
+            }
+          : previous,
+      );
+      return true;
+    },
+    [account?.accountId, account?.deriveType, initialAccount],
+  );
+  return useMemo(
+    () => (account ? { account, selectAddressType } : undefined),
+    [account, selectAddressType],
+  );
+}
+
+export function getSwapFormSourceAccount({
+  account,
+  activeAccount,
+  swapType,
+  token,
+  type,
+}: {
+  account?: ISwapFormSourceAccount;
+  activeAccount: IAccountSelectorActiveAccountInfo;
+  swapType: ESwapTabSwitchType;
+  token?: ISwapToken;
+  type: ESwapDirectionType;
+}) {
+  return account &&
+    type === ESwapDirectionType.FROM &&
+    isSwapOrBridgeQuoteType(swapType) &&
+    token?.isNative &&
+    networkUtils.isBTCMainnet(token.networkId) &&
+    account.networkId === token.networkId &&
+    account.walletId === activeAccount.wallet?.id &&
+    account.indexedAccountId === activeAccount.indexedAccount?.id
+    ? account
+    : undefined;
+}
 
 /**
  * Synchronizes the selected swap account networks with the currently selected swap tokens and manages the "swap to another account" state.
@@ -467,7 +554,7 @@ export function useSwapAddressInfo(
   const [swapProSelectToken] = useSwapProSelectTokenAtom();
   const [swapProUseSelectBuyToken] = useSwapProUseSelectBuyTokenAtom();
   const [swapProSellToToken] = useSwapProSellToTokenAtom();
-  const importedFromAccount = useContext(SwapImportedSourceAccountContext);
+  const formSourceAccount = useContext(SwapFormSourceAccountContext)?.account;
   const [targetNetworkAccountResolution, setTargetNetworkAccountResolution] =
     useState<{
       key: string;
@@ -515,16 +602,14 @@ export function useSwapAddressInfo(
   ]);
 
   const sourceAccountOverride =
-    importedFromAccount &&
-    type === ESwapDirectionType.FROM &&
-    networkScope === 'trade' &&
-    isSwapOrBridgeQuoteType(swapTabSwitchType) &&
-    fromToken?.isNative &&
-    networkUtils.isBTCMainnet(tokenNetworkId) &&
-    importedFromAccount.networkId === tokenNetworkId &&
-    importedFromAccount.walletId === activeAccount.wallet?.id &&
-    importedFromAccount.indexedAccountId === activeAccount.indexedAccount?.id
-      ? importedFromAccount
+    networkScope === 'trade'
+      ? getSwapFormSourceAccount({
+          account: formSourceAccount,
+          activeAccount,
+          swapType: swapTabSwitchType,
+          token: fromToken,
+          type,
+        })
       : undefined;
   const preferredAccountId = sourceAccountOverride
     ? undefined

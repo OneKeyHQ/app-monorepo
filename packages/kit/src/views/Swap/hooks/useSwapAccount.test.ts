@@ -4,6 +4,7 @@ import {
   type PropsWithChildren,
   type SetStateAction,
   createElement,
+  useContext,
 } from 'react';
 
 import { act, renderHook, waitFor } from '@testing-library/react';
@@ -28,8 +29,9 @@ import {
 } from '@onekeyhq/shared/types/swap/types';
 
 import {
-  SwapImportedSourceAccountContext,
+  SwapFormSourceAccountContext,
   useSwapAddressInfo,
+  useSwapFormSourceAccountState,
 } from './useSwapAccount';
 import { getSwapRecipientValidationAccountId } from './useSwapAccount.utils';
 import {
@@ -1018,10 +1020,11 @@ describe('useSwapAddressInfo Wallet Home BTC source', () => {
     };
   }
 
-  function wrapper({ children }: PropsWithChildren) {
+  function FormSourceWrapper({ children }: PropsWithChildren) {
+    const value = useSwapFormSourceAccountState(source);
     return createElement(
-      SwapImportedSourceAccountContext.Provider,
-      { value: source },
+      SwapFormSourceAccountContext.Provider,
+      { value },
       children,
     );
   }
@@ -1051,7 +1054,7 @@ describe('useSwapAddressInfo Wallet Home BTC source', () => {
     );
     const { result, rerender } = renderHook(
       () => useSwapAddressInfo(ESwapDirectionType.FROM),
-      { wrapper },
+      { wrapper: FormSourceWrapper },
     );
     expect(result.current.isImportedSourceAccountUnresolved).toBe(true);
     expect(result.current.address).toBeUndefined();
@@ -1101,7 +1104,7 @@ describe('useSwapAddressInfo Wallet Home BTC source', () => {
     });
     const { result } = renderHook(
       () => useSwapAddressInfo(ESwapDirectionType.FROM),
-      { wrapper },
+      { wrapper: FormSourceWrapper },
     );
 
     await waitFor(() =>
@@ -1113,6 +1116,68 @@ describe('useSwapAddressInfo Wallet Home BTC source', () => {
     expect(result.current.address).toBeUndefined();
     expect(result.current.activeAccount?.account).toBeUndefined();
     expect(mockGetNetworkAccount).not.toHaveBeenCalled();
+  });
+
+  it('switches the form to the explicitly selected address type and hides the old pay account while resolving', async () => {
+    const firstAccount = buildBtcAccount(source.accountId);
+    const nextAccount = buildBtcAccount(preferredAccountId);
+    const networkAccount = nextAccount.account;
+    if (!networkAccount) {
+      throw new OneKeyLocalError('Expected a BTC test account');
+    }
+    const selectedAccount: INetworkAccount = {
+      ...networkAccount,
+      indexedAccountId: source.indexedAccountId,
+      addressDetail: { ...networkAccount.addressDetail, networkId: btcNetwork },
+    };
+    let finishLookup:
+      | ((result: { activeAccount: IAccountSelectorActiveAccountInfo }) => void)
+      | undefined;
+    mockBuildActiveAccount
+      .mockResolvedValueOnce({ activeAccount: firstAccount })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishLookup = resolve;
+          }),
+      );
+    const { result } = renderHook(
+      () => ({
+        formSource: useContext(SwapFormSourceAccountContext),
+        pay: useSwapAddressInfo(ESwapDirectionType.FROM),
+      }),
+      { wrapper: FormSourceWrapper },
+    );
+    await waitFor(() =>
+      expect(result.current.pay.accountInfo).toBe(firstAccount),
+    );
+    act(() => {
+      expect(
+        result.current.formSource?.selectAddressType({
+          account: { ...selectedAccount, indexedAccountId: 'another-index' },
+          deriveType: 'BIP86',
+        }),
+      ).toBe(false);
+      expect(
+        result.current.formSource?.selectAddressType({
+          account: selectedAccount,
+          deriveType: 'BIP86',
+        }),
+      ).toBe(true);
+    });
+
+    expect(result.current.formSource?.account.deriveType).toBe('BIP86');
+    expect(result.current.pay.isImportedSourceAccountUnresolved).toBe(true);
+    expect(result.current.pay.accountInfo?.account).toBeUndefined();
+    expect(result.current.pay.address).toBeUndefined();
+
+    await act(async () => finishLookup?.({ activeAccount: nextAccount }));
+    expect(result.current.pay.isImportedSourceAccountUnresolved).toBe(false);
+    expect(result.current.pay.accountInfo?.account?.id).toBe(
+      preferredAccountId,
+    );
+    expect(result.current.pay.deriveType).toBe('BIP86');
+    expect(mockGetDeriveType).not.toHaveBeenCalled();
   });
 
   it('ignores the imported lookup result after the selected indexed account changes', async () => {
@@ -1127,7 +1192,7 @@ describe('useSwapAddressInfo Wallet Home BTC source', () => {
     );
     const { result, rerender } = renderHook(
       () => useSwapAddressInfo(ESwapDirectionType.FROM),
-      { wrapper },
+      { wrapper: FormSourceWrapper },
     );
     const otherAccount = buildBtcAccount('btc-account-2');
     if (!otherAccount.indexedAccount) {
@@ -1152,7 +1217,7 @@ describe('useSwapAddressInfo Wallet Home BTC source', () => {
   it('keeps the ordinary lookup for the recipient, a different wallet, and another source network', () => {
     const { result: receive } = renderHook(
       () => useSwapAddressInfo(ESwapDirectionType.TO),
-      { wrapper },
+      { wrapper: FormSourceWrapper },
     );
     expect(receive.current.accountInfo?.account?.id).toBe(preferredAccountId);
 
@@ -1166,7 +1231,7 @@ describe('useSwapAddressInfo Wallet Home BTC source', () => {
     };
     const { result: otherWallet } = renderHook(
       () => useSwapAddressInfo(ESwapDirectionType.FROM),
-      { wrapper },
+      { wrapper: FormSourceWrapper },
     );
     expect(otherWallet.current.accountInfo?.account?.id).toBe(
       preferredAccountId,
@@ -1181,7 +1246,7 @@ describe('useSwapAddressInfo Wallet Home BTC source', () => {
     };
     const { result: otherNetwork } = renderHook(
       () => useSwapAddressInfo(ESwapDirectionType.FROM),
-      { wrapper },
+      { wrapper: FormSourceWrapper },
     );
     expect(otherNetwork.current.accountInfo?.account?.id).toBe(
       'other-network-source',
