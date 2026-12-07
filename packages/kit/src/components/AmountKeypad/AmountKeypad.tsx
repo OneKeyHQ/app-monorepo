@@ -8,7 +8,7 @@ import {
 } from 'react';
 
 import { useIntl } from 'react-intl';
-import { AccessibilityInfo } from 'react-native';
+import { AccessibilityInfo, useWindowDimensions } from 'react-native';
 
 import {
   Haptics,
@@ -32,6 +32,17 @@ import type {
   IAmountKeypadSize,
 } from './AmountKeypadKey.types';
 import type { IAmountKeypadKey } from './amountKeypadRules';
+
+// Phones shorter than this (an iPhone SE: 667pt, or 568pt with Display Zoom)
+// get the compact keys, which leave the amount above them 64pt more room
+const COMPACT_KEYPAD_MAX_WINDOW_HEIGHT = 700;
+
+// The key size for a page that keeps the keypad up under its amount: compact
+// on short phones, so the same phone gets the same keys on every such page
+export function useAmountKeypadSize(): IAmountKeypadSize {
+  const { height } = useWindowDimensions();
+  return height < COMPACT_KEYPAD_MAX_WINDOW_HEIGHT ? 'compact' : 'default';
+}
 
 export type IAmountKeypadProps = {
   // The amount, with '.' as its decimal point. Leave it unset (and use

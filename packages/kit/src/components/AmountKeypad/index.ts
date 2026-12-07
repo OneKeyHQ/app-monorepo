@@ -1,4 +1,4 @@
-export { AmountKeypad } from './AmountKeypad';
+export { AmountKeypad, useAmountKeypadSize } from './AmountKeypad';
 export type { IAmountKeypadProps } from './AmountKeypad';
 export type {
   IAmountKeypadActivation,

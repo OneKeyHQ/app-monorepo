@@ -22,7 +22,6 @@ import {
   type GestureResponderEvent,
   InputAccessoryView,
   type LayoutChangeEvent,
-  useWindowDimensions,
 } from 'react-native';
 import Animated, {
   LinearTransition,
@@ -73,6 +72,7 @@ import {
   AmountRejectShake,
   applyAmountKey,
   parseAmountText,
+  useAmountKeypadSize,
 } from '@onekeyhq/kit/src/components/AmountKeypad';
 import { calcPercentBalance } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
 import { PrivacyRegionNotice } from '@onekeyhq/kit/src/components/PrivacyRegionNotice';
@@ -259,9 +259,6 @@ const MOBILE_AMOUNT_BODY_GAP_TOKEN = '$5';
 // stack. In the regular stack the hidden hex-data `HeightTransition` still
 // renders a zero-height container, so this gap always sits above the card.
 const MOBILE_AMOUNT_BOTTOM_INFO_GAP_TOKEN = '$3';
-// Phones shorter than this (an iPhone SE: 667pt, or 568pt with Display Zoom)
-// get the compact keypad keys, which leaves the amount 64pt more room
-const COMPACT_KEYPAD_MAX_WINDOW_HEIGHT = 700;
 // Keeps the hint row's height with nothing in it
 const EMPTY_HINT_ROW = '\u200B';
 // The amount re-centering, timed like the buy page's
@@ -4962,9 +4959,7 @@ function SendAmountInputContainer({
     platformEnv.isNative && !media.gtMd && !isNFT && !isInvoiceAmountLocked,
   );
   isInAppKeypadRef.current = isInAppKeypad;
-  const { height: windowHeight } = useWindowDimensions();
-  const keypadSize =
-    windowHeight < COMPACT_KEYPAD_MAX_WINDOW_HEIGHT ? 'compact' : 'default';
+  const keypadSize = useAmountKeypadSize();
   // Bumped to shake the amount when it refuses a key or a paste
   const [amountRejectTick, setAmountRejectTick] = useState(0);
   // Typed digits roll in and out (the Perps amount animation); amounts set
