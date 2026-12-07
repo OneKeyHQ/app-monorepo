@@ -6318,7 +6318,7 @@
   "subsidy_daily_claim__title": "Klaim harian",
   "subsidy_daily_limit__desc": "Satu klaim per alamat per hari",
   "subsidy_daily_per_address__desc": "Klaim harian per alamat",
-  "subsidy_daily_reset__desc": "Setiap alamat dapat mengklaim sekali sehari. Kelayakan diatur ulang pada pukul 00:00 (GMT+8).",
+  "subsidy_daily_reset__desc": "Setiap alamat dapat mengklaim sekali sehari. Kelayakan diatur ulang pada pukul 00:00 (UTC+8).",
   "subsidy_eligible_operations__desc": "Transfer dan swap tertentu di jaringan yang didukung",
   "subsidy_eligible_transfers__desc": "Untuk transfer dan swap yang memenuhi syarat",
   "subsidy_energy_count__title": "Klaim energi",

@@ -6318,7 +6318,7 @@
   "subsidy_daily_claim__title": "दैनिक क्लेम",
   "subsidy_daily_limit__desc": "हर एड्रेस से प्रतिदिन एक क्लेम",
   "subsidy_daily_per_address__desc": "प्रत्येक एड्रेस से रोज़ क्लेम करें",
-  "subsidy_daily_reset__desc": "हर एड्रेस दिन में एक बार क्लेम कर सकता है। पात्रता 00:00 (GMT+8) पर रीसेट होती है।",
+  "subsidy_daily_reset__desc": "हर एड्रेस दिन में एक बार क्लेम कर सकता है। पात्रता 00:00 (UTC+8) पर रीसेट होती है।",
   "subsidy_eligible_operations__desc": "समर्थित नेटवर्क पर चुनिंदा ट्रांसफ़र और स्वैप",
   "subsidy_eligible_transfers__desc": "पात्र ट्रांसफ़र और स्वैप के लिए",
   "subsidy_energy_count__title": "एनर्जी क्लेम",
