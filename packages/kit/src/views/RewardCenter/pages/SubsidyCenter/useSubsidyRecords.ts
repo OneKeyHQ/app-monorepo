@@ -3,11 +3,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useOneKeyAuth } from '@onekeyhq/kit/src/components/OneKeyAuth/useOneKeyAuth';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
 import {
   SUBSIDY_RECENT_RECORD_LIMIT,
   buildSubsidyRecordRow,
   buildSubsidySummaryView,
+  hasPendingSubsidyRecord,
 } from './subsidyRecordUtils';
 
 import type {
@@ -114,8 +116,9 @@ export function refreshSubsidyRecords(identity: string | undefined) {
   Array.from(subsidyRefreshListeners).forEach((listener) => listener(identity));
 }
 
-// Calls `listener` for the issuances of `identity` only.
-export function useSubsidyRecordsRefresh(
+// Calls `listener` for the signals of `identity` only, while mounted.
+function useSubsidySignal(
+  listeners: Set<(identity: string) => void>,
   identity: string | undefined,
   listener: () => void,
 ) {
@@ -124,16 +127,78 @@ export function useSubsidyRecordsRefresh(
   const listenerRef = useRef(listener);
   listenerRef.current = listener;
   useEffect(() => {
-    const handleRefresh = (issuedTo: string) => {
-      if (issuedTo === identityRef.current) {
+    const handleSignal = (signalled: string) => {
+      if (signalled === identityRef.current) {
         listenerRef.current();
       }
     };
-    subsidyRefreshListeners.add(handleRefresh);
+    listeners.add(handleSignal);
     return () => {
-      subsidyRefreshListeners.delete(handleRefresh);
+      listeners.delete(handleSignal);
     };
-  }, []);
+  }, [listeners]);
+}
+
+// Calls `listener` for the issuances of `identity` only.
+export function useSubsidyRecordsRefresh(
+  identity: string | undefined,
+  listener: () => void,
+) {
+  useSubsidySignal(subsidyRefreshListeners, identity, listener);
+}
+
+// A pending record (a settlement in its queue, an issuance on its way to the
+// supplier) reaches its final state on the server without a signal to the
+// App, a settlement usually within a few minutes. While a
+// list shows one, everything the member has on screen is asked for again at
+// this interval. It is deliberately long: history and summary share a
+// per-member rate limit on the server.
+export const SUBSIDY_PENDING_POLL_INTERVAL = timerUtils.getTimeDurationMs({
+  minute: 1,
+});
+
+// Mounted queries, called with the member whose records are polled.
+const subsidyPollListeners = new Set<(identity: string) => void>();
+
+// One timer per member, shared by every list of theirs that shows a pending
+// record: the overview and the full list open together still poll once.
+const subsidyPollTimers = new Map<
+  string,
+  { lists: number; timer: ReturnType<typeof setInterval> }
+>();
+
+function startSubsidyPendingPoll(identity: string) {
+  const entry = subsidyPollTimers.get(identity) ?? {
+    lists: 0,
+    timer: setInterval(() => {
+      Array.from(subsidyPollListeners).forEach((listener) =>
+        listener(identity),
+      );
+    }, SUBSIDY_PENDING_POLL_INTERVAL),
+  };
+  entry.lists += 1;
+  subsidyPollTimers.set(identity, entry);
+  return () => {
+    entry.lists -= 1;
+    if (entry.lists === 0) {
+      clearInterval(entry.timer);
+      subsidyPollTimers.delete(identity);
+    }
+  };
+}
+
+// Polls the records of `identity` for as long as the caller shows a pending
+// one. It stops with the last pending record and with the page.
+function useSubsidyPendingPoll(
+  identity: string | undefined,
+  hasPending: boolean,
+) {
+  useEffect(() => {
+    if (!identity || !hasPending) {
+      return undefined;
+    }
+    return startSubsidyPendingPoll(identity);
+  }, [identity, hasPending]);
 }
 
 type ISubsidyQueryState<T> = {
@@ -180,13 +245,16 @@ function getInitialQueryState<T>({
 }
 
 // Loads once per signed-in identity and scope. History and summary share a
-// per-member rate limit on the server, so there is no polling and no refetch
-// on focus; the other triggers are a scope change (another page), an explicit
-// reload (a retry) and `refreshSubsidyRecords` (after a claim).
+// per-member rate limit on the server, so there is no refetch on focus; the
+// other triggers are a scope change (another page), an explicit reload (a
+// retry), `refreshSubsidyRecords` (after a claim) and the poll that runs
+// only while a pending record is on screen.
 //
 // What stays on screen while a request is in flight:
 // - reload: the current data, replaced when the response arrives and kept,
 //   flagged with `isRefreshError`, if the refresh fails;
+// - poll: the current data, without any loading or error state. Nobody asked
+//   for it, so a poll that fails changes nothing and the next one asks again;
 // - scope change with `keepPreviousData`: the previous scope's data, so a
 //   page change does not blank the list;
 // - identity change: nothing. Another user's records never stay visible.
@@ -196,6 +264,7 @@ function useSubsidyQuery<T>({
   enabled = true,
   keepPreviousData = false,
   followRefresh = true,
+  hasPendingRecords,
   fetcher,
 }: {
   identity: string | undefined;
@@ -205,6 +274,9 @@ function useSubsidyQuery<T>({
   keepPreviousData?: boolean;
   // False when the owner answers `refreshSubsidyRecords` itself.
   followRefresh?: boolean;
+  // Whether the data shows a record that is still pending, which keeps the
+  // poll of this member running. Omitted by a query without records.
+  hasPendingRecords?: (data: T) => boolean;
   // `onekeyUserId` is the member the result will be shown and cached for;
   // the request must be answered for that member or fail.
   fetcher: (onekeyUserId: string | undefined) => Promise<T>;
@@ -212,6 +284,8 @@ function useSubsidyQuery<T>({
   const [state, setState] = useState<ISubsidyQueryState<T>>(() =>
     getInitialQueryState<T>({ identity, scope, enabled }),
   );
+  const stateRef = useRef(state);
+  stateRef.current = state;
   const requestRef = useRef(0);
   const mountedRef = useRef(true);
   const fetcherRef = useRef(fetcher);
@@ -225,9 +299,31 @@ function useSubsidyQuery<T>({
   }, []);
 
   const load = useCallback(
-    async ({ isReload }: { isReload: boolean }) => {
+    async ({
+      isReload,
+      isPoll = false,
+    }: {
+      isReload: boolean;
+      isPoll?: boolean;
+    }) => {
       if (!mountedRef.current) {
         return;
+      }
+      if (isPoll) {
+        // A poll only refreshes what is on screen. It never takes the place
+        // of a request the page or the user started, and it leaves a query
+        // that has nothing to show (a placeholder, a retry) alone.
+        const shown = stateRef.current;
+        if (
+          !identity ||
+          !enabled ||
+          shown.identity !== identity ||
+          shown.data === undefined ||
+          shown.dataScope !== scope ||
+          shown.isFetching
+        ) {
+          return;
+        }
       }
       requestRef.current += 1;
       const request = requestRef.current;
@@ -258,29 +354,38 @@ function useSubsidyQuery<T>({
         scope,
         phase: 'start',
         isReload,
+        isPoll,
         fromCache: cached !== undefined,
       });
-      setState((prev) => {
-        const ownsData = prev.identity === identity && prev.data !== undefined;
-        if (isReload && ownsData && prev.dataScope === scope) {
-          // `isRefreshError` stays until a response replaces the data, so
-          // the retry that started this request stays on screen as loading.
-          return { ...prev, isFetching: true };
-        }
-        if (cached !== undefined) {
-          return { ...idle, data: cached, dataScope: scope, isFetching: true };
-        }
-        if (keepPreviousData && ownsData) {
-          return {
-            ...prev,
-            isLoading: false,
-            isError: false,
-            isFetching: true,
-            isRefreshError: false,
-          };
-        }
-        return { ...idle, isLoading: true, isFetching: true };
-      });
+      if (!isPoll) {
+        setState((prev) => {
+          const ownsData =
+            prev.identity === identity && prev.data !== undefined;
+          if (isReload && ownsData && prev.dataScope === scope) {
+            // `isRefreshError` stays until a response replaces the data, so
+            // the retry that started this request stays on screen as loading.
+            return { ...prev, isFetching: true };
+          }
+          if (cached !== undefined) {
+            return {
+              ...idle,
+              data: cached,
+              dataScope: scope,
+              isFetching: true,
+            };
+          }
+          if (keepPreviousData && ownsData) {
+            return {
+              ...prev,
+              isLoading: false,
+              isError: false,
+              isFetching: true,
+              isRefreshError: false,
+            };
+          }
+          return { ...idle, isLoading: true, isFetching: true };
+        });
+      }
       try {
         const data = await fetcherRef.current(getSubsidyMemberId(identity));
         const isCurrent = requestRef.current === request;
@@ -288,6 +393,7 @@ function useSubsidyQuery<T>({
           scope,
           phase: isCurrent ? 'loaded' : 'dropped',
           isReload,
+          isPoll,
         });
         if (isCurrent) {
           writeCache(identity, scope, data);
@@ -303,23 +409,27 @@ function useSubsidyQuery<T>({
             scope,
             phase: 'dropped',
             isReload,
+            isPoll,
             error,
           });
           return;
         }
-        setState((prev) => {
-          const keepsData =
-            prev.identity === identity &&
-            prev.data !== undefined &&
-            prev.dataScope === scope;
-          return keepsData
-            ? { ...prev, isFetching: false, isRefreshError: true }
-            : { ...idle, isError: true };
-        });
+        if (!isPoll) {
+          setState((prev) => {
+            const keepsData =
+              prev.identity === identity &&
+              prev.data !== undefined &&
+              prev.dataScope === scope;
+            return keepsData
+              ? { ...prev, isFetching: false, isRefreshError: true }
+              : { ...idle, isError: true };
+          });
+        }
         defaultLogger.reward.subsidy.recordsQuery({
           scope,
           phase: 'failed',
           isReload,
+          isPoll,
           error,
         });
       }
@@ -345,12 +455,25 @@ function useSubsidyQuery<T>({
     }
   });
 
+  useSubsidySignal(subsidyPollListeners, identity, () => {
+    void load({ isReload: true, isPoll: true });
+  });
+
   // The effect above replaces a state of another identity only after this
   // render is committed; until then it must read as "nothing loaded yet".
   const visible =
     state.identity === identity
       ? state
       : getInitialQueryState<T>({ identity, scope, enabled });
+
+  useSubsidyPendingPoll(
+    identity,
+    Boolean(
+      hasPendingRecords &&
+      visible.data !== undefined &&
+      hasPendingRecords(visible.data),
+    ),
+  );
 
   return {
     data: visible.data,
@@ -413,6 +536,10 @@ async function fetchSubsidyHistoryView({
   return view;
 }
 
+function hasPendingHistoryRecord(view: ISubsidyHistoryView) {
+  return hasPendingSubsidyRecord(view.items);
+}
+
 // The signed-in OneKey ID the records belong to; undefined while signed out,
 // which clears the data and sends nothing. Switching accounts reloads.
 export function useSubsidyIdentity(): string | undefined {
@@ -436,6 +563,7 @@ export function useSubsidyRecentHistory(identity: string | undefined) {
   return useSubsidyQuery({
     identity,
     scope: 'history-recent',
+    hasPendingRecords: hasPendingHistoryRecord,
     fetcher: (onekeyUserId) =>
       fetchSubsidyHistoryView({
         page: 1,
@@ -459,6 +587,7 @@ export function useSubsidyHistoryPage(
     enabled: pageSize !== undefined,
     keepPreviousData: true,
     followRefresh: false,
+    hasPendingRecords: hasPendingHistoryRecord,
     fetcher: (onekeyUserId) =>
       fetchSubsidyHistoryView({ page, limit: pageSize ?? 1, onekeyUserId }),
   });

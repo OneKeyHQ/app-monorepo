@@ -35,18 +35,21 @@ export class SubsidyScene extends BaseScene {
   // One step of a record query on the page: where its data came from and how
   // it ended. A failed reload (`isReload`) leaves the earlier data on screen,
   // flagged as not refreshed; `dropped` is a response that arrived after its
-  // identity or page had been left.
+  // identity or page had been left. `isPoll` is the reload that runs while a
+  // pending record is on screen; when it fails the page shows no change.
   @LogToLocal()
   public recordsQuery({
     scope,
     phase,
     isReload,
+    isPoll,
     fromCache,
     error,
   }: {
     scope: string;
     phase: 'start' | 'loaded' | 'failed' | 'dropped';
     isReload: boolean;
+    isPoll?: boolean;
     fromCache?: boolean;
     error?: unknown;
   }) {
@@ -54,6 +57,7 @@ export class SubsidyScene extends BaseScene {
       scope,
       phase,
       isReload,
+      isPoll,
       fromCache,
       ...buildSubsidyLogError(error),
     };

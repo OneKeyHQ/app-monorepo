@@ -7,6 +7,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import {
+  SUBSIDY_PENDING_POLL_INTERVAL,
   clearSubsidyRecordsCache,
   refreshSubsidyRecords,
   useSubsidyHistoryPage,
@@ -73,6 +74,62 @@ const tronRecord = {
   state: 'supplier_accepted',
   transaction: null,
 };
+
+// A sponsored transaction whose settlement is still in the server's queue.
+const pendingGaRecord = {
+  id: 'ga_sponsorship:intent-1',
+  kind: 'ga_sponsorship',
+  operation: 'sponsored_transaction',
+  networkId: 'evm--56',
+  address: '0xabc',
+  createdAt: '2026-12-04T06:17:00.000Z',
+  resolvedAt: null,
+  state: 'settling',
+  transaction: { hash: '0xhash', blockNumber: 1 },
+  ga: {
+    settlementStage: null,
+    amountStatus: 'pending',
+    userTxFee: null,
+    fundingTxFee: null,
+    sponsorCostUsd: null,
+    netSubsidy: null,
+  },
+};
+
+const settledGaRecord = {
+  ...pendingGaRecord,
+  resolvedAt: '2026-12-04T06:21:00.000Z',
+  state: 'settled',
+  ga: {
+    ...pendingGaRecord.ga,
+    settlementStage: 'final',
+    amountStatus: 'evidenced',
+    sponsorCostUsd: { value: '0.08', basis: 'reconcile_time_valuation' },
+  },
+};
+
+function summaryResponse(sponsorCostUsd: string | null) {
+  return {
+    contractVersion: 1,
+    subjectScope: 'canonical',
+    asOf: '2026-12-04T06:17:00.000Z',
+    ga: {
+      operations: 1,
+      sponsoredCount: sponsorCostUsd === null ? 0 : 1,
+      evidencedOperations: sponsorCostUsd === null ? 0 : 1,
+      feeTotals: [],
+      sponsorCostUsd:
+        sponsorCostUsd === null
+          ? null
+          : {
+              value: sponsorCostUsd,
+              basis: 'reconcile_time_valuation',
+              coveredCount: 1,
+            },
+    },
+    tron: { attempts: 0, byState: {} },
+  };
+}
 
 function historyResponse(overrides: Record<string, unknown> = {}) {
   return {
@@ -817,5 +874,257 @@ describe('useSubsidySummary', () => {
 
     await waitFor(() => expect(result.current.isError).toBe(true));
     expect(result.current.data).toBeUndefined();
+  });
+});
+
+// The server settles a record without telling the App, so a list that shows
+// a pending one asks again once a minute until none is left.
+describe('pending record poll', () => {
+  const pendingHistory = () =>
+    historyResponse({ items: [pendingGaRecord], total: 1 });
+  const settledHistory = () =>
+    historyResponse({ items: [settledGaRecord], total: 1 });
+
+  // Lets the responses that are already resolved reach the hooks.
+  const flush = () => act(() => jest.advanceTimersByTimeAsync(0));
+  const waitOnePoll = () =>
+    act(() => jest.advanceTimersByTimeAsync(SUBSIDY_PENDING_POLL_INTERVAL));
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('asks again every minute until the settlement shows its amount', async () => {
+    mockFetchSubsidyHistory.mockResolvedValueOnce(pendingHistory());
+    mockFetchSubsidyHistory.mockResolvedValueOnce(pendingHistory());
+    mockFetchSubsidyHistory.mockResolvedValueOnce(settledHistory());
+    const { result } = renderHook(() => useSubsidyRecentHistory('user-a'));
+    await flush();
+    expect(result.current.data?.items[0].statusId).toBe(
+      ETranslations.subsidy_settling__title,
+    );
+
+    // Nothing before the minute is over.
+    await act(() =>
+      jest.advanceTimersByTimeAsync(SUBSIDY_PENDING_POLL_INTERVAL - 1),
+    );
+    expect(mockFetchSubsidyHistory).toHaveBeenCalledTimes(1);
+
+    await waitOnePoll();
+    expect(mockFetchSubsidyHistory).toHaveBeenCalledTimes(2);
+    expect(result.current.data?.items[0].statusId).toBe(
+      ETranslations.subsidy_settling__title,
+    );
+
+    await waitOnePoll();
+    expect(mockFetchSubsidyHistory).toHaveBeenCalledTimes(3);
+    expect(result.current.data?.items[0].amountUsd).toBe('0.08');
+    expect(result.current.data?.items[0].statusId).toBeUndefined();
+
+    // Settled: the poll is over.
+    await waitOnePoll();
+    await waitOnePoll();
+    expect(mockFetchSubsidyHistory).toHaveBeenCalledTimes(3);
+  });
+
+  it('never polls a list without a pending record', async () => {
+    mockFetchSubsidyHistory.mockResolvedValue(settledHistory());
+    mockFetchSubsidySummary.mockResolvedValue(summaryResponse('0.08'));
+    renderHook(() => {
+      useSubsidyRecentHistory('user-a');
+      useSubsidySummary('user-a');
+    });
+    await flush();
+
+    await waitOnePoll();
+    await waitOnePoll();
+
+    expect(mockFetchSubsidyHistory).toHaveBeenCalledTimes(1);
+    expect(mockFetchSubsidySummary).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows no loading state while a poll is in flight', async () => {
+    mockFetchSubsidyHistory.mockResolvedValueOnce(pendingHistory());
+    const poll = deferred<unknown>();
+    mockFetchSubsidyHistory.mockReturnValueOnce(poll.promise);
+    const { result } = renderHook(() => useSubsidyRecentHistory('user-a'));
+    await flush();
+
+    await waitOnePoll();
+
+    expect(mockFetchSubsidyHistory).toHaveBeenCalledTimes(2);
+    expect(result.current.isFetching).toBe(false);
+    expect(result.current.isLoading).toBe(false);
+    await act(async () => {
+      poll.resolve(settledHistory());
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    expect(result.current.data?.items[0].amountUsd).toBe('0.08');
+  });
+
+  it('changes nothing when a poll fails and asks again a minute later', async () => {
+    mockFetchSubsidyHistory.mockResolvedValueOnce(pendingHistory());
+    mockFetchSubsidyHistory.mockRejectedValueOnce(new Error('rate limited'));
+    mockFetchSubsidyHistory.mockResolvedValueOnce(settledHistory());
+    const { result } = renderHook(() => useSubsidyRecentHistory('user-a'));
+    await flush();
+    const before = result.current.data;
+
+    await waitOnePoll();
+
+    // Nobody asked for this request: no retry notice, no error state.
+    expect(mockFetchSubsidyHistory).toHaveBeenCalledTimes(2);
+    expect(result.current.data).toBe(before);
+    expect(result.current.isRefreshError).toBe(false);
+    expect(result.current.isError).toBe(false);
+    expect(mockSubsidyLog).toHaveBeenCalledWith(
+      'recordsQuery',
+      expect.objectContaining({ phase: 'failed', isPoll: true }),
+    );
+
+    await waitOnePoll();
+    expect(result.current.data?.items[0].amountUsd).toBe('0.08');
+  });
+
+  it('refreshes the totals together with the records', async () => {
+    mockFetchSubsidyHistory.mockResolvedValueOnce(pendingHistory());
+    mockFetchSubsidyHistory.mockResolvedValueOnce(settledHistory());
+    mockFetchSubsidySummary.mockResolvedValueOnce(summaryResponse(null));
+    mockFetchSubsidySummary.mockResolvedValueOnce(summaryResponse('0.08'));
+    const { result } = renderHook(() => ({
+      history: useSubsidyRecentHistory('user-a'),
+      summary: useSubsidySummary('user-a'),
+    }));
+    await flush();
+    expect(result.current.summary.data?.sponsorCostUsd).toBe('0');
+
+    await waitOnePoll();
+
+    expect(result.current.summary.data).toEqual(
+      expect.objectContaining({ sponsorCostUsd: '0.08', gaSettledCount: 1 }),
+    );
+    expect(result.current.summary.isFetching).toBe(false);
+  });
+
+  it('leaves totals that failed to load to their own retry', async () => {
+    mockFetchSubsidyHistory.mockResolvedValue(pendingHistory());
+    mockFetchSubsidySummary.mockRejectedValue(new Error('90802'));
+    const { result } = renderHook(() => ({
+      history: useSubsidyRecentHistory('user-a'),
+      summary: useSubsidySummary('user-a'),
+    }));
+    await flush();
+    expect(result.current.summary.isError).toBe(true);
+
+    await waitOnePoll();
+
+    expect(mockFetchSubsidyHistory).toHaveBeenCalledTimes(2);
+    expect(mockFetchSubsidySummary).toHaveBeenCalledTimes(1);
+    expect(result.current.summary.isError).toBe(true);
+  });
+
+  it('polls once a minute when the overview and the full list are both open', async () => {
+    mockFetchSubsidyHistory.mockResolvedValue(pendingHistory());
+    renderHook(() => {
+      useSubsidyRecentHistory('user-a');
+      useSubsidyHistoryPage('user-a', { page: 1, pageSize: 8 });
+    });
+    await flush();
+    expect(mockFetchSubsidyHistory).toHaveBeenCalledTimes(2);
+
+    await waitOnePoll();
+
+    // One request per list, not one per list and per timer.
+    expect(mockFetchSubsidyHistory).toHaveBeenCalledTimes(4);
+  });
+
+  it('keeps the page of the full list in place', async () => {
+    mockFetchSubsidyHistory.mockResolvedValue(pendingHistory());
+    const { result } = renderHook(() =>
+      useSubsidyHistoryPage('user-a', { page: 2, pageSize: 8 }),
+    );
+    await flush();
+
+    await waitOnePoll();
+
+    expect(mockFetchSubsidyHistory).toHaveBeenLastCalledWith({
+      onekeyUserId: 'user-a',
+      limit: 8,
+      page: 2,
+    });
+    expect(result.current.isPreviousData).toBe(false);
+  });
+
+  it('does not take the place of a reload that is in flight', async () => {
+    mockFetchSubsidyHistory.mockResolvedValueOnce(pendingHistory());
+    const reload = deferred<unknown>();
+    mockFetchSubsidyHistory.mockReturnValueOnce(reload.promise);
+    const { result } = renderHook(() => useSubsidyRecentHistory('user-a'));
+    await flush();
+    act(() => result.current.reload());
+
+    await waitOnePoll();
+
+    expect(mockFetchSubsidyHistory).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      reload.resolve(settledHistory());
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    expect(result.current.data?.items[0].amountUsd).toBe('0.08');
+    expect(result.current.isFetching).toBe(false);
+  });
+
+  it('polls only the records of the member who has a pending one', async () => {
+    mockFetchSubsidyHistory.mockImplementation(async (params) =>
+      (params as { onekeyUserId?: string }).onekeyUserId === 'user-a'
+        ? pendingHistory()
+        : settledHistory(),
+    );
+    renderHook(() => {
+      useSubsidyRecentHistory('user-a');
+    });
+    renderHook(() => {
+      useSubsidyRecentHistory('user-b');
+    });
+    await flush();
+
+    await waitOnePoll();
+
+    const polledFor = mockFetchSubsidyHistory.mock.calls
+      .slice(2)
+      .map(([params]) => (params as { onekeyUserId?: string }).onekeyUserId);
+    expect(polledFor).toEqual(['user-a']);
+  });
+
+  it('stops when the page is closed', async () => {
+    mockFetchSubsidyHistory.mockResolvedValue(pendingHistory());
+    const { unmount } = renderHook(() => useSubsidyRecentHistory('user-a'));
+    await flush();
+    unmount();
+
+    await waitOnePoll();
+    await waitOnePoll();
+
+    expect(mockFetchSubsidyHistory).toHaveBeenCalledTimes(1);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('stops on sign-out', async () => {
+    mockFetchSubsidyHistory.mockResolvedValue(pendingHistory());
+    const { rerender } = renderHook(
+      ({ identity }: { identity: string | undefined }) =>
+        useSubsidyRecentHistory(identity),
+      { initialProps: { identity: 'user-a' as string | undefined } },
+    );
+    await flush();
+
+    rerender({ identity: undefined });
+    await waitOnePoll();
+
+    expect(mockFetchSubsidyHistory).toHaveBeenCalledTimes(1);
   });
 });
