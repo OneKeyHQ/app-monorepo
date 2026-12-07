@@ -26,6 +26,7 @@ export async function readAppResetMarker(): Promise<
 
 export async function writeAppResetMarker(
   marker?: IAppResetMarker,
+  _blockWalletMigration?: boolean,
 ): Promise<void> {
   if (marker) {
     getStore().set(KEY, JSON.stringify(marker));
@@ -33,6 +34,16 @@ export async function writeAppResetMarker(
     getStore().remove(KEY);
   }
 }
+
+export async function readWalletConnectResetState() {
+  return { pending: false, generation: undefined };
+}
+
+export async function isWalletMigrationBlockedByReset(): Promise<boolean> {
+  return false;
+}
+
+export async function unblockWalletMigrationAfterReset(_operationId: string) {}
 
 export async function readAppResetPrivacyCleanup(): Promise<
   IAppResetPrivacyCleanup | undefined
@@ -71,9 +82,28 @@ export async function consumeAppRecoveryTestFault(
   return true;
 }
 
+// Native reset diagnostics use the existing file logger.
+export function getAppResetSummaryRecorder() {
+  return (_stage: string, _event: string, _elapsedMs?: number) => {};
+}
+
+export const beginAppResetSummary = getAppResetSummaryRecorder;
+
+export function saveAppResetSummary(
+  _outcome?: 'cleanup-completed' | 'reset-failed',
+): Promise<void> {
+  return Promise.resolve();
+}
+
+export function getAppResetSummaryLog(): Promise<string> {
+  return Promise.resolve('');
+}
+
 export function listenForAppReset(_onIsolate: () => void) {}
 
-export function broadcastAppReset(_stage: 'isolating' | 'completed') {}
+export function broadcastAppReset(
+  _stage: 'isolating' | 'completed' | 'cancelled',
+) {}
 
 export function runWithAppResetLock<T>(task: () => Promise<T>): Promise<T> {
   return task();
