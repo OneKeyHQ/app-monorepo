@@ -16,7 +16,6 @@ import { ProtocolValueCell } from '@onekeyhq/kit/src/components/DeFi/ProtocolVal
 import { isProtocolAssetValueUnavailable } from '@onekeyhq/kit/src/components/DeFi/protocolValueUtils';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { ProtocolAssetBalanceText } from '@onekeyhq/kit/src/views/Home/components/DeFiListBlock/ProtocolAssetBalanceText';
-import { PROTOCOL_TABLE_COLUMN_GAP } from '@onekeyhq/kit/src/views/Home/components/DeFiListBlock/ProtocolUnifiedTable';
 import { EarnText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -51,6 +50,7 @@ import {
 } from '../mobile/myPortfolio.utils';
 
 import {
+  PROTOCOL_TABLE_COLUMN_GAP,
   TOTAL_CHEVRON_SLOT,
   positionTableColumns,
 } from './positionTableLayout';
@@ -474,7 +474,7 @@ function EarnPositionDesktopBlockCmp({
               onPress: openDetail,
               onHoverIn: () => setIsHovered(true),
               onHoverOut: () => setIsHovered(false),
-              cursor: 'pointer',
+              cursor: platformEnv.isNativeAndroid ? undefined : 'pointer',
               pressStyle: { opacity: 0.6 },
               ...buildKeyboardPressProps(openDetail, 2),
             }

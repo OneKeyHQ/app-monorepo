@@ -1,12 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 
-import { noop } from 'lodash';
 import { useIntl } from 'react-intl';
-import { runOnJS, useAnimatedReaction } from 'react-native-reanimated';
-import { useDebouncedCallback } from 'use-debounce';
 
 import { SizableText, Spinner, Stack, useMedia } from '@onekeyhq/components';
 import type { IGetWebRowHeight } from '@onekeyhq/components';
+import { useAppPager } from '@onekeyhq/kit/src/components/AppPager/context';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import {
   EMPTY_MARKET_TRANSACTIONS_REALTIME_PAUSE_STATE,
@@ -18,11 +16,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IMarketTokenTransaction } from '@onekeyhq/shared/types/marketV2';
 
-import {
-  MarketDetailList,
-  useMarketDetailFocusedTab,
-  useMarketDetailScrollY,
-} from '../../layout/MarketDetailScroll';
+import { MarketDetailList } from '../../layout/MarketDetailScroll';
 
 import { TransactionsRelativeTimeProvider } from './components/TransactionRelativeTime';
 import { TransactionsSkeleton } from './components/TransactionsSkeleton';
@@ -37,12 +31,10 @@ import type {
   NativeScrollEvent,
   NativeSyntheticEvent,
 } from 'react-native';
-import type { SharedValue } from 'react-native-reanimated';
 
 interface ITransactionsHistoryProps {
   tokenAddress: string;
   networkId: string;
-  onScrollEnd?: () => void;
   scrollEnabled?: boolean;
 }
 
@@ -69,27 +61,9 @@ function getScrollableParent(element: HTMLElement | null) {
   return null;
 }
 
-const useScrollEnd = platformEnv.isNative
-  ? (onScrollEnd: () => void) => {
-      const scrollY = useMarketDetailScrollY();
-
-      const debouncedOnScrollEnd = useDebouncedCallback(onScrollEnd, 150);
-      useAnimatedReaction(
-        () => (scrollY as SharedValue<number>).value,
-        (current, prev) => {
-          if (current !== prev) {
-            runOnJS(debouncedOnScrollEnd)();
-          }
-        },
-        [onScrollEnd],
-      );
-    }
-  : () => {};
-
 export function TransactionsHistoryBase({
   tokenAddress,
   networkId,
-  onScrollEnd,
   scrollEnabled = true,
   isTabFocused = true,
 }: ITransactionsHistoryBaseProps) {
@@ -176,7 +150,9 @@ export function TransactionsHistoryBase({
         return;
       }
 
-      const tabsContainer = listRoot.closest('.onekey-tabs-container');
+      const tabsContainer = listRoot.closest(
+        '[data-testid="market-detail-information-pager"]',
+      );
       const stickyHeader = tabsContainer?.querySelector(
         '.market-transactions-sticky-header',
       ) as HTMLElement | null;
@@ -368,8 +344,6 @@ export function TransactionsHistoryBase({
   }, [hasMore, isLoadingMore, isVisible, loadMore]);
   const isRelativeTimeTickingEnabled = isVisible && transactions.length > 0;
 
-  useScrollEnd(onScrollEnd ?? noop);
-
   return (
     <TransactionsRelativeTimeProvider
       isTickingEnabled={isRelativeTimeTickingEnabled}
@@ -442,7 +416,7 @@ export function TransactionsHistoryBase({
 
 export function TransactionsHistory(props: ITransactionsHistoryProps) {
   const intl = useIntl();
-  const focusedTab = useMarketDetailFocusedTab();
+  const { focusedName: focusedTab } = useAppPager();
   const transactionsTabName = useMemo(() => {
     return intl.formatMessage({
       id: ETranslations.dexmarket_details_transactions,

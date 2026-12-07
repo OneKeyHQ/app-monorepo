@@ -1,6 +1,7 @@
 import { isEqual } from 'lodash';
 
 import { getNativeListTokenFallback } from '@onekeyhq/kit/src/components/Token/nativeListTokenFallback';
+import { toNativeListText } from '@onekeyhq/kit/src/utils/nativeListText';
 import {
   numberFormat,
   numberFormatAsRenderText,
@@ -33,7 +34,6 @@ import type {
   NativeListTheme,
   RowModel,
   RowPatch,
-  ValueTextSegment,
 } from '@onekeyfe/react-native-native-list';
 
 type IMarketMetric = Pick<
@@ -120,28 +120,6 @@ const TOKEN_ROW_STYLE: MarketRowStyle = {
   changeCornerRadius: 8,
 };
 
-function toTextSegments(rendered: ReturnType<typeof numberFormatAsRenderText>):
-  | Readonly<{
-      text: string;
-      textSegments?: readonly ValueTextSegment[];
-    }>
-  | undefined {
-  if (!rendered) return undefined;
-  if (typeof rendered === 'string') return { text: rendered };
-  const textSegments = rendered.map<ValueTextSegment>((segment) =>
-    typeof segment === 'string'
-      ? { text: segment }
-      : {
-          text: String(segment.value),
-          ...(segment.type === 'sub' ? { style: 'subscript' as const } : {}),
-        },
-  );
-  return {
-    text: textSegments.map((segment) => segment.text).join(''),
-    textSegments,
-  };
-}
-
 function formatNumber(
   value: string | number | undefined,
   formatter: 'price' | 'priceChangeCapped' | 'marketCap',
@@ -151,13 +129,13 @@ function formatNumber(
   },
 ) {
   if (value === undefined || value === null || value === '') {
-    return { text: '--' } as const;
+    return toNativeListText('--');
   }
   const rendered = numberFormatAsRenderText(String(value), {
     formatter,
     formatterOptions,
   });
-  return toTextSegments(rendered) ?? ({ text: '--' } as const);
+  return toNativeListText(rendered || '--');
 }
 
 // The second line of a token or stock row: a capped localized name before the
