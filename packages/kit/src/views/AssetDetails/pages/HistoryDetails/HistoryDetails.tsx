@@ -1848,24 +1848,23 @@ function HistoryDetails() {
     }
     const { visibleRows, approves, overflowCount, overflowIsNFT } =
       cappedAssetChange;
-    // A row without an amount yet keeps today's page, which writes it as dashes.
-    if (visibleRows.some(({ transfer }) => !transfer.amount)) {
-      return undefined;
-    }
     const rows: IHistoryDetailsHeroRow[] = visibleRows.map(
       ({ transfer, direction }) => {
         const amount = new BigNumber(transfer.amount).abs();
+        // An amount not read yet stays empty: the line writes a dash for it, as today's page does, and no worth.
+        const isRead = Boolean(transfer.amount) && amount.isFinite();
         return {
           kind: 'transfer',
           icon: transfer.icon,
           isNFT: transfer.isNFT,
           // An NFT is named by its name, as today's page and the confirm page name it.
           symbol: transfer.isNFT ? transfer.name : transfer.symbol,
-          amount: amount.toFixed(),
+          amount: isRead ? amount.toFixed() : '',
           direction,
-          fiatValue: isNil(transfer.price)
-            ? undefined
-            : amount.times(transfer.price).toFixed(),
+          fiatValue:
+            !isRead || isNil(transfer.price)
+              ? undefined
+              : amount.times(transfer.price).toFixed(),
         };
       },
     );

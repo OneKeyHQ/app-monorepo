@@ -368,6 +368,23 @@ it('keeps the recipient among the rows and our sending pool under Show more', ()
   expect(result.container.textContent).not.toContain(OWN_UA);
 });
 
+it('writes a dash for an amount not read yet, on the new page as today’s page does', () => {
+  mockAccountAddresses = { publicAddress: OWN_T, privateAddress: OWN_UA };
+  const recipient = `u1${'z'.repeat(90)}`;
+  setZcashEndpoints({ poolId: 4, own: true }, { address: recipient });
+  const transfer = mockHistory.decodedTx.actions[0].assetTransfer;
+  if (!transfer) throw new OneKeyLocalError('missing transfer fixture');
+  transfer.sends[0].amount = '';
+  mockTxDetails = {
+    sends: [shieldedOutput(4, { isOwn: true })],
+    receives: [shieldedOutput(4, { address: recipient, to: recipient })],
+  };
+  const result = render(<HistoryDetails />);
+  expect(result.getByTestId('history-details-more')).toBeTruthy();
+  expect(result.getByText('— ZEC')).toBeTruthy();
+  expect(result.container.textContent).not.toContain('NaN');
+});
+
 it('keeps a hidden sender among the rows and our receiving pool under Show more', () => {
   receiveRow({ shielded: true }, { poolId: 4, own: true });
   mockTxDetails = { receives: [shieldedOutput(4, { isOwn: true })] };

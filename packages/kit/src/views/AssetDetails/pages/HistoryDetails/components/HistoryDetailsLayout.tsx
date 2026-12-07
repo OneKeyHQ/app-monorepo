@@ -81,7 +81,7 @@ function LongValueText({ value }: { value: string }) {
 }
 
 // One line of what moved: an amount (an NFT's name in place of a symbol) with its fiat value under it, an approval in
-// words, or the "+N assets" that stand for the rest.
+// words, or the "+N assets" that stand for the rest. An amount not read is empty.
 export type IHistoryDetailsHeroRow =
   | {
       kind: 'transfer';
@@ -298,7 +298,14 @@ function HistoryHeroRow({
             <SizableText size={isSingle ? '$heading2xl' : heroStep.size}>
               {row.text}
             </SizableText>
-          ) : (
+          ) : null}
+          {/* An amount not read: a dash in its place, as today's page writes it; a long one, so it doesn't read as a minus. */}
+          {row.kind === 'transfer' && !row.amount ? (
+            <SizableText size={heroStep.size} color="$textSubdued">
+              {`— ${row.symbol}`}
+            </SizableText>
+          ) : null}
+          {row.kind === 'transfer' && row.amount ? (
             // The sign is the confirm page's hero sign: a true minus, not a hyphen. Its zeros are written out, as the fee's
             // are.
             <SizableText
@@ -334,7 +341,7 @@ function HistoryHeroRow({
                 </>
               ) : null}
             </SizableText>
-          )}
+          ) : null}
         </YStack>
         {row.kind === 'transfer' && row.fiatValue && isWorthBelow ? (
           <NumberSizeableTextWrapper
