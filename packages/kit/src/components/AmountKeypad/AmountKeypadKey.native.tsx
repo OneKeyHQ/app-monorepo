@@ -14,7 +14,8 @@ import { Icon, SizableText, Stack, useTheme } from '@onekeyhq/components';
 
 import {
   AMOUNT_KEYPAD_CLEAR_DELAY_MS,
-  AMOUNT_KEYPAD_KEY_HEIGHT,
+  getAmountKeypadDigitSize,
+  getAmountKeypadRowHeight,
 } from './AmountKeypadKey.types';
 
 import type { IAmountKeypadKeyProps } from './AmountKeypadKey.types';
@@ -111,10 +112,7 @@ export const AmountKeypadKey = memo(function AmountKeypadKey({
     face = <View style={[styles.dot, { backgroundColor: theme.text.val }]} />;
   } else {
     face = (
-      <SizableText
-        size={size === 'compact' ? '$headingXl' : '$heading2xl'}
-        fontWeight="500"
-      >
+      <SizableText size={getAmountKeypadDigitSize(size)} fontWeight="500">
         {value === '.' ? separator : value}
       </SizableText>
     );
@@ -124,7 +122,7 @@ export const AmountKeypadKey = memo(function AmountKeypadKey({
     <GestureDetector gesture={gesture}>
       <Animated.View
         testID={`amount-keypad-key-${value === '.' ? 'decimal' : value}`}
-        style={[styles.key, { height: AMOUNT_KEYPAD_KEY_HEIGHT[size] }]}
+        style={[styles.key, { height: getAmountKeypadRowHeight(size) }]}
         accessible
         // A keyboard key, so VoiceOver's touch typing works on it
         accessibilityRole="keyboardkey"

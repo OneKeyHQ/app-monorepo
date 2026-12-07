@@ -49,7 +49,7 @@ import {
   AmountRejectShake,
   applyAmountKey,
   parseAmountText,
-  useAmountKeypadSize,
+  useAmountKeypadFit,
 } from '@onekeyhq/kit/src/components/AmountKeypad';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
@@ -122,6 +122,8 @@ const HEADLESS_BUY_BUTTON_STYLES: Record<
 
 // Quick amounts, in the review button's place while the amount is empty
 const PRESET_AMOUNTS = [50, 100, 200];
+// The room the amount keeps above the keypad before the keys get shorter
+const KEYPAD_MIN_AMOUNT_ROOM = 220;
 
 // Two-state screen: the amount block (big fiat figure + ≈crypto estimate)
 // persists across both states, centered in the space the lower half leaves;
@@ -229,7 +231,9 @@ function HeadlessBuyPage() {
     },
     [handleAmountChange, handleAmountReject],
   );
-  const keypadSize = useAmountKeypadSize();
+  const { keypadSize, onAmountAreaLayout } = useAmountKeypadFit({
+    minAmountRoom: KEYPAD_MIN_AMOUNT_ROOM,
+  });
 
   const amount = Number(amountText) || 0;
 
@@ -1027,7 +1031,11 @@ function HeadlessBuyPage() {
               goes through shadow-tree updates and can perturb the SIBLING
               block below mid-transition (the bottom button jolted). The
               inner wrapper alone is what makes the centered amount glide. */}
-          <Stack flex={1} jc="center">
+          <Stack
+            flex={1}
+            jc="center"
+            onLayout={mode === 'input' ? onAmountAreaLayout : undefined}
+          >
             <Animated.View layout={heroLayout}>
               {/* Separate from the layout-animated wrapper above: the press
                   scale must not fight the hero's glide. */}

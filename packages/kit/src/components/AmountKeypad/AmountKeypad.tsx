@@ -8,7 +8,7 @@ import {
 } from 'react';
 
 import { useIntl } from 'react-intl';
-import { AccessibilityInfo, useWindowDimensions } from 'react-native';
+import { AccessibilityInfo } from 'react-native';
 
 import {
   Haptics,
@@ -20,10 +20,14 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { AmountKeypadKey } from './AmountKeypadKey';
-import { AMOUNT_KEYPAD_KEY_HEIGHT } from './AmountKeypadKey.types';
+import {
+  AMOUNT_KEYPAD_KEY_HEIGHT,
+  getAmountKeypadRowHeight,
+} from './AmountKeypadKey.types';
 import {
   AMOUNT_KEYPAD_ROWS,
   applyAmountKey,
+  fitAmountKeypadRowHeight,
   getAppDecimalSeparator,
 } from './amountKeypadRules';
 
@@ -32,16 +36,46 @@ import type {
   IAmountKeypadSize,
 } from './AmountKeypadKey.types';
 import type { IAmountKeypadKey } from './amountKeypadRules';
+import type { LayoutChangeEvent } from 'react-native';
 
-// Phones shorter than this (an iPhone SE: 667pt, or 568pt with Display Zoom)
-// get the compact keys, which leave the amount above them 64pt more room
-const COMPACT_KEYPAD_MAX_WINDOW_HEIGHT = 700;
-
-// The key size for a page that keeps the keypad up under its amount: compact
-// on short phones, so the same phone gets the same keys on every such page
-export function useAmountKeypadSize(): IAmountKeypadSize {
-  const { height } = useWindowDimensions();
-  return height < COMPACT_KEYPAD_MAX_WINDOW_HEIGHT ? 'compact' : 'default';
+// Fits the keypad to the page's room: full 64pt rows while the amount area
+// (measured through onAmountAreaLayout) keeps minAmountRoom, shorter rows
+// down to 48pt as the page runs out of room, so the amount is never pushed
+// out. The room is the area's own height, not what's in it, so the keys
+// don't move while the amount is typed.
+export function useAmountKeypadFit({
+  minAmountRoom,
+}: {
+  minAmountRoom: number;
+}) {
+  const [rowHeight, setRowHeight] = useState<number>(
+    AMOUNT_KEYPAD_KEY_HEIGHT.default,
+  );
+  // The rows the measured layout was drawn with
+  const drawnRowHeight = useRef(rowHeight);
+  drawnRowHeight.current = rowHeight;
+  const roomAtFullHeight = useRef<number | undefined>(undefined);
+  const refit = useCallback(() => {
+    if (roomAtFullHeight.current === undefined) return;
+    setRowHeight(
+      fitAmountKeypadRowHeight({
+        roomAtFullHeight: roomAtFullHeight.current,
+        minRoom: minAmountRoom,
+      }),
+    );
+  }, [minAmountRoom]);
+  const onAmountAreaLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      roomAtFullHeight.current =
+        event.nativeEvent.layout.height -
+        AMOUNT_KEYPAD_ROWS.length *
+          (AMOUNT_KEYPAD_KEY_HEIGHT.default - drawnRowHeight.current);
+      refit();
+    },
+    [refit],
+  );
+  useEffect(refit, [refit]);
+  return { keypadSize: rowHeight as IAmountKeypadSize, onAmountAreaLayout };
 }
 
 export type IAmountKeypadProps = {
@@ -178,7 +212,7 @@ function BasicAmountKeypad({
                 <YStack
                   key={key}
                   flex={1}
-                  height={AMOUNT_KEYPAD_KEY_HEIGHT[size]}
+                  height={getAmountKeypadRowHeight(size)}
                 />
               );
             }

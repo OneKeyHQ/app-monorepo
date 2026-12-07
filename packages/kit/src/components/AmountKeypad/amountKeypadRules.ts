@@ -3,6 +3,8 @@ import BigNumber from 'bignumber.js';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 import { LOCALE_SEPARATORS } from '@onekeyhq/shared/src/utils/numberUtils';
 
+import { AMOUNT_KEYPAD_KEY_HEIGHT } from './AmountKeypadKey.types';
+
 export type IAmountKeypadKey =
   | '0'
   | '1'
@@ -104,4 +106,23 @@ export function parseAmountText(
     return amount.toFixed(maxDecimals, BigNumber.ROUND_FLOOR);
   }
   return amount.toFixed();
+}
+
+// The tallest key rows (64pt down to 48pt) that still leave the amount area
+// minRoom, given the room it would have with 64pt rows. Whole points, so a
+// page settles after one layout pass.
+export function fitAmountKeypadRowHeight({
+  roomAtFullHeight,
+  minRoom,
+}: {
+  roomAtFullHeight: number;
+  minRoom: number;
+}): number {
+  const full = AMOUNT_KEYPAD_KEY_HEIGHT.default;
+  const shortfall = minRoom - roomAtFullHeight;
+  if (shortfall <= 0) return full;
+  return Math.max(
+    AMOUNT_KEYPAD_KEY_HEIGHT.compact,
+    full - Math.ceil(shortfall / AMOUNT_KEYPAD_ROWS.length),
+  );
 }

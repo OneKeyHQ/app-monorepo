@@ -1,5 +1,6 @@
 import {
   applyAmountKey,
+  fitAmountKeypadRowHeight,
   isAmountKeypadKey,
   parseAmountText,
 } from './amountKeypadRules';
@@ -104,5 +105,33 @@ describe('parseAmountText', () => {
 
   it("falls back to the app language's separator", () => {
     expect(parseAmountText('2.5')).toBe('2.5');
+  });
+});
+
+describe('fitAmountKeypadRowHeight', () => {
+  it('keeps full rows while the amount has its room', () => {
+    expect(
+      fitAmountKeypadRowHeight({ roomAtFullHeight: 310, minRoom: 240 }),
+    ).toBe(64);
+    expect(
+      fitAmountKeypadRowHeight({ roomAtFullHeight: 240, minRoom: 240 }),
+    ).toBe(64);
+  });
+
+  it('shortens the rows just enough to give the amount its room', () => {
+    // 30pt short: 8pt off each of the four rows
+    expect(
+      fitAmountKeypadRowHeight({ roomAtFullHeight: 310, minRoom: 340 }),
+    ).toBe(56);
+    // An iPhone SE's send page
+    expect(
+      fitAmountKeypadRowHeight({ roomAtFullHeight: 179, minRoom: 240 }),
+    ).toBe(48);
+  });
+
+  it('never goes below the compact rows', () => {
+    expect(
+      fitAmountKeypadRowHeight({ roomAtFullHeight: 80, minRoom: 240 }),
+    ).toBe(48);
   });
 });

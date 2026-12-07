@@ -2,7 +2,10 @@ import { memo } from 'react';
 
 import { Icon, SizableText, Stack } from '@onekeyhq/components';
 
-import { AMOUNT_KEYPAD_KEY_HEIGHT } from './AmountKeypadKey.types';
+import {
+  getAmountKeypadDigitSize,
+  getAmountKeypadRowHeight,
+} from './AmountKeypadKey.types';
 
 import type { IAmountKeypadKeyProps } from './AmountKeypadKey.types';
 
@@ -21,7 +24,7 @@ export const AmountKeypadKey = memo(function AmountKeypadKey({
     <Stack
       testID={`amount-keypad-key-${value === '.' ? 'decimal' : value}`}
       flex={1}
-      height={AMOUNT_KEYPAD_KEY_HEIGHT[size]}
+      height={getAmountKeypadRowHeight(size)}
       p="$1"
       borderRadius="$full"
       disabled={disabled}
@@ -37,10 +40,7 @@ export const AmountKeypadKey = memo(function AmountKeypadKey({
           {value === 'backspace' ? (
             <Icon name="ChevronLeftOutline" size="$6" color="$text" />
           ) : (
-            <SizableText
-              size={size === 'compact' ? '$headingXl' : '$heading2xl'}
-              fontWeight="500"
-            >
+            <SizableText size={getAmountKeypadDigitSize(size)} fontWeight="500">
               {value === '.' ? separator : value}
             </SizableText>
           )}
