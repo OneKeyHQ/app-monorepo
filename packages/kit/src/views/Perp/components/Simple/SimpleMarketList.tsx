@@ -14,16 +14,11 @@ import {
   useTheme,
 } from '@onekeyhq/components';
 import { useAppPagerController } from '@onekeyhq/kit/src/components/AppPager/useAppPagerController';
+import { NativePerpsMarketList } from '@onekeyhq/kit/src/components/NativePerpsMarketList';
+import type { IPerpsMarketRowItem } from '@onekeyhq/kit/src/components/NativePerpsMarketList/marketNativeListRows';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 import { useSimpleMarketAssetCtxs } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
-import { useRefreshWatchListV2OnFocus } from '@onekeyhq/kit/src/views/Market/components/watchListHooksV2';
-import type { IPerpsMarketRowItem } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketNativeList/marketNativeListRows';
-import { NativePerpsMarketList } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketNativeList/MobileMarketNativeLists';
-import { MarketWatchListProviderMirrorV2 } from '@onekeyhq/kit/src/views/Market/MarketWatchListProviderMirrorV2';
-import {
-  EJotaiContextStoreNames,
-  perpsFavoritesOrderPersistAtom,
-} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { perpsFavoritesOrderPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   getDexIndexByAssetId,
@@ -41,6 +36,8 @@ import type {
   IPerpsUniverse,
 } from '@onekeyhq/shared/types/hyperliquid';
 
+import { useSimpleMarketFavorites } from './useSimpleMarketFavorites';
+
 import type { CollapsiblePagerViewOnPageScrollEvent } from 'react-native-pager-view';
 import type { SharedValue } from 'react-native-reanimated';
 
@@ -51,6 +48,7 @@ const AnimatedMarketPager =
 
 type IMarketCategory = { id: string; markets: IPerpsUniverse[] };
 type IMarketPageProps = {
+  favorites: ReturnType<typeof useSimpleMarketFavorites>;
   category: IMarketCategory;
   isSelected: boolean;
   swipeRevision?: number;
@@ -71,6 +69,7 @@ async function movePerpFavoriteToTop(coinName: string) {
 }
 
 const SimpleMarketPage = memo(function SimpleMarketPage({
+  favorites,
   category,
   isSelected,
   onOpen,
@@ -128,6 +127,7 @@ const SimpleMarketPage = memo(function SimpleMarketPage({
   );
   return (
     <NativePerpsMarketList
+      favorites={favorites}
       tokens={tokens}
       onMoveFavoriteToTop={
         category.id === 'favorites' ? movePerpFavoriteToTop : undefined
@@ -166,7 +166,7 @@ type ISimpleMarketListProps = {
   onRefresh: () => void;
 };
 
-function SimpleMarketPager({
+export function SimpleMarketList({
   overview,
   categories,
   selectedCategoryId,
@@ -179,7 +179,7 @@ function SimpleMarketPager({
   refreshing,
   onRefresh,
 }: ISimpleMarketListProps) {
-  useRefreshWatchListV2OnFocus(isHomeFocused);
+  const favorites = useSimpleMarketFavorites();
   const pagerRef = useRef<CollapsiblePagerView>(null);
   const [overviewHeight, setOverviewHeight] = useState<number | null>(null);
   const [categoriesHeight, setCategoriesHeight] = useState<number | null>(null);
@@ -322,6 +322,7 @@ function SimpleMarketPager({
       {categories.map((category, index) => (
         <View key={category.id} collapsable={false} style={LIST_STYLE}>
           <SimpleMarketPage
+            favorites={favorites}
             category={category}
             isSelected={isHomeFocused && category.id === controller.focusedName}
             swipeRevision={
@@ -338,15 +339,5 @@ function SimpleMarketPager({
         </View>
       ))}
     </AnimatedMarketPager>
-  );
-}
-
-export function SimpleMarketList(props: ISimpleMarketListProps) {
-  return (
-    <MarketWatchListProviderMirrorV2
-      storeName={EJotaiContextStoreNames.marketWatchListV2}
-    >
-      <SimpleMarketPager {...props} />
-    </MarketWatchListProviderMirrorV2>
   );
 }

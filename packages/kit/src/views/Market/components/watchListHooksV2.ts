@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -20,16 +20,6 @@ function reportWatchListFailure(promise: Promise<unknown>, message: string) {
   void promise.catch(() => {
     Toast.error({ title: message });
   });
-}
-
-export function useRefreshWatchListV2OnFocus(isFocused: boolean) {
-  const actions = useWatchListV2Actions();
-
-  useEffect(() => {
-    if (isFocused) {
-      void actions.current.refreshWatchListV2();
-    }
-  }, [actions, isFocused]);
 }
 
 export const useWatchListV2Action = () => {

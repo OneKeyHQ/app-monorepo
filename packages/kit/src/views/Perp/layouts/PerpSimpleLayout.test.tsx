@@ -5,7 +5,7 @@ import type { ComponentProps, PropsWithChildren, ReactNode } from 'react';
 
 import { act, fireEvent, render, within } from '@testing-library/react';
 
-import type { NativePerpsMarketList } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketNativeList/MobileMarketNativeLists';
+import type { NativePerpsMarketList } from '@onekeyhq/kit/src/components/NativePerpsMarketList';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
@@ -186,6 +186,7 @@ const mocks = {
     ],
   },
   '@onekeyhq/kit-bg/src/states/jotai/atoms': {
+    usePerpTokenFavoritesPersistAtom: () => [{ favorites: [] }],
     useSettingsValuePersistAtom: () => [{ hideValue }],
     usePerpsActiveAccountAtom: () => [accountA],
     usePerpsAccountLoadingInfoAtom: () => [{ selectAccountLoading: false }],
@@ -256,41 +257,32 @@ const mocks = {
     useEvent: () => undefined,
   },
   '@onekeyhq/kit/src/hooks/useThemeVariant': { useThemeVariant: () => 'light' },
-  '@onekeyhq/kit/src/views/Market/components/watchListHooksV2': {
-    useRefreshWatchListV2OnFocus: () => {},
-  },
-  '@onekeyhq/kit/src/views/Market/MarketWatchListProviderMirrorV2': {
-    MarketWatchListProviderMirrorV2: ({ children }: PropsWithChildren) => (
-      <>{children}</>
+  '@onekeyhq/kit/src/components/NativePerpsMarketList': {
+    NativePerpsMarketList: ({
+      tokens,
+      listEmpty,
+      onOpen,
+      onRefresh,
+    }: ComponentProps<typeof NativePerpsMarketList>) => (
+      <>
+        <Box testID="pull" onPress={onRefresh} />
+        {tokens.length
+          ? tokens.map((token) => (
+              <Box
+                key={token.name}
+                testID={token.testID}
+                onPress={() => onOpen(token.name)}
+              >
+                <span>{token.displayName}</span>
+                <span>{token.markPrice ?? '--'}</span>
+                <span>{token.volume24h ?? '--'}</span>
+                <span>{token.change24hPercent ?? '--'}</span>
+              </Box>
+            ))
+          : listEmpty}
+      </>
     ),
   },
-  '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketNativeList/MobileMarketNativeLists':
-    {
-      NativePerpsMarketList: ({
-        tokens,
-        listEmpty,
-        onOpen,
-        onRefresh,
-      }: ComponentProps<typeof NativePerpsMarketList>) => (
-        <>
-          <Box testID="pull" onPress={onRefresh} />
-          {tokens.length
-            ? tokens.map((token) => (
-                <Box
-                  key={token.name}
-                  testID={token.testID}
-                  onPress={() => onOpen(token.name)}
-                >
-                  <span>{token.displayName}</span>
-                  <span>{token.markPrice ?? '--'}</span>
-                  <span>{token.volume24h ?? '--'}</span>
-                  <span>{token.change24hPercent ?? '--'}</span>
-                </Box>
-              ))
-            : listEmpty}
-        </>
-      ),
-    },
   '../components/Simple/SimpleNetworkAlert': { SimpleNetworkAlert: Empty },
   '../components/Simple/SimplePositionCard': {
     SimplePositionSummary: ({ onPress }: { onPress: () => void }) => (
