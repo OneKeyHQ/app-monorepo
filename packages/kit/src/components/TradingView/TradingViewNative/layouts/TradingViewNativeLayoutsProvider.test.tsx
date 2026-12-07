@@ -33,6 +33,7 @@ import {
 } from './layoutModel';
 import {
   TRADING_VIEW_NATIVE_DRAWINGS_KEY_PREFIX,
+  markTradingViewNativeLayoutLegacyDefaultNamesMigrated,
   readTradingViewNativeLayoutSnapshot,
   setTradingViewNativeLayoutPolicy,
   writeTradingViewNativeLayoutSnapshot,
@@ -1234,7 +1235,38 @@ describe('TradingViewNativeLayoutsProvider', () => {
     expect(layoutsState().layouts[1].name).toBe(defaultName);
   });
 
-  it('clears a default name an older build stored, once', async () => {
+  it('stores the suggested name of a copy without the default word', async () => {
+    renderProvider();
+    await waitForSave(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID);
+    // The mocked app language names the default layout by its message id.
+    const defaultName = getController().defaultLayoutName;
+    await act(async () => {
+      await getController().copyLayout(`${defaultName} (2)`);
+    });
+    expect(getController().activeLayout.name).toBe('{default} (2)');
+    expect(getController().getLayoutName(getController().activeLayout)).toBe(
+      `${defaultName} (2)`,
+    );
+    await act(async () => {
+      await getController().createLayout(`${defaultName} (3)`);
+    });
+    expect(getController().activeLayout.name).toBe('{default} (3)');
+
+    // A name the user changed is stored as typed.
+    await act(async () => {
+      await getController().copyLayout(`${defaultName} (3) b`);
+    });
+    expect(getController().activeLayout.name).toBe(`${defaultName} (3) b`);
+    await act(async () => {
+      await getController().renameLayout(
+        getController().activeLayout.id,
+        `${defaultName} (4)`,
+      );
+    });
+    expect(getController().activeLayout.name).toBe('{default} (4)');
+  });
+
+  it('migrates default names an older build stored, once', async () => {
     const withDefaultNamed = (name: string) => ({
       ...createTradingViewNativeLayouts(),
       layouts: [
@@ -1244,39 +1276,79 @@ describe('TradingViewNativeLayoutsProvider', () => {
           createdAt: 0,
           updatedAt: 0,
         },
-        { id: 'copy', name: 'Default (2)', createdAt: 1, updatedAt: 1 },
+        { id: 'copy', name: `${name} (2)`, createdAt: 1, updatedAt: 1 },
+        { id: 'swing', name: 'Swing', createdAt: 2, updatedAt: 2 },
       ],
     });
-    await mockStores.layouts.set(withDefaultNamed('Default'));
+    await mockStores.layouts.set(withDefaultNamed('默认'));
     const first = renderProvider();
     await waitFor(() =>
       expect(mockSaveLayoutChanges).toHaveBeenCalledWith('perps', {
-        layouts: [
-          {
-            layout: expect.objectContaining({
-              id: TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
-            }),
-            fields: ['name'],
-          },
-        ],
+        layouts: [TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID, 'copy'].map((id) => ({
+          layout: expect.objectContaining({ id }),
+          fields: ['name'],
+        })),
       }),
     );
     expect(layoutsState().layouts.map(({ name }) => name)).toEqual([
       undefined,
-      'Default (2)',
+      '{default} (2)',
+      'Swing',
     ]);
-    expect(getController().getLayoutName(getController().activeLayout)).toBe(
-      getController().defaultLayoutName,
-    );
+    const { defaultLayoutName } = getController();
+    expect(layoutsState().layouts.map(getController().getLayoutName)).toEqual([
+      defaultLayoutName,
+      `${defaultLayoutName} (2)`,
+      'Swing',
+    ]);
     await waitForSave(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID);
     first.unmount();
 
-    // A default name of another language typed since is the user's.
+    // Default names of another language typed since are the user's.
     await act(async () => {
       await mockStores.layouts.set(withDefaultNamed('Standard'));
     });
     renderProvider();
     await changeAndWaitForSave(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID);
+    expect(layoutsState().layouts.map(({ name }) => name)).toEqual([
+      'Standard',
+      'Standard (2)',
+      'Swing',
+    ]);
+  });
+
+  it('migrates no name once another page migrated them in its turn', async () => {
+    const requestLock = installLocks();
+    // Another tab migrates in its turn, while this page waits for one.
+    let endOtherTurn: () => void = () => undefined;
+    const otherTurn = requestLock(
+      'other tab',
+      () =>
+        new Promise<void>((resolve) => {
+          endOtherTurn = resolve;
+        }),
+    );
+    renderProvider();
+    await waitFor(() => expect(controller).not.toBeNull());
+    // Since then the user named the default layout, with a word that reads
+    // like a default name an older build stored.
+    await act(async () => {
+      await markTradingViewNativeLayoutLegacyDefaultNamesMigrated('perps');
+      await mockStores.layouts.set({
+        ...createTradingViewNativeLayouts(),
+        layouts: [
+          {
+            id: TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
+            name: 'Standard',
+            createdAt: 0,
+            updatedAt: 0,
+          },
+        ],
+      });
+      endOtherTurn();
+      await otherTurn;
+    });
+    await waitForSave(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID);
     expect(layoutsState().layouts[0].name).toBe('Standard');
   });
 

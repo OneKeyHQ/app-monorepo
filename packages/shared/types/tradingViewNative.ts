@@ -393,7 +393,10 @@ export type ITradingViewNativeLayoutNamespace = 'market' | 'perps';
 /** What the layout list shows of a layout without loading its state. */
 export type ITradingViewNativeLayoutSummary = {
   id: string;
-  /** Unset for the default layout, which the list names in the app language. */
+  /**
+   * Unset for the default layout, which the list names in the app language;
+   * `{default} (n)` for a layout named after it with a copy number.
+   */
   name?: string;
   createdAt: number;
   /** When the layout was last saved. */

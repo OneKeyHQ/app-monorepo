@@ -303,6 +303,13 @@ under separate owners:
     starts from the default chart with the symbol on screen; a copy takes the
     chart as it is, drawings and the symbol on screen included, and its
     original goes back to what it saved last.
+  - A layout that has the default name follows the app language. The default
+    layout stores no name, also after a rename to its default name, and the
+    default name with a copy number, as a copy is suggested one, is stored
+    without the word (`{default} (n)`) and shown with the app language's.
+    Every other name is stored as typed. Default names older builds stored as
+    shown are converted once per namespace, in a turn; two copies numbered
+    alike in two languages then get numbers of their own.
   - A page's symbol becomes the open layout's once the page switches symbols
     while the layout is open, opens it on its symbol, or copies it. Until then
     the layout keeps the symbol saved last, also by another page since: on a

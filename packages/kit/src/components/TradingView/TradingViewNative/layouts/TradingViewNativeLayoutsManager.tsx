@@ -37,14 +37,13 @@ import {
 import {
   addTradingViewNativeLayout,
   canDeleteTradingViewNativeLayout,
-  clearTradingViewNativeLayoutLegacyDefaultName,
   deleteTradingViewNativeLayout,
   getActiveTradingViewNativeLayout,
   getTradingViewNativeLayoutList,
   getTradingViewNativeLayoutName,
   getTradingViewNativeLayoutStoredName,
   getTradingViewNativeLayoutsChanges,
-  normalizeTradingViewNativeLayoutName,
+  migrateTradingViewNativeLayoutLegacyDefaultNames,
   normalizeTradingViewNativeLayouts,
   openTradingViewNativeLayout,
   updateTradingViewNativeLayout,
@@ -63,8 +62,8 @@ import {
   hasTradingViewNativeLayoutDrawingChanges,
   isTradingViewNativeLayoutDrawingKey,
   isTradingViewNativeLayoutIndicatorPaneKey,
-  isTradingViewNativeLayoutLegacyDefaultNameCleared,
-  markTradingViewNativeLayoutLegacyDefaultNameCleared,
+  isTradingViewNativeLayoutLegacyDefaultNamesMigrated,
+  markTradingViewNativeLayoutLegacyDefaultNamesMigrated,
   readTradingViewNativeLayoutIndicatorPanes,
   readTradingViewNativeLayoutSnapshot,
   writeTradingViewNativeLayoutIndicatorPanes,
@@ -751,7 +750,11 @@ function TradingViewNativeLayoutsManagerView({
           await updateLayouts((state) =>
             addTradingViewNativeLayout(state, {
               id,
-              name: normalizeTradingViewNativeLayoutName(name),
+              name: getTradingViewNativeLayoutStoredName({
+                defaultName: defaultLayoutName,
+                id,
+                name,
+              }),
               createdAt: now,
               updatedAt: now,
               ...summary,
@@ -760,7 +763,14 @@ function TradingViewNativeLayoutsManagerView({
           return applyLayout(id, snapshot, now);
         },
       ),
-    [applyLayout, getSummary, namespace, switchLayout, updateLayouts],
+    [
+      applyLayout,
+      defaultLayoutName,
+      getSummary,
+      namespace,
+      switchLayout,
+      updateLayouts,
+    ],
   );
 
   const copyLayout = useCallback(
@@ -801,7 +811,11 @@ function TradingViewNativeLayoutsManagerView({
               const next = openTradingViewNativeLayout(
                 addTradingViewNativeLayout(current, {
                   id,
-                  name: normalizeTradingViewNativeLayoutName(name),
+                  name: getTradingViewNativeLayoutStoredName({
+                    defaultName: defaultLayoutName,
+                    id,
+                    name,
+                  }),
                   createdAt: now,
                   updatedAt: now,
                   ...summary,
@@ -826,6 +840,7 @@ function TradingViewNativeLayoutsManagerView({
       }),
     [
       captureSnapshot,
+      defaultLayoutName,
       getSummary,
       hasUnsavedChanges,
       namespace,
@@ -881,19 +896,24 @@ function TradingViewNativeLayoutsManagerView({
     [defaultLayoutName, runExclusive, updateLayouts],
   );
 
-  // Once per namespace: older builds stored the default layout's name.
+  // Once per namespace: older builds stored default names as shown. In a
+  // turn, so from the names as stored, and asked again there whether it is
+  // done: a page that waited for another one's turn has nothing left to do,
+  // and stores no name over one given since.
   useEffect(() => {
+    const isMigrated = () =>
+      isTradingViewNativeLayoutLegacyDefaultNamesMigrated(namespace);
     void runExclusive(async () => {
-      if (await isTradingViewNativeLayoutLegacyDefaultNameCleared(namespace)) {
-        return;
-      }
-      const { layouts: shown } = latest.current;
-      if (clearTradingViewNativeLayoutLegacyDefaultName(shown) !== shown) {
-        await updateLayouts(clearTradingViewNativeLayoutLegacyDefaultName);
-      }
-      await markTradingViewNativeLayoutLegacyDefaultNameCleared(namespace);
+      if (await isMigrated()) return;
+      await takeTurn(async (state) => {
+        if (await isMigrated()) return;
+        if (migrateTradingViewNativeLayoutLegacyDefaultNames(state) !== state) {
+          await updateLayouts(migrateTradingViewNativeLayoutLegacyDefaultNames);
+        }
+        await markTradingViewNativeLayoutLegacyDefaultNamesMigrated(namespace);
+      });
     }).catch(() => undefined);
-  }, [namespace, runExclusive, updateLayouts]);
+  }, [namespace, runExclusive, takeTurn, updateLayouts]);
 
   const deleteLayout = useCallback(
     (id: string) =>
