@@ -132,6 +132,52 @@ describe('useSubsidyIdentity', () => {
 });
 
 describe('useDesktopSubsidyHistory', () => {
+  it('follows advancing cursors across empty batches, pausing automatic requests after three', async () => {
+    for (const nextCursor of ['a', 'b', 'c']) {
+      mockFetchSubsidyHistory.mockResolvedValueOnce(
+        historyResponse({ items: [], nextCursor, complete: false }),
+      );
+    }
+    mockFetchSubsidyHistory.mockResolvedValueOnce(historyResponse());
+    const { result } = renderHook(() => useDesktopSubsidyHistory('user-a'));
+    for (const cursor of ['a', 'b', 'c']) {
+      await waitFor(() => expect(result.current.data?.nextCursor).toBe(cursor));
+      expect(result.current.data?.hasMore).toBe(true);
+      expect(result.current.needsManualLoad).toBe(cursor === 'c');
+      act(() => result.current.loadMore());
+    }
+    await waitFor(() =>
+      expect(result.current.data?.items[0].id).toBe(tronRecord.id),
+    );
+    expect(result.current.needsManualLoad).toBe(false);
+    expect(
+      mockFetchSubsidyHistory.mock.calls.slice(1).map(([request]) => request),
+    ).toEqual(
+      ['a', 'b', 'c'].map((cursor) => ({
+        onekeyUserId: 'user-a',
+        limit: 50,
+        cursor,
+      })),
+    );
+  });
+
+  it('keeps a new cursor after a duplicate-only batch and stops on a repeated cursor', async () => {
+    for (const nextCursor of ['a', 'b', 'b']) {
+      mockFetchSubsidyHistory.mockResolvedValueOnce(
+        historyResponse({ nextCursor }),
+      );
+    }
+    const { result } = renderHook(() => useDesktopSubsidyHistory('user-a'));
+    for (const cursor of ['a', 'b']) {
+      await waitFor(() => expect(result.current.data?.nextCursor).toBe(cursor));
+      expect(result.current.data?.hasMore).toBe(true);
+      act(() => result.current.loadMore());
+    }
+    await waitFor(() => expect(result.current.data?.hasMore).toBe(false));
+    expect(result.current.data?.items).toHaveLength(1);
+    expect(result.current.data?.isPartial).toBe(true);
+  });
+
   it('extends the buffer on demand and retries a failed continuation without losing records', async () => {
     mockFetchSubsidyHistory.mockResolvedValueOnce(
       historyResponse({ nextCursor: 'next', total: 2 }),
@@ -243,6 +289,23 @@ describe('useSubsidyRecentHistory', () => {
       [{ networkId: 'evm--1', address }],
       [{ networkId: 'evm--8453', address }],
     ]);
+  });
+
+  it('shows the shortened address when multiple wallets match', async () => {
+    const address = '0x1234567890abcdef1234567890abcdef12345678';
+    mockFetchSubsidyHistory.mockResolvedValueOnce(
+      historyResponse({ items: [{ ...tronRecord, address }] }),
+    );
+    mockGetAccountNameFromAddress.mockResolvedValueOnce([
+      { walletName: 'HD', accountName: 'Savings' },
+      { walletName: 'Imported', accountName: 'Account 1' },
+    ]);
+    const { result } = renderHook(() => useSubsidyRecentHistory('user-a'));
+    await waitFor(() =>
+      expect(result.current.data?.items[0].accountLabel).toBe(
+        '0x123456...345678',
+      ),
+    );
   });
 
   it('keeps a record when its local display metadata cannot be loaded', async () => {

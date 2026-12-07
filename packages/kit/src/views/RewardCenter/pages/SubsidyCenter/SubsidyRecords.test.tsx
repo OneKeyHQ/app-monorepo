@@ -22,6 +22,7 @@ const mockUseSubsidyHistoryPage: jest.Mock<
   []
 > = jest.fn();
 
+const mockLoadMore = jest.fn();
 let mockPanelHeight = 400;
 let mockLocale = 'en';
 jest.mock('react-intl', () => ({
@@ -30,6 +31,7 @@ jest.mock('react-intl', () => ({
   }),
 }));
 beforeEach(() => {
+  mockLoadMore.mockClear();
   mockPanelHeight = 400;
   mockLocale = 'en';
 });
@@ -123,7 +125,12 @@ jest.mock('@onekeyhq/kit/src/components/NetworkAvatar', () => ({
 jest.mock('./useSubsidyRecords', () => ({
   useDesktopSubsidyHistory: () => {
     const query = mockUseSubsidyHistoryPage();
-    return { ...query, restart: query.reload, loadMore: jest.fn() };
+    return {
+      ...query,
+      restart: query.reload,
+      loadMore: mockLoadMore,
+      needsManualLoad: false,
+    };
   },
   useSubsidyHistoryPage: () => mockUseSubsidyHistoryPage(),
   useSubsidyRecordsRefresh: () => undefined,
@@ -332,6 +339,14 @@ describe('SubsidyRecentRecords', () => {
 });
 
 describe('SubsidyRecordsPaged', () => {
+  it('requests the next cursor when the first desktop batch is empty', () => {
+    mockUseSubsidyHistoryPage.mockReturnValue(
+      historyQuery({ items: [], hasMore: true, nextCursor: 'a' }),
+    );
+    render(<SubsidyRecordsPaged identity="user-a" compact />);
+    expect(mockLoadMore).toHaveBeenCalledTimes(1);
+  });
+
   it('fits all five desktop records without a pager or scrolling, then repaginates on resize', () => {
     const items = [7, 7, 7, 6, 6].map((day, index) => ({
       ...record,

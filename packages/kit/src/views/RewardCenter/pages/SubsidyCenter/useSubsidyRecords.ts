@@ -389,7 +389,7 @@ async function getSubsidyRecordRows(
       const matches = await backgroundApiProxy.serviceAccount
         .getAccountNameFromAddress({ networkId, address })
         .catch(() => undefined);
-      const account = matches?.[0];
+      const account = matches?.length === 1 ? matches[0] : undefined;
       if (!account?.accountName)
         return accountUtils.shortenAddress({ address });
       return [account.walletName, account.accountName]
@@ -505,7 +505,7 @@ export function useSubsidyHistoryPage(
 // The desktop panel packs local pages by height. Continue from the server
 // cursor only when the user reaches the end of the buffered records.
 export function useDesktopSubsidyHistory(identity: string | undefined) {
-  type IBuffer = ISubsidyHistoryView & { batch: number };
+  type IBuffer = ISubsidyHistoryView & { batch: number; emptyBatches: number };
   const appendFrom = useRef<{ identity: string; data: IBuffer } | undefined>(
     undefined,
   );
@@ -529,13 +529,15 @@ export function useDesktopSubsidyHistory(identity: string | undefined) {
       const items = previous
         ? uniqBy([...previous.items, ...next.items], 'id')
         : next.items;
-      const stalled =
-        next.hasMore &&
-        (next.nextCursor === previous?.nextCursor ||
-          items.length === (previous?.items.length ?? 0));
+      const stalled = next.hasMore && next.nextCursor === previous?.nextCursor;
+      const emptyBatches =
+        items.length === (previous?.items.length ?? 0)
+          ? (previous?.emptyBatches ?? 0) + 1
+          : 0;
       return {
         ...next,
         batch,
+        emptyBatches,
         items,
         total: previous ? previous.total : next.total,
         isPartial: Boolean(previous?.isPartial || next.isPartial || stalled),
@@ -554,5 +556,8 @@ export function useDesktopSubsidyHistory(identity: string | undefined) {
     appendFrom.current = undefined;
     reload();
   }, [reload]);
-  return { ...query, loadMore, restart };
+  // After three consecutive empty or duplicate-only batches, continue at the
+  // saved cursor on demand instead of making unbounded background requests.
+  const needsManualLoad = Boolean(data?.hasMore && data.emptyBatches >= 3);
+  return { ...query, loadMore, restart, needsManualLoad };
 }

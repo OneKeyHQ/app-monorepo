@@ -524,7 +524,14 @@ function DesktopSubsidyRecords({ identity }: { identity: string | undefined }) {
   const [height, setHeight] = useState(0);
   const [page, setPage] = useState(1);
   const query = useDesktopSubsidyHistory(identity);
-  const { data, loadMore, restart, isFetching, isRefreshError } = query;
+  const {
+    data,
+    loadMore,
+    restart,
+    isFetching,
+    isRefreshError,
+    needsManualLoad,
+  } = query;
   const issue = getSubsidyRecordsIssue(query);
   const pages = useMemo(() => {
     if (!data || height <= 0) return [];
@@ -545,7 +552,8 @@ function DesktopSubsidyRecords({ identity }: { identity: string | undefined }) {
   useEffect(() => {
     if (
       height > 0 &&
-      current === pages.length &&
+      current >= pages.length &&
+      !needsManualLoad &&
       data?.hasMore &&
       !isFetching &&
       !isRefreshError
@@ -559,6 +567,7 @@ function DesktopSubsidyRecords({ identity }: { identity: string | undefined }) {
     isFetching,
     isRefreshError,
     loadMore,
+    needsManualLoad,
     pages.length,
   ]);
 
@@ -568,18 +577,28 @@ function DesktopSubsidyRecords({ identity }: { identity: string | undefined }) {
   }, []);
   // Retry a failed continuation at its cursor. A partial result can include
   // earlier batches, so retry it from the beginning.
-  const retry = isRefreshError ? query.reload : reset;
+  const retryPartial = needsManualLoad ? loadMore : reset;
+  const retry = isRefreshError ? query.reload : retryPartial;
   const visible =
     data && height > 0
-      ? { ...data, items: pages[current - 1] ?? [] }
+      ? {
+          ...data,
+          items: pages[current - 1] ?? [],
+          isPartial: data.isPartial || needsManualLoad,
+        }
       : undefined;
   let pager;
   if (data?.hasMore) {
     pager = (
       <SubsidyPrevNext
         page={current}
-        hasNext={current < pages.length}
-        onChange={setPage}
+        hasNext={current < pages.length || (needsManualLoad && !isFetching)}
+        onChange={(nextPage) => {
+          if (nextPage > pages.length && nextPage > current) {
+            loadMore();
+          }
+          setPage(pages.length ? nextPage : 1);
+        }}
       />
     );
   } else if (pages.length > 1) {
@@ -598,7 +617,19 @@ function DesktopSubsidyRecords({ identity }: { identity: string | undefined }) {
       <YStack flex={1} minHeight={0} onLayout={handleLayout} gap={pagerGap}>
         <YStack flex={1} minHeight={0}>
           <SubsidyPageContent
-            query={{ ...query, data: visible, reload: retry }}
+            query={{
+              ...query,
+              data: visible,
+              isLoading:
+                query.isLoading ||
+                Boolean(
+                  data?.hasMore &&
+                  !data.items.length &&
+                  !needsManualLoad &&
+                  !isRefreshError,
+                ),
+              reload: retry,
+            }}
             compact
           />
         </YStack>
