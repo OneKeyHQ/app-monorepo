@@ -1,39 +1,24 @@
-import type { INotificationPushSettings } from '../../types/notification';
+import { ENotificationSwitchId } from '../../types/notification';
 
-export const MARKET_UPDATE_TOPIC_KEYS = [
-  'marketUpdatesPerpsEnabled',
-  'marketUpdatesTradeEnabled',
-  'marketUpdatesDefiEnabled',
-  'marketUpdatesMarketEnabled',
-] as const satisfies readonly (keyof INotificationPushSettings)[];
+import type {
+  INotificationPushSettings,
+  INotificationSettingsV2,
+  INotificationSettingsV2Patch,
+  INotificationSwitches,
+} from '../../types/notification';
 
-export type IMarketUpdateTopicKey = (typeof MARKET_UPDATE_TOPIC_KEYS)[number];
+// ---- v1 (/notification/v1/config/*) ----
 
-// The fields that replace dailyUpdateEnabled on servers with split marketing.
-export const SPLIT_MARKETING_KEYS = [
-  'marketUpdatesEnabled',
-  ...MARKET_UPDATE_TOPIC_KEYS,
-  'campaignsEnabled',
-] as const satisfies readonly (keyof INotificationPushSettings)[];
-
-// Every field added by the category redesign. Servers return all of them or
-// none, so one check tells which page layout to show.
-export const NOTIFICATION_CATEGORY_V2_KEYS = [
-  ...SPLIT_MARKETING_KEYS,
-  'serviceNotificationEnabled',
-] as const satisfies readonly (keyof INotificationPushSettings)[];
-
-// Category switches written by the settings page. `maxAccount` and
-// `supportedNetworks` are returned for an unregistered client too, so they do
-// not mean the server holds a config yet.
-const NOTIFICATION_TOGGLE_KEYS = [
+// Category switches of the v1 config. `maxAccount` and `supportedNetworks`
+// are returned for an unregistered client too, so they do not mean the server
+// holds a config yet.
+const LEGACY_TOGGLE_KEYS = [
   'pushEnabled',
   'accountActivityPushEnabled',
   'priceAlertsEnabled',
   'perpsEnabled',
   'announcementEnabled',
   'dailyUpdateEnabled',
-  ...NOTIFICATION_CATEGORY_V2_KEYS,
 ] as const satisfies readonly (keyof INotificationPushSettings)[];
 
 export const NOTIFICATION_SETTINGS_DEFAULTS = {
@@ -50,73 +35,8 @@ export function hasNotificationToggleSettings(
 ): boolean {
   return Boolean(
     settings &&
-    NOTIFICATION_TOGGLE_KEYS.some((key) => typeof settings[key] === 'boolean'),
+    LEGACY_TOGGLE_KEYS.some((key) => typeof settings[key] === 'boolean'),
   );
-}
-
-// Servers with the redesigned categories return every new field as a resolved
-// boolean. Anything less keeps the page on the current categories.
-export function isNotificationCategoryV2Supported(
-  settings: INotificationPushSettings | undefined,
-) {
-  return NOTIFICATION_CATEGORY_V2_KEYS.every(
-    (key) => typeof settings?.[key] === 'boolean',
-  );
-}
-
-export type IMarketingState = {
-  marketUpdates: boolean;
-  topics: Record<IMarketUpdateTopicKey, boolean>;
-  campaigns: boolean;
-};
-
-export function getMarketingState(
-  settings: INotificationPushSettings,
-): IMarketingState {
-  const legacy = !!settings.dailyUpdateEnabled;
-  const topics = Object.fromEntries(
-    MARKET_UPDATE_TOPIC_KEYS.map((key) => [key, settings[key] ?? legacy]),
-  ) as Record<IMarketUpdateTopicKey, boolean>;
-  return {
-    marketUpdates: settings.marketUpdatesEnabled ?? legacy,
-    topics,
-    campaigns: settings.campaignsEnabled ?? legacy,
-  };
-}
-
-// True when any marketing push can still reach the user.
-export function isAnyMarketingDelivered(state: IMarketingState) {
-  return (
-    state.campaigns ||
-    (state.marketUpdates && Object.values(state.topics).some(Boolean))
-  );
-}
-
-// Writes every split field plus the derived legacy switch, so clients that
-// only know dailyUpdateEnabled still see whether marketing reaches the user.
-export function buildMarketingUpdate(
-  settings: INotificationPushSettings,
-  change: Partial<
-    Pick<INotificationPushSettings, (typeof SPLIT_MARKETING_KEYS)[number]>
-  >,
-): INotificationPushSettings {
-  const current = getMarketingState(settings);
-  const next: IMarketingState = {
-    marketUpdates: change.marketUpdatesEnabled ?? current.marketUpdates,
-    campaigns: change.campaignsEnabled ?? current.campaigns,
-    topics: Object.fromEntries(
-      MARKET_UPDATE_TOPIC_KEYS.map((key) => [
-        key,
-        change[key] ?? current.topics[key],
-      ]),
-    ) as Record<IMarketUpdateTopicKey, boolean>,
-  };
-  return {
-    marketUpdatesEnabled: next.marketUpdates,
-    ...next.topics,
-    campaignsEnabled: next.campaigns,
-    dailyUpdateEnabled: isAnyMarketingDelivered(next),
-  };
 }
 
 export function buildNextNotificationSettings(
@@ -127,4 +47,107 @@ export function buildNextNotificationSettings(
     ? settings
     : { ...settings, ...NOTIFICATION_SETTINGS_DEFAULTS };
   return { ...base, ...partSettings };
+}
+
+// ---- v2 (/notification/v2/settings) ----
+
+export const NOTIFICATION_SWITCH_IDS = Object.values(ENotificationSwitchId);
+
+// A switch the server has not returned yet counts as on, so a newly added
+// category starts enabled.
+export function isNotificationSwitchOn(
+  switches: INotificationSwitches,
+  id: ENotificationSwitchId,
+) {
+  return switches[id] ?? true;
+}
+
+export function applyNotificationSettingsV2Patch(
+  settings: INotificationSettingsV2,
+  patch: INotificationSettingsV2Patch,
+): INotificationSettingsV2 {
+  return {
+    ...settings,
+    pushEnabled: patch.pushEnabled ?? settings.pushEnabled,
+    switches: { ...settings.switches, ...patch.switches },
+  };
+}
+
+export function mergeNotificationSettingsV2Patch(
+  a: INotificationSettingsV2Patch | undefined,
+  b: INotificationSettingsV2Patch,
+): INotificationSettingsV2Patch {
+  return {
+    ...a,
+    ...b,
+    switches: { ...a?.switches, ...b.switches },
+  };
+}
+
+// ---- v1 compatibility layer kept by the server for older clients ----
+
+// Which v2 switches each v1 field used to cover. A v1 write changes all of
+// them, so an older client can still turn off what its own page shows.
+const LEGACY_FIELD_SWITCHES: Partial<
+  Record<keyof INotificationPushSettings, ENotificationSwitchId[]>
+> = {
+  accountActivityPushEnabled: [
+    ENotificationSwitchId.walletActivity,
+    ENotificationSwitchId.referral,
+    ENotificationSwitchId.service,
+  ],
+  perpsEnabled: [ENotificationSwitchId.perps],
+  priceAlertsEnabled: [ENotificationSwitchId.priceAlerts],
+  announcementEnabled: [ENotificationSwitchId.announcements],
+  dailyUpdateEnabled: [
+    ENotificationSwitchId.marketUpdates,
+    ENotificationSwitchId.campaigns,
+  ],
+};
+
+export function toLegacyNotificationSettings(
+  settings: INotificationSettingsV2,
+): INotificationPushSettings {
+  const on = (id: ENotificationSwitchId) =>
+    isNotificationSwitchOn(settings.switches, id);
+  return {
+    pushEnabled: settings.pushEnabled,
+    accountActivityPushEnabled: on(ENotificationSwitchId.walletActivity),
+    perpsEnabled: on(ENotificationSwitchId.perps),
+    priceAlertsEnabled: on(ENotificationSwitchId.priceAlerts),
+    announcementEnabled: on(ENotificationSwitchId.announcements),
+    dailyUpdateEnabled:
+      on(ENotificationSwitchId.marketUpdates) ||
+      on(ENotificationSwitchId.campaigns),
+    maxAccount: settings.maxAccount,
+  };
+}
+
+// Older clients post the whole v1 object back, so only the fields whose value
+// differs from what they were shown are applied.
+export function applyLegacyNotificationSettingsWrite(
+  settings: INotificationSettingsV2,
+  legacy: INotificationPushSettings,
+): INotificationSettingsV2 {
+  const current = toLegacyNotificationSettings(settings);
+  const switches: INotificationSwitches = { ...settings.switches };
+  for (const [field, ids] of Object.entries(LEGACY_FIELD_SWITCHES) as [
+    keyof INotificationPushSettings,
+    ENotificationSwitchId[],
+  ][]) {
+    const value = legacy[field];
+    if (typeof value === 'boolean' && value !== current[field]) {
+      ids.forEach((id) => {
+        switches[id] = value;
+      });
+    }
+  }
+  return {
+    ...settings,
+    pushEnabled:
+      typeof legacy.pushEnabled === 'boolean'
+        ? legacy.pushEnabled
+        : settings.pushEnabled,
+    switches,
+  };
 }

@@ -17,6 +17,11 @@ import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
 import perfUtils from '@onekeyhq/shared/src/utils/debug/perfUtils';
 import extUtils from '@onekeyhq/shared/src/utils/extUtils';
+import {
+  applyLegacyNotificationSettingsWrite,
+  applyNotificationSettingsV2Patch,
+  toLegacyNotificationSettings,
+} from '@onekeyhq/shared/src/utils/notificationSettingsUtils';
 import notificationsUtils, {
   NOTIFICATION_ACCOUNT_ACTIVITY_DEFAULT_MAX_ACCOUNT_COUNT,
   getSupportConversationFromNotification,
@@ -45,6 +50,8 @@ import type {
   INotificationPushSyncAccount,
   INotificationRemoveParams,
   INotificationSetBadgeParams,
+  INotificationSettingsV2,
+  INotificationSettingsV2Patch,
   INotificationShowParams,
   INotificationShowResult,
 } from '@onekeyhq/shared/types/notification';
@@ -75,8 +82,9 @@ import {
 } from './notificationPermissionRecovery';
 import NotificationProvider from './NotificationProvider/NotificationProvider';
 import {
-  applyMockServerNotificationSettingsUpdate,
-  buildMockServerNotificationSettings,
+  applyMockLegacyNotificationSettingsUpdate,
+  buildMockLegacyNotificationSettings,
+  buildMockNotificationSettingsV2,
 } from './notificationSettingsMock';
 
 import type NotificationProviderBase from './NotificationProvider/NotificationProviderBase';
@@ -1783,10 +1791,8 @@ export default class ServiceNotification extends ServiceBase {
   );
 
   private mockServerSettings:
-    | {
-        mode: INotificationsMockServerConfig;
-        settings: INotificationPushSettings;
-      }
+    | { mode: 'legacy'; settings: INotificationPushSettings }
+    | { mode: 'v2'; settings: INotificationSettingsV2 }
     | undefined;
 
   private async getMockServerConfigMode(): Promise<
@@ -1799,14 +1805,32 @@ export default class ServiceNotification extends ServiceBase {
     return devSettings.enabled ? mockServerConfig : undefined;
   }
 
-  private getMockServerSettings(mode: INotificationsMockServerConfig) {
-    if (this.mockServerSettings?.mode !== mode) {
+  private getMockLegacySettings() {
+    if (this.mockServerSettings?.mode !== 'legacy') {
       this.mockServerSettings = {
-        mode,
-        settings: buildMockServerNotificationSettings(mode),
+        mode: 'legacy',
+        settings: buildMockLegacyNotificationSettings(),
       };
     }
     return this.mockServerSettings.settings;
+  }
+
+  private getMockSettingsV2() {
+    if (this.mockServerSettings?.mode !== 'v2') {
+      this.mockServerSettings = {
+        mode: 'v2',
+        settings: buildMockNotificationSettingsV2(),
+      };
+    }
+    return this.mockServerSettings.settings;
+  }
+
+  private async afterMockSettingsChanged() {
+    await this.clearServerSettingsCache();
+    await notificationsAtom.set((v) => ({
+      ...v,
+      lastSettingsUpdateTime: Date.now(),
+    }));
   }
 
   @backgroundMethod()
@@ -1816,17 +1840,45 @@ export default class ServiceNotification extends ServiceBase {
       ...v,
       mockServerConfig: mode,
     }));
-    await this.clearServerSettingsCache();
-    await notificationsAtom.set((v) => ({
-      ...v,
-      lastSettingsUpdateTime: Date.now(),
-    }));
+    await this.afterMockSettingsChanged();
+  }
+
+  // Undefined until the server ships /notification/v2/settings; the settings
+  // page then keeps the current v1 layout.
+  @backgroundMethod()
+  async fetchNotificationSettingsV2(): Promise<
+    INotificationSettingsV2 | undefined
+  > {
+    if ((await this.getMockServerConfigMode()) === 'v2') {
+      return cloneDeep(this.getMockSettingsV2());
+    }
+    return undefined;
+  }
+
+  @backgroundMethod()
+  @toastIfError()
+  async patchNotificationSettingsV2(
+    patch: INotificationSettingsV2Patch,
+  ): Promise<INotificationSettingsV2> {
+    if ((await this.getMockServerConfigMode()) !== 'v2') {
+      throw new OneKeyLocalError('Notification settings v2 is not available');
+    }
+    const settings = applyNotificationSettingsV2Patch(
+      this.getMockSettingsV2(),
+      patch,
+    );
+    this.mockServerSettings = { mode: 'v2', settings };
+    await this.afterMockSettingsChanged();
+    return cloneDeep(settings);
   }
 
   private async fetchServerNotificationSettingsWithoutToast() {
     const mockMode = await this.getMockServerConfigMode();
-    if (mockMode) {
-      return { ...this.getMockServerSettings(mockMode) };
+    if (mockMode === 'legacy') {
+      return { ...this.getMockLegacySettings() };
+    }
+    if (mockMode === 'v2') {
+      return toLegacyNotificationSettings(this.getMockSettingsV2());
     }
     const client = await this.getClient(EServiceEndpointEnum.Notification);
     const result = await client.post<
@@ -1853,19 +1905,24 @@ export default class ServiceNotification extends ServiceBase {
   @toastIfError()
   async updateServerNotificationSettings(params: INotificationPushSettings) {
     const mockMode = await this.getMockServerConfigMode();
-    if (mockMode) {
-      const settings = applyMockServerNotificationSettingsUpdate({
-        mode: mockMode,
-        current: this.getMockServerSettings(mockMode),
+    if (mockMode === 'legacy') {
+      const settings = applyMockLegacyNotificationSettingsUpdate({
+        current: this.getMockLegacySettings(),
         params,
       });
-      this.mockServerSettings = { mode: mockMode, settings };
-      await this.clearServerSettingsCache();
-      await notificationsAtom.set((v) => ({
-        ...v,
-        lastSettingsUpdateTime: Date.now(),
-      }));
+      this.mockServerSettings = { mode: 'legacy', settings };
+      await this.afterMockSettingsChanged();
       return { ...settings };
+    }
+    if (mockMode === 'v2') {
+      // An older client writing through the v1 compatibility layer.
+      const settings = applyLegacyNotificationSettingsWrite(
+        this.getMockSettingsV2(),
+        params,
+      );
+      this.mockServerSettings = { mode: 'v2', settings };
+      await this.afterMockSettingsChanged();
+      return toLegacyNotificationSettings(settings);
     }
     this.updateNotificationSettingsAbortController?.abort();
 

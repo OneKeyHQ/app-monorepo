@@ -42,7 +42,6 @@ export enum EModalSettingRoutes {
   SettingNotifications = 'SettingNotifications',
   SettingOfficialChannels = 'SettingOfficialChannels',
   SettingManageAccountActivity = 'SettingManageAccountActivity',
-  SettingNotificationsMarketUpdates = 'SettingNotificationsMarketUpdates',
   SettingAlignPrimaryAccount = 'SettingAlignPrimaryAccount',
   SettingFloatingIconModal = 'SettingFloatingIconModal',
   SettingPrivacy = 'SettingPrivacy',
@@ -141,7 +140,6 @@ export type IModalSettingParamList = {
   [EModalSettingRoutes.SettingNotifications]: undefined;
   [EModalSettingRoutes.SettingOfficialChannels]: undefined;
   [EModalSettingRoutes.SettingManageAccountActivity]: undefined;
-  [EModalSettingRoutes.SettingNotificationsMarketUpdates]: undefined;
   [EModalSettingRoutes.SettingAlignPrimaryAccount]: undefined;
   [EModalSettingRoutes.SettingFloatingIconModal]: undefined;
   [EModalSettingRoutes.SettingPrivacy]: undefined;

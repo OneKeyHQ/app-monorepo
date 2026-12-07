@@ -375,7 +375,7 @@ export async function getGatedFirmwareUpdateDevSetting<
   return fwDev[key];
 }
 
-export type INotificationsMockServerConfig = 'legacy' | 'split';
+export type INotificationsMockServerConfig = 'legacy' | 'v2';
 export type INotificationsDevSettings = {
   showMessagePushSource?: boolean;
   disabledWebSocket?: boolean;

@@ -4,25 +4,39 @@ import { debounce } from 'lodash';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { usePrimePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
-import { buildNextNotificationSettings } from '@onekeyhq/shared/src/utils/notificationSettingsUtils';
-import type { INotificationPushSettings } from '@onekeyhq/shared/types/notification';
+import {
+  applyNotificationSettingsV2Patch,
+  buildNextNotificationSettings,
+  mergeNotificationSettingsV2Patch,
+} from '@onekeyhq/shared/src/utils/notificationSettingsUtils';
+import type {
+  INotificationPushSettings,
+  INotificationSettingsV2,
+  INotificationSettingsV2Patch,
+} from '@onekeyhq/shared/types/notification';
+
+// v2 when the server has the category API, v1 otherwise.
+export type INotificationSettingsData =
+  | { kind: 'v2'; settings: INotificationSettingsV2 }
+  | { kind: 'legacy'; settings: INotificationPushSettings };
 
 type INotificationSettingsState = {
   identityKey: string | undefined;
-  settings: INotificationPushSettings | undefined;
+  data: INotificationSettingsData | undefined;
 };
 
-// One store shared by the notifications page and its sub pages, so both read
-// the same settings and go through one save queue. It outlives the pages, so a
-// reopened page renders the last settings at once and revalidates them.
+// One store for the notifications page. It outlives the page, so a reopened
+// page renders the last settings at once and revalidates them.
 let state: INotificationSettingsState = {
   identityKey: undefined,
-  settings: undefined,
+  data: undefined,
 };
 const listeners = new Set<() => void>();
-// Last config confirmed by the server, used to roll back a failed save.
-let confirmedSettings: INotificationPushSettings | undefined;
-let pendingSettings: INotificationPushSettings | undefined;
+// Last data confirmed by the server, used to roll back a failed save.
+let confirmedData: INotificationSettingsData | undefined;
+// v1 saves post the whole object; v2 saves send only what changed.
+let pendingLegacy: INotificationPushSettings | undefined;
+let pendingPatch: INotificationSettingsV2Patch | undefined;
 let isSaving = false;
 let mutationVersion = 0;
 
@@ -31,48 +45,65 @@ function setState(next: INotificationSettingsState) {
   listeners.forEach((listener) => listener());
 }
 
-function applyServerSettings(
+function hasPendingSave() {
+  return Boolean(pendingLegacy || pendingPatch);
+}
+
+function applyServerData(
   identityKey: string,
-  result: INotificationPushSettings | undefined | null,
+  data: INotificationSettingsData | undefined,
 ) {
   if (state.identityKey !== identityKey) {
     return;
   }
-  // A missing payload keeps what is shown; an explicit empty object is a
-  // loaded empty config.
-  if ((result === undefined || result === null) && state.settings) {
+  // A missing payload keeps what is shown.
+  if (!data && state.data) {
     return;
   }
-  const settings = result ?? {};
-  confirmedSettings = settings;
-  setState({ identityKey, settings });
+  const next = data ?? { kind: 'legacy' as const, settings: {} };
+  confirmedData = next;
+  setState({ identityKey, data: next });
 }
 
 async function saveSettings() {
   const { identityKey } = state;
-  if (!identityKey || isSaving || !pendingSettings) {
+  if (!identityKey || isSaving || !hasPendingSave()) {
     return;
   }
   isSaving = true;
-  const settingsToSave = pendingSettings;
-  pendingSettings = undefined;
+  const legacyToSave = pendingLegacy;
+  const patchToSave = pendingPatch;
+  pendingLegacy = undefined;
+  pendingPatch = undefined;
   try {
-    const updated =
-      await backgroundApiProxy.serviceNotification.updateServerNotificationSettings(
-        settingsToSave,
-      );
+    let updated: INotificationSettingsData | undefined;
+    if (patchToSave) {
+      updated = {
+        kind: 'v2',
+        settings:
+          await backgroundApiProxy.serviceNotification.patchNotificationSettingsV2(
+            patchToSave,
+          ),
+      };
+    } else if (legacyToSave) {
+      const result =
+        await backgroundApiProxy.serviceNotification.updateServerNotificationSettings(
+          legacyToSave,
+        );
+      updated = result ? { kind: 'legacy', settings: result } : undefined;
+    }
     isSaving = false;
-    if (pendingSettings) {
+    if (hasPendingSave()) {
       void saveSettings();
     } else {
-      applyServerSettings(identityKey, updated);
+      applyServerData(identityKey, updated);
     }
   } catch (e) {
     isSaving = false;
-    if (state.identityKey === identityKey && confirmedSettings) {
-      setState({ identityKey, settings: confirmedSettings });
+    if (state.identityKey === identityKey && confirmedData) {
+      setState({ identityKey, data: confirmedData });
     }
-    if (pendingSettings) {
+    if (hasPendingSave()) {
       void saveSettings();
     }
     throw e;
@@ -87,25 +118,38 @@ const scheduleSave = debounce(
   { leading: false, trailing: true },
 );
 
+async function fetchSettingsData(): Promise<
+  INotificationSettingsData | undefined
+> {
+  const v2 =
+    await backgroundApiProxy.serviceNotification.fetchNotificationSettingsV2();
+  if (v2) {
+    return { kind: 'v2', settings: v2 };
+  }
+  const legacy =
+    await backgroundApiProxy.serviceNotification.fetchServerNotificationSettings();
+  return legacy ? { kind: 'legacy', settings: legacy } : undefined;
+}
+
 async function reloadSettings(identityKey: string) {
   const requestVersion = mutationVersion;
-  const result =
-    await backgroundApiProxy.serviceNotification.fetchServerNotificationSettings();
+  const data = await fetchSettingsData();
   if (requestVersion !== mutationVersion) {
     return;
   }
-  applyServerSettings(identityKey, result);
+  applyServerData(identityKey, data);
 }
 
 function activateIdentity(identityKey: string | undefined) {
   if (state.identityKey !== identityKey) {
     // Unsaved edits belong to the previous identity; drop them.
     scheduleSave.cancel();
-    pendingSettings = undefined;
-    confirmedSettings = undefined;
+    pendingLegacy = undefined;
+    pendingPatch = undefined;
+    confirmedData = undefined;
     mutationVersion += 1;
-    setState({ identityKey, settings: undefined });
-  } else if (pendingSettings || isSaving) {
+    setState({ identityKey, data: undefined });
+  } else if (hasPendingSave() || isSaving) {
     return;
   }
   if (identityKey) {
@@ -113,15 +157,32 @@ function activateIdentity(identityKey: string | undefined) {
   }
 }
 
-function updateSettings(partSettings: INotificationPushSettings) {
-  const { identityKey, settings } = state;
-  if (!identityKey || !settings) {
+function updateLegacySettings(partSettings: INotificationPushSettings) {
+  const { identityKey, data } = state;
+  if (!identityKey || data?.kind !== 'legacy') {
     return;
   }
   mutationVersion += 1;
-  const nextSettings = buildNextNotificationSettings(settings, partSettings);
-  pendingSettings = nextSettings;
-  setState({ identityKey, settings: nextSettings });
+  const settings = buildNextNotificationSettings(data.settings, partSettings);
+  pendingLegacy = settings;
+  setState({ identityKey, data: { kind: 'legacy', settings } });
+  scheduleSave();
+}
+
+function updateSettingsV2(patch: INotificationSettingsV2Patch) {
+  const { identityKey, data } = state;
+  if (!identityKey || data?.kind !== 'v2') {
+    return;
+  }
+  mutationVersion += 1;
+  pendingPatch = mergeNotificationSettingsV2Patch(pendingPatch, patch);
+  setState({
+    identityKey,
+    data: {
+      kind: 'v2',
+      settings: applyNotificationSettingsV2Patch(data.settings, patch),
+    },
+  });
   scheduleSave();
 }
 
@@ -129,7 +190,7 @@ function subscribe(listener: () => void) {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
-    // Save right away once the last notifications page closes.
+    // Save right away once the page closes.
     if (listeners.size === 0) {
       scheduleSave.flush();
     }
@@ -163,9 +224,10 @@ export function useNotificationPushSettings() {
   ]);
 
   return {
-    settings:
-      snapshot.identityKey === identityKey ? snapshot.settings : undefined,
-    updateSettings,
+    data: snapshot.identityKey === identityKey ? snapshot.data : undefined,
+    updateLegacySettings,
+    updateSettingsV2,
     isPrimeActive: !!primePersistAtom.primeSubscription?.isActive,
+    isOneKeyIdLoggedIn: !!primePersistAtom.isLoggedIn,
   };
 }

@@ -2,97 +2,59 @@ import { useMemo } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import type { IMarketUpdateTopicKey } from '@onekeyhq/shared/src/utils/notificationSettingsUtils';
-
-type ITopicCopy = { title: string; description: string };
-
 // Prototype copy for the regrouped notification settings. Not in Lokalise yet:
 // move each entry to onekey-i18n through the 1k-i18n workflow before shipping.
 const NOTIFICATION_SETTINGS_DRAFT_COPY = {
   en: {
     masterDesc: 'Turn off to stop all notifications from OneKey.',
-    accountActivityDesc:
-      'Transfers, trades, risky incoming funds, and referral payouts.',
-    chooseAccounts: 'Choose accounts',
-    chooseAccountsDesc: 'For account activity notifications.',
-    chooseAccountsPrimeHint:
-      'For account activity. Prime raises the limit to {primeCount}.',
-    chooseAccountsCount: '{enabled}/{max}',
+    alertsGroup: 'Alerts & updates',
+    walletActivity: 'Wallet activity',
+    walletActivityDesc: 'Transfers, trades, and risky incoming funds.',
+    notificationAccounts: 'Notification accounts',
+    notificationAccountsDesc: 'For wallet activity.',
+    notificationAccountsPrimeHint:
+      'For wallet activity. Prime raises the limit to {primeCount}.',
+    accountCount: '{enabled}/{max}',
     perpsDesc: 'Order fills and liquidations.',
+    referral: 'Referral rewards',
+    referralDesc: 'Pending, paid, and refunded referral rewards.',
+    service: 'Service updates',
+    serviceDesc: 'Support replies and export results.',
     priceAlertsDesc: 'Big moves in your starred tokens.',
-    serviceUpdates: 'Support and exports',
-    serviceUpdatesDesc: 'Support replies and transaction history exports.',
-    announcementsDesc: 'Security alerts, major updates, and maintenance.',
+    announcementsDesc: 'Security alerts, major updates, and downtime.',
     marketUpdates: 'Market updates',
-    marketUpdatesDesc: 'New perps and tokens, DeFi, and market trends.',
-    marketUpdatesAllOn: 'All on',
-    marketUpdatesSomeOn: '{count} on',
-    marketUpdatesOff: 'Off',
+    marketUpdatesDesc: 'New tokens, perps, DeFi, and market trends.',
     campaigns: 'Events and promotions',
     campaignsDesc:
       'Trading competitions, partner promotions, and member events.',
     marketingLegacy: 'Market updates and events',
     marketingLegacyDesc: 'New listings, market trends, and events.',
     previewDesc: '',
-    topics: {
-      marketUpdatesPerpsEnabled: {
-        title: 'Perps listings',
-        description: 'New and trending perpetual markets.',
-      },
-      marketUpdatesTradeEnabled: {
-        title: 'Tokens and networks',
-        description: 'New tokens, stock tokens, and networks.',
-      },
-      marketUpdatesDefiEnabled: {
-        title: 'DeFi',
-        description: 'Earn products and yield opportunities.',
-      },
-      marketUpdatesMarketEnabled: {
-        title: 'Market trends',
-        description: 'Market and sector moves.',
-      },
-    } satisfies Record<IMarketUpdateTopicKey, ITopicCopy>,
   },
   'zh-CN': {
     masterDesc: '关闭后不再收到 OneKey 的任何通知',
-    accountActivityDesc: '收发和交易、风险资金提醒和返佣到账',
-    chooseAccounts: '选择账户',
-    chooseAccountsDesc: '用于账户活动通知',
-    chooseAccountsPrimeHint: '用于账户活动，Prime 会员可增至 {primeCount} 个',
-    chooseAccountsCount: '{enabled}/{max}',
+    alertsGroup: '提醒和动态',
+    walletActivity: '钱包活动',
+    walletActivityDesc: '收发和交易、风险资金提醒',
+    notificationAccounts: '通知账户',
+    notificationAccountsDesc: '用于钱包活动',
+    notificationAccountsPrimeHint:
+      '用于钱包活动，Prime 会员可增至 {primeCount} 个',
+    accountCount: '{enabled}/{max}',
     perpsDesc: '订单成交和强平',
+    referral: '邀请返佣',
+    referralDesc: '返佣待发放、到账和退款',
+    service: '服务通知',
+    serviceDesc: '客服回复和导出结果',
     priceAlertsDesc: '收藏代币的大幅涨跌',
-    serviceUpdates: '客服和导出',
-    serviceUpdatesDesc: '客服回复和交易历史导出结果',
-    announcementsDesc: '安全警报、重要更新和服务维护',
+    announcementsDesc: '安全警报、重要更新和停机维护',
     marketUpdates: '市场动态',
-    marketUpdatesDesc: '合约和币种上新、DeFi 和大盘行情',
-    marketUpdatesAllOn: '全部开启',
-    marketUpdatesSomeOn: '已开启 {count} 项',
-    marketUpdatesOff: '已关闭',
+    marketUpdatesDesc: '新币、合约、DeFi 和市场热点',
     campaigns: '活动和优惠',
     campaignsDesc: '交易赛、合作推广和会员活动',
     marketingLegacy: '市场动态和活动',
     marketingLegacyDesc: '新标的上线、市场热点和活动',
     previewDesc: '及时收到账户动态、安全提醒等重要信息',
-    topics: {
-      marketUpdatesPerpsEnabled: {
-        title: '合约上新',
-        description: '新上线和热门的永续合约',
-      },
-      marketUpdatesTradeEnabled: {
-        title: '币种和网络',
-        description: '新代币、股票代币和新网络',
-      },
-      marketUpdatesDefiEnabled: {
-        title: 'DeFi',
-        description: '理财产品和收益机会',
-      },
-      marketUpdatesMarketEnabled: {
-        title: '大盘行情',
-        description: '大盘和板块走势',
-      },
-    } satisfies Record<IMarketUpdateTopicKey, ITopicCopy>,
   },
 } as const;
 

@@ -196,25 +196,40 @@ export type INotificationPushSettings = {
   priceAlertsEnabled?: boolean;
   perpsEnabled?: boolean;
   announcementEnabled?: boolean;
-  // Legacy marketing switch. Servers with split marketing keep it true while
-  // any marketing push can still reach the user, for older clients.
   dailyUpdateEnabled?: boolean;
-  // Split marketing; absent on servers without the split. A market update is
-  // sent only when marketUpdatesEnabled and its topic switch are both on.
-  marketUpdatesEnabled?: boolean;
-  marketUpdatesPerpsEnabled?: boolean;
-  marketUpdatesTradeEnabled?: boolean;
-  marketUpdatesDefiEnabled?: boolean;
-  marketUpdatesMarketEnabled?: boolean;
-  campaignsEnabled?: boolean;
-  // Support replies and transaction history exports; absent on older servers.
-  serviceNotificationEnabled?: boolean;
   maxAccount?: number;
   supportedNetworks?: {
     networkId: string;
     impl: string;
     chainId: string;
   }[];
+};
+// Category switches of the v2 settings API. Each push carries a category that
+// the server maps to exactly one of these; adding a switch adds a key here.
+export enum ENotificationSwitchId {
+  walletActivity = 'walletActivity',
+  perps = 'perps',
+  referral = 'referral',
+  service = 'service',
+  priceAlerts = 'priceAlerts',
+  announcements = 'announcements',
+  marketUpdates = 'marketUpdates',
+  campaigns = 'campaigns',
+}
+export type INotificationSwitches = Partial<
+  Record<ENotificationSwitchId, boolean>
+>;
+// GET /notification/v2/settings
+export type INotificationSettingsV2 = {
+  schemaVersion: number;
+  pushEnabled: boolean;
+  switches: INotificationSwitches;
+  maxAccount?: number;
+};
+// PATCH /notification/v2/settings: only the fields the user changed.
+export type INotificationSettingsV2Patch = {
+  pushEnabled?: boolean;
+  switches?: INotificationSwitches;
 };
 export type INotificationPushTopic =
   | {

@@ -164,11 +164,6 @@ const ManageAccountActivity = LazyLoadPage(
     import('@onekeyhq/kit/src/views/Setting/pages/Notifications/ManageAccountActivity'),
 );
 
-const NotificationMarketUpdatesSettings = LazyLoadPage(
-  () =>
-    import('@onekeyhq/kit/src/views/Setting/pages/Notifications/NotificationMarketUpdatesSettings'),
-);
-
 const AlignPrimaryAccountModal = LazyLoadPage(
   () => import('@onekeyhq/kit/src/views/Setting/pages/AlignPrimaryAccount'),
 );
@@ -375,10 +370,6 @@ export const BasicModalSettingStack: IModalFlowNavigatorConfig<
   {
     name: EModalSettingRoutes.SettingManageAccountActivity,
     component: ManageAccountActivity,
-  },
-  {
-    name: EModalSettingRoutes.SettingNotificationsMarketUpdates,
-    component: NotificationMarketUpdatesSettings,
   },
   {
     name: EModalSettingRoutes.SettingAlignPrimaryAccount,

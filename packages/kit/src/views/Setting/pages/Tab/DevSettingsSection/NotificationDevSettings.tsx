@@ -74,7 +74,7 @@ const permissionRecoveryScenarioOptions = [
 const mockServerConfigOptions = [
   { label: 'Real server', value: 'off' },
   { label: 'Mock: current server', value: 'legacy' },
-  { label: 'Mock: split marketing server', value: 'split' },
+  { label: 'Mock: v2 categories server', value: 'v2' },
 ];
 
 function NotificationMockServerConfigSelect() {
@@ -91,7 +91,7 @@ function NotificationMockServerConfigSelect() {
         value={devSetting.mockServerConfig ?? 'off'}
         onChange={(value) => {
           void backgroundApiProxy.serviceNotification.setMockServerConfig(
-            value === 'legacy' || value === 'split' ? value : undefined,
+            value === 'legacy' || value === 'v2' ? value : undefined,
           );
         }}
       />

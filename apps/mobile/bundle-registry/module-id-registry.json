@@ -27766,7 +27766,6 @@
     "packages/kit/src/views/Setting/pages/FloatingIcon/index.tsx": 15670,
     "packages/kit/src/views/Setting/pages/LocalSecretEnvelopeSelfTest/index.tsx": 19277,
     "packages/kit/src/views/Setting/pages/Notifications/ManageAccountActivity.tsx": 10451,
-    "packages/kit/src/views/Setting/pages/Notifications/NotificationMarketUpdatesSettings.tsx": 24127,
     "packages/kit/src/views/Setting/pages/Notifications/NotificationSettingRows.tsx": 12512,
     "packages/kit/src/views/Setting/pages/Notifications/NotificationsSettings.tsx": 21544,
     "packages/kit/src/views/Setting/pages/Notifications/notificationSettingsDraftCopy.ts": 13684,
