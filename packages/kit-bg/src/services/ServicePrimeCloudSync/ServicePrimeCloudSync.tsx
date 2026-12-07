@@ -2644,6 +2644,7 @@ class ServicePrimeCloudSync extends ServiceBase {
       });
     }
 
+    const acknowledgedIndexedAccountItems: IDBCloudSyncItem[] = [];
     if (qrWalletsMaterialized && syncCredential && activePwdHash) {
       try {
         const { items: allStoredItems } = await this.getAllLocalSyncItems();
@@ -2654,10 +2655,26 @@ class ServicePrimeCloudSync extends ServiceBase {
           if (
             stored.pwdHash !== activePwdHash ||
             stored.pendingPublicAccountDeletionAt ||
-            stored.localSceneUpdated ||
             !stored.data ||
             !stored.dataTime
           ) {
+            continue;
+          }
+          // Another same-xfp wallet may have already acknowledged an
+          // IndexedAccount name before this QR wallet materialized with a
+          // default "Account #1" row. Replay it so the new QR wallet inherits
+          // the cloud name.
+          if (
+            stored.localSceneUpdated &&
+            stored.dataType === EPrimeCloudSyncDataType.IndexedAccount &&
+            !stored.isDeleted &&
+            !queuedIndexedIds.has(stored.id)
+          ) {
+            queuedIndexedIds.add(stored.id);
+            acknowledgedIndexedAccountItems.push(stored);
+            continue;
+          }
+          if (stored.localSceneUpdated) {
             continue;
           }
           if (
@@ -2700,7 +2717,21 @@ class ServicePrimeCloudSync extends ServiceBase {
       ...hardwareReadScope,
     });
     assertCurrent();
-    if (accountsChanged || indexedAccountItems.length || qrWalletsChanged) {
+    if (acknowledgedIndexedAccountItems.length) {
+      await this.syncManagers.indexedAccount.syncToScene({
+        syncCredential,
+        items: acknowledgedIndexedAccountItems,
+        forceSync: true,
+        ...hardwareReadScope,
+      });
+      assertCurrent();
+    }
+    if (
+      accountsChanged ||
+      indexedAccountItems.length ||
+      acknowledgedIndexedAccountItems.length ||
+      qrWalletsChanged
+    ) {
       emitEventsStack.push(() => {
         appEventBus.emit(EAppEventBusNames.AccountUpdate, undefined);
       });

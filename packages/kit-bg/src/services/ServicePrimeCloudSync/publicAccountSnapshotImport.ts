@@ -22,6 +22,7 @@ import {
   getPublicAccountSnapshotId,
   getPublicAccountSnapshotTaprootDescriptor,
   getPublicAccountWalletMatchKey,
+  isLightningAccountImpl,
   normalizePublicAccountSnapshot,
   publicAccountSnapshotToAccount,
   publicAccountSyncIdentityEqual,
@@ -300,10 +301,14 @@ export async function importPublicAccountSnapshots({
           else result.rejected += 1;
           return;
         }
+        const snapshotId = getPublicAccountSnapshotId(snapshot);
+        if (isLightningAccountImpl(snapshot.account.impl)) {
+          result.skippedSnapshotIds.push(snapshotId);
+          return;
+        }
         const matches = walletsByIdentity.get(
           getPublicAccountWalletMatchKey(snapshot.wallet),
         );
-        const snapshotId = getPublicAccountSnapshotId(snapshot);
         if (!matches?.length) {
           result.skippedSnapshotIds.push(snapshotId);
           return;
