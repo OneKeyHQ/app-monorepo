@@ -247,6 +247,37 @@ it.each([
   },
 );
 
+// getWallets drops a non-backed-up HD wallet, so it is missing from the list
+// while other wallets on the device remain. Those must not open the list for
+// its account.
+it.each([
+  ['a watch-only wallet', [{ id: 'watching' }]],
+  ['a backed-up HD wallet', [{ id: 'hd-2' }]],
+  ['a QR wallet', [{ id: 'qr-device-1' }]],
+])(
+  'keeps a non-backed-up HD wallet out when the device also has %s',
+  async (_label, wallets) => {
+    openFor('hd-1', wallets);
+
+    expect(await screen.findByTestId('no-wallet')).toBeTruthy();
+    expect(screen.queryByTestId('approval-list')).toBeNull();
+    expect(mockFetchAccountApprovals).not.toHaveBeenCalled();
+  },
+);
+
+it('lists approvals for the opened wallet when other wallets exist too', async () => {
+  openFor('qr-device-1', [{ id: 'hd-2' }, { id: 'qr-device-1' }]);
+
+  await waitFor(() =>
+    expect(mockFetchAccountApprovals).toHaveBeenCalledWith(
+      expect.objectContaining({
+        accountId: `qr-device-1--m/44'/60'/0'/0/0`,
+      }),
+    ),
+  );
+  expect(screen.queryByTestId('no-wallet')).toBeNull();
+});
+
 it('asks for wallets without the un-backed-up HD ones', async () => {
   openFor('', []);
 

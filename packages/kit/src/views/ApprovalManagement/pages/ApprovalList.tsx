@@ -130,6 +130,11 @@ function ApprovalList() {
   const canQuerySingletonWallet =
     accountUtils.isWatchingWallet({ walletId }) ||
     accountUtils.isImportedWallet({ walletId });
+  // Eligibility belongs to the wallet this list was opened for: another wallet
+  // on the device must not let a non-backed-up HD wallet through.
+  const isCurrentWalletAvailable =
+    !!availableWallets?.some((w) => w.id === walletId) ||
+    canQuerySingletonWallet;
   const queryNetworkId = networkUtils.isAllNetwork({ networkId })
     ? networkId
     : searchNetworkId;
@@ -139,10 +144,7 @@ function ApprovalList() {
   const { run } = usePromiseResult(async () => {
     request.current += 1;
     const sequence = request.current;
-    if (
-      !queryNetworkId ||
-      (!availableWallets?.length && !canQuerySingletonWallet)
-    ) {
+    if (!queryNetworkId || !isCurrentWalletAvailable) {
       return;
     }
 
@@ -206,8 +208,7 @@ function ApprovalList() {
         });
     }
   }, [
-    availableWallets,
-    canQuerySingletonWallet,
+    isCurrentWalletAvailable,
     request,
     updateApprovalListState,
     accountId,
@@ -504,11 +505,7 @@ function ApprovalList() {
     );
   };
 
-  if (
-    availableWallets &&
-    availableWallets.length === 0 &&
-    !canQuerySingletonWallet
-  ) {
+  if (availableWallets && !isCurrentWalletAvailable) {
     return (
       <Page>
         <Page.Header
