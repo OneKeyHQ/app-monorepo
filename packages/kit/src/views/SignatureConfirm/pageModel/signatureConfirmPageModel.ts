@@ -503,6 +503,21 @@ function getCoinKey(asset: ISignatureConfirmPageAsset) {
   return undefined;
 }
 
+// Which asset a line moves, where the line says it exactly: a token by its network and address, an NFT by its item. A
+// line the app read itself (InternalAssets) names no asset, so it never stands for one it might be confused with.
+function getAssetIdentity(
+  asset: ISignatureConfirmPageAsset,
+  networkId: string,
+) {
+  if (asset.type === EParseTxComponentType.Token) {
+    return `token:${asset.networkId ?? networkId}:${asset.token.info.address.toLowerCase()}`;
+  }
+  if (asset.type === EParseTxComponentType.NFT) {
+    return `nft:${asset.networkId ?? networkId}:${asset.nft.collectionAddress.toLowerCase()}:${asset.nft.itemId}`;
+  }
+  return undefined;
+}
+
 function addCoinAmount(
   total: ISignatureConfirmPageAsset,
   asset: ISignatureConfirmPageAsset,
@@ -549,6 +564,28 @@ export function buildSignatureConfirmPageModel(
       component.type === EParseTxComponentType.Simulation &&
       component.assets.length > 0,
   );
+  // What the simulation shows leaving. A line the request itself names that leaves something else still leads beside
+  // it, so nothing signed away is out of sight; one it already shows isn't said twice.
+  const simulatedOutflows = new Set(
+    components.flatMap((component) =>
+      component.type === EParseTxComponentType.Simulation
+        ? component.assets.flatMap((asset) => {
+            const identity = getAssetIdentity(asset, input.networkId);
+            return identity &&
+              asset.transferDirection === ETransferDirection.Out
+              ? [identity]
+              : [];
+          })
+        : [],
+    ),
+  );
+  const isShownBySimulation = (asset: ISignatureConfirmPageAsset) => {
+    if (asset.transferDirection !== ETransferDirection.Out) {
+      return true;
+    }
+    const identity = getAssetIdentity(asset, input.networkId);
+    return Boolean(identity && simulatedOutflows.has(identity));
+  };
   const isBulkSend = parseType === 'batchTransfer';
   // A send the app read itself to more than one address (a UTXO send to several, which the server doesn't read) lists
   // every amount, then every address, each in its send's order. It reads as a bulk send: each amount by the address it
@@ -627,7 +664,7 @@ export function buildSignatureConfirmPageModel(
             pendingRecipientAsset = asset;
           } else if (isLocalMultiSend) {
             // Each joins its address below, and their total heads the page.
-          } else if (!hasSimulation) {
+          } else if (!hasSimulation || !isShownBySimulation(asset)) {
             hero.push({ kind: 'asset', asset });
           }
           // With a simulation, a swap's Pay and Receive lines repeat it.

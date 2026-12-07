@@ -1548,6 +1548,90 @@ describe('buildSignatureConfirmPageModel', () => {
   });
 });
 
+describe('buildSignatureConfirmPageModel · what leaves beside a simulation', () => {
+  const simulation =
+    fixtures
+      .find((item) => item.name === 'swap_self')
+      ?.reply.data?.display?.components.filter(
+        (component) => component.type === EParseTxComponentType.Simulation,
+      ) ?? [];
+  const sent = (
+    address: string,
+    symbol: string,
+    amountParsed: string,
+  ): IDisplayComponent => ({
+    type: EParseTxComponentType.Token,
+    label: 'Send',
+    token: {
+      info: {
+        address,
+        decimals: 18,
+        isNative: address === '',
+        logoURI: '',
+        name: symbol,
+        symbol,
+      },
+      balance: '0',
+      balanceParsed: '0',
+      fiatValue: '0',
+      price: 0,
+    },
+    amount: amountParsed,
+    amountParsed,
+    networkId: 'evm--42161',
+    showNetwork: false,
+    transferDirection: ETransferDirection.Out,
+  });
+  const heroOf = (components: IDisplayComponent[]) =>
+    summarize(
+      buildSignatureConfirmPageModel({
+        kind: 'transaction',
+        display: { title: 'Server title', components, alerts: [] },
+        parseType: 'unknown',
+        networkId: 'evm--42161',
+        accountAddress: OWN,
+        origin: 'https://app.example.org',
+        toAddress: CONTRACT,
+        hasTxData: true,
+      }),
+    ).hero;
+
+  it('doesn’t repeat what the simulation already shows leaving', () => {
+    expect(heroOf([...simulation, sent('', 'ETH', '0.0001')])).toEqual([
+      '−0.0001 ETH',
+      '+0.224065 USDC',
+    ]);
+  });
+
+  it('keeps what the request sends away that the simulation doesn’t show', () => {
+    expect(
+      heroOf([
+        ...simulation,
+        sent('0xdac17f958d2ee523a2206206994597c13d831ec7', 'USDT', '5'),
+      ]),
+    ).toEqual(['−0.0001 ETH', '+0.224065 USDC', '−5 USDT']);
+  });
+
+  it('keeps a line the app read itself, which names no asset to match', () => {
+    expect(
+      heroOf([
+        ...simulation,
+        {
+          type: EParseTxComponentType.InternalAssets,
+          label: 'Send',
+          name: 'Ether',
+          icon: '',
+          symbol: 'ETH',
+          amount: '1',
+          amountParsed: '1',
+          networkId: 'evm--42161',
+          transferDirection: ETransferDirection.Out,
+        },
+      ]),
+    ).toEqual(['−0.0001 ETH', '+0.224065 USDC', '−1 ETH']);
+  });
+});
+
 describe('combineSignatureConfirmPageModels', () => {
   const modelOf = (name: string) => {
     const fixture = fixtures.find((item) => item.name === name);
