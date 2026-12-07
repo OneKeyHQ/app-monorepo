@@ -22,6 +22,7 @@ import {
   type GestureResponderEvent,
   InputAccessoryView,
   type LayoutChangeEvent,
+  useWindowDimensions,
 } from 'react-native';
 import Animated, {
   LinearTransition,
@@ -258,6 +259,9 @@ const MOBILE_AMOUNT_BODY_GAP_TOKEN = '$5';
 // stack. In the regular stack the hidden hex-data `HeightTransition` still
 // renders a zero-height container, so this gap always sits above the card.
 const MOBILE_AMOUNT_BOTTOM_INFO_GAP_TOKEN = '$3';
+// Phones shorter than this (an iPhone SE: 667pt, or 568pt with Display Zoom)
+// get the compact keypad keys, which leaves the amount 64pt more room
+const COMPACT_KEYPAD_MAX_WINDOW_HEIGHT = 700;
 // Keeps the hint row's height with nothing in it
 const EMPTY_HINT_ROW = '\u200B';
 // The amount re-centering, timed like the buy page's
@@ -4958,6 +4962,9 @@ function SendAmountInputContainer({
     platformEnv.isNative && !media.gtMd && !isNFT && !isInvoiceAmountLocked,
   );
   isInAppKeypadRef.current = isInAppKeypad;
+  const { height: windowHeight } = useWindowDimensions();
+  const keypadSize =
+    windowHeight < COMPACT_KEYPAD_MAX_WINDOW_HEIGHT ? 'compact' : 'default';
   // Bumped to shake the amount when it refuses a key or a paste
   const [amountRejectTick, setAmountRejectTick] = useState(0);
   // Typed digits roll in and out (the Perps amount animation); amounts set
@@ -6684,6 +6691,12 @@ function SendAmountInputContainer({
     renderAmountFormContent
   );
 
+  // With the keypad the amount column keeps the amount's full height: on a
+  // page too short for it (an iPhone SE with Display Zoom, or a notice
+  // stacked under the amount) the body scrolls instead of clipping it
+  const amountColumnFlex = isInAppKeypad
+    ? { flexGrow: 1, flexShrink: 0 }
+    : { flex: 1 };
   let renderPageBody: ReactNode;
   // Private send keeps the regular body, so the
   // amount column is the same element and geometry in both modes
@@ -6754,7 +6767,7 @@ function SendAmountInputContainer({
                 keyboard flashes up then closes). Keyboard dismissal is handled
                 by `keyboardDismissMode="on-drag"` on the scroll view instead. */}
             <YStack
-              flex={1}
+              {...amountColumnFlex}
               justifyContent="center"
               gap={isMobilePrivateSendLayout ? '$3' : undefined}
             >
@@ -6851,6 +6864,7 @@ function SendAmountInputContainer({
         >
           <AmountKeypad
             testID="send-amount-keypad"
+            size={keypadSize}
             value={keypadAmountValue}
             onChange={handleKeypadAmountChange}
             maxDecimals={keypadMaxDecimals}
