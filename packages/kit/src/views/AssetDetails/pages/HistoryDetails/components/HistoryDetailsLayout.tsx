@@ -21,7 +21,7 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
-import type { ISizableTextProps } from '@onekeyhq/components';
+import type { IKeyOfIcons, ISizableTextProps } from '@onekeyhq/components';
 import type { TamaguiElement } from '@onekeyhq/components/src/shared/tamagui';
 import { fs } from '@onekeyhq/components/src/utils/scale';
 import NumberSizeableTextWrapper from '@onekeyhq/kit/src/components/NumberSizeableTextWrapper';
@@ -93,7 +93,9 @@ export type IHistoryDetailsHeroRow =
       fiatValue?: string;
     }
   | { kind: 'approval'; icon: string; text: string }
-  | { kind: 'overflow'; text: string; isNFT?: boolean };
+  | { kind: 'overflow'; text: string; isNFT?: boolean }
+  // What moved can't be read and the line says why, in words by a chip of its own (a private transfer's lock).
+  | { kind: 'note'; icon: IKeyOfIcons; text: string };
 
 export type IHistoryDetailsHero = { rows: IHistoryDetailsHeroRow[] };
 
@@ -220,7 +222,9 @@ function HistoryHeroRow({
   const heroStep = HERO_AMOUNT_STEPS[isSingle ? 'single' : 'several'][step];
   // A lone approval reads as words a size down, so it usually fits one line on a phone; it isn't stepped.
   const isFitted =
-    row.kind !== 'overflow' && !(isSingle && row.kind === 'approval');
+    row.kind !== 'overflow' &&
+    row.kind !== 'note' &&
+    !(isSingle && row.kind === 'approval');
   const amountRef = useRef<TamaguiElement>(null);
   // A line that carries its worth fits only whole, as the confirm page's: any wrap steps the amounts down, and past the
   // last step the worth takes its own line, close under the amount.
@@ -267,6 +271,29 @@ function HistoryHeroRow({
           <Icon name="DotHorOutline" size="$6" color="$iconSubdued" />
         </Stack>
         <SizableText size="$bodyLgMedium" color="$textSubdued">
+          {row.text}
+        </SizableText>
+      </XStack>
+    );
+  }
+  if (row.kind === 'note') {
+    // Alone it leads as a lone approval does: a token's size, its words a size down from an amount.
+    return (
+      <XStack gap="$3" alignItems="center">
+        <Stack
+          w={isSingle ? '$12' : '$10'}
+          h={isSingle ? '$12' : '$10'}
+          borderRadius="$full"
+          bg="$bgStrong"
+          justifyContent="center"
+          alignItems="center"
+        >
+          <Icon name={row.icon} size="$6" color="$iconSubdued" />
+        </Stack>
+        <SizableText
+          size={isSingle ? '$heading2xl' : '$bodyLgMedium'}
+          color="$textSubdued"
+        >
           {row.text}
         </SizableText>
       </XStack>

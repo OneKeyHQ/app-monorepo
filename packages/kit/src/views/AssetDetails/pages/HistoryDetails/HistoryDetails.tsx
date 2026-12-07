@@ -78,6 +78,7 @@ import {
   IMPL_LIGHTNING,
   IMPL_LIGHTNING_TESTNET,
   IMPL_SOL,
+  IMPL_STARKNET,
   IMPL_STELLAR,
   IMPL_TON,
   IMPL_TRON,
@@ -134,6 +135,7 @@ import {
 import { getHistoryTxMeta } from '../../utils';
 
 import { HistoryDetailsLayout } from './components/HistoryDetailsLayout';
+import { useStarknetPrivateHistoryTx } from './components/StarknetTxMeta';
 import { getTronResourceUsage } from './components/TronTxMeta';
 import { InfoItem, InfoItemGroup } from './components/TxDetailsInfoItem';
 import { TxKYTRiskCheck } from './components/TxKYTRiskCheck';
@@ -159,6 +161,7 @@ const NEW_LAYOUT_CHAIN_ROW_IMPLS = new Set<string>([
   IMPL_DNX,
   IMPL_LIGHTNING,
   IMPL_LIGHTNING_TESTNET,
+  IMPL_STARKNET,
 ]);
 
 function getTxStatusTextProps(
@@ -667,9 +670,29 @@ function HistoryDetails() {
   );
 
   const { txDetails, decodedOnChainTx, addressMap } = result || {};
-  const historyTx = refreshTransfer
+  const loadedHistoryTx = refreshTransfer
     ? (decodedOnChainTx ?? historyTxParam)
     : (historyTxParam ?? decodedOnChainTx);
+  const [devSettings] = useDevSettingsPersistAtom();
+  // A Starknet private transfer on the new page: what the wallet reads of it with the account's keys stands in for the
+  // actions the chain doesn't show, so its amount leads and its other side is a row (today's page lists them in a block
+  // of their own).
+  const starknetPrivateTx = useStarknetPrivateHistoryTx({
+    decodedTx: loadedHistoryTx?.decodedTx,
+    enabled: Boolean(
+      devSettings.enabled && devSettings.settings?.newConfirmLayout,
+    ),
+  });
+  const historyTx = useMemo(() => {
+    const readActions = starknetPrivateTx.tx?.decodedTx.actions;
+    if (!loadedHistoryTx || !readActions?.length) {
+      return loadedHistoryTx;
+    }
+    return {
+      ...loadedHistoryTx,
+      decodedTx: { ...loadedHistoryTx.decodedTx, actions: readActions },
+    };
+  }, [loadedHistoryTx, starknetPrivateTx.tx]);
 
   // Prefer the detail response's KYT block, falling back to the one carried from
   // the history list so the section renders before the detail request resolves.
@@ -1838,13 +1861,24 @@ function HistoryDetails() {
     ],
   );
 
-  // The new history detail (S8.1), behind the new confirm page's dev setting: one asset sent, received or approved, on a
-  // chain without detail rows of its own. Bitcoin's inputs and outputs, privacy chains, swaps and several assets keep
-  // today's page for now.
-  const [devSettings] = useDevSettingsPersistAtom();
+  // The new history detail (S8.1), behind the new confirm page's dev setting: what moved leads, every asset of it.
   const newLayoutHero = useMemo((): IHistoryDetailsHero | undefined => {
     if (!cappedAssetChange) {
       return undefined;
+    }
+    // A private transfer the wallet couldn't read: the chain doesn't show what moved, so the lead says it is private.
+    if (starknetPrivateTx.isPrivateTransfer && !starknetPrivateTx.tx) {
+      return {
+        rows: [
+          {
+            kind: 'note',
+            icon: 'LockOutline',
+            text: intl.formatMessage({
+              id: ETranslations.private_send_private_option,
+            }),
+          },
+        ],
+      };
     }
     const { visibleRows, approves, overflowCount, overflowIsNFT } =
       cappedAssetChange;
@@ -1901,14 +1935,21 @@ function HistoryDetails() {
     });
     // Nothing moved that could be read: the hero says so (result card 4, history 3.6).
     return { rows };
-  }, [cappedAssetChange, intl]);
+  }, [
+    cappedAssetChange,
+    intl,
+    starknetPrivateTx.isPrivateTransfer,
+    starknetPrivateTx.tx,
+  ]);
   const isNewLayoutSetting = Boolean(
     devSettings.enabled && devSettings.settings?.newConfirmLayout,
   );
   // With the new layout on, the page waits for its network and the chain's settings before it picks one, so a slow
   // phone never shows today's page first and then swaps it for the new one.
   const isLayoutUndecided =
-    isNewLayoutSetting && Boolean(historyTx) && (!network || !vaultSettings);
+    isNewLayoutSetting &&
+    Boolean(historyTx) &&
+    (!network || !vaultSettings || starknetPrivateTx.isResolving);
   const isNewLayout = Boolean(
     isNewLayoutSetting &&
     historyTx &&
