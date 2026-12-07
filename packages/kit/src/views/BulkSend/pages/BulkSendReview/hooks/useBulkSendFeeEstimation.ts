@@ -23,19 +23,22 @@ import {
   type IFeeInfoUnit,
   type IFeeSelectorItem,
   type IFeesInfoUnit,
-  type IGasEIP1559,
-  type IGasLegacy,
   type ISendSelectedFeeInfo,
 } from '@onekeyhq/shared/types/fee';
 import type { IToken } from '@onekeyhq/shared/types/token';
 
 import {
+  alignBulkSendFeeEntries,
+  applyBulkSendPerTxFeeInfo,
+  getBulkSendPerTxFeeInfo,
   getBulkSendSolanaAccountReserve,
   getBulkSendSolanaAtaRent,
   getBulkSendSolanaBalance,
+  isBulkSendReplayOnlyTx,
   normalizeGasEIP1559Presets,
 } from '../../../utils';
 
+import type { IBulkSendPerTxFeeInfo } from '../../../utils';
 import type { IBulkSendFeeState } from '../components/Context';
 
 type IUseBulkSendFeeEstimationParams = {
@@ -49,15 +52,21 @@ type IUseBulkSendFeeEstimationParams = {
   totalTokenAmount?: string;
   bulkSendMode?: EBulkSendMode;
   isSubmitting?: boolean;
+  // Txs an earlier attempt broadcast and a retry only finishes recording:
+  // they keep their fee entry, which is matched to the tx list by index, and
+  // add nothing to the fee a retry pays.
+  replayOnlyTxUuids?: string[];
 };
 
-type IPerTxGasInfo = { gas?: IGasLegacy[]; gasEIP1559?: IGasEIP1559[] };
+type IPerTxGasInfo = IBulkSendPerTxFeeInfo;
 
 // Fresh price presets with a tx's previously estimated gas limits
 function withCachedGasLimits(
   fresh: IPerTxGasInfo,
   cached: IPerTxGasInfo,
 ): IPerTxGasInfo {
+  // A TRON estimate has no price apart from the tx: it is kept as it is
+  if (cached.feeTron) return cached;
   return {
     gas: fresh.gas?.map((preset, index) => {
       const limits = cached.gas?.[index];
@@ -126,6 +135,7 @@ export function useBulkSendFeeEstimation({
   totalTokenAmount,
   bulkSendMode,
   isSubmitting = false,
+  replayOnlyTxUuids,
 }: IUseBulkSendFeeEstimationParams) {
   const intl = useIntl();
   const isEstimating = useRef(false);
@@ -141,6 +151,27 @@ export function useBulkSendFeeEstimation({
   >(undefined);
   const isFocused = useIsFocused();
   const shouldPollFeeRef = useRef(isFocused && !isSubmitting);
+  // The txs a retry may still send. A tx an earlier attempt broadcast is not
+  // simulated again: it spent the balance or allowance it was built on, so
+  // its estimate can fail, and that would block the txs that are left. It
+  // keeps the fee entry of its earlier estimate.
+  const txsToEstimate = useMemo(
+    () =>
+      replayOnlyTxUuids?.length
+        ? unsignedTxs.filter(
+            (unsignedTx) =>
+              !isBulkSendReplayOnlyTx({ unsignedTx, replayOnlyTxUuids }),
+          )
+        : unsignedTxs,
+    [unsignedTxs, replayOnlyTxUuids],
+  );
+  const feeStateRef = useRef(feeState);
+  feeStateRef.current = feeState;
+  // feeInfos are matched to the tx list by index: they describe the txs on
+  // the page only while both lists are the ones they were estimated for
+  const isFeeEstimateCurrent =
+    feeState.estimatedTxs === unsignedTxs &&
+    feeState.estimatedReplayOnlyTxUuids === replayOnlyTxUuids;
 
   // Get vault settings for polling interval
   const { result: vaultSettings } = usePromiseResult(
@@ -186,7 +217,54 @@ export function useBulkSendFeeEstimation({
           }));
         }
 
-        const isMultiTxs = unsignedTxs.length > 1;
+        // Fee entries of the txs a retry only records, from the estimate
+        // they were sent with. Throws when one is missing: the entries are
+        // matched to the tx list by index.
+        const alignFeeInfosToTxs = (payableFeeInfos: ISendSelectedFeeInfo[]) =>
+          alignBulkSendFeeEntries({
+            unsignedTxs,
+            replayOnlyTxUuids,
+            payableEntries: payableFeeInfos,
+            getReplayOnlyEntry: (unsignedTx) => {
+              const { estimatedTxs, feeInfos: earlierFeeInfos } =
+                feeStateRef.current;
+              const earlierIndex =
+                estimatedTxs?.findIndex((tx) => tx.uuid === unsignedTx.uuid) ??
+                -1;
+              const earlierFeeInfo = earlierFeeInfos[earlierIndex];
+              if (!earlierFeeInfo) {
+                throw new OneKeyInternalError('No fee info available');
+              }
+              return earlierFeeInfo;
+            },
+          });
+
+        // Only records are left to finish: nothing is sent, so nothing is
+        // estimated and no fee is added.
+        if (txsToEstimate.length === 0) {
+          const feeInfos = alignFeeInfosToTxs([]);
+          setFeeState((prev) => ({
+            ...prev,
+            feeStatus: ESendFeeStatus.Success,
+            errMessage: '',
+            isInitialized: true,
+            totalFeeNative: '0',
+            totalFeeFiat: '0',
+            feeInfos,
+            estimatedTxs: unsignedTxs,
+            estimatedReplayOnlyTxUuids: replayOnlyTxUuids,
+            perTxFeeInfos: undefined,
+            ataRentFeeNative: undefined,
+            insufficientSol: undefined,
+            solBalanceNeeded: undefined,
+            singleTxFeeNative: undefined,
+            singleTxFeeFiat: undefined,
+            txCountForFeeDisplay: undefined,
+          }));
+          return null;
+        }
+
+        const isMultiTxs = txsToEstimate.length > 1;
         const isManyToManyOrManyToOne =
           bulkSendMode && bulkSendMode !== EBulkSendMode.OneToMany;
         // OneToMany multi-tx sends price every tx separately
@@ -204,7 +282,7 @@ export function useBulkSendFeeEstimation({
           });
           if (vs?.supportBatchEstimateFee?.[networkId]) {
             try {
-              const encodedTxList = unsignedTxs.map((tx) => tx.encodedTx);
+              const encodedTxList = txsToEstimate.map((tx) => tx.encodedTx);
               const multiTxsFeeResult =
                 await backgroundApiProxy.serviceGas.batchEstimateFee({
                   accountId,
@@ -255,34 +333,38 @@ export function useBulkSendFeeEstimation({
             return { fee: r, estimateFeeParams: e };
           };
 
-          const first = await estimateTxFee(unsignedTxs[0]);
+          const first = await estimateTxFee(txsToEstimate[0]);
           estimateFeeParams = first.estimateFeeParams;
           txFee = first.fee;
 
           // Split transfers without approvals can each be estimated now;
-          // their gas differs per chunk (e.g. recipients without a token
-          // balance cost more), so do not derive it from the first chunk.
+          // their gas or energy differs per chunk (a shorter last chunk,
+          // recipients without a token balance cost more), so do not derive
+          // it from the first chunk.
           if (
             isPerTxFee &&
-            (txFee.gas || txFee.gasEIP1559) &&
-            !unsignedTxs.some((tx) => tx.approveInfo)
+            (txFee.gas || txFee.gasEIP1559 || txFee.feeTron) &&
+            !txsToEstimate.some((tx) => tx.approveInfo)
           ) {
             const cached = perTxGasCacheRef.current;
-            if (!forceLoading && cached?.txs === unsignedTxs) {
-              const freshFee = first.fee;
-              perTxFeeInfos = cached.infos.map((info) =>
-                withCachedGasLimits(freshFee, info),
+            if (!forceLoading && cached?.txs === txsToEstimate) {
+              const freshFee = getBulkSendPerTxFeeInfo(first.fee);
+              perTxFeeInfos = cached.infos.map((info, index) =>
+                // A TRON estimate is taken whole, and the first tx was just
+                // estimated
+                index === 0 && freshFee.feeTron
+                  ? freshFee
+                  : withCachedGasLimits(freshFee, info),
               );
             } else {
               const restFees = await Promise.all(
-                unsignedTxs.slice(1).map(estimateTxFee),
+                txsToEstimate.slice(1).map(estimateTxFee),
               );
-              perTxFeeInfos = [first, ...restFees].map(({ fee }) => ({
-                gas: fee.gas,
-                gasEIP1559: fee.gasEIP1559,
-              }));
+              perTxFeeInfos = [first, ...restFees].map(({ fee }) =>
+                getBulkSendPerTxFeeInfo(fee),
+              );
               perTxGasCacheRef.current = {
-                txs: unsignedTxs,
+                txs: txsToEstimate,
                 infos: perTxFeeInfos,
               };
             }
@@ -382,20 +464,21 @@ export function useBulkSendFeeEstimation({
         let totalFiat = new BigNumber(0);
 
         // ManyToMany/ManyToOne: only calculate fee for the first tx, then multiply
-        const txCountForLoop = isManyToManyOrManyToOne ? 1 : unsignedTxs.length;
+        const txCountForLoop = isManyToManyOrManyToOne
+          ? 1
+          : txsToEstimate.length;
 
         for (let i = 0; i < txCountForLoop; i += 1) {
-          const unsignedTx = unsignedTxs[i];
+          const unsignedTx = txsToEstimate[i];
           // Use per-tx fee info if available (batch or per-tx estimation)
           // Otherwise use the shared selectedFeeInfo
           let txFeeInfo = selectedFeeInfo;
           if (perTxFeeInfos && perTxFeeInfos[i]) {
-            const perTxFee = perTxFeeInfos[i];
-            txFeeInfo = {
-              ...selectedFeeInfo,
-              gas: perTxFee.gas?.[selectedPresetIndex],
-              gasEIP1559: perTxFee.gasEIP1559?.[selectedPresetIndex],
-            };
+            txFeeInfo = applyBulkSendPerTxFeeInfo({
+              feeInfo: selectedFeeInfo,
+              perTxFee: perTxFeeInfos[i],
+              presetIndex: selectedPresetIndex,
+            });
           } else if (isMultiTxs && !unsignedTx.approveInfo) {
             // Fallback mode: scale gasLimit for transfer txs
             txFeeInfo = scaleGasLimitForBulkTransfer(
@@ -422,6 +505,22 @@ export function useBulkSendFeeEstimation({
           });
         }
 
+        // The entries were computed for the txs still to send; the page
+        // matches them to the whole tx list by index.
+        const isPartialEstimate = txsToEstimate !== unsignedTxs;
+        const alignedFeeInfos = isPartialEstimate
+          ? alignFeeInfosToTxs(feeInfos)
+          : feeInfos;
+        const alignedPerTxFeeInfos =
+          isPartialEstimate && perTxFeeInfos
+            ? alignBulkSendFeeEntries<IPerTxGasInfo>({
+                unsignedTxs,
+                replayOnlyTxUuids,
+                payableEntries: perTxFeeInfos,
+                getReplayOnlyEntry: () => ({}),
+              })
+            : perTxFeeInfos;
+
         // ManyToMany/ManyToOne: multiply single tx fee by total tx count
         let singleTxFeeNative: string | undefined;
         let singleTxFeeFiat: string | undefined;
@@ -444,6 +543,7 @@ export function useBulkSendFeeEstimation({
           ataRentFeeNative = getBulkSendSolanaAtaRent({
             unsignedTxs,
             ataCount,
+            replayOnlyTxUuids,
           });
 
           // Skip SOL balance check for ManyToOne/ManyToMany.
@@ -507,9 +607,11 @@ export function useBulkSendFeeEstimation({
           totalFeeNative: totalNative.toFixed(),
           totalFeeFiat: totalFiat.toFixed(),
           nativeSymbol: txFee.common?.nativeSymbol ?? '',
-          feeInfos,
+          feeInfos: alignedFeeInfos,
           estimatedTxs: unsignedTxs,
-          perTxFeeInfos,
+          estimatedReplayOnlyTxUuids: replayOnlyTxUuids,
+          estimateFeeParams,
+          perTxFeeInfos: alignedPerTxFeeInfos,
           ataRentFeeNative,
           insufficientSol,
           solBalanceNeeded,
@@ -569,17 +671,20 @@ export function useBulkSendFeeEstimation({
       totalTokenAmount,
       unsignedTxs,
       bulkSendMode,
+      replayOnlyTxUuids,
+      txsToEstimate,
     ],
   );
 
   latestEstimateFeeRef.current = estimateFee;
 
   // Initial fee estimation, and again whenever the txs change (e.g. after a
-  // partial failure prunes sent txs or an approval recheck rebuilds them)
+  // partial failure prunes sent txs or an approval recheck rebuilds them) or
+  // the txs a retry does not pay for change
   useEffect(() => {
     void estimateFee({ forceLoading: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [unsignedTxs]);
+  }, [unsignedTxs, replayOnlyTxUuids]);
 
   // Polling for fee updates (silent, no loading state)
   useEffect(() => {
@@ -613,23 +718,39 @@ export function useBulkSendFeeEstimation({
   // Handle fee level change
   const handleFeeChange = useCallback(
     (presetIndex: number) => {
+      // The fee entries on hand are indexed for an earlier tx list until the
+      // re-estimate lands; rewriting them by the current indexes would leave
+      // a retry without the entry of a tx it only records
+      if (!isFeeEstimateCurrent) return;
+
       const selectedFeeInfo = feeState.feeSelectorItems[presetIndex]?.feeInfo;
       if (!selectedFeeInfo) return;
 
-      const { perTxFeeInfos } = feeState;
+      const { perTxFeeInfos, estimateFeeParams } = feeState;
 
       // Recalculate total fee
       let totalNative = new BigNumber(0);
       let totalFiat = new BigNumber(0);
       const feeInfos: ISendSelectedFeeInfo[] = [];
 
-      const isMultiTxs = unsignedTxs.length > 1;
+      const isMultiTxs = txsToEstimate.length > 1;
       const isManyToManyOrManyToOne =
         bulkSendMode && bulkSendMode !== EBulkSendMode.OneToMany;
       const txCountForLoop = isManyToManyOrManyToOne ? 1 : unsignedTxs.length;
 
       for (let i = 0; i < txCountForLoop; i += 1) {
         const unsignedTx = unsignedTxs[i];
+        // A tx a retry only records keeps the entry it was sent with and
+        // adds nothing to the fee
+        const earlierFeeInfo = feeState.feeInfos[i];
+        if (
+          earlierFeeInfo &&
+          isBulkSendReplayOnlyTx({ unsignedTx, replayOnlyTxUuids })
+        ) {
+          feeInfos.push(earlierFeeInfo);
+          // eslint-disable-next-line no-continue
+          continue;
+        }
         // Use per-tx fee info if available (batch or per-tx estimation)
         let txFeeInfo = selectedFeeInfo;
         if (perTxFeeInfos && perTxFeeInfos[i]) {
@@ -650,6 +771,9 @@ export function useBulkSendFeeEstimation({
           feeInfo: txFeeInfo,
           nativeTokenPrice: selectedFeeInfo.common?.nativeTokenPrice ?? 0,
           txSize: unsignedTx.txSize,
+          // Without them a Solana fee leaves out the priority fee the tx
+          // is signed with
+          estimateFeeParams,
         });
 
         totalNative = totalNative.plus(feeResult.totalNative);
@@ -678,6 +802,14 @@ export function useBulkSendFeeEstimation({
       }
 
       setFeeState((prev) => {
+        // An estimate for another tx list landed since this was computed
+        if (
+          prev.estimatedTxs !== unsignedTxs ||
+          prev.estimatedReplayOnlyTxUuids !== replayOnlyTxUuids
+        ) {
+          return prev;
+        }
+
         const updated: Partial<IBulkSendFeeState> = {
           selectedFee: {
             feeType: EFeeType.Standard,
@@ -717,12 +849,17 @@ export function useBulkSendFeeEstimation({
     [
       feeState.feeSelectorItems,
       feeState.perTxFeeInfos,
+      feeState.estimateFeeParams,
+      feeState.feeInfos,
+      isFeeEstimateCurrent,
+      txsToEstimate,
       networkId,
       setFeeState,
       tokenInfo?.isNative,
       totalTokenAmount,
       unsignedTxs,
       bulkSendMode,
+      replayOnlyTxUuids,
     ],
   );
 
@@ -740,6 +877,7 @@ export function useBulkSendFeeEstimation({
   return {
     feeState,
     feeLabel,
+    isFeeEstimateCurrent,
     handleFeeChange,
     estimateFee,
     forceRefreshFee,
