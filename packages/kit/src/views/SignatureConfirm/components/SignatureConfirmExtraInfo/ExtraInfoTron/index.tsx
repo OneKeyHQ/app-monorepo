@@ -25,15 +25,13 @@ import {
 } from '../../SignatureConfirmPage/SignatureConfirmRow';
 
 import ResourceRental from './ResourceRental';
+import { formatTronResources } from './tronResourcesText';
 
 type ITronResourcesProps = {
   accountId: string;
   networkId: string;
   unsignedTxs: IUnsignedTxPro[];
 };
-
-// Stands in for the energy amount, to tell its half of the words from the bandwidth's.
-const ENERGY_MARK = '{energy}';
 
 // The energy and bandwidth a single Tron transaction takes, and the dialog that says what they are. Nothing for other
 // chains, or for several transactions at once.
@@ -60,46 +58,32 @@ function useTronResources({
     });
   }, [accountId, networkId]);
 
-  const resources =
+  const amounts =
     feeTron && unsignedTxs.length <= 1
-      ? intl.formatMessage(
-          { id: ETranslations.global_energy_bandwidth_num },
-          {
-            num_1: feeTron.requiredEnergy ?? '0',
-            num_2: feeTron.requiredBandwidth ?? '0',
-          },
-        )
+      ? {
+          energy: feeTron.requiredEnergy ?? '0',
+          bandwidth: feeTron.requiredBandwidth ?? '0',
+        }
       : undefined;
-  // A transaction that takes no energy (a TRX transfer) says only its bandwidth: the bandwidth half of the same words, so
-  // each language keeps its own grammar (a number before the noun, the case it takes after one).
-  let bandwidthOnly: string | undefined;
-  if (resources && !Number(feeTron?.requiredEnergy ?? 0)) {
-    const parts = intl
-      .formatMessage(
+  const resources = amounts
+    ? intl.formatMessage(
         { id: ETranslations.global_energy_bandwidth_num },
-        {
-          num_1: ENERGY_MARK,
-          num_2: feeTron?.requiredBandwidth ?? '0',
-        },
+        { num_1: amounts.energy, num_2: amounts.bandwidth },
       )
-      .split('+')
-      .map((part) => part.trim());
-    bandwidthOnly =
-      parts.length === 2
-        ? parts.find((part) => !part.includes(ENERGY_MARK))
-        : undefined;
-  }
-  return { resources, bandwidthOnly, openDetails };
+    : undefined;
+  // The new page's line: a transaction that takes no energy (a TRX transfer) says only its bandwidth.
+  const rowResources = amounts ? formatTronResources(intl, amounts) : undefined;
+  return { resources, rowResources, openDetails };
 }
 
 // The new page: a line like the others, right above the network fee, which is what pays for them. "Resources" at the
 // left, dashed as the app's other words that explain themselves, what the transaction takes at the right.
 export function TxTronResourcesRow(props: ITronResourcesProps) {
   const intl = useIntl();
-  const { resources, bandwidthOnly } = useTronResources(props);
+  const { rowResources } = useTronResources(props);
   const [{ isResourceRentalNeeded }] = useTronResourceRentalInfoAtom();
   const valueAlign = useSignatureConfirmValueAlign();
-  if (!resources) {
+  if (!rowResources) {
     return null;
   }
   // With energy rental on offer, its row stands in for this one: the energy is rented for this transaction rather than
@@ -125,7 +109,7 @@ export function TxTronResourcesRow(props: ITronResourcesProps) {
         }
       >
         <SignatureConfirmValueText textAlign={valueAlign.text}>
-          {bandwidthOnly ?? resources}
+          {rowResources}
         </SignatureConfirmValueText>
       </SignatureConfirmRow>
       <ResourceRental isRowLayout />

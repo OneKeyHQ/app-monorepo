@@ -50,6 +50,7 @@ import {
 } from '@onekeyhq/kit/src/utils/privacyChainEndpointLabel';
 import { withBrowserProvider } from '@onekeyhq/kit/src/views/Discovery/pages/Browser/WithBrowserProvider';
 import { useConfirmModalSize } from '@onekeyhq/kit/src/views/SignatureConfirm/components/ConfirmSheet/ConfirmModalSize';
+import { formatTronResources } from '@onekeyhq/kit/src/views/SignatureConfirm/components/SignatureConfirmExtraInfo/ExtraInfoTron/tronResourcesText';
 import {
   formatMockMessage,
   getStarknetHistoryOperationTitle,
@@ -2399,10 +2400,8 @@ function HistoryDetails() {
     return [
       {
         label: intl.formatMessage({ id: ETranslations.global_resources }),
-        value: intl.formatMessage(
-          { id: ETranslations.global_energy_bandwidth_num },
-          { num_1: usage.energy, num_2: usage.bandwidth },
-        ),
+        // As on the confirm page: a transfer that used no energy (TRX) says only its bandwidth.
+        value: formatTronResources(intl, usage),
       },
     ];
   }, [historyTxStatus, intl, isLoading, network?.impl, txDetails]);
