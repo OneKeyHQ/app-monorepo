@@ -27,6 +27,7 @@ import type { IDrawingDocument } from './drawingDocument';
 import type { IDrawingHistoryLoader } from './drawingHistory';
 import type {
   IDrawing,
+  IDrawingColorRestorer,
   IDrawingHistory,
   IDrawingPoint,
   IDrawingProjection,
@@ -104,6 +105,7 @@ export function useChartDrawings({
   enabled,
   loadHistory,
   historyContext,
+  restoreColor,
 }: {
   projectionRef: RefObject<IDrawingProjection | null>;
   redrawRef: RefObject<() => void>;
@@ -111,6 +113,8 @@ export function useChartDrawings({
   enabled: boolean;
   loadHistory?: IDrawingHistoryLoader;
   historyContext?: Pick<IDrawingProjection, 'points' | 'interval'>;
+  /** For saved drawings whose color is a theme token; see `parseDrawings`. */
+  restoreColor?: IDrawingColorRestorer;
 }) {
   const [, refresh] = useReducer((version: number) => version + 1, 0);
   const state = useRef({
@@ -139,6 +143,12 @@ export function useChartDrawings({
     data: null as IDataWindowSnapshot | null,
   });
   const documentRef = useRef<IDrawingDocument | null>(null);
+  // Read when the saved drawings load. A new restorer, e.g. after a theme
+  // change, does not load them again.
+  const restoreColorRef = useRef(restoreColor);
+  useEffect(() => {
+    restoreColorRef.current = restoreColor;
+  }, [restoreColor]);
   const update = useCallback(() => {
     refresh();
     redrawRef.current();
@@ -163,27 +173,31 @@ export function useChartDrawings({
     model.ready = false;
     // Charts showing the same key share one document, so an edit made in
     // another chart arrives here.
-    const drawingDocument = openDrawingDocument(key, () => {
-      if (!model.ready) return;
-      const { history } = drawingDocument;
-      // A drag moves the drawings as they were when it began. Once another
-      // chart has changed one of them the drag ends, so releasing it cannot
-      // put the old drawing back over that change.
-      const { drag } = model;
-      if (
-        drag?.original &&
-        [drag.original, ...(drag.companions ?? [])].some(
-          (drawing) => !history.present.includes(drawing),
-        )
-      ) {
-        model.drag = null;
-        model.preview = null;
-        model.companionPreviews = [];
-      }
-      showDrawingHistory(model, history);
-      model.saveFailed = drawingDocument.saveFailed;
-      update();
-    });
+    const drawingDocument = openDrawingDocument(
+      key,
+      () => {
+        if (!model.ready) return;
+        const { history } = drawingDocument;
+        // A drag moves the drawings as they were when it began. Once another
+        // chart has changed one of them the drag ends, so releasing it cannot
+        // put the old drawing back over that change.
+        const { drag } = model;
+        if (
+          drag?.original &&
+          [drag.original, ...(drag.companions ?? [])].some(
+            (drawing) => !history.present.includes(drawing),
+          )
+        ) {
+          model.drag = null;
+          model.preview = null;
+          model.companionPreviews = [];
+        }
+        showDrawingHistory(model, history);
+        model.saveFailed = drawingDocument.saveFailed;
+        update();
+      },
+      (color) => restoreColorRef.current?.(color),
+    );
     documentRef.current = drawingDocument;
     const load = async () => {
       await drawingDocument.loaded;

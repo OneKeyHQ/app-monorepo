@@ -39,6 +39,22 @@ export function resolveTradingViewSettingsThemeColor(
   return themeColors[color as ITradingViewNativeThemeColor] ?? color;
 }
 
+/**
+ * The opaque six-digit hex form of a theme color, for values that keep hex
+ * colors only, such as a saved drawing. Undefined when `color` is no theme
+ * color.
+ */
+export function getTradingViewSettingsThemeColorHex(
+  color: string,
+  themeColors: ITradingViewSettingsThemeColorMap,
+) {
+  if (!Object.hasOwn(themeColors, color)) return undefined;
+  const themeColor = colord(themeColors[color as ITradingViewNativeThemeColor]);
+  return themeColor.isValid()
+    ? themeColor.alpha(1).toHex().toUpperCase()
+    : undefined;
+}
+
 export function flattenTradingViewSettingsThemeColor(
   color: string,
   background: string,
