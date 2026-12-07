@@ -1239,6 +1239,112 @@ describe('pending record poll', () => {
     expect(mockFetchSubsidyHistory).toHaveBeenCalledTimes(4);
   });
 
+  // The wide page: the recent records are loaded for their count only, so
+  // their pending record starts no poll. It settles before the member opens
+  // the full list.
+  it('refreshes the totals once when a list loads a settlement the hidden records missed', async () => {
+    mockFetchSubsidyHistory.mockResolvedValueOnce(pendingHistory());
+    mockFetchSubsidyHistory.mockResolvedValue(settledHistory());
+    mockFetchSubsidySummary.mockResolvedValueOnce(summaryResponse(null));
+    mockFetchSubsidySummary.mockResolvedValue(summaryResponse('0.08'));
+    const overview = renderHook(() => ({
+      history: useSubsidyRecentHistory('user-a', { isShown: false }),
+      summary: useSubsidySummary('user-a'),
+    }));
+    await flush();
+    expect(overview.result.current.summary.data?.sponsorCostUsd).toBe('0');
+
+    const list = renderHook(() =>
+      useSubsidyHistoryPage('user-a', { page: 1, pageSize: 8 }),
+    );
+    await flush();
+
+    expect(list.result.current.data?.items[0].amountUsd).toBe('0.08');
+    expect(overview.result.current.summary.data?.sponsorCostUsd).toBe('0.08');
+    expect(overview.result.current.history.data?.items[0].amountUsd).toBe(
+      '0.08',
+    );
+    // The recent records twice, the list once: it is not asked again for
+    // what it just loaded.
+    expect(mockFetchSubsidyHistory).toHaveBeenCalledTimes(3);
+    expect(mockFetchSubsidySummary).toHaveBeenCalledTimes(2);
+
+    // Everything agrees: no poll follows.
+    await waitOnePoll();
+    expect(mockFetchSubsidyHistory).toHaveBeenCalledTimes(3);
+    expect(mockFetchSubsidySummary).toHaveBeenCalledTimes(2);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('asks nothing again when a list loads no settlement', async () => {
+    mockFetchSubsidyHistory.mockResolvedValueOnce(pendingHistory());
+    mockFetchSubsidyHistory.mockResolvedValue(historyResponse());
+    mockFetchSubsidySummary.mockResolvedValue(summaryResponse(null));
+    renderHook(() => {
+      useSubsidyRecentHistory('user-a', { isShown: false });
+      useSubsidySummary('user-a');
+    });
+    await flush();
+
+    // A later page: the pending record is not on it.
+    renderHook(() => useSubsidyHistoryPage('user-a', { page: 2, pageSize: 8 }));
+    await flush();
+
+    expect(mockFetchSubsidyHistory).toHaveBeenCalledTimes(2);
+    expect(mockFetchSubsidySummary).toHaveBeenCalledTimes(1);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('leaves the records of another member alone when a list loads a settlement', async () => {
+    mockFetchSubsidyHistory.mockResolvedValueOnce(pendingHistory());
+    mockFetchSubsidyHistory.mockResolvedValueOnce(pendingHistory());
+    mockFetchSubsidyHistory.mockResolvedValue(settledHistory());
+    mockFetchSubsidySummary.mockResolvedValue(summaryResponse(null));
+    renderHook(() => {
+      useSubsidyRecentHistory('user-a', { isShown: false });
+      useSubsidyRecentHistory('user-b', { isShown: false });
+      useSubsidySummary('user-b');
+    });
+    await flush();
+
+    renderHook(() => useSubsidyHistoryPage('user-a', { page: 1, pageSize: 8 }));
+    await flush();
+
+    const lastCalls = mockFetchSubsidyHistory.mock.calls.slice(2);
+    expect(lastCalls).toHaveLength(2);
+    lastCalls.forEach(([params]) =>
+      expect(params).toEqual(
+        expect.objectContaining({ onekeyUserId: 'user-a' }),
+      ),
+    );
+    expect(mockFetchSubsidySummary).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps asking for the totals when their refresh after a loaded settlement fails', async () => {
+    mockFetchSubsidyHistory.mockResolvedValueOnce(pendingHistory());
+    mockFetchSubsidyHistory.mockResolvedValue(settledHistory());
+    mockFetchSubsidySummary.mockResolvedValueOnce(summaryResponse(null));
+    mockFetchSubsidySummary.mockRejectedValueOnce(new Error('90802'));
+    mockFetchSubsidySummary.mockResolvedValue(summaryResponse('0.08'));
+    const overview = renderHook(() => ({
+      history: useSubsidyRecentHistory('user-a', { isShown: false }),
+      summary: useSubsidySummary('user-a'),
+    }));
+    await flush();
+
+    renderHook(() => useSubsidyHistoryPage('user-a', { page: 1, pageSize: 8 }));
+    await flush();
+    // Nobody asked for this refresh: its failure shows nothing.
+    expect(overview.result.current.summary.data?.sponsorCostUsd).toBe('0');
+    expect(overview.result.current.summary.isRefreshError).toBe(false);
+
+    await waitOnePoll();
+
+    expect(overview.result.current.summary.data?.sponsorCostUsd).toBe('0.08');
+    await waitOnePoll();
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
   it('stops when the page is closed', async () => {
     mockFetchSubsidyHistory.mockResolvedValue(pendingHistory());
     const { unmount } = renderHook(() => useSubsidyRecentHistory('user-a'));
