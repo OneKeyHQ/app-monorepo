@@ -792,11 +792,15 @@ describe.each([
     },
   );
 
-  it('is the only result when nothing else matches', async () => {
-    await searchFor('客服');
-    expect(getResultOrder()).toEqual([supportTitle]);
-    expect(screen.queryByText(ETranslations.global_no_results)).toBeNull();
-  });
+  // No query here is the support label: labels render as message ids.
+  it.each(['客服', 'support', 'サポート'])(
+    'is the only result when nothing else matches (%s)',
+    async (query) => {
+      await searchFor(query);
+      expect(getResultOrder()).toEqual([supportTitle]);
+      expect(screen.queryByText(ETranslations.global_no_results)).toBeNull();
+    },
+  );
 
   it('stays when the background search fails', async () => {
     const consoleError = jest
