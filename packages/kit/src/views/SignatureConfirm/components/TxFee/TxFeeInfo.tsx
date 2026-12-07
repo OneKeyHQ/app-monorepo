@@ -3113,9 +3113,10 @@ function TxFeeInfo(props: IProps) {
       };
     };
     const isCustomPicked = sendSelectedFee.feeType === EFeeType.Custom;
-    // Several transactions signed together share one speed: each choice is what all of them cost at it, as today's
-    // editor offers them.
-    if (isMultiTxs) {
+    // The choices come from where the fee in use does. Several transactions estimated together share one speed: each
+    // choice is what all of them cost at it, as today's editor offers them. A network that estimates them one by one
+    // (outside batch estimation) gives the single fee's presets, as for one transaction.
+    if (!isEmpty(multiTxsFeeSelectorItems)) {
       const pickedIndex = getPickedPresetIndex(
         multiTxsFeeSelectorItems,
         sendSelectedFee.presetIndex,
@@ -3172,7 +3173,6 @@ function TxFeeInfo(props: IProps) {
     dappSuggestedFee,
     feeSelectorItems,
     intl,
-    isMultiTxs,
     isRowLayout,
     multiTxsFeeSelectorItems,
     sendSelectedFee.feeType,
@@ -3193,7 +3193,7 @@ function TxFeeInfo(props: IProps) {
         return;
       }
       const index = Number(key);
-      if (isMultiTxs) {
+      if (!isEmpty(multiTxsFeeSelectorItems)) {
         const multiItem = multiTxsFeeSelectorItems[index];
         if (multiItem) {
           handleApplyFeeInfo({
@@ -3217,7 +3217,6 @@ function TxFeeInfo(props: IProps) {
       dappSuggestedFee,
       feeSelectorItems,
       handleApplyFeeInfo,
-      isMultiTxs,
       multiTxsFeeSelectorItems,
     ],
   );
