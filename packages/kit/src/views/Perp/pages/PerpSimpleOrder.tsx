@@ -35,7 +35,6 @@ import {
   Toast,
   XStack,
   YStack,
-  useMedia,
   useTheme,
 } from '@onekeyhq/components';
 import { HeaderIconButton } from '@onekeyhq/components/src/layouts/Navigation/Header';
@@ -48,6 +47,10 @@ import {
   useTradingLoadingAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import { usePerpsSimpleDraftAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
+import {
+  getPerpsTradingUiMode,
+  isPerpsSimpleModeAvailable,
+} from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/utils/perpsTradingUiMode';
 import {
   type ISendAmountAutoSizeInputRef,
   SendAutoSizeAmountInput,
@@ -105,7 +108,6 @@ import {
 } from '../hooks/useLiquidationPrice';
 import { useIsPerpsAccountSelectionResolved } from '../hooks/usePerpsAccountScopedCacheAddress';
 import { getCurrentPerpsMarketDataFreshness } from '../hooks/usePerpsMarketDataFreshness';
-import { isPerpsSimpleModeAvailable } from '../hooks/usePerpsTradingUiMode';
 import { useShowDepositWithdrawModal } from '../hooks/useShowDepositWithdrawModal';
 import { useSimpleMarketFocus } from '../hooks/useSimpleMarketFocus';
 import { useTradingPrice } from '../hooks/useTradingPrice';
@@ -268,7 +270,6 @@ function SimpleOrderContent() {
       RouteProp<IModalPerpParamList, EModalPerpRoutes.MobilePerpSimpleOrder>
     >();
   const navigation = useAppNavigation();
-  const { gtMd } = useMedia();
   const theme = useTheme();
   const headerBackgroundColor =
     themeVariant === 'light' ? theme.bgSubdued.val : theme.bgApp.val;
@@ -330,9 +331,10 @@ function SimpleOrderContent() {
   const directSubmitLock = useRef<IDirectOrderRequest | undefined>(undefined);
   const submitting = tradingSubmitting || directSubmitting;
   const focused = useIsFocused();
-  const simpleAvailable = isPerpsSimpleModeAvailable(gtMd);
+  const simpleAvailable = isPerpsSimpleModeAvailable();
   const pageActive =
-    focused && simpleAvailable && perpsSettings.mobileTradingMode === 'simple';
+    focused &&
+    getPerpsTradingUiMode(perpsSettings.mobileTradingMode) === 'simple';
   useSimpleMarketFocus(route.params.coin, pageActive);
   useEffect(() => {
     if (!focused || pageActive || submitting) return;

@@ -30,7 +30,6 @@ import {
   getSwapDisplayRate,
 } from '@onekeyhq/kit/src/views/Swap/utils/swapAmountUtils';
 import {
-  settingsAtom,
   useInAppNotificationAtom,
   useSettingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -68,7 +67,7 @@ import {
 import { useSwapBuildTx } from '../../hooks/useSwapBuiltTx';
 import { useSwapLimitOrdersLocalDataVisibility } from '../../hooks/useSwapLocalDataVisibility';
 import { buildLimitOrderTradeAgainParams } from '../../utils/swapHistoryTradeAgain';
-import { waitForSwapHistoryRecipientReset } from '../../utils/waitForSwapHistoryRecipientReset';
+import { resetSwapHistoryRecipient } from '../../utils/waitForSwapHistoryRecipientReset';
 import LimitOrderCancelDialog from '../components/LimitOrderCancelDialog';
 import { SwapProviderMirror } from '../SwapProviderMirror';
 
@@ -147,16 +146,9 @@ const LimitOrderDetailModal = () => {
           toNetworkId: tradeAgainParams.importToToken.networkId,
           source: 'limitOrderDetail',
         });
-        const reset = waitForSwapHistoryRecipientReset({
-          reset: () =>
-            settingsAtom.set((previous) => ({
-              ...previous,
-              swapToAnotherAccountSwitchOn: false,
-            })),
-          readIsEnabled: async () =>
-            (await settingsAtom.get()).swapToAnotherAccountSwitchOn,
-          subscribe: (callback) => settingsAtom.sub(callback),
-        });
+        const reset = resetSwapHistoryRecipient(
+          onTradeAgainFromSource?.storeName,
+        );
         cancelTradeAgainResetRef.current = reset.cancel;
         const ready = await reset.promise;
         const latest = latestTradeAgainParamsRef.current;
@@ -168,7 +160,9 @@ const LimitOrderDetailModal = () => {
         )
           return;
         if (onTradeAgainFromSource?.handle(latest)) navigation.popStack();
-        else navigation.replace(EModalSwapRoutes.SwapMainLand, latest);
+        else if (!reset.scoped)
+          navigation.replace(EModalSwapRoutes.SwapMainLand, latest);
+        else return;
         navigated = true;
       } catch {
         if (routeNavigation.isFocused())

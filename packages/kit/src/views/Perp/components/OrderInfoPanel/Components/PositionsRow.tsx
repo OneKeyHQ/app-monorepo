@@ -561,6 +561,7 @@ const PositionRowDesktopTPSL = memo(
             <XStack
               alignItems="center"
               gap="$1"
+              // oxlint-disable-next-line onekey/no-unsafe-android-fabric-flattening -- The desktop position row only mounts outside native.
               cursor={canSetTpsl ? 'pointer' : undefined}
               onPress={canSetTpsl ? onSetTpsl : undefined}
             >

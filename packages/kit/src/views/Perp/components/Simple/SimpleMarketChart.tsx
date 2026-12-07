@@ -19,7 +19,6 @@ import {
   useTheme,
 } from '@onekeyhq/components';
 import { StockPriceLineChart } from '@onekeyhq/kit/src/components/StockPriceLineChart';
-import type { IStockPriceLineChartHoverPoint } from '@onekeyhq/kit/src/components/StockPriceLineChart';
 import { TradingViewChartLoadingMask } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartLoadingMask';
 import { TRADING_VIEW_NATIVE_SUB_INDICATOR_PANE_HEIGHT } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/chartConstants';
 import { tradingViewNativeHyperliquidGateway } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/providers/hyperliquid/tradingViewNativeHyperliquidGateway';
@@ -27,6 +26,7 @@ import {
   getTradingViewNativeSubIndicatorInstances,
   normalizeTradingViewNativeIndicatorSettings,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/indicatorSettingsAdapter';
+import { TradingViewNativeTokenHeader } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/TradingViewNativeTokenHeader';
 import type { ITradingViewNativeSource } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/types';
 import {
   TRADING_VIEW_NATIVE_CHART_CONTROLS_HEIGHT,
@@ -65,6 +65,10 @@ import {
   getDexIndexByAssetId,
   toCtxIndex,
 } from '@onekeyhq/shared/src/utils/perpsDexUtils';
+import {
+  getHyperliquidTokenImageUris,
+  parseDexCoin,
+} from '@onekeyhq/shared/src/utils/perpsUtils';
 import { SUB_DEX_LIST } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
 import type {
   IWsAllDexsAssetCtxs,
@@ -90,12 +94,6 @@ import type { ISimpleChartPerformance } from '../../utils/simpleChart';
 
 const BASE_CHART_HEIGHT = 392;
 
-export type ISimpleMarketChartPrice = ISimpleChartPerformance & {
-  price?: number;
-  isLoading?: boolean;
-  isScrubbing?: boolean;
-};
-
 type ISimpleMarketChartHistory = {
   coin: string;
   range: IMobileSimpleChartRange;
@@ -112,7 +110,8 @@ function SimpleMarketLineChart({
   range,
   active,
   assetId,
-  onPriceChange,
+  onPerformanceChange,
+  onScrubChange,
 }: {
   backgroundColor?: string;
   coin: string;
@@ -120,11 +119,12 @@ function SimpleMarketLineChart({
   range: IMobileSimpleChartRange;
   active: boolean;
   assetId?: number;
-  onPriceChange?: (price: ISimpleMarketChartPrice | undefined) => void;
+  onScrubChange?: (active: boolean) => void;
+  onPerformanceChange?: (
+    performance: ISimpleChartPerformance | undefined,
+  ) => void;
 }) {
   const intl = useIntl();
-  const [hoverPoint, setHoverPoint] =
-    useState<IStockPriceLineChartHoverPoint>();
   const lastSuccessfulHistory = useRef<ISimpleMarketChartHistory>(undefined);
   const requestId = useRef(0);
   const forceRefresh = useRef(false);
@@ -277,47 +277,29 @@ function SimpleMarketLineChart({
       nowSeconds: Math.floor(quote.receivedAt / 1000),
     });
   }, [current, isReady, latestHistoryAt, quote]);
-  const hasHistory = !!current && data.length > 0;
-  const isScrubbing = !!hoverPoint;
-  const price = hasHistory
-    ? (hoverPoint?.price ?? data[data.length - 1][1])
-    : undefined;
-  const performance = useMemo(
-    () =>
-      price === undefined ? undefined : getSimpleChartPerformance(data, price),
-    [data, price],
-  );
+  const performance = useMemo(() => getSimpleChartPerformance(data), [data]);
   const change = performance?.change;
   const changePercent = performance?.changePercent;
-  const priceLoading = !current || (!hasHistory && !!isLoading);
-  // Report display values rather than history object identity to avoid
-  // feeding unchanged chart results back into the parent page's state.
-  const displayPrice = useMemo<ISimpleMarketChartPrice | undefined>(() => {
-    if (!active) return undefined;
-    if (priceLoading) return { coin, range, isLoading: true };
-    if (price === undefined) return { coin, range };
-    return {
-      coin,
-      range,
-      price,
-      change,
-      changePercent,
-      ...(isScrubbing ? { isScrubbing: true } : {}),
-    };
+  const priceLoading = !current || (!data.length && !!isLoading);
+  useEffect(() => {
+    onPerformanceChange?.(
+      active
+        ? { coin, range, change, changePercent, isLoading: priceLoading }
+        : undefined,
+    );
   }, [
     active,
     coin,
     range,
-    priceLoading,
-    price,
     change,
     changePercent,
-    isScrubbing,
+    priceLoading,
+    onPerformanceChange,
   ]);
-  useEffect(() => {
-    onPriceChange?.(displayPrice);
-  }, [displayPrice, onPriceChange]);
-  useEffect(() => () => onPriceChange?.(undefined), [onPriceChange]);
+  useEffect(
+    () => () => onPerformanceChange?.(undefined),
+    [onPerformanceChange],
+  );
 
   if (!active) return null;
   if (!current) {
@@ -372,9 +354,10 @@ function SimpleMarketLineChart({
         lineColorToken="bgAccent"
         pulseLastPoint
         showPriceScale={false}
-        showHoverLabel={false}
+        timeScaleRightOffsetPixels={20}
+        hoverLabelLargePrice
+        onScrubChange={onScrubChange}
         clearHoverOnTouchEnd
-        onHoverChange={setHoverPoint}
       />
       {current.error ? (
         <Button
@@ -399,12 +382,16 @@ export function SimpleMarketChart({
   coin,
   active,
   assetId,
-  onPriceChange,
+  onPerformanceChange,
+  onScrubChange,
 }: {
   coin: string;
   active: boolean;
   assetId?: number;
-  onPriceChange?: (price: ISimpleMarketChartPrice | undefined) => void;
+  onScrubChange?: (active: boolean) => void;
+  onPerformanceChange?: (
+    performance: ISimpleChartPerformance | undefined,
+  ) => void;
 }) {
   const intl = useIntl();
   const theme = useTheme();
@@ -481,6 +468,12 @@ export function SimpleMarketChart({
           initialZoomScale={0.45}
           defaultPriceRangeScale={1.25}
           nativeChartDisplayMode={fullscreen ? 'default' : 'marketDetail'}
+          nativeChartFullscreenHeader={
+            <TradingViewNativeTokenHeader
+              name={parseDexCoin(coin).displayName}
+              tokenImageUris={getHyperliquidTokenImageUris(coin)}
+            />
+          }
           nativeControlsLayoutMode="mobile"
           mobileControlsPaddingHorizontal={fullscreen ? undefined : 20}
           mobileToolbarExtra={
@@ -527,7 +520,8 @@ export function SimpleMarketChart({
             range={range}
             active={active}
             assetId={assetId}
-            onPriceChange={onPriceChange}
+            onPerformanceChange={onPerformanceChange}
+            onScrubChange={onScrubChange}
           />
         </MobileSimpleChartFrame>
       ) : null}

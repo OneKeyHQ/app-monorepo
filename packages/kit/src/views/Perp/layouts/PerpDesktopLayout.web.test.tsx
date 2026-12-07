@@ -25,6 +25,7 @@ type IMockAllotmentProps = {
 };
 
 let mockExtraWide = false;
+let mockExtension = false;
 let mockLayoutState: IMockLayoutState;
 const mockMarketPanelMount = jest.fn();
 const mockMarketPanelUnmount = jest.fn();
@@ -153,7 +154,14 @@ jest.mock('../components/PerpsRecallBanner', () => ({
 jest.mock('../components/PerpTips', () => ({ PerpTips: () => null }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isWeb: true },
+  default: {
+    get isWeb() {
+      return !mockExtension;
+    },
+    get isExtensionUi() {
+      return mockExtension;
+    },
+  },
 }));
 jest.mock('../components/TokenSelector/PerpTokenSelector', () => ({
   PerpTokenSelectorSidebar: ({
@@ -187,6 +195,7 @@ describe('PerpDesktopLayout web chart split', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockExtraWide = false;
+    mockExtension = false;
     mockAllotmentProps.clear();
     mockAllotmentResize.clear();
     mockTheme = {
@@ -220,24 +229,28 @@ describe('PerpDesktopLayout web chart split', () => {
     expect(mockMarketPanelUnmount).not.toHaveBeenCalled();
   });
 
-  it('collapses and reopens the market sidebar without remounting the chart or losing the search', () => {
-    mockExtraWide = true;
-    const view = render(<PerpDesktopLayout />);
-    const input = view.getByRole('textbox');
-    fireEvent.change(input, { target: { value: 'ETH' } });
-    fireEvent.click(view.getByRole('button', { name: 'Collapse market' }));
-    expect(mockLayoutState.marketSidebarCollapsed).toBe(true);
-    view.rerender(<PerpDesktopLayout />);
-    expect(view.queryByRole('textbox')).toBeNull();
-    fireEvent.click(
-      view.getByRole('button', { name: 'shortcut.show_sidebar' }),
-    );
-    view.rerender(<PerpDesktopLayout />);
-    expect(view.getByDisplayValue('ETH')).toBe(input);
-    expect(view.getByRole('textbox')).toBe(input);
-    expect(mockMarketPanelMount).toHaveBeenCalledTimes(1);
-    expect(mockMarketPanelUnmount).not.toHaveBeenCalled();
-  });
+  it.each(['web', 'extension'])(
+    'preserves the search and chart when toggling the %s sidebar',
+    (platform) => {
+      mockExtension = platform === 'extension';
+      mockExtraWide = true;
+      const view = render(<PerpDesktopLayout />);
+      const input = view.getByRole('textbox');
+      fireEvent.change(input, { target: { value: 'ETH' } });
+      fireEvent.click(view.getByRole('button', { name: 'Collapse market' }));
+      expect(mockLayoutState.marketSidebarCollapsed).toBe(true);
+      view.rerender(<PerpDesktopLayout />);
+      expect(view.queryByRole('textbox')).toBeNull();
+      fireEvent.click(
+        view.getByRole('button', { name: 'shortcut.show_sidebar' }),
+      );
+      view.rerender(<PerpDesktopLayout />);
+      expect(view.getByDisplayValue('ETH')).toBe(input);
+      expect(view.getByRole('textbox')).toBe(input);
+      expect(mockMarketPanelMount).toHaveBeenCalledTimes(1);
+      expect(mockMarketPanelUnmount).not.toHaveBeenCalled();
+    },
+  );
 
   it('renders only the left chart boundary as draggable', () => {
     render(<PerpDesktopLayout />);
