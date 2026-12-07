@@ -140,6 +140,7 @@ function PerpsSection({
             {
               address: userAddress,
               force,
+              allowStale: false,
             },
           );
         if (
@@ -147,9 +148,13 @@ function PerpsSection({
           (snapshot.hasCompleteNetWorth ?? !snapshot.isDegraded) === false
         )
           return;
+        if (
+          (perpsRestCache.get(userAddress)?.fetchedAt ?? 0) > snapshot.fetchedAt
+        )
+          return;
         perpsRestCache.set(userAddress, {
           value: snapshot.netWorthUsd,
-          fetchedAt: Date.now(),
+          fetchedAt: snapshot.fetchedAt,
         });
         if (latestUserAddressRef.current === userAddress) {
           setRestValue(snapshot.netWorthUsd);

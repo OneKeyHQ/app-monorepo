@@ -23,7 +23,10 @@ import {
   PERPS_FILTERED_LEDGER_TYPES,
   PERPS_NETWORK_ID,
 } from '@onekeyhq/shared/src/consts/perp';
-import { PERPS_HL_PORTFOLIO_STALE_SERVE_MAX_AGE_MS } from '@onekeyhq/shared/src/consts/perpCache';
+import {
+  PERPS_HL_PORTFOLIO_ACTIVE_MAX_AGE_MS,
+  PERPS_HL_PORTFOLIO_STALE_SERVE_MAX_AGE_MS,
+} from '@onekeyhq/shared/src/consts/perpCache';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import {
@@ -379,6 +382,8 @@ export default class ServiceHyperliquid extends ServiceBase {
   private collateralTokensByDex = new Map<string, number>([['', 0]]);
 
   private runtimeSpotMeta: ISpotMetaSnapshot | undefined;
+
+  private usingPersistedSpotMeta = false;
 
   public builderAddress: IHex = FALLBACK_BUILDER_ADDRESS;
 
@@ -847,6 +852,8 @@ export default class ServiceHyperliquid extends ServiceBase {
   private spotValuationPrices: Record<string, string> | undefined;
 
   private latestSpotContexts?: IWsSpotAssetCtxs;
+
+  private spotContextsReceivedAt = 0;
 
   private fallbackOutcomeIds?: ReadonlySet<number>;
 
@@ -1482,20 +1489,23 @@ export default class ServiceHyperliquid extends ServiceBase {
     return this._getUserFillsByTimeMemo(params);
   }
 
-  // Shared across addresses: non-USDC spot pricing is account-independent.
-  private _refreshSpotPricesMemo = cacheUtils.memoizee(
-    async () => {
+  private spotMarketsRequest?: Promise<ISpotMetaAndAssetCtxsResponse>;
+
+  private loadSpotMarkets() {
+    if (!this.spotMarketsRequest) {
       const previousContexts = this.latestSpotContexts;
-      const result =
-        await hyperLiquidApiClients.infoClient.spotMetaAndAssetCtxs();
-      await this._applySpotMetaAndAssetCtxsResult(result, previousContexts);
-    },
-    {
-      max: 1,
-      maxAge: timerUtils.getTimeDurationMs({ seconds: 30 }),
-      promise: true,
-    },
-  );
+      this.spotMarketsRequest = hyperLiquidApiClients.infoClient
+        .spotMetaAndAssetCtxs()
+        .then(async (result) => {
+          await this._applySpotMetaAndAssetCtxsResult(result, previousContexts);
+          return result;
+        })
+        .finally(() => {
+          this.spotMarketsRequest = undefined;
+        });
+    }
+    return this.spotMarketsRequest;
+  }
 
   // Per-dex REST snapshot that must not feed the shared cache: a main-dex-only
   // result would wipe the sub-dex prices the WebSocket stream delivers.
@@ -1589,7 +1599,9 @@ export default class ServiceHyperliquid extends ServiceBase {
         hasSpotOutcomeBalances(spot?.balances)
           ? this.getFallbackOutcomes()
           : undefined,
-        spotNeedsPrices(spot) ? this._refreshSpotPricesMemo() : undefined,
+        spot && spotNeedsPrices(spot)
+          ? this.ensureSpotValuationPrices(spot.balances)
+          : undefined,
       ]);
       if (!abstractionMode) {
         throw new OneKeyLocalError(
@@ -1634,11 +1646,13 @@ export default class ServiceHyperliquid extends ServiceBase {
     address,
     force,
     requireFresh,
+    allowStale = true,
     skipCacheWriteIfEmpty,
   }: {
     address: string;
     force?: boolean;
     requireFresh?: boolean;
+    allowStale?: boolean;
     skipCacheWriteIfEmpty?: boolean;
   }): Promise<IHyperliquidPortfolioSnapshot | undefined> {
     const normalized = address?.toLowerCase();
@@ -1666,6 +1680,7 @@ export default class ServiceHyperliquid extends ServiceBase {
         return cached;
       }
       if (
+        allowStale &&
         !cached.isDegraded &&
         Date.now() - cached.fetchedAt <=
           PERPS_HL_PORTFOLIO_STALE_SERVE_MAX_AGE_MS
@@ -2546,9 +2561,7 @@ export default class ServiceHyperliquid extends ServiceBase {
     }
   }
 
-  async updateSpotAssetCtxsMap(data: IWsSpotAssetCtxs) {
-    if (!Array.isArray(data)) return;
-    this.latestSpotContexts = data;
+  private rebuildSpotValuationPrices(data: IWsSpotAssetCtxs) {
     this.spotValuationPrices = buildSpotPriceMap([
       {
         tokens: this.runtimeSpotMeta?.tokens ?? [],
@@ -2556,6 +2569,13 @@ export default class ServiceHyperliquid extends ServiceBase {
       },
       data,
     ]);
+  }
+
+  async updateSpotAssetCtxsMap(data: IWsSpotAssetCtxs) {
+    if (!Array.isArray(data)) return;
+    this.latestSpotContexts = data;
+    this.spotContextsReceivedAt = Date.now();
+    this.rebuildSpotValuationPrices(data);
     const map: Record<string, ISpotAssetCtxEntry> = {};
     data.forEach((ctx) => {
       if (ctx?.coin && ctx?.markPx) {
@@ -2927,12 +2947,54 @@ export default class ServiceHyperliquid extends ServiceBase {
   }
 
   private needsSpotTokenPrices(balances: ISpotBalanceItem[]) {
-    return (
-      (!this.spotValuationPrices || !this.runtimeSpotMeta) &&
-      spotBalancesNeedPriceRefresh(
-        balances.filter(({ coin }) => !coin.startsWith('+')),
-      )
+    if (
+      this.spotValuationPrices &&
+      this.runtimeSpotMeta &&
+      !this.usingPersistedSpotMeta
+    )
+      return false;
+    return spotBalancesNeedPriceRefresh(
+      balances.filter(
+        ({ coin }) =>
+          !coin.startsWith('+') &&
+          (!this.usingPersistedSpotMeta ||
+            !this._spotMappings.baseNameToPairName[coin]),
+      ),
     );
+  }
+
+  private async ensureSpotValuationPrices(balances: ISpotBalanceItem[]) {
+    if (
+      this.latestSpotContexts &&
+      !this.runtimeSpotMeta &&
+      this.needsSpotTokenPrices(balances)
+    ) {
+      const meta = await this.getSpotMeta().catch(() => undefined);
+      // A concurrent REST request may already have installed newer metadata.
+      if (
+        !this.runtimeSpotMeta &&
+        meta?.tokens.length &&
+        meta.universes.length
+      ) {
+        this.runtimeSpotMeta = meta;
+        this.usingPersistedSpotMeta = true;
+        this._rebuildSpotMappings(meta.universes);
+        this.rebuildSpotValuationPrices(this.latestSpotContexts);
+      }
+    }
+    const hasFreshPrices = () =>
+      this.latestSpotContexts !== undefined &&
+      Date.now() - this.spotContextsReceivedAt <
+        PERPS_HL_PORTFOLIO_ACTIVE_MAX_AGE_MS &&
+      !this.needsSpotTokenPrices(balances);
+    if (!hasFreshPrices()) {
+      try {
+        await this.loadSpotMarkets();
+      } catch (error) {
+        // A full WS frame can arrive while the REST request is in flight.
+        if (!hasFreshPrices()) throw error;
+      }
+    }
   }
 
   private getMarkedSpotTotal(balances: ISpotBalanceItem[]) {
@@ -2960,7 +3022,7 @@ export default class ServiceHyperliquid extends ServiceBase {
     try {
       await Promise.all([
         this.needsSpotTokenPrices(balances)
-          ? this._refreshSpotPricesMemo()
+          ? this.ensureSpotValuationPrices(balances)
           : undefined,
         hasSpotOutcomeBalances(balances)
           ? this.getFallbackOutcomes()
@@ -3041,16 +3103,21 @@ export default class ServiceHyperliquid extends ServiceBase {
     const spotMeta = this._buildSpotMetaFromResponse(result);
     if (spotMeta) {
       this.runtimeSpotMeta = spotMeta;
-      await this.backgroundApi.simpleDb.perp.setSpotMeta(spotMeta);
+      this.usingPersistedSpotMeta = false;
       this._rebuildSpotMappings(spotMeta.universes);
     }
 
     // A full WS frame received during the REST request is already newer.
-    const contexts =
+    if (
+      this.latestSpotContexts &&
       this.latestSpotContexts !== previousContexts
-        ? this.latestSpotContexts
-        : result[1];
-    if (contexts) void this.updateSpotAssetCtxsMap(contexts);
+    ) {
+      this.rebuildSpotValuationPrices(this.latestSpotContexts);
+      void this.recalculateSpotTotalUsd({ force: true });
+    } else if (result[1]) {
+      void this.updateSpotAssetCtxsMap(result[1]);
+    }
+    if (spotMeta) await this.backgroundApi.simpleDb.perp.setSpotMeta(spotMeta);
   }
 
   private _rebuildSpotMappings(universes: ISpotUniverse[]) {
@@ -3157,16 +3224,13 @@ export default class ServiceHyperliquid extends ServiceBase {
   private refreshSpotMetaPromise: Promise<void> | undefined = undefined;
 
   private async _refreshSpotMeta() {
-    const { infoClient } = hyperLiquidApiClients;
     markPerpsColdStartPerf('service_refresh_spot_meta_start');
-    const previousContexts = this.latestSpotContexts;
-    const result = await infoClient.spotMetaAndAssetCtxs();
+    const result = await this.loadSpotMarkets();
     markPerpsColdStartPerf('service_refresh_spot_meta_response', {
       tokenCount: result[0]?.tokens?.length ?? 0,
       universeCount: result[0]?.universe?.length ?? 0,
       assetCtxCount: result[1]?.length ?? 0,
     });
-    await this._applySpotMetaAndAssetCtxsResult(result, previousContexts);
     void this.refreshSpotExternalMarketCaps();
     markPerpsColdStartPerf('service_refresh_spot_meta_end');
   }

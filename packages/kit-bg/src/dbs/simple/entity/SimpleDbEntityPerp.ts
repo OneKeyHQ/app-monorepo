@@ -189,6 +189,17 @@ export interface ISimpleDbPerpData {
   perpsDepositTokenListCache?: Record<string, IPerpsDepositTokenListCacheEntry>;
 }
 
+// Older snapshots omit outcomes and use different spot prices.
+export function isCurrentPerpsPortfolioSnapshot(
+  snapshot: IHyperliquidPortfolioSnapshot | undefined,
+  address: string,
+): snapshot is IHyperliquidPortfolioSnapshot {
+  return (
+    typeof snapshot?.hasOutcomeBalances === 'boolean' &&
+    snapshot.address?.trim().toLowerCase() === address.trim().toLowerCase()
+  );
+}
+
 export class SimpleDbEntityPerp extends SimpleDbEntityBase<ISimpleDbPerpData> {
   entityName = 'perp';
 
@@ -922,16 +933,8 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<ISimpleDbPerpData> {
       return undefined;
     }
     const config = await this.getPerpData();
-    // Older snapshots omit outcome holdings and use different spot prices.
     const entry = config.hyperliquidPortfolioSnapshotByAddress?.[key];
-    if (
-      !entry ||
-      entry.hasOutcomeBalances === undefined ||
-      this._normalizePerpsAccountKey(entry.address) !== key
-    ) {
-      return undefined;
-    }
-    return entry;
+    return isCurrentPerpsPortfolioSnapshot(entry, key) ? entry : undefined;
   }
 
   @backgroundMethod()

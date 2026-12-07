@@ -215,6 +215,33 @@ describe('ServiceHyperliquid outcome balance completeness', () => {
     balances: IWsSpotStateWithAvailability['spotState']['balances'],
   ) => service.updateSpotBalances({ user: '0xabc', spotState: { balances } });
 
+  function mockPortfolio(
+    balances: IWsSpotStateWithAvailability['spotState']['balances'],
+  ) {
+    const summary = {
+      accountValue: '0',
+      totalNtlPos: '0',
+      totalRawUsd: '0',
+      totalMarginUsed: '0',
+    };
+    jest
+      .spyOn(hyperLiquidApiClients.infoClient, 'clearinghouseState')
+      .mockResolvedValue({
+        assetPositions: [],
+        marginSummary: summary,
+        crossMarginSummary: summary,
+        crossMaintenanceMarginUsed: '0',
+        withdrawable: '0',
+        time: 1,
+      });
+    jest
+      .spyOn(hyperLiquidApiClients.infoClient, 'spotClearinghouseState')
+      .mockResolvedValue({ balances });
+    jest
+      .spyOn(service, 'fetchUserAbstractionRawWithCache')
+      .mockResolvedValue(EHyperLiquidAbstractionMode.UNIFIED_ACCOUNT);
+  }
+
   beforeEach(async () => {
     jest.restoreAllMocks();
     jest.clearAllMocks();
@@ -336,28 +363,7 @@ describe('ServiceHyperliquid outcome balance completeness', () => {
         >
       >();
     request.mockReturnValueOnce(pending.promise);
-    const summary = {
-      accountValue: '0',
-      totalNtlPos: '0',
-      totalRawUsd: '0',
-      totalMarginUsed: '0',
-    };
-    jest
-      .spyOn(hyperLiquidApiClients.infoClient, 'clearinghouseState')
-      .mockResolvedValue({
-        assetPositions: [],
-        marginSummary: summary,
-        crossMarginSummary: summary,
-        crossMaintenanceMarginUsed: '0',
-        withdrawable: '0',
-        time: 1,
-      });
-    jest
-      .spyOn(hyperLiquidApiClients.infoClient, 'spotClearinghouseState')
-      .mockResolvedValue({ balances: [outcome] });
-    jest
-      .spyOn(service, 'fetchUserAbstractionRawWithCache')
-      .mockResolvedValue(EHyperLiquidAbstractionMode.UNIFIED_ACCOUNT);
+    mockPortfolio([outcome]);
     const fetching = service.fetchHyperliquidPortfolioByAddress('0xabc');
     await jest.advanceTimersByTimeAsync(1);
     expect(request).toHaveBeenCalled();
@@ -373,6 +379,109 @@ describe('ServiceHyperliquid outcome balance completeness', () => {
     await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject({
       accountValue: '5.5',
     });
+  });
+
+  it('uses persisted pairs with the latest WS frame while REST is offline', async () => {
+    const request = jest
+      .spyOn(hyperLiquidApiClients.infoClient, 'spotMetaAndAssetCtxs')
+      .mockRejectedValue(new Error('offline'));
+    const pairMeta =
+      Promise.withResolvers<Awaited<ReturnType<typeof service.getSpotMeta>>>();
+    jest.spyOn(service, 'getSpotMeta').mockReturnValue(pairMeta.promise);
+    await service.updateSpotAssetCtxsMap([
+      { ...spotCtx, coin: '@5', markPx: '20' },
+    ]);
+    const balances = [
+      usdc,
+      { ...usdc, coin: 'HYPE', token: 2, total: '2', hold: '0' },
+    ];
+    const receiving = receive(balances);
+    await jest.advanceTimersByTimeAsync(1);
+    const updating = service.updateSpotAssetCtxsMap([
+      { ...spotCtx, coin: '@5', markPx: '25' },
+    ]);
+    const token = {
+      name: 'USDC',
+      index: 0,
+      szDecimals: 2,
+      weiDecimals: 8,
+      tokenId: '0x0' as const,
+      isCanonical: true,
+      evmContract: null,
+      fullName: null,
+      deployerTradingFeeShare: '0',
+    };
+    pairMeta.resolve({
+      tokens: [token, { ...token, name: 'HYPE', index: 2 }],
+      universes: [
+        {
+          name: '@5',
+          index: 5,
+          tokens: [2, 0],
+          isCanonical: false,
+          assetId: 10_005,
+          baseName: 'HYPE',
+          quoteName: 'USDC',
+          displayName: 'HYPE',
+          baseSzDecimals: 2,
+        },
+      ],
+    });
+    await Promise.all([receiving, updating]);
+    await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject({
+      accountValue: '150',
+      withdrawable: '75',
+    });
+    mockPortfolio(balances);
+    await expect(
+      service.fetchHyperliquidPortfolioByAddress('0xabc'),
+    ).resolves.toMatchObject({ netWorthUsd: '150' });
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it('uses fresh outcome marks for snapshots and retries REST after marks expire', async () => {
+    mockPortfolio([outcome]);
+    const request = jest
+      .spyOn(hyperLiquidApiClients.infoClient, 'spotMetaAndAssetCtxs')
+      .mockRejectedValue(new Error('offline'));
+    await service.updateSpotAssetCtxsMap([
+      { ...spotCtx, coin: '#1', markPx: '0.55' },
+    ]);
+    await expect(
+      service.fetchHyperliquidPortfolioByAddress('0xabc'),
+    ).resolves.toMatchObject({ netWorthUsd: '5.5' });
+    expect(request).not.toHaveBeenCalled();
+    await jest.advanceTimersByTimeAsync(30_000);
+    await expect(
+      service.fetchHyperliquidPortfolioByAddress('0xabc'),
+    ).rejects.toThrow('offline');
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it('shares the REST price request between spot startup and a portfolio snapshot', async () => {
+    mockPortfolio([outcome]);
+    jest.spyOn(service, 'refreshSpotExternalMarketCaps').mockResolvedValue({});
+    const pending =
+      Promise.withResolvers<
+        Awaited<
+          ReturnType<
+            typeof hyperLiquidApiClients.infoClient.spotMetaAndAssetCtxs
+          >
+        >
+      >();
+    const request = jest
+      .spyOn(hyperLiquidApiClients.infoClient, 'spotMetaAndAssetCtxs')
+      .mockReturnValue(pending.promise);
+    const startup = service.refreshSpotMeta();
+    const snapshot = service.fetchHyperliquidPortfolioByAddress('0xabc');
+    await jest.advanceTimersByTimeAsync(1);
+    expect(request).toHaveBeenCalledTimes(1);
+    pending.resolve([
+      { tokens: [], universe: [] },
+      [{ ...spotCtx, coin: '#1', markPx: '0.55' }],
+    ]);
+    await startup;
+    await expect(snapshot).resolves.toMatchObject({ netWorthUsd: '5.5' });
   });
 
   it('discards a valuation when the active address changes while fetching metadata', async () => {
