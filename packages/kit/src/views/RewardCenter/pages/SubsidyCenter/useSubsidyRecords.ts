@@ -187,18 +187,19 @@ function startSubsidyPendingPoll(identity: string) {
   };
 }
 
-// Polls the records of `identity` for as long as the caller shows a pending
-// one. It stops with the last pending record and with the page.
+// Polls the records of `identity` for as long as the caller needs it: while
+// it shows a pending record, or while a poll of its own data has failed. It
+// stops with the last of those and with the page.
 function useSubsidyPendingPoll(
   identity: string | undefined,
-  hasPending: boolean,
+  isNeeded: boolean,
 ) {
   useEffect(() => {
-    if (!identity || !hasPending) {
+    if (!identity || !isNeeded) {
       return undefined;
     }
     return startSubsidyPendingPoll(identity);
-  }, [identity, hasPending]);
+  }, [identity, isNeeded]);
 }
 
 type ISubsidyQueryState<T> = {
@@ -213,6 +214,11 @@ type ISubsidyQueryState<T> = {
   isError: boolean;
   isFetching: boolean;
   isRefreshError: boolean;
+  // The last poll of `data` brought nothing to show (it failed, or the list
+  // came back partial), so `data` can be behind what the server and the other
+  // queries already say: a settled record next to totals that do not count it
+  // yet. The poll keeps running until a response replaces `data`.
+  isPollMissed: boolean;
 };
 
 // What a query shows before its first response: nothing while signed out,
@@ -234,6 +240,7 @@ function getInitialQueryState<T>({
     isError: false,
     isFetching: false,
     isRefreshError: false,
+    isPollMissed: false,
   };
   if (!identity) {
     return base;
@@ -254,7 +261,8 @@ function getInitialQueryState<T>({
 // - reload: the current data, replaced when the response arrives and kept,
 //   flagged with `isRefreshError`, if the refresh fails;
 // - poll: the current data, without any loading or error state. Nobody asked
-//   for it, so a poll that fails changes nothing and the next one asks again;
+//   for it, so a poll that fails, or that answers with a partial list, changes
+//   nothing on screen and the next one asks again;
 // - scope change with `keepPreviousData`: the previous scope's data, so a
 //   page change does not blank the list;
 // - identity change: nothing. Another user's records never stay visible.
@@ -265,6 +273,8 @@ function useSubsidyQuery<T>({
   keepPreviousData = false,
   followRefresh = true,
   hasPendingRecords,
+  startsPoll = true,
+  isPartialData,
   fetcher,
 }: {
   identity: string | undefined;
@@ -277,6 +287,13 @@ function useSubsidyQuery<T>({
   // Whether the data shows a record that is still pending, which keeps the
   // poll of this member running. Omitted by a query without records.
   hasPendingRecords?: (data: T) => boolean;
+  // False while the records of this query are not on the screen the user is
+  // looking at. Its pending records then start no poll; it still follows one
+  // that a list on screen keeps running.
+  startsPoll?: boolean;
+  // Whether the data misses records because a source failed. A poll does not
+  // show such an answer: the complete list on screen is the better one.
+  isPartialData?: (data: T) => boolean;
   // `onekeyUserId` is the member the result will be shown and cached for;
   // the request must be answered for that member or fail.
   fetcher: (onekeyUserId: string | undefined) => Promise<T>;
@@ -290,6 +307,8 @@ function useSubsidyQuery<T>({
   const mountedRef = useRef(true);
   const fetcherRef = useRef(fetcher);
   fetcherRef.current = fetcher;
+  const isPartialDataRef = useRef(isPartialData);
+  isPartialDataRef.current = isPartialData;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -335,7 +354,18 @@ function useSubsidyQuery<T>({
         isError: false,
         isFetching: false,
         isRefreshError: false,
+        isPollMissed: false,
       };
+      // A poll that brought nothing leaves the screen as it is and only keeps
+      // the timer running, so the next tick asks again.
+      const markPollMissed = () =>
+        setState((prev) =>
+          prev.identity === identity &&
+          prev.data !== undefined &&
+          prev.dataScope === scope
+            ? { ...prev, isPollMissed: true }
+            : prev,
+        );
       if (!identity) {
         setState(idle);
         return;
@@ -381,6 +411,7 @@ function useSubsidyQuery<T>({
               isError: false,
               isFetching: true,
               isRefreshError: false,
+              isPollMissed: false,
             };
           }
           return { ...idle, isLoading: true, isFetching: true };
@@ -389,13 +420,26 @@ function useSubsidyQuery<T>({
       try {
         const data = await fetcherRef.current(getSubsidyMemberId(identity));
         const isCurrent = requestRef.current === request;
+        // A partial list can miss the very record the poll is waiting for.
+        // Shown, it would replace complete rows with a retry notice nobody
+        // asked for and, without that record, end the poll.
+        const isSkipped =
+          isCurrent && isPoll && Boolean(isPartialDataRef.current?.(data));
+        let phase: 'loaded' | 'dropped' | 'skipped' = 'dropped';
+        if (isSkipped) {
+          phase = 'skipped';
+        } else if (isCurrent) {
+          phase = 'loaded';
+        }
         defaultLogger.reward.subsidy.recordsQuery({
           scope,
-          phase: isCurrent ? 'loaded' : 'dropped',
+          phase,
           isReload,
           isPoll,
         });
-        if (isCurrent) {
+        if (isSkipped) {
+          markPollMissed();
+        } else if (isCurrent) {
           writeCache(identity, scope, data);
           setState({ ...idle, data, dataScope: scope });
         }
@@ -414,7 +458,9 @@ function useSubsidyQuery<T>({
           });
           return;
         }
-        if (!isPoll) {
+        if (isPoll) {
+          markPollMissed();
+        } else {
           setState((prev) => {
             const keepsData =
               prev.identity === identity &&
@@ -466,13 +512,14 @@ function useSubsidyQuery<T>({
       ? state
       : getInitialQueryState<T>({ identity, scope, enabled });
 
+  const showsPendingRecord = Boolean(
+    hasPendingRecords &&
+    visible.data !== undefined &&
+    hasPendingRecords(visible.data),
+  );
   useSubsidyPendingPoll(
     identity,
-    Boolean(
-      hasPendingRecords &&
-      visible.data !== undefined &&
-      hasPendingRecords(visible.data),
-    ),
+    (startsPoll && showsPendingRecord) || visible.isPollMissed,
   );
 
   return {
@@ -540,6 +587,10 @@ function hasPendingHistoryRecord(view: ISubsidyHistoryView) {
   return hasPendingSubsidyRecord(view.items);
 }
 
+function isPartialHistory(view: ISubsidyHistoryView) {
+  return view.isPartial;
+}
+
 // The signed-in OneKey ID the records belong to; undefined while signed out,
 // which clears the data and sends nothing. Switching accounts reloads.
 export function useSubsidyIdentity(): string | undefined {
@@ -558,12 +609,21 @@ export function useSubsidySummary(identity: string | undefined) {
   });
 }
 
-// The newest records for the overview, plus the 90-day total.
-export function useSubsidyRecentHistory(identity: string | undefined) {
+// The newest records for the overview, plus the 90-day total. `isShown` is
+// whether the overview lists these records on the screen the user is looking
+// at. The wide page only takes the total from them, and the narrow overview
+// stays mounted under the full list: a pending record nobody sees starts no
+// poll there.
+export function useSubsidyRecentHistory(
+  identity: string | undefined,
+  { isShown = true }: { isShown?: boolean } = {},
+) {
   return useSubsidyQuery({
     identity,
     scope: 'history-recent',
     hasPendingRecords: hasPendingHistoryRecord,
+    startsPoll: isShown,
+    isPartialData: isPartialHistory,
     fetcher: (onekeyUserId) =>
       fetchSubsidyHistoryView({
         page: 1,
@@ -588,6 +648,7 @@ export function useSubsidyHistoryPage(
     keepPreviousData: true,
     followRefresh: false,
     hasPendingRecords: hasPendingHistoryRecord,
+    isPartialData: isPartialHistory,
     fetcher: (onekeyUserId) =>
       fetchSubsidyHistoryView({ page, limit: pageSize ?? 1, onekeyUserId }),
   });

@@ -1100,6 +1100,145 @@ describe('pending record poll', () => {
     expect(polledFor).toEqual(['user-a']);
   });
 
+  it('keeps the complete rows and keeps asking when a poll answers with a partial list', async () => {
+    // The source of the pending record fails for one poll.
+    const partialHistory = () =>
+      historyResponse({ items: [], complete: false, total: null });
+    mockFetchSubsidyHistory.mockResolvedValueOnce(pendingHistory());
+    mockFetchSubsidyHistory.mockResolvedValueOnce(partialHistory());
+    mockFetchSubsidyHistory.mockResolvedValueOnce(settledHistory());
+    const { result } = renderHook(() => useSubsidyRecentHistory('user-a'));
+    await flush();
+    const before = result.current.data;
+
+    await waitOnePoll();
+
+    expect(mockFetchSubsidyHistory).toHaveBeenCalledTimes(2);
+    expect(result.current.data).toBe(before);
+    expect(result.current.data?.isPartial).toBe(false);
+    expect(mockSubsidyLog).toHaveBeenCalledWith(
+      'recordsQuery',
+      expect.objectContaining({ phase: 'skipped', isPoll: true }),
+    );
+
+    await waitOnePoll();
+    expect(result.current.data?.items[0].amountUsd).toBe('0.08');
+
+    await waitOnePoll();
+    expect(mockFetchSubsidyHistory).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not cache the partial list of a poll', async () => {
+    mockFetchSubsidyHistory.mockResolvedValueOnce(pendingHistory());
+    mockFetchSubsidyHistory.mockResolvedValue(
+      historyResponse({ items: [], complete: false, total: null }),
+    );
+    const first = renderHook(() => useSubsidyRecentHistory('user-a'));
+    await flush();
+    await waitOnePoll();
+    first.unmount();
+
+    const reopened = renderHook(() => useSubsidyRecentHistory('user-a'));
+
+    expect(reopened.result.current.data?.isPartial).toBe(false);
+    expect(reopened.result.current.data?.items).toHaveLength(1);
+  });
+
+  it('still shows the partial list of a retry', async () => {
+    mockFetchSubsidyHistory.mockResolvedValueOnce(pendingHistory());
+    mockFetchSubsidyHistory.mockResolvedValueOnce(
+      historyResponse({ items: [], complete: false, total: null }),
+    );
+    const { result } = renderHook(() => useSubsidyRecentHistory('user-a'));
+    await flush();
+
+    act(() => result.current.reload());
+    await flush();
+
+    expect(result.current.data?.isPartial).toBe(true);
+  });
+
+  it('keeps asking for the totals when their poll fails as the last record settles', async () => {
+    mockFetchSubsidyHistory.mockResolvedValueOnce(pendingHistory());
+    mockFetchSubsidyHistory.mockResolvedValue(settledHistory());
+    mockFetchSubsidySummary.mockResolvedValueOnce(summaryResponse(null));
+    mockFetchSubsidySummary.mockRejectedValueOnce(new Error('rate limited'));
+    mockFetchSubsidySummary.mockResolvedValueOnce(summaryResponse('0.08'));
+    const { result } = renderHook(() => ({
+      history: useSubsidyRecentHistory('user-a'),
+      summary: useSubsidySummary('user-a'),
+    }));
+    await flush();
+
+    await waitOnePoll();
+
+    // The record shows its amount, the totals do not count it yet: silent,
+    // but not final.
+    expect(result.current.history.data?.items[0].amountUsd).toBe('0.08');
+    expect(result.current.summary.data?.sponsorCostUsd).toBe('0');
+    expect(result.current.summary.isRefreshError).toBe(false);
+
+    await waitOnePoll();
+    expect(mockFetchSubsidySummary).toHaveBeenCalledTimes(3);
+    expect(result.current.summary.data?.sponsorCostUsd).toBe('0.08');
+
+    // Everything agrees again: the poll is over.
+    const historyCalls = mockFetchSubsidyHistory.mock.calls.length;
+    await waitOnePoll();
+    await waitOnePoll();
+    expect(mockFetchSubsidySummary).toHaveBeenCalledTimes(3);
+    expect(mockFetchSubsidyHistory).toHaveBeenCalledTimes(historyCalls);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('starts no poll for recent records that are not on screen', async () => {
+    mockFetchSubsidyHistory.mockResolvedValue(pendingHistory());
+    mockFetchSubsidySummary.mockResolvedValue(summaryResponse(null));
+    const { result } = renderHook(() => ({
+      history: useSubsidyRecentHistory('user-a', { isShown: false }),
+      summary: useSubsidySummary('user-a'),
+    }));
+    await flush();
+    // The total of the hidden records is still loaded.
+    expect(result.current.history.data?.total).toBe(1);
+
+    await waitOnePoll();
+    await waitOnePoll();
+
+    expect(mockFetchSubsidyHistory).toHaveBeenCalledTimes(1);
+    expect(mockFetchSubsidySummary).toHaveBeenCalledTimes(1);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('starts the poll once the recent records come on screen', async () => {
+    mockFetchSubsidyHistory.mockResolvedValue(pendingHistory());
+    const { rerender } = renderHook(
+      ({ isShown }: { isShown: boolean }) =>
+        useSubsidyRecentHistory('user-a', { isShown }),
+      { initialProps: { isShown: false } },
+    );
+    await flush();
+
+    rerender({ isShown: true });
+    await waitOnePoll();
+
+    expect(mockFetchSubsidyHistory).toHaveBeenCalledTimes(2);
+  });
+
+  it('refreshes recent records that are not on screen with the poll of a list that is', async () => {
+    mockFetchSubsidyHistory.mockResolvedValue(pendingHistory());
+    renderHook(() => {
+      useSubsidyRecentHistory('user-a', { isShown: false });
+      useSubsidyHistoryPage('user-a', { page: 1, pageSize: 8 });
+    });
+    await flush();
+    expect(mockFetchSubsidyHistory).toHaveBeenCalledTimes(2);
+
+    await waitOnePoll();
+
+    expect(mockFetchSubsidyHistory).toHaveBeenCalledTimes(4);
+  });
+
   it('stops when the page is closed', async () => {
     mockFetchSubsidyHistory.mockResolvedValue(pendingHistory());
     const { unmount } = renderHook(() => useSubsidyRecentHistory('user-a'));

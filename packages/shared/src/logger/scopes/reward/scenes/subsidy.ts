@@ -37,6 +37,7 @@ export class SubsidyScene extends BaseScene {
   // flagged as not refreshed; `dropped` is a response that arrived after its
   // identity or page had been left. `isPoll` is the reload that runs while a
   // pending record is on screen; when it fails the page shows no change.
+  // `skipped` is a poll answered with a partial list, which is not shown.
   @LogToLocal()
   public recordsQuery({
     scope,
@@ -47,7 +48,7 @@ export class SubsidyScene extends BaseScene {
     error,
   }: {
     scope: string;
-    phase: 'start' | 'loaded' | 'failed' | 'dropped';
+    phase: 'start' | 'loaded' | 'failed' | 'dropped' | 'skipped';
     isReload: boolean;
     isPoll?: boolean;
     fromCache?: boolean;
