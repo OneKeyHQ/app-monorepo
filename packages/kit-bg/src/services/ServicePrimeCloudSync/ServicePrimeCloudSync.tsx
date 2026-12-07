@@ -2847,15 +2847,18 @@ class ServicePrimeCloudSync extends ServiceBase {
     const hardwareSource = config.hardwareCloudSyncKeySource;
     if (hardwareSource) {
       const keyless = syncCredential?.keylessCredential;
-      const blocked = !config.isCloudSyncEnabledKeyless
-        ? 'hardwareSyncDisabled'
-        : keyless?.source?.credentialId !== hardwareSource.credentialId
-          ? 'hardwareCredentialMismatch'
-          : !keyless?.hardwareSession
-            ? 'hardwareSessionMissing'
-            : keyless.pwdHash !== serverPwdHash
-              ? 'hardwareKeyMismatch'
-              : undefined;
+      let blocked: ICloudSyncPushDisposition | undefined;
+      if (!config.isCloudSyncEnabledKeyless) {
+        blocked = 'hardwareSyncDisabled';
+      } else if (!keyless) {
+        blocked = 'noCredential';
+      } else if (keyless.source?.credentialId !== hardwareSource.credentialId) {
+        blocked = 'hardwareCredentialMismatch';
+      } else if (!keyless.hardwareSession) {
+        blocked = 'hardwareSessionMissing';
+      } else if (keyless.pwdHash !== serverPwdHash) {
+        blocked = 'hardwareKeyMismatch';
+      }
       if (blocked) {
         // Keep unsynced local data until the selected hardware key can decrypt it.
         onPushDisposition?.(blocked);
@@ -2976,13 +2979,11 @@ class ServicePrimeCloudSync extends ServiceBase {
     });
     if (!onPushDisposition) return update;
     const result = await update;
-    onPushDisposition(
-      !localItems.length
-        ? 'noEligibleItems'
-        : !syncCredential
-          ? 'noCredential'
-          : 'sceneProcessed',
-    );
+    if (!localItems.length) {
+      onPushDisposition('noEligibleItems');
+    } else {
+      onPushDisposition(syncCredential ? 'sceneProcessed' : 'noCredential');
+    }
     return result;
   }
 
