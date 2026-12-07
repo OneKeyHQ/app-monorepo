@@ -96,13 +96,26 @@ export function useSwapTokenContractLookup({
         currency,
       ])
     : '';
-  const lookupKeyRef = useRef(lookupKey);
-  lookupKeyRef.current = lookupKey;
   // Per network: `undefined` while its lookup runs, then the tokens it found.
   const [lookups, setLookups] = useState<{
     key: string;
     byNetworkId: Record<string, ISwapToken[] | undefined>;
-  }>({ key: '', byNetworkId: NO_LOOKUPS });
+  }>({ key: lookupKey, byNetworkId: NO_LOOKUPS });
+  // The request each network is waiting for.
+  const requestSeqRef = useRef(0);
+  const requestsRef = useRef<{
+    key: string;
+    idByNetworkId: Record<string, number>;
+  }>({ key: lookupKey, idByNetworkId: {} });
+  // Another query starts with no lookup running and none answered. A request
+  // of the query before it then finds no place for its answer, also when that
+  // query is typed again later.
+  if (lookups.key !== lookupKey) {
+    setLookups({ key: lookupKey, byNetworkId: NO_LOOKUPS });
+  }
+  if (requestsRef.current.key !== lookupKey) {
+    requestsRef.current = { key: lookupKey, idByNetworkId: {} };
+  }
   const byNetworkId =
     lookups.key === lookupKey ? lookups.byNetworkId : NO_LOOKUPS;
 
@@ -115,19 +128,46 @@ export function useSwapTokenContractLookup({
         return;
       }
       const key = lookupKey;
-      const setAnswer = (answer: { tokens?: ISwapToken[]; failed?: boolean }) =>
+      const requests = requestsRef.current;
+      if (requests.key !== key) {
+        return;
+      }
+      requestSeqRef.current += 1;
+      const requestId = requestSeqRef.current;
+      requests.idByNetworkId[networkId] = requestId;
+      const isCurrentRequest = () =>
+        requestsRef.current === requests &&
+        requests.idByNetworkId[networkId] === requestId;
+      const setNetworkLookup = (
+        update: (next: Record<string, ISwapToken[] | undefined>) => void,
+      ) =>
         setLookups((previous) => {
-          const next = {
-            ...(previous.key === key ? previous.byNetworkId : undefined),
-          };
-          if (answer.failed) {
-            delete next[networkId];
-          } else {
-            next[networkId] = answer.tokens;
+          if (previous.key !== key) {
+            return previous;
           }
+          const next = { ...previous.byNetworkId };
+          update(next);
           return { key, byNetworkId: next };
         });
-      setAnswer({});
+      // Ends this request, unless another one has taken its place: with the
+      // tokens it found, or back to the suggestion without any.
+      const finish = (found?: ISwapToken[]) => {
+        if (!isCurrentRequest()) {
+          return false;
+        }
+        delete requests.idByNetworkId[networkId];
+        setNetworkLookup((next) => {
+          if (found) {
+            next[networkId] = found;
+          } else {
+            delete next[networkId];
+          }
+        });
+        return true;
+      };
+      setNetworkLookup((next) => {
+        next[networkId] = undefined;
+      });
       try {
         const tokens =
           await backgroundApiProxy.serviceSwap.fetchSwapTokensByHex64Contract({
@@ -142,26 +182,24 @@ export function useSwapTokenContractLookup({
             protocol,
             currency,
           });
-        if (
-          lookupKeyRef.current !== key ||
-          (isAnswerCurrent && !(await isAnswerCurrent())) ||
-          lookupKeyRef.current !== key
-        ) {
+        if (!isCurrentRequest()) {
           return;
         }
-        setAnswer({
-          tokens: tokens.map((token) =>
+        if (isAnswerCurrent && !(await isAnswerCurrent())) {
+          finish();
+          return;
+        }
+        finish(
+          tokens.map((token) =>
             token.networkLogoURI || !network.logoURI
               ? token
               : { ...token, networkLogoURI: network.logoURI },
           ),
-        });
+        );
       } catch {
-        if (lookupKeyRef.current !== key) {
+        if (!finish()) {
           return;
         }
-        // Back to the suggestion
-        setAnswer({ failed: true });
         Toast.error({
           title: intl.formatMessage({
             id: ETranslations.token_selector_search_failed__title,
