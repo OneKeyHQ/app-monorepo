@@ -25,18 +25,20 @@ export interface ISwapAlertContainerProps {
   alerts: ISwapAlertState[];
 }
 
+const alertLevelOrder: Record<ESwapAlertLevel, number> = {
+  [ESwapAlertLevel.ERROR]: 0,
+  [ESwapAlertLevel.INFO]: 1,
+  [ESwapAlertLevel.WARNING]: 2,
+};
+
 const SwapAlertContainer = ({ alerts }: ISwapAlertContainerProps) => {
   const alertsSorted = useMemo(
     () =>
-      alerts?.sort((a) => {
-        if (a.alertLevel === ESwapAlertLevel.ERROR) {
-          return -1;
-        }
-        if (a.alertLevel === ESwapAlertLevel.INFO) {
-          return 0;
-        }
-        return 1;
-      }),
+      alerts?.toSorted(
+        (a, b) =>
+          alertLevelOrder[a.alertLevel ?? ESwapAlertLevel.WARNING] -
+          alertLevelOrder[b.alertLevel ?? ESwapAlertLevel.WARNING],
+      ),
     [alerts],
   );
   const [selectTokenDetailLoading] = useSwapSelectTokenDetailFetchingAtom();

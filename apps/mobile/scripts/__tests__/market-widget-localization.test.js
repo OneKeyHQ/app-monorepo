@@ -121,7 +121,7 @@ const activeAndroid = [
     ].map((match) => match[1]),
   ),
 ];
-const formatTokens = (value) => (value.match(/%\d+\$[@s]/g) || []).sort();
+const formatTokens = (value) => (value.match(/%\d+\$[@s]/g) || []).toSorted();
 
 describe('Market widget translations bundled with the app', () => {
   it('covers every App locale on both native platforms', () => {

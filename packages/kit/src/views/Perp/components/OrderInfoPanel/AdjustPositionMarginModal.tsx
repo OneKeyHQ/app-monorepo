@@ -394,12 +394,12 @@ export function showAdjustPositionMarginDialog({
   dialog,
   intl,
 }: IAdjustPositionMarginParams & {
-  dialog?: ReturnType<typeof useInPageDialog>;
+  dialog: ReturnType<typeof useInPageDialog>;
   intl: IntlShape;
 }) {
   // Keep desktop, web, and Android globally scoped; only iOS needs page-sheet
   // presentation to match other Perps sheets and avoid UIKit .pageSheet gaps.
-  const DialogInstance = platformEnv.isNativeIOS && dialog ? dialog : Dialog;
+  const DialogInstance = platformEnv.isNativeIOS ? dialog : Dialog;
 
   const dialogInstance = DialogInstance.show({
     title: intl.formatMessage({
