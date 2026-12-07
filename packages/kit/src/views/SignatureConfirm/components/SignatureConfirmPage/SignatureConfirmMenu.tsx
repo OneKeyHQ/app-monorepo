@@ -458,6 +458,7 @@ export function SignatureConfirmMenu({
           {/* Kept while Custom's page shows, so the items come back as they were. */}
           <YStack
             ref={listViewRef}
+            collapsable={platformEnv.isNativeAndroid ? false : undefined}
             aria-hidden={shownView !== 'list'}
             {...(isListLeaving ? LEAVING_VIEW : null)}
             {...(shownView === 'page' && !isListLeaving
@@ -469,6 +470,7 @@ export function SignatureConfirmMenu({
           {shownView === 'page' || isPageLeaving ? (
             <YStack
               ref={pageViewRef}
+              collapsable={platformEnv.isNativeAndroid ? false : undefined}
               aria-hidden={shownView !== 'page'}
               {...(isPageLeaving ? LEAVING_VIEW : null)}
             >
