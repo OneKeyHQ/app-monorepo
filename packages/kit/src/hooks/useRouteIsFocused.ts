@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useSyncExternalStore } from 'react';
+import { useCallback, useState, useSyncExternalStore } from 'react';
 
 import { useIsFocused, useNavigation } from '@react-navigation/core';
 
@@ -20,7 +20,7 @@ export const useRouteIsFocused = ({
   const [isLocked] = useAppIsLockedAtom();
   const isFocused = useIsFocused();
 
-  const rootRoutersLength = useMemo(getRootRoutersLength, []);
+  const [rootRoutersLength] = useState(getRootRoutersLength);
   return (
     (disableLockScreenCheck ? true : !isLocked) &&
     isFocused &&
@@ -59,7 +59,7 @@ export const useRouteIsFocusedWhenEnabled = ({
     [enabled, navigation],
   );
   const isFocused = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  const rootRoutersLength = useMemo(getRootRoutersLength, []);
+  const [rootRoutersLength] = useState(getRootRoutersLength);
 
   return (
     (disableLockScreenCheck ? true : !isLocked) &&

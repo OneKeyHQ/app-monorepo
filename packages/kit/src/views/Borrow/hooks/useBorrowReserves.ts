@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useSyncExternalStore } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
@@ -193,7 +193,5 @@ export const useBorrowReserves = () => {
     subscribeAccountGeneration,
     getAccountGeneration,
   );
-  const fetchReserves = useCallback(fetchBorrowReserves, []);
-
-  return { fetchReserves, accountRevision };
+  return { fetchReserves: fetchBorrowReserves, accountRevision };
 };
