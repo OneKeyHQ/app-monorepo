@@ -15,6 +15,7 @@ import type { EEarnLabels } from '@onekeyhq/shared/types/staking';
 import type {
   ActionRow,
   ActivityAmount,
+  ActivityRow,
   IdentityRow,
   LeadingVisual,
   MessageRow,
@@ -26,9 +27,20 @@ import type {
 
 // Matches the NativeList per-text limit; longer strings fail validation.
 const MAX_TEXT_LENGTH = 4096;
+// Geometry of the original cards: `pb="$3"` between cards, `p="$3"` blocks.
 const CARD_GAP = 12;
 const CARD_PADDING = 12;
 const FOOTER_AVATAR_SIZE = 16;
+const FOOTER_LINE_HEIGHT = 16;
+const SECTION_HEADER_HEIGHT = 36;
+// `pt="$3" pb="$1"` around a $bodyMd title; a small IconButton adds 8.
+const CARD_HEADER_HEIGHT = 36;
+const CARD_HEADER_WITH_ACTION_HEIGHT = 44;
+// `p="$3"` around a 44-point content line.
+const CARD_BODY_HEIGHT = 68;
+// `p="$3"` around the read-only TextArea, which shows about three 19-point
+// lines of 16-point text.
+const SIGN_TEXT_BODY_HEIGHT = 97;
 
 export const SIGNATURE_ROW_ACTION = {
   explorer: 'explorer',
@@ -36,11 +48,13 @@ export const SIGNATURE_ROW_ACTION = {
 } as const;
 
 export type ISignatureRowColors = {
-  card: string;
   text: string;
   textSubdued: string;
   iconSubdued: string;
   iconBackground: string;
+  footerBackground: string;
+  badgeInfoText: string;
+  badgeInfoBackground: string;
 };
 
 export type ISignatureSection<T> = { title: string; data: T[] };
@@ -64,11 +78,11 @@ function formatRecordTime(createdAt: number) {
   return formatTime(new Date(createdAt), { hideSeconds: true });
 }
 
-function tokenVisual(token?: IBaseToken): LeadingVisual {
+function tokenVisual(token?: IBaseToken, size = 40): LeadingVisual {
   return {
     kind: 'token',
     ...(token?.logoURI
-      ? { image: { uri: token.logoURI, width: 40, height: 40 } }
+      ? { image: { uri: token.logoURI, width: size, height: size } }
       : {}),
     shape: 'circle',
     fallbackIcon: { name: 'CryptoCoinOutline' },
@@ -102,51 +116,18 @@ function balanceAmount(value: string, symbol: string): IAmountText {
   });
 }
 
-function amountsTrailing(
-  amounts: IAmountText[],
-): TrailingAccessory[] | undefined {
-  const [primary, secondary] = amounts;
-  if (!primary) return undefined;
-  if (!secondary)
-    return [
-      {
-        kind: 'value',
-        text: primary.text,
-        textSegments: primary.textSegments,
-      },
-    ];
-  return [
-    {
-      kind: 'valuePair',
-      primary: primary.text,
-      primaryTextSegments: primary.textSegments,
-      primaryFontWeight: 'medium',
-      secondary: secondary.text,
-      secondaryTextSegments: secondary.textSegments,
-      secondaryTone: 'secondary',
-    },
-  ];
-}
-
-/** Assigns contiguous group positions and the shared card fill. */
+/** Assigns contiguous group positions; the list draws the outlined card. */
 function card(
   groupId: string,
   sectionKey: string,
   rows: RowModel[],
-  colors: ISignatureRowColors,
 ): RowModel[] {
   const positioned = rows.map((row, index) => {
     let groupPosition: RowModel['groupPosition'] = 'middle';
     if (rows.length === 1) groupPosition = 'single';
     else if (index === 0) groupPosition = 'first';
     else if (index === rows.length - 1) groupPosition = 'last';
-    return {
-      ...row,
-      groupId,
-      groupPosition,
-      sectionKey,
-      backgroundColor: colors.card,
-    } as RowModel;
+    return { ...row, groupId, groupPosition, sectionKey } as RowModel;
   });
   const gap: SystemRow = {
     type: 'system',
@@ -181,46 +162,90 @@ function cardHeader({
     style: {
       horizontalPadding: CARD_PADDING,
       verticalPadding: 4,
-      container: { height: 44 },
-      title: { token: '$bodyMd', color: colors.text },
+      container: trailing?.length
+        ? { height: CARD_HEADER_WITH_ACTION_HEIGHT }
+        : // The title sits 12 below the top edge and 4 above the body.
+          { height: CARD_HEADER_HEIGHT, contentVerticalAlignment: 'bottom' },
+      title: {
+        fontSize: 14,
+        lineHeight: 20,
+        fontWeight: 'regular',
+        color: colors.text,
+      },
     },
   };
 }
 
+function headerIcon(
+  name: string,
+  actionKey: string,
+  testID: string,
+  accessibilityLabel: string,
+  colors: ISignatureRowColors,
+): TrailingAccessory {
+  return {
+    kind: 'icon',
+    name,
+    buttonStyle: 'tertiary',
+    tintColor: colors.iconSubdued,
+    actionKey,
+    testID,
+    accessibilityLabel,
+  };
+}
+
+type IFooterLine = 'single' | 'first' | 'middle' | 'last';
+
+/** Avatar and short address; several lines stack inside one `p="$3"` strip. */
 function cardFooter({
   key,
   logoURI,
   address,
   colors,
-  badge,
+  backgroundColor,
   trailing,
+  line = 'single',
 }: {
   key: string;
   logoURI?: string;
   address: string;
   colors: ISignatureRowColors;
-  badge?: string;
+  backgroundColor?: string;
   trailing?: TrailingAccessory[];
+  line?: IFooterLine;
 }): IdentityRow {
+  const height = {
+    single: CARD_PADDING * 2 + FOOTER_LINE_HEIGHT,
+    first: CARD_PADDING + FOOTER_LINE_HEIGHT,
+    middle: FOOTER_LINE_HEIGHT,
+    last: CARD_PADDING + FOOTER_LINE_HEIGHT,
+  }[line];
+  const contentVerticalAlignment = (
+    {
+      single: 'center',
+      first: 'bottom',
+      middle: 'center',
+      last: 'top',
+    } as const
+  )[line];
   return {
     type: 'identity',
     key,
     leading: networkVisual(logoURI),
     title: truncateText(accountUtils.shortenAddress({ address }) || address),
-    badges: badge
-      ? [{ key: 'type', text: truncateText(badge), tone: 'info' }]
-      : undefined,
     trailing,
     collapseEmptyTrailing: !trailing?.length,
     pressDisabled: true,
+    backgroundColor,
     style: {
       horizontalPadding: CARD_PADDING,
-      verticalPadding: 4,
+      verticalPadding: 0,
       leadingGap: 8,
-      container: { height: 40 },
+      container: { height, contentVerticalAlignment },
       image: { width: FOOTER_AVATAR_SIZE, height: FOOTER_AVATAR_SIZE },
       title: {
-        token: '$bodySm',
+        fontSize: 12,
+        lineHeight: 16,
         fontWeight: 'medium',
         color: colors.textSubdued,
       },
@@ -228,13 +253,32 @@ function cardFooter({
   };
 }
 
-function sectionHeader(sectionKey: string, title: string): SectionHeaderRow {
+function sectionHeader(
+  sectionKey: string,
+  title: string,
+  colors: ISignatureRowColors,
+): SectionHeaderRow {
   return {
     type: 'sectionHeader',
     key: sectionKey,
     sectionKey,
     title: truncateText(title),
     pressDisabled: true,
+    // SectionList.SectionHeader: 36 high, $headingSm in $textSubdued.
+    style: {
+      horizontalPadding: 0,
+      verticalPadding: 0,
+      container: {
+        height: SECTION_HEADER_HEIGHT,
+        contentVerticalAlignment: 'center',
+      },
+      title: {
+        fontSize: 14,
+        lineHeight: 20,
+        fontWeight: 'semibold',
+        color: colors.textSubdued,
+      },
+    },
   };
 }
 
@@ -251,6 +295,7 @@ function uniqueKeys<T>(items: T[], getKey: (item: T) => string) {
 
 function buildSectionedRows<T>(
   sections: ISignatureSection<T>[],
+  colors: ISignatureRowColors,
   getKey: (item: T) => string,
   buildCard: (item: T, key: string, sectionKey: string) => RowModel[],
 ): { rows: RowModel[]; itemsByKey: Map<string, T> } {
@@ -262,7 +307,7 @@ function buildSectionedRows<T>(
   sections.forEach((section) => {
     if (!section.data.length) return;
     const sectionKey = `section:${keys[index]}`;
-    rows.push(sectionHeader(sectionKey, section.title));
+    rows.push(sectionHeader(sectionKey, section.title, colors));
     section.data.forEach((item) => {
       const key = keys[index];
       index += 1;
@@ -276,17 +321,18 @@ function buildSectionedRows<T>(
 // ---------------------------------------------------------------------------
 // Transactions
 
+type ITransactionContext = IBuildContext & {
+  earnLabel: (label: EEarnLabels) => string;
+};
+
 function transactionBody(
   item: ISignedTransaction,
   key: string,
-  {
-    translate,
-    colors,
-    earnLabel,
-  }: IBuildContext & { earnLabel: (label: EEarnLabels) => string },
-): IdentityRow {
+  { translate, colors, earnLabel }: ITransactionContext,
+): ActivityRow | IdentityRow {
   const { data } = item;
   let leading: LeadingVisual;
+  let secondaryLeading: LeadingVisual | undefined;
   let title: string;
   let amounts: IAmountText[] = [];
   switch (data.type) {
@@ -309,16 +355,10 @@ function transactionBody(
       ];
       break;
     case ETransactionType.SWAP:
-      leading =
-        data.fromToken.logoURI && data.toToken.logoURI
-          ? {
-              kind: 'stackedImages',
-              images: [
-                { uri: data.fromToken.logoURI, width: 40, height: 40 },
-                { uri: data.toToken.logoURI, width: 40, height: 40 },
-              ],
-            }
-          : tokenVisual(data.toToken);
+      // The activity template stacks the pair diagonally, like the original
+      // 24-point from/to tokens in a 40-point box.
+      leading = tokenVisual(data.fromToken, 24);
+      secondaryLeading = tokenVisual(data.toToken, 24);
       title = translate(ETranslations.global_swap);
       amounts = [
         balanceAmount(`+${data.toAmount}`, data.toToken.symbol),
@@ -349,22 +389,67 @@ function transactionBody(
       };
       title = translate(ETranslations.transaction__contract_interaction);
   }
-  const trailing = amountsTrailing(amounts);
+  const displayTitle = truncateText(title);
+  if (!amounts.length) {
+    // The iOS activity template truncates the title when it has no amounts;
+    // the identity template lays out the same geometry without them.
+    return {
+      type: 'identity',
+      key,
+      leading,
+      title: displayTitle,
+      collapseEmptyTrailing: true,
+      pressDisabled: true,
+      style: {
+        horizontalPadding: CARD_PADDING,
+        verticalPadding: CARD_PADDING,
+        leadingGap: 12,
+        container: { height: CARD_BODY_HEIGHT },
+        title: {
+          fontSize: 16,
+          lineHeight: 24,
+          fontWeight: 'medium',
+          color: colors.text,
+        },
+      },
+    };
+  }
   return {
-    type: 'identity',
+    type: 'activity',
     key,
     leading,
-    title: truncateText(title),
-    trailing,
-    collapseEmptyTrailing: !trailing,
+    secondaryLeading,
+    title: displayTitle,
+    // One entry: the second amount is its secondary line (14 subdued), as in
+    // the original swap and earn rows.
+    amounts: [
+      {
+        key: 'amount',
+        text: amounts[0].text,
+        textSegments: amounts[0].textSegments,
+        secondaryText: amounts[1]?.text,
+        secondaryTextSegments: amounts[1]?.textSegments,
+        tone: 'primary',
+      },
+    ],
+    presentation: 'stacked',
     pressDisabled: true,
-    separator: true,
+    separator: false,
     style: {
       horizontalPadding: CARD_PADDING,
       verticalPadding: CARD_PADDING,
       leadingGap: 12,
-      container: { height: 64 },
-      title: { token: '$bodyLg', fontWeight: 'medium', color: colors.text },
+      lineGap: 0,
+      container: { height: CARD_BODY_HEIGHT },
+      title: {
+        fontSize: 16,
+        lineHeight: 24,
+        fontWeight: 'medium',
+        lines: 1,
+        color: colors.text,
+      },
+      primaryAmount: { fontSize: 16, lineHeight: 24, fontWeight: 'medium' },
+      secondaryAmount: { fontSize: 14, lineHeight: 20 },
     },
   };
 }
@@ -376,49 +461,44 @@ export function getSignedTransactionKey(item: ISignedTransaction) {
 
 export function buildSignedTransactionRows(
   sections: ISignatureSection<ISignedTransaction>[],
-  context: IBuildContext & { earnLabel: (label: EEarnLabels) => string },
+  context: ITransactionContext,
 ) {
   const { colors, translate } = context;
   return buildSectionedRows(
     sections,
+    colors,
     getSignedTransactionKey,
     (item, key, sectionKey) =>
-      card(
-        key,
-        sectionKey,
-        [
-          cardHeader({
-            key: `${key}:header`,
-            title: `${formatRecordTime(item.createdAt)} • ${item.title}`,
-            colors,
-            trailing: item.vaultSettings?.hideBlockExplorer
-              ? undefined
-              : [
-                  {
-                    kind: 'icon',
-                    name: item.hash ? 'OpenOutline' : 'GlobusOutline',
-                    buttonStyle: 'tertiary',
-                    tintColor: colors.iconSubdued,
-                    actionKey: SIGNATURE_ROW_ACTION.explorer,
-                    testID: 'setting-on-press-icon-btn',
-                    accessibilityLabel: translate(
-                      item.hash
-                        ? ETranslations.settings_view_transaction_in_explorer
-                        : ETranslations.settings_view_address_in_explorer,
-                    ),
-                  },
-                ],
-          }),
-          transactionBody(item, `${key}:body`, context),
-          cardFooter({
-            key: `${key}:footer`,
-            logoURI: item.network?.logoURI,
-            address: item.address,
-            colors,
-          }),
-        ],
-        colors,
-      ),
+      card(key, sectionKey, [
+        cardHeader({
+          key: `${key}:header`,
+          title: `${formatRecordTime(item.createdAt)} • ${item.title}`,
+          colors,
+          trailing: item.vaultSettings?.hideBlockExplorer
+            ? undefined
+            : [
+                headerIcon(
+                  item.hash ? 'OpenOutline' : 'GlobusOutline',
+                  SIGNATURE_ROW_ACTION.explorer,
+                  'setting-on-press-icon-btn',
+                  translate(
+                    item.hash
+                      ? ETranslations.settings_view_transaction_in_explorer
+                      : ETranslations.settings_view_address_in_explorer,
+                  ),
+                  colors,
+                ),
+              ],
+        }),
+        transactionBody(item, `${key}:body`, context),
+        cardFooter({
+          key: `${key}:footer`,
+          logoURI: item.network?.logoURI,
+          address: item.address,
+          colors,
+          backgroundColor: colors.footerBackground,
+        }),
+      ]),
   );
 }
 
@@ -428,8 +508,7 @@ export function buildSignedTransactionRows(
 export function getSignedMessageDisplayText(item: ISignedMessage) {
   if (item.contentType !== 'json') return item.message;
   try {
-    // Compact JSON fits more of the payload into the clamped preview.
-    return JSON.stringify(JSON.parse(item.message));
+    return JSON.stringify(JSON.parse(item.message), null, 2);
   } catch {
     return item.message;
   }
@@ -458,51 +537,64 @@ export function buildSignedMessageRows(
 ) {
   return buildSectionedRows(
     sections,
+    colors,
     getSignedMessageKey,
     (item, key, sectionKey) => {
+      // An empty title and time leave only the body, which keeps the
+      // message's own line breaks (pretty-printed JSON).
       const body: MessageRow = {
         type: 'message',
         key: `${key}:body`,
-        title: truncateText(item.title),
-        time: formatRecordTime(item.createdAt),
+        title: '',
+        time: '',
         body: truncateText(getSignedMessageDisplayText(item)),
         bodyLines: 3,
         pressDisabled: true,
-        separator: true,
         style: {
-          horizontalPadding: CARD_PADDING,
-          verticalPadding: CARD_PADDING,
-          title: { token: '$bodyMd', color: colors.text },
-          time: { token: '$bodyMd', color: colors.textSubdued },
-          body: { token: '$bodyMd', color: colors.text },
+          // The TextArea adds its own inset inside the 12-point block.
+          horizontalPadding: CARD_PADDING * 2,
+          verticalPadding: 14,
+          container: {
+            height: SIGN_TEXT_BODY_HEIGHT,
+            contentVerticalAlignment: 'top',
+          },
+          body: { fontSize: 16, lineHeight: 19, color: colors.text },
         },
       };
-      return card(
-        key,
-        sectionKey,
-        [
-          body,
-          cardFooter({
-            key: `${key}:footer`,
-            logoURI: item.network?.logoURI,
-            address: item.address,
-            badge: getSignedMessagePrimaryType(item),
-            colors,
-            trailing: [
-              {
-                kind: 'icon',
-                name: 'Copy3Outline',
-                buttonStyle: 'tertiary',
-                tintColor: colors.iconSubdued,
-                actionKey: SIGNATURE_ROW_ACTION.copy,
-                testID: 'setting-result-icon-btn',
-                accessibilityLabel: translate(ETranslations.global_copy),
-              },
-            ],
-          }),
-        ],
-        colors,
-      );
+      const primaryType = getSignedMessagePrimaryType(item);
+      return card(key, sectionKey, [
+        cardHeader({
+          key: `${key}:header`,
+          title: `${formatRecordTime(item.createdAt)} • ${item.title}`,
+          colors,
+          trailing: [
+            headerIcon(
+              'Copy3Outline',
+              SIGNATURE_ROW_ACTION.copy,
+              'setting-result-icon-btn',
+              translate(ETranslations.global_copy),
+              colors,
+            ),
+          ],
+        }),
+        body,
+        cardFooter({
+          key: `${key}:footer`,
+          logoURI: item.network?.logoURI,
+          address: item.address,
+          colors,
+          trailing: primaryType
+            ? [
+                {
+                  kind: 'badge',
+                  text: truncateText(primaryType),
+                  textColor: colors.badgeInfoText,
+                  backgroundColor: colors.badgeInfoBackground,
+                },
+              ]
+            : undefined,
+        }),
+      ]);
     },
   );
 }
@@ -522,12 +614,19 @@ export function getConnectedSiteKey(item: IConnectedSite) {
   return `${item.url}${item.createdAt}`;
 }
 
+function footerLine(index: number, count: number): IFooterLine {
+  if (count === 1) return 'single';
+  if (index === 0) return 'first';
+  return index === count - 1 ? 'last' : 'middle';
+}
+
 export function buildConnectedSiteRows(
   sections: ISignatureSection<IConnectedSite>[],
   { colors }: Pick<IBuildContext, 'colors'>,
 ) {
   return buildSectionedRows(
     sections,
+    colors,
     getConnectedSiteKey,
     (item, key, sectionKey) => {
       const logos = new Map(
@@ -536,7 +635,7 @@ export function buildConnectedSiteRows(
       const site: IdentityRow = {
         type: 'identity',
         key: `${key}:body`,
-        // A token visual keeps the globe fallback when the logo fails to load.
+        // A token visual keeps the bare globe when the logo fails to load.
         leading: {
           kind: 'token',
           ...(item.logo
@@ -546,42 +645,44 @@ export function buildConnectedSiteRows(
           fallbackIcon: {
             name: 'GlobusOutline',
             tintColor: colors.iconSubdued,
-            backgroundColor: colors.iconBackground,
+            size: 40,
+            backgroundColor: '#00000000',
           },
         },
         title: truncateText(getConnectedSiteTitle(item.url)),
         collapseEmptyTrailing: true,
         pressDisabled: true,
-        separator: true,
         style: {
           horizontalPadding: CARD_PADDING,
           verticalPadding: CARD_PADDING,
           leadingGap: 12,
           container: { height: 64 },
-          title: { token: '$bodyLg', fontWeight: 'medium', color: colors.text },
+          title: {
+            fontSize: 16,
+            lineHeight: 24,
+            fontWeight: 'medium',
+            color: colors.text,
+          },
         },
       };
-      return card(
-        key,
-        sectionKey,
-        [
-          cardHeader({
-            key: `${key}:header`,
-            title: formatRecordTime(item.createdAt),
+      return card(key, sectionKey, [
+        cardHeader({
+          key: `${key}:header`,
+          title: formatRecordTime(item.createdAt),
+          colors,
+        }),
+        site,
+        ...item.networkIds.map((networkId, index) =>
+          cardFooter({
+            key: `${key}:network:${index}`,
+            logoURI: logos.get(networkId),
+            address: item.addresses[index] ?? '',
             colors,
+            backgroundColor: colors.footerBackground,
+            line: footerLine(index, item.networkIds.length),
           }),
-          site,
-          ...item.networkIds.map((networkId, index) =>
-            cardFooter({
-              key: `${key}:network:${index}`,
-              logoURI: logos.get(networkId),
-              address: item.addresses[index] ?? '',
-              colors,
-            }),
-          ),
-        ],
-        colors,
-      );
+        ),
+      ]);
     },
   );
 }

@@ -1,4 +1,11 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { ReactNode } from 'react';
 
 import { View } from 'react-native';
@@ -23,14 +30,38 @@ function AppPagerPage({
   resetGeneration,
   renderSubHeader,
   disableVerticalScroll,
+  perPageHeaderOffset,
 }: {
   page: IAppPagerPage;
   resetGeneration: number;
   disableVerticalScroll?: boolean;
   renderSubHeader?: () => ReactNode;
+  perPageHeaderOffset?: boolean;
 }) {
   const sdkPage = useWebCollapsiblePagerPage();
   const owner = sdkPage?.isFocused ? sdkPage.owner : null;
+  const ownScrollTop = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (!perPageHeaderOffset || !owner) return;
+    const target = ownScrollTop.current ?? 0;
+    const remember = () => {
+      ownScrollTop.current = owner.scrollTop;
+    };
+    owner.addEventListener('scroll', remember, { passive: true });
+    // The SDK applies the shared header offset on selection and again in the
+    // next frame; put this page's own offset back after both.
+    let inner = 0;
+    const outer = requestAnimationFrame(() => {
+      inner = requestAnimationFrame(() => {
+        if (Math.abs(owner.scrollTop - target) > 1) owner.scrollTop = target;
+      });
+    });
+    return () => {
+      cancelAnimationFrame(outer);
+      cancelAnimationFrame(inner);
+      owner.removeEventListener('scroll', remember);
+    };
+  }, [owner, perPageHeaderOffset]);
   useLayoutEffect(() => {
     if (!disableVerticalScroll || !owner) return;
     const top = owner.scrollTop;
@@ -83,6 +114,7 @@ export function AppPager({
   externalScrollHost,
   animationEnabled = platformEnv.isNative,
   isRouteFocused = true,
+  webPerPageHeaderOffset,
   nativeTabBar,
   onNativeTabPress,
   onNativeToolbarPress,
@@ -152,6 +184,7 @@ export function AppPager({
               resetGeneration={resetGeneration}
               renderSubHeader={renderSubHeader}
               disableVerticalScroll={disableVerticalScroll}
+              perPageHeaderOffset={webPerPageHeaderOffset}
             />
           </View>
         ))}

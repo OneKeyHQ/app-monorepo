@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 
 import { NativeList } from '@onekeyfe/react-native-native-list';
 import { isEqual } from 'lodash';
-import { View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
 import { Skeleton, YStack, useTheme } from '@onekeyhq/components';
 import { AppPagerContent } from '@onekeyhq/kit/src/components/AppPager/AppPagerContent';
@@ -24,16 +24,23 @@ import type {
 const CONTENT_PADDING_X = platformEnv.isNative ? 20 : 24;
 const CONTENT_PADDING_BOTTOM = 40;
 const WEB_PADDING = { top: 0, bottom: CONTENT_PADDING_BOTTOM };
+// The original cards: a hairline `$borderSubdued` outline with radius `$3`.
+const LIST_STYLE = {
+  groupCornerRadius: 12,
+  groupBorderWidth: StyleSheet.hairlineWidth,
+} as const;
 
 export function useSignatureRowColors(): ISignatureRowColors {
   const theme = useTheme();
   return useMemo(
     () => ({
-      card: theme.bgSubdued.val,
       text: theme.text.val,
       textSubdued: theme.textSubdued.val,
       iconSubdued: theme.iconSubdued.val,
       iconBackground: theme.gray5.val,
+      footerBackground: theme.bgSubdued.val,
+      badgeInfoText: theme.textInfo.val,
+      badgeInfoBackground: theme.bgInfo.val,
     }),
     [theme],
   );
@@ -106,6 +113,7 @@ function SignatureNativeListContent({
         },
         rows,
         theme,
+        listStyle: LIST_STYLE,
         capabilities: {
           loadMore:
             webScrollHost === undefined && focused && hasMore && !isLoading,

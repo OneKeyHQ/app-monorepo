@@ -20,6 +20,7 @@ import {
 
 import type {
   ActionRow,
+  ActivityRow,
   IdentityRow,
   MessageRow,
   NativeListSnapshot,
@@ -81,7 +82,9 @@ jest.mock(
 );
 
 const colors = {
-  card: '#F9F9F9',
+  footerBackground: '#F9F9F9',
+  badgeInfoText: '#0D74CE',
+  badgeInfoBackground: '#E6F4FE',
   text: '#000000',
   textSubdued: '#666666',
   iconSubdued: '#888888',
@@ -121,6 +124,7 @@ function assertValid(rows: RowModel[]) {
       generation: 1,
       layout: { kind: 'sectioned' },
       rows,
+      listStyle: { groupCornerRadius: 12, groupBorderWidth: 0.5 },
     }),
   ).not.toThrow();
 }
@@ -139,10 +143,13 @@ describe('buildSignedTransactionRows', () => {
     expect(rows.map((row) => [row.type, row.groupPosition])).toEqual([
       ['sectionHeader', undefined],
       ['action', 'first'],
-      ['identity', 'middle'],
+      ['activity', 'middle'],
       ['identity', 'last'],
       ['system', undefined],
     ]);
+    expect(byKey<IdentityRow>(rows, '0xhash:footer').backgroundColor).toBe(
+      colors.footerBackground,
+    );
     expect(itemsByKey.get('0xhash')?.hash).toBe('0xhash');
     const header = byKey<ActionRow>(rows, '0xhash:header');
     expect(header.title).toContain('OneKey Wallet');
@@ -151,9 +158,9 @@ describe('buildSignedTransactionRows', () => {
       name: 'OpenOutline',
       actionKey: 'explorer',
     });
-    const body = byKey<IdentityRow>(rows, '0xhash:body');
+    const body = byKey<ActivityRow>(rows, '0xhash:body');
     expect(body.title).toBe(`t:${ETranslations.global_send}`);
-    expect(body.trailing?.[0]).toMatchObject({ kind: 'value', text: '-1 ETH' });
+    expect(body.amounts?.map((amount) => amount.text)).toEqual(['-1 ETH']);
   });
 
   it('hides the explorer action and keys hashless records by time', () => {
@@ -234,21 +241,19 @@ describe('buildSignedTransactionRows', () => {
       { colors, translate, earnLabel },
     );
     assertValid(rows);
-    expect(byKey<IdentityRow>(rows, 'swap:body').trailing?.[0]).toMatchObject({
-      kind: 'valuePair',
-      primary: '+3 B',
-      secondary: '-2 A',
-    });
+    const swap = byKey<ActivityRow>(rows, 'swap:body');
+    expect(swap.secondaryLeading).toBeDefined();
+    expect(swap.amounts).toEqual([
+      expect.objectContaining({ text: '+3 B', secondaryText: '-2 A' }),
+    ]);
     expect(
-      byKey<IdentityRow>(rows, 'approve:body').trailing?.[0],
-    ).toMatchObject({
-      kind: 'value',
-      text: `t:${ETranslations.swap_page_provider_approve_amount_un_limit}`,
-    });
-    const earn = byKey<IdentityRow>(rows, 'earn:body');
+      byKey<ActivityRow>(rows, 'approve:body').amounts?.[0].text,
+    ).toBe(`t:${ETranslations.swap_page_provider_approve_amount_un_limit}`);
+    const earn = byKey<ActivityRow>(rows, 'earn:body');
     expect(earn.title).toBe('earn:stake');
-    expect(earn.trailing?.[0]).toMatchObject({ kind: 'value', text: '-5 A' });
+    expect(earn.amounts?.map((amount) => amount.text)).toEqual(['-5 A']);
     const contract = byKey<IdentityRow>(rows, 'contract:body');
+    expect(contract.type).toBe('identity');
     expect(contract.leading.kind).toBe('icon');
     expect(contract.trailing).toBeUndefined();
   });
@@ -266,13 +271,13 @@ describe('buildSignedMessageRows', () => {
     ...overrides,
   });
 
-  it('shows compact JSON with the EIP-712 primary type badge', () => {
+  it('shows pretty JSON with the EIP-712 primary type badge', () => {
     const item = message({
       contentType: 'json',
       message: JSON.stringify({ primaryType: 'Permit', a: 1 }, null, 2),
     });
     expect(getSignedMessageDisplayText(item)).toBe(
-      '{"primaryType":"Permit","a":1}',
+      '{\n  "primaryType": "Permit",\n  "a": 1\n}',
     );
     expect(getSignedMessagePrimaryType(item)).toBe('Permit');
     const { rows } = buildSignedMessageRows(
@@ -284,10 +289,16 @@ describe('buildSignedMessageRows', () => {
     );
     assertValid(rows);
     const key = `${item.createdAt}:${item.address}`;
-    expect(byKey<MessageRow>(rows, `${key}:body`).title).toBe('Uniswap');
+    expect(byKey<MessageRow>(rows, `${key}:body`).title).toBe('');
+    expect(byKey<ActionRow>(rows, `${key}:header`).trailing?.[0]).toMatchObject(
+      { actionKey: 'copy' },
+    );
     const footer = byKey<IdentityRow>(rows, `${key}:footer`);
-    expect(footer.badges?.[0].text).toBe('Permit');
-    expect(footer.trailing?.[0]).toMatchObject({ actionKey: 'copy' });
+    expect(footer.trailing?.[0]).toMatchObject({
+      kind: 'badge',
+      text: 'Permit',
+      textColor: colors.badgeInfoText,
+    });
   });
 
   it('keeps invalid JSON as-is and truncates oversized text', () => {

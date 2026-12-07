@@ -145,6 +145,8 @@ const PageView = () => {
             testID="signature-record-pager"
             pages={pages}
             isRouteFocused={isRouteFocused}
+            // Like the original tabs: every tab keeps its own search-bar state.
+            webPerPageHeaderOffset
             renderHeader={renderSearchHeader}
             renderTabBar={renderTabBar}
           />
