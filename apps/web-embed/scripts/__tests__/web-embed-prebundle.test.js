@@ -36,6 +36,7 @@ const {
   createArchiveEntryFilter,
   getCanonicalBuildEnvironment,
   getInputKey,
+  getPreparedWebEmbedCache,
   getReleaseTag,
   getWebEmbedInputDescriptor,
   hashFiles,
@@ -636,6 +637,31 @@ describe('web-embed-prebundle', () => {
         receiptPath,
       }),
     ).toThrow('was not produced by the canonical prebundle build');
+
+    // Output tree verification must remain byte-exact even for line-ending rewrites.
+    fs.writeFileSync(outputPath, '<html>canonical\n</html>');
+    await buildCanonicalWebEmbed({
+      env: { PATH: '/test/bin' },
+      inputKey,
+      receiptPath,
+      webBuildDirectory,
+    });
+    fs.writeFileSync(outputPath, '<html>canonical\r\n</html>');
+    expect(() =>
+      assertCanonicalBuildReceipt({
+        inputKey,
+        outputTreeDigest: hashFiles([outputPath], webBuildDirectory),
+        receiptPath,
+      }),
+    ).toThrow('was not produced by the canonical prebundle build');
+    expect(
+      getPreparedWebEmbedCache({
+        buildReceiptPath: receiptPath,
+        inputKey,
+        restoredReceiptPath: path.join(temporaryDirectory, 'missing.json'),
+        webBuildDirectory,
+      }),
+    ).toBeUndefined();
   });
 
   it('binds a tree digest to relative paths and file contents', () => {

@@ -249,22 +249,34 @@ jobs:
         run: |
           git config --global url."https://github.com/".insteadOf git@github.com:
 
-      - name: Cache CocoaPods specs and downloads
+      - name: Cache CocoaPods downloads
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          path: |
-            ~/.cocoapods/repos
-            ~/Library/Caches/CocoaPods
-          key: cocoapods-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/mobile/ios/Podfile.lock') }}
+          path: ~/Library/Caches/CocoaPods
+          key: cocoapods-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/mobile/ios/Podfile.lock') }}
           restore-keys: |
-            cocoapods-${{ runner.os }}-${{ runner.arch }}-
+            cocoapods-downloads-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Cache CocoaPods specs repos
+        id: cocoapods-repos-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cocoapods/repos
+          key: cocoapods-repos-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/mobile/ios/Podfile.lock') }}
+          restore-keys: |
+            cocoapods-repos-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Install Pods
         env:
+          COCOAPODS_REPOS_CACHE_HIT: ${{ steps.cocoapods-repos-cache.outputs.cache-hit }}
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_OPTIONS: '--max_old_space_size=8192'
         run: |
           gem install cocoapods -v 1.17.0
+          if [[ "${COCOAPODS_REPOS_CACHE_HIT}" != "true" && -d "$HOME/.cocoapods/repos" ]]; then
+            echo "CocoaPods specs cache restored from a previous Podfile.lock; updating spec repos before deployment install."
+            pod _1.17.0_ repo update
+          fi
           node <<'NODE'
           const path = require('node:path');
           const { installIosPods } = require('./apps/mobile/scripts/build-mobile-dev-shell');

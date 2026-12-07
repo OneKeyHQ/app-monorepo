@@ -128,7 +128,7 @@ function stableJsonStringify(value) {
 }
 
 const METRO_DEV_TOOL_DEPENDENCY_PATTERN =
-  /^(?:@babel\/|babel-|@metro\/|metro(?:-|$)|@react-native\/|@expo\/|expo(?:-|$)|@tamagui\/|tamagui$|@rozenite\/|hermes-compiler$|react-native-svg-transformer$|patch-package$)/u;
+  /^(?:@babel\/|babel-|@metro\/|metro(?:-|$)|@react-native\/|@expo\/|expo(?:-|$)|@tamagui\/|tamagui$|@rozenite\/|@lavamoat\/react-native-lockdown$|@storybook\/(?:react-native|addon-ondevice-)|hermes-compiler$|react-native-svg-transformer$|patch-package$)/u;
 
 function unquoteYarnLockToken(rawToken) {
   const trimmed = rawToken.trim();
@@ -315,7 +315,7 @@ function hashYarnLockEntries(entries) {
       const rightKey = `${right.resolution || ''}\0${right.version || ''}\0${right.descriptors.join(',')}`;
       return compareStrings(leftKey, rightKey);
     });
-  return sha256(JSON.stringify(canonical));
+  return sha256(stableJsonStringify(canonical));
 }
 
 function readPackageJson(relativePath, repoRoot) {
@@ -334,23 +334,6 @@ function readYarnLockEntries(repoRoot = REPO_ROOT) {
     throw new Error('[devVendor] Required lockfile is missing: yarn.lock');
   }
   return parseYarnLockEntries(fs.readFileSync(lockPath, 'utf8'));
-}
-
-function extractNodeModulePackageName(moduleKey) {
-  const segments = moduleKey.split('/');
-  const nodeModulesIndex = segments.lastIndexOf('node_modules');
-  if (nodeModulesIndex < 0) {
-    return undefined;
-  }
-  const first = segments[nodeModulesIndex + 1];
-  if (!first) {
-    return undefined;
-  }
-  if (first.startsWith('@')) {
-    const second = segments[nodeModulesIndex + 2];
-    return second ? `${first}/${second}` : undefined;
-  }
-  return first;
 }
 
 function parsePatchPackageName(relativePath) {
@@ -388,15 +371,13 @@ function computeNativeShellYarnLockDigest(platform, repoRoot = REPO_ROOT) {
   return hashYarnLockEntries(closure.entries);
 }
 
-function getMetroLockfileClosure(
-  repoRoot = REPO_ROOT,
-  registry = loadRegistry(),
-) {
+function getMetroLockfileClosure(repoRoot = REPO_ROOT) {
   const seeds = new Set([
     ...devVendorConfig.nativeContractDependencies.shared,
     ...devVendorConfig.nativeContractDependencies.android,
     ...devVendorConfig.nativeContractDependencies.ios,
     ...devVendorConfig.nativeShellLockfileBuildSeeds,
+    ...devVendorConfig.metroLockfileExtraSeeds,
   ]);
 
   const rootPackageJson = readPackageJson('package.json', repoRoot);
@@ -417,12 +398,11 @@ function getMetroLockfileClosure(
         seeds.add(name);
       }
     }
-  }
-  for (const moduleKey of Object.keys(registry?.modules || {})) {
-    if (getModuleIdDomain(moduleKey) === 'nodeModules') {
-      const packageName = extractNodeModulePackageName(moduleKey);
-      if (packageName) {
-        seeds.add(packageName);
+    if (manifestPath === 'apps/mobile/package.json') {
+      for (const name of Object.keys(manifest.devDependencies || {})) {
+        if (METRO_DEV_TOOL_DEPENDENCY_PATTERN.test(name)) {
+          seeds.add(name);
+        }
       }
     }
   }
@@ -445,11 +425,10 @@ function getMetroPatchInputPaths(
 
 function getFingerprintInputPaths(
   repoRoot = REPO_ROOT,
-  registry = loadRegistry(),
+  _registry = loadRegistry(),
   metroClosure,
 ) {
-  const resolvedClosure =
-    metroClosure || getMetroLockfileClosure(repoRoot, registry);
+  const resolvedClosure = metroClosure || getMetroLockfileClosure(repoRoot);
   return [
     ...devVendorConfig.fingerprintFiles,
     ...devVendorConfig.fingerprintOptionalFiles.filter((relativePath) =>
@@ -1438,9 +1417,9 @@ function computeConfigInputsDigest(
   env = process.env,
   registry = loadRegistry(),
 ) {
-  const metroClosure = getMetroLockfileClosure(repoRoot, registry);
+  const metroClosure = getMetroLockfileClosure(repoRoot);
   return sha256(
-    JSON.stringify({
+    stableJsonStringify({
       files: hashRepoFiles(
         getFingerprintInputPaths(repoRoot, registry, metroClosure),
         repoRoot,

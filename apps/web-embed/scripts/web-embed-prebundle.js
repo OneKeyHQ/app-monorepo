@@ -583,7 +583,11 @@ function normalizeFileContent(filePath, content) {
   }
 }
 
-function hashFiles(absolutePaths, root = REPO_ROOT) {
+function hashFiles(
+  absolutePaths,
+  root = REPO_ROOT,
+  { normalizeLineEndings = false } = {},
+) {
   const hash = crypto.createHash('sha256');
   for (const absolutePath of absolutePaths) {
     const stat = fs.lstatSync(absolutePath);
@@ -598,8 +602,11 @@ function hashFiles(absolutePaths, root = REPO_ROOT) {
       hash.update(fs.readlinkSync(absolutePath));
     } else {
       hash.update(stat.mode & 0o111 ? 'executable\0' : 'file\0');
+      const content = fs.readFileSync(absolutePath);
       hash.update(
-        normalizeFileContent(absolutePath, fs.readFileSync(absolutePath)),
+        normalizeLineEndings
+          ? normalizeFileContent(absolutePath, content)
+          : content,
       );
     }
     hash.update('\0');
@@ -655,11 +662,17 @@ function getInputKey(options = {}) {
       root,
       snapshot,
     });
-    hash.update(hashFiles(descriptor.files, root));
+    hash.update(
+      hashFiles(descriptor.files, root, { normalizeLineEndings: true }),
+    );
     hash.update('\0');
     hash.update(JSON.stringify(descriptor.packages));
   } else {
-    hash.update(hashFiles(listFiles(inputPaths, root), root));
+    hash.update(
+      hashFiles(listFiles(inputPaths, root), root, {
+        normalizeLineEndings: true,
+      }),
+    );
   }
   const inputKey = hash.digest('hex');
   if (snapshot) writeInputCache({ cachePath, cacheKey, inputKey, snapshot });

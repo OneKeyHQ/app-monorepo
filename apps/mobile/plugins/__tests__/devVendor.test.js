@@ -1268,6 +1268,7 @@ describe('devVendor', () => {
     expect(iosWorkflow).toContain('yarn install --immutable --mode=skip-build');
     expect(iosWorkflow).toContain('~/.cocoapods/repos');
     expect(iosWorkflow).toContain('~/Library/Caches/CocoaPods');
+    expect(iosWorkflow).toContain('pod _1.17.0_ repo update');
   });
 
   it('scopes yarn.lock and patch fingerprints to relevant mobile dependencies', () => {
@@ -1284,11 +1285,17 @@ describe('devVendor', () => {
       );
       const metroConfigBaseline = computeConfigInputsDigest(fixture.repoRoot);
 
-      // Updating a non-mobile tool in yarn.lock or root package.json scripts
-      // must not invalidate Android, iOS, or Metro caches.
+      // Updating a non-mobile tool or a historical registry-only package (such
+      // as markdown-it) in yarn.lock or root package.json scripts must not
+      // invalidate Android, iOS, or Metro caches.
       const yarnLockPath = path.join(fixture.repoRoot, 'yarn.lock');
       const originalYarnLock = fs.readFileSync(yarnLockPath, 'utf8');
-      const nonMobileUpdate = `${originalYarnLock}\n"oxlint@npm:9.9.9":\n  version: 9.9.9\n  resolution: "oxlint@npm:9.9.9"\n  checksum: 10/${'f'.repeat(128)}\n`;
+      const historicalMarkdownUpdate = originalYarnLock.replace(
+        /("markdown-it@npm:[^"]+":[\s\S]*?\n  checksum: )[^\n]+/u,
+        `$1${`10/${'e'.repeat(128)}`}`,
+      );
+      expect(historicalMarkdownUpdate).not.toBe(originalYarnLock);
+      const nonMobileUpdate = `${historicalMarkdownUpdate}\n"oxlint@npm:9.9.9":\n  version: 9.9.9\n  resolution: "oxlint@npm:9.9.9"\n  checksum: 10/${'f'.repeat(128)}\n`;
       fs.writeFileSync(yarnLockPath, nonMobileUpdate);
 
       const rootPackagePath = path.join(fixture.repoRoot, 'package.json');
@@ -1313,6 +1320,20 @@ describe('devVendor', () => {
       expect(computeConfigInputsDigest(fixture.repoRoot)).toBe(
         metroConfigBaseline,
       );
+
+      // Mobile dev-runtime dependencies and hoisted polyfills stay inside the
+      // Metro closure even without seeding from historical registry entries.
+      const { getMetroLockfileClosure } = require('../devVendor');
+      const metroClosure = getMetroLockfileClosure(fixture.repoRoot);
+      expect(metroClosure.names.has('markdown-it')).toBe(false);
+      expect(metroClosure.names.has('@lavamoat/react-native-lockdown')).toBe(
+        true,
+      );
+      expect(metroClosure.names.has('@rozenite/network-activity-plugin')).toBe(
+        true,
+      );
+      expect(metroClosure.names.has('array.prototype.flatmap')).toBe(true);
+      expect(metroClosure.names.has('array.prototype.tosorted')).toBe(true);
 
       // Adding a desktop-only patch must not invalidate the Metro dev vendor cache.
       const desktopPatchPath = path.join(

@@ -28486,6 +28486,7 @@
     "packages/shared/src/logger/config/loggerConfigShared.ts": 15636,
     "packages/shared/src/logger/config/loggerConfigStore.ts": 22544,
     "packages/shared/src/logger/config/loggerDebugCatalog.ts": 12175,
+    "packages/shared/src/logger/config/loggerDebugCatalogScopeKeys.ts": 20692,
     "packages/shared/src/logger/exportSupport.ts": 20046,
     "packages/shared/src/logger/extensions.ts": 9283,
     "packages/shared/src/logger/logger.ts": 3197,

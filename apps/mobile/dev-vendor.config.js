@@ -80,6 +80,13 @@ const metroLockfileWorkspaceManifests = [
   'packages/shared/package.json',
 ];
 
+// Hoisted polyfills imported directly by packages/shared/src/polyfills/polyfillsPlatform.js
+// without an explicit workspace manifest dependency entry.
+const metroLockfileExtraSeeds = [
+  'array.prototype.flatmap',
+  'array.prototype.tosorted',
+];
+
 const nativeShellLockfileBuildSeeds = [
   '@expo/config-plugins',
   '@react-native/codegen',
@@ -386,6 +393,7 @@ module.exports = {
   fingerprintDirectories: ['packages/components/colors'],
   fingerprintFiles,
   fingerprintOptionalFiles: [],
+  metroLockfileExtraSeeds,
   metroLockfileWorkspaceManifests,
   nativeContractDependencies,
   nativeContractDirectories,
