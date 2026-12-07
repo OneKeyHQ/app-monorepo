@@ -31,11 +31,13 @@ import {
 import { ANIMATE_ONLY_OPACITY_TRANSFORM } from '@onekeyhq/components/src/utils/animationConstants';
 import { useDeviceStageBurst } from '@onekeyhq/kit/src/hooks/useDeviceStageBurst';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import type { IOneKeyError } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { isKnownTranslationKey } from '@onekeyhq/shared/src/locale/translationKeys';
 import { EOnboardingPagesV2 } from '@onekeyhq/shared/src/routes/onboardingv2';
 import type { IOnboardingParamListV2 } from '@onekeyhq/shared/src/routes/onboardingv2';
 import { formatLocaleDate } from '@onekeyhq/shared/src/utils/dateUtils';
@@ -77,6 +79,26 @@ import {
 import { createFirmwareRecheckTimer } from './firmwareRecheckUtils';
 
 import type { Features, KnownDevice, SearchDevice } from '@onekeyfe/hd-core';
+import type { IntlShape } from 'react-intl';
+
+const UNKNOWN_INTERNAL_ERROR_PREFIX = 'Unknown Onekey Internal Error.';
+
+function resolveFirmwareCheckErrorMessage(
+  error: unknown,
+  intl: IntlShape,
+): string {
+  const oneKeyError = error as IOneKeyError | undefined;
+  const errorKey = oneKeyError?.key;
+  if (typeof errorKey === 'string' && isKnownTranslationKey(errorKey)) {
+    return intl.formatMessage({ id: errorKey }, oneKeyError?.info);
+  }
+  const rawMessage =
+    typeof oneKeyError?.message === 'string' ? oneKeyError.message.trim() : '';
+  if (rawMessage && !rawMessage.startsWith(UNKNOWN_INTERNAL_ERROR_PREFIX)) {
+    return rawMessage;
+  }
+  return intl.formatMessage({ id: ETranslations.global_unknown_error });
+}
 
 // Illustration glyph tint per step state (idle / in progress stay neutral).
 const STEP_STATE_TONE: Partial<
@@ -168,6 +190,20 @@ function CheckAndUpdatePage({
   // write its late result, error, or timeout over the state a newer retry
   // round owns — step state alone can't tell two rounds apart.
   const firmwareCheckRunIdRef = useRef(0);
+  const isMountedRef = useRef(true);
+  const firmwareCheckDelayTimerRef = useRef<ReturnType<
+    typeof setTimeout
+  > | null>(null);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (firmwareCheckDelayTimerRef.current) {
+        clearTimeout(firmwareCheckDelayTimerRef.current);
+        firmwareCheckDelayTimerRef.current = null;
+      }
+    };
+  }, []);
   // One-shot timestamp for the focus-effect recheck after firmware runtime state
   // may change. Clear it when the timer fires or the user explicitly skips; it only
   // drives scheduling and delay calculations.
@@ -690,9 +726,7 @@ function CheckAndUpdatePage({
           newSteps[1] = {
             ...newSteps[1],
             state: ECheckAndUpdateStepState.Error,
-            errorMessage:
-              (error as Error | undefined)?.message ||
-              intl.formatMessage({ id: ETranslations.global_unknown_error }),
+            errorMessage: resolveFirmwareCheckErrorMessage(error, intl),
           };
           return newSteps;
         });
@@ -916,6 +950,9 @@ function CheckAndUpdatePage({
             setTimeout(resolve, 1200);
           }),
         ]);
+        if (!isMountedRef.current) {
+          return;
+        }
         const latestDevice =
           getActiveDevice() ??
           currentDevice ??
@@ -958,7 +995,23 @@ function CheckAndUpdatePage({
           return newSteps;
         });
         if (shouldContinueToFirmwareCheck && checkFirmwareAfterSuccess) {
-          setTimeout(() => {
+          if (genuineState === ECheckAndUpdateStepState.Skipped) {
+            // The person skipped the authenticity check: its conversation is
+            // over, so close the stage now instead of keeping it up until the
+            // firmware check below finishes (OK-62089 / OK-62484).
+            void endBurst();
+          }
+          if (!isMountedRef.current) {
+            return;
+          }
+          if (firmwareCheckDelayTimerRef.current) {
+            clearTimeout(firmwareCheckDelayTimerRef.current);
+          }
+          firmwareCheckDelayTimerRef.current = setTimeout(() => {
+            firmwareCheckDelayTimerRef.current = null;
+            if (!isMountedRef.current) {
+              return;
+            }
             void checkFirmwareUpdate();
           }, 150);
         } else {
