@@ -1,3 +1,5 @@
+import { sha512_256 } from '@noble/hashes/sha512';
+import { wordlists } from 'bip39';
 import bs58 from 'bs58';
 
 import { validateMnemonic } from '@onekeyhq/core/src/secret/bip39';
@@ -15,7 +17,7 @@ import {
 } from '@onekeyhq/shared/src/utils/privateKeyFormatUtils';
 import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
 
-// cspell:ignore yprv zprv tprv uprv vprv
+// cspell:ignore yprv zprv tprv uprv vprv Ltpv Mtpv dgpv Ltub
 
 // Every BIP39 phrase length, longest first.
 const MNEMONIC_WORD_COUNTS = [24, 21, 18, 15, 12];
@@ -27,9 +29,27 @@ const MNEMONIC_WORD_SHAPE = /^[a-z]{3,8}$/;
 // (0:…) and an IBC denom (ibc/…) hold 32-byte hex and are public.
 const KEY_SEPARATORS = /[\s,;"'`()[\]{}<>]+/;
 
-// BTC-family extended private keys: xprv, yprv, zprv and the testnet tprv,
-// uprv, vprv. The public forms (xpub, …) do not match.
-const EXTENDED_PRIVATE_KEY = /^[xyztuv]prv[1-9A-HJ-NP-Za-km-z]{107,108}$/;
+// The formats below are the ones the import flow reads a private key in
+// (networkDetectUtils), kept to those no public value can take. An unpadded
+// Starknet key (0x and fewer than 64 hex) is left out for that reason: an
+// unpadded address has the same form.
+
+// BTC-family extended private keys: xprv, yprv, zprv, the testnet tprv, uprv,
+// vprv, and the Litecoin (Ltpv, Mtpv) and Dogecoin (dgpv) ones. The public
+// forms (xpub, Ltub, …) do not match.
+const EXTENDED_PRIVATE_KEY =
+  /^(?:[xyztuv]prv|Ltpv|Mtpv|dgpv)[1-9A-HJ-NP-Za-km-z]{107,108}$/;
+// A Cardano extended private key: Bech32 with the prefix xprv. The public
+// forms start with xpub1 or addr1.
+const CARDANO_EXTENDED_PRIVATE_KEY = /^xprv1[0-9a-z]{150,}$/;
+// An XRP Ledger private key as wallets export it: 00, then the 32-byte key in
+// hex. A public key of that length starts with 02, 03 or ED.
+const XRP_PRIVATE_KEY = /^00[0-9a-f]{64}$/i;
+// A Stellar secret seed: 56 base32 characters starting with S. An account id
+// starts with G, a contract id with C.
+const STELLAR_SECRET_SEED = /^S[A-Z2-7]{55}$/;
+// The hex of a small JSON object, the form of a Filecoin key (below).
+const HEX_OF_SMALL_JSON = /^(?:0x)?(?:[0-9a-f]{2}){75,200}$/i;
 const BASE58_OF_64_BYTES_SHAPE = /^[1-9A-HJ-NP-Za-km-z]{64,88}$/;
 // An Aptos private key in the AIP-80 form, as wallets export it: the curve
 // name, `-priv-`, then the 32-byte key in hex.
@@ -50,14 +70,39 @@ function isBase58Of64Bytes(text: string): boolean {
   }
 }
 
+// A Filecoin private key as Lotus and wallets export it: the hex of a JSON
+// object with a PrivateKey field. Other hex of that length (a signature, a raw
+// transaction) is not JSON.
+function isFilecoinExportedKey(text: string): boolean {
+  if (!HEX_OF_SMALL_JSON.test(text)) {
+    return false;
+  }
+  try {
+    const decoded: unknown = JSON.parse(
+      Buffer.from(text.replace(/^0x/i, ''), 'hex').toString(),
+    );
+    return (
+      typeof decoded === 'object' &&
+      decoded !== null &&
+      typeof (decoded as { PrivateKey?: unknown }).PrivateKey === 'string'
+    );
+  } catch {
+    return false;
+  }
+}
+
 function isPrivateKey(text: string, allowHex64: boolean): boolean {
   if (checkPrivateKey(text)) {
     return !(allowHex64 && isHex64KeyFormat(text));
   }
   return (
     EXTENDED_PRIVATE_KEY.test(text) ||
+    CARDANO_EXTENDED_PRIVATE_KEY.test(text) ||
     AIP80_PRIVATE_KEY.test(text) ||
-    isBase58Of64Bytes(text)
+    XRP_PRIVATE_KEY.test(text) ||
+    STELLAR_SECRET_SEED.test(text) ||
+    isBase58Of64Bytes(text) ||
+    isFilecoinExportedKey(text)
   );
 }
 
@@ -73,7 +118,38 @@ function containsPrivateKey(part: string, allowHex64: boolean): boolean {
   return pieces.some((piece) => isPrivateKey(piece, allowHex64));
 }
 
+// An Algorand private key as wallets export it: 25 words of the BIP39 list.
+// The first 24 hold the 32-byte key, 11 bits a word, lowest first; the last is
+// the checksum, the first 11 bits of the key's SHA-512/256.
+const ALGORAND_WORD_COUNT = 25;
+function isAlgorandMnemonic(words: string[]): boolean {
+  const indexes = words.map((word) => wordlists.english.indexOf(word));
+  if (indexes.includes(-1)) {
+    return false;
+  }
+  let bits = 0n;
+  for (let i = ALGORAND_WORD_COUNT - 2; i >= 0; i -= 1) {
+    bits = bits * 2048n + BigInt(indexes[i]);
+  }
+  const key = new Uint8Array(32);
+  for (let i = 0; i < key.length; i += 1) {
+    key[i] = Number(bits % 256n);
+    bits /= 256n;
+  }
+  // 24 words hold 33 bytes; a key leaves the last one empty.
+  if (bits !== 0n) {
+    return false;
+  }
+  const hash = sha512_256(key);
+  return indexes[ALGORAND_WORD_COUNT - 1] === (hash[0] + hash[1] * 256) % 2048;
+}
+
 function hasMnemonicInRun(run: string[]): boolean {
+  for (let start = 0; start + ALGORAND_WORD_COUNT <= run.length; start += 1) {
+    if (isAlgorandMnemonic(run.slice(start, start + ALGORAND_WORD_COUNT))) {
+      return true;
+    }
+  }
   return MNEMONIC_WORD_COUNTS.some((count) => {
     for (let start = 0; start + count <= run.length; start += 1) {
       if (validateMnemonic(run.slice(start, start + count).join(' '))) {
@@ -102,9 +178,10 @@ function containsMnemonic(input: string): boolean {
 
 /**
  * Whether search text holds a wallet credential: a valid recovery phrase, or a
- * private key in a format `checkPrivateKey` knows, as an extended private key,
- * or as a Solana, NEAR or Aptos (AIP-80) export. A search request must not
- * carry such text to a server, and the text must never be logged.
+ * private key in a format `checkPrivateKey` knows or in one of the export
+ * formats above (extended private keys, Solana, NEAR, Aptos AIP-80, XRP,
+ * Stellar, Filecoin, Algorand). A search request must not carry such text to a
+ * server, and the text must never be logged.
  *
  * 32-byte hex is also a public format (an Aptos or Starknet address, a NEAR
  * implicit account, a transaction hash), and nothing tells the two apart, so

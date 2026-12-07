@@ -6,7 +6,7 @@ import { isWalletSecretSearchInput } from './walletSecretSearchUtils';
 yarn jest packages/kit-bg/src/utils/walletSecretSearchUtils.test.ts
 */
 
-// cspell:ignore yprv zprv tprv uprv vprv zpub
+// cspell:ignore yprv zprv tprv uprv vprv zpub Ltpv Mtpv dgpv Ltub dgub
 
 // Public test vectors only: the BIP39 reference phrases, and the secp256k1
 // private key 1 in each format.
@@ -24,6 +24,19 @@ const HEX_128 = `${'0'.repeat(127)}1`;
 // AIP-80, the form Aptos wallets export a private key in.
 const AIP80_ED25519_KEY = `ed25519-priv-${HEX_KEY_0X}`;
 const AIP80_SECP256K1_KEY = `secp256k1-priv-${HEX_KEY_0X}`;
+// Formats checked by their form alone are built from filler characters.
+const CARDANO_XPRV = `xprv1${'q'.repeat(160)}`;
+const STELLAR_SEED = `S${'A'.repeat(55)}`;
+const XRP_KEY = `00${HEX_KEY}`;
+// A Filecoin key as Lotus exports it: hex of a JSON object.
+const hexOfJson = (value: object) =>
+  Buffer.from(JSON.stringify(value)).toString('hex');
+const FILECOIN_KEY = hexOfJson({
+  Type: 'secp256k1',
+  PrivateKey: Buffer.from(HEX_KEY, 'hex').toString('base64'),
+});
+// The Algorand phrase of the all-zero key, a published test vector.
+const ALGORAND_PHRASE = `${Array(24).fill('abandon').join(' ')} invest`;
 // BIP32 test vector 1: the master extended private key and its public key.
 const XPRV =
   'xprv9s21ZrQH143K3QTDL4LXw2F7HEK3wJUD2nW2nRk4stbPy6cq3jPPqjiChkVvvNKmPGJxWUtg6LnF5kejMRNNU3TGtRBeJgk33yuGBxrMPHi';
@@ -50,6 +63,9 @@ describe('isWalletSecretSearchInput', () => {
     ['phrase after a label', `my recovery phrase: ${MNEMONIC_12}`],
     ['phrase before other text', `${MNEMONIC_12_OTHER} (ledger)`],
     ['phrase in quotes', `"${MNEMONIC_12}"`],
+    ['Algorand phrase', ALGORAND_PHRASE],
+    ['Algorand phrase after a label', `algo key: ${ALGORAND_PHRASE}`],
+    ['Algorand phrase across lines', ALGORAND_PHRASE.split(' ').join('\n')],
     [
       'numbered phrase',
       MNEMONIC_12.split(' ')
@@ -86,6 +102,22 @@ describe('isWalletSecretSearchInput', () => {
       `${prefix} extended private key`,
       `${prefix}${XPRV.slice(4)}`,
     ]),
+    ...['Ltpv', 'Mtpv', 'dgpv'].map((prefix) => [
+      `${prefix} extended private key`,
+      `${prefix}${XPRV.slice(4)}`,
+    ]),
+    ['Cardano extended private key', CARDANO_XPRV],
+    ['Cardano extended private key after a label', `xprv: ${CARDANO_XPRV}`],
+    ['XRP private key', XRP_KEY],
+    ['XRP private key with hex letters', `00${'AB'.repeat(32)}`],
+    ['XRP private key in an env line', `XRP_SECRET=${XRP_KEY}`],
+    ['Stellar secret seed', STELLAR_SEED],
+    ['Stellar secret seed in quotes', `"${STELLAR_SEED}"`],
+    ['Filecoin exported key', FILECOIN_KEY],
+    ['Filecoin exported key with 0x', `0x${FILECOIN_KEY}`],
+    ['Filecoin exported key in upper case', FILECOIN_KEY.toUpperCase()],
+    ['hex key with an upper-case 0X', `0X${HEX_KEY}`],
+    ['AIP-80 key with an upper-case 0X', `ed25519-priv-0X${HEX_KEY}`],
     ['Solana exported key', SOLANA_KEY],
     ['Solana exported key with leading zero bytes', SOLANA_KEY_LEADING_ZEROS],
     ['Solana exported key after a label', `secret key: ${SOLANA_KEY}`],
@@ -132,6 +164,34 @@ describe('isWalletSecretSearchInput', () => {
     ['an extended public key', XPUB],
     ['a zpub', `zpub${XPUB.slice(4)}`],
     ['an extended private key cut short', XPRV.slice(0, 100)],
+    ['a Litecoin extended public key', `Ltub${XPUB.slice(4)}`],
+    ['a Dogecoin extended public key', `dgub${XPUB.slice(4)}`],
+    ['a Cardano extended public key', `xpub1${'q'.repeat(160)}`],
+    ['a Cardano extended private key cut short', CARDANO_XPRV.slice(0, 100)],
+    ['a Cardano address', `addr1${'q'.repeat(98)}`],
+    // 33 bytes in hex are a public key when they start with 02, 03 or ED.
+    ['a compressed public key', `02${HEX_KEY}`],
+    ['another compressed public key', `03${'AB'.repeat(32)}`],
+    ['an XRP Ledger ed25519 public key', `ED${'AB'.repeat(32)}`],
+    ['an XRP private key cut short', XRP_KEY.slice(0, 65)],
+    ['a Stellar account id', `G${'A'.repeat(55)}`],
+    ['a Stellar contract id', `C${'A'.repeat(55)}`],
+    ['a Stellar secret seed cut short', STELLAR_SEED.slice(0, 55)],
+    ['a Stellar secret seed in lower case', STELLAR_SEED.toLowerCase()],
+    ['160 hex characters that are no JSON', 'ab'.repeat(80)],
+    [
+      'hex of JSON without a private key',
+      hexOfJson({ Type: 'secp256k1', PublicKey: 'A'.repeat(60) }),
+    ],
+    // An Algorand phrase needs its checksum word, and every word from the list.
+    [
+      '25 list words with a wrong checksum',
+      Array(25).fill('abandon').join(' '),
+    ],
+    [
+      '25 words with one outside the list',
+      `${Array(23).fill('abandon').join(' ')} onekey invest`,
+    ],
     ['a Tron address', 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t'],
     [
       'a Sui coin type',
@@ -172,6 +232,7 @@ describe('isWalletSecretSearchInput', () => {
     it.each([
       ['raw hex', HEX_KEY],
       ['0x hex', HEX_KEY_0X],
+      ['0X hex', `0X${HEX_KEY}`],
       // The address of the APT fungible asset, 0xa, in its long form.
       ['plain Aptos address', `0x${'0'.repeat(63)}a`],
     ])('lets a %s string through', (_, input) => {
@@ -188,6 +249,11 @@ describe('isWalletSecretSearchInput', () => {
       ['Solana exported key', SOLANA_KEY],
       ['Aptos AIP-80 key', AIP80_ED25519_KEY],
       ['Aptos AIP-80 secp256k1 key', AIP80_SECP256K1_KEY],
+      ['Cardano extended private key', CARDANO_XPRV],
+      ['XRP private key', XRP_KEY],
+      ['Stellar secret seed', STELLAR_SEED],
+      ['Filecoin exported key', FILECOIN_KEY],
+      ['Algorand phrase', ALGORAND_PHRASE],
       ['WIF key next to a hex string', `${HEX_KEY_0X} ${WIF_UNCOMPRESSED}`],
     ])('still withholds a %s', (_, input) => {
       expect(isWalletSecretSearchInput(input, { allowHex64: true })).toBe(true);
