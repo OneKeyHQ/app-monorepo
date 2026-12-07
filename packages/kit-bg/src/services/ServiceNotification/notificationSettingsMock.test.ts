@@ -3,61 +3,63 @@ import {
   buildMockServerNotificationSettings,
 } from './notificationSettingsMock';
 
+const splitKeys = [
+  'marketUpdatesEnabled',
+  'marketUpdatesPerpsEnabled',
+  'marketUpdatesTradeEnabled',
+  'marketUpdatesDefiEnabled',
+  'marketUpdatesMarketEnabled',
+  'campaignsEnabled',
+] as const;
+
 describe('notificationSettingsMock', () => {
   const split = buildMockServerNotificationSettings('split');
 
-  it('maps an older client flipping dailyUpdateEnabled to both groups', () => {
+  it('maps an older client flipping dailyUpdateEnabled to every split field', () => {
     // Older clients echo the split fields they received unchanged.
-    const next = applyMockServerNotificationSettingsUpdate({
+    const off = applyMockServerNotificationSettingsUpdate({
       mode: 'split',
       current: split,
       params: { ...split, dailyUpdateEnabled: false },
     });
-    expect(next).toMatchObject({
-      dailyUpdateEnabled: false,
-      marketUpdatesEnabled: false,
-      campaignsEnabled: false,
-    });
-    const reopened = applyMockServerNotificationSettingsUpdate({
+    expect(off.dailyUpdateEnabled).toBe(false);
+    splitKeys.forEach((key) => expect(off[key]).toBe(false));
+
+    const on = applyMockServerNotificationSettingsUpdate({
       mode: 'split',
-      current: next,
-      params: { ...next, dailyUpdateEnabled: true },
+      current: off,
+      params: { ...off, dailyUpdateEnabled: true },
     });
-    expect(reopened).toMatchObject({
-      marketUpdatesEnabled: true,
-      campaignsEnabled: true,
-    });
+    splitKeys.forEach((key) => expect(on[key]).toBe(true));
   });
 
-  it('derives dailyUpdateEnabled from the groups a new client sends', () => {
+  it('keeps the split fields a new client sends', () => {
     const next = applyMockServerNotificationSettingsUpdate({
       mode: 'split',
       current: split,
       params: {
         ...split,
-        marketUpdatesEnabled: false,
-        campaignsEnabled: true,
+        marketUpdatesPerpsEnabled: false,
+        campaignsEnabled: false,
         dailyUpdateEnabled: true,
       },
     });
     expect(next).toMatchObject({
+      marketUpdatesEnabled: true,
+      marketUpdatesPerpsEnabled: false,
+      marketUpdatesTradeEnabled: true,
+      campaignsEnabled: false,
       dailyUpdateEnabled: true,
-      marketUpdatesEnabled: false,
-      campaignsEnabled: true,
     });
   });
 
-  it('applies dailyUpdateEnabled from a client that never saw the groups', () => {
+  it('applies dailyUpdateEnabled from a client that never saw the split', () => {
     const next = applyMockServerNotificationSettingsUpdate({
       mode: 'split',
       current: split,
       params: { pushEnabled: true, dailyUpdateEnabled: false },
     });
-    expect(next).toMatchObject({
-      marketUpdatesEnabled: false,
-      campaignsEnabled: false,
-      dailyUpdateEnabled: false,
-    });
+    splitKeys.forEach((key) => expect(next[key]).toBe(false));
   });
 
   it('drops split fields on the legacy mock', () => {

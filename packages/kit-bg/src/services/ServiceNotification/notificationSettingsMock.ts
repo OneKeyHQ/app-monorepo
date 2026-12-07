@@ -1,3 +1,8 @@
+import {
+  SPLIT_MARKETING_KEYS,
+  getMarketingState,
+  isAnyMarketingDelivered,
+} from '@onekeyhq/shared/src/utils/notificationSettingsUtils';
 import type { INotificationPushSettings } from '@onekeyhq/shared/types/notification';
 
 import type { INotificationsMockServerConfig } from '../../states/jotai/atoms/devSettings';
@@ -20,7 +25,10 @@ export function buildMockServerNotificationSettings(
   if (mode === 'legacy') {
     return legacy;
   }
-  return { ...legacy, marketUpdatesEnabled: true, campaignsEnabled: true };
+  return {
+    ...legacy,
+    ...Object.fromEntries(SPLIT_MARKETING_KEYS.map((key) => [key, true])),
+  };
 }
 
 export function applyMockServerNotificationSettingsUpdate({
@@ -38,30 +46,29 @@ export function applyMockServerNotificationSettingsUpdate({
     maxAccount: current.maxAccount,
   };
   if (mode === 'legacy') {
-    delete next.marketUpdatesEnabled;
-    delete next.campaignsEnabled;
+    for (const key of SPLIT_MARKETING_KEYS) {
+      delete next[key];
+    }
     return next;
   }
-  const currentMarketUpdates = current.marketUpdatesEnabled ?? true;
-  const currentCampaigns = current.campaignsEnabled ?? true;
-  const marketUpdates = params.marketUpdatesEnabled ?? currentMarketUpdates;
-  const campaigns = params.campaignsEnabled ?? currentCampaigns;
-  const splitChanged =
-    marketUpdates !== currentMarketUpdates || campaigns !== currentCampaigns;
+  const currentLegacy = !!current.dailyUpdateEnabled;
+  const splitChanged = SPLIT_MARKETING_KEYS.some(
+    (key) =>
+      typeof params[key] === 'boolean' &&
+      params[key] !== (current[key] ?? currentLegacy),
+  );
   const dailyChanged =
     typeof params.dailyUpdateEnabled === 'boolean' &&
-    params.dailyUpdateEnabled !== !!current.dailyUpdateEnabled;
-  if (dailyChanged && !splitChanged) {
-    // Older clients echo the split fields they were given and only flip
-    // dailyUpdateEnabled: apply that flip to both groups.
-    next.marketUpdatesEnabled = params.dailyUpdateEnabled;
-    next.campaignsEnabled = params.dailyUpdateEnabled;
-  } else {
-    next.marketUpdatesEnabled = marketUpdates;
-    next.campaignsEnabled = campaigns;
+    params.dailyUpdateEnabled !== currentLegacy;
+  for (const key of SPLIT_MARKETING_KEYS) {
+    if (dailyChanged && !splitChanged) {
+      // Older clients echo the split fields they were given and only flip
+      // dailyUpdateEnabled: apply that flip to every split field.
+      next[key] = params.dailyUpdateEnabled;
+    } else {
+      next[key] = params[key] ?? current[key] ?? currentLegacy;
+    }
   }
-  next.dailyUpdateEnabled = !!(
-    next.marketUpdatesEnabled || next.campaignsEnabled
-  );
+  next.dailyUpdateEnabled = isAnyMarketingDelivered(getMarketingState(next));
   return next;
 }

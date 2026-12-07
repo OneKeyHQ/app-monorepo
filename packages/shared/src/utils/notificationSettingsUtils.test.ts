@@ -1,10 +1,19 @@
 import {
-  buildMarketingGroupUpdate,
+  buildMarketingUpdate,
   buildNextNotificationSettings,
-  getMarketingGroups,
+  getMarketingState,
   hasNotificationToggleSettings,
   isSplitMarketingSupported,
 } from './notificationSettingsUtils';
+
+const allSplitOn = {
+  marketUpdatesEnabled: true,
+  marketUpdatesPerpsEnabled: true,
+  marketUpdatesTradeEnabled: true,
+  marketUpdatesDefiEnabled: true,
+  marketUpdatesMarketEnabled: true,
+  campaignsEnabled: true,
+};
 
 describe('notificationSettingsUtils', () => {
   it('treats a config with only account quota as empty', () => {
@@ -35,43 +44,53 @@ describe('notificationSettingsUtils', () => {
     ).toEqual({ pushEnabled: true, perpsEnabled: false, maxAccount: 20 });
   });
 
-  it('detects split marketing only when the server returns both groups', () => {
+  it('detects split marketing only when every split field is returned', () => {
     expect(isSplitMarketingSupported({ dailyUpdateEnabled: true })).toBe(false);
-    expect(isSplitMarketingSupported({ marketUpdatesEnabled: true })).toBe(
-      false,
-    );
     expect(
       isSplitMarketingSupported({
-        marketUpdatesEnabled: false,
+        marketUpdatesEnabled: true,
         campaignsEnabled: true,
       }),
-    ).toBe(true);
+    ).toBe(false);
+    expect(isSplitMarketingSupported(allSplitOn)).toBe(true);
   });
 
-  it('falls back to the legacy switch for missing groups', () => {
-    expect(getMarketingGroups({ dailyUpdateEnabled: false })).toEqual({
-      marketUpdates: false,
-      campaigns: false,
-    });
+  it('falls back to the legacy switch for missing split fields', () => {
+    const state = getMarketingState({ dailyUpdateEnabled: false });
+    expect(state.marketUpdates).toBe(false);
+    expect(state.campaigns).toBe(false);
+    expect(Object.values(state.topics)).toEqual([false, false, false, false]);
   });
 
-  it('keeps dailyUpdateEnabled equal to any group on', () => {
-    const settings = {
-      dailyUpdateEnabled: true,
-      marketUpdatesEnabled: true,
-      campaignsEnabled: false,
-    };
+  it('keeps dailyUpdateEnabled true while any marketing still reaches the user', () => {
+    const settings = { ...allSplitOn, dailyUpdateEnabled: true };
     expect(
-      buildMarketingGroupUpdate(settings, { marketUpdates: false }),
-    ).toEqual({
+      buildMarketingUpdate(settings, { campaignsEnabled: false })
+        .dailyUpdateEnabled,
+    ).toBe(true);
+    const marketOff = buildMarketingUpdate(
+      { ...settings, campaignsEnabled: false },
+      { marketUpdatesEnabled: false },
+    );
+    // Topic states survive the parent switch being off.
+    expect(marketOff).toMatchObject({
       marketUpdatesEnabled: false,
-      campaignsEnabled: false,
+      marketUpdatesPerpsEnabled: true,
       dailyUpdateEnabled: false,
     });
-    expect(buildMarketingGroupUpdate(settings, { campaigns: true })).toEqual({
-      marketUpdatesEnabled: true,
-      campaignsEnabled: true,
-      dailyUpdateEnabled: true,
-    });
+  });
+
+  it('counts market updates as off when every topic is off', () => {
+    const next = buildMarketingUpdate(
+      {
+        ...allSplitOn,
+        campaignsEnabled: false,
+        marketUpdatesTradeEnabled: false,
+        marketUpdatesDefiEnabled: false,
+        marketUpdatesMarketEnabled: false,
+      },
+      { marketUpdatesPerpsEnabled: false },
+    );
+    expect(next.dailyUpdateEnabled).toBe(false);
   });
 });

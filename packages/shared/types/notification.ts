@@ -196,11 +196,16 @@ export type INotificationPushSettings = {
   priceAlertsEnabled?: boolean;
   perpsEnabled?: boolean;
   announcementEnabled?: boolean;
-  // Legacy marketing switch. Servers with split marketing keep it equal to
-  // marketUpdatesEnabled || campaignsEnabled for older clients.
+  // Legacy marketing switch. Servers with split marketing keep it true while
+  // any marketing push can still reach the user, for older clients.
   dailyUpdateEnabled?: boolean;
-  // Split marketing groups; absent on servers without the split.
+  // Split marketing; absent on servers without the split. A market update is
+  // sent only when marketUpdatesEnabled and its topic switch are both on.
   marketUpdatesEnabled?: boolean;
+  marketUpdatesPerpsEnabled?: boolean;
+  marketUpdatesTradeEnabled?: boolean;
+  marketUpdatesDefiEnabled?: boolean;
+  marketUpdatesMarketEnabled?: boolean;
   campaignsEnabled?: boolean;
   maxAccount?: number;
   supportedNetworks?: {
