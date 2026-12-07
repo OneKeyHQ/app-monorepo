@@ -40,6 +40,7 @@ import useRecoveryPhraseProtected from '@onekeyhq/kit/src/hooks/useRecoveryPhras
 import { ScanQrCode } from '@onekeyhq/kit/src/views/ScanQrCode/components';
 import * as scanFromUrlModule from '@onekeyhq/kit/src/views/ScanQrCode/utils/scanFromURLAsync';
 import { useHardwareUiStateAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/hardware';
+import { useAppIsLockedAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock';
 import type { ITotpHardwareErrorInfo } from '@onekeyhq/shared/src/hardware/totpErrors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import PhotoLibrary from '@onekeyhq/shared/src/modules3rdParty/photo-library';
@@ -100,10 +101,9 @@ const HERO_STAGE_STEPS = new Set<IAuthenticatorStep>([
   'error',
 ]);
 
-function SensitiveQrCaptureGuard() {
-  useRecoveryPhraseProtected({ dialogType: 'sensitiveInformation' });
-  return null;
-}
+const ALERT_ICON_INFO: IKeyOfIcons = 'InfoCircleOutline';
+const ALERT_ICON_ERROR: IKeyOfIcons = 'ErrorOutline';
+const ALERT_ICON_LOCK: IKeyOfIcons = 'LockOutline';
 
 /**
  * Reusable bordered card matching OneKey's ListItemGroup surface across light/dark themes.
@@ -523,6 +523,15 @@ function useAuthenticatorCopy() {
       exportQrSecurityHint: isZh
         ? '导出不会删除设备上的原账户。切换应用、锁屏或离开本页后，二维码将自动清除。'
         : 'Exporting does not remove accounts from this device. Switching apps, locking, or leaving clears it automatically.',
+      captureProtectionActivating: isZh
+        ? '正在启用防截屏保护...'
+        : 'Enabling screen-capture protection...',
+      captureProtectionFailed: isZh
+        ? '无法启用防截屏保护，为保障密钥安全已暂停显示二维码与扫码界面。请返回重试。'
+        : 'Screen-capture protection could not be activated. Credential QR display and scanning are paused for your security.',
+      captureProtectionWebWarning: isZh
+        ? '浏览器环境无法阻止系统截屏或录屏，请确保周围环境安全后再操作。'
+        : 'Browser environments cannot block OS screenshots or screen recording. Make sure your surroundings are private.',
       exportExpiredTimeoutTitle: isZh
         ? '导出授权已超时'
         : 'Export Session Timed Out',
@@ -733,10 +742,29 @@ function DeviceAuthenticatorModalContent() {
     [],
   );
 
+  const [isAppLocked] = useAppIsLockedAtom();
+
   const { state, actions } = useAuthenticatorSession({
     connectId,
     client: hardwareClient,
+    isAppLocked,
   });
+
+  const shouldProtectCapture =
+    state.step === 'import_scan' ||
+    state.step === 'import_review' ||
+    state.step === 'export_select' ||
+    state.step === 'export_qr';
+
+  const captureProtection = useRecoveryPhraseProtected({
+    dialogType: 'sensitiveInformation',
+    enabled: shouldProtectCapture,
+  });
+  const captureStatus = captureProtection?.status ?? 'unsupported';
+  const isCapturePending = shouldProtectCapture && captureStatus === 'pending';
+  const isCaptureBlocked = shouldProtectCapture && captureStatus === 'failed';
+  const isCaptureWebUnsupported =
+    shouldProtectCapture && captureStatus === 'unsupported';
 
   const [hardwareUiState] = useHardwareUiStateAtom();
   const isDeviceRequestingPin =
@@ -1517,46 +1545,80 @@ function DeviceAuthenticatorModalContent() {
             ) : null}
 
             <AuthenticatorCard p="$4" gap="$4">
-              <Stack
-                w="100%"
-                aspectRatio={gtMd ? 16 / 10 : 1}
-                maxHeight={gtMd ? 360 : 340}
-                borderRadius="$4"
-                overflow="hidden"
-                backgroundColor="$bgBackdrop"
-                borderWidth={1}
-                borderColor="$borderSubdued"
-              >
-                <ScanQrCode
-                  handleBarCodeScanned={actions.handleScannedQr}
-                  disableNavigationGuard
+              {isCaptureBlocked ? (
+                <Alert
+                  type="critical"
+                  icon={ALERT_ICON_ERROR}
+                  description={copy.captureProtectionFailed}
                 />
-              </Stack>
+              ) : (
+                <>
+                  <Stack
+                    w="100%"
+                    aspectRatio={gtMd ? 16 / 10 : 1}
+                    maxHeight={gtMd ? 360 : 340}
+                    borderRadius="$4"
+                    overflow="hidden"
+                    backgroundColor="$bgBackdrop"
+                    borderWidth={1}
+                    borderColor="$borderSubdued"
+                    alignItems="center"
+                    justifyContent="center"
+                  >
+                    {isCapturePending ? (
+                      <YStack alignItems="center" gap="$3" p="$4">
+                        <Spinner size="large" />
+                        <SizableText
+                          size="$bodySm"
+                          color="$textSubdued"
+                          textAlign="center"
+                        >
+                          {copy.captureProtectionActivating}
+                        </SizableText>
+                      </YStack>
+                    ) : (
+                      <ScanQrCode
+                        handleBarCodeScanned={actions.handleScannedQr}
+                        disableNavigationGuard
+                      />
+                    )}
+                  </Stack>
 
-              <SizableText
-                size="$bodyMd"
-                color="$textSubdued"
-                textAlign="center"
-              >
-                {copy.scanHint}
-              </SizableText>
+                  <SizableText
+                    size="$bodyMd"
+                    color="$textSubdued"
+                    textAlign="center"
+                  >
+                    {copy.scanHint}
+                  </SizableText>
 
-              <Button
-                variant="secondary"
-                size="large"
-                icon="ImageMountainsOutline"
-                loading={pickingQrImage}
-                onPress={handlePickQrImage}
-                testID="device-mgmt-authenticator-pick-qr-image-btn"
-              >
-                {pickingQrImage ? copy.pickingQrImage : copy.pickQrImage}
-              </Button>
+                  <Button
+                    variant="secondary"
+                    size="large"
+                    icon="ImageMountainsOutline"
+                    loading={pickingQrImage}
+                    disabled={isCapturePending}
+                    onPress={handlePickQrImage}
+                    testID="device-mgmt-authenticator-pick-qr-image-btn"
+                  >
+                    {pickingQrImage ? copy.pickingQrImage : copy.pickQrImage}
+                  </Button>
+                </>
+              )}
             </AuthenticatorCard>
+
+            {isCaptureWebUnsupported ? (
+              <Alert
+                type="warning"
+                icon={ALERT_ICON_INFO}
+                description={copy.captureProtectionWebWarning}
+              />
+            ) : null}
 
             {scanErr ? (
               <Alert
                 type="warning"
-                icon="InfoCircleOutline"
+                icon={ALERT_ICON_INFO}
                 description={scanErr}
               />
             ) : null}
@@ -1798,7 +1860,7 @@ function DeviceAuthenticatorModalContent() {
             {state.importResult?.nextUnknown ? (
               <Alert
                 type="warning"
-                icon="InfoCircleOutline"
+                icon={ALERT_ICON_INFO}
                 description={copy.importedPartialNotice}
               />
             ) : null}
@@ -1922,7 +1984,7 @@ function DeviceAuthenticatorModalContent() {
             {state.exportValidationError === 'unsupported_period' ? (
               <Alert
                 type="critical"
-                icon="ErrorOutline"
+                icon={ALERT_ICON_ERROR}
                 description={copy.exportUnsupportedPeriod}
               />
             ) : null}
@@ -1949,6 +2011,48 @@ function DeviceAuthenticatorModalContent() {
           state.exportRemainingSec !== null && state.exportRemainingSec <= 30;
         const totalQrs = state.exportQrUris.length;
         const isMultiQr = totalQrs > 1;
+        const qrSize = gtMd ? 240 : 220;
+        let exportQrPlate: ReactNode = null;
+        if (isCaptureBlocked) {
+          exportQrPlate = (
+            <Alert
+              type="critical"
+              icon={ALERT_ICON_ERROR}
+              description={copy.captureProtectionFailed}
+            />
+          );
+        } else if (isCapturePending) {
+          exportQrPlate = (
+            <YStack
+              alignItems="center"
+              justifyContent="center"
+              w={qrSize}
+              h={qrSize}
+              gap="$3"
+            >
+              <Spinner size="large" />
+              <SizableText
+                size="$bodySm"
+                color="$textSubdued"
+                textAlign="center"
+              >
+                {copy.captureProtectionActivating}
+              </SizableText>
+            </YStack>
+          );
+        } else if (state.exportQrUri) {
+          exportQrPlate = (
+            <Stack
+              p="$5"
+              borderRadius="$5"
+              bg="$white"
+              borderWidth={1}
+              borderColor="$borderSubdued"
+            >
+              <QRCode value={state.exportQrUri} size={qrSize} ecl="L" />
+            </Stack>
+          );
+        }
         return (
           <YStack gap="$4">
             <AuthenticatorCard p="$6" gap="$4">
@@ -1959,21 +2063,7 @@ function DeviceAuthenticatorModalContent() {
                   </Badge>
                 ) : null}
 
-                {state.exportQrUri ? (
-                  <Stack
-                    p="$5"
-                    borderRadius="$5"
-                    bg="$white"
-                    borderWidth={1}
-                    borderColor="$borderSubdued"
-                  >
-                    <QRCode
-                      value={state.exportQrUri}
-                      size={gtMd ? 240 : 220}
-                      ecl="L"
-                    />
-                  </Stack>
-                ) : null}
+                {exportQrPlate}
 
                 {isMultiQr ? (
                   <XStack
@@ -2039,9 +2129,17 @@ function DeviceAuthenticatorModalContent() {
               </YStack>
             </AuthenticatorCard>
 
+            {isCaptureWebUnsupported ? (
+              <Alert
+                type="warning"
+                icon={ALERT_ICON_INFO}
+                description={copy.captureProtectionWebWarning}
+              />
+            ) : null}
+
             <Alert
               type="info"
-              icon="LockOutline"
+              icon={ALERT_ICON_LOCK}
               description={copy.exportQrSecurityHint}
             />
           </YStack>
@@ -2173,17 +2271,10 @@ function DeviceAuthenticatorModalContent() {
     );
   };
 
-  const shouldProtectCapture =
-    state.step === 'import_scan' ||
-    state.step === 'import_review' ||
-    state.step === 'export_select' ||
-    state.step === 'export_qr';
-
   const currentTitle = copy.headerTitle(state.step);
 
   return (
     <Page scrollEnabled safeAreaEnabled={!platformEnv.isNative}>
-      {shouldProtectCapture ? <SensitiveQrCaptureGuard /> : null}
       <DeviceCommonHeader
         title={currentTitle}
         onBackPress={state.step === 'home' ? undefined : handleStepBack}

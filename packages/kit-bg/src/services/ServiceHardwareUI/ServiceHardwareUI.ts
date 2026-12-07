@@ -100,6 +100,9 @@ export type IWithHardwareProcessingOptions = {
   /** DeviceStage confirm channel (OK-59934): what the confirm card shows
    * when this operation asks for a device confirmation. */
   stageConfirmContent?: IDeviceStageConfirmContent;
+  /** Redact the resolved return value (and raw error payload) from console logs
+   * for sensitive hardware flows such as Authenticator TOTP export/import. */
+  suppressResultLog?: boolean;
 } & IWithHardwareProcessingControlParams;
 
 export type ICloseHardwareUiStateDialogParams = {
@@ -1688,15 +1691,26 @@ class ServiceHardwareUI extends ServiceBase {
       defaultLogger.account.accountCreatePerf.withHardwareProcessingRunFnDone();
 
       deviceResetToHome = false;
-      console.log('withHardwareProcessing done: ', r);
+      if (params.suppressResultLog) {
+        console.log('withHardwareProcessing done: [REDACTED]');
+      } else {
+        console.log('withHardwareProcessing done: ', r);
+      }
       return r;
     } catch (error) {
       stageBurstError = error;
-      console.error('withHardwareProcessing ERROR: ', error);
-      console.error(
-        'withHardwareProcessing ERROR stack: ',
-        (error as Error)?.stack,
-      );
+      if (params.suppressResultLog) {
+        console.error(
+          'withHardwareProcessing ERROR: ',
+          error instanceof Error ? error.message : '[REDACTED]',
+        );
+      } else {
+        console.error('withHardwareProcessing ERROR: ', error);
+        console.error(
+          'withHardwareProcessing ERROR stack: ',
+          (error as Error)?.stack,
+        );
+      }
       // The SDK error payload never carries the device it came from, so stamp
       // the connectId this call was made with — UI actions (firmware update)
       // can then target the failing device instead of resolving one.

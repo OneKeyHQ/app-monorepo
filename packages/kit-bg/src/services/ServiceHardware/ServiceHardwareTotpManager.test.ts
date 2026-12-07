@@ -360,4 +360,77 @@ describe('ServiceHardwareTotpManager', () => {
       info: { kind: 'unsupported' },
     });
   });
+
+  it('enables suppressResultLog on runOperation for both importTotpAccounts and exportTotpAccounts', async () => {
+    const observedParams: Array<{
+      debugMethodName: string;
+      suppressResultLog?: boolean;
+    }> = [];
+    const baseHost = createHost({
+      deviceTotpImport: jest.fn(async () => ({
+        success: true as const,
+        payload: {
+          importedCount: 1,
+          nextUnknown: false,
+          usedCount: 1,
+          maxCount: 50,
+          batchId: 1,
+        },
+      })),
+      deviceTotpExport: jest.fn(async () => ({
+        success: true as const,
+        payload: {
+          total: 1,
+          batchId: 2,
+          accounts: [
+            {
+              recordId: 0,
+              issuer: 'GitHub',
+              account: 'alice@example.com',
+              secretHex: '48656c6c6f21deadbeef',
+              algorithm: 'SHA1' as const,
+              digits: 6 as const,
+              period: 30,
+            },
+          ],
+        },
+      })),
+    });
+    const manager = new ServiceHardwareTotpManager({
+      ...baseHost,
+      runOperation: async (params, op) => {
+        observedParams.push({
+          debugMethodName: params.debugMethodName,
+          suppressResultLog: params.suppressResultLog,
+        });
+        return op();
+      },
+    });
+
+    await manager.importTotpAccounts({
+      connectId: 'pro2-1',
+      accounts: [
+        {
+          issuer: 'GitHub',
+          account: 'alice@example.com',
+          secretHex: '48656c6c6f21deadbeef',
+          algorithm: 'SHA1',
+          digits: 6,
+          period: 30,
+        },
+      ],
+    });
+    await manager.exportTotpAccounts({ connectId: 'pro2-1' });
+
+    expect(observedParams).toEqual([
+      {
+        debugMethodName: 'serviceHardware.importDeviceTotpAccounts',
+        suppressResultLog: true,
+      },
+      {
+        debugMethodName: 'serviceHardware.exportDeviceTotpAccounts',
+        suppressResultLog: true,
+      },
+    ]);
+  });
 });

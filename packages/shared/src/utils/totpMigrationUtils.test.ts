@@ -245,4 +245,81 @@ describe('totpMigrationUtils', () => {
       ]),
     ).toThrow(/30-second/);
   });
+
+  it('decodes Google Authenticator migration payloads with negative signed int32 batch_id (10-byte varint)', () => {
+    // Helper to encode a signed int32 as standard protobuf 10-byte two's-complement 64-bit varint.
+    const encodeSignedInt32Varint = (val: number): number[] => {
+      let u = BigInt.asUintN(64, BigInt(val));
+      const out: number[] = [];
+      while (u >= 0x80n) {
+        out.push(Number((u & 0x7fn) | 0x80n));
+        u >>= 7n;
+      }
+      out.push(Number(u));
+      return out;
+    };
+
+    const buildMigrationPayloadWithBatchId = (
+      batchId: number,
+      batchSize = 2,
+      batchIndex = 0,
+    ): string => {
+      const secretBytes = Buffer.from('48656c6c6f21deadbeef', 'hex');
+      const nameBytes = Buffer.from('alice@example.com', 'utf8');
+      const issuerBytes = Buffer.from('GoogleAuth', 'utf8');
+      const otpEntry = [
+        0x0a,
+        secretBytes.length,
+        ...secretBytes,
+        0x12,
+        nameBytes.length,
+        ...nameBytes,
+        0x1a,
+        issuerBytes.length,
+        ...issuerBytes,
+        0x20,
+        1, // SHA1
+        0x28,
+        1, // 6 digits
+        0x30,
+        2, // TOTP
+      ];
+      const payload = Uint8Array.from([
+        0x0a,
+        otpEntry.length,
+        ...otpEntry,
+        0x10,
+        1, // version = 1
+        0x18,
+        batchSize,
+        0x20,
+        batchIndex,
+        0x28, // field 5 = batch_id (wireType 0)
+        ...encodeSignedInt32Varint(batchId),
+      ]);
+      const data = encodeURIComponent(Buffer.from(payload).toString('base64'));
+      return `otpauth-migration://offline?data=${data}`;
+    };
+
+    const negUriA = buildMigrationPayloadWithBatchId(-123_456_789, 2, 0);
+    const parsedA = parseTotpMigrationQr(negUriA);
+    expect(parsedA.ok).toBe(true);
+    if (parsedA.ok) {
+      expect(parsedA.source).toBe('google_migration');
+      expect(parsedA.batch).toEqual({
+        batchId: -123_456_789,
+        batchSize: 2,
+        batchIndex: 0,
+      });
+      expect(parsedA.accounts).toHaveLength(1);
+      expect(parsedA.accounts[0].issuer).toBe('GoogleAuth');
+    }
+
+    const negUriMin = buildMigrationPayloadWithBatchId(-1, 1, 0);
+    const parsedMin = parseTotpMigrationQr(negUriMin);
+    expect(parsedMin.ok).toBe(true);
+    if (parsedMin.ok) {
+      expect(parsedMin.batch?.batchId).toBe(-1);
+    }
+  });
 });

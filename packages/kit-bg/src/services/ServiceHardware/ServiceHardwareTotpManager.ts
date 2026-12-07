@@ -158,6 +158,7 @@ export type ITotpServiceHost = {
       connectId: string;
       callMode: ITotpHardwareCallMode;
       debugMethodName: string;
+      suppressResultLog?: boolean;
     },
     operation: () => Promise<T>,
   ) => Promise<T>;
@@ -175,6 +176,7 @@ export class ServiceHardwareTotpManager {
       connectId: string;
       callMode: ITotpHardwareCallMode;
       debugMethodName: string;
+      suppressResultLog?: boolean;
     },
     operation: () => Promise<T>,
   ): Promise<T> {
@@ -262,6 +264,7 @@ export class ServiceHardwareTotpManager {
           connectId,
           callMode: 'interactive',
           debugMethodName: 'serviceHardware.importDeviceTotpAccounts',
+          suppressResultLog: true,
         },
         async () => {
           const { compatibleConnectId, sdk } =
@@ -317,6 +320,7 @@ export class ServiceHardwareTotpManager {
           connectId,
           callMode: 'interactive',
           debugMethodName: 'serviceHardware.exportDeviceTotpAccounts',
+          suppressResultLog: true,
         },
         async () => {
           const { compatibleConnectId, sdk } =

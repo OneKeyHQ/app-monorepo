@@ -440,7 +440,10 @@ class ServiceHardware extends ServiceBase {
       };
 
       this.totpManagerInstance = new ServiceHardwareTotpManager({
-        runOperation: async ({ connectId, callMode, debugMethodName }, op) => {
+        runOperation: async (
+          { connectId, callMode, debugMethodName, suppressResultLog },
+          op,
+        ) => {
           if (callMode === 'background_silent') {
             return op();
           }
@@ -454,6 +457,7 @@ class ServiceHardware extends ServiceBase {
               hideCheckingDeviceLoading: true,
               skipDeviceCancel: callMode === 'interactive_no_ble_dialog',
               debugMethodName,
+              suppressResultLog,
             },
           );
         },

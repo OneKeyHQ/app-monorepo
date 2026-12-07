@@ -180,25 +180,38 @@ class ProtoReader {
     return this.pos >= this.buf.length;
   }
 
-  readVarint(): number {
-    let result = 0;
-    let shift = 0;
-    while (this.pos < this.buf.length) {
+  readVarintBigInt(): bigint {
+    let result = 0n;
+    let shift = 0n;
+    for (let i = 0; i < 10; i += 1) {
+      if (this.pos >= this.buf.length) {
+        throw new OneKeyLocalError('Truncated protobuf varint');
+      }
       const byte = this.buf[this.pos];
       this.pos += 1;
-      if (shift <= 28) {
-        result += (byte & 0x7f) * 2 ** shift;
-      } else if (shift <= 49) {
-        result += (byte & 0x7f) * 2 ** shift;
-      } else {
+      // The 10th byte of a 64-bit protobuf varint can only carry bit 63 (0x00 or 0x01).
+      if (i === 9 && (byte & 0xfe) !== 0) {
         throw new OneKeyLocalError('Protobuf varint overflow');
       }
+      result |= BigInt(byte & 0x7f) << shift;
       if ((byte & 0x80) === 0) {
         return result;
       }
-      shift += 7;
+      shift += 7n;
     }
-    throw new OneKeyLocalError('Truncated protobuf varint');
+    throw new OneKeyLocalError('Protobuf varint overflow');
+  }
+
+  readInt32(): number {
+    return Number(BigInt.asIntN(32, this.readVarintBigInt()));
+  }
+
+  readVarint(): number {
+    const val = this.readVarintBigInt();
+    if (val > BigInt(Number.MAX_SAFE_INTEGER)) {
+      throw new OneKeyLocalError('Protobuf varint overflow');
+    }
+    return Number(val);
   }
 
   readBytes(): Uint8Array {
@@ -223,7 +236,7 @@ class ProtoReader {
   skipField(wireType: number): void {
     switch (wireType) {
       case 0:
-        this.readVarint();
+        this.readVarintBigInt();
         break;
       case 1:
         if (this.pos + 8 > this.buf.length) {
@@ -596,22 +609,22 @@ function parseGoogleMigrationUri(uri: string): ITotpQrParseResult {
         case 2:
           if (wireType !== 0)
             throw new OneKeyLocalError('Invalid version wire type');
-          reader.readVarint();
+          reader.readInt32();
           break;
         case 3:
           if (wireType !== 0)
             throw new OneKeyLocalError('Invalid batch_size wire type');
-          batchSize = reader.readVarint();
+          batchSize = reader.readInt32();
           break;
         case 4:
           if (wireType !== 0)
             throw new OneKeyLocalError('Invalid batch_index wire type');
-          batchIndex = reader.readVarint();
+          batchIndex = reader.readInt32();
           break;
         case 5:
           if (wireType !== 0)
             throw new OneKeyLocalError('Invalid batch_id wire type');
-          batchId = reader.readVarint();
+          batchId = reader.readInt32();
           break;
         default:
           reader.skipField(wireType);

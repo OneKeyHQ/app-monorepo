@@ -270,10 +270,12 @@ export function useAuthenticatorSession({
   connectId,
   client,
   storage = appStorage,
+  isAppLocked = false,
 }: {
   connectId: string;
   client: IAuthenticatorHardwareClient;
   storage?: IAuthenticatorSnapshotStorage | null;
+  isAppLocked?: boolean;
 }) {
   const [step, setStep] = useState<IAuthenticatorStep>('home');
   const [loadingStatus, setLoadingStatus] = useState(false);
@@ -587,36 +589,36 @@ export function useAuthenticatorSession({
     };
   }, [connectId]);
 
-  // Wipe sensitive in-memory data immediately whenever the app moves to background or locks.
-  useEffect(() => {
-    const wipeIfSensitive = () => {
-      const currentStep = activeStepRef.current;
-      const hadExportFlow =
-        exportedSecretsRef.current.length > 0 ||
-        exportSessionActiveRef.current ||
-        currentStep === 'export_qr' ||
-        currentStep === 'export_select' ||
-        currentStep === 'export_confirm' ||
-        currentStep === 'export_generating';
-      const hadImportSensitiveFlow =
-        importAccountsRef.current.length > 0 ||
-        currentStep === 'import_review' ||
-        currentStep === 'import_confirm';
-      if (hadExportFlow || hadImportSensitiveFlow) {
-        advanceFlowGeneration();
-        clearTransientSecrets();
-        if (mountedRef.current) {
-          if (hadExportFlow) {
-            setLastAction('export');
-            setExportExpiredReason('background');
-            setStep('export_expired');
-          } else {
-            setStep('home');
-          }
+  const wipeIfSensitive = useCallback(() => {
+    const currentStep = activeStepRef.current;
+    const hadExportFlow =
+      exportedSecretsRef.current.length > 0 ||
+      exportSessionActiveRef.current ||
+      currentStep === 'export_qr' ||
+      currentStep === 'export_select' ||
+      currentStep === 'export_confirm' ||
+      currentStep === 'export_generating';
+    const hadImportSensitiveFlow =
+      importAccountsRef.current.length > 0 ||
+      currentStep === 'import_review' ||
+      currentStep === 'import_confirm';
+    if (hadExportFlow || hadImportSensitiveFlow) {
+      advanceFlowGeneration();
+      clearTransientSecrets();
+      if (mountedRef.current) {
+        if (hadExportFlow) {
+          setLastAction('export');
+          setExportExpiredReason('background');
+          setStep('export_expired');
+        } else {
+          setStep('home');
         }
       }
-    };
+    }
+  }, [advanceFlowGeneration, clearTransientSecrets]);
 
+  // Wipe sensitive in-memory data immediately whenever the app moves to background or locks.
+  useEffect(() => {
     const subscription =
       typeof AppState?.addEventListener === 'function'
         ? AppState.addEventListener('change', (nextState) => {
@@ -642,8 +644,11 @@ export function useAuthenticatorSession({
       document.addEventListener('visibilitychange', handleVisibilityChange);
     }
 
+    appEventBus.on(EAppEventBusNames.LockApp, wipeIfSensitive);
+
     return () => {
       subscription?.remove?.();
+      appEventBus.off(EAppEventBusNames.LockApp, wipeIfSensitive);
       if (
         typeof document !== 'undefined' &&
         typeof document.removeEventListener === 'function'
@@ -654,7 +659,15 @@ export function useAuthenticatorSession({
         );
       }
     };
-  }, [advanceFlowGeneration, clearTransientSecrets]);
+  }, [wipeIfSensitive]);
+
+  // Also wipe immediately whenever the authoritative app-lock state transitions to locked
+  // (covers foreground Desktop / Extension lock overlays that keep this page mounted).
+  useEffect(() => {
+    if (isAppLocked) {
+      wipeIfSensitive();
+    }
+  }, [isAppLocked, wipeIfSensitive]);
 
   // Export session TTL countdown: auto-wipe in-memory secrets and stay on a persistent
   // session-expired screen so the user can clearly see what happened and retry or exit.
@@ -979,9 +992,15 @@ export function useAuthenticatorSession({
         connectId,
         accounts: payloadAccounts,
       });
+      if (!mountedRef.current) {
+        clearTransientSecrets();
+        return;
+      }
+      if (gen !== flowGenerationRef.current) {
+        return;
+      }
       // Immediately clear secret material from memory after commit.
       clearTransientSecrets();
-      if (!mountedRef.current || gen !== flowGenerationRef.current) return;
       setImportResult(res);
       const nextStatus: ITotpDeviceStatus = {
         usedCount: res.usedCount,
@@ -994,8 +1013,13 @@ export function useAuthenticatorSession({
       setStep('import_success');
     } catch (error) {
       const classified = classifyTotpHardwareError(error);
-      if (!mountedRef.current || gen !== flowGenerationRef.current) {
+      if (!mountedRef.current) {
         clearTransientSecrets();
+        return;
+      }
+      if (gen !== flowGenerationRef.current) {
+        // A newer user action (such as app-side cancel back to import_review or
+        // background/lock wipe) already owns transient secret lifecycle.
         return;
       }
 

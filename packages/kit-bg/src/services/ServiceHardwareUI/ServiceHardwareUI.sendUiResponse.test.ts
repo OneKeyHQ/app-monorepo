@@ -1731,3 +1731,70 @@ describe('ServiceHardwareUI.showCheckingDeviceDialog', () => {
     );
   });
 });
+
+describe('ServiceHardwareUI.withHardwareProcessing suppressResultLog', () => {
+  it('omits resolved Authenticator export credentials from console logs when suppressResultLog is enabled', async () => {
+    jest.clearAllMocks();
+    const logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const service = new ServiceHardwareUI({
+      backgroundApi: {
+        serviceHardware: {
+          cancelTimer: undefined,
+          invalidatePendingCancel: jest.fn(),
+          getFeaturesMutex: {
+            isLocked: jest.fn(() => false),
+            waitForUnlock: jest.fn(),
+          },
+        },
+        serviceAccount: { generateHwWalletsMissingXfp: jest.fn() },
+        serviceFirmwareUpdate: {
+          delayShouldDetectTimeCheck: jest.fn(),
+          delayShouldDetectTimeCheckWithDelay: jest.fn(),
+        },
+      },
+    });
+    jest
+      .spyOn(service, 'closeHardwareUiStateDialog')
+      .mockResolvedValue(undefined);
+    jest.spyOn(service, 'cleanHardwareUiState').mockResolvedValue(undefined);
+
+    try {
+      const result = await service.withHardwareProcessing(
+        async () => ({
+          total: 1,
+          batchId: 1,
+          accounts: [
+            {
+              recordId: 0,
+              issuer: 'TopSecretIssuer',
+              account: 'ceo@topsecret.example',
+              secretHex: 'deadbeef001122334455',
+              algorithm: 'SHA1',
+              digits: 6,
+              period: 30,
+            },
+          ],
+        }),
+        {
+          deviceParams: undefined,
+          suppressResultLog: true,
+          debugMethodName: 'serviceHardware.exportDeviceTotpAccounts',
+        },
+      );
+
+      expect(result.accounts[0].secretHex).toBe('deadbeef001122334455');
+      const serialized = JSON.stringify([
+        ...logSpy.mock.calls,
+        ...errorSpy.mock.calls,
+      ]);
+      expect(serialized).toContain('withHardwareProcessing done: [REDACTED]');
+      expect(serialized).not.toContain('deadbeef001122334455');
+      expect(serialized).not.toContain('TopSecretIssuer');
+      expect(serialized).not.toContain('ceo@topsecret.example');
+    } finally {
+      logSpy.mockRestore();
+      errorSpy.mockRestore();
+    }
+  });
+});

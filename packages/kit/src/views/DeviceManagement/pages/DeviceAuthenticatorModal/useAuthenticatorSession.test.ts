@@ -993,4 +993,130 @@ describe('useAuthenticatorSession', () => {
       result.current.state.exportQrUris[1],
     );
   });
+
+  it('wipes export session immediately on foreground LockApp event and isAppLocked transition', async () => {
+    const client = createMockClient();
+    const storage = createMemoryStorage();
+
+    // 1. Foreground LockApp event bus trigger
+    const { result } = renderHook(
+      ({ isAppLocked }: { isAppLocked: boolean }) =>
+        useAuthenticatorSession({
+          connectId: 'pro2-lock',
+          client,
+          storage,
+          isAppLocked,
+        }),
+      { initialProps: { isAppLocked: false } },
+    );
+
+    await act(async () => {
+      await result.current.actions.startExportFlow();
+    });
+    expect(result.current.state.step).toBe('export_select');
+    act(() => {
+      result.current.actions.toggleSelectAllExportAccounts();
+    });
+    await act(async () => {
+      await result.current.actions.generateExportQr();
+    });
+    expect(result.current.state.step).toBe('export_qr');
+    expect(result.current.state.exportQrUri).toBeTruthy();
+
+    act(() => {
+      appEventBus.emit(EAppEventBusNames.LockApp, undefined);
+    });
+    expect(result.current.state.step).toBe('export_expired');
+    expect(result.current.state.exportExpiredReason).toBe('background');
+    expect(result.current.state.exportQrUri).toBeNull();
+    expect(result.current.state.exportAccounts).toEqual([]);
+    expect(result.current.state.exportSessionActive).toBe(false);
+
+    // 2. Authoritative isAppLocked atom transition (Desktop / Extension foreground overlay)
+    const { result: result2, rerender } = renderHook(
+      ({ isAppLocked }: { isAppLocked: boolean }) =>
+        useAuthenticatorSession({
+          connectId: 'pro2-lock-2',
+          client,
+          storage,
+          isAppLocked,
+        }),
+      { initialProps: { isAppLocked: false } },
+    );
+
+    await act(async () => {
+      await result2.current.actions.startExportFlow();
+    });
+    expect(result2.current.state.step).toBe('export_select');
+
+    rerender({ isAppLocked: true });
+    expect(result2.current.state.step).toBe('export_expired');
+    expect(result2.current.state.exportExpiredReason).toBe('background');
+    expect(result2.current.state.exportAccounts).toEqual([]);
+    expect(result2.current.state.exportSessionActive).toBe(false);
+  });
+
+  it('retains scanned import accounts in import_review when cancelling import_confirm before RPC rejects', async () => {
+    let rejectPendingImport: ((reason?: unknown) => void) | undefined;
+    const importMock = jest.fn<
+      ReturnType<IAuthenticatorHardwareClient['importDeviceTotpAccounts']>,
+      Parameters<IAuthenticatorHardwareClient['importDeviceTotpAccounts']>
+    >(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectPendingImport = reject;
+        }),
+    );
+
+    const client = createMockClient({
+      importDeviceTotpAccounts: importMock,
+    });
+
+    const { result } = renderHook(() =>
+      useAuthenticatorSession({
+        connectId: 'pro2-cancel-review',
+        client,
+        storage: createMemoryStorage(),
+      }),
+    );
+
+    await act(async () => {
+      await result.current.actions.startImportFlow();
+    });
+    await act(async () => {
+      await result.current.actions.handleScannedQr(
+        'otpauth://totp/GitHub:alice%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=GitHub',
+      );
+    });
+    expect(result.current.state.step).toBe('import_review');
+    expect(result.current.state.importAccounts).toHaveLength(1);
+
+    let pendingCommit: Promise<void> | undefined;
+    act(() => {
+      pendingCommit = result.current.actions.confirmImportToDevice();
+    });
+    expect(result.current.state.step).toBe('import_confirm');
+
+    // User taps Cancel in the App -> immediately returns to import_review
+    await act(async () => {
+      await result.current.actions.cancelPendingDeviceOperation();
+    });
+    expect(result.current.state.step).toBe('import_review');
+    expect(result.current.state.importAccounts).toHaveLength(1);
+
+    // Late rejection of the cancelled RPC must NOT wipe import_review accounts!
+    await act(async () => {
+      rejectPendingImport?.(
+        new HardwareTotpError({
+          kind: 'cancelled',
+          message: 'Action cancelled on device.',
+        }),
+      );
+      await pendingCommit;
+    });
+
+    expect(result.current.state.step).toBe('import_review');
+    expect(result.current.state.importAccounts).toHaveLength(1);
+    expect(result.current.state.importAccounts[0].issuer).toBe('GitHub');
+  });
 });
