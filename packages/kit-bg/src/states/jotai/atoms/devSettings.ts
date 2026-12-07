@@ -375,10 +375,13 @@ export async function getGatedFirmwareUpdateDevSetting<
   return fwDev[key];
 }
 
+export type INotificationsMockServerConfig = 'legacy' | 'split';
 export type INotificationsDevSettings = {
   showMessagePushSource?: boolean;
   disabledWebSocket?: boolean;
   disabledJPush?: boolean;
+  // Serve notification settings from a local mock instead of the server.
+  mockServerConfig?: INotificationsMockServerConfig;
 };
 export type INotificationsDevSettingsKeys = keyof INotificationsDevSettings;
 export const {

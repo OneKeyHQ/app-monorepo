@@ -31,6 +31,13 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalRoutes, EModalSettingRoutes } from '@onekeyhq/shared/src/routes';
 import { EModalNotificationsRoutes } from '@onekeyhq/shared/src/routes/notifications';
+import {
+  buildMarketingGroupUpdate,
+  buildNextNotificationSettings,
+  getMarketingGroups,
+  isSplitMarketingSupported,
+} from '@onekeyhq/shared/src/utils/notificationSettingsUtils';
+import { NOTIFICATION_ACCOUNT_ACTIVITY_DEFAULT_MAX_ACCOUNT_COUNT } from '@onekeyhq/shared/src/utils/notificationsUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import {
   ENotificationPermission,
@@ -44,6 +51,8 @@ import {
 } from '../../components/NotificationsTestButton';
 import { SETTINGS_PAGE_BODY_INSET_X } from '../Tab/settingsSurface';
 
+import { useNotificationSettingsDraftCopy } from './notificationSettingsDraftCopy';
+
 type INotificationSettingsCache = {
   identityKey: string;
   settings: INotificationPushSettings;
@@ -55,15 +64,6 @@ type INotificationSettingsState = {
 };
 
 let cachedNotificationSettings: INotificationSettingsCache | undefined;
-
-const EMPTY_NOTIFICATION_SETTINGS_DEFAULTS = {
-  pushEnabled: false,
-  accountActivityPushEnabled: true,
-  priceAlertsEnabled: true,
-  perpsEnabled: true,
-  announcementEnabled: true,
-  dailyUpdateEnabled: true,
-} satisfies INotificationPushSettings;
 
 function getCachedNotificationSettings(identityKey: string | undefined) {
   return identityKey && cachedNotificationSettings?.identityKey === identityKey
@@ -91,7 +91,53 @@ function NotificationSettingsSwitchSkeleton() {
   return <Skeleton w={38} h="$6" radius="round" flexShrink={0} />;
 }
 
-function NotificationsSettingsHelper() {
+function NotificationSwitchRow({
+  title,
+  description,
+  value,
+  isLoading,
+  disabled,
+  onChange,
+  testID,
+}: {
+  title: string;
+  description: string;
+  value: boolean;
+  isLoading?: boolean;
+  disabled?: boolean;
+  onChange: (checked: boolean) => void;
+  testID: string;
+}) {
+  return (
+    <ListItem testID={testID}>
+      <ListItem.Text
+        flex={1}
+        // Dim the text only: a disabled Switch already dims itself.
+        opacity={disabled ? 0.5 : 1}
+        primary={title}
+        secondary={description}
+        secondaryTextProps={{
+          maxWidth: '$96',
+        }}
+      />
+      {isLoading ? (
+        <NotificationSettingsSwitchSkeleton />
+      ) : (
+        <Switch
+          testID="setting-switch"
+          size="small"
+          // Nothing is delivered while the master switch is off; the stored
+          // value comes back when it is turned on again.
+          value={disabled ? false : value}
+          disabled={disabled}
+          onChange={onChange}
+        />
+      )}
+    </ListItem>
+  );
+}
+
+function NotificationsSettingsHelper({ description }: { description: string }) {
   const intl = useIntl();
   const cta = useNotificationHelperCta();
   let titleId = ETranslations.notifications_settings_helper_title;
@@ -114,9 +160,10 @@ function NotificationsSettingsHelper() {
       </XStack>
       <Stack gap="$1.5">
         <SizableText maxWidth="$96" size="$bodyMd" color="$textSubdued">
-          {intl.formatMessage({
-            id: ETranslations.notifications_test_message_desc,
-          })}
+          {description ||
+            intl.formatMessage({
+              id: ETranslations.notifications_test_message_desc,
+            })}
         </SizableText>
         <NotificationsHelpCenterInstruction size="$bodySm" />
       </Stack>
@@ -147,7 +194,17 @@ export default function NotificationsSettings() {
       : undefined;
   const [devAppSettings] = useDevSettingsPersistAtom();
   const [appSettings] = useSettingsPersistAtom();
-  const [, setNotificationsData] = useNotificationsAtom();
+  const [{ maxAccountCount }, setNotificationsData] = useNotificationsAtom();
+  const copy = useNotificationSettingsDraftCopy();
+  const isLoading = settings === undefined;
+  // An unregistered client gets a config without switches; show the defaults
+  // that the first write will send.
+  const displaySettings = settings
+    ? buildNextNotificationSettings(settings, {})
+    : undefined;
+  const isMasterOn = !!displaySettings?.pushEnabled;
+  const isCategoryDisabled = !isLoading && !isMasterOn;
+  const isSplitMarketing = isSplitMarketingSupported(settings);
   const navigation = useAppNavigation();
 
   const prevSettings = useRef<INotificationPushSettings | undefined>(
@@ -305,13 +362,10 @@ export default function NotificationsSettings() {
         if (v.identityKey !== notificationSettingsIdentityKey || !v.settings) {
           return v;
         }
-        const currentSettings = hasNotificationSettings(v.settings)
-          ? v.settings
-          : EMPTY_NOTIFICATION_SETTINGS_DEFAULTS;
-        const newValue = {
-          ...currentSettings,
-          ...partSettings,
-        };
+        const newValue = buildNextNotificationSettings(
+          v.settings,
+          partSettings,
+        );
         updateCachedNotificationSettings({
           identityKey: notificationSettingsIdentityKey,
           settings: newValue,
@@ -391,49 +445,33 @@ export default function NotificationsSettings() {
         title={intl.formatMessage({ id: ETranslations.global_notifications })}
       />
       <Page.Body px={SETTINGS_PAGE_BODY_INSET_X}>
-        {/* Allow notifications - Master switch */}
-        <ListItem>
-          <ListItem.Text
-            flex={1}
-            primary={intl.formatMessage({
-              id: ETranslations.notifications_notifications_switch_label,
-            })}
-            secondary={intl.formatMessage({
-              id: ETranslations.global_master_switch_all_notification,
-            })}
-            secondaryTextProps={{
-              maxWidth: '$96',
-            }}
-          />
-          {settings === undefined ? (
-            <NotificationSettingsSwitchSkeleton />
-          ) : (
-            <Switch
-              testID="setting-switch"
-              size="small"
-              value={!!settings?.pushEnabled}
-              onChange={async (checked) => {
-                void updateSettings({
-                  pushEnabled: checked,
+        <NotificationSwitchRow
+          testID="notifications-master-switch"
+          title={intl.formatMessage({
+            id: ETranslations.notifications_notifications_switch_label,
+          })}
+          description={copy.masterDesc}
+          isLoading={isLoading}
+          value={isMasterOn}
+          onChange={async (checked) => {
+            void updateSettings({
+              pushEnabled: checked,
+            });
+            if (checked) {
+              const permission =
+                await backgroundApiProxy.serviceNotification.getPermission();
+              await timerUtils.wait(300);
+              if (
+                permission.isSupported &&
+                permission.permission !== ENotificationPermission.granted
+              ) {
+                navigation.pushModal(EModalRoutes.NotificationsModal, {
+                  screen: EModalNotificationsRoutes.NotificationIntroduction,
                 });
-                if (checked) {
-                  const permission =
-                    await backgroundApiProxy.serviceNotification.getPermission();
-                  await timerUtils.wait(300);
-                  if (
-                    permission.isSupported &&
-                    permission.permission !== ENotificationPermission.granted
-                  ) {
-                    navigation.pushModal(EModalRoutes.NotificationsModal, {
-                      screen:
-                        EModalNotificationsRoutes.NotificationIntroduction,
-                    });
-                  }
-                }
-              }}
-            />
-          )}
-        </ListItem>
+              }
+            }
+          }}
+        />
 
         {settings?.pushEnabled ? (
           <NotificationPermissionRecoveryAlert
@@ -443,183 +481,162 @@ export default function NotificationsSettings() {
           />
         ) : null}
 
-        {settings === undefined || settings.pushEnabled ? (
+        <Divider m="$5" />
+
+        {/* Notifications about the user's own assets */}
+        <NotificationSwitchRow
+          testID="notifications-account-activity-switch"
+          title={intl.formatMessage({
+            id: ETranslations.notifications_notifications_account_activity_label,
+          })}
+          description={copy.accountActivityDesc}
+          isLoading={isLoading}
+          disabled={isCategoryDisabled}
+          value={!!displaySettings?.accountActivityPushEnabled}
+          onChange={(checked) => {
+            void updateSettings({
+              accountActivityPushEnabled: checked,
+            });
+          }}
+        />
+        {isLoading || displaySettings?.accountActivityPushEnabled ? (
+          <ListItem
+            testID="notifications-manage-accounts"
+            title={copy.chooseAccounts}
+            subtitle={copy.chooseAccountsDesc.replace(
+              '{count}',
+              String(
+                maxAccountCount ??
+                  NOTIFICATION_ACCOUNT_ACTIVITY_DEFAULT_MAX_ACCOUNT_COUNT,
+              ),
+            )}
+            subtitleProps={{ maxWidth: '$96' }}
+            drillIn
+            disabled={isCategoryDisabled}
+            onPress={() => {
+              navigation.push(EModalSettingRoutes.SettingManageAccountActivity);
+            }}
+          />
+        ) : null}
+        <NotificationSwitchRow
+          testID="notifications-perps-switch"
+          title={intl.formatMessage({ id: ETranslations.global_perps_trading })}
+          description={copy.perpsDesc}
+          isLoading={isLoading}
+          disabled={isCategoryDisabled}
+          value={!!displaySettings?.perpsEnabled}
+          onChange={(checked) => {
+            void updateSettings({
+              perpsEnabled: checked,
+            });
+          }}
+        />
+        <NotificationSwitchRow
+          testID="notifications-price-alerts-switch"
+          title={intl.formatMessage({ id: ETranslations.global_price_alerts })}
+          description={copy.priceAlertsDesc}
+          isLoading={isLoading}
+          disabled={isCategoryDisabled}
+          value={!!displaySettings?.priceAlertsEnabled}
+          onChange={(checked) => {
+            void updateSettings({
+              priceAlertsEnabled: checked,
+            });
+          }}
+        />
+        {isSplitMarketing ? (
+          // Security alerts and service replies follow only the master switch
+          // on servers that route them outside the closable categories.
+          <ListItem testID="notifications-always-on">
+            <ListItem.Text
+              flex={1}
+              opacity={isCategoryDisabled ? 0.5 : 1}
+              primary={copy.alwaysOn}
+              secondary={copy.alwaysOnDesc}
+              secondaryTextProps={{ maxWidth: '$96' }}
+            />
+            {isCategoryDisabled ? null : (
+              <SizableText size="$bodyMd" color="$textSubdued" flexShrink={0}>
+                {copy.alwaysOnValue}
+              </SizableText>
+            )}
+          </ListItem>
+        ) : null}
+
+        {/* Pushes sent by OneKey; manual pushes never reach the extension */}
+        {platformEnv.isExtension ? null : (
           <>
             <Divider m="$5" />
-
-            {/* Account activity */}
-            <ListItem>
-              <ListItem.Text
-                flex={1}
-                primary={intl.formatMessage({
-                  id: ETranslations.notifications_notifications_account_activity_label,
-                })}
-                secondary={intl.formatMessage({
-                  id: ETranslations.notifications_notifications_account_activity_desc,
-                })}
-                secondaryTextProps={{
-                  maxWidth: '$96',
-                }}
-              />
-              {settings === undefined ? (
-                <NotificationSettingsSwitchSkeleton />
-              ) : (
-                <Switch
-                  testID="setting-switch"
-                  size="small"
-                  value={!!settings?.accountActivityPushEnabled}
-                  onChange={(checked) => {
-                    void updateSettings({
-                      accountActivityPushEnabled: checked,
-                    });
-                  }}
-                />
-              )}
-            </ListItem>
-
-            {/* Price alerts */}
-            {platformEnv.isExtension ? null : (
-              <ListItem>
-                <ListItem.Text
-                  flex={1}
-                  primary={intl.formatMessage({
-                    id: ETranslations.global_price_alerts,
-                  })}
-                  secondary={intl.formatMessage({
-                    id: ETranslations.global_get_alert_token_move,
-                  })}
-                  secondaryTextProps={{
-                    maxWidth: '$96',
-                  }}
-                />
-                {settings === undefined ? (
-                  <NotificationSettingsSwitchSkeleton />
-                ) : (
-                  <Switch
-                    testID="setting-switch"
-                    size="small"
-                    value={!!settings?.priceAlertsEnabled}
-                    onChange={(checked) => {
-                      void updateSettings({
-                        priceAlertsEnabled: checked,
-                      });
-                    }}
-                  />
-                )}
-              </ListItem>
-            )}
-
-            {/* Perps trading */}
-            <ListItem>
-              <ListItem.Text
-                flex={1}
-                primary={intl.formatMessage({
-                  id: ETranslations.global_perps_trading,
-                })}
-                secondary={intl.formatMessage({
-                  id: ETranslations.global_update_perp_contract,
-                })}
-                secondaryTextProps={{
-                  maxWidth: '$96',
-                }}
-              />
-              {settings === undefined ? (
-                <NotificationSettingsSwitchSkeleton />
-              ) : (
-                <Switch
-                  testID="setting-switch"
-                  size="small"
-                  value={!!settings?.perpsEnabled}
-                  onChange={(checked) => {
-                    void updateSettings({
-                      perpsEnabled: checked,
-                    });
-                  }}
-                />
-              )}
-            </ListItem>
-
-            {/* Important announcements */}
-            <ListItem>
-              <ListItem.Text
-                flex={1}
-                primary={intl.formatMessage({
-                  id: ETranslations.global_important_announcement,
-                })}
-                secondary={intl.formatMessage({
-                  id: ETranslations.global_version_update_security_alert,
-                })}
-                secondaryTextProps={{
-                  maxWidth: '$96',
-                }}
-              />
-              {settings === undefined ? (
-                <NotificationSettingsSwitchSkeleton />
-              ) : (
-                <Switch
-                  testID="setting-switch"
-                  size="small"
-                  value={!!settings?.announcementEnabled}
-                  onChange={(checked) => {
-                    void updateSettings({
-                      announcementEnabled: checked,
-                    });
-                  }}
-                />
-              )}
-            </ListItem>
-
-            {/* Daily updates */}
-            <ListItem>
-              <ListItem.Text
-                flex={1}
-                primary={intl.formatMessage({
-                  id: ETranslations.global_daily_update,
-                })}
-                secondary={intl.formatMessage({
-                  id: ETranslations.global_market_insights_tips,
-                })}
-                secondaryTextProps={{
-                  maxWidth: '$96',
-                }}
-              />
-              {settings === undefined ? (
-                <NotificationSettingsSwitchSkeleton />
-              ) : (
-                <Switch
-                  testID="setting-switch"
-                  size="small"
-                  value={!!settings?.dailyUpdateEnabled}
-                  onChange={(checked) => {
-                    void updateSettings({
-                      dailyUpdateEnabled: checked,
-                    });
-                  }}
-                />
-              )}
-            </ListItem>
-
-            <Divider m="$5" />
-
-            {/* Manage - Account selection */}
-            <ListItem
-              testID="notifications-manage-accounts"
-              title={intl.formatMessage({
-                id: ETranslations.notifications_notifications_account_manage_label,
-              })}
-              subtitle={intl.formatMessage({
-                id: ETranslations.notifications_notifications_account_manage_desc,
-              })}
-              drillIn
-              onPress={() => {
-                navigation.push(
-                  EModalSettingRoutes.SettingManageAccountActivity,
-                );
+            <NotificationSwitchRow
+              testID="notifications-announcements-switch"
+              title={copy.announcements}
+              description={
+                isSplitMarketing
+                  ? copy.announcementsDesc
+                  : copy.announcementsLegacyDesc
+              }
+              isLoading={isLoading}
+              disabled={isCategoryDisabled}
+              value={!!displaySettings?.announcementEnabled}
+              onChange={(checked) => {
+                void updateSettings({
+                  announcementEnabled: checked,
+                });
               }}
             />
+            {isSplitMarketing && displaySettings ? (
+              <>
+                <NotificationSwitchRow
+                  testID="notifications-market-updates-switch"
+                  title={copy.marketUpdates}
+                  description={copy.marketUpdatesDesc}
+                  disabled={isCategoryDisabled}
+                  value={getMarketingGroups(displaySettings).marketUpdates}
+                  onChange={(checked) => {
+                    void updateSettings(
+                      buildMarketingGroupUpdate(displaySettings, {
+                        marketUpdates: checked,
+                      }),
+                    );
+                  }}
+                />
+                <NotificationSwitchRow
+                  testID="notifications-campaigns-switch"
+                  title={copy.campaigns}
+                  description={copy.campaignsDesc}
+                  disabled={isCategoryDisabled}
+                  value={getMarketingGroups(displaySettings).campaigns}
+                  onChange={(checked) => {
+                    void updateSettings(
+                      buildMarketingGroupUpdate(displaySettings, {
+                        campaigns: checked,
+                      }),
+                    );
+                  }}
+                />
+              </>
+            ) : (
+              <NotificationSwitchRow
+                testID="notifications-marketing-switch"
+                title={copy.marketingLegacy}
+                description={copy.marketingLegacyDesc}
+                isLoading={isLoading}
+                disabled={isCategoryDisabled}
+                value={!!displaySettings?.dailyUpdateEnabled}
+                onChange={(checked) => {
+                  void updateSettings({
+                    dailyUpdateEnabled: checked,
+                  });
+                }}
+              />
+            )}
+          </>
+        )}
 
-            {/* Push notifications helper */}
-            <NotificationsSettingsHelper />
+        {isMasterOn ? (
+          <>
+            <Divider m="$5" />
+            <NotificationsSettingsHelper description={copy.previewDesc} />
           </>
         ) : null}
 

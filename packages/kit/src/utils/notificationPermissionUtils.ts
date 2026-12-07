@@ -2,6 +2,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalRoutes } from '@onekeyhq/shared/src/routes';
 import { EModalNotificationsRoutes } from '@onekeyhq/shared/src/routes/notifications';
 import { EModalSettingRoutes } from '@onekeyhq/shared/src/routes/setting';
+import { hasNotificationToggleSettings } from '@onekeyhq/shared/src/utils/notificationSettingsUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import {
   ENotificationPermission,
@@ -196,8 +197,8 @@ export async function enableNotificationsBestEffort({
     // semantics for an empty config and chains into the OS-permission
     // guide on its own, whereas the guide page alone only requests the OS
     // permission and never enables the server-side pushEnabled switch.
-    const hasServerSettings =
-      !!serverSettings && Object.keys(serverSettings).length > 0;
+    // An unregistered client still gets `maxAccount`, so look for switches.
+    const hasServerSettings = hasNotificationToggleSettings(serverSettings);
     if (!hasServerSettings) {
       if (stayOnCurrentPage) {
         // A gift remains claimed even when notification setup must be deferred.

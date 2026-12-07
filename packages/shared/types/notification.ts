@@ -196,7 +196,12 @@ export type INotificationPushSettings = {
   priceAlertsEnabled?: boolean;
   perpsEnabled?: boolean;
   announcementEnabled?: boolean;
+  // Legacy marketing switch. Servers with split marketing keep it equal to
+  // marketUpdatesEnabled || campaignsEnabled for older clients.
   dailyUpdateEnabled?: boolean;
+  // Split marketing groups; absent on servers without the split.
+  marketUpdatesEnabled?: boolean;
+  campaignsEnabled?: boolean;
   maxAccount?: number;
   supportedNetworks?: {
     networkId: string;

@@ -59,6 +59,7 @@ import {
 } from '@onekeyhq/shared/types/notification';
 
 import {
+  devSettingsPersistAtom,
   notificationsAtom,
   notificationsDevSettingsPersistAtom,
   notificationsReadedAtom,
@@ -73,6 +74,10 @@ import {
   resolveNotificationPermissionRecoveryLastPermission,
 } from './notificationPermissionRecovery';
 import NotificationProvider from './NotificationProvider/NotificationProvider';
+import {
+  applyMockServerNotificationSettingsUpdate,
+  buildMockServerNotificationSettings,
+} from './notificationSettingsMock';
 
 import type NotificationProviderBase from './NotificationProvider/NotificationProviderBase';
 import type {
@@ -86,6 +91,7 @@ import type {
   IAccountActivityNotificationSettings,
   ISimpleDbNotificationSettings,
 } from '../../dbs/simple/entity/SimpleDbEntityNotificationSettings';
+import type { INotificationsMockServerConfig } from '../../states/jotai/atoms/devSettings';
 import type { Socket } from 'socket.io-client';
 
 export default class ServiceNotification extends ServiceBase {
@@ -1776,7 +1782,52 @@ export default class ServiceNotification extends ServiceBase {
     },
   );
 
+  private mockServerSettings:
+    | {
+        mode: INotificationsMockServerConfig;
+        settings: INotificationPushSettings;
+      }
+    | undefined;
+
+  private async getMockServerConfigMode(): Promise<
+    INotificationsMockServerConfig | undefined
+  > {
+    const [{ mockServerConfig }, devSettings] = await Promise.all([
+      notificationsDevSettingsPersistAtom.get(),
+      devSettingsPersistAtom.get(),
+    ]);
+    return devSettings.enabled ? mockServerConfig : undefined;
+  }
+
+  private getMockServerSettings(mode: INotificationsMockServerConfig) {
+    if (this.mockServerSettings?.mode !== mode) {
+      this.mockServerSettings = {
+        mode,
+        settings: buildMockServerNotificationSettings(mode),
+      };
+    }
+    return this.mockServerSettings.settings;
+  }
+
+  @backgroundMethod()
+  async setMockServerConfig(mode: INotificationsMockServerConfig | undefined) {
+    this.mockServerSettings = undefined;
+    await notificationsDevSettingsPersistAtom.set((v) => ({
+      ...v,
+      mockServerConfig: mode,
+    }));
+    await this.clearServerSettingsCache();
+    await notificationsAtom.set((v) => ({
+      ...v,
+      lastSettingsUpdateTime: Date.now(),
+    }));
+  }
+
   private async fetchServerNotificationSettingsWithoutToast() {
+    const mockMode = await this.getMockServerConfigMode();
+    if (mockMode) {
+      return { ...this.getMockServerSettings(mockMode) };
+    }
     const client = await this.getClient(EServiceEndpointEnum.Notification);
     const result = await client.post<
       IApiClientResponse<INotificationPushSettings>
@@ -1801,6 +1852,21 @@ export default class ServiceNotification extends ServiceBase {
   @backgroundMethod()
   @toastIfError()
   async updateServerNotificationSettings(params: INotificationPushSettings) {
+    const mockMode = await this.getMockServerConfigMode();
+    if (mockMode) {
+      const settings = applyMockServerNotificationSettingsUpdate({
+        mode: mockMode,
+        current: this.getMockServerSettings(mockMode),
+        params,
+      });
+      this.mockServerSettings = { mode: mockMode, settings };
+      await this.clearServerSettingsCache();
+      await notificationsAtom.set((v) => ({
+        ...v,
+        lastSettingsUpdateTime: Date.now(),
+      }));
+      return { ...settings };
+    }
     this.updateNotificationSettingsAbortController?.abort();
 
     this.updateNotificationSettingsAbortController = new AbortController();
