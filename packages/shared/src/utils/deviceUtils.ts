@@ -327,7 +327,11 @@ function isTouchDevice(deviceType: IDeviceType) {
 }
 
 // Keep all firmware verification capability checks centralized here.
-function isFirmwareVerifySupported(_deviceType?: IDeviceType) {
+function isFirmwareVerifySupported(deviceType?: IDeviceType) {
+  // TODO: remove temporary fallback once Classic2 genuine verification is enabled on backend.
+  if (deviceType === EDeviceType.Classic2) {
+    return false;
+  }
   return true;
 }
 

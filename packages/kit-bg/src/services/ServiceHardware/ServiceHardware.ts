@@ -3016,7 +3016,9 @@ class ServiceHardware extends ServiceBase {
       : (connectProtocol ??
         protocolAwareDevice.connectProtocol ??
         protocolAwareDevice.state?.protocol ??
-        (await this.getKnownDeviceProtocol(compatibleConnectId)));
+        (await this.getKnownDeviceProtocol(compatibleConnectId)) ??
+        // TODO: remove temporary fallback once Classic2 BLE protocol hint is always propagated from transport.
+        (device.deviceType === EDeviceType.Classic2 ? 'V2' : undefined));
 
     const knownFeatures = (device as KnownDevice).features;
     if (
