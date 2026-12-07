@@ -13,7 +13,6 @@ import {
 } from '@onekeyhq/components';
 import { TabBar, TabBarItem } from '@onekeyhq/components/src/composite/TabBar';
 import type { IAppPagerTabBarProps } from '@onekeyhq/kit/src/components/AppPager/types';
-import { useTabContainerWidth } from '@onekeyhq/kit/src/hooks/useTabContainerWidth';
 import { isHoldersTabSupported } from '@onekeyhq/shared/src/consts/marketConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -33,19 +32,16 @@ import { useStockFinancialLabels } from '../../StockFinancials/stockFinancialLab
 import { useStockFinancials } from '../../StockFinancials/useStockFinancials';
 import { TokenLiquidityPools } from '../../TokenLiquidityPools';
 import { Holders } from '../components/Holders';
+import { HoldersLayoutProvider } from '../components/Holders/HoldersLayoutContext';
 import { Portfolio } from '../components/Portfolio';
 import {
   TransactionsHistory,
   TransactionsSkeleton,
 } from '../components/TransactionsHistory';
 import { useBottomTabAnalytics } from '../hooks/useBottomTabAnalytics';
-import { useNetworkAccountAddress } from '../hooks/useNetworkAccountAddress';
 
 import { MarketDetailPager } from './MarketDetailPager';
-import {
-  MarketDetailHeaderGesture,
-  MarketDetailScrollView,
-} from './MarketDetailScroll';
+import { MarketDetailScrollView } from './MarketDetailScrollView';
 import {
   MobileStockFinancialsPanel,
   MobileStockOverviewPanel,
@@ -57,7 +53,7 @@ import { StickyHeader } from './StickyHeader';
 import type { IMarketMobileDetailKind } from '../../../utils/marketMobileDetailKind';
 
 function getStickyHeaderHeight(tabKey: string) {
-  // Reserve the destination's column header before iOS displays its list.
+  // Reserve the destination's column header before the native pager displays its list.
   return tabKey === 'transactions' ||
     tabKey === 'portfolio' ||
     tabKey === 'holders'
@@ -69,11 +65,13 @@ function MobileInformationTabsHeader({
   holdersTabLabel,
   holdersTabName,
   detailKind,
+  showTrendingOverview,
   ...props
 }: IAppPagerTabBarProps & {
   holdersTabLabel: string;
   holdersTabName: string;
   detailKind: IMarketMobileDetailKind;
+  showTrendingOverview: boolean;
 }) {
   const { focusedTab, onTabPress } = props;
 
@@ -102,25 +100,23 @@ function MobileInformationTabsHeader({
   );
 
   return (
-    <MarketDetailHeaderGesture panActiveOffsetY={[-4, 4]} scrollScale={1}>
-      <YStack
-        bg="$bgApp"
-        pointerEvents="box-none"
-        {...(!platformEnv.isNative
-          ? { position: 'sticky', top: 0, zIndex: 10 }
-          : undefined)}
-      >
-        <TabBar
-          {...props}
-          scrollable
-          keepFocusedTabVisible
-          textSize="$bodyLgMedium"
-          onTabPress={handleTabPress}
-          renderItem={renderTabBarItem}
-        />
-        <StickyHeader detailKind={detailKind} />
-      </YStack>
-    </MarketDetailHeaderGesture>
+    <YStack
+      bg="$bgApp"
+      pointerEvents="box-none"
+      {...(!platformEnv.isNative
+        ? { position: 'sticky', top: 0, zIndex: 10 }
+        : undefined)}
+    >
+      <TabBar
+        {...props}
+        scrollable={showTrendingOverview}
+        keepFocusedTabVisible={showTrendingOverview}
+        textSize={showTrendingOverview ? '$bodyLgMedium' : '$bodyMdMedium'}
+        onTabPress={handleTabPress}
+        renderItem={renderTabBarItem}
+      />
+      <StickyHeader detailKind={detailKind} />
+    </YStack>
   );
 }
 
@@ -146,12 +142,11 @@ function PendingInformationTabs() {
 }
 
 export function MobileInformationTabs({
-  containerWidth,
   initialHeaderHeight,
   renderHeader,
   pendingHeader,
-  onScrollEnd,
   portfolioData,
+  accountAddress,
   hasPortfolioAccount,
   isRefreshing,
   isPortfolioPending,
@@ -160,16 +155,16 @@ export function MobileInformationTabs({
   scrollEnabled = true,
   freezeContent = false,
   detailKind = 'trending',
+  showTrendingOverview = true,
   marketAssetDetail,
   isMarketAssetDetailLoading,
 }: {
-  containerWidth?: number;
   initialHeaderHeight?: number;
   renderHeader: () => ReactElement | null;
   // Shown in place of the tabs until the token's network is known.
   pendingHeader?: ReactNode;
-  onScrollEnd: () => void;
   portfolioData: IMarketAccountPortfolioItem[];
+  accountAddress?: string;
   hasPortfolioAccount?: boolean;
   isRefreshing?: boolean;
   // The first holdings result for this token is not back yet.
@@ -179,6 +174,7 @@ export function MobileInformationTabs({
   scrollEnabled?: boolean;
   freezeContent?: boolean;
   detailKind?: IMarketMobileDetailKind;
+  showTrendingOverview?: boolean;
   marketAssetDetail?: IMarketAssetDetailData;
   isMarketAssetDetailLoading?: boolean;
 }) {
@@ -191,7 +187,6 @@ export function MobileInformationTabs({
   );
   const financialLabels = useStockFinancialLabels();
   const hideFinancials = shouldHideStockFinancials(financials, financialLabels);
-  const { accountAddress } = useNetworkAccountAddress(networkId);
 
   const holdersTabName = intl.formatMessage({
     id: ETranslations.dexmarket_holders,
@@ -209,9 +204,6 @@ export function MobileInformationTabs({
   }, [holdersTabName, tokenDetail?.holders]);
 
   const isBTCNetwork = networkUtils.isBTCNetwork(networkId);
-  const tabContainerWidth = useTabContainerWidth();
-  const resolvedContainerWidth =
-    containerWidth ?? (tabContainerWidth as number);
 
   const tabs = useMemo(() => {
     const overviewName = intl.formatMessage({
@@ -291,11 +283,13 @@ export function MobileInformationTabs({
     const shouldShowLiquidityPoolsTab = !isNative && !isStockToken;
 
     return [
-      <Tab key="overview" name={overviewName}>
-        <DelayedFreeze freeze={freezeContent}>
-          <MobileTrendingOverviewPanel scrollEnabled={scrollEnabled} />
-        </DelayedFreeze>
-      </Tab>,
+      showTrendingOverview && (
+        <Tab key="overview" name={overviewName}>
+          <DelayedFreeze freeze={freezeContent}>
+            <MobileTrendingOverviewPanel scrollEnabled={scrollEnabled} />
+          </DelayedFreeze>
+        </Tab>
+      ),
       shouldShowTransactionsTab && (
         <Tab
           key="transactions"
@@ -307,7 +301,6 @@ export function MobileInformationTabs({
             <TransactionsHistory
               tokenAddress={tokenAddress}
               networkId={networkId}
-              onScrollEnd={onScrollEnd}
               scrollEnabled={scrollEnabled}
             />
           </DelayedFreeze>
@@ -350,7 +343,6 @@ export function MobileInformationTabs({
     intl,
     tokenAddress,
     networkId,
-    onScrollEnd,
     holdersTabName,
     accountAddress,
     portfolioData,
@@ -365,6 +357,7 @@ export function MobileInformationTabs({
     scrollEnabled,
     freezeContent,
     detailKind,
+    showTrendingOverview,
     marketAssetDetail,
     isMarketAssetDetailLoading,
     stockId,
@@ -393,12 +386,13 @@ export function MobileInformationTabs({
         holdersTabName={holdersTabName}
         holdersTabLabel={holdersTabLabel}
         detailKind={detailKind}
+        showTrendingOverview={showTrendingOverview}
       />
     ),
-    [detailKind, holdersTabLabel, holdersTabName],
+    [detailKind, holdersTabLabel, holdersTabName, showTrendingOverview],
   );
 
-  // Reset native header and page offsets when switching tokens. Stock network
+  // Reset pager offsets when switching tokens. Stock network
   // hydration and financial tab availability must not remount the chart.
   const tokenKey =
     detailKind === 'stock'
@@ -406,9 +400,7 @@ export function MobileInformationTabs({
       : `${networkId}:${tokenAddress}:${isNative ? 'native' : 'token'}`;
   const tabsKey = useMemo(
     () =>
-      detailKind === 'stock'
-        ? tokenKey
-        : `${platformEnv.isNative ? `${tokenKey}:` : ''}${tabKeys.join('-')}`,
+      detailKind === 'stock' ? tokenKey : `${tokenKey}:${tabKeys.join('-')}`,
     [detailKind, tabKeys, tokenKey],
   );
 
@@ -427,25 +419,26 @@ export function MobileInformationTabs({
     preferPosition ? 'portfolio' : 'overview',
   );
   return (
-    <MarketDetailPager
-      key={tabsKey}
-      initialHeaderHeight={initialHeaderHeight}
-      initialStickyHeaderHeight={
-        initialHeaderHeight === undefined ? undefined : initialStickyHeight
-      }
-      getStickyHeaderHeight={
-        platformEnv.isNativeIOS ? getStickyHeaderHeight : undefined
-      }
-      width={platformEnv.isNative ? resolvedContainerWidth : undefined}
-      scrollEnabled={scrollEnabled}
-      renderHeader={renderHeader}
-      renderTabBar={renderTabBar}
-      // Opens on My position when that was the last tab picked on any detail
-      // page; read once when the tabs mount.
-      initialTabName={preferPosition ? positionTabName : undefined}
-      onTabChange={handleTabChange}
-    >
-      {tabs}
-    </MarketDetailPager>
+    <HoldersLayoutProvider>
+      <MarketDetailPager
+        key={tabsKey}
+        initialHeaderHeight={initialHeaderHeight}
+        initialStickyHeaderHeight={
+          initialHeaderHeight === undefined ? undefined : initialStickyHeight
+        }
+        getStickyHeaderHeight={
+          platformEnv.isNative ? getStickyHeaderHeight : undefined
+        }
+        scrollEnabled={scrollEnabled}
+        renderHeader={renderHeader}
+        renderTabBar={renderTabBar}
+        // Opens on My position when that was the last tab picked on any detail
+        // page; read once when the tabs mount.
+        initialTabName={preferPosition ? positionTabName : undefined}
+        onTabChange={handleTabChange}
+      >
+        {tabs}
+      </MarketDetailPager>
+    </HoldersLayoutProvider>
   );
 }

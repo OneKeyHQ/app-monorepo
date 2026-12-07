@@ -604,7 +604,7 @@ export function AmountInput({
         p="$1"
         borderRadius={6}
         {...(balanceHelperProps?.onPress && {
-          cursor: 'pointer',
+          cursor: platformEnv.isNativeAndroid ? undefined : 'pointer',
           hoverStyle: {
             bg: '$bgHover',
           },
