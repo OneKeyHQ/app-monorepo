@@ -177,6 +177,16 @@ test('CipherKeyValue diagnostics require developer mode before accessing hardwar
   ).rejects.toThrow('Developer mode is required.');
 });
 
+test('EIP-712 diagnostics require developer mode before accessing hardware', async () => {
+  mockSettings = { enabled: false, settings: {} };
+  await expect(
+    createService().testHardwareEip712({
+      connectId: 'test-device',
+      preset: 'pro_oversized_string_v4',
+    }),
+  ).rejects.toThrow('Developer mode is required.');
+});
+
 describe('OneKey ID environment switching', () => {
   beforeEach(() => {
     jest.useFakeTimers();
