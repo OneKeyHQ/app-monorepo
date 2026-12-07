@@ -6318,7 +6318,7 @@
   "subsidy_daily_claim__title": "毎日の受け取り",
   "subsidy_daily_limit__desc": "各アドレスにつき 1 日 1 回まで",
   "subsidy_daily_per_address__desc": "アドレスごとに毎日受取可能",
-  "subsidy_daily_reset__desc": "各アドレスにつき 1 日 1 回受け取れます。受取資格は毎日 00:00（GMT+8）にリセットされます。",
+  "subsidy_daily_reset__desc": "各アドレスにつき 1 日 1 回受け取れます。受取資格は毎日 00:00（UTC+8）にリセットされます。",
   "subsidy_eligible_operations__desc": "対応ネットワークでの一部の送金とスワップ",
   "subsidy_eligible_transfers__desc": "対象の送金・スワップに適用",
   "subsidy_energy_count__title": "エネルギー受取回数",
