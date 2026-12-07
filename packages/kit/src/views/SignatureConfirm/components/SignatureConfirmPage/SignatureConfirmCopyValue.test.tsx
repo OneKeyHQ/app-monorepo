@@ -126,6 +126,23 @@ describe('SignatureConfirmCopyValue', () => {
     expect(mockCopyText).toHaveBeenCalledTimes(1);
   });
 
+  it('opens the value large instead of copying it when it zooms', () => {
+    const onZoom = jest.fn<void, [HTMLElement | null]>();
+    render(
+      <SignatureConfirmCopyValue
+        label="To"
+        text={ADDRESS}
+        copyLabel="Copy address"
+        onZoom={onZoom}
+      >
+        {ADDRESS}
+      </SignatureConfirmCopyValue>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: `To: ${ADDRESS}` }));
+    expect(onZoom).toHaveBeenCalledTimes(1);
+    expect(mockCopyText).not.toHaveBeenCalled();
+  });
+
   it('has no explorer mark for what no explorer shows', () => {
     show();
     expect(screen.getAllByRole('button')).toHaveLength(1);

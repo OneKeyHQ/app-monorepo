@@ -112,6 +112,36 @@ function HintedPress({
   );
 }
 
+// Pressed in place to open the value large. On the web, the press hands over the element pressed, for what opens to stand
+// by it.
+function ZoomPress({
+  name,
+  onZoom,
+  children,
+  ...boxProps
+}: IBoxProps & {
+  // What a screen reader calls it.
+  name: string;
+  onZoom: (anchor: HTMLElement | null) => void;
+}) {
+  const ref = useRef<HTMLElement | null>(null);
+  const setRef = useCallback((node: unknown) => {
+    ref.current = platformEnv.isNative ? null : (node as HTMLElement | null);
+  }, []);
+  const press = useCallback(() => onZoom(ref.current), [onZoom]);
+  return (
+    <YStack
+      ref={setRef}
+      {...PRESS_BOX}
+      {...getSignatureConfirmPressProps(press)}
+      aria-label={name}
+      {...boxProps}
+    >
+      {children}
+    </YStack>
+  );
+}
+
 // A value that is pressed to copy it: an address, a hash, a memo. One an explorer can show ends in ↗, which opens it
 // there; the two are pressed apart. What is under the value (its tags, whose account it is) is neither.
 export function SignatureConfirmCopyValue({
@@ -124,6 +154,7 @@ export function SignatureConfirmCopyValue({
   note,
   noteGap = '$1',
   children,
+  onZoom,
 }: {
   // What the value is.
   label: string;
@@ -136,6 +167,8 @@ export function SignatureConfirmCopyValue({
   note?: ReactNode;
   noteGap?: IBoxProps['gap'];
   children: ReactNode;
+  // Pressed, the value opens large instead of copying (an address, where its Copy is).
+  onZoom?: (anchor: HTMLElement | null) => void;
 }) {
   const intl = useIntl();
   const valueAlign = useSignatureConfirmValueAlign();
@@ -164,7 +197,16 @@ export function SignatureConfirmCopyValue({
   const openLabel = intl.formatMessage({
     id: ETranslations.global_view_in_blockchain_explorer,
   });
-  const value = (
+  const value = onZoom ? (
+    <ZoomPress
+      name={`${label}: ${text}`}
+      onZoom={onZoom}
+      hitSlop={VALUE_HIT_SLOP}
+      flexShrink={1}
+    >
+      {children}
+    </ZoomPress>
+  ) : (
     <HintedPress
       hint={copyLabel}
       name={`${copyLabel}: ${text}`}

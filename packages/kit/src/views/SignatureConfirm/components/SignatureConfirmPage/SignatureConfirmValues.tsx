@@ -31,10 +31,10 @@ const ADDRESS_LINE_MAX = 22;
 // In the desktop modal, a row has room for 48 characters: an address reads on one line, and only a longer one (a
 // taproot address) breaks, into even lines.
 const ADDRESS_LINE_MAX_WIDE = 48;
-const ADDRESS_TAIL = 6;
+export const ADDRESS_TAIL = 6;
 
 // The ends of an address people compare, which the page darkens: past an 0x, six characters each.
-function getAddressHead(address: string) {
+export function getAddressHead(address: string) {
   return address.startsWith('0x') ? 8 : 6;
 }
 

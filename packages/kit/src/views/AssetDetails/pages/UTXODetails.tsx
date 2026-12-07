@@ -39,7 +39,7 @@ import {
   resolvePrivacyChainEndpointDisplay,
   toPrivacyChainLocalWalletDisplay,
 } from '../../../utils/privacyChainEndpointLabel';
-import { SignatureConfirmCopyValue } from '../../SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmCopyValue';
+import { SignatureConfirmAddressValue } from '../../SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmAddressZoom';
 
 import type { RouteProp } from '@react-navigation/core';
 
@@ -185,18 +185,15 @@ function UTXODetails() {
       if (!isNewLayout || !utxo.address || content !== utxo.address) {
         return text;
       }
-      // With the new layout on, a tap on an address copies it, as the history detail's rows do (5b).
+      // With the new layout on, a tap on an address opens it large to copy, as the history detail's rows do (5b).
       return (
-        <SignatureConfirmCopyValue
+        <SignatureConfirmAddressValue
           label={intl.formatMessage({ id: ETranslations.global_address })}
-          text={utxo.address}
-          copyLabel={intl.formatMessage({
-            id: ETranslations.global_copy_address,
-          })}
+          address={utxo.address}
           align="left"
         >
           {text}
-        </SignatureConfirmCopyValue>
+        </SignatureConfirmAddressValue>
       );
     },
     [

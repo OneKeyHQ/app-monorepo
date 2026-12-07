@@ -48,7 +48,10 @@ import {
 } from '../SignatureConfirmComponents';
 import { cleanHeroName } from '../SignatureConfirmComponents/heroAmountFit';
 
-import { SignatureConfirmCopyValue } from './SignatureConfirmCopyValue';
+import {
+  SignatureConfirmAccountValue,
+  SignatureConfirmAddressValue,
+} from './SignatureConfirmAddressZoom';
 import {
   SignatureConfirmRow as Row,
   SignatureConfirmLabelColumn,
@@ -59,7 +62,6 @@ import {
 } from './SignatureConfirmRow';
 import {
   AddressText,
-  FromValue,
   NativeAmountValue,
   NetworkValue,
   SignatureConfirmTags,
@@ -255,7 +257,11 @@ function MessageFields({
             </SizableText>
             <YStack flex={1} minWidth={0}>
               {ADDRESS_PATTERN.test(field.value) ? (
-                <AddressText address={field.value} align="left" />
+                <SignatureConfirmAddressValue
+                  label={field.label}
+                  address={field.value}
+                  align="left"
+                />
               ) : (
                 <SizableText
                   size="$bodyMd"
@@ -350,7 +356,8 @@ function OrderPaidToNote({
   );
 }
 
-// An address is pressed to copy it. One the server says can be looked up has ↗ beside it, as today's page does.
+// An address is pressed to open it large, where it is copied. One the server says can be looked up has ↗ beside it, as
+// today's page does.
 function AddressValue({
   address,
   networkId,
@@ -358,7 +365,7 @@ function AddressValue({
   size,
   ...props
 }: Pick<
-  ComponentProps<typeof SignatureConfirmCopyValue>,
+  ComponentProps<typeof SignatureConfirmAddressValue>,
   'label' | 'align' | 'lineHeight' | 'note' | 'noteGap'
 > & {
   address: string;
@@ -366,7 +373,6 @@ function AddressValue({
   isNavigable?: boolean;
   size?: ISizableTextProps['size'];
 }) {
-  const intl = useIntl();
   const openExplorer = useCallback(() => {
     void openExplorerAddressUrl({
       networkId,
@@ -375,14 +381,13 @@ function AddressValue({
     });
   }, [address, networkId]);
   return (
-    <SignatureConfirmCopyValue
+    <SignatureConfirmAddressValue
       {...props}
-      text={address}
-      copyLabel={intl.formatMessage({ id: ETranslations.global_copy_address })}
+      address={address}
       onOpenExplorer={isNavigable ? openExplorer : undefined}
     >
       <AddressText address={address} size={size} align={props.align} />
-    </SignatureConfirmCopyValue>
+    </SignatureConfirmAddressValue>
   );
 }
 
@@ -427,6 +432,13 @@ function SignatureConfirmPageBody(props: IProps) {
   const intl = useIntl();
   const isWide = useIsConfirmWide();
   const flaggedRowRef = useConfirmFlaggedRowRef();
+  // The wallet's own address opens in the browser outside the app, as the page's other addresses do.
+  const openOwnAddressExplorer = useCallback(
+    (address: string) => {
+      void openExplorerAddressUrl({ networkId, address, openInExternal: true });
+    },
+    [networkId],
+  );
   // Show more's line answers a tap at once; its rows can stay a moment longer, while the page scrolls back before they fold.
   const [isMoreOpen, setIsMoreOpen] = useState(false);
   const [isMoreShown, setIsMoreShown] = useState(false);
@@ -863,7 +875,12 @@ function SignatureConfirmPageBody(props: IProps) {
         return (
           <YStack key={index}>
             <Row label={intl.formatMessage({ id: ETranslations.global_from })}>
-              <FromValue accountId={accountId} networkId={networkId} />
+              <SignatureConfirmAccountValue
+                accountId={accountId}
+                networkId={networkId}
+                label={intl.formatMessage({ id: ETranslations.global_from })}
+                onOpenExplorer={openOwnAddressExplorer}
+              />
             </Row>
             {renderFromNote?.()}
           </YStack>

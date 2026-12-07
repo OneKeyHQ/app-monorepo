@@ -38,6 +38,10 @@ import {
   HERO_AMOUNT_STEPS,
   readHeroAmountHeight,
 } from '@onekeyhq/kit/src/views/SignatureConfirm/components/SignatureConfirmComponents/heroAmountFit';
+import {
+  SignatureConfirmAccountValue,
+  SignatureConfirmAddressValue,
+} from '@onekeyhq/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmAddressZoom';
 import { SignatureConfirmCopyValue } from '@onekeyhq/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmCopyValue';
 import {
   SignatureConfirmLabelColumn,
@@ -46,11 +50,7 @@ import {
   SignatureConfirmValueText,
   useSignatureConfirmValueAlign,
 } from '@onekeyhq/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmRow';
-import {
-  AddressText,
-  FromValue,
-  NetworkValue,
-} from '@onekeyhq/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmValues';
+import { NetworkValue } from '@onekeyhq/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmValues';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EDecodedTxDirection } from '@onekeyhq/shared/types/tx';
@@ -107,16 +107,16 @@ export type IHistoryDetailsStatus = {
   badge?: string;
 };
 
-// A row naming one side of a transaction when there are several: an address, which a tap copies (and ↗ shows in the
-// explorer when this network's knows it), or a name such as a privacy chain's pool, with nothing to copy.
+// A row naming one side of a transaction when there are several: an address, which a tap opens large to copy (and ↗
+// shows in the explorer when this network's knows it), or a name such as a privacy chain's pool, with nothing to copy.
 export type IHistoryDetailsEndpoint = {
   label: string;
   testID?: string;
   description?: ReactNode;
 } & ({ address: string; hasExplorer?: boolean } | { text: string });
 
-// A row whose value is an address, a hash or a chain's detail (a tag, a preimage): a tap on it copies it, and ↗ beside it
-// shows it in the explorer (S8.1).
+// A row whose value is a hash or a chain's detail (a tag, a preimage): a tap on it copies it, and ↗ beside it shows it in
+// the explorer (S8.1).
 function CopyRow({
   label,
   text,
@@ -156,6 +156,31 @@ function CopyRow({
   );
 }
 
+// A row whose value is an address: a tap opens it large, where it is copied, and ↗ beside it shows it in the explorer.
+function AddressRow({
+  label,
+  address,
+  onOpenExplorer,
+  description,
+}: {
+  label: string;
+  address: string;
+  onOpenExplorer?: () => void;
+  // Under the address, such as whose it is.
+  description?: ReactNode;
+}) {
+  return (
+    <SignatureConfirmRow label={label} alignTop isValueWhole>
+      <SignatureConfirmAddressValue
+        label={label}
+        address={address}
+        onOpenExplorer={onOpenExplorer}
+        note={description}
+      />
+    </SignatureConfirmRow>
+  );
+}
+
 function EndpointRow({
   endpoint,
   onOpenAddressExplorer,
@@ -163,7 +188,6 @@ function EndpointRow({
   endpoint: IHistoryDetailsEndpoint;
   onOpenAddressExplorer?: (address: string) => void;
 }) {
-  const intl = useIntl();
   const valueAlign = useSignatureConfirmValueAlign();
   if ('text' in endpoint) {
     return (
@@ -180,22 +204,16 @@ function EndpointRow({
   const { address } = endpoint;
   return (
     <YStack testID={endpoint.testID}>
-      <CopyRow
-        alignTop
+      <AddressRow
         label={endpoint.label}
-        text={address}
-        copyLabel={intl.formatMessage({
-          id: ETranslations.global_copy_address,
-        })}
+        address={address}
         onOpenExplorer={
           endpoint.hasExplorer && onOpenAddressExplorer
             ? () => onOpenAddressExplorer(address)
             : undefined
         }
         description={endpoint.description}
-      >
-        <AddressText address={address} />
-      </CopyRow>
+      />
     </YStack>
   );
 }
@@ -463,21 +481,15 @@ function NotificationReceiverRow({
     return null;
   }
   return (
-    <CopyRow
-      alignTop
+    <AddressRow
       label={intl.formatMessage({
         id: ETranslations.history_notification_receiver_label,
       })}
-      text={address}
-      copyLabel={intl.formatMessage({
-        id: ETranslations.global_copy_address,
-      })}
+      address={address}
       onOpenExplorer={
         onOpenExplorer ? () => onOpenExplorer(address) : undefined
       }
-    >
-      <AddressText address={address} />
-    </CopyRow>
+    />
   );
 }
 
@@ -574,7 +586,12 @@ function HistoryDetailsContent({
         ))
       ) : (
         <SignatureConfirmRow label={ownLabel}>
-          <FromValue accountId={accountId} networkId={networkId} />
+          <SignatureConfirmAccountValue
+            accountId={accountId}
+            networkId={networkId}
+            label={ownLabel}
+            onOpenExplorer={onOpenAddressExplorer}
+          />
         </SignatureConfirmRow>
       )}
       {moreRows.map((row) => (
@@ -661,22 +678,16 @@ function HistoryDetailsContent({
           />
         ))}
         {!endpoints && counterparty ? (
-          <CopyRow
-            alignTop
+          <AddressRow
             label={counterparty.label}
-            text={counterparty.address}
-            copyLabel={intl.formatMessage({
-              id: ETranslations.global_copy_address,
-            })}
+            address={counterparty.address}
             onOpenExplorer={
               onOpenAddressExplorer
                 ? () => onOpenAddressExplorer(counterparty.address)
                 : undefined
             }
             description={counterparty.description}
-          >
-            <AddressText address={counterparty.address} />
-          </CopyRow>
+          />
         ) : null}
         {notificationAccountId ? (
           <NotificationReceiverRow
