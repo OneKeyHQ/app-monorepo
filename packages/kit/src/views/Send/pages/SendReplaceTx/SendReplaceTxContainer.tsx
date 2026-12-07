@@ -234,7 +234,7 @@ function SendReplaceTxContainer() {
   // the tags, which land a moment after the page (D4).
   const { result: recipientTags } = usePromiseResult(
     async () => {
-      const { encodedTx } = historyTx.decodedTx;
+      const encodedTx = historyTx.decodedTx.encodedTx;
       if (!isNewLayout || isCancel || !replaceTransfer?.to || !encodedTx) {
         return [];
       }

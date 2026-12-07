@@ -250,6 +250,7 @@ export function SignGuardPush({
       <Animated.View
         style={[isOpen ? getGoingLayer(pageShift) : null, pageStyle]}
         onLayout={handlePageLayout}
+        collapsable={platformEnv.isNativeAndroid ? false : undefined}
         pointerEvents={isOpen ? 'none' : 'auto'}
         aria-hidden={isOpen}
         importantForAccessibility={isOpen ? 'no-hide-descendants' : 'auto'}
@@ -261,6 +262,7 @@ export function SignGuardPush({
       {hasDetails ? (
         <Animated.View
           style={[isOpen ? null : getGoingLayer(detailsRest), detailsStyle]}
+          collapsable={platformEnv.isNativeAndroid ? false : undefined}
           pointerEvents={isOpen ? 'auto' : 'none'}
           aria-hidden={!isOpen}
         >
@@ -390,6 +392,7 @@ export function SignGuardNextRequest({
   return (
     <Animated.View
       onLayout={handleLayout}
+      collapsable={platformEnv.isNativeAndroid ? false : undefined}
       pointerEvents={leaving ? 'none' : 'auto'}
       style={[
         style,
@@ -620,6 +623,7 @@ function HeaderButtonLayer({
   return (
     <Animated.View
       ref={ref}
+      collapsable={platformEnv.isNativeAndroid ? false : undefined}
       pointerEvents={isShown ? 'auto' : 'none'}
       aria-hidden={!isShown}
       importantForAccessibility={isShown ? 'auto' : 'no-hide-descendants'}
@@ -741,6 +745,7 @@ function PushFooterSlot({
             }
       }
       style={[layout, style]}
+      collapsable={platformEnv.isNativeAndroid ? false : undefined}
       pointerEvents={role === 'shown' ? 'auto' : 'none'}
       aria-hidden={role !== 'shown'}
       importantForAccessibility={
