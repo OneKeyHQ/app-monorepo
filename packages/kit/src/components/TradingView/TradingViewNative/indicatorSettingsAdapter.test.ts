@@ -25,6 +25,7 @@ import {
   getTradingViewNativeMainIndicatorSettings,
   getTradingViewNativeSubIndicatorInstances,
   getTradingViewNativeSubIndicatorPaneCounts,
+  getTradingViewNativeSubIndicatorPaneLabels,
   normalizeTradingViewNativeIndicatorSettings,
   reconcileTradingViewNativeIndicatorActiveState,
   updateTradingViewNativeIndicatorActiveState,
@@ -973,6 +974,22 @@ describe('indicatorSettingsAdapter sub-indicator instances', () => {
         ),
       ),
     ).toBeUndefined();
+  });
+
+  it('names each pane as the indicator settings list it', () => {
+    expect(
+      getTradingViewNativeSubIndicatorPaneLabels(twoMacdSettings),
+    ).toMatchObject({ MACD: 'MACD', 'MACD#2': 'MACD 2', RSI: 'RSI' });
+    // The number is the entry's place in the list, whether the entries
+    // before it are shown or not, and whatever its instance id.
+    expect(
+      getTradingViewNativeSubIndicatorPaneLabels(
+        settingsWith([
+          storedMacd({ active: false }),
+          storedMacd({ instanceId: 'MACD#3' }),
+        ]),
+      ),
+    ).toMatchObject({ MACD: 'MACD', 'MACD#3': 'MACD 2' });
   });
 
   it('counts every pane against the limit on new activations', () => {

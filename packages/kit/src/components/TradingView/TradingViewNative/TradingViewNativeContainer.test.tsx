@@ -538,6 +538,11 @@ const mockExportController = {
   namespace: 'perps',
   getSourceLabel: () => Promise.resolve('BTC'),
 } as unknown as ITradingViewNativeLayoutsController;
+// The same for a Market chart, whose layouts are a namespace of their own.
+const mockMarketExportController: ITradingViewNativeLayoutsController = {
+  ...mockExportController,
+  namespace: 'market',
+};
 
 describe('TradingViewNativeContainer', () => {
   beforeEach(() => {
@@ -2106,6 +2111,63 @@ describe('TradingViewNativeContainer', () => {
       expect(
         dialogOptions.value.indicators.find(({ id }) => id === 'MACD#2'),
       ).toMatchObject({ instanceOf: 'MACD' });
+    });
+
+    it('exports the data of each pane under its own column names', async () => {
+      // Enough candles for both MACDs to have values.
+      mockPoints = Array.from({ length: 60 }, (_, index) => {
+        const close = 100 + index + Math.sin(index / 3) * 10;
+        return {
+          c: close,
+          h: close + 1,
+          l: close - 1,
+          o: close,
+          t: 1000 + index * 3600,
+          v: 10,
+        };
+      });
+      render(
+        <TradingViewNativeLayoutsContext.Provider
+          value={mockMarketExportController}
+        >
+          <TradingViewNativeContainer
+            source={marketSource}
+            nativeControlsLayoutMode="desktop"
+          />
+        </TradingViewNativeLayoutsContext.Provider>,
+      );
+      const layoutsControl = (
+        mockTradingViewNativeChartControlsContainer.mock.calls.at(-1)?.[0] as {
+          layoutsControl?: ReactElement<{ onExportChartData: () => void }>;
+        }
+      ).layoutsControl;
+      await act(async () => {
+        layoutsControl?.props.onExportChartData();
+      });
+      await waitFor(() =>
+        expect(mockSaveChartDataCsv).toHaveBeenCalledTimes(1),
+      );
+
+      const [header, ...rows] = (mockSaveChartDataCsv.mock.calls[0]?.[0] ?? '')
+        .split('\n')
+        .map((row) => row.split(','));
+      // The second pane goes by the name the indicator settings give it.
+      expect(header.slice(6)).toEqual([
+        'MACD DIF',
+        'MACD DEA',
+        'MACD',
+        'MACD 2 DIF',
+        'MACD 2 DEA',
+        'MACD 2',
+      ]);
+      // Read by column name, both panes keep their own values: the fast
+      // period is 12 in one and 5 in the other.
+      const lastRow = Object.fromEntries(
+        header.map((name, index) => [name, Number(rows.at(-1)?.[index])]),
+      );
+      expect(Number.isFinite(lastRow['MACD DIF'])).toBe(true);
+      expect(Number.isFinite(lastRow['MACD 2 DIF'])).toBe(true);
+      expect(lastRow['MACD 2 DIF']).not.toBe(lastRow['MACD DIF']);
     });
 
     it('counts panes saved in a desktop layout against a mobile limit', () => {

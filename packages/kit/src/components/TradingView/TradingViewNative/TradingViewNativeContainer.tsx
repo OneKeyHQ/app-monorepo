@@ -87,6 +87,7 @@ import {
   getTradingViewNativeMainIndicatorSettings,
   getTradingViewNativeSubIndicatorInstances,
   getTradingViewNativeSubIndicatorPaneCounts,
+  getTradingViewNativeSubIndicatorPaneLabels,
   normalizeTradingViewNativeIndicatorSettings,
   reconcileTradingViewNativeIndicatorActiveState,
   updateTradingViewNativeIndicatorActiveState,
@@ -1615,6 +1616,7 @@ const TradingViewNativeContent = memo(
       getSourceLabel: layoutsController?.getSourceLabel,
       interval: '',
       source,
+      subIndicatorSettings: subIndicatorSettingsSnapshot,
     });
     exportContextRef.current = {
       getSourceLabel: layoutsController?.getSourceLabel,
@@ -1624,6 +1626,7 @@ const TradingViewNativeContent = memo(
           (option) => option.value === displayedInterval.value,
         )?.label ?? displayedInterval.value,
       source,
+      subIndicatorSettings: subIndicatorSettingsSnapshot,
     };
     const handleExportChartData = useCallback(() => {
       void (async () => {
@@ -1633,7 +1636,13 @@ const TradingViewNativeContent = memo(
           getTradingViewNativeChartDataFileName,
           saveTradingViewNativeChartDataCsv,
         } = await import('./layouts/chartDataExport');
-        const csv = buildTradingViewNativeChartDataCsv(chartDataRef.current);
+        const csv = buildTradingViewNativeChartDataCsv({
+          ...chartDataRef.current,
+          // Worked out at the press: only an export needs the panes' names.
+          subIndicatorPaneLabels: getTradingViewNativeSubIndicatorPaneLabels(
+            exportContextRef.current.subIndicatorSettings,
+          ),
+        });
         if (!csv) {
           Toast.error({
             title: intl.formatMessage({ id: ETranslations.global_no_data }),

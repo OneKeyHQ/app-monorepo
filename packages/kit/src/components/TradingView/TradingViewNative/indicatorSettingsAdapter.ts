@@ -1,4 +1,4 @@
-// cspell:ignore VWAP VWMA
+// cspell:ignore MACD VWAP VWMA
 import { colord } from 'colord';
 
 import {
@@ -19,6 +19,7 @@ import {
   type ITradingViewIndicatorSettingsValue,
   TRADING_VIEW_SETTINGS_SCHEMA_VERSION,
 } from '../TradingViewChartControls/chartSettings';
+import { getTradingViewIndicatorInstanceLabel } from '../TradingViewChartControls/chartSettings/TradingViewIndicatorInstances';
 
 import {
   TRADING_VIEW_NATIVE_INDICATORS,
@@ -1423,6 +1424,24 @@ export function getTradingViewNativeSubIndicatorPaneCounts(
     }
   }
   return hasRepeatedIndicator ? paneCounts : undefined;
+}
+
+/**
+ * What the indicator settings call each sub-indicator pane, by instance id:
+ * `MACD` for an indicator's first pane, `MACD 2` for the one added after it.
+ */
+export function getTradingViewNativeSubIndicatorPaneLabels(
+  settings: ITradingViewNativeIndicatorSettings,
+): Readonly<Record<string, string>> {
+  const { indicators } = getTradingViewNativeIndicatorSettingsValue(settings);
+  return Object.fromEntries(
+    indicators
+      .filter((indicator) => indicator.scope === 'sub')
+      .map((indicator) => [
+        indicator.id,
+        getTradingViewIndicatorInstanceLabel(indicators, indicator),
+      ]),
+  );
 }
 
 export function getTradingViewNativeMainIndicatorSettings(
