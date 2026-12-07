@@ -3,6 +3,7 @@ import {
   backgroundMethod,
 } from '@onekeyhq/shared/src/background/backgroundDecorators';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
+import { isHex64TokenContractOnNetwork } from '@onekeyhq/shared/src/utils/tokenSelectorCrossNetworkUtils';
 import {
   ECustomTokenStatus,
   type IAccountToken,
@@ -10,10 +11,7 @@ import {
 } from '@onekeyhq/shared/types/token';
 
 import { type IDBCloudSyncItem } from '../dbs/local/types';
-import {
-  isHex64TokenContractOnNetwork,
-  isWalletSecretSearchInput,
-} from '../utils/walletSecretSearchUtils';
+import { isWalletSecretSearchInput } from '../utils/walletSecretSearchUtils';
 import { vaultFactory } from '../vaults/factory';
 
 import ServiceBase from './ServiceBase';

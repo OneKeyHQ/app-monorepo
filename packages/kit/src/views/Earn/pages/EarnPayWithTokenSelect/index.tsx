@@ -47,11 +47,13 @@ import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { convertFiat } from '@onekeyhq/kit/src/utils/fiatConvert';
 import useConfigurableChainSelector from '@onekeyhq/kit/src/views/ChainSelector/hooks/useChainSelector';
 import SwapPopularTokenGroup from '@onekeyhq/kit/src/views/Swap/components/SwapPopularTokenGroup';
+import { SwapTokenContractLookupSuggestions } from '@onekeyhq/kit/src/views/Swap/components/SwapTokenContractLookupSuggestions';
 import { SwapTokenSelectorDesktop } from '@onekeyhq/kit/src/views/Swap/components/SwapTokenSelectorDesktop';
 import {
   buildSwapTokenSelectorAssetNetworks,
   getSwapTokenSelectorTokenKey,
 } from '@onekeyhq/kit/src/views/Swap/components/SwapTokenSelectorDesktop/SwapTokenSelectorDesktop.utils';
+import { useSwapTokenContractLookup } from '@onekeyhq/kit/src/views/Swap/hooks/useSwapTokenContractLookup';
 import { useSwapTokenRiskCheck } from '@onekeyhq/kit/src/views/Swap/hooks/useSwapTokenRiskCheck';
 import { buildServerAuthoritativeSearchResults } from '@onekeyhq/kit/src/views/Swap/hooks/useSwapTokens.utils';
 import {
@@ -77,6 +79,7 @@ import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
 import { swapPopularTokens } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
+import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
 import type {
   ISwapNetwork,
   ISwapToken,
@@ -693,6 +696,73 @@ function EarnPayWithTokenSelectPage() {
         ? heldDeFiResult.tokens
         : payWithPickerHeldDeFiLists.get(heldDeFiKey);
   }
+  // Search text that is 32-byte hex may be a private key and is not searched.
+  // On one network the picker matches it against the tokens it already has
+  // there, and looks it up by contract only when asked. All Networks lists
+  // the wallet's own tokens, which the filter above already matches.
+  const fullList =
+    request && !isAllNetworksView
+      ? payWithPickerTokenLists.get(
+          buildPayWithPickerRequestKey({ ...request, keyword: '' }),
+        )
+      : undefined;
+  const contractKnownTokenSources = useMemo(
+    () => [
+      heldSwapTokens.filter((token) => token.networkId === networkId),
+      heldDeFiTokens,
+      fullList,
+      swapPopularTokens[networkId],
+    ],
+    [fullList, heldDeFiTokens, heldSwapTokens, networkId],
+  );
+  const contractLookupNetworks = useMemo(
+    () =>
+      accountAddress === undefined || isAllNetworksView
+        ? []
+        : [
+            {
+              networkId,
+              name: network?.name,
+              logoURI: network?.logoURI,
+              accountAddress: accountAddress || undefined,
+              accountId: accountAddress ? accountId : undefined,
+            },
+          ],
+    [
+      accountAddress,
+      accountId,
+      isAllNetworksView,
+      network?.logoURI,
+      network?.name,
+      networkId,
+    ],
+  );
+  const isContractAnswerCurrent = useCallback(
+    async () =>
+      !externalOwner ||
+      (externalOwner.isCurrent() &&
+        (await externalOwner.verifyCurrent()) &&
+        externalOwner.isCurrent()),
+    [externalOwner],
+  );
+  const contractLookup = useSwapTokenContractLookup({
+    keywords: keyword,
+    enabled: !isAllNetworksView,
+    knownTokenSources: contractKnownTokenSources,
+    networks: contractLookupNetworks,
+    protocol: ESwapTabSwitchType.SWAP,
+    currency: currencyId,
+    isAnswerCurrent: isContractAnswerCurrent,
+  });
+  const {
+    contractAddress: lookupContractAddress,
+    suggestions: lookupSuggestions,
+    lookUp: lookUpByContract,
+  } = contractLookup;
+  const isContractKeyword = Boolean(lookupContractAddress);
+  if (isContractKeyword) {
+    listTokens = contractLookup.tokens;
+  }
   const hasAddressError = Boolean(
     externalOwner &&
     !isAllNetworksView &&
@@ -773,7 +843,8 @@ function EarnPayWithTokenSelectPage() {
     );
     return buildServerAuthoritativeSearchResults(badgedTokens, matchesByToken);
   }, [badgedTokens, fuseTokens, keyword]);
-  const listLoading = !answered || isSearchSettling || !heldDeFiTokens;
+  const listLoading =
+    !(answered || isContractKeyword) || isSearchSettling || !heldDeFiTokens;
 
   const popularTokens = useMemo(() => {
     const tokens = isAllNetworksView
@@ -791,7 +862,11 @@ function EarnPayWithTokenSelectPage() {
     () =>
       displayTokens.findIndex((item) => {
         const raw = getRawToken(item);
-        return !raw.price || new BigNumber(raw.price).isZero();
+        // A popular token matched by its contract comes from the static list,
+        // which carries no price
+        return (
+          !raw.isPopular && (!raw.price || new BigNumber(raw.price).isZero())
+        );
       }),
     [displayTokens],
   );
@@ -1246,6 +1321,21 @@ function EarnPayWithTokenSelectPage() {
     if (listLoading) {
       return <ListSkeleton />;
     }
+    if (lookupContractAddress && lookupSuggestions.length) {
+      return (
+        <SwapTokenContractLookupSuggestions
+          contractAddress={lookupContractAddress}
+          suggestions={lookupSuggestions}
+          onLookUp={(id) => void lookUpByContract(id)}
+          {...(useDesktopTokenSelector
+            ? {
+                captionProps: { size: '$bodyMdMedium' },
+                rowProps: { mx: '$4', px: '$1' },
+              }
+            : undefined)}
+        />
+      );
+    }
     return (
       <Empty
         illustration="TwoBlocks"
@@ -1263,6 +1353,10 @@ function EarnPayWithTokenSelectPage() {
     retryAccount,
     retryHeldDeFi,
     retryTokens,
+    lookUpByContract,
+    lookupContractAddress,
+    lookupSuggestions,
+    useDesktopTokenSelector,
   ]);
 
   const searchPlaceholder = intl.formatMessage({

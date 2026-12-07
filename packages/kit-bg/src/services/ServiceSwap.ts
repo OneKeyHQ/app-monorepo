@@ -107,6 +107,7 @@ import {
 } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
+import { isHex64TokenContractOnNetwork } from '@onekeyhq/shared/src/utils/tokenSelectorCrossNetworkUtils';
 import { shouldSendSwapLpTokenParam } from '@onekeyhq/shared/src/utils/tokenSelectorFilterUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import type { IServerNetwork } from '@onekeyhq/shared/types';
@@ -1686,6 +1687,68 @@ export default class ServiceSwap extends ServiceBase {
       if (!axios.isCancel(e)) console.error(e);
       return [];
     }
+  }
+
+  // The token selector's lookup by contract address, which runs only when the
+  // user asks for it. The text is sent as a contract address, never as search
+  // keywords, and only to networks where 32-byte hex is a token contract
+  // format. It is not logged.
+  @backgroundMethod()
+  async fetchSwapTokensByHex64Contract({
+    contractAddress,
+    networks,
+    protocol,
+    currency,
+  }: {
+    contractAddress: string;
+    networks: {
+      networkId: string;
+      accountAddress?: string;
+      accountId?: string;
+    }[];
+    protocol?: string;
+    currency?: string;
+  }): Promise<ISwapToken[]> {
+    // The Swap service knows these contracts in lower case.
+    const address = contractAddress.trim().toLowerCase();
+    const lookups = networks.filter(({ networkId }) =>
+      isHex64TokenContractOnNetwork({ networkId, contractAddress: address }),
+    );
+    if (!lookups.length) {
+      return [];
+    }
+    const requestCurrency =
+      currency ??
+      (await settingsPersistAtom.get())?.currencyInfo?.id ??
+      USD_CURRENCY_ID;
+    const answers = await Promise.allSettled(
+      lookups.map(({ networkId, accountAddress, accountId }) =>
+        this.fetchSwapTokenDetails({
+          networkId,
+          contractAddress: address,
+          accountAddress,
+          accountNetworkId: accountAddress ? networkId : undefined,
+          accountId,
+          currency: requestCurrency,
+          protocol: getProtocolOfExchangeFromSwapTab(protocol),
+          throwOnError: true,
+        }),
+      ),
+    );
+    if (answers.every((answer) => answer.status === 'rejected')) {
+      // Not the request's own error: it can carry the request's URL.
+      throw new OneKeyLocalError('Token lookup by contract address failed');
+    }
+    return normalizeSwapTokenListCurrency({
+      tokens: answers
+        .flatMap((answer) =>
+          answer.status === 'fulfilled' ? (answer.value ?? []) : [],
+        )
+        // For a contract it does not know, the service answers an account's
+        // request with the balance alone: no symbol, no decimals, no token.
+        .filter((token) => token.symbol && Number.isFinite(token.decimals)),
+      currency: requestCurrency,
+    });
   }
 
   @backgroundMethod()

@@ -143,6 +143,7 @@ const TRAVEL_MODE_ALLOWED_METHODS: Readonly<
     'fetchSpeedSwapConfig',
     'fetchSwapTokenDetails',
     'fetchSwapTokens',
+    'fetchSwapTokensByHex64Contract',
     'fetchSwapTips',
     'getSwapProviderManager',
     'markAllSwapHistoryPreviewRead',

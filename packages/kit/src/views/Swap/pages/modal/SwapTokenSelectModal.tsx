@@ -98,6 +98,7 @@ import {
 import useConfigurableChainSelector from '../../../ChainSelector/hooks/useChainSelector';
 import NetworkToggleGroup from '../../components/SwapNetworkToggleGroup';
 import SwapPopularTokenGroup from '../../components/SwapPopularTokenGroup';
+import { SwapTokenContractLookupSuggestions } from '../../components/SwapTokenContractLookupSuggestions';
 import {
   SwapTokenSelectorDesktop,
   buildSwapTokenSelectorAssetNetworks,
@@ -675,17 +676,18 @@ const SwapTokenSelectPage = ({
         : undefined,
     [isSwapStockSelectTarget],
   );
-  const { fetchLoading, currentTokens, searchNetworkId } = useSwapTokenList(
-    type,
-    currentSelectNetwork?.networkId,
-    requestedSearchKeyword,
-    swapTypeSwitch,
-    requestLpToken,
-    searchAnalyticsOverride,
-    swapNetworksIncludeAllNetwork,
-    searchRound,
-    isSearchKeywordSettling,
-  );
+  const { fetchLoading, currentTokens, searchNetworkId, contractLookup } =
+    useSwapTokenList(
+      type,
+      currentSelectNetwork?.networkId,
+      requestedSearchKeyword,
+      swapTypeSwitch,
+      requestLpToken,
+      searchAnalyticsOverride,
+      swapNetworksIncludeAllNetwork,
+      searchRound,
+      isSearchKeywordSettling,
+    );
   const stockSearchBaseNetworkId = currentSelectNetwork?.networkId;
   const stockSearchBaseTokensRef = useRef<{
     networkId?: string;
@@ -858,7 +860,12 @@ const SwapTokenSelectPage = ({
     () =>
       displayTokens.findIndex((item) => {
         const rawItem = getRawSwapToken(item);
-        return !rawItem.price || new BigNumber(rawItem.price).isZero();
+        // A popular token matched by its contract comes from the static list,
+        // which carries no price.
+        return (
+          !rawItem.isPopular &&
+          (!rawItem.price || new BigNumber(rawItem.price).isZero())
+        );
       }),
     [displayTokens],
   );
@@ -1409,9 +1416,29 @@ const SwapTokenSelectPage = ({
     !isSwapStockSelectTarget &&
     currentNetworkPopularTokens.length > 0 &&
     !requestedSearchKeyword;
+  const {
+    contractAddress: lookupContractAddress,
+    suggestions: lookupSuggestions,
+    lookUp: lookUpByContract,
+  } = contractLookup;
   const tokenListEmptyComponent = useMemo(() => {
     if (tokenListLoading) {
       return <SwapTokenSelectListSkeleton />;
+    }
+    if (lookupContractAddress && lookupSuggestions.length) {
+      return (
+        <SwapTokenContractLookupSuggestions
+          contractAddress={lookupContractAddress}
+          suggestions={lookupSuggestions}
+          onLookUp={(networkId) => void lookUpByContract(networkId)}
+          {...(useDesktopTokenSelector
+            ? {
+                captionProps: { size: '$bodyMdMedium' },
+                rowProps: { mx: '$4', px: '$1' },
+              }
+            : undefined)}
+        />
+      );
     }
 
     return (
@@ -1425,7 +1452,14 @@ const SwapTokenSelectPage = ({
         })}
       />
     );
-  }, [intl, tokenListLoading]);
+  }, [
+    intl,
+    lookUpByContract,
+    lookupContractAddress,
+    lookupSuggestions,
+    tokenListLoading,
+    useDesktopTokenSelector,
+  ]);
   return (
     <Page safeAreaEnabled={false} onClose={requestSelectedTokenBalanceRefresh}>
       <Page.Header

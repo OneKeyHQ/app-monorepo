@@ -13,6 +13,7 @@ import {
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { buildSwapAllNetworkTokenListCacheKey } from '@onekeyhq/shared/src/utils/tokenSelectorFilterUtils';
+import { swapPopularTokens } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import type {
   IFetchTokensParams,
   ISwapNetwork,
@@ -94,6 +95,9 @@ const mockFetchTokenList = jest.fn<
   [IFetchTokensParams]
 >();
 const mockLoadAllNetworks = jest.fn<Promise<void>, unknown[]>();
+const mockLookUpByContract = jest.fn<Promise<ISwapToken[]>, [unknown]>();
+const mockToastError = jest.fn<void, [unknown]>();
+const mockSearchLog = jest.fn<void, [unknown]>();
 const mockLoadSelectedToken = jest.fn<Promise<void>, unknown[]>();
 let mockRefreshRequested = { from: false, to: false };
 const mockSetRefreshRequested = jest.fn(
@@ -127,10 +131,18 @@ let mockGtMd = true;
 jest.mock('@onekeyhq/components', () => ({
   useIsOverlayPage: () => false,
   useMedia: () => ({ gtMd: mockGtMd }),
+  Toast: { error: (params: unknown) => mockToastError(params) },
+}));
+jest.mock('react-intl', () => ({
+  useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
-    swap: { tokenSelectorSearch: { swapTokenSelectorSearch: jest.fn() } },
+    swap: {
+      tokenSelectorSearch: {
+        swapTokenSelectorSearch: (params: unknown) => mockSearchLog(params),
+      },
+    },
   },
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
@@ -159,6 +171,8 @@ jest.mock('../../../background/instance/backgroundApiProxy', () => ({
     serviceSwap: {
       getSupportSwapAllAccounts: (params: unknown) =>
         mockGetSupportAccounts(params),
+      fetchSwapTokensByHex64Contract: (params: unknown) =>
+        mockLookUpByContract(params),
     },
   },
 }));
@@ -1653,6 +1667,354 @@ describe('useSwapTokenList loading lifecycle', () => {
       request.resolve();
     });
     expect(result.current.currentTokens).toEqual([token]);
+    unmount();
+  });
+});
+
+describe('useSwapTokenList search text that is 32-byte hex', () => {
+  // secp256k1 private key 1: as text it has the form of an Aptos token contract.
+  const contract = `0x${'0'.repeat(63)}1`;
+  const mnemonic =
+    'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+  const aptosNetwork: ISwapNetwork = {
+    ...network,
+    networkId: 'aptos--1',
+    name: 'Aptos',
+    symbol: 'APT',
+    logoURI: 'aptos-logo',
+  };
+  const aptosToken: ISwapToken = {
+    networkId: aptosNetwork.networkId,
+    contractAddress: contract,
+    decimals: 6,
+    symbol: 'FA',
+    price: '1',
+  };
+
+  function renderHexSearch(
+    query: string,
+    {
+      networks = [allNetwork, network, aptosNetwork],
+      from = ESwapTabSwitchType.SWAP,
+    }: { networks?: ISwapNetwork[]; from?: ESwapTabSwitchType } = {},
+  ) {
+    mockNetworks = networks;
+    mockSelectedNetwork = network;
+    return renderHook(() =>
+      useSwapTokenList(
+        ESwapDirectionType.FROM,
+        network.networkId,
+        query,
+        from,
+        false,
+        undefined,
+        undefined,
+        1,
+      ),
+    );
+  }
+  const searchedKeywords = () =>
+    mockFetchTokenList.mock.calls.flatMap(([params]) =>
+      params.keywords ? [params.keywords] : [],
+    );
+  async function settle() {
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+  }
+
+  beforeEach(() => {
+    platformEnv.isExtension = false;
+    mockGtMd = true;
+    appEventBus.emit(EAppEventBusNames.GlobalDeriveTypeUpdate, {
+      networkImpl: 'evm',
+    });
+    jest.clearAllMocks();
+    mockDeriveType = undefined;
+    mockFocused = true;
+    mockTokenCatch = {};
+    mockAllNetworkLists = {};
+    mockAllNetworkStatus = {};
+    mockTokenListRequests = {};
+    mockFetchTokenList.mockReset().mockResolvedValue(undefined);
+    mockLookUpByContract.mockReset().mockResolvedValue([]);
+    mockGetSupportAccounts.mockResolvedValue({
+      supportAccountsFetchFailed: false,
+      swapSupportAccounts: [],
+    });
+    mockLoadAllNetworks.mockReset().mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    mockNetworks = [network];
+    mockSelectedNetwork = undefined;
+    platformEnv.isDesktop = originalDesktop;
+    platformEnv.isWeb = originalWeb;
+    platformEnv.isExtension = originalExtension;
+  });
+
+  it('shows a held token with that contract, and sends nothing', async () => {
+    const held = {
+      ...aptosToken,
+      contractAddress: `0x${'ab'.repeat(32)}`,
+      balanceParsed: '3',
+    };
+    cacheAllNetworks([held]);
+    const { result, unmount } = renderHexSearch(`0x${'AB'.repeat(32)}`);
+    await settle();
+
+    expect(getDisplayedTokens(result.current)).toEqual([held]);
+    expect(result.current.contractLookup.suggestions).toEqual([]);
+    expect(result.current.searchNetworkId).toBe(allNetwork.networkId);
+    expect(searchedKeywords()).toEqual([]);
+    expect(mockLookUpByContract).not.toHaveBeenCalled();
+    expect(mockSearchLog).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  it('shows a token of the list on screen with that contract', async () => {
+    mockNetworks = [allNetwork, network, aptosNetwork];
+    cacheScopedTokens(
+      {
+        networkId: network.networkId,
+        protocol: ESwapTabSwitchType.SWAP,
+        currency: 'usd',
+        lpToken: false,
+      },
+      [token, { ...aptosToken, networkId: network.networkId }],
+    );
+    const { result, unmount } = renderHexSearch(contract);
+    await settle();
+
+    expect(getDisplayedTokens(result.current)).toEqual([
+      { ...aptosToken, networkId: network.networkId },
+    ]);
+    expect(searchedKeywords()).toEqual([]);
+    expect(mockLookUpByContract).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  it('shows a popular token with that contract', async () => {
+    const popular = swapPopularTokens[aptosNetwork.networkId].find(
+      (item) => !item.isNative && /^0x[0-9a-f]{64}$/.test(item.contractAddress),
+    );
+    expect(popular).toBeDefined();
+    const { result, unmount } = renderHexSearch(popular?.contractAddress ?? '');
+    await settle();
+
+    expect(getDisplayedTokens(result.current)).toEqual([popular]);
+    expect(searchedKeywords()).toEqual([]);
+    expect(mockLookUpByContract).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  const aptosSuggestion = {
+    networkId: aptosNetwork.networkId,
+    name: aptosNetwork.name,
+    logoURI: aptosNetwork.logoURI,
+    isLookingUp: false,
+  };
+
+  it('suggests the lookup for an unknown contract and sends it only when asked', async () => {
+    mockGetSupportAccounts.mockResolvedValue({
+      supportAccountsFetchFailed: false,
+      swapSupportAccounts: [
+        {
+          networkId: aptosNetwork.networkId,
+          apiAddress: 'aptos-account-address',
+          accountId: 'aptos-account-id',
+        } as IAllNetworkAccountInfo,
+      ],
+    });
+    let answerLookup: (tokens: ISwapToken[]) => void = () => undefined;
+    mockLookUpByContract.mockReturnValue(
+      new Promise<ISwapToken[]>((resolve) => {
+        answerLookup = resolve;
+      }),
+    );
+    const { result, unmount } = renderHexSearch(` ${contract} `);
+    await settle();
+
+    expect(getDisplayedTokens(result.current)).toEqual([]);
+    expect(result.current.fetchLoading).toBe(false);
+    expect(result.current.contractLookup.suggestions).toEqual([
+      aptosSuggestion,
+    ]);
+    expect(searchedKeywords()).toEqual([]);
+    expect(mockLookUpByContract).not.toHaveBeenCalled();
+
+    let asked: Promise<void> | undefined;
+    act(() => {
+      asked = result.current.contractLookup.lookUp(aptosNetwork.networkId);
+    });
+    expect(mockLookUpByContract).toHaveBeenCalledTimes(1);
+    expect(mockLookUpByContract).toHaveBeenCalledWith({
+      contractAddress: contract,
+      networks: [
+        {
+          networkId: aptosNetwork.networkId,
+          accountAddress: 'aptos-account-address',
+          accountId: 'aptos-account-id',
+        },
+      ],
+      protocol: ESwapTabSwitchType.SWAP,
+      currency: 'usd',
+    });
+    expect(result.current.contractLookup.suggestions).toEqual([
+      { ...aptosSuggestion, isLookingUp: true },
+    ]);
+
+    await act(async () => {
+      answerLookup([aptosToken]);
+      await asked;
+    });
+    expect(getDisplayedTokens(result.current)).toEqual([
+      { ...aptosToken, networkLogoURI: 'aptos-logo' },
+    ]);
+    expect(result.current.contractLookup.suggestions).toEqual([]);
+    expect(searchedKeywords()).toEqual([]);
+    expect(mockSearchLog).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  it('asks only the network of the row, and keeps the other rows', async () => {
+    const starknetNetwork: ISwapNetwork = {
+      ...network,
+      networkId: 'starknet--mainnet',
+      name: 'Starknet',
+      symbol: 'STRK',
+      logoURI: 'starknet-logo',
+    };
+    const starknetSuggestion = {
+      networkId: starknetNetwork.networkId,
+      name: starknetNetwork.name,
+      logoURI: starknetNetwork.logoURI,
+      isLookingUp: false,
+    };
+    const { result, unmount } = renderHexSearch(contract, {
+      networks: [allNetwork, network, aptosNetwork, starknetNetwork],
+    });
+    await settle();
+    expect(result.current.contractLookup.suggestions).toEqual([
+      aptosSuggestion,
+      starknetSuggestion,
+    ]);
+
+    await act(async () => {
+      await result.current.contractLookup.lookUp(aptosNetwork.networkId);
+    });
+    expect(mockLookUpByContract).toHaveBeenCalledTimes(1);
+    expect(mockLookUpByContract).toHaveBeenCalledWith(
+      expect.objectContaining({
+        networks: [expect.objectContaining({ networkId: 'aptos--1' })],
+      }),
+    );
+    // Nothing on Aptos: its row goes, the other stays.
+    expect(getDisplayedTokens(result.current)).toEqual([]);
+    expect(result.current.contractLookup.suggestions).toEqual([
+      starknetSuggestion,
+    ]);
+
+    const onStarknet = { ...aptosToken, networkId: starknetNetwork.networkId };
+    mockLookUpByContract.mockResolvedValue([onStarknet]);
+    await act(async () => {
+      await result.current.contractLookup.lookUp(starknetNetwork.networkId);
+    });
+    expect(getDisplayedTokens(result.current)).toEqual([
+      { ...onStarknet, networkLogoURI: 'starknet-logo' },
+    ]);
+    expect(result.current.contractLookup.suggestions).toEqual([]);
+    unmount();
+  });
+
+  it('shows the ordinary empty result after a lookup that found nothing', async () => {
+    const { result, unmount } = renderHexSearch(contract);
+    await settle();
+    await act(async () => {
+      await result.current.contractLookup.lookUp(aptosNetwork.networkId);
+    });
+
+    expect(getDisplayedTokens(result.current)).toEqual([]);
+    expect(result.current.contractLookup.suggestions).toEqual([]);
+    unmount();
+  });
+
+  it('suggests the lookup again after it failed', async () => {
+    mockLookUpByContract.mockRejectedValue(new OneKeyLocalError('offline'));
+    const { result, unmount } = renderHexSearch(contract);
+    await settle();
+    await act(async () => {
+      await result.current.contractLookup.lookUp(aptosNetwork.networkId);
+    });
+
+    expect(mockToastError).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(mockToastError.mock.calls)).not.toContain(
+      contract.slice(2),
+    );
+    expect(result.current.contractLookup.suggestions).toEqual([
+      aptosSuggestion,
+    ]);
+    unmount();
+  });
+
+  it('suggests nothing where the text is no contract', async () => {
+    const { result, unmount } = renderHexSearch(contract, {
+      networks: [allNetwork, network, solanaNetwork],
+    });
+    await settle();
+
+    expect(getDisplayedTokens(result.current)).toEqual([]);
+    expect(result.current.contractLookup.suggestions).toEqual([]);
+    await act(async () => {
+      await result.current.contractLookup.lookUp(network.networkId);
+    });
+    expect(mockLookUpByContract).not.toHaveBeenCalled();
+    expect(searchedKeywords()).toEqual([]);
+    unmount();
+  });
+
+  it.each([
+    ['recovery phrase', mnemonic],
+    ['AIP-80 private key', `ed25519-priv-${contract}`],
+    ['WIF private key', 'KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU73sVHnoWn'],
+    ['128 hex private key', `${'0'.repeat(127)}1`],
+    ['Cardano extended private key', `xprv1${'q'.repeat(160)}`],
+    ['key in quotes', `"${contract}"`],
+    ['key after a label', `PRIVATE_KEY=${contract}`],
+  ])('never suggests the lookup for a %s', async (_, query) => {
+    const { result, unmount } = renderHexSearch(query);
+    await settle();
+
+    expect(result.current.contractLookup.contractAddress).toBeUndefined();
+    expect(result.current.contractLookup.suggestions).toEqual([]);
+    await act(async () => {
+      await result.current.contractLookup.lookUp(aptosNetwork.networkId);
+    });
+    expect(mockLookUpByContract).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  it('takes an upper-case 0X prefix as the same contract', async () => {
+    const { result, unmount } = renderHexSearch(`0X${contract.slice(2)}`);
+    await settle();
+
+    expect(result.current.contractLookup.contractAddress).toBe(contract);
+    expect(result.current.contractLookup.suggestions).toEqual([
+      aptosSuggestion,
+    ]);
+    expect(searchedKeywords()).toEqual([]);
+    unmount();
+  });
+
+  it('leaves the Stock selector as it is', async () => {
+    const { result, unmount } = renderHexSearch(contract, {
+      from: ESwapTabSwitchType.STOCK,
+    });
+    await settle();
+
+    expect(result.current.contractLookup.contractAddress).toBeUndefined();
+    expect(result.current.contractLookup.suggestions).toEqual([]);
     unmount();
   });
 });

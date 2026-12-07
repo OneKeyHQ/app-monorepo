@@ -1039,3 +1039,202 @@ describe('ServiceSwap token search with a wallet credential', () => {
     expect(sentKeywords).toEqual(['usdt']);
   });
 });
+
+describe('ServiceSwap token lookup by contract address', () => {
+  const previousBackgroundScope = globalThis.$onekeyIsInBackground;
+
+  beforeAll(() => {
+    globalThis.$onekeyIsInBackground = true;
+  });
+
+  afterAll(() => {
+    globalThis.$onekeyIsInBackground = previousBackgroundScope;
+  });
+
+  // secp256k1 private key 1 again: as text it has the form of a token contract.
+  const CONTRACT_0X = TEST_HEX_KEY;
+  const CONTRACT_BARE = TEST_HEX_KEY.slice(2);
+  const NETWORKS = ['evm--1', 'aptos--1', 'near--0', 'sol--101'].map(
+    (networkId) => ({ networkId }),
+  );
+
+  const createLookupService = (
+    failingNetworkIds: string[] = [],
+    tokenFields: Partial<ISwapToken> = {
+      symbol: 'TKN',
+      decimals: 6,
+      price: '1',
+    },
+  ) => {
+    const requests: { url?: string; params: Record<string, unknown> }[] = [];
+    const client = axios.create({
+      adapter: async (config) => {
+        const params = config.params as Record<string, unknown>;
+        requests.push({ url: config.url, params });
+        if (failingNetworkIds.includes(params.networkId as string)) {
+          throw new OneKeyLocalError(
+            `request failed: ${JSON.stringify(params)}`,
+          );
+        }
+        return {
+          data: {
+            data: [
+              {
+                networkId: params.networkId,
+                contractAddress: params.contractAddress,
+                ...tokenFields,
+              },
+            ],
+          },
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          config,
+        };
+      },
+    });
+    const service = new ServiceSwap({
+      backgroundApi: {
+        serviceAccountProfile: {
+          _getWalletTypeHeader: jest.fn().mockResolvedValue({}),
+        },
+      },
+    });
+    const getClient = jest
+      .spyOn(service, 'getClient')
+      .mockResolvedValue(client);
+    return { service, requests, getClient };
+  };
+
+  it('asks the token detail endpoint, on the networks where the text is a contract', async () => {
+    const { service, requests } = createLookupService();
+    const tokens = await service.fetchSwapTokensByHex64Contract({
+      contractAddress: CONTRACT_0X,
+      networks: NETWORKS,
+      currency: 'usd',
+    });
+    expect(requests).toEqual([
+      {
+        url: '/swap/v1/token/detail',
+        params: expect.objectContaining({
+          networkId: 'aptos--1',
+          contractAddress: CONTRACT_0X,
+        }),
+      },
+    ]);
+    expect(requests[0].params).not.toHaveProperty('keywords');
+    expect(tokens).toEqual([
+      expect.objectContaining({
+        networkId: 'aptos--1',
+        contractAddress: CONTRACT_0X,
+        currency: 'usd',
+      }),
+    ]);
+  });
+
+  it('asks NEAR for the form without a prefix', async () => {
+    const { service, requests } = createLookupService();
+    await service.fetchSwapTokensByHex64Contract({
+      contractAddress: CONTRACT_BARE,
+      networks: NETWORKS,
+      currency: 'usd',
+    });
+    expect(requests.map(({ params }) => params.networkId)).toEqual(['near--0']);
+  });
+
+  it('sends the contract in lower case', async () => {
+    const { service, requests } = createLookupService();
+    await service.fetchSwapTokensByHex64Contract({
+      contractAddress: ` 0x${'AB'.repeat(32)} `,
+      networks: NETWORKS,
+      currency: 'usd',
+    });
+    expect(requests.map(({ params }) => params.contractAddress)).toEqual([
+      `0x${'ab'.repeat(32)}`,
+    ]);
+  });
+
+  it.each([
+    ['recovery phrase', TEST_MNEMONIC],
+    ['AIP-80 private key', `ed25519-priv-${TEST_HEX_KEY}`],
+    ['WIF private key', 'KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU73sVHnoWn'],
+    ['128 hex private key', `${'0'.repeat(127)}1`],
+    ['key after a label', `PRIVATE_KEY=${TEST_HEX_KEY}`],
+    ['key in quotes', `"${TEST_HEX_KEY}"`],
+    ['key next to other text', `${TEST_HEX_KEY} usdt`],
+    ['ordinary keyword', 'usdt'],
+  ])('sends nothing for a %s', async (_, contractAddress) => {
+    const { service, requests, getClient } = createLookupService();
+    await expect(
+      service.fetchSwapTokensByHex64Contract({
+        contractAddress,
+        networks: NETWORKS,
+        currency: 'usd',
+      }),
+    ).resolves.toEqual([]);
+    expect(getClient).not.toHaveBeenCalled();
+    expect(requests).toEqual([]);
+  });
+
+  it('sends nothing where the text is no contract', async () => {
+    const { service, requests } = createLookupService();
+    await expect(
+      service.fetchSwapTokensByHex64Contract({
+        contractAddress: CONTRACT_0X,
+        networks: [{ networkId: 'evm--1' }, { networkId: 'near--0' }],
+        currency: 'usd',
+      }),
+    ).resolves.toEqual([]);
+    expect(requests).toEqual([]);
+  });
+
+  it('finds no token in an answer that carries a balance alone', async () => {
+    // What the service returns to an account for a contract it does not know.
+    const { service, requests } = createLookupService([], {
+      balanceParsed: '0',
+      fiatValue: '0',
+      isNative: false,
+    });
+    await expect(
+      service.fetchSwapTokensByHex64Contract({
+        contractAddress: CONTRACT_0X,
+        networks: NETWORKS,
+        currency: 'usd',
+      }),
+    ).resolves.toEqual([]);
+    expect(requests).toHaveLength(1);
+  });
+
+  it('keeps the answers that arrived when another network fails', async () => {
+    const { service } = createLookupService(['starknet--mainnet']);
+    const tokens = await service.fetchSwapTokensByHex64Contract({
+      contractAddress: CONTRACT_0X,
+      networks: [{ networkId: 'aptos--1' }, { networkId: 'starknet--mainnet' }],
+      currency: 'usd',
+    });
+    expect(tokens.map((token) => token.networkId)).toEqual(['aptos--1']);
+  });
+
+  it('fails without the text, and logs nothing, when every lookup fails', async () => {
+    const { service } = createLookupService(['aptos--1']);
+    const logs = (['log', 'info', 'warn', 'error'] as const).map((method) =>
+      jest.spyOn(console, method).mockImplementation(() => undefined),
+    );
+    try {
+      const error = await service
+        .fetchSwapTokensByHex64Contract({
+          contractAddress: CONTRACT_0X,
+          networks: NETWORKS,
+          currency: 'usd',
+        })
+        .catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).not.toContain(CONTRACT_BARE);
+      for (const log of logs) {
+        expect(JSON.stringify(log.mock.calls)).not.toContain(CONTRACT_BARE);
+      }
+    } finally {
+      logs.forEach((log) => log.mockRestore());
+    }
+  });
+});
