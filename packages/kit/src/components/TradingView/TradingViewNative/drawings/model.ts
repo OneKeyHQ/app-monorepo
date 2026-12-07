@@ -308,8 +308,48 @@ export function isFibonacciTool(tool: IDrawingTool | 'cursor') {
 // Circles, arcs and wedges draw a level as a radius, so one at or below zero
 // has nothing to draw.
 export function isDrawingLevelDrawn(tool: IDrawingTool, value: number) {
-  'worklet';
   return value > 0 || !['fibCircles', 'fibArcs', 'fibWedge'].includes(tool);
+}
+
+/**
+ * Which of the line color, width and dash the tool paints with. The toolbars
+ * offer a control for those only.
+ */
+export function getDrawingLineStyleUse(
+  tool: IDrawingTool | 'cursor',
+  stamp?: IDrawingStyle['stamp'],
+) {
+  // What an icon paints depends on its stamp: a smile has its own colors, a
+  // star and a heart are filled shapes without an outline.
+  let shape = stamp;
+  if (tool === 'icon') shape ??= 'star';
+  else if (tool === 'emoji' || tool === 'sticker') shape ??= 'smile';
+  else shape = undefined;
+  // Candles copied from the chart keep the chart's colors and widths.
+  const candles = tool === 'barsPattern' || tool === 'ghostFeed';
+  // Text and labels have no outline; filled glyphs and bubbles have none
+  // that follows the line width or dash.
+  const outlined =
+    shape !== 'star' &&
+    shape !== 'heart' &&
+    ![
+      'text',
+      'priceLabel',
+      'arrowUp',
+      'arrowDown',
+      'arrowLeft',
+      'arrowRight',
+      'note',
+      'priceNote',
+      'pin',
+      'comment',
+    ].includes(tool);
+  return {
+    color: !candles && tool !== 'volumeProfile' && shape !== 'smile',
+    width: outlined && !candles,
+    dash:
+      outlined && !['callout', 'arrowMarker', 'anchoredText'].includes(tool),
+  };
 }
 
 export function isRangeTool(tool: IDrawingTool | 'cursor') {

@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 
-import { cloneElement, createElement, useRef } from 'react';
+import { cloneElement, createElement, useEffect, useRef } from 'react';
 import type { HTMLAttributes, ReactElement, ReactNode } from 'react';
 
 import {
@@ -17,6 +17,8 @@ import appStorage from '@onekeyhq/shared/src/storage/appStorage';
 
 import { DrawingToolbar } from './DrawingToolbar';
 import { useChartDrawings } from './useChartDrawings';
+
+import type { IDrawingStyle, IDrawingTool } from './model';
 
 const mockPreferences = new Map<string, unknown>();
 
@@ -95,12 +97,17 @@ function Toolbar({
   isCollapsed,
   onCollapsedChange,
   toolsContainer,
+  tool,
+  stamp,
 }: {
   coin: string;
   enabled?: boolean;
   isCollapsed?: boolean;
   onCollapsedChange?: (isCollapsed: boolean) => void;
   toolsContainer?: HTMLElement | null;
+  /** Armed once the drawings are ready, with `stamp` as its style. */
+  tool?: IDrawingTool;
+  stamp?: IDrawingStyle['stamp'];
 }) {
   const controller = useChartDrawings({
     enabled,
@@ -109,6 +116,13 @@ function Toolbar({
     rootRef: useRef(null),
     storageKey: coin,
   });
+  const { selectTool, changeStyle } = controller;
+  const { ready } = controller.state;
+  useEffect(() => {
+    if (!ready || !tool) return;
+    selectTool(tool);
+    if (stamp) changeStyle({ stamp });
+  }, [changeStyle, ready, selectTool, stamp, tool]);
   return (
     <DrawingToolbar
       controller={controller}
@@ -338,3 +352,35 @@ it('keeps menu keys with the toolbar that has focus and closes a menu that focus
   press('ArrowDown');
   expect(document.activeElement).toBe(items(first)[0]);
 });
+
+// The properties of a drawing offer the line color, width and style the tool
+// paints with; an icon by its stamp.
+it.each<[IDrawingTool, IDrawingStyle['stamp'], [boolean, boolean, boolean]]>([
+  ['trend', undefined, [true, true, true]],
+  ['volumeProfile', undefined, [false, true, true]],
+  ['barsPattern', undefined, [false, false, true]],
+  ['callout', undefined, [true, true, false]],
+  ['note', undefined, [true, false, false]],
+  ['arrowUp', undefined, [true, false, false]],
+  ['text', undefined, [true, false, false]],
+  ['emoji', undefined, [false, true, true]],
+  ['emoji', 'heart', [true, false, false]],
+  ['icon', undefined, [true, false, false]],
+  ['icon', 'check', [true, true, true]],
+])(
+  'offers %s (stamp: %s) the line controls it paints with',
+  async (tool, stamp, [color, width, dash]) => {
+    render(<Toolbar coin="BTC" enabled tool={tool} stamp={stamp} />);
+    const properties = await screen.findByTestId('chart-drawing-properties');
+    const has = (label: ETranslations) =>
+      within(properties).queryByLabelText(label) !== null;
+
+    await waitFor(() =>
+      expect([
+        has(ETranslations.market_drawing_drawing_color__title),
+        has(ETranslations.market_drawing_line_width__title),
+        has(ETranslations.market_chart_settings__line_style),
+      ]).toEqual([color, width, dash]),
+    );
+  },
+);

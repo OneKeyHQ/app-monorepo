@@ -12,9 +12,12 @@ import { drawChartDrawings } from '../web/drawings/geometry';
 
 import { DrawingStyleOptions } from './DrawingStyleOptions';
 import { getDefaultDrawingLevels } from './fibonacci';
+import { getDrawingGeometry } from './geometry';
+import { getDrawingLabelLayout } from './labelLayout';
 import {
   DRAWING_TOOLS,
   getDrawingDefaultStyle,
+  getDrawingLineStyleUse,
   isFreehandTool,
   isTextDrawingTool,
   screenToDrawingPoint,
@@ -427,26 +430,8 @@ describe('DrawingStyleOptions controls', () => {
   );
 
   it.each(['fibCircles', 'fibArcs', 'fibWedge'] as const)(
-    'offers %s no level it does not draw',
+    'offers %s the value of a level it does not draw, and no more',
     (tool) => {
-      const defaults = getDefaultDrawingLevels(tool);
-      expect(defaults.map((level) => level.value)).toEqual(
-        getDefaultDrawingLevels('fib')
-          .map((level) => level.value)
-          .filter((value) => value > 0),
-      );
-      // The remaining levels keep the colors they had.
-      expect(defaults.map((level) => level.color)).toEqual(
-        getDefaultDrawingLevels('fib')
-          .slice(1)
-          .map((level) => level.color),
-      );
-
-      // A level saved or set at zero keeps its value field only.
-      const levels = [
-        { value: 0, color: '#787B86', visible: true },
-        ...defaults,
-      ];
       const usable = (index: number) => {
         const ids = new Set([
           `drawing-level-visible-${index}`,
@@ -454,26 +439,45 @@ describe('DrawingStyleOptions controls', () => {
           `drawing-style-Level ${index + 1} color`,
         ]);
         const result: Record<string, boolean> = {};
-        for (const element of renderOptions(tool, {
-          ...createDrawing(tool),
-          levels,
-        })) {
+        for (const element of renderOptions(tool, createDrawing(tool))) {
           const id = element.dataset.control ?? '';
           if (ids.has(id)) result[id] = !element.disabled;
         }
+        cleanup();
         return result;
       };
+
+      // The first default level is zero, which has no radius.
       expect(usable(0)).toEqual({
         'drawing-level-visible-0': false,
         'drawing-style-Level 1': true,
         'drawing-style-Level 1 color': false,
       });
-      cleanup();
       expect(usable(1)).toEqual({
         'drawing-level-visible-1': true,
         'drawing-style-Level 2': true,
         'drawing-style-Level 2 color': true,
       });
+    },
+  );
+
+  // A level edit is saved to every selected drawing, so the list a radius
+  // tool saves has to keep the zero level, which other Fibonacci tools draw.
+  it.each(['fibCircles', 'fibArcs', 'fibWedge'] as const)(
+    'saves the zero level with a level edit of %s',
+    (tool) => {
+      expect(getDefaultDrawingLevels(tool)).toEqual(
+        getDefaultDrawingLevels('fib'),
+      );
+      const patches = getControlPatches(tool, createDrawing(tool)).get(
+        'drawing-level-visible-1',
+      );
+
+      expect(patches).toHaveLength(1);
+      expect(patches?.[0].levels?.map((level) => level.value)).toEqual(
+        getDefaultDrawingLevels('fib').map((level) => level.value),
+      );
+      expect(patches?.[0].levels?.[1].visible).toBe(false);
     },
   );
 
@@ -484,5 +488,108 @@ describe('DrawingStyleOptions controls', () => {
         (element) => element.disabled,
       ),
     ).toEqual([]);
+  });
+
+  // The labels follow the font size; a large one near the top or the right
+  // of the pane would otherwise leave it.
+  it.each(['forecast', 'volumeProfile'] as const)(
+    'keeps the label of %s inside the pane at any font size',
+    (tool) => {
+      const { priceAxisX, mainChartBottom } = projection.layout;
+      const points = [
+        { x: 200, y: 260 },
+        { x: priceAxisX - 20, y: 6 },
+      ].map((point) => screenToDrawingPoint(point, projection));
+      for (const fontSize of [12, 40]) {
+        const drawing = { ...createDrawing(tool), points, fontSize };
+        const { labels } = getDrawingGeometry(drawing, projection);
+
+        expect(labels.length).toBeGreaterThan(0);
+        for (const label of labels) {
+          const layout = getDrawingLabelLayout(label, projection);
+          expect(layout.x).toBeGreaterThanOrEqual(0);
+          expect(layout.y).toBeGreaterThanOrEqual(0);
+          expect(layout.x + layout.width).toBeLessThanOrEqual(priceAxisX);
+          expect(layout.y + layout.height).toBeLessThanOrEqual(mainChartBottom);
+        }
+      }
+    },
+  );
+});
+
+describe('getDrawingLineStyleUse', () => {
+  const stamps = [
+    undefined,
+    'smile',
+    'heart',
+    'star',
+    'check',
+    'cross',
+    'arrowUp',
+    'arrowDown',
+  ] as const;
+  const fields = [
+    ['color', ['#12AB34']],
+    ['width', [1, 4]],
+    ['dash', ['dashed', 'dotted']],
+  ] as const;
+
+  // The toolbars offer the line color, width and dash by this rule, so it has
+  // to tell exactly what each tool paints with, for an icon by its stamp.
+  it('tells which of the line color, width and dash a tool paints with', () => {
+    const wrong: string[] = [];
+    for (const tool of tools) {
+      const isIcon = DRAWING_TOOLS[tool].group === 'Icons';
+      for (const stamp of isIcon ? stamps : [undefined]) {
+        const placed = { ...createDrawing(tool), stamp };
+        const use = getDrawingLineStyleUse(tool, stamp);
+        for (const [field, values] of fields) {
+          const painted = [placed, { ...placed, ...OPTIONAL_PARTS }].some(
+            (drawing) =>
+              values.some(
+                (value) =>
+                  paint({ ...drawing, [field]: value }) !== paint(drawing),
+              ),
+          );
+          // The border of a text and of a price label follows the width, yet
+          // these two have never had line controls.
+          const withoutLineControls =
+            field === 'width' && (tool === 'text' || tool === 'priceLabel');
+          if (use[field] !== painted && !withoutLineControls)
+            wrong.push(
+              `${tool}${stamp ? ` (${stamp})` : ''}: ${field} is ${
+                painted ? 'painted' : 'not painted'
+              }`,
+            );
+        }
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  it('follows the stamp of an icon and the default stamp of each icon tool', () => {
+    expect(getDrawingLineStyleUse('emoji')).toEqual(
+      getDrawingLineStyleUse('emoji', 'smile'),
+    );
+    expect(getDrawingLineStyleUse('icon')).toEqual(
+      getDrawingLineStyleUse('icon', 'star'),
+    );
+    expect(getDrawingLineStyleUse('emoji', 'smile').color).toBe(false);
+    expect(getDrawingLineStyleUse('icon', 'star')).toEqual({
+      color: true,
+      width: false,
+      dash: false,
+    });
+    expect(getDrawingLineStyleUse('icon', 'check')).toEqual({
+      color: true,
+      width: true,
+      dash: true,
+    });
+    // A stamp saved on another tool says nothing about it.
+    expect(getDrawingLineStyleUse('trend', 'smile')).toEqual({
+      color: true,
+      width: true,
+      dash: true,
+    });
   });
 });

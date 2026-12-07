@@ -54,6 +54,7 @@ import {
   DRAWING_TOOLBAR_GROUP_LABEL_IDS,
   DRAWING_TOOLS,
   MAX_DRAWINGS,
+  getDrawingLineStyleUse,
   getDrawingToolbarGroup,
   isFreehandTool,
   isPathTool,
@@ -359,48 +360,54 @@ function FontSizeSelect({
 
 function LineStyleControls({
   style,
+  use,
   disabled,
   onChange,
 }: {
   style: IDrawingStyle;
+  use: { width: boolean; dash: boolean };
   disabled: boolean;
   onChange: (style: Partial<IDrawingStyle>) => void;
 }) {
   const intl = useIntl();
   return (
     <>
-      <DrawingSelect
-        aria-label={intl.formatMessage({
-          id: ETranslations.market_drawing_line_width__title,
-        })}
-        value={style.width}
-        disabled={disabled}
-        onChange={(event) => onChange({ width: Number(event.target.value) })}
-      >
-        {[1, 2, 3, 4].map((width) => (
-          <option key={width} value={width}>
-            {width} px
-          </option>
-        ))}
-      </DrawingSelect>
-      <DrawingSelect
-        aria-label={intl.formatMessage({
-          id: ETranslations.market_chart_settings__line_style,
-        })}
-        value={style.dash}
-        disabled={disabled}
-        onChange={(event) =>
-          onChange({
-            dash: event.target.value as IDrawingStyle['dash'],
-          })
-        }
-      >
-        {(['solid', 'dashed', 'dotted'] as const).map((dash) => (
-          <option key={dash} value={dash}>
-            {intl.formatMessage({ id: DRAWING_DASH_LABEL_IDS[dash] })}
-          </option>
-        ))}
-      </DrawingSelect>
+      {use.width ? (
+        <DrawingSelect
+          aria-label={intl.formatMessage({
+            id: ETranslations.market_drawing_line_width__title,
+          })}
+          value={style.width}
+          disabled={disabled}
+          onChange={(event) => onChange({ width: Number(event.target.value) })}
+        >
+          {[1, 2, 3, 4].map((width) => (
+            <option key={width} value={width}>
+              {width} px
+            </option>
+          ))}
+        </DrawingSelect>
+      ) : null}
+      {use.dash ? (
+        <DrawingSelect
+          aria-label={intl.formatMessage({
+            id: ETranslations.market_chart_settings__line_style,
+          })}
+          value={style.dash}
+          disabled={disabled}
+          onChange={(event) =>
+            onChange({
+              dash: event.target.value as IDrawingStyle['dash'],
+            })
+          }
+        >
+          {(['solid', 'dashed', 'dotted'] as const).map((dash) => (
+            <option key={dash} value={dash}>
+              {intl.formatMessage({ id: DRAWING_DASH_LABEL_IDS[dash] })}
+            </option>
+          ))}
+        </DrawingSelect>
+      ) : null}
     </>
   );
 }
@@ -587,7 +594,7 @@ export function DrawingToolbar({
   const style = selected ?? state.style;
   const activeTool = selected?.tool ?? state.tool;
   const hasText = isTextDrawingTool(activeTool);
-  const hasLine = activeTool !== 'text' && activeTool !== 'priceLabel';
+  const lineStyleUse = getDrawingLineStyleUse(activeTool, style.stamp);
   const groups = DRAWING_TOOLBAR_GROUPS;
   const toolLabel = (tool: IDrawingTool) =>
     intl.formatMessage({ id: DRAWING_TOOLS[tool].labelId });
@@ -1236,20 +1243,22 @@ export function DrawingToolbar({
                 (state.tool === 'cursor' ? 'trend' : state.tool),
             )}
           </SizableText>
-          <DrawingInput
-            type="color"
-            aria-label={intl.formatMessage({
-              id: ETranslations.market_drawing_drawing_color__title,
-            })}
-            title={intl.formatMessage({
-              id: ETranslations.market_drawing_color__title,
-            })}
-            value={style.color}
-            disabled={styleDisabled}
-            onChange={(event) =>
-              controller.changeStyle({ color: event.target.value })
-            }
-          />
+          {lineStyleUse.color ? (
+            <DrawingInput
+              type="color"
+              aria-label={intl.formatMessage({
+                id: ETranslations.market_drawing_drawing_color__title,
+              })}
+              title={intl.formatMessage({
+                id: ETranslations.market_drawing_color__title,
+              })}
+              value={style.color}
+              disabled={styleDisabled}
+              onChange={(event) =>
+                controller.changeStyle({ color: event.target.value })
+              }
+            />
+          ) : null}
           {hasText ? (
             <FontSizeSelect
               value={style.fontSize}
@@ -1257,13 +1266,12 @@ export function DrawingToolbar({
               onChange={(fontSize) => controller.changeStyle({ fontSize })}
             />
           ) : null}
-          {hasLine ? (
-            <LineStyleControls
-              style={style}
-              disabled={styleDisabled}
-              onChange={controller.changeStyle}
-            />
-          ) : null}
+          <LineStyleControls
+            style={style}
+            use={lineStyleUse}
+            disabled={styleDisabled}
+            onChange={controller.changeStyle}
+          />
           {selected ? (
             <>
               <DrawingButton
@@ -1444,6 +1452,7 @@ export function DrawingToolbar({
                 <XStack gap={6}>
                   <LineStyleControls
                     style={style}
+                    use={lineStyleUse}
                     disabled={styleDisabled}
                     onChange={controller.changeStyle}
                   />

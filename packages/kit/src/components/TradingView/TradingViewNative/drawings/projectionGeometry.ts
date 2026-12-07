@@ -336,6 +336,7 @@ export function appendProjectionGeometry(
         verticalAlign: 'bottom',
         padding: 6,
         radius: 4,
+        keepInPane: true,
       });
     return true;
   }
@@ -543,6 +544,7 @@ export function appendProjectionGeometry(
           text: `POC ${formatDrawingNumber(pocPrice, getDrawingPricePrecision(projection))}`,
           color: drawing.textColor ?? '#F23645',
           fontSize: drawing.fontSize,
+          keepInPane: true,
         });
     }
     return true;
