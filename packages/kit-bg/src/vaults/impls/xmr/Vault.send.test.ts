@@ -491,6 +491,83 @@ const broadcastEncodedTx: IEncodedTxXmr = {
   chainTip: LIVE_TIP,
 };
 
+describe('xmr swap: preview Max', () => {
+  it('returns the amount after the local fee and no transaction plan', async () => {
+    const { vault, runtime } = createVault();
+    jest.spyOn(vault, 'xmrHasPendingSend').mockResolvedValue(false);
+    await expect(vault.previewSwapMaxAmount(PRIMARY)).resolves.toBe('0.00097');
+    expect(runtime.prepared).toEqual([
+      {
+        maxSend: true,
+        recipientsJson: stringUtils.stableStringify([
+          { address: PRIMARY, amountAtomic: '0' },
+        ]),
+      },
+    ]);
+    expect(runtime.verifyTransaction).not.toHaveBeenCalled();
+  });
+
+  it('refuses a different account address or a pending send before planning', async () => {
+    const { vault, runtime } = createVault();
+    jest.spyOn(vault, 'xmrHasPendingSend').mockResolvedValue(true);
+    await expect(vault.previewSwapMaxAmount(RECIPIENT)).rejects.toThrow(
+      ETranslations.privacy_error_review_expired__msg,
+    );
+    await expect(vault.previewSwapMaxAmount(PRIMARY)).rejects.toThrow(
+      ETranslations.privacy_error_pending_send__msg,
+    );
+    expect(runtime.prepared).toEqual([]);
+  });
+
+  it.each([{ feeAtomic: '0' }, { changeAtomic: '1' }])(
+    'rejects a preview with inconsistent fee or change: %j',
+    async (fields) => {
+      const { vault } = createVault({ prepare: () => fields });
+      jest.spyOn(vault, 'xmrHasPendingSend').mockResolvedValue(false);
+      await expect(vault.previewSwapMaxAmount(PRIMARY)).rejects.toThrow(
+        ETranslations.privacy_error_build_failed__msg,
+      );
+    },
+  );
+});
+
+describe('xmr swap: check an exact payment before review', () => {
+  it('prepares the fixed amount without returning a transaction', async () => {
+    const { vault, runtime } = createVault();
+    jest.spyOn(vault, 'xmrHasPendingSend').mockResolvedValue(false);
+    await expect(
+      vault.checkSwapPaymentWithFee(PRIMARY, '970000000'),
+    ).resolves.toBeUndefined();
+    expect(runtime.prepared).toEqual([
+      {
+        maxSend: false,
+        recipientsJson: stringUtils.stableStringify([
+          { address: PRIMARY, amountAtomic: '970000000' },
+        ]),
+      },
+    ]);
+    expect(runtime.verifyTransaction).not.toHaveBeenCalled();
+  });
+
+  it('reports insufficient balance when the exact payment leaves too little for the fee', async () => {
+    const { vault, runtime } = createVault();
+    jest.spyOn(vault, 'xmrHasPendingSend').mockResolvedValue(false);
+    jest.spyOn(runtime, 'prepareTransaction').mockRejectedValue(
+      new Error(
+        JSON.stringify({
+          code: 'TRANSACTION_BUILD_ERROR',
+          params: { reason: 'insufficientUnlockedFunds' },
+        }),
+      ),
+    );
+    await expect(
+      vault.checkSwapPaymentWithFee(PRIMARY, '999999999'),
+    ).rejects.toMatchObject({
+      key: ETranslations.send_error_insufficient_balance,
+    });
+  });
+});
+
 describe('xmr send: broadcast', () => {
   it('refuses a swap whose order expires while the signed transaction is verified', async () => {
     const now = jest.spyOn(Date, 'now').mockReturnValue(1000);
