@@ -1,15 +1,12 @@
-import {
-  TypedDataUtils,
-  recoverTypedSignature_v4 as recoverTypedSignatureV4,
-} from 'eth-sig-util';
+import { recoverTypedSignature_v4 as recoverTypedSignatureV4 } from 'eth-sig-util';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { convertDeviceResponse } from '@onekeyhq/shared/src/errors/utils/deviceErrorUtils';
-import deviceUtils from '@onekeyhq/shared/src/utils/deviceUtils';
 import hexUtils from '@onekeyhq/shared/src/utils/hexUtils';
 import { EHardwareCallContext } from '@onekeyhq/shared/types/device';
 
 import localDb from '../dbs/local/localDb';
+import { buildOneKeyEip712Hashes } from '../utils/onekeyEip712';
 
 import type { IBackgroundApi } from '../apis/IBackgroundApi';
 import type {
@@ -34,6 +31,19 @@ export type IHardwareEip712TestPreset =
 export interface IHardwareEip712TestParams {
   connectId: string;
   preset: IHardwareEip712TestPreset;
+}
+
+export interface IHardwareEip712TestResult {
+  preset: IHardwareEip712TestPreset;
+  deviceType: string;
+  firmwareVersion: string;
+  maxFieldBytes: number;
+  domainHash: string;
+  messageHash: string;
+  expectedAddress: string;
+  recoveredAddress: string;
+  signatureVerified: boolean;
+  durationMs: number;
 }
 
 function buildTestCase(preset: IHardwareEip712TestPreset): {
@@ -94,7 +104,7 @@ function buildTestCase(preset: IHardwareEip712TestPreset): {
 export async function testHardwareEip712(
   backgroundApi: IBackgroundApi,
   { connectId: selectedConnectId, preset }: IHardwareEip712TestParams,
-) {
+): Promise<IHardwareEip712TestResult> {
   if (
     !selectedConnectId ||
     !['oversized_string_v4', 'oversized_bytes_v4', 'normal_v4'].includes(preset)
@@ -103,28 +113,18 @@ export async function testHardwareEip712(
   }
 
   const { maxFieldBytes, data } = buildTestCase(preset);
-  const sanitized = TypedDataUtils.sanitizeData(
-    data as unknown as TypedMessage<any>,
-  );
-  const domainHash = TypedDataUtils.hashStruct(
-    'EIP712Domain',
-    sanitized.domain,
-    sanitized.types,
-    true,
-  ).toString('hex');
-  const messageHash = TypedDataUtils.hashStruct(
-    sanitized.primaryType as string,
-    sanitized.message,
-    sanitized.types,
-    true,
-  ).toString('hex');
+  const { domainHash, messageHash } = buildOneKeyEip712Hashes(data, true);
 
   const hardware = backgroundApi.serviceHardware;
   const dbDevice = await localDb.getDeviceByQuery({
     connectId: selectedConnectId,
   });
 
-  return backgroundApi.serviceHardwareUI.withHardwareProcessing(
+  // Hold full result outside withHardwareProcessing so its completion log
+  // only records non-sensitive metadata instead of wallet addresses.
+  let diagnosticResult: IHardwareEip712TestResult | undefined;
+
+  await backgroundApi.serviceHardwareUI.withHardwareProcessing(
     async (lease) => {
       const assertActive = () => {
         if (lease?.signal?.aborted) {
@@ -135,7 +135,6 @@ export async function testHardwareEip712(
         connectId: selectedConnectId,
         hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
       });
-      const features = await hardware.getFeaturesWithoutCache({ connectId });
       const sdk = await hardware.getSDKInstance({ connectId });
       assertActive();
 
@@ -155,6 +154,11 @@ export async function testHardwareEip712(
         ) {
           throw new OneKeyLocalError('Use the standard wallet for this test.');
         }
+        assertActive();
+
+        const state = await convertDeviceResponse(() =>
+          sdk.getDeviceState(connectId, { scope: 'runtime' }),
+        );
         assertActive();
 
         const addressResp = await convertDeviceResponse(() =>
@@ -192,14 +196,13 @@ export async function testHardwareEip712(
           (!signResult.address ||
             recoveredAddress.toLowerCase() ===
               signResult.address.toLowerCase());
-        const { firmwareVersion } = await deviceUtils.getDeviceVersion({
-          device: undefined,
-          features,
-        });
+        const durationMs = Date.now() - startedAt;
+        const deviceType = state.identity.deviceType ?? 'unknown';
+        const firmwareVersion = state.versions.firmware ?? 'unknown';
 
-        return {
+        diagnosticResult = {
           preset,
-          deviceType: await deviceUtils.getDeviceTypeFromFeatures({ features }),
+          deviceType,
           firmwareVersion,
           maxFieldBytes,
           domainHash: `0x${domainHash}`,
@@ -207,7 +210,15 @@ export async function testHardwareEip712(
           expectedAddress,
           recoveredAddress,
           signatureVerified,
-          durationMs: Date.now() - startedAt,
+          durationMs,
+        };
+
+        return {
+          preset,
+          deviceType,
+          firmwareVersion,
+          signatureVerified,
+          durationMs,
         };
       } finally {
         if (sessionAcquired) {
@@ -224,8 +235,9 @@ export async function testHardwareEip712(
       debugMethodName: 'EIP-712 hardware dev test',
     },
   );
-}
 
-export type IHardwareEip712TestResult = Awaited<
-  ReturnType<typeof testHardwareEip712>
->;
+  if (!diagnosticResult) {
+    throw new OneKeyLocalError('EIP-712 hardware test did not complete.');
+  }
+  return diagnosticResult;
+}

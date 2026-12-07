@@ -15,6 +15,12 @@ import type {
   IHardwareEip712TestPreset,
   IHardwareEip712TestResult,
 } from '@onekeyhq/kit-bg/src/services/hardwareEip712Test';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import {
+  EModalRoutes,
+  EModalSettingRoutes,
+  ERootRoutes,
+} from '@onekeyhq/shared/src/routes';
 
 const PRESET_OPTIONS: { label: string; value: IHardwareEip712TestPreset }[] = [
   {
@@ -36,7 +42,22 @@ export function HardwareEip712DevSettings() {
   const [error, setError] = useState<string>();
   const { copyText } = useClipboard();
 
-  const selectDevice = useCallback(() => {
+  const selectDevice = useCallback(async () => {
+    if (
+      platformEnv.isExtensionUiPopup ||
+      platformEnv.isExtensionUiSidePanel ||
+      platformEnv.isExtensionUiStandaloneWindow
+    ) {
+      // WebUSB device chooser requires a full extension tab.
+      await backgroundApiProxy.serviceApp.openExtensionExpandTab({
+        routes: [
+          ERootRoutes.Modal,
+          EModalRoutes.SettingModal,
+          EModalSettingRoutes.SettingListModal,
+        ],
+      });
+      return;
+    }
     const picker = Dialog.show({
       title: 'Select a OneKey device',
       showConfirmButton: false,
@@ -82,8 +103,8 @@ export function HardwareEip712DevSettings() {
   return (
     <YStack gap="$3" testID="hardware-eip712-test-panel">
       <SizableText size="$bodySm" color="$textSubdued">
-        Connect OneKey Pro (fw &gt;= 4.2.0, Blind Signing enabled for oversized
-        cases). Signs on m/44&apos;/60&apos;/0&apos;/0/0 and verifies ecrecover.
+        Connect OneKey Pro/Pro2 (Blind Signing enabled for oversized cases).
+        Signs on m/44&apos;/60&apos;/0&apos;/0/0 and verifies ecrecover.
       </SizableText>
       <Button
         testID="hardware-eip712-select-device"
