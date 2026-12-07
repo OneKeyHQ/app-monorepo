@@ -131,15 +131,18 @@ function hasPrivateSendCreateTokenAccountFeeTransfer({
 function buildPrivateSendDisplaySends({
   decodedTx,
   sends: historySends,
+  isIndexedHistory,
   networkLogoURI,
 }: {
   decodedTx: IDecodedTx;
   sends: IDecodedTxTransferInfo[];
+  isIndexedHistory?: boolean;
   networkLogoURI?: string;
 }) {
   const sends = getPrivateSendHistoryDisplaySends({
     decodedTx,
     sends: historySends,
+    isIndexedHistory,
   });
   const createTokenAccountFee = getPrivateSendCreateTokenAccountFee(decodedTx);
   if (!createTokenAccountFee) {
@@ -634,6 +637,7 @@ function TxActionTransferListView(props: ITxActionProps) {
     ? buildPrivateSendDisplaySends({
         decodedTx,
         sends,
+        isIndexedHistory: props.isIndexedHistory,
         networkLogoURI,
       })
     : sends;

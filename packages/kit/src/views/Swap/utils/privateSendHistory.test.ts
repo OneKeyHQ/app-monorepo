@@ -12,7 +12,10 @@ import {
   EDecodedTxStatus,
 } from '@onekeyhq/shared/types/tx';
 
-import { maybeOpenPrivateSendHistoryDetail } from './privateSendHistory';
+import {
+  matchesPrivateSendHistoryDetail,
+  maybeOpenPrivateSendHistoryDetail,
+} from './privateSendHistory';
 
 const mockGetSwapHistory = jest.fn<
   Promise<ISwapTxHistory | undefined>,
@@ -26,11 +29,25 @@ const mockUpdateSwapHistory = jest.fn<
   Promise<void>,
   [ISwapTxHistory, { shouldShowToast: boolean }]
 >();
+const mockAddSwapHistory = jest.fn<
+  Promise<{ durable: boolean }>,
+  [ISwapTxHistory]
+>();
+const mockGetLocalHistory = jest.fn<
+  Promise<IAccountHistoryTx | undefined>,
+  [{ accountId: string; networkId: string; historyId: string }]
+>();
 
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
+    serviceHistory: {
+      getLocalHistoryTxById: (
+        ...args: Parameters<typeof mockGetLocalHistory>
+      ) => mockGetLocalHistory(...args),
+    },
     serviceSwap: {
+      addSwapHistoryItem: (item: ISwapTxHistory) => mockAddSwapHistory(item),
       getPrivateSendSwapHistory: (params: IPrivateSendHistorySource) =>
         mockGetSwapHistory(params),
       fetchPrivateSendOrderDetailHistoryItem: (params: {
@@ -98,9 +115,11 @@ function createHistory(provider = 'SwapQuickeXPrivateSend'): ISwapTxHistory {
 
 function createWalletHistory(
   overrides: Partial<IAccountHistoryTx['decodedTx']> = {},
+  isLocalCreated?: boolean,
 ): IAccountHistoryTx {
   return {
     id: 'history-id',
+    isLocalCreated,
     decodedTx: {
       txid: 'deposit-tx',
       owner: 'sender',
@@ -154,12 +173,132 @@ async function openDetail(
   return item;
 }
 
+describe('Private Send order identity in an open detail', () => {
+  it('accepts a replacement only for the same payer, chain and provider order', () => {
+    const snapshot = createHistory();
+    snapshot.txInfo = {
+      ...snapshot.txInfo,
+      useOrderId: true,
+      orderId: snapshot.swapInfo.orderId,
+    };
+    const replacement = {
+      ...snapshot,
+      txInfo: { ...snapshot.txInfo, txId: 'replacement-tx' },
+    };
+    expect(matchesPrivateSendHistoryDetail(replacement, snapshot)).toBe(true);
+
+    const { sender, receiver } = replacement.accountInfo;
+    for (const otherSender of [
+      { ...sender, accountId: 'other-account' },
+      { ...sender, networkId: 'evm--10' },
+    ]) {
+      expect(
+        matchesPrivateSendHistoryDetail(
+          { ...replacement, accountInfo: { sender: otherSender, receiver } },
+          snapshot,
+        ),
+      ).toBe(false);
+    }
+    expect(
+      matchesPrivateSendHistoryDetail(
+        { ...replacement, swapInfo: createHistory('OtherProvider').swapInfo },
+        snapshot,
+      ),
+    ).toBe(false);
+    expect(
+      matchesPrivateSendHistoryDetail(
+        {
+          ...replacement,
+          txInfo: { ...replacement.txInfo, useOrderId: false },
+        },
+        snapshot,
+      ),
+    ).toBe(false);
+  });
+});
+
 describe('Private Send wallet history replay', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockGetSwapHistory.mockResolvedValue(createHistory());
     mockFetchOrderDetail.mockImplementation(async ({ item }) => item);
+    mockAddSwapHistory.mockResolvedValue({ durable: true });
+    mockGetLocalHistory.mockResolvedValue(undefined);
   });
+
+  it('opens the stored order for the linked replacement without rewriting history', async () => {
+    const previous = {
+      ...createWalletHistory({ status: EDecodedTxStatus.Dropped }),
+      replacedNextId: 'replacement-history',
+    };
+    const next = {
+      ...createWalletHistory({ txid: 'replacement-tx', payload: undefined }),
+      id: previous.replacedNextId,
+      replacedPrevId: previous.id,
+    };
+    const stored = createHistory();
+    stored.status = ESwapTxHistoryStatus.SUCCESS;
+    stored.txInfo.txId = next.decodedTx.txid;
+    mockGetLocalHistory.mockResolvedValueOnce(next);
+    mockGetSwapHistory.mockResolvedValueOnce(stored);
+
+    await expect(openDetail(previous)).resolves.toEqual(stored);
+    expect(mockGetLocalHistory).toHaveBeenCalledWith({
+      accountId: 'account-id',
+      networkId: nativeToken.networkId,
+      historyId: next.id,
+    });
+    expect(mockGetSwapHistory).toHaveBeenCalledTimes(1);
+    expect(mockGetSwapHistory).toHaveBeenCalledWith({
+      accountId: 'account-id',
+      networkId: nativeToken.networkId,
+      txId: next.decodedTx.txid,
+    });
+    expect(mockFetchOrderDetail).not.toHaveBeenCalled();
+    expect(mockAddSwapHistory).not.toHaveBeenCalled();
+    expect(mockUpdateSwapHistory).not.toHaveBeenCalled();
+  });
+
+  it('does not insert a dropped payment with an unverified replacement', async () => {
+    const previous = {
+      ...createWalletHistory({ status: EDecodedTxStatus.Dropped }),
+      replacedNextId: 'replacement-history',
+    };
+    mockGetLocalHistory.mockResolvedValueOnce({
+      ...createWalletHistory({
+        accountId: 'other-account',
+        txid: 'replacement-tx',
+      }),
+      id: previous.replacedNextId,
+      replacedPrevId: previous.id,
+    });
+    mockGetSwapHistory.mockResolvedValueOnce(undefined);
+
+    const detail = await openDetail(previous);
+    expect(detail.txInfo.txId).toBe(previous.decodedTx.txid);
+    expect(detail.status).toBe(ESwapTxHistoryStatus.FAILED);
+    expect(mockGetSwapHistory).toHaveBeenCalledTimes(1);
+    expect(mockFetchOrderDetail).not.toHaveBeenCalled();
+    expect(mockAddSwapHistory).not.toHaveBeenCalled();
+    expect(mockUpdateSwapHistory).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { isLocalCreated: true, receiver: 'receiver' },
+    { isLocalCreated: false, receiver: 'cached-recipient' },
+  ])(
+    'uses the recorded wallet recipient on replay when locally created ($isLocalCreated)',
+    async ({ isLocalCreated, receiver }) => {
+      const cached = createHistory();
+      cached.txInfo.receiver = 'cached-recipient';
+      mockGetSwapHistory.mockResolvedValue(cached);
+      const history = { ...createWalletHistory(), isLocalCreated };
+
+      await expect(openDetail(history)).resolves.toMatchObject({
+        txInfo: { receiver },
+      });
+    },
+  );
 
   it.each(
     ['SwapQuickeXPrivateSend', 'SwapRocketXPrivateSend'].flatMap((provider) =>
@@ -243,84 +382,91 @@ describe('Private Send wallet history replay', () => {
     expect(item.currencyId).toBe('usd');
   });
 
-  it('repairs a BTC order replay that cached the gross inputs as the payment', async () => {
-    const btc = {
-      ...nativeToken,
-      networkId: 'btc--0',
-      name: 'Bitcoin',
-      symbol: 'BTC',
-      decimals: 8,
-    };
-    const input = {
-      from: 'wallet-input',
-      to: '',
-      tokenIdOnNetwork: '',
-      name: 'Bitcoin',
-      icon: 'btc-icon',
-      symbol: 'BTC',
-      isNative: true,
-      isOwn: true,
-      amount: '303.70841663',
-      price: '75600',
-    };
-    const stored = createHistory();
-    stored.baseInfo.fromToken = { ...btc, contractAddress: '' };
-    stored.accountInfo.sender.networkId = btc.networkId;
-    stored.baseInfo.fromAmount = input.amount;
-    stored.ctx = { privateSendDisplayTransfers: [input] };
-    mockGetSwapHistory.mockResolvedValue(stored);
-    mockFetchOrderDetail.mockImplementation(async ({ item }) => ({
-      ...item,
-      status: ESwapTxHistoryStatus.SUCCESS,
-      baseInfo: { ...item.baseInfo, fromAmount: '1.1', toAmount: '1.09' },
-    }));
+  it.each(['1.10000568', undefined])(
+    'repairs a BTC order replay with cached gross inputs (raw net amount: %s)',
+    async (utxoNetAmount) => {
+      const btc = {
+        ...nativeToken,
+        networkId: 'btc--0',
+        name: 'Bitcoin',
+        symbol: 'BTC',
+        decimals: 8,
+      };
+      const input = {
+        from: 'wallet-input',
+        to: '',
+        tokenIdOnNetwork: '',
+        name: 'Bitcoin',
+        icon: 'btc-icon',
+        symbol: 'BTC',
+        isNative: true,
+        isOwn: true,
+        amount: '303.70841663',
+        price: '75600',
+      };
+      const stored = createHistory();
+      stored.baseInfo.fromToken = { ...btc, contractAddress: '' };
+      stored.accountInfo.sender.networkId = btc.networkId;
+      stored.baseInfo.fromAmount = input.amount;
+      stored.ctx = { privateSendDisplayTransfers: [input] };
+      mockGetSwapHistory.mockResolvedValue(stored);
+      mockFetchOrderDetail.mockImplementation(async ({ item }) => ({
+        ...item,
+        status: ESwapTxHistoryStatus.SUCCESS,
+        baseInfo: { ...item.baseInfo, fromAmount: '1.1', toAmount: '1.09' },
+      }));
 
-    const item = await openDetail(
-      createWalletHistory({
-        networkId: btc.networkId,
-        isFinal: true,
-        utxoNetAmount: '1.10000568',
-        totalFeeInNative: '0.00000568',
-        actions: [
+      const item = await openDetail(
+        createWalletHistory(
           {
-            type: EDecodedTxActionType.ASSET_TRANSFER,
-            assetTransfer: {
-              from: input.from,
-              to: 'provider-deposit',
-              sends: [input],
-              receives: [
-                { ...input, to: 'wallet-change', amount: '302.60841095' },
-                {
-                  ...input,
+            networkId: btc.networkId,
+            isFinal: true,
+            nativeAmount: '1.10000568',
+            utxoNetAmount,
+            totalFeeInNative: '0.00000568',
+            actions: [
+              {
+                type: EDecodedTxActionType.ASSET_TRANSFER,
+                assetTransfer: {
+                  from: input.from,
                   to: 'provider-deposit',
-                  amount: '1.1',
-                  isOwn: false,
+                  sends: [input],
+                  receives: [
+                    { ...input, to: 'wallet-change', amount: '302.60841095' },
+                    {
+                      ...input,
+                      to: 'provider-deposit',
+                      amount: '1.1',
+                      isOwn: false,
+                    },
+                  ],
                 },
-              ],
-            },
+              },
+            ],
           },
-        ],
-      }),
-      '$',
-      btc,
-    );
+          false,
+        ),
+        '$',
+        btc,
+      );
 
-    expect(item.ctx).toMatchObject({
-      privateSendDisplayTransfers: [{ ...input, amount: '1.1' }],
-    });
-    expect(item.status).toBe(ESwapTxHistoryStatus.SUCCESS);
-    expect(item.baseInfo.fromAmount).toBe('1.1');
-    expect(item.baseInfo.toAmount).toBe('1.09');
-    expect(item.txInfo.gasFeeInNative).toBe('0.00000568');
-    expect(mockFetchOrderDetail).toHaveBeenCalledWith({
-      item: expect.objectContaining({
-        baseInfo: expect.objectContaining({ fromAmount: '1.1' }),
-      }),
-    });
-    expect(mockUpdateSwapHistory).toHaveBeenCalledWith(item, {
-      shouldShowToast: false,
-    });
-  });
+      expect(item.ctx).toMatchObject({
+        privateSendDisplayTransfers: [{ ...input, amount: '1.1' }],
+      });
+      expect(item.status).toBe(ESwapTxHistoryStatus.SUCCESS);
+      expect(item.baseInfo.fromAmount).toBe('1.1');
+      expect(item.baseInfo.toAmount).toBe('1.09');
+      expect(item.txInfo.gasFeeInNative).toBe('0.00000568');
+      expect(mockFetchOrderDetail).toHaveBeenCalledWith({
+        item: expect.objectContaining({
+          baseInfo: expect.objectContaining({ fromAmount: '1.1' }),
+        }),
+      });
+      expect(mockUpdateSwapHistory).toHaveBeenCalledWith(item, {
+        shouldShowToast: false,
+      });
+    },
+  );
 
   it('does not open or update another account’s cached private send for an ordinary row', async () => {
     const historyTx = createWalletHistory({

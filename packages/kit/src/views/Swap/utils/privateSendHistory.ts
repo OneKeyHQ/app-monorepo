@@ -5,9 +5,12 @@ import { EModalRoutes, EModalSwapRoutes } from '@onekeyhq/shared/src/routes';
 import type { IModalSwapParamList } from '@onekeyhq/shared/src/routes/swap';
 import { getPrivateSendHistoryDisplaySends } from '@onekeyhq/shared/src/utils/historyUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
+import type { IPrivateSendHistorySource } from '@onekeyhq/shared/src/utils/swapHistoryUtils';
 import {
   getSwapProviderOrderIdFromContext,
+  hasSamePrivateSendHistoryOwner,
   isPrivateSendSwapHistoryItem,
+  isSamePrivateSendSwapHistoryItem,
   matchesPrivateSendHistorySource,
 } from '@onekeyhq/shared/src/utils/swapHistoryUtils';
 import type { IAccountHistoryTx } from '@onekeyhq/shared/types/history';
@@ -236,12 +239,14 @@ function shouldMergePrivateSendReplayBaseInfo({
 function mergePrivateSendHistoryReplayFields({
   item,
   replayItem,
+  isLocallyCreatedHistory,
   shouldMergeReplayBaseInfo,
   isReplayFeeConfirmed,
   shouldMergeReplayAmounts,
 }: {
   item: ISwapTxHistory;
   replayItem: ISwapTxHistory;
+  isLocallyCreatedHistory: boolean;
   shouldMergeReplayBaseInfo?: boolean;
   isReplayFeeConfirmed: boolean;
   shouldMergeReplayAmounts: boolean;
@@ -323,7 +328,11 @@ function mergePrivateSendHistoryReplayFields({
     updated = true;
   }
 
-  if (!nextItem.txInfo.receiver && replayItem.txInfo.receiver) {
+  if (
+    replayItem.txInfo.receiver &&
+    nextItem.txInfo.receiver !== replayItem.txInfo.receiver &&
+    (isLocallyCreatedHistory || !nextItem.txInfo.receiver)
+  ) {
     nextItem = {
       ...nextItem,
       txInfo: {
@@ -494,6 +503,7 @@ function getPrivateSendHistorySendData(historyTx: IAccountHistoryTx) {
   const transfers = getPrivateSendHistoryDisplaySends({
     decodedTx: historyTx.decodedTx,
     sends,
+    isIndexedHistory: historyTx.isLocalCreated === false,
   });
   return { transfers, hasIndexedBtcPayment: transfers !== sends };
 }
@@ -866,6 +876,92 @@ function canFetchPrivateSendOrderDetail(item: ISwapTxHistory) {
   return isPrivateSendSwapHistoryItem(item) && !!item.txInfo.txId;
 }
 
+export function matchesPrivateSendHistoryDetail(
+  item: ISwapTxHistory,
+  routeItem: ISwapTxHistory,
+) {
+  const { txId, orderId, useOrderId } = routeItem.txInfo;
+  const { accountId, networkId } = routeItem.accountInfo.sender;
+  if (!txId || !accountId) {
+    return isSamePrivateSendSwapHistoryItem(item, routeItem);
+  }
+  if (matchesPrivateSendHistorySource(item, { accountId, networkId, txId })) {
+    return true;
+  }
+  return (
+    !!orderId &&
+    !!useOrderId &&
+    !!item.txInfo.txId &&
+    !!item.txInfo.useOrderId &&
+    item.txInfo.orderId === orderId &&
+    isPrivateSendSwapHistoryItem(item) &&
+    hasSamePrivateSendHistoryOwner(item, routeItem) &&
+    item.swapInfo.provider.provider === routeItem.swapInfo.provider.provider
+  );
+}
+
+async function getScopedPrivateSendHistory(source: IPrivateSendHistorySource) {
+  if (!source.txId || !source.accountId || !source.networkId) return undefined;
+  try {
+    const item =
+      await backgroundApiProxy.serviceSwap.getPrivateSendSwapHistory(source);
+    return matchesPrivateSendHistorySource(item, source) ? item : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function getPrivateSendReplacement(historyTx: IAccountHistoryTx) {
+  const { accountId, networkId } = historyTx.decodedTx;
+  if (!accountId || !networkId) return undefined;
+
+  let current = historyTx;
+  const visited = new Set([current.id]);
+  try {
+    while (current.replacedNextId) {
+      const historyId = current.replacedNextId;
+      if (visited.has(historyId)) return undefined;
+      const replacement =
+        await backgroundApiProxy.serviceHistory.getLocalHistoryTxById({
+          historyId,
+          accountId,
+          networkId,
+        });
+      if (
+        !replacement ||
+        replacement.id !== historyId ||
+        replacement.replacedPrevId !== current.id ||
+        replacement.decodedTx.accountId !== accountId ||
+        replacement.decodedTx.networkId !== networkId
+      ) {
+        return undefined;
+      }
+      visited.add(historyId);
+      current = replacement;
+    }
+  } catch {
+    return undefined;
+  }
+  return getScopedPrivateSendHistory({
+    accountId,
+    networkId,
+    txId: current.decodedTx.txid,
+  });
+}
+
+function openPrivateSendHistoryDetail(
+  navigation: IPrivateSendHistoryNavigation,
+  item: ISwapTxHistory,
+) {
+  navigation.pushModal(EModalRoutes.SwapModal, {
+    screen: EModalSwapRoutes.SwapHistoryDetail,
+    params: {
+      txHistoryOrderId: item.swapInfo.orderId,
+      txHistoryList: [item],
+    },
+  });
+}
+
 export async function maybeOpenPrivateSendHistoryDetail({
   historyTx,
   navigation,
@@ -881,21 +977,29 @@ export async function maybeOpenPrivateSendHistoryDetail({
   tokenInfo?: IToken;
   currencySymbol?: string;
 }) {
-  const { txid: txId, accountId, networkId } = historyTx.decodedTx;
-  const source = { txId, accountId, networkId };
-  let txHistoryItem: ISwapTxHistory | undefined;
-  if (txId && accountId && networkId) {
-    try {
-      txHistoryItem =
-        await backgroundApiProxy.serviceSwap.getPrivateSendSwapHistory(source);
-    } catch {
-      txHistoryItem = undefined;
+  const { txid: txId, accountId, networkId, status } = historyTx.decodedTx;
+  const isPrivateSend = isPrivateSendHistoryTx(historyTx);
+  const wasReplaced =
+    isPrivateSend &&
+    !!historyTx.replacedNextId &&
+    (status === EDecodedTxStatus.Dropped ||
+      status === EDecodedTxStatus.Removed);
+  if (wasReplaced) {
+    const replacement = await getPrivateSendReplacement(historyTx);
+    if (replacement) {
+      openPrivateSendHistoryDetail(
+        navigation,
+        ensurePrivateSendHistoryOrderId(replacement),
+      );
+      return true;
     }
   }
-  if (!matchesPrivateSendHistorySource(txHistoryItem, source)) {
-    txHistoryItem = undefined;
-  }
-  if (!isPrivateSendHistoryTx(historyTx) && !txHistoryItem) return false;
+  const txHistoryItem = await getScopedPrivateSendHistory({
+    txId,
+    accountId,
+    networkId,
+  });
+  if (!isPrivateSend && !txHistoryItem) return false;
 
   let resolvedNetwork = network;
   let resolvedTokenInfo = tokenInfo;
@@ -972,6 +1076,7 @@ export async function maybeOpenPrivateSendHistoryDetail({
       ? mergePrivateSendHistoryReplayFields({
           item: txHistoryItem,
           replayItem: replayTxHistoryItem,
+          isLocallyCreatedHistory: historyTx.isLocalCreated === true,
           shouldMergeReplayBaseInfo: !!resolvedTokenInfo,
           shouldMergeReplayAmounts:
             !historyTx.decodedTx.isFinal ||
@@ -986,7 +1091,7 @@ export async function maybeOpenPrivateSendHistoryDetail({
   const shouldPersistResolvedTokenDetails = false;
 
   let orderDetailTxHistoryItem = resolvedTxHistoryItem;
-  if (canFetchPrivateSendOrderDetail(resolvedTxHistoryItem)) {
+  if (!wasReplaced && canFetchPrivateSendOrderDetail(resolvedTxHistoryItem)) {
     try {
       orderDetailTxHistoryItem =
         await backgroundApiProxy.serviceSwap.fetchPrivateSendOrderDetailHistoryItem(
@@ -1003,27 +1108,24 @@ export async function maybeOpenPrivateSendHistoryDetail({
   const nextTxHistoryItem = ensurePrivateSendHistoryOrderId(
     orderDetailTxHistoryItem,
   );
-  if (shouldPersistFallbackHistory) {
-    await backgroundApiProxy.serviceSwap.addSwapHistoryItem(nextTxHistoryItem);
-  } else if (
-    shouldPersistResolvedTokenDetails ||
-    shouldPersistReplayFields ||
-    shouldPersistOrderDetailFields
-  ) {
-    await backgroundApiProxy.serviceSwap.updateSwapHistoryItem(
-      nextTxHistoryItem,
-      { shouldShowToast: false },
-    );
+  // An unresolved predecessor can be displayed without writing stale history.
+  if (!wasReplaced) {
+    if (shouldPersistFallbackHistory) {
+      await backgroundApiProxy.serviceSwap.addSwapHistoryItem(
+        nextTxHistoryItem,
+      );
+    } else if (
+      shouldPersistResolvedTokenDetails ||
+      shouldPersistReplayFields ||
+      shouldPersistOrderDetailFields
+    ) {
+      await backgroundApiProxy.serviceSwap.updateSwapHistoryItem(
+        nextTxHistoryItem,
+        { shouldShowToast: false },
+      );
+    }
   }
-  const txHistoryOrderId = nextTxHistoryItem.swapInfo.orderId;
-
-  navigation.pushModal(EModalRoutes.SwapModal, {
-    screen: EModalSwapRoutes.SwapHistoryDetail,
-    params: {
-      txHistoryOrderId,
-      txHistoryList: [nextTxHistoryItem],
-    },
-  });
+  openPrivateSendHistoryDetail(navigation, nextTxHistoryItem);
 
   return true;
 }

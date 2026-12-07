@@ -46,40 +46,34 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/privacyChainPool', () => ({
   withPrivacyChainPoolProvider: (component: unknown) => component,
 }));
-jest.mock(
-  '@onekeyhq/kit/src/views/AssetDetails/pages/TokenDetails/useLocalWalletPool',
-  () => ({
-    useLocalWalletPool: () => ({
-      isReady: true,
-      isWalletSupported: true,
-      enabled: mockSyncStatus === 'on' || mockSyncStatus === 'chainPaused',
-      isSyncPaused:
-        mockSyncStatus === 'accountPaused' || mockSyncStatus === 'chainPaused',
-      pool: { source: 'localScan' },
-    }),
+jest.mock('@onekeyhq/kit/src/hooks/useLocalWalletPool', () => ({
+  useLocalWalletPool: () => ({
+    isReady: true,
+    isWalletSupported: true,
+    enabled: mockSyncStatus === 'on' || mockSyncStatus === 'chainPaused',
+    isSyncPaused:
+      mockSyncStatus === 'accountPaused' || mockSyncStatus === 'chainPaused',
+    pool: { source: 'localScan' },
   }),
-);
-jest.mock(
-  '@onekeyhq/kit/src/views/AssetDetails/pages/TokenDetails/LocalWalletPoolStatus',
-  () => ({
-    LocalWalletPoolStatus: (props: {
-      accountId: string;
-      presentation: string;
-      renderEnableTrigger: (props: {
-        onPress: () => Promise<void>;
-        loading: boolean;
-        disabled: boolean;
-      }) => React.ReactNode;
-    }) => {
-      mockTrigger(props.accountId, props.presentation);
-      return props.renderEnableTrigger({
-        onPress: mockSyncAction,
-        loading: false,
-        disabled: false,
-      });
-    },
-  }),
-);
+}));
+jest.mock('@onekeyhq/kit/src/components/LocalWalletPoolStatus', () => ({
+  LocalWalletPoolStatus: (props: {
+    accountId: string;
+    presentation: string;
+    renderEnableTrigger: (props: {
+      onPress: () => Promise<void>;
+      loading: boolean;
+      disabled: boolean;
+    }) => React.ReactNode;
+  }) => {
+    mockTrigger(props.accountId, props.presentation);
+    return props.renderEnableTrigger({
+      onPress: mockSyncAction,
+      loading: false,
+      disabled: false,
+    });
+  },
+}));
 jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
   usePromiseResult: () => ({
     run: mockRun,
@@ -107,7 +101,7 @@ jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
   }),
 }));
 jest.mock(
-  '@onekeyhq/kit/src/views/AssetDetails/pages/TokenDetails/LocalWalletPasswordAlert',
+  '@onekeyhq/kit/src/components/LocalWalletPoolStatus/LocalWalletPasswordAlert',
   () => ({
     LocalWalletPasswordAlert: ({ onVerified }: { onVerified: () => void }) => (
       <button type="button" onClick={onVerified}>

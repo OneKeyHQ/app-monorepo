@@ -685,12 +685,45 @@ export function getUtxoHistoryDisplayValue({
   return moved.toFixed();
 }
 
+function sumBtcHistoryTransfers(transfers: IDecodedTxTransferInfo[]) {
+  return transfers.reduce(
+    (total, transfer) => total.plus(transfer.rawAmount ?? transfer.amount),
+    new BigNumber(0),
+  );
+}
+
+function getLegacyIndexedBtcNetDebit(
+  decodedTx: IDecodedTx,
+  sends: IDecodedTxTransferInfo[],
+) {
+  const amount = decodedTx.nativeAmount;
+  if (!amount) return undefined;
+
+  const receives = decodedTx.actions.flatMap(
+    (action) => action.assetTransfer?.receives ?? [],
+  );
+  if (!receives.length || receives.some((receive) => receive.isOwn !== true)) {
+    return amount;
+  }
+
+  // Legacy UTXO history could project a self-transfer into a positive amount.
+  // When only owned outputs are recorded, independently check input minus change.
+  const debit = new BigNumber(amount);
+  if (debit.isNegative()) return amount;
+  const ownedNet = sumBtcHistoryTransfers(sends).minus(
+    sumBtcHistoryTransfers(receives),
+  );
+  return ownedNet.eq(debit) ? amount : undefined;
+}
+
 export function getPrivateSendHistoryDisplaySends({
   decodedTx,
   sends,
+  isIndexedHistory,
 }: {
   decodedTx: IDecodedTx;
   sends: IDecodedTxTransferInfo[];
+  isIndexedHistory?: boolean;
 }): IDecodedTxTransferInfo[] {
   const [firstSend] = sends;
   if (
@@ -705,7 +738,11 @@ export function getPrivateSendHistoryDisplaySends({
 
   // Indexed BTC sends are per-address debits. The account net debit already
   // excludes change and includes the network fee, which is shown separately.
-  const netDebit = new BigNumber(decodedTx.utxoNetAmount ?? '').abs();
+  const indexedAmount =
+    decodedTx.utxoNetAmount === undefined && isIndexedHistory
+      ? getLegacyIndexedBtcNetDebit(decodedTx, sends)
+      : decodedTx.utxoNetAmount;
+  const netDebit = new BigNumber(indexedAmount ?? '').abs();
   const fee = new BigNumber(decodedTx.totalFeeInNative ?? '');
   const payment = netDebit.minus(fee);
   if (

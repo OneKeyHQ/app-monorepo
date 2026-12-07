@@ -5,11 +5,11 @@ import { useIntl } from 'react-intl';
 
 import { Notice } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { LocalWalletPoolStatus } from '@onekeyhq/kit/src/components/LocalWalletPoolStatus';
+import { LocalWalletPasswordAlert } from '@onekeyhq/kit/src/components/LocalWalletPoolStatus/LocalWalletPasswordAlert';
+import { useLocalWalletPool } from '@onekeyhq/kit/src/hooks/useLocalWalletPool';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { withPrivacyChainPoolProvider } from '@onekeyhq/kit/src/states/jotai/contexts/privacyChainPool';
-import { LocalWalletPasswordAlert } from '@onekeyhq/kit/src/views/AssetDetails/pages/TokenDetails/LocalWalletPasswordAlert';
-import { LocalWalletPoolStatus } from '@onekeyhq/kit/src/views/AssetDetails/pages/TokenDetails/LocalWalletPoolStatus';
-import { useLocalWalletPool } from '@onekeyhq/kit/src/views/AssetDetails/pages/TokenDetails/useLocalWalletPool';
 import { XMR_POOL_IDS } from '@onekeyhq/kit-bg/src/vaults/impls/xmr/types';
 import {
   EAppEventBusNames,

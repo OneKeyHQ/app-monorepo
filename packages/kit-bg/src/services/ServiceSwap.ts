@@ -251,7 +251,6 @@ type IPrivateSendOrderDetail = {
   fromToken?: ISwapTokenBase;
   toToken?: ISwapTokenBase;
   toAmount?: string;
-  receivingAddress?: string;
   percentageFee?: number;
   protocolFee?: number;
   instantRate?: string;
@@ -376,7 +375,6 @@ function mergePrivateSendOrderDetailToSwapHistory({
       txId: orderDetail.txId ?? item.txInfo.txId,
       orderId: orderDetail.orderId ?? item.txInfo.orderId,
       useOrderId: item.txInfo.useOrderId,
-      receiver: orderDetail.receivingAddress ?? item.txInfo.receiver,
     },
     swapInfo: {
       ...item.swapInfo,

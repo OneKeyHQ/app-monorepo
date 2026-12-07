@@ -4,7 +4,7 @@ import {
   type IOnChainHistoryTx,
   type IOnChainHistoryTxTransfer,
 } from '../../types/history';
-import { EDecodedTxStatus } from '../../types/tx';
+import { EDecodedTxActionType, EDecodedTxStatus } from '../../types/tx';
 
 import {
   convertHistoryTxsFiatCurrency,
@@ -69,6 +69,67 @@ describe('getPrivateSendHistoryDisplaySends', () => {
       { ...input, amount: '1.1', rawAmount: undefined },
     ]);
     expect(sends.map(({ amount }) => amount)).toEqual(['2', '3']);
+  });
+
+  it('corrects legacy indexed BTC debits when only owned change was recorded', () => {
+    const sends = [{ ...input, amount: '303.70841663', rawAmount: undefined }];
+    const legacyTx: IDecodedTx = {
+      ...decodedTx,
+      utxoNetAmount: undefined,
+      nativeAmount: '1.10000568',
+      actions: [
+        {
+          type: EDecodedTxActionType.ASSET_TRANSFER,
+          assetTransfer: {
+            from: 'wallet',
+            to: 'provider',
+            sends,
+            receives: [
+              { ...input, amount: '302.60841095', rawAmount: undefined },
+            ],
+          },
+        },
+      ],
+    };
+    expect(
+      getPrivateSendHistoryDisplaySends({
+        decodedTx: legacyTx,
+        sends,
+        isIndexedHistory: true,
+      }),
+    ).toEqual([{ ...sends[0], amount: '1.1' }]);
+    expect(
+      getPrivateSendHistoryDisplaySends({ decodedTx: legacyTx, sends }),
+    ).toBe(sends);
+  });
+
+  it('preserves a legacy indexed self-transfer whose amount was projected', () => {
+    const sends = [input];
+    const legacyTx: IDecodedTx = {
+      ...decodedTx,
+      utxoNetAmount: undefined,
+      nativeAmount: '1.99999432',
+      actions: [
+        {
+          type: EDecodedTxActionType.ASSET_TRANSFER,
+          assetTransfer: {
+            from: 'wallet',
+            to: 'wallet-other-address',
+            sends,
+            receives: [
+              { ...input, amount: '1.99999432', rawAmount: undefined },
+            ],
+          },
+        },
+      ],
+    };
+    expect(
+      getPrivateSendHistoryDisplaySends({
+        decodedTx: legacyTx,
+        sends,
+        isIndexedHistory: true,
+      }),
+    ).toBe(sends);
   });
 
   it.each<Partial<IDecodedTx>>([
