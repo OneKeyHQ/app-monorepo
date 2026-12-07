@@ -325,7 +325,8 @@ export function getDrawingLineStyleUse(
   if (tool === 'icon') shape ??= 'star';
   else if (tool === 'emoji' || tool === 'sticker') shape ??= 'smile';
   else shape = undefined;
-  // Candles copied from the chart keep the chart's colors and widths.
+  // Candles copied from the chart keep the chart's colors and widths; a
+  // measurement and a volume profile have colors of their own.
   const candles = tool === 'barsPattern' || tool === 'ghostFeed';
   // Text and labels have no outline; filled glyphs and bubbles have none
   // that follows the line width or dash.
@@ -345,11 +346,37 @@ export function getDrawingLineStyleUse(
       'comment',
     ].includes(tool);
   return {
-    color: !candles && tool !== 'volumeProfile' && shape !== 'smile',
+    color:
+      !candles &&
+      tool !== 'measure' &&
+      tool !== 'volumeProfile' &&
+      shape !== 'smile',
     width: outlined && !candles,
     dash:
       outlined && !['callout', 'arrowMarker', 'anchoredText'].includes(tool),
   };
+}
+
+/**
+ * The same for drawings selected together: a style change reaches each of
+ * them that is not locked, so a control is of use when one of those paints
+ * with it. `tool` and `stamp` are what is armed while nothing is selected.
+ */
+export function getSelectionLineStyleUse(
+  drawings: readonly Pick<IDrawing, 'tool' | 'stamp' | 'locked'>[],
+  tool: IDrawingTool | 'cursor',
+  stamp?: IDrawingStyle['stamp'],
+) {
+  if (!drawings.length) return getDrawingLineStyleUse(tool, stamp);
+  const unlocked = drawings.filter((drawing) => !drawing.locked);
+  const use = { color: false, width: false, dash: false };
+  for (const drawing of unlocked.length ? unlocked : drawings) {
+    const own = getDrawingLineStyleUse(drawing.tool, drawing.stamp);
+    use.color ||= own.color;
+    use.width ||= own.width;
+    use.dash ||= own.dash;
+  }
+  return use;
 }
 
 export function isRangeTool(tool: IDrawingTool | 'cursor') {

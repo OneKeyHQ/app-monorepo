@@ -33,8 +33,8 @@ import {
   DRAWING_TOOLBAR_GROUPS,
   DRAWING_TOOLBAR_GROUP_LABEL_IDS,
   DRAWING_TOOLS,
-  getDrawingLineStyleUse,
   getDrawingToolbarGroup,
+  getSelectionLineStyleUse,
   isFreehandTool,
   isPathTool,
   isTextDrawingTool,
@@ -180,7 +180,13 @@ export function NativeDrawingToolbar({
   const style = selected ?? state.style;
   const activeTool = selected?.tool ?? state.tool;
   const hasText = isTextDrawingTool(activeTool);
-  const lineStyleUse = getDrawingLineStyleUse(activeTool, style.stamp);
+  const lineStyleUse = getSelectionLineStyleUse(
+    state.history.present.filter((drawing) =>
+      state.selectedIds.includes(drawing.id),
+    ),
+    activeTool,
+    style.stamp,
+  );
   // The palette sets the text color of a text tool, else the line color.
   const hasColor = hasText || lineStyleUse.color;
   const disabled =

@@ -56,6 +56,7 @@ import {
   MAX_DRAWINGS,
   getDrawingLineStyleUse,
   getDrawingToolbarGroup,
+  getSelectionLineStyleUse,
   isFreehandTool,
   isPathTool,
   isTextDrawingTool,
@@ -594,7 +595,13 @@ export function DrawingToolbar({
   const style = selected ?? state.style;
   const activeTool = selected?.tool ?? state.tool;
   const hasText = isTextDrawingTool(activeTool);
-  const lineStyleUse = getDrawingLineStyleUse(activeTool, style.stamp);
+  const lineStyleUse = getSelectionLineStyleUse(
+    state.history.present.filter((drawing) =>
+      state.selectedIds.includes(drawing.id),
+    ),
+    activeTool,
+    style.stamp,
+  );
   const groups = DRAWING_TOOLBAR_GROUPS;
   const toolLabel = (tool: IDrawingTool) =>
     intl.formatMessage({ id: DRAWING_TOOLS[tool].labelId });
@@ -1452,7 +1459,7 @@ export function DrawingToolbar({
                 <XStack gap={6}>
                   <LineStyleControls
                     style={style}
-                    use={lineStyleUse}
+                    use={getDrawingLineStyleUse(activeTool)}
                     disabled={styleDisabled}
                     onChange={controller.changeStyle}
                   />

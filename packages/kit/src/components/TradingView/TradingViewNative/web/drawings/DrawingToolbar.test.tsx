@@ -99,6 +99,7 @@ function Toolbar({
   toolsContainer,
   tool,
   stamp,
+  select,
 }: {
   coin: string;
   enabled?: boolean;
@@ -108,6 +109,8 @@ function Toolbar({
   /** Armed once the drawings are ready, with `stamp` as its style. */
   tool?: IDrawingTool;
   stamp?: IDrawingStyle['stamp'];
+  /** Saved drawings selected together once they are ready, in this order. */
+  select?: readonly string[];
 }) {
   const controller = useChartDrawings({
     enabled,
@@ -116,13 +119,17 @@ function Toolbar({
     rootRef: useRef(null),
     storageKey: coin,
   });
-  const { selectTool, changeStyle } = controller;
+  const { selectTool, changeStyle, selectDrawing } = controller;
   const { ready } = controller.state;
   useEffect(() => {
     if (!ready || !tool) return;
     selectTool(tool);
     if (stamp) changeStyle({ stamp });
   }, [changeStyle, ready, selectTool, stamp, tool]);
+  useEffect(() => {
+    if (!ready) return;
+    select?.forEach((id, index) => selectDrawing(id, index > 0));
+  }, [ready, select, selectDrawing]);
   return (
     <DrawingToolbar
       controller={controller}
@@ -358,6 +365,7 @@ it('keeps menu keys with the toolbar that has focus and closes a menu that focus
 it.each<[IDrawingTool, IDrawingStyle['stamp'], [boolean, boolean, boolean]]>([
   ['trend', undefined, [true, true, true]],
   ['volumeProfile', undefined, [false, true, true]],
+  ['measure', undefined, [false, true, true]],
   ['barsPattern', undefined, [false, false, true]],
   ['callout', undefined, [true, true, false]],
   ['note', undefined, [true, false, false]],
@@ -381,6 +389,52 @@ it.each<[IDrawingTool, IDrawingStyle['stamp'], [boolean, boolean, boolean]]>([
         has(ETranslations.market_drawing_line_width__title),
         has(ETranslations.market_chart_settings__line_style),
       ]).toEqual([color, width, dash]),
+    );
+  },
+);
+
+// A style change reaches every drawing of a selection, so the bar offers what
+// any of them paints with, whichever was selected last.
+it.each([
+  [['arrow'], [true, false, false]],
+  [
+    ['trend', 'arrow'],
+    [true, true, true],
+  ],
+  [
+    ['arrow', 'trend'],
+    [true, true, true],
+  ],
+])(
+  'offers the selection %s the line controls its drawings paint with',
+  async (select, offered) => {
+    const drawing = {
+      color: '#2962FF',
+      width: 2,
+      dash: 'solid',
+      locked: false,
+      points: [
+        { time: 1_700_000_600, price: 110 },
+        { time: 1_700_001_200, price: 100 },
+      ],
+    };
+    jest.mocked(appStorage.getItem).mockResolvedValue(
+      JSON.stringify([
+        { ...drawing, id: 'trend', tool: 'trend' },
+        { ...drawing, id: 'arrow', tool: 'arrowUp' },
+      ]),
+    );
+    render(<Toolbar coin="BTC" enabled select={select} />);
+    const properties = await screen.findByTestId('chart-drawing-properties');
+    const has = (label: ETranslations) =>
+      within(properties).queryByLabelText(label) !== null;
+
+    await waitFor(() =>
+      expect([
+        has(ETranslations.market_drawing_drawing_color__title),
+        has(ETranslations.market_drawing_line_width__title),
+        has(ETranslations.market_chart_settings__line_style),
+      ]).toEqual(offered),
     );
   },
 );

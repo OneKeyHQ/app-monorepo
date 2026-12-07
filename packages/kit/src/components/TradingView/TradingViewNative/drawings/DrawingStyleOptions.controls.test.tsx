@@ -12,12 +12,13 @@ import { drawChartDrawings } from '../web/drawings/geometry';
 
 import { DrawingStyleOptions } from './DrawingStyleOptions';
 import { getDefaultDrawingLevels } from './fibonacci';
-import { getDrawingGeometry } from './geometry';
+import { getDrawingGeometry, hitTestDrawings } from './geometry';
 import { getDrawingLabelLayout } from './labelLayout';
 import {
   DRAWING_TOOLS,
   getDrawingDefaultStyle,
   getDrawingLineStyleUse,
+  getSelectionLineStyleUse,
   isFreehandTool,
   isTextDrawingTool,
   screenToDrawingPoint,
@@ -517,6 +518,52 @@ describe('DrawingStyleOptions controls', () => {
   );
 });
 
+describe('labels kept in the pane', () => {
+  // The chart scrolled on past the drawing, which is now left of the pane,
+  // and its label goes with it.
+  it.each(['forecast', 'volumeProfile'] as const)(
+    'lets the label of %s leave the pane with its drawing',
+    (tool) => {
+      const scrolled = {
+        ...projection,
+        viewport: {
+          ...projection.viewport,
+          offset: projection.viewport.offset - 600,
+        },
+      };
+      const drawing = {
+        ...createDrawing(tool),
+        points: [
+          { time: candles[10].t, price: 100 },
+          { time: candles[40].t, price: 108 },
+        ],
+      };
+      const { handles, labels } = getDrawingGeometry(drawing, scrolled);
+
+      expect(Math.max(...handles.map((handle) => handle.x))).toBeLessThan(0);
+      expect(labels.length).toBeGreaterThan(0);
+      for (const label of labels) {
+        const layout = getDrawingLabelLayout(label, scrolled);
+        expect(layout.x + layout.width).toBeLessThan(0);
+        // Where the label would sit if it were kept in the pane, a press
+        // reaches the chart, e.g. to scroll it, and not the drawing.
+        const kept = getDrawingLabelLayout(
+          { ...label, keepInPane: true },
+          scrolled,
+        );
+        expect(
+          hitTestDrawings(
+            [drawing],
+            { x: kept.x + kept.width / 2, y: kept.y + kept.height / 2 },
+            scrolled,
+            null,
+          ),
+        ).toBeNull();
+      }
+    },
+  );
+});
+
 describe('getDrawingLineStyleUse', () => {
   const stamps = [
     undefined,
@@ -538,7 +585,8 @@ describe('getDrawingLineStyleUse', () => {
   // to tell exactly what each tool paints with, for an icon by its stamp.
   it('tells which of the line color, width and dash a tool paints with', () => {
     const wrong: string[] = [];
-    for (const tool of tools) {
+    // Measure has no settings, yet its tool shows the properties bar.
+    for (const tool of Object.keys(DRAWING_TOOLS) as IDrawingTool[]) {
       const isIcon = DRAWING_TOOLS[tool].group === 'Icons';
       for (const stamp of isIcon ? stamps : [undefined]) {
         const placed = { ...createDrawing(tool), stamp };
@@ -591,5 +639,29 @@ describe('getDrawingLineStyleUse', () => {
       width: true,
       dash: true,
     });
+  });
+
+  // A style change reaches every unlocked drawing of a selection.
+  it('offers a selection what any of its unlocked drawings paints with', () => {
+    const arrow = { tool: 'arrowUp', locked: false } as const;
+    const trend = { tool: 'trend', locked: false } as const;
+    const profile = { tool: 'volumeProfile', locked: false } as const;
+    const arrowOnly = { color: true, width: false, dash: false };
+    const all = { color: true, width: true, dash: true };
+
+    expect(getSelectionLineStyleUse([arrow], 'cursor')).toEqual(arrowOnly);
+    expect(getSelectionLineStyleUse([trend, arrow], 'cursor')).toEqual(all);
+    expect(getSelectionLineStyleUse([profile], 'cursor').color).toBe(false);
+    expect(
+      getSelectionLineStyleUse([{ ...trend, locked: true }, arrow], 'cursor'),
+    ).toEqual(arrowOnly);
+    // A locked drawing on its own keeps its controls, which are disabled.
+    expect(
+      getSelectionLineStyleUse([{ ...trend, locked: true }], 'cursor'),
+    ).toEqual(all);
+    // Nothing selected: the armed tool.
+    expect(getSelectionLineStyleUse([], 'emoji', 'heart')).toEqual(
+      getDrawingLineStyleUse('emoji', 'heart'),
+    );
   });
 });

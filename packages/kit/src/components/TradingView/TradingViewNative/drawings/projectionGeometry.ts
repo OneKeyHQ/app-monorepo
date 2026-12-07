@@ -209,6 +209,22 @@ export function appendProjectionGeometry(
   if (!a) return false;
   const b = second ?? a;
   const c = handles[2] ?? b;
+  // A label kept in the pane would stay at its edge after its drawing has
+  // scrolled out of view, so it is kept in only while this box is in view.
+  const isInPane = (
+    left: number,
+    right: number,
+    top: number,
+    bottom: number,
+  ) => {
+    'worklet';
+    return (
+      right >= 0 &&
+      left <= projection.layout.priceAxisX &&
+      bottom >= 0 &&
+      top <= projection.layout.mainChartBottom
+    );
+  };
   const rect = (
     left: number,
     right: number,
@@ -336,7 +352,12 @@ export function appendProjectionGeometry(
         verticalAlign: 'bottom',
         padding: 6,
         radius: 4,
-        keepInPane: true,
+        keepInPane: isInPane(
+          Math.min(a.x, b.x),
+          Math.max(a.x, b.x),
+          Math.min(a.y, b.y),
+          Math.max(a.y, b.y),
+        ),
       });
     return true;
   }
@@ -544,7 +565,8 @@ export function appendProjectionGeometry(
           text: `POC ${formatDrawingNumber(pocPrice, getDrawingPricePrecision(projection))}`,
           color: drawing.textColor ?? '#F23645',
           fontSize: drawing.fontSize,
-          keepInPane: true,
+          // The label belongs to the POC line.
+          keepInPane: isInPane(left, right, priceY(pocPrice), priceY(pocPrice)),
         });
     }
     return true;
