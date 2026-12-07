@@ -150,6 +150,14 @@ export interface IDevSettings {
   // Submission remains blocked; this only lets QA walk through the UI flow
   // (e.g. BTC 200+ split cases that need high balances) without a signer.
   allowBulkSendWatchingAccount?: boolean;
+  // Let the tx confirm page go on to signing while the account cannot pay
+  // the fee or the amount, so QA can check what a device signs (e.g. a TRON
+  // bulk send of 50 recipients) without funding the test account. Only
+  // honored together with alwaysSignOnlySendTx: nothing signed this way is
+  // broadcast. Not honored for external accounts, whose connected wallet
+  // sends the tx while signing it, nor for a request from a site, which
+  // gets the signed tx back.
+  skipInsufficientBalanceCheckWhenSignOnly?: boolean;
   // Disable custom User-Agent injection (debug only).
   // When true, buildCustomUA() returns null, all call sites fall back to
   // the runtime default UA.
@@ -220,6 +228,18 @@ export function getDevSettingsForceEarnClientFeatures(
     return false;
   }
   return devSettings.settings?.forceEarnClientFeatures === true;
+}
+
+export function getDevSettingsSkipInsufficientBalanceCheck(
+  devSettings: IDevSettingsPersistAtom,
+) {
+  if (!devSettings.enabled) {
+    return false;
+  }
+  return Boolean(
+    devSettings.settings?.alwaysSignOnlySendTx &&
+    devSettings.settings?.skipInsufficientBalanceCheckWhenSignOnly,
+  );
 }
 export const {
   target: devSettingsPersistAtom,
