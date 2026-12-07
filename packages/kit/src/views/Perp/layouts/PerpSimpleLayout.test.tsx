@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 
-import type { ComponentProps, PropsWithChildren } from 'react';
+import type { ComponentProps, PropsWithChildren, Ref } from 'react';
 
 import { act, fireEvent, render, within } from '@testing-library/react';
 
@@ -27,9 +27,7 @@ let listedMarkets: string[] = [];
 let cachedMarkets: string[] = [];
 const position = { position: { coin: 'ETH', leverage: { value: 7 } } };
 let activePositions = [position];
-const getActiveAssetDataByCoin = jest.fn(async () => ({
-  leverage: { value: 12 },
-}));
+const getOrderDisplayLeverage = jest.fn(async () => 12);
 const order = {
   oid: 1,
   coin: 'xyz:GOLD',
@@ -59,10 +57,12 @@ let finishedTwapOrders: {
 const showDepositWithdrawModal = jest.fn();
 const Box = ({
   children,
+  ref,
   disabled,
   onPress,
   testID,
 }: PropsWithChildren<{
+  ref?: Ref<HTMLDivElement>;
   disabled?: boolean;
   onPress?: () => void;
   testID?: string;
@@ -77,7 +77,9 @@ const Box = ({
       {children}
     </button>
   ) : (
-    <div data-testid={testID}>{children}</div>
+    <div ref={ref} data-testid={testID}>
+      {children}
+    </div>
   );
 const Empty = () => null;
 const mocks = {
@@ -134,7 +136,7 @@ const mocks = {
     default: {
       serviceHyperliquid: {
         getPortfolioHistory: async () => [],
-        getActiveAssetDataByCoin,
+        getOrderDisplayLeverage,
         getTokenSearchAliases: async () => ({}),
         getTradingUniverse: async () => ({
           universesByDex: [
@@ -326,23 +328,52 @@ it('shows the matching position leverage on open orders for the same contract', 
   }
 });
 
-it('loads the account leverage once for two orders on the same contract without a position', async () => {
+it('requests missing leverage only when an order on the selected tab is visible', async () => {
   const actual = jest.requireActual<
     typeof import('@onekeyhq/kit/src/hooks/usePromiseResult')
   >('@onekeyhq/kit/src/hooks/usePromiseResult');
   usePromiseResult.mockImplementation(actual.usePromiseResult);
-  activePositions = [];
-  ordinaryOrders = [order, { ...order, oid: 2 }];
+  const previousObserver = globalThis.IntersectionObserver;
+  const show = new Map<Element, () => void>();
+  globalThis.IntersectionObserver = jest.fn(
+    (callback: IntersectionObserverCallback) => ({
+      observe: (target: Element) =>
+        show.set(target, () =>
+          callback(
+            [
+              {
+                target,
+                isIntersecting: true,
+                intersectionRatio: 1,
+              } as IntersectionObserverEntry,
+            ],
+            {} as IntersectionObserver,
+          ),
+        ),
+      disconnect: jest.fn(),
+    }),
+  ) as unknown as typeof IntersectionObserver;
+  ordinaryOrders = [order, { ...order, oid: 2, coin: 'BTC' }];
   try {
     const view = render(<PerpSimpleLayout />);
-    expect(await view.findAllByText('12x')).toHaveLength(2);
-    expect(getActiveAssetDataByCoin).toHaveBeenCalledTimes(1);
-    expect(getActiveAssetDataByCoin).toHaveBeenCalledWith({
+    expect(show.size).toBe(0);
+    fireEvent.click(view.getByTestId('perps-simple-orders-tab'));
+    expect(show.size).toBe(2);
+    expect(getOrderDisplayLeverage).not.toHaveBeenCalled();
+    const row = view.getByTestId('perps-simple-order-xyz:GOLD');
+    await act(async () => {
+      for (const [target, intersect] of show) {
+        if (row.contains(target)) intersect();
+      }
+    });
+    expect(await within(row).findByText('12x')).toBeTruthy();
+    expect(getOrderDisplayLeverage).toHaveBeenCalledTimes(1);
+    expect(getOrderDisplayLeverage).toHaveBeenCalledWith({
       user: accountA.accountAddress,
       coin: order.coin,
     });
   } finally {
-    activePositions = [position];
+    globalThis.IntersectionObserver = previousObserver;
     ordinaryOrders = [order];
     usePromiseResult.mockReset().mockReturnValue({ run: refresh });
   }

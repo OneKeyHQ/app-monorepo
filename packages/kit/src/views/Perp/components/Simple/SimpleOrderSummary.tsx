@@ -1,6 +1,7 @@
+import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 
-import pLimit from 'p-limit';
+import { useIsFocused } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
 
 import {
@@ -12,13 +13,14 @@ import {
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import { useVisibleImpression } from '@onekeyhq/kit/src/hooks/useVisibleImpression';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
 import {
   getHyperliquidTokenImageUris,
   parseDexCoin,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
+import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import type { IHex } from '@onekeyhq/shared/types/hyperliquid/sdk';
 
 import { simplePrice } from '../../utils/simpleDisplay';
@@ -29,39 +31,60 @@ import { SimpleValue } from './SimpleValue';
 
 import type { ISimpleOrderSummaryData } from '../../utils/simpleOrderSummary';
 
-const limitLeverageRequests = pLimit(4);
-const getOrderLeverage = memoizee(
-  (user: IHex, coin: string) =>
-    limitLeverageRequests(async () => {
-      const asset =
-        await backgroundApiProxy.serviceHyperliquid.getActiveAssetDataByCoin({
-          user,
-          coin,
-        });
-      return asset.leverage.value;
-    }),
-  { promise: true, maxAge: 1000 },
-);
-
-function OrderLeverageBadge({
+function VisibleOrderMarketLabel({
   address,
   coin,
+  children,
 }: {
   address: IHex;
   coin: string;
+  children: ReactNode;
 }) {
+  const [seen] = useState(() => new Set<string>());
+  const [visible, setVisible] = useState(false);
+  const ref = useVisibleImpression({
+    impressionKey: visible ? undefined : coin,
+    seen,
+    onShown: () => setVisible(true),
+  });
   const { result } = usePromiseResult(
-    () => getOrderLeverage(address, coin),
-    [address, coin],
-    {
-      revalidateOnFocus: true,
-      revalidateOnReconnect: true,
-      undefinedResultIfError: true,
-    },
+    async () =>
+      visible
+        ? backgroundApiProxy.serviceHyperliquid.getOrderDisplayLeverage({
+            user: address,
+            coin,
+          })
+        : undefined,
+    [address, coin, visible],
+    { undefinedResultIfError: true },
   );
-  return result !== undefined ? (
-    <SimpleLeverageBadge leverage={result} />
-  ) : null;
+  useEffect(() => {
+    if (!visible || typeof result === 'number') return;
+    // Retry missing data only if the row is still visible in the next window.
+    const timer = setTimeout(
+      () => {
+        seen.clear();
+        setVisible(false);
+      },
+      timerUtils.getTimeDurationMs({ minute: 1 }),
+    );
+    return () => clearTimeout(timer);
+  }, [result, seen, visible]);
+  return (
+    <XStack
+      ref={ref}
+      collapsable={false}
+      gap="$1.5"
+      alignItems="center"
+      flex={1}
+      minWidth={0}
+    >
+      {children}
+      {typeof result === 'number' ? (
+        <SimpleLeverageBadge leverage={result} />
+      ) : null}
+    </XStack>
+  );
 }
 
 export function SimpleOrderSummary({
@@ -106,6 +129,16 @@ export function SimpleOrderSummary({
         : ETranslations.perp_order_close_long;
   }
   const typeLabel = typeLabels[orderType];
+  const isFocused = useIsFocused();
+  const marketName = (
+    <SizableText
+      size={details ? '$bodyLgMedium' : '$bodyMdMedium'}
+      numberOfLines={1}
+      flexShrink={1}
+    >
+      {parseDexCoin(coin).displayName}
+    </SizableText>
+  );
   return (
     <YStack
       testID={`perps-simple-order-${coin}`}
@@ -132,25 +165,22 @@ export function SimpleOrderSummary({
         />
         <YStack flex={1} minWidth={0} gap="$1">
           <XStack gap="$2" alignItems="baseline" justifyContent="space-between">
-            <XStack gap="$1.5" alignItems="center" flex={1} minWidth={0}>
-              <SizableText
-                size={details ? '$bodyLgMedium' : '$bodyMdMedium'}
-                numberOfLines={1}
-                flexShrink={1}
+            {leverage === undefined && accountAddress && isFocused ? (
+              <VisibleOrderMarketLabel
+                key={`${accountAddress}:${coin}`}
+                address={accountAddress}
+                coin={coin}
               >
-                {parseDexCoin(coin).displayName}
-              </SizableText>
-              {leverage !== undefined ? (
-                <SimpleLeverageBadge leverage={leverage} />
-              ) : null}
-              {leverage === undefined && accountAddress ? (
-                <OrderLeverageBadge
-                  key={`${accountAddress}:${coin}`}
-                  address={accountAddress}
-                  coin={coin}
-                />
-              ) : null}
-            </XStack>
+                {marketName}
+              </VisibleOrderMarketLabel>
+            ) : (
+              <XStack gap="$1.5" alignItems="center" flex={1} minWidth={0}>
+                {marketName}
+                {leverage !== undefined ? (
+                  <SimpleLeverageBadge leverage={leverage} />
+                ) : null}
+              </XStack>
+            )}
             <SizableText
               size={details ? '$bodyLgMedium' : '$bodyMdMedium'}
               flexShrink={0}
