@@ -15,6 +15,7 @@ import type { IGachaDemoPack } from '@onekeyhq/shared/src/routes';
 
 import {
   drawSample,
+  getCachedPoolSize,
   loadContents,
   readLastDraws,
   saveLastDraws,
@@ -35,10 +36,26 @@ type IPackOpeningProps = {
 
 export function PackOpening(props: IPackOpeningProps) {
   const [round, setRound] = useState(0);
+  const cachedPoolSize = useRef<{ slug: string; total: number } | undefined>(
+    undefined,
+  );
+  const effectivePoolSize =
+    props.poolSize ??
+    (cachedPoolSize.current?.slug === props.pack.slug
+      ? cachedPoolSize.current.total
+      : undefined);
+  const handlePoolSize = useCallback(
+    (total: number) => {
+      cachedPoolSize.current = { slug: props.pack.slug, total };
+    },
+    [props.pack.slug],
+  );
   return (
     <OpeningRound
       key={round}
       {...props}
+      poolSize={effectivePoolSize}
+      onPoolSize={handlePoolSize}
       onReplay={() => setRound((v) => v + 1)}
     />
   );
@@ -48,11 +65,15 @@ function OpeningRound({
   pack,
   quantity,
   poolSize,
+  onPoolSize,
   onComplete,
   onError,
   onReplay,
   onChangePack,
-}: IPackOpeningProps & { onReplay: () => void }) {
+}: IPackOpeningProps & {
+  onPoolSize: (total: number) => void;
+  onReplay: () => void;
+}) {
   const reduced = useReducedMotion();
   const [restoredDraws] = useState(() => {
     const previousDraws = readLastDraws(pack.slug);
@@ -99,12 +120,15 @@ function OpeningRound({
     const { signal } = controller;
     async function prepare() {
       const total =
-        poolSize ?? (await loadContents(pack.slug, signal, 1)).pagination.total;
+        poolSize ??
+        getCachedPoolSize?.(pack.slug) ??
+        (await loadContents(pack.slug, signal, 1)).pagination.total;
       if (signal.aborted) return;
       if (!total) {
         setPrepareError('卡池暂无卡片');
         return;
       }
+      onPoolSize(total);
       const batch = await Promise.all(
         Array.from(
           { length: quantity },
@@ -121,7 +145,7 @@ function OpeningRound({
       if (!signal.aborted) setPrepareError('开包失败，请检查连接后重试。');
     });
     return () => controller.abort();
-  }, [pack.slug, quantity, poolSize, restoredDraws]);
+  }, [onPoolSize, pack.slug, quantity, poolSize, restoredDraws]);
 
   useEffect(() => {
     if (prepareError) onError(prepareError);
@@ -150,10 +174,14 @@ function OpeningRound({
     () => draws?.map((item) => item.card.frontImageUrl),
     [draws],
   );
+  const preloadTokenIds = useMemo(
+    () => draws?.map((item) => item.card.tokenId),
+    [draws],
+  );
   const draw = draws?.[index];
-  const close = () => {
+  const close = useCallback(() => {
     if (draws && !saving.current) onComplete(draws);
-  };
+  }, [draws, onComplete, saving]);
   const result =
     draw && draws ? (
       <YStack width="100%" maxWidth={500} alignSelf="center" gap="$2">
@@ -218,6 +246,7 @@ function OpeningRound({
       pack={pack}
       card={draw?.card}
       preloadCardUrls={preloadCardUrls}
+      preloadTokenIds={preloadTokenIds}
       resultIndex={index}
       result={result}
       showResult={animationDone || reduced}

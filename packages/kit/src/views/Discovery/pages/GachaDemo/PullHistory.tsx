@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 
 import {
   Button,
@@ -10,26 +10,15 @@ import {
 } from '@onekeyhq/components';
 
 import { formatUsdCents, loadPullHistory } from './catalog';
+import { useLoadable } from './useLoadable';
 
 export function PullHistory({ slug }: { slug: string }) {
-  const [pulls, setPulls] =
-    useState<Awaited<ReturnType<typeof loadPullHistory>>>();
-  const [failed, setFailed] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    setFailed(false);
-    void loadPullHistory(slug, controller.signal)
-      .then((result) => {
-        if (!controller.signal.aborted) setPulls(result);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setFailed(true);
-      });
-    return () => controller.abort();
-  }, [slug, attempt]);
+  const load = useCallback(
+    (signal: AbortSignal) => loadPullHistory(slug, signal),
+    [slug],
+  );
+  const { data: pulls, failed, retry } = useLoadable(load);
 
   return (
     <YStack gap="$2">
@@ -88,7 +77,7 @@ export function PullHistory({ slug }: { slug: string }) {
           alignSelf="flex-start"
           size="small"
           variant="tertiary"
-          onPress={() => setAttempt((value) => value + 1)}
+          onPress={retry}
         >
           重新加载记录
         </Button>

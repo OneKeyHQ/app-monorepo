@@ -7,18 +7,11 @@ import {
 } from 'react';
 import type { ReactNode } from 'react';
 
-import {
-  Modal,
-  Platform,
-  StatusBar,
-  StyleSheet,
-  useWindowDimensions,
-} from 'react-native';
+import { Modal, Platform, StatusBar, useWindowDimensions } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import Animated, {
+import {
   Easing,
   cancelAnimation,
-  useAnimatedStyle,
   useSharedValue,
   withSequence,
   withSpring,
@@ -27,25 +20,15 @@ import Animated, {
 import { scheduleOnRN } from 'react-native-worklets';
 
 import {
-  Badge,
   Button,
-  GlassButtonCapsule,
-  HeaderIconButton,
   Image,
-  NavCloseButton,
-  ScrollView,
-  SizableText,
   Spinner,
   Stack,
-  XStack,
   useSafeAreaInsets,
-  useShare,
 } from '@onekeyhq/components';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IGachaDemoPack } from '@onekeyhq/shared/src/routes';
 
-import { formatUsdCents } from './catalog';
 import {
   OPENING_END,
   PARTICLES_END,
@@ -53,7 +36,7 @@ import {
   TEAR_START,
 } from './openingShader';
 import { PackOpeningScene } from './PackOpeningScene';
-import { resultLabels } from './useDrawDecision';
+import { PackResultOverlay } from './PackResultOverlay';
 import { useOpeningArtwork } from './useOpeningArtwork';
 
 import type { IDemoDraw } from './catalog';
@@ -70,6 +53,7 @@ export function PackOpeningModal({
   onClose,
   card,
   preloadCardUrls,
+  preloadTokenIds,
   onTear,
   onBurst,
 }: {
@@ -84,29 +68,34 @@ export function PackOpeningModal({
   onClose?: () => void;
   card?: IDemoDraw['card'];
   preloadCardUrls?: (string | undefined)[];
+  preloadTokenIds?: string[];
   onTear?: () => void;
   onBurst: () => void;
 }) {
   const { height, width } = useWindowDimensions();
   const [failedIndex, setFailedIndex] = useState<number>();
-  const { top, bottom } = useSafeAreaInsets();
+  const { top } = useSafeAreaInsets();
   const light = useThemeVariant() === 'light';
-  const { shareText } = useShare();
   const hasResult = Boolean(result) && showResult;
-  const controlsStyle = useAnimatedStyle(() => ({
-    opacity: withTiming(hasResult ? 1 : 0, { duration: reduced ? 0 : 220 }),
-  }));
+
   const [cardSlot, setCardSlot] = useState({
     y: height * 0.28,
     height: height * 0.42,
   });
+  const handleCardSlotLayout = useCallback(
+    (next: { y: number; height: number }) =>
+      setCardSlot((prev) =>
+        prev.y === next.y && prev.height === next.height ? prev : next,
+      ),
+    [],
+  );
+
   const time = useSharedValue(hasResult ? PARTICLES_END : 0);
   const flipAngle = useSharedValue(0);
   const [presented, setPresented] = useState(false);
   const [flipped, setFlipped] = useState(false);
   const finished = useRef(hasResult);
   const torn = useRef(hasResult);
-
   const playAfterglow = useRef(false);
 
   const finish = useCallback(() => {
@@ -126,6 +115,7 @@ export function PackOpeningModal({
     !reduced,
     fail,
     preloadCardUrls,
+    preloadTokenIds,
   );
 
   const ready = Boolean(artwork.foil && artwork.effect && artwork.prize);
@@ -298,107 +288,20 @@ export function PackOpeningModal({
             </Stack>
           ) : null}
           {card ? (
-            <Animated.View
-              style={[
-                StyleSheet.absoluteFill,
-                { paddingTop: top + 4, paddingBottom: bottom + 8 },
-                controlsStyle,
-              ]}
-              collapsable={platformEnv.isNativeAndroid ? false : undefined}
-              pointerEvents={hasResult ? 'box-none' : 'none'}
-              accessibilityElementsHidden={!hasResult}
-              importantForAccessibility={
-                hasResult ? 'auto' : 'no-hide-descendants'
-              }
-            >
-              <XStack px="$5" ai="center" jc="space-between">
-                <GlassButtonCapsule circular>
-                  <NavCloseButton
-                    accessibilityLabel="关闭开包结果"
-                    onPress={onClose}
-                  />
-                </GlassButtonCapsule>
-                <GlassButtonCapsule circular>
-                  <HeaderIconButton
-                    testID="gacha-result-share"
-                    icon="ShareOutline"
-                    accessibilityLabel="分享卡片"
-                    onPress={() => shareText(`${pack.name} · ${card.name}`)}
-                  />
-                </GlassButtonCapsule>
-              </XStack>
-              <Stack
-                ai="center"
-                px="$6"
-                pt={height < 700 ? '$1' : '$4'}
-                gap="$2"
-              >
-                <Badge badgeType="warning">
-                  <Badge.Text>{card.tier} 档</Badge.Text>
-                </Badge>
-                <SizableText
-                  size="$headingXl"
-                  textAlign="center"
-                  maxWidth={460}
-                  numberOfLines={2}
-                  accessibilityLabel={card.name}
-                >
-                  {card.name}
-                </SizableText>
-              </Stack>
-              <Stack
-                flex={1}
-                minHeight={0}
-                pointerEvents="box-none"
-                onLayout={({
-                  nativeEvent: {
-                    layout: { y, height: slotHeight },
-                  },
-                }) =>
-                  setCardSlot((prev) =>
-                    prev.y === y && prev.height === slotHeight
-                      ? prev
-                      : { y, height: slotHeight },
-                  )
-                }
-              >
-                {!reduced && !failed && playbackReady ? (
-                  <Stack position="absolute" bottom="$1" right="$5">
-                    <HeaderIconButton
-                      testID="gacha-flip-card"
-                      icon="RotateAxisOutline"
-                      accessibilityLabel={flipped ? '翻回正面' : '翻看卡背'}
-                      onPress={toggleFlip}
-                    />
-                  </Stack>
-                ) : null}
-              </Stack>
-              <Stack
-                ai="center"
-                gap="$0.5"
-                px="$5"
-                pb={height < 700 ? '$3' : '$6'}
-              >
-                {status !== 'revealed' ? (
-                  <SizableText size="$bodySmMedium" color="$textSubdued">
-                    {resultLabels[status]}
-                  </SizableText>
-                ) : null}
-                <SizableText size="$bodySmMedium" color="$textSubdued">
-                  价值
-                </SizableText>
-                <SizableText
-                  size="$heading4xl"
-                  color="$text"
-                  textAlign="center"
-                >
-                  {formatUsdCents(card.buybackBaseValueInUsd, true)}
-                </SizableText>
-              </Stack>
-              <Stack px="$5" pt="$3" maxHeight={height * 0.32}>
-                <ScrollView bounces={false}>{result}</ScrollView>
-              </Stack>
-            </Animated.View>
+            <PackResultOverlay
+              pack={pack}
+              card={card}
+              status={status}
+              hasResult={hasResult}
+              reduced={reduced}
+              canFlip={!reduced && !failed && playbackReady}
+              flipped={flipped}
+              windowHeight={height}
+              result={result}
+              onClose={onClose}
+              onToggleFlip={toggleFlip}
+              onCardSlotLayout={handleCardSlotLayout}
+            />
           ) : null}
           {!hasResult ? (
             <Stack position="absolute" top={top + 8} right="$4">

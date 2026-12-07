@@ -46,7 +46,7 @@ export function useDrawDecision(
       if (active.current === lifetime) onError('试玩结果保存失败，请重试。');
     } finally {
       saving.current = false;
-      setBusy(false);
+      if (active.current === lifetime) setBusy(false);
     }
   };
 

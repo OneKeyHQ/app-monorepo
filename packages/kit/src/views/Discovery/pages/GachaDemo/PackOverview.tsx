@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useCallback, useState } from 'react';
 import type { Ref } from 'react';
 
 import {
@@ -13,6 +13,7 @@ import type { IGachaDemoPack } from '@onekeyhq/shared/src/routes';
 import { loadPackMetrics } from './catalog';
 import { PrizePreview } from './PrizePreview';
 import { PullHistory } from './PullHistory';
+import { useLoadable } from './useLoadable';
 
 const sections = [
   { value: 'pool', label: '卡池一览', testID: 'gacha-tab-pool' },
@@ -50,22 +51,11 @@ export function PackOverview({
 }) {
   const [section, setSection] =
     useState<(typeof sections)[number]['value']>('pool');
-  const [metrics, setMetrics] =
-    useState<Awaited<ReturnType<typeof loadPackMetrics>>>();
-  const [failed, setFailed] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    const controller = new AbortController();
-    setFailed(false);
-    void loadPackMetrics(pack.slug, controller.signal)
-      .then((result) => {
-        if (!controller.signal.aborted) setMetrics(result);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setFailed(true);
-      });
-    return () => controller.abort();
-  }, [pack.slug, attempt]);
+  const load = useCallback(
+    (signal: AbortSignal) => loadPackMetrics(pack.slug, signal),
+    [pack.slug],
+  );
+  const { data: metrics, failed, retry } = useLoadable(load);
 
   return (
     <YStack px="$5" gap="$3" display={visible ? 'flex' : 'none'}>
@@ -102,7 +92,7 @@ export function PackOverview({
               size="small"
               variant="tertiary"
               alignSelf="center"
-              onPress={() => setAttempt((value) => value + 1)}
+              onPress={retry}
             >
               重新加载属性
             </Button>

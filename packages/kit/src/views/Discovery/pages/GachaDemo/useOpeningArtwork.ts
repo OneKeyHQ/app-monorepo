@@ -1,10 +1,10 @@
 // cspell:ignore Skia
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { Skia } from '@shopify/react-native-skia';
 import { Image } from 'react-native';
 
-import { loadCardDetails } from './catalog';
+import { loadCardDetails, peekCardDetails } from './catalog';
 import { openingShader } from './openingShader';
 import { getPackArtwork } from './PackArtwork';
 import { preloadPackTextures, usePackTexture } from './usePackTexture';
@@ -22,6 +22,12 @@ function getOpeningEffect() {
   return cachedOpeningEffect;
 }
 
+export function warmOpeningStage(slug: string) {
+  getOpeningEffect();
+  const uri = Image.resolveAssetSource(getPackArtwork(slug))?.uri;
+  if (uri) preloadPackTextures([uri]);
+}
+
 export function useOpeningArtwork(
   slug: string,
   cardUrl: string | undefined,
@@ -29,6 +35,7 @@ export function useOpeningArtwork(
   enabled: boolean,
   onError: () => void,
   preloadCardUrls?: (string | undefined)[],
+  preloadTokenIds?: string[],
 ) {
   const effect = useMemo(
     () => (enabled ? getOpeningEffect() : null),
@@ -42,12 +49,38 @@ export function useOpeningArtwork(
     if (!enabled || !preloadCardUrls?.length) return;
     preloadPackTextures(preloadCardUrls);
   }, [enabled, preloadCardUrls]);
+  useEffect(() => {
+    if (!enabled || !preloadTokenIds?.length) return;
+    const controller = new AbortController();
+    for (const id of preloadTokenIds) {
+      if (id && id !== tokenId) {
+        const cached = peekCardDetails?.(id);
+        if (cached) {
+          if (cached.backImageUrl) preloadPackTextures([cached.backImageUrl]);
+        } else {
+          void loadCardDetails(id, controller.signal)
+            .then(({ backImageUrl }) => {
+              if (!controller.signal.aborted && backImageUrl) {
+                preloadPackTextures([backImageUrl]);
+              }
+            })
+            .catch(() => {
+              // Optional reverse prefetch; foreground card loads on demand if needed.
+            });
+        }
+      }
+    }
+    return () => controller.abort();
+  }, [enabled, preloadTokenIds, tokenId]);
+
+  const cachedDetails =
+    enabled && tokenId ? peekCardDetails?.(tokenId) : undefined;
   const [backEntry, setBackEntry] = useState<{
     tokenId: string;
     url?: string | null;
   }>();
   useEffect(() => {
-    if (!enabled || !tokenId) return;
+    if (!enabled || !tokenId || cachedDetails) return;
     const controller = new AbortController();
     void loadCardDetails(tokenId, controller.signal)
       .then(({ backImageUrl }) => {
@@ -58,24 +91,26 @@ export function useOpeningArtwork(
         if (!controller.signal.aborted) setBackEntry({ tokenId });
       });
     return () => controller.abort();
-  }, [enabled, tokenId]);
-  const backUrl =
-    tokenId && backEntry?.tokenId === tokenId ? backEntry.url : undefined;
+  }, [cachedDetails, enabled, tokenId]);
+  const hasBackOverride = Boolean(tokenId) && backEntry?.tokenId === tokenId;
+  const hasBackRecord = hasBackOverride || Boolean(cachedDetails);
+  let backUrl: string | null | undefined;
+  if (hasBackOverride) backUrl = backEntry?.url;
+  else if (cachedDetails) backUrl = cachedDetails.backImageUrl;
   // A failed or stalled optional texture settles on the printed back before playback.
-  const selectPrintedBack = () => {
+  const selectPrintedBack = useCallback(() => {
     if (tokenId) setBackEntry({ tokenId });
-  };
+  }, [tokenId]);
   const back = usePackTexture(
     enabled ? (backUrl ?? undefined) : undefined,
     selectPrintedBack,
   );
   useEffect(() => {
     if (!enabled || !tokenId || !backUrl || back) return;
-    const timer = setTimeout(() => setBackEntry({ tokenId }), 12_000);
+    const timer = setTimeout(() => setBackEntry({ tokenId }), 2000);
     return () => clearTimeout(timer);
   }, [enabled, tokenId, backUrl, back]);
-  const backReady =
-    !tokenId || (backEntry?.tokenId === tokenId && (!backUrl || Boolean(back)));
+  const backReady = !tokenId || (hasBackRecord && (!backUrl || Boolean(back)));
   const prize = usePackTexture(enabled ? cardUrl : undefined, onError);
   return { effect, foil, prize, back, backReady };
 }

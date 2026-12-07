@@ -18,12 +18,14 @@ export function PackShelf({
   selectedIndex,
   width,
   height,
+  paused = false,
   onSelect,
 }: {
   packs: IGachaDemoPack[];
   selectedIndex: number;
   width: number;
   height: number;
+  paused?: boolean;
   onSelect: (slug: string) => void;
 }) {
   const artHeight = Math.min(height * 0.62, width * 0.9);
@@ -35,8 +37,9 @@ export function PackShelf({
   const [offset] = useState(() => new Animated.Value(selectedIndex * stride));
   const [floatPhase] = useState(() => new Animated.Value(0));
   const isFocused = useIsFocused();
+  const active = isFocused && !paused && !reduceMotion;
   useEffect(() => {
-    if (reduceMotion || !isFocused) return;
+    if (!active) return;
     const timing = {
       duration: 2400,
       easing: Easing.inOut((value) => Easing.sin(value)),
@@ -54,7 +57,7 @@ export function PackShelf({
       float.stop();
       floatPhase.setValue(0);
     };
-  }, [floatPhase, isFocused, reduceMotion]);
+  }, [active, floatPhase]);
 
   const onScroll = useMemo(
     () =>
@@ -181,7 +184,7 @@ export function PackShelf({
           >
             <Animated.View style={styles[index]}>
               <PackArtwork pack={pack} fill />
-              {index === selectedIndex && isFocused && !reduceMotion ? (
+              {index === selectedIndex && active ? (
                 <PackFoilLight
                   phase={floatPhase}
                   travel={Math.min(stride, artHeight * 0.58) * 0.08}

@@ -98,6 +98,7 @@ jest.mock('./PackArtwork', () => ({
 }));
 let mockArtworkMode: 'ready' | 'loading' | 'back-pending' | 'failed' = 'ready';
 jest.mock('./useOpeningArtwork', () => ({
+  warmOpeningStage: jest.fn(),
   useOpeningArtwork: (_slug: string, cardUrl?: string) => ({
     foil: true,
     effect: mockArtworkMode !== 'failed',
@@ -1220,6 +1221,44 @@ it('lists the three cheapest active packs with their original identifiers and di
       expect.objectContaining({ slug: 'pandora-48' }),
     ]);
   } finally {
+    request.mockRestore();
+  }
+});
+
+it('caches card details and unfiltered pool totals without caching failures', async () => {
+  const catalog = jest.requireActual<typeof import('./catalog')>('./catalog');
+  catalog.clearCatalogCacheForTest();
+  const request = jest.spyOn(axios, 'get');
+  try {
+    request
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({
+        data: {
+          collectible: {
+            tokenId: '42',
+            name: 'Graded card',
+            frontImageUrl: 'https://example.org/front.jpg',
+            backImageUrl: 'https://example.org/back.jpg',
+            attributes: [],
+          },
+        },
+      })
+      .mockResolvedValueOnce({
+        data: { collectibles: [], pagination: { total: 18 } },
+      });
+    const signal = new AbortController().signal;
+    await expect(catalog.loadCardDetails('42', signal)).rejects.toThrow();
+    expect(catalog.peekCardDetails('42')).toBeUndefined();
+    const first = await catalog.loadCardDetails('42', signal);
+    const second = await catalog.loadCardDetails('42', signal);
+    expect(second).toBe(first);
+    expect(catalog.peekCardDetails('42')).toBe(first);
+    expect(request).toHaveBeenCalledTimes(2);
+
+    await catalog.loadContents('pandora-28', signal, 1);
+    expect(catalog.getCachedPoolSize('pandora-28')).toBe(18);
+  } finally {
+    catalog.clearCatalogCacheForTest();
     request.mockRestore();
   }
 });

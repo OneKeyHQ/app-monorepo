@@ -143,6 +143,13 @@ export async function loadPullHistory(slug: string, signal: AbortSignal) {
   return historySchema.parse(data).pulls;
 }
 
+const MAX_CARD_DETAILS_CACHE = 50;
+const poolTotalCache = new Map<string, number>();
+
+export function getCachedPoolSize(slug: string) {
+  return poolTotalCache.get(slug);
+}
+
 export async function loadContents(
   slug: string,
   signal: AbortSignal,
@@ -158,7 +165,11 @@ export async function loadContents(
       params: { limit, offset, tier },
     },
   );
-  return contentsSchema.parse(data);
+  const parsed = contentsSchema.parse(data);
+  if (!tier && parsed.pagination.total > 0) {
+    poolTotalCache.set(slug, parsed.pagination.total);
+  }
+  return parsed;
 }
 
 const collectibleDetailsSchema = z.object({
@@ -170,15 +181,59 @@ const collectibleDetailsSchema = z.object({
     }),
 });
 
+type ICardDetails = z.infer<typeof collectibleDetailsSchema>['collectible'];
+
+const cardDetailsCache = new Map<string, ICardDetails>();
+const pendingCardDetails = new Map<string, Promise<ICardDetails>>();
+
+function storeCardDetails(tokenId: string, value: ICardDetails) {
+  cardDetailsCache.delete(tokenId);
+  cardDetailsCache.set(tokenId, value);
+  if (cardDetailsCache.size > MAX_CARD_DETAILS_CACHE) {
+    const oldest = cardDetailsCache.keys().next().value;
+    if (oldest !== undefined) cardDetailsCache.delete(oldest);
+  }
+}
+
+export function peekCardDetails(tokenId: string) {
+  const cached = cardDetailsCache.get(tokenId);
+  if (!cached) return undefined;
+  storeCardDetails(tokenId, cached);
+  return cached;
+}
+
+export function clearCatalogCacheForTest() {
+  poolTotalCache.clear();
+  cardDetailsCache.clear();
+  pendingCardDetails.clear();
+}
+
 export async function loadCardDetails(tokenId: string, signal: AbortSignal) {
-  const { data } = await axios.get<unknown>(
-    `${API_URL}/marketplace/collectibles/${encodeURIComponent(tokenId)}`,
-    { signal, timeout: 12_000 },
-  );
-  const { collectible } = collectibleDetailsSchema.parse(data);
-  if (collectible.tokenId !== tokenId)
-    throw new OneKeyLocalError('Card ID mismatch');
-  return collectible;
+  const cached = peekCardDetails(tokenId);
+  if (cached) return cached;
+  if (signal.aborted) throw new OneKeyLocalError('Request aborted');
+  const inflight = pendingCardDetails.get(tokenId);
+  if (inflight) return inflight;
+
+  // Omit individual caller signals so aborting a background prefetch does not cancel foreground reads.
+  const request = axios
+    .get<unknown>(
+      `${API_URL}/marketplace/collectibles/${encodeURIComponent(tokenId)}`,
+      { timeout: 12_000 },
+    )
+    .then(({ data }) => {
+      const { collectible } = collectibleDetailsSchema.parse(data);
+      if (collectible.tokenId !== tokenId)
+        throw new OneKeyLocalError('Card ID mismatch');
+      storeCardDetails(tokenId, collectible);
+      return collectible;
+    })
+    .finally(() => {
+      pendingCardDetails.delete(tokenId);
+    });
+
+  pendingCardDetails.set(tokenId, request);
+  return request;
 }
 
 export async function drawSample(

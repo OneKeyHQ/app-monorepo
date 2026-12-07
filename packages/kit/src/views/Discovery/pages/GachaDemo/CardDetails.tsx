@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 
 import { useWindowDimensions } from 'react-native';
 
@@ -15,6 +15,7 @@ import {
 } from '@onekeyhq/components';
 
 import { formatUsdCents, loadCardDetails } from './catalog';
+import { useLoadable } from './useLoadable';
 
 import type { IDemoDraw } from './catalog';
 
@@ -31,23 +32,12 @@ const attributeLabels: Partial<Record<string, string>> = {
 
 function CardDetails({ card }: { card: IDemoDraw['card'] }) {
   const { height } = useWindowDimensions();
-  const [details, setDetails] =
-    useState<Awaited<ReturnType<typeof loadCardDetails>>>();
   const [expanded, setExpanded] = useState(true);
-  const [failed, setFailed] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    const controller = new AbortController();
-    setFailed(false);
-    void loadCardDetails(card.tokenId, controller.signal)
-      .then((result) => {
-        if (!controller.signal.aborted) setDetails(result);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setFailed(true);
-      });
-    return () => controller.abort();
-  }, [attempt, card.tokenId]);
+  const load = useCallback(
+    (signal: AbortSignal) => loadCardDetails(card.tokenId, signal),
+    [card.tokenId],
+  );
+  const { data: details, failed, retry } = useLoadable(load);
 
   const front = details?.frontImageUrl ?? card.frontImageUrl;
   const images = details?.backImageUrl
@@ -135,7 +125,7 @@ function CardDetails({ card }: { card: IDemoDraw['card'] }) {
         <Button
           testID="gacha-retry-card-details"
           variant="tertiary"
-          onPress={() => setAttempt((v) => v + 1)}
+          onPress={retry}
         >
           重新加载卡片资料
         </Button>

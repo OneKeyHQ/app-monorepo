@@ -28,6 +28,8 @@ import { PackOpening } from './PackOpening';
 import { PackOverview } from './PackOverview';
 import { PackQuantitySelector } from './PackQuantitySelector';
 import { PackShelf } from './PackShelf';
+import { useLoadable } from './useLoadable';
+import { warmOpeningStage } from './useOpeningArtwork';
 
 export default function GachaDemo({
   navigation,
@@ -36,15 +38,17 @@ export default function GachaDemo({
   IDiscoveryModalParamList,
   EDiscoveryModalRoutes.GachaDemo
 >) {
-  const [packs, setPacks] = useState<IGachaDemoPack[]>();
-  const [failed, setFailed] = useState(false);
+  const {
+    data: packs,
+    failed,
+    retry: retryPacks,
+  } = useLoadable(listPacks, preloadPackCovers);
   const [quantity, setQuantity] = useState(1);
   const [opening, setOpening] = useState<{
     pack: IGachaDemoPack;
     quantity: number;
   }>();
   const [openError, setOpenError] = useState('');
-  const [attempt, setAttempt] = useState(0);
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
   const nextPageRef = useRef<() => void>(null);
   const theme = useTheme();
@@ -61,6 +65,14 @@ export default function GachaDemo({
     packs?.findIndex((pack) => pack.slug === route.params?.selectedSlug) ?? 0,
   );
   const selected = packs?.[selectedIndex];
+  const selectedSlug = selected?.slug;
+  useEffect(() => {
+    if (!selectedSlug) return;
+    const timer = setTimeout(() => {
+      warmOpeningStage?.(selectedSlug);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [selectedSlug]);
   const { width, height } = viewport;
   const selectPack = useCallback(
     (slug: string) => {
@@ -111,21 +123,6 @@ export default function GachaDemo({
     [navigation, packs],
   );
 
-  useEffect(() => {
-    const controller = new AbortController();
-    setFailed(false);
-    void listPacks(controller.signal)
-      .then((result) => {
-        if (controller.signal.aborted) return;
-        setPacks(result);
-        preloadPackCovers(result);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setFailed(true);
-      });
-    return () => controller.abort();
-  }, [attempt]);
-
   return (
     <Page backgroundColor={pageBackground}>
       <Page.Header
@@ -155,6 +152,7 @@ export default function GachaDemo({
         >
           <ScrollView
             testID="gacha-catalog-scroll"
+            scrollEventThrottle={100}
             onScroll={({ nativeEvent }) => {
               const { contentOffset, contentSize, layoutMeasurement } =
                 nativeEvent;
@@ -182,7 +180,7 @@ export default function GachaDemo({
               <Button
                 testID="gacha-retry-list"
                 alignSelf="center"
-                onPress={() => setAttempt((v) => v + 1)}
+                onPress={retryPacks}
               >
                 重新加载卡包
               </Button>
@@ -202,6 +200,7 @@ export default function GachaDemo({
                       selectedIndex={selectedIndex}
                       width={width}
                       height={height}
+                      paused={Boolean(opening)}
                       onSelect={selectPack}
                     />
                   ) : null}

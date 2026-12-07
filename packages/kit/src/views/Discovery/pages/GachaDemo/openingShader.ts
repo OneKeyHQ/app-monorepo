@@ -255,54 +255,66 @@ half4 main(float2 xy) {
     uv.x = .5+(uv.x-.5)/(1.-.12*pinch);
     uv.y += .018*pinch*sin(clamp(uv.x,0.,1.)*4.);
 
-    half4 lid = tornSeal((uv-.5)*size,size,rip,release,aa);
-    // Skip texture sampling outside the wrapper.
-    if (uv.x > -.18 && uv.x < 1.18 && uv.y > -.95 && uv.y < 1.08) {
-      float x = clamp(uv.x,0.,1.);
-      float tip = mix(.024,.978,rip);
-      float freed = smoothstep(0.,.23,tip-x)*smoothstep(.88,1.06,t);
-      float cut = seam(x);
-      float span = smoothstep(.018,.08,x)*(1.-smoothstep(.92,.98,x));
-      float belly = sin(3.14159*x)*span;
-      // The rear wall recedes as the printed front bows towards the viewer.
-      float opening = freed*(1.-liftOut);
-      float frontDepth = opening*belly*.032;
-      float backDepth = opening*belly*.032;
-      float2 bodyUV = uv;
-      float strain = exp(-abs(x-tip)*12.)*exp(-abs(uv.y-cut)*11.)*sin(rip*3.14159);
-      bodyUV.y += .010*strain-frontDepth*exp(-max(uv.y-cut,0.)*9.);
-      float bodyCut = seam(clamp(bodyUV.x,0.,1.));
-      half4 body = foilImage.eval(bodyUV*foilSize)*smoothstep(-aa,aa,bodyUV.y-bodyCut);
+    // Fast path while the seal is still intact: avoid torn-seal ray intersections.
+    if (t <= .88) {
+      if (uv.x > -.04 && uv.x < 1.04 && uv.y > -.04 && uv.y < 1.04) {
+        half4 body = foilImage.eval(uv*foilSize);
+        float sweep = uv.x+.24*uv.y-mix(-.27,1.35,entry);
+        float luminance = dot(body.rgb,float3(.25,.56,.19));
+        float spec = exp(-8.*sweep*sweep*12.)*(.12+.29*luminance)*(1.-tension);
+        float3 wrapper = body.rgb*(.88+.12*entry)+body.a*spec;
+        col = col*(1.-body.a)+wrapper;
+      }
+    } else {
+      half4 lid = tornSeal((uv-.5)*size,size,rip,release,aa);
+      // Skip texture sampling outside the wrapper.
+      if (uv.x > -.18 && uv.x < 1.18 && uv.y > -.95 && uv.y < 1.08) {
+        float x = clamp(uv.x,0.,1.);
+        float tip = mix(.024,.978,rip);
+        float freed = smoothstep(0.,.23,tip-x)*smoothstep(.88,1.06,t);
+        float cut = seam(x);
+        float span = smoothstep(.018,.08,x)*(1.-smoothstep(.92,.98,x));
+        float belly = sin(3.14159*x)*span;
+        // The rear wall recedes as the printed front bows towards the viewer.
+        float opening = freed*(1.-liftOut);
+        float frontDepth = opening*belly*.032;
+        float backDepth = opening*belly*.032;
+        float2 bodyUV = uv;
+        float strain = exp(-abs(x-tip)*12.)*exp(-abs(uv.y-cut)*11.)*sin(rip*3.14159);
+        bodyUV.y += .010*strain-frontDepth*exp(-max(uv.y-cut,0.)*9.);
+        float bodyCut = seam(clamp(bodyUV.x,0.,1.));
+        half4 body = foilImage.eval(bodyUV*foilSize)*smoothstep(-aa,aa,bodyUV.y-bodyCut);
 
-      float sweep = uv.x+.24*uv.y-mix(-.27,1.35,entry);
-      float luminance = dot(body.rgb,float3(.25,.56,.19));
-      float spec = exp(-8.*sweep*sweep*12.)*(.12+.29*luminance)*(1.-tension);
-      float crease = sin((x-tip)*62.+(uv.y-cut)*23.)*strain*.14;
-      float3 wrapper = body.rgb*(.88+.12*entry+crease)+body.a*spec;
-      // A soft shadow under the raised seal grounds it against the front wall.
-      float shadowY = cut+.015*freed;
-      float penumbra = .009+.018*freed;
-      float shadowDistance = (uv.y-shadowY)/penumbra;
-      float shadow = exp(-shadowDistance*shadowDistance)*freed*span*(1.-release);
-      wrapper *= 1.-.19*shadow;
+        float sweep = uv.x+.24*uv.y-mix(-.27,1.35,entry);
+        float luminance = dot(body.rgb,float3(.25,.56,.19));
+        float spec = exp(-8.*sweep*sweep*12.)*(.12+.29*luminance)*(1.-tension);
+        float crease = sin((x-tip)*62.+(uv.y-cut)*23.)*strain*.14;
+        float3 wrapper = body.rgb*(.88+.12*entry+crease)+body.a*spec;
+        // A soft shadow under the raised seal grounds it against the front wall.
+        float shadowY = cut+.015*freed;
+        float penumbra = .009+.018*freed;
+        float shadowDistance = (uv.y-shadowY)/penumbra;
+        float shadow = exp(-shadowDistance*shadowDistance)*freed*span*(1.-release);
+        wrapper *= 1.-.19*shadow;
 
-      float rearY = mix(cut,.094+.026*x,opening)-backDepth;
-      // The interior exists only between the rear rim and the printed front lip.
-      // Beyond the texture's bottom edge the studio must remain visible.
-      float cavity = smoothstep(rearY-aa,rearY+aa,uv.y)
-                     *(1.-smoothstep(bodyCut-aa,bodyCut+aa,bodyUV.y))*span*opening;
-      float wall = clamp((uv.y-rearY)/max(.003,frontDepth+backDepth),0.,1.);
-      float rim = 1.-smoothstep(aa,.003+aa,abs(uv.y-rearY));
-      float3 inside = mix(float3(.065,.077,.080),float3(.19,.205,.20),wall);
-      // Expose a moving sliver of foil just behind the tear tip.
-      float alongCut = (x-tip+.09)/.14;
-      float glint = exp(-alongCut*alongCut)*sin(3.14159*rip);
-      col = mix(col,inside+float3(.26,.29,.30)*rim*(.42+glint),cavity);
-      col = col*(1.-body.a)+wrapper;
-      float lip = exp(-abs(bodyUV.y-bodyCut)*300.)*body.a;
-      col += float3(.62,.65,.66)*lip*span*freed*(.18+.66*glint);
+        float rearY = mix(cut,.094+.026*x,opening)-backDepth;
+        // The interior exists only between the rear rim and the printed front lip.
+        // Beyond the texture's bottom edge the studio must remain visible.
+        float cavity = smoothstep(rearY-aa,rearY+aa,uv.y)
+                       *(1.-smoothstep(bodyCut-aa,bodyCut+aa,bodyUV.y))*span*opening;
+        float wall = clamp((uv.y-rearY)/max(.003,frontDepth+backDepth),0.,1.);
+        float rim = 1.-smoothstep(aa,.003+aa,abs(uv.y-rearY));
+        float3 inside = mix(float3(.065,.077,.080),float3(.19,.205,.20),wall);
+        // Expose a moving sliver of foil just behind the tear tip.
+        float alongCut = (x-tip+.09)/.14;
+        float glint = exp(-alongCut*alongCut)*sin(3.14159*rip);
+        col = mix(col,inside+float3(.26,.29,.30)*rim*(.42+glint),cavity);
+        col = col*(1.-body.a)+wrapper;
+        float lip = exp(-abs(bodyUV.y-bodyCut)*300.)*body.a;
+        col += float3(.62,.65,.66)*lip*span*freed*(.18+.66*glint);
+      }
+      col = col*(1.-lid.a)+lid.rgb;
     }
-    col = col*(1.-lid.a)+lid.rgb;
   }
   return half4(col,1.);
 }

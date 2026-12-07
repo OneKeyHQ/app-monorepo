@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { Canvas, Fill, ImageShader, Shader } from '@shopify/react-native-skia';
-import { StyleSheet, View, useWindowDimensions } from 'react-native';
+import { AppState, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import {
   useDerivedValue,
@@ -40,6 +40,15 @@ export function PackOpeningScene({
   onToggleFlip?: () => void;
 }) {
   const { width, height } = useWindowDimensions();
+  const [appActive, setAppActive] = useState(
+    () => (AppState.currentState ?? 'active') === 'active',
+  );
+  useEffect(() => {
+    const subscription = AppState.addEventListener?.('change', (state) => {
+      setAppActive(state === 'active');
+    });
+    return () => subscription?.remove();
+  }, []);
   const [particleSeed] = useState(() => Math.random());
   const fw = foil?.width() ?? 1;
   const fh = foil?.height() ?? 1;
@@ -54,7 +63,7 @@ export function PackOpeningScene({
     cardWidth,
     cardHeight,
     undefined,
-    inspect && Boolean(prize),
+    inspect && appActive && Boolean(prize),
   );
 
   const inspectionSeconds = useSharedValue(0);
@@ -69,9 +78,9 @@ export function PackOpeningScene({
     false,
   );
   useEffect(() => {
-    ambientClock.setActive(inspect);
+    ambientClock.setActive(inspect && appActive);
     return () => ambientClock.setActive(false);
-  }, [ambientClock, inspect]);
+  }, [ambientClock, appActive, inspect]);
 
   const cardGesture = useMemo(() => {
     if (!onToggleFlip) return pan;

@@ -1,3 +1,5 @@
+import { memo } from 'react';
+
 import { Image, SizableText, YStack } from '@onekeyhq/components';
 
 import { showCardDetails } from './CardDetails';
@@ -5,7 +7,7 @@ import { formatUsdCents } from './catalog';
 
 import type { IDemoDraw } from './catalog';
 
-export function CardTile({
+export const CardTile = memo(function CardTile({
   card,
   inGrid = false,
 }: {
@@ -48,4 +50,4 @@ export function CardTile({
       </YStack>
     </YStack>
   );
-}
+});
