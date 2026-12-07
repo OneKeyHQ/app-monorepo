@@ -208,6 +208,21 @@ function getDrawingBackupKey(
 /** What each drawings key held when the layout was last saved; null if empty. */
 type IDrawingBackup = Record<string, string | null>;
 
+// Web tabs, desktop windows and extension pages each run this module on the
+// storage they share. A Web Lock per backup lets one of them at a time read,
+// change and write it back, so none writes back entries another one changed
+// meanwhile. It is not the layout flows' turn lock: a turn changes the backup
+// itself as it saves or drops the changes, and puts drawings back behind the
+// writes that record here, so each would wait for the other. Without Web
+// Locks only this runtime's changes take turns.
+function changeDrawingBackup<T>(
+  backupKey: string,
+  change: () => Promise<T>,
+): Promise<T> {
+  const locks = globalThis.navigator?.locks;
+  return locks ? locks.request(`onekey-${backupKey}`, change) : change();
+}
+
 async function readDrawingBackup(
   namespace: ITradingViewNativeLayoutNamespace,
   layoutId: string,
@@ -247,9 +262,10 @@ export function clearTradingViewNativeLayoutDrawingChanges(
   namespace: ITradingViewNativeLayoutNamespace,
   layoutId: string,
 ) {
-  return removeChartLocalStorage(getDrawingBackupKey(namespace, layoutId), {
-    silent: true,
-  });
+  const backupKey = getDrawingBackupKey(namespace, layoutId);
+  return changeDrawingBackup(backupKey, () =>
+    removeChartLocalStorage(backupKey, { silent: true }),
+  );
 }
 
 /** Puts back the drawings the layout had when it was last saved. */
@@ -257,8 +273,16 @@ export async function discardTradingViewNativeLayoutDrawingChanges(
   namespace: ITradingViewNativeLayoutNamespace,
   layoutId: string,
 ) {
-  const backup = await readDrawingBackup(namespace, layoutId);
-  await clearTradingViewNativeLayoutDrawingChanges(namespace, layoutId);
+  const backupKey = getDrawingBackupKey(namespace, layoutId);
+  // Taken and emptied in one change: an entry another tab adds meanwhile is
+  // either put back here or kept for the next time.
+  const backup = await changeDrawingBackup(backupKey, async () => {
+    const saved = await readDrawingBackup(namespace, layoutId);
+    await removeChartLocalStorage(backupKey, { silent: true });
+    return saved;
+  });
+  // Outside the lock: these queue behind the drawings' own writes, which
+  // wait for it to record their backup.
   await Promise.all(
     Object.entries(backup).map(([key, saved]) =>
       saved === null
@@ -294,15 +318,15 @@ function recordDrawingBackup(
     return;
   }
   const backupKey = getDrawingBackupKey(owner.namespace, owner.layoutId);
-  const record = (backupQueues.get(backupKey) ?? Promise.resolve()).then(
-    async () => {
+  const record = (backupQueues.get(backupKey) ?? Promise.resolve()).then(() =>
+    changeDrawingBackup(backupKey, async () => {
       const backup = await readDrawingBackup(owner.namespace, owner.layoutId);
       if (key in backup) return;
       backup[key] = await previous();
       await writeChartLocalStorage(backupKey, JSON.stringify(backup), {
         silent: true,
       });
-    },
+    }),
   );
   const settled = record.catch(() => undefined);
   backupQueues.set(backupKey, settled);

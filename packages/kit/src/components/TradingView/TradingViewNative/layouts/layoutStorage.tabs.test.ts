@@ -1,0 +1,198 @@
+// Each test tab loads the drawing storage in a module registry of its own, as
+// each web tab runs the chart in a runtime of its own. They share storage and
+// the Web Locks of their origin.
+
+type IChartLocalStorage = typeof import('../chartLocalStorage');
+type ILayoutStorage = typeof import('./layoutStorage');
+type ITab = IChartLocalStorage & ILayoutStorage;
+
+function mockSharedStorage() {
+  const holder = globalThis as unknown as {
+    mockLayoutTabsStorage?: Map<string, string>;
+  };
+  holder.mockLayoutTabsStorage ??= new Map();
+  return holder.mockLayoutTabsStorage;
+}
+
+// A storage request settles in a later task, as an IndexedDB one does, so
+// requests of two tabs made at once overlap.
+function mockStorageRequest<T>(run: () => T) {
+  return new Promise<T>((resolve) => {
+    setTimeout(() => resolve(run()), 0);
+  });
+}
+
+jest.mock('@onekeyhq/shared/src/storage/appStorage', () => ({
+  __esModule: true,
+  default: {
+    getItem: (key: string) =>
+      mockStorageRequest(() => mockSharedStorage().get(key) ?? null),
+    setItem: (key: string, value: string) =>
+      mockStorageRequest(() => {
+        mockSharedStorage().set(key, value);
+      }),
+    removeItem: (key: string) =>
+      mockStorageRequest(() => {
+        mockSharedStorage().delete(key);
+      }),
+    getAllKeys: () => mockStorageRequest(() => [...mockSharedStorage().keys()]),
+  },
+}));
+
+// A tab showing layout `l1` of Perps with autosave off.
+function openTab(): ITab {
+  let tab: ITab | undefined;
+  jest.isolateModules(() => {
+    tab = {
+      ...jest.requireActual<IChartLocalStorage>('../chartLocalStorage'),
+      ...jest.requireActual<ILayoutStorage>('./layoutStorage'),
+    };
+  });
+  if (!tab) throw new TypeError('No tab');
+  tab.setTradingViewNativeLayoutPolicy('perps', {
+    activeLayoutId: 'l1',
+    autoSave: false,
+  });
+  return tab;
+}
+
+// Web Locks shared by the tabs of an origin: one request per name at a time.
+function createFakeLocks() {
+  const queues = new Map<string, Promise<unknown>>();
+  return {
+    request: <T>(name: string, task: () => Promise<T>) => {
+      const run = (queues.get(name) ?? Promise.resolve()).then(task);
+      queues.set(
+        name,
+        run.then(
+          () => undefined,
+          () => undefined,
+        ),
+      );
+      return run;
+    },
+  };
+}
+
+function installNavigator(value: object) {
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value,
+  });
+}
+
+const BTC_KEY = 'trading-view-web-drawings:v1:layout:perps:l1:hyperliquid:BTC';
+const ETH_KEY = 'trading-view-web-drawings:v1:layout:perps:l1:hyperliquid:ETH';
+
+const navigatorDescriptor = Object.getOwnPropertyDescriptor(
+  globalThis,
+  'navigator',
+);
+
+beforeEach(() => {
+  mockSharedStorage().clear();
+  installNavigator({ locks: createFakeLocks() });
+});
+
+afterAll(() => {
+  if (navigatorDescriptor) {
+    Object.defineProperty(globalThis, 'navigator', navigatorDescriptor);
+  } else {
+    Reflect.deleteProperty(globalThis, 'navigator');
+  }
+});
+
+describe('layout drawing changes across tabs', () => {
+  it('puts back the drawings two tabs edited at once', async () => {
+    mockSharedStorage().set(BTC_KEY, '["saved BTC"]');
+    const first = openTab();
+    const second = openTab();
+
+    await Promise.all([
+      first.writeChartLocalStorage(BTC_KEY, '["BTC line"]'),
+      second.writeChartLocalStorage(ETH_KEY, '["ETH line"]'),
+    ]);
+    expect(mockSharedStorage().get(BTC_KEY)).toBe('["BTC line"]');
+    expect(mockSharedStorage().get(ETH_KEY)).toBe('["ETH line"]');
+
+    await first.discardTradingViewNativeLayoutDrawingChanges('perps', 'l1');
+    expect(mockSharedStorage().get(BTC_KEY)).toBe('["saved BTC"]');
+    expect(mockSharedStorage().has(ETH_KEY)).toBe(false);
+    await expect(
+      second.hasTradingViewNativeLayoutDrawingChanges('perps', 'l1'),
+    ).resolves.toBe(false);
+  });
+
+  it('keeps the drawings one tab saved while another tab edits', async () => {
+    mockSharedStorage().set(BTC_KEY, '["saved BTC"]');
+    const first = openTab();
+    const second = openTab();
+    await first.writeChartLocalStorage(BTC_KEY, '["BTC line"]');
+
+    // The first tab saves the layout once the second one, editing another
+    // token, has read what the layout keeps.
+    const edit = second.writeChartLocalStorage(ETH_KEY, '["ETH line"]');
+    await mockStorageRequest(() => undefined);
+    await Promise.all([
+      edit,
+      first.clearTradingViewNativeLayoutDrawingChanges('perps', 'l1'),
+    ]);
+    await expect(
+      first.hasTradingViewNativeLayoutDrawingChanges('perps', 'l1'),
+    ).resolves.toBe(false);
+
+    // Dropping changes later leaves both lines as saved.
+    await second.discardTradingViewNativeLayoutDrawingChanges('perps', 'l1');
+    expect(mockSharedStorage().get(BTC_KEY)).toBe('["BTC line"]');
+    expect(mockSharedStorage().get(ETH_KEY)).toBe('["ETH line"]');
+  });
+
+  it('keeps the edit another tab makes while one drops the changes', async () => {
+    mockSharedStorage().set(BTC_KEY, '["saved BTC"]');
+    const first = openTab();
+    const second = openTab();
+    await first.writeChartLocalStorage(BTC_KEY, '["BTC line"]');
+
+    await Promise.all([
+      second.writeChartLocalStorage(ETH_KEY, '["ETH line"]'),
+      first.discardTradingViewNativeLayoutDrawingChanges('perps', 'l1'),
+    ]);
+    expect(mockSharedStorage().get(BTC_KEY)).toBe('["saved BTC"]');
+    // The dropped entry does not come back with the second tab's.
+    mockSharedStorage().set(BTC_KEY, '["saved since"]');
+    await second.discardTradingViewNativeLayoutDrawingChanges('perps', 'l1');
+    expect(mockSharedStorage().get(BTC_KEY)).toBe('["saved since"]');
+    expect(mockSharedStorage().has(ETH_KEY)).toBe(false);
+  });
+
+  it('drops the changes while a write of the same drawings is on its way', async () => {
+    mockSharedStorage().set(BTC_KEY, '["saved BTC"]');
+    const tab = openTab();
+    await tab.writeChartLocalStorage(BTC_KEY, '["BTC line"]');
+
+    // The restore queues behind the write, which records its backup first:
+    // neither waits for the other.
+    await Promise.all([
+      tab.writeChartLocalStorage(BTC_KEY, '["BTC line 2"]'),
+      tab.discardTradingViewNativeLayoutDrawingChanges('perps', 'l1'),
+    ]);
+    expect(mockSharedStorage().get(BTC_KEY)).toBe('["saved BTC"]');
+  });
+
+  it('works as before where Web Locks are missing', async () => {
+    installNavigator({});
+    mockSharedStorage().set(BTC_KEY, '["saved BTC"]');
+    const tab = openTab();
+
+    await Promise.all([
+      tab.writeChartLocalStorage(BTC_KEY, '["BTC line"]'),
+      tab.writeChartLocalStorage(ETH_KEY, '["ETH line"]'),
+    ]);
+    await expect(
+      tab.hasTradingViewNativeLayoutDrawingChanges('perps', 'l1'),
+    ).resolves.toBe(true);
+    await tab.discardTradingViewNativeLayoutDrawingChanges('perps', 'l1');
+    expect(mockSharedStorage().get(BTC_KEY)).toBe('["saved BTC"]');
+    expect(mockSharedStorage().has(ETH_KEY)).toBe(false);
+  });
+});

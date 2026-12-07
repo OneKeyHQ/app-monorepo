@@ -399,19 +399,25 @@ function openInStorageOnly(id: string) {
   mockLoadLayouts.mockImplementation(async () => stored);
 }
 
-// Web Locks as the pages of an origin share them: one request at a time.
+// Web Locks as the pages of an origin share them: one request per name at a
+// time. Returns a request for the turn at the Perps chart state, as another
+// page makes it.
 function installLocks() {
-  let queue: Promise<unknown> = Promise.resolve();
-  const request = <T,>(_name: string, task: () => Promise<T>) => {
-    const run = queue.then(task);
-    queue = run.catch(() => undefined);
+  const queues = new Map<string, Promise<unknown>>();
+  const request = <T,>(name: string, task: () => Promise<T>) => {
+    const run = (queues.get(name) ?? Promise.resolve()).then(task);
+    queues.set(
+      name,
+      run.catch(() => undefined),
+    );
     return run;
   };
   Object.defineProperty(globalThis.navigator, 'locks', {
     configurable: true,
     value: { request },
   });
-  return request;
+  return <T,>(task: () => Promise<T>) =>
+    request('onekey-trading-view-native-layout-turn:perps', task);
 }
 
 beforeEach(() => {
@@ -677,7 +683,7 @@ describe('TradingViewNativeLayoutsProvider', () => {
   });
 
   it('saves nothing once its charts left, e.g. for the Pro chart', async () => {
-    const requestLock = installLocks();
+    const requestTurn = installLocks();
     await addSavedLayout(coin('SOL'));
     let finishSwitch: (switched: boolean) => void = () => undefined;
     const onSourceChange = jest.fn(
@@ -719,7 +725,7 @@ describe('TradingViewNativeLayoutsProvider', () => {
     await waitFor(() =>
       expect(mockLoadLayouts.mock.calls.length).toBeGreaterThan(asked),
     );
-    await requestLock('after', async () => undefined);
+    await requestTurn(async () => undefined);
 
     const saved = await readTradingViewNativeLayoutSnapshot('perps', 'saved');
     expect(saved?.indicatorSettings.mainIndicators[0]?.id).toBe('MA');
@@ -853,7 +859,7 @@ describe('TradingViewNativeLayoutsProvider', () => {
   });
 
   it('waits for another page’s turn at the chart state, then starts from storage', async () => {
-    const requestLock = installLocks();
+    const requestTurn = installLocks();
     await addSavedLayout(coin('BTC'));
     renderProvider();
     await waitForSave(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID);
@@ -863,8 +869,7 @@ describe('TradingViewNativeLayoutsProvider', () => {
     // Another tab opens a layout in its turn: it writes the layout's chart
     // state, which this page shares, and then stores the open.
     let endOtherTurn: () => void = () => undefined;
-    const otherTurn = requestLock(
-      'other tab',
+    const otherTurn = requestTurn(
       () =>
         new Promise<void>((resolve) => {
           endOtherTurn = resolve;
