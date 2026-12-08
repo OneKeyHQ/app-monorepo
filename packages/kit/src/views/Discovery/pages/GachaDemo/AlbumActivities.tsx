@@ -50,7 +50,6 @@ const labels: Record<(typeof types)[number], string> = {
   'redeem-dispatch': '兑换已发货',
 };
 
-const ACTIVITY_TYPES_PARAM = types.join(',');
 const units = z.string().regex(/^\d+$/);
 const activityPage = z.object({
   nextCursor: units.nullable(),
@@ -165,13 +164,12 @@ export const AlbumActivities = memo(function AlbumActivities({
   const load = useCallback(
     async (cursor: string | null, signal: AbortSignal) => {
       const response = await renaiss.get<unknown>(
-        `${proxyUrl(network)}/users/${owner}/activities`,
+        `${proxyUrl(network)}/wallets/${encodeURIComponent(owner)}/activities`,
         {
           signal,
           params: {
             cursor: cursor ?? undefined,
             limit: 20,
-            types: ACTIVITY_TYPES_PARAM,
           },
         },
       );

@@ -115,7 +115,7 @@ function Album({
     async (cursor: number | null, signal: AbortSignal) => {
       const offset = cursor ?? 0;
       const response = await renaiss.get<unknown>(
-        `${proxyUrl(network)}/users/${owner}/collectibles`,
+        `${proxyUrl(network)}/wallets/${encodeURIComponent(owner)}/collectibles`,
         { signal, params: { limit: 30, offset } },
       );
       const result = page.parse(response.data);
@@ -151,10 +151,16 @@ function Album({
       const controller = new AbortController();
       const requestQuote = async (): Promise<IQuoteResult> => {
         try {
-          return (
-            (await api.findOffer(item.tokenId, undefined, controller.signal)) ??
-            'unavailable'
+          const offer = await api.findOffer(
+            item.tokenId,
+            undefined,
+            controller.signal,
           );
+          if (!offer) return 'unavailable';
+          if (await api.isUnknownBuyback?.(offer.settlementId)) {
+            return { kind: 'unknown', settlementId: offer.settlementId };
+          }
+          return offer;
         } catch {
           return 'failed';
         }
@@ -167,6 +173,9 @@ function Album({
           <CollectionBuyback
             firstRequest={firstRequest}
             requestQuote={requestQuote}
+            onClearUnknown={async (settlementId) => {
+              await api.clearUnknown(settlementId);
+            }}
             onSell={async (offer, close) => {
               if (selling.current) return;
               selling.current = true;

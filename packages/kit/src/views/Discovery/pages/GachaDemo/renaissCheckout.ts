@@ -7,7 +7,14 @@ import type { IGachaDemoPack } from '@onekeyhq/shared/src/routes';
 import { MAX_GACHA_PACK_QUANTITY } from '@onekeyhq/shared/src/routes/discovery';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
+import { invalidateCatalogCache } from './catalog';
 import { networks, permit2, proxyUrl, renaiss } from './renaissNetwork';
+import {
+  clearPendingOrder,
+  clearUnknownBuyback,
+  peekPendingOrder,
+  submitOrRecoverOrder,
+} from './renaissPendingStore';
 
 import type { IRenaissNetwork } from './renaissNetwork';
 
@@ -86,9 +93,6 @@ const BUYBACK_AUTH_TYPES = {
     { name: 'amount', type: 'uint256' },
   ],
 };
-const pendingOrderSchema = z.object({
-  requestId: z.string().uuid().nullable(),
-});
 const submittedOrderSchema = z.object({
   requestId: z.string().uuid(),
 });
@@ -130,8 +134,10 @@ export function validatePurchase(
   const priceWei = price.toFixed();
   const total = price.times(quantity).toFixed();
   const expectedBuilder = expectedBuilderCode.toLowerCase();
+  const packOnChainId = pack.onChainPackId?.toLowerCase();
   const nowSeconds = Date.now() / 1000;
   if (
+    !packOnChainId ||
     !price.isPositive() ||
     !Number.isInteger(quantity) ||
     quantity < 1 ||
@@ -141,7 +147,7 @@ export function validatePurchase(
     domain.chainId !== cfg.chainId ||
     domain.verifyingContract !== permit2 ||
     prepared.pack.id !== pack.id ||
-    prepared.pack.onChainPackId !== pack.onChainPackId ||
+    prepared.pack.onChainPackId.toLowerCase() !== packOnChainId ||
     prepared.pack.vendingMachineAddress !== cfg.machine ||
     prepared.pack.priceInUsdt !== priceWei ||
     approval.token !== cfg.usdt ||
@@ -151,7 +157,7 @@ export function validatePurchase(
     message.permitted.token !== cfg.usdt ||
     message.permitted.amount !== total ||
     message.spender !== cfg.machine ||
-    message.witness.packId !== pack.onChainPackId ||
+    message.witness.packId.toLowerCase() !== packOnChainId ||
     message.witness.builder.toLowerCase() !== expectedBuilder ||
     message.witness.numOfTokens !== String(quantity) ||
     p.builderCode.toLowerCase() !== expectedBuilder ||
@@ -183,14 +189,16 @@ const drawSchema = z
     buybackBaseValueInUsd: buybackBaseValueInUSD,
   }));
 export type IRenaissCard = z.infer<typeof drawSchema>;
-const offerSchema = z.object({
-  settlementId: bytes32,
-  tokenId: uint,
-  cardPackId: z.string(),
-  vendingMachineAddress: address,
-  buybackTiers: z.array(
-    z.object({ expiresAt: z.string().datetime(), amountInUsdt: uint }),
-  ),
+
+const matchedOfferSchema = z.object({
+  offer: z
+    .object({
+      settlementId: bytes32,
+      tokenId: uint,
+      amountInUsdt: uint,
+      expiresAt: z.string().datetime(),
+    })
+    .nullable(),
 });
 
 const pullResultSchema = z.object({
@@ -198,13 +206,10 @@ const pullResultSchema = z.object({
   numOfTokens: z.number().int().positive(),
   result: z.object({ draws: z.array(drawSchema).nonempty() }),
 });
-const offersPageSchema = z.object({
-  offers: z.array(offerSchema),
-});
 const buybackReceiptSchema = z.object({
   totalAmountInUsdt: uint,
   cardPackId: z.string(),
-  settlementIds: z.tuple([z.string()]),
+  settlementIds: z.array(bytes32).min(1),
 });
 
 type IWallet = {
@@ -214,65 +219,76 @@ type IWallet = {
   approve: (total: string) => Promise<boolean>;
   check: () => void;
 };
+
 function orderTracker(wallet: IWallet) {
   const { owner, network, check } = wallet;
   const ownerLower = owner.toLowerCase();
   const base = proxyUrl(network);
-  const localBase = base.replace(/\/v2$/, '/local/');
-  async function findPending(
+
+  async function pendingState(
     kind: 'pull' | 'buyback',
     item: string,
-    signal?: AbortSignal,
     quantity?: number,
-  ) {
-    const params = { owner, item, quantity };
-    const { data: pending } = await renaiss.post<unknown>(
-      `${localBase}${kind}`,
-      null,
-      { params, signal },
-    );
-    return pendingOrderSchema.parse(pending).requestId;
+  ): Promise<'none' | 'pending' | 'unknown'> {
+    const record = await peekPendingOrder({
+      network,
+      kind,
+      owner,
+      item,
+      quantity,
+    });
+    if (!record) return 'none';
+    return 'requestId' in record ? 'pending' : 'unknown';
   }
+
   async function track(
     kind: 'pull' | 'buyback',
     item: string,
-    body: () => Promise<object>,
+    body: () => Promise<Record<string, unknown>>,
     {
       quantity,
       onProcessing,
     }: { quantity?: number; onProcessing?: () => void } = {},
   ) {
-    const params = { owner, item, quantity };
-    const local = `${localBase}${kind}`;
-    let requestId = await findPending(kind, item, undefined, quantity);
-    if (!requestId) {
-      const payload = await body();
-      check();
-      onProcessing?.();
-      const response = await renaiss.post<unknown>(
-        `${base}/gacha/${kind}/request`,
-        payload,
-        { params: { quantity } },
-      );
-      requestId = submittedOrderSchema.parse(response.data).requestId;
-    } else {
-      onProcessing?.();
-    }
-    const finish = async () =>
-      renaiss.delete(local, { params: { ...params, requestId } });
+    const scope = { network, kind, owner, item, quantity };
+    const resource = kind === 'pull' ? 'pulls' : 'buybacks';
+
+    const requestId = await submitOrRecoverOrder(
+      scope,
+      async () => {
+        const payload = await body();
+        check();
+        return payload;
+      },
+      async (payload) => {
+        const response = await renaiss.post<unknown>(
+          `${base}/${resource}/submit`,
+          payload,
+        );
+        return submittedOrderSchema.parse(response.data);
+      },
+      onProcessing,
+    );
+
+    const finish = async () => {
+      await clearPendingOrder(scope, requestId);
+    };
     const end = Date.now() + 600_000;
     const doneStatus = kind === 'pull' ? 'RESOLVED' : 'COMPLETED';
     do {
       check();
       const { data } = await renaiss.get<unknown>(
-        `${base}/gacha/${kind}/status`,
-        { params: { requestId } },
+        `${base}/${resource}/${encodeURIComponent(requestId)}`,
       );
       const status = orderStatusSchema.parse(data);
-      if (status.requestId !== requestId)
+      if (status.requestId !== requestId) {
+        await finish();
         throw new OneKeyLocalError('订单编号不匹配');
-      if (status.buyerWalletAddress !== ownerLower)
+      }
+      if (status.buyerWalletAddress !== ownerLower) {
+        await finish();
         throw new OneKeyLocalError('订单账户不匹配');
+      }
       if (status.status === 'FAILED') {
         await finish();
         throw new OneKeyLocalError(status.error?.code ?? 'Renaiss 请求失败');
@@ -284,7 +300,7 @@ function orderTracker(wallet: IWallet) {
       `订单仍在处理中，再次进入可继续查询 · ${requestId}`,
     );
   }
-  return { findPending, track };
+  return { pendingState, track };
 }
 
 export type IRenaissPullPhase = 'authorizing' | 'processing';
@@ -306,7 +322,7 @@ export function checkout(wallet: IWallet, pack: IGachaDemoPack) {
           const prepare = async () =>
             validatePurchase(
               (
-                await renaiss.post<unknown>(`${base}/gacha/pull/prepare`, {
+                await renaiss.post<unknown>(`${base}/pulls/prepare`, {
                   packId: pack.id,
                   quantity,
                   buyerWalletAddress: owner,
@@ -337,13 +353,29 @@ export function checkout(wallet: IWallet, pack: IGachaDemoPack) {
         },
         { quantity, onProcessing: () => onPhaseChange?.('processing') },
       );
-      const result = pullResultSchema.parse(order.data);
-      if (result.packId !== pack.id)
-        throw new OneKeyLocalError('开包结果与所选卡包不符，请查看开包记录。');
-      if (result.numOfTokens !== quantity)
-        throw new OneKeyLocalError('订单数量与本次选择不符，请查看开包记录。');
-      if (result.result.draws.length !== result.numOfTokens)
-        throw new OneKeyLocalError('开包结果未齐，请重试');
+      let result: z.infer<typeof pullResultSchema>;
+      try {
+        result = pullResultSchema.parse(order.data);
+        if (result.packId !== pack.id) {
+          throw new OneKeyLocalError(
+            '开包结果与所选卡包不符，请查看开包记录。',
+          );
+        }
+        if (result.numOfTokens !== quantity) {
+          throw new OneKeyLocalError(
+            '订单数量与本次选择不符，请查看开包记录。',
+          );
+        }
+        if (result.result.draws.length !== result.numOfTokens) {
+          throw new OneKeyLocalError(
+            '开包已结算但结果未齐，请查看我的卡册或联系客服',
+          );
+        }
+      } catch (error) {
+        await order.finish();
+        throw error;
+      }
+      invalidateCatalogCache(network, pack.slug);
       return { cards: result.result.draws, finish: order.finish };
     },
     ...buyback(wallet, pack.id, tracker),
@@ -358,54 +390,63 @@ export function buyback(
   const { owner, network, check } = wallet;
   const base = proxyUrl(network);
   const cfg = networks[network];
-  const { findPending, track } = tracker;
+  const { pendingState, track } = tracker;
+
   async function findOffer(
     tokenId: string,
     settlementId?: string,
     signal?: AbortSignal,
+    options?: { fresh?: boolean },
   ) {
     check();
-    for (let offset = 0; offset <= 10_000; offset += 100) {
-      const { data } = await renaiss.get<unknown>(
-        `${base}/gacha/buyback/offers`,
-        { signal, params: { buyerWalletAddress: owner, limit: 100, offset } },
-      );
-      check();
-      const { offers } = offersPageSchema.parse(data);
-      const offer = offers.find(
-        (o) =>
-          (!settlementId || o.settlementId === settlementId) &&
-          o.cardPackId === packId &&
-          o.tokenId === tokenId &&
-          o.vendingMachineAddress === cfg.machine,
-      );
-      if (offer) {
-        const now = Date.now();
-        const tier = offer.buybackTiers.find(
-          (t) => Date.parse(t.expiresAt) >= now,
-        );
-        if (!tier || !new BigNumber(tier.amountInUsdt).isPositive()) break;
-        return { ...tier, settlementId: offer.settlementId, tokenId };
-      }
-      if (offers.length < 100) break;
+    if (!packId) return undefined;
+    const { data } = await renaiss.get<unknown>(
+      `${base}/wallets/${encodeURIComponent(owner)}/buyback-offer`,
+      {
+        signal,
+        params: {
+          cardPackId: packId,
+          tokenId,
+          ...(settlementId ? { settlementId } : {}),
+          ...(options?.fresh ? { fresh: true } : {}),
+        },
+      },
+    );
+    check();
+    const { offer } = matchedOfferSchema.parse(data);
+    if (
+      !offer ||
+      Date.parse(offer.expiresAt) < Date.now() ||
+      !new BigNumber(offer.amountInUsdt).isPositive()
+    ) {
+      return undefined;
     }
-    return undefined;
+    return offer;
   }
+
   async function currentOffer(
     card: Pick<IRenaissCard, 'tokenId' | 'settlementId'>,
   ) {
-    const offer = await findOffer(card.tokenId, card.settlementId);
+    const offer = await findOffer(card.tokenId, card.settlementId, undefined, {
+      fresh: true,
+    });
     if (!offer) throw new OneKeyLocalError('这张卡当前没有可用的回购报价');
     return offer.amountInUsdt;
   }
+
   return {
     findOffer,
+    isUnknownBuyback: async (settlementId: string) =>
+      (await pendingState('buyback', settlementId)) === 'unknown',
+    clearUnknown: (settlementId: string) =>
+      clearUnknownBuyback({ network, owner, settlementId }),
     async offerForReview(
       card: Pick<IRenaissCard, 'tokenId' | 'settlementId'>,
       signal: AbortSignal,
     ) {
-      if (await findPending('buyback', card.settlementId, signal))
-        return 'pending' as const;
+      const pending = await pendingState('buyback', card.settlementId);
+      if (pending === 'pending') return 'pending' as const;
+      if (pending === 'unknown') return 'unknown' as const;
       return (await findOffer(card.tokenId, card.settlementId, signal)) ?? null;
     },
     async sell(
@@ -446,14 +487,24 @@ export function buyback(
         },
         { onProcessing },
       );
-      const receipt = buybackReceiptSchema.parse(order.data);
-      if (
-        receipt.cardPackId !== (packId ?? '') ||
-        receipt.settlementIds[0] !== card.settlementId
-      ) {
-        throw new OneKeyLocalError('回购回执与所选卡片不符');
+      let receipt: z.infer<typeof buybackReceiptSchema>;
+      try {
+        receipt = buybackReceiptSchema.parse(order.data);
+        const expectedSettlement = card.settlementId.toLowerCase();
+        if (
+          receipt.cardPackId !== (packId ?? '') ||
+          !receipt.settlementIds.some(
+            (id) => id.toLowerCase() === expectedSettlement,
+          )
+        ) {
+          throw new OneKeyLocalError('回购回执与所选卡片不符');
+        }
+      } catch (error) {
+        await order.finish();
+        throw error;
       }
       await order.finish();
+      invalidateCatalogCache(network);
       return receipt.totalAmountInUsdt;
     },
   };

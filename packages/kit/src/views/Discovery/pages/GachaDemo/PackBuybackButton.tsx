@@ -23,7 +23,8 @@ export function PackBuybackButton({
     [api, card],
   );
   const { data: quote, failed, retry } = useLoadable(load);
-  const offer = quote && quote !== 'pending' ? quote : undefined;
+  const offer =
+    quote && quote !== 'pending' && quote !== 'unknown' ? quote : undefined;
   useEffect(() => {
     if (!offer) return;
     const timeout = setTimeout(
@@ -66,6 +67,26 @@ export function PackBuybackButton({
         onPress={() => onSell().finally(retry)}
       >
         查看卖出进度
+      </Button>
+    );
+  if (quote === 'unknown')
+    return (
+      <Button
+        testID="gacha-clear-unknown-buyback"
+        variant="secondary"
+        flex={1}
+        minWidth={0}
+        pl="$3"
+        pr="$3"
+        size="large"
+        disabled={busy}
+        onPressLoadingEnabled
+        onPress={async () => {
+          await api.clearUnknown(card.settlementId);
+          retry();
+        }}
+      >
+        解除回购锁定
       </Button>
     );
 

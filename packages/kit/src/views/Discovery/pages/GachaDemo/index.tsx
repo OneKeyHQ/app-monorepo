@@ -81,9 +81,10 @@ function GachaShelfPage({ navigation, route }: IProps) {
   );
   const { balance, refresh } = useRenaissUsdtBalance(network, owner);
   const opening = useRenaissOpening(wallet, refresh);
+  const initialSelectedSlug = route.params?.selectedSlug;
   const load = useCallback(
-    (signal: AbortSignal) => listPacks(signal, network),
-    [network],
+    (signal: AbortSignal) => listPacks(signal, network, initialSelectedSlug),
+    [network, initialSelectedSlug],
   );
   const {
     data: packs,

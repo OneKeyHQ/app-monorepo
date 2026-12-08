@@ -74,11 +74,18 @@ const mockPageDialogShow = jest.fn<
   Parameters<typeof Dialog.show>
 >();
 jest.mock('./renaissCheckout', () => ({
-  buyback: () => ({ findOffer: mockFindOffer, sell: mockSell }),
+  buyback: () => ({
+    findOffer: mockFindOffer,
+    sell: mockSell,
+    isUnknownBuyback: jest.fn().mockResolvedValue(false),
+    clearUnknown: jest.fn().mockResolvedValue(true),
+  }),
   checkout: () => ({
     pull: mockPull,
     sell: mockSell,
     offerForReview: mockQuote,
+    isUnknownBuyback: jest.fn().mockResolvedValue(false),
+    clearUnknown: jest.fn().mockResolvedValue(true),
   }),
 }));
 jest.mock('./renaissNetwork', () => ({
@@ -89,7 +96,7 @@ jest.mock('./renaissNetwork', () => ({
     },
   },
   useRenaissNetwork: () => 'testnet',
-  proxyUrl: (network: string) => `http://localhost/${network}/v2`,
+  proxyUrl: (network: string) => `/utility/v1/gacha/${network}`,
   renaiss: jest.requireActual('axios').default,
 }));
 jest.mock('./RenaissWalletScope', () => ({
@@ -1761,7 +1768,7 @@ it('reads wallet activities across empty cursor pages and retries failed request
       screen.getByRole('tab', { name: 'Activities', selected: true }),
     ).toBeTruthy();
     expect(request).toHaveBeenLastCalledWith(
-      expect.stringContaining(`/users/0x${'1'.repeat(40)}/activities`),
+      expect.stringContaining(`/wallets/0x${'1'.repeat(40)}/activities`),
       expect.objectContaining({
         params: expect.objectContaining({ cursor: '18' }),
       }),
@@ -1898,43 +1905,68 @@ it('shows an actionable live buyback quote for a kept collectible and refreshes 
 
 it('uses the catalog ceiling, immediate buyback tier and active-set EV for v3 packs', async () => {
   const catalog = jest.requireActual<typeof import('./catalog')>('./catalog');
+  catalog.clearCatalogCacheForTest();
   const request = jest.spyOn(axios, 'get');
   try {
     request
       .mockResolvedValueOnce({
         data: {
-          cardPack: {
-            packType: 'v3',
-            tiers: [
-              {
-                name: 'B',
-                chance: 99,
-                priceRangeInUsd: { min: '0', max: '3500' },
+          packs: [
+            {
+              id: '99999999-50cc-4e00-8000-000000000001',
+              onChainPackId: `0x${'b'.repeat(64)}`,
+              slug: 'pandora-28',
+              name: 'PANDORA 28',
+              stage: 'active',
+              priceInUsdt: '28000000000000000000',
+              metrics: {
+                packType: 'v3',
+                tiers: [
+                  {
+                    name: 'B',
+                    chance: 99,
+                    priceRangeInUsd: { min: '0', max: '3500' },
+                  },
+                  {
+                    name: 'S',
+                    chance: 'UNDER-1-PERCENT',
+                    priceRangeInUsd: { min: '3500', max: '46120' },
+                  },
+                ],
+                expectedValueInUsd: '3100',
+                activeSetExpectedValueInUsd: '3062',
+                buybackConfig: [
+                  { buybackPercentage: 90, buybackExpiredInSeconds: 240 },
+                  { buybackPercentage: 85, buybackExpiredInSeconds: 300 },
+                ],
               },
-              {
-                name: 'S',
-                chance: 'UNDER-1-PERCENT',
-                priceRangeInUsd: { min: '3500', max: '46120' },
-              },
-            ],
-            expectedValueInUsd: '3100',
-            activeSetExpectedValueInUsd: '3062',
-            buybackConfig: [
-              { buybackPercentage: 90, buybackExpiredInSeconds: 240 },
-              { buybackPercentage: 85, buybackExpiredInSeconds: 300 },
-            ],
-          },
+            },
+          ],
+          selectedSlug: 'pandora-28',
+          initialPool: null,
         },
       })
       .mockResolvedValueOnce({
         data: {
-          cardPack: {
-            packType: 'v3',
-            tiers: [],
-            expectedValueInUsd: '3100',
-            activeSetExpectedValueInUsd: '0',
-            buybackConfig: [],
-          },
+          packs: [
+            {
+              id: '99999999-50cc-4e00-8000-000000000002',
+              onChainPackId: `0x${'c'.repeat(64)}`,
+              slug: 'empty',
+              name: 'EMPTY',
+              stage: 'active',
+              priceInUsdt: '1000000000000000000',
+              metrics: {
+                packType: 'v3',
+                tiers: [],
+                expectedValueInUsd: '3100',
+                activeSetExpectedValueInUsd: '0',
+                buybackConfig: [],
+              },
+            },
+          ],
+          selectedSlug: 'empty',
+          initialPool: null,
         },
       });
     const signal = new AbortController().signal;
@@ -1951,15 +1983,17 @@ it('uses the catalog ceiling, immediate buyback tier and active-set EV for v3 pa
       expectedValue: '0.00',
     });
   } finally {
+    catalog.clearCatalogCacheForTest();
     request.mockRestore();
   }
 });
 
-it('lists the three cheapest active packs with their original identifiers and display names', async () => {
+it('lists the three cheapest active packs and hydrates metrics and initial pool from /home', async () => {
   const catalog = jest.requireActual<typeof import('./catalog')>('./catalog');
+  catalog.clearCatalogCacheForTest();
   const request = jest.spyOn(axios, 'get').mockResolvedValueOnce({
     data: {
-      cardPacks: [
+      packs: [
         ...[88, 48, 28, 0].map((price) => ({
           id: '99999999-50cc-4e00-8000-000000000001',
           onChainPackId: `0x${'b'.repeat(64)}`,
@@ -1967,6 +2001,7 @@ it('lists the three cheapest active packs with their original identifiers and di
           name: `PANDORA ${price}`,
           stage: price ? 'active' : 'closed',
           priceInUsdt: `${price}000000000000000000`,
+          metrics: null,
         })),
         {
           id: '99999999-50cc-4e00-8000-000000000001',
@@ -1975,13 +2010,43 @@ it('lists the three cheapest active packs with their original identifiers and di
           name: 'SOCCER CANARY (Testnet)',
           stage: 'active',
           priceInUsdt: '1000000000000000000',
+          metrics: {
+            packType: 'v3',
+            tiers: [
+              {
+                name: 'S',
+                chance: 10,
+                priceRangeInUsd: { min: '1000', max: '5000' },
+              },
+            ],
+            buybackConfig: [
+              { buybackPercentage: 85, buybackExpiredInSeconds: 300 },
+            ],
+            activeSetExpectedValueInUsd: '2500',
+            expectedValueInUsd: null,
+          },
         },
       ],
-      pagination: { hasMore: false },
+      selectedSlug: 'soccer-canary-testnet',
+      initialPool: {
+        slug: 'soccer-canary-testnet',
+        tier: 'S',
+        collectibles: [
+          {
+            tokenId: '1',
+            name: 'Hero Card',
+            tier: 'S',
+            frontImageUrl: 'https://example.org/hero.jpg',
+            buybackBaseValueInUsd: '2500',
+          },
+        ],
+        pagination: { total: 1 },
+      },
     },
   });
   try {
-    expect(await catalog.listPacks(new AbortController().signal)).toEqual([
+    const signal = new AbortController().signal;
+    expect(await catalog.listPacks(signal)).toEqual([
       expect.objectContaining({
         slug: 'soccer-canary-testnet',
         name: 'SOCCER CANARY',
@@ -1989,7 +2054,23 @@ it('lists the three cheapest active packs with their original identifiers and di
       expect.objectContaining({ slug: 'pandora-28' }),
       expect.objectContaining({ slug: 'pandora-48' }),
     ]);
+    // Hydrated from /home without additional HTTP requests
+    const metrics = await catalog.loadPackMetrics(
+      'soccer-canary-testnet',
+      signal,
+    );
+    expect(metrics.firstOffer).toBe('85%');
+    const pool = await catalog.loadContents(
+      'soccer-canary-testnet',
+      signal,
+      12,
+      0,
+      'S',
+    );
+    expect(pool.collectibles[0].name).toBe('Hero Card');
+    expect(request).toHaveBeenCalledTimes(1);
   } finally {
+    catalog.clearCatalogCacheForTest();
     request.mockRestore();
   }
 });
