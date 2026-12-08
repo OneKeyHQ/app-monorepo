@@ -173,7 +173,7 @@ export type IDetectActiveAccountFirmwareUpdatesResult =
   | {
       status: 'throttled';
       retryAfterMs: number;
-      reason?: 'startup-delay' | 'cooldown';
+      reason?: 'startup-delay' | 'deferred' | 'cooldown';
     }
   | {
       status: 'finished' | 'skipped';
@@ -796,10 +796,9 @@ class ServiceFirmwareUpdate extends ServiceBase {
           if (!this.detectMap.shouldDetect({ connectId: detectConnectId })) {
             return {
               status: 'throttled',
-              reason: this.detectMap.detectMapCache[detectConnectId]
-                ?.lastDetectAt
-                ? 'cooldown'
-                : 'startup-delay',
+              reason: this.detectMap.getThrottleReason({
+                connectId: detectConnectId,
+              }),
               retryAfterMs: Math.max(
                 1,
                 this.detectMap.getNextDetectDelay({
@@ -849,6 +848,7 @@ class ServiceFirmwareUpdate extends ServiceBase {
             showBootloaderUpdateModal();
             this.detectMap.updateLastDetectAt({
               connectId: detectConnectId,
+              completed: true,
             });
           } else if (features) {
             const firmwareType = await deviceUtils.getFirmwareType({
@@ -889,6 +889,7 @@ class ServiceFirmwareUpdate extends ServiceBase {
             });
             this.detectMap.updateLastDetectAt({
               connectId: detectConnectId,
+              completed: true,
             });
           } else {
             return {
