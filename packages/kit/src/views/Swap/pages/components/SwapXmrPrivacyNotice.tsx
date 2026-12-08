@@ -104,9 +104,10 @@ const SyncActionNotice = withPrivacyChainPoolProvider(
   },
 );
 
-// Still scanning is progress, not a warning: the sync card of the wallet's
-// token page as it is, with its figures, progress bar and pause.
-const SyncingPanel = withPrivacyChainPoolProvider(function SyncingPanel({
+// Scanning or paused is a sync status, not a warning: the sync card of the
+// wallet's token page as it is, with its figures, progress bar and pause or
+// resume. One card for both, so pausing and resuming change it in place.
+const SyncStatusPanel = withPrivacyChainPoolProvider(function SyncStatusPanel({
   accountId,
   networkId,
 }: {
@@ -125,8 +126,9 @@ const SyncingPanel = withPrivacyChainPoolProvider(function SyncingPanel({
     pool,
     ownerKey: privacyChainPoolOwnerKey({ accountId, networkId, poolId }),
   });
-  // As on the token page: no Preparing card for the moment the pool is read.
-  if (!pool.isReady) return null;
+  // As on the token page: no Preparing card for the moment the pool is read,
+  // and none once synced.
+  if (!pool.isReady || status.state === 'synced') return null;
   return <TokenPrivacyPanel {...status} />;
 });
 
@@ -223,14 +225,14 @@ export function SwapXmrPrivacyNotice({
     readiness?.status !== 'storageUnsupported' &&
     (!state.enabled || state.paused || readiness?.status === 'chainPaused');
   let showPasswordAlert = false;
-  let isSyncing = false;
+  let hasSyncStatus = false;
   if (isSource) {
     try {
       assertXmrSwapSyncReady({ state, readiness, intl });
     } catch (error) {
       if (!(error instanceof XmrSwapPreflightError)) throw error;
       message = error.message;
-      isSyncing = error.isSyncing;
+      hasSyncStatus = error.hasSyncStatus;
     }
     showPasswordAlert =
       !message &&
@@ -259,7 +261,15 @@ export function SwapXmrPrivacyNotice({
   if (!message && !showPasswordAlert) return null;
 
   let notice: ReactNode = null;
-  if (message && needsSyncAction) {
+  if (message && hasSyncStatus) {
+    notice = (
+      <SyncStatusPanel
+        key={scope}
+        accountId={accountId}
+        networkId={networkId}
+      />
+    );
+  } else if (message && needsSyncAction) {
     notice = (
       <SyncActionNotice
         key={scope}
@@ -268,10 +278,6 @@ export function SwapXmrPrivacyNotice({
         message={message}
         onSyncStateChange={run}
       />
-    );
-  } else if (message && isSyncing) {
-    notice = (
-      <SyncingPanel key={scope} accountId={accountId} networkId={networkId} />
     );
   } else if (message) {
     notice = (

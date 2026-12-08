@@ -22,6 +22,7 @@ let mockCanSend = true;
 let mockConfirming = true;
 let mockIsSource = true;
 let mockSyncStatus: 'off' | 'accountPaused' | 'chainPaused' | 'on' = 'on';
+let mockPanelMounts = 0;
 
 jest.mock('@onekeyhq/components', () => ({
   Notice: ({
@@ -64,10 +65,17 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/privacyChainPool', () => ({
 jest.mock(
   '@onekeyhq/kit/src/views/AssetDetails/pages/TokenDetails/TokenPrivacyStatus',
   () => ({
-    useTokenPrivacyStatus: ({ ownerKey }: { ownerKey: string }) => ({
-      state: 'syncing',
-      detail: `1,000 / 3,000 for ${ownerKey}`,
-    }),
+    useTokenPrivacyStatus: ({ ownerKey }: { ownerKey: string }) => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { useEffect } = jest.requireActual<typeof import('react')>('react');
+      useEffect(() => {
+        mockPanelMounts += 1;
+      }, []);
+      return {
+        state: mockSyncStatus === 'on' ? 'syncing' : 'stopped',
+        detail: `1,000 / 3,000 for ${ownerKey}`,
+      };
+    },
   }),
 );
 jest.mock(
@@ -176,6 +184,7 @@ beforeEach(() => {
   mockIsSource = true;
   mockSyncStatus = 'on';
   mockCanSend = true;
+  mockPanelMounts = 0;
   publishProgress();
 });
 
@@ -205,6 +214,33 @@ it('shows the wallet sync card while the wallet is still syncing', () => {
   expect(screen.queryByRole('button', { name: 'Verify password' })).toBeNull();
 });
 
+// Pausing and resuming change the one card in place: swapping it for a notice
+// and back made the row jump between three shapes.
+it('keeps the same sync card across pause and resume', () => {
+  mockCanSend = false;
+  const notice = () => (
+    <IntlProvider locale="en" messages={enUS}>
+      <SwapXmrPrivacyNotice
+        accountId="fixture-account"
+        networkId="xmr--0"
+        fromAmount="0.6"
+      />
+    </IntlProvider>
+  );
+  const { rerender } = render(notice());
+  const panelState = () =>
+    screen.getByTestId('token-privacy-panel').getAttribute('data-state');
+  expect(panelState()).toBe('syncing');
+  mockSyncStatus = 'accountPaused';
+  rerender(notice());
+  expect(panelState()).toBe('stopped');
+  expect(screen.queryByTestId('swap-xmr-privacy-notice')).toBeNull();
+  mockSyncStatus = 'on';
+  rerender(notice());
+  expect(panelState()).toBe('syncing');
+  expect(mockPanelMounts).toBe(1);
+});
+
 it('asks again as soon as the scan publishes a finished backfill', async () => {
   mockCanSend = false;
   renderNotice();
@@ -220,12 +256,6 @@ it('asks again as soon as the scan publishes a finished backfill', async () => {
 
 it.each([
   { status: 'off', isSource: true, label: 'Enable', message: undefined },
-  {
-    status: 'accountPaused',
-    isSource: true,
-    label: 'Resume',
-    message: undefined,
-  },
   {
     status: 'off',
     isSource: false,

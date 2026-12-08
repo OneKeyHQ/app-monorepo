@@ -24,9 +24,9 @@ import type {
 import type { IntlShape } from 'react-intl';
 
 export class XmrSwapPreflightError extends OneKeyLocalError {
-  // The scan is still running: the wait ends on its own, so a surface can show
-  // it as progress instead of a warning.
-  isSyncing = false;
+  // The account has a scan, running or paused: a surface can show its sync
+  // status, which says the rest, instead of a warning.
+  hasSyncStatus = false;
 }
 
 export function readXmrSwapAmountAtomic(amount?: string): string | undefined {
@@ -177,12 +177,14 @@ export function assertXmrSwapSyncReady({
     );
   }
   if (state.paused || readiness?.status === 'chainPaused') {
-    throw new XmrSwapPreflightError(
+    const error = new XmrSwapPreflightError(
       intl.formatMessage(
         { id: ETranslations.swap_privacy_sync_paused__msg },
         { symbol },
       ),
     );
+    error.hasSyncStatus = true;
+    throw error;
   }
   if (!state.enabled && !state.pendingOperation) {
     throw new XmrSwapPreflightError(
@@ -204,7 +206,7 @@ export function assertXmrSwapSyncReady({
             id: ETranslations.privacy_error_still_syncing__msg,
           }),
     );
-    error.isSyncing = true;
+    error.hasSyncStatus = true;
     throw error;
   }
 }
