@@ -6945,6 +6945,7 @@
   "tx_confirm_watch_only_cant_sign__title": "Beobachtete Konten können nicht signieren",
   "tx_history_payment_id__title": "Payment ID",
   "tx_history_preimage__title": "Preimage",
+  "universal_search_entry_placeholder__title": "Token / Aktie / Adresse",
   "update.install_and_restart": "Installieren und neu starten",
   "update.new_update_downloaded": "Ein neues Update wurde heruntergeladen. Möchten Sie die App jetzt installieren und neu starten?",
   "update.all_other_apps_closed": "Alle anderen OneKey Apps und Web-Upgrade-Tools sind geschlossen.",
