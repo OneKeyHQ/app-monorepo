@@ -275,7 +275,11 @@ export function TradingViewDataPanelStyleOptions({
       style: ITradingViewChartSettingsDataPanelStyle,
       event: KeyboardEvent<HTMLElement>,
     ) => {
-      const pick = disabled ? undefined : getKeyboardPick(event.key, style);
+      // Keys with a modifier stay the page's, e.g. Ctrl+Home scrolls it.
+      const pick =
+        disabled || event.ctrlKey || event.metaKey || event.altKey
+          ? undefined
+          : getKeyboardPick(event.key, style);
       if (!pick) {
         return;
       }

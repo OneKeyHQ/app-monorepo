@@ -453,6 +453,12 @@ describe('TradingViewChartSettings', () => {
     const callCount = onChange.mock.calls.length;
     fireEvent.keyDown(getCard('none'), { key: ' ' });
     expect(onChange).toHaveBeenCalledTimes(callCount);
+
+    // Keys with a modifier are left to the page, e.g. Ctrl+Home scrolls.
+    fireEvent.keyDown(getCard('none'), { key: 'Home', ctrlKey: true });
+    fireEvent.keyDown(getCard('none'), { key: 'End', metaKey: true });
+    fireEvent.keyDown(getCard('none'), { key: 'ArrowLeft', altKey: true });
+    expect(onChange).toHaveBeenCalledTimes(callCount);
   });
 
   it('takes no candle summary pick while the crosshair is off', () => {
