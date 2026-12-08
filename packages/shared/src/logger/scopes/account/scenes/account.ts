@@ -10,4 +10,15 @@ export class AccountScene extends BaseScene {
       account,
     };
   }
+
+  // Never pass the xpub here: the account id is enough to find the account.
+  @LogToLocal({ level: 'error' })
+  public btcFreshAddressSyncFailed(params: {
+    networkId: string;
+    accountId: string;
+    deriveType: string;
+    errorMessage?: string;
+  }) {
+    return [params];
+  }
 }

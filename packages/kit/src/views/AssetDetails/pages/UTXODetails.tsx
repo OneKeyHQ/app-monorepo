@@ -256,7 +256,8 @@ function UTXODetails() {
       }
 
       const utxoAccount = account as IDBUtxoAccount | undefined;
-      const xpubSegwit = utxoAccount?.xpubSegwit ?? utxoAccount?.xpub;
+      // `||`, not `??`: Realm reads a missing xpubSegwit back as ''.
+      const xpubSegwit = utxoAccount?.xpubSegwit || utxoAccount?.xpub;
 
       if (!xpubSegwit) {
         return new Set<string>();
