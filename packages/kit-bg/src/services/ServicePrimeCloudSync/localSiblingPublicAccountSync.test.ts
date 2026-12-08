@@ -608,12 +608,12 @@ describe('syncCreatedPublicAccountsToLocalSiblings', () => {
           existsInDb: false,
           addressDetail: {
             isValid: true,
+            allowEmptyAddress: false,
             networkId: 'evm--1',
             address: evm1.address,
             normalizedAddress: evm1.address.toLowerCase(),
             displayAddress: evm1.address,
             baseAddress: evm1.address,
-            allowEmptyAddress: false,
           },
         },
         publicAccountCreationContext,
@@ -645,5 +645,248 @@ describe('syncCreatedPublicAccountsToLocalSiblings', () => {
       EAppEventBusNames.AccountUpdate,
       undefined,
     );
+  });
+
+  it('syncs creation and indexed-account removal via ServiceAccount even when cloud sync is disabled and credentials/network fail', async () => {
+    const devA = makeDevice({ id: 'dev-offline-a' });
+    const devB = makeDevice({ id: 'dev-offline-b' });
+    const walletA = makeWallet({
+      id: 'hw-offline-a',
+      type: 'hw',
+      associatedDevice: devA.id,
+      walletNo: 1,
+    });
+    const walletB = makeWallet({
+      id: 'hw-offline-b',
+      type: 'hw',
+      associatedDevice: devB.id,
+      walletNo: 2,
+    });
+    const { db, backgroundApi, getAllAccounts, getAllIndexedAccounts } =
+      await createHarness({
+        devices: [devA, devB],
+        wallets: [walletA, walletB],
+      });
+
+    // Simulate cloud sync disabled + broken credentials/network
+    backgroundApi.servicePrimeCloudSync.isCloudSyncIsAvailable = jest.fn(
+      async () => false,
+    );
+    backgroundApi.servicePrimeCloudSync.getSyncCredentialSafe = jest.fn(
+      async () => undefined,
+    );
+    backgroundApi.serviceKeylessCloudSync.getLocalMutationSyncCredential =
+      jest.fn(async () => {
+        throw new OneKeyLocalError('Cloud credential/network unavailable');
+      });
+    backgroundApi.serviceKeylessCloudSync.captureLocalAccountDeleteScope =
+      () => ({
+        isCurrent: () => true,
+        release: jest.fn(),
+      });
+    backgroundApi.serviceDApp = {
+      removeDappConnectionAfterAccountRemove: jest.fn(async () => undefined),
+    } as unknown as IBackgroundApi['serviceDApp'];
+    backgroundApi.serviceDBBackup = {
+      removeBackupImportedAccount: jest.fn(async () => undefined),
+    } as unknown as IBackgroundApi['serviceDBBackup'];
+
+    jest
+      .spyOn(localDb, 'addAccountsToWallet')
+      .mockImplementation((...args) => db.addAccountsToWallet(...args));
+    jest
+      .spyOn(localDb, 'removeAccount')
+      .mockImplementation((...args) => db.removeAccount(...args));
+    jest
+      .spyOn(localDb, 'removeIndexedAccount')
+      .mockImplementation((...args) => db.removeIndexedAccount(...args));
+
+    const serviceAccount = Object.create(
+      ServiceAccount.prototype,
+    ) as ServiceAccount;
+    serviceAccount.backgroundApi = backgroundApi;
+    serviceAccount.cleanupOrphanedHyperLiquidAgentCredentials = jest.fn(
+      async () => undefined,
+    );
+
+    const evm1 = buildEvmAccount({
+      walletId: walletA.id,
+      pathIndex: 1,
+      address: '0x2B5AD5c4795c026514f8317c7a215E218DcCD6cF',
+      pub: '02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5',
+      name: 'Account #2',
+    });
+
+    await withPublicAccountCreationContext((publicAccountCreationContext) =>
+      serviceAccount.addBatchCreatedHdOrHwAccount({
+        walletId: walletA.id,
+        networkId: 'evm--1',
+        account: {
+          ...evm1,
+          displayAddress: evm1.address,
+          existsInDb: false,
+          addressDetail: {
+            isValid: true,
+            allowEmptyAddress: false,
+            networkId: 'evm--1',
+            address: evm1.address,
+            normalizedAddress: evm1.address.toLowerCase(),
+            displayAddress: evm1.address,
+            baseAddress: evm1.address,
+          },
+        },
+        publicAccountCreationContext,
+      }),
+    );
+
+    // Sibling wallet B receives Account #2 even with cloud sync disabled & broken
+    expect(
+      (await getAllAccounts()).filter((item) =>
+        item.id.startsWith(`${walletB.id}--`),
+      ),
+    ).toHaveLength(1);
+    expect(
+      (await getAllIndexedAccounts()).filter(
+        (item) => item.walletId === walletB.id,
+      ),
+    ).toHaveLength(1);
+
+    const indexedA1 = (await getAllIndexedAccounts()).find(
+      (item) => item.walletId === walletA.id && item.index === 1,
+    );
+    expect(indexedA1).toBeDefined();
+
+    await serviceAccount.removeAccount({ indexedAccount: indexedA1 });
+
+    // Sibling wallet B's Account #2 and its child Account are both removed locally
+    expect(
+      (await getAllAccounts()).filter((item) =>
+        item.id.startsWith(`${walletB.id}--`),
+      ),
+    ).toHaveLength(0);
+    expect(
+      (await getAllIndexedAccounts()).filter(
+        (item) => item.walletId === walletB.id,
+      ),
+    ).toHaveLength(0);
+  });
+
+  it('syncs single-account removal while preserving sibling IndexedAccount when other child accounts remain', async () => {
+    const devA = makeDevice({ id: 'dev-rm-a' });
+    const devB = makeDevice({ id: 'dev-rm-b' });
+    const walletA = makeWallet({
+      id: 'hw-rm-a',
+      type: 'hw',
+      associatedDevice: devA.id,
+      walletNo: 1,
+    });
+    const walletB = makeWallet({
+      id: 'hw-rm-b',
+      type: 'hw',
+      associatedDevice: devB.id,
+      walletNo: 2,
+    });
+    const { db, backgroundApi, getAllAccounts, getAllIndexedAccounts } =
+      await createHarness({
+        devices: [devA, devB],
+        wallets: [walletA, walletB],
+      });
+
+    backgroundApi.serviceKeylessCloudSync.captureLocalAccountDeleteScope =
+      () => ({
+        isCurrent: () => true,
+        release: jest.fn(),
+      });
+    backgroundApi.serviceDApp = {
+      removeDappConnectionAfterAccountRemove: jest.fn(async () => undefined),
+    } as unknown as IBackgroundApi['serviceDApp'];
+    backgroundApi.serviceDBBackup = {
+      removeBackupImportedAccount: jest.fn(async () => undefined),
+    } as unknown as IBackgroundApi['serviceDBBackup'];
+
+    jest
+      .spyOn(localDb, 'addAccountsToWallet')
+      .mockImplementation((...args) => db.addAccountsToWallet(...args));
+    jest
+      .spyOn(localDb, 'removeAccount')
+      .mockImplementation((...args) => db.removeAccount(...args));
+
+    const serviceAccount = Object.create(
+      ServiceAccount.prototype,
+    ) as ServiceAccount;
+    serviceAccount.backgroundApi = backgroundApi;
+    serviceAccount.cleanupOrphanedHyperLiquidAgentCredentials = jest.fn(
+      async () => undefined,
+    );
+
+    const evm0 = buildEvmAccount({
+      walletId: walletA.id,
+      pathIndex: 0,
+      name: 'Account #1',
+    });
+    await withPublicAccountCreationContext((publicAccountCreationContext) =>
+      serviceAccount.addBatchCreatedHdOrHwAccount({
+        walletId: walletA.id,
+        networkId: 'evm--1',
+        account: {
+          ...evm0,
+          displayAddress: evm0.address,
+          existsInDb: false,
+          addressDetail: {
+            isValid: true,
+            allowEmptyAddress: false,
+            networkId: 'evm--1',
+            address: evm0.address,
+            normalizedAddress: evm0.address.toLowerCase(),
+            displayAddress: evm0.address,
+            baseAddress: evm0.address,
+          },
+        },
+        publicAccountCreationContext,
+      }),
+    );
+
+    // Add an extra non-EVM child account under wallet B's index 0
+    const extraSiblingChild: IDBAccount = {
+      id: `${walletB.id}--m/44'/501'/0'/0'`,
+      name: 'Account #1',
+      type: EDBAccountType.SIMPLE,
+      path: "m/44'/501'/0'/0'",
+      pathIndex: 0,
+      template: "m/44'/501'/$$INDEX$$'/0'",
+      coinType: '501',
+      impl: 'sol',
+      createAtNetwork: 'sol--101',
+      indexedAccountId: accountUtils.buildIndexedAccountId({
+        walletId: walletB.id,
+        index: 0,
+      }),
+      pub: '11'.repeat(32),
+      address: '11111111111111111111111111111111',
+    };
+    await db.withTransaction(
+      EIndexedDBBucketNames.account,
+      (tx) =>
+        db.txAddRecords({
+          tx,
+          name: ELocalDBStoreNames.Account,
+          records: [extraSiblingChild],
+        }),
+      { skipCloudCredentialWarmup: true },
+    );
+
+    await serviceAccount.removeAccount({ account: evm0 });
+
+    const remainingBAccounts = (await getAllAccounts()).filter((item) =>
+      item.id.startsWith(`${walletB.id}--`),
+    );
+    expect(remainingBAccounts.map((item) => item.id)).toEqual([
+      extraSiblingChild.id,
+    ]);
+    expect(
+      (await getAllIndexedAccounts()).filter(
+        (item) => item.walletId === walletB.id && item.index === 0,
+      ),
+    ).toHaveLength(1);
   });
 });

@@ -226,7 +226,11 @@ import ServiceBase from '../ServiceBase';
 import { identityLifecycleMutex } from '../ServiceIdentityExit/identityLifecycleMutex';
 import { isBotWalletInCurrentKeylessSyncScope } from '../ServicePrimeCloudSync/botWalletCloudSyncUtils';
 import keylessCloudSyncUtils from '../ServicePrimeCloudSync/keylessCloudSyncUtils';
-import { syncCreatedPublicAccountsToLocalSiblings } from '../ServicePrimeCloudSync/localSiblingPublicAccountSync';
+import {
+  applyLocalSiblingAccountRemoval,
+  prepareLocalSiblingAccountRemoval,
+  syncCreatedPublicAccountsToLocalSiblings,
+} from '../ServicePrimeCloudSync/localSiblingPublicAccountSync';
 import {
   isPublicAccountCreationContext,
   withPublicAccountCreationContext,
@@ -5755,6 +5759,12 @@ class ServiceAccount extends ServiceBase {
     //   walletId,
     // });
     //  OK-26980 remove account without password
+    const siblingRemovalPlan = await prepareLocalSiblingAccountRemoval({
+      backgroundApi: this.backgroundApi,
+      walletId,
+      account,
+      indexedAccount,
+    });
     if (account) {
       const accountId = account.id;
       await localDb.removeAccount({ accountId, walletId });
@@ -5771,6 +5781,10 @@ class ServiceAccount extends ServiceBase {
         { indexedAccountId: indexedAccount.id },
       );
     }
+    await applyLocalSiblingAccountRemoval({
+      backgroundApi: this.backgroundApi,
+      plan: siblingRemovalPlan,
+    });
 
     appEventBus.emit(EAppEventBusNames.AccountUpdate, undefined);
     appEventBus.emit(EAppEventBusNames.AccountRemove, {
