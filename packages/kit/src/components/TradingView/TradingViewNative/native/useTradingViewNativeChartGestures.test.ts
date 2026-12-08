@@ -980,6 +980,53 @@ describe('crosshair vibration', () => {
     expect(mockHapticsSelection).toHaveBeenCalledTimes(2);
   });
 
+  it('ticks not when a drag brings the crosshair back past the newest candle', () => {
+    const gestures = renderChartGestures({
+      holdToInspect: true,
+      isVibrationEnabled: true,
+    });
+    const runtime = gestures.chartRuntime.value;
+    runtime.crosshair.visible = false;
+    // Leaves blank space between the newest candle and the price axis.
+    runtime.viewport = { ...runtime.viewport, offset: -60 };
+    const priceAxisX =
+      TRADING_VIEW_NATIVE_CHART_HORIZONTAL_PADDING +
+      getTradingViewNativeChartWidth(runtime.size.width, 44);
+    expect(
+      priceAxisX - getCandleCenter(runtime, runtime.points.length - 1),
+    ).toBeGreaterThan(20);
+
+    gestures.crosshairGesture.handlers.onStart?.({
+      x: getCandleCenter(runtime, 98),
+      y: 120,
+    });
+    expect(mockHapticsSelection).toHaveBeenCalledTimes(1);
+
+    // Over the price axis the crosshair hides; back on the plot past the
+    // newest candle it is on no candle, and the drag goes on without a tick.
+    now += 100;
+    gestures.crosshairGesture.handlers.onUpdate?.({
+      x: priceAxisX + 10,
+      y: 120,
+    });
+    expect(gestures.chartRuntime.value.crosshair.visible).toBe(false);
+    now += 100;
+    gestures.crosshairGesture.handlers.onUpdate?.({
+      x: priceAxisX - 5,
+      y: 120,
+    });
+    expect(gestures.chartRuntime.value.crosshair.visible).toBe(true);
+    expect(mockHapticsSelection).toHaveBeenCalledTimes(1);
+
+    // Onto another candle it ticks again.
+    now += 100;
+    gestures.crosshairGesture.handlers.onUpdate?.({
+      x: getCandleCenter(runtime, 97),
+      y: 120,
+    });
+    expect(mockHapticsSelection).toHaveBeenCalledTimes(2);
+  });
+
   it('plays the Android clock tick on Android', () => {
     const originalOS = Platform.OS;
     Object.defineProperty(Platform, 'OS', {
