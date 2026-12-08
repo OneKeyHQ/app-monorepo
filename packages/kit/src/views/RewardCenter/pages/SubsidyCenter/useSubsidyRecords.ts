@@ -389,9 +389,9 @@ async function getSubsidyRecordRows(
       const matches = await backgroundApiProxy.serviceAccount
         .getAccountNameFromAddress({ networkId, address })
         .catch(() => undefined);
-      const account = matches?.length === 1 ? matches[0] : undefined;
-      if (!account?.accountName)
-        return accountUtils.shortenAddress({ address });
+      // The address lookup already orders matches by wallet priority.
+      const account = matches?.find((match) => match.accountName);
+      if (!account) return accountUtils.shortenAddress({ address });
       return [account.walletName, account.accountName]
         .filter(Boolean)
         .join(' · ');

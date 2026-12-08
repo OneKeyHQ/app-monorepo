@@ -170,7 +170,7 @@ function SubsidyCenter() {
 
   const renderSubsidyBenefits = ({
     accountName,
-    claimed = false,
+    claimed,
     validUntil,
     exhausted = false,
     claimDetails: rewardClaimDetails,

@@ -4,7 +4,7 @@ yarn jest packages/kit/src/components/AccountSelector/AccountSelectorTrigger/Acc
 */
 import type { ReactNode } from 'react';
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 
 import AccountSelectorRewardPopoverContent from './AccountSelectorRewardPopoverContent';
 
@@ -39,13 +39,17 @@ jest.mock('@onekeyhq/components', () => {
     children,
     testID,
     onPress,
+    role,
+    'aria-label': label,
   }: {
     children?: ReactNode;
     testID?: string;
     onPress?: () => void;
+    role?: string;
+    'aria-label'?: string;
   }) => (
     // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
-    <div data-testid={testID} onClick={onPress}>
+    <div data-testid={testID} role={role} aria-label={label} onClick={onPress}>
       {children}
     </div>
   );
@@ -171,6 +175,11 @@ describe('AccountSelectorRewardPopoverContent', () => {
           name: 'Classic',
           hiddenWallets: [{ id: 'hw-1-hidden', name: 'Hidden #1' }],
         },
+        {
+          id: 'hw-2',
+          name: 'Mini',
+          hiddenWallets: [{ id: 'hw-2-hidden', name: 'Hidden #1' }],
+        },
         { id: 'hd-1', name: 'App wallet' },
         { id: 'watching', name: 'Watchlist' },
       ],
@@ -252,16 +261,22 @@ describe('AccountSelectorRewardPopoverContent', () => {
     expect(mockUpdateFocusedWallet).not.toHaveBeenCalled();
   });
 
-  it('returns to the account list once the picked wallet is focused', async () => {
+  it('selects the hidden wallet from its device group when names repeat', async () => {
     renderContent();
     fireEvent.click(screen.getByTestId('reward-account-wallet-trigger'));
 
+    const classic = within(screen.getByRole('group', { name: 'Classic' }));
+    const mini = within(screen.getByRole('group', { name: 'Mini' }));
+    expect(classic.getByRole('button', { name: 'Hidden #1' })).toBe(
+      screen.getByTestId('reward-account-wallet-hw-1-hidden'),
+    );
+    expect(mini.getByRole('button', { name: 'Mini' })).toBeTruthy();
     await act(async () => {
-      fireEvent.click(screen.getByTestId('reward-account-wallet-hw-1-hidden'));
+      fireEvent.click(mini.getByRole('button', { name: 'Hidden #1' }));
     });
 
     expect(mockUpdateFocusedWallet).toHaveBeenCalledWith(
-      expect.objectContaining({ num: 0, focusedWallet: 'hw-1-hidden' }),
+      expect.objectContaining({ num: 0, focusedWallet: 'hw-2-hidden' }),
     );
     expect(screen.getByTestId('wallet-details')).toBeTruthy();
     expect(

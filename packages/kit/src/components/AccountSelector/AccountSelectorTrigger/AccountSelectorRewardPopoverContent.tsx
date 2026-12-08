@@ -64,63 +64,33 @@ function RewardWalletSwitcher({
     return null;
   }
 
-  const options = wallets.flatMap((wallet) => [
-    wallet,
-    ...(wallet.hiddenWallets ?? []),
-    ...(wallet.botWallets ?? []),
-  ]);
-
-  if (walletListOpen) {
-    return (
-      <YStack flex={1} minHeight={0}>
-        <Stack px="$5" pt="$3" pb="$2">
-          <Button
-            testID="reward-account-wallet-back"
-            size="small"
-            variant="tertiary"
-            icon="ArrowLeftOutline"
-            alignSelf="flex-start"
-            onPress={() => onWalletListOpenChange(false)}
-          >
-            {intl.formatMessage({ id: ETranslations.global_wallet })}
-          </Button>
-        </Stack>
-        <ScrollView flex={1}>
-          {options.map((wallet) => (
-            <ListItem
-              key={wallet.id}
-              testID={`reward-account-wallet-${wallet.id}`}
-              title={wallet.name}
-              titleProps={{ size: '$bodyMdMedium', numberOfLines: 1 }}
-              renderAvatar={<WalletAvatar wallet={wallet} size="$6" />}
-              onPress={async () => {
-                await actions.current.updateSelectedAccountFocusedWallet({
-                  num,
-                  focusedWallet: wallet.id,
-                  reason: 'userSelectWallet',
-                });
-                onWalletListOpenChange(false);
-              }}
-            >
-              {wallet.id === selectedAccount.focusedWallet ? (
-                <Icon name="CheckRadioSolid" size="$5" color="$iconActive" />
-              ) : null}
-            </ListItem>
-          ))}
-        </ScrollView>
-      </YStack>
-    );
-  }
-
-  const focusedWallet = options.find(
-    (wallet) => wallet.id === selectedAccount.focusedWallet,
+  const walletGroups = wallets.map(
+    (wallet) =>
+      [
+        wallet,
+        ...(wallet.hiddenWallets ?? []),
+        ...(wallet.botWallets ?? []),
+      ] as const,
   );
-  return (
+
+  const focusedWallet = walletGroups
+    .flat()
+    .find((wallet) => wallet.id === selectedAccount.focusedWallet);
+  const header = (
     <Stack px="$5" pt="$3">
       <XStack
-        testID="reward-account-wallet-trigger"
+        testID={
+          walletListOpen
+            ? 'reward-account-wallet-back'
+            : 'reward-account-wallet-trigger'
+        }
+        aria-label={
+          walletListOpen
+            ? intl.formatMessage({ id: ETranslations.global_back })
+            : undefined
+        }
         role="button"
-        onPress={() => onWalletListOpenChange(true)}
+        onPress={() => onWalletListOpenChange(!walletListOpen)}
         alignSelf="flex-start"
         maxWidth="100%"
         alignItems="center"
@@ -138,14 +108,94 @@ function RewardWalletSwitcher({
           outlineStyle: 'solid',
         }}
       >
-        <WalletAvatar wallet={focusedWallet} size="$5" />
-        <SizableText size="$bodyMdMedium" numberOfLines={1} flexShrink={1}>
-          {focusedWallet?.name ??
-            intl.formatMessage({ id: ETranslations.global_wallet })}
+        {walletListOpen ? (
+          <Icon name="ArrowLeftOutline" size="$5" color="$iconSubdued" />
+        ) : (
+          <WalletAvatar wallet={focusedWallet} size="$5" />
+        )}
+        <SizableText
+          size="$bodyMdMedium"
+          numberOfLines={1}
+          maxWidth="$40"
+          flexShrink={1}
+        >
+          {walletListOpen || !focusedWallet?.name
+            ? intl.formatMessage({ id: ETranslations.global_wallet })
+            : focusedWallet.name}
         </SizableText>
-        <Icon name="ChevronDownSmallOutline" size="$4" color="$iconSubdued" />
+        {walletListOpen ? null : (
+          <Icon name="ChevronDownSmallOutline" size="$4" color="$iconSubdued" />
+        )}
       </XStack>
     </Stack>
+  );
+
+  if (!walletListOpen) {
+    return header;
+  }
+
+  return (
+    <YStack maxHeight={360} flexShrink={1} minHeight={0}>
+      {header}
+      <ScrollView
+        flexGrow={0}
+        flexShrink={1}
+        contentContainerStyle={{ pb: '$2' }}
+      >
+        {walletGroups.map((group) => {
+          const rows = group.map((wallet, index) => (
+            <ListItem
+              key={wallet.id}
+              testID={`reward-account-wallet-${wallet.id}`}
+              childrenBefore={
+                index > 0 ? (
+                  <Stack
+                    width="$6"
+                    position="relative"
+                    insetInlineStart="$3"
+                    alignItems="center"
+                    aria-hidden
+                  >
+                    <Icon
+                      name="CornerDownRightOutline"
+                      size="$4"
+                      color="$iconSubdued"
+                    />
+                  </Stack>
+                ) : undefined
+              }
+              title={wallet.name}
+              titleProps={{
+                size: '$bodyMdMedium',
+                numberOfLines: 1,
+                maxWidth: '$40',
+              }}
+              renderAvatar={<WalletAvatar wallet={wallet} size="$6" />}
+              onPress={async () => {
+                await actions.current.updateSelectedAccountFocusedWallet({
+                  num,
+                  focusedWallet: wallet.id,
+                  reason: 'userSelectWallet',
+                });
+                onWalletListOpenChange(false);
+              }}
+            >
+              {wallet.id === selectedAccount.focusedWallet ? (
+                <Icon name="CheckRadioSolid" size="$5" color="$iconActive" />
+              ) : null}
+            </ListItem>
+          ));
+          const [parent] = group;
+          return group.length === 1 ? (
+            rows[0]
+          ) : (
+            <YStack key={parent.id} role="group" aria-label={parent.name}>
+              {rows}
+            </YStack>
+          );
+        })}
+      </ScrollView>
+    </YStack>
   );
 }
 
@@ -217,7 +267,11 @@ export default function AccountSelectorRewardPopoverContent({
   }
 
   return (
-    <YStack height={360} maxHeight="100%" minHeight={0}>
+    <YStack
+      height={walletListOpen ? undefined : 360}
+      maxHeight="100%"
+      minHeight={0}
+    >
       <RewardWalletSwitcher
         num={num}
         walletListOpen={walletListOpen}

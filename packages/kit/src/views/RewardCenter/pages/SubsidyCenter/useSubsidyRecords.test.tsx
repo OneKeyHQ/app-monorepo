@@ -291,20 +291,19 @@ describe('useSubsidyRecentHistory', () => {
     ]);
   });
 
-  it('shows the shortened address when multiple wallets match', async () => {
+  it('shows the first named account in wallet priority order when multiple wallets match', async () => {
     const address = '0x1234567890abcdef1234567890abcdef12345678';
     mockFetchSubsidyHistory.mockResolvedValueOnce(
       historyResponse({ items: [{ ...tronRecord, address }] }),
     );
     mockGetAccountNameFromAddress.mockResolvedValueOnce([
+      { walletName: 'Hardware', accountName: '' },
       { walletName: 'HD', accountName: 'Savings' },
       { walletName: 'Imported', accountName: 'Account 1' },
     ]);
     const { result } = renderHook(() => useSubsidyRecentHistory('user-a'));
     await waitFor(() =>
-      expect(result.current.data?.items[0].accountLabel).toBe(
-        '0x123456...345678',
-      ),
+      expect(result.current.data?.items[0].accountLabel).toBe('HD · Savings'),
     );
   });
 
