@@ -570,7 +570,8 @@ export function StockChart({
   const intl = useIntl();
   const [{ mode }, setChartDisplayMode] =
     useMarketDetailChartDisplayModePersistAtom();
-  const { stockDetail, stockId, stockQuoteFetchedAt } = useStockDetail();
+  const { stockDetail, stockId, stockQuoteFetchedAt, stockEnteredAt } =
+    useStockDetail();
   const chartAnalytics = useMarketDetailChartAnalytics();
   const {
     range,
@@ -588,6 +589,7 @@ export function StockChart({
     hasStockSimpleChartSessions(stockDetail),
     stockId,
     stockQuoteFetchedAt,
+    stockEnteredAt,
   );
   const isSimpleMode = mode === 'simple';
   const rangeSelectorWidth =

@@ -107,7 +107,8 @@ export function MobileSimpleChart({
   marketAssetId?: string;
 }) {
   const intl = useIntl();
-  const { stockDetail, stockId, stockQuoteFetchedAt } = useStockDetail();
+  const { stockDetail, stockId, stockQuoteFetchedAt, stockEnteredAt } =
+    useStockDetail();
   const { priceMode } = useStockPriceSource();
   const chartAnalytics = useMarketDetailChartAnalytics();
   const {
@@ -126,6 +127,7 @@ export function MobileSimpleChart({
     hasStockSimpleChartSessions(stockDetail),
     stockId,
     stockQuoteFetchedAt,
+    stockEnteredAt,
   );
 
   return (

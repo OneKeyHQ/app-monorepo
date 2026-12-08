@@ -65,10 +65,13 @@ type IStockChartEntry = {
   selection?: IStockSimpleChartSelection;
 };
 
-function createStockChartEntry(stockId?: string): IStockChartEntry {
+function createStockChartEntry(
+  stockId?: string,
+  enteredAt = Date.now(),
+): IStockChartEntry {
   return {
     stockId,
-    enteredAt: Date.now(),
+    enteredAt,
     selection: stockId ? stockChartSelections.get(stockId) : undefined,
   };
 }
@@ -92,17 +95,18 @@ export function useStockSimpleChartSelection(
   sessionsSupported = true,
   stockId?: string,
   quoteRequestedAt?: number,
+  stockEnteredAt?: number,
 ) {
   const showsSessions = priceMode === 'share' && sessionsSupported;
   const { basicConfig } = useMarketBasicConfig({ enabled: sessionsSupported });
   const tradingHours = basicConfig?.stockTradingHours?.US;
   const [storedEntry, setStockEntry] = useState(() =>
-    createStockChartEntry(stockId),
+    createStockChartEntry(stockId, stockEnteredAt),
   );
   const entry =
     storedEntry.stockId === stockId
       ? storedEntry
-      : createStockChartEntry(stockId);
+      : createStockChartEntry(stockId, stockEnteredAt);
   let entryMarketSession = entry.marketSession;
   if (entryMarketSession === undefined && sessionsSupported) {
     const schedule = getUSMarketTradingHours(
