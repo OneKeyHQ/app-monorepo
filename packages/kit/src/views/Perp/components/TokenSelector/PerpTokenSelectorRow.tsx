@@ -1009,7 +1009,17 @@ const TokenSelectorRowDesktop = memo(() => {
               : undefined
           }
           {...(quickAddChecked !== undefined
-            ? { role: 'checkbox', 'aria-checked': quickAddChecked }
+            ? {
+                render: <button type="button" aria-label={token.displayName} />,
+                role: 'checkbox',
+                'aria-checked': quickAddChecked,
+                focusVisibleStyle: {
+                  outlineColor: '$focusRing',
+                  outlineStyle: 'solid',
+                  outlineWidth: 2,
+                  outlineOffset: -2,
+                },
+              }
             : {
                 accessibilityState: isSidebar
                   ? { selected: isCurrentMarket }
@@ -1067,6 +1077,7 @@ const TokenSelectorRowDesktop = memo(() => {
       isSidebar,
       desktopLayout,
       token.name,
+      token.displayName,
       isCurrentMarket,
       quickAddChecked,
       isKeyboardSelected,
