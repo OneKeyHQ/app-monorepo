@@ -7,6 +7,8 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import appStorage from '@onekeyhq/shared/src/storage/appStorage';
 
+import { getDrawingGeometry } from '../../drawings/geometry';
+import { getDrawingLabelLayout } from '../../drawings/labelLayout';
 import { getTradingViewNativeChartLayout } from '../../utils/chartLayout';
 import { createTradingViewNativeChartRuntimeState } from '../../utils/chartRuntime';
 import { buildTradingViewNativeChartScene } from '../../utils/chartScene';
@@ -72,6 +74,9 @@ function setup(
     rootRef: { current: root },
     toolsRef: undefined as { current: HTMLDivElement } | undefined,
     takesKeys: undefined as boolean | undefined,
+    measureText: undefined as
+      | ((text: string, size: number) => number)
+      | undefined,
   };
   const hook = renderHook((props) => useChartDrawings(props), {
     initialProps: options,
@@ -1211,4 +1216,142 @@ it('edits anchored text in viewport percentages without changing its price coord
   expect(hook.result.current.state.history.present[0]).toEqual(first);
   void act(() => hook.result.current.editAnchor({ x: 2 }));
   expect(hook.result.current.state.history.present[0]).toEqual(first);
+});
+
+it('tells where a drawing in view is, for the layers it is drawn over', async () => {
+  const hook = setup('drawing-at');
+  await waitFor(() => expect(hook.result.current.state.ready).toBe(true));
+  // A trend line from (200, 200) to (400, 120).
+  hook.line();
+  const hasDrawingAt = (x: number, y: number) =>
+    hook.result.current.hasDrawingAt({ x, y });
+
+  expect(hook.result.current.state.history.present).toHaveLength(1);
+  expect(hasDrawingAt(300, 160)).toBe(true);
+  expect(hasDrawingAt(300, 175)).toBe(false);
+  // Past the price axis, where no drawing takes a press.
+  expect(hasDrawingAt(hook.projection.layout.priceAxisX + 1, 160)).toBe(false);
+  act(() => hook.result.current.toggle('hidden'));
+  expect(hasDrawingAt(300, 160)).toBe(false);
+  act(() => hook.result.current.toggle('hidden'));
+  expect(hasDrawingAt(300, 160)).toBe(true);
+});
+
+it('finds a drawing where its label and each selected handle are painted', async () => {
+  const hook = setup('drawing-painted');
+  await waitFor(() => expect(hook.result.current.state.ready).toBe(true));
+  hook.line();
+  act(() => hook.result.current.selectTool('note'));
+  act(() => {
+    hook.result.current.onPointerDown(hook.event('pointerdown', 300, 300));
+    hook.result.current.onPointerUp(hook.event('pointerup', 300, 300));
+  });
+  const [line, placed] = hook.result.current.state.history.present;
+  expect(placed?.tool).toBe('note');
+  act(() => hook.result.current.selectDrawing(placed.id));
+  act(() => hook.result.current.changeStyle({ text: 'TAKE PROFIT' }));
+  const note = hook.result.current.state.history.present[1];
+  const hasDrawingAt = (point: { x: number; y: number }) =>
+    hook.result.current.hasDrawingAt(point);
+  const pressAt = ({ x, y }: { x: number; y: number }) =>
+    act(() => {
+      hook.result.current.onPointerDown(hook.event('pointerdown', x, y));
+      hook.result.current.onPointerUp(hook.event('pointerup', x, y));
+    });
+
+  // Upper-case text is wider on the canvas than the estimate.
+  const measure = (text: string, size: number) => text.length * size * 0.8;
+  const [label] = getDrawingGeometry(note, hook.projection).labels;
+  const estimated = getDrawingLabelLayout(label, hook.projection);
+  const painted = getDrawingLabelLayout(label, hook.projection, measure);
+  expect(painted.width).toBeGreaterThan(estimated.width + 20);
+  const edge = {
+    x: estimated.x + estimated.width + 10,
+    y: painted.y + painted.height / 2,
+  };
+  pressAt({ x: 600, y: 60 });
+  expect(hasDrawingAt(edge)).toBe(false);
+  hook.rerender({ ...hook.options, measureText: measure });
+  expect(hasDrawingAt(edge)).toBe(true);
+  // A press there selects the note too.
+  pressAt(edge);
+  expect(hook.result.current.state.selectedIds).toEqual([note.id]);
+
+  // The note's handle is apart from its label.
+  const [handle] = getDrawingGeometry(note, hook.projection).handles;
+  act(() => hook.result.current.selectDrawing(line.id));
+  expect(hasDrawingAt(handle)).toBe(false);
+  // Selected with the line, which is the one the handles drag for.
+  act(() => hook.result.current.selectDrawing(note.id));
+  act(() => hook.result.current.selectDrawing(line.id, true));
+  expect(hook.result.current.state.selectedIds).toEqual([note.id, line.id]);
+  expect(hasDrawingAt(handle)).toBe(true);
+});
+
+it('takes no press on a line drawn at 0%, also for its selection', async () => {
+  const hook = setup('drawing-hidden-line');
+  await waitFor(() => expect(hook.result.current.state.ready).toBe(true));
+  // A trend line from (200, 200) to (400, 120).
+  hook.line();
+  const [line] = hook.result.current.state.history.present;
+  const pressAt = (x: number, y: number) =>
+    act(() => {
+      hook.result.current.onPointerDown(hook.event('pointerdown', x, y));
+      hook.result.current.onPointerUp(hook.event('pointerup', x, y));
+    });
+  act(() => hook.result.current.selectDrawing(line.id));
+  act(() => hook.result.current.changeStyle({ opacity: 0 }));
+  pressAt(600, 60);
+
+  expect(hook.result.current.hasDrawingAt({ x: 300, y: 160 })).toBe(false);
+  pressAt(300, 160);
+  expect(hook.result.current.state.selectedIds).toEqual([]);
+  act(() => hook.result.current.selectDrawing(line.id));
+  act(() => hook.result.current.changeStyle({ opacity: 1 }));
+  pressAt(600, 60);
+  expect(hook.result.current.hasDrawingAt({ x: 300, y: 160 })).toBe(true);
+});
+
+it('takes a press on the fill of a drawing where it is painted, also for its selection', async () => {
+  const hook = setup('drawing-fill');
+  await waitFor(() => expect(hook.result.current.state.ready).toBe(true));
+  act(() => hook.result.current.selectTool('rectangle'));
+  act(() => {
+    hook.result.current.onPointerDown(hook.event('pointerdown', 200, 150));
+    hook.result.current.onPointerUp(hook.event('pointerup', 200, 150));
+  });
+  act(() => {
+    hook.result.current.onPointerMove(hook.event('pointermove', 400, 300));
+  });
+  act(() => {
+    hook.result.current.onPointerDown(hook.event('pointerdown', 400, 300));
+  });
+  const [rectangle] = hook.result.current.state.history.present;
+  expect(rectangle?.tool).toBe('rectangle');
+  const press = (x: number, y: number) =>
+    act(() => {
+      hook.result.current.onPointerDown(hook.event('pointerdown', x, y));
+      hook.result.current.onPointerUp(hook.event('pointerup', x, y));
+    });
+  // Nothing selected, so no handle is drawn.
+  const deselect = () => press(600, 60);
+  const inside = { x: 300, y: 225 };
+
+  for (const fillOpacity of [undefined, 1, 0]) {
+    if (fillOpacity !== undefined) {
+      act(() => hook.result.current.selectDrawing(rectangle.id));
+      act(() => hook.result.current.changeStyle({ fillOpacity }));
+    }
+    deselect();
+    expect(hook.result.current.state.selectedIds).toEqual([]);
+    // The default 20%, a full and an unpainted background.
+    const painted = fillOpacity !== 0;
+    expect(hook.result.current.hasDrawingAt(inside)).toBe(painted);
+    press(inside.x, inside.y);
+    expect(hook.result.current.state.selectedIds).toEqual(
+      painted ? [rectangle.id] : [],
+    );
+    deselect();
+    expect(hook.result.current.hasDrawingAt({ x: 300, y: 150 })).toBe(true);
+  }
 });

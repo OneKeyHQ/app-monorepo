@@ -460,6 +460,26 @@ it('opens the long and short order forms in footer order without a position', ()
   });
 });
 
+it('opens either side for the notification coin while the previous market is active', () => {
+  route.params.coin = 'ETH';
+  try {
+    const view = render(<PerpSimpleMarket />);
+    for (const [button, side] of [
+      ['PerpSimpleMarket-3', 'long'],
+      ['PerpSimpleMarket-4', 'short'],
+    ]) {
+      navigation.push.mockClear();
+      fireEvent.click(view.getByTestId(button));
+      expect(navigation.push).toHaveBeenCalledWith('MobilePerpSimpleOrder', {
+        coin: 'ETH',
+        side,
+      });
+    }
+  } finally {
+    route.params.coin = 'BTC';
+  }
+});
+
 it.each(['Easy', 'Pro'] as const)(
   'closes the displayed row for its owner from %s',
   async (mode) => {

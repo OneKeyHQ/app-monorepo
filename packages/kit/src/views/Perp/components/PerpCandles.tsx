@@ -257,7 +257,9 @@ export function PerpCandles({
     onInteractionChange: setIsChartInteracting,
     enableNativeChartSettings: true,
     compareSymbolProvider,
-    enableDrawings: !platformEnv.isNative,
+    // Drawing tools are a desktop feature, as split view and Compare are: the
+    // mobile layout of a small web or desktop window has none, like the apps.
+    enableDrawings: isDesktopLayout,
     prioritizePageScroll: platformEnv.isNativeIOS,
     nativeControlsLayoutMode: isDesktopLayout ? 'desktop' : 'mobile',
     nativeChartSettingsInToolbar: platformEnv.isNative,
