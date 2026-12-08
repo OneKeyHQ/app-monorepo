@@ -186,9 +186,19 @@ describe('the custom amount', () => {
     expect(field.value).toBe('9999999999999');
     type('20000000000000');
     expect(field.value).toBe(UNLIMITED);
-    // Typing after it starts the number again.
+    // Typing after it, before it or inside it starts the number again with what was typed.
     type(`${UNLIMITED}5`);
     expect(field.value).toBe('5');
+    type('20000000000000');
+    type(`7${UNLIMITED}`);
+    expect(field.value).toBe('7');
+    type('20000000000000');
+    type(`${UNLIMITED.slice(0, 4)}8${UNLIMITED.slice(4)}`);
+    expect(field.value).toBe('8');
+    // Typing over it all replaces it.
+    type('20000000000000');
+    type('9');
+    expect(field.value).toBe('9');
     // Deleting from it clears the field.
     type('20000000000000');
     type(UNLIMITED.slice(0, -1));

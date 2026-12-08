@@ -69,6 +69,26 @@ function formatTokenAmount(amount: string, symbol: string) {
   });
 }
 
+// What was typed into a word shown in a field (before it, inside it or after it): the input less the word's unchanged
+// start and end. An input no longer than the word took nothing new.
+function getTypedIntoWord(input: string, word: string) {
+  if (input.length <= word.length) {
+    return '';
+  }
+  let start = 0;
+  while (start < word.length && input[start] === word[start]) {
+    start += 1;
+  }
+  let end = 0;
+  while (
+    end < word.length - start &&
+    input[input.length - 1 - end] === word[word.length - 1 - end]
+  ) {
+    end += 1;
+  }
+  return input.slice(start, input.length - end);
+}
+
 function isUnlimitedAllowance(amount: string, isUnlimited?: boolean) {
   const amountBN = new BigNumber(amount);
   return (
@@ -410,14 +430,12 @@ export function ApprovalAmountCustom({
   const onChangeText = useCallback(
     (input: string) => {
       let text = input;
-      // Typing after Unlimited, or over it, starts the number again; deleting from it clears the field. An edit the
-      // amount can't take leaves it, and the field, as they were.
+      // Typing anywhere in Unlimited, or over it, starts the number again with what was typed; deleting from it clears
+      // the field. An edit the amount can't take leaves it, and the field, as they were.
       if (isUnlimitedValue) {
-        if (input.startsWith(unlimitedText)) {
-          text = input.slice(unlimitedText.length);
-        } else {
-          text = /^[\d.]+$/.test(input) ? input : '';
-        }
+        text = /^[\d.]+$/.test(input)
+          ? input
+          : getTypedIntoWord(input, unlimitedText);
       }
       if (text === '') {
         setValue('');
