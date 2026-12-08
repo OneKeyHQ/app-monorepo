@@ -10,6 +10,12 @@ import { fireEvent, render, screen } from '@testing-library/react';
 const mockClosePopover = () => undefined;
 const handleChange = () => undefined;
 
+// A desktop window, where the picker opens as a popover.
+jest.mock('react-native', () => ({
+  ...jest.requireActual<typeof import('react-native')>('react-native'),
+  useWindowDimensions: () => ({ width: 1280, height: 800 }),
+}));
+
 jest.mock('../../hooks', () => ({
   useMedia: () => ({ md: false }),
 }));
