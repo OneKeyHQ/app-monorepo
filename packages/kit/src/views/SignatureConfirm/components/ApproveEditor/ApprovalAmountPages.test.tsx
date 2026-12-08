@@ -154,7 +154,7 @@ it('takes one amount at a time', async () => {
 
 describe('the custom amount', () => {
   const UNLIMITED = ETranslations.swap_page_provider_approve_amount_un_limit;
-  const openCustom = (approveType = EApproveType.Approve) => {
+  const openCustom = (approveType = EApproveType.Approve, decimals = 18) => {
     const store = createStore();
     store.set(unsignedTxsAtom(), [asked]);
     render(
@@ -162,7 +162,13 @@ describe('the custom amount', () => {
         <ApprovalAmountCustom
           accountId="test"
           networkId="evm--1"
-          approval={{ ...approval, approveType } as IDisplayComponentApprove}
+          approval={
+            {
+              ...approval,
+              approveType,
+              token: { info: { ...approval.token.info, decimals } },
+            } as IDisplayComponentApprove
+          }
           onSaved={jest.fn()}
           onSaveChange={jest.fn()}
         />
@@ -187,6 +193,14 @@ describe('the custom amount', () => {
     type('20000000000000');
     type(UNLIMITED.slice(0, -1));
     expect(field.value).toBe('');
+  });
+
+  it('keeps saying Unlimited after an edit the amount can’t take', () => {
+    // A token with no decimals takes no decimal point.
+    const { field, type } = openCustom(EApproveType.Approve, 0);
+    type('20000000000000');
+    type(`${UNLIMITED}.`);
+    expect(field.value).toBe(UNLIMITED);
   });
 
   it('keeps an increase as typed, since it adds to the allowance', () => {

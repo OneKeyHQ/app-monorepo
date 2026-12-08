@@ -376,9 +376,13 @@ export function ApprovalAmountCustom({
   const isIncrease = isIncreaseApproval(approval);
   const minimum = isIncrease ? undefined : swapNeed;
   const [value, setValue] = useState('');
-  // From the unlimited threshold on, the field says Unlimited, as today's editor does; the number stays, saved as
+  // From the unlimited threshold on, the field says Unlimited, as today's editor does: read from the amount that is saved,
+  // so the field always says what Save takes. An increase adds what is typed; only an approval's own amount turns
   // unlimited.
-  const [isUnlimitedShown, setIsUnlimitedShown] = useState(false);
+  const isUnlimitedValue =
+    !isIncrease &&
+    value !== '' &&
+    new BigNumber(value).isGreaterThanOrEqualTo(ALLOWANCE_MAX);
   const unlimitedText = intl.formatMessage({
     id: ETranslations.swap_page_provider_approve_amount_un_limit,
   });
@@ -406,9 +410,9 @@ export function ApprovalAmountCustom({
   const onChangeText = useCallback(
     (input: string) => {
       let text = input;
-      // Typing after Unlimited, or over it, starts the number again; deleting from it clears the field.
-      if (isUnlimitedShown) {
-        setIsUnlimitedShown(false);
+      // Typing after Unlimited, or over it, starts the number again; deleting from it clears the field. An edit the
+      // amount can't take leaves it, and the field, as they were.
+      if (isUnlimitedValue) {
         if (input.startsWith(unlimitedText)) {
           text = input.slice(unlimitedText.length);
         } else {
@@ -424,14 +428,9 @@ export function ApprovalAmountCustom({
         decimals > 0 ? new RegExp(`^\\d*(\\.\\d{0,${decimals}})?$`) : /^\d*$/;
       if (pattern.test(text)) {
         setValue(text);
-        // An increase adds what is typed; only an approval's own amount turns unlimited.
-        setIsUnlimitedShown(
-          !isIncrease &&
-            new BigNumber(text).isGreaterThanOrEqualTo(ALLOWANCE_MAX),
-        );
       }
     },
-    [isIncrease, isUnlimitedShown, token.info.decimals, unlimitedText],
+    [isUnlimitedValue, token.info.decimals, unlimitedText],
   );
 
   const isTooLow = Boolean(
@@ -516,7 +515,7 @@ export function ApprovalAmountCustom({
       aria-invalid={isTooLow}
       // Its digits keep one width as they are typed.
       fontVariant={TABULAR_NUMS}
-      value={isUnlimitedShown ? unlimitedText : value}
+      value={isUnlimitedValue ? unlimitedText : value}
       onChangeText={onChangeText}
       keyboardType="decimal-pad"
       placeholder={placeholder}
