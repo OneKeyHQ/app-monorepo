@@ -50,15 +50,17 @@ function isUniversalSearchShortcut(event: KeyboardEvent) {
   );
 }
 
-// A non-route dialog stays on top of a pushed modal, so the search would open
-// underneath it. The composed path's first node is the focused element even
-// inside a shadow root, where `event.target` is only the host.
-function isInsideDialog(event: KeyboardEvent) {
+// Keys inside an app overlay (dialog, sheet, anchored popover) belong to it:
+// it stays on top of a pushed route, so the search would open underneath.
+// Overlays stop keydown propagation, which a bubbling listener respected; the
+// capture phase has to check. The composed path's first node is the focused
+// element even inside a shadow root, where `event.target` is only the host.
+function isInsideOverlay(event: KeyboardEvent) {
   const target = event.composedPath()[0] ?? event.target;
   return (
     target instanceof Element &&
     !!target.closest(
-      'dialog, [role="dialog"], [role="alertdialog"], [aria-modal="true"]',
+      '[data-onekey-overlay-entry], dialog, [role="dialog"], [role="alertdialog"], [aria-modal="true"]',
     )
   );
 }
@@ -79,7 +81,7 @@ function useSearchShortcut(onTrigger: () => void) {
         // An IME can report Ctrl+K from a field as a `Process` key (229).
         isImeComposingKeyboardEvent(event) ||
         !isUniversalSearchShortcut(event) ||
-        isInsideDialog(event)
+        isInsideOverlay(event)
       ) {
         return;
       }

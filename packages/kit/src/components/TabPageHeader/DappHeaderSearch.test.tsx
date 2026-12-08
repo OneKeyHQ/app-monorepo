@@ -196,18 +196,23 @@ test('leaves an IME `Process` key to the input method', () => {
   expect(event.defaultPrevented).toBe(false);
 });
 
-test('leaves the shortcut alone inside a dialog', () => {
+test.each([
+  ['a dialog', 'role', 'dialog'],
+  // An anchored popover's entry carries no dialog role.
+  ['an app overlay', 'data-onekey-overlay-entry', 'popover-1'],
+])('leaves the shortcut alone inside %s', (_, attribute, value) => {
   const onPress = jest.fn();
   render(<DappHeaderSearch onPress={onPress} />);
-  const dialog = document.createElement('div');
-  dialog.setAttribute('role', 'dialog');
-  const button = document.createElement('button');
-  dialog.append(button);
-  document.body.append(dialog);
+  const overlay = document.createElement('div');
+  overlay.setAttribute(attribute, value);
+  const input = document.createElement('input');
+  overlay.append(input);
+  document.body.append(overlay);
 
-  pressKey(button, macShortcut);
+  const event = pressKey(input, macShortcut);
 
   expect(onPress).not.toHaveBeenCalled();
+  expect(event.defaultPrevented).toBe(false);
 });
 
 test('stays quiet while its tab is hidden or covered by a modal', () => {
