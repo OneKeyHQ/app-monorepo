@@ -232,8 +232,9 @@ jest.mock(
       tokenSearchValue,
       onTokenSearchChange,
     }: {
-      tokens: ISwapToken[];
-      onSelectToken: (token: ISwapToken) => void;
+      // A search lists Fuse results, with the token under `item`
+      tokens: (ISwapToken | { item: ISwapToken })[];
+      onSelectToken: (token: ISwapToken | { item: ISwapToken }) => void;
       tokenListEmptyComponent?: import('react').ReactNode;
       networks: { networkId: string }[];
       onSelectNetwork: (network: { networkId: string }) => void;
@@ -262,17 +263,18 @@ jest.mock(
           ),
         ),
         tokens.length
-          ? tokens.map((token) =>
-              React.createElement(
+          ? tokens.map((entry) => {
+              const token = 'item' in entry ? entry.item : entry;
+              return React.createElement(
                 'button',
                 {
                   key: token.contractAddress,
                   'data-testid': 'picker-token',
-                  onClick: () => onSelectToken(token),
+                  onClick: () => onSelectToken(entry),
                 },
                 token.symbol,
-              ),
-            )
+              );
+            })
           : tokenListEmptyComponent,
       );
     },
@@ -281,7 +283,17 @@ jest.mock(
 jest.mock('../EarnRouter/earnPayWithPickerData', () => {
   const network = { networkId: 'evm--1', name: 'Ethereum', symbol: 'ETH' };
   return {
-    buildPayWithPickerRequestKey: () => 'request',
+    buildPayWithPickerRequestKey: ({
+      networkId,
+      accountAddress,
+      lpToken,
+      keyword,
+    }: {
+      networkId: string;
+      accountAddress: string;
+      lpToken?: boolean;
+      keyword: string;
+    }) => [networkId, accountAddress, String(lpToken), keyword].join('|'),
     buildPayWithPickerHeldDeFiKey: () => 'defi',
     getPayWithPickerAccountAddress: () => undefined,
     getPayWithPickerNetwork: (networkId: string) => ({ ...network, networkId }),
@@ -517,6 +529,90 @@ describe('search text that is 32-byte hex', () => {
       await search(popular?.contractAddress ?? '');
       expect(screen.queryByTestId('picker-token')).toBeNull();
       expect(screen.queryByTestId('contract-lookup')).toBeNull();
+    });
+  });
+
+  describe('when the DeFi tokens switch changes during the search', () => {
+    const held: ISwapToken = {
+      networkId: 'aptos--1',
+      contractAddress: contract,
+      symbol: 'HELD',
+      decimals: 8,
+      price: '1',
+      balanceParsed: '3',
+    };
+    const askedKeywords = () =>
+      mockReadTokens.mock.calls.map(
+        ([request]) => (request as { keyword: string }).keyword,
+      );
+
+    async function searchWithList(
+      listFor: (lpToken?: boolean) => Promise<ISwapToken[]>,
+    ) {
+      mockNetworkId = 'aptos--1';
+      mockLpFilterShown = true;
+      mockReadTokens.mockImplementation(async (request) => {
+        const { keyword, lpToken } = request as {
+          keyword: string;
+          lpToken?: boolean;
+        };
+        // The background answers search text that is 32-byte hex with nothing
+        return keyword ? [] : listFor(lpToken);
+      });
+      const view = render(<EarnPayWithTokenSelectPage />);
+      fireEvent.change(await screen.findByTestId('token-search'), {
+        target: { value: contract },
+      });
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      return view;
+    }
+
+    it('shows a DeFi token the wallet holds once the switch is on', async () => {
+      const view = await searchWithList(async (lpToken) =>
+        lpToken ? [held] : [],
+      );
+      expect((await screen.findByTestId('contract-lookup')).textContent).toBe(
+        'aptos--1',
+      );
+
+      mockShowLpTokensOnly = true;
+      view.rerender(<EarnPayWithTokenSelectPage />);
+
+      expect((await screen.findByTestId('picker-token')).textContent).toBe(
+        'HELD',
+      );
+      expect(screen.queryByTestId('contract-lookup')).toBeNull();
+      expect(askedKeywords()).not.toContain(contract);
+    });
+
+    it('waits for the list without the text before it suggests a lookup', async () => {
+      mockShowLpTokensOnly = true;
+      const list = Promise.withResolvers<ISwapToken[]>();
+      const view = await searchWithList(async (lpToken) =>
+        lpToken ? [] : list.promise,
+      );
+      expect(screen.queryByTestId('picker-token')).toBeNull();
+
+      mockShowLpTokensOnly = false;
+      view.rerender(<EarnPayWithTokenSelectPage />);
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(screen.queryByTestId('contract-lookup')).toBeNull();
+
+      await act(async () => {
+        list.resolve([held]);
+        await list.promise;
+      });
+      expect((await screen.findByTestId('picker-token')).textContent).toBe(
+        'HELD',
+      );
+      expect(screen.queryByTestId('contract-lookup')).toBeNull();
+      expect(askedKeywords()).not.toContain(contract);
     });
   });
 });

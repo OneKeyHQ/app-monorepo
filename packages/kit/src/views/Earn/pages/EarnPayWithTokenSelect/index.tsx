@@ -56,6 +56,7 @@ import {
 import { useSwapTokenContractLookup } from '@onekeyhq/kit/src/views/Swap/hooks/useSwapTokenContractLookup';
 import { useSwapTokenRiskCheck } from '@onekeyhq/kit/src/views/Swap/hooks/useSwapTokenRiskCheck';
 import { buildServerAuthoritativeSearchResults } from '@onekeyhq/kit/src/views/Swap/hooks/useSwapTokens.utils';
+import { getSwapTokenContractKeyword } from '@onekeyhq/kit/src/views/Swap/utils/swapTokenContractLookupUtils';
 import {
   EJotaiContextStoreNames,
   useCurrencyPersistAtom,
@@ -425,6 +426,10 @@ function EarnPayWithTokenSelectPage() {
   // A cleared field shows the full list again at once, as in Swap
   const keyword = typedKeyword ? debouncedKeyword : '';
   const isSearchSettling = typedKeyword !== keyword;
+  // Search text that is 32-byte hex may be a private key and is not searched:
+  // the list is asked for without it, and the text is matched against that
+  // list on the device (below)
+  const requestKeyword = getSwapTokenContractKeyword(keyword) ? '' : keyword;
   const handlePaste = useCallback(async () => {
     const text = await getClipboard();
     if (text) {
@@ -475,7 +480,7 @@ function EarnPayWithTokenSelectPage() {
             accountAddress,
             lpToken: requestLpToken,
             currencyId,
-            keyword,
+            keyword: requestKeyword,
             ...(externalOwner
               ? {
                   ownerScope,
@@ -489,7 +494,7 @@ function EarnPayWithTokenSelectPage() {
       accountId,
       currencyId,
       isAllNetworksView,
-      keyword,
+      requestKeyword,
       network,
       networkId,
       requestLpToken,
@@ -530,7 +535,8 @@ function EarnPayWithTokenSelectPage() {
       } catch {
         return {
           requestKey,
-          tokens: (!keyword && payWithPickerTokenLists.get(requestKey)) || [],
+          tokens:
+            (!requestKeyword && payWithPickerTokenLists.get(requestKey)) || [],
           hasError: Boolean(externalOwner),
         };
       }
@@ -543,7 +549,7 @@ function EarnPayWithTokenSelectPage() {
     )
       return undefined;
     return { requestKey, tokens };
-  }, [externalOwner, keyword, request, requestKey]);
+  }, [externalOwner, request, requestKey, requestKeyword]);
   // The answer to this request; before it, the last full list of the network
   // shows at once, as Swap shows its last complete list
   // The wallet's tokens on every network, in the currency the app shows,
@@ -619,10 +625,11 @@ function EarnPayWithTokenSelectPage() {
   );
   const answered = isAllNetworksView || result?.requestKey === requestKey;
   const cachedTokens =
-    requestKey && !keyword
+    requestKey && !requestKeyword
       ? payWithPickerTokenLists.get(requestKey)
       : undefined;
-  let listTokens = answered ? result?.tokens : cachedTokens;
+  const requestTokens = answered ? result?.tokens : cachedTokens;
+  let listTokens = requestTokens;
   if (isAllNetworksView) {
     listTokens = keyword
       ? heldSwapTokens.filter((token) => matchesPayTokenKeyword(token, keyword))
@@ -697,17 +704,14 @@ function EarnPayWithTokenSelectPage() {
         : payWithPickerHeldDeFiLists.get(heldDeFiKey);
   }
   // Search text that is 32-byte hex may be a private key and is not searched.
-  // On one network the picker matches it against the tokens it already has
-  // there, and looks it up by contract only when asked. All Networks lists
-  // the wallet's own tokens, which the filter above already matches. With the
-  // DeFi tokens switch on, the list holds the wallet's DeFi tokens only, and
-  // these are all the switch lets through: no other token, and no lookup.
+  // On one network the picker matches it against the tokens it has there,
+  // the list without search text among them, and looks it up by contract
+  // only when asked. All Networks lists the wallet's own tokens, which the
+  // filter above already matches. With the DeFi tokens switch on, the list
+  // holds the wallet's DeFi tokens only, and these are all the switch lets
+  // through: no other token, and no lookup.
   const fullList =
-    request && !isAllNetworksView
-      ? payWithPickerTokenLists.get(
-          buildPayWithPickerRequestKey({ ...request, keyword: '' }),
-        )
-      : undefined;
+    requestKeyword || isAllNetworksView ? undefined : requestTokens;
   const contractKnownTokenSources = useMemo(
     () =>
       requestLpToken
@@ -849,8 +853,9 @@ function EarnPayWithTokenSelectPage() {
     );
     return buildServerAuthoritativeSearchResults(badgedTokens, matchesByToken);
   }, [badgedTokens, fuseTokens, keyword]);
-  const listLoading =
-    !(answered || isContractKeyword) || isSearchSettling || !heldDeFiTokens;
+  // For 32-byte hex too: no lookup is offered before the list it is matched
+  // against is in
+  const listLoading = !answered || isSearchSettling || !heldDeFiTokens;
 
   const popularTokens = useMemo(() => {
     const tokens = isAllNetworksView
