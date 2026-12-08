@@ -673,7 +673,7 @@ function MoreActionContentGridItem({
                 <Stack
                   px="$1"
                   borderRadius="$full"
-                  bg="$bgCriticalStrong"
+                  bg="$bgCriticalEmphasis"
                   minWidth="$4"
                   height="$4"
                   alignItems="center"
