@@ -14,7 +14,10 @@ import {
   useMedia,
   usePopoverContext,
 } from '@onekeyhq/components';
-import { formatInviteUrlForDisplay } from '@onekeyhq/kit/src/views/ReferFriends/utils';
+import {
+  addUrlLineBreakHints,
+  formatInviteUrlForDisplay,
+} from '@onekeyhq/kit/src/views/ReferFriends/utils';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 
 import { buildReferralLinks } from './referralLinks';
@@ -72,12 +75,12 @@ function ReferralLinkItem({
           maxWidth="100%"
           mt="$0.5"
         >
-          {/* A URL has no break points on web: a long code would push it past
-              the popover. Wrap anywhere so the whole link stays readable. */}
+          {/* A long code would push the link past the popover: wrap after a
+              "/", and anywhere inside a segment too long for one line. */}
           <SizableText
             size="$bodySmMedium"
             color="$textDisabled"
-            style={{ wordBreak: 'break-all' }}
+            style={{ overflowWrap: 'anywhere' }}
           >
             {displayUrl}
           </SizableText>
@@ -132,7 +135,7 @@ export function ReferralLinkPopoverContent({
           key={link.pathSuffix}
           title={intl.formatMessage({ id: link.titleId })}
           description={intl.formatMessage({ id: link.descId })}
-          displayUrl={formatInviteUrlForDisplay(link.url)}
+          displayUrl={addUrlLineBreakHints(formatInviteUrlForDisplay(link.url))}
           onCopy={() => handleCopyLink(link.url)}
         />
       ))}
