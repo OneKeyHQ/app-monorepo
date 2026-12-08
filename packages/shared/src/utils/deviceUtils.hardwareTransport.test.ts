@@ -25,39 +25,34 @@ describe('deviceUtils hardware transport policy', () => {
     mockPlatformEnv.isDesktopLinux = false;
   });
 
-  it('normalizes Bridge to WebUSB on Linux desktop', () => {
+  it('returns WebUSB for desktop USB transport and migrates legacy bridge settings', () => {
     mockPlatformEnv.isDesktopLinux = true;
 
-    expect(
-      deviceUtils.getDesktopUsbTransportType({
-        usbCommunicationMode: 'bridge',
-      }),
-    ).toBe(EHardwareTransportType.WEBUSB);
+    expect(deviceUtils.getDesktopUsbTransportType()).toBe(
+      EHardwareTransportType.WEBUSB,
+    );
     expect(
       deviceUtils.normalizeHardwareTransportTypeForPlatform({
-        transportType: EHardwareTransportType.Bridge,
+        transportType: 'bridge' as EHardwareTransportType,
       }),
     ).toBe(EHardwareTransportType.WEBUSB);
   });
 
-  it('keeps the Bridge development override on other desktop platforms', () => {
-    expect(
-      deviceUtils.getDesktopUsbTransportType({
-        usbCommunicationMode: 'bridge',
-      }),
-    ).toBe(EHardwareTransportType.Bridge);
+  it('returns WebUSB on non-Linux desktop platforms', () => {
+    expect(deviceUtils.getDesktopUsbTransportType()).toBe(
+      EHardwareTransportType.WEBUSB,
+    );
   });
 
-  it('forces Protocol V2 USB traffic to WebUSB when Bridge is configured', () => {
+  it('uses WebUSB for Protocol V2 USB traffic', () => {
     expect(
       deviceUtils.getDesktopUsbTransportType({
-        usbCommunicationMode: 'bridge',
         connectProtocol: 'V2',
       }),
     ).toBe(EHardwareTransportType.WEBUSB);
     expect(
       deviceUtils.normalizeHardwareTransportTypeForPlatform({
-        transportType: EHardwareTransportType.Bridge,
+        transportType: 'bridge' as EHardwareTransportType,
         connectProtocol: 'V2',
       }),
     ).toBe(EHardwareTransportType.WEBUSB);

@@ -5,7 +5,6 @@ import {
   isKnownTrezorWebUsbDevice,
   resolveOneKeyUsbDevicePath,
 } from '@onekeyfe/hd-shared';
-import axios from 'axios';
 
 import {
   FirmwareUpdateLimitOneDevice,
@@ -70,28 +69,8 @@ export class HardwareConnectionManager {
     HardwareConnectionManager.instance = null;
   }
 
-  private async getDesktopUsbSetting(
-    connectProtocol?: HardwareConnectProtocol,
-  ): Promise<'webusb' | 'bridge' | undefined> {
-    try {
-      const dev = await this.backgroundApi.serviceDevSetting.getDevSetting();
-      return deviceUtils.getDesktopUsbTransportType({
-        usbCommunicationMode: dev?.settings?.usbCommunicationMode,
-        connectProtocol,
-      }) === EHardwareTransportType.Bridge
-        ? 'bridge'
-        : 'webusb';
-    } catch {
-      return deviceUtils.getDesktopUsbTransportType({ connectProtocol }) ===
-        EHardwareTransportType.Bridge
-        ? 'bridge'
-        : 'webusb';
-    }
-  }
-
   async getTransportTypeForChannel({
     transportType,
-    connectProtocol,
   }: {
     transportType: 'usb' | 'ble';
     connectProtocol?: HardwareConnectProtocol;
@@ -102,10 +81,7 @@ export class HardwareConnectionManager {
         : EHardwareTransportType.BLE;
     }
 
-    const mode = await this.getDesktopUsbSetting(connectProtocol);
-    return mode === 'bridge'
-      ? EHardwareTransportType.Bridge
-      : EHardwareTransportType.WEBUSB;
+    return EHardwareTransportType.WEBUSB;
   }
 
   private async requestBluetoothPermission(): Promise<boolean> {
@@ -176,36 +152,7 @@ export class HardwareConnectionManager {
     }
   }
 
-  async detectBridgeAvailability(connectId?: string): Promise<boolean> {
-    if (!platformEnv.isSupportDesktopBle) {
-      return true;
-    }
-
-    try {
-      const response = await axios.post(
-        'http://localhost:21320/enumerate',
-        null,
-        {
-          timeout: 3000,
-        },
-      );
-
-      const devices = response.data as Array<{ path?: unknown }>;
-      if (!Array.isArray(devices)) {
-        return false;
-      }
-      if (devices.length === 0) {
-        return false;
-      }
-      // Bridge paths are local IDs. Desktop USB enumeration can identify the
-      // selected serial without acquiring a device or switching SDK transports.
-      return connectId ? this.detectWebUSBAvailability(connectId) : true;
-    } catch (_error) {
-      return false;
-    }
-  }
-
-  // Checking USB availability based on DevSetting
+  // Checking USB availability via WebUSB
   async detectUSBDeviceAvailability(
     connectId?: string,
     connectProtocol?: HardwareConnectProtocol,
@@ -213,11 +160,7 @@ export class HardwareConnectionManager {
     expectedDeviceId?: string,
   ): Promise<boolean> {
     if (!platformEnv.isSupportDesktopBle) return true;
-    const mode = await this.getDesktopUsbSetting(connectProtocol);
-    const usbAvailable =
-      mode === 'bridge'
-        ? await this.detectBridgeAvailability(undefined)
-        : await this.detectWebUSBAvailability(undefined);
+    const usbAvailable = await this.detectWebUSBAvailability(undefined);
     if (
       !usbAvailable ||
       (!connectId && !bootloaderRecoveryDeviceType && !expectedDeviceId)
@@ -235,7 +178,7 @@ export class HardwareConnectionManager {
         : undefined;
       const result =
         await this.backgroundApi.serviceHardware.probeUsbDeviceIdentities({
-          commType: mode === 'bridge' ? 'bridge' : 'webusb',
+          commType: 'webusb',
         });
       const normalize = (id?: string | null) => {
         const value = id?.trim().toLowerCase();
@@ -243,14 +186,13 @@ export class HardwareConnectionManager {
       };
       const candidates = result.filter(
         (known) =>
-          known.commType === mode &&
+          known.commType === 'webusb' &&
           (!connectProtocol || known.connectProtocol === connectProtocol),
       );
       // A loader's descriptor path can be all zeros. It routes an explicitly
       // selected USB endpoint, but must never identify an arbitrary BLE target.
       const loaderEndpoint = candidates.find(
         (known) =>
-          mode === 'webusb' &&
           known.mode === 'bootloader' &&
           connectId?.trim().toLowerCase() === known.path.toLowerCase() &&
           known.deviceType !== EDeviceType.Unknown &&
@@ -470,18 +412,12 @@ export class HardwareConnectionManager {
       await this.backgroundApi.serviceSetting.getHardwareTransportType();
 
     if (platformEnv.isSupportDesktopBle) {
-      const mode = await this.getDesktopUsbSetting(connectProtocol);
       if (hardwareCallContext === EHardwareCallContext.UPDATE_FIRMWARE) {
-        return mode === 'bridge'
-          ? EHardwareTransportType.Bridge
-          : EHardwareTransportType.WEBUSB;
+        return EHardwareTransportType.WEBUSB;
       }
       let targetOnUSB: boolean;
       if (vendor && vendor !== EHardwareVendor.onekey) {
-        targetOnUSB =
-          mode === 'bridge'
-            ? await this.detectBridgeAvailability(connectId)
-            : await this.detectWebUSBAvailability(connectId);
+        targetOnUSB = await this.detectWebUSBAvailability(connectId);
       } else {
         targetOnUSB = await this.detectUSBDeviceAvailability(
           connectId,
@@ -489,9 +425,7 @@ export class HardwareConnectionManager {
         );
       }
       if (targetOnUSB) {
-        return mode === 'bridge'
-          ? EHardwareTransportType.Bridge
-          : EHardwareTransportType.WEBUSB;
+        return EHardwareTransportType.WEBUSB;
       }
 
       // The selected device was not identified over USB; consider BLE.
@@ -503,9 +437,7 @@ export class HardwareConnectionManager {
         return EHardwareTransportType.DesktopWebBle;
       }
 
-      return mode === 'bridge'
-        ? EHardwareTransportType.Bridge
-        : EHardwareTransportType.WEBUSB;
+      return EHardwareTransportType.WEBUSB;
     }
 
     return currentSettingType;
@@ -547,8 +479,7 @@ export class HardwareConnectionManager {
       if (
         normalizedForceTransportType &&
         (!isMiniDevice ||
-          normalizedForceTransportType === EHardwareTransportType.WEBUSB ||
-          normalizedForceTransportType === EHardwareTransportType.Bridge)
+          normalizedForceTransportType === EHardwareTransportType.WEBUSB)
       ) {
         const shouldSwitch =
           this.actualTransportType !== normalizedForceTransportType;
@@ -558,13 +489,9 @@ export class HardwareConnectionManager {
         };
       }
 
-      // Mini does not support BLE, so it must always use the configured USB transport.
+      // Mini does not support BLE, so it must always use USB transport.
       if (isMiniDevice) {
-        const usbSetting = await this.getDesktopUsbSetting(connectProtocol);
-        const targetType =
-          usbSetting === 'webusb'
-            ? EHardwareTransportType.WEBUSB
-            : EHardwareTransportType.Bridge;
+        const targetType = EHardwareTransportType.WEBUSB;
         return {
           shouldSwitch: this.actualTransportType !== targetType,
           targetType,

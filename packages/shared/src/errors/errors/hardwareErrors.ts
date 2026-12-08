@@ -9,7 +9,6 @@ import {
 } from '../../eventBus/appEventBus';
 import { shouldEmitDeviceNotFoundDialogEvent } from '../../hardware/deviceStageOwnership';
 import { ETranslations } from '../../locale';
-import platformEnv from '../../platformEnv';
 import {
   ECustomOneKeyHardwareError,
   EOneKeyErrorClassNames,
@@ -179,33 +178,6 @@ export class UnknownMethod extends OneKeyHardwareError {
   }
 
   override code = HardwareErrorCode.RuntimeError;
-}
-
-export class NeedOneKeyBridge extends OneKeyHardwareError {
-  constructor(props?: IOneKeyErrorHardwareProps) {
-    super(
-      normalizeErrorProps(props, {
-        defaultMessage: 'NeedOneKeyBridge',
-        defaultKey: platformEnv.isSupportWebUSB
-          ? ETranslations.device_communication_failed
-          : ETranslations.device_communication_failed_with_no_web_usb_supported,
-      }),
-    );
-  }
-
-  override code = ECustomOneKeyHardwareError.NeedOneKeyBridge;
-}
-
-export class NeedOneKeyBridgeUpgrade extends OneKeyHardwareError {
-  constructor(props?: IOneKeyErrorHardwareProps) {
-    super(
-      normalizeErrorProps(props, {
-        defaultMessage: 'NeedOneKeyBridgeUpgrade',
-      }),
-    );
-  }
-
-  override code = ECustomOneKeyHardwareError.NeedOneKeyBridgeUpgrade;
 }
 
 export class NeedFirmwareUpgradeFromWeb extends OneKeyHardwareError {

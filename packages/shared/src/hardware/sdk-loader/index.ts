@@ -1,5 +1,4 @@
-import { EHardwareTransportType } from '../../../types';
-
+import type { EHardwareTransportType } from '../../../types';
 import type {
   CoreApi,
   LowLevelCoreApi,
@@ -13,25 +12,12 @@ export const probeUsbDeviceIdentities = async (params: {
     params,
   );
 
-export const importHardwareSDK = async ({
-  hardwareTransportType,
-}: {
+export const importHardwareSDK = async (_params: {
   hardwareTransportType?: EHardwareTransportType;
-}): Promise<CoreApi> => {
-  // Use hd-common-connect-sdk for both DesktopWebBle and WEBUSB
-  // This allows direct WebUSB connection without needing bridge
-  if (
-    hardwareTransportType === EHardwareTransportType.DesktopWebBle ||
-    hardwareTransportType === EHardwareTransportType.WEBUSB
-  ) {
-    return (await import('@onekeyfe/hd-common-connect-sdk')).default;
-  }
-  return (await import('@onekeyfe/hd-web-sdk')).default
-    .HardwareSDKTopLevel as unknown as Promise<CoreApi>;
-};
+}): Promise<CoreApi> =>
+  (await import('@onekeyfe/hd-common-connect-sdk')).default;
 
 export const importHardwareSDKLowLevel = async (
   _hardwareTransportType?: EHardwareTransportType,
-) =>
-  (await import('@onekeyfe/hd-web-sdk')).default
-    .HardwareSDKLowLevel as unknown as Promise<LowLevelCoreApi>;
+): Promise<LowLevelCoreApi> =>
+  (await import('@onekeyfe/hd-common-connect-sdk')).HardwareSDKLowLevel;

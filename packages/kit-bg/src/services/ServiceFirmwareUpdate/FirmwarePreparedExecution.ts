@@ -3,11 +3,6 @@ import { isDirectFirmwareHostBindingTransport } from '@onekeyhq/shared/src/hardw
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { EHardwareTransportType } from '@onekeyhq/shared/types';
 
-import {
-  getBridgeFirmwareV3BinaryParams,
-  getBridgeFirmwareV4BinaryParams,
-} from './FirmwareArtifactPreflight';
-
 import type { IFirmwareArtifactReference } from './FirmwareArtifactPreflight';
 import type { IFirmwareExecutionArtifacts } from './FirmwarePreparedArtifactController';
 import type {
@@ -74,7 +69,6 @@ export const executePreparedFirmwareUpdateV2Bootloader = ({
   sdk,
   connectId,
   preparedArtifacts,
-  bridgeBinaries,
   hostBindingGeneration,
   platform,
 }: {
@@ -111,25 +105,6 @@ export const executePreparedFirmwareUpdateV2Bootloader = ({
       ),
     });
   }
-  const bridgeBinary = bridgeBinaries?.targetBinaries.bootloader;
-  if (bridgeBinary) {
-    return (
-      sdk.firmwareUpdateV2 as unknown as (
-        id: string | undefined,
-        params: {
-          binary: ArrayBuffer;
-          updateType: 'firmware';
-          platform: string;
-          isUpdateBootloader: true;
-        },
-      ) => ReturnType<CoreApi['firmwareUpdateV2']>
-    )(connectId, {
-      binary: bridgeBinary,
-      updateType: 'firmware',
-      platform,
-      isUpdateBootloader: true,
-    });
-  }
   return sdk.firmwareUpdateV2(connectId, {
     updateType: 'firmware',
     platform,
@@ -141,7 +116,6 @@ export const executePreparedDeviceUpdateBootloader = ({
   sdk,
   connectId,
   preparedArtifacts,
-  bridgeBinaries,
   hostBindingGeneration,
 }: {
   sdk: CoreApi;
@@ -170,18 +144,13 @@ export const executePreparedDeviceUpdateBootloader = ({
       ),
     });
   }
-  const bridgeBinary = bridgeBinaries?.targetBinaries.bootloader;
-  return sdk.deviceUpdateBootloader(
-    connectId,
-    bridgeBinary ? { binary: bridgeBinary } : {},
-  );
+  return sdk.deviceUpdateBootloader(connectId, {});
 };
 
 export const executePreparedFirmwareUpdateV2 = ({
   sdk,
   connectId,
   preparedArtifacts,
-  bridgeBinaries,
   hostBindingGeneration,
   updateType,
   forcedUpdateRes,
@@ -242,28 +211,6 @@ export const executePreparedFirmwareUpdateV2 = ({
       ),
     });
   }
-  const bridgeBinary =
-    bridgeBinaries?.targetBinaries[updateType === 'ble' ? 'ble' : 'firmware'];
-  if (bridgeBinary) {
-    return (
-      sdk.firmwareUpdateV2 as unknown as (
-        id: string | undefined,
-        params: {
-          binary: ArrayBuffer;
-          updateType: 'firmware' | 'ble';
-          forcedUpdateRes: boolean;
-          platform: string;
-          firmwareType: EFirmwareType | undefined;
-        },
-      ) => ReturnType<CoreApi['firmwareUpdateV2']>
-    )(connectId, {
-      binary: bridgeBinary,
-      updateType,
-      forcedUpdateRes,
-      platform,
-      firmwareType,
-    });
-  }
   return sdk.firmwareUpdateV2(connectId, {
     updateType,
     forcedUpdateRes,
@@ -277,7 +224,6 @@ export const executePreparedFirmwareUpdateV4 = ({
   sdk,
   connectId,
   preparedArtifacts,
-  bridgeBinaries,
   hostBindingGeneration,
   platform,
   firmwareType,
@@ -306,7 +252,6 @@ export const executePreparedFirmwareUpdateV4 = ({
     platform,
     firmwareType,
     targetsToUpdate,
-    ...getBridgeFirmwareV4BinaryParams(bridgeBinaries),
     forcedUpdateRes,
   });
 };
@@ -315,7 +260,6 @@ export const executePreparedFirmwareUpdateV3 = ({
   sdk,
   connectId,
   preparedArtifacts,
-  bridgeBinaries,
   hostBindingGeneration,
   platform,
   firmwareType,
@@ -381,6 +325,5 @@ export const executePreparedFirmwareUpdateV3 = ({
     firmwareVersion,
     bootloaderVersion,
     firmwareType,
-    ...getBridgeFirmwareV3BinaryParams(bridgeBinaries),
   });
 };

@@ -34,9 +34,7 @@ export function resolveHwWalletTransportType(params: {
     commTypeConnectionType = 'usb';
   }
   const actualConnectionType = deviceConnectionType ?? commTypeConnectionType;
-  const globalIsUsb =
-    globalTransportType === EHardwareTransportType.WEBUSB ||
-    globalTransportType === EHardwareTransportType.Bridge;
+  const globalIsUsb = globalTransportType === EHardwareTransportType.WEBUSB;
   const globalIsBle =
     globalTransportType === EHardwareTransportType.BLE ||
     globalTransportType === EHardwareTransportType.DesktopWebBle;

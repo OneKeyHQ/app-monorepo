@@ -10,13 +10,9 @@ import { getGatedFirmwareUpdateDevSetting } from '../../states/jotai/atoms/devSe
 
 import { firmwareArtifactAdapter } from './FirmwareArtifactAdapter';
 import {
-  cancelFirmwareArtifactPreparations,
   downloadFirmwareArtifact,
-  getBridgeFirmwareV3BinaryParams,
-  getBridgeFirmwareV4BinaryParams,
   isExternalFirmwareCapabilityReady,
   isFirmwareArtifactCapabilityReadyValue,
-  prepareBridgeFirmwareBinaries,
   prepareFirmwareArtifacts,
   withFirmwareArtifactStageTimeout,
 } from './FirmwareArtifactPreflight';
@@ -122,8 +118,15 @@ describe('prepared firmware execution', () => {
 
   const createController = () =>
     new FirmwarePreparedArtifactController({
-      getHardwareTransportType: async () => EHardwareTransportType.Bridge,
-      getSDKInstance: async () => ({}) as CoreApi,
+      getHardwareTransportType: async () => EHardwareTransportType.WEBUSB,
+      getSDKInstance: async () =>
+        ({
+          getFirmwareUpdateCapabilities: () => ready,
+          prepareFirmwareUpdatePlan: jest.fn(),
+          validateFirmwareUpdatePreparedPlan: jest.fn(),
+          registerFirmwareUpdateHostBinding: jest.fn(),
+          unregisterFirmwareUpdateHostBinding: jest.fn(),
+        }) as unknown as CoreApi,
     });
 
   const createPreparedArtifacts = (
@@ -405,107 +408,6 @@ describe('prepared firmware execution', () => {
     }
   });
 
-  test('passes Desktop Bridge binaries with legacy version fields', async () => {
-    const firmwareUpdateV3 = jest.fn();
-    const sdk = { firmwareUpdateV3 } as unknown as CoreApi;
-    const firmware = new ArrayBuffer(4);
-    const controller = createController();
-    const localLog = jest
-      .spyOn(loggerUtils, 'consoleFunc')
-      .mockImplementation(() => undefined);
-    const executionArtifacts = controller.getExecutionArtifacts(
-      {
-        transactionId: 'bridge:test',
-        executor: 'v3',
-        planDigest: 'a'.repeat(64),
-        targetBinaries: { firmware },
-      },
-      'firmwareUpdateV3',
-    );
-
-    await executePreparedFirmwareUpdateV3({
-      sdk,
-      connectId: 'device',
-      ...executionArtifacts,
-      platform: 'desktop',
-      firmwareType: EFirmwareType.Universal,
-      bleVersion: undefined,
-      firmwareVersion: [4, 21, 0],
-      bootloaderVersion: undefined,
-    });
-
-    expect(firmwareUpdateV3).toHaveBeenCalledWith('device', {
-      platform: 'desktop',
-      bleVersion: undefined,
-      firmwareVersion: [4, 21, 0],
-      bootloaderVersion: undefined,
-      firmwareType: EFirmwareType.Universal,
-      firmwareBinary: firmware,
-    });
-    expect(firmwareUpdateV3.mock.calls[0][1]).not.toHaveProperty(
-      'resourceBinary',
-    );
-    expect(localLog).toHaveBeenCalledWith(
-      expect.stringContaining(
-        '"artifacts":{"count":1,"bytes":4,"firmwareBytes":4,"resourceCount":0,"resourceBytes":0,"integrityVerified":true}',
-      ),
-    );
-  });
-
-  test('uses artifact capability to enable non-empty Desktop Bridge plan caching', async () => {
-    const previousPlatform = {
-      isDesktop: platformEnv.isDesktop,
-      appPlatform: platformEnv.appPlatform,
-      symbol: platformEnv.symbol,
-    };
-    Object.assign(platformEnv, {
-      isDesktop: true,
-      appPlatform: 'desktop',
-      symbol: 'desktop',
-    });
-    try {
-      jest
-        .spyOn(loggerUtils, 'consoleFunc')
-        .mockImplementation(() => undefined);
-      jest.spyOn(firmwareArtifactAdapter, 'getCapabilities').mockReturnValue({
-        firmwareArtifactProtocolVersion: 4,
-        maxReadBytes: 256 * 1024,
-        supportsArchiveMaterialization: true,
-        supportedRouteTypes: ['domain'],
-      });
-      const controller = createController();
-      const plan = {
-        planDigest: 'a'.repeat(64),
-        deviceIdentity: 'device',
-        deviceModel: 'pro',
-        platform: 'desktop',
-        artifacts: [
-          {
-            artifactId: 'firmware',
-            role: 'firmware',
-            target: 'firmware',
-            url: testFirmwareArtifact.url,
-            container: 'raw',
-            expectedSize: testFirmwareArtifact.expectedSize,
-            expectedSha256: testFirmwareArtifact.expectedSha256,
-          },
-        ],
-        targetsToUpdate: ['firmware'],
-      } as unknown as FirmwareUpdatePlan;
-
-      await expect(
-        controller.cachePlanIfPreparedSupported({
-          plan,
-          connectId: 'device',
-          transportType: EHardwareTransportType.Bridge,
-          expectedTargets: ['firmware'],
-        }),
-      ).resolves.toBe(true);
-    } finally {
-      Object.assign(platformEnv, previousPlatform);
-    }
-  });
-
   test('keeps a config Plan App-managed when integrity fields are absent', async () => {
     const previousPlatform = {
       isDesktop: platformEnv.isDesktop,
@@ -547,7 +449,7 @@ describe('prepared firmware execution', () => {
           hasUpgrade: true,
           plan,
           connectId: 'device',
-          transportType: EHardwareTransportType.Bridge,
+          transportType: EHardwareTransportType.WEBUSB,
           expectedTargets: ['firmware'],
         }),
       ).resolves.toBe(plan.planDigest);
@@ -564,7 +466,7 @@ describe('prepared firmware execution', () => {
         hasUpgrade: true,
         plan: undefined,
         connectId: 'device',
-        transportType: EHardwareTransportType.Bridge,
+        transportType: EHardwareTransportType.WEBUSB,
         expectedTargets: ['firmware'],
         requirePreparedPlan: true,
       }),
@@ -613,7 +515,7 @@ describe('prepared firmware execution', () => {
           hasUpgrade: true,
           plan,
           connectId: 'device',
-          transportType: EHardwareTransportType.Bridge,
+          transportType: EHardwareTransportType.WEBUSB,
           expectedTargets: ['app_v1'],
           requirePreparedPlan: true,
         }),
@@ -736,7 +638,7 @@ describe('prepared firmware execution', () => {
           hasUpgrade: true,
           plan: emptyPlan,
           connectId: 'device',
-          transportType: EHardwareTransportType.Bridge,
+          transportType: EHardwareTransportType.WEBUSB,
           expectedTargets: ['firmware'],
         }),
       ).rejects.toThrow('Firmware update plan has no executable artifacts');
@@ -745,7 +647,7 @@ describe('prepared firmware execution', () => {
           hasUpgrade: true,
           plan: firmwareOnlyPlan,
           connectId: 'device',
-          transportType: EHardwareTransportType.Bridge,
+          transportType: EHardwareTransportType.WEBUSB,
           expectedTargets: ['firmware', 'ble'],
         }),
       ).rejects.toThrow(
@@ -800,7 +702,7 @@ describe('prepared firmware execution', () => {
         controller.cachePlanIfPreparedSupported({
           plan,
           connectId: 'device',
-          transportType: EHardwareTransportType.Bridge,
+          transportType: EHardwareTransportType.WEBUSB,
           expectedTargets: ['coprocessor'],
         }),
       ).resolves.toBe(true);
@@ -846,7 +748,7 @@ describe('prepared firmware execution', () => {
         controller.cachePlanIfPreparedSupported({
           plan,
           connectId: 'device',
-          transportType: EHardwareTransportType.Bridge,
+          transportType: EHardwareTransportType.WEBUSB,
           expectedTargets: ['ble'],
         }),
       ).rejects.toThrow(
@@ -883,7 +785,7 @@ describe('prepared firmware execution', () => {
       controller.cachePlanIfPreparedSupported({
         plan,
         connectId: 'device',
-        transportType: EHardwareTransportType.Bridge,
+        transportType: EHardwareTransportType.WEBUSB,
         expectedTargets: ['resource'],
       }),
     ).rejects.toThrow(
@@ -928,7 +830,7 @@ describe('prepared firmware execution', () => {
         controller.cachePlanIfPreparedSupported({
           plan,
           connectId: 'device',
-          transportType: EHardwareTransportType.Bridge,
+          transportType: EHardwareTransportType.WEBUSB,
           expectedTargets: ['firmware'],
         }),
       ).rejects.toThrow(
@@ -1090,242 +992,6 @@ describe('downloadFirmwareArtifact', () => {
       }),
     ).rejects.toThrow('Firmware artifact preparation exceeded its deadline');
     expect(download).not.toHaveBeenCalled();
-  });
-});
-
-describe('Desktop Bridge firmware binaries', () => {
-  const createBridgePlan = () => {
-    const artifact = testFirmwareArtifact;
-    const plan = {
-      schemaVersion: 2,
-      planDigest: 'a'.repeat(64),
-      executor: 'v2',
-      deviceIdentity: 'device',
-      deviceModel: 'classic',
-      firmwareType: EFirmwareType.Universal,
-      platform: 'desktop',
-      artifacts: [
-        {
-          artifactId: 'bootloader',
-          role: 'bootloader',
-          target: 'bootloader',
-          url: artifact.url,
-          container: 'raw',
-          expectedSize: artifact.expectedSize,
-          expectedSha256: artifact.expectedSha256,
-        },
-      ],
-      targetsToUpdate: ['bootloader'],
-    } as unknown as FirmwareUpdatePlan;
-    return { artifact, plan };
-  };
-
-  afterEach(() => {
-    jest.restoreAllMocks();
-  });
-
-  test('rejects Protocol V2 resource ZIP plans before downloading', async () => {
-    const download = jest.spyOn(firmwareArtifactAdapter, 'download');
-    const plan = {
-      schemaVersion: 2,
-      planDigest: 'f'.repeat(64),
-      executor: 'v4',
-      deviceIdentity: 'device',
-      deviceModel: 'pro2',
-      firmwareType: EFirmwareType.Universal,
-      platform: 'desktop',
-      artifacts: [
-        {
-          artifactId: 'resource:archive',
-          role: 'resourceBundle',
-          target: 'resource',
-          url: 'https://firmware.example/resource.zip',
-          container: 'zip',
-        },
-      ],
-      targetsToUpdate: ['resource'],
-    } as unknown as FirmwareUpdatePlan;
-
-    await expect(prepareBridgeFirmwareBinaries(plan)).rejects.toThrow(
-      'Desktop Bridge does not support Protocol V2 resource ZIP updates',
-    );
-    expect(download).not.toHaveBeenCalled();
-  });
-
-  test('downloads and reads a small admitted artifact before releasing its lease', async () => {
-    const { artifact, plan } = createBridgePlan();
-    jest.spyOn(firmwareArtifactAdapter, 'getCapabilities').mockReturnValue({
-      firmwareArtifactProtocolVersion: 4,
-      maxReadBytes: 256 * 1024,
-      supportsArchiveMaterialization: true,
-      supportedRouteTypes: ['domain'],
-    });
-    jest
-      .spyOn(firmwareArtifactAdapter, 'createLease')
-      .mockResolvedValue({ leaseRef: 'fwlease:test' });
-    jest.spyOn(firmwareArtifactAdapter, 'download').mockResolvedValue({
-      artifactRef: `fw:${artifact.expectedSha256}`,
-      size: artifact.expectedSize,
-      sha256: artifact.expectedSha256,
-      expectedSha256Verified: true,
-    });
-    jest.spyOn(firmwareArtifactAdapter, 'open').mockResolvedValue({
-      readerId: 'reader',
-      size: artifact.expectedSize,
-    });
-    const read = jest
-      .spyOn(firmwareArtifactAdapter, 'read')
-      .mockImplementation(async ({ length }) => new ArrayBuffer(length));
-    jest.spyOn(firmwareArtifactAdapter, 'close').mockResolvedValue();
-    const release = jest
-      .spyOn(firmwareArtifactAdapter, 'releaseLease')
-      .mockResolvedValue();
-
-    const result = await prepareBridgeFirmwareBinaries(plan);
-
-    expect(result?.targetBinaries.bootloader?.byteLength).toBe(
-      artifact.expectedSize,
-    );
-    expect(read.mock.calls.every(([input]) => input.length <= 256 * 1024)).toBe(
-      true,
-    );
-    expect(release).toHaveBeenCalledWith({
-      leaseRef: 'fwlease:test',
-      disposition: 'completed',
-    });
-  });
-
-  test('downloads a verified remote plan URL without requiring an App-bundled catalog', async () => {
-    const { plan } = createBridgePlan();
-    jest.spyOn(firmwareArtifactAdapter, 'getCapabilities').mockReturnValue({
-      firmwareArtifactProtocolVersion: 4,
-      maxReadBytes: 256 * 1024,
-      supportsArchiveMaterialization: true,
-      supportedRouteTypes: ['domain'],
-    });
-    jest
-      .spyOn(firmwareArtifactAdapter, 'createLease')
-      .mockResolvedValue({ leaseRef: 'fwlease:catalog' });
-    const actualSha256 = plan.artifacts[0].expectedSha256;
-    if (!actualSha256) {
-      throw new OneKeyLocalError(
-        'Expected the bridge plan to include an artifact digest',
-      );
-    }
-    const download = jest
-      .spyOn(firmwareArtifactAdapter, 'download')
-      .mockResolvedValue({
-        artifactRef: `fw:${actualSha256}`,
-        size: testFirmwareArtifact.expectedSize,
-        sha256: actualSha256,
-        expectedSha256Verified: true,
-      });
-    jest.spyOn(firmwareArtifactAdapter, 'open').mockResolvedValue({
-      readerId: 'reader',
-      size: testFirmwareArtifact.expectedSize,
-    });
-    jest
-      .spyOn(firmwareArtifactAdapter, 'read')
-      .mockImplementation(async ({ length }) => new ArrayBuffer(length));
-    jest.spyOn(firmwareArtifactAdapter, 'close').mockResolvedValue();
-    jest.spyOn(firmwareArtifactAdapter, 'releaseLease').mockResolvedValue();
-
-    await expect(prepareBridgeFirmwareBinaries(plan)).resolves.toMatchObject({
-      targetBinaries: {
-        bootloader: expect.any(ArrayBuffer),
-      },
-    });
-    expect(download).toHaveBeenCalledWith(
-      expect.objectContaining({
-        artifactId: 'bootloader',
-        url: plan.artifacts[0].url,
-        expectedSize: plan.artifacts[0].expectedSize,
-        expectedSha256: plan.artifacts[0].expectedSha256,
-        maxBytes: plan.artifacts[0].expectedSize,
-      }),
-    );
-  });
-
-  test('cancels an active preparation after a download failure', async () => {
-    const { plan } = createBridgePlan();
-    jest.spyOn(firmwareArtifactAdapter, 'getCapabilities').mockReturnValue({
-      firmwareArtifactProtocolVersion: 4,
-      maxReadBytes: 256 * 1024,
-      supportsArchiveMaterialization: true,
-      supportedRouteTypes: ['domain'],
-    });
-    jest
-      .spyOn(firmwareArtifactAdapter, 'createLease')
-      .mockResolvedValue({ leaseRef: 'fwlease:test' });
-    let rejectDownload: (reason?: unknown) => void = () => undefined;
-    const download = jest
-      .spyOn(firmwareArtifactAdapter, 'download')
-      .mockImplementation(
-        () =>
-          new Promise((_resolve, reject) => {
-            rejectDownload = reject;
-          }),
-      );
-    const cancel = jest
-      .spyOn(firmwareArtifactAdapter, 'cancelDownloads')
-      .mockImplementation(async () => {
-        rejectDownload(new Error('ARTIFACT_CANCELLED'));
-      });
-    const release = jest
-      .spyOn(firmwareArtifactAdapter, 'releaseLease')
-      .mockResolvedValue();
-
-    const preparing = prepareBridgeFirmwareBinaries(plan);
-    for (
-      let attempt = 0;
-      attempt < 10 && !download.mock.calls.length;
-      attempt += 1
-    ) {
-      await Promise.resolve();
-    }
-    await cancelFirmwareArtifactPreparations();
-
-    await expect(preparing).rejects.toThrow('ARTIFACT_CANCELLED');
-    expect(download).toHaveBeenCalledTimes(1);
-    expect(cancel).toHaveBeenCalledWith(expect.stringMatching(/^bridge:/u));
-    expect(release).toHaveBeenCalledWith({
-      leaseRef: 'fwlease:test',
-      disposition: 'safeCancelled',
-    });
-  });
-
-  test('maps prefetched binaries onto existing V3 and V4 SDK fields', () => {
-    const firmware = new ArrayBuffer(1);
-    const ble = new ArrayBuffer(2);
-    const boot = new ArrayBuffer(3);
-    expect(
-      getBridgeFirmwareV3BinaryParams({
-        transactionId: 'bridge:v3',
-        executor: 'v3',
-        planDigest: 'a',
-        targetBinaries: { firmware, ble, bootloader: boot },
-      }),
-    ).toEqual({
-      firmwareBinary: firmware,
-      bleBinary: ble,
-      bootloaderBinary: boot,
-    });
-    expect(
-      getBridgeFirmwareV4BinaryParams({
-        transactionId: 'bridge:v4',
-        executor: 'v4',
-        planDigest: 'b',
-        targetBinaries: {
-          boot,
-          app_v1: firmware,
-          coprocessor: ble,
-        },
-      }),
-    ).toEqual({
-      bootloaderBinary: boot,
-      applicationP1Binary: firmware,
-      coprocessorBinary: ble,
-    });
   });
 });
 
@@ -1593,7 +1259,7 @@ describe('external firmware artifact preparation', () => {
       .spyOn(firmwareArtifactAdapter, 'releaseLease')
       .mockResolvedValue();
     const controller = new FirmwarePreparedArtifactController({
-      getHardwareTransportType: async () => EHardwareTransportType.Bridge,
+      getHardwareTransportType: async () => EHardwareTransportType.WEBUSB,
       getSDKInstance: async () => sdk,
     });
     let cleanup: IFirmwarePreparedArtifactReleaseResult | undefined;

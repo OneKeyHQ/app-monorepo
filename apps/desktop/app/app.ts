@@ -1540,16 +1540,7 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
         url,
         details.requestHeaders,
       );
-      if (
-        url.startsWith('http://127.0.0.1:21320/') ||
-        url.startsWith('http://localhost:21320/')
-      ) {
-        // resolve onekey bridge CORS error
-        requestHeaders = {
-          ...requestHeaders,
-          Origin: 'https://jssdk.onekey.so',
-        };
-      } else if (url.startsWith('https://mainnet.optimism.io/')) {
+      if (url.startsWith('https://mainnet.optimism.io/')) {
         // add metamask header to resolve rate-limit
         requestHeaders = {
           ...requestHeaders,

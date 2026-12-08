@@ -8,7 +8,6 @@ import {
   resolveOneKeyUsbDevicePath,
 } from '@onekeyfe/hd-shared';
 import { Semaphore } from 'async-mutex';
-import axios from 'axios';
 import { uniq } from 'lodash';
 import semver from 'semver';
 
@@ -4926,22 +4925,6 @@ class ServiceHardware extends ServiceBase {
       ) ?? [];
     if (usbDevices.length > 1)
       throw new deviceErrors.FirmwareUpdateLimitOneDevice();
-    if (transportType === EHardwareTransportType.Bridge) {
-      const { data } = await axios.post<unknown>(
-        'http://localhost:21320/enumerate',
-        null,
-        { timeout: 3000 },
-      );
-      if (!Array.isArray(data))
-        throw new deviceErrors.FirmwareUpdateRequiresUsbTransport();
-      if (data.length > 1)
-        throw new deviceErrors.FirmwareUpdateLimitOneDevice();
-      const descriptor = data[0] as { path?: unknown } | undefined;
-      if (typeof descriptor?.path !== 'string' || !descriptor.path) {
-        throw new deviceErrors.FirmwareUpdateRequiresUsbTransport();
-      }
-      return { path: descriptor.path, transportType, device: undefined };
-    }
     const [device] = usbDevices;
     const path = device && resolveOneKeyUsbDevicePath(device);
     if (!path) throw new deviceErrors.FirmwareUpdateRequiresUsbTransport();
@@ -5380,8 +5363,7 @@ class ServiceHardware extends ServiceBase {
         }
       }
       if (
-        (hardwareTransportType === EHardwareTransportType.WEBUSB ||
-          hardwareTransportType === EHardwareTransportType.Bridge) &&
+        hardwareTransportType === EHardwareTransportType.WEBUSB &&
         device?.usbConnectId?.toLowerCase() === connectId.toLowerCase()
       ) {
         return connectId;
@@ -5513,20 +5495,13 @@ class ServiceHardware extends ServiceBase {
           : undefined);
       const usb = await this.getSingleFirmwareUsbDevice(connectProtocol);
       const identities = await this.probeUsbDeviceIdentities({
-        commType:
-          usb.transportType === EHardwareTransportType.Bridge
-            ? 'bridge'
-            : 'webusb',
+        commType: 'webusb',
       });
       if (identities.length > 1)
         throw new deviceErrors.FirmwareUpdateLimitOneDevice();
       const candidate = identities.find(
         (identity) =>
-          identity.path === usb.path &&
-          identity.commType ===
-            (usb.transportType === EHardwareTransportType.Bridge
-              ? 'bridge'
-              : 'webusb'),
+          identity.path === usb.path && identity.commType === 'webusb',
       );
       if (!candidate)
         throw new deviceErrors.FirmwareUpdateRequiresUsbTransport();

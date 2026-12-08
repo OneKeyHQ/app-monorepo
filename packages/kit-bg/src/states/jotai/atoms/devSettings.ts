@@ -118,8 +118,6 @@ export interface IDevSettings {
   // Show Market Home websocket subscription debug overlay and row highlight.
   showMarketHomeWsDebug?: boolean;
 
-  usbCommunicationMode?: 'webusb' | 'bridge';
-
   // IP Table control for different environments
   // Production: disable IP Table (default false - IP Table enabled)
   disableIpTableInProd?: boolean;
@@ -228,8 +226,6 @@ export const {
       showMarketHomeWsDebug: false,
       networkThrottleEnabled: !!platformEnv.isDesktop || !!platformEnv.isNative,
       allowLocalhostUrlInDAppBrowser: false,
-      // Linux Desktop uses WebUSB; host udev rules are requested when needed.
-      usbCommunicationMode: 'webusb',
       disableIpTableInProd: false, // IP Table enabled by default
       forceIpTableStrict: false, // Strict mode: disabled by default
       disableIpTableFailover: false, // Fast failover enabled by default
@@ -240,7 +236,6 @@ export const {
 
 export type IFirmwareUpdateDevSettings = {
   lowBatteryLevel: boolean;
-  shouldUpdateBridge: boolean;
   shouldUpdateFullRes: boolean;
   shouldUpdateFromWeb: boolean;
   allIsUpToDate: boolean;
@@ -269,7 +264,6 @@ export const {
   name: EAtomNames.firmwareUpdateDevSettingsPersistAtom,
   initialValue: {
     lowBatteryLevel: false,
-    shouldUpdateBridge: false,
     shouldUpdateFullRes: false,
     shouldUpdateFromWeb: false,
     allIsUpToDate: false,

@@ -852,7 +852,6 @@ function getDeviceConnectId(
 ): string {
   switch (transportType) {
     case EHardwareTransportType.WEBUSB:
-    case EHardwareTransportType.Bridge:
       return device.usbConnectId || device.connectId;
 
     case EHardwareTransportType.BLE:
@@ -864,35 +863,21 @@ function getDeviceConnectId(
   }
 }
 
-function getDesktopUsbTransportType({
-  usbCommunicationMode,
-  connectProtocol,
-}: {
-  usbCommunicationMode?: 'webusb' | 'bridge';
+function getDesktopUsbTransportType(_params?: {
   connectProtocol?: HardwareConnectProtocol;
 }): EHardwareTransportType {
-  if (
-    connectProtocol === 'V2' ||
-    platformEnv.isDesktopLinux ||
-    usbCommunicationMode !== 'bridge'
-  ) {
-    return EHardwareTransportType.WEBUSB;
-  }
-  return EHardwareTransportType.Bridge;
+  return EHardwareTransportType.WEBUSB;
 }
 
 function normalizeHardwareTransportTypeForPlatform({
   transportType,
-  connectProtocol,
 }: {
   transportType: EHardwareTransportType;
   connectProtocol?: HardwareConnectProtocol;
 }): EHardwareTransportType {
-  if (transportType === EHardwareTransportType.Bridge) {
-    return getDesktopUsbTransportType({
-      usbCommunicationMode: 'bridge',
-      connectProtocol,
-    });
+  // Migrate legacy persisted 'bridge' transport setting to WebUSB.
+  if ((transportType as string) === 'bridge') {
+    return EHardwareTransportType.WEBUSB;
   }
   return transportType;
 }
@@ -901,12 +886,7 @@ function getDefaultHardwareTransportType(): EHardwareTransportType {
   if (platformEnv.isNative) {
     return EHardwareTransportType.BLE;
   }
-  if (platformEnv.isSupportWebUSB) {
-    return EHardwareTransportType.WEBUSB;
-  }
-  return normalizeHardwareTransportTypeForPlatform({
-    transportType: EHardwareTransportType.Bridge,
-  });
+  return EHardwareTransportType.WEBUSB;
 }
 
 function getFirmwareTypeByCachedFeatures({

@@ -1720,11 +1720,6 @@ describe('ServiceHardware.getCompatibleConnectId', () => {
       connectProtocol: 'V2',
       usbTransportType: EHardwareTransportType.WEBUSB,
     },
-    {
-      usbCommunicationMode: 'bridge',
-      connectProtocol: 'V1',
-      usbTransportType: EHardwareTransportType.Bridge,
-    },
   ] as const)(
     'uses the selected BLE device while another device is on USB in $usbCommunicationMode mode',
     async ({ usbCommunicationMode, connectProtocol, usbTransportType }) => {
@@ -1762,7 +1757,7 @@ describe('ServiceHardware.getCompatibleConnectId', () => {
           backgroundApi: {
             serviceDevSetting: {
               getDevSetting: jest.fn().mockResolvedValue({
-                settings: { usbCommunicationMode },
+                settings: {},
               }),
             },
             serviceSetting: {
@@ -1804,12 +1799,8 @@ describe('ServiceHardware.getCompatibleConnectId', () => {
             hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
           }),
         ).resolves.toBe('AA:BB:CC:DD:EE:FF');
-        if (usbCommunicationMode === 'webusb') {
-          expect(getDevices).toHaveBeenCalledTimes(2);
-          expect(detectWebUSBAvailability).toHaveBeenCalledWith(undefined);
-        } else {
-          expect(getDevices).not.toHaveBeenCalled();
-        }
+        expect(getDevices).toHaveBeenCalledTimes(2);
+        expect(detectWebUSBAvailability).toHaveBeenCalledWith(undefined);
         expect(detectBluetoothAvailability).toHaveBeenCalled();
       } finally {
         if (originalNavigator) {
@@ -1820,111 +1811,6 @@ describe('ServiceHardware.getCompatibleConnectId', () => {
       }
     },
   );
-
-  it('identifies the selected Bridge USB device by serial instead of its local path', async () => {
-    const originalNavigator = Object.getOwnPropertyDescriptor(
-      globalThis,
-      'navigator',
-    );
-    const getDevices = jest.fn().mockResolvedValue([
-      {
-        vendorId: 0x12_09,
-        productId: 0x4f_4c,
-        serialNumber: 'PRO_USB_SERIAL',
-      },
-    ]);
-    Object.defineProperty(globalThis, 'navigator', {
-      configurable: true,
-      value: { usb: { getDevices } },
-    });
-    try {
-      mockedAxios.post.mockResolvedValue({
-        data: [{ path: '1' }],
-      });
-      mockedLocalDb.getDeviceByQuery.mockResolvedValue({
-        id: 'db-pro-device',
-        connectId: 'PRO_USB_SERIAL',
-        usbConnectId: 'PRO_USB_SERIAL',
-        bleConnectId: 'PRO_BLE_PERIPHERAL_ID',
-        deviceId: 'PRO_FEATURES_DEVICE_ID',
-        connectProtocol: 'V1',
-        vendor: EHardwareVendor.onekey,
-        name: 'OneKey Pro',
-        features: '{}',
-        settingsRaw: '{}',
-        createdAt: 0,
-        updatedAt: 0,
-      } as IDBDevice);
-
-      const service = new ServiceHardware({
-        backgroundApi: {
-          serviceDevSetting: {
-            getDevSetting: jest.fn().mockResolvedValue({
-              settings: { usbCommunicationMode: 'bridge' },
-            }),
-          },
-          serviceSetting: {
-            getHardwareTransportType: jest
-              .fn()
-              .mockResolvedValue(EHardwareTransportType.Bridge),
-          },
-          serviceHardware: {
-            getDeviceByConnectId: jest.fn().mockResolvedValue(undefined),
-            probeUsbDeviceIdentities: jest.fn().mockResolvedValue([
-              {
-                serialNo: 'PRO_USB_SERIAL',
-                connectProtocol: 'V1',
-                commType: 'bridge',
-              },
-            ]),
-          },
-        } as unknown as IBackgroundApi,
-      });
-      const detectBluetoothAvailability = jest
-        .spyOn(service.connectionManager, 'detectBluetoothAvailability')
-        .mockResolvedValue(true);
-
-      await expect(
-        service.connectionManager.detectBridgeAvailability('OTHER_USB_ID'),
-      ).resolves.toBe(false);
-      await expect(
-        service.connectionManager.detectBridgeAvailability('PRO_USB_SERIAL'),
-      ).resolves.toBe(true);
-      await expect(
-        service.connectionManager.detectBridgeAvailability(),
-      ).resolves.toBe(true);
-
-      await expect(
-        service.connectionManager.shouldSwitchTransportType({
-          connectId: 'PRO_USB_SERIAL',
-          connectProtocol: 'V1',
-          hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
-        }),
-      ).resolves.toMatchObject({
-        targetType: EHardwareTransportType.Bridge,
-      });
-
-      await expect(
-        service.getCompatibleConnectId({
-          connectId: 'PRO_USB_SERIAL',
-          featuresDeviceId: 'PRO_FEATURES_DEVICE_ID',
-          hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
-        }),
-      ).resolves.toBe('PRO_USB_SERIAL');
-      expect(detectBluetoothAvailability).not.toHaveBeenCalled();
-
-      mockedAxios.post.mockResolvedValue({ data: [] });
-      await expect(
-        service.connectionManager.detectBridgeAvailability('PRO_USB_SERIAL'),
-      ).resolves.toBe(false);
-    } finally {
-      if (originalNavigator) {
-        Object.defineProperty(globalThis, 'navigator', originalNavigator);
-      } else {
-        delete (globalThis as { navigator?: Navigator }).navigator;
-      }
-    }
-  });
 
   describe('USB firmware preflight target identity', () => {
     const getDevices = jest.fn();
@@ -2017,7 +1903,7 @@ describe('ServiceHardware.getCompatibleConnectId', () => {
       },
     );
 
-    it.each(['webusb', 'bridge'])(
+    it.each(['webusb'])(
       'rejects another USB target over %s without changing the active BLE SDK',
       async (commType) => {
         mockedAxios.post.mockResolvedValue({ data: [{ path: '1' }] });
@@ -2171,16 +2057,10 @@ describe('ServiceHardware.getCompatibleConnectId', () => {
 
     it.each([
       { commType: 'webusb', connectId: '000000000000000000000000' },
-      { commType: 'bridge', connectId: '000000000000000000000000' },
       { commType: 'webusb', connectId: 'SAVED_DB_SERIAL' },
       { commType: 'webusb', connectId: undefined },
       {
         commType: 'webusb',
-        connectId: 'USB_PATH',
-        identity: '000000000000000000000000',
-      },
-      {
-        commType: 'bridge',
         connectId: 'USB_PATH',
         identity: '000000000000000000000000',
       },
@@ -2314,7 +2194,7 @@ describe('ServiceHardware.getCompatibleConnectId', () => {
       }
     });
 
-    it.each(['webusb', 'bridge'])(
+    it.each(['webusb'])(
       'blocks multiple firmware USB devices over %s before switching the BLE SDK',
       async (mode) => {
         getDevices.mockResolvedValue([
@@ -2655,7 +2535,7 @@ describe('ServiceHardware.getCompatibleConnectId', () => {
         EDeviceType.Pro2,
         EDeviceType.Neo,
       ].flatMap((deviceType) =>
-        (['webusb', 'bridge'] as const).map((mode) => ({ deviceType, mode })),
+        (['webusb'] as const).map((mode) => ({ deviceType, mode })),
       ),
     )(
       'keeps the USB endpoint separate from the $deviceType identity over $mode',
@@ -2666,7 +2546,7 @@ describe('ServiceHardware.getCompatibleConnectId', () => {
           ? 'V2'
           : 'V1';
         const effectiveMode = connectProtocol === 'V2' ? 'webusb' : mode;
-        const path = effectiveMode === 'bridge' ? '1' : 'USB_DESCRIPTOR_PATH';
+        const path = 'USB_DESCRIPTOR_PATH';
         mockedAxios.post.mockResolvedValue({ data: [{ path }] });
         const service = createService(mode, connectProtocol);
         const identity = {
@@ -2711,10 +2591,7 @@ describe('ServiceHardware.getCompatibleConnectId', () => {
           }),
         ).resolves.toEqual({
           connectId: identity.serialNo,
-          transportType:
-            effectiveMode === 'bridge'
-              ? EHardwareTransportType.Bridge
-              : EHardwareTransportType.WEBUSB,
+          transportType: EHardwareTransportType.WEBUSB,
         });
         expect(getDeviceState).toHaveBeenCalledWith(
           identity.serialNo,
@@ -2768,28 +2645,6 @@ describe('ServiceHardware.getCompatibleConnectId', () => {
       },
     );
 
-    it('checks the selected Bridge target without changing the active SDK transport', async () => {
-      getDevices.mockResolvedValue([]);
-      mockedAxios.post.mockResolvedValue({ data: [{ path: '1' }] });
-      const service = createService('bridge');
-      const search = jest.spyOn(service, 'searchDevices');
-      const switchTransport = jest.spyOn(
-        service.connectionManager,
-        'setCurrentTransportType',
-      );
-      await expect(
-        service.detectUSBDeviceAvailability({
-          connectId: 'PHYSICAL_SERIAL',
-          connectProtocol: 'V1',
-        }),
-      ).resolves.toBe(true);
-      expect(getDevices).toHaveBeenCalledTimes(1);
-      expect(search).not.toHaveBeenCalled();
-      expect(switchTransport).not.toHaveBeenCalled();
-      expect(mockedGetHardwareSDKInstance).not.toHaveBeenCalled();
-      expect(mockedResetHardwareSDKInstance).not.toHaveBeenCalled();
-    });
-
     it.each([
       { devices: [] },
       { devices: [{ ...descriptor, vendorId: 0x12_34 }] },
@@ -2804,18 +2659,6 @@ describe('ServiceHardware.getCompatibleConnectId', () => {
         expect(mockedGetHardwareSDKInstance).not.toHaveBeenCalled();
       },
     );
-
-    it('rejects an unavailable Bridge even if WebUSB reports a device', async () => {
-      mockedAxios.post.mockRejectedValue(new Error('Bridge unavailable'));
-      const service = createService('bridge');
-      await expect(
-        service.detectUSBDeviceAvailability({
-          connectId: 'PHYSICAL_SERIAL',
-          connectProtocol: 'V1',
-        }),
-      ).resolves.toBe(false);
-      expect(getDevices).toHaveBeenCalledTimes(1);
-    });
 
     it('rejects failed USB enumeration without resetting the SDK', async () => {
       getDevices.mockRejectedValue(new Error('USB enumeration failed'));
@@ -3010,39 +2853,37 @@ describe('ServiceHardware.getCompatibleConnectId', () => {
       });
     });
 
-    it.each(['webusb', 'bridge'])(
-      'keeps the known Trezor vendor through %s routing with OneKey USB attached',
-      async (usbCommunicationMode) => {
-        const { service } = createService();
-        const device = {
+    it('keeps the known Trezor vendor through webusb routing with OneKey USB attached', async () => {
+      const { service } = createService();
+      const device = {
+        connectId: 'TREZOR_SERIAL',
+        bleConnectId: 'TREZOR_BLE',
+        vendor: EHardwareVendor.trezor,
+      } as IDBDevice;
+      mockedLocalDb.getDeviceByQuery.mockImplementation(async ({ vendor }) =>
+        vendor === EHardwareVendor.trezor ? device : undefined,
+      );
+      const backgroundApi = (
+        service as unknown as { backgroundApi: IBackgroundApi }
+      ).backgroundApi;
+      jest
+        .spyOn(backgroundApi.serviceDevSetting, 'getDevSetting')
+        .mockResolvedValue({ settings: {} } as Awaited<
+          ReturnType<typeof backgroundApi.serviceDevSetting.getDevSetting>
+        >);
+      mockedAxios.post.mockResolvedValue({
+        data: [{ path: 'ONEKEY_USB_PATH' }],
+      });
+      const search = jest.spyOn(service, 'probeUsbDeviceIdentities');
+      const sdkSearch = jest.spyOn(service, 'searchDevices');
+      await expect(
+        service.getCompatibleConnectId({
           connectId: 'TREZOR_SERIAL',
-          bleConnectId: 'TREZOR_BLE',
           vendor: EHardwareVendor.trezor,
-        } as IDBDevice;
-        mockedLocalDb.getDeviceByQuery.mockImplementation(async ({ vendor }) =>
-          vendor === EHardwareVendor.trezor ? device : undefined,
-        );
-        const backgroundApi = (
-          service as unknown as { backgroundApi: IBackgroundApi }
-        ).backgroundApi;
-        jest
-          .spyOn(backgroundApi.serviceDevSetting, 'getDevSetting')
-          .mockResolvedValue({ settings: { usbCommunicationMode } } as Awaited<
-            ReturnType<typeof backgroundApi.serviceDevSetting.getDevSetting>
-          >);
-        mockedAxios.post.mockResolvedValue({
-          data: [{ path: 'ONEKEY_USB_PATH' }],
-        });
-        const search = jest.spyOn(service, 'probeUsbDeviceIdentities');
-        const sdkSearch = jest.spyOn(service, 'searchDevices');
-        await expect(
-          service.getCompatibleConnectId({
-            connectId: 'TREZOR_SERIAL',
-            vendor: EHardwareVendor.trezor,
-            hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
-          }),
-        ).resolves.toBe('TREZOR_SERIAL');
-        expect(search).not.toHaveBeenCalled();
+          hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
+        }),
+      ).resolves.toBe('TREZOR_SERIAL');
+      expect(search).not.toHaveBeenCalled();
         expect(sdkSearch).not.toHaveBeenCalled();
       },
     );
@@ -3663,40 +3504,6 @@ describe('ServiceHardware.getCompatibleConnectId', () => {
     });
   });
 
-  it('honors a pinned transport before applying the Mini USB preference', async () => {
-    jest.mocked(desktopHardwareForceTransportAtom.get).mockResolvedValue({
-      forceTransportType: EHardwareTransportType.Bridge,
-    });
-    const service = new ServiceHardware({
-      backgroundApi: {
-        serviceDevSetting: {
-          getDevSetting: jest.fn().mockResolvedValue({
-            settings: { usbCommunicationMode: 'webusb' },
-          }),
-        },
-        serviceSetting: {
-          getHardwareTransportType: jest
-            .fn()
-            .mockResolvedValue(EHardwareTransportType.WEBUSB),
-        },
-      } as unknown as IBackgroundApi,
-    });
-    await service.connectionManager.setCurrentTransportType(
-      EHardwareTransportType.WEBUSB,
-    );
-
-    await expect(
-      service.connectionManager.shouldSwitchTransportType({
-        connectId: 'MI123456789',
-        connectProtocol: 'V1',
-        hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
-      }),
-    ).resolves.toEqual({
-      shouldSwitch: true,
-      targetType: EHardwareTransportType.Bridge,
-    });
-  });
-
   it('keeps Mini on USB when the forced transport is BLE', async () => {
     jest.mocked(desktopHardwareForceTransportAtom.get).mockResolvedValue({
       forceTransportType: EHardwareTransportType.DesktopWebBle,
@@ -3705,7 +3512,7 @@ describe('ServiceHardware.getCompatibleConnectId', () => {
       backgroundApi: {
         serviceDevSetting: {
           getDevSetting: jest.fn().mockResolvedValue({
-            settings: { usbCommunicationMode: 'webusb' },
+            settings: {},
           }),
         },
         serviceSetting: {
@@ -3730,125 +3537,6 @@ describe('ServiceHardware.getCompatibleConnectId', () => {
       targetType: EHardwareTransportType.WEBUSB,
     });
   });
-
-  it('uses WebUSB for Protocol V2 even when Bridge is configured', async () => {
-    const service = new ServiceHardware({
-      backgroundApi: {
-        serviceDevSetting: {
-          getDevSetting: jest.fn().mockResolvedValue({
-            settings: { usbCommunicationMode: 'bridge' },
-          }),
-        },
-        serviceSetting: {
-          getHardwareTransportType: jest
-            .fn()
-            .mockResolvedValue(EHardwareTransportType.Bridge),
-        },
-        serviceHardware: {
-          getDeviceByConnectId: jest.fn().mockResolvedValue(undefined),
-          probeUsbDeviceIdentities: jest.fn().mockResolvedValue([
-            {
-              serialNo: 'PRO2_USB_ID',
-              connectProtocol: 'V2',
-              commType: 'webusb',
-            },
-          ]),
-        },
-      } as unknown as IBackgroundApi,
-    });
-    const detectWebUSBAvailability = jest
-      .spyOn(service.connectionManager, 'detectWebUSBAvailability')
-      .mockResolvedValue(true);
-    const detectBridgeAvailability = jest.spyOn(
-      service.connectionManager,
-      'detectBridgeAvailability',
-    );
-
-    await expect(
-      service.connectionManager.shouldSwitchTransportType({
-        connectId: 'PRO2_USB_ID',
-        connectProtocol: 'V2',
-        hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
-      }),
-    ).resolves.toEqual({
-      shouldSwitch: true,
-      targetType: EHardwareTransportType.WEBUSB,
-    });
-    expect(detectWebUSBAvailability).toHaveBeenCalledWith(undefined);
-    expect(detectBridgeAvailability).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    {
-      firstProtocol: 'V1' as const,
-      secondProtocol: 'V2' as const,
-      expectedTargets: [
-        EHardwareTransportType.Bridge,
-        EHardwareTransportType.WEBUSB,
-      ],
-    },
-    {
-      firstProtocol: 'V2' as const,
-      secondProtocol: 'V1' as const,
-      expectedTargets: [
-        EHardwareTransportType.WEBUSB,
-        EHardwareTransportType.Bridge,
-      ],
-    },
-  ])(
-    'isolates $firstProtocol and $secondProtocol transport decisions in the same context',
-    async ({ firstProtocol, secondProtocol, expectedTargets }) => {
-      const service = new ServiceHardware({
-        backgroundApi: {
-          serviceDevSetting: {
-            getDevSetting: jest.fn().mockResolvedValue({
-              settings: { usbCommunicationMode: 'bridge' },
-            }),
-          },
-          serviceSetting: {
-            getHardwareTransportType: jest
-              .fn()
-              .mockResolvedValue(EHardwareTransportType.Bridge),
-          },
-          serviceHardware: {
-            getDeviceByConnectId: jest.fn().mockResolvedValue(undefined),
-            probeUsbDeviceIdentities: jest
-              .fn()
-              .mockImplementation(async ({ commType }) => [
-                {
-                  serialNo: 'PRO2_USB_ID',
-                  connectProtocol: commType === 'webusb' ? 'V2' : 'V1',
-                  commType,
-                },
-              ]),
-          },
-        } as unknown as IBackgroundApi,
-      });
-      jest
-        .spyOn(service.connectionManager, 'detectBridgeAvailability')
-        .mockResolvedValue(true);
-      jest
-        .spyOn(service.connectionManager, 'detectWebUSBAvailability')
-        .mockResolvedValue(true);
-
-      const firstResult =
-        await service.connectionManager.shouldSwitchTransportType({
-          connectId: 'PRO2_USB_ID',
-          connectProtocol: firstProtocol,
-          hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
-        });
-      const secondResult =
-        await service.connectionManager.shouldSwitchTransportType({
-          connectId: 'PRO2_USB_ID',
-          connectProtocol: secondProtocol,
-          hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
-        });
-
-      expect([firstResult.targetType, secondResult.targetType]).toEqual(
-        expectedTargets,
-      );
-    },
-  );
 
   it.each(['PRO_USB_ID', 'mi123456789'])(
     'isolates Mini transport decisions from BLE-capable connectId %s',

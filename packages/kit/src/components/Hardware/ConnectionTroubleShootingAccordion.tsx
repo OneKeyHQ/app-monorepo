@@ -7,7 +7,6 @@ import { StyleSheet } from 'react-native';
 import type { IAccordionSingleProps } from '@onekeyhq/components';
 import {
   Accordion,
-  Anchor,
   Button,
   Heading,
   Icon,
@@ -29,21 +28,6 @@ import {
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 
-// Define stable components outside of render function to avoid React warnings
-function LinkComponent({
-  href,
-  children,
-}: {
-  href: string;
-  children: ReactNode;
-}) {
-  return (
-    <Anchor href={href} target="_blank" size="$bodyMd" color="$textInfo">
-      {children}
-    </Anchor>
-  );
-}
-
 export function ConnectionTroubleShootingAccordion({
   connectionType,
   indent = true,
@@ -53,16 +37,6 @@ export function ConnectionTroubleShootingAccordion({
   indent?: boolean;
 } & Partial<IAccordionSingleProps>) {
   const intl = useIntl();
-
-  // Create stable tag functions to avoid React warnings
-  const bridgeLinkTag = useCallback(
-    (chunks: ReactNode[]) => (
-      <LinkComponent href="https://help.onekey.so/articles/11461190">
-        {chunks}
-      </LinkComponent>
-    ),
-    [],
-  );
 
   const contactUsLinkTag = useCallback(
     (chunks: ReactNode[]) => (
@@ -114,12 +88,6 @@ export function ConnectionTroubleShootingAccordion({
           }),
         ],
         [
-          intl.formatMessage(
-            { id: ETranslations.troubleshooting_check_bridge },
-            {
-              tag: bridgeLinkTag,
-            },
-          ),
           intl.formatMessage({
             id: ETranslations.troubleshooting_close_other_onekey_app,
           }),
@@ -166,7 +134,7 @@ export function ConnectionTroubleShootingAccordion({
         ],
       ],
     }),
-    [intl, bridgeLinkTag, contactUsLinkTag],
+    [intl, contactUsLinkTag],
   );
 
   const getTroubleshootingSolutions = () => {

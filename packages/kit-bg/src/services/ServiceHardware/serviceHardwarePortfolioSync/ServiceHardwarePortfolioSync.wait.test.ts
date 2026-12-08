@@ -1986,53 +1986,6 @@ describe('ServiceHardwarePortfolioSync.syncSettledPortfolio', () => {
     );
   });
 
-  test('verifies device identity once per connection session', async () => {
-    const {
-      getDeviceState,
-      service,
-      serviceInternals,
-      uploadPortfolioPackage,
-    } = prepareHardwareSync({
-      busyResults: [false, false],
-      hardwareTransportType: EHardwareTransportType.Bridge,
-    });
-
-    await serviceInternals.syncSettledPortfolio({
-      ...buildHardwarePayload(),
-      totalFiat: '1',
-    });
-    await serviceInternals.syncSettledPortfolio({
-      ...buildHardwarePayload(),
-      totalFiat: '2',
-    });
-
-    expect(getDeviceState).toHaveBeenCalledTimes(2);
-    expect(getDeviceState).toHaveBeenNthCalledWith(
-      1,
-      expect.objectContaining({ params: { scope: 'firmware' } }),
-    );
-    expect(getDeviceState).toHaveBeenNthCalledWith(
-      2,
-      expect.objectContaining({ params: { scope: 'runtime' } }),
-    );
-    expect(uploadPortfolioPackage).toHaveBeenCalledTimes(2);
-
-    await service.notifyHardwareDeviceConnected({
-      identityKeys: ['PRO2_CONNECT_ID'],
-    });
-    await serviceInternals.syncSettledPortfolio({
-      ...buildHardwarePayload(),
-      totalFiat: '3',
-    });
-
-    expect(getDeviceState).toHaveBeenCalledTimes(3);
-    expect(getDeviceState).toHaveBeenNthCalledWith(
-      3,
-      expect.objectContaining({ params: { scope: 'firmware' } }),
-    );
-    expect(uploadPortfolioPackage).toHaveBeenCalledTimes(3);
-  });
-
   test('rechecks WebUSB identity and blocks a changed device without caching it', async () => {
     const {
       getDeviceState,

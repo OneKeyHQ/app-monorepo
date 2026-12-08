@@ -19,9 +19,6 @@ describe('ConnectionFlowTrezorUtils', () => {
     expect(
       getTrezorSearchTransportType(EHardwareTransportType.WEBUSB),
     ).toBeUndefined();
-    expect(
-      getTrezorSearchTransportType(EHardwareTransportType.Bridge),
-    ).toBeUndefined();
     expect(getTrezorSearchTransportType(undefined)).toBeUndefined();
   });
 

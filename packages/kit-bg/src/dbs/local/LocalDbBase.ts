@@ -9629,8 +9629,6 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     if (transportType) {
       switch (transportType) {
         case EHardwareTransportType.WEBUSB:
-        case EHardwareTransportType.Bridge:
-          // Bridge and WEBUSB are both USB-based connections
           if (hasPersistentUsbConnectId) {
             usbConnectId = connectId ?? undefined;
             if (!usesTransportLocatorConnectId) {

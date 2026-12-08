@@ -42,10 +42,6 @@ module.exports = {
     'x64ArchFiles': '*',
     'extraResources': [
       {
-        'from': 'app/build/static/bin/bridge/mac-${arch}',
-        'to': 'bin/bridge',
-      },
-      {
         'from': 'resources/icons/Assets.car',
         'to': 'Assets.car',
       },
@@ -81,12 +77,6 @@ module.exports = {
   },
   'win': {
     'files': [...baseFiles, ...winExcludePrebuilds],
-    'extraResources': [
-      {
-        'from': 'app/build/static/bin/bridge/win-${arch}',
-        'to': 'bin/bridge',
-      },
-    ],
     'extraFiles': [
       ...DLLs,
       {
@@ -102,10 +92,6 @@ module.exports = {
   'linux': {
     'files': [...baseFiles, ...linuxExcludePrebuilds],
     'extraResources': [
-      {
-        'from': 'app/build/static/bin/bridge/linux-${arch}',
-        'to': 'bin/bridge',
-      },
       {
         'from': 'app/build/static/udev/99-onekey.rules',
         'to': 'static/udev/99-onekey.rules',

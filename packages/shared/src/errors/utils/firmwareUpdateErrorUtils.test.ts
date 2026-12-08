@@ -184,7 +184,6 @@ describe('firmwareUpdateErrorUtils', () => {
     ],
     [HardwareErrorCode.UseDesktopToUpdateFirmware, 'requires_desktop'],
     [HardwareErrorCode.DeviceCheckDeviceIdError, 'device_mismatch'],
-    [ECustomOneKeyHardwareError.NeedOneKeyBridgeUpgrade, 'requires_bridge'],
     [HardwareErrorCode.FirmwareUpdateLimitOneDevice, 'device_limit'],
     [HardwareErrorCode.BleForceCleanRunPromise, 'ble_interrupted'],
   ] as const)(

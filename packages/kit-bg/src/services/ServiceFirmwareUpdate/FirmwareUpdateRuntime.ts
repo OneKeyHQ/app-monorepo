@@ -15,11 +15,8 @@ export {
 } from './FirmwarePreparedExecution';
 export {
   cancelFirmwareArtifactPreparations,
-  getBridgeFirmwareV3BinaryParams,
-  getBridgeFirmwareV4BinaryParams,
   isExternalFirmwareCapabilityReady,
   isFirmwareArtifactCapabilityReady,
-  prepareBridgeFirmwareBinaries,
   prepareFirmwareArtifacts,
   resolveFirmwarePlanArtifact,
 } from './FirmwareArtifactPreflight';

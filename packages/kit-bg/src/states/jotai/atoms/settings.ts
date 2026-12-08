@@ -20,10 +20,7 @@ function getDefaultHardwareTransportType(): EHardwareTransportType {
   if (platformEnv.isNative) {
     return EHardwareTransportType.BLE;
   }
-  if (platformEnv.isSupportWebUSB) {
-    return EHardwareTransportType.WEBUSB;
-  }
-  return EHardwareTransportType.Bridge;
+  return EHardwareTransportType.WEBUSB;
 }
 
 export type ISettingsPersistAtom = {

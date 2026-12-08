@@ -43,7 +43,7 @@ export function getHardwareCommunicationTypeString(
 // Helper function to map user-selected channel to forced transport type
 export async function getForceTransportType(
   channel: EConnectDeviceChannel,
-  options?: { connectProtocol?: HardwareConnectProtocol },
+  _options?: { connectProtocol?: HardwareConnectProtocol },
 ): Promise<EHardwareTransportType | undefined> {
   switch (channel) {
     case EConnectDeviceChannel.bluetooth:
@@ -54,11 +54,7 @@ export async function getForceTransportType(
       // For usbOrBle, constrain based on platform
       if (platformEnv.isNative) return EHardwareTransportType.BLE;
       if (platformEnv.isDesktop) {
-        const dev = await backgroundApiProxy.serviceDevSetting.getDevSetting();
-        return deviceUtils.getDesktopUsbTransportType({
-          usbCommunicationMode: dev?.settings?.usbCommunicationMode,
-          connectProtocol: options?.connectProtocol,
-        });
+        return EHardwareTransportType.WEBUSB;
       }
       // For web/extension, use system setting transport type
       const currentTransportType =
@@ -73,15 +69,11 @@ export async function getForceTransportType(
   }
 }
 
-export async function getDesktopForceUSBTransportType(options?: {
+export async function getDesktopForceUSBTransportType(_options?: {
   connectProtocol?: HardwareConnectProtocol;
 }): Promise<EHardwareTransportType | null> {
   if (platformEnv.isDesktop) {
-    const dev = await backgroundApiProxy.serviceDevSetting.getDevSetting();
-    return deviceUtils.getDesktopUsbTransportType({
-      usbCommunicationMode: dev?.settings?.usbCommunicationMode,
-      connectProtocol: options?.connectProtocol,
-    });
+    return EHardwareTransportType.WEBUSB;
   }
   return null;
 }

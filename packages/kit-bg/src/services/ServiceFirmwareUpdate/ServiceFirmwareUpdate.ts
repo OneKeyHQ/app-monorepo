@@ -15,16 +15,12 @@ import {
 } from '@onekeyhq/shared/src/background/backgroundDecorators';
 import { makeTimeoutPromise } from '@onekeyhq/shared/src/background/backgroundUtils';
 import {
-  BridgeTimeoutError,
   FirmwareUpdateBatteryTooLow,
   FirmwareUpdateExit,
   FirmwareUpdateRequiresUsbTransport,
   FirmwareUpdateTasksClear,
   FirmwareUpdateUnsupportedDevice,
-  InitIframeLoadFail,
-  InitIframeTimeout,
   NeedFirmwareUpgradeFromWeb,
-  NeedOneKeyBridgeUpgrade,
   OneKeyLocalError,
   UseDesktopToUpdateFirmware,
 } from '@onekeyhq/shared/src/errors';
@@ -74,7 +70,6 @@ import type {
   IFirmwareUpdateDetectStatusSnapshot,
   IFirmwareUpdateInfo,
   IFirmwareUpdateV3VersionParams,
-  IHardwareBridgeReleasePayload,
   IOneKeyDeviceFeatures,
   IPro2FirmwareUpdateTarget,
   IProtocolV2FirmwareVersionInfo,
@@ -1159,25 +1154,10 @@ class ServiceFirmwareUpdate extends ServiceBase {
       forceUpdate: forceUpdateTargetsForDevice.includes('firmware'),
     });
 
-    let ble;
     let bootloader;
-    let bridge;
-    if (firmware?.hasUpgrade && firmware.toVersion) {
-      bridge = releaseInfo.bridge as unknown as IHardwareBridgeReleasePayload;
-
-      const mockShouldUpdateBridge =
-        await this.backgroundApi.serviceDevSetting.getFirmwareUpdateDevSettings(
-          'shouldUpdateBridge',
-        );
-      if (bridge && mockShouldUpdateBridge === true) {
-        // TODO mock bridge?.shouldUpdate
-        bridge.shouldUpdate = true;
-      }
-    }
     const shouldCheckProtocolV2Bootloader =
       isProtocolV2ProductType(deviceType) && Boolean(releaseInfo.bootloader);
     if (
-      !bridge?.shouldUpdate &&
       releaseInfo.bootloader &&
       (shouldCheckProtocolV2Bootloader ||
         (firmware?.toVersion &&
@@ -1197,19 +1177,17 @@ class ServiceFirmwareUpdate extends ServiceBase {
       });
     }
 
-    if (!bridge?.shouldUpdate) {
-      ble = await this.checkBLEFirmwareRelease({
-        connectId: updatingConnectId,
-        features,
-        bleReleasePayload:
-          releaseInfo.ble as unknown as IBleFirmwareReleasePayload,
-        forceUpdate:
-          forceUpdateTargetsForDevice.includes('ble') ||
-          pro2ForceTargets?.includes('coprocessor'),
-        currentVersion: releaseInfo.currentVersions?.ble,
-        saveUpdateInfo: !shouldResolveDetectStatus,
-      });
-    }
+    const ble = await this.checkBLEFirmwareRelease({
+      connectId: updatingConnectId,
+      features,
+      bleReleasePayload:
+        releaseInfo.ble as unknown as IBleFirmwareReleasePayload,
+      forceUpdate:
+        forceUpdateTargetsForDevice.includes('ble') ||
+        pro2ForceTargets?.includes('coprocessor'),
+      currentVersion: releaseInfo.currentVersions?.ble,
+      saveUpdateInfo: !shouldResolveDetectStatus,
+    });
 
     let hasUpgrade =
       firmware?.hasUpgrade || ble?.hasUpgrade || bootloader?.hasUpgrade;
@@ -1389,7 +1367,6 @@ class ServiceFirmwareUpdate extends ServiceBase {
         firmware,
         ble,
         bootloader,
-        bridge,
       },
       totalPhase: totalPhase.filter(Boolean),
       pro2TargetsToUpdate,
@@ -1476,7 +1453,6 @@ class ServiceFirmwareUpdate extends ServiceBase {
       hardwareTransportType: resolvedTransportType,
       forceFirmwareManifestRefresh,
     });
-    const checkBridgeRelease = await this._hasUseBridge();
     let currentConnectId = connectId;
     if (!skipChangeTransportType) {
       const currentTransportType =
@@ -1487,7 +1463,7 @@ class ServiceFirmwareUpdate extends ServiceBase {
       });
     }
     const checkReleaseParams = {
-      checkBridgeRelease,
+      checkBridgeRelease: false,
       firmwareType,
       platform: platformEnv.symbol ?? 'web',
       retryCount,
@@ -1969,18 +1945,10 @@ class ServiceFirmwareUpdate extends ServiceBase {
     const hardwareSDK = await this.getSDKInstance({
       connectId: undefined,
     });
-    const transactionId =
-      executionArtifacts?.preparedArtifacts?.transactionId ??
-      executionArtifacts?.bridgeBinaries?.transactionId;
-    const executor =
-      executionArtifacts?.preparedArtifacts?.plan.executor ??
-      executionArtifacts?.bridgeBinaries?.executor;
-    let inputMode: IFirmwareUpdateTraceInputMode = 'sdk-managed';
-    if (executionArtifacts?.preparedArtifacts) {
-      inputMode = 'artifact-reader';
-    } else if (executionArtifacts?.bridgeBinaries) {
-      inputMode = 'bridge-binary';
-    }
+    const transactionId = executionArtifacts?.preparedArtifacts?.transactionId;
+    const executor = executionArtifacts?.preparedArtifacts?.plan.executor;
+    const inputMode: IFirmwareUpdateTraceInputMode =
+      executionArtifacts?.preparedArtifacts ? 'artifact-reader' : 'sdk-managed';
     const listener = (data: any) => {
       serviceHardwareUtils.hardwareLog('autoUpdateFirmware', data);
       const tipMessage =
@@ -2257,50 +2225,6 @@ class ServiceFirmwareUpdate extends ServiceBase {
       // TODO handleErrors UpdatingModal
       return result;
     }, executionArtifacts);
-  }
-
-  @backgroundMethod()
-  async checkBridgeStatus(): Promise<{ status: boolean; timeout?: boolean }> {
-    if (!(await this._hasUseBridge())) {
-      return Promise.resolve({ status: true });
-    }
-
-    const hardwareSDK = await this.getSDKInstance({
-      connectId: undefined,
-    });
-
-    try {
-      const bridgeStatus = await convertDeviceResponse(() =>
-        hardwareSDK?.checkBridgeStatus(),
-      );
-      return { status: bridgeStatus };
-    } catch (error) {
-      if (
-        error instanceof InitIframeLoadFail ||
-        error instanceof InitIframeTimeout
-      ) {
-        return Promise.resolve({ status: true });
-      }
-      /**
-       * Sometimes we need to capture the Bridge timeout error
-       * it does not mean that the user does not have bridge installed
-       */
-      if (error instanceof BridgeTimeoutError) {
-        return Promise.resolve({ status: true, timeout: true });
-      }
-
-      return Promise.resolve({ status: false });
-    }
-  }
-
-  async _hasUseBridge() {
-    const hardwareTransportType = await this.getActiveTransportType();
-    if (hardwareTransportType === EHardwareTransportType.WEBUSB) {
-      return false;
-    }
-    return (
-      platformEnv.isDesktop || platformEnv.isWeb || platformEnv.isExtension
-    );
   }
 
   updateTasks: Record<number | string, IUpdateFirmwareTask> = {};
@@ -2637,7 +2561,6 @@ class ServiceFirmwareUpdate extends ServiceBase {
             // go to https://firmware.onekey.so/
             await this.validateMinVersionAllowed(params);
             await this.validateDeviceBattery(params);
-            await this.validateShouldUpdateBridge(params);
 
             await this.setFirmwareArtifactDownloadState(true);
             await (
@@ -3019,7 +2942,6 @@ class ServiceFirmwareUpdate extends ServiceBase {
                 // go to https://firmware.onekey.so/
                 await this.validateMinVersionAllowed(params);
                 await this.validateDeviceBattery(params);
-                await this.validateShouldUpdateBridge(params);
 
                 await this.setFirmwareArtifactDownloadState(true);
                 try {
@@ -3800,12 +3722,6 @@ class ServiceFirmwareUpdate extends ServiceBase {
     }
   }
 
-  async validateShouldUpdateBridge(params: IUpdateFirmwareWorkflowParams) {
-    if (params?.releaseResult?.updateInfos?.bridge?.shouldUpdate) {
-      throw new NeedOneKeyBridgeUpgrade();
-    }
-  }
-
   async validateMinVersionAllowed(params: IUpdateFirmwareWorkflowParams) {
     const minVersionMap = FIRMWARE_UPDATE_MIN_VERSION_ALLOWED;
 
@@ -3891,10 +3807,7 @@ class ServiceFirmwareUpdate extends ServiceBase {
     if (!platformEnv.isDesktop) return;
 
     const hardwareTransportType = await this.getActiveTransportType();
-    if (
-      hardwareTransportType !== EHardwareTransportType.WEBUSB &&
-      hardwareTransportType !== EHardwareTransportType.Bridge
-    ) {
+    if (hardwareTransportType !== EHardwareTransportType.WEBUSB) {
       throw new FirmwareUpdateRequiresUsbTransport();
     }
     const { releaseResult } = params;
