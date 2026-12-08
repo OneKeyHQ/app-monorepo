@@ -422,19 +422,23 @@ export class SimpleDbEntitySwapHistory extends SimpleDbEntityBase<ISwapTxHistory
     sourceTxId?: string,
   ): Promise<ISwapTxHistory | undefined> {
     let updatedItem: ISwapTxHistory | undefined;
-    const result = await this.setRawDataTransaction({
-      build: (currentData) => {
-        const update = this.buildHistoryUpdate(
-          currentData,
-          item,
-          sourceTxId,
-          feeUpdate,
-        );
-        updatedItem = update.updatedItem;
-        return updatedItem ? { data: update.data } : undefined;
-      },
-      shouldCommit,
-    });
+    // Each web tab runs its own background: without the cross-tab lock this
+    // read-modify-write can overwrite another tab's source failure.
+    const result = await withWebEntityLock(this.entityKey, () =>
+      this.setRawDataTransaction({
+        build: (currentData) => {
+          const update = this.buildHistoryUpdate(
+            currentData,
+            item,
+            sourceTxId,
+            feeUpdate,
+          );
+          updatedItem = update.updatedItem;
+          return updatedItem ? { data: update.data } : undefined;
+        },
+        shouldCommit,
+      }),
+    );
     return result.committed ? updatedItem : undefined;
   }
 

@@ -363,8 +363,12 @@ class ServiceDappSide extends ServiceBase {
         errorInfo.name === 'UserRejectedRequestError' &&
         errorInfo.details
       ) {
-        // convert viem Error to plainError
-        throw new OneKeyLocalError(errorInfo.details);
+        // convert viem Error to plainError; keep the code so callers can tell a
+        // user rejection from an uncertain send failure
+        throw new OneKeyLocalError({
+          message: errorInfo.details,
+          code: errorInfo.code,
+        });
       }
       throw error;
     }

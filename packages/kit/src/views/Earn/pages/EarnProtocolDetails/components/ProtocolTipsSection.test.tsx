@@ -7,8 +7,6 @@ import type { IStakeEarnDetail } from '@onekeyhq/shared/types/staking';
 
 import { ProtocolTipsSection } from './ProtocolTipsSection';
 
-const mockDialogShow = jest.fn();
-
 jest.mock('@onekeyhq/components', () => {
   const Box = ({
     children,
@@ -51,18 +49,10 @@ jest.mock('@onekeyhq/components', () => {
       </div>
     );
   return {
-    Dialog: {
-      show: (...args: unknown[]) => {
-        mockDialogShow(...args);
-      },
-    },
-    Divider: () => null,
     Icon: () => null,
     SizableText: Box,
     XStack: Box,
     YStack: Box,
-    useMedia: () => ({ md: false }),
-    useDialogInstance: () => ({ close: jest.fn() }),
   };
 });
 jest.mock('react-intl', () => ({
@@ -77,7 +67,7 @@ jest.mock('@onekeyhq/kit/src/components/Token/tokenSize', () => ({
 jest.mock('../../../components/desktopHome/useEarnDesktopSurfaces', () => ({}));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isDesktop: true, isRuntimeBrowser: true },
+  default: { isNative: false, isRuntimeBrowser: true },
 }));
 jest.mock(
   '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText',
@@ -112,12 +102,13 @@ const tips: IStakeEarnDetail['protocolTips'] = {
 };
 
 beforeEach(() => {
-  platformEnv.isDesktop = true;
-  mockDialogShow.mockClear();
+  platformEnv.isNative = false;
+  platformEnv.isRuntimeBrowser = true;
 });
 
-it('expands and collapses the full desktop tips in place with a keyboard', () => {
-  render(<ProtocolTipsSection filled protocolTips={tips} />);
+it('expands and collapses the full tips in place with a keyboard on web', () => {
+  render(<ProtocolTipsSection protocolTips={tips} />);
+  expect(screen.queryByTestId('earn-protocol-tips-view-all')).toBeNull();
   const toggle = screen.getByTestId('earn-protocol-tips-expand');
   const contentId = toggle.getAttribute('aria-controls');
   expect(contentId).toBeTruthy();
@@ -141,13 +132,10 @@ it('expands and collapses the full desktop tips in place with a keyboard', () =>
   expect(toggle.getAttribute('aria-expanded')).toBe('false');
   expect(document.getElementById(contentId ?? '')).toBe(content);
   expect(screen.queryByText('First')).toBeNull();
-  expect(mockDialogShow).not.toHaveBeenCalled();
 });
 
 it('allows a single truncated tip to be expanded', () => {
-  render(
-    <ProtocolTipsSection filled protocolTips={{ tips: [tips.tips[0]] }} />,
-  );
+  render(<ProtocolTipsSection protocolTips={{ tips: [tips.tips[0]] }} />);
   expect(screen.getByText('First detail').getAttribute('data-lines')).toBe('2');
   fireEvent.click(screen.getByTestId('earn-protocol-tips-expand'));
   expect(
@@ -155,11 +143,11 @@ it('allows a single truncated tip to be expanded', () => {
   ).toBeNull();
 });
 
-it('uses a separate content target for each desktop tips section', () => {
+it('uses a separate content target for each tips section', () => {
   render(
     <>
-      <ProtocolTipsSection filled protocolTips={tips} />
-      <ProtocolTipsSection filled protocolTips={tips} />
+      <ProtocolTipsSection protocolTips={tips} />
+      <ProtocolTipsSection protocolTips={tips} />
     </>,
   );
   const controls = screen
@@ -174,24 +162,20 @@ it('uses a separate content target for each desktop tips section', () => {
 });
 
 it('starts collapsed when the content changes and does not revive an old expansion', () => {
-  const { rerender } = render(
-    <ProtocolTipsSection filled protocolTips={tips} />,
-  );
+  const { rerender } = render(<ProtocolTipsSection protocolTips={tips} />);
   fireEvent.click(screen.getByTestId('earn-protocol-tips-expand'));
   expect(
     screen
       .getByTestId('earn-protocol-tips-expand')
       .getAttribute('aria-expanded'),
   ).toBe('true');
-  rerender(
-    <ProtocolTipsSection filled protocolTips={{ tips: [tips.tips[0]] }} />,
-  );
+  rerender(<ProtocolTipsSection protocolTips={{ tips: [tips.tips[0]] }} />);
   expect(
     screen
       .getByTestId('earn-protocol-tips-expand')
       .getAttribute('aria-expanded'),
   ).toBe('false');
-  rerender(<ProtocolTipsSection filled protocolTips={tips} />);
+  rerender(<ProtocolTipsSection protocolTips={tips} />);
   expect(
     screen
       .getByTestId('earn-protocol-tips-expand')
@@ -199,10 +183,27 @@ it('starts collapsed when the content changes and does not revive an old expansi
   ).toBe('false');
 });
 
-it('keeps the existing non-desktop dialog behavior', () => {
-  platformEnv.isDesktop = false;
-  render(<ProtocolTipsSection filled protocolTips={tips} />);
-  expect(screen.queryByTestId('earn-protocol-tips-expand')).toBeNull();
-  fireEvent.click(screen.getByTestId('earn-protocol-tips-view-all'));
-  expect(mockDialogShow).toHaveBeenCalledTimes(1);
+// VAULT-02 / GLOBAL-11: the phone (P201) folds and unfolds in place too; the
+// View all dialog is gone
+it('expands and collapses in place on native, with no View all', () => {
+  platformEnv.isNative = true;
+  platformEnv.isRuntimeBrowser = false;
+  render(<ProtocolTipsSection protocolTips={tips} />);
+  expect(screen.queryByTestId('earn-protocol-tips-view-all')).toBeNull();
+  expect(screen.queryByText('tray_view_all')).toBeNull();
+  const toggle = screen.getByTestId('earn-protocol-tips-expand');
+  expect(screen.getByText('global.expand')).toBeTruthy();
+  expect(screen.queryByText('First')).toBeNull();
+  // The web-only parts stay off native
+  expect(toggle.getAttribute('aria-expanded')).toBeNull();
+  expect(toggle.getAttribute('aria-controls')).toBeNull();
+  fireEvent.click(toggle);
+  expect(screen.getByText('First detail')).toBeTruthy();
+  expect(screen.getByText('global.collapse')).toBeTruthy();
+  expect(
+    screen.getByText('First detail').getAttribute('data-lines'),
+  ).toBeNull();
+  fireEvent.click(toggle);
+  expect(screen.queryByText('First')).toBeNull();
+  expect(screen.getByText('global.expand')).toBeTruthy();
 });

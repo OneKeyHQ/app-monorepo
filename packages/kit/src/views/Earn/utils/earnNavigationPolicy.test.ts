@@ -16,6 +16,8 @@ describe('earnNavigationPolicy', () => {
   it.each([
     [ETabEarnRoutes.EarnProtocols, ETabEarnRoutes.EarnProtocolDetails],
     [ETabEarnRoutes.EarnPositions, ETabEarnRoutes.EarnProtocolDetails],
+    // A lending row in My portfolio opens the reserve page; back returns there
+    [ETabEarnRoutes.EarnPositions, ETabEarnRoutes.BorrowReserveDetails],
     [ETabEarnRoutes.BorrowHome, ETabEarnRoutes.BorrowReserveDetails],
   ])('preserves the valid %s -> %s parent-child chain', (current, target) => {
     expect(

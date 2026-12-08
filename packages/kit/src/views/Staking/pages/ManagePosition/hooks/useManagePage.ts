@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
@@ -6,11 +6,14 @@ import { useIntl } from 'react-intl';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useCurrency } from '@onekeyhq/kit/src/components/Currency';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import { isEarnOwnerGuardedAccount } from '@onekeyhq/kit/src/views/Earn/hooks/earnOwnerGuard';
+import { isEarnDesktopDesignPlatform } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import {
   buildManagePageFirstFrameKey,
+  readFirstFrame,
   warmFirstFrame,
 } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnFirstFrameCache';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { getEarnProtocol } from '@onekeyhq/kit/src/views/Earn/protocols';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
@@ -48,6 +51,20 @@ const alwaysCurrent = () => true;
 const alwaysVerified = async () => true;
 const noRetry = async () => false;
 
+type IStakingService = typeof backgroundApiProxy.serviceStaking;
+
+// A position's window as a hover on it warmed it: the form opens on it and
+// reads again at once (WD-19)
+type IManagePageFirstFrame = {
+  earnAccount: NonNullable<
+    Awaited<ReturnType<IStakingService['getEarnAccount']>>
+  >;
+  managePageData: Awaited<ReturnType<IStakingService['getManagePage']>>;
+  protocolList: Awaited<ReturnType<IStakingService['getProtocolList']>>;
+  requestKey: string;
+  depositsEnabled?: boolean;
+};
+
 type IWarmManagePageParams = {
   accountId: string;
   indexedAccountId: string | undefined;
@@ -61,10 +78,7 @@ type IWarmManagePageParams = {
 };
 
 export function warmManagePageData(params: IWarmManagePageParams) {
-  if (
-    platformEnv.isDesktop &&
-    accountUtils.isExternalAccount({ accountId: params.accountId })
-  ) {
+  if (isEarnOwnerGuardedAccount(params.accountId)) {
     return Promise.resolve(undefined);
   }
   const type = params.type ?? EManagePositionType.Staking;
@@ -94,7 +108,7 @@ export function warmManagePageData(params: IWarmManagePageParams) {
     const needsVerifiedProtocol = earnUtils.shouldSendEarnProtocolVault({
       providerName: provider,
     });
-    const [managePageData, protocolList] = await Promise.all([
+    const [managePageData, protocolList, stakingConfig] = await Promise.all([
       backgroundApiProxy.serviceStaking.getManagePage({
         accountId: earnAccount.accountId,
         networkId,
@@ -114,6 +128,11 @@ export function warmManagePageData(params: IWarmManagePageParams) {
         includeWithdrawOnly: true,
         skipStakingConfigFilter: needsVerifiedProtocol,
       }),
+      needsVerifiedProtocol
+        ? backgroundApiProxy.serviceStaking
+            .getStakingConfigs({ networkId, provider, symbol })
+            .catch(() => null)
+        : undefined,
     ]);
     if (
       needsVerifiedProtocol &&
@@ -125,7 +144,14 @@ export function warmManagePageData(params: IWarmManagePageParams) {
       })
     )
       return undefined;
-    return { earnAccount, managePageData, protocolList, requestKey };
+    const firstFrame: IManagePageFirstFrame = {
+      earnAccount,
+      managePageData,
+      protocolList,
+      requestKey,
+      depositsEnabled: stakingConfig?.enabled === true,
+    };
+    return firstFrame;
   }).catch(() => undefined);
 }
 
@@ -181,9 +207,7 @@ export const useManagePage = ({
     marketAddress,
   });
   const isExternal = Boolean(
-    externalOwner &&
-    platformEnv.isDesktop &&
-    accountUtils.isExternalAccount({ accountId }),
+    externalOwner && accountUtils.isExternalAccount({ accountId }),
   );
   const ownerCurrent = isExternal ? externalOwner?.isCurrent : alwaysCurrent;
   const verifyOwner = isExternal
@@ -200,6 +224,32 @@ export const useManagePage = ({
   const needsVerifiedProtocol =
     type === EManagePositionType.Staking &&
     earnUtils.shouldSendEarnProtocolVault({ providerName: provider });
+  // Read once, as the window opens. A provider whose withdrawal approval
+  // comes from its details, and an owner-checked external wallet, wait for
+  // their own read.
+  const [firstFrame] = useState(() =>
+    !isExternal &&
+    type === EManagePositionType.Staking &&
+    getEarnProtocol(provider).getWithdrawApprovalSource() !== 'detail'
+      ? readFirstFrame<IManagePageFirstFrame>(
+          buildManagePageFirstFrameKey(baseRequestKey),
+        )
+      : undefined,
+  );
+  const initResult = useMemo(() => {
+    if (!firstFrame?.protocolList || firstFrame.requestKey !== requestKey) {
+      return undefined;
+    }
+    return {
+      managePageData: firstFrame.managePageData,
+      protocolList: firstFrame.protocolList,
+      earnAccount: firstFrame.earnAccount,
+      requestKey: firstFrame.requestKey,
+      depositsEnabled: firstFrame.depositsEnabled === true,
+      withdrawApprove: firstFrame.managePageData.withdrawApprove,
+      withdrawApprovalUnavailable: false,
+    };
+  }, [firstFrame, requestKey]);
 
   const {
     result,
@@ -385,7 +435,12 @@ export const useManagePage = ({
       ownerCurrent,
       verifyOwner,
     ],
-    { watchLoading: true, revalidateOnFocus, undefinedResultIfReRun },
+    {
+      watchLoading: true,
+      revalidateOnFocus,
+      undefinedResultIfReRun,
+      initResult,
+    },
   );
 
   const isCurrentResult =
@@ -493,7 +548,7 @@ export const useManagePage = ({
       networkId,
       provider,
       vault: resolvedProtocolVault,
-      accountId: platformEnv.isDesktop
+      accountId: isEarnDesktopDesignPlatform()
         ? (earnAccount?.accountId ?? accountId)
         : accountId,
     };
@@ -596,11 +651,12 @@ export const useManagePage = ({
     if (!managePageData) {
       return false;
     }
+    // Withdraw-only closes deposits for every provider (Babylon too), not
+    // only a vault's; the server's own action flag may lag (G2.4)
     if (
-      needsVerifiedProtocol &&
-      (!depositsEnabled ||
-        matchingProtocol?.provider.group ===
-          EStakeProtocolGroupEnum.WithdrawOnly)
+      matchingProtocol?.provider.group ===
+        EStakeProtocolGroupEnum.WithdrawOnly ||
+      (needsVerifiedProtocol && !depositsEnabled)
     ) {
       return true;
     }

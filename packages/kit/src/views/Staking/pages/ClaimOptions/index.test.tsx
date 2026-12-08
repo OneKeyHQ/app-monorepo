@@ -4,6 +4,8 @@ import ClaimOptions from '.';
 
 import { fireEvent, render, waitFor } from '@testing-library/react';
 
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+
 const mockClaim = jest.fn<Promise<void>, [unknown]>();
 const mockAddTracking = jest.fn<Promise<void>, [unknown]>();
 const mockRecord = jest.fn<Promise<void>, [unknown]>();
@@ -85,6 +87,15 @@ jest.mock('../../components/PageFrame', () => ({
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: { staking: { page: { unstaking: jest.fn() } } },
 }));
+let mockIsEarnDesktopDesign = false;
+// The jest components stub has no layout hooks: the page reads the phone
+// design unless a test says otherwise
+jest.mock('@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout', () => ({
+  ...jest.requireActual<
+    typeof import('@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout')
+  >('@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout'),
+  useIsEarnDesktopDesign: () => mockIsEarnDesktopDesign,
+}));
 
 test('forwards the claim approval and server conversion metadata', async () => {
   mockClaim.mockReset().mockResolvedValue();
@@ -160,3 +171,23 @@ test('does not wait for the Babylon remote record after local tracking', async (
   ).resolves.toBeUndefined();
   expect(mockRecord).toHaveBeenCalledTimes(1);
 });
+
+test.each([
+  [false, 'P'],
+  [true, 'D'],
+] as const)(
+  'names the layout a claim succeeds in (desktop design %s)',
+  async (isEarnDesktopDesign, layout) => {
+    mockIsEarnDesktopDesign = isEarnDesktopDesign;
+    mockClaim.mockReset().mockResolvedValue();
+    const screen = render(<ClaimOptions />);
+    fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+    await waitFor(() => expect(mockClaim).toHaveBeenCalledTimes(1));
+    const params = mockClaim.mock.calls[0][0] as { onSuccess: () => void };
+    params.onSuccess();
+    expect(defaultLogger.staking.page.unstaking).toHaveBeenLastCalledWith(
+      expect.objectContaining({ layout }),
+    );
+    mockIsEarnDesktopDesign = false;
+  },
+);

@@ -81,6 +81,10 @@ export type IModalReceiveParamList = {
     walletId: string;
     indexedAccountId?: string;
     token?: IToken;
+    // What the opener needs received there, in display units and rounded up:
+    // the page names it until the user switches away (an Earn shortfall's
+    // Another wallet, D122/P458)
+    amount?: string;
     onDeriveTypeChange?: (deriveType: IAccountDeriveTypes) => void;
     disableSelector?: boolean;
     btcUsedAddress?: string;

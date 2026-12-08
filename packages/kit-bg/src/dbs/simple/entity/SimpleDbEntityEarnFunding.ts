@@ -7,12 +7,17 @@ import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { isEarnSwapRecovery } from '@onekeyhq/shared/src/utils/earnSwapRecovery';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
+import { EARN_FUNDING_MAX_REPLACEMENTS } from '@onekeyhq/shared/types/earn/funding';
 import type {
   IEarnDestinationRecovery,
   IEarnFundingChange,
+  IEarnFundingOrder,
   IEarnFundingReceipt,
+  IEarnFundingReplaceTx,
+  IEarnFundingReplacement,
   IEarnFundingState,
 } from '@onekeyhq/shared/types/earn/funding';
+import { EEarnLabels } from '@onekeyhq/shared/types/staking';
 
 import { withWebEntityLock } from '../base/SimpleDbEntityBase';
 import { SimpleDbEntityEarnStorage } from '../base/SimpleDbEntityEarnStorage';
@@ -39,7 +44,9 @@ type IFundingUpdate =
       source?: IEarnFundingReceipt;
       recovery: IEarnDestinationRecovery;
       txId: string;
-    };
+    }
+  | { type: 'abandon'; attemptId: string }
+  | { type: 'nonce'; txId: string; nonce: number };
 
 function isValidAmount(amount: unknown, allowZero = false): amount is string {
   return (
@@ -67,6 +74,53 @@ function isValidReceipt(receipt: unknown): receipt is IEarnFundingReceipt {
   );
 }
 
+const MAX_ORDER_TAGS = 16;
+
+function isValidNonce(nonce: unknown): nonce is number {
+  return typeof nonce === 'number' && Number.isSafeInteger(nonce) && nonce >= 0;
+}
+
+function isValidReplacement(value: unknown): value is IEarnFundingReplacement {
+  return Boolean(
+    value &&
+    typeof value === 'object' &&
+    'txId' in value &&
+    isValidId(value.txId) &&
+    (!('cancel' in value) ||
+      value.cancel === undefined ||
+      value.cancel === true),
+  );
+}
+
+function isValidFundingOrder(value: unknown): value is IEarnFundingOrder {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    !('orderId' in value) ||
+    !isValidId(value.orderId)
+  )
+    return false;
+  if (
+    'label' in value &&
+    value.label !== undefined &&
+    !Object.values<unknown>(EEarnLabels).includes(value.label)
+  )
+    return false;
+  if (
+    'protocol' in value &&
+    value.protocol !== undefined &&
+    !isValidId(value.protocol)
+  )
+    return false;
+  return (
+    !('tags' in value) ||
+    value.tags === undefined ||
+    (Array.isArray(value.tags) &&
+      value.tags.length <= MAX_ORDER_TAGS &&
+      value.tags.every((tag: unknown) => isValidId(tag)))
+  );
+}
+
 function isValidDestinationRecovery(
   value: unknown,
 ): value is IEarnDestinationRecovery {
@@ -80,7 +134,10 @@ function isValidDestinationRecovery(
     'networkId' in value &&
     isValidId(value.networkId) &&
     'accountAddress' in value &&
-    isValidId(value.accountAddress),
+    isValidId(value.accountAddress) &&
+    (!('order' in value) ||
+      value.order === undefined ||
+      isValidFundingOrder(value.order)),
   );
 }
 
@@ -161,6 +218,20 @@ function isValidRecord(record: unknown): record is IFundingRecord {
       ('swapTxUuid' in state && state.swapTxUuid !== undefined))
   )
     return false;
+  if (
+    'replacements' in state &&
+    state.replacements !== undefined &&
+    (!Array.isArray(state.replacements) ||
+      state.replacements.length > EARN_FUNDING_MAX_REPLACEMENTS ||
+      !state.replacements.every(isValidReplacement))
+  )
+    return false;
+  if (
+    'nonce' in state &&
+    state.nonce !== undefined &&
+    !isValidNonce(state.nonce)
+  )
+    return false;
   if (!('status' in state)) return false;
   if (state.status === 'unknown') return true;
   if (!('txId' in state) || !isValidId(state.txId)) return false;
@@ -207,6 +278,55 @@ function pruneExpiredFailedFunding(records: IFundingRecords, now: number) {
     }
   });
   return changed;
+}
+
+// A submitted record whose transaction (or one of its replacements) was
+// replaced from History follows it to the new hash; a cancel stays a cancel
+// when it is sped up (PR-30)
+function applyReplacement(
+  record: IFundingRecord,
+  change: IEarnFundingReplaceTx,
+): IFundingRecord {
+  const { state } = record;
+  if (state.status !== 'submitted' || state.sourceTxFailed) return record;
+  const recordNetworkId =
+    state.swapRecovery?.sender.networkId ??
+    state.destinationRecovery?.networkId;
+  if (recordNetworkId && recordNetworkId !== change.networkId) return record;
+  const normalize = (value: string) =>
+    networkUtils.isEvmNetwork({ networkId: change.networkId })
+      ? value.toLowerCase()
+      : value;
+  const replacements = state.replacements ?? [];
+  const candidates: IEarnFundingReplacement[] = [
+    { txId: state.txId },
+    ...replacements,
+  ];
+  const replaced = candidates.find(
+    (item) => normalize(item.txId) === normalize(change.prevTxId),
+  );
+  if (
+    !replaced ||
+    candidates.some(
+      (item) => normalize(item.txId) === normalize(change.nextTxId),
+    ) ||
+    replacements.length >= EARN_FUNDING_MAX_REPLACEMENTS
+  )
+    return record;
+  const next: IEarnFundingReplacement =
+    change.cancel || replaced.cancel
+      ? { txId: change.nextTxId, cancel: true }
+      : { txId: change.nextTxId };
+  return {
+    ...record,
+    state: {
+      ...state,
+      replacements: [...replacements, next],
+      ...(state.nonce === undefined && isValidNonce(change.nonce)
+        ? { nonce: change.nonce }
+        : {}),
+    },
+  };
 }
 
 function getFundingState(record: IFundingRecord | undefined) {
@@ -382,28 +502,44 @@ function applyChange(
                 ...(swapRecovery ? { swapRecovery } : {}),
                 ...(swapTxUuid ? { swapTxUuid } : {}),
                 ...(destinationRecovery ? { destinationRecovery } : {}),
+                ...(isValidNonce(change.nonce) ? { nonce: change.nonce } : {}),
               },
             };
       }
-      return sameTxId(state.txId, change.txId)
-        ? current
-        : {
-            ...current,
-            state: {
-              status: 'unknown',
-              txIdConflict: true,
-              intentAmount,
-              positionBefore,
-              ...(swapRecovery ? { swapRecovery } : {}),
-              ...(swapTxUuid ? { swapTxUuid } : {}),
-              ...(destinationRecovery ? { destinationRecovery } : {}),
-            },
-          };
+      if (sameTxId(state.txId, change.txId))
+        return state.status === 'submitted' &&
+          state.nonce === undefined &&
+          isValidNonce(change.nonce)
+          ? { ...current, state: { ...state, nonce: change.nonce } }
+          : current;
+      return {
+        ...current,
+        state: {
+          status: 'unknown',
+          txIdConflict: true,
+          intentAmount,
+          positionBefore,
+          ...(swapRecovery ? { swapRecovery } : {}),
+          ...(swapTxUuid ? { swapTxUuid } : {}),
+          ...(destinationRecovery ? { destinationRecovery } : {}),
+        },
+      };
+    case 'nonce':
+      return state.status === 'submitted' &&
+        state.nonce === undefined &&
+        isValidNonce(change.nonce) &&
+        sameTxId(state.txId, change.txId)
+        ? { ...current, state: { ...state, nonce: change.nonce } }
+        : current;
     case 'settled':
       if (
         state.status !== 'submitted' ||
         state.sourceTxFailed ||
-        state.txId !== change.txId ||
+        // The original or a speed-up that ran; a cancel moves no funds
+        (!sameTxId(state.txId, change.txId) &&
+          !state.replacements?.some(
+            (item) => !item.cancel && sameTxId(item.txId, change.txId),
+          )) ||
         !isValidAmount(change.receivedAmount)
       )
         return current;
@@ -411,10 +547,12 @@ function applyChange(
         ...current,
         state: {
           status: 'funded',
-          txId: state.txId,
+          txId: change.txId,
           intentAmount,
           positionBefore,
           receivedAmount: change.receivedAmount,
+          // A recovered deposit's order is reported with the hash that ran
+          ...(destinationRecovery ? { destinationRecovery } : {}),
         },
       };
     case 'cancelled':
@@ -423,6 +561,15 @@ function applyChange(
         !state.txIdConflict &&
         !current.externalAcceptedTxId &&
         !current.externalAcceptanceConflict
+        ? undefined
+        : current;
+    case 'abandon':
+      // The user dismisses a send whose outcome can't be checked. The one
+      // transaction ID an external wallet reported can still be checked, so
+      // that record stays for a recheck
+      return attemptId === change.attemptId &&
+        state.status === 'unknown' &&
+        !isExternalAcceptanceCheckable(current)
         ? undefined
         : current;
     case 'clear':
@@ -443,6 +590,14 @@ function applyChange(
     default:
       throw new OneKeyLocalError('Invalid Earn funding change');
   }
+}
+
+function isExternalAcceptanceCheckable(record: IFundingRecord) {
+  return Boolean(
+    record.externalAcceptedTxId &&
+    !record.externalAcceptanceConflict &&
+    !(record.state.status === 'unknown' && record.state.txIdConflict),
+  );
 }
 
 function isReceiptClaimed(
@@ -502,6 +657,17 @@ export class SimpleDbEntityEarnFunding extends SimpleDbEntityEarnStorage<IFundin
     return getFundingState(readRecord(await this.getRawData(), scope));
   }
 
+  // What holds a group, read only: a claim that starts the group fails while
+  // any of these exists, so a window can show them before its press
+  async getGroupFunding(group: string) {
+    if (!isValidId(group, 2048)) return [];
+    const records = await this.getRawData();
+    return Object.entries(records ?? {}).flatMap(([scope, record]) => {
+      const funding = record.group === group ? getFundingState(record) : null;
+      return funding ? [{ scope, funding }] : [];
+    });
+  }
+
   async getDestinationRecoveryCandidate(scope: string) {
     const records = await this.getRawData();
     const record = readRecord(records, scope);
@@ -519,6 +685,62 @@ export class SimpleDbEntityEarnFunding extends SimpleDbEntityEarnStorage<IFundin
     )
       return undefined;
     return { attemptId: record.attemptId, source: record.source, recovery };
+  }
+
+  // The send a user may dismiss: an unknown one no recheck can settle
+  async getAbandonCandidate(scope: string) {
+    const record = readRecord(await this.getRawData(), scope);
+    if (
+      !record ||
+      applyChange(record, { type: 'abandon', attemptId: record.attemptId }) !==
+        undefined
+    )
+      return undefined;
+    return { attemptId: record.attemptId };
+  }
+
+  async abandonFunding(scope: string, attemptId: string) {
+    if (!isValidId(attemptId)) {
+      throw new OneKeyLocalError('Invalid Earn funding change');
+    }
+    return this.changeFundingInternal(scope, { type: 'abandon', attemptId });
+  }
+
+  // Returns the scopes whose records changed
+  async recordReplacement(change: IEarnFundingReplaceTx) {
+    if (platformEnv.isWeb && !globalThis.navigator?.locks) {
+      throw new OneKeyLocalError(
+        'Earn funding requires cross-tab storage locking',
+      );
+    }
+    if (
+      !isValidId(change.networkId) ||
+      !isValidId(change.prevTxId) ||
+      !isValidId(change.nextTxId) ||
+      (change.nonce !== undefined && !isValidNonce(change.nonce))
+    ) {
+      throw new OneKeyLocalError('Invalid Earn funding replacement');
+    }
+    const persist = async () => {
+      let changed: string[] = [];
+      const { committed } = await this.setRawDataTransaction({
+        shouldCommit: () => true,
+        build: (savedRecords) => {
+          changed = [];
+          const now = Date.now();
+          const records = { ...savedRecords };
+          Object.entries(records).forEach(([scope, record]) => {
+            const next = applyReplacement(record, change);
+            if (next === record) return;
+            records[scope] = { ...next, updatedAt: now };
+            changed.push(scope);
+          });
+          return changed.length ? { data: records } : undefined;
+        },
+      });
+      return committed ? changed : [];
+    };
+    return withWebEntityLock(this.entityKey, persist);
   }
 
   async recoverDestinationFunding(
@@ -697,6 +919,12 @@ export class SimpleDbEntityEarnFunding extends SimpleDbEntityEarnStorage<IFundin
       throw new OneKeyLocalError('Invalid Earn funding change');
     }
     return this.changeFundingInternal(scope, change);
+  }
+
+  // The nonce History holds for a submitted transaction whose record has
+  // none (PR-30)
+  async recordNonce(scope: string, txId: string, nonce: number) {
+    return this.changeFundingInternal(scope, { type: 'nonce', txId, nonce });
   }
 
   async recoverSwapFunding(

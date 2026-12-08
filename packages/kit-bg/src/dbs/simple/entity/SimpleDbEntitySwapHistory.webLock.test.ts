@@ -98,6 +98,50 @@ it('serializes history mutations across separate background instances', async ()
   ).toEqual(['first', 'second']);
 });
 
+it('keeps a source failure another Web instance marks during a guarded update', async () => {
+  const storage = createMemoryStorage(null);
+  const seed = new SimpleDbEntitySwapHistory();
+  Reflect.set(seed, 'appStorage', storage);
+  await seed.addSwapHistoryItem(history('tx'));
+  // This instance reads the pending history, then stalls before its write
+  const stall = Promise.withResolvers<void>();
+  const read = Promise.withResolvers<void>();
+  let stalls = true;
+  const first = new SimpleDbEntitySwapHistory();
+  Reflect.set(first, 'appStorage', {
+    ...storage,
+    getItem: async () => {
+      const value: unknown = await storage.getItem();
+      if (stalls) {
+        stalls = false;
+        read.resolve();
+        await stall.promise;
+      }
+      return value;
+    },
+  });
+  const second = new SimpleDbEntitySwapHistory();
+  Reflect.set(second, 'appStorage', storage);
+  const update = first.updateSwapHistoryItemIfCurrent(
+    { ...history('tx'), date: { created: 1, updated: 2 } },
+    () => true,
+  );
+  await read.promise;
+  const marked = second.markEarnSwapSourceFailed(history('tx'));
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, 0);
+  });
+  stall.resolve();
+  await Promise.all([update, marked]);
+  await expect(second.getSwapHistoryList()).resolves.toMatchObject([
+    {
+      txInfo: { txId: 'tx' },
+      status: ESwapTxHistoryStatus.FAILED,
+      sourceTxFailed: true,
+    },
+  ]);
+});
+
 it('reads accepted broadcast records written by another Web instance', async () => {
   const storage = createMemoryStorage(null);
   const first = new SimpleDbEntityBroadcastRecords();

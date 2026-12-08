@@ -52,8 +52,8 @@ const wrapper = ({ children }: { children: ReactNode }) => (
 
 it('shares a request, respects focus and visibility, and allows explicit retry while inactive', async () => {
   jest.useFakeTimers();
-  const wasDesktop = platformEnv.isDesktop;
-  platformEnv.isDesktop = true;
+  const wasNative = platformEnv.isNative;
+  platformEnv.isNative = false;
   try {
     const first = deferred<IBorrowMarketItem[]>();
     mockFetch.mockReturnValueOnce(first.promise).mockResolvedValue([market]);
@@ -117,7 +117,7 @@ it('shares a request, respects focus and visibility, and allows explicit retry w
     b.unmount();
     expect(mockVisibilityListeners.size).toBe(0);
   } finally {
-    platformEnv.isDesktop = wasDesktop;
+    platformEnv.isNative = wasNative;
     jest.useRealTimers();
   }
 });

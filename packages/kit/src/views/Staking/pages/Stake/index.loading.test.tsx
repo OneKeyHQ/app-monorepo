@@ -41,6 +41,8 @@ const mockPushModal = jest.fn<
 >();
 let mockRoute: { params: Record<string, unknown> };
 let mockFocused = true;
+const mockIsEarnDesktopDesign = false;
+let mockBlockedPermit: unknown;
 const mockRouteContext = createContext<typeof mockRoute | undefined>(undefined);
 
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
@@ -164,6 +166,36 @@ jest.mock('../../../Earn/EarnProviderMirror', () => ({
     children?: import('react').ReactNode;
   }) => children,
 }));
+// The jest components stub has no layout hooks: the page reads the phone
+// design unless a test says otherwise
+jest.mock('@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout', () => ({
+  ...jest.requireActual<
+    typeof import('@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout')
+  >('@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout'),
+  useIsEarnDesktopDesign: () => mockIsEarnDesktopDesign,
+}));
+// A permit deposit whose send ended unknown (T5), as its registry reports it
+jest.mock('../../earnDepositTask/permitStakeWorkflowRegistry', () => ({
+  ...jest.requireActual<
+    typeof import('../../earnDepositTask/permitStakeWorkflowRegistry')
+  >('../../earnDepositTask/permitStakeWorkflowRegistry'),
+  usePermitStakeWorkflowBlocked: () => mockBlockedPermit,
+}));
+jest.mock(
+  '@onekeyhq/kit/src/views/Earn/components/EarnFundingUnknownNotice',
+  () => ({
+    EarnFundingUnknownNotice: ({ testID }: { testID?: string }) => (
+      <div data-testid={testID} />
+    ),
+    useEarnUnknownSendRecovery: () => ({
+      recheck: jest.fn(),
+      isRechecking: false,
+      canDismiss: true,
+      dismiss: jest.fn(),
+      isDismissing: false,
+    }),
+  }),
+);
 jest.mock('../../hooks/useEtherFiStakeApproval', () => ({
   useEtherFiStakeApproval: (params: unknown) => mockStakeApproval(params),
 }));
@@ -281,6 +313,7 @@ beforeEach(() => {
   mockPop.mockReset();
   mockPushModal.mockReset();
   mockFocused = true;
+  mockBlockedPermit = undefined;
   mockRoute = {
     params: {
       accountId: 'account-1',
@@ -300,6 +333,22 @@ beforeEach(() => {
       },
     },
   };
+});
+
+it('holds the form while a permit deposit is unknown (STK-05)', async () => {
+  mockGetEarnAssetsList.mockResolvedValue({ assets: [item(weth), item(eth)] });
+  const view = render(<StakePage />);
+  await screen.findByTestId('stake-token');
+  expect(screen.queryByTestId('stake-permit-unknown')).toBeNull();
+  expect((screen.getByTestId('confirm') as HTMLButtonElement).disabled).toBe(
+    false,
+  );
+  mockBlockedPermit = { taskId: 'permit-task' };
+  view.rerender(<StakePage />);
+  expect(screen.getByTestId('stake-permit-unknown')).toBeTruthy();
+  expect((screen.getByTestId('confirm') as HTMLButtonElement).disabled).toBe(
+    true,
+  );
 });
 
 it('returns to the previous page only after an uncertain order is dismissed', async () => {

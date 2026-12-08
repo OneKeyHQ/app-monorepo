@@ -18,6 +18,7 @@ import { EEarnLabels } from '@onekeyhq/shared/types/staking';
 
 import { useAppRoute } from '../../../hooks/useAppRoute';
 import { ScopedEarnWindowReturn } from '../../Earn/components/ScopedEarnWindowReturn';
+import { useEarnPhonePhase } from '../../Earn/earnPhoneRollout';
 import { EarnProviderMirror } from '../../Earn/EarnProviderMirror';
 import { useHeaderHeightCacheKey } from '../../Earn/hooks/useHeaderHeightCacheKey';
 import { useNativeStackHeaderHeightEstimate } from '../../Earn/hooks/useNativeStackHeaderHeightEstimate';
@@ -31,6 +32,7 @@ import { buildBorrowMarketKey } from '../borrowMarketKey';
 import { BorrowTestIDs } from '../testIDs';
 
 import { BorrowHome } from './BorrowHome';
+import BorrowHomeRetired from './BorrowHomeRetired';
 
 const BORROW_PENDING_REFRESH_DELAY = timerUtils.getTimeDurationMs({
   seconds: 3,
@@ -155,6 +157,11 @@ function BorrowHomePageContent() {
 }
 
 export default function BorrowHomePage() {
+  // With the Loans phase on, the phone apps retire the page as the web did:
+  // loans start in the Loans tab and panel, and the page's old links land
+  // on that tab (PHONE-BUILD-PLAN Phase 5)
+  const isRetired = useEarnPhonePhase('loans');
+  if (isRetired) return <BorrowHomeRetired />;
   return (
     <AccountSelectorProviderMirror
       config={{

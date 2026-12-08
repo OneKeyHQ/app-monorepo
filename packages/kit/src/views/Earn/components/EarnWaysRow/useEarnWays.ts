@@ -1,0 +1,856 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
+import BigNumber from 'bignumber.js';
+import { useIntl } from 'react-intl';
+
+import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { blockIfWalletLocalSecretEnvelopeUnavailable } from '@onekeyhq/kit/src/components/LocalSecretEnvelopeRecovery/walletLocalSecretEnvelopeGuard';
+import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
+import { useBotWalletDeactivatedStatus } from '@onekeyhq/kit/src/hooks/useBotWalletDeactivatedStatus';
+import { usePrevious } from '@onekeyhq/kit/src/hooks/usePrevious';
+import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
+import { useUserWalletProfile } from '@onekeyhq/kit/src/hooks/useUserWalletProfile';
+import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
+import { openFiatCryptoWidget } from '@onekeyhq/kit/src/views/AssetDetails/pages/TokenDetails/ActionBuy';
+import {
+  getFundingTxKey,
+  matchesFundingIntent,
+  shouldDisarmFundingIntentOnFocus,
+  useEModeFundingTx,
+} from '@onekeyhq/kit/src/views/Borrow/pages/BorrowEModeNeedAction/useEModeFundingTx';
+import type { IEModeFundingIntent } from '@onekeyhq/kit/src/views/Borrow/pages/BorrowEModeNeedAction/useEModeFundingTx';
+import {
+  filterSwapHistoryPendingList,
+  useInAppNotificationAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms/InAppNotification';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import {
+  EModalReceiveRoutes,
+  EModalRoutes,
+  EModalSwapRoutes,
+} from '@onekeyhq/shared/src/routes';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import { buildSwapSelectedTokensColdStartAccountKey } from '@onekeyhq/shared/src/utils/swapColdStartCacheSnapshotUtils';
+import {
+  SWAP_HISTORY_LONG_PENDING_WARNING_THRESHOLD_MS,
+  isSwapHistoryTerminalStatus,
+} from '@onekeyhq/shared/src/utils/swapHistoryUtils';
+import type { IServerNetwork } from '@onekeyhq/shared/types';
+import {
+  ESwapSource,
+  ESwapTabSwitchType,
+} from '@onekeyhq/shared/types/swap/types';
+import type {
+  ISwapCheckSupportResponse,
+  ISwapToken,
+  ISwapTxHistory,
+} from '@onekeyhq/shared/types/swap/types';
+import type { IToken } from '@onekeyhq/shared/types/token';
+
+import { showEarnErrorToast } from './earnErrorToast';
+import {
+  buildEarnResumedWays,
+  buildEarnWays,
+  ceilEarnWayAmount,
+  formatEarnWayAmount,
+  getEarnWayTokenAddress,
+  isEarnWayNeedShort,
+} from './earnWays.utils';
+
+import type {
+  IEarnWay,
+  IEarnWayKind,
+  IEarnWayNeed,
+  IEarnWayPurpose,
+  IEarnWaySource,
+  IEarnWaysButton,
+  IEarnWaysFunding,
+  IEarnWaysPhase,
+  IEarnWaysState,
+} from './earnWays.types';
+import type { IEarnWaysSupport } from './earnWays.utils';
+
+const FUNDING_POLL_MS = 8000;
+const SETTLE_POLL_MS = 3000;
+// A finished bridge or swap can reach the balance indexer a little later.
+const SETTLE_MS = 30_000;
+// How long balances are polled after Card or Another wallet opened.
+const WATCH_MS = 15 * 60_000;
+const ADDED_MS = 1600;
+// Swap calls an order this old long pending: a bridge or swap holds the row
+// at most this long, and an older order is not taken up again.
+const LONG_PENDING_MS = SWAP_HISTORY_LONG_PENDING_WARNING_THRESHOLD_MS;
+
+const isOwnWay = (kind: IEarnWayKind) => kind === 'bridge' || kind === 'swap';
+
+type IEarnWayRun = {
+  kind: IEarnWayKind;
+  way: IEarnWay;
+  /** The row when a bridge or swap started: it holds still until the run ends */
+  ways: IEarnWay[];
+  needKey: string;
+  networkId: string;
+  accountId: string;
+  tokenAddress: string;
+  startedAt: number;
+  startHeld: string | undefined;
+  /** Set once the bridge or swap stopped being in flight */
+  settleUntil?: number;
+  /**
+   * The order taken up from Swap history when the form opened again. It is
+   * followed there alone: no intent was armed for it.
+   */
+  resumedOrderKey?: string;
+};
+
+type IEarnWaysAvailability = {
+  scopeKey: string;
+  swapSupport: Record<string, ISwapCheckSupportResponse | undefined>;
+  canBuy: boolean;
+  networkNames: Record<string, string>;
+};
+
+async function readEarnWaysAvailability({
+  networkIds,
+  networkId,
+  accountId,
+  tokenAddress,
+}: {
+  networkIds: string[];
+  networkId: string;
+  accountId: string;
+  tokenAddress: string;
+}): Promise<Omit<IEarnWaysAvailability, 'scopeKey'>> {
+  const [supports, canBuy, networks] = await Promise.all([
+    Promise.all(
+      networkIds.map((id) =>
+        backgroundApiProxy.serviceSwap
+          .checkSupportSwap({ networkId: id })
+          .catch(() => undefined),
+      ),
+    ),
+    backgroundApiProxy.serviceFiatCrypto
+      .isTokenSupported({ networkId, accountId, tokenAddress, type: 'buy' })
+      .catch(() => false),
+    backgroundApiProxy.serviceNetwork
+      .getNetworksByIds({ networkIds })
+      .then((result) => result.networks)
+      .catch((): IServerNetwork[] => []),
+  ]);
+  return {
+    swapSupport: Object.fromEntries(
+      networkIds.map((id, index) => [id, supports[index]]),
+    ),
+    canBuy,
+    networkNames: Object.fromEntries(
+      networks.map((network) => [network.id, network.name]),
+    ),
+  };
+}
+
+function toEarnWaySwapToken(token: IToken, networkId: string): ISwapToken {
+  return {
+    networkId,
+    contractAddress: token.isNative ? '' : token.address,
+    isNative: Boolean(token.isNative),
+    symbol: token.symbol,
+    name: token.name,
+    decimals: token.decimals,
+    logoURI: token.logoURI,
+  };
+}
+
+// An unknown balance on either side cannot rule a landing out.
+function hasGrown(now: string | undefined, before: string | undefined) {
+  const nowAmount = new BigNumber(now ?? '');
+  const beforeAmount = new BigNumber(before ?? '');
+  return (
+    !nowAmount.isFinite() ||
+    !beforeAmount.isFinite() ||
+    nowAmount.gt(beforeAmount)
+  );
+}
+
+// An order to the short coin already on its way as the form opens: no
+// intent is armed for it, so it is looked for with the funding hook's own
+// narrow matcher
+function findEarnWayOrder({
+  list,
+  networkId,
+  accountId,
+  tokenAddress,
+  since,
+}: {
+  list: ISwapTxHistory[];
+  networkId: string;
+  accountId: string;
+  tokenAddress: string;
+  /** The earliest creation time that counts */
+  since: number;
+}) {
+  const intent: IEModeFundingIntent = {
+    stepKey: '',
+    tokenAddress,
+    armedAt: since,
+    broadcasted: true,
+    broadcastedAt: null,
+    seen: false,
+  };
+  return list.find((history) =>
+    matchesFundingIntent({ history, intent, networkId, accountId }),
+  );
+}
+
+export type IUseEarnWaysParams = {
+  /** What is short; pass it whenever the target is known, amount '0' when nothing is */
+  need: IEarnWayNeed | undefined;
+  purpose: IEarnWayPurpose;
+  /** The wallet's balances elsewhere, e.g. Pay with's list across networks */
+  sources?: IEarnWaySource[];
+  /** Reads the balances behind `need` again; polled while a way runs */
+  refresh?: () => unknown;
+  /** The form's scope check: a way only opens while it holds */
+  isCurrent?: () => boolean;
+  /** Re-verifies an external wallet's owner before a way opens */
+  verifyCurrent?: () => Promise<boolean>;
+  enabled?: boolean;
+};
+
+/**
+ * The ways row's state: which ways can cover what is short, the pick, the
+ * button that runs it, and the wait for the balance. A bridge or swap opens
+ * the Swap modal (never a combined order) and locks the row until Swap
+ * history and the balance say it is over; Card and Another wallet open their
+ * page and keep polling the balance without locking anything.
+ */
+export function useEarnWays({
+  need,
+  purpose,
+  sources,
+  refresh,
+  isCurrent,
+  verifyCurrent,
+  enabled = true,
+}: IUseEarnWaysParams): IEarnWaysState {
+  const intl = useIntl();
+  const navigation = useAppNavigation();
+  const { activeAccount } = useActiveAccount({ num: 0 });
+  const { isSoftwareWalletOnlyUser } = useUserWalletProfile();
+  const { isBotWallet, isBotWalletDeactivated } = useBotWalletDeactivatedStatus(
+    { walletId: need?.walletId },
+  );
+  const isFocused = useRouteIsFocused();
+  const previousIsFocused = usePrevious(isFocused);
+  const isFocusedRef = useRef(isFocused);
+  isFocusedRef.current = isFocused;
+
+  const refreshRef = useRef(refresh);
+  refreshRef.current = refresh;
+  const isCurrentRef = useRef(isCurrent);
+  isCurrentRef.current = isCurrent;
+  const verifyCurrentRef = useRef(verifyCurrent);
+  verifyCurrentRef.current = verifyCurrent;
+  const callRefresh = useCallback(() => {
+    void Promise.resolve()
+      .then(() => refreshRef.current?.())
+      .catch(() => undefined);
+  }, []);
+
+  const needNetworkId = need?.networkId;
+  const needAccountId = need?.accountId;
+  const needTokenAddress = need?.token.address;
+  const needKey = need
+    ? JSON.stringify([
+        purpose,
+        need.networkId,
+        need.accountId,
+        getEarnWayTokenAddress(need.token),
+      ])
+    : undefined;
+  const canUseWallet = Boolean(
+    enabled &&
+    need &&
+    !accountUtils.isWatchingWallet({ walletId: need.walletId }) &&
+    !accountUtils.isUrlAccountFn({ accountId: need.accountId }) &&
+    !(isBotWallet && isBotWalletDeactivated),
+  );
+  const isShort = Boolean(canUseWallet && need && isEarnWayNeedShort(need));
+
+  const sourceNetworkIds = (sources ?? [])
+    .map((source) => source.networkId)
+    .join(',');
+  const networkIds = useMemo(
+    () =>
+      needNetworkId
+        ? [
+            ...new Set([
+              needNetworkId,
+              ...sourceNetworkIds.split(',').filter(Boolean),
+            ]),
+          ].toSorted()
+        : [],
+    [needNetworkId, sourceNetworkIds],
+  );
+  const scopeKey = needKey;
+  const fetchKey =
+    canUseWallet && scopeKey ? JSON.stringify([scopeKey, networkIds]) : '';
+  const [availability, setAvailability] = useState<IEarnWaysAvailability>();
+  useEffect(() => {
+    if (
+      !fetchKey ||
+      !scopeKey ||
+      !needNetworkId ||
+      !needAccountId ||
+      needTokenAddress === undefined
+    )
+      return;
+    let active = true;
+    void readEarnWaysAvailability({
+      networkIds,
+      networkId: needNetworkId,
+      accountId: needAccountId,
+      tokenAddress: needTokenAddress,
+    }).then((result) => {
+      if (active) setAvailability({ scopeKey, ...result });
+    });
+    return () => {
+      active = false;
+    };
+  }, [
+    fetchKey,
+    needAccountId,
+    needNetworkId,
+    needTokenAddress,
+    networkIds,
+    scopeKey,
+  ]);
+  // Networks added later count as unsupported until their answer is in, so
+  // the row does not blink while it waits.
+  const currentAvailability =
+    availability && availability.scopeKey === scopeKey
+      ? availability
+      : undefined;
+
+  const support = useMemo<IEarnWaysSupport>(() => {
+    const swapSupport = currentAvailability?.swapSupport ?? {};
+    return {
+      canSwapOn: (networkId) => Boolean(swapSupport[networkId]?.isSupportSwap),
+      canBridge: (fromNetworkId, toNetworkId) =>
+        Boolean(
+          swapSupport[fromNetworkId]?.isSupportCrossChain &&
+          swapSupport[toNetworkId]?.isSupportCrossChain,
+        ),
+      canBuy: Boolean(currentAvailability?.canBuy),
+      canReceive: true,
+    };
+  }, [currentAvailability]);
+
+  const ways = useMemo(
+    () =>
+      isShort && currentAvailability
+        ? buildEarnWays({ need, purpose, sources, support })
+        : [],
+    [currentAvailability, isShort, need, purpose, sources, support],
+  );
+
+  const [run, setRun] = useState<IEarnWayRun>();
+  const fundingRun = run && isOwnWay(run.kind) ? run : undefined;
+
+  // A bridge or swap is followed for the need it started for, not for the
+  // need on screen, which can drop out for a while (a fee estimated again,
+  // the amount cleared) while the order is still on its way.
+  let activeFundingAddress: string | null = null;
+  if (fundingRun) {
+    activeFundingAddress = fundingRun.tokenAddress;
+  } else if (need) {
+    activeFundingAddress = getEarnWayTokenAddress(need.token);
+  }
+  const {
+    fundingTxKey,
+    fundingBroadcasted,
+    funding: fundingInFlight,
+    fundingResolved,
+    fundingHistory: armedFundingHistory,
+    armFunding,
+    markFundingBroadcasted,
+    disarmFunding,
+  } = useEModeFundingTx({
+    networkId: fundingRun?.networkId ?? needNetworkId ?? '',
+    accountId: fundingRun?.accountId ?? needAccountId ?? '',
+    activeStepKey: fundingRun?.needKey ?? needKey,
+    activeFundingAddress,
+  });
+  const armFundingRef = useRef(armFunding);
+  armFundingRef.current = armFunding;
+
+  // A pick belongs to the need it was made for.
+  const [pickState, setPickState] = useState<{
+    needKey: string;
+    key: string;
+  }>();
+  const pickedKey =
+    pickState && pickState.needKey === needKey ? pickState.key : undefined;
+  const isNeedCovered = need ? !isEarnWayNeedShort(need) : false;
+  useEffect(() => {
+    // Covered, or another need: the next shortfall starts from the best way.
+    // A need that is only gone for a moment keeps the pick.
+    setPickState((current) =>
+      current &&
+      (isNeedCovered || (needKey !== undefined && current.needKey !== needKey))
+        ? undefined
+        : current,
+    );
+  }, [isNeedCovered, needKey]);
+
+  const [addedAt, setAddedAt] = useState<number>();
+  const stopRun = useCallback(() => {
+    setRun(undefined);
+    disarmFunding();
+  }, [disarmFunding]);
+
+  let phase: IEarnWaysPhase = 'idle';
+  if (addedAt !== undefined) {
+    phase = 'added';
+  } else if (run) {
+    phase = isOwnWay(run.kind) ? 'funding' : 'watching';
+  }
+  const locked = phase === 'funding';
+  const shownWays = fundingRun ? fundingRun.ways : ways;
+  // Only a bridge or swap holds the pick; after Card or Receive opened, the
+  // user can still move to another way.
+  const pickKey = fundingRun ? fundingRun.way.key : pickedKey;
+  const picked = shownWays.find((way) => way.key === pickKey) ?? shownWays[0];
+
+  const [{ swapHistoryPendingList }] = useInAppNotificationAtom();
+  const pendingList = useMemo(
+    () => filterSwapHistoryPendingList(swapHistoryPendingList),
+    [swapHistoryPendingList],
+  );
+  // The order a bridge or swap placed; it carries the quote's wait. The one
+  // this row started is useEModeFundingTx's own match; a resumed one is
+  // found by the key that hook gives it, so the two never drift apart
+  const fundingHistory = useMemo(() => {
+    if (!fundingRun) return undefined;
+    const { resumedOrderKey } = fundingRun;
+    if (resumedOrderKey)
+      return pendingList.find(
+        (history) => getFundingTxKey(history) === resumedOrderKey,
+      );
+    return armedFundingHistory ?? undefined;
+  }, [armedFundingHistory, fundingRun, pendingList]);
+  const fundingSource = fundingRun?.way.source;
+  const estimatedSeconds = fundingHistory?.swapInfo.estimatedTimeSeconds;
+  const funding = useMemo<IEarnWaysFunding | undefined>(
+    () =>
+      fundingRun && fundingSource
+        ? { kind: fundingRun.kind, source: fundingSource, estimatedSeconds }
+        : undefined,
+    [estimatedSeconds, fundingRun, fundingSource],
+  );
+
+  // A bridge or swap to the short coin still in flight when the form opens
+  // again (it was closed while one ran) holds the row as if it had just
+  // started, so the user is not offered a second one.
+  const resumableOrder = useMemo(() => {
+    if (run || !isShort || !need) return undefined;
+    return findEarnWayOrder({
+      list: pendingList.filter(
+        (history) => !isSwapHistoryTerminalStatus(history.status),
+      ),
+      networkId: need.networkId,
+      accountId: need.accountId,
+      tokenAddress: getEarnWayTokenAddress(need.token),
+      // Strictly younger, so a run that just timed out is not taken up again
+      since: Date.now() - LONG_PENDING_MS + 1,
+    });
+  }, [isShort, need, pendingList, run]);
+  useEffect(() => {
+    if (!resumableOrder || !need || !needKey || !currentAvailability) return;
+    const resumed = buildEarnResumedWays({
+      order: resumableOrder,
+      need,
+      ways,
+      sources,
+    });
+    setRun(
+      (current) =>
+        current ?? {
+          kind: resumed.way.kind,
+          way: resumed.way,
+          ways: resumed.ways,
+          needKey,
+          networkId: need.networkId,
+          accountId: need.accountId,
+          tokenAddress: getEarnWayTokenAddress(need.token),
+          startedAt: resumableOrder.date.created,
+          startHeld: need.held,
+          resumedOrderKey: getFundingTxKey(resumableOrder),
+        },
+    );
+  }, [currentAvailability, need, needKey, resumableOrder, sources, ways]);
+
+  // Back from Swap without a broadcast: the user cancelled.
+  useEffect(() => {
+    if (
+      fundingRun &&
+      !fundingRun.resumedOrderKey &&
+      !fundingRun.settleUntil &&
+      shouldDisarmFundingIntentOnFocus({
+        isFocused,
+        previousIsFocused,
+        fundingTxKey,
+        fundingBroadcasted,
+      })
+    )
+      stopRun();
+  }, [
+    fundingBroadcasted,
+    fundingRun,
+    fundingTxKey,
+    isFocused,
+    previousIsFocused,
+    stopRun,
+  ]);
+
+  // The bridge or swap is over, whatever its outcome: the balance decides.
+  // A resumed order is over once it is final or leaves the pending list.
+  const isFundingOver = fundingRun?.resumedOrderKey
+    ? !fundingHistory || isSwapHistoryTerminalStatus(fundingHistory.status)
+    : fundingResolved;
+  useEffect(() => {
+    if (!fundingRun || !isFundingOver || fundingRun.settleUntil) return;
+    disarmFunding();
+    setRun({ ...fundingRun, settleUntil: Date.now() + SETTLE_MS });
+    callRefresh();
+  }, [callRefresh, disarmFunding, fundingRun, isFundingOver]);
+
+  const isPolling = Boolean(
+    enabled &&
+    run &&
+    (!isOwnWay(run.kind) ||
+      run.settleUntil ||
+      run.resumedOrderKey ||
+      fundingInFlight),
+  );
+  useEffect(() => {
+    if (!run || !isPolling) return;
+    const timer = setInterval(
+      callRefresh,
+      run.settleUntil ? SETTLE_POLL_MS : FUNDING_POLL_MS,
+    );
+    return () => clearInterval(timer);
+  }, [callRefresh, isPolling, run]);
+
+  useEffect(() => {
+    if (!run) return;
+    const isOwn = isOwnWay(run.kind);
+    let end = run.startedAt + WATCH_MS;
+    if (run.settleUntil) {
+      end = run.settleUntil;
+    } else if (isOwn) {
+      end = run.startedAt + LONG_PENDING_MS;
+    }
+    // A new run clears this timer, so it always ends the run it was set for.
+    const timer = setTimeout(
+      () => {
+        if (isOwn) disarmFunding();
+        setRun((current) => (current === run ? undefined : current));
+      },
+      Math.max(0, end - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [disarmFunding, run]);
+
+  const needAmount = need?.amount;
+  const needHeld = need?.held;
+  const needOpen = need?.open;
+  useEffect(() => {
+    if (!run) return;
+    // A form that turned the ways off ends the run, need or none
+    if (!enabled) {
+      stopRun();
+      return;
+    }
+    // A need gone for a moment (a fee estimate being redone) keeps the run;
+    // another need, or a wallet the ways cannot serve, ends it.
+    if (needKey === undefined) return;
+    if (!canUseWallet || needKey !== run.needKey) {
+      stopRun();
+      return;
+    }
+    if (
+      isEarnWayNeedShort({
+        amount: needAmount ?? '',
+        held: needHeld,
+        open: needOpen,
+      })
+    )
+      return;
+    stopRun();
+    if (hasGrown(needHeld, run.startHeld)) setAddedAt(Date.now());
+  }, [
+    canUseWallet,
+    enabled,
+    needAmount,
+    needHeld,
+    needKey,
+    needOpen,
+    run,
+    stopRun,
+  ]);
+
+  useEffect(() => {
+    if (addedAt === undefined) return;
+    const timer = setTimeout(
+      () => setAddedAt(undefined),
+      Math.max(0, addedAt + ADDED_MS - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [addedAt]);
+
+  let amountText = '';
+  if (need) {
+    amountText = need.open
+      ? need.token.symbol
+      : formatEarnWayAmount(need.amount, need.token);
+  }
+  const getActionLabel = (way: IEarnWay, target: IEarnWayNeed) => {
+    switch (way.kind) {
+      // Interim until earn_ways_bridge_amount__action ('Bridge {amount}') and
+      // earn_ways_swap_for_amount__action ('Swap for {amount}') land
+      case 'bridge':
+      case 'swap':
+        return intl.formatMessage(
+          { id: ETranslations.defi_emode_get_symbol__action },
+          { symbol: amountText },
+        );
+      case 'card':
+        return intl.formatMessage(
+          { id: ETranslations.dexmarket_buy_token_default },
+          { TokenName: target.token.symbol },
+        );
+      default:
+        return intl.formatMessage(
+          { id: ETranslations.receive_token__title },
+          { token: amountText },
+        );
+    }
+  };
+  let button: IEarnWaysButton | undefined;
+  if (phase === 'added') {
+    // Interim until earn_ways_token_added__msg ('{token} added') lands
+    button = {
+      label: intl.formatMessage({ id: ETranslations.added }),
+      loading: false,
+      disabled: true,
+      icon: 'CheckLargeOutline',
+    };
+  } else if (phase === 'funding') {
+    // Interim until earn_ways_bridging__msg ('Bridging') and
+    // earn_ways_swapping__msg ('Swapping') land
+    button = {
+      label: intl.formatMessage({ id: ETranslations.global_processing }),
+      loading: true,
+      disabled: true,
+    };
+  } else if (picked && need && isShort) {
+    button = {
+      label: getActionLabel(picked, need),
+      loading: false,
+      disabled: false,
+    };
+  }
+
+  const latest = useRef({ picked, ways, need, needKey, locked });
+  latest.current = { picked, ways, need, needKey, locked };
+  const runningRef = useRef(false);
+
+  const openOwnWay = useCallback(
+    (
+      way: IEarnWay,
+      target: IEarnWayNeed,
+      wayNeedKey: string,
+      rowWays: IEarnWay[],
+    ) => {
+      const { source } = way;
+      if (!source) return;
+      const crossNetwork = source.networkId !== target.networkId;
+      const tradeType = crossNetwork
+        ? ESwapTabSwitchType.BRIDGE
+        : ESwapTabSwitchType.SWAP;
+      // Armed with the need on screen, which the caller checked is this one
+      armFundingRef.current();
+      setPickState({ needKey: wayNeedKey, key: way.key });
+      setRun({
+        kind: way.kind,
+        way,
+        ways: rowWays,
+        needKey: wayNeedKey,
+        networkId: target.networkId,
+        accountId: target.accountId,
+        tokenAddress: getEarnWayTokenAddress(target.token),
+        startedAt: Date.now(),
+        startHeld: target.held,
+      });
+      defaultLogger.wallet.walletActions.actionTrade({
+        walletType: activeAccount.wallet?.type ?? '',
+        networkId: source.networkId,
+        source: 'earn',
+        tradeType,
+        isSoftwareWalletOnlyUser,
+      });
+      navigation.pushModal(EModalRoutes.SwapModal, {
+        screen: EModalSwapRoutes.SwapMainLand,
+        params: {
+          importFromToken: toEarnWaySwapToken(source.token, source.networkId),
+          importToToken: toEarnWaySwapToken(target.token, target.networkId),
+          importNetworkId: source.networkId,
+          importAccountKey:
+            buildSwapSelectedTokensColdStartAccountKey(activeAccount),
+          fromAmount: way.fromAmount,
+          swapTabSwitchType: tradeType,
+          swapSource: ESwapSource.EARN,
+          closeModalAfterSwapBroadcast: true,
+          onSwapBroadcast: markFundingBroadcasted,
+        },
+      });
+    },
+    [
+      activeAccount,
+      isSoftwareWalletOnlyUser,
+      markFundingBroadcasted,
+      navigation,
+    ],
+  );
+
+  const runPicked = useCallback(async () => {
+    const {
+      picked: way,
+      ways: rowWays,
+      need: target,
+      needKey: wayNeedKey,
+      locked: isLocked,
+    } = latest.current;
+    if (!way || !target || !wayNeedKey || isLocked || runningRef.current)
+      return;
+    runningRef.current = true;
+    const isFormCurrent = () => isCurrentRef.current?.() !== false;
+    // Nothing opens over a screen the user moved to while a guard waited, or
+    // for a need the form left (one only gone for a moment still counts).
+    const canOpen = () => {
+      const currentNeedKey = latest.current.needKey;
+      return (
+        isFocusedRef.current &&
+        isFormCurrent() &&
+        (currentNeedKey === undefined || currentNeedKey === wayNeedKey)
+      );
+    };
+    const verifyStillCurrent = async () =>
+      verifyCurrentRef.current ? verifyCurrentRef.current() : true;
+    try {
+      if (!canOpen() || !(await verifyStillCurrent()) || !canOpen()) return;
+      if (isOwnWay(way.kind)) {
+        // Swap history is matched against the need on screen, so it has to
+        // be this one now.
+        if (latest.current.needKey !== wayNeedKey) return;
+        openOwnWay(way, target, wayNeedKey, rowWays);
+        return;
+      }
+      if (
+        await blockIfWalletLocalSecretEnvelopeUnavailable({
+          walletId: target.walletId,
+          accountId: target.accountId,
+        })
+      )
+        return;
+      if (!canOpen()) return;
+      if (way.kind === 'card') {
+        // A widget that opened nothing (a wallet not backed up, the form
+        // gone meanwhile) leaves the row as it was
+        const opened = await openFiatCryptoWidget({
+          type: 'buy',
+          networkId: target.networkId,
+          tokenAddress: target.token.address,
+          tokenSymbol: target.token.symbol,
+          accountId: target.accountId,
+          walletId: target.walletId,
+          walletType: activeAccount.wallet?.type,
+          source: 'earn',
+          isSoftwareWalletOnlyUser,
+          actionGuard: {
+            isCurrent: canOpen,
+            verifyCurrent: verifyStillCurrent,
+          },
+        });
+        if (!opened || !isFormCurrent()) return;
+      } else {
+        navigation.pushModal(EModalRoutes.ReceiveModal, {
+          screen: EModalReceiveRoutes.ReceiveToken,
+          params: {
+            networkId: target.networkId,
+            accountId: target.accountId,
+            walletId: target.walletId,
+            indexedAccountId: target.indexedAccountId,
+            token: target.token,
+            // The shortfall rides along; an open need names no amount (D122)
+            amount:
+              !target.open && isEarnWayNeedShort(target)
+                ? ceilEarnWayAmount(target.amount, target.token.decimals)
+                : undefined,
+            disableSelector: true,
+            source: 'earn',
+          },
+        });
+      }
+      setPickState({ needKey: wayNeedKey, key: way.key });
+      setRun({
+        kind: way.kind,
+        way,
+        ways: rowWays,
+        needKey: wayNeedKey,
+        networkId: target.networkId,
+        accountId: target.accountId,
+        tokenAddress: getEarnWayTokenAddress(target.token),
+        startedAt: Date.now(),
+        startHeld: target.held,
+      });
+    } catch (error) {
+      showEarnErrorToast(
+        error,
+        intl.formatMessage({ id: ETranslations.global_failed }),
+      );
+    } finally {
+      runningRef.current = false;
+    }
+  }, [
+    activeAccount.wallet?.type,
+    intl,
+    isSoftwareWalletOnlyUser,
+    navigation,
+    openOwnWay,
+  ]);
+
+  const pick = useCallback((key: string) => {
+    const { locked: isLocked, needKey: currentNeedKey } = latest.current;
+    if (isLocked || !currentNeedKey) return;
+    setPickState({ needKey: currentNeedKey, key });
+  }, []);
+
+  return {
+    need,
+    purpose,
+    ways: shownWays,
+    picked,
+    pick,
+    phase,
+    locked,
+    funding,
+    visible: phase !== 'added' && shownWays.length > 0,
+    active: phase === 'added' || phase === 'funding' || shownWays.length > 0,
+    button,
+    run: runPicked,
+    networkNames: currentAvailability?.networkNames ?? {},
+  };
+}
+
