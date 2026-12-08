@@ -6952,6 +6952,7 @@
   "tx_confirm_watch_only_cant_sign__title": "ウォッチ専用アカウントでは署名できません",
   "tx_history_payment_id__title": "Payment ID",
   "tx_history_preimage__title": "プリイメージ",
+  "universal_search_entry_placeholder__title": "トークン / 株式 / アドレス",
   "update.install_and_restart": "インストールして再起動",
   "update.new_update_downloaded": "新しいアップデートがダウンロードされました。今すぐインストールしてアプリを再起動しますか？",
   "update.all_other_apps_closed": "その他のOneKeyアプリとウェブアップグレードツールはすべて閉じられています。",

@@ -32,9 +32,9 @@ import {
   useSpotExternalMarketCapsAtom,
   useSpotTokenFavoritesPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { shouldProxyAtomUpdateFromUiToBg } from '@onekeyhq/kit-bg/src/states/jotai/utils/wrapAtomPro';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { markPerpsColdStartPerfOnce } from '@onekeyhq/shared/src/performance/perpsColdStartPerf';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   NUMBER_FORMATTER,
   formatDisplayNumber,
@@ -187,7 +187,8 @@ export const FavoriteButton = memo(
 
     const handleToggle = useCallback(() => {
       const mode = isSpot ? 'spot' : 'perp';
-      if (platformEnv.isExtensionUi) {
+      // Let the owner serialize taps while its updated favorites are in transit.
+      if (shouldProxyAtomUpdateFromUiToBg()) {
         void backgroundApiProxy.serviceHyperliquid.updateTokenSelectorFavorite({
           mode,
           coin,

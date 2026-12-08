@@ -6957,6 +6957,7 @@ export enum ETranslations {
   tx_confirm_watch_only_cant_sign__title = 'tx_confirm_watch_only_cant_sign__title',
   tx_history_payment_id__title = 'tx_history_payment_id__title',
   tx_history_preimage__title = 'tx_history_preimage__title',
+  universal_search_entry_placeholder__title = 'universal_search_entry_placeholder__title',
   update_install_and_restart = 'update.install_and_restart',
   update_new_update_downloaded = 'update.new_update_downloaded',
   update_all_other_apps_closed = 'update.all_other_apps_closed',

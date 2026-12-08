@@ -6952,6 +6952,7 @@
   "tx_confirm_watch_only_cant_sign__title": "Облікові записи лише для перегляду не можуть підписувати",
   "tx_history_payment_id__title": "Payment ID",
   "tx_history_preimage__title": "Прообраз",
+  "universal_search_entry_placeholder__title": "Токен / акція / адреса",
   "update.install_and_restart": "Встановити та перезавантажити",
   "update.new_update_downloaded": "Нове оновлення було завантажено. Чи бажаєте ви встановити його та перезапустити додаток зараз?",
   "update.all_other_apps_closed": "Всі інші додатки OneKey та інструменти веб-оновлення закриті.",
