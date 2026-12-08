@@ -633,6 +633,68 @@ describe('ServiceHardware.getCompatibleConnectId', () => {
     });
   });
 
+  it('does not deprecate another legacy wallet when both records have all-zero uuids but different serials and aliases', async () => {
+    const deviceA = {
+      id: 'db-legacy-a',
+      connectId: '11:11:11:11:11:11',
+      bleConnectId: '11:11:11:11:11:11',
+      usbConnectId: 'PR_LEGACY_A',
+      uuid: '00000000',
+      deviceId: 'LEGACY_DEVICE_ID_A',
+      vendor: EHardwareVendor.onekey,
+      name: 'OneKey Classic A',
+      features: '{}',
+      featuresInfo: { onekey_serial_no: 'PR_LEGACY_A' },
+      settingsRaw: '{}',
+      createdAt: 0,
+      updatedAt: 0,
+    } as unknown as IDBDevice;
+    const deviceB = {
+      id: 'db-legacy-b',
+      connectId: '22:22:22:22:22:22',
+      bleConnectId: '22:22:22:22:22:22',
+      usbConnectId: 'PR_LEGACY_B',
+      uuid: '00000000',
+      deviceId: 'LEGACY_DEVICE_ID_B',
+      vendor: EHardwareVendor.onekey,
+      name: 'OneKey Classic B',
+      features: '{}',
+      featuresInfo: { onekey_serial_no: 'PR_LEGACY_B' },
+      settingsRaw: '{}',
+      createdAt: 0,
+      updatedAt: 0,
+    } as unknown as IDBDevice;
+    const updateWalletsDeprecatedState = jest.fn().mockResolvedValue(true);
+    const service = new ServiceHardware({
+      backgroundApi: {
+        serviceAccount: {
+          getAllHwQrWalletWithDevice: jest.fn().mockResolvedValue({
+            'hw-legacy-wallet-a': {
+              wallet: { id: 'hw-legacy-wallet-a' },
+              device: deviceA,
+            },
+            'hw-legacy-wallet-b': {
+              wallet: { id: 'hw-legacy-wallet-b' },
+              device: deviceB,
+            },
+          }),
+          updateWalletsDeprecatedState,
+        },
+      } as unknown as IBackgroundApi,
+    });
+
+    await service.updateHwWalletsDeprecatedStatus({
+      connectId: 'PR_LEGACY_A',
+      dbDevice: deviceA,
+    });
+
+    expect(updateWalletsDeprecatedState).toHaveBeenCalledWith({
+      willUpdateDeprecateMap: {
+        'hw-legacy-wallet-a': true,
+      },
+    });
+  });
+
   it('preserves BLE transport across resolveHardwareTransport and follow-up getDeviceState when another device is attached over USB', async () => {
     Object.assign(mutablePlatformEnv, {
       isDesktop: false,

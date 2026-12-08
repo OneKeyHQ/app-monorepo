@@ -162,6 +162,16 @@ function getDeviceSerialNoFromDbDevice(device: IDBDevice | undefined) {
   return device?.deviceStateInfo?.identity.serialNo || device?.uuid;
 }
 
+function normalizeValidDeviceSerialNo(
+  value?: string | null,
+): string | undefined {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 && !/^0+$/.test(trimmed) ? trimmed : undefined;
+}
+
 function isSamePhysicalDevice(
   device: Partial<IDBDevice> | undefined,
   other: Partial<IDBDevice> | undefined,
@@ -172,14 +182,14 @@ function isSamePhysicalDevice(
   if (device.id && device.id === other.id) {
     return true;
   }
-  const serialNo =
-    device.uuid ||
-    device.deviceStateInfo?.identity.serialNo ||
-    getDeviceSerialNoFromFeatures(device.featuresInfo);
-  const otherSerialNo =
-    other.uuid ||
-    other.deviceStateInfo?.identity.serialNo ||
-    getDeviceSerialNoFromFeatures(other.featuresInfo);
+  const getValidSerialNo = (record: Partial<IDBDevice>) =>
+    normalizeValidDeviceSerialNo(record.uuid) ||
+    normalizeValidDeviceSerialNo(record.deviceStateInfo?.identity.serialNo) ||
+    normalizeValidDeviceSerialNo(
+      getDeviceSerialNoFromFeatures(record.featuresInfo),
+    );
+  const serialNo = getValidSerialNo(device);
+  const otherSerialNo = getValidSerialNo(other);
   // A reset changes the wallet identity and may also clear transport aliases.
   if (serialNo && otherSerialNo) {
     return serialNo === otherSerialNo;

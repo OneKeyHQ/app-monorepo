@@ -47,6 +47,43 @@ describe('isSamePhysicalDevice', () => {
     ).toBe(false);
   });
 
+  it('ignores all-zero and blank legacy uuids and compares valid fallback serials', () => {
+    expect(
+      deviceUtils.isSamePhysicalDevice(
+        {
+          uuid: '00000000',
+          deviceId: 'DEVICE-A',
+          connectId: 'BLE-A',
+          featuresInfo: {
+            onekey_serial_no: 'SERIAL-A',
+          } as IOneKeyDeviceFeatures,
+        },
+        {
+          uuid: '00000000',
+          deviceId: 'DEVICE-B',
+          connectId: 'BLE-B',
+          featuresInfo: {
+            onekey_serial_no: 'SERIAL-B',
+          } as IOneKeyDeviceFeatures,
+        },
+      ),
+    ).toBe(false);
+    expect(
+      deviceUtils.isSamePhysicalDevice(
+        {
+          uuid: '   ',
+          deviceId: 'DEVICE-A',
+          connectId: 'BLE-A',
+        },
+        {
+          uuid: '00000000',
+          deviceId: 'DEVICE-B',
+          connectId: 'BLE-B',
+        },
+      ),
+    ).toBe(false);
+  });
+
   it.each([{ uuid: 'SERIAL' }, { deviceId: 'DEVICE-ID' }])(
     'matches %j without depending on vendor metadata',
     (identity) => {
