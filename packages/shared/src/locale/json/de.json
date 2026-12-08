@@ -3587,6 +3587,8 @@
   "market_chart_range_years__title": "{count, plural, one {# Jahr} other {# Jahre}}",
   "market_chart_settings_candle_summary__title": "Kerzenübersicht",
   "market_chart_settings_floating_window__title": "Schwebendes Fenster",
+  "market_chart_settings_tap_candle_summary__title": "Zum Anzeigen der Kerzenübersicht tippen",
+  "market_chart_settings_top_overlay__title": "Overlay oben",
   "market_chart_settings_vibration__title": "Vibration",
   "market_drawing_tool_note__title": "Notiz",
   "market_need_token_on_network__desc": "{symbol} im Netzwerk {network} benötigt?",

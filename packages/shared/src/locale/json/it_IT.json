@@ -3587,6 +3587,8 @@
   "market_chart_range_years__title": "{count, plural, one {# anno} other {# anni}}",
   "market_chart_settings_candle_summary__title": "Riepilogo candela",
   "market_chart_settings_floating_window__title": "Finestra flottante",
+  "market_chart_settings_tap_candle_summary__title": "Tocca per mostrare il riepilogo candela",
+  "market_chart_settings_top_overlay__title": "Sovrapposizione in alto",
   "market_chart_settings_vibration__title": "Vibrazione",
   "market_drawing_tool_note__title": "Nota",
   "market_need_token_on_network__desc": "Ti serve {symbol} su {network}?",

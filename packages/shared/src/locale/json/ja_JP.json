@@ -3587,6 +3587,8 @@
   "market_chart_range_years__title": "{count, plural, other {#年}}",
   "market_chart_settings_candle_summary__title": "ローソク足の概要",
   "market_chart_settings_floating_window__title": "フローティングウィンドウ",
+  "market_chart_settings_tap_candle_summary__title": "タップでローソク足の概要を表示",
+  "market_chart_settings_top_overlay__title": "上部オーバーレイ",
   "market_chart_settings_vibration__title": "バイブレーション",
   "market_drawing_tool_note__title": "ノート",
   "market_need_token_on_network__desc": "{network} ネットワークの {symbol} が必要ですか？",

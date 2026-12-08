@@ -3587,6 +3587,8 @@
   "market_chart_range_years__title": "{count, plural, other {# বছর}}",
   "market_chart_settings_candle_summary__title": "ক্যান্ডেল সারাংশ",
   "market_chart_settings_floating_window__title": "ফ্লোটিং উইন্ডো",
+  "market_chart_settings_tap_candle_summary__title": "ট্যাপ করে ক্যান্ডেল সারাংশ দেখান",
+  "market_chart_settings_top_overlay__title": "উপরের ওভারলে",
   "market_chart_settings_vibration__title": "কম্পন",
   "market_drawing_tool_note__title": "নোট",
   "market_need_token_on_network__desc": "{network} নেটওয়ার্কে {symbol} দরকার?",

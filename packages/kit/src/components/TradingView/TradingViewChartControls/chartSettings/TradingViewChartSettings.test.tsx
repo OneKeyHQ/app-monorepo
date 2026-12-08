@@ -284,44 +284,6 @@ describe('TradingViewChartSettings', () => {
     expect(nextValue?.options.navigationButtons).toBe(true);
   });
 
-  it('shows the vibration switch off by default and updates it', () => {
-    const onChange = jest.fn<void, [ITradingViewChartSettingsValue]>();
-
-    render(
-      <TradingViewChartSettings
-        defaultValue={createTradingViewChartSettingsValue()}
-        mobileLayout
-        onChange={onChange}
-      />,
-    );
-
-    const vibrationCheckbox = screen.getByTestId(
-      'trading-view-settings-checkbox-vibration',
-    );
-    expect(vibrationCheckbox.textContent).toBe(
-      'market_chart_settings_vibration__title',
-    );
-    expect(vibrationCheckbox.getAttribute('data-value')).toBe('false');
-
-    fireEvent.click(vibrationCheckbox);
-
-    expect(onChange.mock.calls.at(-1)?.[0].options.vibration).toBe(true);
-  });
-
-  it('keeps the chart interface group when only vibration is offered', () => {
-    render(
-      <TradingViewChartSettings
-        defaultValue={createTradingViewChartSettingsValue()}
-        mobileLayout
-        hiddenOptionIds={['clickInteraction', 'navigationButtons']}
-      />,
-    );
-
-    expect(
-      screen.getByTestId('trading-view-settings-checkbox-vibration'),
-    ).toBeTruthy();
-  });
-
   it('keeps the chart interface group when only navigation buttons are offered', () => {
     render(
       <TradingViewChartSettings
@@ -639,5 +601,43 @@ describe('TradingViewChartSettings', () => {
         ) as HTMLSelectElement
       ).value,
     ).toBe('auto');
+  });
+
+  it('shows the vibration switch off by default and updates it', () => {
+    const onChange = jest.fn<void, [ITradingViewChartSettingsValue]>();
+
+    render(
+      <TradingViewChartSettings
+        defaultValue={createTradingViewChartSettingsValue()}
+        mobileLayout
+        onChange={onChange}
+      />,
+    );
+
+    const vibrationCheckbox = screen.getByTestId(
+      'trading-view-settings-checkbox-vibration',
+    );
+    expect(vibrationCheckbox.textContent).toBe(
+      'market_chart_settings_vibration__title',
+    );
+    expect(vibrationCheckbox.getAttribute('data-value')).toBe('false');
+
+    fireEvent.click(vibrationCheckbox);
+
+    expect(onChange.mock.calls.at(-1)?.[0].options.vibration).toBe(true);
+  });
+
+  it('keeps the chart interface group when only vibration is offered', () => {
+    render(
+      <TradingViewChartSettings
+        defaultValue={createTradingViewChartSettingsValue()}
+        mobileLayout
+        hiddenOptionIds={['clickInteraction', 'navigationButtons']}
+      />,
+    );
+
+    expect(
+      screen.getByTestId('trading-view-settings-checkbox-vibration'),
+    ).toBeTruthy();
   });
 });

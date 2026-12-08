@@ -3587,6 +3587,8 @@
   "market_chart_range_years__title": "{count, plural, one {# साल} other {# साल}}",
   "market_chart_settings_candle_summary__title": "कैंडल सारांश",
   "market_chart_settings_floating_window__title": "फ़्लोटिंग विंडो",
+  "market_chart_settings_tap_candle_summary__title": "कैंडल सारांश दिखाने के लिए टैप करें",
+  "market_chart_settings_top_overlay__title": "शीर्ष ओवरले",
   "market_chart_settings_vibration__title": "कंपन",
   "market_drawing_tool_note__title": "नोट",
   "market_need_token_on_network__desc": "{network} नेटवर्क पर {symbol} चाहिए?",
