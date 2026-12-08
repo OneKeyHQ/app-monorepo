@@ -1,11 +1,19 @@
 import { useEffect, useMemo, useRef } from 'react';
+import type { ReactNode } from 'react';
 
 import { useIsFocused } from '@react-navigation/native';
 import { useAtomValue } from 'jotai';
 import { selectAtom } from 'jotai/utils';
 import { useIntl } from 'react-intl';
+import { useReducedMotion } from 'react-native-reanimated';
 
-import { Notice } from '@onekeyhq/components';
+import {
+  Notice,
+  SizableText,
+  Spinner,
+  Stack,
+  XStack,
+} from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { LocalWalletPoolStatus } from '@onekeyhq/kit/src/components/LocalWalletPoolStatus';
 import { LocalWalletPasswordAlert } from '@onekeyhq/kit/src/components/LocalWalletPoolStatus/LocalWalletPasswordAlert';
@@ -100,6 +108,47 @@ const SyncActionNotice = withPrivacyChainPoolProvider(
     );
   },
 );
+
+// Still scanning is progress, not a warning: the spinner of the wallet's sync
+// status, on the surface the other Swap notices use.
+function SyncingNotice({ message }: { message: string }) {
+  const reducedMotion = useReducedMotion();
+  if (reducedMotion) {
+    return (
+      <Notice
+        testID="swap-xmr-privacy-notice"
+        type="default"
+        icon="RefreshCwOutline"
+        title={message}
+      />
+    );
+  }
+  return (
+    <XStack
+      testID="swap-xmr-privacy-notice"
+      px="$4"
+      py="$3.5"
+      gap="$2"
+      alignItems="flex-start"
+      bg="$bgStrong"
+      borderRadius="$3"
+      borderCurve="continuous"
+    >
+      <Stack
+        width="$5"
+        height="$5"
+        alignItems="center"
+        justifyContent="center"
+        flexShrink={0}
+      >
+        <Spinner size="small" color="$iconSubdued" />
+      </Stack>
+      <SizableText flex={1} size="$bodyMdMedium">
+        {message}
+      </SizableText>
+    </XStack>
+  );
+}
 
 export function SwapXmrPrivacyNotice({
   accountId,
@@ -202,12 +251,14 @@ export function SwapXmrPrivacyNotice({
     readiness?.status !== 'storageUnsupported' &&
     (!state.enabled || state.paused || readiness?.status === 'chainPaused');
   let showPasswordAlert = false;
+  let isSyncing = false;
   if (isSource) {
     try {
       assertXmrSwapSyncReady({ state, readiness, intl });
     } catch (error) {
       if (!(error instanceof XmrSwapPreflightError)) throw error;
       message = error.message;
+      isSyncing = error.isSyncing;
     }
     showPasswordAlert =
       !message &&
@@ -235,24 +286,28 @@ export function SwapXmrPrivacyNotice({
   }
   if (!message && !showPasswordAlert) return null;
 
+  let notice: ReactNode = null;
+  if (message && needsSyncAction) {
+    notice = (
+      <SyncActionNotice
+        key={scope}
+        accountId={accountId}
+        networkId={networkId}
+        message={message}
+        onSyncStateChange={run}
+      />
+    );
+  } else if (message && isSyncing) {
+    notice = <SyncingNotice message={message} />;
+  } else if (message) {
+    notice = (
+      <Notice testID="swap-xmr-privacy-notice" type="warning" title={message} />
+    );
+  }
+
   return (
     <>
-      {message &&
-        (needsSyncAction ? (
-          <SyncActionNotice
-            key={scope}
-            accountId={accountId}
-            networkId={networkId}
-            message={message}
-            onSyncStateChange={run}
-          />
-        ) : (
-          <Notice
-            testID="swap-xmr-privacy-notice"
-            type="warning"
-            title={message}
-          />
-        ))}
+      {notice}
       {showPasswordAlert ? (
         <LocalWalletPasswordAlert
           networkId={networkId}

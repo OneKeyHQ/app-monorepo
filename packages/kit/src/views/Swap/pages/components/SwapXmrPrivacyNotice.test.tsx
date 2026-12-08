@@ -22,18 +22,38 @@ let mockCanSend = true;
 let mockConfirming = true;
 let mockIsSource = true;
 let mockSyncStatus: 'off' | 'accountPaused' | 'chainPaused' | 'on' = 'on';
+let mockReducedMotion = false;
 
+jest.mock('react-native-reanimated', () => ({
+  useReducedMotion: () => mockReducedMotion,
+}));
 jest.mock('@onekeyhq/components', () => ({
+  XStack: ({
+    testID,
+    children,
+  }: {
+    testID?: string;
+    children: React.ReactNode;
+  }) => <div data-testid={testID}>{children}</div>,
+  Stack: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  SizableText: ({ children }: { children: React.ReactNode }) => (
+    <span>{children}</span>
+  ),
+  Spinner: () => <div role="progressbar" />,
   Notice: ({
     testID,
+    type,
+    icon,
     title,
     action,
   }: {
     testID: string;
+    type: string;
+    icon?: string;
     title: string;
     action?: { primary: string; onPrimaryPress: () => void };
   }) => (
-    <div data-testid={testID}>
+    <div data-testid={testID} data-type={type} data-icon={icon}>
       {title}
       {action ? (
         <button type="button" onClick={action.onPrimaryPress}>
@@ -150,6 +170,7 @@ beforeEach(() => {
   mockIsSource = true;
   mockSyncStatus = 'on';
   mockCanSend = true;
+  mockReducedMotion = false;
   publishProgress();
 });
 
@@ -172,8 +193,20 @@ it('shows the sync requirement while the wallet cannot send', () => {
   renderNotice();
   expect(screen.getByTestId('swap-xmr-privacy-notice')).toBeTruthy();
   expect(screen.getByText(/110 blocks left/)).toBeTruthy();
+  // Syncing is progress, shown with the wallet's spinner, not a warning.
+  expect(screen.getByRole('progressbar')).toBeTruthy();
   expect(mockTrigger).not.toHaveBeenCalled();
   expect(screen.queryByRole('button', { name: 'Verify password' })).toBeNull();
+});
+
+it('shows a still icon for the syncing state under reduced motion', () => {
+  mockCanSend = false;
+  mockReducedMotion = true;
+  renderNotice();
+  const notice = screen.getByTestId('swap-xmr-privacy-notice');
+  expect(notice.getAttribute('data-type')).toBe('default');
+  expect(notice.getAttribute('data-icon')).toBe('RefreshCwOutline');
+  expect(screen.queryByRole('progressbar')).toBeNull();
 });
 
 it('follows the published scan progress between polls', async () => {
@@ -189,11 +222,11 @@ it('follows the published scan progress between polls', async () => {
   await act(async () => {
     publishProgress({ ...backfilling, backfillScannedHeight: 1000 });
   });
-  expect(screen.getByText(/2000 blocks left/)).toBeTruthy();
+  expect(screen.getByText(/2,000 blocks left/)).toBeTruthy();
   await act(async () => {
     publishProgress({ ...backfilling, backfillScannedHeight: 2000 });
   });
-  expect(screen.getByText(/1000 blocks left/)).toBeTruthy();
+  expect(screen.getByText(/1,000 blocks left/)).toBeTruthy();
   expect(mockRun).not.toHaveBeenCalled();
   // The poll decides readiness: a finished backfill asks again at once.
   await act(async () => {

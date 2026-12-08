@@ -23,7 +23,11 @@ import type {
 
 import type { IntlShape } from 'react-intl';
 
-export class XmrSwapPreflightError extends OneKeyLocalError {}
+export class XmrSwapPreflightError extends OneKeyLocalError {
+  // The scan is still running: the wait ends on its own, so a surface can show
+  // it as progress instead of a warning.
+  isSyncing = false;
+}
 
 export function readXmrSwapAmountAtomic(amount?: string): string | undefined {
   if (typeof amount !== 'string' || !/^\d+(?:\.\d+)?$/.test(amount)) {
@@ -189,16 +193,19 @@ export function assertXmrSwapSyncReady({
     );
   }
   if (!readiness?.canSend || state.pendingOperation) {
-    throw new XmrSwapPreflightError(
+    const error = new XmrSwapPreflightError(
       typeof readiness?.blocksLeft === 'number'
         ? intl.formatMessage(
             { id: ETranslations.swap_privacy_sync_in_progress__msg },
-            { blocks: readiness.blocksLeft },
+            // Grouped like the wallet's sync status: the count runs to millions.
+            { blocks: intl.formatNumber(readiness.blocksLeft) },
           )
         : intl.formatMessage({
             id: ETranslations.privacy_error_still_syncing__msg,
           }),
     );
+    error.isSyncing = true;
+    throw error;
   }
 }
 
