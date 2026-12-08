@@ -3,7 +3,7 @@
  */
 /* eslint-disable import/first */
 
-import { renderHook, waitFor } from '@testing-library/react-native';
+import { act, renderHook, waitFor } from '@testing-library/react-native';
 
 import { EHardwareVendor } from '@onekeyhq/shared/types/device';
 
@@ -361,6 +361,31 @@ describe('useFetchWalletsWithBoundStatus', () => {
       expect(result.current.isWalletReadFailed).toBe(true);
     });
     expect(result.current.walletsWithStatus).toBeUndefined();
+  });
+
+  // A refresh that fails must not take away a list already loaded: the manual
+  // invite-code dialog ignores the flag and would be left on a spinner.
+  it('keeps the loaded list when a later refresh cannot read wallets', async () => {
+    globalMockBag.__referralFetchBg?.serviceReferralCode.batchCheckWalletsBoundReferralCodeV2.mockResolvedValue(
+      { 'evm--1:0xabc': { bound: false, bindable: true } },
+    );
+
+    const { result } = renderHook(() => useFetchWalletsWithBoundStatus());
+    await waitFor(() => {
+      expect(result.current.walletsWithStatus).toHaveLength(1);
+    });
+
+    globalMockBag.__referralFetchBg?.serviceAccount.getWallets.mockRejectedValue(
+      new Error('db read failed'),
+    );
+    await act(async () => {
+      await result.current.refreshWalletsWithStatus();
+    });
+
+    expect(result.current.isWalletReadFailed).toBe(true);
+    expect(result.current.walletsWithStatus).toEqual([
+      expect.objectContaining({ status: 'bindable' }),
+    ]);
   });
 
   // OK-68797: a wallet whose first account could not be read used to vanish,

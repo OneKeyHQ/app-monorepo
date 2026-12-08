@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
@@ -206,13 +206,23 @@ export function useFetchWalletsWithBoundStatus() {
   }, [getReferralCodeWalletInfo]);
 
   // A failed read must end the loading state: rethrowing would keep the
-  // result undefined, which callers can only show as loading.
+  // result undefined, which callers can only show as loading. A refresh that
+  // fails keeps the list already loaded, so callers that ignore the flag
+  // (the manual invite-code dialog) are not left without wallets.
+  const lastLoadedRef = useRef<IWalletWithReferralBindStatus[] | undefined>(
+    undefined,
+  );
   const fetchWalletsOrReadFailure =
     useCallback(async (): Promise<IWalletsWithBoundStatusResult> => {
       try {
-        return await fetchWalletsWithBoundStatus();
+        const loaded = await fetchWalletsWithBoundStatus();
+        lastLoadedRef.current = loaded.walletsWithStatus;
+        return loaded;
       } catch {
-        return { walletsWithStatus: undefined, isWalletReadFailed: true };
+        return {
+          walletsWithStatus: lastLoadedRef.current,
+          isWalletReadFailed: true,
+        };
       }
     }, [fetchWalletsWithBoundStatus]);
 

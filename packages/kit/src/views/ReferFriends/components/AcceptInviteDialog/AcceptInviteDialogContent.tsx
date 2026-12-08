@@ -165,10 +165,16 @@ export function AcceptInviteDialogContent({
       setPostConfig((shown) => nextShownPostConfig(shown, config));
     };
     appEventBus.on(EAppEventBusNames.ReferralPostConfigUpdated, onUpdated);
+    // The rate may have been read a while ago (the dialog can wait behind
+    // other overlays): check a shown rate once more. The answer comes back
+    // through the event above, so it can only change or withdraw the line.
+    if (getInviteeDiscountToPromise(initialPostConfig)) {
+      void backgroundApiProxy.serviceReferralCode.fetchLatestPostConfigQuietly();
+    }
     return () => {
       appEventBus.off(EAppEventBusNames.ReferralPostConfigUpdated, onUpdated);
     };
-  }, []);
+  }, [initialPostConfig]);
   const { walletsWithStatus, isWalletReadFailed, refreshWalletsWithStatus } =
     useFetchWalletsWithBoundStatus();
 
