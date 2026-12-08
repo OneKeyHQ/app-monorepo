@@ -274,6 +274,13 @@ const Box = ({
   ) : (
     <div data-testid={testID}>{children}</div>
   );
+const OrderBody = jest.fn(
+  ({
+    children,
+  }: PropsWithChildren<{
+    onLayout?: (event: { nativeEvent: { layout: { height: number } } }) => void;
+  }>) => <div data-testid="order-body">{children}</div>,
+);
 const Mirror = ({ children }: PropsWithChildren) => children;
 const Empty = () => null;
 
@@ -366,11 +373,14 @@ const mocks = {
     Page: Object.assign(Box, {
       Header: ({ headerTitle }: { headerTitle?: () => ReactNode }) =>
         headerTitle?.() ?? null,
-      Body: Box,
+      Body: OrderBody,
       Footer: Box,
     }),
     Button: Box,
     Icon: Empty,
+    ScrollView: ({ children }: PropsWithChildren) => (
+      <div data-testid="scroll-viewport">{children}</div>
+    ),
     Spinner: () => <div role="progressbar" />,
     SizableText: Box,
     Switch: Box,
@@ -674,6 +684,35 @@ function tapPercentage(view: ReturnType<typeof render>, percent: number) {
   );
   view.rerender(<PerpSimpleOrder />);
 }
+
+it('keeps the slider, touch-down keys and action accessible as the form viewport resizes', () => {
+  const page = render(<PerpSimpleOrder />);
+  const viewport = page.getByTestId('scroll-viewport');
+  const body = page.getByTestId('order-body');
+  const action = () => page.getByTestId('perps-simple-submit');
+  const resizeBody = (height: number) =>
+    act(() => {
+      OrderBody.mock.lastCall?.[0].onLayout?.({
+        nativeEvent: { layout: { height } },
+      });
+    });
+
+  // The sheet can be shorter than the application window.
+  resizeBody(180);
+  expect(viewport.contains(page.getByTestId('perps-simple-amount'))).toBe(true);
+  expect(viewport.contains(page.getByTestId('perps-simple-order-type'))).toBe(
+    true,
+  );
+  expect(viewport.contains(page.getByRole('slider'))).toBe(false);
+  expect(viewport.contains(page.getByText('Backspace'))).toBe(false);
+  expect(viewport.contains(action())).toBe(false);
+  expect(body.contains(action())).toBe(true);
+
+  resizeBody(228);
+  expect(body.contains(action())).toBe(true);
+  resizeBody(600);
+  expect(body.contains(action())).toBe(false);
+});
 
 it('waits for the routed market before showing the order form', async () => {
   instrument.coin = 'ETH';
