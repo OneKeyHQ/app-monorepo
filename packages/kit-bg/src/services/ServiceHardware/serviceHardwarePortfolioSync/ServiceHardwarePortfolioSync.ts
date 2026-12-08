@@ -879,6 +879,7 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
           reason: 'interactive-operation-used-non-ble-transport',
           targetKey,
         });
+        this.replayLockedPortfolioSnapshot(targetKey);
         return false;
       }
       const device = await localDb.getDeviceSafe(targetKey);
@@ -1665,6 +1666,15 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
     const targetKey = this.getSyncTargetKey(eventPayload);
     if (this.interactiveSyncGenerationByTargetKey.has(targetKey)) {
       this.pendingInteractivePayloadByTargetKey.set(targetKey, eventPayload);
+      return;
+    }
+    if (this.pendingLockedPayloadByTargetKey.has(targetKey)) {
+      this.pendingLockedPayloadByTargetKey.set(targetKey, eventPayload);
+      debugPortfolioSyncLog('defer-device-locked-pending', {
+        deviceConnectId: eventPayload.deviceConnectId,
+        targetKey,
+        walletId: eventPayload.walletId,
+      });
       return;
     }
     if (this.pendingDesktopBlePayloadByTargetKey.has(targetKey)) {
