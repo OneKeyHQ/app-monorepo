@@ -24,6 +24,7 @@ import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import {
   useDecodedTxsInitAtom,
   useEffectiveFeePayerAtom,
+  useNativeTokenInfoAtom,
   useNativeTokenTransferAmountToUpdateAtom,
   useSendTxStatusAtom,
   useSignatureConfirmActions,
@@ -143,6 +144,7 @@ import { usePreCheckTokenBalance } from '../../hooks/usePreCheckTokenBalance';
 import { useTransactionSecurityCheck } from '../../hooks/useTransactionSecurityCheck';
 import {
   buildSignatureConfirmPageModel,
+  buildTxValueLine,
   buildWalletSendPreviewModel,
   combineSignatureConfirmPageModels,
   getWalletSendPreview,
@@ -309,6 +311,7 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
         balance,
         logoURI: tokenResp?.[0]?.info.logoURI ?? '',
         info: tokenResp?.[0]?.info,
+        price: tokenResp?.[0]?.price,
       });
     },
     // The policy state is an intentional invalidation signal; bg computes the final value.
@@ -531,6 +534,21 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
   const isDeviceSigned =
     accountUtils.isHwAccount({ accountId }) ||
     accountUtils.isQrAccount({ accountId });
+  const [nativeTokenInfo] = useNativeTokenInfoAtom();
+  // The network's coin as a line shows it, for an EVM call's own value.
+  const txValueToken = useMemo(
+    () =>
+      nativeTokenInfo.info
+        ? {
+            info: nativeTokenInfo.info,
+            price: nativeTokenInfo.price ?? 0,
+            balance: '0',
+            balanceParsed: '0',
+            fiatValue: '0',
+          }
+        : undefined,
+    [nativeTokenInfo.info, nativeTokenInfo.price],
+  );
   const parsedPageModel = useMemo(() => {
     if (!isNewLayoutPage || !decodedTxs?.length) {
       return undefined;
@@ -569,6 +587,18 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
         hasTxData,
         hasMevProtection: Boolean(mevProtectionProvider),
         isDeviceSigned,
+        txValue: networkUtils.isEvmNetwork({ networkId })
+          ? buildTxValueLine({
+              value: (
+                reactiveUnsignedTxs?.[index]?.encodedTx as
+                  | IEncodedTxEvm
+                  | undefined
+              )?.value,
+              components: decodedTx.txDisplay?.components ?? [],
+              nativeToken: txValueToken,
+              networkId,
+            })
+          : undefined,
       });
     });
     const model = combineSignatureConfirmPageModels(models);
@@ -587,6 +617,7 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
     callData,
     reactiveUnsignedTxs,
     sourceInfo?.origin,
+    txValueToken,
     walletSendKnown,
   ]);
   const pageModel = isNextRequestReading ? undefined : parsedPageModel;

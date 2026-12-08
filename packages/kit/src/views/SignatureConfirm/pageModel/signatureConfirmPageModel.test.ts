@@ -19,6 +19,7 @@ import { EApproveType } from '@onekeyhq/shared/types/tx';
 import {
   buildReplaceTxPageModel,
   buildSignatureConfirmPageModel,
+  buildTxValueLine,
   buildWalletSendPreviewModel,
   combineSignatureConfirmPageModels,
   findAddressTags,
@@ -46,7 +47,7 @@ type IFixture = {
     networkId: string;
     accountAddress: string;
     origin?: string;
-    encodedTx?: { to?: string; data?: string };
+    encodedTx?: { to?: string; data?: string; value?: string };
     data?: unknown;
   };
   reply: {
@@ -1790,6 +1791,68 @@ describe('buildSignatureConfirmPageModel · what leaves beside a simulation', ()
         },
       ]),
     ).toEqual(['−0.0001 ETH', '+0.224065 USDC', '−1 ETH']);
+  });
+});
+
+describe('buildTxValueLine', () => {
+  const ether = {
+    info: {
+      address: '',
+      decimals: 18,
+      isNative: true,
+      logoURI: '',
+      name: 'Ether',
+      symbol: 'ETH',
+    },
+    balance: '0',
+    balanceParsed: '0',
+    fiatValue: '0',
+    price: 3000,
+  };
+  const withValue = (name: string, value?: string) => {
+    const fixture = fixtures.find((item) => item.name === name);
+    if (!fixture) throw new OneKeyLocalError(`missing fixture ${name}`);
+    const input = toInput(fixture);
+    return {
+      ...input,
+      txValue: buildTxValueLine({
+        value: value ?? fixture.request.encodedTx?.value,
+        components: input.display?.components ?? [],
+        nativeToken: ether,
+        networkId: input.networkId,
+      }),
+    };
+  };
+  const heroOf = (input: ISignatureConfirmPageInput) =>
+    summarize(buildSignatureConfirmPageModel(input)).hero;
+
+  it('leads with the coin a call sends where the server reads no asset of it (T2.11)', () => {
+    expect(heroOf(withValue('add_liquidity'))).toEqual(['−0.0001 ETH']);
+  });
+
+  it('draws the call’s own value in the simulation’s line of the coin', () => {
+    // The swap's simulation shows the 0.0001 ETH the call sends leaving.
+    expect(heroOf(withValue('swap_self'))).toEqual([
+      '−0.0001 ETH',
+      '+0.224065 USDC',
+    ]);
+    expect(heroOf(withValue('swap_self', '0xb5e620f48000'))).toEqual([
+      '−0.0002 ETH (refund 0.0001)',
+      '+0.224065 USDC',
+    ]);
+  });
+
+  it('adds nothing where the request names the coin leaving, sends none, or the coin is unknown', () => {
+    expect(withValue('send_native').txValue).toBeUndefined();
+    expect(withValue('approve_1000').txValue).toBeUndefined();
+    expect(
+      buildTxValueLine({
+        value: '0x5af3107a4000',
+        components: [],
+        nativeToken: undefined,
+        networkId: 'evm--42161',
+      }),
+    ).toBeUndefined();
   });
 });
 

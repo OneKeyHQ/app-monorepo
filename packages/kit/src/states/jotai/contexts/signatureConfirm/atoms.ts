@@ -116,6 +116,8 @@ export const { atom: nativeTokenInfoAtom, use: useNativeTokenInfoAtom } =
     balance: string;
     logoURI: string;
     info: IToken | undefined;
+    // What the coin is worth, for the new page's line of an EVM call's own value.
+    price?: number;
   }>({
     isLoading: false,
     balance: '0',
