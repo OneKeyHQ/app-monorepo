@@ -2009,7 +2009,7 @@ function HistoryDetails() {
       };
     }
     // A Starknet private transfer read with the account's keys names its other side as today's page does: the private
-    // sender of a receipt, not the public signer that carried it.
+    // sender of a receipt, not the public signer that carried it. It stays in the wallet, never sent to an explorer.
     if (starknetPrivateTx.tx) {
       const ends = getStarknetPrivateTransferEnds(
         starknetPrivateTx.tx.decodedTx,
@@ -2024,6 +2024,7 @@ function HistoryDetails() {
           }),
           address,
           description: describe(address),
+          isPrivate: true,
         };
       }
     }

@@ -513,7 +513,13 @@ type IHistoryDetailsLayoutProps = {
   feeLabel: string;
   fee: ReactNode;
   // The other side of the transaction: whom it was sent to or came from, or what an approval lets spend.
-  counterparty?: { label: string; address: string; description?: ReactNode };
+  counterparty?: {
+    label: string;
+    address: string;
+    description?: ReactNode;
+    // A private address (a Starknet private sender) is read and copied in the wallet only: no explorer is asked about it.
+    isPrivate?: boolean;
+  };
   // A chain's own rows, before the hash: a memo or tag, a Lightning payment's description and preimage (5d).
   detailRows?: { label: string; value: string; isLong?: boolean }[];
   // Several sides in place of the counterparty and the own row (a privacy chain's, an in-app swap's): the other side
@@ -687,7 +693,7 @@ function HistoryDetailsContent({
             label={counterparty.label}
             address={counterparty.address}
             onOpenExplorer={
-              onOpenAddressExplorer
+              onOpenAddressExplorer && !counterparty.isPrivate
                 ? () => onOpenAddressExplorer(counterparty.address)
                 : undefined
             }
