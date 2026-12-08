@@ -55,10 +55,17 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_BASE: ${{ github.event.pull_request.base.ref }}
+          IS_SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
           REPO: ${{ github.repository }}
         run: |
           git fetch origin "$PR_BASE" --depth=1 --no-tags
-          if ! git cat-file -e "origin/$PR_BASE:development/scripts/review-thread-triage.js" 2>/dev/null; then
+          SCRIPT_REF=""
+          if git cat-file -e "origin/$PR_BASE:development/scripts/review-thread-triage.js" 2>/dev/null; then
+            SCRIPT_REF="origin/$PR_BASE"
+          elif [ "$IS_SAME_REPO" = "true" ] && [ -f "development/scripts/review-thread-triage.js" ]; then
+            SCRIPT_REF="HEAD"
+            echo "review-thread-triage.js is not yet on origin/$PR_BASE; falling back to same-repo PR HEAD."
+          else
             echo "review-thread-triage.js is not yet installed on origin/$PR_BASE; skipping."
             echo "available=false" >> "$GITHUB_OUTPUT"
             echo "total_threads=0" >> "$GITHUB_OUTPUT"
@@ -66,7 +73,7 @@ jobs:
           fi
           GATE_DIR=$(mktemp -d "$RUNNER_TEMP/review-score-gate.XXXXXX")
           for script in agent-github-review.js review-closed-threads.js review-score-gate.js review-thread-triage.js; do
-            git show "origin/$PR_BASE:development/scripts/$script" > "$GATE_DIR/$script"
+            git show "$SCRIPT_REF:development/scripts/$script" > "$GATE_DIR/$script"
           done
           node "$GATE_DIR/review-thread-triage.js" \
             --github-repo "$REPO" \
