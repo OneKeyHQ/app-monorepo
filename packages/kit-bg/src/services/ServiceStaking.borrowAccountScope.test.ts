@@ -74,6 +74,66 @@ describe('account-scoped borrow reads', () => {
     expect(get).toHaveBeenCalledTimes(3);
   });
 
+  it('refreshes past an older account read and shares the newly started read', async () => {
+    jest
+      .spyOn(settingsPersistAtom, 'get')
+      .mockResolvedValue(settingsAtomInitialValue);
+    const now = jest.spyOn(performance, 'now').mockReturnValue(1000);
+    const client = axios.create();
+    const older = Promise.withResolvers<{
+      data: { data: { source: string } };
+    }>();
+    const fresh = Promise.withResolvers<{
+      data: { data: { source: string } };
+    }>();
+    const olderStarted = Promise.withResolvers<void>();
+    const freshStarted = Promise.withResolvers<void>();
+    const get = jest
+      .spyOn(client, 'get')
+      .mockImplementationOnce(() => {
+        olderStarted.resolve();
+        return older.promise;
+      })
+      .mockImplementationOnce(() => {
+        freshStarted.resolve();
+        return fresh.promise;
+      });
+    const service = new ServiceStaking({
+      backgroundApi: {
+        serviceAccount: { getAccountAddressForApi: async () => '0xOwner' },
+      },
+    });
+    jest.spyOn(service, 'getClient').mockResolvedValue(client);
+    const params = {
+      ...request,
+      expectedAccountAddress: '0xowner',
+      shareDisplayRead: true,
+    };
+    const earlier = service.getBorrowReserves(params);
+    await olderStarted.promise;
+    now.mockReturnValue(1001);
+    const concurrent = service.getBorrowReserves({
+      ...params,
+      minDisplayReadAt: 1001,
+    });
+    await freshStarted.promise;
+    const manual = service.getBorrowReserves({
+      ...params,
+      minDisplayReadAt: 1001,
+    });
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 0);
+    });
+    expect(get).toHaveBeenCalledTimes(2);
+    fresh.resolve({ data: { data: { source: 'fresh' } } });
+    older.resolve({ data: { data: { source: 'older' } } });
+    await expect(Promise.all([earlier, manual, concurrent])).resolves.toEqual([
+      { source: 'older' },
+      { source: 'fresh' },
+      { source: 'fresh' },
+    ]);
+  });
+
   it('does not certify an empty Earn portfolio when a compatible account address is missing', async () => {
     const eth = {
       networkId: 'evm--1',

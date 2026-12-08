@@ -5122,10 +5122,16 @@ class ServiceStaking extends ServiceBase {
     params: IBorrowReserveRequestParams & {
       expectedAccountAddress?: string;
       shareDisplayRead?: boolean;
+      minDisplayReadAt?: number;
     },
   ) {
-    const { accountId, expectedAccountAddress, shareDisplayRead, ...rest } =
-      earnUtils.normalizeBorrowAddressParams(params);
+    const {
+      accountId,
+      expectedAccountAddress,
+      shareDisplayRead,
+      minDisplayReadAt,
+      ...rest
+    } = earnUtils.normalizeBorrowAddressParams(params);
 
     const accountAddress = accountId
       ? await this.backgroundApi.serviceAccount.getAccountAddressForApi({
@@ -5156,6 +5162,14 @@ class ServiceStaking extends ServiceBase {
       query,
       accountId,
     });
+    const pending = this.borrowReserveDisplayReads.get(key);
+    if (
+      pending &&
+      minDisplayReadAt !== undefined &&
+      pending.startedAt < minDisplayReadAt
+    ) {
+      this.borrowReserveDisplayReads.delete(key);
+    }
     return shareAsyncRead(this.borrowReserveDisplayReads, key, load, (data) =>
       !accountId && isBorrowReservesPayloadUsable(data)
         ? EARN_DISPLAY_NAVIGATION_REUSE_MS

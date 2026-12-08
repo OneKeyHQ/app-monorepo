@@ -19,6 +19,7 @@ type ICacheEntry<TValue> = {
 
 export type ISharedAsyncRead<T> = {
   result: Promise<T>;
+  startedAt: number;
   expiresAt: number;
   consumers: number;
 };
@@ -39,8 +40,14 @@ export function shareAsyncRead<T>(
     return existing.result;
   }
 
+  const startedAt = performance.now();
   const result = load();
-  const entry = { result, expiresAt: Number.POSITIVE_INFINITY, consumers: 1 };
+  const entry = {
+    result,
+    startedAt,
+    expiresAt: Number.POSITIVE_INFINITY,
+    consumers: 1,
+  };
   reads.set(key, entry);
   const clear = () => {
     if (reads.get(key) === entry) reads.delete(key);

@@ -350,6 +350,7 @@ const desktopAccountMarketsMemory = new Map<
 >();
 const desktopAccountMarketsClearSequence = new Map<string, number>();
 const desktopAccountIdentityEpochs = new Map<string, number>();
+const desktopAccountRefreshStarts = new LRUCache<string, number>({ max: 128 });
 const desktopAccountMarketVersions = new Map<string, number>();
 const desktopAccountMarketListeners = new Map<string, Set<() => void>>();
 let desktopAccountRequestSequence = 0;
@@ -598,7 +599,6 @@ export function useEarnDesktopAccountMarkets({
     ]),
   );
   const requestSequence = useRef(0);
-  const forceRefreshCount = useRef(0);
   const remembered = isEarnDesktopDesignPlatform()
     ? {
         scope,
@@ -629,8 +629,7 @@ export function useEarnDesktopAccountMarkets({
   } = usePromiseResult<IAccountMarketsRunResult>(
     async () => {
       const isCurrent = requestScope.capture();
-      const shareDisplayRead =
-        platformEnv.isDesktop && !forceRefreshCount.current;
+      const refreshStartedAt = desktopAccountRefreshStarts.get(scope);
       requestSequence.current += 1;
       const sequence = requestSequence.current;
       if (isEarnDesktopDesignPlatform()) desktopAccountRequestSequence += 1;
@@ -764,8 +763,13 @@ export function useEarnDesktopAccountMarkets({
               };
               const reserves =
                 await backgroundApiProxy.serviceStaking.getBorrowReserves(
-                  shareDisplayRead
-                    ? { ...marketParams, shareDisplayRead: true }
+                  platformEnv.isDesktop
+                    ? {
+                        ...marketParams,
+                        shareDisplayRead: true,
+                        minDisplayReadAt:
+                          desktopAccountRefreshStarts.get(scope),
+                      }
                     : marketParams,
                 );
               if (!isBorrowReservesPayloadUsable(reserves)) {
@@ -818,8 +822,11 @@ export function useEarnDesktopAccountMarkets({
         }));
       }
       const answer = { scope, marketsKey, entries };
+      const isCurrentRefresh =
+        refreshStartedAt === desktopAccountRefreshStarts.get(scope);
       const accepted =
         isCurrent() &&
+        isCurrentRefresh &&
         requestSequence.current === sequence &&
         (!isEarnDesktopDesignPlatform() ||
           (isListReady &&
@@ -866,7 +873,7 @@ export function useEarnDesktopAccountMarkets({
                   },
               )
             : entries,
-        requestGeneration: requestScope,
+        requestGeneration: isCurrentRefresh ? requestScope : undefined,
       };
     },
     // marketsKey stands in for the markets array, which is rebuilt on every poll
@@ -920,17 +927,16 @@ export function useEarnDesktopAccountMarkets({
     [entries],
   );
   // Asked after a transaction settles too, when this page may be underneath
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(() => {
     if (isScopeUnavailable) {
       appEventBus.emit(EAppEventBusNames.AccountUpdate, undefined);
     }
-    forceRefreshCount.current += 1;
-    try {
-      await run({ alwaysSetState: true });
-    } finally {
-      forceRefreshCount.current -= 1;
-    }
-  }, [isScopeUnavailable, run]);
+    // Share post-refresh reads across the Home, Loans and Portfolio runners.
+    // They must agree on when an earlier read became stale after settlement.
+    if (platformEnv.isDesktop)
+      desktopAccountRefreshStarts.set(scope, performance.now());
+    return run({ alwaysSetState: true });
+  }, [isScopeUnavailable, run, scope]);
 
   const matchesAccountMarkets =
     isListReady && isCurrentAccount && result.marketsKey === marketsKey;
