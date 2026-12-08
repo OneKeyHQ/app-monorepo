@@ -908,6 +908,39 @@ describe('market native list rows', () => {
     ]);
   });
 
+  it('patches a Perps volume tick on the existing snapshot', () => {
+    const snapshot = (volume24h: string) =>
+      buildMarketNativeSnapshot({
+        rows: [
+          buildPerpsMarketRow({
+            presentation,
+            responsive: true,
+            item: {
+              name: 'BTC',
+              displayName: 'BTC',
+              tokenImageUrl: '',
+              maxLeverage: 40,
+              volume24h,
+            },
+          }),
+        ],
+        generation: 1,
+        presentation,
+        loading: false,
+        noDataMessage: 'No data',
+        retryMessage: 'Retry',
+        contentPaddingBottom: 20,
+      });
+    const next = snapshot('2300000');
+    expect(buildMarketNativeRowPatches(snapshot('1200000'), next)).toEqual([
+      {
+        type: 'market',
+        key: 'BTC',
+        changes: { subtitle: expect.any(String), metrics: expect.any(Array) },
+      },
+    ]);
+  });
+
   it('patches quote metrics but uses a full snapshot when visible columns change', () => {
     const row = buildTokenMarketRow({
       item: token,

@@ -77,15 +77,9 @@ export function SimplePortfolioTabs({
         </XStack>
         {renderHeaderAction?.(activeTab)}
       </XStack>
-      {tabs.map((tab) => (
-        <YStack
-          key={tab}
-          gap="$3"
-          display={activeTab === tab ? 'flex' : 'none'}
-        >
-          {children(tab)}
-        </YStack>
-      ))}
+      <YStack key={activeTab} gap="$3">
+        {children(activeTab)}
+      </YStack>
     </YStack>
   );
 }
