@@ -119,7 +119,7 @@ const PORTFOLIO_DISPLAY_AMOUNT_MAX_BYTES = 47;
 const PORTFOLIO_DISPLAY_AMOUNT_MAX_SIGNIFICANT_DIGITS = 7;
 // Exact glyph code points verified in Pro 2 Portfolio compiled Roobert .bin
 // fonts (excluding U+00AD soft hyphen and all invisible/unassigned code points
-// outside the compiled cmap). Kept as explicit ranges for Hermes compatibility.
+// outside the compiled glyph map). Kept as explicit ranges for Hermes compatibility.
 const PORTFOLIO_FIRMWARE_FONT_RANGES = [
   [0x00_20, 0x00_7e],
   [0x00_a0, 0x00_ac],
