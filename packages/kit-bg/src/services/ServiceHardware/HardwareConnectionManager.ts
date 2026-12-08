@@ -59,13 +59,9 @@ export class HardwareConnectionManager {
     if (!platformEnv.isNativeAndroid) {
       return false;
     }
-    const serviceSetting = this.backgroundApi?.serviceSetting;
-    if (typeof serviceSetting?.isAndroidUsbAutoEnabled === 'function') {
-      return serviceSetting.isAndroidUsbAutoEnabled();
-    }
-    const currentSettingType =
-      await serviceSetting?.getHardwareTransportType?.();
-    return currentSettingType === EHardwareTransportType.NativeUsb;
+    return Boolean(
+      await this.backgroundApi?.serviceSetting?.isAndroidUsbAutoEnabled?.(),
+    );
   }
 
   private bluetoothPermissionPromise: Promise<boolean> | undefined;

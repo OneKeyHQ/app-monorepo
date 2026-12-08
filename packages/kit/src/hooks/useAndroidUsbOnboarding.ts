@@ -46,20 +46,7 @@ export async function resolveNativeForceTransportType(
     return EHardwareTransportType.BLE;
   }
   if (platformEnv.isNativeAndroid) {
-    const serviceSetting = backgroundApiProxy?.serviceSetting as
-      | {
-          isAndroidUsbAutoEnabled?: () => Promise<boolean>;
-          getHardwareTransportType?: () => Promise<EHardwareTransportType>;
-        }
-      | undefined;
-    if (typeof serviceSetting?.isAndroidUsbAutoEnabled === 'function') {
-      return (await serviceSetting.isAndroidUsbAutoEnabled())
-        ? EHardwareTransportType.NativeUsb
-        : EHardwareTransportType.BLE;
-    }
-    const currentTransportType =
-      await serviceSetting?.getHardwareTransportType?.();
-    return currentTransportType === EHardwareTransportType.NativeUsb
+    return (await backgroundApiProxy.serviceSetting.isAndroidUsbAutoEnabled())
       ? EHardwareTransportType.NativeUsb
       : EHardwareTransportType.BLE;
   }
@@ -80,23 +67,18 @@ export function useAndroidUsbAutoEnabled(isFocused = true): boolean {
       return;
     }
     let active = true;
-    const serviceSetting = backgroundApiProxy?.serviceSetting as
-      | { isAndroidUsbAutoEnabled?: () => Promise<boolean> }
-      | undefined;
-    if (typeof serviceSetting?.isAndroidUsbAutoEnabled === 'function') {
-      void serviceSetting
-        .isAndroidUsbAutoEnabled()
-        .then((result) => {
-          if (active) {
-            setEnabled(Boolean(result));
-          }
-        })
-        .catch(() => {
-          if (active) {
-            setEnabled(false);
-          }
-        });
-    }
+    void backgroundApiProxy.serviceSetting
+      .isAndroidUsbAutoEnabled()
+      .then((result) => {
+        if (active) {
+          setEnabled(Boolean(result));
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setEnabled(false);
+        }
+      });
     return () => {
       active = false;
     };

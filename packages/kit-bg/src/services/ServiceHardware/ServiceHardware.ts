@@ -515,22 +515,13 @@ class ServiceHardware extends ServiceBase {
 
   private activeHardwareTransportType: EHardwareTransportType | undefined;
 
-  private async isAndroidUsbAutoEnabledSafe(): Promise<boolean> {
+  private async isAndroidUsbAutoEnabled(): Promise<boolean> {
     if (!platformEnv.isNativeAndroid) {
       return false;
     }
-    const serviceSetting = this.backgroundApi?.serviceSetting;
-    if (typeof serviceSetting?.isAndroidUsbAutoEnabled === 'function') {
-      return serviceSetting.isAndroidUsbAutoEnabled();
-    }
-    try {
-      return (
-        (await serviceSetting?.getHardwareTransportType?.()) ===
-        EHardwareTransportType.NativeUsb
-      );
-    } catch {
-      return false;
-    }
+    return Boolean(
+      await this.backgroundApi?.serviceSetting?.isAndroidUsbAutoEnabled?.(),
+    );
   }
 
   private sdkInstanceMutex = new Semaphore(1);
@@ -1324,7 +1315,7 @@ class ServiceHardware extends ServiceBase {
     }
 
     const androidUsbAutoEnabled = platformEnv.isNativeAndroid
-      ? await this.isAndroidUsbAutoEnabledSafe()
+      ? await this.isAndroidUsbAutoEnabled()
       : false;
     // On Android with auto USB enabled, initialize the SDK once in
     // 'react-native-combined' mode and keep it alive across USB attach/detach
@@ -4359,9 +4350,16 @@ class ServiceHardware extends ServiceBase {
     params: IUpdateFirmwareWorkflowParams,
   ) {
     const connectId = params.releaseResult.originalConnectId;
-    const dbDevice = await localDb.getDeviceByQuery({
-      connectId,
-    });
+    let dbDevice = connectId
+      ? await localDb.getDeviceByQuery({
+          connectId,
+        })
+      : undefined;
+    if (!dbDevice && params.releaseResult.features) {
+      dbDevice = await localDb.getDeviceByQuery({
+        features: params.releaseResult.features,
+      });
+    }
     if (!dbDevice || !connectId) {
       return;
     }
@@ -5437,7 +5435,7 @@ class ServiceHardware extends ServiceBase {
     let androidDeviceSerialNo: string | undefined;
 
     if (!platformEnv.isSupportDesktopBle && platformEnv.isNativeAndroid) {
-      const androidUsbAutoEnabled = await this.isAndroidUsbAutoEnabledSafe();
+      const androidUsbAutoEnabled = await this.isAndroidUsbAutoEnabled();
       if (!androidUsbAutoEnabled) {
         if (
           !resolvedNativeTransportType ||
@@ -5507,6 +5505,25 @@ class ServiceHardware extends ServiceBase {
     if (!platformEnv.isSupportDesktopBle) {
       if (platformEnv.isNative) {
         if (platformEnv.isNativeAndroid && androidUseUsbConnectId) {
+          // Persist newly observed USB alias for existing BLE-only wallets so
+          // follow-up DB lookups by originalConnectId (e.g. firmware update
+          // completion and reminder cleanup) resolve the saved device record.
+          if (
+            device?.id &&
+            !device.usbConnectId &&
+            androidMatchedUsbConnectId &&
+            androidMatchedUsbConnectId.toLowerCase() !==
+              device.bleConnectId?.toLowerCase()
+          ) {
+            try {
+              await localDb.updateDeviceConnectId({
+                dbDeviceId: device.id,
+                usbConnectId: androidMatchedUsbConnectId,
+              });
+            } catch {
+              // Keep USB routing even if persisting the newly observed USB alias fails.
+            }
+          }
           // Android automatic USB: prefer matched live USB ID / serial when available.
           return {
             connectId:

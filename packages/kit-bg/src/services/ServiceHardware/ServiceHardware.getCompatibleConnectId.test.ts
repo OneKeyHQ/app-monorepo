@@ -426,6 +426,10 @@ describe('ServiceHardware.getCompatibleConnectId', () => {
       connectId: 'PR123456',
       transportType: EHardwareTransportType.NativeUsb,
     });
+    expect(mockedLocalDb.updateDeviceConnectId).toHaveBeenCalledWith({
+      dbDeviceId: 'db-ble-only-device',
+      usbConnectId: 'PR123456',
+    });
     expect(mockedCheckBLEPermissions).not.toHaveBeenCalled();
     expect(mockedCheckBLEState).not.toHaveBeenCalled();
 
@@ -453,6 +457,10 @@ describe('ServiceHardware.getCompatibleConnectId', () => {
     ).resolves.toEqual({
       connectId: 'PR123456',
       transportType: EHardwareTransportType.NativeUsb,
+    });
+    expect(mockedLocalDb.updateDeviceConnectId).toHaveBeenCalledWith({
+      dbDeviceId: 'db-legacy-ble-only-device',
+      usbConnectId: 'PR123456',
     });
     expect(mockedCheckBLEPermissions).not.toHaveBeenCalled();
     expect(mockedCheckBLEState).not.toHaveBeenCalled();
