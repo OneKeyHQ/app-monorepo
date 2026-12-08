@@ -1259,9 +1259,10 @@ describe('ServiceFirmwareUpdate.detectActiveAccountFirmwareUpdates', () => {
     });
     service.detectMap.firstDetectAt =
       Date.now() - timerUtils.getTimeDurationMs({ minute: 2 });
-    service.detectMap.detectMapCache.ONEKEY_USB_ID = {
-      lastDetectAt: Date.now(),
-    };
+    service.detectMap.updateLastDetectAt({
+      connectId: 'ONEKEY_USB_ID',
+      completed: true,
+    });
 
     const result = await service.detectActiveAccountFirmwareUpdates({
       connectId: 'ONEKEY_BLE_ID',
@@ -1279,6 +1280,55 @@ describe('ServiceFirmwareUpdate.detectActiveAccountFirmwareUpdates', () => {
         deviceKey: 'db-device-1',
       },
     );
+    expect(getCompatibleConnectId).not.toHaveBeenCalled();
+  });
+
+  it('returns deferred instead of cooldown when signing delayed detection before the first check', async () => {
+    mockedLocalDb.getDeviceByQuery.mockResolvedValue({
+      id: 'db-device-1',
+      connectId: 'ONEKEY_USB_ID',
+      usbConnectId: 'ONEKEY_USB_ID',
+      bleConnectId: 'ONEKEY_BLE_ID',
+      vendor: EHardwareVendor.onekey,
+    } as IDBDevice);
+    const getCompatibleConnectId = jest.fn();
+    const tryRunExclusiveOneKeyOperation = jest.fn(
+      async (operation: () => Promise<unknown>) => ({
+        acquired: true as const,
+        result: await operation(),
+      }),
+    );
+    const service = new ServiceFirmwareUpdate({
+      backgroundApi: {
+        serviceDevSetting: {
+          getFirmwareUpdateDevSettings: jest.fn().mockResolvedValue(false),
+        },
+        serviceHardware: {
+          getCompatibleConnectId,
+        },
+        serviceHardwareUI: {
+          silenceDeviceStageForFirmwareWorkflow: jest.fn(),
+          tryRunExclusiveOneKeyOperation,
+        },
+        serviceFirmwareUpdate: {
+          showAutoUpdateCheckDebugToast: jest.fn(),
+        },
+      } as unknown as IBackgroundApi,
+    });
+    service.detectMap.firstDetectAt =
+      Date.now() - timerUtils.getTimeDurationMs({ minute: 2 });
+    await service.delayShouldDetectTimeCheck({ connectId: 'ONEKEY_BLE_ID' });
+
+    const result = await service.detectActiveAccountFirmwareUpdates({
+      connectId: 'ONEKEY_BLE_ID',
+    });
+
+    expect(result.status).toBe('throttled');
+    if (result.status === 'throttled') {
+      expect(result.reason).toBe('deferred');
+      expect(result.retryAfterMs).toBeGreaterThan(0);
+      expect(result.retryAfterMs).toBeLessThanOrEqual(5 * 60_000);
+    }
     expect(getCompatibleConnectId).not.toHaveBeenCalled();
   });
 
