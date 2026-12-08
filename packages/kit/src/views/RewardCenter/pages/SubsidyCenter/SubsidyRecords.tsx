@@ -531,6 +531,7 @@ function DesktopSubsidyRecords({ identity }: { identity: string | undefined }) {
     isFetching,
     isRefreshError,
     needsManualLoad,
+    setPageRows,
   } = query;
   const issue = getSubsidyRecordsIssue(query);
   const pages = useMemo(() => {
@@ -543,6 +544,11 @@ function DesktopSubsidyRecords({ identity }: { identity: string | undefined }) {
     return getDesktopRecordPages(data.items, height - pagerHeight - pagerGap);
   }, [data, height]);
   const current = Math.min(page, Math.max(1, pages.length));
+  // The poll follows the rows on screen, not the whole buffer.
+  const pageRows = pages[current - 1];
+  useEffect(() => {
+    setPageRows(pageRows);
+  }, [pageRows, setPageRows]);
   const reset = useCallback(() => {
     setPage(1);
     restart();
@@ -583,7 +589,7 @@ function DesktopSubsidyRecords({ identity }: { identity: string | undefined }) {
     data && height > 0
       ? {
           ...data,
-          items: pages[current - 1] ?? [],
+          items: pageRows ?? [],
           isPartial: data.isPartial || needsManualLoad,
         }
       : undefined;

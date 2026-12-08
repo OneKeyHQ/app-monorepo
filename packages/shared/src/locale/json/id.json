@@ -6947,6 +6947,7 @@
   "tx_confirm_watch_only_cant_sign__title": "Akun yang dipantau tidak dapat menandatangani",
   "tx_history_payment_id__title": "Payment ID",
   "tx_history_preimage__title": "Preimage",
+  "universal_search_entry_placeholder__title": "Token / saham / alamat",
   "update.install_and_restart": "Instal dan restart",
   "update.new_update_downloaded": "Sebuah pembaruan baru telah diunduh. Apakah Anda ingin menginstal dan memulai ulang aplikasi sekarang?",
   "update.all_other_apps_closed": "Semua aplikasi OneKey lainnya dan alat peningkatan web ditutup.",

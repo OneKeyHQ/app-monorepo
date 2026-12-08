@@ -6947,6 +6947,7 @@
   "tx_confirm_watch_only_cant_sign__title": "Watch-only accounts can't sign",
   "tx_history_payment_id__title": "Payment ID",
   "tx_history_preimage__title": "Preimage",
+  "universal_search_entry_placeholder__title": "Token / stock / address",
   "update.install_and_restart": "Install and restart",
   "update.new_update_downloaded": "A new update has been downloaded. Would you like to install and restart the app now?",
   "update.all_other_apps_closed": "All other OneKey Apps and web upgrade tools are closed.",

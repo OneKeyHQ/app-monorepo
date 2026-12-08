@@ -6947,6 +6947,7 @@
   "tx_confirm_watch_only_cant_sign__title": "শুধু দেখার অ্যাকাউন্ট সাইন করতে পারে না",
   "tx_history_payment_id__title": "Payment ID",
   "tx_history_preimage__title": "প্রিইমেজ",
+  "universal_search_entry_placeholder__title": "টোকেন / শেয়ার / ঠিকানা",
   "update.install_and_restart": "ইনস্টল করুন এবং পুনরায় চালু করুন",
   "update.new_update_downloaded": "নতুন আপডেট ডাউনলোড করা হয়েছে। আপনি কি এখনই ইন্সটল এবং অ্যাপটি পুনরায় চালু করতে চান?",
   "update.all_other_apps_closed": "অন্য সমস্ত OneKey অ্যাপ এবং ওয়েব আপগ্রেড সরঞ্জামগুলি বন্ধ আছে।",
