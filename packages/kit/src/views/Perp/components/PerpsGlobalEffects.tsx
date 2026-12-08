@@ -17,6 +17,7 @@ import {
   usePerpsActiveAccountRefreshHookAtom,
   usePerpsActiveAssetAtom,
   usePerpsActiveOrderBookOptionsAtom,
+  usePerpsBalanceNeedsMarksAtom,
   usePerpsWebSocketConnectedAtom,
   useTradingModeAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms/perps';
@@ -901,9 +902,11 @@ function WebSocketSubscriptionUpdate() {
   tradeRouteViewStateRef.current = tradeRouteViewState;
   const syncSequenceRef = useRef(0);
 
+  const [balanceNeedsMarks] = usePerpsBalanceNeedsMarksAtom();
   const subscriptionPlan = planTradeSubscriptions({
     activeInstrument: activeTradeInstrumentRef.current,
     hasAccount: !!accountAddress,
+    balanceNeedsMarks,
     orderBookOptions: activeOrderBookOptionsRef.current,
     viewState: tradeRouteViewStateRef.current,
   });
