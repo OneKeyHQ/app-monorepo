@@ -353,14 +353,10 @@ export default function PerpSimpleLayout() {
   );
   const isEmptyAccount =
     hasAccount &&
-    !value?.isAccountValuePartial &&
+    !value?.hasOutcomeBalances &&
     value?.accountValue !== undefined &&
     new BigNumber(value.accountValue).lte(0);
   const accountValue = simpleUsd(hasAccount ? value?.accountValue : undefined);
-  const formattedAccountValue =
-    hasAccount && value?.isAccountValuePartial && accountValue !== '--'
-      ? `≈${accountValue}`
-      : accountValue;
   const pnlAmount = hasAccount ? simpleUsd(pnl) : '--';
   const pnlPercent =
     hasAccount && currentAccountHistory?.pnlPercent !== undefined
@@ -464,7 +460,7 @@ export default function PerpSimpleLayout() {
                       adjustsFontSizeToFit
                       flexShrink={1}
                     >
-                      {hideValue ? '****' : formattedAccountValue}
+                      {hideValue ? '****' : accountValue}
                     </RollingNumberText>
                   </XStack>
                   <XStack gap="$1" alignItems="baseline">
