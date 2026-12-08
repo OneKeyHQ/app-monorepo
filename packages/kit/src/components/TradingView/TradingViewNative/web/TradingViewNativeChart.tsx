@@ -68,7 +68,6 @@ import {
 } from '../utils/subIndicatorPriceScale';
 import {
   getTradingViewNativeSubIndicatorAxisLabel,
-  getTradingViewNativeSubIndicatorLegendCompareRegionAtPoint,
   getTradingViewNativeSubIndicatorLegendIndicatorAtPoint,
   getTradingViewNativeSubIndicatorValueRange,
   getTradingViewNativeVisibleSubIndicatorPaneCount,
@@ -98,6 +97,10 @@ import {
   getTradingViewNativeWheelZoomAnchorX,
   getTradingViewNativeWheelZoomScale,
 } from './chartWheel';
+import {
+  followTradingViewNativeHoveredCompareLegend,
+  getTradingViewNativeCompareLegendRegionAtPoint,
+} from './compareLegendHover';
 import { ChartInspector } from './drawings/ChartInspector';
 import { getDataWindowSnapshot } from './drawings/dataWindow';
 import { DrawingToolbar } from './drawings/DrawingToolbar';
@@ -477,6 +480,10 @@ export const TradingViewNativeChart = memo(
     >([]);
     const [hoveredCompareLegend, setHoveredCompareLegend] =
       useState<ITradingViewNativeCompareLegendHitRegion | null>(null);
+    // Where the pointer last moved on the canvas, for the hovered legend row.
+    const compareLegendPointerRef = useRef<{ x: number; y: number } | null>(
+      null,
+    );
     const priceScaleModelRef = useRef(
       createTradingViewNativeWebPriceScaleModel(defaultPriceRangeScale),
     );
@@ -792,6 +799,21 @@ export const TradingViewNativeChart = memo(
           scene?.subIndicatorLegendHitRegions ?? [];
         compareLegendHitRegionsRef.current =
           scene?.compareLegendHitRegions ?? [];
+        const compareLegendPointer = compareLegendPointerRef.current;
+        if (compareLegendPointer) {
+          const regionAtPointer =
+            getTradingViewNativeCompareLegendRegionAtPoint({
+              compareRegions: compareLegendHitRegionsRef.current,
+              subIndicatorRegions: subIndicatorLegendHitRegionsRef.current,
+              ...compareLegendPointer,
+            });
+          setHoveredCompareLegend((current) =>
+            followTradingViewNativeHoveredCompareLegend(
+              current,
+              regionAtPointer,
+            ),
+          );
+        }
         referenceLineHitRegionsRef.current =
           scene?.referenceLineHitRegions ?? [];
         referenceLineRectsRef.current = scene?.referenceLineRects ?? [];
@@ -1537,15 +1559,15 @@ export const TradingViewNativeChart = memo(
         if (onCompareLegendAction) {
           const pointerX = event.clientX - canvasRect.left;
           const pointerY = event.clientY - canvasRect.top;
-          const compareRegion =
-            compareLegendHitRegionsRef.current.find(({ rect }) =>
-              containsPoint(rect, pointerX, pointerY),
-            ) ??
-            getTradingViewNativeSubIndicatorLegendCompareRegionAtPoint({
-              regions: subIndicatorLegendHitRegionsRef.current,
-              x: pointerX,
-              y: pointerY,
-            });
+          // The rows of the frame on screen. A crosshair moved below can move
+          // them; the next frame then corrects the hovered row.
+          compareLegendPointerRef.current = { x: pointerX, y: pointerY };
+          const compareRegion = getTradingViewNativeCompareLegendRegionAtPoint({
+            compareRegions: compareLegendHitRegionsRef.current,
+            subIndicatorRegions: subIndicatorLegendHitRegionsRef.current,
+            x: pointerX,
+            y: pointerY,
+          });
           if (compareRegion) {
             setHoveredCompareLegend((current) =>
               current?.key === compareRegion.key &&
@@ -1926,6 +1948,7 @@ export const TradingViewNativeChart = memo(
       };
     }, [measuredChartWidth, showNavigationControls, timeAxisHeight]);
     const handleChartMouseLeave = useCallback(() => {
+      compareLegendPointerRef.current = null;
       setIsNavigationHotZoneHovered(false);
       hidePriceSelection();
       handlePointerLeave();
