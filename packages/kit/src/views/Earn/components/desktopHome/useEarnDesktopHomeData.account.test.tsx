@@ -8,6 +8,7 @@ import { act, render, renderHook, waitFor } from '@testing-library/react';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IBorrowMarketItem } from '@onekeyhq/shared/types/staking';
 
+import { createDesktopBorrowMarketsStore } from './desktopBorrowMarketsStore';
 import {
   getHomeNetWorthAccountKey,
   publishHomeNetWorth,
@@ -563,7 +564,7 @@ it('does not publish an account read after the source generation changes before 
     useEarnDesktopAccountMarkets({
       markets,
       isListReady: true,
-      isActive: false,
+      isActive: true,
       listGeneration: 1,
       isListGenerationCurrent: () => generationCurrent,
     }),
@@ -581,6 +582,87 @@ it('does not publish an account read after the source generation changes before 
   expect(view.result.current.loans).toHaveLength(0);
   reader.unmount();
   view.unmount();
+});
+
+it('reads account reserves once on refocus when the delayed market refresh returns the same list', async () => {
+  jest.useFakeTimers();
+  const refreshedMarkets = deferred<IBorrowMarketItem[]>();
+  const available = [
+    market,
+    { ...market, marketAddress: '0xother' },
+    { ...market, marketAddress: '0xthird' },
+  ];
+  mockGetStrictMarkets
+    .mockResolvedValueOnce(available)
+    .mockReturnValueOnce(refreshedMarkets.promise);
+  mockGetBorrowReserves.mockResolvedValue(loan('1'));
+  const store = createDesktopBorrowMarketsStore(mockGetStrictMarkets, 180_000, {
+    getCurrent: () => true,
+    subscribe: () => () => undefined,
+  });
+  const isGenerationCurrent = (generation: number | undefined) => {
+    const snapshot = store.getSnapshot();
+    return snapshot.generation === generation && !snapshot.lastAttemptFailed;
+  };
+  const view = renderHook(
+    ({ isActive }) => {
+      const list = React.useSyncExternalStore(
+        store.subscribe,
+        store.getSnapshot,
+      );
+      React.useEffect(() => {
+        if (isActive) return store.activate();
+        return undefined;
+      }, [isActive]);
+      const account = useEarnDesktopAccountMarkets({
+        markets: list.markets,
+        isListReady: list.generation > 0 && !list.lastAttemptFailed,
+        listGeneration: list.generation,
+        isListGenerationCurrent: isGenerationCurrent,
+        isActive,
+      });
+      return { list, account };
+    },
+    { initialProps: { isActive: true } },
+  );
+  try {
+    await waitFor(() =>
+      expect(view.result.current.account.isLoaded).toBe(true),
+    );
+    expect(mockGetBorrowReserves).toHaveBeenCalledTimes(3);
+    const generation = view.result.current.list.generation;
+
+    mockIsFocused = false;
+    view.rerender({ isActive: false });
+    await act(() => jest.advanceTimersByTimeAsync(181_000));
+    expect(mockGetBorrowReserves).toHaveBeenCalledTimes(3);
+
+    mockIsFocused = true;
+    view.rerender({ isActive: true });
+    await waitFor(() => expect(mockGetBorrowReserves).toHaveBeenCalledTimes(6));
+    expect(mockGetStrictMarkets).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      refreshedMarkets.resolve(available.map((item) => ({ ...item })));
+      await refreshedMarkets.promise;
+    });
+    await act(() => jest.advanceTimersByTimeAsync(1));
+    expect(view.result.current.list.generation).toBe(generation);
+    expect(view.result.current.account.isLoaded).toBe(true);
+    expect(mockGetBorrowReserves).toHaveBeenCalledTimes(6);
+
+    await act(() => jest.advanceTimersByTimeAsync(60_000));
+    expect(mockGetBorrowReserves).toHaveBeenCalledTimes(9);
+    expect(mockGetStrictMarkets).toHaveBeenCalledTimes(2);
+
+    mockIsFocused = false;
+    view.rerender({ isActive: false });
+    await act(() => view.result.current.account.refresh());
+    expect(mockGetBorrowReserves).toHaveBeenCalledTimes(12);
+  } finally {
+    view.unmount();
+    jest.useRealTimers();
+  }
 });
 
 it('revalidates an account when the strict desktop list recovers and then changes generation', async () => {

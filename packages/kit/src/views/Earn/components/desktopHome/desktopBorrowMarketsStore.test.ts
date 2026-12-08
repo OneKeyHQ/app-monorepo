@@ -191,9 +191,60 @@ describe('desktop borrow markets store', () => {
     vis.set(true);
     await jest.advanceTimersByTimeAsync(0);
     expect(fetchMarkets).toHaveBeenCalledTimes(2);
+    expect(store.getSnapshot().generation).toBe(1);
     vis.set(false);
     await jest.advanceTimersByTimeAsync(3000);
     expect(fetchMarkets).toHaveBeenCalledTimes(2);
+    leave();
+  });
+
+  it('keeps a generation for equal automatic answers and advances it when market data changes', async () => {
+    const changed = { ...market, marketAddress: '0xdef' };
+    const changedPairs = {
+      ...changed,
+      loanPairs: [
+        {
+          collateralReserveAddress: '0x123',
+          borrowReserveAddress: '0x456',
+          netApy: '1.5',
+          maxLtv: '0.6',
+        },
+      ],
+    };
+    const fetchMarkets = jest
+      .fn()
+      .mockResolvedValueOnce([market])
+      .mockResolvedValueOnce([{ ...market, network: { ...market.network } }])
+      .mockResolvedValueOnce([changed])
+      .mockResolvedValueOnce([changedPairs])
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce([changedPairs]);
+    const store = createDesktopBorrowMarketsStore(
+      fetchMarkets,
+      1000,
+      visibility(),
+    );
+    const leave = store.activate();
+    await jest.advanceTimersByTimeAsync(0);
+    const initial = store.getSnapshot();
+
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(store.getSnapshot().generation).toBe(initial.generation);
+    expect(store.getSnapshot().markets).toBe(initial.markets);
+
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(store.getSnapshot().generation).toBe(initial.generation + 1);
+    expect(store.getSnapshot().markets).toEqual([changed]);
+
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(store.getSnapshot().generation).toBe(initial.generation + 2);
+    expect(store.getSnapshot().markets).toEqual([changedPairs]);
+
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(store.getSnapshot().lastAttemptFailed).toBe(true);
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(store.getSnapshot().generation).toBe(initial.generation + 3);
+    expect(store.getSnapshot().lastAttemptFailed).toBe(false);
     leave();
   });
 

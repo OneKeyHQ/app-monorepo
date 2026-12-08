@@ -343,7 +343,7 @@ it('does not publish an old fresh response after switching A to B to A', async (
   expect(view.result.current.holdings.get('usdc')?.amount).toBe('3');
 });
 
-it('keeps the later request when two views finish in reverse order', async () => {
+it('keeps a later forced read when the original shared read finishes last', async () => {
   const old = Promise.withResolvers<ReturnType<typeof fresh>>();
   mockFetchAccountTokens
     .mockReturnValueOnce(old.promise)
@@ -358,6 +358,9 @@ it('keeps the later request when two views finish in reverse order', async () =>
       refreshNetworkIds: ['evm--1'],
     }),
   ]);
+  await waitFor(() => expect(mockFetchAccountTokens).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(view.result.current[1]?.accounts).toHaveLength(1));
+  await act(async () => view.result.current[1]?.refresh());
   await waitFor(() => expect(mockFetchAccountTokens).toHaveBeenCalledTimes(2));
   await waitFor(() =>
     expect(view.result.current[1]?.holdings.get('usdc')?.amount).toBe('5'),
@@ -369,6 +372,34 @@ it('keeps the later request when two views finish in reverse order', async () =>
   await waitFor(() =>
     expect(view.result.current[0]?.holdings.get('usdc')?.amount).toBe('5'),
   );
+});
+
+it('shares a pending token list between two views of the same wallet', async () => {
+  mockActiveAccountId = 'imported--holdings-overlap--0';
+  mockSelectedAccountId = '';
+  const pending = Promise.withResolvers<ReturnType<typeof fresh>>();
+  mockFetchAccountTokens.mockReturnValue(pending.promise);
+  const useHoldings = () =>
+    useEarnDesktopWalletHoldings({
+      isActive: true,
+      refreshNetworkIds: ['evm--1'],
+    });
+  const first = renderHook(useHoldings);
+  await waitFor(() => expect(mockFetchAccountTokens).toHaveBeenCalledTimes(1));
+  const second = renderHook(useHoldings);
+  await waitFor(() =>
+    expect(mockGetAccountsLocalTokens).toHaveBeenCalledTimes(2),
+  );
+
+  await act(async () => {
+    pending.resolve(fresh('5'));
+    await pending.promise;
+  });
+  await waitFor(() => {
+    expect(first.result.current.holdings.get('usdc')?.amount).toBe('5');
+    expect(second.result.current.holdings.get('usdc')?.amount).toBe('5');
+  });
+  expect(mockFetchAccountTokens).toHaveBeenCalledTimes(1);
 });
 
 it('restores the same verified owner cache while its next read is pending', async () => {
@@ -457,6 +488,9 @@ it('does not let an older success hide a newer failed network request', async ()
       refreshNetworkIds: ['evm--1'],
     }),
   ]);
+  await waitFor(() => expect(mockFetchAccountTokens).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(view.result.current[1]?.accounts).toHaveLength(1));
+  await act(async () => view.result.current[1]?.refresh());
   await waitFor(() => expect(view.result.current[1]?.hasError).toBe(true));
   await act(async () => {
     old.resolve(fresh('99'));
@@ -508,6 +542,11 @@ it('propagates a newer network failure to another already loaded view', async ()
   await waitFor(() =>
     expect(view.result.current[0]?.holdings.get('usdc')?.amount).toBe('5'),
   );
+  await waitFor(() =>
+    expect(view.result.current[1]?.holdings.get('usdc')?.amount).toBe('5'),
+  );
+  await act(async () => view.result.current[1]?.refresh());
+  await waitFor(() => expect(mockFetchAccountTokens).toHaveBeenCalledTimes(2));
   await act(async () => {
     later.reject(new Error('offline'));
     await later.promise.catch(() => undefined);
@@ -583,8 +622,7 @@ it('preserves a forced wallet refresh across retained effect reconnection', asyn
   const pending = Promise.withResolvers<ReturnType<typeof fresh>>();
   mockFetchAccountTokens
     .mockResolvedValueOnce(fresh('3'))
-    .mockReturnValueOnce(pending.promise)
-    .mockResolvedValue(fresh('5'));
+    .mockReturnValue(pending.promise);
   const resultRef: {
     current?: ReturnType<typeof useEarnDesktopWalletHoldings>;
   } = {};
@@ -617,17 +655,14 @@ it('preserves a forced wallet refresh across retained effect reconnection', asyn
       <Probe />
     </WalletActivity>,
   );
-  await waitFor(() =>
-    expect(mockFetchAccountTokens.mock.calls.length).toBeGreaterThanOrEqual(3),
-  );
+  await act(async () => {
+    pending.resolve(fresh('5'));
+    await pending.promise;
+  });
   await waitFor(() =>
     expect(resultRef.current?.holdings.get('usdc')?.amount).toBe('5'),
   );
-  await act(async () => {
-    pending.resolve(fresh('99'));
-    await pending.promise;
-  });
-  expect(resultRef.current?.holdings.get('usdc')?.amount).toBe('5');
+  expect(mockFetchAccountTokens).toHaveBeenCalledTimes(2);
   view.unmount();
 });
 

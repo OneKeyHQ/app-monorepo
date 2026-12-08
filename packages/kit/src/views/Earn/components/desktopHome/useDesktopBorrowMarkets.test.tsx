@@ -97,7 +97,7 @@ it('shares a request, respects focus and visibility, and allows explicit retry w
       await Promise.resolve();
     });
     expect(mockFetch).toHaveBeenCalledTimes(2);
-    expect(b.result.current.generation).toBe(2);
+    expect(b.result.current.generation).toBe(1);
 
     act(() => {
       mockVisible = false;
@@ -111,7 +111,7 @@ it('shares a request, respects focus and visibility, and allows explicit retry w
       expect(await b.result.current.retry()).toBe(true);
     });
     expect(mockFetch).toHaveBeenCalledTimes(3);
-    expect(b.result.current.generation).toBe(3);
+    expect(b.result.current.generation).toBe(2);
     b.rerender({ active: false });
     a.unmount();
     b.unmount();

@@ -15,6 +15,7 @@ import {
   useActiveAccount,
   useSelectedAccount,
 } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
+import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import {
   EAppEventBusNames,
@@ -22,6 +23,7 @@ import {
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import { LRUCache } from '@onekeyhq/shared/src/utils/cacheUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { stableStringify } from '@onekeyhq/shared/src/utils/stringUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
@@ -146,7 +148,11 @@ export function useEarnDesktopMarkets({
     [marketsKey, isListReady, listGeneration],
     {
       initResult: INITIAL_MARKETS_RESULT,
-      pollingInterval: isActive ? MARKET_POLLING_INTERVAL : undefined,
+      pollingInterval:
+        strictEnabled || isActive ? MARKET_POLLING_INTERVAL : undefined,
+      overrideIsFocused: strictEnabled
+        ? (isFocused) => isFocused && isActive
+        : undefined,
       resumeOnEffectReconnect: strictEnabled,
     },
   );
@@ -572,6 +578,8 @@ export function useEarnDesktopAccountMarkets({
     dbAccount,
   } = useAccountMarketScope();
   useDesktopAccountMemorySubscription(scope);
+  const hasStrictList =
+    isEarnDesktopDesignPlatform() && Boolean(isListGenerationCurrent);
   const marketsKey = getMarketsKey(markets);
   const requestScope = useCommittedEarnScopeGuard(
     JSON.stringify([
@@ -853,7 +861,13 @@ export function useEarnDesktopAccountMarkets({
     [scope, marketsKey, requestScope, isScopeReady],
     {
       initResult: remembered ?? INITIAL_ACCOUNT_RESULT,
-      pollingInterval: isActive ? ACCOUNT_POLLING_INTERVAL : undefined,
+      // Keep one polling chain across focus and activation changes. Changing
+      // the interval can start another read next to a parked focus read.
+      pollingInterval:
+        hasStrictList || isActive ? ACCOUNT_POLLING_INTERVAL : undefined,
+      overrideIsFocused: hasStrictList
+        ? (isFocused) => isFocused && isActive
+        : undefined,
       watchLoading: true,
       resumeOnEffectReconnect: isEarnDesktopDesignPlatform(),
     },
@@ -956,6 +970,10 @@ type IWalletFreshGroup = {
   sequence: number;
   hasError?: boolean;
 };
+type IWalletFreshRead = {
+  sequence: number;
+  result: Promise<IWalletFreshGroup>;
+};
 type IWalletFresh = {
   scope?: string;
   sharedScope?: string;
@@ -977,6 +995,16 @@ const WALLET_HOLDINGS_FLAG = 'earn-desktop-home-holdings';
 // joins the Earn lists; a settled transaction fetches every list again
 const WALLET_LIST_MAX_AGE = timerUtils.getTimeDurationMs({ seconds: 30 });
 let walletFreshSequence = 0;
+const walletFreshReads = new Map<string, IWalletFreshRead>();
+// A network can finish while another view is still building its balance list.
+const recentWalletFreshGroups = new LRUCache<string, IWalletFreshGroup>({
+  max: 128,
+  ttl: WALLET_LIST_MAX_AGE,
+});
+appEventBus.on(EAppEventBusNames.WalletClear, () => {
+  walletFreshReads.clear();
+  recentWalletFreshGroups.clear();
+});
 let walletCacheSequence = 0;
 let walletSharedVersion = 0;
 const walletSharedListeners = new Set<() => void>();
@@ -994,6 +1022,48 @@ const notifyWalletShared = () => {
 
 const walletGroupKey = ({ accountId, networkId }: IWalletAccount) =>
   `${accountId}|${networkId}`;
+
+function readWalletFreshGroup({
+  requestKey,
+  afterSequence,
+  load,
+}: {
+  requestKey?: string;
+  afterSequence: number;
+  load: () => Promise<IEarnDesktopWalletTokenGroup>;
+}): IWalletFreshRead {
+  const pending = requestKey ? walletFreshReads.get(requestKey) : undefined;
+  if (pending && pending.sequence > afterSequence) return pending;
+  const recent = requestKey
+    ? recentWalletFreshGroups.get(requestKey)
+    : undefined;
+  if (recent && recent.sequence > afterSequence) {
+    return { sequence: recent.sequence, result: Promise.resolve(recent) };
+  }
+
+  const sequence = (walletFreshSequence += 1);
+  const read: IWalletFreshRead = {
+    sequence,
+    result: load()
+      .then((group) => {
+        const result = { group, fetchedAt: Date.now(), sequence };
+        if (requestKey && walletFreshReads.get(requestKey) === read) {
+          recentWalletFreshGroups.set(requestKey, result);
+        }
+        return result;
+      })
+      .finally(() => {
+        if (requestKey && walletFreshReads.get(requestKey) === read) {
+          walletFreshReads.delete(requestKey);
+        }
+      }),
+  };
+  if (requestKey) {
+    recentWalletFreshGroups.delete(requestKey);
+    walletFreshReads.set(requestKey, read);
+  }
+  return read;
+}
 
 // Two sets of one account's fetched lists, each network's newer one: what
 // one view fetched counts for the others (the home's lists of every network
@@ -1042,6 +1112,8 @@ export function useEarnDesktopWalletHoldings({
   /** Networks fetched again after the cache, sorted so the key holds still */
   refreshNetworkIds: string[];
 }) {
+  const [{ currencyInfo }] = useSettingsPersistAtom();
+  const currencyId = currencyInfo.id;
   const { activeAccount } = useActiveAccount({ num: 0 });
   const { selectedAccount } = useSelectedAccount({ num: 0 });
   const accountId = activeAccount?.account?.id;
@@ -1319,6 +1391,7 @@ export function useEarnDesktopWalletHoldings({
   const freshRunRef = useRef(0);
   // A forced refresh remains pending until its current pass is accepted.
   const forcedRefreshRevision = useRef(0);
+  const forcedRefreshAfterSequence = useRef(0);
   const settledForcedRefreshRevision = useRef(0);
   const legacyForcedRefresh = useRef(false);
   const { result: fresh = INITIAL_WALLET_FRESH, setResult: setFresh } =
@@ -1333,11 +1406,14 @@ export function useEarnDesktopWalletHoldings({
         freshRunRef.current += 1;
         const run = freshRunRef.current;
         const isCurrent = walletScope.capture();
+        const isDesktopDesign = isEarnDesktopDesignPlatform();
         const forceRevision = forcedRefreshRevision.current;
-        const isForced = isEarnDesktopDesignPlatform()
+        const isForced = isDesktopDesign
           ? forceRevision !== settledForcedRefreshRevision.current
           : legacyForcedRefresh.current;
-        if (!isEarnDesktopDesignPlatform()) legacyForcedRefresh.current = false;
+        const forceAfterSequence =
+          isDesktopDesign && isForced ? forcedRefreshAfterSequence.current : 0;
+        if (!isDesktopDesign) legacyForcedRefresh.current = false;
         const wanted = new Set(refreshKey ? refreshKey.split(',') : []);
         // This view's lists, and any other view's of the account: one fetched
         // moments ago elsewhere isn't fetched again here
@@ -1349,7 +1425,7 @@ export function useEarnDesktopWalletHoldings({
             ? freshRef.current.groups
             : undefined,
           shared?.sharedScope === sharedScope ? shared.groups : undefined,
-          isExternal,
+          isDesktopDesign,
         );
         const previousFailures = mergeWalletFreshFailures(
           freshRef.current.scope === scope
@@ -1359,25 +1435,30 @@ export function useEarnDesktopWalletHoldings({
             ? shared.failedAttempts
             : undefined,
         );
-        const now = Date.now();
         const groups = new Map<string, IWalletFreshGroup>();
         const stale: IWalletAccount[] = [];
         const failedAttempts = new Map<string, number>();
+        const afterSequence = (key: string) =>
+          Math.max(
+            forceAfterSequence,
+            previousFailures.get(key) ?? 0,
+            cache.failedNetworkKeys?.includes(key)
+              ? (cache.failedAtSequence ?? 0)
+              : 0,
+          );
+        const isReusable = (kept: IWalletFreshGroup | undefined, key: string) =>
+          kept &&
+          !kept.hasError &&
+          kept.sequence > afterSequence(key) &&
+          (isDesktopDesign || !isForced) &&
+          Date.now() - kept.fetchedAt < WALLET_LIST_MAX_AGE;
         cache.accounts
           .filter((item) => wanted.has(item.networkId))
           .forEach((item) => {
             const key = walletGroupKey(item);
             const kept = previous.get(key);
-            if (
-              kept &&
-              !kept.hasError &&
-              kept.sequence > (previousFailures.get(key) ?? 0) &&
-              (!cache.failedNetworkKeys?.includes(key) ||
-                kept.sequence > (cache.failedAtSequence ?? 0)) &&
-              !isForced &&
-              now - kept.fetchedAt < WALLET_LIST_MAX_AGE
-            ) {
-              groups.set(walletGroupKey(item), kept);
+            if (kept && isReusable(kept, key)) {
+              groups.set(key, kept);
             } else {
               stale.push(item);
             }
@@ -1387,28 +1468,49 @@ export function useEarnDesktopWalletHoldings({
           stale.map((item) =>
             limit(async () => {
               const key = walletGroupKey(item);
-              walletFreshSequence += 1;
-              const sequence = walletFreshSequence;
-              try {
-                if (isExternal && !(await verifyOwnerCurrent())) return;
-                const response =
-                  await backgroundApiProxy.serviceToken.fetchAccountTokens({
-                    accountId: item.accountId,
-                    networkId: item.networkId,
-                    indexedAccountId,
-                    flag: WALLET_HOLDINGS_FLAG,
-                    hideSmallBalanceTokens: false,
-                    hideRiskTokens: true,
-                    excludeDeFiMarkedTokens: true,
-                    saveToLocal: false,
-                    isManualRefresh: false,
-                    ...(isExternal
-                      ? { expectedAccountAddress: item.apiAddress }
-                      : undefined),
-                  });
-                if (isExternal && !(await verifyOwnerCurrent())) return;
-                groups.set(key, {
-                  group: {
+              if (isExternal && !(await verifyOwnerCurrent())) return;
+              if (isDesktopDesign) {
+                const latest = readFirstFrame<IWalletFresh>(freshKey, {
+                  orOlder: true,
+                });
+                const kept = latest?.groups.get(key);
+                if (
+                  latest?.sharedScope === sharedScope &&
+                  kept &&
+                  isReusable(kept, key) &&
+                  kept.sequence > (latest.failedAttempts?.get(key) ?? 0)
+                ) {
+                  groups.set(key, kept);
+                  return;
+                }
+              }
+              const read = readWalletFreshGroup({
+                requestKey: isDesktopDesign
+                  ? stableStringify([
+                      sharedScope,
+                      key,
+                      item.apiAddress,
+                      currencyId,
+                    ])
+                  : undefined,
+                afterSequence: afterSequence(key),
+                load: async () => {
+                  const response =
+                    await backgroundApiProxy.serviceToken.fetchAccountTokens({
+                      accountId: item.accountId,
+                      networkId: item.networkId,
+                      indexedAccountId,
+                      flag: WALLET_HOLDINGS_FLAG,
+                      hideSmallBalanceTokens: false,
+                      hideRiskTokens: true,
+                      excludeDeFiMarkedTokens: true,
+                      saveToLocal: false,
+                      isManualRefresh: false,
+                      ...(isExternal
+                        ? { expectedAccountAddress: item.apiAddress }
+                        : undefined),
+                    });
+                  return {
                     tokens: [
                       ...response.tokens.data,
                       ...response.smallBalanceTokens.data,
@@ -1417,18 +1519,23 @@ export function useEarnDesktopWalletHoldings({
                       ...response.tokens.map,
                       ...response.smallBalanceTokens.map,
                     },
-                  },
-                  fetchedAt: Date.now(),
-                  sequence,
-                });
+                  };
+                },
+              });
+              try {
+                const result = await read.result;
+                if (isExternal && !(await verifyOwnerCurrent())) return;
+                groups.set(key, result);
               } catch {
-                if (isExternal) failedAttempts.set(key, sequence);
+                if (isExternal) failedAttempts.set(key, read.sequence);
                 // A network that fails keeps its last list, else the cache's
                 const kept = previous.get(key);
                 if (kept) {
                   groups.set(
                     key,
-                    isExternal ? { ...kept, sequence, hasError: true } : kept,
+                    isExternal
+                      ? { ...kept, sequence: read.sequence, hasError: true }
+                      : kept,
                   );
                 }
               }
@@ -1462,8 +1569,14 @@ export function useEarnDesktopWalletHoldings({
           const merged = mergeWalletFreshGroups(
             latest?.sharedScope === sharedScope ? latest.groups : undefined,
             groups,
-            isExternal,
+            isDesktopDesign,
           );
+          if (isDesktopDesign && !isExternal) {
+            for (const key of groups.keys()) {
+              const latestGroup = merged.get(key);
+              if (latestGroup) groups.set(key, latestGroup);
+            }
+          }
           const failures = mergeWalletFreshFailures(
             latest?.sharedScope === sharedScope
               ? latest.failedAttempts
@@ -1494,6 +1607,7 @@ export function useEarnDesktopWalletHoldings({
       },
       [
         cache,
+        currencyId,
         freshKey,
         indexedAccountId,
         isActive,
@@ -1626,6 +1740,7 @@ export function useEarnDesktopWalletHoldings({
   // A settled transaction moves wallet balances too
   const refresh = useCallback(() => {
     if (isEarnDesktopDesignPlatform()) {
+      forcedRefreshAfterSequence.current = walletFreshSequence;
       forcedRefreshRevision.current += 1;
     } else {
       legacyForcedRefresh.current = true;
