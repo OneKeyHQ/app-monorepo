@@ -27,8 +27,15 @@ import {
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
-import { parseBorrowMarketsResponse } from '@onekeyhq/shared/src/utils/borrowMarketsResponse';
-import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
+import {
+  isBorrowReservesPayloadUsable,
+  parseBorrowMarketsResponse,
+} from '@onekeyhq/shared/src/utils/borrowMarketsResponse';
+import {
+  memoizee,
+  shareAsyncRead,
+} from '@onekeyhq/shared/src/utils/cacheUtils';
+import type { ISharedAsyncRead } from '@onekeyhq/shared/src/utils/cacheUtils';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import {
@@ -275,6 +282,7 @@ const EARN_CLIENT_CACHE_MAX_ENTRIES = 20;
 // Withdraw ways, and a failed or malformed read of a gated endpoint, are
 // asked again after this long
 const EARN_GATED_READ_MAX_AGE_MS = 60_000;
+const EARN_DISPLAY_NAVIGATION_REUSE_MS = 5000;
 
 const UNSIGNED_DECIMAL = /^\d+(\.\d+)?$/;
 const SIGNED_DECIMAL = /^-?\d+(\.\d+)?$/;
@@ -2004,6 +2012,7 @@ class ServiceStaking extends ServiceBase {
     accountAddress: string;
     publicKey?: string;
     accountId: string;
+    shareInFlight?: boolean;
   }) {
     const registeredProtocol = await this._getValidatedEarnProtocol(
       params,
@@ -2039,17 +2048,24 @@ class ServiceStaking extends ServiceBase {
       }
     }
 
-    const resp = await client.get<{ data: IEarnManagePageResponse }>(
-      '/earn/v1/manage-page',
-      {
-        params: requestParams,
-        headers:
-          await this.backgroundApi.serviceAccountProfile._getWalletTypeHeader({
-            accountId: params.accountId,
-          }),
-      },
-    );
-    return resp.data.data;
+    const headers =
+      await this.backgroundApi.serviceAccountProfile._getWalletTypeHeader({
+        accountId: params.accountId,
+      });
+    const load = async () => {
+      const resp = await client.get<{ data: IEarnManagePageResponse }>(
+        '/earn/v1/manage-page',
+        { params: requestParams, headers },
+      );
+      return resp.data.data;
+    };
+    if (!params.shareInFlight) return load();
+    const key = await this.getSharedEarnReadKey(client.defaults?.baseURL, {
+      requestParams,
+      headers,
+      accountId: params.accountId,
+    });
+    return shareAsyncRead(this.managePageReads, key, load);
   }
 
   _getEarnAssetsList = memoizee(
@@ -3375,6 +3391,7 @@ class ServiceStaking extends ServiceBase {
   @backgroundMethod()
   async clearAvailableAssetsCache() {
     void this._getAvailableAssets.clear();
+    this.availableAssetsV2Reads.clear();
   }
 
   @backgroundMethod()
@@ -3447,19 +3464,55 @@ class ServiceStaking extends ServiceBase {
     };
   }
 
+  private managePageReads = new Map<
+    string,
+    ISharedAsyncRead<IEarnManagePageResponse>
+  >();
+
+  private availableAssetsV2Reads = new Map<
+    string,
+    ISharedAsyncRead<IEarnAvailableAssetV2[]>
+  >();
+
+  private borrowReserveDisplayReads = new Map<
+    string,
+    ISharedAsyncRead<IBorrowReserveItem>
+  >();
+
+  private async getSharedEarnReadKey(
+    endpoint: string | undefined,
+    scope?: unknown,
+  ) {
+    const { currencyInfo, locale, theme } = await settingsPersistAtom.get();
+    return stringUtils.stableStringify([
+      endpoint,
+      currencyInfo?.id,
+      locale,
+      theme,
+      scope,
+    ]);
+  }
+
   @backgroundMethod()
   async getAvailableAssetsV2() {
     const client = await this.getRawDataClient(EServiceEndpointEnum.Earn);
-    const resp = await client.get<
-      IAvailableAssetsResponseV2,
-      IAxiosResponse<IAvailableAssetsResponseV2>
-    >(`/earn/v2/available-assets`);
-
-    this.handleServerError({
-      ...resp.data,
-      requestId: resp.$requestId,
-    });
-    return resp.data.data.assets;
+    const key = await this.getSharedEarnReadKey(client.defaults?.baseURL);
+    return shareAsyncRead(
+      this.availableAssetsV2Reads,
+      key,
+      async () => {
+        const resp = await client.get<
+          IAvailableAssetsResponseV2,
+          IAxiosResponse<IAvailableAssetsResponseV2>
+        >(`/earn/v2/available-assets`);
+        this.handleServerError({
+          ...resp.data,
+          requestId: resp.$requestId,
+        });
+        return resp.data.data.assets;
+      },
+      (assets) => (assets?.length > 0 ? EARN_DISPLAY_NAVIGATION_REUSE_MS : 0),
+    );
   }
 
   handleServerError(data: {
@@ -5066,9 +5119,12 @@ class ServiceStaking extends ServiceBase {
 
   @backgroundMethod()
   async getBorrowReserves(
-    params: IBorrowReserveRequestParams & { expectedAccountAddress?: string },
+    params: IBorrowReserveRequestParams & {
+      expectedAccountAddress?: string;
+      shareDisplayRead?: boolean;
+    },
   ) {
-    const { accountId, expectedAccountAddress, ...rest } =
+    const { accountId, expectedAccountAddress, shareDisplayRead, ...rest } =
       earnUtils.normalizeBorrowAddressParams(params);
 
     const accountAddress = accountId
@@ -5087,15 +5143,24 @@ class ServiceStaking extends ServiceBase {
     }
 
     const client = await this.getClient(EServiceEndpointEnum.Earn);
-    const response = await client.get<{
-      data: IBorrowReserveItem;
-    }>('/earn/v1/borrow/reserves', {
-      params: {
-        ...rest,
-        ...(accountAddress ? { accountAddress } : {}),
-      },
+    const query = { ...rest, ...(accountAddress ? { accountAddress } : {}) };
+    const load = async () => {
+      const response = await client.get<{ data: IBorrowReserveItem }>(
+        '/earn/v1/borrow/reserves',
+        { params: query },
+      );
+      return response.data.data;
+    };
+    if (!shareDisplayRead) return load();
+    const key = await this.getSharedEarnReadKey(client.defaults?.baseURL, {
+      query,
+      accountId,
     });
-    return response.data.data;
+    return shareAsyncRead(this.borrowReserveDisplayReads, key, load, (data) =>
+      !accountId && isBorrowReservesPayloadUsable(data)
+        ? EARN_DISPLAY_NAVIGATION_REUSE_MS
+        : 0,
+    );
   }
 
   @backgroundMethod()

@@ -2,6 +2,11 @@ import axios from 'axios';
 
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
+import {
+  settingsAtomInitialValue,
+  settingsPersistAtom,
+} from '../states/jotai/atoms/settings';
+
 import ServiceStaking from './ServiceStaking';
 
 const request = {
@@ -22,6 +27,51 @@ describe('account-scoped borrow reads', () => {
   });
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  it('shares a recent public display snapshot but lets explicit reads go to the server', async () => {
+    jest
+      .spyOn(settingsPersistAtom, 'get')
+      .mockResolvedValue(settingsAtomInitialValue);
+    const client = axios.create();
+    const amount = { text: '0' };
+    const reserves = {
+      overview: { netWorth: amount, netApy: amount },
+      supply: { assets: [] },
+      borrow: { assets: [] },
+      supplied: {
+        assets: [],
+        suppliedBalance: { title: amount },
+        suppliedApy: { title: amount },
+      },
+      borrowed: {
+        assets: [],
+        borrowedBalance: { title: amount },
+        borrowedApy: { title: amount },
+      },
+    };
+    const get = jest
+      .spyOn(client, 'get')
+      .mockResolvedValue({ data: { data: reserves } });
+    const service = new ServiceStaking({ backgroundApi: {} });
+    jest.spyOn(service, 'getClient').mockResolvedValue(client);
+    const market = {
+      networkId: request.networkId,
+      provider: request.provider,
+      marketAddress: request.marketAddress,
+    };
+    const display = { ...market, shareDisplayRead: true };
+    await expect(
+      Promise.all([
+        service.getBorrowReserves(display),
+        service.getBorrowReserves(display),
+      ]),
+    ).resolves.toEqual([reserves, reserves]);
+    await expect(service.getBorrowReserves(display)).resolves.toEqual(reserves);
+    expect(get).toHaveBeenCalledTimes(1);
+    await service.getBorrowReserves(market);
+    await service.getBorrowReserves({ ...display, marketAddress: '0xsecond' });
+    expect(get).toHaveBeenCalledTimes(3);
   });
 
   it('does not certify an empty Earn portfolio when a compatible account address is missing', async () => {

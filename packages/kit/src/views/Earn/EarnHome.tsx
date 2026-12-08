@@ -126,6 +126,7 @@ function BasicEarnHome({
   const [isEarnDataActive, setIsEarnDataActive] = useState(false);
   const [isManualRefreshing, setIsManualRefreshing] = useState(false);
   const wasFocusedRef = useRef(false);
+  const wasDataActiveRef = useRef(false);
   const wasHiddenByModalRef = useRef(false);
   const shouldLogEnterEarnRef = useRef(false);
   const themeName = useThemeName();
@@ -639,14 +640,19 @@ function BasicEarnHome({
 
   const handleListenTabFocusState = useCallback(
     (isFocus: boolean, isHideByModal: boolean) => {
+      const wasDataActive = wasDataActiveRef.current;
       const { isVisibleFocus, isDataActive } = getEarnFocusState({
         isFocus,
         isHideByModal,
+        // The focus gates pause automatic reads under a modal. Keep the
+        // selected tab's data dependencies stable so they don't restart on close.
+        keepDataActiveWhileCovered: platformEnv.isDesktop && wasDataActive,
       });
       const wasFocused = wasFocusedRef.current;
       const wasHiddenByModal = wasHiddenByModalRef.current;
       wasHiddenByModalRef.current = isFocus && isHideByModal;
       wasFocusedRef.current = isVisibleFocus;
+      wasDataActiveRef.current = isDataActive;
       // Closing a modal restores focus, but is not a fresh Earn entry.
       if (isVisibleFocus && !wasFocused && !wasHiddenByModal) {
         shouldLogEnterEarnRef.current = true;
@@ -655,6 +661,7 @@ function BasicEarnHome({
       setIsEarnDataActive(isDataActive);
       if (
         !isVisibleFocus ||
+        (platformEnv.isDesktop && wasHiddenByModal && wasDataActive) ||
         showContent === false ||
         defaultModeRef.current !== 'earn'
       ) {

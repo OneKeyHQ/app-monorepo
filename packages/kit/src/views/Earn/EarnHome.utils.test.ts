@@ -2,6 +2,7 @@ import * as queryString from 'query-string';
 
 import {
   EARN_HOME_OFFERS_REQUEST_CLEARED_PARAMS,
+  getEarnFocusState,
   getEarnHomeCategoryRequest,
   getEarnHomeLayout,
   getEarnHomeOffersRequest,
@@ -16,6 +17,27 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {},
 }));
+
+it('keeps an initialized Desktop Earn tab active only while still selected', () => {
+  expect(getEarnFocusState({ isFocus: true, isHideByModal: true })).toEqual({
+    isVisibleFocus: false,
+    isDataActive: false,
+  });
+  expect(
+    getEarnFocusState({
+      isFocus: true,
+      isHideByModal: true,
+      keepDataActiveWhileCovered: true,
+    }),
+  ).toEqual({ isVisibleFocus: false, isDataActive: true });
+  expect(
+    getEarnFocusState({
+      isFocus: false,
+      isHideByModal: true,
+      keepDataActiveWhileCovered: true,
+    }),
+  ).toEqual({ isVisibleFocus: false, isDataActive: false });
+});
 
 describe('getEarnHomeOffersRequest', () => {
   // The params the expand tab's hash router (getStateFromPath.ext) reads back

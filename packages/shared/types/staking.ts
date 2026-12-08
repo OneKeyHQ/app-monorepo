@@ -590,6 +590,7 @@ export interface IEarnText {
 }
 
 export type IProtocolInfo = {
+  allowanceRefreshVersion?: number;
   stakeTag: string;
   // account with Earn
   earnAccount?:

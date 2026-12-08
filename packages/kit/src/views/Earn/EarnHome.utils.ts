@@ -7,15 +7,17 @@ import type { IEarnDesktopHomeCategoryRequest } from './components/desktopHome/u
 export function getEarnFocusState({
   isFocus,
   isHideByModal,
+  keepDataActiveWhileCovered = false,
 }: {
   isFocus: boolean;
   isHideByModal: boolean;
+  keepDataActiveWhileCovered?: boolean;
 }) {
   const isVisibleFocus = isFocus && !isHideByModal;
 
   return {
     isVisibleFocus,
-    isDataActive: isVisibleFocus,
+    isDataActive: isFocus && (!isHideByModal || keepDataActiveWhileCovered),
   };
 }
 

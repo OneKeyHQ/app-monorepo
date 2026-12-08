@@ -33,7 +33,7 @@ jest.mock(
   }),
 );
 
-import { renderHook } from '@testing-library/react-native';
+import { act, renderHook } from '@testing-library/react-native';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
@@ -78,11 +78,13 @@ const warmed = (
 // The first frame: the window's own read has not landed yet
 const firstFrameOnly = () =>
   jest.mocked(usePromiseResult).mockImplementation(
-    (_method, _deps, options) =>
+    (method, _deps, options) =>
       ({
         result: options?.initResult,
         isLoading: true,
-        run: jest.fn(),
+        run: jest.fn(async () => {
+          await method();
+        }),
         setResult: jest.fn(),
         setStopPolling: jest.fn(),
       }) as ReturnType<typeof usePromiseResult>,
@@ -122,6 +124,16 @@ it('opens the window on the read a hover warmed and still reads again', async ()
     throw new OneKeyLocalError('Manage-page loader was not registered');
   await call[0]();
   expect(staking.getManagePage.mock.calls).toHaveLength(1);
+  expect(staking.getManagePage.mock.lastCall?.[0]).toEqual(
+    expect.objectContaining({ shareInFlight: true }),
+  );
+
+  await act(() => result.current.run());
+  expect(staking.getManagePage.mock.calls).toHaveLength(2);
+  expect(staking.getManagePage.mock.lastCall?.[0]).toEqual(
+    expect.objectContaining({ shareInFlight: false }),
+  );
+  expect(result.current.protocolInfo?.allowanceRefreshVersion).toBe(1);
 });
 
 it('waits for its own read without a warmed entry', () => {

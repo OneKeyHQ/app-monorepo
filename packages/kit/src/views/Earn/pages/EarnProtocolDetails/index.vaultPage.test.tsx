@@ -102,6 +102,7 @@ const mockPushModal = jest.fn();
 const mockShowBonusRules = jest.fn();
 const mockIntl = { formatMessage: ({ id }: { id: string }) => id };
 const mockRefresh = jest.fn(async () => {});
+const mockHoldingRefresh = jest.fn(async () => {});
 const mockPushOffers = jest.fn<void, [unknown, IOffersDepositParams]>();
 const mockPush = jest.fn();
 let mockSheetFrame: ISheetFrameProps | undefined;
@@ -422,7 +423,7 @@ jest.mock('./hooks/useDetailHoldingPosition', () => ({
   useDetailHoldingPosition: () => ({
     holding: mockHolding,
     actionableHolding: undefined,
-    refresh: mockRefresh,
+    refresh: mockHoldingRefresh,
   }),
 }));
 jest.mock('./hooks/useHoldingTotalEarned', () => ({
@@ -662,6 +663,14 @@ describe('vault page error frame', () => {
 
 // VAULT-06, VAULT-10: the vault's name, facts and description head the page
 describe('vault name and facts', () => {
+  it('reads positions once when the seeded detail is replaced by fresh detail', () => {
+    mockDetailInfo = detail({ vaultName: 'Cached vault' });
+    const view = render(<EarnProtocolDetails route={route} />);
+    expect(mockHoldingRefresh).toHaveBeenCalledTimes(1);
+    mockDetailInfo = detail({ vaultName: 'Refreshed vault' });
+    view.rerender(<EarnProtocolDetails route={route} />);
+    expect(mockHoldingRefresh).toHaveBeenCalledTimes(1);
+  });
   it('names a vault opened without a name from the offers list, read by vault', () => {
     mockIsError = true;
     mockProtocolListItem = {

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
@@ -116,6 +116,7 @@ export function warmManagePageData(params: IWarmManagePageParams) {
         provider,
         vault,
         accountAddress: earnAccount.accountAddress,
+        shareInFlight: true,
         publicKey: networkUtils.isBTCNetwork(networkId)
           ? earnAccount.account.pub
           : undefined,
@@ -251,12 +252,15 @@ export const useManagePage = ({
     };
   }, [firstFrame, requestKey]);
 
+  const explicitRefreshCount = useRef(0);
+  const [allowanceRefreshVersion, setAllowanceRefreshVersion] = useState(0);
   const {
     result,
     isLoading = true,
     run,
   } = usePromiseResult(
     async () => {
+      const shareInFlight = explicitRefreshCount.current === 0;
       const ownerErrorResult = () => ({
         managePageData: undefined,
         protocolList: undefined,
@@ -352,6 +356,7 @@ export const useManagePage = ({
               provider,
               vault,
               accountAddress: earnAccount.accountAddress,
+              shareInFlight,
               publicKey: networkUtils.isBTCNetwork(networkId)
                 ? earnAccount.account.pub
                 : undefined,
@@ -441,6 +446,21 @@ export const useManagePage = ({
       undefinedResultIfReRun,
       initResult,
     },
+  );
+
+  const refresh = useCallback(
+    async (...args: Parameters<typeof run>) => {
+      // An explicit refresh after settlement must start a new read even if a
+      // pre-operation preview of this same form is still pending.
+      explicitRefreshCount.current += 1;
+      try {
+        await run(...args);
+        setAllowanceRefreshVersion((version) => version + 1);
+      } finally {
+        explicitRefreshCount.current -= 1;
+      }
+    },
+    [run],
   );
 
   const isCurrentResult =
@@ -629,6 +649,7 @@ export const useManagePage = ({
       morphoTokenRate: matchingProtocol?.provider.morphoTokenRate,
       // approve
       approve,
+      allowanceRefreshVersion,
       approveAsset: approve?.approveAsset ?? managePageData.approveAsset,
       borrowAllowance: managePageData.borrowAllowance,
       withdrawApprove,
@@ -642,6 +663,7 @@ export const useManagePage = ({
     networkId,
     earnAccount,
     withdrawApprove,
+    allowanceRefreshVersion,
   ]);
 
   const depositDisabled = useMemo(() => {
@@ -778,7 +800,7 @@ export const useManagePage = ({
     isStaleData,
     ownerError,
     retryOwner: externalOwner?.retry ?? noRetry,
-    run,
+    run: refresh,
     tokenInfo,
     earnAccount,
     protocolInfo,

@@ -1805,16 +1805,19 @@ const StakeSectionContent = ({
   const allowanceScopeKey = [
     accountId,
     networkId,
+    destinationAccountAddress,
     initialAllowanceTarget.approveType,
     initialAllowanceTarget.spenderAddress,
     initialAllowanceTarget.token?.address,
+    protocolInfo?.allowanceRefreshVersion,
   ].join(':');
 
+  const isInitialAllowanceReady = Boolean(hasRequiredData);
   const { result: initialAllowanceResult, isLoading: _isLoading = true } =
     usePromiseResult(
       async () => {
         if (
-          !hasRequiredData ||
+          !isInitialAllowanceReady ||
           !initialAllowanceTarget.approveType ||
           !initialAllowanceTarget.spenderAddress ||
           !initialAllowanceTarget.token?.address ||
@@ -1833,6 +1836,7 @@ const StakeSectionContent = ({
           await backgroundApiProxy.serviceStaking.fetchTokenAllowance({
             accountId,
             networkId,
+            expectedAccountAddress: destinationAccountAddress,
             spenderAddress: getEarnProtocol(
               providerName,
             ).resolveAllowanceSpenderAddress({
@@ -1847,9 +1851,10 @@ const StakeSectionContent = ({
       },
       [
         allowanceScopeKey,
-        hasRequiredData,
+        isInitialAllowanceReady,
         accountId,
         networkId,
+        destinationAccountAddress,
         providerName,
         initialAllowanceTarget.approveType,
         initialAllowanceTarget.spenderAddress,
@@ -1861,6 +1866,10 @@ const StakeSectionContent = ({
         watchLoading: true,
       },
     );
+  const initialAllowance =
+    initialAllowanceResult?.scopeKey === allowanceScopeKey
+      ? initialAllowanceResult.allowanceParsed
+      : undefined;
 
   const handleStake = useUniversalStake({
     accountId,
@@ -2914,8 +2923,7 @@ const StakeSectionContent = ({
           approveTarget={borrowSupplyApproveTarget}
           currentAllowance={
             borrowApiCtx.borrowApiParams.action === 'supply'
-              ? (initialAllowanceResult?.allowanceParsed ??
-                protocolInfo?.approve?.allowance)
+              ? (initialAllowance ?? protocolInfo?.approve?.allowance)
               : undefined
           }
           tokenInfo={tokenInfo}
@@ -3032,12 +3040,7 @@ const StakeSectionContent = ({
             providerName={protocolInfo?.provider}
             onConfirm={onConfirm}
             approveType={effectiveApproveType}
-            currentAllowance={
-              stakeAssetPolicy.approval !== 'selected-asset' ||
-              initialAllowanceResult?.scopeKey === allowanceScopeKey
-                ? initialAllowanceResult?.allowanceParsed
-                : undefined
-            }
+            currentAllowance={initialAllowance}
             minTransactionFee={protocolInfo?.minTransactionFee}
             estimateFeeUTXO={estimateFeeUTXO}
             onFeeRateChange={onFeeRateChange}

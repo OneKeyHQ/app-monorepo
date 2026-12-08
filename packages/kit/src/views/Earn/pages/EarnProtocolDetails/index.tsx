@@ -1571,6 +1571,8 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
     protocolInfo,
     isLoading,
     isError,
+    locale: detailLocale,
+    currencyId: detailCurrencyId,
     refreshData,
     refreshAccount,
     retryDetail,
@@ -1663,11 +1665,20 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
     earnAccount: protocolInfo?.earnAccount,
     enabled: true,
   });
+  const isHoldingReady = Boolean(detailInfo);
   useEffect(() => {
-    if (detailInfo) {
+    if (isHoldingReady) {
       void refreshHolding();
     }
-  }, [detailInfo, refreshHolding]);
+  }, [isHoldingReady, detailLocale, detailCurrencyId, refreshHolding]);
+  const refreshDetailAndHolding = useCallback(async () => {
+    await refreshData();
+    await refreshHolding();
+  }, [refreshData, refreshHolding]);
+  const retryDetailAndHolding = useCallback(async () => {
+    await retryDetail();
+    if (isHoldingReady) await refreshHolding();
+  }, [isHoldingReady, retryDetail, refreshHolding]);
   // The holding's Total earned (PORT-04) in its Investment, where the 24h
   // estimate stays until the server counts it
   const holdingTotalEarned = useHoldingTotalEarned({
@@ -1716,13 +1727,13 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
 
   useCheckEthenaKycStatus({
     provider,
-    refreshEarnDetailData: refreshData,
+    refreshEarnDetailData: refreshDetailAndHolding,
   });
 
   const onCreateAddress = useCallback(async () => {
     await refreshAccount();
-    await refreshData();
-  }, [refreshAccount, refreshData]);
+    await refreshDetailAndHolding();
+  }, [refreshAccount, refreshDetailAndHolding]);
 
   // A refresh at broadcast reads the numbers before the chain has the
   // transaction, and nothing on this page polled history to refresh again
@@ -1753,13 +1764,13 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
     awaitingPortfolioRef.current = !hadPortfolio;
     cancelSettleRefreshesRef.current = scheduleSettleRefreshes({
       refresh: () => {
-        void refreshData();
+        void refreshDetailAndHolding();
       },
       offsetsMs: hadPortfolio
         ? DETAIL_BALANCE_SETTLE_REFRESH_OFFSETS_MS
         : DETAIL_PORTFOLIO_SETTLE_REFRESH_OFFSETS_MS,
     });
-  }, [cancelSettleRefreshes, refreshData]);
+  }, [cancelSettleRefreshes, refreshDetailAndHolding]);
   useEffect(() => {
     if (hasPortfolio && awaitingPortfolioRef.current) {
       cancelSettleRefreshes();
@@ -1778,7 +1789,7 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
     provider,
     vault: detailInfo?.protocol?.vault ?? vault,
     onRefresh: () => {
-      void refreshData();
+      void refreshDetailAndHolding();
     },
   });
 
@@ -1792,9 +1803,9 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
   });
   useEarnWindowReturn(windowScope);
   const handleActionSuccess = useCallback(() => {
-    void refreshData();
+    void refreshDetailAndHolding();
     void refreshPending();
-  }, [refreshData, refreshPending]);
+  }, [refreshDetailAndHolding, refreshPending]);
 
   // Claim, stake and withdraw refresh the page the moment their transaction
   // is broadcast, before the chain or the provider has seen it, so the numbers
@@ -1806,13 +1817,13 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
   // Refresh the holding in both layouts and the campaign bonus when present.
   useEffect(() => {
     const handleHistoryTxStatusChanged = () => {
-      void refreshData();
+      void refreshDetailAndHolding();
     };
     const handleLocalPendingTxConfirmed = (
       payload: IAppEventBusPayload[EAppEventBusNames.LocalPendingTxConfirmed],
     ) => {
       if (payload.networkId === networkId) {
-        void refreshData();
+        void refreshDetailAndHolding();
       }
     };
     appEventBus.on(
@@ -1833,7 +1844,7 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
         handleLocalPendingTxConfirmed,
       );
     };
-  }, [networkId, refreshData]);
+  }, [networkId, refreshDetailAndHolding]);
 
   // Use custom hook for breadcrumb management
   const { breadcrumbProps, protocolListItem } = useProtocolDetailBreadcrumb({
@@ -2063,7 +2074,7 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
           tokenInfo,
           symbol,
           provider,
-          onSuccess: refreshData,
+          onSuccess: refreshDetailAndHolding,
         },
       });
       return;
@@ -2077,7 +2088,7 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
     protocolInfo,
     provider,
     redeemAction?.type,
-    refreshData,
+    refreshDetailAndHolding,
     symbol,
     tokenInfo,
   ]);
@@ -2447,7 +2458,7 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
           isLoading={isLoading ?? false}
           isError={isError}
           keepSkeletonVisible={keepSkeletonVisible}
-          onRefresh={retryDetail}
+          onRefresh={retryDetailAndHolding}
           onActionSuccess={handleActionSuccess}
           networkId={networkId}
           symbol={symbol}

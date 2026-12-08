@@ -66,6 +66,7 @@ export function useEarnRouterOffers({
     [accountId, accountNetworkId, enabled, symbol],
   );
   const { offerMarkets, isLoaded: isMarketsLoaded } = useEarnDesktopMarkets({
+    enabled,
     isActive: enabled,
   });
   // The offers the home row counted (or the last read), until these are in

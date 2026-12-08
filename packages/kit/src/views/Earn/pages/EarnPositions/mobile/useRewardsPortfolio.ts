@@ -93,7 +93,7 @@ export function useRewardsPortfolio({
 
   const { result, isLoading, run } = usePromiseResult<IRewardsRead | undefined>(
     async () => {
-      if (!hasAccount || !isActive) {
+      if (!hasAccount) {
         return undefined;
       }
       readSequenceRef.current += 1;
@@ -130,12 +130,12 @@ export function useRewardsPortfolio({
       indexedAccountId,
       stage,
       networkIds,
-      isActive,
       scopeKey,
       generation,
     ],
     {
       watchLoading: true,
+      overrideIsFocused: (focused) => focused && isActive,
       revalidateOnFocus: true,
       resumeOnEffectReconnect: true,
     },

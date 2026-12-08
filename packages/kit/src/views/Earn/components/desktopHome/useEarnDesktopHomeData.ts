@@ -77,9 +77,11 @@ const getMarketsKey = (markets: IBorrowMarketItem[], ignoreOrder = false) => {
 
 /** Every lending market with its public reserves (no account). */
 export function useEarnDesktopMarkets({
+  enabled = true,
   isActive,
   useStrictDesktop = false,
 }: {
+  enabled?: boolean;
   isActive: boolean;
   useStrictDesktop?: boolean;
 }) {
@@ -105,6 +107,7 @@ export function useEarnDesktopMarkets({
   >(undefined);
   const { result = INITIAL_MARKETS_RESULT, run: runMarkets } = usePromiseResult(
     async () => {
+      if (!enabled) return INITIAL_MARKETS_RESULT;
       if (strictEnabled && !isListReady) return lastResultRef.current;
       const retrySnapshot = retrySnapshotRef.current;
       const accepted =
@@ -130,6 +133,9 @@ export function useEarnDesktopMarkets({
                   provider: market.provider,
                   networkId: market.networkId,
                   marketAddress: market.marketAddress,
+                  ...(platformEnv.isDesktop && !retrySnapshot
+                    ? { shareDisplayRead: true }
+                    : {}),
                 });
               if (isBorrowReservesPayloadUsable(reserves)) {
                 return { market, reserves };
@@ -145,11 +151,13 @@ export function useEarnDesktopMarkets({
     },
     // marketsKey stands in for the list, which is rebuilt on every poll
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [marketsKey, isListReady, listGeneration],
+    [enabled, marketsKey, isListReady, listGeneration],
     {
       initResult: INITIAL_MARKETS_RESULT,
       pollingInterval:
-        strictEnabled || isActive ? MARKET_POLLING_INTERVAL : undefined,
+        enabled && (strictEnabled || isActive)
+          ? MARKET_POLLING_INTERVAL
+          : undefined,
       overrideIsFocused: strictEnabled
         ? (isFocused) => isFocused && isActive
         : undefined,
@@ -590,6 +598,7 @@ export function useEarnDesktopAccountMarkets({
     ]),
   );
   const requestSequence = useRef(0);
+  const forceRefreshCount = useRef(0);
   const remembered = isEarnDesktopDesignPlatform()
     ? {
         scope,
@@ -620,6 +629,8 @@ export function useEarnDesktopAccountMarkets({
   } = usePromiseResult<IAccountMarketsRunResult>(
     async () => {
       const isCurrent = requestScope.capture();
+      const shareDisplayRead =
+        platformEnv.isDesktop && !forceRefreshCount.current;
       requestSequence.current += 1;
       const sequence = requestSequence.current;
       if (isEarnDesktopDesignPlatform()) desktopAccountRequestSequence += 1;
@@ -753,7 +764,9 @@ export function useEarnDesktopAccountMarkets({
               };
               const reserves =
                 await backgroundApiProxy.serviceStaking.getBorrowReserves(
-                  marketParams,
+                  shareDisplayRead
+                    ? { ...marketParams, shareDisplayRead: true }
+                    : marketParams,
                 );
               if (!isBorrowReservesPayloadUsable(reserves)) {
                 return (await isExternalSelectionCurrent())
@@ -907,11 +920,16 @@ export function useEarnDesktopAccountMarkets({
     [entries],
   );
   // Asked after a transaction settles too, when this page may be underneath
-  const refresh = useCallback(() => {
+  const refresh = useCallback(async () => {
     if (isScopeUnavailable) {
       appEventBus.emit(EAppEventBusNames.AccountUpdate, undefined);
     }
-    return run({ alwaysSetState: true });
+    forceRefreshCount.current += 1;
+    try {
+      await run({ alwaysSetState: true });
+    } finally {
+      forceRefreshCount.current -= 1;
+    }
   }, [isScopeUnavailable, run]);
 
   const matchesAccountMarkets =
