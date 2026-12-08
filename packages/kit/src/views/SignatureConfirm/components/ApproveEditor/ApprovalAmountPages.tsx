@@ -376,6 +376,12 @@ export function ApprovalAmountCustom({
   const isIncrease = isIncreaseApproval(approval);
   const minimum = isIncrease ? undefined : swapNeed;
   const [value, setValue] = useState('');
+  // From the unlimited threshold on, the field says Unlimited, as today's editor does; the number stays, saved as
+  // unlimited.
+  const [isUnlimitedShown, setIsUnlimitedShown] = useState(false);
+  const unlimitedText = intl.formatMessage({
+    id: ETranslations.swap_page_provider_approve_amount_un_limit,
+  });
   const { allowanceParsed, isLoading } = useTokenApproveAllowance({
     enabled: true,
     accountId,
@@ -398,7 +404,17 @@ export function ApprovalAmountCustom({
   const isAllowanceUnknown = !isAllowanceLoading && !currentAllowance;
 
   const onChangeText = useCallback(
-    (text: string) => {
+    (input: string) => {
+      let text = input;
+      // Typing after Unlimited, or over it, starts the number again; deleting from it clears the field.
+      if (isUnlimitedShown) {
+        setIsUnlimitedShown(false);
+        if (input.startsWith(unlimitedText)) {
+          text = input.slice(unlimitedText.length);
+        } else {
+          text = /^[\d.]+$/.test(input) ? input : '';
+        }
+      }
       if (text === '') {
         setValue('');
         return;
@@ -408,9 +424,14 @@ export function ApprovalAmountCustom({
         decimals > 0 ? new RegExp(`^\\d*(\\.\\d{0,${decimals}})?$`) : /^\d*$/;
       if (pattern.test(text)) {
         setValue(text);
+        // An increase adds what is typed; only an approval's own amount turns unlimited.
+        setIsUnlimitedShown(
+          !isIncrease &&
+            new BigNumber(text).isGreaterThanOrEqualTo(ALLOWANCE_MAX),
+        );
       }
     },
-    [token.info.decimals],
+    [isIncrease, isUnlimitedShown, token.info.decimals, unlimitedText],
   );
 
   const isTooLow = Boolean(
@@ -495,7 +516,7 @@ export function ApprovalAmountCustom({
       aria-invalid={isTooLow}
       // Its digits keep one width as they are typed.
       fontVariant={TABULAR_NUMS}
-      value={value}
+      value={isUnlimitedShown ? unlimitedText : value}
       onChangeText={onChangeText}
       keyboardType="decimal-pad"
       placeholder={placeholder}

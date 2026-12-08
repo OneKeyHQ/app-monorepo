@@ -11,14 +11,35 @@ import {
   tokenApproveInfoAtom,
   unsignedTxsAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IDisplayComponentApprove } from '@onekeyhq/shared/types/signatureConfirm';
 import { EApproveType } from '@onekeyhq/shared/types/tx';
 
-import { ApprovalAmountChoices } from './ApprovalAmountPages';
+import {
+  ApprovalAmountChoices,
+  ApprovalAmountCustom,
+} from './ApprovalAmountPages';
 
 jest.mock('@onekeyhq/components', () => ({
+  Icon: () => null,
+  Input: ({
+    value,
+    onChangeText,
+    'aria-label': label,
+  }: {
+    value: string;
+    onChangeText: (text: string) => void;
+    'aria-label': string;
+  }) => (
+    <input
+      aria-label={label}
+      value={value}
+      onChange={(event) => onChangeText(event.target.value)}
+    />
+  ),
   NumberSizeableText: () => null,
   SizableText: () => null,
+  Skeleton: { BodyMd: () => null },
   XStack: ({ children }: PropsWithChildren) => children,
   YStack: ({ children }: PropsWithChildren) => children,
 }));
@@ -129,4 +150,48 @@ it('takes one amount at a time', async () => {
   expect(service.updateUnsignedTx.mock.calls).toHaveLength(1);
   await act(async () => pending.resolve(edited));
   expect(store.get(unsignedTxsAtom())).toEqual([edited]);
+});
+
+describe('the custom amount', () => {
+  const UNLIMITED = ETranslations.swap_page_provider_approve_amount_un_limit;
+  const openCustom = (approveType = EApproveType.Approve) => {
+    const store = createStore();
+    store.set(unsignedTxsAtom(), [asked]);
+    render(
+      <ProviderJotaiContextSignatureConfirm store={store}>
+        <ApprovalAmountCustom
+          accountId="test"
+          networkId="evm--1"
+          approval={{ ...approval, approveType } as IDisplayComponentApprove}
+          onSaved={jest.fn()}
+          onSaveChange={jest.fn()}
+        />
+      </ProviderJotaiContextSignatureConfirm>,
+    );
+    const field = screen.getByRole('textbox');
+    const type = (text: string) =>
+      fireEvent.change(field, { target: { value: text } });
+    return { field: field as HTMLInputElement, type };
+  };
+
+  it('says Unlimited from the unlimited threshold on, as today’s editor does', () => {
+    const { field, type } = openCustom();
+    type('9999999999999');
+    expect(field.value).toBe('9999999999999');
+    type('20000000000000');
+    expect(field.value).toBe(UNLIMITED);
+    // Typing after it starts the number again.
+    type(`${UNLIMITED}5`);
+    expect(field.value).toBe('5');
+    // Deleting from it clears the field.
+    type('20000000000000');
+    type(UNLIMITED.slice(0, -1));
+    expect(field.value).toBe('');
+  });
+
+  it('keeps an increase as typed, since it adds to the allowance', () => {
+    const { field, type } = openCustom(EApproveType.IncreaseAllowance);
+    type('20000000000000');
+    expect(field.value).toBe('20000000000000');
+  });
 });
