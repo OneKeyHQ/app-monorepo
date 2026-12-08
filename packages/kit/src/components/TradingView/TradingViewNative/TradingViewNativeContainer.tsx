@@ -607,32 +607,33 @@ const TradingViewNativeContent = memo(
         open: intl.formatMessage({
           id: ETranslations.market_open_abbr,
         }),
+        // Short names, so the summary window covers few candles.
         dataPanel: {
           amplitude: intl.formatMessage({
-            id: ETranslations.market_chart_amplitude__title,
+            id: ETranslations.market_chart_candle_summary_amplitude__title,
           }),
           change: intl.formatMessage({
-            id: ETranslations.market_stock_change__title,
+            id: ETranslations.market_chart_candle_summary_change__title,
           }),
           changePercent: intl.formatMessage({
-            id: ETranslations.market_drawing_change_percent__title,
+            id: ETranslations.market_chart_candle_summary_change_percent__title,
           }),
           close: intl.formatMessage({
-            id: ETranslations.market_chart_indicator_source_close__option,
+            id: ETranslations.market_chart_candle_summary_close__title,
           }),
           high: intl.formatMessage({
-            id: ETranslations.market_drawing_high__title,
+            id: ETranslations.market_chart_candle_summary_high__title,
           }),
           low: intl.formatMessage({
-            id: ETranslations.market_drawing_low__title,
+            id: ETranslations.market_chart_candle_summary_low__title,
           }),
           open: intl.formatMessage({
-            id: ETranslations.market_chart_indicator_source_open__option,
+            id: ETranslations.market_chart_candle_summary_open__title,
           }),
           price: intl.formatMessage({ id: ETranslations.global_price }),
           time: intl.formatMessage({ id: ETranslations.global_time }),
           volume: intl.formatMessage({
-            id: ETranslations.market_chart_indicator_vol__title,
+            id: ETranslations.market_chart_candle_summary_volume__title,
           }),
         },
       }),

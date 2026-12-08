@@ -905,6 +905,66 @@ describe('TradingViewNative Skia scene renderer', () => {
     },
   );
 
+  it('measures and draws the summary window a size smaller than the legend, compact prices with Inter', () => {
+    mockFontGlyphsByFamily.System = '开高低收';
+    mockFontGlyphsByFamily.Inter = '₀₁₂₃₄₅₆₇₈₉';
+    const resources = createResources({
+      priceAxisTypeface: {
+        fontFamily: 'Inter',
+      } as unknown as SkTypeface,
+    });
+    const price = '0.0₆1234';
+    mockBuildTradingViewNativeChartScene.mockImplementation((options) => {
+      const { measureTextWidth } =
+        options as IBuildTradingViewNativeChartSceneOptions;
+      expect(measureTextWidth(price, 'dataPanel')).toBe(price.length * 2);
+      return createScene({
+        commands: [
+          {
+            font: 'dataPanel',
+            kind: 'text',
+            paint: 'dataPanelText',
+            text: '开',
+            x: 10,
+            y: 20,
+          },
+          {
+            font: 'dataPanel',
+            kind: 'text',
+            paint: 'dataPanelText',
+            text: price,
+            x: 40,
+            y: 20,
+          },
+        ],
+      });
+    });
+
+    createPicture(resources);
+
+    // The legend's face, which has every glyph of the labels.
+    expect(resources.fonts.dataPanel).toEqual(
+      expect.objectContaining({ fontFamily: 'System', fontSize: 10 }),
+    );
+    expect(resources.dataPanelSubscriptFont).toEqual(
+      expect.objectContaining({ fontFamily: 'Inter', fontSize: 10 }),
+    );
+    expect(mockCanvas.drawText).toHaveBeenCalledWith(
+      '开',
+      10,
+      20,
+      resources.paints.dataPanelText,
+      resources.fonts.dataPanel,
+    );
+    expect(mockCanvas.drawText).toHaveBeenCalledWith(
+      price,
+      40,
+      20,
+      resources.paints.dataPanelText,
+      resources.dataPanelSubscriptFont,
+    );
+  });
+
   it('keeps the existing legend font while the bundled typeface loads', () => {
     const resources = createResources();
     expect(resources.legendSubscriptFont).toBeNull();

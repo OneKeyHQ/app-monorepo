@@ -2288,7 +2288,9 @@ describe('crosshair data panel', () => {
     const texts = scene.commands
       .slice(start)
       .flatMap((command) =>
-        command.kind === 'text' && command.font === 'legend' ? [command] : [],
+        command.kind === 'text' && command.font === 'dataPanel'
+          ? [command]
+          : [],
       );
     return background.kind === 'roundRect' ? { background, texts } : null;
   };
@@ -2332,10 +2334,10 @@ describe('crosshair data panel', () => {
     ]);
     // The window says all the price row says, so the row leaves and, with no
     // other legend rows, the window starts at the top; the latest candles sit
-    // at the right, so it takes the left corner.
+    // at the right, so it takes the left corner. Nine rows of 15.
     expect(getPriceRowTexts(scene)).toEqual([]);
     expect(panel?.background).toEqual(
-      expect.objectContaining({ x: 8, y: 6, height: 152 }),
+      expect.objectContaining({ x: 8, y: 6, height: 141 }),
     );
     const texts = panel?.texts.map(({ text }) => text) ?? [];
     expect(texts).toEqual([
