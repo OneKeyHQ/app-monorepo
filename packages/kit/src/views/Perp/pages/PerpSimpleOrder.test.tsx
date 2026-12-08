@@ -528,8 +528,8 @@ const mocks = {
     }) => <span data-testid={testID}>{value}</span>,
   },
   '../components/PerpActionButton': { PerpActionButton: Box },
-  '../components/PerpsNativeAmountKeypad': {
-    PerpsNativeAmountKeypad: ({
+  '@onekeyhq/kit/src/components/AmountKeypad': {
+    AmountKeypadKeys: ({
       onKeyPress,
     }: {
       onKeyPress: (key: string) => boolean | void;
@@ -541,6 +541,10 @@ const mocks = {
         </button>
       );
     },
+    useAmountKeypadFit: () => ({
+      keypadSize: 'default',
+      onAmountAreaLayout: () => {},
+    }),
   },
   '../components/Simple/PerpsMobileMode': {
     useSimpleScope: () => `${activeAddress ?? ''}:BTC`,

@@ -88,8 +88,8 @@ const mocks = {
     __esModule: true,
     default: { isNative: true },
   },
-  '../PerpsNativeAmountKeypad': {
-    PerpsNativeAmountKeypad: ({
+  '@onekeyhq/kit/src/components/AmountKeypad': {
+    AmountKeypadKeys: ({
       onKeyPress,
     }: {
       onKeyPress: (key: string) => void;

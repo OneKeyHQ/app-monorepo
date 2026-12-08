@@ -39,6 +39,10 @@ import {
 } from '@onekeyhq/components';
 import { HeaderIconButton } from '@onekeyhq/components/src/layouts/Navigation/Header';
 import type { StackNavigationProp } from '@onekeyhq/components/src/layouts/Navigation/StackNavigator';
+import {
+  AmountKeypadKeys,
+  useAmountKeypadFit,
+} from '@onekeyhq/kit/src/components/AmountKeypad';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 import {
@@ -81,7 +85,6 @@ import {
 import { EPerpsSizeInputMode } from '@onekeyhq/shared/types/hyperliquid/types';
 
 import { PerpActionButton } from '../components/PerpActionButton';
-import { PerpsNativeAmountKeypad } from '../components/PerpsNativeAmountKeypad';
 import { DottedSlider } from '../components/Simple/DottedSlider/DottedSlider';
 import { useSimpleScope } from '../components/Simple/PerpsMobileMode';
 import { showSimpleLeverageDialog } from '../components/Simple/SimpleLeverageDialog';
@@ -125,6 +128,11 @@ import { getTradingButtonStyleProps } from '../utils/styleUtils';
 import type { ISimpleOrderType } from '../components/Simple/SimpleOrderTypeDialog';
 import type { ISimpleOrderError } from '../utils/simpleTrading';
 import type { RouteProp } from '@react-navigation/native';
+
+// The room the amount and leverage keep above the order card before the
+// keypad's rows get shorter: the page's regular minimum for them. Short phones
+// end at the compact rows.
+const KEYPAD_MIN_AMOUNT_ROOM = 144;
 
 type IDirectOrderRequest = {
   phase: 'quote' | 'cancelled' | 'dispatching';
@@ -284,6 +292,10 @@ function SimpleOrderContent() {
   const { width, height } = useWindowDimensions();
   const compactLayout = height < 740;
   const nativeAmountMaxFontSize = compactLayout ? 48 : 64;
+  const amountAreaMinHeight = compactLayout ? 104 : 144;
+  const { keypadSize, onAmountAreaLayout } = useAmountKeypadFit({
+    minAmountRoom: KEYPAD_MIN_AMOUNT_ROOM,
+  });
   const confirmDialogRef = useRef<
     ReturnType<typeof showOrderConfirmDialog> | undefined
   >(undefined);
@@ -1022,7 +1034,10 @@ function SimpleOrderContent() {
           <YStack flex={1} gap={compactLayout ? '$2' : '$4'}>
             <YStack
               flex={1}
-              minHeight={compactLayout ? 104 : 144}
+              // On native the keypad keeps this room by getting shorter, so
+              // the area is measured as it is rather than held at a minimum
+              minHeight={platformEnv.isNative ? undefined : amountAreaMinHeight}
+              onLayout={platformEnv.isNative ? onAmountAreaLayout : undefined}
               justifyContent="center"
               gap={compactLayout ? '$1' : '$2'}
             >
@@ -1167,15 +1182,17 @@ function SimpleOrderContent() {
           gap={compactLayout ? '$1' : '$2'}
         >
           {platformEnv.isNative ? (
-            <PerpsNativeAmountKeypad
-              compact={compactLayout}
-              hideCta
-              disabled={submitting}
-              onKeyPress={handleAmountKey}
-              onBackspaceLongPress={clearAmount}
-              ctaLabel={intl.formatMessage({ id: ETranslations.global_review })}
-              onCtaPress={reviewOrder}
-            />
+            <YStack mt={compactLayout ? '$1' : '$2'}>
+              <AmountKeypadKeys
+                testID="perps-simple-amount-keypad"
+                size={keypadSize}
+                disabled={submitting}
+                hasDecimal={amount.includes('.')}
+                isEmpty={!amount}
+                onKeyPress={handleAmountKey}
+                onClear={clearAmount}
+              />
+            </YStack>
           ) : null}
           <YStack height={48} minHeight={48} flexShrink={0}>
             <TradingGuardWrapper
