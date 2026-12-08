@@ -348,3 +348,172 @@ test('keeps one actionable representative per cross-bot duplicate, matches emoji
   const md = renderTriageComment(triage);
   assert.doesNotMatch(md, /<!-- onekey-pr-review-bloat-gate -->/);
 });
+
+test('handles cross-file closed titles, distant same-file headings, historical vs actionable duplicates, core_feature type, severity mentions, pre-existing guard phrasing, HTML/backslash escaping, and same-account automated findings', () => {
+  const fileA = 'packages/kit-bg/src/services/ServiceAlpha.ts';
+  const fileB = 'packages/kit-bg/src/services/ServiceBeta.ts';
+  const diffText = [
+    `diff --git a/${fileA} b/${fileA}`,
+    `--- a/${fileA}`,
+    `+++ b/${fileA}`,
+    '@@ -10,0 +11,3 @@',
+    '+runAlphaPrimary();',
+    '+runAlphaGuard();',
+    '+runAlphaSecondary();',
+    '@@ -119,0 +120,2 @@',
+    '+runAlphaDistant();',
+    '+runAlphaMention();',
+    `diff --git a/${fileB} b/${fileB}`,
+    `--- a/${fileB}`,
+    `+++ b/${fileB}`,
+    '@@ -10,0 +11,2 @@',
+    '+runBetaPrimary();',
+    '+runBetaSync();',
+  ].join('\n');
+
+  const prContext = {
+    number: 15_050,
+    headRefOid: 'head-sha-15050',
+    title: 'feat: add cloud sync batch recovery',
+    author: { login: 'sidmorizon' },
+    files: [fileA, fileB],
+    diffText,
+    existingThreads: [
+      // Closed decision on fileA ONLY — must NOT suppress same title on fileB (#2)
+      {
+        id: 'closed-fileA',
+        isResolved: true,
+        path: fileA,
+        title: 'P1: [Handle null sync session on logout]',
+        reviewerDecision: {
+          id: 'dec-fileA',
+          author: 'reviewer-bob',
+          byPrAuthor: false,
+          body: 'Final decision: fileA resets in caller.',
+        },
+      },
+      // Open thread with same title on fileB -> must stay ACTIONABLE (#2)
+      {
+        id: 'open-fileB-same-title',
+        isResolved: false,
+        isOutdated: false,
+        path: fileB,
+        line: 11,
+        diffSide: 'RIGHT',
+        author: 'originalix',
+        title: 'P1: [Handle null sync session on logout]',
+        body: 'P1: [Handle null sync session on logout]\n\nLogout leaves null session pointer active and crashes the next session.',
+      },
+      // Same heading on distant lines (11 vs 120) of fileA -> BOTH stay ACTIONABLE (#3)
+      {
+        id: 'open-distant-1',
+        isResolved: false,
+        isOutdated: false,
+        path: fileA,
+        line: 11,
+        diffSide: 'RIGHT',
+        author: 'originalix',
+        title: 'P1: [Handle null payload before persisting]',
+        body: 'P1: [Handle null payload before persisting]\n\nNull payload throws and crashes sync recovery.',
+      },
+      {
+        id: 'open-distant-2',
+        isResolved: false,
+        isOutdated: false,
+        path: fileA,
+        line: 120,
+        diffSide: 'RIGHT',
+        author: 'sidmorizon',
+        title: '🟠 P1: Handle null payload before persisting',
+        body: '🟠 P1: Handle null payload before persisting\n\nSeverity: `severe`\n\nNull payload throws in the distant retry handler.',
+      },
+      // Historical P0 + Actionable P1 with same title -> P1 must stay ACTIONABLE (#4)
+      {
+        id: 'open-historical-p0',
+        isResolved: false,
+        isOutdated: false,
+        path: fileA,
+        line: 13,
+        diffSide: 'RIGHT',
+        author: 'originalix',
+        title: 'P0: [Verify token payload before signing]',
+        body: 'P0: [Verify token payload before signing]\n\nThis predates this PR. Legacy path signs unverified payload.',
+      },
+      {
+        id: 'open-actionable-p1',
+        isResolved: false,
+        isOutdated: false,
+        path: fileA,
+        line: 13,
+        diffSide: 'RIGHT',
+        author: 'sidmorizon',
+        title: '🟠 P1: Verify token payload before signing',
+        body: '🟠 P1: Verify token payload before signing\n\nSeverity: `severe`\n\nNew handler skips a pre-existing guard and signs unverified payload.',
+      },
+      // Mentions "P0" in body + mentions "pre-existing guard" -> must stay P1 and NOT pre-existing (#6, #7)
+      {
+        id: 'open-p1-mention-p0',
+        isResolved: false,
+        isOutdated: false,
+        path: fileA,
+        line: 121,
+        diffSide: 'RIGHT',
+        author: 'sidmorizon',
+        title: '🟠 P1: Bypassed check on sync retry \\ <!<!---->--tag>',
+        body: '🟠 P1: Bypassed check on sync retry \\ <!<!---->--tag>\n\nSeverity: `severe`\n\nUnlike the P0 issue in vault, this new code skips a pre-existing guard and causes retry crashes.',
+      },
+      // Automated CodexCN finding posted under PR author's own login -> MUST be retained (#10)
+      {
+        id: 'open-same-author-codexcn',
+        isResolved: false,
+        isOutdated: false,
+        path: fileB,
+        line: 12,
+        diffSide: 'RIGHT',
+        author: 'sidmorizon',
+        title: '# [🟠 P1] 批量同步失败时未清理临时缓存',
+        body: '# [🟠 P1] 批量同步失败时未清理临时缓存\n\n## Problem\n批量同步抛出异常后缓存未回滚，导致后续读取脏数据。',
+      },
+      // Plain self-note by PR author -> MUST still be ignored (#10)
+      {
+        id: 'open-same-author-plain',
+        isResolved: false,
+        isOutdated: false,
+        path: fileB,
+        line: 12,
+        diffSide: 'RIGHT',
+        author: 'sidmorizon',
+        title: 'Note to reviewer: left this helper inline intentionally.',
+        body: 'Note to reviewer: left this helper inline intentionally.',
+      },
+    ],
+  };
+
+  const triage = evaluatePrReviewThreads(prContext);
+  const byId = Object.fromEntries(
+    triage.items.map((item) => [item.sourceThreadId, item]),
+  );
+
+  // #5: feat: PR infers core_feature, not general
+  assert.equal(triage.prType, 'core_feature');
+  // #2: fileB keeps ACTIONABLE despite same-title closed thread on fileA
+  assert.equal(byId['open-fileB-same-title'].triageBucket, 'ACTIONABLE');
+  // #3: distant lines in same file are NOT collapsed
+  assert.equal(byId['open-distant-1'].triageBucket, 'ACTIONABLE');
+  assert.equal(byId['open-distant-2'].triageBucket, 'ACTIONABLE');
+  // #4: historical P0 does NOT swallow actionable P1
+  assert.equal(byId['open-historical-p0'].triageBucket, 'PRE_EXISTING');
+  assert.equal(byId['open-actionable-p1'].triageBucket, 'ACTIONABLE');
+  // #6 & #7: "pre-existing guard" is not historical, and body P0 mention does not promote P1 to P0
+  assert.equal(byId['open-p1-mention-p0'].severity, 'P1');
+  assert.equal(byId['open-p1-mention-p0'].isPreExisting, false);
+  assert.equal(byId['open-p1-mention-p0'].triageBucket, 'ACTIONABLE');
+  // #10: automated CodexCN finding under PR author's account is retained; plain author note is ignored
+  assert.equal(byId['open-same-author-codexcn'].triageBucket, 'ACTIONABLE');
+  assert.equal(byId['open-same-author-plain'], undefined);
+
+  // #8 & #9: escaped backslash and neutralized HTML angle brackets
+  const md = renderTriageComment(triage);
+  assert.match(md, /\\\\ &lt;!&lt;!----&gt;--tag&gt;/);
+  assert.doesNotMatch(md, /<!--tag/);
+});

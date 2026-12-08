@@ -1096,6 +1096,8 @@ function closedThreadActions(scored, threads, fileHunks) {
       );
     });
     const action = {
+      ...(finding.sourceThreadId && { sourceThreadId: finding.sourceThreadId }),
+      file: finding.file,
       title: finding.title,
       baselineAction,
       action: baselineAction,

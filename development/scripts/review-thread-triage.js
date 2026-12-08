@@ -23,7 +23,18 @@ const {
 const COMMENT_MARKER = '<!-- onekey-pr-review-score-gate -->';
 
 const PRE_EXISTING_RE =
-  /\b(?:predates|pre-?existing|already existed)\b|此前已存在|原有代码/i;
+  /(?:\bthis\s+(?:(?:issue|bug|problem|finding|gap|behavior|behaviour|race)\s+)?predates\b|\bpredates\s+(?:this|the)\s+pr\b|\bpre-?existing\s+(?:issue|bug|problem|defect|gap|race|vulnerability|leak|behavior|behaviour)\b|\balready\s+existed\s+(?:before|prior\s+to)\s+(?:this|the)\s+pr\b|此前已存在|原有代码已存在)/i;
+
+const AUTOMATED_BOT_AUTHORS = new Set([
+  'chatgpt-codex-connector',
+  'github-advanced-security',
+  'devin-ai-integration',
+]);
+
+const AUTOMATED_BODY_RE =
+  /devin-finding-id=|onekey-auto-review:|codex-code-review-finding:|!\[P[0-3]\s+Badge\]|^\s*Severity:\s*`?(?:critical|severe|non-severe|moderate|low)`?\s*$|^\s*#\s*\[?[🔴🟠🟡🔵]\s*P[0-3]\b|^\s*[🔴🟠🟡🔵]\s*P[0-3]\s*[:：]|^\s*P[0-2]:\s*\[/mu;
+
+const DUPLICATE_LINE_PROXIMITY = 15;
 
 const SPECULATIVE_ONLY_RE =
   /^\s*(?:confirm|verify|check|double[- ]check|ensure|could this|might this|is this intentional)\b/i;
@@ -55,14 +66,30 @@ function detectPipeline(author, body) {
   return login;
 }
 
+function isAutomatedReviewFinding(author, body) {
+  if (AUTOMATED_BOT_AUTHORS.has(String(author || ''))) return true;
+  return AUTOMATED_BODY_RE.test(String(body || ''));
+}
+
 function extractSeverity(author, body) {
   if (author === 'github-advanced-security') return 'P0';
-  const head = String(body || '').slice(0, 260);
-  if (/\bP0\b|🔴\s*P0|!\[P0\s+Badge\]|Severity:\s*`?critical`?/i.test(head)) {
-    return 'P0';
+  const lines = String(body || '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const heading = lines[0] || '';
+  if (/\bP0\b|🔴\s*P0|!\[P0\s+Badge\]/iu.test(heading)) return 'P0';
+  if (/\bP1\b|🟠\s*P1|!\[P1\s+Badge\]/iu.test(heading)) return 'P1';
+  if (/\bP[23]\b|[🟡🔵]\s*P[23]|!\[P[23]\s+Badge\]/iu.test(heading)) {
+    return 'P2';
   }
-  if (/\bP1\b|🟠\s*P1|!\[P1\s+Badge\]|Severity:\s*`?severe`?/i.test(head)) {
-    return 'P1';
+
+  const severityLine = lines
+    .slice(1, 6)
+    .find((line) => /^Severity:\s*/i.test(line));
+  if (severityLine) {
+    if (/`?critical`?/i.test(severityLine)) return 'P0';
+    if (/`?severe`?/i.test(severityLine)) return 'P1';
   }
   return 'P2';
 }
@@ -294,11 +321,15 @@ function parseThreadToFinding(thread) {
 }
 
 function inferPrimaryType(observed) {
+  if (
+    Array.isArray(observed.expectedTypes) &&
+    observed.expectedTypes.length > 0
+  ) {
+    return observed.expectedTypes[0];
+  }
   if (observed.isRevert) return 'revert';
   if (observed.isDepsOrCi) return 'deps_or_ci';
-  if (observed.isCrossPlatform) return 'cross_platform_migration';
-  if (observed.isTargetedBugfix) return 'targeted_bugfix';
-  if (observed.isCoreFeature) return 'core_feature';
+  if (observed.hasCrossPlatformSignals) return 'cross_platform_migration';
   return 'general';
 }
 
@@ -310,8 +341,16 @@ function buildTriageDraft(prContext, { includeResolved = false } = {}) {
   const targetThreads = allThreads.filter((thread) => {
     if (!thread || !thread.id) return false;
     if (!includeResolved && thread.isResolved) return false;
-    if (prAuthor && thread.author === prAuthor) return false;
-    return Boolean(thread.body && String(thread.body).trim());
+    const body = String(thread.body || '').trim();
+    if (!body) return false;
+    if (
+      prAuthor &&
+      thread.author === prAuthor &&
+      !isAutomatedReviewFinding(thread.author, body)
+    ) {
+      return false;
+    }
+    return true;
   });
 
   const observed = extractObservedProfile(prContext);
@@ -322,7 +361,7 @@ function buildTriageDraft(prContext, { includeResolved = false } = {}) {
     characterization: {
       type: inferPrimaryType(observed),
       summary: String(prContext.title || 'PR review thread triage'),
-      focusAreas: observed.touchesSecurityPaths ? ['security'] : [],
+      focusAreas: observed.hasSecurityCriticalSignals ? ['security'] : [],
     },
     findings,
   };
@@ -343,15 +382,20 @@ function evaluatePrReviewThreads(
     closedThreadShadow: true,
   });
 
-  const closedActionByIndex = shadowResult.closedThreadShadow || [];
-  const closedByTitle = new Map();
-  for (const entry of closedActionByIndex) {
+  const closedActionEntries = shadowResult.closedThreadShadow || [];
+  const closedByThreadId = new Map();
+  const closedByFileTitle = new Map();
+  for (const entry of closedActionEntries) {
     if (
       entry.action === 'KEEP_CLOSED' ||
       entry.requiresNonAuthorConfirm ||
       entry.threadId
     ) {
-      closedByTitle.set(entry.title, entry);
+      if (entry.sourceThreadId) {
+        closedByThreadId.set(entry.sourceThreadId, entry);
+      } else if (entry.file) {
+        closedByFileTitle.set(`${entry.file}::${entry.title}`, entry);
+      }
     }
   }
 
@@ -361,24 +405,29 @@ function evaluatePrReviewThreads(
       .map((t) => [t.id, t]),
   );
 
-  const keptOpenThreadIds = new Set();
-  const seenOpenGroupKeys = new Set();
+  const keptOpenById = new Map();
+  const keptOpenGroups = new Map();
+  const isNearbyLine = (a, b) =>
+    a === null || b === null || Math.abs(a - b) <= DUPLICATE_LINE_PROXIMITY;
+  const hasNearbyRepresentative = (groupKey, duplicateOfThreadId, line) => {
+    if (duplicateOfThreadId && keptOpenById.has(duplicateOfThreadId)) {
+      const rep = keptOpenById.get(duplicateOfThreadId);
+      if (isNearbyLine(line, rep.line)) return true;
+    }
+    const reps = keptOpenGroups.get(groupKey);
+    if (!reps || reps.length === 0) return false;
+    return reps.some((rep) => isNearbyLine(line, rep.line));
+  };
 
   const items = softResult.allScored.map((scored) => {
-    const closedMatch = closedByTitle.get(scored.title) || null;
+    const closedMatch =
+      (scored.sourceThreadId && closedByThreadId.get(scored.sourceThreadId)) ||
+      closedByFileTitle.get(`${scored.file}::${scored.title}`) ||
+      null;
     const closedThread = closedMatch?.threadId
       ? resolvedThreadsById.get(closedMatch.threadId) || null
       : null;
     const groupKey = `${scored.file}::${normalizeTitleForDedup(scored.title)}`;
-    const isCrossBotDuplicate =
-      Boolean(scored.duplicateOfThreadId) &&
-      (keptOpenThreadIds.has(scored.duplicateOfThreadId) ||
-        seenOpenGroupKeys.has(groupKey));
-
-    if (!isCrossBotDuplicate && scored.sourceThreadId) {
-      keptOpenThreadIds.add(scored.sourceThreadId);
-      seenOpenGroupKeys.add(groupKey);
-    }
 
     let triageBucket = 'LOW_SIGNAL';
     let triageAction = scored.decision;
@@ -388,18 +437,30 @@ function evaluatePrReviewThreads(
     } else if (closedMatch?.action === 'KEEP_CLOSED') {
       triageBucket = 'CLOSED_DUPLICATE';
       triageAction = 'KEEP_CLOSED';
-    } else if (isCrossBotDuplicate) {
-      triageBucket = 'CROSS_BOT_DUPLICATE';
-      triageAction = 'CROSS_BOT_DUP';
     } else if (scored.isPreExisting) {
       triageBucket = 'PRE_EXISTING';
       triageAction = 'OUT_OF_SCOPE_PRE_EXISTING';
-    } else if (scored.decision === 'PUBLISH') {
-      triageBucket = 'ACTIONABLE';
-      triageAction = 'MUST_FIX';
-    } else if (scored.decision === 'SUMMARY_ONLY') {
-      triageBucket = 'ADVISORY';
-      triageAction = 'REVIEW_ADVISORY';
+    } else if (
+      scored.duplicateOfThreadId &&
+      hasNearbyRepresentative(groupKey, scored.duplicateOfThreadId, scored.line)
+    ) {
+      triageBucket = 'CROSS_BOT_DUPLICATE';
+      triageAction = 'CROSS_BOT_DUP';
+    } else {
+      const repEntry = { id: scored.sourceThreadId, line: scored.line };
+      if (scored.sourceThreadId) {
+        keptOpenById.set(scored.sourceThreadId, repEntry);
+      }
+      const reps = keptOpenGroups.get(groupKey) || [];
+      reps.push(repEntry);
+      keptOpenGroups.set(groupKey, reps);
+      if (scored.decision === 'PUBLISH') {
+        triageBucket = 'ACTIONABLE';
+        triageAction = 'MUST_FIX';
+      } else if (scored.decision === 'SUMMARY_ONLY') {
+        triageBucket = 'ADVISORY';
+        triageAction = 'REVIEW_ADVISORY';
+      }
     }
 
     return {
@@ -461,7 +522,9 @@ function evaluatePrReviewThreads(
 
 function escapeCell(value) {
   return String(value || '')
-    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/\\/g, '\\\\')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
     .replace(/\|/g, '\\|')
     .replace(/\r?\n/g, ' ')
     .trim();
