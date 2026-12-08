@@ -54,6 +54,7 @@ export type ITotpHardwareErrorKind =
 
 export type ITotpHardwareErrorInfo = {
   kind: ITotpHardwareErrorKind;
+  code?: number;
   subcode?: number;
   usedCount?: number;
   maxCount?: number;
@@ -61,6 +62,36 @@ export type ITotpHardwareErrorInfo = {
   requestedCount?: number;
   message: string;
 };
+
+// Allowlisted numeric SDK codes that ServiceHardwareUI.withHardwareProcessing
+// inspects for connection recovery (Bluetooth off prompt, Linux WebUSB udev
+// recovery, bootloader/firmware prompts, and cancel/pairing cleanup).
+const ALLOWLISTED_RECOVERY_SDK_CODES: ReadonlySet<number> = new Set<number>([
+  HardwareErrorCode.BlePoweredOff,
+  HardwareErrorCode.BridgeNeedsPermission,
+  HardwareErrorCode.NotAllowInBootloaderMode,
+  HardwareErrorCode.NewFirmwareForceUpdate,
+  HardwareErrorCode.ActionCancelled,
+  HardwareErrorCode.CallQueueActionCancelled,
+  HardwareErrorCode.PinCancelled,
+  HardwareErrorCode.BleDeviceBondedCanceled,
+  HardwareErrorCode.BleDeviceNotBonded,
+  HardwareErrorCode.BlePermissionError,
+  HardwareErrorCode.BleLocationError,
+  HardwareErrorCode.BleDeviceDisconnected,
+  HardwareErrorCode.DeviceInterruptedFromUser,
+  HardwareErrorCode.DeviceInterruptedFromOutside,
+]);
+
+function isLinuxWebUsbAccessDeniedMessage(lower: string): boolean {
+  return (
+    lower.includes('libusb_error_access') ||
+    (lower.includes('access denied') &&
+      (lower.includes('usbdevice') ||
+        lower.includes('acquire error') ||
+        (lower.includes('failed to execute') && lower.includes('open'))))
+  );
+}
 
 const VALID_ERROR_KINDS: ReadonlySet<string> = new Set<ITotpHardwareErrorKind>([
   'capacity_full',
@@ -83,10 +114,22 @@ const VALID_ERROR_KINDS: ReadonlySet<string> = new Set<ITotpHardwareErrorKind>([
 export class HardwareTotpError extends Error {
   readonly info: ITotpHardwareErrorInfo;
 
+  readonly $isHardwareError = true;
+
+  code?: number;
+
+  payload?: { code?: number; connectId?: string };
+
+  autoToast?: boolean;
+
   constructor(info: ITotpHardwareErrorInfo) {
     super(info.message);
     this.name = 'HardwareTotpError';
     this.info = info;
+    if (typeof info.code === 'number') {
+      this.code = info.code;
+      this.payload = { code: info.code };
+    }
   }
 }
 
@@ -120,8 +163,10 @@ function extractSerializedTotpErrorInfo(
   ) {
     return undefined;
   }
+  const code = extractNumericField(infoRecord, 'code');
   return {
     kind: infoRecord.kind as ITotpHardwareErrorKind,
+    ...(code !== undefined ? { code } : {}),
     subcode: extractNumericField(infoRecord, 'subcode'),
     usedCount: extractNumericField(infoRecord, 'usedCount'),
     maxCount: extractNumericField(infoRecord, 'maxCount'),
@@ -131,53 +176,27 @@ function extractSerializedTotpErrorInfo(
   };
 }
 
-export function classifyTotpHardwareError(
-  error: unknown,
-  domain: IHardwareErrorDomain = 'totp',
-  options?: { trustSerializedInfo?: boolean },
-): ITotpHardwareErrorInfo {
-  // Recognize both in-process HardwareTotpError instances and cross-runtime RPC-rehydrated errors
-  // (iOS/Android separate main/bg JS heaps preserve `.info` even when class identity is lost).
-  // Untrusted SDK boundaries pass `trustSerializedInfo: false` so external rejections with an
-  // arbitrary `info.message` cannot bypass app-authored error messages.
-  if (options?.trustSerializedInfo !== false) {
-    const serializedInfo = extractSerializedTotpErrorInfo(error);
-    if (serializedInfo) {
-      return serializedInfo;
-    }
-  }
-
-  const record =
-    error && typeof error === 'object'
-      ? (error as {
-          code?: number;
-          errorCode?: number;
-          message?: string;
-          params?: Record<string, unknown>;
-          data?: Record<string, unknown>;
-          payload?: {
-            code?: number;
-            error?: string;
-            params?: Record<string, unknown>;
-          };
-        })
-      : undefined;
-
-  const code = record?.code ?? record?.errorCode ?? record?.payload?.code;
-  const params = record?.params ?? record?.data ?? record?.payload?.params;
-  const subcode = extractNumericField(params, 'subcode');
-  const usedCount = extractNumericField(params, 'usedCount');
-  const maxCount = extractNumericField(params, 'maxCount');
-  const remainingCount = extractNumericField(params, 'remainingCount');
-  const requestedCount = extractNumericField(params, 'requestedCount');
-  let rawMessage = '';
-  if (typeof record?.message === 'string') {
-    rawMessage = record.message;
-  } else if (typeof record?.payload?.error === 'string') {
-    rawMessage = record.payload.error;
-  }
-  const lower = rawMessage.toLowerCase();
-
+function classifyTotpHardwareErrorCore({
+  domain,
+  code,
+  subcode,
+  usedCount,
+  maxCount,
+  remainingCount,
+  requestedCount,
+  lower,
+  recoveryCode,
+}: {
+  domain: IHardwareErrorDomain;
+  code: number | undefined;
+  subcode: number | undefined;
+  usedCount: number | undefined;
+  maxCount: number | undefined;
+  remainingCount: number | undefined;
+  requestedCount: number | undefined;
+  lower: string;
+  recoveryCode: number | undefined;
+}): ITotpHardwareErrorInfo {
   if (domain === 'device_control') {
     if (
       code === HardwareErrorCode.DeviceBusy ||
@@ -238,6 +257,9 @@ export function classifyTotpHardwareError(
       };
     }
     if (
+      code === HardwareErrorCode.BlePoweredOff ||
+      code === HardwareErrorCode.BridgeNeedsPermission ||
+      recoveryCode === HardwareErrorCode.BridgeNeedsPermission ||
       code === HardwareErrorCode.BleDeviceDisconnected ||
       code === HardwareErrorCode.BridgeDeviceDisconnected ||
       code === HardwareErrorCode.DeviceNotFound ||
@@ -381,6 +403,9 @@ export function classifyTotpHardwareError(
     };
   }
   if (
+    code === HardwareErrorCode.BlePoweredOff ||
+    code === HardwareErrorCode.BridgeNeedsPermission ||
+    recoveryCode === HardwareErrorCode.BridgeNeedsPermission ||
     code === HardwareErrorCode.BleDeviceDisconnected ||
     code === HardwareErrorCode.BridgeDeviceDisconnected ||
     code === HardwareErrorCode.DeviceNotFound ||
@@ -434,4 +459,79 @@ export function classifyTotpHardwareError(
     message:
       'Unable to complete the request. Please check device connection and retry.',
   };
+}
+
+export function classifyTotpHardwareError(
+  error: unknown,
+  domain: IHardwareErrorDomain = 'totp',
+  options?: { trustSerializedInfo?: boolean },
+): ITotpHardwareErrorInfo {
+  // Recognize both in-process HardwareTotpError instances and cross-runtime RPC-rehydrated errors
+  // (iOS/Android separate main/bg JS heaps preserve `.info` even when class identity is lost).
+  // Untrusted SDK boundaries pass `trustSerializedInfo: false` so external rejections with an
+  // arbitrary `info.message` cannot bypass app-authored error messages.
+  if (options?.trustSerializedInfo !== false) {
+    const serializedInfo = extractSerializedTotpErrorInfo(error);
+    if (serializedInfo) {
+      return serializedInfo;
+    }
+  }
+
+  const record =
+    error && typeof error === 'object'
+      ? (error as {
+          code?: number;
+          errorCode?: number;
+          message?: string;
+          params?: Record<string, unknown>;
+          data?: Record<string, unknown>;
+          payload?: {
+            code?: number;
+            error?: string;
+            params?: Record<string, unknown>;
+          };
+        })
+      : undefined;
+
+  const code = record?.code ?? record?.errorCode ?? record?.payload?.code;
+  const params = record?.params ?? record?.data ?? record?.payload?.params;
+  const subcode = extractNumericField(params, 'subcode');
+  const usedCount = extractNumericField(params, 'usedCount');
+  const maxCount = extractNumericField(params, 'maxCount');
+  const remainingCount = extractNumericField(params, 'remainingCount');
+  const requestedCount = extractNumericField(params, 'requestedCount');
+  let rawMessage = '';
+  if (typeof record?.message === 'string') {
+    rawMessage = record.message;
+  } else if (typeof record?.payload?.error === 'string') {
+    rawMessage = record.payload.error;
+  }
+  const lower = rawMessage.toLowerCase();
+
+  let recoveryCode: number | undefined;
+  if (typeof code === 'number' && ALLOWLISTED_RECOVERY_SDK_CODES.has(code)) {
+    recoveryCode = code;
+  } else if (isLinuxWebUsbAccessDeniedMessage(lower)) {
+    recoveryCode = HardwareErrorCode.BridgeNeedsPermission;
+  }
+
+  const classified = classifyTotpHardwareErrorCore({
+    domain,
+    code,
+    subcode,
+    usedCount,
+    maxCount,
+    remainingCount,
+    requestedCount,
+    lower,
+    recoveryCode,
+  });
+
+  if (recoveryCode !== undefined) {
+    return {
+      ...classified,
+      code: recoveryCode,
+    };
+  }
+  return classified;
 }

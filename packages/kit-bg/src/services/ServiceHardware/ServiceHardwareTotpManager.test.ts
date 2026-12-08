@@ -1,5 +1,8 @@
 import { HardwareErrorCode } from '@onekeyfe/hd-shared';
 
+import { isHardwareErrorByCode } from '@onekeyhq/shared/src/errors/utils/deviceErrorUtils';
+import type { IOneKeyError } from '@onekeyhq/shared/src/errors/types/errorTypes';
+
 import {
   DEVICE_CONTROL_ERROR_SUBCODE,
   HardwareTotpError,
@@ -599,5 +602,79 @@ describe('ServiceHardwareTotpManager', () => {
       requestedCount: undefined,
       message: 'Device is locked.',
     });
+  });
+
+  it('preserves allowlisted BlePoweredOff and BridgeNeedsPermission codes on HardwareTotpError for connection recovery without leaking raw text', async () => {
+    const leakedSecret = 'JBSWY3DPEHPK3PXP';
+    const bleOffHost = createHost({
+      deviceTotpImport: jest.fn(async () => ({
+        success: false as const,
+        payload: {
+          code: HardwareErrorCode.BlePoweredOff,
+          error: `Bluetooth powered off secret=${leakedSecret}`,
+        },
+      })),
+      deviceTotpExport: jest.fn(() =>
+        Promise.reject(
+          Object.assign(Object.create(Error.prototype) as Error, {
+            message: `Failed to execute 'open' on 'USBDevice': Access denied. secret=${leakedSecret}`,
+          }),
+        ),
+      ),
+    });
+    const manager = new ServiceHardwareTotpManager(bleOffHost);
+
+    let bleErr: unknown;
+    try {
+      await manager.importTotpAccounts({
+        connectId: 'pro2-ble',
+        accounts: [
+          {
+            issuer: 'Test',
+            account: 'user@example.com',
+            secretHex: '112233445566778899aa',
+            algorithm: 'SHA1',
+            digits: 6,
+            period: 30,
+          },
+        ],
+      });
+    } catch (err) {
+      bleErr = err;
+    }
+
+    let linuxUsbErr: unknown;
+    try {
+      await manager.exportTotpAccounts({ connectId: 'pro2-usb' });
+    } catch (err) {
+      linuxUsbErr = err;
+    }
+
+    expect(bleErr).toBeInstanceOf(HardwareTotpError);
+    expect(
+      isHardwareErrorByCode({
+        error: bleErr as unknown as IOneKeyError,
+        code: HardwareErrorCode.BlePoweredOff,
+      }),
+    ).toBe(true);
+    expect((bleErr as HardwareTotpError).info.kind).toBe('disconnected');
+
+    expect(linuxUsbErr).toBeInstanceOf(HardwareTotpError);
+    expect(
+      isHardwareErrorByCode({
+        error: linuxUsbErr as unknown as IOneKeyError,
+        code: HardwareErrorCode.BridgeNeedsPermission,
+      }),
+    ).toBe(true);
+    expect((linuxUsbErr as HardwareTotpError).info.kind).toBe('disconnected');
+
+    for (const err of [bleErr, linuxUsbErr]) {
+      const totpErr = err as HardwareTotpError;
+      const serialized = JSON.stringify({
+        message: totpErr.message,
+        info: totpErr.info,
+      });
+      expect(serialized).not.toContain(leakedSecret);
+    }
   });
 });
