@@ -105,7 +105,10 @@ import { getTxnType } from '@onekeyhq/shared/src/utils/txActionUtils';
 import type { IWcPayPreBroadcastRecord } from '@onekeyhq/shared/src/walletConnect/payTypes';
 import type { IDappSourceInfo } from '@onekeyhq/shared/types';
 import { ESendFeeStatus } from '@onekeyhq/shared/types/fee';
-import type { IGasAccountScenario } from '@onekeyhq/shared/types/fee';
+import type {
+  IFeeInfoUnit,
+  IGasAccountScenario,
+} from '@onekeyhq/shared/types/fee';
 import type { IEncodedTxLightning } from '@onekeyhq/shared/types/lightning';
 import type { IPrimeFreeTrialBroadcastUsage } from '@onekeyhq/shared/types/prime/primeFreeTrialTypes';
 import type { IPrimeInfiniBeforeBroadcastAction } from '@onekeyhq/shared/types/prime/primeTypes';
@@ -270,17 +273,54 @@ type IGasAccountActionDetails = Omit<
   keyof IGasAccountAnalyticsContext
 >;
 
-// A high fee held past: the transaction and the fee it was for.
-// amount is the most the fee can cost; shownAmount, the fee the page shows (a higher tip can raise it alone).
+// A high fee held past: the transaction and the fee it was for. amount is the most the fee can cost; shownAmount, the
+// fee the page shows; fields, the fee as the transaction signs it, field by field (a tip, a cap, a limit, a price).
 type IHeldHighFee = {
   unsignedTx: IUnsignedTxPro | undefined;
   amount: string | undefined;
   shownAmount: string | undefined;
+  fields: Record<string, string>;
   symbol: string | undefined;
 };
 
 function isNotAbove(now: string | undefined, held: string | undefined) {
   return Boolean(now && held && new BigNumber(now).lte(held));
+}
+
+// The chain's own fee object, each value it carries (prices and symbols aside): what the signed transaction takes from
+// the fee picked.
+export function getSignedFeeFields(feeInfo: IFeeInfoUnit | undefined) {
+  const fields: Record<string, string> = {};
+  Object.entries(feeInfo ?? {}).forEach(([group, value]) => {
+    if (group === 'common' || !value || typeof value !== 'object') return;
+    Object.entries(value as Record<string, unknown>).forEach(([name, part]) => {
+      if (typeof part === 'string' || typeof part === 'number') {
+        fields[`${group}.${name}`] = String(part);
+      }
+    });
+  });
+  return fields;
+}
+
+// Each field held past is still there and no higher, and none has been added: a tip raised under the same cap, or a
+// lower base fee quoted beside a higher tip, is a fee nobody went ahead with.
+export function isNoFieldRaised(
+  now: Record<string, string>,
+  held: Record<string, string>,
+) {
+  const names = new Set([...Object.keys(now), ...Object.keys(held)]);
+  return [...names].every((name) => {
+    const current = now[name];
+    const before = held[name];
+    if (current === undefined || before === undefined) {
+      return current === before;
+    }
+    const currentValue = new BigNumber(current);
+    const beforeValue = new BigNumber(before);
+    return currentValue.isFinite() && beforeValue.isFinite()
+      ? currentValue.lte(beforeValue)
+      : current === before;
+  });
 }
 
 function TxConfirmActions(props: IProps) {
@@ -940,8 +980,8 @@ function TxConfirmActions(props: IProps) {
         const feeAmount = sendSelectedFeeInfo.feeInfos?.[0]?.totalNative;
         const feeSymbol =
           sendSelectedFeeInfo.feeInfos?.[0]?.feeInfo?.common?.nativeSymbol;
-        // Held past for this same transaction, its fee no higher than then, both the most it can cost and the fee shown:
-        // nothing new to ask. A fee that rose either way since is checked again.
+        // Held past for this same transaction, its fee no higher than then in any way (the most it can cost, the fee
+        // shown, each field it signs): nothing new to ask. A fee that rose in any of them is checked again.
         const isHeldPast = Boolean(
           acceptedHighFee &&
           acceptedHighFee.unsignedTx === unsignedTxs[0] &&
@@ -950,6 +990,10 @@ function TxConfirmActions(props: IProps) {
           isNotAbove(
             sendSelectedFeeInfo.totalNativeMinForDisplay,
             acceptedHighFee.shownAmount,
+          ) &&
+          isNoFieldRaised(
+            getSignedFeeFields(sendSelectedFeeInfo.feeInfos?.[0]?.feeInfo),
+            acceptedHighFee.fields,
           ),
         );
         const isFeeInfoOverflow =
@@ -2012,6 +2056,7 @@ function TxConfirmActions(props: IProps) {
                 unsignedTx: unsignedTxs[0],
                 amount: fee?.totalNative,
                 shownAmount: sendSelectedFeeInfo?.totalNativeMinForDisplay,
+                fields: getSignedFeeFields(fee?.feeInfo),
                 symbol: fee?.feeInfo?.common?.nativeSymbol,
               };
             }}

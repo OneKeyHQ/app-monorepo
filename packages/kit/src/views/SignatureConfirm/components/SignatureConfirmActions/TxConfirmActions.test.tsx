@@ -30,7 +30,10 @@ import type { IPrimeInfiniBeforeBroadcastAction } from '@onekeyhq/shared/types/p
 
 import { HighFeeLookButton } from '../SignatureConfirmPage/HighFeeButtons';
 
-import TxConfirmActions from './TxConfirmActions';
+import TxConfirmActions, {
+  getSignedFeeFields,
+  isNoFieldRaised,
+} from './TxConfirmActions';
 
 type IFooterActions = {
   confirmButton?: {
@@ -3036,6 +3039,54 @@ describe('TxConfirmActions pre-send action', () => {
     );
     expect(mockBatchSend).toHaveBeenCalledWith(
       expect.objectContaining(sendContext),
+    );
+  });
+});
+
+describe('a high fee held past', () => {
+  const eip1559 = (
+    baseFeePerGas: string,
+    maxPriorityFeePerGas: string,
+    maxFeePerGas = '40',
+  ) =>
+    getSignedFeeFields({
+      common: {
+        feeDecimals: 9,
+        feeSymbol: 'Gwei',
+        nativeDecimals: 18,
+        nativeSymbol: 'ETH',
+        nativeTokenPrice: 3000,
+      },
+      gasEIP1559: {
+        baseFeePerGas,
+        maxFeePerGas,
+        maxPriorityFeePerGas,
+        gasLimit: '21000',
+        gasLimitForDisplay: '21000',
+      },
+    });
+
+  it('goes ahead with the same fee, or a lower one', () => {
+    expect(isNoFieldRaised(eip1559('20', '2'), eip1559('20', '2'))).toBe(true);
+    expect(isNoFieldRaised(eip1559('18', '1.5'), eip1559('20', '2'))).toBe(
+      true,
+    );
+  });
+
+  it('asks again when the tip rose under the same cap, even with a lower base fee quoted beside it', () => {
+    // 18 + 4 shows the same total as 20 + 2, but the transaction signs the higher tip.
+    expect(isNoFieldRaised(eip1559('18', '4'), eip1559('20', '2'))).toBe(false);
+  });
+
+  it('asks again when the fee signs a field it didn’t before', () => {
+    const held = eip1559('20', '2');
+    const now = { ...held, 'gasEIP1559.gasPrice': '22' };
+    expect(isNoFieldRaised(now, held)).toBe(false);
+  });
+
+  it('leaves out what the fee doesn’t sign: prices and symbols', () => {
+    expect(Object.keys(eip1559('20', '2'))).not.toContain(
+      'common.nativeTokenPrice',
     );
   });
 });
