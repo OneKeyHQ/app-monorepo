@@ -466,6 +466,96 @@ describe('ServiceHardware.getCompatibleConnectId', () => {
     expect(mockedCheckBLEState).not.toHaveBeenCalled();
   });
 
+  it('does not bind a USB alias to a pre-reset wallet when sibling records share a BLE address', async () => {
+    Object.assign(mutablePlatformEnv, {
+      isDesktop: false,
+      isSupportDesktopBle: false,
+      isNative: true,
+      isNativeAndroid: true,
+    });
+    const preResetDevice = {
+      id: 'db-pre-reset',
+      connectId: 'AA:BB:CC:DD:EE:FF',
+      bleConnectId: 'AA:BB:CC:DD:EE:FF',
+      uuid: 'PR123456',
+      deviceId: 'OLD_DEVICE_ID',
+      vendor: EHardwareVendor.onekey,
+      name: 'OneKey Pro',
+      features: '{}',
+      settingsRaw: '{}',
+      createdAt: 0,
+      updatedAt: 0,
+    } as IDBDevice;
+    const postResetDevice = {
+      ...preResetDevice,
+      id: 'db-post-reset',
+      deviceId: 'NEW_DEVICE_ID',
+    } as IDBDevice;
+    mockedLocalDb.getDeviceByQuery.mockImplementation(async (query) => {
+      if (query.featuresDeviceId === 'NEW_DEVICE_ID') {
+        return postResetDevice;
+      }
+      return preResetDevice;
+    });
+    const originalGetAllDevices = (
+      localDb as unknown as { getAllDevices?: unknown }
+    ).getAllDevices;
+    (localDb as unknown as { getAllDevices?: jest.Mock }).getAllDevices = jest
+      .fn()
+      .mockResolvedValue({
+        devices: [preResetDevice, postResetDevice],
+      });
+
+    try {
+      const service = new ServiceHardware({
+        backgroundApi: {
+          serviceSetting: {
+            isAndroidUsbAutoEnabled: jest.fn().mockResolvedValue(true),
+            getHardwareTransportType: jest
+              .fn()
+              .mockResolvedValue(EHardwareTransportType.NativeUsb),
+          },
+        } as unknown as IBackgroundApi,
+      });
+      service.connectionManager.androidUsbPresence.handleDeviceConnect({
+        connectId: 'PR123456',
+        serialNo: 'PR123456',
+        commType: 'usb',
+      });
+
+      // Unverified connectId-only lookup must not write usbConnectId to pre-reset row.
+      await expect(
+        service.resolveHardwareTransport({
+          connectId: 'AA:BB:CC:DD:EE:FF',
+          hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
+        }),
+      ).resolves.toEqual({
+        connectId: 'PR123456',
+        transportType: EHardwareTransportType.NativeUsb,
+      });
+      expect(mockedLocalDb.updateDeviceConnectId).not.toHaveBeenCalled();
+
+      // Identity-qualified lookup binds usbConnectId to the current post-reset row.
+      await expect(
+        service.resolveHardwareTransport({
+          connectId: 'AA:BB:CC:DD:EE:FF',
+          featuresDeviceId: 'NEW_DEVICE_ID',
+          hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
+        }),
+      ).resolves.toEqual({
+        connectId: 'PR123456',
+        transportType: EHardwareTransportType.NativeUsb,
+      });
+      expect(mockedLocalDb.updateDeviceConnectId).toHaveBeenCalledWith({
+        dbDeviceId: 'db-post-reset',
+        usbConnectId: 'PR123456',
+      });
+    } finally {
+      (localDb as unknown as { getAllDevices?: unknown }).getAllDevices =
+        originalGetAllDevices;
+    }
+  });
+
   it('preserves BLE transport across resolveHardwareTransport and follow-up getDeviceState when another device is attached over USB', async () => {
     Object.assign(mutablePlatformEnv, {
       isDesktop: false,

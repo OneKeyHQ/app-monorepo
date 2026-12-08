@@ -4350,11 +4350,26 @@ class ServiceHardware extends ServiceBase {
     params: IUpdateFirmwareWorkflowParams,
   ) {
     const connectId = params.releaseResult.originalConnectId;
-    let dbDevice = connectId
-      ? await localDb.getDeviceByQuery({
-          connectId,
-        })
-      : undefined;
+    const featuresDeviceId =
+      params.releaseResult.features?.deviceId ||
+      params.releaseResult.features?.device_id;
+    let dbDevice: IDBDevice | undefined;
+    if (connectId && featuresDeviceId) {
+      dbDevice = await localDb.getDeviceByQuery({
+        connectId,
+        featuresDeviceId,
+      });
+    }
+    if (!dbDevice && featuresDeviceId) {
+      dbDevice = await localDb.getDeviceByQuery({
+        featuresDeviceId,
+      });
+    }
+    if (!dbDevice && connectId) {
+      dbDevice = await localDb.getDeviceByQuery({
+        connectId,
+      });
+    }
     if (!dbDevice && params.releaseResult.features) {
       dbDevice = await localDb.getDeviceByQuery({
         features: params.releaseResult.features,
@@ -5529,6 +5544,9 @@ class ServiceHardware extends ServiceBase {
           // Persist newly observed USB alias for existing BLE-only wallets so
           // follow-up DB lookups by originalConnectId (e.g. firmware update
           // completion and reminder cleanup) resolve the saved device record.
+          // Never bind the alias on an unverified connectId-only lookup when
+          // multiple same-vendor records share the BLE address or serial (e.g.
+          // pre-reset and post-reset records after Bluetooth re-onboarding).
           if (
             device?.id &&
             !device.usbConnectId &&
@@ -5536,13 +5554,56 @@ class ServiceHardware extends ServiceBase {
             androidMatchedUsbConnectId.toLowerCase() !==
               device.bleConnectId?.toLowerCase()
           ) {
-            try {
-              await localDb.updateDeviceConnectId({
-                dbDeviceId: device.id,
-                usbConnectId: androidMatchedUsbConnectId,
-              });
-            } catch {
-              // Keep USB routing even if persisting the newly observed USB alias fails.
+            const effectiveFeaturesDeviceId =
+              featuresDeviceId || features?.deviceId || features?.device_id;
+            let canPersistUsbAlias = Boolean(
+              effectiveFeaturesDeviceId &&
+              device.deviceId === effectiveFeaturesDeviceId,
+            );
+            if (!canPersistUsbAlias && !effectiveFeaturesDeviceId) {
+              canPersistUsbAlias = true;
+              if (typeof localDb.getAllDevices === 'function') {
+                try {
+                  const { devices } = await localDb.getAllDevices();
+                  const targetVendor = device.vendor ?? EHardwareVendor.onekey;
+                  const aliasKeys = new Set(
+                    [connectId, device.bleConnectId, androidDeviceSerialNo]
+                      .filter((value): value is string => Boolean(value))
+                      .map((value) => value.toLowerCase()),
+                  );
+                  const matchingRecords = devices.filter((item) => {
+                    const itemVendor = item.vendor ?? EHardwareVendor.onekey;
+                    if (itemVendor !== targetVendor) {
+                      return false;
+                    }
+                    const itemSerial =
+                      deviceUtils.getDeviceSerialNoFromDbDevice(item);
+                    return [
+                      item.connectId,
+                      item.usbConnectId,
+                      item.bleConnectId,
+                      itemSerial,
+                    ].some((value) =>
+                      Boolean(value && aliasKeys.has(value.toLowerCase())),
+                    );
+                  });
+                  if (matchingRecords.length > 1) {
+                    canPersistUsbAlias = false;
+                  }
+                } catch {
+                  canPersistUsbAlias = false;
+                }
+              }
+            }
+            if (canPersistUsbAlias) {
+              try {
+                await localDb.updateDeviceConnectId({
+                  dbDeviceId: device.id,
+                  usbConnectId: androidMatchedUsbConnectId,
+                });
+              } catch {
+                // Keep USB routing even if persisting the newly observed USB alias fails.
+              }
             }
           }
           // Android automatic USB: prefer matched live USB ID / serial when available.
