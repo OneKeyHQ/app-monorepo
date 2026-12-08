@@ -23475,6 +23475,7 @@
     "packages/kit/src/components/TradingView/TradingViewChartControls/calendarControls/CalendarPanelUtils.ts": 1328,
     "packages/kit/src/components/TradingView/TradingViewChartControls/chartSettings/ChartSettingsDialogContent.tsx": 18710,
     "packages/kit/src/components/TradingView/TradingViewChartControls/chartSettings/TradingViewChartSettings.tsx": 11231,
+    "packages/kit/src/components/TradingView/TradingViewChartControls/chartSettings/TradingViewDataPanelStyleOptions.tsx": 17135,
     "packages/kit/src/components/TradingView/TradingViewChartControls/chartSettings/TradingViewIndicatorContent.tsx": 9267,
     "packages/kit/src/components/TradingView/TradingViewChartControls/chartSettings/TradingViewIndicatorFields.tsx": 8923,
     "packages/kit/src/components/TradingView/TradingViewChartControls/chartSettings/TradingViewIndicatorNavigation.tsx": 16227,

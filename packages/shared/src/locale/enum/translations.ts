@@ -3592,6 +3592,7 @@ export enum ETranslations {
   market_chart_range_years__title = 'market_chart_range_years__title',
   market_chart_settings_candle_summary__title = 'market_chart_settings_candle_summary__title',
   market_chart_settings_floating_window__title = 'market_chart_settings_floating_window__title',
+  market_chart_settings_top_overlay__title = 'market_chart_settings_top_overlay__title',
   market_drawing_tool_note__title = 'market_drawing_tool_note__title',
   market_need_token_on_network__desc = 'market_need_token_on_network__desc',
   market_preset_priority_fee_price_unit = 'market_preset.priority_fee_price_unit',

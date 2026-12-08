@@ -3587,6 +3587,7 @@
   "market_chart_range_years__title": "{count, plural, one {# рік} few {# роки} many {# років} other {# року}}",
   "market_chart_settings_candle_summary__title": "Зведення свічки",
   "market_chart_settings_floating_window__title": "Плаваюче вікно",
+  "market_chart_settings_top_overlay__title": "Накладання зверху",
   "market_drawing_tool_note__title": "Нотатка",
   "market_need_token_on_network__desc": "Потрібен {symbol} у мережі {network}?",
   "market_preset.priority_fee_price_unit": "Одиниця ціни пріоритетної комісії. Вища комісія зазвичай підвищує ймовірність швидшого підтвердження. Зверніться до поточної реальної комісії мережі при її встановленні.",

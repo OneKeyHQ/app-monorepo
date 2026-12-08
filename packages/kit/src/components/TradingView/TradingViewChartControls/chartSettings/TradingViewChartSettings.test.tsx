@@ -46,14 +46,17 @@ jest.mock('@onekeyhq/components', () => {
     disabled,
     onPress,
     testID,
+    'aria-checked': ariaChecked,
   }: {
     children?: ReactNode;
     disabled?: boolean;
     onPress?: () => void;
     testID?: string;
+    'aria-checked'?: boolean;
   }) =>
     onPress ? (
       <button
+        data-checked={ariaChecked}
         data-testid={testID}
         disabled={disabled}
         onClick={onPress}
@@ -62,7 +65,9 @@ jest.mock('@onekeyhq/components', () => {
         {children}
       </button>
     ) : (
-      <div data-testid={testID}>{children}</div>
+      <div data-checked={ariaChecked} data-testid={testID}>
+        {children}
+      </div>
     );
 
   return {
@@ -175,6 +180,7 @@ jest.mock('@onekeyhq/components', () => {
       </select>
     ),
     SizableText: View,
+    Stack: View,
     XStack: View,
     YStack: View,
     useMedia: () => ({ md: false }),
@@ -336,31 +342,90 @@ describe('TradingViewChartSettings', () => {
     );
   });
 
-  it('offers how the candle under the crosshair is described', () => {
+  it('offers the candle summary styles as cards with a preview each', () => {
     const onChange = jest.fn<void, [ITradingViewChartSettingsValue]>();
-    const { unmount } = render(
+    render(
       <TradingViewChartSettings
         defaultValue={createTradingViewChartSettingsValue()}
         mobileLayout
         onChange={onChange}
       />,
     );
-    const select = screen.getByTestId(
-      'trading-view-settings-select-data-panel',
+    const getCard = (style: string) =>
+      screen.getByTestId(`trading-view-settings-data-panel-${style}`);
+
+    expect(
+      Array.from(
+        screen
+          .getByTestId('trading-view-settings-data-panel')
+          .querySelectorAll(
+            '[data-testid^="trading-view-settings-data-panel-"]',
+          ),
+      )
+        .map((card) => card.getAttribute('data-testid'))
+        .filter((testID) => !testID?.includes('-preview-')),
+    ).toEqual([
+      'trading-view-settings-data-panel-top',
+      'trading-view-settings-data-panel-window',
+      'trading-view-settings-data-panel-none',
+    ]);
+    expect(getCard('top').textContent).toBe(
+      'market_chart_settings_top_overlay__title',
+    );
+    expect(getCard('window').textContent).toBe(
+      'market_chart_settings_floating_window__title',
+    );
+    expect(getCard('none').textContent).toBe('market.chart_settings__none');
+    // Each preview shows where its style puts the summary, or nothing.
+    expect(
+      getCard('top').querySelector(
+        '[data-testid="trading-view-settings-data-panel-preview-top"]',
+      ),
+    ).not.toBeNull();
+    expect(
+      getCard('window').querySelector(
+        '[data-testid="trading-view-settings-data-panel-preview-window"]',
+      ),
+    ).not.toBeNull();
+    expect(
+      getCard('none').querySelector('[data-testid*="-preview-"]'),
+    ).toBeNull();
+
+    // The floating window is the default and takes no press.
+    expect(getCard('window').getAttribute('data-checked')).toBe('true');
+    expect(getCard('window').tagName).toBe('DIV');
+    expect(getCard('top').getAttribute('data-checked')).toBe('false');
+
+    fireEvent.click(getCard('top'));
+    expect(onChange.mock.calls.at(-1)?.[0].dataPanel).toBe('top');
+    expect(getCard('top').getAttribute('data-checked')).toBe('true');
+    expect(getCard('window').getAttribute('data-checked')).toBe('false');
+
+    fireEvent.click(getCard('none'));
+    expect(onChange.mock.calls.at(-1)?.[0].dataPanel).toBe('none');
+  });
+
+  it('takes no candle summary pick while the crosshair is off', () => {
+    const onChange = jest.fn<void, [ITradingViewChartSettingsValue]>();
+    const value = createTradingViewChartSettingsValue();
+    render(
+      <TradingViewChartSettings
+        defaultValue={{
+          ...value,
+          options: { ...value.options, crossLine: false },
+        }}
+        mobileLayout
+        onChange={onChange}
+      />,
     );
 
-    expect((select as HTMLSelectElement).value).toBe('window');
-    expect(
-      Array.from(select.querySelectorAll('option')).map(
-        (option) => option.value,
-      ),
-    ).toEqual(['window', 'top', 'none']);
+    const topCard = screen.getByTestId('trading-view-settings-data-panel-top');
+    expect(topCard.tagName).toBe('DIV');
+    fireEvent.click(topCard);
+    expect(onChange).not.toHaveBeenCalled();
+  });
 
-    fireEvent.change(select, { target: { value: 'top' } });
-    expect(onChange.mock.calls.at(-1)?.[0].dataPanel).toBe('top');
-
-    // A chart without the crosshair option has nothing to describe.
-    unmount();
+  it('leaves the candle summary out without the crosshair option', () => {
     render(
       <TradingViewChartSettings
         defaultValue={createTradingViewChartSettingsValue()}
@@ -368,8 +433,10 @@ describe('TradingViewChartSettings', () => {
         hiddenOptionIds={['crossLine']}
       />,
     );
+
+    expect(screen.queryByTestId('trading-view-settings-data-panel')).toBeNull();
     expect(
-      screen.queryByTestId('trading-view-settings-select-data-panel'),
+      screen.queryByText('market_chart_settings_candle_summary__title'),
     ).toBeNull();
   });
 

@@ -3587,6 +3587,7 @@
   "market_chart_range_years__title": "{count, plural, one {# an} other {# ans}}",
   "market_chart_settings_candle_summary__title": "Résumé de la bougie",
   "market_chart_settings_floating_window__title": "Fenêtre flottante",
+  "market_chart_settings_top_overlay__title": "Superposition en haut",
   "market_drawing_tool_note__title": "Note",
   "market_need_token_on_network__desc": "Besoin de {symbol} sur {network} ?",
   "market_preset.priority_fee_price_unit": "Unité de prix des frais prioritaires. Un frais plus élevé augmente généralement la probabilité d'une confirmation plus rapide. Consultez les frais de réseau en temps réel actuels lors de sa définition.",
