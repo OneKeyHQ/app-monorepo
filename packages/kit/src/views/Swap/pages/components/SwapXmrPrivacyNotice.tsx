@@ -35,6 +35,11 @@ import {
   readXmrSwapInputAmountAtomic,
 } from '../../utils/xmrSwapExecution';
 
+import { SwapSmoothReveal } from './SwapSmoothReveal';
+
+// Both Swap action areas host the notice in a Stack with gap "$2".
+const HOST_GAP = 8;
+
 const SyncActionNotice = withPrivacyChainPoolProvider(
   function SyncActionNotice({
     accountId,
@@ -127,9 +132,18 @@ const SyncStatusPanel = withPrivacyChainPoolProvider(function SyncStatusPanel({
     ownerKey: privacyChainPoolOwnerKey({ accountId, networkId, poolId }),
   });
   // As on the token page: no Preparing card for the moment the pool is read,
-  // and none once synced.
-  if (!pool.isReady || status.state === 'synced') return null;
-  return <TokenPrivacyPanel {...status} />;
+  // and none once synced. The card is taller while it shows figures and a
+  // bar, so its height, like its arrival, is eased instead of shoving the
+  // button below it.
+  return (
+    <SwapSmoothReveal
+      visible={pool.isReady && status.state !== 'synced'}
+      parentGap={HOST_GAP}
+      gapSide="bottom"
+    >
+      <TokenPrivacyPanel {...status} />
+    </SwapSmoothReveal>
+  );
 });
 
 export function SwapXmrPrivacyNotice({

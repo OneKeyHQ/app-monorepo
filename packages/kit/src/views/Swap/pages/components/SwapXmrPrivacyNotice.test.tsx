@@ -45,6 +45,15 @@ jest.mock('@onekeyhq/components', () => ({
   ),
 }));
 jest.mock('@react-navigation/native', () => ({ useIsFocused: () => true }));
+jest.mock('./SwapSmoothReveal', () => ({
+  SwapSmoothReveal: ({
+    visible,
+    children,
+  }: {
+    visible: boolean;
+    children: React.ReactNode;
+  }) => (visible ? children : null),
+}));
 jest.mock('@onekeyhq/shared/src/keyboard', () => ({
   dismissKeyboard: jest.fn(),
 }));
