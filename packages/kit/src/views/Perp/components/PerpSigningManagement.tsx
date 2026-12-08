@@ -57,7 +57,11 @@ const OPTIONS: {
   },
 ];
 
-function PerpSigningManagementContent() {
+function PerpSigningManagementContent({
+  isDialogClosedRef,
+}: {
+  isDialogClosedRef: { current: boolean };
+}) {
   const [{ accountId, accountAddress }] = usePerpsActiveAccountAtom();
   const selectionResolved = useIsPerpsAccountSelectionResolved();
   return (
@@ -68,6 +72,7 @@ function PerpSigningManagementContent() {
         selectionResolved ? (accountAddress ?? undefined) : undefined
       }
       isAccountResolving={!selectionResolved}
+      isDialogClosedRef={isDialogClosedRef}
     />
   );
 }
@@ -76,10 +81,12 @@ function PerpSigningManagementAccountContent({
   accountId,
   accountAddress,
   isAccountResolving,
+  isDialogClosedRef,
 }: {
   accountId?: string;
   accountAddress?: IHex;
   isAccountResolving: boolean;
+  isDialogClosedRef: { current: boolean };
 }) {
   const intl = useIntl();
   const { md } = useMedia();
@@ -90,12 +97,10 @@ function PerpSigningManagementAccountContent({
   const listScrollMaxHeight = Math.min(420, Math.round(windowHeight * 0.52));
   const mainScrollMaxHeight = Math.min(420, Math.round(windowHeight * 0.55));
   const [passwordStatus] = useHyperLiquidAgentPasswordStatusAtom();
-  const [{ details }] = usePerpsActiveAccountStatusAtom();
+  const [{ canTrade }] = usePerpsActiveAccountStatusAtom();
   const locked = passwordStatus.requiresPasswordSetupOrVerify;
   const isMounted = useIsMounted();
   const [selected, setSelected] = useState<ISigningMode>('agent');
-  // Preview only: this selection never changes the trading signer.
-  const [previewMode, setPreviewMode] = useState<ISigningMode | null>(null);
   const [view, setView] = useState<ISigningView>('main');
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
@@ -179,17 +184,11 @@ function PerpSigningManagementAccountContent({
   };
 
   const expired = validUntil !== null && validUntil <= Date.now();
-  let enableDisabled = Boolean(
-    locked ||
+  const tradingEnabled = Boolean(canTrade && agent && !expired);
+  const primaryDisabled =
     !hasAccount ||
-    (details?.agentOk && !result?.error) ||
     pending ||
-    isLoading ||
-    !result,
-  );
-  if (selected !== 'agent' || previewMode !== null) {
-    enableDisabled = pending || !hasAccount || selected === previewMode;
-  }
+    (!locked && (tradingEnabled || isLoading || !result));
   const buttonStyles = getTradingButtonStyleValues('long');
 
   const handleUnlock = async () => {
@@ -280,15 +279,14 @@ function PerpSigningManagementAccountContent({
     let revokedCount = 0;
     try {
       for (let index = 0; index < items.length; index += 1) {
+        if (!isMounted.current || isDialogClosedRef.current) break;
         const item = items[index];
         const key = `${item.name}:${item.address.toLowerCase()}`;
-        if (isMounted.current) {
-          setRevokingKey(key);
-          setRevokeAllProgress({
-            current: index + 1,
-            total: items.length,
-          });
-        }
+        setRevokingKey(key);
+        setRevokeAllProgress({
+          current: index + 1,
+          total: items.length,
+        });
         await backgroundApiProxy.serviceHyperliquid.revokeExtraAgent({
           accountId,
           accountAddress,
@@ -734,32 +732,19 @@ function PerpSigningManagementAccountContent({
     );
   }
 
-  let enableLabelId: ETranslations =
-    ETranslations.perp_switch_main_signing__action;
-  if (selected === 'agent' && previewMode === null) {
-    enableLabelId = ETranslations.perp_trade_button_enable_trading;
-    if (details?.agentOk) enableLabelId = ETranslations.global_enabled;
-    if (expired) enableLabelId = ETranslations.perp_agent_expired__msg;
-    if (!hasAccount) {
-      enableLabelId = isAccountResolving
-        ? ETranslations.tray_loading_title
-        : ETranslations.global_select_wallet;
-    }
-    if (hasAccount && (isLoading || !result))
-      enableLabelId = ETranslations.tray_loading_title;
-    if (result?.error) enableLabelId = ETranslations.explore_reload;
-    if (locked && hasAccount)
-      enableLabelId = ETranslations.perp_unlock_to_view__action;
-  } else {
-    if (selected === 'agent')
-      enableLabelId = ETranslations.perp_switch_agent_signing__action;
-    if (selected === previewMode) enableLabelId = ETranslations.global_enabled;
-    if (!hasAccount) {
-      enableLabelId = isAccountResolving
-        ? ETranslations.tray_loading_title
-        : ETranslations.global_select_wallet;
-    }
+  let enableLabelId = ETranslations.perp_trade_button_enable_trading;
+  if (tradingEnabled) enableLabelId = ETranslations.global_enabled;
+  if (expired) enableLabelId = ETranslations.perp_agent_expired__msg;
+  if (!hasAccount) {
+    enableLabelId = isAccountResolving
+      ? ETranslations.tray_loading_title
+      : ETranslations.global_select_wallet;
   }
+  if (hasAccount && (isLoading || !result))
+    enableLabelId = ETranslations.tray_loading_title;
+  if (result?.error) enableLabelId = ETranslations.explore_reload;
+  if (locked && hasAccount)
+    enableLabelId = ETranslations.perp_unlock_to_view__action;
 
   return (
     <>
@@ -988,38 +973,13 @@ function PerpSigningManagementAccountContent({
                       {formatShortAddress(accountAddress)}
                     </SizableText>
                   </XStack>
-                  <XStack
-                    alignItems="flex-start"
-                    justifyContent="space-between"
-                    gap="$3"
-                  >
-                    <SizableText
-                      size={cardLabelSize}
-                      color="$textSubdued"
-                      flexShrink={0}
-                    >
-                      {intl.formatMessage({
-                        id: ETranslations.perp_signing_method__title,
-                      })}
-                    </SizableText>
-                    <SizableText
-                      size={cardValueSize}
-                      flex={1}
-                      minWidth={0}
-                      textAlign="right"
-                    >
-                      {intl.formatMessage({
-                        id: ETranslations.perp_main_signing__desc,
-                      })}
-                    </SizableText>
-                  </XStack>
                 </YStack>
               )}
             </YStack>
           </YStack>
         </Dialog.ScrollView>
 
-        <YStack gap="$3">
+        {selected === 'agent' ? (
           <Button
             testID="perp-signing-enable"
             size={dialogButtonSize}
@@ -1027,12 +987,12 @@ function PerpSigningManagementAccountContent({
             color={buttonStyles.textColor}
             bg={buttonStyles.bg}
             hoverStyle={
-              !enableDisabled ? { bg: buttonStyles.hoverBg } : undefined
+              !primaryDisabled ? { bg: buttonStyles.hoverBg } : undefined
             }
             pressStyle={
-              !enableDisabled ? { bg: buttonStyles.pressBg } : undefined
+              !primaryDisabled ? { bg: buttonStyles.pressBg } : undefined
             }
-            disabled={enableDisabled}
+            disabled={primaryDisabled}
             disabledStyle={
               pending ? { opacity: 1, bg: buttonStyles.bg } : undefined
             }
@@ -1040,8 +1000,8 @@ function PerpSigningManagementAccountContent({
             loading={pending}
             onPress={async () => {
               if (!hasAccount || pendingRef.current) return;
-              if (selected !== 'agent' || previewMode !== null) {
-                setPreviewMode(selected === 'agent' ? null : selected);
+              if (locked) {
+                await handleUnlock();
                 return;
               }
               if (result?.error) {
@@ -1065,14 +1025,18 @@ function PerpSigningManagementAccountContent({
           >
             {intl.formatMessage({ id: enableLabelId })}
           </Button>
-        </YStack>
+        ) : null}
       </YStack>
     </>
   );
 }
 
 export function showPerpSigningManagementDialog(intl: IntlShape) {
+  const isDialogClosedRef = { current: false };
   return Dialog.show({
+    onCloseStart: () => {
+      isDialogClosedRef.current = true;
+    },
     title: intl.formatMessage({
       id: ETranslations.perp_trade_signing__title,
     }),
@@ -1081,7 +1045,7 @@ export function showPerpSigningManagementDialog(intl: IntlShape) {
     renderContent: (
       <PerpsAccountSelectorProviderMirror>
         <PerpsProviderMirror>
-          <PerpSigningManagementContent />
+          <PerpSigningManagementContent isDialogClosedRef={isDialogClosedRef} />
         </PerpsProviderMirror>
       </PerpsAccountSelectorProviderMirror>
     ),
