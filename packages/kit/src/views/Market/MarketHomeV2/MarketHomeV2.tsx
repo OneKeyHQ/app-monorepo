@@ -20,6 +20,7 @@ import {
   useMarketSelectedTabAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
+import { MARKET_TOP_COINS_CATEGORY_ID } from '@onekeyhq/shared/src/consts/marketConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { IMarketCategoryToSelectResult } from '@onekeyhq/shared/src/logger/scopes/market/scenes/navigation';
@@ -196,10 +197,12 @@ const useMarketHomeLayoutProps = () => {
   );
 
   const spotCategoryToRestore = spotCategoryToSelect ?? selectedSpotCategory;
+  // Top Coins is available even when the API omits it from spotCategories.
   const shouldWaitForSpotCategoryReady = Boolean(
     selectedMarketTab === 'trending' &&
     spotCategoryToRestore &&
     spotCategoryToRestore !== 'trending' &&
+    spotCategoryToRestore !== MARKET_TOP_COINS_CATEGORY_ID &&
     isMarketBasicConfigLoading !== false &&
     !apiSpotCategories.some((item) => item.type === spotCategoryToRestore),
   );
