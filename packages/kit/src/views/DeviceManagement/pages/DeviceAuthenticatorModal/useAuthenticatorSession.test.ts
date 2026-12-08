@@ -9,7 +9,10 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import {
+  MAX_EXPORT_QR_URI_BYTES,
+  TOTP_MAX_SECRET_BYTES,
   encodeGoogleAuthenticatorMigrationUri,
+  measureExportQrUriBytes,
   parseTotpMigrationQr,
 } from '@onekeyhq/shared/src/utils/totpMigrationUtils';
 
@@ -1118,5 +1121,98 @@ describe('useAuthenticatorSession', () => {
     expect(result.current.state.step).toBe('import_review');
     expect(result.current.state.importAccounts).toHaveLength(1);
     expect(result.current.state.importAccounts[0].issuer).toBe('GitHub');
+  });
+
+  it('estimates and shards 128-byte SHA512 export secrets accurately and rejects oversized single-entry QR', async () => {
+    const sixteenMaxSecretAccounts = Array.from({ length: 16 }, (_, idx) => ({
+      recordId: idx,
+      issuer: 'A',
+      account: 'a',
+      secretHex: 'ab'.repeat(TOTP_MAX_SECRET_BYTES),
+      algorithm: 'SHA512' as const,
+      digits: 6 as const,
+      period: 30,
+    }));
+
+    const client = createMockClient({
+      exportDeviceTotpAccounts: jest.fn(async () => ({
+        total: sixteenMaxSecretAccounts.length,
+        batchId: 88,
+        accounts: sixteenMaxSecretAccounts,
+      })),
+    });
+
+    const { result } = renderHook(() =>
+      useAuthenticatorSession({
+        connectId: 'pro2-128b',
+        client,
+        storage: createMemoryStorage(),
+      }),
+    );
+
+    await act(async () => {
+      await result.current.actions.startExportFlow();
+    });
+    act(() => {
+      result.current.actions.toggleSelectAllExportAccounts();
+    });
+    expect(result.current.state.exportQrBudget.exceedsLimit).toBe(true);
+    expect(
+      result.current.state.exportQrBudget.estimatedQrCount,
+    ).toBeGreaterThan(1);
+
+    await act(async () => {
+      await result.current.actions.generateExportQr();
+    });
+    expect(result.current.state.step).toBe('export_qr');
+    expect(result.current.state.exportQrUris.length).toBeGreaterThan(1);
+    for (const uri of result.current.state.exportQrUris) {
+      expect(measureExportQrUriBytes(uri)).toBeLessThanOrEqual(
+        MAX_EXPORT_QR_URI_BYTES,
+      );
+    }
+
+    // A single account whose encoded migration URI alone exceeds MAX_EXPORT_QR_URI_BYTES
+    // must be rejected after encoding and remain on export_select.
+    const oversizedClient = createMockClient({
+      exportDeviceTotpAccounts: jest.fn(async () => ({
+        total: 1,
+        batchId: 89,
+        accounts: [
+          {
+            recordId: 1,
+            issuer: 'X'.repeat(800),
+            account: 'y'.repeat(800),
+            secretHex: 'ab'.repeat(TOTP_MAX_SECRET_BYTES),
+            algorithm: 'SHA512' as const,
+            digits: 6 as const,
+            period: 30,
+          },
+        ],
+      })),
+    });
+
+    const { result: oversizedResult } = renderHook(() =>
+      useAuthenticatorSession({
+        connectId: 'pro2-oversized',
+        client: oversizedClient,
+        storage: createMemoryStorage(),
+      }),
+    );
+
+    await act(async () => {
+      await oversizedResult.current.actions.startExportFlow();
+    });
+    act(() => {
+      oversizedResult.current.actions.toggleSelectAllExportAccounts();
+    });
+    await act(async () => {
+      await oversizedResult.current.actions.generateExportQr();
+    });
+    expect(oversizedResult.current.state.step).toBe('export_select');
+    expect(oversizedResult.current.state.exportValidationError).toBe(
+      'oversized',
+    );
+    expect(oversizedResult.current.state.exportQrUris).toEqual([]);
   });
 });

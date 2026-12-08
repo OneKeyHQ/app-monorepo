@@ -24,6 +24,7 @@ import {
   TOTP_DEFAULT_PERIOD,
   encodeGoogleAuthenticatorMigrationUris,
   estimateExportQrBudget,
+  measureExportQrUriBytes,
   parseTotpMigrationQr,
   wipeParsedTotpAccounts,
 } from '@onekeyhq/shared/src/utils/totpMigrationUtils';
@@ -1196,9 +1197,19 @@ export function useAuthenticatorSession({
       };
     }
     const selectedSet = new Set(selectedExportRecordIds);
-    const selectedMetadata = exportAccounts.filter((item) =>
-      selectedSet.has(item.recordId),
-    );
+    const secretLengthByRecordId = new Map<number, number>();
+    for (const record of exportedSecretsRef.current) {
+      const trimmedLen = record.secretHex.trim().length;
+      if (trimmedLen > 0) {
+        secretLengthByRecordId.set(record.recordId, Math.ceil(trimmedLen / 2));
+      }
+    }
+    const selectedMetadata = exportAccounts
+      .filter((item) => selectedSet.has(item.recordId))
+      .map((item) => ({
+        ...item,
+        secretByteLength: secretLengthByRecordId.get(item.recordId),
+      }));
     return estimateExportQrBudget(selectedMetadata, MAX_EXPORT_QR_URI_BYTES);
   }, [exportAccounts, selectedExportRecordIds]);
 
@@ -1256,6 +1267,15 @@ export function useAuthenticatorSession({
         (exportExpiresAtRef.current !== null &&
           exportExpiresAtRef.current <= Date.now())
       ) {
+        return;
+      }
+      if (
+        uris.some(
+          (uri) => measureExportQrUriBytes(uri) > MAX_EXPORT_QR_URI_BYTES,
+        )
+      ) {
+        setExportValidationError('oversized');
+        setStep('export_select');
         return;
       }
       setExportQrUris(uris);

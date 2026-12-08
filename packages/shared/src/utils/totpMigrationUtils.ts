@@ -1057,6 +1057,7 @@ export function estimateExportQrBudget(
     account: string;
     algorithm?: ITotpAlgorithm;
     digits?: ITotpDigits;
+    secretByteLength?: number;
   }>,
   maxBytes = MAX_EXPORT_QR_URI_BYTES,
 ): IExportQrBudgetEstimate {
@@ -1068,18 +1069,26 @@ export function estimateExportQrBudget(
       estimatedQrCount: 0,
     };
   }
-  // Use a conservative 32-byte placeholder secret (256-bit, covers SHA1/SHA256 keys) for upper-bound sizing.
-  const placeholderSecretHex = '00'.repeat(32);
+  // Use the actual secret byte length when known; otherwise fall back to TOTP_MAX_SECRET_BYTES
+  // (128 bytes) as a conservative upper bound across all supported TOTP key sizes.
   const sampleAccounts: ITotpExportSecretPayload[] = accounts.map(
-    (item, idx) => ({
-      recordId: idx,
-      issuer: item.issuer,
-      account: item.account,
-      secretHex: placeholderSecretHex,
-      algorithm: item.algorithm ?? 'SHA1',
-      digits: item.digits ?? 6,
-      period: TOTP_DEFAULT_PERIOD,
-    }),
+    (item, idx) => {
+      const secretBytes =
+        typeof item.secretByteLength === 'number' &&
+        Number.isFinite(item.secretByteLength) &&
+        item.secretByteLength > 0
+          ? Math.ceil(item.secretByteLength)
+          : TOTP_MAX_SECRET_BYTES;
+      return {
+        recordId: idx,
+        issuer: item.issuer,
+        account: item.account,
+        secretHex: '00'.repeat(secretBytes),
+        algorithm: item.algorithm ?? 'SHA1',
+        digits: item.digits ?? 6,
+        period: TOTP_DEFAULT_PERIOD,
+      };
+    },
   );
   const sampleUri = encodeGoogleAuthenticatorMigrationUri(sampleAccounts, {
     batchId: 123_456_789,

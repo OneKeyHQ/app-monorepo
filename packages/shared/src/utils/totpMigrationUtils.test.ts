@@ -3,6 +3,7 @@ import { Buffer } from 'buffer';
 
 import {
   MAX_EXPORT_QR_URI_BYTES,
+  TOTP_MAX_SECRET_BYTES,
   bytesToHex,
   decodeBase32,
   encodeGoogleAuthenticatorMigrationUri,
@@ -321,5 +322,61 @@ describe('totpMigrationUtils', () => {
     if (parsedMin.ok) {
       expect(parsedMin.batch?.batchId).toBe(-1);
     }
+  });
+
+  it('uses TOTP_MAX_SECRET_BYTES as conservative upper bound in estimateExportQrBudget and honors explicit secretByteLength', () => {
+    const sixteenShortLabelAccounts = Array.from({ length: 16 }, () => ({
+      issuer: 'A',
+      account: 'a',
+      algorithm: 'SHA512' as const,
+      digits: 6 as const,
+    }));
+
+    const upperBoundBudget = estimateExportQrBudget(sixteenShortLabelAccounts);
+    expect(upperBoundBudget.exceedsLimit).toBe(true);
+    expect(upperBoundBudget.byteLength).toBeGreaterThan(
+      MAX_EXPORT_QR_URI_BYTES,
+    );
+    expect(upperBoundBudget.estimatedQrCount).toBeGreaterThan(1);
+
+    const maxSecretHex = 'ab'.repeat(TOTP_MAX_SECRET_BYTES);
+    const actualMaxSecretPayloads = sixteenShortLabelAccounts.map(
+      (item, idx) => ({
+        recordId: idx,
+        issuer: item.issuer,
+        account: item.account,
+        secretHex: maxSecretHex,
+        algorithm: item.algorithm,
+        digits: item.digits,
+        period: 30,
+      }),
+    );
+    const singleRealUri = encodeGoogleAuthenticatorMigrationUri(
+      actualMaxSecretPayloads,
+      { batchId: 123_456_789 },
+    );
+    expect(upperBoundBudget.byteLength).toBeGreaterThanOrEqual(
+      measureExportQrUriBytes(singleRealUri) - 32,
+    );
+
+    const shardedUris = encodeGoogleAuthenticatorMigrationUris(
+      actualMaxSecretPayloads,
+      { batchId: 123_456_789 },
+    );
+    expect(shardedUris.length).toBeGreaterThan(1);
+    for (const uri of shardedUris) {
+      expect(measureExportQrUriBytes(uri)).toBeLessThanOrEqual(
+        MAX_EXPORT_QR_URI_BYTES,
+      );
+    }
+
+    const explicitShortSecretBudget = estimateExportQrBudget(
+      sixteenShortLabelAccounts.map((item) => ({
+        ...item,
+        secretByteLength: 20,
+      })),
+    );
+    expect(explicitShortSecretBudget.exceedsLimit).toBe(false);
+    expect(explicitShortSecretBudget.estimatedQrCount).toBe(1);
   });
 });
