@@ -4,6 +4,7 @@ import type {
   ITransferInfo,
   ITransferPayload,
 } from '@onekeyhq/kit-bg/src/vaults/types';
+import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenAddressUtils';
 import {
   EParseTxComponentRole,
   EParseTxComponentType,
@@ -66,7 +67,12 @@ export type ISignatureConfirmPageTag = {
 };
 
 export type ISignatureConfirmPageHero =
-  | { kind: 'asset'; asset: ISignatureConfirmPageAsset }
+  | {
+      kind: 'asset';
+      asset: ISignatureConfirmPageAsset;
+      // What comes back of what the request sends away: the simulation shows less of the asset leaving than is signed.
+      refund?: string;
+    }
   | {
       kind: 'orderSide';
       side: 'sell' | 'buyAtLeast';
@@ -506,19 +512,60 @@ function getCoinKey(asset: ISignatureConfirmPageAsset) {
   return undefined;
 }
 
-// Which asset a line moves, where the line says it exactly: a token by its network and address, an NFT by its item. A
-// line the app read itself (InternalAssets) names no asset, so it never stands for one it might be confused with.
+// Which asset a line moves: a token by its network and address, the network's coin by its mark and no address, an NFT
+// by its item. A line the app read itself names one where its decoder read it from the request; one that names none
+// stands for no other. Never by symbol: a token can be named after the coin.
 function getAssetIdentity(
   asset: ISignatureConfirmPageAsset,
   networkId: string,
 ) {
-  if (asset.type === EParseTxComponentType.Token) {
-    return `token:${asset.networkId ?? networkId}:${asset.token.info.address.toLowerCase()}`;
+  const network = asset.networkId ?? networkId;
+  const tokenIdentity = (address: string) =>
+    `token:${network}:${
+      normalizeTokenContractAddress({
+        networkId: network,
+        contractAddress: address,
+      }) ?? ''
+    }`;
+  switch (asset.type) {
+    case EParseTxComponentType.Token: {
+      const { address, isNative } = asset.token.info;
+      return isNative && !address ? `coin:${network}` : tokenIdentity(address);
+    }
+    case EParseTxComponentType.NFT:
+      return `nft:${network}:${asset.nft.collectionAddress.toLowerCase()}:${asset.nft.itemId}`;
+    default:
+      if (asset.isNFT) {
+        return undefined;
+      }
+      if (asset.isNative && !asset.tokenIdOnNetwork) {
+        return `coin:${network}`;
+      }
+      return asset.tokenIdOnNetwork
+        ? tokenIdentity(asset.tokenIdOnNetwork)
+        : undefined;
   }
-  if (asset.type === EParseTxComponentType.NFT) {
-    return `nft:${asset.networkId ?? networkId}:${asset.nft.collectionAddress.toLowerCase()}:${asset.nft.itemId}`;
+}
+
+// What comes back is said only when it is at least this share of what is signed, so a dust refund adds no line.
+const REFUND_SHOWN_SHARE = 0.05;
+
+function withAmount(
+  asset: ISignatureConfirmPageAsset,
+  amount: BigNumber,
+): ISignatureConfirmPageAsset {
+  switch (asset.type) {
+    case EParseTxComponentType.NFT:
+      return { ...asset, amount: amount.toFixed() };
+    case EParseTxComponentType.Token:
+      return {
+        ...asset,
+        amountParsed: amount.toFixed(),
+        amount: amount.shiftedBy(asset.token.info.decimals).toFixed(0),
+      };
+    default:
+      return { ...asset, amountParsed: amount.toFixed() };
   }
-  return undefined;
 }
 
 function addCoinAmount(
@@ -567,28 +614,6 @@ export function buildSignatureConfirmPageModel(
       component.type === EParseTxComponentType.Simulation &&
       component.assets.length > 0,
   );
-  // What the simulation shows leaving. A line the request itself names that leaves something else still leads beside
-  // it, so nothing signed away is out of sight; one it already shows isn't said twice.
-  const simulatedOutflows = new Set(
-    components.flatMap((component) =>
-      component.type === EParseTxComponentType.Simulation
-        ? component.assets.flatMap((asset) => {
-            const identity = getAssetIdentity(asset, input.networkId);
-            return identity &&
-              asset.transferDirection === ETransferDirection.Out
-              ? [identity]
-              : [];
-          })
-        : [],
-    ),
-  );
-  const isShownBySimulation = (asset: ISignatureConfirmPageAsset) => {
-    if (asset.transferDirection !== ETransferDirection.Out) {
-      return true;
-    }
-    const identity = getAssetIdentity(asset, input.networkId);
-    return Boolean(identity && simulatedOutflows.has(identity));
-  };
   const isBulkSend = parseType === 'batchTransfer';
   // A send the app read itself to more than one address (a UTXO send to several, which the server doesn't read) lists
   // every amount, then every address, each in its send's order. It reads as a bulk send: each amount by the address it
@@ -622,6 +647,87 @@ export function buildSignatureConfirmPageModel(
     localRecipientCount === localSendAmounts.length;
   let localRecipientIndex = 0;
 
+  // Beside a simulation the top says each asset once. What leaves is drawn as the simulation draws it, at the larger of
+  // what the request signs away and what the simulation shows leaving, so the page never shows less than is signed;
+  // what comes back of the rest is said under it. A blank simulated amount never stands in for a signed one.
+  const outflowIdentity = (asset: ISignatureConfirmPageAsset) =>
+    asset.transferDirection === ETransferDirection.Out
+      ? getAssetIdentity(asset, input.networkId)
+      : undefined;
+  // The request's own lines that would lead: not a revoke's, an NFT approval's, an order's, or a send to several.
+  const isLeadAsset = (asset: ISignatureConfirmPageAsset) =>
+    parseType !== 'revokeApproval' &&
+    !(
+      parseType === 'approveToken' && asset.type === EParseTxComponentType.NFT
+    ) &&
+    !(!isTransaction && parseType === 'order') &&
+    !isBulkSend &&
+    !isLocalMultiSend;
+  const signedOutflows = new Map<string, BigNumber>();
+  const simulatedOutflows = new Map<string, BigNumber>();
+  const addOutflow = (
+    totals: Map<string, BigNumber>,
+    identity: string,
+    amount: BigNumber,
+  ) =>
+    totals.set(
+      identity,
+      (totals.get(identity) ?? new BigNumber(0)).plus(amount),
+    );
+  if (hasSimulation) {
+    for (const component of components) {
+      const isSimulation = component.type === EParseTxComponentType.Simulation;
+      for (const asset of getAssets(component)) {
+        const identity = outflowIdentity(asset);
+        const amount = new BigNumber(getAmountParsed(asset)).abs();
+        if (identity && isSimulation) {
+          addOutflow(simulatedOutflows, identity, amount);
+        } else if (identity && isLeadAsset(asset) && amount.isFinite()) {
+          addOutflow(signedOutflows, identity, amount);
+        }
+      }
+    }
+  }
+  // A request line leaving an asset the simulation shows leaving is drawn in the simulation's line.
+  const isDrawnBySimulation = (asset: ISignatureConfirmPageAsset) => {
+    const identity = outflowIdentity(asset);
+    return Boolean(identity && simulatedOutflows.has(identity));
+  };
+  const drawnOutflows = new Set<string>();
+  const simulationLine = (
+    asset: ISignatureConfirmPageAsset,
+  ): ISignatureConfirmPageHero | undefined => {
+    const identity = outflowIdentity(asset);
+    const signed = identity ? signedOutflows.get(identity) : undefined;
+    if (!identity || !signed) {
+      return { kind: 'asset', asset };
+    }
+    // Its first line carries every line of the asset.
+    if (drawnOutflows.has(identity)) {
+      return undefined;
+    }
+    drawnOutflows.add(identity);
+    const simulated =
+      simulatedOutflows.get(identity) ?? new BigNumber(Number.NaN);
+    const isRead = simulated.isFinite();
+    const shown = isRead && simulated.gte(signed) ? simulated : signed;
+    const returned =
+      isRead && signed.gt(simulated) ? signed.minus(simulated) : undefined;
+    // NFTs come back whole or not at all, so a count left over says nothing worth a line.
+    const refund =
+      asset.type !== EParseTxComponentType.NFT &&
+      returned?.div(signed).gte(REFUND_SHOWN_SHARE)
+        ? returned.toFixed()
+        : undefined;
+    if (
+      !refund &&
+      shown.isEqualTo(new BigNumber(getAmountParsed(asset)).abs())
+    ) {
+      return { kind: 'asset', asset };
+    }
+    return { kind: 'asset', asset: withAmount(asset, shown), refund };
+  };
+
   const hero: ISignatureConfirmPageHero[] = [];
   const counterparts: ISignatureConfirmPageRow[] = [];
   const recipients: ISignatureConfirmPageRecipient[] = [];
@@ -640,7 +746,10 @@ export function buildSignatureConfirmPageModel(
     switch (component.type) {
       case EParseTxComponentType.Simulation:
         for (const asset of component.assets) {
-          hero.push({ kind: 'asset', asset });
+          const line = simulationLine(asset);
+          if (line) {
+            hero.push(line);
+          }
         }
         break;
       case EParseTxComponentType.Approve:
@@ -675,10 +784,15 @@ export function buildSignatureConfirmPageModel(
             pendingRecipientAsset = asset;
           } else if (isLocalMultiSend) {
             // Each joins its address below, and their total heads the page.
-          } else if (!hasSimulation || !isShownBySimulation(asset)) {
+          } else if (
+            !hasSimulation ||
+            (asset.transferDirection === ETransferDirection.Out &&
+              !isDrawnBySimulation(asset))
+          ) {
             hero.push({ kind: 'asset', asset });
           }
-          // With a simulation, a swap's Pay and Receive lines repeat it.
+          // With a simulation, a swap's Pay and Receive lines repeat it; what leaves of an asset it shows is drawn in
+          // its line.
         }
         break;
       case EParseTxComponentType.Address: {

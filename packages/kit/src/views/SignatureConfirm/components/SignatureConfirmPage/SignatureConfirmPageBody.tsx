@@ -43,6 +43,7 @@ import {
   Assets,
   HERO_AMOUNT_LAST_STEP,
   HeroAmountFitContext,
+  formatHeroAmount,
   formatSignatureDateTime,
   formatSignatureTimeAsDate,
 } from '../SignatureConfirmComponents';
@@ -346,12 +347,43 @@ function OrderPaidToNote({
     return null;
   }
   return (
-    // At the amount's words, past the token's picture and the gap after it.
-    <SizableText size="$bodyMd" color="$textSubdued" pl={52}>
+    <HeroAmountNote>
       {intl.formatMessage(
         { id: ETranslations.tx_confirm_order_paid_to_other__desc },
         { address: shortenComparedAddress(address) },
       )}
+    </HeroAmountNote>
+  );
+}
+
+// What comes back of what a line sends away, as the simulation shows less of it leaving than is signed: "Refund 0.05
+// TON", with no mark of an estimate, as no amount on the page carries one.
+function RefundNote({
+  amount,
+  asset,
+}: {
+  amount: string;
+  asset: ISignatureConfirmPageAsset;
+}) {
+  const intl = useIntl();
+  let symbol = '';
+  if (asset.type === EParseTxComponentType.Token) {
+    symbol = asset.token.info.symbol;
+  } else if (asset.type === EParseTxComponentType.InternalAssets) {
+    symbol = asset.symbol;
+  }
+  return (
+    <HeroAmountNote>
+      {`${intl.formatMessage({ id: ETranslations.refund__title })} ${formatHeroAmount(amount, true)} ${symbol}`}
+    </HeroAmountNote>
+  );
+}
+
+// A note under a lead amount, at the amount's words: past the token's picture and the gap after it.
+function HeroAmountNote({ children }: { children: ReactNode }) {
+  return (
+    <SizableText size="$bodyMd" color="$textSubdued" pl={52}>
+      {children}
     </SizableText>
   );
 }
@@ -589,6 +621,15 @@ function SignatureConfirmPageBody(props: IProps) {
   const renderHero = (line: ISignatureConfirmPageLeadLine, index: number) => {
     switch (line.kind) {
       case 'asset':
+        // A send of everything shows what's left after the fee, which no refund is measured against.
+        if (line.refund && !nativeTokenTransferAmountToUpdate?.isMaxSend) {
+          return (
+            <YStack key={index} gap="$1">
+              {renderAsset(line.asset, 0)}
+              <RefundNote amount={line.refund} asset={line.asset} />
+            </YStack>
+          );
+        }
         return renderAsset(line.asset, index);
       case 'orderSide': {
         // Signing an order moves nothing yet, so its amounts carry no sign: each side says what it is instead.

@@ -10,6 +10,8 @@ import type {
   EParseTxComponentRole,
   IDisplayComponent,
   IDisplayComponentApprove,
+  IDisplayComponentSimulation,
+  IDisplayComponentToken,
   ISignatureConfirmDisplay,
 } from '@onekeyhq/shared/types/signatureConfirm';
 import { EApproveType } from '@onekeyhq/shared/types/tx';
@@ -135,7 +137,8 @@ function heroText(line: ISignatureConfirmPageHero) {
       let sign = '';
       if (line.asset.transferDirection === 'out') sign = '−';
       if (line.asset.transferDirection === 'in') sign = '+';
-      return `${sign}${assetText(line.asset)}`;
+      const refund = line.refund ? ` (refund ${line.refund})` : '';
+      return `${sign}${assetText(line.asset)}${refund}`;
     }
     case 'orderSide':
       return `${line.side} ${assetText(line.asset)}${
@@ -1628,7 +1631,7 @@ describe('buildSignatureConfirmPageModel · what leaves beside a simulation', ()
     address: string,
     symbol: string,
     amountParsed: string,
-  ): IDisplayComponent => ({
+  ): IDisplayComponentToken => ({
     type: EParseTxComponentType.Token,
     label: 'Send',
     token: {
@@ -1679,6 +1682,95 @@ describe('buildSignatureConfirmPageModel · what leaves beside a simulation', ()
         sent('0xdac17f958d2ee523a2206206994597c13d831ec7', 'USDT', '5'),
       ]),
     ).toEqual(['−0.0001 ETH', '+0.224065 USDC', '−5 USDT']);
+  });
+
+  const decoded = (
+    symbol: string,
+    amountParsed: string,
+    read: { tokenIdOnNetwork?: string; isNative?: boolean },
+  ): IDisplayComponent => ({
+    type: EParseTxComponentType.InternalAssets,
+    label: 'Send',
+    name: symbol,
+    icon: '',
+    symbol,
+    amount: '',
+    amountParsed,
+    networkId: 'evm--42161',
+    transferDirection: ETransferDirection.Out,
+    ...read,
+  });
+  const simulating = (
+    ...assets: IDisplayComponentSimulation['assets']
+  ): IDisplayComponent => ({
+    type: EParseTxComponentType.Simulation,
+    label: 'Simulation',
+    assets,
+  });
+
+  it('shows what is signed where the simulation shows less leaving, and what comes back under it', () => {
+    expect(heroOf([...simulation, sent('', 'ETH', '0.0002')])).toEqual([
+      '−0.0002 ETH (refund 0.0001)',
+      '+0.224065 USDC',
+    ]);
+  });
+
+  it('says nothing of a refund under a twentieth of what is signed', () => {
+    expect(heroOf([...simulation, sent('', 'ETH', '0.000105')])).toEqual([
+      '−0.000105 ETH',
+      '+0.224065 USDC',
+    ]);
+  });
+
+  it('shows what the simulation shows leaving where that is more than is signed', () => {
+    expect(heroOf([...simulation, sent('', 'ETH', '0.00005')])).toEqual([
+      '−0.0001 ETH',
+      '+0.224065 USDC',
+    ]);
+  });
+
+  it('adds up what the request signs away of one asset', () => {
+    expect(
+      heroOf([
+        ...simulation,
+        sent('', 'ETH', '0.0001'),
+        sent('', 'ETH', '0.0001'),
+      ]),
+    ).toEqual(['−0.0002 ETH (refund 0.0001)', '+0.224065 USDC']);
+  });
+
+  it('keeps what is signed where the simulation’s amount is blank', () => {
+    expect(
+      heroOf([simulating(sent('', 'ETH', '')), sent('', 'ETH', '0.0002')]),
+    ).toEqual(['−0.0002 ETH']);
+  });
+
+  it('matches a line the app read itself by the asset its decoder read', () => {
+    expect(
+      heroOf([
+        ...simulation,
+        decoded('ETH', '0.0002', { tokenIdOnNetwork: '', isNative: true }),
+      ]),
+    ).toEqual(['−0.0002 ETH (refund 0.0001)', '+0.224065 USDC']);
+    // A scaled token's send, which the app reads itself beside the server's simulation, shows once.
+    const token = '0xAbCdEf0000000000000000000000000000000001';
+    expect(
+      heroOf([
+        simulating(sent(token.toLowerCase(), 'X', '5')),
+        decoded('X', '5', { tokenIdOnNetwork: token, isNative: false }),
+      ]),
+    ).toEqual(['−5 X']);
+  });
+
+  it('never takes a token named after the coin for the coin', () => {
+    expect(
+      heroOf([
+        simulating(
+          sent('0x00000000000000000000000000000000000000ff', 'ETH', '0.95'),
+        ),
+        decoded('ETH', '1', { tokenIdOnNetwork: '', isNative: true }),
+      ]),
+    ).toEqual(['−0.95 ETH', '−1 ETH']);
   });
 
   it('keeps a line the app read itself, which names no asset to match', () => {

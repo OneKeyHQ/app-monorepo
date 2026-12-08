@@ -147,6 +147,10 @@ export interface IDisplayComponentInternalAssets {
   isSmallSize?: boolean;
   transferDirection?: ETransferDirection;
   NFTType?: ENFTType;
+  // The asset as the app's decoder read it from the signed request, so a line can be matched with the server's line for
+  // the same asset: its token address (a coin may have none), and whether it is the network's coin.
+  tokenIdOnNetwork?: string;
+  isNative?: boolean;
 }
 
 export interface IDisplayComponentApprove {

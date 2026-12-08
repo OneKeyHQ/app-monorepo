@@ -118,7 +118,7 @@ type ISignatureConfirmItemType = IYStackProps;
 
 // The new page's leading amount reads as a balance does, its leading zeros written out as the fee's are (0.00000914, not
 // 0.0₅914); text such as Unlimited passes through.
-function formatHeroAmount(value: string, isHero?: boolean) {
+export function formatHeroAmount(value: string, isHero?: boolean) {
   if (!isHero || !new BigNumber(value).isFinite()) {
     return value;
   }
