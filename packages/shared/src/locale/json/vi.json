@@ -6945,6 +6945,7 @@
   "tx_confirm_watch_only_cant_sign__title": "Tài khoản được theo dõi không thể ký",
   "tx_history_payment_id__title": "Payment ID",
   "tx_history_preimage__title": "Preimage",
+  "universal_search_entry_placeholder__title": "Token / cổ phiếu / địa chỉ",
   "update.install_and_restart": "Cài đặt và khởi động lại",
   "update.new_update_downloaded": "Một bản cập nhật mới đã được tải về. Bạn có muốn cài đặt và khởi động lại ứng dụng ngay bây giờ không?",
   "update.all_other_apps_closed": "Tất cả các ứng dụng OneKey khác và công cụ nâng cấp web đều đã được đóng.",
