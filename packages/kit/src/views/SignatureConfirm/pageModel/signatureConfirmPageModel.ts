@@ -515,8 +515,8 @@ function getCoinKey(asset: ISignatureConfirmPageAsset) {
   return undefined;
 }
 
-// Which asset a line moves: a token by its network and address, the network's coin by its mark and no address, an NFT
-// by its item. A line the app read itself names one where its decoder read it from the request; one that names none
+// Which asset a line moves: a token by its network and address, the network's coin by no address (a server line marks it
+// native or leaves the mark out, as the TON service takes it), an NFT by its item. A line the app read itself names one where its decoder read it from the request; one that names none
 // stands for no other. Never by symbol: a token can be named after the coin.
 function getAssetIdentity(
   asset: ISignatureConfirmPageAsset,
@@ -533,7 +533,9 @@ function getAssetIdentity(
   switch (asset.type) {
     case EParseTxComponentType.Token: {
       const { address, isNative } = asset.token.info;
-      return isNative && !address ? `coin:${network}` : tokenIdentity(address);
+      return !address && isNative !== false
+        ? `coin:${network}`
+        : tokenIdentity(address);
     }
     case EParseTxComponentType.NFT:
       return `nft:${network}:${asset.nft.collectionAddress.toLowerCase()}:${asset.nft.itemId}`;

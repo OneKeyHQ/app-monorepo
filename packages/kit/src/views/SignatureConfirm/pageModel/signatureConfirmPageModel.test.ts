@@ -1763,6 +1763,22 @@ describe('buildSignatureConfirmPageModel · what leaves beside a simulation', ()
     ).toEqual(['−5 X']);
   });
 
+  it('takes a simulated line of no address and no native mark for the coin', () => {
+    const coin = sent('', 'TON', '0.95');
+    expect(
+      heroOf([
+        simulating({
+          ...coin,
+          token: {
+            ...coin.token,
+            info: { ...coin.token.info, isNative: undefined },
+          },
+        }),
+        decoded('TON', '1', { tokenIdOnNetwork: '', isNative: true }),
+      ]),
+    ).toEqual(['−1 TON (refund 0.05)']);
+  });
+
   it('never takes a token named after the coin for the coin', () => {
     expect(
       heroOf([
