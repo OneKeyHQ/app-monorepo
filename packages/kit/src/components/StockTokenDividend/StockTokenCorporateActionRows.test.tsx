@@ -52,10 +52,6 @@ jest.mock('@onekeyhq/kit/src/hooks/useFormatDate', () => ({
   default: () => ({ formatDate: (value: string) => value.slice(0, 10) }),
 }));
 jest.mock(
-  '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/TokenSelector/StockTokenVariantSelector',
-  () => ({ getIssuerLabel: (issuer: string) => issuer }),
-);
-jest.mock(
   '@onekeyhq/kit/src/background/instance/backgroundApiProxy',
   () => ({}),
 );
@@ -105,6 +101,9 @@ beforeEach(() => mockShowDialog.mockClear());
 
 it('shows the shares multiplier changes on a price-adjusted dividend', () => {
   openAction(dividend, 'stocks-dividend-row');
+  expect(screen.getByTestId('stock-dividend-detail').textContent).toContain(
+    'AAPLon · Ondo',
+  );
   const adjustment = screen.getByTestId('stock-dividend-adjustment');
   expect(adjustment.textContent).toContain('trade_stocks.token_to_share_ratio');
   expect(adjustment.textContent).toContain('1.0000 → 1.0025');
