@@ -34,6 +34,8 @@ export type IWalletReferralBindListStatus =
 
 export type IWalletWithReferralBindStatus = {
   wallet: IDBWallet;
+  // The account the status was checked for; binding signs with it.
+  walletInfo: IReferralCodeWalletInfo;
   isBound: boolean;
   bindable?: boolean;
   reason?: string;
@@ -76,10 +78,21 @@ function getNormalizedAddress({
   );
 }
 
+type IWalletsWithBoundStatusResult = {
+  walletsWithStatus: IWalletWithReferralBindStatus[] | undefined;
+  // The wallet list, or the account of at least one wallet that can take a
+  // code, could not be read. Such a wallet is left out of the list, so an
+  // empty or all-unavailable list does not mean there is nothing to bind.
+  isWalletReadFailed: boolean;
+};
+
 export function useFetchWalletsWithBoundStatus() {
   const getReferralCodeWalletInfo = useGetReferralCodeWalletInfo();
 
-  const fetchWalletsWithBoundStatus = useCallback(async () => {
+  const fetchWalletsWithBoundStatus = useCallback(async (): Promise<{
+    walletsWithStatus: IWalletWithReferralBindStatus[];
+    isWalletReadFailed: boolean;
+  }> => {
     const { wallets } = await backgroundApiProxy.serviceAccount.getWallets({
       nestedHiddenWallets: false,
     });
@@ -111,7 +124,7 @@ export function useFetchWalletsWithBoundStatus() {
 
     // Early return if no valid wallets
     if (validWallets.length === 0) {
-      return [];
+      return { walletsWithStatus: [], isWalletReadFailed: false };
     }
 
     // Get wallet info for each valid wallet
@@ -126,9 +139,10 @@ export function useFetchWalletsWithBoundStatus() {
     const walletsWithInfo = walletInfos.filter(
       (item): item is IWalletWithValidInfo => item.walletInfo !== null,
     );
+    const isWalletReadFailed = walletsWithInfo.length < walletInfos.length;
 
     if (walletsWithInfo.length === 0) {
-      return [];
+      return { walletsWithStatus: [], isWalletReadFailed };
     }
 
     // Build batch check items with normalized addresses
@@ -159,6 +173,7 @@ export function useFetchWalletsWithBoundStatus() {
         if (!didFetchStatus || !v2Item) {
           const fallbackStatus: IWalletWithReferralBindStatus = {
             wallet: item.wallet,
+            walletInfo: item.walletInfo,
             isBound: false,
             status: 'unknown',
           };
@@ -174,6 +189,7 @@ export function useFetchWalletsWithBoundStatus() {
 
         const itemResult: IWalletWithReferralBindStatus = {
           wallet: item.wallet,
+          walletInfo: item.walletInfo,
           isBound,
           bindable,
           reason: bindWindowReason,
@@ -186,16 +202,27 @@ export function useFetchWalletsWithBoundStatus() {
         return itemResult;
       }),
     );
-    return walletsWithBoundStatus;
+    return { walletsWithStatus: walletsWithBoundStatus, isWalletReadFailed };
   }, [getReferralCodeWalletInfo]);
 
+  // A failed read must end the loading state: rethrowing would keep the
+  // result undefined, which callers can only show as loading.
+  const fetchWalletsOrReadFailure =
+    useCallback(async (): Promise<IWalletsWithBoundStatusResult> => {
+      try {
+        return await fetchWalletsWithBoundStatus();
+      } catch {
+        return { walletsWithStatus: undefined, isWalletReadFailed: true };
+      }
+    }, [fetchWalletsWithBoundStatus]);
+
   const {
-    result: walletsWithStatus,
+    result,
     isLoading,
     run: refreshWalletsWithStatus,
-  } = usePromiseResult(fetchWalletsWithBoundStatus, [
-    fetchWalletsWithBoundStatus,
-  ]);
+  } = usePromiseResult(fetchWalletsOrReadFailure, [fetchWalletsOrReadFailure]);
+  const walletsWithStatus = result?.walletsWithStatus;
+  const isWalletReadFailed = result?.isWalletReadFailed ?? false;
 
   // Bot wallet activate/deactivate emits WalletUpdate; refresh so the
   // referral binding picker excludes/includes the wallet without requiring
@@ -209,6 +236,7 @@ export function useFetchWalletsWithBoundStatus() {
 
   return {
     walletsWithStatus,
+    isWalletReadFailed,
     isLoading,
     refreshWalletsWithStatus,
   };

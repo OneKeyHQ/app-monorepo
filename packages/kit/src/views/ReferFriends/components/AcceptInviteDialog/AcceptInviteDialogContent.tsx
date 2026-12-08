@@ -18,7 +18,6 @@ import type { IOnDialogConfirm } from '@onekeyhq/components/src/composite/Dialog
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { WalletAvatar } from '@onekeyhq/kit/src/components/WalletAvatar/WalletAvatar';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
-import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import type { INavigationToMessageConfirmParams } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
 import { useSignatureConfirm } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
@@ -40,7 +39,6 @@ import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import { useInvitePostConfig } from '../../hooks/useInvitePostConfig';
 import {
   useFetchWalletsWithBoundStatus,
-  useGetReferralCodeWalletInfo,
   useWalletBoundReferralCode,
 } from '../../hooks/useWalletBoundReferralCode';
 import { isBindWindowExpiredError } from '../../hooks/useWalletBoundReferralCode/referralBindStatusUtils';
@@ -155,7 +153,7 @@ export function AcceptInviteDialogContent({
   // the cache, the rate read before opening stands in.
   const { postConfig: latestPostConfig } = useInvitePostConfig();
   const postConfig = latestPostConfig ?? initialPostConfig;
-  const { walletsWithStatus, refreshWalletsWithStatus } =
+  const { walletsWithStatus, isWalletReadFailed, refreshWalletsWithStatus } =
     useFetchWalletsWithBoundStatus();
 
   const [pickedWalletId, setPickedWalletId] = useState<string | undefined>();
@@ -174,35 +172,25 @@ export function AcceptInviteDialogContent({
       getAcceptInviteViewState({
         validity: lookup.validity,
         walletsWithStatus,
+        isWalletReadFailed,
         pickedWalletId,
         activeWalletId: activeAccount?.wallet?.id,
       }),
     [
       activeAccount?.wallet?.id,
+      isWalletReadFailed,
       lookup.validity,
       pickedWalletId,
       walletsWithStatus,
     ],
   );
 
-  const selectedWalletId =
-    viewState.kind === 'ready' ? viewState.walletId : undefined;
-  const selectedWallet = walletsWithStatus?.find(
-    (item) => item.wallet.id === selectedWalletId,
-  )?.wallet;
-
-  const getReferralCodeWalletInfo = useGetReferralCodeWalletInfo();
-  const { result: resolvedWalletInfo } = usePromiseResult(
-    async () =>
-      selectedWalletId ? getReferralCodeWalletInfo(selectedWalletId) : null,
-    [getReferralCodeWalletInfo, selectedWalletId],
-  );
-  // The lookup is async: right after a wallet switch it still holds the
-  // previous wallet, and binding with it would sign for the wrong wallet.
+  // Read together with the wallet's status, so it always belongs to the
+  // selected wallet and a ready dialog always has an account to sign with.
   const walletInfo =
-    resolvedWalletInfo && resolvedWalletInfo.walletId === selectedWalletId
-      ? resolvedWalletInfo
-      : undefined;
+    viewState.kind === 'ready' ? viewState.walletInfo : undefined;
+  const selectedWalletId = walletInfo?.walletId;
+  const selectedWallet = walletInfo?.wallet;
   const { navigationToMessageConfirmAsync } = useSignatureConfirm({
     accountId: walletInfo?.accountId ?? '',
     networkId: walletInfo?.networkId ?? '',
@@ -414,7 +402,13 @@ export function AcceptInviteDialogContent({
       break;
     }
     case 'statusUnavailable':
-      notice = intl.formatMessage({ id: ETranslations.global_network_error });
+    case 'walletsUnavailable':
+      notice = intl.formatMessage({
+        id:
+          viewState.kind === 'statusUnavailable'
+            ? ETranslations.global_network_error
+            : ETranslations.referral_perks_load_failed__msg,
+      });
       footer = (
         <Dialog.Footer
           showCancelButton={false}

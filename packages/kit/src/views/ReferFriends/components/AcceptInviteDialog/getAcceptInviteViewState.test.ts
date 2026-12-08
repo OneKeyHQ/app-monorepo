@@ -2,7 +2,19 @@ import type { IDBWallet } from '@onekeyhq/kit-bg/src/dbs/local/types';
 
 import { getAcceptInviteViewState } from './getAcceptInviteViewState';
 
+import type { IReferralCodeWalletInfo } from '../../hooks/useWalletBoundReferralCode/types';
 import type { IWalletWithReferralBindStatus } from '../../hooks/useWalletBoundReferralCode/useFetchWalletsWithBoundStatus';
+
+function walletInfo(id: string): IReferralCodeWalletInfo {
+  return {
+    wallet: { id, name: id } as IDBWallet,
+    walletId: id,
+    networkId: 'evm--1',
+    accountId: `${id}--m/44'/60'/0'/0/0`,
+    address: `0x${id}`,
+    isBtcOnlyWallet: false,
+  };
+}
 
 function wallet(
   id: string,
@@ -10,13 +22,19 @@ function wallet(
 ): IWalletWithReferralBindStatus {
   return {
     wallet: { id, name: id } as IDBWallet,
+    walletInfo: walletInfo(id),
     isBound: status === 'bound',
     status,
   };
 }
 
+function ready(id: string) {
+  return { kind: 'ready', walletId: id, walletInfo: walletInfo(id) };
+}
+
 const base = {
   validity: 'valid' as const,
+  isWalletReadFailed: false,
   pickedWalletId: undefined,
   activeWalletId: undefined,
 };
@@ -52,7 +70,7 @@ describe('getAcceptInviteViewState', () => {
         validity: 'unknown',
         walletsWithStatus: [wallet('a', 'bindable')],
       }),
-    ).toEqual({ kind: 'ready', walletId: 'a' });
+    ).toEqual(ready('a'));
   });
 
   it('asks for a wallet when there is none', () => {
@@ -83,6 +101,75 @@ describe('getAcceptInviteViewState', () => {
     ).toEqual({ kind });
   });
 
+  // OK-68797: a read failure must not read as "no wallet" or keep loading.
+  it('offers a retry when the wallet list could not be read', () => {
+    expect(
+      getAcceptInviteViewState({
+        ...base,
+        walletsWithStatus: undefined,
+        isWalletReadFailed: true,
+      }),
+    ).toEqual({ kind: 'walletsUnavailable' });
+  });
+
+  it.each([
+    { name: 'no other wallet', wallets: [] },
+    { name: 'the others are bound', wallets: [wallet('a', 'bound')] },
+    {
+      name: 'the others are past the window',
+      wallets: [wallet('a', 'expired')],
+    },
+  ])(
+    'offers a retry when an account could not be read and $name',
+    ({ wallets }) => {
+      expect(
+        getAcceptInviteViewState({
+          ...base,
+          walletsWithStatus: wallets,
+          isWalletReadFailed: true,
+        }),
+      ).toEqual({ kind: 'walletsUnavailable' });
+    },
+  );
+
+  it('still binds a readable wallet when another could not be read', () => {
+    expect(
+      getAcceptInviteViewState({
+        ...base,
+        walletsWithStatus: [wallet('a', 'bound'), wallet('b', 'bindable')],
+        isWalletReadFailed: true,
+      }),
+    ).toEqual(ready('b'));
+  });
+
+  // OK-68799: the ready state always carries the account to sign with.
+  it("hands the selected wallet's account to the ready state", () => {
+    const state = getAcceptInviteViewState({
+      ...base,
+      walletsWithStatus: [wallet('a', 'bindable'), wallet('b', 'bindable')],
+      pickedWalletId: 'b',
+    });
+    expect(state.kind === 'ready' && state.walletInfo.walletId).toBe('b');
+  });
+
+  // OK-68806: switching wallets hands over the new account in the same
+  // render, so the accept button never drops to disabled in between.
+  it('switches the signing account together with the picked wallet', () => {
+    const wallets = [wallet('a', 'bindable'), wallet('b', 'bindable')];
+    const before = getAcceptInviteViewState({
+      ...base,
+      walletsWithStatus: wallets,
+      pickedWalletId: 'a',
+    });
+    const after = getAcceptInviteViewState({
+      ...base,
+      walletsWithStatus: wallets,
+      pickedWalletId: 'b',
+    });
+    expect(before).toEqual(ready('a'));
+    expect(after).toEqual(ready('b'));
+  });
+
   it('prefers the picked wallet, then the active one, then the first bindable', () => {
     const wallets = [
       wallet('bound', 'bound'),
@@ -97,21 +184,21 @@ describe('getAcceptInviteViewState', () => {
         pickedWalletId: 'picked',
         activeWalletId: 'active',
       }),
-    ).toEqual({ kind: 'ready', walletId: 'picked' });
+    ).toEqual(ready('picked'));
     expect(
       getAcceptInviteViewState({
         ...base,
         walletsWithStatus: wallets,
         activeWalletId: 'active',
       }),
-    ).toEqual({ kind: 'ready', walletId: 'active' });
+    ).toEqual(ready('active'));
     expect(
       getAcceptInviteViewState({
         ...base,
         walletsWithStatus: wallets,
         activeWalletId: 'bound',
       }),
-    ).toEqual({ kind: 'ready', walletId: 'first' });
+    ).toEqual(ready('first'));
   });
 
   it('drops a pick that can no longer bind', () => {
@@ -121,6 +208,6 @@ describe('getAcceptInviteViewState', () => {
         walletsWithStatus: [wallet('picked', 'bound'), wallet('b', 'bindable')],
         pickedWalletId: 'picked',
       }),
-    ).toEqual({ kind: 'ready', walletId: 'b' });
+    ).toEqual(ready('b'));
   });
 });
