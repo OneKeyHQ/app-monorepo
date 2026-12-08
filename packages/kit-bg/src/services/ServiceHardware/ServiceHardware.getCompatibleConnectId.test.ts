@@ -426,10 +426,14 @@ describe('ServiceHardware.getCompatibleConnectId', () => {
       connectId: 'PR123456',
       transportType: EHardwareTransportType.NativeUsb,
     });
-    expect(mockedLocalDb.updateDeviceConnectId).toHaveBeenCalledWith({
-      dbDeviceId: 'db-ble-only-device',
-      usbConnectId: 'PR123456',
-    });
+    expect(mockedLocalDb.updateDeviceConnectId.mock.calls).toEqual([
+      [
+        {
+          dbDeviceId: 'db-ble-only-device',
+          usbConnectId: 'PR123456',
+        },
+      ],
+    ]);
     expect(mockedCheckBLEPermissions).not.toHaveBeenCalled();
     expect(mockedCheckBLEState).not.toHaveBeenCalled();
 
@@ -458,10 +462,20 @@ describe('ServiceHardware.getCompatibleConnectId', () => {
       connectId: 'PR123456',
       transportType: EHardwareTransportType.NativeUsb,
     });
-    expect(mockedLocalDb.updateDeviceConnectId).toHaveBeenCalledWith({
-      dbDeviceId: 'db-legacy-ble-only-device',
-      usbConnectId: 'PR123456',
-    });
+    expect(mockedLocalDb.updateDeviceConnectId.mock.calls).toEqual([
+      [
+        {
+          dbDeviceId: 'db-ble-only-device',
+          usbConnectId: 'PR123456',
+        },
+      ],
+      [
+        {
+          dbDeviceId: 'db-legacy-ble-only-device',
+          usbConnectId: 'PR123456',
+        },
+      ],
+    ]);
     expect(mockedCheckBLEPermissions).not.toHaveBeenCalled();
     expect(mockedCheckBLEState).not.toHaveBeenCalled();
   });
@@ -533,7 +547,7 @@ describe('ServiceHardware.getCompatibleConnectId', () => {
         connectId: 'PR123456',
         transportType: EHardwareTransportType.NativeUsb,
       });
-      expect(mockedLocalDb.updateDeviceConnectId).not.toHaveBeenCalled();
+      expect(mockedLocalDb.updateDeviceConnectId.mock.calls).toEqual([]);
 
       // Identity-qualified lookup binds usbConnectId to the current post-reset row.
       await expect(
@@ -546,10 +560,14 @@ describe('ServiceHardware.getCompatibleConnectId', () => {
         connectId: 'PR123456',
         transportType: EHardwareTransportType.NativeUsb,
       });
-      expect(mockedLocalDb.updateDeviceConnectId).toHaveBeenCalledWith({
-        dbDeviceId: 'db-post-reset',
-        usbConnectId: 'PR123456',
-      });
+      expect(mockedLocalDb.updateDeviceConnectId.mock.calls).toEqual([
+        [
+          {
+            dbDeviceId: 'db-post-reset',
+            usbConnectId: 'PR123456',
+          },
+        ],
+      ]);
     } finally {
       (localDb as unknown as { getAllDevices?: unknown }).getAllDevices =
         originalGetAllDevices;
