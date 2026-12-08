@@ -26955,6 +26955,7 @@
     "packages/kit/src/views/Prime/testIDs.ts": 18331,
     "packages/kit/src/views/Prime/utils/primeFreeTrialAccess.ts": 4100,
     "packages/kit/src/views/Prime/utils/primeFreeTrialCopy.ts": 19768,
+    "packages/kit/src/views/Prime/utils/primeFreeUseLoginCopy.ts": 4680,
     "packages/kit/src/views/Receive/components/BtcFindAddress.tsx": 8802,
     "packages/kit/src/views/Receive/components/ReceiveCard.tsx": 5420,
     "packages/kit/src/views/Receive/components/ReceiveNetworkList.tsx": 9081,
