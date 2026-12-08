@@ -92,8 +92,13 @@ let lastPushAbleNavigation:
 const PUSH_MODAL_LOCK_DURATION_MS = 300;
 const PENDING_MODAL_TARGET_TIMEOUT_MS = 1000;
 
+type IModalRootRoute =
+  | ERootRoutes.Modal
+  | ERootRoutes.iOSFullScreen
+  | ERootRoutes.ConfirmSheet;
+
 type IPendingModalTarget = {
-  modalType: ERootRoutes.Modal | ERootRoutes.iOSFullScreen;
+  modalType: IModalRootRoute;
   route: string;
   screen?: string;
   paramsKey?: string;
@@ -151,7 +156,8 @@ const getRootRouteModalTarget = (
 ): IPendingModalTarget | undefined => {
   if (
     route?.name !== ERootRoutes.Modal &&
-    route?.name !== ERootRoutes.iOSFullScreen
+    route?.name !== ERootRoutes.iOSFullScreen &&
+    route?.name !== ERootRoutes.ConfirmSheet
   ) {
     return undefined;
   }
@@ -256,7 +262,7 @@ function useAppNavigation<
 
   const pushModalPage = useCallback(
     <T extends EModalRoutes>(
-      modalType: ERootRoutes.Modal | ERootRoutes.iOSFullScreen,
+      modalType: IModalRootRoute,
       route: T,
       params?: {
         screen: keyof IModalParamList[T];
@@ -410,6 +416,27 @@ function useAppNavigation<
     [pushModalPage],
   );
 
+  // A confirmation in its own sheet on a phone (floating on iPhone, attached to the bottom on Android), over whatever
+  // page it was opened from. Only where that root route is registered: callers check useIsConfirmSheetEnabled.
+  const pushConfirmSheet = useCallback(
+    <T extends EModalRoutes>(
+      route: T,
+      params?: {
+        screen: keyof IModalParamList[T];
+        params?: IModalParamList[T][keyof IModalParamList[T]];
+      },
+    ) => {
+      if (pushModalLockRef.current) return;
+      pushModalLockRef.current = true;
+      setTimeout(() => {
+        pushModalLockRef.current = false;
+      }, PUSH_MODAL_LOCK_DURATION_MS);
+
+      pushModalPage(ERootRoutes.ConfirmSheet, route, params as any);
+    },
+    [pushModalPage],
+  );
+
   const { reload } = Page.Header.usePageHeaderReloadOptions();
   const setOptions = useCallback(
     (options: Partial<IStackNavigationOptions>) => {
@@ -551,6 +578,7 @@ function useAppNavigation<
       popStack,
       replace,
       push,
+      pushConfirmSheet,
       pushFullModal,
       pushModal,
       reset,
@@ -570,6 +598,7 @@ function useAppNavigation<
       popStack,
       popToTop,
       push,
+      pushConfirmSheet,
       pushFullModal,
       pushModal,
       replace,
