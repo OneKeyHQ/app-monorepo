@@ -7,7 +7,6 @@ import { BackHandler } from 'react-native';
 
 import type { IKeyOfIcons } from '@onekeyhq/components';
 import {
-  Alert,
   Badge,
   Button,
   Checkbox,
@@ -15,6 +14,7 @@ import {
   Empty,
   Icon,
   IconButton,
+  Notice,
   Page,
   QRCode,
   SizableText,
@@ -101,9 +101,7 @@ const HERO_STAGE_STEPS = new Set<IAuthenticatorStep>([
   'error',
 ]);
 
-const ALERT_ICON_INFO: IKeyOfIcons = 'InfoCircleOutline';
-const ALERT_ICON_ERROR: IKeyOfIcons = 'ErrorOutline';
-const ALERT_ICON_LOCK: IKeyOfIcons = 'LockOutline';
+const NOTICE_ICON_LOCK: IKeyOfIcons = 'LockOutline';
 
 /**
  * Reusable bordered card matching OneKey's ListItemGroup surface across light/dark themes.
@@ -1554,9 +1552,8 @@ function DeviceAuthenticatorModalContent() {
 
             <AuthenticatorCard p="$4" gap="$4">
               {isCaptureBlocked ? (
-                <Alert
+                <Notice
                   type="critical"
-                  icon={ALERT_ICON_ERROR}
                   description={copy.captureProtectionFailed}
                 />
               ) : (
@@ -1570,7 +1567,7 @@ function DeviceAuthenticatorModalContent() {
                     backgroundColor="$bgBackdrop"
                     borderWidth={1}
                     borderColor="$borderSubdued"
-                    alignItems="center"
+                    alignItems="stretch"
                     justifyContent="center"
                   >
                     {isCapturePending ? (
@@ -1616,20 +1613,13 @@ function DeviceAuthenticatorModalContent() {
             </AuthenticatorCard>
 
             {isCaptureWebUnsupported ? (
-              <Alert
+              <Notice
                 type="warning"
-                icon={ALERT_ICON_INFO}
                 description={copy.captureProtectionWebWarning}
               />
             ) : null}
 
-            {scanErr ? (
-              <Alert
-                type="warning"
-                icon={ALERT_ICON_INFO}
-                description={scanErr}
-              />
-            ) : null}
+            {scanErr ? <Notice type="warning" description={scanErr} /> : null}
 
             <SizableText
               size="$bodySm"
@@ -1866,11 +1856,7 @@ function DeviceAuthenticatorModalContent() {
             </AuthenticatorStageCard>
 
             {state.importResult?.nextUnknown ? (
-              <Alert
-                type="warning"
-                icon={ALERT_ICON_INFO}
-                description={copy.importedPartialNotice}
-              />
+              <Notice type="warning" description={copy.importedPartialNotice} />
             ) : null}
           </YStack>
         );
@@ -1990,9 +1976,8 @@ function DeviceAuthenticatorModalContent() {
             )}
 
             {state.exportValidationError === 'unsupported_period' ? (
-              <Alert
+              <Notice
                 type="critical"
-                icon={ALERT_ICON_ERROR}
                 description={copy.exportUnsupportedPeriod}
               />
             ) : null}
@@ -2023,9 +2008,8 @@ function DeviceAuthenticatorModalContent() {
         let exportQrPlate: ReactNode = null;
         if (isCaptureBlocked) {
           exportQrPlate = (
-            <Alert
+            <Notice
               type="critical"
-              icon={ALERT_ICON_ERROR}
               description={copy.captureProtectionFailed}
             />
           );
@@ -2138,16 +2122,15 @@ function DeviceAuthenticatorModalContent() {
             </AuthenticatorCard>
 
             {isCaptureWebUnsupported ? (
-              <Alert
+              <Notice
                 type="warning"
-                icon={ALERT_ICON_INFO}
                 description={copy.captureProtectionWebWarning}
               />
             ) : null}
 
-            <Alert
+            <Notice
               type="info"
-              icon={ALERT_ICON_LOCK}
+              icon={NOTICE_ICON_LOCK}
               description={copy.exportQrSecurityHint}
             />
           </YStack>
