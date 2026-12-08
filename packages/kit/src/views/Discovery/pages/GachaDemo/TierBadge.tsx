@@ -37,7 +37,7 @@ export const TierBadge = memo(function TierBadge({
         color={colors?.icon ?? '$iconSubdued'}
       />
       <SizableText size={inline ? '$headingSm' : '$bodySmMedium'} color="$text">
-        {tier} 档
+        等级 {tier.toLowerCase() === 'legendary' ? '传说' : tier}
       </SizableText>
     </XStack>
   );

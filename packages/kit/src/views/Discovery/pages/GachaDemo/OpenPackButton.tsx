@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { useIntl } from 'react-intl';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   useAnimatedStyle,
@@ -18,6 +19,7 @@ import {
   XStack,
 } from '@onekeyhq/components';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 const HANDLE_SIZE = 44;
 const INSET = 4;
@@ -31,17 +33,23 @@ export const OpenPackButton = memo(function OpenPackButton({
   totalPrice,
   quantity,
   onOpen,
+  authorizing,
   busy,
 }: {
   totalPrice: string;
   quantity: number;
   onOpen: () => void;
+  authorizing?: boolean;
   busy: boolean;
 }) {
+  const intl = useIntl();
   const dark = useThemeVariant() === 'dark';
   const handleIconColor = dark ? '$iconOnColor' : '$icon';
+  const busyLabel = authorizing
+    ? intl.formatMessage({ id: ETranslations.swap_btn_approving })
+    : '正在开包…';
   const buttonLabel = busy
-    ? '正在开包…'
+    ? busyLabel
     : `支付 ${totalPrice} USDT 开 ${quantity} 包`;
   const [travel, setTravel] = useState(0);
   const offset = useSharedValue(0);

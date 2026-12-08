@@ -3,7 +3,6 @@ import { memo, useCallback, useMemo } from 'react';
 import { z } from 'zod';
 
 import {
-  Button,
   Empty,
   ListView,
   SizableText,
@@ -17,6 +16,7 @@ import { formatDateFns } from '@onekeyhq/shared/src/utils/dateUtils';
 import { AlbumLoading } from './AlbumLoading';
 import { CroppedCardImage } from './CroppedCardImage';
 import { formatUsdtAmount } from './formatUsdtAmount';
+import { GachaLoadError } from './GachaLoadError';
 import { networks, proxyUrl, renaiss } from './renaissNetwork';
 import { UsdtAmount } from './UsdtAmount';
 import { usePagedItems } from './usePagedItems';
@@ -191,14 +191,16 @@ export const AlbumActivities = memo(function AlbumActivities({
     () => ({ px: '$5' as const, pb: bottom + 16 }),
     [bottom],
   );
-  const retryButton = (
-    <Button testID="gacha-retry-activities" onPress={retry}>
-      重新加载活动
-    </Button>
-  );
+  const loadError = failed ? (
+    <GachaLoadError
+      title={items.length ? '更多活动记录加载失败' : '活动记录加载失败'}
+      testID="gacha-retry-activities"
+      compact={items.length > 0}
+      onRetry={retry}
+    />
+  ) : null;
   if (!items.length) {
-    if (failed)
-      return <Empty flex={1} title="活动加载失败" button={retryButton} />;
+    if (failed) return loadError;
     if (loading) return <AlbumLoading activities />;
     return (
       <Empty
@@ -219,7 +221,7 @@ export const AlbumActivities = memo(function AlbumActivities({
       renderItem={renderItem}
       onEndReached={active ? loadMore : undefined}
       onEndReachedThreshold={0.4}
-      ListFooterComponent={failed ? retryButton : footer}
+      ListFooterComponent={loadError ?? footer}
     />
   );
 });

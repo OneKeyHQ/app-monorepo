@@ -92,7 +92,8 @@ export function CollectionBuyback({
             ? 'gacha-collection-quote-retry'
             : 'gacha-collection-buyback'
         }
-        variant="accent"
+        variant={result === 'failed' ? 'secondary' : 'accent'}
+        icon={result === 'failed' ? 'RefreshCwOutline' : undefined}
         size="large"
         minHeight={52}
         borderRadius="$full"

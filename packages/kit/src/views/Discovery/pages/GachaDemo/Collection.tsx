@@ -3,7 +3,6 @@ import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import { z } from 'zod';
 
 import {
-  Button,
   Empty,
   ListView,
   Page,
@@ -27,6 +26,8 @@ import { AlbumLoading } from './AlbumLoading';
 import { showCardDetails } from './CardDetails';
 import { CardTile } from './CardTile';
 import { CollectionBuyback } from './CollectionBuyback';
+import { CollectionRenaissActions } from './CollectionRenaissActions';
+import { GachaLoadError } from './GachaLoadError';
 import { GachaTab } from './GachaTab';
 import { buyback } from './renaissCheckout';
 import { proxyUrl, renaiss } from './renaissNetwork';
@@ -44,6 +45,7 @@ const page = z.object({
         tokenId: z.string(),
         name: z.string(),
         frontImageUrl: z.string().url().startsWith('https://'),
+        rixPriceInUsd: z.string().regex(/^\d+$/).nullish().catch(null),
         pull: z.object({ packId: z.string().uuid() }).nullish(),
         state: z.object({
           status: z.enum([
@@ -64,15 +66,6 @@ const page = z.object({
 });
 
 type ICollectionCard = z.infer<typeof page>['collectibles'][number];
-
-const COLLECTION_STATUS_LABELS: Record<
-  ICollectionCard['state']['status'],
-  string
-> = {
-  IN_WALLET: '已在钱包',
-  AWAITING_DELIVERY: '等待转入钱包',
-  IN_BUYBACK_WINDOW: '回购期内',
-};
 
 const extractTokenId = (item: ICollectionCard) => item.tokenId;
 
@@ -96,7 +89,8 @@ const AlbumCardItem = memo(function AlbumCardItem({
         card={item}
         width="96%"
         onPress={handlePress}
-        status={COLLECTION_STATUS_LABELS[item.state.status]}
+        status={item.state.status}
+        rixPriceInUsd={item.rixPriceInUsd}
       />
     </YStack>
   );
@@ -145,7 +139,13 @@ function Album({
           ? buyback(wallet, packId)
           : undefined;
       if (!api) {
-        showCardDetails(item, { dialog });
+        showCardDetails(item, {
+          dialog,
+          action:
+            item.state.status === 'IN_WALLET' ? (
+              <CollectionRenaissActions tokenId={item.tokenId} />
+            ) : undefined,
+        });
         return;
       }
       const controller = new AbortController();
@@ -195,14 +195,16 @@ function Album({
     () => ({ px: '$5' as const, pt: '$3' as const, pb: bottom + 16 }),
     [bottom],
   );
-  const retryButton = (
-    <Button testID="gacha-retry-collection" onPress={retry}>
-      重新加载卡册
-    </Button>
-  );
+  const loadError = failed ? (
+    <GachaLoadError
+      title={data.length ? '更多卡片加载失败' : '卡册加载失败'}
+      testID="gacha-retry-collection"
+      compact={data.length > 0}
+      onRetry={retry}
+    />
+  ) : null;
   if (!data.length) {
-    if (failed)
-      return <Empty flex={1} title="卡册加载失败" button={retryButton} />;
+    if (failed) return loadError;
     if (loading) return <AlbumLoading />;
     return (
       <Empty
@@ -225,7 +227,7 @@ function Album({
       data={data}
       onEndReached={active ? loadMore : undefined}
       onEndReachedThreshold={0.4}
-      ListFooterComponent={failed ? retryButton : footer}
+      ListFooterComponent={loadError ?? footer}
       numColumns={2}
       estimatedItemSize={270}
       keyExtractor={extractTokenId}

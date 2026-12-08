@@ -26,6 +26,7 @@ import { checkout } from './renaissCheckout';
 import { sellWithToast } from './sellWithToast';
 import { showRenaissError } from './showRenaissError';
 
+import type { IRenaissPullPhase } from './renaissCheckout';
 import type { useRenaissWallet } from './useRenaissWallet';
 
 type IOrder = Awaited<ReturnType<ReturnType<typeof checkout>['pull']>>;
@@ -40,7 +41,8 @@ export function useRenaissOpening(
     identity: string;
   }>();
   const [index, setIndex] = useState(0);
-  const [busy, setBusy] = useState(false);
+  const [phase, setPhase] = useState<IRenaissPullPhase | 'idle'>('idle');
+  const busy = phase !== 'idle';
   const [done, setDone] = useState(false);
   const reduced = useReducedMotion();
   const [saleAmounts, setSaleAmounts] = useState<
@@ -59,14 +61,14 @@ export function useRenaissOpening(
   const run = useCallback(async (action: () => Promise<void>) => {
     if (lock.current || paging.current) return;
     lock.current = true;
-    setBusy(true);
+    setPhase('processing');
     try {
       await action();
     } catch (e) {
       showRenaissError(e);
     } finally {
       lock.current = false;
-      setBusy(false);
+      setPhase('idle');
     }
   }, []);
   const open = useCallback(
@@ -74,7 +76,7 @@ export function useRenaissOpening(
       run(async () => {
         wallet.check();
         const api = checkout(wallet, pack);
-        const order = await api.pull(quantity);
+        const order = await api.pull(quantity, setPhase);
         wallet.check();
         void refreshBalance();
         pageOffset.value = 0;
@@ -271,6 +273,7 @@ export function useRenaissOpening(
     ) : undefined;
   return {
     open,
+    authorizing: phase === 'authorizing',
     busy: busy || Boolean(card),
     showingResult: Boolean(card && done),
     modal,

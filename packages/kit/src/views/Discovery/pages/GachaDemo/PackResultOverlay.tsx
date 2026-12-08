@@ -17,10 +17,8 @@ import {
   Stack,
   XStack,
   useSafeAreaInsets,
-  useShare,
 } from '@onekeyhq/components';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import type { IGachaDemoPack } from '@onekeyhq/shared/src/routes';
 
 import { formatUsdCents } from './catalog';
 import { formatUsdtAmount } from './formatUsdtAmount';
@@ -30,7 +28,6 @@ import { UsdtAmount } from './UsdtAmount';
 import type { IDemoDraw } from './catalog';
 
 export const PackResultOverlay = memo(function PackResultOverlay({
-  pack,
   card,
   saleAmount,
   hasResult,
@@ -44,7 +41,6 @@ export const PackResultOverlay = memo(function PackResultOverlay({
   onToggleFlip,
   onCardSlotLayout,
 }: {
-  pack: IGachaDemoPack;
   card: IDemoDraw['card'];
   saleAmount?: string;
   hasResult: boolean;
@@ -59,7 +55,6 @@ export const PackResultOverlay = memo(function PackResultOverlay({
   onCardSlotLayout: (slot: { y: number; height: number }) => void;
 }) {
   const { top, bottom } = useSafeAreaInsets();
-  const { shareText } = useShare();
   const opacity = useSharedValue(hasResult ? 1 : 0);
   const animatedStyle = useAnimatedStyle(() => ({
     opacity: opacity.value,
@@ -72,10 +67,6 @@ export const PackResultOverlay = memo(function PackResultOverlay({
   const containerPadding = useMemo(
     () => ({ paddingTop: top + 4, paddingBottom: bottom + 8 }),
     [top, bottom],
-  );
-  const handleShare = useCallback(
-    () => shareText(`${pack.name} · ${card.name}`),
-    [shareText, pack.name, card.name],
   );
   const handleCardSlotLayout = useCallback(
     ({
@@ -96,17 +87,9 @@ export const PackResultOverlay = memo(function PackResultOverlay({
       accessibilityElementsHidden={!hasResult}
       importantForAccessibility={hasResult ? 'auto' : 'no-hide-descendants'}
     >
-      <XStack px="$5" ai="center" jc="space-between">
+      <XStack px="$5" ai="center">
         <GlassButtonCapsule circular>
           <NavCloseButton accessibilityLabel="关闭开包结果" onPress={onClose} />
-        </GlassButtonCapsule>
-        <GlassButtonCapsule circular>
-          <HeaderIconButton
-            testID="gacha-result-share"
-            icon="ShareOutline"
-            accessibilityLabel="分享卡片"
-            onPress={handleShare}
-          />
         </GlassButtonCapsule>
       </XStack>
       <Stack ai="center" px="$6" pt={windowHeight < 700 ? '$1' : '$4'} gap="$2">

@@ -40,6 +40,7 @@ export function PackBuybackButton({
     return (
       <Button
         testID="gacha-quote-retry"
+        icon="RefreshCwOutline"
         flex={1}
         minWidth={0}
         pl="$3"

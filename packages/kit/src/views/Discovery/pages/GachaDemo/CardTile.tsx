@@ -1,9 +1,10 @@
 import { memo, useState } from 'react';
 
-import { Image, SizableText, XStack, YStack } from '@onekeyhq/components';
+import { SizableText, XStack, YStack } from '@onekeyhq/components';
 
 import { showCardDetails } from './CardDetails';
 import { formatUsdCents } from './catalog';
+import { CroppedCardImage } from './CroppedCardImage';
 import { UsdtAmount } from './UsdtAmount';
 
 import type { IDemoDraw } from './catalog';
@@ -13,13 +14,18 @@ export const CardTile = memo(function CardTile({
   width = '100%',
   onPress,
   status,
+  rixPriceInUsd,
 }: {
   card: IDemoDraw['card'];
   width?: `${number}%`;
   onPress?: () => void;
-  status?: string;
+  status?: 'IN_WALLET' | 'AWAITING_DELIVERY' | 'IN_BUYBACK_WINDOW';
+  rixPriceInUsd?: string | null;
 }) {
-  const [portraitScanUri, setPortraitScanUri] = useState<string>();
+  const [artworkWidth, setArtworkWidth] = useState(0);
+  const held = status === 'IN_WALLET';
+  const value = held ? rixPriceInUsd : card.buybackBaseValueInUsd;
+  const valuationLabel = status ? '参考估值' : '回购基准值';
   return (
     <YStack
       testID={`gacha-card-${card.tokenId}`}
@@ -34,19 +40,24 @@ export const CardTile = memo(function CardTile({
       bg="$bg"
       $theme-dark={{ bg: '$bgSubdued' }}
     >
-      <YStack width="100%" aspectRatio={1} bg="#151515" jc="center">
-        <Image
-          width="100%"
-          height={portraitScanUri === card.frontImageUrl ? '80%' : '100%'}
-          source={{ uri: card.frontImageUrl }}
-          contentFit="contain"
-          accessibilityLabel={card.name}
-          onLoad={({ source }) => {
-            // Square studio renders already include space around the card.
-            if (source.width > 0 && source.height > source.width)
-              setPortraitScanUri(card.frontImageUrl);
-          }}
-        />
+      <YStack
+        width="100%"
+        aspectRatio={1}
+        bg="$bgSubdued"
+        ai="center"
+        jc="center"
+        onLayout={({ nativeEvent }) =>
+          setArtworkWidth(nativeEvent.layout.width)
+        }
+      >
+        {artworkWidth > 0 ? (
+          <CroppedCardImage
+            uri={card.frontImageUrl}
+            maxWidth={artworkWidth * 0.8}
+            maxHeight={artworkWidth * 0.8}
+            accessibilityLabel={card.name}
+          />
+        ) : null}
       </YStack>
       <YStack flex={1} jc="space-between" p="$3" gap="$2">
         <SizableText size="$bodyMdMedium" numberOfLines={1}>
@@ -54,29 +65,38 @@ export const CardTile = memo(function CardTile({
         </SizableText>
         <YStack>
           <XStack height="$4" ai="center" jc="space-between" columnGap="$1">
-            {card.buybackBaseValueInUsd ? (
+            {status || value ? (
               <SizableText
                 size="$bodyXs"
                 color="$textSubdued"
                 numberOfLines={1}
                 flexShrink={1}
               >
-                回购基准值
+                {value ? valuationLabel : '暂无估值'}
               </SizableText>
             ) : null}
-            {status ? (
+            {status && !held ? (
               <SizableText
                 size="$bodyXs"
                 color="$textSubdued"
                 numberOfLines={1}
                 flexShrink={1}
               >
-                {status}
+                {status === 'IN_BUYBACK_WINDOW' ? '回购期内' : '等待转入钱包'}
               </SizableText>
             ) : null}
           </XStack>
           <YStack height="$6" jc="center">
-            {card.buybackBaseValueInUsd ? (
+            {held && value ? (
+              <SizableText
+                size="$headingMd"
+                numberOfLines={1}
+                fontVariant={['tabular-nums']}
+              >
+                ${formatUsdCents(value)}
+              </SizableText>
+            ) : null}
+            {!held && card.buybackBaseValueInUsd ? (
               <UsdtAmount
                 size="$headingMd"
                 numberOfLines={1}

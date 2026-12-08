@@ -1,16 +1,11 @@
 import { Fragment, memo, useEffect, useState } from 'react';
 import type { Ref } from 'react';
 
-import {
-  Button,
-  Divider,
-  SizableText,
-  XStack,
-  YStack,
-} from '@onekeyhq/components';
+import { Divider, SizableText, XStack, YStack } from '@onekeyhq/components';
 import type { IGachaDemoPack } from '@onekeyhq/shared/src/routes';
 
 import { loadPackMetrics } from './catalog';
+import { GachaLoadError } from './GachaLoadError';
 import { GachaTab } from './GachaTab';
 import { PackRules } from './PackRules';
 import { PrizePreview, TierSelector } from './PrizePreview';
@@ -90,18 +85,15 @@ export const PackSummary = memo(function PackSummary({
         ))}
       </XStack>
       {metrics === null ? (
-        <Button
+        <GachaLoadError
+          title="卡包属性加载失败"
           testID="gacha-retry-metrics"
-          size="small"
-          variant="tertiary"
-          alignSelf="center"
-          onPress={() => {
+          compact
+          onRetry={() => {
             updateView(slug, { metrics: undefined });
             setAttempt((value) => value + 1);
           }}
-        >
-          重新加载属性
-        </Button>
+        />
       ) : null}
     </YStack>
   );
@@ -161,7 +153,7 @@ export const PackOverview = memo(function PackOverview({
     <YStack display={visible ? 'flex' : 'none'} px="$5" pb="$6">
       {visible && section === 'pool' && metrics?.tiers.length === 0 ? (
         <SizableText size="$bodySm" color="$textSubdued" mb="$4">
-          本包暂无分档数据。
+          本包暂无卡片等级数据。
         </SizableText>
       ) : null}
       {metrics !== undefined ? (

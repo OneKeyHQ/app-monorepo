@@ -28,10 +28,12 @@ import { CroppedCardImage } from './CroppedCardImage';
 import type { SharedValue } from 'react-native-reanimated';
 
 const cardPerspective = 1200;
+const fullscreenCardScale = 0.85;
 const faceLayoutStyle = {
   alignItems: 'center',
   justifyContent: 'center',
 } as const;
+const styles = StyleSheet.create({ flipControls: { height: 44 } });
 const flexOneStyle = { flex: 1 } as const;
 
 const CardFace = memo(function CardFace({
@@ -78,6 +80,10 @@ const CardFace = memo(function CardFace({
   );
 });
 
+export function getInlineArtworkHeight(width: number, height: number) {
+  return Math.min(height * 0.5, width * 1.2, 480);
+}
+
 export function CardDetailArtwork({
   front,
   back,
@@ -95,16 +101,20 @@ export function CardDetailArtwork({
   const angle = useSharedValue(0);
   const origin = useSharedValue(0);
   const reduced = useReducedMotion();
-  const inlineHeight = Math.min(height * 0.5, width * 1.2, 480);
+  const inlineHeight = getInlineArtworkHeight(width, height);
   const stageHeight = large
     ? Math.max(1, height - insets.top - insets.bottom - 48)
     : inlineHeight;
-  const photoWidth = large
+  const availableWidth = large
     ? Math.min(width - insets.left - insets.right - 32, 640)
     : Math.min(stageWidth ?? width, width, 640);
+  const imageScale = large ? fullscreenCardScale : 1;
+  const photoWidth = availableWidth * imageScale;
   // At a quarter turn the nearest edge can be half a card width closer to the camera.
   const photoHeight = Math.floor(
-    (stageHeight - 2) * (1 - photoWidth / (2 * cardPerspective)),
+    (stageHeight - 2) *
+      (1 - availableWidth / (2 * cardPerspective)) *
+      imageScale,
   );
 
   const pan = useMemo(
@@ -154,7 +164,8 @@ export function CardDetailArtwork({
           <Stack
             collapsable={false}
             height={stageHeight}
-            width={photoWidth}
+            width={availableWidth}
+            opacity={large || stageWidth ? 1 : 0}
             alignSelf="center"
             accessible
             accessibilityRole="image"
@@ -194,40 +205,44 @@ export function CardDetailArtwork({
           onPress={handleToggleLarge}
         />
       </View>
-      {canFlip ? (
-        <XStack
-          alignSelf="center"
-          ai="center"
-          jc="center"
-          minWidth={44}
-          height={44}
-          gap="$1"
-          accessible
-          accessibilityRole="button"
-          accessibilityLabel={showingBack ? '翻回正面' : '翻看卡背'}
-          onPress={() => {
-            const nextBack = !showingBack;
-            const faceAngle = nextBack ? 180 : 0;
-            const fullTurns = Math.round((angle.value - faceAngle) / 360);
-            angle.value = withTiming(fullTurns * 360 + faceAngle, {
-              duration: reduced ? 0 : 240,
-            });
-            setShowingBack(nextBack);
-          }}
-        >
-          <Stack
-            width={9}
-            height={3}
-            borderRadius="$full"
-            bg={showingBack ? '$borderStrong' : '$text'}
-          />
-          <Stack
-            width={9}
-            height={3}
-            borderRadius="$full"
-            bg={showingBack ? '$text' : '$borderStrong'}
-          />
-        </XStack>
+      {back ? (
+        <View testID="gacha-card-flip-controls" style={styles.flipControls}>
+          {canFlip ? (
+            <XStack
+              alignSelf="center"
+              ai="center"
+              jc="center"
+              minWidth={44}
+              height={44}
+              gap="$1"
+              accessible
+              accessibilityRole="button"
+              accessibilityLabel={showingBack ? '翻回正面' : '翻看卡背'}
+              onPress={() => {
+                const nextBack = !showingBack;
+                const faceAngle = nextBack ? 180 : 0;
+                const fullTurns = Math.round((angle.value - faceAngle) / 360);
+                angle.value = withTiming(fullTurns * 360 + faceAngle, {
+                  duration: reduced ? 0 : 240,
+                });
+                setShowingBack(nextBack);
+              }}
+            >
+              <Stack
+                width={9}
+                height={3}
+                borderRadius="$full"
+                bg={showingBack ? '$borderStrong' : '$text'}
+              />
+              <Stack
+                width={9}
+                height={3}
+                borderRadius="$full"
+                bg={showingBack ? '$text' : '$borderStrong'}
+              />
+            </XStack>
+          ) : null}
+        </View>
       ) : null}
     </YStack>
   );
@@ -237,7 +252,7 @@ export function CardDetailArtwork({
   return (
     <YStack gap="$1">
       <Stack height={inlineHeight} />
-      {canFlip ? <Stack height={44} /> : null}
+      {back ? <View style={styles.flipControls} /> : null}
       <Modal
         testID="gacha-card-fullscreen"
         visible

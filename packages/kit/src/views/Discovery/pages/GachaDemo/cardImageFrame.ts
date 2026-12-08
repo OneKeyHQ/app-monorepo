@@ -7,7 +7,7 @@ const renderFrames = {
   raw: { x: 500, y: 345, width: 1000, height: 1400, radius: 26 },
 };
 const renderPath =
-  /\/(graded|raw)-cards-renders\/[^/?#]+\/nft_image(?:_back)?(?:_(?:silver|golden))?\.jpg(?:[?#]|$)/;
+  /\/(graded|raw)-cards-renders\/[^/?#]+\/nft_image(?:_back)?(?:_(?:silver|golden|diamond))?\.jpg(?:[?#]|$)/;
 
 export function getCardImageFrame(
   uri: string | null | undefined,

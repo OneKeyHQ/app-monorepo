@@ -1,14 +1,12 @@
 import { useCallback, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 
-import { Dimensions } from 'react-native';
+import { Dimensions, useWindowDimensions } from 'react-native';
 
 import {
-  Button,
   Dialog,
   Icon,
   SizableText,
-  Spinner,
   XStack,
   YStack,
   useClipboard,
@@ -16,8 +14,10 @@ import {
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 
-import { CardDetailArtwork } from './CardDetailArtwork';
-import { formatUsdCents, loadCardDetails } from './catalog';
+import { CardDetailArtwork, getInlineArtworkHeight } from './CardDetailArtwork';
+import { formatUsdCents, loadCardDetails, peekCardDetails } from './catalog';
+import { GachaLoadError } from './GachaLoadError';
+import { PackSkeleton } from './PackSkeleton';
 import { networks, useRenaissNetwork } from './renaissNetwork';
 import { TierBadge } from './TierBadge';
 import { UsdtAmount } from './UsdtAmount';
@@ -36,6 +36,20 @@ const attributeLabels: Partial<Record<string, string>> = {
   Language: '语言',
 };
 
+function CardDetailsLoading() {
+  const { width, height } = useWindowDimensions();
+  return (
+    <YStack gap="$5" accessibilityState={{ busy: true }}>
+      <PackSkeleton
+        width="100%"
+        height={getInlineArtworkHeight(width, height)}
+      />
+      <PackSkeleton width="85%" height="$6" />
+      <PackSkeleton width="$24" height="$5" />
+    </YStack>
+  );
+}
+
 function CardDetails({ card }: { card: IDemoDraw['card'] }) {
   const network = useRenaissNetwork();
   const valueColor = useThemeVariant() === 'light' ? '#141414' : '$text';
@@ -45,7 +59,12 @@ function CardDetails({ card }: { card: IDemoDraw['card'] }) {
     (signal: AbortSignal) => loadCardDetails(card.tokenId, signal, network),
     [card.tokenId, network],
   );
-  const { data: details, failed, retry } = useLoadable(load);
+  const cached = useMemo(
+    () => peekCardDetails(card.tokenId, network),
+    [card.tokenId, network],
+  );
+  const { data, failed, retry } = useLoadable(load);
+  const details = data ?? cached;
 
   const front = details?.frontImageUrl ?? card.frontImageUrl;
   const rows = useMemo(
@@ -60,6 +79,8 @@ function CardDetails({ card }: { card: IDemoDraw['card'] }) {
     ],
     [details?.attributes, network, card.tokenId],
   );
+  if (!details && !failed) return <CardDetailsLoading />;
+
   return (
     <YStack gap="$5">
       <CardDetailArtwork front={front} back={details?.backImageUrl} />
@@ -142,15 +163,13 @@ function CardDetails({ card }: { card: IDemoDraw['card'] }) {
             ))
           : null}
       </YStack>
-      {!details && !failed ? <Spinner /> : null}
       {failed ? (
-        <Button
+        <GachaLoadError
+          title="卡片资料加载失败"
           testID="gacha-retry-card-details"
-          variant="tertiary"
-          onPress={retry}
-        >
-          重新加载卡片资料
-        </Button>
+          compact
+          onRetry={retry}
+        />
       ) : null}
     </YStack>
   );
@@ -172,6 +191,7 @@ export function showCardDetails(
     testID: 'gacha-card-details',
     title: '卡片详情',
     showExitButton: true,
+    exitButtonIcon: 'CrossedLargeOutline',
     showFooter: Boolean(action),
     showConfirmButton: false,
     showCancelButton: false,

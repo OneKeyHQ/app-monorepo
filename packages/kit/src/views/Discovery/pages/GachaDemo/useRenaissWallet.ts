@@ -39,25 +39,40 @@ async function readUsdtAmount(
 ) {
   const { chainId, usdt } = networks[network];
   const abi = await getUsdtAbi();
-  const [raw] = await backgroundApiProxy.serviceDApp.proxyRPCCall<unknown>({
-    networkId: `evm--${chainId}`,
-    origin: 'onekey://renaiss',
-    request: {
-      id: 1,
-      jsonrpc: '2.0',
-      method: 'eth_call',
-      params: [
-        {
-          to: usdt,
-          data: abi.encodeFunctionData(
-            method,
-            method === 'balanceOf' ? [owner] : [owner, permit2],
-          ),
-        },
-        'latest',
-      ],
+  const [response] = await backgroundApiProxy.serviceDApp.proxyRPCCall<unknown>(
+    {
+      networkId: `evm--${chainId}`,
+      origin: 'onekey://renaiss',
+      // Preset networks return the JSON-RPC envelope intact across the native bridge.
+      skipParseResponse: true,
+      request: {
+        id: 1,
+        jsonrpc: '2.0',
+        method: 'eth_call',
+        params: [
+          {
+            to: usdt,
+            data: abi.encodeFunctionData(
+              method,
+              method === 'balanceOf' ? [owner] : [owner, permit2],
+            ),
+          },
+          'latest',
+        ],
+      },
     },
-  });
+  );
+  const raw =
+    response &&
+    typeof response === 'object' &&
+    'jsonrpc' in response &&
+    response.jsonrpc === '2.0' &&
+    'id' in response &&
+    response.id === 1 &&
+    !('error' in response) &&
+    'result' in response
+      ? response.result
+      : response;
   if (typeof raw !== 'string' || !/^0x[\da-f]{64}$/i.test(raw))
     throw new OneKeyLocalError(
       method === 'balanceOf' ? '无法读取 USDT 余额' : '无法读取 USDT 授权额度',
@@ -66,7 +81,7 @@ async function readUsdtAmount(
 }
 
 export function useRenaissUsdtBalance(network: IRenaissNetwork, owner: string) {
-  const { result, run, isLoading } = usePromiseResult(
+  const { result, run } = usePromiseResult(
     async () => {
       if (!owner) return undefined;
       const raw = await readUsdtAmount(network, owner, 'balanceOf');
@@ -74,7 +89,6 @@ export function useRenaissUsdtBalance(network: IRenaissNetwork, owner: string) {
     },
     [network, owner],
     {
-      watchLoading: true,
       revalidateOnFocus: true,
       revalidateOnReconnect: true,
       undefinedResultIfError: true,
@@ -82,7 +96,7 @@ export function useRenaissUsdtBalance(network: IRenaissNetwork, owner: string) {
   );
   return {
     balance:
-      !isLoading && result?.owner === owner && result.network === network
+      result?.owner === owner && result.network === network
         ? result.balance
         : undefined,
     refresh: run,

@@ -2,7 +2,6 @@ import { memo, useCallback, useImperativeHandle } from 'react';
 import type { Ref } from 'react';
 
 import {
-  Button,
   Empty,
   SizableText,
   Spinner,
@@ -13,6 +12,7 @@ import {
 
 import { formatUsdCents, loadPullHistory } from './catalog';
 import { CroppedCardImage } from './CroppedCardImage';
+import { GachaLoadError } from './GachaLoadError';
 import { PackSkeleton } from './PackSkeleton';
 import { useRenaissNetwork } from './renaissNetwork';
 import { UsdtAmount } from './UsdtAmount';
@@ -112,15 +112,12 @@ export const PullHistory = memo(function PullHistory({
         </XStack>
       ))}
       {failed ? (
-        <Button
+        <GachaLoadError
+          title={pulls.length ? '更多开包记录加载失败' : '开包记录加载失败'}
           testID="gacha-retry-history"
-          alignSelf="flex-start"
-          size="small"
-          variant="tertiary"
-          onPress={retry}
-        >
-          重新加载记录
-        </Button>
+          compact={pulls.length > 0}
+          onRetry={retry}
+        />
       ) : null}
       {!failed && loading ? <Spinner /> : null}
     </YStack>

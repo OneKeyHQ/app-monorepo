@@ -23,6 +23,7 @@ import type { IDiscoveryModalParamList } from '@onekeyhq/shared/src/routes';
 import { MAX_GACHA_PACK_QUANTITY } from '@onekeyhq/shared/src/routes/discovery';
 
 import { listPacks } from './catalog';
+import { GachaLoadError } from './GachaLoadError';
 import { OpenPackButton } from './OpenPackButton';
 import { preloadPackCovers } from './PackArtwork';
 import { PackControls, PackOverview, PackSummary } from './PackOverview';
@@ -305,13 +306,12 @@ function GachaShelfPage({ navigation, route }: IProps) {
           >
             <YStack onLayout={handleSummaryLayout}>
               {failed ? (
-                <Button
+                <GachaLoadError
+                  title="卡包加载失败"
                   testID="gacha-retry-list"
-                  alignSelf="center"
-                  onPress={retryPacks}
-                >
-                  重新加载卡包
-                </Button>
+                  compact={Boolean(packs?.length)}
+                  onRetry={retryPacks}
+                />
               ) : null}
               {!failed && !packs ? <Spinner /> : null}
               {packs?.length === 0 ? (
@@ -404,6 +404,7 @@ function GachaShelfPage({ navigation, route }: IProps) {
             <OpenPackButton
               totalPrice={totalPrice}
               quantity={quantity}
+              authorizing={opening.authorizing}
               busy={opening.busy}
               onOpen={startOpening}
             />

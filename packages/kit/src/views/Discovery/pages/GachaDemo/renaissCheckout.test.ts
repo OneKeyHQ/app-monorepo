@@ -138,9 +138,14 @@ it.each([
       approve: jest.fn().mockResolvedValue(approved),
       sign: jest.fn().mockRejectedValue(rejected),
     };
+    const onPhaseChange = jest.fn();
     try {
-      await expect(checkout(wallet, pack).pull(quantity)).rejects.toBe(
-        rejected,
+      await expect(
+        checkout(wallet, pack).pull(quantity, onPhaseChange),
+      ).rejects.toBe(rejected);
+      expect(onPhaseChange.mock.calls).toEqual([['authorizing']]);
+      expect(onPhaseChange.mock.invocationCallOrder[0]).toBeLessThan(
+        wallet.approve.mock.invocationCallOrder[0],
       );
       expect(wallet.approve).toHaveBeenCalledWith(cost);
       expect(wallet.sign).toHaveBeenCalledTimes(1);
@@ -188,7 +193,9 @@ it('resumes an accepted purchase before requesting an approval or a fresh signat
     check: jest.fn(),
   };
   try {
-    const result = await checkout(wallet, pack).pull(1);
+    const onPhaseChange = jest.fn();
+    const result = await checkout(wallet, pack).pull(1, onPhaseChange);
+    expect(onPhaseChange.mock.calls).toEqual([['processing']]);
     expect(result.cards[0].buybackBaseValueInUsd).toBe('120');
     expect(post.mock.calls[0][2]?.params).toMatchObject({ quantity: 1 });
     get.mockResolvedValueOnce({

@@ -2,7 +2,6 @@ import { memo, useCallback, useImperativeHandle } from 'react';
 import type { Ref } from 'react';
 
 import {
-  Button,
   Image,
   ScrollView,
   SizableText,
@@ -13,6 +12,7 @@ import {
 
 import { CardTile } from './CardTile';
 import { formatUsdCents, loadContents } from './catalog';
+import { GachaLoadError } from './GachaLoadError';
 import { useRenaissNetwork } from './renaissNetwork';
 import { TierBadge } from './TierBadge';
 import { usePagedItems } from './usePagedItems';
@@ -82,9 +82,12 @@ export const PrizePreview = memo(function PrizePreview({
       </XStack>
       {loading ? <Spinner /> : null}
       {failed ? (
-        <Button testID="gacha-retry-preview" variant="tertiary" onPress={retry}>
-          重新加载预览
-        </Button>
+        <GachaLoadError
+          title={cards.length ? '更多卡片加载失败' : '卡池加载失败'}
+          testID="gacha-retry-preview"
+          compact={cards.length > 0}
+          onRetry={retry}
+        />
       ) : null}
       {!loading && !failed && !cards.length ? (
         <SizableText size="$bodyMd" color="$textSubdued">
@@ -105,7 +108,7 @@ export const TierSelector = memo(function TierSelector({
   onSelect: (name: string) => void;
 }) {
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} mb="$2">
       <XStack px="$5" gap="$1.5" accessibilityRole="tablist">
         {tiers.map(({ name, priceRangeInUsd, chance }) => {
           const focused = name === active;

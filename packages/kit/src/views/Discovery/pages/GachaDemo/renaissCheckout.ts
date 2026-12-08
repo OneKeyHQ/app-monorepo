@@ -287,12 +287,17 @@ function orderTracker(wallet: IWallet) {
   return { findPending, track };
 }
 
+export type IRenaissPullPhase = 'authorizing' | 'processing';
+
 export function checkout(wallet: IWallet, pack: IGachaDemoPack) {
   const { owner, network, check } = wallet;
   const base = proxyUrl(network);
   const tracker = orderTracker(wallet);
   return {
-    async pull(quantity: number) {
+    async pull(
+      quantity: number,
+      onPhaseChange?: (phase: IRenaissPullPhase) => void,
+    ) {
       if (!pack.id) throw new OneKeyLocalError('请刷新卡包');
       const order = await tracker.track(
         'pull',
@@ -314,6 +319,7 @@ export function checkout(wallet: IWallet, pack: IGachaDemoPack) {
             );
           const quote = await prepare();
           check();
+          onPhaseChange?.('authorizing');
           const approved = await wallet.approve(quote.approval.requiredAmount);
           check();
           const refresh =
@@ -329,7 +335,7 @@ export function checkout(wallet: IWallet, pack: IGachaDemoPack) {
             permitSignature: await wallet.sign(final.permit2TypedData),
           };
         },
-        { quantity },
+        { quantity, onProcessing: () => onPhaseChange?.('processing') },
       );
       const result = pullResultSchema.parse(order.data);
       if (result.packId !== pack.id)

@@ -8,7 +8,7 @@ const evm = { id: 'evm-account', impl: 'evm', address: `0x${'1'.repeat(40)}` };
 const aggregate = { id: 'all', impl: 'all', address: 'AllNetworkMockAddress' };
 let mockHome = { ready: true, account: evm, indexedAccount: { id: 'index-a' } };
 const mockResolve = jest.fn(async (_query: unknown) => evm);
-const mockRpc = jest.fn<Promise<string[]>, [unknown]>();
+const mockRpc = jest.fn<Promise<unknown[]>, [unknown]>();
 const mockTxConfirm = jest.fn();
 const mockMessageConfirm = jest.fn();
 jest.mock('./renaissNetwork', () => ({
@@ -131,7 +131,7 @@ it('uses wallet confirmation for Permit2 and requests a separate approval only f
   );
 });
 
-it('reads the selected network’s USDT balance and clears the previous address before a new balance arrives', async () => {
+it('keeps the current USDT balance during refresh and hides it when the wallet scope changes', async () => {
   const raw = (n: bigint) => [`0x${n.toString(16).padStart(64, '0')}`];
   mockRpc.mockResolvedValueOnce(raw(125n * 10n ** 17n));
   const { result, rerender } = renderHook(
@@ -164,8 +164,8 @@ it('reads the selected network’s USDT balance and clears the previous address 
   act(() => {
     void result.current.refresh();
   });
-  await waitFor(() => expect(result.current.balance).toBeUndefined());
   await waitFor(() => expect(resolveRefresh).toBeDefined());
+  expect(result.current.balance).toBe('12.5');
   await act(async () => resolveRefresh(raw(0n)));
   await waitFor(() => expect(result.current.balance).toBe('0'));
 
@@ -189,5 +189,38 @@ it('reads the selected network’s USDT balance and clears the previous address 
     }),
   );
   rerender({ network: 'mainnet', owner: '' });
+  expect(result.current.balance).toBeUndefined();
+});
+
+it('reads mainnet USDT with the home testnet EVM address across the native bridge', async () => {
+  const home = { ...evm, addressDetail: { networkId: 'evm--97' } };
+  mockHome = { ready: true, account: home, indexedAccount: { id: 'index-a' } };
+  mockNetwork = 'mainnet';
+  const balance = `0x${(25n * 10n ** 18n).toString(16).padStart(64, '0')}`;
+  mockRpc.mockResolvedValueOnce([{ jsonrpc: '2.0', id: 1, result: balance }]);
+  const { result } = renderHook(() => {
+    const wallet = useRenaissWallet();
+    return useRenaissUsdtBalance(wallet.network, wallet.owner);
+  });
+  await waitFor(() => expect(result.current.balance).toBe('25'));
+  expect(mockRpc).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      networkId: 'evm--56',
+      skipParseResponse: true,
+      request: expect.objectContaining({
+        params: [
+          {
+            to: '0x55d398326f99059ff775485246999027b3197955',
+            data: `0x70a08231${evm.address.slice(2).padStart(64, '0')}`,
+          },
+          'latest',
+        ],
+      }),
+    }),
+  );
+  mockRpc.mockResolvedValueOnce([
+    { jsonrpc: '2.0', id: 1, error: { code: -32_000 } },
+  ]);
+  await act(() => result.current.refresh());
   expect(result.current.balance).toBeUndefined();
 });

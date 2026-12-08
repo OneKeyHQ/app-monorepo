@@ -166,14 +166,14 @@ export const PackRules = memo(function PackRules({
         {metrics?.tiers.length ? (
           <RuleItem
             value="odds"
-            question="哪里能看卡池？每档的百分比是什么意思？"
+            question="哪里能看卡池？每个等级的百分比是什么意思？"
           >
             <SizableText size="$bodyMd" color="$textSubdued">
-              在「卡池一览」选择一个档位，就能查看该档的卡片。百分比表示这一档在整组卡片中的占比。随着卡片被抽走，剩余卡片的占比可能不同。
+              在「卡池一览」选择卡片等级，就能查看该等级的卡片。百分比表示该等级的卡片占卡池总数的比例。随着卡片被抽走，剩余卡片的占比可能不同。
             </SizableText>
             <SizableText size="$bodyMd" color="$textSubdued">
-              占比四舍五入到整数，所以各档相加可能略高于或低于 100%。小于 1%
-              的档位会单独标出。
+              占比四舍五入到整数，所以各等级的占比之和可能略高于或低于
+              100%。占比小于 1% 的等级会单独标出。
             </SizableText>
           </RuleItem>
         ) : null}

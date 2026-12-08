@@ -10,6 +10,7 @@ const packArt: Partial<Record<string, number>> = {
   'pandora-28': require('./artwork/bronze.png'),
   'pandora-48': require('./artwork/silver.png'),
   'pandora-88': require('./artwork/gold.png'),
+  'pandora-88-plus': require('./artwork/pandora-88-plus.png'),
   'pandora-248': require('./artwork/violet.png'),
   'entei-pack': require('./artwork/ruby.png'),
   'soar-pack': require('./artwork/cobalt.png'),

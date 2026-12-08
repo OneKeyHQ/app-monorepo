@@ -97,7 +97,7 @@ export function PackOpeningModal({
   }>();
   const { width, height } = sceneSize ?? window;
   const [failedIndex, setFailedIndex] = useState<number>();
-  const { top } = useSafeAreaInsets();
+  const { bottom } = useSafeAreaInsets();
   const light = useThemeVariant() === 'light';
   const hasResult = Boolean(result) && showResult;
   const focused = useIsFocused();
@@ -383,7 +383,6 @@ export function PackOpeningModal({
           ) : null}
           {card ? (
             <PackResultOverlay
-              pack={pack}
               card={card}
               saleAmount={saleAmount}
               hasResult={hasResult}
@@ -399,7 +398,11 @@ export function PackOpeningModal({
             />
           ) : null}
           {!hasResult ? (
-            <Stack position="absolute" top={top + 8} right="$4">
+            <Stack
+              position="absolute"
+              alignSelf="center"
+              bottom={Math.max(bottom + 16, height * 0.095)}
+            >
               <Button
                 testID="gacha-skip-reveal"
                 accessibilityLabel="跳过动画，查看卡片"
