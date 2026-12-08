@@ -11,6 +11,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { useSafeAreaFrame, useSafeAreaInsets } from '../../hooks/useLayout';
 import { OVERLAY_SHEET_MAX_WIDTH } from '../../hooks/useOverlayWidthClass';
 import { useTheme } from '../../hooks/useStyle';
+import { useIPadModalPageWidth } from '../../layouts/Page/iPadModalPageContext';
 import { ScrollView } from '../../layouts/ScrollView';
 import { ThemeableStack } from '../../primitives';
 import { HostedOverlayView as OverlayView } from '../../shared/HostedOverlayView';
@@ -137,6 +138,15 @@ export function OverlayDialogPresentation({
   const theme = useTheme();
   const hostDocument = useHostDocument();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const modalPageWidth = useIPadModalPageWidth();
+  // A page-scoped card starts at the iPad modal's origin, not the window's.
+  const centerContentSize = useMemo(
+    () =>
+      page && !isSheet && modalPageWidth && modalPageWidth < windowWidth
+        ? { width: modalPageWidth, height: windowHeight }
+        : undefined,
+    [isSheet, modalPageWidth, page, windowHeight, windowWidth],
+  );
   const { width: contentWidth } = useSafeAreaFrame();
   const { bottom: safeAreaBottom } = useSafeAreaInsets();
   // iOS lays sheet content out at the width UIKit gives the sheet (the
@@ -253,6 +263,7 @@ export function OverlayDialogPresentation({
       hostKey={page?.hostKey}
       ownerKey={page?.ownerKey}
       presentation={isSheet ? 'sheet' : 'center'}
+      contentSize={centerContentSize}
       sheet={isSheet ? sheet : undefined}
       backdrop={backdrop}
       dismissOnBackPress={platformEnv.isNative ? dismissOnBackPress : false}
@@ -292,7 +303,9 @@ export function OverlayDialogPresentation({
           mt="auto"
           mb="auto"
           width={MAX_CONTENT_WIDTH}
-          maxWidth={windowWidth - CENTER_SIDE_GUTTER * 2}
+          maxWidth={
+            (centerContentSize?.width ?? windowWidth) - CENTER_SIDE_GUTTER * 2
+          }
           maxHeight="90%"
           bg={bg ?? '$bg'}
           borderRadius="$4"
