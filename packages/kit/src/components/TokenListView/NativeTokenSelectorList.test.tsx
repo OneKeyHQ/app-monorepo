@@ -1655,6 +1655,62 @@ it('invalidates selector rows for owner, presentation, and processing changes', 
   }
 });
 
+it('lays the processing spinner beside the balance instead of stacking it (OK-68429)', () => {
+  const fiat = {
+    [ethToken.$key]: {
+      balanceParsed: '1',
+      fiatValue: '1',
+      currency: 'usd',
+    } as ITokenFiat,
+  };
+  const props = {
+    rows: [ethToken, arbToken],
+    networkId: 'evm--1',
+    crossNetworkGroupingActive: false,
+    zeroFillMissingFiat: true,
+    showProcessingState: true,
+    isTokenSelector: true,
+    isSearching: false,
+    currentNetworkName: 'Ethereum',
+    empty: <div />,
+    tokenListMap: fiat,
+  };
+  mockProcessingTokenState = { isProcessing: true, token: ethToken };
+  try {
+    const { rerender } = render(<NativeTokenSelectorList {...props} />);
+    validateInstalledSnapshot(mockSnapshot!);
+    const processing = mockSnapshot?.rows.find(
+      (row) => row.key === ethToken.$key,
+    );
+    expect(processing?.type).toBe('identity');
+    if (processing?.type === 'identity') {
+      expect(processing.trailing?.map((item) => item.kind)).toEqual([
+        'valuePair',
+        'spinner',
+      ]);
+      // The two-line balance already fills the row, so a stacked spinner
+      // lands on the fiat line.
+      expect(processing.style?.trailingDirection).toBe('horizontal');
+    }
+    const other = mockSnapshot?.rows.find((row) => row.key === arbToken.$key);
+    expect(other?.type).toBe('identity');
+    if (other?.type === 'identity') {
+      expect(other.style?.trailingDirection).toBeUndefined();
+    }
+
+    mockProcessingTokenState = { isProcessing: false, token: null };
+    rerender(<NativeTokenSelectorList {...props} />);
+    const idle = mockSnapshot?.rows.find((row) => row.key === ethToken.$key);
+    expect(idle?.type).toBe('identity');
+    if (idle?.type === 'identity') {
+      expect(idle.trailing?.map((item) => item.kind)).toEqual(['valuePair']);
+      expect(idle.style?.trailingDirection).toBeUndefined();
+    }
+  } finally {
+    mockProcessingTokenState = { isProcessing: false, token: null };
+  }
+});
+
 it('fills a first-mount Home row from its cell before the mirror reports', () => {
   // The mirrors publish cell values from a layout effect, so the snapshot
   // built in the same render as a row's first mount used to carry no fiat
