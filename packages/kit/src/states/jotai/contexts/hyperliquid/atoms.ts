@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useSyncExternalStore } from 'react';
 
 import { BigNumber } from 'bignumber.js';
 import { selectAtom } from 'jotai/utils';
@@ -88,6 +88,22 @@ export const { atom: perpsAllAssetCtxsAtom, use: usePerpsAllAssetCtxsAtom } =
   contextAtom<IPerpsAllAssetCtxsAtomValue>({
     assetCtxsByDex: [],
   });
+
+// Retained pager pages can read a fresh snapshot for a swipe without
+// subscribing every category to every quote update.
+export function useSimpleMarketAssetCtxs(active: boolean) {
+  const { store } = useHyperliquidContextData();
+  const subscribe = useCallback(
+    (notify: () => void) =>
+      active && store ? store.sub(perpsAllAssetCtxsAtom(), notify) : () => {},
+    [active, store],
+  );
+  const getSnapshot = useCallback(
+    () => store?.get(perpsAllAssetCtxsAtom()).assetCtxsByDex,
+    [store],
+  );
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
 
 export const { use: usePerpSelectorRankingAtom } = contextAtom<
   HL.IPerpsAssetCtx[][]

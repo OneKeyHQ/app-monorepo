@@ -74,6 +74,41 @@ it('shares in-flight spot metadata requests and allows a fresh request after set
   expect(request).toHaveBeenCalledTimes(3);
 });
 
+it('shares order leverage reads per account and contract and bounds display traffic across accounts', async () => {
+  jest.useFakeTimers();
+  try {
+    const service = new ServiceHyperliquid({
+      backgroundApi: { simpleDb: { perp: { getPerpData: async () => ({}) } } },
+    });
+    const request = jest
+      .spyOn(service, 'getActiveAssetDataByCoin')
+      .mockImplementation(async ({ user, coin }) => ({
+        user,
+        coin,
+        leverage: { type: 'cross', value: 12 },
+        maxTradeSzs: ['0', '0'],
+        availableToTrade: ['0', '0'],
+        markPx: '1',
+      }));
+    const lookup = (coin: string, user: `0x${string}` = '0xabc') =>
+      service.getOrderDisplayLeverage({ user, coin });
+    expect(await Promise.all([lookup('ETH'), lookup('ETH', '0xABC')])).toEqual([
+      12, 12,
+    ]);
+    expect(request).toHaveBeenCalledTimes(1);
+    await lookup('ETH', '0xdef');
+    for (const coin of ['BTC', 'SOL', 'HYPE', 'xyz:ETH']) await lookup(coin);
+    expect(await lookup('ETH')).toBe(12);
+    expect(await lookup('xyz:GOLD')).toBeNull();
+    expect(request).toHaveBeenCalledTimes(6);
+    await jest.advanceTimersByTimeAsync(60_001);
+    expect(await lookup('xyz:GOLD')).toBe(12);
+    expect(request).toHaveBeenCalledTimes(7);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
 // HWAVE context from OK-63600: mark 0.001 vs mid 0.001239.
 const spotCtx = {
   coin: '@241',

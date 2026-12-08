@@ -26,6 +26,7 @@ const mockGetEndpointInfo = jest.fn<
 >();
 const mockAppEventEmit = jest.fn();
 const mockConsoleLog = jest.fn();
+const mockCloudSyncPushLog = jest.fn();
 const mockOneKeyIdLogoutLog = jest.fn();
 const mockOneKeyIdRemoteLogoutFlowLog = jest.fn();
 const mockNotificationStatusSet = jest.fn();
@@ -63,6 +64,9 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
     notification: {
       websocket: {
+        cloudSyncPush: (...args: unknown[]) => {
+          mockCloudSyncPushLog(...args);
+        },
         consoleLog: (...args: unknown[]) => {
           mockConsoleLog(...args);
         },
@@ -255,7 +259,88 @@ test('primeConfigChanged uses the standalone push batch timestamp guard', async 
     syncCredential: undefined,
     serverPwdHash: 'synthetic-current-space',
     deferPushBatchLastSyncTime: true,
+    onPushDisposition: expect.any(Function),
   });
+});
+
+test('cloud sync push diagnostics report sanitized receipt and skip without dispatch', async () => {
+  const fixture = createFixture();
+  const handler = await getSocketHandler<IPrimeConfigChangedInfo>(
+    EAppSocketEventNames.primeConfigChanged,
+  );
+  await handler({
+    msgId: 'unsafe@example.com',
+    nonce: 1,
+    pwdHash: '',
+    serverData: [],
+  });
+
+  expect(fixture.ackNotificationMessage).not.toHaveBeenCalled();
+  expect(fixture.saveServerSyncItemsToLocal).not.toHaveBeenCalled();
+  expect(mockCloudSyncPushLog.mock.calls).toEqual([
+    [
+      {
+        stage: 'received',
+        messageId: undefined,
+        environment: 'prod',
+        itemCount: 0,
+      },
+    ],
+    [
+      {
+        stage: 'processed',
+        messageId: undefined,
+        environment: 'prod',
+        result: 'missingKeyHash',
+      },
+    ],
+  ]);
+});
+
+test('cloud sync push diagnostics rate limit logs without dropping pushes', async () => {
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(100_000);
+  try {
+    const fixture = createFixture();
+    fixture.saveServerSyncItemsToLocal.mockImplementation(
+      async ({ onPushDisposition }) => {
+        onPushDisposition?.('hardwareKeyMismatch');
+      },
+    );
+    const handler = await getSocketHandler<IPrimeConfigChangedInfo>(
+      EAppSocketEventNames.primeConfigChanged,
+    );
+    const payload = {
+      msgId: 'synthetic-config-changed',
+      nonce: 1,
+      pwdHash: 'do-not-log',
+      serverData: [],
+    };
+    for (let i = 0; i < 12; i += 1) await handler(payload);
+    expect(fixture.ackNotificationMessage).toHaveBeenCalledTimes(12);
+    expect(fixture.saveServerSyncItemsToLocal).toHaveBeenCalledTimes(12);
+    expect(mockCloudSyncPushLog).toHaveBeenCalledTimes(30);
+    expect(mockCloudSyncPushLog).toHaveBeenCalledWith({
+      stage: 'processed',
+      messageId: payload.msgId,
+      environment: 'prod',
+      result: 'hardwareKeyMismatch',
+      qrDeletionCount: 0,
+    });
+    expect(JSON.stringify(mockCloudSyncPushLog.mock.calls)).not.toContain(
+      payload.pwdHash,
+    );
+    clock.mockReturnValue(160_000);
+    await handler(payload);
+    expect(mockCloudSyncPushLog).toHaveBeenCalledWith({
+      stage: 'received',
+      messageId: payload.msgId,
+      environment: 'prod',
+      itemCount: 0,
+      suppressedBatches: 2,
+    });
+  } finally {
+    clock.mockRestore();
+  }
 });
 
 describe('PushProviderWebSocket prime device logout', () => {

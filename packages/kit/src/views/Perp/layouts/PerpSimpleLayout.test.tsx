@@ -1,13 +1,16 @@
 /** @jest-environment jsdom */
 
-import type { ComponentProps, PropsWithChildren } from 'react';
+import { Children, useLayoutEffect } from 'react';
+import type { ComponentProps, PropsWithChildren, ReactNode, Ref } from 'react';
 
 import { act, fireEvent, render, within } from '@testing-library/react';
 
+import type { NativePerpsMarketList } from '@onekeyhq/kit/src/components/NativePerpsMarketList';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
-import type { SimpleMarketList } from '../components/Simple/SimpleMarketList';
+import type { LayoutChangeEvent } from 'react-native';
 
 const pushModal = jest.fn();
 const navigation = { pushModal, isFocused: () => true };
@@ -25,7 +28,15 @@ const usePromiseResult = jest.fn().mockReturnValue({ run: refresh });
 let online = false;
 let listedMarkets: string[] = [];
 let cachedMarkets: string[] = [];
+let quoteContexts: {
+  markPx: string;
+  prevDayPx: string;
+  dayNtlVlm: string;
+}[][] = [];
+
 const position = { position: { coin: 'ETH', leverage: { value: 7 } } };
+const activePositions = [position];
+const getOrderDisplayLeverage = jest.fn(async () => 12);
 const order = {
   oid: 1,
   coin: 'xyz:GOLD',
@@ -55,10 +66,12 @@ let finishedTwapOrders: {
 const showDepositWithdrawModal = jest.fn();
 const Box = ({
   children,
+  ref,
   disabled,
   onPress,
   testID,
 }: PropsWithChildren<{
+  ref?: Ref<HTMLDivElement>;
   disabled?: boolean;
   onPress?: () => void;
   testID?: string;
@@ -73,7 +86,9 @@ const Box = ({
       {children}
     </button>
   ) : (
-    <div data-testid={testID}>{children}</div>
+    <div ref={ref} data-testid={testID}>
+      {children}
+    </div>
   );
 const Empty = () => null;
 const mocks = {
@@ -106,7 +121,12 @@ const mocks = {
     Spinner: Empty,
     XStack: Box,
     YStack: Box,
-    useTheme: () => ({ bgAccent: { val: 'green' } }),
+    useTheme: () => ({
+      bgAccent: { val: 'green' },
+      bgSubdued: { val: '#fafafa' },
+      bgApp: { val: '#fff' },
+    }),
+    useScrollContentTabBarOffset: () => 0,
   },
   '@onekeyhq/kit/src/hooks/useAppNavigation': {
     __esModule: true,
@@ -130,6 +150,7 @@ const mocks = {
     default: {
       serviceHyperliquid: {
         getPortfolioHistory: async () => [],
+        getOrderDisplayLeverage,
         getTokenSearchAliases: async () => ({}),
         getTradingUniverse: async () => ({
           universesByDex: [
@@ -159,11 +180,11 @@ const mocks = {
     useHyperliquidActions: () => actions,
     useActiveTradeInstrumentAtom: () => [{ mode: 'perp', coin: 'BTC' }],
     usePerpsActivePositionAtom: () => [
-      { accountAddress: 'account-a', activePositions: [position] },
+      { accountAddress: 'account-a', activePositions },
     ],
   },
   '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms': {
-    useGetPerpsCtxByAssetId: () => () => null,
+    useSimpleMarketAssetCtxs: () => quoteContexts,
     usePerpsActiveOpenOrdersAtom: () => [
       { accountAddress: 'account-a', openOrders: ordinaryOrders },
     ],
@@ -175,12 +196,14 @@ const mocks = {
     ],
   },
   '@onekeyhq/kit-bg/src/states/jotai/atoms': {
+    usePerpTokenFavoritesPersistAtom: () => [{ favorites: [] }],
     useSettingsValuePersistAtom: () => [{ hideValue }],
     usePerpsActiveAccountAtom: () => [accountA],
     usePerpsAccountLoadingInfoAtom: () => [{ selectAccountLoading: false }],
     usePerpsComputedAccountValueAtom: () => [initialAccountValue],
     usePerpsAccountDisplaySnapshotAtom: () => [{ entries: {} }],
     getPerpsAccountDisplaySnapshotEntry: () => undefined,
+    EJotaiContextStoreNames: { marketWatchListV2: 'marketWatchListV2' },
     usePerpTokenSelectorTabsAtom: () => [[]],
   },
   '@onekeyhq/kit/src/states/jotai/contexts/accountSelector/atoms': {
@@ -221,30 +244,55 @@ const mocks = {
   '../components/Simple/SimpleMarketCategories': {
     SimpleMarketCategories: Empty,
   },
-  '../components/Simple/SimpleMarketList': {
-    SimpleMarketList: ({
-      overview,
-      categories,
-      selectedCategoryId,
-      emptyState,
-      renderMarket,
+  'react-native': {
+    ...jest.requireActual<typeof import('react-native')>('react-native'),
+    View: Box,
+  },
+  'react-native-pager-view': {
+    ScrollEdgeEffect: { Hard: 'hard' },
+    CollapsiblePagerView: ({
+      header,
+      children,
+      initialPage,
+    }: PropsWithChildren<{ header: ReactNode; initialPage: number }>) => (
+      <>
+        {header}
+        {Children.toArray(children)[initialPage]}
+      </>
+    ),
+  },
+  'react-native-reanimated': {
+    __esModule: true,
+    default: { createAnimatedComponent: (component: unknown) => component },
+    useSharedValue: (value: number) => ({ value }),
+    useEvent: () => undefined,
+  },
+  '@onekeyhq/kit/src/hooks/useThemeVariant': { useThemeVariant: () => 'light' },
+  '@onekeyhq/kit/src/components/NativePerpsMarketList': {
+    NativePerpsMarketList: ({
+      tokens,
+      listEmpty,
+      onOpen,
       onRefresh,
-    }: ComponentProps<typeof SimpleMarketList>) => {
-      const markets = categories.find(
-        ({ id }) => id === selectedCategoryId,
-      )?.markets;
-      return (
-        <>
-          {overview}
-          <Box testID="pull" onPress={onRefresh} />
-          {markets?.length
-            ? markets.map((market) => (
-                <div key={market.name}>{renderMarket(market, true)}</div>
-              ))
-            : emptyState}
-        </>
-      );
-    },
+    }: ComponentProps<typeof NativePerpsMarketList>) => (
+      <>
+        <Box testID="pull" onPress={onRefresh} />
+        {tokens.length
+          ? tokens.map((token) => (
+              <Box
+                key={token.name}
+                testID={token.testID}
+                onPress={() => onOpen(token.name)}
+              >
+                <span>{token.displayName}</span>
+                <span>{token.markPrice ?? '--'}</span>
+                <span>{token.volume24h ?? '--'}</span>
+                <span>{token.change24hPercent ?? '--'}</span>
+              </Box>
+            ))
+          : listEmpty}
+      </>
+    ),
   },
   '../components/Simple/SimpleNetworkAlert': { SimpleNetworkAlert: Empty },
   '../components/Simple/SimplePositionCard': {
@@ -264,6 +312,31 @@ Object.entries(mocks).forEach(([path, exports]) =>
 );
 const { default: PerpSimpleLayout } =
   jest.requireActual<typeof import('./PerpSimpleLayout')>('./PerpSimpleLayout');
+it('disables withdrawal for a watch-only account and enables it after switching back', () => {
+  const previousId = accountA.accountId;
+  const watchingId = 'watching--60--0x1111111111111111111111111111111111111111';
+  accountA.accountId = watchingId;
+  walletA.account.id = watchingId;
+  showDepositWithdrawModal.mockClear();
+  try {
+    const view = render(<PerpSimpleLayout />);
+    const withdraw = () => view.getByTestId('PerpSimpleLayout-2');
+    expect(withdraw()).toHaveProperty('disabled', true);
+    fireEvent.click(withdraw());
+    expect(showDepositWithdrawModal).not.toHaveBeenCalled();
+
+    accountA.accountId = previousId;
+    walletA.account.id = previousId;
+    view.rerender(<PerpSimpleLayout />);
+    expect(withdraw()).toHaveProperty('disabled', false);
+    fireEvent.click(withdraw());
+    expect(showDepositWithdrawModal).toHaveBeenCalledWith('withdraw');
+  } finally {
+    accountA.accountId = previousId;
+    walletA.account.id = previousId;
+  }
+});
+
 it('masks the account balance when privacy is enabled', () => {
   const view = render(<PerpSimpleLayout />);
   const balance = view.getByTestId('perps-simple-toggle-assets');
@@ -293,6 +366,156 @@ it('shows the matching position leverage on open orders for the same contract', 
     ).not.toContain('7x');
   } finally {
     ordinaryOrders = [order];
+  }
+});
+
+it('requests missing leverage only when an order on the selected tab is visible', async () => {
+  const actual = jest.requireActual<
+    typeof import('@onekeyhq/kit/src/hooks/usePromiseResult')
+  >('@onekeyhq/kit/src/hooks/usePromiseResult');
+  online = true;
+  usePromiseResult.mockImplementation(actual.usePromiseResult);
+  const previousObserver = globalThis.IntersectionObserver;
+  const show = new Map<Element, () => void>();
+  globalThis.IntersectionObserver = jest.fn(
+    (callback: IntersectionObserverCallback) => ({
+      observe: (target: Element) =>
+        show.set(target, () =>
+          callback(
+            [
+              {
+                target,
+                isIntersecting: true,
+                intersectionRatio: 1,
+              } as IntersectionObserverEntry,
+            ],
+            {} as IntersectionObserver,
+          ),
+        ),
+      disconnect: jest.fn(),
+    }),
+  ) as unknown as typeof IntersectionObserver;
+  ordinaryOrders = [order, { ...order, oid: 2, coin: 'BTC' }];
+  try {
+    const view = render(<PerpSimpleLayout />);
+    expect(show.size).toBe(0);
+    fireEvent.click(view.getByTestId('perps-simple-orders-tab'));
+    expect(show.size).toBe(2);
+    expect(getOrderDisplayLeverage).not.toHaveBeenCalled();
+    const row = view.getByTestId('perps-simple-order-xyz:GOLD');
+    await act(async () => {
+      for (const [target, intersect] of show) {
+        if (row.contains(target)) intersect();
+      }
+    });
+    expect(await within(row).findByText('12x')).toBeTruthy();
+    expect(getOrderDisplayLeverage).toHaveBeenCalledTimes(1);
+    expect(getOrderDisplayLeverage).toHaveBeenCalledWith({
+      user: accountA.accountAddress,
+      coin: order.coin,
+    });
+  } finally {
+    globalThis.IntersectionObserver = previousObserver;
+    online = false;
+    ordinaryOrders = [order];
+    usePromiseResult.mockReset().mockReturnValue({ run: refresh });
+  }
+});
+
+it('measures one native order list while stationary and loads leverage after scrolling', async () => {
+  jest.useFakeTimers();
+  const native = jest.replaceProperty(platformEnv, 'isNative', true);
+  const { Dimensions } =
+    jest.requireMock<typeof import('react-native')>('react-native');
+  const windowSize = jest
+    .spyOn(Dimensions, 'get')
+    .mockReturnValue({ width: 400, height: 800, scale: 1, fontScale: 1 });
+  const actual = jest.requireActual<
+    typeof import('@onekeyhq/kit/src/hooks/usePromiseResult')
+  >('@onekeyhq/kit/src/hooks/usePromiseResult');
+  online = true;
+  usePromiseResult.mockImplementation(actual.usePromiseResult);
+  let listY = 900;
+  const measure = jest.fn(
+    (callback: (x: number, y: number, width: number, height: number) => void) =>
+      callback(0, listY, 400, 10_000),
+  );
+  const stack = jest
+    .spyOn(mocks['@onekeyhq/components'], 'YStack')
+    .mockImplementation(function MeasuredStack(
+      props: ComponentProps<typeof Box> & {
+        onLayout?: (event: LayoutChangeEvent) => void;
+      },
+    ) {
+      const { onLayout, testID } = props;
+      useLayoutEffect(() => {
+        if (!testID?.startsWith('perps-simple-order-')) return;
+        const index = Number(testID.split('-').at(-1));
+        onLayout?.({
+          nativeEvent: {
+            layout: { x: 0, y: index * 100, width: 400, height: 100 },
+          },
+        } as LayoutChangeEvent);
+      }, [onLayout, testID]);
+      return <Box {...props} />;
+    });
+  Object.defineProperty(HTMLElement.prototype, 'measureInWindow', {
+    configurable: true,
+    value: measure,
+  });
+  ordinaryOrders = Array.from({ length: 100 }, (_, index) => ({
+    ...order,
+    oid: index + 1,
+    coin: `COIN-${index}`,
+  }));
+  getOrderDisplayLeverage.mockClear();
+  const originalIdle = globalThis.requestIdleCallback;
+  const originalCancel = globalThis.cancelIdleCallback;
+  globalThis.requestIdleCallback = (callback) =>
+    Number(
+      globalThis.setTimeout(
+        () => callback({ didTimeout: false, timeRemaining: () => 50 }),
+        0,
+      ),
+    );
+  globalThis.cancelIdleCallback = (id) => globalThis.clearTimeout(id);
+  try {
+    const view = render(<PerpSimpleLayout />);
+    fireEvent.click(view.getByTestId('perps-simple-orders-tab'));
+    await act(async () => {
+      jest.advanceTimersByTime(3000);
+    });
+    expect(measure).toHaveBeenCalledTimes(10);
+    expect(getOrderDisplayLeverage).not.toHaveBeenCalled();
+    listY = 750;
+    await act(async () => {
+      jest.advanceTimersByTime(300);
+    });
+    expect(getOrderDisplayLeverage).toHaveBeenCalledTimes(1);
+    expect(getOrderDisplayLeverage).toHaveBeenCalledWith({
+      user: accountA.accountAddress,
+      coin: 'COIN-0',
+    });
+    expect(view.getByTestId('perps-simple-order-COIN-0').textContent).toContain(
+      '12x',
+    );
+    view.unmount();
+    measure.mockClear();
+    act(() => {
+      jest.advanceTimersByTime(3000);
+    });
+    expect(measure).not.toHaveBeenCalled();
+  } finally {
+    globalThis.requestIdleCallback = originalIdle;
+    globalThis.cancelIdleCallback = originalCancel;
+    online = false;
+    ordinaryOrders = [order];
+    usePromiseResult.mockReset().mockReturnValue({ run: refresh });
+    Reflect.deleteProperty(HTMLElement.prototype, 'measureInWindow');
+    stack.mockRestore();
+    windowSize.mockRestore();
+    native.restore();
+    jest.useRealTimers();
   }
 });
 
@@ -347,12 +570,24 @@ it('recovers an uncached market list on reconnect and reloads it on pull', async
     const ethRow = within(await view.findByTestId('perps-simple-market-ETH'));
     expect(ethRow.getByText('ETH')).toBeTruthy();
     expect(ethRow.getAllByText('--')).toHaveLength(3);
+    quoteContexts = [[{ markPx: '120', prevDayPx: '100', dayNtlVlm: '500' }]];
+    view.rerender(<PerpSimpleLayout />);
+    expect(ethRow.getByText('120')).toBeTruthy();
+    expect(ethRow.getByText('20')).toBeTruthy();
+    fireEvent.click(ethRow.getByText('ETH'));
+    expect(pushModal).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        params: expect.objectContaining({ coin: 'ETH' }),
+      }),
+    );
     listedMarkets = ['SOL'];
     await act(async () => {
       fireEvent.click(view.getByTestId('pull'));
     });
     expect(await view.findByText('SOL')).toBeTruthy();
   } finally {
+    quoteContexts = [];
     usePromiseResult.mockReset().mockReturnValue({ run: refresh });
   }
 });

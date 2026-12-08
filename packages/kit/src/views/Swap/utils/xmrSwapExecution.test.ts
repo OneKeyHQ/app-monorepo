@@ -1,6 +1,7 @@
 import { createIntl } from 'react-intl';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import enUS from '@onekeyhq/shared/src/locale/json/en_US.json';
 import type {
   IFetchBuildTxResponse,
   IFetchQuoteResult,
@@ -18,6 +19,7 @@ import {
 
 const intl = createIntl({
   locale: 'en',
+  messages: enUS,
   onError: (error) => {
     if (error.code !== 'MISSING_TRANSLATION') throw error;
   },

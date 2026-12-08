@@ -170,13 +170,13 @@ const ClosePositionForm = memo(
         !priceUnavailableToastShownRef.current
       ) {
         priceUnavailableToastShownRef.current = true;
-        // TODO(i18n): pre-existing English literal shared with the submit
-        // path below and closeAllPositions; needs a Lokalise key.
         Toast.error({
-          title: 'Unable to get current market price',
+          title: intl.formatMessage({
+            id: ETranslations.wallet_price_unavailable,
+          }),
         });
       }
-    }, [formData.type, isMarketPriceUnavailable]);
+    }, [formData.type, intl, isMarketPriceUnavailable]);
 
     useEffect(() => {
       if (!midPrice) return;
@@ -338,7 +338,9 @@ const ClosePositionForm = memo(
 
         if (!closeAmount || closeAmountBN.lte(0)) {
           Toast.error({
-            title: 'Please enter a valid amount',
+            title: intl.formatMessage({
+              id: ETranslations.perp_tp_sl_error_enter,
+            }),
           });
           return;
         }
@@ -350,7 +352,9 @@ const ClosePositionForm = memo(
             );
           if (!latestMidPrice) {
             Toast.error({
-              title: 'Unable to get current market price',
+              title: intl.formatMessage({
+                id: ETranslations.wallet_price_unavailable,
+              }),
             });
             return;
           }
@@ -370,7 +374,9 @@ const ClosePositionForm = memo(
           const limitPriceBN = new BigNumber(formData.limitPrice || '0');
           if (!formData.limitPrice || limitPriceBN.lte(0)) {
             Toast.error({
-              title: 'Please enter a valid limit price',
+              title: intl.formatMessage({
+                id: ETranslations.perp_simple_invalid_limit_price__msg,
+              }),
             });
             return;
           }
@@ -406,6 +412,7 @@ const ClosePositionForm = memo(
     }, [
       tradingUiMode,
       expectedAccountAddress,
+      intl,
       formData.amount,
       formData.type,
       formData.limitPrice,
