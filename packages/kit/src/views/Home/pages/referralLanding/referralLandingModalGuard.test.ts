@@ -259,7 +259,7 @@ describe('openReferralAcceptInviteWithGuard', () => {
       lookup: { validity: 'unknown' as const, profile: null },
       postConfig: undefined,
     };
-    const now = jest.spyOn(Date, 'now').mockReturnValue(1_000);
+    const now = jest.spyOn(Date, 'now').mockReturnValue(1000);
     try {
       await openReferralAcceptInviteWithGuard({
         code: 'R7EKUT',
@@ -267,7 +267,7 @@ describe('openReferralAcceptInviteWithGuard', () => {
         shouldContinue: () => true,
       });
       mockedTakeAcceptInvitePrefetch.mockResolvedValue(fresh);
-      now.mockReturnValue(1_000 + 61_000);
+      now.mockReturnValue(1000 + 61_000);
 
       await continueBinding?.({ shouldContinue: () => true });
     } finally {
