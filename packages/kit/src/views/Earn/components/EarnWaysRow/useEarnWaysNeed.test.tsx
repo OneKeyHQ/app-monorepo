@@ -34,9 +34,10 @@ const feeNeed: IEarnWayNeed = {
 };
 
 it('serves the balance first, then the fee, and keeps the side it last served', () => {
+  const initialProps: IProps = { balanceNeed, feeNeed, isFeeShort: true };
   const { result, rerender } = renderHook(
     (props: IProps) => useEarnWaysNeed(props),
-    { initialProps: { balanceNeed, feeNeed, isFeeShort: true } },
+    { initialProps },
   );
   expect(result.current).toEqual({ purpose: 'balance', need: balanceNeed });
   const covered = { ...balanceNeed, amount: '0' };

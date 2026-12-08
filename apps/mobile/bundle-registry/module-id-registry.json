@@ -25133,6 +25133,7 @@
     "packages/kit/src/views/Earn/components/EarnWaysRow/index.ts": 5564,
     "packages/kit/src/views/Earn/components/EarnWaysRow/useEarnFeeShortfall.ts": 13289,
     "packages/kit/src/views/Earn/components/EarnWaysRow/useEarnWays.ts": 19910,
+    "packages/kit/src/views/Earn/components/EarnWaysRow/useEarnWaysNeed.ts": 1878,
     "packages/kit/src/views/Earn/components/FAQContent.tsx": 10594,
     "packages/kit/src/views/Earn/components/InviteeReward/EarnInviteeRewardContent.tsx": 19321,
     "packages/kit/src/views/Earn/components/InviteeReward/hooks/useShowEarnInviteeReward.tsx": 5416,

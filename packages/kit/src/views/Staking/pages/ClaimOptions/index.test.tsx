@@ -4,12 +4,11 @@ import ClaimOptions from '.';
 
 import { fireEvent, render, waitFor } from '@testing-library/react';
 
-import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
-
 const mockClaim = jest.fn<Promise<void>, [unknown]>();
 const mockAddTracking = jest.fn<Promise<void>, [unknown]>();
 const mockRecord = jest.fn<Promise<void>, [unknown]>();
 const mockPop = jest.fn();
+const mockUnstakingLog = jest.fn<void, unknown[]>();
 
 jest.mock('@onekeyhq/components', () => {
   const Page = ({ children }: { children: React.ReactNode }) => (
@@ -85,7 +84,11 @@ jest.mock('../../components/PageFrame', () => ({
   isLoadingState: () => false,
 }));
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
-  defaultLogger: { staking: { page: { unstaking: jest.fn() } } },
+  defaultLogger: {
+    staking: {
+      page: { unstaking: (...args: unknown[]) => mockUnstakingLog(...args) },
+    },
+  },
 }));
 let mockIsEarnDesktopDesign = false;
 // The jest components stub has no layout hooks: the page reads the phone
@@ -180,12 +183,13 @@ test.each([
   async (isEarnDesktopDesign, layout) => {
     mockIsEarnDesktopDesign = isEarnDesktopDesign;
     mockClaim.mockReset().mockResolvedValue();
+    mockUnstakingLog.mockReset();
     const screen = render(<ClaimOptions />);
     fireEvent.click(screen.getByRole('button', { name: 'Select' }));
     await waitFor(() => expect(mockClaim).toHaveBeenCalledTimes(1));
     const params = mockClaim.mock.calls[0][0] as { onSuccess: () => void };
     params.onSuccess();
-    expect(defaultLogger.staking.page.unstaking).toHaveBeenLastCalledWith(
+    expect(mockUnstakingLog).toHaveBeenLastCalledWith(
       expect.objectContaining({ layout }),
     );
     mockIsEarnDesktopDesign = false;

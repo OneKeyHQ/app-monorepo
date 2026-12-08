@@ -604,8 +604,8 @@ describe('Ethena withdrawal workflow plan', () => {
     >[0];
     let confirmation: INavigateParams | undefined;
     const onUnknownSwap = jest.fn();
-    const operation = runEthenaWithdrawTask({
-      taskId: 'safe-swap-failure-closed',
+    const onFail = jest.fn();
+    const fragment = createEthenaWithdrawFragment({
       identity,
       resumeUnstake: false,
       prepare: async () => ({
@@ -625,15 +625,92 @@ describe('Ethena withdrawal workflow plan', () => {
       onSwapSend: jest.fn(),
       onSwapSendBlocked: jest.fn(),
       onObserverError: jest.fn(),
-      onFail: jest.fn(),
+      onFail,
     });
+    const controller = createEarnWorkflowTaskController<
+      typeof identity,
+      { swapTxid?: string },
+      { encodedTx: IEncodedTx; stakeInfo?: IStakingInfo }
+    >({
+      task: createEarnWorkflowTask({
+        taskId: 'safe-swap-failure-closed',
+        identity,
+        steps: fragment.steps,
+      }),
+      initialContext: {},
+      isCurrent: () => true,
+      expiredMessage: 'expired',
+      onAsyncError: jest.fn(),
+      getAdapter: fragment.getAdapter,
+    });
+    await controller.run();
     await waitFor(() => expect(confirmation).toBeDefined());
     await confirmation?.onBeforeSend?.();
-    confirmation?.onSafePreSendFail?.(new Error('password prompt cancelled'));
+    const failure = new Error('password prompt cancelled');
+    confirmation?.onSafePreSendFail?.(failure);
     confirmation?.onCancel?.();
-    await expect(operation).resolves.toBe(false);
-    // Nothing went out, so nothing is left unknown
+    await expect(fragment.result).resolves.toBe(false);
+    // Nothing went out, so the step ends as a pre-send failure rather than
+    // unknown, and onFail is not reported a second time on close
     expect(onUnknownSwap).not.toHaveBeenCalled();
+    expect(onFail).toHaveBeenCalledTimes(1);
+    expect(onFail).toHaveBeenCalledWith(failure);
+    expect(
+      controller.getTask().steps.find(({ id }) => id === 'swap')?.status,
+    ).toEqual({ type: 'failed', stage: 'beforeSend' });
+  });
+
+  it('cancels a swap step cleanly when closed before send starts', async () => {
+    type INavigateParams = Parameters<
+      ReturnType<typeof useSignatureConfirm>['navigationToTxConfirm']
+    >[0];
+    let confirmation: INavigateParams | undefined;
+    const onUnknownSwap = jest.fn();
+    const fragment = createEthenaWithdrawFragment({
+      identity,
+      resumeUnstake: false,
+      prepare: async () => ({
+        encodedTx: {
+          from: '0xowner',
+          to: '0xtarget',
+          value: '0x0',
+          data: '0x',
+        },
+      }),
+      navigate: async (params) => {
+        confirmation = params;
+      },
+      onSubmitted: jest.fn(async () => undefined),
+      waitForSwap: jest.fn(async () => true),
+      onUnknownSwap,
+      onSwapSend: jest.fn(),
+      onObserverError: jest.fn(),
+      onFail: jest.fn(),
+    });
+    const controller = createEarnWorkflowTaskController<
+      typeof identity,
+      { swapTxid?: string },
+      { encodedTx: IEncodedTx; stakeInfo?: IStakingInfo }
+    >({
+      task: createEarnWorkflowTask({
+        taskId: 'cancel-before-send',
+        identity,
+        steps: fragment.steps,
+      }),
+      initialContext: {},
+      isCurrent: () => true,
+      expiredMessage: 'expired',
+      onAsyncError: jest.fn(),
+      getAdapter: fragment.getAdapter,
+    });
+    await controller.run();
+    await waitFor(() => expect(confirmation).toBeDefined());
+    confirmation?.onCancel?.();
+    await expect(fragment.result).resolves.toBe(false);
+    expect(onUnknownSwap).not.toHaveBeenCalled();
+    expect(
+      controller.getTask().steps.find(({ id }) => id === 'swap')?.status,
+    ).toEqual({ type: 'cancelled' });
   });
 
   it('records a late swap after cancellation without starting the next step', async () => {
