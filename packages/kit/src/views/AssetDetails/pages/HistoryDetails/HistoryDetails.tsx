@@ -1925,7 +1925,12 @@ function HistoryDetails() {
           id: ETranslations.swap_page_provider_approve_amount_un_limit,
         })} ${approve.symbol}`;
       }
-      rows.push({ kind: 'approval', icon: approve.icon ?? '', text });
+      rows.push({
+        kind: 'approval',
+        icon: approve.icon ?? '',
+        text,
+        hasAmount: !allowance.isZero(),
+      });
     });
     // Nothing moved that could be read: the hero says so (result card 4, history 3.6).
     return { rows };

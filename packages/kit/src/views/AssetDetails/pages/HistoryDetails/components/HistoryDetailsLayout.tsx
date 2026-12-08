@@ -92,7 +92,8 @@ export type IHistoryDetailsHeroRow =
       direction?: EDecodedTxDirection;
       fiatValue?: string;
     }
-  | { kind: 'approval'; icon: string; text: string }
+  // hasAmount: the words carry an allowance, hidden with the other amounts when values are hidden (a revoke's carry none).
+  | { kind: 'approval'; icon: string; text: string; hasAmount: boolean }
   | { kind: 'overflow'; text: string; isNFT?: boolean }
   // What moved can't be read and the line says why, in words by a chip of its own (a private transfer's lock).
   | { kind: 'note'; icon: IKeyOfIcons; text: string };
@@ -339,7 +340,16 @@ function HistoryHeroRow({
           ref={amountRef}
           onLayout={(event) => fitToHeight(event.nativeEvent.layout.height)}
         >
-          {row.kind === 'approval' ? (
+          {row.kind === 'approval' && row.hasAmount ? (
+            <NumberSizeableTextWrapper
+              hideValue
+              formatter="value"
+              size={isSingle ? '$heading2xl' : heroStep.size}
+            >
+              {row.text}
+            </NumberSizeableTextWrapper>
+          ) : null}
+          {row.kind === 'approval' && !row.hasAmount ? (
             <SizableText size={isSingle ? '$heading2xl' : heroStep.size}>
               {row.text}
             </SizableText>
