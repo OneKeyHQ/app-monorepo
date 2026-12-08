@@ -2,7 +2,11 @@ import { useMemo } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import type { IActionListSection, IKeyOfIcons } from '@onekeyhq/components';
+import type {
+  IActionListSection,
+  IButtonProps,
+  IKeyOfIcons,
+} from '@onekeyhq/components';
 import { ActionList, Button, SizableText } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
@@ -14,12 +18,15 @@ interface ISpeedUpActionProps {
   // Opt-in tighter styling for the tx detail status row (OK-56372 §6).
   // Off by default so the history list keeps its original look.
   compact?: boolean;
+  // The button's own look where it stands apart, as in the history detail's footer.
+  buttonProps?: Pick<IButtonProps, 'testID' | 'size' | 'variant'>;
 }
 
 export function SpeedUpAction({
   networkId,
   onSpeedUp,
   compact = false,
+  buttonProps,
 }: ISpeedUpActionProps) {
   const intl = useIntl();
 
@@ -95,6 +102,7 @@ export function SpeedUpAction({
             size="small"
             variant="primary"
             {...compactButtonProps}
+            {...buttonProps}
           >
             {renderSpeedUpLabel}
           </Button>
@@ -110,6 +118,7 @@ export function SpeedUpAction({
       variant="primary"
       onPress={() => onSpeedUp({ replaceType: EReplaceTxType.SpeedUp })}
       {...compactButtonProps}
+      {...buttonProps}
     >
       {renderSpeedUpLabel}
     </Button>
