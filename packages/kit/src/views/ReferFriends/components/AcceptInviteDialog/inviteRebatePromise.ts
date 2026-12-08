@@ -8,10 +8,14 @@ export function getInviteeDiscountToPromise(
   postConfig: IInvitePostConfig | undefined,
 ): IInviteeDiscount | undefined {
   const discount = postConfig?.inviteeDiscount;
+  // Mirrors what the formatter accepts, so it never falls back to its
+  // default rate text.
   if (
     typeof discount?.amount === 'number' &&
+    Number.isFinite(discount.amount) &&
     discount.amount > 0 &&
-    Boolean(discount.unit)
+    typeof discount.unit === 'string' &&
+    discount.unit.length > 0
   ) {
     return discount;
   }

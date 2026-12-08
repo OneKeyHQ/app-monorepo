@@ -88,6 +88,10 @@ function resetReferralLandingFromRootNavigation() {
   return true;
 }
 
+// The "close the current popup" toast can wait up to an hour. A rate read
+// longer ago than this may since have been paused, so it is read again.
+const DEFERRED_PREFETCH_MAX_AGE_MS = 60_000;
+
 // Resolves `true` when the dialog was not opened right away (stale
 // request, or an open overlay put the decision in a toast).
 export async function openReferralAcceptInviteWithGuard({
@@ -106,17 +110,20 @@ export async function openReferralAcceptInviteWithGuard({
   // see the screen as it is when the dialog would appear, and leaving the
   // landing page (the reset) unmounts the request that may continue.
   const prefetched = await takeAcceptInvitePrefetch(code);
+  const prefetchedAt = Date.now();
   if (!shouldContinue()) {
     return true;
   }
 
   const openAcceptInviteDialog = ({
     resetLanding,
+    header = prefetched,
   }: {
     resetLanding: () => void;
+    header?: typeof prefetched;
   }) => {
     resetLanding();
-    showAcceptInviteDialog({ referralCode: code, prefetched });
+    showAcceptInviteDialog({ referralCode: code, prefetched: header });
   };
   const resetLandingWithLocalNavigation = () => {
     navigation.reset({
@@ -128,11 +135,19 @@ export async function openReferralAcceptInviteWithGuard({
   if (
     showReferralBlockingOverlayToast({
       shouldContinue,
-      onContinue: ({ shouldContinue: shouldContinueToast }) => {
+      onContinue: async ({ shouldContinue: shouldContinueToast }) => {
+        if (!shouldContinueToast() || !shouldContinue()) {
+          return;
+        }
+        const header =
+          Date.now() - prefetchedAt > DEFERRED_PREFETCH_MAX_AGE_MS
+            ? await takeAcceptInvitePrefetch(code)
+            : prefetched;
         if (!shouldContinueToast() || !shouldContinue()) {
           return;
         }
         openAcceptInviteDialog({
+          header,
           resetLanding: () => {
             if (!resetReferralLandingFromRootNavigation()) {
               resetLandingWithLocalNavigation();

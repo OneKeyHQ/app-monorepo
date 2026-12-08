@@ -18,6 +18,15 @@ describe('getInviteeDiscountToPromise', () => {
     expect(getInviteeDiscountToPromise(config(0))).toBeUndefined();
     expect(getInviteeDiscountToPromise(config(10, ''))).toBeUndefined();
     expect(getInviteeDiscountToPromise(undefined)).toBeUndefined();
+    // Malformed payloads would make the formatter fall back to its default.
+    expect(
+      getInviteeDiscountToPromise(config(Number.POSITIVE_INFINITY)),
+    ).toBeUndefined();
+    expect(
+      getInviteeDiscountToPromise({
+        inviteeDiscount: { amount: 10, unit: 1 },
+      } as unknown as IInvitePostConfig),
+    ).toBeUndefined();
   });
 });
 

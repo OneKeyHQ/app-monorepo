@@ -61,7 +61,8 @@ function startPrefetch(referralCode: string): IPrefetchEntry {
       // The server's current rate, never the cache: a cached rate can be one
       // the server has since paused, and the user could bind on it.
       readWithin(
-        () => backgroundApiProxy.serviceReferralCode.fetchPostConfig(),
+        () =>
+          backgroundApiProxy.serviceReferralCode.fetchLatestPostConfigQuietly(),
         undefined,
       ),
     ]).then(([lookup, postConfig]) => ({ lookup, postConfig })),

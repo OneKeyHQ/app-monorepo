@@ -80,7 +80,7 @@ function ReferralLinkItem({
           <SizableText
             size="$bodySmMedium"
             color="$textDisabled"
-            style={{ overflowWrap: 'anywhere' }}
+            $platform-web={{ overflowWrap: 'anywhere' }}
           >
             {displayUrl}
           </SizableText>
