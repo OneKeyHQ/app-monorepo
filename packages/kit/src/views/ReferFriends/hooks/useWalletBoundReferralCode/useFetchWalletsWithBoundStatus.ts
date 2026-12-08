@@ -209,25 +209,25 @@ export function useFetchWalletsWithBoundStatus() {
   // result undefined, which callers can only show as loading. A refresh that
   // fails keeps the list already loaded, so callers that ignore the flag
   // (the manual invite-code dialog) are not left without wallets.
-  const lastLoadedRef = useRef<IWalletWithReferralBindStatus[] | undefined>(
-    undefined,
-  );
   // Only the latest read may become the list kept: an older read that
   // settles late must not bring back wallets a newer one dropped.
-  const latestReadIdRef = useRef(0);
+  const keptRef = useRef<{
+    readId: number;
+    list: IWalletWithReferralBindStatus[] | undefined;
+  }>({ readId: 0, list: undefined });
   const fetchWalletsOrReadFailure =
     useCallback(async (): Promise<IWalletsWithBoundStatusResult> => {
-      latestReadIdRef.current += 1;
-      const readId = latestReadIdRef.current;
+      keptRef.current.readId += 1;
+      const { readId } = keptRef.current;
       try {
         const loaded = await fetchWalletsWithBoundStatus();
-        if (readId === latestReadIdRef.current) {
-          lastLoadedRef.current = loaded.walletsWithStatus;
+        if (readId === keptRef.current.readId) {
+          keptRef.current.list = loaded.walletsWithStatus;
         }
         return loaded;
       } catch {
         return {
-          walletsWithStatus: lastLoadedRef.current,
+          walletsWithStatus: keptRef.current.list,
           isWalletReadFailed: true,
         };
       }

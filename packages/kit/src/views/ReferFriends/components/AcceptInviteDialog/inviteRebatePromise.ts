@@ -32,17 +32,33 @@ export function nextShownPostConfig(
   return getInviteeDiscountToPromise(shown) ? incoming : shown;
 }
 
-// The check of a shown rate after the dialog opens. A confirmed answer
-// arrives as a config refresh like any other (see `nextShownPostConfig`), so
-// only a failed or timed-out check acts here: a rate the server can no longer
-// confirm is withdrawn, like an unknown rate is never shown, unless a newer
-// config arrived meanwhile.
-export function nextShownPostConfigAfterRecheck(
-  shown: IInvitePostConfig | undefined,
-  {
-    rechecked,
-    updatedMeanwhile,
-  }: { rechecked: IInvitePostConfig | undefined; updatedMeanwhile: boolean },
-): IInvitePostConfig | undefined {
-  return rechecked || updatedMeanwhile ? shown : undefined;
+export type IShownRateState = {
+  postConfig: IInvitePostConfig | undefined;
+  // A config arrived after the dialog opened.
+  updatedMeanwhile: boolean;
+};
+
+export type IShownRateAction =
+  | { type: 'updated'; config: IInvitePostConfig }
+  // The check of a shown rate after opening; `undefined` when it failed.
+  | { type: 'rechecked'; config: IInvitePostConfig | undefined };
+
+// The rate line after the dialog opens. A confirmed answer to the re-check
+// arrives as an update like any other, so only a failed or timed-out check
+// acts on `rechecked`: a rate the server can no longer confirm is withdrawn,
+// like an unknown rate is never shown, unless a newer config arrived first.
+export function shownRateReducer(
+  state: IShownRateState,
+  action: IShownRateAction,
+): IShownRateState {
+  if (action.type === 'updated') {
+    return {
+      postConfig: nextShownPostConfig(state.postConfig, action.config),
+      updatedMeanwhile: true,
+    };
+  }
+  if (action.config || state.updatedMeanwhile) {
+    return state;
+  }
+  return { ...state, postConfig: undefined };
 }

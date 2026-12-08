@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from 'react';
 
 import { useIntl } from 'react-intl';
 import { StyleSheet } from 'react-native';
@@ -53,8 +60,7 @@ import { getAcceptInviteViewState } from './getAcceptInviteViewState';
 import { InviterAvatar } from './InviterAvatar';
 import {
   getInviteeDiscountToPromise,
-  nextShownPostConfig,
-  nextShownPostConfigAfterRecheck,
+  shownRateReducer,
 } from './inviteRebatePromise';
 
 import type { IAcceptInviteViewState } from './getAcceptInviteViewState';
@@ -164,16 +170,17 @@ export function AcceptInviteDialogContent({
   // Read from the server just before opening (never the cache, which can
   // hold a rate the server has paused), so the header is final on first
   // paint. A later refresh may only change or withdraw a line already shown.
-  const [postConfig, setPostConfig] = useState(initialPostConfig);
+  const [{ postConfig }, dispatchRate] = useReducer(shownRateReducer, {
+    postConfig: initialPostConfig,
+    updatedMeanwhile: false,
+  });
   // Once per dialog, not per effect run (strict mode runs effects twice).
   const shouldRecheckRateRef = useRef(
     Boolean(getInviteeDiscountToPromise(initialPostConfig)),
   );
-  const receivedUpdateRef = useRef(false);
   useEffect(() => {
     const onUpdated = (config: IInvitePostConfig) => {
-      receivedUpdateRef.current = true;
-      setPostConfig((shown) => nextShownPostConfig(shown, config));
+      dispatchRate({ type: 'updated', config });
     };
     appEventBus.on(EAppEventBusNames.ReferralPostConfigUpdated, onUpdated);
     // The rate may have been read a while ago (the dialog can wait behind
@@ -185,13 +192,8 @@ export function AcceptInviteDialogContent({
       void backgroundApiProxy.serviceReferralCode
         .fetchLatestPostConfigQuietly({ timeout: RATE_RECHECK_TIMEOUT_MS })
         .catch(() => undefined)
-        .then((rechecked) => {
-          setPostConfig((shown) =>
-            nextShownPostConfigAfterRecheck(shown, {
-              rechecked,
-              updatedMeanwhile: receivedUpdateRef.current,
-            }),
-          );
+        .then((config) => {
+          dispatchRate({ type: 'rechecked', config });
         });
     }
     return () => {

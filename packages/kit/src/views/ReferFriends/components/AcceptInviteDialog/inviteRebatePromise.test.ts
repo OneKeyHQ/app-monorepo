@@ -3,7 +3,7 @@ import type { IInvitePostConfig } from '@onekeyhq/shared/src/referralCode/type';
 import {
   getInviteeDiscountToPromise,
   nextShownPostConfig,
-  nextShownPostConfigAfterRecheck,
+  shownRateReducer,
 } from './inviteRebatePromise';
 
 function config(amount: number, unit = '%') {
@@ -47,33 +47,46 @@ describe('nextShownPostConfig', () => {
   });
 });
 
-describe('nextShownPostConfigAfterRecheck', () => {
+describe('shownRateReducer', () => {
+  const opened = { postConfig: config(10), updatedMeanwhile: false };
+
   it('withdraws a shown rate the server can no longer confirm', () => {
     expect(
-      nextShownPostConfigAfterRecheck(config(10), {
-        rechecked: undefined,
-        updatedMeanwhile: false,
-      }),
+      shownRateReducer(opened, { type: 'rechecked', config: undefined })
+        .postConfig,
     ).toBeUndefined();
   });
 
   it('keeps a rate a newer config confirmed while the check failed', () => {
+    const updated = shownRateReducer(opened, {
+      type: 'updated',
+      config: config(5),
+    });
     expect(
-      nextShownPostConfigAfterRecheck(config(5), {
-        rechecked: undefined,
-        updatedMeanwhile: true,
-      }),
+      shownRateReducer(updated, { type: 'rechecked', config: undefined })
+        .postConfig,
     ).toEqual(config(5));
   });
 
-  // A confirmed answer is applied through the refresh event; its returned
-  // value must not undo a newer config that arrived first.
-  it('leaves a confirmed answer to the refresh event', () => {
+  // A confirmed answer is applied as an update; the value the check returns
+  // must not undo a newer config that arrived first.
+  it('leaves a confirmed answer to the update', () => {
+    const updated = shownRateReducer(opened, {
+      type: 'updated',
+      config: config(5),
+    });
     expect(
-      nextShownPostConfigAfterRecheck(config(5), {
-        rechecked: config(10),
-        updatedMeanwhile: true,
-      }),
+      shownRateReducer(updated, { type: 'rechecked', config: config(10) })
+        .postConfig,
     ).toEqual(config(5));
+  });
+
+  it('never adds a line through an update', () => {
+    expect(
+      shownRateReducer(
+        { postConfig: undefined, updatedMeanwhile: false },
+        { type: 'updated', config: config(10) },
+      ).postConfig,
+    ).toBeUndefined();
   });
 });
