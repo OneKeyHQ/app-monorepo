@@ -54,8 +54,8 @@ it('checks fees before the user acts and replaces the result when the amount cha
   const { result, rerender } = renderHook(useSwapXmrPaymentCheck, {
     initialProps: payment,
   });
-  expect(result.current).toBe('checking');
-  await waitFor(() => expect(result.current).toBe('insufficient'));
+  expect(result.current.status).toBe('checking');
+  await waitFor(() => expect(result.current.status).toBe('insufficient'));
   expect(mockCheck).toHaveBeenCalledWith({
     networkId: payment.networkId,
     accountId: payment.accountId,
@@ -63,8 +63,36 @@ it('checks fees before the user acts and replaces the result when the amount cha
     amountAtomic: '161800000000',
   });
   rerender({ ...payment, amount: '0.15' });
-  expect(result.current).toBe('checking');
-  await waitFor(() => expect(result.current).toBe('sufficient'));
+  expect(result.current.status).toBe('checking');
+  await waitFor(() => expect(result.current.status).toBe('sufficient'));
+});
+
+it('rechecks the same payment after an insufficient fee result', async () => {
+  mockCheck
+    .mockRejectedValueOnce(insufficient)
+    .mockRejectedValueOnce(insufficient)
+    .mockResolvedValueOnce(undefined);
+  const { result } = renderHook(useSwapXmrPaymentCheck, {
+    initialProps: payment,
+  });
+  await waitFor(() => expect(result.current.status).toBe('insufficient'));
+
+  act(() => result.current.retry());
+  expect(result.current.status).toBe('checking');
+  act(() => result.current.retry());
+  await waitFor(() => expect(result.current.status).toBe('insufficient'));
+  expect(mockCheck).toHaveBeenCalledTimes(2);
+
+  act(() => result.current.retry());
+  expect(result.current.status).toBe('checking');
+  await waitFor(() => expect(result.current.status).toBe('sufficient'));
+  const request = {
+    networkId: payment.networkId,
+    accountId: payment.accountId,
+    fromAddress: payment.fromAddress,
+    amountAtomic: '161800000000',
+  };
+  expect(mockCheck.mock.calls).toEqual([[request], [request], [request]]);
 });
 
 it('ignores an insufficient response from the previous account', async () => {
@@ -83,8 +111,8 @@ it('ignores an insufficient response from the previous account', async () => {
   await waitFor(() => expect(mockCheck).toHaveBeenCalledTimes(1));
   rerender({ ...payment, accountId: 'other-account' });
   await act(async () => finishPrevious?.());
-  expect(result.current).toBe('checking');
-  await waitFor(() => expect(result.current).toBe('sufficient'));
+  expect(result.current.status).toBe('checking');
+  await waitFor(() => expect(result.current.status).toBe('sufficient'));
 });
 
 it('checks a trailing decimal without rechecking the same atomic amount', async () => {
@@ -92,11 +120,11 @@ it('checks a trailing decimal without rechecking the same atomic amount', async 
   const { result, rerender } = renderHook(useSwapXmrPaymentCheck, {
     initialProps: { ...payment, amount: '1.', balance: '1.000000000001' },
   });
-  await waitFor(() => expect(result.current).toBe('insufficient'));
+  await waitFor(() => expect(result.current.status).toBe('insufficient'));
   expect(mockCheck).toHaveBeenCalledWith(
     expect.objectContaining({ amountAtomic: '1000000000000' }),
   );
   rerender({ ...payment, amount: '1', balance: '1.000000000001' });
-  expect(result.current).toBe('insufficient');
+  expect(result.current.status).toBe('insufficient');
   expect(mockCheck).toHaveBeenCalledTimes(1);
 });

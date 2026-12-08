@@ -8,13 +8,19 @@ import type { PropsWithChildren } from 'react';
 import { renderHook } from '@testing-library/react';
 import { I18nManager } from 'react-native';
 import { Gesture } from 'react-native-gesture-handler';
-import { withDecay } from 'react-native-reanimated';
+import {
+  ReduceMotion,
+  withDecay,
+  withDelay,
+  withTiming,
+} from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { HeaderScrollGestureContext } from '@onekeyhq/components/src/composite/HeaderScrollGestureContext';
 import { createTradingViewNativeChartSettings } from '@onekeyhq/shared/types/tradingViewNative';
 
 import {
+  TRADING_VIEW_NATIVE_CROSSHAIR_IDLE_HIDE_DELAY,
   TRADING_VIEW_NATIVE_CROSSHAIR_TAP_MAX_DISTANCE,
   TRADING_VIEW_NATIVE_PAN_DRAG_RATIO,
   TRADING_VIEW_NATIVE_SUB_INDICATOR_LEGEND_TAP_MAX_DISTANCE,
@@ -94,6 +100,7 @@ function mockCreateGestureBuilder(): IMockGestureBuilder {
     'onFinalize',
     'onStart',
     'onTouchesDown',
+    'onTouchesUp',
     'onUpdate',
   ];
   methods.forEach((method) => {
@@ -136,9 +143,12 @@ jest.mock('react-native', () => ({
 }));
 
 jest.mock('react-native-reanimated', () => ({
+  ReduceMotion: { Never: 'never' },
   cancelAnimation: jest.fn(),
   useSharedValue: <T>(value: T) => ({ value }),
   withDecay: jest.fn((config: unknown) => config),
+  withDelay: jest.fn((_delay: number, animation: unknown) => animation),
+  withTiming: jest.fn((value: unknown) => value),
 }));
 
 jest.mock('react-native-worklets', () => ({
@@ -199,12 +209,14 @@ function renderChartGestures({
   headerScrollGestures = [],
   prioritizePageScroll = false,
   excludeStartEdgeWidth = 0,
+  holdToInspect = false,
   isClickInteractionEnabled = true,
   onChartDragStart,
 }: {
   headerScrollGestures?: GestureType[];
   prioritizePageScroll?: boolean;
   excludeStartEdgeWidth?: number;
+  holdToInspect?: boolean;
   isClickInteractionEnabled?: boolean;
   onChartDragStart?: () => void;
 } = {}) {
@@ -238,6 +250,7 @@ function renderChartGestures({
     chartRuntime,
     decayOffset,
     prioritizePageScroll,
+    holdToInspect,
     isClickInteractionEnabled,
     isCrosshairEnabled: true,
     onChartDragStart,
@@ -277,6 +290,15 @@ function renderChartGestures({
     pinchGesture: mockPinchGestures[mockPinchGestures.length - 1],
     timeAxisScaleGesture: mockPanGestures[initialPanGestureCount + 2],
   };
+}
+
+// A drag moves the chart only while no crosshair is left on it.
+function renderPanGestures(
+  options?: Parameters<typeof renderChartGestures>[0],
+) {
+  const gestures = renderChartGestures(options);
+  gestures.chartRuntime.value.crosshair.visible = false;
+  return gestures;
 }
 
 describe('useTradingViewNativeChartGestures', () => {
@@ -504,7 +526,7 @@ describe('useTradingViewNativeChartGestures', () => {
     'reports a chart drag when %s starts',
     (kind) => {
       const onChartDragStart = jest.fn();
-      const gestures = renderChartGestures({ onChartDragStart });
+      const gestures = renderPanGestures({ onChartDragStart });
       if (kind === 'pinch') {
         gestures.pinchGesture.handlers.onStart?.({ focalX: 140, scale: 1 });
       } else {
@@ -581,11 +603,144 @@ describe('useTradingViewNativeChartGestures', () => {
     });
   });
 
+  it('dismisses a tapped crosshair with the next tap', () => {
+    const { chartRuntime, tapCrosshairGesture } = renderChartGestures();
+    chartRuntime.value.crosshair.visible = false;
+
+    tapCrosshairGesture?.handlers.onEnd?.({ x: 100, y: 120 }, true);
+    expect(chartRuntime.value.crosshair.visible).toBe(true);
+
+    tapCrosshairGesture?.handlers.onEnd?.({ x: 160, y: 90 }, true);
+    expect(chartRuntime.value.crosshair.visible).toBe(false);
+
+    // A tap the recognizer rejected changes nothing.
+    tapCrosshairGesture?.handlers.onEnd?.({ x: 160, y: 90 }, false);
+    expect(chartRuntime.value.crosshair.visible).toBe(false);
+  });
+
+  it('moves a crosshair left on the chart with a drag instead of panning', () => {
+    const onChartDragStart = jest.fn();
+    const { chartRuntime, contentPanGesture, crosshairGesture } =
+      renderChartGestures({
+        isClickInteractionEnabled: false,
+        onChartDragStart,
+      });
+    const startViewport = { ...chartRuntime.value.viewport };
+
+    // The drag fails the long press, with the finger still down, before the
+    // pan starts.
+    crosshairGesture.handlers.onTouchesDown?.(
+      { changedTouches: [{ x: 100, y: 120 }], numberOfTouches: 1 },
+      { fail: jest.fn() },
+    );
+    crosshairGesture.handlers.onFinalize?.({}, false);
+    expect(chartRuntime.value.crosshair.visible).toBe(true);
+    contentPanGesture.handlers.onStart?.({ translationX: 0, x: 100, y: 120 });
+    expect(chartRuntime.value.crosshair).toMatchObject({
+      visible: true,
+      x: 100,
+      y: 120,
+    });
+    contentPanGesture.handlers.onUpdate?.({ translationX: -40, x: 60, y: 150 });
+    contentPanGesture.handlers.onEnd?.({ velocityX: -2000 });
+
+    expect(chartRuntime.value.crosshair).toMatchObject({
+      visible: true,
+      x: 60,
+      y: 150,
+    });
+    expect(chartRuntime.value.viewport).toEqual(startViewport);
+    expect(onChartDragStart).not.toHaveBeenCalled();
+    expect(withDecay).not.toHaveBeenCalled();
+
+    // The next drag after it is dismissed moves the chart again.
+    contentPanGesture.handlers.onFinalize?.();
+    chartRuntime.value.crosshair.visible = false;
+    contentPanGesture.handlers.onStart?.({ translationX: 0, x: 100, y: 120 });
+    contentPanGesture.handlers.onUpdate?.({ translationX: -40, x: 60, y: 150 });
+
+    expect(chartRuntime.value.crosshair.visible).toBe(false);
+    expect(chartRuntime.value.viewport.offset).not.toBe(startViewport.offset);
+    expect(onChartDragStart).toHaveBeenCalledTimes(1);
+  });
+
+  it('pans a hold-to-inspect chart, whose crosshair never stays', () => {
+    const { chartRuntime, contentPanGesture } = renderChartGestures({
+      holdToInspect: true,
+    });
+    const startOffset = chartRuntime.value.viewport.offset;
+
+    contentPanGesture.handlers.onStart?.({ translationX: 0, x: 100, y: 120 });
+    contentPanGesture.handlers.onUpdate?.({ translationX: -40, x: 60, y: 150 });
+
+    expect(chartRuntime.value.crosshair.visible).toBe(false);
+    expect(chartRuntime.value.viewport.offset).not.toBe(startOffset);
+  });
+
+  it.each([
+    [
+      'a long press',
+      (gestures: ReturnType<typeof renderChartGestures>) => {
+        gestures.crosshairGesture.handlers.onStart?.({ x: 100, y: 120 });
+        gestures.crosshairGesture.handlers.onFinalize?.({}, true);
+      },
+    ],
+    [
+      'a tap',
+      (gestures: ReturnType<typeof renderChartGestures>) => {
+        gestures.chartRuntime.value.crosshair.visible = false;
+        gestures.tapCrosshairGesture?.handlers.onEnd?.(
+          { x: 100, y: 120 },
+          true,
+        );
+      },
+    ],
+    [
+      'a drag',
+      (gestures: ReturnType<typeof renderChartGestures>) => {
+        gestures.contentPanGesture.handlers.onStart?.({ x: 100, y: 120 });
+        gestures.contentPanGesture.handlers.onFinalize?.();
+      },
+    ],
+  ])('hides a crosshair left alone after %s', (_name, leaveCrosshair) => {
+    const gestures = renderChartGestures();
+
+    leaveCrosshair(gestures);
+
+    expect(gestures.chartRuntime.value.crosshair.visible).toBe(true);
+    // The wait is a timer, which Reduce Motion would otherwise skip.
+    expect(withDelay).toHaveBeenLastCalledWith(
+      TRADING_VIEW_NATIVE_CROSSHAIR_IDLE_HIDE_DELAY,
+      expect.anything(),
+      ReduceMotion.Never,
+    );
+    const onIdle = jest.mocked(withTiming).mock.calls.at(-1)?.[2];
+    // A timer another touch replaced ends unfinished and hides nothing.
+    onIdle?.(false);
+    expect(gestures.chartRuntime.value.crosshair.visible).toBe(true);
+    onIdle?.(true);
+    expect(gestures.chartRuntime.value.crosshair.visible).toBe(false);
+  });
+
+  it('starts no idle timer for a crosshair that goes with the finger', () => {
+    const { crosshairGesture } = renderChartGestures({ holdToInspect: true });
+
+    crosshairGesture.handlers.onStart?.({ x: 100, y: 120 });
+    crosshairGesture.handlers.onFinalize?.({}, true);
+
+    expect(withDelay).not.toHaveBeenCalled();
+  });
+
   it('dismisses the crosshair on tap without click interaction', () => {
     const { chartRuntime, crosshairGesture } = renderChartGestures({
       isClickInteractionEnabled: false,
     });
 
+    crosshairGesture.handlers.onTouchesDown?.(
+      { changedTouches: [{ x: 100, y: 120 }], numberOfTouches: 1 },
+      { fail: jest.fn() },
+    );
+    crosshairGesture.handlers.onTouchesUp?.();
     crosshairGesture.handlers.onFinalize?.({}, false);
 
     expect(chartRuntime.value.crosshair.visible).toBe(false);
@@ -729,7 +884,7 @@ describe('zoom continuity at viewport boundaries', () => {
             decayOffset,
             pinchGesture,
             timeAxisScaleGesture,
-          } = renderChartGestures();
+          } = renderPanGestures();
           const chartWidth = 276;
           const gesture =
             kind === 'pinch' ? pinchGesture : timeAxisScaleGesture;
@@ -772,7 +927,7 @@ describe('zoom continuity at viewport boundaries', () => {
     'preserves an appended candle anchor during an active %s gesture',
     (kind) => {
       const { chartRuntime, pinchGesture, timeAxisScaleGesture } =
-        renderChartGestures();
+        renderPanGestures();
       const chartWidth = 276;
       chartRuntime.value.viewport.offset = -150;
       const currentX = 100 - (Math.log(2) * chartWidth) / 2;
@@ -864,7 +1019,7 @@ describe('horizontal chart panning', () => {
     'continues dragging from the viewport after %s without jumping',
     (action) => {
       const { chartRuntime, contentPanGesture, decayOffset } =
-        renderChartGestures();
+        renderPanGestures();
       contentPanGesture.handlers.onStart?.({ translationX: 0 });
       contentPanGesture.handlers.onUpdate?.({ translationX: 30 });
       chartRuntime.value = navigateTradingViewNativeChartRuntime(
@@ -896,7 +1051,7 @@ describe('horizontal chart panning', () => {
 
   it('keeps other embedded charts independent of parent scroll thresholds', () => {
     const headerScrollGesture = Gesture.Pan();
-    const { contentPanGesture } = renderChartGestures({
+    const { contentPanGesture } = renderPanGestures({
       headerScrollGestures: [headerScrollGesture],
     });
 
@@ -907,7 +1062,7 @@ describe('horizontal chart panning', () => {
 
   it('waits for page direction selection without jumping on activation', () => {
     const headerScrollGesture = Gesture.Pan();
-    const { chartRuntime, contentPanGesture } = renderChartGestures({
+    const { chartRuntime, contentPanGesture } = renderPanGestures({
       headerScrollGestures: [headerScrollGesture],
       prioritizePageScroll: true,
     });
@@ -933,7 +1088,7 @@ describe('horizontal chart panning', () => {
   });
 
   it('does not wait for a page when no enclosing scroll gesture exists', () => {
-    const { contentPanGesture } = renderChartGestures({
+    const { contentPanGesture } = renderPanGestures({
       prioritizePageScroll: true,
     });
 
@@ -946,7 +1101,7 @@ describe('horizontal chart panning', () => {
     'continues a diagonal first move after the page rejects its horizontal direction (%i)',
     (direction) => {
       const headerScrollGesture = Gesture.Pan();
-      const { chartRuntime, contentPanGesture } = renderChartGestures({
+      const { chartRuntime, contentPanGesture } = renderPanGestures({
         headerScrollGestures: [headerScrollGesture],
         prioritizePageScroll: true,
       });
@@ -974,7 +1129,7 @@ describe('horizontal chart panning', () => {
   it.each([-24, 0, 24])(
     'keeps panning continuous after history preserves the viewport (activation at %i px)',
     (activationTranslationX) => {
-      const { chartRuntime, contentPanGesture } = renderChartGestures({
+      const { chartRuntime, contentPanGesture } = renderPanGestures({
         headerScrollGestures: [Gesture.Pan()],
         prioritizePageScroll: activationTranslationX !== 0,
       });
@@ -1022,7 +1177,7 @@ describe('horizontal chart panning', () => {
   );
 
   it('yields vertical drags before activating horizontal panning', () => {
-    const { contentPanGesture } = renderChartGestures();
+    const { contentPanGesture } = renderPanGestures();
 
     expect(contentPanGesture.activeOffsetX).toHaveBeenCalledWith([-4, 4]);
     expect(contentPanGesture.failOffsetY).toHaveBeenCalledWith([-12, 12]);
@@ -1031,7 +1186,7 @@ describe('horizontal chart panning', () => {
   it.each([-1, 1])(
     'stops a horizontal drag before the final candle leaves the chart (direction %i)',
     (direction) => {
-      const { chartRuntime, contentPanGesture } = renderChartGestures();
+      const { chartRuntime, contentPanGesture } = renderPanGestures();
       contentPanGesture.handlers.onStart?.();
       contentPanGesture.handlers.onUpdate?.({
         translationX: direction * 100_000,
@@ -1075,7 +1230,7 @@ describe('horizontal chart panning', () => {
   it.each([-1000, 1000])(
     'bounds horizontal inertia to the same visible-candle limits (velocity %i)',
     (velocityX) => {
-      const { contentPanGesture } = renderChartGestures();
+      const { contentPanGesture } = renderPanGestures();
       contentPanGesture.handlers.onStart?.();
       contentPanGesture.handlers.onUpdate?.({
         translationX: -50,
@@ -1093,7 +1248,7 @@ describe('horizontal chart panning', () => {
   it.each([-80, 80])(
     'does not move or pin the price range for vertical movement (%i px)',
     (translationY) => {
-      const { chartRuntime, contentPanGesture } = renderChartGestures();
+      const { chartRuntime, contentPanGesture } = renderPanGestures();
       const startOffset = chartRuntime.value.viewport.offset;
       contentPanGesture.handlers.onStart?.();
       contentPanGesture.handlers.onUpdate?.({ translationX: 0, translationY });
@@ -1106,7 +1261,7 @@ describe('horizontal chart panning', () => {
   it.each([-60, 60])(
     'keeps automatic price scaling during horizontal drags with vertical drift (%i px)',
     (translationY) => {
-      const { chartRuntime, contentPanGesture } = renderChartGestures();
+      const { chartRuntime, contentPanGesture } = renderPanGestures();
       contentPanGesture.handlers.onStart?.();
       contentPanGesture.handlers.onUpdate?.({
         translationX: -100,
@@ -1123,7 +1278,7 @@ describe('horizontal chart panning', () => {
   it.each([-60, 60])(
     'preserves the range set by price-axis scaling during a drag (%i px vertical drift)',
     (translationY) => {
-      const { chartRuntime, contentPanGesture } = renderChartGestures();
+      const { chartRuntime, contentPanGesture } = renderPanGestures();
       const priceRange = { minPrice: 75, maxPrice: 125 };
       chartRuntime.value.pinnedPriceRange = priceRange;
       chartRuntime.value.priceRangeScale = 1.5;
