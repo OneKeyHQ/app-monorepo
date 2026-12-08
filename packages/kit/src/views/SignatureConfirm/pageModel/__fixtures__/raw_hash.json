@@ -1,0 +1,1 @@
+{"name":"raw_hash","about":"T1.12 SignRaw","request":{"path":"parse-signature","networkId":"evm--42161","accountAddress":"0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266","origin":"https://app.example.net","data":"0xabababababababababababababababababababababababababababababababab"},"reply":{"code":0,"message":"Success","data":{}}}

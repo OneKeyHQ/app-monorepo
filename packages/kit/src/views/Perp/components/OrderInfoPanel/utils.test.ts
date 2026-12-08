@@ -4,6 +4,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IPerpsFrontendOrder } from '@onekeyhq/shared/types/hyperliquid/sdk';
 
 import {
+  buildSpotTokenPriceLookup,
   calculateSpotHoldingPnl,
   canChasePerpsOrder,
   filterSpotHoldingBalances,
@@ -12,6 +13,7 @@ import {
   getOrderAssetDisplayName,
   getOrderSizeDisplayName,
   getPerpFillDirectionType,
+  getSpotHoldingValuation,
   getTwapHistoryEventTimeMs,
   getTwapSideInfo,
   getVisibleSpotHoldingsCount,
@@ -206,6 +208,30 @@ describe('canChasePerpsOrder', () => {
       expect(canChasePerpsOrder(makeOpenOrder(value))).toBe(false);
     },
   );
+});
+
+it('values balance rows in USDC, including the quote currency itself and missing marks', () => {
+  const prices = buildSpotTokenPriceLookup({
+    spotUniverses: [
+      { name: '@273', baseName: 'RUBT', quoteName: 'USDT0' },
+      { name: '@166', baseName: 'USDT0', quoteName: 'USDC' },
+    ],
+    priceMap: {
+      '@273': { valuationMarkPx: '78' },
+      '@166': { valuationMarkPx: '0.99854' },
+    },
+  });
+  const value = (coin: string) =>
+    getSpotHoldingValuation({
+      rawCoin: coin,
+      total: '1',
+      entryNtl: '100',
+      midPrice: prices[coin],
+    }).usdcValueBN.toFixed();
+  expect(value('RUBT')).toBe('77.88612');
+  expect(value('USDT0')).toBe('0.99854');
+  expect(value('USDC')).toBe('1');
+  expect(value('UNPRICED')).toBe('0');
 });
 
 describe('calculateSpotHoldingPnl', () => {
