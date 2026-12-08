@@ -164,6 +164,38 @@ test('works from a text field, like the desktop shortcut', () => {
   expect(onPress).toHaveBeenCalledTimes(1);
 });
 
+test('works from an input that stops keydown propagation', () => {
+  // React Native Web's TextInput does this for every key.
+  const onPress = jest.fn();
+  render(<DappHeaderSearch onPress={onPress} />);
+  const input = document.createElement('input');
+  input.addEventListener('keydown', (event) => event.stopPropagation());
+  document.body.append(input);
+
+  const event = pressKey(input, macShortcut);
+
+  expect(onPress).toHaveBeenCalledTimes(1);
+  expect(event.defaultPrevented).toBe(true);
+});
+
+test('leaves an IME `Process` key to the input method', () => {
+  mockIsMac = false;
+  const onPress = jest.fn();
+  render(<DappHeaderSearch onPress={onPress} />);
+  const event = new KeyboardEvent('keydown', {
+    bubbles: true,
+    cancelable: true,
+    key: 'Process',
+    code: 'KeyK',
+    ctrlKey: true,
+  });
+  Object.defineProperty(event, 'keyCode', { value: 229 });
+  document.body.dispatchEvent(event);
+
+  expect(onPress).not.toHaveBeenCalled();
+  expect(event.defaultPrevented).toBe(false);
+});
+
 test('leaves the shortcut alone inside a dialog', () => {
   const onPress = jest.fn();
   render(<DappHeaderSearch onPress={onPress} />);

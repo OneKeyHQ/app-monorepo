@@ -23424,6 +23424,7 @@
     "packages/kit/src/components/TabPageHeader/headerLayout.ts": 14684,
     "packages/kit/src/components/TabPageHeader/index.tsx": 10604,
     "packages/kit/src/components/TabPageHeader/urlAccountPageHeader.tsx": 1844,
+    "packages/kit/src/components/TabPageHeader/useDappHeaderSearchFit.ts": 16476,
     "packages/kit/src/components/TabletHomeContainer/index.tsx": 6855,
     "packages/kit/src/components/TermsOfUseLink/index.tsx": 24512,
     "packages/kit/src/components/Token/Token.tsx": 6100,

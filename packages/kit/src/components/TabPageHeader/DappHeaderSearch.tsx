@@ -15,11 +15,13 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EShortcutEvents } from '@onekeyhq/shared/src/shortcuts/shortcuts.enum';
 import { isMacStyleKeyboard } from '@onekeyhq/shared/src/shortcuts/shortcutsKeys.enum';
+import { isImeComposingKeyboardEvent } from '@onekeyhq/shared/src/utils/imeUtils';
 
-// The header's right slot is not width-bound: anything wider than the room
-// left by the navigation paints over it. So the field steps down by
-// breakpoint instead of shrinking, and turns back into the icon button below
-// `gtLg`, where a connected account leaves too little room for a field.
+import { useDappHeaderSearchFit } from './useDappHeaderSearchFit';
+
+// The field steps down by breakpoint and turns back into the icon button
+// below `gtLg`, or wherever the navigation leaves it too little room
+// (`useDappHeaderSearchFit`).
 const SEARCH_ENTRY_WIDTH = 256;
 const SEARCH_ENTRY_WIDE_WIDTH = 280;
 const SEARCH_ENTRY_HEIGHT = 32;
@@ -41,7 +43,11 @@ function isUniversalSearchShortcut(event: KeyboardEvent) {
   const key = event.key.toLowerCase();
   // Non-Latin layouts (Cyrillic, Greek…) report the K key's own letter, so
   // fall back to its position; Latin layouts such as Dvorak keep `key`.
-  return key === 'k' || (event.code === 'KeyK' && !/^[a-z]$/.test(key));
+  return (
+    key === 'k' ||
+    // Named keys (`Process`, `Dead`, `Unidentified`) are not letters.
+    (event.code === 'KeyK' && key.length === 1 && !/^[a-z]$/.test(key))
+  );
 }
 
 // A non-route dialog stays on top of a pushed modal, so the search would open
@@ -70,25 +76,36 @@ function useSearchShortcut(onTrigger: () => void) {
       if (
         event.defaultPrevented ||
         event.repeat ||
-        event.isComposing ||
+        // An IME can report Ctrl+K from a field as a `Process` key (229).
+        isImeComposingKeyboardEvent(event) ||
         !isUniversalSearchShortcut(event) ||
         isInsideDialog(event)
       ) {
         return;
       }
-      // Ctrl+K otherwise moves focus to the browser's address bar search.
+      // Ctrl+K otherwise moves focus to the browser's address bar search; the
+      // focused element below should not act on the consumed shortcut either.
       event.preventDefault();
+      event.stopPropagation();
       onTrigger();
     };
-    document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
+    // Capture phase: React Native Web's TextInput stops keydown propagation,
+    // so a bubbling listener misses the shortcut from any app input.
+    document.addEventListener('keydown', handleKeyDown, true);
+    return () => document.removeEventListener('keydown', handleKeyDown, true);
   }, [isFocused, onTrigger]);
 }
 
 export function DappHeaderSearch({ onPress }: { onPress: () => void }) {
   const intl = useIntl();
-  const { gtLg } = useMedia();
+  const { gtLg, gtXl } = useMedia();
   useSearchShortcut(onPress);
+  // One width source for both the render and the fit check.
+  const fieldWidth = gtXl ? SEARCH_ENTRY_WIDE_WIDTH : SEARCH_ENTRY_WIDTH;
+  const { entryRef, showField } = useDappHeaderSearchFit({
+    enabled: gtLg,
+    fieldWidth,
+  });
 
   const placeholder = intl.formatMessage({
     id: ETranslations.universal_search_entry_placeholder__title,
@@ -104,17 +121,19 @@ export function DappHeaderSearch({ onPress }: { onPress: () => void }) {
     [onPress],
   );
 
-  if (!gtLg) {
+  if (!showField) {
     return (
-      <HeaderIconButton
-        size="medium"
-        icon="SearchOutline"
-        title={intl.formatMessage({
-          id: ETranslations.global_search_everything,
-        })}
-        onPress={onPress}
-        testID="header-right-search"
-      />
+      <Stack ref={entryRef}>
+        <HeaderIconButton
+          size="medium"
+          icon="SearchOutline"
+          title={intl.formatMessage({
+            id: ETranslations.global_search_everything,
+          })}
+          onPress={onPress}
+          testID="header-right-search"
+        />
+      </Stack>
     );
   }
 
@@ -124,14 +143,14 @@ export function DappHeaderSearch({ onPress }: { onPress: () => void }) {
   // assistive tech, so no textbox sits inside the button.
   return (
     <XStack
+      ref={entryRef}
       testID="header-right-search"
       role="button"
       focusable
       tabIndex={0}
       aria-label={placeholder}
       aria-keyshortcuts={isMacStyleKeyboard ? 'Meta+K' : 'Control+K'}
-      width={SEARCH_ENTRY_WIDTH}
-      $gtXl={{ width: SEARCH_ENTRY_WIDE_WIDTH }}
+      width={fieldWidth}
       borderRadius="$full"
       borderCurve="continuous"
       bg="$bgStrong"
