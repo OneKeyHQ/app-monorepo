@@ -226,6 +226,7 @@ import ServiceBase from '../ServiceBase';
 import { identityLifecycleMutex } from '../ServiceIdentityExit/identityLifecycleMutex';
 import { isBotWalletInCurrentKeylessSyncScope } from '../ServicePrimeCloudSync/botWalletCloudSyncUtils';
 import keylessCloudSyncUtils from '../ServicePrimeCloudSync/keylessCloudSyncUtils';
+import { syncCreatedPublicAccountsToLocalSiblings } from '../ServicePrimeCloudSync/localSiblingPublicAccountSync';
 import {
   isPublicAccountCreationContext,
   withPublicAccountCreationContext,
@@ -1435,6 +1436,13 @@ class ServiceAccount extends ServiceBase {
       applyRestoreSyncPolicy,
       publicAccountCreationContext,
       publicAccountIndexedNames: indexedAccountNames,
+    });
+    await syncCreatedPublicAccountsToLocalSiblings({
+      backgroundApi: this.backgroundApi,
+      walletId,
+      accounts: [dbAccount],
+      skipEventEmit,
+      applyRestoreSyncPolicy,
     });
   }
 
