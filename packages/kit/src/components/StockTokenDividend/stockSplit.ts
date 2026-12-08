@@ -63,8 +63,10 @@ export function getLatestStockSplit({
     }
   }
 
+  const latestStockEvent = latest;
   for (const action of actions ?? []) {
     const { splitDate, numerator, denominator } = action.underlyingEvent;
+    const reverse = action.type === 'reverse_split';
     const effective = Date.parse(action.effectiveAt);
     const isNewer =
       !latest ||
@@ -80,12 +82,27 @@ export function getLatestStockSplit({
       Date.parse(splitDate) <= now &&
       isNewer
     ) {
-      const ratio = getSplitRatio(numerator, denominator);
+      let ratio = getSplitRatio(numerator, denominator);
+      if (
+        !ratio &&
+        (!numerator || !denominator) &&
+        latestStockEvent?.date === splitDate &&
+        latestStockEvent.reverse === reverse
+      ) {
+        const [stockNumerator, stockDenominator] =
+          latestStockEvent.ratio.split(':');
+        if (
+          (!numerator || Number(numerator) === Number(stockNumerator)) &&
+          (!denominator || Number(denominator) === Number(stockDenominator))
+        ) {
+          ratio = latestStockEvent.ratio;
+        }
+      }
       if (ratio) {
         latest = {
           date: splitDate,
           ratio,
-          reverse: action.type === 'reverse_split',
+          reverse,
           tokenAction: action,
         };
       }

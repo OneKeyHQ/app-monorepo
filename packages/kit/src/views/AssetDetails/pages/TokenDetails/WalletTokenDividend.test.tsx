@@ -7,6 +7,7 @@ import { WalletTokenDividend } from './WalletTokenDividend';
 const mockMarket = {
   fetchMarketTokenDetailByTokenAddress: jest.fn(),
   fetchMarketStockTokenVariants: jest.fn(),
+  searchMarketStocks: jest.fn(),
 };
 let mockFocused: boolean;
 let mockReachable: boolean;
@@ -64,6 +65,44 @@ beforeEach(() => {
   mockFocused = true;
   mockReachable = true;
 });
+
+it.each([
+  [networkId, 'AAPLB'],
+  ['evm--1', null],
+])(
+  'uses the address lookup only for the matching network %s',
+  async (variantNetwork, expected) => {
+    mockMarket.fetchMarketTokenDetailByTokenAddress.mockResolvedValue({
+      code: 0,
+      data: {
+        token: { ...tokenDetail.data.token, stock: { subtitle: 'Apple' } },
+      },
+    });
+    mockMarket.searchMarketStocks.mockResolvedValue({
+      items: [{ stockId: 'AAPL' }],
+    });
+    mockMarket.fetchMarketStockTokenVariants.mockResolvedValue({
+      ...tokenVariants,
+      items: [{ ...tokenVariants.items[0], networkId: variantNetwork }],
+    });
+
+    render(
+      <WalletTokenDividend networkId={networkId} contractAddress={address} />,
+    );
+    await waitFor(() =>
+      expect(mockMarket.fetchMarketStockTokenVariants).toHaveBeenCalledWith({
+        stockId: 'AAPL',
+      }),
+    );
+    expect(mockMarket.searchMarketStocks).toHaveBeenCalledWith({
+      query: address,
+    });
+    expect(
+      screen.queryByTestId('wallet-stock-dividend-trigger')?.textContent ??
+        null,
+    ).toBe(expected);
+  },
+);
 
 it('restores the dividend entry when the network reconnects after the initial lookup fails', async () => {
   mockReachable = false;

@@ -1,6 +1,7 @@
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { WalletStockDividendPopover } from '@onekeyhq/kit/src/components/StockTokenDividend';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import { findMarketStockTokenVariant } from '@onekeyhq/kit/src/utils/findMarketStockTokenVariant';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 
@@ -22,11 +23,8 @@ export function WalletTokenDividend(tokenRef: {
         throw new OneKeyLocalError('Unable to load stock token details');
       }
       const token = detail.data?.token;
-      const stockId =
-        token?.stock?.stockId || token?.stock?.underlyingAssetTicker;
       if (
         !token?.stock ||
-        !stockId ||
         !equalTokenNoCaseSensitive({
           token1: target,
           token2: {
@@ -37,18 +35,16 @@ export function WalletTokenDividend(tokenRef: {
       ) {
         return undefined;
       }
-      const variants = await market.fetchMarketStockTokenVariants({ stockId });
-      if (!variants?.stockId || !Array.isArray(variants.items)) {
-        throw new OneKeyLocalError('Unable to load stock token variants');
-      }
-      const variant = variants.items.find((item) =>
-        equalTokenNoCaseSensitive({ token1: target, token2: item }),
-      );
+      const { stockId, variant } = await findMarketStockTokenVariant({
+        ...target,
+        stockId:
+          token.stock.stockId?.trim() || token.stock.underlyingAssetTicker,
+      });
       if (!variant?.issuer) {
         return undefined;
       }
       return {
-        stockId: variants.stockId,
+        stockId,
         issuer: variant.issuer,
         networkId: variant.networkId,
         contractAddress: variant.contractAddress,

@@ -77,6 +77,40 @@ describe('getLatestStockSplit', () => {
     ).toBeUndefined();
   });
 
+  it('inherits a missing ratio only from the matching verified stock event', () => {
+    const action = {
+      ...reverseAction,
+      underlyingEvent: { splitDate: reverse.date },
+    };
+    expect(
+      getLatestStockSplit({ events: [reverse], actions: [action], now }),
+    ).toEqual({
+      date: reverse.date,
+      ratio: '1:5',
+      reverse: true,
+      tokenAction: action,
+    });
+    expect(
+      getLatestStockSplit({
+        events: [{ ...forward, date: reverse.date }],
+        actions: [action],
+        now,
+      })?.tokenAction,
+    ).toBeUndefined();
+    expect(
+      getLatestStockSplit({
+        events: [reverse],
+        actions: [
+          {
+            ...action,
+            underlyingEvent: { ...action.underlyingEvent, denominator: '10' },
+          },
+        ],
+        now,
+      })?.tokenAction,
+    ).toBeUndefined();
+  });
+
   it('excludes unverified, invalid and future events and token actions', () => {
     expect(
       getLatestStockSplit({
