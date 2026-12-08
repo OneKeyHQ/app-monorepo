@@ -57,7 +57,7 @@ function ReferralLinkItem({
         },
       })}
     >
-      <YStack flex={1} gap="$0.5">
+      <YStack flex={1} minWidth={0} gap="$0.5">
         <SizableText size="$headingSm">{title}</SizableText>
         <SizableText size="$bodyMd" color="$textSubdued">
           {description}
@@ -69,9 +69,16 @@ function ReferralLinkItem({
           px="$1"
           py="$0.5"
           alignSelf="flex-start"
+          maxWidth="100%"
           mt="$0.5"
         >
-          <SizableText size="$bodySmMedium" color="$textDisabled">
+          {/* A URL has no break points on web: a long code would push it past
+              the popover. Wrap anywhere so the whole link stays readable. */}
+          <SizableText
+            size="$bodySmMedium"
+            color="$textDisabled"
+            style={{ wordBreak: 'break-all' }}
+          >
             {displayUrl}
           </SizableText>
         </Stack>
