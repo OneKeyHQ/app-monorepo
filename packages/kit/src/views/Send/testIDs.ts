@@ -53,6 +53,7 @@ export const SendTestIDs = {
 
   // Amount input extras
   nftMaxButton: 'send-nft-max-button',
+  balanceDetailsButton: 'send-balance-details-button',
   hexDataFaqButton: 'send-hex-data-faq-button',
   hexDataInput: 'send-hex-data-input',
   buyTokenButton: 'send-buy-token-button',

@@ -34,11 +34,11 @@ import {
   Button,
   DashText,
   Dialog,
-  ESwitchSize,
   Form,
   Haptics,
   HeightTransition,
   Icon,
+  IconButton,
   Image,
   KEYBOARD_AWARE_SCROLL_BOTTOM_OFFSET,
   Keyboard,
@@ -51,7 +51,6 @@ import {
   SizableText,
   Skeleton,
   Stack,
-  Switch,
   TextArea,
   TextAreaInput,
   XStack,
@@ -221,6 +220,8 @@ import { SendConfirmProviderMirror } from '../../components/SendConfirmProvider/
 
 import { AttentionPulse } from './components/AttentionPulse';
 import { showPrivateSendGuideDialog } from './components/PrivateSendGuideDialog';
+import { PrivateSendSwitch } from './components/PrivateSendSwitch';
+import { UnfoldOnMount } from './components/UnfoldOnMount';
 import { useAutoSwitchDeriveType } from './hooks/useAutoSwitchDeriveType';
 import {
   type ISiblingDeriveBalance,
@@ -265,6 +266,9 @@ const MOBILE_AMOUNT_BOTTOM_INFO_GAP_TOKEN = '$3';
 const KEYPAD_MIN_AMOUNT_ROOM = 240;
 // Keeps the hint row's height with nothing in it
 const EMPTY_HINT_ROW = '\u200B';
+// MOTION_EASE_IN_OUT as CSS: turning private send on (large screens) unfolds
+// what it adds above the balance row, timed like the phone's amount glide
+const PRIVATE_SEND_UNFOLD_EASING_CSS = 'cubic-bezier(0.77, 0, 0.175, 1)';
 // The amount re-centering, timed like the buy page's
 const AMOUNT_GLIDE_TRANSITION =
   LinearTransition.duration(MOTION_ENTER_MS).easing(MOTION_EASE_IN_OUT);
@@ -285,6 +289,10 @@ const AMOUNT_INFO_CARD_PADDING_Y_TOKEN = '$2.5';
 // the token icon is its tallest child.
 const BALANCE_CARD_ICON_SIZE_TOKEN = '$10';
 const PRIVATE_SEND_FOOTER_ACTIONS_GAP_TOKEN = '$2.5';
+// Lines on the large-screen amount card: on its $bgStrong surface the usual
+// $borderSubdued is about twice as strong as the card's own edge (both
+// themes), so they take a step lighter and stay under the content
+const AMOUNT_CARD_DIVIDER_COLOR = '$neutral4' as const;
 const PRIVATE_SEND_QUOTE_DIVIDER_HEIGHT_TOKEN = '$px';
 const PRIVATE_SEND_QUOTE_DIVIDER_MARGIN_Y_TOKEN = '$2';
 const PRIVATE_SEND_QUOTE_SUMMARY_ROW_MIN_HEIGHT = 48;
@@ -4412,23 +4420,44 @@ function SendAmountInputContainer({
 
   const balanceInfoContent = useMemo(() => {
     if (!hasFrozenBalance) return null;
+    const openBalanceDetails = () => {
+      void (async () => {
+        await dismissAmountInputKeyboardBeforeOverlayOpen();
+        showBalanceDetailsDialog({
+          accountId: currentAccountId,
+          networkId,
+          mergeDeriveAssetsEnabled: false,
+          intl,
+        });
+      })();
+    };
+    // Web: a real button, so the keyboard reaches it too (hotKey lets Enter
+    // and Space open it). Its icon sits close to the balance, as on phones.
+    if (!platformEnv.isNative) {
+      return (
+        <IconButton
+          testID={SendTestIDs.balanceDetailsButton}
+          icon="InfoCircleOutline"
+          variant="tertiary"
+          size="small"
+          iconSize="$4.5"
+          iconProps={{ color: '$iconSubdued' }}
+          ml="$0"
+          hotKey
+          aria-label={intl.formatMessage({
+            id: ETranslations.balance_detail_button_balance,
+          })}
+          onPress={openBalanceDetails}
+        />
+      );
+    }
     return (
       <XStack
         ml="$2"
         p="$0.5"
         // 22pt icon → 44pt target
         hitSlop={{ top: 11, bottom: 11, left: 11, right: 11 }}
-        onPress={() => {
-          void (async () => {
-            await dismissAmountInputKeyboardBeforeOverlayOpen();
-            showBalanceDetailsDialog({
-              accountId: currentAccountId,
-              networkId,
-              mergeDeriveAssetsEnabled: false,
-              intl,
-            });
-          })();
-        }}
+        onPress={openBalanceDetails}
         hoverStyle={{ opacity: 0.7 }}
         pressStyle={{ opacity: 0.5 }}
         cursor="pointer"
@@ -4449,11 +4478,17 @@ function SendAmountInputContainer({
     showPrivateSendGuideDialog({ intl });
   }, [dismissAmountInputKeyboardBeforeOverlayOpen, intl]);
 
+  // Set once private send is turned on here, so its quote unfolds then and
+  // not when the page opens already in private send
+  const isPrivateSendTurnedOnRef = useRef(false);
   const handleSendModeChange = useCallback(
     (value: string | number) => {
       const nextMode =
         value === ESendMode.PRIVATE ? ESendMode.PRIVATE : ESendMode.PUBLIC;
       if (nextMode !== sendMode) {
+        if (nextMode === ESendMode.PRIVATE) {
+          isPrivateSendTurnedOnRef.current = true;
+        }
         // The shared Android input survives mode changes, so dismiss its
         // keyboard explicitly instead of relying on the previous remount.
         if (platformEnv.isNativeAndroid) {
@@ -4601,19 +4636,6 @@ function SendAmountInputContainer({
     },
     [handleSendModeChange, intl, sendMode],
   );
-
-  // Desktop/tablet: segmented control stays in the header-right.
-  const renderPrivateSendHeaderRight = useCallback(() => {
-    if (!showPrivateSendModeSwitch || !media.gtMd) return null;
-    return renderPrivateSendModeSegmented(
-      intl.formatMessage({ id: ETranslations.send_regular }),
-    );
-  }, [
-    intl,
-    media.gtMd,
-    renderPrivateSendModeSegmented,
-    showPrivateSendModeSwitch,
-  ]);
 
   // Mobile: a directly-visible Public | Private tab pinned below the title.
   // Rendered as a fixed band (outside the vertically-centered amount area),
@@ -4981,6 +5003,14 @@ function SendAmountInputContainer({
     keypadAmountHint =
       sendMode === ESendMode.PRIVATE ? EMPTY_HINT_ROW : amountHint;
   }
+  // Typing without the keypad, the hint/error line is part of the centered
+  // block, so it keeps its height with nothing to say: dropping it once an
+  // amount turned valid (or an error cleared) glided the amount 13px. An
+  // error to show still takes the line, as a hint would hide it.
+  const fieldAmountHint =
+    amountHint === undefined && !hasAmountError && !isInvoiceAmountLocked
+      ? EMPTY_HINT_ROW
+      : amountHint;
   const [amountInputHeight, setAmountInputHeight] = useState<
     number | undefined
   >(undefined);
@@ -5101,7 +5131,7 @@ function SendAmountInputContainer({
         <Form.Field
           name="amount"
           errorMessageAlign="center"
-          hint={isInAppKeypad ? keypadAmountHint : amountHint}
+          hint={isInAppKeypad ? keypadAmountHint : fieldAmountHint}
           rules={{
             required: true,
             validate: handleValidateTokenAmount,
@@ -5174,7 +5204,7 @@ function SendAmountInputContainer({
       </>
     ),
     [
-      amountHint,
+      fieldAmountHint,
       currencySymbol,
       fiatTokenEquivalentValue,
       handleAmountInputChange,
@@ -5315,37 +5345,52 @@ function SendAmountInputContainer({
     // balance — and a tappable Max fed by it — would briefly render as if it
     // belonged to the new account. Regular polls keep `balanceAccountId ===
     // currentAccountId`, so they never re-trigger the skeleton.
-    if (
+    const isBalanceRowLoading =
       (isLoadingAssets && !tokenDetails && !nftDetails) ||
       balanceAccountId !== currentAccountId ||
       !isSendPoolReady ||
-      (isPrivateBalanceUnavailable && isPrivateBalanceLoading)
-    ) {
-      return (
-        <>
-          {/* The keypad's amount card has no token icon */}
-          {isInAppKeypad ? null : (
-            <Skeleton
-              w={BALANCE_CARD_ICON_SIZE_TOKEN}
-              h={BALANCE_CARD_ICON_SIZE_TOKEN}
-              radius="round"
-              mr="$3"
-            />
-          )}
-          <YStack flex={1} gap="$1.5">
+      (isPrivateBalanceUnavailable && isPrivateBalanceLoading);
+    // Private send of a native token: Max waits for the config that says how
+    // much gas to keep back
+    const isMaxWaitingForPrivateSendConfig =
+      isPrivateSendNativeToken &&
+      (isPrivateSendNativeTokenConfigLoading ||
+        !isPrivateSendNativeTokenConfigReady);
+    // While loading, only the balance gives way: line for line as tall as
+    // the label and balance it stands in for, so the card keeps its height,
+    // and the private send switch and Max (disabled) keep their places
+    const balanceRowSkeleton = (
+      <>
+        {/* The keypad's amount card has no token icon */}
+        {isInAppKeypad ? null : (
+          <Skeleton
+            w={BALANCE_CARD_ICON_SIZE_TOKEN}
+            h={BALANCE_CARD_ICON_SIZE_TOKEN}
+            radius="round"
+            mr="$3"
+          />
+        )}
+        <YStack flex={1}>
+          <YStack h={16} justifyContent="center">
             <Skeleton h="$3" w="$10" />
+          </YStack>
+          <YStack h={24} mt="$0.5" justifyContent="center">
             <Skeleton h="$4" w="$24" />
           </YStack>
-        </>
-      );
-    }
+        </YStack>
+      </>
+    );
+
+    // The keypad's 100% chip is its Max
+    const hasMaxButton = !isStarknetNativeDeposit && !isInAppKeypad;
 
     return (
       <>
+        {isBalanceRowLoading ? balanceRowSkeleton : null}
         {/* Token icon with network badge. The keypad's amount card leaves it
             out: the amount and balance already name the token, and the
             network was picked before this page */}
-        {isInAppKeypad ? null : (
+        {isInAppKeypad || isBalanceRowLoading ? null : (
           <Stack mr="$3">
             {tokenInfo?.logoURI ? (
               <Stack>
@@ -5387,103 +5432,75 @@ function SendAmountInputContainer({
         )}
 
         {/* Balance label + amount */}
-        <YStack flex={1}>
-          <SizableText
-            // One size in both modes, so the row
-            // doesn't shift when private send unfolds above it
-            size={
-              sendMode === ESendMode.PRIVATE && !isInAppKeypad
-                ? '$bodyMd'
-                : '$bodySm'
-            }
-            color="$textSubdued"
+        {isBalanceRowLoading ? null : (
+          <YStack
+            flex={1}
+            // Web: 1px lower. The balance is digits and capitals, so the
+            // descender room under it stays empty and the pair sat high
+            {...(!platformEnv.isNative && { y: 1 })}
           >
-            {intl.formatMessage({ id: ETranslations.global_available })}
-          </SizableText>
-          <XStack alignItems="center" mt="$0.5">
-            <NumberSizeableText
-              size="$bodyLgMedium"
-              color="$text"
-              formatter="balance"
+            <SizableText
+              // One size in both modes on phones and large screens, so the
+              // row (and the private send switch on it) doesn't shift when
+              // private send unfolds above it
+              size={
+                sendMode === ESendMode.PRIVATE && !isInAppKeypad && !media.gtMd
+                  ? '$bodyMd'
+                  : '$bodySm'
+              }
+              color="$textSubdued"
             >
-              {isPrivateBalanceUnavailable ? '--' : maxBalance}
-            </NumberSizeableText>
-            {tokenSymbol ? (
-              <SizableText
+              {intl.formatMessage({ id: ETranslations.global_available })}
+            </SizableText>
+            <XStack alignItems="center" mt="$0.5">
+              <NumberSizeableText
                 size="$bodyLgMedium"
                 color="$text"
-                ml="$1"
-                numberOfLines={1}
-                flexShrink={1}
+                formatter="balance"
               >
-                {tokenSymbol}
-              </SizableText>
-            ) : null}
-            {/* The info icon sits 4pt from the text
+                {isPrivateBalanceUnavailable ? '--' : maxBalance}
+              </NumberSizeableText>
+              {tokenSymbol ? (
+                <SizableText
+                  size="$bodyLgMedium"
+                  color="$text"
+                  ml="$1"
+                  numberOfLines={1}
+                  flexShrink={1}
+                >
+                  {tokenSymbol}
+                </SizableText>
+              ) : null}
+              {/* The info icon sits 4pt from the text
                 (its own 8pt margin + 2pt padding read as detached) */}
-            {isInAppKeypad && balanceInfoContent ? (
-              <XStack ml={-6}>{balanceInfoContent}</XStack>
-            ) : (
-              balanceInfoContent
-            )}
-          </XStack>
-        </YStack>
+              {isInAppKeypad && balanceInfoContent ? (
+                <XStack ml={-6}>{balanceInfoContent}</XStack>
+              ) : (
+                balanceInfoContent
+              )}
+            </XStack>
+          </YStack>
+        )}
 
-        {/* The keypad's 100% chip replaces Max, and
-            private send takes the freed slot as a switch. Turning it on
-            unfolds the quote above this row, so the switch never moves. */}
-        {isInAppKeypad && showPrivateSendModeSwitch ? (
-          // The row is the control: a native switch flipped by the finger
-          // got reset by its own controlled-value check (iOS 26), so the
-          // switch only mirrors the mode.
-          <XStack
-            alignItems="center"
-            gap="$2"
-            ml="$2"
-            flexShrink={0}
-            role="switch"
-            aria-checked={sendMode === ESendMode.PRIVATE}
-            hitSlop={NATIVE_HIT_SLOP}
-            onPress={() =>
-              handleSendModeChange(
-                sendMode === ESendMode.PRIVATE
-                  ? ESendMode.PUBLIC
-                  : ESendMode.PRIVATE,
-              )
-            }
-          >
-            <SizableText size="$bodyMd" color="$textSubdued" numberOfLines={1}>
-              {intl.formatMessage({
-                id: ETranslations.private_send_private_send,
-              })}
-            </SizableText>
-            <Stack pointerEvents="none">
-              <Switch
-                testID="send-private-mode-switch"
-                size={ESwitchSize.small}
-                value={sendMode === ESendMode.PRIVATE}
-              />
-            </Stack>
-          </XStack>
-        ) : null}
-        {/* Max button */}
-        {isStarknetNativeDeposit || isInAppKeypad ? null : (
+        {/* Max button, next to the balance it fills in */}
+        {hasMaxButton ? (
           <Button
             testID={SendTestIDs.maxButton}
             variant="secondary"
             size="small"
             ml="$2"
             disabled={
+              // A balance still loading may be the previous account's
+              isBalanceRowLoading ||
               !canUseMax ||
+              isMaxWaitingForPrivateSendConfig ||
               (isPrivateSendNativeToken &&
                 privateSendMaxInputAmount === undefined)
             }
-            loading={
-              isPrivateSendNativeToken
-                ? isPrivateSendNativeTokenConfigLoading ||
-                  !isPrivateSendNativeTokenConfigReady
-                : null
-            }
+            // Large screens leave out the spinner: it would widen Max for a
+            // moment each time private send is turned on. Max stays disabled
+            // until the config is ready either way.
+            loading={!media.gtMd && isMaxWaitingForPrivateSendConfig}
             onPress={() => {
               let maxInputAmount: string | undefined = isUseFiat
                 ? maxBalanceFiat
@@ -5502,7 +5519,39 @@ function SendAmountInputContainer({
           >
             {intl.formatMessage({ id: ETranslations.send_max })}
           </Button>
-        )}
+        ) : null}
+
+        {/* Private send is switched on the card, at its end, on phones and
+            large screens alike: next to the balance it changes. Phones give
+            it the slot Max leaves; large screens set it off from Max with a
+            short line, 12px each side (the switch's own 8px included): Max
+            goes with the balance, the switch with the way it's sent.
+            Turning it on unfolds the quote above this row, so the switch
+            never moves. */}
+        {showPrivateSendModeSwitch && (isInAppKeypad || media.gtMd) ? (
+          <>
+            {hasMaxButton ? (
+              <Stack
+                w="$px"
+                h="$4"
+                bg={AMOUNT_CARD_DIVIDER_COLOR}
+                ml="$3"
+                mr="$1"
+              />
+            ) : null}
+            <PrivateSendSwitch
+              checked={sendMode === ESendMode.PRIVATE}
+              label={intl.formatMessage({
+                id: ETranslations.private_send_private_send,
+              })}
+              onChange={(checked) =>
+                handleSendModeChange(
+                  checked ? ESendMode.PRIVATE : ESendMode.PUBLIC,
+                )
+              }
+            />
+          </>
+        ) : null}
       </>
     );
   }, [
@@ -5517,6 +5566,7 @@ function SendAmountInputContainer({
     isPrivateBalanceLoading,
     isStarknetNativeDeposit,
     isInAppKeypad,
+    media.gtMd,
     showPrivateSendModeSwitch,
     handleSendModeChange,
     starknetPrivacyKind,
@@ -5599,8 +5649,24 @@ function SendAmountInputContainer({
     const showPrivateSendQuoteSkeleton = isPrivateSendQuoteRefreshing;
     const toTokenSymbol =
       privateSendQuote?.toTokenInfo.symbol ?? privateSendToken?.symbol ?? '';
-    const toAmount = privateSendQuote?.toAmount ?? '0';
     const privateSendQuoteToAmount = privateSendQuote?.toAmount;
+    // No estimate (no amount yet, or no quote for it) reads "--", as on
+    // phones, not a confident "0"
+    const estimatedReceivedAmount =
+      privateSendQuoteToAmount &&
+      isPositivePrivateSendAmount(privateSendQuoteToAmount)
+        ? privateSendQuoteToAmount
+        : undefined;
+    const privateSendProviderName =
+      privateSendQuote?.info.providerName ?? privateSendQuote?.info.provider;
+    const privateSendProviderIcon = privateSendQuote?.info.providerLogo;
+    const canSelectPrivateSendProvider =
+      (scopedPrivateSendQuoteResult?.quotes.length ?? 0) > 1;
+    // Mirrors when the provider row draws its chevron
+    const showsPrivateSendProviderChevron =
+      canSelectPrivateSendProvider &&
+      !!privateSendToken &&
+      !!(privateSendProviderName || privateSendProviderIcon);
     const toTokenPrice =
       privateSendQuote?.toTokenInfo.price ?? privateSendToken?.price;
     const toFiatValue =
@@ -5632,12 +5698,15 @@ function SendAmountInputContainer({
       setIsPrivateSendQuoteDetailsExpanded((expanded) => !expanded);
     };
 
+    // The values line up on one right edge, left of the chevrons the
+    // summary and the provider rows end with (20px, 4px past the edge)
     const renderPrivateSendQuoteDetails = (
       <>
         <XStack
           h={PRIVATE_SEND_QUOTE_DETAIL_ROW_HEIGHT}
           alignItems="center"
           justifyContent="space-between"
+          pr="$4"
         >
           <SizableText size="$bodyMd" color="$textSubdued">
             {intl.formatMessage({
@@ -5647,7 +5716,10 @@ function SendAmountInputContainer({
           {showPrivateSendQuoteSkeleton ? (
             <Skeleton h="$4" w="$16" />
           ) : (
-            <SizableText size="$bodyMdMedium" color="$text">
+            <SizableText
+              size="$bodyMdMedium"
+              color={formattedArrivalDuration ? '$text' : '$textSubdued'}
+            >
               {formattedArrivalDuration
                 ? `~ ${formattedArrivalDuration}`
                 : '--'}
@@ -5661,7 +5733,7 @@ function SendAmountInputContainer({
             alignItems="center"
             justifyContent="space-between"
           >
-            <SwapProviderInfoItemTitleContentMemo />
+            <SwapProviderInfoItemTitleContentMemo titleOpensFeeInfo />
             <XStack flex={1} justifyContent="flex-end" minWidth={0}>
               <SwapQuoteResultRate
                 isLoading
@@ -5679,20 +5751,25 @@ function SendAmountInputContainer({
             h={PRIVATE_SEND_QUOTE_DETAIL_ROW_HEIGHT}
             width="100%"
             justifyContent="center"
+            pr={showsPrivateSendProviderChevron ? undefined : '$4'}
           >
             <SwapProviderInfoItem
               isBest={privateSendQuote?.isBest}
-              providerIcon={privateSendQuote?.info.providerLogo ?? ''}
-              providerName={
-                privateSendQuote?.info.providerName ??
-                privateSendQuote?.info.provider ??
-                ''
-              }
+              providerIcon={privateSendProviderIcon ?? ''}
+              providerName={privateSendProviderName ?? ''}
               fromToken={privateSendToken}
               toToken={privateSendToken}
               showEmptyPlaceholder
+              titleOpensFeeInfo
+              // Only its "--" placeholder, which then reads as no value
+              valueProps={
+                privateSendToken &&
+                (privateSendProviderName || privateSendProviderIcon)
+                  ? undefined
+                  : { color: '$textSubdued' }
+              }
               onPress={
-                (scopedPrivateSendQuoteResult?.quotes.length ?? 0) > 1
+                canSelectPrivateSendProvider
                   ? openPrivateSendProviderSelector
                   : undefined
               }
@@ -5705,12 +5782,26 @@ function SendAmountInputContainer({
     const privateSendQuoteSummary = (
       <>
         <XStack
-          minHeight={PRIVATE_SEND_QUOTE_SUMMARY_ROW_MIN_HEIGHT}
+          // Large screens: one line as tall as the detail rows (the fiat
+          // value sits beside the amount rather than under it), so expanded
+          // the three rows keep one rhythm instead of the first standing 10px
+          // apart, held open for a second line
+          minHeight={
+            media.gtMd
+              ? PRIVATE_SEND_QUOTE_DETAIL_ROW_HEIGHT
+              : PRIVATE_SEND_QUOTE_SUMMARY_ROW_MIN_HEIGHT
+          }
           alignItems="center"
           justifyContent="space-between"
           gap="$3"
         >
-          <XStack alignItems="center" gap="$2">
+          <XStack
+            alignItems="center"
+            gap="$2"
+            // The dashed underline hangs below the label's line; left out of
+            // the centering, the label sits on the value's baseline
+            mb="$-0.5"
+          >
             <DashText
               size="$bodyMd"
               color="$textSubdued"
@@ -5722,22 +5813,21 @@ function SendAmountInputContainer({
             >
               {estimatedReceivedTitle}
             </DashText>
-            <SwapRefreshButtonBase
-              refreshAction={refreshPrivateSendQuote}
-              disabled={
-                !canFetchPrivateSendQuote ||
-                isPrivateSendQuoteRefreshing ||
-                isSubmitting
-              }
-              isRefreshQuote={isPrivateSendQuoteRefreshing}
-              isLoading={isPrivateSendQuoteRefreshing}
-              isFocused={isRouteFocused}
-            />
+            {/* Only once there's a quote to refresh: a faded, dead button
+                before that is noise next to the label */}
+            {canFetchPrivateSendQuote ? (
+              <SwapRefreshButtonBase
+                refreshAction={refreshPrivateSendQuote}
+                disabled={isPrivateSendQuoteRefreshing || isSubmitting}
+                isRefreshQuote={isPrivateSendQuoteRefreshing}
+                isLoading={isPrivateSendQuoteRefreshing}
+                isFocused={isRouteFocused}
+              />
+            ) : null}
           </XStack>
           <XStack
             alignItems="center"
             justifyContent="flex-end"
-            gap="$1"
             flexShrink={1}
             minWidth={0}
             px="$1"
@@ -5750,7 +5840,7 @@ function SendAmountInputContainer({
             role="button"
             aria-expanded={isPrivateSendQuoteDetailsExpanded}
             focusable
-            cursor="pointer"
+            cursor="default"
             hoverStyle={{ bg: '$bgHover' }}
             pressStyle={{ bg: '$bgActive' }}
             focusVisibleStyle={{
@@ -5772,18 +5862,33 @@ function SendAmountInputContainer({
             {showPrivateSendQuoteSkeleton ? (
               <Skeleton h="$4" w="$24" />
             ) : (
-              <YStack alignItems="flex-end" flexShrink={1} minWidth={0}>
+              <Stack
+                flexDirection={media.gtMd ? 'row' : 'column'}
+                alignItems={media.gtMd ? 'center' : 'flex-end'}
+                gap={media.gtMd ? '$1.5' : undefined}
+                flexShrink={1}
+                minWidth={0}
+              >
                 <SizableText
                   size="$bodyMdMedium"
-                  color="$text"
+                  color={estimatedReceivedAmount ? '$text' : '$textSubdued'}
                   textAlign="right"
                   numberOfLines={1}
                   maxWidth="100%"
                 >
-                  <NumberSizeableText size="$bodyMdMedium" formatter="balance">
-                    {toAmount}
-                  </NumberSizeableText>
-                  {toTokenSymbol ? ` ${toTokenSymbol}` : ''}
+                  {estimatedReceivedAmount ? (
+                    <NumberSizeableText
+                      size="$bodyMdMedium"
+                      formatter="balance"
+                    >
+                      {estimatedReceivedAmount}
+                    </NumberSizeableText>
+                  ) : (
+                    '--'
+                  )}
+                  {estimatedReceivedAmount && toTokenSymbol
+                    ? ` ${toTokenSymbol}`
+                    : ''}
                 </SizableText>
                 {toFiatValue ? (
                   <XStack
@@ -5805,26 +5910,21 @@ function SendAmountInputContainer({
                     </NumberSizeableText>
                   </XStack>
                 ) : null}
-              </YStack>
-            )}
-            <Stack
-              w="$5"
-              h="$5"
-              alignItems="center"
-              justifyContent="center"
-              borderRadius="$full"
-            >
-              <Stack
-                transition="quick"
-                rotate={isPrivateSendQuoteDetailsExpanded ? '0deg' : '-90deg'}
-                transformOrigin="center"
-              >
-                <Icon
-                  name="ChevronDownSmallOutline"
-                  size="$4"
-                  color="$iconSubdued"
-                />
               </Stack>
+            )}
+            {/* The provider row's chevron: same size, same 4px past the
+                edge, so the two line up */}
+            <Stack
+              transition="quick"
+              rotate={isPrivateSendQuoteDetailsExpanded ? '0deg' : '-90deg'}
+              transformOrigin="center"
+              mr="$-1"
+            >
+              <Icon
+                name="ChevronDownSmallOutline"
+                size="$5"
+                color="$iconSubdued"
+              />
             </Stack>
           </XStack>
         </XStack>
@@ -5852,9 +5952,12 @@ function SendAmountInputContainer({
 
     return (
       <YStack
-        bg="$bgSubdued"
+        // Large screens: the regular balance card's surface and padding, so
+        // turning private send on unfolds the quote in the same card and the
+        // balance row (with its private send switch) stays put
+        bg={media.gtMd ? '$bgStrong' : '$bgSubdued'}
         borderRadius="$3"
-        px="$4"
+        px={media.gtMd ? '$3' : '$4'}
         py={AMOUNT_INFO_CARD_PADDING_Y_TOKEN}
         width="100%"
         onLayout={
@@ -5863,16 +5966,37 @@ function SendAmountInputContainer({
             : undefined
         }
       >
-        {privateSendQuoteSummary}
-        {showBalanceCardRow ? (
-          <>
+        {/* Large screens: the quote and its divider unfold above the
+            balance row as private send turns on, from the regular card's
+            height */}
+        <UnfoldOnMount
+          enabled={media.gtMd && isPrivateSendTurnedOnRef.current}
+          durationMs={MOTION_ENTER_MS}
+          easing={PRIVATE_SEND_UNFOLD_EASING_CSS}
+        >
+          {privateSendQuoteSummary}
+          {showBalanceCardRow ? (
             <Stack
               h={PRIVATE_SEND_QUOTE_DIVIDER_HEIGHT_TOKEN}
-              bg="$borderSubdued"
-              my={PRIVATE_SEND_QUOTE_DIVIDER_MARGIN_Y_TOKEN}
+              bg={media.gtMd ? AMOUNT_CARD_DIVIDER_COLOR : '$borderSubdued'}
+              // Large screens: 2px above center in its gap, as the token
+              // icon under it starts nearer its row's top than the text
+              // above ends to its row's bottom (11px clear each side)
+              mt={
+                media.gtMd ? '$1.5' : PRIVATE_SEND_QUOTE_DIVIDER_MARGIN_Y_TOKEN
+              }
+              mb={
+                media.gtMd ? '$2.5' : PRIVATE_SEND_QUOTE_DIVIDER_MARGIN_Y_TOKEN
+              }
             />
+          ) : null}
+        </UnfoldOnMount>
+        {showBalanceCardRow ? (
+          <>
             <XStack
-              h={PRIVATE_SEND_QUOTE_BALANCE_ROW_HEIGHT}
+              // Large screens: as tall as the regular card's row, so the
+              // private send switch on it stays put
+              h={media.gtMd ? undefined : PRIVATE_SEND_QUOTE_BALANCE_ROW_HEIGHT}
               alignItems="center"
               width="100%"
             >
@@ -5888,6 +6012,7 @@ function SendAmountInputContainer({
     handlePrivateSendQuoteCardLayout,
     intl,
     isMobilePrivateSendLayout,
+    media.gtMd,
     isPrivateSendQuoteRefreshing,
     isPrivateSendQuoteDetailsExpanded,
     isRouteFocused,
@@ -5917,8 +6042,14 @@ function SendAmountInputContainer({
   // can reflow/scroll instead of overlapping.
   const isMobileNormalSendScrollable =
     !isPrivateSendMode && isMobileAmountLayout;
+  // Large screens keep this one body in both modes, the card in it: turning
+  // private send on or off then doesn't remount the amount form (its hint
+  // line grew back from nothing, dipping the amount 13px as the quote
+  // unfolded)
   const shouldUseScrollableAmountBody =
-    shouldUseScrollablePrivateSendBody || isMobileNormalSendScrollable;
+    shouldUseScrollablePrivateSendBody ||
+    isMobileNormalSendScrollable ||
+    media.gtMd;
   const shouldHidePrivateSendFooterHelp =
     isMobilePrivateSendLayout && isAmountInputFocused;
 
@@ -5931,12 +6062,15 @@ function SendAmountInputContainer({
         width="100%"
         alignItems="center"
         gap={PRIVATE_SEND_FOOTER_HELP_GAP_TOKEN}
+        // Large screens: one caption line over the quote card (wrapping only
+        // when it must), in line with the text inside the card
         $gtMd={{
-          // Share the footer row with the action buttons without pushing them out.
-          width: 'auto',
-          flex: 1,
-          minWidth: 0,
-          alignItems: 'flex-start',
+          flexDirection: 'row',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          columnGap: '$2',
+          rowGap: '$0.5',
+          px: '$3',
         }}
         onLayout={
           isMobilePrivateSendLayout
@@ -5961,7 +6095,7 @@ function SendAmountInputContainer({
           color="$textSubdued"
           dashColor="$textSubdued"
           dashThickness={0.5}
-          cursor="pointer"
+          cursor="default"
           role="button"
           hoverStyle={{ color: '$text' }}
           pressStyle={{ opacity: 0.7 }}
@@ -6233,7 +6367,6 @@ function SendAmountInputContainer({
         bg="$bgApp"
         $gtMd={{ flexDirection: 'row', alignItems: 'center' }}
       >
-        {media.gtMd ? renderPrivateSendFooterHelp : null}
         <XStack
           gap="$2.5"
           width="100%"
@@ -6273,11 +6406,6 @@ function SendAmountInputContainer({
       />
     );
   }
-
-  const pageTitleTranslationId =
-    !media.gtMd || sendMode !== ESendMode.PRIVATE
-      ? ETranslations.enter_amount__title
-      : ETranslations.private_send_private_send;
 
   // Private send's quote is one line under the
   // amount (on the hint row, so it never moves the amount); the rest of the
@@ -6665,7 +6793,29 @@ function SendAmountInputContainer({
 
   const renderQuoteInfoContent = (
     <>
-      {isPrivateSendMode ? renderPrivateSendQuoteCard : renderBalanceCard}
+      {/* Large screens: the notice above the quote card rather than in
+          the footer, which then stays as tall as the regular one, so the
+          card (and the private send switch on it) doesn't move. It unfolds
+          with the quote, its gap to the card inside it, so nothing jumps
+          before the unfold starts */}
+      {isPrivateSendMode && media.gtMd ? (
+        <YStack>
+          <UnfoldOnMount
+            enabled={isPrivateSendTurnedOnRef.current}
+            durationMs={MOTION_ENTER_MS}
+            easing={PRIVATE_SEND_UNFOLD_EASING_CSS}
+          >
+            <YStack pb={MOBILE_AMOUNT_BOTTOM_INFO_GAP_TOKEN}>
+              {renderPrivateSendFooterHelp}
+            </YStack>
+          </UnfoldOnMount>
+          {renderPrivateSendQuoteCard}
+        </YStack>
+      ) : (
+        <>
+          {isPrivateSendMode ? renderPrivateSendQuoteCard : renderBalanceCard}
+        </>
+      )}
       {renderNFTInfoCard}
     </>
   );
@@ -6758,7 +6908,10 @@ function SendAmountInputContainer({
                 ? mobilePrivateSendAmountColumnPaddingTop
                 : MOBILE_AMOUNT_BODY_PADDING_Y_TOKEN
             }
-            pb={MOBILE_AMOUNT_BODY_PADDING_Y_TOKEN}
+            // Large screens (private send): the quote card ends where the
+            // regular balance card does, right above the footer's padding,
+            // so the private send switch on it stays put
+            pb={media.gtMd ? 0 : MOBILE_AMOUNT_BODY_PADDING_Y_TOKEN}
             gap={MOBILE_AMOUNT_BODY_GAP_TOKEN}
             flexGrow={1}
           >
@@ -6899,10 +7052,10 @@ function SendAmountInputContainer({
           : undefined
       }
     >
+      {/* One title in both modes: the switch on the amount card names
+          the mode */}
       <Page.Header
-        title={intl.formatMessage({ id: pageTitleTranslationId })}
-        headerRight={renderPrivateSendHeaderRight}
-        headerRightNoGlass
+        title={intl.formatMessage({ id: ETranslations.enter_amount__title })}
       />
 
       {/* The private-send switch lives on the

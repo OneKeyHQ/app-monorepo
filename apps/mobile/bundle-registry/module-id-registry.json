@@ -27332,6 +27332,8 @@
     "packages/kit/src/views/Send/pages/SendAmountInput/SendAmountInputContainer.tsx": 3992,
     "packages/kit/src/views/Send/pages/SendAmountInput/components/AttentionPulse.tsx": 7022,
     "packages/kit/src/views/Send/pages/SendAmountInput/components/PrivateSendGuideDialog.tsx": 18952,
+    "packages/kit/src/views/Send/pages/SendAmountInput/components/PrivateSendSwitch.native.tsx": 23770,
+    "packages/kit/src/views/Send/pages/SendAmountInput/components/UnfoldOnMount.tsx": 8855,
     "packages/kit/src/views/Send/pages/SendAmountInput/hooks/siblingBalanceUtils.ts": 24386,
     "packages/kit/src/views/Send/pages/SendAmountInput/hooks/useAutoSwitchDeriveType.ts": 15200,
     "packages/kit/src/views/Send/pages/SendAmountInput/hooks/useSiblingDeriveBalances.ts": 1136,
