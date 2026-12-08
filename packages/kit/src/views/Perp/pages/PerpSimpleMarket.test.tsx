@@ -49,7 +49,7 @@ let positions: IPerpsAssetPosition[] = [];
 let focused = true;
 const liveQuote = { midPrice: '120', isValid: true };
 const assetCtx = { markPrice: '120', change24h: '20', change24hPercent: 20 };
-let positionOwner = 'account-a';
+let positionOwner: string | undefined = 'account-a';
 let accountAddress = 'account-a';
 const sdkOrder = perpsTestSdk.order;
 const ordersClose = jest.fn();
@@ -519,6 +519,34 @@ it('holds the displayed quote and both changes until the scrub ends', () => {
     expect(percent.previousElementSibling?.textContent).toBe('+17');
   } finally {
     liveQuote.midPrice = '120';
+  }
+});
+
+it('waits for the current account snapshot before showing flat-market actions on resume', () => {
+  try {
+    positions = [positionItem];
+    const view = render(<PerpSimpleMarket />);
+    expect(view.getByTestId('perps-simple-close-position')).toBeTruthy();
+
+    positionOwner = undefined;
+    positions = [];
+    view.rerender(<PerpSimpleMarket />);
+    expect(view.queryByTestId('perps-simple-close-position')).toBeNull();
+    expect(view.queryByTestId('PerpSimpleMarket-3')).toBeNull();
+    expect(view.queryByTestId('PerpSimpleMarket-4')).toBeNull();
+
+    positionOwner = accountAddress;
+    positions = [positionItem];
+    view.rerender(<PerpSimpleMarket />);
+    expect(view.getByTestId('perps-simple-add-position')).toBeTruthy();
+
+    positions = [];
+    view.rerender(<PerpSimpleMarket />);
+    expect(view.getByTestId('PerpSimpleMarket-3')).toBeTruthy();
+    expect(view.getByTestId('PerpSimpleMarket-4')).toBeTruthy();
+  } finally {
+    positionOwner = accountAddress;
+    positions = [];
   }
 });
 

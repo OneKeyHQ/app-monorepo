@@ -346,6 +346,8 @@ const SimpleMarketFooter = memo(function SimpleMarketFooter({
       positionAccountAddress.toLowerCase()
       ? positionAccountAddress
       : undefined;
+  const positionPending =
+    !currentPosition && Boolean(activeAccount.accountAddress) && !owner;
   const order = (targetCoin: string, side: 'long' | 'short') =>
     navigation.push(EModalPerpRoutes.MobilePerpSimpleOrder, {
       coin: targetCoin,
@@ -366,6 +368,12 @@ const SimpleMarketFooter = memo(function SimpleMarketFooter({
           </YStack>
         ) : null}
         <XStack px="$5" pb="$5" pt={currentPosition ? '$2.5' : '$5'} gap="$3">
+          {positionPending ? (
+            <>
+              <Skeleton flex={1} height={48} borderRadius="$full" />
+              <Skeleton flex={1} height={48} borderRadius="$full" />
+            </>
+          ) : null}
           {currentPosition ? (
             <>
               <Button
@@ -415,7 +423,8 @@ const SimpleMarketFooter = memo(function SimpleMarketFooter({
                 })}
               </Button>
             </>
-          ) : (
+          ) : null}
+          {!currentPosition && !positionPending ? (
             <>
               <PerpActionButton
                 testID="PerpSimpleMarket-3"
@@ -442,7 +451,7 @@ const SimpleMarketFooter = memo(function SimpleMarketFooter({
                 {intl.formatMessage({ id: ETranslations.perp_trade_short })}
               </PerpActionButton>
             </>
-          )}
+          ) : null}
         </XStack>
       </YStack>
     </Page.Footer>

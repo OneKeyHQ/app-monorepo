@@ -29,6 +29,7 @@ import { atom, createStore, useAtom, useAtomValue } from 'jotai';
 import { createIntl } from 'react-intl';
 
 import type { IPerpsSimplePendingLeverage } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
+import { getPerpsPositionSession } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { toPlainErrorObject } from '@onekeyhq/shared/src/errors/utils/errorUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -78,6 +79,7 @@ const sdkUpdateLeverage = perpsTestSdk.updateLeverage;
 const exchangeUpdateLeverage = jest.fn();
 const fetchL2BookByCoin = jest.fn();
 const getActiveAssetDataByCoin = jest.fn();
+const readExchangePositions = jest.fn();
 const orderOpen = jest.fn();
 const submitOrder = jest.fn().mockResolvedValue(undefined);
 const showDepositWithdrawModal = jest.fn();
@@ -303,7 +305,9 @@ const mocks = {
   },
   '@nktkas/hyperliquid': perpsTestSdkModule,
   '@onekeyhq/kit-bg/src/services/ServiceHyperLiquid/hyperLiquidApiClients': {
-    hyperLiquidApiClients: {},
+    hyperLiquidApiClients: {
+      infoClient: { clearinghouseState: readExchangePositions },
+    },
   },
   '../../../../../components/src/hooks/useStyle': {
     useTheme: () => ({
@@ -915,6 +919,7 @@ async function reviewWithDialog(
 
 describe('Easy orders at the exchange SDK', () => {
   const previousScope = globalThis.$onekeyIsInBackground;
+  const readExchangeAsset = jest.fn();
   beforeEach(async () => {
     const { useHyperliquidActions } =
       await import('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/actions');
@@ -934,7 +939,25 @@ describe('Easy orders at the exchange SDK', () => {
       ),
     });
     globalThis.$onekeyIsInBackground = true;
-    const exchange = createPerpsTestExchange();
+    readExchangePositions.mockReset().mockResolvedValue({
+      assetPositions: [
+        {
+          position: {
+            coin: 'BTC',
+            szi: '2',
+            leverage: { type: 'cross', value: 10 },
+          },
+        },
+      ],
+    });
+    readExchangeAsset.mockReset().mockImplementation(async () => ({
+      ...buildAssetData(),
+      user: accountA,
+    }));
+    const exchange = createPerpsTestExchange({
+      getSymbolMeta: jest.fn().mockResolvedValue({ assetId: 0, isSpot: false }),
+      getActiveAssetDataByCoin: readExchangeAsset,
+    });
     await exchange.setup({
       userAddress: accountA,
       userAccountId: 'wallet-a',
@@ -1379,6 +1402,46 @@ describe('Easy orders at the exchange SDK', () => {
   );
 
   it.each([
+    [false, 'leverage'],
+    [true, 'mode'],
+    [true, 'offline'],
+  ] as const)(
+    'checks the exchange before signing (skip confirmation: %s, change: %s)',
+    async (direct, change) => {
+      midPrice = '100';
+      skipOrderConfirm = direct;
+      await publishAssetFrame();
+      const { page, dialog } = direct
+        ? { page: render(<PerpSimpleOrder />), dialog: undefined }
+        : await reviewWithDialog();
+      // Keep the websocket frame unchanged while the exchange changes independently.
+      if (change === 'leverage') exchangeLeverage = 5;
+      if (change === 'mode') exchangeMode = 'isolated';
+      if (change === 'offline')
+        readExchangeAsset.mockRejectedValueOnce(new Error('offline'));
+      const button = (dialog ?? page).getByTestId(
+        direct ? 'perps-simple-submit' : 'perp-btn',
+      );
+      await act(async () => fireEvent.click(button));
+      expect(readExchangeAsset).toHaveBeenCalledWith({
+        coin: 'BTC',
+        user: accountA,
+      });
+      expect(sdkOrder).not.toHaveBeenCalled();
+      exchangeLeverage = 10;
+      exchangeMode = 'cross';
+      dialog?.unmount();
+      const retryButton = direct
+        ? button
+        : (await reviewWithDialog('market', page)).dialog.getByTestId(
+            'perp-btn',
+          );
+      await act(async () => fireEvent.click(retryButton));
+      expect(sdkOrder).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each([
     [false, '85'],
     [true, '85'],
     [true, undefined],
@@ -1497,6 +1560,58 @@ describe('Easy orders at the exchange SDK', () => {
     },
   );
 
+  it.each([
+    [true, '0'],
+    [false, '-2'],
+  ] as const)(
+    'blocks an add when the exchange position changes during submission (direct: %s, size: %s)',
+    async (direct, szi) => {
+      skipOrderConfirm = direct;
+      route.params.addPositionAccountAddress = activeAddress;
+      const position = {
+        coin: 'BTC',
+        szi: '2',
+      } as import('@onekeyhq/shared/types/hyperliquid').IPerpsAssetPosition['position'];
+      testStore.set(positionsAtom(), {
+        accountAddress: activeAddress,
+        activePositions: [{ type: 'oneWay', position }],
+      });
+      const response = Promise.withResolvers<unknown>();
+      readExchangePositions.mockReturnValueOnce(response.promise);
+      const { page, dialog } = direct
+        ? { page: render(<PerpSimpleOrder />), dialog: undefined }
+        : await reviewWithDialog();
+      await act(async () =>
+        fireEvent.click(
+          (dialog ?? page).getByTestId(
+            direct ? 'perps-simple-submit' : 'perp-btn',
+          ),
+        ),
+      );
+      expect(readExchangePositions).toHaveBeenCalledWith({
+        user: activeAddress,
+        dex: undefined,
+      });
+      await act(async () =>
+        response.resolve({
+          assetPositions:
+            szi === '0'
+              ? []
+              : [
+                  {
+                    position: {
+                      coin: 'BTC',
+                      szi,
+                      leverage: { type: 'cross', value: 10 },
+                    },
+                  },
+                ],
+        }),
+      );
+      expect(sdkOrder).not.toHaveBeenCalled();
+    },
+  );
+
   it('keeps an add from a closed or reversed BTC long out of both submission paths', async () => {
     route.params.addPositionAccountAddress = activeAddress;
     const publish = (szi?: string) => {
@@ -1562,10 +1677,13 @@ it('updates the ticket and its open confirmation when the first positions arrive
     typeof result.current.current.updateAllDexsClearinghouseState
   >[0];
   const publish = async (user: string) => {
-    await result.current.current.updateAllDexsClearinghouseState({
-      user,
-      clearinghouseStates: [['', { assetPositions: [] }]],
-    } as unknown as IFrame);
+    await result.current.current.updateAllDexsClearinghouseState(
+      {
+        user,
+        clearinghouseStates: [['', { assetPositions: [] }]],
+      } as unknown as IFrame,
+      getPerpsPositionSession(),
+    );
   };
   testStore.set(positionsAtom(), {
     accountAddress: 'old-account',
