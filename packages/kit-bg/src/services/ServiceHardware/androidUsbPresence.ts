@@ -27,10 +27,32 @@ function extractDeviceKeys(
   return keys;
 }
 
+interface ITrackedAndroidUsbDevice {
+  keys: Set<string>;
+  connectId?: string;
+}
+
+function extractPrimaryConnectId(
+  device?: IAndroidUsbDeviceCandidate | null,
+): string | undefined {
+  if (!device) {
+    return undefined;
+  }
+  for (const raw of [device.connectId, device.serialNo]) {
+    if (typeof raw === 'string') {
+      const trimmed = raw.trim();
+      if (trimmed) {
+        return trimmed;
+      }
+    }
+  }
+  return undefined;
+}
+
 // Tracks live Android USB device presence from SDK connect/disconnect events
 // and latest USB/combined search results, without disposing the SDK on plug/unplug.
 export class AndroidUsbPresenceTracker {
-  private trackedDevices: Array<Set<string>> = [];
+  private trackedDevices: Array<ITrackedAndroidUsbDevice> = [];
 
   private hasAnonymousUsbDevice = false;
 
@@ -41,15 +63,26 @@ export class AndroidUsbPresenceTracker {
     return this.trackedDevices.length > 0 || this.hasAnonymousUsbDevice;
   }
 
-  isUsbDeviceId(connectId?: string | null): boolean {
-    if (!platformEnv.isNativeAndroid || typeof connectId !== 'string') {
-      return false;
+  findUsbConnectId(candidateId?: string | null): string | undefined {
+    if (!platformEnv.isNativeAndroid || typeof candidateId !== 'string') {
+      return undefined;
     }
-    const normalized = connectId.trim().toLowerCase();
+    const trimmed = candidateId.trim();
+    const normalized = trimmed.toLowerCase();
     if (!normalized) {
-      return false;
+      return undefined;
     }
-    return this.trackedDevices.some((group) => group.has(normalized));
+    const matched = this.trackedDevices.find((group) =>
+      group.keys.has(normalized),
+    );
+    if (!matched) {
+      return undefined;
+    }
+    return matched.connectId || trimmed;
+  }
+
+  isUsbDeviceId(connectId?: string | null): boolean {
+    return Boolean(this.findUsbConnectId(connectId));
   }
 
   handleDeviceConnect(device?: IAndroidUsbDeviceCandidate | null): void {
@@ -61,7 +94,7 @@ export class AndroidUsbPresenceTracker {
       this.hasAnonymousUsbDevice = true;
       return;
     }
-    this.upsertDeviceKeys(keys);
+    this.upsertDeviceKeys(keys, extractPrimaryConnectId(device));
   }
 
   handleDeviceDisconnect(device?: IAndroidUsbDeviceCandidate | null): void {
@@ -81,7 +114,7 @@ export class AndroidUsbPresenceTracker {
     const keySet = new Set(keys);
     const prevLength = this.trackedDevices.length;
     this.trackedDevices = this.trackedDevices.filter(
-      (group) => ![...group].some((k) => keySet.has(k)),
+      (group) => ![...group.keys].some((k) => keySet.has(k)),
     );
     if (
       device.commType === 'usb' ||
@@ -107,7 +140,7 @@ export class AndroidUsbPresenceTracker {
     for (const device of usbDevices) {
       const keys = extractDeviceKeys(device);
       if (keys.length > 0) {
-        this.upsertDeviceKeys(keys);
+        this.upsertDeviceKeys(keys, extractPrimaryConnectId(device));
       } else {
         this.hasAnonymousUsbDevice = true;
       }
@@ -119,20 +152,24 @@ export class AndroidUsbPresenceTracker {
     this.hasAnonymousUsbDevice = false;
   }
 
-  private upsertDeviceKeys(keys: string[]): void {
+  private upsertDeviceKeys(keys: string[], connectId?: string): void {
     const incoming = new Set(keys);
-    const merged = new Set(keys);
-    const remaining: Array<Set<string>> = [];
+    const mergedKeys = new Set(keys);
+    let mergedConnectId = connectId;
+    const remaining: Array<ITrackedAndroidUsbDevice> = [];
     for (const group of this.trackedDevices) {
-      if ([...group].some((k) => incoming.has(k))) {
-        for (const k of group) {
-          merged.add(k);
+      if ([...group.keys].some((k) => incoming.has(k))) {
+        for (const k of group.keys) {
+          mergedKeys.add(k);
+        }
+        if (!mergedConnectId && group.connectId) {
+          mergedConnectId = group.connectId;
         }
       } else {
         remaining.push(group);
       }
     }
-    remaining.push(merged);
+    remaining.push({ keys: mergedKeys, connectId: mergedConnectId });
     this.trackedDevices = remaining;
   }
 }

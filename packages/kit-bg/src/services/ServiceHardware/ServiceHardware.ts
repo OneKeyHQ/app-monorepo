@@ -5346,8 +5346,12 @@ class ServiceHardware extends ServiceBase {
     return undefined;
   }
 
-  @backgroundMethod()
-  async getCompatibleConnectId({
+  private readonly resolvedTransportByParams = new WeakMap<
+    object,
+    EHardwareTransportType
+  >();
+
+  private async resolveCompatibleConnectIdWithTransport({
     hardwareCallContext,
     connectId,
     featuresDeviceId,
@@ -5363,7 +5367,10 @@ class ServiceHardware extends ServiceBase {
     vendor?: EHardwareVendor;
     hardwareTransportType?: EHardwareTransportType;
     commType?: string;
-  }) {
+  }): Promise<{
+    connectId: string;
+    transportType?: EHardwareTransportType;
+  }> {
     // Allow connectId to be null in the following EHardwareCallContext cases
     if (
       EHardwareCallContext.UPDATE_FIRMWARE === hardwareCallContext &&
@@ -5371,7 +5378,7 @@ class ServiceHardware extends ServiceBase {
       !featuresDeviceId &&
       !features
     ) {
-      return '';
+      return { connectId: '' };
     }
 
     if (!connectId) {
@@ -5381,7 +5388,7 @@ class ServiceHardware extends ServiceBase {
     // Third-party ids belong to hwk adapters, including fresh discovery handles
     // that have no database record. Never probe them with OneKey transports.
     if (vendor && getVendorProfile(vendor).isThirdParty) {
-      return connectId;
+      return { connectId };
     }
 
     // A transport connect ID is a precise device key only while it is unique:
@@ -5420,12 +5427,14 @@ class ServiceHardware extends ServiceBase {
     if (device?.vendor) {
       const vp = getVendorProfile(device.vendor);
       if (vp.isThirdParty) {
-        return connectId;
+        return { connectId };
       }
     }
 
     let resolvedNativeTransportType = hardwareTransportType;
     let androidUseUsbConnectId = false;
+    let androidMatchedUsbConnectId: string | undefined;
+    let androidDeviceSerialNo: string | undefined;
 
     if (!platformEnv.isSupportDesktopBle && platformEnv.isNativeAndroid) {
       const androidUsbAutoEnabled = await this.isAndroidUsbAutoEnabledSafe();
@@ -5437,14 +5446,32 @@ class ServiceHardware extends ServiceBase {
           resolvedNativeTransportType = EHardwareTransportType.BLE;
         }
       } else {
+        const presence = this.connectionManager.androidUsbPresence;
+        const normalizeValidSerial = (value?: string | null) => {
+          const trimmed = value?.trim();
+          return trimmed && !/^0+$/.test(trimmed) ? trimmed : undefined;
+        };
+        androidDeviceSerialNo =
+          normalizeValidSerial(
+            deviceUtils.getDeviceSerialNoFromDbDevice(device),
+          ) ||
+          normalizeValidSerial(
+            deviceUtils.getDeviceSerialNoFromFeatures(device?.featuresInfo),
+          ) ||
+          normalizeValidSerial(
+            deviceUtils.getDeviceSerialNoFromFeatures(features),
+          );
+        androidMatchedUsbConnectId =
+          presence.findUsbConnectId(connectId) ||
+          presence.findUsbConnectId(device?.usbConnectId) ||
+          presence.findUsbConnectId(androidDeviceSerialNo);
+
         if (!resolvedNativeTransportType) {
-          const presence = this.connectionManager.androidUsbPresence;
           // Only this device's own live USB presence counts. A global "some
           // USB device is plugged" bit must not move other BLE devices to USB.
           const hasUsbPresence =
             commType === 'usb' ||
-            presence.isUsbDeviceId(connectId) ||
-            presence.isUsbDeviceId(device?.usbConnectId) ||
+            Boolean(androidMatchedUsbConnectId) ||
             (!device?.bleConnectId && presence.hasUsbDevice());
           if (hasUsbPresence) {
             resolvedNativeTransportType = EHardwareTransportType.NativeUsb;
@@ -5459,12 +5486,10 @@ class ServiceHardware extends ServiceBase {
           }
         }
         if (resolvedNativeTransportType === EHardwareTransportType.NativeUsb) {
-          const presence = this.connectionManager.androidUsbPresence;
           androidUseUsbConnectId =
             commType === 'usb' ||
             hardwareTransportType === EHardwareTransportType.NativeUsb ||
-            presence.isUsbDeviceId(connectId) ||
-            presence.isUsbDeviceId(device?.usbConnectId) ||
+            Boolean(androidMatchedUsbConnectId) ||
             !device?.bleConnectId;
           if (!androidUseUsbConnectId) {
             resolvedNativeTransportType = EHardwareTransportType.BLE;
@@ -5482,16 +5507,32 @@ class ServiceHardware extends ServiceBase {
     if (!platformEnv.isSupportDesktopBle) {
       if (platformEnv.isNative) {
         if (platformEnv.isNativeAndroid && androidUseUsbConnectId) {
-          // Android automatic USB: prefer USB serial when available.
-          return device?.usbConnectId || connectId;
+          // Android automatic USB: prefer matched live USB ID / serial when available.
+          return {
+            connectId:
+              androidMatchedUsbConnectId ||
+              device?.usbConnectId ||
+              androidDeviceSerialNo ||
+              connectId,
+            transportType: EHardwareTransportType.NativeUsb,
+          };
         }
-        if (device?.bleConnectId?.toLowerCase() === connectId.toLowerCase()) {
-          // Preserve the current scan result, including the UUID casing returned by iOS.
-          return connectId;
-        }
-        return device?.bleConnectId || connectId;
+        const resolvedBleConnectId =
+          device?.bleConnectId?.toLowerCase() === connectId.toLowerCase()
+            ? // Preserve the current scan result, including the UUID casing returned by iOS.
+              connectId
+            : device?.bleConnectId || connectId;
+        return {
+          connectId: resolvedBleConnectId,
+          transportType: platformEnv.isNativeAndroid
+            ? resolvedNativeTransportType ?? EHardwareTransportType.BLE
+            : EHardwareTransportType.BLE,
+        };
       }
-      return device?.connectId || connectId;
+      return {
+        connectId: device?.connectId || connectId,
+        transportType: hardwareTransportType,
+      };
     }
 
     const connectProtocol = await this.getKnownDeviceProtocol(
@@ -5506,7 +5547,10 @@ class ServiceHardware extends ServiceBase {
         hardwareTransportType ?? (await this.getCurrentTransportType());
       if (currentTransportType === EHardwareTransportType.DesktopWebBle) {
         if (persistedDesktopBleConnectId) {
-          return persistedDesktopBleConnectId;
+          return {
+            connectId: persistedDesktopBleConnectId,
+            transportType: currentTransportType,
+          };
         }
       }
       if (
@@ -5514,12 +5558,18 @@ class ServiceHardware extends ServiceBase {
           hardwareTransportType === EHardwareTransportType.Bridge) &&
         device?.usbConnectId?.toLowerCase() === connectId.toLowerCase()
       ) {
-        return connectId;
+        return {
+          connectId,
+          transportType: currentTransportType,
+        };
       }
       // 后台任务不能发起 BLE 配对，也不应把缺少 BLE 绑定误判为设备离线。
       // 移除硬件钱包等纯本地操作仍需要读取设备参数，因此沿用已持久化的
       // USB connectId；真正需要连接的硬件调用会在后续传输层完成可达性校验。
-      return device?.connectId || connectId;
+      return {
+        connectId: device?.connectId || connectId,
+        transportType: currentTransportType,
+      };
     }
 
     const result = await this.connectionManager.resolveTransportType({
@@ -5532,14 +5582,23 @@ class ServiceHardware extends ServiceBase {
     if (targetTransportType === EHardwareTransportType.DesktopWebBle) {
       if (persistedDesktopBleConnectId) {
         // Device found in DB and has BLE connectId, use it
-        return persistedDesktopBleConnectId;
+        return {
+          connectId: persistedDesktopBleConnectId,
+          transportType: targetTransportType,
+        };
       }
       if (!device) {
-        return connectId;
+        return {
+          connectId,
+          transportType: targetTransportType,
+        };
       }
       if (device && !persistedDesktopBleConnectId) {
         if (hardwareCallContext === EHardwareCallContext.SILENT_CALL) {
-          return device.usbConnectId || device.connectId || connectId;
+          return {
+            connectId: device.usbConnectId || device.connectId || connectId,
+            transportType: targetTransportType,
+          };
         }
         // The caller may already hold a live BLE connectId (e.g. onboarding
         // communicates over an active Noble session while the device record
@@ -5553,7 +5612,10 @@ class ServiceHardware extends ServiceBase {
             features,
           });
         if (silentlyBoundBleConnectId) {
-          return silentlyBoundBleConnectId;
+          return {
+            connectId: silentlyBoundBleConnectId,
+            transportType: targetTransportType,
+          };
         }
         if (
           hardwareCallContext ===
@@ -5604,11 +5666,36 @@ class ServiceHardware extends ServiceBase {
           });
         }
 
-        return bleConnectId;
+        return {
+          connectId: bleConnectId,
+          transportType: targetTransportType,
+        };
       }
     }
 
-    return device?.connectId || connectId;
+    return {
+      connectId: device?.connectId || connectId,
+      transportType: targetTransportType,
+    };
+  }
+
+  @backgroundMethod()
+  async getCompatibleConnectId(params: {
+    hardwareCallContext: EHardwareCallContext;
+    connectId?: string;
+    featuresDeviceId?: string | undefined | null; // rawDeviceId
+    features?: IOneKeyDeviceFeatures;
+    vendor?: EHardwareVendor;
+    hardwareTransportType?: EHardwareTransportType;
+    commType?: string;
+  }) {
+    const resolved = await this.resolveCompatibleConnectIdWithTransport(params);
+    if (resolved.transportType) {
+      this.resolvedTransportByParams.set(params, resolved.transportType);
+    } else {
+      this.resolvedTransportByParams.delete(params);
+    }
+    return resolved.connectId;
   }
 
   /**
@@ -5750,11 +5837,17 @@ class ServiceHardware extends ServiceBase {
       }
       return { connectId: sdkConnectId, transportType: usb.transportType };
     }
-    const resolvedConnectId = await this.getCompatibleConnectId(params);
-    return {
-      connectId: resolvedConnectId,
-      transportType: await this.getCurrentTransportType(),
-    };
+    try {
+      const resolvedConnectId = await this.getCompatibleConnectId(params);
+      const resolvedTransportType = this.resolvedTransportByParams.get(params);
+      return {
+        connectId: resolvedConnectId,
+        transportType:
+          resolvedTransportType ?? (await this.getCurrentTransportType()),
+      };
+    } finally {
+      this.resolvedTransportByParams.delete(params);
+    }
   }
 
   /**
