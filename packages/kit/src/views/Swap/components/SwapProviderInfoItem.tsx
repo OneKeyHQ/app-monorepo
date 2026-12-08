@@ -41,6 +41,8 @@ interface ISwapProviderInfoItemProps {
   // Display configured provider metadata before a quote has token inputs.
   // This never enables the provider action without both tokens.
   allowProviderWithoutTokens?: boolean;
+  // The "Provider" title and its info icon open the fee info together
+  titleOpensFeeInfo?: boolean;
 }
 
 const SwapProviderInfoItemTitleContent = ({
@@ -48,11 +50,29 @@ const SwapProviderInfoItemTitleContent = ({
   percentOriginFee,
   titleProps,
   showFeeInfo = true,
+  titleOpensFeeInfo,
 }: Pick<
   ISwapProviderInfoItemProps,
-  'percentageFee' | 'percentOriginFee' | 'titleProps' | 'showFeeInfo'
+  | 'percentageFee'
+  | 'percentOriginFee'
+  | 'titleProps'
+  | 'showFeeInfo'
+  | 'titleOpensFeeInfo'
 >) => {
   const intl = useIntl();
+
+  if (showFeeInfo && titleOpensFeeInfo) {
+    return (
+      <SwapServiceFeeOverview
+        percentageFee={percentageFee}
+        percentOriginFee={percentOriginFee}
+        title={intl.formatMessage({
+          id: ETranslations.swap_page_provider_provider,
+        })}
+        titleProps={titleProps}
+      />
+    );
+  }
 
   return (
     <XStack alignItems="center">
@@ -98,6 +118,7 @@ const SwapProviderInfoItem = ({
   compact,
   showEmptyPlaceholder,
   allowProviderWithoutTokens = false,
+  titleOpensFeeInfo,
 }: ISwapProviderInfoItemProps) => {
   const intl = useIntl();
   const logoSize = compact ? '$4' : '$5';
@@ -122,6 +143,7 @@ const SwapProviderInfoItem = ({
         percentOriginFee={percentOriginFee}
         showFeeInfo={showFeeInfo}
         titleProps={titleProps}
+        titleOpensFeeInfo={titleOpensFeeInfo}
       />
       {isLoading ? (
         <Stack py="$1">
