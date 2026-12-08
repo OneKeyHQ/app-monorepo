@@ -284,6 +284,34 @@ describe('layout drawing changes across tabs', () => {
     ).resolves.toBe(false);
   });
 
+  it('drops what a layout still kept once it saves as it changes', async () => {
+    mockSharedStorage().set(BTC_KEY, '["saved BTC"]');
+    const tab = openTab();
+    await tab.writeChartLocalStorage(BTC_KEY, '["BTC line"]');
+    await tab.writeChartLocalStorage(ETH_KEY, '["ETH line"]');
+    // A drop that puts the drawings back but cannot update the backup.
+    mockFullFor().add('trading-view-native-layout-drawings:v1:perps:l1');
+    await tab.discardTradingViewNativeLayoutDrawingChanges('perps', 'l1');
+    mockFullFor().clear();
+
+    // The layout is open with autosave on, and its drawings change.
+    tab.setTradingViewNativeLayoutPolicy('perps', {
+      activeLayoutId: 'l1',
+      autoSave: true,
+    });
+    await tab.writeChartLocalStorage(BTC_KEY, '["autosaved BTC"]');
+    tab.setTradingViewNativeLayoutPolicy('perps', {
+      activeLayoutId: 'l1',
+      autoSave: false,
+    });
+
+    await expect(
+      tab.hasTradingViewNativeLayoutDrawingChanges('perps', 'l1'),
+    ).resolves.toBe(false);
+    await tab.discardTradingViewNativeLayoutDrawingChanges('perps', 'l1');
+    expect(mockSharedStorage().get(BTC_KEY)).toBe('["autosaved BTC"]');
+  });
+
   it('works as before where Web Locks are missing', async () => {
     installNavigator({});
     mockSharedStorage().set(BTC_KEY, '["saved BTC"]');
