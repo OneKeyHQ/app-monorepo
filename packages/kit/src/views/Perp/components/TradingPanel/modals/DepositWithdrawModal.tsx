@@ -33,6 +33,11 @@ import {
 } from '@onekeyhq/components';
 import { PageHeader } from '@onekeyhq/components/src/layouts/Page/PageHeader';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import {
+  AmountKeypadKeys,
+  AmountKeypadPanel,
+  AmountKeypadShortcut,
+} from '@onekeyhq/kit/src/components/AmountKeypad';
 import { blockIfWalletLocalSecretEnvelopeUnavailable } from '@onekeyhq/kit/src/components/LocalSecretEnvelopeRecovery/walletLocalSecretEnvelopeGuard';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
@@ -107,7 +112,6 @@ import {
   PERP_MOBILE_DIALOG_CONTENT_CONTAINER_PROPS,
   usePerpDialogButtonSize,
 } from '../../PerpDialogLayout';
-import { PerpsDepositWithdrawAmountKeypad } from '../../PerpsNativeAmountKeypad';
 import { InputAccessoryDoneButton } from '../inputs/TradingFormInput';
 
 import {
@@ -280,6 +284,51 @@ function usePerpsAccountResult(selectedAccount: IPerpsActiveAccountAtom) {
   ]);
 
   return accountResult;
+}
+
+// The send page's "Estimated received" block: the dashed label unfolds its
+// note under the figure
+function DepositEstimateBlock({
+  title,
+  note,
+  after,
+  children,
+}: {
+  title: string;
+  note: ReactNode;
+  after: ReactNode;
+  children: ReactNode;
+}) {
+  const [isNoteOpen, setIsNoteOpen] = useState(false);
+  return (
+    <YStack>
+      <XStack
+        alignSelf="flex-start"
+        zIndex={1}
+        role="button"
+        aria-expanded={isNoteOpen}
+        hitSlop={{ top: 8, bottom: 16, left: 8, right: 8 }}
+        pressStyle={{ opacity: 0.6 }}
+        onPress={() => setIsNoteOpen((open) => !open)}
+      >
+        <DashText
+          size="$bodyMd"
+          color="$textSubdued"
+          dashColor="$textSubdued"
+          dashThickness={0.5}
+        >
+          {title}
+        </DashText>
+      </XStack>
+      {children}
+      {isNoteOpen ? (
+        <SizableText mt="$3" size="$bodySm" color="$textSubdued">
+          {note}
+        </SizableText>
+      ) : null}
+      {after}
+    </YStack>
+  );
 }
 
 function DepositWithdrawContent({
@@ -1910,6 +1959,8 @@ function DepositWithdrawContent({
       displayDepositToken?.symbol ?? ''
     }`;
 
+    // With the in-app keypad the card follows the send page's balance card:
+    // the balance leads and the token line above it is its label
     return (
       <XStack
         width="100%"
@@ -1927,10 +1978,14 @@ function DepositWithdrawContent({
             minWidth={0}
             alignSelf="flex-start"
             cursor={checkAccountSupport ? 'pointer' : 'default'}
-            onPress={openTokenSelectorPage}
+            onPress={
+              shouldUseNativeAmountKeypad ? undefined : openTokenSelectorPage
+            }
           >
             <Token
-              size="md"
+              // The send page's balance card pairs these two lines with a
+              // 40pt icon
+              size={shouldUseNativeAmountKeypad ? 'lg' : 'md'}
               tokenImageUri={displayDepositToken?.logoURI}
               symbol={displayDepositToken?.symbol}
               networkImageUri={displayDepositToken?.networkLogoURI}
@@ -1939,10 +1994,21 @@ function DepositWithdrawContent({
             <YStack flex={1} minWidth={0}>
               <YStack gap="$0.5">
                 <XStack alignItems="center" gap="$1" flexWrap="wrap">
-                  <SizableText size="$bodyMdMedium" color="$text">
+                  <SizableText
+                    // The token leads and its network qualifies it
+                    size={
+                      shouldUseNativeAmountKeypad
+                        ? '$bodySmMedium'
+                        : '$bodyMdMedium'
+                    }
+                    color="$text"
+                  >
                     {displayDepositToken?.symbol ?? '-'}
                   </SizableText>
-                  <SizableText size="$bodyMd" color="$textSubdued">
+                  <SizableText
+                    size={shouldUseNativeAmountKeypad ? '$bodySm' : '$bodyMd'}
+                    color="$textSubdued"
+                  >
                     {currentNetworkInfo?.name ?? ''}
                   </SizableText>
                   <Icon
@@ -1951,14 +2017,19 @@ function DepositWithdrawContent({
                     size="$3.5"
                   />
                 </XStack>
-                <SizableText size="$bodySm" color="$textSubdued">
+                <SizableText
+                  size={
+                    shouldUseNativeAmountKeypad ? '$bodyLgMedium' : '$bodySm'
+                  }
+                  color={shouldUseNativeAmountKeypad ? '$text' : '$textSubdued'}
+                >
                   {hasSourceBalance ? sourceBalanceText : ' '}
                 </SizableText>
               </YStack>
             </YStack>
           </XStack>
         </YStack>
-        {checkAccountSupport ? (
+        {checkAccountSupport && !shouldUseNativeAmountKeypad ? (
           <Button
             testID="perp-deposit-token-max"
             variant="secondary"
@@ -1994,6 +2065,7 @@ function DepositWithdrawContent({
     openTokenSelectorPage,
     resolvedCurrentPerpsDepositSelectedToken,
     selectedAction,
+    shouldUseNativeAmountKeypad,
   ]);
 
   const depositToAmount = useMemo(() => {
@@ -2396,83 +2468,482 @@ function DepositWithdrawContent({
     );
   }, [gtMd, intl, withdrawFeeHintTrigger]);
 
-  const depositFooterContent =
-    selectedAction === 'deposit' ? (
-      <YStack gap="$3" flexShrink={0}>
-        <YStack
-          bg="$bgSubdued"
-          borderRadius="$3"
-          px="$3.5"
-          py="$2"
-          width="100%"
-        >
-          <XStack
-            minHeight={44}
-            alignItems="center"
-            justifyContent="space-between"
-            gap="$2.5"
-          >
-            <XStack alignItems="center" gap="$1.5">
-              {depositEstimateHint}
-              {shouldShowDepositQuoteRefresh ? (
-                <Stack
-                  w="$8"
-                  h="$8"
-                  ml="$-1"
-                  alignItems="center"
-                  justifyContent="center"
-                  borderRadius="$full"
-                  cursor="pointer"
-                  onPress={() => {
-                    if (shouldEnableDepositQuote) {
-                      void perpDepositQuoteAction();
-                    }
-                  }}
-                  hoverStyle={{ opacity: 0.7 }}
-                  pressStyle={{ opacity: 0.6 }}
-                >
-                  <Icon
-                    name="RefreshCwOutline"
-                    size="$3.5"
-                    color="$iconSubdued"
-                  />
-                </Stack>
-              ) : null}
-            </XStack>
-            {isDepositQuoteLoading ? (
-              <Skeleton h="$4" w="$20" borderRadius="$1" />
-            ) : (
-              <YStack alignItems="flex-end" flexShrink={1}>
-                <SizableText
-                  size="$bodyLgMedium"
-                  color="$text"
-                  textAlign="right"
-                  numberOfLines={1}
-                  flexShrink={1}
-                >
-                  {numberFormat(depositToAmount.value, {
-                    formatter: 'value',
-                    formatterOptions: {
-                      currency: PERPS_CURRENCY_SYMBOL,
-                    },
-                  })}
-                </SizableText>
-                {shouldShowDepositEta ? (
-                  <SizableText
-                    size="$bodyXs"
-                    color="$textSubdued"
-                    textAlign="right"
-                    numberOfLines={2}
-                  >
+  // With the in-app keypad the form follows the send page: its card, the
+  // reason on the button, the estimate line under the amount
+  const renderAmountReason = (text: string) => (
+    <XStack
+      flex={1}
+      h={50}
+      px="$5"
+      borderRadius="$full"
+      borderCurve="continuous"
+      bg="$neutral2"
+      alignItems="center"
+      justifyContent="center"
+      role="alert"
+    >
+      <SizableText
+        size="$bodyLgMedium"
+        color="$textSubdued"
+        numberOfLines={1}
+        textAlign="center"
+      >
+        {text}
+      </SizableText>
+    </XStack>
+  );
+  const estimatedReceivedTitle = intl.formatMessage({
+    id: ETranslations.private_send_estimated_received,
+  });
+  const hasDepositEstimate =
+    amountBN.gt(0) && new BigNumber(depositToAmount.value || 0).gt(0);
+  const depositReceivedText = hasDepositEstimate
+    ? numberFormat(depositToAmount.value, {
+        formatter: 'value',
+        formatterOptions: { currency: PERPS_CURRENCY_SYMBOL },
+      })
+    : '--';
+  // The route as the estimate hint draws it: names in the text color, arrows
+  // quieter, the provider with its logo (framed like the send sheet's)
+  const depositRouteFromSymbol =
+    perpDepositQuote?.result?.fromTokenInfo?.symbol ??
+    currentPerpsDepositSelectedToken?.symbol ??
+    '';
+  const depositRouteToSymbol =
+    perpDepositQuote?.result?.toTokenInfo?.symbol ?? 'USDC';
+  const depositRouteProviderName =
+    perpDepositQuote?.result?.info?.providerName?.trim() || 'Li.fi';
+  const depositRouteProviderLogo =
+    perpDepositQuote?.result?.info?.providerLogo ||
+    (depositRouteProviderName === 'Li.fi' ? LIFI_FALLBACK_LOGO : undefined);
+  const depositRouteShowsTokens =
+    depositRouteFromSymbol !== depositRouteToSymbol;
+  const depositRouteArrow = (
+    <SizableText size="$bodyMd" color="$textSubdued">
+      →
+    </SizableText>
+  );
+  const depositRouteLine = isArbitrumUsdcToken ? (
+    <XStack alignItems="center" gap="$1.5">
+      <SizableText size="$bodyMdMedium">Arbitrum USDC</SizableText>
+      {depositRouteArrow}
+      <SizableText size="$bodyMdMedium">Hyperliquid</SizableText>
+    </XStack>
+  ) : (
+    <XStack alignItems="center" gap="$1.5">
+      {depositRouteShowsTokens ? (
+        <>
+          <SizableText size="$bodyMdMedium">
+            {depositRouteFromSymbol}
+          </SizableText>
+          {depositRouteArrow}
+        </>
+      ) : null}
+      <XStack alignItems="center" gap="$1.5">
+        {depositRouteProviderLogo ? (
+          <Stack w="$5" h="$5">
+            <Image
+              src={
+                typeof depositRouteProviderLogo === 'string'
+                  ? depositRouteProviderLogo
+                  : undefined
+              }
+              source={
+                typeof depositRouteProviderLogo === 'string'
+                  ? undefined
+                  : depositRouteProviderLogo
+              }
+              size="$5"
+              borderRadius="$1"
+            />
+            <Stack
+              position="absolute"
+              top={0}
+              left={0}
+              right={0}
+              bottom={0}
+              borderRadius="$1"
+              borderWidth="$px"
+              borderColor="$borderSubdued"
+              pointerEvents="none"
+            />
+          </Stack>
+        ) : null}
+        <SizableText size="$bodyMdMedium">
+          {depositRouteProviderName}
+        </SizableText>
+      </XStack>
+      {depositRouteShowsTokens ? (
+        <>
+          {depositRouteArrow}
+          <SizableText size="$bodyMdMedium">{depositRouteToSymbol}</SizableText>
+        </>
+      ) : null}
+    </XStack>
+  );
+  const openDepositEstimateDetails = () => {
+    const dialog = Dialog.show({
+      title: getDepositWithdrawTitle('deposit', intl),
+      showFooter: false,
+      renderContent: (
+        <DepositEstimateBlock
+          title={estimatedReceivedTitle}
+          note={
+            // The arrival time has its own row here, so the note keeps only
+            // what the conversion means
+            isArbitrumUsdcToken
+              ? intl.formatMessage({
+                  id: ETranslations.perp_deposit_estimate_direct_arbitrum__desc,
+                })
+              : `${intl.formatMessage({
+                  id: ETranslations.perp_deposit_estimate_defi__desc,
+                })} ${intl.formatMessage({
+                  id: ETranslations.perp_deposit_estimate_route_refresh__desc,
+                })}`
+          }
+          after={
+            <YStack mt="$4">
+              <XStack h="$9" alignItems="center">
+                {depositRouteLine}
+              </XStack>
+              {shouldShowDepositEta ? (
+                <XStack h="$9" alignItems="center">
+                  <SizableText size="$bodyMd" color="$textSubdued">
                     {intl.formatMessage({
                       id: ETranslations.perp_deposit_eta_one_minute__desc,
                     })}
                   </SizableText>
-                ) : null}
-              </YStack>
-            )}
-          </XStack>
-          <Stack h="$px" bg="$borderSubdued" my="$1.5" />
+                </XStack>
+              ) : null}
+              {shouldShowDepositQuoteRefresh ? (
+                <XStack
+                  h="$9"
+                  alignItems="center"
+                  alignSelf="flex-start"
+                  gap="$1.5"
+                  role="button"
+                  pressStyle={{ opacity: 0.6 }}
+                  onPress={() => {
+                    if (shouldEnableDepositQuote) {
+                      void perpDepositQuoteAction();
+                    }
+                    void dialog.close();
+                  }}
+                >
+                  <Icon
+                    name="RefreshCwOutline"
+                    size="$4"
+                    color="$iconSubdued"
+                  />
+                  <SizableText size="$bodyMd" color="$textSubdued">
+                    {intl.formatMessage({
+                      id: ETranslations.swap_page_button_refresh_quotes,
+                    })}
+                  </SizableText>
+                </XStack>
+              ) : null}
+            </YStack>
+          }
+        >
+          <SizableText
+            mt="$1"
+            size="$heading2xl"
+            color={hasDepositEstimate ? '$text' : '$textSubdued'}
+            numberOfLines={1}
+          >
+            {depositReceivedText}
+          </SizableText>
+        </DepositEstimateBlock>
+      ),
+    });
+  };
+  const depositReceiveLine = (
+    <XStack
+      alignItems="center"
+      gap="$1"
+      role="button"
+      hitSlop={{ top: 8, bottom: 16, left: 8, right: 8 }}
+      pressStyle={{ opacity: 0.6 }}
+      onPress={openDepositEstimateDetails}
+    >
+      <SizableText size="$bodyMd" color="$textSubdued">
+        {estimatedReceivedTitle}
+      </SizableText>
+      {isDepositQuoteLoading && amountBN.gt(0) ? (
+        <Skeleton h="$4" w="$16" />
+      ) : (
+        <SizableText
+          size="$bodyMdMedium"
+          color={hasDepositEstimate ? '$text' : '$textSubdued'}
+        >
+          {depositReceivedText}
+        </SizableText>
+      )}
+      <Icon name="ChevronRightSmallOutline" size="$4" color="$iconSubdued" />
+    </XStack>
+  );
+  const withdrawFeeLine = (
+    <XStack alignItems="center" gap="$1.5">
+      {withdrawFeeHint}
+      {withdrawFeeText !== undefined ? (
+        <SizableText size="$bodyMdMedium" color="$text">
+          {withdrawFeeText}
+        </SizableText>
+      ) : (
+        <Skeleton h="$4" w="$12" borderRadius="$1" />
+      )}
+    </XStack>
+  );
+  // What the slot holds instead of the plain button: an amount the wallet
+  // can't cover gets Add money with the reason beside it (the send page's
+  // Swap / Insufficient funds pair); one under the minimum says so on the
+  // button
+  let depositSlotAction: ReactNode;
+  if (shouldShowBuyButton) {
+    depositSlotAction = (
+      <XStack px="$5" gap="$2.5">
+        <Button
+          testID="perp-btn-buy"
+          variant="primary"
+          size="large"
+          flexGrow={1}
+          flexShrink={1}
+          textEllipsis
+          onPress={handleBuyPress}
+        >
+          {intl.formatMessage({ id: ETranslations.global_add_money })}
+        </Button>
+        <Button
+          testID="perp-deposit-insufficient"
+          disabled
+          size="large"
+          flexGrow={1}
+          flexShrink={1}
+          textEllipsis
+        >
+          {intl.formatMessage({ id: ETranslations.earn_insufficient_balance })}
+        </Button>
+      </XStack>
+    );
+  } else if (errorMessage) {
+    depositSlotAction = (
+      <XStack px="$5">{renderAmountReason(errorMessage)}</XStack>
+    );
+  }
+  const withdrawSlotAction: ReactNode = errorMessage ? (
+    <XStack px="$5">{renderAmountReason(errorMessage)}</XStack>
+  ) : undefined;
+  // A share of what Max fills; 100% is Max itself
+  const fillAmountPercent = (percent: 25 | 50 | 100) => {
+    if (selectedAction === 'deposit') {
+      const token = resolvedCurrentPerpsDepositSelectedToken;
+      if (!token?.balanceParsed) return;
+      if (percent === 100) {
+        handleMaxPress({
+          networkId: token.networkId ?? '',
+          isNative: !!token.isNative,
+          amount: token.balanceParsed,
+          symbol: token.symbol ?? '',
+          decimals: token.decimals ?? 6,
+          price: token.price,
+        });
+        return;
+      }
+      let maxBN = new BigNumber(token.balanceParsed);
+      if (token.isNative) {
+        const reserveGas = nativeTokenConfigs.find(
+          (item) => item.networkId === token.networkId,
+        )?.reserveGas;
+        if (reserveGas) {
+          maxBN = BigNumber.max(0, maxBN.minus(new BigNumber(reserveGas)));
+        }
+      }
+      const tokenShare = maxBN
+        .times(percent)
+        .div(100)
+        .decimalPlaces(token.decimals ?? 6, BigNumber.ROUND_DOWN);
+      const priceBN = token.price ? new BigNumber(token.price) : tokenPriceBN;
+      setAmount(
+        depositInputUnit === 'usd' && priceBN.gt(0)
+          ? tokenShare
+              .times(priceBN)
+              .decimalPlaces(2, BigNumber.ROUND_DOWN)
+              .toFixed()
+          : tokenShare.toFixed(),
+      );
+      return;
+    }
+    if (!isWithdrawDestinationReady) return;
+    if (percent === 100) {
+      handleMaxPress();
+      return;
+    }
+    setAmount(
+      maximumWithdrawAmountBN
+        .times(percent)
+        .div(100)
+        .decimalPlaces(2, BigNumber.ROUND_DOWN)
+        .toFixed(),
+    );
+  };
+  // The keys, with the shortcuts and the button sharing the slot above them
+  const renderAmountKeypad = ({
+    showAction,
+    ctaDisabled,
+    onCtaPress,
+    shortcutsDisabled,
+    slotAction,
+  }: {
+    showAction: boolean;
+    ctaDisabled: boolean;
+    onCtaPress: () => void;
+    shortcutsDisabled: boolean;
+    slotAction?: ReactNode;
+  }) => {
+    const keys = (
+      <AmountKeypadKeys
+        testID="perp-native-amount-keypad"
+        activation="release"
+        hasDecimal={amount.includes('.')}
+        isEmpty={!amount}
+        onKeyPress={handleNativeAmountKeyPress}
+        onClear={handleNativeAmountBackspaceLongPress}
+      />
+    );
+    const cta = (
+      <Button
+        testID="perp-native-amount-cta"
+        size="large"
+        variant="primary"
+        disabled={ctaDisabled}
+        loading={isSubmitting}
+        onPress={onCtaPress}
+      >
+        {nativeAmountCtaLabel}
+      </Button>
+    );
+    // The panel spans the page's side padding, and its slot's own top
+    // padding is the gap to the card
+    return (
+      <YStack mx="$-5" mt="$-3">
+        <AmountKeypadPanel
+          showAction={showAction}
+          action={slotAction ?? <YStack px="$5">{cta}</YStack>}
+          shortcuts={([25, 50, 100] as const).map((percent) => (
+            <AmountKeypadShortcut
+              key={percent}
+              testID={`perp-dw-shortcut-${percent}`}
+              disabled={shortcutsDisabled}
+              onPress={() => fillAmountPercent(percent)}
+            >
+              {`${percent}%`}
+            </AmountKeypadShortcut>
+          ))}
+        >
+          {keys}
+        </AmountKeypadPanel>
+      </YStack>
+    );
+  };
+  const depositCtaDisabled = shouldShowBuyButton
+    ? isSubmitting || balanceLoading || !checkAccountSupport
+    : !isValidAmount ||
+      isSubmitting ||
+      balanceLoading ||
+      !checkAccountSupport ||
+      isDepositQuoteLoading ||
+      (!depositToAmount.canDeposit && !shouldRefreshDepositQuote);
+
+  const depositFooterContent =
+    selectedAction === 'deposit' ? (
+      <YStack gap="$3" flexShrink={0}>
+        <YStack
+          bg={shouldUseNativeAmountKeypad ? '$bgStrong' : '$bgSubdued'}
+          borderRadius={shouldUseNativeAmountKeypad ? 25 : '$3'}
+          borderCurve={shouldUseNativeAmountKeypad ? 'continuous' : undefined}
+          px={shouldUseNativeAmountKeypad ? '$4' : '$3.5'}
+          py={shouldUseNativeAmountKeypad ? '$2.5' : '$2'}
+          width="100%"
+          // The card holds only the token row, so all of it opens the token
+          // list
+          {...(shouldUseNativeAmountKeypad &&
+            checkAccountSupport && {
+              role: 'button' as const,
+              onPress: openTokenSelectorPage,
+              pressStyle: { bg: '$bgStrongActive' },
+            })}
+        >
+          {shouldUseNativeAmountKeypad ? null : (
+            <>
+              <XStack
+                minHeight={44}
+                alignItems="center"
+                justifyContent="space-between"
+                gap="$2.5"
+              >
+                <XStack alignItems="center" gap="$1.5">
+                  {depositEstimateHint}
+                  {shouldShowDepositQuoteRefresh ? (
+                    <Stack
+                      w="$8"
+                      h="$8"
+                      ml="$-1"
+                      alignItems="center"
+                      justifyContent="center"
+                      borderRadius="$full"
+                      cursor="pointer"
+                      onPress={() => {
+                        if (shouldEnableDepositQuote) {
+                          void perpDepositQuoteAction();
+                        }
+                      }}
+                      hoverStyle={{ opacity: 0.7 }}
+                      pressStyle={{ opacity: 0.6 }}
+                    >
+                      <Icon
+                        name="RefreshCwOutline"
+                        size="$3.5"
+                        color="$iconSubdued"
+                      />
+                    </Stack>
+                  ) : null}
+                </XStack>
+                {isDepositQuoteLoading ? (
+                  <Skeleton h="$4" w="$20" borderRadius="$1" />
+                ) : (
+                  <YStack alignItems="flex-end" flexShrink={1}>
+                    <SizableText
+                      size="$bodyLgMedium"
+                      color="$text"
+                      textAlign="right"
+                      numberOfLines={1}
+                      flexShrink={1}
+                    >
+                      {numberFormat(depositToAmount.value, {
+                        formatter: 'value',
+                        formatterOptions: {
+                          currency: PERPS_CURRENCY_SYMBOL,
+                        },
+                      })}
+                    </SizableText>
+                    {shouldShowDepositEta ? (
+                      <SizableText
+                        size="$bodyXs"
+                        color="$textSubdued"
+                        textAlign="right"
+                        numberOfLines={2}
+                      >
+                        {intl.formatMessage({
+                          id: ETranslations.perp_deposit_eta_one_minute__desc,
+                        })}
+                      </SizableText>
+                    ) : null}
+                  </YStack>
+                )}
+              </XStack>
+              <Stack h="$px" bg="$borderSubdued" my="$1.5" />
+            </>
+          )}
           {depositTokenSelectComponent}
         </YStack>
 
@@ -2510,25 +2981,18 @@ function DepositWithdrawContent({
           </YStack>
         ) : null}
 
-        {shouldUseNativeAmountKeypad ? (
-          <PerpsDepositWithdrawAmountKeypad
-            onKeyPress={handleNativeAmountKeyPress}
-            onBackspaceLongPress={handleNativeAmountBackspaceLongPress}
-            ctaLabel={nativeAmountCtaLabel}
-            ctaDisabled={
-              shouldShowBuyButton
-                ? isSubmitting || balanceLoading || !checkAccountSupport
-                : !isValidAmount ||
-                  isSubmitting ||
-                  balanceLoading ||
-                  !checkAccountSupport ||
-                  isDepositQuoteLoading ||
-                  (!depositToAmount.canDeposit && !shouldRefreshDepositQuote)
-            }
-            ctaLoading={isSubmitting}
-            onCtaPress={shouldShowBuyButton ? handleBuyPress : handleConfirm}
-          />
-        ) : null}
+        {shouldUseNativeAmountKeypad
+          ? renderAmountKeypad({
+              showAction: shouldShowBuyButton || amountBN.gt(0),
+              ctaDisabled: depositCtaDisabled,
+              onCtaPress: shouldShowBuyButton ? handleBuyPress : handleConfirm,
+              slotAction: depositSlotAction,
+              shortcutsDisabled:
+                isSubmitting ||
+                !checkAccountSupport ||
+                !resolvedCurrentPerpsDepositSelectedToken?.balanceParsed,
+            })
+          : null}
       </YStack>
     ) : null;
 
@@ -2536,70 +3000,95 @@ function DepositWithdrawContent({
     selectedAction === 'withdraw' ? (
       <YStack gap="$3" flexShrink={0}>
         <YStack
-          bg="$bgSubdued"
-          borderRadius="$3"
-          px="$3.5"
-          py="$2"
+          bg={shouldUseNativeAmountKeypad ? '$bgStrong' : '$bgSubdued'}
+          borderRadius={shouldUseNativeAmountKeypad ? 25 : '$3'}
+          borderCurve={shouldUseNativeAmountKeypad ? 'continuous' : undefined}
+          px={shouldUseNativeAmountKeypad ? '$4' : '$3.5'}
+          py={shouldUseNativeAmountKeypad ? '$2.5' : '$2'}
           width="100%"
           gap="$0.5"
         >
-          <XStack
-            minHeight={44}
-            alignItems="center"
-            justifyContent="space-between"
-            gap="$2.5"
-          >
-            <SizableText size="$bodySm" color="$textSubdued">
-              {intl.formatMessage({
-                id: ETranslations.perp_account_panel_withrawable_value,
-              })}
-            </SizableText>
-            {shouldShowWithdrawableSkeleton && checkAccountSupport ? (
-              <Skeleton h="$4" w="$20" borderRadius="$1" />
-            ) : (
-              <XStack alignItems="center" gap="$2">
-                <SizableText size="$bodyLgMedium" color="$text">
-                  {availableBalance.displayBalance || '0.00'}
-                </SizableText>
-                <Button
-                  testID="perp-withdraw-max"
-                  disabled={!isWithdrawDestinationReady || isSubmitting}
-                  variant="secondary"
-                  size="small"
-                  px="$2.5"
-                  h="$8"
-                  minWidth={56}
-                  onPress={() => {
-                    handleMaxPress();
-                  }}
-                >
-                  {intl.formatMessage({ id: ETranslations.send_max })}
-                </Button>
-              </XStack>
-            )}
-          </XStack>
-          <Stack h="$px" bg="$borderSubdued" my="$1.5" />
-          <XStack
-            minHeight={44}
-            alignItems="center"
-            justifyContent="space-between"
-            gap="$2.5"
-          >
-            {withdrawFeeHint}
-            {withdrawFeeText !== undefined ? (
-              <SizableText
-                size="$bodyLgMedium"
-                color="$text"
-                textAlign="right"
-                numberOfLines={1}
-                flexShrink={1}
-              >
-                {withdrawFeeText}
+          {shouldUseNativeAmountKeypad ? (
+            // The label over the amount, as on the send page's balance card
+            <YStack minHeight={44} justifyContent="center">
+              <SizableText size="$bodySm" color="$textSubdued">
+                {intl.formatMessage({
+                  id: ETranslations.perp_account_panel_withrawable_value,
+                })}
               </SizableText>
-            ) : (
-              <Skeleton h="$4" w="$16" borderRadius="$1" />
-            )}
-          </XStack>
+              <XStack alignItems="center" mt="$0.5" minHeight={24}>
+                {shouldShowWithdrawableSkeleton && checkAccountSupport ? (
+                  <Skeleton h="$4" w="$20" borderRadius="$1" />
+                ) : (
+                  <SizableText size="$bodyLgMedium" color="$text">
+                    {availableBalance.displayBalance || '0.00'}
+                  </SizableText>
+                )}
+              </XStack>
+            </YStack>
+          ) : (
+            <XStack
+              minHeight={44}
+              alignItems="center"
+              justifyContent="space-between"
+              gap="$2.5"
+            >
+              <SizableText size="$bodySm" color="$textSubdued">
+                {intl.formatMessage({
+                  id: ETranslations.perp_account_panel_withrawable_value,
+                })}
+              </SizableText>
+              {shouldShowWithdrawableSkeleton && checkAccountSupport ? (
+                <Skeleton h="$4" w="$20" borderRadius="$1" />
+              ) : (
+                <XStack alignItems="center" gap="$2">
+                  <SizableText size="$bodyLgMedium" color="$text">
+                    {availableBalance.displayBalance || '0.00'}
+                  </SizableText>
+                  <Button
+                    testID="perp-withdraw-max"
+                    disabled={!isWithdrawDestinationReady || isSubmitting}
+                    variant="secondary"
+                    size="small"
+                    px="$2.5"
+                    h="$8"
+                    minWidth={56}
+                    onPress={() => {
+                      handleMaxPress();
+                    }}
+                  >
+                    {intl.formatMessage({ id: ETranslations.send_max })}
+                  </Button>
+                </XStack>
+              )}
+            </XStack>
+          )}
+          {shouldUseNativeAmountKeypad ? null : (
+            <>
+              <Stack h="$px" bg="$borderSubdued" my="$1.5" />
+              <XStack
+                minHeight={44}
+                alignItems="center"
+                justifyContent="space-between"
+                gap="$2.5"
+              >
+                {withdrawFeeHint}
+                {withdrawFeeText !== undefined ? (
+                  <SizableText
+                    size="$bodyLgMedium"
+                    color="$text"
+                    textAlign="right"
+                    numberOfLines={1}
+                    flexShrink={1}
+                  >
+                    {withdrawFeeText}
+                  </SizableText>
+                ) : (
+                  <Skeleton h="$4" w="$16" borderRadius="$1" />
+                )}
+              </XStack>
+            </>
+          )}
         </YStack>
 
         {hasWithdrawAccountChanged ? (
@@ -2643,16 +3132,15 @@ function DepositWithdrawContent({
           </YStack>
         ) : null}
 
-        {shouldUseNativeAmountKeypad ? (
-          <PerpsDepositWithdrawAmountKeypad
-            onKeyPress={handleNativeAmountKeyPress}
-            onBackspaceLongPress={handleNativeAmountBackspaceLongPress}
-            ctaLabel={nativeAmountCtaLabel}
-            ctaDisabled={withdrawSubmitDisabled}
-            ctaLoading={isSubmitting}
-            onCtaPress={handleConfirm}
-          />
-        ) : null}
+        {shouldUseNativeAmountKeypad
+          ? renderAmountKeypad({
+              showAction: amountBN.gt(0),
+              ctaDisabled: withdrawSubmitDisabled,
+              onCtaPress: handleConfirm,
+              shortcutsDisabled: !isWithdrawDestinationReady || isSubmitting,
+              slotAction: withdrawSlotAction,
+            })
+          : null}
       </YStack>
     ) : null;
 
@@ -2785,13 +3273,22 @@ function DepositWithdrawContent({
                   }),
                 }}
                 extraContent={
-                  <Stack h="$6" justifyContent="center" alignItems="center">
-                    {amountInputErrorMessage ? (
-                      <SizableText size="$bodySm" color="$textCritical">
-                        {amountInputErrorMessage}
-                      </SizableText>
-                    ) : null}
-                  </Stack>
+                  shouldUseNativeAmountKeypad ? (
+                    // As on the send page, the line shows once there's an
+                    // amount to estimate; its row keeps its height (6pt + a
+                    // 20pt line) so the amount above doesn't move
+                    <XStack pt="$1.5" minHeight={26} justifyContent="center">
+                      {amountBN.gt(0) ? depositReceiveLine : null}
+                    </XStack>
+                  ) : (
+                    <Stack h="$6" justifyContent="center" alignItems="center">
+                      {amountInputErrorMessage ? (
+                        <SizableText size="$bodySm" color="$textCritical">
+                          {amountInputErrorMessage}
+                        </SizableText>
+                      ) : null}
+                    </Stack>
+                  )
                 }
                 width="100%"
               />
@@ -2867,15 +3364,32 @@ function DepositWithdrawContent({
                           onPress={onPress}
                           disabled={disabledTrigger}
                           cursor={disabledTrigger ? 'default' : 'pointer'}
+                          // The fee line sits 4pt below, so the touch area
+                          // stops short of it
+                          {...(shouldUseNativeAmountKeypad && {
+                            hitSlop: { top: 8, bottom: 2, left: 8, right: 8 },
+                            pressStyle: { opacity: 0.6 },
+                          })}
                         >
-                          <SizableText size="$bodySm" color="$textSubdued">
+                          <SizableText
+                            size={
+                              shouldUseNativeAmountKeypad
+                                ? '$bodyMd'
+                                : '$bodySm'
+                            }
+                            color="$textSubdued"
+                          >
                             {intl.formatMessage({
                               id: ETranslations.global_to,
                             })}{' '}
                             {label ?? selectedWithdrawDestination.name}
                           </SizableText>
                           <Icon
-                            name="ChevronTriangleDownSmallSolid"
+                            name={
+                              shouldUseNativeAmountKeypad
+                                ? 'ChevronDownSmallOutline'
+                                : 'ChevronTriangleDownSmallSolid'
+                            }
                             size="$4"
                             color="$iconSubdued"
                           />
@@ -2885,7 +3399,8 @@ function DepositWithdrawContent({
                       offset={16}
                       floatingPanelProps={{ width: 200 }}
                     />
-                    {errorMessage ? (
+                    {shouldUseNativeAmountKeypad ? withdrawFeeLine : null}
+                    {!shouldUseNativeAmountKeypad && errorMessage ? (
                       <SizableText size="$bodySm" color="$textCritical">
                         {errorMessage}
                       </SizableText>

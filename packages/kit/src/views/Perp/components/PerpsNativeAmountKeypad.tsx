@@ -6,10 +6,7 @@ import { Button, Haptics, XStack, YStack } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
-import {
-  PerpsAmountKeypadKey,
-  PerpsAmountKeypadReleaseKey,
-} from './PerpsAmountKeypadKey';
+import { PerpsAmountKeypadKey } from './PerpsAmountKeypadKey';
 
 const CUSTOM_AMOUNT_KEYPAD_ROWS = [
   ['1', '2', '3'],
@@ -106,8 +103,4 @@ export function PerpsNativeAmountKeypad(props: IKeypadProps) {
       onBackspaceLongPress={clear}
     />
   );
-}
-
-export function PerpsDepositWithdrawAmountKeypad(props: IKeypadProps) {
-  return <AmountKeypad {...props} Key={PerpsAmountKeypadReleaseKey} />;
 }
