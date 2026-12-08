@@ -58,21 +58,67 @@ import { isShowToastError } from './updateStrategy';
 
 const MIN_EXECUTION_DURATION = 3000; // 3 seconds minimum execution time
 
+const BUNDLE_RESTART_LOCK_TIMEOUT_MS = 15_000;
+
 enum EInstallPackageState {
   installing = 'installing',
   awaitingBundleRestart = 'awaitingBundleRestart',
 }
 
 let installPackageState: EInstallPackageState | undefined;
+let bundleRestartLockTimer: ReturnType<typeof setTimeout> | undefined;
+
+function clearBundleRestartLockTimer() {
+  if (bundleRestartLockTimer) {
+    clearTimeout(bundleRestartLockTimer);
+    bundleRestartLockTimer = undefined;
+  }
+}
+
+function setAwaitingBundleRestartLock() {
+  installPackageState = EInstallPackageState.awaitingBundleRestart;
+  clearBundleRestartLockTimer();
+  // Auto-release if the restart event is lost across split runtimes or fails silently (V7).
+  bundleRestartLockTimer = setTimeout(() => {
+    bundleRestartLockTimer = undefined;
+    if (installPackageState === EInstallPackageState.awaitingBundleRestart) {
+      installPackageState = undefined;
+    }
+  }, BUNDLE_RESTART_LOCK_TIMEOUT_MS);
+  (bundleRestartLockTimer as { unref?: () => void })?.unref?.();
+}
+
+export async function runWithInstallPackageLock(
+  run: () => Promise<{ lockUntilRestart?: boolean } | void>,
+): Promise<boolean> {
+  if (installPackageState) return false;
+  installPackageState = EInstallPackageState.installing;
+  let lockUntilRestart = false;
+  try {
+    const result = await run();
+    if (result?.lockUntilRestart) {
+      setAwaitingBundleRestartLock();
+      lockUntilRestart = true;
+    }
+    return true;
+  } finally {
+    if (!lockUntilRestart) {
+      clearBundleRestartLockTimer();
+      installPackageState = undefined;
+    }
+  }
+}
 
 // Release the lock even if its initiating screen has unmounted.
 appEventBus.on(EAppEventBusNames.BundleUpdateRestartFailed, () => {
   if (installPackageState === EInstallPackageState.awaitingBundleRestart) {
+    clearBundleRestartLockTimer();
     installPackageState = undefined;
   }
 });
 
 export function resetInstallPackageLockForTest() {
+  clearBundleRestartLockTimer();
   installPackageState = undefined;
 }
 
@@ -271,7 +317,7 @@ export const useDownloadPackage = () => {
               });
             }
             await BundleUpdate.installBundle(data.downloadedEvent);
-            installPackageState = EInstallPackageState.awaitingBundleRestart;
+            setAwaitingBundleRestartLock();
             lockUntilRestart = true;
           } else {
             const installStarted = await AppUpdate.installPackage({
@@ -373,7 +419,7 @@ export const useDownloadPackage = () => {
     ],
   );
 
-  const verifyPackage = useCallback(async () => {
+  const verifyPackageInternal = useCallback(async () => {
     const appUpdateInfo =
       await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
 
@@ -432,7 +478,10 @@ export const useDownloadPackage = () => {
         e,
         installStageFailure ? 'install' : 'verifyPackage',
       );
-      if (error.code === EUpdateErrorCode.cancelled) return;
+      if (error.code === EUpdateErrorCode.cancelled) {
+        await backgroundApiProxy.serviceAppUpdate.cancelInFlightUpdate();
+        return;
+      }
       if (!installStageFailure) {
         defaultLogger.app.appUpdate.endVerifyPackage(
           false,
@@ -466,7 +515,12 @@ export const useDownloadPackage = () => {
     }
   }, [getSkipGPGVerification, recoverAppShellPackage]);
 
-  const verifyASC = useCallback(async () => {
+  const verifyPackage = useCallback(
+    () => withDownloadMutex(() => verifyPackageInternal()),
+    [verifyPackageInternal],
+  );
+
+  const verifyASCInternal = useCallback(async () => {
     const fileType = await getFileTypeFromUpdateInfo();
     ensureUpdateAttemptId();
     try {
@@ -505,12 +559,15 @@ export const useDownloadPackage = () => {
         timerUtils.wait(MIN_EXECUTION_DURATION),
       ]);
       defaultLogger.app.appUpdate.endVerifyASC(true);
-      await verifyPackage();
+      await verifyPackageInternal();
     } catch (e) {
       const appUpdateInfo =
         await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
       const error = getFailure(e, 'verifyASC');
-      if (error.code === EUpdateErrorCode.cancelled) return;
+      if (error.code === EUpdateErrorCode.cancelled) {
+        await backgroundApiProxy.serviceAppUpdate.cancelInFlightUpdate();
+        return;
+      }
       defaultLogger.app.appUpdate.endVerifyASC(false, createUpdateError(error));
       defaultLogger.app.appUpdate.softwareUpdateResult({
         ...buildSoftwareUpdateParams(
@@ -537,10 +594,15 @@ export const useDownloadPackage = () => {
     getFileTypeFromUpdateInfo,
     getSkipGPGVerification,
     recoverAppShellPackage,
-    verifyPackage,
+    verifyPackageInternal,
   ]);
 
-  const downloadASC = useCallback(async () => {
+  const verifyASC = useCallback(
+    () => withDownloadMutex(() => verifyASCInternal()),
+    [verifyASCInternal],
+  );
+
+  const downloadASCInternal = useCallback(async () => {
     const fileType = await getFileTypeFromUpdateInfo();
     ensureUpdateAttemptId();
     try {
@@ -579,12 +641,15 @@ export const useDownloadPackage = () => {
         timerUtils.wait(MIN_EXECUTION_DURATION),
       ]);
       defaultLogger.app.appUpdate.endDownloadASC(true);
-      await verifyASC();
+      await verifyASCInternal();
     } catch (e) {
       const appUpdateInfo =
         await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
       const error = getFailure(e, 'downloadASC');
-      if (error.code === EUpdateErrorCode.cancelled) return;
+      if (error.code === EUpdateErrorCode.cancelled) {
+        await backgroundApiProxy.serviceAppUpdate.cancelInFlightUpdate();
+        return;
+      }
       defaultLogger.app.appUpdate.endDownloadASC(
         false,
         createUpdateError(error),
@@ -614,8 +679,13 @@ export const useDownloadPackage = () => {
     getFileTypeFromUpdateInfo,
     getSkipGPGVerification,
     recoverAppShellPackage,
-    verifyASC,
+    verifyASCInternal,
   ]);
+
+  const downloadASC = useCallback(
+    () => withDownloadMutex(() => downloadASCInternal()),
+    [downloadASCInternal],
+  );
 
   const downloadPackage = useCallback(
     async (options?: {
@@ -790,7 +860,7 @@ export const useDownloadPackage = () => {
             ...activeDownloadParams,
             ...result,
           });
-          await downloadASC();
+          await downloadASCInternal();
         } catch (e) {
           const failureSource =
             e instanceof DownloadGaveUpError &&
@@ -801,7 +871,10 @@ export const useDownloadPackage = () => {
               ? createUpdateError(params.updateError)
               : e;
           const error = getFailure(failureSource, 'download');
-          if (error.code === EUpdateErrorCode.cancelled) return;
+          if (error.code === EUpdateErrorCode.cancelled) {
+            await backgroundApiProxy.serviceAppUpdate.cancelInFlightUpdate();
+            return;
+          }
           defaultLogger.app.appUpdate.softwareUpdateResult({
             ...softwareUpdateParams,
             status: 'failed',
@@ -835,7 +908,7 @@ export const useDownloadPackage = () => {
         }
       });
     },
-    [downloadASC, getSkipGPGVerification, intl],
+    [downloadASCInternal, getSkipGPGVerification, intl],
   );
 
   const resetToInComplete = useCallback(async () => {
@@ -897,7 +970,7 @@ export const useDownloadPackage = () => {
         }
         if (fileType === EUpdateFileType.jsBundle) {
           await BundleUpdate.installBundle(params);
-          installPackageState = EInstallPackageState.awaitingBundleRestart;
+          setAwaitingBundleRestartLock();
           lockUntilRestart = true;
         } else {
           await AppUpdate.manualInstallPackage({

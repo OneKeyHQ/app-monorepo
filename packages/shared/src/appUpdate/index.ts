@@ -11,6 +11,7 @@ import type { IDownloadProgressScope } from '../modules3rdParty/auto-update/type
 
 export * from './utils';
 export * from './type';
+export * from './stateMachine';
 
 /**
  * Strategies that auto-download in the background without user confirmation
