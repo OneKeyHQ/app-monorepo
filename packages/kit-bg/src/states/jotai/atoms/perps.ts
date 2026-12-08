@@ -464,6 +464,7 @@ export const {
   use: usePerpsComputedAccountValueAtom,
 } = globalAtomComputedR<{
   accountValue: string | undefined;
+  perpsRiskEquityUsd?: string;
   withdrawable: string | undefined;
   availableUsdc: string | undefined;
   isLoading: boolean;
@@ -540,6 +541,11 @@ export const {
         : '0';
       return {
         accountValue: activeSpotData.spotTotalUsd,
+        // Portfolio margin needs collateral weights and borrow data that these feeds do not carry.
+        perpsRiskEquityUsd:
+          mode === EHyperLiquidAbstractionMode.UNIFIED_ACCOUNT && activeSummary
+            ? (usdcBalance?.total ?? '0')
+            : undefined,
         withdrawable: usdcWithdrawable,
         availableUsdc: usdcWithdrawable,
         isLoading: activeSpotData.spotTotalUsd === undefined,
@@ -555,6 +561,7 @@ export const {
         : undefined;
     return {
       accountValue,
+      perpsRiskEquityUsd: perpEquity,
       withdrawable: activeSummary?.withdrawable,
       availableUsdc: activeSummary?.usdcWithdrawable,
       isLoading: accountValue === undefined,

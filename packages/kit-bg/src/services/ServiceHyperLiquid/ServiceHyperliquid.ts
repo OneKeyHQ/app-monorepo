@@ -1563,10 +1563,16 @@ export default class ServiceHyperliquid extends ServiceBase {
     );
   }
 
+  private lastPortfolioRequestAt = 0;
+
   _fetchHlPortfolioMemo = cacheUtils.memoizee(
     async (address: string): Promise<IHyperliquidPortfolioSnapshot> => {
       const { infoClient } = hyperLiquidApiClients;
       const user = address.toLowerCase() as IHex;
+      // Both the panel and SimpleDB order snapshots by fetchedAt. A slow price
+      // or metadata request must not make older balances look newer.
+      const fetchedAt = Math.max(Date.now(), this.lastPortfolioRequestAt + 1);
+      this.lastPortfolioRequestAt = fetchedAt;
       // The abstraction mode request only depends on the address, so run it
       // alongside the clearinghouse fetches instead of as a second serial wave.
       const abstractionModePromise = this._getPortfolioAbstractionMode(
@@ -1623,7 +1629,7 @@ export default class ServiceHyperliquid extends ServiceBase {
           this._spotMappings.baseNameToPairName[coin],
         abstractionMode,
         isDegraded: hasMissingSubDexState || hasMissingSpotState,
-        now: Date.now(),
+        now: fetchedAt,
       });
     },
     {
@@ -2573,6 +2579,7 @@ export default class ServiceHyperliquid extends ServiceBase {
 
   async updateSpotAssetCtxsMap(data: IWsSpotAssetCtxs) {
     if (!Array.isArray(data)) return;
+    const previous = this.latestSpotContexts;
     this.latestSpotContexts = data;
     this.spotContextsReceivedAt = Date.now();
     this.rebuildSpotValuationPrices(data);
@@ -2581,6 +2588,7 @@ export default class ServiceHyperliquid extends ServiceBase {
       if (ctx?.coin && ctx?.markPx) {
         map[ctx.coin] = {
           markPx: ctx.markPx,
+          valuationMarkPx: ctx.markPx,
           prevDayPx: ctx.prevDayPx,
           dayNtlVlm: ctx.dayNtlVlm,
           circulatingSupply: ctx.circulatingSupply,
@@ -2588,6 +2596,12 @@ export default class ServiceHyperliquid extends ServiceBase {
         };
       }
     });
+    // Keep trading fallback prices while dropping valuation marks missing from this frame.
+    for (const { coin } of previous ?? []) {
+      const cached = this._spotPriceCache[coin];
+      if (cached && !map[coin])
+        this._spotPriceCache[coin] = { ...cached, valuationMarkPx: undefined };
+    }
     Object.keys(map).forEach((coin) => this._spotContextPriceCoins.add(coin));
     this._flushSpotPrices(map);
     await this.recalculateSpotTotalUsd({ force: true });

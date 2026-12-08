@@ -6,7 +6,10 @@ import {
   PERPS_HL_PORTFOLIO_SNAPSHOT_MAX_AGE_MS,
 } from '../consts/perpCache';
 
-import { calculateSpotBalancesTotalUsd } from './perpsUtils';
+import {
+  buildPreferredSpotUniverseByBaseNameMap,
+  calculateSpotBalancesTotalUsd,
+} from './perpsUtils';
 
 import type {
   IHyperliquidPerpPositionSnapshot,
@@ -140,39 +143,47 @@ export function aggregateClearinghouseStates(
   };
 }
 
+export function buildSpotTokenUsdPrices(
+  spotUniverses: { name: string; baseName: string; quoteName: string }[],
+  getMark: (pair: string) => string | undefined,
+): Record<string, string> {
+  const preferred = buildPreferredSpotUniverseByBaseNameMap(spotUniverses);
+  const prices: Record<string, string> = { [USDC]: '1' };
+  Object.values(preferred).forEach(({ name, baseName, quoteName }) => {
+    if (baseName === USDC) return;
+    let conversion: string | undefined = '1';
+    if (quoteName !== USDC) {
+      const quoteMarket = preferred[quoteName];
+      if (quoteMarket?.quoteName !== USDC) return;
+      conversion = getMark(quoteMarket.name);
+    }
+    const mark = getMark(name);
+    if (mark !== undefined && conversion !== undefined) {
+      const usd = new BigNumber(mark).times(conversion);
+      if (usd.isFinite() && usd.gte(0)) prices[baseName] = usd.toFixed();
+    }
+  });
+  return prices;
+}
+
 export function buildSpotPriceMap(
   metaAndCtxs: ISpotMetaAndAssetCtxsResponse,
 ): Record<string, string> {
   const [meta, ctxs] = metaAndCtxs ?? [];
-  const priceMap: Record<string, string> = { [USDC]: '1' };
-  if (!meta?.universe || !meta?.tokens || !Array.isArray(ctxs)) return priceMap;
-  const tokenByIndex = new Map(meta.tokens.map((t) => [t.index, t]));
-  const ctxByCoin = new Map(ctxs.map((c) => [c.coin, c]));
-  const pairs = new Map<string, Map<string, string>>();
-  meta.universe.forEach((pair) => {
-    const base = tokenByIndex.get(pair.tokens[0])?.name;
-    const quote = tokenByIndex.get(pair.tokens[1])?.name;
-    if (!base || !quote) return;
-    const quotes = pairs.get(base) ?? new Map<string, string>();
-    quotes.set(quote, pair.name);
-    pairs.set(base, quotes);
+  if (!meta?.universe || !meta?.tokens || !Array.isArray(ctxs))
+    return { [USDC]: '1' };
+  const tokens = new Map(meta.tokens.map((token) => [token.index, token.name]));
+  const spotUniverses = meta.universe.flatMap((pair) => {
+    const baseName = tokens.get(pair.tokens[0]);
+    const quoteName = tokens.get(pair.tokens[1]);
+    return baseName && quoteName
+      ? [{ name: pair.name, baseName, quoteName }]
+      : [];
   });
-  // The trading UI prefers a USDC market. Otherwise it converts the first
-  // quoted market using that quote token's direct USDC mark.
-  pairs.forEach((quotes, base) => {
-    if (base === USDC) return;
-    const quote = quotes.has(USDC) ? USDC : quotes.keys().next().value;
-    if (!quote) return;
-    const mark = ctxByCoin.get(quotes.get(quote) ?? '')?.markPx;
-    const conversion =
-      quote === USDC
-        ? '1'
-        : ctxByCoin.get(pairs.get(quote)?.get(USDC) ?? '')?.markPx;
-    if (mark !== undefined && conversion !== undefined) {
-      const usd = new BigNumber(mark).times(conversion);
-      if (usd.isFinite() && usd.gte(0)) priceMap[base] = usd.toFixed();
-    }
-  });
+  const marks = new Map(ctxs.map((ctx) => [ctx.coin, ctx.markPx]));
+  const priceMap = buildSpotTokenUsdPrices(spotUniverses, (pair) =>
+    marks.get(pair),
+  );
   for (const ctx of ctxs) {
     if (ctx.coin.startsWith('#')) priceMap[ctx.coin] = ctx.markPx;
   }

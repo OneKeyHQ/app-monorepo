@@ -5,6 +5,10 @@ import type { IWsSpotStateWithAvailability } from '@onekeyhq/shared/types/hyperl
 import { ESubscriptionType } from '@onekeyhq/shared/types/hyperliquid/types';
 
 import {
+  type ISimpleDbPerpData,
+  SimpleDbEntityPerp,
+} from '../../dbs/simple/entity/SimpleDbEntityPerp';
+import {
   perpsAbstractionModeAtom,
   perpsActiveAccountAtom,
   perpsActiveAccountStatusInfoAtom,
@@ -176,6 +180,21 @@ describe('ServiceHyperliquid spot price source', () => {
     ]);
     await receiveMid('0.001239');
     expectPrice('0.0011');
+  });
+
+  it('drops missing valuation marks even if the trading row still has a price', async () => {
+    await receive(ESubscriptionType.SPOT_ASSET_CTXS, [spotCtx]);
+    expect(spotAssetCtxsMapAtom.set).toHaveBeenLastCalledWith({
+      '@241': expect.objectContaining({ valuationMarkPx: spotCtx.markPx }),
+    });
+    await receive(ESubscriptionType.SPOT_ASSET_CTXS, []);
+    await receiveMid('0.002');
+    expect(spotAssetCtxsMapAtom.set).toHaveBeenLastCalledWith({
+      '@241': expect.objectContaining({
+        markPx: '0.002',
+        valuationMarkPx: undefined,
+      }),
+    });
   });
 
   it('falls back to mids once the context subscription is no longer wanted', async () => {
@@ -456,6 +475,46 @@ describe('ServiceHyperliquid outcome balance completeness', () => {
       service.fetchHyperliquidPortfolioByAddress('0xabc'),
     ).rejects.toThrow('offline');
     expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the newer balance when an earlier snapshot finishes pricing last', async () => {
+    let data: ISimpleDbPerpData = {};
+    const perp = new SimpleDbEntityPerp();
+    jest.spyOn(perp, 'getPerpData').mockImplementation(async () => data);
+    jest.spyOn(perp, 'setPerpData').mockImplementation(async (update) => {
+      data = update(data);
+    });
+    service = new ServiceHyperliquid({ backgroundApi: { simpleDb: { perp } } });
+    mockPortfolio([usdc, outcome]);
+    const meta =
+      Promise.withResolvers<
+        Awaited<ReturnType<typeof hyperLiquidApiClients.infoClient.outcomeMeta>>
+      >();
+    const waitingForMeta = Promise.withResolvers<void>();
+    jest
+      .spyOn(hyperLiquidApiClients.infoClient, 'outcomeMeta')
+      .mockImplementationOnce(() => {
+        waitingForMeta.resolve();
+        return meta.promise;
+      });
+    const earlier = service.getHyperliquidPortfolioSnapshot({
+      address: '0xabc',
+      allowStale: false,
+    });
+    await waitingForMeta.promise;
+    mockPortfolio([{ ...usdc, total: '132' }]);
+    const newer = await service.getHyperliquidPortfolioSnapshot({
+      address: '0xAbC',
+      force: true,
+    });
+    meta.resolve({ questions: [], outcomes: [] });
+    const older = await earlier;
+    expect(newer?.netWorthUsd).toBe('132');
+    expect(older?.netWorthUsd).toBe('102.5');
+    expect(older?.fetchedAt).toBeLessThan(newer?.fetchedAt ?? 0);
+    await expect(
+      perp.getHyperliquidPortfolioSnapshot('0xabc'),
+    ).resolves.toEqual(newer);
   });
 
   it('shares the REST price request between spot startup and a portfolio snapshot', async () => {

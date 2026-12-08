@@ -835,12 +835,45 @@ describe('perpsComputedAccountValueAtom withdrawable', () => {
     expect(jotaiDefaultStore.get(perpsComputedAccountValueAtom.atom())).toEqual(
       {
         accountValue: '1000',
+        perpsRiskEquityUsd: '200',
         withdrawable: '150',
         availableUsdc: '150',
         isLoading: false,
       },
     );
   });
+
+  it.each([
+    [EHyperLiquidAbstractionMode.UNIFIED_ACCOUNT, '200', '150'],
+    [EHyperLiquidAbstractionMode.PORTFOLIO_MARGIN, undefined, '150'],
+    [EHyperLiquidAbstractionMode.DISABLED, '900', '500'],
+    [EHyperLiquidAbstractionMode.DEX_ABSTRACTION, '900', '500'],
+  ] as const)(
+    'keeps risk equity and withdrawal independent of outcome holdings in %s',
+    (mode, equity, withdrawable) => {
+      seedAtoms(mode);
+      const read = () =>
+        jotaiDefaultStore.get(perpsComputedAccountValueAtom.atom());
+      const before = read();
+      const spot = jotaiDefaultStore.get(perpsSpotBalancesAtom.atom());
+      jotaiDefaultStore.set(perpsSpotBalancesAtom.atom(), {
+        accountAddress: ADDR,
+        spotTotalUsd: '4000',
+        balances: [
+          ...(spot?.balances ?? []),
+          { coin: '+1', total: '6000', hold: '0', entryNtl: '0' },
+        ],
+      });
+      const after = read();
+      expect(Number(after.accountValue) - Number(before.accountValue)).toBe(
+        3000,
+      );
+      for (const value of [before, after]) {
+        expect(value.perpsRiskEquityUsd).toBe(equity);
+        expect(value.withdrawable).toBe(withdrawable);
+      }
+    },
+  );
 
   // PM uses the same spot-side USDC proxy as unified; the per-dex
   // summary.withdrawable (500) is not meaningful and must not be used.
