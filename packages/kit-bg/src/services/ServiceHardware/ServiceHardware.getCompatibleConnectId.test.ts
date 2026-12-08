@@ -556,6 +556,65 @@ describe('ServiceHardware.getCompatibleConnectId', () => {
     }
   });
 
+  it('does not deprecate another hardware device wallet sharing a historical BLE alias when serials differ', async () => {
+    const deviceA = {
+      id: 'db-device-a',
+      connectId: 'AA:BB:CC:DD:EE:FF',
+      bleConnectId: 'AA:BB:CC:DD:EE:FF',
+      usbConnectId: 'PR_DEVICE_A',
+      uuid: 'PR_DEVICE_A',
+      deviceId: 'DEVICE_ID_A',
+      vendor: EHardwareVendor.onekey,
+      name: 'OneKey Pro A',
+      features: '{}',
+      settingsRaw: '{}',
+      createdAt: 0,
+      updatedAt: 0,
+    } as IDBDevice;
+    const deviceB = {
+      id: 'db-device-b',
+      connectId: 'AA:BB:CC:DD:EE:FF',
+      bleConnectId: 'AA:BB:CC:DD:EE:FF',
+      uuid: 'PR_DEVICE_B',
+      deviceId: 'DEVICE_ID_B',
+      vendor: EHardwareVendor.onekey,
+      name: 'OneKey Pro B',
+      features: '{}',
+      settingsRaw: '{}',
+      createdAt: 0,
+      updatedAt: 0,
+    } as IDBDevice;
+    const updateWalletsDeprecatedState = jest.fn().mockResolvedValue(true);
+    const service = new ServiceHardware({
+      backgroundApi: {
+        serviceAccount: {
+          getAllHwQrWalletWithDevice: jest.fn().mockResolvedValue({
+            'hw-wallet-a': {
+              wallet: { id: 'hw-wallet-a' },
+              device: deviceA,
+            },
+            'hw-wallet-b': {
+              wallet: { id: 'hw-wallet-b' },
+              device: deviceB,
+            },
+          }),
+          updateWalletsDeprecatedState,
+        },
+      } as unknown as IBackgroundApi,
+    });
+
+    await service.updateHwWalletsDeprecatedStatus({
+      connectId: 'PR_DEVICE_A',
+      dbDevice: deviceA,
+    });
+
+    expect(updateWalletsDeprecatedState).toHaveBeenCalledWith({
+      willUpdateDeprecateMap: {
+        'hw-wallet-a': true,
+      },
+    });
+  });
+
   it('preserves BLE transport across resolveHardwareTransport and follow-up getDeviceState when another device is attached over USB', async () => {
     Object.assign(mutablePlatformEnv, {
       isDesktop: false,

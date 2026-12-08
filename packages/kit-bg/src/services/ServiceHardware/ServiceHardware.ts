@@ -4458,28 +4458,29 @@ class ServiceHardware extends ServiceBase {
       });
 
     const willUpdateDeprecateMap: Record<string, boolean> = {};
-    const targetConnectIds = new Set(
-      [
-        connectId,
-        dbDevice?.connectId,
-        dbDevice?.usbConnectId,
-        dbDevice?.bleConnectId,
-      ]
-        .filter((value): value is string => Boolean(value))
-        .map((value) => value.toLowerCase()),
-    );
+    const normalizedConnectId = connectId.toLowerCase();
+    const targetVendor = dbDevice
+      ? (dbDevice.vendor ?? EHardwareVendor.onekey)
+      : undefined;
 
     for (const walletWithDevice of Object.values(allHwWallets)) {
       const wallet = walletWithDevice.wallet;
       const device = walletWithDevice.device;
 
       if (wallet?.id && device) {
-        const isSameDevice =
-          (Boolean(dbDevice?.id) && device.id === dbDevice?.id) ||
-          [device.connectId, device.usbConnectId, device.bleConnectId].some(
-            (value) =>
-              Boolean(value && targetConnectIds.has(value.toLowerCase())),
-          );
+        let isSameDevice = false;
+        if (dbDevice) {
+          const sameVendor =
+            (device.vendor ?? EHardwareVendor.onekey) === targetVendor;
+          isSameDevice =
+            sameVendor && deviceUtils.isSamePhysicalDevice(dbDevice, device);
+        } else {
+          isSameDevice = [
+            device.connectId,
+            device.usbConnectId,
+            device.bleConnectId,
+          ].some((value) => value?.toLowerCase() === normalizedConnectId);
+        }
 
         // only handle wallet with same device/connectId
         if (isSameDevice) {
