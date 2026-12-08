@@ -45,7 +45,9 @@ export function createActiveAccountFirmwareUpdateDetector({
     const shouldRetry =
       result.status === 'busy' ||
       (result.status === 'failed' && !hasScheduledFailure) ||
-      (result.status === 'throttled' && !hasScheduledThrottle);
+      (result.status === 'throttled' &&
+        result.reason !== 'cooldown' &&
+        !hasScheduledThrottle);
     if (!shouldRetry) {
       return;
     }

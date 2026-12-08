@@ -167,8 +167,13 @@ export type IStartUpdateWorkflowV2Result = {
 
 export type IDetectActiveAccountFirmwareUpdatesResult =
   | {
-      status: 'busy' | 'failed' | 'throttled';
+      status: 'busy' | 'failed';
       retryAfterMs: number;
+    }
+  | {
+      status: 'throttled';
+      retryAfterMs: number;
+      reason?: 'startup-delay' | 'cooldown';
     }
   | {
       status: 'finished' | 'skipped';
@@ -791,6 +796,10 @@ class ServiceFirmwareUpdate extends ServiceBase {
           if (!this.detectMap.shouldDetect({ connectId: detectConnectId })) {
             return {
               status: 'throttled',
+              reason: this.detectMap.detectMapCache[detectConnectId]
+                ?.lastDetectAt
+                ? 'cooldown'
+                : 'startup-delay',
               retryAfterMs: Math.max(
                 1,
                 this.detectMap.getNextDetectDelay({
