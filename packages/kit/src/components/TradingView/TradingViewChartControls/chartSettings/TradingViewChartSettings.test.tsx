@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 
-import type { ReactNode } from 'react';
+import type { KeyboardEvent, ReactNode, Ref } from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
@@ -44,22 +44,32 @@ jest.mock('@onekeyhq/components', () => {
   const View = ({
     children,
     disabled,
+    onKeyDown,
     onPress,
+    ref,
+    tabIndex,
     testID,
     'aria-checked': ariaChecked,
   }: {
     children?: ReactNode;
     disabled?: boolean;
+    onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void;
     onPress?: () => void;
+    ref?: Ref<HTMLButtonElement>;
+    tabIndex?: number;
     testID?: string;
     'aria-checked'?: boolean;
   }) =>
-    onPress ? (
+    onPress || onKeyDown ? (
       <button
+        ref={ref}
         data-checked={ariaChecked}
+        data-pressable={String(Boolean(onPress))}
         data-testid={testID}
         disabled={disabled}
         onClick={onPress}
+        onKeyDown={onKeyDown}
+        tabIndex={tabIndex}
         type="button"
       >
         {children}
@@ -393,7 +403,7 @@ describe('TradingViewChartSettings', () => {
 
     // The floating window is the default and takes no press.
     expect(getCard('window').getAttribute('data-checked')).toBe('true');
-    expect(getCard('window').tagName).toBe('DIV');
+    expect(getCard('window').getAttribute('data-pressable')).toBe('false');
     expect(getCard('top').getAttribute('data-checked')).toBe('false');
 
     fireEvent.click(getCard('top'));
@@ -403,6 +413,46 @@ describe('TradingViewChartSettings', () => {
 
     fireEvent.click(getCard('none'));
     expect(onChange.mock.calls.at(-1)?.[0].dataPanel).toBe('none');
+  });
+
+  it('moves the candle summary pick with the keyboard, as a radio group', () => {
+    const onChange = jest.fn<void, [ITradingViewChartSettingsValue]>();
+    render(
+      <TradingViewChartSettings
+        defaultValue={createTradingViewChartSettingsValue()}
+        mobileLayout
+        onChange={onChange}
+      />,
+    );
+    const getCard = (style: string) =>
+      screen.getByTestId(`trading-view-settings-data-panel-${style}`);
+
+    // The picked card is the group's one tab stop.
+    expect(
+      ['top', 'window', 'none'].map((style) => getCard(style).tabIndex),
+    ).toEqual([-1, 0, -1]);
+
+    getCard('window').focus();
+    fireEvent.keyDown(getCard('window'), { key: 'ArrowRight' });
+    expect(onChange.mock.calls.at(-1)?.[0].dataPanel).toBe('none');
+    expect(document.activeElement).toBe(getCard('none'));
+    expect(getCard('none').tabIndex).toBe(0);
+
+    // The arrows wrap around; Home and End go to the ends.
+    fireEvent.keyDown(getCard('none'), { key: 'ArrowRight' });
+    expect(onChange.mock.calls.at(-1)?.[0].dataPanel).toBe('top');
+    expect(document.activeElement).toBe(getCard('top'));
+    fireEvent.keyDown(getCard('top'), { key: 'ArrowLeft' });
+    expect(onChange.mock.calls.at(-1)?.[0].dataPanel).toBe('none');
+    fireEvent.keyDown(getCard('none'), { key: 'Home' });
+    expect(onChange.mock.calls.at(-1)?.[0].dataPanel).toBe('top');
+    fireEvent.keyDown(getCard('top'), { key: 'End' });
+    expect(onChange.mock.calls.at(-1)?.[0].dataPanel).toBe('none');
+
+    // Space on the picked card changes nothing.
+    const callCount = onChange.mock.calls.length;
+    fireEvent.keyDown(getCard('none'), { key: ' ' });
+    expect(onChange).toHaveBeenCalledTimes(callCount);
   });
 
   it('takes no candle summary pick while the crosshair is off', () => {
@@ -420,8 +470,14 @@ describe('TradingViewChartSettings', () => {
     );
 
     const topCard = screen.getByTestId('trading-view-settings-data-panel-top');
-    expect(topCard.tagName).toBe('DIV');
+    expect(topCard.getAttribute('data-pressable')).toBe('false');
     fireEvent.click(topCard);
+    // The keyboard skips the group and cannot change it either.
+    const windowCard = screen.getByTestId(
+      'trading-view-settings-data-panel-window',
+    );
+    expect(windowCard.tabIndex).toBe(-1);
+    fireEvent.keyDown(windowCard, { key: 'ArrowRight' });
     expect(onChange).not.toHaveBeenCalled();
   });
 

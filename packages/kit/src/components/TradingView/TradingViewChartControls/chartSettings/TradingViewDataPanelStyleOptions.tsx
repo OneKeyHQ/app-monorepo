@@ -1,8 +1,10 @@
-import { Fragment } from 'react';
+import { Fragment, useCallback, useEffect, useRef } from 'react';
+import type { KeyboardEvent } from 'react';
 
 import { useIntl } from 'react-intl';
 
 import { SizableText, Stack, XStack, YStack } from '@onekeyhq/components';
+import type { TamaguiElement } from '@onekeyhq/components/src/shared/tamagui';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { TRADING_VIEW_NATIVE_THEME_COLORS } from '@onekeyhq/shared/types/tradingViewNative';
@@ -54,6 +56,39 @@ const PREVIEW_CANDLES = [
 const PREVIEW_TOP_OVERLAY_HEIGHT = 10;
 const PREVIEW_WINDOW = { left: 4, top: 4, width: 16, height: 20 } as const;
 const PREVIEW_OVERLAY_COLOR = '$neutral5';
+const CARD_FOCUS_VISIBLE_STYLE = {
+  outlineColor: '$focusRing',
+  outlineOffset: 2,
+  outlineStyle: 'solid',
+  outlineWidth: 2,
+} as const;
+
+// The radio group keys: arrows move the pick (wrapping), Home and End go to
+// the ends, Space and Enter pick the focused card.
+function getKeyboardPick(
+  key: string,
+  style: ITradingViewChartSettingsDataPanelStyle,
+): ITradingViewChartSettingsDataPanelStyle | undefined {
+  const options = TRADING_VIEW_DATA_PANEL_STYLE_OPTIONS;
+  const index = options.indexOf(style);
+  switch (key) {
+    case 'ArrowRight':
+    case 'ArrowDown':
+      return options[(index + 1) % options.length];
+    case 'ArrowLeft':
+    case 'ArrowUp':
+      return options[(index + options.length - 1) % options.length];
+    case 'Home':
+      return options[0];
+    case 'End':
+      return options[options.length - 1];
+    case ' ':
+    case 'Enter':
+      return style;
+    default:
+      return undefined;
+  }
+}
 
 function DataPanelStylePreview({
   style,
@@ -129,23 +164,44 @@ function DataPanelStyleCard({
   selected,
   disabled,
   onSelect,
+  onKeyDown,
+  onElementChange,
 }: {
   style: ITradingViewChartSettingsDataPanelStyle;
   label: string;
   selected: boolean;
   disabled: boolean;
   onSelect: (style: ITradingViewChartSettingsDataPanelStyle) => void;
+  onKeyDown: (
+    style: ITradingViewChartSettingsDataPanelStyle,
+    event: KeyboardEvent<HTMLElement>,
+  ) => void;
+  onElementChange: (
+    style: ITradingViewChartSettingsDataPanelStyle,
+    element: TamaguiElement | null,
+  ) => void;
 }) {
   const borderWidth = selected ? SELECTED_BORDER_WIDTH : 1;
   const interactive = !disabled && !selected;
+  const isWeb = !platformEnv.isNative;
+  // One tab stop for the group, on the picked card, as a radio group has.
+  const tabIndex = selected && !disabled ? 0 : -1;
 
   return (
     <YStack
+      ref={(element: TamaguiElement | null) => onElementChange(style, element)}
       testID={`trading-view-settings-data-panel-${style}`}
       role="radio"
       aria-label={label}
       aria-checked={selected}
       aria-disabled={disabled}
+      tabIndex={isWeb ? tabIndex : undefined}
+      onKeyDown={
+        isWeb
+          ? (event: KeyboardEvent<HTMLElement>) => onKeyDown(style, event)
+          : undefined
+      }
+      focusVisibleStyle={CARD_FOCUS_VISIBLE_STYLE}
       flex={1}
       flexBasis={0}
       minWidth={0}
@@ -195,6 +251,51 @@ export function TradingViewDataPanelStyleOptions({
   onChange: (value: ITradingViewChartSettingsDataPanelStyle) => void;
 }) {
   const intl = useIntl();
+  const cardElementsRef = useRef(
+    new Map<ITradingViewChartSettingsDataPanelStyle, HTMLElement>(),
+  );
+  // A key moves the focus with the pick, once the pick has rendered.
+  const pendingFocusRef =
+    useRef<ITradingViewChartSettingsDataPanelStyle | null>(null);
+  const handleElementChange = useCallback(
+    (
+      style: ITradingViewChartSettingsDataPanelStyle,
+      element: TamaguiElement | null,
+    ) => {
+      if (element) {
+        cardElementsRef.current.set(style, element as unknown as HTMLElement);
+      } else {
+        cardElementsRef.current.delete(style);
+      }
+    },
+    [],
+  );
+  const handleKeyDown = useCallback(
+    (
+      style: ITradingViewChartSettingsDataPanelStyle,
+      event: KeyboardEvent<HTMLElement>,
+    ) => {
+      const pick = disabled ? undefined : getKeyboardPick(event.key, style);
+      if (!pick) {
+        return;
+      }
+      event.preventDefault();
+      if (pick === value) {
+        cardElementsRef.current.get(pick)?.focus();
+        return;
+      }
+      pendingFocusRef.current = pick;
+      onChange(pick);
+    },
+    [disabled, onChange, value],
+  );
+  useEffect(() => {
+    const pendingFocus = pendingFocusRef.current;
+    pendingFocusRef.current = null;
+    if (pendingFocus === value) {
+      cardElementsRef.current.get(pendingFocus)?.focus();
+    }
+  }, [value]);
 
   return (
     <XStack
@@ -215,6 +316,8 @@ export function TradingViewDataPanelStyleOptions({
           selected={style === value}
           disabled={disabled}
           onSelect={onChange}
+          onKeyDown={handleKeyDown}
+          onElementChange={handleElementChange}
         />
       ))}
     </XStack>
