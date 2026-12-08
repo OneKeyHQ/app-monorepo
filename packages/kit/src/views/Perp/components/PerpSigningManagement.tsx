@@ -6,7 +6,6 @@ import { useWindowDimensions } from 'react-native';
 import {
   Button,
   Dialog,
-  Divider,
   Icon,
   SegmentControl,
   SizableText,
@@ -21,14 +20,16 @@ import { useIsMounted } from '@onekeyhq/kit/src/hooks/useIsMounted';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import {
   useHyperLiquidAgentPasswordStatusAtom,
-  usePerpsAccountLoadingInfoAtom,
   usePerpsActiveAccountAtom,
+  usePerpsActiveAccountStatusAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IHex } from '@onekeyhq/shared/types/hyperliquid/sdk';
 
 import { useRequestEnableTradingWithDepositFallback } from '../hooks/useEnableTradingWithDepositFallback';
+import { useIsPerpsAccountSelectionResolved } from '../hooks/usePerpsAccountScopedCacheAddress';
+import { PerpsAccountSelectorProviderMirror } from '../PerpsAccountSelectorProviderMirror';
 import { PerpsProviderMirror } from '../PerpsProviderMirror';
 import { getTradingButtonStyleValues } from '../utils/styleUtils';
 
@@ -57,37 +58,16 @@ const OPTIONS: {
 ];
 
 function PerpSigningManagementContent() {
-  const [account] = usePerpsActiveAccountAtom();
-  const [accountLoadingInfo] = usePerpsAccountLoadingInfoAtom();
-  const missingAtomAccount = !account.accountId || !account.accountAddress;
-  // On split-runtime mobile (iOS/Android), a main-only reload can start with
-  // the in-memory atom at initialValue while bg already holds the active account.
-  const { result: bgAccount, isLoading: bgAccountLoading } = usePromiseResult(
-    async () => {
-      if (!missingAtomAccount) return undefined;
-      try {
-        return await backgroundApiProxy.serviceHyperliquid.getActivePerpsAccount();
-      } catch {
-        return undefined;
-      }
-    },
-    [missingAtomAccount],
-    { watchLoading: true },
-  );
-  const resolvedAccountId =
-    account.accountId ?? bgAccount?.accountId ?? undefined;
-  const resolvedAccountAddress =
-    account.accountAddress ?? bgAccount?.accountAddress ?? undefined;
-  const isAccountResolving = Boolean(
-    accountLoadingInfo?.selectAccountLoading ||
-    (missingAtomAccount && bgAccountLoading),
-  );
+  const [{ accountId, accountAddress }] = usePerpsActiveAccountAtom();
+  const selectionResolved = useIsPerpsAccountSelectionResolved();
   return (
     <PerpSigningManagementAccountContent
-      key={`${resolvedAccountId ?? ''}:${resolvedAccountAddress ?? ''}`}
-      accountId={resolvedAccountId}
-      accountAddress={resolvedAccountAddress}
-      isAccountResolving={isAccountResolving}
+      key={`${accountId ?? ''}:${accountAddress ?? ''}`}
+      accountId={selectionResolved ? (accountId ?? undefined) : undefined}
+      accountAddress={
+        selectionResolved ? (accountAddress ?? undefined) : undefined
+      }
+      isAccountResolving={!selectionResolved}
     />
   );
 }
@@ -110,6 +90,7 @@ function PerpSigningManagementAccountContent({
   const listScrollMaxHeight = Math.min(420, Math.round(windowHeight * 0.52));
   const mainScrollMaxHeight = Math.min(420, Math.round(windowHeight * 0.55));
   const [passwordStatus] = useHyperLiquidAgentPasswordStatusAtom();
+  const [{ details }] = usePerpsActiveAccountStatusAtom();
   const locked = passwordStatus.requiresPasswordSetupOrVerify;
   const isMounted = useIsMounted();
   const [selected, setSelected] = useState<ISigningMode>('agent');
@@ -125,13 +106,6 @@ function PerpSigningManagementAccountContent({
   } | null>(null);
   const forceRefreshAgentRef = useRef(false);
   const forceRefreshExtraAgentsRef = useRef(false);
-  const [preparedRotation, setPreparedRotation] = useState<{
-    token: string;
-    nextAgentAddress: IHex;
-  } | null>(null);
-  const [preparingRotation, setPreparingRotation] = useState(false);
-  const [prepareRotationError, setPrepareRotationError] = useState(false);
-  const [rotationAttempt, setRotationAttempt] = useState(0);
   const [contentMinHeight, setContentMinHeight] = useState(0);
   const lastContentWidthRef = useRef(0);
   const requestEnableTrading = useRequestEnableTradingWithDepositFallback();
@@ -163,10 +137,9 @@ function PerpSigningManagementAccountContent({
       undefinedResultIfReRun: true,
     },
   );
-  const agent = locked ? null : result?.agent;
-  const agentName = agent?.agentName;
-  const agentAddress = agent?.agentAddress;
   const hasAccount = Boolean(accountId && accountAddress);
+  const agent = locked || !hasAccount ? null : result?.agent;
+  const validUntil = agent?.validUntil ?? null;
 
   useEffect(() => {
     if (view === 'replace' && !isLoading && result && !agent) {
@@ -209,67 +182,7 @@ function PerpSigningManagementAccountContent({
     await runExtraAgents();
   };
 
-  useEffect(() => {
-    if (
-      view !== 'replace' ||
-      !accountId ||
-      !accountAddress ||
-      !agentName ||
-      !agentAddress
-    ) {
-      setPreparedRotation(null);
-      setPreparingRotation(false);
-      setPrepareRotationError(false);
-      return;
-    }
-    let active = true;
-    let createdToken: string | undefined;
-    setPreparedRotation(null);
-    setPrepareRotationError(false);
-    setPreparingRotation(true);
-    void backgroundApiProxy.serviceHyperliquid
-      .prepareAgentRotation({
-        accountId,
-        accountAddress,
-        agentName,
-        agentAddress,
-      })
-      .then((prepared) => {
-        if (!active) {
-          void backgroundApiProxy.serviceHyperliquid.clearPendingAgentRotation({
-            token: prepared.token,
-          });
-          return;
-        }
-        createdToken = prepared.token;
-        setPreparedRotation(prepared);
-      })
-      .catch(() => {
-        if (active) {
-          setPreparedRotation(null);
-          setPrepareRotationError(true);
-        }
-      })
-      .finally(() => {
-        if (active) setPreparingRotation(false);
-      });
-    return () => {
-      active = false;
-      if (createdToken) {
-        void backgroundApiProxy.serviceHyperliquid.clearPendingAgentRotation({
-          token: createdToken,
-        });
-      }
-    };
-  }, [
-    view,
-    accountId,
-    accountAddress,
-    agentName,
-    agentAddress,
-    rotationAttempt,
-  ]);
-  const expired = Boolean(agent && agent.validUntil <= Date.now());
+  const expired = validUntil !== null && validUntil <= Date.now();
   let enableDisabled = Boolean(
     locked || !hasAccount || agent || pending || isLoading || !result,
   );
@@ -301,28 +214,17 @@ function PerpSigningManagementAccountContent({
     }
   };
 
-  const handleCreate = async () => {
-    if (
-      !agent ||
-      !accountId ||
-      !accountAddress ||
-      !preparedRotation ||
-      pendingRef.current
-    )
-      return;
+  const handleRotate = async () => {
+    if (!agent || !accountId || !accountAddress || pendingRef.current) return;
     pendingRef.current = true;
     setPending(true);
-    let succeeded = false;
     try {
       await backgroundApiProxy.serviceHyperliquid.rotateActiveAgent({
         accountId,
         accountAddress,
         agentName: agent.agentName,
         agentAddress: agent.agentAddress,
-        preparedRotationToken: preparedRotation.token,
-        expectedNextAgentAddress: preparedRotation.nextAgentAddress,
       });
-      succeeded = true;
       if (isMounted.current) {
         setView('main');
         Toast.success({
@@ -334,14 +236,11 @@ function PerpSigningManagementAccountContent({
     } catch {
       // The background method displays signing and authorization errors.
     } finally {
-      pendingRef.current = false;
       if (isMounted.current) {
-        setPending(false);
-        if (!succeeded) {
-          setRotationAttempt((previous) => previous + 1);
-        }
-        await Promise.all([refreshAgent(true), refreshExtraAgents(true)]);
+        await Promise.all([refreshAgent(), refreshExtraAgents(false)]);
+        if (isMounted.current) setPending(false);
       }
+      pendingRef.current = false;
     }
   };
 
@@ -368,7 +267,7 @@ function PerpSigningManagementAccountContent({
       // The background method displays signing and revocation errors.
     } finally {
       if (isMounted.current) {
-        await Promise.all([refreshExtraAgents(), refreshAgent(true)]);
+        await Promise.all([refreshExtraAgents(false), refreshAgent()]);
         if (isMounted.current) {
           setRevokingKey(null);
         }
@@ -399,7 +298,6 @@ function PerpSigningManagementAccountContent({
           accountAddress,
           agentName: item.name,
           agentAddress: item.address,
-          skipPostReconcile: index < items.length - 1,
         });
         revokedCount += 1;
       }
@@ -421,13 +319,8 @@ function PerpSigningManagementAccountContent({
         });
       }
     } finally {
-      if (revokedCount > 0 && revokedCount < items.length) {
-        await backgroundApiProxy.serviceHyperliquid
-          .checkPerpsAccountStatus()
-          .catch(() => undefined);
-      }
       if (isMounted.current) {
-        await Promise.all([refreshExtraAgents(), refreshAgent(true)]);
+        await Promise.all([refreshExtraAgents(false), refreshAgent()]);
         if (isMounted.current) {
           setRevokingKey(null);
           setRevokeAllProgress(null);
@@ -507,7 +400,9 @@ function PerpSigningManagementAccountContent({
     // Only show skeleton on initial load or retry after an error; keep the
     // existing list mounted during post-revoke refreshes to avoid sheet bounce.
     const listLoading =
-      !extraAgentsResult || (extraAgentsResult.error && extraAgentsLoading);
+      !hasAccount ||
+      !extraAgentsResult ||
+      (extraAgentsResult.error && extraAgentsLoading);
     let listBody = (
       <Dialog.ScrollView
         maxHeight={listScrollMaxHeight}
@@ -522,7 +417,8 @@ function PerpSigningManagementAccountContent({
               agent.agentName === item.name,
             );
             const isRevokingThis = revokingKey === itemKey;
-            const isRevokeDisabled = Boolean(revokingKey) || pending;
+            const isRevokeDisabled =
+              !hasAccount || Boolean(revokingKey) || pending;
             let revokeTextColor:
               | '$textCritical'
               | '$textSubdued'
@@ -636,7 +532,7 @@ function PerpSigningManagementAccountContent({
                     minWidth={0}
                     textAlign="right"
                   >
-                    {item.validUntil
+                    {item.validUntil !== null
                       ? intl.formatDate(item.validUntil, {
                           year: 'numeric',
                           month: '2-digit',
@@ -746,7 +642,7 @@ function PerpSigningManagementAccountContent({
               size={dialogButtonSize}
               variant="secondary"
               loading={Boolean(revokeAllProgress)}
-              disabled={isAnyRevoking || pending}
+              disabled={!hasAccount || isAnyRevoking || pending}
               onPress={() => {
                 void handleRevokeAll(agents);
               }}
@@ -771,19 +667,7 @@ function PerpSigningManagementAccountContent({
   }
 
   if (view === 'replace' && agent) {
-    let nextAgentLabel = '--';
-    if (preparedRotation) {
-      nextAgentLabel = formatShortAddress(preparedRotation.nextAgentAddress);
-    } else if (preparingRotation) {
-      nextAgentLabel = intl.formatMessage({
-        id: ETranslations.perp_agent_generating__msg,
-      });
-    } else if (prepareRotationError) {
-      nextAgentLabel = intl.formatMessage({
-        id: ETranslations.perp_agent_generation_failed__msg,
-      });
-    }
-
+    const replaceDisabled = pending || !hasAccount || isLoading;
     return (
       <>
         {dialogHeader}
@@ -814,72 +698,6 @@ function PerpSigningManagementAccountContent({
                   {formatShortAddress(agent.agentAddress)}
                 </SizableText>
               </XStack>
-              <YStack>
-                <Divider
-                  borderColor="$bg"
-                  borderBottomWidth="$0.5"
-                  maxHeight="$0.5"
-                />
-                <YStack
-                  position="absolute"
-                  top={0}
-                  bottom={0}
-                  left={0}
-                  right={0}
-                  alignItems="center"
-                  justifyContent="center"
-                  pointerEvents="none"
-                >
-                  <YStack p="$0.5" bg="$bg" borderRadius="$3" flexShrink={0}>
-                    <YStack
-                      width="$7"
-                      height="$6"
-                      bg="$bgSubdued"
-                      borderRadius="$2.5"
-                      alignItems="center"
-                      justifyContent="center"
-                    >
-                      <Icon
-                        name="ArrowBottomOutline"
-                        size="$3.5"
-                        color="$iconSubdued"
-                      />
-                    </YStack>
-                  </YStack>
-                </YStack>
-              </YStack>
-              <XStack
-                p="$4"
-                gap="$3"
-                justifyContent="space-between"
-                alignItems="center"
-              >
-                <SizableText size="$bodyMd" color="$textSubdued" flex={1}>
-                  {intl.formatMessage({
-                    id: ETranslations.perp_new_agent__title,
-                  })}
-                </SizableText>
-                <XStack gap="$2" alignItems="center" flexShrink={1}>
-                  <SizableText size="$bodyMdMedium" textAlign="right">
-                    {nextAgentLabel}
-                  </SizableText>
-                  {prepareRotationError && !preparingRotation ? (
-                    <SizableText
-                      size="$bodyMdMedium"
-                      color="$textInfo"
-                      cursor="pointer"
-                      userSelect="none"
-                      textDecorationLine="underline"
-                      accessibilityRole="button"
-                      onPress={() =>
-                        setRotationAttempt((previous) => previous + 1)
-                      }
-                    >
-                      {intl.formatMessage({ id: ETranslations.global_retry })}
-                    </SizableText>
-                  ) : null}
-                </XStack>
-              </XStack>
             </YStack>
           </YStack>
           <XStack gap="$3">
@@ -904,22 +722,18 @@ function PerpSigningManagementAccountContent({
               color={buttonStyles.textColor}
               bg={buttonStyles.bg}
               hoverStyle={
-                !pending && Boolean(preparedRotation)
-                  ? { bg: buttonStyles.hoverBg }
-                  : undefined
+                !replaceDisabled ? { bg: buttonStyles.hoverBg } : undefined
               }
               pressStyle={
-                !pending && Boolean(preparedRotation)
-                  ? { bg: buttonStyles.pressBg }
-                  : undefined
+                !replaceDisabled ? { bg: buttonStyles.pressBg } : undefined
               }
               disabledStyle={
                 pending ? { opacity: 1, bg: buttonStyles.bg } : undefined
               }
               opacity={pending ? 1 : undefined}
               loading={pending}
-              disabled={pending || preparingRotation || !preparedRotation}
-              onPress={handleCreate}
+              disabled={replaceDisabled}
+              onPress={handleRotate}
             >
               {intl.formatMessage({
                 id: ETranslations.global_confirm,
@@ -935,7 +749,8 @@ function PerpSigningManagementAccountContent({
     ETranslations.perp_switch_main_signing__action;
   if (selected === 'agent' && previewMode === null) {
     enableLabelId = ETranslations.perp_trade_button_enable_trading;
-    if (agent && !expired) enableLabelId = ETranslations.global_enabled;
+    if (agent && !expired && details?.agentOk)
+      enableLabelId = ETranslations.global_enabled;
     if (expired) enableLabelId = ETranslations.perp_agent_expired__msg;
     if (!hasAccount) {
       enableLabelId = isAccountResolving
@@ -945,7 +760,8 @@ function PerpSigningManagementAccountContent({
     if (hasAccount && (isLoading || !result))
       enableLabelId = ETranslations.tray_loading_title;
     if (result?.error) enableLabelId = ETranslations.explore_reload;
-    if (locked) enableLabelId = ETranslations.perp_unlock_to_view__action;
+    if (locked && hasAccount)
+      enableLabelId = ETranslations.perp_unlock_to_view__action;
   } else {
     if (selected === 'agent')
       enableLabelId = ETranslations.perp_switch_agent_signing__action;
@@ -1082,8 +898,8 @@ function PerpSigningManagementAccountContent({
                         minWidth={0}
                         textAlign="right"
                       >
-                        {agent
-                          ? intl.formatDate(agent.validUntil, {
+                        {validUntil !== null
+                          ? intl.formatDate(validUntil, {
                               year: 'numeric',
                               month: '2-digit',
                               day: '2-digit',
@@ -1235,7 +1051,7 @@ function PerpSigningManagementAccountContent({
             opacity={pending ? 1 : undefined}
             loading={pending}
             onPress={async () => {
-              if (pendingRef.current) return;
+              if (!hasAccount || pendingRef.current) return;
               if (selected !== 'agent' || previewMode !== null) {
                 setPreviewMode(selected);
                 return;
@@ -1279,9 +1095,11 @@ export function showPerpSigningManagementDialog(intl: IntlShape) {
     showFooter: false,
     sheetDragArea: 'header',
     renderContent: (
-      <PerpsProviderMirror>
-        <PerpSigningManagementContent />
-      </PerpsProviderMirror>
+      <PerpsAccountSelectorProviderMirror>
+        <PerpsProviderMirror>
+          <PerpSigningManagementContent />
+        </PerpsProviderMirror>
+      </PerpsAccountSelectorProviderMirror>
     ),
   });
 }

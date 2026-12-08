@@ -15,7 +15,6 @@ import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import {
   DEFAULT_PERPS_SLIPPAGE,
   DISABLE_PERPS_WALLET_BIND,
-  type EHyperLiquidAgentName,
   PERPS_EMPTY_ADDRESS,
   PERPS_EVM_CHAIN_ID_HEX,
 } from '@onekeyhq/shared/src/consts/perp';
@@ -465,10 +464,15 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
       let account: string;
 
       if (params.userAccountId) {
+        const { userAccountId, userAddress, checkSeq } = params;
+        const assertBeforeSign = () =>
+          this.assertCurrentAccount(userAccountId, userAddress, checkSeq);
         wallet =
           await this.backgroundApi.serviceHyperliquidWallet.getOnekeyWallet({
             userAccountId: params.userAccountId,
             expectedUserAddress: params.userAddress,
+            assertBeforeSign:
+              checkSeq === undefined ? undefined : assertBeforeSign,
           });
         account = params.userAddress;
       } else {
@@ -1009,7 +1013,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
 
   @backgroundMethod()
   async removeAgent(
-    params: { agentName: EHyperLiquidAgentName | undefined },
+    params: Pick<IAgentApprovalRequest, 'agentName'>,
     options?: IAccountStatusSigningOptions,
   ) {
     await this.checkAccountCanTrade();
@@ -2284,6 +2288,23 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
     }
   }
 
+  assertCurrentAccount(accountId: string, address: string, checkSeq?: number) {
+    const active = jotaiDefaultStore.get(perpsActiveAccountAtom.atom());
+    const { serviceHyperliquid } = this.backgroundApi;
+    if (
+      active.accountId !== accountId ||
+      active.accountAddress?.toLowerCase() !== address.toLowerCase() ||
+      (checkSeq !== undefined &&
+        !serviceHyperliquid.isAccountStatusCheckCurrent(checkSeq))
+    ) {
+      throw new OneKeyLocalError(
+        appLocale.intl.formatMessage({
+          id: ETranslations.active_trading_account_changed__msg,
+        }),
+      );
+    }
+  }
+
   @backgroundMethod()
   async setAbstractionWithUserWallet(params: {
     userAccountId: string;
@@ -2292,27 +2313,9 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
     abstraction: 'disabled' | 'unifiedAccount' | 'portfolioMargin';
   }): Promise<void> {
     await this.checkAccountCanTrade();
-    const { checkSeq } = params;
-    const assertCurrentAccount = (signingSeq?: number) => {
-      const activeAccount = jotaiDefaultStore.get(
-        perpsActiveAccountAtom.atom(),
-      );
-      if (
-        (signingSeq !== undefined &&
-          !this.backgroundApi.serviceHyperliquid.isAccountStatusCheckCurrent(
-            signingSeq,
-          )) ||
-        activeAccount.accountId !== params.userAccountId ||
-        activeAccount.accountAddress?.toLowerCase() !==
-          params.userAddress.toLowerCase()
-      ) {
-        throw new OneKeyLocalError(
-          appLocale.intl.formatMessage({
-            id: ETranslations.active_trading_account_changed__msg,
-          }),
-        );
-      }
-    };
+    const { checkSeq, userAccountId, userAddress } = params;
+    const assertCurrentAccount = (signingSeq?: number) =>
+      this.assertCurrentAccount(userAccountId, userAddress, signingSeq);
     const wallet =
       await this.backgroundApi.serviceHyperliquidWallet.getOnekeyWallet({
         userAccountId: params.userAccountId,

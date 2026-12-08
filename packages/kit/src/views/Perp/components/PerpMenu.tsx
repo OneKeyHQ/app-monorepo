@@ -64,21 +64,19 @@ export function PerpMenu({
   } = useSpotlight(ESpotlightTour.perpLayoutSettings);
   const shortcuts: {
     id: string;
-    label: string;
+    label: ETranslations;
     icon: IKeyOfIcons;
     onPress?: () => void;
   }[] = [
     {
       id: 'settings',
-      label: intl.formatMessage({ id: ETranslations.global_preferences }),
+      label: ETranslations.global_preferences,
       icon: 'SettingsOutline',
       onPress: () => setPage('preferences'),
     },
     {
       id: 'layout',
-      label: intl.formatMessage({
-        id: ETranslations.perps_layout_settings__title,
-      }),
+      label: ETranslations.perps_layout_settings__title,
       icon: 'LayoutDashboardOutline',
       onPress: layoutSettings
         ? () => {
@@ -91,33 +89,31 @@ export function PerpMenu({
     },
     {
       id: 'history',
-      label: intl.formatMessage({ id: ETranslations.global_history }),
+      label: ETranslations.global_history,
       icon: 'ClockTimeHistoryOutline',
       onPress: onOpenHistory,
     },
     {
       id: 'portfolio',
-      label: intl.formatMessage({ id: ETranslations.global_portfolio }),
+      label: ETranslations.global_portfolio,
       icon: 'ChartColumnarOutline',
       onPress: onOpenPortfolio,
     },
     {
       id: 'help',
-      label: intl.formatMessage({ id: ETranslations.settings_contact_us }),
+      label: ETranslations.settings_contact_us,
       icon: 'HelpSupportOutline',
       onPress: onOpenHelp,
     },
     {
       id: 'guide',
-      label: intl.formatMessage({ id: ETranslations.perp_guide_title }),
+      label: ETranslations.perp_guide_title,
       icon: 'BookOpenOutline',
       onPress: onOpenGuide,
     },
     {
       id: 'signing',
-      label: intl.formatMessage({
-        id: ETranslations.perp_trade_signing__title,
-      }),
+      label: ETranslations.perp_trade_signing__title,
       icon: 'SignatureOutline',
       onPress: onOpenSigningManagement,
     },
@@ -141,7 +137,7 @@ export function PerpMenu({
       <ActivityShortcutCard
         key={item.id}
         testID={`perp-mobile-menu-shortcut-${item.id}`}
-        title={item.label}
+        title={intl.formatMessage({ id: item.label })}
         iconName={item.icon}
         iconBadge={
           item.id === 'layout' && isLayoutSettingsFirstVisit ? (

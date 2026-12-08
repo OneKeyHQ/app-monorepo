@@ -50,7 +50,6 @@ import {
 } from './PerpLayoutSettings';
 import { PerpMenu } from './PerpMenu';
 import { PerpsActivityCenterContent } from './PerpsActivityCenterAction';
-import { showPerpSigningManagementDialog } from './PerpSigningManagement';
 
 const SETTINGS_PANEL_WIDTH = 360;
 
@@ -581,7 +580,11 @@ function PerpSettingsMenuContent({
   };
 
   const openSigningManagement = () =>
-    closeThenOpen(() => showPerpSigningManagementDialog(intl));
+    closeThenOpen(async () => {
+      const { showPerpSigningManagementDialog } =
+        await import('./PerpSigningManagement');
+      showPerpSigningManagementDialog(intl);
+    });
 
   const renderSettingsContent = (referralContent?: ReactNode) => (
     <PerpSettingsMainContent
