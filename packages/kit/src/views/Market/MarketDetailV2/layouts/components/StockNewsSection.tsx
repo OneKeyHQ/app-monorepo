@@ -7,7 +7,6 @@ import {
   Dialog,
   Icon,
   Popover,
-  ScrollView,
   SizableText,
   Skeleton,
   Stack,
@@ -18,6 +17,7 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import useFormatDate from '@onekeyhq/kit/src/hooks/useFormatDate';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import type {
   IMarketStockNewsItem,
@@ -41,7 +41,11 @@ const NEWS_COLLAPSED_COUNT: Record<IStockNewsSectionVariant, number> = {
   desktop: 8,
   mobile: 4,
 };
-const NEWS_DIALOG_LIST_MAX_HEIGHT = 480;
+// Native sizes the list dialog itself (boundedSheetLayout); web has no cap,
+// so the list scrolls within this height there.
+const NEWS_DIALOG_LIST_WEB_MAX_HEIGHT = 480;
+// Caps press-release summaries so the hover preview stays within the page.
+const NEWS_PREVIEW_SUMMARY_MAX_LINES = 12;
 // Waits for the pointer to settle so scrolling past headlines does not flash
 // previews.
 const NEWS_PREVIEW_HOVER = { delay: { open: 300 } } as const;
@@ -146,7 +150,12 @@ function StockNewsPreviewContent({ item }: { item: IMarketStockNewsItem }) {
         time={formatDate(item.publishedAt, { hideSeconds: true })}
       />
       {item.summary ? (
-        <SizableText size="$bodyMd">{item.summary}</SizableText>
+        <SizableText
+          size="$bodyMd"
+          numberOfLines={NEWS_PREVIEW_SUMMARY_MAX_LINES}
+        >
+          {item.summary}
+        </SizableText>
       ) : null}
       <XStack
         gap="$1"
@@ -315,16 +324,21 @@ export function StockNewsSection({
     // goes straight to the source.
     Dialog.show({
       title: intl.formatMessage({ id: ETranslations.market_stock_news }),
-      renderContent: (
-        <ScrollView
+      renderContent: platformEnv.isNative ? (
+        <YStack testID="stock-news-dialog-list">
+          <StockNewsList items={allNews} onPress={openNewsUrl} />
+        </YStack>
+      ) : (
+        <Dialog.ScrollView
           testID="stock-news-dialog-list"
-          maxHeight={NEWS_DIALOG_LIST_MAX_HEIGHT}
+          maxHeight={NEWS_DIALOG_LIST_WEB_MAX_HEIGHT}
         >
           <StockNewsList items={allNews} onPress={openNewsUrl} />
-        </ScrollView>
+        </Dialog.ScrollView>
       ),
       showFooter: false,
       disableDrag: true,
+      boundedSheetLayout: true,
     });
   }, [allNews, intl, isMobile, openNewsUrl]);
 
