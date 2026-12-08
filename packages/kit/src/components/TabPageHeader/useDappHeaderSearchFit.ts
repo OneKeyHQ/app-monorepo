@@ -4,46 +4,32 @@ import type { IElement } from '@onekeyhq/components';
 
 // Keep at least this much room between the navigation and the right actions.
 const MIN_GAP_TO_NAVIGATION = 24;
-// Bringing the field back needs a little more, so sub-pixel layout rounding
-// cannot flip it back and forth.
+// Extra room the field needs to come back, against sub-pixel rounding.
 const EXPAND_HYSTERESIS = 8;
-
 const NAVIGATION_SELECTOR = '[data-testid="Header-Navigation"]';
 
-/**
- * Whether the search field fits between the header navigation and the right
- * actions. While the icon is showing, the field would push the actions left by
- * the difference in width, so that growth must fit too; measuring it that way
- * keeps the result stable after each switch.
- */
-export function getSearchFieldFits({
-  navigationRight,
-  actionsLeft,
-  entryWidth,
-  fieldWidth,
-  showingField,
-}: {
+export function getSearchFieldFits(layout: {
   navigationRight: number;
   actionsLeft: number;
   entryWidth: number;
   fieldWidth: number;
   showingField: boolean;
 }) {
-  if (showingField) {
-    return actionsLeft - navigationRight >= MIN_GAP_TO_NAVIGATION;
-  }
-  const growth = fieldWidth - entryWidth;
+  // While the icon shows, the field would also push the actions left by its
+  // extra width.
+  const growth = layout.showingField
+    ? 0
+    : layout.fieldWidth - layout.entryWidth + EXPAND_HYSTERESIS;
   return (
-    actionsLeft - growth - navigationRight >=
-    MIN_GAP_TO_NAVIGATION + EXPAND_HYSTERESIS
+    layout.actionsLeft - growth - layout.navigationRight >=
+    MIN_GAP_TO_NAVIGATION
   );
 }
 
 /**
  * The header's left and right slots are not width-bound, so long navigation
- * labels (some locales) and a wide connected account (Perps balance, deposit)
- * can meet in the middle. This measures the real room on web and reports
- * whether the field fits; the caller falls back to the icon when it does not.
+ * labels and a wide connected account can meet in the middle. This measures
+ * the real room on web; the caller shows the icon when the field won't fit.
  */
 export function useDappHeaderSearchFit({
   enabled,
@@ -60,49 +46,43 @@ export function useDappHeaderSearchFit({
     const entry = entryRef.current;
     if (
       !enabled ||
+      typeof ResizeObserver === 'undefined' ||
       typeof HTMLElement === 'undefined' ||
       !(entry instanceof HTMLElement) ||
-      typeof ResizeObserver === 'undefined'
+      !entry.parentElement
     ) {
       return;
     }
     const actions = entry.parentElement;
-    // The nearest ancestor holding a navigation is this header's own row;
-    // every tab keeps a header of its own.
+    // The nearest ancestor holding a navigation is this tab's own header.
     let header: HTMLElement | null = actions;
-    let navigation: Element | null = null;
-    while (header && !navigation) {
-      navigation = header.querySelector(NAVIGATION_SELECTOR);
-      if (!navigation) {
-        header = header.parentElement;
-      }
+    while (header && !header.querySelector(NAVIGATION_SELECTOR)) {
+      header = header.parentElement;
     }
-    if (!actions || !header || !navigation) {
+    const navigation = header?.querySelector(NAVIGATION_SELECTOR);
+    if (!header || !navigation) {
       return;
     }
     const headerElement = header;
-    const navigationElement = navigation;
-
     const measure = () => {
       // A hidden tab's header measures zero; it is measured again on showing.
-      if (!headerElement.offsetWidth) {
-        return;
+      if (headerElement.offsetWidth) {
+        setFits(
+          getSearchFieldFits({
+            navigationRight: navigation.getBoundingClientRect().right,
+            actionsLeft: actions.getBoundingClientRect().left,
+            entryWidth: entry.getBoundingClientRect().width,
+            fieldWidth,
+            showingField,
+          }),
+        );
       }
-      setFits(
-        getSearchFieldFits({
-          navigationRight: navigationElement.getBoundingClientRect().right,
-          actionsLeft: actions.getBoundingClientRect().left,
-          entryWidth: entry.getBoundingClientRect().width,
-          fieldWidth,
-          showingField,
-        }),
-      );
     };
     measure();
     const observer = new ResizeObserver(measure);
-    observer.observe(headerElement);
-    observer.observe(navigationElement);
-    observer.observe(actions);
+    [headerElement, navigation, actions].forEach((element) =>
+      observer.observe(element),
+    );
     return () => observer.disconnect();
   }, [enabled, fieldWidth, showingField]);
 
