@@ -101,7 +101,7 @@ jest.mock('./useSwapAccount', () => ({
   useSwapAddressInfo: () =>
     (
       globalThis as unknown as {
-        __swapQuoteAddressInfo: { address?: string; networkId?: string };
+        __swapQuoteAddressInfo: ISwapQuoteAddressInfoFixture;
       }
     ).__swapQuoteAddressInfo,
 }));
@@ -228,9 +228,15 @@ const tokenFixture = globalThis as unknown as {
   __swapQuoteToToken?: ISwapToken;
   __swapQuoteMultiplierStatus?: 'checking' | 'ready';
 };
-const addressInfo: { address?: string; networkId?: string } = ((
+type ISwapQuoteAddressInfoFixture = {
+  address?: string;
+  networkId?: string;
+  accountInfo?: { account?: { id: string } };
+  isImportedSourceAccountUnresolved?: boolean;
+};
+const addressInfo: ISwapQuoteAddressInfoFixture = ((
   globalThis as unknown as {
-    __swapQuoteAddressInfo: { address?: string; networkId?: string };
+    __swapQuoteAddressInfo: ISwapQuoteAddressInfoFixture;
   }
 ).__swapQuoteAddressInfo = {});
 const getTabFocusCallback = () =>
@@ -292,7 +298,12 @@ describe.each([false, true])(
       jest.clearAllMocks();
       jest.mocked(useDebounce).mockImplementation((value) => value);
       Object.assign(platformEnv, { isNative });
-      Object.assign(addressInfo, { address: undefined, networkId: undefined });
+      Object.assign(addressInfo, {
+        address: undefined,
+        networkId: undefined,
+        accountInfo: undefined,
+        isImportedSourceAccountUnresolved: undefined,
+      });
       focusMock.mockReturnValue(true);
       lockFixture.__swapQuoteLocked = false;
       amountFixture.__swapQuoteFromAmount = { value: '', isInput: true };
@@ -603,6 +614,38 @@ describe.each([false, true])(
         },
       );
     }
+
+    it('waits for the imported BTC source before the first quote request', () => {
+      tokenFixture.__swapQuoteFromToken = {
+        networkId: 'btc--0',
+        contractAddress: '',
+        symbol: 'BTC',
+        decimals: 8,
+        isNative: true,
+      };
+      tokenFixture.__swapQuoteToToken = approvedTrade.toToken;
+      amountFixture.__swapQuoteFromAmount = { value: '0.01', isInput: true };
+      addressInfo.isImportedSourceAccountUnresolved = true;
+      const { result, rerender } = renderHook(() => {
+        useSwapQuote();
+        return useSwapActions().current;
+      });
+      const requestQuote = jest.mocked(result.current.quoteAction);
+      expect(requestQuote).not.toHaveBeenCalled();
+
+      Object.assign(addressInfo, {
+        address: 'funded-address',
+        networkId: 'btc--0',
+        accountInfo: { account: { id: 'funded-account' } },
+        isImportedSourceAccountUnresolved: false,
+      });
+      rerender(undefined);
+
+      expect(requestQuote.mock.calls[0]?.slice(1, 3)).toEqual([
+        'funded-address',
+        'funded-account',
+      ]);
+    });
 
     it('does not request a new quote when only multiplier verification finishes', () => {
       const networkId = 'sol--101';
