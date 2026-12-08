@@ -1074,6 +1074,8 @@ export interface IMarketStockEvent {
   description?: string;
   date: string;
   status: IMarketStockEventStatus;
+  splitDirection?: 'forward' | 'reverse';
+  verificationStatus?: string;
   metadata?: Record<string, string | number | null>;
 }
 
@@ -1121,6 +1123,39 @@ export interface IMarketStockTokenVariantsResponse {
   stockId: string;
   items: IMarketStockTokenVariant[];
   defaultTokenId?: string;
+}
+
+export interface IMarketStockTokenCorporateActionsRequest {
+  stockId: string;
+  issuer: string;
+  networkId: string;
+  contractAddress: string;
+}
+
+interface IMarketStockTokenCorporateActionValues {
+  balanceMultiplier?: string;
+  sharesMultiplier?: string;
+}
+
+export interface IMarketStockTokenCorporateAction {
+  id: string;
+  type: 'cash_dividend' | 'stock_split' | 'reverse_split';
+  effectiveAt: string;
+  underlyingEvent: {
+    paymentDate?: string;
+    splitDate?: string;
+    numerator?: string;
+    denominator?: string;
+  };
+  treatment: string;
+  before?: IMarketStockTokenCorporateActionValues;
+  after?: IMarketStockTokenCorporateActionValues;
+  verificationStatus: string;
+  source?: { url?: string };
+}
+
+export interface IMarketStockTokenCorporateActionsResponse extends IMarketStockTokenCorporateActionsRequest {
+  items: IMarketStockTokenCorporateAction[];
 }
 
 export type IMarketHighlightAsset = {

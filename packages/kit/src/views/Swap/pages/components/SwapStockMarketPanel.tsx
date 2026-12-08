@@ -477,7 +477,9 @@ export function SwapStockVariantSelector({
     } else if (gtLg) {
       priceContent = priceLabel;
     } else {
-      priceContent = <StockTokenInfoPopover label={priceLabel} />;
+      priceContent = (
+        <StockTokenInfoPopover label={priceLabel} showCorporateActions />
+      );
     }
   }
   return (
@@ -1017,6 +1019,11 @@ export function SwapStockMarketPanel({
             tokenDetail={tokenDetail}
             networkId={currentStockToken?.networkId}
             loading={Boolean(selection?.stockSelectionPending) || !tokenDetail}
+            corporateActionToken={
+              stockId && selectedTokenVariant?.contractAddress
+                ? { ...selectedTokenVariant, stockId }
+                : undefined
+            }
           />
           <XStack justifyContent="center">
             <Button

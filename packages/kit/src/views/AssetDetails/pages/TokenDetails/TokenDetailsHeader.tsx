@@ -92,6 +92,7 @@ import {
   resolveSelectedPoolId,
   useLocalWalletPool,
 } from './useLocalWalletPool';
+import { WalletTokenDividend } from './WalletTokenDividend';
 
 const tokenDetailsCache = new cacheUtils.LRUCache<
   string,
@@ -838,6 +839,15 @@ function TokenDetailsHeaderContent({
               currency={tokenDetails?.currency}
               fiatValue={fiatValue}
               balanceParsed={balanceParsed}
+              balanceInfo={
+                !hasSelectedPool && tokenInfo.address && !tokenInfo.isNative ? (
+                  <WalletTokenDividend
+                    key={`${networkId}:${tokenInfo.address}`}
+                    networkId={networkId}
+                    contractAddress={tokenInfo.address}
+                  />
+                ) : undefined
+              }
               sync={
                 isPrivateSynced
                   ? {

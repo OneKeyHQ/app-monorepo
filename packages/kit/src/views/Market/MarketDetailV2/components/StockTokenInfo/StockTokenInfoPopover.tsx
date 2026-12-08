@@ -17,6 +17,7 @@ import {
   useClipboard,
   usePopoverContext,
 } from '@onekeyhq/components';
+import { StockTokenCorporateActionRows } from '@onekeyhq/kit/src/components/StockTokenDividend';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { getValidStockTokenToAssetRatio } from '@onekeyhq/kit/src/views/Swap/utils/swapStockReviewUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -106,9 +107,11 @@ function InfoValueText({ children }: { children: ReactNode }) {
 function StockTokenInfoContent({
   variant,
   stockId,
+  showCorporateActions,
 }: {
   variant: IMarketStockTokenVariant;
   stockId?: string;
+  showCorporateActions?: boolean;
 }) {
   const intl = useIntl();
   const { copyText } = useClipboard();
@@ -234,11 +237,23 @@ function StockTokenInfoContent({
           <InfoValueText>{VALUE_FALLBACK}</InfoValueText>
         )}
       </InfoRow>
+      {showCorporateActions && stockId && variant.contractAddress ? (
+        <StockTokenCorporateActionRows
+          token={{ ...variant, stockId }}
+          inPopover
+        />
+      ) : null}
     </YStack>
   );
 }
 
-export function StockTokenInfoPopover({ label }: { label: ReactNode }) {
+export function StockTokenInfoPopover({
+  label,
+  showCorporateActions,
+}: {
+  label: ReactNode;
+  showCorporateActions?: boolean;
+}) {
   const intl = useIntl();
   const { selectedTokenVariant, stockId } = useStockDetail();
 
@@ -307,6 +322,7 @@ export function StockTokenInfoPopover({ label }: { label: ReactNode }) {
         <StockTokenInfoContent
           variant={selectedTokenVariant}
           stockId={stockId}
+          showCorporateActions={showCorporateActions}
         />
       }
     />
