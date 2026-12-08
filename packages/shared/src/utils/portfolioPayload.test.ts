@@ -418,6 +418,8 @@ describe('buildPortfolioPayload', () => {
     ['zero-width characters', '\u200B\u200C\u200D'],
     ['bidi override', '\u202EBTC'],
     ['soft hyphen', '\u00ADBTC'],
+    ['word joiner', '\u2060BTC'],
+    ['unassigned general punctuation', '\u2065BTC'],
   ])(
     'sends unknown for %s token symbol outside the firmware font set',
     (_label, symbol) => {

@@ -127,10 +127,23 @@ const PORTFOLIO_FIRMWARE_FONT_RANGES = [
 const PORTFOLIO_FIRMWARE_EXTRA_GLYPHS = new Set(
   Array.from('€₩₹₽₺₫฿₱₦₴₪₿₸₡₲₵₭₮₼₾₨৳៛؋'),
 );
-// Exclude invisible Unicode control, format (e.g. zero-width spaces, bidi
-// overrides, soft hyphen), and unassigned code points that fall inside the
-// broad punctuation and Latin-1 ranges above.
-const PORTFOLIO_INVISIBLE_CONTROL_PATTERN = /\p{C}/u;
+// Exclude invisible Unicode control, format (e.g. soft hyphen, zero-width
+// spaces, bidi overrides, word joiner), and unassigned code points that fall
+// inside the broad punctuation and Latin-1 ranges above. Use explicit code
+// point ranges instead of /\p{C}/u for Hermes compatibility on mobile.
+const PORTFOLIO_FIRMWARE_EXCLUDED_RANGES = [
+  [0x00_ad, 0x00_ad],
+  [0x20_0b, 0x20_0f],
+  [0x20_2a, 0x20_2e],
+  [0x20_60, 0x20_6f],
+] as const;
+
+function isCodePointInRanges(
+  codePoint: number,
+  ranges: ReadonlyArray<readonly [number, number]>,
+): boolean {
+  return ranges.some(([start, end]) => codePoint >= start && codePoint <= end);
+}
 
 function toPortfolioAllocationValue(value: BigNumber.Value): BigNumber {
   const valueBn = new BigNumber(value);
@@ -141,17 +154,17 @@ function toPortfolioAllocationValue(value: BigNumber.Value): BigNumber {
 }
 
 function isPortfolioFirmwareFontSupported(value: string): boolean {
-  if (PORTFOLIO_INVISIBLE_CONTROL_PATTERN.test(value)) {
-    return false;
-  }
   return Array.from(value).every((character) => {
     const codePoint = character.codePointAt(0);
+    if (
+      codePoint === undefined ||
+      isCodePointInRanges(codePoint, PORTFOLIO_FIRMWARE_EXCLUDED_RANGES)
+    ) {
+      return false;
+    }
     return (
       PORTFOLIO_FIRMWARE_EXTRA_GLYPHS.has(character) ||
-      PORTFOLIO_FIRMWARE_FONT_RANGES.some(
-        ([start, end]) =>
-          codePoint !== undefined && codePoint >= start && codePoint <= end,
-      )
+      isCodePointInRanges(codePoint, PORTFOLIO_FIRMWARE_FONT_RANGES)
     );
   });
 }
