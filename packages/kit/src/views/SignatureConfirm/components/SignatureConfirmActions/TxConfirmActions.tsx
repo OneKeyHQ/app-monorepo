@@ -270,6 +270,13 @@ type IGasAccountActionDetails = Omit<
   keyof IGasAccountAnalyticsContext
 >;
 
+// A high fee held past: the transaction and the fee it was for.
+type IHeldHighFee = {
+  unsignedTx: IUnsignedTxPro | undefined;
+  amount: string | undefined;
+  symbol: string | undefined;
+};
+
 function TxConfirmActions(props: IProps) {
   const confirmSheetFooterProps = useConfirmSheetFooterProps();
   // In the desktop modal the footer's button sits at its right.
@@ -324,7 +331,10 @@ function TxConfirmActions(props: IProps) {
   const routeNavigation = useContext(NavigationContext);
   const isSubmitted = useRef(false);
   // The unusually high fee held past on the new page: the check at the tap doesn't ask again about that same fee.
-  const feeOverflowAcceptedRef = useRef<string | undefined>(undefined);
+  const feeOverflowAcceptedRef = useRef<IHeldHighFee | undefined>(undefined);
+  // The fee and transaction on the page when the hold began: a hold that ends goes ahead with those, not with a fee that
+  // rose while it ran.
+  const feeOverflowHoldStartRef = useRef<IHeldHighFee | undefined>(undefined);
   const preActionsMayHaveSideEffects = useRef(false);
   const isExitHandledRef = useRef(false);
   const returnAfterFocusRef = useRef(false);
@@ -915,7 +925,7 @@ function TxConfirmActions(props: IProps) {
     if (gasAccountSubmitIdRef.current !== submitId) return;
     try {
       // fee info pre-check
-      const acceptedFeeOverflowKey = feeOverflowAcceptedRef.current;
+      const acceptedHighFee = feeOverflowAcceptedRef.current;
       feeOverflowAcceptedRef.current = undefined;
       if (
         sendSelectedFeeInfo &&
@@ -924,8 +934,17 @@ function TxConfirmActions(props: IProps) {
         const feeAmount = sendSelectedFeeInfo.feeInfos?.[0]?.totalNative;
         const feeSymbol =
           sendSelectedFeeInfo.feeInfos?.[0]?.feeInfo?.common?.nativeSymbol;
+        // Held past for this same transaction at this fee or more: nothing new to ask. A fee that rose since is checked
+        // again.
+        const isHeldPast = Boolean(
+          acceptedHighFee?.amount &&
+          feeAmount &&
+          acceptedHighFee.unsignedTx === unsignedTxs[0] &&
+          acceptedHighFee.symbol === feeSymbol &&
+          new BigNumber(feeAmount).lte(acceptedHighFee.amount),
+        );
         const isFeeInfoOverflow =
-          acceptedFeeOverflowKey !== `${feeAmount} ${feeSymbol}` &&
+          !isHeldPast &&
           (await checkFeeInfoIsOverflow({
             accountId,
             networkId,
@@ -1978,11 +1997,16 @@ function TxConfirmActions(props: IProps) {
       return (
         <YStack {...footerSlotProps}>
           <HighFeeGoAheadButton
+            onStart={() => {
+              const fee = sendSelectedFeeInfo?.feeInfos?.[0];
+              feeOverflowHoldStartRef.current = {
+                unsignedTx: unsignedTxs[0],
+                amount: fee?.totalNative,
+                symbol: fee?.feeInfo?.common?.nativeSymbol,
+              };
+            }}
             onHeld={() => {
-              // The fee held past is the one on the page now, named as the tap's check names it, so the tap doesn't
-              // ask about it again (the last check may have been of a fee a few percent off).
-              const heldFee = sendSelectedFeeInfo?.feeInfos?.[0];
-              feeOverflowAcceptedRef.current = `${heldFee?.totalNative} ${heldFee?.feeInfo?.common?.nativeSymbol}`;
+              feeOverflowAcceptedRef.current = feeOverflowHoldStartRef.current;
               handleGuardedConfirm();
             }}
           />

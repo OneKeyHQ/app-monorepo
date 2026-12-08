@@ -90,7 +90,14 @@ export function HighFeeLookButton({
 }
 
 // Going ahead with it under the choices (T3.10): a hold on a phone; with a mouse and a keyboard click, wait, click.
-export function HighFeeGoAheadButton({ onHeld }: { onHeld: () => void }) {
+// onStart: the hold (or the first click) begins, on the fee then on the page.
+export function HighFeeGoAheadButton({
+  onStart,
+  onHeld,
+}: {
+  onStart: () => void;
+  onHeld: () => void;
+}) {
   const intl = useIntl();
   return platformEnv.isNative ? (
     <SignGuardHoldButton
@@ -99,9 +106,15 @@ export function HighFeeGoAheadButton({ onHeld }: { onHeld: () => void }) {
       reason={intl.formatMessage({
         id: ETranslations.tx_confirm_fee_high__title,
       })}
+      onStart={onStart}
       onHeld={onHeld}
     />
   ) : (
-    <SignGuardClickGate icon="GasSolid" holdMs={HOLD_MS} onHeld={onHeld} />
+    <SignGuardClickGate
+      icon="GasSolid"
+      holdMs={HOLD_MS}
+      onStart={onStart}
+      onHeld={onHeld}
+    />
   );
 }

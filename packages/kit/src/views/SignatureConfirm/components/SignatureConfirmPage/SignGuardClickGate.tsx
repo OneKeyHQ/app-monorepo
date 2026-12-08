@@ -61,10 +61,13 @@ const LIVE_STYLE = {
 export function SignGuardClickGate({
   icon,
   holdMs,
+  onStart,
   onHeld,
 }: {
   icon: IKeyOfIcons;
   holdMs: number;
+  // The first click starts the fill: what the confirming click goes ahead with is what was on the page then.
+  onStart?: () => void;
   onHeld: () => void;
 }) {
   const intl = useIntl();
@@ -97,6 +100,7 @@ export function SignGuardClickGate({
 
   const handlePress = () => {
     if (stage === 'rest') {
+      onStart?.();
       start();
       return;
     }

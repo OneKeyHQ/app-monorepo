@@ -96,12 +96,15 @@ export function SignGuardHoldButton({
   icon,
   holdMs,
   reason,
+  onStart,
   onHeld,
 }: {
   icon: IKeyOfIcons;
   holdMs: number;
   // What is gone past, for the dialog a screen reader goes ahead through.
   reason: string;
+  // A hold begins (or the screen reader's dialog opens): what it goes ahead with is what was on the page then.
+  onStart?: () => void;
   onHeld: () => void;
 }) {
   const intl = useIntl();
@@ -148,6 +151,7 @@ export function SignGuardHoldButton({
     .maxDistance(size.height || 56)
     .onBegin(() => {
       isOff.current = false;
+      onStart?.();
       progress.value = withTiming(1, {
         duration: holdMs,
         easing: Easing.linear,
@@ -201,6 +205,7 @@ export function SignGuardHoldButton({
     id: ETranslations.sign_guard_confirm_anyway__action,
   });
   const askConfirmAnyway = () => {
+    onStart?.();
     Alert.alert(confirmAnywayText, reason, [
       {
         text: intl.formatMessage({ id: ETranslations.global_cancel }),
