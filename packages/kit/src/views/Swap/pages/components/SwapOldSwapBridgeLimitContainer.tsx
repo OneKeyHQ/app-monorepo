@@ -205,6 +205,7 @@ const SwapOldSwapBridgeLimitContainer = ({
         onSelectPercentageStage={onSelectPercentageStage}
       />
       <SwapQuoteResult
+        hasXmrQuoteAddresses={hasXmrQuoteAddresses}
         refreshAction={refreshAction}
         onOpenProviderList={
           showDesktopProviderPanel ? undefined : onOpenProviderList
@@ -278,6 +279,7 @@ const SwapOldSwapBridgeLimitContainer = ({
           onSelectPercentageStage={onSelectPercentageStage}
         />
         <SwapQuoteResult
+          hasXmrQuoteAddresses={hasXmrQuoteAddresses}
           refreshAction={refreshAction}
           onOpenProviderList={undefined}
           quoteResult={quoteResult}
@@ -396,6 +398,7 @@ const SwapOldSwapBridgeLimitContainer = ({
               onSelectPercentageStage={onSelectPercentageStage}
             />
             <SwapQuoteResult
+              hasXmrQuoteAddresses={hasXmrQuoteAddresses}
               refreshAction={refreshAction}
               onOpenProviderList={undefined}
               quoteResult={quoteResult}
