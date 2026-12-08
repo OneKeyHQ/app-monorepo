@@ -26,6 +26,7 @@ import { PERP_MOBILE_DIALOG_CONTENT_CONTAINER_PROPS } from '../PerpDialogLayout'
 import { PerpsNativeAmountKeypad } from '../PerpsNativeAmountKeypad';
 
 import type { IntlShape } from 'react-intl';
+import type { TextInputSelectionChangeEvent } from 'react-native';
 
 export type ISimpleOrderType = { type: 'market' | 'limit'; price: string };
 
@@ -48,14 +49,42 @@ function OrderTypeContent({
   const dialog = useDialogInstance();
   const { midPrice = '' } = useTradingPrice({ perpCoin: coin });
   const [type, setType] = useState(value.type);
-  const [price, setPrice] = useState(
-    () => value.price || formatHlPrice(midPrice, szDecimals),
-  );
+  const [edit, setEdit] = useState(() => {
+    const price = value.type === 'limit' ? value.price : '';
+    return { price, selection: { start: 0, end: price.length } };
+  });
+  const { price, selection } = edit;
+  const pricePlaceholder = `${intl.formatMessage({ id: ETranslations.perp_orderbook_price })} (USD)`;
   const normalizedPrice = formatHlPrice(price, szDecimals);
   const validPrice =
     Boolean(normalizedPrice) && new BigNumber(normalizedPrice).eq(price);
   const updatePrice = (next: string) => {
-    if (/^\d*\.?\d*$/.test(next)) setPrice(next);
+    if (/^\d*\.?\d*$/.test(next)) {
+      setEdit((prev) => ({ ...prev, price: next }));
+    }
+  };
+  const replacePrice = (next: string) => {
+    setEdit({
+      price: next,
+      selection: { start: next.length, end: next.length },
+    });
+  };
+  const pressPriceKey = (key: string) => {
+    setEdit((prev) => {
+      const { start, end } = prev.selection;
+      const before = prev.price.slice(0, start);
+      const after = prev.price.slice(end);
+      if (key === '.' && (before.includes('.') || after.includes('.')))
+        return prev;
+      const prefix =
+        key === 'backspace' && start !== end
+          ? before
+          : applySimpleAmountKey(before, key);
+      return {
+        price: prefix + after,
+        selection: { start: prefix.length, end: prefix.length },
+      };
+    });
   };
   const confirm = () => {
     if (type === 'limit' && !validPrice) return;
@@ -99,39 +128,49 @@ function OrderTypeContent({
           </YStack>
           {option === 'limit' && type === 'limit' ? (
             <YStack gap="$2">
-              {platformEnv.isNative ? (
-                <YStack
-                  bg="$bgSubdued"
-                  borderRadius="$3"
-                  px="$3"
-                  py="$2"
-                  minHeight={40}
-                  justifyContent="center"
-                >
-                  <SizableText
-                    size="$bodyLg"
-                    fontWeight="400"
-                    numberOfLines={1}
-                    adjustsFontSizeToFit
-                    accessibilityLabel={intl.formatMessage(
-                      {
-                        id: ETranslations.perp_simple_limit_price_accessibility__desc,
-                      },
-                      { price: price || '--' },
-                    )}
-                  >
-                    {price || '--'}
-                  </SizableText>
-                </YStack>
-              ) : (
-                <Input
-                  testID="perps-simple-limit-price"
-                  size="large"
-                  value={price}
-                  onChangeText={updatePrice}
-                  placeholder={`${intl.formatMessage({ id: ETranslations.perp_orderbook_price })} (USD)`}
-                />
-              )}
+              <Input
+                testID="perps-simple-limit-price"
+                size="large"
+                value={price}
+                onChangeText={updatePrice}
+                placeholder={pricePlaceholder}
+                accessibilityLabel={intl.formatMessage(
+                  {
+                    id: ETranslations.perp_simple_limit_price_accessibility__desc,
+                  },
+                  { price: price || '--' },
+                )}
+                {...(platformEnv.isNative && {
+                  containerProps: {
+                    bg: '$bgSubdued',
+                    borderRadius: '$3',
+                    borderWidth: 0,
+                  },
+                  h: 40,
+                  pl: '$3',
+                  pr: '$3',
+                  py: '$2',
+                  fontWeight: '400',
+                  adjustsFontSizeToFit: true,
+                  autoFocus: true,
+                  autoScrollToTop: false,
+                  keyboardType: 'decimal-pad' as const,
+                  showSoftInputOnFocus: false,
+                  selectTextOnFocus: true,
+                  selection,
+                  onSelectionChange: ({
+                    nativeEvent,
+                  }: TextInputSelectionChangeEvent) => {
+                    const next = nativeEvent.selection;
+                    setEdit((prev) =>
+                      prev.selection.start === next.start &&
+                      prev.selection.end === next.end
+                        ? prev
+                        : { ...prev, selection: next },
+                    );
+                  },
+                })}
+              />
               {price && !validPrice ? (
                 <SizableText size="$bodySm" color="$textCritical">
                   {intl.formatMessage({
@@ -160,15 +199,16 @@ function OrderTypeContent({
                   flex={1}
                   size="small"
                   px="$1"
+                  textAlign="center"
                   minHeight={40}
                   disabled={!preset}
                   onPress={() => {
-                    if (preset) setPrice(preset);
+                    if (preset) replacePrice(preset);
                   }}
                 >
                   {percent === 0
                     ? intl.formatMessage({
-                        id: ETranslations.perp_order_mid_price_title,
+                        id: ETranslations.perp_limit_mid_price_short__title,
                       })
                     : `${side === 'short' ? '+' : '-'}${percent}%`}
                 </Button>
@@ -178,10 +218,8 @@ function OrderTypeContent({
           {platformEnv.isNative ? (
             <PerpsNativeAmountKeypad
               hideCta
-              onKeyPress={(key) =>
-                setPrice((previous) => applySimpleAmountKey(previous, key))
-              }
-              onBackspaceLongPress={() => setPrice('')}
+              onKeyPress={pressPriceKey}
+              onBackspaceLongPress={() => replacePrice('')}
               ctaLabel={intl.formatMessage({
                 id: ETranslations.global_confirm,
               })}

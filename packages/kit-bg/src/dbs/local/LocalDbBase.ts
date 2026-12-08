@@ -205,6 +205,7 @@ import {
   getForeignAccountDeletion,
   getOfflinePublicAccountSnapshotFill,
   hasPublicAccountSnapshotWriteGuard,
+  isLocalAccountRecreation,
   isPreparedAccountDeletion,
   isRejectedPublicAccountSnapshotWrite,
   isUnsyncedPublicAccountSnapshotRemoval,
@@ -240,6 +241,11 @@ import {
 import { mergeKeystoneAccountKeys } from './keystoneAccountKeys';
 import { LocalDbBaseContainer } from './LocalDbBaseContainer';
 import { ELocalDBStoreNames } from './localDBStoreNames';
+import {
+  LOCAL_MUTATION_CLOUD_PREPARATION_FAILED,
+  LOCAL_MUTATION_CLOUD_WRITE_DECLINED,
+  runLocalMutationWithCloudBudget,
+} from './localMutationCloudBudget';
 import {
   LOCAL_SECRET_ENVELOPE_INNER_PREFIX,
   buildLocalSecretEnvelopeLayerAdapterResolver,
@@ -1096,6 +1102,14 @@ type IResolveExistingDeviceParams = {
   // Vendor-declared reseed recovery, invoked only on the third-party path when
   // identity matching misses. OneKey never reaches it.
   vendor?: EHardwareVendor;
+};
+
+type ILocalMutationCloudOptions = {
+  claimWrite?: () => boolean;
+  offline?: boolean;
+  omitSync?: boolean;
+  requestedAt?: number;
+  observedVersions?: ReadonlyMap<string, IDBCloudSyncItem>;
 };
 
 const WALLET_METADATA_CLOUD_WRITE_DECLINED = new Error(
@@ -3011,13 +3025,30 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     });
   }
 
-  async updateContextVerifyString({ verifyString }: { verifyString: string }) {
+  async adoptV4PasswordVerifier(
+    verifyString: string,
+  ): Promise<'adopted' | 'resumed' | 'unchanged'> {
+    if (verifyString === DEFAULT_VERIFY_STRING) {
+      return 'unchanged';
+    }
+
+    let status: 'adopted' | 'resumed' | 'unchanged' = 'unchanged';
     await this.withTransaction(EIndexedDBBucketNames.account, async (tx) => {
-      await this.txUpdateContextVerifyString({
+      await this.txUpdateContext({
         tx,
-        verifyString,
+        updater: (record) => {
+          if (record.verifyString === DEFAULT_VERIFY_STRING) {
+            record.verifyString = verifyString;
+            status = 'adopted';
+          } else if (record.verifyString === verifyString) {
+            // Recover an adoption interrupted before its migration checkpoint.
+            status = 'resumed';
+          }
+          return record;
+        },
       });
     });
+    return status;
   }
 
   async txUpdateContextVerifyString({
@@ -5708,9 +5739,32 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     if (!updateItem) {
       return;
     }
+    const replacesDeletionWithLocalCreation =
+      isLocalAccountRecreation(updateItem) &&
+      item.id === updateItem.id &&
+      item.dataType === EPrimeCloudSyncDataType.Account &&
+      updateItem.dataType === EPrimeCloudSyncDataType.Account &&
+      Boolean(item.isDeleted || item.pendingPublicAccountDeletionAt) &&
+      !updateItem.isDeleted &&
+      !updateItem.data &&
+      !updateItem.pwdHash &&
+      !updateItem.serverUploaded &&
+      Boolean(updateItem.rawData) &&
+      (updateItem.dataTime ?? 0) >
+        Math.max(item.dataTime ?? 0, item.pendingPublicAccountDeletionAt ?? 0);
+    if (
+      isLocalAccountRecreation(updateItem) &&
+      !replacesDeletionWithLocalCreation
+    ) {
+      rejectPublicAccountSnapshotWrite(updateItem);
+      return;
+    }
     // Ordinary pool writes cannot replace a deletion that still needs its
-    // original Cloud key. A validated local edit uses the same snapshot CAS.
-    if (item.pendingPublicAccountDeletionAt) {
+    // original Cloud key. Explicit recreation uses fresh local public data.
+    if (
+      item.pendingPublicAccountDeletionAt &&
+      !replacesDeletionWithLocalCreation
+    ) {
       if (item.dataType === EPrimeCloudSyncDataType.QrWallet) {
         if (
           (updateItem.pendingPublicAccountDeletionAt ??
@@ -5825,7 +5879,9 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     const tempUpdateItem: IDBCloudSyncItem = {
       // base fields
       id: item.id, // key
-      rawKey: item.rawKey,
+      rawKey: replacesDeletionWithLocalCreation
+        ? updateItem.rawKey
+        : item.rawKey,
       dataType: item.dataType,
       // update fields
       rawData: updateItem.rawData,
@@ -5845,6 +5901,9 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
         updateItem.pendingPublicAccountDeletionHash,
     };
 
+    if (replacesDeletionWithLocalCreation && !('record' in item)) {
+      delete item.remoteHardwareAccountTombstoneProof;
+    }
     Object.keys(tempUpdateItem).forEach((key) => {
       if (!['id'].includes(key)) {
         // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
@@ -6172,6 +6231,7 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
       (item) => !isRejectedPublicAccountSnapshotWrite(item),
     );
     if (!writableItems.length) return;
+    this.recordCloudSyncPoolWrite?.(tx);
 
     // add new item
     await this.txAddRecords({
@@ -10165,7 +10225,7 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
 
     const executeRemovalCore = async (prepareCloudForQr: boolean) => {
       const requestedAt = hasQrWalletRemoval
-        ? this.getOfflineAccountRemovalTime()
+        ? this.getLocalCloudMutationTime()
         : 0;
       const resolveHistoricalDataTime = hasQrWalletRemoval
         ? systemTimeUtils.captureColdCloudActionTime(requestedAt)
@@ -11919,11 +11979,7 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
           errorUtils.autoPrintErrorIgnore(error);
         }
       }
-      const resultSorted = [...result].toSorted((a, b) => a.order - b.order);
-      if (process.env.NODE_ENV !== 'production') {
-        console.log('getAccountNameFromAddress', { resultSorted, result });
-      }
-      return resultSorted;
+      return result.toSorted((a, b) => a.order - b.order);
     } catch (error) {
       errorUtils.autoPrintErrorIgnore(error);
       return [];
@@ -11947,6 +12003,12 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     account: IDBAccount;
     networkId: string;
   }): string {
+    if (
+      !networkId ||
+      !accountUtils.isAccountCompatibleWithNetwork({ account, networkId })
+    ) {
+      return '';
+    }
     const impl = networkUtils.getNetworkImpl({ networkId });
     const { address } = account;
     let id = address ? `${networkId}--${address}` : '';
@@ -12722,34 +12784,46 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
       accountUtils.isBotWallet({ walletId: params.walletId })
     )
       return this.addAccountsToWalletWithCloudKeyLock(params);
-    // Serialize credential preparation and the final DB write with key rotation.
-    return this.backgroundApi.serviceKeylessCloudSync.runWithCloudSyncKeyLock(
-      () => this.addAccountsToWalletWithCloudKeyLock(params),
+    // Replay keeps its source guards; only user operations fall back locally.
+    if (params.applyRestoreSyncPolicy) {
+      return this.backgroundApi.serviceKeylessCloudSync.runWithCloudSyncKeyLock(
+        () => this.addAccountsToWalletWithCloudKeyLock(params),
+      );
+    }
+    return this.runLocalAccountMutationWithCloudBudget(
+      'create_account',
+      (options) => this.addAccountsToWalletWithCloudKeyLock(params, options),
+      isPublicAccountCreationContext(params.publicAccountCreationContext)
+        ? () => this.readAccountSyncVersions(params.accounts)
+        : undefined,
     );
   }
 
-  private async addAccountsToWalletWithCloudKeyLock({
-    allAccountsBelongToNetworkId,
-    walletId,
-    accounts,
-    importedCredential,
-    accountNameBuilder,
-    skipEventEmit,
-    applyRestoreSyncPolicy,
-    publicAccountCreationContext,
-    publicAccountIndexedNames,
-  }: {
-    allAccountsBelongToNetworkId?: string; // pass this only if all accounts belong to the same network
-    walletId: string;
-    accounts: IDBAccount[];
-    importedCredential?: ICoreImportedCredentialEncryptHex | undefined;
-    // accountNameBuilder for watching, imported, external account
-    accountNameBuilder?: (data: { nextAccountId: number }) => string;
-    skipEventEmit?: boolean;
-    applyRestoreSyncPolicy?: boolean;
-    publicAccountCreationContext?: IPublicAccountCreationContext;
-    publicAccountIndexedNames?: Record<number, string>;
-  }): Promise<{ isOverrideAccounts: boolean; existsAccounts: IDBAccount[] }> {
+  private async addAccountsToWalletWithCloudKeyLock(
+    {
+      allAccountsBelongToNetworkId,
+      walletId,
+      accounts,
+      importedCredential,
+      accountNameBuilder,
+      skipEventEmit,
+      applyRestoreSyncPolicy,
+      publicAccountCreationContext,
+      publicAccountIndexedNames,
+    }: {
+      allAccountsBelongToNetworkId?: string; // pass this only if all accounts belong to the same network
+      walletId: string;
+      accounts: IDBAccount[];
+      importedCredential?: ICoreImportedCredentialEncryptHex | undefined;
+      // accountNameBuilder for watching, imported, external account
+      accountNameBuilder?: (data: { nextAccountId: number }) => string;
+      skipEventEmit?: boolean;
+      applyRestoreSyncPolicy?: boolean;
+      publicAccountCreationContext?: IPublicAccountCreationContext;
+      publicAccountIndexedNames?: Record<number, string>;
+    },
+    options: ILocalMutationCloudOptions = {},
+  ): Promise<{ isOverrideAccounts: boolean; existsAccounts: IDBAccount[] }> {
     if (
       publicAccountCreationContext &&
       !isPublicAccountCreationContext(publicAccountCreationContext)
@@ -12840,6 +12914,12 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
 
     const existingSyncItemsInfoResult000025394378263443374653 =
       await (async () => {
+        if (options.offline || options.omitSync) {
+          return {
+            existingSyncItems: [] as IDBCloudSyncItem[],
+            newSyncItems: [] as IDBCloudSyncItem[],
+          };
+        }
         return syncManager.buildExistingSyncItemsInfo({
           tx: undefined,
           targets: accounts.map((account) => ({
@@ -12876,7 +12956,10 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
               }
             : undefined,
         });
-      })();
+      })().catch((error: unknown) => {
+        if (options.claimWrite) throw LOCAL_MUTATION_CLOUD_PREPARATION_FAILED;
+        throw error;
+      });
 
     const explicitRestores = new Map<
       string,
@@ -12886,92 +12969,130 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     // Explicit account creation / QR wallet re-scan revival flows pass
     // publicAccountCreationContext via addDefaultNetworkAccountsForUserCreation
     // or addHDOrHWAccountsForUserCreation, replacing any prior Account tombstone.
-    if (isPublicAccountCreationContext(publicAccountCreationContext)) {
-      const syncCredential = await syncManager.getSyncCredential();
-      for (const account of accounts) {
-        const restored =
-          await syncManager.buildSyncItemForExplicitAccountCreation({
-            target: {
-              targetId: account.id,
-              dataType: EPrimeCloudSyncDataType.Account,
-              account,
+    const deferredRestoreKeys = new Set<string>();
+    await this.prepareLocalMutationSync(options, async () => {
+      if (
+        !options.omitSync &&
+        isPublicAccountCreationContext(publicAccountCreationContext)
+      ) {
+        const syncCredential = options.offline
+          ? undefined
+          : await syncManager.getSyncCredential();
+        for (const account of accounts) {
+          const restored =
+            await syncManager.buildSyncItemForExplicitAccountCreation({
+              target: {
+                targetId: account.id,
+                dataType: EPrimeCloudSyncDataType.Account,
+                account,
+              },
+              syncCredential,
+              creationContext: publicAccountCreationContext,
+              onDeferred: (key) => deferredRestoreKeys.add(key),
+              requestedAt: options.requestedAt,
+              observedVersions: options.observedVersions,
+            });
+          if (restored) {
+            account.name = restored.name;
+            explicitRestores.set(account.id, restored);
+          } else if (
+            options.offline &&
+            shouldBackfillAccountSyncItemMap[account.id]
+          ) {
+            const item = await syncManager.buildSyncItem({
+              target: {
+                targetId: account.id,
+                dataType: EPrimeCloudSyncDataType.Account,
+                account,
+              },
+              syncCredential: undefined,
+              dataTime: options.requestedAt,
+              allowHistoricalTime: options.requestedAt !== undefined,
+            });
+            if (item) {
+              existingSyncItemsInfoResult000025394378263443374653.newSyncItems.push(
+                item,
+              );
+            }
+          }
+        }
+        // Leave inaccessible tombstones intact and out of this upload.
+        const replacedSyncKeys = new Set([
+          ...deferredRestoreKeys,
+          ...Array.from(
+            explicitRestores.values(),
+            (restored) => restored.item.id,
+          ),
+        ]);
+        const info = existingSyncItemsInfoResult000025394378263443374653;
+        info.existingSyncItems = info.existingSyncItems.filter(
+          (item) => !replacedSyncKeys.has(item.id),
+        );
+        info.newSyncItems = [
+          ...info.newSyncItems.filter((item) => !replacedSyncKeys.has(item.id)),
+          ...Array.from(explicitRestores.values(), (restored) => restored.item),
+        ];
+        // Preserve the existing index-name sync flow, prepared outside this tx.
+        const indexedManager =
+          this.backgroundApi.servicePrimeCloudSync.syncManagers.indexedAccount;
+        if (indexedManager && !options.offline) {
+          const indexedTargets = Array.from(
+            new Map(
+              accounts
+                .filter(
+                  (account) =>
+                    account.indexedAccountId && !isNil(account.pathIndex),
+                )
+                .map((account) => {
+                  const index = account.pathIndex ?? 0;
+                  const indexedAccount = {
+                    id: account.indexedAccountId ?? '',
+                    walletId,
+                    index,
+                    idHash: '',
+                    name:
+                      explicitRestores.get(account.id)?.name ||
+                      publicAccountIndexedNames?.[index] ||
+                      accountUtils.buildIndexedAccountName({
+                        pathIndex: index,
+                      }),
+                  };
+                  return [
+                    indexedAccount.id,
+                    {
+                      targetId: indexedAccount.id,
+                      dataType: EPrimeCloudSyncDataType.IndexedAccount as const,
+                      indexedAccount,
+                      wallet: { ...wallet, avatarInfo: wallet.avatarInfo },
+                    },
+                  ] as const;
+                }),
+            ).values(),
+          );
+          indexedTargets.forEach((target) =>
+            trustedIndexNames.set(
+              target.indexedAccount.id,
+              target.indexedAccount.name,
+            ),
+          );
+          const indexedInfo = await indexedManager.buildExistingSyncItemsInfo({
+            tx: undefined,
+            targets: indexedTargets,
+            onExistingSyncItemsInfo: async (existing) => {
+              indexedTargets.forEach((target) => {
+                const previousName =
+                  existing[target.targetId]?.syncPayload?.name;
+                if (previousName)
+                  trustedIndexNames.set(target.targetId, previousName);
+              });
             },
-            syncCredential,
-            creationContext: publicAccountCreationContext,
+            useCreateGenesisTime: async () => true,
           });
-        if (restored) {
-          account.name = restored.name;
-          explicitRestores.set(account.id, restored);
+          info.newSyncItems.push(...indexedInfo.newSyncItems);
+          info.existingSyncItems.push(...indexedInfo.existingSyncItems);
         }
       }
-      const restoredKeys = new Set(
-        Array.from(explicitRestores.values(), (restored) => restored.item.id),
-      );
-      const info = existingSyncItemsInfoResult000025394378263443374653;
-      info.existingSyncItems = info.existingSyncItems.filter(
-        (item) => !restoredKeys.has(item.id),
-      );
-      info.newSyncItems = [
-        ...info.newSyncItems.filter((item) => !restoredKeys.has(item.id)),
-        ...Array.from(explicitRestores.values(), (restored) => restored.item),
-      ];
-      // Preserve the existing index-name sync flow, prepared outside this tx.
-      const indexedManager =
-        this.backgroundApi.servicePrimeCloudSync.syncManagers.indexedAccount;
-      if (indexedManager) {
-        const indexedTargets = Array.from(
-          new Map(
-            accounts
-              .filter(
-                (account) =>
-                  account.indexedAccountId && !isNil(account.pathIndex),
-              )
-              .map((account) => {
-                const index = account.pathIndex ?? 0;
-                const indexedAccount = {
-                  id: account.indexedAccountId ?? '',
-                  walletId,
-                  index,
-                  idHash: '',
-                  name:
-                    explicitRestores.get(account.id)?.name ||
-                    publicAccountIndexedNames?.[index] ||
-                    accountUtils.buildIndexedAccountName({ pathIndex: index }),
-                };
-                return [
-                  indexedAccount.id,
-                  {
-                    targetId: indexedAccount.id,
-                    dataType: EPrimeCloudSyncDataType.IndexedAccount as const,
-                    indexedAccount,
-                    wallet: { ...wallet, avatarInfo: wallet.avatarInfo },
-                  },
-                ] as const;
-              }),
-          ).values(),
-        );
-        indexedTargets.forEach((target) =>
-          trustedIndexNames.set(
-            target.indexedAccount.id,
-            target.indexedAccount.name,
-          ),
-        );
-        const indexedInfo = await indexedManager.buildExistingSyncItemsInfo({
-          tx: undefined,
-          targets: indexedTargets,
-          onExistingSyncItemsInfo: async (existing) => {
-            indexedTargets.forEach((target) => {
-              const previousName = existing[target.targetId]?.syncPayload?.name;
-              if (previousName)
-                trustedIndexNames.set(target.targetId, previousName);
-            });
-          },
-          useCreateGenesisTime: async () => true,
-        });
-        info.newSyncItems.push(...indexedInfo.newSyncItems);
-        info.existingSyncItems.push(...indexedInfo.existingSyncItems);
-      }
-    }
+    });
 
     // db transaction: add accounts to wallet
 
@@ -12981,29 +13102,35 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
       existsAccounts: IDBAccount[];
     };
     try {
+      if (options.claimWrite && !options.claimWrite())
+        throw LOCAL_MUTATION_CLOUD_PREPARATION_FAILED;
       addResults = await this.withTransaction(
         EIndexedDBBucketNames.account,
         async (tx) => {
-          const addResults0 =
-            await syncManager.txWithSyncFlowOfDBRecordCreating({
+          let businessStarted = false;
+          const addResults0 = await syncManager
+            .txWithSyncFlowOfDBRecordCreating({
               tx,
               existingSyncItems:
                 existingSyncItemsInfoResult000025394378263443374653.existingSyncItems,
               newSyncItems:
                 existingSyncItemsInfoResult000025394378263443374653.newSyncItems,
+              skipServerSyncFlow: options.offline || options.omitSync,
               runDbTxFn: async () => {
+                businessStarted = true;
                 if (publicAccountCreationContext) {
                   if (
                     !isPublicAccountCreationContext(
                       publicAccountCreationContext,
-                    ) ||
-                    Array.from(explicitRestores.values()).some((restored) =>
-                      isRejectedPublicAccountSnapshotWrite(restored.item),
                     )
                   ) {
                     throw new OneKeyLocalError(
                       'Cloud account data changed. Try creating the account again.',
                     );
+                  }
+                  for (const [id, restored] of explicitRestores) {
+                    if (isRejectedPublicAccountSnapshotWrite(restored.item))
+                      explicitRestores.delete(id);
                   }
                   const { records: currentAccounts } = explicitRestores.size
                     ? await this.txGetAllRecords({
@@ -13334,10 +13461,40 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
 
                 // TODO should add accountId to wallet.accounts or wallet.indexedAccounts?
               },
+            })
+            .catch((error: unknown) => {
+              if (
+                !businessStarted &&
+                !options.omitSync &&
+                (options.claimWrite || options.offline) &&
+                existingSyncItemsInfoResult000025394378263443374653.newSyncItems
+                  .length
+              )
+                throw LOCAL_MUTATION_CLOUD_WRITE_DECLINED;
+              throw error;
             });
           return addResults0;
         },
+        options.claimWrite || options.offline || options.omitSync
+          ? {
+              skipCloudCredentialWarmup: true,
+              confirmRollbackOnError: !options.omitSync,
+            }
+          : undefined,
       );
+      const pendingEncryptionCount = Array.from(
+        explicitRestores.values(),
+      ).filter(
+        ({ item }) =>
+          isLocalAccountRecreation(item) &&
+          !isRejectedPublicAccountSnapshotWrite(item),
+      ).length;
+      if (deferredRestoreKeys.size || pendingEncryptionCount) {
+        defaultLogger.cloudSync.account.localCreationCommitted({
+          deferredRestoreCount: deferredRestoreKeys.size,
+          pendingEncryptionCount,
+        });
+      }
       // Never cache before commit: a failed transaction must retry the repair.
       if (repairedAvatarSeed)
         this.repairedAccountAvatarSeeds.set(walletId, repairedAvatarSeed);
@@ -13918,6 +14075,102 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     );
   }
 
+  private async prepareLocalMutationSync<T>(
+    options: ILocalMutationCloudOptions,
+    prepare: () => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await prepare();
+    } catch (error) {
+      if (options.claimWrite || options.offline)
+        throw LOCAL_MUTATION_CLOUD_PREPARATION_FAILED;
+      throw error;
+    }
+  }
+
+  private async readAccountSyncVersions(accounts: IDBAccount[]) {
+    const { account } = this.backgroundApi.servicePrimeCloudSync.syncManagers;
+    const keys = await Promise.all(
+      accounts.map(
+        async (dbRecord) =>
+          (
+            await account.buildSyncKeyInfo({
+              target: await account.buildSyncTargetByDBQuery({ dbRecord }),
+            })
+          )?.key,
+      ),
+    );
+    const ids = Array.from(new Set(keys.filter((key): key is string => !!key)));
+    if (!ids.length) return [];
+    return (
+      await this.getRecordsByIds({
+        name: ELocalDBStoreNames.CloudSyncItem,
+        ids,
+      })
+    ).records;
+  }
+
+  private async runLocalAccountMutationWithCloudBudget<T>(
+    operation: 'create_account',
+    write: (options: ILocalMutationCloudOptions) => Promise<T>,
+    observeVersions?: () => Promise<
+      ReadonlyArray<IDBCloudSyncItem | null | undefined>
+    >,
+  ): Promise<T> {
+    const requestedAt = this.getLocalCloudMutationTime();
+    const isInitialPoolSnapshot = observeVersions
+      ? this.captureCloudSyncPoolReadGuard()
+      : undefined;
+    const observation = observeVersions?.()
+      .then((items) =>
+        isInitialPoolSnapshot?.()
+          ? items.map((item) => (item ? { ...item } : undefined))
+          : [],
+      )
+      .catch(() => []);
+    return runLocalMutationWithCloudBudget({
+      runWithLock: (task) =>
+        this.backgroundApi.serviceKeylessCloudSync.runWithCloudSyncKeyLock(
+          task,
+        ),
+      withCloud: async (claimWrite) => {
+        const observedVersions = new Map<string, IDBCloudSyncItem>();
+        for (const item of (await observation) ?? [])
+          if (item) observedVersions.set(item.id, item);
+        return write({ claimWrite, requestedAt, observedVersions });
+      },
+      withoutCloud: async (reason) => {
+        defaultLogger.cloudSync.account.localMutationFallback({
+          operation,
+          reason,
+        });
+        if (reason !== 'sync_write_failed') {
+          try {
+            return await write({ offline: true, requestedAt });
+          } catch (error) {
+            if (
+              error !== LOCAL_MUTATION_CLOUD_WRITE_DECLINED &&
+              error !== LOCAL_MUTATION_CLOUD_PREPARATION_FAILED
+            )
+              throw error;
+            defaultLogger.cloudSync.account.localMutationFallback({
+              operation,
+              reason:
+                error === LOCAL_MUTATION_CLOUD_WRITE_DECLINED
+                  ? 'sync_write_failed'
+                  : 'preparation_failed',
+            });
+          }
+        }
+        const result = await write({ omitSync: true });
+        defaultLogger.cloudSync.account.localMutationCommittedWithoutSync({
+          operation,
+        });
+        return result;
+      },
+    });
+  }
+
   private async runLocalAccountRemoval(
     operation: (prepareCloud: boolean) => Promise<void>,
   ): Promise<void> {
@@ -14133,7 +14386,7 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     { leading: false, trailing: true, maxWait: 5000 },
   );
 
-  private getOfflineAccountRemovalTime() {
+  private getLocalCloudMutationTime() {
     if (
       !systemTimeUtils.hasFreshServerTimeInCurrentProcess() &&
       systemTimeUtils.systemTimeStatus !== ELocalSystemTimeStatus.INVALID
@@ -14575,7 +14828,7 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
   async removeAccountsByIds(
     params: Parameters<LocalDbBase['removeAccountsByIdsWithCloudKeyLock']>[0],
   ) {
-    const requestedAt = this.getOfflineAccountRemovalTime();
+    const requestedAt = this.getLocalCloudMutationTime();
     const resolveHistoricalDataTime =
       systemTimeUtils.captureColdCloudActionTime(requestedAt);
     return this.runLocalAccountRemoval((prepareCloud) => {
@@ -14690,7 +14943,7 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
   async removeAccount(
     params: Parameters<LocalDbBase['removeAccountWithCloudKeyLock']>[0],
   ) {
-    const requestedAt = this.getOfflineAccountRemovalTime();
+    const requestedAt = this.getLocalCloudMutationTime();
     const resolveHistoricalDataTime =
       systemTimeUtils.captureColdCloudActionTime(requestedAt);
     return this.runLocalAccountRemoval((prepareCloud) =>

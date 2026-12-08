@@ -1,10 +1,11 @@
-import { useCallback } from 'react';
+import { useCallback, useSyncExternalStore } from 'react';
 
 import { BigNumber } from 'bignumber.js';
 import { selectAtom } from 'jotai/utils';
 
 import { createJotaiContext } from '@onekeyhq/kit/src/states/jotai/utils/createJotaiContext';
 import { perpsActiveAccountAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import type { ISpotAssetCtxsMap } from '@onekeyhq/kit-bg/src/states/jotai/atoms/spot';
 import { CONTEXT_ATOM_COLD_START_CACHE_KEYS } from '@onekeyhq/shared/src/consts/jotaiConsts';
 import {
   getReduceOnlyPositionMaxSize,
@@ -74,27 +75,9 @@ export function usePerpsMidByCoin(coin: string): string | undefined {
   return mid;
 }
 
-export const {
-  atom: perpsAllAssetsFilteredAtom,
-  use: usePerpsAllAssetsFilteredAtom,
-} = contextAtom<{
-  assetsByDex: HL.IPerpsUniverse[][];
-  query: string;
-}>({
-  assetsByDex: [],
-  query: '',
-});
-
-export const {
-  atom: perpsAllAssetsFilteredLengthAtom,
-  use: usePerpsAllAssetsFilteredLengthAtom,
-} = contextAtomComputed((get) => {
-  const perpsAllAssetsFiltered = get(perpsAllAssetsFilteredAtom());
-  return perpsAllAssetsFiltered.assetsByDex.reduce(
-    (sum, assets) => sum + assets.length,
-    0,
-  );
-});
+export const { use: usePerpsTokenSelectorUniverseAtom } = contextAtom<
+  HL.IPerpsUniverse[][]
+>([]);
 
 export type IPerpsAllAssetCtxsAtomValue = {
   assetCtxsByDex: HL.IPerpsAssetCtx[][];
@@ -105,6 +88,28 @@ export const { atom: perpsAllAssetCtxsAtom, use: usePerpsAllAssetCtxsAtom } =
   contextAtom<IPerpsAllAssetCtxsAtomValue>({
     assetCtxsByDex: [],
   });
+
+// Retained pager pages can read a fresh snapshot for a swipe without
+// subscribing every category to every quote update.
+export function useSimpleMarketAssetCtxs(active: boolean) {
+  const { store } = useHyperliquidContextData();
+  const subscribe = useCallback(
+    (notify: () => void) =>
+      active && store ? store.sub(perpsAllAssetCtxsAtom(), notify) : () => {},
+    [active, store],
+  );
+  const getSnapshot = useCallback(
+    () => store?.get(perpsAllAssetCtxsAtom()).assetCtxsByDex,
+    [store],
+  );
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+export const { use: usePerpSelectorRankingAtom } = contextAtom<
+  HL.IPerpsAssetCtx[][]
+>([]);
+export const { use: useSpotSelectorRankingAtom } =
+  contextAtom<ISpotAssetCtxsMap>({});
 
 export const {
   atom: perpsTokenSearchAliasesAtom,

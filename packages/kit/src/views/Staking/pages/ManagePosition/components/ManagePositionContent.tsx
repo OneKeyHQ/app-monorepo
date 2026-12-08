@@ -543,9 +543,11 @@ export const ManageSectionShell = ({
 // first data response does not replace an unrelated tab bar and form.
 const SpecialManageSectionShell = ({
   fallbackTokenImageUri,
+  symbol,
   isInModalContext,
 }: {
   fallbackTokenImageUri?: string;
+  symbol?: string;
   isInModalContext?: boolean;
 }) => {
   const intl = useIntl();
@@ -573,6 +575,7 @@ const SpecialManageSectionShell = ({
             <Token
               size="lg"
               tokenImageUri={fallbackTokenImageUri}
+              symbol={symbol}
               w="$10"
               h="$10"
             />
@@ -1058,12 +1061,7 @@ export function ManagePositionContent({
       return <YStack>{warningElement}</YStack>;
     }
     if (!isEmpty(alertsStake) || !isEmpty(alerts)) {
-      return (
-        <YStack>
-          <EarnAlert alerts={alerts} />
-          <EarnAlert alerts={alertsStake} />
-        </YStack>
-      );
+      return <EarnAlert alerts={[...(alerts ?? []), ...(alertsStake ?? [])]} />;
     }
     return null;
   }, [shouldShowWarning, warningElement, alertsStake, alerts]);
@@ -1076,10 +1074,7 @@ export function ManagePositionContent({
     }
     if (!isEmpty(alertsWithdraw) || !isEmpty(alerts)) {
       return (
-        <YStack>
-          <EarnAlert alerts={alerts} />
-          <EarnAlert alerts={alertsWithdraw} />
-        </YStack>
+        <EarnAlert alerts={[...(alerts ?? []), ...(alertsWithdraw ?? [])]} />
       );
     }
     return null;
@@ -1092,10 +1087,7 @@ export function ManagePositionContent({
     }
     if (!isEmpty(alertsHolding) || !isEmpty(alerts)) {
       return (
-        <YStack>
-          <EarnAlert alerts={alerts} />
-          <EarnAlert alerts={alertsHolding} />
-        </YStack>
+        <EarnAlert alerts={[...(alerts ?? []), ...(alertsHolding ?? [])]} />
       );
     }
     return null;
@@ -1146,6 +1138,7 @@ export function ManagePositionContent({
       return renderScopedPage(
         <SpecialManageSectionShell
           fallbackTokenImageUri={fallbackTokenImageUri}
+          symbol={symbol}
           isInModalContext={isInModalContext}
         />,
       );

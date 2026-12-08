@@ -6,8 +6,8 @@ import { type LayoutChangeEvent, type LayoutRectangle } from 'react-native';
 import { useDebouncedCallback } from 'use-debounce';
 
 import {
-  Alert,
   Button,
+  Notice,
   SectionList,
   SizableText,
   Stack,
@@ -15,7 +15,7 @@ import {
   useSafeAreaInsets,
   useSafelyScrollToLocation,
 } from '@onekeyhq/components';
-import type { ISortableSectionListRef } from '@onekeyhq/components/src/layouts/SortableSectionList';
+import type { ISectionListRef } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useCreateQrWallet } from '@onekeyhq/kit/src/components/AccountSelector/hooks/useCreateQrWallet';
 import { useEnabledNetworksCompatibleWithWalletIdInAllNetworks } from '@onekeyhq/kit/src/hooks/useAllNetwork';
@@ -94,7 +94,7 @@ function BotWalletDeactivatedBanner({ walletId }: { walletId: string }) {
   }
 
   return (
-    <Alert
+    <Notice
       fullBleed
       type="warning"
       title="该 Bot 钱包已停用"
@@ -113,7 +113,7 @@ function WalletDetailsView({
   const { serviceAccountSelector } = backgroundApiProxy;
   const { selectedAccount } = useSelectedAccount({ num });
   const actions = useAccountSelectorActions();
-  const listRef = useRef<ISortableSectionListRef<any> | null>(null);
+  const listRef = useRef<ISectionListRef<any> | null>(null);
   const route = useAccountSelectorRoute();
   const params = selectorParams ?? route.params;
   const compact = variant === 'compact';
@@ -246,14 +246,16 @@ function WalletDetailsView({
     [listDataResult?.sectionData],
   );
   const indexedAccountIdsKey = useMemo(
-    () => sectionDataOriginal.flatMap((s) => s.data.map((item) => item.id)),
+    () =>
+      JSON.stringify(
+        sectionDataOriginal.flatMap((s) => s.data.map((item) => item.id)),
+      ),
     [sectionDataOriginal],
   );
-  // Stabilize reference — only produce a new array when content changes
+  // Keep the address-map request stable when the IDs are unchanged.
   const indexedAccountIds = useMemo(
-    () => indexedAccountIdsKey,
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [indexedAccountIdsKey.join(',')],
+    () => JSON.parse(indexedAccountIdsKey) as string[],
+    [indexedAccountIdsKey],
   );
 
   // Lazy-load address map only when searching (avoids DB read on every wallet/network switch)
@@ -563,7 +565,7 @@ function WalletDetailsView({
           </Stack>
         )}
         {isDeprecatedWallet ? (
-          <Alert
+          <Notice
             fullBleed
             type="warning"
             title={intl.formatMessage({
@@ -865,7 +867,7 @@ function WalletDetailsView({
 
       {platformEnv.isWebDappMode &&
       accountUtils.isHwWallet({ walletId: focusedWalletInfo?.wallet?.id }) ? (
-        <Alert
+        <Notice
           type="warning"
           title={intl.formatMessage({
             id: ETranslations.global_web_access_for_hardware_wallet_disconnected,

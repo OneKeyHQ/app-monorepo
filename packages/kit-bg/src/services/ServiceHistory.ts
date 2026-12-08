@@ -41,6 +41,7 @@ import {
 } from '@onekeyhq/shared/src/utils/promiseUtils';
 import {
   getPrivateSendHistoryDisplayStatus,
+  getPrivateSendHistorySourceKey,
   isPrivateSendAccountHistoryTx,
   isPrivateSendSwapHistoryItem,
   isSwapHistoryTerminalStatus,
@@ -1051,13 +1052,19 @@ class ServiceHistory extends ServiceBase {
             order.status === ESwapTxHistoryStatus.SUCCESS &&
             !isPrivateSendSwapHistoryItem(order),
         );
-    const privateSendSwapHistoryByTxId = new Map<string, ISwapTxHistory>();
+    const privateSendSwapHistoryBySource = new Map<string, ISwapTxHistory>();
     swapHistories.forEach((item) => {
-      if (isPrivateSendSwapHistoryItem(item) && item.txInfo.txId) {
-        const current = privateSendSwapHistoryByTxId.get(item.txInfo.txId);
-        if (!current || shouldPreferPrivateSendSwapHistory(item, current)) {
-          privateSendSwapHistoryByTxId.set(item.txInfo.txId, item);
-        }
+      if (!isPrivateSendSwapHistoryItem(item)) return;
+      const sender = item.accountInfo?.sender;
+      const key = getPrivateSendHistorySourceKey({
+        accountId: sender?.accountId,
+        networkId: sender?.networkId,
+        txId: item.txInfo.txId,
+      });
+      if (!key) return;
+      const current = privateSendSwapHistoryBySource.get(key);
+      if (!current || shouldPreferPrivateSendSwapHistory(item, current)) {
+        privateSendSwapHistoryBySource.set(key, item);
       }
     });
 
@@ -1068,7 +1075,15 @@ class ServiceHistory extends ServiceBase {
           : tx;
       }
 
-      const swapHistory = privateSendSwapHistoryByTxId.get(tx.decodedTx.txid);
+      const { accountId, networkId, txid: txId } = tx.decodedTx;
+      const key = getPrivateSendHistorySourceKey({
+        accountId,
+        networkId,
+        txId,
+      });
+      const swapHistory = key
+        ? privateSendSwapHistoryBySource.get(key)
+        : undefined;
       if (!swapHistory) {
         return this.clearHistoryTxDisplayStatus(tx);
       }
@@ -3983,6 +3998,7 @@ class ServiceHistory extends ServiceBase {
 
         void this.backgroundApi.serviceSwap
           .updateSwapHistoryTx({
+            accountId: prevTx.decodedTx.accountId,
             networkId,
             oldTxId: prevTx.decodedTx.txid,
             newTxId: newHistoryTx.decodedTx.txid,

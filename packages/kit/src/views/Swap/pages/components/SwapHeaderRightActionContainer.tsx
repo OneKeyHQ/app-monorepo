@@ -46,6 +46,7 @@ import {
   useSwapProSelectTokenAtom,
   useSwapProTradeTypeAtom,
   useSwapQuoteActionLockAtom,
+  useSwapRecipientAddressSetting,
   useSwapSelectFromTokenAtom,
   useSwapSelectToTokenAtom,
   useSwapStockExecutionTokensAtom,
@@ -98,7 +99,6 @@ import { useSwapLimitOrdersLocalDataVisibility } from '../../hooks/useSwapLocalD
 import { useSwapMarketDetailToken } from '../../hooks/useSwapMarketDetailToken';
 import { useSwapSlippagePercentageModeInfo } from '../../hooks/useSwapState';
 import { SwapTestIDs } from '../../testIDs';
-import { buildSwapRecipientAddressSettingsUpdate } from '../../utils/incognitoSettings';
 import {
   filterSwapMarketHistoryItems,
   getSwapLimitOpenOrderCount,
@@ -274,58 +274,58 @@ const SwapSlippageCustomContent = ({
     status: ESwapSlippageCustomStatus;
     message: string;
   }>({ status: ESwapSlippageCustomStatus.NORMAL, message: '' });
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const handleSlippageChange = useCallback(
-    debounce((value: string) => {
-      const valueBN = new BigNumber(value);
-      if (
-        valueBN.isNaN() ||
-        valueBN.isNegative() ||
-        valueBN.gt(swapSlippageMaxValue)
-      ) {
+  const handleSlippageChange = useMemo(
+    () =>
+      debounce((value: string) => {
+        const valueBN = new BigNumber(value);
+        if (
+          valueBN.isNaN() ||
+          valueBN.isNegative() ||
+          valueBN.gt(swapSlippageMaxValue)
+        ) {
+          setCustomValueState({
+            status: ESwapSlippageCustomStatus.ERROR,
+            message: intl.formatMessage({
+              id: ETranslations.slippage_tolerance_error_message,
+            }),
+          });
+          return;
+        }
+        setSettings((s) => ({
+          ...s,
+          swapSlippagePercentageMode: ESwapSlippageSegmentKey.CUSTOM,
+          swapSlippagePercentageCustomValue: valueBN.toNumber(),
+        }));
+        if (valueBN.lte(swapSlippageWillFailMinValue)) {
+          setCustomValueState({
+            status: ESwapSlippageCustomStatus.WRONG,
+            message: intl.formatMessage(
+              {
+                id: ETranslations.slippage_tolerance_warning_message_2,
+              },
+              { number: swapSlippageWillFailMinValue },
+            ),
+          });
+          return;
+        }
+        if (valueBN.gte(swapSlippageWillAheadMinValue)) {
+          setCustomValueState({
+            status: ESwapSlippageCustomStatus.WRONG,
+            message: intl.formatMessage(
+              {
+                id: ETranslations.slippage_tolerance_warning_message_1,
+              },
+              { number: swapSlippageWillAheadMinValue },
+            ),
+          });
+          return;
+        }
         setCustomValueState({
-          status: ESwapSlippageCustomStatus.ERROR,
-          message: intl.formatMessage({
-            id: ETranslations.slippage_tolerance_error_message,
-          }),
+          status: ESwapSlippageCustomStatus.NORMAL,
+          message: '',
         });
-        return;
-      }
-      setSettings((s) => ({
-        ...s,
-        swapSlippagePercentageMode: ESwapSlippageSegmentKey.CUSTOM,
-        swapSlippagePercentageCustomValue: valueBN.toNumber(),
-      }));
-      if (valueBN.lte(swapSlippageWillFailMinValue)) {
-        setCustomValueState({
-          status: ESwapSlippageCustomStatus.WRONG,
-          message: intl.formatMessage(
-            {
-              id: ETranslations.slippage_tolerance_warning_message_2,
-            },
-            { number: swapSlippageWillFailMinValue },
-          ),
-        });
-        return;
-      }
-      if (valueBN.gte(swapSlippageWillAheadMinValue)) {
-        setCustomValueState({
-          status: ESwapSlippageCustomStatus.WRONG,
-          message: intl.formatMessage(
-            {
-              id: ETranslations.slippage_tolerance_warning_message_1,
-            },
-            { number: swapSlippageWillAheadMinValue },
-          ),
-        });
-        return;
-      }
-      setCustomValueState({
-        status: ESwapSlippageCustomStatus.NORMAL,
-        message: '',
-      });
-    }, 350),
-    [],
+      }, 350),
+    [intl, setSettings],
   );
   return (
     <YStack gap="$4">
@@ -398,8 +398,9 @@ const SwapSettingsDialogContent = ({
 }) => {
   const intl = useIntl();
   const { slippageItem } = useSwapSlippagePercentageModeInfo();
-  const [{ swapEnableRecipientAddress }, setNoPersistSettings] =
-    useSettingsAtom();
+  const [, setNoPersistSettings] = useSettingsAtom();
+  const [swapEnableRecipientAddress, setRecipientAddressSetting] =
+    useSwapRecipientAddressSetting();
   const [{ swapBatchApproveAndSwap }, setPersistSettings] =
     useSettingsPersistAtom();
   const [swapTypeSwitch] = useSwapTypeSwitchAtom();
@@ -568,11 +569,7 @@ const SwapSettingsDialogContent = ({
               id: ETranslations.swap_page_settings_recipient_content,
             })}
             value={swapEnableRecipientAddress}
-            onChange={(v) => {
-              setNoPersistSettings((s) =>
-                buildSwapRecipientAddressSettingsUpdate(s, v),
-              );
-            }}
+            onChange={setRecipientAddressSetting}
           />
         )}
         {resolvedSwapType !== ESwapTabSwitchType.LIMIT &&

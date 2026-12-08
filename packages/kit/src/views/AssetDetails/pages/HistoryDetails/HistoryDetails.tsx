@@ -325,6 +325,7 @@ export function AssetItem({
       <Token
         isNFT={asset.isNFT}
         tokenImageUri={asset.icon}
+        symbol={asset.symbol}
         networkImageUri={isAllNetworks ? networkIcon : undefined}
         showNetworkIcon={isAllNetworks}
         networkId={networkId}
@@ -488,19 +489,12 @@ function HistoryDetails() {
       return maybeOpenPrivateSendHistoryDetail({
         historyTx,
         navigation,
-        accountId,
         accountAddress,
         network,
         currencySymbol: settings.currencyInfo.symbol,
       });
     },
-    [
-      accountAddress,
-      accountId,
-      navigation,
-      network,
-      settings.currencyInfo.symbol,
-    ],
+    [accountAddress, navigation, network, settings.currencyInfo.symbol],
   );
 
   const { result, isLoading } = usePromiseResult(

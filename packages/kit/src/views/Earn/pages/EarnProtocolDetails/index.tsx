@@ -35,6 +35,7 @@ import {
   useActiveAccount,
   useSelectedAccount,
 } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
+import { EarnRewardTokensContext } from '@onekeyhq/kit/src/views/Staking/components/UniversalStake/useEarnRewardTokens';
 import {
   EJotaiContextStoreNames,
   useDevSettingsPersistAtom,
@@ -347,6 +348,7 @@ const ProtocolHeader = ({
               size={isDesktopDetail ? 'lg' : 'xs'}
               tokenImageUri={tokenInfo?.token.logoURI}
               networkImageUri={isDesktopDetail ? networkLogoUri : undefined}
+              symbol={earnUtils.getDisplaySymbol(tokenInfo?.token) || symbol}
             />
             {providerSubtitle ? (
               <YStack flexShrink={1} minWidth={0}>
@@ -1482,6 +1484,7 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
 
   const {
     detailInfo,
+    rewardTokensSnapshot,
     tokenInfo,
     protocolInfo,
     isLoading,
@@ -1772,7 +1775,11 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
           // Matches Token size="md" (tokenImageSize $8) so nothing shifts
           <Skeleton w="$8" h="$8" radius="round" />
         ) : (
-          <Token size="md" tokenImageUri={headerTokenLogoURI} />
+          <Token
+            size="md"
+            tokenImageUri={headerTokenLogoURI}
+            symbol={earnUtils.getDisplaySymbol(tokenInfo?.token) || symbol}
+          />
         )}
         <SizableText size="$headingXl" numberOfLines={1} flexShrink={1}>
           {/* The relabel only lands once the detail request resolves; until
@@ -2170,27 +2177,29 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
         </Stack>
         {gtMd ? (
           <StickyFormColumn>
-            <ManagePositionPart
-              networkId={networkId}
-              symbol={symbol}
-              provider={provider}
-              vault={vault}
-              tokenImageUri={headerTokenLogoURI}
-              detailsUnavailable={Boolean(
-                platformEnv.isDesktop && (isError || !detailInfo),
-              )}
-              accountId={accountId}
-              indexedAccountId={indexedAccountId}
-              suppressPlatformBonus={Boolean(detailInfo?.platformBonus)}
-              bonusCard={platformEnv.isWeb ? wideCampaignBonusCard : null}
-              onCreateAddress={onCreateAddress}
-              onStakeWithdrawSuccess={handleActionSuccess}
-              utm={utm}
-              tab={formTab}
-              onTabChange={setFormTab}
-              initialAmount={resolvedParams.amount}
-              initialPayKey={resolvedParams.payKey}
-            />
+            <EarnRewardTokensContext.Provider value={rewardTokensSnapshot}>
+              <ManagePositionPart
+                networkId={networkId}
+                symbol={symbol}
+                provider={provider}
+                vault={vault}
+                tokenImageUri={headerTokenLogoURI}
+                detailsUnavailable={Boolean(
+                  platformEnv.isDesktop && (isError || !detailInfo),
+                )}
+                accountId={accountId}
+                indexedAccountId={indexedAccountId}
+                suppressPlatformBonus={Boolean(detailInfo?.platformBonus)}
+                bonusCard={platformEnv.isWeb ? wideCampaignBonusCard : null}
+                onCreateAddress={onCreateAddress}
+                onStakeWithdrawSuccess={handleActionSuccess}
+                utm={utm}
+                tab={formTab}
+                onTabChange={setFormTab}
+                initialAmount={resolvedParams.amount}
+                initialPayKey={resolvedParams.payKey}
+              />
+            </EarnRewardTokensContext.Provider>
           </StickyFormColumn>
         ) : null}
         {/* The narrow web layout (this demo's phone width) only */}

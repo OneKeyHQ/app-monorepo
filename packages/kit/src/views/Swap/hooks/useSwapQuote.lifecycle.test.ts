@@ -101,7 +101,7 @@ jest.mock('./useSwapAccount', () => ({
   useSwapAddressInfo: () =>
     (
       globalThis as unknown as {
-        __swapQuoteAddressInfo: { address?: string; networkId?: string };
+        __swapQuoteAddressInfo: ISwapQuoteAddressInfoFixture;
       }
     ).__swapQuoteAddressInfo,
 }));
@@ -157,6 +157,7 @@ jest.mock('../../../states/jotai/contexts/swap', () => {
   ).__swapQuoteLifecycleActions = actions;
   return {
     useSwapActions: () => actions,
+    useSwapRecipientAddressSetting: () => [false, setter],
     useSwapLimitPriceUseRateAtom: () => [{}],
     useSwapQuoteActionLockAtom: () => [{ quoteRequestId: 'quote-1' }, setter],
     useSwapTypeSwitchAtom: () => [
@@ -227,9 +228,15 @@ const tokenFixture = globalThis as unknown as {
   __swapQuoteToToken?: ISwapToken;
   __swapQuoteMultiplierStatus?: 'checking' | 'ready';
 };
-const addressInfo: { address?: string; networkId?: string } = ((
+type ISwapQuoteAddressInfoFixture = {
+  address?: string;
+  networkId?: string;
+  accountInfo?: { account?: { id: string } };
+  isImportedSourceAccountUnresolved?: boolean;
+};
+const addressInfo: ISwapQuoteAddressInfoFixture = ((
   globalThis as unknown as {
-    __swapQuoteAddressInfo: { address?: string; networkId?: string };
+    __swapQuoteAddressInfo: ISwapQuoteAddressInfoFixture;
   }
 ).__swapQuoteAddressInfo = {});
 const getTabFocusCallback = () =>
@@ -291,7 +298,12 @@ describe.each([false, true])(
       jest.clearAllMocks();
       jest.mocked(useDebounce).mockImplementation((value) => value);
       Object.assign(platformEnv, { isNative });
-      Object.assign(addressInfo, { address: undefined, networkId: undefined });
+      Object.assign(addressInfo, {
+        address: undefined,
+        networkId: undefined,
+        accountInfo: undefined,
+        isImportedSourceAccountUnresolved: undefined,
+      });
       focusMock.mockReturnValue(true);
       lockFixture.__swapQuoteLocked = false;
       amountFixture.__swapQuoteFromAmount = { value: '', isInput: true };
@@ -603,6 +615,38 @@ describe.each([false, true])(
       );
     }
 
+    it('waits for the imported BTC source before the first quote request', () => {
+      tokenFixture.__swapQuoteFromToken = {
+        networkId: 'btc--0',
+        contractAddress: '',
+        symbol: 'BTC',
+        decimals: 8,
+        isNative: true,
+      };
+      tokenFixture.__swapQuoteToToken = approvedTrade.toToken;
+      amountFixture.__swapQuoteFromAmount = { value: '0.01', isInput: true };
+      addressInfo.isImportedSourceAccountUnresolved = true;
+      const { result, rerender } = renderHook(() => {
+        useSwapQuote();
+        return useSwapActions().current;
+      });
+      const requestQuote = jest.mocked(result.current.quoteAction);
+      expect(requestQuote).not.toHaveBeenCalled();
+
+      Object.assign(addressInfo, {
+        address: 'funded-address',
+        networkId: 'btc--0',
+        accountInfo: { account: { id: 'funded-account' } },
+        isImportedSourceAccountUnresolved: false,
+      });
+      rerender(undefined);
+
+      expect(requestQuote.mock.calls[0]?.slice(1, 3)).toEqual([
+        'funded-address',
+        'funded-account',
+      ]);
+    });
+
     it('does not request a new quote when only multiplier verification finishes', () => {
       const networkId = 'sol--101';
       Object.assign(addressInfo, { address: 'account-address', networkId });
@@ -719,7 +763,7 @@ describe.each([false, true])(
       (globalThis as unknown as { __swapQuoteType?: string }).__swapQuoteType =
         'stock';
       const { rerender, unmount } = renderHook(() =>
-        useSwapQuote({ isMarketEmbeddedSwap: true }),
+        useSwapQuote({ isEmbeddedSwap: true }),
       );
       const fetchingSetter = (
         globalThis as unknown as { __swapQuoteFetchingSetter: jest.Mock }
@@ -848,7 +892,7 @@ describe.each([false, true])(
 
     it('removes listeners when a focused route is unmounted without a blur', () => {
       const { result, unmount } = renderHook(() => {
-        useSwapQuote({ isMarketEmbeddedSwap: true });
+        useSwapQuote({ isEmbeddedSwap: true });
         return useSwapActions().current.quoteEventHandler;
       });
       const quoteEventHandler = result.current;
@@ -875,7 +919,7 @@ describe.each([false, true])(
         params: { storeName: 'swap' },
       });
       const { unmount } = renderHook(() =>
-        useSwapQuote({ isMarketEmbeddedSwap: true }),
+        useSwapQuote({ isEmbeddedSwap: true }),
       );
 
       expect(eventBus.listenerCount(EAppEventBusNames.SwapQuoteEvent)).toBe(2);
@@ -889,7 +933,7 @@ describe.each([false, true])(
 
     it('keeps receiving quotes while the provider picker blurs the swap route', () => {
       const { result, rerender } = renderHook(() => {
-        useSwapQuote({ isMarketEmbeddedSwap: true });
+        useSwapQuote({ isEmbeddedSwap: true });
         return useSwapActions().current.quoteEventHandler;
       });
       routeMock.mockReturnValue({
@@ -915,7 +959,7 @@ describe.each([false, true])(
       }
 
       const { result, rerender } = renderHook(() => {
-        useSwapQuote({ isMarketEmbeddedSwap: true });
+        useSwapQuote({ isEmbeddedSwap: true });
         return useSwapActions().current.quoteEventHandler;
       });
       focusMock.mockReturnValue(false);
@@ -949,7 +993,7 @@ describe.each([false, true])(
       }
 
       const { unmount, rerender } = renderHook(() =>
-        useSwapQuote({ isMarketEmbeddedSwap: true }),
+        useSwapQuote({ isEmbeddedSwap: true }),
       );
       focusMock.mockReturnValue(false);
       rerender(undefined);
@@ -967,7 +1011,7 @@ describe.each([false, true])(
 
     it('drives tab visibility through the real focus listener', () => {
       const { unmount } = renderHook(() =>
-        useSwapQuote({ isMarketEmbeddedSwap: false }),
+        useSwapQuote({ isEmbeddedSwap: false }),
       );
       act(() => getTabFocusCallback()(true, false));
       expect(eventBus.listenerCount(EAppEventBusNames.SwapQuoteEvent)).toBe(2);
@@ -990,7 +1034,7 @@ describe.each([false, true])(
       }
 
       const { unmount } = renderHook(() =>
-        useSwapQuote({ isMarketEmbeddedSwap: false }),
+        useSwapQuote({ isEmbeddedSwap: false }),
       );
       act(() => getTabFocusCallback()(true, false));
       act(() => getTabFocusCallback()(false, true));
@@ -1015,7 +1059,7 @@ describe.each([false, true])(
 
       addressInfo.address = '0x1';
       const { rerender, unmount } = renderHook(() =>
-        useSwapQuote({ isMarketEmbeddedSwap: true }),
+        useSwapQuote({ isEmbeddedSwap: true }),
       );
       expect(eventBus.listenerCount(EAppEventBusNames.SwapQuoteEvent)).toBe(2);
 
@@ -1031,7 +1075,7 @@ describe.each([false, true])(
 
     it('keeps tab quotes alive for the provider picker and cancels stale hides', () => {
       const { unmount } = renderHook(() =>
-        useSwapQuote({ isMarketEmbeddedSwap: false }),
+        useSwapQuote({ isEmbeddedSwap: false }),
       );
       act(() => getTabFocusCallback()(true, false));
       routeMock.mockReturnValue({

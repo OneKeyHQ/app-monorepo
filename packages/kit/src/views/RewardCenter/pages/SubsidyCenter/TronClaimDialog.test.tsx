@@ -31,7 +31,7 @@ jest.mock('@onekeyhq/components', () => {
     <div data-testid="scroll">{children}</div>
   );
   return {
-    Alert: ({ title, testID }: { title?: string; testID?: string }) => (
+    Notice: ({ title, testID }: { title?: string; testID?: string }) => (
       <div data-testid={testID}>{title}</div>
     ),
     Dialog: { ScrollView: Scroll },
@@ -47,7 +47,6 @@ jest.mock('@onekeyhq/components', () => {
         {leadingContent}
       </>
     ),
-    Icon: Null,
     ScrollView: Scroll,
     SegmentControl: ({
       options,
@@ -114,14 +113,22 @@ describe('TronClaimView account notice', () => {
     expect(screen.getByText('redeem-action')).toBeTruthy();
   });
 
-  // The desktop panel has a fixed height: a notice inside its scrolling
-  // content would push the last rows out of view, or sit there half clipped.
-  it('keeps the notice of the desktop panel out of the scrolling content', () => {
+  it('places the desktop notice between the tabs and their content', () => {
     render(<TronClaimView details={details} />);
-    expect(
-      within(screen.getByTestId('scroll')).queryByTestId(NOTICE),
-    ).toBeNull();
-    expect(screen.getByTestId(NOTICE)).toBeTruthy();
+    const content = within(screen.getByTestId('scroll'));
+    const redeemTab = content.getByTestId(REDEEM_TAB);
+    const notice = content.getByTestId(NOTICE);
+    expect(redeemTab.compareDocumentPosition(notice)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    expect(notice.compareDocumentPosition(content.getByText('120'))).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    fireEvent.click(redeemTab);
+    expect(notice.compareDocumentPosition(content.getByText('account'))).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    expect(content.queryByText('redeem-action')).toBeNull();
   });
 
   it('puts the notice of the claim sheet in its content, above the action', () => {

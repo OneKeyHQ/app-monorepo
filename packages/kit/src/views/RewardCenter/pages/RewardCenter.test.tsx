@@ -100,7 +100,7 @@ jest.mock('@onekeyhq/components', () => {
     children ?? null;
   const Null = () => null;
   return {
-    Alert: Null,
+    Notice: Null,
     Button: ({
       testID,
       disabled,

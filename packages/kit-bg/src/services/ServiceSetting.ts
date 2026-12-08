@@ -233,6 +233,7 @@ class ServiceSetting extends ServiceBase {
     await settingsPersistAtom.set((prev) => ({
       ...prev,
       protectCreateTransaction: value,
+      isProtectCreateTransactionConfigured: true,
     }));
   }
 
@@ -244,6 +245,7 @@ class ServiceSetting extends ServiceBase {
     await settingsPersistAtom.set((prev) => ({
       ...prev,
       protectCreateOrRemoveWallet: value,
+      isProtectCreateOrRemoveWalletConfigured: true,
     }));
   }
 
@@ -252,6 +254,7 @@ class ServiceSetting extends ServiceBase {
     await settingsPersistAtom.set((prev) => ({
       ...prev,
       isBiologyAuthSwitchOn: value,
+      isBiologyAuthConfigured: true,
     }));
   }
 
@@ -1182,6 +1185,15 @@ class ServiceSetting extends ServiceBase {
       prev.newBrowserTabPosition === value
         ? prev
         : { ...prev, newBrowserTabPosition: value },
+    );
+  }
+
+  @backgroundMethod()
+  public async setBrowserTabsExpandOnHover(value: boolean) {
+    await settingsPersistAtom.set((prev) =>
+      prev.browserTabsExpandOnHover === value
+        ? prev
+        : { ...prev, browserTabsExpandOnHover: value },
     );
   }
 

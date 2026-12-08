@@ -1,4 +1,6 @@
-export const TRADING_VIEW_NATIVE_CHART_SETTINGS_SCHEMA_VERSION = 6 as const;
+import platformEnv from '../src/platformEnv';
+
+export const TRADING_VIEW_NATIVE_CHART_SETTINGS_SCHEMA_VERSION = 7 as const;
 export const TRADING_VIEW_NATIVE_INDICATOR_SETTINGS_SCHEMA_VERSION = 2 as const;
 
 export const TRADING_VIEW_NATIVE_THEME_COLORS = {
@@ -26,6 +28,12 @@ export type ITradingViewNativeThemeColor =
   (typeof TRADING_VIEW_NATIVE_THEME_COLORS)[keyof typeof TRADING_VIEW_NATIVE_THEME_COLORS];
 
 export type ITradingViewNativeChartLineStyle = 'solid' | 'dashed';
+/**
+ * How the chart describes the candle under its crosshair: in a floating
+ * window in a top corner of the plot, in the legend rows at the top, or not
+ * at all.
+ */
+export type ITradingViewNativeChartDataPanelStyle = 'window' | 'top' | 'none';
 
 export type ITradingViewNativeChartBackgroundStyle = 'solid' | 'gradient';
 
@@ -182,6 +190,7 @@ export type ITradingViewNativeChartSettings = {
     color: string;
     style: ITradingViewNativeChartLineStyle;
   };
+  dataPanel: ITradingViewNativeChartDataPanelStyle;
   colorMode: ITradingViewNativeChartColorMode;
   priceColorMode: ITradingViewNativeChartPriceColorMode;
 };
@@ -216,7 +225,9 @@ export function createTradingViewNativeChartSettings(): ITradingViewNativeChartS
       previousClose: false,
       futureEvents: true,
       pastEvents: false,
-      clickInteraction: false,
+      // A tap shows the crosshair in the iOS and Android apps, the only charts
+      // that read this; browser charts follow the pointer.
+      clickInteraction: Boolean(platformEnv.isNative),
       crossLine: true,
       navigationButtons: false,
     },
@@ -238,6 +249,7 @@ export function createTradingViewNativeChartSettings(): ITradingViewNativeChartS
       color: colors.crosshair,
       style: 'dashed',
     },
+    dataPanel: 'window',
     colorMode: 'classic',
     priceColorMode: 'greenUpRedDown',
   };
@@ -248,6 +260,22 @@ export function createTradingViewNativeIndicatorSettings(): ITradingViewNativeIn
     schemaVersion: TRADING_VIEW_NATIVE_INDICATOR_SETTINGS_SCHEMA_VERSION,
     mainIndicators: [],
     subIndicators: [],
+  };
+}
+
+/** The indicators a fresh Perps chart starts with: volume only. */
+export function createPerpsTradingViewNativeIndicatorSettings(): ITradingViewNativeIndicatorSettings {
+  return {
+    ...createTradingViewNativeIndicatorSettings(),
+    subIndicators: [
+      {
+        active: true,
+        id: 'VOL',
+        lines: {},
+        parameters: {},
+        transparency: 50,
+      },
+    ],
   };
 }
 
@@ -363,4 +391,91 @@ export type ITradingViewNativeMultiChartLayout = {
 
 export function createTradingViewNativeMultiChartLayout(): ITradingViewNativeMultiChartLayout {
   return { preset: '1', panels: {} };
+}
+
+/**
+ * The layout the chart state saved before layouts existed became. Its drawings
+ * keep the storage keys they had then.
+ */
+export const TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID = 'default';
+
+/** Chart namespaces that keep saved layouts. */
+export type ITradingViewNativeLayoutNamespace = 'market' | 'perps';
+
+/** What the layout list shows of a layout without loading its state. */
+export type ITradingViewNativeLayoutSummary = {
+  id: string;
+  /** Unset for the default layout, which the list names in the app language. */
+  name?: string;
+  createdAt: number;
+  /** When the layout was last saved. */
+  updatedAt: number;
+  /** When the layout was last opened, for the recently used list. */
+  openedAt?: number;
+  /** Symbols of its charts, as the list describes the layout. */
+  symbols?: string[];
+  /** Interval of its first chart. */
+  interval?: string;
+};
+
+export type ITradingViewNativeLayouts = {
+  activeLayoutId: string;
+  /** Saves the open layout as it changes; off, only a save does. */
+  autoSave: boolean;
+  /** The default layout is listed once it has a summary of its own. */
+  layouts: ITradingViewNativeLayoutSummary[];
+  /**
+   * Counts the layouts opened since the list was read; it is not stored.
+   * Charts of the namespace remount when it changes, so every page picks up
+   * the state an opened layout brought.
+   */
+  revision: number;
+};
+
+/** What a namespace stores beside its layouts. */
+export type ITradingViewNativeLayoutsSettings = Pick<
+  ITradingViewNativeLayouts,
+  'activeLayoutId' | 'autoSave'
+>;
+
+export type ITradingViewNativeLayoutSummaryField = Exclude<
+  keyof ITradingViewNativeLayoutSummary,
+  'id'
+>;
+
+/**
+ * Edits of a namespace's layouts to store. A changed layout names the fields
+ * it changed, and only those are stored: a page with an older list, e.g.
+ * another web tab, keeps what other pages saved since.
+ */
+export type ITradingViewNativeLayoutsChanges = {
+  settings?: Partial<ITradingViewNativeLayoutsSettings>;
+  /** A new layout comes without `fields` and is stored whole. */
+  layouts?: Array<{
+    layout: ITradingViewNativeLayoutSummary;
+    fields?: ITradingViewNativeLayoutSummaryField[];
+  }>;
+  deletedLayoutIds?: string[];
+};
+
+export function createTradingViewNativeLayouts(): ITradingViewNativeLayouts {
+  return {
+    activeLayoutId: TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID,
+    autoSave: true,
+    layouts: [],
+    revision: 0,
+  };
+}
+
+/** The revision of a layouts value that has not been checked yet. */
+export function getTradingViewNativeLayoutsRevision(layouts: unknown): number {
+  const revision =
+    layouts && typeof layouts === 'object'
+      ? (layouts as { revision?: unknown }).revision
+      : undefined;
+  return typeof revision === 'number' &&
+    Number.isSafeInteger(revision) &&
+    revision > 0
+    ? revision
+    : 0;
 }

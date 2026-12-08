@@ -22,6 +22,7 @@ import { EarnText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDet
 import { EarnTooltip } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnTooltip';
 import { GridItem } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/GridItemV2';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalRoutes, EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
 import type {
   IEarnBonusProgress,
@@ -78,10 +79,19 @@ function PortfolioRow({
       ai="center"
       jc="space-between"
       gap="$3"
-      {...(onPress ? { onPress, cursor: 'pointer' } : {})}
+      {...(onPress
+        ? {
+            onPress,
+            cursor: platformEnv.isNativeAndroid ? undefined : 'pointer',
+          }
+        : {})}
     >
       <XStack ai="center" gap="$2.5" flex={1} minWidth={0}>
-        <Token size="sm" tokenImageUri={item.token.info.logoURI} />
+        <Token
+          size="sm"
+          tokenImageUri={item.token.info.logoURI}
+          symbol={item.token.info.symbol}
+        />
         <YStack flex={1} minWidth={0} gap="$0.5">
           <EarnText text={item.title} size="$bodyLgMedium" numberOfLines={1} />
           {item.txHash ? (

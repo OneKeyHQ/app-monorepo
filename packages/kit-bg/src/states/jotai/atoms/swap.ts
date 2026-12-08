@@ -1,3 +1,4 @@
+import type { IDustSweepThreshold } from '@onekeyhq/shared/types/swap/dustSweep';
 import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
 import type {
   IMarketPresetTokenContext,
@@ -13,6 +14,7 @@ import {
 import { EAtomNames } from '../atomNames';
 import { globalAtom } from '../utils';
 
+// Older bundles read this key directly and only understand these thresholds.
 export const {
   target: dustSweepPreferencesPersistAtom,
   use: useDustSweepPreferencesPersistAtom,
@@ -22,6 +24,17 @@ export const {
   persist: true,
   name: EAtomNames.dustSweepPreferencesPersistAtom,
   initialValue: { threshold: 10 },
+});
+
+export const {
+  target: dustSweepPreferencesAtom,
+  use: useDustSweepPreferencesAtom,
+} = globalAtom<{
+  ready: boolean;
+  threshold?: IDustSweepThreshold;
+}>({
+  name: EAtomNames.dustSweepPreferencesAtom,
+  initialValue: { ready: false },
 });
 
 // The stock token issuer the user last picked by hand (normalized, e.g.

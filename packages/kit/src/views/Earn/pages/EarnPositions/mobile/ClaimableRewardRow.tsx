@@ -4,10 +4,10 @@ import { SizableText, Stack, XStack, YStack } from '@onekeyhq/components';
 import { useCurrency } from '@onekeyhq/kit/src/components/Currency';
 import NumberSizeableTextWrapper from '@onekeyhq/kit/src/components/NumberSizeableTextWrapper';
 import { Token } from '@onekeyhq/kit/src/components/Token';
-import { PROTOCOL_TABLE_COLUMN_GAP } from '@onekeyhq/kit/src/views/Home/components/DeFiListBlock/ProtocolUnifiedTable';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import {
+  PROTOCOL_TABLE_COLUMN_GAP,
   TOTAL_CHEVRON_SLOT,
   positionTableColumns,
 } from '../desktop/positionTableLayout';
@@ -156,6 +156,7 @@ export function RewardTableLine({
 export function ClaimableRewardRow({
   networkId,
   logoURI,
+  symbol,
   title,
   subtitle,
   fiatValue,
@@ -167,6 +168,7 @@ export function ClaimableRewardRow({
   columns?: IPositionTableColumns;
   networkId: string;
   logoURI?: string;
+  symbol?: string;
   /** the amount line, "2.40 USDC" */
   title: React.ReactNode;
   /** the vault or market the reward came from */
@@ -243,6 +245,7 @@ export function ClaimableRewardRow({
         <Token
           size="md"
           tokenImageUri={logoURI}
+          symbol={symbol}
           showNetworkIcon
           networkId={networkId}
         />

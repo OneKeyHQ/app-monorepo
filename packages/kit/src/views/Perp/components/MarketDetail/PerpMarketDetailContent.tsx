@@ -707,10 +707,11 @@ export function PerpMarketDetailContent({
     [localizedDescription, marketDetail?.about, stockDetail?.introduction],
   );
 
-  const fundingHistoryItems = useMemo(
-    () => fundingHistoryResult.slice(-8).reverse(),
-    [fundingHistoryResult],
-  );
+  const fundingHistoryItems = useMemo(() => {
+    const items = fundingHistoryResult.slice(-8);
+    items.reverse();
+    return items;
+  }, [fundingHistoryResult]);
 
   const recentTradeItems = useMemo(
     () => recentTradesResult.slice(0, 16),
@@ -1047,6 +1048,9 @@ export function PerpMarketDetailContent({
                         )
                       : marketDetail?.image,
                 })}
+            symbol={
+              displayName || stockDetail?.ticker || marketDetail?.symbol || coin
+            }
           />
           <SizableText size="$headingLg">
             {displayName ||

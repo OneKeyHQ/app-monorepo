@@ -199,12 +199,14 @@ export function isCurrentlyInUrlAccountPage(): boolean {
 }
 
 export const urlAccountNavigation = {
-  goBack(navigation: IAppNavigation) {
+  goBack(navigation: Pick<IAppNavigation, 'dispatch'>) {
     navigation.dispatch(({ index, key, routes }) => {
-      // Skip consecutive address results while keeping the page that opened them.
+      // Skip consecutive address results and landing routes while keeping the page that opened them.
       const previousPageIndex = findLastIndex(
         routes,
-        (route) => route.name !== ETabHomeRoutes.TabHomeUrlAccountPage,
+        (route) =>
+          route.name !== ETabHomeRoutes.TabHomeUrlAccountPage &&
+          route.name !== ETabHomeRoutes.TabHomeUrlAccountLanding,
         index,
       );
       if (previousPageIndex >= 0) {

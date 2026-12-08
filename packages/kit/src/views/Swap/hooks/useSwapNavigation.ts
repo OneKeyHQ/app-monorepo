@@ -1,5 +1,9 @@
 import { rootNavigationRef } from '@onekeyhq/components';
-import { EModalSwapRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
+import {
+  EModalSwapRoutes,
+  ETabHomeRoutes,
+  ETabRoutes,
+} from '@onekeyhq/shared/src/routes';
 
 import { isMarketDetailRoute } from './swapNavigationUtils';
 
@@ -16,13 +20,18 @@ export const handleSwapNavigation = (
     const tabSubRouteIndex = tabRoute?.state?.index ?? 0;
     const tabSubRouteName = tabRoute?.state?.routes?.[tabSubRouteIndex]?.name;
     const isInMarketDetail = isMarketDetailRoute(tabSubRouteName);
+    // The home itself, not a page pushed over it (a viewed address's page).
+    const isInHomeTab =
+      tabRoute?.name === ETabRoutes.Home &&
+      (!tabSubRouteName || tabSubRouteName === ETabHomeRoutes.TabHome);
     const hasModal = (state?.routes?.length || 0) > 1;
     let isHasSwapModal = false;
     let isSwapModalOnTheTop = false;
+    let isStockFundingModal = false;
 
-    let i = 1;
     const routes = state?.routes || [];
-    while (i < routes.length) {
+    let i = routes.length - 1;
+    while (i >= 1) {
       const route = routes[i];
       const subRoutes = route?.state?.routes || [];
       for (let j = 0; j < subRoutes.length; j += 1) {
@@ -30,8 +39,13 @@ export const handleSwapNavigation = (
         const childRoutes = subRoute?.state?.routes || [];
         for (let k = 0; k < childRoutes.length; k += 1) {
           const childRoute = childRoutes[k];
-          if (childRoute?.name === EModalSwapRoutes.SwapMainLand) {
+          if (
+            childRoute?.name === EModalSwapRoutes.SwapMainLand ||
+            childRoute?.name === EModalSwapRoutes.SwapStockFunding
+          ) {
             isHasSwapModal = true;
+            isStockFundingModal =
+              childRoute.name === EModalSwapRoutes.SwapStockFunding;
             isSwapModalOnTheTop =
               i === routes.length - 1 &&
               j === subRoutes.length - 1 &&
@@ -44,15 +58,17 @@ export const handleSwapNavigation = (
       if (isHasSwapModal) {
         break;
       }
-      i += 1;
+      i -= 1;
     }
 
     if (callback) {
       callback({
         isInSwapTab,
         isInMarketDetail,
+        isInHomeTab,
         isHasSwapModal,
         isSwapModalOnTheTop,
+        isStockFundingModal,
         hasModal,
       });
     }

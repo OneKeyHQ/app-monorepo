@@ -31,11 +31,11 @@ import {
   Icon,
   Page,
   SizableText,
+  Spinner,
   Switch,
   Toast,
   XStack,
   YStack,
-  useMedia,
   useTheme,
 } from '@onekeyhq/components';
 import { HeaderIconButton } from '@onekeyhq/components/src/layouts/Navigation/Header';
@@ -48,6 +48,10 @@ import {
   useTradingLoadingAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import { usePerpsSimpleDraftAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
+import {
+  getPerpsTradingUiMode,
+  isPerpsSimpleModeAvailable,
+} from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/utils/perpsTradingUiMode';
 import {
   type ISendAmountAutoSizeInputRef,
   SendAutoSizeAmountInput,
@@ -105,7 +109,6 @@ import {
 } from '../hooks/useLiquidationPrice';
 import { useIsPerpsAccountSelectionResolved } from '../hooks/usePerpsAccountScopedCacheAddress';
 import { getCurrentPerpsMarketDataFreshness } from '../hooks/usePerpsMarketDataFreshness';
-import { isPerpsSimpleModeAvailable } from '../hooks/usePerpsTradingUiMode';
 import { useShowDepositWithdrawModal } from '../hooks/useShowDepositWithdrawModal';
 import { useSimpleMarketFocus } from '../hooks/useSimpleMarketFocus';
 import { useTradingPrice } from '../hooks/useTradingPrice';
@@ -268,7 +271,6 @@ function SimpleOrderContent() {
       RouteProp<IModalPerpParamList, EModalPerpRoutes.MobilePerpSimpleOrder>
     >();
   const navigation = useAppNavigation();
-  const { gtMd } = useMedia();
   const theme = useTheme();
   const headerBackgroundColor =
     themeVariant === 'light' ? theme.bgSubdued.val : theme.bgApp.val;
@@ -330,10 +332,11 @@ function SimpleOrderContent() {
   const directSubmitLock = useRef<IDirectOrderRequest | undefined>(undefined);
   const submitting = tradingSubmitting || directSubmitting;
   const focused = useIsFocused();
-  const simpleAvailable = isPerpsSimpleModeAvailable(gtMd);
+  const simpleAvailable = isPerpsSimpleModeAvailable();
   const pageActive =
-    focused && simpleAvailable && perpsSettings.mobileTradingMode === 'simple';
-  useSimpleMarketFocus(route.params.coin, pageActive);
+    focused &&
+    getPerpsTradingUiMode(perpsSettings.mobileTradingMode) === 'simple';
+  const marketFocus = useSimpleMarketFocus(route.params.coin, pageActive);
   useEffect(() => {
     if (!focused || pageActive || submitting) return;
     if (!simpleAvailable) {
@@ -375,8 +378,7 @@ function SimpleOrderContent() {
       !openedScope &&
       selectionResolved &&
       account.accountAddress &&
-      instrument.mode === 'perp' &&
-      instrument.coin === route.params.coin
+      marketFocus.matches
     ) {
       setOpenedScope(scope);
     }
@@ -384,9 +386,7 @@ function SimpleOrderContent() {
     openedScope,
     selectionResolved,
     account.accountAddress,
-    instrument.mode,
-    instrument.coin,
-    route.params.coin,
+    marketFocus.matches,
     scope,
   ]);
   const [asset] = usePerpsActiveAssetAtom();
@@ -750,7 +750,7 @@ function SimpleOrderContent() {
     : undefined;
   const readinessLabel = intl.formatMessage({
     id:
-      scope !== openedScope
+      openedScope && scope !== openedScope
         ? ETranslations.perp_simple_reopen_order__action
         : ETranslations.tray_loading_title,
   });
@@ -1006,6 +1006,29 @@ function SimpleOrderContent() {
     });
   };
   const sliderDraftRef = useRef(draft);
+  if (!openedScope && !marketFocus.matches) {
+    return (
+      <Page backgroundColor={simplePageBackground}>
+        <Page.Header
+          headerStyle={headerStyle}
+          headerContainerBackgroundColor={headerBackgroundColor}
+          title={`${directionLabel} ${coinLabel}`}
+        />
+        <Page.Body alignItems="center" justifyContent="center">
+          {marketFocus.failed ? (
+            <Button
+              testID="perps-simple-order-market-retry"
+              onPress={marketFocus.retry}
+            >
+              {intl.formatMessage({ id: ETranslations.global_retry })}
+            </Button>
+          ) : (
+            <Spinner />
+          )}
+        </Page.Body>
+      </Page>
+    );
+  }
   return (
     <Page backgroundColor={simplePageBackground}>
       <Page.Header

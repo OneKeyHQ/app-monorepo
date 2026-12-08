@@ -8,20 +8,20 @@ import type { IDeFiOverviewCell } from './hooks/useDeFiOverviewTopN';
 import type { IOverviewCols } from './overviewColsResolver';
 
 export const OVERVIEW_MORE_PREVIEW_COUNT = 3;
-export const OVERVIEW_MORE_CELL_SPAN = 2 as const;
+export const OVERVIEW_MORE_CELL_SPAN = 1 as const;
 
-// The wallet's collapsed grid is three rows deep and its More cell two
-// cells wide. A page that only needs the largest protocols at a glance asks
-// for fewer rows and a More cell the size of a tile (My portfolio: one row)
+// The wallet's overview keeps three rows' worth of protocols and a More cell
+// one cell wide. A page that only needs the largest protocols at a glance
+// asks for fewer rows, and a page may still ask for a wider More cell.
 export const OVERVIEW_COLLAPSED_ROWS = 3;
 export type IOverviewMoreSpan = 1 | 2;
 
 /**
  * The collapsed-state cap is `rows × cols` (3 rows unless asked otherwise),
- * leaving the trailing cells for the More button (span=2 unless asked
- * otherwise). When the protocol list overflows that cap the grid renders
- * `(rows × cols − moreSpan)` protocol tiles + 1 More cell, filling the rows
- * cleanly.
+ * leaving the trailing cells for the More button (one cell unless asked
+ * otherwise). When the protocol list overflows that cap the overview keeps
+ * `(rows × cols − moreSpan)` protocols and a More cell for the rest; the
+ * chips then show as many of them as two lines hold.
  */
 export function getOverviewCellsLimit(
   cols: IOverviewCols,
@@ -58,7 +58,6 @@ export function getOverviewCollapsedProtocolLimit({
 export type IDeFiOverviewProtocolRenderCell = {
   kind: 'protocol';
   key: string;
-  span: 1;
   protocol: IDeFiProtocol;
   protocolInfo: IProtocolSummary | undefined;
   netWorth: number;
@@ -75,7 +74,6 @@ export type IDeFiOverviewMoreRenderCell = {
 export type IDeFiOverviewLessRenderCell = {
   kind: 'less';
   key: 'less';
-  span: 1;
 };
 
 export type IDeFiOverviewRenderCell =
@@ -94,7 +92,6 @@ function toProtocolCell(
   return {
     kind: 'protocol',
     key,
-    span: 1,
     protocol: cell.protocol,
     protocolInfo: protocolMap[key],
     netWorth: cell.netWorth,
@@ -115,7 +112,7 @@ export function buildDeFiOverviewRenderCells({
   cols: IOverviewCols;
   /** how many rows the collapsed grid keeps; the wallet's three without it */
   collapsedRows?: number;
-  /** the More cell's width in cells; the wallet's two without it */
+  /** the More cell's width in cells; the wallet's one without it */
   moreSpan?: IOverviewMoreSpan;
 }): IDeFiOverviewRenderCell[] {
   const toCell = (c: IDeFiOverviewCell) => toProtocolCell(c, protocolMap);
@@ -133,10 +130,7 @@ export function buildDeFiOverviewRenderCells({
   }
 
   if (isExpanded) {
-    return [
-      ...rankedProtocols.map(toCell),
-      { kind: 'less', key: 'less', span: 1 },
-    ];
+    return [...rankedProtocols.map(toCell), { kind: 'less', key: 'less' }];
   }
 
   const visible = rankedProtocols.slice(0, visibleCollapsed);

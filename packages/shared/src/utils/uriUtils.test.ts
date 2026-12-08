@@ -664,6 +664,25 @@ describe('validateUrl trailing slash handling', () => {
   });
 });
 
+describe('validateUrl long URLs', () => {
+  test('keeps a Google search URL for a long non-ASCII query', () => {
+    const searchUrl = buildGoogleSearchUrl('比'.repeat(300));
+    expect(searchUrl.length).toBeGreaterThan(2084);
+    expect(validateUrl(searchUrl)).toBe(searchUrl);
+  });
+
+  test('opens a long https URL instead of searching for it', () => {
+    const longUrl = `https://example.com/search?${'a=1&'.repeat(600)}`;
+    expect(longUrl.length).toBeGreaterThan(2084);
+    expect(validateUrl(longUrl)).toBe(longUrl);
+  });
+
+  test('still searches long text that is not a URL', () => {
+    const text = '比'.repeat(300);
+    expect(validateUrl(text)).toBe(buildGoogleSearchUrl(text));
+  });
+});
+
 describe('containsPunycode', () => {
   test('detects unicode hostnames (Hermes keeps unicode, V8 normalizes to xn--)', () => {
     // xn-- prefixed domains
@@ -676,5 +695,71 @@ describe('containsPunycode', () => {
   test('returns false for plain ASCII domains', () => {
     expect(containsPunycode('https://google.com')).toBe(false);
     expect(containsPunycode('https://example.co.uk')).toBe(false);
+  });
+});
+
+describe('sanitizeUrlForTelemetry & sanitizeTextForTelemetry', () => {
+  test('strips credentials, query strings, and hash fragments while keeping domain and subpath', () => {
+    expect(
+      uriUtils.sanitizeUrlForTelemetry(
+        'https://user:pass@app.uniswap.org:8443/swap/eth?token=secret&session=1#access_token=abc',
+      ),
+    ).toBe('app.uniswap.org:8443/swap/eth');
+    expect(uriUtils.sanitizeUrlForTelemetry('https://onekey.so/?ref=123')).toBe(
+      'onekey.so',
+    );
+    expect(
+      uriUtils.sanitizeUrlForTelemetry('app.uniswap.org/pools?code=xyz#frag'),
+    ).toBe('app.uniswap.org/pools');
+    expect(
+      uriUtils.sanitizeUrlForTelemetry('data:text/html;base64,c2VjcmV0'),
+    ).toBe('data:');
+    expect(
+      uriUtils.sanitizeUrlForTelemetry(
+        'data:text/plain,foo@example.com/secret',
+      ),
+    ).toBe('data:');
+    expect(
+      uriUtils.sanitizeUrlForTelemetry('DATA:foo@example.com/secret'),
+    ).toBe('data:');
+    expect(
+      uriUtils.sanitizeUrlForTelemetry(
+        'mailto:user@example.com?subject=secret',
+      ),
+    ).toBe('mailto:');
+    expect(
+      uriUtils.sanitizeUrlForTelemetry(['javascript', ':alert(1)'].join('')),
+    ).toBe(['javascript', ':'].join(''));
+  });
+
+  test('sanitizes URL-shaped titles while preserving plain dApp names', () => {
+    expect(uriUtils.sanitizeTextForTelemetry('Uniswap Interface')).toBe(
+      'Uniswap Interface',
+    );
+    expect(
+      uriUtils.sanitizeTextForTelemetry(
+        'https://app.example.com/auth/callback?token=secret#session=1',
+      ),
+    ).toBe('app.example.com/auth/callback');
+    expect(
+      uriUtils.sanitizeTextForTelemetry('app.example.com/login?session=secret'),
+    ).toBe('app.example.com/login');
+    expect(uriUtils.sanitizeTextForTelemetry('example.com?token=secret')).toBe(
+      'example.com',
+    );
+    expect(uriUtils.sanitizeTextForTelemetry('example.com#session=1')).toBe(
+      'example.com',
+    );
+    expect(
+      uriUtils.sanitizeTextForTelemetry(
+        'user:pass@app.example.com:8443?token=secret',
+      ),
+    ).toBe('app.example.com:8443');
+    expect(
+      uriUtils.sanitizeTextForTelemetry(
+        'localhost:3000?token=secret',
+        'localhost:3000?token=secret',
+      ),
+    ).toBe('localhost:3000');
   });
 });

@@ -1,7 +1,7 @@
 /* cspell:ignore Fundings */
 
 import BigNumber from 'bignumber.js';
-import { isEqual, isNil, omit } from 'lodash';
+import { isEqual, isNil, isUndefined, omit, omitBy } from 'lodash';
 import pTimeout from 'p-timeout';
 
 import type { ICoreHyperLiquidAgentCredential } from '@onekeyhq/core/src/types';
@@ -1229,8 +1229,6 @@ export default class ServiceHyperliquid extends ServiceBase {
     await this.backgroundApi.simpleDb.perp.setPerpData(
       (prev): ISimpleDbPerpData => {
         const newConfig: ISimpleDbPerpData = {
-          tradingUniverse: prev?.tradingUniverse,
-          marginTablesMap: prev?.marginTablesMap,
           ...prev,
           hyperliquidBuilderAddress:
             referrerConfig?.referrerAddress || prev?.hyperliquidBuilderAddress,
@@ -1252,10 +1250,11 @@ export default class ServiceHyperliquid extends ServiceBase {
           tokenSelectorTabs: tokenSelectorTabs ?? prev?.tokenSelectorTabs,
           perpsAssetMetaMap: perpsAssetMetaMap || prev?.perpsAssetMetaMap,
         };
-        if (isEqual(newConfig, prev)) {
-          return (
-            prev || { tradingUniverse: undefined, marginTablesMap: undefined }
-          );
+        if (
+          prev &&
+          isEqual(omitBy(newConfig, isUndefined), omitBy(prev, isUndefined))
+        ) {
+          return prev;
         }
         shouldNotifyToDapp = true;
         return newConfig;
@@ -2204,6 +2203,33 @@ export default class ServiceHyperliquid extends ServiceBase {
     return infoClient.activeAssetData({ coin: apiCoin, user });
   }
 
+  private orderLeverageRequestTimes: number[] = [];
+
+  private _getOrderDisplayLeverage = cacheUtils.memoizee(
+    async (user: IHex, coin: string): Promise<number | null> => {
+      const now = Date.now();
+      this.orderLeverageRequestTimes = this.orderLeverageRequestTimes.filter(
+        (time) => now - time < timerUtils.getTimeDurationMs({ minute: 1 }),
+      );
+      // Each activeAssetData read costs 20 weight. Cap optional badge reads
+      // at 120 weight per rolling minute across accounts in this service.
+      if (this.orderLeverageRequestTimes.length >= 6) return null;
+      this.orderLeverageRequestTimes.push(now);
+      const data = await this.getActiveAssetDataByCoin({ user, coin });
+      return data.leverage.value;
+    },
+    {
+      promise: true,
+      maxAge: timerUtils.getTimeDurationMs({ minute: 1 }),
+      max: 256,
+    },
+  );
+
+  @backgroundMethod()
+  async getOrderDisplayLeverage({ user, coin }: { user: IHex; coin: string }) {
+    return this._getOrderDisplayLeverage(user.toLowerCase() as IHex, coin);
+  }
+
   @backgroundMethod()
   async getPerpContractInfo({
     coin,
@@ -2627,10 +2653,12 @@ export default class ServiceHyperliquid extends ServiceBase {
 
       if (data.coin && data.leverage?.value) {
         const lastUsedLeverage = await perpsLastUsedLeverageAtom.get();
-        await perpsLastUsedLeverageAtom.set({
-          ...lastUsedLeverage,
-          [data.coin]: data.leverage.value,
-        });
+        if (lastUsedLeverage?.[data.coin] !== data.leverage.value) {
+          await perpsLastUsedLeverageAtom.set({
+            ...lastUsedLeverage,
+            [data.coin]: data.leverage.value,
+          });
+        }
       }
     } else {
       const activeAssetData = await perpsActiveAssetDataAtom.get();

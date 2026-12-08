@@ -22,6 +22,8 @@ const mockUseSubsidyHistoryPage: jest.Mock<
   []
 > = jest.fn();
 
+const mockLoadMore = jest.fn();
+let mockPanelHeight = 400;
 let mockLocale = 'en';
 jest.mock('react-intl', () => ({
   useIntl: () => ({
@@ -29,6 +31,8 @@ jest.mock('react-intl', () => ({
   }),
 }));
 beforeEach(() => {
+  mockLoadMore.mockClear();
+  mockPanelHeight = 400;
   mockLocale = 'en';
 });
 
@@ -36,13 +40,22 @@ jest.mock('@onekeyhq/components', () => {
   const Passthrough = ({ children }: { children?: ReactNode }) =>
     children ?? null;
   const Null = () => null;
+  const { useEffect } = jest.requireActual<typeof import('react')>('react');
   const Container = ({
     testID,
     children,
+    onLayout,
   }: {
     testID?: string;
     children?: ReactNode;
-  }) => <div data-testid={testID}>{children}</div>;
+    onLayout?: (event: { nativeEvent: { layout: { height: number } } }) => void;
+  }) => {
+    const height = mockPanelHeight;
+    useEffect(() => {
+      onLayout?.({ nativeEvent: { layout: { height } } });
+    }, [height, onLayout]);
+    return <div data-testid={testID}>{children}</div>;
+  };
   const Text = ({ children }: { children?: ReactNode }) => (
     <span>{children}</span>
   );
@@ -78,8 +91,22 @@ jest.mock('@onekeyhq/components', () => {
       Body: Passthrough,
       Footer: Passthrough,
     }),
-    Pagination: Null,
-    ScrollView: Passthrough,
+    Pagination: ({
+      testID,
+      total,
+      onChange,
+    }: {
+      testID: string;
+      total: number;
+      onChange: (page: number) => void;
+    }) => (
+      <button type="button" data-testid={testID} onClick={() => onChange(2)}>
+        {total}
+      </button>
+    ),
+    ScrollView: ({ children }: { children: ReactNode }) => (
+      <div data-testid="scroll-view">{children}</div>
+    ),
     SizableText: Text,
     Skeleton: Object.assign(Null, {
       HeadingSm: Null,
@@ -91,15 +118,20 @@ jest.mock('@onekeyhq/components', () => {
   };
 });
 
-jest.mock('@onekeyhq/shared/src/utils/dateUtils', () => ({
-  formatDate: () => 'date',
-}));
-
 jest.mock('@onekeyhq/kit/src/components/NetworkAvatar', () => ({
   NetworkAvatar: () => null,
 }));
 
 jest.mock('./useSubsidyRecords', () => ({
+  useDesktopSubsidyHistory: () => {
+    const query = mockUseSubsidyHistoryPage();
+    return {
+      ...query,
+      restart: query.reload,
+      loadMore: mockLoadMore,
+      needsManualLoad: false,
+    };
+  },
   useSubsidyHistoryPage: () => mockUseSubsidyHistoryPage(),
   useSubsidyRecordsRefresh: () => undefined,
 }));
@@ -191,6 +223,45 @@ describe('SubsidySummaryIssue', () => {
 });
 
 describe('SubsidyRecentRecords', () => {
+  it('shows the wallet and account subtitle alongside the status', () => {
+    render(
+      <SubsidyRecentRecords
+        query={historyQuery({
+          items: [{ ...record, accountLabel: 'Vault · Savings' }],
+        })}
+      />,
+    );
+    expect(screen.getByText('Vault · Savings')).toBeTruthy();
+
+    expect(screen.getByText(`en:${record.statusId}`)).toBeTruthy();
+  });
+
+  it('shows one date per local calendar day and keeps records in server order', () => {
+    const first = new Date(2026, 10, 23, 23, 59);
+    const second = new Date(2026, 10, 23, 0, 1);
+    const third = new Date(2026, 10, 22, 23, 59);
+    render(
+      <SubsidyRecentRecords
+        query={historyQuery({
+          items: [first, second, third].map((date, i) => ({
+            ...record,
+            id: String(i),
+            createdAt: date.toISOString(),
+            accountLabel: `Wallet · Account ${i}`,
+          })),
+        })}
+      />,
+    );
+    const labels = screen.getAllByText(/11\/(22|23)\/2026|Wallet · Account/);
+    expect(labels.map((label) => label.textContent)).toEqual([
+      '11/23/2026',
+      'Wallet · Account 0',
+      'Wallet · Account 1',
+      '11/22/2026',
+      'Wallet · Account 2',
+    ]);
+  });
+
   it('updates cached record titles and statuses when the locale changes', () => {
     const query = historyQuery({});
     const { rerender } = render(<SubsidyRecentRecords query={query} />);
@@ -268,6 +339,43 @@ describe('SubsidyRecentRecords', () => {
 });
 
 describe('SubsidyRecordsPaged', () => {
+  it('requests the next cursor when the first desktop batch is empty', () => {
+    mockUseSubsidyHistoryPage.mockReturnValue(
+      historyQuery({ items: [], hasMore: true, nextCursor: 'a' }),
+    );
+    render(<SubsidyRecordsPaged identity="user-a" compact />);
+    expect(mockLoadMore).toHaveBeenCalledTimes(1);
+  });
+
+  it('fits all five desktop records without a pager or scrolling, then repaginates on resize', () => {
+    const items = [7, 7, 7, 6, 6].map((day, index) => ({
+      ...record,
+      id: String(index),
+      accountLabel: `Account ${index}`,
+      createdAt: new Date(2026, 11, day, 12).toISOString(),
+    }));
+    mockUseSubsidyHistoryPage.mockReturnValue(
+      historyQuery({ items, total: 5 }),
+    );
+    mockPanelHeight = 316;
+    const panel = <SubsidyRecordsPaged compact identity="user-1" />;
+    const { rerender } = render(panel);
+    expect(screen.getAllByTestId('subsidy-record-row')).toHaveLength(5);
+    expect(
+      screen.queryByTestId('subsidy-desktop-history-pagination'),
+    ).toBeNull();
+    expect(screen.queryByTestId('scroll-view')).toBeNull();
+
+    mockPanelHeight = 315;
+    rerender(<SubsidyRecordsPaged compact identity="user-1" />);
+    expect(screen.getAllByTestId('subsidy-record-row')).toHaveLength(4);
+    fireEvent.click(screen.getByTestId('subsidy-desktop-history-pagination'));
+    expect(screen.getAllByTestId('subsidy-record-row')).toHaveLength(1);
+    expect(screen.getByText('Account 4')).toBeTruthy();
+    expect(screen.getByText('12/06/2026')).toBeTruthy();
+    expect(screen.queryByTestId('scroll-view')).toBeNull();
+  });
+
   it('offers no retry for a complete page', () => {
     mockUseSubsidyHistoryPage.mockReturnValue(historyQuery({}));
     render(<SubsidyRecordsPaged compact identity="user-1" />);

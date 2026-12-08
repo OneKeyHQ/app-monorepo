@@ -6,6 +6,8 @@ import type {
   IProtocolSummary,
 } from '@onekeyhq/shared/types/defi';
 
+import { useHomeTradeColumnDocked } from '../../pages/homePageContentMaxWidth';
+
 import { DeFiOverviewGrid } from './DeFiOverviewGrid';
 import { DeFiPortfolioStackedBar } from './DeFiPortfolioStackedBar';
 import { resolveOverviewCols } from './overviewColsResolver';
@@ -32,22 +34,22 @@ function DeFiAllocationCard({
   onPressProtocol,
 }: IDeFiAllocationCardProps) {
   const media = useMedia();
+  const docked = useHomeTradeColumnDocked();
 
   const cols = useMemo(
     () =>
       resolveOverviewCols({
         gtXl: media.gtXl,
         gtLg: media.gtLg,
+        docked,
       }),
-    [media.gtXl, media.gtLg],
+    [media.gtXl, media.gtLg, docked],
   );
 
-  // No outer card chrome: each tile is a $bgSubdued card sitting on the
-  // page's $bgApp directly, matching the OneKey ProtocolRow pattern.
-  // The stacked bar is its own bare block above the grid; bar segments
-  // and tile cards both read directly on the page bg.
+  // No outer card chrome: the stacked bar and the protocol chips below it
+  // read directly on the page bg.
   return (
-    <YStack userSelect="none" gap="$6">
+    <YStack userSelect="none" gap="$4">
       <DeFiPortfolioStackedBar slices={stats.slices} isLoading={isLoading} />
       <DeFiOverviewGrid
         cols={cols}

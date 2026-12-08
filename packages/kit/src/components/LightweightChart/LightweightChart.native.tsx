@@ -59,6 +59,8 @@ export function LightweightChart(
 ) {
   const { height, onHover, onSkiaError, nativeScrubOptions, pulseLastPoint } =
     props;
+  const { onScrubChange } = props;
+  useEffect(() => () => onScrubChange?.(false), [onScrubChange]);
   const [width, setWidth] = useState(0);
   const chartConfig = useChartConfig(props);
   const config = useMemo(
@@ -331,6 +333,7 @@ export function LightweightChart(
         .onStart((event) => {
           'worklet';
           active.value = true;
+          if (onScrubChange) runOnJS(onScrubChange)(true);
           touch.value = { x: event.x, y: event.y };
         })
         .onUpdate((event) => {
@@ -339,10 +342,12 @@ export function LightweightChart(
         })
         .onFinalize(() => {
           'worklet';
+          if (active.value && onScrubChange) runOnJS(onScrubChange)(false);
           active.value = false;
         }),
     [
       isGestureEnabled,
+      onScrubChange,
       plotX,
       plotWidth,
       plotHeight,

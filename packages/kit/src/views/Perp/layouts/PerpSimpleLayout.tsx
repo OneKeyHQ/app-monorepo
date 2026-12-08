@@ -1,12 +1,4 @@
-import {
-  memo,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useIsFocused, useNavigation } from '@react-navigation/core';
 import { BigNumber } from 'bignumber.js';
@@ -15,7 +7,6 @@ import { useIntl } from 'react-intl';
 import {
   Button,
   Icon,
-  NumberSizeableText,
   Select,
   SizableText,
   Skeleton,
@@ -29,19 +20,11 @@ import { useAccountSelectorTrigger } from '@onekeyhq/kit/src/components/AccountS
 import { LightweightChart } from '@onekeyhq/kit/src/components/LightweightChart';
 import { getChartColorWithAlpha } from '@onekeyhq/kit/src/components/LightweightChart/utils/chartColor';
 import { RollingNumberText } from '@onekeyhq/kit/src/components/RollingNumberText';
-import { Token } from '@onekeyhq/kit/src/components/Token';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector/atoms';
 import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
-import {
-  useGetPerpsCtxByAssetId,
-  usePerpsActiveOpenOrdersAtom,
-} from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
-import {
-  PerpDexBadge,
-  SubtitleText,
-} from '@onekeyhq/kit/src/views/Market/components/PerpsBadges';
+import { usePerpsActiveOpenOrdersAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import {
   settingsValuePersistAtom,
   usePerpTokenSelectorTabsAtom,
@@ -55,21 +38,16 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EModalRoutes } from '@onekeyhq/shared/src/routes';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 import type { IPerpSimplePortfolioTab } from '@onekeyhq/shared/src/routes/perp';
-import perpsUtils, {
-  formatPerpsCompactUsd,
-  getHyperliquidTokenImageUris,
-  getTokenSubtitle,
-  isSpotInstrument,
-  parseDexCoin,
-} from '@onekeyhq/shared/src/utils/perpsUtils';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import { isSpotInstrument } from '@onekeyhq/shared/src/utils/perpsUtils';
 import type { IPerpsUniverse } from '@onekeyhq/shared/types/hyperliquid';
 
 import { PerpActionButton } from '../components/PerpActionButton';
-import { buildPortfolioChartData } from '../components/Portfolio/portfolioStats';
-import { SimpleLeverageBadge } from '../components/Simple/SimpleLeverageBadge';
+import { getPortfolioPeriodSummary } from '../components/Portfolio/portfolioStats';
 import { SimpleMarketCategories } from '../components/Simple/SimpleMarketCategories';
 import { SimpleMarketList } from '../components/Simple/SimpleMarketList';
 import { SimpleNetworkAlert } from '../components/Simple/SimpleNetworkAlert';
+import { SimpleOrderList } from '../components/Simple/SimpleOrderList';
 import { SimpleOrderSummary } from '../components/Simple/SimpleOrderSummary';
 import { SimplePortfolioTabs } from '../components/Simple/SimplePortfolioTabs';
 import { SimplePositionSummary } from '../components/Simple/SimplePositionCard';
@@ -79,7 +57,6 @@ import { SimpleValue } from '../components/Simple/SimpleValue';
 import { usePerpsAccountScopedActivePositions } from '../hooks/usePerpsAccountScopedActivePositions';
 import { usePerpsAccountScopedActiveTwapOrders } from '../hooks/usePerpsAccountScopedActiveTwapOrders';
 import { usePerpsAccountScopedCacheAddress } from '../hooks/usePerpsAccountScopedCacheAddress';
-import { usePerpsAssetCtx } from '../hooks/usePerpsAssetCtx';
 import { usePerpsFavorites } from '../hooks/usePerpsFavorites';
 import { useShowDepositWithdrawModal } from '../hooks/useShowDepositWithdrawModal';
 import { useShowPortfolio } from '../hooks/useShowPortfolio';
@@ -146,146 +123,6 @@ function SimpleAccountValueChart({
   );
 }
 
-const SimpleMarketRow = memo(function SimpleMarketRow({
-  market,
-  subtitle,
-  active,
-  swipeRevision,
-  getAssetCtx,
-  onPress,
-}: {
-  market: IPerpsUniverse;
-  subtitle?: string;
-  active: boolean;
-  swipeRevision?: number;
-  getAssetCtx: ReturnType<typeof useGetPerpsCtxByAssetId>;
-  onPress: (coin: string) => void;
-}) {
-  const { assetId } = market;
-  const { assetCtx: liveAssetCtx, isLoading: isLiveQuoteLoading } =
-    usePerpsAssetCtx({
-      assetId,
-      skipMarkRequired: true,
-      active,
-    });
-  const lastQuote = useRef<{ assetId: number; assetCtx: typeof liveAssetCtx }>(
-    undefined,
-  );
-  const previewAssetCtx = useMemo(() => {
-    if (swipeRevision === undefined) return undefined;
-    const ctx = getAssetCtx(assetId);
-    return ctx ? perpsUtils.formatAssetCtx(ctx) : undefined;
-  }, [assetId, getAssetCtx, swipeRevision]);
-  // The pager retains rows for swipes; keep their display while ticks are paused.
-  useLayoutEffect(() => {
-    if (active && !isLiveQuoteLoading) {
-      lastQuote.current = { assetId, assetCtx: liveAssetCtx };
-    }
-  }, [active, assetId, isLiveQuoteLoading, liveAssetCtx]);
-  let assetCtx = liveAssetCtx;
-  let isLoading = isLiveQuoteLoading;
-  if (!active) {
-    const pausedAssetCtx =
-      previewAssetCtx ??
-      (lastQuote.current?.assetId === assetId
-        ? lastQuote.current.assetCtx
-        : undefined);
-    if (pausedAssetCtx) {
-      assetCtx = pausedAssetCtx;
-      isLoading = false;
-    }
-  }
-  const { displayName, dexLabel } = parseDexCoin(market.name);
-  const change = assetCtx?.change24hPercent;
-  const hasChange =
-    !isLoading && change !== undefined && Number.isFinite(change);
-  return (
-    <Button
-      testID={`perps-simple-market-${market.name}`}
-      variant="tertiary"
-      childrenAsText={false}
-      minHeight={60}
-      height="auto"
-      py="$2.5"
-      mx="$-2"
-      my="$0"
-      px="$2"
-      borderRadius="$3"
-      alignItems="center"
-      justifyContent="space-between"
-      gap="$2.5"
-      onPress={() => onPress(market.name)}
-      accessible
-      accessibilityRole="button"
-      accessibilityLabel={parseDexCoin(market.name).displayName}
-    >
-      <Token
-        size="lg"
-        borderRadius="$full"
-        tokenImageUris={getHyperliquidTokenImageUris(market.name)}
-        fallbackIcon="CryptoCoinOutline"
-      />
-      <YStack flex={1} minWidth={0} gap="$1">
-        <XStack gap="$1.5" alignItems="center">
-          <SizableText size="$bodyLgMedium" numberOfLines={1} flexShrink={1}>
-            {displayName}
-          </SizableText>
-          <XStack gap="$1" alignItems="center">
-            {market.maxLeverage > 0 ? (
-              <SimpleLeverageBadge leverage={market.maxLeverage} />
-            ) : null}
-            <PerpDexBadge dexLabel={dexLabel} />
-          </XStack>
-        </XStack>
-        <XStack gap="$1" alignItems="center" minWidth={0}>
-          {subtitle ? (
-            <SubtitleText subtitle={subtitle} size="$bodySm" maxWidth={120} />
-          ) : null}
-          <SizableText
-            size="$bodySm"
-            color="$textSubdued"
-            numberOfLines={1}
-            flexShrink={0}
-          >
-            {!isLoading && assetCtx?.volume24h !== undefined
-              ? formatPerpsCompactUsd(Number(assetCtx.volume24h))
-              : '--'}
-          </SizableText>
-        </XStack>
-      </YStack>
-      <YStack alignItems="flex-end" gap="$1" flexShrink={0}>
-        {!isLoading && assetCtx?.markPrice ? (
-          <NumberSizeableText
-            formatter="price"
-            size="$bodyLgMedium"
-            color="$text"
-          >
-            {assetCtx.markPrice}
-          </NumberSizeableText>
-        ) : (
-          <SizableText size="$bodyLgMedium" color="$text">
-            --
-          </SizableText>
-        )}
-        {hasChange ? (
-          <NumberSizeableText
-            size="$bodySm"
-            color={change > 0 ? '$green11' : '$red11'}
-            formatter="priceChange"
-            formatterOptions={{ showPlusMinusSigns: true }}
-          >
-            {change.toString()}
-          </NumberSizeableText>
-        ) : (
-          <SizableText size="$bodySm" color="$textSubdued">
-            --
-          </SizableText>
-        )}
-      </YStack>
-    </Button>
-  );
-});
-
 export default function PerpSimpleLayout() {
   const intl = useIntl();
   const [{ hideValue }] = useSettingsValuePersistAtom();
@@ -300,9 +137,6 @@ export default function PerpSimpleLayout() {
   });
   const { isFocused } = useNavigation();
   const isHomeFocused = useIsFocused();
-  const { showPortfolio } = useShowPortfolio({
-    initialChartType: 'accountValue',
-  });
   const actions = useHyperliquidActions();
   const [refreshing, setRefreshing] = useState(false);
   const refreshInProgressRef = useRef(false);
@@ -325,6 +159,10 @@ export default function PerpSimpleLayout() {
     accountLoading.selectAccountLoading ||
     (!isAccountSelectionResolved && Boolean(account.accountAddress));
   const [timePeriod, setTimePeriod] = useState<IPortfolioTimePeriod>('week');
+  const { showPortfolio } = useShowPortfolio({
+    initialTimePeriod: timePeriod,
+    initialChartType: 'accountValue',
+  });
   const accountHistoryCacheKey = address
     ? `perpsSimplePortfolio:v3:${address.toLowerCase()}`
     : undefined;
@@ -353,38 +191,7 @@ export default function PerpSimpleLayout() {
   );
   const currentAccountHistory = useMemo(() => {
     if (!address || accountHistory?.address !== address) return undefined;
-    const { portfolioData } = accountHistory;
-    const periodData = buildPortfolioChartData({
-      portfolioData,
-      timePeriod,
-    });
-    const periodPnl = periodData?.pnlHistory;
-    const startingValue = periodData?.accountValueHistory.find(
-      ([timestamp]) => timestamp === periodPnl?.[0]?.[0],
-    )?.[1];
-    const first = periodPnl?.[0]?.[1];
-    const last = periodPnl?.[periodPnl.length - 1]?.[1];
-    const pnl =
-      periodPnl &&
-      periodPnl.length > 1 &&
-      first !== undefined &&
-      last !== undefined &&
-      Number.isFinite(first) &&
-      Number.isFinite(last)
-        ? last - first
-        : undefined;
-    return {
-      address,
-      chart: periodData?.accountValueHistory,
-      pnl,
-      pnlPercent:
-        pnl !== undefined &&
-        startingValue !== undefined &&
-        Number.isFinite(startingValue) &&
-        startingValue > 0
-          ? (pnl / startingValue) * 100
-          : undefined,
-    };
+    return getPortfolioPeriodSummary(accountHistory.portfolioData, timePeriod);
   }, [accountHistory, address, timePeriod]);
   const pnl = currentAccountHistory?.pnl;
   let pnlColor: '$textSubdued' | '$textSuccess' | '$textCritical' =
@@ -393,6 +200,16 @@ export default function PerpSimpleLayout() {
   if (pnl !== undefined && pnl < 0) pnlColor = '$textCritical';
   const [value] = usePerpsComputedAccountValueAtom();
   const positions = usePerpsAccountScopedActivePositions();
+  const leverageByCoin = useMemo(
+    () =>
+      new Map(
+        positions.map(({ position }) => [
+          position.coin,
+          position.leverage.value,
+        ]),
+      ),
+    [positions],
+  );
   const accountScopedAddress = usePerpsAccountScopedCacheAddress();
   const [perpOrders] = usePerpsActiveOpenOrdersAtom();
   const { twapOrders } =
@@ -552,24 +369,6 @@ export default function PerpSimpleLayout() {
   const availableUsdc = hasAccount ? simpleUsd(value?.availableUsdc) : '--';
   // The hook starts with undefined loading state before its first effect runs.
   const isMarketsPending = !markets && isLoading !== false;
-  const getAssetCtx = useGetPerpsCtxByAssetId();
-  const renderMarket = useCallback(
-    (
-      market: IPerpsUniverse,
-      isCategorySelected: boolean,
-      swipeRevision?: number,
-    ) => (
-      <SimpleMarketRow
-        market={market}
-        subtitle={getTokenSubtitle(market.name, tokenSearchAliases)}
-        active={isHomeFocused && isCategorySelected}
-        swipeRevision={isHomeFocused ? swipeRevision : undefined}
-        getAssetCtx={getAssetCtx}
-        onPress={open}
-      />
-    ),
-    [getAssetCtx, isHomeFocused, open, tokenSearchAliases],
-  );
   const marketEmptyState = useMemo(
     () => (
       <YStack gap="$3">
@@ -606,7 +405,9 @@ export default function PerpSimpleLayout() {
     <SimpleMarketList
       categories={marketCategories}
       selectedCategoryId={selectedMarketTab.tabId}
-      renderMarket={renderMarket}
+      isHomeFocused={isHomeFocused}
+      tokenSearchAliases={tokenSearchAliases}
+      onOpen={open}
       onCategoryChange={setActiveMarketTab}
       refreshing={refreshing}
       onRefresh={handleRefresh}
@@ -824,6 +625,9 @@ export default function PerpSimpleLayout() {
                   minHeight={48}
                   borderRadius="$full"
                   variant="secondary"
+                  disabled={accountUtils.isWatchingAccount({
+                    accountId: account.accountId ?? '',
+                  })}
                   onPress={() => showDepositWithdrawModal('withdraw')}
                 >
                   {intl.formatMessage({
@@ -841,11 +645,13 @@ export default function PerpSimpleLayout() {
             {(activePortfolioTab) => (
               <>
                 {activePortfolioTab === 'orders' ? (
-                  <YStack gap="$3">
+                  <SimpleOrderList>
                     {openOrders.map((order) => (
                       <SimpleOrderSummary
                         key={order.oid}
                         {...getSimpleOrderSummary(order)}
+                        accountAddress={accountScopedAddress}
+                        leverage={leverageByCoin.get(order.coin)}
                         hideValue={hideValue}
                         onPress={() => {
                           open(order.coin, 'orders');
@@ -853,7 +659,7 @@ export default function PerpSimpleLayout() {
                       />
                     ))}
                     <SimpleTwapEntry count={activeTwapOrders.length} />
-                  </YStack>
+                  </SimpleOrderList>
                 ) : null}
                 {activePortfolioTab === 'positions' && positions.length > 0
                   ? positions.map((position) => (
