@@ -6945,6 +6945,7 @@
   "tx_confirm_watch_only_cant_sign__title": "บัญชีสำหรับดูเท่านั้นไม่สามารถเซ็นได้",
   "tx_history_payment_id__title": "Payment ID",
   "tx_history_preimage__title": "พรีอิมเมจ",
+  "universal_search_entry_placeholder__title": "โทเค็น / หุ้น / ที่อยู่",
   "update.install_and_restart": "ติดตั้งและรีสตาร์ท",
   "update.new_update_downloaded": "ได้ดาวน์โหลดอัปเดตใหม่แล้ว คุณต้องการติดตั้งและรีสตาร์ทแอปนี้ตอนนี้หรือไม่?",
   "update.all_other_apps_closed": "แอป OneKey อื่น ๆ และเครื่องมืออัปเกรดเว็บทั้งหมดถูกปิดไปแล้ว",
