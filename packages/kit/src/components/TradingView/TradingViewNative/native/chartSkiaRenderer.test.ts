@@ -70,6 +70,7 @@ const mockMakeBuilderFromPath = jest.fn((source: { svg: string }) => {
 });
 const mockScaleMatrix = jest.fn((x: number, y: number) => ({ x, y }));
 const mockGradientShader = { dispose: jest.fn() };
+const mockSetFontHinting = jest.fn<void, [string, number]>();
 let mockFontGlyphsByFamily: Record<string, string> = {};
 let mockFontDisposeByFamily: Record<string, jest.Mock> = {};
 let mockFallbackFontFamilyByRequest: Record<string, string> = {};
@@ -108,6 +109,8 @@ const mockSkiaFont = jest.fn<SkFont, [{ fontFamily: string }, number]>(
       fontFamily: typeface.fontFamily,
       fontSize,
       setEmbolden: jest.fn(),
+      setHinting: (hinting: number) =>
+        mockSetFontHinting(typeface.fontFamily, hinting),
       getSize: () => fontSize,
       getTypeface: () => typeface,
       getGlyphIDs: (text: string) =>
@@ -150,6 +153,7 @@ jest.mock('../utils/chartScene', () => ({
 
 jest.mock('@shopify/react-native-skia', () => ({
   ClipOp: { Intersect: 0 },
+  FontHinting: { None: 0 },
   FontSlant: { Upright: 0 },
   FontWeight: { Normal: 0 },
   FontWidth: { Normal: 0 },
@@ -573,6 +577,56 @@ describe('TradingViewNative Skia scene renderer', () => {
         ],
       }),
     );
+  });
+
+  it('covers the crosshair data panel labels with the legend font', () => {
+    const requiredText = getTradingViewNativeSkiaLegendText({
+      candleLabels: {
+        open: 'O',
+        high: 'H',
+        low: 'L',
+        close: 'C',
+        dataPanel: {
+          amplitude: '振幅',
+          change: '涨跌',
+          changePercent: '涨跌幅 %',
+          close: '收盘价',
+          high: '最高价',
+          low: '最低价',
+          open: '开盘价',
+          price: '价格',
+          time: '时间',
+          volume: '成交量',
+        },
+      },
+    });
+
+    for (const character of '振幅涨跌收盘价最高低开格时间成交量%') {
+      expect(requiredText).toContain(character);
+    }
+    expect(requiredText).not.toContain(' ');
+  });
+
+  it.each([
+    ['the requested family', 'System', 'OHLC'],
+    ['a fallback family', 'PingFang SC', '开高低收'],
+  ])('draws words unhinted with %s', (_name, expectedFamily, requiredText) => {
+    mockFontGlyphsByFamily['PingFang SC'] = '开高低收';
+    for (const character of '开高低收') {
+      mockFallbackFontFamilyByRequest[`zh-CN:${character}`] = 'PingFang SC';
+    }
+
+    const font = createTradingViewNativeSkiaFontForText({
+      fontFamily: 'System',
+      fontSize: 11,
+      locale: 'zh-CN',
+      requiredText,
+    });
+
+    expect(font).toEqual(
+      expect.objectContaining({ fontFamily: expectedFamily }),
+    );
+    expect(mockSetFontHinting).toHaveBeenLastCalledWith(expectedFamily, 0);
   });
 
   it('scans system fonts when the native fallback API is unavailable', () => {
