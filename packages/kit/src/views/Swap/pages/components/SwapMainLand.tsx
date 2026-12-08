@@ -1112,7 +1112,7 @@ const SwapMainLoad = ({
     swapFromAddressInfo.isAddressInfoReady &&
     swapFromAddressInfo.networkId === fromNetworkId;
   const xmrMaxSnapshot = fromTokenAmount.maxAmountSnapshot;
-  const xmrPaymentAmount =
+  const currentXmrMax =
     xmrMaxSnapshot &&
     isSwapMaxAmountCurrent({
       snapshot: xmrMaxSnapshot,
@@ -1121,8 +1121,9 @@ const SwapMainLoad = ({
       accountAddress: maxAccountAddress,
       accountId: maxAccountId,
     })
-      ? xmrMaxSnapshot.rawAmount
-      : fromTokenAmount.value;
+      ? xmrMaxSnapshot
+      : undefined;
+  const xmrPaymentAmount = currentXmrMax?.rawAmount ?? fromTokenAmount.value;
   const verifiedXmrBalance = canUseXmrMax
     ? resolveVerifiedSwapBalance({
         balance: swapFromTokenBalance,
@@ -1135,13 +1136,14 @@ const SwapMainLoad = ({
         isAddressInfoReady: swapFromAddressInfo.isAddressInfoReady,
       })
     : undefined;
-  const xmrPaymentStatus = useSwapXmrPaymentCheck({
-    networkId: canUseXmrMax && toSelectToken ? fromNetworkId : undefined,
-    accountId: maxAccountId,
-    fromAddress: maxAccountAddress,
-    amount: xmrPaymentAmount,
-    balance: verifiedXmrBalance,
-  });
+  const { status: xmrPaymentStatus, retry: retryXmrPaymentCheck } =
+    useSwapXmrPaymentCheck({
+      networkId: canUseXmrMax && toSelectToken ? fromNetworkId : undefined,
+      accountId: maxAccountId,
+      fromAddress: maxAccountAddress,
+      amount: xmrPaymentAmount,
+      balance: verifiedXmrBalance,
+    });
   const onBalanceMaxPress = useCallback(() => {
     if (multiplierStatus !== 'ready' || !fromSelectToken) return;
     if (isXmrFromNetwork && !canUseXmrMax) return;
@@ -1182,20 +1184,33 @@ const SwapMainLoad = ({
       maxAmount = result.maxAmount;
     }
     if (!maxAmount.isFinite()) return;
-    applyMaxAmount(
-      maxAmount.decimalPlaces(decimals, BigNumber.ROUND_DOWN).toFixed(),
-    );
+    const rawAmount = maxAmount
+      .decimalPlaces(decimals, BigNumber.ROUND_DOWN)
+      .toFixed();
+    if (
+      isXmrFromNetwork &&
+      currentXmrMax?.rawAmount === rawAmount &&
+      (xmrPaymentStatus === 'insufficient' || xmrPaymentStatus === 'checking')
+    ) {
+      // Reapplying Max would replace the snapshot and restart the quote.
+      retryXmrPaymentCheck();
+      return;
+    }
+    applyMaxAmount(rawAmount);
   }, [
     applyMaxAmount,
     canUseXmrMax,
+    currentXmrMax,
     fromSelectToken,
     intl,
     isXmrFromNetwork,
     multiplierStatus,
     reserveGas,
+    retryXmrPaymentCheck,
     safeFromTokenBalanceAmount,
     shouldReserveFromTokenGas,
     verifiedXmrBalance,
+    xmrPaymentStatus,
   ]);
 
   const onSelectPercentageStage = useCallback(
