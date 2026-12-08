@@ -134,8 +134,7 @@ export async function syncCreatedPublicAccountsToLocalSiblings({
   }
 
   try {
-    const { localDb, serviceKeylessCloudSync, servicePrimeCloudSync } =
-      backgroundApi;
+    const { localDb, serviceKeylessCloudSync } = backgroundApi;
     const match = await findLocalSiblingWallets({ backgroundApi, walletId });
     if (!match) {
       return;
@@ -171,36 +170,9 @@ export async function syncCreatedPublicAccountsToLocalSiblings({
       return;
     }
 
-    const keyGeneration =
-      typeof serviceKeylessCloudSync?.getCloudAccountImportGeneration ===
-      'function'
-        ? serviceKeylessCloudSync.getCloudAccountImportGeneration()
-        : 0;
-    const importGeneration =
-      typeof servicePrimeCloudSync?.getPublicAccountSnapshotImportGeneration ===
-      'function'
-        ? servicePrimeCloudSync.getPublicAccountSnapshotImportGeneration()
-        : 0;
-    const isCurrent = () => {
-      const currentKeyGen =
-        typeof serviceKeylessCloudSync?.getCloudAccountImportGeneration ===
-        'function'
-          ? serviceKeylessCloudSync.getCloudAccountImportGeneration()
-          : 0;
-      const currentImportGen =
-        typeof servicePrimeCloudSync?.getPublicAccountSnapshotImportGeneration ===
-        'function'
-          ? servicePrimeCloudSync.getPublicAccountSnapshotImportGeneration()
-          : 0;
-      return (
-        currentKeyGen === keyGeneration && currentImportGen === importGeneration
-      );
-    };
+    const isCurrent = () => true;
 
     const runImport = async () => {
-      if (!isCurrent()) {
-        return;
-      }
       const syncCredential =
         typeof serviceKeylessCloudSync?.getLocalMutationSyncCredential ===
         'function'
@@ -208,9 +180,6 @@ export async function syncCreatedPublicAccountsToLocalSiblings({
               .getLocalMutationSyncCredential()
               .catch(() => undefined)
           : undefined;
-      if (!isCurrent()) {
-        return;
-      }
       const applied = await importPublicAccountSnapshots({
         backgroundApi,
         snapshots,
@@ -325,11 +294,6 @@ export async function prepareLocalSiblingAccountRemoval({
           publicAccountSnapshotToAccount(snapshot, sibling.id),
         );
         expectedAccountsByWalletId.set(sibling.id, projected);
-        for (const item of projected) {
-          if (item.indexedAccountId) {
-            indexedAccountIdsToCheck.add(item.indexedAccountId);
-          }
-        }
       }
     }
 
@@ -423,17 +387,31 @@ export async function applyLocalSiblingAccountRemoval({
             });
             removedAccountIds.push(...idsList);
 
-            for (const [siblingWalletId, ids] of toRemoveByWalletId) {
-              await localDb.txUpdateWallet({
+            const { records: existingWallets } =
+              await localDb.txGetRecordsByIds({
                 tx,
-                walletId: siblingWalletId,
-                updater: (wallet) => {
-                  wallet.accounts = Array.from(wallet.accounts || []).filter(
-                    (id) => !ids.has(id),
-                  );
-                  return wallet;
-                },
+                name: ELocalDBStoreNames.Wallet,
+                ids: Array.from(toRemoveByWalletId.keys()),
               });
+            for (const existingWallet of existingWallets) {
+              if (existingWallet) {
+                const ids = toRemoveByWalletId.get(existingWallet.id);
+                const currentAccounts = Array.from(
+                  existingWallet.accounts || [],
+                );
+                if (ids && currentAccounts.some((id) => ids.has(id))) {
+                  await localDb.txUpdateWallet({
+                    tx,
+                    walletId: existingWallet.id,
+                    updater: (wallet) => {
+                      wallet.accounts = Array.from(
+                        wallet.accounts || [],
+                      ).filter((id) => !ids.has(id));
+                      return wallet;
+                    },
+                  });
+                }
+              }
             }
           }
 
