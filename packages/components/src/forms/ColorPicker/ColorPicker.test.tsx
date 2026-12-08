@@ -8,6 +8,9 @@ import { render, screen } from '@testing-library/react';
 
 const mockMedia = { current: { md: true } };
 const mockWindow = { current: { width: 390, height: 844 } };
+// How the dialog presents itself: a sheet, or a centered card.
+const mockSheet = { current: true };
+const mockSheetLayout = { isSheet: true, bodyHeight: 0 };
 
 jest.mock('react-native', () => ({
   useWindowDimensions: () => mockWindow.current,
@@ -24,15 +27,32 @@ jest.mock('../../actions', () => ({
   Trigger: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
 
-jest.mock('../../composite/Dialog', () => ({
-  DialogContainer: ({
-    open,
-    renderContent,
-  }: {
-    open: boolean;
-    renderContent: ReactNode;
-  }) => (open ? <div data-testid="dialog">{renderContent}</div> : null),
-}));
+// Like the real dialog, a sheet tells its content through the presentation
+// context; a centered card leaves the default.
+jest.mock('../../composite/Dialog', () => {
+  const { DialogSheetPresentationContext } = jest.requireActual<
+    typeof import('../../composite/Dialog/context')
+  >('../../composite/Dialog/context');
+  return {
+    DialogContainer: ({
+      open,
+      renderContent,
+    }: {
+      open: boolean;
+      renderContent: ReactNode;
+    }) => {
+      if (!open) return null;
+      const content = <div data-testid="dialog">{renderContent}</div>;
+      return mockSheet.current ? (
+        <DialogSheetPresentationContext.Provider value={mockSheetLayout}>
+          {content}
+        </DialogSheetPresentationContext.Provider>
+      ) : (
+        content
+      );
+    },
+  };
+});
 
 jest.mock('../../primitives', () => {
   const View = ({
@@ -63,6 +83,7 @@ describe('ColorPicker dialog palette', () => {
   afterEach(() => {
     mockMedia.current = { md: true };
     mockWindow.current = { width: 390, height: 844 };
+    mockSheet.current = true;
   });
 
   it('fills the sheet width in a portrait window', () => {
@@ -73,10 +94,26 @@ describe('ColorPicker dialog palette', () => {
     expect(swatch.dataset.width).toBeUndefined();
   });
 
-  // Native media stays `md` on a phone in landscape, where the dialog is a
-  // centered card sized by its content.
-  it('keeps fixed-size swatches on a phone in landscape', () => {
-    mockWindow.current = { width: 874, height: 402 };
+  // Native media stays `md` on a phone in landscape. A window under 768 pt
+  // wide still gets a sheet there, as short as the window.
+  it('keeps fixed-size swatches in a sheet on a landscape window', () => {
+    mockWindow.current = { width: 667, height: 375 };
+    renderOpenPicker();
+    expect(screen.getByTestId('picker-palette').dataset.width).toBeUndefined();
+    const swatch = screen.getByTestId(FIRST_SWATCH);
+    expect(swatch.dataset.flex).toBeUndefined();
+    expect(swatch.dataset.width).toBe('28');
+  });
+
+  // Native media is clamped to phone widths on an iPad too, so it reports
+  // `md` in portrait, where the dialog is a centered card sized by its
+  // content: a palette that took its width from it would collapse.
+  it.each([
+    ['an iPad in portrait', { width: 834, height: 1194 }],
+    ['a phone in landscape', { width: 874, height: 402 }],
+  ])('keeps fixed-size swatches in a centered dialog on %s', (_, size) => {
+    mockWindow.current = size;
+    mockSheet.current = false;
     renderOpenPicker();
     expect(screen.getByTestId('picker-palette').dataset.width).toBeUndefined();
     const swatch = screen.getByTestId(FIRST_SWATCH);
