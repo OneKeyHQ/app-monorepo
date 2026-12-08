@@ -3239,10 +3239,13 @@ export function UniversalWithdraw({
               main: pathAmountText.text.trim(),
               suffix:
                 Number(receivePrice) > 0 && pathAmount.gt(0)
-                  ? numberFormat(pathAmount.times(receivePrice ?? 0).toFixed(), {
-                      formatter: 'value',
-                      formatterOptions: { currency: symbol },
-                    })
+                  ? numberFormat(
+                      pathAmount.times(receivePrice ?? 0).toFixed(),
+                      {
+                        formatter: 'value',
+                        formatterOptions: { currency: symbol },
+                      },
+                    )
                   : undefined,
             });
           } else if (displayConfirmation) {

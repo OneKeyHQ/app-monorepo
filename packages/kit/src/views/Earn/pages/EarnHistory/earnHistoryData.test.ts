@@ -345,7 +345,9 @@ describe('buildVaultHistoryData', () => {
     const data = buildVaultHistoryData({
       historyResp: {
         ...historyResp,
-        list: [{ ...historyResp.list[0], txHash: '0X1', tokenAddress: '0XUSDC' }],
+        list: [
+          { ...historyResp.list[0], txHash: '0X1', tokenAddress: '0XUSDC' },
+        ],
       } as IStakeHistoriesResponse,
       localItems: [localItem('0x1', EEarnLabels.Stake, '2026-11-17T13:15:00Z')],
       filterType: 'all',

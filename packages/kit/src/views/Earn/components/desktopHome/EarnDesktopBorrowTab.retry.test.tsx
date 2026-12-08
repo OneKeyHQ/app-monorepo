@@ -397,9 +397,7 @@ it('lets a picked network go once the pickers leave it no pair, as the phone hom
   // and the search alone is what finds nothing
   fireEvent.change(getCollateral(), { target: { value: 'eth' } });
   expect(screen.queryByText(/Aave Optimism/)).toBeNull();
-  expect(
-    screen.queryByRole('option', { name: failed.networkId }),
-  ).toBeNull();
+  expect(screen.queryByRole('option', { name: failed.networkId })).toBeNull();
   fireEvent.click(screen.getByTestId('earn-desktop-loans-clear-search'));
   expect(screen.queryByDisplayValue('dai')).toBeNull();
   expect(screen.getByText('Aave Ethereum')).toBeTruthy();

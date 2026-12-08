@@ -293,9 +293,7 @@ const ManagePositionPage = () => {
   >(
     // A web link hands its params through as written: only an object is an
     // entry
-    typeof routeOffers === 'object'
-      ? routeOffers
-      : undefined,
+    typeof routeOffers === 'object' ? routeOffers : undefined,
   );
   // The router: the title picks what to earn on, a token or a kind of token
   // compared across its tokens on this network. A details page's own
@@ -305,8 +303,7 @@ const ManagePositionPage = () => {
   // On every network where the entry asks for it (a home row, by token since
   // 11-05), else on the route's network
   const [assetPick, setAssetPick] = useState<IEarnAssetPick>(() => {
-    if (routeOffers?.assetPick)
-      return routeOffers.assetPick;
+    if (routeOffers?.assetPick) return routeOffers.assetPick;
     const pickNetworkId = routeOffers?.allNetworks
       ? undefined
       : route.params.networkId;

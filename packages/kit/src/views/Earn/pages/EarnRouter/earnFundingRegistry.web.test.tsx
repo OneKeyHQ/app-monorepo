@@ -86,7 +86,7 @@ it('refreshes persisted funding when another tab broadcasts a change or the wind
   });
 });
 
-it("reads a group again when another tab broadcasts a change or the window regains focus", async () => {
+it('reads a group again when another tab broadcasts a change or the window regains focus', async () => {
   const previousAdd = globalThis.addEventListener;
   let focusListener: EventListener | undefined;
   Object.defineProperty(globalThis, 'addEventListener', {

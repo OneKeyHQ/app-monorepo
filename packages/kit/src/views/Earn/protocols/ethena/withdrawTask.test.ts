@@ -591,7 +591,9 @@ describe('Ethena withdrawal workflow plan', () => {
     await Promise.resolve(swap.onSuccess?.(submittedTx('swap-tx')));
     await waitFor(() => expect(confirmations).toHaveLength(2));
     await confirmations[1].onBeforeSend?.();
-    await Promise.resolve(confirmations[1].onSuccess?.(submittedTx('unstake-tx')));
+    await Promise.resolve(
+      confirmations[1].onSuccess?.(submittedTx('unstake-tx')),
+    );
     await expect(operation).resolves.toBe(true);
     expect(onUnknownSwap).not.toHaveBeenCalled();
   });

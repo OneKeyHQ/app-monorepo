@@ -59,7 +59,11 @@ export function useLendingHistory({
     marketAddress,
     filterType,
   ]);
-  const { result: read, isLoading, run } = usePromiseResult(
+  const {
+    result: read,
+    isLoading,
+    run,
+  } = usePromiseResult(
     async (): Promise<{ key: string; data: IEarnHistoryData }> => {
       if (!provider || !networkId || !marketAddress) {
         return { key: readKey, data: { sections: [], filterItems: [] } };
@@ -142,7 +146,11 @@ export function useVaultHistory({
     stakeTag,
     filterType,
   ]);
-  const { result: read, isLoading, run } = usePromiseResult(
+  const {
+    result: read,
+    isLoading,
+    run,
+  } = usePromiseResult(
     async (): Promise<{ key: string; data: IEarnHistoryData }> => {
       const historyResp =
         await backgroundApiProxy.serviceStaking.getStakeHistory({

@@ -1307,8 +1307,7 @@ export function getLoanLtvBar({
     value: debtAfter / collateral,
     cap: maxLtv,
     liquidation:
-      liquidation > 0 &&
-      (backingValue === 0 || liquidationLtv !== undefined)
+      liquidation > 0 && (backingValue === 0 || liquidationLtv !== undefined)
         ? liquidation
         : undefined,
     isPreview: false,

@@ -853,4 +853,3 @@ export function useEarnWays({
     networkNames: currentAvailability?.networkNames ?? {},
   };
 }
-
