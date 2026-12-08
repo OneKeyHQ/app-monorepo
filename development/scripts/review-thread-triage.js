@@ -152,7 +152,7 @@ function inferCategory(author, severity, body, filePath) {
   }
 
   if (
-    /\b(?:verify\b[^\n]*\bbefore\b[^\n]*\bsigning|unverified|bypass|spoof|phish|xss|html.*injection|sanitiz|redirect.*approved|allowlist|trivy|cve|vulnerab|auth.*check|backup.*gate|credential|erasure|delegation|eip-?7702|redact|telemetry|analytics.*(?:token|address|balance|wallet)|x-onekey-request-token|account-bearing|travel mode|eval\(|dangerouslySetInnerHTML)\b|安全|漏洞|注入|鉴权|隐私|脱敏|备份门槛|写入控制台/i.test(
+    /\b(?:verify\b[^\n]*\bbefore\b[^\n]*\bsigning|unverified|bypass(?:es|ed|ing)?|spoof|phish|xss|html.*injection|sanitiz|redirect.*approved|allowlist|trivy|cve|vulnerab|auth.*check|backup.*gate|credential|erasure|delegation|eip-?7702|redact|telemetry|analytics.*(?:token|address|balance|wallet)|x-onekey-request-token|account-bearing|travel mode|eval\(|dangerouslySetInnerHTML)\b|安全|漏洞|注入|鉴权|隐私|脱敏|备份门槛|写入控制台/i.test(
       text,
     )
   ) {
@@ -220,7 +220,7 @@ function inferCategory(author, severity, body, filePath) {
   }
 
   if (
-    /\b(?:crash|throws?|unhandled|null|undefined|freeze|hang|infinite loop|blank)\b|崩溃|空指针|卡死/i.test(
+    /\b(?:crash(?:es|ed|ing)?|throws?|unhandled|null|undefined|freeze|hang|infinite loop|blank)\b|崩溃|空指针|卡死/i.test(
       text,
     )
   ) {
