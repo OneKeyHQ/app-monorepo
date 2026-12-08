@@ -11,11 +11,11 @@ import { LocalWalletPasswordAlert } from '@onekeyhq/kit/src/components/LocalWall
 import { TokenPrivacyPanel } from '@onekeyhq/kit/src/components/LocalWalletPoolStatus/TokenPrivacyPanel';
 import { useLocalWalletPool } from '@onekeyhq/kit/src/hooks/useLocalWalletPool';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import { useTokenPrivacyStatus } from '@onekeyhq/kit/src/hooks/useTokenPrivacyStatus';
 import {
   privacyChainPoolOwnerKey,
   withPrivacyChainPoolProvider,
 } from '@onekeyhq/kit/src/states/jotai/contexts/privacyChainPool';
-import { useTokenPrivacyStatus } from '@onekeyhq/kit/src/views/AssetDetails/pages/TokenDetails/TokenPrivacyStatus';
 import { XMR_POOL_IDS } from '@onekeyhq/kit-bg/src/vaults/impls/xmr/types';
 import {
   EAppEventBusNames,

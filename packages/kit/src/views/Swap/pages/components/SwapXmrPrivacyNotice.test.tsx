@@ -57,16 +57,13 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/privacyChainPool', () => ({
   privacyChainPoolOwnerKey: () => 'fixture-owner',
   withPrivacyChainPoolProvider: (component: unknown) => component,
 }));
-jest.mock(
-  '@onekeyhq/kit/src/views/AssetDetails/pages/TokenDetails/TokenPrivacyStatus',
-  () => ({
-    useTokenPrivacyStatus: ({ ownerKey }: { ownerKey: string }) => {
-      let state = mockSyncStatus === 'on' ? 'syncing' : 'stopped';
-      if (mockPanelSynced) state = 'synced';
-      return { state, detail: `1,000 / 3,000 for ${ownerKey}` };
-    },
-  }),
-);
+jest.mock('@onekeyhq/kit/src/hooks/useTokenPrivacyStatus', () => ({
+  useTokenPrivacyStatus: ({ ownerKey }: { ownerKey: string }) => {
+    let state = mockSyncStatus === 'on' ? 'syncing' : 'stopped';
+    if (mockPanelSynced) state = 'synced';
+    return { state, detail: `1,000 / 3,000 for ${ownerKey}` };
+  },
+}));
 jest.mock(
   '@onekeyhq/kit/src/components/LocalWalletPoolStatus/TokenPrivacyPanel',
   () => ({
