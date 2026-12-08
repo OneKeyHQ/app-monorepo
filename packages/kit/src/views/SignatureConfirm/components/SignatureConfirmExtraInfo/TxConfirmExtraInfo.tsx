@@ -30,6 +30,8 @@ type IProps = {
   accountId: string;
   networkId: string;
   unsignedTxs: IUnsignedTxPro[];
+  // The new page: what a chain adds reads as the page's other lines, its name at the left and its value at the right.
+  isRowLayout?: boolean;
 };
 
 export function getTxExtraInfo({ impl }: { impl: string }) {
@@ -40,6 +42,7 @@ export function getTxExtraInfo({ impl }: { impl: string }) {
         network: IServerNetwork;
         unsignedTxs: IUnsignedTxPro[];
         style?: IStackProps;
+        isRowLayout?: boolean;
       }) => React.ReactNode | null)
     | undefined;
   switch (impl) {
@@ -78,7 +81,7 @@ export function getTxExtraInfo({ impl }: { impl: string }) {
 }
 
 function TxConfirmExtraInfo(props: IProps) {
-  const { accountId, networkId, unsignedTxs } = props;
+  const { accountId, networkId, unsignedTxs, isRowLayout } = props;
   const { network } = useAccountData({ networkId });
   const TxExtraInfo = getTxExtraInfo({ impl: network?.impl ?? '' });
 
@@ -89,6 +92,7 @@ function TxConfirmExtraInfo(props: IProps) {
         networkId={networkId}
         network={network}
         unsignedTxs={unsignedTxs}
+        isRowLayout={isRowLayout}
       />
     );
   }
