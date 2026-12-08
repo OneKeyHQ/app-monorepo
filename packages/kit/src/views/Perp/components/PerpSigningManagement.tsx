@@ -27,7 +27,7 @@ import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IHex } from '@onekeyhq/shared/types/hyperliquid/sdk';
 
-import { useRequestEnableTradingWithDepositFallback } from '../hooks/useEnableTradingWithDepositFallback';
+import { useEnableTradingWithDepositFallback } from '../hooks/useEnableTradingWithDepositFallback';
 import { useIsPerpsAccountSelectionResolved } from '../hooks/usePerpsAccountScopedCacheAddress';
 import { PerpsAccountSelectorProviderMirror } from '../PerpsAccountSelectorProviderMirror';
 import { PerpsProviderMirror } from '../PerpsProviderMirror';
@@ -104,11 +104,10 @@ function PerpSigningManagementAccountContent({
     current: number;
     total: number;
   } | null>(null);
-  const forceRefreshAgentRef = useRef(false);
   const forceRefreshExtraAgentsRef = useRef(false);
   const [contentMinHeight, setContentMinHeight] = useState(0);
   const lastContentWidthRef = useRef(0);
-  const requestEnableTrading = useRequestEnableTradingWithDepositFallback();
+  const enableTrading = useEnableTradingWithDepositFallback();
   const { result, isLoading, run } = usePromiseResult(
     async () => {
       if (!accountId || !accountAddress || locked)
@@ -118,13 +117,10 @@ function PerpSigningManagementAccountContent({
           await backgroundApiProxy.servicePassword.refreshHyperLiquidAgentPasswordStatus();
         if (status.requiresPasswordSetupOrVerify)
           return { agent: null, error: false };
-        const forceRefresh = forceRefreshAgentRef.current;
-        forceRefreshAgentRef.current = false;
         const agent =
           await backgroundApiProxy.serviceHyperliquid.getActiveAgentInfo({
             accountId,
             accountAddress,
-            forceRefresh,
           });
         return { agent, error: false };
       } catch {
@@ -184,17 +180,17 @@ function PerpSigningManagementAccountContent({
 
   const expired = validUntil !== null && validUntil <= Date.now();
   let enableDisabled = Boolean(
-    locked || !hasAccount || agent || pending || isLoading || !result,
+    locked ||
+    !hasAccount ||
+    (details?.agentOk && !result?.error) ||
+    pending ||
+    isLoading ||
+    !result,
   );
   if (selected !== 'agent' || previewMode !== null) {
     enableDisabled = pending || !hasAccount || selected === previewMode;
   }
   const buttonStyles = getTradingButtonStyleValues('long');
-
-  const refreshAgent = async (forceRefresh = false) => {
-    forceRefreshAgentRef.current = forceRefresh;
-    await run();
-  };
 
   const handleUnlock = async () => {
     if (!hasAccount || pendingRef.current) return;
@@ -205,7 +201,7 @@ function PerpSigningManagementAccountContent({
         await backgroundApiProxy.servicePassword.promptHyperLiquidAgentPasswordSetupOrVerify();
         await backgroundApiProxy.servicePassword.ensureHyperLiquidAgentPasswordSessionReady();
       });
-      if (isMounted.current) await refreshAgent();
+      if (isMounted.current) await run();
     } catch {
       // Cancellation keeps the information hidden; other errors are toasted.
     } finally {
@@ -237,7 +233,7 @@ function PerpSigningManagementAccountContent({
       // The background method displays signing and authorization errors.
     } finally {
       if (isMounted.current) {
-        await Promise.all([refreshAgent(), refreshExtraAgents(false)]);
+        await Promise.all([run(), refreshExtraAgents(false)]);
         if (isMounted.current) setPending(false);
       }
       pendingRef.current = false;
@@ -267,7 +263,7 @@ function PerpSigningManagementAccountContent({
       // The background method displays signing and revocation errors.
     } finally {
       if (isMounted.current) {
-        await Promise.all([refreshExtraAgents(false), refreshAgent()]);
+        await Promise.all([refreshExtraAgents(false), run()]);
         if (isMounted.current) {
           setRevokingKey(null);
         }
@@ -301,26 +297,19 @@ function PerpSigningManagementAccountContent({
         });
         revokedCount += 1;
       }
-      if (isMounted.current) {
-        Toast.success({
-          title: intl.formatMessage({
-            id: ETranslations.perp_agents_revoked__msg,
-          }),
-        });
-      }
     } catch {
-      // Stop sequentially on cancellation/error and report partial progress.
-      if (isMounted.current && revokedCount > 0) {
-        Toast.success({
-          title: intl.formatMessage(
-            { id: ETranslations.perp_agents_revoked_count__msg },
-            { count: revokedCount, total: items.length },
-          ),
-        });
-      }
+      // Stop on cancellation or error.
     } finally {
       if (isMounted.current) {
-        await Promise.all([refreshExtraAgents(false), refreshAgent()]);
+        if (revokedCount > 0) {
+          Toast.success({
+            title: intl.formatMessage(
+              { id: ETranslations.perp_agents_revoked_count__msg },
+              { count: revokedCount, total: items.length },
+            ),
+          });
+        }
+        await Promise.all([refreshExtraAgents(false), run()]);
         if (isMounted.current) {
           setRevokingKey(null);
           setRevokeAllProgress(null);
@@ -749,8 +738,7 @@ function PerpSigningManagementAccountContent({
     ETranslations.perp_switch_main_signing__action;
   if (selected === 'agent' && previewMode === null) {
     enableLabelId = ETranslations.perp_trade_button_enable_trading;
-    if (agent && !expired && details?.agentOk)
-      enableLabelId = ETranslations.global_enabled;
+    if (details?.agentOk) enableLabelId = ETranslations.global_enabled;
     if (expired) enableLabelId = ETranslations.perp_agent_expired__msg;
     if (!hasAccount) {
       enableLabelId = isAccountResolving
@@ -1053,28 +1041,24 @@ function PerpSigningManagementAccountContent({
             onPress={async () => {
               if (!hasAccount || pendingRef.current) return;
               if (selected !== 'agent' || previewMode !== null) {
-                setPreviewMode(selected);
+                setPreviewMode(selected === 'agent' ? null : selected);
                 return;
               }
               if (result?.error) {
-                await Promise.all([
-                  refreshAgent(true),
-                  refreshExtraAgents(true),
-                ]);
+                await refreshExtraAgents();
+                await run();
                 return;
               }
               pendingRef.current = true;
               setPending(true);
               try {
-                await requestEnableTrading();
+                await enableTrading();
               } finally {
                 pendingRef.current = false;
                 if (isMounted.current) {
                   setPending(false);
-                  await Promise.all([
-                    refreshAgent(true),
-                    refreshExtraAgents(true),
-                  ]);
+                  await refreshExtraAgents();
+                  await run();
                 }
               }
             }}

@@ -790,6 +790,10 @@ describe('ServiceHyperliquidExchange account guard', () => {
     mockExtraAgents.mockResolvedValue([
       { name: agentName, address: agentAddress, validUntil },
     ]);
+    const getOnekeyWallet = jest.spyOn(
+      api.serviceHyperliquidWallet,
+      'getOnekeyWallet',
+    );
     const checker = createAccountChecker(api);
     const exchange = service as unknown as { exchangeClient: ExchangeClient };
     const tradingClient = exchange.exchangeClient;
@@ -801,6 +805,11 @@ describe('ServiceHyperliquidExchange account guard', () => {
         agentAddress,
       }),
     ).rejects.toThrow(accountChangedMessage);
+    expect(getOnekeyWallet).toHaveBeenCalledWith({
+      userAccountId: ADDRESS_A,
+      expectedUserAddress: ADDRESS_A,
+      assertBeforeSign: expect.any(Function),
+    });
     expect(api.serviceAccount.getAccount).toHaveBeenCalledTimes(2);
     expect(signMessage).not.toHaveBeenCalled();
     expect(request).not.toHaveBeenCalled();

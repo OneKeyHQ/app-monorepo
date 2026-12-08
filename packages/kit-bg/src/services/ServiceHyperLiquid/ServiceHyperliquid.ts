@@ -4321,26 +4321,43 @@ export default class ServiceHyperliquid extends ServiceBase {
         { agentName: row?.name || undefined },
         { expectedAccountAddress: params.accountAddress, checkSeq },
       );
-      await this.confirmRemoved(params, reply);
+      if (
+        reply?.status !== 'ok' ||
+        reply.response.type !== 'default' ||
+        !(await this.waitForAgentConfirmation(params, (present) => !present))
+      ) {
+        throw new OneKeyLocalError({
+          key: ETranslations.perp_agent_revoke_unconfirmed__msg,
+        });
+      }
     });
   }
 
   @backgroundMethod()
   @toastIfError()
   async rotateActiveAgent(params: IAgentManagementTarget): Promise<void> {
-    const next = await this.withAgentChange(params, (exchange, checkSeq) =>
-      this.checkAgentStatus({
-        accountId: params.accountId,
-        accountAddress: params.accountAddress.toLowerCase() as IHex,
-        checkSeq,
-        isEnableTradingTrigger: true,
-        replaceAgent: { ...params, exchange },
-        statusDetails: buildPerpsAccountStatusCheckInitialDetails(),
-      }),
+    const nextAddress = await this.withAgentChange(
+      params,
+      async (exchange, checkSeq) => {
+        const next = await this.checkAgentStatus({
+          accountId: params.accountId,
+          accountAddress: params.accountAddress.toLowerCase() as IHex,
+          checkSeq,
+          isEnableTradingTrigger: true,
+          replaceAgent: { ...params, exchange },
+          statusDetails: buildPerpsAccountStatusCheckInitialDetails(),
+        });
+        if (!next) return undefined;
+        const confirmed = await this.waitForAgentConfirmation(
+          { ...params, agentAddress: next.agentAddress },
+          (present) => present,
+        );
+        return confirmed ? next.agentAddress : undefined;
+      },
     ).catch((error: unknown): undefined => {
       if ((error as Error)?.name !== 'HttpRequestError') throw error;
     });
-    await this.confirmReplacement(params, next?.agentAddress);
+    await this.confirmReplacement(params, nextAddress);
   }
 
   private assertAgentManagementAccount(
@@ -4381,7 +4398,13 @@ export default class ServiceHyperliquid extends ServiceBase {
         await import('./ServiceHyperliquidExchange');
       const { accountId: userAccountId } = params;
       const exchange = new Exchange({ backgroundApi });
-      await exchange.setup({ userAccountId, userAddress: user, checkSeq });
+      await exchange.setup({
+        userAccountId,
+        userAddress: user,
+        checkSeq,
+        assertBeforeSign: () =>
+          exchange.assertCurrentAccount(userAccountId, user, checkSeq),
+      });
       this.assertAgentManagementAccount(params, checkSeq);
       void this.fetchExtraAgentsWithCache.delete({ user });
       return run(exchange, checkSeq);
@@ -4395,7 +4418,7 @@ export default class ServiceHyperliquid extends ServiceBase {
       }
       void this.fetchExtraAgentsWithCache.delete({ user });
       try {
-        this.assertAgentManagementAccount(params);
+        this.assertAgentManagementAccount(params, checkSeq);
         await this.checkPerpsAccountStatus();
       } catch {
         // Keep the original operation result if the selection changed or refresh failed.
@@ -4403,29 +4426,26 @@ export default class ServiceHyperliquid extends ServiceBase {
     }
   }
 
-  private async confirmRemoved(
-    params: IAgentManagementTarget,
-    reply: IApiRequestResult,
-  ) {
-    const ok = reply?.status === 'ok' && reply.response.type === 'default';
+  private async waitForAgentConfirmation(
+    { accountAddress, agentName, agentAddress }: IAgentManagementTarget,
+    isConfirmed: (present: boolean) => boolean,
+  ): Promise<boolean> {
     const { infoClient } = hyperLiquidApiClients;
-    const user = params.accountAddress.toLowerCase() as IHex;
-    const oldAddress = params.agentAddress.toLowerCase();
-    const deadline = ok ? Date.now() + 10_000 : 0;
+    const user = accountAddress.toLowerCase() as IHex;
+    const addressToMatch = agentAddress.toLowerCase();
+    const deadline = Date.now() + 10_000;
     while (Date.now() < deadline) {
       const rows = await pTimeout(infoClient.extraAgents({ user }), {
         milliseconds: 3000,
       }).catch(() => undefined);
-      const stillPresent = rows?.some(
+      const present = rows?.some(
         ({ name, address }) =>
-          name === params.agentName && address.toLowerCase() === oldAddress,
+          name === agentName && address.toLowerCase() === addressToMatch,
       );
-      if (stillPresent === false) return;
+      if (present !== undefined && isConfirmed(present)) return true;
       await timerUtils.wait(500);
     }
-    throw new OneKeyLocalError({
-      key: ETranslations.perp_agent_revoke_unconfirmed__msg,
-    });
+    return false;
   }
 
   private async confirmReplacement(

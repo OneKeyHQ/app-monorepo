@@ -448,6 +448,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
     userAccountId?: string;
     agentCredential?: IHyperLiquidAgentCredentialInfo;
     checkSeq?: number;
+    assertBeforeSign?: () => void;
   }): Promise<void> {
     try {
       const { hyperliquidBuilderAddress, hyperliquidMaxBuilderFee } =
@@ -464,15 +465,11 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
       let account: string;
 
       if (params.userAccountId) {
-        const { userAccountId, userAddress, checkSeq } = params;
-        const assertBeforeSign = () =>
-          this.assertCurrentAccount(userAccountId, userAddress, checkSeq);
         wallet =
           await this.backgroundApi.serviceHyperliquidWallet.getOnekeyWallet({
             userAccountId: params.userAccountId,
             expectedUserAddress: params.userAddress,
-            assertBeforeSign:
-              checkSeq === undefined ? undefined : assertBeforeSign,
+            assertBeforeSign: params.assertBeforeSign,
           });
         account = params.userAddress;
       } else {
