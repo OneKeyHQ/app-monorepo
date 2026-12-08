@@ -1969,7 +1969,7 @@ function HistoryDetails() {
   const isReceived =
     heroDirections.length > 0 &&
     heroDirections.every((direction) => direction === EDecodedTxDirection.IN);
-  const newLayoutCounterparty = useMemo(() => {
+  const newLayoutCounterpartyRead = useMemo(() => {
     const describe = (address: string, addressNetworkId = networkId) => (
       <AddressInfo
         address={address}
@@ -2009,7 +2009,7 @@ function HistoryDetails() {
       };
     }
     // A Starknet private transfer read with the account's keys names its other side as today's page does: the private
-    // sender of a receipt, not the public signer that carried it. It stays in the wallet, never sent to an explorer.
+    // sender of a receipt, not the public signer that carried it.
     if (starknetPrivateTx.tx) {
       const ends = getStarknetPrivateTransferEnds(
         starknetPrivateTx.tx.decodedTx,
@@ -2024,7 +2024,6 @@ function HistoryDetails() {
           }),
           address,
           description: describe(address),
-          isPrivate: true,
         };
       }
     }
@@ -2072,6 +2071,18 @@ function HistoryDetails() {
     txAddresses,
     vaultSettings?.isUtxo,
   ]);
+  // A Starknet private transfer's other side stays in the wallet, however the transaction came here (read on this page,
+  // or already read by the token's private history): no explorer is asked about it.
+  const isStarknetPrivateTransfer =
+    readStarknetPrivacyBlock(historyTx?.decodedTx.extraInfo)?.kind ===
+    'transfer';
+  const newLayoutCounterparty = useMemo(
+    () =>
+      newLayoutCounterpartyRead && isStarknetPrivateTransfer
+        ? { ...newLayoutCounterpartyRead, isPrivate: true }
+        : newLayoutCounterpartyRead,
+    [isStarknetPrivateTransfer, newLayoutCounterpartyRead],
+  );
   // A privacy chain names each side as today's page does (an address it may show, or a pool), and splits them as every
   // chain's are split (S8.1): the other side among the rows, the wallet's own under Show more.
   const newLayoutEndpoints = useMemo(() => {
