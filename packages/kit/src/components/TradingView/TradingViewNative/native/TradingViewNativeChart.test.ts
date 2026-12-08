@@ -9,7 +9,7 @@ import type { PropsWithChildren } from 'react';
 import { strict as assert } from 'assert';
 
 import { act, render } from '@testing-library/react';
-import { makeMutable } from 'react-native-reanimated';
+import { makeMutable, useAnimatedReaction } from 'react-native-reanimated';
 
 import { createTradingViewNativeChartSettings } from '@onekeyhq/shared/types/tradingViewNative';
 
@@ -81,8 +81,11 @@ jest.mock('react-native-gesture-handler', () => ({
 jest.mock('@onekeyhq/components', () => ({
   Stack: ({ children }: PropsWithChildren) => children,
   useTheme: () => ({
+    bgInfo: { val: '#edf4ff' },
+    bgStrong: { val: '#eee' },
     border: { val: '#ddd' },
     text: { val: '#111' },
+    textInfo: { val: '#2864c6' },
     textSubdued: { val: '#777' },
   }),
   useThemeName: () => 'light',
@@ -103,6 +106,12 @@ jest.mock('./chartSkiaRenderer', () => ({
   getTradingViewNativeSkiaLegendText: () => '',
 }));
 jest.mock('./chartSkiaText', () => ({}));
+jest.mock('./useSkiaDerivedValue', () => ({
+  useSkiaDerivedValue: () =>
+    jest
+      .requireActual<typeof import('react')>('react')
+      .useRef(mockSharedValue(0)).current,
+}));
 jest.mock('./NativeDrawingToolbar', () => ({
   NativeDrawingToolbar: () => null,
 }));
@@ -260,6 +269,37 @@ describe('TradingViewNativeChart interval lifecycle', () => {
       fullscreen.pinnedPriceRange,
     );
     expect(inline.decayOffset.value).toBe(100);
+  });
+
+  it('reports when its crosshair shows and hides', () => {
+    const onCrosshairVisibleChange = jest.fn();
+    const { unmount } = render(
+      createElement(TradingViewNativeChart, {
+        ...propsForInterval(60),
+        onCrosshairVisibleChange,
+      }),
+    );
+    const reaction = jest
+      .mocked(useAnimatedReaction)
+      .mock.calls.findLast(([, , dependencies]) =>
+        dependencies?.includes(onCrosshairVisibleChange),
+      );
+    assert.ok(reaction, 'Crosshair reaction was not registered');
+    const [prepare, react] = reaction;
+    expect(prepare()).toBe(false);
+
+    // The first run has no previous value: a hidden crosshair is no change.
+    react(false, null);
+    expect(onCrosshairVisibleChange).not.toHaveBeenCalled();
+    react(true, false);
+    react(true, true);
+    react(false, true);
+    expect(onCrosshairVisibleChange.mock.calls).toEqual([[true], [false]]);
+
+    // A chart that goes away with its crosshair on must not leave it reported.
+    react(true, false);
+    unmount();
+    expect(onCrosshairVisibleChange).toHaveBeenLastCalledWith(false);
   });
 });
 

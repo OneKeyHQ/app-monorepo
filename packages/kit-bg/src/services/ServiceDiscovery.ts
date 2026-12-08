@@ -1,10 +1,6 @@
 import { isNil, isNumber } from 'lodash';
 import WebViewCleaner from 'react-native-webview-cleaner';
 
-import type {
-  IBrowserBookmark,
-  IBrowserHistory,
-} from '@onekeyhq/kit/src/views/Discovery/types';
 import {
   backgroundClass,
   backgroundMethod,
@@ -33,6 +29,8 @@ import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
 import {
   EHostSecurityLevel,
+  type IBrowserBookmark,
+  type IBrowserHistory,
   type ICategory,
   type IDApp,
   type IDiscoveryHomePageData,
@@ -71,22 +69,23 @@ class ServiceDiscovery extends ServiceBase {
   }
 
   @backgroundMethod()
-  async fetchHistoryData(page = 1, pageSize = 15) {
-    const start = (page - 1) * pageSize;
-    const end = start + pageSize;
-    const result =
-      await this.backgroundApi.simpleDb.browserHistory.getRawData();
-    const history = result?.data;
-    if (!Array.isArray(history)) {
-      return [];
-    }
-    const data = history.slice(0, Math.min(history.length, end));
-    return Promise.all(
-      data.map(async (i) => ({
+  async fetchHistoryData(
+    page = 1,
+    pageSize = 25,
+  ): Promise<{ data: IBrowserHistory[]; hasMore: boolean }> {
+    const end = page * pageSize;
+    const { data: history, total } =
+      await this.backgroundApi.simpleDb.browserHistory.getPage({
+        limit: end,
+        offset: 0,
+      });
+    const data = await Promise.all(
+      history.map(async (i) => ({
         ...i,
         logo: i.logo || (await this.buildWebsiteIconUrl(i.url)),
       })),
     );
+    return { data, hasMore: end < total };
   }
 
   @backgroundMethod()
@@ -360,18 +359,40 @@ class ServiceDiscovery extends ServiceBase {
       | undefined,
   ): Promise<IBrowserHistory[]> {
     const { generateIcon, sliceCount, keyword } = options ?? {};
-    const data = await this.backgroundApi.simpleDb.browserHistory.getRawData();
-    let dataSource: IBrowserHistory[] = data?.data ?? [];
-    if (keyword) {
-      const fuse = buildFuse(dataSource, { keys: ['title', 'url'] });
+    const limit = isNumber(sliceCount)
+      ? Math.max(0, Math.floor(sliceCount))
+      : undefined;
+    let dataSource: IBrowserHistory[];
+    if (limit === 0) {
+      dataSource = [];
+    } else if (keyword) {
+      // Pre-filter in SQLite/IndexedDB so non-matching rows never enter JS
+      // memory, then run Fuse on the bounded candidates for match highlights
+      // and ranking parity.
+      const candidates =
+        await this.backgroundApi.simpleDb.browserHistory.search({
+          keyword,
+          limit,
+        });
+      const fuse = buildFuse(candidates, { keys: ['title', 'url'] });
       dataSource = fuse.search(keyword).map((i) => ({
         ...i.item,
         titleMatch: i.matches?.find((v) => v.key === 'title'),
         urlMatch: i.matches?.find((v) => v.key === 'url'),
       }));
-    }
-    if (isNumber(sliceCount)) {
-      dataSource = dataSource.slice(0, sliceCount);
+      if (limit !== undefined) {
+        dataSource = dataSource.slice(0, limit);
+      }
+    } else if (limit !== undefined) {
+      const page = await this.backgroundApi.simpleDb.browserHistory.getPage({
+        limit,
+        offset: 0,
+      });
+      dataSource = page.data;
+    } else {
+      const data =
+        await this.backgroundApi.simpleDb.browserHistory.getRawData();
+      dataSource = data?.data ?? [];
     }
     const histories = await Promise.all(
       dataSource.map(async (i) => ({

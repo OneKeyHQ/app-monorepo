@@ -9,6 +9,7 @@ import type {
   IFetchLimitOrderRes,
   IFetchQuoteResult,
   IMarketPresetTokenContext,
+  ISwapInitParams,
   ISwapNetwork,
   ISwapToken,
   ISwapTxHistory,
@@ -18,6 +19,7 @@ import type { EEnterWay } from '../logger/scopes/dex';
 
 export enum EModalSwapRoutes {
   SwapMainLand = 'SwapMainLand',
+  SwapStockFunding = 'SwapStockFunding',
   SwapTokenSelect = 'SwapTokenSelect',
   SwapProSelectToken = 'SwapProSelectToken',
   SwapNetworkSelect = 'SwapNetworkSelect',
@@ -34,18 +36,34 @@ export enum EModalSwapRoutes {
   DustSweep = 'DustSweep',
 }
 
+export type ISwapHistoryTradeAgainHandler = {
+  storeName?: EJotaiContextStoreNames;
+  isAllowed: (params: ISwapInitParams) => boolean;
+  refreshEligibility?: (params: ISwapInitParams) => Promise<number | undefined>;
+  handle: (params: ISwapInitParams) => boolean;
+};
+
 export type IModalSwapParamList = {
+  [EModalSwapRoutes.SwapStockFunding]: IModalSwapParamList[EModalSwapRoutes.SwapMainLand] & {
+    stockFunding: NonNullable<ISwapInitParams['stockFunding']>;
+  };
   [EModalSwapRoutes.DustSweep]: IDustSweepRouteParams | undefined;
   [EModalSwapRoutes.SwapMainLand]: {
+    stockFunding?: ISwapInitParams['stockFunding'];
     marketSwapDirection?: 'from' | 'to';
+    marketStockTrade?: boolean;
+    marketNonStockTrade?: boolean;
+    importFromAccount?: ISwapInitParams['importFromAccount'];
     importFromToken?: ISwapToken;
     importToToken?: ISwapToken;
     importAccountKey?: string;
     fromAmount?: string;
+    clearInputAmounts?: boolean;
     importNetworkId?: string;
     swapTabSwitchType?: ESwapTabSwitchType;
     importDeriveType?: IAccountDeriveTypes;
     swapSource?: ESwapSource;
+    tradeAgainFromHistory?: boolean;
     marketPresetToken?: IMarketPresetTokenContext;
     closeModalAfterSwapBroadcast?: boolean;
     onSwapBroadcast?: () => void | Promise<void>;
@@ -76,16 +94,20 @@ export type IModalSwapParamList = {
   [EModalSwapRoutes.SwapHistoryList]: {
     type?: EProtocolOfExchange;
     storeName: EJotaiContextStoreNames;
+    onTradeAgain?: ISwapHistoryTradeAgainHandler;
   };
   [EModalSwapRoutes.SwapHistoryDetail]: {
+    liveActivityOrderKey?: string;
     txHistoryOrderId?: string;
     txHistoryList?: ISwapTxHistory[];
+    onTradeAgain?: ISwapHistoryTradeAgainHandler;
     // storeName: EJotaiContextStoreNames;
   };
   [EModalSwapRoutes.LimitOrderDetail]: {
     orderId?: string;
     orderItem?: IFetchLimitOrderRes;
     storeName: EJotaiContextStoreNames;
+    onTradeAgain?: ISwapHistoryTradeAgainHandler;
   };
   [EModalSwapRoutes.SwapToAnotherAddress]: {
     storeName: EJotaiContextStoreNames;

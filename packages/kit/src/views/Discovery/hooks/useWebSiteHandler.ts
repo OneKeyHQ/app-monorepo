@@ -5,6 +5,7 @@ import { useBrowserAction } from '@onekeyhq/kit/src/states/jotai/contexts/discov
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { EEnterMethod } from '@onekeyhq/shared/src/logger/scopes/discovery/scenes/dapp';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
+import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
 import type { IDApp } from '@onekeyhq/shared/types/discovery';
 
 import { useActiveTabId } from './useWebTabs';
@@ -58,8 +59,8 @@ export const useWebSiteHandler = () => {
       }
 
       defaultLogger.discovery.dapp.enterDapp({
-        dappDomain: url,
-        dappName: title,
+        dappDomain: uriUtils.sanitizeUrlForTelemetry(url),
+        dappName: uriUtils.sanitizeTextForTelemetry(title, url),
         enterMethod,
       });
     },

@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -18,10 +19,12 @@ import {
 import { useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { rootNavigationRef } from '@onekeyhq/components';
+import { rootNavigationRef, useBackSwipeEdgeWidth } from '@onekeyhq/components';
+import { HeaderScrollGestureContext } from '@onekeyhq/components/src/composite/HeaderScrollGestureContext';
 import { isSpanning } from '@onekeyhq/shared/src/modules/DualScreenInfo';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ERootRoutes } from '@onekeyhq/shared/src/routes';
+import { acquireTransientWindowRotation } from '@onekeyhq/shared/src/utils/transientWindowRotation';
 
 import { TradingViewNativeContainer } from './TradingViewNativeContainer';
 import { TradingViewNativeFullscreenTransitionContext } from './TradingViewNativeFullscreenTransitionContext';
@@ -86,11 +89,7 @@ function lockScreenOrientation(
 
 export function TradingViewNative(props: ITradingViewNativeProps) {
   const isOwnerFullscreen = Boolean(props.isNativeChartFullscreen);
-  const {
-    onNativeChartFullscreenChange,
-    onNativeChartWindowRotationChange,
-    ...containerProps
-  } = props;
+  const { onNativeChartFullscreenChange, ...containerProps } = props;
   const isAndroid = platformEnv.isNativeAndroid === true;
   // Android keeps the owner's page on screen whenever the window rotates: a
   // requested fullscreen reaches the owner, which hides its page, only after
@@ -134,21 +133,14 @@ export function TradingViewNative(props: ITradingViewNativeProps) {
     width,
   });
   const onFullscreenChangeRef = useRef(onNativeChartFullscreenChange);
-  const onWindowRotationChangeRef = useRef(onNativeChartWindowRotationChange);
   const isOwnerFullscreenRef = useRef(isOwnerFullscreen);
   const isStatusBarHiddenRef = useRef(isStatusBarHidden);
   // Runs before the session effect below, which reads these refs.
   useLayoutEffect(() => {
     onFullscreenChangeRef.current = onNativeChartFullscreenChange;
-    onWindowRotationChangeRef.current = onNativeChartWindowRotationChange;
     isOwnerFullscreenRef.current = isOwnerFullscreen;
     isStatusBarHiddenRef.current = isStatusBarHidden;
-  }, [
-    isOwnerFullscreen,
-    isStatusBarHidden,
-    onNativeChartFullscreenChange,
-    onNativeChartWindowRotationChange,
-  ]);
+  }, [isOwnerFullscreen, isStatusBarHidden, onNativeChartFullscreenChange]);
   useEffect(() => {
     // The owner has taken over the requested fullscreen.
     if (isOwnerFullscreen) setIsEntering(false);
@@ -180,13 +172,10 @@ export function TradingViewNative(props: ITradingViewNativeProps) {
     );
     return () => clearTimeout(timeout);
   }, [height, isFullscreen, isRotatingWindow, width]);
-  useLayoutEffect(() => {
-    if (!isRotatingWindow) {
-      return;
-    }
-    onWindowRotationChangeRef.current?.(true);
-    return () => onWindowRotationChangeRef.current?.(false);
-  }, [isRotatingWindow]);
+  useLayoutEffect(
+    () => (isRotatingWindow ? acquireTransientWindowRotation() : undefined),
+    [isRotatingWindow],
+  );
 
   const sessionRef = useRef<IFullscreenSession | undefined>(undefined);
   const handleFullscreenChange = useCallback(
@@ -373,15 +362,30 @@ export function TradingViewNative(props: ITradingViewNativeProps) {
     ],
   );
 
+  // The chart leaves the start edge to the swipe-back of the screen it is on,
+  // whichever page hosts it. The fullscreen chart renders outside this
+  // provider, on its own page, and keeps the whole edge.
+  const pageGestureContext = useContext(HeaderScrollGestureContext);
+  const backSwipeEdgeWidth = useBackSwipeEdgeWidth();
+  const gestureContext = useMemo(
+    () =>
+      backSwipeEdgeWidth > pageGestureContext.excludeStartEdgeWidth
+        ? { ...pageGestureContext, excludeStartEdgeWidth: backSwipeEdgeWidth }
+        : pageGestureContext,
+    [backSwipeEdgeWidth, pageGestureContext],
+  );
+
   return (
-    <TradingViewNativeFullscreenTransitionContext.Provider value={transition}>
-      <TradingViewNativeContainer
-        {...containerProps}
-        isNativeChartFullscreen={isFullscreen}
-        onNativeChartFullscreenChange={
-          onNativeChartFullscreenChange ? handleFullscreenChange : undefined
-        }
-      />
-    </TradingViewNativeFullscreenTransitionContext.Provider>
+    <HeaderScrollGestureContext.Provider value={gestureContext}>
+      <TradingViewNativeFullscreenTransitionContext.Provider value={transition}>
+        <TradingViewNativeContainer
+          {...containerProps}
+          isNativeChartFullscreen={isFullscreen}
+          onNativeChartFullscreenChange={
+            onNativeChartFullscreenChange ? handleFullscreenChange : undefined
+          }
+        />
+      </TradingViewNativeFullscreenTransitionContext.Provider>
+    </HeaderScrollGestureContext.Provider>
   );
 }

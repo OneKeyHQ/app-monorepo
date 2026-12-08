@@ -34,7 +34,10 @@ const SwapInputActions = ({
   fromToken,
   accountInfo,
   activeAccount,
+  preserveAccountForNetwork,
 }: {
+  // Web and desktop only: phones carry the stages on the bar above the
+  // keyboard.
   showPercentageInput: boolean;
   percentageInputDisabled?: boolean;
   showActionBuy: boolean;
@@ -50,10 +53,10 @@ const SwapInputActions = ({
   // lookup is pending, in which case the chip resolves it from activeAccount.
   accountInfo?: IAccountSelectorActiveAccountInfo;
   activeAccount?: IAccountSelectorActiveAccountInfo;
+  preserveAccountForNetwork?: boolean;
 }) => {
   const intl = useIntl();
   const { gtSm } = useMedia();
-
   const needSwapPercentageInputStage = useMemo(
     () => (gtSm ? SwapPercentageInputStage : SwapPercentageInputStage.slice(1)),
     [gtSm],
@@ -63,6 +66,7 @@ const SwapInputActions = ({
     token: fromToken,
     accountInfo,
     activeAccount,
+    preserveAccountForNetwork,
     onClose: onDepositClose,
   });
   const actionBuyColor = actionBuyHighlighted

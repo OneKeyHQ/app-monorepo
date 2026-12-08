@@ -8,6 +8,19 @@ import {
 } from './simpleDbFacadeCompatibility';
 
 export class SimpleDb {
+  get cloudSyncAccountIssues() {
+    const value = createLazyServiceProxy({
+      serviceName: 'simpleDb@cloudSyncAccountIssues',
+      loader: () =>
+        import('../entity/SimpleDbEntityCloudSyncAccountIssues').then(
+          ({ SimpleDbEntityCloudSyncAccountIssues }) =>
+            new SimpleDbEntityCloudSyncAccountIssues(),
+        ),
+    });
+    Object.defineProperty(this, 'cloudSyncAccountIssues', { value });
+    return value;
+  }
+
   // Lazy load entities using getters
   get prime() {
     const value = createLazyServiceProxy({
@@ -403,6 +416,19 @@ export class SimpleDb {
     return value;
   }
 
+  get starknetPrivacy() {
+    const value = createLazyServiceProxy({
+      serviceName: 'simpleDb@starknetPrivacy',
+      loader: () =>
+        import('../entity/SimpleDbEntityStarknetPrivacy').then(
+          ({ SimpleDbEntityStarknetPrivacy }) =>
+            new SimpleDbEntityStarknetPrivacy(),
+        ),
+    });
+    Object.defineProperty(this, 'starknetPrivacy', { value });
+    return value;
+  }
+
   get feeInfo() {
     const value = createLazyServiceProxy({
       serviceName: 'simpleDb@feeInfo',
@@ -709,6 +735,19 @@ export class SimpleDb {
         ),
     });
     Object.defineProperty(this, 'firmwareArtifactCache', { value });
+    return value;
+  }
+
+  get deviceWarranty() {
+    const value = createLazyServiceProxy({
+      serviceName: 'simpleDb@deviceWarranty',
+      loader: () =>
+        import('../entity/SimpleDbEntityDeviceWarranty').then(
+          ({ SimpleDbEntityDeviceWarranty }) =>
+            new SimpleDbEntityDeviceWarranty(),
+        ),
+    });
+    Object.defineProperty(this, 'deviceWarranty', { value });
     return value;
   }
 
@@ -1022,6 +1061,19 @@ export class SimpleDb {
         ),
     });
     Object.defineProperty(this, 'walletConnectPay', { value });
+    return value;
+  }
+
+  get binanceDeposit() {
+    const value = createLazyServiceProxy({
+      serviceName: 'simpleDb@binanceDeposit',
+      loader: () =>
+        import('../entity/SimpleDbEntityBinanceDeposit').then(
+          ({ SimpleDbEntityBinanceDeposit }) =>
+            new SimpleDbEntityBinanceDeposit(),
+        ),
+    });
+    Object.defineProperty(this, 'binanceDeposit', { value });
     return value;
   }
 }

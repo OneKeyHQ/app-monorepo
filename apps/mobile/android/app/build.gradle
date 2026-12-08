@@ -1,6 +1,7 @@
 plugins {
     id "com.android.application"
     id "so.onekey.plugin.security"
+    id "so.onekey.plugin.text-decoration"
 }
 apply plugin: "com.facebook.react"
 
@@ -297,6 +298,12 @@ android {
             isDefault true
     		dimension "dimension"
     	}
+    }
+    bundle {
+        language {
+            // App language changes independently of the system; keep every Widget language installed.
+            enableSplit = false
+        }
     }
     packagingOptions {
         exclude 'META-INF/DEPENDENCIES'
@@ -729,6 +736,8 @@ def registerUnionBuildTask(variant, appProjectRootDir) {
 dependencies {
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
+    // Search the installed ABI first when loading ARM64 libraries on x86_64 hosts.
+    implementation("com.facebook.soloader:soloader:0.13.0")
 
     // Used only by the bg-gated native migration module for durable barriers.
     implementation project(":mmkv")
@@ -800,7 +809,7 @@ dependencies {
     androidTestImplementation('androidx.test.ext:junit:1.1.5')
 
     // JPush
-    googleImplementation 'cn.jiguang.sdk.plugin:fcm:5.9.0'
+    googleImplementation project(':onekey-jpush-fcm')
 }
 
 // apply from: new File(["node", "--print", "require.resolve('@react-native-community/cli-platform-android/package.json')"].execute(null, rootDir).text.trim(), "../native_modules.gradle");

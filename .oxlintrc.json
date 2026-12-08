@@ -312,6 +312,33 @@
       }
     ],
 
+    // Checks reviewed for the Oxlint 1.95 upgrade.
+    "oxc/bad-match-all-arg": "error",
+    "react/error-boundaries": "error",
+    "react/incompatible-library": "error",
+    "react/set-state-in-render": "error",
+    "react/use-memo": "error",
+    "react/void-use-memo": "error",
+    "typescript/no-non-null-asserted-nullish-coalescing": "error",
+    "unicorn/no-useless-error-capture-stack-trace": "error",
+
+    // Keep the remaining newly activated rules off during the upgrade.
+    "react/capitalized-calls": "off",
+    "react/exhaustive-effect-dependencies": "off",
+    "react/globals": "off",
+    "react/hooks": "off",
+    "react/immutability": "off",
+    "react/memo-dependencies": "off",
+    "react/no-deriving-state-in-effects": "off",
+    "react/preserve-manual-memoization": "off",
+    "react/purity": "off",
+    "react/refs": "off",
+    "react/set-state-in-effect": "off",
+    "react/static-components": "off",
+    "typescript/no-generated-empty-object-type": "off",
+    "typescript/no-unsafe-class-instance-assignment": "off",
+    "typescript/no-unsafe-enum-assignment": "off",
+
     // Rules newly enabled by default in oxlint 1.57-1.73 that conflict with
     // existing project conventions or are too noisy to fix wholesale.
     // Codebase widely uses `_foo` naming for private-like identifiers.
@@ -490,7 +517,17 @@
     // worklet hooks (regression: REACT-NATIVE-4FJ / 3RG)
     "onekey/no-non-worklet-call-in-worklet": "error",
     // Prevent DEP0005 warnings from new Buffer()/Buffer() in source.
-    "onekey/no-deprecated-buffer-constructor": "error"
+    "onekey/no-deprecated-buffer-constructor": "error",
+    // Freeze shared MMKV stores (`onekey-app-storage-v1` and `onekey-jotai-states`)
+    // so they can only shrink as data is migrated to SQLite/DB, cold storage, or isolated MMKV instances.
+    "onekey/no-new-simple-db-entity": "error",
+    "onekey/no-new-persisted-jotai-atom": "error",
+    // A Notice's action is the one thing in it that can be pressed.
+    "onekey/notice-content-no-press": "error",
+    // Alert was renamed to Notice; the old names stay exported for a release.
+    "onekey/no-renamed-notice-import": "error",
+    // Prevent Android Fabric view-flattening reparent crashes (REACT-NATIVE-3RP).
+    "onekey/no-unsafe-android-fabric-flattening": "error"
   },
   // Package-specific rules (migrated from ESLint overrides)
   "overrides": [
@@ -513,9 +550,13 @@
                 "message": "Use the repository appStorage adapter; native AsyncStorage is migration-only and bg-owned."
               },
               {
-                "group": ["@onekeyhq/kit", "@onekeyhq/kit-bg"],
-                "message": "Please avoid using @onekeyhq/kit and @onekeyhq/kit-bg in this folder",
-                "allowTypeImports": true
+                "group": [
+                  "@onekeyhq/kit",
+                  "@onekeyhq/kit/**",
+                  "@onekeyhq/kit-bg",
+                  "@onekeyhq/kit-bg/**"
+                ],
+                "message": "packages/components must not import from @onekeyhq/kit or @onekeyhq/kit-bg (including import type) to prevent cross-layer TS type cycles."
               }
             ]
           }
@@ -529,7 +570,12 @@
     },
     {
       // packages/shared - cannot import from kit, kit-bg, components, or core
-      "files": ["packages/shared/src/**/*.ts", "packages/shared/src/**/*.tsx"],
+      "files": [
+        "packages/shared/src/**/*.ts",
+        "packages/shared/src/**/*.tsx",
+        "packages/shared/types/**/*.ts",
+        "packages/shared/types/**/*.tsx"
+      ],
       "rules": {
         "no-restricted-imports": [
           "error",
@@ -543,12 +589,12 @@
                 "message": "Use the repository appStorage adapter; native AsyncStorage is migration-only and bg-owned."
               },
               {
-                "group": [
-                  "@onekeyhq/kit",
-                  "@onekeyhq/kit-bg",
-                  "@onekeyhq/components"
-                ],
-                "message": "Please avoid using @onekeyhq/kit, @onekeyhq/kit-bg, and @onekeyhq/components in this folder",
+                "group": ["@onekeyhq/kit", "@onekeyhq/kit/**"],
+                "message": "packages/shared must not import from @onekeyhq/kit (including import type) to prevent cross-layer TS type cycles."
+              },
+              {
+                "group": ["@onekeyhq/kit-bg", "@onekeyhq/components"],
+                "message": "Please avoid using @onekeyhq/kit-bg and @onekeyhq/components in this folder",
                 "allowTypeImports": true
               },
               {
@@ -582,8 +628,12 @@
                 "allowTypeImports": true
               },
               {
-                "group": ["@onekeyhq/kit", "@onekeyhq/components"],
-                "message": "Please avoid using @onekeyhq/kit and @onekeyhq/components in this folder",
+                "group": ["@onekeyhq/kit", "@onekeyhq/kit/**"],
+                "message": "packages/kit-bg must not import from @onekeyhq/kit (including import type) to prevent cross-layer TS type cycles."
+              },
+              {
+                "group": ["@onekeyhq/components"],
+                "message": "Please avoid using @onekeyhq/components in this folder",
                 "allowTypeImports": true
               }
             ]
@@ -654,12 +704,16 @@
               },
               {
                 "group": [
-                  "tamagui",
                   "@onekeyhq/kit",
-                  "@onekeyhq/kit-bg",
-                  "@onekeyhq/components"
+                  "@onekeyhq/kit/**",
+                  "@onekeyhq/components",
+                  "@onekeyhq/components/**"
                 ],
-                "message": "Please avoid using tamagui, @onekeyhq/kit, @onekeyhq/kit-bg, @onekeyhq/components in this folder",
+                "message": "packages/core must not import from @onekeyhq/kit or @onekeyhq/components (including import type) to prevent cross-layer TS type cycles."
+              },
+              {
+                "group": ["tamagui", "@onekeyhq/kit-bg"],
+                "message": "Please avoid using tamagui and @onekeyhq/kit-bg in this folder",
                 "allowTypeImports": true
               }
             ]
@@ -734,13 +788,18 @@
     },
     {
       // Test files - relax some rules
-      "files": ["test/**/*.js", "test/**/*.ts", "**/*.test.ts"],
-      "rules": {}
+      "files": ["test/**/*.js", "test/**/*.ts", "**/*.test.ts", "**/*.test.tsx"],
+      "rules": {
+        "onekey/no-new-simple-db-entity": "off",
+        "onekey/no-new-persisted-jotai-atom": "off"
+      }
     },
     {
       // JS/JSX files - disable TypeScript-specific rules
       "files": ["**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs"],
       "rules": {
+        // Earlier Oxlint versions only ran this rule on TypeScript files.
+        "no-use-before-define": "off",
         "typescript/no-floating-promises": "off",
         "typescript/consistent-type-imports": "off",
         "typescript/no-duplicate-enum-values": "off",
@@ -806,6 +865,18 @@
     "packages/shared/src/locale/localeJsonMap.ts",
     "apps/mobile/.rnstorybook/storybook.requires.ts",
     "packages/shared/src/locale/json/*",
+    // Vendored StarkWare starknet-privacy SDK source (see
+    // packages/kit-bg/src/vaults/impls/starknet/sdkStarknet/privacy/VENDOR.md). Kept byte-comparable with
+    // upstream apart from the recorded `// onekey:` patches, so upstream
+    // syncs stay a diff instead of a restyle. OneKey-authored files in that
+    // folder (onekey/**, platform/**, debugFlags.ts, *.test.ts) are linted
+    // and formatted normally.
+    "packages/kit-bg/src/vaults/impls/starknet/sdkStarknet/privacy/index.ts",
+    "packages/kit-bg/src/vaults/impls/starknet/sdkStarknet/privacy/factory.ts",
+    "packages/kit-bg/src/vaults/impls/starknet/sdkStarknet/privacy/interfaces.ts",
+    "packages/kit-bg/src/vaults/impls/starknet/sdkStarknet/privacy/simple-private-transfers.ts",
+    "packages/kit-bg/src/vaults/impls/starknet/sdkStarknet/privacy/internal/**",
+    "packages/kit-bg/src/vaults/impls/starknet/sdkStarknet/privacy/utils/**",
     "node_modules/**",
     ".history/**",
     "dist/**",

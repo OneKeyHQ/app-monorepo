@@ -7,6 +7,8 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import appStorage from '@onekeyhq/shared/src/storage/appStorage';
 
+import { getDrawingGeometry } from '../../drawings/geometry';
+import { getDrawingLabelLayout } from '../../drawings/labelLayout';
 import { getTradingViewNativeChartLayout } from '../../utils/chartLayout';
 import { createTradingViewNativeChartRuntimeState } from '../../utils/chartRuntime';
 import { buildTradingViewNativeChartScene } from '../../utils/chartScene';
@@ -66,6 +68,11 @@ function setup(storageKey = 'ASTER', enabled = true) {
     projectionRef: { current: projection },
     redrawRef: { current: jest.fn() },
     rootRef: { current: root },
+    toolsRef: undefined as { current: HTMLDivElement } | undefined,
+    takesKeys: undefined as boolean | undefined,
+    measureText: undefined as
+      | ((text: string, size: number) => number)
+      | undefined,
   };
   const hook = renderHook((props) => useChartDrawings(props), {
     initialProps: options,
@@ -583,6 +590,248 @@ it('keeps drawing available after a storage failure and reports the failed save'
   await waitFor(() => expect(hook.result.current.state.saveFailed).toBe(false));
 });
 
+it('shares drawings and their undo history between charts of the same token', async () => {
+  const first = setup('shared');
+  const second = setup('shared');
+  await waitFor(() => expect(first.result.current.state.ready).toBe(true));
+  await waitFor(() => expect(second.result.current.state.ready).toBe(true));
+  first.line();
+  const [drawing] = first.result.current.state.history.present;
+  expect(drawing.tool).toBe('trend');
+  expect(second.result.current.getRenderState().drawings).toEqual([drawing]);
+  // Selection stays with the chart that was drawn on.
+  expect(first.result.current.state.selectedId).toBe(drawing.id);
+  expect(second.result.current.state.selectedId).toBeNull();
+
+  // A chart opened later joins the live drawings instead of reading storage.
+  const third = setup('shared');
+  await waitFor(() => expect(third.result.current.state.ready).toBe(true));
+  expect(third.result.current.state.history.present).toEqual([drawing]);
+  expect(getItem).toHaveBeenCalledTimes(1);
+
+  // Another token stays apart.
+  const other = setup('other');
+  await waitFor(() => expect(other.result.current.state.ready).toBe(true));
+  expect(other.result.current.state.history.present).toEqual([]);
+
+  act(() => second.result.current.selectDrawing(drawing.id));
+  act(() => third.result.current.historyAction('undo'));
+  for (const chart of [first, second, third]) {
+    expect(chart.result.current.state.history.present).toEqual([]);
+    expect(chart.result.current.state.selectedId).toBeNull();
+    expect(chart.result.current.state.selectedIds).toEqual([]);
+  }
+  act(() => first.result.current.historyAction('redo'));
+  expect(second.result.current.state.history.present).toEqual([drawing]);
+  await waitFor(() =>
+    expect(
+      JSON.parse(stored.get('trading-view-web-drawings:v1:shared') ?? '[]'),
+    ).toEqual([drawing]),
+  );
+
+  // The remaining charts keep the drawings after one of them closes.
+  first.unmount();
+  act(() => second.result.current.removeDrawing(drawing.id));
+  expect(third.result.current.state.history.present).toEqual([]);
+  expect(first.result.current.state.history.present).toEqual([drawing]);
+});
+
+it('ends a drag when another chart changes the dragged drawing', async () => {
+  const first = setup('shared-drag');
+  const second = setup('shared-drag');
+  await waitFor(() => expect(first.result.current.state.ready).toBe(true));
+  await waitFor(() => expect(second.result.current.state.ready).toBe(true));
+  first.line();
+  const [drawing] = first.result.current.state.history.present;
+  const drag = (fromY: number, toY: number) =>
+    act(() => {
+      first.result.current.onPointerDown(
+        first.event('pointerdown', 300, fromY),
+      );
+      first.result.current.onPointerMove(first.event('pointermove', 300, toY));
+    });
+  const release = (y: number) =>
+    act(() => {
+      first.result.current.onPointerUp(first.event('pointerup', 300, y));
+    });
+
+  // A change to another drawing leaves the drag alone.
+  drag(160, 200);
+  second.line(-60);
+  release(200);
+  const [moved, other] = second.result.current.state.history.present;
+  expect(moved.id).toBe(drawing.id);
+  expect(moved.points).not.toEqual(drawing.points);
+  expect(other.id).not.toBe(drawing.id);
+
+  // Locking the dragged drawing in the other chart ends the drag, so the
+  // release does not put the unlocked drawing back.
+  drag(200, 240);
+  expect(first.result.current.getRenderState().drawings[0]).not.toEqual(moved);
+  act(() => second.result.current.selectDrawing(drawing.id));
+  act(() => second.result.current.toggleSelectedLock());
+  const locked = { ...moved, locked: true };
+  expect(first.result.current.getRenderState().drawings).toEqual([
+    locked,
+    other,
+  ]);
+  release(240);
+  for (const chart of [first, second])
+    expect(chart.result.current.state.history.present).toEqual([locked, other]);
+});
+
+it('reports a failed save in every chart of the same token', async () => {
+  setItem.mockRejectedValueOnce(new OneKeyLocalError('Storage unavailable'));
+  const first = setup('shared-failed-write');
+  const second = setup('shared-failed-write');
+  await waitFor(() => expect(second.result.current.state.ready).toBe(true));
+  first.line();
+  await waitFor(() =>
+    expect(second.result.current.state.saveFailed).toBe(true),
+  );
+  expect(first.result.current.state.saveFailed).toBe(true);
+  act(() => second.result.current.historyAction('undo'));
+  await waitFor(() =>
+    expect(first.result.current.state.saveFailed).toBe(false),
+  );
+  expect(second.result.current.state.saveFailed).toBe(false);
+});
+
+it('gives a key press to the chart under the pointer, otherwise the focused one', async () => {
+  const focused = setup('focused');
+  const hovered = setup('hovered');
+  await waitFor(() => expect(focused.result.current.state.ready).toBe(true));
+  await waitFor(() => expect(hovered.result.current.state.ready).toBe(true));
+  const focusedRoot = focused.options.rootRef.current;
+  const hoveredRoot = hovered.options.rootRef.current;
+  document.body.append(focusedRoot, hoveredRoot);
+  const canvas = focusedRoot.querySelector('canvas');
+  if (!canvas) throw new OneKeyLocalError('Missing chart canvas');
+  canvas.tabIndex = 0;
+  canvas.focus();
+  expect(focusedRoot.contains(document.activeElement)).toBe(true);
+  const isHovered = jest.spyOn(hoveredRoot, 'matches').mockReturnValue(true);
+  for (const chart of [focused, hovered]) {
+    act(() => {
+      chart.result.current.onPointerMove(chart.event('pointermove', 200, 180));
+    });
+  }
+  const press = () =>
+    act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'j',
+          code: 'KeyJ',
+          altKey: true,
+          cancelable: true,
+        }),
+      );
+    });
+
+  press();
+  expect(hovered.result.current.state.history.present).toHaveLength(1);
+  expect(focused.result.current.state.history.present).toHaveLength(0);
+
+  isHovered.mockReturnValue(false);
+  press();
+  expect(hovered.result.current.state.history.present).toHaveLength(1);
+  expect(focused.result.current.state.history.present).toHaveLength(1);
+
+  focusedRoot.remove();
+  hoveredRoot.remove();
+});
+
+it('counts drawing tools placed outside the chart as part of it for key presses', async () => {
+  const chart = setup('outside');
+  const other = setup('other');
+  await waitFor(() => expect(chart.result.current.state.ready).toBe(true));
+  await waitFor(() => expect(other.result.current.state.ready).toBe(true));
+  // As in a split view, whose grid shows the tools at the left of all charts.
+  const tools = document.createElement('div');
+  const toolButton = document.createElement('button');
+  tools.append(toolButton);
+  chart.rerender({ ...chart.options, toolsRef: { current: tools } });
+  const chartRoot = chart.options.rootRef.current;
+  const otherRoot = other.options.rootRef.current;
+  document.body.append(chartRoot, otherRoot, tools);
+  for (const hook of [chart, other]) {
+    act(() => {
+      hook.result.current.onPointerMove(hook.event('pointermove', 200, 180));
+    });
+  }
+  const press = () =>
+    act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'j',
+          code: 'KeyJ',
+          altKey: true,
+          cancelable: true,
+        }),
+      );
+    });
+
+  // Focus in the tools, after picking one: the key is their chart's.
+  act(() => toolButton.focus());
+  press();
+  expect(chart.result.current.state.history.present).toHaveLength(1);
+  expect(other.result.current.state.history.present).toHaveLength(0);
+
+  // So it is with the pointer over the tools.
+  act(() => toolButton.blur());
+  const isHovered = jest.spyOn(tools, 'matches').mockReturnValue(true);
+  press();
+  expect(chart.result.current.state.history.present).toHaveLength(2);
+  expect(other.result.current.state.history.present).toHaveLength(0);
+
+  isHovered.mockRestore();
+  chartRoot.remove();
+  otherRoot.remove();
+  tools.remove();
+});
+
+it('leaves keys to the chart whose drawing tools are on screen', async () => {
+  const shown = setup('shown');
+  const hidden = setup('hidden');
+  await waitFor(() => expect(shown.result.current.state.ready).toBe(true));
+  await waitFor(() => expect(hidden.result.current.state.ready).toBe(true));
+  // A chart of a split view that is not selected, under the pointer, while
+  // the selected one has focus.
+  hidden.rerender({ ...hidden.options, takesKeys: false });
+  const shownRoot = shown.options.rootRef.current;
+  const hiddenRoot = hidden.options.rootRef.current;
+  document.body.append(shownRoot, hiddenRoot);
+  const canvas = shownRoot.querySelector('canvas');
+  if (!canvas) throw new OneKeyLocalError('Missing chart canvas');
+  canvas.tabIndex = 0;
+  canvas.focus();
+  const isHovered = jest.spyOn(hiddenRoot, 'matches').mockReturnValue(true);
+  for (const chart of [shown, hidden]) {
+    act(() => {
+      chart.result.current.onPointerMove(chart.event('pointermove', 200, 180));
+    });
+  }
+
+  act(() => {
+    document.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'j',
+        code: 'KeyJ',
+        altKey: true,
+        cancelable: true,
+      }),
+    );
+  });
+
+  // No tool is armed out of sight: the key is the selected chart's.
+  expect(hidden.result.current.state.history.present).toHaveLength(0);
+  expect(shown.result.current.state.history.present).toHaveLength(1);
+
+  isHovered.mockRestore();
+  shownRoot.remove();
+  hiddenRoot.remove();
+});
+
 it('locks restored drawings against edit and delete while allowing unlock', async () => {
   const locked: IDrawing = {
     ...DEFAULT_DRAWING_STYLE,
@@ -801,6 +1050,39 @@ it('finishes variable-length paths as one undoable drawing and restores every an
   expect(restored.result.current.state.history.present).toEqual([path]);
 });
 
+it('tells a double click on a drawing or an unfinished path from one on the plot', async () => {
+  const hook = setup();
+  await waitFor(() => expect(hook.result.current.state.ready).toBe(true));
+  const doubleClick = (x: number, y: number) => {
+    let isTaken: boolean | undefined;
+    act(() => {
+      isTaken = hook.result.current.onDoubleClick(hook.event('dblclick', x, y));
+    });
+    return isTaken;
+  };
+  // Nothing drawn there: the chart has it, e.g. to maximize its panel.
+  expect(doubleClick(300, 160)).toBe(false);
+  hook.line();
+  expect(doubleClick(600, 320)).toBe(false);
+  expect(hook.result.current.state.editingCoordinates).toBe(false);
+  // On the line it opens the line's coordinates.
+  expect(doubleClick(300, 160)).toBe(true);
+  expect(hook.result.current.state.editingCoordinates).toBe(true);
+  // It finishes a path being drawn.
+  void act(() => hook.result.current.selectTool('polyline'));
+  for (const [x, y] of [
+    [200, 260],
+    [280, 300],
+  ]) {
+    void act(() => {
+      hook.result.current.onPointerDown(hook.event('pointerdown', x, y));
+      hook.result.current.onPointerUp(hook.event('pointerup', x, y));
+    });
+  }
+  expect(doubleClick(280, 300)).toBe(true);
+  expect(hook.result.current.state.history.present).toHaveLength(2);
+});
+
 it('edits anchored text in viewport percentages without changing its price coordinates', async () => {
   const hook = setup();
   await waitFor(() => expect(hook.result.current.state.ready).toBe(true));
@@ -819,4 +1101,142 @@ it('edits anchored text in viewport percentages without changing its price coord
   expect(hook.result.current.state.history.present[0]).toEqual(first);
   void act(() => hook.result.current.editAnchor({ x: 2 }));
   expect(hook.result.current.state.history.present[0]).toEqual(first);
+});
+
+it('tells where a drawing in view is, for the layers it is drawn over', async () => {
+  const hook = setup('drawing-at');
+  await waitFor(() => expect(hook.result.current.state.ready).toBe(true));
+  // A trend line from (200, 200) to (400, 120).
+  hook.line();
+  const hasDrawingAt = (x: number, y: number) =>
+    hook.result.current.hasDrawingAt({ x, y });
+
+  expect(hook.result.current.state.history.present).toHaveLength(1);
+  expect(hasDrawingAt(300, 160)).toBe(true);
+  expect(hasDrawingAt(300, 175)).toBe(false);
+  // Past the price axis, where no drawing takes a press.
+  expect(hasDrawingAt(hook.projection.layout.priceAxisX + 1, 160)).toBe(false);
+  act(() => hook.result.current.toggle('hidden'));
+  expect(hasDrawingAt(300, 160)).toBe(false);
+  act(() => hook.result.current.toggle('hidden'));
+  expect(hasDrawingAt(300, 160)).toBe(true);
+});
+
+it('finds a drawing where its label and each selected handle are painted', async () => {
+  const hook = setup('drawing-painted');
+  await waitFor(() => expect(hook.result.current.state.ready).toBe(true));
+  hook.line();
+  act(() => hook.result.current.selectTool('note'));
+  act(() => {
+    hook.result.current.onPointerDown(hook.event('pointerdown', 300, 300));
+    hook.result.current.onPointerUp(hook.event('pointerup', 300, 300));
+  });
+  const [line, placed] = hook.result.current.state.history.present;
+  expect(placed?.tool).toBe('note');
+  act(() => hook.result.current.selectDrawing(placed.id));
+  act(() => hook.result.current.changeStyle({ text: 'TAKE PROFIT' }));
+  const note = hook.result.current.state.history.present[1];
+  const hasDrawingAt = (point: { x: number; y: number }) =>
+    hook.result.current.hasDrawingAt(point);
+  const pressAt = ({ x, y }: { x: number; y: number }) =>
+    act(() => {
+      hook.result.current.onPointerDown(hook.event('pointerdown', x, y));
+      hook.result.current.onPointerUp(hook.event('pointerup', x, y));
+    });
+
+  // Upper-case text is wider on the canvas than the estimate.
+  const measure = (text: string, size: number) => text.length * size * 0.8;
+  const [label] = getDrawingGeometry(note, hook.projection).labels;
+  const estimated = getDrawingLabelLayout(label, hook.projection);
+  const painted = getDrawingLabelLayout(label, hook.projection, measure);
+  expect(painted.width).toBeGreaterThan(estimated.width + 20);
+  const edge = {
+    x: estimated.x + estimated.width + 10,
+    y: painted.y + painted.height / 2,
+  };
+  pressAt({ x: 600, y: 60 });
+  expect(hasDrawingAt(edge)).toBe(false);
+  hook.rerender({ ...hook.options, measureText: measure });
+  expect(hasDrawingAt(edge)).toBe(true);
+  // A press there selects the note too.
+  pressAt(edge);
+  expect(hook.result.current.state.selectedIds).toEqual([note.id]);
+
+  // The note's handle is apart from its label.
+  const [handle] = getDrawingGeometry(note, hook.projection).handles;
+  act(() => hook.result.current.selectDrawing(line.id));
+  expect(hasDrawingAt(handle)).toBe(false);
+  // Selected with the line, which is the one the handles drag for.
+  act(() => hook.result.current.selectDrawing(note.id));
+  act(() => hook.result.current.selectDrawing(line.id, true));
+  expect(hook.result.current.state.selectedIds).toEqual([note.id, line.id]);
+  expect(hasDrawingAt(handle)).toBe(true);
+});
+
+it('takes no press on a line drawn at 0%, also for its selection', async () => {
+  const hook = setup('drawing-hidden-line');
+  await waitFor(() => expect(hook.result.current.state.ready).toBe(true));
+  // A trend line from (200, 200) to (400, 120).
+  hook.line();
+  const [line] = hook.result.current.state.history.present;
+  const pressAt = (x: number, y: number) =>
+    act(() => {
+      hook.result.current.onPointerDown(hook.event('pointerdown', x, y));
+      hook.result.current.onPointerUp(hook.event('pointerup', x, y));
+    });
+  act(() => hook.result.current.selectDrawing(line.id));
+  act(() => hook.result.current.changeStyle({ opacity: 0 }));
+  pressAt(600, 60);
+
+  expect(hook.result.current.hasDrawingAt({ x: 300, y: 160 })).toBe(false);
+  pressAt(300, 160);
+  expect(hook.result.current.state.selectedIds).toEqual([]);
+  act(() => hook.result.current.selectDrawing(line.id));
+  act(() => hook.result.current.changeStyle({ opacity: 1 }));
+  pressAt(600, 60);
+  expect(hook.result.current.hasDrawingAt({ x: 300, y: 160 })).toBe(true);
+});
+
+it('takes a press on the fill of a drawing where it is painted, also for its selection', async () => {
+  const hook = setup('drawing-fill');
+  await waitFor(() => expect(hook.result.current.state.ready).toBe(true));
+  act(() => hook.result.current.selectTool('rectangle'));
+  act(() => {
+    hook.result.current.onPointerDown(hook.event('pointerdown', 200, 150));
+    hook.result.current.onPointerUp(hook.event('pointerup', 200, 150));
+  });
+  act(() => {
+    hook.result.current.onPointerMove(hook.event('pointermove', 400, 300));
+  });
+  act(() => {
+    hook.result.current.onPointerDown(hook.event('pointerdown', 400, 300));
+  });
+  const [rectangle] = hook.result.current.state.history.present;
+  expect(rectangle?.tool).toBe('rectangle');
+  const press = (x: number, y: number) =>
+    act(() => {
+      hook.result.current.onPointerDown(hook.event('pointerdown', x, y));
+      hook.result.current.onPointerUp(hook.event('pointerup', x, y));
+    });
+  // Nothing selected, so no handle is drawn.
+  const deselect = () => press(600, 60);
+  const inside = { x: 300, y: 225 };
+
+  for (const fillOpacity of [undefined, 1, 0]) {
+    if (fillOpacity !== undefined) {
+      act(() => hook.result.current.selectDrawing(rectangle.id));
+      act(() => hook.result.current.changeStyle({ fillOpacity }));
+    }
+    deselect();
+    expect(hook.result.current.state.selectedIds).toEqual([]);
+    // The default 20%, a full and an unpainted background.
+    const painted = fillOpacity !== 0;
+    expect(hook.result.current.hasDrawingAt(inside)).toBe(painted);
+    press(inside.x, inside.y);
+    expect(hook.result.current.state.selectedIds).toEqual(
+      painted ? [rectangle.id] : [],
+    );
+    deselect();
+    expect(hook.result.current.hasDrawingAt({ x: 300, y: 150 })).toBe(true);
+  }
 });

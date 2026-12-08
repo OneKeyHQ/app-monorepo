@@ -1,9 +1,9 @@
 import type {
   ColorTokens,
-  IAlertType,
   IBadgeType,
   IButtonProps,
   IKeyOfIcons,
+  INoticeType,
 } from '@onekeyhq/components';
 import type { IDialogProps } from '@onekeyhq/components/src/composite/Dialog/type';
 
@@ -50,7 +50,7 @@ export interface IEarnAlertButton {
 }
 
 export interface ICheckAmountAlert {
-  type: IAlertType;
+  type: INoticeType;
   text: {
     text: string;
     color?: string;
@@ -88,6 +88,7 @@ export type IStakingInfo = {
   protocol: string;
   protocolLogoURI?: string;
   label: EEarnLabels;
+  withdrawType?: IEarnWithdrawType;
   tags: IStakeTag[]; // used for filtering
   send?: { amount: string; token: IToken };
   receive?: { amount: string; token: IToken };
@@ -111,6 +112,8 @@ export type IEarnStakeType = 'wrap' | 'normal';
 
 export type IEarnWithdrawType = 'instant' | 'queued' | 'cancel';
 
+export type IEarnAmountUnit = 'shares';
+
 export type IEarnClaimType = 'normal' | 'airdrop';
 
 export type IEarnWithdrawApproveInfo = {
@@ -119,6 +122,7 @@ export type IEarnWithdrawApproveInfo = {
   tokenAddress?: string;
   allowance?: string;
   receiptTokenRate?: string;
+  amountUnit?: IEarnAmountUnit;
   inputToken?: { symbol: string; logoURI?: string; price: string };
 };
 
@@ -254,7 +258,7 @@ export type IWithdrawBaseParams = IEarnUtmParams & {
   slippage?: number;
   effectiveApy?: string | number;
 
-  identity?: string; // sol pubkey
+  identity?: string;
   signature?: string; // lido unstake, stakefish withdraw all
   deadline?: number; // lido unstake
   protocolVault?: string; // protocol vault
@@ -666,6 +670,7 @@ export interface IEarnTokenInfo {
   indexedAccountId?: string;
   nativeToken?: IFetchTokenDetailItem;
   balanceParsed: string;
+  balanceVerified?: boolean;
   token: IEarnToken;
   price: string;
 }
@@ -955,6 +960,13 @@ export interface IEarnDepositActionIcon {
   type: 'deposit';
   disabled: boolean;
   text: IEarnText;
+}
+
+export interface IEarnManageActionIcon {
+  type: 'manage';
+  disabled: boolean;
+  text: IEarnText;
+  data?: { vault?: string };
 }
 
 export interface IEarnHistoryActionIcon {
@@ -1552,6 +1564,7 @@ export interface IEarnManagePageResponse {
 
 export type IEarnDetailActions =
   | IEarnDepositActionIcon
+  | IEarnManageActionIcon
   | IEarnWithdrawActionIcon
   | IEarnHistoryActionIcon
   | IEarnWithdrawOrderActionIcon
@@ -1590,8 +1603,26 @@ export interface IEarnDetailPageBanner {
   hrefType: 'external' | 'internal';
 }
 
+export interface IEarnBonusProgress {
+  status: 'earning' | 'waiting' | 'paying' | 'paid';
+  title: string;
+  bonus: { amount: string; symbol: string };
+  isEstimated: boolean;
+  payoutAt: number;
+  deposits: {
+    amount: string;
+    symbol: string;
+    depositedAt: number;
+    maturesAt: number;
+  }[];
+  paidAt?: number;
+  txHash?: string;
+}
+
 export interface IStakeEarnDetail {
   activityBanner?: IEarnDetailPageBanner;
+  /** Account-scoped, across the campaign's vaults. All timestamps are Unix ms. */
+  bonusProgress?: IEarnBonusProgress;
   // Max decimal places allowed for amount input (UI restriction)
   // If undefined, defaults to token decimals
   protocolInputDecimals?: number;
@@ -1969,6 +2000,7 @@ export type IStakeProtocolListItem = {
     vaultName?: string;
     tvl?: string;
     badges?: Array<{
+      tagKey?: string;
       badgeType: IBadgeType;
       tag: string;
     }>;
@@ -2036,6 +2068,8 @@ export type IClaimableListItemExtra = {
 export type IClaimableListItem = {
   id: string;
   amount: string;
+  /** Request submission time, in Unix seconds. */
+  timestamp?: number;
   fiatValue?: string;
   isPending?: boolean;
   babylonExtra?: IBabylonPortfolioItem;
@@ -2119,6 +2153,7 @@ export type IEarnAccount = {
 };
 
 export type IEarnAccountTokenResponse = {
+  portfolioAccountScope?: string;
   hasClaimableAssets?: boolean;
   totalFiatValue?: string;
   earnings24h?: string;
@@ -2174,6 +2209,7 @@ export interface IEarnAtomData {
   earnAccount?: Record<string, IEarnAccountTokenResponse>;
   availableAssetsByType?: Record<string, IAvailableAsset[]>;
   recommendedTokens?: IRecommendAsset[];
+  recommendedTokensScope?: string;
   refreshTrigger?: number;
 }
 
@@ -2314,7 +2350,7 @@ export interface IEarnInvestmentItemV2 {
     rewardAssets: ({
       title: IEarnText;
       tooltip?: IEarnTooltip;
-      button:
+      button?:
         | IEarnClaimActionIcon
         | IEarnClaimWithKycActionIcon
         | IEarnListaCheckActionIcon;
@@ -2365,7 +2401,8 @@ export interface IEarnAirdropInvestmentItemV2 {
         logoURI: string;
       };
     };
-    airdropAssets: {
+    // The airdrop detail classifies its rows the same way (kind, amount, fiatValue)
+    airdropAssets: ({
       title: IEarnText;
       tooltip: IEarnTooltip;
       button: IEarnClaimActionIcon | IEarnListaCheckActionIcon;
@@ -2374,7 +2411,7 @@ export interface IEarnAirdropInvestmentItemV2 {
       swapButton?: IEarnManagePageSwapActions;
       badge?: IEarnBadge;
       key?: string;
-    }[];
+    } & IEarnInvestmentRowFacts)[];
   }[];
   network: {
     networkId: string;
@@ -2402,6 +2439,8 @@ export type IEarnPortfolioClaimSymbolStatus =
 
 export type IEarnPortfolioAirdropAsset =
   IEarnAirdropInvestmentItemV2['assets'][number] & {
+    /** This account's last read for this source failed; retain the row for display only. */
+    readOnly?: boolean;
     // Metadata containing protocol and network information for this airdrop asset
     metadata: {
       protocol: IEarnAirdropInvestmentItemV2['protocol'] & {
@@ -2532,11 +2571,13 @@ export interface IEarnPermit2ApproveSignData {
     verifyingContract: string;
   };
   message: {
-    owner: string;
+    owner?: string;
     spender: string;
-    value: string;
+    value?: string;
     nonce: string;
-    deadline: string;
+    deadline?: string;
+    holder?: string; // DAI permit
+    allowed?: boolean;
     expiry?: string; // dai
   };
   primaryType: string;
@@ -2569,6 +2610,11 @@ export interface IEarnRegisterSignMessageResponse {
   toast?: IEarnToast;
 }
 
+export interface IEarnVerifyRegisterSignMessageResponse {
+  result: boolean;
+  toast?: IEarnToast;
+}
+
 export interface IVerifyRegisterSignMessageParams extends IBuildRegisterSignMessageParams {
   signature: string;
   message: string;
@@ -2585,6 +2631,7 @@ export type IApproveConfirmFnParams = {
   // Stakefish ETH validator
   validatorPubkey?: string;
   stakeType?: IEarnStakeType;
+  onWrapStateChange?: (state: 'submitted' | 'failed' | 'unknown') => void;
   onStepChange?: (
     step: number,
     options?: { shouldShowPostWrapApproveStep?: boolean },
@@ -2704,7 +2751,8 @@ export interface IBorrowMarketItem {
   name: string;
   logoURI: string;
   marketAddress: string;
-  network: IBorrowNetwork;
+  network: Pick<IBorrowNetwork, 'networkId' | 'name' | 'logoURI'> &
+    Record<string, unknown>;
 }
 
 export interface IBorrowReserveRequestParams {
@@ -2889,6 +2937,8 @@ export interface IBorrowReserveItem {
       walletBalance: IBorrowBalance;
       canBeCollateral: boolean;
       liquidationLtv?: string;
+      /** display text such as "$5.27B"; the server sends no number */
+      reserveSize?: IEarnText;
       supplyButton: IEarnSupplyActionData;
       platformBonusApy?: {
         title: IEarnText;
@@ -2905,6 +2955,9 @@ export interface IBorrowReserveItem {
       categories: string[];
       canBeBorrowed?: boolean;
       available: IBorrowBalance;
+      /** display text such as "$4.18B"; the server sends no number */
+      totalBorrowed?: IEarnText;
+      disabledReason?: IEarnText;
       borrowButton: IEarnBorrowActionData;
       borrowFactor?: string;
       platformBonusApy?: {

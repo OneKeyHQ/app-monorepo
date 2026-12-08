@@ -9,6 +9,7 @@ import {
 
 import { NativeList } from '@onekeyfe/react-native-native-list';
 import { useIntl } from 'react-intl';
+import { PixelRatio } from 'react-native';
 
 import {
   Button,
@@ -25,6 +26,7 @@ import {
 } from '@onekeyhq/components';
 import { LazyTooltip } from '@onekeyhq/components/src/actions/LazyTooltip';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
+import { getNativeListTokenFallback } from '@onekeyhq/kit/src/components/Token/nativeListTokenFallback';
 import { useTokenListViewContext } from '@onekeyhq/kit/src/components/TokenListView/TokenListViewContext';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
@@ -86,6 +88,11 @@ type ICommittedKeys = {
 };
 
 const MAX_NATIVE_TEXT_LENGTH = 4096;
+
+// Legacy ListItem height: py 8 around a 24 + 20 text block. React Native on iOS
+// rounds each text box up to the next physical pixel, adding one pixel per line.
+const TOKEN_ROW_HEIGHT =
+  60 + (platformEnv.isNativeIOS ? 2 / PixelRatio.get() : 0);
 
 function truncateNativeText(text: unknown): string {
   if (typeof text !== 'string') return '';
@@ -463,7 +470,8 @@ function NativeTokenManagerList({
               padding: 2,
               offset: 4,
               backgroundColor: theme.rowBackground,
-              tintColor: theme.accent,
+              // Not theme.accent: off native that is the focus-ring grey.
+              tintColor: colors.iconActive.val,
             });
           } else if (showNetworkIcon) {
             networkOverlays.push({
@@ -508,7 +516,7 @@ function NativeTokenManagerList({
             key,
             type: 'identity',
             sectionKey,
-            height: 60,
+            height: TOKEN_ROW_HEIGHT,
             heightRounding: 'nearest',
             pressDisabled: true,
             leading: {
@@ -521,12 +529,17 @@ function NativeTokenManagerList({
                     loadingStrategy: 'skeleton',
                   }
                 : undefined,
-              fallbackIcon: {
-                name: 'CryptoCoinOutline',
-                tintColor: theme.iconSubdued,
-                size: gtMd ? 24 : 28,
-                backgroundColor: colors.gray5.val,
-              },
+              ...getNativeListTokenFallback({
+                symbol: item.symbol,
+                size: gtMd ? 32 : 40,
+                theme,
+                fallbackIcon: {
+                  name: 'CryptoCoinOutline',
+                  tintColor: theme.iconSubdued,
+                  size: gtMd ? 24 : 28,
+                  backgroundColor: colors.gray5.val,
+                },
+              }),
               borderColor:
                 themeVariant === 'dark' ? colors.neutral2Dark.val : undefined,
               backgroundColor: imageBackground,
@@ -566,7 +579,9 @@ function NativeTokenManagerList({
             ],
             style: {
               container: { cornerRadius: 12 },
-              horizontalPadding: 12,
+              // Leave horizontalPadding at the 12pt default: setting it makes
+              // iOS ignore the tertiary IconButton's -7pt trailing inset, which
+              // moved the add/remove button 7pt left of the legacy ListItem.
               verticalPadding: 8,
               leadingGap: 12,
               lineGap: 0,
@@ -584,10 +599,15 @@ function NativeTokenManagerList({
                 color: theme.primaryText,
                 lines: 1,
                 truncate: 'tail',
+                // SizableText: letterSpacing 0 (no pair kerning), tabular digits.
+                letterSpacing: 0,
+                tabularNumbers: true,
               },
               subtitle: {
                 fontSize: 14,
                 lineHeight: 20,
+                letterSpacing: 0,
+                tabularNumbers: true,
                 color: theme.secondaryText,
                 lines: 1,
                 truncate: 'tail',
@@ -626,6 +646,7 @@ function NativeTokenManagerList({
     allAggregateTokenMap,
     contextNetworksMap,
     theme,
+    colors.iconActive.val,
     colors.iconCritical.val,
     colors.neutral6Dark.val,
     colors.neutral2Dark.val,

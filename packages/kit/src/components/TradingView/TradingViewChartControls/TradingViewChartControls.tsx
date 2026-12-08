@@ -1,9 +1,12 @@
 import {
   type ComponentProps,
   type ReactNode,
+  createContext,
   memo,
+  useCallback,
   useContext,
   useMemo,
+  useState,
 } from 'react';
 
 import { useIntl } from 'react-intl';
@@ -19,12 +22,16 @@ import {
   XStack,
 } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import type { ITradingViewChartMode } from '@onekeyhq/shared/src/routes/market';
 
 import { CalendarPanelPopover } from './calendarControls/CalendarPanelPopover';
 import { ChartTypeSelect } from './chartType/ChartTypeSelect';
 import { IndicatorPopover } from './indicatorSelector/NativeIndicatorSelector';
 import { TradingViewNativeIntervalSelector } from './intervalSelector/NativeIntervalSelector';
+import { WIDE_MOBILE_INTERVAL_AREA_MIN_WIDTH } from './intervalSelector/NativeIntervalUtils';
 import { PriceMarketCapSelect } from './priceMarketCap/PriceMarketCapSelect';
+import { TradingViewDesktopChartToolsContext } from './TradingViewDesktopChartToolsContext';
 import { TradingViewDesktopToolbarContext } from './TradingViewDesktopToolbarContext';
 import { HEADER_ICON_BUTTON_STYLE_PROPS } from './utils/NativeChartControlsShared';
 
@@ -41,10 +48,18 @@ import type {
   ITradingViewNativeIntervalControlMode,
   ITradingViewPriceMarketCapMode,
 } from './types';
+import type { LayoutChangeEvent } from 'react-native';
 
 type IPriceMarketCapConfig =
   ITradingViewNativeChartControlsConfigData['priceMarketCap'];
-export type ITradingViewChartMode = 'native' | 'tradingView';
+export type { ITradingViewChartMode };
+
+// A workspace can offer additional views without persisting them as a candle engine.
+export const TradingViewChartModeSelectContext = createContext<{
+  value: string;
+  items: { label: string; value: string }[];
+  onChange: (value: string) => void;
+} | null>(null);
 
 export function TradingViewChartModeSelect({
   chartMode,
@@ -58,7 +73,9 @@ export function TradingViewChartModeSelect({
   onControlInteraction?: () => void;
 }) {
   const intl = useIntl();
-  const chartModeItems = [
+  const workspaceSelect = useContext(TradingViewChartModeSelectContext);
+  const selectedValue = workspaceSelect?.value ?? chartMode;
+  const chartModeItems = workspaceSelect?.items ?? [
     {
       label: intl.formatMessage({ id: ETranslations.market_chart_original }),
       value: 'native' as const,
@@ -69,7 +86,7 @@ export function TradingViewChartModeSelect({
     },
   ];
   const selectedChartModeLabel = chartModeItems.find(
-    (item) => item.value === chartMode,
+    (item) => item.value === selectedValue,
   )?.label;
 
   return (
@@ -77,9 +94,16 @@ export function TradingViewChartModeSelect({
       testID="trading-view-chart-switch"
       title={intl.formatMessage({ id: ETranslations.market_chart })}
       items={chartModeItems}
-      value={chartMode}
+      value={selectedValue}
       disabled={isDisabled}
       onChange={(nextChartMode) => {
+        if (isDisabled || nextChartMode === selectedValue) return;
+        if (workspaceSelect) {
+          if (chartModeItems.some((item) => item.value === nextChartMode)) {
+            workspaceSelect.onChange(nextChartMode);
+          }
+          return;
+        }
         if (
           !isDisabled &&
           (nextChartMode === 'native' || nextChartMode === 'tradingView') &&
@@ -130,6 +154,10 @@ export function TradingViewChartModeSelect({
 export interface ITradingViewChartControlsProps {
   backgroundColor?: ComponentProps<typeof Stack>['backgroundColor'];
   compactMobileLayout?: boolean;
+  renderMobileIntervals?: ComponentProps<
+    typeof TradingViewNativeIntervalSelector
+  >['renderMobileIntervals'];
+  mobileControlsPaddingHorizontal?: number;
   intervalConfig: ITradingViewIntervalConfigData | null;
   activeChartType: number | undefined;
   activeIndicatorValues: Set<string>;
@@ -161,18 +189,26 @@ export interface ITradingViewChartControlsProps {
   calendarAvailableTimeRange?: ICalendarPanelAvailableTimeRange;
   isFullscreen: boolean;
   fullscreenHeader?: ReactNode;
+  // Mobile fullscreen row only: how far the row extends beyond its trailing
+  // edge, so the exit control moves with the indicator rail.
+  clearTrailingInset?: number;
   rightControl?: ReactNode;
   rightControlLabel?: string;
   /** Desktop row only: shown before the intervals. */
   leadingControl?: ReactNode;
   /** Desktop row only: shown after every other control. */
   trailingControl?: ReactNode;
+  /** Desktop row only: the chart layouts menu, before the chart switch. */
+  layoutsControl?: ReactNode;
   chartMode?: ITradingViewChartMode;
   isChartSwitchDisabled?: boolean;
   onChartSwitch?: () => void;
   onIntervalChange: (interval: string) => void;
   onIndicatorPress: (indicator: ITradingViewIndicatorOption) => void;
   onShowIndicatorsDialog: () => void;
+  /** Desktop row only: TradingView's Compare, before the indicators. */
+  onCompareSymbolsPress?: () => void;
+  compareSymbolsTitle?: string;
   onChartTypeChange: (chartType: number) => void;
   onChartTypeToggle: () => void;
   onPriceMarketCapModeChange: (mode: ITradingViewPriceMarketCapMode) => void;
@@ -213,6 +249,8 @@ export const TradingViewChartControls = memo(
   ({
     backgroundColor = '$bgApp',
     compactMobileLayout = false,
+    renderMobileIntervals,
+    mobileControlsPaddingHorizontal = 8,
     intervalConfig,
     activeChartType,
     activeIndicatorValues,
@@ -241,16 +279,20 @@ export const TradingViewChartControls = memo(
     calendarAvailableTimeRange,
     isFullscreen,
     fullscreenHeader,
+    clearTrailingInset = 0,
     rightControl,
     rightControlLabel,
     leadingControl,
     trailingControl,
+    layoutsControl,
     chartMode,
     isChartSwitchDisabled = false,
     onChartSwitch,
     onIntervalChange,
     onIndicatorPress,
     onShowIndicatorsDialog,
+    onCompareSymbolsPress,
+    compareSymbolsTitle,
     onChartTypeChange,
     onChartTypeToggle,
     onPriceMarketCapModeChange,
@@ -264,8 +306,23 @@ export const TradingViewChartControls = memo(
     onRightControlPress,
   }: ITradingViewChartControlsProps) => {
     const desktopToolbar = useContext(TradingViewDesktopToolbarContext);
+    const hostChartTools = useContext(TradingViewDesktopChartToolsContext);
     const intl = useIntl();
     const isDesktopLayout = layoutMode === 'desktop';
+    const desktopChartTools = isDesktopLayout ? hostChartTools : null;
+    const [isWideMobileIntervalArea, setIsWideMobileIntervalArea] =
+      useState(false);
+    // The interval area fills the space beside the trailing tools, so its width
+    // tracks the pane rather than the device: a tablet split-view pane or a
+    // full-width tablet window reaches the wide threshold, a phone does not.
+    const handleMobileIntervalAreaLayout = useCallback(
+      (event: LayoutChangeEvent) => {
+        setIsWideMobileIntervalArea(
+          event.nativeEvent.layout.width >= WIDE_MOBILE_INTERVAL_AREA_MIN_WIDTH,
+        );
+      },
+      [],
+    );
     const hasCalendarControl = Boolean(
       isDesktopLayout && onCalendarPanelSubmit,
     );
@@ -365,6 +422,20 @@ export const TradingViewChartControls = memo(
       onShowIndicatorsDialog,
       showIndicatorPopover,
     ]);
+
+    const compareControl =
+      isDesktopLayout && onCompareSymbolsPress ? (
+        <IconButton
+          testID="trading-view-native-compare-trigger"
+          size="small"
+          variant="tertiary"
+          icon="PlusCircleOutline"
+          iconSize="$5"
+          title={compareSymbolsTitle}
+          onPress={onCompareSymbolsPress}
+          {...HEADER_ICON_BUTTON_STYLE_PROPS}
+        />
+      ) : null;
 
     const priceMarketCapControl = useMemo(() => {
       if (!showPriceMarketCapSelect || !priceMarketCap) {
@@ -473,7 +544,11 @@ export const TradingViewChartControls = memo(
       !hasFullscreenControl &&
       !hasHistoryControls &&
       !rightControl &&
-      !(isDesktopLayout && (leadingControl || trailingControl)) &&
+      !(
+        isDesktopLayout &&
+        (leadingControl || trailingControl || layoutsControl)
+      ) &&
+      !desktopChartTools &&
       !chartSwitchControl &&
       !desktopFullscreenHeader &&
       !mobileFullscreenHeader
@@ -483,7 +558,9 @@ export const TradingViewChartControls = memo(
 
     const hasLeftChartTools = Boolean(
       chartTypeControl ||
+      compareControl ||
       indicatorControl ||
+      desktopChartTools ||
       calendarControl ||
       settingsControl,
     );
@@ -506,6 +583,10 @@ export const TradingViewChartControls = memo(
     const intervalSelector = hasVisibleIntervalSelector ? (
       <TradingViewNativeIntervalSelector
         compactMobileLayout={compactMobileLayout}
+        wideMobileLayout={
+          !isDesktopLayout && !compactMobileLayout && isWideMobileIntervalArea
+        }
+        renderMobileIntervals={renderMobileIntervals}
         fullWidth={shouldFillIntervalSelector}
         intervalConfig={intervalConfig}
         intervalControlMode={intervalControlMode}
@@ -559,6 +640,7 @@ export const TradingViewChartControls = memo(
               {leadingControl ? <ToolbarSeparator /> : null}
 
               <XStack
+                collapsable={platformEnv.isNativeAndroid ? false : undefined}
                 testID="trading-view-chart-ready-controls"
                 flexGrow={1}
                 flexShrink={desktopToolbar ? 0 : 1}
@@ -591,7 +673,9 @@ export const TradingViewChartControls = memo(
                     {hasLeftChartTools ? (
                       <XStack gap="$0.5" alignItems="center" flexShrink={0}>
                         {chartTypeControl}
+                        {compareControl}
                         {indicatorControl}
+                        {desktopChartTools}
                         {calendarControl}
                         {settingsControl}
                       </XStack>
@@ -615,6 +699,12 @@ export const TradingViewChartControls = memo(
               </XStack>
 
               <XStack gap="$2" alignItems="center" flexShrink={0}>
+                {layoutsControl}
+
+                {layoutsControl && (chartSwitchControl || fullscreenControl) ? (
+                  <ToolbarSeparator />
+                ) : null}
+
                 {chartSwitchControl}
 
                 {chartSwitchControl && fullscreenControl ? (
@@ -641,6 +731,7 @@ export const TradingViewChartControls = memo(
     }
     const mobileReadyControls = (
       <XStack
+        collapsable={platformEnv.isNativeAndroid ? false : undefined}
         testID="trading-view-chart-ready-controls"
         flex={mobileControlsFlex}
         flexGrow={mobileFullscreenHeader ? 1 : undefined}
@@ -652,11 +743,15 @@ export const TradingViewChartControls = memo(
         pointerEvents={isControlsReady ? 'auto' : 'none'}
       >
         <XStack
+          testID="trading-view-chart-interval-area"
           flex={mobileControlsFlex}
           flexGrow={mobileFullscreenHeader ? 1 : undefined}
           flexShrink={mobileControlsFlexShrink}
           minWidth={0}
           alignItems="center"
+          onLayout={
+            compactMobileLayout ? undefined : handleMobileIntervalAreaLayout
+          }
         >
           {intervalSelector}
         </XStack>
@@ -680,7 +775,10 @@ export const TradingViewChartControls = memo(
       <Stack
         testID="trading-view-chart-controls"
         bg={backgroundColor}
-        px="$2"
+        px={mobileControlsPaddingHorizontal}
+        mr={
+          isFullscreen && clearTrailingInset ? -clearTrailingInset : undefined
+        }
         py={compactMobileLayout ? undefined : '$2'}
         pt={shouldUseTightCompactPadding ? '$1.5' : undefined}
         pb={shouldUseTightCompactPadding ? '$0.5' : undefined}
@@ -758,7 +856,11 @@ export const TradingViewChartControls = memo(
             pr={compactMobileLayout && onRightControlPress ? '$2' : undefined}
             accessibilityRole={onRightControlPress ? 'button' : undefined}
             accessibilityLabel={rightControlLabel}
-            cursor={onRightControlPress ? 'pointer' : undefined}
+            cursor={
+              !platformEnv.isNative && onRightControlPress
+                ? 'pointer'
+                : undefined
+            }
             onPress={onRightControlPress}
           >
             {fullscreenControl}

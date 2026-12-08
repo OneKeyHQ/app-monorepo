@@ -86,6 +86,7 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   default: {
     isDesktop: true,
     isDev: true,
+    isMas: undefined,
     isJest: true,
     isNative: false,
     isSupportDesktopBle: false,
@@ -1728,7 +1729,7 @@ describe('ServiceHardware SDK DeviceState synchronization', () => {
         device: {
           connectId: 'PRO2_USB',
           deviceType: EDeviceType.Pro2,
-          features: { mode: 'normal' },
+          features: { mode: 'normal', deviceId: 'PRO2_DEVICE_ID' },
         },
       },
     });
@@ -1746,8 +1747,14 @@ describe('ServiceHardware SDK DeviceState synchronization', () => {
     await new Promise<void>((resolve) => {
       setImmediate(resolve);
     });
+    expect(getDeviceByQueryMock).toHaveBeenCalledTimes(1);
+    expect(getDeviceByQueryMock).toHaveBeenCalledWith({
+      connectId: 'PRO2_USB',
+      featuresDeviceId: 'PRO2_DEVICE_ID',
+    });
     expect(setHardwareUiStateMock).not.toHaveBeenCalled();
 
+    expect(resolvePinDevice).toBeDefined();
     resolvePinDevice?.({
       connectId: 'PRO2_USB',
       deviceType: EDeviceType.Pro2,
@@ -2485,9 +2492,12 @@ describe('ServiceHardware SDK DeviceState synchronization', () => {
     [EDeviceType.Pro2, ''],
     [EDeviceType.Neo, undefined],
   ] as const)(
-    'writes the %s label back when Success.message is %j',
+    'writes the %s label back when Success.message is %j without waiting for Cloud metadata',
     async (deviceType, message) => {
       const setWalletNameAndAvatar = jest.fn().mockResolvedValue(undefined);
+      const syncHardwareCloudSyncDeviceLabel = jest.fn(
+        async () => new Promise<void>(() => {}),
+      );
       const currentState = {
         protocol: 'V2',
         revision: 4,
@@ -2515,9 +2525,7 @@ describe('ServiceHardware SDK DeviceState synchronization', () => {
       const service = new ServiceHardware({
         backgroundApi: {
           serviceKeylessCloudSync: {
-            syncHardwareCloudSyncDeviceLabel: jest
-              .fn()
-              .mockResolvedValue(undefined),
+            syncHardwareCloudSyncDeviceLabel,
           },
           serviceAccount: {
             getWalletSafe: jest.fn().mockResolvedValue({
@@ -2568,9 +2576,14 @@ describe('ServiceHardware SDK DeviceState synchronization', () => {
       );
       // oxlint-disable-next-line typescript/unbound-method -- Jest mock does not depend on a bound this
       expect(setWalletNameAndAvatar).toHaveBeenCalledWith({
+        isExplicitWalletMetadataEdit: true,
         walletId: 'hw-wallet-1',
         name: 'Hardware Label',
         shouldCheckDuplicate: false,
+      });
+      expect(syncHardwareCloudSyncDeviceLabel).toHaveBeenCalledWith({
+        walletId: 'hw-wallet-1',
+        label: 'Hardware Label',
       });
       expect(appEventBus.emit).not.toHaveBeenCalledWith(
         EAppEventBusNames.SyncDeviceLabelToWalletName,
@@ -2578,6 +2591,42 @@ describe('ServiceHardware SDK DeviceState synchronization', () => {
       );
     },
   );
+});
+
+describe('device-derived wallet presentation', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it('keeps the regular device label and avatar path on shared schema v21', async () => {
+    const setWalletNameAndAvatar = jest.fn().mockResolvedValue(undefined);
+    const syncHardwareCloudSyncDeviceLabel = jest
+      .fn()
+      .mockResolvedValue(undefined);
+    const getWalletSafe = jest.fn().mockResolvedValue(undefined);
+    const service = new ServiceHardware({
+      backgroundApi: {
+        serviceAccount: { getWalletSafe, setWalletNameAndAvatar },
+        serviceKeylessCloudSync: { syncHardwareCloudSyncDeviceLabel },
+      } as unknown as IBackgroundApi,
+    });
+    const walletId = 'hw-passive-1';
+    const dbDeviceId = 'device-passive-1';
+    await service.handleHardwareLabelChanged({
+      walletId,
+      dbDeviceId,
+      label: 'An older emitted label',
+      walletName: undefined,
+    });
+    await service.handleHardwareAvatarChanged({
+      walletId,
+      dbDeviceId,
+      avatarInfo: { img: 'bear' },
+    });
+    expect(setWalletNameAndAvatar).toHaveBeenCalledTimes(2);
+    expect(syncHardwareCloudSyncDeviceLabel).toHaveBeenCalledWith({
+      walletId,
+      label: 'An older emitted label',
+    });
+  });
 });
 
 describe('ServiceHardware.fetchHardwareHomeScreen', () => {

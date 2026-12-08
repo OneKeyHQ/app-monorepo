@@ -26,7 +26,6 @@ import {
 
 import {
   Accordion,
-  Alert,
   Badge,
   Button,
   DashText,
@@ -38,6 +37,7 @@ import {
   KEYBOARD_AWARE_SCROLL_BOTTOM_OFFSET,
   Keyboard,
   NATIVE_HIT_SLOP,
+  Notice,
   NumberSizeableText,
   Page,
   ScrollView,
@@ -59,12 +59,15 @@ import { confirmCexDepositIfUnsupported } from '@onekeyhq/kit/src/components/Add
 import AddressTypeSelector from '@onekeyhq/kit/src/components/AddressTypeSelector/AddressTypeSelector';
 import AddressTypeSelectorTrigger from '@onekeyhq/kit/src/components/AddressTypeSelector/AddressTypeSelectorTrigger';
 import { calcPercentBalance } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
+import { PrivacyRegionNotice } from '@onekeyhq/kit/src/components/PrivacyRegionNotice';
 import { useReviewControl } from '@onekeyhq/kit/src/components/ReviewControl';
 import { LightningUnitSwitch } from '@onekeyhq/kit/src/components/UnitSwitch';
 import { useAccountData } from '@onekeyhq/kit/src/hooks/useAccountData';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useDebounce } from '@onekeyhq/kit/src/hooks/useDebounce';
 import { useDeriveTypesCollapseState } from '@onekeyhq/kit/src/hooks/useDeriveTypesCollapseState';
+import { useIsMounted } from '@onekeyhq/kit/src/hooks/useIsMounted';
+import { usePrivacyRegionCheck } from '@onekeyhq/kit/src/hooks/usePrivacyRegionCheck';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import { useSignatureConfirm } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
@@ -78,6 +81,12 @@ import { confirmLocalWalletVerify } from '@onekeyhq/kit/src/views/AssetDetails/p
 import { LocalWalletPasswordAlert } from '@onekeyhq/kit/src/views/AssetDetails/pages/TokenDetails/LocalWalletPasswordAlert';
 import { tryOpenHeadlessBuy } from '@onekeyhq/kit/src/views/FiatCrypto/utils/openFiatCryptoOrHeadless';
 import { SendTestIDs } from '@onekeyhq/kit/src/views/Send/testIDs';
+import type { IStarknetPrivateBalances } from '@onekeyhq/kit/src/views/StarknetPrivacy/hooks/useStarknetPrivacy';
+import { useStarknetPrivateBalances } from '@onekeyhq/kit/src/views/StarknetPrivacy/hooks/useStarknetPrivacy';
+import {
+  getStarknetPrivacyAmountError,
+  getStarknetPrivateBalanceParsed,
+} from '@onekeyhq/kit/src/views/StarknetPrivacy/utils/starknetPrivacyUtils';
 import SwapProviderInfoItem, {
   SwapProviderInfoItemTitleContentMemo,
 } from '@onekeyhq/kit/src/views/Swap/components/SwapProviderInfoItem';
@@ -98,7 +107,10 @@ import type {
   ITransferInfo,
 } from '@onekeyhq/kit-bg/src/vaults/types';
 import { POLLING_INTERVAL_FOR_TOKEN } from '@onekeyhq/shared/src/consts/walletConsts';
-import { IMPL_ZCASH } from '@onekeyhq/shared/src/engine/engineConsts';
+import {
+  IMPL_STARKNET,
+  IMPL_ZCASH,
+} from '@onekeyhq/shared/src/engine/engineConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import {
@@ -118,9 +130,11 @@ import type {
   IModalSignatureConfirmParamList,
 } from '@onekeyhq/shared/src/routes';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
-import { getBadgeQueryTokenAddress } from '@onekeyhq/shared/src/utils/cexDepositSupportUtils';
+import {
+  getBadgeQueryTokenAddress,
+  getCexDepositWarningFacts,
+} from '@onekeyhq/shared/src/utils/cexDepositSupportUtils';
 import chainValueUtils from '@onekeyhq/shared/src/utils/chainValueUtils';
-import hexUtils from '@onekeyhq/shared/src/utils/hexUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import {
   openFiatCryptoUrl,
@@ -136,6 +150,7 @@ import { EHeadlessBuyEntry } from '@onekeyhq/shared/types/fiatCrypto';
 import { ELightningUnit } from '@onekeyhq/shared/types/lightning';
 import type { IAccountNFT } from '@onekeyhq/shared/types/nft';
 import { ENFTType } from '@onekeyhq/shared/types/nft';
+import { EStrk20ErrorCode } from '@onekeyhq/shared/types/starknetPrivacy';
 import {
   privateSendHelpCenterUrl,
   privateSendProvider,
@@ -173,6 +188,7 @@ import { useSupportToken } from '../../../FiatCrypto/hooks';
 import { showBalanceDetailsDialog } from '../../../Home/components/BalanceDetailsDialog';
 import { HomeTokenListProviderMirror } from '../../../Home/components/HomeTokenListProvider/HomeTokenListProviderMirror';
 import { showSimilarAddressDialog } from '../../../SignatureConfirm/components/SimilarAddressDialog/SimilarAddressDialog';
+import { buildBinanceDepositSendHooks } from '../../components/BinanceDeposit/binanceDepositSendHooks';
 import CoinControlBadge from '../../components/CoinControlBadge';
 import {
   type ISendAmountAutoSizeInputRef,
@@ -196,6 +212,7 @@ import {
   getMaxSendStateAfterModeChange,
 } from './privateSendMaxAmountUtils';
 import { selectPrivateSendQuote } from './privateSendQuoteUtils';
+import { ESendTxMessageFormat, parseSendTxMessage } from './sendTxMessageUtils';
 import { useLocalWalletSendPool } from './useLocalWalletSendPool';
 import {
   useLocalWalletSendPrewarm,
@@ -237,13 +254,18 @@ const spaceValue = (token: ILayoutToken) =>
 const sizeValue = (token: ILayoutToken) =>
   getTokenValue(token, 'size') as number;
 
-// Line height of the "How it works" link, used only before its first
-// onLayout. Read from the font token so it follows the platform text scale.
+const PRIVATE_SEND_FOOTER_HELP_GAP_TOKEN = '$1';
+
+// Height of the footer help (one notice line plus the "How it works" link),
+// used only before its first onLayout. Read from the font token so it follows
+// the platform text scale.
 function getPrivateSendFooterHelpFallbackHeight() {
-  const token = getFontToken('$bodyMd');
-  return typeof token === 'object' && typeof token?.lineHeight === 'number'
-    ? token.lineHeight
-    : 20;
+  const token = getFontToken('$bodySm');
+  const lineHeight =
+    typeof token === 'object' && typeof token?.lineHeight === 'number'
+      ? token.lineHeight
+      : 16;
+  return lineHeight * 2 + spaceValue(PRIVATE_SEND_FOOTER_HELP_GAP_TOKEN);
 }
 
 // Measures a node's laid-out height. The handler is stable, so it can live in
@@ -464,7 +486,7 @@ function getPrivateSendValueDropPercent(quote?: IFetchQuoteResult) {
   return Number.isFinite(valueDropPercent) ? valueDropPercent : undefined;
 }
 
-function getPositivePrivateSendAmount(amount?: string | number) {
+function getPositiveAmount(amount?: string | number) {
   const amountBN = new BigNumber(amount ?? 0);
   return amountBN.isFinite() && amountBN.isGreaterThan(0)
     ? amountBN.toFixed()
@@ -529,7 +551,7 @@ function getPrivateSendSendValue({
 }
 
 function isPositivePrivateSendAmount(amount?: string | number) {
-  return Boolean(getPositivePrivateSendAmount(amount));
+  return Boolean(getPositiveAmount(amount));
 }
 
 function isPrivateSendQuoteEventMatched({
@@ -887,7 +909,16 @@ function PrivateSendValueDropWarningContent({
   );
 }
 
-function SendAmountInputContainer() {
+type ISendAmountParams =
+  IModalSignatureConfirmParamList[EModalSignatureConfirmRoutes.TxAmountInput];
+
+function SendAmountInputContainer({
+  params,
+  privateBalance,
+}: {
+  params: ISendAmountParams;
+  privateBalance?: IStarknetPrivateBalances;
+}) {
   const intl = useIntl();
   const media = useMedia();
   const isRouteFocused = useRouteIsFocused();
@@ -900,14 +931,6 @@ function SendAmountInputContainer() {
   const [{ currencyMap }] = useCurrencyPersistAtom();
   const [selectedUTXOs] = useSelectedUTXOsAtom();
   const sendConfirmActions = useSendConfirmActions();
-
-  const route =
-    useRoute<
-      RouteProp<
-        IModalSignatureConfirmParamList,
-        EModalSignatureConfirmRoutes.TxAmountInput
-      >
-    >();
 
   const {
     networkId,
@@ -927,13 +950,17 @@ function SendAmountInputContainer() {
     amount: prefillAmount,
     isInvoiceAmountLocked,
     hasAcknowledgedCexDepositWarning,
+    binanceDeposit,
     localWalletSourcePool,
-  } = route.params;
+    starknetPrivacyKind,
+  } = params;
+  const usesPrivateBalance = Boolean(privateBalance);
 
   const nft = nfts?.[0];
   const [tokenInfo] = useState(token);
 
   const onSubmitRef = useRef<() => Promise<void>>(undefined);
+  const mounted = useIsMounted();
   const navigation = useAppNavigation();
 
   const [currentAccountId, setCurrentAccountId] = useState(accountId);
@@ -985,6 +1012,32 @@ function SendAmountInputContainer() {
 
   const amount = form.watch('amount');
   const nftAmount = form.watch('nftAmount');
+  const currentSendIntent = useRef({ accountId: currentAccountId, amount });
+  currentSendIntent.current = { accountId: currentAccountId, amount };
+  const privateAvailable =
+    token && currentAccountId === accountId
+      ? getStarknetPrivateBalanceParsed({
+          balances: privateBalance?.balances,
+          tokenAddress: token.address,
+          decimals: token.decimals,
+        })
+      : undefined;
+  const isPrivateBalanceLoading =
+    privateBalance?.isLoading || privateBalance?.isRefreshing;
+  const isPrivateBalanceUnavailable =
+    usesPrivateBalance && privateAvailable === undefined;
+  const balanceRetryLabel =
+    isPrivateBalanceUnavailable && privateBalance?.errorCode
+      ? intl.formatMessage({
+          id:
+            privateBalance.errorCode === EStrk20ErrorCode.Locked
+              ? ETranslations.privacy_balance_verify__action
+              : ETranslations.global_retry,
+        })
+      : undefined;
+  const isStarknetNativeDeposit =
+    starknetPrivacyKind === 'deposit' && Boolean(token?.isNative);
+  const canUseMax = !isPrivateBalanceUnavailable && !isStarknetNativeDeposit;
   const hasAmountError = !!form.formState.errors.amount;
   const amountErrorMessage = form.formState.errors.amount?.message;
   const txMessage = form.watch('txMessage');
@@ -1241,6 +1294,7 @@ function SendAmountInputContainer() {
   const { result: isPrivateSendSupported = false } = usePromiseResult(
     async () => {
       if (
+        starknetPrivacyKind ||
         isNFT ||
         isLightningNetwork ||
         !tokenInfo ||
@@ -1271,12 +1325,32 @@ function SendAmountInputContainer() {
       isLightningNetwork,
       isNFT,
       networkId,
+      starknetPrivacyKind,
       tokenInfo,
     ],
     { watchLoading: true, alwaysSetState: true },
   );
 
-  const showPrivateSendModeSwitch = isPrivateSendSupported && !isNFT;
+  // A private send pays a swap provider, never the Binance deposit address.
+  const showPrivateSendModeSwitch =
+    isPrivateSendSupported && !isNFT && !binanceDeposit && !starknetPrivacyKind;
+  const privateSendRegion = usePrivacyRegionCheck(
+    showPrivateSendModeSwitch && sendMode === ESendMode.PRIVATE,
+  );
+  const {
+    allowedCheckId: privateSendAllowedRegionCheckId,
+    checkBeforeAction: checkPrivateSendRegionBeforeAction,
+    getPendingCheck: getPendingPrivateSendRegionCheck,
+    isActionAllowed: isPrivateSendRegionActionAllowed,
+    isBlocked: isPrivateSendRegionBlocked,
+    status: privateSendRegionStatus,
+  } = privateSendRegion;
+  const hasAllowedPrivateSendRegion =
+    privateSendAllowedRegionCheckId !== undefined;
+  const privateSendAllowedRegionCheckIdRef = useRef(
+    privateSendAllowedRegionCheckId,
+  );
+  privateSendAllowedRegionCheckIdRef.current = privateSendAllowedRegionCheckId;
 
   useEffect(() => {
     if (!showPrivateSendModeSwitch && sendMode === ESendMode.PRIVATE) {
@@ -1405,6 +1479,7 @@ function SendAmountInputContainer() {
     : '0';
 
   const maxBalance = useMemo(() => {
+    if (usesPrivateBalance) return privateAvailable ?? '0';
     if (!tokenDetails) return '0';
     // `??` (not `||`) so a genuine "0" subtotal is kept, not replaced by the
     // account balance.
@@ -1428,6 +1503,8 @@ function SendAmountInputContainer() {
       }) ?? balance
     );
   }, [
+    privateAvailable,
+    usesPrivateBalance,
     selectedUtxoTotalAmount,
     sourcePoolSpendableParsed,
     isLightningNetwork,
@@ -1439,9 +1516,11 @@ function SendAmountInputContainer() {
   const maxBalanceFiat = useMemo(() => {
     if (!tokenDetails) return '0';
     // Backend may report "--" for an unknown price, which parses to NaN. Guard
-    // the multiplication the same way the linkedAmount conversion does so the
+    // the multiplication so an unknown price cannot produce a NaN fiat amount.
     const priceBN = new BigNumber(tokenDetails.price ?? 0);
-    const spendable = selectedUtxoTotalAmount ?? sourcePoolSpendableParsed;
+    const spendable = usesPrivateBalance
+      ? maxBalance
+      : (selectedUtxoTotalAmount ?? sourcePoolSpendableParsed);
     if (
       spendable !== undefined &&
       priceBN.isFinite() &&
@@ -1449,9 +1528,16 @@ function SendAmountInputContainer() {
     ) {
       return new BigNumber(spendable).times(priceBN).toFixed();
     }
-    if (sourcePoolSpendableParsed !== undefined) return '0';
+    if (usesPrivateBalance || sourcePoolSpendableParsed !== undefined)
+      return '0';
     return tokenDetails.fiatValue ?? '0';
-  }, [tokenDetails, selectedUtxoTotalAmount, sourcePoolSpendableParsed]);
+  }, [
+    tokenDetails,
+    selectedUtxoTotalAmount,
+    sourcePoolSpendableParsed,
+    usesPrivateBalance,
+    maxBalance,
+  ]);
 
   const privateSendMaxTokenAmount = useMemo(() => {
     if (!isPrivateSendNativeToken || !isPrivateSendNativeTokenConfigReady) {
@@ -1602,6 +1688,7 @@ function SendAmountInputContainer() {
   } = usePromiseResult<IPrivateSendQuoteRecipientResult | undefined>(
     async () => {
       if (
+        starknetPrivacyKind ||
         sendMode !== ESendMode.PRIVATE ||
         !recipientAddress ||
         !currentAccountId
@@ -1654,6 +1741,7 @@ function SendAmountInputContainer() {
       networkId,
       recipientAddress,
       sendMode,
+      starknetPrivacyKind,
     ],
     { watchLoading: true, alwaysSetState: true, debounced: 300 },
   );
@@ -1668,7 +1756,7 @@ function SendAmountInputContainer() {
   const hasPrivateSendQuoteRequestInput = useMemo(
     () =>
       sendMode === ESendMode.PRIVATE &&
-      isPrivateSendSupported &&
+      showPrivateSendModeSwitch &&
       !!privateSendQuoteToken &&
       !!account?.address &&
       !!recipientAddress &&
@@ -1678,7 +1766,7 @@ function SendAmountInputContainer() {
     [
       account?.address,
       isPrivateSendNativeMaxAmountReady,
-      isPrivateSendSupported,
+      showPrivateSendModeSwitch,
       privateSendAmountBN,
       privateSendQuoteToken,
       recipientAddress,
@@ -1687,6 +1775,7 @@ function SendAmountInputContainer() {
   );
   const canFetchPrivateSendQuote =
     hasPrivateSendQuoteRequestInput &&
+    hasAllowedPrivateSendRegion &&
     !isPrivateSendRecipientResolving &&
     !!privateSendQuoteRecipientAddress;
   const [privateSendQuoteRefreshNonce, setPrivateSendQuoteRefreshNonce] =
@@ -1711,8 +1800,13 @@ function SendAmountInputContainer() {
     ],
   );
   const privateSendQuoteRequestKey = useMemo(
-    () => `${privateSendQuoteScopeKey}:${privateSendQuoteRefreshNonce}`,
-    [privateSendQuoteRefreshNonce, privateSendQuoteScopeKey],
+    () =>
+      `${privateSendQuoteScopeKey}:${privateSendAllowedRegionCheckId ?? ''}:${privateSendQuoteRefreshNonce}`,
+    [
+      privateSendAllowedRegionCheckId,
+      privateSendQuoteRefreshNonce,
+      privateSendQuoteScopeKey,
+    ],
   );
 
   const {
@@ -1722,6 +1816,7 @@ function SendAmountInputContainer() {
     async () => {
       if (
         sendMode !== ESendMode.PRIVATE ||
+        !hasAllowedPrivateSendRegion ||
         !isPrivateSendSupported ||
         !privateSendQuoteToken ||
         !account?.address ||
@@ -1780,6 +1875,7 @@ function SendAmountInputContainer() {
     [
       account?.address,
       currentAccountId,
+      hasAllowedPrivateSendRegion,
       isPrivateSendSupported,
       privateSendAmount,
       privateSendQuoteToken,
@@ -1799,12 +1895,14 @@ function SendAmountInputContainer() {
     };
   }, [canFetchPrivateSendQuote]);
   const isPrivateSendQuoteScopeMatched =
+    hasAllowedPrivateSendRegion &&
     !!privateSendQuoteResult &&
     privateSendQuoteResult.scopeKey === privateSendQuoteRequestKey;
   const scopedPrivateSendQuoteResult = isPrivateSendQuoteScopeMatched
     ? privateSendQuoteResult
     : undefined;
   const isPrivateSendQuoteRefreshing =
+    hasAllowedPrivateSendRegion &&
     hasPrivateSendQuoteRequestInput &&
     (isPrivateSendRecipientResolving ||
       isPrivateSendQuoteLoading ||
@@ -1828,7 +1926,8 @@ function SendAmountInputContainer() {
     privateSendQuoteScopeKey,
     scopedPrivateSendQuoteResult,
   ]);
-  const privateSendProviderSelectorStateRef = useRef({
+  const privateSendQuoteStateRef = useRef({
+    requestKey: privateSendQuoteRequestKey,
     scopeKey: privateSendQuoteScopeKey,
     quotes: scopedPrivateSendQuoteResult?.quotes ?? [],
     selectedQuote: privateSendQuote,
@@ -1839,7 +1938,8 @@ function SendAmountInputContainer() {
     isRefreshing: isPrivateSendQuoteRefreshing,
     isSubmitting,
   });
-  privateSendProviderSelectorStateRef.current = {
+  privateSendQuoteStateRef.current = {
+    requestKey: privateSendQuoteRequestKey,
     scopeKey: privateSendQuoteScopeKey,
     quotes: scopedPrivateSendQuoteResult?.quotes ?? [],
     selectedQuote: privateSendQuote,
@@ -2044,14 +2144,29 @@ function SendAmountInputContainer() {
     return new BigNumber(1).shiftedBy(-decimals).toFixed();
   }, [tokenDetails?.info.decimals]);
 
+  // A Binance deposit below Binance's minimum may never be credited, so that
+  // minimum is shown and enforced like the chain's own.
+  // Binance can raise its minimum while the session lasts; the check before
+  // signing hands the latest one back.
+  const [binanceDepositLatestMinAmount, setBinanceDepositLatestMinAmount] =
+    useState<string>();
+  const binanceDepositMinAmount = isLightningNetwork
+    ? undefined
+    : getPositiveAmount(
+        binanceDepositLatestMinAmount ?? binanceDeposit?.minAmount,
+      );
   const tokenMinTransferAmount = useMemo(() => {
     const isNative = tokenDetails?.info.isNative;
-    return isNative
+    const chainMinTransferAmount = isNative
       ? (vaultSettings?.nativeMinTransferAmount ??
-          vaultSettings?.minTransferAmount ??
-          '0')
+        vaultSettings?.minTransferAmount ??
+        '0')
       : (vaultSettings?.minTransferAmount ?? '0');
+    return binanceDepositMinAmount
+      ? BigNumber.max(chainMinTransferAmount, binanceDepositMinAmount).toFixed()
+      : chainMinTransferAmount;
   }, [
+    binanceDepositMinAmount,
     tokenDetails?.info.isNative,
     vaultSettings?.minTransferAmount,
     vaultSettings?.nativeMinTransferAmount,
@@ -2059,7 +2174,7 @@ function SendAmountInputContainer() {
 
   const privateSendProviderMinAmount = useMemo(() => {
     if (sendMode !== ESendMode.PRIVATE) return undefined;
-    return getPositivePrivateSendAmount(privateSendQuote?.limit?.min);
+    return getPositiveAmount(privateSendQuote?.limit?.min);
   }, [privateSendQuote?.limit?.min, sendMode]);
 
   const chainEffectiveMinAmount = useMemo(() => {
@@ -2197,6 +2312,28 @@ function SendAmountInputContainer() {
             })
           : amountBN;
 
+      if (starknetPrivacyKind) {
+        if (isUseFiat && (!priceBN.isFinite() || !priceBN.gt(0))) {
+          return intl.formatMessage({
+            id: ETranslations.wallet_price_unavailable,
+          });
+        }
+        const errorKey = getStarknetPrivacyAmountError({
+          amount: tokenAmountBN.toFixed(),
+          balance:
+            isPrivateBalanceUnavailable || balanceAccountId !== currentAccountId
+              ? undefined
+              : maxBalance,
+          decimals: tokenDetails?.info.decimals,
+        });
+        return errorKey
+          ? intl.formatMessage(
+              { id: errorKey },
+              { decimals: tokenDetails?.info.decimals ?? 0 },
+            )
+          : undefined;
+      }
+
       // For Lightning, normalize amount to sats for validation
       // (minTransferAmount and backend validation expect sats)
       // In fiat mode, tokenAmountBN = fiat/pricePerSat = already sats, skip conversion.
@@ -2227,11 +2364,13 @@ function SendAmountInputContainer() {
           ? chainValueUtils.convertSatsToBtc(validationEffectiveMinAmount)
           : validationEffectiveMinAmount;
 
+      // A zero amount is left to the other checks, except for a Binance
+      // deposit, where it is below the deposit minimum like any small amount.
       if (
         !isUseFiat &&
         !new BigNumber(validationEffectiveMinAmount).isZero() &&
         amountBNForValidation.isLessThan(validationEffectiveMinAmount) &&
-        !amountBNForValidation.isZero()
+        (!amountBNForValidation.isZero() || !!binanceDepositMinAmount)
       ) {
         return intl.formatMessage(
           { id: ETranslations.send_error_minimum_amount },
@@ -2244,7 +2383,7 @@ function SendAmountInputContainer() {
         priceBN.isGreaterThan(0) &&
         !new BigNumber(validationEffectiveMinAmount).isZero() &&
         tokenAmountBN.isLessThan(validationEffectiveMinAmount) &&
-        !tokenAmountBN.isZero()
+        (!tokenAmountBN.isZero() || !!binanceDepositMinAmount)
       ) {
         return intl.formatMessage(
           { id: ETranslations.send_error_minimum_amount },
@@ -2337,6 +2476,9 @@ function SendAmountInputContainer() {
       isLightningNetwork,
       lnUnit,
       validationEffectiveMinAmount,
+      starknetPrivacyKind,
+      isPrivateBalanceUnavailable,
+      balanceAccountId,
       tokenDetails?.balanceParsed,
       tokenDetails?.info.decimals,
       tokenDetails?.info.isNative,
@@ -2352,6 +2494,7 @@ function SendAmountInputContainer() {
       recipientAddress,
       rebaseMultiplier,
       convertDisplayAmountToRawAmount,
+      binanceDepositMinAmount,
     ],
   );
 
@@ -2383,9 +2526,16 @@ function SendAmountInputContainer() {
     void form.trigger('amount');
   }, [form, maxBalance, tokenDetails?.balanceParsed]);
 
+  // The check before signing found a higher Binance minimum: the amount the
+  // user comes back to is held against it right away.
+  useEffect(() => {
+    if (!binanceDepositLatestMinAmount || !form.getValues('amount')) return;
+    void form.trigger('amount');
+  }, [binanceDepositLatestMinAmount, form]);
+
   // Check if balance is insufficient (show on button instead of form error)
   const isInsufficientBalance = useMemo(() => {
-    if (!amount || amount === '0') return false;
+    if (!amount || amount === '0' || isPrivateBalanceUnavailable) return false;
     const valueBN = new BigNumber(amount);
     if (valueBN.isNaN() || valueBN.isNegative()) return false;
 
@@ -2409,6 +2559,7 @@ function SendAmountInputContainer() {
     amount,
     isUseFiat,
     hasUsablePrice,
+    isPrivateBalanceUnavailable,
     linkedAmount.originalAmount,
     maxBalance,
   ]);
@@ -2502,12 +2653,14 @@ function SendAmountInputContainer() {
   );
   const showBuyButton = useMemo(
     () =>
+      !starknetPrivacyKind &&
       isInsufficientBalance &&
       !isNFT &&
       showReviewControl &&
       isBuySupported &&
       !(isWatchingWallet && !platformEnv.isDev),
     [
+      starknetPrivacyKind,
       isInsufficientBalance,
       isNFT,
       showReviewControl,
@@ -2517,6 +2670,7 @@ function SendAmountInputContainer() {
   );
   const showSwapButton = useMemo(
     () =>
+      !starknetPrivacyKind &&
       isInsufficientBalance &&
       !isNFT &&
       showReviewControl &&
@@ -2524,6 +2678,7 @@ function SendAmountInputContainer() {
       !!sendSwapFromToken &&
       !(isWatchingWallet && !platformEnv.isDev),
     [
+      starknetPrivacyKind,
       isInsufficientBalance,
       isNFT,
       showReviewControl,
@@ -2587,6 +2742,7 @@ function SendAmountInputContainer() {
 
   const onSelectPercentageStage = useCallback(
     (stage: number) => {
+      if (!canUseMax) return;
       if (stage === 100 && isPrivateSendNativeToken) {
         if (privateSendMaxInputAmount === undefined) {
           return;
@@ -2616,9 +2772,11 @@ function SendAmountInputContainer() {
         compactResult: true,
       });
       form.setValue('amount', result, { shouldValidate: true });
-      setIsMaxSend(stage === 100);
+      setIsMaxSend(stage === 100 && !starknetPrivacyKind);
     },
     [
+      canUseMax,
+      starknetPrivacyKind,
       form,
       isIntegerAmount,
       isLightningNetwork,
@@ -2739,7 +2897,7 @@ function SendAmountInputContainer() {
   }, []);
 
   const openPrivateSendProviderSelector = useCallback(async () => {
-    const stateAtOpen = privateSendProviderSelectorStateRef.current;
+    const stateAtOpen = privateSendQuoteStateRef.current;
     if (
       stateAtOpen.sendMode !== ESendMode.PRIVATE ||
       stateAtOpen.quotes.length <= 1 ||
@@ -2751,7 +2909,7 @@ function SendAmountInputContainer() {
 
     await dismissAmountInputKeyboardBeforeOverlayOpen();
 
-    const currentState = privateSendProviderSelectorStateRef.current;
+    const currentState = privateSendQuoteStateRef.current;
     if (
       currentState.scopeKey !== stateAtOpen.scopeKey ||
       currentState.sendMode !== ESendMode.PRIVATE ||
@@ -2926,22 +3084,25 @@ function SendAmountInputContainer() {
   const currentUtxoSelectionStrategy = currentSelectedUtxoInfo?.strategy;
 
   // Handle hex data for EVM chains
-  const isHexTxMessage = useMemo(() => {
-    if (!txMessage) return false;
-    return hexUtils.isHexString(txMessage);
-  }, [txMessage]);
-
-  const txMessageLinkedString = useMemo(() => {
-    if (!txMessage) return '';
-    if (isHexTxMessage) return txMessage;
-    return hexUtils.hexlify(Buffer.from(txMessage, 'utf-8'));
-  }, [isHexTxMessage, txMessage]);
+  const parsedTxMessage = useMemo(
+    () =>
+      parseSendTxMessage({
+        message: txMessage,
+        isHexOnly: recipientIsContract,
+      }),
+    [recipientIsContract, txMessage],
+  );
+  const isHexTxMessage = parsedTxMessage.format === ESendTxMessageFormat.Hex;
+  const isInvalidHexTxMessage =
+    parsedTxMessage.format === ESendTxMessageFormat.InvalidHex;
+  const txMessageLinkedString = parsedTxMessage.hexData;
 
   const displayTxMessageForm = useMemo(() => {
-    if (sendMode !== ESendMode.PUBLIC) return false;
+    if (starknetPrivacyKind || sendMode !== ESendMode.PUBLIC) return false;
     if (!tokenInfo?.isNative) return false;
     return settings.isCustomTxMessageEnabled && !!vaultSettings?.withTxMessage;
   }, [
+    starknetPrivacyKind,
     sendMode,
     settings.isCustomTxMessageEnabled,
     tokenInfo?.isNative,
@@ -2950,20 +3111,36 @@ function SendAmountInputContainer() {
 
   const validateTxMessage = useCallback(
     (value: string) => {
-      if (!value) return true;
-      if (recipientIsContract && !hexUtils.isHexString(value)) {
+      // The field stays mounted while hidden, and a hidden message is never
+      // sent, so it must not keep the form invalid.
+      if (!displayTxMessageForm) return true;
+      const { format } = parseSendTxMessage({
+        message: value,
+        isHexOnly: recipientIsContract,
+      });
+      if (format === ESendTxMessageFormat.InvalidHex) {
         return intl.formatMessage({
           id: ETranslations.message_signing_message_invalid_hex,
         });
       }
       return true;
     },
-    [intl, recipientIsContract],
+    [displayTxMessageForm, intl, recipientIsContract],
   );
+
+  // The validator only re-runs on input. Re-check a typed message when the
+  // field is hidden or shown again, so its error and form.isValid follow.
+  const displayTxMessageFormRef = useRef(displayTxMessageForm);
+  useEffect(() => {
+    if (displayTxMessageFormRef.current === displayTxMessageForm) return;
+    displayTxMessageFormRef.current = displayTxMessageForm;
+    if (!form.getValues('txMessage')) return;
+    void form.trigger('txMessage');
+  }, [displayTxMessageForm, form]);
 
   const txMessageDescription = useMemo(() => {
     if (recipientIsContract) return '';
-    if (!txMessage) return '';
+    if (!txMessage || isInvalidHexTxMessage) return '';
     return intl.formatMessage(
       { id: ETranslations.current_input_format__desc },
       {
@@ -2972,7 +3149,13 @@ function SendAmountInputContainer() {
           : 'UTF-8',
       },
     );
-  }, [intl, isHexTxMessage, recipientIsContract, txMessage]);
+  }, [
+    intl,
+    isHexTxMessage,
+    isInvalidHexTxMessage,
+    recipientIsContract,
+    txMessage,
+  ]);
 
   const txMessageViewActionLabel = useMemo(() => {
     if (!txMessage) return '';
@@ -3079,6 +3262,7 @@ function SendAmountInputContainer() {
         address: recipientAddress,
         enableAddressBook: true,
         enableAddressContract: true,
+        recipientOnlyBadges: Boolean(starknetPrivacyKind),
         enableVerifySendFundToSelf: true,
         enableWalletName: true,
         enableAllowListValidation,
@@ -3122,6 +3306,10 @@ function SendAmountInputContainer() {
       networkName: network?.name,
       page: 'amount',
       cexSupportedInfo: queryResult.cexSupportedInfo,
+      exchangeDisplayName: getCexDepositWarningFacts({
+        exchangeLabel: queryResult.cexSupportedInfo?.cexLabel,
+        addressBadges: queryResult.addressBadges,
+      }).exchangeName,
       hasAcknowledgedWarning: hasAcknowledgedCexDepositWarning,
     });
     if (!canProceed) {
@@ -3145,6 +3333,7 @@ function SendAmountInputContainer() {
     networkId,
     recipientAddress,
     recipientIsContract,
+    starknetPrivacyKind,
     tokenInfo?.symbol,
   ]);
 
@@ -3155,7 +3344,7 @@ function SendAmountInputContainer() {
         typeof valueDropPercent === 'number' &&
         valueDropPercent < privateSendValueDropWarningPercent
       ) {
-        return true;
+        return 'not-needed';
       }
       if (
         typeof valueDropPercent === 'number' &&
@@ -3180,12 +3369,12 @@ function SendAmountInputContainer() {
           });
         }
       }
-      return new Promise<boolean>((resolve) => {
+      return new Promise<'confirmed' | 'cancelled'>((resolve) => {
         let settled = false;
         const settle = (confirmed: boolean) => {
           if (settled) return;
           settled = true;
-          resolve(confirmed);
+          resolve(confirmed ? 'confirmed' : 'cancelled');
         };
         const dialog = Dialog.show({
           title: intl.formatMessage({
@@ -3216,6 +3405,55 @@ function SendAmountInputContainer() {
         setIsSubmitting(true);
         try {
           if (!account || !isSendPoolReady) return;
+
+          const isCurrent = () =>
+            mounted.current &&
+            currentSendIntent.current.accountId === currentAccountId &&
+            currentSendIntent.current.amount === amount;
+
+          if (starknetPrivacyKind) {
+            const decimals = tokenDetails?.info.decimals;
+            if (
+              !tokenDetails ||
+              network?.impl !== IMPL_STARKNET ||
+              decimals === undefined ||
+              currentAccountId !== accountId
+            )
+              return;
+            const rawAmount = isUseFiat ? linkedAmount.originalAmount : amount;
+            if (
+              getStarknetPrivacyAmountError({
+                amount: rawAmount,
+                balance: maxBalance,
+                decimals,
+              })
+            )
+              return;
+
+            const recipient =
+              starknetPrivacyKind === 'transfer'
+                ? (await validateRecipientBeforeSubmit())?.recipientAddress
+                : recipientAddress;
+            if (!recipient || !isCurrent()) return;
+
+            await signatureConfirm.navigationToTxConfirm({
+              transfersInfo: [
+                {
+                  from: account.address,
+                  to: recipient,
+                  tokenInfo: tokenDetails.info,
+                  amount: rawAmount,
+                  starknetPrivacyKind,
+                },
+              ],
+              sameModal: true,
+              isNavigationCurrent: isCurrent,
+              onSuccess,
+              onCancel,
+              onFail,
+            });
+            return;
+          }
 
           let realAmount = amount;
 
@@ -3285,28 +3523,40 @@ function SendAmountInputContainer() {
           const txMessageValue = form.getValues('txMessage');
           const shouldUseTxMessage =
             sendMode === ESendMode.PUBLIC && displayTxMessageForm;
-          if (
-            shouldUseTxMessage &&
-            submitRecipientIsContract &&
-            txMessageValue &&
-            !hexUtils.isHexString(txMessageValue)
-          ) {
-            const txMessageValidationResult = intl.formatMessage({
-              id: ETranslations.message_signing_message_invalid_hex,
-            });
-            if (txMessageValidationResult) {
-              throw new OneKeyLocalError({
-                key: ETranslations.message_signing_message_invalid_hex,
-                message: txMessageValidationResult,
-              });
-            }
-          }
           let hexData = '';
           if (shouldUseTxMessage) {
-            hexData = isHexTxMessage ? txMessageValue : txMessageLinkedString;
+            // Parse the submitted value against the recipient validated just
+            // now; the render-time result may be for an older recipient state.
+            const submitTxMessage = parseSendTxMessage({
+              message: txMessageValue,
+              isHexOnly: submitRecipientIsContract,
+            });
+            if (submitTxMessage.format === ESendTxMessageFormat.InvalidHex) {
+              throw new OneKeyLocalError({
+                key: ETranslations.message_signing_message_invalid_hex,
+                message: intl.formatMessage({
+                  id: ETranslations.message_signing_message_invalid_hex,
+                }),
+              });
+            }
+            hexData = submitTxMessage.hexData;
           }
 
           if (!isNFT && sendMode === ESendMode.PRIVATE) {
+            const isPrivateSendIntentCurrent = () =>
+              isCurrent() &&
+              reactNavigation.isFocused() &&
+              privateSendAllowedRegionCheckId !== undefined &&
+              privateSendAllowedRegionCheckIdRef.current ===
+                privateSendAllowedRegionCheckId &&
+              privateSendQuoteStateRef.current.requestKey ===
+                privateSendQuoteRequestKey &&
+              privateSendQuoteStateRef.current.selectedQuote ===
+                privateSendQuote;
+            const isPrivateSendActionCurrent = () =>
+              isPrivateSendIntentCurrent() &&
+              isPrivateSendRegionActionAllowed(privateSendAllowedRegionCheckId);
+            if (!isPrivateSendIntentCurrent()) return;
             if (
               !privateSendToken ||
               !isPrivateSendQuoteScopeMatched ||
@@ -3350,6 +3600,13 @@ function SendAmountInputContainer() {
             const privateSendFromAmount =
               privateSendQuote.fromAmount ?? realAmount;
             const privateSendToAmount = privateSendQuote.toAmount;
+
+            if (
+              (await checkPrivateSendRegionBeforeAction()) !== 'allowed' ||
+              !isPrivateSendActionCurrent()
+            ) {
+              return;
+            }
 
             const buildSwapRes =
               await backgroundApiProxy.serviceSwap.fetchBuildTx({
@@ -3470,10 +3727,23 @@ function SendAmountInputContainer() {
                   buildSwapRes.result.supportUrl ?? privateSendHelpCenterUrl,
               },
             };
-            const confirmedValueDrop = await confirmPrivateSendValueDrop(
+            const valueDropConfirmation = await confirmPrivateSendValueDrop(
               normalizedBuildSwapRes.result,
             );
-            if (!confirmedValueDrop) {
+            if (
+              valueDropConfirmation === 'cancelled' ||
+              !isPrivateSendIntentCurrent()
+            ) {
+              return;
+            }
+            const actionRegionCheck =
+              valueDropConfirmation === 'confirmed'
+                ? checkPrivateSendRegionBeforeAction()
+                : getPendingPrivateSendRegionCheck();
+            if (
+              (actionRegionCheck && (await actionRegionCheck) !== 'allowed') ||
+              !isPrivateSendActionCurrent()
+            ) {
               return;
             }
             const privateSendOrderSendAmount =
@@ -3636,6 +3906,7 @@ function SendAmountInputContainer() {
             await signatureConfirm.navigationToTxConfirm({
               transfersInfo,
               sameModal: true,
+              isNavigationCurrent: isPrivateSendActionCurrent,
               onSuccess: async (data: ISendTxOnSuccessData[]) => {
                 try {
                   await addPrivateSendHistoryItem(data);
@@ -3732,10 +4003,33 @@ function SendAmountInputContainer() {
               : tokenInfo?.address,
           });
 
+          const binanceDepositHooks = binanceDeposit
+            ? buildBinanceDepositSendHooks({
+                intl,
+                context: binanceDepositLatestMinAmount
+                  ? {
+                      ...binanceDeposit,
+                      minAmount: binanceDepositLatestMinAmount,
+                    }
+                  : binanceDeposit,
+                toAddress: submitRecipientAddress,
+                memo: recipientMemo,
+                tokenSymbol: tokenInfo?.symbol,
+                accountId: account.id,
+                amount: transferAmount,
+                senderAddress: account.address,
+                onMinimumChange: setBinanceDepositLatestMinAmount,
+                onSuccess,
+              })
+            : undefined;
+
           await signatureConfirm.navigationToTxConfirm({
             transfersInfo,
             sameModal: true,
-            onSuccess,
+            prerequisites: { isCurrent },
+            onSuccess: binanceDepositHooks?.onSuccess ?? onSuccess,
+            onBeforePreActions: binanceDepositHooks?.onBeforePreActions,
+            onBeforeSend: binanceDepositHooks?.onBeforeSend,
             onFail,
             onCancel,
             transferPayload: {
@@ -3775,7 +4069,6 @@ function SendAmountInputContainer() {
       selectedUtxoTotalAmount,
       displayTxMessageForm,
       form,
-      isHexTxMessage,
       isLightningNetwork,
       isMaxSend,
       isNFT,
@@ -3791,11 +4084,17 @@ function SendAmountInputContainer() {
       onCancel,
       onFail,
       onSuccess,
+      checkPrivateSendRegionBeforeAction,
+      getPendingPrivateSendRegionCheck,
       isPrivateSendQuoteScopeMatched,
+      isPrivateSendRegionActionAllowed,
+      privateSendAllowedRegionCheckId,
       privateSendAmount,
       privateSendQuote,
+      privateSendQuoteRequestKey,
       privateSendQuoteScopeKey,
       privateSendToken,
+      reactNavigation,
       recipientMemo,
       recipientMemoEncoding,
       recipientTextMemo,
@@ -3807,14 +4106,19 @@ function SendAmountInputContainer() {
       sendMode,
       signatureConfirm,
       tokenDetails,
-      tokenInfo?.address,
-      tokenInfo?.isNative,
-      txMessageLinkedString,
       validateRecipientBeforeSubmit,
+      accountId,
+      starknetPrivacyKind,
+      recipientAddress,
+      tokenInfo,
+      maxBalance,
+      mounted,
       wallet?.type,
       intl,
       rebaseMultiplier,
       convertDisplayAmountToRawAmount,
+      binanceDeposit,
+      binanceDepositLatestMinAmount,
       hasLocalWallet,
       networkId,
       dismissAmountInputKeyboardBeforeOverlayOpen,
@@ -3823,6 +4127,13 @@ function SendAmountInputContainer() {
 
   const isSubmitDisabled = useMemo(() => {
     if (isSubmitting || !isSendPoolReady) return true;
+    if (
+      starknetPrivacyKind &&
+      (currentAccountId !== accountId ||
+        isPrivateBalanceUnavailable ||
+        balanceAccountId !== currentAccountId)
+    )
+      return true;
     if (isWaitingForSync) return true;
     if (!form.formState.isValid) return true;
     if (!recipientAddress) return true;
@@ -3841,6 +4152,7 @@ function SendAmountInputContainer() {
       return true;
     }
     if (sendMode === ESendMode.PRIVATE) {
+      if (isPrivateSendRegionBlocked) return true;
       if (isPrivateSendQuoteRefreshing) return true;
       if (privateSendQuoteError) return true;
       if (isPrivateSendAmountBelowMin) return true;
@@ -3852,6 +4164,11 @@ function SendAmountInputContainer() {
   }, [
     isSubmitting,
     isSendPoolReady,
+    starknetPrivacyKind,
+    isPrivateBalanceUnavailable,
+    balanceAccountId,
+    currentAccountId,
+    accountId,
     isWaitingForSync,
     form.formState.isValid,
     recipientAddress,
@@ -3863,6 +4180,7 @@ function SendAmountInputContainer() {
     vaultSettings?.transferZeroNativeTokenEnabled,
     amount,
     sendMode,
+    isPrivateSendRegionBlocked,
     isPrivateSendQuoteRefreshing,
     privateSendQuoteError,
     isPrivateSendAmountBelowMin,
@@ -3878,26 +4196,52 @@ function SendAmountInputContainer() {
   // shortcut below. Keep a synchronous lock so the gesture builds the tx once.
   const confirmLockRef = useRef(false);
   const handleConfirm = useCallback(async () => {
-    if (confirmLockRef.current) return;
-    confirmLockRef.current = true;
     const shouldLockPrivateSend = sendMode === ESendMode.PRIVATE;
+    if (
+      confirmLockRef.current ||
+      (shouldLockPrivateSend && privateSendAllowedRegionCheckId === undefined)
+    ) {
+      return;
+    }
+    const privateSendSubmit = shouldLockPrivateSend
+      ? onSubmitRef.current
+      : undefined;
+    confirmLockRef.current = true;
     if (shouldLockPrivateSend) {
       setIsSubmitting(true);
     }
     try {
       const isValid = await form.trigger();
-      if (!isValid) {
-        if (shouldLockPrivateSend) {
-          setIsSubmitting(false);
-        }
+      if (
+        !isValid ||
+        (shouldLockPrivateSend &&
+          (!mounted.current ||
+            privateSendQuoteStateRef.current.requestKey !==
+              privateSendQuoteRequestKey ||
+            privateSendAllowedRegionCheckIdRef.current !==
+              privateSendAllowedRegionCheckId))
+      ) {
         return;
       }
 
-      await onSubmitRef.current?.();
+      if (shouldLockPrivateSend) {
+        await privateSendSubmit?.();
+      } else {
+        await onSubmitRef.current?.();
+      }
     } finally {
+      if (shouldLockPrivateSend && mounted.current) {
+        setIsSubmitting(false);
+      }
       confirmLockRef.current = false;
     }
-  }, [form, sendMode]);
+  }, [
+    form,
+    mounted,
+    privateSendAllowedRegionCheckId,
+    privateSendQuoteRequestKey,
+    sendMode,
+  ]);
 
   // Keyboard shortcuts for desktop (when input is not focused)
   // M = Max, Enter = confirm
@@ -4394,10 +4738,10 @@ function SendAmountInputContainer() {
     };
     if (autoSwitchInfo) {
       return (
-        <Alert
+        <Notice
           type="info"
           icon="SwitchHorOutline"
-          closable
+          announce
           onClose={dismissAutoSwitchInfo}
           title={intl.formatMessage({
             id: ETranslations.send_address_format_auto_switched__msg,
@@ -4422,9 +4766,9 @@ function SendAmountInputContainer() {
       !isAddressTypeHidden
     ) {
       return (
-        <Alert
-          type="warning"
-          icon="ErrorOutline"
+        <Notice
+          type="critical"
+          announce
           title={intl.formatMessage({
             id: ETranslations.send_insufficient_balance_all_formats__msg,
           })}
@@ -4696,7 +5040,8 @@ function SendAmountInputContainer() {
     if (
       (isLoadingAssets && !tokenDetails && !nftDetails) ||
       balanceAccountId !== currentAccountId ||
-      !isSendPoolReady
+      !isSendPoolReady ||
+      (isPrivateBalanceUnavailable && isPrivateBalanceLoading)
     ) {
       return (
         <>
@@ -4770,7 +5115,7 @@ function SendAmountInputContainer() {
               color="$text"
               formatter="balance"
             >
-              {maxBalance}
+              {isPrivateBalanceUnavailable ? '--' : maxBalance}
             </NumberSizeableText>
             {tokenSymbol ? (
               <SizableText
@@ -4788,40 +5133,42 @@ function SendAmountInputContainer() {
         </YStack>
 
         {/* Max button */}
-        <Button
-          testID={SendTestIDs.maxButton}
-          variant="secondary"
-          size="small"
-          ml="$2"
-          disabled={
-            isPrivateSendNativeToken
-              ? privateSendMaxInputAmount === undefined
-              : null
-          }
-          loading={
-            isPrivateSendNativeToken
-              ? isPrivateSendNativeTokenConfigLoading ||
-                !isPrivateSendNativeTokenConfigReady
-              : null
-          }
-          onPress={() => {
-            let maxInputAmount: string | undefined = isUseFiat
-              ? maxBalanceFiat
-              : maxBalance;
-            if (isPrivateSendNativeToken) {
-              maxInputAmount = privateSendMaxInputAmount;
+        {isStarknetNativeDeposit ? null : (
+          <Button
+            testID={SendTestIDs.maxButton}
+            variant="secondary"
+            size="small"
+            ml="$2"
+            disabled={
+              !canUseMax ||
+              (isPrivateSendNativeToken &&
+                privateSendMaxInputAmount === undefined)
             }
-            if (maxInputAmount === undefined) {
-              return;
+            loading={
+              isPrivateSendNativeToken
+                ? isPrivateSendNativeTokenConfigLoading ||
+                  !isPrivateSendNativeTokenConfigReady
+                : null
             }
-            form.setValue('amount', maxInputAmount, {
-              shouldValidate: true,
-            });
-            setIsMaxSend(true);
-          }}
-        >
-          {intl.formatMessage({ id: ETranslations.send_max })}
-        </Button>
+            onPress={() => {
+              let maxInputAmount: string | undefined = isUseFiat
+                ? maxBalanceFiat
+                : maxBalance;
+              if (isPrivateSendNativeToken) {
+                maxInputAmount = privateSendMaxInputAmount;
+              }
+              if (maxInputAmount === undefined) {
+                return;
+              }
+              form.setValue('amount', maxInputAmount, {
+                shouldValidate: true,
+              });
+              setIsMaxSend(!starknetPrivacyKind);
+            }}
+          >
+            {intl.formatMessage({ id: ETranslations.send_max })}
+          </Button>
+        )}
       </>
     );
   }, [
@@ -4832,6 +5179,11 @@ function SendAmountInputContainer() {
     intl,
     isLoadingAssets,
     isSendPoolReady,
+    isPrivateBalanceUnavailable,
+    isPrivateBalanceLoading,
+    isStarknetNativeDeposit,
+    starknetPrivacyKind,
+    canUseMax,
     isPrivateSendNativeToken,
     isPrivateSendNativeTokenConfigLoading,
     isPrivateSendNativeTokenConfigReady,
@@ -5229,12 +5581,16 @@ function SendAmountInputContainer() {
       return null;
     }
     return (
-      <XStack
+      <YStack
         width="100%"
-        justifyContent="center"
+        alignItems="center"
+        gap={PRIVATE_SEND_FOOTER_HELP_GAP_TOKEN}
         $gtMd={{
+          // Share the footer row with the action buttons without pushing them out.
           width: 'auto',
-          justifyContent: 'flex-start',
+          flex: 1,
+          minWidth: 0,
+          alignItems: 'flex-start',
         }}
         onLayout={
           isMobilePrivateSendLayout
@@ -5242,22 +5598,49 @@ function SendAmountInputContainer() {
             : undefined
         }
       >
+        <SizableText
+          testID="private-send-third-party-notice"
+          size="$bodySm"
+          color="$textSubdued"
+          textAlign="center"
+          $gtMd={{ textAlign: 'left' }}
+        >
+          {intl.formatMessage({
+            id: ETranslations.private_send_third_party_notice__desc,
+          })}
+        </SizableText>
         <DashText
           testID="private-send-how-it-works"
-          size="$bodyMd"
+          size="$bodySm"
           color="$textSubdued"
           dashColor="$textSubdued"
           dashThickness={0.5}
           cursor="pointer"
+          role="button"
           hoverStyle={{ color: '$text' }}
           pressStyle={{ opacity: 0.7 }}
+          focusVisibleStyle={{
+            outlineColor: '$focusRing',
+            outlineWidth: 2,
+            outlineStyle: 'solid',
+            outlineOffset: 2,
+          }}
           onPress={() => {
             void openPrivateSendGuide();
           }}
+          {...(!platformEnv.isNative && {
+            tabIndex: 0,
+            onKeyDown: (event: ReactKeyboardEvent<HTMLSpanElement>) => {
+              if (event.key !== 'Enter' && event.key !== ' ') return;
+              event.preventDefault();
+              event.stopPropagation();
+              void openPrivateSendGuide();
+            },
+          })}
         >
           {intl.formatMessage({ id: ETranslations.private_send_how_it_works })}
         </DashText>
-      </XStack>
+      </YStack>
     );
   }, [
     handlePrivateSendFooterHelpLayout,
@@ -5455,6 +5838,14 @@ function SendAmountInputContainer() {
         {media.gtMd ? null : renderPrivateSendFooterHelp}
       </Stack>
     );
+  } else if (balanceRetryLabel) {
+    renderFooterActions = (
+      <Page.FooterActions
+        onConfirm={privateBalance?.reload}
+        onConfirmText={balanceRetryLabel}
+        confirmButtonProps={{ loading: isPrivateBalanceLoading }}
+      />
+    );
   } else if (isInsufficientActionAvailable) {
     renderFooterActions = (
       <Page.FooterActions
@@ -5482,7 +5873,6 @@ function SendAmountInputContainer() {
   const renderAmountFormContent = (
     <Form form={form}>
       {isNFT ? renderNFTAmountInput : renderAmountInput}
-
       {isLightningNetwork && lnUnit ? (
         <XStack justifyContent="center" mt="$2">
           <LightningUnitSwitch
@@ -5718,6 +6108,16 @@ function SendAmountInputContainer() {
 
       {renderPrivateSendModeBand()}
 
+      {privateSendRegionStatus === 'restricted' ? (
+        <Stack px="$5" py="$2">
+          <PrivacyRegionNotice
+            feature="send"
+            isChecking={privateSendRegion.isChecking}
+            onRedetect={privateSendRegion.redetect}
+          />
+        </Stack>
+      ) : null}
+
       {renderPageBody}
 
       {useDirectFooter ? null : <Page.Footer>{footerContent}</Page.Footer>}
@@ -5725,13 +6125,38 @@ function SendAmountInputContainer() {
   );
 }
 
-const SendAmountInputContainerWithProvider = memo(() => (
-  <SendConfirmProviderMirror>
-    <HomeTokenListProviderMirror>
-      <SendAmountInputContainer />
-    </HomeTokenListProviderMirror>
-  </SendConfirmProviderMirror>
-));
+function StarknetPrivateAmountInput({ params }: { params: ISendAmountParams }) {
+  const balance = useStarknetPrivateBalances({
+    networkId: params.networkId,
+    accountId: params.accountId,
+    tokenAddress: params.token?.address,
+    enabled: Boolean(params.token),
+    requireFresh: true,
+  });
+  return <SendAmountInputContainer params={params} privateBalance={balance} />;
+}
+
+const SendAmountInputContainerWithProvider = memo(() => {
+  const { params } =
+    useRoute<
+      RouteProp<
+        IModalSignatureConfirmParamList,
+        EModalSignatureConfirmRoutes.TxAmountInput
+      >
+    >();
+  const kind = params.starknetPrivacyKind;
+  return (
+    <SendConfirmProviderMirror>
+      <HomeTokenListProviderMirror>
+        {kind === 'transfer' || kind === 'withdraw' ? (
+          <StarknetPrivateAmountInput params={params} />
+        ) : (
+          <SendAmountInputContainer params={params} />
+        )}
+      </HomeTokenListProviderMirror>
+    </SendConfirmProviderMirror>
+  );
+});
 SendAmountInputContainerWithProvider.displayName =
   'SendAmountInputContainerWithProvider';
 

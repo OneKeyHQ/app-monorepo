@@ -15,6 +15,7 @@ import type { SimpleDbEntityAppCleanup } from '../entity/SimpleDbEntityAppCleanu
 import type { SimpleDbEntityApproval } from '../entity/SimpleDbEntityApproval';
 import type { SimpleDbEntityAppStatus } from '../entity/SimpleDbEntityAppStatus';
 import type { SimpleDbEntityBabylonSync } from '../entity/SimpleDbEntityBabylonSync';
+import type { SimpleDbEntityBinanceDeposit } from '../entity/SimpleDbEntityBinanceDeposit';
 import type { SimpleDbEntityBotWallet } from '../entity/SimpleDbEntityBotWallet';
 import type { SimpleDbEntityBroadcastRecords } from '../entity/SimpleDbEntityBroadcastRecords';
 import type { SimpleDbEntityBrowserBookmarks } from '../entity/SimpleDbEntityBrowserBookmarks';
@@ -27,11 +28,13 @@ import type { SimpleDbEntityBTCFreshAddressMeta } from '../entity/SimpleDbEntity
 import type { SimpleDbEntityChainResource } from '../entity/SimpleDbEntityChainResource';
 import type { SimpleDbEntityChangeHistory } from '../entity/SimpleDbEntityChangeHistory';
 import type { SimpleDbEntityCloudBackupPasswordCache } from '../entity/SimpleDbEntityCloudBackupPasswordCache';
+import type { SimpleDbEntityCloudSyncAccountIssues } from '../entity/SimpleDbEntityCloudSyncAccountIssues';
 import type { SimpleDbEntityCustomNetwork } from '../entity/SimpleDbEntityCustomNetwork';
 import type { SimpleDbEntityCustomRpc } from '../entity/SimpleDbEntityCustomRPC';
 import type { SimpleDbEntityDappConnection } from '../entity/SimpleDbEntityDappConnection';
 import type { SimpleDbEntityDefaultWalletSettings } from '../entity/SimpleDbEntityDefaultWalletSettings';
 import type { SimpleDbEntityDeFi } from '../entity/SimpleDbEntityDeFi';
+import type { SimpleDbEntityDeviceWarranty } from '../entity/SimpleDbEntityDeviceWarranty';
 import type { SimpleDbEntityEarn } from '../entity/SimpleDbEntityEarn';
 import type { SimpleDbEntityEarnExtra } from '../entity/SimpleDbEntityEarnExtra';
 import type { SimpleDbEntityEarnOrders } from '../entity/SimpleDbEntityEarnOrders';
@@ -71,6 +74,7 @@ import type { SimpleDbEntityRiskTokenManagement } from '../entity/SimpleDbEntity
 import type { SimpleDbEntityRiskyTokens } from '../entity/SimpleDbEntityRiskyTokens';
 import type { SimpleDbEntityRookieGuide } from '../entity/SimpleDbEntityRookieGuide';
 import type { SimpleDbEntityServerNetwork } from '../entity/SimpleDbEntityServerNetwork';
+import type { SimpleDbEntityStarknetPrivacy } from '../entity/SimpleDbEntityStarknetPrivacy';
 import type { SimpleDbEntitySwapConfigs } from '../entity/SimpleDbEntitySwapConfigs';
 import type { SimpleDbEntitySwapHistory } from '../entity/SimpleDbEntitySwapHistory';
 import type { SimpleDbEntitySwapNetworksSort } from '../entity/SimpleDbEntitySwapNetworksSort';
@@ -100,6 +104,10 @@ export class SimpleDbProxy
   }
 
   prime = this._createProxyService('prime') as SimpleDbEntityPrime;
+
+  cloudSyncAccountIssues = this._createProxyService(
+    'cloudSyncAccountIssues',
+  ) as SimpleDbEntityCloudSyncAccountIssues;
 
   cloudBackupPasswordCache = this._createProxyService(
     'cloudBackupPasswordCache',
@@ -207,6 +215,10 @@ export class SimpleDbProxy
     'privacyChainZcashSent',
   ) as SimpleDbEntityPrivacyChainZcashSent;
 
+  starknetPrivacy = this._createProxyService(
+    'starknetPrivacy',
+  ) as SimpleDbEntityStarknetPrivacy;
+
   feeInfo = this._createProxyService('feeInfo') as SimpleDbEntityFeeInfo;
 
   broadcastRecords = this._createProxyService(
@@ -299,6 +311,10 @@ export class SimpleDbProxy
     'firmwareArtifactCache',
   ) as SimpleDbEntityFirmwareArtifactCache;
 
+  deviceWarranty = this._createProxyService(
+    'deviceWarranty',
+  ) as SimpleDbEntityDeviceWarranty;
+
   appStatus = this._createProxyService('appStatus') as SimpleDbEntityAppStatus;
 
   allNetworks = this._createProxyService(
@@ -388,4 +404,8 @@ export class SimpleDbProxy
   walletConnectPay = this._createProxyService(
     'walletConnectPay',
   ) as SimpleDbEntityWalletConnectPay;
+
+  binanceDeposit = this._createProxyService(
+    'binanceDeposit',
+  ) as SimpleDbEntityBinanceDeposit;
 }

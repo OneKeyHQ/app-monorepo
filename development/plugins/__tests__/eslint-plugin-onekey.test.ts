@@ -268,3 +268,379 @@ describe('onekey/no-non-worklet-call-in-worklet', () => {
     },
   );
 });
+
+describe('onekey/no-new-simple-db-entity', () => {
+  tester.run(
+    'no-new-simple-db-entity',
+    plugin.rules['no-new-simple-db-entity'],
+    {
+      valid: [
+        // Frozen legacy entity is still allowed until migrated out.
+        {
+          code: `
+            export class SimpleDbEntityPerp extends SimpleDbEntityBase {
+              entityName = 'perp';
+            }
+          `,
+        },
+        // Non-SimpleDbEntityBase classes are unaffected.
+        {
+          code: `
+            export class SomeOtherClass extends OtherBase {
+              entityName = 'brandNew';
+            }
+          `,
+        },
+      ],
+      invalid: [
+        {
+          code: `
+            export class SimpleDbEntityNewFeature extends SimpleDbEntityBase {
+              entityName = 'brandNewEntity';
+            }
+          `,
+          errors: [
+            {
+              message:
+                /onekey-app-storage-v1.*frozen.*brandNewEntity.*SQLite\/DB/s,
+            },
+          ],
+        },
+        {
+          code: `
+            export class SimpleDbEntityDynamic extends SimpleDbEntityBase {
+              entityName = dynamicName;
+            }
+          `,
+          errors: [
+            {
+              message: /onekey-app-storage-v1.*frozen.*<dynamic>/,
+            },
+          ],
+        },
+        {
+          code: `
+            export class SimpleDbEntityMissingName extends SimpleDbEntityBase {}
+          `,
+          errors: [
+            {
+              message: /onekey-app-storage-v1.*frozen.*<dynamic>/,
+            },
+          ],
+        },
+      ],
+    },
+  );
+});
+
+describe('onekey/no-new-persisted-jotai-atom', () => {
+  tester.run(
+    'no-new-persisted-jotai-atom',
+    plugin.rules['no-new-persisted-jotai-atom'],
+    {
+      valid: [
+        // Frozen legacy persisted atom is still allowed until migrated out.
+        {
+          code: `
+            export const atom = globalAtom({
+              persist: true,
+              name: EAtomNames.settingsPersistAtom,
+              initialValue: {},
+            });
+          `,
+        },
+        // Non-persisted global atoms are always allowed.
+        {
+          code: `
+            export const atom = globalAtom({
+              name: EAtomNames.brandNewEphemeralAtom,
+              initialValue: {},
+            });
+          `,
+        },
+        {
+          code: `
+            export const atom = globalAtom({
+              persist: false,
+              name: EAtomNames.brandNewEphemeralAtom,
+              initialValue: {},
+            });
+          `,
+        },
+      ],
+      invalid: [
+        {
+          code: `
+            export const atom = globalAtom({
+              persist: true,
+              name: EAtomNames.brandNewPersistAtom,
+              initialValue: {},
+            });
+          `,
+          errors: [
+            {
+              message:
+                /onekey-jotai-states.*frozen.*brandNewPersistAtom.*SQLite\/DB/s,
+            },
+          ],
+        },
+        {
+          code: `
+            export const atom = globalAtom({
+              persist: true,
+              name: 'brandNewStringAtom',
+              initialValue: {},
+            });
+          `,
+          errors: [
+            {
+              message: /onekey-jotai-states.*frozen.*brandNewStringAtom/,
+            },
+          ],
+        },
+        {
+          code: `
+            export const atom = globalAtom({
+              persist: shouldPersist,
+              name: EAtomNames.brandNewDynamicAtom,
+              initialValue: {},
+            });
+          `,
+          errors: [
+            {
+              message: /onekey-jotai-states.*frozen.*brandNewDynamicAtom/,
+            },
+          ],
+        },
+      ],
+    },
+  );
+});
+
+const jsxTester = new RuleTester({
+  parserOptions: {
+    ecmaVersion: 2022,
+    sourceType: 'module',
+    ecmaFeatures: { jsx: true },
+  },
+});
+
+describe('onekey/no-unsafe-android-fabric-flattening', () => {
+  jsxTester.run(
+    'no-unsafe-android-fabric-flattening',
+    plugin.rules['no-unsafe-android-fabric-flattening'],
+    {
+      valid: [
+        // Stabilized with Android collapsable guard (PR #14850 fix pattern).
+        {
+          filename: 'DustSweepFilters.tsx',
+          code: `
+            <XStack
+              collapsable={platformEnv.isNativeAndroid ? false : undefined}
+              collapsableChildren={platformEnv.isNativeAndroid ? false : undefined}
+              cursor={selecting ? undefined : 'not-allowed'}
+              pointerEvents={selecting ? 'auto' : 'none'}
+            />
+          `,
+        },
+        // Stabilized with unconditional collapsable={false}.
+        {
+          filename: 'Panel.tsx',
+          code: `<View collapsable={false} pointerEvents={enabled ? 'auto' : 'none'} />`,
+        },
+        // Static platform-gated expression never changes at runtime.
+        {
+          filename: 'AppStateLock.tsx',
+          code: `<Stack pointerEvents={platformEnv.isNative ? undefined : 'auto'} />`,
+        },
+        // Dynamic cursor gated off on Android native stays undefined on Android.
+        {
+          filename: 'WebCursorRow.tsx',
+          code: `<XStack cursor={platformEnv.isNative ? undefined : (disabled ? 'not-allowed' : undefined)} />`,
+        },
+        {
+          filename: 'WebCursorRow2.tsx',
+          code: `<XStack cursor={!platformEnv.isNative && disabled ? 'not-allowed' : undefined} />`,
+        },
+        // Both branches keep formsStackingContext=true (non-auto cursors).
+        {
+          filename: 'ButtonRow.tsx',
+          code: `<XStack cursor={disabled ? 'not-allowed' : 'pointer'} />`,
+        },
+        // Both branches keep formsStackingContext=false.
+        {
+          filename: 'Overlay.tsx',
+          code: `<YStack pointerEvents={passthrough ? 'box-none' : 'auto'} />`,
+        },
+        // Permanent stacking context via Android-native RN props.
+        {
+          filename: 'Card.tsx',
+          code: `<Stack overflow="hidden" pointerEvents={enabled ? 'auto' : 'none'} />`,
+        },
+        ...[
+          'overflow={"scroll"}',
+          'cursor="default"',
+          'position="absolute" zIndex={0}',
+          'zIndex={0}',
+          'collapsable={!platformEnv.isNativeAndroid}',
+          'collapsable={platformEnv.isNativeAndroid && false}',
+          'accessible={true}',
+          'nativeID={"panel"}',
+          'id="panel"',
+          'nativeID="panel" id={undefined}',
+        ].map((props) => ({
+          code: `<Stack ${props} pointerEvents={open ? 'auto' : 'none'} />`,
+        })),
+        ...[
+          `<View {...forwardedProps} collapsable={false} pointerEvents={open ? 'auto' : 'none'} />`,
+          `<View pointerEvents={open ? 'auto' : 'none'} {...{ pointerEvents: 'none' }} />`,
+          `<View collapsable={false} {...(open ? { top: 0 } : { left: 0 })} pointerEvents={open ? 'auto' : 'none'} />`,
+          `<View {...{ pointerEvents: open ? 'auto' : 'none', ...{ collapsable: false } }} />`,
+          `<View {...forwardedProps} />`,
+          `<View cursor={open ? 'context-menu' : 'default'} />`,
+          `<View cursor={open ? 'all-scroll-invalid' : 'auto'} />`,
+          `<View cursor={!platformEnv.isNativeAndroid && open ? 'pointer' : undefined} />`,
+          `const desktop = wide && !platformEnv.isNative;
+            <Stack cursor={desktop && open ? 'pointer' : undefined} />`,
+          `<Stack position="relative" zIndex={0} style={{ opacity: 1 }} pointerEvents={open ? 'auto' : 'none'} />`,
+          `<View {...(open ? { pointerEvents: 'auto' } : { pointerEvents: 'box-none' })} />`,
+          `<View {...(open ? { collapsable: false } : { collapsable: false })} pointerEvents={open ? 'auto' : 'none'} />`,
+          `<View {...(open && { pointerEvents: 'none' })} pointerEvents="auto" />`,
+          `const hover = { backgroundColor: 'red' }; <Stack cursor="default" hoverStyle={open ? hover : undefined} pointerEvents={open ? 'auto' : 'none'} />`,
+        ].map((code) => ({ code })),
+        {
+          filename:
+            'TradingView/TradingViewNative/web/TradingViewNativeNavigationControls.tsx',
+          code: `<XStack pointerEvents={open ? 'box-none' : 'none'} />`,
+        },
+        {
+          filename:
+            'TradingView/TradingViewNative/web/TradingViewNativePriceScaleControls.tsx',
+          code: `<XStack pointerEvents={open ? 'auto' : 'none'} />`,
+        },
+        {
+          filename: 'MarketBanner/MarketBannerDesktopScroller.tsx',
+          code: `<Stack pointerEvents={open ? 'auto' : 'none'} />`,
+        },
+        {
+          filename:
+            'TabPageHeader/components/WebAccountPanel/atoms/WebAccountPanelListItem.tsx',
+          code: `<XStack cursor={open ? 'pointer' : undefined} />`,
+        },
+        // Web/Desktop/Extension/test/stories files are skipped.
+        {
+          filename: 'DesktopToolbar.desktop.tsx',
+          code: `<XStack cursor={selecting ? undefined : 'not-allowed'} pointerEvents={selecting ? 'auto' : 'none'} />`,
+        },
+        {
+          filename: 'WebPanel.web.tsx',
+          code: `<Stack pointerEvents={ready ? 'auto' : 'none'} />`,
+        },
+      ],
+      invalid: [
+        // Exact PR #14850 DustSweepFilters regression.
+        {
+          filename: 'DustSweepFilters.tsx',
+          code: `
+            <XStack
+              cursor={selecting ? undefined : 'not-allowed'}
+              pointerEvents={selecting ? 'auto' : 'none'}
+            />
+          `,
+          errors: [
+            { message: /Dynamic `cursor` on <XStack>/ },
+            { message: /Dynamic `pointerEvents` on <XStack>/ },
+          ],
+        },
+        // Exact PR #14850 DustSweepSelection regression.
+        {
+          filename: 'DustSweepSelection.tsx',
+          code: `<Stack pointerEvents={selecting ? 'auto' : 'none'} />`,
+          errors: [{ message: /Dynamic `pointerEvents` on <Stack>/ }],
+        },
+        // collapsable={true} does not prevent flattening.
+        {
+          filename: 'BadGuard.tsx',
+          code: `<View collapsable={true} pointerEvents={visible ? 'auto' : 'none'} />`,
+          errors: [{ message: /Dynamic `pointerEvents` on <View>/ }],
+        },
+        ...[
+          'collapsable',
+          'collapsable={undefined}',
+          'collapsable={"false"}',
+          'collapsable={disableFlattening}',
+          'collapsable={platformEnv.isNativeIOS ? false : undefined}',
+          'collapsable={platformEnv.isNative && condition ? false : undefined}',
+          'collapsable={platformEnv[isNativeAndroid] ? false : undefined}',
+          'collapsable={false} collapsable={true}',
+          'collapsable={false} {...unknown}',
+          'collapsable={false} {...{ collapsable: undefined }}',
+          'nativeID="panel" id=""',
+          'id="" nativeID="panel"',
+          'nativeID="panel" id={unstable}',
+          'overflow="hidden" {...{ overflow: "visible" }}',
+          'overflow="visible"',
+          'cursor="auto"',
+          'cursor="unsupported-cursor"',
+          'position="static" zIndex={0}',
+          'position="absolute" zIndex="0"',
+          'position="absolute" zIndex={0} style={{ position: "static" }}',
+          'overflow="hidden" $gtMd={{ overflow: "visible" }}',
+          'overflow="hidden" ov="visible"',
+          'zIndex={0} pos="static"',
+          'zIndex={0} style={{ pos: "static" }}',
+          'cursor="default" cur="auto"',
+        ].map((props) => ({
+          code: `<Stack ${props} pointerEvents={open ? 'auto' : 'none'} />`,
+          errors: [{ message: /Dynamic `pointerEvents` on <Stack>/ }],
+        })),
+        ...[
+          `<View overflow="hidden" pointerEvents={open ? 'auto' : 'none'} />`,
+          `<View pointerEvents="none" {...{ pointerEvents: open ? 'auto' : 'none' }} />`,
+          `<View {...(open && { pointerEvents: 'none' })} />`,
+          `<View {...(open ? { pointerEvents: 'none' } : { pointerEvents: 'auto' })} />`,
+          `<View collapsable={false} {...(open && { collapsable: true })} pointerEvents={open ? 'auto' : 'none'} />`,
+          `<View {...{ pointerEvents: open ? 'auto' : 'none' }} {...unknown} />`,
+          `<View {...{ collapsable: false, ...unknown, pointerEvents: open ? 'auto' : 'none' }} />`,
+          `const props = { collapsable: false };
+            props.collapsable = true;
+            <View {...props} pointerEvents={open ? 'auto' : 'none'} />`,
+          `const props = { pointerEvents: open ? 'auto' : 'none' };
+            const pointerEvents = props.pointerEvents;
+            <View {...props} />;`,
+          `const base = { pointerEvents: open ? 'auto' : 'none' };
+            const props = { ...base };
+            function nested(base) { return <View {...props} />; }`,
+        ].map((code) => ({
+          code,
+          errors: [{ message: /Dynamic `pointerEvents` on <View>/ }],
+        })),
+        ...[
+          `<XStack onPress={() => {}} cursor={active ? undefined : 'pointer'} />`,
+          `<XStack cursor={active ? 'unknown-cursor' : 'pointer'} />`,
+          `<XStack cursor="pointer" {...{ cursor: active ? 'auto' : 'pointer' }} />`,
+        ].map((code) => ({
+          code,
+          errors: [{ message: /Dynamic `cursor` on <XStack>/ }],
+        })),
+        {
+          filename:
+            'TradingView/TradingViewNative/native/TradingViewNativeNavigationControls.tsx',
+          code: `<XStack pointerEvents={open ? 'box-none' : 'none'} />`,
+          errors: [{ message: /Dynamic `pointerEvents` on <XStack>/ }],
+        },
+        {
+          filename: 'Feature/web/Shared.tsx',
+          code: `<View pointerEvents={open ? 'box-none' : 'none'} />`,
+          errors: [{ message: /Dynamic `pointerEvents` on <View>/ }],
+        },
+        // Animated.View is also a Fabric container.
+        {
+          filename: 'AnimatedPanel.tsx',
+          code: `<Animated.View pointerEvents={open ? 'auto' : 'none'} />`,
+          errors: [{ message: /Dynamic `pointerEvents` on <Animated\.View>/ }],
+        },
+      ],
+    },
+  );
+});

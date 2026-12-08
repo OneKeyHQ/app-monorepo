@@ -4,12 +4,12 @@ import { useIntl } from 'react-intl';
 
 import type { IDialogInstance } from '@onekeyhq/components';
 import {
-  Alert,
   Badge,
   Button,
   Dialog,
   Icon,
   IconButton,
+  Notice,
   Page,
   SizableText,
   Stack,
@@ -141,9 +141,12 @@ function DeviceItem({ userInfo }: IDeviceItemProps) {
 }
 
 export function WaitingTransferCompleteAlert() {
+  const intl = useIntl();
   return (
-    <Alert
-      title="Waiting for the transfer to complete..."
+    <Notice
+      title={intl.formatMessage({
+        id: ETranslations.transfer_transfer_loading,
+      })}
       type="info"
       icon="LoaderOutline"
     />
@@ -459,11 +462,8 @@ export function PrimeTransferDirection({
             preparationTaskId,
             walletIds: botWalletId ? [botWalletId] : undefined,
           });
-        // Some credentials could not be read because the local secure storage
-        // layer was transiently unavailable; they were skipped. Confirm before
-        // sending the rest. Fixed English copy by design (rare edge case).
         const unavailableCredentials = transferData?.unavailableCredentials;
-        if (unavailableCredentials?.length) {
+        if (!platformEnv.isDesktop && unavailableCredentials?.length) {
           // Cap the listed names: a transient secure-storage failure is
           // usually global, so this list can be long (potentially every
           // wallet). Show a few names + "and N more".

@@ -5,6 +5,7 @@
 const { spawn, spawnSync } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
+const http = require('http');
 const net = require('net');
 const os = require('os');
 const path = require('path');
@@ -171,10 +172,28 @@ function getNativeRuntimeBundleUrl({
   return url;
 }
 
+// Direct loopback HTTP GET that never routes through HTTP_PROXY/HTTPS_PROXY
+// even when NODE_USE_ENV_PROXY=1 is enabled without NO_PROXY=127.0.0.1.
+// Explicitly disable http.globalAgent because Node 24 configures globalAgent
+// from proxy env vars when NODE_USE_ENV_PROXY=1.
+function fetchLoopback(url, { signal } = {}) {
+  return new Promise((resolve, reject) => {
+    const req = http.get(url, { agent: false, signal }, (res) => {
+      const status = res.statusCode ?? 0;
+      resolve({
+        ok: status >= 200 && status < 300,
+        status,
+        body: res,
+      });
+    });
+    req.once('error', reject);
+  });
+}
+
 async function prewarmNativeRuntimeBundles({
   backgroundHMR,
   embedded,
-  fetchImpl = globalThis.fetch,
+  fetchImpl = fetchLoopback,
   fingerprint,
   metroPort,
   platform,
@@ -569,6 +588,7 @@ function parseArgs(argv = process.argv.slice(2)) {
       ![
         'artifact',
         'device',
+        'expected-exact-tag',
         'metro-port',
         'metro-url',
         'output',
@@ -591,6 +611,7 @@ function parseArgs(argv = process.argv.slice(2)) {
     command,
     artifact: values.artifact,
     device: values.device,
+    expectedExactTag: values['expected-exact-tag'],
     metroPort: values['metro-port'],
     // Validate before any shell or vendor work starts.
     metroUrl:
@@ -665,6 +686,7 @@ function getShellArtifactTag({ platform, shellArtifactKey }) {
 
 async function writeArtifactManifest({
   artifact,
+  expectedExactTag,
   expectedWebEmbedInputKey,
   output,
   platform,
@@ -700,10 +722,15 @@ async function writeArtifactManifest({
       '[nativeDevShell] Web-embed receipt does not match this checkout.',
     );
   }
-  const compatibility = getShellCompatibility({
-    platform: targetPlatform,
-    webEmbedInputKey: receipt.inputKey,
-  });
+  const compatibility = getShellCompatibility({ platform: targetPlatform });
+  if (
+    expectedExactTag !== undefined &&
+    compatibility.exactTag !== expectedExactTag
+  ) {
+    throw new Error(
+      `[nativeDevShell] Native shell inputs changed during the build. Expected ${expectedExactTag}, got ${compatibility.exactTag}.`,
+    );
+  }
   const stat = fs.statSync(artifactPath);
   if (!stat.isFile()) {
     throw new Error('[nativeDevShell] Artifact must be a regular file.');
@@ -827,9 +854,10 @@ async function waitForMetro(metroPort, child, getSpawnError) {
       );
     }
     try {
-      const response = await fetch(statusUrl, {
+      const response = await fetchLoopback(statusUrl, {
         signal: AbortSignal.timeout(1000),
       });
+      response.body?.resume();
       if (response.ok) return;
     } catch {
       // Metro may still be starting.
@@ -2691,6 +2719,18 @@ async function buildLocalShell({ platform }) {
   }
 }
 
+function hasPrivateBrandFontManifest(repoRoot = REPO_ROOT) {
+  const manifestPath = path.join(
+    repoRoot,
+    'packages/components/src/hocs/Provider/fonts/brand/manifest.ts',
+  );
+  try {
+    return /source:\s*'private'/u.test(fs.readFileSync(manifestPath, 'utf8'));
+  } catch {
+    return false;
+  }
+}
+
 async function resolveAndInstallShell(
   { deviceId, platform, report, shell },
   {
@@ -2746,6 +2786,11 @@ async function resolveAndInstallShell(
       releaseCacheLease = restored.releaseCacheLease;
       report.shell.source = restored.source;
       report.shell.ociDigest = restored.ociDigest;
+      if (restored.source === 'remote' && hasPrivateBrandFontManifest()) {
+        console.log(
+          '[nativeDevShell] Using the public fallback-font shell with a private-font worktree; pass --shell local to preview licensed brand fonts.',
+        );
+      }
       if (restored.compatibilityFallback) {
         const reason =
           restored.fallbackReason ||
@@ -2767,6 +2812,14 @@ async function resolveAndInstallShell(
       artifactPath = await build({ platform });
     }
   }
+  const cacheLocalShellIfBuilt = async () => {
+    if (report.shell.source === 'local-build') {
+      await cacheBuild({ artifactPath, compatibility, buildDigest });
+    }
+  };
+  // Persist the newly built local shell before installing so a canceled
+  // device install prompt does not discard the build and force a rebuild.
+  await cacheLocalShellIfBuilt();
   const installArtifact = async () => {
     report.shell.status = 'installing';
     await writeRunReport(report);
@@ -2795,10 +2848,8 @@ async function resolveAndInstallShell(
     delete report.shell.ociDigest;
     await writeRunReport(report);
     artifactPath = await build({ platform });
+    await cacheLocalShellIfBuilt();
     await installArtifact();
-  }
-  if (report.shell.source === 'local-build') {
-    await cacheBuild({ artifactPath, compatibility, buildDigest });
   }
   if (usedFallback) printFallbackDone(report, 'shell');
   report.shell.artifactPath = artifactPath;

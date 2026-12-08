@@ -43,6 +43,7 @@ import type { IToken } from '@onekeyhq/shared/types/token';
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '../../../components/AccountSelector';
 import { ListItem } from '../../../components/ListItem';
+import { blockIfWalletLocalSecretEnvelopeUnavailable } from '../../../components/LocalSecretEnvelopeRecovery/walletLocalSecretEnvelopeGuard';
 import { useReviewControl } from '../../../components/ReviewControl';
 import useAppNavigation from '../../../hooks/useAppNavigation';
 import { useExchangeAppDetection } from '../../../hooks/useExchangeAppDetection';
@@ -53,6 +54,7 @@ import { HomeTokenListProviderMirror } from '../../Home/components/HomeTokenList
 import { WalletActionBuy } from '../../Home/components/WalletActions/WalletActionBuy';
 import { WalletActionReceive } from '../../Home/components/WalletActions/WalletActionReceive';
 import { ReceiveTestIDs } from '../testIDs';
+import { resolveReceiveExchangeDestination } from '../utils/receiveNetworkSwitchUtils';
 
 import type { IListItemProps } from '../../../components/ListItem';
 import type { RouteProp } from '@react-navigation/core';
@@ -131,7 +133,15 @@ function ReceiveSelectorContent() {
   const networkId = route.params?.networkId ?? network?.id;
   const walletId = route.params?.walletId ?? wallet?.id;
   const indexedAccountId = route.params?.indexedAccountId ?? indexedAccount?.id;
-  const { token, onClose, showSwapEntry, showDoneButton } = route.params ?? {};
+  const {
+    accountId: routeAccountId,
+    networkId: routeNetworkId,
+    preserveAccountForNetwork,
+    token,
+    onClose,
+    showSwapEntry,
+    showDoneButton,
+  } = route.params ?? {};
 
   // Exchanges cannot withdraw to Lightning invoices, so the
   // "receive from exchange" section is hidden on Lightning networks
@@ -211,7 +221,15 @@ function ReceiveSelectorContent() {
   const { isSupported, url } = result ?? {};
 
   const handleReceiveOnPress = useCallback(
-    ({ onPress }: { onPress: () => void }) => {
+    async ({ onPress }: { onPress: () => void }) => {
+      if (
+        await blockIfWalletLocalSecretEnvelopeUnavailable({
+          walletId,
+          accountId,
+        })
+      ) {
+        return;
+      }
       if (token) {
         navigation.push(EModalReceiveRoutes.ReceiveToken, {
           networkId,
@@ -287,6 +305,30 @@ function ReceiveSelectorContent() {
     });
   }, [navigation, token]);
 
+  const resolveExchangeDestination = useCallback(
+    (selectedToken: IToken) =>
+      resolveReceiveExchangeDestination({
+        selectedToken,
+        networkId,
+        accountId,
+        indexedAccountId,
+        pinnedAccount:
+          preserveAccountForNetwork && routeNetworkId && routeAccountId
+            ? { networkId: routeNetworkId, accountId: routeAccountId }
+            : undefined,
+        resolveDefaultAccount: (params) =>
+          backgroundApiProxy.serviceToken.getDefaultDeriveTypeAccountId(params),
+      }),
+    [
+      accountId,
+      indexedAccountId,
+      networkId,
+      preserveAccountForNetwork,
+      routeAccountId,
+      routeNetworkId,
+    ],
+  );
+
   const handleBinancePress = useCallback(async () => {
     try {
       const supportedAssets =
@@ -307,15 +349,8 @@ function ReceiveSelectorContent() {
         },
         onSelect: async (selectedToken: IToken) => {
           try {
-            const tokenNetworkId = selectedToken.networkId ?? networkId ?? '';
-            const tokenAccountId =
-              await backgroundApiProxy.serviceToken.getDefaultDeriveTypeAccountId(
-                {
-                  networkId: tokenNetworkId,
-                  indexedAccountId,
-                  accountId: selectedToken.accountId ?? accountId ?? '',
-                },
-              );
+            const { networkId: tokenNetworkId, accountId: tokenAccountId } =
+              await resolveExchangeDestination(selectedToken);
             const accountAddress =
               await backgroundApiProxy.serviceAccount.getAccountAddressForApi({
                 accountId: tokenAccountId,
@@ -371,10 +406,25 @@ function ReceiveSelectorContent() {
     } catch (error) {
       console.error('[BinanceConnect] Error fetching supported assets:', error);
     }
-  }, [navigation, intl, networkId, accountId, indexedAccountId]);
+  }, [
+    navigation,
+    intl,
+    networkId,
+    accountId,
+    indexedAccountId,
+    resolveExchangeDestination,
+  ]);
 
   const handleExchangePress = useCallback(
     async (config: IExchangeConfig) => {
+      if (
+        await blockIfWalletLocalSecretEnvelopeUnavailable({
+          walletId,
+          accountId,
+        })
+      ) {
+        return;
+      }
       defaultLogger.transaction.receive.clickExchangeEntry({
         exchangeSource: config.id,
         walletType: wallet?.type,
@@ -401,15 +451,11 @@ function ReceiveSelectorContent() {
           aggregateTokenSelectorScreen:
             EModalReceiveRoutes.ReceiveSelectAggregateToken,
           onSelect: async (selectedToken: IToken) => {
-            const tokenNetworkId = selectedToken.networkId ?? networkId ?? '';
-            const tokenAccountId =
-              await backgroundApiProxy.serviceToken.getDefaultDeriveTypeAccountId(
-                {
-                  networkId: tokenNetworkId,
-                  indexedAccountId,
-                  accountId: selectedToken.accountId ?? accountId ?? '',
-                },
-              );
+            const {
+              networkId: tokenNetworkId,
+              accountId: tokenAccountId,
+              isAccountPinned,
+            } = await resolveExchangeDestination(selectedToken);
             const isHardware =
               accountUtils.isHwWallet({ walletId }) ||
               accountUtils.isQrWallet({ walletId });
@@ -423,6 +469,7 @@ function ReceiveSelectorContent() {
                 indexedAccountId,
                 exchangeSource: config.id,
                 source: 'exchange',
+                disableSelector: isAccountPinned || undefined,
                 showDoneButton,
               });
             } else {
@@ -470,6 +517,7 @@ function ReceiveSelectorContent() {
       walletId,
       wallet?.type,
       showDoneButton,
+      resolveExchangeDestination,
     ],
   );
 
@@ -676,7 +724,7 @@ function ReceiveSelectorContent() {
                         exchangeSource: 'others',
                         walletType: wallet?.type,
                       });
-                      handleReceiveOnPress({ onPress });
+                      void handleReceiveOnPress({ onPress });
                     }}
                     disabled={disabled}
                     gap="$4"

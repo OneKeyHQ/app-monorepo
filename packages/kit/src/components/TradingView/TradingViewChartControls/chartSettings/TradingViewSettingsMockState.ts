@@ -1,3 +1,4 @@
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   type ITradingViewNativeChartTypePreference,
   TRADING_VIEW_NATIVE_THEME_COLORS,
@@ -74,6 +75,9 @@ export type ITradingViewSettingsMockIndicator = {
     downColor: string;
   };
   showOpacity?: boolean;
+  // Full name behind the abbreviation in `label`.
+  name?: string;
+  // What the indicator measures and how to read it.
   description?: string;
   parameters?: ITradingViewSettingsMockNumberParam[];
   lines: ITradingViewSettingsMockLine[];
@@ -95,6 +99,7 @@ export type ITradingViewSettingsMockAppearanceSection = {
 };
 
 export type ITradingViewChartSettingsLineStyle = 'solid' | 'dashed';
+export type ITradingViewChartSettingsDataPanelStyle = 'window' | 'top' | 'none';
 
 export type ITradingViewChartSettingsBackgroundStyle = 'solid' | 'gradient';
 
@@ -147,6 +152,7 @@ export type ITradingViewChartSettingsValue = {
     color: string;
     style: ITradingViewChartSettingsLineStyle;
   };
+  dataPanel: ITradingViewChartSettingsDataPanelStyle;
   colorMode: ITradingViewChartSettingsColorMode;
   priceColorMode: ITradingViewChartSettingsPriceColorMode;
 };
@@ -1676,7 +1682,7 @@ export function createTradingViewChartSettingsValue(): ITradingViewChartSettings
       previousClose: false,
       futureEvents: true,
       pastEvents: false,
-      clickInteraction: false,
+      clickInteraction: Boolean(platformEnv.isNative),
       crossLine: true,
       navigationButtons: false,
     },
@@ -1701,6 +1707,7 @@ export function createTradingViewChartSettingsValue(): ITradingViewChartSettings
       color: TRADING_VIEW_NATIVE_THEME_COLORS.crosshair,
       style: 'dashed',
     },
+    dataPanel: 'window',
     colorMode: 'classic',
     priceColorMode: 'greenUpRedDown',
   };

@@ -11,6 +11,7 @@ import {
   DEFAULT_MARKET_STOCK_SORT_TYPE,
   MARKET_STOCK_BATCH_MAX_IDS,
 } from '@onekeyhq/shared/src/consts/marketConsts';
+import { IMPL_XMR } from '@onekeyhq/shared/src/engine/engineConsts';
 import { OneKeyError, OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import {
@@ -19,14 +20,22 @@ import {
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { getDefaultLocale } from '@onekeyhq/shared/src/locale/getDefaultLocale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import marketWidget from '@onekeyhq/shared/src/modules/MarketWidget';
+import type { IMarketWidgetConfiguration } from '@onekeyhq/shared/src/modules/MarketWidget/types';
+import {
+  getMarketBasicConfigValidUntil,
+  requestMarketBasicConfig,
+} from '@onekeyhq/shared/src/request/marketBasicConfigApi';
 import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
 import { normalizeMarketApiKLineInterval } from '@onekeyhq/shared/src/utils/marketKLineUtils';
 import { toMarketTokenBatchRequestItems } from '@onekeyhq/shared/src/utils/marketTokenBatchUtils';
 import { getMarketWatchlistKey } from '@onekeyhq/shared/src/utils/marketWatchlistIdentity';
+import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { dedupeTokenSelectorFavoriteCoins } from '@onekeyhq/shared/src/utils/perpsTokenSelectorFavorites';
 import sortUtils from '@onekeyhq/shared/src/utils/sortUtils';
 import { getDefaultStockTokenVariant } from '@onekeyhq/shared/src/utils/stockTokenVariant';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
+import { getDeviceTimeZone } from '@onekeyhq/shared/src/utils/timeZoneUtils';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 import { PERPS_ASSET_TYPE_VERSION } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
 import type {
@@ -45,6 +54,7 @@ import type {
   IMarketBannerTokenListResponse,
   IMarketBasicConfigResponse,
   IMarketChainsResponse,
+  IMarketHighlight,
   IMarketPerpsTokenListData,
   IMarketPerpsTokenListResponse,
   IMarketStockDetail,
@@ -80,6 +90,7 @@ import {
   settingsPersistAtom,
 } from '../states/jotai/atoms';
 import { perpTokenFavoritesPersistAtom } from '../states/jotai/atoms/perps';
+import { isAddressWithheldFromBackend } from '../vaults/localWallet/isLocalWalletNetwork';
 
 import ServiceBase from './ServiceBase';
 import { MOCK_MARKET_BANNER_LIST } from './ServiceMarketV2.const';
@@ -113,6 +124,13 @@ type IFetchMarketTokenListOptions = {
 
 @backgroundClass()
 class ServiceMarketV2 extends ServiceBase {
+  @backgroundMethod()
+  async setMarketWidgetConfiguration(
+    configuration: IMarketWidgetConfiguration,
+  ) {
+    await marketWidget.setConfiguration(configuration);
+  }
+
   @backgroundMethod()
   async updateMarketHomePreferences(preferences: IMarketHomePreferences) {
     await marketHomePreferencesAtom.set((prev) => ({
@@ -191,11 +209,9 @@ class ServiceMarketV2 extends ServiceBase {
       assetId: string,
     ): Promise<IMarketListingWatchlistQuote | undefined> => {
       const { asset, market } =
-        await this.backgroundApi.serviceMarket.fetchMarketAssetDetail({
+        await this.backgroundApi.serviceMarket.fetchMarketAssetDetailForWatchlistQuote(
           assetId,
-          currency: 'usd',
-          autoHandleError: false,
-        });
+        );
       return {
         ...market,
         symbol: asset.symbol,
@@ -372,23 +388,21 @@ class ServiceMarketV2 extends ServiceBase {
     return this.memoizedFetchMarketChains();
   }
 
+  private invalidatedMarketBasicConfigs =
+    new WeakSet<IMarketBasicConfigResponse>();
+
   // Category names in the config are localized by the server. Some language
   // pickers (e.g. onboarding) switch locale without restarting the app, so the
   // locale must be part of the cache key.
   private memoizedFetchMarketBasicConfig = memoizee(
-    async (locale: string, autoHandleError?: boolean) => {
+    async (locale: string, timeZone: string, autoHandleError?: boolean) => {
       const client = await this.getClient(EServiceEndpointEnum.Utility);
-      const response = await client.get<IMarketBasicConfigResponse>(
-        '/utility/v2/market/basic-config',
-        {
-          params: {
-            configVersion: 2,
-          },
-          headers: { 'x-onekey-request-locale': locale },
-          ...(autoHandleError === false ? { autoHandleError: false } : {}),
-        },
-      );
-      return response.data;
+      return requestMarketBasicConfig({
+        client,
+        locale,
+        timeZone,
+        autoHandleError,
+      });
     },
     {
       maxAge: timerUtils.getTimeDurationMs({ hour: 1 }),
@@ -399,16 +413,39 @@ class ServiceMarketV2 extends ServiceBase {
   @backgroundMethod()
   async fetchMarketBasicConfig(options?: { autoHandleError?: boolean }) {
     const locale = await this._getMarketTokenBatchCacheLocale();
+    const timeZone = getDeviceTimeZone();
     try {
-      return await this.memoizedFetchMarketBasicConfig(
+      const response = await this.memoizedFetchMarketBasicConfig(
         locale,
+        timeZone,
         options?.autoHandleError,
       );
+      const validUntil = getMarketBasicConfigValidUntil(response);
+      if (validUntil === undefined || validUntil * 1000 <= Date.now()) {
+        // Concurrent consumers must invalidate the same stale response only once.
+        if (!this.invalidatedMarketBasicConfigs.has(response)) {
+          this.invalidatedMarketBasicConfigs.add(response);
+          void this.memoizedFetchMarketBasicConfig.delete(
+            locale,
+            timeZone,
+            options?.autoHandleError,
+          );
+        }
+        if (validUntil !== undefined) {
+          return await this.memoizedFetchMarketBasicConfig(
+            locale,
+            timeZone,
+            options?.autoHandleError,
+          );
+        }
+      }
+      return response;
     } catch (error) {
       // memoizee({ promise: true }) retains rejected promises. Drop the
       // failure so reconnect / retry can reach the network again.
       void this.memoizedFetchMarketBasicConfig.delete(
         locale,
+        timeZone,
         options?.autoHandleError,
       );
       if (options?.autoHandleError === false)
@@ -539,7 +576,14 @@ class ServiceMarketV2 extends ServiceBase {
     cursor?: string;
     timeFrom?: number;
     timeTo?: number;
-  }) {
+  }): Promise<IMarketAccountTokenTransactionsResponse> {
+    // Keep XMR private even if the vault settings fail to load.
+    if (
+      networkUtils.getNetworkImpl({ networkId }) === IMPL_XMR ||
+      (await isAddressWithheldFromBackend({ networkId }))
+    ) {
+      return { list: [] };
+    }
     const client = await this.getClient(EServiceEndpointEnum.Utility);
     const response = await client.get<{
       code: number;
@@ -1132,6 +1176,47 @@ class ServiceMarketV2 extends ServiceBase {
     }
   }
 
+  private memoizedFetchMarketHighlights = memoizee(
+    async (locale: string): Promise<IMarketHighlight[]> => {
+      const client = await this.getClient(EServiceEndpointEnum.Utility);
+      const requestConfig: Parameters<typeof client.get>[1] & {
+        autoHandleError?: boolean;
+      } = {
+        headers: { 'x-onekey-request-locale': locale },
+        autoHandleError: false,
+      };
+      const response = await client.get<{
+        code: number;
+        data: { data: IMarketHighlight[] };
+      }>('/utility/v1/market/highlight', requestConfig);
+      const items = response.data.data?.data;
+      if (response.data.code !== 0 || !Array.isArray(items)) {
+        throw new OneKeyLocalError('Invalid market highlights response');
+      }
+      return items.map((item) => ({
+        ...item,
+        assets: item.assets.map((asset) => {
+          // Existing highlights use the documented slug for Bitcoin. Market
+          // detail, candles and favorites use the listing's canonical ID.
+          if (asset.type === 'asset' && asset.assetId === 'bitcoin') {
+            return {
+              ...asset,
+              assetId: 'btc',
+              favorite: { ...asset.favorite, assetId: 'btc' },
+            };
+          }
+          return asset;
+        }),
+      }));
+    },
+    { maxAge: timerUtils.getTimeDurationMs({ seconds: 30 }), promise: true },
+  );
+
+  @backgroundMethod()
+  async fetchMarketHighlights(locale: string): Promise<IMarketHighlight[]> {
+    return this.memoizedFetchMarketHighlights(locale);
+  }
+
   private memoizedFetchMarketBannerData = memoizee(
     async (path: string, locale: string) => {
       const client = await this.getClient(EServiceEndpointEnum.Utility);
@@ -1307,7 +1392,13 @@ class ServiceMarketV2 extends ServiceBase {
         ),
       ),
     );
-    return responses.flatMap((response) => response.data.data?.items ?? []);
+    return responses.flatMap((response) => {
+      const { code, data } = response.data;
+      if (code !== 0 || !Array.isArray(data?.items)) {
+        throw new OneKeyLocalError('Invalid market stock batch response');
+      }
+      return data.items;
+    });
   }
 
   @backgroundMethod()
@@ -1365,7 +1456,10 @@ class ServiceMarketV2 extends ServiceBase {
     const { stockId } = params;
     const chartParams = params.interval
       ? { interval: params.interval, from: params.from, to: params.to }
-      : { period: params.period ?? '1d' };
+      : {
+          period: params.period ?? '1d',
+          ...(params.session ? { session: params.session } : undefined),
+        };
     const client = await this.getClient(EServiceEndpointEnum.Utility);
     const requestConfig: Parameters<typeof client.get>[1] & {
       autoHandleError?: boolean;

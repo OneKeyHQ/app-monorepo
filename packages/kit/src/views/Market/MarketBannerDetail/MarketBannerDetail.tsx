@@ -15,6 +15,7 @@ import {
   Stack,
   XStack,
   YStack,
+  useIsModalPage,
   useIsOverlayPage,
   useMedia,
   useSafeAreaInsets,
@@ -144,6 +145,7 @@ function MarketBannerDetailContent({ title }: { title: string }) {
   const { handleBackPress } = useMarketDetailBackNavigation();
   const { top } = useSafeAreaInsets();
   const headerHeight = useHeaderHeight();
+  const isModalPage = useIsModalPage();
   const { gtMd } = useMedia();
 
   const isWebDesktop = (platformEnv.isWeb || platformEnv.isDesktop) && gtMd;
@@ -357,11 +359,12 @@ function MarketBannerDetailContent({ title }: { title: string }) {
     // Narrow layouts use the mobile home lists' rows: the desktop table's
     // intrinsic width would overflow the viewport.
     if (platformEnv.isNative || !gtMd) {
+      const isListLoading = tickerIsLoading !== false;
       if (isStock) {
         return (
           <BannerDetailStockFlatList
             items={stockItems}
-            isLoading={Boolean(tickerIsLoading)}
+            isLoading={isListLoading}
             changeSortType={changeSortType}
             onChangeSortPress={handleChangeSortPress}
             onItemPress={isIndex ? handleIndexItemPress : handleStockItemPress}
@@ -371,7 +374,7 @@ function MarketBannerDetailContent({ title }: { title: string }) {
       return (
         <BannerDetailTokenFlatList
           data={mobileData}
-          isLoading={tickerIsLoading}
+          isLoading={isListLoading}
           changeSortType={changeSortType}
           change24hColumnTitle={change24hColumnTitle}
           onChangeSortPress={handleChangeSortPress}
@@ -486,7 +489,9 @@ function MarketBannerDetailContent({ title }: { title: string }) {
   if (gtMd) {
     bodyTopInset = 0;
   } else if (platformEnv.isNativeIOS26Plus) {
-    bodyTopInset = headerHeight;
+    // Only a pushed page's iOS 26 bar is translucent over the body. A modal
+    // (an iPad overlay) has an opaque bar the body already sits below.
+    bodyTopInset = isModalPage ? 0 : headerHeight;
   } else {
     bodyTopInset = top;
   }

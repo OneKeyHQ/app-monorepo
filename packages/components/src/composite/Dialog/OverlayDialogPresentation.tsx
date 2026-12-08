@@ -1,18 +1,25 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { ComponentProps, PropsWithChildren } from 'react';
 
-import { OverlayView } from '@onekeyfe/react-native-native-overlay';
+import {
+  OverlayView,
+  overlayStore,
+} from '@onekeyfe/react-native-native-overlay';
 import { Platform, useWindowDimensions } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
-import { useSafeAreaFrame } from '../../hooks/useLayout';
+import { useSafeAreaFrame, useSafeAreaInsets } from '../../hooks/useLayout';
 import { OVERLAY_SHEET_MAX_WIDTH } from '../../hooks/useOverlayWidthClass';
 import { useTheme } from '../../hooks/useStyle';
+import { useIPadModalPageWidth } from '../../layouts/Page/iPadModalPageContext';
 import { ScrollView } from '../../layouts/ScrollView';
 import { ThemeableStack } from '../../primitives';
 
+import { DialogSheetPresentationContext } from './context';
+
+import type { IDialogSheetLayout } from './context';
 import type {
   IOverlayBackdrop,
   IOverlayDismissReason,
@@ -27,6 +34,12 @@ const CENTER_SIDE_GUTTER = 20;
 const CENTER_THEME_DARK = { outlineColor: '$neutral5' } as const;
 const CENTER_CARD_STYLE = { outlineStyle: 'solid' } as const;
 const GESTURE_ROOT_FIT_STYLE = { flexGrow: 0, flexShrink: 1 } as const;
+// The overlay's default sheet cap, passed explicitly so content can fit it.
+const NATIVE_SHEET_MAX_HEIGHT_RATIO = 0.92;
+
+export function getNativeDialogSheetMaxHeight(windowHeight: number) {
+  return Math.floor(windowHeight * NATIVE_SHEET_MAX_HEIGHT_RATIO);
+}
 
 export type IOverlayDialogCardProps = Omit<
   ComponentProps<typeof ThemeableStack>,
@@ -38,6 +51,8 @@ export interface IOverlayDialogPresentationProps extends PropsWithChildren {
   level: IOverlayLevel;
   /** Bottom sheet on narrow windows, centered card otherwise. */
   isSheet: boolean;
+  /** Measured height of the sheet's dialog body (native sheets; 0 otherwise). */
+  sheetBodyHeight?: number;
   /** Theme token or literal color painted behind the sheet's content. */
   bg?: string;
   dismissOnOverlayPress: boolean;
@@ -47,6 +62,7 @@ export interface IOverlayDialogPresentationProps extends PropsWithChildren {
   onRequestClose: () => void;
   /** The exit animation finished; `Dialog.show` unmounts its portal here. */
   onExited?: () => void;
+  onVisible?: () => void;
   onAnimationComplete?: (info: { open: boolean }) => void;
   /** Page scope: the page's root-route host and the owning page. */
   page?: { hostKey: string; ownerKey: string };
@@ -63,21 +79,70 @@ export function OverlayDialogPresentation({
   open,
   level,
   isSheet,
+  sheetBodyHeight = 0,
   bg,
   dismissOnOverlayPress,
   dismissOnBackPress,
   disableDrag,
   onRequestClose,
   onExited,
+  onVisible,
   onAnimationComplete,
   page,
   cardProps,
   testID,
   children,
 }: IOverlayDialogPresentationProps) {
+  const visibilityState = useRef<'pending' | 'presented' | 'reported'>(
+    'pending',
+  );
+  const notifyVisible = useCallback(() => {
+    if (!open || !onVisible || visibilityState.current !== 'presented') {
+      return;
+    }
+    // Page overlays can mount and animate while the page host is hidden.
+    if (
+      page &&
+      (!overlayStore.isPageHostFocused(page.hostKey) ||
+        !overlayStore
+          .getSnapshot()
+          .entries.some(
+            (entry) =>
+              entry.hostKey === page.hostKey &&
+              entry.ownerKey === page.ownerKey &&
+              entry.phase === 'active' &&
+              !entry.suspended,
+          ))
+    ) {
+      return;
+    }
+    visibilityState.current = 'reported';
+    onVisible();
+  }, [open, onVisible, page]);
+
+  useEffect(() => {
+    if (!open) {
+      visibilityState.current = 'pending';
+      return;
+    }
+    if (!onVisible || !page) return;
+    notifyVisible();
+    return overlayStore.subscribe(notifyVisible);
+  }, [open, onVisible, page, notifyVisible]);
+
   const theme = useTheme();
-  const { width: windowWidth } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const modalPageWidth = useIPadModalPageWidth();
+  // A page-scoped card starts at the iPad modal's origin, not the window's.
+  const centerContentSize = useMemo(
+    () =>
+      page && !isSheet && modalPageWidth && modalPageWidth < windowWidth
+        ? { width: modalPageWidth, height: windowHeight }
+        : undefined,
+    [isSheet, modalPageWidth, page, windowHeight, windowWidth],
+  );
   const { width: contentWidth } = useSafeAreaFrame();
+  const { bottom: safeAreaBottom } = useSafeAreaInsets();
   // iOS lays sheet content out at the width UIKit gives the sheet (the
   // overlay reports it). Android draws the sheet in the app's content view,
   // which stops at a side navigation bar, so cap the content there; the
@@ -87,6 +152,15 @@ export function OverlayDialogPresentation({
     : Platform.select({
         android: Math.min(contentWidth, OVERLAY_SHEET_MAX_WIDTH),
       });
+  // Global iOS sheets use UIKit's UISheetPresentationController, which
+  // reserves the bottom safe area itself, and Android overlays pad sheets
+  // above the navigation bar natively. iOS page-scoped sheets are pinned
+  // directly to the page host's bottom edge, so pad them by the bottom
+  // safe-area inset here.
+  const sheetBottomInset =
+    page && safeAreaBottom > 0
+      ? Platform.select({ ios: safeAreaBottom })
+      : undefined;
   const surfaceColor = useMemo(() => {
     if (!bg) {
       return String(theme.bg.val);
@@ -103,6 +177,20 @@ export function OverlayDialogPresentation({
     return String(theme[token]?.val ?? theme.bg.val);
   }, [bg, theme]);
 
+  const sheetMaxHeight = getNativeDialogSheetMaxHeight(windowHeight);
+  const sheetLayout = useMemo<IDialogSheetLayout>(
+    () => ({
+      isSheet,
+      // The bottom inset pads the surface outside the measured body.
+      maxHeight:
+        isSheet && platformEnv.isNative
+          ? sheetMaxHeight - (sheetBottomInset ?? 0)
+          : undefined,
+      bodyHeight: sheetBodyHeight,
+    }),
+    [isSheet, sheetBodyHeight, sheetBottomInset, sheetMaxHeight],
+  );
+
   const backdrop = useMemo<IOverlayBackdrop>(
     () => ({
       color: String(theme.bgBackdrop.val),
@@ -117,8 +205,9 @@ export function OverlayDialogPresentation({
       showHandle: false,
       backgroundColor: surfaceColor,
       dismissOnPanDown: !disableDrag,
+      maxHeight: platformEnv.isNative ? sheetMaxHeight : undefined,
     }),
-    [disableDrag, surfaceColor],
+    [disableDrag, sheetMaxHeight, surfaceColor],
   );
 
   const handleRequestDismiss = useCallback(
@@ -129,6 +218,7 @@ export function OverlayDialogPresentation({
   );
   const handleClose = useCallback(
     (reason: IOverlayDismissReason) => {
+      visibilityState.current = 'pending';
       // The store closed it on its own; keep the caller's state in sync.
       if (reason === 'replaced' || reason === 'page-removed') {
         onRequestClose();
@@ -140,8 +230,13 @@ export function OverlayDialogPresentation({
   );
 
   const handlePresented = useCallback(() => {
+    if (!open) return;
+    if (visibilityState.current === 'pending') {
+      visibilityState.current = 'presented';
+    }
+    notifyVisible();
     if (isSheet) onAnimationComplete?.({ open: true });
-  }, [isSheet, onAnimationComplete]);
+  }, [open, isSheet, onAnimationComplete, notifyVisible]);
   const needsGestureRoot = platformEnv.isNativeAndroid && !page;
   const centerContent = platformEnv.isNative ? (
     // Yoga measures the card in AtMost mode, so `flex: 1` children
@@ -162,6 +257,7 @@ export function OverlayDialogPresentation({
       hostKey={page?.hostKey}
       ownerKey={page?.ownerKey}
       presentation={isSheet ? 'sheet' : 'center'}
+      contentSize={centerContentSize}
       sheet={isSheet ? sheet : undefined}
       backdrop={backdrop}
       dismissOnBackPress={platformEnv.isNative ? dismissOnBackPress : false}
@@ -174,19 +270,22 @@ export function OverlayDialogPresentation({
         <ThemeableStack
           width={sheetWidth}
           bg={bg ?? '$bg'}
+          pb={sheetBottomInset}
           borderTopLeftRadius="$6"
           borderTopRightRadius="$6"
           borderCurve="continuous"
           // Use Yoga's scroll measurement so flex children retain intrinsic height.
           overflow={platformEnv.isNative ? 'scroll' : 'hidden'}
         >
-          {needsGestureRoot ? (
-            <GestureHandlerRootView style={GESTURE_ROOT_FIT_STYLE}>
-              {children}
-            </GestureHandlerRootView>
-          ) : (
-            children
-          )}
+          <DialogSheetPresentationContext.Provider value={sheetLayout}>
+            {needsGestureRoot ? (
+              <GestureHandlerRootView style={GESTURE_ROOT_FIT_STYLE}>
+                {children}
+              </GestureHandlerRootView>
+            ) : (
+              children
+            )}
+          </DialogSheetPresentationContext.Provider>
         </ThemeableStack>
       ) : (
         // The card is the overlay root's direct child, centered by auto
@@ -198,7 +297,9 @@ export function OverlayDialogPresentation({
           mt="auto"
           mb="auto"
           width={MAX_CONTENT_WIDTH}
-          maxWidth={windowWidth - CENTER_SIDE_GUTTER * 2}
+          maxWidth={
+            (centerContentSize?.width ?? windowWidth) - CENTER_SIDE_GUTTER * 2
+          }
           maxHeight="90%"
           bg={bg ?? '$bg'}
           borderRadius="$4"

@@ -19,8 +19,12 @@ import type {
   ITradingViewNativeChartType,
   ITradingViewNativePriceScaleMode,
 } from '../types';
+import type { ITradingViewNativeCompareRenderSeries } from '../utils/chartCompare';
 import type { ITradingViewNativeIndicatorSeries } from '../utils/chartIndicators';
-import type { ITradingViewNativeChartRuntimeState } from '../utils/chartRuntime';
+import type {
+  ITradingViewNativeChartRuntimeState,
+  ITradingViewNativeCrosshairPosition,
+} from '../utils/chartRuntime';
 import type {
   ITradingViewNativePriceRange,
   ITradingViewNativeVisiblePointRange,
@@ -38,14 +42,18 @@ interface IDrawTradingViewNativeCanvasChartOptions {
   chartSettings: ITradingViewNativeChartSettings;
   chartType: ITradingViewNativeChartType;
   colors: ITradingViewNativeChartSceneColors;
+  comparePriceAxisWidths?: readonly number[];
+  compareSeries?: readonly ITradingViewNativeCompareRenderSeries[];
   extendTimeAxisBorderToCanvasEdge: boolean;
   hasVolume: boolean;
   candleLabels: ITradingViewNativeCandleLabels;
+  zeroVolumeIsMissing?: boolean;
   currentPriceLabel: string;
   priceAxisDecimalPlaces?: number;
   priceDecimalPlaces?: number;
   indicatorSeries: ITradingViewNativeIndicatorSeries[];
   isMobileLayout: boolean;
+  mainSeriesLabel?: string;
   points: IMarketTokenKLineDataPoint[];
   pinnedPriceRange: ITradingViewNativePriceRange | null;
   priceAxisFontSize: number;
@@ -54,8 +62,11 @@ interface IDrawTradingViewNativeCanvasChartOptions {
   priceRangeScale: number;
   priceScaleMode: ITradingViewNativePriceScaleMode;
   runtimeState: ITradingViewNativeChartRuntimeState;
+  marketDetailLayout?: boolean;
   showLegend: boolean;
+  showPriceLegend: boolean;
   subIndicatorPanes: readonly ITradingViewNativeSubIndicatorRenderPane[];
+  syncedCrosshair?: ITradingViewNativeCrosshairPosition | null;
   timeAxisFontSize: number;
   timeAxisHeight: number;
   timeAxisBorderWidth?: number;
@@ -73,14 +84,18 @@ export function drawTradingViewNativeCanvasChart({
   chartSettings,
   chartType,
   colors,
+  comparePriceAxisWidths,
+  compareSeries,
   extendTimeAxisBorderToCanvasEdge,
   hasVolume,
   candleLabels,
+  zeroVolumeIsMissing,
   currentPriceLabel,
   priceAxisDecimalPlaces,
   priceDecimalPlaces,
   indicatorSeries,
   isMobileLayout,
+  mainSeriesLabel,
   points,
   pinnedPriceRange,
   priceAxisFontSize,
@@ -89,8 +104,11 @@ export function drawTradingViewNativeCanvasChart({
   priceRangeScale,
   priceScaleMode,
   runtimeState,
+  marketDetailLayout,
   showLegend,
+  showPriceLegend,
   subIndicatorPanes,
+  syncedCrosshair,
   timeAxisFontSize,
   timeAxisHeight,
   timeAxisBorderWidth,
@@ -126,12 +144,15 @@ export function drawTradingViewNativeCanvasChart({
     chartDrawings,
     chartSettings,
     chartType,
+    comparePriceAxisWidths,
+    compareSeries,
     crosshair: runtimeState.crosshair,
     extendTimeAxisBorderToCanvasEdge,
     hasVolume,
     height,
     indicatorSeries,
     isMobileLayout,
+    mainSeriesLabel,
     measureTextWidth: (text, font) => {
       context.font = getTradingViewNativeCanvasFont(
         font,
@@ -146,6 +167,7 @@ export function drawTradingViewNativeCanvasChart({
       return context.measureText(measuredText).width;
     },
     candleLabels,
+    zeroVolumeIsMissing,
     currentPriceLabel,
     priceAxisDecimalPlaces,
     priceDecimalPlaces,
@@ -156,8 +178,11 @@ export function drawTradingViewNativeCanvasChart({
     priceAxisTickCount,
     priceRangeScale,
     priceScaleMode,
+    marketDetailLayout,
     showLegend,
+    showPriceLegend,
     subIndicatorPanes,
+    syncedCrosshair,
     timeAxisFontSize,
     timeAxisHeight,
     viewport: runtimeState.viewport,
@@ -175,4 +200,53 @@ export function drawTradingViewNativeCanvasChart({
     watermarkImage,
   });
   return scene;
+}
+
+/**
+ * The left axis of symbols compared on a price scale of their own, on a
+ * canvas of its own left of the plot, from the scene's left axis commands.
+ */
+export function drawTradingViewNativeCanvasLeftAxis({
+  canvas,
+  colors,
+  commands,
+  customPaintStyles,
+  priceAxisFontSize,
+  timeAxisFontSize,
+}: {
+  canvas: HTMLCanvasElement;
+  colors: ITradingViewNativeChartSceneColors;
+  commands: Parameters<typeof drawTradingViewNativeCanvasScene>[0]['commands'];
+  customPaintStyles: Parameters<
+    typeof drawTradingViewNativeCanvasScene
+  >[0]['customPaintStyles'];
+  priceAxisFontSize: number;
+  timeAxisFontSize: number;
+}) {
+  const context = canvas.getContext('2d');
+  if (!context) {
+    return;
+  }
+  const { width, height } = canvas.getBoundingClientRect();
+  if (width <= 0 || height <= 0) {
+    return;
+  }
+  const pixelRatio = Math.max(globalThis.devicePixelRatio || 1, 1);
+  const pixelWidth = Math.round(width * pixelRatio);
+  const pixelHeight = Math.round(height * pixelRatio);
+  if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+    canvas.width = pixelWidth;
+    canvas.height = pixelHeight;
+  }
+  context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+  context.clearRect(0, 0, width, height);
+  drawTradingViewNativeCanvasScene({
+    colors,
+    commands,
+    context,
+    customPaintStyles,
+    priceAxisFontSize,
+    timeAxisFontSize,
+    watermarkImage: null,
+  });
 }

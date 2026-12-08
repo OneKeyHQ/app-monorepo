@@ -5,8 +5,8 @@ import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   LazyTooltip,
+  Notice,
   SizableText,
   Stack,
   Toast,
@@ -15,6 +15,7 @@ import {
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { AppPagerContent } from '@onekeyhq/kit/src/components/AppPager/AppPagerContent';
 import { useAppPagerPage } from '@onekeyhq/kit/src/components/AppPager/useAppPagerPage';
+import { blockIfWalletLocalSecretEnvelopeUnavailable } from '@onekeyhq/kit/src/components/LocalSecretEnvelopeRecovery/walletLocalSecretEnvelopeGuard';
 import { ReviewControl } from '@onekeyhq/kit/src/components/ReviewControl';
 import { useAccountData } from '@onekeyhq/kit/src/hooks/useAccountData';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
@@ -330,6 +331,14 @@ function TokenDetailsOverview(props: IProps) {
       return;
     }
     if (
+      await blockIfWalletLocalSecretEnvelopeUnavailable({
+        walletId: wallet?.id ?? walletId,
+        accountId,
+      })
+    ) {
+      return;
+    }
+    if (
       await backgroundApiProxy.serviceAccount.checkIsWalletNotBackedUp({
         walletId: wallet?.id ?? '',
       })
@@ -406,10 +415,7 @@ function TokenDetailsOverview(props: IProps) {
     walletId,
   ]);
 
-  // Rows are sorted by fiat value, so use the first tradable member. The
-  // member's scaled-UI multiplier (detail level first, token level fallback)
-  // rides along so the swap gate below and `pushSwapFromTokenDetails`'s
-  // fail-closed re-check judge the same member.
+  // Rows are sorted by fiat value, so use the first tradable member.
   const swapMember = useMemo(() => {
     const row = rows.find(
       ({ token }) =>
@@ -469,16 +475,7 @@ function TokenDetailsOverview(props: IProps) {
   ]);
 
   const disableSwapAction = useMemo(
-    () =>
-      accountUtils.isUrlAccountFn({ accountId }) ||
-      !swapMember ||
-      // Scaled-UI member: same fail-closed swap gate as the single-network
-      // header — Swap would display/build on the raw basis, out of sync with
-      // the wallet display. A multiplier of exactly 1 is a no-op and must
-      // not block.
-      tokenRebaseUtils.isScalingBalanceMultiplier(
-        swapMember?.balanceMultiplier,
-      ),
+    () => accountUtils.isUrlAccountFn({ accountId }) || !swapMember,
     [accountId, swapMember],
   );
 
@@ -844,9 +841,8 @@ function TokenDetailsOverview(props: IProps) {
     <Stack mx="$-2">
       {isWatchOnly ? (
         <Stack pt="$5" px="$5">
-          <Alert
+          <Notice
             type="warning"
-            icon="ErrorOutline"
             title={intl.formatMessage({
               id: ETranslations.watch_only_alert_do_not_send,
             })}

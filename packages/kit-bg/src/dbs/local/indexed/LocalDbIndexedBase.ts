@@ -21,9 +21,9 @@ import { IndexedDBPromised } from '@onekeyhq/shared/src/IndexedDBPromised';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
-import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
 import indexedToBucketsMigration from '../../../migrations/indexedToBucketsMigration/indexedToBucketsMigration';
+import { isWalletMigrationBlockedByReset } from '../../../services/appResetState';
 import { localDbOpenErrorAtom } from '../../../states/jotai/atoms/localDb';
 import { INDEXED_DB_VERSION, storeNameSupportCreatedAt } from '../consts';
 import { LocalDbBase } from '../LocalDbBase';
@@ -43,6 +43,7 @@ import type {
   IIndexedBucketsMap,
   IIndexedDBSchemaMap,
   ILocalDBAgent,
+  ILocalDBResetOptions,
 } from '../types';
 
 export abstract class LocalDbIndexedBase extends LocalDbBase {
@@ -230,6 +231,8 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
     }
 
     try {
+      // A timed-out reset must not turn a leftover backup into the live wallet.
+      if (await isWalletMigrationBlockedByReset()) return db;
       const checkMigratedResult: ICheckCurrentDBIsMigratedToBucketResult =
         await indexedToBucketsMigration.checkCurrentDBIsMigrated({
           buckets,
@@ -438,40 +441,74 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
 
   // ---------------------------------------------- public methods
 
-  async deleteIndexedDb() {
+  async deleteIndexedDb(options?: ILocalDBResetOptions) {
     const environment = await travelModeManager.getRuntimeEnvironment();
     return environment.persistence.run({
       operation: async () => {
-        const db = await this.getRealDb();
         const bucketNames = Object.values(EIndexedDBBucketNames);
-        await Promise.all(
+        const storageBuckets = (globalThis.navigator as INavigator | undefined)
+          ?.storageBuckets;
+        const pending = new Map<string, number>();
+        // Observe delayed databases without changing their cleanup outcome.
+        const timer = options
+          ? setTimeout(() => {
+              for (const [name, start] of pending) {
+                options.onBucketStage(name, 'timeout', {
+                  elapsedMs: Date.now() - start,
+                  deadlineMs: options.reportAfterMs,
+                });
+              }
+            }, options.reportAfterMs)
+          : undefined;
+        const results = await Promise.allSettled(
           bucketNames.map(async (bucketName) => {
-            try {
-              const indexedDb = db.getIndexedByBucketName(bucketName);
-              indexedDb.close();
-
-              await timerUtils.wait(100);
-
-              // // import { deleteDB, openDB } from 'idb';
-              //
-              // await deleteDB(INDEXED_DB_NAME);
-              await IndexedDBPromised.deleteDatabase({
-                bucketName,
-                name: indexedDBUtils.buildDbName(bucketName),
+            const name = storageBuckets
+              ? bucketName
+              : indexedDBUtils.buildDbName(bucketName);
+            const start = Date.now();
+            pending.set(name, start);
+            const log = (
+              event: Parameters<ILocalDBResetOptions['onBucketStage']>[1],
+            ) =>
+              options?.onBucketStage(name, event, {
+                elapsedMs: Date.now() - start,
               });
-
-              await timerUtils.wait(100);
-
-              const storageBuckets = (globalThis.navigator as INavigator)
-                .storageBuckets;
-              await storageBuckets?.delete(bucketName);
-
-              await timerUtils.wait(100);
+            try {
+              if (options?.canClear?.() === false) {
+                log('timeout');
+                return;
+              }
+              log('start');
+              if (storageBuckets) {
+                // Whole-bucket deletion closes the browser's bucket
+                // connections. Do not open or individually delete its IDB first.
+                await storageBuckets.delete(bucketName);
+              } else {
+                await IndexedDBPromised.clearDatabaseForReset(
+                  globalThis.indexedDB,
+                  name,
+                  () => log('blocked'),
+                  options?.canClear,
+                );
+              }
+              if (options?.canClear?.() !== false) log('cleared');
             } catch (error) {
-              console.error(error);
+              log('failed');
+              throw error;
+            } finally {
+              pending.delete(name);
             }
           }),
         );
+        clearTimeout(timer);
+        const failedIndex = results.findIndex(
+          (result) => result.status === 'rejected',
+        );
+        if (failedIndex >= 0) {
+          throw new OneKeyLocalError(
+            `Unable to erase wallet database bucket ${bucketNames[failedIndex]}`,
+          );
+        }
       },
       onBlocked: () => undefined,
     });

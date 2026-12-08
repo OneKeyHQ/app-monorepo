@@ -19,11 +19,16 @@ import {
   formatChartPriceFullTicks,
   formatStockChartPrice,
 } from '../LightweightChart/utils/formatChartPrice';
+import {
+  createLocalTimeScale,
+  getLocalTimeOffsetSeconds,
+} from '../LightweightChart/utils/localTimeScale';
 import { getChartPriceFormatBase } from '../LightweightChart/utils/priceFormatBase';
 
 import type {
   ILightweightChartNativeScrubOptions,
   ILightweightChartReferenceLine,
+  ILightweightSecondaryLineChart,
 } from '../LightweightChart/types';
 
 const PRICE_SCALE_MARGINS = { top: 0.12, bottom: 0.1 } as const;
@@ -60,6 +65,87 @@ const CROSSHAIR_VERT_LINE_STYLE = 2;
 // closes as fit: a phone's 1D falls to about 20-minute bars, while a chart
 // 1152px or wider keeps the full 5-minute series.
 const MIN_POINT_SPACING = 4;
+// A window that is still filling in (a session still running) keeps its time
+// axis out to the window's end. The cap bounds the blank slots added for it.
+const MAX_TIME_SPAN_EXTENSION_POINTS = 1500;
+const MIN_TIME_SPAN_EXTENSION_STEP_SECONDS = 60;
+// Clock marks the blank slots are aligned to, so axis labels land on them.
+const TIME_SPAN_EXTENSION_MARK_SECONDS = 30 * 60;
+
+/**
+ * Times, after the series' last point, that carry the time axis out to
+ * `timeSpanEnd`. The chart spaces points by index, so the slots repeat the
+ * series' own step: the drawn part then takes the share of the width its time
+ * takes of the window, and the axis can label the hours still ahead.
+ */
+export function buildStockPriceLineChartTimeExtension({
+  data,
+  timeSpanEnd,
+}: {
+  data: IMarketTokenChart;
+  timeSpanEnd?: number;
+}): number[] {
+  const first = data[0]?.[0];
+  const last = data.at(-1)?.[0];
+  if (
+    timeSpanEnd === undefined ||
+    !Number.isFinite(timeSpanEnd) ||
+    first === undefined ||
+    last === undefined ||
+    timeSpanEnd <= last
+  ) {
+    return [];
+  }
+  // The feed's finest bucket is a minute. One point has no step of its own,
+  // and a series that is only its open plus a live quote seconds later would
+  // otherwise spend every slot on the first few minutes of the window.
+  const step =
+    data.length > 1
+      ? Math.max(
+          MIN_TIME_SPAN_EXTENSION_STEP_SECONDS,
+          (last - first) / (data.length - 1),
+        )
+      : MIN_TIME_SPAN_EXTENSION_STEP_SECONDS;
+  if (!(step > 0)) {
+    return [];
+  }
+  // The slots follow the series' own spacing out to the end, so each takes the
+  // share of the width its time takes. Rounding puts the end on the nearest
+  // step: a remainder under half a step is left to the last point instead of
+  // getting a full slot of its own, which on a sparse series would make the
+  // final minute look like a third of the session.
+  const stepsToEnd = Math.round((timeSpanEnd - last) / step);
+  const count = Math.min(MAX_TIME_SPAN_EXTENSION_POINTS, stepsToEnd);
+  const times = Array.from({ length: count }, (_, index) =>
+    Math.round(last + step * (index + 1)),
+  );
+  // The chart labels a slot with its own time, and the series' step is rarely
+  // a whole number of minutes once it is thinned or ends on a live quote. The
+  // slot nearest each half hour is moved onto it, so the axis reads 18:30 and
+  // 19:00 instead of 18:31 and 19:01. A slot moves by under half a step, and
+  // only when it stays between its neighbors, so positions are unaffected.
+  for (
+    let mark =
+      Math.ceil((last + 1) / TIME_SPAN_EXTENSION_MARK_SECONDS) *
+      TIME_SPAN_EXTENSION_MARK_SECONDS;
+    mark <= timeSpanEnd;
+    mark += TIME_SPAN_EXTENSION_MARK_SECONDS
+  ) {
+    const index = Math.round((mark - last) / step) - 1;
+    const previous = index > 0 ? times[index - 1] : last;
+    const next = times[index + 1] ?? Number.POSITIVE_INFINITY;
+    if (index >= 0 && index < times.length && mark > previous && mark < next) {
+      times[index] = mark;
+    }
+  }
+  // The last slot is the window's end itself, so the axis reaches the close.
+  // It moves by under half a step and stays after its neighbor. Left alone
+  // when the cap cut the slots short of the end.
+  if (count > 0 && count === stepsToEnd) {
+    times[count - 1] = Math.round(timeSpanEnd);
+  }
+  return times;
+}
 
 function fadeLineColor(color: string) {
   const parsed = colord(color);
@@ -90,7 +176,10 @@ function flattenColor(color: string, background: string) {
 }
 
 type IChartHoverData = {
+  // Source (UTC) timestamp of the hovered point.
   time: number;
+  // The same point on the chart's own time scale.
+  chartTime: number;
   price: number;
   x: number;
   y: number;
@@ -112,6 +201,7 @@ export type IStockPriceLineChartHoverPoint = {
 export function StockPriceLineChart({
   data: sourceData,
   height,
+  lineColorToken,
   pulseLastPoint,
   previousClose,
   showCurrentPriceLabel,
@@ -119,11 +209,22 @@ export function StockPriceLineChart({
   testID,
   hoverLabelShowsPrice = true,
   hoverLabelLargePrice = false,
+  showPriceScale = true,
+  timeScaleRightOffsetPixels = LAST_POINT_RIGHT_GAP,
+  showHoverLabel = true,
+  clearHoverOnTouchEnd = false,
   onHoverChange,
+  onScrubChange,
+  timeSpanEnd,
   trend = 'up',
 }: {
   data: IMarketTokenChart;
   height: number;
+  lineColorToken?: 'textSuccess' | 'green9' | 'bgAccent';
+  // End (unix seconds) of a window that is still filling in. The time axis
+  // runs on to it, leaving the part not reached yet empty on the right. Omit
+  // for a series that spans its window.
+  timeSpanEnd?: number;
   pulseLastPoint?: boolean;
   // Previous session close. Drawn as a dashed line with a "Prev close" tag and
   // its own axis label, and kept inside the price scale even when the range
@@ -142,6 +243,11 @@ export function StockPriceLineChart({
   hoverLabelShowsPrice?: boolean;
   // Lifts the card's price to $bodyMdMedium, 2px under the time.
   hoverLabelLargePrice?: boolean;
+  showPriceScale?: boolean;
+  timeScaleRightOffsetPixels?: number;
+  showHoverLabel?: boolean;
+  clearHoverOnTouchEnd?: boolean;
+  onScrubChange?: (active: boolean) => void;
   // Called with undefined when the pointer leaves the plot, and on unmount.
   onHoverChange?: (point: IStockPriceLineChartHoverPoint | undefined) => void;
   // Direction of the drawn range: the line, its fill, the live pulse and the
@@ -152,20 +258,75 @@ export function StockPriceLineChart({
   const intl = useIntl();
   const { formatDate } = useFormatDate();
   const [hoverData, setHoverData] = useState<IChartHoverData | null>(null);
+  const useNativeScrub = platformEnv.isNative;
+  const pointerTrackingRef = useRef(false);
+  const handleScrubChange = useCallback(
+    (active: boolean) => {
+      pointerTrackingRef.current = active;
+      if (!active && clearHoverOnTouchEnd) setHoverData(null);
+      onScrubChange?.(active);
+    },
+    [clearHoverOnTouchEnd, onScrubChange],
+  );
   const [chartWidth, setChartWidth] = useState(0);
   // Everything drawn or scrubbed reads the thinned series, so the hover snaps
   // only to points that sit on the line. Until the width is known, the full
   // series is drawn.
-  const data = useMemo(
-    () =>
-      chartWidth > 0
-        ? downsampleChartLine(
-            sourceData,
-            Math.floor(chartWidth / MIN_POINT_SPACING),
-          )
-        : sourceData,
-    [sourceData, chartWidth],
+  const data = useMemo(() => {
+    if (chartWidth <= 0) {
+      return sourceData;
+    }
+    // Points are spaced over the width the series actually takes.
+    const first = sourceData[0]?.[0];
+    const last = sourceData.at(-1)?.[0];
+    const coveredShare =
+      timeSpanEnd !== undefined &&
+      first !== undefined &&
+      last !== undefined &&
+      timeSpanEnd > last &&
+      last > first
+        ? (last - first) / (timeSpanEnd - first)
+        : 1;
+    return downsampleChartLine(
+      sourceData,
+      Math.max(2, Math.floor((chartWidth * coveredShare) / MIN_POINT_SPACING)),
+    );
+  }, [sourceData, chartWidth, timeSpanEnd]);
+  // lightweight-charts places ticks and picks the date tick in UTC, so web
+  // feeds it local wall-clock times to put the date tick on local midnight.
+  // Native lays out its own ticks in local time and keeps the source times.
+  const localTimeScale = useMemo(
+    () => (platformEnv.isNative ? undefined : createLocalTimeScale(data)),
+    [data],
   );
+  const chartData = localTimeScale?.data ?? data;
+  // The overlay line carries the blank slots: a null value is a gap on both
+  // renderers, and its times join the time scale without drawing anything.
+  const overlayData = useMemo<ILightweightSecondaryLineChart>(() => {
+    const extension = buildStockPriceLineChartTimeExtension({
+      data,
+      timeSpanEnd,
+    });
+    if (extension.length === 0) {
+      return chartData;
+    }
+    let previousTime = chartData.at(-1)?.[0] ?? -Infinity;
+    return [
+      ...chartData,
+      ...extension.map((time): [number, null] => {
+        // Same shift, and the same strictly increasing guard, as the series.
+        const chartTime = Math.max(
+          localTimeScale ? time + getLocalTimeOffsetSeconds(time) : time,
+          previousTime + 1,
+        );
+        previousTime = chartTime;
+        return [chartTime, null];
+      }),
+    ];
+  }, [chartData, data, localTimeScale, timeSpanEnd]);
+  // Read through a ref: a new `onHover` would rebuild the chart instance.
+  const toUtcTimestampRef = useRef(localTimeScale?.toUtcTimestamp);
+  toUtcTimestampRef.current = localTimeScale?.toUtcTimestamp;
   const priceFormatter = useCallback(
     (price: number) => {
       if (priceScaleFormat === 'full') return formatChartPriceFull(price);
@@ -197,27 +358,40 @@ export function StockPriceLineChart({
       y?: number;
     }) => {
       if (
+        clearHoverOnTouchEnd &&
+        !platformEnv.isNative &&
+        !pointerTrackingRef.current
+      ) {
+        setHoverData(null);
+        return;
+      }
+      if (
         time !== undefined &&
         price !== undefined &&
         x !== undefined &&
         y !== undefined
       ) {
-        setHoverData({ time, price, x, y });
+        setHoverData({
+          time: toUtcTimestampRef.current?.(time) ?? time,
+          chartTime: time,
+          price,
+          x,
+          y,
+        });
       } else {
         setHoverData(null);
       }
     },
-    [],
+    [clearHoverOnTouchEnd],
   );
-  // Native charts keep tracking locally across refreshes. Keep an optional price
-  // header on that point too, until it leaves the refreshed range.
+  // Keep a held point across live refreshes until it leaves the selected range.
   useEffect(() => {
     setHoverData((current) => {
-      if (!platformEnv.isNative || !current) return null;
+      if ((!useNativeScrub && !clearHoverOnTouchEnd) || !current) return null;
       const point = data.find(([time]) => time === current.time);
       return point ? { ...current, price: point[1] } : null;
     });
-  }, [data]);
+  }, [data, useNativeScrub, clearHoverOnTouchEnd]);
 
   const hoverPoint = useMemo<IStockPriceLineChartHoverPoint | undefined>(() => {
     if (!hoverData) {
@@ -245,6 +419,21 @@ export function StockPriceLineChart({
   const dimmedLineColor = useMemo(
     () => fadeLineColor(solidLineColor),
     [solidLineColor],
+  );
+  const lineColorOverride = lineColorToken
+    ? theme[lineColorToken].val
+    : undefined;
+  const seriesColorOverrides = useMemo(
+    () =>
+      lineColorOverride
+        ? {
+            lineColor: fadeLineColor(lineColorOverride),
+            patternColor: lineColorOverride,
+            pulseLastPointColor: lineColorOverride,
+            secondaryLineColor: lineColorOverride,
+          }
+        : undefined,
+    [lineColorOverride],
   );
   const crosshairVertLineColor = theme.textSubdued.val;
   const pageBackgroundColor = theme.bgApp.val;
@@ -297,15 +486,18 @@ export function StockPriceLineChart({
   // web the solid overlay is cut at the cursor (native cuts it while
   // scrubbing), still curved over the full series so it never leaves the
   // faded line underneath.
-  const solidLineEndTime = platformEnv.isNative ? undefined : hoverData?.time;
+  const solidLineEndTime = platformEnv.isNative
+    ? undefined
+    : hoverData?.chartTime;
 
   const nativeScrubOptions = useMemo<
     ILightweightChartNativeScrubOptions | undefined
   >(() => {
-    if (!platformEnv.isNative) return undefined;
+    if (!useNativeScrub) return undefined;
     return {
       labels: Object.fromEntries(
         data.map(([time, price]) => {
+          if (!showHoverLabel) return [time, { time: '' }];
           const parts = numberFormatAsRaw(String(price), {
             formatter: 'price',
             formatterOptions: HOVER_PRICE_FORMATTER_OPTIONS,
@@ -338,12 +530,17 @@ export function StockPriceLineChart({
       textColor: theme.text.val,
       timeColor: theme.textDisabled.val,
       largePrice: hoverLabelLargePrice,
+      showTooltip: showHoverLabel,
+      exitOnTouchEnd: clearHoverOnTouchEnd,
     };
   }, [
     data,
     formatDate,
     hoverLabelShowsPrice,
     hoverLabelLargePrice,
+    showHoverLabel,
+    clearHoverOnTouchEnd,
+    useNativeScrub,
     theme.bg.val,
     theme.borderSubdued.val,
     theme.text.val,
@@ -407,13 +604,14 @@ export function StockPriceLineChart({
       height={height}
       onLayout={(event) => {
         const width = event.nativeEvent.layout.width;
-        if (width !== chartWidth) {
+        // Hidden tabs can report zero width; retain the last sampling width.
+        if (width > 0 && width !== chartWidth) {
           setChartWidth(width);
         }
       }}
     >
       <LightweightChart
-        data={data}
+        data={chartData}
         height={height}
         lineColor={dimmedLineColor}
         lineWidth={1}
@@ -421,7 +619,8 @@ export function StockPriceLineChart({
         // read as the chart's fill, not as part of the faded tail.
         patternColor={solidLineColor}
         pulseLastPointColor={solidLineColor}
-        secondaryLineData={data}
+        secondaryLineData={overlayData}
+        secondaryLineBlankSlots
         secondaryLineEndTime={solidLineEndTime}
         secondaryLineColor={solidLineColor}
         secondaryLineWidth={2}
@@ -429,21 +628,26 @@ export function StockPriceLineChart({
         crosshairVertLineStyle={CROSSHAIR_VERT_LINE_STYLE}
         seriesType="dotted-area"
         lineType="curved"
-        showPriceScale
+        showPriceScale={showPriceScale}
         referenceLine={referenceLine}
         showLastValue={showCurrentPriceLabel}
+        {...(!showPriceScale && {
+          showPriceScale: false,
+          showLastValue: false,
+        })}
         showLastValuePriceLine={false}
         lastValueLabelColor={currentPriceLabelColor}
         showLastPointMarker={false}
         preserveChartInstanceOnDataChange
         pulseLastPoint={pulseLastPoint}
+        {...seriesColorOverrides}
         showTimeScale
         priceScaleMargins={PRICE_SCALE_MARGINS}
         priceScaleEntireTextOnly
         // The right axis draws its labels left-aligned, so any reserved width
         // shows up as a gap after short prices. Let it fit its widest label.
         priceScaleMinimumWidth={0}
-        timeScaleRightOffsetPixels={LAST_POINT_RIGHT_GAP}
+        timeScaleRightOffsetPixels={timeScaleRightOffsetPixels}
         priceFormatter={priceFormatter}
         priceTickFormatter={priceTickFormatter}
         priceFormatBase={priceFormatBase}
@@ -451,14 +655,18 @@ export function StockPriceLineChart({
         priceScaleFormat={priceScaleFormat}
         fontSize={11}
         useTimeScaleTickMarkWithoutUnit
+        clearHoverOnTouchEnd={clearHoverOnTouchEnd}
         nativeScrubOptions={nativeScrubOptions}
+        onScrubChange={
+          clearHoverOnTouchEnd || onScrubChange ? handleScrubChange : undefined
+        }
         onHover={
           platformEnv.isNativeAndroid && !onHoverChange
             ? undefined
             : handleHover
         }
       />
-      {!platformEnv.isNative && hoverData && tooltipPosition ? (
+      {showHoverLabel && !useNativeScrub && hoverData && tooltipPosition ? (
         <Stack
           testID="stock-price-line-chart-hover-label"
           position="absolute"

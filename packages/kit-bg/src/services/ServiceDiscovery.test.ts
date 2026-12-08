@@ -48,6 +48,114 @@ describe('ServiceDiscovery', () => {
     jest.clearAllMocks();
   });
 
+  it('reports more history only when there are entries past the loaded page', async () => {
+    const entries = Array.from({ length: 50 }, (_, index) => ({
+      id: `history-${index}`,
+      url: `https://example.com/${index}`,
+      title: `Entry ${index}`,
+      logo: 'data:image/png;base64,abc',
+      createdAt: index,
+    }));
+    const service = {
+      backgroundApi: {
+        simpleDb: {
+          browserHistory: {
+            getPage: jest.fn(
+              ({ limit, offset = 0 }: { limit: number; offset?: number }) =>
+                Promise.resolve({
+                  data: entries.slice(offset, offset + limit),
+                  total: entries.length,
+                }),
+            ),
+          },
+        },
+      },
+    } as unknown as ServiceDiscovery;
+
+    await expect(
+      ServiceDiscovery.prototype.fetchHistoryData.call(service, 1),
+    ).resolves.toEqual({ data: entries.slice(0, 25), hasMore: true });
+    await expect(
+      ServiceDiscovery.prototype.fetchHistoryData.call(service, 2),
+    ).resolves.toEqual({ data: entries, hasMore: false });
+  });
+
+  it('uses browserHistory.search instead of getRawData when keyword is given and preserves Fuse highlights', async () => {
+    const candidates = [
+      {
+        id: 'history-1',
+        url: 'https://app.uniswap.org',
+        title: 'Uniswap Interface',
+        logo: 'https://app.uniswap.org/favicon.ico',
+        createdAt: 200,
+      },
+    ];
+    const search = jest.fn().mockResolvedValue(candidates);
+    const getRawData = jest.fn();
+    const service = {
+      backgroundApi: {
+        simpleDb: {
+          browserHistory: {
+            search,
+            getRawData,
+          },
+        },
+      },
+    } as unknown as ServiceDiscovery;
+
+    const result = await ServiceDiscovery.prototype.getHistoryData.call(
+      service,
+      {
+        keyword: 'uniswap',
+        sliceCount: 200,
+        generateIcon: false,
+      },
+    );
+
+    expect(search).toHaveBeenCalledWith({ keyword: 'uniswap', limit: 200 });
+    expect(getRawData).not.toHaveBeenCalled();
+    expect(result).toHaveLength(1);
+    expect(result[0].id).toBe('history-1');
+    expect(result[0].titleMatch?.key).toBe('title');
+    expect(result[0].urlMatch?.key).toBe('url');
+  });
+
+  it('uses getPage instead of getRawData in getHistoryData when no keyword is given', async () => {
+    const entries = [
+      {
+        id: 'history-1',
+        url: 'https://example.com/1',
+        title: 'Entry 1',
+        logo: 'https://example.com/1.png',
+        createdAt: 100,
+      },
+    ];
+    const getPage = jest.fn().mockResolvedValue({ data: entries, total: 50 });
+    const getRawData = jest.fn();
+    const service = {
+      backgroundApi: {
+        simpleDb: {
+          browserHistory: {
+            getPage,
+            getRawData,
+          },
+        },
+      },
+    } as unknown as ServiceDiscovery;
+
+    const result = await ServiceDiscovery.prototype.getHistoryData.call(
+      service,
+      {
+        sliceCount: 6,
+        generateIcon: false,
+      },
+    );
+
+    expect(result).toEqual(entries);
+    expect(getPage).toHaveBeenCalledWith({ limit: 6, offset: 0 });
+    expect(getRawData).not.toHaveBeenCalled();
+  });
+
   it('drops stored bookmark logos when icons are disabled', async () => {
     const buildWebsiteIconUrl = jest.fn();
     const service = {

@@ -2,19 +2,44 @@ import BigNumber from 'bignumber.js';
 
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import type {
+  ICheckAmountAlert,
   IEarnStakeType,
   IEarnTokenInfo,
+  IEarnTokenItem,
   IEarnWithdrawActionIcon,
   IProtocolInfo,
   IStakeEarnDetail,
+  IStakeTransactionConfirmation,
 } from '@onekeyhq/shared/types/staking';
+import { ECheckAmountActionType } from '@onekeyhq/shared/types/staking';
 
-const NATIVE_EARN_WRAPPED_ETH_SYMBOL = 'WETH';
 const BORROW_CLAIM_SCOPE_VERSION = 'v1';
 const BORROW_SET_COLLATERAL_SCOPE_VERSION = 'v1';
 
-function isNativeEarnEthSymbol(symbol?: string) {
-  return symbol?.toUpperCase() === 'ETH';
+export function normalizeEarnActionAmountScope(amount: string): string {
+  if (!amount.trim()) return amount;
+  const value = new BigNumber(amount);
+  return value.isFinite() ? value.toFixed() : amount;
+}
+
+export function createEarnActionScopeGuard() {
+  let scope: string | undefined;
+  let generation = 0;
+  return {
+    update(nextScope: string) {
+      if (scope !== nextScope) {
+        scope = nextScope;
+        generation += 1;
+      }
+    },
+    capture() {
+      const captured = generation;
+      return () => captured === generation;
+    },
+    invalidate() {
+      generation += 1;
+    },
+  };
 }
 
 export const buildLocalTxStatusSyncId = ({
@@ -310,74 +335,26 @@ export function resolveStakeTokenAddress(params?: {
   return params.address || '';
 }
 
-export function resolveNativeEarnStakeType({
-  isNativeProvider,
-  vaultSymbol,
-  tokenIsNative,
+export function resolveSelectedStakeAsset({
+  assets,
+  selectedToken,
+  initialToken,
 }: {
-  isNativeProvider: boolean;
-  vaultSymbol?: string;
-  tokenIsNative?: boolean;
-}): IEarnStakeType | undefined {
-  if (!isNativeProvider) {
-    return undefined;
-  }
-
-  const normalizedVaultSymbol = vaultSymbol?.toUpperCase();
-  if (normalizedVaultSymbol !== 'ETH' && normalizedVaultSymbol !== 'WETH') {
-    return undefined;
-  }
-
-  return tokenIsNative ? 'wrap' : 'normal';
-}
-
-export function resolveNativeEarnProtocolSymbol({
-  isNativeProvider,
-  protocolSymbol,
-}: {
-  isNativeProvider: boolean;
-  protocolSymbol?: string;
+  assets: IEarnTokenItem[];
+  selectedToken?: { address?: string; symbol?: string; isNative?: boolean };
+  initialToken?: { address?: string; symbol?: string; isNative?: boolean };
 }) {
-  if (!isNativeProvider) {
-    return protocolSymbol || '';
-  }
-  return isNativeEarnEthSymbol(protocolSymbol)
-    ? NATIVE_EARN_WRAPPED_ETH_SYMBOL
-    : protocolSymbol || '';
-}
-
-export function resolveNativeEarnStakeRequestSymbol({
-  isNativeProvider,
-  protocolSymbol,
-  tokenSymbol,
-  tokenIsNative,
-  wrappedTokenSymbol,
-}: {
-  isNativeProvider: boolean;
-  protocolSymbol?: string;
-  tokenSymbol?: string;
-  tokenIsNative?: boolean;
-  wrappedTokenSymbol?: string;
-}) {
-  if (!isNativeProvider) {
-    return protocolSymbol || tokenSymbol || '';
-  }
-  if (tokenIsNative) {
-    return (
-      wrappedTokenSymbol ||
-      resolveNativeEarnProtocolSymbol({
-        isNativeProvider,
-        protocolSymbol,
-      })
-    );
-  }
-  return (
-    tokenSymbol ||
-    resolveNativeEarnProtocolSymbol({
-      isNativeProvider,
-      protocolSymbol,
-    })
-  );
+  const findToken = (token?: typeof selectedToken) =>
+    token
+      ? assets.find(
+          ({ info }) =>
+            normalizeStakeTokenAddress(info) ===
+              normalizeStakeTokenAddress(token) &&
+            info.symbol.toLowerCase() === token.symbol?.toLowerCase(),
+        )
+      : undefined;
+  // Preserve the user's selection on balance refresh; otherwise prefer the entry asset.
+  return findToken(selectedToken) ?? findToken(initialToken) ?? assets[0];
 }
 
 export function buildStakeTokenUniqueKey(params?: {
@@ -397,6 +374,21 @@ export function buildStakeTokenUniqueKey(params?: {
 
 export function isInvalidAmount(num: string): boolean {
   return BigNumber(num).isNaN() || num.endsWith('.');
+}
+
+// How long an Earn form's emptied box keeps the last figures (dimmed) after
+// its last key, the same in every form: a digit deleted and typed again
+// reads as a change, not a blink, and the keys on the way to a new amount
+// ("0", "0.") keep them through a slow typist's pauses. A longer pause with
+// no amount turns them into dashes
+export const EARN_EMPTIED_HOLD_MS = 600;
+
+// The amount a typed value stands for, as the box shows it once it loses
+// focus: "1." and "1.0" on the way to "1.05" are 1, so an Earn form keeps
+// its figures and its button for them and asks nothing new
+export function getTypedAmountValue(typed: string): string {
+  const value = BigNumber(typed);
+  return value.isNaN() ? '' : value.toFixed();
 }
 
 export function countDecimalPlaces(input: string | number): number {
@@ -424,13 +416,13 @@ export function countDecimalPlaces(input: string | number): number {
 
 export function shouldShowStakingSummaryCard({
   isDisabled,
-  isPendleProvider,
+  usesMarketLayout,
   amountValue,
   hasSummarySection,
   showPendleTransactionSection,
 }: {
   isDisabled?: boolean;
-  isPendleProvider: boolean;
+  usesMarketLayout: boolean;
   amountValue: string;
   hasSummarySection: boolean;
   showPendleTransactionSection: boolean;
@@ -439,9 +431,80 @@ export function shouldShowStakingSummaryCard({
     return false;
   }
 
-  if (isPendleProvider && Number(amountValue) <= 0) {
+  if (usesMarketLayout && Number(amountValue) <= 0) {
     return false;
   }
 
   return hasSummarySection || showPendleTransactionSection;
+}
+
+/** A standalone approval earns nothing; permits are consumed by the actual deposit. */
+export function getStakeTransactionConfirmationAction({
+  stakeType,
+  shouldApprove,
+  usePermitApprove,
+}: {
+  stakeType?: IEarnStakeType;
+  shouldApprove: boolean;
+  usePermitApprove: boolean;
+}): ECheckAmountActionType.STAKING | 'approve' {
+  return stakeType !== 'wrap' && shouldApprove && !usePermitApprove
+    ? 'approve'
+    : ECheckAmountActionType.STAKING;
+}
+
+export async function validateWrapStake({
+  check,
+  isCurrent,
+}: {
+  check: () => Promise<{
+    code: unknown;
+    message: string;
+    data?: { alerts?: ICheckAmountAlert[] };
+  }>;
+  isCurrent: () => boolean;
+}): Promise<
+  | { status: 'ready' | 'stale' }
+  | { status: 'invalid'; message: string; alerts: ICheckAmountAlert[] }
+> {
+  const response = await check();
+  if (!isCurrent()) return { status: 'stale' };
+  const alerts = response.data?.alerts || [];
+  const success = response.code === 0 || response.code === '0';
+  if (!success || alerts.length > 0) {
+    return {
+      status: 'invalid',
+      message: success ? '' : response.message,
+      alerts,
+    };
+  }
+  return { status: 'ready' };
+}
+
+export async function resolveStakeSubmissionConfirmation({
+  deferredSetupQuote,
+  isWrapStake,
+  requiresCurrentQuote,
+  shouldApprove,
+  confirmation,
+  isCurrentConfirmation,
+  fetchConfirmation,
+}: {
+  deferredSetupQuote: boolean;
+  isWrapStake: boolean;
+  requiresCurrentQuote: boolean;
+  shouldApprove: boolean;
+  confirmation?: IStakeTransactionConfirmation;
+  isCurrentConfirmation: boolean;
+  fetchConfirmation: () => Promise<IStakeTransactionConfirmation | undefined>;
+}): Promise<IStakeTransactionConfirmation | undefined> {
+  // The wrap's executable amount is checked separately before submission.
+  if (deferredSetupQuote && isWrapStake) return undefined;
+  if (
+    (deferredSetupQuote || requiresCurrentQuote) &&
+    (shouldApprove || !confirmation || !isCurrentConfirmation)
+  ) {
+    return fetchConfirmation();
+  }
+  return confirmation;
 }

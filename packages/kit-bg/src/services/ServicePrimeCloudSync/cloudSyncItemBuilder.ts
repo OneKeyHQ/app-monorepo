@@ -2,7 +2,9 @@ import { sha512 } from '@noble/hashes/sha512';
 import { isNil } from 'lodash';
 
 import { decryptStringAsync } from '@onekeyhq/core/src/secret';
+import { sha512ProSync } from '@onekeyhq/core/src/secret/hash';
 import {
+  DEV_UNKNOWN_AVATAR_DEVICE_ID,
   WALLET_TYPE_HW,
   WALLET_TYPE_QR,
 } from '@onekeyhq/shared/src/consts/dbConsts';
@@ -13,8 +15,12 @@ import {
 } from '@onekeyhq/shared/src/errors';
 import bufferUtils from '@onekeyhq/shared/src/utils/bufferUtils';
 import cloudSyncUtils from '@onekeyhq/shared/src/utils/cloudSyncUtils';
+import { resolveQrWalletDeviceType } from '@onekeyhq/shared/src/utils/hardwareDeviceTypes';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
-import { EHardwareVendor } from '@onekeyhq/shared/types/device';
+import {
+  EHardwareVendor,
+  type IOneKeyDeviceType,
+} from '@onekeyhq/shared/types/device';
 import type {
   ICloudSyncCredential,
   ICloudSyncCredentialForLock,
@@ -72,6 +78,7 @@ class CloudSyncItemBuilder {
     const pwdHash = this.getPwdHash(syncCredential);
 
     return (
+      !item.pendingPublicAccountDeletionAt &&
       (forceSync || !item.localSceneUpdated) &&
       (item.data || item.isDeleted) &&
       item.dataTime &&
@@ -154,6 +161,39 @@ class CloudSyncItemBuilder {
       walletType,
       walletHash: hdWalletHash,
       passphraseState,
+    };
+  }
+
+  buildQrWalletSyncKey({
+    deviceType,
+    deviceName,
+    rawDeviceId,
+    passphraseState,
+  }: {
+    deviceType: IOneKeyDeviceType | undefined;
+    deviceName?: string;
+    rawDeviceId: string | undefined;
+    passphraseState?: string;
+  }) {
+    if (!rawDeviceId || rawDeviceId === DEV_UNKNOWN_AVATAR_DEVICE_ID) {
+      throw new OneKeyLocalError(
+        'Valid rawDeviceId is required for QrWallet sync',
+      );
+    }
+    const normalizedDeviceType = resolveQrWalletDeviceType({
+      deviceName,
+      deviceType,
+    });
+    // Stable device-scoped primary key: deviceType lives in the encrypted payload so
+    // model inference or firmware updates never cause sync key drift.
+    const rawKeyBody = `qr:${rawDeviceId}:${passphraseState || ''}`;
+    const rawKey = `${EPrimeCloudSyncDataType.QrWallet} >> ${rawKeyBody}`;
+    const key = sha512ProSync({ data: rawKey });
+    return {
+      rawKeyBody,
+      rawKey,
+      key,
+      deviceType: normalizedDeviceType,
     };
   }
 
@@ -288,8 +328,8 @@ class CloudSyncItemBuilder {
             itemId: item.id,
             dataType: item.dataType,
           });
-        } catch (error) {
-          console.error('decryptSyncItem keyless decrypt error', error, item);
+        } catch {
+          console.error('decryptSyncItem keyless decrypt error', item.dataType);
           throw new IncorrectMasterPassword();
         }
       } else if (keylessCloudSyncUtils.isKeylessPwdHash(item.pwdHash)) {
@@ -338,8 +378,8 @@ class CloudSyncItemBuilder {
           rawDataJson = JSON.parse(decryptedData) as ICloudSyncRawDataJson;
           item.pwdHash = credentialPwdHash || '';
         }
-      } catch (error) {
-        console.error('decryptSyncItem jsonParse error', error, item);
+      } catch {
+        console.error('decryptSyncItem jsonParse error', item.dataType);
       }
       item.rawDataJson = rawDataJson;
       item.rawData = decryptedData || '';

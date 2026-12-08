@@ -19,6 +19,7 @@ import {
   ROBINHOOD_NETWORK_ID,
   dangerAggregateTokenNetworkRepresent,
   getPresetNetworks,
+  getRetiredPresetNetwork,
   presetNetworksMap,
 } from '@onekeyhq/shared/src/config/presetNetworks';
 import {
@@ -205,7 +206,10 @@ class ServiceNetwork extends ServiceBase {
       // them here. Without this, a stale server-network entry would keep showing
       // in the wallet network selector until the next successful server fetch.
       perf.markStart('filterNetworks-excludeTrashNetwork');
-      networks = networks.filter((n) => n.status !== ENetworkStatus.TRASH);
+      networks = networks.filter(
+        (n) =>
+          n.status !== ENetworkStatus.TRASH && !getRetiredPresetNetwork(n.id),
+      );
       perf.markEnd('filterNetworks-excludeTrashNetwork');
 
       perf.markStart('filterNetworks-excludeCustomNetwork');
@@ -563,14 +567,20 @@ class ServiceNetwork extends ServiceBase {
     if (!networkId) {
       return [];
     }
-    const map = await this.getDeriveInfoMapOfNetwork({
-      networkId,
-    });
-    return Object.entries(map)
+    const { accountDeriveInfo, accountDeriveMode } =
+      await this.getVaultSettings({
+        networkId,
+      });
+    return Object.entries(accountDeriveInfo)
       .map(([k, v]) => {
         if (
           enabledItems &&
-          !enabledItems.find((item) => item.template === v.template)
+          !enabledItems.some(
+            (item) =>
+              item.template === v.template &&
+              (accountDeriveMode !== 'walletContract' ||
+                item.addressEncoding === v.addressEncoding),
+          )
         ) {
           return null;
         }

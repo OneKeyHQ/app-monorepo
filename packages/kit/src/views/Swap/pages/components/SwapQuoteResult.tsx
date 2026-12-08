@@ -66,6 +66,7 @@ import {
   useSwapQuoteProgressState,
 } from '../../hooks/useSwapState';
 import { SwapTestIDs } from '../../testIDs';
+import { getSwapDisplayRate } from '../../utils/swapAmountUtils';
 import { getSwapQuoteTokenTaxPercentages } from '../../utils/swapTokenTaxUtils';
 
 import SwapApproveAllowanceSelectContainer from './SwapApproveAllowanceSelectContainer';
@@ -75,6 +76,7 @@ import SwapSlippageTriggerContainer from './SwapSlippageTriggerContainer';
 interface ISwapQuoteResultProps {
   quoteResult?: IFetchQuoteResult;
   fixedReverseRate?: boolean;
+  hasXmrQuoteAddresses?: boolean;
   onOpenProviderList?: () => void;
   refreshAction: (manual?: boolean) => void;
 }
@@ -147,6 +149,7 @@ function SwapQuoteResultAccordion({
 
 const SwapQuoteResult = ({
   fixedReverseRate,
+  hasXmrQuoteAddresses = true,
   onOpenProviderList,
   quoteResult,
   refreshAction,
@@ -290,6 +293,9 @@ const SwapQuoteResult = ({
       />
     );
   }
+  if (!hasXmrQuoteAddresses) {
+    return null;
+  }
   if (isWaitingForQuote) {
     return (
       <XStack alignItems="center">
@@ -402,7 +408,15 @@ const SwapQuoteResult = ({
         renderTrigger={(open) => (
           <SwapQuoteResultRate
             fixedReverse={fixedReverseRate}
-            rate={quoteResultForDisplay?.instantRate}
+            rate={
+              quoteResultForDisplay?.instantRate
+                ? getSwapDisplayRate(
+                    quoteResultForDisplay.instantRate,
+                    fromToken.balanceMultiplier,
+                    toToken.balanceMultiplier,
+                  )
+                : undefined
+            }
             quoting={quoting}
             fromToken={fromToken}
             toToken={toToken}
@@ -423,8 +437,8 @@ const SwapQuoteResult = ({
         <Divider mt="$4" />
         {quoteResultForDisplay?.allowanceResult ? (
           <SwapApproveAllowanceSelectContainer
-            allowanceResult={quoteResultForDisplay?.allowanceResult}
-            fromTokenSymbol={fromToken?.symbol ?? ''}
+            allowanceResult={quoteResultForDisplay.allowanceResult}
+            fromToken={quoteResultForDisplay.fromTokenInfo}
             isLoading={isQuotePresentationLoading}
           />
         ) : null}

@@ -7,12 +7,12 @@ import { useIntl } from 'react-intl';
 
 import type { IBadgeType } from '@onekeyhq/components';
 import {
-  Alert,
   Badge,
   Button,
   Dialog,
   Divider,
   Empty,
+  Notice,
   Page,
   SizableText,
   Spinner,
@@ -465,9 +465,8 @@ export default function PrimeInfiniSubscription() {
           </YStack>
 
           {isRenewalStopped ? (
-            <Alert
-              type="warning"
-              icon="InfoCircleOutline"
+            <Notice
+              type="info"
               title={intl.formatMessage({
                 id: ETranslations.prime_renewal_canceled__title,
               })}
@@ -478,7 +477,7 @@ export default function PrimeInfiniSubscription() {
             />
           ) : null}
           {!isRenewalStopped && nextInvoiceText ? (
-            <Alert
+            <Notice
               type="info"
               icon="EmailOutline"
               title={intl.formatMessage({

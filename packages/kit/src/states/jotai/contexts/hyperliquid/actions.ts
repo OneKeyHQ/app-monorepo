@@ -7,6 +7,7 @@ import { Toast } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import type { IAppNavigation } from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { ContextJotaiActionsBase } from '@onekeyhq/kit/src/states/jotai/utils/ContextJotaiActionsBase';
+import { isPerpsOrderFormDataOfInstrument } from '@onekeyhq/kit/src/views/Perp/utils/perpsMarketDataFreshness';
 import { buildPerpsAssetCtxsByDexFromAllDexsSnapshot } from '@onekeyhq/kit/src/views/Perp/utils/tokenSelectorInitialListCache';
 import {
   appIsLocked,
@@ -14,9 +15,9 @@ import {
   perpsActiveAccountIsAgentReadyAtom,
   perpsActiveAssetAtom,
   perpsActiveAssetCtxAtom,
-  perpsActiveAssetCtxDisplayAtom,
   perpsActiveAssetDataAtom,
   perpsActiveOrderBookOptionsAtom,
+  perpsCommonConfigPersistAtom,
   perpsDepositOrderAtom,
   perpsTradingPreferencesAtom,
   spotActiveAssetAtom,
@@ -25,6 +26,10 @@ import {
   spotAssetCtxsMapAtom,
   spotBalancesAtom,
   tradingModeAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import type {
+  IPerpsActiveOrderBookOptionsAtom,
+  ISpotActiveAssetCtxAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { IAccountDeriveTypes } from '@onekeyhq/kit-bg/src/vaults/types';
 import { makeTimeoutPromise } from '@onekeyhq/shared/src/background/backgroundUtils';
@@ -72,7 +77,6 @@ import {
   getPerpsOrderAmendKind,
 } from '@onekeyhq/shared/src/utils/perpsTpSlUtils';
 import {
-  findTokensByAlias,
   formatPriceToSignificantDigits,
   formatSpotAssetCtx,
   getTriggerEffectivePrice,
@@ -80,7 +84,6 @@ import {
   isSpotInstrument,
   resolveTradingSize,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
-import type { ITokenSearchAliases } from '@onekeyhq/shared/src/utils/perpsUtils';
 import {
   getPerpsL2BookSnapshotCacheKeys,
   swrCacheUtils,
@@ -98,26 +101,30 @@ import {
   ETriggerOrderType,
   type IL2BookOptions,
   type IPerpOrderBookTickOptionPersist,
+  type IPerpsTradeAnalyticsContext,
+  type IPerpsTradingUiMode,
   type IPlaceOrderByCoinParams,
 } from '@onekeyhq/shared/types/hyperliquid/types';
 
 import {
   activeTradeInstrumentAtom,
   bboAtom,
+  confirmedTradeInstrumentAtom,
   connectionStateAtom,
   contextAtomMethod,
+  emptyPerpsPositions,
   l2BookAtom,
+  limitPriceSeedAtom,
   openTokenSelectorsAtom,
   orderBookTickOptionsAtom,
+  orderFormBeforeSwitchAtom,
   perpsActiveOpenOrdersAtom,
   perpsActivePositionAtom,
   perpsActiveTwapOrdersAtom,
   perpsAllAssetCtxsAtom,
-  perpsAllAssetsFilteredAtom,
   perpsAllMidsAtom,
   perpsL2BookColdCacheAtom,
   perpsLedgerUpdatesAtom,
-  perpsTokenSearchAliasesAtom,
   perpsTwapHistoryAtom,
   perpsTwapSliceFillsAtom,
   subscriptionActiveAtom,
@@ -125,6 +132,7 @@ import {
   tradingFormAtom,
   tradingFormEnvAtom,
   tradingLoadingAtom,
+  unsettledAssetChangeRequestIdsAtom,
 } from './atoms';
 import { EActionType, withToast } from './utils';
 import {
@@ -141,11 +149,13 @@ import {
   getPerpsActiveAccountChangedMessage,
   getPerpsOrderChangedMessage,
   getPerpsOrderNoLongerEligibleForChaseMessage,
+  getPerpsTargetMarketDataChangedMessage,
   getPerpsTokenInfoNotFoundMessage,
   getPerpsTradingNotEnabledMessage,
 } from './utils/config';
 import {
   captureSubscriptionRecoveryProof,
+  isTradeInstrumentLoaded,
   publishLatestOrderBookOptions,
   recoverSubscriptionsWithProof,
   shouldSyncSubscriptionsAfterInstrumentChange,
@@ -181,6 +191,9 @@ type IAccountModeAbstraction = 'unifiedAccount' | 'portfolioMargin';
 type IRunEnableTradingFlow = () => Promise<unknown>;
 
 const MAX_LEDGER_UPDATES = 200;
+// More switches than this without one landing or being put back do not
+// happen by hand.
+const UNSETTLED_ASSET_CHANGE_REQUESTS_KEPT = 16;
 const ACCOUNT_MODE_USER_WALLET_TIMEOUT_MS = platformEnv.isNative
   ? 60_000
   : 15_000;
@@ -405,6 +418,26 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
 
   private activeInstrumentChangeRequestId = 0;
 
+  // Every switch asked for, also a spot pick still looking up its token. The
+  // newest one asked wins, but a pick owns the page only once it begins, so
+  // one turned down on lookup never cuts short the switch on its way.
+  private activeInstrumentSwitchAskId = 0;
+
+  private pendingSpotInstrumentLookupId: number | undefined;
+
+  // The service's request for the page's latest switch, which the switches
+  // of every page share: while it is the service's current one, this page
+  // holds the market. Kept from the moment it is asked for, so that what the
+  // page publishes meanwhile waits for its id.
+  private assetChangeRequest: Promise<number | undefined> | undefined;
+  private activeInstrumentChangeTarget:
+    | Pick<IActiveTradeInstrument, 'mode' | 'coin'>
+    | undefined;
+
+  private pendingPerpChange:
+    | { requestId: number; settled: Promise<void> }
+    | undefined;
+
   private loadTwapDataRequestId = 0;
 
   private loadTwapDataInFlightByAccount = new Map<
@@ -412,13 +445,67 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
     ITwapDataLoadPromises
   >();
 
-  private beginActiveInstrumentChange(): number {
+  private askActiveInstrumentSwitch(): number {
+    this.activeInstrumentSwitchAskId += 1;
+    return this.activeInstrumentSwitchAskId;
+  }
+
+  private beginActiveInstrumentChange(
+    target: Pick<IActiveTradeInstrument, 'mode' | 'coin'>,
+  ): number {
+    this.askActiveInstrumentSwitch();
+    this.pendingSpotInstrumentLookupId = undefined;
     this.activeInstrumentChangeRequestId += 1;
+    this.activeInstrumentChangeTarget = target;
     return this.activeInstrumentChangeRequestId;
   }
 
   private isLatestActiveInstrumentChange(requestId: number): boolean {
     return requestId === this.activeInstrumentChangeRequestId;
+  }
+
+  // Cuts short the change on its way in the service, and takes the request
+  // id every write of this switch to the shared market goes by.
+  private beginAssetChangeRequest(): Promise<number> {
+    const request =
+      backgroundApiProxy.serviceHyperliquid.cancelPendingActiveAssetChange();
+    this.assetChangeRequest = request.catch(() => undefined);
+    return request;
+  }
+
+  /**
+   * Publishes what the order book subscription is for from the token on the
+   * page, e.g. as its tick size changes. The service takes it only while the
+   * page's latest switch holds the market, or for the token the market is on:
+   * a page another one took the market from, e.g. an extension tab, would
+   * stop that page's subscriptions with a token of its own.
+   */
+  publishOrderBookOptions = contextAtomMethod(
+    async (
+      _get,
+      _set,
+      options: NonNullable<IPerpsActiveOrderBookOptionsAtom>,
+    ): Promise<boolean> => {
+      const requestId = await this.assetChangeRequest;
+      return backgroundApiProxy.serviceHyperliquid.setActiveOrderBookOptions({
+        requestId,
+        options,
+      });
+    },
+  );
+
+  captureActiveInstrumentChangeGuard(
+    expectedTarget?: Pick<IActiveTradeInstrument, 'mode' | 'coin'>,
+  ): () => boolean {
+    const requestId = this.activeInstrumentChangeRequestId;
+    // Initial page hydration may start another request for the same target.
+    return () =>
+      this.isLatestActiveInstrumentChange(requestId) ||
+      Boolean(
+        expectedTarget &&
+        this.activeInstrumentChangeTarget?.mode === expectedTarget.mode &&
+        this.activeInstrumentChangeTarget.coin === expectedTarget.coin,
+      );
   }
 
   private filterCanceledTwapOrders(
@@ -491,8 +578,11 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
     instrument: IActiveTradeInstrument;
     orderBookTickOptions: Record<string, IPerpOrderBookTickOptionPersist>;
     requestId: number;
+    /** The service's request id for the switch, shared across pages. */
+    assetChangeRequestId: number;
     viewState: ITradeRouteViewState;
     subscriptionRecoveryProof?: ISubscriptionRecoveryProof;
+    reconcileAfterMetadataHydration?: boolean;
   }): Promise<void> {
     if (!this.isLatestActiveInstrumentChange(params.requestId)) {
       return;
@@ -512,7 +602,14 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
     };
     const isLatest = await publishLatestOrderBookOptions({
       read: () => perpsActiveOrderBookOptionsAtom.get(),
-      write: (value) => perpsActiveOrderBookOptionsAtom.set(() => value),
+      // The service takes it only while this switch holds the market: one
+      // begun since on another page, e.g. an extension tab, has its own.
+      write: async (value) => {
+        await backgroundApiProxy.serviceHyperliquid.setActiveOrderBookOptions({
+          requestId: params.assetChangeRequestId,
+          options: value,
+        });
+      },
       next: nextOrderBookOptions,
       isLatest: () => this.isLatestActiveInstrumentChange(params.requestId),
     });
@@ -524,6 +621,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
     // watcher regardless. Desktop and web have no watcher, so this is their
     // only gate.
     if (
+      !params.reconcileAfterMetadataHydration &&
       !shouldSyncSubscriptionsAfterInstrumentChange({
         viewState: params.viewState,
         recoveryProof: params.subscriptionRecoveryProof,
@@ -708,59 +806,6 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
     });
   });
 
-  updateAllAssetsFiltered = contextAtomMethod(
-    (
-      get,
-      set,
-      data: {
-        allAssetsByDex: HL.IPerpsUniverse[][];
-        query: string;
-        tokenSearchAliases?: ITokenSearchAliases;
-      },
-    ) => {
-      const { allAssetsByDex, query, tokenSearchAliases } = data;
-      const searchQuery = query?.trim()?.toLowerCase();
-
-      // Update tokenSearchAliases atom if provided
-      if (tokenSearchAliases !== undefined) {
-        set(perpsTokenSearchAliasesAtom(), tokenSearchAliases);
-      }
-
-      // Pre-compute alias matched symbols using server aliases
-      const currentAliases =
-        tokenSearchAliases ?? get(perpsTokenSearchAliasesAtom());
-      const aliasMatchedSymbols = searchQuery
-        ? new Set(findTokensByAlias(searchQuery, currentAliases))
-        : new Set<string>();
-
-      const assetsByDex = allAssetsByDex.map((assets) => {
-        if (!searchQuery) {
-          return assets.filter((token) => !token.isDelisted);
-        }
-        return assets.filter((token) => {
-          if (token.isDelisted) return false;
-
-          // 1. Match token.name (original logic)
-          if (token.name?.toLowerCase().includes(searchQuery)) {
-            return true;
-          }
-
-          // 2. Match alias
-          if (aliasMatchedSymbols.has(token.name)) {
-            return true;
-          }
-
-          return false;
-        });
-      });
-
-      set(perpsAllAssetsFilteredAtom(), {
-        assetsByDex,
-        query,
-      });
-    },
-  );
-
   updateWebData2 = contextAtomMethod(async (get, set, data: HL.IWsWebData2) => {
     this.updateAllAssetCtxs.call(set, data);
 
@@ -849,10 +894,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
         normalizePerpsAccountAddress(activePosition?.accountAddress) !==
         activeAccountAddress
       ) {
-        set(perpsActivePositionAtom(), {
-          accountAddress: activeAccountAddress,
-          activePositions: [],
-        });
+        set(perpsActivePositionAtom(), emptyPerpsPositions);
       }
       const activeOpenOrders = get(perpsActiveOpenOrdersAtom());
       if (
@@ -906,10 +948,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
           normalizePerpsAccountAddress(activePosition?.accountAddress) !==
           activeAccountAddress
         ) {
-          set(perpsActivePositionAtom(), {
-            accountAddress: activeAccountAddress,
-            activePositions: [],
-          });
+          set(perpsActivePositionAtom(), emptyPerpsPositions);
         }
         return;
       }
@@ -1353,6 +1392,55 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
     };
   }
 
+  /**
+   * The limit price a perp token's order starts from: its mid, if any, at
+   * the precision of the token's market once that has loaded. None when that
+   * leaves no valid price.
+   */
+  private static _formatMidAsLimitPrice(
+    mid: string | undefined,
+    szDecimals?: number,
+  ): string {
+    const midValue = new BigNumber(mid || '');
+    if (!mid || !midValue.isFinite() || !midValue.gt(0)) return '';
+    const price = formatPriceToSignificantDigits(mid, szDecimals);
+    return new BigNumber(price).gt(0) ? price : '';
+  }
+
+  /**
+   * Refuses an order whose sizes would come from another token's market.
+   * The asset, the quote and the size data passed in are the ones the order
+   * is built from, read after any earlier check: another page can have moved
+   * the shared market on in between, e.g. an extension tab.
+   */
+  private static _assertOrderMarketOfAsset({
+    assetId,
+    activeAsset,
+    activeAssetCtx,
+    activeAssetData,
+  }: {
+    assetId: number;
+    activeAsset: { coin: string; assetId: number | undefined } | undefined;
+    activeAssetCtx: { coin: string } | undefined;
+    activeAssetData: { coin: string } | undefined;
+  }): void {
+    if (
+      activeAsset?.assetId !== assetId ||
+      (activeAssetCtx && activeAssetCtx.coin !== activeAsset.coin) ||
+      (activeAssetData && activeAssetData.coin !== activeAsset.coin)
+    ) {
+      throw new OneKeyLocalError(getPerpsTargetMarketDataChangedMessage());
+    }
+  }
+
+  /** The same token in the same mode, loaded or not. */
+  private static _isSameToken(
+    a: IActiveTradeInstrument | null,
+    b: IActiveTradeInstrument,
+  ): boolean {
+    return a?.mode === b.mode && a.coin === b.coin;
+  }
+
   /** Skip redundant atom writes to avoid downstream re-renders. */
   private static _isTradeInstrumentEqual(
     a: IActiveTradeInstrument,
@@ -1583,170 +1671,546 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
         force,
         requestId: existingRequestId,
         subscriptionRecoveryProof,
+        restorationSignal,
+        reconcileAfterMetadataHydration,
       }: {
         coin: string;
         force?: boolean;
         requestId?: number;
+        restorationSignal?: AbortSignal;
+        subscriptionRecoveryProof?: ISubscriptionRecoveryProof;
+        reconcileAfterMetadataHydration?: boolean;
+      },
+    ) => {
+      const requestId =
+        existingRequestId ??
+        this.beginActiveInstrumentChange({ mode: 'perp', coin });
+      if (restorationSignal?.aborted) return false;
+      const isCurrent = () =>
+        !restorationSignal?.aborted &&
+        this.isLatestActiveInstrumentChange(requestId);
+      let finishChange!: () => void;
+      const pendingPerpChange = {
+        requestId,
+        settled: new Promise<void>((resolve) => {
+          finishChange = resolve;
+        }),
+      };
+      this.pendingPerpChange = pendingPerpChange;
+      let assetChangeRequestId: number | undefined;
+      let committed = false;
+      try {
+        const optimisticInstrument: IActiveTradeInstrument = {
+          mode: 'perp',
+          coin,
+          assetId: undefined,
+          universe: undefined,
+        };
+        const hydrateL2BookFromSwr = (targetCoin: string) => {
+          const storedTickOptions = getPerpsOrderBookTickOptionWithCache({
+            coin: targetCoin,
+            options: get(orderBookTickOptionsAtom()),
+          });
+          const cachedEntry = swrCacheUtils.getFreshPerpsL2BookSnapshot({
+            coin: targetCoin,
+            nSigFigs: storedTickOptions?.nSigFigs ?? null,
+            mantissa:
+              storedTickOptions?.mantissa === undefined
+                ? undefined
+                : storedTickOptions.mantissa,
+            maxAgeMs: PERPS_L2_BOOK_SWR_CACHE_MAX_AGE_MS,
+            reloadIfOlderThanMs: PERPS_L2_BOOK_SNAPSHOT_CACHE_WRITE_INTERVAL_MS,
+          });
+          const cachedBook = cachedEntry
+            ? withPerpsL2BookLocalReceivedAt(
+                cachedEntry.data,
+                cachedEntry.updatedAt,
+                true,
+              )
+            : undefined;
+          // Cache is a first-frame fallback only; a late read must never replace
+          // a live snapshot for the same coin and precision.
+          if (
+            cachedBook &&
+            shouldUpdatePerpsL2Book({
+              currentBook: get(l2BookAtom()),
+              nextBook: cachedBook,
+            })
+          ) {
+            set(l2BookAtom(), cachedBook);
+            markPerpsColdStartPerfOnce('action_l2_book_swr_hydrated_first', {
+              coin: cachedBook.coin,
+              bidLevels: cachedBook.levels?.[0]?.length ?? 0,
+              askLevels: cachedBook.levels?.[1]?.length ?? 0,
+            });
+          }
+        };
+        const publishInstrument = (next: IActiveTradeInstrument) => {
+          const previous = get(activeTradeInstrumentAtom());
+          if (previous.mode !== next.mode || previous.coin !== next.coin) {
+            set(l2BookAtom(), null);
+            set(bboAtom(), null);
+          }
+          set(activeTradeInstrumentAtom(), next);
+          if (previous.mode !== next.mode || previous.coin !== next.coin) {
+            this.beginOrderDraft.call(set, {
+              instrument: next,
+              shown: previous,
+            });
+          }
+        };
+        const prevInstrument = get(activeTradeInstrumentAtom());
+        // Before the first switch, the instrument on screen is the confirmed one.
+        if (!get(confirmedTradeInstrumentAtom())) {
+          set(confirmedTradeInstrumentAtom(), prevInstrument);
+        }
+        const shouldSetOptimisticInstrument =
+          prevInstrument.mode !== 'perp' || prevInstrument.coin !== coin;
+        const isPageOnToken =
+          !shouldSetOptimisticInstrument &&
+          ContextJotaiActionsHyperliquid._isSameToken(
+            get(confirmedTradeInstrumentAtom()),
+            optimisticInstrument,
+          );
+        if (!restorationSignal) {
+          if (
+            shouldSetOptimisticInstrument &&
+            !ContextJotaiActionsHyperliquid._isTradeInstrumentEqual(
+              prevInstrument,
+              optimisticInstrument,
+            )
+          ) {
+            set(activeTradeInstrumentAtom(), optimisticInstrument);
+            set(l2BookAtom(), null);
+            set(bboAtom(), null);
+            this.beginOrderDraft.call(set, {
+              instrument: optimisticInstrument,
+              shown: prevInstrument,
+            });
+          } else if (force) {
+            // Loads the token anew, with a new order.
+            this.beginOrderDraft.call(set, {
+              instrument: optimisticInstrument,
+              shown: prevInstrument,
+            });
+          }
+          hydrateL2BookFromSwr(coin);
+        }
+        // A call of the switch to the service. When one fails the page never
+        // stays on a token no switch reached: it goes back, through the service
+        // once the switch has its request id there, before the failure is
+        // passed on.
+        const orGoBack = async <T>(
+          call: Promise<T>,
+          knownAssetChangeRequestId?: number,
+        ): Promise<T> => {
+          try {
+            return await call;
+          } catch (error) {
+            await this.restoreTradeInstrumentAfterFailedCall.call(set, {
+              requestId,
+              assetChangeRequestId: knownAssetChangeRequestId,
+              subscriptionRecoveryProof,
+            });
+            throw error;
+          }
+        };
+        // Shared with the switches of other pages, e.g. extension tabs: only
+        // while this switch holds it does the service take what it writes to
+        // the market, or put the market back after a failure.
+        assetChangeRequestId = await orGoBack(this.beginAssetChangeRequest());
+        this.noteAssetChangeRequest.call(set, assetChangeRequestId);
+        const activeAsset = await perpsActiveAssetAtom.get();
+        // The service names the coin before its metadata has loaded, e.g. for
+        // a switch this one superseded; only a loaded asset is a done switch.
+        // And only for a page already on the token: one that takes up a market
+        // the service was moved to elsewhere, e.g. by another extension tab,
+        // switches like any other, so the order begun for its own token goes.
+        if (
+          isPageOnToken &&
+          activeAsset?.coin === coin &&
+          isTradeInstrumentLoaded(activeAsset) &&
+          !force &&
+          !reconcileAfterMetadataHydration
+        ) {
+          // Mirror changeActiveSpotAsset: short-circuit ONLY when the current
+          // mode already matches, otherwise the trading panel keeps the
+          // previous mode's layout when switching back with an unchanged coin.
+          const currentMode = await tradingModeAtom.get();
+          if (currentMode === 'perp') {
+            const next = await this._buildActiveTradeInstrument('perp');
+            if (!isCurrent()) {
+              return false;
+            }
+            committed = true;
+            const prev = get(activeTradeInstrumentAtom());
+            if (
+              !ContextJotaiActionsHyperliquid._isTradeInstrumentEqual(
+                prev,
+                next,
+              )
+            ) {
+              publishInstrument(next);
+              if (restorationSignal) hydrateL2BookFromSwr(coin);
+            }
+            if (isTradeInstrumentLoaded(next)) {
+              set(confirmedTradeInstrumentAtom(), next);
+              set(orderFormBeforeSwitchAtom(), undefined);
+              this.settleAssetChangeRequests.call(set);
+            }
+            // This branch skips syncSubscriptionsAfterInstrumentChange, so
+            // consume the proof here or the stale disable survives.
+            await recoverSubscriptionsWithProof({
+              recoveryProof: subscriptionRecoveryProof,
+              recover: (disabledCount) =>
+                backgroundApiProxy.serviceHyperliquidSubscription.recoverSubscriptionsAfterLivenessProof(
+                  { disabledCount },
+                ),
+            });
+            return true;
+          }
+        }
+
+        if (
+          !(await this.waitForActiveInstrumentChangeSettle(requestId)) ||
+          !isCurrent()
+        ) {
+          return false;
+        }
+        // Keep the BG subscription target ahead of slower UI cleanup/work; after
+        // the native UI/BG split, the subscription service only reads BG atoms.
+        // The service sets the mode only while this switch holds the market.
+        let holdsMarket = await orGoBack(
+          backgroundApiProxy.serviceHyperliquid.setTradingModeForActiveAssetChange(
+            { requestId: assetChangeRequestId },
+          ),
+          assetChangeRequestId,
+        );
+        if (!isCurrent()) {
+          return false;
+        }
+        if (holdsMarket) {
+          holdsMarket = await orGoBack(
+            this.clearActiveAssetData.call(set, { assetChangeRequestId }),
+            assetChangeRequestId,
+          );
+          if (!isCurrent()) {
+            return false;
+          }
+        }
+        if (!holdsMarket) {
+          // The market is that page's now, with nothing of this one's left.
+          this.settleAssetChangeRequests.call(set);
+          await this.restoreTradeInstrumentWithoutMarket.call(set, {
+            requestId,
+            subscriptionRecoveryProof,
+          });
+          return false;
+        }
+        const assetRequest = { requestId: assetChangeRequestId };
+        const cancelRestoration = () => {
+          void backgroundApiProxy.serviceHyperliquid.cancelPendingActiveAssetChange(
+            assetRequest,
+          );
+        };
+        restorationSignal?.addEventListener('abort', cancelRestoration);
+        const nextActiveAsset = await orGoBack(
+          backgroundApiProxy.serviceHyperliquid.changeActiveAsset({
+            coin,
+            ...assetRequest,
+            isRestoration: !!restorationSignal,
+          }),
+          assetChangeRequestId,
+        ).finally(() =>
+          restorationSignal?.removeEventListener('abort', cancelRestoration),
+        );
+        if (!isCurrent()) {
+          return false;
+        }
+
+        const nextInstrument: IActiveTradeInstrument = {
+          mode: 'perp',
+          coin: nextActiveAsset?.coin || coin,
+          assetId: nextActiveAsset?.assetId,
+          universe: nextActiveAsset?.universe,
+        };
+        // A token the service found no trading metadata for, e.g. one no longer
+        // listed or asked for by a request superseded on another page, is no
+        // switch: the page goes back as after a failed one, and its caller
+        // learns the switch is not done.
+        if (!isTradeInstrumentLoaded(nextInstrument)) {
+          await this.restoreTradeInstrumentAfterFailedSwitch.call(set, {
+            requestId,
+            assetChangeRequestId,
+            subscriptionRecoveryProof,
+          });
+          return false;
+        }
+        committed = true;
+        publishInstrument(nextInstrument);
+        set(confirmedTradeInstrumentAtom(), nextInstrument);
+        set(orderFormBeforeSwitchAtom(), undefined);
+        this.settleAssetChangeRequests.call(set);
+        this.seedLimitPrice.call(set, nextInstrument);
+        void this.syncSubscriptionsAfterInstrumentChange({
+          instrument: nextInstrument,
+          orderBookTickOptions: get(orderBookTickOptionsAtom()),
+          requestId,
+          assetChangeRequestId,
+          viewState: get(tradeRouteViewStateAtom()),
+          subscriptionRecoveryProof,
+          reconcileAfterMetadataHydration,
+        });
+        hydrateL2BookFromSwr(nextInstrument.coin);
+        return true;
+      } finally {
+        try {
+          if (restorationSignal?.aborted && !committed) {
+            await this.restoreTradeInstrumentAfterFailedCall.call(set, {
+              requestId,
+              assetChangeRequestId,
+              subscriptionRecoveryProof,
+            });
+          }
+        } finally {
+          finishChange();
+          if (this.pendingPerpChange === pendingPerpChange) {
+            this.pendingPerpChange = undefined;
+          }
+        }
+      }
+    },
+  );
+
+  // Puts the page back after a perp switch failed or found no trading
+  // metadata, unless a newer switch owns the page by then: on the spot token
+  // of the last switch that landed, or else on the perp asset the service
+  // holds once it is back on the last one loaded. The subscriptions follow
+  // the background's mode and assets, which a switch cut short can have moved
+  // on, so they go back with the page. The service puts the mode and assets
+  // back, clears the contexts and takes the order book target only while this
+  // switch holds the market: one begun since on another page, e.g. an
+  // extension tab, owns them, and the page goes back alone. So it does when
+  // none of the page's switches since the last one that landed wrote to the
+  // market, which the service knows by their requests: the market is then as
+  // the switch found it, another page's maybe, and stays. None of them is
+  // read from the UI's copies, which follow broadcasts that can still be on
+  // their way.
+  restoreTradeInstrumentAfterFailedSwitch = contextAtomMethod(
+    async (
+      get,
+      set,
+      {
+        requestId,
+        assetChangeRequestId,
+        subscriptionRecoveryProof,
+      }: {
+        requestId: number;
+        /** The service's request id for the switch, shared across pages. */
+        assetChangeRequestId: number;
         subscriptionRecoveryProof?: ISubscriptionRecoveryProof;
       },
     ) => {
-      const requestId = existingRequestId ?? this.beginActiveInstrumentChange();
-      const optimisticInstrument: IActiveTradeInstrument = {
+      const isLatest = () => this.isLatestActiveInstrumentChange(requestId);
+      if (!isLatest()) return;
+      const confirmed = get(confirmedTradeInstrumentAtom());
+      const confirmedSpot =
+        confirmed?.mode === 'spot' && confirmed.coin ? confirmed : undefined;
+      const { restored: isRestored, perpAsset } =
+        await backgroundApiProxy.serviceHyperliquid.restoreActiveAssetAfterFailedChange(
+          {
+            requestId: assetChangeRequestId,
+            spotAsset: confirmedSpot
+              ? {
+                  coin: confirmedSpot.coin,
+                  assetId: confirmedSpot.assetId,
+                  universe: confirmedSpot.universe,
+                }
+              : undefined,
+            unsettledRequestIds: get(unsettledAssetChangeRequestIdsAtom()),
+          },
+        );
+      if (!isLatest()) return;
+      // Put back by the service, another page's by now, or as the switch
+      // found it.
+      this.settleAssetChangeRequests.call(set);
+      if (!isRestored) {
+        await this.restoreTradeInstrumentWithoutMarket.call(set, {
+          requestId,
+          subscriptionRecoveryProof,
+        });
+        return;
+      }
+      const restored: IActiveTradeInstrument = confirmedSpot ?? {
         mode: 'perp',
-        coin,
-        assetId: undefined,
-        universe: undefined,
+        coin: perpAsset?.coin ?? '',
+        assetId: perpAsset?.assetId,
+        universe: perpAsset?.universe,
       };
-      const hydrateL2BookFromSwr = (targetCoin: string) => {
-        const storedTickOptions = getPerpsOrderBookTickOptionWithCache({
-          coin: targetCoin,
-          options: get(orderBookTickOptionsAtom()),
-        });
-        const cachedEntry = swrCacheUtils.getFreshPerpsL2BookSnapshot({
-          coin: targetCoin,
-          nSigFigs: storedTickOptions?.nSigFigs ?? null,
-          mantissa:
-            storedTickOptions?.mantissa === undefined
-              ? undefined
-              : storedTickOptions.mantissa,
-          maxAgeMs: PERPS_L2_BOOK_SWR_CACHE_MAX_AGE_MS,
-          reloadIfOlderThanMs: PERPS_L2_BOOK_SNAPSHOT_CACHE_WRITE_INTERVAL_MS,
-        });
-        const cachedBook = cachedEntry
-          ? withPerpsL2BookLocalReceivedAt(
-              cachedEntry.data,
-              cachedEntry.updatedAt,
-              true,
-            )
-          : undefined;
-        // Cache is a first-frame fallback only; a late read must never replace
-        // a live snapshot for the same coin and precision.
-        if (
-          cachedBook &&
-          shouldUpdatePerpsL2Book({
-            currentBook: get(l2BookAtom()),
-            nextBook: cachedBook,
-          })
-        ) {
-          set(l2BookAtom(), cachedBook);
-          markPerpsColdStartPerfOnce('action_l2_book_swr_hydrated_first', {
-            coin: cachedBook.coin,
-            bidLevels: cachedBook.levels?.[0]?.length ?? 0,
-            askLevels: cachedBook.levels?.[1]?.length ?? 0,
-          });
-        }
-      };
-      const prevInstrument = get(activeTradeInstrumentAtom());
-      const shouldSetOptimisticInstrument =
-        prevInstrument.mode !== 'perp' || prevInstrument.coin !== coin;
-      if (
-        shouldSetOptimisticInstrument &&
-        !ContextJotaiActionsHyperliquid._isTradeInstrumentEqual(
-          prevInstrument,
-          optimisticInstrument,
-        )
-      ) {
-        set(activeTradeInstrumentAtom(), optimisticInstrument);
-        set(l2BookAtom(), null);
-        set(bboAtom(), null);
+      const shown = get(activeTradeInstrumentAtom());
+      set(activeTradeInstrumentAtom(), restored);
+      if (isTradeInstrumentLoaded(restored)) {
+        set(confirmedTradeInstrumentAtom(), restored);
       }
-      hydrateL2BookFromSwr(coin);
-      await backgroundApiProxy.serviceHyperliquid.cancelPendingActiveAssetChange();
-      const activeAsset = await perpsActiveAssetAtom.get();
-      if (activeAsset?.coin === coin && !force) {
-        // Mirror changeActiveSpotAsset: short-circuit ONLY when the current
-        // mode already matches, otherwise the trading panel keeps the
-        // previous mode's layout when switching back with an unchanged coin.
-        const currentMode = await tradingModeAtom.get();
-        if (currentMode === 'perp') {
-          const next = await this._buildActiveTradeInstrument('perp');
-          if (!this.isLatestActiveInstrumentChange(requestId)) {
-            return false;
-          }
-          const prev = get(activeTradeInstrumentAtom());
-          if (
-            !ContextJotaiActionsHyperliquid._isTradeInstrumentEqual(prev, next)
-          ) {
-            set(activeTradeInstrumentAtom(), next);
-          }
-          // This branch skips syncSubscriptionsAfterInstrumentChange, so
-          // consume the proof here or the stale disable survives.
-          await recoverSubscriptionsWithProof({
-            recoveryProof: subscriptionRecoveryProof,
-            recover: (disabledCount) =>
-              backgroundApiProxy.serviceHyperliquidSubscription.recoverSubscriptionsAfterLivenessProof(
-                { disabledCount },
-              ),
-          });
-          return true;
-        }
+      // Along with the page: the market data loaded for the failed token, and
+      // the order begun for it while it showed.
+      this.clearOtherTokenMarketData.call(set);
+      if (!ContextJotaiActionsHyperliquid._isSameToken(shown, restored)) {
+        this.beginOrderDraft.call(set, { instrument: restored, shown });
       }
-
-      const form = get(tradingFormAtom());
-      const shouldUpdateLimitPrice = form.type === 'limit';
-
-      if (!(await this.waitForActiveInstrumentChangeSettle(requestId))) {
-        return false;
-      }
-      // Keep the BG subscription target ahead of slower UI cleanup/work; after
-      // the native UI/BG split, the subscription service only reads BG atoms.
-      await tradingModeAtom.set('perp');
-      if (!this.isLatestActiveInstrumentChange(requestId)) {
-        return false;
-      }
-      await this.clearActiveAssetData.call(set);
-      if (!this.isLatestActiveInstrumentChange(requestId)) {
-        return false;
-      }
-      const nextActiveAsset =
-        await backgroundApiProxy.serviceHyperliquid.changeActiveAsset({
-          coin,
-        });
-      if (!this.isLatestActiveInstrumentChange(requestId)) {
-        return false;
-      }
-
-      const nextFormUpdates: Partial<ITradingFormData> = {
-        triggerPrice: '',
-        executionPrice: '',
-        triggerReduceOnly: true,
-        twapTriggerPrice: '',
-        twapStopPrice: '',
-      };
-
-      // update limit price once using current atom snapshot.
-      if (shouldUpdateLimitPrice) {
-        const allMids = get(perpsAllMidsAtom());
-        const mid = allMids?.mids?.[coin];
-        const midValue = new BigNumber(mid || '');
-        nextFormUpdates.price =
-          mid && midValue.isFinite() && midValue.gt(0)
-            ? formatPriceToSignificantDigits(mid)
-            : '';
-      }
-
-      const nextInstrument: IActiveTradeInstrument = {
-        mode: 'perp',
-        coin: nextActiveAsset?.coin || coin,
-        assetId: nextActiveAsset?.assetId,
-        universe: nextActiveAsset?.universe,
-      };
-      if (!this.isLatestActiveInstrumentChange(requestId)) {
-        return false;
-      }
-      this.updateTradingForm.call(set, nextFormUpdates);
-      set(activeTradeInstrumentAtom(), nextInstrument);
+      // Whatever the page left is behind it now.
+      set(orderFormBeforeSwitchAtom(), undefined);
+      // The contexts and the order book target are the market's as well: a
+      // switch another page finished meanwhile keeps its own.
+      await this.clearActiveAssetCtx.call(set, { assetChangeRequestId });
+      if (!isLatest()) return;
       void this.syncSubscriptionsAfterInstrumentChange({
-        instrument: nextInstrument,
+        instrument: restored,
         orderBookTickOptions: get(orderBookTickOptionsAtom()),
         requestId,
+        assetChangeRequestId,
         viewState: get(tradeRouteViewStateAtom()),
         subscriptionRecoveryProof,
       });
-      hydrateL2BookFromSwr(nextInstrument.coin);
-      return true;
     },
   );
+
+  // Puts the page alone back on the token of the last switch that landed,
+  // after a switch lost the market to one begun on another page, e.g. an
+  // extension tab. That switch owns the mode, the assets, their contexts and
+  // the order book target, so none of them is written, and the service takes
+  // no order book target from this page until it switches again.
+  restoreTradeInstrumentWithoutMarket = contextAtomMethod(
+    async (
+      get,
+      set,
+      {
+        requestId,
+        subscriptionRecoveryProof,
+      }: {
+        requestId: number;
+        subscriptionRecoveryProof?: ISubscriptionRecoveryProof;
+      },
+    ) => {
+      if (!this.isLatestActiveInstrumentChange(requestId)) return;
+      const confirmed = get(confirmedTradeInstrumentAtom());
+      const shown = get(activeTradeInstrumentAtom());
+      if (
+        confirmed &&
+        !ContextJotaiActionsHyperliquid._isTradeInstrumentEqual(
+          shown,
+          confirmed,
+        )
+      ) {
+        set(activeTradeInstrumentAtom(), confirmed);
+      }
+      // Along with the page: the market data loaded for the failed token, and
+      // the order begun for it while it showed.
+      this.clearOtherTokenMarketData.call(set);
+      if (
+        confirmed &&
+        !ContextJotaiActionsHyperliquid._isSameToken(shown, confirmed)
+      ) {
+        this.beginOrderDraft.call(set, { instrument: confirmed, shown });
+      }
+      // The subscriptions follow the switch that owns the market now, but
+      // this one still consumes its proof, or the stale disable survives.
+      await recoverSubscriptionsWithProof({
+        recoveryProof: subscriptionRecoveryProof,
+        recover: (disabledCount) =>
+          backgroundApiProxy.serviceHyperliquidSubscription.recoverSubscriptionsAfterLivenessProof(
+            { disabledCount },
+          ),
+      });
+    },
+  );
+
+  // After a call of a switch to the service failed: the page goes back
+  // through the service, where the switch got its request id and which
+  // knows what the page's switches wrote to the market. A service that
+  // cannot be reached for that leaves the page to go back alone, and
+  // without the request: the page cannot tell whether it holds the market,
+  // so nothing it publishes from here on goes by it.
+  restoreTradeInstrumentAfterFailedCall = contextAtomMethod(
+    async (
+      _get,
+      set,
+      {
+        requestId,
+        assetChangeRequestId,
+        subscriptionRecoveryProof,
+      }: {
+        requestId: number;
+        /** None when the service gave the switch no request id. */
+        assetChangeRequestId: number | undefined;
+        subscriptionRecoveryProof?: ISubscriptionRecoveryProof;
+      },
+    ) => {
+      if (assetChangeRequestId !== undefined) {
+        try {
+          await this.restoreTradeInstrumentAfterFailedSwitch.call(set, {
+            requestId,
+            assetChangeRequestId,
+            subscriptionRecoveryProof,
+          });
+          return;
+        } catch {
+          // The page still goes back below.
+          if (this.isLatestActiveInstrumentChange(requestId)) {
+            this.assetChangeRequest = undefined;
+          }
+        }
+      }
+      await this.restoreTradeInstrumentWithoutMarket.call(set, {
+        requestId,
+        subscriptionRecoveryProof,
+      });
+    },
+  );
+
+  hydrateUnresolvedActivePerp = contextAtomMethod(async (get, set) => {
+    const requestId = this.activeInstrumentChangeRequestId;
+    const target = this.activeInstrumentChangeTarget;
+    const current = get(activeTradeInstrumentAtom());
+    if (
+      this.pendingSpotInstrumentLookupId !== undefined ||
+      target?.mode !== 'perp' ||
+      current.mode !== 'perp' ||
+      !current.coin ||
+      current.coin !== target.coin
+    ) {
+      return false;
+    }
+    const pending = this.pendingPerpChange;
+    if (pending?.requestId === requestId) {
+      // Let the original switch finish so its caller can still navigate.
+      await pending.settled;
+    }
+    if (!this.isLatestActiveInstrumentChange(requestId)) {
+      return false;
+    }
+    const instrument = get(activeTradeInstrumentAtom());
+    if (instrument.mode !== 'perp' || instrument.coin !== target.coin) {
+      return false;
+    }
+    if (isTradeInstrumentLoaded(instrument)) {
+      const assetChangeRequestId = await this.assetChangeRequest;
+      if (assetChangeRequestId === undefined) return false;
+      await this.syncSubscriptionsAfterInstrumentChange({
+        instrument,
+        orderBookTickOptions: get(orderBookTickOptionsAtom()),
+        requestId,
+        assetChangeRequestId,
+        viewState: get(tradeRouteViewStateAtom()),
+        reconcileAfterMetadataHydration: true,
+      });
+      return false;
+    }
+    return this.changeActiveAsset.call(set, {
+      coin: instrument.coin,
+      reconcileAfterMetadataHydration: true,
+    });
+  });
 
   changeActiveSpotAsset = contextAtomMethod(
     async (
@@ -1766,7 +2230,9 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
         subscriptionRecoveryProof?: ISubscriptionRecoveryProof;
       },
     ) => {
-      const requestId = existingRequestId ?? this.beginActiveInstrumentChange();
+      const requestId =
+        existingRequestId ??
+        this.beginActiveInstrumentChange({ mode: 'spot', coin });
       const optimisticInstrument: IActiveTradeInstrument = {
         mode: 'spot',
         coin,
@@ -1774,8 +2240,18 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
         universe: spotUniverse,
       };
       const prevInstrument = get(activeTradeInstrumentAtom());
+      // Before the first switch, the instrument on screen is the confirmed one.
+      if (!get(confirmedTradeInstrumentAtom())) {
+        set(confirmedTradeInstrumentAtom(), prevInstrument);
+      }
       const shouldSetOptimisticInstrument =
         prevInstrument.mode !== 'spot' || prevInstrument.coin !== coin;
+      const isPageOnToken =
+        !shouldSetOptimisticInstrument &&
+        ContextJotaiActionsHyperliquid._isSameToken(
+          get(confirmedTradeInstrumentAtom()),
+          optimisticInstrument,
+        );
       if (
         shouldSetOptimisticInstrument &&
         !ContextJotaiActionsHyperliquid._isTradeInstrumentEqual(
@@ -1786,10 +2262,51 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
         set(activeTradeInstrumentAtom(), optimisticInstrument);
         set(l2BookAtom(), null);
         set(bboAtom(), null);
+        this.beginOrderDraft.call(set, {
+          instrument: optimisticInstrument,
+          shown: prevInstrument,
+        });
+      } else if (force) {
+        // Loads the token anew, with a new order.
+        this.beginOrderDraft.call(set, {
+          instrument: optimisticInstrument,
+          shown: prevInstrument,
+        });
       }
-      await backgroundApiProxy.serviceHyperliquid.cancelPendingActiveAssetChange();
+      // As for a perp switch: a failed call of the switch to the service
+      // never leaves the page on a token no switch reached.
+      const orGoBack = async <T>(
+        call: Promise<T>,
+        knownAssetChangeRequestId?: number,
+      ): Promise<T> => {
+        try {
+          return await call;
+        } catch (error) {
+          await this.restoreTradeInstrumentAfterFailedCall.call(set, {
+            requestId,
+            assetChangeRequestId: knownAssetChangeRequestId,
+            subscriptionRecoveryProof,
+          });
+          throw error;
+        }
+      };
+      // Shared with the switches of other pages, e.g. extension tabs: only
+      // while this switch holds it does the service take what it writes to
+      // the market.
+      const assetChangeRequestId = await orGoBack(
+        this.beginAssetChangeRequest(),
+      );
+      this.noteAssetChangeRequest.call(set, assetChangeRequestId);
       const currentSpotAsset = await spotActiveAssetAtom.get();
-      if (!force && currentSpotAsset?.coin === coin) {
+      // A token named before the spot markets had loaded has no metadata yet;
+      // only a loaded one is a done switch, so picking it again loads it.
+      // And only for a page already on the token, as for a perp one.
+      if (
+        !force &&
+        isPageOnToken &&
+        currentSpotAsset?.coin === coin &&
+        currentSpotAsset.universe
+      ) {
         const currentMode = await tradingModeAtom.get();
         if (currentMode === 'spot') {
           const next = await this._buildActiveTradeInstrument('spot');
@@ -1801,6 +2318,11 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
             !ContextJotaiActionsHyperliquid._isTradeInstrumentEqual(prev, next)
           ) {
             set(activeTradeInstrumentAtom(), next);
+          }
+          if (isTradeInstrumentLoaded(next)) {
+            set(confirmedTradeInstrumentAtom(), next);
+            set(orderFormBeforeSwitchAtom(), undefined);
+            this.settleAssetChangeRequests.call(set);
           }
           // This branch skips syncSubscriptionsAfterInstrumentChange, so
           // consume the proof here or the stale disable survives.
@@ -1824,73 +2346,74 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       }
       // Keep the BG subscription target ahead of slower UI cleanup/work; after
       // the native UI/BG split, the subscription service only reads BG atoms.
-      await tradingModeAtom.set('spot');
+      // The service sets them only while this switch holds the market.
+      let holdsMarket = await orGoBack(
+        backgroundApiProxy.serviceHyperliquid.setTradingModeForActiveAssetChange(
+          {
+            requestId: assetChangeRequestId,
+            spotAsset: {
+              coin,
+              assetId: spotUniverse?.assetId,
+              universe: spotUniverse,
+            },
+          },
+        ),
+        assetChangeRequestId,
+      );
       if (!this.isLatestActiveInstrumentChange(requestId)) {
         return false;
       }
-      await spotActiveAssetAtom.set({
-        coin,
-        assetId: spotUniverse?.assetId,
-        universe: spotUniverse,
-      });
-      if (!this.isLatestActiveInstrumentChange(requestId)) {
-        return false;
-      }
-      void this.syncSubscriptionsAfterInstrumentChange({
-        instrument: optimisticInstrument,
-        orderBookTickOptions: get(orderBookTickOptionsAtom()),
-        requestId,
-        viewState: get(tradeRouteViewStateAtom()),
-        subscriptionRecoveryProof,
-      });
-      await this.clearActiveAssetData.call(set);
-      if (!this.isLatestActiveInstrumentChange(requestId)) {
-        return false;
-      }
-
-      // Seed ticker bar from cached data to avoid skeleton flash
-      const ctxsMap = await spotAssetCtxsMapAtom.get();
-      if (!this.isLatestActiveInstrumentChange(requestId)) {
-        return false;
-      }
-      const cached = ctxsMap[coin];
-      if (cached) {
-        await spotActiveAssetCtxAtom.set({
-          coin,
-          assetId: spotUniverse?.assetId,
-          baseName: spotUniverse?.baseName,
-          ctx: formatSpotAssetCtx({
-            markPx: cached.markPx,
-            midPx: null,
-            prevDayPx: cached.prevDayPx ?? '0',
-            dayNtlVlm: cached.dayNtlVlm ?? '0',
-            circulatingSupply: cached.circulatingSupply ?? '0',
-            totalSupply: cached.totalSupply ?? '0',
-            dayBaseVlm: '0',
-            coin,
-          }),
+      if (holdsMarket) {
+        void this.syncSubscriptionsAfterInstrumentChange({
+          instrument: optimisticInstrument,
+          orderBookTickOptions: get(orderBookTickOptionsAtom()),
+          requestId,
+          assetChangeRequestId,
+          viewState: get(tradeRouteViewStateAtom()),
+          subscriptionRecoveryProof,
         });
-      } else {
-        await spotActiveAssetCtxAtom.set(undefined);
+        // Seed ticker bar from cached data to avoid skeleton flash
+        const cached = (await spotAssetCtxsMapAtom.get())[coin];
+        if (!this.isLatestActiveInstrumentChange(requestId)) {
+          return false;
+        }
+        holdsMarket = await orGoBack(
+          this.clearActiveAssetData.call(set, {
+            assetChangeRequestId,
+            spotAssetCtx: cached
+              ? {
+                  coin,
+                  assetId: spotUniverse?.assetId,
+                  baseName: spotUniverse?.baseName,
+                  ctx: formatSpotAssetCtx({
+                    markPx: cached.markPx,
+                    midPx: null,
+                    prevDayPx: cached.prevDayPx ?? '0',
+                    dayNtlVlm: cached.dayNtlVlm ?? '0',
+                    circulatingSupply: cached.circulatingSupply ?? '0',
+                    totalSupply: cached.totalSupply ?? '0',
+                    dayBaseVlm: '0',
+                    coin,
+                  }),
+                }
+              : undefined,
+          }),
+          assetChangeRequestId,
+        );
+        if (!this.isLatestActiveInstrumentChange(requestId)) {
+          return false;
+        }
       }
-      if (!this.isLatestActiveInstrumentChange(requestId)) {
+      if (!holdsMarket) {
+        // The market is that page's now, with nothing of this one's left.
+        this.settleAssetChangeRequests.call(set);
+        await this.restoreTradeInstrumentWithoutMarket.call(set, {
+          requestId,
+          subscriptionRecoveryProof,
+        });
         return false;
       }
 
-      const nextFormUpdates: Partial<ITradingFormData> = {
-        size: '',
-        price: '',
-        orderMode: 'standard',
-        type: 'market',
-        bboPriceMode: null,
-        hasTpsl: false,
-        sizeInputMode: EPerpsSizeInputMode.MANUAL,
-        sizePercent: 0,
-        triggerPrice: '',
-        executionPrice: '',
-        twapTriggerPrice: '',
-        twapStopPrice: '',
-      };
       // Spot doesn't have margin mode -- force to usd if currently set to margin
       const currentPrefs = await perpsTradingPreferencesAtom.get();
       if (!this.isLatestActiveInstrumentChange(requestId)) {
@@ -1905,13 +2428,19 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
           return false;
         }
       }
-      const nextInstrument = await this._buildActiveTradeInstrument('spot');
-      if (!this.isLatestActiveInstrumentChange(requestId)) {
-        return false;
-      }
-      this.updateTradingForm.call(set, nextFormUpdates);
+      // As this switch gave it to the service: the UI's copy of the spot
+      // asset follows a broadcast that can still be on its way.
+      const nextInstrument = optimisticInstrument;
       set(activeTradeInstrumentAtom(), nextInstrument);
-      return true;
+      // Without the spot markets loaded the token shows without its
+      // metadata, and its caller learns the switch is not done.
+      const isLoaded = isTradeInstrumentLoaded(nextInstrument);
+      if (isLoaded) {
+        set(confirmedTradeInstrumentAtom(), nextInstrument);
+        set(orderFormBeforeSwitchAtom(), undefined);
+        this.settleAssetChangeRequests.call(set);
+      }
+      return isLoaded;
     },
   );
 
@@ -1923,7 +2452,14 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
         mode: 'perp' | 'spot';
         coin: string;
         force?: boolean;
+        restorationSignal?: AbortSignal;
         spotUniverse?: ISpotUniverse;
+        /**
+         * For a caller that goes back when the switch is not done, e.g. a
+         * chart panel: a spot token whose markets have not loaded is then no
+         * switch, instead of showing without its metadata.
+         */
+        requireSpotMetadata?: boolean;
         subscriptionRecoveryProof?: ISubscriptionRecoveryProof;
       },
     ) => {
@@ -1932,17 +2468,46 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
         coin: params.coin,
         force: !!params.force,
       });
-      const requestId = this.beginActiveInstrumentChange();
       if (params.mode === 'spot') {
         let spotUniverse = params.spotUniverse;
         if (!spotUniverse) {
-          const { universes } =
-            await backgroundApiProxy.serviceHyperliquid.getSpotMeta();
-          if (!this.isLatestActiveInstrumentChange(requestId)) {
+          // Looked up before the switch begins: a token turned down here
+          // leaves the switch on its way to land.
+          const askId = this.askActiveInstrumentSwitch();
+          this.pendingSpotInstrumentLookupId = askId;
+          let universes: ISpotUniverse[];
+          try {
+            ({ universes } =
+              await backgroundApiProxy.serviceHyperliquid.getSpotMeta());
+          } finally {
+            if (this.pendingSpotInstrumentLookupId === askId) {
+              this.pendingSpotInstrumentLookupId = undefined;
+            }
+          }
+          if (askId !== this.activeInstrumentSwitchAskId) {
             return false;
           }
           spotUniverse = universes.find((item) => item.name === params.coin);
+          // A token the loaded spot markets do not list, e.g. one no longer
+          // listed, is no switch: the page stays where it is. Nor is any
+          // token before the markets have loaded, for a caller that needs
+          // its metadata.
+          if (
+            !spotUniverse &&
+            (universes.length > 0 || params.requireSpotMetadata)
+          ) {
+            markPerpsColdStartPerf('action_switch_trade_instrument_end', {
+              mode: params.mode,
+              coin: params.coin,
+              result: false,
+            });
+            return false;
+          }
         }
+        const requestId = this.beginActiveInstrumentChange({
+          mode: params.mode,
+          coin: params.coin,
+        });
         const result = await this.changeActiveSpotAsset.call(set, {
           coin: params.coin,
           spotUniverse,
@@ -1958,7 +2523,12 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
         return result;
       }
 
+      const requestId = this.beginActiveInstrumentChange({
+        mode: params.mode,
+        coin: params.coin,
+      });
       const result = await this.changeActiveAsset.call(set, {
+        restorationSignal: params.restorationSignal,
         coin: params.coin,
         force: params.force,
         requestId,
@@ -2070,10 +2640,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
         await this.clearActiveAccountData.call(set);
       } else {
         if (cleanupPlan.shouldClearPositionData) {
-          set(perpsActivePositionAtom(), {
-            accountAddress: undefined,
-            activePositions: [],
-          });
+          set(perpsActivePositionAtom(), emptyPerpsPositions);
         }
         if (cleanupPlan.shouldClearOpenOrdersData) {
           this.resetOpenOrdersByDexCache();
@@ -2319,7 +2886,28 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
     await Promise.all([applyWebData2, applyHistory, applyFills]);
   });
 
-  clearActiveAssetData = contextAtomMethod(async (get, set) => {
+  /**
+   * What a switch leaves behind of the token before: its market data on the
+   * page, and the active asset's contexts in the service. The order begun
+   * for that token went as the page showed this one (`beginOrderDraft`).
+   * Resolves to whether the switch still holds the market.
+   */
+  clearActiveAssetData = contextAtomMethod(
+    async (
+      _get,
+      set,
+      params: {
+        assetChangeRequestId: number;
+        spotAssetCtx?: ISpotActiveAssetCtxAtom;
+      },
+    ) => {
+      this.clearOtherTokenMarketData.call(set);
+      return this.clearActiveAssetCtx.call(set, params);
+    },
+  );
+
+  /** The order book and best prices of a token other than the trade one. */
+  clearOtherTokenMarketData = contextAtomMethod((get, set) => {
     const activeInstrument = get(activeTradeInstrumentAtom());
     const currentBook = get(l2BookAtom());
     if (
@@ -2339,11 +2927,35 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
     ) {
       set(bboAtom(), null);
     }
-    await perpsActiveAssetCtxAtom.set(undefined);
-    await perpsActiveAssetCtxDisplayAtom.set(undefined);
-    await perpsActiveAssetDataAtom.set(undefined);
-    await spotActiveAssetCtxAtom.set(undefined);
+  });
 
+  /**
+   * The active asset's contexts, which the subscriptions fill in again; a
+   * spot switch gives the context it shows meanwhile. The service clears
+   * them only while the switch holds the market: one begun since, on this
+   * page or another, e.g. an extension tab, may have its own in by then.
+   * Resolves to whether the switch still holds the market.
+   */
+  clearActiveAssetCtx = contextAtomMethod(
+    async (
+      _get,
+      _set,
+      {
+        assetChangeRequestId,
+        spotAssetCtx,
+      }: {
+        /** The service's request id for the switch, shared across pages. */
+        assetChangeRequestId: number;
+        spotAssetCtx?: ISpotActiveAssetCtxAtom;
+      },
+    ) =>
+      backgroundApiProxy.serviceHyperliquid.clearActiveAssetCtxForActiveAssetChange(
+        { requestId: assetChangeRequestId, spotAssetCtx },
+      ),
+  );
+
+  /** The size, TP/SL and leverage of the order begun for the last token. */
+  resetOrderDraft = contextAtomMethod((_get, set) => {
     set(
       tradingFormAtom(),
       (prev): ITradingFormData => ({
@@ -2358,11 +2970,181 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
     );
   });
 
+  /**
+   * The prices of the order begun for another token than the one the page
+   * settles on: the token before a switch that landed, or one whose switch
+   * did not land, e.g. a limit price typed while it loaded. None of them is
+   * this token's price. A perp limit price starts from this token's mid.
+   */
+  resetOrderDraftPrices = contextAtomMethod(
+    (get, set, restored: IActiveTradeInstrument) => {
+      const form = get(tradingFormAtom());
+      this.updateTradingForm.call(set, {
+        price:
+          form.type === 'limit' && restored.mode === 'perp'
+            ? ContextJotaiActionsHyperliquid._formatMidAsLimitPrice(
+                get(perpsAllMidsAtom())?.mids?.[restored.coin],
+                // Of a market that has loaded, e.g. one the page goes back
+                // to; one that only shows gets it as its switch lands.
+                restored.universe?.szDecimals,
+              )
+            : '',
+        // A TP/SL given as a gain or loss holds for any token.
+        ...(form.tpType === 'percentage' ? {} : { tpValue: '' }),
+        ...(form.slType === 'percentage' ? {} : { slValue: '' }),
+        triggerPrice: '',
+        executionPrice: '',
+        scaleLowerPrice: '',
+        scaleUpperPrice: '',
+        twapTriggerPrice: '',
+        twapStopPrice: '',
+      });
+    },
+  );
+
+  /**
+   * The order on the page is the one of the token the page shows. So it
+   * begins anew whenever the page shows another token: as a switch shows its
+   * token, before it has landed, and as a failed switch puts the page back
+   * on another one. The order begun for the token before goes then: its
+   * size, TP/SL and leverage, and the prices typed for it. What is typed
+   * from here on is this token's, also while its switch is on its way, and
+   * stays when that lands, as does the order of a page a switch leaves on
+   * its token, e.g. one that takes the market back from another page.
+   */
+  beginOrderDraft = contextAtomMethod(
+    (
+      get,
+      set,
+      {
+        instrument,
+        shown,
+      }: {
+        instrument: IActiveTradeInstrument;
+        /** The token the page showed until now. */
+        shown: IActiveTradeInstrument;
+      },
+    ) => {
+      const kept = get(orderFormBeforeSwitchAtom());
+      // The page leaves the token of its last switch that landed: the order
+      // form it had there is kept for when it comes back, e.g. as this
+      // switch fails.
+      if (
+        !kept &&
+        !ContextJotaiActionsHyperliquid._isSameToken(shown, instrument) &&
+        ContextJotaiActionsHyperliquid._isSameToken(
+          get(confirmedTradeInstrumentAtom()),
+          shown,
+        )
+      ) {
+        set(orderFormBeforeSwitchAtom(), {
+          mode: shown.mode,
+          coin: shown.coin,
+          form: get(tradingFormAtom()),
+        });
+      }
+      if (
+        kept &&
+        kept.mode === instrument.mode &&
+        kept.coin === instrument.coin
+      ) {
+        // Back on the token it left: an order begins with the settings the
+        // one there had, not with the ones of a token that only showed. Its
+        // size and prices went with it, below; nor does it begin with a
+        // share of what can be traded as its size.
+        set(orderFormBeforeSwitchAtom(), undefined);
+        set(tradingFormAtom(), {
+          ...kept.form,
+          sizeInputMode: EPerpsSizeInputMode.MANUAL,
+          sizePercent: 0,
+        });
+        this.resetOrderDraft.call(set);
+      } else if (instrument.mode === 'spot') {
+        this.resetOrderDraft.call(set);
+        // A spot order begins as a standard market order without TP/SL.
+        // Only here: the order of a page a switch leaves on its spot token
+        // keeps the type it was given.
+        this.updateTradingForm.call(set, {
+          orderMode: 'standard',
+          type: 'market',
+          bboPriceMode: null,
+          hasTpsl: false,
+          sizeInputMode: EPerpsSizeInputMode.MANUAL,
+          sizePercent: 0,
+        });
+      } else {
+        this.resetOrderDraft.call(set);
+        this.updateTradingForm.call(set, { triggerReduceOnly: true });
+      }
+      // With the order type settled: a limit price starts from the mid.
+      this.resetOrderDraftPrices.call(set, instrument);
+      // After the updates above, which are not the user's.
+      const begun = get(tradingFormAtom());
+      set(
+        limitPriceSeedAtom(),
+        instrument.mode === 'perp' && begun.type === 'limit'
+          ? { coin: instrument.coin, price: begun.price }
+          : undefined,
+      );
+    },
+  );
+
+  /**
+   * The limit price of an order as its switch lands, while it is still the
+   * one the order began with when the page showed the token: set from the
+   * mid at the precision of the loaded market, which the price it began
+   * with did not have, and which an order is cut to when it is placed. Also
+   * for a price that found no mid then. Not once the price was set
+   * meanwhile, e.g. typed or cleared by the user.
+   */
+  seedLimitPrice = contextAtomMethod(
+    (get, set, instrument: IActiveTradeInstrument) => {
+      const seed = get(limitPriceSeedAtom());
+      if (!seed) return;
+      set(limitPriceSeedAtom(), undefined);
+      const form = get(tradingFormAtom());
+      if (
+        instrument.mode !== 'perp' ||
+        seed.coin !== instrument.coin ||
+        form.type !== 'limit' ||
+        form.price !== seed.price
+      ) {
+        return;
+      }
+      const price = ContextJotaiActionsHyperliquid._formatMidAsLimitPrice(
+        get(perpsAllMidsAtom())?.mids?.[instrument.coin],
+        instrument.universe?.szDecimals,
+      );
+      if (price !== form.price) set(tradingFormAtom(), { ...form, price });
+    },
+  );
+
+  /** A switch of the page took a request from the service. */
+  noteAssetChangeRequest = contextAtomMethod(
+    (get, set, assetChangeRequestId: number) => {
+      set(
+        unsettledAssetChangeRequestIdsAtom(),
+        [
+          ...get(unsettledAssetChangeRequestIdsAtom()),
+          assetChangeRequestId,
+        ].slice(-UNSETTLED_ASSET_CHANGE_REQUESTS_KEPT),
+      );
+    },
+  );
+
+  /**
+   * The market is settled for the page's switches: on the token of one that
+   * landed, put back by the service, left as they found it, or another
+   * page's by now.
+   */
+  settleAssetChangeRequests = contextAtomMethod((get, set) => {
+    if (get(unsettledAssetChangeRequestIdsAtom()).length > 0) {
+      set(unsettledAssetChangeRequestIdsAtom(), []);
+    }
+  });
+
   clearActiveAccountData = contextAtomMethod(async (get, set) => {
-    set(perpsActivePositionAtom(), {
-      accountAddress: undefined,
-      activePositions: [],
-    });
+    set(perpsActivePositionAtom(), emptyPerpsPositions);
     set(perpsActiveOpenOrdersAtom(), {
       accountAddress: undefined,
       openOrders: [],
@@ -2445,6 +3227,10 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
 
   updateTradingForm = contextAtomMethod(
     (get, set, updates: Partial<ITradingFormData>) => {
+      // The price is set, so none is filled in for it later.
+      if (updates.price !== undefined && get(limitPriceSeedAtom())) {
+        set(limitPriceSeedAtom(), undefined);
+      }
       const current = get(tradingFormAtom());
       const nextUpdates =
         updates.side !== undefined &&
@@ -2518,6 +3304,12 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
               perpsActiveAssetCtxAtom.get(),
               perpsActiveAssetDataAtom.get(),
             ]);
+            ContextJotaiActionsHyperliquid._assertOrderMarketOfAsset({
+              assetId: params.assetId,
+              activeAsset: activeAssetValue,
+              activeAssetCtx: activeAssetCtxValue,
+              activeAssetData: activeAssetDataValue,
+            });
 
             const resolvedSize = resolveTradingSize({
               sizeInputMode: formData.sizeInputMode,
@@ -2560,6 +3352,8 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       set,
       params: {
         assetId: number;
+        expectedAccountAddress?: string;
+        tradingUiMode?: IPerpsTradingUiMode;
         formData?: ITradingFormData;
         slippage?: number;
         price: string;
@@ -2581,6 +3375,12 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
               perpsActiveAssetCtxAtom.get(),
               perpsActiveAssetDataAtom.get(),
             ]);
+            ContextJotaiActionsHyperliquid._assertOrderMarketOfAsset({
+              assetId: params.assetId,
+              activeAsset: activeAssetValue,
+              activeAssetCtx: activeAssetCtxValue,
+              activeAssetData: activeAssetDataValue,
+            });
 
             const resolvedSize = resolveTradingSize({
               sizeInputMode: formData.sizeInputMode,
@@ -2598,6 +3398,8 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
             const result =
               await backgroundApiProxy.serviceHyperliquidExchange.orderOpen({
                 assetId: params.assetId,
+                tradingUiMode: params.tradingUiMode,
+                expectedAccountAddress: params.expectedAccountAddress,
                 isBuy: formData.side === 'long',
                 size: resolvedSize,
                 price: params.price,
@@ -2665,6 +3467,12 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
               perpsActiveAssetCtxAtom.get(),
               perpsActiveAssetDataAtom.get(),
             ]);
+            ContextJotaiActionsHyperliquid._assertOrderMarketOfAsset({
+              assetId: params.assetId,
+              activeAsset: activeAssetValue,
+              activeAssetCtx: activeAssetCtxValue,
+              activeAssetData: activeAssetDataValue,
+            });
 
             // Use trigger effective price for size resolution
             const effectivePrice = getTriggerEffectivePrice({
@@ -2810,6 +3618,14 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
                 'Spot asset metadata not loaded. Please try again.',
               );
             }
+            if (!isSpot) {
+              ContextJotaiActionsHyperliquid._assertOrderMarketOfAsset({
+                assetId: params.assetId,
+                activeAsset: activeAssetValue,
+                activeAssetCtx: activeAssetCtxValue,
+                activeAssetData: activeAssetDataValue,
+              });
+            }
             const szDecimals = isSpot
               ? (activeTradeInstrument.universe?.baseSzDecimals ??
                 env.szDecimals ??
@@ -2947,6 +3763,24 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
             const spotActiveAssetCtxValue = isSpot
               ? await spotActiveAssetCtxAtom.get()
               : undefined;
+            if (isSpot) {
+              // The quote read here is the order's as well.
+              if (
+                spotActiveAssetCtxValue &&
+                spotActiveAssetCtxValue.coin !== activeTradeInstrument.coin
+              ) {
+                throw new OneKeyLocalError(
+                  getPerpsTargetMarketDataChangedMessage(),
+                );
+              }
+            } else {
+              ContextJotaiActionsHyperliquid._assertOrderMarketOfAsset({
+                assetId: params.assetId,
+                activeAsset: activeAssetValue,
+                activeAssetCtx: activeAssetCtxValue,
+                activeAssetData: activeAssetDataValue,
+              });
+            }
             if (
               isSpot &&
               (typeof params.assetId !== 'number' ||
@@ -3154,6 +3988,8 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       set,
       params: {
         assetId: number;
+        expectedAccountAddress?: string;
+        tradingUiMode?: IPerpsTradingUiMode;
         formData?: ITradingFormData;
         slippage?: number;
         price: string;
@@ -3161,23 +3997,56 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       },
     ) => {
       const formData = params.formData || get(tradingFormAtom());
-      const activeTradeInstrument = get(activeTradeInstrumentAtom());
-      const submitInstrument = resolveSubmitOrderTradeInstrument({
-        activeTradeInstrument,
-        assetId: params.assetId,
-      });
-      if (!submitInstrument) {
-        throw new OneKeyLocalError(
-          'Trading market changed. Please review and submit again.',
-        );
-      }
-      const tradingMode = submitInstrument.mode;
+      // Dispatchers below own exchange feedback. Only wrap preflight here so
+      // callers also see failures that occur before an order is dispatched.
+      const submitInstrument = await withToast({
+        actionType: EActionType.ORDER_OPEN,
+        shouldShowSuccess: () => false,
+        asyncFn: async () => {
+          const activeTradeInstrument = get(activeTradeInstrumentAtom());
+          const instrument = resolveSubmitOrderTradeInstrument({
+            activeTradeInstrument,
+            assetId: params.assetId,
+          });
+          if (!instrument) {
+            throw new OneKeyLocalError(
+              'Trading market changed. Please review and submit again.',
+            );
+          }
+          // The order takes this token's asset with the price and sizes of the
+          // market the background holds, which another page can have moved to
+          // another token, e.g. an extension tab that took the market: the asset,
+          // the quote and the size data must all be this token's.
+          if (!(await isPerpsOrderFormDataOfInstrument(instrument))) {
+            throw new OneKeyLocalError(
+              getPerpsTargetMarketDataChangedMessage(),
+            );
+          }
+          const tradingMode = instrument.mode;
 
-      if (tradingMode === 'spot' && formData.orderMode === 'trigger') {
-        throw new OneKeyLocalError(
-          'This order type is not supported in spot mode',
-        );
-      }
+          const { perpConfigCommon } = await perpsCommonConfigPersistAtom.get();
+          if (
+            perpConfigCommon?.ipDisablePerp ||
+            (tradingMode === 'perp' && perpConfigCommon?.disablePerpActionPerp)
+          ) {
+            throw new OneKeyLocalError(
+              normalizeErrorProps({
+                key: perpConfigCommon?.ipDisablePerp
+                  ? ETranslations.trading_unavailable__action
+                  : ETranslations.perp_button_disable_perp,
+              }),
+            );
+          }
+
+          if (tradingMode === 'spot' && formData.orderMode === 'trigger') {
+            throw new OneKeyLocalError(
+              'This order type is not supported in spot mode',
+            );
+          }
+          return instrument;
+        },
+      });
+      const tradingMode = submitInstrument.mode;
 
       if (formData.orderMode === 'twap') {
         return this.placeTwapOrder.call(set, {
@@ -3214,6 +4083,8 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
 
       return this.orderOpen.call(set, {
         assetId: params.assetId,
+        expectedAccountAddress: params.expectedAccountAddress,
+        tradingUiMode: params.tradingUiMode,
         formData,
         slippage: params.slippage,
         price: params.price,
@@ -3226,18 +4097,26 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       get,
       set,
       params: {
+        tradingUiMode?: IPerpsTradingUiMode;
         asset: number;
+        expectedAccountAddress?: string;
         leverage: number;
         isCross: boolean;
       },
     ): Promise<{ leverage: number; isCross: boolean }> => {
       return withToast({
         asyncFn: async () => {
-          await backgroundApiProxy.serviceHyperliquidExchange.updateLeverage({
-            asset: params.asset,
-            leverage: params.leverage,
-            isCross: params.isCross,
-          });
+          await backgroundApiProxy.serviceHyperliquidExchange.updateLeverage(
+            {
+              asset: params.asset,
+              leverage: params.leverage,
+              isCross: params.isCross,
+            },
+            {
+              expectedAccountAddress: params.expectedAccountAddress,
+              tradingUiMode: params.tradingUiMode,
+            },
+          );
 
           const formData = get(tradingFormAtom());
           set(tradingFormAtom(), { ...formData, leverage: params.leverage });
@@ -3255,7 +4134,9 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       get,
       set,
       params: {
+        tradingUiMode?: IPerpsTradingUiMode;
         asset: number;
+        expectedAccountAddress?: string;
         isBuy: boolean;
         ntli: number;
       },
@@ -3267,6 +4148,10 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
               asset: params.asset,
               isBuy: params.isBuy,
               ntli: params.ntli,
+            },
+            {
+              expectedAccountAddress: params.expectedAccountAddress,
+              tradingUiMode: params.tradingUiMode,
             },
           );
         },
@@ -3316,12 +4201,16 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
         limitPx?: string;
         slippage?: number;
       }[],
+      analyticsContext: IPerpsTradeAnalyticsContext & {
+        expectedAccountAddress?: string;
+      } = {},
     ) => {
       return withToast({
         asyncFn: async () => {
           const result =
             await backgroundApiProxy.serviceHyperliquidExchange.ordersClose(
               params,
+              analyticsContext,
             );
           return result;
         },
@@ -3392,9 +4281,11 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       get,
       _set,
       params: {
+        tradingUiMode?: IPerpsTradingUiMode;
         coin: string;
         oid: number;
         newPrice: string;
+        expiresAfter: number;
         expectedAccountAddress: string;
       },
     ) => {
@@ -3429,22 +4320,33 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
           ) {
             return undefined;
           }
-          return backgroundApiProxy.serviceHyperliquidExchange.amendOrderPriceByOid(
-            {
+          return backgroundApiProxy.serviceHyperliquidExchange
+            .amendOrderPriceByOid({
               coin: params.coin,
+              tradingUiMode: params.tradingUiMode,
               oid: params.oid,
               newPrice: params.newPrice,
+              expiresAfter: params.expiresAfter,
               isBuy: existing.side === 'B',
               size: existing.sz,
               reduceOnly: existing.reduceOnly,
               amendKind,
               cloid: existing.cloid,
               expectedAccountAddress: params.expectedAccountAddress,
-            },
-          );
+            })
+            .catch((error: unknown) => {
+              if (
+                (error as OneKeyLocalError | null)?.key ===
+                ETranslations.buy_error_quote_expired__msg
+              ) {
+                return 'expired' as const;
+              }
+              throw error;
+            });
         },
         actionType: EActionType.MODIFY_ORDER,
-        shouldShowSuccess: (result) => result !== undefined,
+        shouldShowSuccess: (result) =>
+          result !== undefined && result !== 'expired',
       });
     },
   );
@@ -3490,6 +4392,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       get,
       set,
       params: {
+        tradingUiMode?: IPerpsTradingUiMode;
         orders: Array<{
           assetId: number;
           oid: number;
@@ -3504,14 +4407,14 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
             assetId: order.assetId,
             oid: order.oid,
           }));
-          const result = params.expectedAccountAddress
-            ? await backgroundApiProxy.serviceHyperliquidExchange.cancelOrder(
-                cancels,
-                { expectedAccountAddress: params.expectedAccountAddress },
-              )
-            : await backgroundApiProxy.serviceHyperliquidExchange.cancelOrder(
-                cancels,
-              );
+          const result =
+            await backgroundApiProxy.serviceHyperliquidExchange.cancelOrder(
+              cancels,
+              {
+                expectedAccountAddress: params.expectedAccountAddress,
+                tradingUiMode: params.tradingUiMode,
+              },
+            );
           if (params.expectedAccountAddress) {
             const activeAccount = await perpsActiveAccountAtom.get();
             if (
@@ -3577,6 +4480,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       params: {
         assetId: number;
         twapId: number;
+        expectedAccountAddress?: string;
       },
     ) => {
       return withToast({
@@ -3587,11 +4491,28 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
                 assetId: params.assetId,
                 twapId: params.twapId,
               },
+              { expectedAccountAddress: params.expectedAccountAddress },
             );
+
+          if (params.expectedAccountAddress) {
+            const activeAccount = await perpsActiveAccountAtom.get();
+            if (
+              normalizePerpsAccountAddress(activeAccount.accountAddress) !==
+              normalizePerpsAccountAddress(params.expectedAccountAddress)
+            )
+              return result;
+          }
+
+          const prev = get(perpsActiveTwapOrdersAtom());
+          if (
+            params.expectedAccountAddress &&
+            normalizePerpsAccountAddress(prev.accountAddress) !==
+              normalizePerpsAccountAddress(params.expectedAccountAddress)
+          )
+            return result;
 
           this.canceledTwapIds.add(params.twapId);
 
-          const prev = get(perpsActiveTwapOrdersAtom());
           const twapOrders = this.filterCanceledTwapOrders(prev.twapOrders);
           set(perpsActiveTwapOrdersAtom(), {
             ...prev,
@@ -3612,6 +4533,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       get,
       set,
       params: {
+        tradingUiMode?: IPerpsTradingUiMode;
         assetId: number;
         expectedAccountAddress: string;
         positionSize: string;
@@ -3630,6 +4552,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
               await backgroundApiProxy.serviceHyperliquidExchange.setPositionTpsl(
                 {
                   assetId: params.assetId,
+                  tradingUiMode: params.tradingUiMode,
                   expectedAccountAddress: params.expectedAccountAddress,
                   positionSize: params.positionSize,
                   isBuy: params.isBuy,
@@ -3653,6 +4576,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       get,
       set,
       params: {
+        tradingUiMode?: IPerpsTradingUiMode;
         userAccountId: string;
         amount: string;
         destinationId: IUsdcWithdrawDestinationId;
@@ -3663,6 +4587,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       return withToast({
         asyncFn: async () => {
           await backgroundApiProxy.serviceHyperliquidExchange.withdraw({
+            tradingUiMode: params.tradingUiMode,
             userAccountId: params.userAccountId,
             amount: params.amount,
             destinationId: params.destinationId,
@@ -3746,11 +4671,23 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       get,
       set,
       type: 'market' | 'limit' = 'market',
-      filterByCoin?: string,
+      filterByCoin: string | undefined,
+      expectedAccountAddress: string,
     ) => {
       return withToast({
         asyncFn: async () => {
-          const { activePositions: positions } = get(perpsActivePositionAtom());
+          const { activePositions: positions, accountAddress } = get(
+            perpsActivePositionAtom(),
+          );
+          if (
+            !expectedAccountAddress ||
+            normalizePerpsAccountAddress(accountAddress) !==
+              normalizePerpsAccountAddress(expectedAccountAddress)
+          ) {
+            const message = getPerpsActiveAccountChangedMessage();
+            Toast.error({ title: message });
+            throw new OneKeyLocalError(message);
+          }
 
           // Apply filter if specified
           const filteredPositions = filterByCoin
@@ -3850,7 +4787,9 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
             return;
           }
 
-          await this.ordersClose.call(set, positionsToClose);
+          await this.ordersClose.call(set, positionsToClose, {
+            expectedAccountAddress,
+          });
         },
       });
     },
@@ -3861,9 +4800,13 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       _get,
       _set,
       params: {
+        tradingUiMode?: IPerpsTradingUiMode;
         position: IPerpsAssetPosition['position'];
+        expectedAccountAddress: string;
         isMobile: boolean;
         onShowDialog: (params: {
+          expectedAccountAddress: string;
+          tradingUiMode?: IPerpsTradingUiMode;
           coin: string;
           szDecimals: number;
           assetId: number;
@@ -3873,20 +4816,34 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
     ) => {
       const { position, isMobile, onShowDialog } = params;
 
-      const tokenInfo =
-        await backgroundApiProxy.serviceHyperliquid.getSymbolMeta({
+      let tokenInfo;
+      try {
+        tokenInfo = await backgroundApiProxy.serviceHyperliquid.getSymbolMeta({
           coin: position.coin,
         });
+      } catch (error) {
+        defaultLogger.app.error.log(
+          `[HyperliquidActions.showSetPositionTpslUI] Failed to load symbol meta for ${position.coin}: ${String(error)}`,
+        );
+        Toast.error({
+          title: getPerpsTokenInfoNotFoundMessage(),
+        });
+        return;
+      }
 
       if (!tokenInfo) {
-        console.error(
-          '[HyperliquidActions.showSetPositionTpslUI] Token info not found for',
-          position.coin,
+        defaultLogger.app.error.log(
+          `[HyperliquidActions.showSetPositionTpslUI] Token info not found for ${position.coin}`,
         );
+        Toast.error({
+          title: getPerpsTokenInfoNotFoundMessage(),
+        });
         return;
       }
 
       const tpslParams = {
+        expectedAccountAddress: params.expectedAccountAddress,
+        tradingUiMode: params.tradingUiMode,
         coin: position.coin,
         szDecimals: tokenInfo.universe?.szDecimals ?? 2,
         assetId: tokenInfo.assetId,
@@ -3921,15 +4878,27 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       }
       return;
     }
-    const didRefresh =
-      await backgroundApiProxy.serviceHyperliquidSubscription.refreshAllPerpsData();
-    if (didRefresh) {
+    const [primary, publicTrades] = await Promise.allSettled([
+      backgroundApiProxy.serviceHyperliquidSubscription.refreshAllPerpsData(),
+      import('@onekeyhq/kit/src/views/Perp/hooks/usePerpPublicTrades').then(
+        ({ refreshPerpPublicTrades }) => refreshPerpPublicTrades(),
+      ),
+    ]);
+    if (primary.status === 'rejected') throw primary.reason;
+    if (publicTrades.status === 'rejected') throw publicTrades.reason;
+    if (primary.value) {
       this.lastRefreshAllPerpsDataTime = now;
     }
   });
 }
 
 const createActions = memoFn(() => new ContextJotaiActionsHyperliquid());
+
+export function capturePerpsInstrumentChangeGuard(
+  expectedTarget?: Pick<IActiveTradeInstrument, 'mode' | 'coin'>,
+): () => boolean {
+  return createActions().captureActiveInstrumentChangeGuard(expectedTarget);
+}
 
 export function useHyperliquidActions() {
   const actions = createActions();
@@ -3985,14 +4954,15 @@ export function useHyperliquidActions() {
     actions.ensureOrderBookTickOptionsLoaded.use();
   const setOrderBookTickOption = actions.setOrderBookTickOption.use();
   const changeActiveAsset = actions.changeActiveAsset.use();
+  const hydrateUnresolvedActivePerp = actions.hydrateUnresolvedActivePerp.use();
   const changeActiveSpotAsset = actions.changeActiveSpotAsset.use();
   const switchTradeInstrument = actions.switchTradeInstrument.use();
+  const publishOrderBookOptions = actions.publishOrderBookOptions.use();
   const captureInstrumentSwitchSubscriptionProof =
     actions.captureInstrumentSwitchSubscriptionProof.use();
   const setTradeRouteViewState = actions.setTradeRouteViewState.use();
   const setTokenSelectorOpen = actions.setTokenSelectorOpen.use();
   const changeActivePerpsAccount = actions.changeActivePerpsAccount.use();
-  const updateAllAssetsFiltered = actions.updateAllAssetsFiltered.use();
   const ensureTradingEnabled = actions.ensureTradingEnabled.use();
   const refreshAllPerpsData = actions.refreshAllPerpsData.use();
   const getTokenSzDecimals = actions.getTokenSzDecimals.use();
@@ -4008,7 +4978,6 @@ export function useHyperliquidActions() {
     actions.hydrateAllDexsAssetCtxsSnapshotCache.use();
 
   const currentActions = {
-    updateAllAssetsFiltered,
     updateAllMids,
     markAllAssetCtxsRequired,
     markAllAssetCtxsNotRequired,
@@ -4019,6 +4988,7 @@ export function useHyperliquidActions() {
     updateBbo,
     updateConnectionState,
     changeActiveAsset,
+    hydrateUnresolvedActivePerp,
     changeActiveSpotAsset,
     changeActivePerpsAccount,
     updateAllDexsClearinghouseState,
@@ -4066,6 +5036,7 @@ export function useHyperliquidActions() {
     getTokenSzDecimals,
     getMidPrice,
     switchTradeInstrument,
+    publishOrderBookOptions,
     captureInstrumentSwitchSubscriptionProof,
     setTradeRouteViewState,
     setTokenSelectorOpen,

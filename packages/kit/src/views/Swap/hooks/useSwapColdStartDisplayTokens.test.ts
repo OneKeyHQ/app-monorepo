@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 
-import { renderHook } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 
 import { CONTEXT_ATOM_COLD_START_CACHE_KEYS } from '@onekeyhq/shared/src/consts/jotaiConsts';
 import type { ISwapSelectedTokensColdStartContext } from '@onekeyhq/shared/src/utils/swapColdStartCacheSnapshotUtils';
@@ -8,6 +8,7 @@ import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
 
 import {
+  SWAP_INITIAL_SELECTION_WAIT_MS,
   getSwapBalanceDisplayEntryFromGlobalSnapshot,
   getSwapColdStartDisplayTokensFromGlobalSnapshot,
   getSwapDefaultSelectedTokensFromGlobalHomeSnapshot,
@@ -141,6 +142,45 @@ function setCachedSwapPairSnapshot({
 describe('getSwapColdStartDisplayTokensFromGlobalSnapshot', () => {
   afterEach(() => {
     clearGlobalSnapshot();
+  });
+
+  it('uses canonical XMR and fixed native ETH units in the cached display pair', () => {
+    const xmr = {
+      networkId: 'xmr--0',
+      contractAddress: '',
+      symbol: 'XMR',
+      decimals: 12,
+      isNative: true,
+    };
+    const eth = { ...fromToken, isNative: true };
+    setGlobalSnapshot({
+      [scopedKey(
+        ACCOUNT_SELECTOR_HOME_SCOPE_KEY,
+        CONTEXT_ATOM_COLD_START_CACHE_KEYS.selectedAccountsAtom,
+      )]: { 0: buildHomeSelectedAccount(xmr.networkId) },
+      [scopedKey(
+        SWAP_STORE_SCOPE_KEY,
+        CONTEXT_ATOM_COLD_START_CACHE_KEYS.swapSelectedTokensColdStartContextAtom,
+      )]: {
+        accountKey: 'wallet-1|indexed-account-1|default',
+        networkId: xmr.networkId,
+        swapType: ESwapTabSwitchType.SWAP,
+        updatedAt: 1,
+      },
+      [scopedKey(
+        SWAP_STORE_SCOPE_KEY,
+        CONTEXT_ATOM_COLD_START_CACHE_KEYS.swapSelectFromTokenAtom,
+      )]: { ...xmr, symbol: 'xmr' },
+      [scopedKey(
+        SWAP_STORE_SCOPE_KEY,
+        CONTEXT_ATOM_COLD_START_CACHE_KEYS.swapSelectToTokenAtom,
+      )]: { ...eth, balanceMultiplier: '1' },
+    });
+
+    expect(getSwapColdStartDisplayTokensFromGlobalSnapshot()).toEqual({
+      fromToken: xmr,
+      toToken: eth,
+    });
   });
 
   it('waits for configuration before creating defaults without a selected-pair cache', () => {
@@ -779,6 +819,66 @@ describe('useSwapColdStartDisplayTokens configuration readiness', () => {
   });
 
   afterEach(clearGlobalSnapshot);
+
+  it('keeps an imported pair loading while its configuration is pending', () => {
+    jest.useFakeTimers();
+    try {
+      const { result, unmount } = renderHook(() =>
+        useSwapColdStartDisplayTokens({
+          allowInitialSelectionTimeout: false,
+          initialSelectedTokensSynced: false,
+          swapType: ESwapTabSwitchType.SWAP,
+        }),
+      );
+      act(() => jest.advanceTimersByTime(5000));
+      expect(result.current.fromTokenState.status).toBe('loading');
+      expect(result.current.toTokenState.status).toBe('loading');
+      unmount();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('bounds the initial loading display without blocking a later pair', () => {
+    jest.useFakeTimers();
+    try {
+      mockDefaultConfigStatus = 'success';
+      const { result, rerender, unmount } = renderHook(
+        useSwapColdStartDisplayTokens,
+        {
+          initialProps: {
+            fromToken: undefined as ISwapToken | undefined,
+            toToken: undefined as ISwapToken | undefined,
+            initialSelectedTokensSynced: false,
+            swapType: ESwapTabSwitchType.SWAP,
+          },
+        },
+      );
+      expect(result.current.fromTokenState.status).toBe('loading');
+      expect(result.current.toTokenState.status).toBe('loading');
+      act(() => jest.advanceTimersByTime(SWAP_INITIAL_SELECTION_WAIT_MS));
+      expect(result.current.fromTokenState.status).toBe('empty');
+      expect(result.current.toTokenState.status).toBe('empty');
+      rerender({
+        fromToken,
+        toToken: undefined,
+        initialSelectedTokensSynced: false,
+        swapType: ESwapTabSwitchType.SWAP,
+      });
+      expect(readyToken(result.current.fromTokenState)).toBe(fromToken);
+      expect(result.current.toTokenState.status).toBe('empty');
+      rerender({
+        fromToken,
+        toToken,
+        initialSelectedTokensSynced: true,
+        swapType: ESwapTabSwitchType.SWAP,
+      });
+      expect(readyToken(result.current.toTokenState)).toBe(toToken);
+      unmount();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 
   it('keeps an uninitialized entry loading instead of promoting a display-only cached pair', () => {
     setCachedSwapPairSnapshot();

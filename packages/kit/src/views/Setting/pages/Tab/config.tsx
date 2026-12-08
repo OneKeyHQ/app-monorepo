@@ -1,4 +1,3 @@
-/* cspell:ignore Infini */
 import type { ComponentType } from 'react';
 import { useMemo } from 'react';
 
@@ -23,6 +22,8 @@ import { useBiometricAuthInfo } from '@onekeyhq/kit/src/hooks/useBiometricAuthIn
 import { useHelpLink } from '@onekeyhq/kit/src/hooks/useHelpLink';
 import { useShowAddressBook } from '@onekeyhq/kit/src/hooks/useShowAddressBook';
 import { showIntercom } from '@onekeyhq/kit/src/views/Intercom/client';
+import { useMarketWidgetCopy } from '@onekeyhq/kit/src/views/Market/MarketWidget/useMarketWidgetCopy';
+import { EModalMarketRoutes } from '@onekeyhq/kit/src/views/Market/router/types';
 import {
   useDevSettingsPersistAtom,
   usePasswordBiologyAuthInfoAtom,
@@ -37,6 +38,7 @@ import {
 } from '@onekeyhq/shared/src/config/appConfig';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import marketWidget from '@onekeyhq/shared/src/modules/MarketWidget';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   EDAppConnectionModal,
@@ -58,7 +60,10 @@ import {
 } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import { EHardwareTransportType } from '@onekeyhq/shared/types';
 
-import { useCloudBackup } from '../../../Onboardingv2/hooks/useCloudBackup';
+import {
+  useCloudBackup,
+  watchRouteLeave,
+} from '../../../Onboardingv2/hooks/useCloudBackup';
 import { useLanguageSearchKeywords } from '../../hooks/useLocaleOptions';
 import { SettingTestIDs, settingsSidebarTabTestID } from '../../testIDs';
 
@@ -79,6 +84,7 @@ import {
   MenuBarTrayListItem,
   ResetAppListItem,
   ResetPinListItem,
+  SidebarLabelsListItem,
   SplitViewListItem,
   ThemeListItem,
   TravelModeListItem,
@@ -86,9 +92,9 @@ import {
 } from './CustomElement';
 import { ExportDiagnosticLogsListItem } from './exportLogs/ExportDiagnosticLogsListItem';
 import { OFFICIAL_CHANNELS_SEARCH_KEYWORDS } from './officialChannels';
-import { RestoreInfiniPendingTransactionsListItem } from './RestoreInfiniPendingTransactionsListItem';
 import { getSettingsDisplayTitle } from './settingsDisplay';
 import { SETTINGS_SIDEBAR_ORDER } from './settingsRootLayout';
+import { SETTINGS_CONTACT_US_ITEM_ID } from './settingsSearchUtils';
 // import { OneKeyIdSubSettings } from './OneKeyIdSubSettings';
 // import { OneKeyIdTabItem } from './OneKeyIdTabItem';
 import { SubSearchSettings } from './SubSettings';
@@ -220,6 +226,7 @@ export const useSettingsConfig: () => ISettingsConfig = () => {
   const shouldShowUpdate = isShowAppUpdateUI && appUpdateInfo.isNeedUpdate;
   const intl = useIntl();
   const languageSearchKeywords = useLanguageSearchKeywords();
+  const marketWidgetCopy = useMarketWidgetCopy();
   const { isMobileLayout } = useSettingsLayout();
   const onPressAddressBook = useShowAddressBook({
     useNewModal: false,
@@ -236,7 +243,8 @@ export const useSettingsConfig: () => ISettingsConfig = () => {
   const [settings] = useSettingsPersistAtom();
   const { isPrimeActive } = useOneKeyAuth();
 
-  const { cloudBackupFeatureInfo, startBackup } = useCloudBackup();
+  const { cloudBackupFeatureInfo, startBackup, goToPageBackupList } =
+    useCloudBackup();
 
   const isKeylessWalletExistsLocal = useKeylessWalletExistsLocal();
 
@@ -251,12 +259,6 @@ export const useSettingsConfig: () => ISettingsConfig = () => {
         id: ETranslations.settings_clear_pending_transactions,
       }),
       renderElement: <ClearPendingTransactionsListItem />,
-    };
-    const restoreInfiniPendingTransactionsItem: ISubSettingConfig = {
-      id: 'restore-infini-pending-transactions',
-      icon: 'ClockTimeHistoryOutline',
-      title: `Infini: ${intl.formatMessage({ id: ETranslations.global_restore })} ${intl.formatMessage({ id: ETranslations.tray_pending_transactions_title })}`,
-      renderElement: <RestoreInfiniPendingTransactionsListItem />,
     };
     const config: ISettingsConfig = [
       // OneKey ID tab with custom rendering
@@ -282,8 +284,12 @@ export const useSettingsConfig: () => ISettingsConfig = () => {
                 cloudBackupFeatureInfo?.supportCloudBackup
                   ? {
                       id: 'cloud-backup',
-                      icon: cloudBackupFeatureInfo?.icon,
-                      title: cloudBackupFeatureInfo?.title,
+                      icon: 'CloudUploadOutline',
+                      title: intl.formatMessage({
+                        id: platformEnv.isNativeAndroid
+                          ? ETranslations.backup_backup_to_google_drive
+                          : ETranslations.backup_backup_to_icloud,
+                      }),
                       onPress: (navigation) => {
                         navigation?.popStack();
                         void startBackup({ alwaysGoToBackupDetail: true });
@@ -291,6 +297,26 @@ export const useSettingsConfig: () => ISettingsConfig = () => {
                         // navigation?.pushModal(EModalRoutes.CloudBackupModal, {
                         //   screen: ECloudBackupRoutes.CloudBackupHome,
                         // });
+                      },
+                    }
+                  : null,
+                cloudBackupFeatureInfo?.supportCloudBackup
+                  ? {
+                      id: 'cloud-backup-import',
+                      icon: 'CloudDownloadOutline',
+                      title: intl.formatMessage({
+                        id: platformEnv.isNativeAndroid
+                          ? ETranslations.backup_import_from_google_drive
+                          : ETranslations.backup_import_from_icloud,
+                      }),
+                      onPress: (navigation) => {
+                        // Leaving this screen, even briefly, cancels the
+                        // pending launch and any sign-in prompt it opened.
+                        const source = watchRouteLeave();
+                        void goToPageBackupList({
+                          isActive: source.isActive,
+                          beforeNavigate: () => navigation?.popStack(),
+                        }).finally(source.dispose);
                       },
                     }
                   : null,
@@ -432,6 +458,19 @@ export const useSettingsConfig: () => ISettingsConfig = () => {
               }),
               renderElement: <ThemeListItem />,
             },
+            platformEnv.isDesktop
+              ? {
+                  id: 'sidebar-labels',
+                  icon: 'SidebarOutline',
+                  title: intl.formatMessage({
+                    id: ETranslations.settings_sidebar_labels__title,
+                  }),
+                  subtitle: intl.formatMessage({
+                    id: ETranslations.settings_sidebar_labels__desc,
+                  }),
+                  renderElement: <SidebarLabelsListItem />,
+                }
+              : undefined,
             platformEnv.isNative
               ? {
                   id: 'haptic-feedback',
@@ -440,6 +479,21 @@ export const useSettingsConfig: () => ISettingsConfig = () => {
                     id: ETranslations.global_vibration_haptic,
                   }),
                   renderElement: <HapticFeedbackListItem />,
+                }
+              : undefined,
+            platformEnv.isNativeIOS && marketWidget.supportsSettingsEditing()
+              ? {
+                  id: 'market-widgets',
+                  icon: 'LayoutDashboardOutline',
+                  title: marketWidgetCopy.marketWidgets,
+                  testID: 'settings-market-widgets',
+                  onPress: (
+                    navigation?: ReturnType<typeof useAppNavigation>,
+                  ) => {
+                    navigation?.pushModal(EModalRoutes.MarketModal, {
+                      screen: EModalMarketRoutes.MarketWidgetList,
+                    });
+                  },
                 }
               : undefined,
           ],
@@ -535,9 +589,6 @@ export const useSettingsConfig: () => ISettingsConfig = () => {
             },
             platformEnv.isWebDappMode
               ? clearPendingTransactionsItem
-              : undefined,
-            platformEnv.isWebDappMode
-              ? restoreInfiniPendingTransactionsItem
               : undefined,
           ],
           [
@@ -681,10 +732,7 @@ export const useSettingsConfig: () => ISettingsConfig = () => {
                   renderElement: <BTCFreshAddressListItem />,
                 },
               ],
-              [
-                clearPendingTransactionsItem,
-                restoreInfiniPendingTransactionsItem,
-              ],
+              [clearPendingTransactionsItem],
             ],
           },
       platformEnv.isWebDappMode
@@ -991,7 +1039,7 @@ export const useSettingsConfig: () => ISettingsConfig = () => {
               },
             },
             {
-              id: 'contact-us',
+              id: SETTINGS_CONTACT_US_ITEM_ID,
               icon: 'HelpSupportOutline',
               title: intl.formatMessage({
                 id: ETranslations.global_contact_us,
@@ -1159,9 +1207,11 @@ export const useSettingsConfig: () => ISettingsConfig = () => {
       },
     ];
     const hiddenTravelModeItemIds = new Set([
+      'market-widgets',
       'notifications',
       'onekey-transfer',
       'manual-backup',
+      'cloud-backup-import',
       'address-book',
       'account-derivation',
       'passcode',
@@ -1234,9 +1284,8 @@ export const useSettingsConfig: () => ISettingsConfig = () => {
     });
   }, [
     intl,
+    marketWidgetCopy.marketWidgets,
     cloudBackupFeatureInfo?.supportCloudBackup,
-    cloudBackupFeatureInfo?.icon,
-    cloudBackupFeatureInfo?.title,
     isPasswordSet,
     biologyAuthIsSupport,
     webAuthIsSupport,
@@ -1247,6 +1296,7 @@ export const useSettingsConfig: () => ISettingsConfig = () => {
     devSettings.enabled,
     isKeylessWalletExistsLocal,
     startBackup,
+    goToPageBackupList,
     onPressAddressBook,
     helpCenterUrl,
     userAgreementUrl,

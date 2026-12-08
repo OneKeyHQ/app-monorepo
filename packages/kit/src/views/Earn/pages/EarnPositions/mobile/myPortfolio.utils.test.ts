@@ -1,8 +1,9 @@
+import { resolvePortfolioClaimProtocolIdentity } from '@onekeyhq/kit/src/views/Earn/utils/portfolioClaimUtils';
 import { buildLocalTxStatusSyncId } from '@onekeyhq/kit/src/views/Staking/utils/utils';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import type { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IEarnPortfolioPosition } from '@onekeyhq/shared/types/earn/portfolioPositions';
-import { EClaimType } from '@onekeyhq/shared/types/staking';
+import { EClaimType, EStakingActionType } from '@onekeyhq/shared/types/staking';
 import type {
   IEarnRewardsPortfolioGroup,
   IEarnRewardsPortfolioItem,
@@ -20,14 +21,18 @@ import {
   buildClaimSourceCandidates,
   buildNetworkInfoMap,
   canRedeemFromCard,
+  getEtherFiManagedRedeem,
   hasPositionDetailPage,
   holdingRowActionOf,
+  isLoanPositionCard,
+  isPositiveAmountText,
   mergeRewardGroups,
   positionMatured,
   positionPendingTag,
   sellsEarly,
   sumRewardsHeaderFiat,
   toLedgerClaimAsset,
+  toPositionCancel,
   toPositionClaim,
   toPositionRewardClaim,
 } from './myPortfolio.utils';
@@ -90,6 +95,24 @@ describe('sumRewardsHeaderFiat', () => {
         positionRewardsValue: 0,
       }),
     ).toBe('0');
+  });
+});
+
+describe('isPositiveAmountText', () => {
+  it('reads a server amount above zero as a gain', () => {
+    expect(isPositiveAmountText('+0.216 USDT')).toBe(true);
+    expect(isPositiveAmountText('1,204.5 USDC')).toBe(true);
+    expect(isPositiveAmountText('< 0.0001 U')).toBe(true);
+    expect(isPositiveAmountText('+< 0.0001 U')).toBe(true);
+  });
+
+  it('reads a loss, a zero or no amount as no gain', () => {
+    expect(isPositiveAmountText('-0.5 USDT')).toBe(false);
+    expect(isPositiveAmountText('< -0.0001 U')).toBe(false);
+    expect(isPositiveAmountText('0 LISTA')).toBe(false);
+    expect(isPositiveAmountText('+0.00 USDT')).toBe(false);
+    expect(isPositiveAmountText('USDT')).toBe(false);
+    expect(isPositiveAmountText('')).toBe(false);
   });
 });
 
@@ -188,6 +211,52 @@ describe('toPositionClaim', () => {
   it('yields nothing for a position without a claim of its own', () => {
     expect(toPositionClaim(lido)).toBeUndefined();
   });
+});
+
+describe('mobile position action identity', () => {
+  it.each([
+    ['lido', 'receipt-token'],
+    ['etherfi', 'ETH'],
+  ])(
+    'resolves %s action identity through claim, reward and cancel adapters',
+    (provider, expectedSymbol) => {
+      const position: IEarnPortfolioPosition = {
+        ...lidoClaimable,
+        earn: {
+          ...lidoClaimable.earn,
+          symbol: 'receipt-token',
+          vault: '0xsteth',
+          manage: { ...lidoClaimable.earn.manage, symbol: 'ETH', provider },
+          cancel: {
+            type: EStakingActionType.CancelWithdrawal,
+            disabled: false,
+            text: { text: 'Cancel' },
+          },
+        },
+      };
+      const actions = [
+        toPositionClaim(position),
+        toPositionRewardClaim(position, claimableReward(everstake)),
+        toPositionCancel(position),
+      ];
+
+      for (const action of actions) {
+        if (!action || 'airdropAssets' in action.asset) {
+          throw new OneKeyLocalError('expected a normal position action');
+        }
+        const { protocol } = action.asset.metadata;
+        expect(
+          resolvePortfolioClaimProtocolIdentity({
+            isAirdrop: false,
+            providerName: protocol.providerDetail.code,
+            assetSymbol: action.asset.token.info.symbol,
+            protocolSymbol: protocol.symbol,
+            assetVault: protocol.vault,
+          }),
+        ).toEqual({ symbol: expectedSymbol, vault: '0xsteth' });
+      }
+    },
+  );
 });
 
 describe('toPositionRewardClaim', () => {
@@ -398,6 +467,29 @@ describe('toLedgerClaimAsset', () => {
     });
   });
 
+  it("claims the product's token where the product list names one", () => {
+    const asset = toLedgerClaimAsset({
+      group,
+      item,
+      networkName: 'Ethereum',
+      networkLogoURI: 'e.png',
+      claimSymbol: 'USDT',
+    });
+    expect(asset?.metadata.protocol).toMatchObject({
+      vault: '0xvault',
+      claimSymbol: 'USDT',
+      claimSymbolStatus: 'matched',
+    });
+    const plain = toLedgerClaimAsset({
+      group,
+      item,
+      networkName: 'Ethereum',
+      networkLogoURI: 'e.png',
+    });
+    expect(plain?.metadata.protocol.claimSymbol).toBeUndefined();
+    expect(plain?.metadata.protocol.claimSymbolStatus).toBeUndefined();
+  });
+
   it('yields nothing for a row without a button', () => {
     expect(
       toLedgerClaimAsset({
@@ -510,6 +602,89 @@ describe('canRedeemFromCard', () => {
     return found;
   };
 
+  const etherFiPosition = (groupId: string, disabled = false) => {
+    const original = byId(groupId);
+    return {
+      ...original,
+      protocol: 'etherfi',
+      earn: {
+        ...original.earn,
+        manage: { ...original.earn.manage, provider: 'etherfi' },
+        redeem: { disabled },
+      },
+    };
+  };
+
+  it('enables the managed EtherFi detail redeem for deposited shares', () => {
+    const position = cardOf([etherFiPosition('lido:evm--1:steth')]);
+    const actions = [
+      { type: 'manage' as const, text: { text: 'Manage' }, disabled: false },
+    ];
+    expect(
+      getEtherFiManagedRedeem({ provider: 'etherfi', position, actions }),
+    ).toEqual({ disabled: false });
+  });
+
+  it('keeps a disabled EtherFi redemption or manage action disabled', () => {
+    const enabled = cardOf([etherFiPosition('lido:evm--1:steth')]);
+    const disabled = cardOf([etherFiPosition('lido:evm--1:steth', true)]);
+    const manage = {
+      type: 'manage' as const,
+      text: { text: 'Manage' },
+      disabled: false,
+    };
+    expect(
+      getEtherFiManagedRedeem({
+        provider: 'etherfi',
+        position: disabled,
+        actions: [manage],
+      }),
+    ).toEqual({ disabled: true });
+    expect(
+      getEtherFiManagedRedeem({
+        provider: 'etherfi',
+        position: enabled,
+        actions: [{ ...manage, disabled: true }],
+      }),
+    ).toEqual({ disabled: true });
+  });
+
+  it('does not offer the managed EtherFi shortcut for pending-only holdings or unrelated providers', () => {
+    const pending = cardOf([etherFiPosition('lido:evm--1:steth:unstaking:0')]);
+    const active = cardOf([etherFiPosition('lido:evm--1:steth')]);
+    const actions = [
+      { type: 'manage' as const, text: { text: 'Manage' }, disabled: false },
+    ];
+    expect(
+      getEtherFiManagedRedeem({
+        provider: 'etherfi',
+        position: pending,
+        actions,
+      }),
+    ).toBeUndefined();
+    expect(
+      getEtherFiManagedRedeem({
+        provider: 'native',
+        position: active,
+        actions,
+      }),
+    ).toBeUndefined();
+    expect(
+      getEtherFiManagedRedeem({
+        provider: 'etherfi',
+        position: active,
+        actions: [],
+      }),
+    ).toBeUndefined();
+    expect(
+      getEtherFiManagedRedeem({
+        provider: 'etherfi',
+        position: undefined,
+        actions,
+      }),
+    ).toBeUndefined();
+  });
+
   it('redeems a holding with principal and a page to go to, a Pendle market included', () => {
     expect(canRedeemFromCard(cardOf([byId('lido:evm--1:steth')]))).toBe(true);
     expect(canRedeemFromCard(cardOf([byId('pendle:evm--1:0xusd3')]))).toBe(
@@ -555,5 +730,32 @@ describe('canRedeemFromCard', () => {
       }),
     ).toBe(true);
     expect(positionMatured(byId('lido:evm--1:steth'))).toBeUndefined();
+  });
+});
+
+describe('isLoanPositionCard', () => {
+  const translate = (id: ETranslations) => id as string;
+  const { protocols } = buildEarnPortfolioView({
+    response: EARN_PORTFOLIO_POSITIONS_FIXTURE,
+    translate,
+  });
+  const cardOf = (groupId: string) => {
+    const card = protocols
+      .flatMap((protocol) => protocol.positions)
+      .find((position) => position.key === groupId);
+    if (!card) {
+      throw new OneKeyLocalError(`fixture changed: ${groupId} missing`);
+    }
+    return card;
+  };
+
+  it('tells a card that holds a loan', () => {
+    expect(isLoanPositionCard(cardOf('morpho:evm--1:market:weth-usdc'))).toBe(
+      true,
+    );
+  });
+
+  it('leaves a holding without a loan its detail page', () => {
+    expect(isLoanPositionCard(cardOf('everstake:evm--1:eth'))).toBe(false);
   });
 });

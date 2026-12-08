@@ -11,6 +11,7 @@ import {
   useSafeAreaInsets,
 } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { TRADING_VIEW_NATIVE_THEME_COLORS } from '@onekeyhq/shared/types/tradingViewNative';
 
 import {
@@ -93,7 +94,10 @@ function TradingViewIndicatorContent({
     >
       {/* The mobile settings page prints the indicator name in its own
           header, so the group only carries the title on desktop. */}
-      <SettingsGroup title={mobileLayout ? undefined : indicator.title}>
+      <SettingsGroup
+        title={mobileLayout ? undefined : indicator.title}
+        description={indicator.description}
+      >
         {parameterRows.map((parameters) => (
           <TradingViewIndicatorParameterRow
             key={parameters[0]?.rowId ?? parameters[0]?.id}
@@ -162,6 +166,7 @@ export function TradingViewIndicatorSettingsDialog({
   onOpacityColorChange,
   onParameterChange,
   onReset,
+  onResetIndicator,
   onConfirm,
   onClose,
   isSubmitting = false,
@@ -196,7 +201,10 @@ export function TradingViewIndicatorSettingsDialog({
     color: string,
   ) => void;
   onParameterChange: (parameterId: string, value: number) => void;
+  /** Resets every indicator in the full dialog, or the focused one. */
   onReset: () => void;
+  /** Resets only the selected indicator in the draft. */
+  onResetIndicator: () => void;
   onConfirm?: () => boolean | Promise<boolean>;
   onClose?: () => void;
   isSubmitting?: boolean;
@@ -227,6 +235,7 @@ export function TradingViewIndicatorSettingsDialog({
         gap="$4"
       >
         <Stack
+          collapsable={platformEnv.isNativeAndroid ? false : undefined}
           testID="trading-view-mobile-indicator-settings-body"
           flex={1}
           minHeight={0}
@@ -282,6 +291,23 @@ export function TradingViewIndicatorSettingsDialog({
       testIDPrefix="trading-view-indicator-settings"
       title={intl.formatMessage({ id: ETranslations.market_indicators })}
       isSubmitting={isSubmitting}
+      // Focused mode edits one indicator, so its Reset is already scoped.
+      resetMenuItems={
+        !isFocused && selectedIndicator
+          ? [
+              {
+                testID: 'trading-view-indicator-settings-reset-indicator',
+                label: intl.formatMessage(
+                  {
+                    id: ETranslations.market_chart_indicator_reset_only__action,
+                  },
+                  { name: selectedIndicator.label },
+                ),
+                onPress: () => onResetIndicator(),
+              },
+            ]
+          : undefined
+      }
       onReset={onReset}
       onCancel={onClose}
       onClose={onClose}
@@ -289,6 +315,7 @@ export function TradingViewIndicatorSettingsDialog({
     >
       {(footer) => (
         <YStack
+          collapsable={platformEnv.isNativeAndroid ? false : undefined}
           flex={1}
           minHeight={0}
           pointerEvents={isSubmitting ? 'none' : 'auto'}

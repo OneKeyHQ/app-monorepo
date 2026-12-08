@@ -6,7 +6,6 @@ import { useIntl } from 'react-intl';
 import {
   Icon,
   IconButton,
-  NumberSizeableText,
   SizableText,
   Tooltip,
   XStack,
@@ -18,6 +17,7 @@ import { Token } from '@onekeyhq/kit/src/components/Token';
 import { openHyperLiquidTokenExplorerUrl } from '@onekeyhq/kit/src/utils/explorerUtils';
 import { PerpTestIDs } from '@onekeyhq/kit/src/views/Perp/testIDs';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { INumberFormatProps } from '@onekeyhq/shared/src/utils/numberUtils';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 
@@ -37,6 +37,12 @@ const valueCurrencyFormatter: INumberFormatProps = {
     currency: '$',
   },
 };
+
+function formatBalanceValue(item: IBalanceDisplayItem): string {
+  return item.hasPriceSource
+    ? numberFormat(item.usdcValue, valueCurrencyFormatter)
+    : '--';
+}
 
 interface IBalanceRowProps {
   item: IBalanceDisplayItem;
@@ -76,23 +82,27 @@ function useSpotHoldingShare({
   const canShare = canShareSpotHolding(item);
 
   const handleShare = useCallback(() => {
+    defaultLogger.perp.common.perpShareClick({ source: 'spotHolding' });
     if (!canShare || !item.entryPrice || !item.markPrice) {
       return;
     }
 
-    showPositionShare({
-      mode: 'spot',
-      side: 'long',
-      token: item.rawCoin,
-      tokenDisplayName: label,
-      tokenImageUrl: item.logoURI,
-      pnl: item.pnl ?? '0',
-      pnlPercent: String(item.pnlPercent ?? 0),
-      leverage: 1,
-      entryPrice: item.entryPrice,
-      markPrice: item.markPrice,
-      priceType: 'mark',
-    });
+    showPositionShare(
+      {
+        mode: 'spot',
+        side: 'long',
+        token: item.rawCoin,
+        tokenDisplayName: label,
+        tokenImageUrl: item.logoURI,
+        pnl: item.pnl ?? '0',
+        pnlPercent: String(item.pnlPercent ?? 0),
+        leverage: 1,
+        entryPrice: item.entryPrice,
+        markPrice: item.markPrice,
+        priceType: 'mark',
+      },
+      'spotHolding',
+    );
   }, [canShare, item, label, showPositionShare]);
 
   return { canShare, handleShare };
@@ -224,15 +234,9 @@ function BalanceRowMobile({ item, onChangeAsset }: IBalanceRowProps) {
           </YStack>
         </XStack>
         <YStack flexShrink={0} alignItems="flex-end" gap="$0.5">
-          <NumberSizeableText
-            size="$bodyMdMedium"
-            formatter="value"
-            formatterOptions={{ currency: '$' }}
-            numberOfLines={1}
-            textAlign="right"
-          >
-            {item.usdcValue}
-          </NumberSizeableText>
+          <SizableText size="$bodyMdMedium" numberOfLines={1} textAlign="right">
+            {formatBalanceValue(item)}
+          </SizableText>
           {pnlText ? (
             <XStack gap="$1" alignItems="center" justifyContent="flex-end">
               <SizableText
@@ -287,7 +291,7 @@ function BalanceRowDesktop({
       coin: label,
       total: `${item.total} ${item.coin}`,
       available: `${item.available} ${item.coin}`,
-      usdcValue: numberFormat(item.usdcValue, valueCurrencyFormatter),
+      usdcValue: formatBalanceValue(item),
       pnl: pnlText,
       contract: '',
     };
@@ -313,7 +317,7 @@ function BalanceRowDesktop({
           onPress={isAssetClickable ? onChangeAsset : undefined}
           cursor={isAssetClickable ? 'pointer' : 'default'}
         >
-          <Token size="xs" tokenImageUri={item.logoURI} />
+          <Token size="xs" tokenImageUri={item.logoURI} symbol={item.coin} />
           <SizableText
             size="$bodySmMedium"
             fontWeight={600}
@@ -377,8 +381,7 @@ function BalanceRowDesktop({
     <XStack
       width="100%"
       py="$1.5"
-      pl="$5"
-      pr="$3"
+      px="$4"
       minHeight={48}
       bg={index % 2 === 0 ? '$bgApp' : '$bgSubdued'}
       hoverStyle={{ bg: '$bgHover' }}

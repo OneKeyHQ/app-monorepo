@@ -34,13 +34,19 @@ function renderMarks(
     string,
     ITradingViewNativeChartScenePaintStyle
   > = {};
+  type IRect = { height: number; width: number; x: number; y: number };
+  const markRects: IRect[] = [];
+  const tooltipRects: IRect[] = [];
   const layouts = appendTradingViewNativeTradeMarkCommands({
     candleIntervalSeconds: 3600,
     commands,
-    components: [{ id: 'trades', type: 'tradeMarks', props: { marks } }],
+    components: {
+      nodes: [{ id: 'trades', type: 'tradeMarks', props: { marks } }],
+    },
     crosshair,
     customPaintStyles,
     getPointX: (index) => 50 + index * 50,
+    markRects,
     maxPrice: 120,
     measureTextWidth: (text) => text.length * 6,
     minPrice: 90,
@@ -49,8 +55,9 @@ function renderMarks(
     priceChartHeight: 500,
     priceScaleMode: 'linear',
     priceSource: 'ohlc',
+    tooltipRects,
   });
-  return { commands, customPaintStyles, layouts };
+  return { commands, customPaintStyles, layouts, markRects, tooltipRects };
 }
 
 describe('TradingViewNative trade marks', () => {
@@ -108,7 +115,40 @@ describe('TradingViewNative trade marks', () => {
       commands: [],
       customPaintStyles: {},
       layouts: [],
+      markRects: [],
+      tooltipRects: [],
     });
+  });
+
+  it('reports the box around each mark, as far as the mark is drawn', () => {
+    // Six hourly candles; the last one is centered on the price axis, at 300.
+    const points = Array.from({ length: 6 }, (_, index) => ({
+      ...POINTS[0],
+      t: START + index * 3600,
+    }));
+    const { commands, markRects } = renderMarks(
+      [
+        { id: 'inside', label: 'B', text: 'Buy', time: points[1].t },
+        { id: 'cut', label: 'S', text: 'Sell', time: points[5].t },
+      ],
+      undefined,
+      points,
+    );
+    const circles = commands.flatMap((command) =>
+      command.kind === 'circle' ? [command] : [],
+    );
+
+    expect(circles).toHaveLength(2);
+    expect(markRects).toEqual([
+      {
+        height: 14,
+        width: 14,
+        x: circles[0].cx - 7,
+        y: circles[0].cy - 7,
+      },
+      // The axis cuts the mark in half.
+      { height: 14, width: 7, x: 293, y: circles[1].cy - 7 },
+    ]);
   });
 
   it('keeps the full fixed 30-day CoinGecko bucket across month boundaries', () => {
@@ -249,5 +289,18 @@ describe('TradingViewNative trade marks', () => {
     expect(hidden.commands).not.toContainEqual(
       expect.objectContaining(tooltip),
     );
+
+    // Where it is drawn is reported: it lies over the order lines.
+    const background = hovered.commands.find(
+      (command) =>
+        command.kind === 'rect' && command.paint === 'crosshairLabelBackground',
+    );
+    expect(hovered.tooltipRects).toEqual([
+      expect.objectContaining({ width: expect.any(Number) }),
+    ]);
+    expect(background).toEqual(
+      expect.objectContaining(hovered.tooltipRects[0]),
+    );
+    expect(initial.tooltipRects).toEqual([]);
   });
 });

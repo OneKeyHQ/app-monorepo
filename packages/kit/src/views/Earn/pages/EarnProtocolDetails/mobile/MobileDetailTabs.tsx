@@ -14,6 +14,7 @@ import Animated, {
 
 import { SizableText, XStack, YStack } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import {
   interpolatePageHeight,
@@ -127,6 +128,7 @@ function TabPage({
     // sit clipped off-screen, where VoiceOver / TalkBack would otherwise still
     // walk and activate their controls.
     <Animated.View
+      collapsable={platformEnv.isNativeAndroid ? false : undefined}
       pointerEvents={isActive ? 'auto' : 'none'}
       accessibilityElementsHidden={!isActive}
       importantForAccessibility={isActive ? 'auto' : 'no-hide-descendants'}
@@ -160,8 +162,8 @@ export function MobileDetailTabs({
     IMobileDetailTabKey | undefined
   >(undefined);
 
-  // The portfolio tab only exists once the account response says there is a
-  // position, so visibility is data-driven and can change under a mounted page.
+  // The portfolio tab follows the account response and can appear or disappear
+  // while the page is mounted.
   const showPortfolio = hasPortfolio && Boolean(portfolioContent);
   // Likewise the protocol tab: a provider without intro data (Lista) gets no
   // tab rather than an empty page (OK-62925).

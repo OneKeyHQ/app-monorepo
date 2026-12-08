@@ -12,7 +12,6 @@ import {
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { Token } from '@onekeyhq/kit/src/components/Token';
-import { usePerpsAllAssetsFilteredAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { getHyperliquidTokenImageUrl } from '@onekeyhq/shared/src/utils/perpsUtils';
 import type { IPerpsUniverse } from '@onekeyhq/shared/types/hyperliquid';
@@ -32,8 +31,15 @@ const QUICK_ADD_TOKENS: IQuickAddToken[] = [
   { symbol: 'XRP', coinName: 'XRP', label: 'XRPUSDC' },
 ];
 
-export function FavoritesEmptyState({ isMobile }: { isMobile?: boolean }) {
-  const [{ assetsByDex }] = usePerpsAllAssetsFilteredAtom();
+export function FavoritesEmptyState({
+  assetsByDex,
+  isMobile,
+  singleColumn,
+}: {
+  assetsByDex: IPerpsUniverse[][];
+  isMobile?: boolean;
+  singleColumn?: boolean;
+}) {
   const [selectedTokens, setSelectedTokens] = useState<Set<string>>(
     new Set(QUICK_ADD_TOKENS.map((token) => token.coinName)),
   );
@@ -53,11 +59,10 @@ export function FavoritesEmptyState({ isMobile }: { isMobile?: boolean }) {
   const handleAddToFavorites = useCallback(() => {
     if (selectedTokens.size === 0) return;
 
-    const assetsByDexTyped: IPerpsUniverse[][] = assetsByDex || [];
     const tokensToAdd: string[] = [];
 
     selectedTokens.forEach((coinName) => {
-      for (const assets of assetsByDexTyped) {
+      for (const assets of assetsByDex) {
         const foundAsset = assets.find((a) => a.name === coinName);
         if (foundAsset) {
           tokensToAdd.push(foundAsset.name);
@@ -87,7 +92,7 @@ export function FavoritesEmptyState({ isMobile }: { isMobile?: boolean }) {
           return (
             <XStack
               key={token.coinName}
-              width="48%"
+              width={singleColumn ? '100%' : '48%'}
               px="$4"
               py="$3"
               bg="$bg"
@@ -110,6 +115,7 @@ export function FavoritesEmptyState({ isMobile }: { isMobile?: boolean }) {
                   size="sm"
                   borderRadius="$full"
                   tokenImageUri={getHyperliquidTokenImageUrl(token.symbol)}
+                  symbol={token.symbol}
                   fallbackIcon="CryptoCoinOutline"
                 />
                 <YStack>

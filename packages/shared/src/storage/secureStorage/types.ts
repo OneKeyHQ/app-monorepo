@@ -76,6 +76,15 @@ export interface ISecureStorage {
   supportSecureStorage(): Promise<boolean>;
   supportSecureStorageWithoutInteraction(): Promise<boolean>;
   hasSecureItem?(key: string): Promise<boolean>;
+  hasStoredSecureItem?(key: string): Promise<boolean | undefined>;
+  // Android only. Removes every item stored under a key prefix by its name,
+  // without reading any of them, so it also reaches items that cannot be
+  // decrypted. Resolves false where the native store has no such removal
+  // (other platforms, a native build older than this method).
+  removeStoredSecureItemsWithPrefix?(keyPrefix: string): Promise<boolean>;
+  // Verifies the OS secure storage backend itself can encrypt/decrypt using an
+  // isolated probe namespace without touching real key entries.
+  verifySecureStorageOperational?(): Promise<boolean>;
   getCredentialId?(): Promise<string | null>;
   resetForPasskeyReEnroll?(): Promise<void>;
   // Snapshot the PRF re-enroll state (credential id / salt / wrapped master

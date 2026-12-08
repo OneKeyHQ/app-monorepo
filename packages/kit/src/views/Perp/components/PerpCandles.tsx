@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
+import { useIntl } from 'react-intl';
 import { BackHandler } from 'react-native';
 
 import {
   DebugRenderTracker,
+  IconButton,
   Stack,
   XStack,
   useMedia,
@@ -12,7 +14,9 @@ import type { ITradingViewChartMode } from '@onekeyhq/kit/src/components/Trading
 import {
   TRADING_VIEW_CHART_CONTROLS_HEIGHT,
   TradingViewChartModeSelect,
+  TradingViewChartModeSelectContext,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls';
+import { TradingViewDesktopChartToolsContext } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/TradingViewDesktopChartToolsContext';
 import { getTradingViewNativeSourceKey } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
 import type { ITradingViewNativeSource } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
 import { TradingViewPerpsV2 } from '@onekeyhq/kit/src/components/TradingView/TradingViewPerpsV2/TradingViewPerpsV2';
@@ -23,19 +27,26 @@ import {
   usePerpsCustomSettingsAtom,
   usePerpsLayoutStateAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   formatSpotPairDisplayName,
   getSpotTokenDisplayName,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
 
+import { usePerpsChartCompareSymbolProvider } from '../hooks/usePerpsChartCompareSymbolProvider';
+
+import { PerpFloatingChartButton } from './FloatingChart/PerpFloatingChartButton';
+import { PerpChartTradeSettingsPopover } from './PerpChartTradeSettingsPopover';
 import { PerpNativeCandles, PerpNativeSplitCandles } from './PerpNativeCandles';
+import { PerpOrderBook } from './PerpOrderBook';
 
 import type { IPerpNativeCandlesProps } from './PerpNativeCandles';
 
 export function PerpCandles({
   chartMode,
   collapseChartExpandSignal,
+  isVisible = true,
   onTouchScroll,
   onInteractionOverlayOpenChange,
   nativeChartGrowsWithSubIndicators,
@@ -43,10 +54,13 @@ export function PerpCandles({
   // The workspace owns the selector when it supplies a chart mode.
   chartMode?: ITradingViewChartMode;
   collapseChartExpandSignal?: number;
+  // False while the workspace keeps the chart mounted behind another view.
+  isVisible?: boolean;
   nativeChartGrowsWithSubIndicators?: boolean;
   onTouchScroll?: (deltaY: number) => void;
   onInteractionOverlayOpenChange?: (isOpen: boolean) => void;
 }) {
+  const intl = useIntl();
   const [activeTradeInstrument] = useActiveTradeInstrumentAtom();
   const [currentAccount] = usePerpsActiveAccountAtom();
   const [{ reloadHook }] = usePerpsCandlesWebviewReloadHookAtom();
@@ -59,9 +73,31 @@ export function PerpCandles({
   const [isChartInteracting, setIsChartInteracting] = useState(false);
   const { gtMd } = useMedia();
   const isDesktopLayout = gtMd && !platformEnv.isNative;
+  const supportsDepthChart =
+    isDesktopLayout &&
+    activeTradeInstrument.mode === 'perp' &&
+    showChartModeSelect &&
+    !!(platformEnv.isWeb || platformEnv.isDesktop);
+  const [depthSelected, setDepthSelected] = useState(false);
+  const showDepthChart = supportsDepthChart && depthSelected;
+  useEffect(() => {
+    if (!supportsDepthChart) setDepthSelected(false);
+  }, [supportsDepthChart]);
   const enableNativeChartControls = isDesktopLayout || platformEnv.isNative;
   // Perp layouts remount at this breakpoint; keep the legacy WebView URL stable.
   const [enablePerpsTradingUi] = useState(isDesktopLayout);
+  // Both chart engines show their controls in the desktop row. The TradingView
+  // chart keeps its own order entries, so only the native chart's follow the
+  // quick order switch.
+  const chartTradeTools = useMemo(
+    () =>
+      isDesktopLayout ? (
+        <PerpChartTradeSettingsPopover
+          showQuickOrder={enablePerpsTradingUi && isTradingViewNative}
+        />
+      ) : null,
+    [isDesktopLayout, enablePerpsTradingUi, isTradingViewNative],
+  );
   const source = useMemo<ITradingViewNativeSource>(
     () => ({
       kind: 'hyperliquid',
@@ -69,6 +105,10 @@ export function PerpCandles({
       environment: 'mainnet',
     }),
     [activeTradeInstrument.coin],
+  );
+  // Compare is a desktop feature of the native chart.
+  const compareSymbolProvider = usePerpsChartCompareSymbolProvider(
+    isDesktopLayout && isTradingViewNative,
   );
   const { displayPair, displayCoin } = useMemo(() => {
     if (
@@ -137,6 +177,45 @@ export function PerpCandles({
     setPerpsCustomSettings,
   ]);
 
+  const workspaceChartSelect = useMemo(
+    () =>
+      supportsDepthChart
+        ? {
+            value: showDepthChart ? 'depth' : savedChartMode,
+            items: [
+              {
+                value: 'native',
+                label: intl.formatMessage({
+                  id: ETranslations.market_chart_original,
+                }),
+              },
+              { value: 'tradingView', label: 'TradingView' },
+              {
+                value: 'depth',
+                label: intl.formatMessage({
+                  id: ETranslations.perp_depth_chart__title,
+                }),
+              },
+            ],
+            onChange: (value: string) => {
+              if (value === 'depth') {
+                setDepthSelected(true);
+              } else if (value === 'native' || value === 'tradingView') {
+                setDepthSelected(false);
+                if (value !== savedChartMode) handleChartSwitch();
+              }
+            },
+          }
+        : null,
+    [
+      supportsDepthChart,
+      showDepthChart,
+      savedChartMode,
+      intl,
+      handleChartSwitch,
+    ],
+  );
+
   useEffect(() => {
     if (collapseChartExpandSignal) {
       handleFullscreenChange(false);
@@ -153,17 +232,25 @@ export function PerpCandles({
   const NativeCandles = isDesktopLayout
     ? PerpNativeSplitCandles
     : PerpNativeCandles;
+  const mobileToolbarExtra = platformEnv.isNative ? (
+    <PerpFloatingChartButton />
+  ) : undefined;
   const nativeChartProps: IPerpNativeCandlesProps = {
     source,
     storageNamespace: 'perps',
     enableTradingUi: enablePerpsTradingUi,
+    isVisible: isVisible && !showDepthChart,
     useFullscreenOverlay: !isDesktopLayout,
     onInteractionChange: setIsChartInteracting,
     enableNativeChartSettings: true,
-    enableDrawings: !platformEnv.isNative,
+    compareSymbolProvider,
+    // Drawing tools are a desktop feature, as split view and Compare are: the
+    // mobile layout of a small web or desktop window has none, like the apps.
+    enableDrawings: isDesktopLayout,
     prioritizePageScroll: platformEnv.isNativeIOS,
     nativeControlsLayoutMode: isDesktopLayout ? 'desktop' : 'mobile',
     nativeChartSettingsInToolbar: platformEnv.isNative,
+    mobileToolbarExtra,
     showNativeIndicatorQuickBar: platformEnv.isNative,
     nativeChartGrowsWithSubIndicators,
     onChartSwitch: showChartModeSelect ? handleChartSwitch : undefined,
@@ -174,13 +261,19 @@ export function PerpCandles({
   };
 
   const content = (
-    <Stack w="100%" h="100%" flex={1} minHeight={0}>
+    <Stack
+      w="100%"
+      h="100%"
+      flex={1}
+      minHeight={0}
+      display={showDepthChart ? 'none' : 'flex'}
+    >
       {!isTradingViewNative &&
       showChartModeSelect &&
       !enableNativeChartControls ? (
         <XStack
           h={TRADING_VIEW_CHART_CONTROLS_HEIGHT}
-          px="$2"
+          px={isDesktopLayout ? '$4' : '$2'}
           flexShrink={0}
           alignItems="center"
           justifyContent="flex-end"
@@ -214,6 +307,10 @@ export function PerpCandles({
             isDesktopLayout ? handleFullscreenChange : undefined
           }
           onChartSwitch={showChartModeSelect ? handleChartSwitch : undefined}
+          nativeControlsTrailing={
+            isDesktopLayout ? <PerpFloatingChartButton /> : undefined
+          }
+          mobileToolbarExtra={mobileToolbarExtra}
           reloadOnSymbolChange={platformEnv.isNativeAndroid}
           symbol={activeTradeInstrument.coin}
           displayPair={displayPair}
@@ -236,7 +333,58 @@ export function PerpCandles({
       name="PerpCandles"
       position="top-right"
     >
-      {content}
+      <TradingViewChartModeSelectContext.Provider value={workspaceChartSelect}>
+        <TradingViewDesktopChartToolsContext.Provider value={chartTradeTools}>
+          {content}
+        </TradingViewDesktopChartToolsContext.Provider>
+        {supportsDepthChart ? (
+          <Stack
+            flex={1}
+            minHeight={0}
+            display={showDepthChart ? 'flex' : 'none'}
+            testID="perp-chart-depth-panel"
+          >
+            {showDepthChart ? (
+              <XStack
+                h={TRADING_VIEW_CHART_CONTROLS_HEIGHT}
+                px={isDesktopLayout ? '$4' : '$2'}
+                flexShrink={0}
+                alignItems="center"
+                justifyContent="flex-end"
+                borderBottomWidth="$px"
+                borderBottomColor="$borderSubdued"
+              >
+                <TradingViewChartModeSelect
+                  chartMode={savedChartMode}
+                  onChartSwitch={handleChartSwitch}
+                />
+                <IconButton
+                  testID="perp-depth-fullscreen-toggle"
+                  size="small"
+                  variant="tertiary"
+                  icon={
+                    chartExpanded
+                      ? 'TradingViewExitFullscreenCustom'
+                      : 'TradingViewFullscreenCustom'
+                  }
+                  title={intl.formatMessage({
+                    id: chartExpanded
+                      ? ETranslations.global_collapse
+                      : ETranslations.global_expand,
+                  })}
+                  onPress={() => handleFullscreenChange(!chartExpanded)}
+                />
+              </XStack>
+            ) : null}
+            <PerpOrderBook
+              depthChart
+              depthChartShowHeader={false}
+              depthChartVisible={showDepthChart && isVisible}
+              entry="perpTab"
+            />
+          </Stack>
+        ) : null}
+      </TradingViewChartModeSelectContext.Provider>
     </DebugRenderTracker>
   );
 }

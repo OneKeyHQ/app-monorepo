@@ -41,20 +41,30 @@ import {
 
 import type { IDustSweepState } from './stateMachine';
 
-let mockDeferPreferences = false;
-const mockWritePreferences = jest.fn();
-let mockSetPreferences: Dispatch<
-  SetStateAction<{ threshold: IDustSweepThreshold }>
->;
+type ILegacyPreferences = { threshold: 1 | 10 | 100 };
+type IStoredPreferences = { ready?: boolean; threshold?: IDustSweepThreshold };
 
-function useMockPreferences() {
-  const result = useState<{ threshold: IDustSweepThreshold }>({
+let mockPreferencesReady = true;
+const mockWritePreferences = jest
+  .fn<Promise<void>, [IDustSweepThreshold]>()
+  .mockResolvedValue(undefined);
+const mockWriteLegacyPreferences = jest.fn();
+const mockAddHidden = jest.fn();
+let mockSetPreferences: Dispatch<SetStateAction<IStoredPreferences>>;
+let mockSetLegacyPreferences: Dispatch<SetStateAction<ILegacyPreferences>>;
+
+function useMockLegacyPreferences() {
+  const [preferences, setPreferences] = useState<ILegacyPreferences>({
     threshold: 10,
   });
+  mockSetLegacyPreferences = setPreferences;
+  return [preferences, mockWriteLegacyPreferences] as const;
+}
+
+function useMockPreferences() {
+  const result = useState<IStoredPreferences>({});
   mockSetPreferences = result[1];
-  return mockDeferPreferences
-    ? ([result[0], mockWritePreferences] as const)
-    : result;
+  return [{ ready: mockPreferencesReady, ...result[0] }, result[1]] as const;
 }
 
 let mockFocused = true;
@@ -63,7 +73,17 @@ jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
 }));
 
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
-  useDustSweepPreferencesPersistAtom: () => useMockPreferences(),
+  useDustSweepPreferencesPersistAtom: () => useMockLegacyPreferences(),
+  useDustSweepPreferencesAtom: () => useMockPreferences(),
+}));
+jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
+  __esModule: true,
+  default: {
+    serviceSwap: {
+      setDustSweepThreshold: (value: IDustSweepThreshold) =>
+        mockWritePreferences(value),
+    },
+  },
 }));
 jest.mock('@onekeyhq/shared/src/errors', () => ({
   OneKeyLocalError: Error,
@@ -73,7 +93,9 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
     dex: {
       dustSweep: {
         dustSweepPageVisited: jest.fn(),
-        dustSweepAddHidden: jest.fn(),
+        dustSweepAddHidden: (params: unknown) => {
+          mockAddHidden(params);
+        },
       },
     },
   },
@@ -221,12 +243,12 @@ describe('Dust Sweep Provider request and selection ownership', () => {
   beforeEach(() => {
     invalidateDustSweepNetworksCache(routeParams.walletId);
     jest.clearAllMocks();
+    mockPreferencesReady = true;
     mockLoadNetworks.mockReset();
     mockRefreshNetwork.mockReset();
     mockValidateContexts.mockReset();
     mockValidateContexts.mockResolvedValue([base, ethereum]);
     mockFocused = true;
-    mockDeferPreferences = false;
     mockBatchSequence = 0;
     mockRefreshNetwork.mockImplementation(async ({ entry }) => entry);
     mockUseSession.mockImplementation(useMockSession);
@@ -265,9 +287,8 @@ describe('Dust Sweep Provider request and selection ownership', () => {
     rerender();
     await waitFor(() => expect(result.current.current).toBe(updated));
     expect(mockLoadNetworks).toHaveBeenCalledTimes(2);
-    expect(mockLoadNetworks.mock.calls[1][3]).toEqual({
+    expect(mockLoadNetworks.mock.calls[1][2]).toEqual({
       isManualRefresh: true,
-      skipCache: true,
       onContexts: expect.any(Function),
     });
     expect(result.current.selected).toEqual([updated.tokens[0]]);
@@ -299,10 +320,13 @@ describe('Dust Sweep Provider request and selection ownership', () => {
     mockLoadNetworks
       .mockReturnValueOnce(first.promise)
       .mockReturnValueOnce(second.promise);
+    setDustSweepNetworksCache(routeParams, {
+      networks: [ethereum],
+      partialError: false,
+    });
     const { result } = renderController();
-    act(() => mockLoadNetworks.mock.calls[0][2]?.([ethereum]));
     expect(result.current.canStart).toBe(false);
-    act(() => mockLoadNetworks.mock.calls[0][3]?.onContexts?.([ethereum]));
+    act(() => mockLoadNetworks.mock.calls[0][2]?.onContexts?.([ethereum]));
     act(() => {
       for (let i = 0; i < 3; i += 1)
         appEventBus.emit(EAppEventBusNames.SwapTxHistoryStatusUpdate, {
@@ -318,12 +342,11 @@ describe('Dust Sweep Provider request and selection ownership', () => {
     });
     expect(mockLoadNetworks).toHaveBeenCalledTimes(2);
     expect(result.current.canStart).toBe(false);
-    expect(mockLoadNetworks.mock.calls[1][3]).toEqual({
+    expect(mockLoadNetworks.mock.calls[1][2]).toEqual({
       isManualRefresh: true,
-      skipCache: true,
       onContexts: expect.any(Function),
     });
-    act(() => mockLoadNetworks.mock.calls[1][3]?.onContexts?.([ethereum]));
+    act(() => mockLoadNetworks.mock.calls[1][2]?.onContexts?.([ethereum]));
     expect(result.current.canStart).toBe(true);
     await act(async () => {
       second.resolve({ networks: [base], partialError: false });
@@ -352,8 +375,11 @@ describe('Dust Sweep Provider request and selection ownership', () => {
   it('retains the first displayed cached selection when fresh data adds a token', async () => {
     const fresh = deferredLoad();
     mockLoadNetworks.mockReturnValueOnce(fresh.promise);
+    setDustSweepNetworksCache(routeParams, {
+      networks: [ethereum],
+      partialError: false,
+    });
     const { result } = renderController();
-    act(() => mockLoadNetworks.mock.calls[0][2]?.([ethereum]));
     expect(result.current.selected).toEqual(ethereum.tokens);
     const updated = network('evm--1', ['4', '2']);
     updated.tokens[0].amount = '0.5';
@@ -386,7 +412,7 @@ describe('Dust Sweep Provider request and selection ownership', () => {
       expect(mockLoadNetworks).toHaveBeenCalledTimes(2);
       expect(result.current.refreshStatus).toBe('refreshing');
       expect(result.current.canStart).toBe(false);
-      act(() => mockLoadNetworks.mock.calls[1][3]?.onContexts?.([ethereum]));
+      act(() => mockLoadNetworks.mock.calls[1][2]?.onContexts?.([ethereum]));
       expect(result.current.canStart).toBe(true);
       const updated = network('evm--1', ['4', '2']);
 
@@ -419,7 +445,7 @@ describe('Dust Sweep Provider request and selection ownership', () => {
     act(() => result.current.retry());
     expect(result.current.canStart).toBe(false);
     act(() =>
-      mockLoadNetworks.mock.calls[1][3]?.onContexts?.([base, ethereum]),
+      mockLoadNetworks.mock.calls[1][2]?.onContexts?.([base, ethereum]),
     );
     expect(result.current.canStart).toBe(true);
     const updated = network('evm--1', ['4', '2']);
@@ -498,18 +524,19 @@ describe('Dust Sweep Provider request and selection ownership', () => {
       visible: [base.tokens[0]],
     },
   ])(
-    'displays a $description Home cache and enables it after network validation',
+    'displays a $description Dust cache and enables it after network validation',
     async ({ cached, current, visible }) => {
       const fresh = deferredLoad();
       mockLoadNetworks.mockReturnValueOnce(fresh.promise);
+      setDustSweepNetworksCache(routeParams, {
+        networks: cached,
+        partialError: false,
+      });
       const { result } = renderController();
-      const onCache = mockLoadNetworks.mock.calls[0][2];
-
-      act(() => onCache?.(cached));
 
       expect(result.current.loadStatus).toBe('ready');
       expect(result.current.refreshStatus).toBe('refreshing');
-      expect(result.current.current).toBe(current);
+      expect(result.current.current).toEqual(current);
       expect(result.current.visible).toEqual(visible);
       expect(result.current.assetStatus).toBe('ready');
       expect(result.current.providerInfo).toBeUndefined();
@@ -525,7 +552,7 @@ describe('Dust Sweep Provider request and selection ownership', () => {
       expect(mockRefreshNetwork).not.toHaveBeenCalled();
       expect(mockLoadNetworks).toHaveBeenCalledTimes(1);
 
-      act(() => mockLoadNetworks.mock.calls[0][3]?.onContexts?.(cached));
+      act(() => mockLoadNetworks.mock.calls[0][2]?.onContexts?.(cached));
       expect(result.current.canStart).toBe(true);
 
       await act(async () => {
@@ -545,27 +572,31 @@ describe('Dust Sweep Provider request and selection ownership', () => {
     { accountId: 'other-account' },
     { address: 'other-address' },
     { deriveAddressEncoding: 'other' as typeof ethereum.deriveAddressEncoding },
-    { denySingleSwapProvider: 'changed-provider' },
-  ])(
-    'does not authorize cached data for a changed network context %o',
-    (change) => {
-      const fresh = deferredLoad();
-      mockLoadNetworks.mockReturnValueOnce(fresh.promise);
-      const { result } = renderController();
-      act(() => mockLoadNetworks.mock.calls[0][2]?.([ethereum]));
-      act(() =>
-        mockLoadNetworks.mock.calls[0][3]?.onContexts?.([
-          { ...ethereum, ...change },
-        ]),
-      );
-      expect(result.current.current).toBe(ethereum);
-      expect(result.current.canStart).toBe(false);
-      act(() => {
-        result.current.start();
-      });
-      expect(result.current.session.state.snapshot).toBeUndefined();
-    },
-  );
+  ])('removes cached data for a changed network context %o', (change) => {
+    const fresh = deferredLoad();
+    mockLoadNetworks.mockReturnValueOnce(fresh.promise);
+    setDustSweepNetworksCache(routeParams, {
+      networks: [ethereum],
+      partialError: false,
+    });
+    const { result } = renderController();
+    expect(result.current.current).toEqual(ethereum);
+    expect(result.current.canStart).toBe(false);
+    act(() =>
+      mockLoadNetworks.mock.calls[0][2]?.onContexts?.([
+        { ...ethereum, ...change },
+      ]),
+    );
+    expect(result.current.current).toBeUndefined();
+    expect(result.current.networks).toEqual([]);
+    expect(result.current.visible).toEqual([]);
+    expect(result.current.selected).toEqual([]);
+    expect(result.current.canStart).toBe(false);
+    act(() => {
+      result.current.start();
+    });
+    expect(result.current.session.state.snapshot).toBeUndefined();
+  });
 
   it('keeps cached data blocked after a failed check until retry succeeds', async () => {
     const first = deferredLoad();
@@ -573,15 +604,18 @@ describe('Dust Sweep Provider request and selection ownership', () => {
     mockLoadNetworks
       .mockReturnValueOnce(first.promise)
       .mockReturnValueOnce(retry.promise);
+    setDustSweepNetworksCache(routeParams, {
+      networks: [ethereum],
+      partialError: false,
+    });
     const { result } = renderController();
-    act(() => mockLoadNetworks.mock.calls[0][2]?.([ethereum]));
     await act(async () => {
       first.reject(new Error('Network validation failed'));
       await first.promise.catch(() => undefined);
     });
     expect(result.current.canStart).toBe(false);
     act(() => result.current.retry());
-    act(() => mockLoadNetworks.mock.calls[1][3]?.onContexts?.([ethereum]));
+    act(() => mockLoadNetworks.mock.calls[1][2]?.onContexts?.([ethereum]));
     expect(result.current.canStart).toBe(false);
     await act(async () => {
       retry.resolve({ networks: [ethereum], partialError: false });
@@ -639,7 +673,7 @@ describe('Dust Sweep Provider request and selection ownership', () => {
     const reconciliation = new Promise<IDustSweepNetwork>((resolve) => {
       finishReconciliation = resolve;
     });
-    const changed = { ...base, denySingleSwapProvider: 'new-provider-rule' };
+    const changed = { ...base, address: 'new-address' };
     mockRefreshNetwork.mockReturnValueOnce(reconciliation);
     mockValidateContexts.mockResolvedValueOnce([changed, ethereum]);
     const { result } = renderController();
@@ -674,7 +708,7 @@ describe('Dust Sweep Provider request and selection ownership', () => {
     const validation = new Promise<IDustSweepNetwork[]>((resolve) => {
       finishValidation = resolve;
     });
-    const changed = { ...base, denySingleSwapProvider: 'new-provider-rule' };
+    const changed = { ...base, address: 'new-address' };
     mockValidateContexts.mockReturnValueOnce(validation);
     const { result, rerender } = renderController();
     await waitFor(() => expect(result.current.canStart).toBe(true));
@@ -719,8 +753,6 @@ describe('Dust Sweep Provider request and selection ownership', () => {
     mockLoadNetworks.mockReturnValueOnce(fresh.promise);
     const { result } = renderController();
 
-    act(() => mockLoadNetworks.mock.calls[0][2]?.([]));
-
     expect(result.current.loadStatus).toBe('loading');
     expect(result.current.refreshStatus).toBe('refreshing');
     expect(result.current.current).toBeUndefined();
@@ -738,7 +770,7 @@ describe('Dust Sweep Provider request and selection ownership', () => {
 
   it('settles a live account with no picker-eligible assets without an asset error', async () => {
     mockLoadNetworks.mockResolvedValueOnce({
-      networks: [network('evm--1', ['100', '200'])],
+      networks: [network('evm--1', ['500', '600'])],
       partialError: false,
       providerInfo,
     });
@@ -767,7 +799,7 @@ describe('Dust Sweep Provider request and selection ownership', () => {
     expect(result.current.session.state.phase).toBe('selecting');
     expect(result.current.canStart).toBe(false);
     act(() =>
-      mockLoadNetworks.mock.calls[1][3]?.onContexts?.([base, ethereum]),
+      mockLoadNetworks.mock.calls[1][2]?.onContexts?.([base, ethereum]),
     );
     act(() => {
       result.current.start();
@@ -799,9 +831,12 @@ describe('Dust Sweep Provider request and selection ownership', () => {
   it('does not reopen a request through old retry callbacks after starting in the same event', async () => {
     const fresh = deferredLoad();
     mockLoadNetworks.mockReturnValueOnce(fresh.promise);
+    setDustSweepNetworksCache(routeParams, {
+      networks: [ethereum],
+      partialError: false,
+    });
     const { result } = renderController();
-    act(() => mockLoadNetworks.mock.calls[0][2]?.([ethereum]));
-    act(() => mockLoadNetworks.mock.calls[0][3]?.onContexts?.([ethereum]));
+    act(() => mockLoadNetworks.mock.calls[0][2]?.onContexts?.([ethereum]));
     const retryBeforeStart = result.current.retry;
     const retryAssetsBeforeStart = result.current.retryAssets;
     act(() => {
@@ -819,79 +854,70 @@ describe('Dust Sweep Provider request and selection ownership', () => {
       fresh.resolve({ networks: [], partialError: false });
       await fresh.promise;
     });
-    expect(result.current.current).toBe(ethereum);
+    expect(result.current.current).toEqual(ethereum);
     expect(result.current.session.state.snapshot).toBe(snapshot);
     expect(getDustSweepNetworksCache(routeParams)).toBeUndefined();
   });
 
-  it.each(['Home', 'Dust'] as const)(
-    'starts from %s cache before refresh settles and keeps late data out of execution and reconciliation',
-    async (source) => {
-      const fresh = deferredLoad();
-      let resolveAssets!: (entry: IDustSweepNetwork) => void;
-      mockLoadNetworks.mockReturnValueOnce(fresh.promise);
-      mockRefreshNetwork.mockReturnValueOnce(
-        new Promise((resolve) => {
-          resolveAssets = resolve;
-        }),
-      );
-      if (source === 'Dust')
-        setDustSweepNetworksCache(routeParams, {
-          networks: [ethereum],
-          partialError: false,
-          providerInfo,
-        });
-      const { result } = renderController();
-      const onCache = mockLoadNetworks.mock.calls[0][2];
-      if (source === 'Home') act(() => onCache?.([ethereum]));
-      const current = result.current.current;
-      expect(current).toEqual(ethereum);
-      expect(result.current.refreshStatus).toBe('refreshing');
-      expect(result.current.assetStatus).toBe('ready');
-      expect(result.current.canStart).toBe(false);
-      act(() => mockLoadNetworks.mock.calls[0][3]?.onContexts?.([ethereum]));
-      expect(result.current.canStart).toBe(true);
-      act(() => {
-        result.current.start();
-      });
-      const snapshot = result.current.session.state.snapshot;
-      expect(snapshot?.tokens).toEqual(ethereum.tokens);
-      expect(mockLoadNetworks.mock.calls[0][1].aborted).toBe(true);
-      expect(getDustSweepNetworksCache(routeParams)).toBeUndefined();
+  it('starts from Dust cache before refresh settles and keeps late data out of execution and reconciliation', async () => {
+    const fresh = deferredLoad();
+    let resolveAssets!: (entry: IDustSweepNetwork) => void;
+    mockLoadNetworks.mockReturnValueOnce(fresh.promise);
+    mockRefreshNetwork.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveAssets = resolve;
+      }),
+    );
+    setDustSweepNetworksCache(routeParams, {
+      networks: [ethereum],
+      partialError: false,
+      providerInfo,
+    });
+    const { result } = renderController();
+    const current = result.current.current;
+    expect(current).toEqual(ethereum);
+    expect(result.current.refreshStatus).toBe('refreshing');
+    expect(result.current.assetStatus).toBe('ready');
+    expect(result.current.canStart).toBe(false);
+    act(() => mockLoadNetworks.mock.calls[0][2]?.onContexts?.([ethereum]));
+    expect(result.current.canStart).toBe(true);
+    act(() => {
+      result.current.start();
+    });
+    const snapshot = result.current.session.state.snapshot;
+    expect(snapshot?.tokens).toEqual(ethereum.tokens);
+    expect(mockLoadNetworks.mock.calls[0][1].aborted).toBe(true);
+    expect(getDustSweepNetworksCache(routeParams)).toBeUndefined();
 
-      await act(async () => {
-        fresh.resolve({ networks: [base], partialError: false, providerInfo });
-        await fresh.promise;
-      });
-      expect(result.current.session.state.phase).toBe('running');
-      expect(result.current.session.state.snapshot).toBe(snapshot);
-      expect(result.current.current).toBe(current);
-      expect(getDustSweepNetworksCache(routeParams)).toBeUndefined();
-      act(() => mockComplete());
-      act(() => result.current.sweepAgain());
-      act(() => onCache?.([base, ethereum]));
-      expect(result.current.current).toBe(current);
-      expect(result.current.assetStatus).toBe('refreshing');
-      expect(result.current.selected).toEqual([]);
-      expect(result.current.canStart).toBe(false);
-      expect(getDustSweepNetworksCache(routeParams)).toBeUndefined();
+    await act(async () => {
+      fresh.resolve({ networks: [base], partialError: false, providerInfo });
+      await fresh.promise;
+    });
+    expect(result.current.session.state.phase).toBe('running');
+    expect(result.current.session.state.snapshot).toBe(snapshot);
+    expect(result.current.current).toBe(current);
+    expect(getDustSweepNetworksCache(routeParams)).toBeUndefined();
+    act(() => mockComplete());
+    act(() => result.current.sweepAgain());
+    expect(result.current.current).toBe(current);
+    expect(result.current.assetStatus).toBe('refreshing');
+    expect(result.current.selected).toEqual([]);
+    expect(result.current.canStart).toBe(false);
+    expect(getDustSweepNetworksCache(routeParams)).toBeUndefined();
 
-      const settled = { ...ethereum, tokens: [], balanceUsd: '0' };
-      await act(async () => resolveAssets(settled));
-      expect(result.current.current).toBe(settled);
-      expect(result.current.selected).toEqual([]);
-      expect(result.current.assetStatus).toBe('ready');
-      expect(getDustSweepNetworksCache(routeParams)?.networks).toEqual([
-        settled,
-      ]);
-    },
-  );
+    const settled = { ...ethereum, tokens: [], balanceUsd: '0' };
+    await act(async () => resolveAssets(settled));
+    expect(result.current.current).toBe(settled);
+    expect(result.current.selected).toEqual([]);
+    expect(result.current.assetStatus).toBe('ready');
+    expect(getDustSweepNetworksCache(routeParams)?.networks).toEqual([settled]);
+  });
 
-  it('ignores a cache that arrives after live data, including during execution', async () => {
+  it('ignores stale network contexts after live data, including during execution', async () => {
     const fresh = deferredLoad();
     mockLoadNetworks.mockReturnValueOnce(fresh.promise);
     const { result } = renderController();
-    const onCache = mockLoadNetworks.mock.calls[0][2];
+    const onContexts = mockLoadNetworks.mock.calls[0][2]?.onContexts;
     await act(async () => {
       fresh.resolve({
         networks: [ethereum],
@@ -901,7 +927,7 @@ describe('Dust Sweep Provider request and selection ownership', () => {
       await fresh.promise;
     });
 
-    act(() => onCache?.([base]));
+    act(() => onContexts?.([base]));
     expect(result.current.current).toBe(ethereum);
     expect(result.current.selected).toEqual(ethereum.tokens);
     expect(result.current.canStart).toBe(true);
@@ -911,14 +937,14 @@ describe('Dust Sweep Provider request and selection ownership', () => {
     const snapshot = result.current.session.state.snapshot;
     expect(result.current.session.state.phase).toBe('running');
 
-    act(() => onCache?.([base]));
+    act(() => onContexts?.([base]));
     expect(result.current.current).toBe(ethereum);
     expect(result.current.session.state.snapshot).toBe(snapshot);
     expect(result.current.session.state.items[0].token).toBe(
       ethereum.tokens[0],
     );
     act(() => result.current.session.pause());
-    act(() => onCache?.([base]));
+    act(() => onContexts?.([base]));
     expect(result.current.session.state.phase).toBe('paused');
     expect(result.current.session.state.snapshot).toBe(snapshot);
     expect(result.current.current).toBe(ethereum);
@@ -931,8 +957,11 @@ describe('Dust Sweep Provider request and selection ownership', () => {
     mockLoadNetworks
       .mockReturnValueOnce(fresh.promise)
       .mockReturnValueOnce(retried.promise);
+    setDustSweepNetworksCache(routeParams, {
+      networks: [cached],
+      partialError: false,
+    });
     const { result } = renderController();
-    act(() => mockLoadNetworks.mock.calls[0][2]?.([cached]));
     act(() => {
       result.current.toggle(cached.tokens[1].key);
       result.current.setSlippage(10);
@@ -946,7 +975,7 @@ describe('Dust Sweep Provider request and selection ownership', () => {
     expect(result.current.loadStatus).toBe('ready');
     expect(result.current.refreshStatus).toBe('error');
     expect(result.current.partialError).toBe(true);
-    expect(result.current.current).toBe(cached);
+    expect(result.current.current).toEqual(cached);
     expect(result.current.visible).toEqual([]);
     expect(result.current.hidden).toEqual([]);
     expect(result.current.selected).toEqual([]);
@@ -960,12 +989,11 @@ describe('Dust Sweep Provider request and selection ownership', () => {
     expect(mockRefreshNetwork).not.toHaveBeenCalled();
     expect(result.current.loadStatus).toBe('ready');
     expect(result.current.refreshStatus).toBe('refreshing');
-    expect(result.current.current).toBe(cached);
+    expect(result.current.current).toEqual(cached);
     expect(result.current.visible).toEqual([]);
     expect(result.current.selected).toEqual([]);
     expect(result.current.canStart).toBe(false);
-    act(() => mockLoadNetworks.mock.calls[1][2]?.([ethereum]));
-    expect(result.current.current).toBe(cached);
+    expect(result.current.current).toEqual(cached);
 
     const added = network('evm--1', ['4', '3', '2']);
     const updated = {
@@ -996,7 +1024,7 @@ describe('Dust Sweep Provider request and selection ownership', () => {
   });
 
   it.each(['resolve', 'reject'] as const)(
-    'rejects stale cache and live data that later %ss through an A → B → A scope change',
+    'rejects stale contexts and live data that later %ss through an A → B → A scope change',
     async (outcome) => {
       const first = deferredLoad();
       const second = deferredLoad();
@@ -1014,21 +1042,17 @@ describe('Dust Sweep Provider request and selection ownership', () => {
         );
       }
       const { result } = renderHook(() => useDustSweep(), { wrapper: Wrapper });
-      const firstCache = mockLoadNetworks.mock.calls[0][2];
-      act(() => firstCache?.([ethereum]));
+      const firstContexts = mockLoadNetworks.mock.calls[0][2]?.onContexts;
       act(() => changeScope({ ...routeParams, accountId: 'account-b' }));
       expect(mockLoadNetworks.mock.calls[0][1].aborted).toBe(true);
       expect(result.current.current).toBeUndefined();
       expect(result.current.loadStatus).toBe('loading');
-      act(() => mockLoadNetworks.mock.calls[1][2]?.([base]));
-      expect(result.current.current).toBe(base);
-      const secondCache = mockLoadNetworks.mock.calls[1][2];
+      const secondContexts = mockLoadNetworks.mock.calls[1][2]?.onContexts;
       act(() => changeScope(routeParams));
       expect(result.current.current).toBeUndefined();
       expect(result.current.canStart).toBe(false);
-      act(() => mockLoadNetworks.mock.calls[2][2]?.([ethereum]));
-      act(() => mockLoadNetworks.mock.calls[0][3]?.onContexts?.([ethereum]));
-      expect(result.current.current).toBe(ethereum);
+      act(() => firstContexts?.([ethereum]));
+      expect(result.current.current).toBeUndefined();
       expect(result.current.canStart).toBe(false);
 
       const latest = {
@@ -1044,8 +1068,8 @@ describe('Dust Sweep Provider request and selection ownership', () => {
         await third.promise;
       });
       await act(async () => {
-        firstCache?.([ethereum]);
-        secondCache?.([base]);
+        firstContexts?.([ethereum]);
+        secondContexts?.([base]);
         if (outcome === 'resolve') {
           first.resolve({ networks: [ethereum], partialError: true });
         } else {
@@ -1064,14 +1088,48 @@ describe('Dust Sweep Provider request and selection ownership', () => {
     },
   );
 
+  it('prefers a usable network when the cached default fails to refresh', async () => {
+    const fresh = deferredLoad();
+    mockLoadNetworks.mockReturnValueOnce(fresh.promise);
+    setDustSweepNetworksCache(routeParams, {
+      networks: [ethereum, base],
+      partialError: false,
+    });
+    const { result } = renderController();
+    expect(result.current.current).toEqual(base);
+
+    await act(async () => {
+      fresh.resolve({
+        networks: [ethereum],
+        partialError: true,
+        failedNetworkIds: [base.network.networkId],
+        failedNetworkOwners: [
+          {
+            networkId: base.network.networkId,
+            accountId: base.accountId,
+            address: base.address,
+          },
+        ],
+      });
+      await fresh.promise;
+    });
+
+    expect(result.current.networks).toEqual([base, ethereum]);
+    expect(result.current.current).toBe(ethereum);
+    expect(result.current.canStart).toBe(true);
+  });
+
   it('shows only the failed cached network as empty until its full load recovers', async () => {
     const fresh = deferredLoad();
     const retry = deferredLoad();
     mockLoadNetworks
       .mockReturnValueOnce(fresh.promise)
       .mockReturnValueOnce(retry.promise);
+    setDustSweepNetworksCache(routeParams, {
+      networks: [ethereum, base],
+      partialError: false,
+    });
     const { result } = renderController();
-    act(() => mockLoadNetworks.mock.calls[0][2]?.([ethereum, base]));
     act(() => result.current.selectNetwork(base.network.networkId));
     await act(async () => {
       fresh.resolve({
@@ -1090,9 +1148,9 @@ describe('Dust Sweep Provider request and selection ownership', () => {
       await fresh.promise;
     });
 
-    expect(result.current.current).toBe(base);
-    expect(result.current.networks).toContain(ethereum);
-    expect(result.current.networks).toContain(base);
+    expect(result.current.current).toEqual(base);
+    expect(result.current.networks).toContainEqual(ethereum);
+    expect(result.current.networks).toContainEqual(base);
     expect(result.current.loadStatus).toBe('ready');
     expect(result.current.refreshStatus).toBe('idle');
     expect(result.current.partialError).toBe(true);
@@ -1110,7 +1168,7 @@ describe('Dust Sweep Provider request and selection ownership', () => {
     act(() => result.current.retryAssets());
     expect(mockRefreshNetwork).not.toHaveBeenCalled();
     expect(mockLoadNetworks).toHaveBeenCalledTimes(2);
-    expect(result.current.current).toBe(base);
+    expect(result.current.current).toEqual(base);
     expect(result.current.visible).toEqual([]);
     expect(result.current.canStart).toBe(false);
     await act(async () => {
@@ -1121,12 +1179,12 @@ describe('Dust Sweep Provider request and selection ownership', () => {
       });
       await retry.promise;
     });
-    expect(result.current.current).toBe(base);
+    expect(result.current.current).toEqual(base);
     expect(result.current.visible).toEqual([base.tokens[0]]);
     expect(result.current.canStart).toBe(true);
   });
 
-  it('does not let a late entry cache settle post-transaction refresh or restore swept selection', async () => {
+  it('does not let late entry contexts settle post-transaction refresh or restore swept selection', async () => {
     const fresh = deferredLoad();
     let resolveAssets!: (entry: IDustSweepNetwork) => void;
     mockLoadNetworks.mockReturnValueOnce(fresh.promise);
@@ -1135,9 +1193,12 @@ describe('Dust Sweep Provider request and selection ownership', () => {
         resolveAssets = resolve;
       }),
     );
+    setDustSweepNetworksCache(routeParams, {
+      networks: [ethereum],
+      partialError: false,
+    });
     const { result } = renderController();
-    const onCache = mockLoadNetworks.mock.calls[0][2];
-    act(() => onCache?.([ethereum]));
+    const onContexts = mockLoadNetworks.mock.calls[0][2]?.onContexts;
     await act(async () => {
       fresh.resolve({
         networks: [ethereum],
@@ -1153,7 +1214,7 @@ describe('Dust Sweep Provider request and selection ownership', () => {
     expect(result.current.assetStatus).toBe('refreshing');
     act(() => result.current.sweepAgain());
     act(() => {
-      onCache?.([base, ethereum]);
+      onContexts?.([base, ethereum]);
       result.current.retry();
       result.current.start();
     });
@@ -1177,15 +1238,18 @@ describe('Dust Sweep Provider request and selection ownership', () => {
     async (choice) => {
       const fresh = deferredLoad();
       mockLoadNetworks.mockReturnValueOnce(fresh.promise);
+      setDustSweepNetworksCache(routeParams, {
+        networks: [ethereum],
+        partialError: false,
+      });
       const { result } = renderController();
-      act(() => mockLoadNetworks.mock.calls[0][2]?.([ethereum]));
-      expect(result.current.current).toBe(ethereum);
+      expect(result.current.current).toEqual(ethereum);
       if (choice === 'network') {
         act(() => result.current.selectNetwork(ethereum.network.networkId));
       } else if (choice === 'selection') {
         act(() => result.current.toggle(ethereum.tokens[0].key));
       }
-      const updatedEthereum = network('evm--1', ['100']);
+      const updatedEthereum = network('evm--1', ['250']);
       await act(async () => {
         fresh.resolve({
           networks: [updatedEthereum, base],
@@ -1195,6 +1259,7 @@ describe('Dust Sweep Provider request and selection ownership', () => {
         await fresh.promise;
       });
 
+      expect(result.current.networks).toEqual([updatedEthereum, base]);
       expect(result.current.current).toBe(
         choice === 'automatic' ? base : updatedEthereum,
       );
@@ -1211,10 +1276,11 @@ describe('Dust Sweep Provider request and selection ownership', () => {
     mockLoadNetworks
       .mockReturnValueOnce(fresh.promise)
       .mockReturnValueOnce(retry.promise);
+    setDustSweepNetworksCache(routeParams, {
+      networks: [network('evm--1', ['500'])],
+      partialError: false,
+    });
     const { result } = renderController();
-    act(() =>
-      mockLoadNetworks.mock.calls[0][2]?.([network('evm--1', ['100'])]),
-    );
     await act(async () => {
       fresh.reject(new Error('Balances unavailable'));
       await fresh.promise.catch(() => undefined);
@@ -1890,14 +1956,153 @@ describe('Dust Sweep Provider request and selection ownership', () => {
     expect(result.current.selected).toEqual(ethereum.tokens);
   });
 
+  it('opens on the Home banner network and keeps every network in the picker', async () => {
+    const { result } = renderController({
+      ...routeParams,
+      preferredNetworkId: ethereum.network.networkId,
+    });
+    await waitFor(() => expect(result.current.loadStatus).toBe('ready'));
+    expect(result.current.networks).toEqual([base, ethereum]);
+    expect(result.current.current).toBe(ethereum);
+
+    act(() => result.current.selectNetwork(base.network.networkId));
+    expect(result.current.current).toBe(base);
+  });
+
+  it('leaves the Home banner network when its assets fail to load', async () => {
+    const fresh = deferredLoad();
+    mockLoadNetworks.mockReturnValueOnce(fresh.promise);
+    setDustSweepNetworksCache(routeParams, {
+      networks: [ethereum, base],
+      partialError: false,
+    });
+    const { result } = renderController({
+      ...routeParams,
+      preferredNetworkId: ethereum.network.networkId,
+    });
+    expect(result.current.current).toEqual(ethereum);
+    await act(async () => {
+      fresh.resolve({
+        networks: [base],
+        partialError: true,
+        failedNetworkIds: [ethereum.network.networkId],
+        failedNetworkOwners: [
+          {
+            networkId: ethereum.network.networkId,
+            accountId: ethereum.accountId,
+            address: ethereum.address,
+          },
+        ],
+      });
+      await fresh.promise;
+    });
+
+    expect(result.current.current).toEqual(base);
+    expect(result.current.selected).toEqual([base.tokens[0]]);
+    expect(result.current.networks).toContainEqual(ethereum);
+  });
+
+  it.each([
+    ['the Home banner network', 'evm--1'],
+    ['no banner network', undefined],
+  ])(
+    'skips a failed network that still ranks first by its cached balance (%s)',
+    async (_label, preferredNetworkId) => {
+      // Its cached balance ($98) outranks Base ($52) after the refresh fails.
+      const richEthereum = network('evm--1', ['8', '90']);
+      const fresh = deferredLoad();
+      mockLoadNetworks.mockReturnValueOnce(fresh.promise);
+      setDustSweepNetworksCache(routeParams, {
+        networks: [richEthereum, base],
+        partialError: false,
+      });
+      const { result } = renderController({
+        ...routeParams,
+        preferredNetworkId,
+      });
+      expect(result.current.current).toEqual(richEthereum);
+      await act(async () => {
+        fresh.resolve({
+          networks: [base],
+          partialError: true,
+          failedNetworkIds: [richEthereum.network.networkId],
+          failedNetworkOwners: [
+            {
+              networkId: richEthereum.network.networkId,
+              accountId: richEthereum.accountId,
+              address: richEthereum.address,
+            },
+          ],
+        });
+        await fresh.promise;
+      });
+
+      expect(result.current.current).toEqual(base);
+      expect(result.current.selected).toEqual([base.tokens[0]]);
+    },
+  );
+
+  it('leaves the Home banner network when nothing on it is selected under the amount setting', async () => {
+    const optimism = network('evm--10', ['20']);
+    mockLoadNetworks.mockResolvedValue({
+      networks: [base, optimism],
+      partialError: false,
+    });
+    const { result } = renderController({
+      ...routeParams,
+      preferredNetworkId: optimism.network.networkId,
+    });
+    await waitFor(() => expect(result.current.loadStatus).toBe('ready'));
+    expect(result.current.networks).toEqual([base, optimism]);
+    expect(result.current.current).toBe(base);
+    expect(result.current.selected).toEqual([base.tokens[0]]);
+  });
+
+  it.each([10, 100] as const)(
+    'prefers an eligible network with a retained $%s threshold',
+    async (threshold) => {
+      const largest = network('evm--8453', ['250']);
+      const boundary = network('evm--137', [String(threshold)]);
+      const unselected = network('evm--56', ['9', '0.005'], [0]);
+      mockLoadNetworks.mockResolvedValue({
+        networks: [ethereum, unselected, boundary, largest],
+        partialError: false,
+      });
+      const { result } = renderController();
+      act(() => mockSetLegacyPreferences({ threshold }));
+      await waitFor(() => expect(result.current.loadStatus).toBe('ready'));
+
+      expect(result.current.networks).toEqual([
+        largest,
+        boundary,
+        unselected,
+        ethereum,
+      ]);
+      expect(result.current.current).toBe(ethereum);
+      expect(result.current.selected).toEqual(ethereum.tokens);
+      expect(result.current.canStart).toBe(true);
+
+      act(() => result.current.selectThreshold(500));
+      expect(result.current.current).toBe(ethereum);
+      act(() => result.current.selectNetwork(largest.network.networkId));
+      act(() => result.current.selectThreshold(threshold));
+      expect(result.current.current).toBe(largest);
+      expect(result.current.selected).toEqual([]);
+      expect(result.current.canStart).toBe(false);
+    },
+  );
+
   it.each(['automatic', 'network', 'selection', 'threshold'] as const)(
     'reconciles a cached default against live network order after an %s choice',
     async (choice) => {
       const fresh = deferredLoad();
       mockLoadNetworks.mockReturnValueOnce(fresh.promise);
+      setDustSweepNetworksCache(routeParams, {
+        networks: [ethereum],
+        partialError: false,
+      });
       const { result } = renderController();
-      act(() => mockLoadNetworks.mock.calls[0][2]?.([ethereum]));
-      expect(result.current.current).toBe(ethereum);
+      expect(result.current.current).toEqual(ethereum);
       if (choice === 'network') {
         act(() => result.current.selectNetwork(ethereum.network.networkId));
       } else if (choice === 'selection') {
@@ -1912,10 +2117,10 @@ describe('Dust Sweep Provider request and selection ownership', () => {
 
       expect(result.current.networks).toEqual([base, ethereum]);
       if (choice === 'automatic') {
-        expect(result.current.current).toBe(base);
+        expect(result.current.current).toEqual(base);
         expect(result.current.selected).toEqual([base.tokens[0]]);
       } else {
-        expect(result.current.current).toBe(ethereum);
+        expect(result.current.current).toEqual(ethereum);
         expect(result.current.selected).toEqual(
           choice === 'selection' ? [] : ethereum.tokens,
         );
@@ -1926,8 +2131,8 @@ describe('Dust Sweep Provider request and selection ownership', () => {
   it('hides networks with nothing to sweep or a $0.00 balance from the picker', async () => {
     const empty = network('evm--10', []);
     const dust = network('evm--56', ['0.004']);
-    // Every token is at or above the largest $100 preset, so none can be swept.
-    const large = network('evm--137', ['100', '250']);
+    // Every token is at or above the largest $500 preset, so none can be swept.
+    const large = network('evm--137', ['500', '750']);
     mockLoadNetworks.mockResolvedValue({
       networks: [base, empty, dust, large],
       partialError: false,
@@ -1943,7 +2148,7 @@ describe('Dust Sweep Provider request and selection ownership', () => {
 
   it('selects no network when every loaded network is excluded from the picker', async () => {
     mockLoadNetworks.mockResolvedValue({
-      networks: [network('evm--10', []), network('evm--137', ['100', '250'])],
+      networks: [network('evm--10', []), network('evm--137', ['500', '750'])],
       partialError: false,
     });
     const { result } = renderController();
@@ -1955,8 +2160,8 @@ describe('Dust Sweep Provider request and selection ownership', () => {
   });
 
   it('keeps the picker list unchanged when the threshold changes', async () => {
-    // Not selected, and nothing under $1, but has dust under $10 and $100.
-    const small = network('evm--42161', ['1.5']);
+    // Nothing under $10, but has a token under the higher presets.
+    const small = network('evm--42161', ['10']);
     mockLoadNetworks.mockResolvedValue({
       networks: [base, small],
       partialError: false,
@@ -1965,14 +2170,15 @@ describe('Dust Sweep Provider request and selection ownership', () => {
     await waitFor(() => expect(result.current.loadStatus).toBe('ready'));
     expect(result.current.current?.network.networkId).toBe('evm--8453');
 
-    act(() => result.current.selectThreshold(1));
+    act(() => result.current.selectThreshold(100));
+    expect(result.current.networks).toEqual([base, small]);
+    act(() => result.current.selectThreshold(10));
     expect(
       result.current.networks.map((entry) => entry.network.networkId),
     ).toEqual(['evm--8453', 'evm--42161']);
   });
 
   it('updates the threshold, candidates and selection before persistence echoes back', async () => {
-    mockDeferPreferences = true;
     const { result } = renderController();
     await waitFor(() => expect(result.current.canStart).toBe(true));
     act(() => result.current.toggle(base.tokens[0].key));
@@ -1986,20 +2192,85 @@ describe('Dust Sweep Provider request and selection ownership', () => {
     expect(mockWritePreferences).toHaveBeenCalledTimes(1);
     expect(mockLoadNetworks).toHaveBeenCalledTimes(1);
 
-    act(() => mockSetPreferences({ threshold: 1 }));
+    act(() => mockSetLegacyPreferences({ threshold: 1 }));
     expect(result.current.threshold).toBe(100);
     expect(result.current.visible).toEqual(base.tokens);
     expect(result.current.selected).toEqual(base.tokens);
   });
 
+  it('falls back to $10 when a legacy $1 preference hydrates', async () => {
+    const entry = network('evm--8453', ['0.5', '2', '10']);
+    mockLoadNetworks.mockResolvedValue({
+      networks: [entry],
+      partialError: false,
+    });
+    const { result } = renderController();
+    await waitFor(() => expect(result.current.loadStatus).toBe('ready'));
+
+    act(() => mockSetLegacyPreferences({ threshold: 1 }));
+    expect(result.current.threshold).toBe(10);
+    expect(result.current.visible).toEqual(entry.tokens.slice(0, 2));
+    expect(result.current.selected).toEqual(entry.tokens.slice(0, 2));
+  });
+
+  it('updates visible, selected and submitted assets when switching USD presets', async () => {
+    const entry = network('evm--8453', ['0.5', '10', '100', '499', '500']);
+    mockLoadNetworks.mockResolvedValue({
+      networks: [entry],
+      partialError: false,
+    });
+    const { result } = renderController();
+    await waitFor(() => expect(result.current.loadStatus).toBe('ready'));
+
+    expect(result.current.threshold).toBe(10);
+    expect(result.current.visible).toEqual(entry.tokens.slice(0, 1));
+    expect(result.current.selected).toEqual(entry.tokens.slice(0, 1));
+
+    act(() => result.current.selectThreshold(100));
+    expect(result.current.threshold).toBe(100);
+    expect(result.current.visible).toEqual(entry.tokens.slice(0, 2));
+    expect(result.current.selected).toEqual(entry.tokens.slice(0, 2));
+
+    act(() => result.current.selectThreshold(500));
+    expect(result.current.threshold).toBe(500);
+    expect(result.current.visible).toEqual(entry.tokens.slice(0, 4));
+    expect(result.current.selected).toEqual(entry.tokens.slice(0, 4));
+
+    act(() => {
+      result.current.start();
+    });
+    expect(result.current.session.state.snapshot?.tokens).toEqual(
+      entry.tokens.slice(0, 4),
+    );
+  });
+
+  it('keeps the old threshold compatible when saving $500 for the new bundle', async () => {
+    const entry = network('evm--8453', ['25', '250']);
+    mockLoadNetworks.mockResolvedValue({
+      networks: [entry],
+      partialError: false,
+    });
+    const { result } = renderController();
+    await waitFor(() => expect(result.current.loadStatus).toBe('ready'));
+
+    act(() => mockSetLegacyPreferences({ threshold: 100 }));
+    expect(result.current.threshold).toBe(100);
+    expect(result.current.selected).toEqual([entry.tokens[0]]);
+
+    act(() => result.current.selectThreshold(500));
+    expect(result.current.selected).toEqual(entry.tokens);
+    expect(mockWritePreferences).toHaveBeenCalledTimes(1);
+    expect(mockWritePreferences).toHaveBeenCalledWith(500);
+    expect(mockWriteLegacyPreferences).not.toHaveBeenCalled();
+  });
+
   it('keeps the last rapid threshold selection despite stale preference echoes', async () => {
-    mockDeferPreferences = true;
     const { result } = renderController();
     await waitFor(() => expect(result.current.canStart).toBe(true));
 
     act(() => {
       result.current.selectThreshold(100);
-      result.current.selectThreshold(1);
+      result.current.selectThreshold(500);
       result.current.selectThreshold(10);
     });
     expect(result.current.threshold).toBe(10);
@@ -2009,34 +2280,49 @@ describe('Dust Sweep Provider request and selection ownership', () => {
     act(() => mockSetPreferences({ threshold: 100 }));
     expect(result.current.threshold).toBe(10);
     expect(result.current.visible).toEqual([base.tokens[0]]);
-    act(() => mockSetPreferences({ threshold: 1 }));
+    act(() => mockSetPreferences({ threshold: 500 }));
     expect(result.current.threshold).toBe(10);
     expect(result.current.selected).toEqual([base.tokens[0]]);
     expect(mockLoadNetworks).toHaveBeenCalledTimes(1);
   });
 
+  it('blocks Convert until the stored threshold has loaded', async () => {
+    mockPreferencesReady = false;
+    const { result } = renderController();
+    await waitFor(() => expect(result.current.current).toEqual(base));
+    expect(result.current.loadStatus).toBe('loading');
+    expect(result.current.canStart).toBe(false);
+    act(() => {
+      result.current.start();
+    });
+    expect(result.current.session.state.snapshot).toBeUndefined();
+
+    act(() => mockSetPreferences({ ready: true, threshold: 500 }));
+    expect(result.current.loadStatus).toBe('ready');
+    expect(result.current.canStart).toBe(true);
+    expect(result.current.selected).toEqual(base.tokens);
+  });
+
   it('uses hydrated preferences until the user chooses a threshold', async () => {
-    mockDeferPreferences = true;
     const { result } = renderController();
     await waitFor(() => expect(result.current.canStart).toBe(true));
 
-    act(() => mockSetPreferences({ threshold: 100 }));
-    expect(result.current.threshold).toBe(100);
+    act(() => mockSetPreferences({ threshold: 500 }));
+    expect(result.current.threshold).toBe(500);
     expect(result.current.visible).toEqual(base.tokens);
     expect(result.current.selected).toEqual(base.tokens);
 
-    act(() => result.current.selectThreshold(1));
-    expect(result.current.threshold).toBe(1);
-    expect(result.current.visible).toEqual([]);
-    expect(result.current.selectedValueUsd).toBe('0');
-    act(() => mockSetPreferences({ threshold: 10 }));
-    expect(result.current.threshold).toBe(1);
-    expect(result.current.visible).toEqual([]);
+    act(() => result.current.selectThreshold(10));
+    expect(result.current.threshold).toBe(10);
+    expect(result.current.visible).toEqual([base.tokens[0]]);
+    expect(result.current.selectedValueUsd).toBe('2');
+    act(() => mockSetPreferences({ threshold: 100 }));
+    expect(result.current.threshold).toBe(10);
+    expect(result.current.visible).toEqual([base.tokens[0]]);
     expect(mockLoadNetworks).toHaveBeenCalledTimes(1);
   });
 
   it('preserves manual token choices when persisted preferences hydrate later', async () => {
-    mockDeferPreferences = true;
     const { result } = renderController();
     await waitFor(() => expect(result.current.canStart).toBe(true));
     act(() => result.current.toggle(base.tokens[0].key));
@@ -2181,7 +2467,7 @@ describe('Dust Sweep Provider request and selection ownership', () => {
     );
     expect(result.current.includeHidden).toBe(true);
     expect(result.current.hidden).toHaveLength(0);
-    act(() => result.current.selectThreshold(1));
+    act(() => result.current.selectThreshold(100));
     expect(result.current.includeHidden).toBe(true);
     act(() => result.current.selectNetwork('evm--1'));
     expect(result.current.includeHidden).toBe(true);
@@ -2229,6 +2515,7 @@ describe('Dust Sweep Provider request and selection ownership', () => {
 
     // Added tokens are listed but not selected; Select all still covers them.
     act(() => result.current.addHidden());
+    expect(mockAddHidden).toHaveBeenCalledWith({ hiddenCount: 2 });
     expect(result.current.selected.map((token) => token.key)).toEqual([
       suspiciousVisibleKey,
     ]);

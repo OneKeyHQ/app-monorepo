@@ -1,6 +1,10 @@
 import BigNumber from 'bignumber.js';
 
 import { selectBestQuote } from '@onekeyhq/shared/src/utils/swapQuoteSortUtils';
+import {
+  hasXmrMainnetPrimaryAddressShape,
+  isXmrSwapNetwork,
+} from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import {
   ESwapQuoteKind,
@@ -380,15 +384,17 @@ export function isSwapQuoteInputAmountValid({
   fromTokenAmount,
   toTokenAmount,
   hasTokenPair,
+  rawInputAmount,
 }: {
   quoteKind: ESwapQuoteKind;
   fromTokenAmount: { value: string; isInput: boolean };
   toTokenAmount: { value: string; isInput: boolean };
   hasTokenPair: boolean;
+  rawInputAmount?: string;
 }) {
   const inputAmount =
     quoteKind === ESwapQuoteKind.BUY ? toTokenAmount : fromTokenAmount;
-  const amount = new BigNumber(inputAmount.value);
+  const amount = new BigNumber(rawInputAmount ?? inputAmount.value);
 
   return Boolean(
     hasTokenPair && inputAmount.isInput && amount.isFinite() && amount.gt(0),
@@ -502,7 +508,10 @@ export function isSwapQuoteRequestForCurrentInput({
     !equalTokenNoCaseSensitive({
       token1: quoteRequest.toToken,
       token2: toToken,
-    })
+    }) ||
+    quoteRequest.fromToken?.balanceMultiplier !==
+      fromToken?.balanceMultiplier ||
+    quoteRequest.toToken?.balanceMultiplier !== toToken?.balanceMultiplier
   ) {
     return false;
   }
@@ -524,6 +533,34 @@ export function isSwapOrBridgeQuoteType(swapType: ESwapTabSwitchType) {
   return (
     swapType === ESwapTabSwitchType.SWAP ||
     swapType === ESwapTabSwitchType.BRIDGE
+  );
+}
+
+export function hasRequiredXmrQuoteAddresses({
+  swapType,
+  fromNetworkId,
+  toNetworkId,
+  fromAccountId,
+  fromAddress,
+  toAddress,
+}: {
+  swapType: ESwapTabSwitchType;
+  fromNetworkId?: string;
+  toNetworkId?: string;
+  fromAccountId?: string;
+  fromAddress?: string;
+  toAddress?: string;
+}) {
+  const isXmrFrom = isXmrSwapNetwork(fromNetworkId);
+  const isXmrTo = isXmrSwapNetwork(toNetworkId);
+  return (
+    (!isXmrFrom && !isXmrTo) ||
+    (isSwapOrBridgeQuoteType(swapType) &&
+      (!isXmrFrom ||
+        Boolean(
+          fromAccountId && hasXmrMainnetPrimaryAddressShape(fromAddress),
+        )) &&
+      (!isXmrTo || hasXmrMainnetPrimaryAddressShape(toAddress)))
   );
 }
 

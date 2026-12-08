@@ -20,6 +20,7 @@ import type ServiceApproval from '../services/ServiceApproval';
 import type ServiceAppUpdate from '../services/ServiceAppUpdate';
 import type ServiceBatchCreateAccount from '../services/ServiceBatchCreateAccount';
 import type ServiceBatchTxSign from '../services/ServiceBatchTxSign';
+import type ServiceBinanceDeposit from '../services/ServiceBinanceDeposit';
 import type ServiceBootstrap from '../services/ServiceBootstrap';
 import type ServiceBulkSend from '../services/ServiceBulkSend';
 import type ServiceCloudBackup from '../services/ServiceCloudBackup';
@@ -57,6 +58,7 @@ import type ServiceKeylessCloudSync from '../services/ServiceKeylessCloudSync';
 import type ServiceKeylessWallet from '../services/ServiceKeylessWallet/ServiceKeylessWallet';
 import type ServiceLightning from '../services/ServiceLightning';
 import type ServiceLiteCardMnemonic from '../services/ServiceLiteCardMnemonic';
+import type ServiceLiveActivity from '../services/ServiceLiveActivity';
 import type ServiceLogger from '../services/ServiceLogger';
 import type ServiceMarket from '../services/ServiceMarket';
 import type ServiceMarketV2 from '../services/ServiceMarketV2';
@@ -89,10 +91,12 @@ import type ServiceSignature from '../services/ServiceSignature';
 import type ServiceSignatureConfirm from '../services/ServiceSignatureConfirm';
 import type ServiceSpotlight from '../services/ServiceSpotlight';
 import type ServiceStaking from '../services/ServiceStaking';
+import type ServiceStarknetPrivacy from '../services/ServiceStarknetPrivacy';
 import type ServiceSwap from '../services/ServiceSwap';
 import type ServiceThirdPartyHardware from '../services/ServiceThirdPartyHardware';
 import type ServiceToken from '../services/ServiceToken';
 import type ServiceTokenViewModel from '../services/ServiceTokenViewModel';
+import type ServiceTradingViewNativeLayouts from '../services/ServiceTradingViewNativeLayouts';
 import type ServiceTransaction from '../services/ServiceTransaction';
 import type ServiceTravelMode from '../services/ServiceTravelMode';
 import type ServiceUnifoldDeposit from '../services/ServiceUnifoldDeposit';
@@ -204,8 +208,16 @@ class BackgroundApiProxy
     return this.getProxyService<ServiceSwap>('serviceSwap');
   }
 
+  get serviceLiveActivity(): ServiceLiveActivity {
+    return this.getProxyService<ServiceLiveActivity>('serviceLiveActivity');
+  }
+
   get serviceUnifoldDeposit(): ServiceUnifoldDeposit {
     return this.getProxyService<ServiceUnifoldDeposit>('serviceUnifoldDeposit');
+  }
+
+  get serviceBinanceDeposit(): ServiceBinanceDeposit {
+    return this.getProxyService<ServiceBinanceDeposit>('serviceBinanceDeposit');
   }
 
   get serviceToken(): ServiceToken {
@@ -450,6 +462,12 @@ class BackgroundApiProxy
     );
   }
 
+  get serviceStarknetPrivacy(): ServiceStarknetPrivacy {
+    return this.getProxyService<ServiceStarknetPrivacy>(
+      'serviceStarknetPrivacy',
+    );
+  }
+
   get serviceStaking(): ServiceStaking {
     return this.getProxyService<ServiceStaking>('serviceStaking');
   }
@@ -486,6 +504,12 @@ class BackgroundApiProxy
 
   get servicePrimeTransfer(): ServicePrimeTransfer {
     return this.getProxyService<ServicePrimeTransfer>('servicePrimeTransfer');
+  }
+
+  get serviceTradingViewNativeLayouts(): ServiceTradingViewNativeLayouts {
+    return this.getProxyService<ServiceTradingViewNativeLayouts>(
+      'serviceTradingViewNativeLayouts',
+    );
   }
 
   get serviceWalletBanner(): ServiceWalletBanner {

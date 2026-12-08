@@ -5,12 +5,14 @@ import {
   backgroundClass,
   backgroundMethod,
 } from '@onekeyhq/shared/src/background/backgroundDecorators';
+import { HELP_CENTER_URL } from '@onekeyhq/shared/src/config/appConfig';
 import {
   GOOGLE_LOGO_URL,
   SEARCH_ITEM_ID,
 } from '@onekeyhq/shared/src/consts/discovery';
 import { IMPL_EVM, IMPL_NEAR } from '@onekeyhq/shared/src/engine/engineConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 import { buildFuse } from '@onekeyhq/shared/src/modules3rdParty/fuse';
@@ -45,6 +47,8 @@ import type {
   IUniversalSearchAddress,
   IUniversalSearchBatchResult,
   IUniversalSearchDappResult,
+  IUniversalSearchHelpCenterArticle,
+  IUniversalSearchHelpCenterResult,
   IUniversalSearchPerpResult,
   IUniversalSearchResultItem,
   IUniversalSearchSingleResult,
@@ -53,6 +57,7 @@ import type {
 import { EUniversalSearchType } from '@onekeyhq/shared/types/search';
 import type { IAccountToken, ITokenFiat } from '@onekeyhq/shared/types/token';
 
+import { mayBeLocalWalletAddress } from '../vaults/localWallet/isLocalWalletNetwork';
 import { getVaultSettings } from '../vaults/settings';
 
 import ServiceBase from './ServiceBase';
@@ -67,6 +72,9 @@ const PERPS_UNIVERSE_SEARCH_MAX_AGE_MS = timerUtils.getTimeDurationMs({
 // aliases the server may hold beyond our cached map are.
 const PERPS_SEARCH_LITERAL_MATCH_MAX_QUERY_LENGTH = 4;
 const UNIVERSAL_SEARCH_STOCK_LIMIT = 10;
+// Server accepts 1-100 chars for `keyword` and 1-50 for `limit`.
+const HELP_CENTER_SEARCH_KEYWORD_MAX_LENGTH = 100;
+const HELP_CENTER_SEARCH_LIMIT = 20;
 
 @backgroundClass()
 class ServiceUniversalSearch extends ServiceBase {
@@ -209,6 +217,7 @@ class ServiceUniversalSearch extends ServiceBase {
     tokenListCache,
     tokenListCacheMap,
     aggregateTokenListCacheMap,
+    includeAllNetworks,
   }: {
     input: string;
     networkId?: string;
@@ -218,11 +227,19 @@ class ServiceUniversalSearch extends ServiceBase {
     tokenListCache?: IAccountToken[];
     tokenListCacheMap?: Record<string, ITokenFiat>;
     aggregateTokenListCacheMap?: Record<string, { tokens: IAccountToken[] }>;
+    // Resolves a new address on every network, not only indexed ones; for
+    // callers that infer a network (address-only account links), not for
+    // search suggestions.
+    includeAllNetworks?: boolean;
   }): Promise<IUniversalSearchBatchResult> {
     const result: IUniversalSearchBatchResult = {};
     const promiseResults = await Promise.allSettled([
       searchTypes.includes(EUniversalSearchType.Address)
-        ? this.universalSearchOfAddress({ input, networkId })
+        ? this.universalSearchOfAddress({
+            input,
+            networkId,
+            includeAllNetworks,
+          })
         : Promise.resolve([]),
       searchTypes.includes(EUniversalSearchType.V2MarketToken)
         ? this.universalSearchOfV2MarketToken(input)
@@ -556,14 +573,30 @@ class ServiceUniversalSearch extends ServiceBase {
     };
   }
 
+  // `indexedOnly` keeps the networks the backend indexes, the only ones a new
+  // (not yet added) address is offered on. A current EVM network without an
+  // index then yields to the first indexed EVM network.
   private getUniversalValidateNetworkIds = memoizee(
-    async ({ networkId }: { networkId?: string }) => {
+    async ({
+      networkId,
+      indexedOnly,
+    }: {
+      networkId?: string;
+      indexedOnly?: boolean;
+    }) => {
       const { serviceNetwork } = this.backgroundApi;
-      const { networks } = await serviceNetwork.getAllNetworks();
+      const { networks: allNetworks } = await serviceNetwork.getAllNetworks();
+      const networks = indexedOnly
+        ? allNetworks.filter((network) => network.backendIndex === true)
+        : allNetworks;
       let isEvmAddressChecked = false;
       const items: string[] = [];
 
-      if (networkId && networkUtils.isEvmNetwork({ networkId })) {
+      if (
+        networkId &&
+        networkUtils.isEvmNetwork({ networkId }) &&
+        networks.some((network) => network.id === networkId)
+      ) {
         isEvmAddressChecked = true;
         items.push(networkId);
       }
@@ -595,9 +628,11 @@ class ServiceUniversalSearch extends ServiceBase {
   async universalSearchOfAddress({
     input,
     networkId,
+    includeAllNetworks,
   }: {
     input: string;
     networkId?: string;
+    includeAllNetworks?: boolean;
   }): Promise<IUniversalSearchSingleResult> {
     const { serviceValidator } = this.backgroundApi;
     const trimmedInput = input.trim();
@@ -608,76 +643,44 @@ class ServiceUniversalSearch extends ServiceBase {
       networkId,
     });
 
-    // Step 1: Get supported networks and batch validate
-    const networkIdList = await this.getUniversalValidateNetworkIds({
+    // Step 1: Match added accounts (incl. watch-only) locally, without
+    // waiting for the server-side format check.
+    let addressSearchItems = await this.findInternalAccountsByAddress({
+      input: trimmedInput,
       networkId,
     });
-    const batchValidateResult = await serviceValidator.validateAddressBatch({
-      networkIdList,
-      accountAddress: trimmedInput,
-    });
 
-    // Execute account name search in parallel
+    // Step 2: If no added account matches, look for a new address on the
+    // networks the backend indexes.
+    if (addressSearchItems.length === 0) {
+      const networkIdList = await this.getUniversalValidateNetworkIds({
+        networkId,
+        indexedOnly: !includeAllNetworks,
+      });
+      try {
+        const batchValidateResult = networkIdList.length
+          ? await serviceValidator.validateAddressBatch({
+              networkIdList,
+              accountAddress: trimmedInput,
+            })
+          : undefined;
+        if (batchValidateResult?.isValid) {
+          const externalAddressResults = await this.findExternalAddresses({
+            input: trimmedInput,
+            networkId,
+            batchValidateResult,
+          });
+          addressSearchItems = externalAddressResults.items;
+        }
+      } catch (error) {
+        // Keep the local results when the format check is unreachable.
+        console.error('[universalSearchOfAddress] validate failed', error);
+      }
+    }
+
     const accountNameResults = await accountNameSearchPromise;
 
-    if (!batchValidateResult.isValid) {
-      // If address validation fails, return only account name search results
-      return accountNameResults;
-    }
-
-    let addressSearchItems: IUniversalSearchResultItem[] = [];
-
-    // Step 2: Check if address belongs to internal wallets for valid networks
-    // Deduplicate by address + impl combination
-    // (e.g., same Polkadot address valid on hydration, bifrost-ksm, bifrost, asset-hub should show once)
-    const processedAddressImplKeys = new Set<string>();
-
-    for (const validNetworkId of batchValidateResult.networkIds) {
-      const localValidateResult = await serviceValidator.localValidateAddress({
-        networkId: validNetworkId,
-        address: trimmedInput,
-      });
-
-      if (localValidateResult.isValid) {
-        const dedupeKey = this.buildAddressImplDedupeKey(
-          localValidateResult.displayAddress,
-          validNetworkId,
-        );
-
-        if (processedAddressImplKeys.has(dedupeKey)) {
-          // eslint-disable-next-line no-continue
-          continue;
-        }
-
-        const internalItems = await this.findInternalWalletAccounts({
-          address: localValidateResult.displayAddress,
-          networkId: validNetworkId,
-          searchedEncoding: localValidateResult.encoding,
-        });
-
-        if (internalItems.length > 0) {
-          addressSearchItems.push(...internalItems);
-          processedAddressImplKeys.add(dedupeKey);
-        }
-      }
-    }
-
-    // Step 3: If no internal accounts found, search for external addresses
-    if (addressSearchItems.length === 0) {
-      const externalAddressResults = await this.findExternalAddresses({
-        input: trimmedInput,
-        networkId,
-        batchValidateResult,
-      });
-      addressSearchItems = externalAddressResults.items;
-      if (process.env.NODE_ENV !== 'production') {
-        console.log('[universalSearchOfAddress] externalItems: ', {
-          items: addressSearchItems,
-        });
-      }
-    }
-
-    // Step 4: Merge results with address search results having priority
+    // Step 3: Merge results with address search results having priority
     const mergedItems = [
       ...addressSearchItems, // Address search results first (higher priority)
       ...accountNameResults.items, // Account name search results second
@@ -688,6 +691,73 @@ class ServiceUniversalSearch extends ServiceBase {
     }
 
     return { items: mergedItems } as IUniversalSearchSingleResult;
+  }
+
+  private async findInternalAccountsByAddress({
+    input,
+    networkId,
+  }: {
+    input: string;
+    networkId?: string;
+  }): Promise<IUniversalSearchResultItem[]> {
+    const { serviceAccount, serviceValidator } = this.backgroundApi;
+    const [allNetworkIds, { accounts }] = await Promise.all([
+      this.getUniversalValidateNetworkIds({ networkId }),
+      serviceAccount.getAllAccounts({ filterRemoved: true }),
+    ]);
+    // Only chains that hold a local account can match one.
+    const accountImpls = new Set(accounts.map((account) => account.impl));
+    const networkIds = allNetworkIds.filter((id) =>
+      accountImpls.has(networkUtils.getNetworkImpl({ networkId: id })),
+    );
+    const validations = await Promise.all(
+      networkIds.map(async (id) => {
+        try {
+          // Skip loading a privacy chain runtime for input of another shape.
+          if (
+            !(await mayBeLocalWalletAddress({ networkId: id, address: input }))
+          )
+            return undefined;
+          const validation = await serviceValidator.localValidateAddress({
+            networkId: id,
+            address: input,
+          });
+          return validation.isValid ? validation : undefined;
+        } catch {
+          return undefined;
+        }
+      }),
+    );
+
+    const items: IUniversalSearchResultItem[] = [];
+    // Deduplicate by address + impl combination
+    // (e.g., same Polkadot address valid on hydration, bifrost-ksm, bifrost, asset-hub should show once)
+    const processedAddressImplKeys = new Set<string>();
+    for (const [index, validNetworkId] of networkIds.entries()) {
+      const validation = validations[index];
+      if (!validation) {
+        // eslint-disable-next-line no-continue
+        continue;
+      }
+      const dedupeKey = this.buildAddressImplDedupeKey(
+        validation.displayAddress,
+        validNetworkId,
+      );
+      if (processedAddressImplKeys.has(dedupeKey)) {
+        // eslint-disable-next-line no-continue
+        continue;
+      }
+      const internalItems = await this.findInternalWalletAccounts({
+        address: validation.displayAddress,
+        networkId: validNetworkId,
+        searchedEncoding: validation.encoding,
+      });
+      if (internalItems.length > 0) {
+        items.push(...internalItems);
+        processedAddressImplKeys.add(dedupeKey);
+      }
+    }
+    return items;
   }
 
   private async findInternalWalletAccounts({
@@ -751,6 +821,18 @@ class ServiceUniversalSearch extends ServiceBase {
             accountId: accountItem.accountId,
             networkId: networkId || '',
           });
+          // Address index entries written by older versions may map an
+          // address of another chain to this network.
+          if (
+            account &&
+            !accountUtils.isAccountCompatibleWithNetwork({
+              account,
+              networkId: networkId || '',
+            })
+          ) {
+            // eslint-disable-next-line no-continue
+            continue;
+          }
           if (account?.id) {
             // Watch-only / imported / external accounts are bound to the
             // network they were created on (createAtNetwork). When the same
@@ -800,9 +882,21 @@ class ServiceUniversalSearch extends ServiceBase {
               indexedAccountId: accountItem.accountId,
             });
           const normalizedAddress = address.toLowerCase();
-          let matchedDbAccount = allDbAccounts.find(
+          const exactMatches = allDbAccounts.filter(
             (a) => a.address?.toLowerCase() === normalizedAddress,
           );
+          let matchedDbAccount = exactMatches.find((a) =>
+            accountUtils.isAccountCompatibleWithNetwork({
+              account: a,
+              networkId: networkId || '',
+            }),
+          );
+          // The address belongs to this account on another chain only: a
+          // cross-chain address index entry written by an older version.
+          if (!matchedDbAccount && exactMatches.length > 0) {
+            // eslint-disable-next-line no-continue
+            continue;
+          }
 
           if (!matchedDbAccount) {
             const compatibles = allDbAccounts.filter((a) =>
@@ -811,7 +905,6 @@ class ServiceUniversalSearch extends ServiceBase {
                 networkId: networkId || '',
               }),
             );
-
             // BTC fresh-address mode registers non-0/0 receive addresses
             // against the indexedAccountId, but `dbAccount.address` stays at
             // the derive type's 0/0 master — so the exact match above misses.
@@ -849,7 +942,7 @@ class ServiceUniversalSearch extends ServiceBase {
                 networkId: networkId || '',
               });
             } catch {
-              // Fall through with no account — accountsValue stays undefined.
+              // Incompatible or unresolvable account is skipped below.
             }
           }
 
@@ -868,6 +961,14 @@ class ServiceUniversalSearch extends ServiceBase {
                 },
               );
           }
+        }
+
+        if (!account?.id) {
+          // UniversalSearchAddressItem treats items without `account` (and not
+          // searched by account name) as external watch-only addresses. Skip if
+          // no concrete account resolved on this network.
+          // eslint-disable-next-line no-continue
+          continue;
         }
 
         accountsDeFiOverview = (
@@ -1061,10 +1162,14 @@ class ServiceUniversalSearch extends ServiceBase {
     const { serviceValidator } = this.backgroundApi;
     const trimmedInput = input.trim();
 
-    // Step 1: Get supported networks and batch validate
+    // Step 1: Get indexed networks and batch validate
     const networkIdList = await this.getUniversalValidateNetworkIds({
       networkId,
+      indexedOnly: true,
     });
+    if (!networkIdList.length) {
+      return { items: [] } as IUniversalSearchSingleResult;
+    }
     const batchValidateResult = await serviceValidator.validateAddressBatch({
       networkIdList,
       accountAddress: trimmedInput,
@@ -1101,7 +1206,10 @@ class ServiceUniversalSearch extends ServiceBase {
           currentImpl === IMPL_EVM &&
           item.payload.network?.impl === currentImpl
         ) {
-          item.payload.network = currentNetwork;
+          // A current network without an index keeps the indexed EVM network.
+          if (currentNetwork.backendIndex === true) {
+            item.payload.network = currentNetwork;
+          }
           return 0;
         }
       }
@@ -1486,6 +1594,84 @@ class ServiceUniversalSearch extends ServiceBase {
     input: string;
   }): Promise<IUniversalSearchPerpResult> {
     return this.universalSearchOfPerpCached(input);
+  }
+
+  // Keyed by locale too: the server localizes articles by the request locale
+  // header, so a language switch must not reuse the previous language's hits.
+  private universalSearchOfHelpCenterCached = memoizee(
+    async (
+      keyword: string,
+      _locale: string,
+    ): Promise<IUniversalSearchHelpCenterResult> => {
+      try {
+        const client = await this.getClient(EServiceEndpointEnum.Utility);
+        const response = await client.get<{
+          code: number;
+          data?: {
+            items?: Partial<IUniversalSearchHelpCenterArticle>[];
+          };
+        }>('/utility/v1/help-center/search', {
+          params: {
+            keyword,
+            limit: HELP_CENTER_SEARCH_LIMIT,
+          },
+        });
+
+        const helpCenterOrigin = uriUtils.safeParseURL(HELP_CENTER_URL)?.origin;
+        const items: IUniversalSearchHelpCenterResult['items'] = (
+          response?.data?.data?.items ?? []
+        )
+          .filter(
+            (article): article is IUniversalSearchHelpCenterArticle =>
+              Boolean(article?.id && article?.title && article?.url) &&
+              // Results open in the in-app browser without showing their
+              // destination, so only official help center links are kept.
+              Boolean(helpCenterOrigin) &&
+              uriUtils.safeParseURL(article.url ?? '')?.origin ===
+                helpCenterOrigin,
+          )
+          .map(({ id, title, summary, url }) => ({
+            type: EUniversalSearchType.HelpCenter as const,
+            payload: { id, title, summary: summary ?? '', url },
+          }));
+
+        return { items };
+      } catch (error) {
+        console.error('[universalSearchOfHelpCenter] error:', error);
+        // Optional section: the page degrades silently, never a global toast.
+        errorToastUtils.toastIfErrorDisable(error);
+        throw error; // Re-throw to prevent caching failed results
+      }
+    },
+    {
+      maxAge: timerUtils.getTimeDurationMs({ seconds: 30 }),
+      max: 50,
+      promise: true,
+    },
+  );
+
+  // Called on its own rather than through `universalSearch`: the endpoint is
+  // slow, so the page waits for it with its own budget.
+  @backgroundMethod()
+  async universalSearchOfHelpCenter({
+    input,
+  }: {
+    input: string;
+  }): Promise<IUniversalSearchHelpCenterResult> {
+    let keyword = input.trim().slice(0, HELP_CENTER_SEARCH_KEYWORD_MAX_LENGTH);
+    // A cut through a surrogate pair leaves a lone half that URL encoding
+    // rejects.
+    if (/[\uD800-\uDBFF]$/.test(keyword)) {
+      keyword = keyword.slice(0, -1);
+    }
+    keyword = keyword.trim();
+    if (!keyword) {
+      return { items: [] };
+    }
+    return this.universalSearchOfHelpCenterCached(
+      keyword,
+      appLocale.getLocale(),
+    );
   }
 
   async universalSearchOfDapp({

@@ -4,21 +4,27 @@ import {
   TRADING_VIEW_NATIVE_CHART_HORIZONTAL_PADDING,
   TRADING_VIEW_NATIVE_LEGEND_BACKGROUND_HORIZONTAL_PADDING,
   TRADING_VIEW_NATIVE_LEGEND_BACKGROUND_VERTICAL_PADDING,
+  TRADING_VIEW_NATIVE_LEGEND_BADGE_FONT_SIZE,
+  TRADING_VIEW_NATIVE_LEGEND_BADGE_SCALE,
   TRADING_VIEW_NATIVE_LEGEND_FONT_SIZE,
   TRADING_VIEW_NATIVE_LEGEND_HORIZONTAL_PADDING,
   TRADING_VIEW_NATIVE_LEGEND_ITEM_GAP,
   TRADING_VIEW_NATIVE_LEGEND_LABEL_VALUE_GAP,
 } from '../chartConstants';
 
+import { formatTradingViewNativePercent } from './chartCompare';
 import { formatTradingViewNativePriceTick } from './chartLayout';
 import { getTradingViewNativePrimarySeriesModel } from './chartType';
 
+import type { ITradingViewNativeChartSceneCommand } from './chartScene';
 import type {
   ITradingViewNativeCandleLabels,
   ITradingViewNativeChartType,
+  ITradingViewNativeDataPanelLabels,
 } from '../types';
 
 export interface ITradingViewNativeLegendItem {
+  badge?: 'market' | 'dex';
   customPaintId?: string;
   label: string;
   value: string;
@@ -39,6 +45,7 @@ export interface ITradingViewNativeLegendRect {
 }
 
 export interface ITradingViewNativeLegendTextSegmentLayout extends ITradingViewNativeLegendItem {
+  badgeRect?: ITradingViewNativeLegendRect;
   labelX: number;
   textBaselineY?: number;
   valueX: number;
@@ -53,6 +60,81 @@ export interface ITradingViewNativeChartLegendRowLayout {
 
 export type ITradingViewNativeChartLegendRowLayouts =
   ITradingViewNativeChartLegendRowLayout[];
+
+const BADGE_HEIGHT = 16 * TRADING_VIEW_NATIVE_LEGEND_BADGE_SCALE;
+
+export function getCompareLegendBadges(
+  labels: readonly string[] = [],
+): ITradingViewNativeLegendItem[] {
+  'worklet';
+  return labels.map((label, index) => ({
+    badge: index === 0 ? 'market' : 'dex',
+    label,
+    value: '',
+  }));
+}
+
+function getBadgePadding(item: ITradingViewNativeLegendItem) {
+  'worklet';
+  return (
+    (item.badge === 'dex' ? 6 : 4) * TRADING_VIEW_NATIVE_LEGEND_BADGE_SCALE
+  );
+}
+const BADGE_TEXT_SCALE =
+  TRADING_VIEW_NATIVE_LEGEND_BADGE_FONT_SIZE /
+  TRADING_VIEW_NATIVE_LEGEND_FONT_SIZE;
+
+function getLegendLabelWidth(
+  item: ITradingViewNativeLegendItem,
+  measuredWidth: number,
+) {
+  'worklet';
+
+  return item.badge
+    ? measuredWidth * BADGE_TEXT_SCALE + getBadgePadding(item) * 2
+    : measuredWidth + TRADING_VIEW_NATIVE_LEGEND_LABEL_VALUE_GAP;
+}
+
+function getLegendItemGap(
+  previous: ITradingViewNativeLegendItem | undefined,
+  item: ITradingViewNativeLegendItem,
+) {
+  'worklet';
+
+  if (!previous) return 0;
+  return previous.badge && item.badge
+    ? 6 * TRADING_VIEW_NATIVE_LEGEND_BADGE_SCALE
+    : TRADING_VIEW_NATIVE_LEGEND_ITEM_GAP;
+}
+
+export function appendLegendBadgeCommands(
+  commands: ITradingViewNativeChartSceneCommand[],
+  rect: ITradingViewNativeLegendRect,
+  label: string,
+  badge: ITradingViewNativeLegendItem['badge'],
+  hidden = false,
+) {
+  'worklet';
+
+  const textPaint = badge === 'dex' ? 'legendDexText' : 'legendBadgeText';
+  commands.push(
+    {
+      ...rect,
+      kind: 'roundRect',
+      radius: 4 * TRADING_VIEW_NATIVE_LEGEND_BADGE_SCALE,
+      paint: badge === 'dex' ? 'legendDexBackground' : 'legendBadgeBackground',
+    },
+    {
+      kind: 'text',
+      font: 'legendBadge',
+      paint: hidden ? 'legendTextMuted' : textPaint,
+      text: label,
+      centerInk: true,
+      x: rect.x + rect.width / 2,
+      y: rect.y + rect.height / 2,
+    },
+  );
+}
 
 const VOLUME_UNITS = [
   { divisor: 1_000_000_000_000, suffix: 'T' },
@@ -282,6 +364,124 @@ export function getTradingViewNativeChartLegend(
   };
 }
 
+export interface ITradingViewNativeDataPanelRow {
+  key: keyof ITradingViewNativeDataPanelLabels;
+  label: string;
+  value: string;
+  valueColorRole?: 'trend';
+}
+
+/**
+ * Rows of the panel of the candle under the crosshair. The change and the
+ * amplitude are measured against the legend's reference: the prior bar's
+ * close, or this bar's open when there is no prior bar.
+ */
+export function getTradingViewNativeDataPanelRows({
+  chartType = 'candlestick',
+  labels,
+  point,
+  previousClose,
+  priceDecimalPlaces,
+  showChange = true,
+  showVolume,
+  time,
+  zeroVolumeIsMissing = false,
+}: {
+  chartType?: ITradingViewNativeChartType;
+  labels: ITradingViewNativeDataPanelLabels;
+  point: IMarketTokenKLineDataPoint;
+  previousClose?: number;
+  priceDecimalPlaces?: number;
+  /** Off where the chart settings hide the price change. */
+  showChange?: boolean;
+  showVolume: boolean;
+  time: string;
+  /** A stock feed sends zero for a bar it has no volume for. */
+  zeroVolumeIsMissing?: boolean;
+}): ITradingViewNativeDataPanelRow[] {
+  'worklet';
+
+  const reference = previousClose ?? point.o;
+  const hasReference = Number.isFinite(reference) && reference !== 0;
+  const change = point.c - reference;
+  let changeText = '--';
+  if (hasReference && Number.isFinite(change)) {
+    // The change reads at the precision of the prices it is the difference of.
+    const magnitude = formatPrice(Math.abs(change), priceDecimalPlaces);
+    const sign = change > 0 ? '+' : '-';
+    changeText = Number(magnitude) === 0 ? magnitude : `${sign}${magnitude}`;
+  }
+  const changeRows: ITradingViewNativeDataPanelRow[] = showChange
+    ? [
+        {
+          key: 'change',
+          label: labels.change,
+          value: changeText,
+          valueColorRole: 'trend',
+        },
+        {
+          key: 'changePercent',
+          label: labels.changePercent,
+          value: formatTradingViewNativePercent(
+            hasReference ? (change / reference) * 100 : Number.NaN,
+            { signed: true },
+          ),
+          valueColorRole: 'trend',
+        },
+      ]
+    : [];
+  const volumeRows: ITradingViewNativeDataPanelRow[] = showVolume
+    ? [
+        {
+          key: 'volume',
+          label: labels.volume,
+          // The rule of hasTradingViewNativeReportedVolume, which is no
+          // worklet.
+          value:
+            zeroVolumeIsMissing && !(point.v > 0)
+              ? '--'
+              : formatTradingViewNativeVolume(point.v),
+        },
+      ]
+    : [];
+  const priceRow = (
+    key: 'close' | 'high' | 'low' | 'open' | 'price',
+    price: number,
+  ): ITradingViewNativeDataPanelRow => ({
+    key,
+    label: labels[key],
+    value: formatPrice(price, priceDecimalPlaces),
+  });
+  const timeRow: ITradingViewNativeDataPanelRow = {
+    key: 'time',
+    label: labels.time,
+    value: time,
+  };
+  if (
+    getTradingViewNativePrimarySeriesModel(chartType).priceSource === 'close'
+  ) {
+    return [timeRow, priceRow('price', point.c), ...changeRows, ...volumeRows];
+  }
+  return [
+    timeRow,
+    priceRow('open', point.o),
+    priceRow('high', point.h),
+    priceRow('low', point.l),
+    priceRow('close', point.c),
+    ...changeRows,
+    {
+      key: 'amplitude',
+      label: labels.amplitude,
+      value: formatTradingViewNativePercent(
+        hasReference
+          ? ((point.h - point.l) / Math.abs(reference)) * 100
+          : Number.NaN,
+      ),
+    },
+    ...volumeRows,
+  ];
+}
+
 function getLegendRowLayout({
   items,
   maxX,
@@ -310,20 +510,29 @@ function getLegendRowLayout({
   }
 
   let x = TRADING_VIEW_NATIVE_LEGEND_HORIZONTAL_PADDING;
-  const segments = items.map((item) => {
-    const labelX = x;
-    const valueX =
-      labelX +
-      measureTextWidth(item.label) +
-      TRADING_VIEW_NATIVE_LEGEND_LABEL_VALUE_GAP;
-    x =
-      valueX +
-      measureTextWidth(item.value) +
-      TRADING_VIEW_NATIVE_LEGEND_ITEM_GAP;
-    return { ...item, labelX, valueX };
+  const segments = items.map((item, index) => {
+    x += getLegendItemGap(items[index - 1], item);
+    const labelLeft = x;
+    const labelX = x + (item.badge ? getBadgePadding(item) : 0);
+    const labelWidth = getLegendLabelWidth(item, measureTextWidth(item.label));
+    const valueX = x + labelWidth;
+    x = valueX + measureTextWidth(item.value);
+    return {
+      ...item,
+      labelX,
+      valueX,
+      ...(item.badge && {
+        badgeRect: {
+          x: labelLeft,
+          y: top + (TRADING_VIEW_NATIVE_LEGEND_FONT_SIZE - BADGE_HEIGHT) / 2,
+          width: labelWidth,
+          height: BADGE_HEIGHT,
+        },
+      }),
+    };
   });
   const contentRight = Math.max(
-    x - TRADING_VIEW_NATIVE_LEGEND_ITEM_GAP,
+    x,
     TRADING_VIEW_NATIVE_LEGEND_HORIZONTAL_PADDING,
   );
   const rowHeight =
@@ -354,11 +563,13 @@ function getLegendRowLayout({
 }
 
 export function getTradingViewNativeChartLegendRowLayouts({
+  separateChange = false,
   items,
   maxX,
   measureTextWidth,
   top,
 }: {
+  separateChange?: boolean;
   items: ITradingViewNativeLegendItem[];
   maxX: number;
   measureTextWidth: (text: string) => number;
@@ -385,26 +596,23 @@ export function getTradingViewNativeChartLegendRowLayouts({
   let currentWidth = 0;
   for (const item of items) {
     const itemWidth =
-      measureTextWidth(item.label) +
-      TRADING_VIEW_NATIVE_LEGEND_LABEL_VALUE_GAP +
+      getLegendLabelWidth(item, measureTextWidth(item.label)) +
       measureTextWidth(item.value);
     const nextWidth =
-      currentRow.length === 0
-        ? itemWidth
-        : currentWidth + TRADING_VIEW_NATIVE_LEGEND_ITEM_GAP + itemWidth;
+      currentWidth +
+      getLegendItemGap(currentRow[currentRow.length - 1], item) +
+      itemWidth;
     if (
       currentRow.length > 0 &&
-      TRADING_VIEW_NATIVE_LEGEND_HORIZONTAL_PADDING + nextWidth > clipRight
+      ((separateChange && item.valueColorRole === 'trend') ||
+        TRADING_VIEW_NATIVE_LEGEND_HORIZONTAL_PADDING + nextWidth > clipRight)
     ) {
       rows.push(currentRow);
       currentRow = [];
       currentWidth = 0;
     }
     currentRow.push(item);
-    currentWidth =
-      currentRow.length === 1
-        ? itemWidth
-        : currentWidth + TRADING_VIEW_NATIVE_LEGEND_ITEM_GAP + itemWidth;
+    currentWidth = currentRow.length === 1 ? itemWidth : nextWidth;
   }
   if (currentRow.length > 0) {
     rows.push(currentRow);

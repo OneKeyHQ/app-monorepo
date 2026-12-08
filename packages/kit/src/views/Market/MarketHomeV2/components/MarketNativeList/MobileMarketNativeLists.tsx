@@ -1,32 +1,44 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef } from 'react';
 import type { RefObject } from 'react';
 
-import { NativeList } from '@onekeyfe/react-native-native-list';
 import { useIntl } from 'react-intl';
-import { Dimensions, PixelRatio, ScrollView, StyleSheet } from 'react-native';
+import { Dimensions, ScrollView } from 'react-native';
+import { NativeScroller } from 'react-native-pager-view';
 
 import {
   Haptics,
-  Icon,
-  Image,
   ImpactFeedbackStyle,
-  SizableText,
   Stack,
   Toast,
-  XStack,
-  YStack,
-  useTheme,
 } from '@onekeyhq/components';
-import { LazyPopover } from '@onekeyhq/components/src/actions/LazyPopover';
 import type { IPortalManager } from '@onekeyhq/components/src/hocs/Portal';
 import { mountImperativeOverlay } from '@onekeyhq/components/src/shared/imperativeOverlayMount';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
-import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
+import { NativePerpsMarketList } from '@onekeyhq/kit/src/components/NativePerpsMarketList';
+import {
+  WATCHLIST_MOVE_TO_TOP_ACTION,
+  WATCHLIST_REMOVE_ACTION,
+} from '@onekeyhq/kit/src/components/NativePerpsMarketList/marketNativeListRows';
+import {
+  type ISharedListProps,
+  NATIVE_LIST_STYLE,
+  NativeMarketBadgeInfo,
+  NativeMarketList,
+  useMarketNativeListPresentation,
+  useNativeMarketBadgeInfo,
+} from '@onekeyhq/kit/src/components/NativePerpsMarketList/NativeMarketList';
+import {
+  type IFavoriteMenuTarget,
+  type INativeFavoriteState,
+  isFavoriteMenuEnabled,
+  useNativeFavoriteMenu,
+  useWatchlistContextMenus,
+  withContextMenu,
+} from '@onekeyhq/kit/src/components/NativePerpsMarketList/useNativeFavoriteMenu';
 import {
   useMarketWatchListV2Atom,
   useWatchListV2Actions,
 } from '@onekeyhq/kit/src/states/jotai/contexts/marketV2';
-import { StockIsOpenBadge } from '@onekeyhq/kit/src/views/Market/components/PerpsBadges';
 import { useMarketBasicConfig } from '@onekeyhq/kit/src/views/Market/hooks';
 import { prewarmMarketTokenImages } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailImagePreload';
 import { preloadMarketDetailV2Page } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailPagePreload';
@@ -39,14 +51,17 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
   EEnterWay,
+  EMarketEntryCategory,
   EWatchlistFrom,
 } from '@onekeyhq/shared/src/logger/scopes/dex';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import { getMarketWatchlistKey } from '@onekeyhq/shared/src/utils/marketWatchlistIdentity';
 import { parseDexCoin } from '@onekeyhq/shared/src/utils/perpsUtils';
-import type { IMarketWatchListItemV2 } from '@onekeyhq/shared/types/market';
-import type { IMarketStockInfo } from '@onekeyhq/shared/types/marketV2';
+import type {
+  IMarketAssetListItem,
+  IMarketWatchListItemV2,
+} from '@onekeyhq/shared/types/market';
+import type { IMarketStockPublicItem } from '@onekeyhq/shared/types/marketV2';
 
 import { useWatchListV2Action } from '../../../components/watchListHooksV2';
 import { usePerpsNavigation } from '../../../hooks/usePerpsNavigation';
@@ -71,586 +86,37 @@ import {
 import { useMarketTopCoins } from '../MarketTopCoinsList/hooks/useMarketTopCoins';
 
 import {
-  buildMarketNativeRowPatches,
-  buildMarketNativeSnapshot,
-  buildPerpsMarketRow,
   buildStockMarketRow,
   buildTokenMarketRow,
   buildTopCoinMarketRow,
 } from './marketNativeListRows';
 
-import type {
-  IMarketNativeListPresentation,
-  IResponsiveMarketRow,
-} from './marketNativeListRows';
 import type { IMarketTimeRangeValue } from '../../types';
-import type {
-  IMarketPerpsDataCache,
-  IMarketPerpsToken,
-} from '../MarketPerpsList/hooks/useMarketPerpsTokenList';
+import type { IMarketPerpsDataCache } from '../MarketPerpsList/hooks/useMarketPerpsTokenList';
 import type { IMarketToken } from '../MarketTokenList/MarketTokenData';
 import type { IWatchlistFilterType } from '../MarketTokenList/MarketWatchlistCategorySelector';
 import type { IMarketTopCoinsDataCache } from '../MarketTopCoinsList/hooks/useMarketTopCoins';
 import type {
   ActionAnchorInvalidatedEvent,
-  MarketRow,
   NativeListActionAnchor,
   NativeListRef,
-  NativeListSnapshot,
   RowActionEvent,
 } from '@onekeyfe/react-native-native-list';
-import type { LayoutChangeEvent, ViewInstance } from 'react-native';
 
-const NATIVE_LIST_STYLE = StyleSheet.create({
-  fill: { flex: 1 },
-});
-
-export type IMarketColumnMode = 'compact' | 'two' | 'three';
-
-export function resolveMarketColumnMode(
-  width: number,
-  hasLeadingAction: boolean,
-): IMarketColumnMode {
-  const fixedWidth = 40 + 32 + 14 + (hasLeadingAction ? 41 : 0);
-  if (width >= 1024 && width - fixedWidth - 3 * 8 >= 256 + 3 * 104)
-    return 'three';
-  if (width >= 768 && width - fixedWidth - 2 * 8 >= 256 + 2 * 104) return 'two';
-  return 'compact';
-}
-
-function useMarketNativeListPresentation(): IMarketNativeListPresentation {
-  const intl = useIntl();
-  const theme = useTheme();
-  const themeVariant = useThemeVariant();
-  return useMemo(
-    () => ({
-      androidPixelRatio: platformEnv.isNativeAndroid
-        ? PixelRatio.get()
-        : undefined,
-      theme: {
-        background: theme.bgApp.val,
-        rowBackground: theme.bgApp.val,
-        rowSelectedBackground: theme.bgActive.val,
-        rowPressedBackground: theme.bgActive.val,
-        subduedBackground: theme.bgSubdued.val,
-        strongBackground: theme.bgStrong.val,
-        primaryText: theme.text.val,
-        secondaryText: theme.textSubdued.val,
-        disabledText: theme.textDisabled.val,
-        icon: theme.icon.val,
-        iconSubdued: theme.iconSubdued.val,
-        separator: theme.borderSubdued.val,
-        accent: theme.iconActive.val,
-        positive: theme.textSuccess.val,
-        negative: theme.textCritical.val,
-        criticalBackground: theme.bgCritical.val,
-        inverseBackground: theme.bgInverse.val,
-        inverseText: theme.textInverse.val,
-        info: theme.textInfo.val,
-        caution: theme.textCaution.val,
-      },
-      communityRecognizedAccessibilityLabel: intl.formatMessage({
-        id: ETranslations.dexmarket_communityRecognized,
-      }),
-      leverageAccessibilityLabel: intl.formatMessage({
-        id: ETranslations.perp_leverage,
-      }),
-      providerAccessibilityLabel: intl.formatMessage({
-        id: ETranslations.swap_history_detail_provider,
-      }),
-      positiveBackground: theme.bgSuccessStrong.val,
-      negativeBackground: theme.bgCriticalStrong.val,
-      neutralBackground: theme.neutral9.val,
-      infoBackground: theme.bgInfo.val,
-      infoText: theme.textInfo.val,
-      tokenBackground:
-        themeVariant === 'dark' ? theme.neutral6.val : theme.bgApp.val,
-      tokenBorderColor:
-        themeVariant === 'dark' ? theme.neutral2.val : undefined,
-    }),
-    [intl, theme, themeVariant],
-  );
-}
-
-function useSnapshotGeneration(identity: string) {
-  const identityRef = useRef(identity);
-  const generationRef = useRef(1);
-  if (identityRef.current !== identity) {
-    identityRef.current = identity;
-    generationRef.current += 1;
-  }
-  return generationRef.current;
-}
-
-function usePatchedMarketSnapshot({
-  snapshot,
-  listRef,
-}: {
-  snapshot: NativeListSnapshot;
-  listRef: RefObject<NativeListRef | null>;
-}) {
-  const [nativeSnapshot, setNativeSnapshot] = useState(snapshot);
-  const appliedSnapshotRef = useRef<
-    { base: NativeListSnapshot; latest: NativeListSnapshot } | undefined
-  >(undefined);
-  const previousSnapshot =
-    appliedSnapshotRef.current?.base === nativeSnapshot
-      ? appliedSnapshotRef.current.latest
-      : nativeSnapshot;
-  const rowPatches = useMemo(
-    () => buildMarketNativeRowPatches(previousSnapshot, snapshot),
-    [previousSnapshot, snapshot],
-  );
-  if (rowPatches === undefined && nativeSnapshot !== snapshot) {
-    setNativeSnapshot(snapshot);
-  }
-  useEffect(() => {
-    const list = listRef.current;
-    if (!list) {
-      appliedSnapshotRef.current = undefined;
-      return;
-    }
-    if (rowPatches?.length) {
-      list.applyPatches(rowPatches);
-    }
-    appliedSnapshotRef.current = { base: nativeSnapshot, latest: snapshot };
-  }, [listRef, nativeSnapshot, rowPatches, snapshot]);
-  return nativeSnapshot;
-}
-
-type INativeMarketListProps = {
-  listRef: RefObject<NativeListRef | null>;
-  rows: readonly MarketRow[];
-  loading: boolean;
-  loadingMore?: boolean;
-  loadMoreError?: boolean;
-  errorMessage?: string;
-  canLoadMore?: boolean;
-  showEnd?: boolean;
-  contentPaddingBottom: number;
-  emptyContentHeight?: number;
-  emptyContentTopSpacing?: number;
-  testID?: string;
-  onRowAction: (event: RowActionEvent) => void;
-  onActionAnchorInvalidated?: (event: ActionAnchorInvalidatedEvent) => void;
-  onEndReached?: () => void;
-  changeColumnTitle?: string;
-  onColumnModeChange?: (mode: IMarketColumnMode) => void;
-};
-
-function NativeMarketList({
-  listRef,
-  rows,
-  loading,
-  loadingMore,
-  loadMoreError,
-  errorMessage,
-  canLoadMore,
-  showEnd,
-  contentPaddingBottom,
-  emptyContentHeight,
-  emptyContentTopSpacing,
-  testID,
-  onRowAction,
-  onActionAnchorInvalidated,
-  onEndReached,
-  changeColumnTitle,
-  onColumnModeChange,
-}: INativeMarketListProps) {
-  const intl = useIntl();
-  const presentation = useMarketNativeListPresentation();
-  const [listWidth, setListWidth] = useState(0);
-  const hasLeadingAction = rows.some((row) => Boolean(row.leadingAction));
-  const columnMode = platformEnv.isNative
-    ? resolveMarketColumnMode(listWidth, hasLeadingAction)
-    : 'compact';
-  const responsiveRows = useMemo(
-    () =>
-      rows.map((row) => {
-        const { metrics, volumeSubtitle, ...compactRow } =
-          row as IResponsiveMarketRow;
-        if (columnMode === 'compact' || !metrics) return compactRow;
-        if (columnMode === 'three' && volumeSubtitle) {
-          const {
-            subtitle: _subtitle,
-            subtitleSegments: _subtitleSegments,
-            ...identityRow
-          } = compactRow;
-          return { ...identityRow, metrics };
-        }
-        return {
-          ...compactRow,
-          metrics: metrics.slice(0, columnMode === 'two' ? 2 : 3),
-        };
-      }),
-    [columnMode, rows],
-  );
-  const onListLayout = useCallback(
-    (event: LayoutChangeEvent) => {
-      const width = event.nativeEvent.layout.width;
-      setListWidth(width);
-      onColumnModeChange?.(resolveMarketColumnMode(width, hasLeadingAction));
-    },
-    [hasLeadingAction, onColumnModeChange],
-  );
-  const structuralIdentity = `${rows.map((row) => row.key).join('|')}:${
-    loading && rows.length === 0
-  }:${Boolean(errorMessage && rows.length === 0)}:${Boolean(
-    loadingMore,
-  )}:${Boolean(loadMoreError)}:${Boolean(canLoadMore)}:${Boolean(showEnd)}:${
-    rows.length === 0 ? (emptyContentHeight ?? 0) : 0
-  }`;
-  const generation = useSnapshotGeneration(structuralIdentity);
-  const snapshot = useMemo(
-    () =>
-      buildMarketNativeSnapshot({
-        rows: responsiveRows,
-        generation,
-        presentation,
-        loading,
-        loadingMore,
-        loadMoreError,
-        errorMessage,
-        noDataMessage: intl.formatMessage({
-          id: ETranslations.global_no_data,
-        }),
-        retryMessage: intl.formatMessage({ id: ETranslations.global_retry }),
-        canLoadMore,
-        showEnd,
-        contentPaddingBottom,
-        emptyContentHeight,
-        emptyContentTopSpacing,
-      }),
-    [
-      canLoadMore,
-      contentPaddingBottom,
-      emptyContentHeight,
-      emptyContentTopSpacing,
-      errorMessage,
-      generation,
-      intl,
-      loadMoreError,
-      loading,
-      loadingMore,
-      presentation,
-      responsiveRows,
-      showEnd,
-    ],
-  );
-  const nativeSnapshot = usePatchedMarketSnapshot({ snapshot, listRef });
-  const listHeader =
-    columnMode !== 'compact' ? (
-      <XStack px={20} py="$2">
-        <Stack width={hasLeadingAction ? 87 : 46} />
-        <XStack flex={1} gap="$2">
-          <SizableText flex={2} size="$bodySmMedium" color="$textSubdued">
-            {columnMode === 'three'
-              ? intl.formatMessage({ id: ETranslations.global_name })
-              : `${intl.formatMessage({
-                  id: ETranslations.global_name,
-                })} / ${intl.formatMessage({
-                  id: ETranslations.market_stock_volume__title,
-                })}`}
-          </SizableText>
-          <SizableText
-            flex={1}
-            textAlign="right"
-            size="$bodySmMedium"
-            color="$textSubdued"
-          >
-            {intl.formatMessage({ id: ETranslations.global_price })}
-          </SizableText>
-          <SizableText
-            flex={1}
-            textAlign="right"
-            size="$bodySmMedium"
-            color="$textSubdued"
-          >
-            {changeColumnTitle ??
-              intl.formatMessage({
-                id: ETranslations.dexmarket_banner_token_24hchange,
-              })}
-          </SizableText>
-          {columnMode === 'three' ? (
-            <SizableText
-              flex={1}
-              textAlign="right"
-              size="$bodySmMedium"
-              color="$textSubdued"
-            >
-              {intl.formatMessage({
-                id: ETranslations.market_stock_volume__title,
-              })}
-            </SizableText>
-          ) : null}
-        </XStack>
-      </XStack>
-    ) : undefined;
-  return (
-    <NativeList
-      ref={listRef}
-      style={NATIVE_LIST_STYLE.fill}
-      snapshot={nativeSnapshot}
-      listHeader={listHeader}
-      testID={testID}
-      onLayout={onListLayout}
-      onRowAction={onRowAction}
-      onActionAnchorInvalidated={onActionAnchorInvalidated}
-      onEndReached={onEndReached}
-    />
-  );
-}
-
-type IMarketBadgeInfo =
-  | {
-      kind: 'token-tags';
-      communityRecognized?: boolean;
-      stock?: IMarketStockInfo;
-      anchor: NativeListActionAnchor;
-      left: number;
-      top: number;
-    }
-  | {
-      kind: 'perps-dex';
-      dexLabel: string;
-      anchor: NativeListActionAnchor;
-      left: number;
-      top: number;
-    };
-
-function getPerpsDexDescriptionId(dexLabel: string) {
-  if (dexLabel === 'xyz') return ETranslations.perp_xyz_market__desc;
-  if (dexLabel === 'para') return ETranslations.perp_para_market__desc;
-  return ETranslations.perp_io_market__desc;
-}
-
-function getStockLabelId(stock: IMarketStockInfo | undefined) {
-  if (stock?.source === 'ondo') {
-    return ETranslations.dexmarket_tokenized_ondo;
-  }
-  if (stock?.source === 'xstock') {
-    return ETranslations.dexmarket_tokenized_xstock;
-  }
-  return undefined;
-}
-
-function NativeMarketBadgeInfo({
-  info,
-  onClose,
-}: {
-  info: IMarketBadgeInfo | undefined;
-  onClose: () => void;
-}) {
-  const intl = useIntl();
-  if (!info) return null;
-
-  const anchorElement = (
-    <Stack
-      width={info.anchor.windowRect.width}
-      height={info.anchor.windowRect.height}
-      pointerEvents="none"
-    />
-  );
-
-  let popover;
-  if (info.kind === 'perps-dex') {
-    const descriptionId = getPerpsDexDescriptionId(info.dexLabel);
-    popover = (
-      <LazyPopover
-        open
-        onOpenChange={(open) => {
-          if (!open) onClose();
-        }}
-        title={info.dexLabel}
-        placement="top"
-        renderTrigger={anchorElement}
-        renderContent={
-          <YStack px="$5" pb="$4" maxWidth={360}>
-            <SizableText size="$bodyLg">
-              {intl.formatMessage({ id: descriptionId })}
-            </SizableText>
-          </YStack>
-        }
-      />
-    );
-  } else {
-    const { communityRecognized, stock } = info;
-    const stockLabelId = getStockLabelId(stock);
-    popover = (
-      <LazyPopover
-        open
-        onOpenChange={(open) => {
-          if (!open) onClose();
-        }}
-        title={intl.formatMessage({ id: ETranslations.send_tag })}
-        placement="bottom"
-        renderTrigger={anchorElement}
-        renderContent={
-          <YStack px="$5" pb="$5" pt="$1" gap="$4">
-            {communityRecognized ? (
-              <XStack alignItems="center" gap="$3">
-                <Icon
-                  name="BadgeRecognizedSolid"
-                  size="$6"
-                  color="$iconSuccess"
-                />
-                <SizableText size="$bodyLgMedium" flex={1} flexWrap="wrap">
-                  {intl.formatMessage({
-                    id: ETranslations.dexmarket_communityRecognized,
-                  })}
-                </SizableText>
-              </XStack>
-            ) : null}
-            {stock?.sourceLogoUri ? (
-              <XStack alignItems="center" gap="$3">
-                <Stack
-                  width="$6"
-                  height="$6"
-                  alignItems="center"
-                  justifyContent="center"
-                >
-                  <Image
-                    width={20}
-                    height={20}
-                    borderRadius="$full"
-                    source={{ uri: stock.sourceLogoUri }}
-                  />
-                </Stack>
-                <SizableText size="$bodyLgMedium" flex={1} flexWrap="wrap">
-                  {stockLabelId
-                    ? intl.formatMessage({ id: stockLabelId })
-                    : stock.title}
-                </SizableText>
-              </XStack>
-            ) : null}
-            {stock ? (
-              <YStack gap="$2">
-                <XStack>
-                  <StockIsOpenBadge stock={stock} />
-                </XStack>
-                {stock.description ? (
-                  <SizableText size="$bodyMd" color="$textSubdued">
-                    {stock.description}
-                  </SizableText>
-                ) : null}
-              </YStack>
-            ) : null}
-          </YStack>
-        }
-      />
-    );
-  }
-
-  return (
-    <Stack
-      position="absolute"
-      left={info.left}
-      top={info.top}
-      width={info.anchor.windowRect.width}
-      height={info.anchor.windowRect.height}
-      pointerEvents="box-none"
-    >
-      {popover}
-    </Stack>
-  );
-}
-
-function useNativeMarketBadgeInfo(listRef: RefObject<NativeListRef | null>) {
-  const containerRef = useRef<ViewInstance>(null);
-  const [info, setInfo] = useState<IMarketBadgeInfo>();
-
-  const close = useCallback(() => {
-    setInfo((current) => {
-      if (current?.anchor) {
-        listRef.current?.setActionAnchorState({
-          token: current.anchor.token,
-          open: false,
-          restoreFocus: true,
-        });
-      }
-      return undefined;
-    });
-  }, [listRef]);
-
-  const openTokenTags = useCallback(
-    (item: IMarketToken, anchor?: NativeListActionAnchor) => {
-      if (!anchor) return;
-      listRef.current?.setActionAnchorState({
-        token: anchor.token,
-        open: true,
-      });
-      containerRef.current?.measureInWindow((x, y) => {
-        setInfo({
-          kind: 'token-tags',
-          communityRecognized: item.communityRecognized,
-          stock: item.stock,
-          anchor,
-          left: anchor.windowRect.x - x,
-          top: anchor.windowRect.y - y,
-        });
-      });
-    },
-    [listRef],
-  );
-
-  const openPerpsDex = useCallback(
-    (dexLabel: string | undefined, anchor?: NativeListActionAnchor) => {
-      const normalizedDexLabel = dexLabel?.toLowerCase();
-      if (
-        normalizedDexLabel !== 'xyz' &&
-        normalizedDexLabel !== 'para' &&
-        normalizedDexLabel !== 'io'
-      ) {
-        return;
-      }
-      if (!anchor) return;
-      listRef.current?.setActionAnchorState({
-        token: anchor.token,
-        open: true,
-      });
-      containerRef.current?.measureInWindow((x, y) => {
-        setInfo({
-          kind: 'perps-dex',
-          dexLabel: normalizedDexLabel,
-          anchor,
-          left: anchor.windowRect.x - x,
-          top: anchor.windowRect.y - y,
-        });
-      });
-    },
-    [listRef],
-  );
-
-  const onActionAnchorInvalidated = useCallback(
-    (event: ActionAnchorInvalidatedEvent) => {
-      if (event.token === info?.anchor?.token) close();
-    },
-    [close, info?.anchor?.token],
-  );
-
-  return {
-    containerRef,
-    info,
-    close,
-    openTokenTags,
-    openPerpsDex,
-    onActionAnchorInvalidated,
-  };
-}
+export {
+  resolveMarketColumnMode,
+  type IMarketColumnMode,
+} from '@onekeyhq/kit/src/components/NativePerpsMarketList/NativeMarketList';
 
 function prewarmTokenDetail(item: IMarketToken) {
   void preloadMarketDetailV2Page({
-    includeBodyModules: true,
+    includeBodyModules: !platformEnv.isNative || platformEnv.isNativeIOSPad,
     includeHeavyModules: true,
     isStockRoute: Boolean(resolveMarketStockId(item)),
     layout: 'mobile',
   });
   prewarmMarketTokenImages(item);
 }
-
-type IFavoriteMenuTarget = Omit<IMarketWatchListItemV2, 'sortIndex'> & {
-  symbol: string;
-};
 
 function tokenToFavoriteMenuTarget(item: IMarketToken): IFavoriteMenuTarget {
   if (item.perpsCoin) {
@@ -673,60 +139,46 @@ function tokenToFavoriteMenuTarget(item: IMarketToken): IFavoriteMenuTarget {
   };
 }
 
-function getFavoriteMenuAnchorPoint(anchor?: NativeListActionAnchor) {
-  if (!anchor) return undefined;
+function stockToFavoriteMenuTarget(
+  item: IMarketStockPublicItem,
+): IFavoriteMenuTarget {
   return {
-    x: Dimensions.get('window').width * 0.48,
-    y:
-      (anchor.windowPoint?.y ??
-        anchor.windowRect.y + anchor.windowRect.height / 2) - 4,
+    chainId: '',
+    contractAddress: '',
+    stockId: item.stockId,
+    symbol: item.symbol,
   };
 }
 
-/**
- * Long-press menu for the non-Favorites lists: a single star that adds the
- * row to Favorites (hollow) or removes it when it is already there (solid).
- */
-// Favorites are hidden in travel mode (no stars, no Favorites tab), so the
-// long-press shortcut to them is too.
-function isFavoriteMenuEnabled() {
-  return (
-    travelModeManager.getRuntimeEnvironmentSync().profile.kind !== 'travel-mode'
-  );
+function topCoinToFavoriteMenuTarget(
+  item: IMarketAssetListItem,
+): IFavoriteMenuTarget {
+  return {
+    chainId: '',
+    contractAddress: '',
+    assetId: item.assetId,
+    symbol: item.symbol.toUpperCase(),
+  };
 }
 
-function useNativeFavoriteMenu(listRef: RefObject<NativeListRef | null>) {
+function useMarketFavoriteState(): INativeFavoriteState {
   const intl = useIntl();
   const watchListActions = useWatchListV2Action();
   // The perps wrappers report failures on their own and return nothing, so
   // perps go through the atom actions to know whether to confirm.
   const rawWatchListActions = useWatchListV2Actions();
   const [{ data: watchListData, isMounted }] = useMarketWatchListV2Atom();
-  const portalRef = useRef<IPortalManager | null>(null);
-  const menuAnchorRef = useRef<NativeListActionAnchor | undefined>(undefined);
-  const stateRef = useRef({ watchListActions, watchListData, isMounted });
-  stateRef.current = { watchListActions, watchListData, isMounted };
-
-  const close = useCallback(
-    (restoreFocus = true) => {
-      const anchor = menuAnchorRef.current;
-      if (anchor) {
-        listRef.current?.setActionAnchorState({
-          token: anchor.token,
-          open: false,
-          restoreFocus,
-        });
-      }
-      menuAnchorRef.current = undefined;
-      portalRef.current?.destroy();
-      portalRef.current = null;
-    },
-    [listRef],
+  const watchlistKeys = useMemo(
+    () => new Set(watchListData.map(getMarketWatchlistKey)),
+    [watchListData],
   );
-
+  const isFavorite = useCallback(
+    (target: IFavoriteMenuTarget) =>
+      watchlistKeys.has(getMarketWatchlistKey(target)),
+    [watchlistKeys],
+  );
   const toggleFavorite = useCallback(
     async (target: IFavoriteMenuTarget, isInWatchlist: boolean) => {
-      const { watchListActions: actions } = stateRef.current;
       const { symbol, ...item } = target;
       if (item.perpsCoin) {
         try {
@@ -748,7 +200,7 @@ function useNativeFavoriteMenu(listRef: RefObject<NativeListRef | null>) {
           return;
         }
       } else if (isInWatchlist) {
-        const removed = await actions.removeFromWatchListV2(
+        const removed = await watchListActions.removeFromWatchListV2(
           item.chainId,
           item.contractAddress,
           { assetId: item.assetId, stockId: item.stockId },
@@ -761,7 +213,7 @@ function useNativeFavoriteMenu(listRef: RefObject<NativeListRef | null>) {
           removeFrom: EWatchlistFrom.Homepage,
         });
       } else {
-        const added = await actions.addIntoWatchListV2([item]);
+        const added = await watchListActions.addIntoWatchListV2([item]);
         if (!added) return;
         defaultLogger.dex.watchlist.dexAddToWatchlist({
           network: item.chainId,
@@ -778,67 +230,15 @@ function useNativeFavoriteMenu(listRef: RefObject<NativeListRef | null>) {
         }),
       });
     },
-    [intl, rawWatchListActions],
+    [intl, rawWatchListActions, watchListActions],
   );
-
-  const show = useCallback(
-    (target: IFavoriteMenuTarget, anchor?: NativeListActionAnchor) => {
-      close(false);
-      if (!isFavoriteMenuEnabled() || !stateRef.current.isMounted) return;
-      const targetKey = getMarketWatchlistKey(target);
-      const isInWatchlist = stateRef.current.watchListData.some(
-        (item) => getMarketWatchlistKey(item) === targetKey,
-      );
-      menuAnchorRef.current = anchor;
-      if (anchor) {
-        listRef.current?.setActionAnchorState({
-          token: anchor.token,
-          open: true,
-        });
-      }
-      Haptics.impact(ImpactFeedbackStyle.Medium);
-      portalRef.current = mountImperativeOverlay({
-        target: 'global',
-        node: (
-          <InlineActionBar
-            isInWatchlist={isInWatchlist}
-            anchor={getFavoriteMenuAnchorPoint(anchor)}
-            onToggleWatchlist={() => {
-              close();
-              // Travel mode can switch on while the bar is open.
-              if (!isFavoriteMenuEnabled()) return;
-              void toggleFavorite(target, isInWatchlist);
-            }}
-            onDismiss={() => close()}
-          />
-        ),
-      });
-    },
-    [close, listRef, toggleFavorite],
-  );
-
-  const onActionAnchorInvalidated = useCallback(
-    (event: ActionAnchorInvalidatedEvent) => {
-      if (event.token === menuAnchorRef.current?.token) close(false);
-    },
-    [close],
-  );
-
-  useEffect(() => () => close(false), [close]);
-
-  return { show, onActionAnchorInvalidated };
+  return { isMounted, isFavorite, toggleFavorite };
 }
 
-type ISharedListProps = {
-  listContainerProps: {
-    emptyContentPaddingTop?: number;
-    emptyContentHeight?: number;
-    emptyScrollContentMinHeight?: number;
-    paddingBottom: number;
-  };
-  shouldSuppressItemPress?: () => boolean;
-  onColumnModeChange?: (mode: IMarketColumnMode) => void;
-};
+function useMarketFavoriteMenu(listRef: RefObject<NativeListRef | null>) {
+  const state = useMarketFavoriteState();
+  return useNativeFavoriteMenu(listRef, state);
+}
 
 export type IMobileMarketNativeTokenListProps = ISharedListProps & {
   networkId: string;
@@ -884,24 +284,28 @@ function MobileMarketNativeTokenListImpl({
     }
   }, [isStockData, onStockDataChange, selectedCategory]);
   const isFavoriteMenuOn = isFavoriteMenuEnabled();
+  const favoriteMenu = useMarketFavoriteMenu(listRef);
+  const { getContextMenu } = favoriteMenu;
   const rows = useMemo(
     () =>
       result.data.map((item) =>
-        buildTokenMarketRow({
-          item,
-          presentation,
-          favoriteMenu: isFavoriteMenuOn,
-          responsive: true,
-        }),
+        withContextMenu(
+          buildTokenMarketRow({
+            item,
+            presentation,
+            favoriteMenu: isFavoriteMenuOn,
+            responsive: true,
+          }),
+          getContextMenu(tokenToFavoriteMenuTarget(item)),
+        ),
       ),
-    [isFavoriteMenuOn, presentation, result.data],
+    [getContextMenu, isFavoriteMenuOn, presentation, result.data],
   );
   const itemsByKey = useMemo(
     () => new Map(result.data.map((item) => [marketTokenKey(item), item])),
     [result.data],
   );
   const badgeInfo = useNativeMarketBadgeInfo(listRef);
-  const favoriteMenu = useNativeFavoriteMenu(listRef);
   const handleRowAction = useCallback(
     (event: RowActionEvent) => {
       if (event.actionKey === 'retry') {
@@ -914,12 +318,13 @@ function MobileMarketNativeTokenListImpl({
       }
       const item = event.rowKey ? itemsByKey.get(event.rowKey) : undefined;
       if (!item) return;
+      if (favoriteMenu.handleAction(event, tokenToFavoriteMenuTarget(item))) {
+        return;
+      }
       if (event.actionKey === 'prewarm-detail') {
         prewarmTokenDetail(item);
       } else if (event.actionKey === 'token-tags') {
         badgeInfo.openTokenTags(item, event.anchor);
-      } else if (event.actionKey === 'favorite-menu') {
-        favoriteMenu.show(tokenToFavoriteMenuTarget(item), event.anchor);
       } else if (
         event.actionKey === 'open-detail' &&
         !shouldSuppressItemPress?.()
@@ -1009,7 +414,10 @@ function MobileMarketNativeWatchlistImpl({
   const intl = useIntl();
   const listRef = useRef<NativeListRef>(null);
   const presentation = useMarketNativeListPresentation();
-  const toMarketDetailPage = useToDetailPage({ from: EEnterWay.MarketList });
+  const toMarketDetailPage = useToDetailPage({
+    from: EEnterWay.MarketList,
+    entryCategory: EMarketEntryCategory.Watchlist,
+  });
   const { navigateToPerps } = usePerpsNavigation();
   const [watchlistState] = useMarketWatchListV2Atom();
   const { recommendedTokens } = useMarketBasicConfig();
@@ -1045,17 +453,22 @@ function MobileMarketNativeWatchlistImpl({
   });
   const filteredGroups = useWatchlistFilteredGroups(result.data);
   const filteredData = filteredGroups[selectedFilter];
+  const contextMenus = useWatchlistContextMenus();
   const rows = useMemo(
     () =>
-      filteredData.map((item) =>
-        buildTokenMarketRow({
-          item,
-          presentation,
-          watchlist: true,
-          responsive: true,
-        }),
+      filteredData.map((item, index) =>
+        withContextMenu(
+          buildTokenMarketRow({
+            item,
+            presentation,
+            watchlist: true,
+            responsive: true,
+          }),
+          // A row that is already first has no Move to top entry.
+          index === 0 ? contextMenus?.remove : contextMenus?.moveToTopOrRemove,
+        ),
       ),
-    [filteredData, presentation],
+    [contextMenus, filteredData, presentation],
   );
   const itemsByKey = useMemo(
     () => new Map(filteredData.map((item) => [marketTokenKey(item), item])),
@@ -1074,6 +487,46 @@ function MobileMarketNativeWatchlistImpl({
       stockId: token.stockId,
     }),
     [],
+  );
+
+  const moveToTop = useCallback(
+    async (item: IMarketToken) => {
+      try {
+        await actions.current.moveToTopV2(tokenToWatchListItem(item));
+        Toast.success({
+          title: intl.formatMessage({
+            id: ETranslations.market_move_to_top,
+          }),
+        });
+      } catch {
+        // Errors are handled by the watchlist service.
+      }
+    },
+    [actions, intl, tokenToWatchListItem],
+  );
+
+  const removeFromWatchlist = useCallback(
+    async (item: IMarketToken) => {
+      try {
+        if (item.perpsCoin) {
+          await actions.current.removePerpsFromWatchListV2(item.perpsCoin);
+        } else {
+          await actions.current.removeFromWatchListV2(
+            item.networkId,
+            item.address,
+            { assetId: item.assetId, stockId: item.stockId },
+          );
+        }
+        Toast.success({
+          title: intl.formatMessage({
+            id: ETranslations.market_remove_from_watchlist,
+          }),
+        });
+      } catch {
+        // Errors are handled by the watchlist service.
+      }
+    },
+    [actions, intl],
   );
 
   const closeMenu = useCallback((restoreFocus = true) => {
@@ -1118,46 +571,18 @@ function MobileMarketNativeWatchlistImpl({
             }
             onMoveToTop={async () => {
               closeMenu();
-              try {
-                await actions.current.moveToTopV2(tokenToWatchListItem(item));
-                Toast.success({
-                  title: intl.formatMessage({
-                    id: ETranslations.market_move_to_top,
-                  }),
-                });
-              } catch {
-                // Errors are handled by the watchlist service.
-              }
+              await moveToTop(item);
             }}
             onToggleWatchlist={async () => {
               closeMenu();
-              try {
-                if (item.perpsCoin) {
-                  await actions.current.removePerpsFromWatchListV2(
-                    item.perpsCoin,
-                  );
-                } else {
-                  await actions.current.removeFromWatchListV2(
-                    item.networkId,
-                    item.address,
-                    { assetId: item.assetId, stockId: item.stockId },
-                  );
-                }
-                Toast.success({
-                  title: intl.formatMessage({
-                    id: ETranslations.market_remove_from_watchlist,
-                  }),
-                });
-              } catch {
-                // Errors are handled by the watchlist service.
-              }
+              await removeFromWatchlist(item);
             }}
             onDismiss={() => closeMenu()}
           />
         ),
       });
     },
-    [actions, closeMenu, intl, tokenToWatchListItem],
+    [closeMenu, moveToTop, removeFromWatchlist],
   );
 
   useEffect(() => () => closeMenu(false), [closeMenu]);
@@ -1181,6 +606,10 @@ function MobileMarketNativeWatchlistImpl({
         );
       } else if (event.actionKey === 'watchlist-menu') {
         showContextMenu(item, filteredData.indexOf(item), event.anchor);
+      } else if (event.actionKey === WATCHLIST_MOVE_TO_TOP_ACTION) {
+        void moveToTop(item);
+      } else if (event.actionKey === WATCHLIST_REMOVE_ACTION) {
+        void removeFromWatchlist(item);
       } else if (
         event.actionKey === 'open-detail' &&
         !shouldSuppressItemPress?.()
@@ -1202,7 +631,9 @@ function MobileMarketNativeWatchlistImpl({
       badgeInfo,
       filteredData,
       itemsByKey,
+      moveToTop,
       navigateToPerps,
+      removeFromWatchlist,
       result,
       shouldSuppressItemPress,
       showContextMenu,
@@ -1222,7 +653,31 @@ function MobileMarketNativeWatchlistImpl({
   if (!watchlistState.isMounted) {
     return <ScrollView style={NATIVE_LIST_STYLE.fill} />;
   }
-  if (!showSkeleton && (watchlist.length === 0 || result.data.length === 0)) {
+  if (watchlist.length === 0 || (!showSkeleton && result.data.length === 0)) {
+    const paddingTop = listContainerProps.emptyContentPaddingTop ?? 16;
+    const recommendations = (
+      <Stack alignItems="center">
+        <MarketRecommendList
+          maxSize={8}
+          recommendedTokens={recommendedTokens}
+        />
+      </Stack>
+    );
+    if (platformEnv.isNativeAndroid) {
+      return (
+        <NativeScroller
+          style={NATIVE_LIST_STYLE.fill}
+          testID="market-favorites-empty-scroll"
+          contentContainerStyle={{
+            paddingTop,
+            paddingBottom: listContainerProps.paddingBottom,
+            minHeight: listContainerProps.emptyScrollContentMinHeight,
+          }}
+        >
+          {recommendations}
+        </NativeScroller>
+      );
+    }
     return (
       <ScrollView
         style={NATIVE_LIST_STYLE.fill}
@@ -1232,16 +687,11 @@ function MobileMarketNativeWatchlistImpl({
         contentContainerStyle={{
           // Keep blank-area touches inside the iOS scroll view's content.
           flexGrow: platformEnv.isNativeIOS ? 1 : undefined,
-          paddingTop: listContainerProps.emptyContentPaddingTop ?? 16,
+          paddingTop,
           minHeight: listContainerProps.emptyScrollContentMinHeight,
         }}
       >
-        <Stack alignItems="center">
-          <MarketRecommendList
-            maxSize={8}
-            recommendedTokens={recommendedTokens}
-          />
-        </Stack>
+        {recommendations}
       </ScrollView>
     );
   }
@@ -1289,28 +739,33 @@ function MobileMarketNativeStockListImpl({
   const presentation = useMarketNativeListPresentation();
   const toMarketStockDetailPage = useToMarketStockDetailPage({
     from: EEnterWay.MarketList,
+    entryCategory: EMarketEntryCategory.Stocks,
   });
   const result = useMarketStockList({
     category: selectedCategoryId === 'all' ? undefined : selectedCategoryId,
   });
   const isFavoriteMenuOn = isFavoriteMenuEnabled();
+  const favoriteMenu = useMarketFavoriteMenu(listRef);
+  const { getContextMenu } = favoriteMenu;
   const rows = useMemo(
     () =>
       result.items.map((item) =>
-        buildStockMarketRow({
-          item,
-          presentation,
-          favoriteMenu: isFavoriteMenuOn,
-          responsive: true,
-        }),
+        withContextMenu(
+          buildStockMarketRow({
+            item,
+            presentation,
+            favoriteMenu: isFavoriteMenuOn,
+            responsive: true,
+          }),
+          getContextMenu(stockToFavoriteMenuTarget(item)),
+        ),
       ),
-    [isFavoriteMenuOn, presentation, result.items],
+    [getContextMenu, isFavoriteMenuOn, presentation, result.items],
   );
   const itemsByKey = useMemo(
     () => new Map(result.items.map((item) => [item.stockId, item])),
     [result.items],
   );
-  const favoriteMenu = useNativeFavoriteMenu(listRef);
   const handleRowAction = useCallback(
     (event: RowActionEvent) => {
       if (event.actionKey === 'retry') {
@@ -1323,23 +778,17 @@ function MobileMarketNativeStockListImpl({
       }
       const item = event.rowKey ? itemsByKey.get(event.rowKey) : undefined;
       if (!item) return;
+      if (favoriteMenu.handleAction(event, stockToFavoriteMenuTarget(item))) {
+        return;
+      }
       if (event.actionKey === 'prewarm-stock-detail') {
         void preloadMarketDetailV2Page({
-          includeBodyModules: true,
+          includeBodyModules:
+            !platformEnv.isNative || platformEnv.isNativeIOSPad,
           includeHeavyModules: true,
           isStockRoute: true,
           layout: 'mobile',
         });
-      } else if (event.actionKey === 'favorite-menu') {
-        favoriteMenu.show(
-          {
-            chainId: '',
-            contractAddress: '',
-            stockId: item.stockId,
-            symbol: item.symbol,
-          },
-          event.anchor,
-        );
       } else if (
         event.actionKey === 'open-detail' &&
         !shouldSuppressItemPress?.()
@@ -1416,23 +865,27 @@ function MobileMarketNativeTopCoinsListImpl({
   const { data, handleItemPress, isLoading, isError, refresh } =
     useMarketTopCoins({ categoryId: selectedCategoryId, dataCacheRef });
   const isFavoriteMenuOn = isFavoriteMenuEnabled();
+  const favoriteMenu = useMarketFavoriteMenu(listRef);
+  const { getContextMenu } = favoriteMenu;
   const rows = useMemo(
     () =>
       data.map((item) =>
-        buildTopCoinMarketRow({
-          item,
-          presentation,
-          favoriteMenu: isFavoriteMenuOn,
-          responsive: true,
-        }),
+        withContextMenu(
+          buildTopCoinMarketRow({
+            item,
+            presentation,
+            favoriteMenu: isFavoriteMenuOn,
+            responsive: true,
+          }),
+          getContextMenu(topCoinToFavoriteMenuTarget(item)),
+        ),
       ),
-    [isFavoriteMenuOn, data, presentation],
+    [data, getContextMenu, isFavoriteMenuOn, presentation],
   );
   const itemsByKey = useMemo(
     () => new Map(data.map((item) => [item.assetId, item])),
     [data],
   );
-  const favoriteMenu = useNativeFavoriteMenu(listRef);
   const handleRowAction = useCallback(
     (event: RowActionEvent) => {
       if (event.actionKey === 'retry') {
@@ -1441,20 +894,10 @@ function MobileMarketNativeTopCoinsListImpl({
       }
       const item = event.rowKey ? itemsByKey.get(event.rowKey) : undefined;
       if (!item) return;
-      if (event.actionKey === 'favorite-menu') {
-        favoriteMenu.show(
-          {
-            chainId: '',
-            contractAddress: '',
-            assetId: item.assetId,
-            symbol: item.symbol.toUpperCase(),
-          },
-          event.anchor,
-        );
-      } else if (
-        event.actionKey === 'open-detail' &&
-        !shouldSuppressItemPress?.()
-      ) {
+      if (favoriteMenu.handleAction(event, topCoinToFavoriteMenuTarget(item))) {
+        return;
+      }
+      if (event.actionKey === 'open-detail' && !shouldSuppressItemPress?.()) {
         void handleItemPress(item);
       }
     },
@@ -1502,99 +945,24 @@ function MobileMarketNativePerpsListImpl({
   onColumnModeChange,
   shouldSuppressItemPress,
 }: IMobileMarketNativePerpsListProps) {
-  const intl = useIntl();
-  const listRef = useRef<NativeListRef>(null);
-  const presentation = useMarketNativeListPresentation();
   const { navigateToPerps } = usePerpsNavigation();
+  const favorites = useMarketFavoriteState();
   const { tokens, isLoading, isError, refresh } = useMarketPerpsTokenList({
     dataCacheRef,
     selectedCategoryId,
   });
-  const isFavoriteMenuOn = isFavoriteMenuEnabled();
-  const rows = useMemo(
-    () =>
-      tokens.map((item) =>
-        buildPerpsMarketRow({
-          item,
-          presentation,
-          favoriteMenu: isFavoriteMenuOn,
-          responsive: true,
-        }),
-      ),
-    [isFavoriteMenuOn, presentation, tokens],
-  );
-  const itemsByKey = useMemo(
-    () =>
-      new Map<string, IMarketPerpsToken>(
-        tokens.map((item) => [item.name, item]),
-      ),
-    [tokens],
-  );
-  const badgeInfo = useNativeMarketBadgeInfo(listRef);
-  const favoriteMenu = useNativeFavoriteMenu(listRef);
-  const handleRowAction = useCallback(
-    (event: RowActionEvent) => {
-      if (event.actionKey === 'retry') {
-        void refresh();
-        return;
-      }
-      const item = event.rowKey ? itemsByKey.get(event.rowKey) : undefined;
-      if (!item) return;
-      if (event.actionKey === 'perps-dex-info') {
-        badgeInfo.openPerpsDex(item.dexLabel, event.anchor);
-      } else if (event.actionKey === 'favorite-menu') {
-        favoriteMenu.show(
-          {
-            chainId: '',
-            contractAddress: '',
-            perpsCoin: item.name,
-            symbol: item.displayName,
-          },
-          event.anchor,
-        );
-      } else if (
-        event.actionKey === 'open-detail' &&
-        !shouldSuppressItemPress?.()
-      ) {
-        navigateToPerps(item.name);
-      }
-    },
-    [
-      badgeInfo,
-      favoriteMenu,
-      itemsByKey,
-      navigateToPerps,
-      refresh,
-      shouldSuppressItemPress,
-    ],
-  );
-  const onPerpsListAnchorInvalidated = useCallback(
-    (event: ActionAnchorInvalidatedEvent) => {
-      favoriteMenu.onActionAnchorInvalidated(event);
-      badgeInfo.onActionAnchorInvalidated(event);
-    },
-    [badgeInfo, favoriteMenu],
-  );
   return (
-    <Stack ref={badgeInfo.containerRef} flex={1}>
-      <NativeMarketList
-        listRef={listRef}
-        onColumnModeChange={onColumnModeChange}
-        rows={rows}
-        loading={Boolean(isLoading) && tokens.length === 0}
-        errorMessage={
-          isError
-            ? intl.formatMessage({ id: ETranslations.global_an_error_occurred })
-            : undefined
-        }
-        contentPaddingBottom={listContainerProps.paddingBottom}
-        emptyContentHeight={listContainerProps.emptyContentHeight}
-        testID={MarketTestIDs.perpsList}
-        onRowAction={handleRowAction}
-        onActionAnchorInvalidated={onPerpsListAnchorInvalidated}
-      />
-      <NativeMarketBadgeInfo info={badgeInfo.info} onClose={badgeInfo.close} />
-    </Stack>
+    <NativePerpsMarketList
+      favorites={favorites}
+      tokens={tokens}
+      isLoading={Boolean(isLoading)}
+      isError={isError}
+      retry={refresh}
+      onOpen={navigateToPerps}
+      listContainerProps={listContainerProps}
+      onColumnModeChange={onColumnModeChange}
+      shouldSuppressItemPress={shouldSuppressItemPress}
+    />
   );
 }
 

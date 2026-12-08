@@ -48,7 +48,9 @@ jest.mock('../../../components/CommunityRecognizedBadge', () => ({
 }));
 
 jest.mock('../../../components/MarketStarV2', () => ({
-  MarketStarV2: () => null,
+  MarketStarV2: ({ contractAddress }: { contractAddress: string }) => (
+    <span data-testid="favorite" data-address={contractAddress} />
+  ),
 }));
 
 jest.mock('../../../components/PerpsBadges', () => ({
@@ -105,6 +107,23 @@ describe('TokenDetailHeaderLeft share button layout', () => {
     mockMd = false;
   });
 
+  test('keeps the legacy favorite address when the BTC asset address resolves', () => {
+    const view = render(
+      <TokenDetailHeaderLeft
+        tokenDetail={{ ...tokenDetail, symbol: 'BTC', address: '' }}
+        networkId="btc--0"
+        isNative
+        desktopRedesign
+        desktopDetailVariant="topCoins"
+        watchlistContractAddress="native"
+      />,
+    );
+
+    expect(view.getByTestId('favorite').getAttribute('data-address')).toBe(
+      'native',
+    );
+  });
+
   test('renders only the outer share button in the desktop redesign', () => {
     const view = render(
       <TokenDetailHeaderLeft
@@ -117,6 +136,26 @@ describe('TokenDetailHeaderLeft share button layout', () => {
     expect(view.queryAllByTestId('market-url-icon')).toHaveLength(0);
     expect(view.queryAllByTestId('market-url-icon-btn')).toHaveLength(1);
   });
+
+  test.each([false, true])(
+    'hides the native preview address with desktop redesign=%s',
+    (desktopRedesign) => {
+      const marker = '0x0000000000000000000000000000000000000000';
+      const view = render(
+        <TokenDetailHeaderLeft
+          tokenDetail={{ ...tokenDetail, symbol: 'ETH', address: marker }}
+          networkId="evm--1"
+          isNative
+          desktopRedesign={desktopRedesign}
+        />,
+      );
+
+      expect(view.queryByText('0x1234...5678')).toBeNull();
+      expect(view.getByTestId('favorite').getAttribute('data-address')).toBe(
+        marker,
+      );
+    },
+  );
 
   test('keeps the inline share button in the legacy desktop layout', () => {
     const view = render(

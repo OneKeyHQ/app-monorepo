@@ -1,37 +1,48 @@
-import type { ReactElement } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { noop } from 'lodash';
 import { useIntl } from 'react-intl';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
+import { useNetworkLogoUri } from '@onekeyhq/kit/src/hooks/useNetworkLogoUri';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import {
+  getBorrowBalanceAmount,
+  hasPositiveBorrowBalance,
+} from '@onekeyhq/kit/src/views/Borrow/components/borrowBalance.utils';
+import {
+  filterUnsupportedAaveNativeReserveAssets,
+  isUnsupportedAaveNativeReserve,
+  shouldUseAaveNativeGateway,
+} from '@onekeyhq/kit/src/views/Borrow/components/borrowNativeReserve.utils';
 import {
   BorrowRepayPosition,
   type IRepayWithCollateralConfirmParams,
 } from '@onekeyhq/kit/src/views/Borrow/components/BorrowRepayPosition';
 import {
-  buildAaveNativeGatewayReceiveToken,
-  buildBorrowTokenFromAsset,
-  filterUnsupportedAaveNativeReserveAssets,
-  getBorrowAssetByReserveAddress,
-  getBorrowBalanceAmount,
   getBorrowRepayDebtBalance,
   getBorrowRepayMaxInputBalance,
   getBorrowRepayWalletBalance,
-  getValidBorrowSelectedAsset,
-  hasPositiveBorrowBalance,
-  isUnsupportedAaveNativeReserve,
-  resolveBorrowTokenApproveSpenderAddress,
-  shouldUseAaveNativeGateway,
 } from '@onekeyhq/kit/src/views/Borrow/components/borrowRepayPosition.utils';
+import {
+  buildAaveNativeGatewayReceiveToken,
+  buildBorrowTokenFromAsset,
+  getBorrowAssetByReserveAddress,
+  getValidBorrowSelectedAsset,
+  resolveBorrowTokenApproveSpenderAddress,
+} from '@onekeyhq/kit/src/views/Borrow/components/borrowReserve.utils';
 import { ManagePosition } from '@onekeyhq/kit/src/views/Borrow/components/ManagePosition';
+import type { IManagePositionConfirmParams } from '@onekeyhq/kit/src/views/Borrow/components/ManagePosition/types';
 import { resolveBorrowRepayAllBalance } from '@onekeyhq/kit/src/views/Borrow/components/ManagePosition/utils';
 import {
   useUniversalBorrowRepay,
   useUniversalBorrowRepayWithCollateral,
   useUniversalBorrowWithdraw,
 } from '@onekeyhq/kit/src/views/Borrow/hooks/useUniversalBorrowHooks';
+import { EarnAprSuffixText } from '@onekeyhq/kit/src/views/Earn/components/EarnAprSuffixText';
+import { getEarnProtocol } from '@onekeyhq/kit/src/views/Earn/protocols';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EModalRoutes, EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
@@ -42,7 +53,6 @@ import {
   EEarnLabels,
   type IBorrowAsset,
   type IBorrowAssetsList,
-  type IEarnAssetsList,
   type IEarnTokenInfo,
   type IEarnTokenItem,
   type IEarnUtmParams,
@@ -51,15 +61,12 @@ import {
 } from '@onekeyhq/shared/types/staking';
 import type { IToken } from '@onekeyhq/shared/types/token';
 
-import { UniversalWithdraw } from '../../../components/UniversalWithdraw';
+import { EarnWithdrawForm } from '../../../components/EarnProtocolForms/Withdraw';
+import { ProtocolSwitchRow } from '../../../components/UniversalStake/ProtocolSwitchRow';
 import { useBorrowApiParams } from '../../../hooks/useBorrowApiParams';
-import { useIsPendleProvider } from '../../../hooks/useIsPendleProvider';
+import { useEarnWithdrawAssets } from '../../../hooks/useEarnWithdrawAssets';
 import { useUniversalWithdraw } from '../../../hooks/useUniversalHooks';
-import {
-  buildBorrowTag,
-  normalizeStakeTokenAddress,
-  resolveStakeTokenAddress,
-} from '../../../utils/utils';
+import { buildBorrowTag, resolveStakeTokenAddress } from '../../../utils/utils';
 import { buildManagePageApproveInfo } from '../hooks/useManagePage.utils';
 
 import {
@@ -73,6 +80,20 @@ import {
 
 import type { IManagePositionFooterAction } from './ManagePositionContent';
 import type { IManagePageV2ReceiveInputConfig } from '../../../components/ManagePageV2ReceiveInput';
+import type { IEarnOutcome } from '../../../components/UniversalStake/EarnFormSummary';
+import type { IUniversalWithdrawWorkflowHandoff } from '../../../earnWithdrawTask/types';
+
+// What a withdrawal took, for whoever opened the form
+export type IWithdrawSuccessInfo = {
+  amount?: string;
+  receiptOutcome?: IEarnOutcome;
+  // The token, for a deposit's done view
+  symbol?: string;
+  logoURI?: string;
+  // It waits out a cooldown or a queue, so the tokens are not in the wallet yet
+  isQueued?: boolean;
+  isShareAmount?: boolean;
+};
 
 type IBorrowSelectedAssetState = {
   asset: IBorrowAsset;
@@ -86,6 +107,8 @@ export const WithdrawSection = ({
   protocolInfo,
   isDisabled,
   onSuccess,
+  onLegacyApprovalCleared,
+  isLegacyApprovalBlocked,
   beforeFooter,
   footerActionOverride,
   showApyDetail,
@@ -106,13 +129,18 @@ export const WithdrawSection = ({
   onQuoteRefreshingChange,
   repayWithCollateralSetupReadyProgressKey,
   onRepayWithCollateralSetupReadyProgressKeyChange,
+  offerSwitch,
+  isEarnLending,
+  actionLabel,
 }: {
   accountId: string;
   networkId: string;
   tokenInfo?: IEarnTokenInfo;
   protocolInfo?: IProtocolInfo;
   isDisabled?: boolean;
-  onSuccess?: () => void;
+  onSuccess?: (info?: IWithdrawSuccessInfo) => void;
+  onLegacyApprovalCleared?: () => void;
+  isLegacyApprovalBlocked?: boolean;
   beforeFooter?: ReactElement | null;
   footerActionOverride?: IManagePositionFooterAction;
   showApyDetail?: boolean;
@@ -122,6 +150,11 @@ export const WithdrawSection = ({
   useBorrowApi?: boolean;
   borrowMarketAddress?: string;
   borrowReserveAddress?: string;
+  // The Earn lending details page's form: the withdrawal is of the page's
+  // asset alone, in the Earn forms' look
+  isEarnLending?: boolean;
+  // The side's verb as its tab names it, for the button
+  actionLabel?: string;
   borrowAction?: 'supply' | 'withdraw' | 'borrow' | 'repay';
   defaultCollateralReserveAddress?: string;
   borrowActionLabel?: string;
@@ -135,6 +168,9 @@ export const WithdrawSection = ({
   onRepayWithCollateralSetupReadyProgressKeyChange?: (
     progressKey: string,
   ) => void;
+  // The position's protocol, named in a row under the amount box (a modal
+  // for one side of a position)
+  offerSwitch?: ReactNode;
 }) => {
   const intl = useIntl();
   // Early return if no tokenInfo or protocolInfo
@@ -145,7 +181,15 @@ export const WithdrawSection = ({
     () => protocolInfo?.provider ?? '',
     [protocolInfo?.provider],
   );
-  const isPendleProvider = useIsPendleProvider(providerName);
+  const earnProtocol = useMemo(
+    () => getEarnProtocol(providerName),
+    [providerName],
+  );
+  const withdrawUiPolicy = earnProtocol.getWithdrawUiPolicy();
+  const amountUnit =
+    earnProtocol.getWithdrawAmountUnit() === 'shares' ? 'shares' : undefined;
+  const supportsReceiveAssetSelection =
+    withdrawUiPolicy.receiveAssetSelection === 'enabled';
   const hasWithdrawApprove = Boolean(
     protocolInfo?.withdrawApprove?.approveTarget &&
     protocolInfo.withdrawApprove.tokenAddress,
@@ -161,6 +205,38 @@ export const WithdrawSection = ({
       providerName,
     });
   }, [protocolInfo?.providerDetail.name, providerName]);
+  // In a modal or on the withdraw page the card names what the withdrawal
+  // takes from: the caller's offer card, else one from the position's own
+  // details (Lido, which the token's offers don't list)
+  const networkLogoURI = useNetworkLogoUri({ networkId });
+  const apyText = protocolInfo?.apyDetail?.description?.text;
+  const shownOfferSwitch = useMemo(() => {
+    if (offerSwitch || !isInModalContext || !protocolInfo) {
+      return offerSwitch;
+    }
+    return (
+      <ProtocolSwitchRow
+        logoURI={protocolInfo.providerDetail.logoURI}
+        networkLogoURI={networkLogoURI}
+        name={borrowProviderDisplayName}
+        aprElement={
+          apyText ? (
+            <EarnAprSuffixText text={apyText} size="$headingLg" />
+          ) : null
+        }
+        isSwitchEnabled={false}
+        showChevron={false}
+        onPress={noop}
+      />
+    );
+  }, [
+    apyText,
+    borrowProviderDisplayName,
+    isInModalContext,
+    networkLogoURI,
+    offerSwitch,
+    protocolInfo,
+  ]);
 
   const token = useMemo(
     () => (tokenInfo?.token ? (tokenInfo.token as IToken) : undefined),
@@ -373,15 +449,17 @@ export const WithdrawSection = ({
       ...token,
       address: withdrawApprove.tokenAddress,
       isNative: false,
-      ...(withdrawApprove.inputToken && {
-        symbol: withdrawApprove.inputToken.symbol,
-        displaySymbol: undefined,
-        name: withdrawApprove.inputToken.symbol,
-        logoURI: withdrawApprove.inputToken.logoURI ?? '',
-        decimals: protocolInfo?.protocolInputDecimals ?? token.decimals,
-      }),
+      ...(amountUnit !== 'shares' &&
+        withdrawApprove.inputToken && {
+          symbol: withdrawApprove.inputToken.symbol,
+          displaySymbol: undefined,
+          name: withdrawApprove.inputToken.symbol,
+          logoURI: withdrawApprove.inputToken.logoURI ?? '',
+          decimals: protocolInfo?.protocolInputDecimals ?? token.decimals,
+        }),
     };
   }, [
+    amountUnit,
     protocolInfo?.protocolInputDecimals,
     protocolInfo?.withdrawApprove,
     token,
@@ -407,7 +485,9 @@ export const WithdrawSection = ({
     withdrawApproveToken,
   ]);
   const useApproveTarget =
-    isPendleProvider || hasWithdrawApprove || borrowTokenApproveNeeded;
+    withdrawUiPolicy.allowNonQueuedApproval ||
+    hasWithdrawApprove ||
+    borrowTokenApproveNeeded;
 
   const approveSpenderAddress = useMemo(() => {
     if (!useApproveTarget) {
@@ -427,8 +507,7 @@ export const WithdrawSection = ({
       return protocolInfo?.withdrawApprove?.approveTarget ?? '';
     }
 
-    return earnUtils.resolveEarnApproveSpenderAddress({
-      providerName,
+    return getEarnProtocol(providerName).resolveApproveSpenderAddress({
       protocolVault: protocolInfo?.vault,
       backendApproveTarget: effectiveBorrowApproveInfo?.approveTarget,
     });
@@ -447,8 +526,9 @@ export const WithdrawSection = ({
     ? EApproveType.Legacy
     : effectiveBorrowApproveInfo?.approveType;
   const effectiveApproveType = useMemo(() => {
-    const resolvedApproveType = earnUtils.resolveEarnApproveType({
+    const resolvedApproveType = getEarnProtocol(
       providerName,
+    ).resolveApproveType({
       networkId,
       tokenIsNative: approvalToken?.isNative,
       approveSpenderAddress,
@@ -468,6 +548,9 @@ export const WithdrawSection = ({
     useBorrowApi,
   ]);
 
+  const hasApprovalToken = Boolean(approvalToken);
+  const approvalTokenAddress = approvalToken?.address;
+  const approvalTokenIsNative = approvalToken?.isNative;
   const { result: initialAllowanceResult } = usePromiseResult(
     async () => {
       if (
@@ -475,8 +558,8 @@ export const WithdrawSection = ({
         !approveSpenderAddress ||
         !accountId ||
         !networkId ||
-        !approvalToken ||
-        approvalToken?.isNative
+        !hasApprovalToken ||
+        approvalTokenIsNative
       ) {
         return undefined;
       }
@@ -491,12 +574,14 @@ export const WithdrawSection = ({
         await backgroundApiProxy.serviceStaking.fetchTokenAllowance({
           accountId,
           networkId,
-          spenderAddress: earnUtils.resolveEarnAllowanceSpenderAddress({
+          spenderAddress: getEarnProtocol(
+            providerName,
+          ).resolveAllowanceSpenderAddress({
             networkId,
             approveType: effectiveApproveType,
             approveSpenderAddress,
           }),
-          tokenAddress: approvalToken?.address || '',
+          tokenAddress: approvalTokenAddress || '',
         });
       return { allowanceParsed };
     },
@@ -505,7 +590,10 @@ export const WithdrawSection = ({
       approveSpenderAddress,
       accountId,
       networkId,
-      approvalToken,
+      providerName,
+      hasApprovalToken,
+      approvalTokenAddress,
+      approvalTokenIsNative,
       footerActionOverride?.loading,
     ],
     { watchLoading: true, undefinedResultIfReRun: true },
@@ -528,9 +616,6 @@ export const WithdrawSection = ({
     effectiveApproveType,
     networkId,
   ]);
-  const [selectedReceiveAsset, setSelectedReceiveAsset] = useState<
-    IEarnTokenItem | undefined
-  >(undefined);
 
   // Fetch selectable assets for Withdraw/Repay popover
   const { result: assetsList, isLoading: assetsListLoading } =
@@ -609,83 +694,22 @@ export const WithdrawSection = ({
     });
   }, [assetsListLoading, borrowAssetSelectionScopeKey, selectableBorrowAssets]);
 
-  const { result: unstakeAssetsList } = usePromiseResult<
-    IEarnAssetsList | undefined
-  >(
-    async () => {
-      if (
-        !hasRequiredData ||
-        !isPendleProvider ||
-        useBorrowApi ||
-        !accountId ||
-        !protocolInfo?.symbol
-      ) {
-        return undefined;
-      }
-      return backgroundApiProxy.serviceStaking.getEarnAssetsList({
-        accountId,
-        networkId,
-        provider: providerName,
-        symbol: protocolInfo.symbol,
-        vault: protocolInfo.vault || undefined,
-        action: 'unstake',
-      });
-    },
-    [
-      hasRequiredData,
-      isPendleProvider,
-      useBorrowApi,
-      accountId,
-      networkId,
-      providerName,
-      protocolInfo?.symbol,
-      protocolInfo?.vault,
-    ],
-    {
-      watchLoading: true,
-    },
-  );
-
-  const selectableReceiveAssets = useMemo(() => {
-    return unstakeAssetsList?.assets ?? [];
-  }, [unstakeAssetsList?.assets]);
-
-  useEffect(() => {
-    if (!isPendleProvider || useBorrowApi) {
-      setSelectedReceiveAsset(undefined);
-      return;
-    }
-
-    if (!selectableReceiveAssets.length) {
-      setSelectedReceiveAsset(undefined);
-      return;
-    }
-
-    setSelectedReceiveAsset((prev) => {
-      if (prev?.info) {
-        const prevAddress = normalizeStakeTokenAddress({
-          address: prev.info.address,
-          isNative: prev.info.isNative,
-        });
-        const prevSymbol = prev.info.symbol?.toLowerCase() ?? '';
-        const matchedPrev = selectableReceiveAssets.find((asset) => {
-          const assetAddress = normalizeStakeTokenAddress({
-            address: asset.info.address,
-            isNative: asset.info.isNative,
-          });
-          return (
-            assetAddress === prevAddress &&
-            asset.info.symbol.toLowerCase() === prevSymbol
-          );
-        });
-        if (matchedPrev) {
-          return matchedPrev;
-        }
-      }
-
-      return selectableReceiveAssets[0];
-    });
-  }, [isPendleProvider, selectableReceiveAssets, useBorrowApi]);
+  const {
+    assets: selectableReceiveAssets,
+    selectedAsset: selectedReceiveAsset,
+    selectAsset: setSelectedReceiveAsset,
+    status: withdrawAssetsStatus,
+    retry: retryWithdrawAssets,
+  } = useEarnWithdrawAssets({
+    enabled: Boolean(
+      hasRequiredData && supportsReceiveAssetSelection && !useBorrowApi,
+    ),
+    accountId,
+    networkId,
+    provider: providerName,
+    symbol: protocolInfo?.symbol ?? '',
+    vault: protocolInfo?.vault || undefined,
+  });
 
   const handleOpenReceiveTokenSelector = useCallback(() => {
     if (!accountId || !protocolInfo?.symbol) return;
@@ -714,11 +738,16 @@ export const WithdrawSection = ({
     protocolInfo?.symbol,
     protocolInfo?.vault,
     selectedReceiveAsset?.info,
+    setSelectedReceiveAsset,
     navigation,
   ]);
 
   const receiveTokenSelectorTriggerProps = useMemo(() => {
-    if (!isPendleProvider || useBorrowApi || !selectableReceiveAssets.length) {
+    if (
+      !supportsReceiveAssetSelection ||
+      useBorrowApi ||
+      !selectableReceiveAssets.length
+    ) {
       return undefined;
     }
 
@@ -730,7 +759,7 @@ export const WithdrawSection = ({
           : undefined,
     };
   }, [
-    isPendleProvider,
+    supportsReceiveAssetSelection,
     useBorrowApi,
     selectableReceiveAssets.length,
     handleOpenReceiveTokenSelector,
@@ -739,7 +768,7 @@ export const WithdrawSection = ({
   const effectiveReceiveInputConfig = useMemo<
     IManagePageV2ReceiveInputConfig | undefined
   >(() => {
-    if (!isPendleProvider || useBorrowApi) {
+    if (!supportsReceiveAssetSelection || useBorrowApi) {
       return receiveInputConfig;
     }
 
@@ -749,6 +778,8 @@ export const WithdrawSection = ({
       isNative: selectedToken?.isNative,
     });
     const hasSelectedToken = !!selectedToken;
+    const fallbackTokenAddress =
+      amountUnit === 'shares' ? '' : (receiveInputConfig?.tokenAddress ?? '');
 
     return {
       ...receiveInputConfig,
@@ -758,14 +789,15 @@ export const WithdrawSection = ({
       tokenSymbol: selectedToken?.symbol ?? receiveInputConfig?.tokenSymbol,
       tokenAddress: hasSelectedToken
         ? selectedTokenAddress
-        : (receiveInputConfig?.tokenAddress ?? ''),
+        : fallbackTokenAddress,
       balance:
         selectedReceiveAsset?.balanceParsed ?? receiveInputConfig?.balance,
       price: selectedReceiveAsset?.price ?? receiveInputConfig?.price,
       tokenSelectorTriggerProps: receiveTokenSelectorTriggerProps,
     };
   }, [
-    isPendleProvider,
+    supportsReceiveAssetSelection,
+    amountUnit,
     useBorrowApi,
     receiveInputConfig,
     selectedReceiveAsset?.balanceParsed,
@@ -1010,15 +1042,26 @@ export const WithdrawSection = ({
     },
     [],
   );
+  const borrowAccountAddress =
+    protocolInfo?.earnAccount?.accountId === accountId &&
+    protocolInfo.earnAccount.networkId === networkId
+      ? protocolInfo.earnAccount.accountAddress
+      : undefined;
   const handleBorrowWithdraw = useUniversalBorrowWithdraw({
     accountId,
     networkId,
+    accountAddress: borrowAccountAddress,
   });
-  const handleBorrowRepay = useUniversalBorrowRepay({ accountId, networkId });
+  const handleBorrowRepay = useUniversalBorrowRepay({
+    accountId,
+    networkId,
+    accountAddress: borrowAccountAddress,
+  });
   const handleBorrowRepayWithCollateral = useUniversalBorrowRepayWithCollateral(
     {
       accountId,
       networkId,
+      accountAddress: borrowAccountAddress,
     },
   );
 
@@ -1026,21 +1069,35 @@ export const WithdrawSection = ({
     async ({
       amount,
       withdrawAll,
+      isTaskIntentCurrent,
       effectiveApy,
       useEthenaCooldown,
       resumeEthenaCooldownUnstake,
       onStepChange,
       onEthenaCooldownUnstakeReady,
+      onEthenaCooldownUnstakeCompleted,
       withdrawType,
+      isActionCurrent,
+      isSendCurrent,
+      isResultCurrent,
+      taskAccountAddress,
+      workflowHandoff,
     }: {
       amount: string;
       withdrawAll: boolean;
+      isTaskIntentCurrent?: () => boolean;
       effectiveApy?: string | number;
       useEthenaCooldown?: boolean;
       resumeEthenaCooldownUnstake?: boolean;
       onStepChange?: (step: number) => void;
       onEthenaCooldownUnstakeReady?: () => void;
+      onEthenaCooldownUnstakeCompleted?: () => void;
       withdrawType?: IEarnWithdrawType;
+      isActionCurrent?: () => boolean;
+      isSendCurrent?: () => boolean;
+      isResultCurrent?: () => boolean;
+      taskAccountAddress?: string;
+      workflowHandoff?: IUniversalWithdrawWorkflowHandoff;
     }) => {
       // Nothing was started, so the form keeps what the user typed.
       if (!hasRequiredData) return false;
@@ -1050,6 +1107,23 @@ export const WithdrawSection = ({
       withdrawAbortRef.current?.abort();
       const abortController = new AbortController();
       withdrawAbortRef.current = abortController;
+      const notifySuccess = () => {
+        onSuccess?.({
+          amount,
+          symbol:
+            (amountUnit === 'shares'
+              ? undefined
+              : protocolInfo?.withdrawApprove?.inputToken?.symbol) ??
+            effectiveTokenSymbol,
+          logoURI: token?.logoURI,
+          isQueued: Boolean(useEthenaCooldown) || withdrawType === 'queued',
+          isShareAmount: amountUnit === 'shares',
+        });
+        defaultLogger.staking.page.unstaking({
+          token,
+          stakingProtocol: providerName,
+        });
+      };
 
       return handleWithdraw({
         amount,
@@ -1073,29 +1147,50 @@ export const WithdrawSection = ({
         withdrawType,
         onStepChange,
         onEthenaCooldownUnstakeReady,
+        onEthenaCooldownUnstakeCompleted: () => {
+          onEthenaCooldownUnstakeCompleted?.();
+          notifySuccess();
+        },
         signal: abortController.signal,
+        isActionCurrent,
+        isSendCurrent,
+        isResultCurrent,
+        taskAccountAddress:
+          taskAccountAddress ??
+          (protocolInfo?.earnAccount?.accountId === accountId &&
+          protocolInfo.earnAccount.networkId === networkId
+            ? protocolInfo.earnAccount.accountAddress
+            : undefined),
+        workflowHandoff,
         stakingInfo: {
-          label: isPendleProvider ? EEarnLabels.Sell : EEarnLabels.Withdraw,
+          label:
+            withdrawUiPolicy.action === 'swap'
+              ? EEarnLabels.Sell
+              : EEarnLabels.Withdraw,
           protocol: earnUtils.getEarnProviderName({
             providerName,
           }),
           protocolLogoURI: protocolInfo?.providerDetail.logoURI,
           tags: [protocolInfo?.stakeTag || ''],
-          send: isPendleProvider && token ? { token, amount } : undefined,
+          send:
+            withdrawUiPolicy.action === 'swap' && token
+              ? { token, amount }
+              : undefined,
         },
         withdrawAll,
-        onSuccess: () => {
-          onSuccess?.();
-          defaultLogger.staking.page.unstaking({
-            token,
-            stakingProtocol: providerName,
-          });
-        },
+        isTaskIntentCurrent,
+        onSuccess: notifySuccess,
       });
     },
     [
       hasRequiredData,
+      amountUnit,
+      effectiveTokenSymbol,
+      protocolInfo?.withdrawApprove?.inputToken?.symbol,
       handleWithdraw,
+      protocolInfo?.earnAccount,
+      accountId,
+      networkId,
       utm,
       // identity,
       providerName,
@@ -1110,7 +1205,7 @@ export const WithdrawSection = ({
       selectedReceiveTokenAddress,
       borrowApiCtx.isBorrow,
       pendleSlippage,
-      isPendleProvider,
+      withdrawUiPolicy.action,
     ],
   );
 
@@ -1119,11 +1214,9 @@ export const WithdrawSection = ({
       amount,
       withdrawAll,
       repayAll,
-    }: {
-      amount: string;
-      withdrawAll?: boolean;
-      repayAll?: boolean;
-    }) => {
+      accountAddress: approvalAccountAddress,
+      workflowHandoff,
+    }: IManagePositionConfirmParams) => {
       if (
         !borrowApiCtx.isBorrow ||
         unsupportedAaveNativeReserve ||
@@ -1167,6 +1260,8 @@ export const WithdrawSection = ({
       if (action === 'repay') {
         return handleBorrowRepay({
           amount,
+          accountAddress: approvalAccountAddress,
+          workflowHandoff,
           provider,
           marketAddress,
           reserveAddress,
@@ -1188,6 +1283,8 @@ export const WithdrawSection = ({
 
       return handleBorrowWithdraw({
         amount,
+        accountAddress: approvalAccountAddress,
+        workflowHandoff,
         provider,
         marketAddress,
         reserveAddress,
@@ -1203,7 +1300,10 @@ export const WithdrawSection = ({
             }
           : undefined,
         onSuccess: () => {
-          onSuccess?.();
+          onSuccess?.({
+            amount,
+            logoURI: (receiveToken ?? effectiveToken)?.logoURI,
+          });
         },
       });
     },
@@ -1303,6 +1403,7 @@ export const WithdrawSection = ({
       collateralAsset,
       needsSetupLut,
       onSetupReadyForRepay,
+      isActionCurrent,
     }: IRepayWithCollateralConfirmParams) => {
       if (!borrowApiCtx.isBorrow) {
         return false;
@@ -1326,6 +1427,7 @@ export const WithdrawSection = ({
         reserveAddress,
         collateralReserveAddress,
         needsSetupLut,
+        isActionCurrent,
         repayAll,
         slippageBps,
         routeKey,
@@ -1371,6 +1473,7 @@ export const WithdrawSection = ({
     ) {
       return (
         <ManagePosition
+          offerSwitch={shownOfferSwitch}
           accountId={accountId}
           networkId={networkId}
           providerName=""
@@ -1384,12 +1487,17 @@ export const WithdrawSection = ({
           tokenImageUri={fallbackTokenImageUri}
           tokenSymbol={tokenInfo?.token.symbol}
           actionLabel={borrowActionLabel}
+          inputTitle={intl.formatMessage({ id: ETranslations.content__amount })}
           isInModalContext={isInModalContext}
+          isEarnForm={isEarnLending}
         />
       );
     }
     return (
-      <UniversalWithdraw
+      <EarnWithdrawForm
+        onLegacyApprovalCleared={onLegacyApprovalCleared}
+        isLegacyApprovalBlocked={isLegacyApprovalBlocked}
+        offerSwitch={shownOfferSwitch}
         accountAddress=""
         price="0"
         balance="0"
@@ -1404,6 +1512,7 @@ export const WithdrawSection = ({
         footerActionOverride={footerActionOverride}
         tokenImageUri={fallbackTokenImageUri}
         tokenSymbol={tokenInfo?.token.symbol}
+        inputTitle={intl.formatMessage({ id: ETranslations.content__amount })}
       />
     );
   }
@@ -1416,6 +1525,12 @@ export const WithdrawSection = ({
         <BorrowRepayPosition
           accountId={accountId}
           networkId={networkId}
+          accountAddress={
+            protocolInfo?.earnAccount?.accountId === accountId &&
+            protocolInfo.earnAccount.networkId === networkId
+              ? protocolInfo.earnAccount.accountAddress
+              : undefined
+          }
           providerName={providerName}
           price={
             effectiveBorrowTokenInfo?.price
@@ -1462,6 +1577,7 @@ export const WithdrawSection = ({
     } else {
       borrowWithdrawContent = (
         <ManagePosition
+          offerSwitch={shownOfferSwitch}
           accountId={accountId}
           networkId={networkId}
           providerName={providerName}
@@ -1489,10 +1605,12 @@ export const WithdrawSection = ({
           beforeFooter={beforeFooter}
           showApyDetail={showApyDetail}
           actionLabel={borrowActionLabel}
-          selectableAssets={selectableBorrowAssets}
+          inputTitle={intl.formatMessage({ id: ETranslations.content__amount })}
+          selectableAssets={isEarnLending ? undefined : selectableBorrowAssets}
           selectableAssetsLoading={assetsListLoading}
-          onTokenSelect={handleTokenSelect}
+          onTokenSelect={isEarnLending ? undefined : handleTokenSelect}
           isInModalContext={isInModalContext}
+          isEarnForm={isEarnLending}
         />
       );
     }
@@ -1503,7 +1621,10 @@ export const WithdrawSection = ({
       {isBorrowWithdraw ? (
         borrowWithdrawContent
       ) : (
-        <UniversalWithdraw
+        <EarnWithdrawForm
+          onLegacyApprovalCleared={onLegacyApprovalCleared}
+          isLegacyApprovalBlocked={isLegacyApprovalBlocked}
+          offerSwitch={shownOfferSwitch}
           accountAddress={protocolInfo?.earnAccount?.accountAddress || ''}
           price={tokenInfo?.price ? String(tokenInfo.price) : '0'}
           decimals={protocolInfo?.protocolInputDecimals ?? token?.decimals}
@@ -1512,17 +1633,20 @@ export const WithdrawSection = ({
           networkId={networkId}
           tokenSymbol={effectiveTokenSymbol}
           requestSymbol={withdrawRequestSymbol}
+          amountUnit={amountUnit}
+          withdrawAssetsReady={!!selectedReceiveAsset}
+          withdrawAssetsStatus={withdrawAssetsStatus}
+          onRetryWithdrawAssets={() => void retryWithdrawAssets()}
           tokenImageUri={token?.logoURI || fallbackTokenImageUri}
           providerLogo={protocolInfo?.providerDetail.logoURI}
           providerName={providerName}
           protocolInfo={protocolInfo}
           tokenInfo={tokenInfo}
           onConfirm={onConfirm}
-          inputTitle={
-            isPendleProvider
-              ? intl.formatMessage({ id: ETranslations.content__amount })
-              : undefined
-          }
+          // The box says what it takes; the action's name is on the tab and
+          // the button
+          inputTitle={intl.formatMessage({ id: ETranslations.content__amount })}
+          actionLabel={actionLabel}
           minAmount={
             Number(protocolInfo?.minUnstakeAmount) > 0
               ? String(protocolInfo?.minUnstakeAmount)

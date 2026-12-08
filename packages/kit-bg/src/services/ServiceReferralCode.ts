@@ -1,4 +1,5 @@
 import type { IUnsignedMessage } from '@onekeyhq/core/src/types';
+import { appApiClient } from '@onekeyhq/shared/src/appApiClient/appApiClient';
 import type { IBackgroundMethodWithDevOnlyPassword } from '@onekeyhq/shared/src/background/backgroundDecorators';
 import {
   backgroundClass,
@@ -28,6 +29,8 @@ import {
   isInstallReferrerExpired,
   isValidInviteCode,
 } from '@onekeyhq/shared/src/referralCode/installReferrerUtils';
+import { isPerpsRecallProgress } from '@onekeyhq/shared/src/referralCode/recall';
+import type { IPerpsRecallProgress } from '@onekeyhq/shared/src/referralCode/recall';
 import { EBtcRewardErrorCode } from '@onekeyhq/shared/src/referralCode/type';
 import type {
   EExportTimeRange,
@@ -58,6 +61,9 @@ import type {
   IHardwareSalesRecord,
   IInviteCodeItem,
   IInviteCodeListResponse,
+  IInviteCodeLookupResult,
+  IInviteCodeProfile,
+  IInviteCodeValidity,
   IInviteHistory,
   IInviteLevelDetail,
   IInvitePaidHistory,
@@ -85,6 +91,7 @@ import type {
   ISwapRecordsParams,
   ISwapRecordsResponse,
   IUpdateInviteCodeNoteResponse,
+  IValidateInviteCodeResponse,
   IWalletCreationRecordItem,
   IWalletDevUnbindParams,
   IWalletDevUnbindResponse,
@@ -97,12 +104,18 @@ import { ensureHttpsPrefix } from '@onekeyhq/shared/src/utils/uriUtils';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 import type { IHyperLiquidSignatureRSV } from '@onekeyhq/shared/types/hyperliquid/webview';
 
+import { perpsRecallProgressAtom } from '../states/jotai/atoms/perps';
 import { primePersistAtom } from '../states/jotai/atoms/prime';
+import { settingsPersistAtom } from '../states/jotai/atoms/settings';
 
 import ServiceBase from './ServiceBase';
 
 import type { IDBWallet } from '../dbs/local/types';
 import type { IWalletReferralCode } from '../dbs/simple/entity/SimpleDbEntityReferralCode';
+
+// The invite dialog waits for these before showing who invited the user, so
+// keep the wait short; past it the dialog falls back to the code alone.
+const INVITE_CODE_LOOKUP_TIMEOUT_MS = 3000;
 
 type ISwapInvitesRequestParams = ISwapInvitesParams & {
   disableAutoToast?: boolean;
@@ -122,6 +135,85 @@ const SILENT_IN_PROD = { autoHandleError: !platformEnv.isProduction } as any;
 
 @backgroundClass()
 class ServiceReferralCode extends ServiceBase {
+  private perpsRecallRequestId = 0;
+
+  @backgroundMethod()
+  async fetchPerpsRecallProgress(): Promise<IPerpsRecallProgress | null> {
+    const requestId = (this.perpsRecallRequestId += 1);
+    const { instanceId: rawInstanceId } = await settingsPersistAtom.get();
+    const instanceId = rawInstanceId.trim().toLowerCase();
+    const locale = (
+      await this.backgroundApi.serviceSetting.getCurrentLocale()
+    ).toLowerCase();
+    const { endpoint } = await this.getClientEndpointInfo(
+      EServiceEndpointEnum.Rebate,
+    );
+    const scope = { instanceId, endpoint, locale };
+    // Scope resolution can finish after a newer request has selected its scope.
+    await perpsRecallProgressAtom.set((previous) =>
+      requestId !== this.perpsRecallRequestId ||
+      (previous.instanceId === instanceId &&
+        previous.endpoint === endpoint &&
+        previous.locale === locale)
+        ? previous
+        : { ...scope, progress: null },
+    );
+    const progress = /^[a-z0-9][a-z0-9_-]{0,63}$/.test(instanceId)
+      ? await this.fetchPerpsRecallProgressMemo(instanceId, endpoint, locale)
+      : null;
+    const { endpoint: currentEndpoint } = await this.getClientEndpointInfo(
+      EServiceEndpointEnum.Rebate,
+    );
+    if (endpoint !== currentEndpoint) return null;
+    await perpsRecallProgressAtom.set((previous) =>
+      requestId === this.perpsRecallRequestId &&
+      previous.instanceId === instanceId &&
+      previous.endpoint === endpoint &&
+      previous.locale === locale
+        ? { ...scope, progress }
+        : previous,
+    );
+    return progress;
+  }
+
+  private fetchPerpsRecallProgressMemo = memoizee(
+    async (
+      instanceId: string,
+      endpoint: string,
+      locale: string,
+    ): Promise<IPerpsRecallProgress | null> => {
+      try {
+        // Use the endpoint captured with this snapshot, including after a dev endpoint switch.
+        const client = await appApiClient.getBasicClient({
+          name: EServiceEndpointEnum.Rebate,
+          endpoint,
+          autoHandleError: false,
+        });
+        const response = await client.get<{ code: number; data?: unknown }>(
+          '/rebate/v1/recall/progress',
+          {
+            params: { instanceId },
+            headers: { 'x-onekey-request-locale': locale },
+          },
+        );
+        if (response.status !== 200 || response.data?.code !== 0) return null;
+        return isPerpsRecallProgress(response.data.data)
+          ? response.data.data
+          : null;
+      } catch {
+        // Cache failures briefly too, so multiple activity entry points cannot
+        // repeatedly retry a promotion endpoint while the user is trading.
+        return null;
+      }
+    },
+    {
+      promise: true,
+      primitive: true,
+      maxAge: timerUtils.getTimeDurationMs({ minute: 1 }),
+      max: 2,
+    },
+  );
+
   private _migrationPromise: Promise<void> | null = null;
 
   constructor({ backgroundApi }: { backgroundApi: any }) {
@@ -152,7 +244,21 @@ class ServiceReferralCode extends ServiceBase {
   async getInviteRewardScopes(): Promise<IInviteRewardScope[]> {
     try {
       const locale = await this.backgroundApi.serviceSetting.getCurrentLocale();
-      return await this._getInviteRewardScopesMemo(locale.toLowerCase());
+      const { endpoint } = await this.getClientEndpointInfo(
+        EServiceEndpointEnum.Rebate,
+      );
+      const scopes = await this._getInviteRewardScopesMemo(
+        locale.toLowerCase(),
+        endpoint,
+      );
+      const { endpoint: currentEndpoint } = await this.getClientEndpointInfo(
+        EServiceEndpointEnum.Rebate,
+      );
+      if (endpoint !== currentEndpoint)
+        throw new OneKeyLocalError(
+          'Rebate endpoint changed during reward scopes request',
+        );
+      return scopes;
     } catch (error) {
       // Optional hint copy: callers hide it on failure, so never toast.
       errorToastUtils.toastIfErrorDisable(error);
@@ -162,8 +268,15 @@ class ServiceReferralCode extends ServiceBase {
 
   // Both tabs share localized copy, while failed requests are not cached.
   private _getInviteRewardScopesMemo = memoizee(
-    async (locale: string): Promise<IInviteRewardScope[]> => {
+    async (locale: string, endpoint: string): Promise<IInviteRewardScope[]> => {
       const client = await this.getClient(EServiceEndpointEnum.Rebate);
+      const clientEndpoint =
+        client.defaults?.headers?.['X-OneKey-Dev-Proxy'] ??
+        client.defaults?.baseURL;
+      if (clientEndpoint && clientEndpoint !== endpoint)
+        throw new OneKeyLocalError(
+          'Rebate endpoint changed during reward scopes request',
+        );
       const response = await client.get<{
         data: IInviteRewardScopesResponse;
       }>('/rebate/v1/invite/reward-scopes');
@@ -934,6 +1047,45 @@ class ServiceReferralCode extends ServiceBase {
       return postConfig;
     }
     return this.fetchPostConfig();
+  }
+
+  /**
+   * Checks an invite code from a link before the user is asked to bind it,
+   * and reads the inviter's public profile if they chose to show one. Both
+   * endpoints are anonymous. Neither result blocks binding: a failed or slow
+   * check is `unknown`, and the bind request still validates the code.
+   */
+  @backgroundMethod()
+  async lookupInviteCode({
+    code,
+  }: {
+    code: string;
+  }): Promise<IInviteCodeLookupResult> {
+    const client = await this.getClient(EServiceEndpointEnum.Rebate);
+    const [validity, profile] = await Promise.all([
+      client
+        .get<{ data: IValidateInviteCodeResponse }>(
+          '/rebate/v1/invite-codes/validate',
+          { params: { code }, timeout: INVITE_CODE_LOOKUP_TIMEOUT_MS },
+        )
+        .then((response): IInviteCodeValidity => {
+          // Only an explicit answer decides; a malformed body binds as usual.
+          const { valid } = response.data.data ?? {};
+          if (valid === true) {
+            return 'valid';
+          }
+          return valid === false ? 'invalid' : 'unknown';
+        })
+        .catch((): IInviteCodeValidity => 'unknown'),
+      client
+        .get<{ data: { profile: IInviteCodeProfile | null } }>(
+          '/rebate/v1/invite-codes/profile',
+          { params: { code }, timeout: INVITE_CODE_LOOKUP_TIMEOUT_MS },
+        )
+        .then((response) => response.data.data.profile ?? null)
+        .catch(() => null),
+    ]);
+    return { validity, profile };
   }
 
   @backgroundMethod()

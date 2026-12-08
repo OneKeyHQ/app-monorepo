@@ -8,6 +8,7 @@ import {
   Button,
   Icon,
   NumberSizeableText,
+  ScrollView,
   SizableText,
   Skeleton,
   Spinner,
@@ -18,6 +19,7 @@ import {
 } from '@onekeyhq/components';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import type { ITradingViewChartMode } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls';
+import { TradingViewDesktopToolbarContext } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/TradingViewDesktopToolbarContext';
 import useFormatDate from '@onekeyhq/kit/src/hooks/useFormatDate';
 import { MarketTokenPrice } from '@onekeyhq/kit/src/views/Market/components/MarketTokenPrice';
 import { PriceChangePercentage } from '@onekeyhq/kit/src/views/Market/components/PriceChangePercentage';
@@ -44,6 +46,7 @@ import {
   MARKET_DETAIL_TABS_MIN_HEIGHT,
   MARKET_DETAIL_TRADE_COLUMN_PROPS,
 } from '../../marketDesktopLayoutConstants';
+import { useMarketDetailChartAnalytics } from '../../utils/marketDetailAnalytics';
 import { Portfolio } from '../components/InformationTabs/components/Portfolio';
 import { MarketAboutDescription } from '../components/MarketAboutDescription';
 import {
@@ -55,11 +58,10 @@ import {
 } from '../components/StockAnalystGauge';
 import { StockFinancials } from '../components/StockFinancials/StockFinancials';
 import {
-  type IStockSimpleChartRange,
-  STOCK_SHARE_SIMPLE_CHART_RANGES,
   StockSimpleChart,
-  TOKEN_SIMPLE_CHART_RANGES,
-  resolveStockSimpleChartRangeForPriceMode,
+  StockSimpleChartTimeRangeSelect,
+  hasStockSimpleChartSessions,
+  useStockSimpleChartSelection,
 } from '../components/StockSimpleChart';
 import { ShareButton } from '../components/TokenDetailHeader/ShareButton';
 import { MarketTokenSelector } from '../components/TokenSelector/MarketTokenSelector';
@@ -71,7 +73,7 @@ import {
 import { useStockDetail } from '../hooks/StockDetailContext';
 import { useMarketDetailPositionTab } from '../hooks/useMarketDetailPositionTab';
 import { useMarketDetailTabMinHeight } from '../hooks/useMarketDetailTabMinHeight';
-import { useStockPortfolioData } from '../hooks/useStockPortfolioData';
+import { useSelectedStockTokenTrading } from '../hooks/useSelectedStockTokenTrading';
 import { useStockPriceSource } from '../hooks/useStockPriceSource';
 import { useTokenDetail } from '../hooks/useTokenDetail';
 import {
@@ -97,6 +99,7 @@ import {
   MARKET_SIMPLE_CHART_RANGE_GAP,
   MARKET_SIMPLE_CHART_RANGE_LABEL_IDS,
   MARKET_SIMPLE_CHART_RANGE_MIN_WIDTH,
+  MARKET_SIMPLE_CHART_TIME_RANGE_MIN_WIDTH,
 } from './components/marketSimpleChartConstants';
 import { StockChartModeControl } from './components/StockChartModeControl';
 import { StockEventsSection } from './components/StockEventsSection';
@@ -106,6 +109,8 @@ import {
   STOCK_DETAIL_COLUMN_GAP,
   STOCK_DETAIL_HORIZONTAL_GUTTER,
 } from './stockDesktopLayoutConstants';
+
+import type { IMarketDetailPortfolioData } from '../hooks/useMarketDetailPortfolioData';
 
 type IStockDetailTab = 'overview' | 'position';
 
@@ -179,6 +184,14 @@ function StockPageHeader({
                   stockPreview?.logoUrl ||
                   tokenDetail?.logoUrl ||
                   stock?.sourceLogoUri
+                }
+                symbol={
+                  stockDetail?.symbol ||
+                  stockPreview?.symbol ||
+                  stock?.underlyingAssetTicker ||
+                  stock?.title ||
+                  tokenDetail?.symbol ||
+                  stockId
                 }
                 fallbackIcon="CryptoCoinOutline"
               />
@@ -362,6 +375,9 @@ function StockPriceHeader({
         selectedTokenVariant?.tradingHours?.isPaused,
     });
   }, [stockDetail, tokenDetail?.stock, selectedTokenVariant]);
+  // The token price follows the token selected in the trade panel, so its
+  // status does too: switching to a 24/5 token outside its hours reads closed.
+  const tokenTrading = useSelectedStockTokenTrading(!isSharePrice);
 
   const changeValueText = priceChangeValue?.toFixed();
 
@@ -449,12 +465,14 @@ function StockPriceHeader({
             </SizableText>
           </XStack>
         </XStack>
-        {/* The token price updates around the clock, so its quote is never
-            stale — only the share price reports when it last moved. */}
+        {/* With the token price shown, the chip reports the selected token's
+            own status. Token prices keep moving even while a 24/5 token is
+            closed, so only the share price reports when it last moved. */}
         <StockMarketStatusBadge
           stock={stockStatus}
           variant="inline"
           showLastUpdate={isSharePrice}
+          tokenTrading={tokenTrading}
         />
       </YStack>
 
@@ -535,6 +553,13 @@ function StockPriceHeader({
   );
 }
 
+const FALLBACK_TOOLBAR_CONTENT_STYLE = {
+  flexGrow: 1,
+  py: '$1',
+  alignItems: 'center',
+  justifyContent: 'flex-end',
+} as const;
+
 export function StockChart({
   active,
   chartContainerTestID,
@@ -563,21 +588,54 @@ export function StockChart({
   const intl = useIntl();
   const [{ mode }, setChartDisplayMode] =
     useMarketDetailChartDisplayModePersistAtom();
-  const [selectedRange, setRange] = useState<IStockSimpleChartRange>('1D');
-  const range = resolveStockSimpleChartRangeForPriceMode({
+  const { stockDetail } = useStockDetail();
+  const chartAnalytics = useMarketDetailChartAnalytics();
+  const {
+    range,
+    session,
+    capsuleSession,
+    selectedRange,
+    selectRange,
+    selectSession,
+    showsSessions,
+    chartRanges,
+  } = useStockSimpleChartSelection(
     priceMode,
-    range: selectedRange,
-  });
+    stockDetail?.marketStatus?.session,
+    hasStockSimpleChartSessions(stockDetail),
+  );
   const isSimpleMode = mode === 'simple';
-  const chartRanges =
-    priceMode === 'share'
-      ? STOCK_SHARE_SIMPLE_CHART_RANGES
-      : TOKEN_SIMPLE_CHART_RANGES;
+  const proToolbar = useMemo(
+    () =>
+      isChartFullscreen ? null : (
+        <MarketDetailProChartControls
+          inline
+          testID="stock-chart-mode-control-pro"
+          top={MARKET_CHART_TOOLBAR_VERTICAL_INSET}
+          fullscreenTestID="stock-chart-fullscreen-toggle"
+          chartMode={chartMode}
+          isChartSwitchDisabled={isChartSwitchDisabled}
+          onChartSwitch={onChartSwitch}
+          onEnterChartFullscreen={onEnterChartFullscreen}
+        />
+      ),
+    [
+      chartMode,
+      isChartFullscreen,
+      isChartSwitchDisabled,
+      onChartSwitch,
+      onEnterChartFullscreen,
+    ],
+  );
   const rangeSelectorWidth =
     chartRanges.length * MARKET_SIMPLE_CHART_RANGE_MIN_WIDTH +
-    (chartRanges.length - 1) * MARKET_SIMPLE_CHART_RANGE_GAP;
+    (chartRanges.length - 1) * MARKET_SIMPLE_CHART_RANGE_GAP +
+    (showsSessions
+      ? MARKET_SIMPLE_CHART_TIME_RANGE_MIN_WIDTH + MARKET_SIMPLE_CHART_RANGE_GAP
+      : 0);
   const handleModeChange = (nextMode: IMarketDetailChartDisplayMode) => {
     setChartDisplayMode({ mode: nextMode });
+    chartAnalytics?.onChartDisplayModeSwitch(mode, nextMode);
   };
 
   // The toolbar goes to the container's footer, under the resize handle: the
@@ -600,6 +658,15 @@ export function StockChart({
         alignItems="center"
         gap="$0.5"
       >
+        {isSimpleMode && showsSessions ? (
+          <StockSimpleChartTimeRangeSelect
+            testID="stock-chart-time-range"
+            height={32}
+            capsuleSession={capsuleSession}
+            session={session}
+            onSessionChange={selectSession}
+          />
+        ) : null}
         {isSimpleMode
           ? chartRanges.map((item) => {
               return (
@@ -617,9 +684,12 @@ export function StockChart({
                     px="$2"
                     borderWidth={0}
                     size="small"
-                    variant={range === item ? 'secondary' : 'tertiary'}
+                    variant={selectedRange === item ? 'secondary' : 'tertiary'}
                     borderRadius="$full"
-                    onPress={() => setRange(item)}
+                    onPress={() => {
+                      selectRange(item);
+                      chartAnalytics?.onSimpleChartRangeSelect(range, item);
+                    }}
                   >
                     {intl.formatMessage({
                       id: MARKET_SIMPLE_CHART_RANGE_LABEL_IDS[item],
@@ -657,25 +727,36 @@ export function StockChart({
           <StockSimpleChart
             active={active}
             range={range}
+            session={session}
             priceMode={priceMode}
             priceScaleFormat="full"
           />
         ) : (
           <>
-            <Stack flex={1} minWidth={0} overflow="hidden">
-              {marketTradingView}
-            </Stack>
-            {isChartFullscreen ? null : (
-              <MarketDetailProChartControls
-                testID="stock-chart-mode-control-pro"
-                top={MARKET_CHART_TOOLBAR_VERTICAL_INSET}
-                fullscreenTestID="stock-chart-fullscreen-toggle"
-                chartMode={chartMode}
-                isChartSwitchDisabled={isChartSwitchDisabled}
-                onChartSwitch={onChartSwitch}
-                onEnterChartFullscreen={onEnterChartFullscreen}
-              />
-            )}
+            {/* Nothing hosts these controls when the Pro chart is missing, so
+                they take a row of their own rather than vanishing with it. */}
+            {marketTradingView === null || marketTradingView === undefined ? (
+              <ScrollView
+                testID="stock-chart-fallback-toolbar"
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                width="100%"
+                height={MARKET_CHART_TOOLBAR_HEIGHT}
+                flexGrow={0}
+                flexShrink={0}
+                contentContainerStyle={FALLBACK_TOOLBAR_CONTENT_STYLE}
+              >
+                {proToolbar}
+              </ScrollView>
+            ) : null}
+            {/* Rides inside the chart's own desktop toolbar, as on token
+                pages, so it never covers the row's trailing controls, e.g.
+                the chart layouts menu. */}
+            <TradingViewDesktopToolbarContext.Provider value={proToolbar}>
+              <Stack flex={1} minWidth={0} overflow="hidden">
+                {marketTradingView}
+              </Stack>
+            </TradingViewDesktopToolbarContext.Provider>
           </>
         )}
       </YStack>
@@ -1434,6 +1515,7 @@ export function StockDesktopLayout({
   onChartSwitch,
   onEnterChartFullscreen,
   initialSection,
+  portfolio,
 }: {
   active?: boolean;
   marketTradingView: ReactNode;
@@ -1451,16 +1533,17 @@ export function StockDesktopLayout({
   // control row hands its trailing slots to this page's stable overlay.
   onEnterChartFullscreen: () => void;
   initialSection?: IMarketStockDetailInitialSection;
+  portfolio: IMarketDetailPortfolioData;
 }) {
   const { selectedTokenVariant, stockDetail } = useStockDetail();
   const {
     portfolioData: stockPortfolioData,
     resolvedVariantKeys,
     isRefreshing: isStockPortfolioRefreshing,
-    hasAccount: hasStockPortfolioAccount,
+    hasPortfolioAccount: hasStockPortfolioAccount,
     isPortfolioPending: isStockPortfolioPending,
-    isPortfolioIncomplete: isStockPortfolioIncomplete,
-  } = useStockPortfolioData();
+    isPortfolioFailed: isStockPortfolioIncomplete,
+  } = portfolio;
   const {
     priceMode,
     handlePriceModeChange,

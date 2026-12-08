@@ -1,18 +1,23 @@
 import {
   EOnChainHistoryTransferType,
   type IAccountHistoryTx,
+  type IOnChainHistoryTx,
   type IOnChainHistoryTxTransfer,
 } from '../../types/history';
+import { EDecodedTxActionType, EDecodedTxStatus } from '../../types/tx';
 
 import {
   convertHistoryTxsFiatCurrency,
+  convertToSectionGroups,
+  getHistoryTxDetailInfo,
   getOnChainHistoryTransferDisplayAddress,
+  getPrivateSendHistoryDisplaySends,
   getUtxoHistoryDisplayValue,
   scaleFeeFiatValueToNativeFee,
 } from './historyUtils';
 
 import type { ICurrencyItem } from '../../types/currency';
-import type { IDecodedTxTransferInfo } from '../../types/tx';
+import type { IDecodedTx, IDecodedTxTransferInfo } from '../../types/tx';
 
 function transfer(
   values: Partial<IOnChainHistoryTxTransfer>,
@@ -28,6 +33,138 @@ function transfer(
     ...values,
   };
 }
+
+describe('getPrivateSendHistoryDisplaySends', () => {
+  const decodedTx: IDecodedTx = {
+    txid: 'btc-payment',
+    owner: 'wallet',
+    signer: 'wallet',
+    accountId: 'btc-account',
+    networkId: 'btc--0',
+    status: EDecodedTxStatus.Confirmed,
+    isFinal: true,
+    actions: [],
+    extraInfo: null,
+    nativeAmount: '303.70841663',
+    utxoNetAmount: '1.10000568',
+    totalFeeInNative: '0.00000568',
+  };
+  const input: IDecodedTxTransferInfo = {
+    from: 'wallet',
+    to: '',
+    tokenIdOnNetwork: '',
+    name: 'Bitcoin',
+    icon: 'btc-icon',
+    symbol: 'BTC',
+    isNative: true,
+    isOwn: true,
+    amount: '2',
+    rawAmount: '2',
+    price: '75600',
+  };
+
+  it('combines native BTC debits into one display payment without mutating the inputs', () => {
+    const sends = [input, { ...input, from: 'other-input', amount: '3' }];
+    expect(getPrivateSendHistoryDisplaySends({ decodedTx, sends })).toEqual([
+      { ...input, amount: '1.1', rawAmount: undefined },
+    ]);
+    expect(sends.map(({ amount }) => amount)).toEqual(['2', '3']);
+  });
+
+  it('corrects legacy indexed BTC debits when only owned change was recorded', () => {
+    const sends = [{ ...input, amount: '303.70841663', rawAmount: undefined }];
+    const legacyTx: IDecodedTx = {
+      ...decodedTx,
+      utxoNetAmount: undefined,
+      nativeAmount: '1.10000568',
+      actions: [
+        {
+          type: EDecodedTxActionType.ASSET_TRANSFER,
+          assetTransfer: {
+            from: 'wallet',
+            to: 'provider',
+            sends,
+            receives: [
+              { ...input, amount: '302.60841095', rawAmount: undefined },
+            ],
+          },
+        },
+      ],
+    };
+    expect(
+      getPrivateSendHistoryDisplaySends({
+        decodedTx: legacyTx,
+        sends,
+        isIndexedHistory: true,
+      }),
+    ).toEqual([{ ...sends[0], amount: '1.1' }]);
+    expect(
+      getPrivateSendHistoryDisplaySends({ decodedTx: legacyTx, sends }),
+    ).toBe(sends);
+  });
+
+  it('preserves a legacy indexed self-transfer whose amount was projected', () => {
+    const sends = [input];
+    const legacyTx: IDecodedTx = {
+      ...decodedTx,
+      utxoNetAmount: undefined,
+      nativeAmount: '1.99999432',
+      actions: [
+        {
+          type: EDecodedTxActionType.ASSET_TRANSFER,
+          assetTransfer: {
+            from: 'wallet',
+            to: 'wallet-other-address',
+            sends,
+            receives: [
+              { ...input, amount: '1.99999432', rawAmount: undefined },
+            ],
+          },
+        },
+      ],
+    };
+    expect(
+      getPrivateSendHistoryDisplaySends({
+        decodedTx: legacyTx,
+        sends,
+        isIndexedHistory: true,
+      }),
+    ).toBe(sends);
+  });
+
+  it.each<Partial<IDecodedTx>>([
+    { networkId: 'sol--101' },
+    { isFinal: false, status: EDecodedTxStatus.Pending },
+    { utxoNetAmount: undefined },
+    { utxoNetAmount: '0' },
+    { totalFeeInNative: undefined },
+    { totalFeeInNative: 'Infinity' },
+    { totalFeeInNative: '-1' },
+    { utxoNetAmount: '0.00000568' },
+  ])(
+    'preserves the transfer entries without a usable BTC debit (%j)',
+    (overrides) => {
+      const sends = [input];
+      expect(
+        getPrivateSendHistoryDisplaySends({
+          decodedTx: { ...decodedTx, ...overrides },
+          sends,
+        }),
+      ).toBe(sends);
+    },
+  );
+
+  it('preserves local send outputs and mixed asset entries', () => {
+    const localSends = [{ ...input, isOwn: undefined }];
+    const mixedSends = [input, { ...input, isNative: false }];
+    expect(
+      getPrivateSendHistoryDisplaySends({ decodedTx, sends: localSends }),
+    ).toBe(localSends);
+    expect(
+      getPrivateSendHistoryDisplaySends({ decodedTx, sends: mixedSends }),
+    ).toBe(mixedSends);
+  });
+});
 
 describe('getOnChainHistoryTransferDisplayAddress', () => {
   it('never returns a shielded label as an address', () => {
@@ -384,4 +521,88 @@ describe('scaleFeeFiatValueToNativeFee', () => {
       }),
     ).toBeUndefined();
   });
+});
+
+describe('history without calendar timestamps', () => {
+  it('keeps undated private rows in order without headings and groups dated rows by date', () => {
+    const item: IAccountHistoryTx = {
+      id: '0x1',
+      isLocalCreated: false,
+      decodedTx: {
+        txid: '0x1',
+        owner: '0x1',
+        signer: '0x1',
+        accountId: 'test',
+        networkId: 'starknet--mainnet',
+        nonce: 0,
+        actions: [],
+        extraInfo: null,
+        status: EDecodedTxStatus.Confirmed,
+        block: 123,
+      },
+    };
+    const date = jest.fn(() => 'calendar date');
+    const dated = {
+      ...item,
+      id: 'dated',
+      decodedTx: { ...item.decodedTx, createdAt: 1000 },
+    };
+    const older = {
+      ...item,
+      id: 'older',
+      decodedTx: { ...item.decodedTx, block: 120 },
+    };
+    const result = convertToSectionGroups({
+      items: [item, older, dated],
+      formatDate: date,
+      hideUndatedHeaders: true,
+    });
+    expect(result).toEqual([
+      { data: [item, older] },
+      { title: 'calendar date', data: [dated] },
+    ]);
+    expect(date).toHaveBeenCalledTimes(1);
+    expect(date).toHaveBeenCalledWith(1000);
+  });
+});
+
+it('scales the detail fiat fee when a receipt replaces the local estimated fee', () => {
+  const historyTx = {
+    decodedTx: { nonce: 7, totalFeeInNative: '2', totalFeeFiatValue: '0.1' },
+  } as IAccountHistoryTx;
+  const txDetails = { gasFee: '1' } as IOnChainHistoryTx;
+  expect(getHistoryTxDetailInfo({ txDetails, historyTx })).toMatchObject({
+    gasFee: '1',
+    gasFeeFiatValue: '0.05',
+    nonce: 7,
+  });
+  expect(
+    getHistoryTxDetailInfo({
+      txDetails: { ...txDetails, gasFee: undefined },
+      historyTx,
+    }),
+  ).toMatchObject({ gasFee: '2', gasFeeFiatValue: '0.1' });
+});
+
+it('adds an actual protocol payment only in the fee display, leaving network gas intact', () => {
+  const txDetails = {
+    gasFee: '2',
+    gasFeeFiatValue: '0.06',
+    protocolFeeInNative: '4.5',
+  } as IOnChainHistoryTx;
+  expect(
+    getHistoryTxDetailInfo({ txDetails, historyTx: undefined }),
+  ).toMatchObject({
+    gasFee: '2',
+    gasFeeFiatValue: '0.06',
+    protocolFeeInNative: '4.5',
+    feeInNative: '6.5',
+    feeFiatValue: '0.195',
+  });
+  expect(
+    getHistoryTxDetailInfo({
+      txDetails: { ...txDetails, protocolFeeInNative: '0' },
+      historyTx: undefined,
+    }),
+  ).toMatchObject({ feeInNative: '2', feeFiatValue: '0.06' });
 });

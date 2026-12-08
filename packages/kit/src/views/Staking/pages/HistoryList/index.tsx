@@ -47,6 +47,7 @@ import { capitalizeString } from '../../utils/utils';
 
 import {
   buildPendingStakeHistory,
+  pendingStakeHistoryType,
   resolvePendingTokenLogo,
 } from './pendingHistory';
 
@@ -156,6 +157,7 @@ const HistoryItem = ({
     <ListItem
       avatarProps={{
         src: logoURI,
+        bg: 'transparent',
         fallbackProps: {
           w: '$10',
           h: '$10',
@@ -378,34 +380,31 @@ function HistoryList() {
             networkId,
             stakeTag,
           });
-        const localNormalizedItems = localItems.map((item) =>
-          buildPendingStakeHistory({
-            decodedTx: item.decodedTx,
-            stakingInfo: item.stakingInfo,
-            title: labelFn(item.stakingInfo.label),
-            tokens: historyResp.tokens,
-          }),
-        );
-        if (localNormalizedItems.length > 0) {
-          let direction = '';
-          if (filterType === 'stake') {
-            direction = 'send';
-          } else if (filterType === 'withdraw') {
-            direction = 'receive';
-          }
-          const pendingItems =
-            filterType === 'all'
-              ? localNormalizedItems
-              : localNormalizedItems.filter(
-                  (item) => item.direction === direction,
-                );
-          if (pendingItems.length > 0) {
-            sections.unshift({
-              title: intl.formatMessage({ id: ETranslations.global_pending }),
-              data: localNormalizedItems,
-              isPending: true,
-            } as IHistorySectionItem);
-          }
+        const indexed = new Set(historyResp.list.map((entry) => entry.txHash));
+        const pendingItems = localItems
+          .filter(
+            ({ decodedTx, stakingInfo }) =>
+              !indexed.has(decodedTx.txid) &&
+              (filterType === 'all' ||
+                pendingStakeHistoryType(
+                  stakingInfo,
+                  historyResp.filter ?? {},
+                ) === filterType),
+          )
+          .map((item) =>
+            buildPendingStakeHistory({
+              decodedTx: item.decodedTx,
+              stakingInfo: item.stakingInfo,
+              title: labelFn(item.stakingInfo.label),
+              tokens: historyResp.tokens,
+            }),
+          );
+        if (pendingItems.length) {
+          sections.unshift({
+            title: intl.formatMessage({ id: ETranslations.global_pending }),
+            data: pendingItems,
+            isPending: true,
+          } as IHistorySectionItem);
         }
       }
       return {
@@ -444,9 +443,9 @@ function HistoryList() {
           loading={isLoadingState({ result, isLoading })}
           onRefresh={run}
         >
-          <XStack px="$5">
+          <YStack px="$5">
             <EarnAlert alerts={alerts} />
-          </XStack>
+          </YStack>
           {result ? (
             <HistoryContent
               sections={result.sections}

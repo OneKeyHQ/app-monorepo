@@ -21,6 +21,8 @@ import {
   EModalRoutes,
   EModalSignatureConfirmRoutes,
 } from '@onekeyhq/shared/src/routes';
+import type { IPreSendActionContext } from '@onekeyhq/shared/src/routes';
+import type { IPreActionsLifecycleEvent } from '@onekeyhq/shared/src/routes/signatureConfirm';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import type { IDappSourceInfo } from '@onekeyhq/shared/types';
 import type {
@@ -30,10 +32,18 @@ import type {
 import type { IPrimeInfiniBeforeBroadcastAction } from '@onekeyhq/shared/types/prime/primeTypes';
 import type { IStakingInfo } from '@onekeyhq/shared/types/staking';
 import type { ISwapTxInfo } from '@onekeyhq/shared/types/swap/types';
-import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
+import type {
+  IBroadcastAcceptedFact,
+  ISendTxOnSuccessData,
+} from '@onekeyhq/shared/types/tx';
 
 import backgroundApiProxy from '../background/instance/backgroundApiProxy';
+import { captureEarnWindowReturnOnSend } from '../views/Earn/earnWindowReturn';
 
+import {
+  requestTxConfirmation,
+  waitForSendPrerequisite,
+} from './transactionConfirmationUtils';
 import useAppNavigation from './useAppNavigation';
 
 type IParams = {
@@ -51,13 +61,34 @@ type IBuildUnsignedTxParams = {
   swapInfo?: ISwapTxInfo;
   stakingInfo?: IStakingInfo;
   onSuccess?: (data: ISendTxOnSuccessData[]) => void;
+  onLateBroadcastAccepted?: (
+    fact: IBroadcastAcceptedFact,
+  ) => void | Promise<void>;
   onFail?: (error: Error) => void;
+  // Confirmation-only observer; setup errors retain onFail's existing semantics.
+  onConfirmationFail?: (error: Error) => void;
+  onSafePreSendFail?: (error: Error) => void;
   onCancel?: () => void;
-  onBeforeSend?: () => void | Promise<void>;
+  onBeforeSend?: (params?: {
+    preSendTx?: { txid: string; orderId?: string };
+    // The native amount a Max send carries once its fee is taken out here.
+    nativeMaxSendAmount?: string;
+    // The transactions as they are about to be signed.
+    unsignedTxs?: readonly IUnsignedTxPro[];
+  }) => void | Promise<void>;
+  preserveBatchTxIds?: boolean;
+  onBeforePreActions?: (
+    context?: IPreSendActionContext,
+  ) => void | Promise<void>;
+  onPreActionsLifecycle?: (event: IPreActionsLifecycleEvent) => void;
+  reviewQuoteValidUntil?: number;
   isNavigationCurrent?: () => boolean;
   broadcastDeadline?: number;
   beforeBroadcastAction?: IPrimeInfiniBeforeBroadcastAction;
   sameModal?: boolean;
+  popStack?: boolean;
+  transactionStep?: { step: number; total: number };
+  prerequisites?: { isCurrent: () => boolean };
   transferPayload?: ITransferPayload;
   signOnly?: boolean;
   useFeeInTx?: boolean;
@@ -129,13 +160,26 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
   const intl = useIntl();
 
   const normalizeTxConfirm: INavigationToTxConfirm = useCallback(
-    async (params: IBuildUnsignedTxParams) => {
+    async function confirm(
+      params: IBuildUnsignedTxParams,
+      hasConfirmedPrerequisite = false,
+    ) {
       const {
         sameModal,
-        onSuccess,
+        popStack,
+        transactionStep,
+        prerequisites,
+        onSuccess: onSuccessBase,
+        onLateBroadcastAccepted: onLateBroadcastAcceptedBase,
         onFail,
+        onConfirmationFail,
+        onSafePreSendFail,
         onCancel,
         onBeforeSend,
+        preserveBatchTxIds,
+        onBeforePreActions,
+        onPreActionsLifecycle,
+        reviewQuoteValidUntil,
         isNavigationCurrent,
         broadcastDeadline,
         beforeBroadcastAction,
@@ -156,6 +200,32 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
       if (isNavigationCurrent && !isNavigationCurrent()) {
         return;
       }
+      const markEarnSent =
+        stakingInfo && !signOnly
+          ? captureEarnWindowReturnOnSend(stakingInfo.label, {
+              accountId,
+              networkId,
+            })
+          : undefined;
+      const onSuccess: typeof onSuccessBase = markEarnSent
+        ? (data) => {
+            markEarnSent();
+            onSuccessBase?.(data);
+          }
+        : onSuccessBase;
+      const onLateBroadcastAccepted: typeof onLateBroadcastAcceptedBase =
+        markEarnSent
+          ? (fact) => {
+              if (
+                fact.accountId === accountId &&
+                fact.networkId === networkId &&
+                fact.txid
+              ) {
+                markEarnSent();
+              }
+              return onLateBroadcastAcceptedBase?.(fact);
+            }
+          : onLateBroadcastAcceptedBase;
       try {
         let unsignedTxs: IUnsignedTxPro[] = [];
         if (unsignedTxsFromParams?.length) {
@@ -229,6 +299,80 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
           });
         }
 
+        const settings =
+          await backgroundApiProxy.serviceNetwork.getVaultSettings({
+            networkId,
+          });
+        const prepared = settings.prepareSendConfirmation
+          ? await backgroundApiProxy.serviceSend.prepareSendConfirmation({
+              accountId,
+              networkId,
+              unsignedTxs,
+              confirmPrerequisites: Boolean(prerequisites),
+            })
+          : undefined;
+        if (prepared) unsignedTxs = prepared.unsignedTxs;
+
+        if (prepared?.prerequisite) {
+          if (hasConfirmedPrerequisite) {
+            throw new OneKeyLocalError({
+              key: ETranslations.tx_confirm_waiting__desc,
+            });
+          }
+          const isCurrent =
+            prerequisites?.isCurrent ?? isNavigationCurrent ?? (() => true);
+          const { unsignedTx: prerequisite, pendingTxid } =
+            prepared.prerequisite;
+          if (!isCurrent()) return;
+
+          let prerequisiteTxid = pendingTxid;
+          if (prerequisite) {
+            const result = await requestTxConfirmation(
+              (callbacks) =>
+                confirm({
+                  sameModal,
+                  popStack: sameModal ? false : undefined,
+                  transactionStep: { step: 1, total: 2 },
+                  unsignedTxs: [prerequisite],
+                  isNavigationCurrent: isCurrent,
+                  ...callbacks,
+                  // The open confirmation still owns retry after a send failure.
+                  onConfirmationFail: noop,
+                }),
+              isCurrent,
+            );
+            prerequisiteTxid = result?.[0]?.signedTx.txid;
+            if (!prerequisiteTxid) {
+              if (isCurrent()) onCancel?.();
+              return;
+            }
+          }
+          if (
+            prerequisiteTxid &&
+            !(await waitForSendPrerequisite({
+              accountId,
+              networkId,
+              txid: prerequisiteTxid,
+              isCurrent,
+            }))
+          )
+            return;
+          if (!isCurrent()) return;
+          await confirm(
+            {
+              ...params,
+              isNavigationCurrent: isCurrent,
+              encodedTx: undefined,
+              unsignedTxs: undefined,
+              feeInfos: undefined,
+              transfersInfo: prepared.prerequisite.transfersInfo,
+              transactionStep: { step: 2, total: 2 },
+            },
+            true,
+          );
+          return;
+        }
+
         const target =
           params.isInternalSwap && !transferPayloadBase?.isPrivateSend
             ? EModalSignatureConfirmRoutes.TxConfirmFromSwap
@@ -263,9 +407,15 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
             networkId,
             unsignedTxs,
             onSuccess,
-            onFail,
+            onLateBroadcastAccepted,
+            onFail: onConfirmationFail ?? onFail,
+            onSafePreSendFail,
             onCancel,
             onBeforeSend,
+            preserveBatchTxIds,
+            onBeforePreActions,
+            onPreActionsLifecycle,
+            reviewQuoteValidUntil,
             broadcastDeadline,
             beforeBroadcastAction,
             transferPayload,
@@ -273,6 +423,8 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
             useFeeInTx,
             feeInfoEditable,
             gasAccountScenario,
+            ...(popStack !== undefined ? { popStack } : {}),
+            ...(transactionStep ? { transactionStep } : {}),
           });
         } else {
           navigation.pushModal(EModalRoutes.SignatureConfirmModal, {
@@ -282,9 +434,15 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
               networkId,
               unsignedTxs,
               onSuccess,
-              onFail,
+              onLateBroadcastAccepted,
+              onFail: onConfirmationFail ?? onFail,
+              onSafePreSendFail,
               onCancel,
               onBeforeSend,
+              preserveBatchTxIds,
+              onBeforePreActions,
+              onPreActionsLifecycle,
+              reviewQuoteValidUntil,
               broadcastDeadline,
               beforeBroadcastAction,
               transferPayload,
@@ -292,6 +450,8 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
               useFeeInTx,
               feeInfoEditable,
               gasAccountScenario,
+              ...(popStack !== undefined ? { popStack } : {}),
+              ...(transactionStep ? { transactionStep } : {}),
             },
           });
         }
@@ -308,7 +468,7 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
 
   const lightningSignatureConfirm: INavigationToTxConfirm = useCallback(
     async (params: IBuildUnsignedTxParams) => {
-      const { onSuccess, onFail, onCancel } = params;
+      const { onSuccess, onFail, onConfirmationFail, onCancel } = params;
 
       const { transfersInfo } = params;
       if (!transfersInfo?.length || transfersInfo?.length > 1) {
@@ -343,7 +503,7 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
                 transfersInfo,
                 lnurlDetails,
                 onSuccess,
-                onFail,
+                onFail: onConfirmationFail ?? onFail,
                 onCancel,
                 isSendFlow: true,
               });
@@ -354,7 +514,7 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
                 accountId,
                 lnurlDetails,
                 onSuccess,
-                onFail,
+                onFail: onConfirmationFail ?? onFail,
                 onCancel,
                 isSendFlow: true,
               });

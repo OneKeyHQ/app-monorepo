@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import BigNumber from 'bignumber.js';
@@ -30,10 +30,10 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import type { ColorTokens } from '@onekeyhq/components';
+import { RollingDigit } from '@onekeyhq/kit/src/components/RollingNumberText/RollingDigit';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { SwapTransactionResultStatus } from '@onekeyhq/kit/src/views/Swap/components/PreSwapConfirmResult';
 import SwapCommonInfoItem from '@onekeyhq/kit/src/views/Swap/components/SwapCommonInfoItem';
-import SwapProviderInfoItem from '@onekeyhq/kit/src/views/Swap/components/SwapProviderInfoItem';
 import { SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE } from '@onekeyhq/kit/src/views/Swap/utils/swapDesktopCardShadow';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -54,11 +54,10 @@ import type { IDustSweepState } from '../stateMachine';
 
 // Height of the summary action button; the desktop hidden-tokens row aligns to it.
 export const DUST_SWEEP_ACTION_HEIGHT = 46;
-// Mobile space above the action: reads as the same ~17pt as the gap between
-// the info rows above it (the rows' line boxes add ~2pt of their own).
+// Mobile space between the slippage row and the action.
 const MOBILE_ACTION_GAP = 15;
-// Receive row 60 + info rows 62 + action gap + action 46 + bottom padding 33.
-const MOBILE_SELECTION_FOOTER_HEIGHT = 60 + 62 + MOBILE_ACTION_GAP + 46 + 33;
+// Receive row 60 + slippage row 34 + action gap + action 46 + bottom padding 33.
+const MOBILE_SELECTION_FOOTER_HEIGHT = 60 + 34 + MOBILE_ACTION_GAP + 46 + 33;
 // Share of the screen the mobile live sheet may take; the result scrolls inside.
 const MOBILE_SHEET_MAX_HEIGHT_RATIO = 0.85;
 
@@ -70,7 +69,6 @@ const AMOUNT_TEXT_PROPS = {
   height: AMOUNT_LINE_HEIGHT,
 } as const;
 const SUBSCRIPT_FONT_SIZE = Math.ceil(AMOUNT_TEXT_PROPS.fontSize * 0.6);
-const DIGITS = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
 const AMOUNT_FLASH_STYLE = {
   position: 'absolute',
   top: -4,
@@ -78,45 +76,6 @@ const AMOUNT_FLASH_STYLE = {
   left: -12,
   right: -12,
 } as const;
-
-// One odometer column: the 0-9 strip slides to the current digit. Memoized so
-// unchanged columns skip re-rendering their ten digits on every sweep update.
-const DustSweepRollingDigit = memo(function DustSweepRollingDigit({
-  digit,
-  color,
-}: {
-  digit: number;
-  color?: ColorTokens;
-}) {
-  const reducedMotion = useReducedMotion();
-  // New columns (the total gaining digits) roll up from 0 like the others.
-  const offset = useSharedValue(0);
-  useEffect(() => {
-    const target = -digit * AMOUNT_LINE_HEIGHT;
-    offset.value = reducedMotion
-      ? target
-      : withTiming(target, { duration: 900, easing: Easing.out(Easing.cubic) });
-  }, [digit, offset, reducedMotion]);
-  const style = useAnimatedStyle(() => ({
-    transform: [{ translateY: offset.value }],
-  }));
-  return (
-    <Stack height={AMOUNT_LINE_HEIGHT} overflow="hidden">
-      <Animated.View style={style}>
-        {DIGITS.map((item) => (
-          <SizableText
-            key={item}
-            {...AMOUNT_TEXT_PROPS}
-            color={color}
-            textAlign="center"
-          >
-            {item}
-          </SizableText>
-        ))}
-      </Animated.View>
-    </Stack>
-  );
-});
 
 type IRollingSegment =
   | { kind: 'char'; char: string }
@@ -254,9 +213,11 @@ function DustSweepRollingAmount({
               </SizableText>
             );
           return /\d/.test(segment.char) ? (
-            <DustSweepRollingDigit
+            <RollingDigit
               key={key}
               digit={Number(segment.char)}
+              textProps={AMOUNT_TEXT_PROPS}
+              lineHeight={AMOUNT_LINE_HEIGHT}
               color={color}
             />
           ) : (
@@ -491,7 +452,6 @@ export function DustSweepSummary({
     canStart,
     loadStatus,
     assetStatus,
-    providerInfo,
   } = model;
   const { state } = session;
   const assetSyncError = selecting && assetStatus === 'error' && !canStart;
@@ -614,7 +574,7 @@ export function DustSweepSummary({
           ? Math.round(windowHeight * MOBILE_SHEET_MAX_HEIGHT_RATIO)
           : undefined
       }
-      flexShrink={0}
+      flexShrink={desktop ? 1 : 0}
       px="$5"
       pt={desktop ? '$5' : '$0'}
       pb={desktop ? '$5' : 33}
@@ -640,6 +600,7 @@ export function DustSweepSummary({
               <Token
                 size="md"
                 tokenImageUri={nativeToken?.logoURI}
+                symbol={nativeToken?.symbol}
                 networkId={nativeToken?.networkId}
                 showNetworkIcon
               />
@@ -676,34 +637,7 @@ export function DustSweepSummary({
             </YStack>
           </XStack>
           {desktop ? <Divider /> : null}
-          <YStack height={desktop ? 65 : 62} pt={desktop ? 16 : 14} gap="$2">
-            <XStack height={20} alignItems="center" gap="$2">
-              <Stack flex={1} minWidth={0}>
-                <SwapProviderInfoItem
-                  testID="dust-sweep-provider"
-                  showFeeInfo={false}
-                  fromToken={selected[0]}
-                  toToken={nativeToken}
-                  // The configured provider; quotes happen per token on submit.
-                  providerIcon={
-                    loadStatus === 'ready' ? (providerInfo?.logo ?? '') : ''
-                  }
-                  providerName={
-                    loadStatus === 'ready'
-                      ? (providerInfo?.providerName ?? '')
-                      : ''
-                  }
-                  allowProviderWithoutTokens
-                  isLoading={loadStatus === 'loading'}
-                  showEmptyPlaceholder
-                  valueProps={{
-                    numberOfLines: 1,
-                    maxWidth: desktop ? 180 : 164,
-                    flexShrink: 1,
-                  }}
-                />
-              </Stack>
-            </XStack>
+          <YStack height={desktop ? 37 : 34} pt={desktop ? 16 : 14}>
             <SwapCommonInfoItem
               containerProps={{ height: 20 }}
               title={intl.formatMessage({
@@ -744,14 +678,14 @@ export function DustSweepSummary({
           </YStack>
         </>
       ) : null}
-      {!selecting && desktop ? result : null}
-      {!selecting && !desktop ? (
+      {!selecting ? (
         <ScrollView
-          // Size to the result (web defaults the basis to 0) and shrink only
-          // when the panel hits its cap.
+          // Keep actions visible when result reasons exceed the card or sheet.
+          testID="dust-sweep-result-scroll"
           flexGrow={0}
           flexShrink={1}
           flexBasis="auto"
+          minHeight={0}
           showsVerticalScrollIndicator={false}
         >
           {result}

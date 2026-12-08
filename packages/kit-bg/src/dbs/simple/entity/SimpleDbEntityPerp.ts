@@ -58,10 +58,6 @@ export type IPerpsAllDexsAssetCtxsSnapshotCacheEntry = {
 // layer can hydrate atoms without conversion. We keep them defined locally
 // in this entity to avoid creating an import edge from simpledb to jotai
 // atoms.
-// Field shapes intentionally mirror the atom types: each property is
-// required to be present but its value may be undefined. Don't use `?:` here
-// or the structural compatibility check with IPerpsActiveAccountSummaryAtom
-// breaks (TS treats optional keys as a wider type).
 export interface IPerpsAccountDisplayCacheSummary {
   accountAddress: string | undefined;
   accountValue: string | undefined;
@@ -72,12 +68,13 @@ export interface IPerpsAccountDisplayCacheSummary {
   totalNtlPos: string | undefined;
   totalRawUsd: string | undefined;
   withdrawable: string | undefined;
+  usdcWithdrawable?: string;
   totalUnrealizedPnl: string | undefined;
 }
 
 export interface IPerpsAccountDisplayCacheSpotBalanceItem {
   coin: string;
-  token: number;
+  token?: number;
   total: string;
   hold: string;
   entryNtl: string;
@@ -87,7 +84,8 @@ export interface IPerpsAccountDisplayCacheSpotBalances {
   accountAddress: string;
   balances: IPerpsAccountDisplayCacheSpotBalanceItem[];
   spotTotalUsd: string | undefined;
-  hasUnsupportedBalances?: boolean;
+  usesSpotMarks?: true;
+  spotTokenTotalUsd?: string;
 }
 
 export interface IPerpsAccountDisplayCacheEntry {
@@ -192,10 +190,23 @@ export interface ISimpleDbPerpData {
   perpsDepositTokenListCache?: Record<string, IPerpsDepositTokenListCacheEntry>;
 }
 
+// Older snapshots omit outcomes and use different spot prices.
+export function isCurrentPerpsPortfolioSnapshot(
+  snapshot: IHyperliquidPortfolioSnapshot | undefined,
+  address: string,
+): snapshot is IHyperliquidPortfolioSnapshot {
+  return (
+    typeof snapshot?.hasOutcomeBalances === 'boolean' &&
+    snapshot.address?.trim().toLowerCase() === address.trim().toLowerCase()
+  );
+}
+
 export class SimpleDbEntityPerp extends SimpleDbEntityBase<ISimpleDbPerpData> {
   entityName = 'perp';
 
   override enableCache = true;
+
+  protected override readonly enableReferenceEqualityWriteSkip = true;
 
   private _isCacheEntryFresh(updatedAt: number | undefined, maxAgeMs: number) {
     if (!updatedAt || maxAgeMs <= 0) {
@@ -881,7 +892,7 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<ISimpleDbPerpData> {
       return;
     }
     // Don't persist a half-loaded snapshot. spotTotalUsd undefined means the
-    // mids aren't ready yet and using it would re-introduce the unknown-as-
+    // marks aren't ready yet and using it would re-introduce the unknown-as-
     // empty flicker.
     if (data.spotTotalUsd === undefined) {
       return;
@@ -924,10 +935,7 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<ISimpleDbPerpData> {
     }
     const config = await this.getPerpData();
     const entry = config.hyperliquidPortfolioSnapshotByAddress?.[key];
-    if (!entry || this._normalizePerpsAccountKey(entry.address) !== key) {
-      return undefined;
-    }
-    return entry;
+    return isCurrentPerpsPortfolioSnapshot(entry, key) ? entry : undefined;
   }
 
   @backgroundMethod()

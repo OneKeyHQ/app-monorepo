@@ -47,11 +47,22 @@ const RECORDABLE_ENDPOINTS = [
     route: 'GET earn.onekeycn.com/earn/v1/available-assets',
     query: ['type'],
   },
+  { route: 'GET earn.onekeycn.com/earn/v1/banner/list' },
   { route: 'GET earn.onekeycn.com/earn/v1/block-region' },
+  { route: 'GET earn.onekeycn.com/earn/v1/borrow/markets' },
+  {
+    route: 'GET earn.onekeycn.com/earn/v1/borrow/reserves',
+    query: ['marketAddress', 'networkId', 'provider'],
+  },
   { route: 'GET earn.onekeycn.com/earn/v1/faq/list' },
+  { route: 'GET earn.onekeycn.com/earn/v2/available-assets' },
   {
     route: 'POST earn.onekeycn.com/earn/v2/recommend',
     body: /^\{"accounts":\[\]\}$/,
+  },
+  {
+    route: 'POST earn.onekeycn.com/earn/v2/stake-protocol/list',
+    body: /^\{\}$/,
   },
   { route: 'GET rebate.onekeycn.com/rebate/v1/invite/post-config' },
   {
@@ -68,9 +79,15 @@ const RECORDABLE_ENDPOINTS = [
   },
   { route: 'GET utility.onekeycn.com/utility/v1/app-update' },
   { route: 'GET utility.onekeycn.com/utility/v1/currency/exchange-rates/map' },
+  { route: 'GET utility.onekeycn.com/utility/v1/market/highlight' },
+  {
+    route: 'GET utility.onekeycn.com/utility/v1/market/asset/detail',
+    query: ['assetId', 'currency'],
+    values: { assetId: /^btc$/, currency: /^usd$/ },
+  },
   {
     route: 'POST utility.onekeycn.com/utility/v1/stocks/batch',
-    body: /^\{"stockIds":\["NVDA"\]\}$/,
+    body: /^\{"stockIds":\["NVDA"(?:,"AAPL")?\]\}$/,
   },
   {
     route: 'GET utility.onekeycn.com/utility/v1/market/tokens',
@@ -90,7 +107,7 @@ const RECORDABLE_ENDPOINTS = [
   },
   {
     route: 'GET utility.onekeycn.com/utility/v2/market/basic-config',
-    query: ['configVersion'],
+    query: ['configVersion', 'timeZone'],
   },
   {
     route: 'GET utility.onekeycn.com/utility/v2/market/token/list',
@@ -106,7 +123,12 @@ const RECORDABLE_ENDPOINTS = [
   },
   {
     route: 'POST utility.onekeycn.com/utility/v2/market/token/list/batch',
-    body: /^\{"currency":"usd","tokenAddressList":\[\{"chainId":"sol--101","contractAddress":"","isNative":true\}(,\{"chainId":"evm--1","contractAddress":"","isNative":true\})?\]\}$/,
+    body: /^\{"currency":"usd","tokenAddressList":\[\{"chainId":"sol--101","contractAddress":"","isNative":true\}(,\{"chainId":"evm--1","contractAddress":"","isNative":true\}(,\{"chainId":"evm--1","contractAddress":"0xdac17f958d2ee523a2206206994597c13d831ec7","isNative":false\})?)?\]\}$/,
+  },
+  {
+    route: 'GET utility.onekeycn.com/utility/v2/market/perps/token-list',
+    query: ['assetTypeVersion', 'category'],
+    values: { assetTypeVersion: /^3$/, category: /^all$/ },
   },
   {
     route: 'GET wallet.onekeycn.com/wallet/v1/health',
@@ -120,7 +142,7 @@ const RECORDABLE_ENDPOINTS = [
   { route: 'GET wallet.onekeycn.com/wallet/v1/portfolio/chains' },
   {
     route: 'POST api.hyperliquid.xyz/info',
-    body: /^\{("dex":"[a-z]*",)?"type":"(allMids|allPerpMetas|meta|metaAndAssetCtxs|spotMeta|spotMetaAndAssetCtxs)"\}$/,
+    body: /^\{(("dex":"[a-z]*",)?"type":"(allMids|allPerpMetas|meta|metaAndAssetCtxs|spotMeta|spotMetaAndAssetCtxs)"|"coin":"[A-Za-z0-9:@._-]{1,64}","type":"recentTrades")\}$/,
   },
 ];
 
@@ -298,10 +320,18 @@ function isApiUrl(url) {
   return API_HOST_PATTERNS.some((pattern) => pattern.test(hostname));
 }
 
+function publicMarketKey({ marketAddress, networkId, provider }) {
+  return JSON.stringify([
+    networkId.startsWith('evm--') ? marketAddress.toLowerCase() : marketAddress,
+    networkId,
+    provider,
+  ]);
+}
+
 /**
  * Why a request to an API host may not be recorded, or null when it may.
  */
-function recordRefusal({ method, url, postData, headers }) {
+function recordRefusal({ method, url, postData, headers, publicMarkets }) {
   const credential = CREDENTIAL_HEADERS.find((name) => headers?.[name]);
   if (credential) return `carries ${credential}`;
   const route = routeKey({ method, url });
@@ -321,12 +351,36 @@ function recordRefusal({ method, url, postData, headers }) {
       return 'query parameter value not allowed for this endpoint';
     }
   }
-  if (
-    endpoint.body &&
-    !endpoint.body.test(bodyKey(postData)) &&
-    !hourlyCandleRequest({ method, url, postData })
-  ) {
-    return 'request body not allowed for this endpoint';
+  if (route === 'GET earn.onekeycn.com/earn/v1/borrow/reserves') {
+    const params = new URL(url).searchParams;
+    const names = ['marketAddress', 'networkId', 'provider'];
+    if (
+      names.some((name) => params.getAll(name).length !== 1) ||
+      !publicMarkets?.has(
+        publicMarketKey(
+          Object.fromEntries(
+            names.map((name) => [name, params.get(name) || '']),
+          ),
+        ),
+      )
+    ) {
+      return 'market not in recorded public market list';
+    }
+  }
+  if (endpoint.body) {
+    let normalizedBody;
+    try {
+      normalizedBody = canonicalJson(JSON.parse(postData));
+    } catch {
+      return 'request body not allowed for this endpoint';
+    }
+    // Fixture keys hash long bodies; recording policy must inspect the JSON.
+    if (
+      !endpoint.body.test(normalizedBody) &&
+      !hourlyCandleRequest({ method, url, postData })
+    ) {
+      return 'request body not allowed for this endpoint';
+    }
   }
   return null;
 }
@@ -468,9 +522,12 @@ function createRecorder({ fixturePath, source, fresh, log }) {
   const existing = fresh ? emptyFixtureFile() : readFixtureFile(fixturePath);
   const recorded = new Map();
   const failures = new Map();
+  const publicMarkets = new Set();
+  let publicMarketsRecorded = false;
 
   return {
     source,
+    publicMarkets,
     fail(label, reason) {
       failures.set(label, reason);
     },
@@ -498,6 +555,34 @@ function createRecorder({ fixturePath, source, fresh, log }) {
       if (problem) {
         failures.set(label, problem);
         return false;
+      }
+      if (key === 'GET earn.onekeycn.com/earn/v1/borrow/markets') {
+        const markets = json?.code === 0 && json?.data?.markets;
+        const names = ['marketAddress', 'networkId', 'provider'];
+        if (
+          !Array.isArray(markets) ||
+          markets.some((market) =>
+            names.some(
+              (name) =>
+                typeof market?.[name] !== 'string' ||
+                !/^[a-zA-Z0-9_-]{1,128}$/.test(market[name]),
+            ),
+          )
+        ) {
+          failures.set(label, 'invalid public market list');
+          return false;
+        }
+        const nextMarkets = new Set(markets.map(publicMarketKey));
+        if (
+          publicMarketsRecorded &&
+          (nextMarkets.size !== publicMarkets.size ||
+            [...nextMarkets].some((market) => !publicMarkets.has(market)))
+        ) {
+          failures.set(label, 'public market list changed during recording');
+          return false;
+        }
+        for (const market of nextMarkets) publicMarkets.add(market);
+        publicMarketsRecorded = true;
       }
       const entry = recorded.get(key) || {
         key,
@@ -638,6 +723,18 @@ async function installNetworkIsolation({
       postData: request.postData(),
     };
 
+    // Cold-start runs use an ineligible device; never record device rewards.
+    if (
+      routeKey(keyInput) === 'GET rebate.onekeycn.com/rebate/v1/recall/progress'
+    ) {
+      increment(stats.stubbed, 'recall-ineligible');
+      return route.fulfill({
+        status: 204,
+        headers: apiResponseHeaders(),
+        body: '',
+      });
+    }
+
     if (mode === 'record') {
       const label = redactRequest(keyInput);
       if (!isApiUrl(url)) {
@@ -652,6 +749,7 @@ async function installNetworkIsolation({
       const refusal = recordRefusal({
         ...keyInput,
         headers: await request.allHeaders(),
+        publicMarkets: recorder.publicMarkets,
       });
       if (refusal) {
         recorder.fail(label, refusal);

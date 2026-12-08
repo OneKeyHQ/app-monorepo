@@ -6,6 +6,7 @@ import {
   normalizeBuyTokenBalance,
   timestamp,
 } from '@cowprotocol/contracts';
+import { HardwareErrorCode } from '@onekeyfe/hd-shared';
 import BigNumber from 'bignumber.js';
 import { cloneDeep, isEqual, isNil } from 'lodash';
 import { useIntl } from 'react-intl';
@@ -21,9 +22,14 @@ import type {
   IUnsignedTxPro,
 } from '@onekeyhq/core/src/types';
 import {
+  getScaledSwapLimitOrderBaseUnits,
+  getSwapDisplayRate,
+  getSwapLimitOrderBaseUnits,
+  hasScaledSwapLimitPair,
+} from '@onekeyhq/kit/src/views/Swap/utils/swapAmountUtils';
+import {
   useCurrencyPersistAtom,
   useInAppNotificationAtom,
-  useSettingsAtom,
   useSettingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type {
@@ -37,6 +43,12 @@ import {
   BATCH_SEND_TXS_FEE_UP_RATIO_FOR_SWAP,
 } from '@onekeyhq/shared/src/consts/walletConsts';
 import { OneKeyAppError, OneKeyError } from '@onekeyhq/shared/src/errors';
+import { BeforeSendAbortError } from '@onekeyhq/shared/src/errors/BeforeSendAbortError';
+import {
+  isSwapReviewQuoteExpiredWithoutSubmission,
+  isSwapReviewSigningFailureBeforeBroadcast,
+} from '@onekeyhq/shared/src/errors/swapReviewQuoteExpired';
+import { EOneKeyErrorClassNames } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import type { IOneKeyError } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import { isGasAccountSubmitResultUnknownError } from '@onekeyhq/shared/src/errors/utils/gasAccountErrorUtils';
 import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
@@ -53,6 +65,7 @@ import { applyCustomPriorityFeeToGasInfo } from '@onekeyhq/shared/src/utils/mark
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { toBigIntHex } from '@onekeyhq/shared/src/utils/numberUtils';
+import { isXmrSwapNetwork } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import type { INetworkAccount } from '@onekeyhq/shared/types/account';
 import type {
   IEstimateFeeParams,
@@ -90,6 +103,7 @@ import type {
   IQuoteResultFeeOtherFeeInfo,
   ISwapGasInfo,
   ISwapPreSwapData,
+  ISwapReviewQuoteValidity,
   ISwapStep,
   ISwapToken,
   ISwapTxInfo,
@@ -118,8 +132,6 @@ import {
   useSwapFromTokenAmountAtom,
   useSwapLimitExpirationTimeAtom,
   useSwapLimitPartiallyFillAtom,
-  useSwapLimitPriceFromAmountAtom,
-  useSwapLimitPriceToAmountAtom,
   useSwapProInputAmountAtom,
   useSwapQuoteActionLockAtom,
   useSwapQuoteEventTotalCountAtom,
@@ -127,6 +139,7 @@ import {
   useSwapRecentTokenPairAttribution,
   useSwapStepNetFeeLevelAtom,
   useSwapStepsAtom,
+  useSwapToAnotherAccountSwitch,
   useSwapToTokenAmountAtom,
   useSwapTypeSwitchAtom,
 } from '../../../states/jotai/contexts/swap';
@@ -174,6 +187,7 @@ import {
   buildCustomSlippageQuoteResultCtx,
   buildRebuiltSwapReviewQuoteResult,
   buildSwapStepFailurePatch,
+  canRefreshSwapReviewSteps,
   hasSwapStepSubmitResultUnknown,
   markSubmittedSwapApprovalsCompleted,
   resolveSwapReviewNeedFetchGasAfterRebuild,
@@ -186,6 +200,15 @@ import {
   getSwapTradeSource,
 } from '../utils/swapStockAnalytics';
 import { getSwapExecutionTypeFromQuoteResult } from '../utils/swapTypeUtils';
+import {
+  XmrSwapPreflightError,
+  assertXmrSwapBalance,
+  assertXmrSwapSyncReady,
+  getXmrSwapOrderDeadline,
+  readXmrSwapAmountAtomic,
+  readXmrSwapTotalAtomic,
+  readXmrSwapTransfer,
+} from '../utils/xmrSwapExecution';
 
 import {
   completeBroadcastedSwapSuccess,
@@ -244,6 +267,7 @@ type ISwapReviewRequestGuard = {
   execution?: {
     state: ISwapReviewState;
     consumeInput: () => void;
+    isQuoteValid?: ISwapReviewQuoteValidity;
     onBroadcast?: IUseSwapBuildTxOptions['onSwapBroadcast'];
   };
 };
@@ -273,8 +297,10 @@ type IUseSwapBuildTxOptions = {
 };
 
 type ISwapSignAndSendProgressEvent = {
-  stage: 'entered' | 'succeeded';
+  stage: 'entered' | 'succeeded' | 'notSubmitted';
   isApprove: boolean;
+  txId?: string;
+  isResetApprove?: boolean;
 };
 
 type ISwapSignAndSendProgressCallback = (
@@ -283,6 +309,14 @@ type ISwapSignAndSendProgressCallback = (
 
 function canExecuteSwapReview(reviewGuard?: ISwapReviewRequestGuard) {
   return !reviewGuard || !!reviewGuard.execution || reviewGuard.isCurrent();
+}
+
+class SwapReviewQuoteExpiredError extends Error {}
+
+function assertSwapReviewQuoteValid(reviewGuard?: ISwapReviewRequestGuard) {
+  if (reviewGuard?.execution?.isQuoteValid?.() === false) {
+    throw new SwapReviewQuoteExpiredError('Swap review quote expired');
+  }
 }
 
 function assertSwapReviewExecutionAllowed(
@@ -343,7 +377,10 @@ export function useSwapBuildTx({
     useSwapBuildTxInfo();
   const { slippageItem } = useSwapSlippagePercentageModeInfo();
   const [, setSwapBuildTxFetching] = useSwapBuildTxFetchingAtom();
-  const [, setInAppNotificationAtom] = useInAppNotificationAtom();
+  const [inAppNotification, setInAppNotificationAtom] =
+    useInAppNotificationAtom();
+  const inAppNotificationRef = useRef(inAppNotification);
+  inAppNotificationRef.current = inAppNotification;
   const [quoteActionLock] = useSwapQuoteActionLockAtom();
   const [swapTypeSwitch] = useSwapTypeSwitchAtom();
   const { getRecentTokenPairSelectionFor, clearRecentTokenPairSelection } =
@@ -429,10 +466,9 @@ export function useSwapBuildTx({
     swapFromAddressInfo.accountInfo?.dbAccount?.id,
     swapProAccount.result?.id,
   ]);
-  const { generateSwapHistoryItem } = useSwapTxHistoryActions();
+  const { generateSwapHistoryItem, getXmrPendingHistoryItem } =
+    useSwapTxHistoryActions();
   const [swapLimitExpirationTime] = useSwapLimitExpirationTimeAtom();
-  const [swapLimitPriceFromAmount] = useSwapLimitPriceFromAmountAtom();
-  const [swapLimitPriceToAmount] = useSwapLimitPriceToAmountAtom();
   const [swapLimitPartiallyFillObj] = useSwapLimitPartiallyFillAtom();
   const [swapSteps, setSwapSteps] = useSwapStepsAtom();
   const [persistSettings, setPersistSettings] = useSettingsPersistAtom();
@@ -445,7 +481,7 @@ export function useSwapBuildTx({
   const [, setSwapQuoteResultList] = useSwapQuoteListAtom();
   const [proInput, setSwapProFromAmount] = useSwapProInputAmountAtom();
   const [, setSwapQuoteEventTotalCount] = useSwapQuoteEventTotalCountAtom();
-  const [, setSettings] = useSettingsAtom();
+  const [, setRecipientEnabled] = useSwapToAnotherAccountSwitch();
   const { navigationToMessageConfirm, navigationToTxConfirm } =
     useSignatureConfirm({
       accountId: fromAccountId ?? '',
@@ -454,7 +490,9 @@ export function useSwapBuildTx({
 
   const swapStepsRef = useRef(swapSteps);
   const rebuildSwapRequestIdRef = useRef(0);
+  const reviewUsesCustomSlippageRef = useRef(false);
   const reviewPreparationRequestIdRef = useRef(0);
+  const xmrSubmittedReviewsRef = useRef(new WeakSet<IFetchQuoteResult>());
   const reviewSessionRef = useRef({ active: false });
   const reviewOwnerRef = useRef({
     fromAccountId,
@@ -488,9 +526,11 @@ export function useSwapBuildTx({
   }
   const beginSwapReview = useCallback(() => {
     reviewSessionRef.current = { active: true };
+    reviewUsesCustomSlippageRef.current = false;
   }, []);
   const invalidateSwapReview = useCallback(() => {
     reviewPreparationRequestIdRef.current += 1;
+    rebuildSwapRequestIdRef.current += 1;
     reviewSessionRef.current.active = false;
   }, []);
   useEffect(() => invalidateSwapReview, [invalidateSwapReview]);
@@ -604,13 +644,9 @@ export function useSwapBuildTx({
     setSwapQuoteEventTotalCount({
       count: 0,
     });
-    setSettings((v) => ({
-      // reset account switch for reset swap receive address
-      ...v,
-      swapToAnotherAccountSwitchOn: false,
-    }));
+    setRecipientEnabled(false);
   }, [
-    setSettings,
+    setRecipientEnabled,
     setSwapFromTokenAmount,
     setSwapQuoteEventTotalCount,
     setSwapQuoteResultList,
@@ -835,8 +871,50 @@ export function useSwapBuildTx({
     [getSwapBalanceInsufficientToast, intl],
   );
 
+  const assertXmrSourceReady = useCallback(
+    async (networkId: string, accountId: string, amountAtomic: string) => {
+      const privacyChain = backgroundApiProxy.servicePrivacyChain;
+      const accountScope = { networkId, accountId };
+      const [state, readiness] = await Promise.all([
+        privacyChain.getLocalWalletAccountState(accountScope),
+        privacyChain.getLocalWalletSendReadiness(accountScope),
+      ]);
+      assertXmrSwapSyncReady({ state, readiness, intl });
+      const [balance, pending] = await Promise.all([
+        privacyChain.getLocalWalletAccountBalance(accountScope),
+        privacyChain.getLocalWalletHasPendingSend(accountScope),
+      ]);
+      assertXmrSwapBalance({ amountAtomic, balance, pending, intl });
+    },
+    [intl],
+  );
+
   const checkQuoteBalances = useCallback(
     async (quoteResult: IFetchQuoteResult) => {
+      if (isXmrSwapNetwork(quoteResult.fromTokenInfo.networkId)) {
+        const amountAtomic = readXmrSwapAmountAtomic(quoteResult.fromAmount);
+        if (
+          !fromAccountId ||
+          !fromAccountNetworkId ||
+          !isXmrSwapNetwork(fromAccountNetworkId) ||
+          !amountAtomic ||
+          quoteResult.fee?.otherFeeInfos?.some(
+            ({ amount }) => !new BigNumber(amount).isZero(),
+          )
+        ) {
+          throw new XmrSwapPreflightError(
+            intl.formatMessage({
+              id: ETranslations.privacy_error_build_failed__msg,
+            }),
+          );
+        }
+        await assertXmrSourceReady(
+          fromAccountNetworkId,
+          fromAccountId,
+          amountAtomic,
+        );
+        return true;
+      }
       const requirements = getSwapQuoteBalanceRequirements({
         fromToken: quoteResult.fromTokenInfo,
         fromAmount: quoteResult.fromAmount,
@@ -849,6 +927,7 @@ export function useSwapBuildTx({
             amount: item.amount,
             accountAddress: fromUserAddress,
             accountId: fromAccountId,
+            accountNetworkId: fromAccountNetworkId,
           }),
         ),
       );
@@ -872,7 +951,14 @@ export function useSwapBuildTx({
       }
       return true;
     },
-    [fromUserAddress, fromAccountId, getSwapBalanceInsufficientToast],
+    [
+      assertXmrSourceReady,
+      fromAccountNetworkId,
+      fromUserAddress,
+      fromAccountId,
+      getSwapBalanceInsufficientToast,
+      intl,
+    ],
   );
 
   const showLatestBalanceInsufficientToast = useCallback(
@@ -894,6 +980,7 @@ export function useSwapBuildTx({
         amount,
         accountAddress: fromUserAddress,
         accountId: fromAccountId,
+        accountNetworkId: fromAccountNetworkId,
       });
       if (!checkResult.isSufficient) {
         showLatestBalanceInsufficientToast(
@@ -904,7 +991,12 @@ export function useSwapBuildTx({
       }
       return true;
     },
-    [fromAccountId, fromUserAddress, showLatestBalanceInsufficientToast],
+    [
+      fromAccountId,
+      fromAccountNetworkId,
+      fromUserAddress,
+      showLatestBalanceInsufficientToast,
+    ],
   );
 
   const checkLatestNativeTokenBalance = useCallback(
@@ -979,6 +1071,7 @@ export function useSwapBuildTx({
               amount: nativeBalanceRequirement?.amount ?? '0',
               accountAddress: fromUserAddress,
               accountId: fromAccountId,
+              accountNetworkId: fromAccountNetworkId,
             });
       if (!checkResult.isSufficient) {
         const toastId = [
@@ -1009,7 +1102,12 @@ export function useSwapBuildTx({
         nativeBalance: checkResult.balance,
       };
     },
-    [fromAccountId, fromUserAddress, getSwapBalanceInsufficientToast],
+    [
+      fromAccountId,
+      fromAccountNetworkId,
+      fromUserAddress,
+      getSwapBalanceInsufficientToast,
+    ],
   );
 
   const cancelLimitOrder = useCallback(
@@ -1304,16 +1402,30 @@ export function useSwapBuildTx({
           totalFiatForDisplay,
         },
       };
+      assertSwapReviewQuoteValid(reviewGuard);
       const res = await sendDirectSwapWithGasAccountAnalytics({
         context: gasAccountAnalyticsContext,
         gasAccountUiState,
-        send: (uiState) => {
+        send: async (uiState) => {
           assertSwapReviewExecutionAllowed(reviewGuard);
+          assertSwapReviewQuoteValid(reviewGuard);
           onSignAndSendProgress?.({ stage: 'entered', isApprove });
-          return backgroundApiProxy.serviceSend.signAndSendTransaction({
-            ...sendTxParams,
-            gasAccountUiState: uiState,
-          });
+          try {
+            return await backgroundApiProxy.serviceSend.signAndSendTransaction({
+              ...sendTxParams,
+              gasAccountUiState: uiState,
+              reviewQuoteValidUntil:
+                reviewGuard?.execution?.isQuoteValid?.deadline,
+            });
+          } catch (error) {
+            if (isSwapReviewQuoteExpiredWithoutSubmission(error)) {
+              onSignAndSendProgress?.({ stage: 'notSubmitted', isApprove });
+              throw new SwapReviewQuoteExpiredError(
+                'Swap review quote expired',
+              );
+            }
+            throw error;
+          }
         },
         onGasAccountError: (error, entry) => {
           (error as IOneKeyError).autoToast = false;
@@ -1323,12 +1435,18 @@ export function useSwapBuildTx({
           }
           if (entry.strategy === EGasAccountErrorStrategy.Fallback) {
             isNetworkFeeSponsored = false;
+            onSignAndSendProgress?.({ stage: 'notSubmitted', isApprove });
             return;
           }
           throw new OneKeyAppError({ message, autoToast: false });
         },
       });
-      onSignAndSendProgress?.({ stage: 'succeeded', isApprove });
+      onSignAndSendProgress?.({
+        stage: 'succeeded',
+        isApprove,
+        txId: res.txid,
+        isResetApprove: updatedUnsignedTxItem.approveInfo?.amount === '0',
+      });
       await persistBroadcastedSendHistory({
         buildDecodedTx: () =>
           backgroundApiProxy.serviceSend.buildDecodedTx({
@@ -1547,6 +1665,66 @@ export function useSwapBuildTx({
       );
     },
     [setSwapSteps, setInAppNotificationAtom],
+  );
+
+  const restoreExpiredFallbackReview = useCallback(
+    (
+      stepIndex: number,
+      reviewGuard?: ISwapReviewRequestGuard,
+      approvalRequestId?: string,
+      resourceRental?: { txid: string; orderId?: string },
+    ): boolean => {
+      if (!reviewGuard?.isCurrent()) {
+        return false;
+      }
+      const step = swapStepsRef.current.steps[stepIndex];
+      if (!step || step.txHash || step.orderId || step.submitResultUnknown) {
+        return false;
+      }
+      if (resourceRental) {
+        updateSwapReviewState(
+          (prev) =>
+            updateSwapReviewStep({
+              reviewState: prev,
+              stepIndex,
+              partialStep: {
+                status: ESwapStepStatus.FAILED,
+                canRetry: false,
+                submitResultUnknown: true,
+                resourceRental,
+                errorMessage: intl.formatMessage({
+                  id: ETranslations.wallet_transaction_maybe_already_submitted_check_activity__msg,
+                }),
+              },
+            }),
+          reviewGuard,
+        );
+        return true;
+      }
+      if (approvalRequestId) {
+        setInAppNotificationAtom((prev) =>
+          prev.swapApprovingTransaction?.approvalRequestId ===
+            approvalRequestId && !prev.swapApprovingTransaction.txId
+            ? { ...prev, swapApprovingTransaction: undefined }
+            : prev,
+        );
+      }
+      updateSwapReviewState(
+        (prev) =>
+          updateSwapReviewStep({
+            reviewState: prev,
+            stepIndex,
+            partialStep: {
+              status: ESwapStepStatus.READY,
+              stepSubTitle: undefined,
+              errorMessage: undefined,
+            },
+          }),
+        reviewGuard,
+      );
+      return true;
+    },
+    [intl, setInAppNotificationAtom, updateSwapReviewState],
   );
 
   const handleBuildTxFallbackOnSuccess = useCallback(
@@ -2405,10 +2583,30 @@ export function useSwapBuildTx({
         };
         if (fromAccountId) {
           if (shouldFallback) {
+            const checkReviewQuoteBeforeSend = (params?: {
+              preSendTx?: { txid: string; orderId?: string };
+            }) => {
+              assertSwapReviewExecutionAllowed(reviewGuard);
+              if (reviewGuard?.execution?.isQuoteValid?.() === false) {
+                throw new BeforeSendAbortError(
+                  'Swap review quote expired',
+                  () =>
+                    restoreExpiredFallbackReview(
+                      stepIndex,
+                      reviewGuard,
+                      approvalRequestId,
+                      params?.preSendTx,
+                    ),
+                );
+              }
+            };
             await navigationToTxConfirm({
               isInternalSwap: true,
               isNavigationCurrent: () => canExecuteSwapReview(reviewGuard),
-              onBeforeSend: () => assertSwapReviewExecutionAllowed(reviewGuard),
+              onBeforePreActions: () => checkReviewQuoteBeforeSend(),
+              onBeforeSend: checkReviewQuoteBeforeSend,
+              reviewQuoteValidUntil:
+                reviewGuard?.execution?.isQuoteValid?.deadline,
               approvesInfo: [approveInfo],
               onSuccess: (successData: ISendTxOnSuccessData[]) =>
                 handleApproveFallbackOnSuccess(
@@ -2454,6 +2652,7 @@ export function useSwapBuildTx({
       onApproveTxSuccess,
       handleApproveFallbackOnCancel,
       handleApproveFallbackOnSuccess,
+      restoreExpiredFallbackReview,
       navigationToTxConfirm,
       sendTxActions,
       fromAccountId,
@@ -2576,7 +2775,7 @@ export function useSwapBuildTx({
       currentToToken?: ISwapToken,
       data?: IFetchQuoteResult,
       options?: IBuildSwapActionOptions,
-    ) => {
+    ): Promise<NonNullable<ISwapPreSwapData['swapBuildResultData']>> => {
       const {
         skipLoading = false,
         forceRebuild = false,
@@ -2615,6 +2814,7 @@ export function useSwapBuildTx({
         fromAccountId
       ) {
         const { fromAmount, toAmount } = data;
+        const isXmrSource = isXmrSwapNetwork(data.fromTokenInfo.networkId);
         const existingBuildResult =
           getReviewState().preSwapData.swapBuildResultData;
         const matchesCurrentQuoteAndAccount = (
@@ -2626,7 +2826,9 @@ export function useSwapBuildTx({
           buildResult.swapInfo.accountAddress === fromUserAddress &&
           buildResult.swapInfo.receivingAddress === toUserAddress &&
           buildResult.swapInfo.receiver.accountInfo.accountId ===
-            (toAccountId ?? '');
+            (toAccountId ?? '') &&
+          (buildResult.orderDeadline === undefined ||
+            Date.now() < buildResult.orderDeadline);
         const needsBuildContext =
           forceRebuild ||
           !matchesCurrentQuoteAndAccount(existingBuildResult) ||
@@ -2687,6 +2889,8 @@ export function useSwapBuildTx({
           };
         }
         let buildSwapRes: IFetchBuildTxResponse | undefined;
+        let xmrTransferInfo: ITransferInfo | undefined;
+        let orderRequestedAt = 0;
         const logBuildFailure = (error: unknown) => {
           try {
             const swapType = getSwapExecutionTypeFromQuoteResult(data);
@@ -2768,8 +2972,10 @@ export function useSwapBuildTx({
           buildSwapRes = await measureSwapReviewStage(
             reviewPreparation,
             'buildTx',
-            () =>
-              backgroundApiProxy.serviceSwap.fetchBuildTx({
+            () => {
+              assertSwapReviewQuoteValid(reviewGuard);
+              orderRequestedAt = Date.now();
+              return backgroundApiProxy.serviceSwap.fetchBuildTx({
                 fromToken: requestFromToken,
                 toToken: requestToToken,
                 toTokenAmount: toAmount,
@@ -2792,8 +2998,32 @@ export function useSwapBuildTx({
                   isSwapPro: focusSwapPro,
                 }),
                 preparedContext: settledBuildContext?.value,
-              }),
+                reviewQuoteValidUntil:
+                  reviewGuard?.execution?.isQuoteValid?.deadline,
+              });
+            },
           );
+          if (buildSwapRes?.reviewQuoteExpiredBeforeSubmit) {
+            throw new SwapReviewQuoteExpiredError('Swap review quote expired');
+          }
+          if (isXmrSource && buildSwapRes) {
+            xmrTransferInfo = readXmrSwapTransfer({
+              build: buildSwapRes,
+              quote: data,
+              sender: fromUserAddress,
+              intl,
+            });
+            const addressStatus =
+              await backgroundApiProxy.serviceValidator.validateAddress({
+                networkId: fromAccountNetworkId,
+                address: xmrTransferInfo.to,
+              });
+            if (addressStatus !== 'valid') {
+              throw new XmrSwapPreflightError(
+                intl.formatMessage({ id: ETranslations.send_address_invalid }),
+              );
+            }
+          }
         } catch (e: any) {
           if (!skipLoading && updateReviewState) {
             updateReviewSteps((prev) => ({
@@ -2804,7 +3034,9 @@ export function useSwapBuildTx({
               },
             }));
           }
+          if (e instanceof SwapReviewQuoteExpiredError) throw e;
           logBuildFailure(e);
+          if (e instanceof XmrSwapPreflightError) throw e;
           // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
           const ne = new Error(e?.message ?? 'unknown error');
           // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
@@ -2826,9 +3058,17 @@ export function useSwapBuildTx({
         }
         let skipSendTransAction = false;
         if (buildSwapRes) {
+          const orderDeadline = isXmrSource
+            ? getXmrSwapOrderDeadline(
+                orderRequestedAt,
+                buildSwapRes.result.expiredTime ?? data.expiredTime,
+              )
+            : undefined;
           let transferInfo: ITransferInfo | undefined;
           let encodedTx: IEncodedTx | undefined;
-          if (buildSwapRes?.swftOrder) {
+          if (isXmrSource) {
+            transferInfo = xmrTransferInfo;
+          } else if (buildSwapRes?.swftOrder) {
             encodedTx = undefined;
             // swft order
             transferInfo = {
@@ -2906,7 +3146,10 @@ export function useSwapBuildTx({
             encodedTx = buildSwapRes.xrpTxData;
           } else if (buildSwapRes?.tx) {
             transferInfo = undefined;
-            if (typeof buildSwapRes.tx !== 'string' && buildSwapRes.tx.data) {
+            if (
+              typeof buildSwapRes.tx !== 'string' &&
+              'data' in buildSwapRes.tx
+            ) {
               const valueHex = toBigIntHex(
                 new BigNumber(buildSwapRes.tx.value ?? 0),
               );
@@ -2916,7 +3159,7 @@ export function useSwapBuildTx({
                 from: fromUserAddress ?? '',
               };
             } else {
-              encodedTx = buildSwapRes.tx as string;
+              encodedTx = buildSwapRes.tx;
             }
             // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
           } else if (buildSwapRes.btcData || buildSwapRes.suiBase64Data) {
@@ -2937,6 +3180,7 @@ export function useSwapBuildTx({
                     id: ETranslations.feedback_derivation_path_restriction,
                   }),
                 });
+                throw new OneKeyAppError('BTC derivation path restriction');
               }
             }
             if (buildSwapRes.suiBase64Data) {
@@ -3021,6 +3265,97 @@ export function useSwapBuildTx({
             },
           };
           const orderId = getSwapBuildOrderId(buildSwapRes);
+          let xmrPrepared: NonNullable<
+            ISwapPreSwapData['swapBuildResultData']
+          >['xmrPrepared'];
+          if (isXmrSource) {
+            const pendingHistory = getXmrPendingHistoryItem(swapInfo);
+            if (!transferInfo || !pendingHistory) {
+              throw new XmrSwapPreflightError(
+                intl.formatMessage({
+                  id: ETranslations.privacy_error_build_failed__msg,
+                }),
+              );
+            }
+            if (!canExecuteSwapReview(reviewGuard)) {
+              throw new OneKeyError('Swap review changed while building');
+            }
+            const xmrTransfer = transferInfo;
+            xmrPrepared = await measureSwapReviewStage(
+              reviewPreparation,
+              'estimateFee',
+              async () => {
+                const unsignedTx =
+                  await backgroundApiProxy.serviceSend.prepareSendConfirmUnsignedTx(
+                    {
+                      networkId: fromAccountNetworkId,
+                      accountId: fromAccountId,
+                      transfersInfo: [xmrTransfer],
+                      swapInfo,
+                      isInternalSwap: true,
+                    },
+                  );
+                const totalAtomic = readXmrSwapTotalAtomic(
+                  unsignedTx.encodedTx,
+                  xmrTransfer,
+                );
+                if (!totalAtomic) {
+                  throw new XmrSwapPreflightError(
+                    intl.formatMessage({
+                      id: ETranslations.privacy_error_build_failed__msg,
+                    }),
+                  );
+                }
+                await assertXmrSourceReady(
+                  fromAccountNetworkId,
+                  fromAccountId,
+                  totalAtomic,
+                );
+                if (!canExecuteSwapReview(reviewGuard)) {
+                  throw new OneKeyError('Swap review changed while building');
+                }
+                const { common, feeUTXO } =
+                  await backgroundApiProxy.serviceGas.estimateFee({
+                    networkId: fromAccountNetworkId,
+                    accountId: fromAccountId,
+                    accountAddress: xmrTransfer.from,
+                    encodedTx: unsignedTx.encodedTx,
+                  });
+                if (!feeUTXO?.[0]?.feeValue) {
+                  throw new XmrSwapPreflightError(
+                    intl.formatMessage({
+                      id: ETranslations.privacy_error_build_failed__msg,
+                    }),
+                  );
+                }
+                const feeInfo = { common, feeUTXO: feeUTXO[0] };
+                const fee = calculateFeeForSend({
+                  feeInfo,
+                  nativeTokenPrice: common.nativeTokenPrice ?? 0,
+                });
+                return {
+                  unsignedTx: {
+                    ...unsignedTx,
+                    swapInfo: {
+                      ...swapInfo,
+                      ...unsignedTx.swapInfo,
+                      xmrPendingHistoryItem: {
+                        ...pendingHistory,
+                        txInfo: {
+                          ...pendingHistory.txInfo,
+                          gasFeeFiatValue: common.nativeTokenPrice
+                            ? fee.totalFiat
+                            : undefined,
+                        },
+                      },
+                    },
+                  },
+                  totalAtomic,
+                  fee: { ...fee, feeInfo },
+                };
+              },
+            );
+          }
           // A signed-order build may already have submitted the order. Keep
           // its history even after closing, while guarded UI writes stay inert.
           if (!canExecuteSwapReview(reviewGuard) && !skipSendTransAction) {
@@ -3050,7 +3385,11 @@ export function useSwapBuildTx({
                         toTokenCurrency: prev.preSwapData.toToken?.currency,
                         defaultTokenCurrency: persistSettings.currencyInfo.id,
                         currencyMap,
-                        instantRate: builtInstantRate,
+                        instantRate: getSwapDisplayRate(
+                          builtInstantRate,
+                          prev.preSwapData.fromToken?.balanceMultiplier,
+                          prev.preSwapData.toToken?.balanceMultiplier,
+                        ),
                         strictCurrencyConversion:
                           prev.preSwapData.strictCurrencyConversion ||
                           prev.preSwapData.swapType ===
@@ -3060,10 +3399,12 @@ export function useSwapBuildTx({
                   reviewQuoteResult: data,
                   swapInfo,
                   orderId,
+                  orderDeadline,
                   slippagePercentage: effectiveSlippagePercentage,
                   skipSendTransAction,
                   encodedTx,
                   transferInfo,
+                  ...(xmrPrepared ? { xmrPrepared } : {}),
                 },
               },
             }));
@@ -3076,10 +3417,12 @@ export function useSwapBuildTx({
             reviewQuoteResult: data,
             swapInfo,
             orderId,
+            orderDeadline,
             slippagePercentage: effectiveSlippagePercentage,
             skipSendTransAction,
             encodedTx,
             transferInfo,
+            ...(xmrPrepared ? { xmrPrepared } : {}),
           };
         }
       }
@@ -3107,6 +3450,8 @@ export function useSwapBuildTx({
       swapFromAddressInfo.accountInfo?.device?.deviceType,
       quoteActionLock.source,
       buildTxSource,
+      assertXmrSourceReady,
+      getXmrPendingHistoryItem,
       swapFromAddressInfo.accountInfo?.deriveInfo?.addressEncoding,
       focusSwapPro,
       isFirstTimeSwap,
@@ -3119,6 +3464,183 @@ export function useSwapBuildTx({
       intl,
       persistSettings.currencyInfo.id,
       currencyMap,
+    ],
+  );
+
+  const sendPreparedXmrSwap = useCallback(
+    async ({
+      networkId,
+      accountId,
+      quote,
+      stepIndex,
+      onSignAndSendProgress,
+      reviewGuard,
+    }: {
+      networkId: string;
+      accountId: string;
+      quote: IFetchQuoteResult;
+      stepIndex: number;
+      onSignAndSendProgress?: ISwapSignAndSendProgressCallback;
+      reviewGuard?: ISwapReviewRequestGuard;
+    }) => {
+      const build =
+        reviewGuard?.execution?.state.preSwapData.swapBuildResultData;
+      const swapInfo = build?.swapInfo;
+      const prepared = build?.xmrPrepared;
+      if (
+        !prepared ||
+        !swapInfo ||
+        build.reviewQuoteResult !== quote ||
+        swapInfo.sender.accountInfo.accountId !== accountId ||
+        swapInfo.sender.accountInfo.networkId !== networkId ||
+        swapInfo.accountAddress !== fromUserAddress ||
+        swapInfo.receivingAddress !== toUserAddress ||
+        swapInfo.receiver.accountInfo.accountId !== (toAccountId ?? '')
+      ) {
+        throw new XmrSwapPreflightError(
+          intl.formatMessage({
+            id: ETranslations.privacy_error_build_failed__msg,
+          }),
+        );
+      }
+      const { unsignedTx, fee, totalAtomic } = prepared;
+      const quoteDeadline = reviewGuard?.execution?.isQuoteValid?.deadline;
+      const orderDeadline = build.orderDeadline;
+      const deadline =
+        orderDeadline === undefined
+          ? quoteDeadline
+          : Math.min(orderDeadline, quoteDeadline ?? orderDeadline);
+      const assertCurrentOrder = () => {
+        assertSwapReviewExecutionAllowed(reviewGuard);
+        assertSwapReviewQuoteValid(reviewGuard);
+        if (deadline !== undefined && Date.now() >= deadline) {
+          throw new SwapReviewQuoteExpiredError('Swap review quote expired');
+        }
+      };
+      assertCurrentOrder();
+      const submittedReviews = xmrSubmittedReviewsRef.current;
+      submittedReviews.add(quote);
+      let enteredSend = false;
+      let signedTx: ISignedTxPro;
+      try {
+        await assertXmrSourceReady(networkId, accountId, totalAtomic);
+        await backgroundApiProxy.serviceSend.precheckUnsignedTxs({
+          networkId,
+          accountId,
+          unsignedTxs: [unsignedTx],
+          precheckTiming: ESendPreCheckTimingEnum.Confirm,
+          feeInfos: [fee],
+        });
+        const feeChanged =
+          await backgroundApiProxy.serviceSend.preCheckIsFeeInfoOverflow({
+            networkId,
+            accountAddress: swapInfo.accountAddress,
+            feeTokenSymbol: fee.feeInfo.common.feeSymbol,
+            feeAmount: fee.totalNative,
+            encodedTx: unsignedTx.encodedTx,
+          });
+        if (feeChanged) {
+          throw new XmrSwapPreflightError(
+            intl.formatMessage({
+              id: ETranslations.privacy_error_review_expired__msg,
+            }),
+          );
+        }
+        assertCurrentOrder();
+        updateSwapReviewState(
+          (prev) =>
+            updateSwapReviewStep({
+              reviewState: prev,
+              stepIndex,
+              partialStep: {
+                stepSubTitle: intl.formatMessage({
+                  id: ETranslations.swap_process_sign_and_sent_tx,
+                }),
+              },
+            }),
+          reviewGuard,
+        );
+        onSignAndSendProgress?.({ stage: 'entered', isApprove: false });
+        enteredSend = true;
+        signedTx = await backgroundApiProxy.serviceSend.signAndSendTransaction({
+          networkId,
+          accountId,
+          unsignedTx,
+          signOnly: false,
+          stageFeeInfo: fee,
+          reviewQuoteValidUntil: deadline,
+        });
+      } catch (error) {
+        const sendError = error as IOneKeyError | undefined;
+        const expiredBeforeSend =
+          isSwapReviewQuoteExpiredWithoutSubmission(error);
+        if (
+          !enteredSend ||
+          expiredBeforeSend ||
+          isSwapReviewSigningFailureBeforeBroadcast(error) ||
+          sendError?.key === ETranslations.privacy_error_pending_send__msg ||
+          sendError?.name ===
+            EOneKeyErrorClassNames.PasswordPromptDialogCancel ||
+          sendError?.className ===
+            EOneKeyErrorClassNames.PasswordPromptDialogCancel ||
+          sendError?.code === HardwareErrorCode.ActionCancelled ||
+          (sendError?.code === HardwareErrorCode.PinCancelled &&
+            (sendError.$isHardwareError === true ||
+              accountUtils.isHwAccount({ accountId })))
+        ) {
+          submittedReviews.delete(quote);
+          onSignAndSendProgress?.({ stage: 'notSubmitted', isApprove: false });
+        }
+        if (expiredBeforeSend) {
+          throw new SwapReviewQuoteExpiredError('Swap review quote expired');
+        }
+        throw error;
+      }
+      onSignAndSendProgress?.({
+        stage: 'succeeded',
+        isApprove: false,
+        txId: signedTx.txid,
+      });
+      logSwapReviewApiResult({
+        event: 'sendTx',
+        swapInfo,
+        status: ESwapEventAPIStatus.SUCCESS,
+      });
+      await persistBroadcastedSendHistory({
+        buildDecodedTx: () =>
+          backgroundApiProxy.serviceSend.buildDecodedTx({
+            networkId,
+            accountId,
+            unsignedTx,
+            signedTx,
+            feeInfo: fee,
+            saveToLocalHistory: true,
+          }),
+        saveHistory: (decodedTx) =>
+          backgroundApiProxy.serviceHistory.saveSendConfirmHistoryTxs({
+            networkId,
+            accountId,
+            data: { signedTx, decodedTx, feeInfo: fee.feeInfo },
+          }),
+      });
+      void onBuildTxSuccess(
+        signedTx.txid,
+        swapInfo,
+        build.orderId,
+        fee.feeInfo.common.nativeTokenPrice ? fee.totalFiat : undefined,
+        fee.totalNative,
+        false,
+        reviewGuard,
+      );
+    },
+    [
+      assertXmrSourceReady,
+      fromUserAddress,
+      intl,
+      onBuildTxSuccess,
+      toAccountId,
+      toUserAddress,
+      updateSwapReviewState,
     ],
   );
 
@@ -3154,6 +3676,17 @@ export function useSwapBuildTx({
         fromAccountNetworkId &&
         fromAccountId
       ) {
+        if (isXmrSwapNetwork(fromAccountNetworkId)) {
+          await sendPreparedXmrSwap({
+            networkId: fromAccountNetworkId,
+            accountId: fromAccountId,
+            quote: data,
+            stepIndex,
+            onSignAndSendProgress,
+            reviewGuard,
+          });
+          return;
+        }
         updateExecutionState((prev) =>
           updateSwapReviewStep({
             reviewState: prev,
@@ -3191,10 +3724,30 @@ export function useSwapBuildTx({
           } else if (shouldFallback) {
             assertSwapReviewExecutionAllowed(reviewGuard);
             let sendSuccessLogged = false;
+            const checkReviewQuoteBeforeSend = (params?: {
+              preSendTx?: { txid: string; orderId?: string };
+            }) => {
+              assertSwapReviewExecutionAllowed(reviewGuard);
+              if (reviewGuard?.execution?.isQuoteValid?.() === false) {
+                throw new BeforeSendAbortError(
+                  'Swap review quote expired',
+                  () =>
+                    restoreExpiredFallbackReview(
+                      stepIndex,
+                      reviewGuard,
+                      undefined,
+                      params?.preSendTx,
+                    ),
+                );
+              }
+            };
             await navigationToTxConfirm({
               isInternalSwap: true,
               isNavigationCurrent: () => canExecuteSwapReview(reviewGuard),
-              onBeforeSend: () => assertSwapReviewExecutionAllowed(reviewGuard),
+              onBeforePreActions: () => checkReviewQuoteBeforeSend(),
+              onBeforeSend: checkReviewQuoteBeforeSend,
+              reviewQuoteValidUntil:
+                reviewGuard?.execution?.isQuoteValid?.deadline,
               transfersInfo: transferInfo ? [transferInfo] : undefined,
               encodedTx,
               approvesInfo:
@@ -3279,11 +3832,13 @@ export function useSwapBuildTx({
       fromAccountId,
       updateSwapReviewState,
       buildSwapAction,
+      sendPreparedXmrSwap,
       intl,
       handleBuildTxSuccessWithSignedNoSend,
       navigationToTxConfirm,
       handleBuildTxFallbackOnSuccess,
       handleBuildTxFallbackOnCancel,
+      restoreExpiredFallbackReview,
       sendTxActions,
       onBuildTxSuccess,
     ],
@@ -3315,9 +3870,25 @@ export function useSwapBuildTx({
       ) {
         const selectQuoteRes = cloneDeep(data);
         if (selectQuoteRes.swapShouldSignedData && fromAccountId) {
+          const isScaledLimit =
+            selectQuoteRes.protocol === EProtocolOfExchange.LIMIT &&
+            hasScaledSwapLimitPair(
+              selectQuoteRes.fromTokenInfo,
+              selectQuoteRes.toTokenInfo,
+            );
+          if (isScaledLimit) {
+            const { fromTokenAmount, toTokenAmount } = (
+              reviewGuard?.execution?.state ?? swapStepsRef.current
+            ).preSwapData;
+            if (!fromTokenAmount || !toTokenAmount) {
+              throw new OneKeyAppError('Invalid raw limit order amounts');
+            }
+            selectQuoteRes.fromAmount = fromTokenAmount;
+            selectQuoteRes.toAmount = toTokenAmount;
+          }
           const checkLatestBalanceRes = await checkLatestFromTokenBalance(
             selectQuoteRes.fromTokenInfo,
-            data.fromAmount,
+            selectQuoteRes.fromAmount ?? data.fromAmount,
           );
           if (!checkLatestBalanceRes) {
             throw new OneKeyAppError('checkLatestFromTokenBalance failed');
@@ -3347,6 +3918,11 @@ export function useSwapBuildTx({
               selectQuoteRes.quoteResultCtx?.cowSwapUnSignedOrder;
             unSignedOrder.receiver = toUserAddress ?? '';
             let dataMessage = unSignedMessage;
+            if (isScaledLimit && (dataMessage || !unSignedData)) {
+              throw new OneKeyAppError(
+                'Scaled limit order requires typed quote data',
+              );
+            }
             if (!dataMessage && unSignedData) {
               let validTo = unSignedOrder.validTo;
               const swapLimitExpirationTimeValueBN = new BigNumber(
@@ -3359,27 +3935,49 @@ export function useSwapBuildTx({
                 .toNumber();
               let finalBuyAmount = unSignedOrder.buyAmount;
               let finalSellAmount = unSignedOrder.sellAmount;
-              if (
-                selectQuoteRes.protocol === EProtocolOfExchange.LIMIT &&
-                (swapLimitPriceFromAmount || swapLimitPriceToAmount)
+              if (isScaledLimit) {
+                const orderAmounts = getScaledSwapLimitOrderBaseUnits({
+                  amounts: {
+                    fromTokenAmount: selectQuoteRes.fromAmount ?? '',
+                    toTokenAmount: selectQuoteRes.toAmount ?? '',
+                  },
+                  fromToken: selectQuoteRes.fromTokenInfo,
+                  toToken: selectQuoteRes.toTokenInfo,
+                  kind: selectQuoteRes.kind,
+                  quotedSellAmount: unSignedOrder.sellAmount,
+                  quotedBuyAmount: unSignedOrder.buyAmount,
+                });
+                if (!orderAmounts) {
+                  throw new OneKeyAppError(
+                    'Limit order does not match the reviewed raw amounts',
+                  );
+                }
+                finalSellAmount = orderAmounts.sellAmount;
+                finalBuyAmount = orderAmounts.buyAmount;
+              } else if (
+                selectQuoteRes.protocol === EProtocolOfExchange.LIMIT
               ) {
-                const decimals =
-                  selectQuoteRes.kind === ESwapQuoteKind.SELL
-                    ? selectQuoteRes.toTokenInfo.decimals
-                    : selectQuoteRes.fromTokenInfo.decimals;
-                const finalAmountBN = new BigNumber(
-                  selectQuoteRes.kind === ESwapQuoteKind.SELL
-                    ? (swapLimitPriceToAmount ??
-                        selectQuoteRes.toAmount ??
-                        unSignedOrder.buyAmount)
-                    : (swapLimitPriceFromAmount ??
-                        selectQuoteRes.fromAmount ??
-                        unSignedOrder.sellAmount),
-                ).shiftedBy(decimals);
+                const isSell = selectQuoteRes.kind === ESwapQuoteKind.SELL;
+                const token = isSell
+                  ? (currentToToken ?? selectQuoteRes.toTokenInfo)
+                  : (currentFromToken ?? selectQuoteRes.fromTokenInfo);
+                const reviewData = (
+                  reviewGuard?.execution?.state ?? swapStepsRef.current
+                ).preSwapData;
+                const finalAmount = getSwapLimitOrderBaseUnits({
+                  rawFallback: isSell
+                    ? (reviewData.toTokenAmount ?? selectQuoteRes.toAmount)
+                    : (reviewData.fromTokenAmount ?? selectQuoteRes.fromAmount),
+                  token,
+                  rounding: isSell ? 'up' : 'down',
+                });
+                if (!finalAmount) {
+                  throw new OneKeyAppError('Invalid raw limit order amount');
+                }
                 if (selectQuoteRes.kind === ESwapQuoteKind.SELL) {
-                  finalBuyAmount = finalAmountBN.toFixed();
+                  finalBuyAmount = finalAmount;
                 } else {
-                  finalSellAmount = finalAmountBN.toFixed();
+                  finalSellAmount = finalAmount;
                 }
               }
               let partiallyFillable = unSignedOrder.partiallyFillable;
@@ -3419,6 +4017,7 @@ export function useSwapBuildTx({
             }
             if (dataMessage) {
               assertSwapReviewExecutionAllowed(reviewGuard);
+              assertSwapReviewQuoteValid(reviewGuard);
               const signHash = await backgroundApiProxy.serviceSend.signMessage(
                 {
                   unsignedMessage: {
@@ -3433,6 +4032,7 @@ export function useSwapBuildTx({
               );
               assertSwapReviewExecutionAllowed(reviewGuard);
               if (signHash) {
+                assertSwapReviewQuoteValid(reviewGuard);
                 // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
                 selectQuoteRes.quoteResultCtx.cowSwapUnSignedOrder =
                   unSignedOrder;
@@ -3472,6 +4072,7 @@ export function useSwapBuildTx({
             if (makerAddress && typedData && onInchFusionOrderInfo) {
               const dataMessage = JSON.stringify(typedData);
               assertSwapReviewExecutionAllowed(reviewGuard);
+              assertSwapReviewQuoteValid(reviewGuard);
               const signHash = await backgroundApiProxy.serviceSend.signMessage(
                 {
                   unsignedMessage: {
@@ -3486,6 +4087,7 @@ export function useSwapBuildTx({
               );
               assertSwapReviewExecutionAllowed(reviewGuard);
               if (signHash) {
+                assertSwapReviewQuoteValid(reviewGuard);
                 // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
                 selectQuoteRes.quoteResultCtx.oneInchFusionOrderCtx = {
                   ...onInchFusionOrderInfo,
@@ -3523,8 +4125,6 @@ export function useSwapBuildTx({
       fromAccountNetworkId,
       swapLimitExpirationTime.value,
       swapLimitPartiallyFillObj.value,
-      swapLimitPriceFromAmount,
-      swapLimitPriceToAmount,
       toUserAddress,
     ],
   );
@@ -3780,6 +4380,8 @@ export function useSwapBuildTx({
       approveUnsignedTxArr?: IUnsignedTxPro[],
       options?: IEstimateNetworkFeeOptions,
     ): Promise<IEstimateNetworkFeeResult> => {
+      // The Monero review already has the fixed fee from its prepared transaction.
+      if (isXmrSwapNetwork(networkId)) return {};
       const {
         updateReviewState = true,
         reviewGuard,
@@ -3848,6 +4450,7 @@ export function useSwapBuildTx({
           amount: '0',
           accountAddress: fromUserAddress,
           accountId,
+          accountNetworkId: networkId,
         }),
       ]).then(([result]) =>
         result.status === 'fulfilled' && result.value.balance !== undefined
@@ -4176,6 +4779,9 @@ export function useSwapBuildTx({
               prefetchedNativeBalance: await prefetchedNativeBalance,
             }),
         );
+        if (reviewGuard && !reviewGuard.isCurrent()) {
+          throw new OneKeyError('Swap review changed while checking balance');
+        }
         const swapGasFeeInfo = findGasInfo(gasFeeInfos, unsignedTx.encodedTx);
         const gasAccountAnalyticsContext = swapGasFeeInfo
           ? buildDirectSwapGasAccountAnalyticsContext({
@@ -4269,28 +4875,75 @@ export function useSwapBuildTx({
   );
 
   const rebuildSwapWithSlippage = useCallback(
-    async ({ slippagePercentage }: { slippagePercentage: number }) => {
+    async ({
+      slippagePercentage,
+      preserveSlippageMode = false,
+      freshQuoteUsesCustomSlippage,
+      freshQuote,
+      freshQuoteShouldFallback = false,
+      buildFreshReviewState,
+    }: {
+      slippagePercentage: number;
+      preserveSlippageMode?: boolean;
+      freshQuoteUsesCustomSlippage?: boolean;
+      freshQuote?: IFetchQuoteResult;
+      freshQuoteShouldFallback?: boolean;
+      buildFreshReviewState?: (
+        quoteResult: IFetchQuoteResult,
+        shouldFallback: boolean,
+      ) => ISwapReviewState;
+    }) => {
       const frozenReviewState = swapStepsRef.current;
+      const frozenInputIdentity = inputIdentityRef.current;
       const frozenQuoteResult = frozenReviewState.quoteResult;
       const supportRebuildTx =
         frozenReviewState.preSwapData.swapBuildResultData?.swapInfo
           ?.swapBuildResData.supportRebuildTx;
 
-      if (!frozenQuoteResult || !supportRebuildTx) {
+      if (
+        !frozenQuoteResult ||
+        (!freshQuote && !supportRebuildTx) ||
+        (freshQuote &&
+          (!reviewSessionRef.current.active ||
+            !canRefreshSwapReviewSteps(frozenReviewState.steps) ||
+            !buildFreshReviewState))
+      ) {
         throw new OneKeyError('Current swap quote does not support rebuilding');
       }
 
       const requestId = rebuildSwapRequestIdRef.current + 1;
       rebuildSwapRequestIdRef.current = requestId;
-      setSwapSteps((prev) => ({
-        ...prev,
-        preSwapData: {
-          ...prev.preSwapData,
-          swapBuildLoading: true,
-          estimateNetworkFeeLoading: false,
-          stepBeforeActionsError: undefined,
-        },
-      }));
+      const isGuardedRebuild =
+        Boolean(freshQuote) ||
+        isXmrSwapNetwork(frozenQuoteResult.fromTokenInfo.networkId);
+      const isCurrentRebuild = (state: ISwapReviewState) =>
+        requestId === rebuildSwapRequestIdRef.current &&
+        reviewSessionRef.current.active &&
+        isEqual(inputIdentityRef.current, frozenInputIdentity) &&
+        state.quoteResult === frozenQuoteResult &&
+        canRefreshSwapReviewSteps(state.steps);
+      const rebuildGuard: ISwapReviewRequestGuard | undefined = isGuardedRebuild
+        ? {
+            quoteResult: frozenQuoteResult,
+            isCurrent: () => isCurrentRebuild(swapStepsRef.current),
+          }
+        : undefined;
+      if (rebuildGuard && !rebuildGuard.isCurrent()) {
+        throw new OneKeyError('Swap review changed before rebuilding');
+      }
+      setSwapSteps((prev) =>
+        isGuardedRebuild && !isCurrentRebuild(prev)
+          ? prev
+          : {
+              ...prev,
+              preSwapData: {
+                ...prev.preSwapData,
+                swapBuildLoading: true,
+                estimateNetworkFeeLoading: false,
+                stepBeforeActionsError: undefined,
+              },
+            },
+      );
 
       try {
         const vaultSettingsResult = Promise.allSettled([
@@ -4301,13 +4954,19 @@ export function useSwapBuildTx({
         const rebuiltSwapBuildResultData = await buildSwapAction(
           frozenReviewState.preSwapData.fromToken,
           frozenReviewState.preSwapData.toToken,
-          frozenQuoteResult,
+          freshQuote ?? frozenQuoteResult,
           {
             forceRebuild: true,
-            isPreBuild: !reviewAnalyticsRef?.current?.isConfirmed(),
+            isPreBuild: freshQuote
+              ? true
+              : !reviewAnalyticsRef?.current?.isConfirmed(),
             slippagePercentage,
-            useCustomSlippage: true,
+            useCustomSlippage: preserveSlippageMode
+              ? (freshQuoteUsesCustomSlippage ??
+                reviewUsesCustomSlippageRef.current)
+              : true,
             updateReviewState: false,
+            reviewGuard: rebuildGuard,
           },
         );
         const { swapInfo, transferInfo, encodedTx } =
@@ -4315,12 +4974,18 @@ export function useSwapBuildTx({
         if (!swapInfo) {
           throw new OneKeyError('Failed to rebuild swap transaction');
         }
-
-        const rebuiltQuoteResult = buildRebuiltSwapReviewQuoteResult({
-          quoteResult: frozenQuoteResult,
+        const rebuiltQuote = buildRebuiltSwapReviewQuoteResult({
+          quoteResult: freshQuote ?? frozenQuoteResult,
           buildResult: swapInfo.swapBuildResData.result,
           slippagePercentage,
         });
+        const rebuiltQuoteResult = freshQuote
+          ? {
+              ...rebuiltQuote,
+              info: freshQuote.info,
+              eventId: freshQuote.eventId,
+            }
+          : rebuiltQuote;
         const { unsignedTxArr } =
           await getApproveUnSignedTxArr(rebuiltQuoteResult);
         const estimateNetworkFeeResult = await estimateNetworkFee(
@@ -4336,6 +5001,7 @@ export function useSwapBuildTx({
           unsignedTxArr,
           {
             updateReviewState: false,
+            reviewGuard: rebuildGuard,
             vaultSettingsResult,
             quoteResult: rebuiltQuoteResult,
           },
@@ -4343,91 +5009,119 @@ export function useSwapBuildTx({
 
         if (
           requestId !== rebuildSwapRequestIdRef.current ||
-          swapStepsRef.current.quoteResult !== frozenQuoteResult
+          swapStepsRef.current.quoteResult !== frozenQuoteResult ||
+          (isGuardedRebuild && !isCurrentRebuild(swapStepsRef.current))
         ) {
           throw new OneKeyError('Swap review changed while rebuilding');
         }
 
         const shouldFallback = Boolean(
-          estimateNetworkFeeResult.fallbackToSeparateTxConfirm,
+          estimateNetworkFeeResult.fallbackToSeparateTxConfirm ||
+          (freshQuote && freshQuoteShouldFallback),
         );
+        const freshReview = freshQuote
+          ? buildFreshReviewState?.(rebuiltQuoteResult, shouldFallback)
+          : undefined;
         const needFetchGasAfterRebuild =
           resolveSwapReviewNeedFetchGasAfterRebuild({
             fallbackToSeparateTxConfirm: shouldFallback,
-            previousNeedFetchGas: frozenReviewState.preSwapData.needFetchGas,
+            previousNeedFetchGas:
+              freshReview?.preSwapData.needFetchGas ??
+              frozenReviewState.preSwapData.needFetchGas,
           });
         const shouldResetSteps =
           shouldFallback || frozenReviewState.preSwapData.shouldFallback;
         const separateSteps = shouldResetSteps
           ? buildSeparateApproveAndSwapSteps(rebuiltQuoteResult)
           : undefined;
-        setSwapSteps((prev) => ({
-          ...prev,
-          steps: separateSteps?.length ? separateSteps : prev.steps,
-          quoteResult: rebuiltQuoteResult,
-          preSwapData: {
-            ...prev.preSwapData,
-            fromTokenAmount: rebuiltQuoteResult.fromAmount,
-            toTokenAmount: rebuiltQuoteResult.toAmount,
-            rateDifference:
-              rebuiltQuoteResult.protocol === EProtocolOfExchange.LIMIT
-                ? undefined
-                : buildSwapRateDifference({
-                    fromTokenPrice: prev.preSwapData.fromToken?.price,
-                    toTokenPrice: prev.preSwapData.toToken?.price,
-                    fromTokenCurrency: prev.preSwapData.fromToken?.currency,
-                    toTokenCurrency: prev.preSwapData.toToken?.currency,
-                    defaultTokenCurrency: persistSettings.currencyInfo.id,
-                    currencyMap,
-                    strictCurrencyConversion:
-                      prev.preSwapData.strictCurrencyConversion ||
-                      prev.preSwapData.swapType === ESwapTabSwitchType.STOCK,
-                    instantRate: new BigNumber(
-                      rebuiltQuoteResult.toAmount ?? '',
-                    )
-                      .dividedBy(rebuiltQuoteResult.fromAmount ?? '')
-                      .toFixed(),
-                  }),
-            minToAmount: rebuiltQuoteResult.minToAmount,
-            providerInfo: rebuiltQuoteResult.info,
-            fee: rebuiltQuoteResult.fee,
-            slippage: slippagePercentage,
-            swapBuildResultData: {
-              ...rebuiltSwapBuildResultData,
-              reviewQuoteResult: rebuiltQuoteResult,
-            },
-            swapBuildLoading: false,
-            estimateNetworkFeeLoading: false,
-            stepBeforeActionsLoading: false,
-            stepBeforeActionsError: undefined,
-            ...(shouldFallback
-              ? {
-                  shouldFallback: true,
-                  needFetchGas: needFetchGasAfterRebuild,
-                  supportNetworkFeeLevel: false,
-                  netWorkFee: undefined,
-                }
-              : {
-                  shouldFallback: false,
-                  needFetchGas: needFetchGasAfterRebuild,
-                  supportNetworkFeeLevel: true,
-                  netWorkFee: estimateNetworkFeeResult.netWorkFee,
-                }),
-          },
-        }));
+        if (!preserveSlippageMode) {
+          reviewUsesCustomSlippageRef.current = true;
+        }
+        setSwapSteps((prev) =>
+          isGuardedRebuild && !isCurrentRebuild(prev)
+            ? prev
+            : {
+                ...prev,
+                steps:
+                  freshReview?.steps ??
+                  (separateSteps?.length ? separateSteps : prev.steps),
+                quoteResult: rebuiltQuoteResult,
+                preSwapData: {
+                  ...prev.preSwapData,
+                  ...freshReview?.preSwapData,
+                  fromTokenAmount: rebuiltQuoteResult.fromAmount,
+                  toTokenAmount: rebuiltQuoteResult.toAmount,
+                  rateDifference:
+                    rebuiltQuoteResult.protocol === EProtocolOfExchange.LIMIT
+                      ? undefined
+                      : buildSwapRateDifference({
+                          fromTokenPrice: prev.preSwapData.fromToken?.price,
+                          toTokenPrice: prev.preSwapData.toToken?.price,
+                          fromTokenCurrency:
+                            prev.preSwapData.fromToken?.currency,
+                          toTokenCurrency: prev.preSwapData.toToken?.currency,
+                          defaultTokenCurrency: persistSettings.currencyInfo.id,
+                          currencyMap,
+                          strictCurrencyConversion:
+                            prev.preSwapData.strictCurrencyConversion ||
+                            prev.preSwapData.swapType ===
+                              ESwapTabSwitchType.STOCK,
+                          instantRate: getSwapDisplayRate(
+                            new BigNumber(rebuiltQuoteResult.toAmount ?? '')
+                              .dividedBy(rebuiltQuoteResult.fromAmount ?? '')
+                              .toFixed(),
+                            prev.preSwapData.fromToken?.balanceMultiplier,
+                            prev.preSwapData.toToken?.balanceMultiplier,
+                          ),
+                        }),
+                  minToAmount: rebuiltQuoteResult.minToAmount,
+                  providerInfo: rebuiltQuoteResult.info,
+                  fee: rebuiltQuoteResult.fee,
+                  slippage: slippagePercentage,
+                  swapBuildResultData: {
+                    ...rebuiltSwapBuildResultData,
+                    reviewQuoteResult: rebuiltQuoteResult,
+                  },
+                  swapBuildLoading: false,
+                  estimateNetworkFeeLoading: false,
+                  stepBeforeActionsLoading: false,
+                  stepBeforeActionsError: undefined,
+                  ...(shouldFallback
+                    ? {
+                        shouldFallback: true,
+                        needFetchGas: needFetchGasAfterRebuild,
+                        supportNetworkFeeLevel: false,
+                        netWorkFee: undefined,
+                      }
+                    : {
+                        shouldFallback: false,
+                        needFetchGas: needFetchGasAfterRebuild,
+                        supportNetworkFeeLevel: true,
+                        netWorkFee: estimateNetworkFeeResult.netWorkFee,
+                      }),
+                },
+              },
+        );
       } catch (error) {
         if (
           requestId === rebuildSwapRequestIdRef.current &&
+          (!rebuildGuard || rebuildGuard.isCurrent()) &&
           swapStepsRef.current.quoteResult === frozenQuoteResult
         ) {
-          setSwapSteps((prev) => ({
-            ...prev,
-            preSwapData: {
-              ...prev.preSwapData,
-              swapBuildLoading: false,
-              estimateNetworkFeeLoading: false,
-            },
-          }));
+          setSwapSteps((prev) =>
+            requestId !== rebuildSwapRequestIdRef.current ||
+            prev.quoteResult !== frozenQuoteResult ||
+            (isGuardedRebuild && !isCurrentRebuild(prev))
+              ? prev
+              : {
+                  ...prev,
+                  preSwapData: {
+                    ...prev.preSwapData,
+                    swapBuildLoading: false,
+                    estimateNetworkFeeLoading: false,
+                  },
+                },
+          );
         }
         throw error;
       }
@@ -4615,7 +5309,10 @@ export function useSwapBuildTx({
                 }
               : prev,
           );
-        } catch {
+        } catch (error) {
+          if (isCurrentRequest() && error instanceof XmrSwapPreflightError) {
+            Toast.error({ title: error.message });
+          }
           cancelled = true;
           setSwapSteps((prev) =>
             prev.quoteResult === data && isLatestRequest()
@@ -4657,18 +5354,25 @@ export function useSwapBuildTx({
         steps: ISwapStep[];
         preSwapData: ISwapPreSwapData;
         quoteResult?: IFetchQuoteResult;
+        isQuoteValid?: ISwapReviewQuoteValidity;
       },
       executionGuard?: ISwapReviewRequestGuard,
       reviewAnalyticsContext = reviewAnalyticsRef?.current?.context(
         (swapStepsValues?.quoteResult ?? swapSteps.quoteResult)?.quoteId,
       ),
     ) => {
-      const requestedSteps = swapStepsValues?.steps ?? swapSteps.steps;
-      const requestedPreSwapData =
+      let requestedSteps = swapStepsValues?.steps ?? swapSteps.steps;
+      let requestedPreSwapData =
         swapStepsValues?.preSwapData ?? swapSteps.preSwapData;
       const quoteResultFinal =
         swapStepsValues?.quoteResult ?? swapSteps.quoteResult;
       if (!quoteResultFinal) {
+        return;
+      }
+      const isXmrSource = isXmrSwapNetwork(
+        quoteResultFinal.fromTokenInfo.networkId,
+      );
+      if (isXmrSource && xmrSubmittedReviewsRef.current.has(quoteResultFinal)) {
         return;
       }
       const session = reviewSessionRef.current;
@@ -4691,6 +5395,61 @@ export function useSwapBuildTx({
       if (!canExecuteSwapReview(reviewGuard)) {
         return;
       }
+      if (!executionGuard && requestedPreSwapData.reviewRequiresConfirmation) {
+        requestedPreSwapData = {
+          ...requestedPreSwapData,
+          reviewRequiresConfirmation: false,
+        };
+        setSwapSteps((prev) =>
+          reviewGuard.isCurrent() && prev.quoteResult === quoteResultFinal
+            ? {
+                ...prev,
+                preSwapData: {
+                  ...prev.preSwapData,
+                  reviewRequiresConfirmation: false,
+                },
+              }
+            : prev,
+        );
+      }
+      const expiryTime =
+        requestedPreSwapData.swapBuildResultData?.swapInfo?.swapBuildResData
+          .result.expiredTime ?? quoteResultFinal.expiredTime;
+      if (
+        !executionGuard &&
+        swapStepsValues?.isQuoteValid &&
+        expiryTime !== undefined &&
+        (platformEnv.isNative ||
+          platformEnv.isExtension ||
+          requestedPreSwapData.shouldFallback) &&
+        requestedSteps.length === 1 &&
+        requestedSteps[0]?.type === ESwapStepType.BATCH_APPROVE_SWAP &&
+        requestedSteps[0].status === ESwapStepStatus.READY
+      ) {
+        const separateSteps =
+          buildSeparateApproveAndSwapSteps(quoteResultFinal);
+        if (
+          !separateSteps.some((step) => step.type === ESwapStepType.APPROVE_TX)
+        ) {
+          throw new OneKeyError('Swap approval information is missing');
+        }
+        requestedSteps = separateSteps;
+        requestedPreSwapData = {
+          ...requestedPreSwapData,
+          needFetchGas: true,
+          isHWAndExBatchTransfer: false,
+        };
+        const separateData = requestedPreSwapData;
+        setSwapSteps((prev) =>
+          reviewGuard.isCurrent() &&
+          prev.quoteResult === quoteResultFinal &&
+          prev.steps.length === 1 &&
+          prev.steps[0]?.type === ESwapStepType.BATCH_APPROVE_SWAP &&
+          prev.steps[0].status === ESwapStepStatus.READY
+            ? { ...prev, steps: separateSteps, preSwapData: separateData }
+            : prev,
+        );
+      }
       if (!reviewGuard.execution) {
         const inputAtConfirmation = inputIdentityRef.current;
         const preSwapData = cloneDeep(requestedPreSwapData);
@@ -4711,6 +5470,7 @@ export function useSwapBuildTx({
               clearQuoteData();
             }
           },
+          isQuoteValid: swapStepsValues?.isQuoteValid,
           onBroadcast: onSwapBroadcastRef.current,
         };
       }
@@ -4724,6 +5484,32 @@ export function useSwapBuildTx({
       const updateExecutionState = (
         updater: (prev: ISwapReviewState) => ISwapReviewState,
       ) => updateSwapReviewState(updater, reviewGuard);
+      if (
+        fromAccountId &&
+        accountUtils.isWatchingAccount({ accountId: fromAccountId })
+      ) {
+        const resultIndex = swapStepsValuesFinal.length - 1;
+        const resultStep = swapStepsValuesFinal[resultIndex];
+        if (
+          resultStep?.status === ESwapStepStatus.READY ||
+          (resultStep?.status === ESwapStepStatus.FAILED && resultStep.canRetry)
+        ) {
+          updateExecutionState((reviewState) =>
+            updateSwapReviewStep({
+              reviewState,
+              stepIndex: resultIndex,
+              partialStep: {
+                status: ESwapStepStatus.FAILED,
+                canRetry: false,
+                errorMessage: intl.formatMessage({
+                  id: ETranslations.wallet_error_trade_with_watched_account,
+                }),
+              },
+            }),
+          );
+        }
+        return;
+      }
       if (swapStepsValuesFinal.length > 0) {
         for (let i = 0; i < swapStepsValuesFinal.length; i += 1) {
           if (!canExecuteSwapReview(reviewGuard)) {
@@ -4741,22 +5527,55 @@ export function useSwapBuildTx({
               succeededCount: 0,
               succeededApproveCount: 0,
             };
+            let lastSubmittedApproval:
+              | { txId: string; isResetApprove: boolean }
+              | undefined;
+            const submittedApprovals: {
+              txId: string;
+              isResetApprove: boolean;
+            }[] = [];
             const onSignAndSendProgress: ISwapSignAndSendProgressCallback = ({
               stage,
               isApprove,
+              txId,
+              isResetApprove: submittedResetApprove,
             }) => {
               if (stage === 'entered') {
                 signAndSendProgress.hasUncertainSend = true;
+              } else if (stage === 'notSubmitted') {
+                signAndSendProgress.hasUncertainSend = false;
               } else {
                 signAndSendProgress.hasUncertainSend = false;
                 signAndSendProgress.succeededCount += 1;
                 if (isApprove) {
                   signAndSendProgress.succeededApproveCount += 1;
+                  lastSubmittedApproval = txId
+                    ? { txId, isResetApprove: Boolean(submittedResetApprove) }
+                    : undefined;
+                  if (lastSubmittedApproval)
+                    submittedApprovals.push(lastSubmittedApproval);
                 }
               }
             };
             let approvalRequestId: string | undefined;
             try {
+              if (
+                status === ESwapStepStatus.FAILED &&
+                step.approvalConfirmedFailed
+              ) {
+                updateExecutionState((prevSteps) =>
+                  updateSwapReviewStep({
+                    reviewState: prevSteps,
+                    stepIndex: i,
+                    partialStep: {
+                      txHash: undefined,
+                      approvalConfirmedFailed: undefined,
+                      approvalTrackingRequestId: undefined,
+                    },
+                  }),
+                );
+              }
+              assertSwapReviewQuoteValid(reviewGuard);
               updateExecutionState((prevSteps) =>
                 updateSwapReviewStep({
                   reviewState: prevSteps,
@@ -4781,6 +5600,14 @@ export function useSwapBuildTx({
                   const approvalFromToken = preSwapDataFinal.fromToken;
                   const approvalToToken = preSwapDataFinal.toToken;
                   approvalRequestId = generateUUID();
+                  const requestId = approvalRequestId;
+                  updateExecutionState((prevSteps) =>
+                    updateSwapReviewStep({
+                      reviewState: prevSteps,
+                      stepIndex: i,
+                      partialStep: { approvalTrackingRequestId: requestId },
+                    }),
+                  );
                   setInAppNotificationAtom((pre) => ({
                     ...pre,
                     swapApprovingTransaction: {
@@ -4822,6 +5649,42 @@ export function useSwapBuildTx({
                   approvalRequestId,
                 );
                 if (shouldTrackApproval) {
+                  if (
+                    !preSwapDataFinal.shouldFallback &&
+                    !approveSendTx?.txid
+                  ) {
+                    const resultUnknown =
+                      signAndSendProgress.succeededApproveCount > 0 ||
+                      signAndSendProgress.hasUncertainSend;
+                    setInAppNotificationAtom((prev) =>
+                      prev.swapApprovingTransaction?.approvalRequestId ===
+                      approvalRequestId
+                        ? { ...prev, swapApprovingTransaction: undefined }
+                        : prev,
+                    );
+                    updateExecutionState((prev) =>
+                      updateSwapReviewStep({
+                        reviewState: prev,
+                        stepIndex: i,
+                        partialStep: resultUnknown
+                          ? {
+                              status: ESwapStepStatus.FAILED,
+                              canRetry: false,
+                              submitResultUnknown: true,
+                              errorMessage: intl.formatMessage({
+                                id: ETranslations.wallet_transaction_maybe_already_submitted_check_activity__msg,
+                              }),
+                            }
+                          : {
+                              status: ESwapStepStatus.FAILED,
+                              errorMessage: intl.formatMessage({
+                                id: ETranslations.global_unknown_error_retry_message,
+                              }),
+                            },
+                      }),
+                    );
+                    return;
+                  }
                   if (approveSendTx?.txid && approvalRequestId) {
                     setInAppNotificationAtom((pre) =>
                       pre.swapApprovingTransaction &&
@@ -4935,9 +5798,226 @@ export function useSwapBuildTx({
               if (!canExecuteSwapReview(reviewGuard)) {
                 return;
               }
+              if (
+                signAndSendProgress.succeededApproveCount > 0 &&
+                !lastSubmittedApproval
+              ) {
+                updateExecutionState((prevSteps) =>
+                  updateSwapReviewStep({
+                    reviewState: prevSteps,
+                    stepIndex: i,
+                    partialStep: {
+                      status: ESwapStepStatus.FAILED,
+                      canRetry: false,
+                      submitResultUnknown: true,
+                      errorMessage: intl.formatMessage({
+                        id: ETranslations.wallet_transaction_maybe_already_submitted_check_activity__msg,
+                      }),
+                    },
+                  }),
+                );
+                return;
+              }
+              const sendError = error as IOneKeyError;
+              const rejectedBeforeSubmission =
+                sendError?.name ===
+                  EOneKeyErrorClassNames.PasswordPromptDialogCancel ||
+                sendError?.className ===
+                  EOneKeyErrorClassNames.PasswordPromptDialogCancel ||
+                sendError?.code === HardwareErrorCode.ActionCancelled ||
+                (sendError?.code === HardwareErrorCode.PinCancelled &&
+                  (sendError.$isHardwareError === true ||
+                    (!!fromAccountId &&
+                      accountUtils.isHwAccount({ accountId: fromAccountId }))));
+              const mustWaitForSubmittedApproval =
+                step.type === ESwapStepType.BATCH_APPROVE_SWAP &&
+                signAndSendProgress.succeededApproveCount > 0 &&
+                (!signAndSendProgress.hasUncertainSend ||
+                  rejectedBeforeSubmission) &&
+                signAndSendProgress.succeededCount ===
+                  signAndSendProgress.succeededApproveCount &&
+                Boolean(reviewGuard.execution?.isQuoteValid) &&
+                expiryTime !== undefined &&
+                !isGasAccountSubmitResultUnknownError(error);
+              if (
+                error instanceof SwapReviewQuoteExpiredError ||
+                mustWaitForSubmittedApproval
+              ) {
+                if (signAndSendProgress.succeededApproveCount > 0) {
+                  const approval = lastSubmittedApproval;
+                  const separateSteps =
+                    buildSeparateApproveAndSwapSteps(quoteResultFinal);
+                  const approvalIndex = separateSteps.findIndex(
+                    (item) =>
+                      item.type === ESwapStepType.APPROVE_TX &&
+                      Boolean(item.isResetApprove) === approval?.isResetApprove,
+                  );
+                  const approvalStep = separateSteps[approvalIndex];
+                  const earlierApprovals = separateSteps.slice(
+                    0,
+                    approvalIndex,
+                  );
+                  if (
+                    !approval ||
+                    !approvalStep ||
+                    submittedApprovals.length !==
+                      signAndSendProgress.succeededApproveCount ||
+                    earlierApprovals.some(
+                      (item) =>
+                        item.type !== ESwapStepType.APPROVE_TX ||
+                        !submittedApprovals.some(
+                          (submitted) =>
+                            submitted.isResetApprove ===
+                            Boolean(item.isResetApprove),
+                        ),
+                    ) ||
+                    !preSwapDataFinal.fromToken ||
+                    !preSwapDataFinal.toToken ||
+                    (inAppNotificationRef.current.swapApprovingTransaction &&
+                      inAppNotificationRef.current.swapApprovingTransaction
+                        .txId !== approval.txId)
+                  ) {
+                    updateExecutionState((prevSteps) =>
+                      updateSwapReviewStep({
+                        reviewState: prevSteps,
+                        stepIndex: i,
+                        partialStep: {
+                          status: ESwapStepStatus.FAILED,
+                          canRetry: false,
+                          submitResultUnknown: true,
+                          errorMessage: intl.formatMessage({
+                            id: ETranslations.wallet_transaction_maybe_already_submitted_check_activity__msg,
+                          }),
+                        },
+                      }),
+                    );
+                    return;
+                  }
+                  const trackingId = generateUUID();
+                  const approvalFromToken = preSwapDataFinal.fromToken;
+                  const approvalToToken = preSwapDataFinal.toToken;
+                  setInAppNotificationAtom((pre) => {
+                    if (
+                      pre.swapApprovingTransaction &&
+                      pre.swapApprovingTransaction.txId !== approval.txId
+                    ) {
+                      return pre;
+                    }
+                    return {
+                      ...pre,
+                      swapApprovingTransaction: {
+                        approvalRequestId: trackingId,
+                        marketSwapApprovalFlowId,
+                        swapType:
+                          getSwapExecutionTypeFromQuoteResult(quoteResultFinal),
+                        protocol:
+                          quoteResultFinal.protocol ?? EProtocolOfExchange.SWAP,
+                        provider: quoteResultFinal.info.provider,
+                        providerName: quoteResultFinal.info.providerName,
+                        unSupportReceiveAddressDifferent:
+                          quoteResultFinal.unSupportReceiveAddressDifferent,
+                        fromToken: approvalFromToken,
+                        toToken: approvalToToken,
+                        quoteId: quoteResultFinal.quoteId ?? '',
+                        amount: approval.isResetApprove
+                          ? '0'
+                          : (quoteResultFinal.fromAmount ?? '0'),
+                        toAmount: preSwapDataFinal.toTokenAmount ?? '',
+                        useAddress: fromUserAddress ?? '',
+                        spenderAddress:
+                          quoteResultFinal.allowanceResult?.allowanceTarget ??
+                          '',
+                        status: ESwapApproveTransactionStatus.PENDING,
+                        kind: quoteResultFinal.kind ?? ESwapQuoteKind.SELL,
+                        resetApproveIsMax: !!swapActionState.approveUnLimit,
+                        txId: approval.txId,
+                      },
+                    };
+                  });
+                  updateExecutionState((prevSteps) => ({
+                    ...prevSteps,
+                    preSwapData: {
+                      ...prevSteps.preSwapData,
+                      reviewRequiresConfirmation: true,
+                    },
+                    steps: [
+                      ...earlierApprovals.map((item) => ({
+                        ...item,
+                        status: ESwapStepStatus.SUCCESS,
+                        txHash: submittedApprovals.find(
+                          (submitted) =>
+                            submitted.isResetApprove ===
+                            Boolean(item.isResetApprove),
+                        )?.txId,
+                      })),
+                      {
+                        ...approvalStep,
+                        status: ESwapStepStatus.PENDING,
+                        txHash: approval.txId,
+                        approvalTrackingRequestId: trackingId,
+                      },
+                      ...separateSteps.slice(approvalIndex + 1),
+                    ],
+                  }));
+                } else {
+                  if (signAndSendProgress.hasUncertainSend) {
+                    updateExecutionState((prevSteps) =>
+                      updateSwapReviewStep({
+                        reviewState: prevSteps,
+                        stepIndex: i,
+                        partialStep: {
+                          status: ESwapStepStatus.FAILED,
+                          canRetry: false,
+                          submitResultUnknown: true,
+                          errorMessage: intl.formatMessage({
+                            id: ETranslations.wallet_transaction_maybe_already_submitted_check_activity__msg,
+                          }),
+                        },
+                      }),
+                    );
+                    return;
+                  }
+                  updateExecutionState((prevSteps) =>
+                    updateSwapReviewStep({
+                      reviewState: prevSteps,
+                      stepIndex: i,
+                      partialStep: {
+                        status: ESwapStepStatus.READY,
+                        errorMessage: undefined,
+                      },
+                    }),
+                  );
+                }
+                return;
+              }
               // A result-unknown sponsored send never re-enters the separate
               // confirm page either: that would rebuild and resend the tx.
+              if (
+                signAndSendProgress.succeededCount >
+                  signAndSendProgress.succeededApproveCount ||
+                (signAndSendProgress.hasUncertainSend &&
+                  !rejectedBeforeSubmission)
+              ) {
+                updateExecutionState((prevSteps) =>
+                  updateSwapReviewStep({
+                    reviewState: prevSteps,
+                    stepIndex: i,
+                    partialStep: {
+                      status: ESwapStepStatus.FAILED,
+                      canRetry: false,
+                      submitResultUnknown: true,
+                      errorMessage: intl.formatMessage({
+                        id: isXmrSource
+                          ? ETranslations.privacy_error_broadcast_unknown__msg
+                          : ETranslations.wallet_transaction_maybe_already_submitted_check_activity__msg,
+                      }),
+                    },
+                  }),
+                );
+                return;
+              }
               const shouldFallback =
+                !isXmrSource &&
                 !isGasAccountSubmitResultUnknownError(error) &&
                 shouldFallbackSwapStep({
                   error,
@@ -4975,6 +6055,12 @@ export function useSwapBuildTx({
                     succeededApproveCount:
                       signAndSendProgress.succeededApproveCount,
                   });
+                } else if (
+                  step.type === ESwapStepType.BATCH_APPROVE_SWAP &&
+                  reviewGuard.execution?.isQuoteValid &&
+                  expiryTime !== undefined
+                ) {
+                  newSteps = buildSeparateApproveAndSwapSteps(quoteResultFinal);
                 } else if (newSteps[i]) {
                   newSteps[i] = {
                     ...newSteps[i],
@@ -4997,6 +6083,12 @@ export function useSwapBuildTx({
                   id: ETranslations.wallet_transaction_maybe_already_submitted_check_activity__msg,
                 }),
               });
+              if (
+                isXmrSource &&
+                isSwapReviewSigningFailureBeforeBroadcast(error)
+              ) {
+                failedStepPatch.canRetry = true;
+              }
               updateExecutionState((prevSteps) => {
                 if (shouldFallback) {
                   return {
@@ -5056,6 +6148,7 @@ export function useSwapBuildTx({
       approveTxNew,
       swapActionState.approveUnLimit,
       intl,
+      setSwapSteps,
       setInAppNotificationAtom,
       marketSwapApprovalFlowId,
       fromUserAddress,

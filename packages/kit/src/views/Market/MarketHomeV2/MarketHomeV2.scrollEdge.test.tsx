@@ -1,11 +1,11 @@
 /** @jest-environment jsdom */
-import type { PropsWithChildren } from 'react';
+import type { PropsWithChildren, ReactNode } from 'react';
 
 import { act, isInaccessible, render } from '@testing-library/react';
 
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
-import { MarketHomeV2, MarketHomeWithProvider } from './MarketHomeV2';
+import { MarketHomeV2 } from './MarketHomeV2';
 
 let mockBannerLoading = true;
 let mockCategoryLoading = false;
@@ -16,17 +16,14 @@ let mockIsFocused = true;
 let mockRootRoutersLength = 1;
 const mockSetSelection = jest.fn();
 const mockActions = { current: { refreshWatchListV2: jest.fn() } };
+let mockWindowControlsOffset = 0;
 let mockLayoutProps:
-  | { externalTopOverlayTag?: number; externalTopOverlayHeight?: number }
+  | {
+      externalTopOverlayTag?: number;
+      externalTopOverlayHeight?: number;
+      searchHeader?: ReactNode;
+    }
   | undefined;
-let mockHeaderLayout:
-  | ((event: {
-      nativeEvent: { target: number; layout: { height: number } };
-    }) => void)
-  | undefined;
-let mockHeaderNode: HTMLDivElement | null = null;
-let mockNextTag = 200;
-const mockTags = new WeakMap<object, number>();
 let mockSearchInputProps: Record<string, unknown> | undefined;
 
 jest.mock('react-intl', () => ({
@@ -34,7 +31,7 @@ jest.mock('react-intl', () => ({
 }));
 jest.mock('react-native', () => ({
   StyleSheet: { create: (styles: object) => styles },
-  findNodeHandle: (view: object | null) => (view ? mockTags.get(view) : null),
+  findNodeHandle: () => 123,
 }));
 jest.mock('@onekeyhq/components', () => {
   const React = jest.requireActual<typeof import('react')>('react');
@@ -61,33 +58,39 @@ jest.mock('@onekeyhq/components', () => {
     useMedia: () => ({ md: false }),
     YStack: React.forwardRef<
       HTMLDivElement,
-      PropsWithChildren<{ pt?: number; onLayout?: typeof mockHeaderLayout }>
-    >(({ children, pt, onLayout }, ref) => {
-      if (onLayout) {
-        mockHeaderLayout = onLayout;
-      }
-      const handleRef = React.useCallback(
-        (node: HTMLDivElement | null) => {
-          if (ref) {
-            mockHeaderNode = node;
-            if (node && !mockTags.has(node)) {
-              mockNextTag += 1;
-              mockTags.set(node, mockNextTag);
-            }
-          }
-          if (typeof ref === 'function') ref(node);
-          else if (ref) ref.current = node;
-        },
-        [ref],
-      );
+      PropsWithChildren<{
+        pt?: number;
+        bg?: string;
+        height?: number;
+        position?: string;
+        onLayout?: (event: {
+          nativeEvent: { target: number; layout: { height: number } };
+        }) => void;
+      }>
+    >(({ children, pt, bg, height, position, onLayout }, ref) => {
+      React.useLayoutEffect(() => {
+        onLayout?.({
+          nativeEvent: { target: 123, layout: { height: 108 } },
+        });
+      }, [onLayout]);
       return (
-        <div ref={handleRef} data-padding-top={pt}>
+        <div
+          ref={ref}
+          data-padding-top={pt}
+          data-background={bg}
+          data-height={height}
+          data-position={position}
+        >
           {children}
         </div>
       );
     }),
+    s: (size: number) => size,
   };
 });
+jest.mock('@onekeyhq/shared/src/modules/WindowControlsInsets', () => ({
+  useWindowControlsLeadingOffset: () => mockWindowControlsOffset,
+}));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   isDesktop: false,
   get isNative() {
@@ -193,7 +196,7 @@ jest.mock('./layouts/DesktopLayout', () => ({
 jest.mock('./layouts/MobileLayout', () => ({
   MobileLayout: (props: typeof mockLayoutProps) => {
     mockLayoutProps = props;
-    return <span data-testid="pager" />;
+    return <span data-testid="pager">{props?.searchHeader}</span>;
   },
 }));
 jest.mock('./utils', () => ({
@@ -209,6 +212,7 @@ beforeEach(() => {
   mockRootRoutersLength = 1;
   mockIsSplitView = false;
   mockSplitViewType = undefined;
+  mockWindowControlsOffset = 0;
 });
 
 it.each([false, true])(
@@ -267,68 +271,76 @@ it('still freezes desktop Market when navigating away and restores it on return'
 });
 
 it.each(['banner', 'category'])(
-  'reserves the external header during %s loading and passes geometry to the ready layout',
+  'keeps the native search row above the %s loading fallback',
   (kind) => {
     mockBannerLoading = kind === 'banner';
     mockCategoryLoading = kind === 'category';
-    const screen = render(
-      <MarketHomeWithProvider
-        externalTopOverlayTag={123}
-        externalTopOverlayHeight={96}
-        nestedPager
-      />,
-    );
-    expect(
-      screen
-        .getByTestId('loading')
-        .parentElement?.getAttribute('data-padding-top'),
-    ).toBe('96');
+    const screen = render(<MarketHomeV2 />);
+    const loading = screen.getByTestId('loading');
+    const header = screen.getByTestId('market-search-input').parentElement;
+    expect(header?.getAttribute('data-background')).toBe('$bgApp');
+    expect(header?.getAttribute('data-height')).toBe('48');
+    expect(header?.getAttribute('data-position')).toBeNull();
+    expect(header?.nextElementSibling).toBe(loading);
+    expect(loading.parentElement?.getAttribute('data-padding-top')).toBeNull();
+
     mockBannerLoading = false;
     mockCategoryLoading = false;
-    screen.rerender(
-      <MarketHomeWithProvider
-        externalTopOverlayTag={123}
-        externalTopOverlayHeight={96}
-        nestedPager
-      />,
-    );
+    screen.rerender(<MarketHomeV2 />);
     expect(screen.queryByTestId('loading')).toBeNull();
-    expect(screen.getByTestId('pager')).toBeTruthy();
-    expect(mockLayoutProps).toMatchObject({
-      externalTopOverlayTag: 123,
-      externalTopOverlayHeight: 96,
-    });
+    expect(
+      screen
+        .getByTestId('pager')
+        .contains(screen.getByTestId('market-search-input')),
+    ).toBe(true);
+    expect(mockLayoutProps).not.toHaveProperty('externalTopOverlayTag');
+    expect(mockLayoutProps).not.toHaveProperty('externalTopOverlayHeight');
   },
 );
 
-it('renders the standalone native Market search header and forwards its measured overlay geometry to MobileLayout', () => {
+it('hands the opaque native search row to the collapsible Market header', () => {
   mockBannerLoading = false;
   mockCategoryLoading = false;
-  mockSplitViewType = undefined;
-  mockIsSplitView = false;
   mockLayoutProps = undefined;
   mockSearchInputProps = undefined;
 
   const screen = render(<MarketHomeV2 />);
-  expect(screen.getByTestId('market-search-input')).toBeTruthy();
   expect(mockSearchInputProps).toMatchObject({
     initialTab: 'market',
     tabRoute: 'Market',
-    glass: true,
   });
+  expect(mockSearchInputProps).not.toHaveProperty('glass');
+  const pager = screen.getByTestId('pager');
+  const header = screen.getByTestId('market-search-input').parentElement;
+  expect(pager.contains(header)).toBe(true);
+  expect(header?.getAttribute('data-background')).toBe('$bgApp');
+  expect(header?.getAttribute('data-height')).toBe('48');
+  expect(header?.getAttribute('data-position')).toBeNull();
+  // Only the status bar gap stays fixed above the pager.
+  const fixedGap = screen.container.querySelector(
+    '[data-background="$bgApp"][data-height="44"]',
+  );
+  expect(fixedGap).toBeTruthy();
+  expect(fixedGap?.childElementCount).toBe(0);
+  expect(pager.contains(fixedGap)).toBe(false);
+  expect(mockLayoutProps).not.toHaveProperty('externalTopOverlayTag');
+  expect(mockLayoutProps).not.toHaveProperty('externalTopOverlayHeight');
+});
 
-  const headerTag = mockTags.get(mockHeaderNode as object) as number;
-  expect(headerTag).toBeGreaterThan(200);
-  act(() => {
-    mockHeaderLayout?.({
-      nativeEvent: { target: headerTag, layout: { height: 108 } },
-    });
-  });
+it('keeps the native search row pinned beside the window controls', () => {
+  mockBannerLoading = false;
+  mockCategoryLoading = false;
+  mockWindowControlsOffset = 58;
 
-  expect(mockLayoutProps).toMatchObject({
-    externalTopOverlayTag: headerTag,
-    externalTopOverlayHeight: 108,
-  });
+  const screen = render(<MarketHomeV2 />);
+  const pager = screen.getByTestId('pager');
+  const header = screen.getByTestId('market-search-input').parentElement
+    ?.parentElement;
+  expect(pager.contains(header ?? null)).toBe(false);
+  expect(header?.getAttribute('data-background')).toBe('$bgApp');
+  expect(header?.getAttribute('data-padding-top')).toBe('44');
+  expect(header?.getAttribute('data-position')).toBeNull();
+  expect(mockLayoutProps?.searchHeader).toBeUndefined();
 });
 
 it('controls tablet split-view panes across landscape entry, detail back return, and portrait/landscape rotation', () => {

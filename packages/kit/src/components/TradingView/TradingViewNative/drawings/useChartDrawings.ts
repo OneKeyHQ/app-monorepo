@@ -1,12 +1,8 @@
 import { useCallback, useEffect, useReducer, useRef } from 'react';
 import type { RefObject } from 'react';
 
-import {
-  readChartLocalStorage,
-  writeChartLocalStorage,
-} from '../chartLocalStorage';
-
-import { hitTestDrawings } from './geometry';
+import { openDrawingDocument } from './drawingDocument';
+import { getDrawingGeometry, hitTestDrawings } from './geometry';
 import {
   DEFAULT_DRAWING_STYLE,
   DRAWING_TOOLS,
@@ -21,13 +17,13 @@ import {
   isPathTool,
   isTextDrawingTool,
   moveDrawing,
-  parseDrawings,
   screenToDrawingPoint,
 } from './model';
 import { prepareDrawing } from './projectionGeometry';
 import { getDrawingProfileKey, useDrawingHistory } from './useDrawingHistory';
 
 import type { IDataWindowSnapshot } from './dataWindow';
+import type { IDrawingDocument } from './drawingDocument';
 import type { IDrawingHistoryLoader } from './drawingHistory';
 import type {
   IDrawing,
@@ -71,6 +67,8 @@ export type IDrawingRenderState = {
 };
 
 let nextDrawingId = 0;
+// How near a mouse press must be to a drawing, its handles included.
+const DRAWING_HIT_TOLERANCE = 8;
 
 type IDrawingDraft = { drawing: IDrawing; anchors: IDrawingPoint[] };
 type IDrawingDrag = {
@@ -84,6 +82,23 @@ type IDrawingDrag = {
   companions?: IDrawing[];
 };
 
+// Shows a history and drops the selection of drawings it no longer has.
+function showDrawingHistory(
+  model: {
+    history: IDrawingHistory;
+    selectedId: string | null;
+    selectedIds: string[];
+  },
+  history: IDrawingHistory,
+) {
+  model.history = history;
+  model.selectedIds = model.selectedIds.filter((id) =>
+    history.present.some((drawing) => drawing.id === id),
+  );
+  if (!history.present.some((drawing) => drawing.id === model.selectedId))
+    model.selectedId = model.selectedIds.at(-1) ?? null;
+}
+
 export function useChartDrawings({
   projectionRef,
   redrawRef,
@@ -91,6 +106,7 @@ export function useChartDrawings({
   enabled,
   loadHistory,
   historyContext,
+  measureText,
 }: {
   projectionRef: RefObject<IDrawingProjection | null>;
   redrawRef: RefObject<() => void>;
@@ -98,6 +114,8 @@ export function useChartDrawings({
   enabled: boolean;
   loadHistory?: IDrawingHistoryLoader;
   historyContext?: Pick<IDrawingProjection, 'points' | 'interval'>;
+  /** How labels' text is measured where the drawings are painted. */
+  measureText?: (text: string, size: number) => number;
 }) {
   const [, refresh] = useReducer((version: number) => version + 1, 0);
   const state = useRef({
@@ -125,13 +143,7 @@ export function useChartDrawings({
     panel: null as 'objects' | 'data' | null,
     data: null as IDataWindowSnapshot | null,
   });
-  const mounted = useRef(false);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
+  const documentRef = useRef<IDrawingDocument | null>(null);
   const update = useCallback(() => {
     refresh();
     redrawRef.current();
@@ -152,18 +164,37 @@ export function useChartDrawings({
   useEffect(() => {
     if (!enabled) return undefined;
     let active = true;
-    state.current.ready = false;
-    const load = async () => {
-      let drawings: IDrawing[] = [];
-      try {
-        if (key) {
-          drawings = parseDrawings(await readChartLocalStorage(key));
-        }
-      } catch {
-        // Drawing remains available when preference storage cannot be read.
+    const model = state.current;
+    model.ready = false;
+    // Charts showing the same key share one document, so an edit made in
+    // another chart arrives here.
+    const drawingDocument = openDrawingDocument(key, () => {
+      if (!model.ready) return;
+      const { history } = drawingDocument;
+      // A drag moves the drawings as they were when it began. Once another
+      // chart has changed one of them the drag ends, so releasing it cannot
+      // put the old drawing back over that change.
+      const { drag } = model;
+      if (
+        drag?.original &&
+        [drag.original, ...(drag.companions ?? [])].some(
+          (drawing) => !history.present.includes(drawing),
+        )
+      ) {
+        model.drag = null;
+        model.preview = null;
+        model.companionPreviews = [];
       }
+      showDrawingHistory(model, history);
+      model.saveFailed = drawingDocument.saveFailed;
+      update();
+    });
+    documentRef.current = drawingDocument;
+    const load = async () => {
+      await drawingDocument.loaded;
       if (!active) return;
-      state.current.history = { past: [], present: drawings, future: [] };
+      state.current.history = drawingDocument.history;
+      state.current.saveFailed = drawingDocument.saveFailed;
       state.current.ready = true;
       state.current.draft = null;
       state.current.drag = null;
@@ -178,6 +209,8 @@ export function useChartDrawings({
     void load();
     return () => {
       active = false;
+      drawingDocument.close();
+      documentRef.current = null;
     };
   }, [enabled, key, update]);
 
@@ -194,32 +227,12 @@ export function useChartDrawings({
         return;
       const next = changeDrawingHistory(model.history, change);
       if (next === model.history) return;
-      model.history = next;
-      model.selectedIds = model.selectedIds.filter((id) =>
-        next.present.some((drawing) => drawing.id === id),
-      );
-      if (!next.present.some((drawing) => drawing.id === model.selectedId))
-        model.selectedId = model.selectedIds.at(-1) ?? null;
-      if (key) {
-        const serialized = JSON.stringify(next.present);
-        void writeChartLocalStorage(key, serialized).then(
-          () => {
-            if (model.saveFailed) {
-              model.saveFailed = false;
-              if (mounted.current) refresh();
-            }
-          },
-          () => {
-            if (!model.saveFailed) {
-              model.saveFailed = true;
-              if (mounted.current) refresh();
-            }
-          },
-        );
-      }
+      showDrawingHistory(model, next);
+      // Saves the drawings and shows them in the other charts of the document.
+      documentRef.current?.commit(next);
       update();
     },
-    [key, update],
+    [update],
   );
 
   const cancel = useCallback(() => {
@@ -320,7 +333,8 @@ export function useChartDrawings({
               point,
               projection,
               model.selectedId,
-              event.touch ? 18 : 8,
+              event.touch ? 18 : DRAWING_HIT_TOLERANCE,
+              measureText,
             );
         const previousSelection = model.selectedIds;
         if (hit && (event.ctrlKey || event.metaKey)) {
@@ -444,7 +458,7 @@ export function useChartDrawings({
       update();
       return true;
     },
-    [completeDraft, enabled, projectionRef, update],
+    [completeDraft, enabled, measureText, projectionRef, update],
   );
 
   const onPointerMove = useCallback(
@@ -543,7 +557,8 @@ export function useChartDrawings({
               point,
               projection,
               model.selectedId,
-              event.touch ? 18 : 8,
+              event.touch ? 18 : DRAWING_HIT_TOLERANCE,
+              measureText,
             );
       if (hit && !hit.drawing.locked) {
         event.setCursor?.(
@@ -555,7 +570,7 @@ export function useChartDrawings({
       }
       return false;
     },
-    [enabled, projectionRef, redraw],
+    [enabled, measureText, projectionRef, redraw],
   );
 
   const onPointerUp = useCallback(
@@ -642,29 +657,33 @@ export function useChartDrawings({
     );
   }, [commit]);
 
+  // Whether the double click was the drawings': it finished a path or opened
+  // a drawing's coordinates.
   const onDoubleClick = useCallback(
     (event: IDrawingPointerEvent) => {
       const projection = projectionRef.current;
       const model = state.current;
       if (model.draft && isPathTool(model.draft.drawing.tool)) {
         finishPath();
-        return;
+        return true;
       }
-      if (!projection || model.hidden || model.tool !== 'cursor') return;
+      if (!projection || model.hidden || model.tool !== 'cursor') return false;
       const hit = hitTestDrawings(
         model.history.present,
         { x: event.x, y: event.y },
         projection,
         model.selectedId,
+        DRAWING_HIT_TOLERANCE,
+        measureText,
       );
-      if (hit) {
-        model.selectedId = hit.drawing.id;
-        model.selectedIds = [hit.drawing.id];
-        model.editingCoordinates = true;
-        update();
-      }
+      if (!hit) return false;
+      model.selectedId = hit.drawing.id;
+      model.selectedIds = [hit.drawing.id];
+      model.editingCoordinates = true;
+      update();
+      return true;
     },
-    [finishPath, projectionRef, update],
+    [finishPath, measureText, projectionRef, update],
   );
 
   const editPoint = useCallback(
@@ -1066,6 +1085,39 @@ export function useChartDrawings({
     };
   }, [enabled, drawingHistory, historyContext]);
 
+  // Whether a drawing in view is drawn at the point, as a press there would
+  // select it, and the handles of every selected drawing. Drawings are drawn
+  // over the rest of the chart, so a press there is theirs.
+  const hasDrawingAt = useCallback(
+    (point: IScreenPoint) => {
+      const projection = projectionRef.current;
+      if (!projection || !isInDrawingPane(point, projection)) return false;
+      const { drawings, selectedId, selectedIds } = getRenderState();
+      return (
+        hitTestDrawings(
+          drawings,
+          point,
+          projection,
+          selectedId,
+          DRAWING_HIT_TOLERANCE,
+          measureText,
+        ) !== null ||
+        drawings.some(
+          (drawing) =>
+            selectedIds.includes(drawing.id) &&
+            !drawing.hidden &&
+            !drawing.locked &&
+            getDrawingGeometry(drawing, projection).handles.some(
+              (handle) =>
+                Math.hypot(handle.x - point.x, handle.y - point.y) <=
+                DRAWING_HIT_TOLERANCE,
+            ),
+        )
+      );
+    },
+    [getRenderState, measureText, projectionRef],
+  );
+
   return {
     state: state.current,
     selectDrawing,
@@ -1075,6 +1127,7 @@ export function useChartDrawings({
     togglePanel,
     updateData,
     getRenderState,
+    hasDrawingAt,
     cancel,
     selectTool,
     onPointerDown,

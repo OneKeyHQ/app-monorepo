@@ -39,6 +39,7 @@ import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
   type ECopyFrom,
   EEnterWay,
+  EMarketEntryCategory,
   type EWatchlistFrom,
 } from '@onekeyhq/shared/src/logger/scopes/dex';
 import { ESortWay } from '@onekeyhq/shared/src/logger/scopes/dex/types';
@@ -341,6 +342,7 @@ function MarketTokenListBase({
   const toMarketDetailPage = useToDetailPage({
     marketTokenCategory,
     from: EEnterWay.MarketList,
+    entryCategory: isWatchlistMode ? EMarketEntryCategory.Watchlist : undefined,
   });
   const { navigateToPerps } = usePerpsNavigation();
   const { md } = useMedia();
@@ -1052,9 +1054,7 @@ function MarketTokenListBase({
         stickyHeader
         showHeader={showTableHeader ? !useDesktopPortal : false}
         scrollEnabled={!webTabIntegrated}
-        draggable={draggable}
         tabIntegrated={tabIntegrated}
-        onDragEnd={onDragEnd}
         columns={marketTokenColumns}
         headerRowProps={md ? undefined : { height: 36 }}
         onEndReached={webTabIntegrated ? undefined : handleEndReached}
