@@ -23,6 +23,8 @@ const mockUseSubsidyHistoryPage: jest.Mock<
 > = jest.fn();
 
 const mockLoadMore = jest.fn();
+const mockSetPageRows: jest.Mock<void, [ISubsidyRecordRow[] | undefined]> =
+  jest.fn();
 let mockPanelHeight = 400;
 let mockLocale = 'en';
 jest.mock('react-intl', () => ({
@@ -32,6 +34,7 @@ jest.mock('react-intl', () => ({
 }));
 beforeEach(() => {
   mockLoadMore.mockClear();
+  mockSetPageRows.mockClear();
   mockPanelHeight = 400;
   mockLocale = 'en';
 });
@@ -130,6 +133,7 @@ jest.mock('./useSubsidyRecords', () => ({
       restart: query.reload,
       loadMore: mockLoadMore,
       needsManualLoad: false,
+      setPageRows: mockSetPageRows,
     };
   },
   useSubsidyHistoryPage: () => mockUseSubsidyHistoryPage(),
@@ -365,12 +369,18 @@ describe('SubsidyRecordsPaged', () => {
       screen.queryByTestId('subsidy-desktop-history-pagination'),
     ).toBeNull();
     expect(screen.queryByTestId('scroll-view')).toBeNull();
+    // The poll is told which rows are on screen, page by page.
+    const lastPageRowIds = () =>
+      mockSetPageRows.mock.lastCall?.[0]?.map((row) => row.id);
+    expect(lastPageRowIds()).toEqual(['0', '1', '2', '3', '4']);
 
     mockPanelHeight = 315;
     rerender(<SubsidyRecordsPaged compact identity="user-1" />);
     expect(screen.getAllByTestId('subsidy-record-row')).toHaveLength(4);
+    expect(lastPageRowIds()).toEqual(['0', '1', '2', '3']);
     fireEvent.click(screen.getByTestId('subsidy-desktop-history-pagination'));
     expect(screen.getAllByTestId('subsidy-record-row')).toHaveLength(1);
+    expect(lastPageRowIds()).toEqual(['4']);
     expect(screen.getByText('Account 4')).toBeTruthy();
     expect(screen.getByText('12/06/2026')).toBeTruthy();
     expect(screen.queryByTestId('scroll-view')).toBeNull();
