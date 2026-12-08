@@ -368,6 +368,7 @@ enum EConnectionStatus {
 interface IDeviceConnectionProps {
   tabValue: EConnectDeviceChannel;
   onDeviceConnect: (device: SearchDevice) => Promise<void>;
+  isAndroidUsbMode?: boolean;
   onScanError?: (error: Error) => boolean;
 }
 
@@ -375,6 +376,7 @@ interface IDeviceConnectionProps {
 function useDeviceConnection({
   tabValue,
   onDeviceConnect,
+  isAndroidUsbMode = false,
   onScanError,
 }: IDeviceConnectionProps) {
   const [connectStatus, setConnectStatus] = useState(EConnectionStatus.init);
@@ -494,7 +496,7 @@ function useDeviceConnection({
             filteredDevices = sortedDevices.filter(
               deviceUtils.isBluetoothSearchDevice,
             );
-          } else if (tabValue === EConnectDeviceChannel.usb) {
+          } else if (isAndroidUsbMode) {
             filteredDevices = sortedDevices.filter(
               (device) => !deviceUtils.isBluetoothSearchDevice(device),
             );
@@ -513,7 +515,13 @@ function useDeviceConnection({
       undefined, // vendor
       { transportType, onError: handleDeviceScanError },
     );
-  }, [deviceScanner, handleDeviceScanError, resetScanError, tabValue]);
+  }, [
+    deviceScanner,
+    handleDeviceScanError,
+    isAndroidUsbMode,
+    resetScanError,
+    tabValue,
+  ]);
 
   const ensureStopScan = useCallback(async () => {
     // Force stop scanning and wait for any ongoing search to complete
@@ -707,6 +715,7 @@ function ConnectByUSBOrBLE({
   const deviceConnection = useDeviceConnection({
     tabValue,
     onDeviceConnect,
+    isAndroidUsbMode,
     onScanError: handleUsbScanError,
   });
 

@@ -130,12 +130,14 @@ function useDeviceConnection({
   onDeviceSelect,
   vendor,
   autoStart = false,
+  isAndroidUsbMode = false,
   onScanError,
 }: {
   tabValue: EConnectDeviceChannel;
   onDeviceSelect?: (item: IConnectYourDeviceItem) => Promise<void> | void;
   vendor?: EHardwareVendor;
   autoStart?: boolean;
+  isAndroidUsbMode?: boolean;
   onScanError?: (error: Error) => boolean;
 }) {
   const [connectStatus, setConnectStatus] = useState(
@@ -257,7 +259,7 @@ function useDeviceConnection({
             filteredDevices = sortedDevices.filter(
               deviceUtils.isBluetoothSearchDevice,
             );
-          } else if (tabValue === EConnectDeviceChannel.usb) {
+          } else if (isAndroidUsbMode) {
             filteredDevices = sortedDevices.filter(
               (device) => !deviceUtils.isBluetoothSearchDevice(device),
             );
@@ -276,7 +278,14 @@ function useDeviceConnection({
       vendor,
       { transportType, onError: handleDeviceScanError },
     );
-  }, [deviceScanner, handleDeviceScanError, resetScanError, tabValue, vendor]);
+  }, [
+    deviceScanner,
+    handleDeviceScanError,
+    isAndroidUsbMode,
+    resetScanError,
+    tabValue,
+    vendor,
+  ]);
 
   const ensureStopScan = useCallback(async () => {
     // Force stop scanning and wait for any ongoing search to complete
@@ -765,6 +774,7 @@ function USBOrBLEConnectionIndicator({
     onDeviceSelect: async (item) => connectDevice(item, tabValue),
     vendor,
     autoStart: variant === 'dialog' && canAutoStartListing,
+    isAndroidUsbMode,
     onScanError: handleUsbScanError,
   });
 
