@@ -1,21 +1,43 @@
 import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 
-import { FlatList, RefreshControl, View } from 'react-native';
+import { View } from 'react-native';
 import {
   CollapsiblePagerView,
-  NativeScroller,
   ScrollEdgeEffect,
 } from 'react-native-pager-view';
 import Animated, { useEvent } from 'react-native-reanimated';
 
-import { YStack, useScrollContentTabBarOffset } from '@onekeyhq/components';
+import {
+  YStack,
+  useScrollContentTabBarOffset,
+  useTheme,
+} from '@onekeyhq/components';
 import { useAppPagerController } from '@onekeyhq/kit/src/components/AppPager/useAppPagerController';
+import { NativePerpsMarketList } from '@onekeyhq/kit/src/components/NativePerpsMarketList';
+import type { IPerpsMarketRowItem } from '@onekeyhq/kit/src/components/NativePerpsMarketList/marketNativeListRows';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
+import { useSimpleMarketAssetCtxs } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
+import { perpsFavoritesOrderPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import type { IPerpsUniverse } from '@onekeyhq/shared/types/hyperliquid';
+import {
+  getDexIndexByAssetId,
+  toCtxIndex,
+} from '@onekeyhq/shared/src/utils/perpsDexUtils';
+import { dedupeTokenSelectorFavoritesOrder } from '@onekeyhq/shared/src/utils/perpsTokenSelectorFavorites';
+import perpsUtils, {
+  getHyperliquidTokenImageUris,
+  getTokenSubtitle,
+  parseDexCoin,
+} from '@onekeyhq/shared/src/utils/perpsUtils';
+import type { ITokenSearchAliases } from '@onekeyhq/shared/src/utils/perpsUtils';
+import type {
+  IPerpsAssetCtx,
+  IPerpsUniverse,
+} from '@onekeyhq/shared/types/hyperliquid';
 
-import type { ScrollViewProps } from 'react-native';
+import { useSimpleMarketFavorites } from './useSimpleMarketFavorites';
+
 import type { CollapsiblePagerViewOnPageScrollEvent } from 'react-native-pager-view';
 import type { SharedValue } from 'react-native-reanimated';
 
@@ -26,98 +48,114 @@ const AnimatedMarketPager =
 
 type IMarketCategory = { id: string; markets: IPerpsUniverse[] };
 type IMarketPageProps = {
+  favorites: ReturnType<typeof useSimpleMarketFavorites>;
   category: IMarketCategory;
   isSelected: boolean;
   swipeRevision?: number;
-  stickyHeaderHeight: number;
-  renderMarket: (
-    market: IPerpsUniverse,
-    isCategorySelected: boolean,
-    swipeRevision?: number,
-  ) => ReactElement;
+  onOpen: (coin: string) => void;
+  tokenSearchAliases?: ITokenSearchAliases;
   emptyState: ReactElement;
   refreshing: boolean;
   onRefresh: () => void;
 };
 
+async function movePerpFavoriteToTop(coinName: string) {
+  await perpsFavoritesOrderPersistAtom.set((prev) => ({
+    sequence: dedupeTokenSelectorFavoritesOrder([
+      { mode: 'perp', coinName },
+      ...prev.sequence,
+    ]),
+  }));
+}
+
 const SimpleMarketPage = memo(function SimpleMarketPage({
+  favorites,
   category,
   isSelected,
-  swipeRevision,
-  stickyHeaderHeight,
-  renderMarket,
+  onOpen,
+  tokenSearchAliases,
   emptyState,
   refreshing,
   onRefresh,
 }: IMarketPageProps) {
   const tabOffset = useScrollContentTabBarOffset();
-  const [viewportHeight, setViewportHeight] = useState(0);
-  const renderItem = useCallback(
-    ({ item }: { item: IPerpsUniverse }) =>
-      renderMarket(item, isSelected, swipeRevision),
-    [isSelected, renderMarket, swipeRevision],
+  const theme = useTheme();
+  const themeVariant = useThemeVariant();
+  const contexts = useSimpleMarketAssetCtxs(isSelected);
+  // Keep identity and formatted quotes for unchanged contracts between feed ticks.
+  const quoteReaders = useMemo(
+    () =>
+      category.markets.map((market) => {
+        const dex = getDexIndexByAssetId(market.assetId);
+        const index = toCtxIndex(market.assetId, dex);
+        const identity = {
+          ...parseDexCoin(market.name),
+          name: market.name,
+          testID: `perps-simple-market-${market.name}`,
+          maxLeverage: market.maxLeverage,
+          tokenImageUrl: getHyperliquidTokenImageUris(market.name)[0],
+          subtitle: getTokenSubtitle(market.name, tokenSearchAliases),
+        };
+        let previous: IPerpsAssetCtx | undefined;
+        let token: IPerpsMarketRowItem = identity;
+        return (snapshot: typeof contexts) => {
+          const raw = snapshot?.[dex]?.[index];
+          if (
+            raw?.markPx !== previous?.markPx ||
+            raw?.prevDayPx !== previous?.prevDayPx ||
+            raw?.dayNtlVlm !== previous?.dayNtlVlm
+          ) {
+            const quote = raw ? perpsUtils.formatAssetCtx(raw) : undefined;
+            token = quote
+              ? {
+                  ...identity,
+                  markPrice: quote.markPrice,
+                  volume24h: quote.volume24h,
+                  change24hPercent: quote.change24hPercent,
+                }
+              : identity;
+            previous = raw;
+          }
+          return token;
+        };
+      }),
+    [category.markets, tokenSearchAliases],
   );
-  const renderScrollComponent = useCallback(
-    (props: ScrollViewProps) => (
-      <NativeScroller
-        {...props}
-        pagerScrollKey={`perps-simple-${category.id}`}
-        refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
-        }
-      />
-    ),
-    [category.id, onRefresh, refreshing],
+  const tokens = useMemo(
+    () => quoteReaders.map((read) => read(contexts)),
+    [quoteReaders, contexts],
   );
-
   return (
-    <FlatList
-      testID={`perps-simple-market-list-${category.id}`}
-      style={LIST_STYLE}
-      data={category.markets}
-      keyExtractor={(market) => market.name}
-      renderItem={renderItem}
-      renderScrollComponent={renderScrollComponent}
-      ListEmptyComponent={
+    <NativePerpsMarketList
+      favorites={favorites}
+      tokens={tokens}
+      onMoveFavoriteToTop={
+        category.id === 'favorites' ? movePerpFavoriteToTop : undefined
+      }
+      onOpen={onOpen}
+      listContainerProps={{ paddingBottom: (tabOffset ?? 0) + 16 }}
+      listEmpty={
         <YStack mx="$5" py="$2">
           {emptyState}
         </YStack>
       }
-      contentContainerStyle={{
-        // Native pagers add the sticky bar as an inset. Including it here too
-        // lets short pages scroll their first row underneath the pinned bar.
-        minHeight: platformEnv.isNative
-          ? Math.max(0, viewportHeight - stickyHeaderHeight)
-          : viewportHeight,
-        paddingBottom: (tabOffset ?? 0) + 16,
-      }}
-      onLayout={(event) => setViewportHeight(event.nativeEvent.layout.height)}
-      scrollEventThrottle={16}
-      keyboardShouldPersistTaps="handled"
-      showsVerticalScrollIndicator={false}
-      initialNumToRender={12}
-      maxToRenderPerBatch={12}
-      windowSize={7}
-      removeClippedSubviews={false}
+      testID={`perps-simple-market-list-${category.id}`}
+      refreshing={refreshing}
+      onRefresh={onRefresh}
+      backgroundColor={
+        themeVariant === 'light' ? theme.bgSubdued.val : theme.bgApp.val
+      }
     />
   );
 });
 
-export function SimpleMarketList({
-  overview,
-  categories,
-  selectedCategoryId,
-  renderMarket,
-  renderCategories,
-  emptyState,
-  onCategoryChange,
-  refreshing,
-  onRefresh,
-}: {
+type ISimpleMarketListProps = {
   overview: ReactElement;
   categories: IMarketCategory[];
   selectedCategoryId: string;
-  renderMarket: IMarketPageProps['renderMarket'];
+  onOpen: IMarketPageProps['onOpen'];
+  tokenSearchAliases?: ITokenSearchAliases;
+  isHomeFocused: boolean;
   renderCategories: (
     onSelect: (tabId: string) => void,
     indexDecimal: SharedValue<number>,
@@ -126,7 +164,22 @@ export function SimpleMarketList({
   onCategoryChange: (tabId: string) => void;
   refreshing: boolean;
   onRefresh: () => void;
-}) {
+};
+
+export function SimpleMarketList({
+  overview,
+  categories,
+  selectedCategoryId,
+  onOpen,
+  tokenSearchAliases,
+  isHomeFocused,
+  renderCategories,
+  emptyState,
+  onCategoryChange,
+  refreshing,
+  onRefresh,
+}: ISimpleMarketListProps) {
+  const favorites = useSimpleMarketFavorites();
   const pagerRef = useRef<CollapsiblePagerView>(null);
   const [overviewHeight, setOverviewHeight] = useState<number | null>(null);
   const [categoriesHeight, setCategoriesHeight] = useState<number | null>(null);
@@ -269,15 +322,16 @@ export function SimpleMarketList({
       {categories.map((category, index) => (
         <View key={category.id} collapsable={false} style={LIST_STYLE}>
           <SimpleMarketPage
+            favorites={favorites}
             category={category}
-            isSelected={category.id === controller.focusedName}
+            isSelected={isHomeFocused && category.id === controller.focusedName}
             swipeRevision={
               Math.abs(index - controller.selectedIndex) === 1
                 ? swipeRevision
                 : undefined
             }
-            stickyHeaderHeight={categoriesHeight ?? 48}
-            renderMarket={renderMarket}
+            onOpen={onOpen}
+            tokenSearchAliases={tokenSearchAliases}
             emptyState={emptyState}
             refreshing={refreshing}
             onRefresh={onRefresh}

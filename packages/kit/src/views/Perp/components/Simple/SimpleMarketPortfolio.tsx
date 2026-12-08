@@ -27,6 +27,7 @@ import {
 import { useOpenOrderActions } from '../OrderInfoPanel/hooks/useOpenOrderActions';
 import { canChasePerpsOrder } from '../OrderInfoPanel/utils';
 
+import { SimpleOrderList } from './SimpleOrderList';
 import { SimpleOrderSummary } from './SimpleOrderSummary';
 import { SimplePortfolioTabs } from './SimplePortfolioTabs';
 import { SimplePositionCard } from './SimplePositionCard';
@@ -153,7 +154,7 @@ export function SimpleMarketPortfolio({
               />
             ) : null}
             {activePortfolioTab === 'orders' ? (
-              <YStack gap="$3">
+              <SimpleOrderList>
                 {orders.map((order) => {
                   const summary = getSimpleOrderSummary(order);
                   const positionSized = isSimplePositionSizedOrder(order);
@@ -248,7 +249,7 @@ export function SimpleMarketPortfolio({
                   );
                 })}
                 <SimpleTwapEntry count={twapOrders.length} />
-              </YStack>
+              </SimpleOrderList>
             ) : null}
           </>
         )}

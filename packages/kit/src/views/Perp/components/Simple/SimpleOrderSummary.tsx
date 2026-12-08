@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useContext, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { useIsFocused } from '@react-navigation/core';
@@ -26,24 +26,33 @@ import type { IHex } from '@onekeyhq/shared/types/hyperliquid/sdk';
 import { simplePrice } from '../../utils/simpleDisplay';
 
 import { SimpleLeverageBadge } from './SimpleLeverageBadge';
+import { NativeOrderVisibilityContext } from './SimpleOrderList';
 import { simplePerpsCardStyle, simplePerpsDividerStyle } from './simpleStyles';
 import { SimpleValue } from './SimpleValue';
 
 import type { ISimpleOrderSummaryData } from '../../utils/simpleOrderSummary';
+import type { LayoutChangeEvent, LayoutRectangle } from 'react-native';
 
 function VisibleOrderMarketLabel({
   address,
   coin,
   children,
+  layout,
 }: {
   address: IHex;
   coin: string;
   children: ReactNode;
+  layout?: LayoutRectangle;
 }) {
   const [seen] = useState(() => new Set<string>());
   const [visible, setVisible] = useState(false);
+  const observe = useContext(NativeOrderVisibilityContext);
+  useEffect(() => {
+    if (observe && layout && !visible)
+      return observe(layout, () => setVisible(true));
+  }, [observe, layout, visible]);
   const ref = useVisibleImpression({
-    impressionKey: visible ? undefined : coin,
+    impressionKey: visible || platformEnv.isNative ? undefined : coin,
     seen,
     onShown: () => setVisible(true),
   });
@@ -130,6 +139,10 @@ export function SimpleOrderSummary({
   }
   const typeLabel = typeLabels[orderType];
   const isFocused = useIsFocused();
+  const [layout, setLayout] = useState<LayoutRectangle>();
+  const onLayout = useCallback((event: LayoutChangeEvent) => {
+    setLayout(event.nativeEvent.layout);
+  }, []);
   const marketName = (
     <SizableText
       size={details ? '$bodyLgMedium' : '$bodyMdMedium'}
@@ -142,6 +155,11 @@ export function SimpleOrderSummary({
   return (
     <YStack
       testID={`perps-simple-order-${coin}`}
+      onLayout={
+        platformEnv.isNative && leverage === undefined && accountAddress
+          ? onLayout
+          : undefined
+      }
       minHeight={details ? undefined : 72}
       justifyContent={details ? undefined : 'center'}
       mx="$0"
@@ -168,6 +186,7 @@ export function SimpleOrderSummary({
             {leverage === undefined && accountAddress && isFocused ? (
               <VisibleOrderMarketLabel
                 key={`${accountAddress}:${coin}`}
+                layout={layout}
                 address={accountAddress}
                 coin={coin}
               >
