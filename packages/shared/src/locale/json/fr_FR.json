@@ -6945,6 +6945,7 @@
   "tx_confirm_watch_only_cant_sign__title": "Les comptes en lecture seule ne peuvent pas signer",
   "tx_history_payment_id__title": "Payment ID",
   "tx_history_preimage__title": "Préimage",
+  "universal_search_entry_placeholder__title": "Token / action / adresse",
   "update.install_and_restart": "Installez et redémarrez",
   "update.new_update_downloaded": "Une nouvelle mise à jour a été téléchargée. Souhaitez-vous l'installer et redémarrer l'application maintenant ?",
   "update.all_other_apps_closed": "Toutes les autres applications OneKey et les outils de mise à niveau web sont fermés.",
