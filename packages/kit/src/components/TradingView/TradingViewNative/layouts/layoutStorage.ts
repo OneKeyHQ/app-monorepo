@@ -320,8 +320,7 @@ export async function discardTradingViewNativeLayoutDrawingChanges(
           } catch {
             // The drawings are back, so the drop is done. An entry storage
             // would not let go only keeps the layout marked as changed until
-            // the next drop or save, or until the layout is open with
-            // autosave on.
+            // the next drop or save.
           }
         }),
       ),
@@ -371,23 +370,10 @@ export function setTradingViewNativeLayoutPolicy(
   namespace: ITradingViewNativeLayoutNamespace,
   policy: ILayoutPolicy,
 ) {
-  const previous = layoutPolicies.get(namespace);
   layoutPolicies.set(namespace, policy);
   stopObservingDrawings ??= observeChartLocalStorageWrites({
     beforeWrite: recordDrawingBackup,
   });
-  // A layout that saves as it changes keeps nothing. What a drop could not
-  // take out of its backup would outlive those saves, and with autosave off
-  // again "Don't save" would put the old drawings back over them.
-  if (
-    policy.autoSave &&
-    (!previous?.autoSave || previous.activeLayoutId !== policy.activeLayoutId)
-  ) {
-    void clearTradingViewNativeLayoutDrawingChanges(
-      namespace,
-      policy.activeLayoutId,
-    ).catch(() => undefined);
-  }
 }
 
 /** Removes a deleted layout's state, drawings included. */

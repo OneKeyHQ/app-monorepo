@@ -336,10 +336,7 @@ under separate owners:
     entry, so the drop can be tried again. Once drawings are back the drop
     has done its work: an entry storage will not let go stays until the next
     drop or save and only keeps the layout marked as changed, so a copy or an
-    open that drops the changes still goes through. A layout that is open
-    with autosave on keeps nothing: what such a drop left of it is emptied
-    then, so it cannot outlive the saves and be put back once autosave is
-    off again.
+    open that drops the changes still goes through.
 - `drawings/model` and `drawings/geometry` are shared time/price calculations. The
   browser Canvas renderer and native Skia renderer consume the same geometry.
 - `drawings/useChartDrawings` owns editing and selection. Browser
