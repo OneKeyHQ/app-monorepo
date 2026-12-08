@@ -23,7 +23,7 @@ const {
 const COMMENT_MARKER = '<!-- onekey-pr-review-score-gate -->';
 
 const PRE_EXISTING_RE =
-  /(?:\bthis\s+(?:(?:issue|bug|problem|finding|gap|behavior|behaviour|race)\s+)?predates\b|\bpredates\s+(?:this|the)\s+pr\b|\bpre-?existing\s+(?:issue|bug|problem|defect|gap|race|vulnerability|leak|behavior|behaviour)\b|\balready\s+existed\s+(?:before|prior\s+to)\s+(?:this|the)\s+pr\b|此前已存在|原有代码已存在)/i;
+  /(?:\bthis\s+(?:(?:issue|bug|problem|finding|gap|behavior|behaviour|race)\s+)?(?:predates|already\s+existed)\b|\bpredates\s+(?:this|the)\s+pr\b|\bpre-?existing\s+(?:issue|bug|problem|defect|gap|race|vulnerability|leak|behavior|behaviour)\b|\balready\s+existed\s+(?:before|prior\s+to)\s+(?:this|the)\s+pr\b|此前已存在|原有代码已存在)/i;
 
 const AUTOMATED_BOT_AUTHORS = new Set([
   'chatgpt-codex-connector',
@@ -88,8 +88,13 @@ function extractSeverity(author, body) {
     .slice(1, 6)
     .find((line) => /^Severity:\s*/i.test(line));
   if (severityLine) {
-    if (/`?critical`?/i.test(severityLine)) return 'P0';
-    if (/`?severe`?/i.test(severityLine)) return 'P1';
+    const severityValue = severityLine
+      .replace(/^Severity:\s*/i, '')
+      .replace(/`/g, '')
+      .trim()
+      .toLowerCase();
+    if (severityValue === 'critical') return 'P0';
+    if (severityValue === 'severe') return 'P1';
   }
   return 'P2';
 }
@@ -152,7 +157,7 @@ function inferCategory(author, severity, body, filePath) {
   }
 
   if (
-    /\b(?:verify\b[^\n]*\bbefore\b[^\n]*\bsigning|unverified|bypass(?:es|ed|ing)?|spoof|phish|xss|html.*injection|sanitiz|redirect.*approved|allowlist|trivy|cve|vulnerab|auth.*check|backup.*gate|credential|erasure|delegation|eip-?7702|redact|telemetry|analytics.*(?:token|address|balance|wallet)|x-onekey-request-token|account-bearing|travel mode|eval\(|dangerouslySetInnerHTML)\b|安全|漏洞|注入|鉴权|隐私|脱敏|备份门槛|写入控制台/i.test(
+    /\b(?:verify\b[^\n]*\bbefore\b[^\n]*\bsigning|unverified|(?:auth|permission|check|guard|gate|origin|csp|policy|verification|validation|security|sandbox|allowlist|whitelist|signer|signing)\s+bypass|bypass(?:es|ed|ing)?\s+(?:the\s+)?(?:auth|permission|check|guard|gate|origin|csp|policy|verification|validation|security|sandbox|allowlist|whitelist|backup|sign)|spoof|phish|xss|html.*injection|sanitiz|redirect.*approved|allowlist|trivy|cve|vulnerab|auth.*check|backup.*gate|credential|erasure|delegation|eip-?7702|redact|telemetry|analytics.*(?:token|address|balance|wallet)|x-onekey-request-token|account-bearing|travel mode|eval\(|dangerouslySetInnerHTML)\b|安全|漏洞|注入|鉴权|隐私|脱敏|备份门槛|写入控制台/i.test(
       text,
     )
   ) {
@@ -405,18 +410,23 @@ function evaluatePrReviewThreads(
       .map((t) => [t.id, t]),
   );
 
-  const keptOpenById = new Map();
-  const keptOpenGroups = new Map();
+  const keptOpenByFile = new Map();
   const isNearbyLine = (a, b) =>
     a === null || b === null || Math.abs(a - b) <= DUPLICATE_LINE_PROXIMITY;
-  const hasNearbyRepresentative = (groupKey, duplicateOfThreadId, line) => {
-    if (duplicateOfThreadId && keptOpenById.has(duplicateOfThreadId)) {
-      const rep = keptOpenById.get(duplicateOfThreadId);
-      if (isNearbyLine(line, rep.line)) return true;
-    }
-    const reps = keptOpenGroups.get(groupKey);
+  const titlesOverlap = (a, b) => {
+    const minA = /[\u4e00-\u9fff]/.test(a) ? 4 : 8;
+    const minB = /[\u4e00-\u9fff]/.test(b) ? 4 : 8;
+    return (
+      a.length >= minA && b.length >= minB && (a.includes(b) || b.includes(a))
+    );
+  };
+  const hasNearbyRepresentative = (file, normTitle, line) => {
+    const reps = keptOpenByFile.get(file);
     if (!reps || reps.length === 0) return false;
-    return reps.some((rep) => isNearbyLine(line, rep.line));
+    return reps.some(
+      (rep) =>
+        isNearbyLine(line, rep.line) && titlesOverlap(rep.normTitle, normTitle),
+    );
   };
 
   const items = softResult.allScored.map((scored) => {
@@ -427,7 +437,7 @@ function evaluatePrReviewThreads(
     const closedThread = closedMatch?.threadId
       ? resolvedThreadsById.get(closedMatch.threadId) || null
       : null;
-    const groupKey = `${scored.file}::${normalizeTitleForDedup(scored.title)}`;
+    const normTitle = normalizeTitleForDedup(scored.title);
 
     let triageBucket = 'LOW_SIGNAL';
     let triageAction = scored.decision;
@@ -440,20 +450,13 @@ function evaluatePrReviewThreads(
     } else if (scored.isPreExisting) {
       triageBucket = 'PRE_EXISTING';
       triageAction = 'OUT_OF_SCOPE_PRE_EXISTING';
-    } else if (
-      scored.duplicateOfThreadId &&
-      hasNearbyRepresentative(groupKey, scored.duplicateOfThreadId, scored.line)
-    ) {
+    } else if (hasNearbyRepresentative(scored.file, normTitle, scored.line)) {
       triageBucket = 'CROSS_BOT_DUPLICATE';
       triageAction = 'CROSS_BOT_DUP';
     } else {
-      const repEntry = { id: scored.sourceThreadId, line: scored.line };
-      if (scored.sourceThreadId) {
-        keptOpenById.set(scored.sourceThreadId, repEntry);
-      }
-      const reps = keptOpenGroups.get(groupKey) || [];
-      reps.push(repEntry);
-      keptOpenGroups.set(groupKey, reps);
+      const reps = keptOpenByFile.get(scored.file) || [];
+      reps.push({ id: scored.sourceThreadId, line: scored.line, normTitle });
+      keptOpenByFile.set(scored.file, reps);
       if (scored.decision === 'PUBLISH') {
         triageBucket = 'ACTIONABLE';
         triageAction = 'MUST_FIX';

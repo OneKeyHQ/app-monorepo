@@ -517,3 +517,91 @@ test('handles cross-file closed titles, distant same-file headings, historical v
   assert.match(md, /\\\\ &lt;!&lt;!----&gt;--tag&gt;/);
   assert.doesNotMatch(md, /<!--tag/);
 });
+
+test('keeps non-severe Devin findings at P2, catches "This bug already existed", avoids security on fallback bypass, and deduplicates nearby substring matches despite distant peer', () => {
+  const nonSevere = parseThreadToFinding({
+    id: 'non-severe-devin',
+    path: 'packages/kit/src/views/Swap/SwapPanel.tsx',
+    line: 20,
+    diffSide: 'RIGHT',
+    isOutdated: false,
+    author: 'sidmorizon',
+    title: 'Retry loop bypasses the fallback path',
+    body: [
+      'Retry loop bypasses the fallback path',
+      '',
+      'Severity: `non-severe`',
+      '',
+      'This bug already existed. A retry bypasses the fallback path and shows a blank state.',
+    ].join('\n'),
+  });
+  assert.equal(nonSevere.severity, 'P2');
+  assert.equal(nonSevere.isPreExisting, true);
+  assert.notEqual(nonSevere.category, 'security');
+
+  const file = 'packages/kit/src/views/Swap/useSwapQuote.ts';
+  const diffText = [
+    `diff --git a/${file} b/${file}`,
+    `--- a/${file}`,
+    `+++ b/${file}`,
+    '@@ -10,0 +11,3 @@',
+    '+fetchPrimaryQuote();',
+    '+applyPrimaryQuote();',
+    '+commitPrimaryQuote();',
+    '@@ -120,0 +121,2 @@',
+    '+fetchDistantQuote();',
+    '+applyDistantQuote();',
+  ].join('\n');
+  const triage = evaluatePrReviewThreads({
+    number: 15_060,
+    headRefOid: 'head-15060',
+    title: 'fix: stabilize swap quote updates',
+    author: { login: 'dev-a' },
+    files: [file],
+    diffText,
+    existingThreads: [
+      {
+        id: 'distant-first',
+        isResolved: false,
+        isOutdated: false,
+        path: file,
+        line: 121,
+        diffSide: 'RIGHT',
+        author: 'originalix',
+        title: 'P1: [Stale quote overwrites active swap]',
+        body: 'P1: [Stale quote overwrites active swap]\n\nRace condition causes stale quote to overwrite active swap.',
+      },
+      {
+        id: 'nearby-a',
+        isResolved: false,
+        isOutdated: false,
+        path: file,
+        line: 11,
+        diffSide: 'RIGHT',
+        author: 'sidmorizon',
+        title: '🟠 P1: Stale quote overwrites active swap',
+        body: '🟠 P1: Stale quote overwrites active swap\n\nSeverity: `severe`\n\nRace condition causes stale quote to overwrite active swap.',
+      },
+      {
+        id: 'nearby-b',
+        isResolved: false,
+        isOutdated: false,
+        path: file,
+        line: 12,
+        diffSide: 'RIGHT',
+        author: 'originalix',
+        title: 'P1: [Stale quote overwrites active swap on network change]',
+        body: 'P1: [Stale quote overwrites active swap on network change]\n\nRace condition causes stale quote to overwrite active swap.',
+      },
+    ],
+  });
+  const byId = Object.fromEntries(
+    triage.items.map((item) => [item.sourceThreadId, item]),
+  );
+  assert.equal(byId['distant-first'].triageBucket, 'ACTIONABLE');
+  const nearbyBuckets = [
+    byId['nearby-a'].triageBucket,
+    byId['nearby-b'].triageBucket,
+  ].toSorted();
+  assert.deepEqual(nearbyBuckets, ['ACTIONABLE', 'CROSS_BOT_DUPLICATE']);
+});
