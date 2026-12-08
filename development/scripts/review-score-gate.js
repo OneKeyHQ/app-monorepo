@@ -447,12 +447,13 @@ function pushHunkRange(dict, fileKey, start, end) {
  * base-side deletion ranges (for deleted files and removed lines in context-bearing hunks),
  * and the set of completely deleted files. Uses prototype-free dictionaries keyed by repo path.
  */
-function parseUnifiedDiffIndex(diffText) {
+function parseUnifiedDiffIndex(diffText, { collectHunkText = false } = {}) {
   const rightHunks = Object.create(null);
   const deletionHunks = Object.create(null);
   const deletedFiles = new Set();
+  const hunks = [];
   if (!diffText || typeof diffText !== 'string') {
-    return { rightHunks, deletionHunks, deletedFiles };
+    return { rightHunks, deletionHunks, deletedFiles, hunks };
   }
   let currentFile = null;
   let currentLeftFile = null;
@@ -460,10 +461,12 @@ function parseUnifiedDiffIndex(diffText) {
   let inHunk = false;
   let hunkLeftLine = 0;
   let trackInlineDeletions = false;
+  let currentHunk = null;
   const lines = diffText.split(/\r?\n/);
 
   for (const line of lines) {
     if (line.startsWith('diff --git ')) {
+      currentHunk = null;
       currentFile = null;
       currentLeftFile = null;
       expectingPlusHeader = false;
@@ -489,6 +492,7 @@ function parseUnifiedDiffIndex(diffText) {
         }
       }
     } else if (line.startsWith('@@ ')) {
+      currentHunk = null;
       inHunk = true;
       trackInlineDeletions = false;
       const hunkMatch = line.match(
@@ -500,6 +504,18 @@ function parseUnifiedDiffIndex(diffText) {
         const rightStart = Number(hunkMatch[3]);
         const rightCount =
           hunkMatch[4] === undefined ? 1 : Number(hunkMatch[4]);
+        if (collectHunkText) {
+          currentHunk = {
+            leftFile: currentLeftFile,
+            leftStart,
+            leftEnd: leftStart + leftCount - 1,
+            rightFile: currentFile,
+            rightStart,
+            rightEnd: rightStart + rightCount - 1,
+            lines: [],
+          };
+          hunks.push(currentHunk);
+        }
         hunkLeftLine = leftStart;
         if (currentFile && rightCount > 0) {
           rightHunks[currentFile].push({
@@ -532,8 +548,9 @@ function parseUnifiedDiffIndex(diffText) {
         hunkLeftLine += 1;
       }
     }
+    currentHunk?.lines.push(line);
   }
-  return { rightHunks, deletionHunks, deletedFiles };
+  return { rightHunks, deletionHunks, deletedFiles, hunks };
 }
 
 /**
@@ -1828,10 +1845,12 @@ module.exports = {
   BASE_IMPACT,
   TYPE_ALIGNMENT_MATRIX,
   THRESHOLDS,
+  HIGH_RISK_SAFETY_CATEGORIES,
   parseConfidence,
   normalizeTitleForDedup,
   parseReviewDraftSafely,
   parseUnifiedDiffHunks,
+  parseUnifiedDiffIndex,
   extractObservedProfile,
   verifyCharacterization,
   scoreFinding,

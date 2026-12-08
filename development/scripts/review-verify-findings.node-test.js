@@ -1,0 +1,435 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const test = require('node:test');
+const { setTimeout: delay } = require('node:timers/promises');
+
+const {
+  createRepoTools,
+  parseVerificationCache,
+  renderVerificationCache,
+  verifyFindings,
+} = require('./review-verify-findings');
+
+function createFixture(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'review-verifier-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const repo = path.join(dir, 'repo');
+  fs.mkdirSync(path.join(repo, 'src'), { recursive: true });
+  fs.writeFileSync(
+    path.join(repo, 'src/caller.ts'),
+    'if (!value) return;\nuseValue(value);\n',
+  );
+  fs.writeFileSync(path.join(dir, 'outside.ts'), 'outside sentinel');
+  return repo;
+}
+
+function finding(id, overrides = {}) {
+  return {
+    threadId: id,
+    sourceAuthor: 'chatgpt-codex-connector',
+    sourcePipeline: 'Codex App',
+    severity: 'P1',
+    signalScore: 90,
+    file: 'src/caller.ts',
+    line: 2,
+    body: '# [🟠 P1] Codex App: Caller uses empty value\n\nSeverity: severe\n<!-- devin-finding-id=123 -->\n\nThe caller passes an empty value.',
+    diffHunk: '@@ -1,0 +2 @@\n+useValue(value);',
+    ...overrides,
+  };
+}
+
+function options(t, extra) {
+  return {
+    repoRoot: createFixture(t),
+    headSha: 'actual-head',
+    apiKey: 'test-key',
+    ...extra,
+  };
+}
+
+function modelResponse(output) {
+  return { ok: true, json: async () => ({ status: 'completed', output }) };
+}
+
+function modelVerdict(verdict, attributes = {}) {
+  return modelResponse([
+    {
+      type: 'message',
+      role: 'assistant',
+      content: [
+        {
+          type: 'output_text',
+          text: JSON.stringify({
+            verdict,
+            confirmedPath: [],
+            counterEvidence: [],
+            decisionQuestion: null,
+            ...attributes,
+          }),
+        },
+      ],
+    },
+  ]);
+}
+
+function modelCall(name, args, callId) {
+  return modelResponse([
+    {
+      type: 'function_call',
+      name,
+      arguments: JSON.stringify(args),
+      call_id: callId,
+    },
+  ]);
+}
+
+const evidence = {
+  file: 'src/caller.ts',
+  line: 1,
+  reason: 'The caller has an early return.',
+};
+
+test('Responses API follows tool calls and validates each verdict without reviewer metadata', async (t) => {
+  const findings = [finding('confirmed'), finding('refuted'), finding('human')];
+  const steps = [
+    modelCall('list_dir', { path: '.' }, 'list'),
+    modelCall(
+      'search_code',
+      { query: 'useValue(', glob: 'src/**/*.ts' },
+      'search',
+    ),
+    modelCall(
+      'read_file_lines',
+      { path: 'src/caller.ts', startLine: 1, endLine: 2 },
+      'read',
+    ),
+    modelVerdict('CONFIRMED', { confirmedPath: [{ ...evidence, line: 2 }] }),
+    modelCall(
+      'read_file_lines',
+      { path: 'src/caller.ts', startLine: 1, endLine: 1 },
+      'guard',
+    ),
+    modelVerdict('REFUTED', {
+      counterEvidence: [
+        evidence,
+        { ...evidence, line: 999 },
+        { ...evidence, file: 'fake.ts' },
+      ],
+    }),
+    modelCall(
+      'search_code',
+      { query: 'externalContract', glob: null },
+      'contract',
+    ),
+    modelVerdict('NEEDS_HUMAN', {
+      decisionQuestion: 'Can the external caller omit the payload?',
+    }),
+  ];
+  const requests = [];
+  const verification = await verifyFindings(
+    findings,
+    options(t, {
+      fetchImpl: async (url, request) => {
+        assert.equal(url, 'https://api.openai.com/v1/responses');
+        assert.equal(request.headers.Authorization, 'Bearer test-key');
+        requests.push(JSON.parse(request.body));
+        return steps.shift();
+      },
+    }),
+  );
+
+  assert.equal(verification.status, 'completed');
+  assert.deepEqual(
+    [...verification.results.values()].map((item) => item.verdict),
+    ['CONFIRMED', 'REFUTED', 'NEEDS_HUMAN'],
+  );
+  assert.deepEqual(verification.results.get('refuted').counterEvidence, [
+    evidence,
+  ]);
+  assert.equal(verification.cache.verifiedThreads.length, 3);
+  assert.match(requests[0].instructions, /untrusted data/i);
+  assert.equal(requests[0].text.format.strict, true);
+  assert.equal(requests[0].store, false);
+  assert.equal(requests[0].parallel_tool_calls, false);
+  assert.deepEqual(
+    requests[0].tools.map((entry) => entry.name),
+    ['read_file_lines', 'search_code', 'list_dir'],
+  );
+  assert.ok(requests[0].tools.every((entry) => entry.strict));
+  const input = JSON.parse(requests[0].input[0].content);
+  assert.deepEqual(Object.keys(input), ['location', 'claim', 'diffHunk']);
+  assert.match(input.claim, /The caller passes an empty value/);
+  assert.doesNotMatch(input.claim, /Codex|P1|Severity|devin-finding/);
+  assert.equal(input.location, 'src/caller.ts:2');
+  assert.deepEqual(requests[1].input.at(-1), {
+    type: 'function_call_output',
+    call_id: 'list',
+    output: 'src/',
+  });
+  assert.match(requests[2].input.at(-1).output, /src\/caller.ts:2: useValue/);
+  assert.match(requests[3].input.at(-1).output, /1: if \(!value\) return;/);
+  assert.equal(requests[4].input.length, 1);
+  assert.equal(steps.length, 0);
+});
+
+test('REFUTED with nonexistent, out-of-range or unsafe evidence becomes NEEDS_HUMAN', async (t) => {
+  const result = await verifyFindings(
+    [finding('invalid')],
+    options(t, {
+      fetchImpl: async () =>
+        modelVerdict('REFUTED', {
+          counterEvidence: [
+            { ...evidence, file: 'missing.ts' },
+            { ...evidence, line: 3 },
+            { ...evidence, file: '../outside.ts' },
+            { ...evidence, line: 0 },
+          ],
+        }),
+    }),
+  );
+  assert.deepEqual(result.results.get('invalid'), {
+    status: 'VERIFIED',
+    verdict: 'NEEDS_HUMAN',
+    issue: 'invalid_counter_evidence',
+    decisionQuestion:
+      'Does the claimed behavior occur on a reachable path at this PR head?',
+  });
+});
+
+test('repository tools enforce path, symlink, secret, output and line limits', async (t) => {
+  const repoRoot = createFixture(t);
+  const secret = 'DO_NOT_DISCLOSE';
+  for (const file of [
+    '.env.local',
+    'secret.pem',
+    'credentials.json',
+    'src/keystore.p12',
+  ]) {
+    fs.writeFileSync(path.join(repoRoot, file), secret);
+  }
+  fs.mkdirSync(path.join(repoRoot, 'node_modules'));
+  fs.writeFileSync(path.join(repoRoot, 'node_modules/private.ts'), secret);
+  fs.symlinkSync('../outside.ts', path.join(repoRoot, 'external.ts'));
+  fs.symlinkSync('.env.local', path.join(repoRoot, 'internal.ts'));
+  fs.symlinkSync('..', path.join(repoRoot, 'escape'), 'dir');
+  fs.writeFileSync(
+    path.join(repoRoot, 'src/long.ts'),
+    Array.from({ length: 200 }, (_, index) => `value ${index + 1}\n`).join(''),
+  );
+  fs.writeFileSync(
+    path.join(repoRoot, 'src/wide.txt'),
+    `found ${'宽'.repeat(7000)}\n`,
+  );
+  const tools = createRepoTools(repoRoot);
+  const signal = new AbortController().signal;
+  const read = (relative, startLine = 1, endLine = 1) =>
+    tools.call(
+      'read_file_lines',
+      { path: relative, startLine, endLine },
+      signal,
+    );
+  for (const file of [
+    '../../etc/passwd',
+    '../outside.ts',
+    '.env.local',
+    'secret.pem',
+    'credentials.json',
+    'src/keystore.p12',
+    'external.ts',
+    'internal.ts',
+    'escape/outside.ts',
+    'src/../.env.local',
+    '/etc/passwd',
+  ]) {
+    assert.match(await read(file), /denied/i, file);
+    assert.equal(tools.evidenceExists({ file, line: 1 }), false, file);
+  }
+  const listing = await tools.call('list_dir', { path: '.' }, signal);
+  assert.equal(listing, 'src/');
+  assert.match(
+    await tools.call('list_dir', { path: 'escape' }, signal),
+    /denied/i,
+  );
+  const search = (query, glob = null) =>
+    tools.call('search_code', { query, glob }, signal);
+  assert.equal(await search(secret), 'No matches');
+  assert.equal(await search('outside sentinel'), 'No matches');
+  assert.match(await search(secret, '../**/*'), /invalid/i);
+  assert.equal(await search('useV.*'), 'No matches');
+  assert.equal(
+    (await search('value ', 'src/long.ts')).trim().split('\n').length,
+    30,
+  );
+  const wide = await search('found', 'src/*.txt');
+  assert.match(wide, /\[truncated\]$/);
+  assert.ok(Buffer.byteLength(wide) <= 12_000);
+  const lines = (await read('src/long.ts', 2, 200)).split('\n');
+  assert.equal(lines.length, 160);
+  assert.equal(lines.at(-1), '161: value 161');
+});
+
+test('skips CodeQL and KEEP_CLOSED, sorts P0 first and caps fresh verification at five', async (t) => {
+  const testedClaims = [];
+  const findings = [
+    finding('lower-priority', { signalScore: 65 }),
+    ...Array.from({ length: 5 }, (_, index) =>
+      finding(`p1-${index}`, {
+        signalScore: 70 + index,
+        body: `case ${index}`,
+      }),
+    ),
+    finding('p0', { severity: 'P0', signalScore: 55, body: 'critical input' }),
+    finding('codeql', { sourcePipeline: 'CodeQL' }),
+    finding('security-bot', { sourceAuthor: 'github-advanced-security[bot]' }),
+    finding('closed', { triageAction: 'KEEP_CLOSED' }),
+  ];
+  const verification = await verifyFindings(
+    findings,
+    options(t, {
+      fetchImpl: async (_url, request) => {
+        testedClaims.push(
+          JSON.parse(JSON.parse(request.body).input[0].content).claim,
+        );
+        return modelVerdict('CONFIRMED', { confirmedPath: [evidence] });
+      },
+    }),
+  );
+  assert.deepEqual(testedClaims, [
+    'critical input',
+    'case 4',
+    'case 3',
+    'case 2',
+    'case 1',
+  ]);
+  assert.equal(
+    verification.results.get('lower-priority').status,
+    'SKIPPED_BUDGET',
+  );
+  assert.equal(verification.results.get('p1-0').status, 'SKIPPED_BUDGET');
+  assert.equal(verification.results.get('codeql').status, 'SKIPPED_CODEQL');
+  assert.equal(
+    verification.results.get('security-bot').status,
+    'SKIPPED_CODEQL',
+  );
+  assert.equal(
+    verification.results.get('closed').status,
+    'SKIPPED_KEEP_CLOSED',
+  );
+});
+
+test('reuses only matching head, thread and full root body hash without charging the budget', async (t) => {
+  const first = finding('same');
+  let requests = 0;
+  const config = options(t, {
+    maxFindings: 1,
+    fetchImpl: async () => {
+      requests += 1;
+      return modelVerdict('NEEDS_HUMAN', {
+        decisionQuestion: 'Can foo -- bar --> run?',
+      });
+    },
+  });
+  const initial = await verifyFindings([first], config);
+  const marker = renderVerificationCache(initial.cache);
+  assert.match(marker, /^<!-- onekey-review-l2-cache:[A-Za-z0-9+/=]+ -->$/);
+  const cache = parseVerificationCache(`# Report\n\n${marker}\n`);
+  assert.deepEqual(cache, initial.cache);
+  assert.equal(
+    parseVerificationCache(`# Report\n${marker}\nAdditional text`),
+    null,
+  );
+  const next = await verifyFindings([first, finding('fresh')], {
+    ...config,
+    cache,
+  });
+  assert.equal(next.results.get('same').status, 'CACHED');
+  assert.equal(next.results.get('fresh').status, 'VERIFIED');
+  const edited = await verifyFindings(
+    [{ ...first, body: `${first.body} Edited.` }],
+    { ...config, cache },
+  );
+  assert.equal(edited.results.get('same').status, 'VERIFIED');
+  const reverted = await verifyFindings([first], {
+    ...config,
+    cache: edited.cache,
+  });
+  assert.equal(reverted.results.get('same').status, 'CACHED');
+  const newHead = await verifyFindings([first], {
+    ...config,
+    cache,
+    headSha: 'new-head',
+  });
+  assert.equal(newHead.results.get('same').status, 'VERIFIED');
+  assert.equal(requests, 4);
+});
+
+test('missing API key, 429, network errors and invalid model output return skip reasons', async (t) => {
+  const cases = [
+    ['missing_api_key', { apiKey: '' }],
+    [
+      'api_rate_limited_or_quota',
+      { fetchImpl: async () => ({ ok: false, status: 429 }) },
+    ],
+    [
+      'api_or_response_error',
+      {
+        fetchImpl: async () => {
+          throw new Error('connection reset');
+        },
+      },
+    ],
+    [
+      'invalid_model_output',
+      { fetchImpl: async () => modelVerdict('NEEDS_HUMAN') },
+    ],
+  ];
+  for (const [reason, config] of cases) {
+    const result = await verifyFindings(
+      [finding('failed')],
+      options(t, config),
+    );
+    assert.equal(result.status, 'skipped');
+    assert.equal(result.reason, reason);
+    assert.equal(result.cache.verifiedThreads.length, 0);
+  }
+});
+
+test('per-finding and total timeouts abort the Responses API request', async (t) => {
+  const fetchImpl = async (_url, { signal }) => delay(500, null, { signal });
+  for (const [reason, findingTimeoutMs, totalTimeoutMs] of [
+    ['finding_timeout', 10, 1000],
+    ['total_timeout', 1000, 10],
+  ]) {
+    const result = await verifyFindings(
+      [finding('timeout')],
+      options(t, {
+        fetchImpl,
+        findingTimeoutMs,
+        totalTimeoutMs,
+      }),
+    );
+    assert.equal(result.status, 'skipped');
+    assert.equal(result.reason, reason);
+  }
+});
+
+test('caps tool turns and stops calling the API after failure', async (t) => {
+  let requests = 0;
+  const result = await verifyFindings(
+    [finding('first'), finding('second')],
+    options(t, {
+      maxToolTurns: 1,
+      fetchImpl: async () => {
+        requests += 1;
+        return modelCall('list_dir', { path: '.' }, `call-${requests}`);
+      },
+    }),
+  );
+  assert.equal(result.status, 'skipped');
+  assert.equal(result.reason, 'tool_turn_limit');
+  assert.equal(requests, 2);
+});

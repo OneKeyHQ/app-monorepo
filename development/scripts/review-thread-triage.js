@@ -11,14 +11,22 @@
  * read-only Sticky PR comment.
  */
 
+const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 
 const { collectClosedThreadContext } = require('./review-closed-threads');
 const {
+  HIGH_RISK_SAFETY_CATEGORIES,
   evaluateReview,
   extractObservedProfile,
   normalizeTitleForDedup,
+  parseUnifiedDiffIndex,
 } = require('./review-score-gate');
+const {
+  parseVerificationCache,
+  renderVerificationCache,
+  verifyFindings,
+} = require('./review-verify-findings');
 
 const COMMENT_MARKER = '<!-- onekey-pr-review-score-gate -->';
 
@@ -523,6 +531,84 @@ function evaluatePrReviewThreads(
   };
 }
 
+async function applyL2Verification(triage, prContext, options) {
+  const threads = new Map(
+    (prContext.existingThreads || []).map((thread) => [thread.id, thread]),
+  );
+  const eligible = triage.items.filter(
+    (item) =>
+      !item.isPreExisting &&
+      item.triageBucket !== 'CROSS_BOT_DUPLICATE' &&
+      (item.gateDecision === 'PUBLISH' ||
+        (item.gateDecision === 'SUMMARY_ONLY' &&
+          item.severity === 'P0' &&
+          HIGH_RISK_SAFETY_CATEGORIES.has(item.category))),
+  );
+  const { hunks } = parseUnifiedDiffIndex(prContext.diffText, {
+    collectHunkText: eligible.length > 0,
+  });
+  const candidates = eligible.map((item) => {
+    const thread = threads.get(item.sourceThreadId);
+    const left = thread?.diffSide === 'LEFT';
+    const hunk =
+      item.line &&
+      !thread?.isOutdated &&
+      hunks.find((candidate) =>
+        left
+          ? (candidate.leftFile === item.file ||
+              candidate.rightFile === item.file) &&
+            item.line >= candidate.leftStart &&
+            item.line <= candidate.leftEnd
+          : candidate.rightFile === item.file &&
+            item.line >= candidate.rightStart &&
+            item.line <= candidate.rightEnd,
+      );
+    return {
+      ...item,
+      threadId: item.sourceThreadId,
+      body: String(thread?.body || ''),
+      diffHunk: hunk ? hunk.lines.join('\n') : '',
+    };
+  });
+  const verification = await verifyFindings(candidates, {
+    ...options,
+    headSha: triage.headSha,
+  });
+  triage.l2Verifier = {
+    status: verification.status,
+    reason: verification.reason,
+    cache: verification.cache,
+  };
+  triage.items.forEach((item) => {
+    const l2 = verification.results.get(item.sourceThreadId);
+    if (!l2 || (verification.status === 'skipped' && l2.verdict)) return;
+    item.l2 = l2;
+    if (l2.verdict === 'REFUTED') {
+      item.triageBucket = 'DISPUTED';
+      item.triageAction = 'L2_REFUTED';
+    } else if (l2.verdict === 'NEEDS_HUMAN') {
+      item.triageBucket = 'NEEDS_HUMAN';
+      item.triageAction = 'NEEDS_HUMAN_DECISION';
+    } else if (l2.verdict === 'CONFIRMED' && !item.requiresNonAuthorConfirm) {
+      item.triageBucket = 'ACTIONABLE';
+      item.triageAction = 'MUST_FIX';
+    }
+  });
+  const l2Buckets = {
+    ACTIONABLE: 'actionable',
+    CLOSED_P0_CONFIRM: 'closedP0Confirm',
+    ADVISORY: 'advisory',
+    DISPUTED: 'disputed',
+    NEEDS_HUMAN: 'needsHuman',
+  };
+  for (const [bucket, key] of Object.entries(l2Buckets)) {
+    triage.counts[key] = triage.items.filter(
+      (item) => item.triageBucket === bucket,
+    ).length;
+  }
+  return triage;
+}
+
 function escapeCell(value) {
   return String(value || '')
     .replace(/\\/g, '\\\\')
@@ -531,6 +617,21 @@ function escapeCell(value) {
     .replace(/\|/g, '\\|')
     .replace(/\r?\n/g, ' ')
     .trim();
+}
+
+function escapeL2Text(value) {
+  return escapeCell(value)
+    .replace(/([\x60[\]*_!])/g, '\\$1')
+    .replace(/@/g, '&#64;');
+}
+
+function renderLocations(locations) {
+  return locations
+    .map(
+      ({ file, line, reason }) =>
+        `${escapeL2Text(file)}:${line} · ${escapeL2Text(reason)}`,
+    )
+    .join(' → ');
 }
 
 function renderTriageComment(triage, { noiseCommentCount = 0 } = {}) {
@@ -551,6 +652,20 @@ function renderTriageComment(triage, { noiseCommentCount = 0 } = {}) {
     `- **仲裁汇总**: 🔴 需重点处理 **${triage.counts.actionable}** · ⚠️ P0 需非作者确认 **${triage.counts.closedP0Confirm}** · 🔁 已裁决复发 **${triage.counts.closedDuplicate}** · 🔁 跨源重复 **${triage.counts.crossBotDuplicate}** · 📜 历史遗留 **${triage.counts.preExisting}** · ℹ️ 建议/低分 **${triage.counts.advisory + triage.counts.lowSignal}**`,
     '',
   );
+  if (triage.l2Verifier?.status === 'skipped') {
+    lines.push(`- **L2 Verifier:** skipped (${triage.l2Verifier.reason})`, '');
+  } else if (triage.l2Verifier) {
+    const skippedBudget = triage.items.filter(
+      (item) => item.l2?.status === 'SKIPPED_BUDGET',
+    ).length;
+    const skippedContext = triage.items.filter(
+      (item) => item.l2?.status === 'SKIPPED_NO_CONTEXT',
+    ).length;
+    lines.push(
+      `- **L2 Verifier:** 🔍 Disputed **${triage.counts.disputed}** · ⚖️ Needs Human Decision **${triage.counts.needsHuman}**${skippedBudget ? ` · SKIPPED_BUDGET **${skippedBudget}**` : ''}${skippedContext ? ` · SKIPPED_NO_CONTEXT **${skippedContext}**` : ''}`,
+      '',
+    );
+  }
 
   if (triage.totalThreadsEvaluated === 0) {
     lines.push('当前无未解决的外部评审线程。');
@@ -572,12 +687,41 @@ function renderTriageComment(triage, { noiseCommentCount = 0 } = {}) {
         item.triageBucket === 'CLOSED_P0_CONFIRM'
           ? '⚠️ P0 需非作者确认'
           : '🔴 建议修复';
+      const confirmation =
+        item.l2?.verdict === 'CONFIRMED'
+          ? ` · ✅ L2 Confirmed · ${renderLocations(item.l2.confirmedPath)}`
+          : '';
       lines.push(
-        `| **${item.severity}** | **${item.signalScore}** | ${escapeCell(item.sourcePipeline)} | \`${item.category}\` | ${loc} | ${escapeCell(item.title)} | ${actionLabel} |`,
+        `| **${item.severity}** | **${item.signalScore}** | ${escapeCell(item.sourcePipeline)} | \`${item.category}\` | ${loc} | ${escapeCell(item.title)} | ${actionLabel}${confirmation} |`,
       );
     }
     lines.push('');
   }
+
+  const l2Groups = [
+    ['DISPUTED', '🔍 Disputed (L2 Refuted — 待确认)'],
+    ['NEEDS_HUMAN', '⚖️ Needs Human Decision'],
+  ];
+  l2Groups.forEach(([bucket, heading]) => {
+    const items = triage.items.filter((item) => item.triageBucket === bucket);
+    if (items.length === 0) return;
+    lines.push(`#### ${heading}`, '');
+    lines.push('| 级别 | 位置 | 问题 | L2 |', '|---|---|---|---|');
+    for (const item of items) {
+      const locations = item.l2.counterEvidence;
+      const explanation = locations
+        ? renderLocations(locations)
+        : escapeL2Text(item.l2.decisionQuestion);
+      const issue = item.l2.issue ? ` (\`${item.l2.issue}\`)` : '';
+      const confirmation = item.requiresNonAuthorConfirm
+        ? ' · ⚠️ P0 需非作者确认'
+        : '';
+      lines.push(
+        `| ${item.severity} | ${escapeL2Text(item.file)}:${item.line} | ${escapeCell(item.title)} | ${explanation}${issue}${confirmation} |`,
+      );
+    }
+    lines.push('');
+  });
 
   const closedDuplicates = triage.items.filter(
     (i) => i.triageBucket === 'CLOSED_DUPLICATE',
@@ -639,6 +783,9 @@ function renderTriageComment(triage, { noiseCommentCount = 0 } = {}) {
   lines.push(
     '> **说明**：当前处于只读影子观测阶段，仅汇总评分与防复发建议，不自动关闭线程、不阻断合并。若需正式裁决某条非修复项，请在对应线程以 `Final decision:` / `Scope decision:` / `最终结论：` 开头回复并关闭。',
   );
+  if (triage.l2Verifier?.cache.verifiedThreads.length > 0) {
+    lines.push('', renderVerificationCache(triage.l2Verifier.cache));
+  }
   return lines.join('\n');
 }
 
@@ -660,8 +807,10 @@ function parseCliArgs(argv) {
   return args;
 }
 
-function runCli(argv) {
+async function runCli(argv) {
   const args = parseCliArgs(argv);
+  const apiKey = process.env.OPENAI_API_KEY || '';
+  delete process.env.OPENAI_API_KEY;
   let prContext;
   if (typeof args.context === 'string' && args.context) {
     prContext = JSON.parse(fs.readFileSync(args.context, 'utf8'));
@@ -675,14 +824,50 @@ function runCli(argv) {
     );
   } else {
     process.stderr.write(
-      'Usage: node development/scripts/review-thread-triage.js (--context FILE | --github-repo OWNER/REPO --pr NUMBER) [--repo PATH] [--include-resolved] [--noise-count N] [--out-json FILE] [--out-md FILE]\n',
+      'Usage: node development/scripts/review-thread-triage.js (--context FILE | --github-repo OWNER/REPO --pr NUMBER) [--repo PATH] [--include-resolved] [--noise-count N] [--out-json FILE] [--out-md FILE] [--cache-file FILE] [--verify-model NAME] [--max-verify-findings N] [--max-tool-turns N] [--verify-finding-timeout-ms N] [--verify-total-timeout-ms N]\n',
     );
     process.exit(1);
   }
 
+  const repoRoot = typeof args.repo === 'string' ? args.repo : process.cwd();
   const triage = evaluatePrReviewThreads(prContext, {
-    repoRoot: typeof args.repo === 'string' ? args.repo : process.cwd(),
+    repoRoot,
     includeResolved: args['include-resolved'] === true,
+  });
+  let cache = null;
+  if (typeof args['cache-file'] === 'string') {
+    try {
+      cache = parseVerificationCache(
+        fs.readFileSync(args['cache-file'], 'utf8'),
+      );
+    } catch {
+      // A cache miss must not block a fresh triage report.
+    }
+  }
+  let unavailableReason;
+  if (apiKey.trim()) {
+    try {
+      const checkoutSha = execFileSync('git', ['rev-parse', 'HEAD'], {
+        cwd: repoRoot,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      }).trim();
+      if (checkoutSha !== triage.headSha)
+        unavailableReason = 'checkout_head_mismatch';
+    } catch {
+      unavailableReason = 'checkout_head_unavailable';
+    }
+  }
+  await applyL2Verification(triage, prContext, {
+    repoRoot,
+    cache,
+    unavailableReason,
+    apiKey,
+    model: args['verify-model'],
+    maxFindings: args['max-verify-findings'],
+    maxToolTurns: args['max-tool-turns'],
+    findingTimeoutMs: args['verify-finding-timeout-ms'],
+    totalTimeoutMs: args['verify-total-timeout-ms'],
   });
   const noiseCommentCount = Number(args['noise-count'] || 0) || 0;
   const markdown = renderTriageComment(triage, { noiseCommentCount });
@@ -699,7 +884,10 @@ function runCli(argv) {
 }
 
 if (require.main === module) {
-  runCli(process.argv.slice(2));
+  runCli(process.argv.slice(2)).catch((error) => {
+    process.stderr.write(`${error.message}\n`);
+    process.exitCode = 1;
+  });
 }
 
 module.exports = {
@@ -711,5 +899,6 @@ module.exports = {
   parseThreadToFinding,
   buildTriageDraft,
   evaluatePrReviewThreads,
+  applyL2Verification,
   renderTriageComment,
 };

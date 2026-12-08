@@ -1,10 +1,14 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const test = require('node:test');
 
 const {
   COMMENT_MARKER,
+  applyL2Verification,
   evaluatePrReviewThreads,
   parseThreadToFinding,
   renderTriageComment,
@@ -604,4 +608,230 @@ test('keeps non-severe Devin findings at P2, catches "This bug already existed",
     byId['nearby-b'].triageBucket,
   ].toSorted();
   assert.deepEqual(nearbyBuckets, ['ACTIONABLE', 'CROSS_BOT_DUPLICATE']);
+});
+
+function l2Fixture(t) {
+  const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'review-triage-l2-'));
+  t.after(() => fs.rmSync(repoRoot, { recursive: true, force: true }));
+  const file = 'handler.ts';
+  fs.writeFileSync(
+    path.join(repoRoot, file),
+    'callAlpha();\ncallBeta();\ncallGamma();\ncallDelta();\n',
+  );
+  fs.writeFileSync(path.join(repoRoot, 'caller.ts'), 'if (!session) return;\n');
+  const rootThread = (id, line, title, attributes = {}) => ({
+    id,
+    path: file,
+    line,
+    diffSide: 'RIGHT',
+    author: 'chatgpt-codex-connector',
+    title,
+    body: `${title}\n\nThis causes a crash when the runtime initializes the session.`,
+    ...attributes,
+  });
+  return {
+    repoRoot,
+    context: {
+      number: 15_058,
+      headRefOid: 'abc123',
+      author: { login: 'dev' },
+      body: 'AUTHOR_PR_EXPLANATION',
+      title: 'fix: initialize session',
+      files: [file, 'unrelated.ts'],
+      diffText: [
+        'diff --git a/handler.ts b/handler.ts',
+        '--- a/handler.ts',
+        '+++ b/handler.ts',
+        '@@ -1,0 +1,3 @@',
+        '+callAlpha();',
+        '+callBeta();',
+        '+callGamma();',
+        '@@ -4 +4 @@',
+        '-callOldDelta();',
+        '+callDelta();',
+        'diff --git a/unrelated.ts b/unrelated.ts',
+        '--- a/unrelated.ts',
+        '+++ b/unrelated.ts',
+        '@@ -1,0 +1 @@',
+        '+OTHER_FILE_HUNK',
+      ].join('\n'),
+      existingThreads: [
+        rootThread('confirm', 1, 'P1: Alpha runtime crash', {
+          replies: [{ body: 'AUTHOR_THREAD_REPLY' }],
+        }),
+        rootThread('refute', 2, 'P1: Beta session failure'),
+        rootThread('human', 3, 'P1: Gamma external contract'),
+        rootThread('p0-summary', 4, 'P0: Delta caller crash', {
+          diffSide: 'LEFT',
+        }),
+      ],
+    },
+  };
+}
+
+function response(output) {
+  return { ok: true, json: async () => ({ status: 'completed', output }) };
+}
+
+test('applies L2 to L0 high-priority findings and renders each verdict with the original finding', async (t) => {
+  const { repoRoot, context } = l2Fixture(t);
+  const triage = evaluatePrReviewThreads(context, { repoRoot });
+  assert.equal(
+    triage.items.find((item) => item.sourceThreadId === 'p0-summary')
+      .gateDecision,
+    'SUMMARY_ONLY',
+  );
+  const calls = [];
+  const fetchImpl = async (_url, request) => {
+    const { input } = JSON.parse(request.body);
+    const { claim, diffHunk } = JSON.parse(input[0].content);
+    assert.doesNotMatch(
+      request.body,
+      /AUTHOR_PR_EXPLANATION|AUTHOR_THREAD_REPLY|OTHER_FILE_HUNK/,
+    );
+    if (claim.includes('Delta')) {
+      assert.match(diffHunk, /-callOldDelta\(\)/);
+      assert.doesNotMatch(diffHunk, /callAlpha/);
+    } else {
+      assert.match(diffHunk, /callAlpha/);
+      assert.doesNotMatch(diffHunk, /callOldDelta/);
+    }
+    if (input.length === 1) {
+      calls.push(claim);
+      return response([
+        {
+          type: 'function_call',
+          name: 'read_file_lines',
+          arguments: JSON.stringify({
+            path: 'caller.ts',
+            startLine: 1,
+            endLine: 1,
+          }),
+          call_id: 'read-caller',
+        },
+      ]);
+    }
+    assert.match(input.at(-1).output, /if \(!session\) return;/);
+    let result = {
+      verdict: 'CONFIRMED',
+      confirmedPath: [
+        {
+          file: 'handler.ts',
+          line: 1,
+          reason: 'The runtime calls Alpha directly.',
+        },
+      ],
+      counterEvidence: [],
+      decisionQuestion: null,
+    };
+    if (claim.includes('Beta')) {
+      result = {
+        ...result,
+        verdict: 'REFUTED',
+        confirmedPath: [],
+        counterEvidence: [
+          {
+            file: 'caller.ts',
+            line: 1,
+            reason: 'The guard returns before invocation.',
+          },
+        ],
+      };
+    }
+    if (claim.includes('Gamma')) {
+      result = {
+        ...result,
+        verdict: 'NEEDS_HUMAN',
+        confirmedPath: [],
+        decisionQuestion: 'May the external service omit a session?',
+      };
+    }
+    return response([
+      {
+        type: 'message',
+        role: 'assistant',
+        content: [{ type: 'output_text', text: JSON.stringify(result) }],
+      },
+    ]);
+  };
+  await applyL2Verification(triage, context, {
+    repoRoot,
+    apiKey: 'mock',
+    fetchImpl,
+  });
+  const byId = Object.fromEntries(
+    triage.items.map((item) => [item.sourceThreadId, item]),
+  );
+  assert.equal(byId.confirm.triageAction, 'MUST_FIX');
+  assert.equal(byId['p0-summary'].triageAction, 'MUST_FIX');
+  assert.equal(byId.refute.triageBucket, 'DISPUTED');
+  assert.equal(byId.human.triageBucket, 'NEEDS_HUMAN');
+  assert.equal(triage.counts.actionable, 2);
+  assert.equal(triage.counts.disputed, 1);
+  assert.equal(triage.counts.needsHuman, 1);
+  assert.equal(calls.length, 4);
+
+  const markdown = renderTriageComment(triage);
+  const [actionableMd, disputedMd] = markdown.split(
+    '#### 🔍 Disputed (L2 Refuted — 待确认)',
+  );
+  assert.match(actionableMd, /✅ L2 Confirmed · handler\.ts:1/);
+  assert.doesNotMatch(
+    actionableMd,
+    /Beta session failure|Gamma external contract/,
+  );
+  assert.match(
+    disputedMd,
+    /Beta session failure.*caller\.ts:1 · The guard returns before invocation/,
+  );
+  assert.match(disputedMd, /#### ⚖️ Needs Human Decision/);
+  assert.match(
+    disputedMd,
+    /Gamma external contract.*May the external service omit a session\?/,
+  );
+  assert.match(markdown, /<!-- onekey-review-l2-cache:[A-Za-z0-9+/=]+ -->$/);
+});
+
+test('restores all L0 buckets when a later L2 request runs out of API quota', async (t) => {
+  const { repoRoot, context } = l2Fixture(t);
+  const triage = evaluatePrReviewThreads(context, { repoRoot });
+  const l0Items = structuredClone(triage.items);
+  const l0Counts = structuredClone(triage.counts);
+  let calls = 0;
+  await applyL2Verification(triage, context, {
+    repoRoot,
+    apiKey: 'mock',
+    fetchImpl: async () => {
+      calls += 1;
+      if (calls === 2) return { ok: false, status: 429 };
+      return response([
+        {
+          type: 'message',
+          role: 'assistant',
+          content: [
+            {
+              type: 'output_text',
+              text: JSON.stringify({
+                verdict: 'REFUTED',
+                confirmedPath: [],
+                decisionQuestion: null,
+                counterEvidence: [
+                  { file: 'caller.ts', line: 1, reason: 'Guard exists.' },
+                ],
+              }),
+            },
+          ],
+        },
+      ]);
+    },
+  });
+  assert.deepEqual(triage.items, l0Items);
+  assert.deepEqual(triage.counts, { ...l0Counts, disputed: 0, needsHuman: 0 });
+  assert.equal(triage.l2Verifier.cache.verifiedThreads.length, 1);
+  const markdown = renderTriageComment(triage);
+  assert.match(
+    markdown,
+    /L2 Verifier:\*\* skipped \(api_rate_limited_or_quota\)/,
+  );
+  assert.doesNotMatch(markdown, /L2 Refuted|Guard exists/);
 });

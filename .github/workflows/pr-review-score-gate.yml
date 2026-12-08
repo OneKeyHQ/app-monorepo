@@ -51,14 +51,23 @@ jobs:
 
       - name: Run read-only review score gate triage from trusted base
         id: triage
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_BASE: ${{ github.event.pull_request.base.ref }}
           IS_SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+          OPENAI_API_KEY: ${{ github.event.pull_request.head.repo.full_name == github.repository && secrets.OPENAI_API_KEY || '' }}
+          OPENAI_VERIFY_MODEL: ${{ vars.OPENAI_VERIFY_MODEL }}
+          MAX_VERIFY_FINDINGS: ${{ vars.MAX_VERIFY_FINDINGS }}
+          MAX_TOOL_TURNS: ${{ vars.MAX_TOOL_TURNS }}
+          VERIFY_FINDING_TIMEOUT_MS: ${{ vars.VERIFY_FINDING_TIMEOUT_MS }}
+          VERIFY_TOTAL_TIMEOUT_MS: ${{ vars.VERIFY_TOTAL_TIMEOUT_MS }}
           REPO: ${{ github.repository }}
         run: |
-          git fetch origin "$PR_BASE" --depth=1 --no-tags
+          VERIFY_KEY="$OPENAI_API_KEY"
+          unset OPENAI_API_KEY
+          git fetch origin "$PR_BASE:refs/remotes/origin/$PR_BASE" --depth=1 --no-tags
           SCRIPT_REF=""
           if git cat-file -e "origin/$PR_BASE:development/scripts/review-thread-triage.js" 2>/dev/null; then
             SCRIPT_REF="origin/$PR_BASE"
@@ -75,10 +84,23 @@ jobs:
           for script in agent-github-review.js review-closed-threads.js review-score-gate.js review-thread-triage.js; do
             git show "$SCRIPT_REF:development/scripts/$script" > "$GATE_DIR/$script"
           done
-          node "$GATE_DIR/review-thread-triage.js" \
+          CACHE_ARGS=()
+          if git cat-file -e "$SCRIPT_REF:development/scripts/review-verify-findings.js" 2>/dev/null; then
+            git show "$SCRIPT_REF:development/scripts/review-verify-findings.js" > "$GATE_DIR/review-verify-findings.js"
+            if [ "$IS_SAME_REPO" = "true" ] && gh api --paginate --slurp \
+              "repos/$REPO/issues/$PR_NUMBER/comments?per_page=100" | \
+              jq -r 'flatten | map(select(.user.login == "github-actions[bot]" and (.body | test("^\\s*<!-- onekey-pr-review-score-gate -->")))) | first | .body // empty' \
+              > "$GATE_DIR/cache.md"; then
+              CACHE_ARGS=(--cache-file "$GATE_DIR/cache.md")
+            fi
+          else
+            VERIFY_KEY=""
+          fi
+          OPENAI_API_KEY="$VERIFY_KEY" node "$GATE_DIR/review-thread-triage.js" \
             --github-repo "$REPO" \
             --pr "$PR_NUMBER" \
             --repo "$GITHUB_WORKSPACE" \
+            "${CACHE_ARGS[@]}" \
             --out-json /tmp/review-triage.json \
             --out-md /tmp/review-triage.md
           TOTAL=$(node -p 'JSON.parse(require("node:fs").readFileSync("/tmp/review-triage.json","utf8")).totalThreadsEvaluated')
