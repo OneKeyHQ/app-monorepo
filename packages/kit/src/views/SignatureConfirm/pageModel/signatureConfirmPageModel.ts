@@ -606,7 +606,15 @@ export function buildSignatureConfirmPageModel(
           !isSameAddress(component.address, input.accountAddress),
       ).length
     : 0;
+  // Something coming back means it isn't a send to several: a Bitcoin signature that commits each input only to its own
+  // payout (SIGHASH_SINGLE) gives up inputs and names where each payout lands, and those payouts lead as received.
+  const hasLocalInflow = components.some(
+    (component) =>
+      component.type === EParseTxComponentType.InternalAssets &&
+      component.transferDirection === ETransferDirection.In,
+  );
   const isLocalMultiSend =
+    !hasLocalInflow &&
     localSendAmounts.length > 1 &&
     localRecipientCount === localSendAmounts.length;
   let localRecipientIndex = 0;

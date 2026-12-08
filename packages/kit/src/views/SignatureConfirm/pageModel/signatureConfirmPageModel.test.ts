@@ -1522,6 +1522,59 @@ describe('buildSignatureConfirmPageModel', () => {
     ).toEqual(['−0.01 LTC', '−0.02 LTC']);
   });
 
+  it('keeps a Bitcoin signature that commits each input to its own payout out of the bulk layout', () => {
+    const asset = (
+      amountParsed: string,
+      transferDirection: ETransferDirection,
+    ): IDisplayComponent => ({
+      type: EParseTxComponentType.InternalAssets,
+      label: 'Asset',
+      name: 'Bitcoin',
+      icon: '',
+      symbol: 'BTC',
+      amount: '',
+      amountParsed,
+      networkId: 'btc--0',
+      isNFT: false,
+      transferDirection,
+    });
+    const receiveAddress = (address: string): IDisplayComponent => ({
+      type: EParseTxComponentType.Address,
+      label: 'Receive address',
+      address,
+      tags: [],
+      highlight: true,
+    });
+    // SIGHASH_SINGLE: two inputs given up, each committed to a payout of its own, neither to this account.
+    const { hero, rows, recipients } = page(
+      [
+        asset('0.01', ETransferDirection.Out),
+        asset('0.02', ETransferDirection.Out),
+        asset('0.011', ETransferDirection.In),
+        asset('0.021', ETransferDirection.In),
+        receiveAddress('bc1qpayoutone'),
+        receiveAddress('bc1qpayouttwo'),
+      ],
+      {
+        isLocalParsed: true,
+        parseType: 'send',
+        networkId: 'btc--0',
+        accountAddress: 'bc1qownaccount',
+        origin: 'https://market.example.org',
+        toAddress: undefined,
+        hasTxData: false,
+      },
+    );
+    expect(hero).toEqual([
+      '−0.01 BTC',
+      '−0.02 BTC',
+      '+0.011 BTC',
+      '+0.021 BTC',
+    ]);
+    expect(recipients).toBeUndefined();
+    expect(rows.filter((row) => row.startsWith('recipient '))).toHaveLength(2);
+  });
+
   it('keeps the title of a display the app built itself', () => {
     expect(page([], { isLocalParsed: true }).title).toBe(
       'server: Server title',
