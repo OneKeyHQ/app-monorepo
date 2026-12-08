@@ -271,11 +271,17 @@ type IGasAccountActionDetails = Omit<
 >;
 
 // A high fee held past: the transaction and the fee it was for.
+// amount is the most the fee can cost; shownAmount, the fee the page shows (a higher tip can raise it alone).
 type IHeldHighFee = {
   unsignedTx: IUnsignedTxPro | undefined;
   amount: string | undefined;
+  shownAmount: string | undefined;
   symbol: string | undefined;
 };
+
+function isNotAbove(now: string | undefined, held: string | undefined) {
+  return Boolean(now && held && new BigNumber(now).lte(held));
+}
 
 function TxConfirmActions(props: IProps) {
   const confirmSheetFooterProps = useConfirmSheetFooterProps();
@@ -934,14 +940,17 @@ function TxConfirmActions(props: IProps) {
         const feeAmount = sendSelectedFeeInfo.feeInfos?.[0]?.totalNative;
         const feeSymbol =
           sendSelectedFeeInfo.feeInfos?.[0]?.feeInfo?.common?.nativeSymbol;
-        // Held past for this same transaction at this fee or more: nothing new to ask. A fee that rose since is checked
-        // again.
+        // Held past for this same transaction, its fee no higher than then, both the most it can cost and the fee shown:
+        // nothing new to ask. A fee that rose either way since is checked again.
         const isHeldPast = Boolean(
-          acceptedHighFee?.amount &&
-          feeAmount &&
+          acceptedHighFee &&
           acceptedHighFee.unsignedTx === unsignedTxs[0] &&
           acceptedHighFee.symbol === feeSymbol &&
-          new BigNumber(feeAmount).lte(acceptedHighFee.amount),
+          isNotAbove(feeAmount, acceptedHighFee.amount) &&
+          isNotAbove(
+            sendSelectedFeeInfo.totalNativeMinForDisplay,
+            acceptedHighFee.shownAmount,
+          ),
         );
         const isFeeInfoOverflow =
           !isHeldPast &&
@@ -2002,6 +2011,7 @@ function TxConfirmActions(props: IProps) {
               feeOverflowHoldStartRef.current = {
                 unsignedTx: unsignedTxs[0],
                 amount: fee?.totalNative,
+                shownAmount: sendSelectedFeeInfo?.totalNativeMinForDisplay,
                 symbol: fee?.feeInfo?.common?.nativeSymbol,
               };
             }}

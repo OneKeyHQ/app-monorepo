@@ -75,6 +75,8 @@ export const {
       totalFiat: string;
       totalNativeForDisplay: string;
       totalFiatForDisplay: string;
+      // The fee as the page and its choices show it (the expected fee, not the most it can cost).
+      totalNativeMinForDisplay?: string;
       originalTotalNative?: string;
       originalTotalFiat?: string;
     }
