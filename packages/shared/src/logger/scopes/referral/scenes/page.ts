@@ -33,7 +33,9 @@ export type IReferralBindSource =
   | 'settings'
   | 'invite_home'
   // The empty Perks breakdown, not the invite home.
-  | 'perks_empty';
+  | 'perks_empty'
+  // The accept-invite dialog opened from an invite link.
+  | 'invite_link';
 
 export type IReferralBindErrorType =
   | 'invalid_format'

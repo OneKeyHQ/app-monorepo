@@ -363,6 +363,7 @@ const mocks = {
     }),
     Button: Box,
     Icon: Empty,
+    Spinner: () => <div role="progressbar" />,
     SizableText: Box,
     Switch: Box,
     XStack: Box,
@@ -665,6 +666,25 @@ function tapPercentage(view: ReturnType<typeof render>, percent: number) {
   );
   view.rerender(<PerpSimpleOrder />);
 }
+
+it('waits for the routed market before showing the order form', async () => {
+  instrument.coin = 'ETH';
+  const view = render(<PerpSimpleOrder />);
+  expect(view.getByRole('progressbar')).toBeTruthy();
+  expect(view.queryByTestId('perps-simple-submit')).toBeNull();
+  await act(async () => {});
+  expect(switchTradeInstrument).toHaveBeenCalledWith(
+    expect.objectContaining({ coin: 'BTC', mode: 'perp' }),
+  );
+
+  instrument.coin = 'BTC';
+  view.rerender(<PerpSimpleOrder />);
+  expect(view.queryByRole('progressbar')).toBeNull();
+  expect(view.getByTestId('perps-simple-submit').hasAttribute('disabled')).toBe(
+    false,
+  );
+  expect(sdkOrder).not.toHaveBeenCalled();
+});
 
 it('names the amount slider and announces its selected percentage', () => {
   const view = render(<PerpSimpleOrder />);

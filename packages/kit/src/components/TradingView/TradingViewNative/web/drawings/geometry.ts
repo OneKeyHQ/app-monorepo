@@ -1,5 +1,9 @@
 import { getDrawingAxisGeometry } from '../../drawings/axisGeometry';
-import { getDrawingGeometry } from '../../drawings/geometry';
+import {
+  getDrawingFillOpacity,
+  getDrawingGeometry,
+  getDrawingPathOpacity,
+} from '../../drawings/geometry';
 import {
   getDrawingLabelBackground,
   getDrawingLabelLayout,
@@ -8,6 +12,17 @@ import { isFreehandTool } from '../../drawings/model';
 
 import type { IDrawing, IDrawingProjection } from '../../drawings/model';
 export * from '../../drawings/geometry';
+
+/** Text widths as the drawings' labels are painted on `context`. */
+export function getDrawingTextMeasure(context: CanvasRenderingContext2D) {
+  return (text: string, size: number) => {
+    context.save();
+    context.font = `${size}px sans-serif`;
+    const width = context.measureText(text).width;
+    context.restore();
+    return width;
+  };
+}
 
 export function drawChartDrawings(
   context: CanvasRenderingContext2D,
@@ -38,7 +53,7 @@ export function drawChartDrawings(
       context.strokeStyle = path.color ?? drawing.color;
       context.fillStyle = path.color ?? drawing.color;
       context.lineWidth = path.width ?? drawing.width;
-      context.globalAlpha = path.opacity ?? drawing.opacity ?? 1;
+      context.globalAlpha = getDrawingPathOpacity(drawing, path);
       let dash: number[] = [];
       if (path.dashed || drawing.dash === 'dashed') dash = [6, 4];
       else if (drawing.dash === 'dotted') dash = [1, 4];
@@ -52,17 +67,18 @@ export function drawChartDrawings(
         context.closePath();
         context.fillStyle =
           path.fillColor ?? path.color ?? drawing.fillColor ?? drawing.color;
-        context.globalAlpha *= path.fillOpacity ?? drawing.fillOpacity ?? 0.2;
+        context.globalAlpha = getDrawingFillOpacity(drawing, path);
         context.fill();
-        context.globalAlpha = path.opacity ?? drawing.opacity ?? 1;
+        context.globalAlpha = getDrawingPathOpacity(drawing, path);
       }
       if (path.stroke !== false) context.stroke();
     }
     for (const label of geometry.labels) {
-      const layout = getDrawingLabelLayout(label, projection, (text, size) => {
-        context.font = `${size}px sans-serif`;
-        return context.measureText(text).width;
-      });
+      const layout = getDrawingLabelLayout(
+        label,
+        projection,
+        getDrawingTextMeasure(context),
+      );
       context.setLineDash([]);
       context.globalAlpha = label.opacity ?? 1;
       if (label.background || label.borderColor) {
