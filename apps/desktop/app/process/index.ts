@@ -4,14 +4,6 @@ import logger from 'electron-log/main';
 import BridgeProcess, { BridgeHeart } from './Bridge';
 import HttpServerInit from './HttpServer';
 
-import type { ILocalStore } from '../libs/store';
-import type { BrowserWindow } from 'electron';
-
-export type IDependencies = {
-  mainWindow: BrowserWindow;
-  store: ILocalStore;
-};
-
 let bridgeInstance: BridgeProcess;
 
 export const restartBridge = async () => {

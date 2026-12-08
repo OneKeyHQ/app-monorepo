@@ -31,6 +31,7 @@ import {
   Icon,
   Page,
   SizableText,
+  Spinner,
   Switch,
   Toast,
   XStack,
@@ -335,7 +336,7 @@ function SimpleOrderContent() {
   const pageActive =
     focused &&
     getPerpsTradingUiMode(perpsSettings.mobileTradingMode) === 'simple';
-  useSimpleMarketFocus(route.params.coin, pageActive);
+  const marketFocus = useSimpleMarketFocus(route.params.coin, pageActive);
   useEffect(() => {
     if (!focused || pageActive || submitting) return;
     if (!simpleAvailable) {
@@ -377,8 +378,7 @@ function SimpleOrderContent() {
       !openedScope &&
       selectionResolved &&
       account.accountAddress &&
-      instrument.mode === 'perp' &&
-      instrument.coin === route.params.coin
+      marketFocus.matches
     ) {
       setOpenedScope(scope);
     }
@@ -386,9 +386,7 @@ function SimpleOrderContent() {
     openedScope,
     selectionResolved,
     account.accountAddress,
-    instrument.mode,
-    instrument.coin,
-    route.params.coin,
+    marketFocus.matches,
     scope,
   ]);
   const [asset] = usePerpsActiveAssetAtom();
@@ -752,7 +750,7 @@ function SimpleOrderContent() {
     : undefined;
   const readinessLabel = intl.formatMessage({
     id:
-      scope !== openedScope
+      openedScope && scope !== openedScope
         ? ETranslations.perp_simple_reopen_order__action
         : ETranslations.tray_loading_title,
   });
@@ -1008,6 +1006,29 @@ function SimpleOrderContent() {
     });
   };
   const sliderDraftRef = useRef(draft);
+  if (!openedScope && !marketFocus.matches) {
+    return (
+      <Page backgroundColor={simplePageBackground}>
+        <Page.Header
+          headerStyle={headerStyle}
+          headerContainerBackgroundColor={headerBackgroundColor}
+          title={`${directionLabel} ${coinLabel}`}
+        />
+        <Page.Body alignItems="center" justifyContent="center">
+          {marketFocus.failed ? (
+            <Button
+              testID="perps-simple-order-market-retry"
+              onPress={marketFocus.retry}
+            >
+              {intl.formatMessage({ id: ETranslations.global_retry })}
+            </Button>
+          ) : (
+            <Spinner />
+          )}
+        </Page.Body>
+      </Page>
+    );
+  }
   return (
     <Page backgroundColor={simplePageBackground}>
       <Page.Header
