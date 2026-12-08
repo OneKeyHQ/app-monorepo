@@ -39,7 +39,6 @@ import type { IModalPerpParamList } from '@onekeyhq/shared/src/routes/perp';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 import { isSpotInstrument } from '@onekeyhq/shared/src/utils/perpsUtils';
 
-import { MobileTabBarItem } from '../../../components/MobileTabBarItem';
 import useAppNavigation from '../../../hooks/useAppNavigation';
 import { useHyperliquidActions } from '../../../states/jotai/contexts/hyperliquid';
 import {
@@ -55,6 +54,7 @@ import {
   PerpMobileChartPanel,
 } from '../components/PerpMobileChartPanel';
 import { PerpMobileNetworkAlert } from '../components/PerpMobileNetworkAlert';
+import { PerpMobileTabBarItem } from '../components/PerpMobileTabBarItem';
 import {
   PerpMobileTopChartContent,
   PerpMobileTopChartProvider,
@@ -130,7 +130,7 @@ export const TabBarItem = memo(
         position="bottom-center"
         name={`PerpMobileLayout_TabBarItem_${name}`}
       >
-        <MobileTabBarItem
+        <PerpMobileTabBarItem
           label={displayTitle}
           isFocused={isFocused}
           onPress={() => onPress(name)}

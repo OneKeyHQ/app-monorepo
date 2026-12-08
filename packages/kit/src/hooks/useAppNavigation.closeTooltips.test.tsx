@@ -4,11 +4,7 @@
 
 import { act, renderHook } from '@testing-library/react';
 
-import {
-  EModalRoutes,
-  EModalSignatureConfirmRoutes,
-  ERootRoutes,
-} from '@onekeyhq/shared/src/routes';
+import { EModalRoutes } from '@onekeyhq/shared/src/routes';
 
 const callOrder: string[] = [];
 const mockPush = jest.fn((...args: unknown[]) => {
@@ -76,21 +72,6 @@ describe('useAppNavigation closes open tooltips when a modal is pushed', () => {
     expect(mockCloseAllTooltips).toHaveBeenCalledTimes(1);
     expect(mockPush).toHaveBeenCalledTimes(1);
     expect(callOrder).toEqual(['closeAllTooltips', 'push']);
-  });
-
-  it('keeps sheet presentation on the root after nested signature params are consumed', () => {
-    const { result } = renderHook(() => useAppNavigation());
-    act(() => {
-      result.current.pushModal(EModalRoutes.SignatureConfirmModal, {
-        presentation: 'formSheet',
-        screen: EModalSignatureConfirmRoutes.MessageConfirm,
-      });
-    });
-    expect(mockPush).toHaveBeenCalledWith(ERootRoutes.Modal, {
-      presentation: 'formSheet',
-      screen: EModalRoutes.SignatureConfirmModal,
-      params: { screen: EModalSignatureConfirmRoutes.MessageConfirm },
-    });
   });
 
   it('pushFullModal closes tooltips before pushing the modal route', () => {

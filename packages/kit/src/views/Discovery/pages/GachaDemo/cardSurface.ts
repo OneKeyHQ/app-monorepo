@@ -1,4 +1,3 @@
-// Both the reveal and the inspection use the same soft reflection on the printed surface.
 export const cardFinish = `
 float2 projectCard(float2 p, float2 tilt) {
   float2 angle = tilt*float2(.32,-.26);
@@ -23,19 +22,5 @@ half4 finishCard(half4 ink, float2 uv, float2 tilt) {
   float gloss = amount*(.19*sheet+.20*ridge)*(.13+.87*paper);
   float3 pearl = mix(float3(.89,.94,1.),float3(1.,.96,.90),smoothstep(-.16,.16,crosswise));
   return half4(ink.rgb+(ink.a-ink.rgb)*gloss*pearl,ink.a);
-}
-`;
-
-export const cardTiltShader = `
-uniform shader cardImage;
-uniform float2 imageSize;
-uniform float2 viewport;
-uniform float2 cardBounds;
-uniform float2 tilt;
-${cardFinish}
-half4 main(float2 xy) {
-  float2 p = (xy-viewport*.5)/viewport.x;
-  float2 uv = projectCard(p,tilt)*viewport.x/cardBounds+.5;
-  return finishCard(cardImage.eval(uv*imageSize),uv,tilt);
 }
 `;

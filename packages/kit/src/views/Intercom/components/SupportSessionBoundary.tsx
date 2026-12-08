@@ -97,22 +97,18 @@ export function SupportSessionBoundary({
     getIntercomSessionGeneration,
     getIntercomSessionGeneration,
   );
-  const focused = useRouteIsFocused();
-  const params = route.params;
-  // An explicit null identifies a visitor. Missing route params do not.
-  const sameUser =
-    params?.userId !== undefined &&
-    params.userId === (isLoggedIn ? onekeyUserId : null);
-  useEffect(() => {
-    // The modal navigator can briefly mount its default screen while resolving
-    // another flow. Only dismiss a route that actually belongs to support.
-    if (focused && params && !sameUser) navigation.popStack();
-  }, [focused, navigation, params, sameUser]);
-  if (!sameUser || locked) return <Page />;
+  const sameUser = (isLoggedIn ? onekeyUserId : null) === route.params.userId;
+  if (!sameUser || locked)
+    return (
+      <Page
+        shouldRedirect={() => !sameUser}
+        onRedirected={() => navigation.popStack()}
+      />
+    );
   return (
     <SupportSessionContent
-      key={`${route.key}-${params.userId ?? 'anonymous'}-${sessionGeneration}`}
-      route={params}
+      key={`${route.key}-${route.params.userId ?? 'anonymous'}-${sessionGeneration}`}
+      route={route.params}
     >
       {children}
     </SupportSessionContent>

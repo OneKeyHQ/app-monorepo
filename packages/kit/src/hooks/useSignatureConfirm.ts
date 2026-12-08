@@ -85,7 +85,6 @@ type IBuildUnsignedTxParams = {
   isNavigationCurrent?: () => boolean;
   broadcastDeadline?: number;
   beforeBroadcastAction?: IPrimeInfiniBeforeBroadcastAction;
-  confirmationPresentation?: 'formSheet';
   sameModal?: boolean;
   popStack?: boolean;
   transactionStep?: { step: number; total: number };
@@ -123,7 +122,6 @@ export type INavigationToMessageConfirmParams = {
   accountId: string;
   networkId: string;
   walletInternalSign?: boolean;
-  confirmationPresentation?: 'formSheet';
   sameModal?: boolean;
   swapInfo?: ISwapTxInfo;
   sourceInfo?: IDappSourceInfo;
@@ -169,7 +167,6 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
       const {
         sameModal,
         popStack,
-        confirmationPresentation,
         transactionStep,
         prerequisites,
         onSuccess: onSuccessBase,
@@ -431,9 +428,6 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
           });
         } else {
           navigation.pushModal(EModalRoutes.SignatureConfirmModal, {
-            ...(confirmationPresentation && {
-              presentation: confirmationPresentation,
-            }),
             screen: target,
             params: {
               accountId,
@@ -587,9 +581,6 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
         });
       } else {
         navigation.pushModal(EModalRoutes.SignatureConfirmModal, {
-          ...(params.confirmationPresentation && {
-            presentation: params.confirmationPresentation,
-          }),
           screen: target,
           params: {
             accountId,

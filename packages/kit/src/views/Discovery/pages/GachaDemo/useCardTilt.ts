@@ -11,8 +11,6 @@ import {
   withTiming,
 } from 'react-native-reanimated';
 
-import type { NativeGesture } from 'react-native-gesture-handler';
-
 function rockCard() {
   'worklet';
   const easing = Easing.inOut(Easing.sin);
@@ -29,8 +27,7 @@ function rockCard() {
 export function useCardTilt(
   width: number,
   height: number,
-  scrollGesture?: NativeGesture,
-  rockAtRest = false,
+  rockAtRest: boolean,
 ) {
   const tilt = useSharedValue({ x: 0, y: 0 });
   const origin = useSharedValue({ x: 0, y: 0 });
@@ -41,7 +38,7 @@ export function useCardTilt(
   }, [rockAtRest, tilt]);
 
   const pan = useMemo(() => {
-    const drag = Gesture.Pan()
+    return Gesture.Pan()
       .minDistance(3)
       .maxPointers(1)
 
@@ -68,8 +65,6 @@ export function useCardTilt(
         );
         tilt.value = rockAtRest ? withSequence(center, rockCard()) : center;
       });
-    if (scrollGesture) drag.blocksExternalGesture(scrollGesture);
-    return drag;
-  }, [scrollGesture, tilt, origin, width, height, rockAtRest]);
+  }, [tilt, origin, width, height, rockAtRest]);
   return { tilt, pan };
 }

@@ -152,7 +152,6 @@ jest.mock('react-native-gesture-handler', () => ({
   ).GestureObjects,
   GestureDetector: jest.fn(({ children }: PropsWithChildren) => children),
 }));
-jest.mock('./PackStage', () => ({ PackStage: () => null }));
 jest.mock('react-native-svg', () => ({
   __esModule: true,
   default: 'svg',

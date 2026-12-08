@@ -32,7 +32,6 @@ import {
   createPortalId,
 } from '../../../hooks/useModalNavigatorContext';
 import { Stack, XStack, YStack } from '../../../primitives/Stack';
-import { isFormSheetModal } from '../isFormSheetModal';
 
 import type {
   IModalNavigationConfig,
@@ -378,11 +377,6 @@ function WebModalNavigator({
   );
   const rootRoutes = getRootState?.().routes;
   const firstModalKey = rootRoutes?.find(isModalRootRoute)?.key;
-  const showSheet =
-    !media.gtMd &&
-    isFormSheetModal(
-      rootRoutes?.find((route) => route.key === rootRouteKey)?.params,
-    );
   const modalScreenRef = useRef<HTMLElement | null>(null);
   const backdropRef = useRef<HTMLElement | null>(null);
   const stackedBackdropRef = useRef<HTMLElement | null>(null);
@@ -664,8 +658,6 @@ function WebModalNavigator({
         <>
           <Stack
             flex={1}
-            justifyContent={showSheet ? 'flex-end' : undefined}
-            bg={showSheet ? '$bgBackdrop' : undefined}
             $gtMd={containerGtMdStyle}
             onPress={platformEnv.isNative ? handleBackdropClick : undefined}
             onPressIn={
@@ -717,7 +709,7 @@ function WebModalNavigator({
               bg="$bgApp"
               overflow="hidden"
               width="100%"
-              height={showSheet ? '72%' : '100%'}
+              height="100%"
               borderTopStartRadius="$6"
               borderTopEndRadius="$6"
               $gtMd={modalScreenGtMdStyleMemo}

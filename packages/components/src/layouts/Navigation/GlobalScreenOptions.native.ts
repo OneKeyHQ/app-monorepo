@@ -7,7 +7,6 @@ import { ONBOARDING_ROUTE_DISABLE_ANIMATION_PARAM } from '@onekeyhq/shared/src/r
 import { EPageType } from '../../hocs';
 
 import { makeHeaderScreenOptions } from './Header';
-import { isFormSheetModal } from './isFormSheetModal';
 
 import type { IScreenOptionsInfo } from './Navigator/types';
 import type { IStackNavigationOptions } from './ScreenProps';
@@ -141,16 +140,9 @@ export function makeModalScreenOptions(info: {
   isVerticalLayout?: boolean;
   optionsInfo: IScreenOptionsInfo<any>;
 }): IStackNavigationOptions {
-  if (isFormSheetModal(info.optionsInfo.route.params)) {
-    return {
-      headerShown: false,
-      presentation: 'formSheet',
-      sheetAllowedDetents: [0.65, 1],
-      sheetGrabberVisible: true,
-    };
-  }
   return {
     headerShown: false,
+    // presentation: platformEnv.isNativeIOS ? 'modal' : 'transparentModal',
     presentation: 'modal',
     ...makeModalOpenAnimationOptions(info),
     ...(platformEnv.isNativeAndroid

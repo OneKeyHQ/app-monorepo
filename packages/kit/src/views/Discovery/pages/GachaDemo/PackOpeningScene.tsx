@@ -83,7 +83,6 @@ export const PackOpeningScene = memo(function PackOpeningScene({
   const { tilt, pan } = useCardTilt(
     cardWidth,
     cardHeight,
-    undefined,
     animateResult && Boolean(prize),
   );
 

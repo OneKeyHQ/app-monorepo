@@ -259,7 +259,6 @@ function useAppNavigation<
       modalType: ERootRoutes.Modal | ERootRoutes.iOSFullScreen,
       route: T,
       params?: {
-        presentation?: 'formSheet';
         screen: keyof IModalParamList[T];
         params?: IModalParamList[T][keyof IModalParamList[T]];
       },
@@ -296,33 +295,32 @@ function useAppNavigation<
 
       trackPendingModalTarget(target);
 
-      // React Navigation consumes nested screen params when the child mounts.
-      // Keep native sheet presentation on the root route for its entire lifetime.
-      const rootParams = params?.presentation
-        ? {
-            presentation: params.presentation,
-            screen: route,
-            params: { screen: params.screen, params: params.params },
-          }
-        : { screen: route, params };
-
       // TODO:
       // prevent pushModal from using unreleased Navigation instances during iOS modal animation by temporary exclusion,
       //  with plan to migrate to rootNavigationRef
       // eslint-disable-next-line no-extra-boolean-cast
       if (!!navigationInstance.push) {
         lastPushAbleNavigation = navigationInstance;
-        navigationInstance.push(modalType, rootParams);
+        navigationInstance.push(modalType, {
+          screen: route,
+          params,
+        });
         return;
       }
       // This is a workaround for the root navigation not being able to access the child navigation
       if (lastPushAbleNavigation) {
-        lastPushAbleNavigation.push(modalType, rootParams);
+        lastPushAbleNavigation.push(modalType, {
+          screen: route,
+          params,
+        });
         return;
       }
 
       // If there is no stack route, use navigate to create a router stack.
-      navigationInstance.navigate(modalType, rootParams);
+      navigationInstance.navigate(modalType, {
+        screen: route,
+        params,
+      });
     },
     [],
   );
@@ -331,7 +329,6 @@ function useAppNavigation<
     <T extends EModalRoutes>(
       route: T,
       params?: {
-        presentation?: 'formSheet';
         screen: keyof IModalParamList[T];
         params?: IModalParamList[T][keyof IModalParamList[T]];
       },
