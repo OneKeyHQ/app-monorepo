@@ -76,7 +76,7 @@ describe('AppUpdate formal specification & architecture contract', () => {
       }
     }
 
-    // Every in-flight state must be unwindable to notify and done.
+    // Every in-flight state must be able to unwind to notify and done.
     for (const inFlight of APP_UPDATE_IN_FLIGHT_STATUSES) {
       expect(
         isLegalAppUpdateTransition(inFlight, EAppUpdateStatus.notify),

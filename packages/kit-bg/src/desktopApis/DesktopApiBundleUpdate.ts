@@ -913,6 +913,11 @@ class DesktopApiAppBundleUpdate {
       }
     } catch (error) {
       logger.error('Failed to extract or verify bundle zip file:', error);
+      // Clean up any pre-existing non-installed extractDir (active/fallback
+      // bundles already returned early above).
+      if (fs.existsSync(extractDir)) {
+        fs.rmSync(extractDir, { recursive: true, force: true });
+      }
       throw error;
     }
   }
