@@ -114,6 +114,9 @@ export type IUnsignedTxPro = IUnsignedTx & {
     title: string;
   };
   solanaTxDiagnostic?: ISolanaTxDiagnosticContext;
+  // Set when a short-lived field was re-stamped just before signing (the Solana blockhash): when the tx stops being
+  // valid (epoch ms).
+  signValidUntil?: number;
   // Additional SOL funded by this wallet for ATA creation, outside network fees.
   solanaRent?: string;
   // On-chain rent of the token accounts a transfer creates, shown as the

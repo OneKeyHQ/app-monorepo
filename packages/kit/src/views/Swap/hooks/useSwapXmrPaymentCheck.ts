@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
 
@@ -27,8 +27,9 @@ export function useSwapXmrPaymentCheck({
   fromAddress?: string;
   amount?: string;
   balance?: string;
-}): IXmrSwapPaymentStatus | undefined {
+}) {
   const amountAtomic = readXmrSwapInputAmountAtomic(amount);
+  const [retryCount, setRetryCount] = useState(0);
   // When the payment exhausts the verified balance, no fee estimate is needed.
   const scope = useMemo(() => {
     const balanceAtomic = new BigNumber(balance ?? NaN).shiftedBy(XMR_DECIMALS);
@@ -58,12 +59,23 @@ export function useSwapXmrPaymentCheck({
             ? 'insufficient'
             : 'unavailable';
       }
-      return { scope, status };
+      return { scope, retryCount, status };
     },
-    [scope],
+    [scope, retryCount],
     // The form clears the scope on blur or lock.
     { debounced: 350, checkIsFocused: false, resumeOnEffectReconnect: true },
   );
-  if (!scope) return undefined;
-  return result?.scope === scope ? result.status : 'checking';
+  const currentStatus =
+    result?.retryCount === retryCount && result.scope === scope
+      ? result.status
+      : undefined;
+  const status: IXmrSwapPaymentStatus | undefined = scope
+    ? (currentStatus ?? 'checking')
+    : undefined;
+  const retry = useCallback(() => {
+    if (status === 'insufficient') {
+      setRetryCount((count) => count + 1);
+    }
+  }, [status]);
+  return { status, retry };
 }

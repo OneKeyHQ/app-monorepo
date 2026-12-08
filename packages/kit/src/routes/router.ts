@@ -9,6 +9,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ERootRoutes } from '@onekeyhq/shared/src/routes';
 
 import {
+  ConfirmSheetNavigator,
   FullScreenPushNavigator,
   IOSFullScreenNavigator,
   ModalNavigator,
@@ -104,6 +105,38 @@ export const rootRouter: IRootStackNavigatorConfig<ERootRoutes, any>[] = [
     component: withOverlayPageHost(WebViewNavigator),
     type: 'webView',
   },
+  // Registered on every iOS device: the background picks it for iPhone only, and a route it can't find would strand the
+  // request.
+  ...(platformEnv.isNativeIOS || platformEnv.isNativeAndroid
+    ? [
+        {
+          name: ERootRoutes.ConfirmSheet,
+          component: withOverlayPageHost(ConfirmSheetNavigator),
+          options: (): IStackNavigationOptions =>
+            platformEnv.isNativeAndroid
+              ? {
+                  // Over the page it opens on; the route draws its own sheet and moves it itself.
+                  headerShown: false,
+                  presentation: 'transparentModal',
+                  animation: 'none',
+                  gestureEnabled: false,
+                  contentStyle: { backgroundColor: 'transparent' },
+                }
+              : {
+                  // A form sheet that fits its content: iOS 26 floats it, inset from the screen's edges; the page sets
+                  // the height.
+                  headerShown: false,
+                  // The root stack opens its routes without animation: the sheet rises and leaves as the system's, its
+                  // dimming with it, and grows to its content within that rise.
+                  animation: 'slide_from_bottom',
+                  presentation: 'formSheet',
+                  sheetAllowedDetents: 'fitToContents',
+                  sheetGrabberVisible: true,
+                  sheetExpandsWhenScrolledToEdge: false,
+                },
+        },
+      ]
+    : []),
   ...(platformEnv.isNativeIOS
     ? [
         {

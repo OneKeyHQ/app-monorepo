@@ -32,6 +32,9 @@ jest.mock('@onekeyhq/components', () => {
   const Passthrough = ({ children }: { children?: ReactNode }) =>
     children ?? null;
   return {
+    Badge: ({ children }: { children?: ReactNode }) => (
+      <span data-testid="badge">{children}</span>
+    ),
     Icon: ({ name }: { name: string }) => <span data-testid={`icon-${name}`} />,
     IconButton: () => null,
     SizableText: () => null,
@@ -53,6 +56,8 @@ jest.mock('@onekeyhq/shared/src/utils/accountUtils', () => ({
   __esModule: true,
   default: {
     shortenAddress: ({ address }: { address?: string }) => address ?? '',
+    isExternalAccount: ({ accountId }: { accountId?: string }) =>
+      Boolean(accountId?.startsWith('external--')),
   },
 }));
 
@@ -142,6 +147,7 @@ jest.mock(
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useAccountSelectorDeFiMapAtom: () => [{}],
   useAccountSelectorValuesMapAtom: () => [{}],
+  useExternalWalletDisconnectedAccountIdsAtom: () => [{}],
   useIndexedAccountAddressCreationStateAtom: () => [undefined],
   useSettingsPersistAtom: () => [{ currencyInfo: { id: 'usd' } }],
 }));
