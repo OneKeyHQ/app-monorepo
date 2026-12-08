@@ -225,6 +225,28 @@ export function appendProjectionGeometry(
       top <= projection.layout.mainChartBottom
     );
   };
+  // Whether any part of the segment is left once it is clipped to the pane.
+  const isSegmentInPane = (from: IScreenPoint, to: IScreenPoint) => {
+    'worklet';
+    const steps = [from.x - to.x, to.x - from.x, from.y - to.y, to.y - from.y];
+    const rooms = [
+      from.x,
+      projection.layout.priceAxisX - from.x,
+      from.y,
+      projection.layout.mainChartBottom - from.y,
+    ];
+    let enter = 0;
+    let leave = 1;
+    for (let index = 0; index < 4; index += 1) {
+      const step = steps[index];
+      const room = rooms[index];
+      if (step === 0) {
+        if (room < 0) return false;
+      } else if (step < 0) enter = Math.max(enter, room / step);
+      else leave = Math.min(leave, room / step);
+    }
+    return enter <= leave;
+  };
   const rect = (
     left: number,
     right: number,
@@ -338,7 +360,8 @@ export function appendProjectionGeometry(
   }
   if (drawing.tool === 'forecast') {
     line(a, b, false, drawing.color);
-    paths.push({ points: drawingArrowHead(a, b, 12) });
+    const arrow = drawingArrowHead(a, b, 12);
+    paths.push({ points: arrow });
     const measurement = getDrawingMeasurement(drawing, projection);
     if (drawing.showLabels !== false)
       labels.push({
@@ -352,12 +375,12 @@ export function appendProjectionGeometry(
         verticalAlign: 'bottom',
         padding: 6,
         radius: 4,
-        keepInPane: isInPane(
-          Math.min(a.x, b.x),
-          Math.max(a.x, b.x),
-          Math.min(a.y, b.y),
-          Math.max(a.y, b.y),
-        ),
+        // Not the box of its ends: it still overlaps the pane when the line
+        // and the arrow both pass outside a corner of it.
+        keepInPane:
+          isSegmentInPane(a, b) ||
+          isSegmentInPane(arrow[0], b) ||
+          isSegmentInPane(b, arrow[2]),
       });
     return true;
   }

@@ -1,14 +1,15 @@
 /** @jest-environment jsdom */
 
-import type { ReactNode } from 'react';
+import type { PointerEvent, ReactNode } from 'react';
 
-import { cleanup, fireEvent, render } from '@testing-library/react';
+import { cleanup, fireEvent, render, renderHook } from '@testing-library/react';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 
 import { getTradingViewNativeChartLayout } from '../utils/chartLayout';
 import { createTradingViewNativeChartRuntimeState } from '../utils/chartRuntime';
 import { drawChartDrawings } from '../web/drawings/geometry';
+import { useReferenceLineInteraction } from '../web/useReferenceLineInteraction';
 
 import { DrawingStyleOptions } from './DrawingStyleOptions';
 import { getDefaultDrawingLevels } from './fibonacci';
@@ -31,6 +32,7 @@ import type {
   IDrawingStyle,
   IDrawingTool,
 } from './model';
+import type { ITradingViewNativeReferenceLineAction } from '../types';
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
@@ -518,6 +520,21 @@ describe('DrawingStyleOptions controls', () => {
   );
 });
 
+// A limit order that the chart shows with a cancel button.
+const cancelableOrder = {
+  id: 'order-1',
+  type: 'referenceLine' as const,
+  props: {
+    anchor: { type: 'price' as const, price: 100 },
+    color: '#30A46C',
+    interactive: true,
+    cancelable: true,
+    draggable: true,
+    style: 'dotted' as const,
+    title: 'Limit',
+  },
+};
+
 describe('labels kept in the pane', () => {
   // The chart scrolled on past the drawing, which is now left of the pane,
   // and its label goes with it.
@@ -562,6 +579,129 @@ describe('labels kept in the pane', () => {
       }
     },
   );
+
+  // A rising forecast scrolled past the pane's lower right corner: the box of
+  // its ends still overlaps the pane, but its line and arrow pass outside.
+  const outOfViewForecast = () => {
+    const { priceAxisX, mainChartBottom } = projection.layout;
+    const drawing = {
+      ...createDrawing('forecast'),
+      points: [
+        { x: priceAxisX - 30, y: mainChartBottom + 100 },
+        { x: priceAxisX + 100, y: mainChartBottom - 30 },
+      ].map((point) => screenToDrawingPoint(point, projection)),
+    };
+    const geometry = getDrawingGeometry(drawing, projection);
+    const [label] = geometry.labels;
+    // Where the label would sit if it were kept in the pane.
+    const kept = getDrawingLabelLayout(
+      { ...label, keepInPane: true },
+      projection,
+    );
+    return { drawing, geometry, label, kept };
+  };
+
+  it('lets the Forecast label go once its line and arrow are out of view', () => {
+    const { priceAxisX, mainChartBottom } = projection.layout;
+    const {
+      drawing,
+      geometry: {
+        handles: [start, end],
+        paths: [line, arrow],
+      },
+      label,
+      kept,
+    } = outOfViewForecast();
+
+    expect(Math.min(start.x, end.x)).toBeLessThan(priceAxisX);
+    expect(Math.min(start.y, end.y)).toBeLessThan(mainChartBottom);
+    expect(line.points).toEqual([]);
+    for (const point of arrow.points)
+      expect(point.x).toBeGreaterThan(priceAxisX);
+    expect(getDrawingLabelLayout(label, projection).x).toBeGreaterThanOrEqual(
+      priceAxisX,
+    );
+    expect(
+      hitTestDrawings(
+        [drawing],
+        { x: kept.x + kept.width / 2, y: kept.y + kept.height / 2 },
+        projection,
+        null,
+      ),
+    ).toBeNull();
+  });
+
+  it("leaves an order's cancel button there to the order", () => {
+    const { drawing, kept } = outOfViewForecast();
+    const canvas = document.createElement('canvas');
+    canvas.setPointerCapture = jest.fn();
+    canvas.hasPointerCapture = jest.fn(() => false);
+    const onAction = jest.fn(
+      async (_action: ITradingViewNativeReferenceLineAction) => undefined,
+    );
+    const { result } = renderHook(() =>
+      useReferenceLineInteraction({
+        components: [cancelableOrder],
+        enabled: true,
+        // As the chart asks the drawings (`hasDrawingAt`).
+        hasCoverAt: (point) =>
+          hitTestDrawings([drawing], point, projection, null) !== null,
+        hitRegionsRef: {
+          current: [
+            {
+              id: cancelableOrder.id,
+              action: 'cancel',
+              price: cancelableOrder.props.anchor.price,
+              rect: kept,
+            },
+          ],
+        },
+        projectionRef: { current: projection },
+        redrawRef: { current: jest.fn() },
+        onAction,
+      }),
+    );
+    const eventAt = (type: string) =>
+      ({
+        button: 0,
+        clientX: kept.x + kept.width / 2,
+        clientY: kept.y + kept.height / 2,
+        currentTarget: canvas,
+        isPrimary: true,
+        pointerId: 1,
+        preventDefault: jest.fn(),
+        stopPropagation: jest.fn(),
+        type,
+      }) as unknown as PointerEvent<HTMLCanvasElement>;
+
+    expect(result.current.onPointerDown(eventAt('pointerdown'))).toBe(true);
+    result.current.onPointerUp(eventAt('pointerup'));
+    expect(onAction).toHaveBeenCalledWith({
+      type: 'cancel',
+      id: cancelableOrder.id,
+      originalPrice: cancelableOrder.props.anchor.price,
+    });
+  });
+
+  it('keeps the Forecast label in while its line crosses a corner of the pane', () => {
+    const { priceAxisX, mainChartBottom } = projection.layout;
+    const drawing = {
+      ...createDrawing('forecast'),
+      points: [
+        { x: priceAxisX - 60, y: mainChartBottom + 20 },
+        { x: priceAxisX + 20, y: mainChartBottom - 60 },
+      ].map((point) => screenToDrawingPoint(point, projection)),
+    };
+    const {
+      paths: [line],
+      labels: [label],
+    } = getDrawingGeometry(drawing, projection);
+    const layout = getDrawingLabelLayout(label, projection);
+
+    expect(line.points.length).toBeGreaterThan(0);
+    expect(layout.x + layout.width).toBeLessThanOrEqual(priceAxisX);
+    expect(layout.y + layout.height).toBeLessThanOrEqual(mainChartBottom);
+  });
 });
 
 describe('getDrawingLineStyleUse', () => {
