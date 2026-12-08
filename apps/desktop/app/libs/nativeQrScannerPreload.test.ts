@@ -88,3 +88,50 @@ test('freezing keeps the current pixels and releases incoming shared textures wi
     else Reflect.deleteProperty(process, 'isMainFrame');
   }
 });
+
+test('supports sandboxed preload compartments without a global process and fails closed when frame identity is unavailable', () => {
+  const processDescriptor = Object.getOwnPropertyDescriptor(
+    globalThis,
+    'process',
+  );
+  const topDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'top');
+
+  Object.defineProperty(globalThis, 'process', {
+    configurable: true,
+    value: undefined,
+    writable: true,
+  });
+
+  try {
+    expect(
+      createNativeQrScannerBridge({ platform: 'darwin', isMainFrame: true }),
+    ).toBeDefined();
+    expect(
+      createNativeQrScannerBridge({ platform: 'darwin', isMainFrame: false }),
+    ).toBeUndefined();
+    expect(
+      createNativeQrScannerBridge({ platform: 'linux', isMainFrame: true }),
+    ).toBeUndefined();
+
+    Object.defineProperty(globalThis, 'top', {
+      configurable: true,
+      value: undefined,
+    });
+    expect(createNativeQrScannerBridge({ platform: 'darwin' })).toBeUndefined();
+
+    Object.defineProperty(globalThis, 'top', {
+      configurable: true,
+      value: {},
+    });
+    expect(createNativeQrScannerBridge({ platform: 'darwin' })).toBeUndefined();
+  } finally {
+    if (processDescriptor) {
+      Object.defineProperty(globalThis, 'process', processDescriptor);
+    }
+    if (topDescriptor) {
+      Object.defineProperty(globalThis, 'top', topDescriptor);
+    } else {
+      Reflect.deleteProperty(globalThis, 'top');
+    }
+  }
+});

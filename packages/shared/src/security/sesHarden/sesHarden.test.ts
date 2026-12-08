@@ -972,3 +972,60 @@ test('runs real SES lockdown in an isolated child process for L2', () => {
     functionThisIsGlobal: false,
   });
 });
+
+test('aligns SES intrinsic roots when already locked down and tolerates scuttled global getters', () => {
+  const globalRecord = globalThis as unknown as Record<string, unknown>;
+  const hardenDescriptor = Object.getOwnPropertyDescriptor(
+    globalThis,
+    'harden',
+  );
+  const temporalDescriptor = Object.getOwnPropertyDescriptor(
+    globalThis,
+    'Temporal',
+  );
+  const hardened = new Set<unknown>();
+  const mockHarden = jest.fn((value: unknown) => {
+    hardened.add(value);
+    return value;
+  });
+  const isFrozenSpy = jest
+    .spyOn(Object, 'isFrozen')
+    .mockImplementation((target) => target === Object.prototype);
+
+  Object.defineProperty(globalThis, 'harden', {
+    configurable: true,
+    value: mockHarden,
+    writable: true,
+  });
+  Object.defineProperty(globalThis, 'Temporal', {
+    configurable: true,
+    get() {
+      throw new TypeError('scuttled global');
+    },
+  });
+
+  try {
+    const state = maybeLockdownOneKeyRuntime({
+      runtime: 'web',
+      level: 'L2',
+      lockdown: jest.fn(),
+    });
+
+    expect(state.reason).toBe('already-locked-down');
+    expect(state.lockdownApplied).toBe(true);
+    expect(hardened.has(TextEncoder)).toBe(true);
+    expect(hardened.has(AggregateError)).toBe(true);
+  } finally {
+    isFrozenSpy.mockRestore();
+    if (hardenDescriptor) {
+      Object.defineProperty(globalThis, 'harden', hardenDescriptor);
+    } else {
+      delete globalRecord.harden;
+    }
+    if (temporalDescriptor) {
+      Object.defineProperty(globalThis, 'Temporal', temporalDescriptor);
+    } else {
+      delete globalRecord.Temporal;
+    }
+  }
+});
