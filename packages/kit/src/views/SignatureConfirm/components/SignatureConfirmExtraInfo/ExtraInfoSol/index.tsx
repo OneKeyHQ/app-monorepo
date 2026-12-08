@@ -9,7 +9,14 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import { SignatureConfirmItem } from '../../SignatureConfirmItem';
 
-function TxExtraInfoSol({ style }: { style?: IStackProps }) {
+function TxExtraInfoSol({
+  style,
+  isRowLayout,
+}: {
+  style?: IStackProps;
+  // The new page says the rent in a row of its own, under the network fee.
+  isRowLayout?: boolean;
+}) {
   const intl = useIntl();
   const [{ decodedTxs }] = useDecodedTxsAtom();
 
@@ -17,7 +24,13 @@ function TxExtraInfoSol({ style }: { style?: IStackProps }) {
 
   const extraInfo = decodedTx?.extraInfo as IDecodedTxExtraSol;
 
-  if (!decodedTx || !extraInfo || !extraInfo.createTokenAccountFee) return null;
+  if (
+    isRowLayout ||
+    !decodedTx ||
+    !extraInfo ||
+    !extraInfo.createTokenAccountFee
+  )
+    return null;
 
   return (
     <SignatureConfirmItem {...(style as IYStackProps)}>

@@ -52,6 +52,7 @@ import {
 import { type IOnChainHistoryTx } from '@onekeyhq/shared/types/history';
 import { EReasonForNeedPassword } from '@onekeyhq/shared/types/setting';
 import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
+import type { ITronAccountResourcesRaw } from '@onekeyhq/shared/types/tron';
 import {
   EDecodedTxActionType,
   EDecodedTxStatus,
@@ -98,6 +99,9 @@ import type {
 } from '../../types';
 import type { Types } from 'tronweb';
 
+// How long the confirm page waits to learn whether a TRX recipient still needs activating.
+const TRON_RECIPIENT_LOOKUP_TIMEOUT_MS = 3000;
+
 const INFINITE_AMOUNT_HEX =
   '0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff';
 
@@ -120,6 +124,27 @@ function getSignedTronTxContract(signedTx: ISignedTxPro): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+// A permission update that lets a key other than the account's own sign for it: the account is someone else's from then
+// on. Drainers ask for it; the wallet's own multisig setup isn't made from a site.
+export function isAccountHandover(
+  contract: Types.Transaction['raw_data']['contract'][number],
+) {
+  if (contract.type !== 'AccountPermissionUpdateContract') {
+    return false;
+  }
+  const {
+    owner_address: ownerAddress,
+    owner,
+    actives,
+  } = contract.parameter.value as Types.AccountPermissionUpdateContract;
+  const own = String(ownerAddress ?? '').toLowerCase();
+  return [owner, ...(actives ?? [])].some((permission) =>
+    (permission?.keys ?? []).some(
+      (key) => String(key.address ?? '').toLowerCase() !== own,
+    ),
+  );
 }
 
 export default class Vault extends VaultBase {
@@ -759,6 +784,20 @@ export default class Vault extends VaultBase {
       });
     }
 
+    // A plain TRX transfer to an address the chain has never seen activates it, and its network fee is what that costs.
+    // Not with a memo, which TRON charges for on top. Only the new confirm page asks: it is a network round trip.
+    const isRecipientInactive =
+      Boolean(params.withRecipientActivation) &&
+      !swapInfo &&
+      Boolean(toAddress) &&
+      encodedTx.raw_data.contract.length === 1 &&
+      encodedTx.raw_data.contract[0].type === 'TransferContract' &&
+      !encodedTx.raw_data.data &&
+      (await this._isTronAddressUnseen(toAddress));
+    const extraInfo: IDecodedTxExtraTron | null = isRecipientInactive
+      ? { isRecipientInactive }
+      : null;
+
     const owner = await this.getAccountAddress();
     return {
       txid: encodedTx.txID,
@@ -771,9 +810,47 @@ export default class Vault extends VaultBase {
       networkId: this.networkId,
       accountId: this.accountId,
 
-      extraInfo: null,
+      extraInfo,
       encodedTx,
+      handsOverAccount: encodedTx.raw_data.contract.some(isAccountHandover),
     };
+  }
+
+  // Every account the chain knows comes back with at least its free bandwidth; one it has never seen comes back empty.
+  // A lookup that fails says nothing either way.
+  async _isTronAddressUnseen(address: string): Promise<boolean> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      // The confirm page waits on this, so a slow answer counts as no answer: the note is left out.
+      const response = await Promise.race([
+        this.backgroundApi.serviceAccountProfile.sendProxyRequest<ITronAccountResourcesRaw>(
+          {
+            networkId: this.networkId,
+            body: [
+              {
+                route: 'tronweb',
+                params: {
+                  method: 'trx.getAccountResources',
+                  params: [address],
+                },
+              },
+            ],
+          },
+        ),
+        new Promise<undefined>((resolve) => {
+          timer = setTimeout(
+            () => resolve(undefined),
+            TRON_RECIPIENT_LOOKUP_TIMEOUT_MS,
+          );
+        }),
+      ]);
+      const resources = response?.[0];
+      return Boolean(resources) && isEmpty(resources);
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async _buildTxTransferNativeTokenAction({
