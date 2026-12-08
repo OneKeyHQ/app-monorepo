@@ -12,6 +12,7 @@ import {
   validateBtcAddress,
 } from '@onekeyhq/core/src/chains/btc/sdkBtc';
 import { buildOwnedAddressesForBatchDisplay } from '@onekeyhq/core/src/chains/btc/sdkBtc/batchPsbt';
+import { buildBtcAccountBoundPath } from '@onekeyhq/core/src/chains/btc/sdkBtc/fresh-address';
 import {
   decodedPsbt as decodedPsbtFN,
   formatPsbtHex,
@@ -2284,15 +2285,22 @@ export default class VaultBtc extends VaultBase {
       return fallback;
     }
 
-    const changeAddressPath = checkIfValidPath(firstChangeAddress.path);
-    const pathSegments = changeAddressPath.split('/');
-    if (pathSegments.length < 6) {
+    // The cached path is not trusted as it is: a row written before the cache
+    // writer bound paths to the account can still carry the provider's account
+    // prefix, and this path goes to the hardware device as the change
+    // destination. Rebuild it from the signing account's own path.
+    const boundChangePath = buildBtcAccountBoundPath({
+      accountPath: dbAccount.path,
+      providerPath: firstChangeAddress.path,
+    });
+    if (!boundChangePath || boundChangePath.branch !== '1') {
       throw new OneKeyInternalError(
         'Change address path invalid, please contact support.',
       );
     }
+    const changeAddressPath = checkIfValidPath(boundChangePath.path);
 
-    const relativePath = `${pathSegments[4]}/${pathSegments[5]}`;
+    const relativePath = `${boundChangePath.branch}/${boundChangePath.index}`;
     const deriveXpub = dbAccount.xpub;
     if (!deriveXpub) {
       return fallback;
@@ -2325,7 +2333,8 @@ export default class VaultBtc extends VaultBase {
 
     const shouldUpdateCache =
       !firstChangeAddress.isDerivedByApp ||
-      firstChangeAddress.address !== derivedAddress;
+      firstChangeAddress.address !== derivedAddress ||
+      firstChangeAddress.path !== changeAddressPath;
 
     if (shouldUpdateCache && freshAddresses) {
       const restChangeAddresses = freshAddresses.change.unused.slice(1);
@@ -2341,6 +2350,7 @@ export default class VaultBtc extends VaultBase {
                 {
                   ...firstChangeAddress,
                   address: derivedAddress,
+                  path: changeAddressPath,
                   isDerivedByApp: true,
                 },
                 ...restChangeAddresses,
