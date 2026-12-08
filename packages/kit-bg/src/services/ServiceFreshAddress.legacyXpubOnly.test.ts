@@ -1,3 +1,8 @@
+import {
+  BtcFreshAddressSyncError,
+  EBtcFreshAddressSyncFailure,
+  transformAddress,
+} from '@onekeyhq/core/src/chains/btc/sdkBtc/fresh-address';
 import { EAddressEncodings } from '@onekeyhq/core/src/types';
 
 import ServiceFreshAddress from './ServiceFreshAddress';
@@ -98,7 +103,8 @@ jest.mock('../vaults/factory', () => ({
 }));
 
 const NETWORK_ID = 'btc--0';
-const NESTED_SEGWIT_ACCOUNT_ID = "hw-wallet-1--m/49'/0'/0'";
+const NESTED_SEGWIT_ACCOUNT_PATH = "m/49'/0'/0'";
+const NESTED_SEGWIT_ACCOUNT_ID = `hw-wallet-1--${NESTED_SEGWIT_ACCOUNT_PATH}`;
 const TAPROOT_ACCOUNT_ID = "hw-wallet-1--m/86'/0'/0'";
 const NESTED_SEGWIT_XPUB = 'ypub-nested-segwit';
 const TAPROOT_XPUB = 'xpub-taproot';
@@ -120,6 +126,7 @@ function buildNestedSegwitAccount({
   return {
     id: NESTED_SEGWIT_ACCOUNT_ID,
     indexedAccountId: 'indexed-account-1',
+    path: NESTED_SEGWIT_ACCOUNT_PATH,
     address: 'nested-segwit-address',
     xpub: NESTED_SEGWIT_XPUB,
     xpubSegwit,
@@ -346,7 +353,7 @@ describe('ServiceFreshAddress legacy accounts that store only xpub', () => {
       networkId: NETWORK_ID,
       accountId: TAPROOT_ACCOUNT_ID,
       deriveType: 'BIP86',
-      errorMessage: 'Account xpub not found',
+      failureCode: EBtcFreshAddressSyncFailure.AccountXpubNotFound,
     });
     expect(
       backgroundApi.simpleDb.btcFreshAddress.updateBTCFreshAddresses,
@@ -354,4 +361,76 @@ describe('ServiceFreshAddress legacy accounts that store only xpub', () => {
       expect.objectContaining({ xpubSegwit: NESTED_SEGWIT_XPUB }),
     );
   });
+
+  it('binds the cached paths to the local account path', async () => {
+    const backgroundApi = buildBackgroundApi({
+      accounts: [buildNestedSegwitAccount({ xpubSegwit: '' })],
+    });
+    const service = new ServiceFreshAddress({ backgroundApi });
+
+    await service.syncBTCFreshAddress({
+      networkId: NETWORK_ID,
+      accountId: NESTED_SEGWIT_ACCOUNT_ID,
+      deriveType: 'default',
+    });
+
+    expect(transformAddress).toHaveBeenCalledWith(
+      expect.objectContaining({
+        xpub: NESTED_SEGWIT_XPUB,
+        accountPath: NESTED_SEGWIT_ACCOUNT_PATH,
+      }),
+    );
+  });
+
+  it.each([
+    [
+      'a known sync failure',
+      new BtcFreshAddressSyncError(
+        EBtcFreshAddressSyncFailure.DerivedAddressMismatch,
+        'transformAddress: derived address not match',
+      ),
+      EBtcFreshAddressSyncFailure.DerivedAddressMismatch,
+    ],
+    [
+      'an error whose message carries the xpub',
+      new Error(`request failed for ${NESTED_SEGWIT_XPUB}`),
+      EBtcFreshAddressSyncFailure.Unknown,
+    ],
+  ])(
+    'logs only the failure code for %s',
+    async (_label, error, failureCode) => {
+      const backgroundApi = buildBackgroundApi({
+        accounts: [buildNestedSegwitAccount({ xpubSegwit: '' })],
+      });
+      backgroundApi.serviceAccount.getNetworkAccountsInSameIndexedAccountIdWithDeriveTypes.mockResolvedValue(
+        {
+          network: { id: NETWORK_ID },
+          networkAccounts: [
+            {
+              account: { id: NESTED_SEGWIT_ACCOUNT_ID },
+              deriveType: 'default',
+            },
+          ],
+        },
+      );
+      jest.mocked(transformAddress).mockRejectedValueOnce(error);
+      const service = new ServiceFreshAddress({ backgroundApi });
+
+      await service.syncBTCFreshAddressByIndexedAccountId({
+        indexedAccountId: 'indexed-account-1',
+        networkId: NETWORK_ID,
+      });
+
+      expect(mockBtcFreshAddressSyncFailed).toHaveBeenCalledTimes(1);
+      expect(mockBtcFreshAddressSyncFailed).toHaveBeenCalledWith({
+        networkId: NETWORK_ID,
+        accountId: NESTED_SEGWIT_ACCOUNT_ID,
+        deriveType: 'default',
+        failureCode,
+      });
+      expect(
+        JSON.stringify(mockBtcFreshAddressSyncFailed.mock.calls),
+      ).not.toContain(NESTED_SEGWIT_XPUB);
+    },
+  );
 });

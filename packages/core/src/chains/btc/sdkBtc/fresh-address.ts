@@ -2,7 +2,7 @@ import { getAddressFromXpub } from '.';
 
 import type { ILocalHistory } from '@onekeyhq/kit-bg/src/dbs/simple/entity/SimpleDbEntityLocalHistory';
 import appCrypto from '@onekeyhq/shared/src/appCrypto';
-import { OneKeyInternalError } from '@onekeyhq/shared/src/errors';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import bufferUtils from '@onekeyhq/shared/src/utils/bufferUtils';
 
 import type { EAddressEncodings } from '../../../types';
@@ -17,23 +17,90 @@ import type {
 const EMPTY_LOCAL_USED_ADDRESSES_HASH =
   'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'; // sha256('')
 
+// The only sync failure detail allowed into logs. Messages stay static too:
+// never put the xpub or an address in one, error text ends up in exported
+// diagnostics.
+export enum EBtcFreshAddressSyncFailure {
+  AccountXpubNotFound = 'accountXpubNotFound',
+  AccountAddressInvalid = 'accountAddressInvalid',
+  AccountPathInvalid = 'accountPathInvalid',
+  DerivationPathInvalid = 'derivationPathInvalid',
+  DerivedAddressMismatch = 'derivedAddressMismatch',
+  Unknown = 'unknown',
+}
+
+export class BtcFreshAddressSyncError extends OneKeyLocalError {
+  constructor(
+    readonly failure: EBtcFreshAddressSyncFailure,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+const UNHARDENED_INDEX_REGEX = /^(0|[1-9]\d*)$/;
+const HARDENED_INDEX_OFFSET = 2 ** 31;
+
+// The provider's path is untrusted. Only its branch and index are read, and
+// they are re-rooted on the local account path: the cached path is later sent
+// to hardware devices as the change destination, so it must never point at
+// another account.
+function buildAccountBoundPath({
+  accountPath,
+  providerPath,
+}: {
+  accountPath: string;
+  providerPath: string;
+}): string {
+  const segments =
+    typeof providerPath === 'string' ? providerPath.split('/') : [];
+  const branch = segments[4];
+  const index = segments[5];
+  if (
+    segments.length !== 6 ||
+    (branch !== '0' && branch !== '1') ||
+    !UNHARDENED_INDEX_REGEX.test(index) ||
+    Number(index) >= HARDENED_INDEX_OFFSET
+  ) {
+    throw new BtcFreshAddressSyncError(
+      EBtcFreshAddressSyncFailure.DerivationPathInvalid,
+      'transformAddress: invalid derivation path',
+    );
+  }
+  return `${accountPath}/${branch}/${index}`;
+}
+
 export async function transformAddress({
   network,
   xpub,
+  accountPath,
   addressEncoding,
   derivedInfos,
   localUsedAddressesMap,
 }: {
   network: IBtcForkNetwork;
   xpub: string;
+  // Account-level path of the local account, e.g. m/49'/0'/0'
+  accountPath: string;
   addressEncoding: EAddressEncodings;
   derivedInfos: IBtcBlockbookDerivedInfo[];
   localUsedAddressesMap: Record<string, string[]>;
 }): Promise<IBtcFreshAddressStructure | undefined> {
   if (!derivedInfos || !Array.isArray(derivedInfos)) return undefined;
+  const accountPathSegments = accountPath ? accountPath.split('/') : [];
+  if (accountPathSegments.length !== 4 || accountPathSegments[0] !== 'm') {
+    throw new BtcFreshAddressSyncError(
+      EBtcFreshAddressSyncFailure.AccountPathInvalid,
+      'transformAddress: invalid account path',
+    );
+  }
   const addresses = derivedInfos
     .filter((i) => i.type === 'XPUBAddress')
-    .map((i) => {
+    .map((info) => {
+      const i = {
+        ...info,
+        path: buildAccountBoundPath({ accountPath, providerPath: info.path }),
+      };
       if (localUsedAddressesMap && localUsedAddressesMap[i.name]) {
         return {
           ...i,
@@ -84,8 +151,9 @@ export async function transformAddress({
     });
 
     if (derivedAddress.addresses[relativePath] !== firstAddress.name) {
-      throw new OneKeyInternalError(
-        `transformAddress: derived address not match, xpub: ${xpub}, path: ${firstAddress.path}, address: ${firstAddress.name}, generatedAddress: ${derivedAddress.addresses[relativePath]}, addressEncoding: ${addressEncoding}`,
+      throw new BtcFreshAddressSyncError(
+        EBtcFreshAddressSyncFailure.DerivedAddressMismatch,
+        'transformAddress: derived address not match',
       );
     }
 
