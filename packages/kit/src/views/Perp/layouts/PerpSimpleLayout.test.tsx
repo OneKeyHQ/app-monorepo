@@ -1,13 +1,13 @@
 /** @jest-environment jsdom */
 
-import type { ComponentProps, PropsWithChildren } from 'react';
+import { Children } from 'react';
+import type { ComponentProps, PropsWithChildren, ReactNode } from 'react';
 
 import { act, fireEvent, render, within } from '@testing-library/react';
 
+import type { NativePerpsMarketList } from '@onekeyhq/kit/src/components/NativePerpsMarketList';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-
-import type { SimpleMarketList } from '../components/Simple/SimpleMarketList';
 
 const pushModal = jest.fn();
 const navigation = { pushModal, isFocused: () => true };
@@ -25,6 +25,12 @@ const usePromiseResult = jest.fn().mockReturnValue({ run: refresh });
 let online = false;
 let listedMarkets: string[] = [];
 let cachedMarkets: string[] = [];
+let quoteContexts: {
+  markPx: string;
+  prevDayPx: string;
+  dayNtlVlm: string;
+}[][] = [];
+
 const position = { position: { coin: 'ETH', leverage: { value: 7 } } };
 const order = {
   oid: 1,
@@ -106,7 +112,12 @@ const mocks = {
     Spinner: Empty,
     XStack: Box,
     YStack: Box,
-    useTheme: () => ({ bgAccent: { val: 'green' } }),
+    useTheme: () => ({
+      bgAccent: { val: 'green' },
+      bgSubdued: { val: '#fafafa' },
+      bgApp: { val: '#fff' },
+    }),
+    useScrollContentTabBarOffset: () => 0,
   },
   '@onekeyhq/kit/src/hooks/useAppNavigation': {
     __esModule: true,
@@ -163,7 +174,7 @@ const mocks = {
     ],
   },
   '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms': {
-    useGetPerpsCtxByAssetId: () => () => null,
+    useSimpleMarketAssetCtxs: () => quoteContexts,
     usePerpsActiveOpenOrdersAtom: () => [
       { accountAddress: 'account-a', openOrders: ordinaryOrders },
     ],
@@ -175,12 +186,14 @@ const mocks = {
     ],
   },
   '@onekeyhq/kit-bg/src/states/jotai/atoms': {
+    usePerpTokenFavoritesPersistAtom: () => [{ favorites: [] }],
     useSettingsValuePersistAtom: () => [{ hideValue }],
     usePerpsActiveAccountAtom: () => [accountA],
     usePerpsAccountLoadingInfoAtom: () => [{ selectAccountLoading: false }],
     usePerpsComputedAccountValueAtom: () => [initialAccountValue],
     usePerpsAccountDisplaySnapshotAtom: () => [{ entries: {} }],
     getPerpsAccountDisplaySnapshotEntry: () => undefined,
+    EJotaiContextStoreNames: { marketWatchListV2: 'marketWatchListV2' },
     usePerpTokenSelectorTabsAtom: () => [[]],
   },
   '@onekeyhq/kit/src/states/jotai/contexts/accountSelector/atoms': {
@@ -221,30 +234,54 @@ const mocks = {
   '../components/Simple/SimpleMarketCategories': {
     SimpleMarketCategories: Empty,
   },
-  '../components/Simple/SimpleMarketList': {
-    SimpleMarketList: ({
-      overview,
-      categories,
-      selectedCategoryId,
-      emptyState,
-      renderMarket,
+  'react-native': {
+    ...jest.requireActual<typeof import('react-native')>('react-native'),
+    View: Box,
+  },
+  'react-native-pager-view': {
+    CollapsiblePagerView: ({
+      header,
+      children,
+      initialPage,
+    }: PropsWithChildren<{ header: ReactNode; initialPage: number }>) => (
+      <>
+        {header}
+        {Children.toArray(children)[initialPage]}
+      </>
+    ),
+  },
+  'react-native-reanimated': {
+    __esModule: true,
+    default: { createAnimatedComponent: (component: unknown) => component },
+    useSharedValue: (value: number) => ({ value }),
+    useEvent: () => undefined,
+  },
+  '@onekeyhq/kit/src/hooks/useThemeVariant': { useThemeVariant: () => 'light' },
+  '@onekeyhq/kit/src/components/NativePerpsMarketList': {
+    NativePerpsMarketList: ({
+      tokens,
+      listEmpty,
+      onOpen,
       onRefresh,
-    }: ComponentProps<typeof SimpleMarketList>) => {
-      const markets = categories.find(
-        ({ id }) => id === selectedCategoryId,
-      )?.markets;
-      return (
-        <>
-          {overview}
-          <Box testID="pull" onPress={onRefresh} />
-          {markets?.length
-            ? markets.map((market) => (
-                <div key={market.name}>{renderMarket(market, true)}</div>
-              ))
-            : emptyState}
-        </>
-      );
-    },
+    }: ComponentProps<typeof NativePerpsMarketList>) => (
+      <>
+        <Box testID="pull" onPress={onRefresh} />
+        {tokens.length
+          ? tokens.map((token) => (
+              <Box
+                key={token.name}
+                testID={token.testID}
+                onPress={() => onOpen(token.name)}
+              >
+                <span>{token.displayName}</span>
+                <span>{token.markPrice ?? '--'}</span>
+                <span>{token.volume24h ?? '--'}</span>
+                <span>{token.change24hPercent ?? '--'}</span>
+              </Box>
+            ))
+          : listEmpty}
+      </>
+    ),
   },
   '../components/Simple/SimpleNetworkAlert': { SimpleNetworkAlert: Empty },
   '../components/Simple/SimplePositionCard': {
@@ -347,12 +384,24 @@ it('recovers an uncached market list on reconnect and reloads it on pull', async
     const ethRow = within(await view.findByTestId('perps-simple-market-ETH'));
     expect(ethRow.getByText('ETH')).toBeTruthy();
     expect(ethRow.getAllByText('--')).toHaveLength(3);
+    quoteContexts = [[{ markPx: '120', prevDayPx: '100', dayNtlVlm: '500' }]];
+    view.rerender(<PerpSimpleLayout />);
+    expect(ethRow.getByText('120')).toBeTruthy();
+    expect(ethRow.getByText('20')).toBeTruthy();
+    fireEvent.click(ethRow.getByText('ETH'));
+    expect(pushModal).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        params: expect.objectContaining({ coin: 'ETH' }),
+      }),
+    );
     listedMarkets = ['SOL'];
     await act(async () => {
       fireEvent.click(view.getByTestId('pull'));
     });
     expect(await view.findByText('SOL')).toBeTruthy();
   } finally {
+    quoteContexts = [];
     usePromiseResult.mockReset().mockReturnValue({ run: refresh });
   }
 });
