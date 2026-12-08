@@ -51,7 +51,10 @@ export function unwrapCloudSyncRecordId<TRecord>(
   }
   const typed = record as TRecord & { id?: unknown };
   if (typeof typed.id === 'string' && isTestCloudSyncItemStorageId(typed.id)) {
-    typed.id = fromScopedCloudSyncItemId(typed.id, env);
+    return {
+      ...typed,
+      id: fromScopedCloudSyncItemId(typed.id, env),
+    };
   }
   return record;
 }

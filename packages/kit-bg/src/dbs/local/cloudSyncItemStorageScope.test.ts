@@ -194,14 +194,55 @@ describe('CloudSyncItem prod/test storage scope isolation', () => {
       ).toSorted(),
     ).toEqual([sharedHashId, testOnlyId].toSorted());
 
-    // Remove test records by id: must leave prod records untouched.
+    // Remove test records via recordPairs (one item) and ids (the other):
+    // must delete scoped test rows while leaving prod records untouched.
     await db.withTransaction(
       EIndexedDBBucketNames.account,
       async (tx) => {
+        expect(
+          (
+            await db.txGetRecordsCount({
+              tx,
+              name: ELocalDBStoreNames.CloudSyncItem,
+              id: sharedHashId,
+            })
+          ).count,
+        ).toBe(1);
+        expect(
+          (
+            await db.txGetRecordsCount({
+              tx,
+              name: ELocalDBStoreNames.CloudSyncItem,
+              id: prodOnlyId,
+            })
+          ).count,
+        ).toBe(0);
+        expect(
+          (
+            await db.txGetRecordsCount({
+              tx,
+              name: ELocalDBStoreNames.CloudSyncItem,
+              id: testOnlyId,
+            })
+          ).count,
+        ).toBe(1);
+        const { recordPairs } = await db.txGetAllRecords({
+          tx,
+          name: ELocalDBStoreNames.CloudSyncItem,
+        });
+        const sharedPair = recordPairs.find(
+          (pair) => pair?.[0]?.id === sharedHashId,
+        );
+        expect(sharedPair).toBeDefined();
         await db.txRemoveRecords({
           tx,
           name: ELocalDBStoreNames.CloudSyncItem,
-          ids: [sharedHashId, testOnlyId],
+          recordPairs: sharedPair ? [sharedPair] : [],
+        });
+        await db.txRemoveRecords({
+          tx,
+          name: ELocalDBStoreNames.CloudSyncItem,
+          ids: [testOnlyId],
         });
       },
       { skipCloudCredentialWarmup: true },

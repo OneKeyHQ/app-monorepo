@@ -172,12 +172,19 @@ export abstract class LocalDbBaseContainer implements ILocalDBAgent {
       return typeof id === 'string' && isCloudSyncItemIdInScope(id);
     };
 
-    const filteredRecords = result.records
-      ?.filter((record) => isRecordInScope(record))
-      .map((record) => this.normalizeCloudSyncReadRecord(record));
-    const filteredRecordPairs = result.recordPairs
-      ?.filter((pair) => Array.isArray(pair) && isRecordInScope(pair[0]))
-      .map((pair) => this.normalizeCloudSyncRecordPairDataTime(pair));
+    const inScopeRecords = result.records?.filter((record) =>
+      isRecordInScope(record),
+    );
+    const inScopeRecordPairs = result.recordPairs?.filter(
+      (pair) => Array.isArray(pair) && isRecordInScope(pair[0]),
+    );
+
+    const filteredRecords = inScopeRecords?.map((record) =>
+      this.normalizeCloudSyncReadRecord(record),
+    );
+    const filteredRecordPairs = inScopeRecordPairs?.map((pair) =>
+      this.normalizeCloudSyncRecordPairDataTime(pair),
+    );
 
     return {
       ...result,
@@ -328,6 +335,17 @@ export abstract class LocalDbBaseContainer implements ILocalDBAgent {
     params: ILocalDBTxGetRecordsCountParams<T>,
   ): Promise<ILocalDBGetRecordsCountResult> {
     if (params.name === ELocalDBStoreNames.CloudSyncItem) {
+      const { id } = params;
+      if (id !== undefined) {
+        return this.runWithProtectedAgent(
+          (db) =>
+            db.txGetRecordsCount({
+              ...params,
+              id: toScopedCloudSyncItemId(id),
+            }),
+          params.tx,
+        );
+      }
       const ids = await this.txGetRecordIds({
         tx: params.tx,
         name: params.name,
@@ -687,6 +705,17 @@ export abstract class LocalDbBaseContainer implements ILocalDBAgent {
         ? {
             ...params,
             ids: params.ids?.map((id) => toScopedCloudSyncItemId(id)),
+            recordPairs: params.recordPairs?.map((pair) => {
+              if (!Array.isArray(pair)) {
+                return pair;
+              }
+              const [record, schemaRecord] = pair;
+              const scopedRecord =
+                record && typeof record === 'object'
+                  ? wrapCloudSyncRecordIdForWrite({ ...record })
+                  : record;
+              return [scopedRecord, schemaRecord] as typeof pair;
+            }),
           }
         : params;
     return this.runWithProtectedAgent(
