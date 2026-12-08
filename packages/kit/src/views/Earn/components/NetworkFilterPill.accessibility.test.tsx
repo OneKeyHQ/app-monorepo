@@ -83,12 +83,12 @@ const networks = [
   { id: 'evm--10', name: 'Optimism', logoURI: '' },
 ] as IServerNetwork[];
 
-it('allows desktop keyboard selection, deselection and reset', () => {
-  const wasDesktop = platformEnv.isDesktop;
+it('picks one network or all of them by keyboard wherever the desktop design runs', () => {
+  const wasNative = platformEnv.isNative;
   const wasBrowser = platformEnv.isRuntimeBrowser;
-  platformEnv.isDesktop = true;
+  platformEnv.isNative = false;
   platformEnv.isRuntimeBrowser = true;
-  const onToggle = jest.fn();
+  const onSelect = jest.fn();
   const onReset = jest.fn();
   function Example() {
     const [selected, setSelected] = useState<string[]>([]);
@@ -99,13 +99,11 @@ it('allows desktop keyboard selection, deselection and reset', () => {
         networkAssetCounts={{ 'evm--1': 4, 'evm--10': 2 }}
         isOpen
         onOpenChange={() => undefined}
-        onToggle={(id) => {
-          onToggle(id);
-          setSelected((previous) =>
-            previous.includes(id)
-              ? previous.filter((item) => item !== id)
-              : [...previous, id],
-          );
+        // As NetworkFilterControl answers: the pick replaces the picked one,
+        // and the picked one again goes back to All
+        onSelect={(id) => {
+          onSelect(id);
+          setSelected((previous) => (previous.includes(id) ? [] : [id]));
         }}
         onReset={() => {
           onReset();
@@ -119,34 +117,42 @@ it('allows desktop keyboard selection, deselection and reset', () => {
     const all = screen.getByTestId('earn-network-pill-option-all');
     const ethereum = screen.getByTestId('earn-network-pill-option-evm--1');
     const optimism = screen.getByTestId('earn-network-pill-option-evm--10');
-    expect(all.getAttribute('aria-pressed')).toBe('true');
-    expect(ethereum.getAttribute('role')).toBe('checkbox');
+    expect(all.getAttribute('role')).toBe('radio');
+    expect(all.getAttribute('aria-checked')).toBe('true');
+    expect(ethereum.getAttribute('role')).toBe('radio');
     expect(ethereum.getAttribute('aria-checked')).toBe('false');
     expect(ethereum.tabIndex).toBe(0);
     fireEvent.keyDown(ethereum, { key: ' ' });
-    expect(onToggle).toHaveBeenCalledTimes(1);
+    expect(onSelect).toHaveBeenCalledTimes(1);
     expect(ethereum.getAttribute('aria-checked')).toBe('true');
-    expect(all.getAttribute('aria-pressed')).toBe('false');
+    expect(all.getAttribute('aria-checked')).toBe('false');
+    // Optimism takes Ethereum's place: never two at once
     fireEvent.keyDown(optimism, { key: 'Enter' });
-    expect(onToggle).toHaveBeenCalledTimes(2);
+    expect(onSelect).toHaveBeenLastCalledWith('evm--10');
     expect(optimism.getAttribute('aria-checked')).toBe('true');
-    fireEvent.click(ethereum);
-    expect(onToggle).toHaveBeenCalledTimes(3);
     expect(ethereum.getAttribute('aria-checked')).toBe('false');
+    // The picked one again: back to All
+    fireEvent.click(optimism);
+    expect(onSelect).toHaveBeenCalledTimes(3);
+    expect(optimism.getAttribute('aria-checked')).toBe('false');
+    expect(all.getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(ethereum);
     fireEvent.keyDown(all, { key: ' ' });
     expect(onReset).toHaveBeenCalledTimes(1);
-    expect(all.getAttribute('aria-pressed')).toBe('true');
-    expect(optimism.getAttribute('aria-checked')).toBe('false');
+    expect(all.getAttribute('aria-checked')).toBe('true');
+    expect(ethereum.getAttribute('aria-checked')).toBe('false');
   } finally {
-    platformEnv.isDesktop = wasDesktop;
+    platformEnv.isNative = wasNative;
     platformEnv.isRuntimeBrowser = wasBrowser;
   }
 });
 
-it('keeps the existing non-desktop row behavior', () => {
-  const wasDesktop = platformEnv.isDesktop;
-  platformEnv.isDesktop = false;
-  const onToggle = jest.fn();
+it('keeps the existing row behavior on native', () => {
+  const wasNative = platformEnv.isNative;
+  const wasBrowser = platformEnv.isRuntimeBrowser;
+  platformEnv.isNative = true;
+  platformEnv.isRuntimeBrowser = false;
+  const onSelect = jest.fn();
   try {
     render(
       <NetworkFilterPill
@@ -155,7 +161,7 @@ it('keeps the existing non-desktop row behavior', () => {
         networkAssetCounts={{}}
         isOpen
         onOpenChange={() => undefined}
-        onToggle={onToggle}
+        onSelect={onSelect}
         onReset={() => undefined}
       />,
     );
@@ -163,8 +169,9 @@ it('keeps the existing non-desktop row behavior', () => {
     expect(ethereum.getAttribute('role')).toBeNull();
     expect(ethereum.getAttribute('aria-checked')).toBeNull();
     fireEvent.click(ethereum);
-    expect(onToggle).toHaveBeenCalledWith('evm--1');
+    expect(onSelect).toHaveBeenCalledWith('evm--1');
   } finally {
-    platformEnv.isDesktop = wasDesktop;
+    platformEnv.isNative = wasNative;
+    platformEnv.isRuntimeBrowser = wasBrowser;
   }
 });

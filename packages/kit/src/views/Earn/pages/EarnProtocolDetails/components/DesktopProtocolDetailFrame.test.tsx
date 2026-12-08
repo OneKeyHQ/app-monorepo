@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 
-import type { ReactNode } from 'react';
+import type { ComponentType, ReactNode } from 'react';
 
 import { fireEvent, render, screen } from '@testing-library/react';
 
@@ -27,7 +27,30 @@ jest.mock('@onekeyhq/components', () => {
     XStack: Box,
     YStack: Box,
     SizableText: Box,
-    useTheme: () => ({ text: { val: '#fff' } }),
+    useTheme: () => ({ text: { val: '#fff' }, bgApp: { val: '#0f0f0f' } }),
+    IconButton: ({
+      onPress,
+      'aria-label': label,
+      testID,
+    }: {
+      onPress: () => void;
+      'aria-label'?: string;
+      testID?: string;
+    }) => (
+      <button
+        type="button"
+        aria-label={label}
+        data-testid={testID}
+        onClick={onPress}
+      />
+    ),
+    LinearGradient: ({
+      testID,
+      colors,
+    }: {
+      testID?: string;
+      colors: string[];
+    }) => <div data-testid={testID} data-colors={colors.join(',')} />,
     Button: ({
       children,
       onPress,
@@ -68,12 +91,20 @@ jest.mock('@onekeyhq/kit/src/views/Staking/components/PageFrame', () => ({
     children,
     loading,
     error,
+    LoadingSkeleton,
   }: {
     children: ReactNode;
     loading: boolean;
     error: boolean;
+    LoadingSkeleton?: ComponentType;
   }) => {
-    if (loading) return <div>loading skeleton</div>;
+    if (loading)
+      return (
+        <div data-testid="frame-loading">
+          loading skeleton
+          {LoadingSkeleton ? <LoadingSkeleton /> : null}
+        </div>
+      );
     if (error) return <div>existing error</div>;
     return children;
   },
@@ -83,7 +114,7 @@ jest.mock('@onekeyhq/kit/src/views/Staking/components/StakingSkeleton', () => ({
 }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isDesktop: true },
+  default: { isNative: false },
 }));
 
 describe('desktop protocol detail failure', () => {
@@ -91,13 +122,17 @@ describe('desktop protocol detail failure', () => {
   beforeEach(() => {
     onRefresh.mockReset();
     mockNetworkLogo.mockClear();
-    platformEnv.isDesktop = true;
+    platformEnv.isNative = false;
   });
-  const view = (loading: boolean, error: boolean, isVault = false) => (
+  const view = (
+    loading: boolean,
+    error: boolean,
+    extra?: Partial<Parameters<typeof DesktopProtocolDetailFrame>[0]>,
+  ) => (
     <DesktopProtocolDetailFrame
       loading={loading}
       error={error}
-      isVault={isVault}
+      {...extra}
       symbol="USDC"
       logoURI="https://example.com/token.png"
       networkId="evm--1"
@@ -107,10 +142,13 @@ describe('desktop protocol detail failure', () => {
     </DesktopProtocolDetailFrame>
   );
 
+  // VAULT-16: every variant of the page is a vault page, with or without a
+  // vault param (Lido, Everstake, Pendle)
   it('shows the route identity and retries a settled desktop failure', () => {
     render(view(false, true));
     expect(screen.getByText('USDC')).toBeTruthy();
-    expect(screen.getByText('global.an_error_occurred')).toBeTruthy();
+    expect(screen.getByText('earn_vault_load_failed__msg')).toBeTruthy();
+    expect(screen.queryByText('global.an_error_occurred')).toBeNull();
     expect(screen.getByTestId('route-token').getAttribute('data-logo')).toBe(
       'https://example.com/token.png',
     );
@@ -120,30 +158,58 @@ describe('desktop protocol detail failure', () => {
     expect(
       screen.getByTestId('route-token').getAttribute('data-network-logo'),
     ).toBe('https://example.com/network.png');
+    expect(screen.queryByText('existing error')).toBeNull();
     expect(screen.queryByText('loaded detail')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'global.retry' }));
     expect(onRefresh).toHaveBeenCalledTimes(1);
   });
 
-  it('identifies the failed vault when a vault was requested', () => {
-    render(view(false, true, true));
-    expect(screen.getByText('earn_vault_load_failed__msg')).toBeTruthy();
+  it('keeps Share in the failed page name row', () => {
+    const onShare = jest.fn();
+    const { rerender } = render(view(false, true));
+    expect(screen.queryByRole('button', { name: 'explore.share' })).toBeNull();
+    rerender(view(false, true, { onShare }));
+    fireEvent.click(screen.getByRole('button', { name: 'explore.share' }));
+    expect(onShare).toHaveBeenCalledTimes(1);
+    expect(onRefresh).not.toHaveBeenCalled();
   });
 
   it('keeps loading and successful views, including while an error is stale', () => {
     const { rerender } = render(view(true, true));
-    expect(screen.getByText('loading skeleton')).toBeTruthy();
+    expect(screen.getByTestId('frame-loading')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'global.retry' })).toBeNull();
     rerender(view(false, false));
     expect(screen.getByText('loaded detail')).toBeTruthy();
     expect(mockNetworkLogo).not.toHaveBeenCalled();
   });
 
-  it('leaves the existing error view on non-desktop platforms', () => {
-    platformEnv.isDesktop = false;
+  it('loads with the skeleton the layout asks for', () => {
+    function PhoneSkeleton() {
+      return <div>phone skeleton</div>;
+    }
+    render(view(true, false, { LoadingSkeleton: PhoneSkeleton }));
+    expect(screen.getByText('phone skeleton')).toBeTruthy();
+  });
+
+  // VAULT-03: the phone's error state is the same frame (P230), its fade a
+  // gradient where native has no CSS mask
+  it('shows the vault frame on native too', () => {
+    platformEnv.isNative = true;
+    render(view(false, true, { phoneLayout: true }));
+    expect(screen.queryByText('existing error')).toBeNull();
+    expect(screen.getByText('USDC')).toBeTruthy();
+    expect(screen.getByText('earn_vault_load_failed__msg')).toBeTruthy();
+    expect(
+      screen
+        .getByTestId('earn-desktop-detail-error-fade')
+        .getAttribute('data-colors'),
+    ).toBe('#0f0f0f00,#0f0f0f');
+    fireEvent.click(screen.getByRole('button', { name: 'global.retry' }));
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('fades the outline with a mask, not a gradient, on web', () => {
     render(view(false, true));
-    expect(screen.getByText('existing error')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'global.retry' })).toBeNull();
-    expect(mockNetworkLogo).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('earn-desktop-detail-error-fade')).toBeNull();
   });
 });

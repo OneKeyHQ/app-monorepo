@@ -1,160 +1,190 @@
 import BigNumber from 'bignumber.js';
 
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
+import { BaseUSDC } from '@onekeyhq/shared/src/consts/addresses';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
+import type { IToken } from '@onekeyhq/shared/types/token';
+
+import { buildEarnStakeOfferKey } from './earnDesktopHome.utils';
 
 import type {
   IEarnDesktopHoldOffer,
+  IEarnDesktopOfferRow,
   IEarnDesktopWalletNetworkGroup,
 } from './earnDesktopHome.utils';
 
-// The guide for a wallet without positions (demo 10-22): add ETH on Base,
-// choose a vault, deposit USDC, view the position. Base because its network
-// fees are a few cents; the PO picked this Morpho USDC vault as the example
+// The guide for a wallet without positions: add ETH on Base when the fee
+// needs it, deposit USDC, view the position. Base because its network fees
+// are a few cents; the PO picked this Morpho USDC vault as the example
 export const EARN_GUIDE_SYMBOL = 'USDC';
 export const EARN_GUIDE_PROVIDER = 'morpho';
 export const EARN_GUIDE_VAULT = '0x1401d1271c47648ac70cbcdfa3776d4a87ce006b';
 export const getEarnGuideNetworkId = () => getNetworkIdsMap().base;
-
-// The guide modal's size on a wide window, and where the card grows to
-export const EARN_GUIDE_MODAL_SIZE = { width: 640, height: 760 };
 
 // ETH on Base that counts as enough for the deposit and a later withdrawal;
 // the guide asks for more than this, for room
 export const EARN_GUIDE_MIN_GAS = 0.0001;
 export const EARN_GUIDE_SUGGESTED_GAS = '0.0005';
 
-export type IEarnGuideStep = 1 | 2 | 3 | 4;
-export const EARN_GUIDE_STEPS: IEarnGuideStep[] = [1, 2, 3, 4];
-
 /** What the guide keeps for an account between visits */
 export type IEarnGuideSaved = {
-  /** The vault picked in step 2, as the deposit modal keys its offers */
-  vaultKey?: string;
-  /** When the guide's own deposit went out */
-  depositedAt?: number;
-  /** Identifies the local persistence operation for submitted progress. */
-  submissionId?: string;
-  /** What that deposit was, in the token, for step 4 */
-  amount?: string;
+  /** The guide showed while the account had no position (GUIDE-06) */
+  started?: boolean;
+  /** The fee step is part of the account's guide: decided once, only ever added (G1.6) */
+  feeStep?: boolean;
   completed?: boolean;
-  /** Version 2 completes from the desktop floating guide. */
-  flowVersion?: 2;
-  /** The account temporarily hid the guide, without losing its progress. */
-  skipped?: boolean;
   /** The account left the guide in its compact form. */
   collapsed?: boolean;
 };
 
-export type IEarnGuideState = {
-  /** Steps 1 to 4 in order */
-  done: [boolean, boolean, boolean, boolean];
-  current: IEarnGuideStep;
+/** A saved entry as read back: one written before 12-06 has other fields */
+export type IEarnGuideSavedStored = IEarnGuideSaved & {
+  vaultKey?: string;
+  depositedAt?: number;
+  submissionId?: string;
+  amount?: string;
+  flowVersion?: 2;
+  skipped?: boolean;
 };
 
-export type IEarnGuideDisplayState = {
-  done: [boolean, boolean, boolean];
-  current: 1 | 2 | 3;
+export type IEarnGuideFlowStep = 'fee' | 'deposit' | 'view';
+
+/** The steps the guide shows, and where the account is in them */
+export type IEarnGuideFlow = {
+  /** In order; the fee step only when the account needs it (G1.6) */
+  steps: IEarnGuideFlowStep[];
+  done: Record<IEarnGuideFlowStep, boolean>;
+  /** The first step not done */
+  current: IEarnGuideFlowStep;
 };
 
-/** Vault selection and deposit are one step in the desktop guide. */
-export function deriveGuideDisplayState(
-  state: IEarnGuideState,
-): IEarnGuideDisplayState {
-  let current: IEarnGuideDisplayState['current'] = 2;
-  if (state.current === 1) {
-    current = 1;
-  } else if (state.current === 4) {
-    current = 3;
-  }
-  return {
-    done: [state.done[0], state.done[2], state.done[3]],
-    current,
-  };
-}
-
-const toState = (done: IEarnGuideState['done']): IEarnGuideState => {
-  const index = done.findIndex((item) => !item);
-  return {
-    done,
-    current: (index < 0 ? 4 : index + 1) as IEarnGuideStep,
-  };
-};
-
-// A deposit made through the guide had its fee paid, so step 1 stays done
-// after it even when the ETH left is under the mark. Without ETH a picked
-// vault waits: the first step not done is the current one
-export function deriveGuideState({
+/**
+ * The guide's steps from the account alone (GUIDE-04): the deposit is done
+ * once the account has a position, never on a send. That deposit paid its
+ * fee, so the fee step stays done after it whatever ETH is left
+ */
+export function deriveGuideFlow({
+  feeStep,
   hasGas,
-  saved,
+  hasPositions,
+  completed,
 }: {
+  feeStep: boolean;
   hasGas: boolean;
-  saved: IEarnGuideSaved;
-}): IEarnGuideState {
-  const deposited = Boolean(saved.depositedAt);
-  return toState([
-    hasGas || deposited,
-    Boolean(saved.vaultKey) || deposited,
-    deposited,
-    Boolean(saved.completed),
-  ]);
+  hasPositions: boolean;
+  completed?: boolean;
+}): IEarnGuideFlow {
+  const steps: IEarnGuideFlowStep[] = feeStep
+    ? ['fee', 'deposit', 'view']
+    : ['deposit', 'view'];
+  const done = {
+    fee: hasGas || hasPositions,
+    deposit: hasPositions,
+    view: Boolean(completed),
+  };
+  return { steps, done, current: steps.find((step) => !done[step]) ?? 'view' };
 }
 
-/** The preview key's state: every step before the shown one done */
-export function getPreviewGuideState(step: IEarnGuideStep): IEarnGuideState {
+/**
+ * Whether the guide has the fee step: as saved once decided, else by the
+ * rule it will be decided with. A sponsorship not known counts as none
+ */
+export function hasGuideFeeStep({
+  saved,
+  hasGas,
+  sponsored,
+}: {
+  saved: IEarnGuideSaved;
+  hasGas: boolean;
+  sponsored?: boolean;
+}) {
+  return saved.feeStep ?? (!sponsored && !hasGas);
+}
+
+/**
+ * What the guide saves while it shows for a wallet with no position: that it
+ * started (GUIDE-06), and whether the fee step is in. That is decided once
+ * the sponsorship read is in, the fee being needed when the deposit is not
+ * sponsored and ETH on Base is under the mark; later it can only be added,
+ * so the count shown never drops (G1.6). Undefined when nothing changes
+ */
+export function getGuideProgressPatch({
+  isShown,
+  hasWallet,
+  hasPositions,
+  saved,
+  hasGas,
+  sponsored,
+}: {
+  isShown: boolean;
+  hasWallet: boolean;
+  hasPositions: boolean;
+  saved: IEarnGuideSaved;
+  hasGas: boolean;
+  /** Undefined while the read is out */
+  sponsored?: boolean;
+}): IEarnGuideSaved | undefined {
+  if (!isShown || !hasWallet || hasPositions) {
+    return undefined;
+  }
+  const patch: IEarnGuideSaved = {};
+  if (!saved.started) {
+    patch.started = true;
+  }
+  if (sponsored !== undefined) {
+    const needsFee = !sponsored && !hasGas;
+    if (saved.feeStep === undefined || (needsFee && !saved.feeStep)) {
+      patch.feeStep = needsFee;
+    }
+  }
+  return Object.keys(patch).length ? patch : undefined;
+}
+
+/**
+ * An account's saved guide as this version reads it. An entry written before
+ * 12-06 has no `started`: each was made while the guide showed, an
+ * unfinished one keeps the fee step it showed (G1.6), a skip becomes the
+ * compact form (GUIDE-07), and the deposit fields go, as only a position
+ * ticks the deposit now (GUIDE-04)
+ */
+export function normalizeGuideSaved(
+  entry: IEarnGuideSavedStored,
+): IEarnGuideSaved {
+  if (entry.started) {
+    return entry;
+  }
   return {
-    done: EARN_GUIDE_STEPS.map(
-      (item) => item < step,
-    ) as IEarnGuideState['done'],
-    current: step,
+    started: true,
+    feeStep: true,
+    ...(entry.completed ? { completed: true } : {}),
+    ...(entry.collapsed || entry.skipped ? { collapsed: true } : {}),
   };
 }
 
-/** The preview key's next state, and back to the real one after the last */
-export function nextPreviewStep(
-  step: IEarnGuideStep | undefined,
-): IEarnGuideStep | undefined {
-  if (!step) {
-    return 1;
-  }
-  return step < 4 ? ((step + 1) as IEarnGuideStep) : undefined;
-}
-
-// The card stands in the hero for an account with nothing deposited, and for
-// no wallet at all. A watched account can't sign, so it gets none. Once the
-// guide's own deposit is in the account has a position, and the card stays
-// for step 4; a position made any other way ends it
+/**
+ * Whether the guide shows (GUIDE-06): for an account with nothing deposited,
+ * and for no wallet at all; a watched account can't sign, so it gets none.
+ * After a first position, from the guide or any other window, it stays for
+ * its last step until that ends it; once ended it never comes back
+ */
 export function shouldShowGuide({
   isLoading,
   hasWallet,
   isWatching,
   hasPositions,
   saved,
-  previewStep,
-  isDesktop = false,
+  isHidden = false,
 }: {
   isLoading: boolean;
   hasWallet: boolean;
   isWatching: boolean;
   hasPositions: boolean;
   saved: IEarnGuideSaved;
-  previewStep?: IEarnGuideStep;
-  isDesktop?: boolean;
+  /** The pill's X hid it until the next launch (GUIDE-07) */
+  isHidden?: boolean;
 }) {
-  if (previewStep) {
-    return true;
-  }
-  if (isLoading) {
-    return false;
-  }
-  if (isDesktop && saved.skipped) {
-    return false;
-  }
-  // A submitted deposit can take time to appear, and an incomplete portfolio
-  // request can also look empty. Restart only once a complete empty result is
-  // available; the current home data does not expose that distinction.
-  if (isDesktop && saved.flowVersion === 2 && saved.completed) {
+  if (isLoading || saved.completed || isHidden) {
     return false;
   }
   if (!hasWallet) {
@@ -163,36 +193,7 @@ export function shouldShowGuide({
   if (isWatching) {
     return false;
   }
-  // Without positions it shows unless the account temporarily hid it.
-  if (!hasPositions) {
-    return true;
-  }
-  return Boolean(saved.depositedAt) && !saved.completed;
-}
-
-export function shouldResetCompletedGuide({
-  isDesktop,
-  isPreview,
-  isLoading,
-  hasWallet,
-  hasPositions,
-  saved,
-}: {
-  isDesktop: boolean;
-  isPreview: boolean;
-  isLoading: boolean;
-  hasWallet: boolean;
-  hasPositions: boolean;
-  saved: IEarnGuideSaved;
-}) {
-  return (
-    !isPreview &&
-    !isLoading &&
-    hasWallet &&
-    !hasPositions &&
-    Boolean(saved.completed) &&
-    !(isDesktop && saved.flowVersion === 2)
-  );
+  return !hasPositions || Boolean(saved.started);
 }
 
 /** The wallet's ETH on Base, from the home's balances a network at a time */
@@ -290,4 +291,74 @@ export function getDesktopGuideScope({
     ]),
     isPending: false,
   };
+}
+
+/**
+ * The current step's place among the guide's steps, and how many are done:
+ * the cards' dots and the pill's count
+ */
+export function getGuideProgress(flow: IEarnGuideFlow) {
+  return {
+    index: flow.steps.indexOf(flow.current) + 1,
+    done: flow.steps.filter((step) => flow.done[step]).length,
+    total: flow.steps.length,
+  };
+}
+
+/**
+ * The guide's offer as the Earn window keys it. The window also finds the
+ * vault by isGuideVaultOffer, as the list may spell its address otherwise
+ */
+export const getEarnGuideOfferKey = () =>
+  buildEarnStakeOfferKey({
+    networkId: getEarnGuideNetworkId(),
+    providerName: EARN_GUIDE_PROVIDER,
+    vault: EARN_GUIDE_VAULT,
+  });
+
+/**
+ * Where Done takes a deposit's done view: in the guide's window, back to the
+ * window as wide as it was, where the guide waits for the position (D170);
+ * elsewhere the modal closes
+ */
+export function getEarnDoneReturn({
+  isGuideWindow,
+  isDepositDone,
+  wasWide,
+}: {
+  isGuideWindow: boolean;
+  isDepositDone: boolean;
+  wasWide: boolean;
+}): 'close' | 'window' | 'wideWindow' {
+  if (!isGuideWindow || !isDepositDone) return 'close';
+  return wasWide ? 'wideWindow' : 'window';
+}
+
+/** USDC on Base, the coin the guide's ways bring in before the wallet holds any */
+export function getEarnGuideToken(logoURI?: string): IToken {
+  return {
+    address: BaseUSDC,
+    symbol: EARN_GUIDE_SYMBOL,
+    name: EARN_GUIDE_SYMBOL,
+    decimals: 6,
+    isNative: false,
+    networkId: getEarnGuideNetworkId(),
+    logoURI,
+  };
+}
+
+/**
+ * The Trending row the entry card sits on (D120, P456): USDC, the one on Base
+ * where the list has it
+ */
+export function findGuideEntryRowKey(
+  rows: Pick<IEarnDesktopOfferRow, 'key' | 'networkId' | 'asset'>[],
+): string | undefined {
+  const usdcRows = rows.filter(
+    (row) => row.asset.symbol.toUpperCase() === EARN_GUIDE_SYMBOL,
+  );
+  return (
+    usdcRows.find((row) => row.networkId === getEarnGuideNetworkId()) ??
+    usdcRows[0]
+  )?.key;
 }

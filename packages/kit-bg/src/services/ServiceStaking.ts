@@ -47,13 +47,23 @@ import type {
   ISupportedSymbol,
 } from '@onekeyhq/shared/types/earn';
 import { getEarnNetworkIds } from '@onekeyhq/shared/types/earn/earnProvider.constants';
-import type { IEarnFundingChange } from '@onekeyhq/shared/types/earn/funding';
+import { EARN_FUNDING_MAX_REPLACEMENTS } from '@onekeyhq/shared/types/earn/funding';
+import type {
+  IEarnFundingChange,
+  IEarnFundingReplaceTx,
+} from '@onekeyhq/shared/types/earn/funding';
+import type {
+  IEarnEarningsRequest,
+  IEarnEarningsResponse,
+  IEarnPositionKey,
+} from '@onekeyhq/shared/types/earn/portfolioEarnings';
 import type { IEarnPortfolioPositionsResponse } from '@onekeyhq/shared/types/earn/portfolioPositions';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 import type {
   IAccountHistoryTx,
   IChangedPendingTxInfo,
 } from '@onekeyhq/shared/types/history';
+import type { IEarnClientFeature } from '@onekeyhq/shared/types/setting';
 import type {
   EBorrowActionsEnum,
   ECheckAmountActionType,
@@ -79,6 +89,8 @@ import type {
   IEarnAccountToken,
   IEarnAccountTokenResponse,
   IEarnAirdropInvestmentItemV2,
+  IEarnApyHistoryForRange,
+  IEarnApyHistoryRange,
   IEarnAssetsList,
   IEarnBabylonTrackingItem,
   IEarnEstimateAction,
@@ -94,12 +106,15 @@ import type {
   IEarnServerClaimRequestResult,
   IEarnServerOrderDetail,
   IEarnServerOrderWaitResult,
+  IEarnSponsorAction,
+  IEarnSponsorEligibility,
   IEarnStakeType,
   IEarnSummary,
   IEarnSummaryV2,
   IEarnUnbondingDelegationList,
   IEarnVerifyRegisterSignMessageResponse,
   IEarnWithdrawType,
+  IEarnWithdrawWay,
   IGetPortfolioParams,
   IRecommendAsset,
   IStakeBaseParams,
@@ -127,12 +142,31 @@ import { EDecodedTxStatus, EReplaceTxType } from '@onekeyhq/shared/types/tx';
 
 import { createLazyServiceProxy } from '../apis/lazyServiceProxy';
 import simpleDb from '../dbs/simple/simpleDb';
-import { devSettingsPersistAtom } from '../states/jotai/atoms';
+import {
+  devSettingsPersistAtom,
+  getDevSettingsForceEarnClientFeatures,
+  settingsPersistAtom,
+} from '../states/jotai/atoms';
 import { vaultFactory } from '../vaults/factory';
 import { pendleFlowConfig } from '../vaults/impls/evm/settings';
 
 import ServiceBase from './ServiceBase';
+import {
+  getEarnSponsorEligibilityMaxAgeMs,
+  parseEarnSponsorEligibility,
+  withParsedEarnSponsor,
+} from './utils/earnSponsorUtils';
 import { pollSolTxFinalization } from './utils/pollSolTxFinalization';
+import {
+  EARN_EARNINGS_MAX_ACCOUNTS,
+  EARN_EARNINGS_MAX_POSITIONS,
+  EARN_EARNINGS_MIN_INTERVAL_MS,
+  isEarnMsTimestamp,
+  isEarnServerErrorPermanent,
+  isEarnServerErrorRateLimited,
+  parseEarnEarningsResponse,
+  readEarnServerError,
+} from './utils/portfolioEarningsValidate';
 
 import type { ISimpleDBAppStatus } from '../dbs/simple/entity/SimpleDbEntityAppStatus';
 import type {
@@ -205,6 +239,234 @@ const loadBorrowActionServiceUtils = () =>
 // requested identity" (EEarnError.NoClaimableAmount).
 const EARN_ERROR_NO_CLAIMABLE_AMOUNT = 70_813;
 
+type IEarnPortfolioEarningsScope = {
+  accountId: string;
+  networkId: string;
+  indexedAccountId?: string;
+  /** what X-Onekey-Request-Currency sends, and the response must echo */
+  currency: string;
+  networkIds?: string[];
+  positions?: IEarnPositionKey[];
+};
+
+type IEarnPortfolioEarningsEntry = {
+  response?: IEarnEarningsResponse;
+  /** the request the response came from: an older one never replaces it */
+  responseSeq: number;
+  /** ms; when the last request started */
+  requestedAt: number;
+  /** ms; RATE_LIMITED: nothing is asked before it */
+  retryAt?: number;
+  inFlight?: Promise<IEarnEarningsResponse | undefined>;
+  inFlightSeq?: number;
+  /** the request in flight asks past the server's cache: a refresh joins it */
+  inFlightRefresh?: boolean;
+};
+
+type IEarnTimedEntry<T> = {
+  value?: T;
+  /** ms */
+  expiresAt: number;
+  inFlight?: Promise<T | undefined>;
+};
+
+// The caches of the EARN_CLIENT_FEATURES endpoints keep this many scopes
+const EARN_CLIENT_CACHE_MAX_ENTRIES = 20;
+// Withdraw ways, and a failed or malformed read of a gated endpoint, are
+// asked again after this long
+const EARN_GATED_READ_MAX_AGE_MS = 60_000;
+
+const UNSIGNED_DECIMAL = /^\d+(\.\d+)?$/;
+const SIGNED_DECIMAL = /^-?\d+(\.\d+)?$/;
+const WITHDRAW_WAY_TYPES: Array<IEarnWithdrawWay['withdrawType']> = [
+  'instant',
+  'queued',
+];
+
+function setBoundedEntry<T>(cache: Map<string, T>, key: string, entry: T) {
+  cache.delete(key);
+  cache.set(key, entry);
+  if (cache.size > EARN_CLIENT_CACHE_MAX_ENTRIES) {
+    const oldest = cache.keys().next();
+    if (!oldest.done) {
+      cache.delete(oldest.value);
+    }
+  }
+}
+
+function isUnknownRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isAbsentValue(value: unknown): value is null | undefined {
+  return value === undefined || value === null;
+}
+
+// 0-1, as a decimal string
+function isFractionString(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    UNSIGNED_DECIMAL.test(value) &&
+    Number(value) <= 1
+  );
+}
+
+function normalizeEarnAddress(networkId: string, address: string) {
+  return networkUtils.isEvmNetwork({ networkId })
+    ? address.toLowerCase()
+    : address;
+}
+
+// Known fields only (the server rejects unknown ones), EVM addresses and the
+// provider lowercased, each key once, in a stable order for the cache key
+function normalizeEarnPositionKeys(
+  positions: IEarnPositionKey[],
+): IEarnPositionKey[] {
+  const keys = new Map<string, IEarnPositionKey>();
+  for (const position of positions) {
+    const { networkId, vault, reserveAddress, category } = position;
+    const key: IEarnPositionKey = {
+      networkId,
+      accountAddress: normalizeEarnAddress(networkId, position.accountAddress),
+      provider: position.provider.toLowerCase(),
+      symbol: position.symbol,
+      ...(vault ? { vault: normalizeEarnAddress(networkId, vault) } : {}),
+      ...(reserveAddress
+        ? { reserveAddress: normalizeEarnAddress(networkId, reserveAddress) }
+        : {}),
+      ...(category ? { category } : {}),
+    };
+    keys.set(stringUtils.stableStringify(key), key);
+  }
+  return Array.from(keys.entries())
+    .toSorted(([a], [b]) => (a < b ? -1 : 1))
+    .map(([, key]) => key);
+}
+
+// GET /earn/v1/withdraw/ways (B17): none unless every way parses, each type
+// at most once
+function parseEarnWithdrawWays(raw: unknown): IEarnWithdrawWay[] | undefined {
+  const ways = isUnknownRecord(raw) ? raw.ways : undefined;
+  if (!Array.isArray(ways) || !ways.length) {
+    return undefined;
+  }
+  const parsed: IEarnWithdrawWay[] = [];
+  for (const way of ways) {
+    if (!isUnknownRecord(way)) {
+      return undefined;
+    }
+    const { feeRate, waitSeconds, availableLiquidity, disabled, reason } = way;
+    const withdrawType = WITHDRAW_WAY_TYPES.find(
+      (type) => type === way.withdrawType,
+    );
+    if (
+      !withdrawType ||
+      parsed.some((item) => item.withdrawType === withdrawType) ||
+      !(isAbsentValue(feeRate) || isFractionString(feeRate)) ||
+      !(
+        isAbsentValue(waitSeconds) ||
+        (typeof waitSeconds === 'number' &&
+          Number.isFinite(waitSeconds) &&
+          waitSeconds >= 0)
+      ) ||
+      !(
+        isAbsentValue(availableLiquidity) ||
+        (typeof availableLiquidity === 'string' &&
+          UNSIGNED_DECIMAL.test(availableLiquidity))
+      ) ||
+      !(isAbsentValue(disabled) || typeof disabled === 'boolean') ||
+      !(isAbsentValue(reason) || typeof reason === 'string')
+    ) {
+      return undefined;
+    }
+    parsed.push({
+      withdrawType,
+      ...(typeof feeRate === 'string' ? { feeRate } : {}),
+      ...(typeof waitSeconds === 'number' ? { waitSeconds } : {}),
+      ...(typeof availableLiquidity === 'string' ? { availableLiquidity } : {}),
+      ...(typeof disabled === 'boolean' ? { disabled } : {}),
+      ...(typeof reason === 'string' && reason.trim()
+        ? { reason: reason.trim() }
+        : {}),
+    });
+  }
+  return parsed;
+}
+
+function isBorrowLoanPair(value: unknown): boolean {
+  if (!isUnknownRecord(value)) {
+    return false;
+  }
+  const { collateralReserveAddress, borrowReserveAddress, netApy, maxLtv } =
+    value;
+  // A network's own coin is the empty reserve address (Aave's ETH)
+  return (
+    typeof collateralReserveAddress === 'string' &&
+    typeof borrowReserveAddress === 'string' &&
+    typeof netApy === 'string' &&
+    SIGNED_DECIMAL.test(netApy) &&
+    isFractionString(maxLtv)
+  );
+}
+
+// B15's pairs, which the markets schema lets through unchecked: kept only when
+// every one is valid, otherwise the client works Net APY out itself
+function withCheckedLoanPairs(market: IBorrowMarketItem): IBorrowMarketItem {
+  if (market.loanPairs === undefined) {
+    return market;
+  }
+  const { loanPairs, ...rest } = market;
+  return Array.isArray(loanPairs) && loanPairs.every(isBorrowLoanPair)
+    ? market
+    : rest;
+}
+
+function isEarnTextValue(value: unknown): boolean {
+  return (
+    isUnknownRecord(value) &&
+    typeof value.text === 'string' &&
+    (isAbsentValue(value.color) || typeof value.color === 'string') &&
+    (isAbsentValue(value.size) || typeof value.size === 'string')
+  );
+}
+
+function isEarnDetailFact(value: unknown): boolean {
+  return (
+    isUnknownRecord(value) &&
+    typeof value.key === 'string' &&
+    value.key !== '' &&
+    isEarnTextValue(value.title) &&
+    isEarnTextValue(value.value)
+  );
+}
+
+// B10's fields, which the detail's cast does not check: a blank name, or any
+// malformed fact, leaves the page on the route's name and its derived facts
+function withCheckedEarnDetailFields(
+  detail: IStakeEarnDetail,
+): IStakeEarnDetail {
+  if (
+    !detail ||
+    (detail.vaultName === undefined && detail.facts === undefined)
+  ) {
+    return detail;
+  }
+  const { vaultName, facts, ...rest } = detail;
+  const name = typeof vaultName === 'string' ? vaultName.trim() : '';
+  return {
+    ...rest,
+    ...(name ? { vaultName: name } : {}),
+    ...(Array.isArray(facts) && facts.every(isEarnDetailFact) ? { facts } : {}),
+  };
+}
+
+type IEarnFundingOrderRepair =
+  | 'skipped'
+  | 'existing'
+  | 'local'
+  | 'conflict'
+  | 'reported';
+
 @backgroundClass()
 class ServiceStaking extends ServiceBase {
   private readonly earnOrderRecordAttempts = new Map<
@@ -224,6 +486,28 @@ class ServiceStaking extends ServiceBase {
         ({ SimpleDbEntityEarnFunding }) => new SimpleDbEntityEarnFunding(),
       ),
   });
+
+  // EARN_CLIENT_FEATURES whose endpoint turned the client down this session
+  // (404 or a non-retryable code): off until the app restarts
+  private readonly earnClientFeaturesOff = new Set<IEarnClientFeature>();
+
+  // Total earned per scope (getPortfolioEarnings), in memory only
+  private readonly portfolioEarnings = new Map<
+    string,
+    IEarnPortfolioEarningsEntry
+  >();
+
+  private portfolioEarningsRequestSeq = 0;
+
+  private readonly sponsorEligibilityReads = new Map<
+    string,
+    IEarnTimedEntry<IEarnSponsorEligibility>
+  >();
+
+  private readonly withdrawWaysReads = new Map<
+    string,
+    IEarnTimedEntry<IEarnWithdrawWay[]>
+  >();
 
   private notifyEarnFundingChanged(scope: string) {
     appEventBus.emit(EAppEventBusNames.EarnFundingChanged, { scope });
@@ -295,6 +579,137 @@ class ServiceStaking extends ServiceBase {
   @backgroundMethod()
   async getEarnFunding(scope: string) {
     return this.earnFunding.getFunding(scope);
+  }
+
+  /**
+   * A transaction sped up or cancelled from History: a submitted funding
+   * record waiting on it follows it to the new hash, so its recheck can
+   * settle or release it on whichever of them the chain runs (PR-30)
+   */
+  @backgroundMethod()
+  async recordEarnFundingReplacement(change: IEarnFundingReplaceTx) {
+    const scopes = await this.earnFunding.recordReplacement(change);
+    scopes.forEach((scope) => this.notifyEarnFundingChanged(scope));
+    if (scopes.length)
+      defaultLogger.staking.page.workflowDiagnostic({
+        flow: 'funding',
+        step: 'recordReplacement',
+        networkId: change.networkId,
+        reason: change.cancel ? 'cancel' : 'speedUp',
+      });
+    return scopes;
+  }
+
+  /**
+   * Brings History's speed-ups and cancels of a submitted funding
+   * transaction into its record, with their shared nonce (PR-30). A record
+   * that learned its hash late (recovered after a restart) or missed a
+   * History update would otherwise take its original's missing receipt for
+   * a send that never ran. `whole` is true only when History holds the
+   * transaction and every replacement of it is now on the record: only
+   * then may a recheck rule the send out by its nonce.
+   */
+  @backgroundMethod()
+  async syncEarnFundingReplacements(scope: string) {
+    const result = await this.syncEarnFundingReplacementChain(scope);
+    // The recheck of a recovered deposit: its order is reported once the
+    // record knows its replacements
+    if (
+      result.funding?.status === 'submitted' &&
+      result.funding.destinationRecovery?.order
+    )
+      void this.repairEarnFundingOrder(scope);
+    return result;
+  }
+
+  private async syncEarnFundingReplacementChain(scope: string) {
+    const funding = await this.earnFunding.getFunding(scope);
+    if (funding?.status !== 'submitted' || funding.sourceTxFailed)
+      return { funding, whole: false };
+    const owner = funding.swapRecovery
+      ? {
+          accountId: funding.swapRecovery.sender.accountId,
+          networkId: funding.swapRecovery.sender.networkId,
+          accountAddress: funding.swapRecovery.sender.address,
+        }
+      : funding.destinationRecovery;
+    // Speed-up and cancel exist only for EVM transactions
+    if (!owner || !networkUtils.isEvmNetwork({ networkId: owner.networkId }))
+      return { funding, whole: false };
+    const { accountId, networkId, accountAddress } = owner;
+    // An external wallet signs with a nonce of its own choosing: the one
+    // History holds is OneKey's suggestion, so it never rules a send out
+    const isExternal = accountUtils.isExternalAccount({ accountId });
+    const xpub = await this.backgroundApi.serviceAccount.getAccountXpub({
+      accountId,
+      networkId,
+    });
+    const { localHistory } = this.backgroundApi.simpleDb;
+    const params = { networkId, accountAddress, xpub };
+    const histories = (
+      await Promise.all([
+        localHistory.getAccountLocalHistoryPendingTxs(params),
+        localHistory.getAccountLocalHistoryConfirmedTxs(params),
+      ])
+    ).flat();
+    const sameTx = (first: string, second: string) =>
+      first.toLowerCase() === second.toLowerCase();
+    const original = histories.find(
+      (item) =>
+        item.decodedTx.networkId === networkId &&
+        sameTx(item.decodedTx.txid, funding.txId),
+    );
+    if (!original) return { funding, whole: false };
+    const byId = new Map(histories.map((item) => [item.id, item]));
+    const chain = [original];
+    let last = original;
+    while (
+      last.replacedNextId &&
+      chain.length <= EARN_FUNDING_MAX_REPLACEMENTS
+    ) {
+      const next = byId.get(last.replacedNextId);
+      if (!next || chain.includes(next)) break;
+      chain.push(next);
+      last = next;
+    }
+    // Each link builds on the one before it
+    for (let index = 1; index < chain.length; index += 1) {
+      await this.recordEarnFundingReplacement({
+        networkId,
+        prevTxId: chain[index - 1].decodedTx.txid,
+        nextTxId: chain[index].decodedTx.txid,
+        cancel: chain[index].replacedType === EReplaceTxType.Cancel,
+      });
+    }
+    const { nonce } = original.decodedTx;
+    if (nonce !== undefined && !isExternal)
+      await this.earnFunding.recordNonce(scope, funding.txId, nonce);
+    const synced = await this.earnFunding.getFunding(scope);
+    const candidates =
+      synced?.status === 'submitted'
+        ? [synced.txId, ...(synced.replacements ?? []).map(({ txId }) => txId)]
+        : [];
+    return {
+      funding: synced,
+      whole:
+        !isExternal &&
+        // A record whose hash replaced an earlier one does not know that
+        // earlier hash, which can still run
+        !original.replacedPrevId &&
+        !last.replacedNextId &&
+        synced?.status === 'submitted' &&
+        sameTx(synced.txId, funding.txId) &&
+        chain.every((item) =>
+          candidates.some((txId) => sameTx(txId, item.decodedTx.txid)),
+        ),
+    };
+  }
+
+  // Read only: what holds a group, so a window can show it before a press
+  // whose claim it would turn down (LOANS-33)
+  @backgroundMethod()
+  async getEarnFundingGroup(group: string) {
+    return this.earnFunding.getGroupFunding(group);
   }
 
   async getExternalEarnSwapAcceptance(params: {
@@ -453,9 +868,174 @@ class ServiceStaking extends ServiceBase {
       candidate,
       fact.txid,
     );
-    if (result.applied) this.notifyEarnFundingChanged(scope);
+    if (result.applied) {
+      this.notifyEarnFundingChanged(scope);
+      // Here in the background, so a page that closes does not stop it
+      void this.repairEarnFundingOrder(scope);
+    }
     log(result.applied ? 'preexistingBroadcastRecovered' : 'claimUnchanged');
     return result.funding;
+  }
+
+  // One order repair per record at a time, and none again for a hash whose
+  // repair has ended for good
+  private earnFundingOrderRepairs = new Map<
+    string,
+    Promise<IEarnFundingOrderRepair>
+  >();
+
+  private finishedEarnFundingOrderRepairs = new Set<string>();
+
+  /**
+   * Reports the order of a deposit whose transaction was recovered without
+   * its order being recorded (a restart between the send and the report).
+   * The server's order is read first, so an order is reported at most once
+   * and never with another transaction (#99). A repair that could not finish
+   * (offline, or waiting on a speed-up) runs again on the record's next
+   * recheck and when it settles.
+   */
+  @backgroundMethod()
+  async repairEarnFundingOrder(scope: string) {
+    const running = this.earnFundingOrderRepairs.get(scope);
+    if (running) return running;
+    const repair = this.runEarnFundingOrderRepair(scope).finally(() => {
+      this.earnFundingOrderRepairs.delete(scope);
+    });
+    this.earnFundingOrderRepairs.set(scope, repair);
+    return repair;
+  }
+
+  private async runEarnFundingOrderRepair(
+    scope: string,
+  ): Promise<IEarnFundingOrderRepair> {
+    const funding = await this.earnFunding.getFunding(scope);
+    const recovery = funding?.destinationRecovery;
+    const order = recovery?.order;
+    if (
+      (funding?.status !== 'submitted' && funding?.status !== 'funded') ||
+      !recovery ||
+      !order
+    )
+      return 'skipped' as const;
+    const { txId } = funding;
+    const { accountId, networkId } = recovery;
+    const finishedKey = JSON.stringify([scope, txId]);
+    if (this.finishedEarnFundingOrderRepairs.has(finishedKey))
+      return 'skipped' as const;
+    const finish = <T extends IEarnFundingOrderRepair>(result: T) => {
+      this.finishedEarnFundingOrderRepairs.add(finishedKey);
+      return result;
+    };
+    const log = (reason: string, error?: unknown) =>
+      defaultLogger.staking.page.workflowDiagnostic(
+        {
+          flow: 'funding',
+          step: 'repairOrder',
+          attemptId: recovery.uuid,
+          networkId,
+          reason,
+        },
+        error,
+      );
+    // History replaced the hash, so the chain may run a speed-up instead:
+    // an order reported with a hash that never runs stays pending (PR-30)
+    if (funding.status === 'submitted' && funding.replacements?.length) {
+      log('replacedTx');
+      return 'skipped' as const;
+    }
+    const normalize = (value: string) =>
+      networkUtils.isEvmNetwork({ networkId }) ? value.toLowerCase() : value;
+    try {
+      const current =
+        await this.backgroundApi.serviceAccount.getAccountAddressForApi({
+          accountId,
+          networkId,
+        });
+      if (
+        !current ||
+        normalize(current) !== normalize(recovery.accountAddress)
+      ) {
+        log('payerChanged');
+        return finish('skipped' as const);
+      }
+      if (await simpleDb.earnOrders.getOrderByTxId(txId))
+        return finish('existing' as const);
+      const detail = await this.getEarnOrderDetail({
+        networkId,
+        accountId,
+        orderId: order.orderId,
+        expectedAccountAddress: recovery.accountAddress,
+      });
+      if (detail.orderId !== order.orderId || detail.networkId !== networkId) {
+        log('orderMismatch');
+        return finish('skipped' as const);
+      }
+      const params = {
+        orderId: order.orderId,
+        networkId,
+        txId,
+        status: EDecodedTxStatus.Pending,
+        stakingLabel: order.label,
+        stakingProtocol: order.protocol,
+        stakingTags: order.tags,
+      };
+      if (detail.txId) {
+        if (normalize(detail.txId) !== normalize(txId)) {
+          log('orderTxConflict');
+          return finish('conflict' as const);
+        }
+        // The server has it: only this device's record is missing
+        await simpleDb.earnOrders.addOrder(params, {
+          preserveExistingTx: true,
+        });
+        return finish('local' as const);
+      }
+      if (detail.status !== 'created' && detail.status !== 'pending') {
+        log('orderClosed');
+        return finish('skipped' as const);
+      }
+      await this.addEarnOrder(params, {
+        remoteSync: 'once',
+        preserveExistingTx: true,
+      });
+      return finish('reported' as const);
+    } catch (error) {
+      // The next recheck, or the settle, reads it again
+      log('orderLookupFailed', error);
+      return 'skipped' as const;
+    }
+  }
+
+  // A send the user may dismiss: an unknown one no recheck can settle
+  @backgroundMethod()
+  async getEarnFundingAbandonCandidate(scope: string) {
+    return this.earnFunding.getAbandonCandidate(scope);
+  }
+
+  @backgroundMethod()
+  async abandonEarnFunding(scope: string, attemptId: string) {
+    const result = await this.earnFunding
+      .abandonFunding(scope, attemptId)
+      .catch((error: unknown) => {
+        defaultLogger.staking.page.workflowDiagnostic(
+          {
+            flow: 'funding',
+            step: 'abandonFunding',
+            attemptId,
+            reason: 'storageFailed',
+          },
+          error,
+        );
+        throw error;
+      });
+    defaultLogger.staking.page.workflowDiagnostic({
+      flow: 'funding',
+      step: 'abandonFunding',
+      attemptId,
+      reason: result.applied ? 'userDismissed' : 'claimUnchanged',
+    });
+    if (result.applied) this.notifyEarnFundingChanged(scope);
+    return { applied: result.applied, funding: result.funding };
   }
 
   @backgroundMethod()
@@ -500,6 +1080,13 @@ class ServiceStaking extends ServiceBase {
       if (result.consumedScope) {
         this.notifyEarnFundingChanged(result.consumedScope);
       }
+      // Settled on the hash that ran: a recovered deposit's order goes with it
+      if (
+        change.type === 'settled' &&
+        result.funding?.status === 'funded' &&
+        result.funding.destinationRecovery?.order
+      )
+        void this.repairEarnFundingOrder(scope);
     }
     return result;
   }
@@ -1405,7 +1992,7 @@ class ServiceStaking extends ServiceBase {
       ...params,
       isV2: true,
     });
-    return result as unknown as IStakeEarnDetail;
+    return withCheckedEarnDetailFields(result as unknown as IStakeEarnDetail);
   }
 
   @backgroundMethod()
@@ -2211,6 +2798,446 @@ class ServiceStaking extends ServiceBase {
     return response.data.data;
   }
 
+  /**
+   * EARN_CLIENT_FEATURES (PORT-01): whether to ask an endpoint that may not be
+   * live yet. Read in the background only; the developer-mode force switch
+   * turns every feature on, past the remote value and the session breaker.
+   */
+  private async isEarnClientFeatureEnabled(
+    feature: IEarnClientFeature,
+  ): Promise<boolean> {
+    if (
+      getDevSettingsForceEarnClientFeatures(await devSettingsPersistAtom.get())
+    ) {
+      return true;
+    }
+    if (this.earnClientFeaturesOff.has(feature)) {
+      return false;
+    }
+    const features =
+      await this.backgroundApi.serviceSetting.getEarnClientFeatures();
+    return features[feature] === true;
+  }
+
+  // A failure that says the endpoint will never answer turns the feature off
+  // for the session, so a key turned on too early costs one request
+  private tripEarnClientFeature(
+    feature: IEarnClientFeature,
+    error: unknown,
+  ): boolean {
+    if (!isEarnServerErrorPermanent(readEarnServerError(error))) {
+      return false;
+    }
+    this.earnClientFeaturesOff.add(feature);
+    this.logEarnClientFeature(feature, 'endpointUnavailable', error);
+    return true;
+  }
+
+  private logEarnClientFeature(
+    feature: IEarnClientFeature,
+    reason: string,
+    error?: unknown,
+  ) {
+    defaultLogger.staking.page.workflowDiagnostic(
+      { flow: 'earn', step: feature, reason },
+      error,
+    );
+  }
+
+  // One read per key at a time, reused until its max age; `load` settles
+  // every failure itself
+  private readTimedEntry<T>(
+    cache: Map<string, IEarnTimedEntry<T>>,
+    key: string,
+    load: () => Promise<{ value?: T; maxAgeMs: number }>,
+  ): Promise<T | undefined> {
+    const cached = cache.get(key);
+    if (cached?.inFlight) {
+      return cached.inFlight;
+    }
+    if (cached && Date.now() < cached.expiresAt) {
+      return Promise.resolve(cached.value);
+    }
+    const inFlight = load().then(
+      ({ value, maxAgeMs }) => {
+        setBoundedEntry(cache, key, {
+          value,
+          expiresAt: Date.now() + maxAgeMs,
+        });
+        return value;
+      },
+      () => {
+        cache.delete(key);
+        return undefined;
+      },
+    );
+    setBoundedEntry(cache, key, { expiresAt: 0, inFlight });
+    return inFlight;
+  }
+
+  /**
+   * Total earned (PORT-01, BACKEND-REQUIREMENTS §3): the account's, or with
+   * `positions` a vault or reserve page's. Undefined while
+   * EARN_CLIENT_FEATURES.portfolioEarnings is off, before a first good
+   * response, or when no complete request can be made, so the screens keep
+   * the 24h estimate; it never throws, so no error toast reaches the UI.
+   *
+   * A scope (account, currency, network filter, positions) is asked at most
+   * once a minute (§3.6), an earlier call getting what is held; `refresh`,
+   * sent only after the user's own order settles, skips that wait but not a
+   * RATE_LIMITED retryAfterMs. A failed request keeps the scope's last good
+   * response. Held in the background runtime's memory only.
+   */
+  @backgroundMethod()
+  async getPortfolioEarnings(params: {
+    accountId: string;
+    networkId: string;
+    indexedAccountId?: string;
+    /**
+     * The account's addresses as the page read them: an external wallet keeps
+     * its id across addresses, and each address holds its own answer
+     */
+    accountScope?: string;
+    /** My portfolio's network filter; omitted or empty: every network */
+    networkIds?: string[];
+    /** a vault or reserve page's positions, at most 20; the account's own */
+    positions?: IEarnPositionKey[];
+    /** only once after the user's own order settles */
+    refresh?: boolean;
+  }): Promise<IEarnEarningsResponse | undefined> {
+    try {
+      if (!(await this.isEarnClientFeatureEnabled('portfolioEarnings'))) {
+        this.portfolioEarnings.clear();
+        return undefined;
+      }
+      const { accountId, networkId, indexedAccountId, refresh } = params;
+      const { currencyInfo } = await settingsPersistAtom.get();
+      const scope: IEarnPortfolioEarningsScope = {
+        accountId,
+        networkId,
+        indexedAccountId,
+        currency: currencyInfo.id,
+        networkIds: params.networkIds?.length
+          ? Array.from(new Set(params.networkIds)).toSorted()
+          : undefined,
+        positions: params.positions?.length
+          ? normalizeEarnPositionKeys(params.positions)
+          : undefined,
+      };
+      const key = stringUtils.stableStringify({
+        ...scope,
+        accountScope: params.accountScope,
+      });
+      const entry = this.portfolioEarnings.get(key);
+      const now = Date.now();
+      if (entry?.retryAt !== undefined && now < entry.retryAt) {
+        return entry.response;
+      }
+      // A refresh joins only a refresh: a plain request may predate the order
+      if (entry?.inFlight && (!refresh || entry.inFlightRefresh)) {
+        return await entry.inFlight;
+      }
+      if (
+        entry &&
+        !refresh &&
+        now < entry.requestedAt + EARN_EARNINGS_MIN_INTERVAL_MS
+      ) {
+        return entry.response;
+      }
+      return await this.requestPortfolioEarnings(
+        key,
+        entry,
+        scope,
+        Boolean(refresh),
+      );
+    } catch (error) {
+      this.logEarnClientFeature('portfolioEarnings', 'requestFailed', error);
+      return undefined;
+    }
+  }
+
+  private requestPortfolioEarnings(
+    key: string,
+    previous: IEarnPortfolioEarningsEntry | undefined,
+    scope: IEarnPortfolioEarningsScope,
+    refresh: boolean,
+  ): Promise<IEarnEarningsResponse | undefined> {
+    this.portfolioEarningsRequestSeq += 1;
+    const seq = this.portfolioEarningsRequestSeq;
+    const entry: IEarnPortfolioEarningsEntry = previous ?? {
+      responseSeq: 0,
+      requestedAt: 0,
+    };
+    const inFlight = this.postPortfolioEarnings(scope, refresh)
+      .then(
+        (response) => {
+          entry.retryAt = undefined;
+          if (response && seq > entry.responseSeq) {
+            entry.response = response;
+            entry.responseSeq = seq;
+          }
+          return entry.response;
+        },
+        (error: unknown) => {
+          if (this.tripEarnClientFeature('portfolioEarnings', error)) {
+            this.portfolioEarnings.clear();
+            return undefined;
+          }
+          const info = readEarnServerError(error);
+          if (isEarnServerErrorRateLimited(info)) {
+            entry.retryAt =
+              Date.now() +
+              Math.max(info.retryAfterMs ?? 0, EARN_EARNINGS_MIN_INTERVAL_MS);
+          }
+          this.logEarnClientFeature(
+            'portfolioEarnings',
+            'requestFailed',
+            error,
+          );
+          return entry.response;
+        },
+      )
+      .finally(() => {
+        if (entry.inFlightSeq === seq) {
+          entry.inFlight = undefined;
+          entry.inFlightSeq = undefined;
+          entry.inFlightRefresh = undefined;
+        }
+      });
+    entry.requestedAt = Date.now();
+    entry.inFlight = inFlight;
+    entry.inFlightSeq = seq;
+    entry.inFlightRefresh = refresh;
+    setBoundedEntry(this.portfolioEarnings, key, entry);
+    return inFlight;
+  }
+
+  // Undefined without a request when the accounts cannot be named in full
+  private async postPortfolioEarnings(
+    scope: IEarnPortfolioEarningsScope,
+    refresh: boolean,
+  ): Promise<IEarnEarningsResponse | undefined> {
+    const { accountId, networkId, indexedAccountId, networkIds, positions } =
+      scope;
+    let accounts: IEarnEarningsRequest['accounts'];
+    try {
+      // The account's total needs every Earn network's address, or the
+      // server would call a total complete for part of the wallet
+      accounts = await this.getEarnAvailableAccountsParams({
+        accountId,
+        networkId,
+        indexedAccountId,
+        requireComplete: !positions,
+      });
+    } catch (error) {
+      this.logEarnClientFeature(
+        'portfolioEarnings',
+        'accountsIncomplete',
+        error,
+      );
+      return undefined;
+    }
+    if (positions) {
+      const isOwn = (
+        account: IEarnEarningsRequest['accounts'][number],
+        position: IEarnPositionKey,
+      ) =>
+        account.networkId === position.networkId &&
+        normalizeEarnAddress(account.networkId, account.accountAddress) ===
+          position.accountAddress;
+      if (
+        !positions.every((position) =>
+          accounts.some((account) => isOwn(account, position)),
+        )
+      ) {
+        this.logEarnClientFeature('portfolioEarnings', 'notOwnPosition');
+        return undefined;
+      }
+      // A page's positions go with their own accounts only
+      accounts = accounts.filter((account) =>
+        positions.some((position) => isOwn(account, position)),
+      );
+    }
+    if (
+      !accounts.length ||
+      accounts.length > EARN_EARNINGS_MAX_ACCOUNTS ||
+      (positions?.length ?? 0) > EARN_EARNINGS_MAX_POSITIONS
+    ) {
+      this.logEarnClientFeature('portfolioEarnings', 'requestLimits');
+      return undefined;
+    }
+    // Explicit body: the server rejects unknown fields
+    const body: IEarnEarningsRequest = {
+      accounts,
+      ...(networkIds ? { networkIds } : {}),
+      ...(positions ? { positions, include: ['positions'] } : {}),
+      ...(refresh ? { refresh: true } : {}),
+    };
+    const client = await this.getClient(EServiceEndpointEnum.Earn);
+    const response = await client.post<{ data?: unknown }>(
+      '/earn/v1/portfolio/earnings',
+      body,
+      {
+        headers:
+          await this.backgroundApi.serviceAccountProfile._getWalletTypeHeader({
+            accountId,
+          }),
+      },
+    );
+    const earnings = parseEarnEarningsResponse(response.data?.data);
+    // Figures in another currency than the one asked for are not shown
+    if (
+      !earnings ||
+      earnings.currency.toLowerCase() !== scope.currency.toLowerCase()
+    ) {
+      this.logEarnClientFeature('portfolioEarnings', 'invalidResponse');
+      return undefined;
+    }
+    return earnings;
+  }
+
+  /**
+   * Whether an action would be sponsored, read before an amount is known
+   * (B8): only the deposit guide's step count uses it; the form reads
+   * estimate-fee's sponsor block. Undefined, read as not sponsored, while
+   * EARN_CLIENT_FEATURES.sponsorEligibility is off, on any failure, and for a
+   * malformed or expired answer. A good answer is reused until it expires, at
+   * most 5 minutes; anything else for a minute.
+   */
+  @backgroundMethod()
+  async getSponsorEligibility(params: {
+    networkId: string;
+    accountAddress: string;
+    provider: string;
+    symbol: string;
+    vault?: string;
+    reserveAddress?: string;
+    action: IEarnSponsorAction;
+  }): Promise<IEarnSponsorEligibility | undefined> {
+    try {
+      if (!(await this.isEarnClientFeatureEnabled('sponsorEligibility'))) {
+        this.sponsorEligibilityReads.clear();
+        return undefined;
+      }
+      const { vault, reserveAddress } = params;
+      // These parameters only: no wallet type, no OneKey ID token
+      const query = {
+        networkId: params.networkId,
+        accountAddress: params.accountAddress,
+        provider: params.provider,
+        symbol: params.symbol,
+        ...(vault ? { vault } : {}),
+        ...(reserveAddress ? { reserveAddress } : {}),
+        action: params.action,
+      };
+      return await this.readTimedEntry(
+        this.sponsorEligibilityReads,
+        stringUtils.stableStringify(query),
+        async () => {
+          try {
+            const client = await this.getClient(EServiceEndpointEnum.Earn);
+            const response = await client.get<{ data?: unknown }>(
+              '/earn/v1/sponsor/eligibility',
+              { params: query },
+            );
+            const now = Date.now();
+            const eligibility = parseEarnSponsorEligibility(
+              response.data?.data,
+              now,
+            );
+            if (!eligibility) {
+              this.logEarnClientFeature(
+                'sponsorEligibility',
+                'invalidResponse',
+              );
+              return { maxAgeMs: EARN_GATED_READ_MAX_AGE_MS };
+            }
+            return {
+              value: eligibility,
+              maxAgeMs: getEarnSponsorEligibilityMaxAgeMs(eligibility, now),
+            };
+          } catch (error) {
+            if (!this.tripEarnClientFeature('sponsorEligibility', error)) {
+              this.logEarnClientFeature(
+                'sponsorEligibility',
+                'requestFailed',
+                error,
+              );
+            }
+            return { maxAgeMs: EARN_GATED_READ_MAX_AGE_MS };
+          }
+        },
+      );
+    } catch (error) {
+      this.logEarnClientFeature('sponsorEligibility', 'requestFailed', error);
+      return undefined;
+    }
+  }
+
+  /**
+   * The withdraw ways before an amount is typed (B17): wait, fee rate and
+   * liquidity per way, for the empty withdraw form; the quote takes over once
+   * there is an amount. Undefined while
+   * EARN_CLIENT_FEATURES.withdrawWaysPreview is off, on any failure, and for
+   * a malformed or empty answer. Each read is reused for a minute.
+   */
+  @backgroundMethod()
+  async getWithdrawWays(params: {
+    networkId: string;
+    provider: string;
+    symbol: string;
+    vault?: string;
+    accountAddress: string;
+  }): Promise<IEarnWithdrawWay[] | undefined> {
+    try {
+      if (!(await this.isEarnClientFeatureEnabled('withdrawWaysPreview'))) {
+        this.withdrawWaysReads.clear();
+        return undefined;
+      }
+      const { vault } = params;
+      const query = {
+        networkId: params.networkId,
+        provider: params.provider,
+        symbol: params.symbol,
+        ...(vault ? { vault } : {}),
+        accountAddress: params.accountAddress,
+      };
+      return await this.readTimedEntry(
+        this.withdrawWaysReads,
+        stringUtils.stableStringify(query),
+        async () => {
+          try {
+            const client = await this.getClient(EServiceEndpointEnum.Earn);
+            const response = await client.get<{ data?: unknown }>(
+              '/earn/v1/withdraw/ways',
+              { params: query },
+            );
+            const ways = parseEarnWithdrawWays(response.data?.data);
+            if (!ways) {
+              this.logEarnClientFeature(
+                'withdrawWaysPreview',
+                'invalidResponse',
+              );
+            }
+            return { value: ways, maxAgeMs: EARN_GATED_READ_MAX_AGE_MS };
+          } catch (error) {
+            if (!this.tripEarnClientFeature('withdrawWaysPreview', error)) {
+              this.logEarnClientFeature(
+                'withdrawWaysPreview',
+                'requestFailed',
+                error,
+              );
+            }
+            return { maxAgeMs: EARN_GATED_READ_MAX_AGE_MS };
+          }
+        },
+      );
+    } catch (error) {
+      this.logEarnClientFeature('withdrawWaysPreview', 'requestFailed', error);
+      return undefined;
+    }
+  }
+
   @backgroundMethod()
   async fetchInvestmentBatchDetail(params: {
     publicKey?: string | undefined;
@@ -2264,7 +3291,6 @@ class ServiceStaking extends ServiceBase {
       return response.data.data;
     } catch (error) {
       if (
-        platformEnv.isDesktop &&
         error instanceof OneKeyServerApiError &&
         error.code === 70_018 &&
         params.networkId === getNetworkIdsMap().eth &&
@@ -2566,6 +3592,25 @@ class ServiceStaking extends ServiceBase {
       ? providerConfig.configs[tokenSymbol]
       : undefined;
     return configuredFlow ?? null;
+  }
+
+  /**
+   * The deposit token each item's staking config names, in one call instead
+   * of one per row: the lookup of getStakingConfigs, kept where the flow is
+   * enabled and names a token, else null (TOKENS-03)
+   */
+  @backgroundMethod()
+  async getStakingConfigTokenAddresses(
+    items: { networkId: string; provider: string; symbol: string }[],
+  ): Promise<(string | null)[]> {
+    return Promise.all(
+      items.map(async (item) => {
+        const config = await this.getStakingConfigs(item);
+        return config?.enabled && config.tokenAddress
+          ? config.tokenAddress
+          : null;
+      }),
+    );
   }
 
   @backgroundMethod()
@@ -3067,10 +4112,11 @@ class ServiceStaking extends ServiceBase {
     }>(`/earn/v1/estimate-fee`, {
       params: sendParams,
     });
-    return {
-      ...resp.data.data,
-      feeFiatValue: resp.data.data.feeFiatValue ?? '0',
-    };
+    const fee = resp.data.data;
+    return withParsedEarnSponsor({
+      ...fee,
+      feeFiatValue: fee.feeFiatValue ?? '0',
+    });
   }
 
   @backgroundMethod()
@@ -3423,12 +4469,17 @@ class ServiceStaking extends ServiceBase {
       networkUtils.isEvmNetwork({ networkId: tx.networkId })
         ? value.toLowerCase()
         : value;
-    const matches = [...this.earnOrderRecordAttempts.entries()].filter(
+    const attempts = [...this.earnOrderRecordAttempts.entries()].filter(
       ([, attempt]) =>
         attempt.guardHistory &&
-        (attempt.state === 'retryable' || attempt.state === 'sent') &&
         attempt.order?.networkId === tx.networkId &&
         normalize(attempt.order.txId) === normalize(tx.txId),
+    );
+    // None after a restart, or when the page closed before recording it
+    if (!attempts.length) return this.recoverEthenaOrderFromHistory(tx);
+    const matches = attempts.filter(
+      ([, attempt]) =>
+        attempt.state === 'retryable' || attempt.state === 'sent',
     );
     if (matches.length !== 1) return undefined;
     const [attemptId, attempt] = matches[0];
@@ -3489,6 +4540,91 @@ class ServiceStaking extends ServiceBase {
       );
     }
     return this.backgroundApi.simpleDb.earnOrders.getOrderByTxId(tx.txId);
+  }
+
+  /**
+   * The order of an Ethena withdrawal that was never recorded on this device:
+   * local history saved it with the transaction before the send, so it is
+   * found after a restart. The server's order is read first, so it is
+   * reported once and never with another transaction (G3.9).
+   */
+  private async recoverEthenaOrderFromHistory(tx: IChangedPendingTxInfo) {
+    const { accountId, networkId, txId } = tx;
+    // Ethena runs only on EVM networks
+    if (!networkUtils.isEvmNetwork({ networkId })) return undefined;
+    const normalize = (value: string) => value.toLowerCase();
+    const [xpub, accountAddress] = await Promise.all([
+      this.backgroundApi.serviceAccount.getAccountXpub({
+        accountId,
+        networkId,
+      }),
+      this.backgroundApi.serviceAccount.getAccountAddressForApi({
+        accountId,
+        networkId,
+      }),
+    ]);
+    if (!accountAddress) return undefined;
+    const { localHistory } = this.backgroundApi.simpleDb;
+    const params = { networkId, accountAddress, xpub };
+    const histories = await Promise.all([
+      localHistory.getAccountLocalHistoryPendingTxs(params),
+      localHistory.getAccountLocalHistoryConfirmedTxs(params),
+    ]);
+    const orders = histories
+      .flat()
+      .flatMap((item) =>
+        item.decodedTx.networkId === networkId &&
+        normalize(item.decodedTx.txid) === normalize(txId) &&
+        item.stakingInfo?.orderId
+          ? [{ ...item.stakingInfo, orderId: item.stakingInfo.orderId }]
+          : [],
+      );
+    const info = orders[0];
+    if (
+      !info ||
+      orders.some((item) => item.orderId !== info.orderId) ||
+      !earnUtils.isEthenaProvider({ providerName: info.protocol })
+    )
+      return undefined;
+    const detail = await this.getEarnOrderDetail({
+      accountId,
+      networkId,
+      orderId: info.orderId,
+      expectedAccountAddress: accountAddress,
+    });
+    if (
+      detail.orderId !== info.orderId ||
+      detail.networkId !== networkId ||
+      detail.action !== 'unstake' ||
+      (detail.txId && normalize(detail.txId) !== normalize(txId)) ||
+      (detail.status !== 'pending' &&
+        !(detail.status === 'created' && !detail.txId) &&
+        detail.status !==
+          (tx.status === EDecodedTxStatus.Confirmed ? 'success' : 'failed'))
+    ) {
+      defaultLogger.staking.page.workflowDiagnostic({
+        flow: 'earn',
+        step: 'recoverOrder',
+        networkId,
+        reason: 'orderMismatch',
+      });
+      return undefined;
+    }
+    // Saved as pending: the caller then reports its final status
+    const saved = await simpleDb.earnOrders.addOrder(
+      {
+        orderId: info.orderId,
+        networkId,
+        txId,
+        status: EDecodedTxStatus.Pending,
+        stakingLabel: info.label,
+        stakingProtocol: info.protocol,
+        stakingTags: info.tags,
+      },
+      { preserveExistingTx: true },
+    );
+    if (!saved) return undefined;
+    return this.backgroundApi.simpleDb.earnOrders.getOrderByTxId(txId);
   }
 
   @backgroundMethod()
@@ -3817,6 +4953,55 @@ class ServiceStaking extends ServiceBase {
     return response.data.data;
   }
 
+  /**
+   * The APY chart's series for a range (B16): cut and sampled by the server
+   * while EARN_CLIENT_FEATURES.apyHistoryRange is on, `from` telling where a
+   * shorter history starts. Otherwise, or once the server turned the range
+   * down this session, the full series getApyHistory reads, with no `range`,
+   * for the chart to cut by time itself.
+   */
+  @backgroundMethod()
+  async getApyHistoryForRange(params: {
+    networkId: string;
+    provider: string;
+    symbol: string;
+    vault?: string;
+    range: IEarnApyHistoryRange;
+  }): Promise<IEarnApyHistoryForRange> {
+    const { range, ...series } = params;
+    if (await this.isEarnClientFeatureEnabled('apyHistoryRange')) {
+      try {
+        const client = await this.getClient(EServiceEndpointEnum.Earn);
+        const response = await client.get<IApyHistoryResponse>(
+          '/earn/v1/apy/history',
+          {
+            params: {
+              networkId: series.networkId,
+              provider: series.provider.toLowerCase(),
+              symbol: series.symbol,
+              ...(series.vault ? { vault: series.vault } : {}),
+              range,
+            },
+          },
+        );
+        const { data, from } = response.data;
+        if (Array.isArray(data)) {
+          return {
+            items: data,
+            range,
+            ...(isEarnMsTimestamp(from) ? { from } : {}),
+          };
+        }
+        this.logEarnClientFeature('apyHistoryRange', 'invalidResponse');
+      } catch (error) {
+        if (!this.tripEarnClientFeature('apyHistoryRange', error)) {
+          throw error;
+        }
+      }
+    }
+    return { items: await this.getApyHistory(series) };
+  }
+
   @backgroundMethod()
   async getUnderlyingApyHistory(params: {
     networkId: string;
@@ -3858,7 +5043,8 @@ class ServiceStaking extends ServiceBase {
           markets: IBorrowMarketItem[];
         };
       }>('/earn/v1/borrow/markets');
-      return response.data.data?.markets || [];
+      const markets = response.data.data?.markets || [];
+      return markets.map(withCheckedLoanPairs);
     },
     {
       promise: true,
@@ -3875,7 +5061,7 @@ class ServiceStaking extends ServiceBase {
   async getBorrowMarketsStrict() {
     const client = await this.getClient(EServiceEndpointEnum.Earn);
     const response = await client.get<unknown>('/earn/v1/borrow/markets');
-    return parseBorrowMarketsResponse(response.data);
+    return parseBorrowMarketsResponse(response.data).map(withCheckedLoanPairs);
   }
 
   @backgroundMethod()
@@ -4314,9 +5500,9 @@ class ServiceStaking extends ServiceBase {
     withdrawAll?: boolean;
     repayAll?: boolean;
   }) {
-    return loadBorrowActionServiceUtils().then((utils) =>
-      utils.getBorrowEstimateFee(this, params),
-    );
+    return loadBorrowActionServiceUtils()
+      .then((utils) => utils.getBorrowEstimateFee(this, params))
+      .then((fee) => (fee ? withParsedEarnSponsor(fee) : fee));
   }
 
   @backgroundMethod()

@@ -59,6 +59,8 @@ type ITranslate = (id: ETranslations) => string;
 
 export type IEarnPositionSectionKind =
   | 'deposited'
+  /** principal still activating: in the holding, not earning yet (Everstake) */
+  | 'pendingActivation'
   | 'supplied'
   | 'borrowed'
   | 'rewards'
@@ -76,9 +78,14 @@ export type IEarnPositionSectionAsset = IEarnPositionAsset & {
   isOriginLead: boolean;
   /** ms; pending withdrawal rows whose provider knows when the funds free up */
   unlockAt?: number;
+  /** ms; Pending activation rows whose provider knows when the stake starts earning */
+  activatesAt?: number;
   /** reward rows: the claim the card runs, when the server attached one */
   claim?: IEarnPositionRewardClaim;
-  /** reward rows: `pending` when the user cannot claim the reward by itself yet */
+  /**
+   * reward rows: `pending` when the user cannot claim the reward by itself
+   * yet; a sent deposit's row (sentDeposits.utils): not read yet (D174)
+   */
   status?: 'pending';
   /** reward rows: the detail row's explanation, opened from the Pending badge */
   tooltip?: IEarnTooltip;
@@ -121,8 +128,13 @@ export type IEarnPositionAction = {
 export type IEarnPositionView = {
   /** the holding's main server position's groupId */
   key: string;
-  badgeLabel: string;
   isReadOnly?: boolean;
+  /**
+   * A lending market's card whose account read failed this time: its rows
+   * are the last ones read, so they stand read-only and the card says so
+   * with a Retry of its own (PORT-06)
+   */
+  isLoadFailed?: boolean;
   name?: string;
   /** assets + rewards - debts, the wallet position value */
   value: IProtocolValueState;
@@ -146,7 +158,7 @@ export type IEarnPositionView = {
    * only on that part (Spark); the Deposited panel shows it under the tokens.
    */
   effectiveDeposit?: IEarnPositionEffectiveDeposit;
-  /** what the holding holds, for the badge and the PnL line */
+  /** what the holding holds, for the PnL line and the row actions */
   hasDeposit: boolean;
   hasRewards: boolean;
   hasPendingWithdrawal: boolean;
@@ -182,6 +194,7 @@ const EARN_CATEGORIES: ReadonlySet<string> = new Set<IEarnPositionCategory>([
 // clashed with the deposit's Redeem, and Claimable with the rewards.
 const SECTION_TITLE_IDS: Record<IEarnPositionSectionKind, ETranslations> = {
   deposited: ETranslations.earn_deposited,
+  pendingActivation: ETranslations.earn_pending_activation,
   supplied: ETranslations.wallet_defi_asset_type_supplied,
   borrowed: ETranslations.wallet_defi_asset_type_borrowed,
   rewards: ETranslations.wallet_defi_position_module_rewards,
@@ -194,6 +207,7 @@ const SECTION_ASSET_TYPES: Record<
   IProtocolPositionSectionAssetType
 > = {
   deposited: 'supplied',
+  pendingActivation: 'supplied',
   supplied: 'supplied',
   borrowed: 'borrowed',
   rewards: 'rewards',
@@ -202,9 +216,11 @@ const SECTION_ASSET_TYPES: Record<
 };
 
 // Product (10-12): what sits in the vault first, its debt with it, then what
-// it has earned, then what is on its way out and what is ready to take.
+// it has earned, then what is on its way out and what is ready to take. A
+// stake still activating sits right under what earns (D394).
 const SECTION_ORDER: IEarnPositionSectionKind[] = [
   'deposited',
+  'pendingActivation',
   'supplied',
   'borrowed',
   'rewards',
@@ -266,13 +282,184 @@ function hasEnabledClaim(
   );
 }
 
+/** A stake still activating inside a position's deposit asset. */
+type IEarnActivation = {
+  /** token units */
+  amount: BigNumber;
+  /** request currency, when the server priced it */
+  fiatValue?: number;
+  /** ms */
+  activatesAt?: number;
+  /** the server's own count of what earns (B2), preferred over the remainder */
+  activeAmount?: BigNumber;
+  activeFiatValue?: number;
+};
+
+function finiteNumberOf(text: string | undefined): number | undefined {
+  if (!text) {
+    return undefined;
+  }
+  const value = Number(text);
+  return Number.isFinite(value) ? value : undefined;
+}
+
+function nonNegativeAmountOf(text: string | undefined): BigNumber | undefined {
+  if (text === undefined) {
+    return undefined;
+  }
+  const amount = new BigNumber(text);
+  return amount.isFinite() && amount.gte(0) ? amount : undefined;
+}
+
+// Server payloads are untyped at runtime: only a positive finite date counts
+function activatesAtOf(facts: { activatesAt?: unknown }): number | undefined {
+  const value = facts.activatesAt;
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+    ? value
+    : undefined;
+}
+
+/**
+ * The stake a position still has activating (Everstake; dev-doc 4.8):
+ * `earn.pendingActivation`, else the investment's Pending activation rows,
+ * the ones the detail page lists. Either is already inside the deposit
+ * asset. Nothing when the stake earns in full or the amount is unreadable.
+ */
+function activationOf(
+  source: IEarnPortfolioPosition,
+): IEarnActivation | undefined {
+  const { pendingActivation, investment } = source.earn;
+  if (pendingActivation) {
+    const amount = nonNegativeAmountOf(pendingActivation.amount);
+    if (!amount?.gt(0)) {
+      return undefined;
+    }
+    const activeAmount = nonNegativeAmountOf(pendingActivation.activeAmount);
+    return {
+      amount,
+      fiatValue: finiteNumberOf(pendingActivation.fiatValue),
+      activatesAt: activatesAtOf(pendingActivation),
+      activeAmount,
+      activeFiatValue: activeAmount
+        ? finiteNumberOf(pendingActivation.activeFiatValue)
+        : undefined,
+    };
+  }
+  const rows = (investment.assetsStatus ?? []).filter(
+    (row) => row.kind === 'pendingActivation',
+  );
+  const amounts = rows.map((row) => nonNegativeAmountOf(row.amount));
+  if (rows.length === 0 || amounts.some((amount) => amount === undefined)) {
+    return undefined;
+  }
+  const amount = amounts.reduce<BigNumber>(
+    (sum, item) => (item ? sum.plus(item) : sum),
+    new BigNumber(0),
+  );
+  if (!amount.gt(0)) {
+    return undefined;
+  }
+  const fiatValues = rows.map((row) => finiteNumberOf(row.fiatValue));
+  const dates = rows
+    .map((row) => activatesAtOf(row))
+    .filter((date): date is number => date !== undefined);
+  return {
+    amount,
+    fiatValue: fiatValues.every((value) => value !== undefined)
+      ? fiatValues.reduce<number>((sum, value) => sum + (value ?? 0), 0)
+      : undefined,
+    // One row for all of it: dated when the last of it starts earning
+    activatesAt: dates.length > 0 ? Math.max(...dates) : undefined,
+  };
+}
+
+/** The deposit asset holding the activating stake: the protocol's token, else the only deposit asset. */
+function activatingAssetOf(
+  source: IEarnPortfolioPosition,
+): IEarnPositionAsset | undefined {
+  const deposits = source.assets.filter(
+    (asset) => asset.category !== 'claimable' && asset.category !== 'unstaking',
+  );
+  const symbol = source.earn.symbol.toUpperCase();
+  return (
+    deposits.find((asset) => asset.symbol.toUpperCase() === symbol) ??
+    (deposits.length === 1 ? deposits[0] : undefined)
+  );
+}
+
+/**
+ * The deposit asset cut in two (D392, D394): what earns, Deposited, and the
+ * stake still activating, Pending activation. The two values add up to the
+ * asset's, so the card, its protocol row and the header keep their totals;
+ * an unpriced asset leaves both unpriced. Nothing earns yet when the
+ * activating stake is all of it.
+ */
+function splitActivation(
+  asset: IEarnPositionAsset,
+  activation: IEarnActivation,
+):
+  | {
+      active?: IEarnPositionAsset;
+      pending: IEarnPositionAsset & { activatesAt?: number };
+    }
+  | undefined {
+  const total = nonNegativeAmountOf(asset.amount);
+  if (!total?.gt(0)) {
+    return undefined;
+  }
+  // Rounding can put the activating stake a hair over the deposit
+  const pendingAmount = BigNumber.min(activation.amount, total);
+  const activeAmount = activation.activeAmount
+    ? BigNumber.min(activation.activeAmount, total)
+    : total.minus(pendingAmount);
+  const { value } = asset;
+  let activeValue = value;
+  let pendingValue = value;
+  if (Number.isFinite(value)) {
+    const clamp = (part: number) => Math.min(Math.max(part, 0), value);
+    if (activation.activeAmount && activation.activeFiatValue !== undefined) {
+      activeValue = clamp(activation.activeFiatValue);
+      pendingValue = value - activeValue;
+    } else {
+      pendingValue = clamp(
+        activation.fiatValue ??
+          new BigNumber(value).times(pendingAmount).div(total).toNumber(),
+      );
+      activeValue = value - pendingValue;
+    }
+  }
+  const { note, ...base } = asset;
+  const active = activeAmount.gt(0)
+    ? {
+        ...base,
+        ...(note ? { note } : {}),
+        amount: activeAmount.toFixed(),
+        value: activeValue,
+      }
+    : undefined;
+  return {
+    active,
+    pending: {
+      ...base,
+      // The row's line stays with what earns, else moves with the stake
+      ...(note && !active ? { note } : {}),
+      amount: pendingAmount.toFixed(),
+      value: pendingValue,
+      ...(activation.activatesAt
+        ? { activatesAt: activation.activatesAt }
+        : {}),
+    },
+  };
+}
+
 /**
  * The card's sections, from every state of the holding: the staked
- * principal (Supplied on a loan) with its debts, the rewards (Lista's Check
- * row included, its button being the way to the amount), each withdrawal in
- * progress dated when the provider knows (soonest first), and the principal
- * out of its cooldown, ready to claim. Each row keeps its server position
- * so the shared sections can act on it.
+ * principal (Supplied on a loan) with its debts, the stake still activating
+ * apart from what earns, the rewards (Lista's Check row included, its
+ * button being the way to the amount), each withdrawal in progress dated
+ * when the provider knows (soonest first), and the principal out of its
+ * cooldown, ready to claim. Each row keeps its server position so the
+ * shared sections can act on it.
  */
 function buildSections({
   sources,
@@ -314,6 +501,8 @@ function buildSections({
   const principalKind: IEarnPositionSectionKind =
     category === 'lending' ? 'supplied' : 'deposited';
   sources.forEach((source) => {
+    const activation = activationOf(source);
+    const activatingAsset = activation ? activatingAssetOf(source) : undefined;
     source.assets.forEach((asset) => {
       switch (asset.category) {
         case 'claimable':
@@ -325,8 +514,20 @@ function buildSections({
             unlockAt: source.earn.unstaking?.unlockAt,
           });
           break;
-        default:
-          push(principalKind, source, asset);
+        default: {
+          const split =
+            activation && asset === activatingAsset
+              ? splitActivation(asset, activation)
+              : undefined;
+          if (!split) {
+            push(principalKind, source, asset);
+            break;
+          }
+          if (split.active) {
+            push(principalKind, source, split.active);
+          }
+          push('pendingActivation', source, split.pending);
+        }
       }
     });
     source.debts.forEach((asset) => push('borrowed', source, asset));
@@ -399,32 +600,15 @@ function buildPositionView({
   });
   const has = (kind: IEarnPositionSectionKind) =>
     sections.some((section) => section.kind === kind);
-  const hasDeposit = has('deposited') || has('supplied');
+  // A stake still activating is principal in the protocol too
+  const hasDeposit =
+    has('deposited') || has('supplied') || has('pendingActivation');
   const hasRewards = has('rewards');
   const hasPendingWithdrawal = has('pendingWithdrawal');
   const hasClaimable = has('claimable');
-  // Product (10-13): a holding reads as what the user put in, Deposit for
-  // every protocol, the label the wallet DeFi page gives deposit positions;
-  // a loan reads Lending, and a holding that is nothing but withdrawals in
-  // progress reads Locked, a state. One color for every badge.
-  let badgeId: ETranslations;
-  if (category === 'lending') {
-    badgeId = ETranslations.wallet_defi_position_module_lending;
-  } else if (
-    hasPendingWithdrawal &&
-    !hasDeposit &&
-    !hasClaimable &&
-    !hasRewards
-  ) {
-    badgeId = ETranslations.wallet_defi_position_module_locked;
-  } else {
-    badgeId = ETranslations.wallet_defi_position_module_deposit;
-  }
-  const badgeLabel = translate(badgeId);
   return {
     key: source.groupId,
     isReadOnly,
-    badgeLabel,
     name: source.name || undefined,
     value: getProtocolPositionSectionsValueState(countedSections(sections)),
     meta:

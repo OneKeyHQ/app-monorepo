@@ -6,7 +6,7 @@ import {
   ANIMATE_ONLY_OPACITY,
   ANIMATE_ONLY_TRANSFORM,
 } from '@onekeyhq/components/src/utils/animationConstants';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { isEarnDesktopDesignPlatform } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 
 type IFAQAccordionProps<T> = {
   items?: T[];
@@ -36,7 +36,7 @@ export function FAQAccordion<T>({
           <Accordion.Item value={itemKey} key={itemKey}>
             <Accordion.Trigger
               unstyled
-              {...(platformEnv.isDesktop
+              {...(isEarnDesktopDesignPlatform()
                 ? { 'aria-controls': `${faqContentId}-${index}` }
                 : undefined)}
               flexDirection="row"
@@ -76,7 +76,7 @@ export function FAQAccordion<T>({
             <Accordion.HeightAnimator
               transition="quick"
               overflow="hidden"
-              {...(platformEnv.isDesktop
+              {...(isEarnDesktopDesignPlatform()
                 ? { id: `${faqContentId}-${index}` }
                 : undefined)}
             >

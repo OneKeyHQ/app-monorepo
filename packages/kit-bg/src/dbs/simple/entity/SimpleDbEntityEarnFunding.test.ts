@@ -1,5 +1,6 @@
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { createMemoryStorage } from '@onekeyhq/shared/src/test-utils/mocks/memoryStorage';
+import { EEarnLabels } from '@onekeyhq/shared/types/staking';
 
 import { SimpleDbEntityEarnFunding } from './SimpleDbEntityEarnFunding';
 
@@ -103,6 +104,58 @@ it('recovers a source-less transaction only for its original identity and attemp
       )
     ).applied,
   ).toBe(false);
+  expect(
+    (await restarted.recoverDestinationFunding(scope, candidate, 'tx')).funding,
+  ).toMatchObject({
+    status: 'submitted',
+    txId: 'tx',
+    destinationRecovery: recovery,
+  });
+});
+
+// #99: the order a recovered transaction reports to is kept with its
+// recovery identity, and a malformed one is refused before the send
+it('keeps a valid order with the recovery identity and refuses a malformed one', async () => {
+  const { entity, storage } = createFundingEntity();
+  const recovery = {
+    uuid: 'order-uuid',
+    accountId: 'wallet-a',
+    networkId: 'evm--1',
+    accountAddress: '0xowner',
+    order: {
+      orderId: 'order-1',
+      label: EEarnLabels.Borrow,
+      protocol: 'aave',
+      tags: ['loan'],
+    },
+  };
+  for (const order of [
+    { orderId: '' },
+    { orderId: 'order-1', label: 'Lend' },
+    { orderId: 'order-1', tags: Array.from({ length: 17 }, () => 'tag') },
+    { orderId: 'order-1', tags: [''] },
+  ]) {
+    await expect(
+      entity.changeFunding('bad', {
+        type: 'claim',
+        attemptId: 'bad',
+        // A record written by another build may hold anything
+        destinationRecovery: {
+          ...recovery,
+          order,
+        } as unknown as typeof recovery,
+      }),
+    ).resolves.toMatchObject({ applied: false });
+  }
+  await entity.changeFunding(scope, {
+    type: 'claim',
+    attemptId: 'with-order',
+    destinationRecovery: recovery,
+  });
+  const restarted = createFundingEntity(storage).entity;
+  const candidate = await restarted.getDestinationRecoveryCandidate(scope);
+  if (!candidate) throw new OneKeyLocalError('Missing candidate');
+  expect(candidate.recovery.order).toEqual(recovery.order);
   expect(
     (await restarted.recoverDestinationFunding(scope, candidate, 'tx')).funding,
   ).toMatchObject({
@@ -559,6 +612,50 @@ it('serializes distinct loan steps in one market while allowing unrelated market
   ).toBe(true);
 });
 
+it('lists what holds a market group without changing it (LOANS-33)', async () => {
+  const { entity } = createFundingEntity();
+  const group = 'lending-market-a';
+  await entity.changeFunding('supply', {
+    type: 'claim',
+    attemptId: 'supply-action',
+    group,
+  });
+  await entity.changeFunding('supply', {
+    type: 'submitted',
+    attemptId: 'supply-action',
+    txId: 'supply-tx',
+  });
+  await entity.changeFunding('other-supply', {
+    type: 'claim',
+    attemptId: 'other-action',
+    group: 'lending-market-b',
+  });
+  await entity.changeFunding('plain', {
+    type: 'claim',
+    attemptId: 'plain-action',
+  });
+  const stored = await entity.getRawData();
+
+  expect(await entity.getGroupFunding(group)).toEqual([
+    { scope: 'supply', funding: await entity.getFunding('supply') },
+  ]);
+  expect(await entity.getGroupFunding('lending-market-c')).toEqual([]);
+  expect(await entity.getGroupFunding('')).toEqual([]);
+  // A read only
+  expect(await entity.getRawData()).toEqual(stored);
+  // What it lists is what turns a new window's claim on the group down
+  expect(
+    (
+      await entity.changeFunding('bridge', {
+        type: 'claim',
+        attemptId: 'late-window',
+        group,
+        startsGroup: true,
+      })
+    ).applied,
+  ).toBe(false);
+});
+
 it('consumes a bridge receipt once the supply settles and keeps the evidence needed to borrow', async () => {
   const { entity } = createFundingEntity();
   const group = 'lending-market';
@@ -968,4 +1065,284 @@ it('keeps unreadable data intact and refuses to send when existing state cannot 
     entity.changeFunding(scope, { type: 'claim', attemptId: 'owner' }),
   ).rejects.toThrow('invalid persisted data');
   expect(storage.value).toBe('{broken state');
+});
+
+it('lets the user dismiss only the unknown send it was asked about', async () => {
+  const { entity } = createFundingEntity();
+  const group = 'lending-market-a';
+  await entity.changeFunding(scope, {
+    type: 'claim',
+    attemptId: 'lost',
+    group,
+  });
+  await expect(entity.getAbandonCandidate(scope)).resolves.toEqual({
+    attemptId: 'lost',
+  });
+  // A newer attempt in the same place is not the one the user dismissed
+  await expect(entity.abandonFunding(scope, 'other')).resolves.toMatchObject({
+    applied: false,
+  });
+  expect((await entity.getFunding(scope))?.status).toBe('unknown');
+  await expect(entity.abandonFunding(scope, 'lost')).resolves.toMatchObject({
+    applied: true,
+    funding: null,
+  });
+  expect(await entity.getFunding(scope)).toBeNull();
+  // The market takes its next step again
+  await expect(
+    entity.changeFunding('borrow', { type: 'claim', attemptId: 'next', group }),
+  ).resolves.toMatchObject({ applied: true });
+  await expect(entity.getAbandonCandidate('missing')).resolves.toBeUndefined();
+  await expect(entity.abandonFunding(scope, '')).rejects.toThrow(
+    'Invalid Earn funding change',
+  );
+});
+
+it('keeps a sent, funded or checkable external send from being dismissed', async () => {
+  const { entity } = createFundingEntity();
+  await entity.changeFunding('sent', { type: 'claim', attemptId: 'sent' });
+  await entity.changeFunding('sent', {
+    type: 'submitted',
+    attemptId: 'sent',
+    txId: 'sent-tx',
+  });
+  await entity.changeFunding('funded', { type: 'claim', attemptId: 'funded' });
+  await entity.changeFunding('funded', {
+    type: 'submitted',
+    attemptId: 'funded',
+    txId: 'funded-tx',
+  });
+  await entity.changeFunding('funded', {
+    type: 'settled',
+    txId: 'funded-tx',
+    receivedAmount: '1',
+  });
+  for (const key of ['sent', 'funded']) {
+    await expect(entity.getAbandonCandidate(key)).resolves.toBeUndefined();
+    await expect(entity.abandonFunding(key, key)).resolves.toMatchObject({
+      applied: false,
+    });
+  }
+  // An external wallet reported one transaction: a recheck follows it
+  await entity.changeFunding(scope, {
+    type: 'claim',
+    attemptId: 'owner',
+    swapRecovery,
+    swapTxUuid: 'swap-uuid',
+  });
+  const identity = {
+    uuid: 'swap-uuid',
+    accountId: 'wallet-a',
+    networkId: 'evm--1',
+    senderAddress: '0xA',
+  };
+  await entity.recordExternalSwapAcceptance({ ...identity, txid: '0xabc' });
+  await expect(entity.getAbandonCandidate(scope)).resolves.toBeUndefined();
+  await expect(entity.abandonFunding(scope, 'owner')).resolves.toMatchObject({
+    applied: false,
+  });
+  // Two different ones: no recheck can tell which, so it can be dismissed
+  await entity.recordExternalSwapAcceptance({ ...identity, txid: '0xdef' });
+  await expect(entity.getAbandonCandidate(scope)).resolves.toEqual({
+    attemptId: 'owner',
+  });
+  await expect(entity.abandonFunding(scope, 'owner')).resolves.toMatchObject({
+    applied: true,
+  });
+  expect(await entity.getFunding(scope)).toBeNull();
+});
+
+// PR-30: a submitted record follows a transaction sped up or cancelled from
+// History, and settles on whichever hash ran
+describe('replacements of a submitted funding transaction', () => {
+  const recovery = {
+    uuid: 'replace-uuid',
+    accountId: 'wallet-a',
+    networkId: 'evm--1',
+    accountAddress: '0xowner',
+  };
+  const submit = async (
+    entity: SimpleDbEntityEarnFunding,
+    key = scope,
+    options: { networkId?: string; nonce?: number } = {},
+  ) => {
+    await entity.changeFunding(key, {
+      type: 'claim',
+      attemptId: `attempt-${key}`,
+      intentAmount: '1',
+      destinationRecovery: {
+        ...recovery,
+        uuid: `uuid-${key}`,
+        networkId: options.networkId ?? recovery.networkId,
+      },
+    });
+    await entity.changeFunding(key, {
+      type: 'submitted',
+      attemptId: `attempt-${key}`,
+      txId: '0xA',
+      nonce: options.nonce,
+    });
+  };
+
+  it('adds each replacement, keeps a cancel a cancel and records the nonce once', async () => {
+    const { entity } = createFundingEntity();
+    await submit(entity);
+    await expect(
+      entity.recordReplacement({
+        networkId: 'evm--1',
+        prevTxId: '0xa',
+        nextTxId: '0xB',
+        nonce: 4,
+      }),
+    ).resolves.toEqual([scope]);
+    await entity.recordReplacement({
+      networkId: 'evm--1',
+      prevTxId: '0xB',
+      nextTxId: '0xC',
+      cancel: true,
+    });
+    await entity.recordReplacement({
+      networkId: 'evm--1',
+      prevTxId: '0xC',
+      nextTxId: '0xD',
+      nonce: 9,
+    });
+    await expect(entity.getFunding(scope)).resolves.toMatchObject({
+      status: 'submitted',
+      txId: '0xA',
+      nonce: 4,
+      replacements: [
+        { txId: '0xB' },
+        { txId: '0xC', cancel: true },
+        { txId: '0xD', cancel: true },
+      ],
+    });
+    await expect(
+      entity.recordReplacement({
+        networkId: 'evm--1',
+        prevTxId: '0xC',
+        nextTxId: '0xd',
+      }),
+    ).resolves.toEqual([]);
+  });
+
+  it('stops at eight replacements', async () => {
+    const { entity } = createFundingEntity();
+    await submit(entity);
+    let prev = '0xA';
+    for (let index = 0; index < 9; index += 1) {
+      const next = `0x${index}`;
+      await entity.recordReplacement({
+        networkId: 'evm--1',
+        prevTxId: prev,
+        nextTxId: next,
+      });
+      prev = next;
+    }
+    const funding = await entity.getFunding(scope);
+    expect(
+      funding?.status === 'submitted' ? funding.replacements : undefined,
+    ).toHaveLength(8);
+  });
+
+  it('leaves unknown, funded and other-network records alone', async () => {
+    const { entity } = createFundingEntity();
+    await submit(entity, 'other-network', { networkId: 'evm--56' });
+    await entity.changeFunding('unknown', {
+      type: 'claim',
+      attemptId: 'unknown',
+    });
+    await submit(entity, 'funded');
+    await entity.changeFunding('funded', {
+      type: 'settled',
+      txId: '0xA',
+      receivedAmount: '1',
+    });
+    await expect(
+      entity.recordReplacement({
+        networkId: 'evm--1',
+        prevTxId: '0xA',
+        nextTxId: '0xB',
+      }),
+    ).resolves.toEqual([]);
+  });
+
+  it('settles on a speed-up that ran but never on a cancel', async () => {
+    const { entity } = createFundingEntity();
+    await submit(entity);
+    await entity.recordReplacement({
+      networkId: 'evm--1',
+      prevTxId: '0xA',
+      nextTxId: '0xB',
+    });
+    await entity.recordReplacement({
+      networkId: 'evm--1',
+      prevTxId: '0xB',
+      nextTxId: '0xC',
+      cancel: true,
+    });
+    await expect(
+      entity.changeFunding(scope, {
+        type: 'settled',
+        txId: '0xC',
+        receivedAmount: '1',
+      }),
+    ).resolves.toMatchObject({ applied: false });
+    await expect(
+      entity.changeFunding(scope, {
+        type: 'settled',
+        txId: '0xb',
+        receivedAmount: '1',
+      }),
+    ).resolves.toMatchObject({
+      applied: true,
+      funding: { status: 'funded', txId: '0xb', receivedAmount: '1' },
+    });
+  });
+
+  it('keeps a nonce from History only for its own transaction and only where none is known', async () => {
+    const { entity } = createFundingEntity();
+    await submit(entity);
+    await entity.recordNonce(scope, '0xb', 1);
+    await entity.recordNonce(scope, '0xa', 3);
+    await entity.recordNonce(scope, '0xA', 5);
+    await expect(entity.getFunding(scope)).resolves.toMatchObject({
+      nonce: 3,
+    });
+    await submit(entity, 'with-nonce', { nonce: 2 });
+    await expect(entity.getFunding('with-nonce')).resolves.toMatchObject({
+      status: 'submitted',
+      nonce: 2,
+    });
+  });
+
+  it('reads old records and refuses a malformed replacement list', async () => {
+    const valid = createFundingEntity().entity;
+    await valid.setRawData({
+      old: {
+        attemptId: 'old',
+        state: { status: 'submitted', txId: '0xA' },
+      },
+    });
+    await expect(valid.getFunding('old')).resolves.toEqual({
+      status: 'submitted',
+      txId: '0xA',
+    });
+    const malformed = createFundingEntity(
+      createMemoryStorage({
+        data: {
+          bad: {
+            attemptId: 'bad',
+            state: {
+              status: 'submitted',
+              txId: '0xA',
+              replacements: [{ txId: '' }],
+            },
+          },
+        },
+        updatedAt: 1,
+      }),
+    ).entity;
+    await expect(malformed.getFunding('bad')).rejects.toThrow();
+  });
 });

@@ -53,6 +53,12 @@ import { useDebounce } from '@onekeyhq/kit/src/hooks/useDebounce';
 import { useSignatureConfirm } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
 import { navigateToReferralLanding } from '@onekeyhq/kit/src/routes/config/deeplink/referralLandingLink';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
+import {
+  EARN_PHONE_PHASES,
+  EARN_PHONE_PHASE_NEEDS,
+  EARN_PHONE_ROLLOUT,
+  isEarnPhonePhaseOn,
+} from '@onekeyhq/kit/src/views/Earn/earnPhoneRollout';
 import { getPrimeFreeTrialQuotaOfUser } from '@onekeyhq/kit/src/views/Prime/utils/primeFreeTrialAccess';
 import {
   usePrimeFreeTrialAtom,
@@ -63,7 +69,10 @@ import {
   getDevSettingsNetworkThrottleEnabled,
   useDevSettingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings';
-import type { ITradingViewKLineMockEmptyInterval } from '@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings';
+import type {
+  IEarnPhonePhaseName,
+  ITradingViewKLineMockEmptyInterval,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings';
 import appDeviceInfo from '@onekeyhq/shared/src/appDeviceInfo/appDeviceInfo';
 import {
   ONEKEY_API_HOST,
@@ -148,6 +157,16 @@ import { SentryCrashSettings } from './SentryCrashSettings';
 import { showDevOnlyPasswordDialog } from './showDevOnlyPasswordDialog';
 import { SwapLiveActivityPanel } from './SwapLiveActivityPanel';
 import { TestAccountsDevSetting } from './TestAccountsDevSetting';
+
+// The Earn phone design's phases, as PHONE-BUILD-PLAN numbers them
+const EARN_PHONE_PHASE_TITLES: Record<IEarnPhonePhaseName, string> = {
+  earnSheet: 'Phase 1 Earn 面板',
+  sheets: 'Phase 2 取款、完成页、管理贷款、储备页',
+  portfolio: 'Phase 3 My portfolio',
+  home: 'Phase 4 首页 Earn tab',
+  loans: 'Phase 5 Loans 面板和 Loans tab',
+  guide: 'Phase 6 向导',
+};
 
 const LazyNavigationDiagnosticsSection = LazyLoad(async () => {
   const { NavigationDiagnosticsSection } =
@@ -1390,6 +1409,76 @@ const BaseDevSettingsSection = () => {
                       >
                         <Switch size={ESwitchSize.small} />
                       </SectionFieldItem>
+                      <SectionFieldItem
+                        icon="LabOutline"
+                        name="forceEarnClientFeatures"
+                        title="强制开启 Earn 新接口（EARN_CLIENT_FEATURES）"
+                        subtitle={
+                          devSettings.settings?.forceEarnClientFeatures
+                            ? '已强制请求 Total earned、代付资格、APY 范围和取款方式接口，忽略远端开关'
+                            : '按远端 EARN_CLIENT_FEATURES 开关决定是否请求（默认）'
+                        }
+                        searchKeywords="earn total earned sponsor eligibility apy range withdraw ways EARN_CLIENT_FEATURES 累计收益 代付"
+                      >
+                        <Switch size={ESwitchSize.small} />
+                      </SectionFieldItem>
+                      {EARN_PHONE_PHASES.map((phase) => {
+                        const override =
+                          devSettings.settings?.earnPhonePhases?.[phase];
+                        const releaseOn = EARN_PHONE_ROLLOUT[phase];
+                        const needs = EARN_PHONE_PHASE_NEEDS[phase];
+                        const needsNote = needs
+                          ? `；需要同时打开：${needs
+                              .map((needed) => EARN_PHONE_PHASE_TITLES[needed])
+                              .join('、')}`
+                          : '';
+                        return (
+                          <SectionPressItem
+                            key={phase}
+                            icon="LabOutline"
+                            title={`Earn 手机设计：${EARN_PHONE_PHASE_TITLES[phase]}`}
+                            subtitle={`${
+                              override === undefined
+                                ? `跟随本版本（${releaseOn ? '开' : '关'}）`
+                                : `已覆盖为${override ? '开' : '关'}，本版本默认${
+                                    releaseOn ? '开' : '关'
+                                  }`
+                            }${needsNote}`}
+                            searchKeywords={`earn phone rollout phase ${phase} 手机 阶段 开关`}
+                            drillIn={false}
+                          >
+                            <Switch
+                              size={ESwitchSize.small}
+                              value={isEarnPhonePhaseOn(
+                                phase,
+                                devSettings.settings?.earnPhonePhases,
+                              )}
+                              onChange={(value: boolean) => {
+                                void backgroundApiProxy.serviceDevSetting.updateDevSetting(
+                                  'earnPhonePhases',
+                                  {
+                                    ...devSettings.settings?.earnPhonePhases,
+                                    [phase]: value,
+                                  },
+                                );
+                              }}
+                            />
+                          </SectionPressItem>
+                        );
+                      })}
+                      {devSettings.settings?.earnPhonePhases ? (
+                        <SectionPressItem
+                          icon="RefreshCcwOutline"
+                          title="Earn 手机设计：恢复本版本的阶段开关"
+                          searchKeywords="earn phone rollout phase reset 手机 阶段 恢复"
+                          onPress={() => {
+                            void backgroundApiProxy.serviceDevSetting.updateDevSetting(
+                              'earnPhonePhases',
+                              undefined,
+                            );
+                          }}
+                        />
+                      ) : null}
                       <SectionFieldItem
                         icon="ShieldOutline"
                         name="disableIpTableFailover"

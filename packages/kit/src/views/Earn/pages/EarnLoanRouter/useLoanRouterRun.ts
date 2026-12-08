@@ -9,6 +9,7 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useSignatureConfirm } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
 import { waitForTxFinalStatus } from '@onekeyhq/kit/src/utils/waitForTxFinalStatus';
+import { resolveEarnFundingTxOutcome } from '@onekeyhq/kit/src/views/Earn/tasks/earnFundingTxOutcome';
 import { createEarnPreActionTracker } from '@onekeyhq/kit/src/views/Earn/tasks/earnPreActionTracker';
 import { createLateEarnOrderRecorder } from '@onekeyhq/kit/src/views/Earn/tasks/lateEarnOrderRecorder';
 import {
@@ -19,7 +20,10 @@ import {
 } from '@onekeyhq/kit/src/views/Earn/tasks/taskAccount';
 import type { IApproveInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import type { IOneKeyError } from '@onekeyhq/shared/src/errors/types/errorTypes';
+import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { isKnownTranslationKey } from '@onekeyhq/shared/src/locale/translationKeys';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
@@ -42,7 +46,9 @@ import {
 import { useEarnRiskWarningGate } from '../../../Staking/components/EarnRiskWarningDialog';
 import { useCommittedEarnScopeGuard } from '../../../Staking/hooks/useCommittedEarnScopeGuard';
 import { buildBorrowTag } from '../../../Staking/utils/utils';
+import { showEarnErrorToast } from '../../components/EarnWaysRow/earnErrorToast';
 import {
+  abandonEarnFunding,
   completeEarnFunding,
   getEarnFunding,
   recoverEarnFundingDestination,
@@ -52,7 +58,13 @@ import {
   settleEarnFunding,
   useEarnFunding,
 } from '../EarnRouter/earnFundingRegistry';
+import {
+  createEarnFundingTxReaders,
+  getEarnFundingNonce,
+  toEarnFundingOrder,
+} from '../EarnRouter/earnFundingTxReaders';
 
+import { holdLoanSend, isLoanSendLive } from './loanLiveSends';
 import {
   getLoanRunAfterSupply,
   hasLoanSupplySettled,
@@ -66,6 +78,7 @@ import { canSupplyForLoan, readLoanRoutePosition } from './useLoanRouterFacts';
 import type {
   ILoanRoute,
   ILoanRouterToken,
+  ILoanStep,
   ILoanSupplyOutcome,
   ILoanTxOutcome,
 } from './loanRouter.utils';
@@ -125,6 +138,36 @@ function assertLoanSendCurrent(plan: ILoanExecutionPlan) {
 const LOAN_UNKNOWN = new OneKeyLocalError(
   'Loan transaction outcome is unknown',
 );
+
+// A step's own transaction: through, turned down before anything was sent,
+// or sent and failed on chain
+type ILoanStepResult = 'done' | 'rejected' | 'failed';
+
+const LOAN_STEPS = ['approval', 'supply', 'delegation', 'borrow'] as const;
+type ILoanStepKey = (typeof LOAN_STEPS)[number];
+
+// The unknown sends a recheck left as they were, with the press they came
+// from: what a confirmed Dismiss lets go, and nothing newer in their place
+type ILoanDismissible = {
+  plan: ILoanExecutionPlan;
+  attempts: { key: string; attemptId: string }[];
+};
+
+async function readLoanDismissible(plan: ILoanExecutionPlan) {
+  const attempts = await Promise.all(
+    LOAN_STEPS.map(async (step) => {
+      const key = loanOperationKey(plan, step);
+      const candidate =
+        await backgroundApiProxy.serviceStaking.getEarnFundingAbandonCandidate(
+          key,
+        );
+      // A send another window still has under way is not let go
+      if (!candidate || (await isLoanSendLive(key))) return [];
+      return [{ key, attemptId: candidate.attemptId }];
+    }),
+  );
+  return attempts.flat();
+}
 
 async function reserveLoanStep(
   plan: ILoanExecutionPlan,
@@ -226,9 +269,18 @@ export function useLoanRouterRun({
     (IEarnFundingReceipt & { hasSource?: true }) | undefined
   >(undefined);
   const startingRef = useRef(false);
+  const [isStarting, setIsStarting] = useState(false);
   const closingSupplyRef = useRef<symbol | undefined>(undefined);
   const abortRef = useRef<AbortController | undefined>(undefined);
-  useEffect(() => () => abortRef.current?.abort(), []);
+  // A recheck's own: it may wait on the chain for long after the page left
+  const reconcileAbortRef = useRef<AbortController | undefined>(undefined);
+  useEffect(
+    () => () => {
+      abortRef.current?.abort();
+      reconcileAbortRef.current?.abort();
+    },
+    [],
+  );
   const onDoneRef = useRef(onDone);
   onDoneRef.current = onDone;
   const isOwnerVerifiedRef = useRef(isOwnerVerified);
@@ -305,14 +357,19 @@ export function useLoanRouterRun({
   const borrowFunding = useEarnFunding(borrowKey);
   const [isRechecking, setIsRechecking] = useState(false);
   const [isClosingSupply, setIsClosingSupply] = useState(false);
+  const [isDismissing, setIsDismissing] = useState(false);
+  const [dismissible, setDismissible] = useState<ILoanDismissible>();
   useEffect(() => {
     abortRef.current?.abort();
+    reconcileAbortRef.current?.abort();
     closingSupplyRef.current = undefined;
     pendingPlanRef.current = undefined;
     setHasApprovalStep(false);
     setPhase('idle');
     setIsRechecking(false);
     setIsClosingSupply(false);
+    setIsDismissing(false);
+    setDismissible(undefined);
   }, [
     networkAccountId,
     networkId,
@@ -331,7 +388,7 @@ export function useLoanRouterRun({
   // The wallet's confirm: whether it went out; a rejection or a failed send
   // reads as not sent. A lending transaction is tracked as the Borrow
   // page's are
-  const confirm = useCallback(
+  const confirmSend = useCallback(
     ({
       plan,
       encodedTx,
@@ -340,6 +397,7 @@ export function useLoanRouterRun({
       orderId,
       reservation,
       source,
+      onConfirmationEnd,
     }: {
       plan: ILoanExecutionPlan;
       encodedTx?: IEncodedTx;
@@ -348,6 +406,9 @@ export function useLoanRouterRun({
       orderId?: string;
       reservation: ILoanReservation;
       source?: IEarnFundingReceipt;
+      // Once no send of this confirm can start or is still out, which can be
+      // after the promise settles: the confirm closed while the wallet signs
+      onConfirmationEnd?: () => void;
     }) =>
       new Promise<string | undefined>((resolve, reject) => {
         const recordLateOrder = createLateEarnOrderRecorder();
@@ -397,18 +458,28 @@ export function useLoanRouterRun({
             reject(LOAN_UNKNOWN);
           }
         };
+        let hasEnded = false;
+        const end = () => {
+          if (hasEnded) return;
+          hasEnded = true;
+          onConfirmationEnd?.();
+        };
         const failBeforeSend = (error: unknown) => {
           confirmationClosed = true;
+          // The claim stays, but no send of this confirm can start any more
           if (duplicateDestinationGuard) {
             uncertain();
+            end();
             return;
           }
-          void releaseBeforeSend().then(() => {
-            if (!isSettled) {
-              isSettled = true;
-              reject(error);
-            }
-          }, uncertain);
+          void releaseBeforeSend()
+            .then(() => {
+              if (!isSettled) {
+                isSettled = true;
+                reject(error);
+              }
+            }, uncertain)
+            .finally(end);
         };
         void navigationToTxConfirm({
           encodedTx,
@@ -517,6 +588,10 @@ export function useLoanRouterRun({
                   throw LOAN_UNKNOWN;
                 }
                 if (tx?.uuid?.trim()) {
+                  const order = toEarnFundingOrder(
+                    orderId ?? stakingInfo?.orderId,
+                    stakingInfo,
+                  );
                   claimInFlight = reservation.markUnknown(
                     undefined,
                     undefined,
@@ -525,6 +600,7 @@ export function useLoanRouterRun({
                       accountId: plan.networkAccountId,
                       networkId: plan.route.market.networkId,
                       accountAddress: plan.accountAddress,
+                      ...(order ? { order } : {}),
                     },
                   );
                   await claimInFlight;
@@ -565,11 +641,22 @@ export function useLoanRouterRun({
             confirmationOutcomeObserved = true;
             const txid = getSentTxid(data);
             if (txid) {
-              void reservation
-                .markSubmitted(txid)
-                .then(() => settle(txid), uncertain);
+              const nonce = getEarnFundingNonce(
+                {
+                  accountId: plan.networkAccountId,
+                  networkId: plan.route.market.networkId,
+                },
+                data.find((item) => item.signedTx.txid === txid),
+              );
+              void (
+                nonce === undefined
+                  ? reservation.markSubmitted(txid)
+                  : reservation.markSubmitted(txid, { nonce })
+              )
+                .then(() => settle(txid), uncertain)
+                .finally(end);
             } else {
-              void retainUnknown().then(uncertain, uncertain);
+              void retainUnknown().then(uncertain, uncertain).finally(end);
             }
             if (encodedTx && stakingInfo) {
               void handleBorrowSuccess({
@@ -625,30 +712,38 @@ export function useLoanRouterRun({
             }
             confirmationOutcomeObserved = true;
             sendObserved = true;
-            void retainUnknown().then(uncertain, uncertain);
+            void retainUnknown().then(uncertain, uncertain).finally(end);
           },
           onSafePreSendFail: () => {
             confirmationClosed = true;
             if (duplicateDestinationGuard) {
               uncertain();
+              end();
               return;
             }
-            void releaseBeforeSend().then(() => settle(undefined), uncertain);
+            void releaseBeforeSend()
+              .then(() => settle(undefined), uncertain)
+              .finally(end);
           },
           onCancel: () => {
             confirmationClosed = true;
+            // A send under way still reports how it ended
             if (sendObserved || duplicateDestinationGuard) uncertain();
             else if (preActions.mayHaveSideEffects) {
               cancelledDuringPreActions = preActions.hasRunningAttempt;
-              void retainUnknown().then(() => {
-                if (releaseInFlight) return;
-                // The stored claim keeps the form locked until a late safe
-                // outcome releases it, even though this workflow has stopped.
-                if (cancelledDuringPreActions) settle(undefined);
-                else uncertain();
-              }, uncertain);
+              void retainUnknown()
+                .then(() => {
+                  if (releaseInFlight) return;
+                  // The stored claim keeps the form locked until a late safe
+                  // outcome releases it, even though this workflow has stopped.
+                  if (cancelledDuringPreActions) settle(undefined);
+                  else uncertain();
+                }, uncertain)
+                .finally(end);
             } else
-              void releaseBeforeSend().then(() => settle(undefined), uncertain);
+              void releaseBeforeSend()
+                .then(() => settle(undefined), uncertain)
+                .finally(end);
           },
         })
           .then(() => {
@@ -659,7 +754,9 @@ export function useLoanRouterRun({
               !destinationGuardPending
             ) {
               confirmationClosed = true;
-              void releaseBeforeSend().then(() => settle(undefined), uncertain);
+              void releaseBeforeSend()
+                .then(() => settle(undefined), uncertain)
+                .finally(end);
             }
           })
           .catch((error: unknown) => {
@@ -668,6 +765,19 @@ export function useLoanRouterRun({
           });
       }),
     [navigationToTxConfirm],
+  );
+  // The claim a confirm writes is this window's until no send of the confirm
+  // can start or is still out: no other window dismisses it while the wallet
+  // may still sign it, also after the confirm closed
+  const confirm = useCallback(
+    async ({
+      step,
+      ...params
+    }: Parameters<typeof confirmSend>[0] & { step: ILoanStepKey }) => {
+      const release = await holdLoanSend(loanOperationKey(params.plan, step));
+      return confirmSend({ ...params, onConfirmationEnd: release });
+    },
+    [confirmSend],
   );
 
   // Without a transaction ID, finality cannot be established.
@@ -720,7 +830,10 @@ export function useLoanRouterRun({
   // The collateral's approval when the allowance doesn't cover the amount;
   // USDT on Ethereum is set to zero first, as the Borrow form does
   const approveCollateral = useCallback(
-    async (plan: ILoanExecutionPlan, signal: AbortSignal) => {
+    async (
+      plan: ILoanExecutionPlan,
+      signal: AbortSignal,
+    ): Promise<ILoanStepResult> => {
       const { route: planRoute } = plan;
       const token = toIToken(plan.supplyToken ?? planRoute.collateral);
       if (
@@ -728,13 +841,13 @@ export function useLoanRouterRun({
         planRoute.market.provider.toLowerCase() ===
           EEarnProviderEnum.Kamino.toLowerCase()
       )
-        return true;
+        return 'done';
       const spenderAddress = resolveBorrowTokenApproveSpenderAddress({
         providerName: planRoute.market.provider,
         marketAddress: planRoute.market.marketAddress,
         tokenIsNative: token.isNative,
       });
-      if (token.isNative) return true;
+      if (token.isNative) return 'done';
       if (!spenderAddress)
         throw new OneKeyLocalError('Missing approval target');
       await assertLoanAccount(plan);
@@ -752,7 +865,7 @@ export function useLoanRouterRun({
         throw new OneKeyLocalError('Unable to verify the token allowance');
       }
       if (allowance.gte(plan.collateralAmount)) {
-        return true;
+        return 'done';
       }
       setHasApprovalStep(true);
       setPhase('approving');
@@ -791,17 +904,18 @@ export function useLoanRouterRun({
         await assertLoanAccount(plan);
         const reservation = await reserveLoanStep(plan, 'approval');
         const txid = await confirm({
+          step: 'approval',
           plan,
           reservation,
           approvesInfo: [approveInfo(amount)],
         });
-        if (!txid) return false;
+        if (!txid) return 'rejected';
         const outcome = await waitForFinal(plan, txid, signal);
         if (outcome === 'pending') throw LOAN_UNKNOWN;
         await releaseEarnFunding(loanOperationKey(plan, 'approval'), txid);
-        if (outcome !== 'landed') return false;
+        if (outcome !== 'landed') return 'failed';
       }
-      return true;
+      return 'done';
     },
     [confirm, waitForFinal],
   );
@@ -811,7 +925,7 @@ export function useLoanRouterRun({
       plan: ILoanExecutionPlan,
       signal: AbortSignal,
       source?: IEarnFundingReceipt,
-    ) => {
+    ): Promise<ILoanStepResult> => {
       const { route: planRoute } = plan;
       const { market } = planRoute;
       const marketParams = {
@@ -845,15 +959,16 @@ export function useLoanRouterRun({
           const encodedTx = parseBorrowEncodedTx(resp.tx);
           const delegation = await reserveLoanStep(plan, 'delegation');
           const txid = await confirm({
+            step: 'delegation',
             plan,
             encodedTx,
             reservation: delegation,
           });
-          if (!txid) return false;
+          if (!txid) return 'rejected';
           const outcome = await waitForFinal(plan, txid, signal);
           if (outcome === 'pending') throw LOAN_UNKNOWN;
           await releaseEarnFunding(loanOperationKey(plan, 'delegation'), txid);
-          if (outcome !== 'landed') return false;
+          if (outcome !== 'landed') return 'failed';
         }
       }
       const reservation = await reserveLoanStep(plan, 'borrow', { source });
@@ -876,6 +991,7 @@ export function useLoanRouterRun({
         orderId: resp.orderId,
       });
       const txid = await confirm({
+        step: 'borrow',
         plan,
         encodedTx,
         stakingInfo,
@@ -883,15 +999,15 @@ export function useLoanRouterRun({
         reservation,
         source,
       });
-      if (!txid) return false;
+      if (!txid) return 'rejected';
       const outcome = await waitForFinal(plan, txid, signal);
       if (outcome === 'pending') throw LOAN_UNKNOWN;
       if (outcome === 'failed') {
         await releaseEarnFunding(loanOperationKey(plan, 'borrow'), txid);
-        return false;
+        return 'failed';
       }
       await reservation.markFunded(plan.borrowAmount);
-      return true;
+      return 'done';
     },
     [buildStakingInfo, confirm, waitForFinal],
   );
@@ -932,9 +1048,9 @@ export function useLoanRouterRun({
           borrowAmount: plan.borrowAmount,
         });
         if (!canSupply) {
-          throw new OneKeyLocalError(
-            intl.formatMessage({ id: ETranslations.global_not_available }),
-          );
+          throw new OneKeyLocalError({
+            key: ETranslations.global_not_available,
+          });
         }
         await assertLoanAccount(plan);
         assertLoanSendCurrent(plan);
@@ -968,6 +1084,7 @@ export function useLoanRouterRun({
         orderId: resp.orderId,
       });
       const txid = await confirm({
+        step: 'supply',
         plan,
         encodedTx,
         stakingInfo,
@@ -1023,22 +1140,43 @@ export function useLoanRouterRun({
       });
       return 'landed';
     },
-    [buildStakingInfo, confirm, intl, waitForFinal],
+    [buildStakingInfo, confirm, waitForFinal],
   );
 
   const showError = useCallback(
     (error: unknown) => {
-      if (error === LOAN_STOPPED) {
+      if (
+        error === LOAN_STOPPED ||
+        errorToastUtils.isUserCancelStyleError(error) ||
+        errorToastUtils.wasAutoToastShown(error)
+      ) {
         return;
       }
+      if (error === LOAN_UNKNOWN) {
+        Toast.error({
+          title: intl.formatMessage({
+            id: ETranslations.earn_pending_transactions_data_out_of_sync,
+          }),
+        });
+        return;
+      }
+      const oneKeyError = error as IOneKeyError | undefined;
+      const failed = intl.formatMessage({ id: ETranslations.global_failed });
+      // A server error with its request id goes through the app's error
+      // toast, which adds Support and Copy
+      if (oneKeyError?.requestId) {
+        showEarnErrorToast(error, failed);
+        return;
+      }
+      // The app's error handler shows an autoToast error already
+      if (oneKeyError?.autoToast) return;
+      // Only an error written for the user names itself: any other message
+      // is an internal one, in English
       Toast.error({
         title:
-          error === LOAN_UNKNOWN
-            ? intl.formatMessage({
-                id: ETranslations.earn_pending_transactions_data_out_of_sync,
-              })
-            : (error instanceof Error && error.message) ||
-              intl.formatMessage({ id: ETranslations.global_failed }),
+          oneKeyError?.key && isKnownTranslationKey(oneKeyError.key)
+            ? intl.formatMessage({ id: oneKeyError.key }, oneKeyError.info)
+            : failed,
       });
     },
     [intl],
@@ -1186,13 +1324,15 @@ export function useLoanRouterRun({
         if (supply?.status === 'funded') {
           retryPlan = { ...plan, collateralAmount: supply.receivedAmount };
         }
-        if (await sendLoan(plan, controller.signal, source)) {
+        const result = await sendLoan(plan, controller.signal, source);
+        if (result === 'done') {
           await finish(retryPlan, supplied);
           return;
         }
         if (!plan.isCurrent()) return;
         pendingPlanRef.current = retryPlan;
         setPhase(supplied ? 'borrowReady' : 'idle');
+        if (result === 'failed') showTxFailed();
       } catch (error) {
         if (!plan.isCurrent()) return;
         pendingPlanRef.current = retryPlan;
@@ -1205,21 +1345,15 @@ export function useLoanRouterRun({
         } else {
           setPhase(supplied ? 'borrowReady' : 'idle');
         }
-        showError(error);
+        // An outcome nothing can tell yet is shown in place, not as an error
+        if (error !== LOAN_UNKNOWN) showError(error);
       }
     },
-    [finish, sendLoan, showError],
+    [finish, sendLoan, showError, showTxFailed],
   );
 
-  const start = useCallback(
-    async (
-      plan: ILoanRunPlan,
-      isSendCurrent: () => boolean = alwaysVerified,
-    ) => {
-      if (phase !== 'idle' || startingRef.current || closingSupplyRef.current) {
-        return;
-      }
-      startingRef.current = true;
+  const startPlan = useCallback(
+    async (plan: ILoanRunPlan, isSendCurrent: () => boolean) => {
       const isCurrent = scope.capture();
       let securedPlan: ILoanExecutionPlan;
       try {
@@ -1259,7 +1393,6 @@ export function useLoanRouterRun({
         await assertLoanAccount(securedPlan);
         assertLoanSendCurrent(securedPlan);
       } catch (error) {
-        startingRef.current = false;
         if (isCurrent()) showError(error);
         return;
       }
@@ -1277,12 +1410,10 @@ export function useLoanRouterRun({
         await assertLoanAccount(securedPlan);
         assertLoanSendCurrent(securedPlan);
       } catch (error) {
-        startingRef.current = false;
         if (isCurrent()) showError(error);
         return;
       }
       if (!riskAccepted) {
-        startingRef.current = false;
         return;
       }
       try {
@@ -1296,7 +1427,6 @@ export function useLoanRouterRun({
         assertLoanSendCurrent(securedPlan);
         if (states[3]?.status === 'funded') {
           await restoreBorrow(securedPlan, states[3]);
-          startingRef.current = false;
           return;
         }
         if (hasCollateral && states[1]?.status === 'funded') {
@@ -1307,11 +1437,9 @@ export function useLoanRouterRun({
         if (states.some((state) => state && state.status !== 'funded')) {
           pendingPlanRef.current = securedPlan;
           setPhase('landing');
-          startingRef.current = false;
           return;
         }
       } catch (error) {
-        startingRef.current = false;
         if (isCurrent()) showError(error);
         return;
       }
@@ -1338,8 +1466,6 @@ export function useLoanRouterRun({
           await borrowAlone(securedPlan, priorSupply?.status === 'funded');
         } catch (error) {
           if (isCurrent()) showError(error);
-        } finally {
-          startingRef.current = false;
         }
         return;
       }
@@ -1362,11 +1488,12 @@ export function useLoanRouterRun({
             'Retained supply requires a borrow-only plan',
           );
         }
-        if (
-          !existingSupply &&
-          !(await approveCollateral(securedPlan, signal))
-        ) {
-          if (isCurrent()) setPhase('idle');
+        const approval = await approveCollateral(securedPlan, signal);
+        if (approval !== 'done') {
+          if (isCurrent()) {
+            setPhase('idle');
+            if (approval === 'failed') showTxFailed();
+          }
           return;
         }
         const supply = await supplyCollateral(securedPlan, signal);
@@ -1407,8 +1534,6 @@ export function useLoanRouterRun({
         const isOut = pendingPlanRef.current === securedPlan;
         setPhase(isOut ? 'landing' : 'idle');
         showError(error);
-      } finally {
-        startingRef.current = false;
       }
     },
     [
@@ -1416,7 +1541,6 @@ export function useLoanRouterRun({
       borrowAlone,
       ensureRiskAccepted,
       finish,
-      phase,
       restoreBorrow,
       scope,
       showError,
@@ -1424,12 +1548,35 @@ export function useLoanRouterRun({
       supplyCollateral,
     ],
   );
+  const start = useCallback(
+    async (
+      plan: ILoanRunPlan,
+      isSendCurrent: () => boolean = alwaysVerified,
+    ) => {
+      if (phase !== 'idle' || startingRef.current || closingSupplyRef.current) {
+        return;
+      }
+      startingRef.current = true;
+      // The press runs from here: the checks and the risk dialog before the
+      // first step count as running, so the window locks at once
+      setIsStarting(true);
+      try {
+        await startPlan(plan, isSendCurrent);
+      } finally {
+        startingRef.current = false;
+        setIsStarting(false);
+      }
+    },
+    [phase, startPlan],
+  );
 
   const reconcile = useCallback(async () => {
-    if (!ownerPlan) return;
+    if (!ownerPlan || reconcileAbortRef.current) return;
     const isCurrent = scope.capture();
     const plan = { ...ownerPlan, isCurrent };
     const controller = new AbortController();
+    reconcileAbortRef.current = controller;
+    let hasFailedTx = false;
     setIsRechecking(true);
     try {
       await assertLoanAccount(plan);
@@ -1465,15 +1612,48 @@ export function useLoanRouterRun({
           await assertLoanAccount(plan);
         }
         if (record?.status !== 'submitted') return;
-        const outcome = await waitForFinal(
-          plan,
-          record.txId,
-          controller.signal,
-        );
+        // The hash the chain ran: the record's own, or a speed-up of it
+        let ranTxId = record.txId;
+        let outcome: ILoanTxOutcome | undefined;
+        if (record.replacements?.length || record.nonce !== undefined) {
+          // History's speed-ups and cancels share the send's nonce and the
+          // chain runs at most one of them: that one decides the record
+          // (PR-30, G3.7)
+          const resolved = await resolveEarnFundingTxOutcome({
+            state: record,
+            ...createEarnFundingTxReaders({
+              networkId: plan.route.market.networkId,
+              address: plan.accountAddress,
+            }),
+            syncReplacements: () =>
+              backgroundApiProxy.serviceStaking.syncEarnFundingReplacements(
+                key,
+              ),
+          });
+          await assertLoanAccount(plan);
+          if (resolved.type === 'executed') {
+            ranTxId = resolved.txId;
+            outcome = 'landed';
+          } else if (resolved.type !== 'pending') {
+            // None of them can move the funds any more
+            outcome = 'failed';
+          } else {
+            // History's status of a replaced hash says nothing of the one
+            // that runs
+            const latest = await refreshEarnFunding(key);
+            if (
+              latest?.status !== 'submitted' ||
+              latest.txId !== record.txId ||
+              latest.replacements?.length
+            )
+              return;
+          }
+        }
+        outcome ??= await waitForFinal(plan, record.txId, controller.signal);
         await assertLoanAccount(plan);
         if (outcome === 'pending') return;
         if (outcome === 'landed' && step === 'borrow' && record.intentAmount) {
-          await settleEarnFunding(key, record.txId, record.intentAmount);
+          await settleEarnFunding(key, ranTxId, record.intentAmount);
           const borrow = await refreshEarnFunding(key);
           if (borrow?.status !== 'funded') throw LOAN_UNKNOWN;
           await restoreBorrow(plan, borrow);
@@ -1485,6 +1665,11 @@ export function useLoanRouterRun({
           step === 'delegation'
         ) {
           await releaseEarnFunding(key, record.txId);
+          // A recheck that finds a sent transaction failed says so, once
+          if (outcome === 'failed' && !hasFailedTx && isCurrent()) {
+            hasFailedTx = true;
+            showTxFailed();
+          }
           return;
         }
         if (step !== 'supply') return;
@@ -1502,27 +1687,69 @@ export function useLoanRouterRun({
           }) &&
           record.intentAmount
         ) {
-          await settleEarnFunding(key, record.txId, record.intentAmount);
-          await completeEarnFunding(key, record.txId, {
+          await settleEarnFunding(key, ranTxId, record.intentAmount);
+          await completeEarnFunding(key, ranTxId, {
             keepDestination: true,
           });
         }
       };
-      for (const step of [
-        'approval',
-        'supply',
-        'delegation',
-        'borrow',
-      ] as const) {
+      for (const step of LOAN_STEPS) {
         if (await reconcileStep(step)) return;
       }
-      if (isCurrent()) setPhase('idle');
+      // What the recheck could not settle may be dismissed once the user
+      // confirms (T5)
+      const attempts = await readLoanDismissible(plan);
+      if (isCurrent()) {
+        setDismissible(attempts.length ? { plan, attempts } : undefined);
+        setPhase('idle');
+      }
     } catch (error) {
       if (isCurrent()) showError(error);
     } finally {
+      if (reconcileAbortRef.current === controller)
+        reconcileAbortRef.current = undefined;
       if (isCurrent()) setIsRechecking(false);
     }
-  }, [ownerPlan, restoreBorrow, scope, showError, waitForFinal]);
+  }, [ownerPlan, restoreBorrow, scope, showError, showTxFailed, waitForFinal]);
+
+  // Lets go, once the user confirmed, of the sends the last recheck left as
+  // they were: those attempts only, never a newer send in their place
+  const dismissingRef = useRef(false);
+  const dismiss = useCallback(async () => {
+    const target = dismissible;
+    if (!target?.plan.isCurrent() || dismissingRef.current) return false;
+    const { plan } = target;
+    dismissingRef.current = true;
+    setIsDismissing(true);
+    try {
+      await assertLoanAccount(plan);
+      // A window that started signing one since the recheck keeps them all
+      for (const { key } of target.attempts) {
+        if (await isLoanSendLive(key)) return false;
+      }
+      for (const { key, attemptId } of target.attempts) {
+        // Through the registry, so no read already on its way brings the
+        // dismissed send back; a record that changed since stays
+        const result = await abandonEarnFunding(key, attemptId);
+        await refreshEarnFunding(key);
+        if (!result.applied) return false;
+      }
+      if (plan.isCurrent()) {
+        pendingPlanRef.current = undefined;
+        setPhase('idle');
+      }
+      return true;
+    } catch (error) {
+      if (plan.isCurrent()) showError(error);
+      return false;
+    } finally {
+      dismissingRef.current = false;
+      if (plan.isCurrent()) {
+        setDismissible((current) => (current === target ? undefined : current));
+        setIsDismissing(false);
+      }
+    }
+  }, [dismissible, showError]);
 
   // The loan left over from a press whose supply went in
   const borrowPending = useCallback(
@@ -1606,6 +1833,38 @@ export function useLoanRouterRun({
   }, []);
 
   const canExposeOwner = isOwnerVerified();
+  const records = [
+    approvalFunding,
+    supplyFunding,
+    delegationFunding,
+    borrowFunding,
+  ];
+  const isStepActive =
+    phase === 'preparing' ||
+    phase === 'approving' ||
+    phase === 'supplying' ||
+    phase === 'borrowing';
+  // A send whose outcome is unknown once no step runs any more: unknown is
+  // not running (T5). The form stays as it was until a recheck settles it
+  // or the user dismisses it
+  const isBlocked =
+    canExposeOwner &&
+    !isStepActive &&
+    !isClosingSupply &&
+    records.some((item) => item?.status === 'unknown');
+  useEffect(() => {
+    if (!isBlocked) setDismissible(undefined);
+  }, [isBlocked]);
+  // Where a send the window found on opening stands: the earliest step not
+  // yet in, for the step bar while nothing runs here (K1)
+  let pendingStep: ILoanStep | undefined;
+  if (approvalFunding && approvalFunding.status !== 'funded') {
+    pendingStep = 'approve';
+  } else if (supplyFunding && supplyFunding.status !== 'funded') {
+    pendingStep = 'supply';
+  } else if (delegationFunding || borrowFunding) {
+    pendingStep = 'borrow';
+  }
   return {
     phase,
     hasApprovalStep,
@@ -1623,6 +1882,11 @@ export function useLoanRouterRun({
         )),
     isRechecking,
     isClosingSupply,
+    isBlocked,
+    isDismissing,
+    // Only after a recheck left the send unknown, and none of it is live
+    canDismiss: isBlocked && Boolean(dismissible),
+    dismiss,
     canAcknowledgeSupply: Boolean(
       canExposeOwner &&
       ownerPlan &&
@@ -1639,16 +1903,18 @@ export function useLoanRouterRun({
       canExposeOwner && phase === 'borrowReady'
         ? pendingPlanRef.current
         : undefined,
+    pendingStep: canExposeOwner ? pendingStep : undefined,
     isRunning:
+      isStarting ||
       isClosingSupply ||
-      phase === 'preparing' ||
-      phase === 'approving' ||
-      phase === 'supplying' ||
-      phase === 'landing' ||
-      phase === 'borrowing' ||
+      isStepActive ||
+      (phase === 'landing' && !isBlocked) ||
       (canExposeOwner && borrowFunding?.status === 'funded') ||
-      [approvalFunding, supplyFunding, delegationFunding, borrowFunding].some(
-        (item) => item && item.status !== 'funded',
+      records.some(
+        (item) =>
+          item &&
+          item.status !== 'funded' &&
+          !(isBlocked && item.status === 'unknown'),
       ),
     start,
     borrowPending,
