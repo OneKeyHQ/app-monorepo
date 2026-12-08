@@ -132,18 +132,25 @@ export async function openReferralAcceptInviteWithGuard({
     });
   };
 
-  if (
+  // Puts the decision in a toast while an overlay is open; `false` when none is.
+  const deferUntilOverlaysClosed = (): boolean =>
     showReferralBlockingOverlayToast({
       shouldContinue,
       onContinue: async ({ shouldContinue: shouldContinueToast }) => {
         if (!shouldContinueToast() || !shouldContinue()) {
           return;
         }
-        const header =
-          Date.now() - prefetchedAt > DEFERRED_PREFETCH_MAX_AGE_MS
-            ? await takeAcceptInvitePrefetch(code)
-            : prefetched;
+        const isStale =
+          Date.now() - prefetchedAt > DEFERRED_PREFETCH_MAX_AGE_MS;
+        const header = isStale
+          ? await takeAcceptInvitePrefetch(code)
+          : prefetched;
         if (!shouldContinueToast() || !shouldContinue()) {
+          return;
+        }
+        // The read takes a moment: an overlay opened meanwhile asks again
+        // rather than having the dialog open on top of it.
+        if (isStale && deferUntilOverlaysClosed()) {
           return;
         }
         openAcceptInviteDialog({
@@ -155,8 +162,9 @@ export async function openReferralAcceptInviteWithGuard({
           },
         });
       },
-    })
-  ) {
+    });
+
+  if (deferUntilOverlaysClosed()) {
     return true;
   }
 

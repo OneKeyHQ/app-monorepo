@@ -267,6 +267,7 @@ describe('openReferralAcceptInviteWithGuard', () => {
         shouldContinue: () => true,
       });
       mockedTakeAcceptInvitePrefetch.mockResolvedValue(fresh);
+      mockedShowReferralBlockingOverlayToast.mockReturnValue(false);
       now.mockReturnValue(1000 + 61_000);
 
       await continueBinding?.({ shouldContinue: () => true });
@@ -279,6 +280,36 @@ describe('openReferralAcceptInviteWithGuard', () => {
       referralCode: 'R7EKUT',
       prefetched: fresh,
     });
+  });
+
+  it('asks again when an overlay opened while the header was read again', async () => {
+    let continueBinding:
+      | ((
+          params: IReferralBlockingOverlayContinueParams,
+        ) => void | Promise<void>)
+      | undefined;
+    mockedShowReferralBlockingOverlayToast.mockImplementation(
+      ({ onContinue }) => {
+        continueBinding = onContinue;
+        return true;
+      },
+    );
+    const now = jest.spyOn(Date, 'now').mockReturnValue(1000);
+    try {
+      await openReferralAcceptInviteWithGuard({
+        code: 'R7EKUT',
+        navigation: asAppNavigation(createNavigation()),
+        shouldContinue: () => true,
+      });
+      now.mockReturnValue(1000 + 61_000);
+
+      await continueBinding?.({ shouldContinue: () => true });
+    } finally {
+      now.mockRestore();
+    }
+
+    expect(mockedShowReferralBlockingOverlayToast).toHaveBeenCalledTimes(2);
+    expect(mockedShowAcceptInviteDialog).not.toHaveBeenCalled();
   });
 
   it('uses root navigation after closing overlays instead of stale local navigation', async () => {
