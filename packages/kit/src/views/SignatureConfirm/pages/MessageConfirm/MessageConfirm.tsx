@@ -318,6 +318,10 @@ function MessageConfirm() {
     }
     const messageFormat: ISignatureConfirmPageInput['messageFormat'] =
       messageContent.kind === 'raw' ? 'hex' : messageContent.kind;
+    // What is signed goes beyond the text the page shows (an Aptos message's prefix, address, app, chain and nonce).
+    const isMessageInPart =
+      messageContent.kind === 'text' &&
+      getMessagePageText(unsignedMessage) !== messageContent.text;
     return buildSignatureConfirmPageModel({
       kind: 'message',
       // A fallback display is the app's own placeholder: the page shows the message instead.
@@ -331,6 +335,7 @@ function MessageConfirm() {
       origin: sourceInfo?.origin,
       typedData,
       messageFormat,
+      isMessageInPart,
       isDeviceSigned:
         accountUtils.isHwAccount({ accountId }) ||
         accountUtils.isQrAccount({ accountId }),
@@ -343,7 +348,8 @@ function MessageConfirm() {
     networkId,
     sourceInfo?.origin,
     typedData,
-    messageContent.kind,
+    messageContent,
+    unsignedMessage,
   ]);
 
   const showMessageHeaderInfo = useMemo(

@@ -1575,6 +1575,22 @@ describe('buildSignatureConfirmPageModel', () => {
     expect(rows.filter((row) => row.startsWith('recipient '))).toHaveLength(2);
   });
 
+  it('keeps a row to the whole message when the page shows its text in part', () => {
+    const message: Partial<ISignatureConfirmPageInput> = {
+      kind: 'message',
+      parseType: undefined,
+      networkId: 'aptos--1',
+      accountAddress: '0x1',
+      origin: 'https://app.example.org',
+      messageFormat: 'text',
+    };
+    expect(page([], message).rows).not.toContain('message');
+    // Aptos signs a full message around the site's words: the rest is a row away.
+    expect(page([], { ...message, isMessageInPart: true }).rows).toContain(
+      'message',
+    );
+  });
+
   it('keeps the title of a display the app built itself', () => {
     expect(page([], { isLocalParsed: true }).title).toBe(
       'server: Server title',

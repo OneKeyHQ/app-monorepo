@@ -193,6 +193,9 @@ export type ISignatureConfirmPageInput = {
     message?: unknown;
   };
   messageFormat?: 'text' | 'hex' | 'typedData';
+  // Message only: the page's text is part of what the signature covers (Aptos signs a full message around the site's
+  // words), so the rest is a row away.
+  isMessageInPart?: boolean;
   // A transaction that opens the recipient's token account: the rent it costs as the chain charges it, in the network's
   // coin.
   accountRent?: { amount: string; symbol: string };
@@ -978,9 +981,10 @@ export function buildSignatureConfirmPageModel(
   if (
     !isTransaction &&
     !isDescribedSignature &&
-    input.messageFormat === 'typedData'
+    (input.messageFormat === 'typedData' || input.isMessageInPart)
   ) {
-    // Typed data keeps its raw message on the page, under the fields the app shows.
+    // Typed data keeps its raw message on the page, under the fields the app shows; text shown in part keeps the whole of
+    // what is signed there too.
     rows.push({ kind: 'message' });
   }
 
