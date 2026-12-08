@@ -668,16 +668,14 @@ function SimpleMarketQuotes({
           hasMarketData={hasMarketData}
         />
       </YStack>
-      {valid ? (
-        <MemoSimpleMarketChart
-          key={`chart-${coin}`}
-          coin={coin}
-          active={focused}
-          assetId={assetId}
-          onPerformanceChange={setChartPerformance}
-          onScrubChange={handleScrubChange}
-        />
-      ) : null}
+      <MemoSimpleMarketChart
+        key={`chart-${coin}`}
+        coin={coin}
+        active={focused}
+        assetId={valid ? assetId : undefined}
+        onPerformanceChange={setChartPerformance}
+        onScrubChange={handleScrubChange}
+      />
     </>
   );
 }
