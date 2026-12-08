@@ -1668,7 +1668,10 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
       this.pendingInteractivePayloadByTargetKey.set(targetKey, eventPayload);
       return;
     }
-    if (this.pendingLockedPayloadByTargetKey.has(targetKey)) {
+    if (
+      platformEnv.isDesktop &&
+      this.pendingLockedPayloadByTargetKey.has(targetKey)
+    ) {
       this.pendingLockedPayloadByTargetKey.set(targetKey, eventPayload);
       debugPortfolioSyncLog('defer-device-locked-pending', {
         deviceConnectId: eventPayload.deviceConnectId,

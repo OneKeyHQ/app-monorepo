@@ -1764,6 +1764,68 @@ describe('ServiceHardwarePortfolioSync.syncSettledPortfolio', () => {
     }
   });
 
+  test('does not keep WebUSB silent refreshes paused after unlock on web or extension', async () => {
+    jest.useFakeTimers();
+    Object.assign(mutablePlatformEnv, {
+      isDesktop: false,
+      isNative: false,
+      isSupportDesktopBle: false,
+    });
+    try {
+      const {
+        getDeviceState,
+        service,
+        serviceInternals,
+        uploadPortfolioPackage,
+      } = prepareHardwareSync({
+        busyResults: [false, false],
+        hardwareTransportType: EHardwareTransportType.WEBUSB,
+      });
+      getDeviceState.mockResolvedValue({
+        identity: { deviceId: 'PRO2_DEVICE_ID' },
+        protocol: 'V2',
+        status: { unlocked: false },
+      });
+
+      await service.notifyAllNetworksTokenListSettled(buildHardwarePayload());
+      await jest.advanceTimersByTimeAsync(1000);
+
+      expect(getDeviceState).toHaveBeenCalledTimes(1);
+      expect(uploadPortfolioPackage).not.toHaveBeenCalled();
+
+      // After the user unlocks the WebUSB device in the browser/extension,
+      // the next Home refresh must proceed without waiting for a desktop
+      // interactive-operation replay callback.
+      getDeviceState.mockResolvedValue({
+        identity: { deviceId: 'PRO2_DEVICE_ID' },
+        protocol: 'V2',
+        status: { unlocked: true },
+      });
+      await service.notifyAllNetworksTokenListSettled({
+        ...buildHardwarePayload(),
+        totalFiat: '2',
+      });
+      await jest.advanceTimersByTimeAsync(1000);
+
+      expect(getDeviceState).toHaveBeenCalledTimes(2);
+      expect(uploadPortfolioPackage).toHaveBeenCalledTimes(1);
+      expect(
+        (
+          serviceInternals.submitPortfolioJsonToServer.mock.calls[1]?.[0] as {
+            artifacts: { portfolio: { totalFiat?: string } };
+          }
+        )?.artifacts?.portfolio?.totalFiat,
+      ).toBe('$2.00');
+    } finally {
+      Object.assign(mutablePlatformEnv, {
+        isDesktop: false,
+        isNative: true,
+        isSupportDesktopBle: false,
+      });
+      jest.useRealTimers();
+    }
+  });
+
   test('keeps desktop BLE pending without probing the locked device', async () => {
     jest.useFakeTimers();
     Object.assign(mutablePlatformEnv, {
