@@ -5742,6 +5742,8 @@
   "referral_accept_invite_from__title": "{name} vous a invité",
   "referral_accept_invite_invalid__desc": "Le code de parrainage {code} ne peut pas être utilisé. Vous pouvez continuer à utiliser OneKey comme d’habitude.",
   "referral_accept_invite_invalid__title": "Invitation indisponible",
+  "referral_accept_invite_no_eligible_wallet__desc": "Aucun portefeuille éligible. Chaque portefeuille peut associer un code dans les 14 jours suivant sa création.",
+  "referral_accept_invite_wallets_load_failed__msg": "Impossible de charger vos portefeuilles",
   "referral_all_levels__title": "Tous les niveaux",
   "referral_bind_question__desc": "Invité par un ami ?",
   "referral_code_created__desc": "Créé le {date}",

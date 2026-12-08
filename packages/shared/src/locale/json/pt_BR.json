@@ -5742,6 +5742,8 @@
   "referral_accept_invite_from__title": "{name} convidou você",
   "referral_accept_invite_invalid__desc": "O código de indicação {code} não pode ser usado. Você pode continuar usando o OneKey normalmente.",
   "referral_accept_invite_invalid__title": "Convite indisponível",
+  "referral_accept_invite_no_eligible_wallet__desc": "Nenhuma carteira elegível. Cada carteira pode vincular um código em até 14 dias após a criação.",
+  "referral_accept_invite_wallets_load_failed__msg": "Não foi possível carregar suas carteiras",
   "referral_all_levels__title": "Todos os níveis",
   "referral_bind_question__desc": "Convidado por um amigo?",
   "referral_code_created__desc": "Criado em {date}",

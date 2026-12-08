@@ -5742,6 +5742,8 @@
   "referral_accept_invite_from__title": "{name} mengundang Anda",
   "referral_accept_invite_invalid__desc": "Kode referral {code} tidak dapat digunakan. Anda tetap dapat menggunakan OneKey seperti biasa.",
   "referral_accept_invite_invalid__title": "Undangan tidak tersedia",
+  "referral_accept_invite_no_eligible_wallet__desc": "Tidak ada dompet yang memenuhi syarat. Setiap dompet dapat menautkan satu kode dalam 14 hari setelah dibuat.",
+  "referral_accept_invite_wallets_load_failed__msg": "Tidak dapat memuat dompet Anda",
   "referral_all_levels__title": "Semua tingkat",
   "referral_bind_question__desc": "Diundang oleh teman?",
   "referral_code_created__desc": "Dibuat {date}",

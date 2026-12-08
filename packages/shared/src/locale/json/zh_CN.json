@@ -5742,6 +5742,8 @@
   "referral_accept_invite_from__title": "{name} 邀请你",
   "referral_accept_invite_invalid__desc": "邀请码 {code} 已无法使用，不影响你正常使用 OneKey。",
   "referral_accept_invite_invalid__title": "邀请已失效",
+  "referral_accept_invite_no_eligible_wallet__desc": "没有可绑定的钱包。每个钱包只能绑定一个邀请码，且需在创建后 14 天内绑定。",
+  "referral_accept_invite_wallets_load_failed__msg": "无法读取钱包",
   "referral_all_levels__title": "全部等级",
   "referral_bind_question__desc": "被好友邀请？",
   "referral_code_created__desc": "创建于 {date}",
