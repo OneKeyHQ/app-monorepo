@@ -86,7 +86,7 @@ const init = (times = 0) => {
     .request({
       method: 'getSensitiveEncodeKey',
     })
-    .then((key) => {
+    .then(async (key) => {
       defaultLogger.app.webembed.callPageGetEncodeKeySuccess();
 
       if (key) {
@@ -94,7 +94,7 @@ const init = (times = 0) => {
 
         defaultLogger.app.webembed.callPageApiReady();
 
-        void globalThis.$onekey.$private.request({
+        await globalThis.$onekey.$private.request({
           method: 'webEmbedApiReady',
         });
         printMessageToBody('web-embed init success! 73765183');

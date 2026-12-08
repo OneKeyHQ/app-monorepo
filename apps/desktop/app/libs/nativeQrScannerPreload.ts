@@ -9,23 +9,13 @@ import type {
   IDesktopQrScanner,
 } from '@onekeyhq/shared/types/desktopQrScanner';
 
-export function createNativeQrScannerBridge(bridgeOptions?: {
-  platform?: string;
-  isMainFrame?: boolean;
+export function createNativeQrScannerBridge({
+  platform,
+  isMainFrame,
+}: {
+  platform: string | undefined;
+  isMainFrame: boolean;
 }): IDesktopQrScanner | undefined {
-  // In sandboxed LavaMoat preload compartments, `process` is not exposed on
-  // globalThis, so accept platform/frame overrides and fall back to window.top.
-  const hasProcess = typeof process !== 'undefined';
-  const isMainFrame =
-    bridgeOptions?.isMainFrame ??
-    (hasProcess
-      ? Boolean(process.isMainFrame)
-      : globalThis.top !== undefined &&
-        globalThis.self !== undefined &&
-        globalThis.top === globalThis.self);
-  const platform =
-    bridgeOptions?.platform ?? (hasProcess ? process.platform : undefined);
-
   if (
     !isMainFrame ||
     (platform !== 'darwin' && platform !== 'win32') ||
