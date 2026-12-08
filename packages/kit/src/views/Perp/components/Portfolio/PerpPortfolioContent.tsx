@@ -604,23 +604,24 @@ function PerpPortfolioContentComponent({
   }, [fillsStats.mostTraded, spotPairDisplayMap]);
 
   // Account Health computed values
-  const riskEquity = Math.max(0, Number(computedValue?.perpsRiskEquityUsd));
-  const hasRiskEquity = Number.isFinite(riskEquity);
-  const notional = Math.abs(Number(accountSummary?.totalNtlPos ?? 0));
-  const marginUsedRaw = Number(accountSummary?.totalMarginUsed ?? 0);
-  // Exposure against zero collateral saturates the gauge; unavailable equity has no rating.
-  const leverageRaw = hasRiskEquity && notional > 0 ? notional / riskEquity : 0;
-  const leverageText =
-    leverageRaw > 0 && Number.isFinite(leverageRaw)
-      ? `${leverageRaw.toFixed(2)}x`
-      : '--';
+  const leverageRaw = useMemo(() => {
+    const ntlPos = parseFloat(accountSummary?.totalNtlPos ?? '0');
+    const acctVal = parseFloat(computedValue?.accountValue ?? '0');
+    if (acctVal <= 0) return acctVal < 0 ? MAX_LEVERAGE_GAUGE : 0;
+    return Math.abs(ntlPos) / acctVal;
+  }, [accountSummary?.totalNtlPos, computedValue?.accountValue]);
+  const leverageText = leverageRaw > 0 ? `${leverageRaw.toFixed(2)}x` : '--';
   const leverageGaugePct = Math.min(
     (leverageRaw / MAX_LEVERAGE_GAUGE) * 100,
     100,
   );
+
+  const marginUsedRaw = parseFloat(accountSummary?.totalMarginUsed ?? '0');
   const marginUsedText = formatPerpsCompactUsd(marginUsedRaw);
+  const acctValRaw = parseFloat(computedValue?.accountValue ?? '0');
+  // Gauge: margin used as % of account value
   const marginUsedGaugePct =
-    hasRiskEquity && marginUsedRaw > 0 ? (marginUsedRaw / riskEquity) * 100 : 0;
+    acctValRaw > 0 ? (marginUsedRaw / acctValRaw) * 100 : 0;
 
   const marginPercentRaw = parseFloat(mmrData?.mmrPercent ?? '0');
   const marginPercentText = mmrData?.mmrPercent
@@ -628,8 +629,7 @@ function PerpPortfolioContentComponent({
     : '--';
 
   const hasPosition =
-    hasRiskEquity &&
-    (leverageRaw > 0 || marginUsedRaw > 0 || marginPercentRaw > 0);
+    leverageRaw > 0 || marginUsedRaw > 0 || marginPercentRaw > 0;
 
   const accountHealthRisk = useMemo(
     () =>

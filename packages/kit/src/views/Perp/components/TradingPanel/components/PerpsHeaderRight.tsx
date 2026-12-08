@@ -35,7 +35,6 @@ import {
   usePerpsAccountDisplayReadyAtom,
   usePerpsAccountDisplaySnapshotAtom,
   usePerpsActiveAccountAtom,
-  usePerpsBalanceNeedsMarksAtom,
   usePerpsComputedAccountValueAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -111,7 +110,6 @@ function DepositButton() {
   const theme = useTheme();
   const layoutRef = useRef<IPerpsMobileLayoutTraceRect | undefined>(undefined);
   const [computedValue] = usePerpsComputedAccountValueAtom();
-  const [balanceNeedsMarks] = usePerpsBalanceNeedsMarksAtom();
   const [displayReady] = usePerpsAccountDisplayReadyAtom();
   const [displaySnapshot] = usePerpsAccountDisplaySnapshotAtom();
   const { activeAccount: selectedWalletAccount } = useActiveAccount({ num: 0 });
@@ -124,6 +122,7 @@ function DepositButton() {
     | {
         accountKey: string;
         value: string;
+        hasOutcomeBalances: boolean;
       }
     | undefined
   >(undefined);
@@ -179,7 +178,7 @@ function DepositButton() {
   );
   const isUsingSnapshotValue =
     !displayReady.summaryReady &&
-    snapshotEntry?.usesSpotMarks &&
+    typeof snapshotEntry?.hasOutcomeBalances === 'boolean' &&
     snapshotEntry.accountValue !== undefined;
   const liveAccountValue = isActivePerpsAccountForSelectedWallet
     ? computedValue?.accountValue
@@ -190,6 +189,13 @@ function DepositButton() {
   const accountDisplayKey =
     snapshotEntry?.account.accountAddress?.toLowerCase() ??
     (isActivePerpsAccountForSelectedWallet ? activeAccountAddress : undefined);
+  const liveHasOutcomeBalances =
+    isActivePerpsAccountForSelectedWallet &&
+    accountDisplayKey === activeAccountAddress &&
+    Boolean(computedValue?.hasOutcomeBalances);
+  const hasOutcomeBalances =
+    liveHasOutcomeBalances ||
+    (isUsingSnapshotValue && snapshotEntry.hasOutcomeBalances === true);
   const stableAccountValue =
     accountDisplayKey &&
     lastAccountValueRef.current?.accountKey === accountDisplayKey
@@ -207,9 +213,10 @@ function DepositButton() {
       lastAccountValueRef.current = {
         accountKey: accountDisplayKey,
         value: accountValue,
+        hasOutcomeBalances,
       };
     }
-  }, [accountDisplayKey, accountValue]);
+  }, [accountDisplayKey, accountValue, hasOutcomeBalances]);
 
   // Treat unknown as "still loading" rather than "empty" so the green
   // Deposit badge only appears once we definitively know the account is
@@ -221,9 +228,13 @@ function DepositButton() {
   const shouldDisplayAccountValueDuringLoading =
     displayAccountValue !== undefined;
   const isEmptyAccount =
-    liveAccountValue !== undefined &&
-    !balanceNeedsMarks &&
-    new BigNumber(displayAccountValue ?? '0').isZero();
+    !isUnknownAccountValue &&
+    !hasOutcomeBalances &&
+    !(
+      isUsingStableAccountValue &&
+      lastAccountValueRef.current?.hasOutcomeBalances
+    ) &&
+    new BigNumber(displayAccountValue).lte(0);
   const isDepositVariant = isEmptyAccount && !isDepositDisabled;
   let badgeVariant: 'unknown' | 'deposit' | 'portfolio' = 'portfolio';
   if (isUnknownAccountValue) {

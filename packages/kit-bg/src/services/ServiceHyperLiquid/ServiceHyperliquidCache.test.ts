@@ -626,7 +626,23 @@ describe('ServiceHyperliquidCache account display hydration', () => {
     });
     await service.writePerpsAccountDisplaySnapshot({ accountAddress: '0xabc' });
     await expect(perpsAccountDisplaySnapshotAtom.get()).resolves.toMatchObject({
-      entries: { '0xabc': { accountValue: '2.5', usesSpotMarks: true } },
+      entries: { '0xabc': { accountValue: '2.5', hasOutcomeBalances: true } },
+    });
+    const ordinary = { ...holding, coin: 'HYPE', token: 1 };
+    await perpsSpotBalancesAtom.set({
+      accountAddress: '0xabc',
+      balances: [ordinary],
+      spotTotalUsd: '0',
+    });
+    await service.writePerpsAccountDisplaySpotBalances({
+      accountAddress: '0xabc',
+      balances: [ordinary],
+      spotTotalUsd: '0',
+    });
+    await service.writePerpsAccountDisplaySnapshot({ accountAddress: '0xabc' });
+    expect(stored?.balances).toEqual([ordinary]);
+    await expect(perpsAccountDisplaySnapshotAtom.get()).resolves.toMatchObject({
+      entries: { '0xabc': { accountValue: '0', hasOutcomeBalances: false } },
     });
   });
 });

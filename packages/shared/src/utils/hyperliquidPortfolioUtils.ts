@@ -443,7 +443,7 @@ export function assembleHyperliquidSnapshot(args: {
     : safeBN(clearinghouseAccountValue).plus(spotTotalUsd).toFixed();
   const hasPerp =
     safeBN(clearinghouseAccountValue).gt(0) || perpPositions.length > 0;
-  const hasSpot = spotBalances.some((b) => !safeBN(b.total).isZero());
+  const hasSpot = spotBalances.some((b) => safeBN(b.total).gt(0));
 
   return {
     address,

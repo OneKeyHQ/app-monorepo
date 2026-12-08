@@ -7,7 +7,6 @@ import { useShowDepositWithdrawModal } from '@onekeyhq/kit/src/views/Perp/hooks/
 import { useShowPortfolio } from '@onekeyhq/kit/src/views/Perp/hooks/useShowPortfolio';
 import {
   usePerpsActiveAccountAtom,
-  usePerpsBalanceNeedsMarksAtom,
   usePerpsComputedAccountValueAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -18,7 +17,6 @@ export function PerpsBalancePill({ userAddress }: { userAddress?: string }) {
   const intl = useIntl();
   const [perpsActiveAccount] = usePerpsActiveAccountAtom();
   const [computedValue] = usePerpsComputedAccountValueAtom();
-  const [balanceNeedsMarks] = usePerpsBalanceNeedsMarksAtom();
   const { showPortfolio } = useShowPortfolio();
   const { showDepositWithdrawModal, isDepositDisabled } =
     useShowDepositWithdrawModal('webAccountPanel');
@@ -44,7 +42,7 @@ export function PerpsBalancePill({ userAddress }: { userAddress?: string }) {
   }
 
   const isEmptyAccount =
-    !balanceNeedsMarks && new BigNumber(accountValue).isZero();
+    !computedValue?.hasOutcomeBalances && new BigNumber(accountValue).lte(0);
 
   const handlePress = (e: GestureResponderEvent) => {
     e.stopPropagation();

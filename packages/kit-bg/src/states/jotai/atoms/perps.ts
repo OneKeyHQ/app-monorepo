@@ -4,7 +4,10 @@ import BigNumber from 'bignumber.js';
 import { PERPS_ACCOUNT_DISPLAY_CACHE_MAX_AGE_MS } from '@onekeyhq/shared/src/consts/perpCache';
 import type { IPerpsRecallProgress } from '@onekeyhq/shared/src/referralCode/recall';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
-import { spotBalancesNeedPriceRefresh } from '@onekeyhq/shared/src/utils/hyperliquidPortfolioUtils';
+import {
+  hasSpotOutcomeBalances,
+  spotBalancesNeedPriceRefresh,
+} from '@onekeyhq/shared/src/utils/hyperliquidPortfolioUtils';
 import { computePerpsCrossMarginRatio } from '@onekeyhq/shared/src/utils/perpsMarginRatioUtils';
 import type { IPerpsCrossMarginRatio } from '@onekeyhq/shared/src/utils/perpsMarginRatioUtils';
 import type {
@@ -177,7 +180,7 @@ export interface IPerpsAccountDisplaySnapshotEntry {
   account: IPerpsActiveAccountAtom;
   accountValue: string | undefined;
   withdrawable: string | undefined;
-  usesSpotMarks?: true;
+  hasOutcomeBalances?: boolean;
   activeAsset:
     | {
         coin: string;
@@ -464,7 +467,7 @@ export const {
   use: usePerpsComputedAccountValueAtom,
 } = globalAtomComputedR<{
   accountValue: string | undefined;
-  perpsRiskEquityUsd?: string;
+  hasOutcomeBalances?: boolean;
   withdrawable: string | undefined;
   availableUsdc: string | undefined;
   isLoading: boolean;
@@ -507,10 +510,14 @@ export const {
       };
     }
 
+    const hasOutcomeBalances =
+      activeSpotData && hasSpotOutcomeBalances(activeSpotData.balances);
+
     // Wait for the account mode before choosing the equity formula.
     if (!mode) {
       return {
         accountValue: undefined,
+        hasOutcomeBalances,
         withdrawable: activeSummary?.withdrawable,
         availableUsdc: undefined,
         isLoading: true,
@@ -541,11 +548,7 @@ export const {
         : '0';
       return {
         accountValue: activeSpotData.spotTotalUsd,
-        // Portfolio margin needs collateral weights and borrow data that these feeds do not carry.
-        perpsRiskEquityUsd:
-          mode === EHyperLiquidAbstractionMode.UNIFIED_ACCOUNT && activeSummary
-            ? (usdcBalance?.total ?? '0')
-            : undefined,
+        hasOutcomeBalances,
         withdrawable: usdcWithdrawable,
         availableUsdc: usdcWithdrawable,
         isLoading: activeSpotData.spotTotalUsd === undefined,
@@ -561,7 +564,7 @@ export const {
         : undefined;
     return {
       accountValue,
-      perpsRiskEquityUsd: perpEquity,
+      hasOutcomeBalances,
       withdrawable: activeSummary?.withdrawable,
       availableUsdc: activeSummary?.usdcWithdrawable,
       isLoading: accountValue === undefined,

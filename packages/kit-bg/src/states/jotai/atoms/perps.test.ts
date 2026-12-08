@@ -835,7 +835,7 @@ describe('perpsComputedAccountValueAtom withdrawable', () => {
     expect(jotaiDefaultStore.get(perpsComputedAccountValueAtom.atom())).toEqual(
       {
         accountValue: '1000',
-        perpsRiskEquityUsd: '200',
+        hasOutcomeBalances: false,
         withdrawable: '150',
         availableUsdc: '150',
         isLoading: false,
@@ -844,13 +844,13 @@ describe('perpsComputedAccountValueAtom withdrawable', () => {
   });
 
   it.each([
-    [EHyperLiquidAbstractionMode.UNIFIED_ACCOUNT, '200', '150'],
-    [EHyperLiquidAbstractionMode.PORTFOLIO_MARGIN, undefined, '150'],
-    [EHyperLiquidAbstractionMode.DISABLED, '900', '500'],
-    [EHyperLiquidAbstractionMode.DEX_ABSTRACTION, '900', '500'],
+    [EHyperLiquidAbstractionMode.UNIFIED_ACCOUNT, '150'],
+    [EHyperLiquidAbstractionMode.PORTFOLIO_MARGIN, '150'],
+    [EHyperLiquidAbstractionMode.DISABLED, '500'],
+    [EHyperLiquidAbstractionMode.DEX_ABSTRACTION, '500'],
   ] as const)(
-    'keeps risk equity and withdrawal independent of outcome holdings in %s',
-    (mode, equity, withdrawable) => {
+    'includes outcome equity in account value and preserves withdrawal in %s',
+    (mode, withdrawable) => {
       seedAtoms(mode);
       const read = () =>
         jotaiDefaultStore.get(perpsComputedAccountValueAtom.atom());
@@ -868,8 +868,9 @@ describe('perpsComputedAccountValueAtom withdrawable', () => {
       expect(Number(after.accountValue) - Number(before.accountValue)).toBe(
         3000,
       );
+      expect(before.hasOutcomeBalances).toBe(false);
+      expect(after.hasOutcomeBalances).toBe(true);
       for (const value of [before, after]) {
-        expect(value.perpsRiskEquityUsd).toBe(equity);
         expect(value.withdrawable).toBe(withdrawable);
       }
     },
@@ -882,6 +883,7 @@ describe('perpsComputedAccountValueAtom withdrawable', () => {
     expect(jotaiDefaultStore.get(perpsComputedAccountValueAtom.atom())).toEqual(
       {
         accountValue: '1000',
+        hasOutcomeBalances: false,
         withdrawable: '150',
         availableUsdc: '150',
         isLoading: false,
