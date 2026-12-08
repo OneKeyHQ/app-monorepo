@@ -1675,6 +1675,95 @@ describe('ServiceHardwarePortfolioSync.syncSettledPortfolio', () => {
     jest.useRealTimers();
   });
 
+  test('defers subsequent silent settled refreshes without re-probing a locked USB device until USB interaction replays the latest snapshot', async () => {
+    jest.useFakeTimers();
+    Object.assign(mutablePlatformEnv, {
+      isDesktop: true,
+      isNative: false,
+      isSupportDesktopBle: true,
+    });
+    try {
+      const {
+        getDeviceState,
+        service,
+        serviceInternals,
+        uploadPortfolioPackage,
+      } = prepareHardwareSync({
+        busyResults: [false, false],
+        hardwareTransportType: EHardwareTransportType.WEBUSB,
+      });
+      getDeviceState.mockResolvedValue({
+        identity: { deviceId: 'PRO2_DEVICE_ID' },
+        protocol: 'V2',
+        status: { unlocked: false },
+      });
+
+      await service.notifyAllNetworksTokenListSettled(buildHardwarePayload());
+      await jest.advanceTimersByTimeAsync(1000);
+
+      expect(getDeviceState).toHaveBeenCalledTimes(1);
+      expect(serviceInternals.submitPortfolioJsonToServer).toHaveBeenCalledTimes(
+        1,
+      );
+      expect(uploadPortfolioPackage).not.toHaveBeenCalled();
+
+      // Subsequent silent refreshes while still locked must not re-pack or probe USB.
+      await service.notifyAllNetworksTokenListSettled({
+        ...buildHardwarePayload(),
+        totalFiat: '2',
+      });
+      await jest.advanceTimersByTimeAsync(1000);
+      await service.notifyAllNetworksTokenListSettled({
+        ...buildHardwarePayload(),
+        totalFiat: '3',
+      });
+      await jest.advanceTimersByTimeAsync(60_000);
+
+      expect(getDeviceState).toHaveBeenCalledTimes(1);
+      expect(serviceInternals.submitPortfolioJsonToServer).toHaveBeenCalledTimes(
+        1,
+      );
+      expect(uploadPortfolioPackage).not.toHaveBeenCalled();
+
+      // Once a desktop USB interactive operation succeeds and the device is unlocked,
+      // the latest deferred snapshot is replayed automatically.
+      getDeviceState.mockResolvedValue({
+        identity: { deviceId: 'PRO2_DEVICE_ID' },
+        protocol: 'V2',
+        status: { unlocked: true },
+      });
+      const interactionGeneration =
+        await service.notifyInteractiveHardwareOperationStarted({
+          connectId: 'PRO2_CONNECT_ID',
+          deviceDbId: 'db-device-1',
+        });
+      await service.notifyInteractiveHardwareOperationSucceeded({
+        connectId: 'PRO2_CONNECT_ID',
+        deviceDbId: 'db-device-1',
+        interactionGeneration: interactionGeneration as number,
+        transportType: EHardwareTransportType.WEBUSB,
+      });
+      await jest.advanceTimersByTimeAsync(1000);
+
+      expect(getDeviceState).toHaveBeenCalledTimes(2);
+      expect(uploadPortfolioPackage).toHaveBeenCalledTimes(1);
+      expect(
+        (
+          serviceInternals.submitPortfolioJsonToServer.mock.calls[1]?.[0] as {
+            artifacts: { portfolio: { totalFiat?: string } };
+          }
+        )?.artifacts?.portfolio?.totalFiat,
+      ).toBe('$3.00');
+    } finally {
+      Object.assign(mutablePlatformEnv, {
+        isDesktop: false,
+        isNative: true,
+        isSupportDesktopBle: false,
+      });
+      jest.useRealTimers();
+    }
+  });
+
   test('keeps desktop BLE pending without probing the locked device', async () => {
     jest.useFakeTimers();
     Object.assign(mutablePlatformEnv, {
