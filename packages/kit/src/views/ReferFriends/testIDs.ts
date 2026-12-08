@@ -58,12 +58,9 @@ export const ReferFriendsTestIDs = {
   filterBtn: 'refer-friends-filter-btn',
   exportBtn: 'refer-friends-export-btn',
 
-  // --- Invited By Friend ---
-  cancelBtn: 'refer-friends-cancel-btn',
+  // --- Accept Invite Dialog ---
   acceptBtn: 'refer-friends-accept-btn',
-  openDesktopBtn: 'refer-friends-open-desktop-btn',
-  getExtensionBtn: 'refer-friends-get-extension-btn',
-  webOptionsCancelBtn: 'refer-friends-web-options-cancel-btn',
+  acceptInviteWalletSelect: 'refer-friends-accept-invite-wallet-select',
 
   // --- Invite Code Dialog ---
   walletSelect: 'refer-friends-wallet-select',
