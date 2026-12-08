@@ -1,4 +1,7 @@
-import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
+import {
+  EMessageTypesAptos,
+  EMessageTypesEth,
+} from '@onekeyhq/shared/types/message';
 
 import {
   getMessagePageText,
@@ -49,7 +52,12 @@ describe('getSignatureConfirmMessageContent', () => {
 
   it('lists typed data field by field under its type and app', () => {
     const message = JSON.stringify({
-      types: {},
+      types: {
+        EIP712Domain: [
+          { name: 'name', type: 'string' },
+          { name: 'chainId', type: 'uint256' },
+        ],
+      },
       primaryType: 'Order',
       domain: { name: 'Example Exchange', chainId: 1 },
       message: {
@@ -167,6 +175,37 @@ describe('getSignatureConfirmMessageContent', () => {
       }),
     ).toEqual({ kind: 'text', text: '{not json' });
   });
+  it('names no app the domain doesn’t sign', () => {
+    const typedData = (domainTypes: { name: string; type: string }[]) =>
+      JSON.stringify({
+        types: {
+          EIP712Domain: domainTypes,
+          Mail: [{ name: 'note', type: 'string' }],
+        },
+        primaryType: 'Mail',
+        domain: { name: 'Uniswap', chainId: 1 },
+        message: { note: 'hi' },
+      });
+    const appOf = (message: string) => {
+      const content = getSignatureConfirmMessageContent({
+        type: EMessageTypesEth.TYPED_DATA_V4,
+        message,
+      });
+      return content.kind === 'typedData' ? content.app : 'not typed data';
+    };
+    // Left out of EIP712Domain, the name isn't hashed: a site could write any app's name there.
+    expect(appOf(typedData([{ name: 'chainId', type: 'uint256' }]))).toBe(
+      undefined,
+    );
+    expect(
+      appOf(
+        typedData([
+          { name: 'name', type: 'string' },
+          { name: 'chainId', type: 'uint256' },
+        ]),
+      ),
+    ).toBe('Uniswap');
+  });
 });
 
 describe('getMessagePageText', () => {
@@ -201,5 +240,28 @@ describe('getMessagePageText', () => {
         message: '0x68656c6c6f',
       }),
     ).toBe('hello');
+  });
+
+  it('shows the full text an Aptos signature covers, not only the site’s part', () => {
+    const fullMessage =
+      'APTOS\naddress: 0x1\napplication: app.example.org\nchainId: 1\nmessage: Sign in\nnonce: 42';
+    const unsignedMessage = {
+      type: EMessageTypesAptos.SIGN_MESSAGE,
+      message: fullMessage,
+      payload: {
+        address: '0x1',
+        application: 'app.example.org',
+        chainId: 1,
+        message: 'Sign in',
+        nonce: '42',
+        fullMessage,
+      },
+    };
+    expect(getMessagePageText(unsignedMessage)).toBe(fullMessage);
+    // The page's body keeps the site's words.
+    expect(getSignatureConfirmMessageContent(unsignedMessage)).toEqual({
+      kind: 'text',
+      text: 'Sign in',
+    });
   });
 });

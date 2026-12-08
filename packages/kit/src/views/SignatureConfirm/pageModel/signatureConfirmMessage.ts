@@ -140,6 +140,10 @@ export function getMessagePageText(unsignedMessage: IUnsignedMessage) {
       return message;
     }
   }
+  // Aptos signs the full message (prefix, address, application, chain ID, nonce); the page's body is only the site's part.
+  if (type === EMessageTypesAptos.SIGN_MESSAGE) {
+    return message;
+  }
   return getMessageViewerText(unsignedMessage);
 }
 
@@ -282,10 +286,18 @@ function getTypedDataContent(
       types && typeof types === 'object'
         ? (types as ITypedDataTypes)
         : undefined;
+    // The domain's name is signed only when EIP712Domain declares it; one it leaves out could say anything.
+    const domainFields = schema?.EIP712Domain;
+    const isNameSigned =
+      Array.isArray(domainFields) &&
+      domainFields.some((field) => field.name === 'name');
     return {
       kind: 'typedData',
       title: typeof primaryType === 'string' ? primaryType : undefined,
-      app: typeof domain?.name === 'string' ? domain.name : undefined,
+      app:
+        isNameSigned && typeof domain?.name === 'string'
+          ? domain.name
+          : undefined,
       fields:
         schema &&
         typeof primaryType === 'string' &&
