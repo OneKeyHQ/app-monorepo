@@ -110,7 +110,6 @@ export const desktopApiPublicMethods: Readonly<
   'appUpdate': Object.freeze([
     'checkDownloadedFileExists',
     'clearUpdateCache',
-    'clearUpdateSettings',
     'downloadASC',
     'downloadPackage',
     'getDownloadedFileAvailability',

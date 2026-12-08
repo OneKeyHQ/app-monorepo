@@ -781,14 +781,6 @@ class DesktopApiAppUpdate {
     }
   }
 
-  async clearUpdateSettings(): Promise<void> {
-    try {
-      store.clearUpdateSettings();
-    } catch (error) {
-      throw wrapAppUpdateOperationError(error, 'cleanup');
-    }
-  }
-
   private emitProgress(progress: IUpdateProgressUpdate): void {
     this.getMainWindow()?.webContents.send(
       ipcMessageKeys.UPDATE_DOWNLOADING,

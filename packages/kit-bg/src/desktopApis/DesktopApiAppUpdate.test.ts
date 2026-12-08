@@ -50,14 +50,11 @@ const mockOpenPath = jest.fn(async () => '');
 const mockShowMessageBox = jest.fn(async () => ({ response: 0 }));
 const mockStore = {
   clearASCFile: jest.fn(),
-  clearUpdateSettings: jest.fn(),
   getASCFile: jest.fn(() => ''),
   getDevSettingsEnabled: jest.fn(() => false),
   getUpdateBuildNumber: jest.fn(() => ''),
-  getUpdateSettings: jest.fn(() => ({ useTestFeedUrl: false })),
   setASCFile: jest.fn(),
   setUpdateBuildNumber: jest.fn(),
-  setUpdateSettings: jest.fn(),
 };
 const mockDownloadNodeFile = jest.fn(
   async ({ targetPath }: { targetPath: string; signal?: AbortSignal }) => {
@@ -1695,25 +1692,6 @@ test('rebinds metadata HTTP failure to the public downloadASC step', async () =>
     data: { updateError: dto },
   });
   expect(mockStore.setASCFile).not.toHaveBeenCalled();
-});
-
-test.each([
-  ['EACCES', 'STORAGE_ERROR'],
-  [undefined, 'UNKNOWN'],
-])('normalizes cleanup failure %s before IPC', async (errno, code) => {
-  const api = createApi('darwin');
-  mockStore.clearUpdateSettings.mockImplementationOnce(() => {
-    throw Object.assign(
-      new Error('/Users/private/update-settings?token=secret'),
-      { code: errno },
-    );
-  });
-  const dto = { code, step: 'cleanup' };
-  await expect(api.clearUpdateSettings()).rejects.toMatchObject({
-    code: expect.any(Number),
-    message: `${UPDATE_ERROR_WIRE_PREFIX}${JSON.stringify(dto)}`,
-    data: { updateError: dto },
-  });
 });
 
 describe('install-stage IPC error step rebinding (missing file & SHA mismatch)', () => {
