@@ -385,6 +385,7 @@ const TradingViewNativeContent = memo(
     const [chartWidth, setChartWidth] = useState(0);
     const [chartAreaWidth, setChartAreaWidth] = useState(0);
     const [chartHeight, setChartHeight] = useState(0);
+    const [isCrosshairVisible, setIsCrosshairVisible] = useState(false);
     const [subIndicatorCalculationCache] = useState(() =>
       createTradingViewNativeSubIndicatorCalculationCache(),
     );
@@ -609,6 +610,34 @@ const TradingViewNativeContent = memo(
         open: intl.formatMessage({
           id: ETranslations.market_open_abbr,
         }),
+        dataPanel: {
+          amplitude: intl.formatMessage({
+            id: ETranslations.market_chart_amplitude__title,
+          }),
+          change: intl.formatMessage({
+            id: ETranslations.market_stock_change__title,
+          }),
+          changePercent: intl.formatMessage({
+            id: ETranslations.market_drawing_change_percent__title,
+          }),
+          close: intl.formatMessage({
+            id: ETranslations.market_chart_indicator_source_close__option,
+          }),
+          high: intl.formatMessage({
+            id: ETranslations.market_drawing_high__title,
+          }),
+          low: intl.formatMessage({
+            id: ETranslations.market_drawing_low__title,
+          }),
+          open: intl.formatMessage({
+            id: ETranslations.market_chart_indicator_source_open__option,
+          }),
+          price: intl.formatMessage({ id: ETranslations.global_price }),
+          time: intl.formatMessage({ id: ETranslations.global_time }),
+          volume: intl.formatMessage({
+            id: ETranslations.market_chart_indicator_vol__title,
+          }),
+        },
       }),
       [intl],
     );
@@ -1523,6 +1552,7 @@ const TradingViewNativeContent = memo(
           timeAxisBorderWidth={isCompactDisplayMode ? 0.5 : undefined}
           onChartWidthChange={setChartWidth}
           onChartUnavailable={handleChartUnavailable}
+          onCrosshairVisibleChange={setIsCrosshairVisible}
           onSubIndicatorSettingsPress={handleIndicatorSettingsPress}
           onViewportRequestApplied={handleViewportRequestApplied}
           onVisiblePointRangeChange={handleVisiblePointRangeChange}
@@ -1531,6 +1561,7 @@ const TradingViewNativeContent = memo(
           subIndicatorPanes={chartSubIndicatorPanes}
           testID={testID}
           viewportRequest={viewportRequest}
+          zeroVolumeIsMissing={source.kind === 'stock'}
         />
         {!isChartUnavailable && showChartLoadingMask ? (
           <TradingViewChartLoadingMask
@@ -1580,10 +1611,12 @@ const TradingViewNativeContent = memo(
             onChartSwitch={onChartSwitch}
           />
         ) : null}
+        {/* The crosshair data panel takes the corner the button sits in. */}
         {!isChartUnavailable &&
         !showChartLoadingMask &&
         isMobileControlsLayout &&
         !isNativeChartFullscreen &&
+        !isCrosshairVisible &&
         onNativeChartFullscreenChange ? (
           <TradingViewNativeFullscreenButton
             appearance={mobileControlsAppearance?.fullscreenButton}

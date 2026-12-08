@@ -78,6 +78,11 @@ export interface ITradingViewNativeChartProps {
   onPriceSelect?: (selection: ITradingViewNativePriceSelection) => void;
   priceSelectionLabel?: string;
   onInteractionChange?: (isInteracting: boolean) => void;
+  /**
+   * Reports when the native chart shows or hides its own crosshair, so
+   * controls floating over the plot can give way to the crosshair data panel.
+   */
+  onCrosshairVisibleChange?: (isVisible: boolean) => void;
   extendTimeAxisBorderToCanvasEdge?: boolean;
   hasVolume: boolean;
   indicatorSeries: ITradingViewNativeIndicatorSeries[];
@@ -112,6 +117,11 @@ export interface ITradingViewNativeChartProps {
   ) => void;
   candleLabels: ITradingViewNativeCandleLabels;
   points: IMarketTokenKLineDataPoint[];
+  /**
+   * The feed sends zero for a bar it has no volume for, as stock feeds do
+   * after hours. The candle summary then reads a zero as not reported.
+   */
+  zeroVolumeIsMissing?: boolean;
   subIndicatorPanes?: readonly ITradingViewNativeSubIndicatorRenderPane[];
   testID?: string;
   viewportRequest?: ITradingViewNativeViewportRequest | null;

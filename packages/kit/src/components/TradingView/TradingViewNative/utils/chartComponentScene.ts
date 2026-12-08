@@ -82,6 +82,26 @@ export interface ITradingViewNativeReferenceLineHitRegion {
   rect: ITradingViewNativeChartSceneRect;
   loadingColor?: string;
   disabled?: boolean;
+  /**
+   * The line itself and not one of its labels. A legend row or a fill marker
+   * drawn over it takes its press.
+   */
+  isLine?: boolean;
+}
+
+/** Where a line across the plot at `lineY` takes a press. */
+export function getTradingViewNativeLineHitRect(
+  lineY: number,
+  priceAxisX: number,
+): ITradingViewNativeChartSceneRect {
+  'worklet';
+
+  return {
+    x: CHART_HORIZONTAL_PADDING,
+    y: lineY - 4,
+    width: priceAxisX - CHART_HORIZONTAL_PADDING,
+    height: 8,
+  };
 }
 
 function getReferenceLinePaintId(id: string, part: 'label' | 'line' | 'text') {
@@ -313,15 +333,14 @@ function appendTradingLineLabelCommands({
       },
     );
   }
-  if (interactive && draggable) {
-    hitRegions.push({
-      id: component.id,
-      action: 'drag',
-      price: anchor.price,
-      rect: { ...labelRect, width: titleWidth + quantityWidth },
-      disabled: Boolean(pending),
-    });
-  }
+  // A label that takes no press still covers the lines under it.
+  hitRegions.push({
+    id: component.id,
+    action: 'drag',
+    price: anchor.price,
+    rect: { ...labelRect, width: titleWidth + quantityWidth },
+    disabled: !interactive || !draggable || Boolean(pending),
+  });
   if (cancelWidth > 0) {
     const cancelRect = {
       ...labelRect,
@@ -644,21 +663,21 @@ export function appendTradingViewNativeChartComponentCommands({
       y2: priceLayout.lineY,
     });
 
-    const lineRect = {
-      x: CHART_HORIZONTAL_PADDING,
-      y: priceLayout.lineY - 4,
-      width: priceAxisX - CHART_HORIZONTAL_PADDING,
-      height: 8,
-    };
+    const lineRect = getTradingViewNativeLineHitRect(
+      priceLayout.lineY,
+      priceAxisX,
+    );
     lineRects.push(lineRect);
-    if (canDrag) {
-      lineHitRegions.push({
-        id: component.id,
-        action: 'drag',
-        price: anchor.price,
-        rect: lineRect,
-      });
-    }
+    // A line that takes no press, e.g. a pending order's, still takes a press
+    // from a line next to it that it is nearer.
+    lineHitRegions.push({
+      id: component.id,
+      action: 'drag',
+      price: anchor.price,
+      rect: lineRect,
+      isLine: true,
+      disabled: !canDrag,
+    });
     const cancelButtonWidth = canCancel ? PRICE_LABEL_HEIGHT : 0;
 
     if (label) {
@@ -703,15 +722,13 @@ export function appendTradingViewNativeChartComponentCommands({
           y: labelTop,
         };
         lineRects.push(titleRect);
-        if (interactive && draggable) {
-          hitRegions.push({
-            id: component.id,
-            action: 'drag',
-            price: anchor.price,
-            rect: titleRect,
-            disabled: Boolean(pending),
-          });
-        }
+        hitRegions.push({
+          id: component.id,
+          action: 'drag',
+          price: anchor.price,
+          rect: titleRect,
+          disabled: !interactive || !draggable || Boolean(pending),
+        });
         textLabelCommands.push(
           { kind: 'clip', rect: titleRect },
           {
