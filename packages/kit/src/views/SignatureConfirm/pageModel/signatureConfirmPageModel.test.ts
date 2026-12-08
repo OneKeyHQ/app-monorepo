@@ -1896,7 +1896,7 @@ describe('buildTxValueLine', () => {
     ).toEqual(['−0.0002 ETH (refund 0.0001)', '+0.224065 USDC']);
   });
 
-  it('gives a bulk send without a simulation one total of the coin, at least what the call sends', () => {
+  it('gives a bulk send without a simulation one total of the coin: what the call sends', () => {
     const bulkOf = (value?: string) => {
       const input = withValue('bulk_send', value);
       return {
@@ -1911,8 +1911,32 @@ describe('buildTxValueLine', () => {
     };
     expect(heroOf(bulkOf())).toEqual(['−0.00005 ETH']);
     expect(heroOf(bulkOf('0x5af3107a4000'))).toEqual(['−0.0001 ETH']);
-    // Rows adding up to more than the call sends lead with their sum.
-    expect(heroOf(bulkOf('0x9184e72a000'))).toEqual(['−0.00005 ETH']);
+    // Rows adding up to more than the call sends still leave only what it sends.
+    expect(heroOf(bulkOf('0x9184e72a000'))).toEqual(['−0.00001 ETH']);
+    // Rows naming the coin differently are still one total.
+    const named = bulkOf();
+    let isRenamed = false;
+    expect(
+      heroOf({
+        ...named,
+        display: named.display && {
+          ...named.display,
+          components: named.display.components.map((component) => {
+            if (component.type !== EParseTxComponentType.Token || isRenamed) {
+              return component;
+            }
+            isRenamed = true;
+            return {
+              ...component,
+              token: {
+                ...component.token,
+                info: { ...component.token.info, symbol: 'Ether' },
+              },
+            };
+          }),
+        },
+      }),
+    ).toEqual(['−0.00005 ETH']);
     // A row that can't be read leaves the call's own value.
     const blank = bulkOf('0x5af3107a4000');
     let isBlanked = false;

@@ -989,7 +989,11 @@ export function buildSignatureConfirmPageModel(
   if ((isBulkSend || isLocalMultiSend) && !hasSimulation && recipients.length) {
     const totals = new Map<string, ISignatureConfirmPageAsset>();
     const isSummable = recipients.every(({ asset }) => {
-      const key = asset ? getCoinKey(asset) : undefined;
+      // By the asset each row moves, so the coin is one total whatever each row calls it.
+      const key =
+        asset && getCoinKey(asset)
+          ? (getAssetIdentity(asset, input.networkId) ?? getCoinKey(asset))
+          : undefined;
       if (!asset || !key) {
         return false;
       }
@@ -999,22 +1003,15 @@ export function buildSignatureConfirmPageModel(
     });
     if (isSummable) {
       for (const asset of totals.values()) {
-        // The coin's total is the call's own value, or the recipients' sum where that reads as more; a sum that can't be
-        // read never stands in for it.
+        // The coin leaving is the call's own value, which bounds what its recipients can get; their rows keep what the
+        // server read for each.
         if (
           input.txValue &&
           txValueIdentity &&
           outflowIdentity(asset) === txValueIdentity
         ) {
           isTxValueTotalled = true;
-          const total = new BigNumber(getAmountParsed(asset)).abs();
-          hero.push({
-            kind: 'asset',
-            asset:
-              total.isFinite() && total.isGreaterThan(txValueAmount)
-                ? withAmount(input.txValue, total)
-                : input.txValue,
-          });
+          hero.push({ kind: 'asset', asset: input.txValue });
         } else {
           hero.push({ kind: 'asset', asset });
         }
