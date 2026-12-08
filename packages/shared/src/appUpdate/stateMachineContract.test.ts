@@ -4,9 +4,9 @@ import path from 'path';
 import {
   APP_UPDATE_ALLOWED_TRANSITIONS,
   APP_UPDATE_IN_FLIGHT_STATUSES,
+  EAppUpdateStatus,
   isLegalAppUpdateTransition,
-} from './stateMachine';
-import { EAppUpdateStatus } from './type';
+} from '.';
 
 const REPO_ROOT = path.resolve(__dirname, '../../../..');
 
@@ -18,24 +18,23 @@ function collectSourceFiles(dirPath: string): string[] {
   const results: string[] = [];
   if (!fs.existsSync(dirPath)) return results;
   for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
-    if (
+    const isIgnoredDir =
       entry.name === 'node_modules' ||
       entry.name === 'dist' ||
       entry.name === 'build' ||
       entry.name === '__tests__' ||
-      entry.name === '__e2e__'
-    ) {
-      continue;
-    }
-    const fullPath = path.join(dirPath, entry.name);
-    if (entry.isDirectory()) {
-      results.push(...collectSourceFiles(fullPath));
-    } else if (
-      /\.(ts|tsx)$/.test(entry.name) &&
-      !entry.name.includes('.test.') &&
-      !entry.name.includes('.spec.')
-    ) {
-      results.push(fullPath);
+      entry.name === '__e2e__';
+    if (!isIgnoredDir) {
+      const fullPath = path.join(dirPath, entry.name);
+      if (entry.isDirectory()) {
+        results.push(...collectSourceFiles(fullPath));
+      } else if (
+        /\.(ts|tsx)$/.test(entry.name) &&
+        !entry.name.includes('.test.') &&
+        !entry.name.includes('.spec.')
+      ) {
+        results.push(fullPath);
+      }
     }
   }
   return results;
@@ -50,15 +49,15 @@ describe('AppUpdate formal specification & architecture contract', () => {
     expect(match).not.toBeNull();
     const tlaStatuses = Array.from(match![1].matchAll(/"([^"]+)"/g))
       .map((m) => m[1])
-      .sort();
-    const tsStatuses = Object.values(EAppUpdateStatus).sort();
+      .toSorted();
+    const tsStatuses = Object.values(EAppUpdateStatus).toSorted();
     expect(tlaStatuses).toEqual(tsStatuses);
   });
 
   it('defines allowed transitions for every EAppUpdateStatus and enforces NoCorruptInstall graph invariant', () => {
     const allStatuses = Object.values(EAppUpdateStatus);
-    expect(Object.keys(APP_UPDATE_ALLOWED_TRANSITIONS).sort()).toEqual(
-      [...allStatuses].sort(),
+    expect(Object.keys(APP_UPDATE_ALLOWED_TRANSITIONS).toSorted()).toEqual(
+      allStatuses.toSorted(),
     );
 
     // Only verifyPackage (and idempotent ready) may transition to ready.
@@ -97,10 +96,11 @@ describe('AppUpdate formal specification & architecture contract', () => {
     const unauthorized: string[] = [];
     for (const file of files) {
       const rel = path.relative(REPO_ROOT, file).replace(/\\/g, '/');
-      if (allowedWriters.has(rel)) continue;
-      const content = fs.readFileSync(file, 'utf8');
-      if (content.includes('appUpdatePersistAtom.set(')) {
-        unauthorized.push(rel);
+      if (!allowedWriters.has(rel)) {
+        const content = fs.readFileSync(file, 'utf8');
+        if (content.includes('appUpdatePersistAtom.set(')) {
+          unauthorized.push(rel);
+        }
       }
     }
     expect(unauthorized).toEqual([]);
@@ -138,7 +138,7 @@ describe('AppUpdate formal specification & architecture contract', () => {
     expect(useDownloadPkg).toMatch(
       /const downloadASC = useCallback\(\s*\(\) => withDownloadMutex\(/,
     );
-    expect(useDownloadPkg).toContain('cancelInFlightUpdate()');
+    expect(useDownloadPkg).toContain('cancelInFlightUpdate?.(');
     expect(useDownloadPkg).toContain('BUNDLE_RESTART_LOCK_TIMEOUT_MS');
 
     const foreground = readRepoFile(

@@ -1942,11 +1942,21 @@ class ServiceAppUpdate extends ServiceBase {
    * persisted status never remains stuck with no active worker (V3/V5).
    */
   @backgroundMethod()
-  public async cancelInFlightUpdate(): Promise<void> {
+  public async cancelInFlightUpdate(expectedTarget?: {
+    latestVersion?: string;
+    jsBundleVersion?: string;
+  }): Promise<void> {
     await this.appShellTargetMutex.runExclusive(async () => {
       clearTimeout(downloadTimeoutId);
       await appUpdatePersistAtom.set((prev) => {
         if (!APP_UPDATE_IN_FLIGHT_STATUSES.has(prev.status)) {
+          return prev;
+        }
+        if (
+          expectedTarget &&
+          (prev.latestVersion !== expectedTarget.latestVersion ||
+            prev.jsBundleVersion !== expectedTarget.jsBundleVersion)
+        ) {
           return prev;
         }
         if (!isLegalAppUpdateTransition(prev.status, EAppUpdateStatus.notify)) {

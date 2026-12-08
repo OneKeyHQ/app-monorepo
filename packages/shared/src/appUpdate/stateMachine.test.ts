@@ -1,9 +1,9 @@
 import {
   APP_UPDATE_IN_FLIGHT_STATUSES,
+  EAppUpdateStatus,
   isLegalAppUpdateTransition,
   transitionAppUpdateStatus,
-} from './stateMachine';
-import { EAppUpdateStatus } from './type';
+} from '.';
 
 describe('AppUpdate explicit state machine', () => {
   it('blocks illegal jumps directly into ready without passing verifyPackage (V1)', () => {

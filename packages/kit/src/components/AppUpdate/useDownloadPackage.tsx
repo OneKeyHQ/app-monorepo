@@ -479,7 +479,10 @@ export const useDownloadPackage = () => {
         installStageFailure ? 'install' : 'verifyPackage',
       );
       if (error.code === EUpdateErrorCode.cancelled) {
-        await backgroundApiProxy.serviceAppUpdate.cancelInFlightUpdate();
+        await backgroundApiProxy.serviceAppUpdate.cancelInFlightUpdate?.({
+          latestVersion: appUpdateInfo.latestVersion,
+          jsBundleVersion: appUpdateInfo.jsBundleVersion,
+        });
         return;
       }
       if (!installStageFailure) {
@@ -565,7 +568,10 @@ export const useDownloadPackage = () => {
         await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
       const error = getFailure(e, 'verifyASC');
       if (error.code === EUpdateErrorCode.cancelled) {
-        await backgroundApiProxy.serviceAppUpdate.cancelInFlightUpdate();
+        await backgroundApiProxy.serviceAppUpdate.cancelInFlightUpdate?.({
+          latestVersion: appUpdateInfo.latestVersion,
+          jsBundleVersion: appUpdateInfo.jsBundleVersion,
+        });
         return;
       }
       defaultLogger.app.appUpdate.endVerifyASC(false, createUpdateError(error));
@@ -647,7 +653,10 @@ export const useDownloadPackage = () => {
         await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
       const error = getFailure(e, 'downloadASC');
       if (error.code === EUpdateErrorCode.cancelled) {
-        await backgroundApiProxy.serviceAppUpdate.cancelInFlightUpdate();
+        await backgroundApiProxy.serviceAppUpdate.cancelInFlightUpdate?.({
+          latestVersion: appUpdateInfo.latestVersion,
+          jsBundleVersion: appUpdateInfo.jsBundleVersion,
+        });
         return;
       }
       defaultLogger.app.appUpdate.endDownloadASC(
@@ -872,7 +881,10 @@ export const useDownloadPackage = () => {
               : e;
           const error = getFailure(failureSource, 'download');
           if (error.code === EUpdateErrorCode.cancelled) {
-            await backgroundApiProxy.serviceAppUpdate.cancelInFlightUpdate();
+            await backgroundApiProxy.serviceAppUpdate.cancelInFlightUpdate?.({
+              latestVersion: params.latestVersion,
+              jsBundleVersion: params.jsBundleVersion,
+            });
             return;
           }
           defaultLogger.app.appUpdate.softwareUpdateResult({
