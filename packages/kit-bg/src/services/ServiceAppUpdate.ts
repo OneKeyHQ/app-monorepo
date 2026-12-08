@@ -10,6 +10,7 @@ import type {
   IResponseAppUpdateInfo,
 } from '@onekeyhq/shared/src/appUpdate';
 import {
+  APP_UPDATE_DOWNLOAD_ENTRY_STATUSES,
   APP_UPDATE_IN_FLIGHT_STATUSES,
   EAppUpdateStatus,
   EPendingInstallTaskAction,
@@ -1885,13 +1886,10 @@ class ServiceAppUpdate extends ServiceBase {
     );
   }
 
-  // States from which downloadPackage is allowed to be called
-  static DOWNLOAD_ENTRY_STATUSES: EAppUpdateStatus[] = [
-    EAppUpdateStatus.notify,
-    EAppUpdateStatus.done,
-    EAppUpdateStatus.downloadPackage, // retry during download
-    ...ServiceAppUpdate.FAILED_STATUSES,
-  ];
+  // States from which downloadPackage is allowed to be called (derived from state machine)
+  static DOWNLOAD_ENTRY_STATUSES: EAppUpdateStatus[] = Array.from(
+    APP_UPDATE_DOWNLOAD_ENTRY_STATUSES,
+  );
 
   private armStageWatchdog(
     stage: 'download' | 'downloadASC' | 'verifyASC' | 'verifyPackage',
@@ -2004,7 +2002,6 @@ class ServiceAppUpdate extends ServiceBase {
         return false;
       }
       if (
-        !ServiceAppUpdate.DOWNLOAD_ENTRY_STATUSES.includes(status) ||
         !isLegalAppUpdateTransition(status, EAppUpdateStatus.downloadPackage)
       ) {
         defaultLogger.app.appUpdate.log(
@@ -2627,12 +2624,7 @@ class ServiceAppUpdate extends ServiceBase {
     await this.appShellTargetMutex.runExclusive(async () => {
       const appInfo = await appUpdatePersistAtom.get();
       const { status } = appInfo;
-      if (
-        (status !== EAppUpdateStatus.verifyASC &&
-          status !== EAppUpdateStatus.verifyPackage &&
-          status !== EAppUpdateStatus.verifyPackageFailed) ||
-        !isLegalAppUpdateTransition(status, EAppUpdateStatus.verifyPackage)
-      ) {
+      if (!isLegalAppUpdateTransition(status, EAppUpdateStatus.verifyPackage)) {
         defaultLogger.app.appUpdate.log(
           `verifyPackage: rejected, current status=${status}`,
         );
@@ -2658,12 +2650,7 @@ class ServiceAppUpdate extends ServiceBase {
     await this.appShellTargetMutex.runExclusive(async () => {
       const appInfo = await appUpdatePersistAtom.get();
       const { status } = appInfo;
-      if (
-        (status !== EAppUpdateStatus.downloadASC &&
-          status !== EAppUpdateStatus.verifyASC &&
-          status !== EAppUpdateStatus.verifyASCFailed) ||
-        !isLegalAppUpdateTransition(status, EAppUpdateStatus.verifyASC)
-      ) {
+      if (!isLegalAppUpdateTransition(status, EAppUpdateStatus.verifyASC)) {
         defaultLogger.app.appUpdate.log(
           `verifyASC: rejected, current status=${status}`,
         );
@@ -2692,12 +2679,7 @@ class ServiceAppUpdate extends ServiceBase {
       // already on disk (downloadedEvent is intact), only the ASC fetch
       // tripped. Foreground resume routes here instead of re-running the
       // full package download.
-      if (
-        (status !== EAppUpdateStatus.downloadPackage &&
-          status !== EAppUpdateStatus.downloadASC &&
-          status !== EAppUpdateStatus.downloadASCFailed) ||
-        !isLegalAppUpdateTransition(status, EAppUpdateStatus.downloadASC)
-      ) {
+      if (!isLegalAppUpdateTransition(status, EAppUpdateStatus.downloadASC)) {
         defaultLogger.app.appUpdate.log(
           `downloadASC: rejected, current status=${status}`,
         );

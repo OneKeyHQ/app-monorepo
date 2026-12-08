@@ -430,4 +430,33 @@ describe('native bundle install concurrency', () => {
     ).resolves.toBeUndefined();
     expect(installBundle).toHaveBeenCalledTimes(2);
   });
+
+  test('BundleUpdateInstallLockReset clears completed target across runtimes without disrupting an in-flight install', async () => {
+    let resolveInFlight!: () => void;
+    installBundle.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveInFlight = resolve;
+        }),
+    );
+    const firstTarget = { latestVersion: '6.6.1', bundleVersion: '24910529' };
+    const nextTarget = { latestVersion: '6.6.1', bundleVersion: '24910530' };
+
+    const inFlight = BundleUpdate.installBundle(firstTarget);
+    // Cleanup event while install is still in flight must not break serialization.
+    appEventBus.emit(EAppEventBusNames.BundleUpdateInstallLockReset, undefined);
+    await expect(BundleUpdate.installBundle(nextTarget)).rejects.toThrow(
+      'BUNDLE_INSTALL_TARGET_CONFLICT',
+    );
+
+    resolveInFlight();
+    await inFlight;
+
+    // Once settled, a background cleanup event clears the completed sticky lock.
+    appEventBus.emit(EAppEventBusNames.BundleUpdateInstallLockReset, undefined);
+    await expect(
+      BundleUpdate.installBundle(nextTarget),
+    ).resolves.toBeUndefined();
+    expect(installBundle).toHaveBeenCalledTimes(2);
+  });
 });
