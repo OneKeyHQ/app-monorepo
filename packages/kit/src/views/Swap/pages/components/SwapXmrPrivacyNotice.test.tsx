@@ -1,16 +1,8 @@
 /** @jest-environment jsdom */
 
-import {
-  act,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from '@testing-library/react';
-import { getDefaultStore } from 'jotai';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { IntlProvider } from 'react-intl';
 
-import { privacyChainAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import enUS from '@onekeyhq/shared/src/locale/json/en_US.json';
 
 import { SwapXmrPrivacyNotice } from './SwapXmrPrivacyNotice';
@@ -22,7 +14,7 @@ let mockCanSend = true;
 let mockConfirming = true;
 let mockIsSource = true;
 let mockSyncStatus: 'off' | 'accountPaused' | 'chainPaused' | 'on' = 'on';
-let mockPanelMounts = 0;
+let mockPanelSynced = false;
 
 jest.mock('@onekeyhq/components', () => ({
   Notice: ({
@@ -61,12 +53,6 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {},
 }));
-jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const { atom } = jest.requireActual<typeof import('jotai')>('jotai');
-  const value = atom({ progress: {} as Record<string, object> });
-  return { privacyChainAtom: { atom: () => value } };
-});
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/privacyChainPool', () => ({
   privacyChainPoolOwnerKey: () => 'fixture-owner',
   withPrivacyChainPoolProvider: (component: unknown) => component,
@@ -75,15 +61,9 @@ jest.mock(
   '@onekeyhq/kit/src/views/AssetDetails/pages/TokenDetails/TokenPrivacyStatus',
   () => ({
     useTokenPrivacyStatus: ({ ownerKey }: { ownerKey: string }) => {
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const { useEffect } = jest.requireActual<typeof import('react')>('react');
-      useEffect(() => {
-        mockPanelMounts += 1;
-      }, []);
-      return {
-        state: mockSyncStatus === 'on' ? 'syncing' : 'stopped',
-        detail: `1,000 / 3,000 for ${ownerKey}`,
-      };
+      let state = mockSyncStatus === 'on' ? 'syncing' : 'stopped';
+      if (mockPanelSynced) state = 'synced';
+      return { state, detail: `1,000 / 3,000 for ${ownerKey}` };
     },
   }),
 );
@@ -168,14 +148,8 @@ jest.mock(
   }),
 );
 
-function publishProgress(progress?: object) {
-  getDefaultStore().set(privacyChainAtom.atom(), {
-    progress: progress ? { 'xmr--0:fixture-account': progress } : {},
-  } as never);
-}
-
-function renderNotice(onBalanceVerified = jest.fn()) {
-  render(
+function notice(onBalanceVerified?: () => void) {
+  return (
     <IntlProvider locale="en" messages={enUS}>
       <SwapXmrPrivacyNotice
         accountId="fixture-account"
@@ -183,8 +157,12 @@ function renderNotice(onBalanceVerified = jest.fn()) {
         fromAmount={mockIsSource ? '0.6' : undefined}
         onBalanceVerified={onBalanceVerified}
       />
-    </IntlProvider>,
+    </IntlProvider>
   );
+}
+
+function renderNotice(onBalanceVerified = jest.fn()) {
+  render(notice(onBalanceVerified));
   return onBalanceVerified;
 }
 
@@ -193,8 +171,7 @@ beforeEach(() => {
   mockIsSource = true;
   mockSyncStatus = 'on';
   mockCanSend = true;
-  mockPanelMounts = 0;
-  publishProgress();
+  mockPanelSynced = false;
 });
 
 it.each([true, false])(
@@ -227,40 +204,27 @@ it('shows the wallet sync card while the wallet is still syncing', () => {
 // and back made the row jump between three shapes.
 it('keeps the same sync card across pause and resume', () => {
   mockCanSend = false;
-  const notice = () => (
-    <IntlProvider locale="en" messages={enUS}>
-      <SwapXmrPrivacyNotice
-        accountId="fixture-account"
-        networkId="xmr--0"
-        fromAmount="0.6"
-      />
-    </IntlProvider>
-  );
   const { rerender } = render(notice());
-  const panelState = () =>
-    screen.getByTestId('token-privacy-panel').getAttribute('data-state');
-  expect(panelState()).toBe('syncing');
+  const panel = screen.getByTestId('token-privacy-panel');
+  expect(panel.getAttribute('data-state')).toBe('syncing');
   mockSyncStatus = 'accountPaused';
   rerender(notice());
-  expect(panelState()).toBe('stopped');
+  expect(screen.getByTestId('token-privacy-panel')).toBe(panel);
+  expect(panel.getAttribute('data-state')).toBe('stopped');
   expect(screen.queryByTestId('swap-xmr-privacy-notice')).toBeNull();
   mockSyncStatus = 'on';
   rerender(notice());
-  expect(panelState()).toBe('syncing');
-  expect(mockPanelMounts).toBe(1);
+  expect(screen.getByTestId('token-privacy-panel')).toBe(panel);
+  expect(panel.getAttribute('data-state')).toBe('syncing');
 });
 
-it('asks again as soon as the scan publishes a finished backfill', async () => {
+// The card knows first: it leaves on its own, ahead of the next poll.
+it('shows nothing once the card reads synced', () => {
   mockCanSend = false;
+  mockPanelSynced = true;
   renderNotice();
-  await act(async () => {
-    publishProgress({ isBackfillComplete: false });
-  });
-  expect(mockRun).not.toHaveBeenCalled();
-  await act(async () => {
-    publishProgress({ isBackfillComplete: true });
-  });
-  expect(mockRun).toHaveBeenCalledTimes(1);
+  expect(screen.queryByTestId('token-privacy-panel')).toBeNull();
+  expect(screen.queryByTestId('swap-xmr-privacy-notice')).toBeNull();
 });
 
 it.each([

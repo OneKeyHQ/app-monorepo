@@ -1,9 +1,7 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect } from 'react';
 import type { ReactNode } from 'react';
 
 import { useIsFocused } from '@react-navigation/native';
-import { useAtomValue } from 'jotai';
-import { selectAtom } from 'jotai/utils';
 import { useIntl } from 'react-intl';
 
 import { Notice } from '@onekeyhq/components';
@@ -18,7 +16,6 @@ import {
   withPrivacyChainPoolProvider,
 } from '@onekeyhq/kit/src/states/jotai/contexts/privacyChainPool';
 import { useTokenPrivacyStatus } from '@onekeyhq/kit/src/views/AssetDetails/pages/TokenDetails/TokenPrivacyStatus';
-import { privacyChainAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { XMR_POOL_IDS } from '@onekeyhq/kit-bg/src/vaults/impls/xmr/types';
 import {
   EAppEventBusNames,
@@ -209,26 +206,6 @@ export function SwapXmrPrivacyNotice({
     };
   }, [accountId, networkId, run]);
 
-  // The poll above decides whether the wallet can send. A finished backfill is
-  // what lets it: ask again when the scanner publishes one, not on the next poll.
-  const backfillCompleteAtom = useMemo(
-    () =>
-      selectAtom(
-        privacyChainAtom.atom(),
-        (value) =>
-          value.progress[`${networkId}:${accountId}`]?.isBackfillComplete ===
-          true,
-      ),
-    [networkId, accountId],
-  );
-  const isBackfillComplete = useAtomValue(backfillCompleteAtom);
-  const wasBackfillCompleteRef = useRef(isBackfillComplete);
-  useEffect(() => {
-    if (wasBackfillCompleteRef.current === isBackfillComplete) return;
-    wasBackfillCompleteRef.current = isBackfillComplete;
-    if (isSource && isBackfillComplete) void run();
-  }, [isBackfillComplete, isSource, run]);
-
   if (result?.scope !== scope) return null;
 
   const { state, readiness, balance } = result;
@@ -275,7 +252,7 @@ export function SwapXmrPrivacyNotice({
   if (!message && !showPasswordAlert) return null;
 
   let notice: ReactNode = null;
-  if (message && hasSyncStatus) {
+  if (hasSyncStatus) {
     notice = (
       <SyncStatusPanel
         key={scope}

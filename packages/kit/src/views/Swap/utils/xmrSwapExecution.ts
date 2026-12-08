@@ -29,6 +29,12 @@ export class XmrSwapPreflightError extends OneKeyLocalError {
   hasSyncStatus = false;
 }
 
+function syncStatusError(message: string) {
+  const error = new XmrSwapPreflightError(message);
+  error.hasSyncStatus = true;
+  return error;
+}
+
 export function readXmrSwapAmountAtomic(amount?: string): string | undefined {
   if (typeof amount !== 'string' || !/^\d+(?:\.\d+)?$/.test(amount)) {
     return undefined;
@@ -177,14 +183,12 @@ export function assertXmrSwapSyncReady({
     );
   }
   if (state.paused || readiness?.status === 'chainPaused') {
-    const error = new XmrSwapPreflightError(
+    throw syncStatusError(
       intl.formatMessage(
         { id: ETranslations.swap_privacy_sync_paused__msg },
         { symbol },
       ),
     );
-    error.hasSyncStatus = true;
-    throw error;
   }
   if (!state.enabled && !state.pendingOperation) {
     throw new XmrSwapPreflightError(
@@ -195,19 +199,17 @@ export function assertXmrSwapSyncReady({
     );
   }
   if (!readiness?.canSend || state.pendingOperation) {
-    const error = new XmrSwapPreflightError(
+    throw syncStatusError(
       typeof readiness?.blocksLeft === 'number'
         ? intl.formatMessage(
             { id: ETranslations.swap_privacy_sync_in_progress__msg },
-            // Grouped like the wallet's sync status: the count runs to millions.
+            // Grouped: the count runs to millions.
             { blocks: intl.formatNumber(readiness.blocksLeft) },
           )
         : intl.formatMessage({
             id: ETranslations.privacy_error_still_syncing__msg,
           }),
     );
-    error.hasSyncStatus = true;
-    throw error;
   }
 }
 
