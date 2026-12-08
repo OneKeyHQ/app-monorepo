@@ -379,6 +379,7 @@ describe('buildPortfolioPayload', () => {
     ['1234567890123456', '123456789012345'],
     ['USD₮0', 'USD₮0'],
     ['Café', 'Café'],
+    [`${'A'.repeat(14)}é`, 'A'.repeat(14)],
     ['USD₮0USD₮0₮', 'USD₮0USD₮0'],
     ['USD₮0USD₮0USD₮0', 'USD₮0USD₮0U'],
   ])(
@@ -420,6 +421,10 @@ describe('buildPortfolioPayload', () => {
     ['soft hyphen', '\u00ADBTC'],
     ['word joiner', '\u2060BTC'],
     ['unassigned general punctuation', '\u2065BTC'],
+    ['missing Roobert hyphen glyph', 'USD\u2010T'],
+    ['missing Roobert Latin Extended-B glyph', 'ƵBTC'],
+    ['missing Roobert Latin Extended Additional glyph', 'ḀBC'],
+    ['missing Roobert punctuation glyph', 'TOKEN‼'],
   ])(
     'sends unknown for %s token symbol outside the firmware font set',
     (_label, symbol) => {
@@ -443,7 +448,7 @@ describe('buildPortfolioPayload', () => {
     },
   );
 
-  test('sends unknown when aggregate token commonSymbol is outside printable ASCII', () => {
+  test('sends unknown when aggregate token commonSymbol is outside the firmware font set', () => {
     const token = buildToken({
       $key: 'agg-token',
       commonSymbol: '币安人生',
@@ -468,6 +473,32 @@ describe('buildPortfolioPayload', () => {
     expect(payload.tokens[0].symbol).toBe('unknown');
     expect(payload.tokens[0].name).toBe('unknown');
     expect(token.commonSymbol).toBe('币安人生');
+  });
+
+  test('preserves firmware-renderable non-ASCII aggregate token commonSymbol', () => {
+    const token = buildToken({
+      $key: 'agg-usdt0',
+      commonSymbol: 'USD₮0',
+      isAggregateToken: true,
+      name: 'USDt0',
+      symbol: 'USD₮0',
+    });
+    const payload = buildPortfolioPayload({
+      account: { label: 'Account #1', addressMasked: '0x12...ab' },
+      aggregateTokenMap: {
+        'agg-usdt0': buildFiat({ fiatValue: '1' }),
+      },
+      currencyMap,
+      displayCurrency: { id: 'usd', symbol: '$' },
+      totalFiat: '1',
+      totalTokenCount: 1,
+      timestamp: 1_780_900_000,
+      tokenMap: {},
+      tokens: [token],
+    });
+
+    expect(payload.tokens[0].symbol).toBe('USD₮0');
+    expect(payload.tokens[0].name).toBe('USDt0');
   });
 
   test('excludes advertising and zero-fiat tokens before selecting the hardware top five', () => {
@@ -659,21 +690,29 @@ describe('buildPortfolioPayload', () => {
     expect(payload.totalFiat).toBe(`${symbol}0.00`);
   });
 
-  test('falls back to the ISO code only for glyphs unavailable in the firmware fonts', () => {
-    const payload = buildPortfolioPayload({
-      account: { label: 'Account #1', addressMasked: '0x12...ab' },
-      aggregateTokenMap: {},
-      currencyMap,
-      displayCurrency: { id: 'xyz', symbol: '🪙' },
-      totalFiat: '0',
-      totalTokenCount: 0,
-      timestamp: 1_780_900_000,
-      tokenMap: {},
-      tokens: [],
-    });
+  test.each([
+    ['unsupported emoji glyph', 'xyz', '🪙', 'XYZ 0.00'],
+    ['zero-width space', 'usd', '\u200B$', 'USD 0.00'],
+    ['line separator', 'usd', 'A\u2028B', 'USD 0.00'],
+    ['thin space missing from Roobert font', 'usd', 'US\u2009$', 'USD 0.00'],
+  ])(
+    'falls back to the ISO code for %s unavailable in the firmware fonts',
+    (_label, id, symbol, expected) => {
+      const payload = buildPortfolioPayload({
+        account: { label: 'Account #1', addressMasked: '0x12...ab' },
+        aggregateTokenMap: {},
+        currencyMap,
+        displayCurrency: { id, symbol },
+        totalFiat: '0',
+        totalTokenCount: 0,
+        timestamp: 1_780_900_000,
+        tokenMap: {},
+        tokens: [],
+      });
 
-    expect(payload.totalFiat).toBe('XYZ 0.00');
-  });
+      expect(payload.totalFiat).toBe(expected);
+    },
+  );
 
   test('keeps every hardware amount within seven significant digits', () => {
     const token = buildToken({ $key: 'token', symbol: 'TOKEN' });

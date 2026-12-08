@@ -252,29 +252,25 @@ Do not stringify `{ type: "sub", value: 5 }` as `"5"`. That would turn `0.000004
 
 Portfolio only sends characters that firmware fonts can render.
 
-The App currently accepts symbols in these firmware font ranges:
+The App currently accepts characters verified in the compiled Pro 2 Portfolio Roobert `.bin` fonts (`PORTFOLIO_FIRMWARE_FONT_RANGES` + `PORTFOLIO_FIRMWARE_EXTRA_GLYPHS`, excluding `U+00AD` soft hyphen):
 
 ```text
-U+0020–U+007E
-U+00A0–U+024F
-U+1E00–U+1EFF
-U+2000–U+206F
-U+2080–U+2089
+Base & Latin / Punctuation / Subscripts: exact compiled Roobert .bin glyph ranges within U+0020–U+007E, U+00A0–U+024F (excluding U+00AD), U+1E00–U+1EFF, U+2013–U+2044, and U+2080–U+2089
+Extra currency glyphs: € ₩ ₹ ₽ ₺ ₫ ฿ ₱ ₦ ₴ ₪ ₿ ₸ ₡ ₲ ₵ ₭ ₮ ₼ ₾ ₨ ৳ ៛ ؋
 ```
 
-If the symbol is empty, or any character is outside those ranges, the App uses the uppercase ISO currency code plus one ASCII space:
+If the currency symbol is empty, or any character is outside that verified glyph set, the App uses the uppercase ISO currency code plus one ASCII space:
 
 ```text
-€ → EUR
-₹ → INR
+🪙 → XYZ
 unknown new symbol → uppercase currency id
 ```
 
 Final examples:
 
 ```text
-EUR 1.00
-< EUR 0.01
+XYZ 1.00
+< XYZ 0.01
 ```
 
 The ISO code itself must also fall in the firmware range, otherwise build stops so the device never receives an undisplayable Portfolio.

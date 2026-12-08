@@ -117,26 +117,42 @@ const PORTFOLIO_ADVERTISING_SYMBOL_PATTERN = /[\s@]|:\/\/|www\./iu;
 const PORTFOLIO_PERCENTAGE_DECIMAL_PLACES = 2;
 const PORTFOLIO_DISPLAY_AMOUNT_MAX_BYTES = 47;
 const PORTFOLIO_DISPLAY_AMOUNT_MAX_SIGNIFICANT_DIGITS = 7;
+// Exact glyph code points verified in Pro 2 Portfolio compiled Roobert .bin
+// fonts (excluding U+00AD soft hyphen and all invisible/unassigned code points
+// outside the compiled cmap). Kept as explicit ranges for Hermes compatibility.
 const PORTFOLIO_FIRMWARE_FONT_RANGES = [
   [0x00_20, 0x00_7e],
-  [0x00_a0, 0x02_4f],
-  [0x1e_00, 0x1e_ff],
-  [0x20_00, 0x20_6f],
+  [0x00_a0, 0x00_ac],
+  [0x00_ae, 0x01_7f],
+  [0x01_8f, 0x01_8f],
+  [0x01_92, 0x01_92],
+  [0x01_9d, 0x01_9d],
+  [0x01_a0, 0x01_a1],
+  [0x01_af, 0x01_b0],
+  [0x01_e6, 0x01_e7],
+  [0x01_ea, 0x01_eb],
+  [0x01_fa, 0x01_ff],
+  [0x02_18, 0x02_1b],
+  [0x02_32, 0x02_33],
+  [0x02_37, 0x02_37],
+  [0x1e_20, 0x1e_21],
+  [0x1e_80, 0x1e_85],
+  [0x1e_9e, 0x1e_9e],
+  [0x1e_a0, 0x1e_f9],
+  [0x20_13, 0x20_14],
+  [0x20_18, 0x20_1a],
+  [0x20_1c, 0x20_1e],
+  [0x20_20, 0x20_22],
+  [0x20_26, 0x20_26],
+  [0x20_2f, 0x20_30],
+  [0x20_32, 0x20_33],
+  [0x20_39, 0x20_3a],
+  [0x20_44, 0x20_44],
   [0x20_80, 0x20_89],
 ] as const;
 const PORTFOLIO_FIRMWARE_EXTRA_GLYPHS = new Set(
   Array.from('€₩₹₽₺₫฿₱₦₴₪₿₸₡₲₵₭₮₼₾₨৳៛؋'),
 );
-// Exclude invisible Unicode control, format (e.g. soft hyphen, zero-width
-// spaces, bidi overrides, word joiner), and unassigned code points that fall
-// inside the broad punctuation and Latin-1 ranges above. Use explicit code
-// point ranges instead of /\p{C}/u for Hermes compatibility on mobile.
-const PORTFOLIO_FIRMWARE_EXCLUDED_RANGES = [
-  [0x00_ad, 0x00_ad],
-  [0x20_0b, 0x20_0f],
-  [0x20_2a, 0x20_2e],
-  [0x20_60, 0x20_6f],
-] as const;
 
 function isCodePointInRanges(
   codePoint: number,
@@ -156,10 +172,7 @@ function toPortfolioAllocationValue(value: BigNumber.Value): BigNumber {
 function isPortfolioFirmwareFontSupported(value: string): boolean {
   return Array.from(value).every((character) => {
     const codePoint = character.codePointAt(0);
-    if (
-      codePoint === undefined ||
-      isCodePointInRanges(codePoint, PORTFOLIO_FIRMWARE_EXCLUDED_RANGES)
-    ) {
+    if (codePoint === undefined) {
       return false;
     }
     return (
