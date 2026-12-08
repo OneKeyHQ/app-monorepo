@@ -958,6 +958,7 @@ function TokenSelectorCompactCells() {
           height="$4"
           containerProps={{
             p: 0,
+            ml: '$2',
             flexShrink: 0,
             alignItems: 'center',
             cursor: 'pointer',
