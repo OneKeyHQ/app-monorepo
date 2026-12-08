@@ -216,6 +216,7 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useDevSettingsPersistAtom: () => [
     { enabled: true, settings: { newConfirmLayout: true } },
   ],
+  useSettingsValuePersistAtom: () => [{ hideValue: false }],
 }));
 jest.mock(
   '@onekeyhq/kit/src/views/Discovery/pages/Browser/WithBrowserProvider',

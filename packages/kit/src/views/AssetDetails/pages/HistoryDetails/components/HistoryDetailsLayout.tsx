@@ -51,6 +51,7 @@ import {
   useSignatureConfirmValueAlign,
 } from '@onekeyhq/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmRow';
 import { NetworkValue } from '@onekeyhq/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmValues';
+import { useSettingsValuePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EDecodedTxDirection } from '@onekeyhq/shared/types/tx';
@@ -245,6 +246,7 @@ function HistoryHeroRow({
     row.kind !== 'note' &&
     !(isSingle && row.kind === 'approval');
   const amountRef = useRef<TamaguiElement>(null);
+  const [{ hideValue: isValueHidden }] = useSettingsValuePersistAtom();
   // A line that carries its worth fits only whole, as the confirm page's: any wrap steps the amounts down, and past the
   // last step the worth takes its own line, close under the amount.
   const [isWorthBelow, setIsWorthBelow] = useState(false);
@@ -340,18 +342,11 @@ function HistoryHeroRow({
           ref={amountRef}
           onLayout={(event) => fitToHeight(event.nativeEvent.layout.height)}
         >
-          {row.kind === 'approval' && row.hasAmount ? (
-            <NumberSizeableTextWrapper
-              hideValue
-              formatter="value"
-              size={isSingle ? '$heading2xl' : heroStep.size}
-            >
-              {row.text}
-            </NumberSizeableTextWrapper>
-          ) : null}
-          {row.kind === 'approval' && !row.hasAmount ? (
+          {row.kind === 'approval' ? (
+            // An allowance hides with the other amounts when values are hidden, as on today's page; a revoke carries
+            // none. The words stay out of the number formatter, which would log them.
             <SizableText size={isSingle ? '$heading2xl' : heroStep.size}>
-              {row.text}
+              {row.hasAmount && isValueHidden ? '****' : row.text}
             </SizableText>
           ) : null}
           {/* An amount not read: a dash in its place, as today's page writes it; a long one, so it doesn't read as a minus. */}
