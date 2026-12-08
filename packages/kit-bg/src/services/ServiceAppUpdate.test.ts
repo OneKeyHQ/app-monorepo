@@ -6663,6 +6663,54 @@ describe('update self-healing and startup self-check', () => {
     expect(res.status).toBe(EAppUpdateStatus.done);
   });
 
+  test.each([
+    'https://example.com/app-2.0.0.exe',
+    'https://cdn.onekey.so:8443/app-2.0.0.exe',
+    'https://user:pass@cdn.onekey.so/app-2.0.0.exe',
+  ])(
+    'desktop force update does not enter notify for a rejected installer URL: %s',
+    async (downloadUrl) => {
+      Object.assign(platformEnv, { isDesktop: true });
+      resetAtom({
+        latestVersion: '1.0.0',
+        status: EAppUpdateStatus.done,
+      });
+      jest.spyOn(service, 'isNeedSyncAppUpdateInfo').mockResolvedValue(true);
+      jest.spyOn(service, 'getAppLatestInfo').mockResolvedValue({
+        version: '2.0.0',
+        updateStrategy: EUpdateStrategy.force,
+        downloadUrl,
+        sha512: `${'A'.repeat(86)}==`,
+      });
+
+      const res = await service.fetchAppUpdateInfo(true);
+
+      expect(res.status).toBe(EAppUpdateStatus.done);
+      expect(res.latestVersion).toBe('1.0.0');
+    },
+  );
+
+  test('desktop download revalidation clears a rejected cached URL when the request fails', async () => {
+    Object.assign(platformEnv, { isDesktop: true });
+    resetAtom({
+      latestVersion: '2.0.0',
+      status: EAppUpdateStatus.notify,
+      updateStrategy: EUpdateStrategy.force,
+      downloadUrl: 'https://example.com/app-2.0.0.exe',
+      sha512: `${'A'.repeat(86)}==`,
+    });
+    jest.spyOn(service, 'isNeedSyncAppUpdateInfo').mockResolvedValue(true);
+    jest.spyOn(service, 'fetchConfig').mockRejectedValue(new Error('offline'));
+
+    const result = await service.verifyDesktopAppShellBeforeDownload({
+      latestVersion: '2.0.0',
+    });
+
+    expect(result).toEqual({ allowed: false });
+    expect(atomValue.status).toBe(EAppUpdateStatus.done);
+    expect(atomValue.downloadUrl).toBeUndefined();
+  });
+
   test('fixing sha512 for the same desktop URL clears blockedDownloadUrl quarantine and restores notify', async () => {
     Object.assign(platformEnv, { isDesktop: true });
     const oldSha512 = `${'A'.repeat(86)}==`;

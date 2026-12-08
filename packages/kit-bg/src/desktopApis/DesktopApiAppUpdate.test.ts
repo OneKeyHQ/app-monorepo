@@ -6,7 +6,10 @@ import os from 'os';
 import path from 'path';
 import { PassThrough } from 'stream';
 
-import { EDesktopUpdateArch } from '@onekeyhq/shared/src/appUpdate/type';
+import {
+  EDesktopUpdateArch,
+  isAllowedDesktopUpdateUrl,
+} from '@onekeyhq/shared/src/appUpdate/type';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { UPDATE_ERROR_WIRE_PREFIX } from '@onekeyhq/shared/src/modules3rdParty/auto-update/error';
 import { EAppUpdatePackageAvailabilityStatus } from '@onekeyhq/shared/src/modules3rdParty/auto-update/type';
@@ -1864,8 +1867,6 @@ describe('install-stage IPC error step rebinding (missing file & SHA mismatch)',
 
   test('rejects untrusted HTTPS download hosts before starting download', async () => {
     const api = createApi('darwin');
-    const { isAllowedDesktopUpdateUrl } =
-      require('./DesktopApiAppUpdate') as typeof import('./DesktopApiAppUpdate');
 
     expect(
       isAllowedDesktopUpdateUrl(

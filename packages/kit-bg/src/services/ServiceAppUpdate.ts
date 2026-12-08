@@ -19,12 +19,12 @@ import {
   getUpdateFileType,
   isAutoUpdateStrategy,
   isFirstLaunchAfterUpdated,
-  isUsableUpdateDownloadUrl,
   normalizeFeaturedChangelog,
   resolveUpdateDecision,
 } from '@onekeyhq/shared/src/appUpdate';
 import {
   type EDesktopUpdateArch,
+  isAllowedDesktopUpdateUrl,
   matchesLinuxAppImageArch,
   parseDesktopUpdateArch,
 } from '@onekeyhq/shared/src/appUpdate/type';
@@ -662,12 +662,16 @@ class ServiceAppUpdate extends ServiceBase {
   }
 
   private hasCompatibleDesktopDownload(url?: string): boolean {
-    if (!url || !isUsableUpdateDownloadUrl(url)) return false;
-    if (!platformEnv.isDesktopLinux) return true;
+    if (!url) return false;
     try {
-      return matchesLinuxAppImageArch(
-        decodeURIComponent(new URL(url).pathname),
-        this.cachedDesktopRuntimeArch ?? globalThis.desktopApi?.arch,
+      const parsedUrl = new URL(url);
+      if (!isAllowedDesktopUpdateUrl(parsedUrl)) return false;
+      return (
+        !platformEnv.isDesktopLinux ||
+        matchesLinuxAppImageArch(
+          decodeURIComponent(parsedUrl.pathname),
+          this.cachedDesktopRuntimeArch ?? globalThis.desktopApi?.arch,
+        )
       );
     } catch {
       return false;
@@ -2325,8 +2329,7 @@ class ServiceAppUpdate extends ServiceBase {
       prev.updateStrategy === current.updateStrategy;
     if (
       !latest &&
-      (!platformEnv.isDesktopLinux ||
-        current.storeUrl ||
+      (current.storeUrl ||
         this.hasCompatibleDesktopDownload(current.downloadUrl))
     ) {
       // Keep a retryable target on a transient configuration failure.

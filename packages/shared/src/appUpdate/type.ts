@@ -24,6 +24,28 @@ export function matchesLinuxAppImageArch(fileName: string, arch: unknown) {
   );
 }
 
+const ALLOWED_DESKTOP_UPDATE_HOST_SUFFIXES = [
+  '.onekey-asset.com',
+  '.onekey.so',
+  '.onekeycn.com',
+  '.onekeytest.com',
+] as const;
+
+export function isAllowedDesktopUpdateUrl(url: URL): boolean {
+  if (
+    url.protocol !== 'https:' ||
+    url.port !== '' ||
+    url.username ||
+    url.password
+  ) {
+    return false;
+  }
+  const hostname = url.hostname.toLowerCase();
+  return ALLOWED_DESKTOP_UPDATE_HOST_SUFFIXES.some(
+    (suffix) => hostname.endsWith(suffix) && hostname.length > suffix.length,
+  );
+}
+
 export enum EUpdateStrategy {
   // Download and install silently in the background; only show UI when ready to install.
   silent = 0,

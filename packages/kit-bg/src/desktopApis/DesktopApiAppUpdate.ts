@@ -25,6 +25,7 @@ import {
 } from '@onekeyhq/desktop/app/windowProgressBar';
 import {
   EDesktopUpdateArch,
+  isAllowedDesktopUpdateUrl,
   matchesLinuxAppImageArch,
   parseDesktopUpdateArch,
 } from '@onekeyhq/shared/src/appUpdate/type';
@@ -151,27 +152,6 @@ const MAX_ASC_BYTES = 2 * 1024 * 1024;
 const METADATA_STALL_MS = 30_000;
 const SHA256_HEX_RE = /^[a-fA-F0-9]{64}$/;
 const SHA512_BASE64_RE = /^[A-Za-z0-9+/]{86}==$/;
-const ALLOWED_DESKTOP_UPDATE_HOST_SUFFIXES = [
-  '.onekey-asset.com',
-  '.onekey.so',
-  '.onekeycn.com',
-  '.onekeytest.com',
-] as const;
-
-export function isAllowedDesktopUpdateUrl(url: URL): boolean {
-  if (
-    url.protocol !== 'https:' ||
-    url.port !== '' ||
-    url.username ||
-    url.password
-  ) {
-    return false;
-  }
-  const hostname = url.hostname.toLowerCase();
-  return ALLOWED_DESKTOP_UPDATE_HOST_SUFFIXES.some(
-    (suffix) => hostname.endsWith(suffix) && hostname.length > suffix.length,
-  );
-}
 
 function requestAllowedUpdateUrl(
   inputUrl: string,
