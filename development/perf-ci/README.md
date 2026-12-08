@@ -157,6 +157,9 @@ local static server is handled by `lib/webColdNetwork.js`:
   recording private reward data.
 - Anything else is aborted and counted as blocked.
 
+Cold browser contexts use `Asia/Shanghai` so time-zone-dependent requests match
+the committed fixtures on every runner.
+
 Chromium also runs with `--no-proxy-server` and a host resolver rule that fails
 every lookup except `127.0.0.1`, so a request the route misses cannot reach a
 real host either; it is counted as blocked with reason `not-routed`.

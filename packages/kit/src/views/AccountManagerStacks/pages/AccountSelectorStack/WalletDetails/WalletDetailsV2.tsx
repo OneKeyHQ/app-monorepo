@@ -12,8 +12,8 @@ import {
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   Button,
+  Notice,
   SizableText,
   Stack,
   Toast,
@@ -133,9 +133,10 @@ function BotWalletDeactivatedBanner({ walletId }: { walletId: string }) {
   }
 
   return (
-    <Alert
-      fullBleed
+    <Notice
       type="warning"
+      mx="$5"
+      mb="$2"
       title="该 Bot 钱包已停用"
       description="收款功能已禁用。如需转移资产，请使用发送功能。"
     />
@@ -287,14 +288,16 @@ function WalletDetailsViewV2({ num }: IWalletDetailsProps) {
     [listDataResult?.sectionData],
   );
   const indexedAccountIdsKey = useMemo(
-    () => sectionDataOriginal.flatMap((s) => s.data.map((item) => item.id)),
+    () =>
+      JSON.stringify(
+        sectionDataOriginal.flatMap((s) => s.data.map((item) => item.id)),
+      ),
     [sectionDataOriginal],
   );
-  // Stabilize reference — only produce a new array when content changes
+  // Keep the address-map request stable when the IDs are unchanged.
   const indexedAccountIds = useMemo(
-    () => indexedAccountIdsKey,
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [indexedAccountIdsKey.join(',')],
+    () => JSON.parse(indexedAccountIdsKey) as string[],
+    [indexedAccountIdsKey],
   );
 
   // Lazy-load address map only when searching (avoids DB read on every wallet/network switch)
@@ -1027,9 +1030,9 @@ function WalletDetailsViewV2({ num }: IWalletDetailsProps) {
         accountUtils.isHwWallet({
           walletId: presentedList.focusedWalletInfo?.wallet?.id,
         }) ? (
-          <Alert
+          <Notice
             type="warning"
-            title={intl.formatMessage({
+            description={intl.formatMessage({
               id: ETranslations.global_web_access_for_hardware_wallet_disconnected,
             })}
             mx="$5"

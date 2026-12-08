@@ -1,5 +1,6 @@
-import type { ReactNode } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 
+import type { IIconButtonProps } from '@onekeyhq/components';
 import type { ITradingViewNativeStorageNamespace } from '@onekeyhq/shared/src/routes/market';
 import type {
   ITradingViewNativeChartLineStyle,
@@ -7,8 +8,32 @@ import type {
   ITradingViewNativeSource,
 } from '@onekeyhq/shared/types/tradingViewNative';
 
+import type { ITradingViewNativeCompareSymbolProvider } from './compare/types';
 import type { ITradingViewNativeChartInterval } from './data/tradingViewNativeIntervals';
 import type { ITradingViewNativeIndicatorQuickBarState } from '../TradingViewChartControls/indicatorSelector/nativeIndicatorQuickBarState';
+import type { ITradingViewIntervalSegmentsProps } from '../TradingViewChartControls/types';
+
+type IChartButtonAppearance = Pick<
+  IIconButtonProps,
+  | 'width'
+  | 'height'
+  | 'p'
+  | 'hitSlop'
+  | 'bg'
+  | 'borderWidth'
+  | 'borderColor'
+  | 'borderRadius'
+  | 'pressStyle'
+  | 'iconSize'
+  | 'left'
+>;
+
+export interface ITradingViewMobileControlsAppearance {
+  renderIntervals: (props: ITradingViewIntervalSegmentsProps) => ReactElement;
+  settingsButton: IChartButtonAppearance;
+  fullscreenButton: IChartButtonAppearance;
+  denseIndicators: boolean;
+}
 
 export type {
   ITradingViewNativeChartType,
@@ -16,16 +41,39 @@ export type {
   ITradingViewNativeSource,
 } from '@onekeyhq/shared/types/tradingViewNative';
 
-export type ITradingViewNativeChartDisplayMode = 'default' | 'compact';
+export type ITradingViewNativeChartDisplayMode =
+  | 'default'
+  | 'compact'
+  | 'marketDetail';
 export type { ITradingViewNativeStorageNamespace };
 export type ITradingViewNativePriceScaleMode = 'linear' | 'logarithmic';
 export type ITradingViewNativeCandleTimeMode = 'calendar' | 'fixed';
+
+/** Row names of the panel of the candle under the crosshair. */
+export interface ITradingViewNativeDataPanelLabels {
+  amplitude: string;
+  change: string;
+  changePercent: string;
+  close: string;
+  high: string;
+  low: string;
+  open: string;
+  /** The close of a chart type that draws closes only, e.g. a line. */
+  price: string;
+  time: string;
+  volume: string;
+}
 
 export interface ITradingViewNativeCandleLabels {
   close: string;
   high: string;
   low: string;
   open: string;
+  /**
+   * The chart shows the candle under its crosshair in a panel in a top corner
+   * of the plot. Without these names it draws none.
+   */
+  dataPanel?: ITradingViewNativeDataPanelLabels;
 }
 
 export type ITradingViewNativeDataStatus =
@@ -88,6 +136,7 @@ export interface ITradingViewNativeReferenceLineComponent {
     /** Opt into an outlined label with an optional quantity segment. */
     label?: {
       variant?: 'order';
+      priceBadgeBackgroundColor?: string;
       /** Offset from the chart's left edge; numbers are pixels. */
       offset: number | { type: 'chartWidthPercentage'; value: number };
       backgroundColor: string;
@@ -143,6 +192,10 @@ export interface ITradingViewNativeAccountMarksContext {
 
 export interface ITradingViewNativeProps {
   testID?: string;
+  /** Pause live updates while retaining the chart's viewport and data. */
+  active?: boolean;
+  /** Embed a default solid background without changing saved chart settings. */
+  defaultBackgroundColor?: string;
   source: ITradingViewNativeSource;
   priceDecimalPlaces?: number;
   isPricePrecisionLoading?: boolean;
@@ -170,10 +223,20 @@ export interface ITradingViewNativeProps {
   /** Previous session close anchoring the Prev close reference line. */
   previousClose?: number;
   enableNativeChartSettings?: boolean;
+  /**
+   * Turns on TradingView's Compare in the desktop controls row: the symbols
+   * this host offers, to draw beside the chart's own. Desktop layouts only.
+   */
+  compareSymbolProvider?: ITradingViewNativeCompareSymbolProvider;
+  /** The chart's own symbol on its price label while others are compared. */
+  compareMainSymbolLabel?: string;
   nativeChartSettingsInToolbar?: boolean;
   /** Extra controls rendered in the mobile toolbar, to the left of settings. */
   mobileToolbarExtra?: ReactNode;
+  mobileControlsAppearance?: ITradingViewMobileControlsAppearance;
   initialRightOffset?: ITradingViewNativeInitialRightOffset;
+  initialZoomScale?: number;
+  defaultPriceRangeScale?: number;
   nativeChartDisplayMode?: ITradingViewNativeChartDisplayMode;
   /**
    * Draws the namespace's saved main-chart overlays (MA, EMA, BOLL, ...) on a
@@ -185,6 +248,7 @@ export interface ITradingViewNativeProps {
   /** Limits new selections without hiding sub-indicators that are already active. */
   maxSelectableSubIndicatorCount?: number;
   nativeControlsLayoutMode?: 'mobile' | 'desktop';
+  mobileControlsPaddingHorizontal?: number;
   /**
    * Drops the desktop controls row's own horizontal inset so its first control
    * lines up with the leading edge of the plot below it. For assemblies that

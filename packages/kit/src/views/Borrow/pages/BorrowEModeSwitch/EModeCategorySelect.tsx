@@ -5,6 +5,7 @@ import { useIntl } from 'react-intl';
 import { Icon, SizableText, XStack, YStack } from '@onekeyhq/components';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
 
 import { buildCategoryRowActivationProps } from './categoryRowActivation';
@@ -53,6 +54,7 @@ export function EModeCategorySelect({
       needsActionText: intl.formatMessage({
         id: ETranslations.defi_emode_need_action,
       }),
+      includeNeedsAction: !platformEnv.isDesktop,
     });
   }, [currentEModeId, intl, selectedRow]);
 
@@ -91,9 +93,37 @@ export function EModeCategorySelect({
         <SizableText size="$bodyLgMedium" numberOfLines={1}>
           {selectedRow?.displayLabel}
         </SizableText>
-        <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
-          {selectedDescription}
-        </SizableText>
+        {platformEnv.isDesktop ? (
+          <XStack ai="center" gap="$2">
+            <SizableText
+              size="$bodySm"
+              color="$textSubdued"
+              numberOfLines={1}
+              flexShrink={1}
+            >
+              {selectedDescription}
+            </SizableText>
+            {selectedRow &&
+            selectedRow.eModeId !== currentEModeId &&
+            !selectedRow.isOff &&
+            selectedRow.canSwitch === false ? (
+              <SizableText
+                size="$bodySm"
+                color="$textCaution"
+                numberOfLines={1}
+                flexShrink={1}
+              >
+                {intl.formatMessage({
+                  id: ETranslations.defi_emode_need_action,
+                })}
+              </SizableText>
+            ) : null}
+          </XStack>
+        ) : (
+          <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
+            {selectedDescription}
+          </SizableText>
+        )}
       </YStack>
       <Icon
         flexShrink={0}

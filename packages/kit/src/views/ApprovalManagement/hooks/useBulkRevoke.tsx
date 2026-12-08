@@ -17,6 +17,11 @@ import { useOneKeyAuth } from '@onekeyhq/kit/src/components/OneKeyAuth/useOneKey
 import type { IApproveInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import {
+  EModalRoutes,
+  EModalSignatureConfirmRoutes,
+  ERootRoutes,
+} from '@onekeyhq/shared/src/routes';
 import { EModalApprovalManagementRoutes } from '@onekeyhq/shared/src/routes/approvalManagement';
 import { EPrimeFeatures } from '@onekeyhq/shared/src/routes/prime';
 import approvalUtils from '@onekeyhq/shared/src/utils/approvalUtils';
@@ -30,6 +35,7 @@ import type { IToken } from '@onekeyhq/shared/types/token';
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import useAppNavigation from '../../../hooks/useAppNavigation';
 import { LinkedDeck } from '../../../hooks/useLinkedList';
+import { useIsConfirmSheetEnabled } from '../../../hooks/useSignatureConfirm';
 import { usePrimeAvailable } from '../../Prime/hooks/usePrimeAvailable';
 import { usePrimeFeatureAccess } from '../../Prime/hooks/usePrimeFeatureAccess';
 
@@ -43,6 +49,7 @@ function useBulkRevoke() {
   const isPrimeUser = Boolean(isPrimeSubscriptionActive);
   const { ensureFeatureAccess } = usePrimeFeatureAccess();
 
+  const isConfirmSheetEnabled = useIsConfirmSheetEnabled();
   const [isBuildingRevokeTxs, setIsBuildingRevokeTxs] = useState(false);
   // The method dialog hands the same pending close to every tap, so a double
   // tap would otherwise start two usages and push two BulkRevoke pages.
@@ -112,7 +119,7 @@ function useBulkRevoke() {
 
   const navigationToOneByOneRevoke = useCallback(
     async ({ unsignedTxs }: { unsignedTxs: (IUnsignedTxPro & IHasId)[] }) => {
-      navigation.push(EModalApprovalManagementRoutes.TxConfirm, {
+      const confirmParams = {
         accountId: unsignedTxs[0].accountId as string,
         networkId: unsignedTxs[0].networkId as string,
         unsignedTxs: [unsignedTxs[0]],
@@ -121,9 +128,21 @@ function useBulkRevoke() {
           unsignedTxs.length > 1
             ? new LinkedDeck<IUnsignedTxPro & IHasId>(unsignedTxs)
             : undefined,
-      });
+      };
+      // The new confirm page floats over the approvals in its own sheet, as the wallet's other requests do (T1.7).
+      if (isConfirmSheetEnabled) {
+        navigation.push(ERootRoutes.ConfirmSheet, {
+          screen: EModalRoutes.SignatureConfirmModal,
+          params: {
+            screen: EModalSignatureConfirmRoutes.TxConfirm,
+            params: confirmParams,
+          },
+        });
+        return;
+      }
+      navigation.push(EModalApprovalManagementRoutes.TxConfirm, confirmParams);
     },
-    [navigation],
+    [isConfirmSheetEnabled, navigation],
   );
 
   const navigationToBulkRevokeProcess = useCallback(

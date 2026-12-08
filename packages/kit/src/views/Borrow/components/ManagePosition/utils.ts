@@ -1,8 +1,36 @@
 import BigNumber from 'bignumber.js';
 
 import { isBorrowRepayAllAmount } from '@onekeyhq/kit/src/views/Borrow/components/borrowRepayPosition.utils';
+import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 
 import type { IManagePositionProps } from './types';
+
+export function getAnnualSupplyValue({
+  amount,
+  apy,
+  price,
+  symbol,
+  currencySymbol,
+}: {
+  amount: BigNumber;
+  apy: BigNumber;
+  price?: string;
+  symbol?: string;
+  currencySymbol: string;
+}) {
+  const yearly = amount.times(apy).div(100);
+  const fiat = new BigNumber(price ?? '');
+  return {
+    main: `${numberFormat(yearly.toFixed(), { formatter: 'balance' })} ${symbol ?? ''}`.trim(),
+    suffix:
+      fiat.isFinite() && fiat.gt(0)
+        ? numberFormat(yearly.times(fiat).toFixed(), {
+            formatter: 'value',
+            formatterOptions: { currency: currencySymbol },
+          })
+        : undefined,
+  };
+}
 
 type IBorrowRepayAllReserveAsset = {
   reserveAddress?: string;

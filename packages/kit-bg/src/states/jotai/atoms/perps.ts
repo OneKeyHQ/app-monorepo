@@ -4,6 +4,10 @@ import BigNumber from 'bignumber.js';
 import { PERPS_ACCOUNT_DISPLAY_CACHE_MAX_AGE_MS } from '@onekeyhq/shared/src/consts/perpCache';
 import type { IPerpsRecallProgress } from '@onekeyhq/shared/src/referralCode/recall';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import {
+  hasSpotOutcomeBalances,
+  spotBalancesNeedPriceRefresh,
+} from '@onekeyhq/shared/src/utils/hyperliquidPortfolioUtils';
 import { computePerpsCrossMarginRatio } from '@onekeyhq/shared/src/utils/perpsMarginRatioUtils';
 import type { IPerpsCrossMarginRatio } from '@onekeyhq/shared/src/utils/perpsMarginRatioUtils';
 import type {
@@ -33,9 +37,10 @@ import type { ESwapTxHistoryStatus } from '@onekeyhq/shared/types/swap/types';
 import {
   type ITradingViewNativeChartSettings,
   type ITradingViewNativeIndicatorSettings,
+  type ITradingViewNativeLayouts,
   type ITradingViewNativeMultiChartLayout,
+  createPerpsTradingViewNativeIndicatorSettings,
   createTradingViewNativeChartSettings,
-  createTradingViewNativeIndicatorSettings,
   createTradingViewNativeMultiChartLayout,
 } from '@onekeyhq/shared/types/tradingViewNative';
 import type {
@@ -66,18 +71,7 @@ export const {
 } = globalAtom<ITradingViewNativeIndicatorSettings>({
   persist: true,
   name: EAtomNames.perpsTradingViewIndicatorSettingsPersistAtom,
-  initialValue: {
-    ...createTradingViewNativeIndicatorSettings(),
-    subIndicators: [
-      {
-        active: true,
-        id: 'VOL',
-        lines: {},
-        parameters: {},
-        transparency: 50,
-      },
-    ],
-  },
+  initialValue: createPerpsTradingViewNativeIndicatorSettings(),
 });
 
 export const {
@@ -87,6 +81,17 @@ export const {
   persist: true,
   name: EAtomNames.perpsTradingViewMultiChartPersistAtom,
   initialValue: createTradingViewNativeMultiChartLayout(),
+});
+
+// The saved chart layouts of Perps and which one is open; null until
+// ServiceTradingViewNativeLayouts reads them from their own stores. Each
+// layout's chart state is stored on its own; see the chart's `layouts` module.
+export const {
+  target: perpsTradingViewLayoutsAtom,
+  use: usePerpsTradingViewLayoutsAtom,
+} = globalAtom<ITradingViewNativeLayouts | null>({
+  name: EAtomNames.perpsTradingViewLayoutsAtom,
+  initialValue: null,
 });
 
 // Shared by Market entries and Web Perps, including expanded extension windows.
@@ -159,6 +164,7 @@ export type IPerpsActiveAccountSummaryAtom =
       totalNtlPos: string | undefined;
       totalRawUsd: string | undefined;
       withdrawable: string | undefined;
+      usdcWithdrawable?: string;
       totalUnrealizedPnl: string | undefined;
     }
   | undefined;
@@ -174,7 +180,7 @@ export interface IPerpsAccountDisplaySnapshotEntry {
   account: IPerpsActiveAccountAtom;
   accountValue: string | undefined;
   withdrawable: string | undefined;
-  isAccountValuePartial?: boolean;
+  hasOutcomeBalances?: boolean;
   activeAsset:
     | {
         coin: string;
@@ -381,7 +387,7 @@ export const { target: perpsSpotDustingAtom, use: usePerpsSpotDustingAtom } =
 // #region Spot Balances
 export interface ISpotBalanceItem {
   coin: string;
-  token: number;
+  token?: number;
   total: string;
   hold: string;
   entryNtl: string;
@@ -392,12 +398,25 @@ export const { target: perpsSpotBalancesAtom, use: usePerpsSpotBalancesAtom } =
         accountAddress: IHex | undefined;
         balances: ISpotBalanceItem[];
         spotTotalUsd: string | undefined;
-        hasUnsupportedBalances?: boolean;
+        spotTokenTotalUsd?: string;
       }
     | undefined
   >({
     name: EAtomNames.perpsSpotBalancesAtom,
     initialValue: undefined,
+  });
+export const { use: usePerpsBalanceNeedsMarksAtom } =
+  globalAtomComputedR<boolean>({
+    read: (get) => {
+      const data = get(perpsSpotBalancesAtom.atom());
+      const account = get(perpsActiveAccountAtom.atom());
+      return Boolean(
+        data?.accountAddress &&
+        data.accountAddress.toLowerCase() ===
+          account.accountAddress?.toLowerCase() &&
+        spotBalancesNeedPriceRefresh(data.balances),
+      );
+    },
   });
 // #endregion
 
@@ -449,9 +468,11 @@ export const {
   use: usePerpsComputedAccountValueAtom,
 } = globalAtomComputedR<{
   accountValue: string | undefined;
+  accountHealthEquityUsd?: string;
+  hasOutcomeBalances?: boolean;
   withdrawable: string | undefined;
+  availableUsdc: string | undefined;
   isLoading: boolean;
-  isAccountValuePartial?: boolean;
 }>({
   read: (get) => {
     const account = get(perpsActiveAccountAtom.atom());
@@ -486,16 +507,21 @@ export const {
       return {
         accountValue: '0',
         withdrawable: '0',
+        availableUsdc: '0',
         isLoading: false,
       };
     }
 
-    // Mode unknown or DEFAULT: use existing clearinghouse value as fallback, mark loading
-    // DEFAULT is treated like disabled (spot+perps) until auto-correction sets it to unified
-    if (!mode || mode === EHyperLiquidAbstractionMode.DEFAULT) {
+    const hasOutcomeBalances =
+      activeSpotData && hasSpotOutcomeBalances(activeSpotData.balances);
+
+    // Wait for the account mode before choosing the equity formula.
+    if (!mode) {
       return {
-        accountValue: activeSummary?.accountValue,
+        accountValue: undefined,
+        hasOutcomeBalances,
         withdrawable: activeSummary?.withdrawable,
+        availableUsdc: undefined,
         isLoading: true,
       };
     }
@@ -504,17 +530,30 @@ export const {
       mode === EHyperLiquidAbstractionMode.UNIFIED_ACCOUNT ||
       mode === EHyperLiquidAbstractionMode.PORTFOLIO_MARGIN;
 
+    const accountEquity = (spotUsd: string | undefined) => {
+      if (isUnified || spotUsd === undefined) return spotUsd;
+      const perpEquity = activeSummary?.accountValue;
+      return perpEquity === undefined
+        ? undefined
+        : new BigNumber(perpEquity).plus(spotUsd).toFixed();
+    };
+    const accountValue = accountEquity(activeSpotData?.spotTotalUsd);
+    // A cached total from before the split is usable for health only without outcomes.
+    const accountHealthEquityUsd = hasOutcomeBalances
+      ? accountEquity(activeSpotData?.spotTokenTotalUsd)
+      : accountValue;
+
     if (isUnified) {
       // Unified/portfolio: account value + withdrawable come from spotState. The
       // per-dex perp clearinghouse summaries (incl. the summed summary.withdrawable)
       // are not meaningful when collateral is shared, and HL's true PM withdrawable
       // is health-factor-capped — a value absent from every feed we fetch. So both
       // modes fall back to the spot-side USDC proxy; do not swap in summary.withdrawable.
-      if (activeSpotData?.spotTotalUsd === undefined) {
-        // Spot data not yet loaded: return undefined for skeleton screen
+      if (!activeSpotData) {
         return {
           accountValue: undefined,
           withdrawable: undefined,
+          availableUsdc: undefined,
           isLoading: true,
         };
       }
@@ -523,21 +562,23 @@ export const {
         ? new BigNumber(usdcBalance.total).minus(usdcBalance.hold).toFixed()
         : '0';
       return {
-        accountValue: activeSpotData.spotTotalUsd,
-        isAccountValuePartial: activeSpotData.hasUnsupportedBalances,
+        accountValue,
+        accountHealthEquityUsd,
+        hasOutcomeBalances,
         withdrawable: usdcWithdrawable,
-        isLoading: false,
+        availableUsdc: usdcWithdrawable,
+        isLoading: activeSpotData.spotTotalUsd === undefined,
       };
     }
 
     // disabled / dexAbstraction: account value = spot + perps clearinghouse
-    const perpsValue = new BigNumber(activeSummary?.accountValue || '0');
-    const spotValue = new BigNumber(activeSpotData?.spotTotalUsd || '0');
     return {
-      accountValue: spotValue.plus(perpsValue).toFixed(),
-      isAccountValuePartial: activeSpotData?.hasUnsupportedBalances,
+      accountValue,
+      accountHealthEquityUsd,
+      hasOutcomeBalances,
       withdrawable: activeSummary?.withdrawable,
-      isLoading: activeSpotData?.spotTotalUsd === undefined,
+      availableUsdc: activeSummary?.usdcWithdrawable,
+      isLoading: accountValue === undefined,
     };
   },
 });
@@ -583,10 +624,9 @@ export const {
       crossMaintenanceMarginUsed: activeSummary?.crossMaintenanceMarginUsed,
       crossAccountValue: activeSummary?.crossAccountValue,
       isolatedMarginUsed: activeSummary?.isolatedMarginUsed,
-      spotCollateralTotal:
-        activeSpotData?.spotTotalUsd === undefined
-          ? undefined
-          : (usdcBalance?.total ?? '0'),
+      spotCollateralTotal: activeSpotData
+        ? (usdcBalance?.total ?? '0')
+        : undefined,
     });
   },
 });
@@ -881,14 +921,16 @@ export type IPerpsActiveAssetCtxMidPriceSource =
   | 'disabled';
 
 export const perpsActiveAssetCtxMidPriceBySourceAtomCache = new Map<
-  IPerpsActiveAssetCtxMidPriceSource,
+  string,
   ReturnType<typeof globalAtomComputedR<string | undefined>>
 >();
 
 function getOrCreatePerpsActiveAssetCtxMidPriceBySourceAtom(
   source: IPerpsActiveAssetCtxMidPriceSource,
+  coin?: string,
 ) {
-  let entry = perpsActiveAssetCtxMidPriceBySourceAtomCache.get(source);
+  const key = coin === undefined ? source : `${source}:${coin}`;
+  let entry = perpsActiveAssetCtxMidPriceBySourceAtomCache.get(key);
   if (!entry) {
     entry = globalAtomComputedR<string | undefined>({
       read: (get) => {
@@ -899,18 +941,23 @@ function getOrCreatePerpsActiveAssetCtxMidPriceBySourceAtom(
           source === 'display'
             ? get(perpsActiveAssetCtxDisplayAtom.atom())
             : get(perpsActiveAssetCtxAtom.atom());
+        if (coin !== undefined && assetCtx?.coin !== coin) return undefined;
         return assetCtx?.ctx?.midPrice;
       },
     });
-    perpsActiveAssetCtxMidPriceBySourceAtomCache.set(source, entry);
+    perpsActiveAssetCtxMidPriceBySourceAtomCache.set(key, entry);
   }
   return entry;
 }
 
 export function usePerpsActiveAssetCtxMidPriceBySource(
   source: IPerpsActiveAssetCtxMidPriceSource,
+  coin?: string,
 ): string | undefined {
-  const { use } = getOrCreatePerpsActiveAssetCtxMidPriceBySourceAtom(source);
+  const { use } = getOrCreatePerpsActiveAssetCtxMidPriceBySourceAtom(
+    source,
+    coin,
+  );
   const [midPrice] = use();
   return midPrice;
 }
@@ -1228,12 +1275,19 @@ export interface IPerpsCustomSettings {
   positionActionVisibility?: Partial<
     Record<'add' | 'tpsl' | 'close' | 'reverse', boolean>
   >;
+  mobileTradingMode?: 'simple' | 'pro';
   skipOrderConfirm: boolean;
   showTradeMarks: boolean;
   animateNewOrderBookLevels?: boolean;
   showChartLines: boolean;
+  // Unset follows `showChartLines`, which covered the liquidation line before
+  // it had a switch of its own.
+  showLiquidationLine?: boolean;
+  // Unset means enabled.
+  enableChartQuickOrder?: boolean;
   chartPosition?: IPerpsChartPosition;
   chartMode?: 'native' | 'tradingView';
+  simpleMarketChartMode?: 'line' | 'candles';
   hideSmallSpotHoldings: boolean;
   lastTriggerOrderType: ETriggerOrderType;
   lastAdvancedOrderType?: IPerpsLastAdvancedOrderType;
@@ -1246,6 +1300,7 @@ export const {
   name: EAtomNames.perpsCustomSettingsAtom,
   persist: true,
   initialValue: {
+    mobileTradingMode: 'pro',
     skipOrderConfirm: false,
     showTradeMarks: true,
     animateNewOrderBookLevels: true,
@@ -1261,6 +1316,7 @@ export const {
 
 export interface IPerpsTradingPreferences {
   sizeInputUnit: 'token' | 'usd' | 'margin';
+  simpleSizeInputUnit?: 'token' | 'usd' | 'margin';
   slippage: number;
 }
 export const {
@@ -1379,6 +1435,7 @@ export const {
 });
 
 export interface IPerpsLayoutState {
+  marketSidebarCollapsed?: boolean;
   orderBook?: {
     visible: boolean;
   };

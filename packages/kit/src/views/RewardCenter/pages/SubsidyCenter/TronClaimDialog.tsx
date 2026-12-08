@@ -5,10 +5,9 @@ import { useOverlayPageScope } from '@onekeyfe/react-native-native-overlay';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   Dialog,
   DialogContainer,
-  Icon,
+  Notice,
   ScrollView,
   SegmentControl,
   SizableText,
@@ -92,6 +91,9 @@ export function TronClaimView({
   const hasInventory = remaining !== undefined && total !== undefined;
   const hasMonthly =
     monthlyRemaining !== undefined && monthlyLimit !== undefined;
+  const activationNotice = accountNotice ? (
+    <Notice testID={accountNoticeTestID} type="warning" title={accountNotice} />
+  ) : null;
   // The view is laid out the same while the inventory loads as after it
   // arrives: the number row, the progress track and the monthly row keep
   // their space, so nothing below them moves when the data lands.
@@ -106,10 +108,11 @@ export function TronClaimView({
         }))}
         onChange={(value) => setTab(value === 'redeem' ? 'redeem' : 'claim')}
       />
+      {dialog ? null : activationNotice}
       {isClaimTab ? (
         <YStack
           bg={dialog ? '$bgSubdued' : '$bg'}
-          borderRadius="$6"
+          borderRadius="$3"
           borderCurve="continuous"
           p="$4"
           gap="$3"
@@ -198,63 +201,24 @@ export function TronClaimView({
           </SizableText>
         </YStack>
       ) : null}
-      {/* Last, next to the action it explains, so nothing above moves when
-          it appears once the account's activation is known. */}
-      {dialog && accountNotice ? (
-        <Alert
-          testID={accountNoticeTestID}
-          type="warning"
-          icon="InfoCircleOutline"
-          title={accountNotice}
-          closable={false}
-        />
-      ) : null}
+      {dialog ? activationNotice : null}
     </YStack>
   );
 
   if (!dialog) {
-    // The panel has a fixed height that the claim details already fill, so
-    // the notice shares the action's row instead of joining the scrolling
-    // content, where it would end up half clipped.
     return (
       <YStack flex={1} minHeight={0} gap="$5">
         <ScrollView flex={1}>{content}</ScrollView>
-        <XStack
-          flexShrink={0}
-          alignItems="center"
-          justifyContent="flex-end"
-          gap="$4"
-        >
-          {accountNotice ? (
-            <XStack
-              flex={1}
-              minWidth={0}
-              alignItems="center"
-              gap="$2"
-              testID={accountNoticeTestID}
-            >
-              <Icon
-                name="InfoCircleOutline"
-                size="$5"
-                color="$iconCaution"
-                flexShrink={0}
-              />
-              <SizableText
-                size="$bodyMd"
-                color="$textCaution"
-                flex={1}
-                minWidth={0}
-              >
-                {accountNotice}
-              </SizableText>
-            </XStack>
-          ) : null}
-          {action ? (
-            <YStack flexShrink={0} minWidth={104} maxWidth="100%">
-              {action}
-            </YStack>
-          ) : null}
-        </XStack>
+        {action ? (
+          <YStack
+            alignSelf="flex-end"
+            flexShrink={0}
+            minWidth={104}
+            maxWidth="100%"
+          >
+            {action}
+          </YStack>
+        ) : null}
       </YStack>
     );
   }

@@ -3,6 +3,10 @@ import type { RefObject } from 'react';
 import type { IMarketTokenKLineDataPoint } from '@onekeyhq/shared/types/marketV2';
 import type { ITradingViewNativeChartSettings } from '@onekeyhq/shared/types/tradingViewNative';
 
+import type {
+  ITradingViewNativeCompareLegendAction,
+  ITradingViewNativeCompareSymbol,
+} from './compare/types';
 import type { IDrawingHistoryLoader } from './drawings/drawingHistory';
 import type { ITradingViewNativeChartRuntime } from './native/chartRuntime';
 import type {
@@ -14,6 +18,7 @@ import type {
   ITradingViewNativePriceSelection,
   ITradingViewNativeReferenceLineAction,
 } from './types';
+import type { ITradingViewNativeCompareRenderSeries } from './utils/chartCompare';
 import type {
   ITradingViewNativeIndicatorSeries,
   ITradingViewNativeSubIndicator,
@@ -51,23 +56,41 @@ export interface ITradingViewNativeChartProps {
   chartSettings: ITradingViewNativeChartSettings;
   chartType: ITradingViewNativeChartType;
   chartPictureVersion: number;
+  /** Symbols compared on the main chart. Desktop layouts only. */
+  compareSeries?: readonly ITradingViewNativeCompareRenderSeries[];
+  /** The main series' name on its price label while symbols are compared. */
+  compareMainSeriesLabel?: string;
+  /** Every compared symbol, also those in panes of their own. */
+  compareSymbols?: readonly ITradingViewNativeCompareSymbol[];
+  /** Hover actions of a compared symbol's legend row. */
+  onCompareLegendAction?: (
+    action: ITradingViewNativeCompareLegendAction,
+  ) => void;
   currentPriceLabel: string;
   priceAxisDecimalPlaces?: number;
   priceDecimalPlaces?: number;
   onPriceSelect?: (selection: ITradingViewNativePriceSelection) => void;
   priceSelectionLabel?: string;
   onInteractionChange?: (isInteracting: boolean) => void;
+  /**
+   * Reports when the native chart shows or hides its own crosshair, so
+   * controls floating over the plot can give way to the crosshair data panel.
+   */
+  onCrosshairVisibleChange?: (isVisible: boolean) => void;
   extendTimeAxisBorderToCanvasEdge?: boolean;
   hasVolume: boolean;
   indicatorSeries: ITradingViewNativeIndicatorSeries[];
   indicatorSeriesSettingsKey: string;
   initialRightOffset?: ITradingViewNativeInitialRightOffset;
+  initialZoomScale?: number;
+  defaultPriceRangeScale?: number;
   isSwitchingInterval: boolean;
   isMobileLayout?: boolean;
   resizesWithSubIndicatorPanes?: boolean;
   locale: string;
   priceAxisFontSize?: number;
   priceAxisTickCount?: number;
+  marketDetailLayout?: boolean;
   showLegend?: boolean;
   /**
    * Draws the candle's price row of the legend. Without it the legend keeps
@@ -88,6 +111,11 @@ export interface ITradingViewNativeChartProps {
   ) => void;
   candleLabels: ITradingViewNativeCandleLabels;
   points: IMarketTokenKLineDataPoint[];
+  /**
+   * The feed sends zero for a bar it has no volume for, as stock feeds do
+   * after hours. The candle summary then reads a zero as not reported.
+   */
+  zeroVolumeIsMissing?: boolean;
   subIndicatorPanes?: readonly ITradingViewNativeSubIndicatorRenderPane[];
   testID?: string;
   viewportRequest?: ITradingViewNativeViewportRequest | null;

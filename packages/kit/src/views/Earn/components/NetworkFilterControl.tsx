@@ -19,12 +19,29 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
+import type { IXStackProps } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { NetworkAvatar } from '@onekeyhq/kit/src/components/NetworkAvatar/NetworkAvatar';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { EarnTestIDs } from '@onekeyhq/kit/src/views/Earn/testIDs';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IServerNetwork } from '@onekeyhq/shared/types';
+
+import { buildKeyboardPressProps } from './desktopHome/earnDesktopPressable';
+
+import type { NetworkFilterPill } from './NetworkFilterPill';
+
+// On web, a trigger without a style of its own keeps room around its label
+// for the focus ring, the size of the DeFi home's pill; the margins take the
+// padding back, so the label holds still and nothing around it moves
+const TRIGGER_RING_ROOM = {
+  px: '$3',
+  mx: '$-3',
+  py: '$1.5',
+  my: '$-1.5',
+  borderRadius: '$full',
+} as const;
 
 interface INetworkFilterControlProps {
   availableNetworkIds: string[];
@@ -33,7 +50,14 @@ interface INetworkFilterControlProps {
   onSelectionChange: (networkIds: string[]) => void;
   testID?: string;
   variant?: 'default' | 'compact';
+  /** Only routes using the pill import its renderer into their bundle. */
+  PillComponent?: typeof NetworkFilterPill;
+  /** The trigger's own style, such as a fill while networks are picked */
+  triggerProps?: IXStackProps;
+  /** What the pill's list counts, above the numeric column. */
+  countLabel?: string;
   keepSheetLayout?: boolean;
+  closeOnSelectAll?: boolean;
 }
 
 type INetworkFilterContent = Pick<
@@ -168,7 +192,11 @@ function NetworkFilterControl({
   onSelectionChange,
   testID,
   variant = 'default',
+  PillComponent,
   keepSheetLayout,
+  triggerProps,
+  countLabel,
+  closeOnSelectAll,
 }: INetworkFilterControlProps) {
   const intl = useIntl();
   const [isOpen, setIsOpen] = useState(false);
@@ -193,12 +221,10 @@ function NetworkFilterControl({
 
   const sortedNetworks = useMemo(
     () =>
-      networks
-        ?.slice()
-        .sort(
-          (a, b) =>
-            (networkAssetCounts[b.id] ?? 0) - (networkAssetCounts[a.id] ?? 0),
-        ),
+      networks?.toSorted(
+        (a, b) =>
+          (networkAssetCounts[b.id] ?? 0) - (networkAssetCounts[a.id] ?? 0),
+      ),
     [networks, networkAssetCounts],
   );
 
@@ -216,7 +242,8 @@ function NetworkFilterControl({
 
   const handleReset = useCallback(() => {
     onSelectionChange([]);
-  }, [onSelectionChange]);
+    if (closeOnSelectAll) setIsOpen(false);
+  }, [closeOnSelectAll, onSelectionChange]);
 
   const hasActiveFilter = selectedNetworkIds.length > 0;
   const isCompact = variant === 'compact';
@@ -283,6 +310,22 @@ function NetworkFilterControl({
     ],
   );
 
+  if (PillComponent) {
+    return (
+      <PillComponent
+        testID={testID}
+        networks={sortedNetworks ?? []}
+        selectedNetworkIds={selectedNetworkIds}
+        networkAssetCounts={networkAssetCounts}
+        countLabel={countLabel}
+        isOpen={isOpen}
+        onOpenChange={setIsOpen}
+        onToggle={toggleNetwork}
+        onReset={handleReset}
+      />
+    );
+  }
+
   return (
     <NetworkFilterContentContext.Provider value={content}>
       <Popover
@@ -293,11 +336,17 @@ function NetworkFilterControl({
         renderTrigger={
           <XStack
             testID={testID}
+            role="button"
+            aria-expanded={isOpen}
             ai="center"
             gap={isCompact ? '$1' : '$2'}
             hitSlop={isCompact ? 8 : undefined}
+            borderRadius="$2"
             cursor="pointer"
             userSelect="none"
+            {...buildKeyboardPressProps(() => setIsOpen(true), 2)}
+            {...(triggerProps ??
+              (platformEnv.isRuntimeBrowser ? TRIGGER_RING_ROOM : undefined))}
           >
             {compactLeadingIcon}
             <SizableText

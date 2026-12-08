@@ -9,6 +9,7 @@ import {
   useScrollContentTabBarOffset,
 } from '@onekeyhq/components';
 import { ANIMATE_ONLY_OPACITY } from '@onekeyhq/components/src/utils/animationConstants';
+import type { IPrivacyRegionCheck } from '@onekeyhq/kit/src/hooks/usePrivacyRegionCheck';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ESwapDirectionType } from '@onekeyhq/shared/types/swap/types';
 import type {
@@ -32,6 +33,7 @@ import SwapQuoteResult from './SwapQuoteResult';
 import { SwapQuoteStockMarketStatusAlert } from './SwapQuoteStockMarketStatusAlert';
 import SwapTipsContainer from './SwapTipsContainer';
 
+import type { IXmrSwapPaymentStatus } from '../../hooks/useSwapXmrPaymentCheck';
 import type { LayoutChangeEvent } from 'react-native';
 import type { KeyboardAwareScrollViewRef } from 'react-native-keyboard-controller';
 
@@ -59,12 +61,15 @@ interface ISwapSwapMbContainerProps {
   onSelectPercentageStage: (stage: number) => void;
   onBalanceMaxPress: () => void;
   onPreSwap: () => void;
+  privacyRegion: IPrivacyRegionCheck;
+  xmrPaymentStatus?: IXmrSwapPaymentStatus;
   onToAnotherAddressModal: () => void;
   onOpenProviderList: () => void;
   refreshAction: () => void;
   quoteResult?: IFetchQuoteResult;
   quoteLoading: boolean;
   quoteEventFetching: boolean;
+  hasXmrQuoteAddresses: boolean;
   alerts: {
     states: ISwapAlertState[];
     quoteId: string;
@@ -98,12 +103,15 @@ const SwapSwapMbContainer = ({
   onSelectPercentageStage,
   onBalanceMaxPress,
   onPreSwap,
+  privacyRegion,
+  xmrPaymentStatus,
   onToAnotherAddressModal,
   onOpenProviderList,
   refreshAction,
   quoteResult,
   quoteLoading,
   quoteEventFetching,
+  hasXmrQuoteAddresses,
   alerts,
   onTokenPress,
   onSelectRecentTokenPairs,
@@ -161,10 +169,13 @@ const SwapSwapMbContainer = ({
       />
       <SwapActionsState
         onPreSwap={onPreSwap}
+        privacyRegion={privacyRegion}
+        xmrPaymentStatus={xmrPaymentStatus}
         onOpenRecipientAddress={onToAnotherAddressModal}
         onSelectPercentageStage={onSelectPercentageStage}
       />
       <SwapQuoteResult
+        hasXmrQuoteAddresses={hasXmrQuoteAddresses}
         refreshAction={refreshAction}
         // The panel beside the form already lists the providers.
         onOpenProviderList={showProviderPanel ? undefined : onOpenProviderList}
@@ -249,6 +260,7 @@ const SwapSwapMbContainer = ({
               overflow="hidden"
             >
               <YStack
+                collapsable={platformEnv.isNativeAndroid ? false : undefined}
                 position="absolute"
                 top={0}
                 bottom={0}
@@ -259,7 +271,11 @@ const SwapSwapMbContainer = ({
                 transition="quick"
                 animateOnly={ANIMATE_ONLY_OPACITY}
               >
-                <SwapProviderListPanel compact refreshAction={refreshAction} />
+                <SwapProviderListPanel
+                  compact
+                  refreshAction={refreshAction}
+                  hasXmrQuoteAddresses={hasXmrQuoteAddresses}
+                />
               </YStack>
             </YStack>
           </XStack>

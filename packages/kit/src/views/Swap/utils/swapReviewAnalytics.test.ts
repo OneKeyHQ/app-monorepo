@@ -6,6 +6,7 @@ import type {
   ISwapReviewReady,
 } from '@onekeyhq/shared/types/swap/reviewAnalytics';
 import {
+  ESwapQuoteSource,
   ESwapSource,
   type ISwapTxInfo,
 } from '@onekeyhq/shared/types/swap/types';
@@ -442,6 +443,31 @@ describe('swap review API correlation', () => {
     mockEstimateFee.mockClear();
     mockSendTx.mockClear();
   });
+
+  it.each(['estimateFee', 'sendTx'] as const)(
+    'does not report shared %s events for Dust Sweep',
+    async (event) => {
+      const sweepInfo = {
+        ...swapInfo,
+        quoteSource: ESwapQuoteSource.SWEEP,
+        reviewAnalyticsContext: undefined,
+      };
+      const response = { txId: 'tx-1' };
+      const failure = new Error('Request failed');
+
+      await expect(
+        trackSwapReviewApi(event, sweepInfo, async () => response),
+      ).resolves.toBe(response);
+      await expect(
+        trackSwapReviewApi(event, sweepInfo, async () => {
+          throw failure;
+        }),
+      ).rejects.toBe(failure);
+
+      expect(mockEstimateFee).not.toHaveBeenCalled();
+      expect(mockSendTx).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([
     [

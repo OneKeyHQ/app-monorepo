@@ -1,5 +1,4 @@
 import {
-  memo,
   useCallback,
   useContext,
   useEffect,
@@ -16,19 +15,16 @@ import { isEmpty, isEqual, isNil, uniqBy } from 'lodash';
 import { useIntl } from 'react-intl';
 
 import {
-  Button,
-  IconButton,
-  Skeleton,
   Stack,
   Toast,
   onVisibilityStateChange,
   useOnRouterChange,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
-import { Currency } from '@onekeyhq/kit/src/components/Currency';
 import { EmptyAccount } from '@onekeyhq/kit/src/components/Empty';
 import { TokenListView } from '@onekeyhq/kit/src/components/TokenListView';
 import { perfTokenListView } from '@onekeyhq/kit/src/components/TokenListView/perfTokenListView';
+import { HomeAggregateSwapContext } from '@onekeyhq/kit/src/components/TokenListView/TokenListViewContext';
 import {
   type IScopedActiveTokenList,
   type IScopedActiveTokenListState,
@@ -40,6 +36,7 @@ import type { IAllNetworkRunResult } from '@onekeyhq/kit/src/hooks/useAllNetwork
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useDeviceStageBurst } from '@onekeyhq/kit/src/hooks/useDeviceStageBurst';
 import { useIsDeFiEnabled } from '@onekeyhq/kit/src/hooks/useIsDeFiEnabled';
+import { useIsMounted } from '@onekeyhq/kit/src/hooks/useIsMounted';
 import { useManageToken } from '@onekeyhq/kit/src/hooks/useManageToken';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
@@ -81,10 +78,6 @@ import { buildTapTimeHomeTokenMap } from '@onekeyhq/kit/src/states/jotai/context
 import { convertFiat } from '@onekeyhq/kit/src/utils/fiatConvert';
 import { PRIVACY_CHAIN_SYNC_STATUS_LABELS } from '@onekeyhq/kit/src/utils/privacyChainSyncDisplay';
 import { useTokenManagement } from '@onekeyhq/kit/src/views/AssetList/hooks/useTokenManagement';
-import {
-  DustSweepEntryCapabilitiesProvider,
-  useActiveAccountDustSweep,
-} from '@onekeyhq/kit/src/views/DustSweep/hooks/useNavigateToDustSweep';
 import type { IDBAccount } from '@onekeyhq/kit-bg/src/dbs/local/types';
 import type { ISimpleDBAggregateToken } from '@onekeyhq/kit-bg/src/dbs/simple/entity/SimpleDbEntityAggregateToken';
 import type { ICustomTokenDBStruct } from '@onekeyhq/kit-bg/src/dbs/simple/entity/SimpleDbEntityCustomTokens';
@@ -131,6 +124,7 @@ import {
   type IMergedAllNetworkSnapshot,
   buildMergedAllNetworkSnapshot,
 } from '@onekeyhq/shared/src/utils/buildMergedAllNetworkSnapshot';
+import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
 import { isProtocolV2ProductType } from '@onekeyhq/shared/src/utils/hardwareDeviceTypes';
 import {
   createHomeTokenRequest,
@@ -152,6 +146,7 @@ import {
 } from '@onekeyhq/shared/src/utils/tokenUtils';
 import { sumTokenGroupsFiatValueIgnoringUnavailable } from '@onekeyhq/shared/src/utils/tokenValueUtils';
 import { EHomeTab } from '@onekeyhq/shared/types';
+import type { ISwapNetwork } from '@onekeyhq/shared/types/swap/types';
 import type {
   IAccountToken,
   ICustomTokenItem,
@@ -164,9 +159,8 @@ import type {
 import { useHomeNativeRefresh } from '../../hooks/useHomeNativeRefresh';
 import { useTabIsRefreshingFocused } from '../../hooks/useHomeTab';
 import { HomeTestIDs } from '../../testIDs';
+import { DustSweepBanner } from '../DustSweepBanner/DustSweepBanner';
 import { HomeStickyHeaderContext } from '../HomeStickyHeaderContext';
-import { RichBlock } from '../RichBlock/RichBlock';
-import { RichBlockHeader } from '../RichBlock/RichBlockHeader';
 
 import {
   WALLET_ASSET_STATUS_BASIS,
@@ -206,6 +200,21 @@ import type {
 } from './portfolioSyncRequestState';
 
 const networkIdsMap = getNetworkIdsMap();
+
+const fetchHomeSwapNetworks = memoizee(
+  async () => {
+    const networks = await backgroundApiProxy.serviceSwap.fetchSwapNetworks({
+      refreshClientNetworks: true,
+      autoHandleError: false,
+    });
+    if (!networks.length) {
+      // An empty result cannot establish that a network is unsupported.
+      throw new OneKeyLocalError('Swap network capabilities are unavailable');
+    }
+    return networks;
+  },
+  { promise: true, maxAge: 30_000 },
+);
 
 /**
  * TokenList cells Phase-2 BG — `ingestRound` kill-switch (design §5 step 2, D5).
@@ -298,62 +307,12 @@ function isSameActiveAccountTokenListRequestContext(
   );
 }
 
-const TokenListDustSweepAction = memo(function TokenListDustSweepAction({
-  showLabel,
-}: {
-  showLabel?: boolean;
-}) {
-  const intl = useIntl();
-  const { canDustSweep, openDustSweep } = useActiveAccountDustSweep();
-  const handlePress = useCallback(() => {
-    void openDustSweep('tokenListHeader');
-  }, [openDustSweep]);
-
-  if (!canDustSweep) {
-    return null;
-  }
-
-  if (showLabel) {
-    return (
-      <Button
-        testID="token-list-header-dust-sweep"
-        size="small"
-        variant="secondary"
-        icon="BroomOutline"
-        onPress={handlePress}
-      >
-        {intl.formatMessage({ id: ETranslations.out_title_dust_sweep })}
-      </Button>
-    );
-  }
-
-  return (
-    <IconButton
-      testID="token-list-header-dust-sweep"
-      variant="tertiary"
-      icon="BroomOutline"
-      title={intl.formatMessage({ id: ETranslations.title_dust_sweep })}
-      onPress={handlePress}
-    />
-  );
-});
-
 function TokenListBlock({
   tableLayout,
-  showRecentHistory,
   nativeListFooter,
-  nativeListSidecar,
-  nativeListSidecarLayout,
 }: {
   tableLayout?: boolean;
-  showRecentHistory?: boolean;
   nativeListFooter?: ReactNode;
-  nativeListSidecar?: ReactNode;
-  nativeListSidecarLayout?: Readonly<{
-    width: number;
-    gap: number;
-    maxContentWidth: number;
-  }>;
 }) {
   const { refreshing: nativeRefreshing, onRefresh: onNativeRefresh } =
     useHomeNativeRefresh();
@@ -489,6 +448,7 @@ function TokenListBlock({
     seedAndFlushCache,
     setEnabledKeys: setPipelineEnabledKeys,
     ingestLiveRound,
+    readAggregateSwapMembers,
     buildAuthoritativeSnapshot,
     commitAuthoritativeIngest,
   } = pipeline;
@@ -502,6 +462,40 @@ function TokenListBlock({
   const showLpTokensOnly = showLpTokenFilterSwitch
     ? tokenSelectorFilter.homeShowLpTokensOnly
     : false;
+  const enableHomeAggregateSwap = Boolean(
+    network?.isAllNetworks && !showLpTokensOnly,
+  );
+  const [refreshedHomeSwapNetworks, setRefreshedHomeSwapNetworks] =
+    useState<ISwapNetwork[]>();
+  const isMountedRef = useIsMounted();
+  const refreshHomeSwapNetworks = useCallback(async () => {
+    const networks = await fetchHomeSwapNetworks().catch(() => undefined);
+    if (networks && isMountedRef.current) {
+      setRefreshedHomeSwapNetworks(networks);
+    }
+    return networks;
+  }, [isMountedRef]);
+  const { result: cachedHomeSwapNetworks } = usePromiseResult(async () => {
+    if (!enableHomeAggregateSwap) return undefined;
+    const cached = await backgroundApiProxy.simpleDb.swapNetworksSort
+      .getRawData()
+      .catch(() => undefined);
+    if (
+      cached?.data?.some(
+        (chain) => chain.supportSingleSwap || chain.supportCrossChainSwap,
+      )
+    )
+      return cached.data;
+    return refreshHomeSwapNetworks();
+  }, [enableHomeAggregateSwap, refreshHomeSwapNetworks]);
+  const homeSwapNetworks = refreshedHomeSwapNetworks ?? cachedHomeSwapNetworks;
+  const homeSwapSelectionRef = useRef(0);
+  const beginHomeSwapSelection = useCallback(() => {
+    homeSwapSelectionRef.current += 1;
+    const selection = homeSwapSelectionRef.current;
+    return () =>
+      selection === homeSwapSelectionRef.current && isHomeRequestCurrent();
+  }, [isHomeRequestCurrent]);
   const [scopedLpTokenList, setScopedLpTokenList] =
     useState<IScopedActiveTokenList>({
       tokens: [],
@@ -944,6 +938,32 @@ function TokenListBlock({
   // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
   const tokenListStore = useTokenListContextData().store!;
   const [listStructure] = useListStructureAtom();
+  const readHomeSwapMembers = useCallback(
+    (aggregateKey: string) =>
+      readAggregateSwapMembers(
+        aggregateKey,
+        latestAllNetworksGenerationRef.current,
+      ),
+    [readAggregateSwapMembers],
+  );
+  const homeAggregateSwap = useMemo(
+    () =>
+      enableHomeAggregateSwap
+        ? {
+            readMembers: readHomeSwapMembers,
+            swapNetworks: homeSwapNetworks,
+            refreshSwapNetworks: refreshHomeSwapNetworks,
+            beginSelection: beginHomeSwapSelection,
+          }
+        : null,
+    [
+      beginHomeSwapSelection,
+      enableHomeAggregateSwap,
+      homeSwapNetworks,
+      readHomeSwapMembers,
+      refreshHomeSwapNetworks,
+    ],
+  );
 
   const { result: homeDefaultTokenMap, run: reloadHomeDefaultTokens } =
     usePromiseResult(
@@ -4509,9 +4529,6 @@ function TokenListBlock({
 
   usePromiseResult(
     async () => {
-      // refresh will be handled in RecentHistory
-      if (showRecentHistory) return;
-
       if (!account || !network) return;
 
       if (!network.isAllNetworks) return;
@@ -4532,7 +4549,6 @@ function TokenListBlock({
       allNetworkAccounts,
       handleRefreshAllNetworkDataByAccounts,
       network,
-      showRecentHistory,
     ],
     {
       overrideIsFocused: (isPageFocused) => isPageFocused && isFocused,
@@ -4881,40 +4897,6 @@ function TokenListBlock({
     [updatePortfolioSyncUiState],
   );
 
-  const renderSubTitle = useCallback(() => {
-    if (tableLayout) {
-      if (
-        (!tokenListState.initialized && tokenListState.isRefreshing) ||
-        // The atom still holds another owner's worth (first visit of this
-        // owner, nothing remembered yet): a skeleton, never the wrong number.
-        !isWorthForCurrentOwner
-      ) {
-        return <Skeleton.HeadingLg />;
-      }
-
-      return (
-        <Currency
-          hideValue
-          size="$headingXl"
-          color="$textSubdued"
-          formatter="value"
-          sourceCurrency={accountTokensWorth.currency}
-        >
-          {accountTokensValue}
-        </Currency>
-      );
-    }
-
-    return null;
-  }, [
-    tableLayout,
-    accountTokensWorth.currency,
-    accountTokensValue,
-    isWorthForCurrentOwner,
-    tokenListState.initialized,
-    tokenListState.isRefreshing,
-  ]);
-
   const [privacyTokenStatus] = useHomePrivacyTokenStatusAtom();
   const nativeTokenStatus = useMemo(() => {
     if (
@@ -4984,12 +4966,11 @@ function TokenListBlock({
   ]);
 
   const renderContent = useCallback(() => {
-    return (
+    const content = (
       <TokenListView
         tokenItemTestIDPrefix={HomeTestIDs.tokenItemTestIDPrefix}
         nativeTokenStatus={nativeTokenStatus}
         nativeTokenVerification={nativeTokenVerification}
-        limit={6}
         plainMode
         withFooter
         withPrice
@@ -5043,30 +5024,19 @@ function TokenListBlock({
           ) : null
         }
         nativeListHeader={
-          platformEnv.isNative ? (
-            <Stack pt="$3">
-              <RichBlockHeader
-                withTitleSeparator
-                title={intl.formatMessage({
-                  id: ETranslations.global_universal_search_tabs_tokens,
-                })}
-                subTitle={renderSubTitle()}
-                headerActions={
-                  <TokenListDustSweepAction showLabel={tableLayout} />
-                }
-                headerContainerProps={{ px: '$pagePadding' }}
-              />
-            </Stack>
+          platformEnv.isNative && !showLpTokensOnly ? (
+            <DustSweepBanner />
           ) : undefined
         }
         nativeListFooter={platformEnv.isNative ? nativeListFooter : undefined}
-        nativeListSidecar={platformEnv.isNative ? nativeListSidecar : undefined}
-        nativeListSidecarLayout={
-          platformEnv.isNative ? nativeListSidecarLayout : undefined
-        }
         onRefresh={platformEnv.isNative ? onNativeRefresh : undefined}
         refreshing={platformEnv.isNative ? nativeRefreshing : undefined}
       />
+    );
+    return (
+      <HomeAggregateSwapContext.Provider value={homeAggregateSwap}>
+        {content}
+      </HomeAggregateSwapContext.Provider>
     );
   }, [
     account?.id,
@@ -5077,6 +5047,7 @@ function TokenListBlock({
     deriveInfo?.labelKey,
     handleOnManageToken,
     handleOnPressToken,
+    homeAggregateSwap,
     homeDefaultTokenMap,
     indexedAccount?.id,
     intl,
@@ -5087,39 +5058,28 @@ function TokenListBlock({
     network?.isAllNetworks,
     network?.name,
     nativeListFooter,
-    nativeListSidecar,
-    nativeListSidecarLayout,
     nativeRefreshing,
     nativeTokenStatus,
     nativeTokenVerification,
     onNativeRefresh,
-    renderSubTitle,
     scopedLpTokenList,
     scopedLpTokenListMap,
     scopedLpTokenListState,
     showLpTokensOnly,
   ]);
 
+  // The Spot tab already names the list, and the balance above is its total:
+  // no "Tokens" heading. Dust sweep lives in the Spot filter panel; the banner
+  // above the list offers it until closed once.
+  if (platformEnv.isNative) {
+    return renderContent();
+  }
+  // Web keeps the block's former wrapper (no text selection across the list).
   return (
-    <DustSweepEntryCapabilitiesProvider
-      isFocused={Boolean(isFocused && isRouteFocused)}
-    >
-      {platformEnv.isNative ? (
-        renderContent()
-      ) : (
-        <RichBlock
-          withTitleSeparator
-          title={intl.formatMessage({
-            id: ETranslations.global_universal_search_tabs_tokens,
-          })}
-          subTitle={renderSubTitle()}
-          headerActions={<TokenListDustSweepAction showLabel={tableLayout} />}
-          headerContainerProps={{ px: '$pagePadding' }}
-          content={renderContent()}
-          plainContentContainer
-        />
-      )}
-    </DustSweepEntryCapabilitiesProvider>
+    <Stack userSelect="none" pointerEvents="box-none">
+      {showLpTokensOnly ? null : <DustSweepBanner />}
+      {renderContent()}
+    </Stack>
   );
 }
 

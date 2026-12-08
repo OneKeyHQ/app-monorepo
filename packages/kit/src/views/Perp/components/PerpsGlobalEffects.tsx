@@ -17,6 +17,7 @@ import {
   usePerpsActiveAccountRefreshHookAtom,
   usePerpsActiveAssetAtom,
   usePerpsActiveOrderBookOptionsAtom,
+  usePerpsBalanceNeedsMarksAtom,
   usePerpsWebSocketConnectedAtom,
   useTradingModeAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms/perps';
@@ -75,6 +76,7 @@ import {
   useHyperliquidActions,
   useTradeRouteViewStateAtom,
 } from '../../../states/jotai/contexts/hyperliquid';
+import { capturePerpsInstrumentChangeGuard } from '../../../states/jotai/contexts/hyperliquid/actions';
 import {
   useOrderBookTickOptionsAtom,
   usePerpsActiveAssetCtxColdCacheAtom,
@@ -900,9 +902,11 @@ function WebSocketSubscriptionUpdate() {
   tradeRouteViewStateRef.current = tradeRouteViewState;
   const syncSequenceRef = useRef(0);
 
+  const [balanceNeedsMarks] = usePerpsBalanceNeedsMarksAtom();
   const subscriptionPlan = planTradeSubscriptions({
     activeInstrument: activeTradeInstrumentRef.current,
     hasAccount: !!accountAddress,
+    balanceNeedsMarks,
     orderBookOptions: activeOrderBookOptionsRef.current,
     viewState: tradeRouteViewStateRef.current,
   });
@@ -1006,7 +1010,7 @@ function WebSocketSubscriptionUpdate() {
   return null;
 }
 
-function useHyperliquidSymbolSelect() {
+export function useHyperliquidSymbolSelect() {
   const actions = useHyperliquidActions();
   const [activeTradeInstrument] = useActiveTradeInstrumentAtom();
   const [, setActiveAssetCtxColdCache] = usePerpsActiveAssetCtxColdCacheAtom();
@@ -1020,6 +1024,7 @@ function useHyperliquidSymbolSelect() {
       return;
     }
     isInitializingRef.current = true;
+    const isInstrumentCurrent = capturePerpsInstrumentChangeGuard();
     markPerpsColdStartPerf('initial_symbol_start', {
       activeCoin: activeTradeInstrumentRef.current?.coin,
     });
@@ -1171,6 +1176,12 @@ function useHyperliquidSymbolSelect() {
         instrumentMode: activeTradeInstrumentRef.current?.mode,
         instrumentCoin: activeTradeInstrumentRef.current?.coin,
       });
+      if (!isInstrumentCurrent()) {
+        if (claimed) {
+          await actions.current.hydrateUnresolvedActivePerp();
+        }
+        return;
+      }
       if (!switchParams) {
         return;
       }

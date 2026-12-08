@@ -7,11 +7,12 @@ import {
 } from './perpLayoutUtils';
 
 describe('resetPerpDesktopLeftSplit', () => {
-  it('clears the persisted chart split and order book visibility', () => {
+  it('clears the persisted chart split and panel visibility', () => {
     expect(
       resetPerpDesktopLeftSplit({
         chartExpanded: false,
         chartHeight: 700,
+        marketSidebarCollapsed: true,
         orderBook: { visible: false },
       }),
     ).toEqual({

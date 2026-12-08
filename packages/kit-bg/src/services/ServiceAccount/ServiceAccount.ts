@@ -55,6 +55,7 @@ import {
   toastIfError,
 } from '@onekeyhq/shared/src/background/backgroundDecorators';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
+import { getRetiredPresetNetwork } from '@onekeyhq/shared/src/config/presetNetworks';
 import { ALL_NETWORK_ACCOUNT_MOCK_ADDRESS } from '@onekeyhq/shared/src/consts/addresses';
 import { BTC_FIRST_TAPROOT_PATH } from '@onekeyhq/shared/src/consts/chainConsts';
 import {
@@ -95,6 +96,7 @@ import {
   type IOneKeyHardwareErrorPayload,
 } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import { convertDeviceError } from '@onekeyhq/shared/src/errors/utils/deviceErrorUtils';
+import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import errorUtils from '@onekeyhq/shared/src/errors/utils/errorUtils';
 import {
   EAppEventBusNames,
@@ -2193,31 +2195,34 @@ class ServiceAccount extends ServiceBase {
     return this.addImportedAccountWithCredentialBase(params);
   }
 
-  async addImportedAccountWithCredentialBase({
-    credential,
-    credentialRaw,
-    password: inputPassword,
-    networkId,
-    deriveType,
-    name,
-    fallbackName,
-    shouldCheckDuplicateName,
-    skipAddIfNotEqualToAddress,
-    skipEventEmit,
-    applyRestoreSyncPolicy,
-  }: {
-    name?: string;
-    fallbackName?: string;
-    shouldCheckDuplicateName?: boolean;
-    credential?: string;
-    credentialRaw?: string;
-    password?: string;
-    networkId: string;
-    deriveType: IAccountDeriveTypes | undefined;
-    skipAddIfNotEqualToAddress?: string;
-    skipEventEmit?: boolean;
-    applyRestoreSyncPolicy?: boolean;
-  }): Promise<{
+  async addImportedAccountWithCredentialBase(
+    {
+      credential,
+      credentialRaw,
+      password: inputPassword,
+      networkId,
+      deriveType,
+      name,
+      fallbackName,
+      shouldCheckDuplicateName,
+      skipAddIfNotEqualToAddress,
+      skipEventEmit,
+      applyRestoreSyncPolicy,
+    }: {
+      name?: string;
+      fallbackName?: string;
+      shouldCheckDuplicateName?: boolean;
+      credential?: string;
+      credentialRaw?: string;
+      password?: string;
+      networkId: string;
+      deriveType: IAccountDeriveTypes | undefined;
+      skipAddIfNotEqualToAddress?: string;
+      skipEventEmit?: boolean;
+      applyRestoreSyncPolicy?: boolean;
+    },
+    { allowRetiredNetwork }: { allowRetiredNetwork?: boolean } = {},
+  ): Promise<{
     networkId: string;
     walletId: string;
     accounts: IDBAccount[];
@@ -2315,6 +2320,7 @@ class ServiceAccount extends ServiceBase {
       importedCredential: credentialEncrypt,
       networks: [networkId],
       createAtNetwork: networkId,
+      allowRetiredNetwork,
       ...kdfParams,
       debugCryptoProbeId: prepareImportedAccountProbeId,
     };
@@ -2505,6 +2511,9 @@ class ServiceAccount extends ServiceBase {
           nextAccountId,
         }),
     });
+    await this.backgroundApi.serviceDappSide.clearExternalAccountsDisconnected({
+      accountIds: accounts.map((item) => item.id),
+    });
     appEventBus.emit(EAppEventBusNames.AccountUpdate, undefined);
 
     if (notSupportedNetworkIds && notSupportedNetworkIds?.length > 0) {
@@ -2549,18 +2558,7 @@ class ServiceAccount extends ServiceBase {
 
   @backgroundMethod()
   @toastIfError()
-  async addWatchingAccount({
-    input,
-    networkId,
-    deriveType,
-    name,
-    fallbackName,
-    shouldCheckDuplicateName,
-    isUrlAccount,
-    skipAddIfNotEqualToAddress,
-    skipEventEmit,
-    applyRestoreSyncPolicy,
-  }: {
+  async addWatchingAccount(params: {
     input: string;
     networkId: string;
     name?: string;
@@ -2571,178 +2569,212 @@ class ServiceAccount extends ServiceBase {
     skipAddIfNotEqualToAddress?: string;
     skipEventEmit?: boolean;
     applyRestoreSyncPolicy?: boolean;
-  }): Promise<{
+  }) {
+    return this.addWatchingAccountBase(params);
+  }
+
+  async addWatchingAccountBase(
+    {
+      input,
+      networkId,
+      deriveType,
+      name,
+      fallbackName,
+      shouldCheckDuplicateName,
+      isUrlAccount,
+      skipAddIfNotEqualToAddress,
+      skipEventEmit,
+      applyRestoreSyncPolicy,
+    }: Parameters<ServiceAccount['addWatchingAccount']>[0],
+    { allowRetiredNetwork }: { allowRetiredNetwork?: boolean } = {},
+  ): Promise<{
     networkId: string;
     walletId: string;
     accounts: IDBAccount[];
     isOverrideAccounts: boolean;
   }> {
-    // eslint-disable-next-line no-param-reassign
-    input = await this.backgroundApi.servicePassword.decodeSensitiveText({
-      encodedText: input,
-    });
-    if (!input) {
-      throw new OneKeyLocalError('addWatchingAccount ERROR: input not valid');
-    }
-    if (networkUtils.isAllNetwork({ networkId })) {
-      throw new OneKeyLocalError(
-        'addWatchingAccount ERROR: networkId should not be all networks',
-      );
-    }
-    const walletId = WALLET_TYPE_WATCHING;
-
-    if (name && shouldCheckDuplicateName) {
-      await localDb.ensureAccountNameNotDuplicate({
-        name,
-        walletId,
-      });
-    }
-
-    // oxlint-disable-next-line @cspell/spellchecker
-    // /evm/0x63ac73816EeB38514DaE6c46008baf55f1c59C9e
-    if (networkId === IMPL_EVM) {
+    try {
       // eslint-disable-next-line no-param-reassign
-      networkId = getNetworkIdsMap().eth;
-    }
-
-    const network = await this.backgroundApi.serviceNetwork.getNetwork({
-      networkId,
-    });
-    if (!network) {
-      throw new OneKeyLocalError('addWatchingAccount ERROR: network not found');
-    }
-
-    const vault = await vaultFactory.getWalletOnlyVault({
-      networkId,
-      walletId,
-    });
-    let address = '';
-    let xpub = '';
-    let btcForkAddressEncoding: EAddressEncodings | undefined;
-    const addressValidationResult = await vault.validateWatchingAddress(input);
-    if (addressValidationResult.isValid) {
-      address = addressValidationResult.normalizedAddress;
-      btcForkAddressEncoding = addressValidationResult.encoding;
-    } else {
-      const xpubValidationResult = await vault.validateXpub(input);
-      if (xpubValidationResult.isValid) {
-        xpub = input;
+      input = await this.backgroundApi.servicePassword.decodeSensitiveText({
+        encodedText: input,
+      });
+      if (!input) {
+        throw new OneKeyLocalError('addWatchingAccount ERROR: input not valid');
       }
-    }
-    if (!address && !xpub) {
-      throw new OneKeyLocalError('input not valid');
-    }
-
-    const params: IPrepareWatchingAccountsParams = {
-      address,
-      xpub,
-      name: name || '',
-      networks: [networkId],
-      createAtNetwork: networkId,
-      isUrlAccount,
-    };
-
-    let deriveTypeByAddressEncoding: IAccountDeriveTypes | undefined;
-    if (btcForkAddressEncoding) {
-      deriveTypeByAddressEncoding =
-        await this.backgroundApi.serviceNetwork.getDeriveTypeByAddressEncoding({
-          encoding: btcForkAddressEncoding,
-          networkId,
-        });
-      if (
-        deriveType &&
-        deriveTypeByAddressEncoding &&
-        deriveTypeByAddressEncoding !== deriveType
-      ) {
+      if (networkUtils.isAllNetwork({ networkId })) {
         throw new OneKeyLocalError(
-          'addWatchingAccount ERROR: deriveType not correct',
+          'addWatchingAccount ERROR: networkId should not be all networks',
         );
       }
-    }
+      const walletId = WALLET_TYPE_WATCHING;
 
-    if (!deriveType && deriveTypeByAddressEncoding) {
-      // eslint-disable-next-line no-param-reassign
-      deriveType = deriveTypeByAddressEncoding;
-    }
-
-    if (deriveType) {
-      const deriveInfo =
-        await this.backgroundApi.serviceNetwork.getDeriveInfoOfNetwork({
-          networkId,
-          deriveType,
+      if (name && shouldCheckDuplicateName) {
+        await localDb.ensureAccountNameNotDuplicate({
+          name,
+          walletId,
         });
-      if (deriveInfo) params.deriveInfo = deriveInfo;
-    }
+      }
 
-    // addWatchingAccount
-    const accounts = await vault.keyring.prepareAccounts(params);
+      // oxlint-disable-next-line @cspell/spellchecker
+      // /evm/0x63ac73816EeB38514DaE6c46008baf55f1c59C9e
+      if (networkId === IMPL_EVM) {
+        // eslint-disable-next-line no-param-reassign
+        networkId = getNetworkIdsMap().eth;
+      }
 
-    if (
-      skipAddIfNotEqualToAddress &&
-      accounts.length === 1 &&
-      accounts?.[0]?.address &&
-      accounts?.[0]?.address?.toLowerCase() !==
-        skipAddIfNotEqualToAddress?.toLowerCase()
-    ) {
-      console.error('addWatchingAccount skipAddIfNotEqualToAddress', {
-        skipAddIfNotEqualToAddress,
-        address: accounts?.[0]?.address,
+      const retiredNetwork = allowRetiredNetwork
+        ? getRetiredPresetNetwork(networkId)
+        : undefined;
+      const network =
+        retiredNetwork ??
+        (await this.backgroundApi.serviceNetwork.getNetwork({ networkId }));
+      if (!network) {
+        throw new OneKeyLocalError(
+          'addWatchingAccount ERROR: network not found',
+        );
+      }
+
+      const vault = await vaultFactory.getWalletOnlyVault({
+        networkId,
+        walletId,
       });
+      let address = '';
+      let xpub = '';
+      let btcForkAddressEncoding: EAddressEncodings | undefined;
+      const addressValidationResult =
+        await vault.validateWatchingAddress(input);
+      if (addressValidationResult.isValid) {
+        address = addressValidationResult.normalizedAddress;
+        btcForkAddressEncoding = addressValidationResult.encoding;
+      } else {
+        const xpubValidationResult = await vault.validateXpub(input);
+        if (xpubValidationResult.isValid) {
+          xpub = input;
+        }
+      }
+      if (!address && !xpub) {
+        throw new OneKeyLocalError('input not valid');
+      }
+
+      const params: IPrepareWatchingAccountsParams = {
+        address,
+        xpub,
+        name: name || '',
+        networks: [networkId],
+        createAtNetwork: networkId,
+        isUrlAccount,
+      };
+
+      let deriveTypeByAddressEncoding: IAccountDeriveTypes | undefined;
+      if (btcForkAddressEncoding) {
+        deriveTypeByAddressEncoding =
+          await this.backgroundApi.serviceNetwork.getDeriveTypeByAddressEncoding(
+            {
+              encoding: btcForkAddressEncoding,
+              networkId,
+            },
+          );
+        if (
+          deriveType &&
+          deriveTypeByAddressEncoding &&
+          deriveTypeByAddressEncoding !== deriveType
+        ) {
+          throw new OneKeyLocalError(
+            'addWatchingAccount ERROR: deriveType not correct',
+          );
+        }
+      }
+
+      if (!deriveType && deriveTypeByAddressEncoding) {
+        // eslint-disable-next-line no-param-reassign
+        deriveType = deriveTypeByAddressEncoding;
+      }
+
+      if (deriveType) {
+        const deriveInfo =
+          await this.backgroundApi.serviceNetwork.getDeriveInfoOfNetwork({
+            networkId,
+            deriveType,
+          });
+        if (deriveInfo) params.deriveInfo = deriveInfo;
+      }
+
+      // addWatchingAccount
+      const accounts = await vault.keyring.prepareAccounts(params);
+
+      if (
+        skipAddIfNotEqualToAddress &&
+        accounts.length === 1 &&
+        accounts?.[0]?.address &&
+        accounts?.[0]?.address?.toLowerCase() !==
+          skipAddIfNotEqualToAddress?.toLowerCase()
+      ) {
+        console.error('addWatchingAccount skipAddIfNotEqualToAddress', {
+          skipAddIfNotEqualToAddress,
+          address: accounts?.[0]?.address,
+        });
+        return {
+          networkId,
+          walletId,
+          accounts: [],
+          isOverrideAccounts: false,
+        };
+      }
+
+      const { isOverrideAccounts, existsAccounts } =
+        await localDb.addAccountsToWallet({
+          skipEventEmit,
+          allAccountsBelongToNetworkId: networkId,
+          walletId,
+          accounts,
+          applyRestoreSyncPolicy,
+          accountNameBuilder: ({ nextAccountId }) => {
+            if (isUrlAccount) {
+              return `Url Account ${Date.now()}`;
+            }
+            if (fallbackName) {
+              return fallbackName;
+            }
+            return accountUtils.buildBaseAccountName({ nextAccountId });
+          },
+        });
+
+      const fixAccountNamePromise = this.fixAccountName({
+        account: existsAccounts?.[0],
+        name,
+        fallbackName,
+        applyRestoreSyncPolicy,
+        skipEventEmit,
+      });
+      if (applyRestoreSyncPolicy) {
+        await fixAccountNamePromise;
+      } else {
+        void fixAccountNamePromise;
+      }
+
+      if (!skipEventEmit) {
+        appEventBus.emit(EAppEventBusNames.AccountUpdate, undefined);
+      }
+
+      if (isOverrideAccounts && existsAccounts.length) {
+        void this.addAccountNameChangeHistory({
+          accounts,
+          existsAccounts,
+        });
+      }
       return {
         networkId,
         walletId,
-        accounts: [],
-        isOverrideAccounts: false,
+        accounts,
+        isOverrideAccounts,
       };
+    } catch (error: unknown) {
+      if (isUrlAccount) {
+        // URL account preview renders its own 404 fallback; suppress the background auto-toast before @toastIfError() runs.
+        errorToastUtils.toastIfErrorDisable(error);
+      }
+      throw error;
     }
-
-    const { isOverrideAccounts, existsAccounts } =
-      await localDb.addAccountsToWallet({
-        skipEventEmit,
-        allAccountsBelongToNetworkId: networkId,
-        walletId,
-        accounts,
-        applyRestoreSyncPolicy,
-        accountNameBuilder: ({ nextAccountId }) => {
-          if (isUrlAccount) {
-            return `Url Account ${Date.now()}`;
-          }
-          if (fallbackName) {
-            return fallbackName;
-          }
-          return accountUtils.buildBaseAccountName({ nextAccountId });
-        },
-      });
-
-    const fixAccountNamePromise = this.fixAccountName({
-      account: existsAccounts?.[0],
-      name,
-      fallbackName,
-      applyRestoreSyncPolicy,
-      skipEventEmit,
-    });
-    if (applyRestoreSyncPolicy) {
-      await fixAccountNamePromise;
-    } else {
-      void fixAccountNamePromise;
-    }
-
-    if (!skipEventEmit) {
-      appEventBus.emit(EAppEventBusNames.AccountUpdate, undefined);
-    }
-
-    if (isOverrideAccounts && existsAccounts.length) {
-      void this.addAccountNameChangeHistory({
-        accounts,
-        existsAccounts,
-      });
-    }
-    return {
-      networkId,
-      walletId,
-      accounts,
-      isOverrideAccounts,
-    };
   }
 
   async addAccountNameChangeHistory({
@@ -3852,11 +3884,13 @@ class ServiceAccount extends ServiceBase {
     walletId,
     skipDeviceCancel,
     hideCheckingDeviceLoading,
+    deriveCardano,
   }: {
     walletId: string;
     skipDeviceCancel?: boolean;
     hideCheckingDeviceLoading?: boolean;
     isAttachPinMode?: boolean;
+    deriveCardano?: boolean;
   }) {
     const wallet = await this.getWallet({ walletId });
     if (wallet.deprecated) {
@@ -3947,6 +3981,7 @@ class ServiceAccount extends ServiceBase {
           vendor: dbDevice.vendor,
           connectId: compatibleConnectId,
           dbDevice: seededDbDevice,
+          ...(deriveCardano ? { deriveCardano: true } : {}),
           serviceHardware: this.backgroundApi.serviceHardware,
           serviceThirdPartyHardware:
             this.backgroundApi.serviceThirdPartyHardware,
@@ -5749,6 +5784,7 @@ class ServiceAccount extends ServiceBase {
     ) {
       await this.backgroundApi.serviceDappSide.disconnectExternalWallet({
         account,
+        skipRemoveAccount: true,
       });
     }
 
@@ -8810,17 +8846,23 @@ class ServiceAccount extends ServiceBase {
       for (const deriveType of deriveTypes) {
         try {
           const { accounts } =
-            await serviceAccount.addImportedAccountWithCredentialBase({
-              skipEventEmit,
-              credentialRaw: privateKeyRawForCredential,
-              password,
-              fallbackName: importedAccount.name,
-              networkId,
-              name: importedAccount.name,
-              deriveType,
-              skipAddIfNotEqualToAddress,
-              applyRestoreSyncPolicy,
-            });
+            await serviceAccount.addImportedAccountWithCredentialBase(
+              {
+                skipEventEmit,
+                credentialRaw: privateKeyRawForCredential,
+                password,
+                fallbackName: importedAccount.name,
+                networkId,
+                name: importedAccount.name,
+                deriveType,
+                skipAddIfNotEqualToAddress,
+                applyRestoreSyncPolicy,
+              },
+              {
+                allowRetiredNetwork:
+                  importedAccount.createAtNetwork === networkId,
+              },
+            );
           addedAccounts.push(...(accounts || []));
         } catch (e) {
           onError({ stage: 'addImportedAccountWithCredential', error: e });
@@ -8893,17 +8935,24 @@ class ServiceAccount extends ServiceBase {
       deriveTypes.length > 1 ? watchingAccount.address : undefined;
     for (const deriveType of deriveTypes) {
       try {
-        const { accounts } = await serviceAccount.addWatchingAccount({
-          skipEventEmit,
-          input,
-          fallbackName: watchingAccount.name,
-          networkId: networkId || '',
-          name: watchingAccount.name,
-          deriveType,
-          isUrlAccount: false,
-          skipAddIfNotEqualToAddress,
-          applyRestoreSyncPolicy,
-        });
+        const { accounts } = await serviceAccount.addWatchingAccountBase(
+          {
+            skipEventEmit,
+            input,
+            fallbackName: watchingAccount.name,
+            networkId: networkId || '',
+            name: watchingAccount.name,
+            deriveType,
+            isUrlAccount: false,
+            skipAddIfNotEqualToAddress,
+            applyRestoreSyncPolicy,
+          },
+          {
+            allowRetiredNetwork:
+              (watchingAccount.createAtNetwork ||
+                watchingAccount.networks?.[0]) === networkId,
+          },
+        );
         addedAccounts.push(...(accounts || []));
       } catch (e) {
         onError({ stage: 'addWatchingAccount', error: e });

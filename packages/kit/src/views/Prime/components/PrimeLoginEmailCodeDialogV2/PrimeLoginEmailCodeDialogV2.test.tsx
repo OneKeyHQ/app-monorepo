@@ -232,11 +232,13 @@ jest.mock('@onekeyhq/components', () => {
   }) => React.createElement('div', { 'data-testid': testID }, children);
 
   return {
-    Alert: ({
+    Notice: ({
+      title,
       description,
       descriptionComponent,
       action,
     }: {
+      title?: string;
       description?: string;
       descriptionComponent?: import('react').ReactNode;
       action?: {
@@ -248,6 +250,7 @@ jest.mock('@onekeyhq/components', () => {
       React.createElement(
         'div',
         null,
+        title,
         description,
         descriptionComponent,
         action

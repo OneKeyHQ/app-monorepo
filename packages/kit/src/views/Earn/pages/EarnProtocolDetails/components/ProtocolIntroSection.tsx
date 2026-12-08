@@ -4,13 +4,14 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 
 import { useIntl } from 'react-intl';
 import Svg, { Path } from 'react-native-svg';
 
-import type { IKeyOfIcons } from '@onekeyhq/components';
+import type { IElement, IKeyOfIcons } from '@onekeyhq/components';
 import {
   Accordion,
   Button,
@@ -30,6 +31,7 @@ import {
   ANIMATE_ONLY_TRANSFORM,
 } from '@onekeyhq/components/src/utils/animationConstants';
 import { s } from '@onekeyhq/components/src/utils/scale';
+import { buildKeyboardPressProps } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopPressable';
 import { EarnTestIDs } from '@onekeyhq/kit/src/views/Earn/testIDs';
 import { EarnIcon } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnIcon';
 import { EarnText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText';
@@ -346,7 +348,8 @@ function hasProtocolIntroItemContent(item: IEarnProtocolIntroItem) {
     hasText(getItemTitle(item)) ||
     hasText(item.name) ||
     hasText(item.description) ||
-    item.tags?.some((tag) => hasText(getTagText(tag))) ||
+    (!platformEnv.isDesktop &&
+      item.tags?.some((tag) => hasText(getTagText(tag)))) ||
     item.metrics?.some((metric) => hasText(getMetricValue(metric))) ||
     item.stats?.some((metric) => hasText(getMetricValue(metric))) ||
     hasText(item.tvl) ||
@@ -459,14 +462,22 @@ function getCollapsedDescriptionText(description: string, target: number) {
   return cut.trimEnd();
 }
 
-function ExpandableDescription({ text }: { text: IEarnProtocolIntroText }) {
+export function ExpandableDescription({
+  text,
+  testID = EarnTestIDs.protocolIntroDescriptionToggle,
+}: {
+  text: IEarnProtocolIntroText;
+  testID?: string;
+}) {
   const intl = useIntl();
+  const containerRef = useRef<IElement>(null);
   const description = getText(text) || '';
   const color = toEarnText(text)?.color || '$textSubdued';
   const [measurement, setMeasurement] = useState({
     description,
     expanded: false,
     fullHeight: 0,
+    width: 0,
   });
 
   if (measurement.description !== description) {
@@ -474,6 +485,7 @@ function ExpandableDescription({ text }: { text: IEarnProtocolIntroText }) {
       description,
       expanded: false,
       fullHeight: 0,
+      width: 0,
     });
   }
 
@@ -483,50 +495,147 @@ function ExpandableDescription({ text }: { text: IEarnProtocolIntroText }) {
     measurement.description === description ? measurement.fullHeight : 0;
 
   const handleMeasureLayout = useCallback(
-    (event: { nativeEvent: { layout: { height: number } } }) => {
-      const next = event.nativeEvent.layout.height;
+    (event: { nativeEvent: { layout: { height: number; width: number } } }) => {
+      const { height, width } = event.nativeEvent.layout;
+      const container = containerRef.current;
+      if (
+        platformEnv.isDesktop &&
+        height <= DESCRIPTION_LINE_HEIGHT * DESCRIPTION_MAX_LINES + 1 &&
+        typeof HTMLElement !== 'undefined' &&
+        container instanceof HTMLElement &&
+        container.querySelector(`[data-testid="${testID}"]`) ===
+          document.activeElement
+      ) {
+        container.focus({ preventScroll: true });
+      }
       setMeasurement((prev) =>
-        prev.description === description && prev.fullHeight !== next
-          ? { ...prev, fullHeight: next }
+        prev.description === description &&
+        (prev.fullHeight !== height || prev.width !== width)
+          ? { ...prev, fullHeight: height, width }
           : prev,
       );
     },
-    [description],
+    [description, testID],
   );
 
-  const handleExpand = useCallback(
+  const handleToggle = useCallback(
     () =>
       setMeasurement((prev) =>
-        prev.description === description ? { ...prev, expanded: true } : prev,
+        prev.description === description
+          ? { ...prev, expanded: !prev.expanded }
+          : prev,
       ),
     [description],
   );
 
   const maxVisibleHeight = DESCRIPTION_LINE_HEIGHT * DESCRIPTION_MAX_LINES + 1;
   const hasOverflow = fullHeight > maxVisibleHeight;
+  let toggleLabel = ETranslations.global_more;
+  if (platformEnv.isDesktop) {
+    toggleLabel = expanded
+      ? ETranslations.global_collapse
+      : ETranslations.global_expand;
+  }
+  const expandText = intl.formatMessage({ id: ETranslations.global_expand });
+  const fitKey = JSON.stringify([
+    description,
+    fullHeight,
+    measurement.width,
+    platformEnv.isDesktop ? expandText : '',
+  ]);
+  const [fit, setFit] = useState({
+    key: fitKey,
+    extraTrim: 0,
+    ready: false,
+    separate: false,
+  });
+  if (fit.key !== fitKey) {
+    setFit({ key: fitKey, extraTrim: 0, ready: false, separate: false });
+  }
+  const currentFit =
+    fit.key === fitKey
+      ? fit
+      : { key: fitKey, extraTrim: 0, ready: false, separate: false };
 
   // Estimate how many characters fit within DESCRIPTION_MAX_LINES, based on
   // the ratio of the visible-line height to the full text height. Height-based
   // measurement works on every platform (unlike onTextLayout, which is not
   // reliable on react-native-web here).
-  const truncatedText = useMemo(() => {
-    if (!hasOverflow) {
-      return description;
-    }
+  const baseTarget = useMemo(() => {
+    if (!hasOverflow) return description.length;
     const ratio =
       (DESCRIPTION_LINE_HEIGHT * DESCRIPTION_MAX_LINES) / fullHeight;
     // Reserve room for the inline "… more" suffix.
     const buffer = 14;
-    const target = Math.max(0, Math.floor(description.length * ratio) - buffer);
-    return getCollapsedDescriptionText(description, target);
+    return Math.max(0, Math.floor(description.length * ratio) - buffer);
   }, [description, fullHeight, hasOverflow]);
+  const truncatedText = hasOverflow
+    ? getCollapsedDescriptionText(
+        description,
+        Math.max(0, baseTarget - currentFit.extraTrim),
+      )
+    : description;
+  const handleFitLayout = useCallback(
+    (event: { nativeEvent: { layout: { height: number } } }) => {
+      const height = event.nativeEvent.layout.height;
+      setFit((prev) => {
+        if (prev.key !== fitKey || prev.ready) return prev;
+        if (height <= maxVisibleHeight) return { ...prev, ready: true };
+        if (prev.extraTrim >= baseTarget)
+          return { ...prev, ready: true, separate: true };
+        return {
+          ...prev,
+          extraTrim: Math.min(
+            baseTarget,
+            prev.extraTrim + Math.max(4, Math.ceil(baseTarget * 0.08)),
+          ),
+        };
+      });
+    },
+    [baseTarget, fitKey, maxVisibleHeight],
+  );
 
   if (!description) {
     return null;
   }
+  const showToggle = hasOverflow && (!expanded || platformEnv.isDesktop);
+  const toggleControl = showToggle ? (
+    <SizableText
+      testID={testID}
+      size="$bodyMd"
+      lineHeight={DESCRIPTION_LINE_HEIGHT}
+      color={color}
+      textDecorationLine="underline"
+      cursor="pointer"
+      display={
+        platformEnv.isDesktop && (!currentFit.ready || currentFit.separate)
+          ? 'block'
+          : undefined
+      }
+      role={platformEnv.isDesktop ? 'button' : undefined}
+      aria-expanded={platformEnv.isDesktop ? expanded : undefined}
+      onPress={handleToggle}
+      {...buildKeyboardPressProps(
+        platformEnv.isDesktop ? handleToggle : undefined,
+      )}
+    >
+      {intl.formatMessage({ id: toggleLabel })}
+    </SizableText>
+  ) : null;
 
   return (
     <YStack
+      ref={containerRef}
+      tabIndex={platformEnv.isDesktop ? -1 : undefined}
+      focusVisibleStyle={
+        platformEnv.isDesktop
+          ? {
+              outlineColor: '$focusRing',
+              outlineWidth: 2,
+              outlineStyle: 'solid',
+            }
+          : undefined
+      }
       position="relative"
       minHeight={
         !expanded && hasOverflow
@@ -534,35 +643,56 @@ function ExpandableDescription({ text }: { text: IEarnProtocolIntroText }) {
           : undefined
       }
     >
-      {expanded || !hasOverflow ? (
-        <SizableText
-          size="$bodyMd"
-          lineHeight={DESCRIPTION_LINE_HEIGHT}
-          color={color}
-          numberOfLines={expanded ? undefined : DESCRIPTION_MAX_LINES}
+      <SizableText
+        size="$bodyMd"
+        lineHeight={DESCRIPTION_LINE_HEIGHT}
+        color={color}
+        numberOfLines={
+          expanded ||
+          (platformEnv.isDesktop &&
+            hasOverflow &&
+            (!currentFit.ready || currentFit.separate))
+            ? undefined
+            : DESCRIPTION_MAX_LINES
+        }
+      >
+        {expanded || !hasOverflow
+          ? `${description}${expanded && hasOverflow && platformEnv.isDesktop ? ' ' : ''}`
+          : `${truncatedText}… `}
+        {toggleControl}
+      </SizableText>
+      {platformEnv.isDesktop && hasOverflow && !currentFit.ready ? (
+        <YStack
+          key={`${fitKey}:${currentFit.extraTrim}`}
+          testID={EarnTestIDs.protocolIntroDescriptionFitMeasure}
+          position="absolute"
+          opacity={0}
+          pointerEvents="none"
+          aria-hidden
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          left={0}
+          right={0}
+          top={0}
+          onLayout={handleFitLayout}
         >
-          {description}
-        </SizableText>
-      ) : (
-        <SizableText
-          size="$bodyMd"
-          lineHeight={DESCRIPTION_LINE_HEIGHT}
-          color={color}
-          numberOfLines={DESCRIPTION_MAX_LINES}
-        >
-          {`${truncatedText}… `}
           <SizableText
             size="$bodyMd"
             lineHeight={DESCRIPTION_LINE_HEIGHT}
             color={color}
-            textDecorationLine="underline"
-            cursor="pointer"
-            onPress={handleExpand}
           >
-            {intl.formatMessage({ id: ETranslations.global_more })}
+            {`${truncatedText}… `}
+            <SizableText
+              size="$bodyMd"
+              lineHeight={DESCRIPTION_LINE_HEIGHT}
+              color={color}
+              textDecorationLine="underline"
+            >
+              {expandText}
+            </SizableText>
           </SizableText>
-        </SizableText>
-      )}
+        </YStack>
+      ) : null}
       <YStack
         key={description}
         position="absolute"
@@ -741,7 +871,8 @@ function DescriptionBlock({ item }: { item: IEarnProtocolIntroItem }) {
     [item.tags],
   );
 
-  if (!hasText(item.description) && !tags.length) {
+  const showTags = !platformEnv.isDesktop && tags.length > 0;
+  if (!hasText(item.description) && !showTags) {
     return null;
   }
 
@@ -752,7 +883,7 @@ function DescriptionBlock({ item }: { item: IEarnProtocolIntroItem }) {
           text={item.description as IEarnProtocolIntroText}
         />
       ) : null}
-      {tags.length ? (
+      {showTags ? (
         <XStack gap="$2" flexWrap="wrap">
           {tags.map((tag, index) => (
             <XStack
@@ -779,7 +910,12 @@ function DescriptionBlock({ item }: { item: IEarnProtocolIntroItem }) {
 
 function MetricCell({ metric }: { metric: IEarnProtocolIntroMetric }) {
   return (
-    <YStack flexBasis="50%" $gtMd={{ flexBasis: '33.33%' }} pr="$2" gap="$1.5">
+    <YStack
+      flexBasis="50%"
+      $gtMd={{ flexBasis: '33.33%' }}
+      pr="$2"
+      gap={platformEnv.isDesktop ? '$2' : '$1.5'}
+    >
       <EarnText
         text={toEarnText(metric.title)}
         size="$bodyMd"
@@ -1239,7 +1375,12 @@ function PreviewCell({
   }
 
   return (
-    <YStack flexBasis="50%" $gtMd={{ flexBasis: '33.33%' }} pr="$2" gap="$1.5">
+    <YStack
+      flexBasis="50%"
+      $gtMd={{ flexBasis: '33.33%' }}
+      pr="$2"
+      gap={platformEnv.isDesktop ? '$2' : '$1.5'}
+    >
       <EarnText text={toEarnText(title)} size="$bodyMd" color="$textSubdued" />
       <XStack
         ai="center"
@@ -1247,6 +1388,15 @@ function PreviewCell({
         minWidth={0}
         cursor="pointer"
         onPress={onPress}
+        role={platformEnv.isDesktop ? 'button' : undefined}
+        aria-label={
+          platformEnv.isDesktop
+            ? `${getText(title)}: ${getText(value)}${count > 1 ? `, +${count - 1}` : ''}`
+            : undefined
+        }
+        {...buildKeyboardPressProps(
+          platformEnv.isDesktop ? onPress : undefined,
+        )}
       >
         <PreviewCellIcon
           imageUrl={imageUrl}

@@ -13,9 +13,13 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { useSafeAreaFrame, useSafeAreaInsets } from '../../hooks/useLayout';
 import { OVERLAY_SHEET_MAX_WIDTH } from '../../hooks/useOverlayWidthClass';
 import { useTheme } from '../../hooks/useStyle';
+import { useIPadModalPageWidth } from '../../layouts/Page/iPadModalPageContext';
 import { ScrollView } from '../../layouts/ScrollView';
 import { ThemeableStack } from '../../primitives';
 
+import { DialogSheetPresentationContext } from './context';
+
+import type { IDialogSheetLayout } from './context';
 import type {
   IOverlayBackdrop,
   IOverlayDismissReason,
@@ -30,6 +34,12 @@ const CENTER_SIDE_GUTTER = 20;
 const CENTER_THEME_DARK = { outlineColor: '$neutral5' } as const;
 const CENTER_CARD_STYLE = { outlineStyle: 'solid' } as const;
 const GESTURE_ROOT_FIT_STYLE = { flexGrow: 0, flexShrink: 1 } as const;
+// The overlay's default sheet cap, passed explicitly so content can fit it.
+const NATIVE_SHEET_MAX_HEIGHT_RATIO = 0.92;
+
+export function getNativeDialogSheetMaxHeight(windowHeight: number) {
+  return Math.floor(windowHeight * NATIVE_SHEET_MAX_HEIGHT_RATIO);
+}
 
 export type IOverlayDialogCardProps = Omit<
   ComponentProps<typeof ThemeableStack>,
@@ -41,6 +51,8 @@ export interface IOverlayDialogPresentationProps extends PropsWithChildren {
   level: IOverlayLevel;
   /** Bottom sheet on narrow windows, centered card otherwise. */
   isSheet: boolean;
+  /** Measured height of the sheet's dialog body (native sheets; 0 otherwise). */
+  sheetBodyHeight?: number;
   /** Theme token or literal color painted behind the sheet's content. */
   bg?: string;
   dismissOnOverlayPress: boolean;
@@ -67,6 +79,7 @@ export function OverlayDialogPresentation({
   open,
   level,
   isSheet,
+  sheetBodyHeight = 0,
   bg,
   dismissOnOverlayPress,
   dismissOnBackPress,
@@ -118,7 +131,16 @@ export function OverlayDialogPresentation({
   }, [open, onVisible, page, notifyVisible]);
 
   const theme = useTheme();
-  const { width: windowWidth } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const modalPageWidth = useIPadModalPageWidth();
+  // A page-scoped card starts at the iPad modal's origin, not the window's.
+  const centerContentSize = useMemo(
+    () =>
+      page && !isSheet && modalPageWidth && modalPageWidth < windowWidth
+        ? { width: modalPageWidth, height: windowHeight }
+        : undefined,
+    [isSheet, modalPageWidth, page, windowHeight, windowWidth],
+  );
   const { width: contentWidth } = useSafeAreaFrame();
   const { bottom: safeAreaBottom } = useSafeAreaInsets();
   // iOS lays sheet content out at the width UIKit gives the sheet (the
@@ -155,6 +177,20 @@ export function OverlayDialogPresentation({
     return String(theme[token]?.val ?? theme.bg.val);
   }, [bg, theme]);
 
+  const sheetMaxHeight = getNativeDialogSheetMaxHeight(windowHeight);
+  const sheetLayout = useMemo<IDialogSheetLayout>(
+    () => ({
+      isSheet,
+      // The bottom inset pads the surface outside the measured body.
+      maxHeight:
+        isSheet && platformEnv.isNative
+          ? sheetMaxHeight - (sheetBottomInset ?? 0)
+          : undefined,
+      bodyHeight: sheetBodyHeight,
+    }),
+    [isSheet, sheetBodyHeight, sheetBottomInset, sheetMaxHeight],
+  );
+
   const backdrop = useMemo<IOverlayBackdrop>(
     () => ({
       color: String(theme.bgBackdrop.val),
@@ -169,8 +205,9 @@ export function OverlayDialogPresentation({
       showHandle: false,
       backgroundColor: surfaceColor,
       dismissOnPanDown: !disableDrag,
+      maxHeight: platformEnv.isNative ? sheetMaxHeight : undefined,
     }),
-    [disableDrag, surfaceColor],
+    [disableDrag, sheetMaxHeight, surfaceColor],
   );
 
   const handleRequestDismiss = useCallback(
@@ -220,6 +257,7 @@ export function OverlayDialogPresentation({
       hostKey={page?.hostKey}
       ownerKey={page?.ownerKey}
       presentation={isSheet ? 'sheet' : 'center'}
+      contentSize={centerContentSize}
       sheet={isSheet ? sheet : undefined}
       backdrop={backdrop}
       dismissOnBackPress={platformEnv.isNative ? dismissOnBackPress : false}
@@ -239,13 +277,15 @@ export function OverlayDialogPresentation({
           // Use Yoga's scroll measurement so flex children retain intrinsic height.
           overflow={platformEnv.isNative ? 'scroll' : 'hidden'}
         >
-          {needsGestureRoot ? (
-            <GestureHandlerRootView style={GESTURE_ROOT_FIT_STYLE}>
-              {children}
-            </GestureHandlerRootView>
-          ) : (
-            children
-          )}
+          <DialogSheetPresentationContext.Provider value={sheetLayout}>
+            {needsGestureRoot ? (
+              <GestureHandlerRootView style={GESTURE_ROOT_FIT_STYLE}>
+                {children}
+              </GestureHandlerRootView>
+            ) : (
+              children
+            )}
+          </DialogSheetPresentationContext.Provider>
         </ThemeableStack>
       ) : (
         // The card is the overlay root's direct child, centered by auto
@@ -257,7 +297,9 @@ export function OverlayDialogPresentation({
           mt="auto"
           mb="auto"
           width={MAX_CONTENT_WIDTH}
-          maxWidth={windowWidth - CENTER_SIDE_GUTTER * 2}
+          maxWidth={
+            (centerContentSize?.width ?? windowWidth) - CENTER_SIDE_GUTTER * 2
+          }
           maxHeight="90%"
           bg={bg ?? '$bg'}
           borderRadius="$4"

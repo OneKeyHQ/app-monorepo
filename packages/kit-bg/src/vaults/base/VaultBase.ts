@@ -704,6 +704,10 @@ export abstract class VaultBase extends VaultBaseChainOnly {
   /**
    * Extension point for vault implementations to perform preparatory actions
    * before sending transactions, such as resource rental for Tron.
+   * Return an explicit outcome if an external effect occurred or a previous
+   * attempt may already have sent the transaction. Otherwise a successful
+   * result without preSendTx means no durable external effect was observed.
+   * A thrown error may have an unknown outcome.
    */
   async preActionsBeforeSending(
     params: IPreActionsBeforeSendingParams,
@@ -714,6 +718,7 @@ export abstract class VaultBase extends VaultBaseChainOnly {
           orderId?: string;
         };
         reviewQuoteExpiredBeforeSubmit?: boolean;
+        preActionsOutcome?: 'sideEffect' | 'unknown';
       }
     | undefined
   > {
@@ -1020,6 +1025,9 @@ export abstract class VaultBase extends VaultBaseChainOnly {
           : {}),
 
         nativeAmount: vaultSettings.isUtxo ? historyValue : undefined,
+        utxoNetAmount: vaultSettings.isUtxo
+          ? onChainHistoryTx.value
+          : undefined,
 
         extraInfo: await this.buildOnChainHistoryTxExtraInfo({
           onChainHistoryTx,

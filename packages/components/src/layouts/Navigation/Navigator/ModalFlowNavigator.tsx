@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useMemo } from 'react';
 
+import { createStackNavigator as createJsStackNavigator } from '@react-navigation/stack';
 import { useIntl } from 'react-intl';
 
 import type { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -22,6 +23,7 @@ import {
 import type { ICommonNavigatorConfig, IScreenOptionsInfo } from './types';
 import type { IModalNavigationOptions } from '../ScreenProps';
 import type { ParamListBase } from '@react-navigation/routers';
+import type { StackNavigationOptions } from '@react-navigation/stack';
 
 export interface IModalFlowNavigatorConfig<
   RouteName extends string,
@@ -45,6 +47,17 @@ export interface IModalFlowNavigatorConfig<
    * content visibly jump outward. Ignored on native.
    */
   disableEnterScaleAnimation?: boolean;
+  /**
+   * Web-only, wide windows: the modal and its backdrop show and hide at
+   * once, for a screen that draws its own way in and out. Ignored on native.
+   */
+  disableEnterExitAnimation?: boolean;
+  /**
+   * Web-only, wide windows: opened over another modal, this one opens as
+   * over a page, and the one under it stays in place. A separate backdrop dims the parent
+   * and everything behind it. A shared backdrop leaves the parent at full brightness.
+   */
+  stackBackdrop?: 'shared' | 'separate';
 }
 
 interface IModalFlowNavigatorProps<
@@ -86,6 +99,55 @@ const WebViewStack = hasStackNavigatorModal
   ? createStackNavigator()
   : createWebViewNavigator();
 
+const ModalJsStack = createJsStackNavigator();
+
+// The JS stack's own names for what the native stack's options say; the rest it takes as they are, or ignores.
+const JS_STACK_ANIMATIONS = new Set<string>([
+  'default',
+  'fade',
+  'fade_from_bottom',
+  'fade_from_right',
+  'none',
+  'reveal_from_bottom',
+  'scale_from_center',
+  'slide_from_bottom',
+  'slide_from_right',
+  'slide_from_left',
+]);
+
+export function toJsStackOptions(options: object): StackNavigationOptions {
+  const { contentStyle, presentation, animation, ...rest } = options as {
+    contentStyle?: StackNavigationOptions['cardStyle'];
+    presentation?: string;
+    animation?: string;
+  };
+  const jsOptions: StackNavigationOptions = { ...rest };
+  // A page's background is its card's.
+  if (contentStyle !== undefined) {
+    jsOptions.cardStyle = contentStyle;
+  }
+  // A page pushed inside the modal comes in as a card, not as another modal.
+  if (presentation !== undefined) {
+    jsOptions.presentation =
+      presentation === 'transparentModal' ? 'transparentModal' : 'card';
+  }
+  if (animation !== undefined) {
+    jsOptions.animation = JS_STACK_ANIMATIONS.has(animation)
+      ? (animation as StackNavigationOptions['animation'])
+      : 'default';
+  }
+  return jsOptions;
+}
+
+function toJsScreenOptions<RouteName extends string>(
+  options: IModalFlowScreenOptions<RouteName>,
+) {
+  return typeof options === 'function'
+    ? (optionsInfo: IScreenOptionsInfo<RouteName>) =>
+        toJsStackOptions(options(optionsInfo))
+    : toJsStackOptions(options);
+}
+
 /**
  * Renders a modal stack navigator with configurable screens and lifecycle hooks.
  *
@@ -100,8 +162,11 @@ function ModalFlowNavigator<RouteName extends string, P extends ParamListBase>({
   onMounted,
   onUnmounted,
   pageType: pageTypeFromProps,
+  isJsStack = false,
 }: IModalFlowNavigatorProps<RouteName, P> & {
   pageType?: EPageType;
+  // Pages in a sheet the app draws itself are laid out with it, in the JS stack (see RootModalNavigator).
+  isJsStack?: boolean;
 }) {
   const theme = useTheme();
   const bgColor = theme.bgApp.val;
@@ -144,56 +209,83 @@ function ModalFlowNavigator<RouteName extends string, P extends ParamListBase>({
     }),
     [bgColor, titleColor, contextValue.pageType],
   );
+  const makeJsScreenOptions = useCallback(
+    (optionsInfo: IScreenOptionsInfo<any>) =>
+      toJsStackOptions(makeScreenOptions(optionsInfo)),
+    [makeScreenOptions],
+  );
+  const screens = config.map(
+    ({
+      name,
+      component,
+      options,
+      translationId,
+      shouldPopOnClickBackdrop,
+      dismissOnOverlayPress,
+      modalContentMaxHeight,
+      modalContentMaxWidth,
+      disableEnterScaleAnimation,
+      disableEnterExitAnimation,
+      stackBackdrop,
+    }) => {
+      const staticOptions: IModalNavigationOptions = {
+        ...(typeof options === 'function' ? {} : options),
+        shouldPopOnClickBackdrop,
+        dismissOnOverlayPress,
+        modalContentMaxHeight,
+        modalContentMaxWidth,
+        disableEnterScaleAnimation,
+        disableEnterExitAnimation,
+        stackBackdrop,
+        title: translationId
+          ? intl.formatMessage({
+              id: translationId as ETranslations,
+            })
+          : '',
+      };
+      return {
+        key: `Modal-Flow-${name as string}`,
+        name,
+        component,
+        options: mergeModalFlowScreenOptions(staticOptions, options),
+      };
+    },
+  );
   return (
     <PageTypeContext.Provider value={contextValue}>
-      <ModalStackComponent.Navigator
-        screenOptions={makeScreenOptions}
-        screenLayout={
-          shouldApplyHorizontalSafeArea
-            ? renderModalHorizontalSafeAreaScreen
-            : undefined
-        }
-      >
-        {config.map(
-          ({
-            name,
-            component,
-            options,
-            translationId,
-            shouldPopOnClickBackdrop,
-            dismissOnOverlayPress,
-            modalContentMaxHeight,
-            modalContentMaxWidth,
-            disableEnterScaleAnimation,
-          }) => {
-            const staticOptions: IModalNavigationOptions = {
-              ...(typeof options === 'function' ? {} : options),
-              shouldPopOnClickBackdrop,
-              dismissOnOverlayPress,
-              modalContentMaxHeight,
-              modalContentMaxWidth,
-              disableEnterScaleAnimation,
-              title: translationId
-                ? intl.formatMessage({
-                    id: translationId as ETranslations,
-                  })
-                : '',
-            };
-            const screenOptions = mergeModalFlowScreenOptions(
-              staticOptions,
-              options,
-            );
-            return (
-              <ModalStack.Screen
-                key={`Modal-Flow-${name as string}`}
-                name={name}
-                component={component}
-                options={screenOptions}
-              />
-            );
-          },
-        )}
-      </ModalStackComponent.Navigator>
+      {isJsStack ? (
+        <ModalJsStack.Navigator
+          screenOptions={makeJsScreenOptions}
+          detachInactiveScreens={false}
+        >
+          {screens.map(({ key, name, component, options }) => (
+            <ModalJsStack.Screen
+              key={key}
+              name={name}
+              component={component}
+              options={toJsScreenOptions(options)}
+            />
+          ))}
+        </ModalJsStack.Navigator>
+      ) : (
+        <ModalStackComponent.Navigator
+          screenOptions={makeScreenOptions}
+          screenLayout={
+            shouldApplyHorizontalSafeArea
+              ? renderModalHorizontalSafeAreaScreen
+              : undefined
+          }
+        >
+          {screens.map(({ key, name, component, options }) => (
+            <ModalStack.Screen
+              key={key}
+              name={name}
+              component={component}
+              options={options}
+            />
+          ))}
+        </ModalStackComponent.Navigator>
+      )}
     </PageTypeContext.Provider>
   );
 }

@@ -13,6 +13,7 @@ import {
   YStack,
   useMedia,
 } from '@onekeyhq/components';
+import type { IPrivacyRegionCheck } from '@onekeyhq/kit/src/hooks/usePrivacyRegionCheck';
 import type { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
@@ -43,6 +44,7 @@ import SwapQuoteResult from './SwapQuoteResult';
 import { SwapQuoteStockMarketStatusAlert } from './SwapQuoteStockMarketStatusAlert';
 import SwapTipsContainer from './SwapTipsContainer';
 
+import type { IXmrSwapPaymentStatus } from '../../hooks/useSwapXmrPaymentCheck';
 import type { ScrollViewInstance } from 'react-native';
 import type { KeyboardAwareScrollViewRef } from 'react-native-keyboard-controller';
 
@@ -54,12 +56,15 @@ interface ISwapOldSwapBridgeLimitContainerProps {
   onSelectPercentageStage: (stage: number) => void;
   onBalanceMaxPress: () => void;
   onPreSwap: () => void;
+  privacyRegion: IPrivacyRegionCheck;
+  xmrPaymentStatus?: IXmrSwapPaymentStatus;
   onToAnotherAddressModal: () => void;
   onOpenProviderList: () => void;
   refreshAction: () => void;
   quoteResult?: IFetchQuoteResult;
   quoteLoading: boolean;
   quoteEventFetching: boolean;
+  hasXmrQuoteAddresses: boolean;
   swapTypeSwitch: ESwapTabSwitchType;
   routeSwapType?: ESwapTabSwitchType;
   alerts: {
@@ -92,12 +97,15 @@ const SwapOldSwapBridgeLimitContainer = ({
   onSelectPercentageStage,
   onBalanceMaxPress,
   onPreSwap,
+  privacyRegion,
+  xmrPaymentStatus,
   onToAnotherAddressModal,
   onOpenProviderList,
   refreshAction,
   quoteResult,
   quoteLoading,
   quoteEventFetching,
+  hasXmrQuoteAddresses,
   swapTypeSwitch,
   routeSwapType,
   alerts,
@@ -191,10 +199,13 @@ const SwapOldSwapBridgeLimitContainer = ({
       ) : null}
       <SwapActionsState
         onPreSwap={onPreSwap}
+        privacyRegion={privacyRegion}
+        xmrPaymentStatus={xmrPaymentStatus}
         onOpenRecipientAddress={onToAnotherAddressModal}
         onSelectPercentageStage={onSelectPercentageStage}
       />
       <SwapQuoteResult
+        hasXmrQuoteAddresses={hasXmrQuoteAddresses}
         refreshAction={refreshAction}
         onOpenProviderList={
           showDesktopProviderPanel ? undefined : onOpenProviderList
@@ -262,10 +273,13 @@ const SwapOldSwapBridgeLimitContainer = ({
         />
         <SwapActionsState
           onPreSwap={onPreSwap}
+          privacyRegion={privacyRegion}
+          xmrPaymentStatus={xmrPaymentStatus}
           onOpenRecipientAddress={onToAnotherAddressModal}
           onSelectPercentageStage={onSelectPercentageStage}
         />
         <SwapQuoteResult
+          hasXmrQuoteAddresses={hasXmrQuoteAddresses}
           refreshAction={refreshAction}
           onOpenProviderList={undefined}
           quoteResult={quoteResult}
@@ -315,7 +329,10 @@ const SwapOldSwapBridgeLimitContainer = ({
             {thirdPartyNotice}
           </YStack>
           <YStack p="$5" flexBasis="50%">
-            <SwapProviderListPanel refreshAction={refreshAction} />
+            <SwapProviderListPanel
+              refreshAction={refreshAction}
+              hasXmrQuoteAddresses={hasXmrQuoteAddresses}
+            />
           </YStack>
         </XStack>
       </ScrollView>
@@ -375,10 +392,13 @@ const SwapOldSwapBridgeLimitContainer = ({
             {!isWrapped ? <LimitInfoContainer /> : null}
             <SwapActionsState
               onPreSwap={onPreSwap}
+              privacyRegion={privacyRegion}
+              xmrPaymentStatus={xmrPaymentStatus}
               onOpenRecipientAddress={onToAnotherAddressModal}
               onSelectPercentageStage={onSelectPercentageStage}
             />
             <SwapQuoteResult
+              hasXmrQuoteAddresses={hasXmrQuoteAddresses}
               refreshAction={refreshAction}
               onOpenProviderList={undefined}
               quoteResult={quoteResult}

@@ -21,6 +21,7 @@ jest.mock('@onekeyhq/kit/src/views/Swap/hooks/useSwapTxHistory', () => ({
 }));
 const mockResultLog = jest.fn();
 const mockItemLog = jest.fn();
+const mockStartLog = jest.fn();
 
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
@@ -29,7 +30,9 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
         dustSweepResult: (params: unknown) => {
           mockResultLog(params);
         },
-        dustSweepStart: jest.fn(),
+        dustSweepStart: (params: unknown) => {
+          mockStartLog(params);
+        },
         dustSweepPageVisited: jest.fn(),
         dustSweepItemResult: (params: unknown) => {
           mockItemLog(params);
@@ -489,6 +492,26 @@ it('submits every token, keeps execution quote failures and rejects duplicate st
     providerErrorMessage: 'Execution provider error',
   });
   expect(result.current.state.items[1].status).toBe('success');
+  expect(mockStartLog).toHaveBeenCalledWith({
+    network: 'evm--1',
+    tokenCount: 3,
+    slippage: 5,
+  });
+  expect(mockItemLog.mock.calls).toEqual([
+    [{ network: 'evm--1', status: 'skipped', reason: 'noQuote' }],
+    [{ network: 'evm--1', status: 'success', reason: '' }],
+    [{ network: 'evm--1', status: 'success', reason: '' }],
+  ]);
+  expect(mockResultLog).toHaveBeenCalledWith({
+    network: 'evm--1',
+    totalCount: 3,
+    successCount: 2,
+    skippedCount: 1,
+    failedCount: 0,
+    receiptAvailable: true,
+    durationSec: expect.any(Number),
+    endReason: 'completed',
+  });
 });
 
 it('consumes normalized domain errors without losing the reason or exposing diagnostics', async () => {
@@ -675,9 +698,11 @@ it('waits for a broadcast swap to settle before Stop resets the session', async 
     items: [{ status: 'success', txId: 'tx-a' }, { status: 'waiting' }],
   });
   expect(execute).toHaveBeenCalledTimes(1);
-  expect(mockItemLog).toHaveBeenCalledWith(
-    expect.objectContaining({ tokenSymbol: 'a', status: 'success' }),
-  );
+  expect(mockItemLog).toHaveBeenCalledWith({
+    network: 'evm--1',
+    status: 'success',
+    reason: '',
+  });
   expect(result.current.state).toEqual({ phase: 'selecting', items: [] });
 });
 

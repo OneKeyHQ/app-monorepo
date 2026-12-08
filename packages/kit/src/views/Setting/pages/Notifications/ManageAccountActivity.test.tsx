@@ -58,7 +58,7 @@ jest.mock('@onekeyhq/components', () => {
   );
   return {
     Accordion,
-    Alert: () => null,
+    Notice: () => null,
     Dialog: { confirm: (...args: unknown[]) => mockConfirm(...args) },
     Icon: () => null,
     Page,

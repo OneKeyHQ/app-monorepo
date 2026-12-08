@@ -39,6 +39,10 @@ export interface IDesktopApiPlatformInfo {
   // reads `undefined` here and must treat it as false (hide the share entry
   // instead of showing a button that degrades into a duplicate of "save").
   supportsShareImageFile: boolean;
+  // True when the running BINARY keeps the Perps floating chart window above
+  // other windows (see FloatingChart/desktopWindow.ts). False on native
+  // Wayland, which has no such windows; undefined on older binaries.
+  supportsFloatingChart: boolean;
 }
 
 export interface IDesktopApiGlobal extends IDesktopApiPlatformInfo {

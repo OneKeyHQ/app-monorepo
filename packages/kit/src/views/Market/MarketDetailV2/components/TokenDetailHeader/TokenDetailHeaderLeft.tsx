@@ -13,6 +13,7 @@ import {
 } from '@onekeyhq/components';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { useNetworkLogoUri } from '@onekeyhq/kit/src/hooks/useNetworkLogoUri';
+import { getCopyableMarketTokenAddress } from '@onekeyhq/kit/src/views/Market/utils/marketContractAddress';
 import { EWatchlistFrom } from '@onekeyhq/shared/src/logger/scopes/dex';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import type { IMarketTokenDetail } from '@onekeyhq/shared/types/marketV2';
@@ -75,6 +76,8 @@ export function TokenDetailHeaderLeft({
     handleOpenXSearch,
   } = useTokenDetailHeaderLeftActions({
     tokenDetail,
+    isNative,
+    networkId,
   });
 
   const {
@@ -111,9 +114,14 @@ export function TokenDetailHeaderLeft({
   // flexible middle, and the favorite/share buttons on the right edge.
   const isTrendingDesktop = desktopRedesign && !md && !isTopCoins;
 
-  const shortenedAddress = address
+  const copyableAddress = getCopyableMarketTokenAddress({
+    address,
+    isNative: isNative || tokenDetail?.isNative,
+    networkId: networkId || tokenDetail?.networkId,
+  });
+  const shortenedAddress = copyableAddress
     ? accountUtils.shortenAddress({
-        address,
+        address: copyableAddress,
         leadingLength: 6,
         trailingLength: 4,
       })
@@ -209,6 +217,7 @@ export function TokenDetailHeaderLeft({
           size="xl"
           tokenImageUri={logoUrl}
           tokenImageUris={stableLogoUrls}
+          symbol={symbol}
           networkImageUri={effectiveNetworkLogoUri}
           fallbackIcon="CryptoCoinOutline"
         />
@@ -261,7 +270,7 @@ export function TokenDetailHeaderLeft({
           ) : null}
           <StockMarketStatusBadge stock={stock} />
 
-          {address ? (
+          {shortenedAddress ? (
             <XStack ai="center" gap="$0.5">
               <SizableText
                 size="$bodySm"
@@ -323,6 +332,7 @@ export function TokenDetailHeaderLeft({
             size="md"
             tokenImageUri={logoUrl}
             tokenImageUris={logoUrls}
+            symbol={symbol}
             networkImageUri={effectiveNetworkLogoUri}
             fallbackIcon="CryptoCoinOutline"
           />
@@ -383,7 +393,7 @@ export function TokenDetailHeaderLeft({
           </XStack>
 
           <XStack gap="$2" ai="center">
-            {desktopDetailVariant !== 'topCoins' && address ? (
+            {desktopDetailVariant !== 'topCoins' && shortenedAddress ? (
               <XStack borderRadius="$1" ai="center" gap="$1">
                 <SizableText
                   size="$bodySm"

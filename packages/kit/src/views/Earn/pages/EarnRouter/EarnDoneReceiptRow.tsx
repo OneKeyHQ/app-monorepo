@@ -1,0 +1,68 @@
+import { useReducedMotion } from 'react-native-reanimated';
+
+import { Image, SizableText, XStack } from '@onekeyhq/components';
+import { ANIMATE_ONLY_OPACITY } from '@onekeyhq/components/src/utils/animationConstants';
+
+export function EarnDoneReceiptRow({
+  target,
+  targetLogoURI,
+  amount,
+  accessibilityLabel,
+}: {
+  target?: string;
+  targetLogoURI?: string;
+  amount: string;
+  accessibilityLabel: string;
+}) {
+  const reduceMotion = useReducedMotion();
+  return (
+    <XStack
+      testID="earn-done-receipt-row"
+      role="group"
+      aria-label={accessibilityLabel}
+      px="$3.5"
+      ai="center"
+      jc="space-between"
+      gap="$3"
+      minHeight={24}
+      {...(reduceMotion
+        ? null
+        : {
+            transition: 'fast',
+            animateOnly: ANIMATE_ONLY_OPACITY,
+            enterStyle: { opacity: 0 },
+          })}
+    >
+      <XStack ai="center" gap="$2" flexShrink={1} minWidth={0}>
+        {targetLogoURI ? (
+          <Image
+            w={20}
+            h={20}
+            borderRadius="$1"
+            source={{ uri: targetLogoURI }}
+          />
+        ) : null}
+        {target ? (
+          <SizableText
+            size="$bodyMd"
+            color="$textSubdued"
+            flexShrink={1}
+            minWidth={0}
+            wordWrap="break-word"
+          >
+            {target}
+          </SizableText>
+        ) : null}
+      </XStack>
+      <SizableText
+        size="$bodyLgMedium"
+        textAlign="right"
+        flexShrink={1}
+        minWidth={0}
+        wordWrap="break-word"
+      >
+        {amount}
+      </SizableText>
+    </XStack>
+  );
+}

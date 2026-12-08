@@ -155,6 +155,7 @@ function SelectItem({
   value,
   label,
   labelComponent,
+  paddingHorizontal,
   leading,
   selectedValue,
   description,
@@ -173,7 +174,7 @@ function SelectItem({
     () => (
       <XStack
         key={String(value)}
-        px="$2"
+        px={paddingHorizontal ?? '$2'}
         py="$1.5"
         borderRadius="$2"
         $md={selectItemMdStyle}
@@ -185,7 +186,7 @@ function SelectItem({
         testID={testID}
         accessibilityLabel={labelComponent ? label : undefined}
         alignItems="center"
-        cursor={disabled ? 'not-allowed' : undefined}
+        cursor={!platformEnv.isNative && disabled ? 'not-allowed' : undefined}
       >
         {leading ? (
           <Stack alignContent="center" justifyContent="center" pr="$3">
@@ -224,6 +225,7 @@ function SelectItem({
       handleSelect,
       label,
       labelComponent,
+      paddingHorizontal,
       leading,
       md,
       selectedValue,

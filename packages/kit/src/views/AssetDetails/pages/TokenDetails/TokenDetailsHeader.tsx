@@ -6,10 +6,10 @@ import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   DebugRenderTracker,
   Divider,
   Icon,
+  Notice,
   SizableText,
   Stack,
   XStack,
@@ -790,9 +790,8 @@ function TokenDetailsHeaderContent({
           // visibly shifts it. Standalone pages keep the tighter offset
           // under the navigation header.
           <Stack pt={isTabView ? '$5' : '$2'} px="$5">
-            <Alert
+            <Notice
               type="warning"
-              icon="ErrorOutline"
               title={intl.formatMessage({
                 id: ETranslations.watch_only_alert_do_not_send,
               })}

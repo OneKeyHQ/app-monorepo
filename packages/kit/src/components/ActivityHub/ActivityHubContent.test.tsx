@@ -238,7 +238,7 @@ jest.mock('@onekeyhq/components', () => {
       mockVisibilityListeners.add(listener);
       return () => mockVisibilityListeners.delete(listener);
     },
-    Alert: ({
+    Notice: ({
       title,
       renderTitle,
       ...props
@@ -399,8 +399,8 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IPerpsRecallProgress } from '@onekeyhq/shared/src/referralCode/recall';
 
 import {
-  PerpsActivityCenterContent,
   PerpsActivityCenterAction,
+  PerpsActivityCenterContent,
 } from '../../views/Perp/components/PerpsActivityCenterAction';
 import { PerpsRecallBanner } from '../../views/Perp/components/PerpsRecallBanner';
 import {

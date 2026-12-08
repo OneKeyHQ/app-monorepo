@@ -132,10 +132,10 @@ describe('market native list rows', () => {
       }),
     );
     expect(rows.map((row) => row.key)).toEqual([
-      'asset:bitcoin',
-      'asset:ethereum',
-      'stock:AAPL',
-      'stock:MSFT',
+      's:asset:bitcoin',
+      's:asset:ethereum',
+      's:stock:AAPL',
+      's:stock:MSFT',
     ]);
   });
 
@@ -269,7 +269,7 @@ describe('market native list rows', () => {
       watchlist: true,
     });
 
-    expect(row.key).toBe('evm--1:0x1234:0');
+    expect(row.key).toBe('s:evm--1:0x1234:0');
     expect(row.leading.kind).toBe('token');
     expect(row.priceSegments?.some((part) => part.style === 'subscript')).toBe(
       true,
@@ -904,6 +904,39 @@ describe('market native list rows', () => {
         type: 'market',
         key: row.key,
         changes: { change: { text: '1.2342', tone: 'positive' }, webTable },
+      },
+    ]);
+  });
+
+  it('patches a Perps volume tick on the existing snapshot', () => {
+    const snapshot = (volume24h: string) =>
+      buildMarketNativeSnapshot({
+        rows: [
+          buildPerpsMarketRow({
+            presentation,
+            responsive: true,
+            item: {
+              name: 'BTC',
+              displayName: 'BTC',
+              tokenImageUrl: '',
+              maxLeverage: 40,
+              volume24h,
+            },
+          }),
+        ],
+        generation: 1,
+        presentation,
+        loading: false,
+        noDataMessage: 'No data',
+        retryMessage: 'Retry',
+        contentPaddingBottom: 20,
+      });
+    const next = snapshot('2300000');
+    expect(buildMarketNativeRowPatches(snapshot('1200000'), next)).toEqual([
+      {
+        type: 'market',
+        key: 'BTC',
+        changes: { subtitle: expect.any(String), metrics: expect.any(Array) },
       },
     ]);
   });

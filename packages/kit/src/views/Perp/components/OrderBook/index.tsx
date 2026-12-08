@@ -5,6 +5,7 @@ import { colorTokens } from '@tamagui/themes';
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 import {
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -53,6 +54,7 @@ import { useTradingPrice } from '../../hooks/useTradingPrice';
 import {
   ORDER_BOOK_SIDE_RATIO_GAP,
   ORDER_BOOK_SIDE_RATIO_RESERVED_HEIGHT,
+  ORDER_BOOK_SUMMARY_HEIGHT,
   getVerticalOrderBookLayout,
 } from '../../layouts/perpLayoutUtils';
 import {
@@ -209,13 +211,13 @@ function areSideRatioPropsEqual(
     animated?: boolean;
     bidDepth: BigNumber;
     askDepth: BigNumber;
-    size?: 'default' | 'compact' | 'mobile';
+    size?: 'default' | 'compact' | 'mobile' | 'summary';
   },
   next: {
     animated?: boolean;
     bidDepth: BigNumber;
     askDepth: BigNumber;
-    size?: 'default' | 'compact' | 'mobile';
+    size?: 'default' | 'compact' | 'mobile' | 'summary';
   },
 ): boolean {
   return (
@@ -531,6 +533,15 @@ const styles = StyleSheet.create({
   },
   sideRatioTrackMobile: {
     gap: 2,
+  },
+  sideRatioContainerSummary: {
+    height: ORDER_BOOK_SUMMARY_HEIGHT,
+    gap: 8,
+    marginTop: 0,
+    paddingHorizontal: 0,
+  },
+  sideRatioSegmentSummary: {
+    height: 6,
   },
   sideRatioSegment: {
     height: 4,
@@ -907,7 +918,7 @@ const useBlockColorsMobile = () => {
   }, [themeName]);
 };
 
-const OrderBookSideRatio = memo(
+export const OrderBookSideRatio = memo(
   ({
     animated = true,
     bidDepth,
@@ -917,8 +928,9 @@ const OrderBookSideRatio = memo(
     animated?: boolean;
     bidDepth: BigNumber;
     askDepth: BigNumber;
-    size?: 'default' | 'compact' | 'mobile';
+    size?: 'default' | 'compact' | 'mobile' | 'summary';
   }) => {
+    const intl = useIntl();
     const textColor = useTextColor();
     const sideRatioColors = useSideRatioColors();
     const totalDepth = useMemo(
@@ -942,6 +954,7 @@ const OrderBookSideRatio = memo(
     }, [bidDepth, totalDepth]);
     const isCompact = size === 'compact' || size === 'mobile';
     const isMobile = size === 'mobile';
+    const isSummary = size === 'summary';
 
     return (
       <View
@@ -949,19 +962,31 @@ const OrderBookSideRatio = memo(
           styles.sideRatioContainer,
           isCompact ? styles.sideRatioContainerCompact : null,
           isMobile ? styles.sideRatioContainerMobile : null,
+          isSummary ? styles.sideRatioContainerSummary : null,
         ]}
       >
-        <PerpBookText
-          numberOfLines={1}
-          style={[
-            styles.sideRatioLabel,
-            isCompact ? styles.sideRatioLabelCompact : null,
-            isMobile ? styles.sideRatioLabelMobile : null,
-            { color: textColor.green },
-          ]}
-        >
-          B {formatSideRatioPercentage(bidPercentage)}
-        </PerpBookText>
+        {isSummary ? (
+          <SizableText
+            size="$headingSm"
+            numberOfLines={1}
+            style={{ color: textColor.green }}
+          >
+            {intl.formatMessage({ id: ETranslations.perp_position_b })}{' '}
+            {formatSideRatioPercentage(bidPercentage)}
+          </SizableText>
+        ) : (
+          <PerpBookText
+            numberOfLines={1}
+            style={[
+              styles.sideRatioLabel,
+              isCompact ? styles.sideRatioLabelCompact : null,
+              isMobile ? styles.sideRatioLabelMobile : null,
+              { color: textColor.green },
+            ]}
+          >
+            B {formatSideRatioPercentage(bidPercentage)}
+          </PerpBookText>
+        )}
 
         <View
           style={[
@@ -976,26 +1001,41 @@ const OrderBookSideRatio = memo(
             askPercentage={askPercentage}
             longColor={sideRatioColors.long}
             shortColor={sideRatioColors.short}
-            segmentStyle={styles.sideRatioSegment}
+            segmentStyle={
+              isSummary
+                ? styles.sideRatioSegmentSummary
+                : styles.sideRatioSegment
+            }
             startSegmentStyle={styles.sideRatioSegmentStart}
             endSegmentStyle={styles.sideRatioSegmentEnd}
           />
         </View>
 
-        <PerpBookText
-          numberOfLines={1}
-          style={[
-            styles.sideRatioLabel,
-            isCompact ? styles.sideRatioLabelCompact : null,
-            isMobile ? styles.sideRatioLabelMobile : null,
-            {
-              color: textColor.red,
-              textAlign: 'right',
-            },
-          ]}
-        >
-          {formatSideRatioPercentage(askPercentage)} S
-        </PerpBookText>
+        {isSummary ? (
+          <SizableText
+            size="$headingSm"
+            numberOfLines={1}
+            style={{ color: textColor.red }}
+          >
+            {formatSideRatioPercentage(askPercentage)}{' '}
+            {intl.formatMessage({ id: ETranslations.perp_position_s })}
+          </SizableText>
+        ) : (
+          <PerpBookText
+            numberOfLines={1}
+            style={[
+              styles.sideRatioLabel,
+              isCompact ? styles.sideRatioLabelCompact : null,
+              isMobile ? styles.sideRatioLabelMobile : null,
+              {
+                color: textColor.red,
+                textAlign: 'right',
+              },
+            ]}
+          >
+            {formatSideRatioPercentage(askPercentage)} S
+          </PerpBookText>
+        )}
       </View>
     );
   },
@@ -2703,6 +2743,8 @@ export function OrderBookMobile({
   });
   const visibleLevelsPerSide =
     displayMode === 'both' ? maxLevelsPerSide : maxLevelsPerSide * 2;
+  const ladderHeight =
+    maxLevelsPerSide * 2 * MOBILE_ROW_HEIGHT + MOBILE_SPREAD_ROW_HEIGHT;
   const aggregatedBook = useAggregatedBook(
     variant,
     bids,
@@ -2903,9 +2945,9 @@ export function OrderBookMobile({
         style={[
           styles.relativeContainer,
           {
-            height:
-              maxLevelsPerSide * 2 * MOBILE_ROW_HEIGHT +
-              MOBILE_SPREAD_ROW_HEIGHT,
+            height: ladderHeight,
+            // Web flex layout can shrink the body while its rows stay fixed.
+            minHeight: Platform.select({ web: ladderHeight }),
           },
         ]}
       >
