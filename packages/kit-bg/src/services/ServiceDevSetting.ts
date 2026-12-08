@@ -225,21 +225,6 @@ class ServiceDevSetting extends ServiceBase {
           if (this.environmentRestartTimer !== restartTimer) return;
           this.environmentRestartTimer = undefined;
           try {
-            if (platformEnv.isDesktop) {
-              try {
-                const current = await devSettingsPersistAtom.get();
-                await globalThis.desktopApiProxy?.appUpdate?.useTestUpdateFeedUrl?.(
-                  Boolean(
-                    current.enabled && current.settings?.enableTestEndpoint,
-                  ),
-                );
-              } catch (error) {
-                console.error(
-                  'Failed to sync the desktop update feed before node restart',
-                  error,
-                );
-              }
-            }
             await this.backgroundApi.serviceApp.restartApp();
             this.environmentRestartRequired = false;
           } catch (error) {

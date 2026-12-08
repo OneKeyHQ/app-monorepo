@@ -31,6 +31,8 @@ import {
   openTravelModeSettingsWithAdmission,
   shouldRedirectOnboardingToTravelMode,
 } from '../../utils/onboardingEntryGate';
+import { AndroidConfirmSheet } from '../../views/SignatureConfirm/components/ConfirmSheet/AndroidConfirmSheet';
+import { ConfirmSheetHeightProvider } from '../../views/SignatureConfirm/components/ConfirmSheet/ConfirmSheetHeight';
 
 import {
   fullScreenPushRouterConfig,
@@ -38,12 +40,19 @@ import {
   onboardingRouterV2Config,
 } from './router';
 
-export function ModalNavigator({ pageType }: { pageType?: EPageType }) {
+export function ModalNavigator({
+  pageType,
+  isJsStack,
+}: {
+  pageType?: EPageType;
+  isJsStack?: boolean;
+}) {
   const { params } = useRoute();
   const navigator = (
     <RootModalNavigator<EModalRoutes>
       config={modalRouter}
       pageType={pageType}
+      isJsStack={isJsStack}
     />
   );
   if (
@@ -67,6 +76,24 @@ export function ModalNavigator({ pageType }: { pageType?: EPageType }) {
 
 export function IOSFullScreenNavigator() {
   return <ModalNavigator pageType={EPageType.fullScreen} />;
+}
+
+// A confirmation's own sheet: iPhone floats it natively, Android draws one attached to the bottom; the page inside sets
+// how tall it is. Android's pages there use the JS stack, laid out together with the sheet as it changes height.
+export function ConfirmSheetNavigator() {
+  const sheet = (
+    <ConfirmSheetHeightProvider>
+      <ModalNavigator
+        pageType={EPageType.modal}
+        isJsStack={platformEnv.isNativeAndroid}
+      />
+    </ConfirmSheetHeightProvider>
+  );
+  return platformEnv.isNativeAndroid ? (
+    <AndroidConfirmSheet>{sheet}</AndroidConfirmSheet>
+  ) : (
+    sheet
+  );
 }
 
 export function FullScreenPushNavigator() {

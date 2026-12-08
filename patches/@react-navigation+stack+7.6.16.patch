@@ -1,0 +1,63 @@
+diff --git a/node_modules/@react-navigation/stack/lib/module/views/Stack/Card.js b/node_modules/@react-navigation/stack/lib/module/views/Stack/Card.js
+index b680e64..1621a90 100644
+--- a/node_modules/@react-navigation/stack/lib/module/views/Stack/Card.js
++++ b/node_modules/@react-navigation/stack/lib/module/views/Stack/Card.js
+@@ -86,16 +86,18 @@ function Card({
+     height: new Animated.Value(layout.height)
+   }));
+   const [isSwiping] = React.useState(() => new Animated.Value(FALSE));
++  // OneKey patch: React Native 0.86 removed InteractionManager (reading it throws). Nothing in the app waits on
++  // runAfterInteractions, so a transition no longer holds an interaction handle.
+   const onStartInteraction = useLatestCallback(() => {
+-    if (interactionHandleRef.current === undefined) {
+-      interactionHandleRef.current = InteractionManager.createInteractionHandle();
+-    }
++    // if (interactionHandleRef.current === undefined) {
++    //   interactionHandleRef.current = InteractionManager.createInteractionHandle();
++    // }
+   });
+   const onEndInteraction = useLatestCallback(() => {
+-    if (interactionHandleRef.current !== undefined) {
+-      InteractionManager.clearInteractionHandle(interactionHandleRef.current);
+-      interactionHandleRef.current = undefined;
+-    }
++    // if (interactionHandleRef.current !== undefined) {
++    //   InteractionManager.clearInteractionHandle(interactionHandleRef.current);
++    //   interactionHandleRef.current = undefined;
++    // }
+   });
+   const animate = useLatestCallback(({
+     closing: isClosingParam,
+diff --git a/node_modules/@react-navigation/stack/src/views/Stack/Card.tsx b/node_modules/@react-navigation/stack/src/views/Stack/Card.tsx
+index 5b600c7..760af51 100755
+--- a/node_modules/@react-navigation/stack/src/views/Stack/Card.tsx
++++ b/node_modules/@react-navigation/stack/src/views/Stack/Card.tsx
+@@ -181,18 +181,20 @@ function Card({
+ 
+   const [isSwiping] = React.useState(() => new Animated.Value(FALSE));
+ 
++  // OneKey patch: React Native 0.86 removed InteractionManager (reading it throws). Nothing in the app waits on
++  // runAfterInteractions, so a transition no longer holds an interaction handle.
+   const onStartInteraction = useLatestCallback(() => {
+-    if (interactionHandleRef.current === undefined) {
+-      interactionHandleRef.current =
+-        InteractionManager.createInteractionHandle();
+-    }
++    // if (interactionHandleRef.current === undefined) {
++    //   interactionHandleRef.current =
++    //     InteractionManager.createInteractionHandle();
++    // }
+   });
+ 
+   const onEndInteraction = useLatestCallback(() => {
+-    if (interactionHandleRef.current !== undefined) {
+-      InteractionManager.clearInteractionHandle(interactionHandleRef.current);
+-      interactionHandleRef.current = undefined;
+-    }
++    // if (interactionHandleRef.current !== undefined) {
++    //   InteractionManager.clearInteractionHandle(interactionHandleRef.current);
++    //   interactionHandleRef.current = undefined;
++    // }
+   });
+ 
+   const animate = useLatestCallback(
