@@ -2203,6 +2203,33 @@ export default class ServiceHyperliquid extends ServiceBase {
     return infoClient.activeAssetData({ coin: apiCoin, user });
   }
 
+  private orderLeverageRequestTimes: number[] = [];
+
+  private _getOrderDisplayLeverage = cacheUtils.memoizee(
+    async (user: IHex, coin: string): Promise<number | null> => {
+      const now = Date.now();
+      this.orderLeverageRequestTimes = this.orderLeverageRequestTimes.filter(
+        (time) => now - time < timerUtils.getTimeDurationMs({ minute: 1 }),
+      );
+      // Each activeAssetData read costs 20 weight. Cap optional badge reads
+      // at 120 weight per rolling minute across accounts in this service.
+      if (this.orderLeverageRequestTimes.length >= 6) return null;
+      this.orderLeverageRequestTimes.push(now);
+      const data = await this.getActiveAssetDataByCoin({ user, coin });
+      return data.leverage.value;
+    },
+    {
+      promise: true,
+      maxAge: timerUtils.getTimeDurationMs({ minute: 1 }),
+      max: 256,
+    },
+  );
+
+  @backgroundMethod()
+  async getOrderDisplayLeverage({ user, coin }: { user: IHex; coin: string }) {
+    return this._getOrderDisplayLeverage(user.toLowerCase() as IHex, coin);
+  }
+
   @backgroundMethod()
   async getPerpContractInfo({
     coin,

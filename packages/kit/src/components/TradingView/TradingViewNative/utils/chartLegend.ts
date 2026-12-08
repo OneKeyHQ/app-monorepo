@@ -12,6 +12,7 @@ import {
   TRADING_VIEW_NATIVE_LEGEND_LABEL_VALUE_GAP,
 } from '../chartConstants';
 
+import { formatTradingViewNativePercent } from './chartCompare';
 import { formatTradingViewNativePriceTick } from './chartLayout';
 import { getTradingViewNativePrimarySeriesModel } from './chartType';
 
@@ -19,6 +20,7 @@ import type { ITradingViewNativeChartSceneCommand } from './chartScene';
 import type {
   ITradingViewNativeCandleLabels,
   ITradingViewNativeChartType,
+  ITradingViewNativeDataPanelLabels,
 } from '../types';
 
 export interface ITradingViewNativeLegendItem {
@@ -360,6 +362,124 @@ export function getTradingViewNativeChartLegend(
       value: formatTradingViewNativeVolume(point.v),
     },
   };
+}
+
+export interface ITradingViewNativeDataPanelRow {
+  key: keyof ITradingViewNativeDataPanelLabels;
+  label: string;
+  value: string;
+  valueColorRole?: 'trend';
+}
+
+/**
+ * Rows of the panel of the candle under the crosshair. The change and the
+ * amplitude are measured against the legend's reference: the prior bar's
+ * close, or this bar's open when there is no prior bar.
+ */
+export function getTradingViewNativeDataPanelRows({
+  chartType = 'candlestick',
+  labels,
+  point,
+  previousClose,
+  priceDecimalPlaces,
+  showChange = true,
+  showVolume,
+  time,
+  zeroVolumeIsMissing = false,
+}: {
+  chartType?: ITradingViewNativeChartType;
+  labels: ITradingViewNativeDataPanelLabels;
+  point: IMarketTokenKLineDataPoint;
+  previousClose?: number;
+  priceDecimalPlaces?: number;
+  /** Off where the chart settings hide the price change. */
+  showChange?: boolean;
+  showVolume: boolean;
+  time: string;
+  /** A stock feed sends zero for a bar it has no volume for. */
+  zeroVolumeIsMissing?: boolean;
+}): ITradingViewNativeDataPanelRow[] {
+  'worklet';
+
+  const reference = previousClose ?? point.o;
+  const hasReference = Number.isFinite(reference) && reference !== 0;
+  const change = point.c - reference;
+  let changeText = '--';
+  if (hasReference && Number.isFinite(change)) {
+    // The change reads at the precision of the prices it is the difference of.
+    const magnitude = formatPrice(Math.abs(change), priceDecimalPlaces);
+    const sign = change > 0 ? '+' : '-';
+    changeText = Number(magnitude) === 0 ? magnitude : `${sign}${magnitude}`;
+  }
+  const changeRows: ITradingViewNativeDataPanelRow[] = showChange
+    ? [
+        {
+          key: 'change',
+          label: labels.change,
+          value: changeText,
+          valueColorRole: 'trend',
+        },
+        {
+          key: 'changePercent',
+          label: labels.changePercent,
+          value: formatTradingViewNativePercent(
+            hasReference ? (change / reference) * 100 : Number.NaN,
+            { signed: true },
+          ),
+          valueColorRole: 'trend',
+        },
+      ]
+    : [];
+  const volumeRows: ITradingViewNativeDataPanelRow[] = showVolume
+    ? [
+        {
+          key: 'volume',
+          label: labels.volume,
+          // The rule of hasTradingViewNativeReportedVolume, which is no
+          // worklet.
+          value:
+            zeroVolumeIsMissing && !(point.v > 0)
+              ? '--'
+              : formatTradingViewNativeVolume(point.v),
+        },
+      ]
+    : [];
+  const priceRow = (
+    key: 'close' | 'high' | 'low' | 'open' | 'price',
+    price: number,
+  ): ITradingViewNativeDataPanelRow => ({
+    key,
+    label: labels[key],
+    value: formatPrice(price, priceDecimalPlaces),
+  });
+  const timeRow: ITradingViewNativeDataPanelRow = {
+    key: 'time',
+    label: labels.time,
+    value: time,
+  };
+  if (
+    getTradingViewNativePrimarySeriesModel(chartType).priceSource === 'close'
+  ) {
+    return [timeRow, priceRow('price', point.c), ...changeRows, ...volumeRows];
+  }
+  return [
+    timeRow,
+    priceRow('open', point.o),
+    priceRow('high', point.h),
+    priceRow('low', point.l),
+    priceRow('close', point.c),
+    ...changeRows,
+    {
+      key: 'amplitude',
+      label: labels.amplitude,
+      value: formatTradingViewNativePercent(
+        hasReference
+          ? ((point.h - point.l) / Math.abs(reference)) * 100
+          : Number.NaN,
+      ),
+    },
+    ...volumeRows,
+  ];
 }
 
 function getLegendRowLayout({
