@@ -1694,12 +1694,23 @@ export function buildTradingViewNativeChartScene({
           top,
         })
       : null;
-  // A market detail chart shows its price row only for the candle under the
-  // crosshair. The window says the same and more, so it replaces that row
-  // wherever it fits, which does not depend on where it starts.
-  const showHeldPriceLegend =
-    marketDetailLayout &&
-    crosshairPointIndex !== null &&
+  // The none style describes the candle under the chart's own crosshair
+  // nowhere, so the price row leaves the top while one is held, as it does
+  // for the window.
+  const hidesPriceRowForNone =
+    dataPanelStyle === 'none' &&
+    candleLabels.dataPanel !== undefined &&
+    isOwnCrosshairVisible &&
+    crosshairPointIndex !== null;
+  // The window says all the price row says about its candle and more, so it
+  // replaces that row wherever it fits, which does not depend on where it
+  // starts. Without the row, the legend rows under it move up; the plot does
+  // not move. A market detail chart shows its price row only for the candle
+  // under the crosshair.
+  const showPriceLegendRow =
+    showPriceLegend &&
+    (!marketDetailLayout || crosshairPointIndex !== null) &&
+    !hidesPriceRowForNone &&
     getDataPanelLayout(0) === null;
   // The top style lists what the price row lacks after it.
   const topDataPanelItems: ITradingViewNativeLegendItem[] = [];
@@ -1737,23 +1748,22 @@ export function buildTradingViewNativeChartScene({
     // The price and indicator rows stack down from the top. Rows that would
     // run past the main chart, onto the time axis or the sub-indicator panes,
     // are left out; a short chart with many indicators shows the first ones.
-    const priceLegendLayouts =
-      showPriceLegend && (!marketDetailLayout || showHeldPriceLegend)
-        ? getTradingViewNativeChartLegendRowLayouts({
-            separateChange: marketDetailLayout,
-            items: [
-              ...(chartSettings?.options.priceChange === false
-                ? legend.priceItems.filter(
-                    (item) => item.valueColorRole !== 'trend',
-                  )
-                : legend.priceItems),
-              ...topDataPanelItems,
-            ],
-            maxX: marketDetailLayout ? width : priceAxisX,
-            measureTextWidth: measureLegendTextWidth,
-            top: PRICE_LEGEND_TOP,
-          })
-        : [];
+    const priceLegendLayouts = showPriceLegendRow
+      ? getTradingViewNativeChartLegendRowLayouts({
+          separateChange: marketDetailLayout,
+          items: [
+            ...(chartSettings?.options.priceChange === false
+              ? legend.priceItems.filter(
+                  (item) => item.valueColorRole !== 'trend',
+                )
+              : legend.priceItems),
+            ...topDataPanelItems,
+          ],
+          maxX: marketDetailLayout ? width : priceAxisX,
+          measureTextWidth: measureLegendTextWidth,
+          top: PRICE_LEGEND_TOP,
+        })
+      : [];
     appendLegendRows(priceLegendLayouts, mainChartBottom);
     let mainIndicatorLegendTop =
       PRICE_LEGEND_TOP +
