@@ -27005,6 +27005,7 @@
     "packages/kit/src/views/ReferFriends/components/AcceptInviteDialog/acceptInvitePrefetch.ts": 14125,
     "packages/kit/src/views/ReferFriends/components/AcceptInviteDialog/getAcceptInviteViewState.ts": 6306,
     "packages/kit/src/views/ReferFriends/components/AcceptInviteDialog/index.tsx": 4716,
+    "packages/kit/src/views/ReferFriends/components/AcceptInviteDialog/inviteRebatePromise.ts": 9594,
     "packages/kit/src/views/ReferFriends/components/BreadcrumbSection.tsx": 22225,
     "packages/kit/src/views/ReferFriends/components/CompactFieldRow.tsx": 4321,
     "packages/kit/src/views/ReferFriends/components/ExportButton.tsx": 9872,
