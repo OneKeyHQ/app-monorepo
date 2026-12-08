@@ -3587,6 +3587,7 @@
   "market_chart_range_years__title": "{count, plural, other {#年}}",
   "market_chart_settings_candle_summary__title": "ローソク足の概要",
   "market_chart_settings_floating_window__title": "フローティングウィンドウ",
+  "market_chart_settings_tap_candle_summary__title": "タップでローソク足の概要を表示",
   "market_drawing_tool_note__title": "ノート",
   "market_need_token_on_network__desc": "{network} ネットワークの {symbol} が必要ですか？",
   "market_preset.priority_fee_price_unit": "優先手数料単価。手数料が高いほど、早期に確認される可能性が高くなります。設定時には現在のリアルタイムネットワーク手数料を参照してください。",

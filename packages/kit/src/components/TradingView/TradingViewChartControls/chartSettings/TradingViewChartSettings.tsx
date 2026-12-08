@@ -69,7 +69,9 @@ const OPTION_TRANSLATION_IDS: Record<
   latestPrice: ETranslations.market_chart_settings__latest_price,
   futureEvents: ETranslations.market_chart_settings__show_upcoming_events,
   pastEvents: ETranslations.market_chart_settings__show_past_events,
-  clickInteraction: ETranslations.market_chart_settings__chart_interaction,
+  // A tap shows the crosshair, and with it the candle summary.
+  clickInteraction:
+    ETranslations.market_chart_settings_tap_candle_summary__title,
   crossLine: ETranslations.market_chart_settings__crosshair,
   navigationButtons: ETranslations.chart_navigation_buttons__title,
 };
@@ -772,9 +774,6 @@ export function TradingViewChartSettings({
             <SettingsCheckboxRow
               label={intl.formatMessage({
                 id: OPTION_TRANSLATION_IDS.clickInteraction,
-              })}
-              description={intl.formatMessage({
-                id: ETranslations.chart_interaction__desc,
               })}
               testID="click-interaction"
               value={settingsValue.options.clickInteraction}

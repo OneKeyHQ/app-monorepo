@@ -3587,6 +3587,7 @@
   "market_chart_range_years__title": "{count, plural, other {#년}}",
   "market_chart_settings_candle_summary__title": "캔들 요약",
   "market_chart_settings_floating_window__title": "플로팅 창",
+  "market_chart_settings_tap_candle_summary__title": "탭하여 캔들 요약 표시",
   "market_drawing_tool_note__title": "노트",
   "market_need_token_on_network__desc": "{network} 네트워크의 {symbol}이(가) 필요하세요?",
   "market_preset.priority_fee_price_unit": "우선 수수료 가격 단위. 더 높은 수수료는 일반적으로 더 빠른 확인을 가능하게 합니다. 설정 시 현재 실시간 네트워크 수수료를 참조하세요.",
