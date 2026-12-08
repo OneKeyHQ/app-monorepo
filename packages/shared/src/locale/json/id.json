@@ -3587,6 +3587,7 @@
   "market_chart_range_years__title": "{count, plural, other {# tahun}}",
   "market_chart_settings_candle_summary__title": "Ringkasan candle",
   "market_chart_settings_floating_window__title": "Jendela mengambang",
+  "market_chart_settings_vibration__title": "Getaran",
   "market_drawing_tool_note__title": "Catatan",
   "market_need_token_on_network__desc": "Butuh {symbol} di jaringan {network}?",
   "market_preset.priority_fee_price_unit": "Unit harga biaya prioritas. Biaya yang lebih tinggi biasanya membuat konfirmasi lebih awal lebih mungkin terjadi. Lihat biaya jaringan waktu nyata saat ini saat mengaturnya.",

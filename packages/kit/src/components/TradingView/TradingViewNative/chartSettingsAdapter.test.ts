@@ -328,6 +328,56 @@ describe('TradingViewNative chart settings adapter', () => {
     ).toBe('none');
   });
 
+  it.each([true, false])(
+    'keeps vibration off by default (apps: %s)',
+    (isNative) =>
+      onPlatform(isNative, () => {
+        expect(createTradingViewNativeChartSettings().options.vibration).toBe(
+          false,
+        );
+        expect(createTradingViewChartSettingsValue().options.vibration).toBe(
+          false,
+        );
+      }),
+  );
+
+  it.each([
+    ['settings saved before the option existed', undefined, false],
+    ['a value that is not a boolean', 'on', false],
+    ['vibration on', true, true],
+    ['vibration off', false, false],
+  ])('reads the vibration of %s', (_name, vibration, expected) => {
+    const settings = createTradingViewNativeChartSettings();
+    const { vibration: _default, ...savedOptions } = settings.options;
+
+    expect(
+      normalizeTradingViewNativeChartSettings({
+        ...settings,
+        options: {
+          ...savedOptions,
+          ...(vibration === undefined ? {} : { vibration }),
+        },
+      }).options.vibration,
+    ).toBe(expected);
+  });
+
+  it('carries vibration to the settings form and back', () => {
+    const currentSettings = createTradingViewNativeChartSettings();
+    currentSettings.options.vibration = true;
+    const value = getTradingViewChartSettingsValue(currentSettings);
+
+    expect(value.options.vibration).toBe(true);
+    expect(
+      getTradingViewNativeChartSettings({
+        currentSettings,
+        value: {
+          ...value,
+          options: { ...value.options, vibration: false },
+        },
+      }).options.vibration,
+    ).toBe(false);
+  });
+
   it('falls back safely when the persisted root is invalid', () => {
     expect(normalizeTradingViewNativeChartSettings(null)).toEqual(
       createTradingViewNativeChartSettings(),

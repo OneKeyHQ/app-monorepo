@@ -2,6 +2,9 @@ import platformEnv from '../src/platformEnv';
 
 export const TRADING_VIEW_NATIVE_CHART_SETTINGS_SCHEMA_VERSION = 7 as const;
 export const TRADING_VIEW_NATIVE_INDICATOR_SETTINGS_SCHEMA_VERSION = 2 as const;
+// Whether chart interactions vibrate when nothing is saved yet. Both chart
+// settings factories read it, so the default changes in this one place.
+export const TRADING_VIEW_NATIVE_CHART_VIBRATION_DEFAULT = false;
 
 export const TRADING_VIEW_NATIVE_THEME_COLORS = {
   background: '$bgApp',
@@ -161,6 +164,7 @@ export type ITradingViewNativeChartSettingsOptions = {
   clickInteraction: boolean;
   crossLine: boolean;
   navigationButtons: boolean;
+  vibration: boolean;
 };
 
 export type ITradingViewNativeChartSettings = {
@@ -230,6 +234,7 @@ export function createTradingViewNativeChartSettings(): ITradingViewNativeChartS
       clickInteraction: Boolean(platformEnv.isNative),
       crossLine: true,
       navigationButtons: false,
+      vibration: TRADING_VIEW_NATIVE_CHART_VIBRATION_DEFAULT,
     },
     latestPriceLine: {
       upColor: colors.positive,

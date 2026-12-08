@@ -3587,6 +3587,7 @@
   "market_chart_range_years__title": "{count, plural, other {# ปี}}",
   "market_chart_settings_candle_summary__title": "สรุปแท่งเทียน",
   "market_chart_settings_floating_window__title": "หน้าต่างลอย",
+  "market_chart_settings_vibration__title": "การสั่น",
   "market_drawing_tool_note__title": "หมายเหตุ",
   "market_need_token_on_network__desc": "ต้องการ {symbol} บนเครือข่าย {network} ใช่ไหม",
   "market_preset.priority_fee_price_unit": "หน่วยราคาค่าธรรมเนียมลำดับความสำคัญ ค่าธรรมเนียมที่สูงกว่ามักจะทำให้การยืนยันเร็วขึ้นได้ง่ายขึ้น อ้างอิงค่าธรรมเนียมเครือข่ายแบบเรียลไทม์ในปัจจุบันเมื่อทำการตั้งค่า",

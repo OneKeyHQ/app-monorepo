@@ -3587,6 +3587,7 @@
   "market_chart_range_years__title": "{count, plural, other {# năm}}",
   "market_chart_settings_candle_summary__title": "Tóm tắt nến",
   "market_chart_settings_floating_window__title": "Cửa sổ nổi",
+  "market_chart_settings_vibration__title": "Rung",
   "market_drawing_tool_note__title": "Ghi chú",
   "market_need_token_on_network__desc": "Cần {symbol} trên mạng {network}?",
   "market_preset.priority_fee_price_unit": "Đơn vị giá phí ưu tiên. Phí cao hơn thường làm tăng khả năng xác nhận sớm hơn. Tham khảo phí mạng thời gian thực hiện tại khi thiết lập.",

@@ -45,6 +45,7 @@ const mockShowTradingViewChartSettingsDialog = jest.fn<
 >();
 let mockIsMobileLayout = false;
 let mockIsNative = false;
+let mockIsNativeIOSPad = false;
 let mockChartSettings = createTradingViewNativeChartSettings();
 const mockNavigationPop = jest.fn();
 const mockChartSourceRow = jest.fn<null, [IChartSourceRowProps]>(() => null);
@@ -81,6 +82,9 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   default: {
     get isNative() {
       return mockIsNative;
+    },
+    get isNativeIOSPad() {
+      return mockIsNativeIOSPad;
     },
   },
 }));
@@ -130,6 +134,7 @@ describe('MarketChartSettingsModal', () => {
     jest.clearAllMocks();
     mockIsMobileLayout = false;
     mockIsNative = false;
+    mockIsNativeIOSPad = false;
     mockRouteParams = undefined;
     mockChartSettings = createTradingViewNativeChartSettings();
     mockSetChartSettings.mockImplementation((update) => {
@@ -155,6 +160,7 @@ describe('MarketChartSettingsModal', () => {
       'futureEvents',
       'pastEvents',
       'clickInteraction',
+      'vibration',
       'previousClose',
       'navigationButtons',
     ]);
@@ -278,6 +284,7 @@ describe('MarketChartSettingsModal', () => {
     expect(props.mobileLayout).toBe(false);
     expect(props.onChange).toBeUndefined();
     expect(props.hiddenOptionIds).toContain('clickInteraction');
+    expect(props.hiddenOptionIds).toContain('vibration');
     expect(props.hiddenOptionIds).toContain('previousClose');
     expect(props.hiddenOptionIds).toContain('navigationButtons');
 
@@ -313,6 +320,18 @@ describe('MarketChartSettingsModal', () => {
       'previousClose',
       'navigationButtons',
     ]);
+  });
+
+  it('offers vibration on phones only, not on iPads', () => {
+    mockIsNative = true;
+    mockIsNativeIOSPad = true;
+    render(<MarketChartSettingsModal />);
+
+    const hiddenOptionIds =
+      mockTradingViewChartSettings.mock.calls[0][0].hiddenOptionIds;
+    expect(hiddenOptionIds).toContain('vibration');
+    // An iPad still takes taps.
+    expect(hiddenOptionIds).not.toContain('clickInteraction');
   });
 
   it('offers navigation buttons only when the chart opts in', () => {

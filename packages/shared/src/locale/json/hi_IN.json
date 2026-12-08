@@ -3587,6 +3587,7 @@
   "market_chart_range_years__title": "{count, plural, one {# साल} other {# साल}}",
   "market_chart_settings_candle_summary__title": "कैंडल सारांश",
   "market_chart_settings_floating_window__title": "फ़्लोटिंग विंडो",
+  "market_chart_settings_vibration__title": "कंपन",
   "market_drawing_tool_note__title": "नोट",
   "market_need_token_on_network__desc": "{network} नेटवर्क पर {symbol} चाहिए?",
   "market_preset.priority_fee_price_unit": "प्राथमिकता शुल्क मूल्य इकाई। अधिक शुल्क आमतौर पर पहले पुष्टि की संभावना को बढ़ाता है। इसे सेट करते समय वर्तमान वास्तविक समय नेटवर्क शुल्क का संदर्भ लें।",
