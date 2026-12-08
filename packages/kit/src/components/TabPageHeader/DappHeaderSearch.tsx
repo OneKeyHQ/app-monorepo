@@ -91,7 +91,7 @@ export function DappHeaderSearch({ onPress }: { onPress: () => void }) {
   useSearchShortcut(onPress);
 
   const placeholder = intl.formatMessage({
-    id: ETranslations.market_search_token_stock_address,
+    id: ETranslations.universal_search_entry_placeholder__title,
   });
 
   const handleKeyDown = useCallback(
