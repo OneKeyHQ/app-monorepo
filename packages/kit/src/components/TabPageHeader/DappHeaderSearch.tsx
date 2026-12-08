@@ -20,7 +20,7 @@ import { isMacStyleKeyboard } from '@onekeyhq/shared/src/shortcuts/shortcutsKeys
 // left by the navigation paints over it. So the field steps down by
 // breakpoint instead of shrinking, and turns back into the icon button below
 // `gtLg`, where a connected account leaves too little room for a field.
-const SEARCH_ENTRY_WIDTH = 240;
+const SEARCH_ENTRY_WIDTH = 256;
 const SEARCH_ENTRY_WIDE_WIDTH = 280;
 const SEARCH_ENTRY_HEIGHT = 32;
 
