@@ -135,44 +135,59 @@ export async function syncCreatedPublicAccountsToLocalSiblings({
 
   try {
     const { localDb, serviceKeylessCloudSync } = backgroundApi;
-    const match = await findLocalSiblingWallets({ backgroundApi, walletId });
-    if (!match) {
-      return;
-    }
-    const { sourceWallet } = match;
-
-    const storedRecords =
-      typeof localDb.getRecordsByIds === 'function'
-        ? (
-            await localDb.getRecordsByIds({
-              name: ELocalDBStoreNames.Account,
-              ids: accounts.map((account) => account.id),
-            })
-          ).records.filter((record): record is IDBAccount => Boolean(record))
-        : [];
-    const effectiveAccounts = storedRecords.length ? storedRecords : accounts;
-
-    const snapshots: ICloudPublicAccountSnapshot[] = [];
-    for (const account of effectiveAccounts) {
-      try {
-        const snapshot = buildPublicAccountSnapshot({
-          wallet: sourceWallet,
-          account,
-        });
-        if (snapshot) {
-          snapshots.push(snapshot);
-        }
-      } catch {
-        // Unsupported chains or transient malformed metadata never block creation.
-      }
-    }
-    if (!snapshots.length) {
+    const initialMatch = await findLocalSiblingWallets({
+      backgroundApi,
+      walletId,
+    });
+    if (!initialMatch) {
       return;
     }
 
     const isCurrent = () => true;
 
     const runImport = async () => {
+      // Re-verify source wallet and created accounts after acquiring the import
+      // lock so accounts deleted while waiting for the lock are not resurrected.
+      const currentMatch = await findLocalSiblingWallets({
+        backgroundApi,
+        walletId,
+      });
+      if (!currentMatch) {
+        return;
+      }
+      const { sourceWallet } = currentMatch;
+
+      const effectiveAccounts =
+        typeof localDb.getRecordsByIds === 'function'
+          ? (
+              await localDb.getRecordsByIds({
+                name: ELocalDBStoreNames.Account,
+                ids: accounts.map((account) => account.id),
+              })
+            ).records.filter((record): record is IDBAccount => Boolean(record))
+          : accounts;
+      if (!effectiveAccounts.length) {
+        return;
+      }
+
+      const snapshots: ICloudPublicAccountSnapshot[] = [];
+      for (const account of effectiveAccounts) {
+        try {
+          const snapshot = buildPublicAccountSnapshot({
+            wallet: sourceWallet,
+            account,
+          });
+          if (snapshot) {
+            snapshots.push(snapshot);
+          }
+        } catch {
+          // Unsupported chains or transient malformed metadata never block creation.
+        }
+      }
+      if (!snapshots.length) {
+        return;
+      }
+
       const syncCredential =
         typeof serviceKeylessCloudSync?.getLocalMutationSyncCredential ===
         'function'
