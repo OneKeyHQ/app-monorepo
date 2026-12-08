@@ -1,8 +1,16 @@
 /** @jest-environment jsdom */
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
+import { getDefaultStore } from 'jotai';
 import { IntlProvider } from 'react-intl';
 
+import { privacyChainAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import enUS from '@onekeyhq/shared/src/locale/json/en_US.json';
 
 import { SwapXmrPrivacyNotice } from './SwapXmrPrivacyNotice';
@@ -43,6 +51,12 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {},
 }));
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { atom } = jest.requireActual<typeof import('jotai')>('jotai');
+  const value = atom({ progress: {} as Record<string, object> });
+  return { privacyChainAtom: { atom: () => value } };
+});
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/privacyChainPool', () => ({
   withPrivacyChainPoolProvider: (component: unknown) => component,
 }));
@@ -111,6 +125,12 @@ jest.mock(
   }),
 );
 
+function publishProgress(progress?: object) {
+  getDefaultStore().set(privacyChainAtom.atom(), {
+    progress: progress ? { 'xmr--0:fixture-account': progress } : {},
+  } as never);
+}
+
 function renderNotice(onBalanceVerified = jest.fn()) {
   render(
     <IntlProvider locale="en" messages={enUS}>
@@ -130,6 +150,7 @@ beforeEach(() => {
   mockIsSource = true;
   mockSyncStatus = 'on';
   mockCanSend = true;
+  publishProgress();
 });
 
 it.each([true, false])(
@@ -153,6 +174,32 @@ it('shows the sync requirement while the wallet cannot send', () => {
   expect(screen.getByText(/110 blocks left/)).toBeTruthy();
   expect(mockTrigger).not.toHaveBeenCalled();
   expect(screen.queryByRole('button', { name: 'Verify password' })).toBeNull();
+});
+
+it('follows the published scan progress between polls', async () => {
+  mockCanSend = false;
+  mockConfirming = true;
+  renderNotice();
+  expect(screen.getByText(/110 blocks left/)).toBeTruthy();
+  const backfilling = {
+    isBackfillComplete: false,
+    backfillTargetHeight: 3000,
+    tipLag: 0,
+  };
+  await act(async () => {
+    publishProgress({ ...backfilling, backfillScannedHeight: 1000 });
+  });
+  expect(screen.getByText(/2000 blocks left/)).toBeTruthy();
+  await act(async () => {
+    publishProgress({ ...backfilling, backfillScannedHeight: 2000 });
+  });
+  expect(screen.getByText(/1000 blocks left/)).toBeTruthy();
+  expect(mockRun).not.toHaveBeenCalled();
+  // The poll decides readiness: a finished backfill asks again at once.
+  await act(async () => {
+    publishProgress({ ...backfilling, isBackfillComplete: true });
+  });
+  expect(mockRun).toHaveBeenCalledTimes(1);
 });
 
 it.each([

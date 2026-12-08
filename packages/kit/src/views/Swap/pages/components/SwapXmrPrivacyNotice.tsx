@@ -1,6 +1,8 @@
-import { useEffect } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 
 import { useIsFocused } from '@react-navigation/native';
+import { useAtomValue } from 'jotai';
+import { selectAtom } from 'jotai/utils';
 import { useIntl } from 'react-intl';
 
 import { Notice } from '@onekeyhq/components';
@@ -10,6 +12,7 @@ import { LocalWalletPasswordAlert } from '@onekeyhq/kit/src/components/LocalWall
 import { useLocalWalletPool } from '@onekeyhq/kit/src/hooks/useLocalWalletPool';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { withPrivacyChainPoolProvider } from '@onekeyhq/kit/src/states/jotai/contexts/privacyChainPool';
+import { privacyChainAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { XMR_POOL_IDS } from '@onekeyhq/kit-bg/src/vaults/impls/xmr/types';
 import {
   EAppEventBusNames,
@@ -17,7 +20,10 @@ import {
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { dismissKeyboard } from '@onekeyhq/shared/src/keyboard';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import { PRIVACY_CHAIN_SYNC_POLL_MS } from '@onekeyhq/shared/src/utils/privacyChainSyncPolicy';
+import {
+  PRIVACY_CHAIN_SYNC_POLL_MS,
+  getPrivacyChainBlocksLeft,
+} from '@onekeyhq/shared/src/utils/privacyChainSyncPolicy';
 
 import {
   XmrSwapPreflightError,
@@ -157,9 +163,38 @@ export function SwapXmrPrivacyNotice({
       );
     };
   }, [accountId, networkId, run]);
+
+  // The scanner publishes this account's progress after every step. The block
+  // count follows that; the poll above still decides whether the wallet can send.
+  const progressAtom = useMemo(
+    () =>
+      selectAtom(
+        privacyChainAtom.atom(),
+        (value) => value.progress[`${networkId}:${accountId}`],
+      ),
+    [networkId, accountId],
+  );
+  const publishedProgress = useAtomValue(progressAtom);
+  const liveBlocksLeft = getPrivacyChainBlocksLeft(publishedProgress);
+  // A finished backfill is what lets the wallet send: ask again then, not on the next poll.
+  const isBackfillComplete = publishedProgress?.isBackfillComplete === true;
+  const wasBackfillCompleteRef = useRef(isBackfillComplete);
+  useEffect(() => {
+    if (wasBackfillCompleteRef.current === isBackfillComplete) return;
+    wasBackfillCompleteRef.current = isBackfillComplete;
+    if (isSource && isBackfillComplete) void run();
+  }, [isBackfillComplete, isSource, run]);
+
   if (result?.scope !== scope) return null;
 
-  const { state, readiness, balance } = result;
+  const { state, balance } = result;
+  const readiness =
+    result.readiness &&
+    !result.readiness.canSend &&
+    typeof result.readiness.blocksLeft === 'number' &&
+    typeof liveBlocksLeft === 'number'
+      ? { ...result.readiness, blocksLeft: liveBlocksLeft }
+      : result.readiness;
   let message: string | undefined;
   const needsSyncAction =
     !state.privacyDisabled &&
