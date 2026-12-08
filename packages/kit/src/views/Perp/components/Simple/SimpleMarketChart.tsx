@@ -492,7 +492,6 @@ export function SimpleMarketChart({
           nativeChartSettingsInToolbar
           showNativeIndicatorQuickBar={!fullscreen || platformEnv.isNative}
           maxSelectableSubIndicatorCount={4}
-          enableDrawings={!platformEnv.isNative}
           prioritizePageScroll
           isNativeChartFullscreen={fullscreen}
           onNativeChartFullscreenChange={setFullscreen}

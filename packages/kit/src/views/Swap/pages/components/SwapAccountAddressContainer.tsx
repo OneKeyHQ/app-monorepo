@@ -1,3 +1,5 @@
+import { useContext } from 'react';
+
 import { useIntl } from 'react-intl';
 
 import { SizableText, XStack } from '@onekeyhq/components';
@@ -5,11 +7,18 @@ import { DeriveTypeSelectorTriggerIconRenderer } from '@onekeyhq/kit/src/compone
 import AddressTypeSelector from '@onekeyhq/kit/src/components/AddressTypeSelector/AddressTypeSelector';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import {
+  useInvalidateSwapSourceAccountQuote,
   useSwapSelectFromTokenAtom,
   useSwapSelectToTokenAtom,
+  useSwapTypeSwitchAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { ESwapDirectionType } from '@onekeyhq/shared/types/swap/types';
+
+import {
+  SwapFormSourceAccountContext,
+  getSwapFormSourceAccount,
+} from '../../hooks/useSwapAccount';
 
 interface ISwapAccountAddressContainerProps {
   type: ESwapDirectionType;
@@ -23,11 +32,21 @@ const SwapAccountAddressContainer = ({
   const intl = useIntl();
   const [fromToken] = useSwapSelectFromTokenAtom();
   const [toToken] = useSwapSelectToTokenAtom();
+  const [swapType] = useSwapTypeSwitchAtom();
   const { activeAccount: activeFromAccount } = useActiveAccount({ num: 0 });
   const { activeAccount: activeToAccount } = useActiveAccount({ num: 1 });
+  const invalidateSourceAccountQuote = useInvalidateSwapSourceAccountQuote();
+  const formSource = useContext(SwapFormSourceAccountContext);
   const token = type === ESwapDirectionType.FROM ? fromToken : toToken;
   const activeAccount =
     type === ESwapDirectionType.FROM ? activeFromAccount : activeToAccount;
+  const formSourceAccount = getSwapFormSourceAccount({
+    account: formSource?.account,
+    activeAccount,
+    swapType,
+    token,
+    type,
+  });
   const showAddressTypeSelector = Boolean(
     token?.networkId &&
     activeAccount.network?.id === token.networkId &&
@@ -52,14 +71,28 @@ const SwapAccountAddressContainer = ({
       {showAddressTypeSelector ? (
         <AddressTypeSelector
           refreshOnOpen
-          whenCollapsed="hide"
+          whenCollapsed={formSourceAccount ? undefined : 'hide'}
           revalidateCollapseOnFocus
           placement="bottom-start"
           networkId={token?.networkId ?? ''}
           indexedAccountId={activeAccount.indexedAccount?.id ?? ''}
           walletId={activeAccount.wallet?.id ?? ''}
-          activeDeriveType={activeAccount.deriveType}
-          activeDeriveInfo={activeAccount.deriveInfo}
+          activeDeriveType={
+            formSourceAccount?.deriveType ?? activeAccount.deriveType
+          }
+          activeDeriveInfo={
+            formSourceAccount ? undefined : activeAccount.deriveInfo
+          }
+          changeDefaultAddressTypeAfterSelect={!formSourceAccount}
+          onSelect={
+            formSourceAccount
+              ? async (selection) => {
+                  if (formSource?.selectAddressType(selection)) {
+                    await invalidateSourceAccountQuote();
+                  }
+                }
+              : undefined
+          }
           renderSelectorTrigger={
             <DeriveTypeSelectorTriggerIconRenderer
               autoShowLabel={false}

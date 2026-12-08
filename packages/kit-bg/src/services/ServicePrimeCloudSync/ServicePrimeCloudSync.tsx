@@ -39,6 +39,7 @@ import {
 import { HardwareCloudSyncError } from '@onekeyhq/shared/src/hardware/hardwareCloudSyncError';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
+import type { ICloudSyncPushDisposition } from '@onekeyhq/shared/src/logger/scopes/notification/scenes/websocket';
 import {
   isSameServiceBaseURL,
   serviceRequestUrl,
@@ -2878,6 +2879,7 @@ class ServicePrimeCloudSync extends ServiceBase {
     serverPwdHash,
     isCurrent,
     onWalletNameHistoryDeferred,
+    onPushDisposition,
     deferPushBatchLastSyncTime = false,
     skipLastSyncTime = false,
     tieState,
@@ -2890,6 +2892,7 @@ class ServicePrimeCloudSync extends ServiceBase {
     serverPwdHash: string;
     isCurrent?: () => boolean;
     onWalletNameHistoryDeferred?: IWalletNameDeferredObserver;
+    onPushDisposition?: (value: ICloudSyncPushDisposition) => void;
     deferPushBatchLastSyncTime?: boolean;
     skipLastSyncTime?: boolean;
     tieState?: IWalletTieState;
@@ -2910,16 +2913,26 @@ class ServicePrimeCloudSync extends ServiceBase {
       ? () => pushBatchIsCurrent() && (isCurrent?.() ?? true)
       : isCurrent;
     const config = await primeCloudSyncPersistAtom.get();
-    if (
-      config.hardwareCloudSyncKeySource &&
-      (!config.isCloudSyncEnabledKeyless ||
-        syncCredential?.keylessCredential?.source?.credentialId !==
-          config.hardwareCloudSyncKeySource.credentialId ||
-        !syncCredential.keylessCredential.hardwareSession ||
-        syncCredential.keylessCredential.pwdHash !== serverPwdHash)
-    ) {
-      // Keep unsynced local data until the selected hardware key can decrypt it.
-      return;
+    const hardwareSource = config.hardwareCloudSyncKeySource;
+    if (hardwareSource) {
+      const keyless = syncCredential?.keylessCredential;
+      let blocked: ICloudSyncPushDisposition | undefined;
+      if (!config.isCloudSyncEnabledKeyless) {
+        blocked = 'hardwareSyncDisabled';
+      } else if (!keyless) {
+        blocked = 'noCredential';
+      } else if (keyless.source?.credentialId !== hardwareSource.credentialId) {
+        blocked = 'hardwareCredentialMismatch';
+      } else if (!keyless.hardwareSession) {
+        blocked = 'hardwareSessionMissing';
+      } else if (keyless.pwdHash !== serverPwdHash) {
+        blocked = 'hardwareKeyMismatch';
+      }
+      if (blocked) {
+        // Keep unsynced local data until the selected hardware key can decrypt it.
+        onPushDisposition?.(blocked);
+        return;
+      }
     }
     const generation = this.publicAccountSnapshotImportGeneration;
     const guard = () => {
@@ -3008,7 +3021,7 @@ class ServicePrimeCloudSync extends ServiceBase {
       guard();
     }
 
-    return this.updateLocalItemsByServer({
+    const update = this.updateLocalItemsByServer({
       localItems,
       syncCredential,
       shouldSyncToScene,
@@ -3033,6 +3046,14 @@ class ServicePrimeCloudSync extends ServiceBase {
         config.hardwareCloudSyncKeySource.derivationVersion ===
           syncCredential.keylessCredential.source?.derivationVersion,
     });
+    if (!onPushDisposition) return update;
+    const result = await update;
+    if (!localItems.length) {
+      onPushDisposition('noEligibleItems');
+    } else {
+      onPushDisposition(syncCredential ? 'sceneProcessed' : 'noCredential');
+    }
+    return result;
   }
 
   private cloudTieCandidates(items: IDBCloudSyncItem[], spaceId: string) {
