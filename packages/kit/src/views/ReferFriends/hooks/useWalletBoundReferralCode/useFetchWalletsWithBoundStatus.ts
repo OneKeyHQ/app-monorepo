@@ -212,11 +212,18 @@ export function useFetchWalletsWithBoundStatus() {
   const lastLoadedRef = useRef<IWalletWithReferralBindStatus[] | undefined>(
     undefined,
   );
+  // Only the latest read may become the list kept: an older read that
+  // settles late must not bring back wallets a newer one dropped.
+  const latestReadIdRef = useRef(0);
   const fetchWalletsOrReadFailure =
     useCallback(async (): Promise<IWalletsWithBoundStatusResult> => {
+      latestReadIdRef.current += 1;
+      const readId = latestReadIdRef.current;
       try {
         const loaded = await fetchWalletsWithBoundStatus();
-        lastLoadedRef.current = loaded.walletsWithStatus;
+        if (readId === latestReadIdRef.current) {
+          lastLoadedRef.current = loaded.walletsWithStatus;
+        }
         return loaded;
       } catch {
         return {

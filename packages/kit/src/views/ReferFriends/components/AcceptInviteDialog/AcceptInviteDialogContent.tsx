@@ -160,6 +160,10 @@ export function AcceptInviteDialogContent({
   // hold a rate the server has paused), so the header is final on first
   // paint. A later refresh may only change or withdraw a line already shown.
   const [postConfig, setPostConfig] = useState(initialPostConfig);
+  // Once per dialog, not per effect run (strict mode runs effects twice).
+  const shouldRecheckRateRef = useRef(
+    Boolean(getInviteeDiscountToPromise(initialPostConfig)),
+  );
   useEffect(() => {
     const onUpdated = (config: IInvitePostConfig) => {
       setPostConfig((shown) => nextShownPostConfig(shown, config));
@@ -168,13 +172,16 @@ export function AcceptInviteDialogContent({
     // The rate may have been read a while ago (the dialog can wait behind
     // other overlays): check a shown rate once more. The answer comes back
     // through the event above, so it can only change or withdraw the line.
-    if (getInviteeDiscountToPromise(initialPostConfig)) {
-      void backgroundApiProxy.serviceReferralCode.fetchLatestPostConfigQuietly();
+    if (shouldRecheckRateRef.current) {
+      shouldRecheckRateRef.current = false;
+      void backgroundApiProxy.serviceReferralCode
+        .fetchLatestPostConfigQuietly()
+        .catch(() => undefined);
     }
     return () => {
       appEventBus.off(EAppEventBusNames.ReferralPostConfigUpdated, onUpdated);
     };
-  }, [initialPostConfig]);
+  }, []);
   const { walletsWithStatus, isWalletReadFailed, refreshWalletsWithStatus } =
     useFetchWalletsWithBoundStatus();
 
