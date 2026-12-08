@@ -1979,7 +1979,10 @@ function TxConfirmActions(props: IProps) {
         <YStack {...footerSlotProps}>
           <HighFeeGoAheadButton
             onHeld={() => {
-              feeOverflowAcceptedRef.current = sendTxStatus.feeOverflowKey;
+              // The fee held past is the one on the page now, named as the tap's check names it, so the tap doesn't
+              // ask about it again (the last check may have been of a fee a few percent off).
+              const heldFee = sendSelectedFeeInfo?.feeInfos?.[0];
+              feeOverflowAcceptedRef.current = `${heldFee?.totalNative} ${heldFee?.feeInfo?.common?.nativeSymbol}`;
               handleGuardedConfirm();
             }}
           />

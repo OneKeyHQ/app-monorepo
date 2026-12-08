@@ -135,9 +135,8 @@ export const { atom: sendTxStatusAtom, use: useSendTxStatusAtom } =
     maxFeeNative?: string;
     // Why a fee that was to be sponsored is paid after all (the new confirm page says it under the fee).
     sponsorFallbackReason?: string;
-    // The new confirm page checks the fee before the tap: whether it is unusually high, and for which fee it said so.
+    // The new confirm page checks the fee before the tap: whether it is unusually high.
     isFeeOverflow?: boolean;
-    feeOverflowKey?: string;
   }>({
     isInsufficientNativeBalance: false,
     isInsufficientTokenBalance: false,

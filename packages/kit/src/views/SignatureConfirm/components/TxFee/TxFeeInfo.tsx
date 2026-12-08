@@ -3310,7 +3310,7 @@ function TxFeeInfo(props: IProps) {
     if (!isOverflowCheckable || !overflowFeeAmount || !overflowEncodedTx) {
       overflowCheckIdRef.current += 1;
       lastOverflowCheckRef.current = undefined;
-      updateSendTxStatus({ isFeeOverflow: false, feeOverflowKey: '' });
+      updateSendTxStatus({ isFeeOverflow: false });
       return;
     }
     const last = lastOverflowCheckRef.current;
@@ -3330,10 +3330,9 @@ function TxFeeInfo(props: IProps) {
     };
     overflowCheckIdRef.current += 1;
     const checkId = overflowCheckIdRef.current;
-    const key = `${overflowFeeAmount} ${overflowFeeSymbol}`;
     const land = (isOverflow: boolean) => {
       if (overflowCheckIdRef.current === checkId) {
-        updateSendTxStatus({ isFeeOverflow: isOverflow, feeOverflowKey: key });
+        updateSendTxStatus({ isFeeOverflow: isOverflow });
       }
     };
     void checkFeeInfoVerdict({

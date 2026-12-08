@@ -203,7 +203,6 @@ class ContextJotaiActionsSignatureConfirm extends ContextJotaiActionsBase {
         isBaseOnEstimateMaxFee?: boolean;
         sponsorFallbackReason?: string;
         isFeeOverflow?: boolean;
-        feeOverflowKey?: string;
       },
     ) => {
       set(sendTxStatusAtom(), {
