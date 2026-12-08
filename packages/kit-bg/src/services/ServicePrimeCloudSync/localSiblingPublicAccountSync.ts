@@ -134,7 +134,8 @@ export async function syncCreatedPublicAccountsToLocalSiblings({
   }
 
   try {
-    const { localDb, serviceKeylessCloudSync } = backgroundApi;
+    const { localDb, serviceKeylessCloudSync, servicePrimeCloudSync } =
+      backgroundApi;
     const initialMatch = await findLocalSiblingWallets({
       backgroundApi,
       walletId,
@@ -143,16 +144,31 @@ export async function syncCreatedPublicAccountsToLocalSiblings({
       return;
     }
 
-    const isCurrent = () => true;
+    const importGeneration =
+      typeof servicePrimeCloudSync?.getPublicAccountSnapshotImportGeneration ===
+      'function'
+        ? servicePrimeCloudSync.getPublicAccountSnapshotImportGeneration()
+        : 0;
+    const isCurrent = () => {
+      const currentImportGen =
+        typeof servicePrimeCloudSync?.getPublicAccountSnapshotImportGeneration ===
+        'function'
+          ? servicePrimeCloudSync.getPublicAccountSnapshotImportGeneration()
+          : 0;
+      return currentImportGen === importGeneration;
+    };
 
     const runImport = async () => {
+      if (!isCurrent()) {
+        return;
+      }
       // Re-verify source wallet and created accounts after acquiring the import
       // lock so accounts deleted while waiting for the lock are not resurrected.
       const currentMatch = await findLocalSiblingWallets({
         backgroundApi,
         walletId,
       });
-      if (!currentMatch) {
+      if (!currentMatch || !isCurrent()) {
         return;
       }
       const { sourceWallet } = currentMatch;
@@ -166,7 +182,7 @@ export async function syncCreatedPublicAccountsToLocalSiblings({
               })
             ).records.filter((record): record is IDBAccount => Boolean(record))
           : accounts;
-      if (!effectiveAccounts.length) {
+      if (!effectiveAccounts.length || !isCurrent()) {
         return;
       }
 
@@ -195,6 +211,9 @@ export async function syncCreatedPublicAccountsToLocalSiblings({
               .getLocalMutationSyncCredential()
               .catch(() => undefined)
           : undefined;
+      if (!isCurrent()) {
+        return;
+      }
       const applied = await importPublicAccountSnapshots({
         backgroundApi,
         snapshots,
