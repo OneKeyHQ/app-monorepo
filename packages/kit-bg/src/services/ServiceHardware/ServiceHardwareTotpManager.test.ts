@@ -498,4 +498,106 @@ describe('ServiceHardwareTotpManager', () => {
       expect(serialized).not.toContain(leakedAccount);
     }
   });
+
+  it('strips untrusted info.message from rejected SDK errors at the TOTP boundary while keeping RPC info support', async () => {
+    const leakedSecret = 'JBSWY3DPEHPK3PXP';
+    const leakedAccount = 'vault-admin@private.example';
+    const baseHost = createHost({
+      deviceTotpImport: jest.fn(() =>
+        Promise.reject({
+          code: HardwareErrorCode.RuntimeError,
+          params: {
+            subcode: TOTP_ERROR_SUBCODE.InsufficientCapacity,
+            usedCount: 48,
+            maxCount: 50,
+            remainingCount: 2,
+            requestedCount: 5,
+          },
+          info: {
+            kind: 'unknown',
+            message: `leaked import info secret=${leakedSecret} ${leakedAccount}`,
+          },
+        }),
+      ),
+      deviceTotpExport: jest.fn(() =>
+        Promise.reject({
+          info: {
+            kind: 'unknown',
+            message: `leaked export info secret=${leakedSecret} ${leakedAccount}`,
+          },
+        }),
+      ),
+    });
+    const manager = new ServiceHardwareTotpManager(baseHost);
+
+    let importError: unknown;
+    try {
+      await manager.importTotpAccounts({
+        connectId: 'pro2-1',
+        accounts: [
+          {
+            issuer: 'Private',
+            account: leakedAccount,
+            secretHex: '112233445566778899aa',
+            algorithm: 'SHA1',
+            digits: 6,
+            period: 30,
+          },
+        ],
+      });
+    } catch (err) {
+      importError = err;
+    }
+
+    let exportError: unknown;
+    try {
+      await manager.exportTotpAccounts({ connectId: 'pro2-1' });
+    } catch (err) {
+      exportError = err;
+    }
+
+    expect(importError).toBeInstanceOf(HardwareTotpError);
+    expect((importError as HardwareTotpError).info).toEqual({
+      kind: 'insufficient_capacity',
+      subcode: TOTP_ERROR_SUBCODE.InsufficientCapacity,
+      usedCount: 48,
+      maxCount: 50,
+      remainingCount: 2,
+      requestedCount: 5,
+      message: 'Not enough remaining Authenticator slots on the device.',
+    });
+
+    expect(exportError).toBeInstanceOf(HardwareTotpError);
+    expect((exportError as HardwareTotpError).info.kind).toBe('unknown');
+
+    for (const err of [importError, exportError]) {
+      const totpErr = err as HardwareTotpError;
+      const serialized = JSON.stringify({
+        message: totpErr.message,
+        info: totpErr.info,
+      });
+      expect(serialized).not.toContain(leakedSecret);
+      expect(serialized).not.toContain(leakedAccount);
+    }
+
+    // App-internal RPC path still preserves serialized HardwareTotpError.info.
+    const rpcRehydrated = {
+      name: 'HardwareTotpError',
+      message: 'Device is locked.',
+      info: {
+        kind: 'device_locked',
+        subcode: TOTP_ERROR_SUBCODE.DeviceLocked,
+        message: 'Device is locked.',
+      },
+    };
+    expect(classifyTotpHardwareError(rpcRehydrated)).toEqual({
+      kind: 'device_locked',
+      subcode: TOTP_ERROR_SUBCODE.DeviceLocked,
+      usedCount: undefined,
+      maxCount: undefined,
+      remainingCount: undefined,
+      requestedCount: undefined,
+      message: 'Device is locked.',
+    });
+  });
 });

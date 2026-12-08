@@ -199,13 +199,19 @@ export class ServiceHardwareTotpManager {
     try {
       response = await fn();
     } catch (error) {
-      throw new HardwareTotpError(classifyTotpHardwareError(error));
+      throw new HardwareTotpError(
+        classifyTotpHardwareError(error, 'totp', {
+          trustSerializedInfo: false,
+        }),
+      );
     }
     if (!response || response.success !== true) {
       const failurePayload =
         response && response.success === false ? response.payload : undefined;
       throw new HardwareTotpError(
-        classifyTotpHardwareError({ payload: failurePayload }),
+        classifyTotpHardwareError({ payload: failurePayload }, 'totp', {
+          trustSerializedInfo: false,
+        }),
       );
     }
     return response.payload;
@@ -327,12 +333,26 @@ export class ServiceHardwareTotpManager {
               sdkAccounts.length = 0;
             }
           } catch (error) {
-            throw new HardwareTotpError(classifyTotpHardwareError(error));
+            if (error instanceof HardwareTotpError) {
+              throw error;
+            }
+            throw new HardwareTotpError(
+              classifyTotpHardwareError(error, 'totp', {
+                trustSerializedInfo: false,
+              }),
+            );
           }
         },
       );
     } catch (error) {
-      throw new HardwareTotpError(classifyTotpHardwareError(error));
+      if (error instanceof HardwareTotpError) {
+        throw error;
+      }
+      throw new HardwareTotpError(
+        classifyTotpHardwareError(error, 'totp', {
+          trustSerializedInfo: false,
+        }),
+      );
     }
   }
 
@@ -368,12 +388,26 @@ export class ServiceHardwareTotpManager {
               sdk.deviceTotpExport!(compatibleConnectId, { timeoutMs }),
             );
           } catch (error) {
-            throw new HardwareTotpError(classifyTotpHardwareError(error));
+            if (error instanceof HardwareTotpError) {
+              throw error;
+            }
+            throw new HardwareTotpError(
+              classifyTotpHardwareError(error, 'totp', {
+                trustSerializedInfo: false,
+              }),
+            );
           }
         },
       );
     } catch (error) {
-      throw new HardwareTotpError(classifyTotpHardwareError(error));
+      if (error instanceof HardwareTotpError) {
+        throw error;
+      }
+      throw new HardwareTotpError(
+        classifyTotpHardwareError(error, 'totp', {
+          trustSerializedInfo: false,
+        }),
+      );
     }
   }
 

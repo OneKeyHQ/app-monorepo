@@ -134,12 +134,17 @@ function extractSerializedTotpErrorInfo(
 export function classifyTotpHardwareError(
   error: unknown,
   domain: IHardwareErrorDomain = 'totp',
+  options?: { trustSerializedInfo?: boolean },
 ): ITotpHardwareErrorInfo {
   // Recognize both in-process HardwareTotpError instances and cross-runtime RPC-rehydrated errors
   // (iOS/Android separate main/bg JS heaps preserve `.info` even when class identity is lost).
-  const serializedInfo = extractSerializedTotpErrorInfo(error);
-  if (serializedInfo) {
-    return serializedInfo;
+  // Untrusted SDK boundaries pass `trustSerializedInfo: false` so external rejections with an
+  // arbitrary `info.message` cannot bypass app-authored error messages.
+  if (options?.trustSerializedInfo !== false) {
+    const serializedInfo = extractSerializedTotpErrorInfo(error);
+    if (serializedInfo) {
+      return serializedInfo;
+    }
   }
 
   const record =
