@@ -252,11 +252,17 @@ function useDeviceConnection({
 
         // Only set search results if tabValue hasn't changed
         if (currentTabValueRef.current === tabValue) {
-          setSearchedDevices(
-            tabValue === EConnectDeviceChannel.bluetooth
-              ? sortedDevices.filter(deviceUtils.isBluetoothSearchDevice)
-              : sortedDevices,
-          );
+          let filteredDevices = sortedDevices;
+          if (tabValue === EConnectDeviceChannel.bluetooth) {
+            filteredDevices = sortedDevices.filter(
+              deviceUtils.isBluetoothSearchDevice,
+            );
+          } else if (tabValue === EConnectDeviceChannel.usb) {
+            filteredDevices = sortedDevices.filter(
+              (device) => !deviceUtils.isBluetoothSearchDevice(device),
+            );
+          }
+          setSearchedDevices(filteredDevices);
         } else {
           console.log('🔍 Ignoring search results - tab changed during search');
         }

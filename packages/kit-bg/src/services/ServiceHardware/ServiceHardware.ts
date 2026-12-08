@@ -4412,6 +4412,7 @@ class ServiceHardware extends ServiceBase {
     if (bitcoinOnlyFlag) {
       await this.updateHwWalletsDeprecatedStatus({
         connectId,
+        dbDevice,
       });
       const updateFirmwareInfo = params?.releaseResult?.updateInfos?.firmware;
       if (
@@ -4428,7 +4429,13 @@ class ServiceHardware extends ServiceBase {
   }
 
   @backgroundMethod()
-  async updateHwWalletsDeprecatedStatus({ connectId }: { connectId: string }) {
+  async updateHwWalletsDeprecatedStatus({
+    connectId,
+    dbDevice,
+  }: {
+    connectId: string;
+    dbDevice?: IDBDevice;
+  }) {
     const allHwWallets =
       await this.backgroundApi.serviceAccount.getAllHwQrWalletWithDevice({
         filterHiddenWallet: false,
@@ -4436,17 +4443,31 @@ class ServiceHardware extends ServiceBase {
       });
 
     const willUpdateDeprecateMap: Record<string, boolean> = {};
+    const targetConnectIds = new Set(
+      [
+        connectId,
+        dbDevice?.connectId,
+        dbDevice?.usbConnectId,
+        dbDevice?.bleConnectId,
+      ]
+        .filter((value): value is string => Boolean(value))
+        .map((value) => value.toLowerCase()),
+    );
 
     for (const walletWithDevice of Object.values(allHwWallets)) {
       const wallet = walletWithDevice.wallet;
       const device = walletWithDevice.device;
 
-      if (wallet?.id && device?.connectId) {
-        const isSameConnectId =
-          device.connectId === connectId || device.bleConnectId === connectId;
+      if (wallet?.id && device) {
+        const isSameDevice =
+          (Boolean(dbDevice?.id) && device.id === dbDevice?.id) ||
+          [device.connectId, device.usbConnectId, device.bleConnectId].some(
+            (value) =>
+              Boolean(value && targetConnectIds.has(value.toLowerCase())),
+          );
 
-        // only handle wallet with same connectId
-        if (isSameConnectId) {
+        // only handle wallet with same device/connectId
+        if (isSameDevice) {
           willUpdateDeprecateMap[wallet.id] = true;
         }
       }
@@ -5542,7 +5563,7 @@ class ServiceHardware extends ServiceBase {
         return {
           connectId: resolvedBleConnectId,
           transportType: platformEnv.isNativeAndroid
-            ? resolvedNativeTransportType ?? EHardwareTransportType.BLE
+            ? (resolvedNativeTransportType ?? EHardwareTransportType.BLE)
             : EHardwareTransportType.BLE,
         };
       }
