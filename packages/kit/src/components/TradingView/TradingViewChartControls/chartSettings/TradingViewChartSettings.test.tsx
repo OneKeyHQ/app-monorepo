@@ -287,17 +287,43 @@ describe('TradingViewChartSettings', () => {
     expect(navigationButtonsCheckbox.getAttribute('data-description')).toBe(
       'chart_navigation_buttons__desc',
     );
-    expect(
-      screen
-        .getByTestId('trading-view-settings-checkbox-click-interaction')
-        .getAttribute('data-description'),
-    ).toBe('chart_interaction__desc');
     expect(navigationButtonsCheckbox.getAttribute('data-value')).toBe('false');
 
     fireEvent.click(navigationButtonsCheckbox);
 
     const nextValue = onChange.mock.calls.at(-1)?.[0];
     expect(nextValue?.options.navigationButtons).toBe(true);
+  });
+
+  it('names the tap switch after the candle summary it shows', () => {
+    const initialValue = createTradingViewChartSettingsValue();
+    const onChange = jest.fn<void, [ITradingViewChartSettingsValue]>();
+
+    render(
+      <TradingViewChartSettings
+        defaultValue={{
+          ...initialValue,
+          options: { ...initialValue.options, clickInteraction: true },
+        }}
+        mobileLayout
+        onChange={onChange}
+      />,
+    );
+
+    const tapCheckbox = screen.getByTestId(
+      'trading-view-settings-checkbox-click-interaction',
+    );
+    expect(tapCheckbox.textContent).toBe(
+      'market_chart_settings_tap_candle_summary__title',
+    );
+    expect(tapCheckbox.getAttribute('data-description')).toBeNull();
+    expect(tapCheckbox.getAttribute('data-value')).toBe('true');
+
+    fireEvent.click(tapCheckbox);
+
+    expect(onChange.mock.calls.at(-1)?.[0].options.clickInteraction).toBe(
+      false,
+    );
   });
 
   it('keeps the chart interface group when only navigation buttons are offered', () => {
