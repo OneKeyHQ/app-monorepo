@@ -46,6 +46,7 @@ import type {
 import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
 
 import {
+  isBorrowAllowanceEnough,
   isBorrowDelegationApprovalEnabled,
   isBorrowTokenApprovalEnabled,
   isBorrowTokenApprovalRequired,
@@ -642,10 +643,13 @@ export function useBorrowApproval({
     });
   }, [intl]);
 
+  // Neutral on purpose: the approval may still land, or may never have been
+  // sent, and the user's action has not gone through either way.
   const showApprovalPending = useCallback(() => {
-    Toast.success({
-      title: intl.formatMessage({
-        id: ETranslations.feedback_transaction_submitted,
+    Toast.message({
+      title: intl.formatMessage({ id: ETranslations.global_pending }),
+      message: intl.formatMessage({
+        id: ETranslations.wallet_transaction_maybe_already_submitted_check_activity__msg,
       }),
     });
   }, [intl]);
@@ -706,8 +710,64 @@ export function useBorrowApproval({
     return managePageData.borrowAllowance ?? '0';
   }, [borrowDelegationApproveTarget]);
 
+  const isApprovalCoveredByAllowance = useCallback(
+    async (kind: IBorrowApprovalScope['kind']) => {
+      try {
+        const latestAllowance =
+          kind === 'delegation'
+            ? await fetchBorrowDelegationAllowance()
+            : await fetchTokenAllowanceParsed();
+        return isBorrowAllowanceEnough({
+          amount: amountValue,
+          allowance: latestAllowance || '0',
+          requiresMaxApproval,
+        });
+      } catch {
+        // An unreadable allowance proves nothing, so the reservation holds.
+        return false;
+      }
+    },
+    [
+      amountValue,
+      fetchBorrowDelegationAllowance,
+      fetchTokenAllowanceParsed,
+      requiresMaxApproval,
+    ],
+  );
+
   const recoverPendingApproval = useCallback(
     async (request: IBorrowApprovalRequest, scope: IBorrowApprovalScope) => {
+      if (!borrowApprovalTaskRegistry.find(scope)) return false;
+      // A request the latest allowance already covers needs no approval, so a
+      // reserved approval of this token holds it back only while it is a reset
+      // to zero that may still land and undo that allowance. An approval whose
+      // own outcome is unknown is settled by that allowance and is released.
+      if (await isApprovalCoveredByAllowance(scope.kind)) {
+        if (
+          !isCurrentApprovalRequest(request) ||
+          !isApprovalOwnerCurrent(request)
+        )
+          return true;
+        if (!borrowApprovalTaskRegistry.isResetPending(scope)) {
+          const covered = borrowApprovalTaskRegistry.find(scope);
+          const coveredLease =
+            covered?.type === 'owned'
+              ? borrowApprovalTaskRegistry.acquireRecovery(scope, covered.token)
+              : undefined;
+          if (covered?.type === 'owned' && coveredLease) {
+            const task = covered.controller.getTask();
+            if (task.steps[task.currentStepIndex]?.status.type === 'unknown')
+              borrowApprovalTaskRegistry.release(scope, covered.token);
+            else
+              borrowApprovalTaskRegistry.releaseRecovery(
+                scope,
+                covered.token,
+                coveredLease,
+              );
+          }
+          return false;
+        }
+      }
       const entry = borrowApprovalTaskRegistry.find(scope);
       if (!entry) return false;
       if (entry.type === 'conflict') {
@@ -820,6 +880,7 @@ export function useBorrowApproval({
       fetchBorrowDelegationAllowance,
       fetchTokenAllowanceParsed,
       intl,
+      isApprovalCoveredByAllowance,
       isCurrentApprovalRequest,
       showApprovalFailed,
       showApprovalPending,
@@ -1126,6 +1187,7 @@ export function useBorrowApproval({
           finishApprovalRequest(request);
           unsubscribe();
         } else if (status?.type === 'unknown') {
+          borrowApprovalTaskRegistry.markUnknown(scope, reservation);
           if (
             isActiveApprovalRequest(request) &&
             isApprovalOwnerCurrent(request)

@@ -44,7 +44,9 @@ const RESTING_SHARE_OPACITY = 0.4;
 const BAR_HEIGHT = 10;
 // The bar is thin: the pointer finds a share anywhere in this band
 const BAR_HIT_HEIGHT = 22;
-const SEGMENT_GAP = 2;
+// From the bar down to the legend's words: the band's reach past the bar
+// (6 px), then the design's 4 px under the band and the entries' 4 px padding
+const LEGEND_GAP = (BAR_HIT_HEIGHT - BAR_HEIGHT) / 2 + 8;
 // A share that rounds to nothing still has room to be pointed at
 const MIN_SEGMENT_WIDTH = 8;
 // The tokens a hover card names before "+N"
@@ -86,7 +88,7 @@ export function SkeletonLine({
 
 export function ProtocolSplitSkeleton() {
   return (
-    <YStack gap="$3.5">
+    <YStack gap={LEGEND_GAP}>
       <Skeleton h="$2.5" w="100%" borderRadius="$full" />
       <XStack gap="$8">
         {Array.from({ length: 3 }).map((_, index) => (
@@ -118,9 +120,6 @@ function ProtocolSplitToken({
   tokenImageUri?: string;
   portfolio?: boolean;
 }) {
-  if (!platformEnv.isDesktop) {
-    return <Token size={size} tokenImageUri={tokenImageUri} />;
-  }
   const pixels = (portfolio ? { xs: 20, xxs: 16 } : { xs: 18, xxs: 14 })[size];
   const iconSize = (
     portfolio
@@ -202,12 +201,7 @@ function ShareCard({
   return (
     <YStack gap="$2" minWidth={minWidth}>
       <XStack ai="center" jc="space-between" gap="$6">
-        <XStack
-          ai="center"
-          gap={platformEnv.isDesktop ? '$2' : '$1.5'}
-          minWidth={0}
-          flexShrink={1}
-        >
+        <XStack ai="center" gap="$2" minWidth={0} flexShrink={1}>
           <ProtocolSplitToken
             size="xs"
             tokenImageUri={share.logoURI}
@@ -248,11 +242,7 @@ function ShareCard({
         </YStack>
       ) : null}
       {shownTokens.length ? (
-        <XStack
-          ai="center"
-          gap={platformEnv.isDesktop ? '$3' : '$2.5'}
-          flexWrap="wrap"
-        >
+        <XStack ai="center" gap="$3" flexWrap="wrap">
           {shownTokens.map((token) => (
             <XStack key={token.symbol} ai="center" gap="$1">
               <ProtocolSplitToken
@@ -291,12 +281,7 @@ function RestCard({
     <YStack gap="$2" minWidth={180}>
       {shown.map((item) => (
         <XStack key={item.key} ai="center" jc="space-between" gap="$6">
-          <XStack
-            ai="center"
-            gap={platformEnv.isDesktop ? '$2' : '$1.5'}
-            minWidth={0}
-            flexShrink={1}
-          >
+          <XStack ai="center" gap="$2" minWidth={0} flexShrink={1}>
             <ProtocolSplitToken
               size="xs"
               tokenImageUri={item.logoURI}
@@ -320,65 +305,25 @@ function RestCard({
   );
 }
 
-// Where a total sits: the biggest shares by name, the rest as "N more". The
-// home's hero and My portfolio draw the same bar
-function StaticProtocolSplit({ shares }: { shares: IEarnDesktopShares }) {
-  const earnCopy = useEarnDesktopHomeCopy();
-  const restValue =
-    shares.total - shares.top.reduce((sum, item) => sum + item.value, 0);
-  return (
-    <YStack gap="$3.5">
-      <XStack h="$2.5" gap="$0.5" borderRadius="$full" overflow="hidden">
-        {shares.top.map((item, index) => (
-          <YStack key={item.key} flex={item.value} bg={SHARE_COLORS[index]} />
-        ))}
-        {shares.rest ? <YStack flex={restValue} bg={REST_SHARE_COLOR} /> : null}
-      </XStack>
-      {/* Four a row at a phone's width too */}
-      <XStack gap="$8" $md={{ gap: '$5' }} flexWrap="wrap">
-        {shares.top.map((item) => (
-          <YStack key={item.key} gap="$1">
-            <XStack gap="$1.5" ai="center">
-              <Token size="xs" tokenImageUri={item.logoURI} />
-              <SizableText size="$bodyMd" color="$textSubdued">
-                {item.name}
-              </SizableText>
-            </XStack>
-            <SizableText size="$bodyLgMedium">
-              {formatSharePercent(item.percent)}
-            </SizableText>
-          </YStack>
-        ))}
-        {shares.rest ? (
-          <YStack gap="$1">
-            <SizableText size="$bodyMd" color="$textSubdued">
-              {earnCopy.more(shares.rest.count)}
-            </SizableText>
-            <SizableText size="$bodyLgMedium">
-              {formatSharePercent(shares.rest.percent)}
-            </SizableText>
-          </YStack>
-        ) : null}
-      </XStack>
-    </YStack>
-  );
-}
-
 /**
- * The bar as a table of contents of My portfolio: a share and its legend
- * entry are one. Pointing at either (or focusing the entry) brings that share
- * forward, steps the others back and shows its card: what it is worth and
- * what it holds; "N more" names the rest. Pressing opens the share's
- * positions, "N more" those of all it counts
+ * Where a total sits: the biggest shares by name, the rest as "N more". A
+ * share and its legend entry are one: pointing at either (or focusing the
+ * entry) brings that share forward, steps the others back and shows its card,
+ * what it is worth and what it holds; "N more" names the rest. Given
+ * onOpenProtocols (My portfolio), pressing opens the share's positions, "N
+ * more" those of all it counts. Without it (the home's hero, where the split
+ * only answers hover) a press shows the card, for a touch screen
  */
-function InteractiveProtocolSplit({
+export function ProtocolSplit({
   shares,
   onOpenProtocols,
   onWarm,
   portfolio,
 }: {
   shares: IEarnDesktopShares;
-  onOpenProtocols: (keys: string[]) => void;
+  /** A share's protocol key, or for "N more" the keys it counts */
+  onOpenProtocols?: (keys: string[]) => void;
+  /** Loads the page a press opens, while a share is pointed at or focused */
   onWarm?: () => void;
   portfolio?: boolean;
 }) {
@@ -432,10 +377,17 @@ function InteractiveProtocolSplit({
       return;
     }
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        clearTimeout(releaseTimerRef.current);
-        setActive(undefined);
+      // An Escape that ends an IME composition (in a search box) is the
+      // input's, as useBackHandler reads it
+      if (
+        event.key !== 'Escape' ||
+        event.isComposing ||
+        event.keyCode === 229
+      ) {
+        return;
       }
+      clearTimeout(releaseTimerRef.current);
+      setActive(undefined);
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
@@ -454,7 +406,11 @@ function InteractiveProtocolSplit({
       ? [{ key: REST_KEY, value: restValue, color: REST_SHARE_COLOR }]
       : []),
   ];
-  const open = (item: ISplitItem) => {
+  const press = (item: ISplitItem, source: IActiveShare['source']) => {
+    if (!onOpenProtocols) {
+      activate(item.key, source);
+      return;
+    }
     const keys = item.share
       ? [item.share.key]
       : (rest?.items ?? []).map((share) => share.key);
@@ -468,7 +424,7 @@ function InteractiveProtocolSplit({
     item.share ? (
       <ShareCard
         share={item.share}
-        minWidth={platformEnv.isDesktop && source === 'legend' ? 194 : 200}
+        minWidth={source === 'legend' ? 194 : 200}
         portfolio={portfolio}
       />
     ) : (
@@ -477,11 +433,11 @@ function InteractiveProtocolSplit({
   const toneTransition = reduceMotion ? undefined : 'quick';
 
   return (
-    <YStack gap="$3.5">
+    <YStack gap={LEGEND_GAP}>
       <XStack
         h={BAR_HIT_HEIGHT}
         my={-(BAR_HIT_HEIGHT - BAR_HEIGHT) / 2}
-        gap={platformEnv.isDesktop ? 4 : undefined}
+        gap={4}
         aria-hidden
       >
         {items.map((item, index) => {
@@ -502,14 +458,18 @@ function InteractiveProtocolSplit({
                   minWidth={MIN_SEGMENT_WIDTH}
                   h="100%"
                   jc="center"
-                  pr={platformEnv.isDesktop || isLast ? 0 : SEGMENT_GAP}
-                  cursor="pointer"
+                  pr={0}
+                  cursor={
+                    !platformEnv.isNativeAndroid && onOpenProtocols
+                      ? 'pointer'
+                      : undefined
+                  }
                   // A share's width eases when the figures move
                   transition={reduceMotion ? undefined : 'smooth'}
                   animateOnly={ANIMATE_ONLY_FLEX_GROW}
                   onHoverIn={() => activate(item.key, 'bar')}
                   onHoverOut={() => deactivate(item.key, 'bar')}
-                  onPress={() => open(item)}
+                  onPress={() => press(item, 'bar')}
                 >
                   <YStack
                     h={BAR_HEIGHT}
@@ -539,7 +499,7 @@ function InteractiveProtocolSplit({
           const percent = formatSharePercent(
             item.share ? item.share.percent : (rest?.percent ?? 0),
           );
-          const press = () => open(item);
+          const pressEntry = () => press(item, 'legend');
           return (
             <Tooltip
               key={item.key}
@@ -547,7 +507,7 @@ function InteractiveProtocolSplit({
               triggerAsChild
               open={isActive && active?.source === 'legend'}
               contentProps={
-                platformEnv.isDesktop && item.share
+                item.share
                   ? { py: '$3', px: '$4', borderRadius: '$3' }
                   : undefined
               }
@@ -555,10 +515,10 @@ function InteractiveProtocolSplit({
               renderTrigger={
                 <YStack
                   testID={`earn-split-entry-${item.key}`}
-                  role="button"
+                  role={onOpenProtocols ? 'button' : undefined}
                   aria-label={`${name} ${percent}`}
-                  maxWidth={platformEnv.isDesktop ? '100%' : undefined}
-                  minWidth={platformEnv.isDesktop ? 0 : undefined}
+                  maxWidth="100%"
+                  minWidth={0}
                   gap="$1"
                   px="$2"
                   mx="$-2"
@@ -567,8 +527,12 @@ function InteractiveProtocolSplit({
                   borderRadius="$2"
                   borderCurve="continuous"
                   bg={isActive ? '$bgHover' : 'transparent'}
-                  pressStyle={{ bg: '$bgActive' }}
-                  cursor="pointer"
+                  pressStyle={onOpenProtocols ? { bg: '$bgActive' } : undefined}
+                  cursor={
+                    !platformEnv.isNativeAndroid && onOpenProtocols
+                      ? 'pointer'
+                      : undefined
+                  }
                   userSelect="none"
                   transition={toneTransition}
                   animateOnly={ANIMATE_ONLY_BG_COLOR}
@@ -576,14 +540,10 @@ function InteractiveProtocolSplit({
                   onHoverOut={() => deactivate(item.key, 'legend')}
                   onFocus={() => activate(item.key, 'legend')}
                   onBlur={() => deactivate(item.key, 'legend')}
-                  onPress={press}
-                  {...buildKeyboardPressProps(press)}
+                  onPress={pressEntry}
+                  {...buildKeyboardPressProps(pressEntry)}
                 >
-                  <XStack
-                    gap={platformEnv.isDesktop ? '$2' : '$1.5'}
-                    ai="center"
-                    minWidth={platformEnv.isDesktop ? 0 : undefined}
-                  >
+                  <XStack gap="$2" ai="center" minWidth={0}>
                     {item.share ? (
                       <ProtocolSplitToken
                         size="xs"
@@ -594,8 +554,8 @@ function InteractiveProtocolSplit({
                     <SizableText
                       size="$bodyMd"
                       color="$textSubdued"
-                      flexShrink={platformEnv.isDesktop ? 1 : undefined}
-                      numberOfLines={platformEnv.isDesktop ? 1 : undefined}
+                      flexShrink={1}
+                      numberOfLines={1}
                     >
                       {name}
                     </SizableText>
@@ -618,34 +578,5 @@ function InteractiveProtocolSplit({
         })}
       </XStack>
     </YStack>
-  );
-}
-
-// Where a total sits: the biggest shares by name, the rest as "N more". The
-// home's hero and My portfolio draw the same bar; given where a share's
-// positions are, it opens them
-export function ProtocolSplit({
-  shares,
-  onOpenProtocols,
-  onWarm,
-  portfolio,
-}: {
-  shares: IEarnDesktopShares;
-  /** A share's protocol key, or for "N more" the keys it counts */
-  onOpenProtocols?: (keys: string[]) => void;
-  /** Loads the page a press opens, while a share is pointed at or focused */
-  onWarm?: () => void;
-  portfolio?: boolean;
-}) {
-  if (!onOpenProtocols) {
-    return <StaticProtocolSplit shares={shares} />;
-  }
-  return (
-    <InteractiveProtocolSplit
-      shares={shares}
-      onOpenProtocols={onOpenProtocols}
-      onWarm={onWarm}
-      portfolio={portfolio}
-    />
   );
 }

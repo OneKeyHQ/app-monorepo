@@ -1,254 +1,230 @@
 import { EManagePositionType } from '@onekeyhq/shared/types/staking';
 
 import {
-  getReserveFooterActions,
-  getReserveFormSides,
-  getReserveSideForm,
-  getReserveSideStartAmount,
-  isHistoryCrowded,
-  resolveReserveFormSide,
-  withSideInUse,
+  formatReserveRate,
+  getReserveActionPlacement,
+  getReserveActionWindow,
+  getReserveFootButtons,
+  getReserveFootSide,
+  getReserveRailSides,
+  getReserveSideButtons,
 } from './reserveFormSides';
 
-describe('getReserveFormSides', () => {
-  it('offers Supply alone for a reserve that lends nothing to an account without a position', () => {
+const nothingHeld = {
+  hasSupplied: false,
+  hasBorrowed: false,
+  canBorrow: true,
+  isNativeActionUnsupported: false,
+};
+
+describe('getReserveSideButtons', () => {
+  it('offers the side alone where the account holds none of it', () => {
     expect(
-      getReserveFormSides({
-        hasSupplied: false,
-        canBorrow: false,
-        hasBorrowed: false,
+      getReserveSideButtons({
+        ...nothingHeld,
+        side: 'supply',
+        primarySide: 'supply',
       }),
-    ).toEqual(['supply']);
+    ).toEqual({
+      side: 'supply',
+      exit: undefined,
+      main: { action: 'supply', isPrimary: true, isDisabled: false },
+    });
   });
 
-  it('adds Borrow where the reserve lends (USDT on Aave Core)', () => {
+  it('adds Withdraw beside Supply for a supplier, Repay beside Borrow for a borrower', () => {
+    const held = { ...nothingHeld, hasSupplied: true, hasBorrowed: true };
     expect(
-      getReserveFormSides({
-        hasSupplied: false,
-        canBorrow: true,
-        hasBorrowed: false,
-      }),
-    ).toEqual(['supply', 'borrow']);
+      getReserveSideButtons({ ...held, side: 'supply', primarySide: 'borrow' }),
+    ).toEqual({
+      side: 'supply',
+      exit: { action: 'withdraw', isPrimary: false, isDisabled: false },
+      main: { action: 'supply', isPrimary: false, isDisabled: false },
+    });
+    expect(
+      getReserveSideButtons({ ...held, side: 'borrow', primarySide: 'borrow' }),
+    ).toEqual({
+      side: 'borrow',
+      exit: { action: 'repay', isPrimary: false, isDisabled: false },
+      main: { action: 'borrow', isPrimary: true, isDisabled: false },
+    });
   });
 
-  it('adds Withdraw for a supplier (ETH on Aave Core)', () => {
+  it('keeps Repay for a debt the reserve no longer lends more of, Borrow off', () => {
     expect(
-      getReserveFormSides({
-        hasSupplied: true,
-        canBorrow: true,
-        hasBorrowed: false,
-      }),
-    ).toEqual(['supply', 'withdraw', 'borrow']);
-  });
-
-  it('adds Repay for a borrower (cbBTC on Aave Core)', () => {
-    expect(
-      getReserveFormSides({
-        hasSupplied: false,
-        canBorrow: true,
+      getReserveSideButtons({
+        ...nothingHeld,
         hasBorrowed: true,
+        canBorrow: false,
+        side: 'borrow',
+        primarySide: 'supply',
       }),
-    ).toEqual(['supply', 'borrow', 'repay']);
+    ).toEqual({
+      side: 'borrow',
+      exit: { action: 'repay', isPrimary: false, isDisabled: false },
+      main: { action: 'borrow', isPrimary: false, isDisabled: true },
+    });
   });
 
-  it('keeps Repay for a debt the reserve no longer lends more of', () => {
-    expect(
-      getReserveFormSides({
-        hasSupplied: true,
-        canBorrow: false,
-        hasBorrowed: true,
-      }),
-    ).toEqual(['supply', 'withdraw', 'repay']);
+  it('turns every button off for an Aave native reserve without gateway support', () => {
+    const sides = getReserveRailSides({
+      ...nothingHeld,
+      hasSupplied: true,
+      hasBorrowed: true,
+      isNativeActionUnsupported: true,
+      primarySide: 'supply',
+    });
+    sides.forEach((side) => {
+      expect(side.main.isDisabled).toBe(true);
+      expect(side.exit?.isDisabled).toBe(true);
+    });
   });
 });
 
-describe('resolveReserveFormSide', () => {
-  const sides = getReserveFormSides({
-    hasSupplied: false,
-    canBorrow: true,
-    hasBorrowed: false,
+describe('getReserveRailSides', () => {
+  it('shows both sides, the side the page was opened for filled (Earn: Supply)', () => {
+    const sides = getReserveRailSides({
+      ...nothingHeld,
+      primarySide: 'supply',
+    });
+    expect(sides.map((side) => side.side)).toEqual(['supply', 'borrow']);
+    expect(sides.map((side) => side.main.isPrimary)).toEqual([true, false]);
   });
 
-  it('opens on the side asked for where it applies', () => {
-    expect(resolveReserveFormSide({ requested: 'borrow', sides })).toBe(
+  it('fills Borrow where Loans opened the page', () => {
+    const sides = getReserveRailSides({
+      ...nothingHeld,
+      hasSupplied: true,
+      primarySide: 'borrow',
+    });
+    expect(sides.map((side) => side.main.isPrimary)).toEqual([false, true]);
+    expect(sides[0].exit?.action).toBe('withdraw');
+    expect(sides[1].exit).toBeUndefined();
+  });
+});
+
+describe('getReserveFootSide', () => {
+  it('follows the info tab, and keeps the last one on More', () => {
+    expect(getReserveFootSide({ tab: 'supply', lastSide: 'borrow' })).toBe(
+      'supply',
+    );
+    expect(getReserveFootSide({ tab: 'borrow', lastSide: 'supply' })).toBe(
+      'borrow',
+    );
+    expect(getReserveFootSide({ tab: 'more', lastSide: 'borrow' })).toBe(
       'borrow',
     );
   });
-
-  it('falls back to Supply where the side asked for does not apply', () => {
-    expect(resolveReserveFormSide({ requested: 'withdraw', sides })).toBe(
-      'supply',
-    );
-    expect(resolveReserveFormSide({ requested: 'repay', sides })).toBe(
-      'supply',
-    );
-  });
-
-  it('opens on Supply without a side asked for', () => {
-    expect(resolveReserveFormSide({ sides })).toBe('supply');
-  });
 });
 
-describe('withSideInUse', () => {
-  it('leaves the sides as they are when the one in use applies', () => {
+describe('getReserveFootButtons', () => {
+  it('holds Supply alone on Supply info for an account that supplies nothing (P296)', () => {
     expect(
-      withSideInUse({ sides: ['supply', 'borrow'], side: 'borrow' }),
-    ).toEqual(['supply', 'borrow']);
-  });
-
-  it('keeps a side that stopped applying while it is in use, in its place', () => {
-    expect(
-      withSideInUse({ sides: ['supply', 'borrow'], side: 'withdraw' }),
-    ).toEqual(['supply', 'withdraw', 'borrow']);
-    expect(withSideInUse({ sides: ['supply'], side: 'repay' })).toEqual([
-      'supply',
-      'repay',
-    ]);
-  });
-});
-
-describe('getReserveSideForm', () => {
-  it('maps each side to one side of the manage window form', () => {
-    expect(getReserveSideForm('supply')).toEqual({
-      type: EManagePositionType.Supply,
-      depositOnly: true,
-      withdrawOnly: false,
-    });
-    expect(getReserveSideForm('withdraw')).toEqual({
-      type: EManagePositionType.Supply,
-      depositOnly: false,
-      withdrawOnly: true,
-    });
-    expect(getReserveSideForm('borrow')).toEqual({
-      type: EManagePositionType.Borrow,
-      depositOnly: true,
-      withdrawOnly: false,
-    });
-    expect(getReserveSideForm('repay')).toEqual({
-      type: EManagePositionType.Borrow,
-      depositOnly: false,
-      withdrawOnly: true,
-    });
-  });
-});
-
-describe('getReserveSideStartAmount', () => {
-  it('fills the amount into the side it was typed for', () => {
-    expect(
-      getReserveSideStartAmount({
-        side: 'borrow',
-        requested: 'borrow',
-        amount: '120',
-      }),
-    ).toBe('120');
-    expect(
-      getReserveSideStartAmount({
-        side: 'supply',
-        requested: 'supply',
-        amount: '0.5',
-      }),
-    ).toBe('0.5');
-  });
-
-  it('keeps a loan amount out of the Supply form the page fell back to', () => {
-    expect(
-      getReserveSideStartAmount({
-        side: 'supply',
-        requested: 'borrow',
-        amount: '120',
-      }),
-    ).toBeUndefined();
-  });
-
-  it('gives Withdraw and Repay no start amount', () => {
-    expect(
-      getReserveSideStartAmount({
-        side: 'repay',
-        requested: 'repay',
-        amount: '1',
-      }),
-    ).toBeUndefined();
-    expect(
-      getReserveSideStartAmount({
-        side: 'withdraw',
-        requested: 'withdraw',
-        amount: '1',
-      }),
-    ).toBeUndefined();
-  });
-});
-
-describe('getReserveFooterActions', () => {
-  it('offers Supply, and Borrow where the reserve lends', () => {
-    expect(
-      getReserveFooterActions({
-        canBorrow: true,
-        isNativeActionUnsupported: false,
+      getReserveFootButtons({
+        ...nothingHeld,
+        tab: 'supply',
+        lastSide: 'supply',
       }),
     ).toEqual({
-      supply: { disabled: false },
-      borrow: { disabled: false },
+      side: 'supply',
+      exit: undefined,
+      main: { action: 'supply', isPrimary: true, isDisabled: false },
     });
-    expect(
-      getReserveFooterActions({
-        canBorrow: false,
-        isNativeActionUnsupported: false,
-      }),
-    ).toEqual({ supply: { disabled: false } });
   });
 
-  it('turns both off for an Aave native reserve without gateway support', () => {
-    expect(
-      getReserveFooterActions({
-        canBorrow: true,
-        isNativeActionUnsupported: true,
-      }),
-    ).toEqual({
-      supply: { disabled: true },
-      borrow: { disabled: true },
+  it('holds Withdraw beside Supply for a supplier (P295)', () => {
+    const foot = getReserveFootButtons({
+      ...nothingHeld,
+      hasSupplied: true,
+      tab: 'supply',
+      lastSide: 'supply',
+    });
+    expect(foot.exit).toEqual({
+      action: 'withdraw',
+      isPrimary: false,
+      isDisabled: false,
+    });
+    expect(foot.main.isPrimary).toBe(true);
+  });
+
+  it('holds Borrow on Borrow info, its own action filled (P293)', () => {
+    const foot = getReserveFootButtons({
+      ...nothingHeld,
+      tab: 'borrow',
+      lastSide: 'supply',
+    });
+    expect(foot.main).toEqual({
+      action: 'borrow',
+      isPrimary: true,
+      isDisabled: false,
+    });
+    expect(foot.exit).toBeUndefined();
+  });
+});
+
+describe('getReserveActionWindow', () => {
+  it('opens one action per window', () => {
+    expect(getReserveActionWindow('supply')).toEqual({
+      type: EManagePositionType.Supply,
+      depositOnly: true,
+    });
+    expect(getReserveActionWindow('withdraw')).toEqual({
+      type: EManagePositionType.Withdraw,
+      withdrawOnly: true,
+    });
+    expect(getReserveActionWindow('repay')).toEqual({
+      type: EManagePositionType.Repay,
+      withdrawOnly: true,
     });
   });
 });
 
-describe('isHistoryCrowded', () => {
-  it('keeps the word until every width is known', () => {
-    expect(
-      isHistoryCrowded({
-        lineWidth: 0,
-        switchWidth: 300,
-        historyWidth: 92,
-        gap: 12,
-      }),
-    ).toBe(false);
-    expect(
-      isHistoryCrowded({
-        lineWidth: 320,
-        switchWidth: 300,
-        historyWidth: 0,
-        gap: 12,
-      }),
-    ).toBe(false);
+describe('formatReserveRate', () => {
+  it('writes a rate with two decimals, and a dash for none', () => {
+    expect(formatReserveRate('2.6912')).toBe('2.69%');
+    expect(formatReserveRate('3.87%')).toBe('3.87%');
+    expect(formatReserveRate('0')).toBe('0.00%');
+    expect(formatReserveRate(undefined)).toBe('–');
+    expect(formatReserveRate('')).toBe('–');
+  });
+});
+
+describe('getReserveActionPlacement', () => {
+  const standalone = {
+    hasDetails: true,
+    isModalPage: false,
+    isFromLoans: false,
+  };
+
+  it('gives the page on its own its foot and its rail (P293, P295, P296)', () => {
+    expect(getReserveActionPlacement(standalone)).toEqual({
+      showsRail: true,
+      showsFoot: true,
+    });
   });
 
-  it('keeps the word beside two or three sides in a wide column', () => {
+  it('reads only inside a sheet or a window: no foot, no rail (P290-P292)', () => {
     expect(
-      isHistoryCrowded({
-        lineWidth: 359,
-        switchWidth: 211,
-        historyWidth: 92,
-        gap: 12,
+      getReserveActionPlacement({ ...standalone, isModalPage: true }),
+    ).toEqual({ showsRail: false, showsFoot: false });
+    expect(
+      getReserveActionPlacement({
+        ...standalone,
+        isModalPage: true,
+        isFromLoans: true,
       }),
-    ).toBe(false);
+    ).toEqual({ showsRail: false, showsFoot: false });
   });
 
-  it('takes the icon where four sides fill the line', () => {
+  it('keeps the wide rail but no narrow foot where the Loans window opened it (D360)', () => {
     expect(
-      isHistoryCrowded({
-        lineWidth: 359,
-        switchWidth: 300,
-        historyWidth: 92,
-        gap: 12,
-      }),
-    ).toBe(true);
+      getReserveActionPlacement({ ...standalone, isFromLoans: true }),
+    ).toEqual({ showsRail: true, showsFoot: false });
+  });
+
+  it('offers nothing until the reserve is in', () => {
+    expect(
+      getReserveActionPlacement({ ...standalone, hasDetails: false }),
+    ).toEqual({ showsRail: false, showsFoot: false });
   });
 });

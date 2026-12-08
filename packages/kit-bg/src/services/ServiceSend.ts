@@ -1,6 +1,6 @@
 /* cspell:ignore Infini */
 import BigNumber from 'bignumber.js';
-import { cloneDeep, isNil, isNumber, max, uniqBy } from 'lodash';
+import { cloneDeep, isEqual, isNil, isNumber, max, uniqBy } from 'lodash';
 import pLimit from 'p-limit';
 import pRetry from 'p-retry';
 
@@ -777,48 +777,83 @@ class ServiceSend extends ServiceBase {
         record.uuid !== uuid ||
         record.accountId !== accountId ||
         record.networkId !== networkId ||
-        record.supersededSignedTxs?.length ||
         !record.signedTx?.txid?.trim()
       )
         return unknown('broadcastRecordMissingOrMismatched');
-      const { signedTx } = record;
-      let sourceTxFailed = false;
-      try {
+      const normalize = (value: string) =>
+        networkUtils.isEvmNetwork({ networkId }) ? value.toLowerCase() : value;
+      // Success or Failed: the chain executed this payload
+      const readTerminalStatus = async (txid: string) => {
         const detail =
           await this.backgroundApi.serviceHistory.fetchHistoryTxDetails({
             accountId,
             networkId,
-            txid: signedTx.txid,
+            txid,
             expectedAccountAddress,
           });
         const chainTx = detail?.data;
-        const normalize = (value: string) =>
-          networkUtils.isEvmNetwork({ networkId })
-            ? value.toLowerCase()
-            : value;
-        const isTerminalMatch = !(
+        if (
           !chainTx?.tx ||
-          normalize(chainTx.tx) !== normalize(signedTx.txid) ||
+          normalize(chainTx.tx) !== normalize(txid) ||
           (chainTx.status !== EOnChainHistoryTxStatus.Success &&
             chainTx.status !== EOnChainHistoryTxStatus.Failed)
-        );
-        if (!isTerminalMatch && !record.isBroadcast)
-          return unknown('broadcastUnconfirmed');
-        sourceTxFailed =
-          isTerminalMatch && chainTx?.status === EOnChainHistoryTxStatus.Failed;
-      } catch (error) {
-        if (!record.isBroadcast)
+        )
+          return undefined;
+        return chainTx.status;
+      };
+      // Every payload signed under this uuid, oldest first
+      const listPayloads = (item: IBroadcastRecord) => [
+        ...(item.supersededSignedTxs ?? []),
+        item.signedTx,
+      ];
+      let signedTx = record.signedTx;
+      let sourceTxFailed = false;
+      if (record.supersededSignedTxs?.length) {
+        // Payloads re-signed for one send conflict with each other (the same
+        // nonce or inputs), so the chain executes at most one of them:
+        // exactly one that settled is the one that went out. The node's
+        // acceptance only speaks for the latest payload (PR-30).
+        const payloads = listPayloads(record).filter((tx) => tx.txid?.trim());
+        let statuses: (EOnChainHistoryTxStatus | undefined)[];
+        try {
+          statuses = await Promise.all(
+            payloads.map((tx) => readTerminalStatus(tx.txid)),
+          );
+        } catch (error) {
           return unknown('sourceFinalityUnavailable', error);
-        log('sourceFinalityUnavailable', error);
+        }
+        const settled = payloads.flatMap((tx, index) => {
+          const status = statuses[index];
+          return status ? [{ tx, status }] : [];
+        });
+        if (!settled.length) return unknown('replacementUnresolved');
+        if (settled.length > 1) return unknown('replacementConflict');
+        signedTx = settled[0].tx;
+        sourceTxFailed = settled[0].status === EOnChainHistoryTxStatus.Failed;
+      } else {
+        try {
+          const status = await readTerminalStatus(signedTx.txid);
+          if (!status && !record.isBroadcast)
+            return unknown('broadcastUnconfirmed');
+          sourceTxFailed = status === EOnChainHistoryTxStatus.Failed;
+        } catch (error) {
+          if (!record.isBroadcast)
+            return unknown('sourceFinalityUnavailable', error);
+          log('sourceFinalityUnavailable', error);
+        }
       }
       const latest = await this.broadcastRecords.getRecord(uuid);
+      const latestPayloads = latest ? listPayloads(latest) : [];
       if (
         latest?.uuid !== uuid ||
         latest.accountId !== accountId ||
         latest.networkId !== networkId ||
-        latest.supersededSignedTxs?.length ||
-        latest.signedTx.rawTx !== signedTx.rawTx ||
-        latest.signedTx.txid !== signedTx.txid
+        !isEqual(
+          latestPayloads.map((tx) => tx.txid),
+          listPayloads(record).map((tx) => tx.txid),
+        ) ||
+        latestPayloads.find((tx) => tx.txid === signedTx.txid)?.rawTx !==
+          signedTx.rawTx
       )
         return unknown('broadcastRecordChanged');
       return {
@@ -2232,13 +2267,31 @@ class ServiceSend extends ServiceBase {
       'from' in signedTx.encodedTx &&
       typeof signedTx.encodedTx.from === 'string'
     ) {
-      await this.backgroundApi.serviceStaking.recordExternalEarnSwapAcceptance({
-        uuid: unsignedTx.uuid,
-        accountId,
-        networkId,
-        senderAddress: signedTx.encodedTx.from,
-        txid: signedTx.txid.trim(),
-      });
+      // The wallet has already broadcast the swap. Failing the send here would
+      // let the caller drop its claim and swap again; its own success path
+      // still records the hash.
+      try {
+        await this.backgroundApi.serviceStaking.recordExternalEarnSwapAcceptance(
+          {
+            uuid: unsignedTx.uuid,
+            accountId,
+            networkId,
+            senderAddress: signedTx.encodedTx.from,
+            txid: signedTx.txid.trim(),
+          },
+        );
+      } catch (error) {
+        defaultLogger.staking.page.workflowDiagnostic(
+          {
+            flow: 'funding',
+            step: 'recordExternalAcceptance',
+            attemptId: unsignedTx.uuid,
+            networkId,
+            reason: 'recordFailed',
+          },
+          error,
+        );
+      }
     }
 
     diagnosticState.context = signedTx.solanaTxDiagnostic ?? diagnostic;

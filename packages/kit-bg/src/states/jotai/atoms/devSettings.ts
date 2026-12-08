@@ -44,6 +44,16 @@ export type IPrimeFetchPackagesFault =
   | 'emptyOffering'
   | 'chinaStorefront';
 
+// The Earn phone design's phases (PHONE-BUILD-PLAN §4.6), the same names as
+// EARN_PHONE_ROLLOUT in the kit
+export type IEarnPhonePhaseName =
+  | 'earnSheet'
+  | 'sheets'
+  | 'portfolio'
+  | 'home'
+  | 'loans'
+  | 'guide';
+
 export interface IDevSettings {
   // Resume the isolated storage recovery scenario from Home after a restart.
   nativeStorageRecoveryTestOnHome?: boolean;
@@ -158,6 +168,15 @@ export interface IDevSettings {
   // regardless of its value. Default off; only honored while dev mode is
   // enabled.
   ignoreReviewControl?: boolean;
+  // Turn on every EARN_CLIENT_FEATURES capability (Total earned, sponsor
+  // eligibility, APY ranges, withdraw ways) whatever the remote value and the
+  // session breaker say, to test against an environment before its key is
+  // set. Only honored while dev mode is enabled.
+  forceEarnClientFeatures?: boolean;
+  // Turn an Earn phone design phase on or off ahead of the release that ships
+  // it; an unset phase follows the release. Only honored while dev mode is
+  // enabled.
+  earnPhonePhases?: Partial<Record<IEarnPhonePhaseName, boolean>>;
   // Dev builds only: turning on hardware Cloud sync signs with a fixed test
   // key instead of a device, so end-to-end runs need no hardware.
   hardwareCloudSyncSoftwareKey?: boolean;
@@ -190,6 +209,15 @@ export function getDevSettingsIgnoreReviewControl(
     return false;
   }
   return Boolean(devSettings.settings?.ignoreReviewControl);
+}
+
+export function getDevSettingsForceEarnClientFeatures(
+  devSettings: IDevSettingsPersistAtom,
+) {
+  if (!devSettings.enabled) {
+    return false;
+  }
+  return devSettings.settings?.forceEarnClientFeatures === true;
 }
 export const {
   target: devSettingsPersistAtom,

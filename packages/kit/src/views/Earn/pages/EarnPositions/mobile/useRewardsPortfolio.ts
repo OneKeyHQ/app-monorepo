@@ -4,7 +4,6 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type {
   IEarnRewardsPortfolioResponse,
   IEarnRewardsPortfolioStage,
@@ -138,7 +137,7 @@ export function useRewardsPortfolio({
     {
       watchLoading: true,
       revalidateOnFocus: true,
-      resumeOnEffectReconnect: platformEnv.isDesktop,
+      resumeOnEffectReconnect: true,
     },
   );
 

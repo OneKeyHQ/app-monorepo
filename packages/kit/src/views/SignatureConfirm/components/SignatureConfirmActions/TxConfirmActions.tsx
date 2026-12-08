@@ -9,7 +9,6 @@ import {
   useState,
 } from 'react';
 
-import { HardwareErrorCode } from '@onekeyfe/hd-shared';
 import {
   NavigationContext,
   NavigationRouteContext,
@@ -66,8 +65,11 @@ import { BeforeSendAbortError } from '@onekeyhq/shared/src/errors/BeforeSendAbor
 import { SafePreActionsGuardError } from '@onekeyhq/shared/src/errors/SafePreActionsGuardError';
 import { isSwapReviewQuoteExpiredWithoutSubmission } from '@onekeyhq/shared/src/errors/swapReviewQuoteExpired';
 import type { IOneKeyError } from '@onekeyhq/shared/src/errors/types/errorTypes';
-import { EOneKeyErrorClassNames } from '@onekeyhq/shared/src/errors/types/errorTypes';
-import { isHardwareErrorByCode } from '@onekeyhq/shared/src/errors/utils/deviceErrorUtils';
+import { isOneKeyHardwareError } from '@onekeyhq/shared/src/errors/utils/deviceErrorUtils';
+import {
+  isExternalWalletRejection,
+  isLocalSignCancellation,
+} from '@onekeyhq/shared/src/errors/utils/errorUtils';
 import {
   EGasAccountRequestStage,
   getGasAccountErrorCode,
@@ -1233,19 +1235,22 @@ function TxConfirmActions(props: IProps) {
       // });
       // Local password/device cancellation happens before broadcasting. A
       // batch or pre-send transaction may already have produced side effects.
+      const isExternal = accountUtils.isExternalAccount({ accountId });
+      const walletRejected = isExternal
+        ? isExternalWalletRejection(e)
+        : isLocalSignCancellation(e);
+      // The device signs before the send is broadcast: one it failed (a lost
+      // connection, a wrong PIN) sent nothing either, but keeps its toast
+      const failedOnDevice = !isExternal && isOneKeyHardwareError(e);
       const cancelledBeforeBroadcast =
         !transactionSubmitted &&
         !preActionsMayHaveAffectedSend &&
         newUnsignedTxs.length === 1 &&
-        !accountUtils.isExternalAccount({ accountId }) &&
-        ((e as IOneKeyError)?.className ===
-          EOneKeyErrorClassNames.PasswordPromptDialogCancel ||
-          (e as IOneKeyError)?.className ===
-            EOneKeyErrorClassNames.HardwareUserCancelFromOutside ||
-          isHardwareErrorByCode({
-            error: e as IOneKeyError,
-            code: HardwareErrorCode.ActionCancelled,
-          }));
+        (walletRejected || failedOnDevice);
+      // A flow that handles its own failures stays quiet when the wallet
+      // turned the signature down, also after pre-actions or within a batch:
+      // no toast of the wallet's own words
+      if (walletRejected && onSafePreSendFail) muteHandledErrorToast(e);
       (cancelledBeforeBroadcast ? (onSafePreSendFail ?? onFail) : onFail)?.(
         e as Error,
       );

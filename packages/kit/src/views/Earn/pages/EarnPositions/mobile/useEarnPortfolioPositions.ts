@@ -17,10 +17,10 @@ import {
 } from '@onekeyhq/kit/src/states/jotai/contexts/earn';
 import { useCommittedEarnScopeGuard } from '@onekeyhq/kit/src/views/Staking/hooks/useCommittedEarnScopeGuard';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IEarnPortfolioPositionsResponse } from '@onekeyhq/shared/types/earn/portfolioPositions';
 
 import { useEarnAccountKey } from '../../../hooks/useEarnAccountKey';
+import { isEarnDesktopDesignPlatform } from '../../../hooks/useEarnLayout';
 import { earnPortfolioAccountScope } from '../../../utils/portfolioAccountScope';
 
 import {
@@ -262,7 +262,8 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
           [assets, accounts] = await Promise.all([
             backgroundApiProxy.serviceStaking.getAvailableAssetsV2(),
             backgroundApiProxy.serviceStaking.getEarnAvailableAccountsParams({
-              ...(platformEnv.isDesktop && { requireComplete: true }),
+              // Native stays lenient: one missing address would fail the page.
+              ...(isEarnDesktopDesignPlatform() && { requireComplete: true }),
               accountId,
               networkId: getNetworkIdsMap().onekeyall,
               indexedAccountId,
@@ -410,11 +411,7 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
                 resultsRef.current.set(
                   request.key,
                   previous
-                    ? keepFailedVaultPositions({
-                        previous,
-                        response,
-                        keepVaultSnapshot: Boolean(platformEnv.isDesktop),
-                      })
+                    ? keepFailedVaultPositions({ previous, response })
                     : response,
                 );
                 publish();

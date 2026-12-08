@@ -23,10 +23,18 @@ function deferred<T>(): IDeferred<T> {
   return { promise, resolve, reject };
 }
 
+type IAccountReadParams = {
+  accountId: string;
+  networkId: string;
+  indexedAccountId: string;
+  requireComplete?: boolean;
+};
+
 // Every positions read the hook sends, in the order it sent them; the test
 // settles them in whatever order the scenario needs.
 const reads: IDeferred<IEarnPortfolioPositionsResponse>[] = [];
 const accountReads: string[] = [];
+const accountReadParams: IAccountReadParams[] = [];
 let mockAccountId = 'acc-1';
 let mockIndexedAccountId = 'idx-1';
 let mockSelectedAddress = 0;
@@ -51,14 +59,11 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
                 ? []
                 : [{ type: 'normal', networkId: 'evm--1', provider: 'morpho' }],
             )),
-      getEarnAvailableAccountsParams: ({
-        accountId,
-      }: {
-        accountId: string;
-      }) => {
-        accountReads.push(accountId);
+      getEarnAvailableAccountsParams: (params: IAccountReadParams) => {
+        accountReads.push(params.accountId);
+        accountReadParams.push(params);
         return Promise.resolve([
-          { networkId: 'evm--1', accountAddress: accountId },
+          { networkId: 'evm--1', accountAddress: params.accountId },
         ]);
       },
       getPortfolioPositions: () => {
@@ -102,6 +107,8 @@ jest.mock('../../../hooks/useEarnAccountKey', () => ({
 
 import { act, render, renderHook } from '@testing-library/react-native';
 
+import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IEarnPortfolioPositionsResponse } from '@onekeyhq/shared/types/earn/portfolioPositions';
 
 import { useEarnPortfolioPositions } from './useEarnPortfolioPositions';
@@ -144,6 +151,7 @@ describe('useEarnPortfolioPositions read order', () => {
   beforeEach(() => {
     reads.length = 0;
     accountReads.length = 0;
+    accountReadParams.length = 0;
     mockAccountId = 'acc-1';
     mockIndexedAccountId = 'idx-1';
     mockSelectedAddress = 0;
@@ -153,6 +161,34 @@ describe('useEarnPortfolioPositions read order', () => {
     mockDiscoveryFailure = false;
     mockAssetReadQueue = [];
   });
+
+  it.each([
+    { platform: 'Electron, web and extension', isNative: false, strict: true },
+    { platform: 'native', isNative: true, strict: false },
+  ])(
+    'requires a complete earn account read only off native: $platform',
+    async ({ isNative, strict }) => {
+      const wasNative = platformEnv.isNative;
+      platformEnv.isNative = isNative;
+      try {
+        const { unmount } = renderHook(() =>
+          useEarnPortfolioPositions({ isActive: true }),
+        );
+        await act(flush);
+        unmount();
+      } finally {
+        platformEnv.isNative = wasNative;
+      }
+      expect(accountReadParams).toStrictEqual([
+        {
+          ...(strict && { requireComplete: true }),
+          accountId: 'acc-1',
+          networkId: getNetworkIdsMap().onekeyall,
+          indexedAccountId: 'idx-1',
+        },
+      ]);
+    },
+  );
 
   it('distinguishes a failed first positions read from a successful empty portfolio and clears the error on retry', async () => {
     const { result } = renderHook(() =>

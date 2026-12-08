@@ -1,5 +1,8 @@
 import { useCallback, useRef } from 'react';
 
+import { useIntl } from 'react-intl';
+
+import { Toast } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { getEarnProtocol } from '@onekeyhq/kit/src/views/Earn/protocols';
@@ -10,6 +13,7 @@ import {
   isTaskEncodedTxOwner,
 } from '@onekeyhq/kit/src/views/Earn/tasks/taskAccount';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
   EModalRoutes,
@@ -44,6 +48,7 @@ import { useCommittedEarnScopeGuard } from '../../hooks/useCommittedEarnScopeGua
 import type { IEarnSingleTransactionStep } from '../../../Earn/tasks/singleTransactionTaskState';
 
 export const useHandleWithdraw = (scopeKey = '') => {
+  const intl = useIntl();
   const appNavigation = useAppNavigation();
   const scope = useCommittedEarnScopeGuard(scopeKey);
   const resultAttemptRef = useRef(0);
@@ -165,7 +170,15 @@ export const useHandleWithdraw = (scopeKey = '') => {
             );
           },
         });
-        const confirmationLifetime = createEarnConfirmationLifecycle();
+        const confirmationLifetime = createEarnConfirmationLifecycle({
+          // Confirm pressed again on a page whose send may already be out
+          onRetryBlocked: () =>
+            Toast.error({
+              title: intl.formatMessage({
+                id: ETranslations.wallet_transaction_maybe_already_submitted_check_activity__msg,
+              }),
+            }),
+        });
         const confirmation = createEarnConfirmationTaskAdapter<
           typeof taskIdentity,
           ICancelStep,
@@ -366,7 +379,7 @@ export const useHandleWithdraw = (scopeKey = '') => {
         onSuccess,
       });
     },
-    [appNavigation, scope],
+    [appNavigation, intl, scope],
   );
 };
 
