@@ -1269,6 +1269,7 @@ describe('ServiceFirmwareUpdate.detectActiveAccountFirmwareUpdates', () => {
 
     expect(result.status).toBe('throttled');
     if (result.status === 'throttled') {
+      expect(result.reason).toBe('cooldown');
       expect(result.retryAfterMs).toBeGreaterThan(0);
       expect(result.retryAfterMs).toBeLessThanOrEqual(5 * 60_000);
     }
