@@ -175,11 +175,13 @@ export const FavoriteButton = memo(
     isMobile,
     iconSize,
     isSpot,
+    isSidebar,
   }: {
     coin: string;
     isMobile?: boolean;
     iconSize?: string;
     isSpot?: boolean;
+    isSidebar?: boolean;
   }) => {
     const [perpFavs, setPerpFavs] = usePerpTokenFavoritesPersistAtom();
     const [spotFavs, setSpotFavs] = useSpotTokenFavoritesPersistAtom();
@@ -255,6 +257,11 @@ export const FavoriteButton = memo(
         icon={isFavorite ? 'StarSolid' : 'StarOutline'}
         variant="tertiary"
         size="small"
+        {...(isSidebar && {
+          cursor: 'pointer',
+          hoverStyle: { bg: '$transparent' },
+          pressStyle: { bg: '$transparent' },
+        })}
         iconProps={{
           color: isFavorite ? '$iconActive' : '$iconSubdued',
           size: iconSize ?? (isMobile ? '$5' : '$3'),
@@ -810,6 +817,7 @@ const TokenCompactImage = memo(() => {
               coin={pairCoin ?? token.name}
               iconSize={isSidebar ? '$4' : '$5'}
               isSpot={isSpot}
+              isSidebar={isSidebar}
             />
           ) : null}
           <Token
