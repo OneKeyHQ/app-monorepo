@@ -223,13 +223,15 @@ function SendReplaceTxContainer() {
     devSettings.enabled && devSettings.settings?.newConfirmLayout,
   );
   const isCancel = replaceType === EReplaceTxType.Cancel;
-  const replaceTransfer = useMemo(
-    () =>
-      historyTx.decodedTx.actions
-        ?.flatMap((action) => action.assetTransfer?.sends ?? [])
-        .find((item) => !item.isNFT),
-    [historyTx.decodedTx.actions],
-  );
+  // The one thing the pending send moves. One that moves several (a bulk send, several hops) gets no summary: naming
+  // one of them would read as all it does.
+  const replaceTransfer = useMemo(() => {
+    const sends =
+      historyTx.decodedTx.actions?.flatMap(
+        (action) => action.assetTransfer?.sends ?? [],
+      ) ?? [];
+    return sends.length === 1 && !sends[0].isNFT ? sends[0] : undefined;
+  }, [historyTx.decodedTx.actions]);
   // A speed-up names its recipient as the send's confirmation did ("Sent before"): the pending send is read again for
   // the tags, which land a moment after the page (D4).
   const { result: recipientTags } = usePromiseResult(
