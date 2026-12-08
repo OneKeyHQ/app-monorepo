@@ -6946,6 +6946,7 @@
   "tx_confirm_watch_only_cant_sign__title": "보기 전용 계정은 서명할 수 없습니다",
   "tx_history_payment_id__title": "Payment ID",
   "tx_history_preimage__title": "프리이미지",
+  "universal_search_entry_placeholder__title": "토큰 / 주식 / 주소",
   "update.install_and_restart": "설치하고 재시작하십시오",
   "update.new_update_downloaded": "새로운 업데이트가 다운로드되었습니다. 지금 앱을 설치하고 재시작하시겠습니까?",
   "update.all_other_apps_closed": "모든 기타 OneKey 앱과 웹 업그레이드 도구가 종료되었습니다.",

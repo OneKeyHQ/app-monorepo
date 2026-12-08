@@ -6946,6 +6946,7 @@
   "tx_confirm_watch_only_cant_sign__title": "觀察帳戶無法簽署",
   "tx_history_payment_id__title": "Payment ID",
   "tx_history_preimage__title": "原像",
+  "universal_search_entry_placeholder__title": "代幣 / 股票 / 地址",
   "update.install_and_restart": "安裝並重新啟動",
   "update.new_update_downloaded": "已下載新的更新。您現在想要安裝並重新啟動應用程式嗎？",
   "update.all_other_apps_closed": "所有其他 OneKey 應用程式和網頁升級工具均已關閉",

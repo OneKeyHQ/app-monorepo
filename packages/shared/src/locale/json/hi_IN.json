@@ -6946,6 +6946,7 @@
   "tx_confirm_watch_only_cant_sign__title": "देखे गए खाते साइन नहीं कर सकते",
   "tx_history_payment_id__title": "Payment ID",
   "tx_history_preimage__title": "प्रीइमेज",
+  "universal_search_entry_placeholder__title": "टोकन / शेयर / पता",
   "update.install_and_restart": "स्थापित करें और पुनः आरंभ करें",
   "update.new_update_downloaded": "एक नया अपडेट डाउनलोड किया गया है। क्या आप अब ऐप को इंस्टॉल करके पुनः आरंभ करना चाहेंगे?",
   "update.all_other_apps_closed": "अन्य सभी OneKey ऐप्स और वेब अपग्रेड उपकरण बंद हैं।",
