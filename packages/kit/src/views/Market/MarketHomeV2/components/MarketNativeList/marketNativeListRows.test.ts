@@ -379,6 +379,45 @@ describe('market native list rows', () => {
     ]);
   });
 
+  it('preserves the identity and field readiness of a native Easy quote', () => {
+    const makeRow = (item: Parameters<typeof buildPerpsMarketRow>[0]['item']) =>
+      buildPerpsMarketRow({
+        item,
+        presentation,
+        responsive: true,
+        pendingQuoteText: 'Loading…',
+      });
+    const empty = makeRow({
+      ...perp,
+      markPrice: undefined,
+      volume24h: undefined,
+      change24hPercent: undefined,
+    });
+    expect(empty).toMatchObject({
+      key: perp.name,
+      title: perp.displayName,
+      price: 'Loading…',
+      subtitle: 'Loading…',
+      change: { text: 'Loading…', tone: 'neutral' },
+    });
+    const partial = makeRow({
+      ...perp,
+      volume24h: undefined,
+      change24hPercent: null,
+    });
+    expect(partial.price).toBe(
+      buildPerpsMarketRow({ item: perp, presentation }).price,
+    );
+    expect(partial.metrics?.map((metric) => metric.text)).toEqual([
+      partial.price,
+      '--',
+      'Loading…',
+    ]);
+    const zero = makeRow({ ...perp, volume24h: '0', change24hPercent: 0 });
+    expect(zero.subtitle).toBe('$0');
+    expect(zero.change.text).toContain('0');
+  });
+
   it('preserves zero perpetual volume and independently truncates the localized name', () => {
     const standalone = buildPerpsMarketRow({
       item: { ...perp, volume24h: '0' },
