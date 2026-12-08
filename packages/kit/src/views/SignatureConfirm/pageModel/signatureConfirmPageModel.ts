@@ -999,16 +999,21 @@ export function buildSignatureConfirmPageModel(
     });
     if (isSummable) {
       for (const asset of totals.values()) {
-        // The coin's total is at least the call's own value, which it stands for.
-        if (txValueIdentity && outflowIdentity(asset) === txValueIdentity) {
+        // The coin's total is the call's own value, or the recipients' sum where that reads as more; a sum that can't be
+        // read never stands in for it.
+        if (
+          input.txValue &&
+          txValueIdentity &&
+          outflowIdentity(asset) === txValueIdentity
+        ) {
           isTxValueTotalled = true;
+          const total = new BigNumber(getAmountParsed(asset)).abs();
           hero.push({
             kind: 'asset',
-            asset: new BigNumber(getAmountParsed(asset))
-              .abs()
-              .isLessThan(txValueAmount)
-              ? withAmount(asset, txValueAmount)
-              : asset,
+            asset:
+              total.isFinite() && total.isGreaterThan(txValueAmount)
+                ? withAmount(input.txValue, total)
+                : input.txValue,
           });
         } else {
           hero.push({ kind: 'asset', asset });

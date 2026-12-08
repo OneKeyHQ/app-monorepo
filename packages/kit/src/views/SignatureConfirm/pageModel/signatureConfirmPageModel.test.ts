@@ -1911,6 +1911,26 @@ describe('buildTxValueLine', () => {
     };
     expect(heroOf(bulkOf())).toEqual(['−0.00005 ETH']);
     expect(heroOf(bulkOf('0x5af3107a4000'))).toEqual(['−0.0001 ETH']);
+    // Rows adding up to more than the call sends lead with their sum.
+    expect(heroOf(bulkOf('0x9184e72a000'))).toEqual(['−0.00005 ETH']);
+    // A row that can't be read leaves the call's own value.
+    const blank = bulkOf('0x5af3107a4000');
+    let isBlanked = false;
+    expect(
+      heroOf({
+        ...blank,
+        display: blank.display && {
+          ...blank.display,
+          components: blank.display.components.map((component) => {
+            if (component.type !== EParseTxComponentType.Token || isBlanked) {
+              return component;
+            }
+            isBlanked = true;
+            return { ...component, amountParsed: '' };
+          }),
+        },
+      }),
+    ).toEqual(['−0.0001 ETH']);
     expect(
       summarize(buildSignatureConfirmPageModel(bulkOf())).recipients,
     ).toEqual(EXPECTED.bulk_send.recipients);
