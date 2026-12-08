@@ -214,8 +214,9 @@ export type ISignatureConfirmPageInput = {
   // The account signs on a device (a hardware or QR wallet) whose screen is checked against the page: nothing it may ask
   // to check is folded under Show more (S6.1).
   isDeviceSigned?: boolean;
-  // Transaction only: an EVM call's own value as a line of the network's coin, where what the server reads of the call
-  // names no coin leaving (buildTxValueLine).
+  // Transaction only: an EVM call's own value as a line of the network's coin (buildTxValueLine). The coin leaving is
+  // never shown as less: a call the server can't read that pays a contract leads with it (T2.11), and a Pay line read
+  // short or blank gives way to it.
   txValue?: IDisplayComponentToken;
 };
 
@@ -602,41 +603,18 @@ function getAmountParsed(asset: ISignatureConfirmPageAsset) {
     : asset.amountParsed;
 }
 
-// An EVM call's own value as a line of the network's coin, where what the server reads of the call names no coin leaving:
-// a call it can't read that pays a contract would otherwise lead with nothing (T2.11), and one it simulates with less
-// leaving would lead with less than is signed.
+// An EVM call's own value as a line of the network's coin: the least of the coin the page says leaves (the page model).
 export function buildTxValueLine({
   value,
-  components,
   nativeToken,
   networkId,
 }: {
   value: string | undefined;
-  components: IDisplayComponent[];
   nativeToken: IDisplayComponentToken['token'] | undefined;
   networkId: string;
 }): IDisplayComponentToken | undefined {
   const amount = new BigNumber(value ?? Number.NaN);
   if (!nativeToken || !amount.gt(0)) {
-    return undefined;
-  }
-  const namesCoinOut = components.some(
-    (component) =>
-      component.type !== EParseTxComponentType.Simulation &&
-      getAssets(component).some((asset) => {
-        if (asset.transferDirection !== ETransferDirection.Out) {
-          return false;
-        }
-        if (asset.type === EParseTxComponentType.Token) {
-          return Boolean(asset.token.info.isNative);
-        }
-        return (
-          asset.type === EParseTxComponentType.InternalAssets &&
-          Boolean(asset.isNative)
-        );
-      }),
-  );
-  if (namesCoinOut) {
     return undefined;
   }
   return {
@@ -717,7 +695,8 @@ export function buildSignatureConfirmPageModel(
     !(!isTransaction && parseType === 'order') &&
     !isBulkSend &&
     !isLocalMultiSend;
-  const signedOutflows = new Map<string, BigNumber>();
+  // What the request's own lines name leaving, and what it signs away: the same, but the coin at least the call's value.
+  const requestOutflows = new Map<string, BigNumber>();
   const simulatedOutflows = new Map<string, BigNumber>();
   const addOutflow = (
     totals: Map<string, BigNumber>,
@@ -728,35 +707,46 @@ export function buildSignatureConfirmPageModel(
       identity,
       (totals.get(identity) ?? new BigNumber(0)).plus(amount),
     );
+  for (const component of components) {
+    const isSimulation = component.type === EParseTxComponentType.Simulation;
+    for (const asset of getAssets(component)) {
+      const identity = outflowIdentity(asset);
+      const amount = new BigNumber(getAmountParsed(asset)).abs();
+      if (identity && isSimulation) {
+        if (hasSimulation) {
+          addOutflow(simulatedOutflows, identity, amount);
+        }
+      } else if (identity && isLeadAsset(asset) && amount.isFinite()) {
+        addOutflow(requestOutflows, identity, amount);
+      }
+    }
+  }
+  const signedOutflows = new Map(requestOutflows);
   const txValueIdentity = input.txValue
     ? outflowIdentity(input.txValue)
     : undefined;
-  if (hasSimulation) {
-    if (input.txValue && txValueIdentity) {
-      addOutflow(
-        signedOutflows,
-        txValueIdentity,
-        new BigNumber(input.txValue.amountParsed),
-      );
-    }
-    for (const component of components) {
-      const isSimulation = component.type === EParseTxComponentType.Simulation;
-      for (const asset of getAssets(component)) {
-        const identity = outflowIdentity(asset);
-        const amount = new BigNumber(getAmountParsed(asset)).abs();
-        if (identity && isSimulation) {
-          addOutflow(simulatedOutflows, identity, amount);
-        } else if (identity && isLeadAsset(asset) && amount.isFinite()) {
-          addOutflow(signedOutflows, identity, amount);
-        }
-      }
-    }
+  const txValueAmount = new BigNumber(input.txValue?.amountParsed ?? 0);
+  if (txValueIdentity) {
+    signedOutflows.set(
+      txValueIdentity,
+      BigNumber.max(requestOutflows.get(txValueIdentity) ?? 0, txValueAmount),
+    );
   }
   // A request line leaving an asset the simulation shows leaving is drawn in the simulation's line.
   const isDrawnBySimulation = (asset: ISignatureConfirmPageAsset) => {
     const identity = outflowIdentity(asset);
     return Boolean(identity && simulatedOutflows.has(identity));
   };
+  // Where no simulation line of the coin draws it, the call's own value leads in place of request lines naming less of the
+  // coin leaving, or none.
+  const isTxValueLeading = Boolean(
+    input.txValue &&
+    txValueIdentity &&
+    !isDrawnBySimulation(input.txValue) &&
+    (requestOutflows.get(txValueIdentity) ?? new BigNumber(0)).isLessThan(
+      txValueAmount,
+    ),
+  );
   const drawnOutflows = new Set<string>();
   const simulationLine = (
     asset: ISignatureConfirmPageAsset,
@@ -848,6 +838,11 @@ export function buildSignatureConfirmPageModel(
             pendingRecipientAsset = asset;
           } else if (isLocalMultiSend) {
             // Each joins its address below, and their total heads the page.
+          } else if (
+            isTxValueLeading &&
+            outflowIdentity(asset) === txValueIdentity
+          ) {
+            // The call's own value stands for it at the top.
           } else if (
             !hasSimulation ||
             (asset.transferDirection === ETransferDirection.Out &&
@@ -961,8 +956,7 @@ export function buildSignatureConfirmPageModel(
     }
   }
 
-  // The call's own value leads, unless the simulation's line of the coin draws it.
-  if (input.txValue && !isDrawnBySimulation(input.txValue)) {
+  if (isTxValueLeading && input.txValue) {
     hero.unshift({ kind: 'asset', asset: input.txValue });
   }
 

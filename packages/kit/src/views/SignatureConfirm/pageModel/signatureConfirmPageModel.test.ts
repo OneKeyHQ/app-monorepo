@@ -1833,7 +1833,6 @@ describe('buildTxValueLine', () => {
       ...input,
       txValue: buildTxValueLine({
         value: value ?? fixture.request.encodedTx?.value,
-        components: input.display?.components ?? [],
         nativeToken: ether,
         networkId: input.networkId,
       }),
@@ -1858,13 +1857,50 @@ describe('buildTxValueLine', () => {
     ]);
   });
 
-  it('adds nothing where the request names the coin leaving, sends none, or the coin is unknown', () => {
-    expect(withValue('send_native').txValue).toBeUndefined();
+  it('leaves the request’s own line of the coin where it names all the call sends', () => {
+    expect(heroOf(withValue('send_native'))).toEqual(['−0.0001 ETH']);
+  });
+
+  it('never shows less of the coin than the call sends, where a Pay line is read short or blank', () => {
+    const payOf = (amountParsed: string) => {
+      const input = withValue('send_native');
+      return {
+        ...input,
+        display: input.display && {
+          ...input.display,
+          components: input.display.components.map((component) =>
+            component.type === EParseTxComponentType.Token
+              ? { ...component, amountParsed }
+              : component,
+          ),
+        },
+      };
+    };
+    expect(heroOf(payOf('0.00005'))).toEqual(['−0.0001 ETH']);
+    expect(heroOf(payOf(''))).toEqual(['−0.0001 ETH']);
+    // Beside a simulation of less leaving, the coin's line shows the call's value and what comes back.
+    const swap = withValue('swap_self', '0xb5e620f48000');
+    expect(
+      heroOf({
+        ...swap,
+        display: swap.display && {
+          ...swap.display,
+          components: [
+            ...swap.display.components,
+            ...(payOf('0.00005').display?.components.filter(
+              (component) => component.type === EParseTxComponentType.Token,
+            ) ?? []),
+          ],
+        },
+      }),
+    ).toEqual(['−0.0002 ETH (refund 0.0001)', '+0.224065 USDC']);
+  });
+
+  it('adds nothing where the call sends no coin, or the coin is unknown', () => {
     expect(withValue('approve_1000').txValue).toBeUndefined();
     expect(
       buildTxValueLine({
         value: '0x5af3107a4000',
-        components: [],
         nativeToken: undefined,
         networkId: 'evm--42161',
       }),

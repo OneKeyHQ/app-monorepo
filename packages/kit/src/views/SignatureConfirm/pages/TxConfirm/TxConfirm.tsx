@@ -594,7 +594,6 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
                   | IEncodedTxEvm
                   | undefined
               )?.value,
-              components: decodedTx.txDisplay?.components ?? [],
               nativeToken: txValueToken,
               networkId,
             })
