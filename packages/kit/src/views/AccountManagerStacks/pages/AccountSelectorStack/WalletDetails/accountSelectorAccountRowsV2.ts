@@ -21,6 +21,7 @@ import {
   useAccountSelectorValuesMapAtom,
   useActiveAccountValueAtom,
   useCurrencyPersistAtom,
+  useExternalWalletDisconnectedAccountIdsAtom,
   useIndexedAccountAddressCreationStateAtom,
   useSettingsPersistAtom,
   useSettingsValuePersistAtom,
@@ -129,6 +130,8 @@ export function useAccountSelectorAccountRowsV2({
   const [{ currencyInfo }] = useSettingsPersistAtom();
   const [settingsValue] = useSettingsValuePersistAtom();
   const [{ issues, sessionId }] = useWalletLocalSecretEnvelopeStatusAtom();
+  const [disconnectedExternalAccountIds] =
+    useExternalWalletDisconnectedAccountIdsAtom();
   const records = useMemo(
     () =>
       sections.flatMap((section) =>
@@ -285,6 +288,21 @@ export function useAccountSelectorAccountRowsV2({
               actionKey: 'account-more',
             },
           ];
+        if (
+          !platformEnv.isWebDappMode &&
+          isOthersUniversal &&
+          account?.id &&
+          accountUtils.isExternalAccount({ accountId: account.id }) &&
+          disconnectedExternalAccountIds[account.id]
+        ) {
+          subtitleSegments.push({
+            text: intl.formatMessage({
+              id: ETranslations.browser_dapp_not_connected__title,
+            }),
+            tone: 'caution',
+            separatorBefore: true,
+          });
+        }
         if (record.lseIssue) {
           const label = formatWalletLocalSecretEnvelopeStatus(intl);
           subtitleSegments.push({
@@ -355,6 +373,7 @@ export function useAccountSelectorAccountRowsV2({
       selectedAccount.indexedAccountId,
       allowSelectEmptyAccount,
       editable,
+      disconnectedExternalAccountIds,
     ],
   );
   // The cache owns only the current account set, not previous wallets.

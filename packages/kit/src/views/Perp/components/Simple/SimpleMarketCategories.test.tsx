@@ -31,7 +31,7 @@ jest.mock('@onekeyhq/components', () => ({
   getSharedButtonStyles: () => ({ sharedFrameStyles: {} }),
   useTheme: () => ({
     bgStrong: {},
-    bgAccent: {},
+    bgPrimary: {},
     text: {},
     textInverse: {},
   }),
