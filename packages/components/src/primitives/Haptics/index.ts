@@ -8,6 +8,7 @@ export const Haptics: IHaptics = {
   success() {},
   warning() {},
   error() {},
+  android() {},
 };
 
 export * from './type';

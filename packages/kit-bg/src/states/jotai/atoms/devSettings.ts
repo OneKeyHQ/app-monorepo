@@ -88,6 +88,8 @@ export interface IDevSettings {
   showWebviewDevTools?: boolean;
   // strict signature alert display
   strictSignatureAlert?: boolean;
+  // the redesigned confirm page body
+  newConfirmLayout?: boolean;
   // enable analytics requests in dev environment
   enableAnalyticsRequest?: boolean;
   autoNavigation?: {
@@ -207,6 +209,7 @@ export const {
       disableAllShortcuts: false,
       webviewDebuggingEnabled: false,
       strictSignatureAlert: false,
+      newConfirmLayout: false,
       enableAnalyticsRequest: false,
       enableKeylessDebugInfo: false,
       enableBotWalletFeature: false,
