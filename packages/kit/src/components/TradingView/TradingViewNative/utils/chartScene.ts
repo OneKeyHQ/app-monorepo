@@ -161,6 +161,7 @@ import type {
 
 export type ITradingViewNativeChartSceneFont =
   | 'axis'
+  | 'dataPanel'
   | 'legend'
   | 'legendBadge'
   | 'priceAxis'
@@ -1687,7 +1688,7 @@ export function buildTradingViewNativeChartScene({
       ? getTradingViewNativeDataPanelLayout({
           crosshairX,
           maxBottom: timeAxisY,
-          measureTextWidth: measureLegendTextWidth,
+          measureTextWidth: (text) => measureTextWidth(text, 'dataPanel'),
           plotLeft: CHART_HORIZONTAL_PADDING,
           plotRight: priceAxisX,
           rows: dataPanelRows,

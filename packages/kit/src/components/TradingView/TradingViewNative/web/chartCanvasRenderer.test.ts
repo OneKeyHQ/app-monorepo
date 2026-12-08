@@ -199,6 +199,11 @@ describe('TradingViewNative web canvas scene renderer', () => {
     );
   });
 
+  it('draws the summary window a size smaller than the legend', () => {
+    expect(getTradingViewNativeCanvasFont('dataPanel')).toBe('10px sans-serif');
+    expect(getTradingViewNativeCanvasFont('legend')).toBe('11px sans-serif');
+  });
+
   it('uses custom paint styles before the semantic fallback', () => {
     const context = createCanvasContext();
     const commands: ITradingViewNativeChartSceneCommand[] = [
