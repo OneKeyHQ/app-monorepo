@@ -247,12 +247,8 @@ export function StockSimpleChartTimeRangeSelect({
         )} ET`;
         hours = window.spansPreviousDay
           ? intl.formatMessage(
-              {
-                // Use the source copy until this key ships in the locale catalog.
-                id: 'market_chart_all_sessions_hours__desc' as ETranslations,
-                defaultMessage: 'Prev. {range}',
-              },
-              { range },
+              { id: ETranslations.market_chart_session_prev_day_time__title },
+              { time: range },
             )
           : range;
       }

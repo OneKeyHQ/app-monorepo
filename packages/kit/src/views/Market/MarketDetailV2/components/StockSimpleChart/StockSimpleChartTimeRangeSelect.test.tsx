@@ -87,6 +87,28 @@ describe('StockSimpleChartTimeRangeSelect', () => {
       expect(screen.getByText('Prev. 21:00 – 20:00 ET')).toBeTruthy();
     },
   );
+
+  it('shows the previous-day label in simplified Chinese', () => {
+    const chineseMessages = jest.requireActual<typeof messages>(
+      '@onekeyhq/shared/src/locale/json/zh_CN.json',
+    );
+    render(
+      <IntlProvider locale="zh-CN" messages={chineseMessages}>
+        <StockSimpleChartTimeRangeSelect
+          capsuleSession="fullHours"
+          height={32}
+          onSessionChange={jest.fn()}
+          session="fullHours"
+          testID="stock-chart-time-range"
+          tradingHours={US_MARKET_23X5_CONFIG}
+        />
+      </IntlProvider>,
+    );
+
+    expect(screen.getByText('全部时段').parentElement?.textContent).toContain(
+      '前日 21:00 – 20:00 ET',
+    );
+  });
 });
 
 function useStockSelection(
