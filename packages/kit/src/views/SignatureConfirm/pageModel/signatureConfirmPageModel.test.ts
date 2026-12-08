@@ -1896,6 +1896,26 @@ describe('buildTxValueLine', () => {
     ).toEqual(['−0.0002 ETH (refund 0.0001)', '+0.224065 USDC']);
   });
 
+  it('gives a bulk send without a simulation one total of the coin, at least what the call sends', () => {
+    const bulkOf = (value?: string) => {
+      const input = withValue('bulk_send', value);
+      return {
+        ...input,
+        display: input.display && {
+          ...input.display,
+          components: input.display.components.filter(
+            (component) => component.type !== EParseTxComponentType.Simulation,
+          ),
+        },
+      };
+    };
+    expect(heroOf(bulkOf())).toEqual(['−0.00005 ETH']);
+    expect(heroOf(bulkOf('0x5af3107a4000'))).toEqual(['−0.0001 ETH']);
+    expect(
+      summarize(buildSignatureConfirmPageModel(bulkOf())).recipients,
+    ).toEqual(EXPECTED.bulk_send.recipients);
+  });
+
   it('adds nothing where the call sends no coin, or the coin is unknown', () => {
     expect(withValue('approve_1000').txValue).toBeUndefined();
     expect(

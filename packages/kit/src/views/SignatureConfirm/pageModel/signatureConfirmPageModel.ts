@@ -956,10 +956,6 @@ export function buildSignatureConfirmPageModel(
     }
   }
 
-  if (isTxValueLeading && input.txValue) {
-    hero.unshift({ kind: 'asset', asset: input.txValue });
-  }
-
   // Opening the recipient's token account costs rent in the network's coin, which the server shows as that coin going
   // out: it reads as the rent, under the network fee, rather than an amount sent. A reading without that line still
   // says the rent; one with the coin going out by another amount keeps its own line, so the page never gives two figures.
@@ -989,6 +985,7 @@ export function buildSignatureConfirmPageModel(
 
   // A send to several addresses says at the top what it sends in all: a bulk send's simulation when the server gives one,
   // otherwise what its addresses get added up, one line per coin. NFTs don't add up, so a send of them says none.
+  let isTxValueTotalled = false;
   if ((isBulkSend || isLocalMultiSend) && !hasSimulation && recipients.length) {
     const totals = new Map<string, ISignatureConfirmPageAsset>();
     const isSummable = recipients.every(({ asset }) => {
@@ -1002,9 +999,25 @@ export function buildSignatureConfirmPageModel(
     });
     if (isSummable) {
       for (const asset of totals.values()) {
-        hero.push({ kind: 'asset', asset });
+        // The coin's total is at least the call's own value, which it stands for.
+        if (txValueIdentity && outflowIdentity(asset) === txValueIdentity) {
+          isTxValueTotalled = true;
+          hero.push({
+            kind: 'asset',
+            asset: new BigNumber(getAmountParsed(asset))
+              .abs()
+              .isLessThan(txValueAmount)
+              ? withAmount(asset, txValueAmount)
+              : asset,
+          });
+        } else {
+          hero.push({ kind: 'asset', asset });
+        }
       }
     }
+  }
+  if (isTxValueLeading && input.txValue && !isTxValueTotalled) {
+    hero.unshift({ kind: 'asset', asset: input.txValue });
   }
 
   if (!isTransaction && !isDescribedSignature) {
