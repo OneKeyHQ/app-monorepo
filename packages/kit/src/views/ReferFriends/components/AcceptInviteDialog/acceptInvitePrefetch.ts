@@ -17,8 +17,7 @@ const UNKNOWN_LOOKUP: IInviteCodeLookupResult = {
 
 // Upper bound on each read, measured here: the service bounds a request at
 // 3s, but a retry on another route or a slow bridge can stretch that. Past
-// it the dialog opens with the generic invite and the default rate; the
-// rate hook still picks up a late config.
+// it the dialog opens with the generic invite and no rate.
 const READ_WAIT_MS = 3000;
 // A landing that never opens the dialog must not leave a stale answer for
 // the next link with the same code.
@@ -59,8 +58,10 @@ function startPrefetch(referralCode: string): IPrefetchEntry {
           }),
         UNKNOWN_LOOKUP,
       ),
+      // The server's current rate, never the cache: a cached rate can be one
+      // the server has since paused, and the user could bind on it.
       readWithin(
-        () => backgroundApiProxy.serviceReferralCode.getPostConfig(),
+        () => backgroundApiProxy.serviceReferralCode.fetchPostConfig(),
         undefined,
       ),
     ]).then(([lookup, postConfig]) => ({ lookup, postConfig })),

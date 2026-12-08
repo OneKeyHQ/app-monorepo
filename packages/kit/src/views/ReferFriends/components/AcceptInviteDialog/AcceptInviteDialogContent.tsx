@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 import { StyleSheet } from 'react-native';
@@ -24,6 +24,10 @@ import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accoun
 import type { OneKeyError } from '@onekeyhq/shared/src/errors';
 import { EOneKeyErrorClassNames } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
+import {
+  EAppEventBusNames,
+  appEventBus,
+} from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type {
@@ -36,7 +40,6 @@ import {
 } from '@onekeyhq/shared/src/routes';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 
-import { useInvitePostConfig } from '../../hooks/useInvitePostConfig';
 import {
   useFetchWalletsWithBoundStatus,
   useWalletBoundReferralCode,
@@ -48,6 +51,10 @@ import { collapseNicknameMask } from '../../utils/inviterNickname';
 
 import { getAcceptInviteViewState } from './getAcceptInviteViewState';
 import { InviterAvatar } from './InviterAvatar';
+import {
+  getInviteeDiscountToPromise,
+  nextShownPostConfig,
+} from './inviteRebatePromise';
 
 import type { IAcceptInviteViewState } from './getAcceptInviteViewState';
 import type { IWalletWithReferralBindStatus } from '../../hooks/useWalletBoundReferralCode/useFetchWalletsWithBoundStatus';
@@ -149,10 +156,19 @@ export function AcceptInviteDialogContent({
   const { confirmBindReferralCode } = useWalletBoundReferralCode();
   const getWalletStatusLabel = useWalletStatusLabel();
 
-  // The hook follows a background refresh of the rate; until it has read
-  // the cache, the rate read before opening stands in.
-  const { postConfig: latestPostConfig } = useInvitePostConfig();
-  const postConfig = latestPostConfig ?? initialPostConfig;
+  // Read from the server just before opening (never the cache, which can
+  // hold a rate the server has paused), so the header is final on first
+  // paint. A later refresh may only change or withdraw a line already shown.
+  const [postConfig, setPostConfig] = useState(initialPostConfig);
+  useEffect(() => {
+    const onUpdated = (config: IInvitePostConfig) => {
+      setPostConfig((shown) => nextShownPostConfig(shown, config));
+    };
+    appEventBus.on(EAppEventBusNames.ReferralPostConfigUpdated, onUpdated);
+    return () => {
+      appEventBus.off(EAppEventBusNames.ReferralPostConfigUpdated, onUpdated);
+    };
+  }, []);
   const { walletsWithStatus, isWalletReadFailed, refreshWalletsWithStatus } =
     useFetchWalletsWithBoundStatus();
 
@@ -326,14 +342,7 @@ export function AcceptInviteDialogContent({
   // usual one: same icon size and rhythm as the inviter's avatar.
   const nickname = lookup.profile?.nickname?.trim();
   const inviterName = nickname ? collapseNicknameMask(nickname) : undefined;
-  // Promise a rebate only once the server has given a positive rate: a zero
-  // rate means it is paused, and an unknown one (a slow or failed read) must
-  // not fall back to a default the user could bind on.
-  const inviteeDiscount = postConfig?.inviteeDiscount;
-  const canPromiseRebate =
-    typeof inviteeDiscount?.amount === 'number' &&
-    inviteeDiscount.amount > 0 &&
-    Boolean(inviteeDiscount.unit);
+  const inviteeDiscount = getInviteeDiscountToPromise(postConfig);
   const header = (
     <Dialog.Header
       icon={lookup.profile ? undefined : 'GiftOutline'}
@@ -354,7 +363,7 @@ export function AcceptInviteDialogContent({
             })
       }
       description={
-        canPromiseRebate
+        inviteeDiscount
           ? intl.formatMessage(
               { id: ETranslations.referral_accept_invite__desc },
               { amount: formatInviteeDiscountFromConfig(inviteeDiscount) },
@@ -387,7 +396,10 @@ export function AcceptInviteDialogContent({
       const noticeIds = {
         noWallet: ETranslations.referral_apply_code_no_wallet_desc,
         allBound: ETranslations.referral_apply_code_all_bound,
-        notApplicable: ETranslations.referral_not_applicable_desc,
+        // Past the window, possibly with others already bound: one notice
+        // that covers both reasons.
+        notApplicable:
+          ETranslations.referral_accept_invite_no_eligible_wallet__desc,
       } as const;
       notice = intl.formatMessage({ id: noticeIds[viewState.kind] });
       footer = (
@@ -407,7 +419,7 @@ export function AcceptInviteDialogContent({
         id:
           viewState.kind === 'statusUnavailable'
             ? ETranslations.global_network_error
-            : ETranslations.referral_perks_load_failed__msg,
+            : ETranslations.referral_accept_invite_wallets_load_failed__msg,
       });
       footer = (
         <Dialog.Footer
