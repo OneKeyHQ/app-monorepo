@@ -2,6 +2,7 @@ import { validateSnapshot } from '@onekeyfe/react-native-native-list';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ETransactionType } from '@onekeyhq/shared/types/signatureRecord';
 import type {
   IConnectedSite,
@@ -72,14 +73,11 @@ jest.mock('@onekeyfe/react-native-native-list', () => {
   };
 });
 
-jest.mock(
-  '@onekeyhq/kit/src/views/Home/components/HomeHistoryListView/historyActivityRows',
-  () => ({
-    formatHistoryNumber: (value: string, options: { symbol?: string }) => ({
-      text: `${value} ${options.symbol ?? ''}`.trim(),
-    }),
+jest.mock('@onekeyhq/kit/src/utils/nativeListText', () => ({
+  formatHistoryNumber: (value: string, options: { symbol?: string }) => ({
+    text: `${value} ${options.symbol ?? ''}`.trim(),
   }),
-);
+}));
 
 const colors = {
   footerBackground: '#F9F9F9',
@@ -243,8 +241,10 @@ describe('buildSignedTransactionRows', () => {
     assertValid(rows);
     const swap = byKey<ActivityRow>(rows, 'swap:body');
     expect(swap.secondaryLeading).toBeDefined();
+    // Web: the from-amount is a second entry with the secondary tone.
     expect(swap.amounts).toEqual([
-      expect.objectContaining({ text: '+3 B', secondaryText: '-2 A' }),
+      expect.objectContaining({ text: '+3 B', tone: 'primary' }),
+      expect.objectContaining({ text: '-2 A', tone: 'secondary' }),
     ]);
     expect(byKey<ActivityRow>(rows, 'approve:body').amounts?.[0].text).toBe(
       `t:${ETranslations.swap_page_provider_approve_amount_un_limit}`,
@@ -256,6 +256,37 @@ describe('buildSignedTransactionRows', () => {
     expect(contract.type).toBe('identity');
     expect(contract.leading.kind).toBe('icon');
     expect(contract.trailing).toBeUndefined();
+  });
+
+  it('puts the swap from-amount on the secondary line on native', () => {
+    const isNative = jest.replaceProperty(platformEnv, 'isNative', true);
+    const { rows } = buildSignedTransactionRows(
+      [
+        {
+          title: 'Today',
+          data: [
+            tx({
+              hash: 'swap',
+              data: {
+                type: ETransactionType.SWAP,
+                fromNetworkId: 'evm--1',
+                toNetworkId: 'evm--1',
+                fromAmount: '2',
+                toAmount: '3',
+                fromToken: { name: 'A', symbol: 'a', address: '' },
+                toToken: { name: 'B', symbol: 'b', address: '' },
+              },
+            }),
+          ],
+        },
+      ],
+      { colors, translate, earnLabel },
+    );
+    assertValid(rows);
+    isNative.restore();
+    expect(byKey<ActivityRow>(rows, 'swap:body').amounts).toEqual([
+      expect.objectContaining({ text: '+3 B', secondaryText: '-2 A' }),
+    ]);
   });
 });
 

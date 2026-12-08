@@ -14,6 +14,7 @@ import {
   getTxActionTransferInfo,
   groupTransfersByToken,
 } from '@onekeyhq/kit/src/components/TxAction/TxActionTransfer';
+import { formatHistoryNumber } from '@onekeyhq/kit/src/utils/nativeListText';
 import {
   resolvePrivacyChainTargetDisplay,
   toPrivacyChainLocalWalletDisplay,
@@ -27,7 +28,6 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { formatTime } from '@onekeyhq/shared/src/utils/dateUtils';
 import { getHistoryTxDisplayStatus } from '@onekeyhq/shared/src/utils/historyUtils';
-import { numberFormatAsRenderText } from '@onekeyhq/shared/src/utils/numberUtils';
 import {
   collectPrivacyChainOwnAddresses,
   getPrivacyChainPublicDisplayAddress,
@@ -57,6 +57,9 @@ import type {
 } from '@onekeyfe/react-native-native-list';
 import type { IntlShape } from 'react-intl';
 
+// Kept for existing Home callers; the formatter lives with NativeList text helpers.
+export { formatHistoryNumber };
+
 export type IHistoryAmount = {
   key: string;
   text: string;
@@ -73,45 +76,6 @@ export type IHistoryNetworkBadge = {
   textColor?: string;
   backgroundColor?: string;
 };
-
-export function formatHistoryNumber(
-  value: string | undefined,
-  options: {
-    symbol?: string;
-    currency?: string;
-    balance?: boolean;
-    hideValue?: boolean;
-    signs?: boolean;
-  },
-): Pick<IHistoryAmount, 'text' | 'textSegments'> {
-  if (options.hideValue) {
-    return {
-      text:
-        options.balance && options.symbol ? `**** ${options.symbol}` : '****',
-    };
-  }
-  if (!value || value === '-') return { text: '-' };
-  // Multi-asset summaries contain localized descriptions, not numeric values.
-  if (new BigNumber(value).isNaN()) return { text: value };
-  const rendered = numberFormatAsRenderText(value, {
-    formatter: options.balance ? 'balance' : 'value',
-    formatterOptions: {
-      tokenSymbol: options.symbol,
-      currency: options.currency,
-      showPlusMinusSigns: options.signs,
-    },
-  });
-  if (typeof rendered === 'string') return { text: rendered };
-  const textSegments = rendered.map<ValueTextSegment>((part) =>
-    typeof part === 'string'
-      ? { text: part }
-      : {
-          text: String(part.value),
-          ...(part.type === 'sub' ? { style: 'subscript' as const } : {}),
-        },
-  );
-  return { text: textSegments.map((part) => part.text).join(''), textSegments };
-}
 
 // `letter.size` is the circle the web history renderer draws: 40 for a single
 // token, 24 inside a send/receive pair and 20 for a table amount.

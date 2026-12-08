@@ -110,7 +110,8 @@ export const useGetSignatureSections = <T extends { createdAt: number }>(
       hasLoadedFirstPageRef.current = true;
       return {
         sections: groupBy(isSearch ? resp : ref.current),
-        ending: resp.length < query.limit,
+        // A filtered query returns every match at once.
+        ending: Boolean(isSearch) || resp.length < query.limit,
         networkId,
         address,
         hasError: false,

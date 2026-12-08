@@ -1,6 +1,8 @@
-import { formatHistoryNumber } from '@onekeyhq/kit/src/views/Home/components/HomeHistoryListView/historyActivityRows';
+import { truncateNativeListText } from '@onekeyhq/kit/src/utils/nativeListSnapshot';
+import { formatHistoryNumber } from '@onekeyhq/kit/src/utils/nativeListText';
 import { IMPL_EVM } from '@onekeyhq/shared/src/engine/engineConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { formatTime } from '@onekeyhq/shared/src/utils/dateUtils';
 import { ETransactionType } from '@onekeyhq/shared/types/signatureRecord';
@@ -25,8 +27,6 @@ import type {
   TrailingAccessory,
 } from '@onekeyfe/react-native-native-list';
 
-// Matches the NativeList per-text limit; longer strings fail validation.
-const MAX_TEXT_LENGTH = 4096;
 // Geometry of the original cards: `pb="$3"` between cards, `p="$3"` blocks.
 const CARD_GAP = 12;
 const CARD_PADDING = 12;
@@ -66,12 +66,38 @@ type IBuildContext = {
   translate: ITranslate;
 };
 
-function truncateText(text: string): string {
-  if (text.length <= MAX_TEXT_LENGTH) return text;
-  let end = MAX_TEXT_LENGTH;
-  // NativeList counts UTF-16 code units; avoid cutting a surrogate pair.
-  if (/^[\uD800-\uDBFF]$/.test(text[end - 1])) end -= 1;
-  return text.slice(0, end);
+// The second amount is a 14 subdued line under the first, as in the original
+// swap and earn rows. Native renders it as the entry's secondary line; the Web
+// stacked template shows secondary lines only in table mode, so Web gets a
+// second entry with the secondary tone instead.
+function stackedAmounts(amounts: IAmountText[]): ActivityAmount[] {
+  const [first, second] = amounts;
+  if (platformEnv.isNative || !second) {
+    return [
+      {
+        key: 'amount',
+        text: first.text,
+        textSegments: first.textSegments,
+        secondaryText: second?.text,
+        secondaryTextSegments: second?.textSegments,
+        tone: 'primary',
+      },
+    ];
+  }
+  return [
+    {
+      key: 'amount',
+      text: first.text,
+      textSegments: first.textSegments,
+      tone: 'primary',
+    },
+    {
+      key: 'amount:secondary',
+      text: second.text,
+      textSegments: second.textSegments,
+      tone: 'secondary',
+    },
+  ];
 }
 
 function formatRecordTime(createdAt: number) {
@@ -154,7 +180,7 @@ function cardHeader({
   return {
     type: 'action',
     key,
-    title: truncateText(title),
+    title: truncateNativeListText(title),
     actionKey: 'header',
     tone: 'neutral',
     pressDisabled: true,
@@ -232,7 +258,9 @@ function cardFooter({
     type: 'identity',
     key,
     leading: networkVisual(logoURI),
-    title: truncateText(accountUtils.shortenAddress({ address }) || address),
+    title: truncateNativeListText(
+      accountUtils.shortenAddress({ address }) || address,
+    ),
     trailing,
     collapseEmptyTrailing: !trailing?.length,
     pressDisabled: true,
@@ -262,7 +290,7 @@ function sectionHeader(
     type: 'sectionHeader',
     key: sectionKey,
     sectionKey,
-    title: truncateText(title),
+    title: truncateNativeListText(title),
     pressDisabled: true,
     // SectionList.SectionHeader: 36 high, $headingSm in $textSubdued.
     style: {
@@ -389,7 +417,7 @@ function transactionBody(
       };
       title = translate(ETranslations.transaction__contract_interaction);
   }
-  const displayTitle = truncateText(title);
+  const displayTitle = truncateNativeListText(title);
   if (!amounts.length) {
     // The iOS activity template truncates the title when it has no amounts;
     // the identity template lays out the same geometry without them.
@@ -420,18 +448,7 @@ function transactionBody(
     leading,
     secondaryLeading,
     title: displayTitle,
-    // One entry: the second amount is its secondary line (14 subdued), as in
-    // the original swap and earn rows.
-    amounts: [
-      {
-        key: 'amount',
-        text: amounts[0].text,
-        textSegments: amounts[0].textSegments,
-        secondaryText: amounts[1]?.text,
-        secondaryTextSegments: amounts[1]?.textSegments,
-        tone: 'primary',
-      },
-    ],
+    amounts: stackedAmounts(amounts),
     presentation: 'stacked',
     pressDisabled: true,
     separator: false,
@@ -547,10 +564,10 @@ export function buildSignedMessageRows(
         key: `${key}:body`,
         title: '',
         time: '',
-        body: truncateText(getSignedMessageDisplayText(item)),
+        body: truncateNativeListText(getSignedMessageDisplayText(item)),
         bodyLines: 3,
         // Opens the full content; the card shows only the first lines.
-        accessibilityLabel: truncateText(item.title),
+        accessibilityLabel: truncateNativeListText(item.title),
         style: {
           // The TextArea adds its own inset inside the 12-point block.
           horizontalPadding: CARD_PADDING * 2,
@@ -588,7 +605,7 @@ export function buildSignedMessageRows(
             ? [
                 {
                   kind: 'badge',
-                  text: truncateText(primaryType),
+                  text: truncateNativeListText(primaryType),
                   textColor: colors.badgeInfoText,
                   backgroundColor: colors.badgeInfoBackground,
                 },
@@ -650,7 +667,7 @@ export function buildConnectedSiteRows(
             backgroundColor: '#00000000',
           },
         },
-        title: truncateText(getConnectedSiteTitle(item.url)),
+        title: truncateNativeListText(getConnectedSiteTitle(item.url)),
         collapseEmptyTrailing: true,
         pressDisabled: true,
         style: {

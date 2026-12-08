@@ -10,8 +10,8 @@ import { AppPagerContent } from '@onekeyhq/kit/src/components/AppPager/AppPagerC
 import { useAppPagerPage } from '@onekeyhq/kit/src/components/AppPager/useAppPagerPage';
 import { useNativeListTheme } from '@onekeyhq/kit/src/hooks/useNativeListTheme';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
+import { prepareNativeListSnapshot } from '@onekeyhq/kit/src/utils/nativeListSnapshot';
 import { TokenDetailsPaginationObserver } from '@onekeyhq/kit/src/views/AssetDetails/pages/TokenDetails/TokenDetailsPager';
-import { prepareHomeNativeListSnapshot } from '@onekeyhq/kit/src/views/Home/components/homeNativeListSnapshot';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import type { ISignatureRowColors } from './signatureRecordRows';
@@ -86,22 +86,24 @@ function SignatureNativeListContent({
     () => JSON.stringify(rows.map((row) => row.key)),
     [rows],
   );
-  const [webGeneration, setWebGeneration] = useState({
+  // NativeList emits end-reached once per generation, so every appended page
+  // or filter reset needs a new one for the next page to load.
+  const [listGeneration, setListGeneration] = useState({
     structure: rowStructure,
     generation: 1,
   });
-  if (!platformEnv.isNative && webGeneration.structure !== rowStructure) {
+  if (listGeneration.structure !== rowStructure) {
     // Commit structure and generation together, including interrupted renders.
-    setWebGeneration({
+    setListGeneration({
       structure: rowStructure,
-      generation: webGeneration.generation + 1,
+      generation: listGeneration.generation + 1,
     });
   }
-  const generation = platformEnv.isNative ? 1 : webGeneration.generation;
+  const { generation } = listGeneration;
   const isLoadingMore = isLoading && rows.length > 0;
   const snapshot = useMemo<NativeListSnapshot>(
     () =>
-      prepareHomeNativeListSnapshot({
+      prepareNativeListSnapshot({
         schemaVersion: 1,
         generation,
         layout: {
