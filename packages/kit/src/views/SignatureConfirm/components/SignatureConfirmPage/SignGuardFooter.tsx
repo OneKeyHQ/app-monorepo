@@ -427,7 +427,6 @@ export function SignGuardFooter({
   isTicked,
   tickTestID,
   onTick,
-  actionButton,
   extra,
   onConfirm,
   onReject,
@@ -443,8 +442,6 @@ export function SignGuardFooter({
   isTicked: boolean;
   tickTestID: string;
   onTick: (isTicked: boolean) => void;
-  // In the action's place, where there is nothing to tick: an unusually high fee asks for a look first.
-  actionButton?: ReactNode;
   // A choice the request offers, over the decision.
   extra?: ReactNode;
   onConfirm: () => void;
@@ -517,30 +514,26 @@ export function SignGuardFooter({
         position="relative"
         {...(isWide || halves.isStacked ? null : GROW)}
       >
-        {actionButton && !isRed && !isTickNeeded ? (
-          actionButton
-        ) : (
-          <SignGuardButton
-            {...(isRed
-              ? { label: rejectLabel, isBlocked: isSending }
-              : {
-                  ...button,
-                  label,
-                  isChecking,
-                  isInternalRequest,
-                  isWaiting,
-                  isSending,
-                  isBlocked,
-                  isTickMissing,
-                  isGuarded: state.isGuarded,
-                  onPressOff: pointAtTick,
-                })}
-            describedBy={describedBy}
-            backing={isGrowing ? <SignGuardButtonBacking /> : null}
-            leavingX={isGrowing ? halves.middleX : 0}
-            onPress={isRed ? onReject : onConfirm}
-          />
-        )}
+        <SignGuardButton
+          {...(isRed
+            ? { label: rejectLabel, isBlocked: isSending }
+            : {
+                ...button,
+                label,
+                isChecking,
+                isInternalRequest,
+                isWaiting,
+                isSending,
+                isBlocked,
+                isTickMissing,
+                isGuarded: state.isGuarded,
+                onPressOff: pointAtTick,
+              })}
+          describedBy={describedBy}
+          backing={isGrowing ? <SignGuardButtonBacking /> : null}
+          leavingX={isGrowing ? halves.middleX : 0}
+          onPress={isRed ? onReject : onConfirm}
+        />
         {isWide ? beam : null}
       </YStack>
       {isWide ? null : <YStack {...NARROW_BEAM}>{beam}</YStack>}

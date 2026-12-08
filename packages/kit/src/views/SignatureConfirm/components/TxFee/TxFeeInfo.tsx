@@ -130,7 +130,6 @@ import {
   getGasAccountErrorMessageKey,
 } from '../../constants/gasAccountErrorCodes';
 import { useOneKeyIdIdentityChange } from '../../hooks/useOneKeyIdIdentityChange';
-import { usePreCheckFeeInfo } from '../../hooks/usePreCheckFeeInfo';
 import {
   isGasAccountQuoteEligible,
   resolveSponsorPayerState,
@@ -3284,77 +3283,6 @@ function TxFeeInfo(props: IProps) {
     networkId,
     transferPayload,
   });
-  // Unusually high (T3.9): the pre-send check runs on the fee before the tap, so the row and the button can say so. Only a
-  // fee the check flags says so; one it couldn't check says nothing here, and the check at the tap still asks.
-  const { checkFeeInfoVerdict } = usePreCheckFeeInfo();
-  const overflowFee = selectedFee?.feeInfos?.[0];
-  const overflowFeeAmount = overflowFee?.totalNative;
-  const overflowFeeSymbol = overflowFee?.feeInfo?.common?.nativeSymbol ?? '';
-  const overflowEncodedTx = unsignedTxs[0]?.encodedTx;
-  const isOverflowCheckable = Boolean(
-    isRowLayout &&
-    txFeeInfoInit &&
-    !isMultiTxs &&
-    !isPayerManagedByService &&
-    gasAccountUiState.selectedPayer !== 'gasAccount' &&
-    overflowFeeAmount &&
-    overflowEncodedTx,
-  );
-  // A fee that moves a little with each estimate keeps its answer; a pick that changes it asks again. Only the latest
-  // check's answer lands.
-  const lastOverflowCheckRef = useRef<{ amount: string; symbol: string }>(
-    undefined,
-  );
-  const overflowCheckIdRef = useRef(0);
-  useEffect(() => {
-    if (!isOverflowCheckable || !overflowFeeAmount || !overflowEncodedTx) {
-      overflowCheckIdRef.current += 1;
-      lastOverflowCheckRef.current = undefined;
-      updateSendTxStatus({ isFeeOverflow: false });
-      return;
-    }
-    const last = lastOverflowCheckRef.current;
-    if (
-      last &&
-      last.symbol === overflowFeeSymbol &&
-      new BigNumber(overflowFeeAmount)
-        .minus(last.amount)
-        .abs()
-        .lte(new BigNumber(last.amount).times(0.05))
-    ) {
-      return;
-    }
-    lastOverflowCheckRef.current = {
-      amount: overflowFeeAmount,
-      symbol: overflowFeeSymbol,
-    };
-    overflowCheckIdRef.current += 1;
-    const checkId = overflowCheckIdRef.current;
-    const land = (isOverflow: boolean) => {
-      if (overflowCheckIdRef.current === checkId) {
-        updateSendTxStatus({ isFeeOverflow: isOverflow });
-      }
-    };
-    void checkFeeInfoVerdict({
-      accountId,
-      networkId,
-      feeAmount: overflowFeeAmount,
-      feeSymbol: overflowFeeSymbol,
-      encodedTx: overflowEncodedTx,
-    })
-      .then((verdict) => land(verdict === 'overflow'))
-      .catch(() => land(false));
-  }, [
-    accountId,
-    checkFeeInfoVerdict,
-    isOverflowCheckable,
-    networkId,
-    overflowEncodedTx,
-    overflowFeeAmount,
-    overflowFeeSymbol,
-    updateSendTxStatus,
-  ]);
-
   if (isRowLayout) {
     if (isPageLoading) {
       return <SignatureConfirmSkeletonRow labelWidth={80} valueWidth={120} />;
@@ -3548,24 +3476,6 @@ function TxFeeInfo(props: IProps) {
               {renderOriginalFeeInfo()}
             </>
           )}
-          {/* Unusually high: said on the fee before the tap (T3.9). */}
-          {sendTxStatus.isFeeOverflow ? (
-            <XStack
-              alignItems="center"
-              gap="$1"
-              px="$2"
-              py="$0.5"
-              borderRadius="$1"
-              bg="$bgStrong"
-            >
-              <Icon name="GasSolid" size="$4" color="$iconSubdued" />
-              <SizableText size="$bodySmMedium" color="$textSubdued">
-                {intl.formatMessage({
-                  id: ETranslations.tx_confirm_fee_unusually_high_tag__title,
-                })}
-              </SizableText>
-            </XStack>
-          ) : null}
           {/* Not sponsored after all: the fee to pay, and why (T3.7). */}
           {sendTxStatus.sponsorFallbackReason ? (
             <SizableText

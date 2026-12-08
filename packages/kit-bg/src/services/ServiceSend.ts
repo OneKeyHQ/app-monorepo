@@ -134,7 +134,6 @@ import type {
   IBuildUnsignedTxParams,
   INativeAmountInfo,
   IPreCheckFeeInfoParams,
-  IPreCheckFeeInfoVerdict,
   ISignTransactionParamsBase,
   ISignTransactionPrefetchedCredentials,
   ITokenApproveInfo,
@@ -1387,19 +1386,11 @@ class ServiceSend extends ServiceBase {
 
   @backgroundMethod()
   public async preCheckIsFeeInfoOverflow(params: IPreCheckFeeInfoParams) {
-    // A check that didn't finish shows the fee alert by default.
-    return (await this.preCheckFeeInfoVerdict(params)) !== 'normal';
-  }
-
-  @backgroundMethod()
-  public async preCheckFeeInfoVerdict(
-    params: IPreCheckFeeInfoParams,
-  ): Promise<IPreCheckFeeInfoVerdict> {
     const devSettings =
       await this.backgroundApi.serviceDevSetting.getDevSetting();
 
     if (devSettings.enabled && devSettings.settings?.enableMockHighTxFee) {
-      return 'overflow';
+      return true;
     }
 
     if (
@@ -1416,11 +1407,9 @@ class ServiceSend extends ServiceBase {
         // shown needs review, since each runtime already fixes or caps the fee.
         return !new BigNumber(tx.fee)
           .shiftedBy(-tx.decimals)
-          .eq(params.feeAmount)
-          ? 'overflow'
-          : 'normal';
+          .eq(params.feeAmount);
       } catch {
-        return 'unknown';
+        return true;
       }
     }
 
@@ -1431,13 +1420,13 @@ class ServiceSend extends ServiceBase {
         });
       // custom network will skip pre-check
       if (isCustomNetwork) {
-        return 'normal';
+        return false;
       }
       const isLightningNetwork = networkUtils.isLightningNetworkByNetworkId(
         params.networkId,
       );
       if (isLightningNetwork) {
-        return 'normal';
+        return false;
       }
       const { networkId, feeAmount, feeTokenSymbol, encodedTx } = params;
       const privateTx = isStarknetPrivateTransaction(networkId, encodedTx);
@@ -1462,9 +1451,10 @@ class ServiceSend extends ServiceBase {
           : { headers: await this.getOneKeyIdAuthHeaders() },
       );
 
-      return resp.data.data.success ? 'normal' : 'overflow';
+      return !resp.data.data.success;
     } catch {
-      return 'unknown';
+      // pre-check failed, return true to show fee info alert by default
+      return true;
     }
   }
 

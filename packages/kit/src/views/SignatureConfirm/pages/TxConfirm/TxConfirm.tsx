@@ -776,14 +776,13 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
     ),
     [headerCaption, isWide, pageTitle, siteHost, siteState],
   );
-  // The network fee's choices open in place of the request (T3.2); an unusually high fee opens them with the reason and
-  // a hold to go ahead anyway (T3.10). Custom pushes its fields over the choices (T3.3); Save goes back to the request.
-  const [feeChoicesMode, setFeeChoicesMode] = useState<'pick' | 'highFee'>();
+  // The network fee's choices open in place of the request (T3.2). Custom pushes its fields over the choices (T3.3); Save
+  // goes back to the request.
+  const [isFeeChoicesOpen, setIsFeeChoicesOpen] = useState(false);
   const [isFeeCustomOpen, setIsFeeCustomOpen] = useState(false);
-  const openFeeChoices = useCallback(() => setFeeChoicesMode('pick'), []);
-  const reviewHighFee = useCallback(() => setFeeChoicesMode('highFee'), []);
+  const openFeeChoices = useCallback(() => setIsFeeChoicesOpen(true), []);
   const closeFeeChoices = useCallback(() => {
-    setFeeChoicesMode(undefined);
+    setIsFeeChoicesOpen(false);
     setIsFeeCustomOpen(false);
   }, []);
   const openFeeCustom = useCallback(() => setIsFeeCustomOpen(true), []);
@@ -877,7 +876,7 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
   if (currentTxUuid !== inPlaceTxUuid) {
     setInPlaceTxUuid(currentTxUuid);
     if (isQueueMode) {
-      setFeeChoicesMode(undefined);
+      setIsFeeChoicesOpen(false);
       setIsFeeCustomOpen(false);
       setIsApprovalChoicesOpen(false);
       setIsApprovalCustomOpen(false);
@@ -907,7 +906,7 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
           onBack: closeApprovalChoices,
         };
     inPlacePage = isApprovalCustomOpen ? 'approvalCustom' : 'approvalChoices';
-  } else if (feeChoicesMode) {
+  } else if (isFeeChoicesOpen) {
     pushedPage = isFeeCustomOpen
       ? { title: feeCustomTitle, onBack: closeFeeCustom, depth: 2 }
       : { title: feeChoicesTitle, onBack: closeFeeChoices };
@@ -969,7 +968,7 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
         />
       );
     }
-    if (!feeChoicesMode) {
+    if (!isFeeChoicesOpen) {
       return null;
     }
     const feeCustom = <TxFeeCustom onSaved={closeFeeChoices} />;
@@ -977,7 +976,6 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
       <SignGuardPush
         page={
           <TxFeeChoices
-            isHighFeeReview={feeChoicesMode === 'highFee'}
             onClose={closeFeeChoices}
             onOpenCustom={openFeeCustom}
           />
@@ -993,10 +991,10 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
     closeApprovalChoices,
     closeFeeChoices,
     editedApproval,
-    feeChoicesMode,
     isApprovalAmountShown,
     isApprovalCustomOpen,
     isDataOpen,
+    isFeeChoicesOpen,
     isFeeCustomOpen,
     networkId,
     openApprovalCustom,
@@ -1460,8 +1458,6 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
               isNewLayout={isNewLayoutPage}
               inPlacePage={inPlacePage}
               approvalCustomSave={approvalCustomSave}
-              isHighFeeReview={feeChoicesMode === 'highFee'}
-              onReviewHighFee={reviewHighFee}
               signGuardVerdict={signGuardVerdict}
               signGuardRequestKey={securityCheckRequestKey}
             />

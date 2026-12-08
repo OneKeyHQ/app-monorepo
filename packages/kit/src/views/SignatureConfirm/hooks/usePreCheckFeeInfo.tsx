@@ -52,44 +52,38 @@ function ExtremelyHighFeeDialogContent({
   );
 }
 
-type IFeeInfoPreCheckParams = {
-  accountId: string;
-  networkId: string;
-  encodedTx: IEncodedTx;
-  feeAmount: string;
-  feeSymbol: string;
-};
-
 function usePreCheckFeeInfo() {
   const intl = useIntl();
-  const checkFeeInfoVerdict = useCallback(
+  const checkFeeInfoIsOverflow = useCallback(
     async ({
       accountId,
       networkId,
       feeAmount,
       feeSymbol,
       encodedTx,
-    }: IFeeInfoPreCheckParams) => {
+    }: {
+      accountId: string;
+      networkId: string;
+      encodedTx: IEncodedTx;
+      feeAmount: string;
+      feeSymbol: string;
+    }) => {
       const { serviceSend, serviceAccount } = backgroundApiProxy;
       const accountAddress = await serviceAccount.getAccountAddressForApi({
         accountId,
         networkId,
       });
-      return serviceSend.preCheckFeeInfoVerdict({
+      const isFeeInfoOverflow = await serviceSend.preCheckIsFeeInfoOverflow({
         encodedTx,
         feeAmount,
         feeTokenSymbol: feeSymbol,
         networkId,
         accountAddress,
       });
+
+      return isFeeInfoOverflow;
     },
     [],
-  );
-  // A check that didn't finish shows the fee alert by default.
-  const checkFeeInfoIsOverflow = useCallback(
-    async (params: IFeeInfoPreCheckParams) =>
-      (await checkFeeInfoVerdict(params)) !== 'normal',
-    [checkFeeInfoVerdict],
   );
 
   const showFeeInfoOverflowConfirm = useCallback(
@@ -126,11 +120,7 @@ function usePreCheckFeeInfo() {
     [intl],
   );
 
-  return {
-    checkFeeInfoVerdict,
-    checkFeeInfoIsOverflow,
-    showFeeInfoOverflowConfirm,
-  };
+  return { checkFeeInfoIsOverflow, showFeeInfoOverflowConfirm };
 }
 
 export { usePreCheckFeeInfo };

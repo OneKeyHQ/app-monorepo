@@ -379,15 +379,6 @@ export type ISignGuardSurface =
   | 'caution'
   | 'critical';
 
-// The surface a button takes over is the one on screen just before it: the last one committed.
-export function useSignGuardPreviousSurface(surface: ISignGuardSurface) {
-  const [previous, setPrevious] = useState(surface);
-  useEffect(() => {
-    setPrevious(surface);
-  }, [surface]);
-  return previous;
-}
-
 // Pressed, a capsule sinks to 0.97 in 150 ms and comes back in 200 ms, its surface with it.
 const PRESSED_SCALE = 0.97;
 const PRESS_IN_MS = 150;

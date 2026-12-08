@@ -28,12 +28,7 @@ import { ERootRoutes } from '@onekeyhq/shared/src/routes';
 import type { IWcPayPreBroadcastRecord } from '@onekeyhq/shared/src/walletConnect/payTypes';
 import type { IPrimeInfiniBeforeBroadcastAction } from '@onekeyhq/shared/types/prime/primeTypes';
 
-import { HighFeeLookButton } from '../SignatureConfirmPage/HighFeeButtons';
-
-import TxConfirmActions, {
-  getSignedFeeFields,
-  isNoFieldRaised,
-} from './TxConfirmActions';
+import TxConfirmActions from './TxConfirmActions';
 
 type IFooterActions = {
   confirmButton?: {
@@ -60,7 +55,7 @@ const mockGetDevice = jest.fn<Promise<unknown>, [unknown]>();
 let mockAfterSendEnabled = false;
 let mockPayer = 'gasAccount';
 let mockFeeOverflow = false;
-let mockTxStatus: { isSubmitting: boolean; isFeeOverflow?: boolean } = {
+let mockTxStatus: { isSubmitting: boolean } = {
   isSubmitting: false,
 };
 let mockAcceptFeeOverflow = true;
@@ -295,10 +290,6 @@ jest.mock('../SignatureConfirmPage/SignGuardFooter', () => ({
   SignGuardFooter: () => null,
   useSignGuardFooter: () => mockGuard,
 }));
-jest.mock('../SignatureConfirmPage/HighFeeButtons', () => ({
-  HighFeeLookButton: () => null,
-  HighFeeGoAheadButton: () => null,
-}));
 jest.mock('../SignatureConfirmPage/signGuardCard', () => ({
   getSignGuardCardTop: () => 0,
 }));
@@ -309,9 +300,7 @@ jest.mock('../ConfirmSheet/ConfirmFooterRoom', () => ({
   ConfirmFooterBox: () => null,
   useConfirmFooterOverProps: () => undefined,
 }));
-jest.mock('../SignatureConfirmPage/SignGuardWords', () => ({
-  useSignGuardPreviousSurface: (surface: string) => surface,
-}));
+jest.mock('../SignatureConfirmPage/SignGuardWords', () => ({}));
 jest.mock('../SignatureConfirmPage/SignGuardPush', () => ({
   useSignGuardPushFooter: ({
     page,
@@ -2826,28 +2815,6 @@ describe('TxConfirmActions on the new page', () => {
     await confirm({ isCard: true, isTickNeeded: true });
     expect(mockBatchSend).toHaveBeenCalledTimes(1);
   });
-
-  it('puts an unusually high fee in Confirm’s place, only once the check has ended with nothing to tick (T3.9)', () => {
-    mockTxStatus = { isSubmitting: false, isFeeOverflow: true };
-    const actionOf = (state: Partial<typeof mockGuardReady>) => {
-      cleanup();
-      mockGuard = { ...mockGuardReady, ...state };
-      render(
-        <TxConfirmActions
-          accountId="hd-1--0"
-          networkId="evm--1"
-          securityCheckConfirmation="none"
-          securityCheckAcknowledgementKey="tx-1"
-          isNewLayout
-        />,
-      );
-      return getFooterActions().confirmButton?.props.actionButton?.type;
-    };
-    expect(actionOf({})).toBe(HighFeeLookButton);
-    expect(actionOf({ isChecking: true })).toBeUndefined();
-    expect(actionOf({ isWaiting: true })).toBeUndefined();
-    expect(actionOf({ isCard: true, isTickNeeded: true })).toBeUndefined();
-  });
 });
 
 describe('TxConfirmActions over the send form', () => {
@@ -3039,54 +3006,6 @@ describe('TxConfirmActions pre-send action', () => {
     );
     expect(mockBatchSend).toHaveBeenCalledWith(
       expect.objectContaining(sendContext),
-    );
-  });
-});
-
-describe('a high fee held past', () => {
-  const eip1559 = (
-    baseFeePerGas: string,
-    maxPriorityFeePerGas: string,
-    maxFeePerGas = '40',
-  ) =>
-    getSignedFeeFields({
-      common: {
-        feeDecimals: 9,
-        feeSymbol: 'Gwei',
-        nativeDecimals: 18,
-        nativeSymbol: 'ETH',
-        nativeTokenPrice: 3000,
-      },
-      gasEIP1559: {
-        baseFeePerGas,
-        maxFeePerGas,
-        maxPriorityFeePerGas,
-        gasLimit: '21000',
-        gasLimitForDisplay: '21000',
-      },
-    });
-
-  it('goes ahead with the same fee, or a lower one', () => {
-    expect(isNoFieldRaised(eip1559('20', '2'), eip1559('20', '2'))).toBe(true);
-    expect(isNoFieldRaised(eip1559('18', '1.5'), eip1559('20', '2'))).toBe(
-      true,
-    );
-  });
-
-  it('asks again when the tip rose under the same cap, even with a lower base fee quoted beside it', () => {
-    // 18 + 4 shows the same total as 20 + 2, but the transaction signs the higher tip.
-    expect(isNoFieldRaised(eip1559('18', '4'), eip1559('20', '2'))).toBe(false);
-  });
-
-  it('asks again when the fee signs a field it didn’t before', () => {
-    const held = eip1559('20', '2');
-    const now = { ...held, 'gasEIP1559.gasPrice': '22' };
-    expect(isNoFieldRaised(now, held)).toBe(false);
-  });
-
-  it('leaves out what the fee doesn’t sign: prices and symbols', () => {
-    expect(Object.keys(eip1559('20', '2'))).not.toContain(
-      'common.nativeTokenPrice',
     );
   });
 });

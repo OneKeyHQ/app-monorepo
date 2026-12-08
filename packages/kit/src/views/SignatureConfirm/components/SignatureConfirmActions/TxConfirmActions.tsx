@@ -105,10 +105,7 @@ import { getTxnType } from '@onekeyhq/shared/src/utils/txActionUtils';
 import type { IWcPayPreBroadcastRecord } from '@onekeyhq/shared/src/walletConnect/payTypes';
 import type { IDappSourceInfo } from '@onekeyhq/shared/types';
 import { ESendFeeStatus } from '@onekeyhq/shared/types/fee';
-import type {
-  IFeeInfoUnit,
-  IGasAccountScenario,
-} from '@onekeyhq/shared/types/fee';
+import type { IGasAccountScenario } from '@onekeyhq/shared/types/fee';
 import type { IEncodedTxLightning } from '@onekeyhq/shared/types/lightning';
 import type { IPrimeFreeTrialBroadcastUsage } from '@onekeyhq/shared/types/prime/primeFreeTrialTypes';
 import type { IPrimeInfiniBeforeBroadcastAction } from '@onekeyhq/shared/types/prime/primeTypes';
@@ -141,10 +138,6 @@ import {
   useConfirmSheetFooterProps,
 } from '../ConfirmSheet/ConfirmSheetHeight';
 import { showCustomHexDataAlert } from '../CustomHexDataAlert';
-import {
-  HighFeeGoAheadButton,
-  HighFeeLookButton,
-} from '../SignatureConfirmPage/HighFeeButtons';
 import { getSignGuardCardTop } from '../SignatureConfirmPage/signGuardCard';
 import { SignGuardHeard } from '../SignatureConfirmPage/SignGuardCardParts';
 import {
@@ -152,14 +145,12 @@ import {
   useSignGuardFooter,
 } from '../SignatureConfirmPage/SignGuardFooter';
 import { useSignGuardPushFooter } from '../SignatureConfirmPage/SignGuardPush';
-import { useSignGuardPreviousSurface } from '../SignatureConfirmPage/SignGuardWords';
 import TxFeeInfo from '../TxFee';
 
 import { useConfirmGlyph } from './useConfirmGlyph';
 
 import type { ISecurityCheckConfirmation } from '../SecurityCheckCard';
 import type { ISignGuardVerdict } from '../SignatureConfirmPage/signGuardVerdict';
-import type { ISignGuardSurface } from '../SignatureConfirmPage/SignGuardWords';
 
 function muteHandledErrorToast(error: unknown) {
   const e = error as IOneKeyError | undefined;
@@ -256,9 +247,6 @@ type IProps = {
     | 'finding';
   // The approval amount's Custom: its Save, while its field is open (T4.2).
   approvalCustomSave?: ITxFeeCustomSave;
-  // The fee's choices were opened for an unusually high fee: a hold goes ahead with it (T3.10).
-  isHighFeeReview?: boolean;
-  onReviewHighFee?: () => void;
   // What SignGuard said about the request, once its check has ended, and the request it is about.
   signGuardVerdict?: ISignGuardVerdict;
   signGuardRequestKey?: string;
@@ -272,56 +260,6 @@ type IGasAccountActionDetails = Omit<
   IGasAccountActionParams,
   keyof IGasAccountAnalyticsContext
 >;
-
-// A high fee held past: the transaction and the fee it was for. amount is the most the fee can cost; shownAmount, the
-// fee the page shows; fields, the fee as the transaction signs it, field by field (a tip, a cap, a limit, a price).
-type IHeldHighFee = {
-  unsignedTx: IUnsignedTxPro | undefined;
-  amount: string | undefined;
-  shownAmount: string | undefined;
-  fields: Record<string, string>;
-  symbol: string | undefined;
-};
-
-function isNotAbove(now: string | undefined, held: string | undefined) {
-  return Boolean(now && held && new BigNumber(now).lte(held));
-}
-
-// The chain's own fee object, each value it carries (prices and symbols aside): what the signed transaction takes from
-// the fee picked.
-export function getSignedFeeFields(feeInfo: IFeeInfoUnit | undefined) {
-  const fields: Record<string, string> = {};
-  Object.entries(feeInfo ?? {}).forEach(([group, value]) => {
-    if (group === 'common' || !value || typeof value !== 'object') return;
-    Object.entries(value as Record<string, unknown>).forEach(([name, part]) => {
-      if (typeof part === 'string' || typeof part === 'number') {
-        fields[`${group}.${name}`] = String(part);
-      }
-    });
-  });
-  return fields;
-}
-
-// Each field held past is still there and no higher, and none has been added: a tip raised under the same cap, or a
-// lower base fee quoted beside a higher tip, is a fee nobody went ahead with.
-export function isNoFieldRaised(
-  now: Record<string, string>,
-  held: Record<string, string>,
-) {
-  const names = new Set([...Object.keys(now), ...Object.keys(held)]);
-  return [...names].every((name) => {
-    const current = now[name];
-    const before = held[name];
-    if (current === undefined || before === undefined) {
-      return current === before;
-    }
-    const currentValue = new BigNumber(current);
-    const beforeValue = new BigNumber(before);
-    return currentValue.isFinite() && beforeValue.isFinite()
-      ? currentValue.lte(beforeValue)
-      : current === before;
-  });
-}
 
 function TxConfirmActions(props: IProps) {
   const confirmSheetFooterProps = useConfirmSheetFooterProps();
@@ -366,8 +304,6 @@ function TxConfirmActions(props: IProps) {
     isNewLayout,
     inPlacePage,
     approvalCustomSave,
-    isHighFeeReview,
-    onReviewHighFee,
     signGuardVerdict,
     signGuardRequestKey,
     isOverSendForm,
@@ -376,11 +312,6 @@ function TxConfirmActions(props: IProps) {
   const route = useContext(NavigationRouteContext);
   const routeNavigation = useContext(NavigationContext);
   const isSubmitted = useRef(false);
-  // The unusually high fee held past on the new page: the check at the tap doesn't ask again about that same fee.
-  const feeOverflowAcceptedRef = useRef<IHeldHighFee | undefined>(undefined);
-  // The fee and transaction on the page when the hold began: a hold that ends goes ahead with those, not with a fee that
-  // rose while it ran.
-  const feeOverflowHoldStartRef = useRef<IHeldHighFee | undefined>(undefined);
   const preActionsMayHaveSideEffects = useRef(false);
   const isExitHandledRef = useRef(false);
   const returnAfterFocusRef = useRef(false);
@@ -971,40 +902,18 @@ function TxConfirmActions(props: IProps) {
     if (gasAccountSubmitIdRef.current !== submitId) return;
     try {
       // fee info pre-check
-      const acceptedHighFee = feeOverflowAcceptedRef.current;
-      feeOverflowAcceptedRef.current = undefined;
       if (
         sendSelectedFeeInfo &&
         gasAccountUiState.selectedPayer !== 'gasAccount'
       ) {
-        const feeAmount = sendSelectedFeeInfo.feeInfos?.[0]?.totalNative;
-        const feeSymbol =
-          sendSelectedFeeInfo.feeInfos?.[0]?.feeInfo?.common?.nativeSymbol;
-        // Held past for this same transaction, its fee no higher than then in any way (the most it can cost, the fee
-        // shown, each field it signs): nothing new to ask. A fee that rose in any of them is checked again.
-        const isHeldPast = Boolean(
-          acceptedHighFee &&
-          acceptedHighFee.unsignedTx === unsignedTxs[0] &&
-          acceptedHighFee.symbol === feeSymbol &&
-          isNotAbove(feeAmount, acceptedHighFee.amount) &&
-          isNotAbove(
-            sendSelectedFeeInfo.totalNativeMinForDisplay,
-            acceptedHighFee.shownAmount,
-          ) &&
-          isNoFieldRaised(
-            getSignedFeeFields(sendSelectedFeeInfo.feeInfos?.[0]?.feeInfo),
-            acceptedHighFee.fields,
-          ),
-        );
-        const isFeeInfoOverflow =
-          !isHeldPast &&
-          (await checkFeeInfoIsOverflow({
-            accountId,
-            networkId,
-            feeAmount,
-            feeSymbol,
-            encodedTx: newUnsignedTxs[0].encodedTx,
-          }));
+        const isFeeInfoOverflow = await checkFeeInfoIsOverflow({
+          accountId,
+          networkId,
+          feeAmount: sendSelectedFeeInfo.feeInfos?.[0]?.totalNative,
+          feeSymbol:
+            sendSelectedFeeInfo.feeInfos?.[0]?.feeInfo?.common?.nativeSymbol,
+          encodedTx: newUnsignedTxs[0].encodedTx,
+        });
         if (gasAccountSubmitIdRef.current !== submitId) return;
 
         if (isFeeInfoOverflow) {
@@ -1992,23 +1901,6 @@ function TxConfirmActions(props: IProps) {
     void handleOnConfirm();
   };
   const isCardShown = isGuardButton && guard.isCard && !inPlacePage;
-  // An unusually high fee, once SignGuard has spoken, asks for a look in the action's place (T3.9). Where there is
-  // something to tick, the tap asks instead.
-  const isHighFee =
-    Boolean(isNewLayout && sendTxStatus.isFeeOverflow) &&
-    !guard.isTickNeeded &&
-    !guard.isChecking &&
-    !guard.isWaiting &&
-    !isSubmitBlocked &&
-    !isGuardSending;
-  // It takes over whatever button was on screen, and eases from its surface.
-  let guardSurface: ISignGuardSurface = 'action';
-  if (isHighFee) {
-    guardSurface = 'caution';
-  } else if (guard.isChecking) {
-    guardSurface = 'waiting';
-  }
-  const previousGuardSurface = useSignGuardPreviousSurface(guardSurface);
   const renderGuardButton = (page: IProps['inPlacePage']) => {
     // Words to read, not a choice: no button until back on the request.
     if (page === 'data' || page === 'finding') {
@@ -2038,35 +1930,9 @@ function TxConfirmActions(props: IProps) {
         </YStack>
       ) : undefined;
     }
-    // The approval's choices have no button: a tap picks one and goes back.
-    if (page === 'approvalChoices') {
+    // The approval's and the fee's choices have no button: a tap picks one and goes back.
+    if (page === 'approvalChoices' || page === 'feeChoices') {
       return undefined;
-    }
-    if (page === 'feeChoices') {
-      // The choices themselves have no button; reviewing a high fee, a hold goes ahead with it.
-      if (!isHighFeeReview || !isHighFee) {
-        return undefined;
-      }
-      return (
-        <YStack {...footerSlotProps}>
-          <HighFeeGoAheadButton
-            onStart={() => {
-              const fee = sendSelectedFeeInfo?.feeInfos?.[0];
-              feeOverflowHoldStartRef.current = {
-                unsignedTx: unsignedTxs[0],
-                amount: fee?.totalNative,
-                shownAmount: sendSelectedFeeInfo?.totalNativeMinForDisplay,
-                fields: getSignedFeeFields(fee?.feeInfo),
-                symbol: fee?.feeInfo?.common?.nativeSymbol,
-              };
-            }}
-            onHeld={() => {
-              feeOverflowAcceptedRef.current = feeOverflowHoldStartRef.current;
-              handleGuardedConfirm();
-            }}
-          />
-        </YStack>
-      );
     }
     return (
       <SignGuardFooter
@@ -2091,14 +1957,6 @@ function TxConfirmActions(props: IProps) {
         isTicked={isTicked}
         tickTestID={SignatureConfirmTestIDs.TxConfirmRiskCheckbox}
         onTick={setTicked}
-        actionButton={
-          isHighFee ? (
-            <HighFeeLookButton
-              enteredFrom={previousGuardSurface}
-              onPress={() => onReviewHighFee?.()}
-            />
-          ) : undefined
-        }
         onConfirm={handleGuardedConfirm}
         onReject={handleOnCancel}
       />

@@ -5,7 +5,6 @@ import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
 import {
-  Notice,
   NumberSizeableText,
   Popover,
   SizableText,
@@ -150,13 +149,10 @@ function useIsFeeCoinFirst(feeChoices: ITxFeeChoices | undefined) {
 
 // The network fee's choices, pushed in place of the request (T3.2): each speed a card, what it costs in money first and
 // in the coin under it, the picked one ringed. A tap picks one and goes back; Custom pushes its fields over them (T3.3).
-// Reviewing an unusually high fee, the reason leads (T3.10).
 export function TxFeeChoices({
-  isHighFeeReview,
   onClose,
   onOpenCustom,
 }: {
-  isHighFeeReview?: boolean;
   onClose: () => void;
   onOpenCustom: () => void;
 }) {
@@ -168,24 +164,13 @@ export function TxFeeChoices({
   }
   return (
     <YStack>
-      {isHighFeeReview ? (
-        <Notice
-          type="warning"
-          title={intl.formatMessage({
-            id: ETranslations.tx_confirm_fee_unusually_high__title,
-          })}
-          description={intl.formatMessage({
-            id: ETranslations.tx_confirm_fee_unusually_high__desc,
-          })}
-        />
-      ) : null}
       <YStack
         role="radiogroup"
         aria-label={intl.formatMessage({
           id: ETranslations.swap_history_detail_network_fee,
         })}
         gap="$2"
-        mt={isHighFeeReview ? '$0' : '$1'}
+        mt="$1"
       >
         {feeChoices.choices.map((choice) => {
           const pick = () => {
