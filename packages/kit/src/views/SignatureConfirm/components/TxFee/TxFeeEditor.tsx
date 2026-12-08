@@ -281,7 +281,8 @@ function TxFeeEditor(props: IProps) {
     sendSelectedFee.feeType,
   );
   const customFee = (originalCustomFee ?? selectedFee?.feeInfo) as IFeeInfoUnit;
-  // A replacement's fee is for that one send: it never becomes, or clears, the network's default (as today's editor).
+  // A replacement's fee is for that one send: it never becomes, or clears, the network's default. (The editor used to
+  // offer it here too; this holds with the new page off as well.)
   const canSaveDefaultCustomFee =
     !isDappSuggestedFeeInfo && !replaceTxMode && !customFee?.feeStarknet;
 
