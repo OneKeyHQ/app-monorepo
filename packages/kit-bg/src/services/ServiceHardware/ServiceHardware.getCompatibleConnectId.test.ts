@@ -2884,9 +2884,8 @@ describe('ServiceHardware.getCompatibleConnectId', () => {
         }),
       ).resolves.toBe('TREZOR_SERIAL');
       expect(search).not.toHaveBeenCalled();
-        expect(sdkSearch).not.toHaveBeenCalled();
-      },
-    );
+      expect(sdkSearch).not.toHaveBeenCalled();
+    });
 
     it('preserves a third-party USB transport identifier without OneKey SDK discovery', async () => {
       getDevices.mockResolvedValue([

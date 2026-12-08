@@ -222,18 +222,17 @@ describe('ServiceFirmwareUpdate desktop USB target validation', () => {
   afterEach(() => jest.restoreAllMocks());
 
   it.each(
-    [EHardwareTransportType.WEBUSB].flatMap(
-      (transportType) =>
-        [
-          EDeviceType.Classic,
-          EDeviceType.Classic1s,
-          EDeviceType.ClassicPure,
-          EDeviceType.Mini,
-          EDeviceType.Touch,
-          EDeviceType.Pro,
-          EDeviceType.Pro2,
-          EDeviceType.Neo,
-        ].map((deviceType) => ({ transportType, deviceType })),
+    [EHardwareTransportType.WEBUSB].flatMap((transportType) =>
+      [
+        EDeviceType.Classic,
+        EDeviceType.Classic1s,
+        EDeviceType.ClassicPure,
+        EDeviceType.Mini,
+        EDeviceType.Touch,
+        EDeviceType.Pro,
+        EDeviceType.Pro2,
+        EDeviceType.Neo,
+      ].map((deviceType) => ({ transportType, deviceType })),
     ),
   )(
     'reads the selected $deviceType target over $transportType',

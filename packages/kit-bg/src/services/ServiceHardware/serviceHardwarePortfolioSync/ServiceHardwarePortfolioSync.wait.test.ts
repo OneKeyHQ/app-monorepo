@@ -1986,6 +1986,68 @@ describe('ServiceHardwarePortfolioSync.syncSettledPortfolio', () => {
     );
   });
 
+  test('verifies Bluetooth device identity once per connection session and rechecks after reconnect', async () => {
+    const { getDeviceState, service, uploadPortfolioPackage } =
+      prepareHardwareSync({
+        busyResults: [false, false],
+        hardwareTransportType: EHardwareTransportType.BLE,
+      });
+    jest.mocked(localDb.getDeviceSafe).mockResolvedValue({
+      id: 'db-device-1',
+      connectId: 'PRO2_CONNECT_ID',
+      deviceId: 'PRO2_DEVICE_ID',
+      deviceType: EDeviceType.Pro2,
+      deviceStateInfo: {
+        identity: { deviceId: 'PRO2_DEVICE_ID' },
+        versions: { firmware: '1.0.2' },
+      },
+    } as Awaited<ReturnType<typeof localDb.getDeviceSafe>>);
+    (
+      service as unknown as { getPortfolioCategoryFiat: jest.Mock }
+    ).getPortfolioCategoryFiat = jest.fn();
+
+    await expect(
+      service.syncPortfolio({
+        eventPayload: { ...buildHardwarePayload(), totalFiat: '1' },
+        syncMode: 'interactive',
+      }),
+    ).resolves.toBe(true);
+    await expect(
+      service.syncPortfolio({
+        eventPayload: { ...buildHardwarePayload(), totalFiat: '2' },
+        syncMode: 'interactive',
+      }),
+    ).resolves.toBe(true);
+
+    expect(getDeviceState).toHaveBeenCalledTimes(2);
+    expect(getDeviceState).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ params: { scope: 'firmware' } }),
+    );
+    expect(getDeviceState).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ params: { scope: 'runtime' } }),
+    );
+    expect(uploadPortfolioPackage).toHaveBeenCalledTimes(2);
+
+    await service.notifyHardwareDeviceConnected({
+      identityKeys: ['PRO2_CONNECT_ID'],
+    });
+    await expect(
+      service.syncPortfolio({
+        eventPayload: { ...buildHardwarePayload(), totalFiat: '3' },
+        syncMode: 'interactive',
+      }),
+    ).resolves.toBe(true);
+
+    expect(getDeviceState).toHaveBeenCalledTimes(3);
+    expect(getDeviceState).toHaveBeenNthCalledWith(
+      3,
+      expect.objectContaining({ params: { scope: 'firmware' } }),
+    );
+    expect(uploadPortfolioPackage).toHaveBeenCalledTimes(3);
+  });
+
   test('rechecks WebUSB identity and blocks a changed device without caching it', async () => {
     const {
       getDeviceState,
