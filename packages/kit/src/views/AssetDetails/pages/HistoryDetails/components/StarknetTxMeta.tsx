@@ -13,7 +13,10 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { AddressInfo } from '@onekeyhq/kit/src/components/AddressInfo';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useStarknetPrivacySession } from '@onekeyhq/kit/src/views/StarknetPrivacy/hooks/useStarknetPrivacySession';
-import { readStarknetPrivacyBlock } from '@onekeyhq/kit/src/views/StarknetPrivacy/utils/starknetPrivacyUtils';
+import {
+  getStarknetPrivateTransferEnds,
+  readStarknetPrivacyBlock,
+} from '@onekeyhq/kit/src/views/StarknetPrivacy/utils/starknetPrivacyUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type {
   IAccountHistoryTx,
@@ -80,21 +83,16 @@ function StarknetAttributes({
     return null;
   }
 
-  const assetTransfer = decryptedTx?.decodedTx.actions[0]?.assetTransfer;
-  const sendTransfer = assetTransfer?.sends?.[0];
-  const receiveTransfer = assetTransfer?.receives?.[0];
-  const primaryTransfer = sendTransfer ?? receiveTransfer;
+  const {
+    primary: primaryTransfer,
+    isReceive,
+    from: fromAddress,
+    to: toAddress,
+  } = getStarknetPrivateTransferEnds(decryptedTx?.decodedTx);
 
   if (!primaryTransfer) {
     return null;
   }
-
-  const isReceive = !sendTransfer && Boolean(receiveTransfer);
-  const fromAddress =
-    primaryTransfer.from ??
-    assetTransfer?.from ??
-    decryptedTx?.decodedTx.signer;
-  const toAddress = primaryTransfer.to ?? assetTransfer?.to;
 
   return (
     <Stack flex={1} flexBasis="100%" p="$2.5">

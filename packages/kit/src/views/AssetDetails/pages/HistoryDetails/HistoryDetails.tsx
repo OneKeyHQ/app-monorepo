@@ -54,6 +54,7 @@ import { formatTronResources } from '@onekeyhq/kit/src/views/SignatureConfirm/co
 import {
   formatMockMessage,
   getStarknetHistoryOperationTitle,
+  getStarknetPrivateTransferEnds,
   readStarknetPrivacyBlock,
 } from '@onekeyhq/kit/src/views/StarknetPrivacy/utils/starknetPrivacyUtils';
 import {
@@ -2007,6 +2008,25 @@ function HistoryDetails() {
         description: describe(address),
       };
     }
+    // A Starknet private transfer read with the account's keys names its other side as today's page does: the private
+    // sender of a receipt, not the public signer that carried it.
+    if (starknetPrivateTx.tx) {
+      const ends = getStarknetPrivateTransferEnds(
+        starknetPrivateTx.tx.decodedTx,
+      );
+      const address = isReceived ? ends.from : ends.to;
+      if (ends.primary && address) {
+        return {
+          label: intl.formatMessage({
+            id: isReceived
+              ? ETranslations.global_from
+              : ETranslations.global_to,
+          }),
+          address,
+          description: describe(address),
+        };
+      }
+    }
     // Bitcoin and the like show the other side only when it is one address; a payment that sends change back has
     // more than one, and then there is no From or To (5b).
     if (vaultSettings?.isUtxo && !txAddresses?.isSingleTransfer) {
@@ -2047,6 +2067,7 @@ function HistoryDetails() {
     isReceived,
     network?.impl,
     networkId,
+    starknetPrivateTx.tx,
     txAddresses,
     vaultSettings?.isUtxo,
   ]);
