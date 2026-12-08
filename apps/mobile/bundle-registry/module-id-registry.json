@@ -26560,6 +26560,7 @@
     "packages/kit/src/views/Perp/components/Simple/SimpleMarketPortfolio.tsx": 6762,
     "packages/kit/src/views/Perp/components/Simple/SimpleNetworkAlert.tsx": 12871,
     "packages/kit/src/views/Perp/components/Simple/SimpleOrderBook.tsx": 11054,
+    "packages/kit/src/views/Perp/components/Simple/SimpleOrderList.tsx": 14470,
     "packages/kit/src/views/Perp/components/Simple/SimpleOrderSummary.tsx": 11129,
     "packages/kit/src/views/Perp/components/Simple/SimpleOrderTypeDialog.tsx": 6698,
     "packages/kit/src/views/Perp/components/Simple/SimplePortfolioTabs.tsx": 6030,
