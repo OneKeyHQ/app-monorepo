@@ -420,7 +420,7 @@ it.each([
     };
     jest.mocked(appStorage.getItem).mockResolvedValue(
       JSON.stringify([
-        { ...drawing, id: 'trend', tool: 'trend' },
+        { ...drawing, id: 'trend', tool: 'trend', width: 3, dash: 'dashed' },
         { ...drawing, id: 'arrow', tool: 'arrowUp' },
       ]),
     );
@@ -436,5 +436,92 @@ it.each([
         has(ETranslations.market_chart_settings__line_style),
       ]).toEqual(offered),
     );
+    // The width and style shown are the trend line's, which paints with them.
+    if (offered[1])
+      expect(
+        within(properties).getByLabelText<HTMLSelectElement>(
+          ETranslations.market_drawing_line_width__title,
+        ).value,
+      ).toBe('3');
+    if (offered[2])
+      expect(
+        within(properties).getByLabelText<HTMLSelectElement>(
+          ETranslations.market_chart_settings__line_style,
+        ).value,
+      ).toBe('dashed');
   },
 );
+
+// A control of a mixed selection shows the value of a drawing that paints
+// with it, so choosing another value changes that drawing, and choosing the
+// value shown is no change.
+it('changes a drawing through a control another drawing selected after it ignores', async () => {
+  const drawing = {
+    color: '#2962FF',
+    width: 2,
+    dash: 'solid',
+    locked: false,
+    points: [
+      { time: 1_700_000_600, price: 110 },
+      { time: 1_700_001_200, price: 100 },
+    ],
+  };
+  jest.mocked(appStorage.getItem).mockResolvedValue(
+    JSON.stringify([
+      { ...drawing, id: 'trend', tool: 'trend', dash: 'dashed' },
+      { ...drawing, id: 'text', tool: 'text', text: 'Note' },
+      {
+        ...drawing,
+        id: 'highlighter',
+        tool: 'highlighter',
+        color: '#FFEB3B',
+        width: 4,
+      },
+      { ...drawing, id: 'profile', tool: 'volumeProfile' },
+      { ...drawing, id: 'arrow', tool: 'arrowUp' },
+    ]),
+  );
+  const view = render(
+    <Toolbar coin="BTC" enabled select={['trend', 'text']} />,
+  );
+  const properties = await screen.findByTestId('chart-drawing-properties');
+  const lineStyle = await within(properties).findByLabelText<HTMLSelectElement>(
+    ETranslations.market_chart_settings__line_style,
+  );
+  expect(lineStyle.value).toBe('dashed');
+
+  fireEvent.change(lineStyle, { target: { value: 'solid' } });
+
+  await waitFor(() => {
+    const saved = JSON.parse(
+      jest.mocked(appStorage.setItem).mock.calls.at(-1)?.[1] ?? '[]',
+    ) as { id: string; dash: string }[];
+    expect(saved.find((item) => item.id === 'trend')?.dash).toBe('solid');
+  });
+  view.unmount();
+
+  // An arrow mark ignores the width, a volume profile the color.
+  const shown = async (select: string[], label: ETranslations) => {
+    const { unmount } = render(<Toolbar coin="BTC" enabled select={select} />);
+    const bar = await screen.findByTestId('chart-drawing-properties');
+    const control = await within(bar).findByLabelText<
+      HTMLInputElement | HTMLSelectElement
+    >(label);
+    await waitFor(() => expect(control.value).not.toBe(''));
+    const { value } = control;
+    unmount();
+    return value;
+  };
+  expect(
+    await shown(
+      ['highlighter', 'arrow'],
+      ETranslations.market_drawing_line_width__title,
+    ),
+  ).toBe('4');
+  expect(
+    await shown(
+      ['highlighter', 'profile'],
+      ETranslations.market_drawing_drawing_color__title,
+    ),
+  ).toBe('#ffeb3b');
+});

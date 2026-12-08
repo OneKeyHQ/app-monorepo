@@ -18,7 +18,7 @@ import {
   DRAWING_TOOLS,
   getDrawingDefaultStyle,
   getDrawingLineStyleUse,
-  getSelectionLineStyleUse,
+  getSelectionLineStyle,
   isFreehandTool,
   isTextDrawingTool,
   screenToDrawingPoint,
@@ -641,27 +641,76 @@ describe('getDrawingLineStyleUse', () => {
     });
   });
 
-  // A style change reaches every unlocked drawing of a selection.
-  it('offers a selection what any of its unlocked drawings paints with', () => {
-    const arrow = { tool: 'arrowUp', locked: false } as const;
-    const trend = { tool: 'trend', locked: false } as const;
-    const profile = { tool: 'volumeProfile', locked: false } as const;
-    const arrowOnly = { color: true, width: false, dash: false };
-    const all = { color: true, width: true, dash: true };
+  // A style change reaches every unlocked drawing of a selection: a control
+  // is offered when one of them paints with its field, and shows the value of
+  // the one selected last among those.
+  it('offers a selection what its unlocked drawings paint with, with their values', () => {
+    const drawing = (
+      id: string,
+      tool: IDrawingTool,
+      style: Partial<IDrawing> = {},
+    ): IDrawing => ({
+      ...createDrawing(tool),
+      id,
+      color: '#2962FF',
+      width: 2,
+      dash: 'solid',
+      ...style,
+    });
+    const highlighter = drawing('highlighter', 'highlighter', {
+      color: '#FFEB3B',
+      width: 4,
+    });
+    const arrow = drawing('arrow', 'arrowUp', { color: '#F23645' });
+    const trend = drawing('trend', 'trend', { width: 3, dash: 'dashed' });
+    const text = drawing('text', 'text');
+    const profile = drawing('profile', 'volumeProfile');
+    const all = [highlighter, arrow, trend, text, profile];
+    const select = (...ids: string[]) =>
+      getSelectionLineStyle(all, ids, 'cursor', text);
 
-    expect(getSelectionLineStyleUse([arrow], 'cursor')).toEqual(arrowOnly);
-    expect(getSelectionLineStyleUse([trend, arrow], 'cursor')).toEqual(all);
-    expect(getSelectionLineStyleUse([profile], 'cursor').color).toBe(false);
+    // The arrow, selected last, paints with the color only.
+    expect(select('highlighter', 'arrow')).toEqual({
+      use: { color: true, width: true, dash: true },
+      value: { color: '#F23645', width: 4, dash: 'solid' },
+    });
+    expect(select('trend', 'text')).toEqual({
+      use: { color: true, width: true, dash: true },
+      value: { color: '#2962FF', width: 3, dash: 'dashed' },
+    });
+    // A volume profile has colors of its own.
+    expect(select('highlighter', 'profile').value.color).toBe('#FFEB3B');
+    expect(select('arrow').use).toEqual({
+      color: true,
+      width: false,
+      dash: false,
+    });
+    // A locked drawing takes no change, so it gives no control and no value.
     expect(
-      getSelectionLineStyleUse([{ ...trend, locked: true }, arrow], 'cursor'),
-    ).toEqual(arrowOnly);
+      getSelectionLineStyle(
+        [{ ...trend, locked: true }, arrow],
+        ['trend', 'arrow'],
+        'cursor',
+        arrow,
+      ).use,
+    ).toEqual({ color: true, width: false, dash: false });
     // A locked drawing on its own keeps its controls, which are disabled.
     expect(
-      getSelectionLineStyleUse([{ ...trend, locked: true }], 'cursor'),
-    ).toEqual(all);
-    // Nothing selected: the armed tool.
-    expect(getSelectionLineStyleUse([], 'emoji', 'heart')).toEqual(
-      getDrawingLineStyleUse('emoji', 'heart'),
-    );
+      getSelectionLineStyle(
+        [{ ...trend, locked: true }],
+        ['trend'],
+        'cursor',
+        trend,
+      ),
+    ).toEqual({
+      use: { color: true, width: true, dash: true },
+      value: { color: '#2962FF', width: 3, dash: 'dashed' },
+    });
+    // Nothing selected: the armed tool and its style.
+    const armed = { ...text, stamp: 'heart' as const };
+    expect(getSelectionLineStyle(all, [], 'emoji', armed)).toEqual({
+      use: getDrawingLineStyleUse('emoji', 'heart'),
+      value: { color: '#2962FF', width: 2, dash: 'solid' },
+    });
   });
 });

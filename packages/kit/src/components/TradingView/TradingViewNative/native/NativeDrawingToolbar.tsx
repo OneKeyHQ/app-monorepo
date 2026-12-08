@@ -34,7 +34,7 @@ import {
   DRAWING_TOOLBAR_GROUP_LABEL_IDS,
   DRAWING_TOOLS,
   getDrawingToolbarGroup,
-  getSelectionLineStyleUse,
+  getSelectionLineStyle,
   isFreehandTool,
   isPathTool,
   isTextDrawingTool,
@@ -180,15 +180,14 @@ export function NativeDrawingToolbar({
   const style = selected ?? state.style;
   const activeTool = selected?.tool ?? state.tool;
   const hasText = isTextDrawingTool(activeTool);
-  const lineStyleUse = getSelectionLineStyleUse(
-    state.history.present.filter((drawing) =>
-      state.selectedIds.includes(drawing.id),
-    ),
+  const lineStyle = getSelectionLineStyle(
+    state.history.present,
+    state.selectedIds,
     activeTool,
-    style.stamp,
+    style,
   );
   // The palette sets the text color of a text tool, else the line color.
-  const hasColor = hasText || lineStyleUse.color;
+  const hasColor = hasText || lineStyle.use.color;
   const disabled =
     !state.ready || Boolean(selected && (selected.locked || state.locked));
   const groups = DRAWING_TOOLBAR_GROUPS;
@@ -749,7 +748,7 @@ export function NativeDrawingToolbar({
                                 (activeTool === 'text'
                                   ? style.color
                                   : '#FFFFFF'))
-                              : style.color) === color
+                              : lineStyle.value.color) === color
                               ? 3
                               : 1
                           }
@@ -808,7 +807,7 @@ export function NativeDrawingToolbar({
                     </XStack>
                   </>
                 ) : null}
-                {lineStyleUse.width ? (
+                {lineStyle.use.width ? (
                   <>
                     <SizableText size="$bodySmMedium">
                       {intl.formatMessage({
@@ -825,7 +824,9 @@ export function NativeDrawingToolbar({
                           flex={1}
                           size="small"
                           variant={
-                            style.width === width ? 'primary' : 'secondary'
+                            lineStyle.value.width === width
+                              ? 'primary'
+                              : 'secondary'
                           }
                           disabled={disabled}
                           onPress={() => controller.changeStyle({ width })}
@@ -836,7 +837,7 @@ export function NativeDrawingToolbar({
                     </XStack>
                   </>
                 ) : null}
-                {lineStyleUse.dash ? (
+                {lineStyle.use.dash ? (
                   <XStack gap="$2">
                     {(['solid', 'dashed', 'dotted'] as const).map((dash) => (
                       <Button
@@ -844,7 +845,11 @@ export function NativeDrawingToolbar({
                         testID={`native-drawing-style-${dash}`}
                         flex={1}
                         size="small"
-                        variant={style.dash === dash ? 'primary' : 'secondary'}
+                        variant={
+                          lineStyle.value.dash === dash
+                            ? 'primary'
+                            : 'secondary'
+                        }
                         disabled={disabled}
                         onPress={() => controller.changeStyle({ dash })}
                       >

@@ -56,7 +56,7 @@ import {
   MAX_DRAWINGS,
   getDrawingLineStyleUse,
   getDrawingToolbarGroup,
-  getSelectionLineStyleUse,
+  getSelectionLineStyle,
   isFreehandTool,
   isPathTool,
   isTextDrawingTool,
@@ -365,7 +365,7 @@ function LineStyleControls({
   disabled,
   onChange,
 }: {
-  style: IDrawingStyle;
+  style: Pick<IDrawingStyle, 'width' | 'dash'>;
   use: { width: boolean; dash: boolean };
   disabled: boolean;
   onChange: (style: Partial<IDrawingStyle>) => void;
@@ -595,12 +595,11 @@ export function DrawingToolbar({
   const style = selected ?? state.style;
   const activeTool = selected?.tool ?? state.tool;
   const hasText = isTextDrawingTool(activeTool);
-  const lineStyleUse = getSelectionLineStyleUse(
-    state.history.present.filter((drawing) =>
-      state.selectedIds.includes(drawing.id),
-    ),
+  const lineStyle = getSelectionLineStyle(
+    state.history.present,
+    state.selectedIds,
     activeTool,
-    style.stamp,
+    style,
   );
   const groups = DRAWING_TOOLBAR_GROUPS;
   const toolLabel = (tool: IDrawingTool) =>
@@ -1250,7 +1249,7 @@ export function DrawingToolbar({
                 (state.tool === 'cursor' ? 'trend' : state.tool),
             )}
           </SizableText>
-          {lineStyleUse.color ? (
+          {lineStyle.use.color ? (
             <DrawingInput
               type="color"
               aria-label={intl.formatMessage({
@@ -1259,7 +1258,7 @@ export function DrawingToolbar({
               title={intl.formatMessage({
                 id: ETranslations.market_drawing_color__title,
               })}
-              value={style.color}
+              value={lineStyle.value.color}
               disabled={styleDisabled}
               onChange={(event) =>
                 controller.changeStyle({ color: event.target.value })
@@ -1274,8 +1273,8 @@ export function DrawingToolbar({
             />
           ) : null}
           <LineStyleControls
-            style={style}
-            use={lineStyleUse}
+            style={lineStyle.value}
+            use={lineStyle.use}
             disabled={styleDisabled}
             onChange={controller.changeStyle}
           />

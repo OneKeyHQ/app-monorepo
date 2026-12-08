@@ -358,25 +358,45 @@ export function getDrawingLineStyleUse(
 }
 
 /**
- * The same for drawings selected together: a style change reaches each of
- * them that is not locked, so a control is of use when one of those paints
- * with it. `tool` and `stamp` are what is armed while nothing is selected.
+ * The line color, width and dash controls for the selected drawings. A style
+ * change reaches each of them that is not locked, so a control is offered
+ * when one of those paints with its field, and shows the value of the one
+ * selected last among them: the value of a drawing that ignores the field
+ * would be wrong, and picking it again would change nothing. While nothing
+ * is selected they follow the armed `tool` and its `style`.
  */
-export function getSelectionLineStyleUse(
-  drawings: readonly Pick<IDrawing, 'tool' | 'stamp' | 'locked'>[],
+export function getSelectionLineStyle(
+  drawings: readonly IDrawing[],
+  /** In the order they were selected. */
+  selectedIds: readonly string[],
   tool: IDrawingTool | 'cursor',
-  stamp?: IDrawingStyle['stamp'],
+  style: IDrawingStyle,
 ) {
-  if (!drawings.length) return getDrawingLineStyleUse(tool, stamp);
-  const unlocked = drawings.filter((drawing) => !drawing.locked);
+  const selected = selectedIds.flatMap((id) =>
+    drawings.filter((drawing) => drawing.id === id),
+  );
+  const unlocked = selected.filter((drawing) => !drawing.locked);
+  const sources = unlocked.length ? unlocked : selected;
+  const value = { color: style.color, width: style.width, dash: style.dash };
+  if (!sources.length)
+    return { use: getDrawingLineStyleUse(tool, style.stamp), value };
   const use = { color: false, width: false, dash: false };
-  for (const drawing of unlocked.length ? unlocked : drawings) {
+  for (const drawing of sources.toReversed()) {
     const own = getDrawingLineStyleUse(drawing.tool, drawing.stamp);
-    use.color ||= own.color;
-    use.width ||= own.width;
-    use.dash ||= own.dash;
+    if (own.color && !use.color) {
+      use.color = true;
+      value.color = drawing.color;
+    }
+    if (own.width && !use.width) {
+      use.width = true;
+      value.width = drawing.width;
+    }
+    if (own.dash && !use.dash) {
+      use.dash = true;
+      value.dash = drawing.dash;
+    }
   }
-  return use;
+  return { use, value };
 }
 
 export function isRangeTool(tool: IDrawingTool | 'cursor') {
