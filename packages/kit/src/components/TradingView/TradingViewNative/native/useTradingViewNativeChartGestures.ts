@@ -1,6 +1,6 @@
-import { useContext, useMemo } from 'react';
+import { useCallback, useContext, useMemo, useRef } from 'react';
 
-import { I18nManager, useWindowDimensions } from 'react-native';
+import { I18nManager, Platform, useWindowDimensions } from 'react-native';
 import { Gesture } from 'react-native-gesture-handler';
 import {
   ReduceMotion,
@@ -12,10 +12,12 @@ import {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
+import { AndroidHaptics, Haptics } from '@onekeyhq/components';
 import { HeaderScrollGestureContext } from '@onekeyhq/components/src/composite/HeaderScrollGestureContext';
 
 import {
   TRADING_VIEW_NATIVE_CHART_HORIZONTAL_PADDING,
+  TRADING_VIEW_NATIVE_CROSSHAIR_HAPTIC_MIN_INTERVAL,
   TRADING_VIEW_NATIVE_CROSSHAIR_IDLE_HIDE_DELAY,
   TRADING_VIEW_NATIVE_CROSSHAIR_LONG_PRESS_DURATION,
   TRADING_VIEW_NATIVE_CROSSHAIR_TAP_MAX_DISTANCE,
@@ -55,12 +57,41 @@ import type { SharedValue } from 'react-native-reanimated';
 const PAN_DECELERATION = 0.9982;
 const MIN_FLING_VELOCITY = 100;
 
+function playCrosshairHaptic() {
+  // The lightest tick each platform has: iOS's selection feedback and
+  // Android's clock tick, which follows the system touch feedback strength.
+  if (Platform.OS === 'android') {
+    Haptics.android(AndroidHaptics.Clock_Tick);
+    return;
+  }
+  Haptics.selection();
+}
+
+// Plays the crosshair tick, never more often than the minimum interval, so a
+// fast drag over dense candles does not vibrate on every frame.
+function useCrosshairHaptic() {
+  const lastHapticTimeRef = useRef<number | undefined>(undefined);
+  return useCallback(() => {
+    const now = Date.now();
+    if (
+      lastHapticTimeRef.current !== undefined &&
+      now - lastHapticTimeRef.current <
+        TRADING_VIEW_NATIVE_CROSSHAIR_HAPTIC_MIN_INTERVAL
+    ) {
+      return;
+    }
+    lastHapticTimeRef.current = now;
+    playCrosshairHaptic();
+  }, []);
+}
+
 export function useTradingViewNativeChartGestures({
   chartRuntime,
   decayOffset,
   isClickInteractionEnabled: allowClickInteraction,
   holdToInspect = false,
   isCrosshairEnabled,
+  isVibrationEnabled = false,
   onChartDragStart,
   onSubIndicatorSettingsPress,
   onInteractionChange,
@@ -76,6 +107,8 @@ export function useTradingViewNativeChartGestures({
   isClickInteractionEnabled: boolean;
   holdToInspect?: boolean;
   isCrosshairEnabled: boolean;
+  /** Vibrate when a touch shows the crosshair or moves it to another candle. */
+  isVibrationEnabled?: boolean;
   /** Called when a pan, pinch or time-axis drag starts moving the chart. */
   onChartDragStart?: () => void;
   onInteractionChange?: (isInteracting: boolean) => void;
@@ -105,7 +138,9 @@ export function useTradingViewNativeChartGestures({
   const isCrosshairTouchLifted = useSharedValue(false);
   const isPanMovingCrosshair = useSharedValue(false);
   const crosshairIdleTimer = useSharedValue(0);
+  const crosshairHapticPointIndex = useSharedValue<number | null>(null);
   const activeGestures = useSharedValue(0);
+  const handleCrosshairHaptic = useCrosshairHaptic();
   const isClickInteractionEnabled = allowClickInteraction && !holdToInspect;
   // A crosshair that stays after the finger lifts takes the drags on the
   // chart, a tap dismisses it, and it hides by itself when left alone.
@@ -161,7 +196,40 @@ export function useTradingViewNativeChartGestures({
       });
     };
 
-    const updateCrosshair = (x: number, y: number) => {
+    const vibrateOnCrosshairCandleChange = (
+      showsCrosshair: boolean,
+      runtime: ITradingViewNativeChartRuntime,
+      chartWidth: number,
+    ) => {
+      'worklet';
+
+      if (!runtime.crosshair.visible) {
+        return;
+      }
+      const pointIndex = getTradingViewNativePointIndexAtX({
+        initialRightOffset: runtime.viewport.initialRightOffset,
+        offset: runtime.viewport.offset,
+        pointCount: runtime.points.length,
+        priceAxisX: TRADING_VIEW_NATIVE_CHART_HORIZONTAL_PADDING + chartWidth,
+        x: runtime.crosshair.x,
+        zoomScale: runtime.viewport.zoomScale,
+      });
+      const previousPointIndex = crosshairHapticPointIndex.value;
+      crosshairHapticPointIndex.value = pointIndex;
+      // Past the newest candle the crosshair is on no candle: it ticks when
+      // a touch shows it there, not while a drag moves it there.
+      if (
+        showsCrosshair ||
+        (pointIndex !== null && pointIndex !== previousPointIndex)
+      ) {
+        scheduleOnRN(handleCrosshairHaptic);
+      }
+    };
+
+    // `startsTouch` marks the update of a touch that may show the crosshair
+    // (a long press or a tap). A drag that brings a hidden crosshair back,
+    // e.g. from the price axis, is not a new touch.
+    const updateCrosshair = (x: number, y: number, startsTouch: boolean) => {
       'worklet';
 
       if (hasMultipleCrosshairTouches.value) {
@@ -169,11 +237,12 @@ export function useTradingViewNativeChartGestures({
       }
 
       const runtime = chartRuntime.value;
+      const chartWidth = getTradingViewNativeChartWidth(
+        runtime.size.width,
+        priceAxisWidth.value,
+      );
       const nextRuntimeState = reduceTradingViewNativeChartRuntime(runtime, {
-        chartWidth: getTradingViewNativeChartWidth(
-          runtime.size.width,
-          priceAxisWidth.value,
-        ),
+        chartWidth,
         height: runtime.size.height,
         pointCount: runtime.points.length,
         timeAxisHeight,
@@ -181,10 +250,18 @@ export function useTradingViewNativeChartGestures({
         x,
         y,
       });
-      chartRuntime.value = {
+      const nextRuntime = {
         ...runtime,
         ...nextRuntimeState,
       };
+      chartRuntime.value = nextRuntime;
+      if (isVibrationEnabled) {
+        vibrateOnCrosshairCandleChange(
+          startsTouch && !runtime.crosshair.visible,
+          nextRuntime,
+          chartWidth,
+        );
+      }
     };
 
     const hideCrosshair = () => {
@@ -305,12 +382,12 @@ export function useTradingViewNativeChartGestures({
 
         cancelAnimation(decayOffset);
         cancelAnimation(crosshairIdleTimer);
-        updateCrosshair(event.x, event.y);
+        updateCrosshair(event.x, event.y, true);
       })
       .onUpdate((event) => {
         'worklet';
 
-        updateCrosshair(event.x, event.y);
+        updateCrosshair(event.x, event.y, false);
       })
       .onFinalize((_event, success) => {
         'worklet';
@@ -358,7 +435,7 @@ export function useTradingViewNativeChartGestures({
           return;
         }
         cancelAnimation(decayOffset);
-        updateCrosshair(event.x, event.y);
+        updateCrosshair(event.x, event.y, true);
         hideCrosshairWhenIdle();
       });
 
@@ -421,7 +498,7 @@ export function useTradingViewNativeChartGestures({
           keepsCrosshairAfterRelease && chartRuntime.value.crosshair.visible;
         if (isPanMovingCrosshair.value) {
           cancelAnimation(crosshairIdleTimer);
-          updateCrosshair(event.x, event.y);
+          updateCrosshair(event.x, event.y, false);
           return;
         }
         notifyChartDragStart();
@@ -457,7 +534,7 @@ export function useTradingViewNativeChartGestures({
         'worklet';
 
         if (isPanMovingCrosshair.value) {
-          updateCrosshair(event.x, event.y);
+          updateCrosshair(event.x, event.y, false);
           return;
         }
         const runtime = chartRuntime.value;
@@ -761,6 +838,9 @@ export function useTradingViewNativeChartGestures({
     isClickInteractionEnabled,
     holdToInspect,
     isCrosshairEnabled,
+    isVibrationEnabled,
+    crosshairHapticPointIndex,
+    handleCrosshairHaptic,
     onChartDragStart,
     onSubIndicatorSettingsPress,
     onInteractionChange,

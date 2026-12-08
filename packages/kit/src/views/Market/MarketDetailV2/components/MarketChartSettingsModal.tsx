@@ -56,12 +56,30 @@ const NAVIGATION_BUTTONS_HIDDEN_OPTION_IDS = [
 ] as const satisfies NonNullable<
   ITradingViewChartSettingsProps['hiddenOptionIds']
 >;
+// Only the iOS and Android charts take taps and vibrate.
 const NON_NATIVE_HIDDEN_OPTION_IDS = [
   ...NATIVE_HIDDEN_OPTION_IDS,
   'clickInteraction',
+  'vibration',
 ] as const satisfies NonNullable<
   ITradingViewChartSettingsProps['hiddenOptionIds']
 >;
+// iPads have no vibration motor.
+const IPAD_HIDDEN_OPTION_IDS = [
+  ...NATIVE_HIDDEN_OPTION_IDS,
+  'vibration',
+] as const satisfies NonNullable<
+  ITradingViewChartSettingsProps['hiddenOptionIds']
+>;
+
+function getPlatformHiddenOptionIds() {
+  if (!platformEnv.isNative) {
+    return NON_NATIVE_HIDDEN_OPTION_IDS;
+  }
+  return platformEnv.isNativeIOSPad
+    ? IPAD_HIDDEN_OPTION_IDS
+    : NATIVE_HIDDEN_OPTION_IDS;
+}
 
 type IMarketChartSettingsContentProps = {
   dialogRef?: ITradingViewSettingsDialogRef;
@@ -112,9 +130,7 @@ function ChartSettingsContent({
     NonNullable<ITradingViewChartSettingsProps['hiddenOptionIds']>
   >(
     () => [
-      ...(platformEnv.isNative
-        ? NATIVE_HIDDEN_OPTION_IDS
-        : NON_NATIVE_HIDDEN_OPTION_IDS),
+      ...getPlatformHiddenOptionIds(),
       ...(showPreviousClose ? [] : PREVIOUS_CLOSE_HIDDEN_OPTION_IDS),
       ...(showNavigationButtons ? [] : NAVIGATION_BUTTONS_HIDDEN_OPTION_IDS),
     ],

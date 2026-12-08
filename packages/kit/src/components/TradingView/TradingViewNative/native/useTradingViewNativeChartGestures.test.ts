@@ -6,7 +6,7 @@ import { createElement } from 'react';
 import type { PropsWithChildren } from 'react';
 
 import { renderHook } from '@testing-library/react';
-import { I18nManager } from 'react-native';
+import { I18nManager, Platform } from 'react-native';
 import { Gesture } from 'react-native-gesture-handler';
 import {
   ReduceMotion,
@@ -20,6 +20,8 @@ import { HeaderScrollGestureContext } from '@onekeyhq/components/src/composite/H
 import { createTradingViewNativeChartSettings } from '@onekeyhq/shared/types/tradingViewNative';
 
 import {
+  TRADING_VIEW_NATIVE_CHART_HORIZONTAL_PADDING,
+  TRADING_VIEW_NATIVE_CROSSHAIR_HAPTIC_MIN_INTERVAL,
   TRADING_VIEW_NATIVE_CROSSHAIR_IDLE_HIDE_DELAY,
   TRADING_VIEW_NATIVE_CROSSHAIR_TAP_MAX_DISTANCE,
   TRADING_VIEW_NATIVE_PAN_DRAG_RATIO,
@@ -67,10 +69,23 @@ const mockGetSubIndicatorAtPoint = jest.mocked(
 const mockGetSubIndicatorLegendHitRegions = jest.mocked(
   getTradingViewNativeSubIndicatorLegendHitRegions,
 );
+const mockHapticsSelection = jest.fn<void, []>();
+const mockHapticsAndroid = jest.fn<void, [string]>();
 
+// Every components path resolves to one module in Jest, so this factory also
+// stands in for the Haptics the hook imports from the package root.
 jest.mock(
   '@onekeyhq/components/src/composite/HeaderScrollGestureContext',
   () => ({
+    AndroidHaptics: { Clock_Tick: 'clock-tick' },
+    Haptics: {
+      android: (type: string) => {
+        mockHapticsAndroid(type);
+      },
+      selection: () => {
+        mockHapticsSelection();
+      },
+    },
     HeaderScrollGestureContext: jest
       .requireActual<typeof import('react')>('react')
       .createContext<{
@@ -211,6 +226,7 @@ function renderChartGestures({
   excludeStartEdgeWidth = 0,
   holdToInspect = false,
   isClickInteractionEnabled = true,
+  isVibrationEnabled = false,
   onChartDragStart,
 }: {
   headerScrollGestures?: GestureType[];
@@ -218,6 +234,7 @@ function renderChartGestures({
   excludeStartEdgeWidth?: number;
   holdToInspect?: boolean;
   isClickInteractionEnabled?: boolean;
+  isVibrationEnabled?: boolean;
   onChartDragStart?: () => void;
 } = {}) {
   const chartRuntime = {
@@ -253,6 +270,7 @@ function renderChartGestures({
     holdToInspect,
     isClickInteractionEnabled,
     isCrosshairEnabled: true,
+    isVibrationEnabled,
     onChartDragStart,
     onSubIndicatorSettingsPress: jest.fn(),
     priceAxisResetGesture: {},
@@ -863,6 +881,193 @@ describe('useTradingViewNativeChartGestures', () => {
     );
 
     expect(fail).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('crosshair vibration', () => {
+  let now = 1_000_000;
+  const getCandleCenter = (
+    runtime: ReturnType<typeof renderChartGestures>['chartRuntime']['value'],
+    index: number,
+  ) =>
+    getTradingViewNativeCandleX({
+      ...runtime.viewport,
+      index,
+      pointCount: runtime.points.length,
+      priceAxisX:
+        TRADING_VIEW_NATIVE_CHART_HORIZONTAL_PADDING +
+        getTradingViewNativeChartWidth(runtime.size.width, 44),
+    });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockPanGestures.length = 0;
+    mockPinchGestures.length = 0;
+    mockTapGestures.length = 0;
+    jest.spyOn(Date, 'now').mockImplementation(() => now);
+  });
+
+  afterEach(() => {
+    jest.mocked(Date.now).mockRestore();
+  });
+
+  it('ticks when a tap shows the crosshair and each time a drag moves it to another candle', () => {
+    const gestures = renderChartGestures({ isVibrationEnabled: true });
+    const runtime = gestures.chartRuntime.value;
+    runtime.crosshair.visible = false;
+    const first = getCandleCenter(runtime, 98);
+    const second = getCandleCenter(runtime, 97);
+
+    gestures.tapCrosshairGesture?.handlers.onEnd?.({ x: first, y: 120 }, true);
+    expect(mockHapticsSelection).toHaveBeenCalledTimes(1);
+
+    // A drag within the candle under the crosshair stays still.
+    now += 100;
+    gestures.contentPanGesture.handlers.onStart?.({
+      translationX: 0,
+      x: first + 1,
+      y: 120,
+    });
+    gestures.contentPanGesture.handlers.onUpdate?.({
+      translationX: 1,
+      x: first + 1,
+      y: 150,
+    });
+    expect(mockHapticsSelection).toHaveBeenCalledTimes(1);
+
+    gestures.contentPanGesture.handlers.onUpdate?.({
+      translationX: second - first,
+      x: second,
+      y: 150,
+    });
+    expect(mockHapticsSelection).toHaveBeenCalledTimes(2);
+    gestures.contentPanGesture.handlers.onFinalize?.();
+
+    // Dismissing it does not tick.
+    now += 100;
+    gestures.tapCrosshairGesture?.handlers.onEnd?.({ x: second, y: 150 }, true);
+    expect(gestures.chartRuntime.value.crosshair.visible).toBe(false);
+    expect(mockHapticsSelection).toHaveBeenCalledTimes(2);
+    expect(mockHapticsAndroid).not.toHaveBeenCalled();
+  });
+
+  it('ticks no more often than the minimum interval', () => {
+    const gestures = renderChartGestures({
+      holdToInspect: true,
+      isVibrationEnabled: true,
+    });
+    const runtime = gestures.chartRuntime.value;
+    runtime.crosshair.visible = false;
+
+    gestures.crosshairGesture.handlers.onStart?.({
+      x: getCandleCenter(runtime, 90),
+      y: 120,
+    });
+    expect(mockHapticsSelection).toHaveBeenCalledTimes(1);
+
+    now += TRADING_VIEW_NATIVE_CROSSHAIR_HAPTIC_MIN_INTERVAL - 1;
+    gestures.crosshairGesture.handlers.onUpdate?.({
+      x: getCandleCenter(runtime, 91),
+      y: 120,
+    });
+    expect(mockHapticsSelection).toHaveBeenCalledTimes(1);
+
+    now += 1;
+    gestures.crosshairGesture.handlers.onUpdate?.({
+      x: getCandleCenter(runtime, 92),
+      y: 120,
+    });
+    expect(mockHapticsSelection).toHaveBeenCalledTimes(2);
+  });
+
+  it('ticks not when a drag brings the crosshair back past the newest candle', () => {
+    const gestures = renderChartGestures({
+      holdToInspect: true,
+      isVibrationEnabled: true,
+    });
+    const runtime = gestures.chartRuntime.value;
+    runtime.crosshair.visible = false;
+    // Leaves blank space between the newest candle and the price axis.
+    runtime.viewport = { ...runtime.viewport, offset: -60 };
+    const priceAxisX =
+      TRADING_VIEW_NATIVE_CHART_HORIZONTAL_PADDING +
+      getTradingViewNativeChartWidth(runtime.size.width, 44);
+    expect(
+      priceAxisX - getCandleCenter(runtime, runtime.points.length - 1),
+    ).toBeGreaterThan(20);
+
+    gestures.crosshairGesture.handlers.onStart?.({
+      x: getCandleCenter(runtime, 98),
+      y: 120,
+    });
+    expect(mockHapticsSelection).toHaveBeenCalledTimes(1);
+
+    // Over the price axis the crosshair hides; back on the plot past the
+    // newest candle it is on no candle, and the drag goes on without a tick.
+    now += 100;
+    gestures.crosshairGesture.handlers.onUpdate?.({
+      x: priceAxisX + 10,
+      y: 120,
+    });
+    expect(gestures.chartRuntime.value.crosshair.visible).toBe(false);
+    now += 100;
+    gestures.crosshairGesture.handlers.onUpdate?.({
+      x: priceAxisX - 5,
+      y: 120,
+    });
+    expect(gestures.chartRuntime.value.crosshair.visible).toBe(true);
+    expect(mockHapticsSelection).toHaveBeenCalledTimes(1);
+
+    // Onto another candle it ticks again.
+    now += 100;
+    gestures.crosshairGesture.handlers.onUpdate?.({
+      x: getCandleCenter(runtime, 97),
+      y: 120,
+    });
+    expect(mockHapticsSelection).toHaveBeenCalledTimes(2);
+  });
+
+  it('plays the Android clock tick on Android', () => {
+    const originalOS = Platform.OS;
+    Object.defineProperty(Platform, 'OS', {
+      configurable: true,
+      value: 'android',
+    });
+    try {
+      const gestures = renderChartGestures({ isVibrationEnabled: true });
+      gestures.chartRuntime.value.crosshair.visible = false;
+
+      gestures.crosshairGesture.handlers.onStart?.({ x: 100, y: 120 });
+
+      expect(mockHapticsAndroid).toHaveBeenCalledWith('clock-tick');
+      expect(mockHapticsSelection).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(Platform, 'OS', {
+        configurable: true,
+        value: originalOS,
+      });
+    }
+  });
+
+  it('stays still with vibration off', () => {
+    const gestures = renderChartGestures();
+    const runtime = gestures.chartRuntime.value;
+    runtime.crosshair.visible = false;
+
+    gestures.tapCrosshairGesture?.handlers.onEnd?.(
+      { x: getCandleCenter(runtime, 98), y: 120 },
+      true,
+    );
+    now += 100;
+    gestures.contentPanGesture.handlers.onStart?.({
+      translationX: 0,
+      x: getCandleCenter(runtime, 96),
+      y: 120,
+    });
+
+    expect(gestures.chartRuntime.value.crosshair.visible).toBe(true);
+    expect(mockHapticsSelection).not.toHaveBeenCalled();
+    expect(mockHapticsAndroid).not.toHaveBeenCalled();
   });
 });
 

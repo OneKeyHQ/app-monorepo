@@ -75,6 +75,7 @@ const OPTION_TRANSLATION_IDS: Record<
     ETranslations.market_chart_settings_tap_candle_summary__title,
   crossLine: ETranslations.market_chart_settings__crosshair,
   navigationButtons: ETranslations.chart_navigation_buttons__title,
+  vibration: ETranslations.market_chart_settings_vibration__title,
 };
 
 const APPEARANCE_ITEM_TRANSLATION_IDS: Record<string, ETranslations> = {
@@ -760,7 +761,8 @@ export function TradingViewChartSettings({
   const renderLayoutSettings = () => (
     <YStack>
       {isOptionVisible('clickInteraction') ||
-      isOptionVisible('navigationButtons') ? (
+      isOptionVisible('navigationButtons') ||
+      isOptionVisible('vibration') ? (
         <SettingsGroup
           title={intl.formatMessage({
             id: ETranslations.market_chart_settings__chart_interface,
@@ -793,6 +795,17 @@ export function TradingViewChartSettings({
               onChange={(checked) =>
                 handleOptionChange('navigationButtons', checked)
               }
+            />
+          ) : null}
+          {isOptionVisible('vibration') ? (
+            <SettingsCheckboxRow
+              label={intl.formatMessage({
+                id: OPTION_TRANSLATION_IDS.vibration,
+              })}
+              testID="vibration"
+              value={settingsValue.options.vibration}
+              disabled={submitInProgress}
+              onChange={(checked) => handleOptionChange('vibration', checked)}
             />
           ) : null}
         </SettingsGroup>

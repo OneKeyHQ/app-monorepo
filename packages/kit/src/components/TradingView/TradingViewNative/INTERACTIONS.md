@@ -272,6 +272,12 @@ under separate owners:
   `TRADING_VIEW_NATIVE_CROSSHAIR_IDLE_HIDE_DELAY` without a touch on it.
   Pinching and dragging an axis still move the chart and hide it. Browser
   charts keep the crosshair under the pointer.
+  - With the chart settings' `vibration` on (off by default; offered in the
+    iPhone and Android apps, not on iPads), a touch that shows the crosshair
+    ticks once, and so does each move onto another candle, at most every
+    `TRADING_VIEW_NATIVE_CROSSHAIR_HAPTIC_MIN_INTERVAL`: iOS's selection
+    feedback, Android's clock tick. Hiding it, panning and zooming do not
+    vibrate, and nothing vibrates while the app's haptics setting is off.
 - `layouts` keeps named chart layouts per Market and Perps namespace, as
   TradingView does: a page that manages them wraps its charts in
   `TradingViewNativeLayoutsProvider`, and every chart of that namespace

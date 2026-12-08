@@ -40,6 +40,8 @@ export const TRADING_VIEW_NATIVE_CROSSHAIR_LONG_PRESS_DURATION = 250;
 export const TRADING_VIEW_NATIVE_CROSSHAIR_IDLE_HIDE_DELAY = 10_000;
 // Movement beyond this fails a crosshair tap so the drag can pan the chart.
 export const TRADING_VIEW_NATIVE_CROSSHAIR_TAP_MAX_DISTANCE = 8;
+// The shortest time between two crosshair vibrations, in milliseconds.
+export const TRADING_VIEW_NATIVE_CROSSHAIR_HAPTIC_MIN_INTERVAL = 50;
 export const TRADING_VIEW_NATIVE_PAN_DRAG_RATIO = 1.1;
 export const TRADING_VIEW_NATIVE_CROSSHAIR_LABEL_BACKGROUND_COLOR = '#222222';
 export const TRADING_VIEW_NATIVE_CROSSHAIR_LABEL_TEXT_COLOR = '#FFFFFF';

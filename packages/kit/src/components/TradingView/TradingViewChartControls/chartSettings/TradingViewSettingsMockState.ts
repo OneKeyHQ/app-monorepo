@@ -1,6 +1,7 @@
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   type ITradingViewNativeChartTypePreference,
+  TRADING_VIEW_NATIVE_CHART_VIBRATION_DEFAULT,
   TRADING_VIEW_NATIVE_THEME_COLORS,
 } from '@onekeyhq/shared/types/tradingViewNative';
 
@@ -127,6 +128,7 @@ export type ITradingViewChartSettingsOptions = {
   clickInteraction: boolean;
   crossLine: boolean;
   navigationButtons: boolean;
+  vibration: boolean;
 };
 
 export type ITradingViewChartSettingsValue = {
@@ -1685,6 +1687,7 @@ export function createTradingViewChartSettingsValue(): ITradingViewChartSettings
       clickInteraction: Boolean(platformEnv.isNative),
       crossLine: true,
       navigationButtons: false,
+      vibration: TRADING_VIEW_NATIVE_CHART_VIBRATION_DEFAULT,
     },
     latestPriceLine: {
       upColor: TRADING_VIEW_NATIVE_THEME_COLORS.positive,
