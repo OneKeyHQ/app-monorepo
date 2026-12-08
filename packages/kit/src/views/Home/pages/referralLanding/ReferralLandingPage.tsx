@@ -55,7 +55,10 @@ import {
 } from '../../utils/deepLinkLaunchUtils';
 
 import { REFERRAL_STEP2_ANCHOR_ID, ReferralWebLanding } from './components';
-import { openReferralInvitedByFriendModalWithGuard } from './referralLandingModalGuard';
+import {
+  openReferralAcceptInviteWithGuard,
+  prefetchReferralAcceptInvite,
+} from './referralLandingModalGuard';
 
 import type { IReferralVariant } from './components';
 
@@ -68,8 +71,8 @@ type IReferralLandingRouteParams =
   | ITabHomeParamList[ETabHomeRoutesType.TabHomeReferralLanding]
   | ITabHomeParamList[ETabHomeRoutesType.TabHomeReferralLandingWithoutPage]
   | ITabHomeParamList[ETabHomeRoutesType.TabHomeReferralLandingCodeOnly];
-// Delay before opening the InvitedByFriend modal after tab navigation.
-// Gives the target tab enough time to mount and render before the modal overlay.
+// Delay before opening the accept-invite dialog after tab navigation.
+// Gives the target tab enough time to mount and render before the dialog.
 const MODAL_OPEN_DELAY_MS = 1500;
 
 const waitForNavigationReady = async (until = 3000): Promise<boolean> => {
@@ -518,6 +521,7 @@ function ReferralLandingPage() {
         ? REFERRAL_UTM_SOURCE.deepLink
         : REFERRAL_UTM_SOURCE.appLanding;
       logEnter(utmSource);
+      prefetchReferralAcceptInvite(code);
 
       if (
         !(await syncPerpReferralCodeForActiveRequest({
@@ -553,9 +557,8 @@ function ReferralLandingPage() {
         if (!shouldContinueReferralRequest()) {
           return;
         }
-        openReferralInvitedByFriendModalWithGuard({
+        void openReferralAcceptInviteWithGuard({
           code,
-          page,
           navigation,
           shouldContinue: shouldContinueReferralRequest,
         });
