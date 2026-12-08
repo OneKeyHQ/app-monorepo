@@ -9,6 +9,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import {
   clearSubsidyRecordsCache,
   refreshSubsidyRecords,
+  useDesktopSubsidyHistory,
   useSubsidyHistoryPage,
   useSubsidyIdentity,
   useSubsidyRecentHistory,
@@ -24,6 +25,10 @@ const mockFetchSubsidySummary: jest.Mock<
   Promise<unknown>,
   unknown[]
 > = jest.fn();
+const mockGetAccountNameFromAddress = jest.fn<
+  Promise<{ walletName: string; accountName: string }[]>,
+  [{ networkId: string; address: string }]
+>();
 const mockUseOneKeyAuth: jest.Mock<
   { isLoggedIn: boolean; user: { onekeyUserId?: string } },
   []
@@ -32,6 +37,12 @@ const mockUseOneKeyAuth: jest.Mock<
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
+    serviceAccount: {
+      getAccountNameFromAddress: (params: {
+        networkId: string;
+        address: string;
+      }) => mockGetAccountNameFromAddress(params),
+    },
     serviceGas: {
       fetchSubsidyHistory: (...args: unknown[]) =>
         mockFetchSubsidyHistory(...args),
@@ -97,6 +108,7 @@ function deferred<T>() {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockGetAccountNameFromAddress.mockResolvedValue([]);
   clearSubsidyRecordsCache();
 });
 
@@ -116,6 +128,91 @@ describe('useSubsidyIdentity', () => {
     expect(renderHook(() => useSubsidyIdentity()).result.current).toBe(
       'user-a',
     );
+  });
+});
+
+describe('useDesktopSubsidyHistory', () => {
+  it('follows advancing cursors across empty batches, pausing automatic requests after three', async () => {
+    for (const nextCursor of ['a', 'b', 'c']) {
+      mockFetchSubsidyHistory.mockResolvedValueOnce(
+        historyResponse({ items: [], nextCursor, complete: false }),
+      );
+    }
+    mockFetchSubsidyHistory.mockResolvedValueOnce(historyResponse());
+    const { result } = renderHook(() => useDesktopSubsidyHistory('user-a'));
+    for (const cursor of ['a', 'b', 'c']) {
+      await waitFor(() => expect(result.current.data?.nextCursor).toBe(cursor));
+      expect(result.current.data?.hasMore).toBe(true);
+      expect(result.current.needsManualLoad).toBe(cursor === 'c');
+      act(() => result.current.loadMore());
+    }
+    await waitFor(() =>
+      expect(result.current.data?.items[0].id).toBe(tronRecord.id),
+    );
+    expect(result.current.needsManualLoad).toBe(false);
+    expect(
+      mockFetchSubsidyHistory.mock.calls.slice(1).map(([request]) => request),
+    ).toEqual(
+      ['a', 'b', 'c'].map((cursor) => ({
+        onekeyUserId: 'user-a',
+        limit: 50,
+        cursor,
+      })),
+    );
+  });
+
+  it('keeps a new cursor after a duplicate-only batch and stops on a repeated cursor', async () => {
+    for (const nextCursor of ['a', 'b', 'b']) {
+      mockFetchSubsidyHistory.mockResolvedValueOnce(
+        historyResponse({ nextCursor }),
+      );
+    }
+    const { result } = renderHook(() => useDesktopSubsidyHistory('user-a'));
+    for (const cursor of ['a', 'b']) {
+      await waitFor(() => expect(result.current.data?.nextCursor).toBe(cursor));
+      expect(result.current.data?.hasMore).toBe(true);
+      act(() => result.current.loadMore());
+    }
+    await waitFor(() => expect(result.current.data?.hasMore).toBe(false));
+    expect(result.current.data?.items).toHaveLength(1);
+    expect(result.current.data?.isPartial).toBe(true);
+  });
+
+  it('extends the buffer on demand and retries a failed continuation without losing records', async () => {
+    mockFetchSubsidyHistory.mockResolvedValueOnce(
+      historyResponse({ nextCursor: 'next', total: 2 }),
+    );
+    const { result } = renderHook(() => useDesktopSubsidyHistory('user-a'));
+    await waitFor(() => expect(result.current.data?.hasMore).toBe(true));
+    expect(mockFetchSubsidyHistory).toHaveBeenCalledTimes(1);
+    mockFetchSubsidyHistory.mockRejectedValueOnce(new Error('offline'));
+    act(() => result.current.loadMore());
+    await waitFor(() => expect(result.current.isRefreshError).toBe(true));
+    expect(result.current.data?.items).toHaveLength(1);
+    const second = { ...tronRecord, id: 'second' };
+    mockFetchSubsidyHistory.mockResolvedValueOnce(
+      historyResponse({ items: [tronRecord, second] }),
+    );
+    act(() => result.current.reload());
+    await waitFor(() => expect(result.current.data?.hasMore).toBe(false));
+    expect(mockFetchSubsidyHistory).toHaveBeenLastCalledWith({
+      onekeyUserId: 'user-a',
+      limit: 50,
+      cursor: 'next',
+    });
+    expect(result.current.data?.items.map((item) => item.id)).toEqual([
+      tronRecord.id,
+      'second',
+    ]);
+    expect(result.current.data?.total).toBe(2);
+    mockFetchSubsidyHistory.mockResolvedValueOnce(historyResponse());
+    act(() => result.current.restart());
+    await waitFor(() => expect(result.current.data?.items).toHaveLength(1));
+    expect(mockFetchSubsidyHistory).toHaveBeenLastCalledWith({
+      onekeyUserId: 'user-a',
+      limit: 50,
+      page: undefined,
+    });
   });
 });
 
@@ -159,6 +256,72 @@ describe('useSubsidyRecentHistory', () => {
     });
   });
 
+  it('labels records by their own network and address, including repeated and missing addresses', async () => {
+    const address = '0x1234567890abcdef1234567890abcdef12345678';
+    const records = ['evm--1', 'evm--8453', 'evm--1', 'tron--0x2b6653dc'].map(
+      (networkId, i) => ({
+        ...tronRecord,
+        id: String(i),
+        networkId,
+        address: i === 3 ? null : address,
+      }),
+    );
+    mockFetchSubsidyHistory.mockResolvedValue(
+      historyResponse({ items: records }),
+    );
+    mockGetAccountNameFromAddress.mockImplementation(async ({ networkId }) =>
+      networkId === 'evm--1'
+        ? [{ walletName: 'Vault', accountName: 'Savings' }]
+        : [],
+    );
+
+    const { result } = renderHook(() => useSubsidyRecentHistory('user-a'));
+    await waitFor(() => expect(result.current.data).toBeDefined());
+    expect(
+      result.current.data?.items.map(({ accountLabel }) => accountLabel),
+    ).toEqual([
+      'Vault · Savings',
+      '0x123456...345678',
+      'Vault · Savings',
+      undefined,
+    ]);
+    expect(mockGetAccountNameFromAddress.mock.calls).toEqual([
+      [{ networkId: 'evm--1', address }],
+      [{ networkId: 'evm--8453', address }],
+    ]);
+  });
+
+  it('shows the shortened address when multiple wallets match', async () => {
+    const address = '0x1234567890abcdef1234567890abcdef12345678';
+    mockFetchSubsidyHistory.mockResolvedValueOnce(
+      historyResponse({ items: [{ ...tronRecord, address }] }),
+    );
+    mockGetAccountNameFromAddress.mockResolvedValueOnce([
+      { walletName: 'HD', accountName: 'Savings' },
+      { walletName: 'Imported', accountName: 'Account 1' },
+    ]);
+    const { result } = renderHook(() => useSubsidyRecentHistory('user-a'));
+    await waitFor(() =>
+      expect(result.current.data?.items[0].accountLabel).toBe(
+        '0x123456...345678',
+      ),
+    );
+  });
+
+  it('keeps a record when its local display metadata cannot be loaded', async () => {
+    mockFetchSubsidyHistory.mockResolvedValue(historyResponse());
+    mockGetAccountNameFromAddress.mockRejectedValueOnce(
+      new Error('Lookup failed'),
+    );
+    const { result } = renderHook(() => useSubsidyRecentHistory('user-a'));
+    await waitFor(() =>
+      expect(result.current.data?.items[0]).toMatchObject({
+        id: tronRecord.id,
+        accountLabel: tronRecord.address,
+      }),
+    );
+  });
+
   it('reports a partial result and a further page separately from empty', async () => {
     mockFetchSubsidyHistory.mockResolvedValue(
       historyResponse({ items: [], complete: false, nextCursor: 'cursor-1' }),
@@ -171,6 +334,7 @@ describe('useSubsidyRecentHistory', () => {
       items: [],
       isPartial: true,
       hasMore: true,
+      nextCursor: 'cursor-1',
       total: 1,
     });
     // A partial page looks like an empty one on screen; the log tells them

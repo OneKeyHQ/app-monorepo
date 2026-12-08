@@ -24,6 +24,7 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { EmptyAccount } from '@onekeyhq/kit/src/components/Empty';
 import { TokenListView } from '@onekeyhq/kit/src/components/TokenListView';
 import { perfTokenListView } from '@onekeyhq/kit/src/components/TokenListView/perfTokenListView';
+import { HomeAggregateSwapContext } from '@onekeyhq/kit/src/components/TokenListView/TokenListViewContext';
 import {
   type IScopedActiveTokenList,
   type IScopedActiveTokenListState,
@@ -35,6 +36,7 @@ import type { IAllNetworkRunResult } from '@onekeyhq/kit/src/hooks/useAllNetwork
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useDeviceStageBurst } from '@onekeyhq/kit/src/hooks/useDeviceStageBurst';
 import { useIsDeFiEnabled } from '@onekeyhq/kit/src/hooks/useIsDeFiEnabled';
+import { useIsMounted } from '@onekeyhq/kit/src/hooks/useIsMounted';
 import { useManageToken } from '@onekeyhq/kit/src/hooks/useManageToken';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
@@ -122,6 +124,7 @@ import {
   type IMergedAllNetworkSnapshot,
   buildMergedAllNetworkSnapshot,
 } from '@onekeyhq/shared/src/utils/buildMergedAllNetworkSnapshot';
+import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
 import { isProtocolV2ProductType } from '@onekeyhq/shared/src/utils/hardwareDeviceTypes';
 import {
   createHomeTokenRequest,
@@ -143,6 +146,7 @@ import {
 } from '@onekeyhq/shared/src/utils/tokenUtils';
 import { sumTokenGroupsFiatValueIgnoringUnavailable } from '@onekeyhq/shared/src/utils/tokenValueUtils';
 import { EHomeTab } from '@onekeyhq/shared/types';
+import type { ISwapNetwork } from '@onekeyhq/shared/types/swap/types';
 import type {
   IAccountToken,
   ICustomTokenItem,
@@ -196,6 +200,21 @@ import type {
 } from './portfolioSyncRequestState';
 
 const networkIdsMap = getNetworkIdsMap();
+
+const fetchHomeSwapNetworks = memoizee(
+  async () => {
+    const networks = await backgroundApiProxy.serviceSwap.fetchSwapNetworks({
+      refreshClientNetworks: true,
+      autoHandleError: false,
+    });
+    if (!networks.length) {
+      // An empty result cannot establish that a network is unsupported.
+      throw new OneKeyLocalError('Swap network capabilities are unavailable');
+    }
+    return networks;
+  },
+  { promise: true, maxAge: 30_000 },
+);
 
 /**
  * TokenList cells Phase-2 BG — `ingestRound` kill-switch (design §5 step 2, D5).
@@ -429,6 +448,7 @@ function TokenListBlock({
     seedAndFlushCache,
     setEnabledKeys: setPipelineEnabledKeys,
     ingestLiveRound,
+    readAggregateSwapMembers,
     buildAuthoritativeSnapshot,
     commitAuthoritativeIngest,
   } = pipeline;
@@ -442,6 +462,40 @@ function TokenListBlock({
   const showLpTokensOnly = showLpTokenFilterSwitch
     ? tokenSelectorFilter.homeShowLpTokensOnly
     : false;
+  const enableHomeAggregateSwap = Boolean(
+    network?.isAllNetworks && !showLpTokensOnly,
+  );
+  const [refreshedHomeSwapNetworks, setRefreshedHomeSwapNetworks] =
+    useState<ISwapNetwork[]>();
+  const isMountedRef = useIsMounted();
+  const refreshHomeSwapNetworks = useCallback(async () => {
+    const networks = await fetchHomeSwapNetworks().catch(() => undefined);
+    if (networks && isMountedRef.current) {
+      setRefreshedHomeSwapNetworks(networks);
+    }
+    return networks;
+  }, [isMountedRef]);
+  const { result: cachedHomeSwapNetworks } = usePromiseResult(async () => {
+    if (!enableHomeAggregateSwap) return undefined;
+    const cached = await backgroundApiProxy.simpleDb.swapNetworksSort
+      .getRawData()
+      .catch(() => undefined);
+    if (
+      cached?.data?.some(
+        (chain) => chain.supportSingleSwap || chain.supportCrossChainSwap,
+      )
+    )
+      return cached.data;
+    return refreshHomeSwapNetworks();
+  }, [enableHomeAggregateSwap, refreshHomeSwapNetworks]);
+  const homeSwapNetworks = refreshedHomeSwapNetworks ?? cachedHomeSwapNetworks;
+  const homeSwapSelectionRef = useRef(0);
+  const beginHomeSwapSelection = useCallback(() => {
+    homeSwapSelectionRef.current += 1;
+    const selection = homeSwapSelectionRef.current;
+    return () =>
+      selection === homeSwapSelectionRef.current && isHomeRequestCurrent();
+  }, [isHomeRequestCurrent]);
   const [scopedLpTokenList, setScopedLpTokenList] =
     useState<IScopedActiveTokenList>({
       tokens: [],
@@ -884,6 +938,32 @@ function TokenListBlock({
   // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
   const tokenListStore = useTokenListContextData().store!;
   const [listStructure] = useListStructureAtom();
+  const readHomeSwapMembers = useCallback(
+    (aggregateKey: string) =>
+      readAggregateSwapMembers(
+        aggregateKey,
+        latestAllNetworksGenerationRef.current,
+      ),
+    [readAggregateSwapMembers],
+  );
+  const homeAggregateSwap = useMemo(
+    () =>
+      enableHomeAggregateSwap
+        ? {
+            readMembers: readHomeSwapMembers,
+            swapNetworks: homeSwapNetworks,
+            refreshSwapNetworks: refreshHomeSwapNetworks,
+            beginSelection: beginHomeSwapSelection,
+          }
+        : null,
+    [
+      beginHomeSwapSelection,
+      enableHomeAggregateSwap,
+      homeSwapNetworks,
+      readHomeSwapMembers,
+      refreshHomeSwapNetworks,
+    ],
+  );
 
   const { result: homeDefaultTokenMap, run: reloadHomeDefaultTokens } =
     usePromiseResult(
@@ -4886,7 +4966,7 @@ function TokenListBlock({
   ]);
 
   const renderContent = useCallback(() => {
-    return (
+    const content = (
       <TokenListView
         tokenItemTestIDPrefix={HomeTestIDs.tokenItemTestIDPrefix}
         nativeTokenStatus={nativeTokenStatus}
@@ -4953,6 +5033,11 @@ function TokenListBlock({
         refreshing={platformEnv.isNative ? nativeRefreshing : undefined}
       />
     );
+    return (
+      <HomeAggregateSwapContext.Provider value={homeAggregateSwap}>
+        {content}
+      </HomeAggregateSwapContext.Provider>
+    );
   }, [
     account?.id,
     accountName,
@@ -4962,6 +5047,7 @@ function TokenListBlock({
     deriveInfo?.labelKey,
     handleOnManageToken,
     handleOnPressToken,
+    homeAggregateSwap,
     homeDefaultTokenMap,
     indexedAccount?.id,
     intl,

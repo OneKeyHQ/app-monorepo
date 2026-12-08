@@ -175,6 +175,7 @@ const SwapSwapMbContainer = ({
         onSelectPercentageStage={onSelectPercentageStage}
       />
       <SwapQuoteResult
+        hasXmrQuoteAddresses={hasXmrQuoteAddresses}
         refreshAction={refreshAction}
         // The panel beside the form already lists the providers.
         onOpenProviderList={showProviderPanel ? undefined : onOpenProviderList}

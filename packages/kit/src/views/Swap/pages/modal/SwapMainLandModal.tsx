@@ -35,6 +35,7 @@ const SwapMainLandModalPage = () => {
   const {
     stockFunding,
     importAccountKey,
+    importFromAccount,
     importFromToken,
     importNetworkId,
     importToToken,
@@ -98,6 +99,7 @@ const SwapMainLandModalPage = () => {
         swapInitParams={{
           stockFunding,
           importAccountKey,
+          importFromAccount,
           importFromToken,
           importNetworkId,
           importToToken,
