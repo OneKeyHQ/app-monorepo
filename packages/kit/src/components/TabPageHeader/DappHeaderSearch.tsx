@@ -6,13 +6,15 @@ import { useIntl } from 'react-intl';
 import {
   HeaderIconButton,
   SearchBar,
-  SizableText,
+  ShortcutKeys,
   Stack,
   XStack,
   useMedia,
 } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { EShortcutEvents } from '@onekeyhq/shared/src/shortcuts/shortcuts.enum';
+import { isMacStyleKeyboard } from '@onekeyhq/shared/src/shortcuts/shortcutsKeys.enum';
 
 // The header's right slot is not width-bound: anything wider than the room
 // left by the navigation paints over it. So the field steps down by
@@ -21,7 +23,6 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 const SEARCH_ENTRY_WIDTH = 240;
 const SEARCH_ENTRY_WIDE_WIDTH = 280;
 const SEARCH_ENTRY_HEIGHT = 32;
-const SEARCH_SHORTCUT_KEY = '/';
 
 const SEARCH_ENTRY_FOCUS_STYLE = {
   outlineWidth: 2,
@@ -29,17 +30,27 @@ const SEARCH_ENTRY_FOCUS_STYLE = {
   outlineColor: '$focusRing',
 } as const;
 
-// `/` belongs to whatever field, editor or dialog has focus. The composed
-// path's first node is the focused element even inside a shadow root, where
-// `event.target` is only the host.
-function shouldIgnoreShortcutEvent(event: KeyboardEvent) {
-  const target = event.composedPath()[0] ?? event.target;
-  if (!(target instanceof Element)) {
+// ⌘K on macOS and Ctrl+K elsewhere, like the desktop app's menu accelerator
+// (`EShortcutEvents.UniversalSearch`).
+function isUniversalSearchShortcut(event: KeyboardEvent) {
+  const commandKey = isMacStyleKeyboard ? event.metaKey : event.ctrlKey;
+  const otherCommandKey = isMacStyleKeyboard ? event.ctrlKey : event.metaKey;
+  if (!commandKey || otherCommandKey || event.altKey || event.shiftKey) {
     return false;
   }
+  const key = event.key.toLowerCase();
+  // Non-Latin layouts (Cyrillic, Greek…) report the K key's own letter, so
+  // fall back to its position; Latin layouts such as Dvorak keep `key`.
+  return key === 'k' || (event.code === 'KeyK' && !/^[a-z]$/.test(key));
+}
+
+// A non-route dialog stays on top of a pushed modal, so the search would open
+// underneath it. The composed path's first node is the focused element even
+// inside a shadow root, where `event.target` is only the host.
+function isInsideDialog(event: KeyboardEvent) {
+  const target = event.composedPath()[0] ?? event.target;
   return (
-    (target instanceof HTMLElement && target.isContentEditable) ||
-    ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) ||
+    target instanceof Element &&
     !!target.closest(
       'dialog, [role="dialog"], [role="alertdialog"], [aria-modal="true"]',
     )
@@ -51,49 +62,27 @@ function useSearchShortcut(onTrigger: () => void) {
   // none while a modal route (the search itself included) covers the tab.
   const isFocused = useIsFocused();
   useEffect(() => {
-    if (platformEnv.isNative || !isFocused) {
+    // Desktop gets the shortcut from its app menu instead.
+    if (platformEnv.isNative || platformEnv.isDesktop || !isFocused) {
       return;
     }
     const handleKeyDown = (event: KeyboardEvent) => {
       if (
-        event.key !== SEARCH_SHORTCUT_KEY ||
         event.defaultPrevented ||
         event.repeat ||
         event.isComposing ||
-        event.metaKey ||
-        event.ctrlKey ||
-        event.altKey ||
-        shouldIgnoreShortcutEvent(event)
+        !isUniversalSearchShortcut(event) ||
+        isInsideDialog(event)
       ) {
         return;
       }
-      // Keep the `/` out of the search field the modal focuses next.
+      // Ctrl+K otherwise moves focus to the browser's address bar search.
       event.preventDefault();
       onTrigger();
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [isFocused, onTrigger]);
-}
-
-function SearchShortcutKey() {
-  return (
-    <Stack
-      alignItems="center"
-      justifyContent="center"
-      minWidth="$5"
-      height="$5"
-      px="$1"
-      borderRadius="$1"
-      borderWidth="$px"
-      borderColor="$borderSubdued"
-      borderCurve="continuous"
-    >
-      <SizableText size="$bodySmMedium" color="$textSubdued">
-        {SEARCH_SHORTCUT_KEY}
-      </SizableText>
-    </Stack>
-  );
 }
 
 export function DappHeaderSearch({ onPress }: { onPress: () => void }) {
@@ -140,6 +129,7 @@ export function DappHeaderSearch({ onPress }: { onPress: () => void }) {
       focusable
       tabIndex={0}
       aria-label={placeholder}
+      aria-keyshortcuts={isMacStyleKeyboard ? 'Meta+K' : 'Control+K'}
       width={SEARCH_ENTRY_WIDTH}
       $gtXl={{ width: SEARCH_ENTRY_WIDE_WIDTH }}
       borderRadius="$full"
@@ -166,7 +156,15 @@ export function DappHeaderSearch({ onPress }: { onPress: () => void }) {
           tabIndex={-1}
           // Longer translations end in an ellipsis instead of a cut word.
           textOverflow="ellipsis"
-          addOns={[{ label: <SearchShortcutKey /> }]}
+          addOns={[
+            {
+              label: (
+                <Stack justifyContent="center">
+                  <ShortcutKeys shortcutKey={EShortcutEvents.UniversalSearch} />
+                </Stack>
+              ),
+            },
+          ]}
         />
       </Stack>
     </XStack>

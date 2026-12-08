@@ -19013,6 +19013,7 @@
     "packages/components/src/actions/Popover/type.ts": 19094,
     "packages/components/src/actions/Popover/useNativePortalLifecycle.native.ts": 21006,
     "packages/components/src/actions/SegmentControl/index.tsx": 6989,
+    "packages/components/src/actions/Shortcut/ShortcutKeys.tsx": 5015,
     "packages/components/src/actions/Shortcut/index.tsx": 16374,
     "packages/components/src/actions/Shortcut/type.ts": 15279,
     "packages/components/src/actions/Toast/NativeStorageRecoveryToastActions.tsx": 22909,

@@ -7,6 +7,8 @@ import { DappHeaderSearch } from './DappHeaderSearch';
 
 let mockIsFocused = true;
 let mockGtLg = true;
+let mockIsMac = true;
+let mockIsDesktop = false;
 
 jest.mock('@react-navigation/native', () => ({
   useIsFocused: () => mockIsFocused,
@@ -16,7 +18,18 @@ jest.mock('react-intl', () => ({
 }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isNative: false },
+  default: {
+    isNative: false,
+    get isDesktop() {
+      return mockIsDesktop;
+    },
+  },
+}));
+jest.mock('@onekeyhq/shared/src/shortcuts/shortcutsKeys.enum', () => ({
+  get isMacStyleKeyboard() {
+    return mockIsMac;
+  },
+  shortcutsKeys: {},
 }));
 jest.mock('@onekeyhq/components', () => ({
   HeaderIconButton: ({ onPress }: { onPress: () => void }) => (
@@ -27,10 +40,14 @@ jest.mock('@onekeyhq/components', () => ({
       onClick={onPress}
     />
   ),
-  SearchBar: () => null,
-  SizableText: ({ children }: { children?: ReactNode }) => (
-    <span>{children}</span>
+  SearchBar: ({ addOns }: { addOns?: { label?: ReactNode }[] }) => (
+    <div>
+      {addOns?.map(({ label }, index) => (
+        <div key={index}>{label}</div>
+      ))}
+    </div>
   ),
+  ShortcutKeys: () => <span data-testid="shortcut-keys" />,
   Stack: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
   XStack: ({
     children,
@@ -58,75 +75,75 @@ function pressKey(target: EventTarget, init: KeyboardEventInit) {
   return event;
 }
 
+const macShortcut = { key: 'k', code: 'KeyK', metaKey: true };
+const ctrlShortcut = { key: 'k', code: 'KeyK', ctrlKey: true };
+
 afterEach(() => {
   mockIsFocused = true;
   mockGtLg = true;
+  mockIsMac = true;
+  mockIsDesktop = false;
   document.body.innerHTML = '';
 });
 
-test('opens the search on `/` and keeps the key out of the next field', () => {
+test('opens the search on ⌘K on macOS and keeps the browser default away', () => {
   const onPress = jest.fn();
   render(<DappHeaderSearch onPress={onPress} />);
 
-  const event = pressKey(document.body, { key: '/' });
+  const event = pressKey(document.body, macShortcut);
 
   expect(onPress).toHaveBeenCalledTimes(1);
   expect(event.defaultPrevented).toBe(true);
 });
 
-test('also listens while the header shows the icon button', () => {
-  mockGtLg = false;
+test('opens the search on Ctrl+K on Windows and Linux', () => {
+  mockIsMac = false;
   const onPress = jest.fn();
-  const { getByTestId } = render(<DappHeaderSearch onPress={onPress} />);
+  render(<DappHeaderSearch onPress={onPress} />);
 
-  expect(getByTestId('search-icon')).toBeTruthy();
-  pressKey(document.body, { key: '/' });
+  const event = pressKey(document.body, ctrlShortcut);
 
   expect(onPress).toHaveBeenCalledTimes(1);
+  // Chrome and Firefox would otherwise focus the address bar search.
+  expect(event.defaultPrevented).toBe(true);
 });
 
 test.each([
-  ['an input', () => document.createElement('input')],
-  ['a textarea', () => document.createElement('textarea')],
-  [
-    'an editable element',
-    () => {
-      const element = document.createElement('div');
-      element.contentEditable = 'true';
-      // jsdom does not derive isContentEditable from the attribute.
-      Object.defineProperty(element, 'isContentEditable', { value: true });
-      return element;
-    },
-  ],
-  [
-    'a dialog',
-    () => {
-      const dialog = document.createElement('div');
-      dialog.setAttribute('role', 'dialog');
-      const button = document.createElement('button');
-      dialog.append(button);
-      return dialog;
-    },
-  ],
-])('leaves `/` alone in %s', (_, createTarget) => {
+  ['Ctrl+K on macOS', true, ctrlShortcut],
+  ['⌘K off macOS', false, macShortcut],
+])('ignores %s', (_, isMac, init) => {
+  mockIsMac = isMac;
   const onPress = jest.fn();
   render(<DappHeaderSearch onPress={onPress} />);
-  const element = createTarget();
-  document.body.append(element);
 
-  const event = pressKey(element.firstElementChild ?? element, { key: '/' });
+  const event = pressKey(document.body, init);
 
   expect(onPress).not.toHaveBeenCalled();
   expect(event.defaultPrevented).toBe(false);
 });
 
 test.each([
-  { key: '/', metaKey: true },
-  { key: '/', ctrlKey: true },
-  { key: '/', altKey: true },
-  { key: '/', repeat: true },
-  { key: '/', isComposing: true },
-  { key: '?' },
+  { key: 'K', code: 'KeyK', metaKey: true },
+  // The K key on a Cyrillic layout.
+  { key: 'л', code: 'KeyK', metaKey: true },
+])('matches the K key: %p', (init) => {
+  const onPress = jest.fn();
+  render(<DappHeaderSearch onPress={onPress} />);
+
+  pressKey(document.body, init);
+
+  expect(onPress).toHaveBeenCalledTimes(1);
+});
+
+test.each([
+  { ...macShortcut, shiftKey: true },
+  { ...macShortcut, altKey: true },
+  { ...macShortcut, ctrlKey: true },
+  { ...macShortcut, repeat: true },
+  { ...macShortcut, isComposing: true },
+  { key: 'k', code: 'KeyK' },
+  // Dvorak puts T on the K position: ⌘T stays the browser's new tab.
+  { key: 't', code: 'KeyK', metaKey: true },
 ])('ignores %p', (init) => {
   const onPress = jest.fn();
   render(<DappHeaderSearch onPress={onPress} />);
@@ -136,12 +153,47 @@ test.each([
   expect(onPress).not.toHaveBeenCalled();
 });
 
+test('works from a text field, like the desktop shortcut', () => {
+  const onPress = jest.fn();
+  render(<DappHeaderSearch onPress={onPress} />);
+  const input = document.createElement('input');
+  document.body.append(input);
+
+  pressKey(input, macShortcut);
+
+  expect(onPress).toHaveBeenCalledTimes(1);
+});
+
+test('leaves the shortcut alone inside a dialog', () => {
+  const onPress = jest.fn();
+  render(<DappHeaderSearch onPress={onPress} />);
+  const dialog = document.createElement('div');
+  dialog.setAttribute('role', 'dialog');
+  const button = document.createElement('button');
+  dialog.append(button);
+  document.body.append(dialog);
+
+  pressKey(button, macShortcut);
+
+  expect(onPress).not.toHaveBeenCalled();
+});
+
 test('stays quiet while its tab is hidden or covered by a modal', () => {
   mockIsFocused = false;
   const onPress = jest.fn();
   render(<DappHeaderSearch onPress={onPress} />);
 
-  pressKey(document.body, { key: '/' });
+  pressKey(document.body, macShortcut);
+
+  expect(onPress).not.toHaveBeenCalled();
+});
+
+test('leaves the shortcut to the app menu on desktop', () => {
+  mockIsDesktop = true;
+  const onPress = jest.fn();
+  render(<DappHeaderSearch onPress={onPress} />);
+
+  pressKey(document.body, macShortcut);
 
   expect(onPress).not.toHaveBeenCalled();
 });
@@ -151,16 +203,31 @@ test('stops listening once unmounted', () => {
   const { unmount } = render(<DappHeaderSearch onPress={onPress} />);
   unmount();
 
-  pressKey(document.body, { key: '/' });
+  pressKey(document.body, macShortcut);
 
   expect(onPress).not.toHaveBeenCalled();
 });
 
-test('opens the search when the field is pressed', () => {
+test('shows the key caps in the field and opens the search on press', () => {
   const onPress = jest.fn();
   const { getByTestId } = render(<DappHeaderSearch onPress={onPress} />);
 
+  expect(getByTestId('shortcut-keys')).toBeTruthy();
   fireEvent.click(getByTestId('header-right-search'));
+
+  expect(onPress).toHaveBeenCalledTimes(1);
+});
+
+test('drops the key caps with the icon button but keeps the shortcut', () => {
+  mockGtLg = false;
+  const onPress = jest.fn();
+  const { getByTestId, queryByTestId } = render(
+    <DappHeaderSearch onPress={onPress} />,
+  );
+
+  expect(getByTestId('search-icon')).toBeTruthy();
+  expect(queryByTestId('shortcut-keys')).toBeNull();
+  pressKey(document.body, macShortcut);
 
   expect(onPress).toHaveBeenCalledTimes(1);
 });
