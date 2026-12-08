@@ -289,6 +289,9 @@ jest.mock(
     };
   },
 );
+jest.mock('@onekeyhq/kit/src/views/Market/hooks/useMarketBasicConfig', () => ({
+  useMarketBasicConfig: () => ({}),
+}));
 jest.mock(
   '@onekeyhq/kit/src/views/Market/MarketDetailV2/layouts/components/StockChartModeControl',
   () => ({ StockChartModeControl: () => null }),

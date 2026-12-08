@@ -3585,6 +3585,7 @@
   "market_chart_range_months__title": "{count, plural, one {# месяц} few {# месяца} many {# месяцев} other {# месяца}}",
   "market_chart_range_weeks__title": "{count, plural, one {# неделя} few {# недели} many {# недель} other {# недели}}",
   "market_chart_range_years__title": "{count, plural, one {# год} few {# года} many {# лет} other {# года}}",
+  "market_chart_session_prev_day_time__title": "Пред. день {time}",
   "market_chart_settings_candle_summary__title": "Сводка по свече",
   "market_chart_settings_floating_window__title": "Плавающее окно",
   "market_drawing_tool_note__title": "Заметка",
