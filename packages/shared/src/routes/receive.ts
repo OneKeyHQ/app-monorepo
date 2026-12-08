@@ -64,6 +64,8 @@ export type IModalReceiveParamList = {
         walletId: string;
         indexedAccountId: string | undefined;
         token: IToken;
+        // Use accountId when an exchange asset is selected on networkId.
+        preserveAccountForNetwork?: boolean;
         showSwapEntry?: boolean;
         onClose?: () => void;
         // Forwarded to the receive QR page so it can close the whole modal.

@@ -2516,7 +2516,7 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
     }));
   });
 
-  resetQuoteAction = contextAtomMethod(async (get, set) => {
+  resetQuoteAction = contextAtomMethod(async (get, set, invalidate = false) => {
     const fromToken = get(swapSelectFromTokenAtom());
     const toToken = get(swapSelectToTokenAtom());
     const fromTokenAmount = get(swapFromTokenAmountAtom());
@@ -2544,7 +2544,9 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
       manualRefresh: false,
       hasMultiplierMismatch: false,
       multiplierMismatch: undefined,
-      ...(invalidateProRequest ? { quoteRequestId: undefined } : {}),
+      ...(invalidateProRequest || invalidate
+        ? { quoteRequestId: undefined }
+        : {}),
     }));
     if (swapTypeSwitch === ESwapTabSwitchType.STOCK) {
       const currentAlerts = get(swapAlertsAtom());
@@ -2566,6 +2568,11 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
     } else if (!toTokenAmount.value && toTokenAmount.isInput) {
       set(swapFromTokenAmountAtom(), { value: '', isInput: false });
     }
+  });
+
+  invalidateSourceAccountQuote = contextAtomMethod((_get, set) => {
+    this.cleanQuoteInterval.call(set);
+    return this.resetQuoteAction.call(set, true);
   });
 
   resumeQuoteAction = contextAtomMethod(
@@ -6083,6 +6090,9 @@ export const useSwapRecentTokenPairAttribution = () => {
     clearRecentTokenPairSelection,
   });
 };
+
+export const useInvalidateSwapSourceAccountQuote = () =>
+  createActions().invalidateSourceAccountQuote.use();
 
 export const useSwapActions = () => {
   const actions = createActions();

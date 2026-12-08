@@ -799,6 +799,8 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
       (item) => item.noConnectWallet,
     );
     const isXmrFrom = isXmrSwapNetwork(fromToken?.networkId);
+    const isScopedSource =
+      swapFromAddressInfo.isImportedSourceAccountUnresolved !== undefined;
     const verifiedBalance = resolveVerifiedSwapBalance({
       balance: selectedFromTokenBalance,
       balanceMeta: swapSelectedTokenBalanceMeta.from,
@@ -808,11 +810,14 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
         swapFromAddressInfo.activeAccount,
       ),
       isAddressInfoReady: swapFromAddressInfo.isAddressInfoReady,
+      isSourceAccountUnresolved:
+        swapFromAddressInfo.isImportedSourceAccountUnresolved,
     });
     if (
       !swapFromAddressInfo.address ||
       quoteInputAmountNoMatch ||
-      !hasXmrQuoteAddresses
+      !hasXmrQuoteAddresses ||
+      (isScopedSource && !verifiedBalance)
     ) {
       infoRes.disable = true;
     }
@@ -885,7 +890,9 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
         }
       }
       const balanceBN = new BigNumber(
-        isXmrFrom ? (verifiedBalance ?? '') : (selectedFromTokenBalance ?? 0),
+        isXmrFrom || isScopedSource
+          ? (verifiedBalance ?? '')
+          : (selectedFromTokenBalance ?? 0),
       );
       const fromTokenAmountBN = new BigNumber(rawFromAmount ?? 'NaN');
       const xmrAmountLeavesNoFee =
@@ -991,6 +998,7 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
     // errors still win. Ordinary quote errors do not block the deposit entry.
     if (
       !hasCurrentAccountNetworkUnsupportedError &&
+      !swapFromAddressInfo.isImportedSourceAccountUnresolved &&
       shouldOfferSwapDepositAction({
         // The stock balance comes from its own store with its own owner
         // checks. The Swap store figure counts only when it is verified and
@@ -1035,6 +1043,7 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
     intl,
     swapFromAddressInfo.address,
     swapFromAddressInfo.isAddressInfoReady,
+    swapFromAddressInfo.isImportedSourceAccountUnresolved,
     swapToAddressInfo.address,
     swapToAddressInfo.isAddressInfoReady,
     swapProviderSupportReceiveAddress,
