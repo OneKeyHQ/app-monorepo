@@ -86,10 +86,13 @@ export function MultiNetworkSelector({
   );
 
   const sortSelectedNetworkIds = useCallback(
-    (nextSelectedNetworkIds: string[]) =>
-      Array.from(new Set(nextSelectedNetworkIds)).sort(
+    (nextSelectedNetworkIds: string[]) => {
+      const uniqueNetworkIds = Array.from(new Set(nextSelectedNetworkIds));
+      uniqueNetworkIds.sort(
         (a, b) => (networkOrderMap.get(a) ?? 0) - (networkOrderMap.get(b) ?? 0),
-      ),
+      );
+      return uniqueNetworkIds;
+    },
     [networkOrderMap],
   );
 

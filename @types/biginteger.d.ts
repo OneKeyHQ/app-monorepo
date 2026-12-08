@@ -1,6 +1,6 @@
 declare module 'biginteger' {
   export class BigInteger {
-    constructor(n: number | string | BigInteger, base?: number): BigInteger;
+    constructor(n: number | string | BigInteger, base?: number);
 
     compare(n: number | string | BigInteger): number;
 

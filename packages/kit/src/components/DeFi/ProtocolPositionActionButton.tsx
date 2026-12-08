@@ -41,12 +41,12 @@ import {
   showProtocolLendingActionDialog,
 } from './ProtocolLendingActionDialog';
 import { findSupportedBorrowMarket } from './protocolLendingActionUtils';
+import { showProtocolPositionActionDialog } from './ProtocolPositionActionDialog';
 import {
   type IProtocolPositionActionSuccessParams,
   getActionLabel,
-  showProtocolPositionActionDialog,
   useProtocolPositionActionSubmit,
-} from './ProtocolPositionActionDialog';
+} from './ProtocolPositionActionDialogShared';
 
 export type IProtocolPositionProviderDisplayInfo = {
   providerDisplayName?: string;

@@ -680,25 +680,6 @@ export const useCheckUpdateOnDesktop =
       }
     : noop;
 
-export const useClearStorageOnExtension = platformEnv.isExtension
-  ? () => {
-      useEffect(() => {
-        appEventBus.on(EAppEventBusNames.ClearStorageOnExtension, () => {
-          try {
-            globalThis.localStorage.clear();
-          } catch {
-            console.error('window.localStorage.clear() error');
-          }
-          try {
-            globalThis.sessionStorage.clear();
-          } catch {
-            console.error('window.sessionStorage.clear() error');
-          }
-        });
-      }, []);
-    }
-  : noop;
-
 export const useRemindDevelopmentBuildExtension =
   platformEnv.isExtensionDevelopmentBuild
     ? () => {
@@ -1119,7 +1100,6 @@ export function Bootstrap() {
       appEventBus.off(EAppEventBusNames.AppResetIsolating, isolate);
     };
   }, []);
-  useClearStorageOnExtension();
   useRemindDevelopmentBuildExtension();
   useTabletDetailView();
   return (

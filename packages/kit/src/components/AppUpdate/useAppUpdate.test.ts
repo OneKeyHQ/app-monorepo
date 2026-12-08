@@ -377,10 +377,10 @@ import * as React from 'react';
 import { act, renderHook } from '@testing-library/react';
 
 import {
-  clearWhatsNewShown,
   EAppUpdateStatus,
   EUpdateFileType,
   EUpdateStrategy,
+  clearWhatsNewShown,
 } from '@onekeyhq/shared/src/appUpdate';
 import {
   EAppEventBusNames,

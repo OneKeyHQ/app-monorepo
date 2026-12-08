@@ -30,6 +30,7 @@ import {
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
@@ -416,7 +417,7 @@ const SelectorTitle = ({
         gap={6}
         alignItems="center"
         {...(helpLink && {
-          cursor: 'pointer',
+          cursor: platformEnv.isNativeAndroid ? undefined : 'pointer',
           px: '$2',
           py: '$1',
           mx: '$-2',
