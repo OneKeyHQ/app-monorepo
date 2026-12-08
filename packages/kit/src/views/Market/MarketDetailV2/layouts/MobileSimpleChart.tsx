@@ -107,7 +107,8 @@ export function MobileSimpleChart({
   marketAssetId?: string;
 }) {
   const intl = useIntl();
-  const { stockDetail, stockId } = useStockDetail();
+  const { stockDetail, stockId, stockQuoteFetchedAt, stockEnteredAt } =
+    useStockDetail();
   const { priceMode } = useStockPriceSource();
   const chartAnalytics = useMarketDetailChartAnalytics();
   const {
@@ -119,10 +120,14 @@ export function MobileSimpleChart({
     selectSession,
     showsSessions,
     chartRanges,
+    tradingHours,
   } = useStockSimpleChartSelection(
     priceMode,
     stockDetail?.marketStatus?.session,
     hasStockSimpleChartSessions(stockDetail),
+    stockId,
+    stockQuoteFetchedAt,
+    stockEnteredAt,
   );
 
   return (
@@ -147,6 +152,7 @@ export function MobileSimpleChart({
               activateOnPress
               capsuleSession={capsuleSession}
               session={session}
+              tradingHours={tradingHours}
               onSessionChange={selectSession}
             />
           ) : null}
@@ -181,6 +187,7 @@ export function MobileSimpleChart({
           marketAssetId={marketAssetId}
           range={range}
           session={session}
+          tradingHours={tradingHours}
           priceMode={priceMode}
           priceScaleFormat={stockId ? 'stock' : 'full'}
         />
