@@ -23384,6 +23384,7 @@
     "packages/kit/src/components/SupportUnreadDot/index.tsx": 13830,
     "packages/kit/src/components/SystemLocaleTracker/index.tsx": 9265,
     "packages/kit/src/components/TabPageHeader/DappHeader.tsx": 17435,
+    "packages/kit/src/components/TabPageHeader/DappHeaderSearch.tsx": 18316,
     "packages/kit/src/components/TabPageHeader/HeaderLeft.tsx": 24471,
     "packages/kit/src/components/TabPageHeader/HeaderMDSearch.tsx": 23687,
     "packages/kit/src/components/TabPageHeader/HeaderRight.tsx": 6750,
