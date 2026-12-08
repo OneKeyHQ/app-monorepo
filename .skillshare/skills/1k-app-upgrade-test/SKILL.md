@@ -11,17 +11,23 @@ Automates creation of test version branches with hardcoded build configurations 
 
 ## Version and Build Number
 
-Use `9906.17.2` as the app version for every upgrade-test build. Do not derive it from the production version being tested.
+Use `9906.17.2` as the app version for every upgrade-test build. Do not derive it from the production version being tested or invent new `990x` versions; keeping one fixed test version prevents ad-hoc `990x` entries from crowding production `6.x` releases in App Store Connect.
 
-Use `YYYYMMDDNN` for the build number. Keep today's UTC date (`date -u +%Y%m%d`, matching daily CI) and increase only the last two digits (`01–99`). Check the build being upgraded from, today's issued builds, and the latest build on each target store track. Choose the lowest unused same-day build number higher than those builds.
+Because in-app update detection (`resolveUpdateDecision`) only treats a strictly higher app semver as a full app-shell update (equal app versions only compare JS bundle versions), start in-app full-package upgrade tests from a lower app version (such as a production release or `6.x` daily build). To re-test an in-app full upgrade, reinstall a lower starting version rather than bumping `9906.17.2`. Increasing only `BUILD_NUMBER` on `9906.17.2` still covers store/overwrite installs (Google Play, TestFlight) and JS bundle updates.
+
+Use `YYYYMMDDNN` for the build number. Keep today's UTC date (`date -u +%Y%m%d`, matching daily CI) and increase only the last two digits (`01–99`). Check the build being upgraded from, today's `daily-build` runs (including queued/in-progress runs), and the latest build on each target store track. Choose the lowest unused same-day build number higher than those builds.
 
 If no higher number is available today, stop and report the blocker; never use a future date to make the build number higher. A future-dated Android `versionCode` can block later daily builds from being accepted by Google Play.
+
+Because `.github/workflows/daily-build.yml` allocates `YYYYMMDD01..99` sequentially from UTC daily runs (including the scheduled `19:30 UTC` build and manual dispatches), prepare the test branch right before triggering the build and avoid running across the `19:30 UTC` window.
 
 ## Workflow
 
 ### Step 1: Select the Build Number
 
-Set `BUILD_NUMBER` to the number selected above. If the UTC date changes before the build starts, select a new number for that day.
+Follow the [verification commands and re-check steps](references/rules/upgrade-test-version.md#step-1-select-the-build-number) to choose `BUILD_NUMBER`.
+
+Re-check today's `daily-build` runs and target store tracks immediately before triggering the build. If the UTC date changed or a new/in-progress build claimed the chosen suffix after the branch was prepared, select the new lowest unused same-day number and update the branch name and hardcoded configuration files before running the workflow.
 
 ### Step 2: Create Branch
 

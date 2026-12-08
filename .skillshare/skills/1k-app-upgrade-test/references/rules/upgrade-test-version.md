@@ -6,9 +6,35 @@ Automates the creation of test version branches with hardcoded build configurati
 
 ### Step 1: Select the Build Number
 
-Follow the [version and build number rule](../../SKILL.md#version-and-build-number) and set `BUILD_NUMBER` to the selected value.
+Follow the [version and build number rule](../../SKILL.md#version-and-build-number) and verify all three sources before setting `BUILD_NUMBER`:
 
-For example, on UTC date `20260113`, if the highest relevant build number is `2026011307`, choose `2026011308`. If the highest is `2026011399` or already has a later date, there is no valid number for that day.
+1. **Today's `daily-build` runs (GitHub Actions, UTC)** — query the same endpoint used by `.github/workflows/daily-build.yml` (include queued/in-progress runs):
+
+   ```bash
+   TODAY=$(date -u +%Y-%m-%d)
+   gh api "repos/OneKeyHQ/app-monorepo/actions/workflows/daily-build.yml/runs?created=${TODAY}&per_page=100" \
+     --jq '.workflow_runs[] | [.id, .run_number, .head_branch, .status, (.conclusion // "-"), .created_at] | @tsv'
+   ```
+
+   - If `N` runs already exist today, the workflow's daily sequence has reached `01..N` (the next routine `daily-build` run will use `N + 1`).
+   - For any non-`x` / test-branch run today (which may have hardcoded a higher suffix), inspect its emitted build number:
+
+     ```bash
+     gh run view <run_id> --repo OneKeyHQ/app-monorepo --log | grep -E 'WORKFLOW_BUILD_NUMBER=|\$build_number='
+     ```
+
+   - Also check remote branches already prepared for today:
+
+     ```bash
+     git ls-remote --heads origin "v9906.17.2-${TODAY//-/}*"
+     ```
+
+2. **Upgrade source build** — confirm the starting package version and build number from the QA package, the app's About screen, or the Slack build notification (`VersionCode`). For in-app full-package update tests, the starting app version must be lower than `9906.17.2` (reinstall a lower version such as a production release or `6.x` daily build to re-test; do not create a new `990x` app version).
+3. **Target store tracks** — check the highest `versionCode` on Google Play Console (e.g., Internal testing) and the highest Build number under `9906.17.2` in App Store Connect / TestFlight (or recent EAS submit results). If you do not have store console access, report which CI/Slack sources you checked and ask an operator with console access to confirm no higher build exists on the target track.
+
+For example, on UTC date `20260113`, if the highest relevant build number across those checks is `2026011307`, choose `2026011308`. If the highest is `2026011399` or already has a later date, there is no valid number for that day.
+
+**Pre-trigger re-check:** Prepare the branch right before triggering the build, avoid the `19:30 UTC` scheduled `daily-build` window, and re-run the `gh api` query immediately before triggering the workflow. If the UTC date changed or any new/in-progress run claimed the chosen suffix in the meantime, bump `BUILD_NUMBER` to the new lowest unused same-day number and update the branch name and hardcoded files before starting the build.
 
 ### Step 2: Create and Checkout Branch
 
@@ -121,10 +147,12 @@ git push -u origin "$TEST_BRANCH"
 
 ## Validation Checklist
 
-Before pushing, verify:
+Before pushing and triggering the build, verify:
 - [ ] Branch name contains `9906.17.2` and the selected build number
 - [ ] `.env.version` sets `VERSION=9906.17.2`
 - [ ] Build number uses today's UTC date and exceeds the checked build numbers without overflowing the two-digit suffix
+- [ ] Re-checked today's `daily-build` runs (including queued/in-progress) and target store tracks right before triggering, avoiding the `19:30 UTC` scheduled run window
+- [ ] For in-app full-package update testing, confirmed the starting app version is lower than `9906.17.2`
 - [ ] Build number conditionals removed from shared-env
 - [ ] Build number hardcoded in release-android workflow
 - [ ] Build number hardcoded in release-ios workflow
