@@ -753,7 +753,12 @@ export function buildSignatureConfirmPageModel(
   ): ISignatureConfirmPageHero | undefined => {
     const identity = outflowIdentity(asset);
     const signed = identity ? signedOutflows.get(identity) : undefined;
-    if (!identity || !signed) {
+    const simulated = identity
+      ? (simulatedOutflows.get(identity) ?? new BigNumber(Number.NaN))
+      : new BigNumber(Number.NaN);
+    const isRead = simulated.isFinite();
+    // Lines of an asset that can't be added up (one is blank) and that nothing signed stands beside keep their own.
+    if (!identity || (!signed && !isRead)) {
       return { kind: 'asset', asset };
     }
     // Its first line carries every line of the asset.
@@ -761,9 +766,11 @@ export function buildSignatureConfirmPageModel(
       return undefined;
     }
     drawnOutflows.add(identity);
-    const simulated =
-      simulatedOutflows.get(identity) ?? new BigNumber(Number.NaN);
-    const isRead = simulated.isFinite();
+    if (!signed) {
+      return simulated.isEqualTo(new BigNumber(getAmountParsed(asset)).abs())
+        ? { kind: 'asset', asset }
+        : { kind: 'asset', asset: withAmount(asset, simulated) };
+    }
     const shown = isRead && simulated.gte(signed) ? simulated : signed;
     const returned =
       isRead && signed.gt(simulated) ? signed.minus(simulated) : undefined;

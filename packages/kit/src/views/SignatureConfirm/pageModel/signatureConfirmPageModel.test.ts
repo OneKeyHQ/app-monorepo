@@ -1763,6 +1763,17 @@ describe('buildSignatureConfirmPageModel · what leaves beside a simulation', ()
     ).toEqual(['−5 X']);
   });
 
+  it('adds up the simulation’s own lines of one asset leaving, with nothing signed beside them', () => {
+    const usdt = '0xdac17f958d2ee523a2206206994597c13d831ec7';
+    expect(
+      heroOf([simulating(sent(usdt, 'USDT', '5'), sent(usdt, 'USDT', '3'))]),
+    ).toEqual(['−8 USDT']);
+    // One that can't be read keeps every line as it is.
+    expect(
+      heroOf([simulating(sent(usdt, 'USDT', '5'), sent(usdt, 'USDT', ''))]),
+    ).toEqual(['−5 USDT', '− USDT']);
+  });
+
   it('takes a simulated line of no address and no native mark for the coin', () => {
     const coin = sent('', 'TON', '0.95');
     expect(
