@@ -54,6 +54,7 @@ import { InviterAvatar } from './InviterAvatar';
 import {
   getInviteeDiscountToPromise,
   nextShownPostConfig,
+  nextShownPostConfigAfterRecheck,
 } from './inviteRebatePromise';
 
 import type { IAcceptInviteViewState } from './getAcceptInviteViewState';
@@ -98,6 +99,10 @@ function DetailRow({
     </XStack>
   );
 }
+
+// The check of a shown rate after opening waits for a slow answer, so a
+// rate paused meanwhile is still withdrawn rather than kept on a timeout.
+const RATE_RECHECK_TIMEOUT_MS = 30_000;
 
 // Set while a bind is in flight; the dialog refuses to close meanwhile, so
 // an accept cannot be half-declined by a swipe or the close button.
@@ -164,19 +169,30 @@ export function AcceptInviteDialogContent({
   const shouldRecheckRateRef = useRef(
     Boolean(getInviteeDiscountToPromise(initialPostConfig)),
   );
+  const receivedUpdateRef = useRef(false);
   useEffect(() => {
     const onUpdated = (config: IInvitePostConfig) => {
+      receivedUpdateRef.current = true;
       setPostConfig((shown) => nextShownPostConfig(shown, config));
     };
     appEventBus.on(EAppEventBusNames.ReferralPostConfigUpdated, onUpdated);
     // The rate may have been read a while ago (the dialog can wait behind
-    // other overlays): check a shown rate once more. The answer comes back
-    // through the event above, so it can only change or withdraw the line.
+    // other overlays): check a shown rate once more, letting a slow answer
+    // through. An answer arrives through the event above; a check that fails
+    // withdraws the line unless a newer config arrived meanwhile.
     if (shouldRecheckRateRef.current) {
       shouldRecheckRateRef.current = false;
       void backgroundApiProxy.serviceReferralCode
-        .fetchLatestPostConfigQuietly()
-        .catch(() => undefined);
+        .fetchLatestPostConfigQuietly({ timeout: RATE_RECHECK_TIMEOUT_MS })
+        .catch(() => undefined)
+        .then((rechecked) => {
+          setPostConfig((shown) =>
+            nextShownPostConfigAfterRecheck(shown, {
+              rechecked,
+              updatedMeanwhile: receivedUpdateRef.current,
+            }),
+          );
+        });
     }
     return () => {
       appEventBus.off(EAppEventBusNames.ReferralPostConfigUpdated, onUpdated);

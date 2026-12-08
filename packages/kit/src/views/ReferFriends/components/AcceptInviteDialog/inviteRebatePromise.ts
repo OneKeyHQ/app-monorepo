@@ -31,3 +31,18 @@ export function nextShownPostConfig(
 ): IInvitePostConfig | undefined {
   return getInviteeDiscountToPromise(shown) ? incoming : shown;
 }
+
+// The check of a shown rate after the dialog opens. A confirmed answer
+// arrives as a config refresh like any other (see `nextShownPostConfig`), so
+// only a failed or timed-out check acts here: a rate the server can no longer
+// confirm is withdrawn, like an unknown rate is never shown, unless a newer
+// config arrived meanwhile.
+export function nextShownPostConfigAfterRecheck(
+  shown: IInvitePostConfig | undefined,
+  {
+    rechecked,
+    updatedMeanwhile,
+  }: { rechecked: IInvitePostConfig | undefined; updatedMeanwhile: boolean },
+): IInvitePostConfig | undefined {
+  return rechecked || updatedMeanwhile ? shown : undefined;
+}

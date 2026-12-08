@@ -3,6 +3,7 @@ import type { IInvitePostConfig } from '@onekeyhq/shared/src/referralCode/type';
 import {
   getInviteeDiscountToPromise,
   nextShownPostConfig,
+  nextShownPostConfigAfterRecheck,
 } from './inviteRebatePromise';
 
 function config(amount: number, unit = '%') {
@@ -43,5 +44,36 @@ describe('nextShownPostConfig', () => {
   it('never adds the line after the dialog opened without one', () => {
     expect(nextShownPostConfig(undefined, config(10))).toBeUndefined();
     expect(nextShownPostConfig(config(0), config(10))).toEqual(config(0));
+  });
+});
+
+describe('nextShownPostConfigAfterRecheck', () => {
+  it('withdraws a shown rate the server can no longer confirm', () => {
+    expect(
+      nextShownPostConfigAfterRecheck(config(10), {
+        rechecked: undefined,
+        updatedMeanwhile: false,
+      }),
+    ).toBeUndefined();
+  });
+
+  it('keeps a rate a newer config confirmed while the check failed', () => {
+    expect(
+      nextShownPostConfigAfterRecheck(config(5), {
+        rechecked: undefined,
+        updatedMeanwhile: true,
+      }),
+    ).toEqual(config(5));
+  });
+
+  // A confirmed answer is applied through the refresh event; its returned
+  // value must not undo a newer config that arrived first.
+  it('leaves a confirmed answer to the refresh event', () => {
+    expect(
+      nextShownPostConfigAfterRecheck(config(5), {
+        rechecked: config(10),
+        updatedMeanwhile: true,
+      }),
+    ).toEqual(config(5));
   });
 });

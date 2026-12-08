@@ -1037,15 +1037,16 @@ class ServiceReferralCode extends ServiceBase {
   /**
    * The server's current invite config for the accept-invite dialog, which
    * must not promise a cached rate the server may have paused. Bounded like
-   * the other invite reads; a failure resolves `undefined` (no rate shown)
-   * instead of rejecting across the bridge, where it would raise a toast.
+   * the other invite reads by default; a failure resolves `undefined` (no
+   * rate shown) instead of rejecting across the bridge, where it would raise
+   * a toast.
    */
   @backgroundMethod()
-  async fetchLatestPostConfigQuietly(): Promise<IInvitePostConfig | undefined> {
+  async fetchLatestPostConfigQuietly({
+    timeout = INVITE_CODE_LOOKUP_TIMEOUT_MS,
+  }: { timeout?: number } = {}): Promise<IInvitePostConfig | undefined> {
     try {
-      return await this.fetchPostConfig({
-        timeout: INVITE_CODE_LOOKUP_TIMEOUT_MS,
-      });
+      return await this.fetchPostConfig({ timeout });
     } catch {
       return undefined;
     }
