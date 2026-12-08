@@ -22,52 +22,18 @@ let mockCanSend = true;
 let mockConfirming = true;
 let mockIsSource = true;
 let mockSyncStatus: 'off' | 'accountPaused' | 'chainPaused' | 'on' = 'on';
-let mockReducedMotion = false;
 
-jest.mock('react-native-reanimated', () => ({
-  __esModule: true,
-  default: {
-    View: ({
-      testID,
-      children,
-    }: {
-      testID?: string;
-      children: React.ReactNode;
-    }) => <div data-testid={testID}>{children}</div>,
-  },
-  Easing: { linear: undefined },
-  useAnimatedStyle: (style: () => object) => style(),
-  useReducedMotion: () => mockReducedMotion,
-  useSharedValue: (value: number) => ({ value }),
-  withRepeat: (value: number) => value,
-  withTiming: (value: number) => value,
-}));
 jest.mock('@onekeyhq/components', () => ({
-  XStack: ({
-    testID,
-    children,
-  }: {
-    testID?: string;
-    children: React.ReactNode;
-  }) => <div data-testid={testID}>{children}</div>,
-  Stack: () => <div />,
-  SizableText: ({ children }: { children: React.ReactNode }) => (
-    <span>{children}</span>
-  ),
   Notice: ({
     testID,
-    type,
-    icon,
     title,
     action,
   }: {
     testID: string;
-    type: string;
-    icon?: string;
     title: string;
     action?: { primary: string; onPrimaryPress: () => void };
   }) => (
-    <div data-testid={testID} data-type={type} data-icon={icon}>
+    <div data-testid={testID}>
       {title}
       {action ? (
         <button type="button" onClick={action.onPrimaryPress}>
@@ -92,8 +58,34 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => {
   return { privacyChainAtom: { atom: () => value } };
 });
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/privacyChainPool', () => ({
+  privacyChainPoolOwnerKey: () => 'fixture-owner',
   withPrivacyChainPoolProvider: (component: unknown) => component,
 }));
+jest.mock(
+  '@onekeyhq/kit/src/views/AssetDetails/pages/TokenDetails/TokenPrivacyStatus',
+  () => ({
+    useTokenPrivacyStatus: ({ ownerKey }: { ownerKey: string }) => ({
+      state: 'syncing',
+      detail: `1,000 / 3,000 for ${ownerKey}`,
+    }),
+  }),
+);
+jest.mock(
+  '@onekeyhq/kit/src/components/LocalWalletPoolStatus/TokenPrivacyPanel',
+  () => ({
+    TokenPrivacyPanel: ({
+      state,
+      detail,
+    }: {
+      state: string;
+      detail?: string;
+    }) => (
+      <div data-testid="token-privacy-panel" data-state={state}>
+        {detail}
+      </div>
+    ),
+  }),
+);
 jest.mock('@onekeyhq/kit/src/hooks/useLocalWalletPool', () => ({
   useLocalWalletPool: () => ({
     isReady: true,
@@ -184,7 +176,6 @@ beforeEach(() => {
   mockIsSource = true;
   mockSyncStatus = 'on';
   mockCanSend = true;
-  mockReducedMotion = false;
   publishProgress();
 });
 
@@ -201,50 +192,28 @@ it.each([true, false])(
   },
 );
 
-it('shows the sync requirement while the wallet cannot send', () => {
+it('shows the wallet sync card while the wallet is still syncing', () => {
   mockCanSend = false;
   mockConfirming = true;
   renderNotice();
-  expect(screen.getByTestId('swap-xmr-privacy-notice')).toBeTruthy();
-  expect(screen.getByText(/110 blocks left/)).toBeTruthy();
-  // Syncing is progress, shown with a spinning ring, not a warning.
-  expect(screen.getByTestId('swap-xmr-syncing-ring')).toBeTruthy();
+  // Syncing is progress: the token page's card, not a warning.
+  const panel = screen.getByTestId('token-privacy-panel');
+  expect(panel.getAttribute('data-state')).toBe('syncing');
+  expect(screen.getByText('1,000 / 3,000 for fixture-owner')).toBeTruthy();
+  expect(screen.queryByTestId('swap-xmr-privacy-notice')).toBeNull();
   expect(mockTrigger).not.toHaveBeenCalled();
   expect(screen.queryByRole('button', { name: 'Verify password' })).toBeNull();
 });
 
-it('shows a still icon for the syncing state under reduced motion', () => {
+it('asks again as soon as the scan publishes a finished backfill', async () => {
   mockCanSend = false;
-  mockReducedMotion = true;
   renderNotice();
-  const notice = screen.getByTestId('swap-xmr-privacy-notice');
-  expect(notice.getAttribute('data-type')).toBe('default');
-  expect(notice.getAttribute('data-icon')).toBe('RefreshCwOutline');
-  expect(screen.queryByTestId('swap-xmr-syncing-ring')).toBeNull();
-});
-
-it('follows the published scan progress between polls', async () => {
-  mockCanSend = false;
-  mockConfirming = true;
-  renderNotice();
-  expect(screen.getByText(/110 blocks left/)).toBeTruthy();
-  const backfilling = {
-    isBackfillComplete: false,
-    backfillTargetHeight: 3000,
-    tipLag: 0,
-  };
   await act(async () => {
-    publishProgress({ ...backfilling, backfillScannedHeight: 1000 });
+    publishProgress({ isBackfillComplete: false });
   });
-  expect(screen.getByText(/2,000 blocks left/)).toBeTruthy();
-  await act(async () => {
-    publishProgress({ ...backfilling, backfillScannedHeight: 2000 });
-  });
-  expect(screen.getByText(/1,000 blocks left/)).toBeTruthy();
   expect(mockRun).not.toHaveBeenCalled();
-  // The poll decides readiness: a finished backfill asks again at once.
   await act(async () => {
-    publishProgress({ ...backfilling, isBackfillComplete: true });
+    publishProgress({ isBackfillComplete: true });
   });
   expect(mockRun).toHaveBeenCalledTimes(1);
 });

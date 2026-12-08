@@ -5,22 +5,19 @@ import { useIsFocused } from '@react-navigation/native';
 import { useAtomValue } from 'jotai';
 import { selectAtom } from 'jotai/utils';
 import { useIntl } from 'react-intl';
-import Animated, {
-  Easing,
-  useAnimatedStyle,
-  useReducedMotion,
-  useSharedValue,
-  withRepeat,
-  withTiming,
-} from 'react-native-reanimated';
 
-import { Notice, SizableText, Stack, XStack } from '@onekeyhq/components';
+import { Notice } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { LocalWalletPoolStatus } from '@onekeyhq/kit/src/components/LocalWalletPoolStatus';
 import { LocalWalletPasswordAlert } from '@onekeyhq/kit/src/components/LocalWalletPoolStatus/LocalWalletPasswordAlert';
+import { TokenPrivacyPanel } from '@onekeyhq/kit/src/components/LocalWalletPoolStatus/TokenPrivacyPanel';
 import { useLocalWalletPool } from '@onekeyhq/kit/src/hooks/useLocalWalletPool';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
-import { withPrivacyChainPoolProvider } from '@onekeyhq/kit/src/states/jotai/contexts/privacyChainPool';
+import {
+  privacyChainPoolOwnerKey,
+  withPrivacyChainPoolProvider,
+} from '@onekeyhq/kit/src/states/jotai/contexts/privacyChainPool';
+import { useTokenPrivacyStatus } from '@onekeyhq/kit/src/views/AssetDetails/pages/TokenDetails/TokenPrivacyStatus';
 import { privacyChainAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { XMR_POOL_IDS } from '@onekeyhq/kit-bg/src/vaults/impls/xmr/types';
 import {
@@ -29,10 +26,7 @@ import {
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { dismissKeyboard } from '@onekeyhq/shared/src/keyboard';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import {
-  PRIVACY_CHAIN_SYNC_POLL_MS,
-  getPrivacyChainBlocksLeft,
-} from '@onekeyhq/shared/src/utils/privacyChainSyncPolicy';
+import { PRIVACY_CHAIN_SYNC_POLL_MS } from '@onekeyhq/shared/src/utils/privacyChainSyncPolicy';
 
 import {
   XmrSwapPreflightError,
@@ -110,74 +104,31 @@ const SyncActionNotice = withPrivacyChainPoolProvider(
   },
 );
 
-const RING_SIZE = 20;
-const RING_SPIN_MS = 800;
-const RING_STYLE = { width: RING_SIZE, height: RING_SIZE } as const;
-
-// The system spinner is spokes on iOS and a ring elsewhere; this ring is the
-// same on every platform.
-function SyncingRing() {
-  const rotation = useSharedValue(0);
-  useEffect(() => {
-    rotation.value = withRepeat(
-      withTiming(360, { duration: RING_SPIN_MS, easing: Easing.linear }),
-      -1,
-      false,
-    );
-  }, [rotation]);
-  const animatedStyle = useAnimatedStyle(() => ({
-    transform: [{ rotate: `${rotation.value}deg` }],
-  }));
-  return (
-    <Animated.View
-      testID="swap-xmr-syncing-ring"
-      pointerEvents="none"
-      style={[RING_STYLE, animatedStyle]}
-    >
-      <Stack
-        width={RING_SIZE}
-        height={RING_SIZE}
-        borderRadius={RING_SIZE / 2}
-        borderWidth={2.5}
-        borderColor="$neutral5"
-        borderTopColor="$iconSubdued"
-      />
-    </Animated.View>
-  );
-}
-
-// Still scanning is progress, not a warning: a spinner like the wallet's sync
-// status, on the surface the other Swap notices use.
-function SyncingNotice({ message }: { message: string }) {
-  const reducedMotion = useReducedMotion();
-  if (reducedMotion) {
-    return (
-      <Notice
-        testID="swap-xmr-privacy-notice"
-        type="default"
-        icon="RefreshCwOutline"
-        title={message}
-      />
-    );
-  }
-  return (
-    <XStack
-      testID="swap-xmr-privacy-notice"
-      px="$4"
-      py="$3.5"
-      gap="$2"
-      alignItems="flex-start"
-      bg="$bgStrong"
-      borderRadius="$3"
-      borderCurve="continuous"
-    >
-      <SyncingRing />
-      <SizableText flex={1} size="$bodyMdMedium">
-        {message}
-      </SizableText>
-    </XStack>
-  );
-}
+// Still scanning is progress, not a warning: the sync card of the wallet's
+// token page as it is, with its figures, progress bar and pause.
+const SyncingPanel = withPrivacyChainPoolProvider(function SyncingPanel({
+  accountId,
+  networkId,
+}: {
+  accountId: string;
+  networkId: string;
+}) {
+  const isFocused = useIsFocused();
+  const poolId = XMR_POOL_IDS.private;
+  const pool = useLocalWalletPool({
+    accountId,
+    networkId,
+    poolId,
+    isActive: isFocused,
+  });
+  const status = useTokenPrivacyStatus({
+    pool,
+    ownerKey: privacyChainPoolOwnerKey({ accountId, networkId, poolId }),
+  });
+  // As on the token page: no Preparing card for the moment the pool is read.
+  if (!pool.isReady) return null;
+  return <TokenPrivacyPanel {...status} />;
+});
 
 export function SwapXmrPrivacyNotice({
   accountId,
@@ -242,20 +193,19 @@ export function SwapXmrPrivacyNotice({
     };
   }, [accountId, networkId, run]);
 
-  // The scanner publishes this account's progress after every step. The block
-  // count follows that; the poll above still decides whether the wallet can send.
-  const progressAtom = useMemo(
+  // The poll above decides whether the wallet can send. A finished backfill is
+  // what lets it: ask again when the scanner publishes one, not on the next poll.
+  const backfillCompleteAtom = useMemo(
     () =>
       selectAtom(
         privacyChainAtom.atom(),
-        (value) => value.progress[`${networkId}:${accountId}`],
+        (value) =>
+          value.progress[`${networkId}:${accountId}`]?.isBackfillComplete ===
+          true,
       ),
     [networkId, accountId],
   );
-  const publishedProgress = useAtomValue(progressAtom);
-  const liveBlocksLeft = getPrivacyChainBlocksLeft(publishedProgress);
-  // A finished backfill is what lets the wallet send: ask again then, not on the next poll.
-  const isBackfillComplete = publishedProgress?.isBackfillComplete === true;
+  const isBackfillComplete = useAtomValue(backfillCompleteAtom);
   const wasBackfillCompleteRef = useRef(isBackfillComplete);
   useEffect(() => {
     if (wasBackfillCompleteRef.current === isBackfillComplete) return;
@@ -265,14 +215,7 @@ export function SwapXmrPrivacyNotice({
 
   if (result?.scope !== scope) return null;
 
-  const { state, balance } = result;
-  const readiness =
-    result.readiness &&
-    !result.readiness.canSend &&
-    typeof result.readiness.blocksLeft === 'number' &&
-    typeof liveBlocksLeft === 'number'
-      ? { ...result.readiness, blocksLeft: liveBlocksLeft }
-      : result.readiness;
+  const { state, readiness, balance } = result;
   let message: string | undefined;
   const needsSyncAction =
     !state.privacyDisabled &&
@@ -327,7 +270,9 @@ export function SwapXmrPrivacyNotice({
       />
     );
   } else if (message && isSyncing) {
-    notice = <SyncingNotice message={message} />;
+    notice = (
+      <SyncingPanel key={scope} accountId={accountId} networkId={networkId} />
+    );
   } else if (message) {
     notice = (
       <Notice testID="swap-xmr-privacy-notice" type="warning" title={message} />
