@@ -1702,9 +1702,9 @@ describe('ServiceHardwarePortfolioSync.syncSettledPortfolio', () => {
       await jest.advanceTimersByTimeAsync(1000);
 
       expect(getDeviceState).toHaveBeenCalledTimes(1);
-      expect(serviceInternals.submitPortfolioJsonToServer).toHaveBeenCalledTimes(
-        1,
-      );
+      expect(
+        serviceInternals.submitPortfolioJsonToServer,
+      ).toHaveBeenCalledTimes(1);
       expect(uploadPortfolioPackage).not.toHaveBeenCalled();
 
       // Subsequent silent refreshes while still locked must not re-pack or probe USB.
@@ -1720,9 +1720,9 @@ describe('ServiceHardwarePortfolioSync.syncSettledPortfolio', () => {
       await jest.advanceTimersByTimeAsync(60_000);
 
       expect(getDeviceState).toHaveBeenCalledTimes(1);
-      expect(serviceInternals.submitPortfolioJsonToServer).toHaveBeenCalledTimes(
-        1,
-      );
+      expect(
+        serviceInternals.submitPortfolioJsonToServer,
+      ).toHaveBeenCalledTimes(1);
       expect(uploadPortfolioPackage).not.toHaveBeenCalled();
 
       // Once a desktop USB interactive operation succeeds and the device is unlocked,
@@ -1802,6 +1802,62 @@ describe('ServiceHardwarePortfolioSync.syncSettledPortfolio', () => {
 
       expect(getDeviceState).toHaveBeenCalledTimes(2);
       expect(uploadPortfolioPackage).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.assign(mutablePlatformEnv, {
+        isDesktop: false,
+        isNative: true,
+        isSupportDesktopBle: false,
+      });
+      jest.useRealTimers();
+    }
+  });
+
+  test('does not let a stale DeviceLocked error block subsequent desktop refreshes after a newer silent upload succeeds', async () => {
+    jest.useFakeTimers();
+    Object.assign(mutablePlatformEnv, {
+      isDesktop: true,
+      isNative: false,
+      isSupportDesktopBle: true,
+    });
+    try {
+      const { service, uploadPortfolioPackage } = prepareHardwareSync({
+        busyResults: [false, false, false],
+        hardwareTransportType: EHardwareTransportType.WEBUSB,
+      });
+      let rejectFirstUpload: ((error: Error) => void) | undefined;
+      const firstUploadPromise = new Promise<never>((_, reject) => {
+        rejectFirstUpload = reject;
+      });
+      const lockedError = Object.assign(new Error('Device locked'), {
+        code: HardwareErrorCode.DeviceLocked,
+        payload: { firmwareMessage: 'Device locked' },
+      });
+      uploadPortfolioPackage.mockImplementationOnce(() => firstUploadPromise);
+
+      // Refresh A starts uploading.
+      await service.notifyAllNetworksTokenListSettled(buildHardwarePayload());
+      await jest.advanceTimersByTimeAsync(1000);
+      expect(uploadPortfolioPackage).toHaveBeenCalledTimes(1);
+
+      // Refresh B queues while A is still in flight, then A rejects as locked.
+      await service.notifyAllNetworksTokenListSettled({
+        ...buildHardwarePayload(),
+        totalFiat: '2',
+      });
+      rejectFirstUpload?.(lockedError);
+      await jest.advanceTimersByTimeAsync(0);
+
+      // Refresh B completes silently after the device unlocks.
+      await jest.advanceTimersByTimeAsync(1000);
+      expect(uploadPortfolioPackage).toHaveBeenCalledTimes(2);
+
+      // Refresh C must not be blocked by A's stale locked response.
+      await service.notifyAllNetworksTokenListSettled({
+        ...buildHardwarePayload(),
+        totalFiat: '3',
+      });
+      await jest.advanceTimersByTimeAsync(1000);
+      expect(uploadPortfolioPackage).toHaveBeenCalledTimes(3);
     } finally {
       Object.assign(mutablePlatformEnv, {
         isDesktop: false,

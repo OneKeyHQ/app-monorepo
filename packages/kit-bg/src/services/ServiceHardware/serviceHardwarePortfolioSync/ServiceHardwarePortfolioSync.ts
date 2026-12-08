@@ -1812,11 +1812,11 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
       await this.suspendMobileBleSilentSync({ eventPayload, targetKey });
       return;
     }
-    if (eventPayload && isSilentUploadBlockedByDevice(error)) {
-      this.handleDeviceLockedSkip({ eventPayload, targetKey });
+    if (!this.isCurrentSyncGeneration(targetKey, generation)) {
       return;
     }
-    if (!this.isCurrentSyncGeneration(targetKey, generation)) {
+    if (eventPayload && isSilentUploadBlockedByDevice(error)) {
+      this.handleDeviceLockedSkip({ eventPayload, targetKey });
       return;
     }
     const errorMessage = error instanceof Error ? error.message : String(error);
@@ -2974,11 +2974,13 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
           });
         }
       };
+      if (isCurrentGeneration) {
+        this.pendingLockedPayloadByTargetKey.delete(targetKey);
+      }
       if (syncMode === 'interactive' && isCurrentGeneration) {
         this.pendingDesktopBlePayloadByTargetKey.delete(targetKey);
         this.pendingMobileBlePayloadByTargetKey.delete(targetKey);
         this.pendingDisconnectedPayloadByTargetKey.delete(targetKey);
-        this.pendingLockedPayloadByTargetKey.delete(targetKey);
       }
       if (
         desktopBleExecution &&
