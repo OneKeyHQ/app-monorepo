@@ -89,7 +89,12 @@ function useRiskDetection({
             );
           })
         : ({} as IHostSecurity);
-      return { origin, info, isFailed: isFailed || info.isCheckFailed };
+      // A reply without data reads as Unknown below, as it did before.
+      return {
+        origin,
+        info,
+        isFailed: isFailed || Boolean(info?.isCheckFailed),
+      };
     },
     [origin],
     { undefinedResultIfReRun: true },
