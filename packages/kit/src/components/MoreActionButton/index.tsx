@@ -1604,6 +1604,13 @@ const MoreActionMoreGrid = () => {
         disabled: isReferralEntryPending,
         isLoading: isReferralEntryLoading,
       },
+      {
+        title: intl.formatMessage({ id: ETranslations.subsidy_center__title }),
+        icon: 'FlashOutline' as const,
+        testID: 'more-action-subsidy-center' as const,
+        onPress: handleSubsidyCenter,
+        trackID: 'wallet-subsidy-center',
+      },
       ...(showReviewControlledFeatures
         ? [
             {
@@ -1614,13 +1621,6 @@ const MoreActionMoreGrid = () => {
             },
           ]
         : []),
-      {
-        title: intl.formatMessage({ id: ETranslations.subsidy_center__title }),
-        icon: 'FlashOutline' as const,
-        testID: 'more-action-subsidy-center' as const,
-        onPress: handleSubsidyCenter,
-        trackID: 'wallet-subsidy-center',
-      },
       ...(showDevModeEntryInMoreMenu
         ? [
             {
@@ -1726,8 +1726,10 @@ function MoreActionDevice() {
       void refreshHwQrWalletList({ alwaysSetState: true });
     };
     appEventBus.on(EAppEventBusNames.WalletUpdate, refreshWallets);
+    appEventBus.on(EAppEventBusNames.WalletRemove, refreshWallets);
     return () => {
       appEventBus.off(EAppEventBusNames.WalletUpdate, refreshWallets);
+      appEventBus.off(EAppEventBusNames.WalletRemove, refreshWallets);
     };
   }, [refreshHwQrWalletList]);
 

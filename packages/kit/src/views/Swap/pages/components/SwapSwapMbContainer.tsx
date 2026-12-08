@@ -33,6 +33,7 @@ import SwapQuoteResult from './SwapQuoteResult';
 import { SwapQuoteStockMarketStatusAlert } from './SwapQuoteStockMarketStatusAlert';
 import SwapTipsContainer from './SwapTipsContainer';
 
+import type { IXmrSwapPaymentStatus } from '../../hooks/useSwapXmrPaymentCheck';
 import type { LayoutChangeEvent } from 'react-native';
 import type { KeyboardAwareScrollViewRef } from 'react-native-keyboard-controller';
 
@@ -61,12 +62,14 @@ interface ISwapSwapMbContainerProps {
   onBalanceMaxPress: () => void;
   onPreSwap: () => void;
   privacyRegion: IPrivacyRegionCheck;
+  xmrPaymentStatus?: IXmrSwapPaymentStatus;
   onToAnotherAddressModal: () => void;
   onOpenProviderList: () => void;
   refreshAction: () => void;
   quoteResult?: IFetchQuoteResult;
   quoteLoading: boolean;
   quoteEventFetching: boolean;
+  hasXmrQuoteAddresses: boolean;
   alerts: {
     states: ISwapAlertState[];
     quoteId: string;
@@ -101,12 +104,14 @@ const SwapSwapMbContainer = ({
   onBalanceMaxPress,
   onPreSwap,
   privacyRegion,
+  xmrPaymentStatus,
   onToAnotherAddressModal,
   onOpenProviderList,
   refreshAction,
   quoteResult,
   quoteLoading,
   quoteEventFetching,
+  hasXmrQuoteAddresses,
   alerts,
   onTokenPress,
   onSelectRecentTokenPairs,
@@ -165,10 +170,12 @@ const SwapSwapMbContainer = ({
       <SwapActionsState
         onPreSwap={onPreSwap}
         privacyRegion={privacyRegion}
+        xmrPaymentStatus={xmrPaymentStatus}
         onOpenRecipientAddress={onToAnotherAddressModal}
         onSelectPercentageStage={onSelectPercentageStage}
       />
       <SwapQuoteResult
+        hasXmrQuoteAddresses={hasXmrQuoteAddresses}
         refreshAction={refreshAction}
         // The panel beside the form already lists the providers.
         onOpenProviderList={showProviderPanel ? undefined : onOpenProviderList}
@@ -264,7 +271,11 @@ const SwapSwapMbContainer = ({
                 transition="quick"
                 animateOnly={ANIMATE_ONLY_OPACITY}
               >
-                <SwapProviderListPanel compact refreshAction={refreshAction} />
+                <SwapProviderListPanel
+                  compact
+                  refreshAction={refreshAction}
+                  hasXmrQuoteAddresses={hasXmrQuoteAddresses}
+                />
               </YStack>
             </YStack>
           </XStack>

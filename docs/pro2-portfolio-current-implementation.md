@@ -252,29 +252,25 @@ Do not stringify `{ type: "sub", value: 5 }` as `"5"`. That would turn `0.000004
 
 Portfolio only sends characters that firmware fonts can render.
 
-The App currently accepts symbols in these firmware font ranges:
+The App currently accepts characters verified in the compiled Pro 2 Portfolio Roobert `.bin` fonts (`PORTFOLIO_FIRMWARE_FONT_RANGES` + `PORTFOLIO_FIRMWARE_EXTRA_GLYPHS`, excluding `U+00AD` soft hyphen):
 
 ```text
-U+0020–U+007E
-U+00A0–U+024F
-U+1E00–U+1EFF
-U+2000–U+206F
-U+2080–U+2089
+Base & Latin / Punctuation / Subscripts: exact compiled Roobert .bin glyph ranges within U+0020–U+007E, U+00A0–U+024F (excluding U+00AD), U+1E00–U+1EFF, U+2013–U+2044, and U+2080–U+2089
+Extra currency glyphs: € ₩ ₹ ₽ ₺ ₫ ฿ ₱ ₦ ₴ ₪ ₿ ₸ ₡ ₲ ₵ ₭ ₮ ₼ ₾ ₨ ৳ ៛ ؋
 ```
 
-If the symbol is empty, or any character is outside those ranges, the App uses the uppercase ISO currency code plus one ASCII space:
+If the currency symbol is empty, or any character is outside that verified glyph set, the App uses the uppercase ISO currency code plus one ASCII space:
 
 ```text
-€ → EUR
-₹ → INR
+🪙 → XYZ
 unknown new symbol → uppercase currency id
 ```
 
 Final examples:
 
 ```text
-EUR 1.00
-< EUR 0.01
+XYZ 1.00
+< XYZ 0.01
 ```
 
 The ISO code itself must also fall in the firmware range, otherwise build stops so the device never receives an undisplayable Portfolio.
@@ -378,6 +374,7 @@ Name rules:
 2. A miss keeps the upstream `token.name` and `iconName = null`
 3. The App never assigns a canonical name or icon from a normal contract token `symbol` alone
 4. Aggregate symbols `TRX` and `TRON` both normalize to `name = "TRON"` and `iconName = "TRON"`
+5. A token `name` outside the Pro 2 wallet-label character set (printable ASCII) is sent as `unknown`, bounded to the firmware 47-byte limit; a token `symbol` outside the verified firmware Portfolio font glyph set (Section 9) is sent as `unknown`, while supported symbols (such as `USD₮0` and `Café`) are preserved within the firmware 15-byte UTF-8 limit
 
 Local mock Portfolio keeps the resolved `iconName`. Production server submit clears `iconName` but keeps the canonical `name`:
 
@@ -595,6 +592,7 @@ Production signing keys stay on the server. The App does not hold the production
 - [ ] Token order matches UI order
 - [ ] Allowlisted tokens use canonical `name`
 - [ ] Non-allowlisted tokens keep the original `name` and `iconName = null`
+- [ ] Non-printable-ASCII token names and token symbols outside the firmware Portfolio font set are sent as `unknown` (preserving firmware-renderable symbols such as `USD₮0`)
 - [ ] Percentages sum correctly
 - [ ] Content hash excludes `ts`
 - [ ] Silent All Networks USB / WebUSB uses the 60-second cooldown and does not show hardware processing UI

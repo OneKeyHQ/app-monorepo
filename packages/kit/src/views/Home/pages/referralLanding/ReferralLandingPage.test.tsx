@@ -10,7 +10,7 @@ import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ETabEarnRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
 
-import { openReferralInvitedByFriendModalWithGuard } from './referralLandingModalGuard';
+import { openReferralAcceptInviteWithGuard } from './referralLandingModalGuard';
 import { ReferralLandingPage } from './ReferralLandingPage';
 
 import type { IReferralWebLandingProps } from './components';
@@ -192,12 +192,13 @@ jest.mock('./components', () => ({
 }));
 
 jest.mock('./referralLandingModalGuard', () => ({
-  openReferralInvitedByFriendModalWithGuard: jest.fn(),
+  openReferralAcceptInviteWithGuard: jest.fn(),
+  prefetchReferralAcceptInvite: jest.fn(),
 }));
 
-const mockedOpenReferralInvitedByFriendModalWithGuard =
-  openReferralInvitedByFriendModalWithGuard as jest.MockedFunction<
-    typeof openReferralInvitedByFriendModalWithGuard
+const mockedOpenReferralAcceptInviteWithGuard =
+  openReferralAcceptInviteWithGuard as jest.MockedFunction<
+    typeof openReferralAcceptInviteWithGuard
   >;
 const mockedPlatformEnv = platformEnv as {
   isWeb: boolean;
@@ -353,9 +354,7 @@ describe('ReferralLandingPage', () => {
       jest.advanceTimersByTime(1500);
     });
 
-    expect(
-      mockedOpenReferralInvitedByFriendModalWithGuard,
-    ).not.toHaveBeenCalled();
+    expect(mockedOpenReferralAcceptInviteWithGuard).not.toHaveBeenCalled();
   });
 
   it('routes a native Swap referral landing to the Swap tab', async () => {
@@ -424,12 +423,9 @@ describe('ReferralLandingPage', () => {
       jest.advanceTimersByTime(1500);
     });
 
-    expect(
-      mockedOpenReferralInvitedByFriendModalWithGuard,
-    ).toHaveBeenCalledWith(
+    expect(mockedOpenReferralAcceptInviteWithGuard).toHaveBeenCalledWith(
       expect.objectContaining({
         code: 'R7EKUT',
-        page: 'perps',
         navigation: mockNavigation,
       }),
     );

@@ -7,6 +7,7 @@ import { normalizeSwapHistoryNetworkInfo } from '@onekeyhq/shared/src/utils/swap
 import { markUnreadTerminalAsRead } from '@onekeyhq/shared/src/utils/swapHistoryPreviewUtils';
 import type { ISwapHistoryClearOptions } from '@onekeyhq/shared/src/utils/swapHistoryUtils';
 import {
+  hasSamePrivateSendHistoryOwner,
   isPrivateSendSwapHistoryItem,
   isSamePrivateSendSwapHistoryItem,
   isSwapHistoryTerminalStatus,
@@ -51,12 +52,12 @@ function isSwapHistoryTerminal(item: ISwapTxHistory) {
 }
 
 function isSameSwapHistoryItem(a: ISwapTxHistory, b: ISwapTxHistory) {
+  if (isPrivateSendSwapHistoryItem(a) || isPrivateSendSwapHistoryItem(b)) {
+    return isSamePrivateSendSwapHistoryItem(a, b);
+  }
   const bPrimaryId = b.txInfo.useOrderId ? b.txInfo.orderId : b.txInfo.txId;
   const aPrimaryId = b.txInfo.useOrderId ? a.txInfo.orderId : a.txInfo.txId;
-  if (bPrimaryId && aPrimaryId === bPrimaryId) {
-    return true;
-  }
-  return isSamePrivateSendSwapHistoryItem(a, b);
+  return !!bPrimaryId && aPrimaryId === bPrimaryId;
 }
 
 function isSwapHistoryItemMatchedById(item: ISwapTxHistory, id: string) {
@@ -94,12 +95,24 @@ function findSwapHistoryItemIndex(
   oldTxId?: string,
 ) {
   if (oldTxId) {
-    return histories.findIndex(
-      (history) =>
+    return histories.findIndex((history) => {
+      if (
+        isPrivateSendSwapHistoryItem(history) ||
+        isPrivateSendSwapHistoryItem(item)
+      ) {
+        return (
+          isPrivateSendSwapHistoryItem(history) &&
+          isPrivateSendSwapHistoryItem(item) &&
+          hasSamePrivateSendHistoryOwner(history, item) &&
+          isSwapHistoryItemMatchedById(history, oldTxId)
+        );
+      }
+      return (
         history.baseInfo.fromToken.networkId ===
           item.baseInfo.fromToken.networkId &&
-        isSwapHistoryItemMatchedById(history, oldTxId),
-    );
+        isSwapHistoryItemMatchedById(history, oldTxId)
+      );
+    });
   }
   return histories.findIndex((history) => isSameSwapHistoryItem(history, item));
 }

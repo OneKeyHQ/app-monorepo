@@ -138,7 +138,10 @@ export function useSwapQuote({
   const { slippageItem } = useSwapSlippagePercentageModeInfo();
   const [swapToToken] = useSwapSelectToTokenAtom();
   const [currentSelectNetwork] = useSwapSelectTokenNetworkAtom();
-  const shouldPauseQuote = Boolean(currentSelectNetwork?.networkId);
+  const shouldPauseQuote = Boolean(
+    currentSelectNetwork?.networkId ||
+    swapAddressInfo.isImportedSourceAccountUnresolved,
+  );
   const [multiplierStatus] = useSwapSelectedTokenMultiplierStatusAtom();
   const swapProInputToken = useSwapProInputToken();
   const swapProToToken = useSwapProToToken();
