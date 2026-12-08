@@ -755,6 +755,7 @@ describe('perpsComputedAccountValueAtom withdrawable', () => {
       spotTotalUsd: '1000',
       balances: [
         { coin: 'USDC', token: 0, total: '200', hold: '50', entryNtl: '0' },
+        { coin: 'HYPE', token: 1, total: '20', hold: '0', entryNtl: '0' },
       ],
     });
   }
@@ -835,6 +836,7 @@ describe('perpsComputedAccountValueAtom withdrawable', () => {
     expect(jotaiDefaultStore.get(perpsComputedAccountValueAtom.atom())).toEqual(
       {
         accountValue: '1000',
+        accountHealthEquityUsd: '1000',
         hasOutcomeBalances: false,
         withdrawable: '150',
         availableUsdc: '150',
@@ -849,7 +851,7 @@ describe('perpsComputedAccountValueAtom withdrawable', () => {
     [EHyperLiquidAbstractionMode.DISABLED, '500'],
     [EHyperLiquidAbstractionMode.DEX_ABSTRACTION, '500'],
   ] as const)(
-    'includes outcome equity in account value and preserves withdrawal in %s',
+    'excludes only outcome equity from health and preserves withdrawal in %s',
     (mode, withdrawable) => {
       seedAtoms(mode);
       const read = () =>
@@ -859,6 +861,7 @@ describe('perpsComputedAccountValueAtom withdrawable', () => {
       jotaiDefaultStore.set(perpsSpotBalancesAtom.atom(), {
         accountAddress: ADDR,
         spotTotalUsd: '4000',
+        spotTokenTotalUsd: '1000',
         balances: [
           ...(spot?.balances ?? []),
           { coin: '+1', total: '6000', hold: '0', entryNtl: '0' },
@@ -871,6 +874,7 @@ describe('perpsComputedAccountValueAtom withdrawable', () => {
       expect(before.hasOutcomeBalances).toBe(false);
       expect(after.hasOutcomeBalances).toBe(true);
       for (const value of [before, after]) {
+        expect(value.accountHealthEquityUsd).toBe(before.accountValue);
         expect(value.withdrawable).toBe(withdrawable);
       }
     },
@@ -883,6 +887,7 @@ describe('perpsComputedAccountValueAtom withdrawable', () => {
     expect(jotaiDefaultStore.get(perpsComputedAccountValueAtom.atom())).toEqual(
       {
         accountValue: '1000',
+        accountHealthEquityUsd: '1000',
         hasOutcomeBalances: false,
         withdrawable: '150',
         availableUsdc: '150',

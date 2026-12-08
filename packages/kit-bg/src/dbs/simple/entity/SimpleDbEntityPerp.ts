@@ -85,6 +85,7 @@ export interface IPerpsAccountDisplayCacheSpotBalances {
   balances: IPerpsAccountDisplayCacheSpotBalanceItem[];
   spotTotalUsd: string | undefined;
   usesSpotMarks?: true;
+  spotTokenTotalUsd?: string;
 }
 
 export interface IPerpsAccountDisplayCacheEntry {

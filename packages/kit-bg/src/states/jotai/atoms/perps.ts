@@ -398,6 +398,7 @@ export const { target: perpsSpotBalancesAtom, use: usePerpsSpotBalancesAtom } =
         accountAddress: IHex | undefined;
         balances: ISpotBalanceItem[];
         spotTotalUsd: string | undefined;
+        spotTokenTotalUsd?: string;
       }
     | undefined
   >({
@@ -467,6 +468,7 @@ export const {
   use: usePerpsComputedAccountValueAtom,
 } = globalAtomComputedR<{
   accountValue: string | undefined;
+  accountHealthEquityUsd?: string;
   hasOutcomeBalances?: boolean;
   withdrawable: string | undefined;
   availableUsdc: string | undefined;
@@ -528,6 +530,19 @@ export const {
       mode === EHyperLiquidAbstractionMode.UNIFIED_ACCOUNT ||
       mode === EHyperLiquidAbstractionMode.PORTFOLIO_MARGIN;
 
+    const accountEquity = (spotUsd: string | undefined) => {
+      if (isUnified || spotUsd === undefined) return spotUsd;
+      const perpEquity = activeSummary?.accountValue;
+      return perpEquity === undefined
+        ? undefined
+        : new BigNumber(perpEquity).plus(spotUsd).toFixed();
+    };
+    const accountValue = accountEquity(activeSpotData?.spotTotalUsd);
+    // A cached total from before the split is usable for health only without outcomes.
+    const accountHealthEquityUsd = hasOutcomeBalances
+      ? accountEquity(activeSpotData?.spotTokenTotalUsd)
+      : accountValue;
+
     if (isUnified) {
       // Unified/portfolio: account value + withdrawable come from spotState. The
       // per-dex perp clearinghouse summaries (incl. the summed summary.withdrawable)
@@ -547,7 +562,8 @@ export const {
         ? new BigNumber(usdcBalance.total).minus(usdcBalance.hold).toFixed()
         : '0';
       return {
-        accountValue: activeSpotData.spotTotalUsd,
+        accountValue,
+        accountHealthEquityUsd,
         hasOutcomeBalances,
         withdrawable: usdcWithdrawable,
         availableUsdc: usdcWithdrawable,
@@ -556,14 +572,9 @@ export const {
     }
 
     // disabled / dexAbstraction: account value = spot + perps clearinghouse
-    const perpEquity = activeSummary?.accountValue;
-    const spotEquity = activeSpotData?.spotTotalUsd;
-    const accountValue =
-      perpEquity !== undefined && spotEquity !== undefined
-        ? new BigNumber(perpEquity).plus(spotEquity).toFixed()
-        : undefined;
     return {
       accountValue,
+      accountHealthEquityUsd,
       hasOutcomeBalances,
       withdrawable: activeSummary?.withdrawable,
       availableUsdc: activeSummary?.usdcWithdrawable,

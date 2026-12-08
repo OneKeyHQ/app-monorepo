@@ -613,16 +613,36 @@ describe('ServiceHyperliquidCache account display hydration', () => {
     await perpsSpotBalancesAtom.set(undefined);
     await service.hydratePerpsAccountDisplayCache('0xabc');
     await expect(perpsSpotBalancesAtom.get()).resolves.toBeUndefined();
+    stored = { ...stored, usesSpotMarks: true };
+    await service.hydratePerpsAccountDisplayCache('0xabc');
+    await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject({
+      accountValue: '100',
+      accountHealthEquityUsd: '100',
+    });
     const holding = { coin: '+1', total: '10', hold: '0', entryNtl: '1' };
+    // A legacy mixed total can still be displayed, but cannot stand in for health equity.
+    stored = {
+      accountAddress: '0xabc',
+      balances: [holding],
+      spotTotalUsd: '2.5',
+      usesSpotMarks: true,
+    };
+    await service.hydratePerpsAccountDisplayCache('0xabc');
+    await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject({
+      accountValue: '2.5',
+      accountHealthEquityUsd: undefined,
+    });
     await service.writePerpsAccountDisplaySpotBalances({
       accountAddress: '0xabc',
       balances: [holding],
       spotTotalUsd: '2.5',
+      spotTokenTotalUsd: '0',
     });
     await service.hydratePerpsAccountDisplayCache('0xabc');
     await expect(perpsSpotBalancesAtom.get()).resolves.toMatchObject({
       balances: [holding],
       spotTotalUsd: '2.5',
+      spotTokenTotalUsd: '0',
     });
     await service.writePerpsAccountDisplaySnapshot({ accountAddress: '0xabc' });
     await expect(perpsAccountDisplaySnapshotAtom.get()).resolves.toMatchObject({
@@ -638,6 +658,7 @@ describe('ServiceHyperliquidCache account display hydration', () => {
       accountAddress: '0xabc',
       balances: [ordinary],
       spotTotalUsd: '0',
+      spotTokenTotalUsd: '0',
     });
     await service.writePerpsAccountDisplaySnapshot({ accountAddress: '0xabc' });
     expect(stored?.balances).toEqual([ordinary]);

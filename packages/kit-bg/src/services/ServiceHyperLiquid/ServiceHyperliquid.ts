@@ -2981,7 +2981,7 @@ export default class ServiceHyperliquid extends ServiceBase {
         : {
             accountAddress: activeAddress as IHex,
             balances: holdings,
-            spotTotalUsd: this.getMarkedSpotTotal(holdings),
+            ...this.getMarkedSpotTotals(holdings),
           },
     );
     await this.recalculateSpotTotalUsd({ force: true, balancesChanged: true });
@@ -2998,7 +2998,8 @@ export default class ServiceHyperliquid extends ServiceBase {
       balances.filter(
         ({ coin }) =>
           !coin.startsWith('+') &&
-          (!this.usingPersistedSpotMeta ||
+          (!this.spotValuationPrices ||
+            !this.usingPersistedSpotMeta ||
             !this._spotMappings.baseNameToPairName[coin]),
       ),
     );
@@ -3038,18 +3039,22 @@ export default class ServiceHyperliquid extends ServiceBase {
     }
   }
 
-  private getMarkedSpotTotal(balances: ISpotBalanceItem[]) {
-    if (
-      (!this.spotValuationPrices && spotBalancesNeedPriceRefresh(balances)) ||
-      this.needsSpotTokenPrices(balances) ||
-      (!this.fallbackOutcomeIds && hasSpotOutcomeBalances(balances))
-    )
-      return undefined;
-    return calculateSpotBalancesTotalUsd({
+  private getMarkedSpotTotals(balances: ISpotBalanceItem[]) {
+    if (this.needsSpotTokenPrices(balances)) {
+      return { spotTotalUsd: undefined, spotTokenTotalUsd: undefined };
+    }
+    const { totalUsd, spotTokenTotalUsd } = calculateSpotBalancesTotalUsd({
       balances,
       getMarkPrice: (coin) => this.spotValuationPrices?.[coin],
       fallbackOutcomes: this.fallbackOutcomeIds,
-    }).totalUsd;
+    });
+    const awaitingOutcomes =
+      (!this.spotValuationPrices || !this.fallbackOutcomeIds) &&
+      hasSpotOutcomeBalances(balances);
+    return {
+      spotTotalUsd: awaitingOutcomes ? undefined : totalUsd,
+      spotTokenTotalUsd,
+    };
   }
 
   async recalculateSpotTotalUsd({
@@ -3057,46 +3062,65 @@ export default class ServiceHyperliquid extends ServiceBase {
     balancesChanged = false,
   } = {}) {
     const data = await perpsSpotBalancesAtom.get();
-    if (!data?.accountAddress || (!force && data.spotTotalUsd !== undefined))
+    if (
+      !data?.accountAddress ||
+      (!force &&
+        data.spotTokenTotalUsd !== undefined &&
+        data.spotTotalUsd !== undefined)
+    )
       return;
     const { accountAddress, balances } = data;
-    try {
-      await Promise.all([
-        this.needsSpotTokenPrices(balances)
-          ? this.ensureSpotValuationPrices(balances)
-          : undefined,
-        hasSpotOutcomeBalances(balances)
-          ? this.getFallbackOutcomes()
-          : undefined,
-      ]);
-    } catch {
-      // An unavailable feed is retried on the next balance or price update.
-      return;
+    const outcomeMeta = hasSpotOutcomeBalances(balances)
+      ? this.getFallbackOutcomes().catch(() => undefined)
+      : undefined;
+    if (this.needsSpotTokenPrices(balances)) {
+      await this.ensureSpotValuationPrices(balances).catch(() => undefined);
     }
+    if (
+      outcomeMeta &&
+      (!this.spotValuationPrices || !this.fallbackOutcomeIds)
+    ) {
+      // Ordinary marks can arrive while the independent outcome request is pending.
+      const { spotTokenTotalUsd } = this.getMarkedSpotTotals(balances);
+      if (spotTokenTotalUsd !== undefined) {
+        await perpsSpotBalancesAtom.set((prev) =>
+          prev?.balances === balances &&
+          prev.spotTokenTotalUsd !== spotTokenTotalUsd
+            ? { ...prev, spotTokenTotalUsd }
+            : prev,
+        );
+      }
+    }
+    await outcomeMeta;
     if (
       (await perpsActiveAccountAtom.get())?.accountAddress?.toLowerCase() !==
       accountAddress.toLowerCase()
     )
       return;
-    let totalUsd: string | undefined;
+    let cacheTotals:
+      | { spotTotalUsd: string; spotTokenTotalUsd: string }
+      | undefined;
     await perpsSpotBalancesAtom.set((prev) => {
       if (prev?.balances !== balances || prev.accountAddress !== accountAddress)
         return prev;
-      const nextTotal = this.getMarkedSpotTotal(balances);
-      if (nextTotal === undefined) return prev;
-      if (balancesChanged || nextTotal !== prev.spotTotalUsd)
-        totalUsd = nextTotal;
-      return nextTotal === prev.spotTotalUsd
-        ? prev
-        : { ...prev, spotTotalUsd: nextTotal };
+      const { spotTotalUsd, spotTokenTotalUsd } =
+        this.getMarkedSpotTotals(balances);
+      if (spotTotalUsd === undefined || spotTokenTotalUsd === undefined)
+        return prev;
+      const changed =
+        spotTokenTotalUsd !== prev.spotTokenTotalUsd ||
+        spotTotalUsd !== prev.spotTotalUsd;
+      if (balancesChanged || changed)
+        cacheTotals = { spotTotalUsd, spotTokenTotalUsd };
+      return changed ? { ...prev, spotTotalUsd, spotTokenTotalUsd } : prev;
     });
-    if (totalUsd !== undefined) {
+    if (cacheTotals) {
       await Promise.all([
         this.cacheService.writePerpsAccountDisplaySnapshot({ accountAddress }),
         this.cacheService.writePerpsAccountDisplaySpotBalances({
           accountAddress,
           balances,
-          spotTotalUsd: totalUsd,
+          ...cacheTotals,
         }),
       ]).catch((error: unknown) => {
         console.warn(

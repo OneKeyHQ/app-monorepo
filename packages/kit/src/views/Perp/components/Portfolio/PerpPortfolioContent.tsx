@@ -604,12 +604,12 @@ function PerpPortfolioContentComponent({
   }, [fillsStats.mostTraded, spotPairDisplayMap]);
 
   // Account Health computed values
+  const healthEquity = parseFloat(computedValue?.accountHealthEquityUsd ?? '0');
   const leverageRaw = useMemo(() => {
     const ntlPos = parseFloat(accountSummary?.totalNtlPos ?? '0');
-    const acctVal = parseFloat(computedValue?.accountValue ?? '0');
-    if (acctVal <= 0) return acctVal < 0 ? MAX_LEVERAGE_GAUGE : 0;
-    return Math.abs(ntlPos) / acctVal;
-  }, [accountSummary?.totalNtlPos, computedValue?.accountValue]);
+    if (healthEquity <= 0) return healthEquity < 0 ? MAX_LEVERAGE_GAUGE : 0;
+    return Math.abs(ntlPos) / healthEquity;
+  }, [accountSummary?.totalNtlPos, healthEquity]);
   const leverageText = leverageRaw > 0 ? `${leverageRaw.toFixed(2)}x` : '--';
   const leverageGaugePct = Math.min(
     (leverageRaw / MAX_LEVERAGE_GAUGE) * 100,
@@ -618,10 +618,8 @@ function PerpPortfolioContentComponent({
 
   const marginUsedRaw = parseFloat(accountSummary?.totalMarginUsed ?? '0');
   const marginUsedText = formatPerpsCompactUsd(marginUsedRaw);
-  const acctValRaw = parseFloat(computedValue?.accountValue ?? '0');
-  // Gauge: margin used as % of account value
   const marginUsedGaugePct =
-    acctValRaw > 0 ? (marginUsedRaw / acctValRaw) * 100 : 0;
+    healthEquity > 0 ? (marginUsedRaw / healthEquity) * 100 : 0;
 
   const marginPercentRaw = parseFloat(mmrData?.mmrPercent ?? '0');
   const marginPercentText = mmrData?.mmrPercent

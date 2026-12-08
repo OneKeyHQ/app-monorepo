@@ -1579,6 +1579,7 @@ function calculateSpotBalancesTotalUsd(params: ISpotValuationParams) {
   const outcomes = calculateOutcomeBalancesTotalUsd(params);
   return {
     totalUsd: new BigNumber(spot.totalUsd).plus(outcomes.totalUsd).toFixed(),
+    spotTokenTotalUsd: spot.totalUsd,
     missingPriceCoins: [
       ...spot.missingPriceCoins,
       ...outcomes.missingPriceCoins,

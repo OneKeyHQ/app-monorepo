@@ -789,6 +789,11 @@ export default class ServiceHyperliquidCache extends ServiceBase {
             accountAddress: targetAddress,
             balances: spot.data.balances,
             spotTotalUsd: spot.data.spotTotalUsd,
+            spotTokenTotalUsd:
+              spot.data.spotTokenTotalUsd ??
+              (hasSpotOutcomeBalances(spot.data.balances)
+                ? undefined
+                : spot.data.spotTotalUsd),
           };
         });
       }
@@ -836,15 +841,18 @@ export default class ServiceHyperliquidCache extends ServiceBase {
     accountAddress,
     balances,
     spotTotalUsd,
+    spotTokenTotalUsd,
   }: {
     accountAddress: string;
     balances: ISpotBalanceItem[];
     spotTotalUsd: string;
+    spotTokenTotalUsd: string;
   }) {
     const data: IPerpsAccountDisplayCacheSpotBalances = {
       accountAddress,
       balances,
       spotTotalUsd,
+      spotTokenTotalUsd,
       usesSpotMarks: true,
     };
     if (

@@ -255,7 +255,10 @@ describe('calculateSpotBalancesTotalUsd', () => {
       fallbackOutcomes: new Set([14]),
     };
     expect(calculateOutcomeBalancesTotalUsd(params).totalUsd).toBe('5.5');
-    expect(calculateSpotBalancesTotalUsd(params).totalUsd).toBe('105.5');
+    expect(calculateSpotBalancesTotalUsd(params)).toMatchObject({
+      totalUsd: '105.5',
+      spotTokenTotalUsd: '100',
+    });
   });
 
   test('subtracts borrowed balances and distinguishes missing outcomes from a zero mark', () => {
@@ -270,7 +273,11 @@ describe('calculateSpotBalancesTotalUsd', () => {
         ],
         getMarkPrice: (coin) => marks[coin],
       }),
-    ).toEqual({ totalUsd: '80.4', missingPriceCoins: ['+50'] });
+    ).toEqual({
+      totalUsd: '80.4',
+      spotTokenTotalUsd: '80.4',
+      missingPriceCoins: ['+50'],
+    });
   });
 
   test('keeps total unresolved when a positive non-stable token price is missing', () => {

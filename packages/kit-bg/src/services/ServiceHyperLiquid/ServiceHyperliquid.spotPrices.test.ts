@@ -373,6 +373,7 @@ describe('ServiceHyperliquid outcome balance completeness', () => {
     await receive([usdc, outcome, { ...outcome, coin: '+141', total: '200' }]);
     await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject({
       accountValue: undefined,
+      accountHealthEquityUsd: '100',
       withdrawable: '75',
       availableUsdc: '75',
       isLoading: true,
@@ -386,6 +387,7 @@ describe('ServiceHyperliquid outcome balance completeness', () => {
       expect.objectContaining({
         balances: expect.arrayContaining([outcome]),
         spotTotalUsd: '104',
+        spotTokenTotalUsd: '100',
       }),
     );
     writeSpotCache.mockClear();
@@ -393,6 +395,7 @@ describe('ServiceHyperliquid outcome balance completeness', () => {
     expect(writeSpotCache).not.toHaveBeenCalled();
     await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject({
       accountValue: '104',
+      accountHealthEquityUsd: '100',
       withdrawable: '75',
       isLoading: false,
     });
@@ -400,6 +403,7 @@ describe('ServiceHyperliquid outcome balance completeness', () => {
     await service.updateSpotAssetCtxsMap([{ ...spotCtx, coin: '#141' }]);
     await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject({
       accountValue: '100',
+      accountHealthEquityUsd: '100',
     });
   });
 
@@ -490,6 +494,42 @@ describe('ServiceHyperliquid outcome balance completeness', () => {
     await expect(
       service.fetchHyperliquidPortfolioByAddress('0xabc'),
     ).resolves.toMatchObject({ netWorthUsd: '150' });
+    const outcomeMeta =
+      Promise.withResolvers<
+        Awaited<ReturnType<typeof hyperLiquidApiClients.infoClient.outcomeMeta>>
+      >();
+    jest
+      .spyOn(hyperLiquidApiClients.infoClient, 'outcomeMeta')
+      .mockReturnValue(outcomeMeta.promise);
+    const mixed = receive([...balances, outcome]);
+    await jest.advanceTimersByTimeAsync(1);
+    const nextFrame = service.updateSpotAssetCtxsMap([
+      { ...spotCtx, coin: '@5', markPx: '27' },
+      { ...spotCtx, coin: '#1', markPx: '0.4' },
+    ]);
+    await jest.advanceTimersByTimeAsync(1);
+    await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject({
+      accountValue: undefined,
+      accountHealthEquityUsd: '154',
+      withdrawable: '75',
+    });
+    outcomeMeta.resolve({ questions: [], outcomes: [] });
+    await Promise.all([mixed, nextFrame]);
+    await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject({
+      accountValue: '158',
+      accountHealthEquityUsd: '154',
+      withdrawable: '75',
+    });
+    // Opposing moves leave the account total unchanged but still update ordinary equity.
+    await service.updateSpotAssetCtxsMap([
+      { ...spotCtx, coin: '@5', markPx: '28' },
+      { ...spotCtx, coin: '#1', markPx: '0.2' },
+    ]);
+    await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject({
+      accountValue: '158',
+      accountHealthEquityUsd: '156',
+      withdrawable: '75',
+    });
     expect(request).not.toHaveBeenCalled();
   });
 
@@ -609,6 +649,7 @@ describe('ServiceHyperliquid outcome balance completeness', () => {
     await receive([usdc, outcome]);
     await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject({
       accountValue: undefined,
+      accountHealthEquityUsd: '100',
       withdrawable: '75',
       availableUsdc: '75',
     });
@@ -623,6 +664,7 @@ describe('ServiceHyperliquid outcome balance completeness', () => {
     await service.recalculateSpotTotalUsd({ force: true });
     await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject({
       accountValue: '102.5',
+      accountHealthEquityUsd: '100',
       withdrawable: '75',
     });
   });
