@@ -5,6 +5,7 @@ yarn jest packages/kit/src/components/AccountSelector/AccountSelectorTrigger/Acc
 import type { ReactNode } from 'react';
 
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 
 import AccountSelectorRewardPopoverContent from './AccountSelectorRewardPopoverContent';
 
@@ -55,6 +56,21 @@ jest.mock('@onekeyhq/components', () => {
   );
   return {
     Button: Box,
+    ButtonFrame: ({
+      children,
+      testID,
+      onPress,
+      'aria-label': label,
+    }: Parameters<typeof Box>[0]) => (
+      <button
+        type="button"
+        data-testid={testID}
+        aria-label={label}
+        onClick={onPress}
+      >
+        {children}
+      </button>
+    ),
     Icon: ({ name }: { name: string }) => <span data-testid={`icon-${name}`} />,
     ScrollView: Box,
     SizableText: Box,
@@ -237,10 +253,15 @@ describe('AccountSelectorRewardPopoverContent', () => {
     expect(mockRun).toHaveBeenCalledTimes(1);
   });
 
-  it('swaps the account list for the wallets, nested ones included and the watchlist left out', () => {
+  it('swaps the account list for the wallets, nested ones included and the watchlist left out', async () => {
+    const user = userEvent.setup();
     renderContent();
 
-    fireEvent.click(screen.getByTestId('reward-account-wallet-trigger'));
+    await user.tab();
+    expect(document.activeElement).toBe(
+      screen.getByTestId('reward-account-wallet-trigger'),
+    );
+    await user.keyboard('{Enter}');
 
     expect(screen.queryByTestId('wallet-details')).toBeNull();
     expect(screen.getByTestId('reward-account-wallet-hw-1')).toBeTruthy();
@@ -256,7 +277,11 @@ describe('AccountSelectorRewardPopoverContent', () => {
     ).toBeTruthy();
     expect(screen.getAllByTestId('icon-CheckRadioSolid')).toHaveLength(1);
 
-    fireEvent.click(screen.getByTestId('reward-account-wallet-back'));
+    await user.tab();
+    expect(document.activeElement).toBe(
+      screen.getByRole('button', { name: 'global.back' }),
+    );
+    await user.keyboard(' ');
     expect(screen.getByTestId('wallet-details')).toBeTruthy();
     expect(mockUpdateFocusedWallet).not.toHaveBeenCalled();
   });

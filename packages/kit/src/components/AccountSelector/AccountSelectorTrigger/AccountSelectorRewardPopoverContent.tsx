@@ -4,12 +4,12 @@ import { useIntl } from 'react-intl';
 
 import {
   Button,
+  ButtonFrame,
   Icon,
   ScrollView,
   SizableText,
   Spinner,
   Stack,
-  XStack,
   YStack,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
@@ -78,7 +78,7 @@ function RewardWalletSwitcher({
     .find((wallet) => wallet.id === selectedAccount.focusedWallet);
   const header = (
     <Stack px="$5" pt="$3">
-      <XStack
+      <ButtonFrame
         testID={
           walletListOpen
             ? 'reward-account-wallet-back'
@@ -89,11 +89,12 @@ function RewardWalletSwitcher({
             ? intl.formatMessage({ id: ETranslations.global_back })
             : undefined
         }
-        role="button"
         onPress={() => onWalletListOpenChange(!walletListOpen)}
         alignSelf="flex-start"
         maxWidth="100%"
-        alignItems="center"
+        justifyContent="flex-start"
+        bg="$transparent"
+        borderWidth={0}
         gap="$2"
         px="$1.5"
         py="$1.5"
@@ -126,7 +127,7 @@ function RewardWalletSwitcher({
         {walletListOpen ? null : (
           <Icon name="ChevronDownSmallOutline" size="$4" color="$iconSubdued" />
         )}
-      </XStack>
+      </ButtonFrame>
     </Stack>
   );
 
