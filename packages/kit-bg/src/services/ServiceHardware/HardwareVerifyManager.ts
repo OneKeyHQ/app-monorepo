@@ -459,7 +459,9 @@ export class HardwareVerifyManager extends ServiceHardwareManagerBase {
     const { instanceId } = await settingsPersistAtom.get();
     if (
       unlockBeforeVerify &&
-      (deviceType === EDeviceType.Pro2 || deviceType === EDeviceType.Neo)
+      (deviceType === EDeviceType.Pro2 ||
+        deviceType === EDeviceType.Neo ||
+        deviceType === EDeviceType.Classic2)
     ) {
       const state = await this.serviceHardware.getDeviceState({
         connectId,

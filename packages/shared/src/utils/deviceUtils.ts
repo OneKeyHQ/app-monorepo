@@ -26,6 +26,7 @@ import {
   getHardwareDeviceColorFromCode,
 } from './hardwareDeviceColors';
 import {
+  CLASSIC2_DEVICE_TYPE,
   NEO_DEVICE_TYPE,
   isProtocolV2ProductType,
 } from './hardwareDeviceTypes';
@@ -75,6 +76,7 @@ function getDefaultDeviceLabel(deviceType: IDeviceType): string {
     [EDeviceType.Pro]: 'OneKey Pro',
     [EDeviceType.Pro2]: 'OneKey Pro 2',
     [NEO_DEVICE_TYPE]: 'OneKey Neo',
+    [CLASSIC2_DEVICE_TYPE]: 'OneKey Classic 2',
     [EDeviceType.Unknown]: '',
   };
   return defaultLabelsByDeviceType[deviceType] || '';
@@ -325,7 +327,11 @@ function isTouchDevice(deviceType: IDeviceType) {
 }
 
 // Keep all firmware verification capability checks centralized here.
-function isFirmwareVerifySupported(_deviceType?: IDeviceType) {
+function isFirmwareVerifySupported(deviceType?: IDeviceType) {
+  // TODO: remove temporary fallback once Classic2 genuine verification is enabled on backend.
+  if (deviceType === EDeviceType.Classic2) {
+    return false;
+  }
   return true;
 }
 
@@ -510,6 +516,7 @@ const DEVICE_MODEL_NAMES_BY_TYPE: Record<IOneKeyDeviceType, string> = {
   [EDeviceType.Pro]: 'OneKey Pro',
   [EDeviceType.Pro2]: 'OneKey Pro 2',
   [NEO_DEVICE_TYPE]: 'OneKey Neo',
+  [CLASSIC2_DEVICE_TYPE]: 'OneKey Classic 2',
   [EDeviceType.Unknown]: '',
 };
 

@@ -354,7 +354,12 @@ export function resolveDeviceNotFoundLanding({
  */
 const HOST_PASSPHRASE_SILENT_CONFIRM_DEVICES: ReadonlySet<
   IHardwareUiPayload['deviceType']
-> = new Set([EDeviceType.Pro, EDeviceType.Pro2, EDeviceType.Neo]);
+> = new Set([
+  EDeviceType.Pro,
+  EDeviceType.Pro2,
+  EDeviceType.Neo,
+  EDeviceType.Classic2,
+]);
 
 export function confirmsHostPassphraseOnScreen(
   payload: IHardwareUiPayload | undefined,

@@ -23,6 +23,9 @@ export const FIRMWARE_UPDATE_MIN_VERSION_ALLOWED: Partial<
   [EDeviceType.Neo]: {
     bootloader: '1.0.0',
   },
+  [EDeviceType.Classic2]: {
+    bootloader: '1.0.0',
+  },
   [EDeviceType.Touch]: {
     // >= 4.1.0 allowed update by App, < 4.1.0 only allowed update by web
     firmware: '4.1.0', // only 4.1.0 support bootloader update

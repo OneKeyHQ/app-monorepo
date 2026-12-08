@@ -75,7 +75,10 @@ import deviceHomeScreenUtils, {
 } from '@onekeyhq/shared/src/utils/deviceHomeScreenUtils';
 import deviceUtils from '@onekeyhq/shared/src/utils/deviceUtils';
 import { devOnlyData } from '@onekeyhq/shared/src/utils/devModeUtils';
-import { NEO_DEVICE_TYPE } from '@onekeyhq/shared/src/utils/hardwareDeviceTypes';
+import {
+  CLASSIC2_DEVICE_TYPE,
+  NEO_DEVICE_TYPE,
+} from '@onekeyhq/shared/src/utils/hardwareDeviceTypes';
 import numberUtils from '@onekeyhq/shared/src/utils/numberUtils';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
@@ -191,6 +194,7 @@ const DEVICE_PIN_ON_DEVICE_TYPES = new Set<IDeviceType>([
   EDeviceType.Pro,
   EDeviceType.Pro2,
   NEO_DEVICE_TYPE,
+  CLASSIC2_DEVICE_TYPE,
 ]);
 const SKIP_APP_FIRMWARE_UPDATE_EVENT = true;
 const MAX_PERSISTED_DEVICE_PROTOCOL_ENTRIES = 128;
@@ -331,7 +335,8 @@ const supportsDedicatedFirmwareFeatures = (deviceType: IDeviceType) =>
   deviceType === EDeviceType.Touch ||
   deviceType === EDeviceType.Pro ||
   deviceType === EDeviceType.Pro2 ||
-  deviceType === NEO_DEVICE_TYPE;
+  deviceType === NEO_DEVICE_TYPE ||
+  deviceType === CLASSIC2_DEVICE_TYPE;
 
 function buildOnekeyFeaturesFromState(
   state: IOneKeyDeviceState,
@@ -3011,7 +3016,9 @@ class ServiceHardware extends ServiceBase {
       : (connectProtocol ??
         protocolAwareDevice.connectProtocol ??
         protocolAwareDevice.state?.protocol ??
-        (await this.getKnownDeviceProtocol(compatibleConnectId)));
+        (await this.getKnownDeviceProtocol(compatibleConnectId)) ??
+        // TODO: remove temporary fallback once Classic2 BLE protocol hint is always propagated from transport.
+        (device.deviceType === EDeviceType.Classic2 ? 'V2' : undefined));
 
     const knownFeatures = (device as KnownDevice).features;
     if (

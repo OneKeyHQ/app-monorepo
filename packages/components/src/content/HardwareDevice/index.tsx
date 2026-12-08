@@ -66,7 +66,8 @@ export type IHardwareDeviceType =
   | 'touch'
   | 'pro'
   | 'pro2'
-  | 'neo';
+  | 'neo'
+  | 'classic2';
 
 /**
  * The scenes every replica implements. Intersecting the per-device unions
@@ -171,6 +172,7 @@ const REPLICAS: Partial<
   classic: ClassicDevice,
   classic1s: ClassicDevice,
   classicpure: ClassicDevice,
+  classic2: ClassicDevice,
   mini: MiniDevice,
   pro: ProDevice,
   touch: TouchDevice,
@@ -184,6 +186,7 @@ const ASPECTS: Partial<Record<IHardwareDeviceType, number>> = {
   classic: CLASSIC_DEVICE_ASPECT,
   classic1s: CLASSIC_DEVICE_ASPECT,
   classicpure: CLASSIC_DEVICE_ASPECT,
+  classic2: CLASSIC_DEVICE_ASPECT,
   mini: MINI_DEVICE_ASPECT,
   pro: PRO_DEVICE_ASPECT,
   touch: TOUCH_DEVICE_ASPECT,

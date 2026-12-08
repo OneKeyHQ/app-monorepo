@@ -3,11 +3,16 @@ import { EDeviceType } from '@onekeyfe/hd-shared';
 import type { IDeviceType } from '@onekeyfe/hd-core';
 
 export const NEO_DEVICE_TYPE = EDeviceType.Neo;
+export const CLASSIC2_DEVICE_TYPE = EDeviceType.Classic2;
 
 export function isProtocolV2ProductType(
   deviceType: IDeviceType | string | null | undefined,
 ): boolean {
-  return deviceType === EDeviceType.Pro2 || deviceType === NEO_DEVICE_TYPE;
+  return (
+    deviceType === EDeviceType.Pro2 ||
+    deviceType === NEO_DEVICE_TYPE ||
+    deviceType === CLASSIC2_DEVICE_TYPE
+  );
 }
 
 export function supportsHardwareQrWallet(

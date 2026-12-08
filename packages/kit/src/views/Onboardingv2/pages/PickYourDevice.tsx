@@ -76,7 +76,11 @@ export default function PickYourDevice() {
       {
         name: 'OneKey Classic',
         tags: [{ label: '1S' }, { label: '1S Pure' }],
-        deviceType: [EDeviceType.Classic1s, EDeviceType.ClassicPure],
+        deviceType: [
+          EDeviceType.Classic1s,
+          EDeviceType.ClassicPure,
+          EDeviceType.Classic2,
+        ],
         image: require('@onekeyhq/kit/assets/pick-classic.png'),
       },
       // Mini has no Bluetooth, so native skips the Legacy (Mini/Touch)

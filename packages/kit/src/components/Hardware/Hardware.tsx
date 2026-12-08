@@ -449,6 +449,7 @@ export function ConfirmOnDeviceToastContent({
       case EDeviceType.Classic:
       case EDeviceType.Classic1s:
       case EDeviceType.ClassicPure:
+      case EDeviceType.Classic2:
         return import('@onekeyhq/kit/assets/animations/confirm-on-classic.json');
       case EDeviceType.Mini:
         return import('@onekeyhq/kit/assets/animations/confirm-on-mini.json');
@@ -557,6 +558,7 @@ export function EnterPinOnDevice({
       case EDeviceType.Classic:
       case EDeviceType.Classic1s:
       case EDeviceType.ClassicPure:
+      case EDeviceType.Classic2:
         return import('@onekeyhq/kit/assets/animations/enter-pin-on-classic.json');
       case EDeviceType.Mini:
         return import('@onekeyhq/kit/assets/animations/enter-pin-on-mini.json');
@@ -819,6 +821,7 @@ export function EnterPassphraseOnDevice({
       case EDeviceType.Classic:
       case EDeviceType.Classic1s:
       case EDeviceType.ClassicPure:
+      case EDeviceType.Classic2:
         return import('@onekeyhq/kit/assets/animations/enter-passphrase-on-classic.json');
       case EDeviceType.Mini:
         return import('@onekeyhq/kit/assets/animations/enter-passphrase-on-mini.json');

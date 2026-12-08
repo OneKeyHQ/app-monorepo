@@ -177,6 +177,11 @@ export function getFirmwareModelArtifacts(
       if (component.target === 'ROMLOADER') return;
       if (deviceType === 'neo' && ['SE03', 'SE04'].includes(component.target))
         return;
+      if (
+        deviceType === 'classic2' &&
+        ['SE02', 'SE03', 'SE04'].includes(component.target)
+      )
+        return;
       add(
         family,
         name,

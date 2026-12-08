@@ -39,7 +39,8 @@ export function shouldSuggestDesktopUsbFirmwareUpdate({
     isBluetoothFirmwareUpdateTransport({ isNative }) &&
     (deviceType === EDeviceType.Pro ||
       deviceType === EDeviceType.Pro2 ||
-      deviceType === EDeviceType.Neo) &&
+      deviceType === EDeviceType.Neo ||
+      deviceType === EDeviceType.Classic2) &&
     estimatedTransferBytes !== undefined &&
     estimatedTransferBytes > DESKTOP_USB_SUGGESTION_MIN_TRANSFER_BYTES
   );
