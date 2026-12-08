@@ -5,15 +5,16 @@ import { useIsFocused } from '@react-navigation/native';
 import { useAtomValue } from 'jotai';
 import { selectAtom } from 'jotai/utils';
 import { useIntl } from 'react-intl';
-import { useReducedMotion } from 'react-native-reanimated';
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withRepeat,
+  withTiming,
+} from 'react-native-reanimated';
 
-import {
-  Notice,
-  SizableText,
-  Spinner,
-  Stack,
-  XStack,
-} from '@onekeyhq/components';
+import { Notice, SizableText, Stack, XStack } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { LocalWalletPoolStatus } from '@onekeyhq/kit/src/components/LocalWalletPoolStatus';
 import { LocalWalletPasswordAlert } from '@onekeyhq/kit/src/components/LocalWalletPoolStatus/LocalWalletPasswordAlert';
@@ -109,7 +110,43 @@ const SyncActionNotice = withPrivacyChainPoolProvider(
   },
 );
 
-// Still scanning is progress, not a warning: the spinner of the wallet's sync
+const RING_SIZE = 20;
+const RING_SPIN_MS = 800;
+const RING_STYLE = { width: RING_SIZE, height: RING_SIZE } as const;
+
+// The system spinner is spokes on iOS and a ring elsewhere; this ring is the
+// same on every platform.
+function SyncingRing() {
+  const rotation = useSharedValue(0);
+  useEffect(() => {
+    rotation.value = withRepeat(
+      withTiming(360, { duration: RING_SPIN_MS, easing: Easing.linear }),
+      -1,
+      false,
+    );
+  }, [rotation]);
+  const animatedStyle = useAnimatedStyle(() => ({
+    transform: [{ rotate: `${rotation.value}deg` }],
+  }));
+  return (
+    <Animated.View
+      testID="swap-xmr-syncing-ring"
+      pointerEvents="none"
+      style={[RING_STYLE, animatedStyle]}
+    >
+      <Stack
+        width={RING_SIZE}
+        height={RING_SIZE}
+        borderRadius={RING_SIZE / 2}
+        borderWidth={2.5}
+        borderColor="$neutral5"
+        borderTopColor="$iconSubdued"
+      />
+    </Animated.View>
+  );
+}
+
+// Still scanning is progress, not a warning: a spinner like the wallet's sync
 // status, on the surface the other Swap notices use.
 function SyncingNotice({ message }: { message: string }) {
   const reducedMotion = useReducedMotion();
@@ -134,15 +171,7 @@ function SyncingNotice({ message }: { message: string }) {
       borderRadius="$3"
       borderCurve="continuous"
     >
-      <Stack
-        width="$5"
-        height="$5"
-        alignItems="center"
-        justifyContent="center"
-        flexShrink={0}
-      >
-        <Spinner size="small" color="$iconSubdued" />
-      </Stack>
+      <SyncingRing />
       <SizableText flex={1} size="$bodyMdMedium">
         {message}
       </SizableText>

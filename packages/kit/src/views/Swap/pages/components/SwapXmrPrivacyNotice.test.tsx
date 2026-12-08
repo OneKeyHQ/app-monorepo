@@ -25,7 +25,22 @@ let mockSyncStatus: 'off' | 'accountPaused' | 'chainPaused' | 'on' = 'on';
 let mockReducedMotion = false;
 
 jest.mock('react-native-reanimated', () => ({
+  __esModule: true,
+  default: {
+    View: ({
+      testID,
+      children,
+    }: {
+      testID?: string;
+      children: React.ReactNode;
+    }) => <div data-testid={testID}>{children}</div>,
+  },
+  Easing: { linear: undefined },
+  useAnimatedStyle: (style: () => object) => style(),
   useReducedMotion: () => mockReducedMotion,
+  useSharedValue: (value: number) => ({ value }),
+  withRepeat: (value: number) => value,
+  withTiming: (value: number) => value,
 }));
 jest.mock('@onekeyhq/components', () => ({
   XStack: ({
@@ -35,11 +50,10 @@ jest.mock('@onekeyhq/components', () => ({
     testID?: string;
     children: React.ReactNode;
   }) => <div data-testid={testID}>{children}</div>,
-  Stack: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  Stack: () => <div />,
   SizableText: ({ children }: { children: React.ReactNode }) => (
     <span>{children}</span>
   ),
-  Spinner: () => <div role="progressbar" />,
   Notice: ({
     testID,
     type,
@@ -193,8 +207,8 @@ it('shows the sync requirement while the wallet cannot send', () => {
   renderNotice();
   expect(screen.getByTestId('swap-xmr-privacy-notice')).toBeTruthy();
   expect(screen.getByText(/110 blocks left/)).toBeTruthy();
-  // Syncing is progress, shown with the wallet's spinner, not a warning.
-  expect(screen.getByRole('progressbar')).toBeTruthy();
+  // Syncing is progress, shown with a spinning ring, not a warning.
+  expect(screen.getByTestId('swap-xmr-syncing-ring')).toBeTruthy();
   expect(mockTrigger).not.toHaveBeenCalled();
   expect(screen.queryByRole('button', { name: 'Verify password' })).toBeNull();
 });
@@ -206,7 +220,7 @@ it('shows a still icon for the syncing state under reduced motion', () => {
   const notice = screen.getByTestId('swap-xmr-privacy-notice');
   expect(notice.getAttribute('data-type')).toBe('default');
   expect(notice.getAttribute('data-icon')).toBe('RefreshCwOutline');
-  expect(screen.queryByRole('progressbar')).toBeNull();
+  expect(screen.queryByTestId('swap-xmr-syncing-ring')).toBeNull();
 });
 
 it('follows the published scan progress between polls', async () => {
