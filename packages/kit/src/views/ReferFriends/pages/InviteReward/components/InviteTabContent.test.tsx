@@ -426,22 +426,71 @@ describe('InviteTabContent entry points', () => {
     expect(mockNavigateToRewardHistory).not.toHaveBeenCalled();
   });
 
-  it.each([
-    { withdrawAddresses: [] },
-    { withdrawAddresses: [{ networkId: 'evm--1', address: '0xpayout' }] },
-  ])(
-    'always shows the compact payout address (%#)',
-    ({ withdrawAddresses }) => {
-      mockMd = true;
-      renderTab({ ...SUMMARY, withdrawAddresses } as unknown as IInviteSummary);
+  it.each([false, true])(
+    'asks for a missing payout address and leaves a set one to the payout history (compact: %s)',
+    (md) => {
+      mockMd = md;
+      const { rerender } = renderTab();
 
-      expect(
+      fireEvent.click(
         screen.getByTestId(ReferFriendsTestIDs.invitePayoutAddress),
-      ).toBeTruthy();
-      // A set address names the chain it is paid on.
-      expect(Boolean(screen.queryByTestId('network-avatar-evm--1'))).toBe(
-        withdrawAddresses.length > 0,
       );
+      expect(mockNavigateToEditAddress).toHaveBeenCalledTimes(1);
+
+      rerender(
+        <InviteTabContent
+          summaryInfo={
+            {
+              ...SUMMARY,
+              withdrawAddresses: [{ networkId: 'evm--1', address: '0xpayout' }],
+            } as unknown as IInviteSummary
+          }
+          fetchSummaryInfo={jest.fn()}
+          levelDetail={undefined}
+        />,
+      );
+      expect(
+        screen.queryByTestId(ReferFriendsTestIDs.invitePayoutAddress),
+      ).toBeNull();
+      expect(screen.queryByText('0xpayout')).toBeNull();
+    },
+  );
+
+  it.each([false, true])(
+    'opens each page from its card title (compact: %s)',
+    (md) => {
+      mockMd = md;
+      renderTab();
+
+      fireEvent.click(screen.getByText(ETranslations.referral_your_code));
+      expect(mockNavigateToInviteCodes).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByText(ETranslations.referral_home__title));
+      expect(mockNavigateToYourReferred).toHaveBeenCalledTimes(1);
+      fireEvent.click(
+        screen.getByText(ETranslations.referral_cumulative_rewards),
+      );
+      expect(mockNavigateToRewardHistory).toHaveBeenCalledTimes(1);
+      // The code label and the code beside it do different things.
+      expect(mockCopyText).not.toHaveBeenCalled();
+      fireEvent.click(
+        screen.getByTestId(
+          md
+            ? ReferFriendsTestIDs.inviteCodeRow
+            : ReferFriendsTestIDs.inviteCodeLine,
+        ),
+      );
+      expect(mockCopyText).toHaveBeenCalledWith(SUMMARY.inviteCode);
+      expect(mockNavigateToInviteCodes).toHaveBeenCalledTimes(1);
+      // The titles replace the separate links.
+      expect(
+        screen.queryByText(ETranslations.referral_manage_codes__action),
+      ).toBeNull();
+      expect(
+        screen.queryByText(ETranslations.referral_referral_list),
+      ).toBeNull();
+      expect(
+        screen.queryByText(ETranslations.referral_payout_history__title),
+      ).toBeNull();
     },
   );
 

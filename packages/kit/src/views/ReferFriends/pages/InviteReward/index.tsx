@@ -139,9 +139,10 @@ function InviteOverviewSkeleton() {
   const heroHeight = getInviteCodeStepImageHeight(pageWidth);
 
   if (md) {
-    // Compact content, built like the loaded page: the hero, the code card
-    // and its links card, then the earnings card and the per-product rows,
-    // with the page's 20px and 32px spacing.
+    // Compact content, built like the loaded page: the hero, the code card,
+    // then the earnings card and the per-product rows, with the page's 20px
+    // and 32px spacing. The payout address prompt only shows while no
+    // address is set, so it is left out here.
     const listRow = (key: number) => (
       <XStack key={key} minHeight={48} ai="center" gap="$3">
         <Skeleton w={20} h={20} radius="round" />
@@ -162,47 +163,34 @@ function InviteOverviewSkeleton() {
               radius={16}
             />
             <YStack ai="center" gap="$2">
-              <Skeleton.Heading2Xl w={260} />
+              <Skeleton.Heading2Xl w={260} mb="$1" />
               <Skeleton.BodyMd w={220} />
               <XStack pt="$3">
                 <Skeleton w={96} h={28} radius="round" />
               </XStack>
             </YStack>
           </YStack>
-          <YStack gap="$3">
-            <YStack px="$4" py="$1" {...cardStyle}>
-              <XStack py="$3" ai="center" jc="space-between">
-                <YStack gap="$1.5">
-                  <Skeleton.BodyMd w={96} />
-                  <Skeleton.HeadingXl w={140} />
-                </YStack>
-                <Skeleton w={72} h={28} radius="round" />
-              </XStack>
-              <Divider my="$1" borderColor={INVITE_CARD_BORDER_COLOR} />
+          <YStack px="$4" py="$1" {...cardStyle}>
+            <YStack pt="$3" pb="$1.5" gap="$2">
+              <Skeleton.BodyMd w={96} />
               <XStack minHeight={44} ai="center" jc="space-between">
-                <Skeleton.BodyMd w={72} />
-                <Skeleton.BodyMd w={180} />
+                <Skeleton.HeadingXl w={140} />
+                <Skeleton w={72} h={32} radius="round" />
               </XStack>
             </YStack>
-            <YStack px="$4" py="$1" {...cardStyle}>
-              {[0, 1].map((index) => (
-                <XStack key={index} minHeight={48} ai="center" gap="$3">
-                  <Skeleton w={20} h={20} radius="round" />
-                  <Skeleton.BodyMd w={120} />
-                </XStack>
-              ))}
-            </YStack>
+            <Divider my="$1" borderColor={INVITE_CARD_BORDER_COLOR} />
+            <XStack minHeight={44} ai="center" jc="space-between">
+              <Skeleton.BodyMd w={72} />
+              <Skeleton.BodyMd w={180} />
+            </XStack>
           </YStack>
         </YStack>
         <YStack gap="$5">
           <YStack px="$4" pt="$4" pb="$1" {...cardStyle}>
-            <XStack ai="flex-start" jc="space-between" pb="$3">
-              <YStack gap="$1">
-                <Skeleton.BodyMd w={96} />
-                <Skeleton.Heading3Xl w={180} />
-              </YStack>
-              <Skeleton w={20} h={20} radius="round" />
-            </XStack>
+            <YStack gap="$1" pb="$3">
+              <Skeleton.BodyMd w={96} />
+              <Skeleton.Heading3Xl w={180} />
+            </YStack>
             <YStack pb="$3">
               {[0, 1].map((index) => (
                 <XStack
@@ -216,11 +204,6 @@ function InviteOverviewSkeleton() {
                 </XStack>
               ))}
             </YStack>
-            <Divider mb="$1" borderColor={INVITE_CARD_BORDER_COLOR} />
-            <XStack minHeight={48} ai="center" jc="space-between">
-              <Skeleton.BodyMd w={72} />
-              <Skeleton.BodyMd w={160} />
-            </XStack>
           </YStack>
           <YStack gap="$2">
             <XStack px="$4">
@@ -235,18 +218,14 @@ function InviteOverviewSkeleton() {
     );
   }
 
-  // Pointer layouts: the earnings card (label and history link, the total
-  // with its payout pill beside the coin art, then its parts and the payout
-  // address on a hairline; the address keeps its width), the invite card
-  // built the same way, and the earnings table with its column labels and
-  // product rows.
+  // Pointer layouts: the earnings card (its title, the total with its
+  // payout pill beside the coin art, then its parts on a hairline), the
+  // invite card built the same way, and the earnings table with its column
+  // labels and product rows.
   const earningsCard = (
     <YStack flex={1} gap="$4" p="$5" {...cardStyle}>
       <YStack gap="$1">
-        <XStack jc="space-between" ai="center">
-          <Skeleton.BodyLg w={112} />
-          <Skeleton.BodyMd w={112} />
-        </XStack>
+        <Skeleton.BodyLg w={112} />
         <XStack ai="flex-start" gap="$4">
           <YStack flex={1} gap="$2">
             <Skeleton.Heading4Xl w={220} />
@@ -270,10 +249,6 @@ function InviteOverviewSkeleton() {
             <Skeleton.HeadingMd w={96} />
           </YStack>
         ))}
-        <YStack flexShrink={0} gap="$1" py="$1">
-          <Skeleton.BodyMd w={72} />
-          <Skeleton.HeadingMd w={180} />
-        </YStack>
       </XStack>
     </YStack>
   );
@@ -281,23 +256,15 @@ function InviteOverviewSkeleton() {
   const inviteCard = (
     <YStack flex={1} gap="$4" p="$5" {...cardStyle}>
       <YStack gap="$1">
-        <XStack jc="space-between" ai="center" gap="$3">
-          <Skeleton.HeadingLg w={220} />
-          <Skeleton.BodyMd w={96} />
-        </XStack>
+        <Skeleton.HeadingLg w={220} />
         <Skeleton.BodyMd w={280} />
       </YStack>
       <Skeleton w="100%" h={48} radius="round" />
       <Divider mt="auto" borderColor={INVITE_CARD_BORDER_COLOR} />
-      <XStack jc="space-between" ai="flex-start" gap="$6">
-        <YStack gap="$1" py="$1">
-          <Skeleton.BodyMd w={72} />
-          <Skeleton.BodyLg w={120} />
-        </YStack>
-        <XStack h={28} ai="center">
-          <Skeleton.BodyMd w={96} />
-        </XStack>
-      </XStack>
+      <YStack gap="$1" py="$1">
+        <Skeleton.BodyMd w={72} />
+        <Skeleton.BodyLg w={120} />
+      </YStack>
     </YStack>
   );
 

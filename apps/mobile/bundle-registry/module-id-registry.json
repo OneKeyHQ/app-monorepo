@@ -27089,6 +27089,7 @@
     "packages/kit/src/views/ReferFriends/pages/InviteCodes/index.tsx": 9779,
     "packages/kit/src/views/ReferFriends/pages/InviteReward/components/BenefitsTabPlaceholder.tsx": 21615,
     "packages/kit/src/views/ReferFriends/pages/InviteReward/components/CardTextAction.tsx": 18327,
+    "packages/kit/src/views/ReferFriends/pages/InviteReward/components/CardTitleLink.tsx": 12720,
     "packages/kit/src/views/ReferFriends/pages/InviteReward/components/CreatorProgramBanner.tsx": 24542,
     "packages/kit/src/views/ReferFriends/pages/InviteReward/components/CumulativeRewards/index.tsx": 2646,
     "packages/kit/src/views/ReferFriends/pages/InviteReward/components/CurrentLevelCard/components/CurrentLevelCardDesktop.tsx": 13882,

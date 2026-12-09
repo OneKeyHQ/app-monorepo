@@ -1,11 +1,10 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo } from 'react';
 
 import { useIntl } from 'react-intl';
 
 import {
   Divider,
   Icon,
-  IconButton,
   Illustration,
   SizableText,
   XStack,
@@ -14,20 +13,21 @@ import {
 } from '@onekeyhq/components';
 import { Currency } from '@onekeyhq/kit/src/components/Currency';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
-import { NetworkAvatar } from '@onekeyhq/kit/src/components/NetworkAvatar';
 import { useNextDistributionLabel } from '@onekeyhq/kit/src/views/ReferFriends/hooks/useNextDistributionLabel';
 import { useNavigateToEditAddress } from '@onekeyhq/kit/src/views/ReferFriends/pages/EditAddress/hooks/useNavigateToEditAddress';
 import { useNavigateToRewardHistory } from '@onekeyhq/kit/src/views/ReferFriends/pages/RewardDistributionHistory/hooks/useNavigateToRewardHistory';
 import { openInviteWithdrawAddressEditor } from '@onekeyhq/kit/src/views/ReferFriends/pages/RewardDistributionHistory/openInviteWithdrawAddressEditor';
-import { shortenPayoutAddress } from '@onekeyhq/kit/src/views/ReferFriends/utils/shortenPayoutAddress';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { IInviteSummary } from '@onekeyhq/shared/src/referralCode/type';
 
 import { CompactFieldRow } from '../../../components/CompactFieldRow';
 import { ReferFriendsTestIDs } from '../../../testIDs';
 
-import { CardTextAction } from './CardTextAction';
+import {
+  CardTitleLink,
+  TitleWithChevron,
+  getTitleLinkA11yProps,
+} from './CardTitleLink';
 import { getInviteEarningsState } from './getInviteEarningsState';
 import { InviteStatCell as StatCell } from './InviteStatCell';
 import { PartDot } from './PartDot';
@@ -35,6 +35,7 @@ import {
   COMPACT_ENTRY_TITLE_PROPS,
   COMPACT_ROW_BLEED_PROPS,
   INVITE_CARD_BORDER_COLOR,
+  PRESSABLE_SURFACE_PROPS,
   useInviteHomeCardStyle,
 } from './useInviteCardStyle';
 
@@ -46,6 +47,7 @@ interface IEarningsLabels {
   cumulative: string;
   history: string;
   payoutAddress: string;
+  payoutAddressNotSet: string;
   // "Next payout {date}", or null before a payout is scheduled.
   nextPayout: string | null;
 }
@@ -60,89 +62,35 @@ function LeadAmount({ amount }: { amount: string }) {
   );
 }
 
-const HIDDEN_ADDRESS_MASK = '**********';
-
-interface IPayoutAddressVisibility {
-  isVisible: boolean;
-  onToggle: () => void;
-}
-
-// The payout address with the chain it is paid on, so people can tell where
-// the rewards land; only shown once an address is set. A set address can be
-// masked with the eye button, whose press stays off the cell. The mask covers
-// the address instead of replacing it, so the buttons keep their place.
-function PayoutAddressValue({
-  address,
-  networkId,
+// Without a payout address nothing can be paid, so the card keeps asking for
+// one in the caution color until it is set. A set address lives on the
+// payout history page the card title opens.
+function PayoutAddressNotSet({
+  label,
   size,
-  color,
-  visibility,
 }: {
-  address: string;
-  networkId?: string;
+  label: string;
   size: '$bodyLgMedium' | '$bodyMd';
-  color?: '$textSubdued' | '$textCaution';
-  visibility?: IPayoutAddressVisibility;
 }) {
-  const isHidden = visibility ? !visibility.isVisible : false;
   return (
-    <XStack ai="center" gap="$1.5" flexShrink={1} minWidth={0}>
-      {networkId ? (
-        <NetworkAvatar
-          networkId={networkId}
-          // A chain mark, a step below the address text.
-          size={size === '$bodyMd' ? '$3.5' : '$4'}
-        />
-      ) : null}
-      <YStack flexShrink={1} minWidth={0}>
-        <SizableText
-          size={size}
-          color={color}
-          numberOfLines={1}
-          opacity={isHidden ? 0 : 1}
-          // Hidden means hidden from screen readers and selection too.
-          aria-hidden={isHidden}
-          userSelect={isHidden ? 'none' : undefined}
-        >
-          {address}
-        </SizableText>
-        {isHidden ? (
-          <SizableText
-            size={size}
-            color={color}
-            numberOfLines={1}
-            position="absolute"
-            top={0}
-            left={0}
-            right={0}
-          >
-            {HIDDEN_ADDRESS_MASK}
-          </SizableText>
-        ) : null}
-      </YStack>
-      {visibility ? (
-        <IconButton
-          testID={ReferFriendsTestIDs.invitePayoutAddressVisibility}
-          icon={visibility.isVisible ? 'EyeOffOutline' : 'EyeOutline'}
-          variant="tertiary"
-          size="small"
-          onPress={visibility.onToggle}
-        />
-      ) : null}
-      {/* The cell edits the address; the pencil sits right after it, clear
-          of the eye button's touch area. */}
+    <XStack ai="center" gap="$2" flexShrink={1} minWidth={0}>
+      <SizableText
+        size={size}
+        color="$textCaution"
+        numberOfLines={1}
+        flexShrink={1}
+      >
+        {label}
+      </SizableText>
       <Icon
         name="PencilOutline"
         size="$5"
-        color="$iconSubdued"
+        color="$iconCaution"
         flexShrink={0}
-        ml="$2"
       />
     </XStack>
   );
 }
-
-// Ties each part of the earnings card's total to it, like a chart legend.
 
 // The next payout date is the card's one time-bound fact, so desktop lifts
 // it into the lead group as a brand-green pill instead of a footnote.
@@ -166,40 +114,35 @@ function NextPayoutPill({ label }: { label: string }) {
 
 // Desktop reads the money the way compact layouts do: the total earned
 // leads with the next payout date, and its two parts follow with the same
-// legend dots (paid, unpaid), then the payout address.
+// legend dots (paid, unpaid). The title opens the payout history.
 function DesktopEarnings({
   earnings,
   labels,
-  payoutAddress,
-  payoutNetworkId,
-  addressVisibility,
+  isAddressSet,
   onOpenHistory,
   onEditAddress,
 }: {
   earnings: IInviteEarnings;
   labels: IEarningsLabels;
-  payoutAddress: string;
-  payoutNetworkId?: string;
-  addressVisibility?: IPayoutAddressVisibility;
+  isAddressSet: boolean;
   onOpenHistory: () => void;
   onEditAddress: () => void;
 }) {
   return (
     <YStack flex={1} gap="$4">
-      {/* The label sits right on its amount; the card's spare height (it
+      {/* The title sits right on its amount; the card's spare height (it
           stretches to the invite card) becomes the gap above the parts,
           which rest on a hairline. */}
       <YStack gap="$1">
-        <XStack ai="center" jc="space-between" gap="$3">
-          <SizableText size="$bodyLgMedium" color="$textSubdued">
-            {labels.cumulative}
-          </SizableText>
-          <CardTextAction
-            testID={ReferFriendsTestIDs.inviteRewardHistory}
-            label={labels.history}
-            onPress={onOpenHistory}
-          />
-        </XStack>
+        <CardTitleLink
+          testID={ReferFriendsTestIDs.inviteRewardHistory}
+          label={labels.cumulative}
+          hint={labels.history}
+          size="$bodyLgMedium"
+          color="$textSubdued"
+          touch="top"
+          onPress={onOpenHistory}
+        />
         {/* Top-aligned, so the taller art hangs beside the amount instead
             of pushing it away from its label. */}
         <XStack ai="flex-start" gap="$4">
@@ -215,8 +158,6 @@ function DesktopEarnings({
         </XStack>
       </YStack>
       <Divider mt="auto" borderColor={INVITE_CARD_BORDER_COLOR} />
-      {/* The figures share one size; the address is text, so it keeps the
-          medium weight instead of the figures' semibold. */}
       <XStack ai="flex-start" gap="$6">
         <StatCell
           leading={<PartDot color="$iconSuccess" />}
@@ -236,21 +177,20 @@ function DesktopEarnings({
             {earnings.undistributed}
           </Currency>
         </StatCell>
-        <StatCell
-          testID={ReferFriendsTestIDs.invitePayoutAddress}
-          // The shortened address keeps its tail. The paid and unpaid
-          // amounts are the cells that give up width.
-          shrink={false}
-          label={labels.payoutAddress}
-          onPress={onEditAddress}
-        >
-          <PayoutAddressValue
-            address={payoutAddress}
-            networkId={payoutNetworkId}
-            size="$bodyLgMedium"
-            visibility={addressVisibility}
-          />
-        </StatCell>
+        {isAddressSet ? null : (
+          <StatCell
+            testID={ReferFriendsTestIDs.invitePayoutAddress}
+            // The prompt keeps its width; the amounts give up space first.
+            shrink={false}
+            label={labels.payoutAddress}
+            onPress={onEditAddress}
+          >
+            <PayoutAddressNotSet
+              label={labels.payoutAddressNotSet}
+              size="$bodyLgMedium"
+            />
+          </StatCell>
+        )}
       </XStack>
     </YStack>
   );
@@ -258,48 +198,50 @@ function DesktopEarnings({
 
 // Compact layouts read the money as one sum: the total earned leads, then
 // its two parts (paid, and unpaid with its payout date under the amount
-// it applies to), then the payout address as a row, in the caution color
-// while it is not set.
+// it applies to). The total and its title open the payout history as one
+// block, a comfortable touch target. A missing payout address follows as a
+// row in the caution color.
 function CompactEarnings({
   earnings,
   labels,
-  payoutAddress,
-  payoutNetworkId,
-  addressVisibility,
+  isAddressSet,
   onEditAddress,
   onOpenHistory,
 }: {
   earnings: IInviteEarnings;
   labels: IEarningsLabels;
-  payoutAddress: string;
-  payoutNetworkId?: string;
-  // Only a set address can be masked.
-  addressVisibility?: IPayoutAddressVisibility;
+  isAddressSet: boolean;
   onEditAddress: () => void;
   onOpenHistory: () => void;
 }) {
   return (
     <YStack>
-      {/* Payout history sits on the total it explains, as the app's usual
-          history clock, level with the label. */}
-      <XStack ai="flex-start" gap="$3" pb="$3">
-        <YStack flex={1} minWidth={0}>
-          <SizableText size="$bodyMd" color="$textSubdued">
-            {labels.cumulative}
-          </SizableText>
-          <Currency size="$heading3xl" numberOfLines={1} pt="$1">
-            {earnings.cumulative}
-          </Currency>
-        </YStack>
-        <IconButton
-          testID={ReferFriendsTestIDs.inviteRewardHistory}
-          variant="tertiary"
-          size="small"
-          icon="ClockTimeHistoryOutline"
-          title={labels.history}
-          onPress={onOpenHistory}
+      {/* The press surface bleeds 8px above and below the text, so the
+          layout keeps the text's own spacing. */}
+      <YStack
+        testID={ReferFriendsTestIDs.inviteRewardHistory}
+        alignSelf="stretch"
+        py="$2"
+        mt="$-2"
+        mb="$1"
+        {...COMPACT_ROW_BLEED_PROPS}
+        {...PRESSABLE_SURFACE_PROPS}
+        // Named by its text, so the amount is read out with the title.
+        {...getTitleLinkA11yProps({
+          hint: labels.history,
+          onPress: onOpenHistory,
+        })}
+        onPress={onOpenHistory}
+      >
+        <TitleWithChevron
+          label={labels.cumulative}
+          size="$bodyMd"
+          color="$textSubdued"
         />
-      </XStack>
+        <Currency size="$heading3xl" numberOfLines={1} pt="$1">
+          {earnings.cumulative}
+        </Currency>
+      </YStack>
       <YStack pb="$3">
         <CompactFieldRow
           leading={<PartDot color="$iconSuccess" />}
@@ -320,22 +262,23 @@ function CompactEarnings({
           </Currency>
         </CompactFieldRow>
       </YStack>
-      <Divider mb="$1" borderColor={INVITE_CARD_BORDER_COLOR} />
-      <ListItem
-        testID={ReferFriendsTestIDs.invitePayoutAddress}
-        {...COMPACT_ROW_BLEED_PROPS}
-        titleProps={COMPACT_ENTRY_TITLE_PROPS}
-        title={labels.payoutAddress}
-        onPress={onEditAddress}
-      >
-        <PayoutAddressValue
-          address={payoutAddress}
-          networkId={payoutNetworkId}
-          size="$bodyMd"
-          color={addressVisibility ? '$textSubdued' : '$textCaution'}
-          visibility={addressVisibility}
-        />
-      </ListItem>
+      {isAddressSet ? null : (
+        <>
+          <Divider mb="$1" borderColor={INVITE_CARD_BORDER_COLOR} />
+          <ListItem
+            testID={ReferFriendsTestIDs.invitePayoutAddress}
+            {...COMPACT_ROW_BLEED_PROPS}
+            titleProps={COMPACT_ENTRY_TITLE_PROPS}
+            title={labels.payoutAddress}
+            onPress={onEditAddress}
+          >
+            <PayoutAddressNotSet
+              label={labels.payoutAddressNotSet}
+              size="$bodyMd"
+            />
+          </ListItem>
+        </>
+      )}
     </YStack>
   );
 }
@@ -351,8 +294,8 @@ export function InviteEarningsCard({
   const { md } = useMedia();
   const navigateToRewardHistory = useNavigateToRewardHistory();
   const navigateToEditAddress = useNavigateToEditAddress();
-  // The address cell edits the address in place instead of routing through
-  // the payout history page.
+  // The address prompt edits the address in place instead of routing
+  // through the payout history page.
   const editPayoutAddress = useCallback(() => {
     openInviteWithdrawAddressEditor({
       summaryInfo,
@@ -382,6 +325,9 @@ export function InviteEarningsCard({
     payoutAddress: intl.formatMessage({
       id: ETranslations.referral_reward_received_address,
     }),
+    payoutAddressNotSet: intl.formatMessage({
+      id: ETranslations.referral_reward_received_address_notset,
+    }),
     nextPayout: nextDistribution
       ? intl.formatMessage(
           { id: ETranslations.referral_next_payout__desc },
@@ -389,24 +335,7 @@ export function InviteEarningsCard({
         )
       : null,
   };
-  const payoutTarget = summaryInfo.withdrawAddresses[0];
-  const withdrawAddress = payoutTarget?.address;
-  const payoutNetworkId = withdrawAddress ? payoutTarget?.networkId : undefined;
-  const payoutAddress = withdrawAddress
-    ? shortenPayoutAddress(withdrawAddress)
-    : intl.formatMessage({
-        id: ETranslations.referral_reward_received_address_notset,
-      });
-  const [isAddressVisible, setIsAddressVisible] = useState(true);
-  const toggleAddressVisibility = useCallback(() => {
-    const nextVisible = !isAddressVisible;
-    setIsAddressVisible(nextVisible);
-    defaultLogger.referral.page.toggleReceivingAddressVisibility(nextVisible);
-  }, [isAddressVisible]);
-  const addressVisibility: IPayoutAddressVisibility | undefined =
-    withdrawAddress
-      ? { isVisible: isAddressVisible, onToggle: toggleAddressVisibility }
-      : undefined;
+  const isAddressSet = Boolean(summaryInfo.withdrawAddresses[0]?.address);
   const cardStyle = useInviteHomeCardStyle();
 
   if (md) {
@@ -421,9 +350,7 @@ export function InviteEarningsCard({
         <CompactEarnings
           earnings={earnings}
           labels={labels}
-          payoutAddress={payoutAddress}
-          payoutNetworkId={payoutNetworkId}
-          addressVisibility={addressVisibility}
+          isAddressSet={isAddressSet}
           onEditAddress={editPayoutAddress}
           onOpenHistory={navigateToRewardHistory}
         />
@@ -441,9 +368,7 @@ export function InviteEarningsCard({
       <DesktopEarnings
         earnings={earnings}
         labels={labels}
-        payoutAddress={payoutAddress}
-        payoutNetworkId={payoutNetworkId}
-        addressVisibility={addressVisibility}
+        isAddressSet={isAddressSet}
         onOpenHistory={navigateToRewardHistory}
         onEditAddress={editPayoutAddress}
       />
