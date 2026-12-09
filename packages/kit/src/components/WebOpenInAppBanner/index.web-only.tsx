@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -12,7 +12,6 @@ import {
   useOnRouterChange,
 } from '@onekeyhq/components';
 import type { IStackProps } from '@onekeyhq/components';
-import { WEB_MOBILE_BOTTOM_TAB_BAR_HEIGHT } from '@onekeyhq/components/src/layouts/Navigation/Tab/TabBar/MobileBottomTabBar';
 import Logo from '@onekeyhq/kit/assets/logo_round_decorated.png';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -35,13 +34,7 @@ import {
   syncSmartAppBannerArgument,
 } from './webOpenInAppBannerUtils';
 
-// Narrow layouts: a bar docked on top of the mobile bottom tab bar.
-const DOCKED_WEB_STYLE = {
-  position: 'fixed',
-  bottom: `var(${WEB_MOBILE_BOTTOM_TAB_BAR_HEIGHT}, env(safe-area-inset-bottom, 0px))`,
-  left: 0,
-  right: 0,
-} as IStackProps['$platform-web'];
+import type { IWebOpenInAppBannerProps } from '.';
 
 // Wide layouts (tablets): a card floating in the bottom-right corner,
 // clear of the desktop web footer.
@@ -73,32 +66,98 @@ function getCurrentPathname() {
   return globalThis.location?.pathname ?? '';
 }
 
+interface IBannerState {
+  isDismissed: boolean;
+  isOpenFailed: boolean;
+  pathname: string;
+}
+
+// The tab bar and the floating placements are separate instances (one per
+// layout), so dismissal and the open-failed hint live here and survive a
+// rotation across the breakpoint.
+let bannerState: IBannerState = {
+  isDismissed: isWebOpenInAppBannerDismissed(),
+  isOpenFailed: false,
+  pathname: getCurrentPathname(),
+};
+const bannerListeners = new Set<() => void>();
+let cancelFallback: (() => void) | undefined;
+let hasLoggedShow = false;
+
+function setBannerState(patch: Partial<IBannerState>) {
+  bannerState = { ...bannerState, ...patch };
+  bannerListeners.forEach((listener) => listener());
+}
+
+function subscribeBannerState(listener: () => void) {
+  bannerListeners.add(listener);
+  return () => {
+    bannerListeners.delete(listener);
+  };
+}
+
+function getBannerState() {
+  return bannerState;
+}
+
+function handleOpen() {
+  defaultLogger.app.page.webOpenInAppBanner({ action: 'open' });
+  cancelFallback?.();
+  cancelFallback = scheduleDeepLinkFallbackHint({
+    onFallback: () => {
+      cancelFallback = undefined;
+      setBannerState({ isOpenFailed: true });
+      defaultLogger.app.page.webOpenInAppBanner({ action: 'openFailed' });
+    },
+  });
+  openAppViaDeepLink(buildCurrentPageDeepLink());
+}
+
+function handleDownload() {
+  defaultLogger.app.page.webOpenInAppBanner({ action: 'download' });
+  redirectToStore();
+}
+
+function handleDismiss() {
+  defaultLogger.app.page.webOpenInAppBanner({ action: 'dismiss' });
+  cancelFallback?.();
+  cancelFallback = undefined;
+  markWebOpenInAppBannerDismissed();
+  setBannerState({ isDismissed: true });
+}
+
 /**
  * Mobile web "open in App" banner (OK-65687). Opens the installed App on the
  * current page with the page's utm_* params, which the App reports against
  * its own instance id. iOS Safari uses the Smart App Banner instead; this
  * component only keeps that banner's app-argument on the current page.
+ *
+ * Narrow layouts render the `tabBar` placement inside the mobile bottom tab
+ * bar, so it takes space from the screens instead of covering them. Wide
+ * layouts render the `floating` placement, which also owns the route sync.
  */
-export function WebOpenInAppBanner() {
+export function WebOpenInAppBanner({ placement }: IWebOpenInAppBannerProps) {
   const intl = useIntl();
   const { md: isMobileLayout } = useMedia();
-  const [isDismissed, setIsDismissed] = useState(() =>
-    isWebOpenInAppBannerDismissed(),
+  const { isDismissed, isOpenFailed, pathname } = useSyncExternalStore(
+    subscribeBannerState,
+    getBannerState,
   );
-  const [pathname, setPathname] = useState(getCurrentPathname);
-  const [isOpenFailed, setIsOpenFailed] = useState(false);
-  const cancelFallbackRef = useRef<(() => void) | undefined>(undefined);
-  const hasLoggedShowRef = useRef(false);
+  const isFloating = placement === 'floating';
 
   const isVisible =
     isBannerPlatform &&
+    isFloating !== isMobileLayout &&
     !isDismissed &&
     !isWebOpenInAppBannerExcludedPath(pathname);
 
   // react-navigation updates the URL after the state change it reports.
   useOnRouterChange(() => {
+    if (!isFloating) {
+      return;
+    }
     setTimeout(() => {
-      setPathname(getCurrentPathname());
+      setBannerState({ pathname: getCurrentPathname() });
       if (platformEnv.isWeb && !platformEnv.isWebEmbed) {
         syncSmartAppBannerArgument(buildCurrentPageDeepLink());
       }
@@ -106,38 +165,21 @@ export function WebOpenInAppBanner() {
   });
 
   useEffect(() => {
-    if (isVisible && !hasLoggedShowRef.current) {
-      hasLoggedShowRef.current = true;
+    if (isVisible && !hasLoggedShow) {
+      hasLoggedShow = true;
       defaultLogger.app.page.webOpenInAppBanner({ action: 'show' });
     }
   }, [isVisible]);
 
-  useEffect(() => () => cancelFallbackRef.current?.(), []);
-
-  const handleOpen = useCallback(() => {
-    defaultLogger.app.page.webOpenInAppBanner({ action: 'open' });
-    cancelFallbackRef.current?.();
-    cancelFallbackRef.current = scheduleDeepLinkFallbackHint({
-      onFallback: () => {
-        cancelFallbackRef.current = undefined;
-        setIsOpenFailed(true);
-        defaultLogger.app.page.webOpenInAppBanner({ action: 'openFailed' });
-      },
-    });
-    openAppViaDeepLink(buildCurrentPageDeepLink());
-  }, []);
-
-  const handleDownload = useCallback(() => {
-    defaultLogger.app.page.webOpenInAppBanner({ action: 'download' });
-    redirectToStore();
-  }, []);
-
-  const handleDismiss = useCallback(() => {
-    defaultLogger.app.page.webOpenInAppBanner({ action: 'dismiss' });
-    cancelFallbackRef.current?.();
-    markWebOpenInAppBannerDismissed();
-    setIsDismissed(true);
-  }, []);
+  useEffect(() => {
+    if (!isFloating) {
+      return;
+    }
+    return () => {
+      cancelFallback?.();
+      cancelFallback = undefined;
+    };
+  }, [isFloating]);
 
   if (!isVisible) {
     return null;
@@ -199,10 +241,8 @@ export function WebOpenInAppBanner() {
         gap="$2"
         alignItems="center"
         bg="$bgSubdued"
-        borderTopWidth="$px"
-        borderTopColor="$borderSubdued"
-        zIndex={100_000}
-        $platform-web={DOCKED_WEB_STYLE}
+        borderBottomWidth="$px"
+        borderBottomColor="$borderSubdued"
         testID="web-open-in-app-banner"
       >
         {closeButton}

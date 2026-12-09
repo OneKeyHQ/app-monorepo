@@ -287,6 +287,11 @@ export function TabNavigator() {
           bottomMenu={<BottomMenu />}
           deviceTabBadge={<DeviceTabBadge />}
           webPageTabBar={<WebPageTabBar />}
+          mobileTabBarAccessory={
+            platformEnv.isWeb ? (
+              <WebOpenInAppBanner placement="tabBar" />
+            ) : undefined
+          }
           sideAccessory={sideAccessory}
           // The phone profile drawer (OneKey ID, account and app entries).
           drawer={profileDrawer}
@@ -296,7 +301,7 @@ export function TabNavigator() {
       {platformEnv.isDev && shouldHideExtTabBar ? (
         <FloatingDevModeBackButton />
       ) : null}
-      <WebOpenInAppBanner />
+      <WebOpenInAppBanner placement="floating" />
       {platformEnv.isWebDappMode && gtMd ? <Footer /> : null}
     </>
   );
