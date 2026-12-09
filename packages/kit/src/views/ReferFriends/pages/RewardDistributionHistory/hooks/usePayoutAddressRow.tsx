@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import type { IInviteSummary } from '@onekeyhq/shared/src/referralCode/type';
 
 import { InviteWithdrawAddressRow } from '../components/InviteWithdrawAddressRow';
@@ -20,7 +21,13 @@ export function usePayoutAddressRow(initialSummaryInfo?: IInviteSummary) {
     initialSummaryInfo !== undefined,
   );
   const { result: summaryInfo, run } = usePromiseResult(
-    () => backgroundApiProxy.serviceReferralCode.getSummaryInfo(),
+    () =>
+      backgroundApiProxy.serviceReferralCode.getSummaryInfo().catch(() => {
+        // usePromiseResult clears its result on an AbortError even with
+        // keepResultIfError, and getSummaryInfo also writes IndexedDB on
+        // web, so rethrow every failure as a plain error to keep the row.
+        throw new OneKeyLocalError('Failed to load the payout summary');
+      }),
     [],
     {
       initResult: initialSummaryInfo,
