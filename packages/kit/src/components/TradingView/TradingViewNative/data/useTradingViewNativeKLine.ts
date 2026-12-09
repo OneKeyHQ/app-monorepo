@@ -260,6 +260,8 @@ interface IHistoryGapRecoveryProgressOptions {
 }
 
 interface IScopedVisiblePointRange {
+  /** The point at the middle of the plot, when the chart reports it. */
+  centerIndex?: number;
   followsLive: boolean;
   endIndex: number;
   interval: ITradingViewNativeChartInterval;
@@ -1295,6 +1297,7 @@ function createHistoryGapRecoveryProgressHandler({
 }
 
 function getVisibleHistoryGap({
+  centerIndex,
   coverageRanges,
   endIndex,
   gapTolerance,
@@ -1302,6 +1305,7 @@ function getVisibleHistoryGap({
   searchPaddingPointCount = HISTORY_GAP_SEARCH_PADDING_POINT_COUNT,
   startIndex,
 }: {
+  centerIndex?: number;
   coverageRanges: IHistoryCoverageRange[];
   endIndex: number;
   gapTolerance: number;
@@ -1321,11 +1325,16 @@ function getVisibleHistoryGap({
     Math.ceil(endIndex) + normalizedSearchPaddingPointCount,
     points.length,
   );
-  const visibleCenterIndex = Math.floor(
-    (Math.max(Math.floor(startIndex), 0) +
-      Math.max(Math.ceil(endIndex) - 1, 0)) /
-      2,
-  );
+  // The middle of the points in view is off the middle of the plot while part
+  // of the plot is empty, and the gap fills from the side the plot's middle is
+  // on: that side stays where it is.
+  const visibleCenterIndex =
+    centerIndex ??
+    Math.floor(
+      (Math.max(Math.floor(startIndex), 0) +
+        Math.max(Math.ceil(endIndex) - 1, 0)) /
+        2,
+    );
 
   for (
     let pointIndex = searchStartIndex;
@@ -1379,7 +1388,13 @@ function getVisiblePointAnchorTimestamp({
     Math.max(Math.ceil(range.endIndex) - 1, startIndex),
     points.length - 1,
   );
-  return points[Math.floor((startIndex + endIndex) / 2)]?.t;
+  // Showing the anchor again puts it at the middle of the plot, so only the
+  // point that is there keeps the view in place.
+  const anchorIndex =
+    range.centerIndex === undefined
+      ? Math.floor((startIndex + endIndex) / 2)
+      : Math.min(Math.max(Math.floor(range.centerIndex), startIndex), endIndex);
+  return points[anchorIndex]?.t;
 }
 
 function countInsertedGapCandles(
@@ -2314,54 +2329,69 @@ export function useTradingViewNativeKLine({
   }, []);
 
   const handleViewportRequestApplied = useCallback((requestId: number) => {
-    setScopedViewportRequest((currentRequest) => {
-      if (currentRequest?.requestId !== requestId) {
-        return currentRequest;
-      }
-      if (viewportNavigationAnchorRef.current?.requestId === requestId) {
-        viewportNavigationAnchorRef.current = null;
-      }
-      return null;
-    });
+    // Released now, not when the state settles: the chart reports the view the
+    // request left it on in the same commit, and that report is the only one
+    // when nothing moves afterwards. Dropped as one from before the request,
+    // it would leave the gaps in that view unfilled.
+    if (viewportNavigationAnchorRef.current?.requestId === requestId) {
+      viewportNavigationAnchorRef.current = null;
+    }
+    setScopedViewportRequest((currentRequest) =>
+      currentRequest?.requestId === requestId ? null : currentRequest,
+    );
   }, []);
 
-  const getVisibleTimeRange = useCallback(() => {
-    const currentChartData = chartDataRef.current;
-    const visibleRange = visiblePointRangeRef.current;
-    if (
-      !visibleRange ||
-      currentChartData?.seriesKey !== seriesKey ||
-      currentChartData.interval !== activeInterval ||
-      !currentChartData.points.length
-    ) {
-      return undefined;
-    }
+  const getVisibleTimeRange = useCallback(
+    ({
+      requireCandleInView = false,
+    }: {
+      /**
+       * A plot cropped on the left can be panned until its newest candle is
+       * outside it. The range is then empty and clamps to that candle, which
+       * serves a span or an anchor. Set this to get no range instead.
+       */
+      requireCandleInView?: boolean;
+    } = {}) => {
+      const currentChartData = chartDataRef.current;
+      const visibleRange = visiblePointRangeRef.current;
+      if (
+        !visibleRange ||
+        currentChartData?.seriesKey !== seriesKey ||
+        currentChartData.interval !== activeInterval ||
+        !currentChartData.points.length ||
+        (requireCandleInView &&
+          visibleRange.endIndex <= visibleRange.startIndex)
+      ) {
+        return undefined;
+      }
 
-    const firstIndex = Math.min(
-      Math.max(Math.floor(visibleRange.startIndex), 0),
-      currentChartData.points.length - 1,
-    );
-    const lastIndex = Math.min(
-      Math.max(Math.ceil(visibleRange.endIndex) - 1, firstIndex),
-      currentChartData.points.length - 1,
-    );
-    const from = currentChartData.points[firstIndex]?.t;
-    const lastTimestamp = currentChartData.points[lastIndex]?.t;
-    const interval = getTradingViewNativeKLineInterval(activeInterval);
-    if (
-      from === undefined ||
-      lastTimestamp === undefined ||
-      !interval ||
-      lastTimestamp < from
-    ) {
-      return undefined;
-    }
+      const firstIndex = Math.min(
+        Math.max(Math.floor(visibleRange.startIndex), 0),
+        currentChartData.points.length - 1,
+      );
+      const lastIndex = Math.min(
+        Math.max(Math.ceil(visibleRange.endIndex) - 1, firstIndex),
+        currentChartData.points.length - 1,
+      );
+      const from = currentChartData.points[firstIndex]?.t;
+      const lastTimestamp = currentChartData.points[lastIndex]?.t;
+      const interval = getTradingViewNativeKLineInterval(activeInterval);
+      if (
+        from === undefined ||
+        lastTimestamp === undefined ||
+        !interval ||
+        lastTimestamp < from
+      ) {
+        return undefined;
+      }
 
-    return {
-      from,
-      to: lastTimestamp + interval.seconds,
-    };
-  }, [activeInterval, seriesKey]);
+      return {
+        from,
+        to: lastTimestamp + interval.seconds,
+      };
+    },
+    [activeInterval, seriesKey],
+  );
 
   const handleHistoryBoundaryPrefetch = useCallback(() => {
     if (!providerIsReady) {
@@ -3149,11 +3179,13 @@ export function useTradingViewNativeKLine({
   const handleVisiblePointRangeChange = useCallback(
     function checkVisibleRange(
       {
+        centerIndex,
         endIndex,
         followedTimeRange,
         followsLive,
         startIndex,
       }: {
+        centerIndex?: number;
         endIndex?: number;
         followedTimeRange?: ITradingViewNativeFollowedTimeRange;
         followsLive?: boolean;
@@ -3174,6 +3206,7 @@ export function useTradingViewNativeKLine({
 
       if (endIndex !== undefined && Number.isFinite(endIndex)) {
         visiblePointRangeRef.current = {
+          centerIndex,
           followsLive:
             gapOnly && visiblePointRangeRef.current
               ? visiblePointRangeRef.current.followsLive
@@ -3211,6 +3244,7 @@ export function useTradingViewNativeKLine({
         coverageState.seriesKey === seriesKey &&
         coverageState.interval === activeInterval
           ? getVisibleHistoryGap({
+              centerIndex,
               coverageRanges: coverageState.ranges,
               endIndex,
               gapTolerance:
@@ -3222,6 +3256,10 @@ export function useTradingViewNativeKLine({
       if (pagination.isLoading) {
         // Prepending history can shift both visible indices before the page settles.
         const times = visibleGap && getVisibleTimeRange();
+        const centerTimestamp =
+          centerIndex === undefined
+            ? undefined
+            : currentChartData.points[centerIndex]?.t;
         pagination.recheckVisibleGap = times
           ? () => {
               const points = chartDataRef.current?.points;
@@ -3238,6 +3276,16 @@ export function useTradingViewNativeKLine({
               ) {
                 checkVisibleRange(
                   {
+                    centerIndex:
+                      centerTimestamp === undefined
+                        ? undefined
+                        : getTradingViewNativeViewportPointRange({
+                            points,
+                            target: {
+                              kind: 'timestamp',
+                              timestamp: centerTimestamp,
+                            },
+                          })?.firstIndex,
                     startIndex: range.firstIndex,
                     endIndex: range.lastIndex + 1,
                     followedTimeRange,
