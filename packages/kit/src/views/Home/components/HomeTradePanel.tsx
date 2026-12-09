@@ -60,6 +60,7 @@ type IEmbeddedSwapProps = {
   swapInitParams?: ISwapInitParams;
   reviewContextKey?: string;
   draftOwnerKey?: string;
+  draftNetworkId?: string;
 };
 
 // The Swap card's surfaces as SwapInputContainer draws them (keep in step;
@@ -269,13 +270,19 @@ const LazyEmbeddedSwap = LazyLoad<IEmbeddedSwapProps>(
   <TradePanelLoading />,
 );
 
-type ITradeHandoff = { params: ITokenSwapHandoffParams; at: number };
+type ITradeHandoff = {
+  params: ITokenSwapHandoffParams;
+  at: number;
+  homeNetworkId?: string;
+};
 
 function HomeTradePanel({
   handoff,
+  homeNetworkId,
   importAccountKey,
 }: {
   handoff?: ITradeHandoff;
+  homeNetworkId?: string;
   importAccountKey?: string;
 }) {
   const intl = useIntl();
@@ -288,9 +295,10 @@ function HomeTradePanel({
       },
     [handoff, importAccountKey],
   );
-  // A row's hand-off, or another home account, starts the form over. Another
-  // account alone keeps the pair it finds in the store.
-  const formKey = `${importAccountKey}:${handoff?.at ?? 0}`;
+  // A row's hand-off, another home account or another home network starts the
+  // form over. Another account alone keeps the pair it finds in the store;
+  // another network loads that network's default pair.
+  const formKey = `${importAccountKey}:${homeNetworkId}:${handoff?.at ?? 0}`;
   const { width: windowWidth } = useWindowDimensions();
   return (
     <YStack
@@ -330,8 +338,10 @@ function HomeTradePanel({
                   swapInitParams={swapInitParams}
                   reviewContextKey={`home-trade-panel:${formKey}`}
                   // The store outlives the form, so another home account has to
-                  // clear the amounts it left. The pair stays.
+                  // clear the amounts it left. The pair stays, until the home
+                  // network changes.
                   draftOwnerKey={importAccountKey}
+                  draftNetworkId={homeNetworkId}
                 />
               </ErrorBoundarySimple>
             </Stack>
@@ -356,19 +366,24 @@ export function HomeTradeDock({
   const { activeAccount } = useActiveAccount({ num: 0 });
   const importAccountKey =
     buildSwapSelectedTokensColdStartAccountKey(activeAccount);
+  const homeNetworkId = activeAccount.network?.id;
   const [handoff, setHandoff] = useState<ITradeHandoff>();
-  // A hand-off belongs to the account whose row made it: another home account
-  // starts the form over, and switching back does not bring it back.
+  // A hand-off belongs to the account and network whose row made it: another
+  // home account or network starts the form over, and switching back does not
+  // bring it back.
   useEffect(() => {
     setHandoff(undefined);
-  }, [importAccountKey]);
+  }, [homeNetworkId, importAccountKey]);
   // Nor does a column that comes back after the window narrowed below 1280:
   // it starts from the store, not from a row the user may have moved past.
   useEffect(() => {
     if (!showPanel) setHandoff(undefined);
   }, [showPanel]);
   const activeHandoff =
-    handoff?.params.importAccountKey === importAccountKey ? handoff : undefined;
+    handoff?.params.importAccountKey === importAccountKey &&
+    handoff?.homeNetworkId === homeNetworkId
+      ? handoff
+      : undefined;
   const [, setSettings] = useSettingsAtom();
   const handOffSwap = useCallback(
     (params: ITokenSwapHandoffParams) => {
@@ -390,9 +405,9 @@ export function HomeTradeDock({
           ? { ...v, swapToAnotherAccountSwitchOn: false }
           : v,
       );
-      setHandoff({ params, at: Date.now() });
+      setHandoff({ params, at: Date.now(), homeNetworkId });
     },
-    [setSettings],
+    [homeNetworkId, setSettings],
   );
   return (
     <TokenSwapHandoffContext.Provider
@@ -406,6 +421,7 @@ export function HomeTradeDock({
         {showPanel ? (
           <HomeTradePanel
             handoff={activeHandoff}
+            homeNetworkId={homeNetworkId}
             importAccountKey={importAccountKey}
           />
         ) : null}

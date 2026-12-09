@@ -15,7 +15,7 @@ import {
   getSwapDefaultTokenConfigNetworkId,
   isSelectedAccountOwnerMatched,
   isSelectedAccountOwnerMatchedIgnoringDeriveType,
-  isSwapAutomaticDefaultOnAnotherNetwork,
+  isSwapAutomaticDefaultFromAnotherNetwork,
   isSwapColdStartAllNetworkContextNetworkId,
   isSwapSelectedTokensColdStartContextMatched,
   isSwapSelectedTokensColdStartContextMatchedWithSelectedAccount,
@@ -238,7 +238,7 @@ export function shouldClearSwapSelectedTokensBeforeHomeAccountSync({
       selectedAccount: homeSelectedAccount,
     })
   ) {
-    return isSwapAutomaticDefaultOnAnotherNetwork({
+    return isSwapAutomaticDefaultFromAnotherNetwork({
       cachedContext,
       selectedAccount: homeSelectedAccount,
       swapType,

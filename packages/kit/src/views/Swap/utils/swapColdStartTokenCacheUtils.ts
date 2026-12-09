@@ -399,7 +399,7 @@ export function shouldClearSwapSelectedTokensOnHomeAccountUpdate({
 
 // An automatic default pair sits on a network other than Home's, whoever owns
 // it. A pair the user chose is never "automatic".
-export function isSwapAutomaticDefaultOnAnotherNetwork({
+export function isSwapAutomaticDefaultFromAnotherNetwork({
   cachedContext,
   selectedAccount,
   swapType,
@@ -427,7 +427,7 @@ export function shouldSyncSwapAutomaticDefaultNetwork({
   swapType?: ESwapTabSwitchType;
 }) {
   return (
-    isSwapAutomaticDefaultOnAnotherNetwork({
+    isSwapAutomaticDefaultFromAnotherNetwork({
       cachedContext,
       selectedAccount,
       swapType,
@@ -505,7 +505,7 @@ export function shouldHandleSwapColdStartHomeAccountUpdate({
       selectedAccount: eventPayload.selectedAccount,
     })
   ) {
-    return isSwapAutomaticDefaultOnAnotherNetwork({
+    return isSwapAutomaticDefaultFromAnotherNetwork({
       cachedContext,
       selectedAccount: eventPayload.selectedAccount,
       swapType,
@@ -853,6 +853,37 @@ export function getSwapSelectedTokensColdStartContextNetworkId({
   return fromTokenNetworkId ?? accountNetworkId;
 }
 
+function buildSwapAutomaticDefaultTokenContextForAccountKey({
+  accountKey,
+  homeNetworkId,
+  fromToken,
+  toToken,
+  swapType,
+  now = Date.now(),
+}: {
+  accountKey?: string;
+  homeNetworkId?: string;
+  fromToken?: ISwapToken;
+  toToken?: ISwapToken;
+  swapType: ESwapTabSwitchType;
+  now?: number;
+}): ISwapSelectedTokensColdStartContext | undefined {
+  const networkId = getSwapSelectedTokensColdStartContextNetworkId({
+    accountNetworkId: homeNetworkId,
+    fromTokenNetworkId: fromToken?.networkId,
+  });
+  if (!accountKey || !networkId || !homeNetworkId) {
+    return undefined;
+  }
+  return {
+    accountKey,
+    networkId,
+    swapType,
+    updatedAt: now,
+    defaultTokenSeed: buildSwapDefaultTokenSeed({ fromToken, toToken }),
+  };
+}
+
 export function buildSwapAutomaticDefaultTokenContext({
   homeSelectedAccount,
   fromToken,
@@ -866,24 +897,59 @@ export function buildSwapAutomaticDefaultTokenContext({
   swapType: ESwapTabSwitchType;
   now?: number;
 }): ISwapSelectedTokensColdStartContext | undefined {
-  const accountKey =
-    buildSwapSelectedTokensColdStartAccountKeyFromSelectedAccount(
-      homeSelectedAccount,
-    );
-  const networkId = getSwapSelectedTokensColdStartContextNetworkId({
-    accountNetworkId: homeSelectedAccount?.networkId,
-    fromTokenNetworkId: fromToken?.networkId,
+  return buildSwapAutomaticDefaultTokenContextForAccountKey({
+    accountKey:
+      buildSwapSelectedTokensColdStartAccountKeyFromSelectedAccount(
+        homeSelectedAccount,
+      ),
+    homeNetworkId: homeSelectedAccount?.networkId,
+    fromToken,
+    toToken,
+    swapType,
+    now,
   });
-  if (!accountKey || !networkId || !homeSelectedAccount?.networkId) {
+}
+
+// The default pair of a Home network for a form that knows its account only by
+// key. Undefined while the default config is still loading, or when the
+// network has no default pair.
+export function buildSwapDefaultSelectedTokensForAccountKey({
+  accountKey,
+  homeNetworkId,
+  swapType: preferredSwapType,
+  swapNetworks,
+  defaultConfigStatus = 'success',
+  now = Date.now(),
+}: {
+  accountKey?: string;
+  homeNetworkId?: string;
+  swapType?: ESwapTabSwitchType;
+  swapNetworks?: ISwapNetwork[];
+  defaultConfigStatus?: ISwapDefaultConfigStatus;
+  now?: number;
+}) {
+  const selectedTokens = buildSwapDefaultSelectedTokensForNetwork({
+    networkId: homeNetworkId,
+    swapType: preferredSwapType,
+    swapNetworks,
+    defaultConfigStatus,
+  });
+  if (!selectedTokens) {
     return undefined;
   }
-  return {
+  const { fromToken, toToken, swapType } = selectedTokens;
+  const context = buildSwapAutomaticDefaultTokenContextForAccountKey({
     accountKey,
-    networkId,
+    homeNetworkId,
+    fromToken,
+    toToken,
     swapType,
-    updatedAt: now,
-    defaultTokenSeed: buildSwapDefaultTokenSeed({ fromToken, toToken }),
-  };
+    now,
+  });
+  if (!context) {
+    return undefined;
+  }
+  return { fromToken, toToken, context, swapType };
 }
 
 export function buildSwapDefaultSelectedTokensFromHomeAccount({

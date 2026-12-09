@@ -15,6 +15,7 @@ import { swapDefaultSetTokens } from '@onekeyhq/shared/types/swap/SwapProvider.c
 import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
 
 import {
+  swapDefaultConfigStatusAtom,
   swapFromTokenAmountAtom,
   swapInitialSelectedTokensSyncedAtom,
   swapInputAmountDraftsAtom,
@@ -743,5 +744,142 @@ describe('a draft that belongs to one account', () => {
     const view = render(<SwapProviderMirror storeName={storeName} />);
     expect(store.get(swapSelectFromTokenAtom())).toEqual(eth);
     view.unmount();
+  });
+});
+
+describe('a draft that was made on one Home network', () => {
+  const storeName = EJotaiContextStoreNames.swapHomeTradePanel;
+  const ownerA = 'wallet-1|account-1|default';
+  const ownerB = 'wallet-1|account-2|default';
+  const arbitrum = 'evm--42161';
+  const bsc = 'evm--56';
+  const arb = {
+    networkId: arbitrum,
+    contractAddress: '0x912ce59144191c1204e64559fe8253a0e49e6548',
+    symbol: 'ARB',
+    decimals: 18,
+  };
+  const chosenContext = {
+    accountKey: ownerA,
+    networkId: arbitrum,
+    swapType: ESwapTabSwitchType.SWAP,
+    updatedAt: 1,
+  };
+
+  function leaveChosenPairOn(
+    networkId: string | undefined,
+    defaultConfigStatus: 'pending' | 'success' = 'success',
+  ) {
+    const view = render(
+      <SwapProviderMirror
+        storeName={storeName}
+        draftOwnerKey={ownerA}
+        draftNetworkId={networkId}
+      />,
+    );
+    const store = jotaiContextStore.prepareStoreForImmediateUse({ storeName });
+    act(() => {
+      store.set(swapDefaultConfigStatusAtom(), defaultConfigStatus);
+      store.set(swapSelectFromTokenAtom(), arb);
+      store.set(swapSelectToTokenAtom(), undefined);
+      store.set(swapSelectedTokensColdStartContextAtom(), chosenContext);
+      store.set(swapFromTokenAmountAtom(), { value: '1.5', isInput: true });
+      store.set(swapSelectedFromTokenBalanceAtom(), '2');
+      store.set(swapInitialSelectedTokensSyncedAtom(), true);
+    });
+    view.unmount();
+    return store;
+  }
+
+  function mountOn(owner: string, networkId: string | undefined) {
+    return render(
+      <SwapProviderMirror
+        storeName={storeName}
+        draftOwnerKey={owner}
+        draftNetworkId={networkId}
+      />,
+    );
+  }
+
+  it('keeps a chosen pair when the form mounts again on the same network', () => {
+    const store = leaveChosenPairOn(arbitrum);
+    const view = mountOn(ownerA, arbitrum);
+    expect(store.get(swapSelectFromTokenAtom())).toEqual(arb);
+    expect(store.get(swapFromTokenAmountAtom()).value).toBe('1.5');
+    expect(store.get(swapSelectedTokensColdStartContextAtom())).toEqual(
+      chosenContext,
+    );
+    view.unmount();
+  });
+
+  it('replaces a chosen pair with the default pair of another network', () => {
+    const store = leaveChosenPairOn(arbitrum);
+    const view = mountOn(ownerA, bsc);
+    expect(store.get(swapSelectFromTokenAtom())).toEqual(
+      swapDefaultSetTokens[bsc].fromToken,
+    );
+    expect(store.get(swapSelectToTokenAtom())).toEqual(
+      swapDefaultSetTokens[bsc].toToken,
+    );
+    expect(store.get(swapFromTokenAmountAtom()).value).toBe('');
+    expect(store.get(swapSelectedFromTokenBalanceAtom())).toBe('');
+    // The new pair is an automatic default of this account on this network,
+    // and nothing waits on defaults.
+    expect(store.get(swapSelectedTokensColdStartContextAtom())).toEqual(
+      expect.objectContaining({
+        accountKey: ownerA,
+        networkId: bsc,
+        defaultTokenSeed: expect.objectContaining({
+          fromToken: expect.objectContaining({ networkId: bsc }),
+        }),
+      }),
+    );
+    expect(store.get(swapInitialSelectedTokensSyncedAtom())).toBe(true);
+    view.unmount();
+  });
+
+  it('gives the default pair to the new account when both change at once', () => {
+    const store = leaveChosenPairOn(arbitrum);
+    const view = mountOn(ownerB, bsc);
+    expect(store.get(swapSelectFromTokenAtom())).toEqual(
+      swapDefaultSetTokens[bsc].fromToken,
+    );
+    expect(
+      store.get(swapSelectedTokensColdStartContextAtom())?.accountKey,
+    ).toBe(ownerB);
+    view.unmount();
+  });
+
+  it('keeps the pair for another account on the same network', () => {
+    const store = leaveChosenPairOn(arbitrum);
+    const view = mountOn(ownerB, arbitrum);
+    expect(store.get(swapSelectFromTokenAtom())).toEqual(arb);
+    expect(store.get(swapFromTokenAmountAtom()).value).toBe('');
+    expect(store.get(swapSelectedTokensColdStartContextAtom())).toEqual({
+      ...chosenContext,
+      accountKey: ownerB,
+    });
+    view.unmount();
+  });
+
+  it('empties the pair for another network while the default config loads', () => {
+    const store = leaveChosenPairOn(arbitrum, 'pending');
+    const view = mountOn(ownerA, bsc);
+    expect(store.get(swapSelectFromTokenAtom())).toBeUndefined();
+    expect(store.get(swapSelectedTokensColdStartContextAtom())).toBeUndefined();
+    expect(store.get(swapFromTokenAmountAtom()).value).toBe('');
+    expect(store.get(swapInitialSelectedTokensSyncedAtom())).toBe(false);
+    view.unmount();
+  });
+
+  it('does not read an unknown network as another network', () => {
+    const store = leaveChosenPairOn(arbitrum);
+    const unknown = mountOn(ownerA, undefined);
+    expect(store.get(swapSelectFromTokenAtom())).toEqual(arb);
+    unknown.unmount();
+    const known = mountOn(ownerA, arbitrum);
+    expect(store.get(swapSelectFromTokenAtom())).toEqual(arb);
+    expect(store.get(swapFromTokenAmountAtom()).value).toBe('1.5');
+    known.unmount();
   });
 });
