@@ -1,3 +1,4 @@
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IAccountHistoryTx } from '@onekeyhq/shared/types/history';
 import type { IBorrowHistory } from '@onekeyhq/shared/types/staking';
 import { EReplaceTxType } from '@onekeyhq/shared/types/tx';
@@ -87,4 +88,49 @@ export function buildBorrowHistoryListItemKey(item: IBorrowHistoryListItem) {
     item.timestamp,
     item.title,
   ].join(':');
+}
+
+// The history's own words for its actions, in the app's language: the
+// server's filter labels and row titles come in one language only (LOANS-22)
+const BORROW_HISTORY_ACTION_LABELS: Partial<Record<string, ETranslations>> = {
+  all: ETranslations.global_all,
+  supply: ETranslations.defi_supply,
+  withdraw: ETranslations.global_withdraw,
+  borrow: ETranslations.global_borrow,
+  repay: ETranslations.defi_repay,
+};
+
+// The filter's order (D430): what goes in before what comes out
+const BORROW_HISTORY_FILTER_ORDER = [
+  'all',
+  'supply',
+  'withdraw',
+  'borrow',
+  'repay',
+];
+
+export function getBorrowHistoryActionLabelId(
+  action: string | undefined,
+): ETranslations | undefined {
+  return action
+    ? BORROW_HISTORY_ACTION_LABELS[action.toLowerCase()]
+    : undefined;
+}
+
+// The filter's options: the known actions in their order and words, then
+// any other the server lists, under its own label
+export function getBorrowHistoryFilterItems(
+  filter: Record<string, string>,
+  label: (id: ETranslations) => string,
+): { label: string; value: string }[] {
+  const rank = (key: string) => {
+    const index = BORROW_HISTORY_FILTER_ORDER.indexOf(key.toLowerCase());
+    return index === -1 ? BORROW_HISTORY_FILTER_ORDER.length : index;
+  };
+  return Object.keys(filter)
+    .toSorted((a, b) => rank(a) - rank(b))
+    .map((key) => {
+      const id = getBorrowHistoryActionLabelId(key);
+      return { label: id ? label(id) : filter[key], value: key };
+    });
 }

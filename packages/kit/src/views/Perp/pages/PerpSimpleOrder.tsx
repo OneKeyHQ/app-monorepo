@@ -121,7 +121,6 @@ import {
   getSimpleOrderPreview,
   validateSimpleAmountInput,
 } from '../utils/simpleTrading';
-import { getTradingButtonStyleProps } from '../utils/styleUtils';
 
 import type { ISimpleOrderType } from '../components/Simple/SimpleOrderTypeDialog';
 import type { ISimpleOrderError } from '../utils/simpleTrading';
@@ -229,10 +228,12 @@ function SimpleOrderConfirmationSetting() {
 
 function SimpleOrderHeader({
   coin,
+  title,
   width,
   onPress,
 }: {
   coin: string;
+  title: string;
   width: number;
   onPress: () => void;
 }) {
@@ -252,6 +253,7 @@ function SimpleOrderHeader({
     <SimpleMarketHeader
       testID="perps-simple-order-token-selector"
       coin={coin}
+      title={title}
       width={width}
       price={midPriceBN.gt(0) ? simplePrice(midPrice) : '--'}
       changeLabel={changeLabel}
@@ -279,8 +281,6 @@ function SimpleOrderContent() {
     [headerBackgroundColor],
   );
   const side = route.params.side;
-  const sliderActiveColor =
-    side === 'long' ? theme.bgAccent.val : theme.bgCriticalStrong.val;
   const intl = useIntl();
   const { width, height } = useWindowDimensions();
   const compactLayout = height < 740;
@@ -818,6 +818,7 @@ function SimpleOrderContent() {
   const directionLabel = intl.formatMessage({
     id: side === 'long' ? ETranslations.perp_long : ETranslations.perp_short,
   });
+  const orderTitle = `${directionLabel} ${coinLabel}`;
   const headerWidth = Math.max(100, Math.min(264, width - 152));
   const openTokenSelector = useCallback(() => {
     if (submitting || directSubmitLock.current || confirmDialogRef.current)
@@ -831,12 +832,13 @@ function SimpleOrderContent() {
       <PerpsProviderMirror>
         <SimpleOrderHeader
           coin={route.params.coin}
+          title={orderTitle}
           width={headerWidth}
           onPress={openTokenSelector}
         />
       </PerpsProviderMirror>
     ),
-    [headerWidth, route.params.coin, openTokenSelector],
+    [headerWidth, route.params.coin, orderTitle, openTokenSelector],
   );
   const reviewOrder = async () => {
     if (!canSubmit || confirmDialogRef.current || directSubmitLock.current) {
@@ -933,13 +935,11 @@ function SimpleOrderContent() {
       },
     });
   };
-  const { textColor: leverageTextColor, ...leverageButtonStyles } =
-    getTradingButtonStyleProps(side);
   const leverageControl = (
     <Button
       testID="perps-simple-leverage"
-      variant={side === 'long' ? 'accent' : 'destructive'}
-      {...leverageButtonStyles}
+      variant="secondary"
+      bg="$neutral2"
       borderRadius="$full"
       size="small"
       minHeight={28}
@@ -982,7 +982,7 @@ function SimpleOrderContent() {
       }}
       childrenAsText={false}
     >
-      <SizableText size="$bodyMdMedium" color={leverageTextColor}>
+      <SizableText size="$bodyMdMedium" color="$textSubdued">
         {scopeReady && dialogSetting
           ? `${marginModeLabel} ${dialogSetting.value}×`
           : '--'}
@@ -990,7 +990,7 @@ function SimpleOrderContent() {
       <Icon
         name="ChevronTriangleDownSmallSolid"
         size="$3"
-        color={leverageTextColor}
+        color="$iconSubdued"
         ml="$1"
       />
     </Button>
@@ -1012,7 +1012,7 @@ function SimpleOrderContent() {
         <Page.Header
           headerStyle={headerStyle}
           headerContainerBackgroundColor={headerBackgroundColor}
-          title={`${directionLabel} ${coinLabel}`}
+          title={orderTitle}
         />
         <Page.Body alignItems="center" justifyContent="center">
           {marketFocus.failed ? (
@@ -1034,7 +1034,7 @@ function SimpleOrderContent() {
       <Page.Header
         headerStyle={headerStyle}
         headerContainerBackgroundColor={headerBackgroundColor}
-        title={`${directionLabel} ${coinLabel}`}
+        title={orderTitle}
         headerTitle={renderHeaderTitle}
         headerRight={renderHeaderRight}
       />
@@ -1157,7 +1157,7 @@ function SimpleOrderContent() {
             </YStack>
             <YStack gap="$1">
               <DottedSlider
-                activeColor={sliderActiveColor}
+                activeColor={theme.neutral2.val}
                 aria-label={intl.formatMessage({
                   id: ETranslations.content__amount,
                 })}
@@ -1231,7 +1231,7 @@ function SimpleOrderContent() {
                 {tradingDisabledLabel ||
                   depositLabel ||
                   validationMessage ||
-                  (ready ? `${directionLabel} ${coinLabel}` : readinessLabel)}
+                  (ready ? orderTitle : readinessLabel)}
               </PerpActionButton>
             </TradingGuardWrapper>
           </YStack>

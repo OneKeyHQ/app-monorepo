@@ -915,6 +915,8 @@ function TokenDetailsHeaderContent({
             tokenAddress={tokenInfo.address}
             walletType={wallet?.type}
             tokenLogoURI={tokenLogoURI}
+            balanceFiatValue={fiatValue}
+            balanceFiatCurrency={tokenDetails?.currency}
           />
         )}
         <TokenDetailsAddressBlock

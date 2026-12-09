@@ -1,9 +1,29 @@
-import { checkIsOneKeyDomain } from '@onekeyhq/kit-bg/src/endpoints';
 import { analytics } from '@onekeyhq/shared/src/analytics';
 import { buildServiceEndpoint } from '@onekeyhq/shared/src/config/appConfig';
+import { getEndpointsMap } from '@onekeyhq/shared/src/config/endpointsMap';
+import errorUtils from '@onekeyhq/shared/src/errors/utils/errorUtils';
 import requestHelper from '@onekeyhq/shared/src/request/requestHelper';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 import type { IWebEmbedOnekeyAppSettings } from '@onekeyhq/web-embed/utils/webEmbedAppSettings';
+
+async function checkIsOneKeyDomain(url: string) {
+  try {
+    const endpoints = await getEndpointsMap();
+    const host = new URL(url).host;
+    return Object.values(endpoints).some((endpoint) => {
+      if (!endpoint) return false;
+      try {
+        return new URL(endpoint).host === host;
+      } catch (error) {
+        errorUtils.autoPrintErrorIgnore(error);
+        return false;
+      }
+    });
+  } catch (error) {
+    errorUtils.autoPrintErrorIgnore(error);
+    return false;
+  }
+}
 
 const getValueFromWebEmbedOneKeyAppSettings = <
   T extends keyof IWebEmbedOnekeyAppSettings,
