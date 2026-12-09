@@ -104,8 +104,9 @@ export type IModalReceiveParamList = {
     // menu, so fixed-destination entries keep the address type they asked
     // for.
     allowAddressTypeMenu?: boolean;
-    // Analytics only: which entry pushed this page, and whether the home was
-    // in All Networks mode when it did.
+    // Which entry pushed this page (analytics, and separate parent-modal
+    // backdrop when opened over an Earn or Borrow modal), plus whether Home
+    // was in All Networks mode when it did.
     source?: IWalletActionSource;
     isAllNetworksMode?: boolean;
     // Multi-chain members of the token, carried along by the selecting page.

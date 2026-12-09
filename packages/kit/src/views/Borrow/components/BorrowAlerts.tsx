@@ -19,7 +19,10 @@ import type {
   IBorrowAlertButton,
 } from '@onekeyhq/shared/types/staking';
 import { swapDefaultSetTokens } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
-import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
+import {
+  ESwapSource,
+  ESwapTabSwitchType,
+} from '@onekeyhq/shared/types/swap/types';
 
 type IAlertActionButton = {
   label: string;
@@ -108,6 +111,7 @@ export const BorrowAlerts = memo(
           importFromToken: swapFromToken,
           importToToken: swapToToken,
           swapTabSwitchType: ESwapTabSwitchType.SWAP,
+          swapSource: ESwapSource.EARN,
         },
       });
     }, [navigation, swapFromToken, swapToToken]);

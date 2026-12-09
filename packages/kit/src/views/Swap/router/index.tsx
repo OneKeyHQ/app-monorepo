@@ -4,6 +4,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalSwapRoutes } from '@onekeyhq/shared/src/routes/swap';
 import type { IModalSwapParamList } from '@onekeyhq/shared/src/routes/swap';
+import { ESwapSource } from '@onekeyhq/shared/types/swap/types';
 
 import { LazyLoadPage } from '../../../components/LazyLoadPage';
 import { createMarketDetailV2Route } from '../../Market/MarketDetailV2/MarketDetailV2Route';
@@ -79,6 +80,17 @@ export const ModalSwapStack: IModalFlowNavigatorConfig<
   {
     name: EModalSwapRoutes.SwapMainLand,
     component: SwapMainLandModal,
+    options: ({ route }) => {
+      if (route.params?.swapSource !== ESwapSource.EARN) {
+        return {};
+      }
+      const useDesktopHeight =
+        platformEnv.isDesktop || platformEnv.isWeb || platformEnv.isExtension;
+      return {
+        stackBackdrop: 'separate',
+        modalContentMaxHeight: useDesktopHeight ? 700 : undefined,
+      };
+    },
     translationId: ETranslations.global_trade,
   },
   {

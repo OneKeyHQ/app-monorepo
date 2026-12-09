@@ -75,6 +75,10 @@ export const ModalReceiveStack: IModalFlowNavigatorConfig<
   {
     name: EModalReceiveRoutes.ReceiveToken,
     component: ReceiveToken,
+    options: ({ route }) =>
+      route.params?.source === 'earn' || route.params?.source === 'borrow'
+        ? { stackBackdrop: 'separate' }
+        : {},
   },
   {
     name: EModalReceiveRoutes.CreateInvoice,
