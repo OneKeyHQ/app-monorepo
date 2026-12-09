@@ -90,11 +90,11 @@ describe('buildAppStoreCampaignLink', () => {
   it('cleans the channel to lowercase [a-z0-9_] within 30 characters', () => {
     expect(
       buildAppStoreCampaignLink(
-        { utm_source: `X-Feed ${'a'.repeat(40)}`, utm_campaign: 'dec' },
+        { utm_source: `Brand-! ${'a'.repeat(40)}`, utm_campaign: 'dec' },
         { scheme: 'itms-apps' },
       ),
     ).toBe(
-      `itms-apps://apps.apple.com/app/apple-store/id1609559473?pt=124062335&ct=xfeed${'a'.repeat(25)}&mt=8`,
+      `itms-apps://apps.apple.com/app/apple-store/id1609559473?pt=124062335&ct=brand${'a'.repeat(25)}&mt=8`,
     );
   });
 
