@@ -6,9 +6,11 @@ import { CollapsiblePagerView, NativeScroller } from 'react-native-pager-view';
 
 import { XStack, YStack } from '@onekeyhq/components';
 import { TabBar } from '@onekeyhq/components/src/composite/TabBar';
+import type { IAppPagerChange } from '@onekeyhq/kit/src/components/AppPager/types';
 import { useAppPagerController } from '@onekeyhq/kit/src/components/AppPager/useAppPagerController';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import type { IBorrowReserveSide } from '@onekeyhq/shared/src/routes';
 import type { IBorrowReserveDetail } from '@onekeyhq/shared/types/staking';
 
 import {
@@ -25,6 +27,7 @@ import { DailyCapsSection } from './DailyCapsSection';
 import { InterestRateModelSection } from './InterestRateModelSection';
 import { RiskSection } from './RiskSection';
 
+import type { IReserveInfoTab } from './reserveFormSides';
 import type { ITimePeriod } from '../hooks/useBorrowChartData';
 import type { LayoutChangeEvent } from 'react-native';
 
@@ -35,7 +38,14 @@ interface IReserveDetailsTabsProps {
   reserveAddress: string;
   details?: IBorrowReserveDetail;
   header: React.ReactNode;
+  // The info tab it opens on: the side of the token the page was opened for
+  // (P290, P291)
+  initialTab?: IBorrowReserveSide;
+  // The page's foot follows the open tab (P293)
+  onTabChange?: (tab: IReserveInfoTab) => void;
 }
+
+const TAB_KEYS: readonly IReserveInfoTab[] = ['supply', 'borrow', 'more'];
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
@@ -49,6 +59,8 @@ const ReserveDetailsTabsComponent = ({
   reserveAddress,
   details,
   header,
+  initialTab = 'supply',
+  onTabChange,
 }: IReserveDetailsTabsProps) => {
   const intl = useIntl();
   const pagerRef = useRef<CollapsiblePagerView>(null);
@@ -91,18 +103,26 @@ const ReserveDetailsTabsComponent = ({
 
   const pages = useMemo(
     () =>
-      (['supply', 'borrow', 'more'] as const).map((key) => ({
+      TAB_KEYS.map((key) => ({
         key,
         name: tabNames[key],
       })),
     [tabNames],
   );
   const tabBarNames = useMemo(() => pages.map((page) => page.name), [pages]);
+  const handleSelectionChange = useCallback(
+    ({ index }: IAppPagerChange) => {
+      const tab = TAB_KEYS[index];
+      if (tab) onTabChange?.(tab);
+    },
+    [onTabChange],
+  );
   const controller = useAppPagerController({
     pages,
-    initialTabName: tabNames.supply,
+    initialTabName: tabNames[initialTab],
     pagerRef,
     animationEnabled: platformEnv.isNative,
+    onSelectionChange: handleSelectionChange,
   });
   const handleHeaderLayout = useCallback((event: LayoutChangeEvent) => {
     setHeaderHeight(Math.ceil(event.nativeEvent.layout.height));

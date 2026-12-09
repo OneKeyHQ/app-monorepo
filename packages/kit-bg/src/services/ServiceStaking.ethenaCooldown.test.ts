@@ -32,18 +32,41 @@ function setup() {
   return { service, rpc, get };
 }
 
-describe('desktop Pendle USDe cooldown detail', () => {
-  const previousDesktop = platformEnv.isDesktop;
+describe('Pendle USDe cooldown detail', () => {
+  const previousPlatform = {
+    isDesktop: platformEnv.isDesktop,
+    isNative: platformEnv.isNative,
+  };
   const previousBackground = globalThis.$onekeyIsInBackground;
   beforeEach(() => {
-    platformEnv.isDesktop = true;
     globalThis.$onekeyIsInBackground = true;
   });
   afterEach(() => {
-    platformEnv.isDesktop = previousDesktop;
+    Object.assign(platformEnv, previousPlatform);
     globalThis.$onekeyIsInBackground = previousBackground;
     jest.restoreAllMocks();
   });
+
+  it.each([
+    ['Electron', { isDesktop: true, isNative: false }],
+    ['web and extension', { isDesktop: false, isNative: false }],
+    ['native', { isDesktop: false, isNative: true }],
+  ] as const)(
+    'resolves an emptied cooldown and keeps a funded one unresolved on %s',
+    async (_platform, flags) => {
+      Object.assign(platformEnv, flags);
+      const { service, rpc } = setup();
+      rpc.mockResolvedValueOnce([Promise.resolve(tuple(1800, 0))]);
+      await expect(
+        service.fetchAirdropInvestmentDetail(params),
+      ).resolves.toBeNull();
+      rpc.mockResolvedValueOnce([Promise.resolve(tuple(1800, 1))]);
+      await expect(service.fetchAirdropInvestmentDetail(params)).rejects.toBe(
+        serverError,
+      );
+      expect(rpc).toHaveBeenCalledTimes(2);
+    },
+  );
 
   it('resolves only an explicit zero underlying amount for the requested Ethereum account', async () => {
     const { service, rpc } = setup();
@@ -122,10 +145,6 @@ describe('desktop Pendle USDe cooldown detail', () => {
     await expect(
       service.fetchAirdropInvestmentDetail(params),
     ).rejects.toThrow();
-    platformEnv.isDesktop = false;
-    await expect(service.fetchAirdropInvestmentDetail(params)).rejects.toBe(
-      serverError,
-    );
     expect(rpc).not.toHaveBeenCalled();
   });
 });

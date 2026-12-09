@@ -2,22 +2,34 @@ import { useCallback, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
 
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
-
 import { useEarnSelectorRevision } from '../../../Earn/hooks/useEarnSelectorRevision';
 
 import type { IEarnDesktopHoldOffer } from '../../../Earn/components/desktopHome/earnDesktopHome.utils';
 
-type IWithdrawReceipt = {
+export type IWithdrawnInfo = {
   amount: string;
+  // What reaches the wallet, where the way taken charges a fee (an instant
+  // withdrawal's): the form's You receive
+  receivedAmount?: string;
   symbol?: string;
   tokenImageUri?: string;
+  // The protocol's logo, for a receipt no offer names
+  providerLogoURI?: string;
   isQueued?: boolean;
+  // ms; when a queued withdrawal can be claimed, where the server said (B7)
+  claimableAt?: number;
+  isShareAmount?: boolean;
+};
+
+type IWithdrawReceipt = Omit<IWithdrawnInfo, 'isShareAmount'> & {
   offer?: IEarnDesktopHoldOffer;
   fromOffer?: IEarnDesktopHoldOffer;
   isOwnerCurrent: () => boolean;
 };
 
+// Every withdrawal with an amount ends on the done view, on every platform
+// and queued ones too (12-06 Q2 rule 2, P268, P269): its amount is what
+// reaches the wallet, which the better rate's Deposit then starts from
 export function useWithdrawContinuation({
   better,
   depositSymbol,
@@ -42,28 +54,24 @@ export function useWithdrawContinuation({
   const { isOwnerCurrent } = useEarnSelectorRevision();
   const [withdrawn, setWithdrawn] = useState<IWithdrawReceipt>();
   const handleWithdrawn = useCallback(
-    (info: {
-      amount: string;
-      symbol?: string;
-      tokenImageUri?: string;
-      isQueued?: boolean;
-      isShareAmount?: boolean;
-    }) => {
-      if (platformEnv.isDesktop && !isOwnerCurrent()) return;
-      if (
-        (!platformEnv.isDesktop && !better) ||
-        !new BigNumber(info.amount).gt(0)
-      ) {
+    ({ isShareAmount, ...info }: IWithdrawnInfo) => {
+      if (!isOwnerCurrent()) return;
+      if (!new BigNumber(info.amount).gt(0)) {
         onUnavailable();
         return;
       }
+      const { receivedAmount } = info;
       leaveFormThen(() => {
-        if (platformEnv.isDesktop && !isOwnerCurrent()) return;
+        if (!isOwnerCurrent()) return;
         setWithdrawn({
           ...info,
+          amount:
+            receivedAmount && new BigNumber(receivedAmount).gt(0)
+              ? receivedAmount
+              : info.amount,
           offer:
             info.isQueued ||
-            info.isShareAmount ||
+            isShareAmount ||
             (info.symbol && depositSymbol && info.symbol !== depositSymbol)
               ? undefined
               : better,
@@ -76,14 +84,9 @@ export function useWithdrawContinuation({
   );
   const handleDepositBetter = useCallback(() => {
     const offer = withdrawn?.offer;
-    if (
-      !withdrawn ||
-      !offer ||
-      (platformEnv.isDesktop && !withdrawn.isOwnerCurrent())
-    )
-      return;
+    if (!withdrawn || !offer || !withdrawn.isOwnerCurrent()) return;
     growIntoRouter(() => {
-      if (platformEnv.isDesktop && !withdrawn.isOwnerCurrent()) {
+      if (!withdrawn.isOwnerCurrent()) {
         onAbortGrow();
         return;
       }
@@ -95,8 +98,6 @@ export function useWithdrawContinuation({
     withdrawn,
     handleWithdrawn,
     handleDepositBetter,
-    depositDisabled: Boolean(
-      platformEnv.isDesktop && withdrawn && !withdrawn.isOwnerCurrent(),
-    ),
+    depositDisabled: Boolean(withdrawn && !withdrawn.isOwnerCurrent()),
   };
 }

@@ -116,7 +116,7 @@ const fromToken: ISwapToken = {
 };
 const toToken: ISwapToken = {
   ...fromToken,
-  contractAddress: '0xdeposit',
+  contractAddress: `0x${'d'.repeat(40)}`,
   symbol: 'DEPOSIT',
 };
 const fact = {
@@ -166,12 +166,21 @@ function startConfirmation({
   approval = false,
   swapRecovery,
   isSendCurrent,
+  signal = new AbortController().signal,
+  onConfirmationEnd,
+  payerAccountId,
 }: {
   approval?: boolean;
   swapRecovery?: IEarnSwapRecovery;
   isSendCurrent?: () => boolean;
+  signal?: AbortSignal;
+  onConfirmationEnd?: () => void;
+  payerAccountId?: string;
 } = {}) {
-  const prepared = prepareSwapFixture(approval);
+  const fixture = prepareSwapFixture(approval);
+  const prepared = payerAccountId
+    ? { ...fixture, payer: { ...fixture.payer, accountId: payerAccountId } }
+    : fixture;
   const reservation = {
     markUnknown: jest.fn(async (): Promise<void> => undefined),
     markSubmitted: jest.fn(async (txId: string) => {
@@ -193,9 +202,10 @@ function startConfirmation({
     fundingKey: 'funding',
     isCurrent,
     isSendCurrent,
-    signal: new AbortController().signal,
+    signal,
     navigateToConfirm: navigate,
     onAccepted,
+    onConfirmationEnd,
     swapRecovery,
   });
   const confirm = navigate.mock.calls[0]?.[0];
@@ -233,6 +243,93 @@ it('persists an accepted broadcast after its send fence becomes stale', async ()
   await expect(result).resolves.toEqual(sent);
   expect(reservation.markSubmitted).toHaveBeenCalledWith('swap-tx');
   expect(reservation.release).not.toHaveBeenCalled();
+});
+
+// PR-30: the nonce a recheck rules a replaced swap out by, never the one an
+// external wallet was only offered
+it.each([
+  ['keeps', 'payer', 7],
+  ["never keeps an external wallet's", 'external--evm--0xpayer', undefined],
+])('%s nonce for the swap it sent', async (_case, payerAccountId, nonce) => {
+  const { confirm, reservation, result } = startConfirmation({
+    payerAccountId,
+  });
+  await confirm.onBeforeSend?.();
+  const sent = {
+    signedTx: { txid: 'swap-tx', rawTx: '', encodedTx: null },
+    decodedTx: { nonce: 7 },
+  } as ISendTxOnSuccessData;
+  confirm.onSuccess?.([sent]);
+  await expect(result).resolves.toEqual(sent);
+  expect(reservation.markSubmitted.mock.calls).toEqual([
+    nonce === undefined ? ['swap-tx'] : ['swap-tx', { nonce }],
+  ]);
+});
+
+// EARN-13: the page's hold on its claim lasts while the wallet may still
+// sign, also after the page that asked closed
+describe('the end of a swap confirmation', () => {
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const sent = {
+    signedTx: { txid: 'swap-tx', rawTx: '', encodedTx: null },
+    decodedTx: {},
+  } as ISendTxOnSuccessData;
+
+  it('waits for a send under way to report after the page closed', async () => {
+    const page = new AbortController();
+    const onConfirmationEnd = jest.fn();
+    const { confirm, result, reservation } = startConfirmation({
+      signal: page.signal,
+      onConfirmationEnd,
+    });
+    await confirm.onBeforeSend?.();
+    page.abort();
+    await expect(result).resolves.toBeUndefined();
+    await settle();
+    expect(onConfirmationEnd).not.toHaveBeenCalled();
+    expect(reservation.release).not.toHaveBeenCalled();
+    confirm.onSuccess?.([sent]);
+    await settle();
+    expect(reservation.markSubmitted).toHaveBeenCalledWith('swap-tx');
+    expect(onConfirmationEnd).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for a send under way when the confirm page closes', async () => {
+    const onConfirmationEnd = jest.fn();
+    const { confirm, result } = startConfirmation({ onConfirmationEnd });
+    await confirm.onBeforeSend?.();
+    confirm.onCancel?.();
+    await expect(result).resolves.toBeUndefined();
+    await settle();
+    expect(onConfirmationEnd).not.toHaveBeenCalled();
+    confirm.onConfirmationFail?.(new Error('lost'));
+    await settle();
+    expect(onConfirmationEnd).toHaveBeenCalledTimes(1);
+  });
+
+  it('ends at once when the page closes before anything was sent', async () => {
+    const page = new AbortController();
+    const onConfirmationEnd = jest.fn();
+    const { result, reservation } = startConfirmation({
+      signal: page.signal,
+      onConfirmationEnd,
+    });
+    page.abort();
+    await expect(result).resolves.toBeUndefined();
+    await settle();
+    expect(reservation.release).toHaveBeenCalledTimes(1);
+    expect(onConfirmationEnd).toHaveBeenCalledTimes(1);
+  });
+
+  it('ends once the wallet reports the swap', async () => {
+    const onConfirmationEnd = jest.fn();
+    const { confirm, result } = startConfirmation({ onConfirmationEnd });
+    await confirm.onBeforeSend?.();
+    confirm.onSuccess?.([sent]);
+    await expect(result).resolves.toEqual(sent);
+    await settle();
+    expect(onConfirmationEnd).toHaveBeenCalledTimes(1);
+  });
 });
 
 it('safely releases when the first pre-action guard rejects before preparation', async () => {
@@ -468,6 +565,282 @@ it('keeps a completed bridge unquantified when only the provider states an amoun
   ).resolves.toEqual({});
   expect(mockRpc).not.toHaveBeenCalled();
 });
+
+const TRANSFER_TOPIC =
+  '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+const SOURCE_BLOCK_HASH = `0x${'2'.repeat(64)}`;
+
+// What the node answers about the funding transaction: no receipt yet unless
+// a status is given
+function mockSourceChain(
+  read: () => {
+    txId: string;
+    from: string;
+    status?: '0x0' | '0x1';
+    logs?: unknown[];
+  },
+) {
+  mockRpc.mockImplementation(async ({ request }) => {
+    const { txId, from, status, logs = [] } = read();
+    const responses = new Map<string, unknown>([
+      ['eth_chainId', '0x1'],
+      ['eth_getBlockByNumber', { number: '0x5', hash: SOURCE_BLOCK_HASH }],
+      ['eth_call', `0x${toToken.decimals.toString(16).padStart(64, '0')}`],
+      [
+        'eth_getTransactionReceipt',
+        status
+          ? {
+              transactionHash: txId,
+              blockHash: SOURCE_BLOCK_HASH,
+              blockNumber: '0x5',
+              status,
+              from,
+              logs,
+            }
+          : null,
+      ],
+    ]);
+    return [{ id: 0, jsonrpc: '2.0', result: responses.get(request.method) }];
+  });
+}
+
+it('reports a failed swap only once its own receipt shows the revert', async () => {
+  jest.useFakeTimers();
+  try {
+    const sender = { ...payer, address: `0x${'a'.repeat(40)}` };
+    const txId = `0x${'1'.repeat(64)}`;
+    const chain: { status?: '0x0' } = {};
+    mockFetchState.mockResolvedValue({ state: ESwapTxHistoryStatus.FAILED });
+    mockSourceChain(() => ({ txId, from: sender.address, ...chain }));
+    const outcome = waitForEarnSwap({
+      txId,
+      prepared: prepareSwapFixture(),
+      toToken,
+      account: sender,
+    }).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    await jest.advanceTimersByTimeAsync(0);
+    expect(mockFetchState).toHaveBeenCalledTimes(1);
+    expect(mockRpc).toHaveBeenCalledWith(
+      expect.objectContaining({
+        request: expect.objectContaining({
+          method: 'eth_getTransactionReceipt',
+          params: [txId],
+        }),
+      }),
+    );
+    chain.status = '0x0';
+    await jest.advanceTimersToNextTimerAsync();
+    await expect(outcome).resolves.toMatchObject({ reason: 'failed' });
+    expect(mockFetchState).toHaveBeenCalledTimes(2);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it.each([
+  { scenario: 'a receipt showing it ran with no provable credit' },
+  { scenario: 'a bridge whose source ran' },
+])(
+  'hands a remotely failed swap to the user given $scenario',
+  async ({ scenario }) => {
+    const sender = { ...payer, address: `0x${'a'.repeat(40)}` };
+    const txId = `0x${'1'.repeat(64)}`;
+    const isBridge = scenario.includes('bridge');
+    const destination = { ...sender, networkId: 'evm--8453' };
+    mockFetchState.mockResolvedValue(
+      isBridge
+        ? {
+            state: ESwapTxHistoryStatus.PENDING,
+            crossChainStatus: ESwapCrossChainStatus.REFUNDED,
+          }
+        : { state: ESwapTxHistoryStatus.FAILED },
+    );
+    mockSourceChain(() => ({ txId, from: sender.address, status: '0x1' }));
+    // A final receipt ends the wait at once, with no failure that would let
+    // the funding go: the user finishes it
+    await expect(
+      waitForEarnSwap({
+        txId,
+        prepared: prepareSwapFixture(),
+        toToken: isBridge
+          ? { ...toToken, networkId: destination.networkId }
+          : toToken,
+        account: sender,
+        toAccount: isBridge ? destination : undefined,
+      }),
+    ).resolves.toEqual({ reportedFailed: true });
+    expect(mockFetchState).toHaveBeenCalledTimes(1);
+    expect(mockRpc).toHaveBeenCalledWith(
+      expect.objectContaining({
+        networkId: sender.networkId,
+        request: expect.objectContaining({
+          method: 'eth_getTransactionReceipt',
+          params: [txId],
+        }),
+      }),
+    );
+  },
+);
+
+it('keeps waiting on a remotely failed swap whose receipt is from another sender', async () => {
+  const sender = { ...payer, address: `0x${'a'.repeat(40)}` };
+  const txId = `0x${'1'.repeat(64)}`;
+  mockFetchState.mockResolvedValue({ state: ESwapTxHistoryStatus.FAILED });
+  mockSourceChain(() => ({
+    txId,
+    from: `0x${'c'.repeat(40)}`,
+    status: '0x0',
+  }));
+  jest.useFakeTimers();
+  try {
+    const outcome = waitForEarnSwap({
+      txId,
+      prepared: prepareSwapFixture(),
+      toToken,
+      account: sender,
+    }).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    // Without its own receipt it neither fails nor ends before the deadline
+    await jest.advanceTimersByTimeAsync(11 * 60 * 1000);
+    await expect(outcome).resolves.toMatchObject({ reason: 'unknown' });
+    expect(mockFetchState.mock.calls.length).toBeGreaterThan(1);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('hands the user a remotely failed swap whose receipt it cannot read', async () => {
+  const solana = { ...payer, networkId: 'sol--101', address: 'fixture-sol' };
+  mockFetchState.mockResolvedValue({ state: ESwapTxHistoryStatus.FAILED });
+  await expect(
+    waitForEarnSwap({
+      txId: 'fixture-sol-signature',
+      prepared: prepareSwapFixture(),
+      toToken: { ...toToken, networkId: solana.networkId },
+      account: solana,
+    }),
+  ).resolves.toEqual({ reportedFailed: true });
+  expect(mockRpc).not.toHaveBeenCalled();
+});
+
+it('funds a swap the service reports failed when its receipt proves the credit', async () => {
+  const sender = { ...payer, address: `0x${'a'.repeat(40)}` };
+  const txId = `0x${'1'.repeat(64)}`;
+  mockFetchState.mockResolvedValue({ state: ESwapTxHistoryStatus.FAILED });
+  mockSourceChain(() => ({
+    txId,
+    from: sender.address,
+    status: '0x1',
+    logs: [
+      {
+        address: toToken.contractAddress,
+        transactionHash: txId,
+        blockHash: SOURCE_BLOCK_HASH,
+        topics: [
+          TRANSFER_TOPIC,
+          `0x${'0'.repeat(24)}${'c'.repeat(40)}`,
+          `0x${sender.address.slice(2).padStart(64, '0')}`,
+        ],
+        data: `0x${(3_250_000).toString(16).padStart(64, '0')}`,
+      },
+    ],
+  }));
+  await expect(
+    waitForEarnSwap({
+      txId,
+      prepared: prepareSwapFixture(),
+      toToken,
+      account: sender,
+    }),
+  ).resolves.toEqual({ receivedAmount: '3.25' });
+});
+
+// The deposit continues by itself with what the receipt proves, never more
+// than the confirm page quoted; with no quote the user finishes it (#328,
+// #336)
+it.each<[string, ESwapTxHistoryStatus, string, number, object]>([
+  [
+    'a settled credit above its quote',
+    ESwapTxHistoryStatus.SUCCESS,
+    '4',
+    5_000_000,
+    { receivedAmount: '4' },
+  ],
+  [
+    'a credit above its quote on a swap reported failed',
+    ESwapTxHistoryStatus.FAILED,
+    '4',
+    5_000_000,
+    { receivedAmount: '4' },
+  ],
+  [
+    'a settled credit without a quote',
+    ESwapTxHistoryStatus.SUCCESS,
+    '',
+    3_250_000,
+    {},
+  ],
+  [
+    'a credit without a quote on a swap reported failed',
+    ESwapTxHistoryStatus.FAILED,
+    '',
+    3_250_000,
+    { reportedFailed: true },
+  ],
+])('holds %s to the quote', async (_case, state, quoted, credit, expected) => {
+  const sender = { ...payer, address: `0x${'a'.repeat(40)}` };
+  const txId = `0x${'1'.repeat(64)}`;
+  mockFetchState.mockResolvedValue({ state, dealReceiveAmount: '30' });
+  mockSourceChain(() => ({
+    txId,
+    from: sender.address,
+    status: '0x1',
+    logs: [
+      {
+        address: toToken.contractAddress,
+        transactionHash: txId,
+        blockHash: SOURCE_BLOCK_HASH,
+        topics: [
+          TRANSFER_TOPIC,
+          `0x${'0'.repeat(24)}${'c'.repeat(40)}`,
+          `0x${sender.address.slice(2).padStart(64, '0')}`,
+        ],
+        data: `0x${credit.toString(16).padStart(64, '0')}`,
+      },
+    ],
+  }));
+  const prepared = prepareSwapFixture();
+  prepared.execution.swapInfo.receiver.amount = quoted;
+  await expect(
+    waitForEarnSwap({ txId, prepared, toToken, account: sender }),
+  ).resolves.toEqual(expected);
+  expect(mockFetchHistoryDetails).not.toHaveBeenCalled();
+});
+
+it.each<[string, ISwapToken]>([
+  ['native coin', { ...toToken, contractAddress: '', isNative: true }],
+  ['non-EVM token', { ...toToken, networkId: 'sol--101' }],
+  ['scaled token', { ...toToken, balanceMultiplier: '2' }],
+  ['token without a valid address', { ...toToken, contractAddress: '0xone' }],
+])(
+  'does not quote a combined swap into a %s its receipt cannot prove',
+  async (_output, output) => {
+    await expect(
+      fetchEarnSwapQuote({
+        fromToken: { ...fromToken, networkId: output.networkId },
+        toToken: output,
+        amount: '1',
+        account: { ...payer, networkId: output.networkId },
+      }),
+    ).rejects.toMatchObject({ reason: 'unsupported' });
+    expect(mockFetchQuote).not.toHaveBeenCalled();
+  },
+);
 
 it('accepts the same EVM funding hash with different casing', async () => {
   const { confirm, reservation, onAccepted, result } = startConfirmation();
@@ -904,9 +1277,33 @@ it('rechecks quote expiry after the funding claim', async () => {
   reservation.markUnknown.mockImplementation(async () => {
     prepared.validUntil = Date.now() - 1;
   });
-  await expect(confirm.onBeforeSend?.()).rejects.toThrow('noRoute');
+  // A route that lapsed while the wallet held it reads as expired, so the
+  // form asks for a fresh quote rather than calling it "no route" (EARN-25)
+  const guard = confirm.onBeforeSend?.();
+  await expect(guard).rejects.toThrow('expired');
+  await expect(guard).rejects.toMatchObject({ reason: 'expired' });
   confirm.onSafePreSendFail?.(new Error('quote expired'));
   await expect(result).rejects.toThrow('quote expired');
+  expect(reservation.release).toHaveBeenCalledTimes(1);
+});
+
+it('takes a wallet rejection before the send as a cancel', async () => {
+  const { confirm, result, reservation } = startConfirmation();
+  await confirm.onBeforeSend?.();
+  confirm.onSafePreSendFail?.(
+    Object.assign(new OneKeyLocalError('User rejected.'), { code: 4001 }),
+  );
+  await expect(result).rejects.toMatchObject({ reason: 'cancelled' });
+  expect(reservation.release).toHaveBeenCalledTimes(1);
+  expect(reservation.markSubmitted).not.toHaveBeenCalled();
+});
+
+it('keeps any other failure before the send as it is', async () => {
+  const { confirm, result, reservation } = startConfirmation();
+  await confirm.onBeforeSend?.();
+  confirm.onSafePreSendFail?.(new OneKeyLocalError('Gas estimate failed'));
+  await expect(result).rejects.toThrow('Gas estimate failed');
+  await expect(result).rejects.not.toMatchObject({ reason: 'cancelled' });
   expect(reservation.release).toHaveBeenCalledTimes(1);
 });
 
