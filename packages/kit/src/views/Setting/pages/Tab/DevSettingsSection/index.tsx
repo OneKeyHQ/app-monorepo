@@ -187,6 +187,12 @@ const LazyCipherKeyValueDevSettings = LazyLoad(async () => {
   return { default: CipherKeyValueDevSettings };
 });
 
+const LazyHardwareEip712DevSettings = LazyLoad(async () => {
+  const { HardwareEip712DevSettings } =
+    await import('./HardwareEip712DevSettings');
+  return { default: HardwareEip712DevSettings };
+});
+
 const LazyNativeStorageRecoveryTestPanel = LazyLoad(async () => {
   const { NativeStorageRecoveryTestPanel } =
     await import('./NativeStorageRecoveryTestPanel');
@@ -2142,6 +2148,21 @@ const BaseDevSettingsSection = () => {
                             showConfirmButton: false,
                             dismissOnOverlayPress: false,
                             renderContent: <LazyCipherKeyValueDevSettings />,
+                          });
+                        }}
+                      />
+                      <SectionPressItem
+                        icon="OnekeyDeviceCustom"
+                        title="EIP-712 hardware signing test"
+                        subtitle="Verify oversized EIP-712 signing & ecrecover on Pro (OK-66706)"
+                        testID="dev-settings-hardware-eip712-test"
+                        searchKeywords="EIP-712 EIP712 typed data Pro OK-66706 1536 blind sign 盲签 硬件 签名"
+                        onPress={() => {
+                          Dialog.show({
+                            title: 'EIP-712 hardware signing test',
+                            showConfirmButton: false,
+                            dismissOnOverlayPress: false,
+                            renderContent: <LazyHardwareEip712DevSettings />,
                           });
                         }}
                       />
