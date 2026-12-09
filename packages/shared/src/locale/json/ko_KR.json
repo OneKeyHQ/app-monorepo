@@ -5750,6 +5750,8 @@
   "referral_accept_invite_from__title": "{name}님이 초대했습니다",
   "referral_accept_invite_invalid__desc": "추천 코드 {code}를 사용할 수 없습니다. 평소처럼 OneKey를 계속 사용할 수 있습니다.",
   "referral_accept_invite_invalid__title": "초대를 사용할 수 없음",
+  "referral_accept_invite_no_eligible_wallet__desc": "조건을 충족하는 지갑이 없습니다. 각 지갑은 생성 후 14일 이내에 코드 1개를 연동할 수 있습니다.",
+  "referral_accept_invite_wallets_load_failed__msg": "지갑을 불러올 수 없습니다",
   "referral_all_levels__title": "모든 레벨",
   "referral_bind_question__desc": "친구에게 초대받으셨나요?",
   "referral_code_created__desc": "생성일: {date}",
