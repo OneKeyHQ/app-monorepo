@@ -5755,6 +5755,8 @@ export enum ETranslations {
   referral_accept_invite_from__title = 'referral_accept_invite_from__title',
   referral_accept_invite_invalid__desc = 'referral_accept_invite_invalid__desc',
   referral_accept_invite_invalid__title = 'referral_accept_invite_invalid__title',
+  referral_accept_invite_no_eligible_wallet__desc = 'referral_accept_invite_no_eligible_wallet__desc',
+  referral_accept_invite_wallets_load_failed__msg = 'referral_accept_invite_wallets_load_failed__msg',
   referral_all_levels__title = 'referral_all_levels__title',
   referral_bind_question__desc = 'referral_bind_question__desc',
   referral_code_created__desc = 'referral_code_created__desc',

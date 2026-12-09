@@ -5750,6 +5750,8 @@
   "referral_accept_invite_from__title": "{name} ti ha invitato",
   "referral_accept_invite_invalid__desc": "Il codice referral {code} non può essere utilizzato. Puoi continuare a usare OneKey come al solito.",
   "referral_accept_invite_invalid__title": "Invito non disponibile",
+  "referral_accept_invite_no_eligible_wallet__desc": "Nessun wallet idoneo. Ogni wallet può collegare un codice entro 14 giorni dalla creazione.",
+  "referral_accept_invite_wallets_load_failed__msg": "Impossibile caricare i tuoi wallet",
   "referral_all_levels__title": "Tutti i livelli",
   "referral_bind_question__desc": "Invitato da un amico?",
   "referral_code_created__desc": "Creato il {date}",
