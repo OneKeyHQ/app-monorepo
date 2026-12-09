@@ -1489,7 +1489,7 @@ export async function sendMarketDirectUnsignedTxs({
     isSwapGasAccountCandidate({
       swapInfo: tx.swapInfo,
       quoteResult,
-      hasApproveTx: !!approveUnsignedTxArr?.length,
+      approveTxCount: approveUnsignedTxArr?.length,
     }),
   );
 

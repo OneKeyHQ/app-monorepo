@@ -32,6 +32,10 @@ import {
   useInAppNotificationAtom,
   useSettingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import {
+  getDevSettingsSwapGasAccountApproveSequenceEnabled,
+  useDevSettingsPersistAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings';
 import type {
   IApproveInfo,
   IBuildUnsignedTxParams,
@@ -169,7 +173,8 @@ import { getSwapBalanceInsufficientMessage } from '../utils/swapErrorUtils';
 import {
   applyEvmThorSwapGasLimit,
   canReuseSwapReviewGasInfo,
-  isSwapGasSponsored,
+  isSwapGasCoveredBySponsor,
+  markSwapGasAccountSequenceFunding,
   shouldRequestSwapGasAccount,
 } from '../utils/swapGasUtils';
 import { getSwapBuildOrderId } from '../utils/swapHistoryIdentity';
@@ -472,6 +477,13 @@ export function useSwapBuildTx({
   const [swapLimitPartiallyFillObj] = useSwapLimitPartiallyFillAtom();
   const [swapSteps, setSwapSteps] = useSwapStepsAtom();
   const [persistSettings, setPersistSettings] = useSettingsPersistAtom();
+  const [devSettings] = useDevSettingsPersistAtom();
+  // Whether an approve + swap sequence may ask for Gas Account sponsorship
+  // (OK-68612): dev-only for now, and never for an external-wallet account,
+  // which always pays the fee its own wallet estimates.
+  const allowGasAccountApproveSequence =
+    getDevSettingsSwapGasAccountApproveSequenceEnabled(devSettings) &&
+    !accountUtils.isExternalAccount({ accountId: fromAccountId ?? '' });
   const [{ currencyMap }] = useCurrencyPersistAtom();
   const { isFirstTimeSwap } = persistSettings;
   const swapActionState = useSwapActionState();
@@ -1385,7 +1397,7 @@ export function useSwapBuildTx({
         gasInfo,
         unsignedTx: updatedUnsignedTxItem,
       });
-      let isNetworkFeeSponsored = isSwapGasSponsored(gasInfo);
+      let isNetworkFeeSponsored = isSwapGasCoveredBySponsor(gasInfo);
       const sendTxParams = {
         networkId,
         accountId,
@@ -1996,7 +2008,8 @@ export function useSwapBuildTx({
         networkId,
         swapInfo,
         quoteResult,
-        hasApproveTx: !!approveUnsignedTxArr?.length,
+        approveTxCount: approveUnsignedTxArr?.length,
+        allowApproveSequence: allowGasAccountApproveSequence,
       });
       const buildUnsignedParamsCheckNonce = { ...buildUnsignedParams };
       if (approveUnsignedTxArr?.length && approveUnsignedTxArr.length > 0) {
@@ -2030,11 +2043,18 @@ export function useSwapBuildTx({
         vaultSettings.supportBatchEstimateFee?.[networkId]
       ) {
         const unsignedTxArr = [...approveUnsignedTxArr, unsignedTx];
+        // A sequence that asks for Gas Account re-estimates for a fresh quote,
+        // and a cached sponsorship is never reused once this send stops
+        // asking for it (same rule as the single swap below).
         if (
           unsignedTxArr.every((tx) =>
-            findGasInfo(stepGasInfos ?? [], tx.encodedTx),
-          ) &&
-          !needFetchGas
+            canReuseSwapReviewGasInfo({
+              cachedGasInfo: findGasInfo(stepGasInfos ?? [], tx.encodedTx)
+                ?.gasInfo,
+              needFetchGas,
+              isGasAccountEnabled,
+            }),
+          )
         ) {
           for (let i = 0; i < unsignedTxArr.length; i += 1) {
             const unsignedTxItem = unsignedTxArr[i];
@@ -2099,8 +2119,23 @@ export function useSwapBuildTx({
                 networkId,
                 accountId,
                 encodedTxs: estimateFeeParamsArr.map((o) => o.encodedTx ?? {}),
+                // One quote for the whole sequence, bound to the nonce its
+                // first leg will broadcast with (OK-68612).
+                accountAddress: fromUserAddress,
+                gasAccountEnabled: isGasAccountEnabled,
+                scenario: 'swap',
+                lockedUserNonce: unsignedTxArr[0].nonce,
               });
             estimateSucceeded = true;
+            const gasInfoArr = markSwapGasAccountSequenceFunding(
+              unsignedTxArr.map((_, i) =>
+                buildGasInfo(
+                  gasResArr.txFees[i],
+                  gasResArr.common,
+                  estimateFeeParamsArr[i].estimateFeeParams,
+                ),
+              ),
+            );
             if (!isApprove) {
               void swapEstimateFeeEvent(
                 ESwapEventAPIStatus.SUCCESS,
@@ -2116,12 +2151,7 @@ export function useSwapBuildTx({
             }
             for (let i = 0; i < unsignedTxArr.length; i += 1) {
               const unsignedTxItem = unsignedTxArr[i];
-              const gasRes = gasResArr.txFees[i];
-              const gasInfo = buildGasInfo(
-                gasRes,
-                gasResArr.common,
-                estimateFeeParamsArr[i].estimateFeeParams,
-              );
+              const gasInfo = gasInfoArr[i];
               try {
                 assertSwapReviewExecutionAllowed(reviewGuard);
                 updateStepTitle(
@@ -2513,6 +2543,7 @@ export function useSwapBuildTx({
       swapSendTxEvent,
       swapEstimateFeeEvent,
       buildGasInfo,
+      allowGasAccountApproveSequence,
     ],
   );
 
@@ -4413,7 +4444,8 @@ export function useSwapBuildTx({
         networkId,
         swapInfo,
         quoteResult,
-        hasApproveTx: !!approveUnsignedTxArr?.length,
+        approveTxCount: approveUnsignedTxArr?.length,
+        allowApproveSequence: allowGasAccountApproveSequence,
       });
       const buildUnsignedParamsCheckNonce = { ...buildUnsignedParams };
       if (approveUnsignedTxArr?.length && approveUnsignedTxArr.length > 0) {
@@ -4517,6 +4549,12 @@ export function useSwapBuildTx({
                   encodedTxs: estimateFeeParamsArr.map(
                     (o) => o.encodedTx ?? {},
                   ),
+                  // Same request as the send path, so the sponsored badge and
+                  // the broadcast agree (OK-68612).
+                  accountAddress: fromUserAddress,
+                  gasAccountEnabled: isGasAccountEnabled,
+                  scenario: 'swap',
+                  lockedUserNonce: unsignedTxArr[0].nonce,
                 }),
             );
             estimateSucceeded = true;
@@ -4531,17 +4569,20 @@ export function useSwapBuildTx({
               swapInfo,
               true,
             );
+            const gasInfoArr = markSwapGasAccountSequenceFunding(
+              unsignedTxArr.map((_, i) =>
+                buildGasInfo(
+                  gasResArr.txFees[i],
+                  gasResArr.common,
+                  estimateFeeParamsArr[i].estimateFeeParams,
+                ),
+              ),
+            );
             for (let i = 0; i < unsignedTxArr.length; i += 1) {
               const unsignedTxItem = unsignedTxArr[i];
-              const gasRes = gasResArr.txFees[i];
-              const gasInfo = buildGasInfo(
-                gasRes,
-                gasResArr.common,
-                estimateFeeParamsArr[i].estimateFeeParams,
-              );
               gasFeeInfos.push({
                 encodeTx: unsignedTxItem.encodedTx ?? {},
-                gasInfo,
+                gasInfo: gasInfoArr[i],
                 txSize: unsignedTxItem.txSize,
               });
             }
@@ -4862,6 +4903,7 @@ export function useSwapBuildTx({
     },
     [
       buildGasInfo,
+      allowGasAccountApproveSequence,
       fromToken,
       setSwapSteps,
       swapEstimateFeeEvent,

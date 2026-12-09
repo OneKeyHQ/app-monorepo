@@ -88,6 +88,12 @@ const mockGetVaultSettings = jest.fn<
   Promise<{ supportBatchEstimateFee?: Record<string, boolean> }>,
   []
 >(async () => ({}));
+// Dev mode is off unless a case turns it on, so the Gas Account approve + swap
+// sequence request (OK-68612) stays out of every other case.
+const mockDevSettings: {
+  enabled: boolean;
+  settings: { disableSwapGasAccountApproveSequence?: boolean };
+} = { enabled: false, settings: {} };
 type INavigateTxConfirm = ReturnType<
   typeof import('../../../hooks/useSignatureConfirm').useSignatureConfirm
 >['navigationToTxConfirm'];
@@ -195,6 +201,12 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useSettingsAtom: () => [{}, jest.fn()],
   useInAppNotificationAtom: () => [mockNotificationState, mockSetNotification],
 }));
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings', () => ({
+  ...jest.requireActual<
+    typeof import('@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings')
+  >('@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings'),
+  useDevSettingsPersistAtom: () => [mockDevSettings],
+}));
 jest.mock('../../../hooks/useSignatureConfirm', () => ({
   useSignatureConfirm: () => ({
     navigationToTxConfirm: mockNavigateTxConfirm,
@@ -279,6 +291,7 @@ jest.mock('../../../background/instance/backgroundApiProxy', () => ({
       fetchAccountDetails: () => mockFetchAccountDetails(),
     },
     serviceNetwork: { getVaultSettings: () => mockGetVaultSettings() },
+    serviceCustomRpc: { getCustomRpcForNetwork: async () => undefined },
     serviceGas: {
       buildEstimateFeeParams: async ({
         encodedTx,
@@ -1863,6 +1876,144 @@ describe('useSwapBuildTx review rebuild', () => {
     ).toBeUndefined();
     expect(mockGetVaultSettings).toHaveBeenCalledTimes(1);
     expect(mockBatchEstimateFee).toHaveBeenCalledTimes(1);
+  });
+
+  describe('Gas Account approve + swap sequence (OK-68612)', () => {
+    const gasCommon = {
+      feeDecimals: 9,
+      feeSymbol: 'Gwei',
+      nativeDecimals: 18,
+      nativeSymbol: 'ETH',
+      nativeTokenPrice: 1000,
+    };
+    const approvalQuote = {
+      ...quote,
+      allowanceResult: { allowanceTarget: '0x4', amount: '0' },
+    };
+
+    async function reviewApprovalSwap() {
+      platformEnv.isNative = false;
+      globalJotaiStorageReadyHandler.resolveReady(true);
+      mockFetchBuildTx.mockReset();
+      mockPrepareUnsignedTx.mockReset();
+      mockBatchEstimateFee.mockReset();
+      mockGetVaultSettings.mockResolvedValue({
+        supportBatchEstimateFee: { 'evm--1': true },
+      });
+      const build = buildResponse('98');
+      mockFetchBuildTx.mockResolvedValue({
+        ...build,
+        result: { ...build.result, gasAccountEnabled: true },
+      });
+      mockPrepareUnsignedTx.mockImplementation((params) =>
+        Promise.resolve(
+          params.approveInfo
+            ? { encodedTx: { to: '0x4', value: '0', nonce: 7 }, nonce: 7 }
+            : {
+                ...params,
+                encodedTx: { to: '0x5', value: '0', nonce: 8 },
+                nonce: 8,
+              },
+        ),
+      );
+      mockBatchEstimateFee.mockResolvedValue({
+        common: gasCommon,
+        txFees: [
+          {
+            gas: [{ gasPrice: '1', gasLimit: '50000' }],
+            payer: 'gasAccount',
+            gasAccountEligible: true,
+            gasAccountQuote: {
+              quoteId: 'quote-1',
+              maxFee: '1',
+              expiresAt: '2026-12-09T00:00:00Z',
+              sequenceId: 'sequence-1',
+              sequenceLegCount: 2,
+            },
+          },
+          { gas: [{ gasPrice: '1', gasLimit: '230000' }], payer: 'user' },
+        ],
+      });
+
+      const store = createStore();
+      store.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
+      store.set(swapStepsAtom(), {
+        steps: [],
+        quoteResult: approvalQuote,
+        preSwapData: {
+          fromToken,
+          toToken,
+          fromTokenAmount: approvalQuote.fromAmount,
+          toTokenAmount: approvalQuote.toAmount,
+          slippage: 1,
+        },
+      });
+      const Wrapper = ({ children }: { children?: ReactNode }) => (
+        <ProviderJotaiContextSwap store={store}>
+          {children}
+        </ProviderJotaiContextSwap>
+      );
+      const { result } = renderHook(() => useSwapBuildTx(), {
+        wrapper: Wrapper,
+      });
+      await act(async () => {
+        await result.current.preSwapBeforeStepActions(
+          approvalQuote,
+          fromToken,
+          toToken,
+        );
+      });
+      return store.get(swapStepsAtom()).preSwapData;
+    }
+
+    afterEach(() => {
+      mockDevSettings.enabled = false;
+      mockDevSettings.settings = {};
+    });
+
+    it('requests one quote for the sequence and marks the swap leg as funded by it', async () => {
+      mockDevSettings.enabled = true;
+
+      const preSwapData = await reviewApprovalSwap();
+
+      expect(preSwapData.stepBeforeActionsError).toBeUndefined();
+      expect(mockBatchEstimateFee).toHaveBeenCalledTimes(1);
+      expect(mockBatchEstimateFee).toHaveBeenCalledWith(
+        expect.objectContaining({
+          accountAddress: '0x0000000000000000000000000000000000000002',
+          gasAccountEnabled: true,
+          scenario: 'swap',
+          lockedUserNonce: 7,
+        }),
+      );
+      const gasInfos = preSwapData.netWorkFee?.gasInfos;
+      expect(gasInfos).toHaveLength(2);
+      expect(gasInfos?.[0].gasInfo.gasAccountQuote?.quoteId).toBe('quote-1');
+      expect(gasInfos?.[0].gasInfo.gasAccountSequenceFunded).toBeUndefined();
+      expect(gasInfos?.[1].gasInfo.payer).toBe('user');
+      expect(gasInfos?.[1].gasInfo.gasAccountSequenceFunded).toBe(true);
+    });
+
+    it.each([
+      ['dev mode is off', { enabled: false, settings: {} }],
+      [
+        'the dev switch turns it off',
+        {
+          enabled: true,
+          settings: { disableSwapGasAccountApproveSequence: true },
+        },
+      ],
+    ])('does not request sponsorship when %s', async (_, devSettings) => {
+      mockDevSettings.enabled = devSettings.enabled;
+      mockDevSettings.settings = devSettings.settings;
+
+      await reviewApprovalSwap();
+
+      expect(mockBatchEstimateFee).toHaveBeenCalledTimes(1);
+      expect(mockBatchEstimateFee).toHaveBeenCalledWith(
+        expect.objectContaining({ gasAccountEnabled: false }),
+      );
+    });
   });
 
   it('starts the EVM nonce read while build-tx is pending', async () => {

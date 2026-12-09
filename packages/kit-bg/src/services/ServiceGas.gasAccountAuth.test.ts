@@ -6,6 +6,8 @@ Wallet BFF can resolve the member identity. The token is read per request from
 the current session (empty when logged out) and merged with the wallet-type
 header every GA endpoint already sends.
 */
+import type { IEncodedTx } from '@onekeyhq/core/src/types';
+
 const mockGetClient: jest.Mock<Promise<unknown>, unknown[]> = jest.fn();
 const mockGetOneKeyIdAuthHeaders: jest.Mock<
   Promise<Record<string, string>>,
@@ -172,5 +174,124 @@ describe('ServiceGas estimateFee member-dimension passthrough', () => {
 
     expect(result.gasAccountSkipReason).toBe('member_required');
     expect(result.gasAccountQuote?.identity?.ownerType).toBe('member');
+  });
+});
+
+describe('ServiceGas batchEstimateFee Gas Account sequence request (OK-68612)', () => {
+  const accountAddress = '0xaccount';
+  const approveTx = { from: accountAddress, to: '0xtoken', nonce: '0x14b' };
+  const swapTx = { from: accountAddress, to: '0xrouter', nonce: 332 };
+  const sequenceParams = {
+    accountId,
+    networkId,
+    encodedTxs: [approveTx, swapTx] as unknown as IEncodedTx[],
+    accountAddress,
+    gasAccountEnabled: true,
+    lockedUserNonce: 331,
+    scenario: 'swap' as const,
+  };
+  const requestBody = (post: jest.Mock) =>
+    (post.mock.calls[0] as unknown as [string, Record<string, unknown>])[1];
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (settingsPersistAtom.get as unknown as jest.Mock).mockResolvedValue({});
+  });
+
+  it('sends the four Gas Account fields and integer leg nonces', async () => {
+    const { service, post } = createService({ authToken: 'token-a' });
+
+    await service.batchEstimateFee(sequenceParams);
+
+    expect(requestBody(post)).toEqual({
+      networkId,
+      accountAddress,
+      gasAccountEnabled: true,
+      lockedUserNonce: 331,
+      scenario: 'swap',
+      encodedTxList: [{ ...approveTx, nonce: 331 }, swapTx],
+    });
+  });
+
+  it('keeps the plain request body when sponsorship is not requested', async () => {
+    const { service, post } = createService({ authToken: 'token-a' });
+
+    await service.batchEstimateFee({
+      ...sequenceParams,
+      gasAccountEnabled: false,
+    });
+
+    expect(requestBody(post)).toEqual({
+      networkId,
+      encodedTxList: [approveTx, swapTx],
+    });
+    expect(settingsPersistAtom.get).not.toHaveBeenCalled();
+  });
+
+  it('sends no Gas Account field when one of the four is missing', async () => {
+    const { service, post } = createService({ authToken: 'token-a' });
+
+    await service.batchEstimateFee({
+      ...sequenceParams,
+      lockedUserNonce: undefined,
+    });
+
+    expect(requestBody(post)).toEqual({
+      networkId,
+      encodedTxList: [approveTx, swapTx],
+    });
+  });
+
+  it('honors the global "use Gas Account by default" opt-out', async () => {
+    const { service, post } = createService({ authToken: 'token-a' });
+    (settingsPersistAtom.get as unknown as jest.Mock).mockResolvedValue({
+      useGasAccountByDefault: false,
+    });
+
+    await service.batchEstimateFee(sequenceParams);
+
+    expect(requestBody(post)).toEqual({
+      networkId,
+      encodedTxList: [approveTx, swapTx],
+    });
+  });
+
+  it('returns the sequence quote of the first leg and the payer of each leg', async () => {
+    const { service, post } = createService({ authToken: 'token-a' });
+    const quote = {
+      quoteId: 'quote-1',
+      maxFee: '21593264648000',
+      expiresAt: '2026-12-09T00:00:00Z',
+      sequenceId: 'sequence-1',
+      sequenceLegCount: 2,
+    };
+    post.mockResolvedValueOnce({
+      data: {
+        data: {
+          isEIP1559: true,
+          feeDecimals: 9,
+          feeSymbol: 'Gwei',
+          nativeDecimals: 18,
+          nativeSymbol: 'ETH',
+          result: [
+            {
+              gas: [],
+              gasEIP1559: [],
+              payer: 'gasAccount',
+              gasAccountEligible: true,
+              gasAccountQuote: quote,
+            },
+            { gas: [], gasEIP1559: [], payer: 'user' },
+          ],
+        },
+      },
+    } as never);
+
+    const { txFees } = await service.batchEstimateFee(sequenceParams);
+
+    expect(txFees[0].payer).toBe('gasAccount');
+    expect(txFees[0].gasAccountQuote).toEqual(quote);
+    expect(txFees[1].payer).toBe('user');
+    expect(txFees[1].gasAccountQuote).toBeUndefined();
   });
 });

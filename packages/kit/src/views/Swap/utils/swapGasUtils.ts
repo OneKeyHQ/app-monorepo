@@ -30,6 +30,43 @@ export function isSwapGasSponsored(gasInfo?: ISwapGasInfo) {
   );
 }
 
+/**
+ * Marks the later legs of an approve + swap sequence as funded by the Gas
+ * Account quote on its first leg (OK-68612). The backend answers a sponsored
+ * sequence with one quote on leg 0 and `payer: 'user'` on the rest, because
+ * the single funding it sends covers the gas of every leg. Only a quote that
+ * names the whole sequence counts; anything else leaves the legs user-paid.
+ */
+export function markSwapGasAccountSequenceFunding<T extends ISwapGasInfo>(
+  gasInfos: T[],
+): T[] {
+  const [firstLeg, ...laterLegs] = gasInfos;
+  if (
+    !laterLegs.length ||
+    !isSwapGasAccountSponsored(firstLeg) ||
+    firstLeg.gasAccountQuote?.sequenceLegCount !== gasInfos.length
+  ) {
+    return gasInfos;
+  }
+  return [
+    firstLeg,
+    ...laterLegs.map((gasInfo) => ({
+      ...gasInfo,
+      gasAccountSequenceFunded: true,
+    })),
+  ];
+}
+
+/**
+ * Whether the user does not have to cover this tx's network fee: it is
+ * sponsored itself, or it is a later leg of a sponsored sequence.
+ */
+export function isSwapGasCoveredBySponsor(gasInfo?: ISwapGasInfo) {
+  return Boolean(
+    isSwapGasSponsored(gasInfo) || gasInfo?.gasAccountSequenceFunded,
+  );
+}
+
 export function getEvmThorSwapGasLimit({
   networkId,
   buildTx,
@@ -115,23 +152,30 @@ export function canReuseSwapReviewGasInfo({
 /**
  * Whether this swap may ask estimate-fee for Gas Account sponsorship
  * (OK-62562). The backend `gasAccountEnabled` flag on quote / build-tx is only
- * a provider-level pre-check; sponsorship is limited to a single swap tx
- * without approval, so any approve step in the same review (bundled approve
- * txs, or a quote whose allowance is still insufficient) opts out. The wallet
- * backend still decides the real eligibility from the estimate-fee call.
+ * a provider-level pre-check; the wallet backend still decides the real
+ * eligibility from the estimate-fee call. Two shapes qualify:
+ * - a single swap tx whose allowance already covers the input;
+ * - with `allowApproveSequence`, exactly one approve followed by the swap
+ *   (OK-68612), estimated as one batch. A reset-approve adds a third tx, which
+ *   the backend does not sponsor.
  */
 export function isSwapGasAccountCandidate({
   swapInfo,
   quoteResult,
-  hasApproveTx,
+  approveTxCount = 0,
+  allowApproveSequence,
 }: {
   swapInfo?: ISwapTxInfo;
   quoteResult?: IFetchQuoteResult;
-  hasApproveTx?: boolean;
+  approveTxCount?: number;
+  allowApproveSequence?: boolean;
 }) {
   const buildResult = swapInfo?.swapBuildResData?.result;
-  if (!buildResult?.gasAccountEnabled || hasApproveTx) {
+  if (!buildResult?.gasAccountEnabled) {
     return false;
+  }
+  if (approveTxCount > 0) {
+    return Boolean(allowApproveSequence) && approveTxCount === 1;
   }
   return !quoteResult?.allowanceResult && !buildResult.allowanceResult;
 }
@@ -147,16 +191,11 @@ export function isSwapGasAccountCandidate({
  */
 export async function shouldRequestSwapGasAccount({
   networkId,
-  swapInfo,
-  quoteResult,
-  hasApproveTx,
+  ...candidate
 }: {
   networkId: string;
-  swapInfo?: ISwapTxInfo;
-  quoteResult?: IFetchQuoteResult;
-  hasApproveTx?: boolean;
-}) {
-  if (!isSwapGasAccountCandidate({ swapInfo, quoteResult, hasApproveTx })) {
+} & Parameters<typeof isSwapGasAccountCandidate>[0]) {
+  if (!isSwapGasAccountCandidate(candidate)) {
     return false;
   }
   try {

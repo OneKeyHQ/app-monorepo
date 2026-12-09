@@ -183,6 +183,51 @@ class ServiceGas extends ServiceBase {
     });
   }
 
+  // Gas Account part of a batch estimate (OK-68612). The backend evaluates a
+  // sequence for sponsorship only when all four fields arrive together, so
+  // they are sent as a set or not at all: any other caller keeps today's
+  // request body. Honors the same global opt-out as `estimateFee`.
+  private async buildGasAccountBatchRequest({
+    encodedTxs,
+    accountAddress,
+    gasAccountEnabled,
+    lockedUserNonce,
+    scenario,
+  }: IBatchEstimateFeeParams) {
+    if (
+      gasAccountEnabled !== true ||
+      !accountAddress ||
+      !scenario ||
+      typeof lockedUserNonce !== 'number' ||
+      !Number.isSafeInteger(lockedUserNonce)
+    ) {
+      return undefined;
+    }
+    const { useGasAccountByDefault } = await settingsPersistAtom.get();
+    if (useGasAccountByDefault === false) {
+      return undefined;
+    }
+    return {
+      fields: { accountAddress, gasAccountEnabled, lockedUserNonce, scenario },
+      // The backend checks each leg's nonce as a JSON integer
+      // (lockedUserNonce + i), while an EVM encodedTx may carry a hex string.
+      encodedTxList: encodedTxs.map((encodedTx) => {
+        if (
+          typeof encodedTx !== 'object' ||
+          encodedTx === null ||
+          Array.isArray(encodedTx)
+        ) {
+          return encodedTx;
+        }
+        const { nonce } = encodedTx as { nonce?: number | string };
+        const nonceBN = new BigNumber(nonce ?? NaN);
+        return typeof nonce === 'string' && nonceBN.isInteger()
+          ? { ...encodedTx, nonce: nonceBN.toNumber() }
+          : encodedTx;
+      }),
+    };
+  }
+
   @backgroundMethod()
   async batchEstimateFee(params: IBatchEstimateFeeParams) {
     const settings = await getVaultSettings({ networkId: params.networkId });
@@ -222,12 +267,14 @@ class ServiceGas extends ServiceBase {
 
     const { accountId, networkId, encodedTxs } = params;
     const client = await this.getClient(EServiceEndpointEnum.Wallet);
+    const gasAccountRequest = await this.buildGasAccountBatchRequest(params);
 
     const resp = await client.post<IServerBatchEstimateFeeResponse>(
       '/wallet/v1/account/estimate-fee-batch',
       {
         networkId,
-        encodedTxList: encodedTxs,
+        encodedTxList: gasAccountRequest?.encodedTxList ?? encodedTxs,
+        ...gasAccountRequest?.fields,
       },
       {
         signal: controller.signal,

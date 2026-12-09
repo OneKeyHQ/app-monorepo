@@ -179,6 +179,10 @@ export interface IDevSettings {
   // it; an unset phase follows the release. Only honored while dev mode is
   // enabled.
   earnPhonePhases?: Partial<Record<IEarnPhonePhaseName, boolean>>;
+  // Stop Swap from asking Gas Account to sponsor an approve + swap sequence
+  // (OK-68612). The request is on by default while dev mode is enabled and is
+  // never made outside it.
+  disableSwapGasAccountApproveSequence?: boolean;
   // Dev builds only: turning on hardware Cloud sync signs with a fixed test
   // key instead of a device, so end-to-end runs need no hardware.
   hardwareCloudSyncSoftwareKey?: boolean;
@@ -221,6 +225,17 @@ export function getDevSettingsForceEarnClientFeatures(
   }
   return devSettings.settings?.forceEarnClientFeatures === true;
 }
+// Dev-only until the sequence's send path is released: without dev mode the
+// approve + swap batch estimate never carries the Gas Account fields.
+export function getDevSettingsSwapGasAccountApproveSequenceEnabled(
+  devSettings: IDevSettingsPersistAtom,
+) {
+  if (!devSettings.enabled) {
+    return false;
+  }
+  return devSettings.settings?.disableSwapGasAccountApproveSequence !== true;
+}
+
 export const {
   target: devSettingsPersistAtom,
   use: useDevSettingsPersistAtom,

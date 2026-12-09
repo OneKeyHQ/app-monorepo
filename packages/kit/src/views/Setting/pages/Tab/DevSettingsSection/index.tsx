@@ -1428,6 +1428,20 @@ const BaseDevSettingsSection = () => {
                       >
                         <Switch size={ESwitchSize.small} />
                       </SectionFieldItem>
+                      <SectionFieldItem
+                        icon="GasOutline"
+                        name="disableSwapGasAccountApproveSequence"
+                        title="关闭 Swap approve + swap 的 Gas Account 批量赞助"
+                        subtitle={
+                          devSettings.settings
+                            ?.disableSwapGasAccountApproveSequence
+                            ? '已关闭：需要先授权的兑换按普通批量估费，自付网络费'
+                            : '默认开启：需要先授权的兑换会向批量估费请求 Gas Account 赞助（OK-68612）'
+                        }
+                        searchKeywords="gas account sponsor approve swap batch estimate-fee-batch 赞助 批量估费 授权"
+                      >
+                        <Switch size={ESwitchSize.small} />
+                      </SectionFieldItem>
                       {EARN_PHONE_PHASES.map((phase) => {
                         const override =
                           devSettings.settings?.earnPhonePhases?.[phase];
