@@ -1,5 +1,8 @@
 import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
-import type { ISwapSelectedTokensColdStartContext } from '@onekeyhq/shared/src/utils/swapColdStartCacheSnapshotUtils';
+import {
+  type ISwapSelectedTokensColdStartContext,
+  isSwapColdStartAllNetworkContextNetworkId,
+} from '@onekeyhq/shared/src/utils/swapColdStartCacheSnapshotUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import {
   ESwapDirectionType,
@@ -106,6 +109,29 @@ function readSwapStorePair(store: IJotaiContextStore) {
     toToken: store.get(swapSelectToTokenAtom()),
     context: store.get(swapSelectedTokensColdStartContextAtom()),
   };
+}
+
+// The context names the network of the pay token (or all networks). A form
+// brings it in line with a new pay token only after the tokens are in, which
+// can be after the pair was handed on (flipping a cross-chain pair). The other
+// store gets no later correction: its form may not be mounted, and a context
+// on another network than the pay token reads as a leftover pair, both for the
+// form and for the next launch. So the context that goes with the pair names
+// the pay token's network already, as the form is about to write it.
+function getSwapPairContextForPayToken({
+  fromToken,
+  context,
+}: Pick<ISwapSharedPair, 'fromToken' | 'context'>) {
+  const networkId = fromToken?.networkId;
+  if (
+    !context ||
+    !networkId ||
+    context.networkId === networkId ||
+    isSwapColdStartAllNetworkContextNetworkId(context.networkId)
+  ) {
+    return context;
+  }
+  return { ...context, networkId };
 }
 
 // The balance on screen was read for the token that leaves, and so was the
@@ -268,7 +294,7 @@ export function linkSwapStoreToSharedPair({
     publishSwapSharedPair({
       fromToken,
       toToken,
-      context,
+      context: getSwapPairContextForPayToken({ fromToken, context }),
       sourceStoreName: storeName,
     });
   };

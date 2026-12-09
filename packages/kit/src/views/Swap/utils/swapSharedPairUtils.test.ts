@@ -29,6 +29,7 @@ import {
 jest.mock('../../../background/instance/backgroundApiProxy', () => ({}));
 
 const arbitrum = 'evm--42161';
+const bsc = 'evm--56';
 const token = (symbol: string, contractAddress: string): ISwapToken => ({
   networkId: arbitrum,
   contractAddress,
@@ -168,6 +169,46 @@ describe('one Swap & Bridge pair for the Trade tab and the Home column', () => {
     expect(seenPairs).toEqual([['ETH', 'USDC']]);
     expect(panel.get(swapSelectedTokensColdStartContextAtom())).toEqual(
       defaultContext,
+    );
+  });
+
+  it('hands a flipped cross-chain pair over with the network of its new pay token', async () => {
+    const bnb = { ...eth, networkId: bsc, symbol: 'BNB' };
+    const { trade, panel } = linkBothOn({ fromToken: eth, toToken: bnb });
+    // Flipping sets the two tokens; the form brings the context in line with
+    // the new pay token afterwards, when the pair has been handed on already.
+    panel.set(swapSelectFromTokenAtom(), bnb);
+    panel.set(swapSelectToTokenAtom(), eth);
+    await settle();
+    expect(readPair(trade)).toEqual(['BNB', 'ETH']);
+    expect(trade.get(swapSelectedTokensColdStartContextAtom())).toEqual({
+      ...chosenContext,
+      networkId: bsc,
+    });
+  });
+
+  it('leaves the all-networks context of a handed-over pair as it is', async () => {
+    const allNetworksContext = {
+      ...chosenContext,
+      networkId: 'onekeyall--0',
+    };
+    const trade = createSwapStore({
+      fromToken: eth,
+      toToken: usdt,
+      context: allNetworksContext,
+    });
+    const panel = createSwapStore({
+      fromToken: eth,
+      toToken: usdt,
+      context: allNetworksContext,
+    });
+    linkTrade(trade);
+    linkPanel(panel);
+    panel.set(swapSelectFromTokenAtom(), { ...eth, networkId: bsc });
+    await settle();
+    expect(trade.get(swapSelectFromTokenAtom())?.networkId).toBe(bsc);
+    expect(trade.get(swapSelectedTokensColdStartContextAtom())).toEqual(
+      allNetworksContext,
     );
   });
 
