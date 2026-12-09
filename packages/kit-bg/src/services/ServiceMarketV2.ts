@@ -82,7 +82,11 @@ import type {
 } from '@onekeyhq/shared/types/marketV2';
 import type { INotificationWatchlistToken } from '@onekeyhq/shared/types/notification';
 
-import { type IDBCloudSyncItem } from '../dbs/local/types';
+import { ELocalDBStoreNames } from '../dbs/local/localDBStoreNames';
+import {
+  EIndexedDBBucketNames,
+  type IDBCloudSyncItem,
+} from '../dbs/local/types';
 import {
   type IMarketHomePreferences,
   devSettingsPersistAtom,
@@ -769,24 +773,24 @@ class ServiceMarketV2 extends ServiceBase {
   }: {
     watchList: IMarketWatchListItemV2[];
     isDeleted?: boolean;
-  }): Promise<IDBCloudSyncItem[]> {
-    const syncManagers = this.backgroundApi.servicePrimeCloudSync.syncManagers;
-    const syncCredential =
-      await this.backgroundApi.servicePrimeCloudSync.getSyncCredentialSafe();
-
-    const syncItems = (
-      await Promise.all(
-        watchList.map(async (watchListItem) => {
-          return syncManagers.marketWatchList.buildSyncItemByDBQuery({
-            syncCredential,
-            dbRecord: watchListItem,
-            dataTime: undefined,
-            isDeleted,
-          });
-        }),
-      )
-    ).filter(Boolean);
-    return syncItems;
+  }) {
+    const { servicePrimeCloudSync } = this.backgroundApi;
+    const syncCredential = await servicePrimeCloudSync.getSyncCredentialSafe();
+    const entries = await Promise.all(
+      watchList.map(async (dbRecord) => {
+        const syncItem =
+          await servicePrimeCloudSync.syncManagers.marketWatchList.buildSyncItemByDBQuery(
+            {
+              dbRecord,
+              syncCredential,
+              dataTime: undefined,
+              isDeleted,
+            },
+          );
+        return syncItem ? { dbRecord, syncItem } : undefined;
+      }),
+    );
+    return entries.filter(Boolean);
   }
 
   async withMarketWatchListV2CloudSync({
@@ -805,10 +809,11 @@ class ServiceMarketV2 extends ServiceBase {
   }) {
     let syncItems: IDBCloudSyncItem[] = [];
     if (!skipSaveLocalSyncItem) {
-      syncItems = await this.buildMarketWatchListV2SyncItems({
+      const candidates = await this.buildMarketWatchListV2SyncItems({
         watchList,
         isDeleted,
       });
+      syncItems = candidates.map(({ syncItem }) => syncItem);
     }
     await this.backgroundApi.localDb.addAndUpdateFreshSyncItems({
       items: syncItems,
@@ -1614,6 +1619,45 @@ class ServiceMarketV2 extends ServiceBase {
     }
   }
 
+  private async importLegacyPerpsFavorites(
+    watchList: IMarketWatchListItemV2[],
+  ) {
+    const { localDb, simpleDb } = this.backgroundApi;
+    const candidates = await this.buildMarketWatchListV2SyncItems({
+      watchList,
+      isDeleted: false,
+    });
+    if (!candidates.length) return;
+    const added = await localDb.withTransaction(
+      EIndexedDBBucketNames.account,
+      async (tx) => {
+        // A retained sync record, including a deletion, takes precedence over legacy membership.
+        const { records } = await localDb.txGetRecordsByIds({
+          tx,
+          name: ELocalDBStoreNames.CloudSyncItem,
+          ids: candidates.map(({ syncItem }) => syncItem.id),
+        });
+        const existingIds = new Set(records.map((record) => record?.id));
+        const imports = candidates.filter(
+          ({ syncItem }) => !existingIds.has(syncItem.id),
+        );
+        if (!imports.length) return false;
+        await localDb.txAddAndUpdateSyncItems({
+          tx,
+          items: imports.map(({ syncItem }) => syncItem),
+        });
+        await simpleDb.marketWatchListV2.addMarketWatchListV2({
+          watchList: imports.map(({ dbRecord }) => dbRecord),
+          callerName: 'reconcilePerpsFavorites',
+        });
+        return true;
+      },
+    );
+    if (added) {
+      appEventBus.emit(EAppEventBusNames.MarketWatchListV2Changed, undefined);
+    }
+  }
+
   @backgroundMethod()
   async reconcilePerpsFavorites() {
     try {
@@ -1681,15 +1725,14 @@ class ServiceMarketV2 extends ServiceBase {
           oldList: watchListData.data,
           count: missingInMarket.length,
         });
-        await this.addMarketWatchListV2({
-          watchList: missingInMarket.map((coin, index) => ({
+        await this.importLegacyPerpsFavorites(
+          missingInMarket.map((coin, index) => ({
             chainId: '',
             contractAddress: '',
             perpsCoin: coin,
             sortIndex: sortIndexes[index],
           })),
-          callerName: 'reconcilePerpsFavorites',
-        });
+        );
       }
     } catch (error) {
       defaultLogger.cloudSync.market.reconcilePerpsFavoritesFailed(error);
