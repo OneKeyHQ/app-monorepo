@@ -21,6 +21,7 @@ import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { isProtocolV2ProductType } from '@onekeyhq/shared/src/utils/hardwareDeviceTypes';
+import { isClassic2PortfolioTestDevice } from '@onekeyhq/shared/src/utils/hardwarePortfolioDevice';
 import { isEnabledNetworksInAllNetworks } from '@onekeyhq/shared/src/utils/networkUtils';
 import { PORTFOLIO_ARCHIVE_MAX_BYTES } from '@onekeyhq/shared/src/utils/portfolioArchive';
 import type { IPortfolioCategoryFiat } from '@onekeyhq/shared/src/utils/portfolioPayload';
@@ -450,6 +451,7 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
 
   private async resolveAuthorizedPortfolioPayload(
     eventPayload: IPortfolioSyncSettledPayload,
+    syncMode: IPortfolioSyncMode = 'silent',
   ): Promise<IPortfolioSyncSettledPayload | undefined> {
     const walletId = eventPayload.walletId;
     if (!walletId) {
@@ -474,9 +476,13 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
     const isProtocolV2 =
       device?.connectProtocol === 'V2' ||
       device?.deviceStateInfo?.protocol === 'V2';
+    const supportsPortfolioSync =
+      isProtocolV2ProductType(device?.deviceType) ||
+      (syncMode === 'interactive' &&
+        isClassic2PortfolioTestDevice(device?.deviceStateInfo));
     if (
       !device ||
-      !isProtocolV2ProductType(device.deviceType) ||
+      !supportsPortfolioSync ||
       !isProtocolV2 ||
       vendor !== EHardwareVendor.onekey
     ) {
@@ -964,14 +970,18 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
   private async isPreparedUploadStillAuthorized({
     deviceConnectId,
     eventPayload,
+    syncMode,
     targetKey,
   }: {
     deviceConnectId: string;
     eventPayload: IPortfolioSyncSettledPayload;
+    syncMode: IPortfolioSyncMode;
     targetKey: string;
   }) {
-    const authorizedPayload =
-      await this.resolveAuthorizedPortfolioPayload(eventPayload);
+    const authorizedPayload = await this.resolveAuthorizedPortfolioPayload(
+      eventPayload,
+      syncMode,
+    );
     return Boolean(
       authorizedPayload &&
       this.getSyncTargetKey(authorizedPayload) === targetKey &&
@@ -1430,8 +1440,10 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
         syncStartedAt,
         totalTokenCount: eventPayload.tokens.length,
       };
-      const authorizedPayload =
-        await this.resolveAuthorizedPortfolioPayload(eventPayload);
+      const authorizedPayload = await this.resolveAuthorizedPortfolioPayload(
+        eventPayload,
+        syncMode,
+      );
       const device = authorizedPayload?.deviceDbId
         ? await localDb.getDeviceSafe(authorizedPayload.deviceDbId)
         : undefined;
@@ -2645,6 +2657,7 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
       const isStillAuthorized = await this.isPreparedUploadStillAuthorized({
         deviceConnectId,
         eventPayload,
+        syncMode,
         targetKey,
       });
       if (!isExecutionCurrent()) {
@@ -3042,8 +3055,10 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
     };
     telemetry.failureStage = 'prepare';
     let failureStage: IPortfolioSyncFailureStage = 'prepare';
-    const eventPayload =
-      await this.resolveAuthorizedPortfolioPayload(incomingPayload);
+    const eventPayload = await this.resolveAuthorizedPortfolioPayload(
+      incomingPayload,
+      syncMode,
+    );
     if (!eventPayload) {
       return this.setRejectedPayloadResult(incomingPayload);
     }
@@ -3214,13 +3229,15 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
       const device = eventPayload.deviceDbId
         ? await localDb.getDeviceSafe(eventPayload.deviceDbId)
         : undefined;
-      const schemaVersion = getPortfolioSchemaVersion(
-        device?.deviceStateInfo?.versions?.firmware ?? undefined,
-        device?.deviceType,
-      );
-      telemetry.schemaVersion = schemaVersion;
-      telemetry.firmwareVersion =
+      const firmwareVersion =
         device?.deviceStateInfo?.versions?.firmware ?? undefined;
+      const schemaVersion = isClassic2PortfolioTestDevice(
+        device?.deviceStateInfo,
+      )
+        ? 2
+        : getPortfolioSchemaVersion(firmwareVersion, device?.deviceType);
+      telemetry.schemaVersion = schemaVersion;
+      telemetry.firmwareVersion = firmwareVersion;
       if (!this.isCurrentSyncGeneration(targetKey, generation)) {
         return;
       }

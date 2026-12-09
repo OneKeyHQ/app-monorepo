@@ -123,6 +123,7 @@ import {
   buildMergedAllNetworkSnapshot,
 } from '@onekeyhq/shared/src/utils/buildMergedAllNetworkSnapshot';
 import { isProtocolV2ProductType } from '@onekeyhq/shared/src/utils/hardwareDeviceTypes';
+import { isClassic2PortfolioTestDevice } from '@onekeyhq/shared/src/utils/hardwarePortfolioDevice';
 import {
   createHomeTokenRequest,
   isHomeTokenRequestCurrent,
@@ -606,6 +607,14 @@ function TokenListBlock({
     device?.id ?? wallet?.associatedDeviceInfo?.id ?? '';
   const portfolioSyncDeviceType =
     device?.deviceType ?? wallet?.associatedDeviceInfo?.deviceType;
+  const supportsAutomaticPortfolioSync = isProtocolV2ProductType(
+    portfolioSyncDeviceType,
+  );
+  const supportsPortfolioSync =
+    supportsAutomaticPortfolioSync ||
+    isClassic2PortfolioTestDevice(
+      device?.deviceStateInfo ?? wallet?.associatedDeviceInfo?.deviceStateInfo,
+    );
   const portfolioSyncIndexedAccountId =
     indexedAccount?.id ?? account?.indexedAccountId ?? '';
   const portfolioSyncNetworkId = network?.id ?? '';
@@ -1134,7 +1143,7 @@ function TokenListBlock({
           isHomeTokenRequestCurrent(homeRequest) &&
           currencyInfo?.id &&
           portfolioTotalFiatCurrency &&
-          isProtocolV2ProductType(portfolioSyncDeviceType) &&
+          supportsPortfolioSync &&
           wallet &&
           accountUtils.isHwWallet({ walletId: wallet.id }) &&
           !accountUtils.isQrWallet({ walletId: wallet.id })
@@ -1282,7 +1291,7 @@ function TokenListBlock({
       device?.connectId,
       device?.id,
       network,
-      portfolioSyncDeviceType,
+      supportsPortfolioSync,
       mergeDeriveAddressData,
       updateAccountOverviewState,
       updateAccountWorth,
@@ -2650,7 +2659,7 @@ function TokenListBlock({
 
       const canBuildHardwarePortfolioPayload = Boolean(
         assetStatusCurrency &&
-        isProtocolV2ProductType(portfolioSyncDeviceType) &&
+        supportsPortfolioSync &&
         wallet &&
         accountUtils.isHwWallet({ walletId: wallet.id }) &&
         !accountUtils.isQrWallet({ walletId: wallet.id }),
@@ -3074,7 +3083,7 @@ function TokenListBlock({
     allNetworksResult,
     intl,
     network?.id,
-    portfolioSyncDeviceType,
+    supportsPortfolioSync,
     buildAuthoritativeSnapshot,
     commitAuthoritativeIngest,
     updateAccountWorth,
@@ -3644,7 +3653,7 @@ function TokenListBlock({
     accountUtils.isHwWallet({ walletId: wallet.id }) &&
     !accountUtils.isHwHiddenWallet({ wallet }) &&
     !accountUtils.isQrWallet({ walletId: wallet.id }) &&
-    isProtocolV2ProductType(portfolioSyncDeviceType),
+    supportsPortfolioSync,
   );
 
   const refreshPortfolioCategories = useCallback(
@@ -3782,7 +3791,7 @@ function TokenListBlock({
       !totalFiatCurrency ||
       !network ||
       !wallet ||
-      !isProtocolV2ProductType(portfolioSyncDeviceType) ||
+      !supportsPortfolioSync ||
       !accountUtils.isHwWallet({ walletId: wallet.id }) ||
       accountUtils.isQrWallet({ walletId: wallet.id })
     ) {
@@ -3896,7 +3905,7 @@ function TokenListBlock({
     listStructure.smallBalanceIds,
     network,
     needsHeldPortfolioPayload,
-    portfolioSyncDeviceType,
+    supportsPortfolioSync,
     tokenListStore,
     wallet,
   ]);
@@ -3905,6 +3914,7 @@ function TokenListBlock({
     if (
       !network?.id ||
       !silentPortfolioPayload ||
+      !supportsAutomaticPortfolioSync ||
       silentPortfolioPayloadEpochRef.current !== activeAccountEpoch ||
       silentPortfolioPayload.ownerAccountId !== account?.id ||
       silentPortfolioPayload.ownerNetworkId !== network.id ||
@@ -4052,6 +4062,7 @@ function TokenListBlock({
     refreshPortfolioCategories,
     setPortfolioCategoryRefresh,
     silentPortfolioPayload,
+    supportsAutomaticPortfolioSync,
   ]);
 
   const toastPortfolioUpdateFailed = useCallback(
@@ -4772,7 +4783,7 @@ function TokenListBlock({
     accountUtils.isHwWallet({ walletId: wallet.id }) &&
     !accountUtils.isHwHiddenWallet({ wallet }) &&
     !accountUtils.isQrWallet({ walletId: wallet.id }) &&
-    isProtocolV2ProductType(portfolioSyncDeviceType),
+    supportsPortfolioSync,
   );
 
   useEffect(() => {

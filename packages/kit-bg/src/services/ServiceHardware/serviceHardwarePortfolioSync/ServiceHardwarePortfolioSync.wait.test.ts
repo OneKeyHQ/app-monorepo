@@ -66,6 +66,7 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
     isDesktop: false,
     isJest: true,
     isNative: true,
+    isNativeAndroid: false,
     isSupportDesktopBle: false,
     isSupportWebUSB: false,
   },
@@ -1505,6 +1506,53 @@ describe('ServiceHardwarePortfolioSync.syncSettledPortfolio', () => {
     );
     expect(uploadPortfolioPackage).toHaveBeenCalledTimes(1);
     portfolioSyncResultSpy.mockRestore();
+  });
+
+  test('sends a v2 overview to the Android Classic 2 prototype only on request', async () => {
+    jest.replaceProperty(platformEnv, 'isNativeAndroid', true);
+    const { service, serviceInternals, uploadPortfolioPackage } =
+      prepareHardwareSync({
+        busyResults: [false, false],
+        hardwareTransportType: EHardwareTransportType.BLE,
+      });
+    const device = {
+      id: 'db-device-1',
+      connectId: 'PRO2_CONNECT_ID',
+      connectProtocol: 'V2',
+      deviceType: EDeviceType.Unknown,
+      deviceStateInfo: {
+        protocol: 'V2',
+        identity: {
+          deviceType: EDeviceType.Unknown,
+          deviceId: 'PRO2_DEVICE_ID',
+          vendor: 'onekey.so',
+          label: 'OneKey Classic2',
+        },
+        versions: { firmware: '1.0.3' },
+      },
+      vendor: EHardwareVendor.onekey,
+    } as Awaited<ReturnType<typeof localDb.getDeviceSafe>>;
+    jest.mocked(localDb.getWalletDeviceSafe).mockResolvedValue(device);
+    jest.mocked(localDb.getDeviceSafe).mockResolvedValue(device);
+    const eventPayload = buildHardwarePayload();
+
+    await service.notifyAllNetworksTokenListSettled(eventPayload);
+    expect(serviceInternals.submitPortfolioJsonToServer).not.toHaveBeenCalled();
+    expect(uploadPortfolioPackage).not.toHaveBeenCalled();
+
+    await expect(
+      service.syncPortfolio({ eventPayload, syncMode: 'interactive' }),
+    ).resolves.toBe(true);
+    expect(serviceInternals.submitPortfolioJsonToServer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        artifacts: expect.objectContaining({
+          portfolio: expect.objectContaining({ v: 2 }),
+        }),
+      }),
+    );
+    expect(uploadPortfolioPackage).toHaveBeenCalledWith(
+      expect.objectContaining({ uiMode: 'progress' }),
+    );
   });
 
   test('keeps Pro2 firmware 1.0.1 on the v1 payload', async () => {

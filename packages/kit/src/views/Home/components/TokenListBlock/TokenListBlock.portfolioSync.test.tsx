@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 import { act, render, waitFor } from '@testing-library/react';
 
+import type { IDBDevice } from '@onekeyhq/kit-bg/src/dbs/local/types';
 import type { IPortfolioCategoryRefreshResult } from '@onekeyhq/kit-bg/src/services/ServiceHardware/serviceHardwarePortfolioSync/ServiceHardwarePortfolioSync';
 import {
   EAppEventBusNames,
@@ -77,6 +78,7 @@ const mockWallet = {
     id: 'device-1',
     connectId: 'usb-1',
     deviceType: 'pro2',
+    deviceStateInfo: undefined as IDBDevice['deviceStateInfo'],
   },
 };
 const mockActiveAccount = () => ({
@@ -586,6 +588,47 @@ describe('Home automatic Portfolio sync', () => {
     };
     mockAllNetworkResult = undefined;
     mockFetchTokens.mockResolvedValue(tokenResponse());
+  });
+
+  it('offers manual portfolio sync for Classic 2 without starting a silent sync', async () => {
+    const originalDevice = mockWallet.associatedDeviceInfo;
+    const originalAndroid = platformEnv.isNativeAndroid;
+    mockWallet.associatedDeviceInfo = {
+      ...originalDevice,
+      deviceType: 'unknown',
+      deviceStateInfo: {
+        protocol: 'V2',
+        identity: {
+          deviceType: 'unknown',
+          vendor: 'onekey.so',
+          label: 'OneKey Classic2',
+        },
+        versions: { firmware: '1.0.3' },
+      } as IDBDevice['deviceStateInfo'],
+    };
+    platformEnv.isNativeAndroid = true;
+    mockPublishRefreshedHeader = true;
+
+    try {
+      render(<TokenListBlock />);
+      await refresh();
+      expect(mockNotifySettled).not.toHaveBeenCalled();
+      expect(mockUpdateSyncUi).toHaveBeenLastCalledWith(
+        expect.objectContaining({ visible: true, disabled: false }),
+      );
+      const { request } = mockUpdateSyncUi.mock.calls.at(-1)?.[0] as {
+        request: () => void;
+      };
+      await act(async () => request());
+      await waitFor(() =>
+        expect(mockSyncPortfolio).toHaveBeenCalledWith(
+          expect.objectContaining({ syncMode: 'interactive' }),
+        ),
+      );
+    } finally {
+      mockWallet.associatedDeviceInfo = originalDevice;
+      platformEnv.isNativeAndroid = originalAndroid;
+    }
   });
 
   it('refreshes All Networks when a persistent extension window regains focus', async () => {
