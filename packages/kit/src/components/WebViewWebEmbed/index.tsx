@@ -14,7 +14,6 @@ import {
 import {
   ANDROID_WEB_EMBED_DOCUMENT_URL,
   EWebEmbedRoutePath,
-  IOS_WEB_EMBED_DOCUMENT_URL,
   WEB_EMBED_ANDROID_LOCAL_ORIGIN,
 } from '@onekeyhq/shared/src/consts/webEmbedConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
@@ -54,15 +53,9 @@ function getRuntimeBundleUrl() {
 
 function isPackagedRuntimeBundle() {
   const scriptUrl = getRuntimeBundleUrl();
-  if (platformEnv.isNativeAndroid) {
-    return /^assets:\/\/(?:index\.android\.bundle|common\.bundle)$/u.test(
-      scriptUrl,
-    );
-  }
-  return (
-    platformEnv.isNativeIOS &&
-    /^file:\/\/.*\.app\/(?:common\.bundle|main\.jsbundle)$/u.test(scriptUrl)
-  );
+  return platformEnv.isNativeAndroid
+    ? /^assets:\/\/(?:index\.android\.bundle|common\.bundle)$/u.test(scriptUrl)
+    : /^file:\/\/.*\.app\/(?:common\.bundle|main\.jsbundle)$/u.test(scriptUrl);
 }
 
 function getDevSessionWebEmbedUrl() {
@@ -316,12 +309,12 @@ export function WebViewWebEmbed({
   }, [config?.url, devSettingsPersistAtom.enabled]);
 
   const webEmbedPath = useMemo(() => BundleUpdate.getWebEmbedPath(), []);
-  // The scoped loader only serves install-time assets. Prime checkout uses
-  // external payment frames and OTA assets have their own verified loader.
-  const useBundledAssetLoader =
+  // Keep each platform's existing document URL: switching origins can strand scan databases.
+  // Only the bundled singleton opts in; dev, OTA, and checkout keep their own paths.
+  const restrictBundledNavigation =
     !!isSingleton &&
     platformEnv.isProduction &&
-    (platformEnv.isNativeAndroid || platformEnv.isNativeIOS) &&
+    platformEnv.isNative &&
     !remoteUrl &&
     !webEmbedPath &&
     isPackagedRuntimeBundle();
@@ -338,7 +331,7 @@ export function WebViewWebEmbed({
       const nativeUri = getAndroidLocalOriginWebEmbedUrl(webEmbedPath);
       defaultLogger.app.webembed.webEmbedWebViewSource({
         nativeUri,
-        useBundledAssetLoader,
+        restrictBundledNavigation,
       });
       return { uri: nativeUri };
     }
@@ -349,18 +342,16 @@ export function WebViewWebEmbed({
     }
     // iOS
     if (platformEnv.isNativeIOS) {
-      const uri = useBundledAssetLoader
-        ? IOS_WEB_EMBED_DOCUMENT_URL
-        : 'web-embed/index.html';
+      const uri = 'web-embed/index.html';
       defaultLogger.app.webembed.webEmbedWebViewSource({
         nativeUri: uri,
-        useBundledAssetLoader,
+        restrictBundledNavigation,
       });
       return { uri };
     }
     defaultLogger.app.webembed.webEmbedWebViewSource({});
     return undefined;
-  }, [remoteUrl, useBundledAssetLoader, webEmbedPath]);
+  }, [remoteUrl, restrictBundledNavigation, webEmbedPath]);
 
   useEffect(() => {
     defaultLogger.app.webembed.webEmbedWebViewUriChanged({
@@ -456,7 +447,7 @@ export function WebViewWebEmbed({
 
     return (
       <WebView
-        oneKeyWebEmbedAssets={useBundledAssetLoader || undefined}
+        oneKeyWebEmbedAssets={restrictBundledNavigation || undefined}
         allowFileAccess={allowFileAccessByUrl}
         allowFileAccessFromFileURLs={allowFileAccessByUrl}
         allowingReadAccessToURL={iosAllowingReadAccessToURL}
@@ -512,7 +503,7 @@ export function WebViewWebEmbed({
     iosAllowingReadAccessToURL,
     remoteUrl,
     nativeWebviewSource,
-    useBundledAssetLoader,
+    restrictBundledNavigation,
     onWebViewRef,
     customReceiveHandler,
     handleSingletonReceive,

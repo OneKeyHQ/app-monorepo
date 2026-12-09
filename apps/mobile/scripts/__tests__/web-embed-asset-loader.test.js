@@ -27,6 +27,9 @@ public class WebEmbedUrlPolicyFixture {
     if (!value) throw new AssertionError(message);
   }
   public static void main(String[] args) {
+    check(OneKeyWebEmbedUrlPolicy.shouldUseScopedLoader(true, true), "supported scoped loader");
+    check(!OneKeyWebEmbedUrlPolicy.shouldUseScopedLoader(true, false), "old provider keeps existing path");
+    check(!OneKeyWebEmbedUrlPolicy.shouldUseScopedLoader(false, true), "opt-out keeps existing path");
     String origin = OneKeyWebEmbedUrlPolicy.ORIGIN;
     check(OneKeyWebEmbedUrlPolicy.isDocumentUrl(origin + "/web-embed/index.html#/webembed/api?test=1"), "hash route");
     check("web-embed/static/js/1.abcd.chunk.js".equals(OneKeyWebEmbedUrlPolicy.getAssetPath(origin + "/web-embed/static/js/1.abcd.chunk.js")), "nested asset");

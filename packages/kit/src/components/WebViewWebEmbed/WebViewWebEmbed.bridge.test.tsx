@@ -6,7 +6,6 @@ import { WebViewWebEmbed } from '@onekeyhq/kit/src/components/WebViewWebEmbed';
 import {
   ANDROID_WEB_EMBED_DOCUMENT_URL,
   EWebEmbedRoutePath,
-  IOS_WEB_EMBED_DOCUMENT_URL,
   WEB_EMBED_ANDROID_LOCAL_ORIGIN,
 } from '@onekeyhq/shared/src/consts/webEmbedConsts';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -161,7 +160,7 @@ describe('WebViewWebEmbed bridge ownership', () => {
 
 describe('packaged WebEmbed activation', () => {
   it.each([
-    ['iOS', true, true, '', true, IOS_WEB_EMBED_DOCUMENT_URL],
+    ['iOS', true, true, '', true, 'web-embed/index.html'],
     ['Android', false, true, '', true, ANDROID_WEB_EMBED_DOCUMENT_URL],
     ['iOS dev', true, false, '', true, 'web-embed/index.html'],
     ['Android dev', false, false, '', true, ANDROID_WEB_EMBED_DOCUMENT_URL],
@@ -208,13 +207,16 @@ describe('packaged WebEmbed activation', () => {
 
   it('does not enable the native loader from OTA JS without verified OTA web assets', async () => {
     platformEnv.isProduction = true;
-    mockScriptURL = 'file:///Library/onekey-bundle/update/common.bundle';
+    platformEnv.isNativeIOS = false;
+    platformEnv.isNativeAndroid = true;
+    mockScriptURL =
+      'file:///data/user/0/so.onekey/onekey-bundle/update/common.bundle';
     const view = await mount({
       isSingleton: true,
       hashRoutePath: EWebEmbedRoutePath.webEmbedApi,
     });
     expect(mockWebViewProps?.nativeWebviewSource).toEqual({
-      uri: 'web-embed/index.html',
+      uri: ANDROID_WEB_EMBED_DOCUMENT_URL,
     });
     expect(mockWebViewProps?.oneKeyWebEmbedAssets).toBeUndefined();
     view.unmount();
