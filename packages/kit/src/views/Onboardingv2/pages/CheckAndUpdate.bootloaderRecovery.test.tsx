@@ -216,6 +216,10 @@ jest.mock('../hooks/usePrepareUSBConnectForFirmwareUpdate', () => ({
   usePrepareUSBConnectForFirmwareUpdate: () => mockTransport,
 }));
 jest.mock('../utils', () => ({ getForceTransportType: jest.fn() }));
+const mockIsFindMyCertificationBuild = jest.fn(() => false);
+jest.mock('@onekeyhq/shared/src/config/findMyTestBuild', () => ({
+  isFindMyCertificationBuild: () => mockIsFindMyCertificationBuild(),
+}));
 const mockPro2FindMyTest = {
   skipDeviceVerify: false,
   skipFirmwareUpdateCheck: false,
@@ -315,10 +319,12 @@ describe('CheckAndUpdate post-update bootloader recovery', () => {
   afterEach(() => {
     jest.useRealTimers();
     jest.restoreAllMocks();
+    mockIsFindMyCertificationBuild.mockReturnValue(false);
     mockPro2FindMyTest.skipFirmwareUpdateCheck = false;
   });
 
-  it('skips the Pro 2 release check when the Find My test switch is on', async () => {
+  it('skips the Pro 2 release check when the Find My test switch is on in a certification build', async () => {
+    mockIsFindMyCertificationBuild.mockReturnValue(true);
     mockPro2FindMyTest.skipFirmwareUpdateCheck = true;
     const props = {
       route: { params: { deviceData: { device: mockDevice } } },
@@ -336,6 +342,25 @@ describe('CheckAndUpdate post-update bootloader recovery', () => {
     expect(
       screen.getByTestId(OnboardingTestIDs.checkAndUpdateContinueToSetupBtn),
     ).toBeTruthy();
+  });
+
+  it('keeps running the Pro 2 release check on ordinary builds even if skipFirmwareUpdateCheck is true', async () => {
+    mockIsFindMyCertificationBuild.mockReturnValue(false);
+    mockPro2FindMyTest.skipFirmwareUpdateCheck = true;
+    mockCheckRelease.mockResolvedValueOnce({
+      hasUpgrade: false,
+      features: mockApplicationFeatures,
+    });
+    const props = {
+      route: { params: { deviceData: { device: mockDevice } } },
+      navigation: mockNavigation,
+    } as unknown as ComponentProps<typeof CheckAndUpdate>;
+    render(<CheckAndUpdate {...props} />);
+    fireEvent.click(
+      screen.getByTestId(OnboardingTestIDs.checkAndUpdateVerifyBtn),
+    );
+    await advanceTime(1500);
+    expect(mockCheckRelease).toHaveBeenCalledTimes(1);
   });
 
   it('closes the authenticity stage as soon as verification is skipped', async () => {

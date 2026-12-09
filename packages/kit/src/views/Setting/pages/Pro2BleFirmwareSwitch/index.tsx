@@ -104,7 +104,7 @@ function isPro2Device(device: IPro2BleDevice) {
 }
 
 function deviceTitle(device: IPro2BleDevice) {
-  return device.name || device.localName || 'Pro 2';
+  return device.localName || device.name || 'Pro 2';
 }
 
 function formatKilobytes(byteLength: number) {

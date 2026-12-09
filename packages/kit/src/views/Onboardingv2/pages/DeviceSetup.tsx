@@ -15,6 +15,7 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import { usePro2FindMyTestPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { isFindMyCertificationBuild } from '@onekeyhq/shared/src/config/findMyTestBuild';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EOnboardingPagesV2 } from '@onekeyhq/shared/src/routes/onboardingv2';
@@ -79,6 +80,7 @@ function isFindMyDevDevice(
   skipDeviceVerify: boolean,
 ) {
   return (
+    isFindMyCertificationBuild() &&
     skipDeviceVerify &&
     (device?.deviceType === EDeviceType.Pro2 ||
       device?.deviceType === EDeviceType.Neo)

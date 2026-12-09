@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
 
 import type { IAirGapUrJson } from '@onekeyhq/qr-wallet-sdk';
+import { isFindMyCertificationBuild } from '@onekeyhq/shared/src/config/findMyTestBuild';
 import type { IOneKeyError } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import type { IHardwareDeviceColor } from '@onekeyhq/shared/src/utils/hardwareDeviceColors';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
@@ -545,6 +546,7 @@ export type IPro2FindMyTestPersistAtom = {
   skipDeviceVerify: boolean;
   skipFirmwareUpdateCheck: boolean;
 };
+const isCertificationBuild = isFindMyCertificationBuild();
 export const {
   target: pro2FindMyTestPersistAtom,
   use: usePro2FindMyTestPersistAtom,
@@ -552,7 +554,7 @@ export const {
   persist: true,
   name: EAtomNames.pro2FindMyTestPersistAtom,
   initialValue: {
-    skipDeviceVerify: true,
-    skipFirmwareUpdateCheck: true,
+    skipDeviceVerify: isCertificationBuild,
+    skipFirmwareUpdateCheck: isCertificationBuild,
   },
 });

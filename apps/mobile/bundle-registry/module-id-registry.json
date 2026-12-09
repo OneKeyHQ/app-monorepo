@@ -28517,6 +28517,7 @@
     "packages/shared/src/config/appConfig.ts": 9253,
     "packages/shared/src/config/endpointsMap.ts": 20385,
     "packages/shared/src/config/extensionConfig.ts": 2190,
+    "packages/shared/src/config/findMyTestBuild.ts": 12648,
     "packages/shared/src/config/networkIds.ts": 22055,
     "packages/shared/src/config/oneKeyIdAuth.ts": 2656,
     "packages/shared/src/config/presetNetworks.ts": 5446,
