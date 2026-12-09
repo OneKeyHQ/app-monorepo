@@ -122,12 +122,21 @@ const PICTURE_STYLE: CSSProperties = {
  * press, so none reaches a chart under it that has yet to draw.
  */
 export function TradingViewNativeLayoutSwitchCover({
+  onChartsBack,
   picture,
 }: {
+  /**
+   * Called in the commit that brings back the charts under the cover, once
+   * they are mounted. A busy page can commit them frames after it was asked.
+   */
+  onChartsBack?: () => void;
   picture: ITradingViewNativeChartsPicture | null;
 }) {
   const pictureRef = useRef<HTMLDivElement>(null);
   const [isLong, setIsLong] = useState(false);
+  useLayoutEffect(() => {
+    onChartsBack?.();
+  }, [onChartsBack]);
   useLayoutEffect(() => {
     const host = pictureRef.current;
     if (host && picture) return picture.show(host);

@@ -13,6 +13,7 @@ export function copyTradingViewNativeChartsPicture(
 
 /** Stands in for the page's charts while a layout opens. */
 export function TradingViewNativeLayoutSwitchCover(_props: {
+  onChartsBack?: () => void;
   picture: ITradingViewNativeChartsPicture | null;
 }) {
   return (

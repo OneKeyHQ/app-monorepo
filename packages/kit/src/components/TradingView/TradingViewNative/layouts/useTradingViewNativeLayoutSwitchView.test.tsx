@@ -43,12 +43,14 @@ function Chart({ label }: { label: string }) {
 }
 
 // A page as the layouts provider builds it, showing `charts` while it is on
-// `symbol`.
+// `symbol`. A busy page renders what it shows `renderDelayMs` late.
 function Page({
   charts,
+  renderDelayMs,
   symbol = 'BTC',
 }: {
   charts: string[];
+  renderDelayMs?: number;
   symbol?: string;
 }) {
   const [view, setView] = useState<ITradingViewNativeLayoutChartsView>({
@@ -60,7 +62,9 @@ function Page({
   const chartsRef = useRef<HTMLDivElement>(null);
   switchView = useTradingViewNativeLayoutSwitchView({
     chartsRef,
-    onChartsViewChange: setView,
+    onChartsViewChange: renderDelayMs
+      ? (next) => setTimeout(() => setView(next), renderDelayMs)
+      : setView,
     sourceKey: symbol,
   });
   const { chartSettle } = switchView;
@@ -240,6 +244,40 @@ describe('useTradingViewNativeLayoutSwitchView', () => {
     passFrames();
     expect(cover()).toBeNull();
     expect(liveChart('SOL')).not.toBeNull();
+  });
+
+  it('waits for charts that the page renders after its next frames', () => {
+    const view = render(<Page charts={['BTC']} renderDelayMs={100} />);
+    act(() => switchView.hideCharts());
+    act(() => jest.advanceTimersByTime(100));
+    expect(cover()?.textContent).toBe('BTC');
+    view.rerender(<Page charts={['ETH']} renderDelayMs={100} />);
+    act(() => switchView.returnCharts());
+    // Frames pass before the page renders the charts that are back.
+    passFrames();
+    act(() => jest.advanceTimersByTime(100));
+    expect(liveChart('ETH')).not.toBeNull();
+    expect(chartsElement('ETH')?.style.visibility).toBe('hidden');
+    expect(cover()?.textContent).toBe('BTC');
+    settle('ETH');
+    passFrames();
+    act(() => jest.advanceTimersByTime(100));
+    expect(cover()).toBeNull();
+  });
+
+  it('shows a page that mounts no chart once it renders them on another symbol', () => {
+    const view = render(<Page charts={['BTC']} renderDelayMs={100} />);
+    act(() => switchView.hideCharts());
+    act(() => jest.advanceTimersByTime(100));
+    view.rerender(<Page charts={[]} renderDelayMs={100} />);
+    act(() => switchView.returnCharts());
+    // The page renders the charts back and its new symbol in one go.
+    view.rerender(<Page charts={[]} renderDelayMs={100} symbol="ETH" />);
+    act(() => jest.advanceTimersByTime(100));
+    expect(screen.queryByTestId(LOADING)).not.toBeNull();
+    passFrames();
+    act(() => jest.advanceTimersByTime(100));
+    expect(cover()).toBeNull();
   });
 
   it('shows a page that mounts no chart at once', () => {

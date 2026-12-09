@@ -156,10 +156,15 @@ export function useTradingViewNativeLayoutSwitchView({
     stateRef.current = { ...state, phase: 'settling' };
     latest.current.onChartsViewChange({
       hasCharts: true,
-      cover: <TradingViewNativeLayoutSwitchCover picture={state.picture} />,
+      // Checked from the commit that mounts the charts, for a page that
+      // mounts none.
+      cover: (
+        <TradingViewNativeLayoutSwitchCover
+          picture={state.picture}
+          onChartsBack={showChartsOnceSettled}
+        />
+      ),
     });
-    // For a page that mounts no chart.
-    showChartsOnceSettled();
   }, [showCharts, showChartsOnceSettled]);
 
   // Before the page paints its new symbol, so no frame shows the picture of
@@ -174,11 +179,17 @@ export function useTradingViewNativeLayoutSwitchView({
       return;
     }
     stateRef.current = { ...state, picture: null };
+    const isSettling = state.phase === 'settling';
     latest.current.onChartsViewChange({
-      hasCharts: state.phase === 'settling',
-      cover: <TradingViewNativeLayoutSwitchCover picture={null} />,
+      hasCharts: isSettling,
+      cover: (
+        <TradingViewNativeLayoutSwitchCover
+          picture={null}
+          onChartsBack={isSettling ? showChartsOnceSettled : undefined}
+        />
+      ),
     });
-  }, [sourceKey]);
+  }, [showChartsOnceSettled, sourceKey]);
 
   const chartSettle = useMemo<ITradingViewNativeChartSettle>(
     () => ({
