@@ -81,6 +81,8 @@ yalc.lock
 
 stats.json
 stats.html
+lavamoat/**/policy-debug.json
+/lavamoat/review/
 .java-version
 .eslintcache
 .oxlintrc.*.tmp.json

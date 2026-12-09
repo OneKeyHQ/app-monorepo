@@ -1,4 +1,4 @@
-// cspell:words codacy
+// cspell:words codacy lavamoat
 const DEFAULT_CONSTRAINTS = [
   'Do not relax CI rules, budgets, thresholds, or test assertions unless the issue proves they are wrong.',
   'Prefer a focused code fix over broad ignores, retries, sleeps, or workflow-only masking.',
@@ -153,6 +153,30 @@ const ciFailureConfigs = {
       'Do not disable blockOnFailure or lower minimumReleaseAge.days.',
       'Do not add an allowlist entry unless the package is trusted and the security rationale is explicit.',
       'Never commit secrets, tokens, private keys, mnemonics, or credentials while investigating package changes.',
+    ],
+    runtimeNotes: [RUNTIME_NOTES.ciOnly],
+  },
+  lavamoat: {
+    label: 'lavamoat-failure',
+    titlePrefix: 'Nightly LavaMoat validation failed',
+    summary:
+      'The scheduled LavaMoat policy validation or protected runtime smoke test failed.',
+    artifactName: 'lavamoat-*-smoke / lavamoat-policy-diff-*',
+    promptIntro:
+      'Fix the OneKey nightly LavaMoat validation failure by inspecting the failing target job and its uploaded smoke or policy-diff artifacts.',
+    diagnostics: [
+      'Open the linked workflow run and identify which parallel job failed (tooling-and-mobile, web, desktop-renderer, ext, web-embed, or cli-and-desktop-node).',
+      'If check-working-tree failed, inspect the uploaded lavamoat-policy-diff-* artifact and policy review summary to confirm whether new globals/modules are legitimate before refreshing policies.',
+      'If a protected runtime smoke test failed, download the corresponding lavamoat-*-smoke artifact and inspect report.json, error-review.json, and failure.png.',
+    ],
+    commands: [
+      'yarn install --immutable',
+      'yarn lavamoat:validate-artifacts',
+      'yarn lavamoat:test-tooling',
+    ],
+    constraints: [
+      'Do not weaken SES lockdown options, LavaMoat compartment isolation, or smoke assertions without proving the failure is an expected non-LavaMoat behavior.',
+      'Keep validate-lavamoat-policies.yml read-only (never grant contents: write).',
     ],
     runtimeNotes: [RUNTIME_NOTES.ciOnly],
   },

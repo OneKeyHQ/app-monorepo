@@ -118,6 +118,20 @@ describe('parseLockfileDiff', () => {
     ]);
   });
 
+  test('extracts in-place resolution updates when the descriptor header is unchanged', () => {
+    const diff = `
++++ b/yarn.lock
+@@ -42759,4 +42759,4 @@
+ "playwright-core@npm:^1.50.0":
+-  version: 1.50.0
+-  resolution: "playwright-core@npm:1.50.0"
++  version: 1.51.0
++  resolution: "playwright-core@npm:1.51.0"
+`;
+    const result = parseLockfileDiff(diff);
+    expect(result).toEqual([{ name: 'playwright-core', version: '1.51.0' }]);
+  });
+
   test('resolves scoped npm alias with scoped target', () => {
     const diff = `
 +"@react-native-async-storage/async-storage@npm:@onekeyfe/react-native-async-storage@3.0.15":

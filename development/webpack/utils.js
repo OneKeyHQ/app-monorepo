@@ -6,7 +6,7 @@ const { EXT_CHANNEL, TARGET_BROWSER } = require('./constant');
 
 exports.createResolveExtensions = function ({ platform, configName }) {
   const result = uniq([
-    // .chrome-ext.ts, .firefox-ext.ts
+    // .chrome-ext.ts, .edge-ext.ts
     ...(EXT_CHANNEL && TARGET_BROWSER
       ? ['.ts', '.tsx', '.js', '.jsx'].map(
           (ext) => `.${TARGET_BROWSER}-${platform}${ext}`,
@@ -26,7 +26,8 @@ exports.createResolveExtensions = function ({ platform, configName }) {
       : []),
     // .ext.ts, .web.ts, .desktop.ts, .android.ts, .ios.ts, .native.ts
     ...['.ts', '.tsx', '.js', '.jsx'].map((ext) => `.${platform}${ext}`),
-    ...(platform === 'web' || platform === 'webEmbed'
+    ...(platform === developmentConsts.platforms.web ||
+    platform === developmentConsts.platforms.webEmbed
       ? [
           '.web-only.ts',
           '.web-only.tsx',

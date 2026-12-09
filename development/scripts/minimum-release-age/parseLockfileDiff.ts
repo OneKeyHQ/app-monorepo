@@ -52,6 +52,19 @@ export function parseLockfileDiff(diff: string): IPackageRef[] {
           results.push({ name, version });
         }
       }
+    } else {
+      // Also catch in-place updates where an existing descriptor header is
+      // unchanged in the diff, but its resolved npm version changed.
+      const resMatch = resolutionPattern.exec(line);
+      if (resMatch) {
+        const name = resMatch[1];
+        const version = resMatch[2];
+        const key = `${name}@${version}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          results.push({ name, version });
+        }
+      }
     }
   }
 

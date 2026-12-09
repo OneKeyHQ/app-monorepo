@@ -16,6 +16,7 @@ const {
 const { resolveCommitSha } = require('../utils/resolveCommitSha');
 
 const { isDev, PUBLIC_URL, NODE_ENV, ONEKEY_PROXY } = require('./constant');
+const { isLavaMoatEnabled } = require('./lavamoat');
 const { createResolveExtensions } = require('./utils');
 
 const IS_EAS_BUILD = !!process.env.EAS_BUILD;
@@ -167,7 +168,12 @@ const basePerformance = {
   maxEntrypointSize: 600_000,
 };
 
-module.exports = ({ platform, basePath, configName }) => {
+module.exports = ({
+  platform,
+  basePath,
+  configName,
+  firstPartyBabelPlugins = [],
+}) => {
   const babelLoaderOption = {
     babelrc: false,
     configFile: true,
@@ -177,7 +183,9 @@ module.exports = ({ platform, basePath, configName }) => {
     sourceMaps: isDev,
     inputSourceMap: isDev,
     cacheCompression: false,
-    cacheDirectory: path.resolve(basePath, 'node_modules/.cache/babel-loader'),
+    cacheDirectory:
+      process.env.ONEKEY_BABEL_CACHE_DIR ||
+      path.resolve(basePath, 'node_modules/.cache/babel-loader'),
   };
   const useBabelLoader = {
     loader: 'babel-loader',
@@ -291,8 +299,25 @@ module.exports = ({ platform, basePath, configName }) => {
           };
         },
       }),
+      ['web-embed', 'web', 'desktop'].includes(platform) &&
+        new webpack.NormalModuleReplacementPlugin(
+          /worker-loader[\\/]dist[\\/]runtime[\\/]inline\.js$/,
+          (resource) => {
+            // Both scanning chains keep their Worker entry in a `sdk` directory and need deferred Blob URL revocation for WKWebView OPFS.
+            if (
+              /[\\/](zcash[\\/]sdkZcash|xmr[\\/]sdkXmrRuntime)[\\/]sdk$/.test(
+                resource.context,
+              )
+            ) {
+              resource.request = path.join(
+                basePath,
+                '../../packages/core/src/chains/zcash/sdkZcash/sdk/inlineWorkerRuntime.js',
+              );
+            }
+          },
+        ),
       ...basePlugins,
-    ],
+    ].filter(Boolean),
     module: {
       strictExportPresence: false,
       rules: [
@@ -393,20 +418,34 @@ module.exports = ({ platform, basePath, configName }) => {
               test: /\.(js|mjs|jsx|ts|tsx)$/,
               exclude: [/node_modules/],
               use: [
-                useBabelLoader,
-                {
-                  loader: 'tamagui-loader',
-                  options: {
-                    config: path.join(
-                      basePath,
-                      '../../packages/components/tamagui.config.ts',
-                    ),
-                    components: ['tamagui'],
-                    importsWhitelist: [],
-                    logTimings: false,
-                    disableExtraction: isDev,
-                  },
-                },
+                firstPartyBabelPlugins.length
+                  ? {
+                      ...useBabelLoader,
+                      options: {
+                        ...babelLoaderOption,
+                        plugins: firstPartyBabelPlugins,
+                      },
+                    }
+                  : useBabelLoader,
+                // Match the shipping Rspack builds. Tamagui's extractor uses
+                // the classic compiler API, which TypeScript 7 no longer exports.
+                ...(isLavaMoatEnabled()
+                  ? []
+                  : [
+                      {
+                        loader: 'tamagui-loader',
+                        options: {
+                          config: path.join(
+                            basePath,
+                            '../../packages/components/tamagui.config.ts',
+                          ),
+                          components: ['tamagui'],
+                          importsWhitelist: [],
+                          logTimings: false,
+                          disableExtraction: isDev,
+                        },
+                      },
+                    ]),
               ],
               resolve: { fullySpecified: false },
             },
@@ -501,7 +540,19 @@ module.exports = ({ platform, basePath, configName }) => {
                 /[\\/]packages[\\/]components[\\/]src[\\/]primitives[\\/]Icon[\\/]react[\\/]/;
               return module.resource && iconTestRegex.test(module.resource);
             },
-            name: 'icons',
+            name: (module) => {
+              const resource = (module.resource || '').replaceAll(
+                path.sep,
+                '/',
+              );
+              const match = resource.match(
+                /\/Icon\/react\/([^/]+)\/([^/.]+)\.[jt]sx?$/,
+              );
+              const category = match?.[1] || 'misc';
+              const fileName = match?.[2] || 'misc';
+              const prefix = fileName.slice(0, 1).toLowerCase() || 'misc';
+              return `icons-${category}-${prefix}`;
+            },
             chunks: 'async',
             enforce: true,
             priority: 30,
