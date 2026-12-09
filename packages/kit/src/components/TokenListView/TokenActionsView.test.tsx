@@ -1,5 +1,7 @@
 /** @jest-environment jsdom */
 
+import type { ContextType } from 'react';
+
 import { act, render } from '@testing-library/react';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
@@ -10,11 +12,14 @@ import type { IAccountToken } from '@onekeyhq/shared/types/token';
 
 import TokenActionsView from './TokenActionsView';
 import {
+  HomeAggregateSwapContext,
   HomeSwapNetworksContext,
+  TokenListViewContext,
   TokenSwapHandoffContext,
 } from './TokenListViewContext';
 
 import type { ITokenSwapActionState } from './TokenActionsView';
+import type { ITokenListViewContextValue } from './TokenListViewContext';
 import type { ISwapEntryNetworks } from '../../hooks/useSwapEntryNetworks';
 
 const mockToast = jest.fn<void, [{ title: string }]>();
@@ -114,18 +119,56 @@ const algoToken: IAccountToken = {
   symbol: 'ALGO',
 };
 
-// Built outside the render call so the context value is not constructed in JSX.
+const usdcRow: IAccountToken = {
+  $key: 'aggregate_USDC',
+  address: 'aggregate_USDC',
+  decimals: 6,
+  isNative: false,
+  isAggregateToken: true,
+  name: 'USD Coin',
+  networkId: 'aggregate--0',
+  accountId: 'account-1',
+  symbol: 'USDC',
+};
+const algoUsdc: IAccountToken = {
+  $key: 'algo--4160_31566704',
+  address: '31566704',
+  decimals: 6,
+  isNative: false,
+  name: 'USD Coin',
+  networkId: 'algo--4160',
+  networkName: 'Algorand',
+  accountId: 'account-1',
+  symbol: 'USDC',
+};
+const ethUsdc: IAccountToken = {
+  ...algoUsdc,
+  $key: 'evm--1_0xa0b8',
+  address: '0xa0b8',
+  networkId: 'evm--1',
+  networkName: 'Ethereum',
+};
+
+// Built outside the render call so the context values are not constructed in
+// JSX.
 const buildEntryNetworks = (value: ISwapEntryNetworks) => value;
+const buildAggregateSwap = (
+  value: ContextType<typeof HomeAggregateSwapContext>,
+) => value;
+const buildListContext = (value: ITokenListViewContextValue) => value;
 
 // The Home table draws the button itself: the row only reports its state.
 function renderRow({
   token = algoToken,
   swapNetworks,
   refreshSwapNetworks = jest.fn(async () => swapNetworks),
+  aggregateMembers,
 }: {
   token?: IAccountToken;
   swapNetworks?: ISwapNetwork[];
   refreshSwapNetworks?: () => Promise<ISwapNetwork[] | undefined>;
+  // The networks a merged All Networks row holds; set with an aggregate token.
+  aggregateMembers?: IAccountToken[];
 }) {
   const handoff = jest.fn();
   const nativeActionState = jest.fn<void, [ITokenSwapActionState]>();
@@ -133,10 +176,28 @@ function renderRow({
     swapNetworks,
     refreshSwapNetworks,
   });
+  const readMembers = jest.fn(() =>
+    (aggregateMembers ?? []).map((member) => ({ token: member })),
+  );
+  const aggregateSwap = buildAggregateSwap(
+    aggregateMembers ? { readMembers, beginSelection: () => () => true } : null,
+  );
+  const listContext = buildListContext({
+    ownedAggregateTokenListMap: aggregateMembers
+      ? { [token.$key]: { tokens: aggregateMembers } }
+      : {},
+  });
   render(
     <TokenSwapHandoffContext.Provider value={handoff}>
       <HomeSwapNetworksContext.Provider value={entryNetworks}>
-        <TokenActionsView token={token} nativeActionState={nativeActionState} />
+        <HomeAggregateSwapContext.Provider value={aggregateSwap}>
+          <TokenListViewContext.Provider value={listContext}>
+            <TokenActionsView
+              token={token}
+              nativeActionState={nativeActionState}
+            />
+          </TokenListViewContext.Provider>
+        </HomeAggregateSwapContext.Provider>
       </HomeSwapNetworksContext.Provider>
     </TokenSwapHandoffContext.Provider>,
   );
@@ -145,7 +206,7 @@ function renderRow({
     if (!state) throw new OneKeyLocalError('The row reported no Swap state');
     return state;
   };
-  return { getState, handoff, refreshSwapNetworks };
+  return { getState, handoff, readMembers, refreshSwapNetworks };
 }
 
 const networkReason = `${ETranslations.swap_network_not_supported__msg}:${JSON.stringify(
@@ -173,6 +234,37 @@ describe('TokenActionsView', () => {
     getState().onPress();
     expect(handoff).not.toHaveBeenCalled();
     expect(mockToast).not.toHaveBeenCalled();
+  });
+
+  it('greys out a merged row when Swap lacks the only network it holds', () => {
+    const { getState, readMembers, refreshSwapNetworks } = renderRow({
+      token: usdcRow,
+      aggregateMembers: [algoUsdc],
+      swapNetworks: [ethereum],
+    });
+
+    expect(getState()).toMatchObject({
+      disabled: true,
+      disabledReason: networkReason,
+    });
+    expect(refreshSwapNetworks).toHaveBeenCalledTimes(1);
+
+    getState().onPress();
+    expect(readMembers).not.toHaveBeenCalled();
+  });
+
+  it('leaves a merged row to pick on press while a held network can trade', () => {
+    const { getState, refreshSwapNetworks } = renderRow({
+      token: usdcRow,
+      aggregateMembers: [algoUsdc, ethUsdc],
+      swapNetworks: [ethereum],
+    });
+
+    expect(getState()).toMatchObject({
+      disabled: false,
+      disabledReason: undefined,
+    });
+    expect(refreshSwapNetworks).not.toHaveBeenCalled();
   });
 
   it('hands a token on a supported network to Swap without a check', () => {

@@ -38,6 +38,7 @@ import { resolveSwapNetworkAccount } from '../../views/Swap/hooks/useSwapAccount
 
 import {
   buildTokenActionSwapFromToken,
+  getHomeAggregateSwapBlock,
   getResolvedTokenActionToken,
   isResolvedTokenActionReady,
   selectHomeAggregateSwapSource,
@@ -126,8 +127,16 @@ function TokenActionsView(props: IProps) {
     isNative: resolvedActiveToken?.isNative,
     networkId: resolvedActiveToken?.networkId,
   });
-  // A merged All Networks row picks its network on press, so only a row with
-  // one network can be ruled out ahead of the press.
+  // A merged All Networks row picks its network on press; it is ruled out ahead
+  // of the press only when none of the networks it holds is left to pick.
+  const aggregateSwapBlock = isHomeAggregateSwap
+    ? getHomeAggregateSwapBlock({
+        members: aggregateTokens,
+        swapNetworks: homeSwapNetworks?.swapNetworks,
+      })
+    : undefined;
+  const isAggregateSwapBlocked = Boolean(aggregateSwapBlock);
+  const aggregateSwapBlockNetworkName = aggregateSwapBlock?.networkName;
   const swapNetworkSupport = isHomeAggregateSwap
     ? 'supported'
     : getSwapEntryNetworkSupport({
@@ -135,11 +144,13 @@ function TokenActionsView(props: IProps) {
         swapNetworks: homeSwapNetworks?.swapNetworks,
       });
   const isSwapNetworkUnsupported = swapNetworkSupport === 'unsupported';
+  const shouldRecheckSwapNetworks =
+    isSwapNetworkUnsupported || Boolean(aggregateSwapBlock?.recheckNetworks);
   const refreshSwapNetworks = homeSwapNetworks?.refreshSwapNetworks;
   useEffect(() => {
     // The cached catalog may predate a network Swap has added since.
-    if (isSwapNetworkUnsupported) void refreshSwapNetworks?.();
-  }, [isSwapNetworkUnsupported, refreshSwapNetworks]);
+    if (shouldRecheckSwapNetworks) void refreshSwapNetworks?.();
+  }, [refreshSwapNetworks, shouldRecheckSwapNetworks]);
 
   useEffect(() => {
     if (isHomeAggregateSwap) return;
@@ -363,12 +374,19 @@ function TokenActionsView(props: IProps) {
     token.$key,
   ]);
 
-  const swapNetworkUnsupportedMessage = network?.name
+  const swapTokenUnsupportedMessage = intl.formatMessage({
+    id: ETranslations.swap_token_not_supported__msg,
+  });
+  // Names the network when it is known to be the reason.
+  const unsupportedNetworkName = isHomeAggregateSwap
+    ? aggregateSwapBlockNetworkName
+    : network?.name;
+  const swapNetworkUnsupportedMessage = unsupportedNetworkName
     ? intl.formatMessage(
         { id: ETranslations.swap_network_not_supported__msg },
-        { network: network.name },
+        { network: unsupportedNetworkName },
       )
-    : intl.formatMessage({ id: ETranslations.swap_token_not_supported__msg });
+    : swapTokenUnsupportedMessage;
 
   const isMountedRef = useIsMounted();
   const homeAccountKey =
@@ -377,7 +395,7 @@ function TokenActionsView(props: IProps) {
   homeAccountKeyRef.current = homeAccountKey;
   const handleTokenOnSwap = useCallback(() => {
     if (isHomeAggregateSwap) {
-      void handleHomeAggregateSwap();
+      if (!isAggregateSwapBlocked) void handleHomeAggregateSwap();
       return;
     }
     if (
@@ -435,6 +453,7 @@ function TokenActionsView(props: IProps) {
     deriveType,
     handleHomeAggregateSwap,
     homeAggregateSwap,
+    isAggregateSwapBlocked,
     isHomeAggregateSwap,
     isMountedRef,
     isTokenActionReady,
@@ -449,17 +468,17 @@ function TokenActionsView(props: IProps) {
   ]);
 
   const swapDisabled = isHomeAggregateSwap
-    ? !activeAccount.ready || isSelecting
+    ? !activeAccount.ready || isSelecting || isAggregateSwapBlocked
     : !isTokenActionReady ||
       isSwapEntryDisabled ||
       isSwapNetworkUnsupported ||
       isSelecting;
   let swapDisabledReason: string | undefined;
-  if (!isHomeAggregateSwap && isTokenActionReady) {
+  if (isAggregateSwapBlocked) {
+    swapDisabledReason = swapNetworkUnsupportedMessage;
+  } else if (!isHomeAggregateSwap && isTokenActionReady) {
     if (isSwapEntryDisabled) {
-      swapDisabledReason = intl.formatMessage({
-        id: ETranslations.swap_token_not_supported__msg,
-      });
+      swapDisabledReason = swapTokenUnsupportedMessage;
     } else if (isSwapNetworkUnsupported) {
       swapDisabledReason = swapNetworkUnsupportedMessage;
     }
