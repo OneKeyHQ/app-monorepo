@@ -159,6 +159,13 @@ export type IOneKeySuiSignAndExecuteTransactionInput = Omit<
   transaction: string;
 };
 
-// Keep the runtime shape returned by the OneKey backend proxy for wallet-standard callers.
-export type IOneKeySuiSignAndExecuteTransactionOutput =
-  ISuiTransactionBlockResponse;
+// Wallet Standard 2.0 `sui:signAndExecuteTransaction` returns base64 BCS `effects`
+// alongside `digest`, `bytes`, and `signature` (preserving extra fields such as `rawEffects`).
+export type IOneKeySuiSignAndExecuteTransactionOutput = Omit<
+  ISuiTransactionBlockResponse,
+  'effects'
+> & {
+  bytes: string;
+  signature: string;
+  effects: string;
+};

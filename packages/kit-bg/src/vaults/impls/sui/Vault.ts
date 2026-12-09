@@ -18,6 +18,7 @@ import type {
 } from '@onekeyhq/core/src/types';
 import { appApiClient } from '@onekeyhq/shared/src/appApiClient/appApiClient';
 import {
+  OneKeyError,
   OneKeyInternalError,
   OneKeyLocalError,
 } from '@onekeyhq/shared/src/errors';
@@ -101,10 +102,54 @@ const SUI_KNOWN_CLIENT_NETWORKS = new Set<ISuiKnownClientNetwork>([
   'localnet',
 ]);
 
+const SUI_KNOWN_GENESIS_CHAIN_IDS: Partial<
+  Record<SuiClientTypes.Network, string>
+> = {
+  mainnet: '4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S',
+  testnet: '69WiPg3DAQiwdxfncX6wYQ2siKwAe6L9BZthQea3JNMD',
+};
+
 function isSuiKnownClientNetwork(
   network: string,
 ): network is ISuiKnownClientNetwork {
   return SUI_KNOWN_CLIENT_NETWORKS.has(network as ISuiKnownClientNetwork);
+}
+
+function isValidCustomRpcServiceInfo(
+  expectedNetwork: SuiClientTypes.Network,
+  response: { chain?: string; chainId?: string },
+): boolean {
+  const expected = expectedNetwork.toLowerCase();
+  const reportedChain = response.chain?.trim().toLowerCase();
+  const reportedChainId = response.chainId?.trim();
+  const expectedChainId = SUI_KNOWN_GENESIS_CHAIN_IDS[expectedNetwork];
+
+  if (expectedChainId) {
+    if (reportedChain && reportedChain !== expected) {
+      return false;
+    }
+    if (reportedChainId && reportedChainId !== expectedChainId) {
+      return false;
+    }
+    // Fail closed when neither chain name nor genesis chainId confirms the network.
+    return reportedChain === expected || reportedChainId === expectedChainId;
+  }
+
+  // Official Sui devnet or local nodes report chain: 'unknown'; reject mainnet/testnet nodes.
+  if (
+    reportedChain &&
+    reportedChain !== expected &&
+    reportedChain !== 'unknown'
+  ) {
+    return false;
+  }
+  if (
+    reportedChainId &&
+    Object.values(SUI_KNOWN_GENESIS_CHAIN_IDS).includes(reportedChainId)
+  ) {
+    return false;
+  }
+  return Boolean(reportedChain || reportedChainId);
 }
 
 function getTransferActionAddress(addresses: string[]) {
@@ -145,7 +190,11 @@ export default class Vault extends VaultBase {
 
   async getSuiClientNetwork(): Promise<SuiClientTypes.Network> {
     const chainId = await this.getNetworkChainId();
-    return chainId && isSuiKnownClientNetwork(chainId) ? chainId : 'mainnet';
+    if (chainId && isSuiKnownClientNetwork(chainId)) {
+      return chainId;
+    }
+    const network = await this.getNetwork();
+    return network.isTestnet ? 'testnet' : 'mainnet';
   }
 
   async getSuiClient(
@@ -219,7 +268,7 @@ export default class Vault extends VaultBase {
 
     const amountValue = new BigNumber(amount)
       .shiftedBy(tokenInfo.decimals)
-      .toFixed();
+      .toFixed(0, BigNumber.ROUND_FLOOR);
     const client = await this.getClient();
     const transaction = await transactionUtils.createTokenTransaction({
       client,
@@ -489,6 +538,10 @@ export default class Vault extends VaultBase {
 
     if (feeInfo?.feeBudget?.budget && feeInfo?.feeBudget?.gasPrice) {
       const newTx = Transaction.from(encodedTx.rawTx);
+      // Set sender before toJSON so CoinWithBalance intents can resolve when dApp omits sender.
+      newTx.setSenderIfNotSet(
+        encodedTx.sender || (await this.getAccountAddress()),
+      );
       // feeBudget values are integer MIST; setGas* strictly validate u64 since @mysten/sui 2.x
       newTx.setGasPrice(BigInt(feeInfo.feeBudget.gasPrice));
       newTx.setGasBudget(BigInt(feeInfo.feeBudget.budget));
@@ -505,12 +558,46 @@ export default class Vault extends VaultBase {
     return Promise.resolve(unsignedTx);
   }
 
+  private async prepareEncodedTxForApiEstimate(
+    encodedTx: IEncodedTxSui,
+  ): Promise<IEncodedTxSui> {
+    if (!encodedTx.rawTx) {
+      return encodedTx;
+    }
+    let tx: Transaction;
+    try {
+      tx = Transaction.from(encodedTx.rawTx);
+    } catch {
+      return encodedTx;
+    }
+    if (tx.isPreparedForSerialization()) {
+      return encodedTx;
+    }
+    const client = await this.getClient();
+    tx.setSenderIfNotSet(encodedTx.sender || (await this.getAccountAddress()));
+    return {
+      ...encodedTx,
+      rawTx: await tx.toJSON({ client }),
+    };
+  }
+
   override async estimateFee(
     params: IEstimateGasParams,
   ): Promise<IServerEstimateFeeResponse> {
     const encodedTx = params.encodedTx as IEncodedTxSui | undefined;
     if (encodedTx?.fixedProposal) {
       return this.estimateFixedProposalFee(encodedTx);
+    }
+
+    if (encodedTx) {
+      const preparedEncodedTx =
+        await this.prepareEncodedTxForApiEstimate(encodedTx);
+      if (preparedEncodedTx !== encodedTx) {
+        return this.estimateFeeByApi({
+          ...params,
+          encodedTx: preparedEncodedTx,
+        });
+      }
     }
 
     return this.estimateFeeByApi(params);
@@ -601,12 +688,12 @@ export default class Vault extends VaultBase {
         txid,
       };
     } catch (error: any) {
-      const { errorCode, message }: { errorCode: any; message: string } =
+      const { errorCode, message = '' }: { errorCode?: any; message?: string } =
         error || {};
 
       // payAllSui problem https://github.com/MystenLabs/sui/issues/6364
       // eslint-disable-next-line @typescript-eslint/restrict-template-expressions
-      const errorMessage = `${errorCode ?? ''} ${message}`;
+      const errorMessage = `${errorCode ?? ''} ${message}`.trim();
       if (message.indexOf('Insufficient gas:') !== -1) {
         // TODO: need to i18n insufficient fee message
         throw new OneKeyInternalError('msg__broadcast_tx_Insufficient_fee');
@@ -675,6 +762,12 @@ export default class Vault extends VaultBase {
     const client = await this.getCustomRpcClient(params.rpcUrl);
     const start = performance.now();
     const { response } = await client.ledgerService.getServiceInfo({});
+    if (params.validateChainId) {
+      const expectedNetwork = await this.getSuiClientNetwork();
+      if (!isValidCustomRpcServiceInfo(expectedNetwork, response)) {
+        throw new OneKeyError('Invalid chainId');
+      }
+    }
     return {
       responseTime: Math.floor(performance.now() - start),
       bestBlockNumber: Number(response.checkpointHeight ?? 0n),
@@ -749,14 +842,20 @@ export default class Vault extends VaultBase {
     params: IBuildOkxSwapEncodedTxParams,
   ): Promise<IEncodedTxSui> {
     const accountAddress = await this.getAccountAddress();
-    if (params.okxTx.from !== accountAddress) {
+    if (
+      !params.okxTx.from ||
+      normalizeSuiAddress(params.okxTx.from) !==
+        normalizeSuiAddress(accountAddress)
+    ) {
       throw new OneKeyInternalError('Invalid from address');
     }
-    const encodedTx = {
-      rawTx: Transaction.from(params.okxTx.data).serialize(),
+    const transaction = Transaction.from(params.okxTx.data);
+    transaction.setSenderIfNotSet(accountAddress);
+    const client = await this.getClient();
+    return {
+      rawTx: await transaction.toJSON({ client }),
       sender: params.okxTx.from,
     };
-    return Promise.resolve(encodedTx);
   }
 
   override async buildInternalDappEncodedTx(
@@ -777,9 +876,10 @@ export default class Vault extends VaultBase {
       throw new OneKeyInternalError('Invalid internal dapp transaction');
     }
     transaction.setSender(account.address);
-    return Promise.resolve({
-      rawTx: transaction.serialize(),
+    const client = await this.getClient();
+    return {
+      rawTx: await transaction.toJSON({ client }),
       sender: account.address,
-    });
+    };
   }
 }

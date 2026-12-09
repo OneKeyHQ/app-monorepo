@@ -1,4 +1,4 @@
-import { normalizeSuiAddress } from '@mysten/sui/utils';
+import { normalizeSuiAddress, toBase64 } from '@mysten/sui/utils';
 import { web3Errors } from '@onekeyfe/cross-inpage-provider-errors';
 import { IInjectedProviderNames } from '@onekeyfe/cross-inpage-provider-types';
 
@@ -368,7 +368,16 @@ class ProviderApiSui extends ProviderApiBase {
 
     if (!tx) throw new OneKeyLocalError('Transaction not found');
 
-    return Promise.resolve(tx);
+    const rawEffectsBase64 = tx.rawEffects?.length
+      ? toBase64(new Uint8Array(tx.rawEffects))
+      : '';
+
+    return Promise.resolve({
+      ...tx,
+      bytes: result.rawTx,
+      signature: result.signature ?? '',
+      effects: rawEffectsBase64,
+    });
   }
 }
 

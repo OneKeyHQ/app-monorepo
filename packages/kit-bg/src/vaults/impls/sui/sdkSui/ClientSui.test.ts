@@ -477,4 +477,50 @@ describe('waitPendingTransaction (gRPC)', () => {
       },
     ]);
   });
+
+  it('returns immediately when a transaction is finalized with failure status', async () => {
+    const getTransaction = jest.fn().mockResolvedValue({
+      $kind: 'FailedTransaction',
+      FailedTransaction: {
+        digest: 'digest-failed',
+        sender: `0x${'1'.repeat(64)}`,
+        signatures: [],
+        epoch: '1336',
+        timestampMs: 1_700_000_001_000,
+        checkpoint: '12347',
+        status: {
+          success: false,
+          error: { $kind: 'Unknown', message: 'MoveAbort' },
+        },
+        effects: {
+          bcs: new Uint8Array([1, 2]),
+          gasUsed: {
+            computationCost: '50',
+            storageCost: '0',
+            storageRebate: '0',
+            nonRefundableStorageFee: '0',
+          },
+          changedObjects: [],
+          dependencies: [],
+          eventsDigest: null,
+          gasObject: null,
+        },
+      },
+    });
+    const client = { getTransaction } as unknown as IOneKeySuiClient;
+    const tx = await waitPendingTransaction(
+      client,
+      'digest-failed',
+      { showRawEffects: true },
+      true,
+      5,
+    );
+
+    expect(getTransaction).toHaveBeenCalledTimes(1);
+    expect(tx?.effects?.status).toEqual({
+      status: 'failure',
+      error: 'MoveAbort',
+    });
+    expect(tx?.rawEffects).toEqual([1, 2]);
+  });
 });

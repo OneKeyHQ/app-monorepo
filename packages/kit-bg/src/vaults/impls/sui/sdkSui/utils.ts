@@ -534,9 +534,9 @@ export function waitPendingTransaction(
       }
     }
 
-    const success = transaction?.effects?.status?.status === 'success';
+    const status = transaction?.effects?.status?.status;
 
-    if (success === true) {
+    if (status === 'success' || status === 'failure') {
       return Promise.resolve(transaction);
     }
 
