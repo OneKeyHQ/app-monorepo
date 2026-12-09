@@ -1,4 +1,5 @@
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { IEarnFundingState } from '@onekeyhq/shared/types/earn/funding';
 
 import { resolveEarnFundingTxOutcome } from './earnFundingTxOutcome';
@@ -229,5 +230,73 @@ describe('the outcome of a replaced funding transaction', () => {
         syncReplacements: synced(),
       }),
     ).resolves.toEqual({ type: 'executed', txId: '0xb' });
+  });
+
+  it('records sanitized workflowDiagnostic warnings when receipt, replacement, or finalized nonce reads throw', async () => {
+    const spy = jest.spyOn(defaultLogger.staking.page, 'workflowDiagnostic');
+    const rpcErr = Object.assign(new OneKeyLocalError('secret 0xdeadbeef'), {
+      code: -32_602,
+    });
+    try {
+      await expect(
+        resolveEarnFundingTxOutcome({
+          state: { txId: '0xsecretTxHash' },
+          networkId: 'evm--59144',
+          readTx: async () => {
+            throw rpcErr;
+          },
+          syncReplacements: async () => {
+            throw rpcErr;
+          },
+          readConfirmedNonce: async () => 10,
+        }),
+      ).resolves.toEqual({ type: 'pending' });
+
+      await expect(
+        resolveEarnFundingTxOutcome({
+          state: { txId: '0xsecretTxHash' },
+          networkId: 'evm--59144',
+          readTx: async () => 'pending',
+          syncReplacements: synced({
+            status: 'submitted',
+            txId: '0xsecretTxHash',
+            nonce: 5,
+          }),
+          readConfirmedNonce: async () => {
+            throw rpcErr;
+          },
+        }),
+      ).resolves.toEqual({ type: 'pending' });
+
+      expect(spy).toHaveBeenCalledWith(
+        {
+          flow: 'funding',
+          step: 'resolveEarnFundingTxOutcome',
+          reason: 'readTxFailed',
+          networkId: 'evm--59144',
+        },
+        rpcErr,
+      );
+      expect(spy).toHaveBeenCalledWith(
+        {
+          flow: 'funding',
+          step: 'resolveEarnFundingTxOutcome',
+          reason: 'syncReplacementsFailed',
+          networkId: 'evm--59144',
+        },
+        rpcErr,
+      );
+      expect(spy).toHaveBeenCalledWith(
+        {
+          flow: 'funding',
+          step: 'resolveEarnFundingTxOutcome',
+          reason: 'readFinalizedNonceFailed',
+          networkId: 'evm--59144',
+        },
+        rpcErr,
+      );
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

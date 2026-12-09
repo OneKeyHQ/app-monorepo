@@ -1,3 +1,4 @@
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type {
   IEarnFundingReplacement,
   IEarnFundingState,
@@ -59,6 +60,7 @@ export async function resolveEarnFundingTxOutcome({
   readTx,
   readConfirmedNonce,
   syncReplacements,
+  networkId,
 }: {
   state: ISubmittedTx;
   readTx: (txId: string) => Promise<IEarnFundingTxRead>;
@@ -69,6 +71,7 @@ export async function resolveEarnFundingTxOutcome({
     funding: IEarnFundingState | null;
     whole: boolean;
   }>;
+  networkId?: string;
 }): Promise<IEarnFundingTxOutcome> {
   const readAll = ({ txId, replacements }: ISubmittedTx) => {
     // Each hash read once: an EVM hash may come back in either case
@@ -87,7 +90,18 @@ export async function resolveEarnFundingTxOutcome({
         async (candidate): Promise<IRead> => ({
           candidate,
           read: await readTx(candidate.txId).catch(
-            (): IEarnFundingTxRead => 'unreadable',
+            (error: unknown): IEarnFundingTxRead => {
+              defaultLogger.staking.page.workflowDiagnostic(
+                {
+                  flow: 'funding',
+                  step: 'resolveEarnFundingTxOutcome',
+                  reason: 'readTxFailed',
+                  networkId,
+                },
+                error,
+              );
+              return 'unreadable';
+            },
           ),
         }),
       ),
@@ -97,7 +111,18 @@ export async function resolveEarnFundingTxOutcome({
   if (outcome) return outcome;
   // Before the send is ruled out, History is read again: a speed-up the
   // record missed would otherwise look like a send that never ran
-  const synced = await syncReplacements().catch(() => undefined);
+  const synced = await syncReplacements().catch((error: unknown) => {
+    defaultLogger.staking.page.workflowDiagnostic(
+      {
+        flow: 'funding',
+        step: 'resolveEarnFundingTxOutcome',
+        reason: 'syncReplacementsFailed',
+        networkId,
+      },
+      error,
+    );
+    return undefined;
+  });
   const funding = synced?.whole ? synced.funding : undefined;
   if (
     funding?.status !== 'submitted' ||
@@ -105,7 +130,18 @@ export async function resolveEarnFundingTxOutcome({
     funding.nonce === undefined
   )
     return { type: 'pending' };
-  const confirmed = await readConfirmedNonce().catch(() => undefined);
+  const confirmed = await readConfirmedNonce().catch((error: unknown) => {
+    defaultLogger.staking.page.workflowDiagnostic(
+      {
+        flow: 'funding',
+        step: 'resolveEarnFundingTxOutcome',
+        reason: 'readFinalizedNonceFailed',
+        networkId,
+      },
+      error,
+    );
+    return undefined;
+  });
   if (confirmed === undefined || confirmed <= funding.nonce)
     return { type: 'pending' };
   // A receipt can arrive between the first read and the nonce, and a read

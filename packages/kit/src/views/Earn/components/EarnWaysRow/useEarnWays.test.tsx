@@ -23,6 +23,11 @@ const mockSwapSupport = jest.fn<
   [{ networkId: string }]
 >();
 const mockBuySupport = jest.fn<Promise<boolean>, [unknown]>();
+const mockGetNetworksByIds = jest.fn<
+  Promise<{ networks: Array<{ id: string; name: string }> }>,
+  [unknown]
+>();
+const mockWorkflowDiagnostic = jest.fn<void, [unknown, unknown?]>();
 const mockPending: { swapHistoryPendingList: unknown[] } = {
   swapHistoryPendingList: [],
 };
@@ -68,13 +73,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
     isTokenSupported: (params: unknown) => mockBuySupport(params),
   },
   serviceNetwork: {
-    getNetworksByIds: () =>
-      Promise.resolve({
-        networks: [
-          { id: 'evm--8453', name: 'Base' },
-          { id: 'evm--42161', name: 'Arbitrum' },
-        ],
-      }),
+    getNetworksByIds: (params: unknown) => mockGetNetworksByIds(params),
   },
 }));
 jest.mock(
@@ -95,7 +94,15 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/InAppNotification', () => ({
   useInAppNotificationAtom: () => [mockPending],
 }));
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
-  defaultLogger: { wallet: { walletActions: { actionTrade: jest.fn() } } },
+  defaultLogger: {
+    wallet: { walletActions: { actionTrade: jest.fn() } },
+    staking: {
+      page: {
+        workflowDiagnostic: (payload: unknown, error?: unknown) =>
+          mockWorkflowDiagnostic(payload, error),
+      },
+    },
+  },
 }));
 jest.mock('./earnErrorToast', () => ({
   showEarnErrorToast: (error: unknown, title: string) =>
@@ -197,6 +204,13 @@ beforeEach(() => {
     .mockReset()
     .mockResolvedValue({ isSupportSwap: true, isSupportCrossChain: true });
   mockBuySupport.mockReset().mockResolvedValue(true);
+  mockGetNetworksByIds.mockReset().mockResolvedValue({
+    networks: [
+      { id: 'evm--8453', name: 'Base' },
+      { id: 'evm--42161', name: 'Arbitrum' },
+    ],
+  });
+  mockWorkflowDiagnostic.mockReset();
   refresh.mockReset();
 });
 
@@ -762,4 +776,77 @@ it('stays out of the way while nothing is short', async () => {
   expect(result.current.visible).toBe(false);
   expect(result.current.active).toBe(false);
   expect(result.current.button).toBeUndefined();
+});
+
+it('degrades to Receive and logs sanitized workflowDiagnostic warnings when capability probes or refresh fail', async () => {
+  mockSwapSupport.mockRejectedValue(new Error('swap probe failed'));
+  mockBuySupport.mockRejectedValue(new Error('fiat probe failed'));
+  mockGetNetworksByIds.mockRejectedValue(new Error('network meta failed'));
+  refresh.mockRejectedValue(new Error('balance refresh failed'));
+
+  const { result } = renderWays();
+  await waitFor(() => expect(result.current.visible).toBe(true));
+  expect(result.current.ways.map((way) => way.key)).toEqual(['receive']);
+
+  expect(mockWorkflowDiagnostic).toHaveBeenCalledWith(
+    {
+      flow: 'earn',
+      step: 'probeEarnWays',
+      reason: 'swapSupportFailed',
+      networkId: 'evm--42161',
+    },
+    expect.any(Error),
+  );
+  expect(mockWorkflowDiagnostic).toHaveBeenCalledWith(
+    {
+      flow: 'earn',
+      step: 'probeEarnWays',
+      reason: 'buySupportFailed',
+      networkId: 'evm--42161',
+    },
+    expect.any(Error),
+  );
+  expect(mockWorkflowDiagnostic).toHaveBeenCalledWith(
+    {
+      flow: 'earn',
+      step: 'probeEarnWays',
+      reason: 'networkMetaFailed',
+      networkId: 'evm--42161',
+    },
+    expect.any(Error),
+  );
+
+  // Starting the Receive way begins watching and polling balance refresh
+  jest.useFakeTimers();
+  try {
+    const { result: watchingResult, unmount } = renderWays();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(watchingResult.current.visible).toBe(true);
+    await act(async () => {
+      await watchingResult.current.run();
+    });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(15_000);
+    });
+    expect(mockWorkflowDiagnostic).toHaveBeenCalledWith(
+      {
+        flow: 'earn',
+        step: 'refreshEarnWays',
+        reason: 'refreshFailed',
+      },
+      expect.any(Error),
+    );
+    unmount();
+  } finally {
+    jest.useRealTimers();
+  }
+
+  const loggedPayloads = JSON.stringify(
+    mockWorkflowDiagnostic.mock.calls.map(([payload]) => payload),
+  );
+  expect(loggedPayloads).not.toContain('account-a');
+  expect(loggedPayloads).not.toContain('0xusdc');
+  expect(loggedPayloads).not.toContain('184.77');
 });

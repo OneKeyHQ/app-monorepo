@@ -127,16 +127,49 @@ async function readEarnWaysAvailability({
       networkIds.map((id) =>
         backgroundApiProxy.serviceSwap
           .checkSupportSwap({ networkId: id })
-          .catch(() => undefined),
+          .catch((error: unknown) => {
+            defaultLogger.staking.page.workflowDiagnostic(
+              {
+                flow: 'earn',
+                step: 'probeEarnWays',
+                reason: 'swapSupportFailed',
+                networkId: id,
+              },
+              error,
+            );
+            return undefined;
+          }),
       ),
     ),
     backgroundApiProxy.serviceFiatCrypto
       .isTokenSupported({ networkId, accountId, tokenAddress, type: 'buy' })
-      .catch(() => false),
+      .catch((error: unknown) => {
+        defaultLogger.staking.page.workflowDiagnostic(
+          {
+            flow: 'earn',
+            step: 'probeEarnWays',
+            reason: 'buySupportFailed',
+            networkId,
+          },
+          error,
+        );
+        return false;
+      }),
     backgroundApiProxy.serviceNetwork
       .getNetworksByIds({ networkIds })
       .then((result) => result.networks)
-      .catch((): IServerNetwork[] => []),
+      .catch((error: unknown): IServerNetwork[] => {
+        defaultLogger.staking.page.workflowDiagnostic(
+          {
+            flow: 'earn',
+            step: 'probeEarnWays',
+            reason: 'networkMetaFailed',
+            networkId,
+          },
+          error,
+        );
+        return [];
+      }),
   ]);
   return {
     swapSupport: Object.fromEntries(
@@ -254,7 +287,17 @@ export function useEarnWays({
   const callRefresh = useCallback(() => {
     void Promise.resolve()
       .then(() => refreshRef.current?.())
-      .catch(() => undefined);
+      .catch((error: unknown) => {
+        defaultLogger.staking.page.workflowDiagnostic(
+          {
+            flow: 'earn',
+            step: 'refreshEarnWays',
+            reason: 'refreshFailed',
+          },
+          error,
+        );
+        return undefined;
+      });
   }, []);
 
   const needNetworkId = need?.networkId;

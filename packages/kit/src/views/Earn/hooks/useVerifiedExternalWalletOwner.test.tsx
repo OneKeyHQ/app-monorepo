@@ -6,6 +6,7 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 
 import {
   getExternalAccountIdentity,
@@ -395,4 +396,61 @@ describe('outside an account selector', () => {
     renderHook(() => useVerifiedExternalWalletOwner(accountId));
     expect(mockSelectorReads).toBeGreaterThan(0);
   });
+});
+
+it('logs sanitized workflowDiagnostic once per retry cycle and on verify/retry failures without PII', async () => {
+  const spy = jest.spyOn(defaultLogger.staking.page, 'workflowDiagnostic');
+  jest.useFakeTimers();
+  try {
+    mockGetDBAccount.mockRejectedValue(new Error('db unavailable'));
+    const view = renderHook(() => useVerifiedExternalWalletOwner(accountId));
+    await act(async () => {});
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(16_000);
+    });
+    expect(
+      spy.mock.calls.filter(([payload]) => payload.reason === 'resolveFailed'),
+    ).toHaveLength(1);
+    view.unmount();
+  } finally {
+    jest.useRealTimers();
+  }
+
+  spy.mockClear();
+  mockGetDBAccount.mockResolvedValue(account(0));
+  const verified = renderHook(() => useVerifiedExternalWalletOwner(accountId));
+  await waitFor(() => expect(verified.result.current.isReady).toBe(true));
+
+  mockGetDBAccount.mockRejectedValueOnce(new Error('verify failed'));
+  await act(async () => {
+    await expect(verified.result.current.verifyCurrent()).resolves.toBe(false);
+  });
+  expect(spy).toHaveBeenCalledWith(
+    {
+      flow: 'earn',
+      step: 'verifyExternalWalletOwner',
+      reason: 'verifyFailed',
+    },
+    expect.any(Error),
+  );
+
+  mockReloadActiveAccountInfo.mockRejectedValueOnce(new Error('reload failed'));
+  await act(async () => {
+    await expect(verified.result.current.retry()).resolves.toBe(false);
+  });
+  expect(spy).toHaveBeenCalledWith(
+    {
+      flow: 'earn',
+      step: 'verifyExternalWalletOwner',
+      reason: 'retryFailed',
+    },
+    expect.any(Error),
+  );
+
+  const serializedCalls = JSON.stringify(
+    spy.mock.calls.map(([payload]) => payload),
+  );
+  expect(serializedCalls).not.toContain(accountId);
+  expect(serializedCalls).not.toContain('0xaaa');
+  spy.mockRestore();
 });

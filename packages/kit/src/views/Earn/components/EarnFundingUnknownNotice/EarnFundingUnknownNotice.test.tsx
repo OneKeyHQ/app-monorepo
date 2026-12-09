@@ -51,12 +51,17 @@ jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
 
-import { EarnFundingUnknownNotice, useEarnFundingUnknownRecovery } from '.';
+import {
+  EarnFundingUnknownNotice,
+  useEarnFundingUnknownRecovery,
+  useEarnUnknownSendRecovery,
+} from '.';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 
 function Harness({
   scope,
@@ -208,4 +213,59 @@ it('confirms Dismiss once when a caller explicitly enables the action', async ()
     await mockDialogShow.mock.calls[0][0].onConfirm();
   });
   expect(dismiss).toHaveBeenCalledTimes(1);
+});
+
+it('records workflowDiagnostic warnings when recheck or dismiss fails', async () => {
+  const spy = jest.spyOn(defaultLogger.staking.page, 'workflowDiagnostic');
+  const recheckError = new OneKeyLocalError('rpc offline');
+  const dismissError = new OneKeyLocalError('db write failed');
+  let failRecheck = true;
+  const candidate = { attemptId: 'attempt-1' };
+
+  function DismissHarness() {
+    const recovery = useEarnUnknownSendRecovery({
+      scope: SCOPE,
+      recheck: async () => {
+        if (failRecheck) {
+          throw recheckError;
+        }
+      },
+      readCandidate: async () => candidate,
+      isSendLive: async () => false,
+      abandon: async () => {
+        throw dismissError;
+      },
+    });
+    return (
+      <EarnFundingUnknownNotice
+        onRecheck={() => {
+          void recovery.recheck();
+        }}
+        isRechecking={recovery.isRechecking}
+        canDismiss={recovery.canDismiss}
+        onDismiss={recovery.dismiss}
+      />
+    );
+  }
+
+  render(<DismissHarness />);
+  await pressRecheck();
+  expect(spy).toHaveBeenCalledWith(
+    { flow: 'funding', step: 'recheckUnknown', reason: 'failed' },
+    recheckError,
+  );
+
+  failRecheck = false;
+  await pressRecheck();
+  act(() => {
+    fireEvent.click(screen.getByTestId(DISMISS));
+  });
+  await act(async () => {
+    await mockDialogShow.mock.calls[0][0].onConfirm();
+  });
+  expect(spy).toHaveBeenCalledWith(
+    { flow: 'funding', step: 'dismissUnknown', reason: 'failed' },
+    dismissError,
+  );
+  spy.mockRestore();
 });

@@ -1,17 +1,30 @@
+import 'fake-indexeddb/auto';
+
 import { createMemoryStorage } from '@onekeyhq/shared/src/test-utils/mocks/memoryStorage';
 import { EAvailableAssetsTypeEnum } from '@onekeyhq/shared/types/earn';
 
+import { getEarnLegacyEntityKey } from '../base/earnLegacyStorage';
+import { createMapStore } from '../mapStore/createMapStore';
+
 import { SimpleDbEntityEarn } from './SimpleDbEntityEarn';
 
-// Seeds storage the way older app versions saved earnData, retired fields
-// included, so the fixtures stay outside today's types.
-function createEarnEntity(storedData?: unknown) {
-  const storage = createMemoryStorage(
-    storedData === undefined ? null : { data: storedData, updatedAt: 1 },
+import type { IKnownMapStoreNamespace } from '../mapStore/types';
+
+let testNamespaceSeq = 0;
+
+function createEarnEntity(legacyStoredData?: unknown) {
+  testNamespaceSeq += 1;
+  const store = createMapStore<unknown>({
+    namespace: `earn-cache-test-${testNamespaceSeq}` as IKnownMapStoreNamespace,
+    maxValueBytes: 512 * 1024,
+  });
+  const legacyStorage = createMemoryStorage(
+    legacyStoredData === undefined
+      ? null
+      : { data: legacyStoredData, updatedAt: 1 },
   );
-  const entity = new SimpleDbEntityEarn();
-  Reflect.set(entity, 'appStorage', storage);
-  return { entity, storage };
+  const entity = new SimpleDbEntityEarn({ store, legacyStorage });
+  return { entity, store, legacyStorage };
 }
 
 const legacyAssetGroups = {
@@ -21,100 +34,132 @@ const legacyAssetGroups = {
   [EAvailableAssetsTypeEnum.Staking]: [],
 };
 
-it('drops the retired hideSmallAssets flag from every account and writes back once', async () => {
-  const { entity, storage } = createEarnEntity({
-    availableAssetsByType: { [EAvailableAssetsTypeEnum.SimpleEarn]: [] },
-    earnAccount: {
-      a: { accounts: [], totalFiatValue: '1', hideSmallAssets: true },
-      b: { accounts: [], hideSmallAssets: false },
-      c: { accounts: [], earnings24h: '0.2' },
-    },
-  });
-
-  const data = await entity.getEarnData();
-
-  expect(data.earnAccount).toEqual({
-    a: { accounts: [], totalFiatValue: '1' },
-    b: { accounts: [] },
-    c: { accounts: [], earnings24h: '0.2' },
-  });
-  expect(
-    Object.values(data.earnAccount ?? {}).some(
-      (account) => 'hideSmallAssets' in account,
-    ),
-  ).toBe(false);
-  expect(data.availableAssetsByType).toEqual({
-    [EAvailableAssetsTypeEnum.SimpleEarn]: [],
-  });
-  expect(storage.setItem).toHaveBeenCalledTimes(1);
-  await expect(entity.getRawData()).resolves.toEqual(data);
-
-  await entity.getEarnData();
-  expect(storage.setItem).toHaveBeenCalledTimes(1);
-});
-
-it('drops the retired flag when no asset groups were saved', async () => {
-  const { entity, storage } = createEarnEntity({
-    earnAccount: { a: { accounts: [], hideSmallAssets: true } },
-  });
-
-  await expect(entity.getEarnData()).resolves.toEqual({
-    earnAccount: { a: { accounts: [] } },
-  });
-  expect(storage.setItem).toHaveBeenCalledTimes(1);
-});
-
-it('does not write when nothing retired is stored', async () => {
-  const stored = {
-    availableAssetsByType: { [EAvailableAssetsTypeEnum.Staking]: [] },
-    earnAccount: { a: { accounts: [], totalFiatValue: '1' } },
-  };
-  const { entity, storage } = createEarnEntity(stored);
-
-  await expect(entity.getEarnData()).resolves.toEqual(stored);
-  expect(storage.setItem).not.toHaveBeenCalled();
-});
-
-it('returns empty Earn data without writing when nothing is stored', async () => {
-  const { entity, storage } = createEarnEntity();
-
-  await expect(entity.getEarnData()).resolves.toEqual({
-    availableAssetsByType: {},
-    earnAccount: {},
-  });
-  expect(storage.setItem).not.toHaveBeenCalled();
-});
-
-it.each([
-  ['with', { a: { accounts: [], totalFiatValue: '1' } }],
-  ['without', undefined],
-])(
-  'still removes the legacy asset groups %s earn accounts',
-  async (_label, earnAccount) => {
-    const { entity, storage } = createEarnEntity({
-      availableAssetsByType: legacyAssetGroups,
-      ...(earnAccount ? { earnAccount } : {}),
+describe('SimpleDbEntityEarn (isolated earn-cache mapStore)', () => {
+  it('cleans up legacy shared-MMKV earnData without migrating stale display cache', async () => {
+    const { entity, legacyStorage } = createEarnEntity({
+      availableAssetsByType: { [EAvailableAssetsTypeEnum.SimpleEarn]: [] },
+      earnAccount: {
+        a: { accounts: [], totalFiatValue: '1', hideSmallAssets: true },
+      },
     });
 
     const data = await entity.getEarnData();
 
-    expect(data.availableAssetsByType).toEqual({
-      [EAvailableAssetsTypeEnum.Staking]: [],
+    expect(data).toEqual({
+      availableAssetsByType: {},
+      earnAccount: {},
     });
-    expect(data.earnAccount).toEqual(earnAccount);
-    expect(storage.setItem).toHaveBeenCalledTimes(1);
-  },
-);
-
-it('removes legacy asset groups and the retired flag in one write', async () => {
-  const { entity, storage } = createEarnEntity({
-    availableAssetsByType: legacyAssetGroups,
-    earnAccount: { a: { accounts: [], hideSmallAssets: true } },
+    expect(legacyStorage.removeItem).toHaveBeenCalledWith(
+      getEarnLegacyEntityKey('earnData'),
+    );
   });
 
-  await expect(entity.getEarnData()).resolves.toEqual({
-    availableAssetsByType: { [EAvailableAssetsTypeEnum.Staking]: [] },
-    earnAccount: { a: { accounts: [] } },
+  it('persists per-scope asset groups and HD derivation account IDs with apostrophes while stripping retired fields', async () => {
+    const { entity, store } = createEarnEntity();
+    const hdAccountKey = "hd-1--m/44'/60'/0'/0/0";
+
+    await entity.setRawData({
+      availableAssetsByType: legacyAssetGroups,
+      earnAccount: {
+        [hdAccountKey]: {
+          accounts: [],
+          totalFiatValue: '12.5',
+          hideSmallAssets: true,
+        } as unknown as { accounts: []; totalFiatValue: string },
+        plain: {
+          accounts: [],
+          earnings24h: '0.2',
+        },
+      },
+      refreshTrigger: 3,
+    });
+
+    const keys = await store.keys();
+    expect(keys).toEqual(
+      expect.arrayContaining([
+        `asset:${EAvailableAssetsTypeEnum.Staking}`,
+        `account:${hdAccountKey}`,
+        'account:plain',
+        'meta',
+      ]),
+    );
+    expect(keys).not.toContain(`asset:${EAvailableAssetsTypeEnum.All}`);
+
+    const data = await entity.getEarnData();
+    expect(data).toEqual({
+      availableAssetsByType: {
+        [EAvailableAssetsTypeEnum.Staking]: [],
+      },
+      earnAccount: {
+        [hdAccountKey]: { accounts: [], totalFiatValue: '12.5' },
+        plain: { accounts: [], earnings24h: '0.2' },
+      },
+      refreshTrigger: 3,
+    });
+    expect(
+      Object.values(data.earnAccount ?? {}).some(
+        (account) => 'hideSmallAssets' in account,
+      ),
+    ).toBe(false);
   });
-  expect(storage.setItem).toHaveBeenCalledTimes(1);
+
+  it('serializes concurrent builder updates without losing sibling writes and preserves banner cache keys on reset', async () => {
+    const { entity, store } = createEarnEntity();
+    await store.set('banner:dark', [{ title: 'Banner' }]);
+
+    await Promise.all([
+      entity.setRawData((prev) => ({
+        ...prev,
+        availableAssetsByType: {
+          ...prev?.availableAssetsByType,
+          [EAvailableAssetsTypeEnum.SimpleEarn]: [],
+        },
+        earnAccount: {
+          ...prev?.earnAccount,
+          first: { accounts: [], totalFiatValue: '1' },
+        },
+      })),
+      entity.setRawData((prev) => ({
+        ...prev,
+        availableAssetsByType: {
+          ...prev?.availableAssetsByType,
+          [EAvailableAssetsTypeEnum.Staking]: [],
+        },
+        earnAccount: {
+          ...prev?.earnAccount,
+          second: { accounts: [], totalFiatValue: '2' },
+        },
+      })),
+    ]);
+
+    await expect(entity.getEarnData()).resolves.toEqual({
+      availableAssetsByType: {
+        [EAvailableAssetsTypeEnum.SimpleEarn]: [],
+        [EAvailableAssetsTypeEnum.Staking]: [],
+      },
+      earnAccount: {
+        first: { accounts: [], totalFiatValue: '1' },
+        second: { accounts: [], totalFiatValue: '2' },
+      },
+    });
+
+    await entity.resetEarnData();
+    await expect(entity.getEarnData()).resolves.toEqual({
+      availableAssetsByType: {},
+      earnAccount: {},
+    });
+    await expect(store.get('banner:dark')).resolves.toEqual([
+      { title: 'Banner' },
+    ]);
+  });
+
+  it('returns empty Earn data without writing when nothing is stored', async () => {
+    const { entity, store } = createEarnEntity();
+
+    await expect(entity.getEarnData()).resolves.toEqual({
+      availableAssetsByType: {},
+      earnAccount: {},
+    });
+    await expect(store.keys()).resolves.toEqual([]);
+  });
 });

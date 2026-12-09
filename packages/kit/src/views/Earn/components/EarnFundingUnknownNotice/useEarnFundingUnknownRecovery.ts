@@ -4,6 +4,7 @@ import { useIntl } from 'react-intl';
 
 import { Toast } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 
 type ICapture = {
   // Same record on a mounted surface
@@ -110,7 +111,15 @@ export function useEarnUnknownSendRecovery<
           setDismissible(
             candidate && !live ? { ...captured, scope, candidate } : undefined,
           );
-      } catch {
+      } catch (error) {
+        defaultLogger.staking.page.workflowDiagnostic(
+          {
+            flow: 'funding',
+            step: 'recheckUnknown',
+            reason: 'failed',
+          },
+          error,
+        );
         if (captured.isCurrent())
           Toast.error({
             title: intl.formatMessage({ id: ETranslations.global_failed }),
@@ -138,7 +147,15 @@ export function useEarnUnknownSendRecovery<
       // A send that started after the recheck keeps its claim
       if ((await isLive(target.scope)) || !target.isCurrent()) return false;
       return await abandon(target.scope, target.candidate);
-    } catch {
+    } catch (error) {
+      defaultLogger.staking.page.workflowDiagnostic(
+        {
+          flow: 'funding',
+          step: 'dismissUnknown',
+          reason: 'failed',
+        },
+        error,
+      );
       if (target.isCurrent())
         Toast.error({
           title: intl.formatMessage({ id: ETranslations.global_failed }),

@@ -799,7 +799,16 @@ const StakeSectionContent = ({
           networkId,
           accountAddress: destinationAccountAddress,
         });
-      } catch {
+      } catch (error) {
+        defaultLogger.staking.page.workflowDiagnostic(
+          {
+            flow: 'funding',
+            step: 'recheckDestinationContinuation',
+            reason: 'failed',
+            networkId,
+          },
+          error,
+        );
         if (isCurrent()) {
           Toast.error({
             title: intl.formatMessage({ id: ETranslations.global_unknown }),

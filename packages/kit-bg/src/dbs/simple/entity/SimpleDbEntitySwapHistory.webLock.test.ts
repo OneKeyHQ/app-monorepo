@@ -174,7 +174,6 @@ it('preserves ordinary storage access without Web Locks', async () => {
   const fundingEntity = new SimpleDbEntityEarnFunding();
   Reflect.set(historyEntity, 'appStorage', createMemoryStorage(null));
   Reflect.set(broadcastEntity, 'appStorage', createMemoryStorage(null));
-  Reflect.set(fundingEntity, 'appStorage', createMemoryStorage(null));
   await expect(historyEntity.addSwapHistoryItem(history('tx'))).resolves.toBe(
     true,
   );

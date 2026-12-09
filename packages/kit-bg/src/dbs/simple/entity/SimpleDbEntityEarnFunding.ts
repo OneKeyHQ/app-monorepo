@@ -1,10 +1,13 @@
 import { Buffer } from 'buffer';
 
+import { Mutex } from 'async-mutex';
 import BigNumber from 'bignumber.js';
+import { isFunction } from 'lodash';
 
 import { backgroundMethod } from '@onekeyhq/shared/src/background/backgroundDecorators';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import { isEarnSwapRecovery } from '@onekeyhq/shared/src/utils/earnSwapRecovery';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { EARN_FUNDING_MAX_REPLACEMENTS } from '@onekeyhq/shared/types/earn/funding';
@@ -19,8 +22,16 @@ import type {
 } from '@onekeyhq/shared/types/earn/funding';
 import { EEarnLabels } from '@onekeyhq/shared/types/staking';
 
+import {
+  getEarnLegacyEntityKey,
+  getEarnLegacyStorage,
+  parseLegacySimpleDbEnvelope,
+} from '../base/earnLegacyStorage';
 import { withWebEntityLock } from '../base/SimpleDbEntityBase';
-import { SimpleDbEntityEarnStorage } from '../base/SimpleDbEntityEarnStorage';
+import { createTableStore } from '../tableStore/createTableStore';
+
+import type { IEarnLegacyStorage } from '../base/earnLegacyStorage';
+import type { ITableMutateBatchParams, ITableStore } from '../tableStore/types';
 
 type IFundingRecord = {
   attemptId: string;
@@ -32,9 +43,24 @@ type IFundingRecord = {
   externalAcceptanceConflict?: true;
 };
 type IFundingRecords = Record<string, IFundingRecord>;
+
+interface IEarnFundingRow {
+  scope: string;
+  groupId?: string;
+  status: string;
+  updatedAt: number;
+  swapTxUuid?: string;
+  destinationUuid?: string;
+  sourceScope?: string;
+  byteLength: number;
+  recordJson: string;
+}
+
 const MAX_FUNDING_RECORDS = 256;
 const MAX_FUNDING_BYTES = 8 * 1024 * 1024;
 const FAILED_FUNDING_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const EARN_FUNDING_LOCK_KEY = getEarnLegacyEntityKey('earnFunding');
+
 type IFundingUpdate =
   | IEarnFundingChange
   | { type: 'recoverSwap'; uuid: string; txId: string; sourceTxFailed?: true }
@@ -46,6 +72,40 @@ type IFundingUpdate =
       txId: string;
     }
   | { type: 'nonce'; txId: string; nonce: number };
+
+/**
+ * Row-oriented table store for Earn in-flight funding & anti-double-spend
+ * reservations (`earnFunding`):
+ * - Native (`iOS` / `Android` `bg`): `@op-engineering/op-sqlite` (`mmap_size = 0`,
+ *   bounded 4 MiB page cache, transactional row updates instead of 8 MB JSON
+ *   whole-blob `parse`/`stringify` in `onekey-app-storage-v1`).
+ * - Desktop / Web / Extension (`bg`): browser-native IndexedDB (`onekey-table-store-earn_funding-v1`),
+ *   coordinated across tabs with `withWebEntityLock`.
+ */
+const earnFundingTableStore = createTableStore<IEarnFundingRow>({
+  tableName: 'earn_funding',
+  primaryKey: 'scope',
+  columns: {
+    scope: 'TEXT',
+    groupId: 'TEXT',
+    status: 'TEXT',
+    updatedAt: 'INTEGER',
+    swapTxUuid: 'TEXT',
+    destinationUuid: 'TEXT',
+    sourceScope: 'TEXT',
+    byteLength: 'INTEGER',
+    recordJson: 'TEXT',
+  },
+  indexes: [
+    'groupId',
+    'status',
+    'updatedAt',
+    'swapTxUuid',
+    'destinationUuid',
+    'sourceScope',
+  ],
+  defaultOrderBy: { column: 'updatedAt', direction: 'desc' },
+});
 
 function isValidAmount(amount: unknown, allowZero = false): amount is string {
   return (
@@ -248,35 +308,78 @@ function isValidRecord(record: unknown): record is IFundingRecord {
   );
 }
 
-function readRecord(
-  records: IFundingRecords | null | undefined,
-  scope: string,
-) {
-  return records && Object.hasOwn(records, scope) ? records[scope] : undefined;
+function validateStoredRecordsMap(data: unknown): IFundingRecords {
+  if (
+    !data ||
+    typeof data !== 'object' ||
+    Array.isArray(data) ||
+    !Object.entries(data).every(
+      ([scope, record]) => isValidId(scope, 2048) && isValidRecord(record),
+    )
+  ) {
+    throw new OneKeyLocalError('Invalid stored Earn funding state');
+  }
+  return data as IFundingRecords;
 }
 
-function pruneExpiredFailedFunding(records: IFundingRecords, now: number) {
-  let changed = false;
-  Object.entries(records).forEach(([scope, record]) => {
-    // Unknown broadcasts, accepted funds and linked continuation receipts can
-    // still be needed for recovery long after the original session.
-    if (
-      record.state.status !== 'submitted' ||
-      !record.state.sourceTxFailed ||
-      record.source ||
-      record.externalAcceptanceConflict
-    ) {
-      return;
-    }
-    if (record.updatedAt === undefined) {
-      records[scope] = { ...record, updatedAt: now };
-      changed = true;
-    } else if (now - record.updatedAt >= FAILED_FUNDING_TTL_MS) {
-      delete records[scope];
-      changed = true;
-    }
-  });
-  return changed;
+function toEarnFundingRow(
+  scope: string,
+  record: IFundingRecord,
+): IEarnFundingRow {
+  if (!isValidId(scope, 2048) || !isValidRecord(record)) {
+    throw new OneKeyLocalError('Invalid stored Earn funding state');
+  }
+  const recordJson = JSON.stringify(record);
+  const entryByteLength =
+    Buffer.byteLength(JSON.stringify(scope), 'utf8') +
+    1 +
+    Buffer.byteLength(recordJson, 'utf8');
+  return {
+    scope,
+    ...(record.group !== undefined ? { groupId: record.group } : {}),
+    status: record.state.status,
+    updatedAt: record.updatedAt ?? 0,
+    ...(record.state.swapTxUuid !== undefined
+      ? { swapTxUuid: record.state.swapTxUuid }
+      : {}),
+    ...(record.state.destinationRecovery?.uuid !== undefined
+      ? { destinationUuid: record.state.destinationRecovery.uuid }
+      : {}),
+    ...(record.source?.scope !== undefined
+      ? { sourceScope: record.source.scope }
+      : {}),
+    byteLength: entryByteLength,
+    recordJson,
+  };
+}
+
+function fromEarnFundingRow(row: IEarnFundingRow): IFundingRecord {
+  if (!isValidId(row.scope, 2048) || typeof row.recordJson !== 'string') {
+    throw new OneKeyLocalError('Invalid stored Earn funding state');
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(row.recordJson);
+  } catch {
+    throw new OneKeyLocalError(
+      'simpledb: invalid persisted data (earnFunding)',
+    );
+  }
+  if (!isValidRecord(parsed)) {
+    throw new OneKeyLocalError('Invalid stored Earn funding state');
+  }
+  return parsed;
+}
+
+function computeTotalSerializedBytes(rows: readonly IEarnFundingRow[]): number {
+  if (rows.length === 0) {
+    return 2;
+  }
+  let sum = 2 + (rows.length - 1);
+  for (const row of rows) {
+    sum += row.byteLength;
+  }
+  return sum;
 }
 
 // A submitted record whose transaction (or one of its replacements) was
@@ -582,91 +685,251 @@ function applyChange(
   }
 }
 
-function isReceiptClaimed(
-  records: IFundingRecords | null | undefined,
-  receipt: IEarnFundingReceipt,
-) {
-  return (
-    records &&
-    Object.values(records).some(
-      (item) =>
-        item.source?.scope === receipt.scope &&
-        item.source.txId === receipt.txId,
-    )
-  );
-}
+export class SimpleDbEntityEarnFunding {
+  private readonly mutex = new Mutex();
 
-export class SimpleDbEntityEarnFunding extends SimpleDbEntityEarnStorage<IFundingRecords> {
-  entityName = 'earnFunding';
+  private readonly store: ITableStore<IEarnFundingRow>;
 
-  override enableCache = false;
+  private readonly legacyStorage?: IEarnLegacyStorage;
 
-  @backgroundMethod()
-  override async getRawData() {
-    return withWebEntityLock(this.entityKey, () => super.getRawData());
+  private legacyMigrated = false;
+
+  constructor(options?: {
+    store?: ITableStore<IEarnFundingRow>;
+    legacyStorage?: IEarnLegacyStorage;
+  }) {
+    this.store = options?.store ?? earnFundingTableStore;
+    this.legacyStorage = options?.legacyStorage;
   }
 
-  @backgroundMethod()
-  override async setRawData(
-    data: Parameters<
-      SimpleDbEntityEarnStorage<IFundingRecords>['setRawData']
-    >[0],
-  ) {
-    return withWebEntityLock(this.entityKey, () => super.setRawData(data));
+  private runSerialized<T>(fn: () => Promise<T>): Promise<T> {
+    return withWebEntityLock(EARN_FUNDING_LOCK_KEY, () =>
+      this.mutex.runExclusive(fn),
+    );
   }
 
-  @backgroundMethod()
-  override async clearRawData() {
-    return withWebEntityLock(this.entityKey, () => super.clearRawData());
+  protected async commitRows(
+    params: ITableMutateBatchParams<IEarnFundingRow>,
+  ): Promise<boolean> {
+    return this.store.mutateBatch(params);
   }
 
-  protected override enableUnreadableRecordSelfHeal = false;
-
-  protected override rejectInvalidStoredData = true;
-
-  protected override validateStoredData(data: unknown) {
-    if (
-      !data ||
-      typeof data !== 'object' ||
-      Array.isArray(data) ||
-      !Object.values(data).every(isValidRecord)
-    ) {
-      throw new OneKeyLocalError('Invalid stored Earn funding state');
+  private async ensureLegacyMigratedLocked(): Promise<void> {
+    if (this.legacyMigrated) {
+      return;
     }
+    const environment = await travelModeManager.getRuntimeEnvironment();
+    await environment.persistence.run({
+      operation: async () => {
+        if (this.legacyMigrated) {
+          return;
+        }
+        const legacyStorage = getEarnLegacyStorage(this.legacyStorage);
+        const legacyRaw = await legacyStorage.getItem(EARN_FUNDING_LOCK_KEY);
+        if (legacyRaw === null || legacyRaw === undefined) {
+          this.legacyMigrated = true;
+          return;
+        }
+
+        const parsed = parseLegacySimpleDbEnvelope<unknown>(legacyRaw, {
+          entityName: 'earnFunding',
+          strict: true,
+        });
+        const validatedRecords = validateStoredRecordsMap(parsed);
+        const legacyRows = Object.entries(validatedRecords).map(
+          ([scope, record]) => toEarnFundingRow(scope, record),
+        );
+
+        if (legacyRows.length > 0) {
+          const existingRows = await this.store.list();
+          const existingScopes = new Set(existingRows.map((row) => row.scope));
+          const rowsToImport = legacyRows.filter(
+            (row) => !existingScopes.has(row.scope),
+          );
+          if (rowsToImport.length > 0) {
+            const committed = await this.commitRows({ rows: rowsToImport });
+            if (!committed) {
+              throw new OneKeyLocalError(
+                'Earn funding migration write was blocked',
+              );
+            }
+          }
+          const expectedMinCount = existingScopes.size + rowsToImport.length;
+          const actualCount = await this.store.count();
+          if (actualCount < expectedMinCount) {
+            throw new OneKeyLocalError(
+              'Earn funding migration row count verification failed',
+            );
+          }
+        }
+
+        await legacyStorage.removeItem(EARN_FUNDING_LOCK_KEY);
+        this.legacyMigrated = true;
+      },
+      onBlocked: () => undefined,
+    });
+  }
+
+  private async isReceiptClaimedLocked(
+    receipt: IEarnFundingReceipt,
+  ): Promise<boolean> {
+    const claimants = await this.store.getByColumn(
+      'sourceScope',
+      receipt.scope,
+    );
+    return claimants.some((row) => {
+      const record = fromEarnFundingRow(row);
+      return (
+        record.source?.scope === receipt.scope &&
+        record.source.txId === receipt.txId
+      );
+    });
+  }
+
+  private async countMatchingRecoveryUuidLocked(uuid: string): Promise<number> {
+    const [destRows, swapRows] = await Promise.all([
+      this.store.getByColumn('destinationUuid', uuid),
+      this.store.getByColumn('swapTxUuid', uuid),
+    ]);
+    const matchedScopes = new Set<string>();
+    for (const row of [...destRows, ...swapRows]) {
+      const record = fromEarnFundingRow(row);
+      if (
+        record.state.destinationRecovery?.uuid === uuid ||
+        record.state.swapTxUuid === uuid
+      ) {
+        matchedScopes.add(row.scope);
+      }
+    }
+    return matchedScopes.size;
+  }
+
+  @backgroundMethod()
+  async getRawData(): Promise<IFundingRecords | null> {
+    return this.runSerialized(async () => {
+      await this.ensureLegacyMigratedLocked();
+      const environment = await travelModeManager.getRuntimeEnvironment();
+      return environment.persistence.run({
+        operation: async () => {
+          const rows = await this.store.list();
+          if (rows.length === 0) {
+            return null;
+          }
+          const records: IFundingRecords = {};
+          for (const row of rows) {
+            records[row.scope] = fromEarnFundingRow(row);
+          }
+          return records;
+        },
+        onBlocked: () => null,
+      });
+    });
+  }
+
+  @backgroundMethod()
+  async setRawData(
+    dataOrBuilder:
+      | IFundingRecords
+      | ((
+          rawData: IFundingRecords | null | undefined,
+        ) => IFundingRecords | Promise<IFundingRecords>),
+  ): Promise<IFundingRecords | undefined> {
+    return this.runSerialized(async () => {
+      await this.ensureLegacyMigratedLocked();
+      const environment = await travelModeManager.getRuntimeEnvironment();
+      return environment.persistence.run({
+        operation: async () => {
+          let current: IFundingRecords | null | undefined;
+          if (isFunction(dataOrBuilder)) {
+            const currentRows = await this.store.list();
+            if (currentRows.length > 0) {
+              const map: IFundingRecords = {};
+              for (const row of currentRows) {
+                map[row.scope] = fromEarnFundingRow(row);
+              }
+              current = map;
+            } else {
+              current = null;
+            }
+          }
+          const next = isFunction(dataOrBuilder)
+            ? await dataOrBuilder(current)
+            : dataOrBuilder;
+          const validated = validateStoredRecordsMap(next);
+          const rows = Object.entries(validated).map(([scope, record]) =>
+            toEarnFundingRow(scope, record),
+          );
+          await this.store.replaceAll(rows);
+          return validated;
+        },
+        onBlocked: () => undefined,
+      });
+    });
+  }
+
+  @backgroundMethod()
+  async clearRawData(): Promise<void> {
+    await this.runSerialized(async () => {
+      await this.store.clear();
+      const environment = await travelModeManager.getRuntimeEnvironment();
+      await environment.persistence.run({
+        operation: async () => {
+          this.legacyMigrated = true;
+          try {
+            await getEarnLegacyStorage(this.legacyStorage).removeItem(
+              EARN_FUNDING_LOCK_KEY,
+            );
+          } catch {
+            // Ignore cleanup failure for absent legacy key.
+          }
+        },
+        onBlocked: () => undefined,
+      });
+    });
   }
 
   async getFunding(scope: string) {
-    return getFundingState(readRecord(await this.getRawData(), scope));
+    if (!isValidId(scope, 2048)) return null;
+    return this.runSerialized(async () => {
+      await this.ensureLegacyMigratedLocked();
+      const row = await this.store.getById(scope);
+      return getFundingState(row ? fromEarnFundingRow(row) : undefined);
+    });
   }
 
   // What holds a group, read only: a claim that starts the group fails while
   // any of these exists, so a window can show them before its press
   async getGroupFunding(group: string) {
     if (!isValidId(group, 2048)) return [];
-    const records = await this.getRawData();
-    return Object.entries(records ?? {}).flatMap(([scope, record]) => {
-      const funding = record.group === group ? getFundingState(record) : null;
-      return funding ? [{ scope, funding }] : [];
+    return this.runSerialized(async () => {
+      await this.ensureLegacyMigratedLocked();
+      const rows = await this.store.getByColumn('groupId', group);
+      return rows.flatMap((row) => {
+        const record = fromEarnFundingRow(row);
+        const funding = record.group === group ? getFundingState(record) : null;
+        return funding ? [{ scope: row.scope, funding }] : [];
+      });
     });
   }
 
   async getDestinationRecoveryCandidate(scope: string) {
-    const records = await this.getRawData();
-    const record = readRecord(records, scope);
-    const recovery = record?.state.destinationRecovery;
-    if (
-      !record ||
-      record.state.status !== 'unknown' ||
-      record.state.txIdConflict ||
-      !recovery ||
-      Object.values(records ?? {}).filter(
-        (item) =>
-          item.state.destinationRecovery?.uuid === recovery.uuid ||
-          item.state.swapTxUuid === recovery.uuid,
-      ).length !== 1
-    )
-      return undefined;
-    return { attemptId: record.attemptId, source: record.source, recovery };
+    if (!isValidId(scope, 2048)) return undefined;
+    return this.runSerialized(async () => {
+      await this.ensureLegacyMigratedLocked();
+      const row = await this.store.getById(scope);
+      if (!row) return undefined;
+      const record = fromEarnFundingRow(row);
+      const recovery = record.state.destinationRecovery;
+      if (
+        record.state.status !== 'unknown' ||
+        record.state.txIdConflict ||
+        !recovery ||
+        (await this.countMatchingRecoveryUuidLocked(recovery.uuid)) !== 1
+      ) {
+        return undefined;
+      }
+      return { attemptId: record.attemptId, source: record.source, recovery };
+    });
   }
 
   // Returns the scopes whose records changed
@@ -684,26 +947,30 @@ export class SimpleDbEntityEarnFunding extends SimpleDbEntityEarnStorage<IFundin
     ) {
       throw new OneKeyLocalError('Invalid Earn funding replacement');
     }
-    const persist = async () => {
-      let changed: string[] = [];
-      const { committed } = await this.setRawDataTransaction({
-        shouldCommit: () => true,
-        build: (savedRecords) => {
-          changed = [];
-          const now = Date.now();
-          const records = { ...savedRecords };
-          Object.entries(records).forEach(([scope, record]) => {
-            const next = applyReplacement(record, change);
-            if (next === record) return;
-            records[scope] = { ...next, updatedAt: now };
-            changed.push(scope);
-          });
-          return changed.length ? { data: records } : undefined;
-        },
-      });
-      return committed ? changed : [];
-    };
-    return withWebEntityLock(this.entityKey, persist);
+    return this.runSerialized(async () => {
+      await this.ensureLegacyMigratedLocked();
+      const submittedRows = await this.store.getByColumn('status', 'submitted');
+      const now = Date.now();
+      const changedScopes: string[] = [];
+      const rowsToWrite: IEarnFundingRow[] = [];
+
+      for (const row of submittedRows) {
+        const record = fromEarnFundingRow(row);
+        const next = applyReplacement(record, change);
+        if (next !== record) {
+          rowsToWrite.push(
+            toEarnFundingRow(row.scope, { ...next, updatedAt: now }),
+          );
+          changedScopes.push(row.scope);
+        }
+      }
+
+      if (rowsToWrite.length === 0) {
+        return [];
+      }
+      const committed = await this.commitRows({ rows: rowsToWrite });
+      return committed ? changedScopes : [];
+    });
   }
 
   async recoverDestinationFunding(
@@ -722,21 +989,27 @@ export class SimpleDbEntityEarnFunding extends SimpleDbEntityEarnStorage<IFundin
     });
   }
 
-  private matchingExternalSwap(
-    records: IFundingRecords | null | undefined,
-    params: {
-      uuid: string;
-      accountId: string;
-      networkId: string;
-      senderAddress: string;
-    },
-  ) {
-    const matches = Object.entries(records ?? {}).filter(
-      ([, record]) =>
+  private async matchingExternalSwapLocked(params: {
+    uuid: string;
+    accountId: string;
+    networkId: string;
+    senderAddress: string;
+  }): Promise<[string, IFundingRecord] | undefined> {
+    const candidateRows = await this.store.getByColumn(
+      'swapTxUuid',
+      params.uuid,
+    );
+    const matches: Array<[string, IFundingRecord]> = [];
+    for (const row of candidateRows) {
+      const record = fromEarnFundingRow(row);
+      if (
         (record.state.status === 'unknown' ||
           record.state.status === 'submitted') &&
-        record.state.swapTxUuid === params.uuid,
-    );
+        record.state.swapTxUuid === params.uuid
+      ) {
+        matches.push([row.scope, record]);
+      }
+    }
     if (matches.length !== 1) return undefined;
     const match = matches[0];
     const recovery = match[1].state.swapRecovery;
@@ -745,8 +1018,9 @@ export class SimpleDbEntityEarnFunding extends SimpleDbEntityEarnStorage<IFundin
       recovery.sender.accountId !== params.accountId ||
       recovery.sender.networkId !== params.networkId ||
       !params.senderAddress
-    )
+    ) {
       return undefined;
+    }
     const normalize = (value: string) =>
       networkUtils.isEvmNetwork({ networkId: params.networkId })
         ? value.toLowerCase()
@@ -764,29 +1038,34 @@ export class SimpleDbEntityEarnFunding extends SimpleDbEntityEarnStorage<IFundin
     senderAddress: string;
   }) {
     if (platformEnv.isWeb && !globalThis.navigator?.locks) return undefined;
-    const match = this.matchingExternalSwap(await this.getRawData(), params);
-    if (
-      !match ||
-      match[1].externalAcceptanceConflict ||
-      !match[1].externalAcceptedTxId ||
-      (match[1].state.status === 'unknown' && match[1].state.txIdConflict)
-    )
-      return undefined;
-    const record = match[1];
-    const txid = record.externalAcceptedTxId;
-    if (!txid) return undefined;
-    if (record.state.status === 'submitted') {
-      const normalize = (value: string) =>
-        networkUtils.isEvmNetwork({ networkId: params.networkId })
-          ? value.toLowerCase()
-          : value;
-      if (normalize(record.state.txId) !== normalize(txid)) return undefined;
-    }
-    return {
-      txid,
-      attemptId: record.attemptId,
-      scope: match[0],
-    };
+    if (!isValidId(params.uuid)) return undefined;
+    return this.runSerialized(async () => {
+      await this.ensureLegacyMigratedLocked();
+      const match = await this.matchingExternalSwapLocked(params);
+      if (
+        !match ||
+        match[1].externalAcceptanceConflict ||
+        !match[1].externalAcceptedTxId ||
+        (match[1].state.status === 'unknown' && match[1].state.txIdConflict)
+      ) {
+        return undefined;
+      }
+      const record = match[1];
+      const txid = record.externalAcceptedTxId;
+      if (!txid) return undefined;
+      if (record.state.status === 'submitted') {
+        const normalize = (value: string) =>
+          networkUtils.isEvmNetwork({ networkId: params.networkId })
+            ? value.toLowerCase()
+            : value;
+        if (normalize(record.state.txId) !== normalize(txid)) return undefined;
+      }
+      return {
+        txid,
+        attemptId: record.attemptId,
+        scope: match[0],
+      };
+    });
   }
 
   async recordExternalSwapAcceptance(params: {
@@ -796,75 +1075,76 @@ export class SimpleDbEntityEarnFunding extends SimpleDbEntityEarnStorage<IFundin
     senderAddress: string;
     txid: string;
   }) {
-    if (platformEnv.isWeb && !globalThis.navigator?.locks)
+    if (platformEnv.isWeb && !globalThis.navigator?.locks) {
       throw new OneKeyLocalError(
         'Earn funding requires cross-tab storage locking',
       );
+    }
     if (
       !isValidId(params.uuid) ||
       !isValidId(params.txid) ||
       !params.accountId ||
       !params.networkId ||
       !params.senderAddress
-    )
-      return { recorded: false };
-    const txid = params.txid;
-    let recorded = false;
-    let changedScope: string | undefined;
-    await withWebEntityLock(this.entityKey, async () => {
-      await this.setRawDataTransaction({
-        shouldCommit: () => true,
-        build: (records) => {
-          const match = this.matchingExternalSwap(records, params);
-          if (!match) return undefined;
-          const [scope, record] = match;
-          if (record.state.status === 'unknown' && record.state.txIdConflict)
-            return undefined;
-          const normalize = (value: string) =>
-            networkUtils.isEvmNetwork({ networkId: params.networkId })
-              ? value.toLowerCase()
-              : value;
-          const conflict =
-            record.externalAcceptanceConflict ||
-            (record.externalAcceptedTxId &&
-              normalize(record.externalAcceptedTxId) !== normalize(txid)) ||
-            (record.state.status === 'submitted' &&
-              normalize(record.state.txId) !== normalize(txid));
-          if (conflict) {
-            changedScope = scope;
-            const state = {
-              status: 'unknown' as const,
-              txIdConflict: true as const,
-              intentAmount: record.state.intentAmount,
-              positionBefore: record.state.positionBefore,
-              swapRecovery: record.state.swapRecovery,
-              swapTxUuid: record.state.swapTxUuid,
-            };
-            return {
-              data: {
-                ...records,
-                [scope]: {
-                  ...record,
-                  state: state ?? record.state,
-                  externalAcceptanceConflict: true as const,
-                },
-              },
-            };
-          }
-          recorded = true;
-          return {
-            data: {
-              ...records,
-              [scope]: {
-                ...record,
-                externalAcceptedTxId: record.externalAcceptedTxId ?? txid,
-              },
-            },
-          };
-        },
+    ) {
+      return { recorded: false, changedScope: undefined };
+    }
+    const { txid } = params;
+    return this.runSerialized(async () => {
+      await this.ensureLegacyMigratedLocked();
+      const match = await this.matchingExternalSwapLocked(params);
+      if (!match) {
+        return { recorded: false, changedScope: undefined };
+      }
+      const [scope, record] = match;
+      if (record.state.status === 'unknown' && record.state.txIdConflict) {
+        return { recorded: false, changedScope: undefined };
+      }
+      const normalize = (value: string) =>
+        networkUtils.isEvmNetwork({ networkId: params.networkId })
+          ? value.toLowerCase()
+          : value;
+      const conflict =
+        record.externalAcceptanceConflict ||
+        (record.externalAcceptedTxId &&
+          normalize(record.externalAcceptedTxId) !== normalize(txid)) ||
+        (record.state.status === 'submitted' &&
+          normalize(record.state.txId) !== normalize(txid));
+
+      if (conflict) {
+        const nextRecord: IFundingRecord = {
+          ...record,
+          state: {
+            status: 'unknown' as const,
+            txIdConflict: true as const,
+            intentAmount: record.state.intentAmount,
+            positionBefore: record.state.positionBefore,
+            swapRecovery: record.state.swapRecovery,
+            swapTxUuid: record.state.swapTxUuid,
+          },
+          externalAcceptanceConflict: true as const,
+        };
+        const committed = await this.commitRows({
+          rows: [toEarnFundingRow(scope, nextRecord)],
+        });
+        return {
+          recorded: false,
+          changedScope: committed ? scope : undefined,
+        };
+      }
+
+      const nextRecord: IFundingRecord = {
+        ...record,
+        externalAcceptedTxId: record.externalAcceptedTxId ?? txid,
+      };
+      const committed = await this.commitRows({
+        rows: [toEarnFundingRow(scope, nextRecord)],
       });
+      return {
+        recorded: committed,
+        changedScope: undefined,
+      };
     });
-    return { recorded, changedScope };
   }
 
   async changeFunding(scope: string, change: IEarnFundingChange) {
@@ -913,105 +1193,250 @@ export class SimpleDbEntityEarnFunding extends SimpleDbEntityEarnStorage<IFundin
     if (!isValidId(scope, 2048) || !change || typeof change !== 'object') {
       throw new OneKeyLocalError('Invalid Earn funding scope or change');
     }
-    const persist = async () => {
-      let consumedScope: string | undefined;
-      let recoveryStorageFull = false;
-      const { committed, data } = await this.setRawDataTransaction({
-        shouldCommit: () => true,
-        build: (savedRecords) => {
+
+    return this.runSerialized(async () => {
+      await this.ensureLegacyMigratedLocked();
+      const environment = await travelModeManager.getRuntimeEnvironment();
+      return environment.persistence.run({
+        operation: async () => {
           const now = Date.now();
-          const records = { ...savedRecords };
-          const retained =
-            change.type === 'claim' && pruneExpiredFailedFunding(records, now);
-          const previous = readRecord(records, scope);
+          const pruneRows = new Map<string, IEarnFundingRow>();
+          const pruneDeleteScopes = new Set<string>();
+
+          if (change.type === 'claim') {
+            const submittedRows = await this.store.getByColumn(
+              'status',
+              'submitted',
+            );
+            for (const row of submittedRows) {
+              const record = fromEarnFundingRow(row);
+              if (
+                record.state.status === 'submitted' &&
+                record.state.sourceTxFailed &&
+                !record.source &&
+                !record.externalAcceptanceConflict
+              ) {
+                if (record.updatedAt === undefined) {
+                  pruneRows.set(
+                    row.scope,
+                    toEarnFundingRow(row.scope, { ...record, updatedAt: now }),
+                  );
+                } else if (now - record.updatedAt >= FAILED_FUNDING_TTL_MS) {
+                  pruneDeleteScopes.add(row.scope);
+                }
+              }
+            }
+          }
+
+          const readEffectiveRecord = async (
+            targetScope: string,
+          ): Promise<IFundingRecord | undefined> => {
+            if (pruneDeleteScopes.has(targetScope)) {
+              return undefined;
+            }
+            const pendingRow = pruneRows.get(targetScope);
+            if (pendingRow) {
+              return fromEarnFundingRow(pendingRow);
+            }
+            const stored = await this.store.getById(targetScope);
+            return stored ? fromEarnFundingRow(stored) : undefined;
+          };
+
+          const commitPruneOnlyAndReturn = async () => {
+            if (pruneRows.size > 0 || pruneDeleteScopes.size > 0) {
+              await this.commitRows({
+                rows: [...pruneRows.values()],
+                deleteIds: [...pruneDeleteScopes],
+              });
+            }
+            const current = await readEffectiveRecord(scope);
+            return {
+              applied: false,
+              funding: getFundingState(current),
+              consumedScope: undefined,
+            };
+          };
+
+          const previous = await readEffectiveRecord(scope);
+
           if (change.type === 'recoverDestination') {
-            const source =
-              change.source && readRecord(records, change.source.scope)?.state;
+            const sourceRecord = change.source
+              ? await readEffectiveRecord(change.source.scope)
+              : undefined;
+            const sourceState = sourceRecord?.state;
             if (
               (change.source &&
-                (source?.status !== 'funded' ||
-                  source.txId !== change.source.txId)) ||
-              Object.values(records ?? {}).filter(
-                (item) =>
-                  item.state.destinationRecovery?.uuid ===
-                    change.recovery.uuid ||
-                  item.state.swapTxUuid === change.recovery.uuid,
-              ).length !== 1
-            )
-              return undefined;
+                (sourceState?.status !== 'funded' ||
+                  sourceState.txId !== change.source.txId)) ||
+              (await this.countMatchingRecoveryUuidLocked(
+                change.recovery.uuid,
+              )) !== 1
+            ) {
+              return {
+                applied: false,
+                funding: getFundingState(previous),
+                consumedScope: undefined,
+              };
+            }
           }
-          if (
-            change.type === 'claim' &&
-            change.group !== undefined &&
-            (!isValidId(change.group, 2048) ||
-              Object.values(records ?? {}).some(
-                (item) =>
-                  item.group === change.group &&
-                  (change.startsGroup || item.state.status !== 'funded'),
-              ))
-          )
-            return undefined;
+
+          if (change.type === 'claim' && change.group !== undefined) {
+            if (!isValidId(change.group, 2048)) {
+              return commitPruneOnlyAndReturn();
+            }
+            const groupRows = await this.store.getByColumn(
+              'groupId',
+              change.group,
+            );
+            const hasBlockingGroupMember = groupRows.some((row) => {
+              if (pruneDeleteScopes.has(row.scope)) return false;
+              const effectiveRow = pruneRows.get(row.scope) ?? row;
+              const record = fromEarnFundingRow(effectiveRow);
+              return (
+                record.group === change.group &&
+                (change.startsGroup || record.state.status !== 'funded')
+              );
+            });
+            if (hasBlockingGroupMember) {
+              return commitPruneOnlyAndReturn();
+            }
+          }
+
           if (change.type === 'claim' && change.source !== undefined) {
-            if (!isValidReceipt(change.source)) return undefined;
-            const sourceRecord = readRecord(records, change.source.scope);
+            if (!isValidReceipt(change.source)) {
+              return commitPruneOnlyAndReturn();
+            }
+            const sourceRecord = await readEffectiveRecord(change.source.scope);
             const sourceState = sourceRecord?.state;
             if (
               sourceState?.status !== 'funded' ||
               sourceState.txId !== change.source.txId ||
               sourceRecord?.source ||
               sourceRecord?.group !== change.group ||
-              isReceiptClaimed(records, change.source)
-            )
-              return undefined;
+              (await this.isReceiptClaimedLocked(change.source))
+            ) {
+              return commitPruneOnlyAndReturn();
+            }
           }
+
           if (
             change.type === 'clear' &&
             change.status === 'funded' &&
-            isReceiptClaimed(records, { scope, txId: change.txId })
-          )
-            return undefined;
-          const next = applyChange(previous, change);
-          if (next === previous) return undefined;
-          if (next) records[scope] = { ...next, updatedAt: now };
-          if (
-            change.type === 'claim' &&
-            !previous &&
-            (Object.keys(records).length > MAX_FUNDING_RECORDS ||
-              Buffer.byteLength(JSON.stringify(records), 'utf8') >
-                MAX_FUNDING_BYTES)
+            (await this.isReceiptClaimedLocked({ scope, txId: change.txId }))
           ) {
-            recoveryStorageFull = true;
-            delete records[scope];
-            return retained ? { data: records } : undefined;
+            return {
+              applied: false,
+              funding: getFundingState(previous),
+              consumedScope: undefined,
+            };
           }
+
+          const next = applyChange(previous, change);
+          if (next === previous) {
+            return commitPruneOnlyAndReturn();
+          }
+
+          const nextRow = next
+            ? toEarnFundingRow(scope, { ...next, updatedAt: now })
+            : undefined;
+
+          if (change.type === 'claim' && !previous && nextRow) {
+            const allRows = await this.store.list();
+            const survivingRows = allRows
+              .filter(
+                (row) =>
+                  !pruneDeleteScopes.has(row.scope) && row.scope !== scope,
+              )
+              .map((row) => {
+                // Ensure every existing row passes strict validation before capacity check
+                fromEarnFundingRow(row);
+                return pruneRows.get(row.scope) ?? row;
+              });
+            const projectedRows = [...survivingRows, nextRow];
+            if (
+              projectedRows.length > MAX_FUNDING_RECORDS ||
+              computeTotalSerializedBytes(projectedRows) > MAX_FUNDING_BYTES
+            ) {
+              if (pruneRows.size > 0 || pruneDeleteScopes.size > 0) {
+                await this.commitRows({
+                  rows: [...pruneRows.values()],
+                  deleteIds: [...pruneDeleteScopes],
+                });
+              }
+              throw new OneKeyLocalError(
+                'Earn funding recovery storage is full',
+              );
+            }
+          }
+
+          let consumedScope: string | undefined;
           if (change.type === 'complete') {
             const receipt = previous?.source;
-            if (!receipt) return undefined;
-            const sourceState = readRecord(records, receipt.scope)?.state;
+            if (!receipt) {
+              return {
+                applied: false,
+                funding: getFundingState(previous),
+                consumedScope: undefined,
+              };
+            }
+            const sourceRecord = await readEffectiveRecord(receipt.scope);
+            const sourceState = sourceRecord?.state;
             if (
               sourceState?.status !== 'funded' ||
               sourceState.txId !== receipt.txId
-            )
-              return undefined;
-            delete records[receipt.scope];
+            ) {
+              return {
+                applied: false,
+                funding: getFundingState(previous),
+                consumedScope: undefined,
+              };
+            }
             consumedScope = receipt.scope;
           }
-          if (!next) delete records[scope];
-          return { data: records };
-        },
-      });
-      if (recoveryStorageFull) {
-        throw new OneKeyLocalError('Earn funding recovery storage is full');
-      }
-      return {
-        applied: committed,
-        funding: getFundingState(readRecord(data, scope)),
-        consumedScope: committed ? consumedScope : undefined,
-      };
-    };
 
-    // Browser tabs can each own a standalone background. Serialize those
-    // writers as well as the multiple windows served by one background.
-    return withWebEntityLock(this.entityKey, persist);
+          const finalRows = new Map(pruneRows);
+          const finalDeletes = new Set(pruneDeleteScopes);
+
+          if (nextRow) {
+            finalDeletes.delete(scope);
+            finalRows.set(scope, nextRow);
+          } else {
+            finalRows.delete(scope);
+            finalDeletes.add(scope);
+          }
+
+          if (consumedScope) {
+            finalRows.delete(consumedScope);
+            finalDeletes.add(consumedScope);
+          }
+
+          const committed = await this.commitRows({
+            rows: [...finalRows.values()],
+            deleteIds: [...finalDeletes],
+          });
+
+          if (!committed) {
+            return {
+              applied: false,
+              funding: getFundingState(previous),
+              consumedScope: undefined,
+            };
+          }
+
+          const persistedRecord =
+            consumedScope !== scope && nextRow ? next : undefined;
+          return {
+            applied: true,
+            funding: getFundingState(persistedRecord),
+            consumedScope,
+          };
+        },
+        onBlocked: () => ({
+          applied: false,
+          funding: null,
+          consumedScope: undefined,
+        }),
+      });
+    });
   }
 }

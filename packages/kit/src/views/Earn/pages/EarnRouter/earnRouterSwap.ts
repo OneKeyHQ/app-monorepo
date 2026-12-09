@@ -11,6 +11,7 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { sortSwapQuotes } from '@onekeyhq/shared/src/utils/swapQuoteSortUtils';
@@ -910,7 +911,16 @@ async function readEarnSourceTxOutcome({
       address: sender.address,
     }).readTx(txId);
     return read === 'unreadable' ? 'pending' : read;
-  } catch {
+  } catch (error) {
+    defaultLogger.staking.page.workflowDiagnostic(
+      {
+        flow: 'funding',
+        step: 'readEarnSourceTxOutcome',
+        reason: 'readTxFailed',
+        networkId,
+      },
+      error,
+    );
     return 'pending';
   }
 }

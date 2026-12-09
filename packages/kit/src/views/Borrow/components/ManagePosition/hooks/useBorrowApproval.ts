@@ -722,8 +722,19 @@ export function useBorrowApproval({
           allowance: latestAllowance || '0',
           requiresMaxApproval,
         });
-      } catch {
+      } catch (error) {
         // An unreadable allowance proves nothing, so the reservation holds.
+        defaultLogger.staking.page.workflowDiagnostic(
+          {
+            flow: 'borrow',
+            step: 'verifyApprovalAllowance',
+            reason:
+              kind === 'delegation'
+                ? 'readDelegationAllowanceFailed'
+                : 'readTokenAllowanceFailed',
+          },
+          error,
+        );
         return false;
       }
     },

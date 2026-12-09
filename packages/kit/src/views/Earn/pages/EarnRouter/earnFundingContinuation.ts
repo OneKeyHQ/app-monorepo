@@ -122,7 +122,18 @@ export async function reconcileEarnFundingContinuation({
         address: accountAddress,
       })
         .readTx(current.txId)
-        .catch(() => 'unreadable')) !== 'reverted'
+        .catch((error: unknown) => {
+          defaultLogger.staking.page.workflowDiagnostic(
+            {
+              flow: 'funding',
+              step: 'reconcileEarnFundingContinuation',
+              reason: 'readFailedRevertCheckFailed',
+              networkId,
+            },
+            error,
+          );
+          return 'unreadable' as const;
+        })) !== 'reverted'
     )
       return 'pending' as const;
     await releaseEarnFunding(depositKey, current.txId);

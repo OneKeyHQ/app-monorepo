@@ -13,6 +13,7 @@ import {
   useSelectedAccount,
 } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { useAccountSelectorActions } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector/actions';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 
@@ -88,6 +89,7 @@ function useSelectorWalletOwner(accountId?: string) {
       return () => clearTimeout(timer);
     }
     let stopped = false;
+    let loggedResolveFailure = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const resolve = async () => {
       try {
@@ -109,8 +111,19 @@ function useSelectorWalletOwner(accountId?: string) {
           });
           return;
         }
-      } catch {
+      } catch (error) {
         // An unavailable database leaves this identity pending for retry.
+        if (!loggedResolveFailure) {
+          loggedResolveFailure = true;
+          defaultLogger.staking.page.workflowDiagnostic(
+            {
+              flow: 'earn',
+              step: 'verifyExternalWalletOwner',
+              reason: 'resolveFailed',
+            },
+            error,
+          );
+        }
       }
       if (!stopped && isSelectorCurrent() && readRevision() === revision) {
         setErrorKey(requestKey);
@@ -163,7 +176,15 @@ function useSelectorWalletOwner(accountId?: string) {
       if (!isCurrent()) return false;
       if (getExternalAccountIdentity(account, accountId) === selectorIdentity)
         return true;
-    } catch {
+    } catch (error) {
+      defaultLogger.staking.page.workflowDiagnostic(
+        {
+          flow: 'earn',
+          step: 'verifyExternalWalletOwner',
+          reason: 'verifyFailed',
+        },
+        error,
+      );
       if (!isCurrent()) return false;
     }
     invalidateExternalWalletOwner(accountId);
@@ -202,7 +223,15 @@ function useSelectorWalletOwner(accountId?: string) {
         if (!isSelectorCurrent()) return false;
         invalidateExternalWalletOwner(accountId);
         return true;
-      } catch {
+      } catch (error) {
+        defaultLogger.staking.page.workflowDiagnostic(
+          {
+            flow: 'earn',
+            step: 'verifyExternalWalletOwner',
+            reason: 'retryFailed',
+          },
+          error,
+        );
         return false;
       }
     })();

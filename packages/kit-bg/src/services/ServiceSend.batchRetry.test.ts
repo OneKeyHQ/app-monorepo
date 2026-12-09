@@ -112,9 +112,15 @@ import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
 // eslint-disable-next-line import-js/order, import/first
 import type { IBroadcastRecord } from '../dbs/simple/entity/SimpleDbEntityBroadcastRecords';
 // eslint-disable-next-line import-js/order, import/first
+import 'fake-indexeddb/auto';
+// eslint-disable-next-line import-js/order, import/first
 import { createMemoryStorage } from '@onekeyhq/shared/src/test-utils/mocks/memoryStorage';
 // eslint-disable-next-line import-js/order, import/first
 import { SimpleDbEntityEarnFunding } from '../dbs/simple/entity/SimpleDbEntityEarnFunding';
+// eslint-disable-next-line import-js/order, import/first
+import { createTableStore } from '../dbs/simple/tableStore/createTableStore';
+// eslint-disable-next-line import-js/order, import/first
+import type { IKnownTableStoreName } from '../dbs/simple/tableStore/types';
 // eslint-disable-next-line import-js/order, import/first
 import { vaultFactory } from '../vaults/factory';
 // eslint-disable-next-line import-js/order, import/first
@@ -817,8 +823,44 @@ it('recovers an externally broadcast Earn swap from real funding storage after b
   } = makeService();
   const account = 'external--wc--topic123--evm';
   const network = 'evm--1';
-  const entity = new SimpleDbEntityEarnFunding();
-  Reflect.set(entity, 'appStorage', createMemoryStorage(null));
+  const entity = new SimpleDbEntityEarnFunding({
+    store: createTableStore<{
+      scope: string;
+      groupId?: string;
+      status: string;
+      updatedAt: number;
+      swapTxUuid?: string;
+      destinationUuid?: string;
+      sourceScope?: string;
+      byteLength: number;
+      recordJson: string;
+    }>({
+      tableName: 'service_send_earn_funding_test' as IKnownTableStoreName,
+      primaryKey: 'scope',
+      columns: {
+        scope: 'TEXT',
+        groupId: 'TEXT',
+        status: 'TEXT',
+        updatedAt: 'INTEGER',
+        swapTxUuid: 'TEXT',
+        destinationUuid: 'TEXT',
+        sourceScope: 'TEXT',
+        byteLength: 'INTEGER',
+        recordJson: 'TEXT',
+      },
+      indexes: [
+        'groupId',
+        'status',
+        'updatedAt',
+        'swapTxUuid',
+        'destinationUuid',
+        'sourceScope',
+      ],
+      defaultOrderBy: { column: 'updatedAt', direction: 'desc' },
+    }),
+    legacyStorage: createMemoryStorage(null),
+  });
+  await entity.clearRawData();
   const token = {
     networkId: network,
     contractAddress: '0xtoken',

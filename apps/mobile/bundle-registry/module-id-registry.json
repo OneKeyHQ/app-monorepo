@@ -21753,6 +21753,7 @@
     "packages/kit-bg/src/dbs/simple/base/SimpleDbEntityBase.ts": 13839,
     "packages/kit-bg/src/dbs/simple/base/SimpleDbEntityEarnStorage.ts": 7165,
     "packages/kit-bg/src/dbs/simple/base/SimpleDbProxy.ts": 19267,
+    "packages/kit-bg/src/dbs/simple/base/earnLegacyStorage.ts": 818,
     "packages/kit-bg/src/dbs/simple/base/nativeEarnStorage.native.ts": 12164,
     "packages/kit-bg/src/dbs/simple/base/retryUnreadableStorageRead.ts": 12969,
     "packages/kit-bg/src/dbs/simple/base/simpleDbFacadeCompatibility.ts": 1305,

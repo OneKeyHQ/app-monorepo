@@ -1,3 +1,5 @@
+import 'fake-indexeddb/auto';
+
 import { createMemoryStorage } from '@onekeyhq/shared/src/test-utils/mocks/memoryStorage';
 import { EEarnLabels } from '@onekeyhq/shared/types/staking';
 import type {
@@ -7,8 +9,13 @@ import type {
 import { EDecodedTxStatus, EReplaceTxType } from '@onekeyhq/shared/types/tx';
 
 import { SimpleDbEntityEarnOrders } from '../dbs/simple/entity/SimpleDbEntityEarnOrders';
+import { createTableStore } from '../dbs/simple/tableStore/createTableStore';
 
 import ServiceStaking from './ServiceStaking';
+
+import type { IKnownTableStoreName } from '../dbs/simple/tableStore/types';
+
+let ethenaOrderTestSeq = 0;
 
 const mockAddOrder = jest.fn<
   Promise<boolean | undefined>,
@@ -59,8 +66,38 @@ function makeService({
   historyTxId?: string;
   replacedType?: EReplaceTxType;
 } = {}) {
-  const entity = new SimpleDbEntityEarnOrders();
-  Reflect.set(entity, 'appStorage', createMemoryStorage(null));
+  ethenaOrderTestSeq += 1;
+  const entity = new SimpleDbEntityEarnOrders({
+    store: createTableStore<{
+      orderId: string;
+      networkId: string;
+      txId: string;
+      isTxMapped: number;
+      status: string;
+      updatedAt: number;
+      createdAt: number;
+      recordAttemptId?: string;
+      payloadJson: string;
+    }>({
+      tableName:
+        `ethena_earn_orders_${ethenaOrderTestSeq}` as IKnownTableStoreName,
+      primaryKey: 'orderId',
+      columns: {
+        orderId: 'TEXT',
+        networkId: 'TEXT',
+        txId: 'TEXT',
+        isTxMapped: 'INTEGER',
+        status: 'TEXT',
+        updatedAt: 'INTEGER',
+        createdAt: 'INTEGER',
+        recordAttemptId: 'TEXT',
+        payloadJson: 'TEXT',
+      },
+      indexes: ['txId', 'status', 'updatedAt', 'recordAttemptId'],
+      defaultOrderBy: { column: 'updatedAt', direction: 'desc' },
+    }),
+    legacyStorage: createMemoryStorage(null),
+  });
   mockAddOrder.mockImplementation((order, options) =>
     entity.addOrder(
       order as Parameters<typeof entity.addOrder>[0],

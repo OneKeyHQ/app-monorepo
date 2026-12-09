@@ -1,13 +1,70 @@
+import 'fake-indexeddb/auto';
+
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { createMemoryStorage } from '@onekeyhq/shared/src/test-utils/mocks/memoryStorage';
 import { EEarnLabels } from '@onekeyhq/shared/types/staking';
 
+import { getEarnLegacyEntityKey } from '../base/earnLegacyStorage';
+import { createTableStore } from '../tableStore/createTableStore';
+
 import { SimpleDbEntityEarnFunding } from './SimpleDbEntityEarnFunding';
 
+import type { IKnownTableStoreName, ITableStore } from '../tableStore/types';
+
+interface ITestFundingRow {
+  scope: string;
+  groupId?: string;
+  status: string;
+  updatedAt: number;
+  swapTxUuid?: string;
+  destinationUuid?: string;
+  sourceScope?: string;
+  byteLength: number;
+  recordJson: string;
+}
+
+let testFundingTableSeq = 0;
+const storesByLegacyStorage = new WeakMap<
+  object,
+  ITableStore<ITestFundingRow>
+>();
+
 function createFundingEntity(storage = createMemoryStorage(null)) {
-  const entity = new SimpleDbEntityEarnFunding();
-  Reflect.set(entity, 'appStorage', storage);
-  return { entity, storage };
+  let store = storesByLegacyStorage.get(storage);
+  if (!store) {
+    testFundingTableSeq += 1;
+    store = createTableStore<ITestFundingRow>({
+      tableName:
+        `earn_funding_test_${testFundingTableSeq}` as IKnownTableStoreName,
+      primaryKey: 'scope',
+      columns: {
+        scope: 'TEXT',
+        groupId: 'TEXT',
+        status: 'TEXT',
+        updatedAt: 'INTEGER',
+        swapTxUuid: 'TEXT',
+        destinationUuid: 'TEXT',
+        sourceScope: 'TEXT',
+        byteLength: 'INTEGER',
+        recordJson: 'TEXT',
+      },
+      indexes: [
+        'groupId',
+        'status',
+        'updatedAt',
+        'swapTxUuid',
+        'destinationUuid',
+        'sourceScope',
+      ],
+      defaultOrderBy: { column: 'updatedAt', direction: 'desc' },
+    });
+    storesByLegacyStorage.set(storage, store);
+  }
+  const entity = new SimpleDbEntityEarnFunding({
+    store,
+    legacyStorage: storage,
+  });
+  return { entity, storage, store };
 }
 
 const scope = 'wallet-a|evm--1|wallet-a-base|evm--8453|vault-a';
@@ -816,7 +873,8 @@ it('allows only one continuation for a funded swap and consumes both receipts at
     attemptId: 'form-a',
     txId: 'deposit-tx',
   });
-  const reopened = createFundingEntity(storage).entity;
+  const reopenedPair = createFundingEntity(storage);
+  const reopened = reopenedPair.entity;
   expect(
     (
       await reopened.changeFunding(depositScope, {
@@ -842,7 +900,9 @@ it('allows only one continuation for a funded swap and consumes both receipts at
     ).applied,
   ).toBe(false);
 
-  storage.setItem.mockRejectedValueOnce(new Error('storage unavailable'));
+  jest
+    .spyOn(reopenedPair.store, 'mutateBatch')
+    .mockRejectedValueOnce(new Error('storage unavailable'));
   await expect(
     reopened.changeFunding(depositScope, {
       type: 'complete',
@@ -1049,8 +1109,10 @@ it('keeps an ambiguous receipt blocked even if the first transaction later settl
 });
 
 it('waits for storage to acknowledge a claim and propagates failure before sending', async () => {
-  const { entity, storage } = createFundingEntity();
-  storage.setItem.mockRejectedValueOnce(new Error('storage unavailable'));
+  const { entity, store } = createFundingEntity();
+  jest
+    .spyOn(store, 'mutateBatch')
+    .mockRejectedValueOnce(new Error('storage unavailable'));
   await expect(
     entity.changeFunding(scope, { type: 'claim', attemptId: 'owner' }),
   ).rejects.toThrow('storage unavailable');
@@ -1286,5 +1348,67 @@ describe('replacements of a submitted funding transaction', () => {
       }),
     ).entity;
     await expect(malformed.getFunding('bad')).rejects.toThrow();
+  });
+
+  it('migrates linked in-flight funding reservations once from legacy shared MMKV and deletes the legacy key only after row verification', async () => {
+    const sourceScope = 'wallet-a|evm--1|swap-source';
+    const destScope = 'wallet-a|evm--1|deposit-dest';
+    const legacyStorage = createMemoryStorage({
+      data: {
+        [sourceScope]: {
+          attemptId: 'swap-attempt',
+          updatedAt: 100,
+          group: 'group-1',
+          state: {
+            status: 'funded' as const,
+            txId: '0xswap',
+            receivedAmount: '25',
+          },
+        },
+        [destScope]: {
+          attemptId: 'dest-attempt',
+          updatedAt: 110,
+          group: 'group-1',
+          source: { scope: sourceScope, txId: '0xswap' },
+          state: {
+            status: 'submitted' as const,
+            txId: '0xdeposit',
+            nonce: 7,
+          },
+        },
+      },
+      updatedAt: 110,
+    });
+
+    const { entity, store } = createFundingEntity(legacyStorage);
+    await expect(entity.getFunding(destScope)).resolves.toEqual({
+      status: 'submitted',
+      txId: '0xdeposit',
+      nonce: 7,
+      source: { scope: sourceScope, txId: '0xswap' },
+    });
+    expect(legacyStorage.removeItem).toHaveBeenCalledWith(
+      getEarnLegacyEntityKey('earnFunding'),
+    );
+    await expect(store.count()).resolves.toBe(2);
+
+    await expect(
+      entity.changeFunding(destScope, {
+        type: 'settled',
+        txId: '0xdeposit',
+        receivedAmount: '25',
+      }),
+    ).resolves.toMatchObject({ applied: true });
+    await expect(
+      entity.changeFunding(destScope, {
+        type: 'complete',
+        txId: '0xdeposit',
+      }),
+    ).resolves.toEqual({
+      applied: true,
+      funding: null,
+      consumedScope: sourceScope,
+    });
+    await expect(store.count()).resolves.toBe(0);
   });
 });

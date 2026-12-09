@@ -158,10 +158,29 @@ function parseEarnClientFeatures(
   let parsed: unknown;
   try {
     parsed = JSON.parse(value);
-  } catch {
+  } catch (error) {
+    defaultLogger.staking.page.workflowDiagnostic(
+      {
+        flow: 'earn',
+        step: 'parseEarnClientFeatures',
+        reason: 'invalidJson',
+      },
+      error,
+    );
     return features;
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    let valueType: string = typeof parsed;
+    if (parsed === null) {
+      valueType = 'null';
+    } else if (Array.isArray(parsed)) {
+      valueType = 'array';
+    }
+    defaultLogger.staking.page.workflowDiagnostic({
+      flow: 'earn',
+      step: 'parseEarnClientFeatures',
+      reason: `invalidShape:${valueType}`,
+    });
     return features;
   }
   const flags = parsed as Partial<Record<IEarnClientFeature, unknown>>;

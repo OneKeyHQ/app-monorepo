@@ -58,6 +58,11 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
         log: jest.fn(),
       },
     },
+    staking: {
+      page: {
+        workflowDiagnostic: jest.fn(),
+      },
+    },
   },
 }));
 

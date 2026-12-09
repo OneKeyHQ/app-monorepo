@@ -14,10 +14,15 @@ jest.mock('@onekeyhq/shared/src/background/backgroundDecorators', () => ({
       descriptor,
 }));
 
+const mockWorkflowDiagnostic = jest.fn();
+
 jest.mock('@onekeyhq/shared/src/logger/logger', () => {
   function createLoggerProxy(): unknown {
     return new Proxy(jest.fn(), {
-      get: () => createLoggerProxy(),
+      get: (_target, prop) =>
+        prop === 'workflowDiagnostic'
+          ? mockWorkflowDiagnostic
+          : createLoggerProxy(),
     });
   }
   return { defaultLogger: createLoggerProxy() };
@@ -198,5 +203,35 @@ describe('ServiceSetting earn client features', () => {
 
     await expect(service.getEarnClientFeatures()).resolves.toEqual(ALL_OFF);
     expect(get).toHaveBeenCalledTimes(2);
+  });
+  it('logs sanitized workflowDiagnostic reasons for malformed payloads without leaking raw value', async () => {
+    const secretInvalidJson = '{portfolioEarnings:true,secret:"do-not-log"';
+    const { get: getInvalidJson, service: s1 } = createService();
+    getInvalidJson.mockResolvedValue(settingResponse(secretInvalidJson));
+    await expect(s1.getEarnClientFeatures()).resolves.toEqual(ALL_OFF);
+    expect(mockWorkflowDiagnostic).toHaveBeenCalledWith(
+      {
+        flow: 'earn',
+        step: 'parseEarnClientFeatures',
+        reason: 'invalidJson',
+      },
+      expect.any(SyntaxError),
+    );
+
+    mockWorkflowDiagnostic.mockClear();
+    const { get: getInvalidShape, service: s2 } = createService();
+    getInvalidShape.mockResolvedValue(settingResponse('["secret-entry"]'));
+    await expect(s2.getEarnClientFeatures()).resolves.toEqual(ALL_OFF);
+    expect(mockWorkflowDiagnostic).toHaveBeenCalledWith({
+      flow: 'earn',
+      step: 'parseEarnClientFeatures',
+      reason: 'invalidShape:array',
+    });
+    expect(JSON.stringify(mockWorkflowDiagnostic.mock.calls)).not.toContain(
+      'do-not-log',
+    );
+    expect(JSON.stringify(mockWorkflowDiagnostic.mock.calls)).not.toContain(
+      'secret-entry',
+    );
   });
 });

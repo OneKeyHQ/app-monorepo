@@ -24,6 +24,7 @@ import type { IOneKeyError } from '@onekeyhq/shared/src/errors/types/errorTypes'
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { isKnownTranslationKey } from '@onekeyhq/shared/src/locale/translationKeys';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
@@ -741,7 +742,18 @@ export function useLoanRouterRun({
           address: plan.accountAddress,
         })
           .readTx(txid)
-          .catch(() => 'unreadable');
+          .catch((error: unknown) => {
+            defaultLogger.staking.page.workflowDiagnostic(
+              {
+                flow: 'funding',
+                step: 'waitLoanTxOutcome',
+                reason: 'readFailedRevertCheckFailed',
+                networkId: sendNetworkId,
+              },
+              error,
+            );
+            return 'unreadable' as const;
+          });
         if (signal.aborted) throw LOAN_STOPPED;
         if (read !== 'reverted') return 'pending';
       }
