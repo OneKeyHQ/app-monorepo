@@ -10,7 +10,6 @@ import {
 import { useIntl } from 'react-intl';
 
 import {
-  Badge,
   Button,
   Icon,
   Popover,
@@ -65,7 +64,7 @@ interface INetworkFilterControlProps {
 
 type INetworkFilterContent = Pick<
   INetworkFilterControlProps,
-  'selectedNetworkIds' | 'networkAssetCounts' | 'keepSheetLayout'
+  'selectedNetworkIds' | 'keepSheetLayout'
 > & {
   networks: IServerNetwork[] | undefined;
   selectNetwork: (networkId: string) => void;
@@ -92,7 +91,6 @@ function NetworkFilterContent() {
 
   const {
     selectedNetworkIds,
-    networkAssetCounts,
     keepSheetLayout,
     networks,
     selectNetwork,
@@ -164,7 +162,6 @@ function NetworkFilterContent() {
         </XStack>
         {networks?.map((network) => {
           const isSelected = selectedNetworkIds.includes(network.id);
-          const count = networkAssetCounts[network.id] ?? 0;
           const pick = () => selectNetwork(network.id);
           return (
             <XStack
@@ -187,18 +184,6 @@ function NetworkFilterContent() {
               <SizableText size="$bodyLgMedium" flex={1}>
                 {network.name}
               </SizableText>
-              {count > 0 ? (
-                <Badge
-                  badgeType="default"
-                  badgeSize="sm"
-                  minWidth={20}
-                  borderRadius="$full"
-                  justifyContent="center"
-                  px="$1"
-                >
-                  {String(count)}
-                </Badge>
-              ) : null}
               <NetworkRowCheck isSelected={isSelected} />
             </XStack>
           );
@@ -325,7 +310,6 @@ function NetworkFilterControl({
   const content = useMemo(
     () => ({
       selectedNetworkIds,
-      networkAssetCounts,
       keepSheetLayout,
       networks: sortedNetworks,
       selectNetwork,
@@ -333,7 +317,6 @@ function NetworkFilterControl({
     }),
     [
       selectedNetworkIds,
-      networkAssetCounts,
       keepSheetLayout,
       sortedNetworks,
       selectNetwork,
