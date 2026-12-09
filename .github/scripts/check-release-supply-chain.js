@@ -15,7 +15,7 @@ const YARN_SENTRY_CLI = /\byarn\s+(?:(?:exec|run)\s+)?sentry-cli\b/u;
 // Release steps call the repository's Yarn binary by path, so a Yarn upgrade
 // that removes or moves the previous release must update every such step.
 const YARN_RELEASE = /\.yarn\/releases\/[\w.-]+\.cjs/gu;
-// cache-refresh publishes the dependency snapshot that release jobs restore.
+// cache-refresh populates the Yarn package archive cache used by release jobs.
 const RELEASE_ROOTS =
   /^(?:release.*|daily-build.*|cache-refresh|lint|security-checks)\.ya?ml$/u;
 
