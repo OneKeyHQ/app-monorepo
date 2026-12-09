@@ -12,7 +12,7 @@ export const EARN_DESKTOP_OFFERS_MODAL_WIDTH = 1040;
 export const EARN_OFFER_ROUTES_COLUMN_WIDTH = 420;
 export const EARN_DESKTOP_OFFER_ROUTES_COLUMN_WIDTH = 400;
 // Content scrolls inside this fixed-height modal as the selection changes.
-export const EARN_ROUTER_MODAL_HEIGHT = 640;
+export const EARN_ROUTER_MODAL_HEIGHT = 700;
 
 // Pay with's picker, and the risk reminder pushed in its modal
 export const EARN_PAY_WITH_PICKER_SIZE = { width: 640, height: 700 };

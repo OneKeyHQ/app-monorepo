@@ -166,7 +166,7 @@ const getLoanRouterSize = (params: Partial<ILoanRouterParams>) =>
   });
 
 // The Loans window takes the Earn window's frame (LOANS-07), and its done
-// view the usual 640 x 640 one with no fit to its content (LOANS-09)
+// view the usual 640 x 700 one with no fit to its content (LOANS-09)
 describe('Loans window size', () => {
   it.each<Partial<ILoanRouterParams>>([{}, { wide: true }])(
     'opens as wide and as tall as the Earn window: %j',

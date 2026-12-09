@@ -206,7 +206,7 @@ export const StakingModalRouter: IModalFlowNavigatorConfig<
     name: EModalStakingRoutes.EarnLoanRouter,
     component: EarnLoanRouter,
     // The Earn window's frame: wide with the markets beside the form, the
-    // usual width for one column and the done view, 640 high either way
+    // usual width for one column and the done view, 700 high either way
     options: ({ route }) =>
       getEarnLoanModalSize(
         route.params as
