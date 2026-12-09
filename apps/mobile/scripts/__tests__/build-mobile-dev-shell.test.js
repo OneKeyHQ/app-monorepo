@@ -558,6 +558,27 @@ SPEC CHECKSUMS:
       ]);
     });
 
+    it.each([
+      '[!] CocoaPods could not find compatible versions for pod "AppAuth":\n  In snapshot (Podfile.lock):\n    AppAuth (= 1.7.6)',
+      '[!] Unable to find a specification for `AppAuth/Core (= 1.7.6)`',
+    ])(
+      'updates the spec repos and retries once when a locked SPEC REPOS pod is missing (%s)',
+      (missingSpecError) => {
+        spawnSync
+          .mockReturnValueOnce({
+            status: 1,
+            stdout: '',
+            stderr: missingSpecError,
+          })
+          .mockReturnValueOnce({ status: 0, stdout: '', stderr: '' });
+        installIosPods(directory);
+        expect(podArgs()).toEqual([
+          ['install', '--deployment'],
+          ['install', '--deployment', '--repo-update'],
+        ]);
+      },
+    );
+
     it('fails after one retry when the checksums still differ', () => {
       spawnSync.mockReturnValue({
         status: 1,
