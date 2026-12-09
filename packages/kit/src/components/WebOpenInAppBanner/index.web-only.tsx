@@ -84,7 +84,6 @@ export function WebOpenInAppBanner() {
 
   const isVisible =
     isBannerPlatform &&
-    isMobileLayout &&
     !isDismissed &&
     !isWebOpenInAppBannerExcludedPath(pathname);
 
@@ -138,19 +137,22 @@ export function WebOpenInAppBanner() {
 
   return (
     <Stack
-      zIndex={100_000}
-      pointerEvents="box-none"
-      $platform-web={BANNER_WEB_STYLE}
+      flexShrink={0}
+      bg="$bgSubdued"
+      borderTopWidth="$px"
+      borderTopColor="$borderSubdued"
+      zIndex={isMobileLayout ? 100_000 : undefined}
+      $platform-web={isMobileLayout ? BANNER_WEB_STYLE : undefined}
       testID="web-open-in-app-banner"
     >
       <XStack
+        width="100%"
+        maxWidth={isMobileLayout ? undefined : 560}
         minHeight={52}
+        alignSelf="center"
         pr="$3"
         gap="$2"
         alignItems="center"
-        bg="$bgSubdued"
-        borderTopWidth="$px"
-        borderTopColor="$borderSubdued"
       >
         <IconButton
           variant="tertiary"
