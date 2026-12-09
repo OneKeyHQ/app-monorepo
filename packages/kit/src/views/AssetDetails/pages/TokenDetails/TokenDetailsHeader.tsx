@@ -92,6 +92,7 @@ import {
   resolveSelectedPoolId,
   useLocalWalletPool,
 } from './useLocalWalletPool';
+import { useTokenDetailsSwapEntry } from './useTokenDetailsSwapEntry';
 
 const tokenDetailsCache = new cacheUtils.LRUCache<
   string,
@@ -527,26 +528,50 @@ function TokenDetailsHeaderContent({
     tokenRebaseUtils.pickBalanceMultiplier(tokenDetails) ??
     tokenInfo.balanceMultiplier;
 
+  const swapCandidates = useMemo(
+    () => [
+      {
+        networkId,
+        contractAddress: tokenInfo.address,
+        isNative: tokenInfo.isNative,
+        networkName: network?.name,
+        networkUnsupported: Boolean(vaultSettings?.disabledSwapAction),
+      },
+    ],
+    [
+      network?.name,
+      networkId,
+      tokenInfo.address,
+      tokenInfo.isNative,
+      vaultSettings?.disabledSwapAction,
+    ],
+  );
+  const { swapUnavailableReason, pressSwap } = useTokenDetailsSwapEntry({
+    candidates: swapCandidates,
+  });
   const handleOnSwap = useCallback(
     () =>
-      pushSwapFromTokenDetails({
-        navigation,
-        token: {
-          address: tokenInfo.address,
-          symbol: tokenInfo.symbol,
-          isNative: tokenInfo.isNative,
-          decimals: tokenInfo.decimals,
-          name: tokenInfo.name,
-          logoURI: tokenInfo.logoURI,
-          balanceMultiplier: tokenDetailsBalanceMultiplier,
-        },
-        networkId,
-        networkLogoURI: network?.logoURI,
-        deriveType,
-        walletType: wallet?.type,
-        isSoftwareWalletOnlyUser,
-      }),
+      pressSwap(() =>
+        pushSwapFromTokenDetails({
+          navigation,
+          token: {
+            address: tokenInfo.address,
+            symbol: tokenInfo.symbol,
+            isNative: tokenInfo.isNative,
+            decimals: tokenInfo.decimals,
+            name: tokenInfo.name,
+            logoURI: tokenInfo.logoURI,
+            balanceMultiplier: tokenDetailsBalanceMultiplier,
+          },
+          networkId,
+          networkLogoURI: network?.logoURI,
+          deriveType,
+          walletType: wallet?.type,
+          isSoftwareWalletOnlyUser,
+        }),
+      ),
     [
+      pressSwap,
       wallet?.type,
       network?.logoURI,
       navigation,
@@ -563,23 +588,11 @@ function TokenDetailsHeaderContent({
     ],
   );
 
-  const disableSwapAction = useMemo(
-    () =>
-      !!vaultSettings?.disabledSwapAction ||
-      accountUtils.isUrlAccountFn({ accountId }) ||
-      isSwapEntryDisabledToken({
-        contractAddress: tokenInfo.address,
-        isNative: tokenInfo.isNative,
-        networkId,
-      }),
-    [
-      accountId,
-      networkId,
-      tokenInfo.address,
-      tokenInfo.isNative,
-      vaultSettings?.disabledSwapAction,
-    ],
-  );
+  // A URL account cannot trade at all; the other cases look disabled and say
+  // why when pressed.
+  const isSwapBlockedAccount = accountUtils.isUrlAccountFn({ accountId });
+  const disableSwapAction =
+    isSwapBlockedAccount || Boolean(swapUnavailableReason);
 
   const localWalletSourcePool =
     selectedPool && selectedPool.receivesFunds !== false
@@ -877,6 +890,9 @@ function TokenDetailsHeaderContent({
                   testID={AssetDetailsTestIDs.swapBtn}
                   onPress={handleOnSwap}
                   disabled={disableSwapAction}
+                  allowPressWhenDisabled={
+                    !isSwapBlockedAccount && Boolean(swapUnavailableReason)
+                  }
                   trackID="wallet-token-details-swap"
                 />
                 <ReviewControl>

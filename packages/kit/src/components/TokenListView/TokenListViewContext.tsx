@@ -8,6 +8,8 @@ import type { IServerNetwork } from '@onekeyhq/shared/types';
 import type { ISwapNetwork } from '@onekeyhq/shared/types/swap/types';
 import type { IAccountToken, ITokenFiat } from '@onekeyhq/shared/types/token';
 
+import type { ISwapEntryNetworks } from '../../hooks/useSwapEntryNetworks';
+
 export interface ITokenListViewContextValue {
   allAggregateTokenMap?: Record<
     string,
@@ -92,6 +94,12 @@ export const HomeAggregateSwapContext = createContext<{
   refreshSwapNetworks: () => Promise<ISwapNetwork[] | undefined>;
   beginSelection: () => () => boolean;
 } | null>(null);
+
+// Swap's network capabilities for a row's Swap button, in every Home network
+// mode.
+export const HomeSwapNetworksContext = createContext<ISwapEntryNetworks | null>(
+  null,
+);
 
 export type ITokenSwapHandoffParams =
   IModalSwapParamList[EModalSwapRoutes.SwapMainLand];

@@ -66,6 +66,33 @@ export function isSwapEntryDisabledToken(token: ISwapEntryTokenIdentity) {
   return token.isNative === true || token.contractAddress === '';
 }
 
+export type ISwapEntryNetworkSupport = 'supported' | 'unsupported' | 'unknown';
+
+// Whether a token's network can enter Swap at all, from the network catalog.
+// A pair on a supported network can still have no route; only a quote tells.
+export function getSwapEntryNetworkSupport({
+  networkId,
+  swapNetworks,
+}: {
+  networkId?: string;
+  swapNetworks?: ISwapNetwork[];
+}): ISwapEntryNetworkSupport {
+  // A missing or capability-less catalog cannot establish that a network is
+  // unsupported.
+  if (
+    !networkId ||
+    !swapNetworks?.some(
+      (network) => network.supportSingleSwap || network.supportCrossChainSwap,
+    )
+  ) {
+    return 'unknown';
+  }
+  const network = swapNetworks.find((item) => item.networkId === networkId);
+  return network?.supportSingleSwap || network?.supportCrossChainSwap
+    ? 'supported'
+    : 'unsupported';
+}
+
 export function getSwapConfiguredDefaultToToken(
   fromToken: ISwapToken,
   swapNetworks: ISwapNetwork[] = [],

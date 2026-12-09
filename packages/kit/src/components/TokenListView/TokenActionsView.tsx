@@ -9,14 +9,17 @@ import {
 
 import { useIntl } from 'react-intl';
 
-import { Button, Toast, XStack } from '@onekeyhq/components';
+import { Button, Toast, Tooltip, XStack } from '@onekeyhq/components';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EModalRoutes, EModalSwapRoutes } from '@onekeyhq/shared/src/routes';
 import deriveTypeCollapseUtils from '@onekeyhq/shared/src/utils/deriveTypeCollapseUtils';
 import { buildSwapSelectedTokensColdStartAccountKey } from '@onekeyhq/shared/src/utils/swapColdStartCacheSnapshotUtils';
-import { isSwapEntryDisabledToken } from '@onekeyhq/shared/src/utils/swapEntryUtils';
+import {
+  getSwapEntryNetworkSupport,
+  isSwapEntryDisabledToken,
+} from '@onekeyhq/shared/src/utils/swapEntryUtils';
 import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
 import { sortTokensCommon } from '@onekeyhq/shared/src/utils/tokenUtils';
 import {
@@ -27,6 +30,7 @@ import type { IAccountToken, ITokenFiat } from '@onekeyhq/shared/types/token';
 
 import backgroundApiProxy from '../../background/instance/backgroundApiProxy';
 import { useAccountData } from '../../hooks/useAccountData';
+import { useIsMounted } from '../../hooks/useIsMounted';
 import { useUserWalletProfile } from '../../hooks/useUserWalletProfile';
 import { useActiveAccount } from '../../states/jotai/contexts/accountSelector';
 import { useAggregateSubTokenFiat } from '../../states/jotai/contexts/tokenList/cells/useAggregateSubTokenFiatMap';
@@ -40,17 +44,22 @@ import {
 } from './TokenActionsView.utils';
 import {
   HomeAggregateSwapContext,
+  HomeSwapNetworksContext,
   TokenSwapHandoffContext,
   useTokenListViewContext,
 } from './TokenListViewContext';
 import { useTokenBalanceMultiplier } from './useTokenFiatField';
 
 import type { ITokenSwapHandoffParams } from './TokenListViewContext';
+import type { GestureResponderEvent } from 'react-native';
 import type { XStackProps } from 'tamagui';
 
 // Stable module-level empty default so the non-home fallback does not hand a
 // fresh `{}` to the sort effect's deps every render.
 const EMPTY_FIAT_MAP: Record<string, ITokenFiat> = {};
+
+// A press on a disabled Swap button must not open the row's token details.
+const stopRowPress = (event: GestureResponderEvent) => event.stopPropagation();
 
 type IProps = {
   token: IAccountToken;
@@ -68,6 +77,7 @@ function TokenActionsView(props: IProps) {
   const isHomeAggregateSwap = Boolean(
     homeAggregateSwap && token.isAggregateToken,
   );
+  const homeSwapNetworks = useContext(HomeSwapNetworksContext);
   const { tokenListMap: contextTokenListMap, ownedAggregateTokenListMap } =
     useTokenListViewContext();
   // PR-6/PR-7: the legacy `tokenListMapAtom` / `aggregateTokensListMapAtom` are
@@ -116,6 +126,19 @@ function TokenActionsView(props: IProps) {
     isNative: resolvedActiveToken?.isNative,
     networkId: resolvedActiveToken?.networkId,
   });
+  // A merged All Networks row picks its network on press, so only a row with
+  // one network can be ruled out ahead of the press.
+  const swapNetworkSupport = isHomeAggregateSwap
+    ? 'supported'
+    : getSwapEntryNetworkSupport({
+        networkId: resolvedActiveToken?.networkId,
+        swapNetworks: homeSwapNetworks?.swapNetworks,
+      });
+  const isSwapNetworkUnsupported = swapNetworkSupport === 'unsupported';
+  const confirmSwapNetworks = homeSwapNetworks?.confirmSwapNetworks;
+  useEffect(() => {
+    if (isSwapNetworkUnsupported) confirmSwapNetworks?.();
+  }, [confirmSwapNetworks, isSwapNetworkUnsupported]);
 
   useEffect(() => {
     if (isHomeAggregateSwap) return;
@@ -333,20 +356,73 @@ function TokenActionsView(props: IProps) {
     }
   }, [activeAccount, homeAggregateSwap, intl, openSwap, token.$key]);
 
+  const swapNetworkUnsupportedMessage = network?.name
+    ? intl.formatMessage(
+        { id: ETranslations.swap_network_not_supported__msg },
+        { network: network.name },
+      )
+    : intl.formatMessage({ id: ETranslations.swap_token_not_supported__msg });
+
+  const isMountedRef = useIsMounted();
+  const homeAccountKey =
+    buildSwapSelectedTokensColdStartAccountKey(activeAccount);
+  const homeAccountKeyRef = useRef(homeAccountKey);
+  homeAccountKeyRef.current = homeAccountKey;
+  const refreshSwapNetworks = homeSwapNetworks?.refreshSwapNetworks;
   const handleTokenOnSwap = useCallback(() => {
     if (isHomeAggregateSwap) {
       void handleHomeAggregateSwap();
       return;
     }
-    if (!resolvedActiveToken || !isTokenActionReady || isSwapEntryDisabled)
+    if (
+      !resolvedActiveToken ||
+      !isTokenActionReady ||
+      isSwapEntryDisabled ||
+      isSwapNetworkUnsupported
+    )
       return;
-    homeAggregateSwap?.beginSelection();
-    openSwap({
-      fromToken: { ...resolvedActiveToken, balanceMultiplier },
-      fromNetworkId: networkId,
-      fromNetworkLogoURI: network?.logoURI,
-      fromDeriveType: deriveType,
-    });
+    const openTokenSwap = () => {
+      homeAggregateSwap?.beginSelection();
+      openSwap({
+        fromToken: { ...resolvedActiveToken, balanceMultiplier },
+        fromNetworkId: networkId,
+        fromNetworkLogoURI: network?.logoURI,
+        fromDeriveType: deriveType,
+      });
+    };
+    if (swapNetworkSupport !== 'unknown' || !refreshSwapNetworks) {
+      openTokenSwap();
+      return;
+    }
+    // The catalog was not ready when the row rendered: check it on press, and
+    // say why instead of handing Swap a token it will clear.
+    if (selectingRef.current) return;
+    const accountKeyAtPress = homeAccountKeyRef.current;
+    selectingRef.current = true;
+    setIsSelecting(true);
+    void refreshSwapNetworks()
+      .then((swapNetworks) => {
+        if (
+          !isMountedRef.current ||
+          homeAccountKeyRef.current !== accountKeyAtPress
+        )
+          return;
+        if (
+          getSwapEntryNetworkSupport({
+            networkId: resolvedActiveToken.networkId,
+            swapNetworks,
+          }) === 'unsupported'
+        ) {
+          Toast.message({ title: swapNetworkUnsupportedMessage });
+          return;
+        }
+        // A failed refresh leaves the decision to Swap, as before.
+        openTokenSwap();
+      })
+      .finally(() => {
+        selectingRef.current = false;
+        if (isMountedRef.current) setIsSelecting(false);
+      });
   }, [
     balanceMultiplier,
     network,
@@ -354,16 +430,34 @@ function TokenActionsView(props: IProps) {
     handleHomeAggregateSwap,
     homeAggregateSwap,
     isHomeAggregateSwap,
+    isMountedRef,
     isTokenActionReady,
     isSwapEntryDisabled,
+    isSwapNetworkUnsupported,
     networkId,
     openSwap,
+    refreshSwapNetworks,
     resolvedActiveToken,
+    swapNetworkSupport,
+    swapNetworkUnsupportedMessage,
   ]);
 
   const swapDisabled = isHomeAggregateSwap
     ? !activeAccount.ready || isSelecting
-    : !isTokenActionReady || isSwapEntryDisabled;
+    : !isTokenActionReady ||
+      isSwapEntryDisabled ||
+      isSwapNetworkUnsupported ||
+      isSelecting;
+  let swapDisabledReason: string | undefined;
+  if (!isHomeAggregateSwap && isTokenActionReady) {
+    if (isSwapEntryDisabled) {
+      swapDisabledReason = intl.formatMessage({
+        id: ETranslations.swap_token_not_supported__msg,
+      });
+    } else if (isSwapNetworkUnsupported) {
+      swapDisabledReason = swapNetworkUnsupportedMessage;
+    }
+  }
   useEffect(() => {
     nativeActionState?.({
       disabled: swapDisabled,
@@ -379,19 +473,38 @@ function TokenActionsView(props: IProps) {
     return null;
   }
 
+  const swapButton = (
+    <Button
+      testID="token-actions-swap-btn"
+      size="small"
+      variant="secondary"
+      cursor="pointer"
+      onPress={handleTokenOnSwap}
+      disabled={swapDisabled}
+      loading={isSelecting}
+    >
+      {intl.formatMessage({ id: ETranslations.global_swap })}
+    </Button>
+  );
+
   return (
     <XStack {...rest}>
-      <Button
-        testID="token-actions-swap-btn"
-        size="small"
-        variant="secondary"
-        cursor="pointer"
-        onPress={handleTokenOnSwap}
-        disabled={swapDisabled}
-        loading={isSelecting}
-      >
-        {intl.formatMessage({ id: ETranslations.global_swap })}
-      </Button>
+      {swapDisabledReason ? (
+        <Tooltip
+          placement="top"
+          renderContent={swapDisabledReason}
+          renderTrigger={
+            <XStack
+              testID="token-actions-swap-disabled-reason"
+              onPress={stopRowPress}
+            >
+              {swapButton}
+            </XStack>
+          }
+        />
+      ) : (
+        swapButton
+      )}
     </XStack>
   );
 }
