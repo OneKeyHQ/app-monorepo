@@ -653,7 +653,8 @@ function MobileMarketNativeWatchlistImpl({
   if (!watchlistState.isMounted) {
     return <ScrollView style={NATIVE_LIST_STYLE.fill} />;
   }
-  if (watchlist.length === 0 || (!showSkeleton && result.data.length === 0)) {
+  // Shared with the layout so its watchlist sub-header hides in step.
+  if (result.showsEmptyState) {
     const paddingTop = listContainerProps.emptyContentPaddingTop ?? 16;
     const recommendations = (
       <Stack alignItems="center">

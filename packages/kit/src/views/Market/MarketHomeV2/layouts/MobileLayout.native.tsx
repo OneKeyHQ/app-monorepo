@@ -56,6 +56,7 @@ import { MarketPerpsCategorySelector } from '../components/MarketPerpsList/Marke
 import {
   marketWatchlistDataCacheRef,
   useIsWatchlistTokenCacheReady,
+  useWatchlistShowsEmptyState,
 } from '../components/MarketTokenList/hooks/useMarketWatchlistTokenList';
 import { MarketStockCategorySelector } from '../components/MarketTokenList/MarketStockCategorySelector';
 import {
@@ -396,6 +397,7 @@ function MobileLayoutComponent({
   const intl = useIntl();
   const openMarketWatchlistEditDialog = useOpenMarketWatchlistEditDialog();
   const isTokenCacheReady = useIsWatchlistTokenCacheReady();
+  const watchlistShowsEmptyState = useWatchlistShowsEmptyState();
   const {
     watchlistTabName,
     showWatchlistTab,
@@ -581,8 +583,11 @@ function MobileLayoutComponent({
 
   const tabBarHeight = useTabBarHeight();
   const [watchlistState] = useMarketWatchListV2Atom();
+  // The list also shows its empty state when favorites resolve to no rows.
   const isWatchlistEmpty =
-    !watchlistState.data || watchlistState.data.length === 0;
+    !watchlistState.data ||
+    watchlistState.data.length === 0 ||
+    watchlistShowsEmptyState;
   const [watchlistFilter, setWatchlistFilter] = useMarketHomeSelection(
     'watchlistFilter',
     DEFAULT_WATCHLIST_FILTER,

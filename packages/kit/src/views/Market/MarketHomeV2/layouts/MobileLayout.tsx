@@ -30,7 +30,10 @@ import { useSyncedMarketPerpsCategory } from '../components/MarketPerpsList/hook
 import { MarketPerpsCategorySelector } from '../components/MarketPerpsList/MarketPerpsCategorySelector';
 import { MobileMarketPerpsFlatList } from '../components/MarketPerpsList/MobileMarketPerpsFlatList';
 import { MobileMarketStockFlatList } from '../components/MarketStockList/MobileMarketStockFlatList';
-import { useIsWatchlistTokenCacheReady } from '../components/MarketTokenList/hooks/useMarketWatchlistTokenList';
+import {
+  useIsWatchlistTokenCacheReady,
+  useWatchlistShowsEmptyState,
+} from '../components/MarketTokenList/hooks/useMarketWatchlistTokenList';
 import { MarketStockCategorySelector } from '../components/MarketTokenList/MarketStockCategorySelector';
 import {
   DEFAULT_WATCHLIST_FILTER,
@@ -302,6 +305,7 @@ function MobileLayoutComponent({
 }: IMobileLayoutProps) {
   const openMarketWatchlistEditDialog = useOpenMarketWatchlistEditDialog();
   const isTokenCacheReady = useIsWatchlistTokenCacheReady();
+  const watchlistShowsEmptyState = useWatchlistShowsEmptyState();
   const {
     watchlistTabName,
     showWatchlistTab,
@@ -319,8 +323,11 @@ function MobileLayoutComponent({
 
   // Watchlist state — used to hide category selector when empty
   const [watchlistState] = useMarketWatchListV2Atom();
+  // The list also shows its empty state when favorites resolve to no rows.
   const isWatchlistEmpty =
-    !watchlistState.data || watchlistState.data.length === 0;
+    !watchlistState.data ||
+    watchlistState.data.length === 0 ||
+    watchlistShowsEmptyState;
 
   // Watchlist category filter state
   const [watchlistFilter, setWatchlistFilter] = useMarketHomeSelection(

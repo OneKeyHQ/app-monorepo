@@ -415,6 +415,9 @@ jest.mock('../MarketTokenList/hooks/useMarketWatchlistTokenList', () => ({
   useMarketWatchlistTokenList: () => ({
     data: mockEmptyWatchlist ? [] : mockWatchlistData,
     isLoading: mockWatchlistLoading,
+    // Mirrors the hook: no stored favorites, or settled with no rows.
+    showsEmptyState:
+      mockStoredWatchlistEmpty || (!mockWatchlistLoading && mockEmptyWatchlist),
     refetch: mockRefetch,
   }),
 }));
