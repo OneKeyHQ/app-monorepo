@@ -43,6 +43,7 @@ interface ITradingViewNativeChartControlsContainerProps {
   activeChartType: ITradingViewNativeChartType;
   activeIndicatorValues: Set<string>;
   calendarAvailableTimeRange?: ITradingViewChartControlsProps['calendarAvailableTimeRange'];
+  getCalendarInitialTimeRange?: ITradingViewChartControlsProps['getCalendarInitialTimeRange'];
   compactMobileLayout?: boolean;
   renderMobileIntervals?: ITradingViewChartControlsProps['renderMobileIntervals'];
   mobileControlsPaddingHorizontal?: number;
@@ -88,6 +89,7 @@ export const TradingViewNativeChartControlsContainer = memo(
     activeChartType,
     activeIndicatorValues,
     calendarAvailableTimeRange,
+    getCalendarInitialTimeRange,
     compactMobileLayout = false,
     renderMobileIntervals,
     mobileControlsPaddingHorizontal,
@@ -235,6 +237,7 @@ export const TradingViewNativeChartControlsContainer = memo(
       <TradingViewChartControls
         backgroundColor="$transparent"
         calendarAvailableTimeRange={calendarAvailableTimeRange}
+        getCalendarInitialTimeRange={getCalendarInitialTimeRange}
         compactMobileLayout={compactMobileLayout}
         renderMobileIntervals={renderMobileIntervals}
         mobileControlsPaddingHorizontal={mobileControlsPaddingHorizontal}

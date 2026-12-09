@@ -157,6 +157,9 @@ let mockCandleIntervalSeconds = 3600;
 let mockChartType: 'candlestick' | 'line' = 'candlestick';
 let mockPoints: IMarketTokenKLineDataPoint[];
 let mockVisibleTimeRange: { from: number; to: number } | undefined;
+const mockGetVisibleTimeRange = jest.fn(
+  (_options?: { requireCandleInView?: boolean }) => mockVisibleTimeRange,
+);
 let mockViewportRequest: unknown;
 let mockInitialChartSettings: ITradingViewNativeChartSettings | undefined;
 let mockPersistedChartSettings: ITradingViewNativeChartSettings | undefined;
@@ -195,7 +198,7 @@ const mockUseTradingViewNativeKLine = jest.fn(
           (interval) =>
             interval.value === (mockDisplayedInterval ?? mockActiveInterval),
         ) ?? TRADING_VIEW_NATIVE_KLINE_INTERVALS[4],
-      getVisibleTimeRange: () => mockVisibleTimeRange,
+      getVisibleTimeRange: mockGetVisibleTimeRange,
       handleHistoryBoundaryPrefetch: mockHandleHistoryBoundaryPrefetch,
       handleIntervalChange: mockHandleIntervalChange,
       handleRetry: mockHandleRetry,
@@ -3149,6 +3152,47 @@ describe('TradingViewNativeContainer', () => {
         viewportRequest: mockViewportRequest,
       }),
     );
+  });
+
+  it('opens the calendar time range on the candles in view', () => {
+    const daySeconds = 24 * 60 * 60;
+    mockActiveInterval = '1D';
+    mockDataState = { status: 'stale' };
+    mockPoints = [{ o: 100, h: 101, l: 99, c: 100, v: 10, t: 1000 }];
+
+    render(
+      <TradingViewNativeContainer
+        source={{
+          kind: 'market',
+          networkId: 'evm--1',
+          tokenAddress: '0xabc',
+          symbol: 'TOKEN',
+          realtime: 'disabled',
+        }}
+      />,
+    );
+
+    const getCalendarInitialTimeRange = () =>
+      (
+        mockTradingViewNativeChartControlsContainer.mock.calls.at(-1)?.[0] as {
+          getCalendarInitialTimeRange: () =>
+            | { from: number; to: number }
+            | undefined;
+        }
+      ).getCalendarInitialTimeRange();
+
+    expect(getCalendarInitialTimeRange()).toBeUndefined();
+    // A plot with no candle in view must not open on the nearest loaded one.
+    expect(mockGetVisibleTimeRange).toHaveBeenLastCalledWith({
+      requireCandleInView: true,
+    });
+
+    // The range in view ends at the last candle's close.
+    mockVisibleTimeRange = { from: 1000, to: 1000 + 30 * daySeconds };
+    expect(getCalendarInitialTimeRange()).toEqual({
+      from: 1000,
+      to: 1000 + 29 * daySeconds,
+    });
   });
 
   it('switches to the V2 adaptive interval before navigating to a date', () => {
