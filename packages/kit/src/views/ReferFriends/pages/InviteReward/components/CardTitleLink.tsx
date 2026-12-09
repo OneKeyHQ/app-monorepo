@@ -45,6 +45,7 @@ export function getTitleLinkA11yProps({
       role: 'button' as const,
       tabIndex: 0,
       'aria-label': label,
+      'aria-description': hint,
       onKeyDown: (event: { key: string; preventDefault: () => void }) => {
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault();
@@ -54,6 +55,9 @@ export function getTitleLinkA11yProps({
     };
   }
   return {
+    // Native views are not accessibility elements by default; without this
+    // VoiceOver reads the texts inside one by one and skips role and hint.
+    accessible: true,
     accessibilityRole: 'button' as const,
     accessibilityLabel: label,
     accessibilityHint: hint,

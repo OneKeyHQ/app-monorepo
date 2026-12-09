@@ -91,12 +91,6 @@ jest.mock('@onekeyhq/kit/src/hooks/useThemeVariant', () => ({
   useThemeVariant: () => 'light',
 }));
 
-jest.mock('@onekeyhq/kit/src/components/NetworkAvatar', () => ({
-  NetworkAvatar: ({ networkId }: { networkId: string }) => (
-    <div data-testid={`network-avatar-${networkId}`} />
-  ),
-}));
-
 jest.mock('react-intl', () => ({
   useIntl: () => ({
     locale: 'en-US',

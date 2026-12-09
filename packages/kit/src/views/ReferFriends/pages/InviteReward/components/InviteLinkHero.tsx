@@ -43,6 +43,11 @@ import type { IInviteCardStyle } from './useInviteCardStyle';
 const CODE_LINE_TOUCH_PROPS = platformEnv.isNative
   ? { pb: 20, mb: -20 }
   : { py: 2, my: -2 };
+// On pointer layouts the code label's hover surface stops 2px under its
+// text, where the code line's begins, so the two never overlap.
+const CODE_LABEL_POINTER_PROPS = platformEnv.isNative
+  ? null
+  : { pb: 2, mb: -2 };
 
 function InviteLinkField({
   inviteUrl,
@@ -230,6 +235,7 @@ export function InviteLinkHero({
           color="$textSubdued"
           touch="top"
           onPress={onManageCodes}
+          {...CODE_LABEL_POINTER_PROPS}
         />
         <XStack
           testID={ReferFriendsTestIDs.inviteCodeLine}
