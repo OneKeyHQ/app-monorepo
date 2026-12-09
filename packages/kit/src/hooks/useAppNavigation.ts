@@ -500,10 +500,32 @@ function useAppNavigation<
       }
       const modalRoute = getModalRoute();
       if (modalRoute) {
+        const activeModalChild =
+          modalRoute.state?.routes?.[modalRoute.state?.index || 0];
         const isSettingsModal =
-          modalRoute.state?.routes?.[modalRoute.state?.index || 0]?.name ===
-          EModalRoutes.SettingModal;
-        if (!isSettingsModal) {
+          activeModalChild?.name === EModalRoutes.SettingModal;
+        const targetScreenName =
+          typeof args[0] === 'string' ? args[0] : undefined;
+        const currentNavRouteNames =
+          navigationRef.current.getState?.()?.routeNames;
+        const activeModalChildRouteNames = activeModalChild?.state?.routeNames;
+        const canCurrentNavHandleTarget = Boolean(
+          targetScreenName && currentNavRouteNames?.includes(targetScreenName),
+        );
+        const canActiveModalHandleTarget = Boolean(
+          targetScreenName &&
+          activeModalChildRouteNames?.includes(targetScreenName),
+        );
+        // Only redirect into the active modal when the caller's own navigator
+        // cannot handle the target and the mounted modal stack actually owns it.
+        // Otherwise a concurrent tab push (e.g. while a modal is opening) would
+        // overwrite the modal route with an unknown screen name and fall back to
+        // the modal stack's first screen without params.
+        if (
+          !isSettingsModal &&
+          !canCurrentNavHandleTarget &&
+          canActiveModalHandleTarget
+        ) {
           const parentState = navigation.getParent()?.getState();
           const currentScreenModal = getScreenName(modalRoute);
           const screenModal = getScreenName({
@@ -511,7 +533,7 @@ function useAppNavigation<
             key: '',
             name: '',
           });
-          if (currentScreenModal !== screenModal) {
+          if (currentScreenModal && currentScreenModal !== screenModal) {
             navigationRef.current.navigate(ERootRoutes.Modal, {
               screen: currentScreenModal,
               params: {
