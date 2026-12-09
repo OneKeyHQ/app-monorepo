@@ -639,9 +639,20 @@ const MARKET_PATCH_FIELDS = new Set<keyof IResponsiveMarketRow>([
   'contextMenu',
 ]);
 
+// Quote fields this planner emits that @onekeyfe/react-native-native-list
+// 6.9.0-2 routes through its cross-fading quote path (marketQuoteFields).
+const MARKET_QUOTE_PATCH_FIELDS = new Set<keyof IResponsiveMarketRow>([
+  'price',
+  'priceSegments',
+  'change',
+  'accessibilityLabel',
+  'metrics',
+]);
+
 export function buildMarketNativeRowPatches(
   previous: NativeListSnapshot,
   next: NativeListSnapshot,
+  options?: { reconfigureQuotes?: boolean },
 ): RowPatch[] | undefined {
   if (previous === next) return [];
   const { rows: previousRows, ...previousMetadata } = previous;
@@ -719,6 +730,18 @@ export function buildMarketNativeRowPatches(
             changes.change !== undefined)
         ) {
           changes.webTable = row.webTable;
+        }
+        if (
+          options?.reconfigureQuotes &&
+          Object.keys(changes).every((field) =>
+            MARKET_QUOTE_PATCH_FIELDS.has(field as keyof IResponsiveMarketRow),
+          )
+        ) {
+          // The unchanged title routes this patch through a non-animated
+          // row reconfigure.
+          // TODO: Remove the title workaround once the SDK stops fading
+          // unchanged titles.
+          changes.title = row.title;
         }
         patches.push({
           type: 'market',
