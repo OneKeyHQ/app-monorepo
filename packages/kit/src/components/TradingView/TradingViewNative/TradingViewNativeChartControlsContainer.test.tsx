@@ -1,6 +1,7 @@
 /**
  * @jest-environment jsdom
  */
+// cspell:ignore MACD
 
 import type { ReactElement, ReactNode } from 'react';
 
@@ -15,6 +16,7 @@ import { TRADING_VIEW_NATIVE_SUB_INDICATORS } from './utils/chartIndicators/subI
 
 type IMockIndicatorListProps = {
   maxSelectableSubIndicatorCount?: number;
+  indicators: { paneCount?: number; value: string }[];
   onSelect: (indicatorName: string, desiredActive: boolean) => void;
   onSelectionConfirm?: (
     selection: ITradingViewNativeIndicatorSelection,
@@ -509,6 +511,44 @@ describe('TradingViewNative chart controls', () => {
       selection,
     );
     expect(handleIndicatorSelectionConfirm).toHaveBeenCalledWith(selection);
+  });
+
+  it('tells the dialog and popover how many panes a repeated sub-indicator takes', () => {
+    render(
+      <TradingViewNativeChartControlsContainer
+        {...defaultIndicatorSettingsProps}
+        activeIndicatorValues={new Set(['VOL', 'MACD'])}
+        intervalConfig={{ activeInterval: '60', intervals: [] }}
+        maxSelectableSubIndicatorCount={4}
+        subIndicatorPaneCounts={{ MACD: 3, VOL: 1 }}
+        onIndicatorChange={jest.fn()}
+        onIntervalChange={jest.fn()}
+      />,
+    );
+
+    const controlsProps = mockTradingViewChartControls.mock.calls[0][0] as {
+      indicators: { paneCount?: number; value: string }[];
+      onShowIndicatorsDialog: () => void;
+    };
+    const paneCountsOf = (
+      indicators: { paneCount?: number; value: string }[],
+    ) =>
+      Object.fromEntries(
+        indicators.flatMap(({ paneCount, value }) =>
+          paneCount === undefined ? [] : [[value, paneCount]],
+        ),
+      );
+    expect(paneCountsOf(controlsProps.indicators)).toEqual({
+      MACD: 3,
+      VOL: 1,
+    });
+
+    controlsProps.onShowIndicatorsDialog();
+    expect(
+      paneCountsOf(
+        mockDialogShow.mock.calls[0][0].renderContent.props.indicators,
+      ),
+    ).toEqual({ MACD: 3, VOL: 1 });
   });
 
   it('reports fullscreen state changes through the shared chart controls', () => {
