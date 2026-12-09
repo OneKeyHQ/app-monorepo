@@ -333,11 +333,25 @@ test('Layer B runs tool loop with gpt-6.2-sol and renders round-trip Finder/Fixe
   assert.match(md, /Finder 定向侦察线索/);
   assert.match(md, /Architect 待拍板决策/);
   assert.match(md, /已通过的架构检查项/);
+  assert.match(md, /`shared_ui_component` · `storage_or_mmkv`/);
   assert.doesNotMatch(md, /<!-- evil -->/);
   assert.match(md, /<!-- onekey-arch-brief-json:[A-Za-z0-9+/=]+ -->$/);
 
   const parsed = parseArchBriefComment(md);
   assert.deepEqual(parsed, brief);
+
+  // Same-head cached full_llm brief reuses result without making any API request.
+  const cachedBrief = await analyzeArchWithModel(facts, triggered, {
+    repoRoot,
+    cache: parsed,
+    apiKey: 'mock-key',
+    fetchImpl: async () => {
+      throw new Error('Unexpected API call on same-head cache hit');
+    },
+  });
+  assert.equal(cachedBrief.cached, true);
+  assert.equal(cachedBrief.headSha, brief.headSha);
+  assert.equal(cachedBrief.mode, 'full_llm');
 });
 
 test('falls back cleanly to Layer A brief when API key is missing or rate-limited', async (t) => {

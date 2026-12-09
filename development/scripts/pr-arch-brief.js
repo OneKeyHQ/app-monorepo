@@ -1025,6 +1025,7 @@ async function analyzeArchWithModel(
   triggeredRules,
   {
     repoRoot = null,
+    cache = null,
     apiKey = process.env.OPENAI_API_REVIEW_VERIFY_KEY ||
       process.env.OPENAI_API_KEY ||
       '',
@@ -1039,6 +1040,14 @@ async function analyzeArchWithModel(
     fetchImpl = fetch,
   } = {},
 ) {
+  if (
+    cache?.schema === SCHEMA_VERSION &&
+    facts.headSha &&
+    cache.headSha === facts.headSha &&
+    (cache.mode === 'full_llm' || layerAOnly)
+  ) {
+    return { ...cache, cached: true };
+  }
   if (layerAOnly) {
     return buildLayerAFallbackBrief(facts, triggeredRules, 'layer_a_only_flag');
   }
@@ -1279,9 +1288,19 @@ function parseArchBriefComment(markdown) {
   }
 }
 
+function escapeInlineCode(value) {
+  return String(value || '')
+    .replace(/`/g, "'")
+    .replace(/\|/g, '\\|')
+    .replace(/\r?\n+/g, ' ')
+    .trim();
+}
+
 function renderFiles(files) {
   if (!Array.isArray(files) || files.length === 0) return '–';
-  const shown = files.slice(0, 3).map((file) => `\`${escapeCell(file)}\``);
+  const shown = files
+    .slice(0, 3)
+    .map((file) => `\`${escapeInlineCode(file)}\``);
   if (files.length > 3) shown.push(`+${files.length - 3}`);
   return shown.join('<br>');
 }
@@ -1383,8 +1402,8 @@ function renderArchBriefComment(brief) {
     '',
   );
   lines.push(
-    `- **Runtime Scope**: \`${escapeCell(brief.contextForFinders.runtimeScope)}\``,
-    `- **Touched Boundaries**: ${brief.contextForFinders.touchedBoundaries.length > 0 ? brief.contextForFinders.touchedBoundaries.map((b) => `\`${escapeCell(b)}\``).join(' · ') : 'none'}`,
+    `- **Runtime Scope**: \`${escapeInlineCode(brief.contextForFinders.runtimeScope)}\``,
+    `- **Touched Boundaries**: ${brief.contextForFinders.touchedBoundaries.length > 0 ? brief.contextForFinders.touchedBoundaries.map((b) => `\`${escapeInlineCode(b)}\``).join(' · ') : 'none'}`,
     `- **Focus Areas**: ${brief.contextForFinders.focusAreas.map((a) => escapeCell(a)).join(' ; ') || 'none'}`,
     `- **Out of Scope**: ${brief.contextForFinders.outOfScope.map((a) => escapeCell(a)).join(' ; ') || 'none'}`,
     '',
@@ -1487,6 +1506,16 @@ function parseCliArgs(argv) {
 
 async function runCli(argv) {
   const args = parseCliArgs(argv);
+  if (
+    typeof args['parse-comment-file'] === 'string' &&
+    args['parse-comment-file']
+  ) {
+    const raw = fs.readFileSync(args['parse-comment-file'], 'utf8');
+    const parsed = parseArchBriefComment(raw);
+    process.stdout.write(`${JSON.stringify(parsed, null, 2)}\n`);
+    return;
+  }
+
   const apiKey =
     process.env.OPENAI_API_REVIEW_VERIFY_KEY ||
     process.env.OPENAI_API_KEY ||
@@ -1505,17 +1534,43 @@ async function runCli(argv) {
     prContext = collectPrContext(args['github-repo'], Number(args.pr));
   } else {
     process.stderr.write(
-      'Usage: node development/scripts/pr-arch-brief.js (--context FILE | --github-repo OWNER/REPO --pr NUMBER) [--repo PATH] [--layer-a-only] [--model NAME] [--reasoning-effort LEVEL] [--out-json FILE] [--out-md FILE]\n',
+      'Usage: node development/scripts/pr-arch-brief.js (--context FILE | --github-repo OWNER/REPO --pr NUMBER | --parse-comment-file FILE) [--repo PATH] [--cache-file FILE] [--layer-a-only] [--model NAME] [--reasoning-effort LEVEL] [--out-json FILE] [--out-md FILE]\n',
     );
     process.exit(1);
   }
 
-  const repoRoot =
-    typeof args.repo === 'string' && args.repo ? args.repo : null;
+  let repoRoot = typeof args.repo === 'string' && args.repo ? args.repo : null;
+  let cache = null;
+  if (typeof args['cache-file'] === 'string' && args['cache-file']) {
+    try {
+      cache = parseArchBriefComment(
+        fs.readFileSync(args['cache-file'], 'utf8'),
+      );
+    } catch {
+      cache = null;
+    }
+  }
+
   const facts = extractArchFacts(prContext, { repoRoot });
+  // Only expose local repository tools to Layer B when the checkout matches PR head SHA.
+  if (repoRoot && facts.headSha) {
+    try {
+      const checkoutSha = execFileSync('git', ['rev-parse', 'HEAD'], {
+        cwd: repoRoot,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      }).trim();
+      if (checkoutSha !== facts.headSha) {
+        repoRoot = null;
+      }
+    } catch {
+      repoRoot = null;
+    }
+  }
   const triggeredRules = selectTriggeredRules(facts);
   const brief = await analyzeArchWithModel(facts, triggeredRules, {
     repoRoot,
+    cache,
     apiKey,
     model: args.model,
     reasoningEffort: args['reasoning-effort'],

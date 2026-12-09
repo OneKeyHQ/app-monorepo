@@ -42,9 +42,14 @@ Accept any of:
 2. Current branch PR via `gh pr view --json number,url,baseRefName,headRefName,headRefOid`
 3. Pasted review findings (from an AI reviewer, bot, or colleague)
 
-### Step 1: Load Unresolved Findings
+### Step 1: Load Unresolved Findings & Architecture Brief
 
-For a GitHub PR, retrieve **all** review threads and replies with full cursor pagination by reusing `fetchReviewThreads` from `development/scripts/agent-github-review.js` (skip resolved threads by default unless `--all` is requested):
+For a GitHub PR:
+1. Check whether a `github-actions[bot]` Sticky Comment starting with `<!-- onekey-pr-arch-brief -->` exists on the PR (`gh api --paginate --slurp repos/{owner}/{repo}/issues/{pr_number}/comments`). If present and matching the current `headSha`, parse its structured `onekey-arch-brief:v1` payload with `node development/scripts/pr-arch-brief.js --parse-comment-file <file>`, and scan PR issue comments for human architect rulings (`Approve <RuleID>` / `Waive <RuleID>: <reason>`):
+   - Treat `owner: "fixer"` / `status: "FAIL"` items (plus any `Approve <RuleID>` item) as **upfront architectural directives** to cluster BEFORE patching individual inline threads (prevents patch-stacking on top of a broken storage/boundary design).
+   - Treat `Waive <RuleID>` items as explicitly accepted boundaries — do NOT modify code for waived items.
+   - Keep `status: "NEEDS_DECISION"` items without an architect ruling in **`Needs Decision`** (never auto-edit).
+2. Retrieve **all** review threads and replies with full cursor pagination by reusing `fetchReviewThreads` from `development/scripts/agent-github-review.js` (skip resolved threads by default unless `--all` is requested):
 
 ```bash
 node -e '
