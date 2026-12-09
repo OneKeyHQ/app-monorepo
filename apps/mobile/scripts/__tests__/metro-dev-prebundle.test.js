@@ -89,6 +89,9 @@ function createTemporaryRepo() {
   );
   const fixtureFiles = new Set([
     ...devVendorConfig.fingerprintFiles,
+    ...devVendorConfig.metroLockfileWorkspaceManifests,
+    'package.json',
+    'yarn.lock',
     ...['android', 'ios'].flatMap((platform) =>
       getNativeContractInputPaths(platform, REPO_ROOT),
     ),
@@ -99,7 +102,10 @@ function createTemporaryRepo() {
     fs.ensureDirSync(path.dirname(destination));
     fs.copyFileSync(path.join(REPO_ROOT, relativePath), destination);
   }
-  for (const relativeDirectory of devVendorConfig.fingerprintDirectories) {
+  for (const relativeDirectory of [
+    ...devVendorConfig.fingerprintDirectories,
+    'patches',
+  ]) {
     fs.ensureDirSync(path.join(repoRoot, relativeDirectory));
   }
   const hermesPackageRoot = path.join(repoRoot, 'node_modules/hermes-compiler');
@@ -311,10 +317,13 @@ describe('metro-dev-prebundle release transport', () => {
     expect(workflow).toContain('push:\n    branches:\n      - x\n    paths:');
     for (const inputPath of [
       ...devVendorConfig.fingerprintFiles,
+      ...devVendorConfig.metroLockfileWorkspaceManifests,
       ...devVendorConfig.releaseFingerprintFiles,
       ...devVendorConfig.nativeContractFiles.shared,
       ...devVendorConfig.nativeContractFiles.android,
       ...devVendorConfig.nativeContractFiles.ios,
+      'package.json',
+      'yarn.lock',
     ]) {
       expect(workflow).toContain(`- '${inputPath}'`);
     }
@@ -324,6 +333,7 @@ describe('metro-dev-prebundle release transport', () => {
       ...devVendorConfig.nativeContractDirectories.android,
       ...devVendorConfig.nativeContractDirectories.ios,
       ...devVendorConfig.nativeIconResourceDirectories,
+      'patches',
     ]) {
       expect(workflow).toContain(`- '${inputDirectory}/**'`);
     }
