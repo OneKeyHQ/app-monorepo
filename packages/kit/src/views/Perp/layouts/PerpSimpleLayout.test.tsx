@@ -51,7 +51,7 @@ const initialAccountValue = {
   accountValue: '500',
   withdrawable: '90',
   availableUsdc: '90',
-  isAccountValuePartial: false,
+  hasOutcomeBalances: false,
 };
 let hideValue = false;
 const twap = { twapId: 1, state: { coin: 'BTC', timestamp: 1 } };
@@ -366,6 +366,32 @@ it('shows the matching position leverage on open orders for the same contract', 
     ).not.toContain('7x');
   } finally {
     ordinaryOrders = [order];
+  }
+});
+
+it('keeps the original withdrawal entry for nonpositive values unless prediction shares are held', () => {
+  const previous = initialAccountValue.accountValue;
+  initialAccountValue.hasOutcomeBalances = true;
+  try {
+    initialAccountValue.accountValue = '102.50';
+    const view = render(<PerpSimpleLayout />);
+    const balance = view.getByTestId('perps-simple-toggle-assets');
+    expect(balance.textContent).toBe('$102.50');
+    initialAccountValue.accountValue = '0';
+    view.rerender(<PerpSimpleLayout />);
+    expect(balance.textContent).toBe('$0.00');
+    expect(view.getByTestId('PerpSimpleLayout-2').textContent).toBe(
+      ETranslations.perp_trade_withdraw,
+    );
+    initialAccountValue.hasOutcomeBalances = false;
+    view.rerender(<PerpSimpleLayout />);
+    expect(view.queryByTestId('PerpSimpleLayout-2')).toBeNull();
+    initialAccountValue.accountValue = '-10';
+    view.rerender(<PerpSimpleLayout />);
+    expect(view.queryByTestId('PerpSimpleLayout-2')).toBeNull();
+  } finally {
+    initialAccountValue.accountValue = previous;
+    initialAccountValue.hasOutcomeBalances = false;
   }
 });
 

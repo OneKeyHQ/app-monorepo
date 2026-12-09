@@ -1,6 +1,5 @@
 import { useCallback, useMemo } from 'react';
 
-import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
 import {
@@ -14,16 +13,19 @@ import {
 import type { IBadgeType, IXStackProps } from '@onekeyhq/components';
 import { useCurrency } from '@onekeyhq/kit/src/components/Currency';
 import { ProtocolValueCell } from '@onekeyhq/kit/src/components/DeFi/ProtocolValueCell';
-import NumberSizeableTextWrapper from '@onekeyhq/kit/src/components/NumberSizeableTextWrapper';
 import { Token } from '@onekeyhq/kit/src/components/Token';
-import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
+import { findDirectCancelWithdrawalPosition } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/directCancelWithdrawal';
+import { DottedUnderlineText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/DottedUnderline';
 import { EarnActionIcon } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnActionIcon';
 import { EarnText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText';
 import { EarnTooltip } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnTooltip';
 import { GridItem } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/GridItemV2';
+import { HeldCancelWithdrawalNotice } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/HeldCancelWithdrawalNotice';
+import { useOpenStakingModalRoute } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/useOpenStakingModalRoute';
+import { useSettingsValuePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import { EModalRoutes, EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
+import { EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
 import type {
   IEarnBonusProgress,
   IEarnTokenInfo,
@@ -31,13 +33,21 @@ import type {
   IStakeEarnDetail,
 } from '@onekeyhq/shared/types/staking';
 
+import {
+  hasEarnTotalEarnedHistory,
+  isEarnTotalEarnedDataUsable,
+} from '../../../components/EarnTotalEarned/earnTotalEarned.utils';
+import { EarnTotalEarnedValue } from '../../../components/EarnTotalEarned/EarnTotalEarnedValue';
+import { EarnTotalEarnedWindow } from '../../../components/EarnTotalEarned/EarnTotalEarnedWindow';
 import { PortfolioPendingTxsProvider } from '../../../components/PortfolioTabContent';
 import { EarnTestIDs } from '../../../testIDs';
+import { formatEarnEarnings } from '../../../utils/earnEarningsFormat';
 import { EarnHoldingSections } from '../../EarnPositions/mobile/EarnHoldingSections';
 
 import { CampaignBonusCard } from './CampaignBonusCard';
 import { TransactionLink } from './TransactionLink';
 
+import type { IEarnPositionTotalEarned } from '../../../hooks/usePortfolioEarnings';
 import type { IEarnHoldingRedeem } from '../../EarnPositions/mobile/EarnHoldingSections';
 import type { IEarnPositionView } from '../../EarnPositions/mobile/earnPositionModel';
 
@@ -73,7 +83,12 @@ function PortfolioRow({
 }) {
   const intl = useIntl();
   const currencyInfo = useCurrency();
-  return (
+  const heldCancelPosition = findDirectCancelWithdrawalPosition({
+    buttons: item.buttons,
+    protocolInfo,
+    tokenInfo,
+  });
+  const row = (
     <XStack
       minHeight={40}
       ai="center"
@@ -161,25 +176,121 @@ function PortfolioRow({
       </XStack>
     </XStack>
   );
+  if (!heldCancelPosition) {
+    return row;
+  }
+  return (
+    <YStack gap="$2">
+      {row}
+      <HeldCancelWithdrawalNotice
+        position={heldCancelPosition}
+        onRecheck={onActionSuccess}
+      />
+    </YStack>
+  );
+}
+
+// The 24h estimate as every Earn page writes it (PORT-03): always signed,
+// two significant digits below a cent, green for a gain alone. A hidden
+// value keeps the plain color, which would otherwise give the sign away
+function HoldingEarnings24h({ value }: { value?: string }) {
+  const currencyInfo = useCurrency();
+  const [{ hideValue }] = useSettingsValuePersistAtom();
+  const display = formatEarnEarnings(value || '0', {
+    currency: currencyInfo.symbol,
+  });
+  return (
+    <SizableText
+      testID="earn-holding-earnings-24h"
+      size="$bodyLgMedium"
+      color={hideValue ? '$text' : (display?.color ?? '$text')}
+      numberOfLines={1}
+    >
+      {hideValue ? '****' : (display?.text ?? '-')}
+    </SizableText>
+  );
+}
+
+/**
+ * The holding's Total earned once the server counts it (state B, P207 and
+ * D's Investment cell): named first, then the figure in the holding's token.
+ * A press opens its periods (P208), or says why the figure waits while the
+ * server indexes the holding (D833); a holding that has earned nothing yet
+ * reads a plain "+0" with nothing to open, and nothing opens while amounts
+ * are hidden
+ */
+function HoldingTotalEarnedCell({
+  totalEarned,
+}: {
+  totalEarned: IEarnPositionTotalEarned;
+}) {
+  const intl = useIntl();
+  const [{ hideValue }] = useSettingsValuePersistAtom();
+  const { data, value, syncing } = totalEarned;
+  const canOpen =
+    !hideValue &&
+    hasEarnTotalEarnedHistory({ data, value, ratePerDay: 0 }) &&
+    isEarnTotalEarnedDataUsable(data);
+  const isPressable = syncing || canOpen;
+  const label = intl.formatMessage({
+    id: ETranslations.earn_referral_total_earned,
+  });
+  const cell = (
+    <>
+      <XStack mb="$2">
+        {isPressable ? (
+          <DottedUnderlineText size="$bodyMd" color="$textSubdued">
+            {label}
+          </DottedUnderlineText>
+        ) : (
+          <SizableText size="$bodyMd" color="$textSubdued">
+            {label}
+          </SizableText>
+        )}
+      </XStack>
+      <EarnTotalEarnedValue
+        testID="earn-holding-total-earned"
+        value={value}
+        unit={data.unit}
+        syncing={syncing}
+        size="$bodyLgMedium"
+        numberOfLines={1}
+      />
+    </>
+  );
+  // GridItem's cell, with the label in what the press opens
+  return (
+    <YStack p="$3" flexBasis="50%" $gtMd={{ flexBasis: '33.33%' }}>
+      {isPressable ? (
+        <EarnTotalEarnedWindow data={data} syncing={syncing}>
+          {cell}
+        </EarnTotalEarnedWindow>
+      ) : (
+        cell
+      )}
+    </YStack>
+  );
 }
 
 /**
  * My investment's figures, over the holding's card (product 10-14): the
- * balance and the 24h earnings first, then Spark's Effective APY, which the
+ * balance and what it earned first (Total earned once the server counts it,
+ * else the 24h estimate, never both), then Spark's Effective APY, which the
  * positions carry on the effective deposit. The APY cell that repeated the
  * headline is gone. The wide detail page shows the same figures, in its own
  * grid's spacing
  */
 export function HoldingInvestmentGrid({
   holding,
+  totalEarned,
   ...gridProps
-}: { holding: IEarnPositionView } & IXStackProps) {
+}: {
+  holding: IEarnPositionView;
+  totalEarned?: IEarnPositionTotalEarned;
+} & IXStackProps) {
   const intl = useIntl();
   const currencyInfo = useCurrency();
   const apy = holding.effectiveDeposit?.apy;
-  const earnings24h = new BigNumber(
-    holding.source.earn.investment.earnings24hFiatValue || '0',
-  );
   return (
     <XStack flexWrap="wrap" {...gridProps}>
       <GridItem
@@ -210,26 +321,20 @@ export function HoldingInvestmentGrid({
           />
         }
       />
-      <GridItem
-        title={{
-          text: intl.formatMessage({ id: ETranslations.earn_24h_earnings }),
-        }}
-        descriptionComponent={
-          <NumberSizeableTextWrapper
-            hideValue
-            size="$bodyLgMedium"
-            color={earnings24h.gt(0) ? '$textSuccess' : '$text'}
-            formatter="value"
-            formatterOptions={{
-              currency: currencyInfo.symbol,
-              showPlusMinusSigns: earnings24h.gt(0),
-            }}
-            numberOfLines={1}
-          >
-            {earnings24h.toFixed()}
-          </NumberSizeableTextWrapper>
-        }
-      />
+      {totalEarned ? (
+        <HoldingTotalEarnedCell totalEarned={totalEarned} />
+      ) : (
+        <GridItem
+          title={{
+            text: intl.formatMessage({ id: ETranslations.earn_24h_earnings }),
+          }}
+          descriptionComponent={
+            <HoldingEarnings24h
+              value={holding.source.earn.investment.earnings24hFiatValue}
+            />
+          }
+        />
+      )}
       {apy ? (
         <GridItem
           title={apy.title}
@@ -242,7 +347,13 @@ export function HoldingInvestmentGrid({
   );
 }
 
-function HoldingInvestment({ holding }: { holding: IEarnPositionView }) {
+function HoldingInvestment({
+  holding,
+  totalEarned,
+}: {
+  holding: IEarnPositionView;
+  totalEarned?: IEarnPositionTotalEarned;
+}) {
   const intl = useIntl();
   return (
     <YStack gap="$2">
@@ -251,7 +362,11 @@ function HoldingInvestment({ holding }: { holding: IEarnPositionView }) {
           id: ETranslations.wallet_defi_position_module_investment,
         })}
       </SizableText>
-      <HoldingInvestmentGrid holding={holding} m="$-3" />
+      <HoldingInvestmentGrid
+        holding={holding}
+        totalEarned={totalEarned}
+        m="$-3"
+      />
     </YStack>
   );
 }
@@ -270,6 +385,7 @@ export function PortfolioTab({
   canRedeem,
   holding,
   holdingRedeem,
+  holdingTotalEarned,
 }: {
   portfolio?: IMobilePortfolio;
   bonusProgress?: IEarnBonusProgress;
@@ -295,18 +411,20 @@ export function PortfolioTab({
   // The deposit row's Redeem: the page footer's, with its label and state
   // (product 10-15), so a provider that redeems per position gets its picker.
   holdingRedeem?: IEarnHoldingRedeem;
+  // The holding's Total earned once the server counts it; none keeps the 24h
+  // estimate
+  holdingTotalEarned?: IEarnPositionTotalEarned;
 }) {
   const intl = useIntl();
-  const navigation = useAppNavigation();
+  const openStakingRoute = useOpenStakingModalRoute();
   const accountId = protocolInfo?.earnAccount?.accountId;
 
   // Only the distributed rows carry a history entry worth opening; the other
   // rows describe live state that this page already shows in full.
   //
-  // pushModal, not push: this page lives on the Earn tab stack while the target
-  // is registered in StakingModal, so a plain push resolves to nothing and the
-  // tap dies silently. (ProtocolDetails gets away with push because it already
-  // sits inside that modal stack.)
+  // Through StakingModal: on the Earn tab stack a plain push resolves to
+  // nothing and the tap dies silently; in the Earn panel's sheet the page
+  // already sits on that modal's stack and the list is pushed there (P490).
   //
   // HistoryList, not PortfolioDetails: the latter renders IBabylonPortfolioItem
   // and is entered under an isBTCNetwork guard, so every other provider would
@@ -316,7 +434,7 @@ export function PortfolioTab({
     if (!accountId) {
       return;
     }
-    navigation.pushModal(EModalRoutes.StakingModal, {
+    openStakingRoute({
       screen: EModalStakingRoutes.HistoryList,
       params: {
         accountId,
@@ -326,7 +444,7 @@ export function PortfolioTab({
         protocolVault: vault,
       },
     });
-  }, [navigation, accountId, networkId, symbol, provider, vault]);
+  }, [openStakingRoute, accountId, networkId, symbol, provider, vault]);
 
   const pendingTxsValue = useMemo(
     () => ({
@@ -339,7 +457,9 @@ export function PortfolioTab({
 
   return (
     <YStack gap="$6">
-      {holding ? <HoldingInvestment holding={holding} /> : null}
+      {holding ? (
+        <HoldingInvestment holding={holding} totalEarned={holdingTotalEarned} />
+      ) : null}
       {!holding && portfolio?.summary?.items?.length ? (
         <YStack gap="$2">
           <SizableText size="$headingMd" color="$text">

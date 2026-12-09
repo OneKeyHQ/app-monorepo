@@ -173,7 +173,7 @@ const mockTheme = Object.fromEntries(
     'textInverse',
     'textInfo',
     'textCaution',
-    'bgSuccessStrong',
+    'bgAccent',
     'bgCriticalStrong',
     'neutral9',
     'neutral6',

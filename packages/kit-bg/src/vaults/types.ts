@@ -786,6 +786,8 @@ export type ITransferPayload = {
   paymentId?: string;
   note?: string;
   tokenInfo?: IToken;
+  // The token's price as the send form showed it: the confirmation shows the amount's worth before the request is read.
+  tokenPrice?: string;
   isCustomHexData?: boolean;
   isTronResourceAutoClaimed?: boolean;
   txOriginalFee?: {
@@ -848,6 +850,8 @@ export interface IBuildDecodedTxParams {
   saveToLocalHistory?: boolean;
   isToContract?: boolean;
   sourceInfo?: IDappSourceInfo;
+  // The new confirm page shows what activating a TRON recipient costs: only it waits for that network lookup.
+  withRecipientActivation?: boolean;
 }
 export type ISendConfirmationPreparation = {
   unsignedTxs: IUnsignedTxPro[];

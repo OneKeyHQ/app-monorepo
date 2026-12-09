@@ -7,6 +7,7 @@ import { KNOWN_TABLE_STORE_NAMES, assertValidTableIdentifier } from './types';
 
 import type {
   ITableListOptions,
+  ITableMutateBatchParams,
   ITableSchema,
   ITableStore,
   ITableUpsertOptions,
@@ -92,7 +93,63 @@ export function createTableStore<TRow extends Record<string, any>>(
 
   registeredTableStores.set(tableName, clearTable);
 
+  const columnNames = Object.keys(schema.columns).map((col) =>
+    assertValidTableIdentifier(col),
+  ) as (keyof TRow & string)[];
+
+  function sanitizeRow(rawRow: TRow): TRow {
+    const normalized: Record<string, unknown> = {};
+    for (const col of columnNames) {
+      const val = rawRow[col];
+      if (val !== null && val !== undefined) {
+        normalized[col] = val;
+      }
+    }
+    return normalized as TRow;
+  }
+
   return {
+    async getById(id: string | number): Promise<TRow | undefined> {
+      return runWithPersistence(
+        async (db) => {
+          const tx = db.transaction([tableName], 'readonly');
+          const row = (await tx.objectStore(tableName).get(id)) as
+            | TRow
+            | undefined;
+          await tx.done;
+          return row ? sanitizeRow(row) : undefined;
+        },
+        () => undefined,
+      );
+    },
+
+    async getByColumn(
+      column: keyof TRow & string,
+      value: string | number,
+    ): Promise<TRow[]> {
+      const safeCol = assertValidTableIdentifier(column);
+      return runWithPersistence(
+        async (db) => {
+          const tx = db.transaction([tableName], 'readonly');
+          const store = tx.objectStore(tableName);
+          if (safeCol === primaryKey) {
+            const single = (await store.get(value)) as TRow | undefined;
+            await tx.done;
+            return single ? [sanitizeRow(single)] : [];
+          }
+          if (uniqueKeys.includes(safeCol) || indexes.includes(safeCol)) {
+            const rows = (await store.index(safeCol).getAll(value)) as TRow[];
+            await tx.done;
+            return rows.map(sanitizeRow);
+          }
+          const all = (await store.getAll()) as TRow[];
+          await tx.done;
+          return all.filter((row) => row[safeCol] === value).map(sanitizeRow);
+        },
+        () => [],
+      );
+    },
+
     async upsertMany(
       rows: readonly TRow[],
       options?: ITableUpsertOptions<TRow>,
@@ -121,7 +178,8 @@ export function createTableStore<TRow extends Record<string, any>>(
               ? store.index(conflictKey)
               : undefined;
 
-          for (const row of rows) {
+          for (const rawRow of rows) {
+            const row = sanitizeRow(rawRow);
             if (conflictIndex && conflictKey) {
               const conflictVal = row[conflictKey];
               if (conflictVal !== undefined && conflictVal !== null) {
@@ -139,6 +197,67 @@ export function createTableStore<TRow extends Record<string, any>>(
           await tx.done;
         },
         onBlocked: () => undefined,
+      });
+    },
+
+    async mutateBatch({
+      rows = [],
+      deleteIds = [],
+      conflictKey: rawConflictKey,
+    }: ITableMutateBatchParams<TRow>): Promise<boolean> {
+      if (rows.length > 0 && resetUtils.isSnapshotWriteSuspended()) {
+        return false;
+      }
+      const conflictKey = rawConflictKey
+        ? assertValidTableIdentifier(rawConflictKey)
+        : undefined;
+
+      const environment = await travelModeManager.getRuntimeEnvironment();
+      return environment.persistence.run({
+        operation: async () => {
+          if (rows.length > 0 && resetUtils.isSnapshotWriteSuspended()) {
+            return false;
+          }
+          if (rows.length === 0 && deleteIds.length === 0) {
+            return true;
+          }
+          const db = await getDb();
+          if (rows.length > 0 && resetUtils.isSnapshotWriteSuspended()) {
+            return false;
+          }
+          const tx = await db.createBucketTransaction(
+            [tableName],
+            'readwrite',
+            rows.length === 0 ? { allowWhenStorageFull: true } : undefined,
+          );
+          const store = tx.objectStore(tableName);
+          for (const id of deleteIds) {
+            await store.delete(id);
+          }
+          const conflictIndex =
+            conflictKey && conflictKey !== primaryKey
+              ? store.index(conflictKey)
+              : undefined;
+          for (const rawRow of rows) {
+            const row = sanitizeRow(rawRow);
+            if (conflictIndex && conflictKey) {
+              const conflictVal = row[conflictKey];
+              if (conflictVal !== undefined && conflictVal !== null) {
+                const existingKey = await conflictIndex.getKey(conflictVal);
+                if (
+                  existingKey !== undefined &&
+                  existingKey !== row[primaryKey]
+                ) {
+                  await store.delete(existingKey);
+                }
+              }
+            }
+            await store.put(row);
+          }
+          await tx.done;
+          return true;
+        },
+        onBlocked: () => false,
       });
     },
 
@@ -164,7 +283,7 @@ export function createTableStore<TRow extends Record<string, any>>(
           const store = tx.objectStore(tableName);
           await store.clear();
           for (const row of rows) {
-            await store.put(row);
+            await store.put(sanitizeRow(row));
           }
           await tx.done;
         },

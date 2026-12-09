@@ -177,6 +177,7 @@ export function SurfaceToken({
       showCornerBadgeBorder={false}
       cornerBadge={
         networkId ? (
+          // The 2 px ring Token draws around its corner badge
           <Stack
             p="$0.5"
             bg={ringColor}

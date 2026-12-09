@@ -6,10 +6,10 @@ import {
 } from '@onekeyhq/shared/src/modules3rdParty/webEmebd/postMessage';
 
 import appGlobals from '../appGlobals';
+import { PRIME_REDEEM_LANDING_PATH } from '../consts/primeRouteConsts';
 import { OneKeyLocalError } from '../errors';
 import platformEnv from '../platformEnv';
 import { headerPlatform } from '../request/InterceptorConsts';
-import { PRIME_REDEEM_LANDING_PATH } from '../routes/tabHome';
 
 import { getDeviceInfo } from './deviceInfo';
 import { type TAnalyticsTier, getAnalyticsTier } from './tier';
