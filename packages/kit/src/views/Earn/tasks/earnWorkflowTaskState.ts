@@ -67,14 +67,12 @@ export type IEarnWorkflowStepPlan =
 type ISignAction = 'start' | 'retry' | 'complete' | 'skip' | 'cancel' | 'fail';
 type IExternalAction =
   | 'start'
-  | 'retry'
   | 'invoke'
   | 'accepted'
   | 'acceptedAfterInvalidation'
   | 'rejected'
   | 'cancel'
-  | 'fail'
-  | 'resolvedNotApplied';
+  | 'fail';
 type IWaitAction =
   | 'start'
   | 'retry'
@@ -202,15 +200,6 @@ function nextExternalStep(
       step: { ...step, attemptId, status: { type: 'preparing' } },
       advance: false,
     };
-  if (
-    action === 'retry' &&
-    (step.status.type === 'cancelled' || step.status.type === 'failed') &&
-    step.attemptId !== attemptId
-  )
-    return {
-      step: { ...step, attemptId, status: { type: 'preparing' } },
-      advance: false,
-    };
   if (step.attemptId !== attemptId) return undefined;
   if (action === 'invoke' && step.status.type === 'preparing')
     return { step: { ...step, status: { type: 'executing' } }, advance: false };
@@ -228,9 +217,6 @@ function nextExternalStep(
     action === 'rejected' &&
     (step.status.type === 'executing' || step.status.type === 'unknown')
   )
-    return { step: { ...step, status: { type: 'failed' } }, advance: false };
-  // Only an authoritative provider result may establish that the action was not applied.
-  if (action === 'resolvedNotApplied' && step.status.type === 'unknown')
     return { step: { ...step, status: { type: 'failed' } }, advance: false };
   if (
     (action === 'cancel' || action === 'fail') &&

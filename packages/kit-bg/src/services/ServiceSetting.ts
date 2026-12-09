@@ -72,6 +72,8 @@ import {
 } from '@onekeyhq/shared/types/linkConfig';
 import type {
   IClearCacheOnAppState,
+  IEarnClientFeature,
+  IEarnClientFeatures,
   IFetchWalletConfigResp,
   ITermsConsentPrompt,
   ITermsConsentSource,
@@ -119,6 +121,13 @@ export type IAccountDerivationConfigItem = {
 };
 
 const INSCRIPTION_PROTECTION_SETTING_KEY = 'BTC_INSCRIPTION_PROTECTION_ENABLED';
+const EARN_CLIENT_FEATURES_SETTING_KEY = 'EARN_CLIENT_FEATURES';
+const EARN_CLIENT_FEATURE_KEYS: IEarnClientFeature[] = [
+  'portfolioEarnings',
+  'sponsorEligibility',
+  'apyHistoryRange',
+  'withdrawWaysPreview',
+];
 
 function parseInscriptionProtectionServerEnabled(
   value: string,
@@ -129,6 +138,56 @@ function parseInscriptionProtectionServerEnabled(
   } catch {
     return undefined;
   }
+}
+
+// Strict: only a JSON object whose flag is exactly `true` turns that feature
+// on, since a feature switched on too early calls an endpoint that may not
+// exist yet. Unknown keys are ignored.
+function parseEarnClientFeatures(
+  value: string | undefined,
+): IEarnClientFeatures {
+  const features: IEarnClientFeatures = {
+    portfolioEarnings: false,
+    sponsorEligibility: false,
+    apyHistoryRange: false,
+    withdrawWaysPreview: false,
+  };
+  if (!value) {
+    return features;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch (error) {
+    defaultLogger.staking.page.workflowDiagnostic(
+      {
+        flow: 'earn',
+        step: 'parseEarnClientFeatures',
+        reason: 'invalidJson',
+      },
+      error,
+    );
+    return features;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    let valueType: string = typeof parsed;
+    if (parsed === null) {
+      valueType = 'null';
+    } else if (Array.isArray(parsed)) {
+      valueType = 'array';
+    }
+    defaultLogger.staking.page.workflowDiagnostic({
+      flow: 'earn',
+      step: 'parseEarnClientFeatures',
+      reason: `invalidShape:${valueType}`,
+    });
+    return features;
+  }
+  const flags = parsed as Partial<Record<IEarnClientFeature, unknown>>;
+  for (const key of EARN_CLIENT_FEATURE_KEYS) {
+    features[key] = flags[key] === true;
+  }
+  return features;
 }
 
 @backgroundClass()
@@ -233,6 +292,7 @@ class ServiceSetting extends ServiceBase {
     await settingsPersistAtom.set((prev) => ({
       ...prev,
       protectCreateTransaction: value,
+      isProtectCreateTransactionConfigured: true,
     }));
   }
 
@@ -244,6 +304,7 @@ class ServiceSetting extends ServiceBase {
     await settingsPersistAtom.set((prev) => ({
       ...prev,
       protectCreateOrRemoveWallet: value,
+      isProtectCreateOrRemoveWalletConfigured: true,
     }));
   }
 
@@ -252,6 +313,7 @@ class ServiceSetting extends ServiceBase {
     await settingsPersistAtom.set((prev) => ({
       ...prev,
       isBiologyAuthSwitchOn: value,
+      isBiologyAuthConfigured: true,
     }));
   }
 
@@ -636,6 +698,33 @@ class ServiceSetting extends ServiceBase {
         'fetchInscriptionProtectionControl error',
         error instanceof Error ? error.message : 'Unknown error',
       );
+    }
+  }
+
+  private _fetchEarnClientFeatures = memoizee(
+    async () =>
+      parseEarnClientFeatures(
+        await this.fetchUtilitySettingValue(EARN_CLIENT_FEATURES_SETTING_KEY),
+      ),
+    {
+      promise: true,
+      maxAge: timerUtils.getTimeDurationMs({ minute: 5 }),
+    },
+  );
+
+  // Kept in this runtime's memory only: background services gate requests on
+  // it, and a failed read answers "all off" and is retried on the next call.
+  @backgroundMethod()
+  public async getEarnClientFeatures(): Promise<IEarnClientFeatures> {
+    try {
+      return await this._fetchEarnClientFeatures();
+    } catch (error) {
+      void this._fetchEarnClientFeatures.clear();
+      defaultLogger.setting.page.consoleError(
+        'getEarnClientFeatures error',
+        error instanceof Error ? error.message : 'Unknown error',
+      );
+      return parseEarnClientFeatures(undefined);
     }
   }
 
@@ -1182,6 +1271,15 @@ class ServiceSetting extends ServiceBase {
       prev.newBrowserTabPosition === value
         ? prev
         : { ...prev, newBrowserTabPosition: value },
+    );
+  }
+
+  @backgroundMethod()
+  public async setBrowserTabsExpandOnHover(value: boolean) {
+    await settingsPersistAtom.set((prev) =>
+      prev.browserTabsExpandOnHover === value
+        ? prev
+        : { ...prev, browserTabsExpandOnHover: value },
     );
   }
 

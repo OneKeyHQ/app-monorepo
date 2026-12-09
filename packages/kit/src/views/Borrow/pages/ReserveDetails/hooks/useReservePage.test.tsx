@@ -1,0 +1,433 @@
+/** @jest-environment jsdom */
+import { act, renderHook } from '@testing-library/react';
+
+import {
+  EModalStakingRoutes,
+  ETabEarnRoutes,
+} from '@onekeyhq/shared/src/routes';
+import { EManagePositionType } from '@onekeyhq/shared/types/staking';
+
+import { useReservePage } from './useReservePage';
+
+const mockNavigation = {
+  pop: jest.fn<void, []>(),
+  popStack: jest.fn<void, []>(),
+  push: jest.fn<void, [string, unknown]>(),
+};
+const mockPushToEarnLoanRouter = jest.fn<void, [unknown, unknown]>();
+const mockPushToEarnPositions = jest.fn<void, [unknown, unknown]>();
+const mockPushToBorrowManagePosition = jest.fn<void, [unknown, unknown]>();
+let mockRoute: { name: string; params: Record<string, unknown> };
+let mockOpener: string | undefined;
+let mockIsModal = false;
+let mockIsNative = false;
+let mockPosition: Record<string, unknown>;
+let mockDevSettings: {
+  enabled: boolean;
+  settings?: { earnPhonePhases?: Record<string, boolean> };
+} = { enabled: false };
+
+jest.mock('@onekeyhq/components', () => ({
+  useIsModalPage: () => mockIsModal,
+  useShare: () => ({ shareText: jest.fn() }),
+}));
+jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
+  __esModule: true,
+  default: () => mockNavigation,
+}));
+jest.mock('@onekeyhq/kit/src/hooks/useAppRoute', () => ({
+  useAppRoute: () => mockRoute,
+}));
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  useDevSettingsPersistAtom: () => [mockDevSettings],
+}));
+jest.mock('@onekeyhq/shared/src/eventBus/appEventBus', () => ({
+  EAppEventBusNames: {
+    HistoryTxStatusChanged: 'HistoryTxStatusChanged',
+    LocalPendingTxConfirmed: 'LocalPendingTxConfirmed',
+  },
+  appEventBus: { on: jest.fn(), off: jest.fn() },
+}));
+jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
+  __esModule: true,
+  default: {
+    get isNative() {
+      return mockIsNative;
+    },
+  },
+}));
+jest.mock(
+  '../../../../Earn/components/desktopHome/earnDesktopHome.utils',
+  () => ({
+    readLoanHealth: (healthFactor?: { text?: string }) => ({
+      text: healthFactor?.text,
+      value: healthFactor?.text ? Number(healthFactor.text) : undefined,
+      detail: undefined,
+    }),
+    getLoanAssetType: (symbol: string) =>
+      symbol.toUpperCase().includes('USD') ? 'stable' : 'eth',
+  }),
+);
+jest.mock('../../../../Earn/earnUtils', () => ({
+  EarnNavigation: {
+    pushToEarnLoanRouter: (navigation: unknown, params: unknown) =>
+      mockPushToEarnLoanRouter(navigation, params),
+    pushToEarnPositions: (navigation: unknown, params: unknown) =>
+      mockPushToEarnPositions(navigation, params),
+  },
+}));
+jest.mock('../../../../Earn/earnWindowReturn', () => ({
+  useEarnWindowScope: () => undefined,
+  useEarnWindowReturn: () => mockOpener,
+}));
+jest.mock('../../../../Earn/hooks/useEarnLayout', () => ({
+  isEarnDesktopDesignPlatform: () => !mockIsNative,
+  useIsEarnWindowColumns: () => true,
+}));
+jest.mock('../../../../Earn/pages/EarnLoanRouter/loanRouter.utils', () => ({
+  LOAN_HEALTH_TEXT_COLOR: { success: '$textSuccess' },
+  getLoanHealthTone: () => 'success',
+}));
+jest.mock('../../../borrowMarketDisplayName', () => ({
+  getBorrowMarketLabel: () => 'Aave Core',
+}));
+jest.mock('../../../borrowMarketKey', () => ({
+  buildBorrowMarketKey: (market: {
+    provider: string;
+    networkId: string;
+    marketAddress: string;
+  }) => [market.provider, market.networkId, market.marketAddress].join(':'),
+}));
+jest.mock('../../../borrowUtils', () => ({
+  BorrowNavigation: {
+    pushToBorrowManagePosition: (navigation: unknown, params: unknown) =>
+      mockPushToBorrowManagePosition(navigation, params),
+    generateBorrowShareLink: () => 'https://link',
+  },
+}));
+jest.mock('../../../components/BorrowHealthFactorTooltip', () => ({
+  resolveHealthFactorValueColor: () => '$textSuccess',
+}));
+jest.mock('../../../components/borrowNativeReserve.utils', () => ({
+  isUnsupportedAaveNativeReserve: () => false,
+}));
+jest.mock('../../../hooks/useBorrowHealthFactor', () => ({
+  useBorrowHealthFactor: () => ({
+    healthFactorData: { text: '1.78' },
+    refresh: jest.fn(),
+  }),
+}));
+jest.mock('../../../hooks/useBorrowMarkets', () => ({
+  useBorrowMarkets: () => ({
+    markets: [
+      {
+        provider: 'aave',
+        networkId: 'evm--1',
+        marketAddress: '0xMarket',
+        logoURI: 'aave.png',
+      },
+    ],
+  }),
+}));
+jest.mock('./useBorrowReserveDetailData', () => ({
+  useBorrowReserveDetailData: () => ({
+    earnAccount: {
+      account: { id: 'account', indexedAccountId: 'indexed', address: '0xA' },
+    },
+    details: {
+      supply: { apyDetail: { apy: '2.69' } },
+      borrow: {
+        apyDetail: { apy: '3.87' },
+        canBeBorrowed: true,
+        token: { address: '0xusdc' },
+      },
+    },
+    reserveToken: undefined,
+    isLoading: false,
+    refreshData: jest.fn(),
+  }),
+}));
+jest.mock('./useReserveAccountPosition', () => ({
+  useReserveAccountPosition: () => mockPosition,
+}));
+const mockUseReserveTotalEarned = jest.fn<unknown, [Record<string, unknown>]>();
+jest.mock('./useReserveTotalEarned', () => ({
+  useReserveTotalEarned: (params: Record<string, unknown>) =>
+    mockUseReserveTotalEarned(params),
+}));
+
+const params = {
+  networkId: 'evm--1',
+  provider: 'aave',
+  marketAddress: '0xMarket',
+  reserveAddress: '0xusdc-reserve',
+  symbol: 'USDC',
+  logoURI: 'usdc.png',
+};
+const nothingHeld = {
+  hasSupplied: false,
+  hasBorrowed: false,
+  hasMarketDebt: false,
+  supplied: undefined,
+  borrowed: undefined,
+  marketCollateral: undefined,
+  isReady: true,
+  scopeKey: 'scope',
+  refresh: jest.fn(),
+};
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockRoute = { name: ETabEarnRoutes.BorrowReserveDetails, params };
+  mockOpener = undefined;
+  mockIsModal = false;
+  mockIsNative = false;
+  mockPosition = nothingHeld;
+  mockDevSettings = { enabled: false };
+});
+
+it('goes back to the Loans window that opened it for Borrow, with no narrow foot (D360, P290, P291)', () => {
+  mockRoute = {
+    name: ETabEarnRoutes.BorrowReserveDetails,
+    params: { ...params, tab: 'borrow' },
+  };
+  mockOpener = EModalStakingRoutes.EarnLoanRouter;
+  const { result } = renderHook(() => useReservePage());
+  expect(result.current.initialTab).toBe('borrow');
+  expect(result.current.showsFoot).toBe(false);
+  expect(result.current.showsRail).toBe(true);
+  expect(result.current.railSides[1].main.isPrimary).toBe(true);
+  act(() => result.current.handleAction('borrow'));
+  expect(mockNavigation.pop).toHaveBeenCalledTimes(1);
+  expect(mockPushToEarnLoanRouter).not.toHaveBeenCalled();
+});
+
+it('even from Loans, fills Borrow for the token the loan is backed by (D360)', () => {
+  mockRoute = {
+    name: ETabEarnRoutes.BorrowReserveDetails,
+    params: { ...params, tab: 'supply' },
+  };
+  mockOpener = EModalStakingRoutes.EarnLoanRouter;
+  const { result } = renderHook(() => useReservePage());
+  expect(result.current.initialTab).toBe('supply');
+  expect(result.current.railSides.map((side) => side.main.isPrimary)).toEqual([
+    false,
+    true,
+  ]);
+});
+
+it('opens the Loans window on this market and token where the page was opened on its own (P293)', () => {
+  mockPosition = {
+    ...nothingHeld,
+    marketCollateral: {
+      symbol: 'WETH',
+      reserveAddress: '0xweth-reserve',
+      contractAddress: '0xweth',
+    },
+  };
+  const { result } = renderHook(() => useReservePage());
+  expect(result.current.showsFoot).toBe(true);
+  act(() => result.current.handleAction('borrow'));
+  expect(mockNavigation.pop).not.toHaveBeenCalled();
+  expect(mockPushToEarnLoanRouter).toHaveBeenCalledWith(mockNavigation, {
+    borrow: 'USDC',
+    borrowContractAddress: '0xusdc',
+    networkId: 'evm--1',
+    wide: true,
+    collateral: 'WETH',
+    collateralContractAddress: '0xweth',
+    routeKey: 'aave:evm--1:0xMarket|0xweth-reserve|0xusdc-reserve',
+  });
+});
+
+it('opens the borrow form on native while the Loans phase is off', () => {
+  mockIsNative = true;
+  mockDevSettings = {
+    enabled: true,
+    settings: { earnPhonePhases: { loans: false } },
+  };
+  const { result } = renderHook(() => useReservePage());
+  act(() => result.current.handleAction('borrow'));
+  expect(mockPushToEarnLoanRouter).not.toHaveBeenCalled();
+  expect(mockPushToBorrowManagePosition).toHaveBeenCalledWith(mockNavigation, {
+    accountId: 'account',
+    indexedAccountId: 'indexed',
+    networkId: 'evm--1',
+    provider: 'aave',
+    marketAddress: '0xMarket',
+    reserveAddress: '0xusdc-reserve',
+    symbol: 'USDC',
+    logoURI: 'usdc.png',
+    providerDisplayName: 'Aave Core',
+    providerLogoURI: 'aave.png',
+    type: EManagePositionType.Borrow,
+  });
+});
+
+it('opens the Loans sheet on this market and token on native once the Loans phase is on (P293)', () => {
+  mockIsNative = true;
+  mockDevSettings = {
+    enabled: true,
+    // The Loans phase with the phases it builds on
+    settings: { earnPhonePhases: { home: true, portfolio: true, loans: true } },
+  };
+  const { result } = renderHook(() => useReservePage());
+  act(() => result.current.handleAction('borrow'));
+  // Borrowing never starts from the borrow form once the sheet is there
+  expect(mockPushToBorrowManagePosition).not.toHaveBeenCalled();
+  expect(mockPushToEarnLoanRouter).toHaveBeenCalledWith(mockNavigation, {
+    borrow: 'USDC',
+    borrowContractAddress: '0xusdc',
+    networkId: 'evm--1',
+    wide: true,
+    collateral: '',
+    collateralClass: 'eth',
+    marketKey: 'aave:evm--1:0xMarket',
+  });
+});
+
+it.each([
+  ['supply', { type: EManagePositionType.Supply, depositOnly: true }],
+  ['withdraw', { type: EManagePositionType.Withdraw, withdrawOnly: true }],
+  ['repay', { type: EManagePositionType.Repay, withdrawOnly: true }],
+] as const)(
+  'opens a window of its own for %s (D341, D473, D470)',
+  (action, window) => {
+    const { result } = renderHook(() => useReservePage());
+    act(() => result.current.handleAction(action));
+    expect(mockPushToBorrowManagePosition).toHaveBeenCalledWith(
+      mockNavigation,
+      {
+        accountId: 'account',
+        indexedAccountId: 'indexed',
+        networkId: 'evm--1',
+        provider: 'aave',
+        marketAddress: '0xMarket',
+        reserveAddress: '0xusdc-reserve',
+        symbol: 'USDC',
+        logoURI: 'usdc.png',
+        providerDisplayName: 'Aave Core',
+        providerLogoURI: 'aave.png',
+        ...window,
+      },
+    );
+  },
+);
+
+it('fills Supply where Earn opened it, under either name, and Borrow for a link (D340, D361)', () => {
+  mockRoute = {
+    name: ETabEarnRoutes.BorrowReserveDetails,
+    params: { ...params, tab: 'supply' },
+  };
+  mockOpener = EModalStakingRoutes.ManagePosition;
+  const earn = renderHook(() => useReservePage());
+  expect(
+    earn.result.current.railSides.map((side) => side.main.isPrimary),
+  ).toEqual([true, false]);
+  mockRoute = { name: ETabEarnRoutes.EarnLendingDetails, params };
+  const retired = renderHook(() => useReservePage());
+  expect(retired.result.current.initialTab).toBe('supply');
+  expect(retired.result.current.railSides[0].main.isPrimary).toBe(true);
+  mockRoute = { name: ETabEarnRoutes.BorrowReserveDetailsShare, params };
+  mockOpener = undefined;
+  const link = renderHook(() => useReservePage());
+  expect(link.result.current.initialTab).toBe('supply');
+  expect(
+    link.result.current.railSides.map((side) => side.main.isPrimary),
+  ).toEqual([false, true]);
+});
+
+it('keeps the foot on the open tab’s side, and on the last one over More (P293, P295)', () => {
+  mockPosition = { ...nothingHeld, hasSupplied: true };
+  const { result } = renderHook(() => useReservePage());
+  expect(result.current.footButtons.side).toBe('supply');
+  expect(result.current.footButtons.exit?.action).toBe('withdraw');
+  act(() => result.current.handleTabChange('borrow'));
+  expect(result.current.footButtons.side).toBe('borrow');
+  expect(result.current.footButtons.exit).toBeUndefined();
+  act(() => result.current.handleTabChange('more'));
+  expect(result.current.footButtons.side).toBe('borrow');
+});
+
+it('starts the foot over on another reserve opened in the same page', () => {
+  mockPosition = { ...nothingHeld, hasSupplied: true };
+  const { result, rerender } = renderHook(() => useReservePage());
+  act(() => result.current.handleTabChange('borrow'));
+  expect(result.current.footButtons.side).toBe('borrow');
+  mockRoute = {
+    name: ETabEarnRoutes.BorrowReserveDetails,
+    params: { ...params, reserveAddress: '0xweth-reserve', symbol: 'WETH' },
+  };
+  rerender();
+  expect(result.current.footButtons.side).toBe('supply');
+});
+
+it('shows no button inside a window', () => {
+  mockIsModal = true;
+  const { result } = renderHook(() => useReservePage());
+  expect(result.current.showsRail).toBe(false);
+  expect(result.current.showsFoot).toBe(false);
+});
+
+it("opens the market's card in My portfolio (PORT-20)", () => {
+  const { result, rerender } = renderHook(() => useReservePage());
+  act(() => result.current.handleOpenPortfolio());
+  expect(mockNavigation.push).toHaveBeenCalledWith(
+    ETabEarnRoutes.EarnPositions,
+    { focusMarket: 'aave:evm--1:0xMarket', focusAt: expect.any(Number) },
+  );
+  mockIsModal = true;
+  rerender();
+  act(() => result.current.handleOpenPortfolio());
+  expect(mockNavigation.popStack).toHaveBeenCalledTimes(1);
+  expect(mockPushToEarnPositions).toHaveBeenCalledWith(mockNavigation, {
+    focusMarket: 'aave:evm--1:0xMarket',
+  });
+});
+
+it('leads Your position with the Health Factor where the account owes in the market', () => {
+  mockPosition = {
+    ...nothingHeld,
+    hasSupplied: true,
+    hasMarketDebt: true,
+    supplied: { token: { symbol: 'USDC' }, balance: { fiatValue: '10' } },
+  };
+  const { result } = renderHook(() => useReservePage());
+  expect(result.current.hasPosition).toBe(true);
+  expect(result.current.health).toEqual({
+    text: '1.78',
+    color: '$textSuccess',
+  });
+});
+
+// RESERVE-TOTAL-EARNED: a supply alone asks for its Total earned; a loan in
+// the market leads with the Health Factor, so nothing is asked
+it('asks for the supply’s Total earned only where no loan leads the position', () => {
+  const figure = { value: '0.0214', syncing: false };
+  mockUseReserveTotalEarned.mockReturnValue(figure);
+  mockPosition = {
+    ...nothingHeld,
+    hasSupplied: true,
+    supplied: { token: { symbol: 'USDC' }, balance: { fiatValue: '10' } },
+  };
+  const { result, rerender } = renderHook(() => useReservePage());
+  expect(mockUseReserveTotalEarned).toHaveBeenLastCalledWith({
+    accountId: 'account',
+    accountAddress: '0xA',
+    indexedAccountId: 'indexed',
+    networkId: 'evm--1',
+    provider: 'aave',
+    marketAddress: '0xMarket',
+    reserveAddress: '0xusdc-reserve',
+    symbol: 'USDC',
+    enabled: true,
+  });
+  expect(result.current.totalEarned).toBe(figure);
+
+  mockPosition = { ...mockPosition, hasMarketDebt: true };
+  rerender();
+  expect(mockUseReserveTotalEarned.mock.lastCall?.[0].enabled).toBe(false);
+  mockPosition = nothingHeld;
+  rerender();
+  expect(mockUseReserveTotalEarned.mock.lastCall?.[0].enabled).toBe(false);
+});

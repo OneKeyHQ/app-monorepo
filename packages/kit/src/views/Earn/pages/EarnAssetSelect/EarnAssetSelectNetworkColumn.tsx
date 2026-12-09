@@ -62,7 +62,9 @@ function NetworkRow({
       userSelect="none"
       alignItems="center"
       height={44}
-      px={9}
+      // With the 1 px border, the logo starts under the search icon above
+      // (the Input's 9 px inset), as D450 lines them up
+      px="$2"
       gap="$2"
       borderWidth={1}
       borderColor={isSelected ? '$border' : '$transparent'}
@@ -144,6 +146,8 @@ export function EarnAssetSelectNetworkColumn({
             testID="earn-asset-select-network-search"
             size="medium"
             height={38}
+            // The words start after the search icon: its 9 px inset, 20 px
+            // and a 5 px gap (D450)
             pl={34}
             containerProps={{
               height: 38,

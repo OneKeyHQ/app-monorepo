@@ -102,7 +102,9 @@ describe('withdraw form tips', () => {
     ).toEqual({ formTip: cooldownTip, inlinePathTip: undefined });
   });
 
-  it('keeps path-specific notices in the selector when several paths exist', () => {
+  // WD-02: with several ways the picked way's warning used to show nowhere
+  // and took the form's tip down with it
+  it("gives the picked way's tip to its row and keeps the form's tip when several paths exist", () => {
     const confirmation = {
       tip: cooldownTip,
       withdrawPath: {
@@ -116,13 +118,33 @@ describe('withdraw form tips', () => {
       },
     };
     expect(getWithdrawFormTips(confirmation, 1)).toEqual({
-      formTip: undefined,
-      inlinePathTip: undefined,
+      formTip: cooldownTip,
+      inlinePathTip: restartTip,
     });
     expect(getWithdrawFormTips(confirmation, 0)).toEqual({
       formTip: cooldownTip,
       inlinePathTip: undefined,
     });
+  });
+
+  it("drops the form's tip when the picked way says the same", () => {
+    expect(
+      getWithdrawFormTips(
+        {
+          tip: { ...restartTip, type: 'info' },
+          withdrawPath: {
+            ...withdrawPath,
+            data: {
+              confirmBoxes: [
+                { ...queued, title: { text: 'Instant withdrawal' } },
+                { ...queued, tip: restartTip },
+              ],
+            },
+          },
+        },
+        1,
+      ),
+    ).toEqual({ formTip: undefined, inlinePathTip: restartTip });
   });
 });
 

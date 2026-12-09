@@ -21,7 +21,11 @@ import { usePasswordPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { IProfileDrawerItem } from '@onekeyhq/shared/src/logger/scopes/wallet/scenes/profileDrawer';
-import { EModalRoutes, EModalSettingRoutes } from '@onekeyhq/shared/src/routes';
+import {
+  EModalRewardCenterRoutes,
+  EModalRoutes,
+  EModalSettingRoutes,
+} from '@onekeyhq/shared/src/routes';
 import { EPrimePages } from '@onekeyhq/shared/src/routes/prime';
 import { shortcutsKeys } from '@onekeyhq/shared/src/shortcuts/shortcutsKeys.enum';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
@@ -423,6 +427,18 @@ function MenuBody({
           navigation.pushFullModal(EModalRoutes.PrimeModal, {
             screen: EPrimePages.PrimeDashboard,
             params: { networkId: network?.id },
+          });
+        }}
+      />
+      <MenuRow
+        testID="desktop-profile-menu-subsidy-center"
+        trackID="wallet-subsidy-center"
+        item="subsidyCenter"
+        icon="FlashOutline"
+        label={intl.formatMessage({ id: ETranslations.subsidy_center__title })}
+        onPress={() => {
+          navigation.pushModal(EModalRoutes.MainModal, {
+            screen: EModalRewardCenterRoutes.RewardCenter,
           });
         }}
       />

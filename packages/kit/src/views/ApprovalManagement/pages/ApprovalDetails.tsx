@@ -22,6 +22,10 @@ import {
 } from '@onekeyhq/components';
 import type { IApproveInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import {
+  EModalRoutes,
+  EModalSignatureConfirmRoutes,
+} from '@onekeyhq/shared/src/routes';
 import type { IModalApprovalManagementParamList } from '@onekeyhq/shared/src/routes/approvalManagement';
 import { EModalApprovalManagementRoutes } from '@onekeyhq/shared/src/routes/approvalManagement';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
@@ -34,6 +38,7 @@ import backgroundApiProxy from '../../../background/instance/backgroundApiProxy'
 import { Token } from '../../../components/Token';
 import useAppNavigation from '../../../hooks/useAppNavigation';
 import { useIsMounted } from '../../../hooks/useIsMounted';
+import { useIsConfirmSheetEnabled } from '../../../hooks/useSignatureConfirm';
 import {
   ProviderJotaiContextApprovalList,
   useApprovalListActions,
@@ -74,6 +79,7 @@ function ApprovalDetails() {
   const { copyText } = useClipboard();
 
   const navigation = useAppNavigation();
+  const isConfirmSheetEnabled = useIsConfirmSheetEnabled();
 
   const isMountedRef = useIsMounted();
 
@@ -282,11 +288,23 @@ function ApprovalDetails() {
 
         if (!isMountedRef.current) return;
 
-        navigation.push(EModalApprovalManagementRoutes.TxConfirm, {
+        const confirmParams = {
           accountId: approval.accountId,
           networkId: approval.networkId,
           unsignedTxs: [unsignedTx],
-        });
+        };
+        // On a phone the confirmation floats over these details in its own sheet, as revoking from the list does.
+        if (isConfirmSheetEnabled) {
+          navigation.pushConfirmSheet(EModalRoutes.SignatureConfirmModal, {
+            screen: EModalSignatureConfirmRoutes.TxConfirm,
+            params: confirmParams,
+          });
+        } else {
+          navigation.push(
+            EModalApprovalManagementRoutes.TxConfirm,
+            confirmParams,
+          );
+        }
 
         await timerUtils.wait(1000);
 
@@ -307,6 +325,7 @@ function ApprovalDetails() {
       approval.networkId,
       approval.owner,
       intl,
+      isConfirmSheetEnabled,
       navigation,
       setIsBuildingRevokeTxs,
       setSelectedTokens,

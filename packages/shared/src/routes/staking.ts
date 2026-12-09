@@ -1,5 +1,10 @@
 import type { EModalSwapRoutes, IModalSwapParamList } from './swap';
-import type { IBorrowReserveFormTab, IEarnExternalDraftOwner } from './tabEarn';
+import type {
+  ETabEarnRoutes,
+  IBorrowReserveSide,
+  IEarnExternalDraftOwner,
+  ITabEarnParamList,
+} from './tabEarn';
 import type {
   IEarnAssetClass,
   IEarnAssetContractBalance,
@@ -47,8 +52,6 @@ export enum EModalStakingRoutes {
   HistoryList = 'HistoryList',
   BorrowHistoryList = 'BorrowHistoryList',
   EarnTokenSelect = 'EarnTokenSelect',
-  // Desktop Earn home guide for a wallet without positions (demo 10-22)
-  EarnGuide = 'EarnGuide',
   // Pay with's token picker: Swap's, kept to the deposit's network (demo 10-25)
   EarnPayWithTokenSelect = 'EarnPayWithTokenSelect',
   // Swap's risk reminder, pushed in the picker's own modal as Swap does
@@ -58,6 +61,14 @@ export enum EModalStakingRoutes {
   // The routers' token selector: what to earn on, a loan's two sides, one
   // token or a kind of token (demo 10-29)
   EarnRouterAssetSelect = 'EarnRouterAssetSelect',
+  // The Earn panel's offers in the phone design (P412), pushed over its form
+  EarnOffers = 'EarnOffers',
+  // The Loans panel's markets in the phone design (P432), pushed over its
+  // form
+  EarnLoanMarkets = 'EarnLoanMarkets',
+  // A vault's page pushed in the Earn panel in the phone design (P490): Back
+  // returns to the form as it was left
+  EarnSheetVaultDetails = 'EarnSheetVaultDetails',
 }
 
 type IBaseRouteParams = {
@@ -90,9 +101,11 @@ type IBorrowManagePositionRouteParams = IBaseRouteParams & {
   providerDisplayName?: string;
   providerLogoURI?: string;
   type?: EManagePositionType;
-  // Withdraw alone, with no Supply tab (the Earn lending details page's own
-  // Withdraw, demo 10-27)
+  // One action per window (12-04): Withdraw or Repay alone, with no Supply
+  // or Borrow tab (the reserve page's Withdraw and Repay, D473 and D470)
   withdrawOnly?: boolean;
+  // Supply alone, with no Withdraw tab (the reserve page's Supply, D341)
+  depositOnly?: boolean;
 };
 
 type IBorrowTokenSelectAction =
@@ -180,24 +193,25 @@ export type IModalStakingParamList = {
       // the window's Details opened: the window as it was left)
       payKey?: string;
       draftOwner?: IEarnExternalDraftOwner;
-      guideOrigin?: string;
+      // Opened by the Earn guide: its step cards show in the window (GUIDE-01)
+      guide?: boolean;
+      // Opened by the vault page of offerKey, its own Deposit (P489): Details
+      // on that offer goes back to the page under the panel, never pushes a
+      // second one (VAULT-ORIGIN)
+      fromVaultPage?: boolean;
     };
-    // Fires after a deposit/withdraw confirms, before this modal pops. The
-    // inline wide-layout ManagePositionPart takes the same callback as a prop;
-    // opened as a modal there is no other way back to the caller. Same shape as
-    // the onSuccess this file already carries on the Claim routes.
+    // Fires after a deposit/withdraw confirms, before this modal pops: opened
+    // as a modal there is no other way back to the caller. Same shape as the
+    // onSuccess this file already carries on the Claim routes.
     onStakeWithdrawSuccess?: () => void;
   };
   [EModalStakingRoutes.BorrowManagePosition]: IBorrowManagePositionRouteParams;
-  [EModalStakingRoutes.EarnGuide]: undefined;
   [EModalStakingRoutes.EarnPayWithTokenSelect]: {
     accountId: string;
     networkId: string;
     // Pay with's own tokens by address, listed also where Swap files them
     // under DeFi tokens
     payTokenAddresses?: string[];
-    // Wide windows: over a taller modal (the desktop Earn guide), its height
-    modalHeight?: number;
     // The token paying now, checked in the list as the other pickers check
     // theirs
     selectedToken?: {
@@ -211,21 +225,19 @@ export type IModalStakingParamList = {
     // A post-supply balance for this ERC20 on accountId and networkId.
     verifiedBalance?: { address: string; amount: string };
     // Swap's network column too: a token on any network, bridged to the
-    // deposit's network first (11-05). Unset, networkId's tokens alone
+    // deposit's network first (11-05) and paid from the account holding it.
+    // Unset, networkId's tokens alone
     acrossNetworks?: boolean;
     // Across networks: the wallet's tokens on every network (All Networks
     // lists them, the column sums them), values in USD, and its account on
     // each network
     heldTokens?: IEarnPayWithToken[];
     accountIdByNetwork?: Record<string, string>;
-    preservePayWithAccount?: boolean;
     externalOwner?: IEarnExternalOwnerCapability;
     // Called with the pick after the picker closes
     onSelect: (token: IEarnPayWithToken) => void;
   };
   [EModalStakingRoutes.EarnPayWithTokenRisk]: IModalSwapParamList[EModalSwapRoutes.TokenRiskReminder] & {
-    // The picker's height, which the reminder keeps (see the picker's)
-    modalHeight?: number;
     wideDesktopPicker?: boolean;
   };
   // A collateral and a loan, and every market that takes the pair, opened
@@ -245,6 +257,9 @@ export type IModalStakingParamList = {
     // every network ("All Networks", 11-05)
     networkId?: string;
     routeKey?: string;
+    // The market to start on where routeKey names no pair (a reserve page's
+    // Borrow: that market, its token picked, P293)
+    marketKey?: string;
     wide?: boolean;
     // Back from the market's page Manage opened: the window as it was left.
     // What the first box held (in Pay with's token), the loan typed by hand
@@ -274,12 +289,19 @@ export type IModalStakingParamList = {
     networks?: IEarnAssetSelectNetwork[];
     // Deprecated with the network column (11-05): the one network's name
     networkName?: string;
-    // Wide windows: over a taller modal, its height (as Pay with's picker)
-    modalHeight?: number;
     externalOwner?: IEarnExternalOwnerCapability;
     // Called with the pick after the list closes
     onSelect: (pick: IEarnAssetPick) => void;
   };
+  [EModalStakingRoutes.EarnOffers]: {
+    // The panel whose offers the page lists (earnOffersSheetStore)
+    sheetId: string;
+  };
+  [EModalStakingRoutes.EarnLoanMarkets]: {
+    // The panel whose markets the page lists (loanMarketsSheetStore)
+    sheetId: string;
+  };
+  [EModalStakingRoutes.EarnSheetVaultDetails]: ITabEarnParamList[ETabEarnRoutes.EarnProtocolDetails];
   [EModalStakingRoutes.BorrowEModeSwitch]: IBaseRouteParams & {
     provider: string;
     marketAddress: string;
@@ -317,8 +339,7 @@ export type IModalStakingParamList = {
     logoURI?: string;
     accountId?: string;
     indexedAccountId?: string;
-    tab?: IBorrowReserveFormTab;
-    amount?: string;
+    tab?: IBorrowReserveSide;
   };
   [EModalStakingRoutes.Stake]: IDetailPageInfoParams & {
     currentAllowance: string;

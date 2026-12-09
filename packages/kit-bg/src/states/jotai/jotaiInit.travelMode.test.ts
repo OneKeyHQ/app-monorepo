@@ -8,6 +8,7 @@ import { getTravelModeRuntimeProfile } from '@onekeyhq/shared/src/travelMode/run
 
 const mmkvInstance = createMMKV({ id: 'onekey-jotai-states-travel-test' });
 const mockSyncNativeStorageMMKV = jest.fn(async () => undefined);
+const mockReadDustSweepThreshold = jest.fn(() => Promise.resolve(undefined));
 const legacyStorage = {
   getAllKeys: jest.fn(async () => [] as string[]),
   multiGet: jest.fn(async () => [] as [string, string | null][]),
@@ -60,6 +61,9 @@ jest.mock('@onekeyhq/shared/src/storage/appStorage', () => ({
 jest.mock('@onekeyhq/shared/src/storage/appStorageUtils', () => ({
   __esModule: true,
   default: { canSaveAsObject: () => false },
+}));
+jest.mock('../../services/ServiceSwap/dustSweepThresholdStorage', () => ({
+  readDustSweepThreshold: () => mockReadDustSweepThreshold(),
 }));
 jest.mock(
   '@onekeyhq/shared/src/modules3rdParty/react-native-file-logger',
@@ -293,5 +297,6 @@ describe('Travel Mode Jotai startup', () => {
       manualLocking: true,
     });
     expect(mockSyncNativeStorageMMKV).not.toHaveBeenCalled();
+    expect(mockReadDustSweepThreshold).not.toHaveBeenCalled();
   });
 });

@@ -1,4 +1,9 @@
-export const KNOWN_TABLE_STORE_NAMES = ['browser_history'] as const;
+export const KNOWN_TABLE_STORE_NAMES = [
+  'browser_history',
+  'earn_funding',
+  'earn_orders',
+  'trading_view_native_layouts',
+] as const;
 
 export type IKnownTableStoreName = (typeof KNOWN_TABLE_STORE_NAMES)[number];
 
@@ -45,6 +50,12 @@ export interface ITableUpsertOptions<TRow extends Record<string, any>> {
   conflictKey?: keyof TRow & string;
 }
 
+export interface ITableMutateBatchParams<TRow extends Record<string, any>> {
+  rows?: readonly TRow[];
+  deleteIds?: readonly (string | number)[];
+  conflictKey?: keyof TRow & string;
+}
+
 /**
  * Isomorphic row-oriented table store abstraction for `kit-bg`:
  * - iOS / Android (`*.native.ts`): backed by `@op-engineering/op-sqlite`
@@ -54,10 +65,16 @@ export interface ITableUpsertOptions<TRow extends Record<string, any>> {
  *   avoiding SQLite WASM bundle overhead and COOP/COEP header requirements).
  */
 export interface ITableStore<TRow extends Record<string, any>> {
+  getById(id: string | number): Promise<TRow | undefined>;
+  getByColumn(
+    column: keyof TRow & string,
+    value: string | number,
+  ): Promise<TRow[]>;
   upsertMany(
     rows: readonly TRow[],
     options?: ITableUpsertOptions<TRow>,
   ): Promise<void>;
+  mutateBatch(params: ITableMutateBatchParams<TRow>): Promise<boolean>;
   replaceAll(rows: readonly TRow[]): Promise<void>;
   deleteById(id: string | number): Promise<void>;
   list(options?: ITableListOptions<TRow>): Promise<TRow[]>;

@@ -212,7 +212,7 @@ function SidebarTabItem({
       borderBottomWidth="$0.5"
       borderBottomColor={isFocused ? '$borderActive' : 'transparent'}
       onPress={onPress}
-      cursor={onPress ? 'pointer' : undefined}
+      cursor={!platformEnv.isNativeAndroid && onPress ? 'pointer' : undefined}
       role={onPress ? 'tab' : undefined}
       aria-selected={onPress ? isFocused : undefined}
     >
@@ -1750,14 +1750,6 @@ function BasePerpTokenSelectorContent({
         </YStack>
       );
     }
-    if (showFavoritesEmpty) {
-      return (
-        <FavoritesEmptyState
-          assetsByDex={assetsByDex}
-          singleColumn={isSidebar}
-        />
-      );
-    }
     let emptyMessageId: ETranslations = ETranslations.dexmarket_details_nodata;
     if (searchQuery) {
       emptyMessageId = ETranslations.perp_token_selector_empty;
@@ -1780,9 +1772,6 @@ function BasePerpTokenSelectorContent({
   }, [
     displayPrimaryTab,
     spotLoading,
-    showFavoritesEmpty,
-    assetsByDex,
-    isSidebar,
     searchQuery,
     hasPerpTokenDataLoaded,
     isFavoritesLoading,
@@ -1820,17 +1809,23 @@ function BasePerpTokenSelectorContent({
     </YStack>
   );
   let listBody = tokenTable;
-  if (isSidebar && activeTabData.length === 0 && !showSidebarLoading) {
+  if (showFavoritesEmpty) {
+    listBody = (
+      <FavoritesEmptyState
+        assetsByDex={assetsByDex}
+        sidebarMarkets={isSidebar ? perpSortedList : undefined}
+      />
+    );
+  } else if (isSidebar && activeTabData.length === 0 && !showSidebarLoading) {
     listBody = <ScrollView>{listEmptyComponent}</ScrollView>;
-  } else if (showFavoritesEmpty) {
-    listBody = <FavoritesEmptyState assetsByDex={assetsByDex} />;
   }
   const content = (
     <YStack flex={isSidebar ? 1 : undefined} minHeight={0}>
-      <YStack flex={isSidebar ? 1 : undefined} minHeight={0} gap="$1">
+      <YStack flex={isSidebar ? 1 : undefined} minHeight={0}>
         <XStack
           {...(isSidebar ? TOKEN_SELECTOR_SIDEBAR_PADDING : { px: '$2' })}
           pt="$2"
+          mb="$1"
         >
           <SearchBar
             testID={PerpTestIDs.TokenSelectorSearch}
@@ -1903,6 +1898,7 @@ function BasePerpTokenSelectorContent({
         </XStack>
         <YStack
           height={isSidebar ? undefined : DESKTOP_TOKEN_SELECTOR_BODY_HEIGHT}
+          mt={isSidebar && showFavoritesEmpty ? undefined : '$1'}
           flex={isSidebar ? 1 : undefined}
           minHeight={0}
           gap="$1"

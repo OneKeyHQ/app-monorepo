@@ -14,6 +14,7 @@ import {
   type ITradingViewNativeSource,
   TradingViewNative,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
+import type { ITradingViewNativeLayoutsProviderProps } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/layouts/TradingViewNativeLayoutsProvider';
 import type { ITradingViewPerpsV2Props } from '@onekeyhq/kit/src/components/TradingView/TradingViewPerpsV2/TradingViewPerpsV2';
 import type { IPerpsCustomSettings } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
@@ -44,6 +45,8 @@ let mockInstrumentMode: 'perp' | 'spot' = 'perp';
 let mockSzDecimals: number | undefined = 2;
 let mockTradeDisplay: ReturnType<typeof buildActiveTradeDisplay> | undefined;
 let mockRecentTradesForeground = true;
+// False in a window too small for the desktop layout.
+let mockGtMd = true;
 const mockChartMount = jest.fn();
 const mockChartUnmount = jest.fn();
 const mockRecentTrades = jest.fn<null, [{ active: boolean; visible: boolean }]>(
@@ -65,6 +68,10 @@ const mockSetCustomSettings = jest.fn(
 const mockNativeChart = jest.fn<null, [ITradingViewNativeProps]>(() => null);
 let mockMultiChartLayout: ITradingViewNativeMultiChartLayout;
 let mockMultiChartProps: ITradingViewNativeMultiChartProps | undefined;
+let mockLayoutsProviderProps:
+  | ITradingViewNativeLayoutsProviderProps
+  | undefined;
+const mockReplaceMultiChartLayout = jest.fn();
 // The panel selected on this page, which the host keeps for the grid.
 let mockSelectedPanelId: string | undefined;
 const mockSetSelectedPanelId = jest.fn<void, [string]>();
@@ -139,7 +146,7 @@ jest.mock('@onekeyhq/components', () => ({
   IconButton: () => null,
   LottieView: () => null,
   DebugRenderTracker: ({ children }: { children?: ReactNode }) => children,
-  useMedia: () => ({ gtMd: true }),
+  useMedia: () => ({ gtMd: mockGtMd }),
 }));
 
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => ({
@@ -186,6 +193,8 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
     mockMultiChartLayout,
     jest.fn(),
   ],
+  // The chart layouts, not read from storage yet.
+  usePerpsTradingViewLayoutsAtom: () => [null, jest.fn()],
 }));
 
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
@@ -231,6 +240,20 @@ jest.mock(
   }),
 );
 
+// Chart layouts are covered beside the component; here the page only has to
+// hand them its split view and its token.
+jest.mock(
+  '@onekeyhq/kit/src/components/TradingView/TradingViewNative/layouts/TradingViewNativeLayoutsProvider',
+  () => ({
+    TradingViewNativeLayoutsProvider: (
+      props: ITradingViewNativeLayoutsProviderProps,
+    ) => {
+      mockLayoutsProviderProps = props;
+      return props.children;
+    },
+  }),
+);
+
 jest.mock('@onekeyhq/kit/src/components/TradingView/TradingViewNative', () => ({
   getTradingViewNativeSourceKey: jest.requireActual<
     typeof import('@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/getTradingViewNativeSource')
@@ -252,6 +275,9 @@ jest.mock('@onekeyhq/kit/src/components/TradingView/TradingViewNative', () => ({
       );
     mockChartTools = useContext(ToolsContext);
     return mockNativeChart(props);
+  },
+  replaceTradingViewNativeMultiChartLayout: (...args: unknown[]) => {
+    mockReplaceMultiChartLayout(...args);
   },
   // The grid itself is covered beside the component; here it only has to hand
   // every visible panel to the host.
@@ -415,6 +441,7 @@ beforeEach(() => {
   mockSzDecimals = 2;
   mockTradeDisplay = undefined;
   mockRecentTradesForeground = true;
+  mockGtMd = true;
   mockCustomSettings = { showChartLines: false };
   mockMultiChartLayout = { preset: '1', panels: {} };
   mockMultiChartProps = undefined;
@@ -986,6 +1013,60 @@ describe('split view', () => {
     await expect(select?.(ethSource)).resolves.toBe(false);
   });
 
+  it('saves its split view and trade instrument with each chart layout', async () => {
+    renderTradingViewCandles();
+    const provider = mockLayoutsProviderProps;
+    expect(provider?.namespace).toBe('perps');
+    expect(provider?.source).toEqual(btcSource);
+    expect(provider?.multiChart?.layout).toBe(mockMultiChartLayout);
+
+    // An opened layout's split view replaces the saved one under its key, and
+    // its selected panel becomes this page's.
+    const next: ITradingViewNativeMultiChartLayout = {
+      preset: '4',
+      panels: {},
+    };
+    provider?.multiChart?.replaceLayout(next);
+    expect(mockReplaceMultiChartLayout).toHaveBeenLastCalledWith(
+      expect.objectContaining({ layout: next, layoutKey: 'perps' }),
+    );
+    provider?.multiChart?.onSelectedPanelIdChange?.('panel-3');
+    expect(mockSetSelectedPanelId).toHaveBeenLastCalledWith('panel-3');
+
+    // Its token becomes the trade instrument, as a selected panel's does.
+    await expect(provider?.onSourceChange?.(ethSource)).resolves.toBe(true);
+    expect(mockSwitchTradeInstrument).toHaveBeenLastCalledWith({
+      mode: 'perp',
+      coin: 'ETH',
+      requireSpotMetadata: true,
+    });
+    mockSwitchTradeInstrument.mockResolvedValueOnce(false);
+    await expect(provider?.onSourceChange?.(ethSource)).resolves.toBe(false);
+  });
+
+  it('names spot pairs in the layout list by their display name', async () => {
+    renderTradingViewCandles();
+    await expect(
+      Promise.resolve(
+        mockLayoutsProviderProps?.getSourceLabel?.({
+          ...ethSource,
+          coin: 'xyz:NVDA',
+        }),
+      ),
+    ).resolves.toBe('NVDA');
+    mockGetSymbolMeta.mockResolvedValueOnce({
+      spotUniverse: { baseName: 'PURR', quoteName: 'USDC' },
+    } as unknown as Awaited<ReturnType<typeof mockGetSymbolMeta>>);
+    await expect(
+      Promise.resolve(
+        mockLayoutsProviderProps?.getSourceLabel?.({
+          ...ethSource,
+          coin: '@1',
+        }),
+      ),
+    ).resolves.toBe('PURR/USDC');
+  });
+
   it('shows the trade instrument in every panel while the token is synced', () => {
     mockMultiChartLayout = { ...mockMultiChartLayout, sync: { symbol: true } };
     renderTradingViewCandles();
@@ -1135,6 +1216,37 @@ it.each([
             : { tokenImageUris: [image] }),
         },
       });
+    } finally {
+      nativePlatform.restore();
+    }
+  },
+);
+
+it.each([
+  { layout: 'desktop', gtMd: true, isNative: false, enableDrawings: true },
+  // A small web, extension or desktop window.
+  { layout: 'mobile', gtMd: false, isNative: false, enableDrawings: false },
+  { layout: 'app', gtMd: false, isNative: true, enableDrawings: false },
+  { layout: 'tablet app', gtMd: true, isNative: true, enableDrawings: false },
+] as const)(
+  'offers drawing tools only in the desktop layout ($layout)',
+  ({ gtMd, isNative, enableDrawings }) => {
+    const nativePlatform = jest.replaceProperty(
+      platformEnv,
+      'isNative',
+      isNative,
+    );
+    mockGtMd = gtMd;
+    mockCustomSettings.chartMode = 'native';
+
+    try {
+      renderTradingViewCandles();
+
+      const chart = mockNativeChart.mock.lastCall?.[0];
+      expect(chart?.nativeControlsLayoutMode).toBe(
+        gtMd && !isNative ? 'desktop' : 'mobile',
+      );
+      expect(chart?.enableDrawings).toBe(enableDrawings);
     } finally {
       nativePlatform.restore();
     }
