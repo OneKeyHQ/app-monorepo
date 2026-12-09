@@ -394,6 +394,11 @@ async function requestVerdict({
 
   for (let turn = 0; turn <= maxToolTurns; turn += 1) {
     signal.throwIfAborted();
+    const remainingToolTurns = maxToolTurns - turn;
+    const finalTurn = remainingToolTurns === 0;
+    const turnInstruction = finalTurn
+      ? 'The tool budget is exhausted. Return a verdict from the evidence already collected. If it is insufficient, return NEEDS_HUMAN.'
+      : `Limit your remaining repository tool calls to ${remainingToolTurns}. Prioritize the checks that can settle the claim.`;
     const response = await fetchImpl('https://api.openai.com/v1/responses', {
       method: 'POST',
       headers: {
@@ -403,9 +408,10 @@ async function requestVerdict({
       signal,
       body: JSON.stringify({
         model,
-        instructions: INSTRUCTIONS,
+        instructions: `${INSTRUCTIONS}\n${turnInstruction}`,
         input,
         tools: TOOLS,
+        tool_choice: finalTurn ? 'none' : 'auto',
         parallel_tool_calls: false,
         text: { format: VERDICT_FORMAT },
         include: ['reasoning.encrypted_content'],
@@ -432,8 +438,7 @@ async function requestVerdict({
       if (!message) throw new Error('invalid_model_output');
       return normalizeVerdict(JSON.parse(message.text), repo);
     }
-    if (calls.length !== 1 || turn === maxToolTurns)
-      throw new Error('tool_turn_limit');
+    if (calls.length !== 1 || finalTurn) throw new Error('tool_turn_limit');
     const [call] = calls;
     const output = await repo.call(
       call.name,

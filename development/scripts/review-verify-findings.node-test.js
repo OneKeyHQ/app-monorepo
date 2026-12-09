@@ -433,3 +433,39 @@ test('caps tool turns and stops calling the API after failure', async (t) => {
   assert.equal(result.reason, 'tool_turn_limit');
   assert.equal(requests, 2);
 });
+
+test('requires a structured verdict after the last permitted tool call', async (t) => {
+  const requests = [];
+  const result = await verifyFindings(
+    [finding('bounded')],
+    options(t, {
+      maxToolTurns: 1,
+      fetchImpl: async (_url, request) => {
+        const payload = JSON.parse(request.body);
+        requests.push(payload);
+        if (payload.tool_choice === 'auto') {
+          return modelCall('list_dir', { path: '.' }, 'last-tool');
+        }
+        return modelVerdict('NEEDS_HUMAN', {
+          decisionQuestion: 'Can the external caller omit the payload?',
+        });
+      },
+    }),
+  );
+  assert.deepEqual(
+    requests.map((request) => request.tool_choice),
+    ['auto', 'none'],
+  );
+  assert.match(
+    requests[0].instructions,
+    /remaining repository tool calls to 1/,
+  );
+  assert.match(requests[1].instructions, /tool budget is exhausted/);
+  assert.deepEqual(requests[1].input.at(-1), {
+    type: 'function_call_output',
+    call_id: 'last-tool',
+    output: 'src/',
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(result.results.get('bounded').verdict, 'NEEDS_HUMAN');
+});
