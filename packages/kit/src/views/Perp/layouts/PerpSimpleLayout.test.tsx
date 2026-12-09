@@ -352,7 +352,7 @@ it('reads the Market order of perpetuals and moves the exact contract to the top
     expect(
       mocks['@onekeyhq/kit/src/background/instance/backgroundApiProxy'].default
         .serviceMarketV2.reconcilePerpsFavorites,
-    ).toHaveBeenCalled();
+    ).not.toHaveBeenCalled();
     await view.result.current.moveToTop('xyz:BTC');
     expect(watchlistActions.current.moveToTopV2).toHaveBeenCalledWith({
       chainId: '',

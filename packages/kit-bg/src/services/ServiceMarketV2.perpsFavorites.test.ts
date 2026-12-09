@@ -33,7 +33,6 @@ jest.mock('@onekeyhq/shared/src/eventBus/appEventBus', () => ({
   },
   appEventBus: {
     on: jest.fn(),
-    emit: jest.fn(),
   },
 }));
 
@@ -44,42 +43,16 @@ const existingFavorites: IMarketWatchListItemV2[] = [
 
 describe('ServiceMarketV2 perps favorites ordering', () => {
   const mockWatchListDb = {
-    addMarketWatchListV2: jest.fn(),
     getMarketWatchListV2: jest.fn(async () => ({ data: existingFavorites })),
     getMarketWatchListItemV2: jest.fn(
       async (): Promise<IMarketWatchListItemV2 | undefined> => undefined,
     ),
   };
 
-  const txGetRecordsByIds = jest.fn<
-    Promise<{ records: { id: string; isDeleted: boolean }[] }>,
-    []
-  >();
-  const txAddAndUpdateSyncItems = jest.fn();
   const createService = () => {
     const service = new ServiceMarketV2({
       backgroundApi: {
         simpleDb: { marketWatchListV2: mockWatchListDb },
-        servicePrimeCloudSync: {
-          getSyncCredentialSafe: jest.fn(),
-          syncManagers: {
-            marketWatchList: {
-              buildSyncItemByDBQuery: async ({
-                dbRecord,
-              }: {
-                dbRecord: IMarketWatchListItemV2;
-              }) => ({ id: dbRecord.perpsCoin }),
-            },
-          },
-        },
-        localDb: {
-          withTransaction: async (
-            _bucket: unknown,
-            callback: (tx: object) => Promise<boolean>,
-          ) => callback({}),
-          txGetRecordsByIds,
-          txAddAndUpdateSyncItems,
-        },
       },
     });
     const addSpy = jest
@@ -90,7 +63,6 @@ describe('ServiceMarketV2 perps favorites ordering', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    txGetRecordsByIds.mockResolvedValue({ records: [] });
     mockPerpsFavorites.favorites = [];
   });
 
@@ -110,33 +82,16 @@ describe('ServiceMarketV2 perps favorites ordering', () => {
 
   it('reconciles missing perps favorites on top, newest first', async () => {
     mockPerpsFavorites.favorites = ['BTC', 'ETH'];
-    const { service } = createService();
+    const { service, addSpy } = createService();
 
     await service.reconcilePerpsFavorites();
 
-    expect(mockWatchListDb.addMarketWatchListV2).toHaveBeenCalledWith(
+    expect(addSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         watchList: [
           { chainId: '', contractAddress: '', perpsCoin: 'BTC', sortIndex: 4 },
           { chainId: '', contractAddress: '', perpsCoin: 'ETH', sortIndex: 3 },
         ],
-      }),
-    );
-  });
-
-  it('imports only legacy favorites with no existing sync record', async () => {
-    mockPerpsFavorites.favorites = ['BTC', 'xyz:BTC'];
-    txGetRecordsByIds.mockResolvedValue({
-      records: [{ id: 'BTC', isDeleted: true }],
-    });
-    const { service } = createService();
-    await service.reconcilePerpsFavorites();
-    expect(txAddAndUpdateSyncItems).toHaveBeenCalledWith(
-      expect.objectContaining({ items: [{ id: 'xyz:BTC' }] }),
-    );
-    expect(mockWatchListDb.addMarketWatchListV2).toHaveBeenCalledWith(
-      expect.objectContaining({
-        watchList: [expect.objectContaining({ perpsCoin: 'xyz:BTC' })],
       }),
     );
   });

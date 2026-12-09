@@ -1,9 +1,8 @@
-import { useEffect, useMemo } from 'react';
+import { useMemo } from 'react';
 
 import { useIntl } from 'react-intl';
 
 import { Toast } from '@onekeyhq/components';
-import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import type { INativeFavoriteState } from '@onekeyhq/kit/src/components/NativePerpsMarketList/useNativeFavoriteMenu';
 import {
   useMarketWatchListV2Atom,
@@ -24,9 +23,7 @@ export function useSimpleMarketFavorites() {
   const actions = useWatchListV2Actions();
   const [{ data, isMounted }] = useMarketWatchListV2Atom();
   useRefreshWatchListV2OnEvents(actions);
-  useEffect(() => {
-    void backgroundApiProxy.serviceMarketV2.reconcilePerpsFavorites();
-  }, []);
+  // Market owns Easy mode favorites. Legacy-only entries can include cloud deletions.
   const coins = useMemo(
     () =>
       new Set(data.flatMap(({ perpsCoin }) => (perpsCoin ? [perpsCoin] : []))),
