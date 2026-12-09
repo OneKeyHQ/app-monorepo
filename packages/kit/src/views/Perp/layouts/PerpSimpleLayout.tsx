@@ -26,6 +26,7 @@ import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accoun
 import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import { usePerpsActiveOpenOrdersAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import {
+  EJotaiContextStoreNames,
   settingsValuePersistAtom,
   usePerpTokenSelectorTabsAtom,
   usePerpsAccountLoadingInfoAtom,
@@ -42,6 +43,7 @@ import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { isSpotInstrument } from '@onekeyhq/shared/src/utils/perpsUtils';
 import type { IPerpsUniverse } from '@onekeyhq/shared/types/hyperliquid';
 
+import { MarketWatchListProviderMirrorV2 } from '../../Market/MarketWatchListProviderMirrorV2';
 import { PerpActionButton } from '../components/PerpActionButton';
 import { getPortfolioPeriodSummary } from '../components/Portfolio/portfolioStats';
 import { SimpleMarketCategories } from '../components/Simple/SimpleMarketCategories';
@@ -54,10 +56,10 @@ import { SimplePositionSummary } from '../components/Simple/SimplePositionCard';
 import { simplePerpsCardStyle } from '../components/Simple/simpleStyles';
 import { SimpleTwapEntry } from '../components/Simple/SimpleTwapEntry';
 import { SimpleValue } from '../components/Simple/SimpleValue';
+import { useSimpleMarketFavorites } from '../components/Simple/useSimpleMarketFavorites';
 import { usePerpsAccountScopedActivePositions } from '../hooks/usePerpsAccountScopedActivePositions';
 import { usePerpsAccountScopedActiveTwapOrders } from '../hooks/usePerpsAccountScopedActiveTwapOrders';
 import { usePerpsAccountScopedCacheAddress } from '../hooks/usePerpsAccountScopedCacheAddress';
-import { usePerpsFavorites } from '../hooks/usePerpsFavorites';
 import { useShowDepositWithdrawModal } from '../hooks/useShowDepositWithdrawModal';
 import { useShowPortfolio } from '../hooks/useShowPortfolio';
 import {
@@ -123,7 +125,7 @@ function SimpleAccountValueChart({
   );
 }
 
-export default function PerpSimpleLayout() {
+function PerpSimpleLayoutContent() {
   const intl = useIntl();
   const [{ hideValue }] = useSettingsValuePersistAtom();
   const toggleAssetVisibility = useCallback(async () => {
@@ -224,7 +226,8 @@ export default function PerpSimpleLayout() {
   const activeTwapOrders = twapOrders.filter(
     (order) => !isSpotInstrument(order.state.coin),
   );
-  const { favoriteItems } = usePerpsFavorites({ mode: 'perp' });
+  const favorites = useSimpleMarketFavorites();
+  const { coins } = favorites;
   const [dynamicTabs] = usePerpTokenSelectorTabsAtom();
   const { result: tokenSearchAliases } = usePromiseResult(
     () => backgroundApiProxy.serviceHyperliquid.getTokenSearchAliases(),
@@ -312,11 +315,11 @@ export default function PerpSimpleLayout() {
   }, [actions, isHomeFocused]);
   const favoriteMarkets = useMemo(() => {
     const byName = new Map(markets?.map((market) => [market.name, market]));
-    return favoriteItems.flatMap((item) => {
-      const market = byName.get(item.coinName);
+    return Array.from(coins).flatMap((coin) => {
+      const market = byName.get(coin);
       return market ? [market] : [];
     });
-  }, [favoriteItems, markets]);
+  }, [coins, markets]);
   const marketCategories = useMemo(() => {
     const items = (markets ?? []).map((market) => ({
       tokenName: market.name,
@@ -362,6 +365,7 @@ export default function PerpSimpleLayout() {
     hasAccount && currentAccountHistory?.pnlPercent !== undefined
       ? `${currentAccountHistory.pnlPercent > 0 ? '+' : ''}${currentAccountHistory.pnlPercent.toFixed(2)}%`
       : undefined;
+  const pnlDisplay = pnlPercent ? `${pnlAmount} (${pnlPercent})` : pnlAmount;
   const availableUsdc = hasAccount ? simpleUsd(value?.availableUsdc) : '--';
   // The hook starts with undefined loading state before its first effect runs.
   const isMarketsPending = !markets && isLoading !== false;
@@ -399,6 +403,7 @@ export default function PerpSimpleLayout() {
   );
   return (
     <SimpleMarketList
+      favorites={favorites}
       categories={marketCategories}
       selectedCategoryId={selectedMarketTab.tabId}
       isHomeFocused={isHomeFocused}
@@ -463,29 +468,21 @@ export default function PerpSimpleLayout() {
                       {hideValue ? '****' : accountValue}
                     </RollingNumberText>
                   </XStack>
-                  <XStack gap="$1" alignItems="baseline">
+                  <XStack gap="$1" alignItems="center" flexWrap="wrap">
                     <RollingNumberText
                       key={address}
-                      size="$bodySmMedium"
-                      y={hideValue ? 2 : 0}
+                      size={
+                        !hideValue && pnlAmount.length > 10
+                          ? '$bodyXsMedium'
+                          : '$bodySmMedium'
+                      }
                       color={hideValue ? '$textSubdued' : pnlColor}
                       numberOfLines={1}
                       flexShrink={1}
                       adjustsFontSizeToFit
                     >
-                      {hideValue ? '****' : pnlAmount}
+                      {hideValue ? '****' : pnlDisplay}
                     </RollingNumberText>
-                    {!hideValue && pnlPercent ? (
-                      <SizableText
-                        size="$bodySmMedium"
-                        color={pnlColor}
-                        numberOfLines={1}
-                        flexShrink={1}
-                        adjustsFontSizeToFit
-                      >
-                        {`(${pnlPercent})`}
-                      </SizableText>
-                    ) : null}
                     <Select
                       testID="perps-simple-pnl-period"
                       title={intl.formatMessage({
@@ -686,5 +683,15 @@ export default function PerpSimpleLayout() {
       )}
       emptyState={marketEmptyState}
     />
+  );
+}
+
+export default function PerpSimpleLayout() {
+  return (
+    <MarketWatchListProviderMirrorV2
+      storeName={EJotaiContextStoreNames.marketWatchListV2}
+    >
+      <PerpSimpleLayoutContent />
+    </MarketWatchListProviderMirrorV2>
   );
 }

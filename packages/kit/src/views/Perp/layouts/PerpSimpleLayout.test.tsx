@@ -3,7 +3,13 @@
 import { Children, useLayoutEffect } from 'react';
 import type { ComponentProps, PropsWithChildren, ReactNode, Ref } from 'react';
 
-import { act, fireEvent, render, within } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  within,
+} from '@testing-library/react';
 
 import type { NativePerpsMarketList } from '@onekeyhq/kit/src/components/NativePerpsMarketList';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
@@ -23,6 +29,10 @@ const actions = {
     markAllAssetCtxsNotRequired: () => {},
   },
 };
+const watchlistActions = {
+  current: { moveToTopV2: jest.fn(), refreshWatchListV2: jest.fn() },
+};
+let watchlist: { perpsCoin?: string; assetId?: string }[] = [];
 const refresh = jest.fn();
 const usePromiseResult = jest.fn().mockReturnValue({ run: refresh });
 let online = false;
@@ -148,6 +158,7 @@ const mocks = {
   '@onekeyhq/kit/src/background/instance/backgroundApiProxy': {
     __esModule: true,
     default: {
+      serviceMarketV2: { reconcilePerpsFavorites: jest.fn() },
       serviceHyperliquid: {
         getPortfolioHistory: async () => [],
         getOrderDisplayLeverage,
@@ -196,7 +207,6 @@ const mocks = {
     ],
   },
   '@onekeyhq/kit-bg/src/states/jotai/atoms': {
-    usePerpTokenFavoritesPersistAtom: () => [{ favorites: [] }],
     useSettingsValuePersistAtom: () => [{ hideValue }],
     usePerpsActiveAccountAtom: () => [accountA],
     usePerpsAccountLoadingInfoAtom: () => [{ selectAccountLoading: false }],
@@ -219,8 +229,13 @@ const mocks = {
     },
   },
   '../hooks/usePerpsAssetCtx': { usePerpsAssetCtx: () => ({}) },
-  '../hooks/usePerpsFavorites': {
-    usePerpsFavorites: () => ({ favoriteItems: [] }),
+  '../../Market/MarketWatchListProviderMirrorV2': {
+    MarketWatchListProviderMirrorV2: ({ children }: PropsWithChildren) =>
+      children,
+  },
+  '@onekeyhq/kit/src/states/jotai/contexts/marketV2': {
+    useMarketWatchListV2Atom: () => [{ data: watchlist, isMounted: true }],
+    useWatchListV2Actions: () => watchlistActions,
   },
   '../hooks/useShowDepositWithdrawModal': {
     useShowDepositWithdrawModal: () => ({ showDepositWithdrawModal }),
@@ -312,6 +327,31 @@ Object.entries(mocks).forEach(([path, exports]) =>
 );
 const { default: PerpSimpleLayout } =
   jest.requireActual<typeof import('./PerpSimpleLayout')>('./PerpSimpleLayout');
+it('reads the Market order of perpetuals and moves the exact contract to the top of that watchlist', async () => {
+  const { useSimpleMarketFavorites } = jest.requireActual<
+    typeof import('../components/Simple/useSimpleMarketFavorites')
+  >('../components/Simple/useSimpleMarketFavorites');
+  const btc = { perpsCoin: 'BTC' };
+  const dexBtc = { perpsCoin: 'xyz:BTC' };
+  const spot = { assetId: 'bitcoin' };
+  watchlist = [btc, spot, dexBtc];
+  try {
+    const view = renderHook(useSimpleMarketFavorites);
+    expect([...view.result.current.coins]).toEqual(['BTC', 'xyz:BTC']);
+    await view.result.current.moveToTop('xyz:BTC');
+    expect(watchlistActions.current.moveToTopV2).toHaveBeenCalledWith({
+      chainId: '',
+      contractAddress: '',
+      perpsCoin: 'xyz:BTC',
+    });
+    watchlist = [dexBtc, spot, btc];
+    view.rerender();
+    expect([...view.result.current.coins]).toEqual(['xyz:BTC', 'BTC']);
+  } finally {
+    watchlist = [];
+  }
+});
+
 it('disables withdrawal for a watch-only account and enables it after switching back', () => {
   const previousId = accountA.accountId;
   const watchingId = 'watching--60--0x1111111111111111111111111111111111111111';
