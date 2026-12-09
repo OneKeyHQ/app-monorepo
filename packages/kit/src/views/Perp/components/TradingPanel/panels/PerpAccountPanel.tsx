@@ -31,6 +31,7 @@ import { usePerpsAccountSummaryLabels } from '../../../hooks/usePerpsAccountSumm
 import { useShowDepositWithdrawModal } from '../../../hooks/useShowDepositWithdrawModal';
 import { useShowPortfolio } from '../../../hooks/useShowPortfolio';
 import { PerpTestIDs } from '../../../testIDs';
+import { PerpActionButton } from '../../PerpActionButton';
 import { getPortfolioTitle } from '../../Portfolio/PerpPortfolioModal';
 import { PerpsAccountNumberValue } from '../components/PerpsAccountNumberValue';
 import { PerpsMarginRatioGauge } from '../components/PerpsMarginRatioGauge';
@@ -307,38 +308,33 @@ function PerpAccountPanel() {
       </YStack>
       {/* Action Buttons */}
       {userAddress ? (
-        <XStack gap="$2.5" alignItems="center">
-          <Button
+        <XStack gap="$3" alignItems="center">
+          <PerpActionButton
             testID="perp-btn"
             borderRadius="$full"
             flex={1}
             size="medium"
-            h={36}
-            variant="secondary"
+            minHeight={48}
+            variant="accent"
             disabled={isDepositDisabled}
             onPress={() => void showDepositWithdrawModal('deposit')}
-            alignItems="center"
-            justifyContent="center"
-            childrenAsText={false}
           >
-            <SizableText size="$bodySmMedium">
-              {intl.formatMessage({ id: ETranslations.perp_trade_deposit })}
-            </SizableText>
-          </Button>
-          <IconButton
+            {intl.formatMessage({ id: ETranslations.perp_trade_deposit })}
+          </PerpActionButton>
+          <Button
             testID="perp-icon-btn"
             borderRadius="$full"
+            flex={1}
             size="medium"
-            h={36}
-            w={36}
+            minHeight={48}
             variant="secondary"
-            icon="AlignTopOutline"
-            iconSize="$4.5"
-            title={intl.formatMessage({
-              id: ETranslations.perp_trade_withdraw,
+            disabled={accountUtils.isWatchingAccount({
+              accountId: selectedAccount.accountId ?? '',
             })}
             onPress={() => void showDepositWithdrawModal('withdraw')}
-          />
+          >
+            {intl.formatMessage({ id: ETranslations.perp_trade_withdraw })}
+          </Button>
           <IconButton
             testID="perp-icon-btn"
             borderRadius="$full"

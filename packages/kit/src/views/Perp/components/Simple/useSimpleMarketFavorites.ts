@@ -7,12 +7,9 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import type { INativeFavoriteState } from '@onekeyhq/kit/src/components/NativePerpsMarketList/useNativeFavoriteMenu';
 import {
   useMarketWatchListV2Atom,
+  useRefreshWatchListV2OnEvents,
   useWatchListV2Actions,
 } from '@onekeyhq/kit/src/states/jotai/contexts/marketV2';
-import {
-  EAppEventBusNames,
-  appEventBus,
-} from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 type ISimpleMarketFavorites = INativeFavoriteState & {
@@ -24,16 +21,10 @@ export function useSimpleMarketFavorites() {
   const intl = useIntl();
   const actions = useWatchListV2Actions();
   const [{ data, isMounted }] = useMarketWatchListV2Atom();
+  useRefreshWatchListV2OnEvents(actions);
   useEffect(() => {
-    const refresh = () => actions.current.refreshWatchListV2();
-    appEventBus.on(EAppEventBusNames.MarketWatchListV2Changed, refresh);
-    appEventBus.on(EAppEventBusNames.RefreshMarketWatchList, refresh);
     void backgroundApiProxy.serviceMarketV2.reconcilePerpsFavorites();
-    return () => {
-      appEventBus.off(EAppEventBusNames.MarketWatchListV2Changed, refresh);
-      appEventBus.off(EAppEventBusNames.RefreshMarketWatchList, refresh);
-    };
-  }, [actions]);
+  }, []);
   const coins = useMemo(
     () =>
       new Set(data.flatMap(({ perpsCoin }) => (perpsCoin ? [perpsCoin] : []))),

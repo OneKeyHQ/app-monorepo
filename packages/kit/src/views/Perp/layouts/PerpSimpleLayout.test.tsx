@@ -235,6 +235,7 @@ const mocks = {
   },
   '@onekeyhq/kit/src/states/jotai/contexts/marketV2': {
     useMarketWatchListV2Atom: () => [{ data: watchlist, isMounted: true }],
+    useRefreshWatchListV2OnEvents: jest.fn(),
     useWatchListV2Actions: () => watchlistActions,
   },
   '../hooks/useShowDepositWithdrawModal': {
