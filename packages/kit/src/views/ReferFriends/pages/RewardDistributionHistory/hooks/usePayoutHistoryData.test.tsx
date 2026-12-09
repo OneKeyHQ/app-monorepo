@@ -8,6 +8,12 @@ import type { IInviteSummary } from '@onekeyhq/shared/src/referralCode/type';
 
 import { usePayoutHistoryData } from './usePayoutHistoryData';
 
+let mockIsFocused = true;
+
+jest.mock('@react-navigation/core', () => ({
+  useIsFocused: () => mockIsFocused,
+}));
+
 const mockGetInvitePaidList = jest.fn<Promise<{ items: unknown[] }>, []>();
 const mockGetSummaryInfo = jest.fn<Promise<IInviteSummary>, []>();
 
@@ -48,6 +54,7 @@ async function flush() {
 describe('usePayoutHistoryData (web)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockIsFocused = true;
     mockGetInvitePaidList.mockResolvedValue({ items: [] });
   });
 
@@ -77,5 +84,24 @@ describe('usePayoutHistoryData (web)', () => {
     expect(mockGetSummaryInfo).toHaveBeenCalledTimes(2);
     render(<>{result.current.listHeader}</>);
     expect(screen.getByTestId('address-row').textContent).toBe('0xfresh');
+  });
+
+  it('reloads the summary when the page regains focus', async () => {
+    mockGetSummaryInfo.mockRejectedValueOnce(new Error('network'));
+    const { result, rerender } = renderHook(() => usePayoutHistoryData());
+    await flush();
+    expect(result.current.listHeader).toBeNull();
+    // Being focused from the mount does not fetch twice.
+    expect(mockGetSummaryInfo).toHaveBeenCalledTimes(1);
+
+    mockGetSummaryInfo.mockResolvedValue(summary('0xfocus'));
+    mockIsFocused = false;
+    rerender();
+    mockIsFocused = true;
+    rerender();
+    await flush();
+    expect(mockGetSummaryInfo).toHaveBeenCalledTimes(2);
+    render(<>{result.current.listHeader}</>);
+    expect(screen.getByTestId('address-row').textContent).toBe('0xfocus');
   });
 });

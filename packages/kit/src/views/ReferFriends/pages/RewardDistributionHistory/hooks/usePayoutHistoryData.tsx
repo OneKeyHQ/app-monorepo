@@ -1,6 +1,8 @@
 import type { ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { useIsFocused } from '@react-navigation/core';
+
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import type {
   IInvitePaidHistory,
@@ -28,7 +30,8 @@ const listScrollProps: Record<string, unknown> = {};
 // The address row starts from the summary the invite home passed in, when it
 // did; a refresh reloads the summary with the list, and a failed load keeps
 // the last one, so the row (the only place to edit a set address) never
-// disappears once shown.
+// disappears once shown. The browser list has no pull to refresh, so the
+// summary also reloads whenever the page regains focus.
 export function usePayoutHistoryData(
   initialSummaryInfo?: IInviteSummary,
 ): IPayoutHistoryData {
@@ -74,6 +77,17 @@ export function usePayoutHistoryData(
   useEffect(() => {
     onRefresh();
   }, [onRefresh]);
+
+  // Only a return to the page fetches it again; `onRefresh` covers the
+  // mount.
+  const isFocused = useIsFocused();
+  const wasFocusedRef = useRef(isFocused);
+  useEffect(() => {
+    if (isFocused && !wasFocusedRef.current) {
+      void fetchSummaryInfo();
+    }
+    wasFocusedRef.current = isFocused;
+  }, [fetchSummaryInfo, isFocused]);
 
   const listHeader = useMemo(
     () =>
