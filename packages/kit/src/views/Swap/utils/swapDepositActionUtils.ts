@@ -55,17 +55,7 @@ export function isSwapBalanceLoadedShort({
   );
 }
 
-// The action button turns into the top-up entry ("Not enough {token}. Top
-// up") when the pay token cannot fund the trade. A loaded zero balance
-// qualifies before any amount is typed: nothing else on the page can help
-// there, and the entry needs no quote (OK-63470). A partial balance qualifies
-// once the typed amount exceeds it, instead of the old disabled "insufficient
-// balance" label (OK-65255). Stock sells are excluded on both counts.
-export function shouldOfferSwapDepositAction({
-  balance,
-  amount,
-  hasReportedShortfall = false,
-  isStockSell = false,
+function isSwapBalanceVerdictBlocked({
   hasFromToken,
   hasToToken,
   hasFromAddress,
@@ -73,14 +63,45 @@ export function shouldOfferSwapDepositAction({
   noConnectWallet = false,
   isStockBalanceUnavailable = false,
 }: IShouldOfferSwapDepositActionParams): boolean {
-  if (!hasFromToken || !hasToToken || !hasFromAddress) return false;
-  if (noConnectWallet || noProviderSupportsTrade || isStockBalanceUnavailable) {
-    return false;
-  }
-  if (isStockSell) return false;
   return (
-    hasReportedShortfall ||
+    !hasFromToken ||
+    !hasToToken ||
+    !hasFromAddress ||
+    noConnectWallet ||
+    noProviderSupportsTrade ||
+    isStockBalanceUnavailable
+  );
+}
+
+// The action button turns into the top-up entry ("Not enough {token}. Top
+// up") when the pay token cannot fund the trade. A loaded zero balance
+// qualifies before any amount is typed: nothing else on the page can help
+// there, and the entry needs no quote (OK-63470). A partial balance qualifies
+// once the typed amount exceeds it, instead of the old disabled "insufficient
+// balance" label (OK-65255). Stock sells are excluded on both counts.
+export function shouldOfferSwapDepositAction(
+  params: IShouldOfferSwapDepositActionParams,
+): boolean {
+  if (isSwapBalanceVerdictBlocked(params) || params.isStockSell) return false;
+  const { balance, amount, hasReportedShortfall } = params;
+  return (
+    Boolean(hasReportedShortfall) ||
     isSwapBalanceLoadedZero(balance) ||
+    isSwapBalanceLoadedShort({ balance, amount })
+  );
+}
+
+// Selling a stock token with a typed amount above the balance: the disabled
+// "insufficient balance" label applies. Like the top-up entry it needs no
+// quote, so callers show it without waiting for one. A zero balance with no
+// amount typed still reads "Enter amount".
+export function shouldReportSwapStockSellShortfall(
+  params: IShouldOfferSwapDepositActionParams,
+): boolean {
+  if (isSwapBalanceVerdictBlocked(params) || !params.isStockSell) return false;
+  const { balance, amount, hasReportedShortfall } = params;
+  return (
+    Boolean(hasReportedShortfall) ||
     isSwapBalanceLoadedShort({ balance, amount })
   );
 }

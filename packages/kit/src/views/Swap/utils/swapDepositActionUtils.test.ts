@@ -2,6 +2,7 @@ import {
   isSwapBalanceLoadedShort,
   isSwapBalanceLoadedZero,
   shouldOfferSwapDepositAction,
+  shouldReportSwapStockSellShortfall,
 } from './swapDepositActionUtils';
 
 describe('isSwapBalanceLoadedZero', () => {
@@ -150,6 +151,61 @@ describe('shouldOfferSwapDepositAction', () => {
       shouldOfferSwapDepositAction({
         ...ready,
         isStockBalanceUnavailable: true,
+      }),
+    ).toBe(false);
+  });
+});
+
+describe('shouldReportSwapStockSellShortfall', () => {
+  const stockSell = { ...ready, isStockSell: true };
+
+  it('reports a typed amount above the stock balance', () => {
+    expect(
+      shouldReportSwapStockSellShortfall({ ...stockSell, amount: '1' }),
+    ).toBe(true);
+    expect(
+      shouldReportSwapStockSellShortfall({
+        ...stockSell,
+        balance: '0.5',
+        amount: '1',
+      }),
+    ).toBe(true);
+    expect(
+      shouldReportSwapStockSellShortfall({
+        ...stockSell,
+        balance: undefined,
+        hasReportedShortfall: true,
+      }),
+    ).toBe(true);
+  });
+
+  it('stays quiet without an amount or when the balance covers it', () => {
+    expect(shouldReportSwapStockSellShortfall(stockSell)).toBe(false);
+    expect(
+      shouldReportSwapStockSellShortfall({
+        ...stockSell,
+        balance: '1',
+        amount: '1',
+      }),
+    ).toBe(false);
+  });
+
+  it('applies to stock sells only and yields to the blocking states', () => {
+    expect(shouldReportSwapStockSellShortfall({ ...ready, amount: '1' })).toBe(
+      false,
+    );
+    expect(
+      shouldReportSwapStockSellShortfall({
+        ...stockSell,
+        amount: '1',
+        noProviderSupportsTrade: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldReportSwapStockSellShortfall({
+        ...stockSell,
+        amount: '1',
+        hasToToken: false,
       }),
     ).toBe(false);
   });

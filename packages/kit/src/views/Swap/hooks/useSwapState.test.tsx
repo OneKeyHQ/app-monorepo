@@ -602,12 +602,62 @@ describe('useSwapActionState zero-balance deposit gate', () => {
       });
 
       expect(result.current.shouldDepositToTrade).toBe(false);
+      expect(result.current.isBalanceInsufficient).toBe(true);
       expect(result.current.label).toBe(
         ETranslations.swap_page_toast_insufficient_balance_title,
       );
       expect(result.current.disabled).toBe(true);
     },
   );
+
+  it('reports a stock-sell shortfall while the quote is still loading', () => {
+    const { store, Wrapper } = createWrapper();
+    store.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
+    store.set(swapSelectFromTokenAtom(), stockToken);
+    store.set(swapSelectToTokenAtom(), payToken);
+    store.set(swapFromTokenAmountAtom(), { value: '10', isInput: true });
+    store.set(swapSelectedFromTokenBalanceAtom(), '5');
+    store.set(swapSelectedTokenBalanceMetaAtom(), (meta) => ({
+      ...meta,
+      from: {
+        ...buildSwapBalanceOwner({
+          token: stockToken,
+          accountAddress: mockFromAddressInfo.address,
+          accountIdentity: buildSwapBalanceAccountIdentity(fromAccountInfo),
+        }),
+        unverified: false,
+      },
+    }));
+
+    const { result } = renderHook(() => useSwapActionState(), {
+      wrapper: Wrapper,
+    });
+
+    expect(result.current.isQuoteActionLoading).toBe(true);
+    expect(result.current.isBalanceInsufficient).toBe(true);
+    expect(result.current.label).toBe(
+      ETranslations.swap_page_toast_insufficient_balance_title,
+    );
+    expect(result.current.disabled).toBe(true);
+  });
+
+  it('asks for an amount before reporting a zero stock balance', () => {
+    const { store, Wrapper } = createWrapper();
+    store.set(swapSelectFromTokenAtom(), stockToken);
+    store.set(swapSelectToTokenAtom(), payToken);
+    store.set(swapStockSelectedFromTokenBalanceAtom(), '0');
+
+    const { result } = renderHook(() => useSwapActionState(), {
+      wrapper: Wrapper,
+    });
+
+    expect(result.current.shouldDepositToTrade).toBe(false);
+    expect(result.current.isBalanceInsufficient).toBe(false);
+    expect(result.current.label).toBe(
+      ETranslations.swap_page_button_enter_amount,
+    );
+    expect(result.current.disabled).toBe(true);
+  });
 
   it('finds the current unsupported-account error after an ordinary quote error', () => {
     const { Wrapper } = createWrapper([

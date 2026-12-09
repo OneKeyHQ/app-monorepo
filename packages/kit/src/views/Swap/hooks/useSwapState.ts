@@ -95,7 +95,10 @@ import {
   buildSwapBalanceAccountIdentity,
   resolveVerifiedSwapBalance,
 } from '../utils/swapBalanceOwnerUtils';
-import { shouldOfferSwapDepositAction } from '../utils/swapDepositActionUtils';
+import {
+  shouldOfferSwapDepositAction,
+  shouldReportSwapStockSellShortfall,
+} from '../utils/swapDepositActionUtils';
 import {
   isCurrentSwapAccountNetworkUnsupportedAlert,
   shouldAllowSwapNoConnectWalletWarning,
@@ -794,6 +797,7 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
       label: intl.formatMessage({ id: ETranslations.global_review }),
       shouldEnterRecipient: false,
       shouldDepositToTrade: false,
+      isBalanceInsufficient: false,
     };
     const hasNoConnectWalletAlert = alerts.states.some(
       (item) => item.noConnectWallet,
@@ -1003,36 +1007,39 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
     // Missing tokens or address, a disconnected wallet, unsupported pairs and
     // current unsupported-account errors still win. Ordinary quote errors do
     // not block the deposit entry.
-    if (
+    const canDecideBalanceVerdict =
       !hasCurrentAccountNetworkUnsupportedError &&
-      !swapFromAddressInfo.isImportedSourceAccountUnresolved &&
-      shouldOfferSwapDepositAction({
-        // The stock balance comes from its own store with its own owner
-        // checks. The Swap store figure counts only when it is verified and
-        // belongs to the selected token and account: after a token switch it
-        // still holds the previous token's balance until the debounced reload.
-        balance:
-          swapTypeSwitchValue === ESwapTabSwitchType.STOCK
-            ? selectedFromTokenBalance
-            : verifiedBalance,
-        amount: rawFromAmount,
-        hasReportedShortfall,
-        isStockSell: Boolean(fromToken?.isStock),
-        hasFromToken: !!fromToken,
-        hasToToken: !!toToken,
-        // A pending cross-network lookup keeps the label steady; the press
-        // handler resolves the account on demand in that window
-        // (useSwapDepositEntryPress), so the button is never inert.
-        hasFromAddress: hasSwapFromAddressForVerdict({
-          address: swapFromAddressInfo.address,
-          isAddressInfoReady: swapFromAddressInfo.isAddressInfoReady,
-        }),
-        noConnectWallet: noConnectWallet || hasNoConnectWalletAlert,
-        noProviderSupportsTrade,
-        isStockBalanceUnavailable:
-          swapTypeSwitchValue === ESwapTabSwitchType.STOCK &&
-          !hasValidStockBalanceForTrade(selectedFromTokenBalance),
-      })
+      !swapFromAddressInfo.isImportedSourceAccountUnresolved;
+    const balanceVerdictParams = {
+      // The stock balance comes from its own store with its own owner
+      // checks. The Swap store figure counts only when it is verified and
+      // belongs to the selected token and account: after a token switch it
+      // still holds the previous token's balance until the debounced reload.
+      balance:
+        swapTypeSwitchValue === ESwapTabSwitchType.STOCK
+          ? selectedFromTokenBalance
+          : verifiedBalance,
+      amount: rawFromAmount,
+      hasReportedShortfall,
+      isStockSell: Boolean(fromToken?.isStock),
+      hasFromToken: !!fromToken,
+      hasToToken: !!toToken,
+      // A pending cross-network lookup keeps the label steady; the press
+      // handler resolves the account on demand in that window
+      // (useSwapDepositEntryPress), so the button is never inert.
+      hasFromAddress: hasSwapFromAddressForVerdict({
+        address: swapFromAddressInfo.address,
+        isAddressInfoReady: swapFromAddressInfo.isAddressInfoReady,
+      }),
+      noConnectWallet: noConnectWallet || hasNoConnectWalletAlert,
+      noProviderSupportsTrade,
+      isStockBalanceUnavailable:
+        swapTypeSwitchValue === ESwapTabSwitchType.STOCK &&
+        !hasValidStockBalanceForTrade(selectedFromTokenBalance),
+    };
+    if (
+      canDecideBalanceVerdict &&
+      shouldOfferSwapDepositAction(balanceVerdictParams)
     ) {
       infoRes.label = intl.formatMessage(
         { id: ETranslations.swap_top_up_token__action },
@@ -1041,6 +1048,19 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
       infoRes.disable = false;
       infoRes.shouldEnterRecipient = false;
       infoRes.shouldDepositToTrade = true;
+    } else if (
+      canDecideBalanceVerdict &&
+      shouldReportSwapStockSellShortfall(balanceVerdictParams)
+    ) {
+      // The quote-loading gate above skips the insufficient-balance label, so
+      // set it here: the shortfall does not depend on a quote.
+      infoRes.label = intl.formatMessage(
+        { id: ETranslations.swap_page_toast_insufficient_balance_title },
+        { token: fromToken?.symbol ?? '' },
+      );
+      infoRes.disable = true;
+      infoRes.shouldEnterRecipient = false;
+      infoRes.isBalanceInsufficient = true;
     }
     return infoRes;
   }, [
@@ -1105,6 +1125,7 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
     isWaitingAutoSlippage,
     shouldEnterRecipient: actionInfo.shouldEnterRecipient,
     shouldDepositToTrade: actionInfo.shouldDepositToTrade,
+    isBalanceInsufficient: actionInfo.isBalanceInsufficient,
   };
   return stepState;
 }
