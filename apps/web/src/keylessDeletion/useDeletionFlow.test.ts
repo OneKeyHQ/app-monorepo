@@ -539,11 +539,13 @@ it('distinguishes a failed result request from a successful unknown result', asy
   expect(client.deleteShare).not.toHaveBeenCalled();
 });
 
-it('only checks an uncertain delete when requested and never submits it again', async () => {
+it('reports a missing delete request and preserves the key for an explicit retry', async () => {
   const client = createClientFixture();
-  client.deleteShare.mockRejectedValueOnce(
-    new DOMException('Request timed out', 'TimeoutError'),
-  );
+  const timeout = new DOMException('Request timed out', 'TimeoutError');
+  client.deleteShare
+    .mockRejectedValueOnce(timeout)
+    .mockRejectedValueOnce(timeout);
+  const onNotSubmitted = jest.fn();
   client.getResult
     .mockResolvedValueOnce({ status: 'not_submitted' })
     .mockResolvedValueOnce({
@@ -564,23 +566,29 @@ it('only checks an uncertain delete when requested and never submits it again', 
     uncertainDeletion: 'unconfirmed',
   });
 
-  await act(async () => result.current.checkDeleteOutcome());
+  await act(async () => result.current.checkDeleteOutcome(onNotSubmitted));
   expect(result.current.screen).toMatchObject({
     step: 'confirm',
     key,
-    uncertainDeletion: 'not_found',
+    uncertainDeletion: undefined,
   });
 
-  await act(async () => result.current.sendDeletionOtp());
-  expect(client.sendDeletionOtp).toHaveBeenCalledTimes(1);
+  expect(onNotSubmitted).toHaveBeenCalledTimes(1);
+  expect(client.deleteShare).toHaveBeenCalledTimes(1);
 
-  await act(async () => result.current.checkDeleteOutcome());
+  await act(async () => result.current.checkDeleteOutcome(onNotSubmitted));
+  expect(client.getResult).toHaveBeenCalledTimes(1);
+
+  await act(async () => result.current.submit('01234567', [...WARNING_CODES]));
+  expect(client.deleteShare.mock.calls[1]?.[1]).toBe(key);
+  await act(async () => result.current.checkDeleteOutcome(onNotSubmitted));
+  expect(onNotSubmitted).toHaveBeenCalledTimes(1);
   expect(result.current.screen.step).toBe('result');
   expect(history.get(token)?.result).toMatchObject({
     currentShareStatus: 'absent',
   });
   expect(client.getResult).toHaveBeenCalledTimes(2);
-  expect(client.deleteShare).toHaveBeenCalledTimes(1);
+  expect(client.deleteShare).toHaveBeenCalledTimes(2);
 });
 
 it('ends an uncertain deletion when a manual result check rejects the link', async () => {

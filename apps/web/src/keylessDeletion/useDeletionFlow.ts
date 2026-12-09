@@ -48,7 +48,7 @@ type IReview = IEmail & {
   challenge: IActiveChallenge;
   resendAt: number;
   challengeExpiresAt: number;
-  uncertainDeletion?: 'unconfirmed' | 'not_found';
+  uncertainDeletion?: 'unconfirmed';
   outcomeCheckAfter?: number;
   outcomeNeedsSignIn?: boolean;
 };
@@ -773,7 +773,7 @@ export function useDeletionFlow(
     );
   }
 
-  function checkDeleteOutcome() {
+  function checkDeleteOutcome(onNotSubmitted?: () => void) {
     if (
       screen.step !== 'confirm' ||
       !screen.uncertainDeletion ||
@@ -797,10 +797,11 @@ export function useDeletionFlow(
           setScreen({
             ...previous,
             proof,
-            uncertainDeletion: 'not_found',
+            uncertainDeletion: undefined,
             outcomeNeedsSignIn: false,
             outcomeCheckAfter: undefined,
           });
+          onNotSubmitted?.();
           return;
         }
         remember({

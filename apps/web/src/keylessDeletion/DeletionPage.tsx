@@ -522,34 +522,35 @@ function ConfirmStep({
           id: ETranslations.keyless_deletion_delete__action,
         })}
       </Action>
-      {review?.uncertainDeletion ? (
-        <YStack gap="$2" testID="uncertain-deletion">
-          <SizableText color="$textSubdued" role="status">
-            {intl.formatMessage({
-              id:
-                review.uncertainDeletion === 'not_found'
-                  ? ETranslations.keyless_deletion_status_unknown__desc
-                  : ETranslations.keyless_deletion_unknown__desc,
-            })}
-          </SizableText>
-          <Action
-            data-testid="check-delete-outcome"
-            variant="secondary"
-            disabled={busy || outcomeCooldown > 0}
-            onClick={flow.checkDeleteOutcome}
-          >
-            {outcomeCooldown > 0
-              ? intl.formatMessage(
-                  {
-                    id: ETranslations.keyless_deletion_check_countdown__action,
-                  },
-                  { seconds: outcomeCooldown },
-                )
-              : intl.formatMessage({
-                  id: ETranslations.keyless_deletion_check_result__title,
-                })}
-          </Action>
-        </YStack>
+      {review?.uncertainDeletion && !flow.submittingDelete ? (
+        <Action
+          data-testid="check-delete-outcome"
+          variant="secondary"
+          disabled={busy || outcomeCooldown > 0}
+          onClick={() =>
+            flow.checkDeleteOutcome(() => {
+              Toast.warning({
+                title: intl.formatMessage({
+                  id: ETranslations.keyless_deletion_not_submitted__title,
+                }),
+                message: intl.formatMessage({
+                  id: ETranslations.keyless_deletion_retry__desc,
+                }),
+              });
+            })
+          }
+        >
+          {outcomeCooldown > 0
+            ? intl.formatMessage(
+                {
+                  id: ETranslations.keyless_deletion_check_countdown__action,
+                },
+                { seconds: outcomeCooldown },
+              )
+            : intl.formatMessage({
+                id: ETranslations.keyless_deletion_check_result__title,
+              })}
+        </Action>
       ) : null}
     </YStack>
   );
