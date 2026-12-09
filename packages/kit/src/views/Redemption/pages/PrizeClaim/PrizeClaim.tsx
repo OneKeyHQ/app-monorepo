@@ -255,8 +255,10 @@ function PrizeClaimPage() {
               />
             ))}
           </Form>
+          {/* Icon and text share a 16px line, so top alignment also holds
+              when the notice wraps. */}
           <XStack gap="$2" ai="flex-start">
-            <Icon name="LockOutline" size="$4" color="$iconSubdued" mt="$0.5" />
+            <Icon name="LockOutline" size="$4" color="$iconSubdued" />
             <SizableText flex={1} size="$bodySm" color="$textSubdued">
               {config.privacyNotice}
             </SizableText>
