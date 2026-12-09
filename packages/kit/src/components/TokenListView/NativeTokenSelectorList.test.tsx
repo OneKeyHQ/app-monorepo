@@ -332,6 +332,7 @@ const arbToken: IAccountToken = {
   address: '0xarb',
 };
 
+// Validates as a development build does; returns what a production build keeps.
 function validateInstalledSnapshot(snapshot: NativeListSnapshot) {
   const validatorUrl = pathToFileURL(
     join(
@@ -347,13 +348,14 @@ function validateInstalledSnapshot(snapshot: NativeListSnapshot) {
     [
       '--input-type=module',
       '-e',
-      'import { readFileSync } from "node:fs"; globalThis.__DEV__ = true; const { validateSnapshot } = await import(process.argv[1]); validateSnapshot(JSON.parse(readFileSync(0, "utf8")));',
+      'import { readFileSync } from "node:fs"; const { validateSnapshot } = await import(process.argv[1]); const snapshot = JSON.parse(readFileSync(0, "utf8")); globalThis.__DEV__ = true; validateSnapshot(snapshot); globalThis.__DEV__ = false; process.stdout.write(JSON.stringify(validateSnapshot(snapshot)));',
       validatorUrl,
     ],
     { input: JSON.stringify(snapshot), encoding: 'utf8' },
   );
   expect(result.stderr).toBe('');
   expect(result.status).toBe(0);
+  return JSON.parse(result.stdout) as NativeListSnapshot;
 }
 
 it('keeps the passive Web balance badge safe through normalization and row reuse', () => {
@@ -1262,7 +1264,16 @@ it.each([
       expect(button?.kind === 'button' ? button.hoverActionKey : null).toBe(
         hoverActionKey,
       );
-      if (snapshot) validateInstalledSnapshot(snapshot);
+      if (snapshot) {
+        const shipped = validateInstalledSnapshot(snapshot).rows[0];
+        const shippedButton =
+          shipped?.type === 'dataRow' ? shipped.trailing?.[0] : null;
+        expect(
+          shippedButton?.kind === 'button'
+            ? shippedButton.hoverActionKey
+            : null,
+        ).toBe(hoverActionKey);
+      }
 
       fireEvent.click(getByTestId(`swap-${ethToken.$key}`));
       expect(mockSwap).not.toHaveBeenCalled();
