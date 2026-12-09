@@ -86,24 +86,6 @@ describe('shouldOfferSwapDepositAction', () => {
     ).toBe(false);
   });
 
-  it('offers deposit for a shortfall the surface already reports', () => {
-    expect(
-      shouldOfferSwapDepositAction({
-        ...ready,
-        balance: undefined,
-        hasReportedShortfall: true,
-      }),
-    ).toBe(true);
-    expect(
-      shouldOfferSwapDepositAction({
-        ...ready,
-        balance: undefined,
-        hasReportedShortfall: true,
-        isStockSell: true,
-      }),
-    ).toBe(false);
-  });
-
   it('never offers deposit when selling a stock token', () => {
     expect(shouldOfferSwapDepositAction({ ...ready, isStockSell: true })).toBe(
       false,
@@ -170,17 +152,17 @@ describe('shouldReportSwapStockSellShortfall', () => {
         amount: '1',
       }),
     ).toBe(true);
+  });
+
+  it('stays quiet without an amount, a loaded balance, or a shortfall', () => {
+    expect(shouldReportSwapStockSellShortfall(stockSell)).toBe(false);
     expect(
       shouldReportSwapStockSellShortfall({
         ...stockSell,
         balance: undefined,
-        hasReportedShortfall: true,
+        amount: '1',
       }),
-    ).toBe(true);
-  });
-
-  it('stays quiet without an amount or when the balance covers it', () => {
-    expect(shouldReportSwapStockSellShortfall(stockSell)).toBe(false);
+    ).toBe(false);
     expect(
       shouldReportSwapStockSellShortfall({
         ...stockSell,

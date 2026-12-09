@@ -558,15 +558,16 @@ describe('useSwapActionState zero-balance deposit gate', () => {
     expect(result.current.disabled).toBe(false);
   });
 
-  it('offers the top-up entry for a shortfall against an unverified balance', () => {
+  it('keeps the disabled label when the shortfall comes from an unverified balance', () => {
     const { store, Wrapper } = createWrapper();
     store.set(swapTypeSwitchAtom(), ESwapTabSwitchType.LIMIT);
     store.set(swapSelectFromTokenAtom(), payToken);
     store.set(swapSelectToTokenAtom(), btcToken);
     store.set(swapFromTokenAmountAtom(), { value: '10', isInput: true });
     store.set(swapToTokenAmountAtom(), { value: '1', isInput: false });
-    // A fetch fallback: the figure is known but not stamped as verified.
-    store.set(swapSelectedFromTokenBalanceAtom(), '5');
+    // A failed fetch leaves a placeholder figure that is not this account's
+    // real balance, so it must not turn the button into a top-up prompt.
+    store.set(swapSelectedFromTokenBalanceAtom(), '0');
     store.set(swapSelectedTokenBalanceMetaAtom(), (meta) => ({
       ...meta,
       from: {
@@ -583,9 +584,39 @@ describe('useSwapActionState zero-balance deposit gate', () => {
       wrapper: Wrapper,
     });
 
-    expect(result.current.shouldDepositToTrade).toBe(true);
-    expect(result.current.label).toBe(ETranslations.swap_top_up_token__action);
-    expect(result.current.disabled).toBe(false);
+    expect(result.current.shouldDepositToTrade).toBe(false);
+    expect(result.current.label).toBe(
+      ETranslations.swap_page_toast_insufficient_balance_title,
+    );
+    expect(result.current.disabled).toBe(true);
+  });
+
+  it('ignores a balance that belongs to another account', () => {
+    const { store, Wrapper } = createWrapper();
+    store.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
+    store.set(swapSelectFromTokenAtom(), payToken);
+    store.set(swapSelectToTokenAtom(), btcToken);
+    store.set(swapFromTokenAmountAtom(), { value: '10', isInput: true });
+    // Left over from the previous source account until the reload lands.
+    store.set(swapSelectedFromTokenBalanceAtom(), '5');
+    store.set(swapSelectedTokenBalanceMetaAtom(), (meta) => ({
+      ...meta,
+      from: {
+        ...buildSwapBalanceOwner({
+          token: payToken,
+          accountAddress: '0xprevious-account',
+          accountIdentity: buildSwapBalanceAccountIdentity(toAccountInfo),
+        }),
+        unverified: false,
+      },
+    }));
+
+    const { result } = renderHook(() => useSwapActionState(), {
+      wrapper: Wrapper,
+    });
+
+    expect(result.current.shouldDepositToTrade).toBe(false);
+    expect(result.current.disabled).toBe(true);
   });
 
   it.each(['0', '5'])(

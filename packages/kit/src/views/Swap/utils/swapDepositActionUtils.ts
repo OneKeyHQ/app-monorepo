@@ -22,11 +22,6 @@ export interface IShouldOfferSwapDepositActionParams {
   // Pay amount in the same display units as `balance`. Leave it out (or pass
   // an unparsable value) when no amount is typed: only a zero balance counts.
   amount?: string;
-  // The surface already reports a shortfall for the typed amount from a
-  // figure `balance` does not carry (a fetch fallback, or one not yet stamped
-  // for this account). That used to be the disabled "insufficient balance"
-  // label, so it gets the top-up entry as well.
-  hasReportedShortfall?: boolean;
   // Selling a stock token: the user is closing a position, so a shortfall is
   // reported as insufficient balance and never turned into a top-up prompt.
   isStockSell?: boolean;
@@ -83,9 +78,8 @@ export function shouldOfferSwapDepositAction(
   params: IShouldOfferSwapDepositActionParams,
 ): boolean {
   if (isSwapBalanceVerdictBlocked(params) || params.isStockSell) return false;
-  const { balance, amount, hasReportedShortfall } = params;
+  const { balance, amount } = params;
   return (
-    Boolean(hasReportedShortfall) ||
     isSwapBalanceLoadedZero(balance) ||
     isSwapBalanceLoadedShort({ balance, amount })
   );
@@ -99,9 +93,6 @@ export function shouldReportSwapStockSellShortfall(
   params: IShouldOfferSwapDepositActionParams,
 ): boolean {
   if (isSwapBalanceVerdictBlocked(params) || !params.isStockSell) return false;
-  const { balance, amount, hasReportedShortfall } = params;
-  return (
-    Boolean(hasReportedShortfall) ||
-    isSwapBalanceLoadedShort({ balance, amount })
-  );
+  const { balance, amount } = params;
+  return isSwapBalanceLoadedShort({ balance, amount });
 }
