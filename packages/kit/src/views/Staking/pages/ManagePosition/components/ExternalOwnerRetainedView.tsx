@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef } from 'react';
 import type { ReactElement } from 'react';
 
 import { YStack } from '@onekeyhq/components';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 export function ExternalOwnerRetainedView({
   scopeKey,
@@ -40,6 +41,7 @@ export function ExternalOwnerRetainedView({
       <YStack
         key={`${scopeKey}|${formKey ?? ''}`}
         display={retain ? 'none' : 'flex'}
+        collapsable={platformEnv.isNativeAndroid ? false : undefined}
         pointerEvents={retain ? 'none' : 'auto'}
         aria-hidden={retain}
       >

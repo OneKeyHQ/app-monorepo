@@ -755,6 +755,7 @@ describe('perpsComputedAccountValueAtom withdrawable', () => {
       spotTotalUsd: '1000',
       balances: [
         { coin: 'USDC', token: 0, total: '200', hold: '50', entryNtl: '0' },
+        { coin: 'HYPE', token: 1, total: '20', hold: '0', entryNtl: '0' },
       ],
     });
   }
@@ -835,12 +836,49 @@ describe('perpsComputedAccountValueAtom withdrawable', () => {
     expect(jotaiDefaultStore.get(perpsComputedAccountValueAtom.atom())).toEqual(
       {
         accountValue: '1000',
+        accountHealthEquityUsd: '1000',
+        hasOutcomeBalances: false,
         withdrawable: '150',
         availableUsdc: '150',
         isLoading: false,
       },
     );
   });
+
+  it.each([
+    [EHyperLiquidAbstractionMode.UNIFIED_ACCOUNT, '150'],
+    [EHyperLiquidAbstractionMode.PORTFOLIO_MARGIN, '150'],
+    [EHyperLiquidAbstractionMode.DISABLED, '500'],
+    [EHyperLiquidAbstractionMode.DEX_ABSTRACTION, '500'],
+  ] as const)(
+    'excludes only outcome equity from health and preserves withdrawal in %s',
+    (mode, withdrawable) => {
+      seedAtoms(mode);
+      const read = () =>
+        jotaiDefaultStore.get(perpsComputedAccountValueAtom.atom());
+      const before = read();
+      const spot = jotaiDefaultStore.get(perpsSpotBalancesAtom.atom());
+      jotaiDefaultStore.set(perpsSpotBalancesAtom.atom(), {
+        accountAddress: ADDR,
+        spotTotalUsd: '4000',
+        spotTokenTotalUsd: '1000',
+        balances: [
+          ...(spot?.balances ?? []),
+          { coin: '+1', total: '6000', hold: '0', entryNtl: '0' },
+        ],
+      });
+      const after = read();
+      expect(Number(after.accountValue) - Number(before.accountValue)).toBe(
+        3000,
+      );
+      expect(before.hasOutcomeBalances).toBe(false);
+      expect(after.hasOutcomeBalances).toBe(true);
+      for (const value of [before, after]) {
+        expect(value.accountHealthEquityUsd).toBe(before.accountValue);
+        expect(value.withdrawable).toBe(withdrawable);
+      }
+    },
+  );
 
   // PM uses the same spot-side USDC proxy as unified; the per-dex
   // summary.withdrawable (500) is not meaningful and must not be used.
@@ -849,6 +887,8 @@ describe('perpsComputedAccountValueAtom withdrawable', () => {
     expect(jotaiDefaultStore.get(perpsComputedAccountValueAtom.atom())).toEqual(
       {
         accountValue: '1000',
+        accountHealthEquityUsd: '1000',
+        hasOutcomeBalances: false,
         withdrawable: '150',
         availableUsdc: '150',
         isLoading: false,

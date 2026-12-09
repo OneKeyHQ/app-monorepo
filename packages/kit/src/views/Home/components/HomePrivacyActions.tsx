@@ -12,6 +12,12 @@ import { useIntl } from 'react-intl';
 
 import { Button, SizableText, XStack, YStack } from '@onekeyhq/components';
 import type { IButtonProps, IXStackProps } from '@onekeyhq/components';
+import { LocalWalletPoolStatus } from '@onekeyhq/kit/src/components/LocalWalletPoolStatus';
+import {
+  resolveSelectedPoolId,
+  useLocalWalletPool,
+} from '@onekeyhq/kit/src/hooks/useLocalWalletPool';
+import type { ILocalWalletPool } from '@onekeyhq/kit/src/hooks/useLocalWalletPool';
 import {
   useHomeMoneroEnableRequestAtom,
   useHomePrivacyTokenStatusAtom,
@@ -24,17 +30,10 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import type { INetworkAccount } from '@onekeyhq/shared/types/account';
 
-import { LocalWalletPoolStatus } from '../../AssetDetails/pages/TokenDetails/LocalWalletPoolStatus';
-import {
-  resolveSelectedPoolId,
-  useLocalWalletPool,
-} from '../../AssetDetails/pages/TokenDetails/useLocalWalletPool';
 import { HomeTestIDs } from '../testIDs';
 
 import { RawActions } from './WalletActions/RawActions';
 import { WalletActionMore } from './WalletActions/WalletActionMore';
-
-import type { ILocalWalletPool } from '../../AssetDetails/pages/TokenDetails/useLocalWalletPool';
 
 export type IHomePrivacyActionsPresentation = {
   ownerKey: string;
