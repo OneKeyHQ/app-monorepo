@@ -32,6 +32,7 @@ import {
   getSwapTokenSelectorStore,
 } from '../../../states/jotai/contexts/swap/tokenSelectorData';
 import { jotaiContextStore } from '../../../states/jotai/utils/jotaiContextStore';
+import { resetSwapSharedPair } from '../utils/swapSharedPairUtils';
 
 import { SwapModalRootProvider, SwapRootProvider } from './SwapRootProvider';
 
@@ -516,3 +517,68 @@ describe.each(['native main', 'desktop single runtime'])(
     });
   },
 );
+
+describe('one pair for the Trade tab and the Home trade column', () => {
+  beforeEach(() => {
+    mockHomeSelectedAccount.networkId = 'evm--1';
+    resetSwapSharedPair();
+  });
+
+  afterEach(() => {
+    resetSwapSharedPair();
+    jotaiContextStore.storeCache.clear();
+    jotaiContextStore.storeResetRequests.clear();
+    mockSnapshotRaw = undefined;
+    delete (
+      globalThis as typeof globalThis & {
+        __ONEKEY_CTX_ATOM_SNAPSHOT__?: Record<string, unknown>;
+      }
+    ).__ONEKEY_CTX_ATOM_SNAPSHOT__;
+  });
+
+  it('hands a pair change to the other form while both stores are in use', async () => {
+    setSnapshot({ ...automaticContext, defaultTokenSeed: undefined });
+    const view = render(
+      <>
+        <SwapRootProvider />
+        <SwapModalRootProvider
+          storeName={EJotaiContextStoreNames.swapHomeTradePanel}
+        />
+        <SwapModalRootProvider storeName={EJotaiContextStoreNames.swapModal} />
+      </>,
+    );
+    const trade = jotaiContextStore.getOrCreateStore({
+      storeName: EJotaiContextStoreNames.swap,
+    });
+    const column = jotaiContextStore.getOrCreateStore({
+      storeName: EJotaiContextStoreNames.swapHomeTradePanel,
+    });
+    const modal = jotaiContextStore.getOrCreateStore({
+      storeName: EJotaiContextStoreNames.swapModal,
+    });
+    await act(async () => {});
+    // The column starts from the Trade tab's restored pair.
+    expect(column.get(swapSelectFromTokenAtom())).toEqual(fromToken);
+    expect(column.get(swapSelectToTokenAtom())).toEqual(toToken);
+
+    const dai = { ...toToken, contractAddress: '0xdai', symbol: 'DAI' };
+    await act(async () => {
+      column.set(swapSelectToTokenAtom(), dai);
+    });
+    expect(trade.get(swapSelectToTokenAtom())).toEqual(dai);
+
+    const wbtc = { ...toToken, contractAddress: '0xwbtc', symbol: 'WBTC' };
+    await act(async () => {
+      trade.set(swapSelectFromTokenAtom(), wbtc);
+    });
+    expect(column.get(swapSelectFromTokenAtom())).toEqual(wbtc);
+    // The Swap modal keeps a pair of its own.
+    expect(modal.get(swapSelectFromTokenAtom())).toBeUndefined();
+
+    view.unmount();
+    await act(async () => {
+      trade.set(swapSelectFromTokenAtom(), fromToken);
+    });
+    expect(column.get(swapSelectFromTokenAtom())).toEqual(wbtc);
+  });
+});

@@ -45,6 +45,7 @@ import {
   shouldPreserveSwapUserInputOnAccountSwitch,
 } from '../utils/swapColdStartTokenCacheUtils';
 import { shouldClearSwapSelectedTokensBeforeHomeAccountSync } from '../utils/swapDefaultTokenSeedUtils';
+import { adoptSwapSharedPairBeforeLink } from '../utils/swapSharedPairUtils';
 import { getVisibleSwapTabSwitchType } from '../utils/swapTypeUtils';
 
 import {
@@ -208,6 +209,14 @@ export const SwapProviderMirror = memo(
           draftNetworkByStore.set(storeName, draftNetworkId);
         }
       }
+      // The Trade tab and the Home trade column show one pair. A form whose
+      // store is new starts from it; entry seeding below still has the last
+      // word.
+      adoptSwapSharedPairBeforeLink({
+        store,
+        storeName,
+        ownerKey: draftOwnerKey,
+      });
     }
     const hasInitializedSelectedTokensRef = useRef(false);
     if (!hasInitializedSelectedTokensRef.current) {

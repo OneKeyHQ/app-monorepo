@@ -36,6 +36,10 @@ import {
   shouldPreserveSwapUserInputOnAccountSwitch,
 } from '../utils/swapColdStartTokenCacheUtils';
 import { hydrateSwapDefaultTokensFromGlobalHomeSnapshot } from '../utils/swapRootColdStartUtils';
+import {
+  isSwapSharedPairStore,
+  linkSwapStoreToSharedPair,
+} from '../utils/swapSharedPairUtils';
 import { getVisibleSwapTabSwitchType } from '../utils/swapTypeUtils';
 
 export { hydrateSwapDefaultTokensFromGlobalHomeSnapshot } from '../utils/swapRootColdStartUtils';
@@ -303,6 +307,20 @@ export function useSwapContextStoreInitData(
   return data;
 }
 
+// The Trade tab and the Home trade column show one Swap & Bridge pair: while
+// its store is in use, each hands its pair changes to the other.
+function useSwapSharedPairLink(
+  store: ReturnType<typeof useJotaiContextRootStore>,
+  storeName: EJotaiContextStoreNames,
+) {
+  useEffect(() => {
+    if (!isSwapSharedPairStore(storeName)) {
+      return undefined;
+    }
+    return linkSwapStoreToSharedPair({ store, storeName });
+  }, [store, storeName]);
+}
+
 export const SwapRootProvider = memo(() => {
   const data = useSwapContextStoreInitData(EJotaiContextStoreNames.swap);
   const store = useJotaiContextRootStore(data);
@@ -312,6 +330,7 @@ export const SwapRootProvider = memo(() => {
     jotaiContextStore.prepareStoreForImmediateUse(data);
     hydrateSwapDefaultTokensFromGlobalHomeSnapshot(store);
   }
+  useSwapSharedPairLink(store, EJotaiContextStoreNames.swap);
   return (
     <ProviderJotaiContextSwap store={store}>
       <SwapColdStartCacheSync />
@@ -329,6 +348,7 @@ export const SwapModalRootProvider = memo(
   }) => {
     const data = useSwapContextStoreInitData(storeName);
     const store = useJotaiContextRootStore(data);
+    useSwapSharedPairLink(store, storeName);
     return (
       <ProviderJotaiContextSwap store={store}>
         <SwapColdStartCacheSync />
