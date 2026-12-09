@@ -2,6 +2,7 @@
  * @jest-environment jsdom
  */
 
+import { StackRouter, TabRouter } from '@react-navigation/routers';
 import { act, renderHook } from '@testing-library/react';
 
 import type { IPageNavigationProp } from '@onekeyhq/components/src/layouts/Navigation';
@@ -130,7 +131,7 @@ describe('useAppNavigation push with an active modal route', () => {
     };
   });
 
-  it('does not overwrite an unhydrated MarketModal when a tab screen pushes its own route', () => {
+  it('ignores a background tab push while an unmounted MarketModal is opening', () => {
     const { result } = renderHook(() =>
       useAppNavigation<IPageNavigationProp<ITestParamList>>(),
     );
@@ -139,11 +140,10 @@ describe('useAppNavigation push with an active modal route', () => {
       result.current.push('MobilePerpMarket');
     });
 
-    expect(mockNavigate).toHaveBeenCalledTimes(1);
-    expect(mockNavigate).toHaveBeenCalledWith('MobilePerpMarket');
+    expect(mockNavigate).not.toHaveBeenCalled();
   });
 
-  it('does not redirect a tab route into a mounted MarketModal that does not own it', () => {
+  it('ignores a background tab push when a mounted MarketModal does not own the target', () => {
     mockRootState.routes[1].state = {
       index: 0,
       routes: [
@@ -167,11 +167,116 @@ describe('useAppNavigation push with an active modal route', () => {
       result.current.push('MobilePerpMarket');
     });
 
-    expect(mockNavigate).toHaveBeenCalledTimes(1);
-    expect(mockNavigate).toHaveBeenCalledWith('MobilePerpMarket');
+    expect(mockNavigate).not.toHaveBeenCalled();
   });
 
-  it('does not hijack a Market tab push into MarketModal when route names overlap', () => {
+  it('ignores a background Market tab push when UniversalSearch modal is open on top of Main', () => {
+    // Build real nested React Navigation router states (Root > Main > Market & Root > Modal > UniversalSearch).
+    const rootRouter = StackRouter({});
+    const mainTabRouter = TabRouter({});
+    const marketStackRouter = StackRouter({});
+    const modalRootRouter = StackRouter({});
+    const searchStackRouter = StackRouter({});
+
+    const marketState = marketStackRouter.getInitialState({
+      routeNames: [ETabMarketRoutes.TabMarket, ETabMarketRoutes.MarketDetailV2],
+      routeParamList: {},
+      routeGetIdList: {},
+    });
+    const tabState = mainTabRouter.getInitialState({
+      routeNames: ['Market', 'Perp'],
+      routeParamList: {},
+      routeGetIdList: {},
+    });
+    const searchState = searchStackRouter.getInitialState({
+      routeNames: ['UniversalSearch', 'MarketDetail'],
+      routeParamList: {},
+      routeGetIdList: {},
+    });
+    const modalChildState = modalRootRouter.getInitialState({
+      routeNames: [EModalRoutes.UniversalSearchModal],
+      routeParamList: {},
+      routeGetIdList: {},
+    });
+    const rootInit = rootRouter.getInitialState({
+      routeNames: [ERootRoutes.Main, ERootRoutes.Modal],
+      routeParamList: {},
+      routeGetIdList: {},
+    });
+    const rootWithModal = rootRouter.getStateForAction(
+      rootInit,
+      {
+        type: 'PUSH',
+        payload: {
+          name: ERootRoutes.Modal,
+          params: { screen: EModalRoutes.UniversalSearchModal },
+        },
+      },
+      {
+        routeNames: [ERootRoutes.Main, ERootRoutes.Modal],
+        routeParamList: {},
+        routeGetIdList: {},
+      },
+    );
+    expect(rootWithModal).not.toBeNull();
+    if (!rootWithModal) {
+      return;
+    }
+
+    mockCurrentNavState = marketState;
+    mockParentState = tabState;
+    mockRootState = {
+      index: rootWithModal.index ?? rootWithModal.routes.length - 1,
+      routes: rootWithModal.routes.map((route) => {
+        const baseRoute = {
+          key: route.key ?? route.name,
+          name: route.name,
+          params: route.params as Record<string, unknown> | undefined,
+        };
+        return route.name === ERootRoutes.Modal
+          ? {
+              ...baseRoute,
+              state: {
+                index: modalChildState.index,
+                routes: modalChildState.routes.map((child) => ({
+                  key: child.key,
+                  name: child.name,
+                  state: {
+                    index: searchState.index,
+                    routeNames: searchState.routeNames,
+                    routes: searchState.routes.map((r) => ({
+                      key: r.key,
+                      name: r.name,
+                    })),
+                  },
+                })),
+              },
+            }
+          : baseRoute;
+      }),
+    };
+
+    const { result } = renderHook(() =>
+      useAppNavigation<IPageNavigationProp<ITestParamList>>(),
+    );
+
+    act(() => {
+      result.current.push(ETabMarketRoutes.MarketDetailV2, {
+        network: 'eth',
+        tokenAddress: '0x123',
+      });
+    });
+
+    // Must not call navigate on the background Market stack (which would focus Main
+    // and pop the active UniversalSearch modal off the root stack).
+    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(mockRootState.routes.map((r) => r.name)).toEqual([
+      ERootRoutes.Main,
+      ERootRoutes.Modal,
+    ]);
+  });
+
+  it('ignores a background Market tab push into MarketModal even when route names overlap', () => {
     mockCurrentNavState = {
       index: 0,
       routes: [{ name: ETabMarketRoutes.TabMarket }],
@@ -207,11 +312,57 @@ describe('useAppNavigation push with an active modal route', () => {
       });
     });
 
-    expect(mockNavigate).toHaveBeenCalledTimes(1);
-    expect(mockNavigate).toHaveBeenCalledWith(ETabMarketRoutes.MarketDetailV2, {
-      network: 'eth',
-      tokenAddress: '0x123',
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('still allows pushing inside the same active modal stack', () => {
+    mockCurrentNavState = {
+      index: 0,
+      routes: [{ name: 'SendDataInput' }],
+      routeNames: ['SendDataInput', 'SendConfirm'],
+    };
+    mockParentState = {
+      index: 0,
+      routes: [{ name: EModalRoutes.SendModal }],
+    };
+    mockRootState = {
+      index: 1,
+      routes: [
+        { key: 'main-1', name: ERootRoutes.Main },
+        {
+          key: 'modal-2',
+          name: ERootRoutes.Modal,
+          params: {
+            screen: EModalRoutes.SendModal,
+          },
+          state: {
+            index: 0,
+            routes: [
+              {
+                key: 'send-modal-1',
+                name: EModalRoutes.SendModal,
+                state: {
+                  index: 0,
+                  routeNames: ['SendDataInput', 'SendConfirm'],
+                  routes: [{ key: 'send-input-1', name: 'SendDataInput' }],
+                },
+              },
+            ],
+          },
+        },
+      ],
+    };
+
+    const { result } = renderHook(() =>
+      useAppNavigation<IPageNavigationProp<ITestParamList>>(),
+    );
+
+    act(() => {
+      result.current.push('SendConfirm', { amount: '1' });
     });
+
+    expect(mockNavigate).toHaveBeenCalledTimes(1);
+    expect(mockNavigate).toHaveBeenCalledWith('SendConfirm', { amount: '1' });
   });
 
   it('still redirects into the active modal when the caller cannot handle the route and the mounted modal owns it', () => {
@@ -267,7 +418,7 @@ describe('useAppNavigation push with an active modal route', () => {
     });
   });
 
-  it('does not redirect an unknown route into a mounted modal', () => {
+  it('ignores an unknown route when a mounted modal is active', () => {
     mockCurrentNavState = {
       index: 0,
       routes: [{ name: ERootRoutes.Main }],
@@ -296,7 +447,6 @@ describe('useAppNavigation push with an active modal route', () => {
       result.current.push('NonExistentRoute');
     });
 
-    expect(mockNavigate).toHaveBeenCalledTimes(1);
-    expect(mockNavigate).toHaveBeenCalledWith('NonExistentRoute');
+    expect(mockNavigate).not.toHaveBeenCalled();
   });
 });
