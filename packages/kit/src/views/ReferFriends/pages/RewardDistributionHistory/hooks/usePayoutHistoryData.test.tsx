@@ -27,16 +27,23 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   },
 }));
 
+let mockRowFetchSummaryInfo: (() => Promise<void>) | undefined;
+
 jest.mock('../components/InviteWithdrawAddressRow', () => ({
   InviteWithdrawAddressRow: ({
     summaryInfo,
+    fetchSummaryInfo,
   }: {
     summaryInfo: { withdrawAddresses: { address: string }[] };
-  }) => (
-    <div data-testid="address-row">
-      {summaryInfo.withdrawAddresses[0]?.address}
-    </div>
-  ),
+    fetchSummaryInfo: () => Promise<void>;
+  }) => {
+    mockRowFetchSummaryInfo = fetchSummaryInfo;
+    return (
+      <div data-testid="address-row">
+        {summaryInfo.withdrawAddresses[0]?.address}
+      </div>
+    );
+  },
 }));
 
 const summary = (address: string) =>
@@ -103,5 +110,40 @@ describe('usePayoutHistoryData (web)', () => {
     expect(mockGetSummaryInfo).toHaveBeenCalledTimes(2);
     render(<>{result.current.listHeader}</>);
     expect(screen.getByTestId('address-row').textContent).toBe('0xfocus');
+  });
+
+  it('keeps the address saved during a slow first load', async () => {
+    let resolveFirstSummary: (value: IInviteSummary) => void = () => {};
+    let resolveList: (value: { items: unknown[] }) => void = () => {};
+    mockGetSummaryInfo.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveFirstSummary = resolve;
+        }),
+    );
+    mockGetInvitePaidList.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveList = resolve;
+        }),
+    );
+    const { result } = renderHook(() => usePayoutHistoryData(summary('0xA')));
+    const { rerender } = render(<>{result.current.listHeader}</>);
+
+    // The address is edited while the first summary and the list are pending.
+    mockGetSummaryInfo.mockResolvedValueOnce(summary('0xB'));
+    await act(async () => {
+      await mockRowFetchSummaryInfo?.();
+    });
+    // The summary requested before the edit arrives late with the old address.
+    await act(async () => {
+      resolveFirstSummary(summary('0xA'));
+      resolveList({ items: [] });
+      await Promise.resolve();
+    });
+    await flush();
+
+    rerender(<>{result.current.listHeader}</>);
+    expect(screen.getByTestId('address-row').textContent).toBe('0xB');
   });
 });

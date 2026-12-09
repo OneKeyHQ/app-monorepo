@@ -24,7 +24,9 @@ const listScrollProps: Record<string, unknown> = {
 // automatic modal inset pushed the address row under the header and froze the
 // list on the first open (OK-64624). The summary the invite home passed in,
 // when it did, shows the address row even if this page's summary request
-// fails; a failed refresh keeps the last one.
+// fails; a failed refresh keeps the last one. Only the latest summary request
+// may land, so a refresh sent before an address edit cannot bring back the
+// old address.
 export function usePayoutHistoryData(
   initialSummaryInfo?: IInviteSummary,
 ): IPayoutHistoryData {
@@ -35,12 +37,17 @@ export function usePayoutHistoryData(
     initialSummaryInfo,
   );
 
+  const latestSummaryRequestRef = useRef(0);
   // Fetched again after the address is edited; a failure keeps it as is.
   const fetchSummaryInfo = useCallback(async () => {
+    latestSummaryRequestRef.current += 1;
+    const requestId = latestSummaryRequestRef.current;
     try {
-      setSummaryInfo(
-        await backgroundApiProxy.serviceReferralCode.getSummaryInfo(),
-      );
+      const summary =
+        await backgroundApiProxy.serviceReferralCode.getSummaryInfo();
+      if (requestId === latestSummaryRequestRef.current) {
+        setSummaryInfo(summary);
+      }
     } catch {
       // ignore
     }
@@ -48,6 +55,8 @@ export function usePayoutHistoryData(
 
   const onRefresh = useCallback(() => {
     setIsLoading(true);
+    latestSummaryRequestRef.current += 1;
+    const summaryRequestId = latestSummaryRequestRef.current;
     void Promise.allSettled([
       backgroundApiProxy.serviceReferralCode.getInvitePaidList(),
       backgroundApiProxy.serviceReferralCode.getSummaryInfo(),
@@ -59,8 +68,11 @@ export function usePayoutHistoryData(
         // Leave the skeleton for the empty state if the first load fails.
         setItems((prev) => prev ?? []);
       }
-      // A failed summary only drops the address row.
-      if (summary.status === 'fulfilled') {
+      // A failed or outdated summary keeps the last one.
+      if (
+        summary.status === 'fulfilled' &&
+        summaryRequestId === latestSummaryRequestRef.current
+      ) {
         setSummaryInfo(summary.value);
       }
 
