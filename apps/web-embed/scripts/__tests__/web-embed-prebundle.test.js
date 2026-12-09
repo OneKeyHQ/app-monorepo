@@ -36,6 +36,7 @@ const {
   createArchiveEntryFilter,
   getCanonicalBuildEnvironment,
   getInputKey,
+  getPreparedWebEmbedCache,
   getReleaseTag,
   getWebEmbedInputDescriptor,
   hashFiles,
@@ -73,6 +74,7 @@ describe('web-embed-prebundle', () => {
 
     expect(workflow).toContain('push:\n    branches:\n      - x\n    paths:');
     for (const triggerPath of [
+      'apps/ext/src/assets/preload-html-head.js',
       'apps/web-embed/**',
       'development/**',
       'packages/components/**',
@@ -85,6 +87,10 @@ describe('web-embed-prebundle', () => {
     ]) {
       expect(workflow).toContain(`- '${triggerPath}'`);
     }
+    const resolveSection = workflow.slice(0, workflow.indexOf('\n  build:\n'));
+    expect(resolveSection).toContain(
+      'uses: ./.github/actions/install-dependencies',
+    );
     expect(workflow).toContain("cron: '30 18 * * 0'");
     expect(workflow).toContain('workflow_dispatch:');
     expect(workflow).toContain(
@@ -193,6 +199,8 @@ describe('web-embed-prebundle', () => {
 
     expect(INPUT_PATHS).not.toContain('.env.expo');
     expect(INPUT_PATHS).not.toContain('apps/web-embed/package.json');
+    expect(INPUT_PATHS).not.toContain('packages/components/svg');
+    expect(INPUT_PATHS).not.toContain('development/onekey-icons');
     const inputKey = getInputKey(options);
 
     fs.writeFileSync(
@@ -203,6 +211,88 @@ describe('web-embed-prebundle', () => {
 
     fs.writeFileSync(buildInputPath, 'changed build input');
     expect(getInputKey(options)).not.toBe(inputKey);
+  });
+
+  it('normalizes CRLF line endings for text inputs while hashing binaries byte-for-byte', () => {
+    const textPath = path.join(temporaryDirectory, 'entry.ts');
+    const binaryPath = path.join(temporaryDirectory, 'asset.png');
+    fs.writeFileSync(textPath, 'export const a = 1;\nexport const b = 2;\n');
+    const binaryWithCrLf = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x00, 0x01,
+    ]);
+    fs.writeFileSync(binaryPath, binaryWithCrLf);
+    const options = {
+      inputPaths: ['entry.ts', 'asset.png'],
+      root: temporaryDirectory,
+      traceDependencies: false,
+    };
+    const lfKey = getInputKey(options);
+
+    fs.writeFileSync(
+      textPath,
+      'export const a = 1;\r\nexport const b = 2;\r\n',
+    );
+    expect(getInputKey(options)).toBe(lfKey);
+
+    fs.writeFileSync(
+      binaryPath,
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0a, 0x00, 0x01]),
+    );
+    expect(getInputKey(options)).not.toBe(lfKey);
+  });
+
+  it('includes icon inputs only when #onekey-icon-assets is imported', () => {
+    const entryPath = path.join(temporaryDirectory, 'entry.ts');
+    const iconSvg = path.join(
+      temporaryDirectory,
+      'packages/components/svg/outline/test.svg',
+    );
+    const iconScript = path.join(
+      temporaryDirectory,
+      'development/onekey-icons/build.js',
+    );
+    fs.mkdirSync(path.dirname(iconSvg), { recursive: true });
+    fs.mkdirSync(path.dirname(iconScript), { recursive: true });
+    fs.writeFileSync(iconSvg, '<svg />');
+    fs.writeFileSync(iconScript, 'module.exports = {};\n');
+    fs.writeFileSync(path.join(temporaryDirectory, 'yarn.lock'), '');
+    fs.writeFileSync(entryPath, 'export const ok = true;\n');
+
+    const withoutIcons = getInputKey({
+      inputPaths: ['entry.ts'],
+      root: temporaryDirectory,
+      traceDependencies: true,
+      inputCache: false,
+    });
+    fs.writeFileSync(iconSvg, '<svg><path /></svg>');
+    expect(
+      getInputKey({
+        inputPaths: ['entry.ts'],
+        root: temporaryDirectory,
+        traceDependencies: true,
+        inputCache: false,
+      }),
+    ).toBe(withoutIcons);
+
+    fs.writeFileSync(
+      entryPath,
+      "import '#onekey-icon-assets';\nexport const ok = true;\n",
+    );
+    const withIcons = getInputKey({
+      inputPaths: ['entry.ts'],
+      root: temporaryDirectory,
+      traceDependencies: true,
+      inputCache: false,
+    });
+    fs.writeFileSync(iconSvg, '<svg><circle /></svg>');
+    expect(
+      getInputKey({
+        inputPaths: ['entry.ts'],
+        root: temporaryDirectory,
+        traceDependencies: true,
+        inputCache: false,
+      }),
+    ).not.toBe(withIcons);
   });
 
   it('ignores generated postinstall inputs', () => {
@@ -547,6 +637,31 @@ describe('web-embed-prebundle', () => {
         receiptPath,
       }),
     ).toThrow('was not produced by the canonical prebundle build');
+
+    // Output tree verification must remain byte-exact even for line-ending rewrites.
+    fs.writeFileSync(outputPath, '<html>canonical\n</html>');
+    await buildCanonicalWebEmbed({
+      env: { PATH: '/test/bin' },
+      inputKey,
+      receiptPath,
+      webBuildDirectory,
+    });
+    fs.writeFileSync(outputPath, '<html>canonical\r\n</html>');
+    expect(() =>
+      assertCanonicalBuildReceipt({
+        inputKey,
+        outputTreeDigest: hashFiles([outputPath], webBuildDirectory),
+        receiptPath,
+      }),
+    ).toThrow('was not produced by the canonical prebundle build');
+    expect(
+      getPreparedWebEmbedCache({
+        buildReceiptPath: receiptPath,
+        inputKey,
+        restoredReceiptPath: path.join(temporaryDirectory, 'missing.json'),
+        webBuildDirectory,
+      }),
+    ).toBeUndefined();
   });
 
   it('binds a tree digest to relative paths and file contents', () => {
@@ -562,6 +677,22 @@ describe('web-embed-prebundle', () => {
     fs.writeFileSync(secondPath, 'changed');
     expect(hashFiles([firstPath, secondPath], temporaryDirectory)).not.toBe(
       digest,
+    );
+
+    // Length-prefixed framing prevents NUL-delimited file content from spoofing
+    // a second file entry boundary.
+    const singleTreeRoot = path.join(temporaryDirectory, 'single-tree');
+    const twoFileTreeRoot = path.join(temporaryDirectory, 'two-file-tree');
+    fs.mkdirSync(singleTreeRoot, { recursive: true });
+    fs.mkdirSync(twoFileTreeRoot, { recursive: true });
+    const spoofedFirst = path.join(singleTreeRoot, 'a.txt');
+    fs.writeFileSync(spoofedFirst, 'foo\0b.txt\0file\0bar');
+    const splitFirst = path.join(twoFileTreeRoot, 'a.txt');
+    const splitSecond = path.join(twoFileTreeRoot, 'b.txt');
+    fs.writeFileSync(splitFirst, 'foo');
+    fs.writeFileSync(splitSecond, 'bar');
+    expect(hashFiles([spoofedFirst], singleTreeRoot)).not.toBe(
+      hashFiles([splitFirst, splitSecond], twoFileTreeRoot),
     );
   });
 
