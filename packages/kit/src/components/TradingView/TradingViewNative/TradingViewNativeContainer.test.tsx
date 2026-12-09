@@ -22,6 +22,9 @@ import {
 } from '@testing-library/react';
 
 import { getMarketDetailTradingViewNativeSource } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/getMarketDetailTradingViewNativeSource';
+import { perpsTradingViewIndicatorSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { jotaiDefaultStore } from '@onekeyhq/kit-bg/src/states/jotai/utils/jotaiDefaultStore';
+import * as wrapAtomPro from '@onekeyhq/kit-bg/src/states/jotai/utils/wrapAtomPro';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IMarketTokenKLineDataPoint } from '@onekeyhq/shared/types/marketV2';
 import {
@@ -353,9 +356,13 @@ jest.mock('@onekeyhq/components', () => ({
 
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => {
   const React = jest.requireActual<typeof import('react')>('react');
+  const { atom } = jest.requireActual<typeof import('jotai')>('jotai');
   const tradingViewNative = jest.requireActual<
     typeof import('@onekeyhq/shared/types/tradingViewNative')
   >('@onekeyhq/shared/types/tradingViewNative');
+  const perpsIndicatorSettingsAtom = atom(
+    tradingViewNative.createTradingViewNativeIndicatorSettings(),
+  );
 
   const useLayouts = () =>
     [
@@ -363,14 +370,16 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => {
       () => Promise.resolve(),
     ] as const;
   return {
+    perpsTradingViewIndicatorSettingsPersistAtom: {
+      atom: () => perpsIndicatorSettingsAtom,
+      setOptimistic: () => Promise.resolve(),
+    },
     usePerpsTradingViewLayoutsAtom: useLayouts,
     useMarketTradingViewLayoutsAtom: useLayouts,
     usePerpsTradingViewChartSettingsPersistAtom: () =>
       React.useState(tradingViewNative.createTradingViewNativeChartSettings),
     usePerpsTradingViewIndicatorSettingsPersistAtom: () =>
-      React.useState(
-        tradingViewNative.createTradingViewNativeIndicatorSettings,
-      ),
+      React.useState(() => jotaiDefaultStore.get(perpsIndicatorSettingsAtom)),
     useSwapTradingViewChartSettingsPersistAtom: () => {
       const [settings, setSettings] = React.useState(
         () =>
@@ -459,6 +468,11 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => {
     },
   };
 });
+
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/utils/wrapAtomPro', () => ({
+  __esModule: true,
+  shouldProxyAtomUpdateFromUiToBg: () => false,
+}));
 
 jest.mock('./compare/useTradingViewNativeCompareSeries', () => ({
   useTradingViewNativeCompareSeries: () => mockCompareSeriesData,
@@ -560,6 +574,10 @@ const mockMarketExportController: ITradingViewNativeLayoutsController = {
 describe('TradingViewNativeContainer', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    jotaiDefaultStore.set(
+      perpsTradingViewIndicatorSettingsPersistAtom.atom(),
+      createTradingViewNativeIndicatorSettings(),
+    );
     mockFetchAccountTransactionMarks.mockResolvedValue([]);
     mockDataProviderKey = 'market:evm--1:0xabc:TOKEN';
     mockActiveInterval = '60';
@@ -1553,6 +1571,73 @@ describe('TradingViewNativeContainer', () => {
     expect(
       updatedChartProps.subIndicatorPanes?.map(({ indicator }) => indicator),
     ).toEqual(['MACD']);
+  });
+
+  it('composes standalone Perps quick-bar taps while optimistic writes are pending', async () => {
+    jest
+      .spyOn(wrapAtomPro, 'shouldProxyAtomUpdateFromUiToBg')
+      .mockReturnValue(true);
+
+    const perpsAtom = perpsTradingViewIndicatorSettingsPersistAtom.atom();
+    const initialValue = createTradingViewNativeIndicatorSettingsValue();
+    initialValue.indicators.forEach((indicator) => {
+      indicator.active = indicator.id === 'VOL' || indicator.id === 'OBV';
+    });
+    const storedSettings = getTradingViewNativeIndicatorSettings(initialValue);
+    jotaiDefaultStore.set(perpsAtom, storedSettings);
+    const pending = Promise.withResolvers<void>();
+    const setOptimistic = jest
+      .spyOn(perpsTradingViewIndicatorSettingsPersistAtom, 'setOptimistic')
+      .mockImplementation(async (settings) => {
+        await Promise.resolve();
+        jotaiDefaultStore.set(perpsAtom, settings);
+        return pending.promise;
+      });
+    render(
+      <TradingViewNativeContainer
+        source={{ kind: 'hyperliquid', coin: 'ETH', environment: 'mainnet' }}
+        storageNamespace="perps"
+        nativeControlsLayoutMode="mobile"
+        showNativeIndicatorQuickBar
+        maxSelectableSubIndicatorCount={4}
+      />,
+    );
+
+    const kdjButton = screen.getByRole('button', { name: 'KDJ' });
+    const divergenceButton = screen.getByRole('button', { name: 'MACD' });
+    act(() => {
+      fireEvent.click(kdjButton);
+      fireEvent.click(divergenceButton);
+    });
+
+    const getWrittenActiveSubIndicators = () =>
+      setOptimistic.mock.calls.map(([settings]) =>
+        settings.subIndicators
+          .filter(({ active }) => active)
+          .map(({ id }) => id)
+          .toSorted(),
+      );
+    expect(getWrittenActiveSubIndicators()).toEqual([
+      ['KDJ', 'OBV', 'VOL'],
+      ['KDJ', 'MACD', 'OBV', 'VOL'],
+    ]);
+    expect(jotaiDefaultStore.get(perpsAtom)).toBe(storedSettings);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(jotaiDefaultStore.get(perpsAtom)).toBe(
+      setOptimistic.mock.calls[1]?.[0],
+    );
+    expect(divergenceButton.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(divergenceButton);
+    expect(getWrittenActiveSubIndicators().slice(2)).toEqual([
+      ['KDJ', 'OBV', 'VOL'],
+    ]);
+    await act(async () => {
+      pending.resolve();
+      await pending.promise;
+    });
   });
 
   it('isolates Swap chart settings and indicators from Market across remounts', () => {

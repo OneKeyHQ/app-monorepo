@@ -1084,16 +1084,46 @@ const TradingViewNativeContent = memo(
       },
       [maxSelectableSubIndicatorCount, mobileAxes, setIndicatorSettings],
     );
+    const isStandalonePerpsChart =
+      storageNamespace === 'perps' && panelId === undefined;
     const handleQuickBarIndicatorPress = useCallback(
-      (indicator: ITradingViewIndicatorOption) => {
-        if (isTradingViewNativeAnyIndicator(indicator.value)) {
-          handleIndicatorChange(
-            indicator.value,
-            !activeIndicatorValues.has(indicator.value),
-          );
+      ({ value }: ITradingViewIndicatorOption) => {
+        if (!isTradingViewNativeAnyIndicator(value)) {
+          return;
         }
+        if (isStandalonePerpsChart) {
+          void setIndicatorSettings((current) => {
+            const item = getTradingViewNativeIndicatorSettingsValue(
+              current,
+            ).indicators.find((entry) => entry.id === value);
+            if (!item) {
+              return current;
+            }
+            const desiredActive = !item.active;
+            const next = updateTradingViewNativeIndicatorActiveState({
+              active: desiredActive,
+              indicator: value,
+              maxSelectableSubIndicatorCount,
+              settings: current,
+            });
+            const nextIndicators =
+              item.scope === 'main' ? next.mainIndicators : next.subIndicators;
+            return nextIndicators.find((entry) => entry.id === value)
+              ?.active === desiredActive
+              ? next
+              : current;
+          });
+          return;
+        }
+        handleIndicatorChange(value, !activeIndicatorValues.has(value));
       },
-      [activeIndicatorValues, handleIndicatorChange],
+      [
+        activeIndicatorValues,
+        handleIndicatorChange,
+        isStandalonePerpsChart,
+        maxSelectableSubIndicatorCount,
+        setIndicatorSettings,
+      ],
     );
     const handleIndicatorSelectionConfirm = useCallback(
       ({
