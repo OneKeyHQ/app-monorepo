@@ -56,14 +56,14 @@ type IFetchTransport = (
 // Capture the underlying fetch before the App installs its global wrapper.
 const fetchOrigin: IFetchTransport = globalThis.fetch;
 
-type ILocaleOnlyFetchPolicy = {
+type IIsolatedFetchPolicy = {
   permits: (url: string) => boolean;
   getLocalePreference: () => ILocaleSymbol;
 };
 
 export function createFetchInterceptor(
   send: IFetchTransport = fetchOrigin,
-  localeOnly?: ILocaleOnlyFetchPolicy,
+  isolatedPolicy?: IIsolatedFetchPolicy,
 ): typeof globalThis.fetch {
   return async function (
     resource: RequestInfo | URL | string,
@@ -84,11 +84,11 @@ export function createFetchInterceptor(
     });
 
     const url = getUrlFromResource(resource);
-    if (localeOnly) {
-      if (!localeOnly.permits(url)) {
+    if (isolatedPolicy) {
+      if (!isolatedPolicy.permits(url)) {
         throw new DOMException('Invalid request URL.', 'SecurityError');
       }
-      const headers = await getRequestHeaders(localeOnly);
+      const headers = await getRequestHeaders(isolatedPolicy);
       (options.signal ?? resourceInfo?.signal)?.throwIfAborted();
       Object.entries(headers).forEach(([key, value]) => {
         requestHeaders.set(key, value);

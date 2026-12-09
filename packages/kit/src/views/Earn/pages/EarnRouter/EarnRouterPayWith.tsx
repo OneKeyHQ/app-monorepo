@@ -7,10 +7,9 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { useEarnAtom } from '@onekeyhq/kit/src/states/jotai/contexts/earn';
 import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 
 import { useEarnDesktopWalletHoldings } from '../../components/desktopHome/useEarnDesktopHomeData';
+import { isEarnOwnerGuardedAccount } from '../../hooks/earnOwnerGuard';
 
 import {
   listEarnNetworkIds,
@@ -24,7 +23,10 @@ import {
   withPickedTokenDetails,
 } from './earnRouter.utils';
 
-import type { IEarnRouterPayToken } from './earnRouter.utils';
+import type {
+  IEarnDepositFunding,
+  IEarnRouterPayToken,
+} from './earnRouter.utils';
 import type { IntlShape } from 'react-intl';
 
 // Tokens picked in Pay with's picker that the wallet's list lacks (none
@@ -214,6 +216,8 @@ export function usePayTokens({
   networkId,
   depositSymbol,
   depositToken,
+  zapInputs,
+  supportsSwapFunding,
   enabled = true,
   acrossNetworks = false,
 }: {
@@ -221,7 +225,11 @@ export function usePayTokens({
   indexedAccountId?: string;
   networkId: string;
   depositSymbol: string;
-  depositToken?: { address?: string; isNative?: boolean };
+  depositToken?: IEarnDepositFunding['depositToken'];
+  // The tokens the provider takes in itself (Pendle, native staking)
+  zapInputs?: IEarnDepositFunding['zapInputs'];
+  // False where the protocol runs the stake itself: no swap funds it
+  supportsSwapFunding?: boolean;
   enabled?: boolean;
   acrossNetworks?: boolean;
 }) {
@@ -255,12 +263,8 @@ export function usePayTokens({
     isActive: enabled,
     refreshNetworkIds,
   });
-  const isExternalOwner = Boolean(
-    wallet.isExternalOwner ||
-    (platformEnv.isDesktop &&
-      accountId &&
-      accountUtils.isExternalAccount({ accountId })),
-  );
+  const isExternalOwner =
+    wallet.isExternalOwner || isEarnOwnerGuardedAccount(accountId);
   const ownerMatchesForm =
     !isExternalOwner ||
     (wallet.isExternalOwner && wallet.ownerAccountId === accountId);
@@ -345,12 +349,23 @@ export function usePayTokens({
       ),
     [heldTokens, picked, depositToken, networkId],
   );
+  // What pays on the deposit's own network, which Pay with starts on before
+  // any bridge (EARN-01)
+  const funding = useMemo<IEarnDepositFunding>(
+    () => ({
+      depositNetworkId: networkId,
+      depositToken,
+      zapInputs,
+      supportsSwapFunding,
+    }),
+    [depositToken, networkId, supportsSwapFunding, zapInputs],
+  );
   const defaultToken = useMemo(
     () =>
       acrossNetworks
-        ? pickDefaultPayTokenAcrossNetworks(heldTokens, depositSymbol)
+        ? pickDefaultPayTokenAcrossNetworks(heldTokens, depositSymbol, funding)
         : pickDefaultPayToken(heldTokens),
-    [acrossNetworks, depositSymbol, heldTokens],
+    [acrossNetworks, depositSymbol, funding, heldTokens],
   );
   // The wallet holds nothing at all on the network, of any token; across
   // networks, nothing anywhere
@@ -438,6 +453,9 @@ export function usePayTokens({
     tokens,
     heldTokens,
     defaultToken,
+    // What pays on the deposit's network: a preferred token's own start
+    // ranks by it too (pickDefaultPayTokenAcrossNetworks)
+    funding,
     isLoaded: ownerMatchesForm && wallet.isLoaded,
     hasError: ownerMatchesForm && wallet.hasError,
     isExternalOwner,
@@ -453,15 +471,19 @@ export const PAY_WITH_TRIGGER_TEST_ID = 'earn-pay-with-trigger';
 
 // The swap has settled, but its proceeds cannot be attributed safely. The
 // user may finish tracking it and enter a separate deposit from their wallet.
+// A swap reported failed is titled so, as Swap history shows it
 export function showUnquantifiedSwap(
   intl: IntlShape,
   isCurrent: () => boolean,
   finish: () => Promise<void>,
+  { reportedFailed }: { reportedFailed?: boolean } = {},
 ) {
   if (!isCurrent()) return;
   Dialog.show({
     title: intl.formatMessage({
-      id: ETranslations.swap_page_toast_swap_successful,
+      id: reportedFailed
+        ? ETranslations.swap_page_toast_swap_failed
+        : ETranslations.swap_page_toast_swap_successful,
     }),
     description: [
       intl.formatMessage({

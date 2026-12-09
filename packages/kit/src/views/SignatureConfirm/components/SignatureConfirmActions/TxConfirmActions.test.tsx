@@ -3,6 +3,7 @@
 import type { ReactNode } from 'react';
 
 import { act, cleanup, render } from '@testing-library/react';
+import { createIntl } from 'react-intl';
 
 import { Toast } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
@@ -17,7 +18,11 @@ import {
   PasswordPromptDialogCancel,
 } from '@onekeyhq/shared/src/errors';
 import { BeforeSendAbortError } from '@onekeyhq/shared/src/errors/BeforeSendAbortError';
-import { UserCancel } from '@onekeyhq/shared/src/errors/errors/hardwareErrors';
+import {
+  ConnectTimeoutError,
+  InvalidPIN,
+  UserCancel,
+} from '@onekeyhq/shared/src/errors/errors/hardwareErrors';
 import { SafePreActionsGuardError } from '@onekeyhq/shared/src/errors/SafePreActionsGuardError';
 import { createSwapReviewQuoteExpiredError } from '@onekeyhq/shared/src/errors/swapReviewQuoteExpired';
 import {
@@ -116,6 +121,8 @@ const mockActions = {
 };
 
 jest.mock('react-intl', () => ({
+  createIntl:
+    jest.requireActual<typeof import('react-intl')>('react-intl').createIntl,
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
 jest.mock('@onekeyhq/components', () => ({
@@ -774,8 +781,10 @@ describe('TxConfirmActions Gas Account failure exit', () => {
       onUncertain: jest.fn(async () => undefined),
       onNotStarted: jest.fn(async () => undefined),
       onAccepted: jest.fn(async () => undefined),
+      onSent: jest.fn(),
     };
     const navigate = withStakeFundingConfirmation({
+      intl: createIntl({ locale: 'en' }),
       guard,
       onFundingError: jest.fn(),
       navigationToTxConfirm: async (params) => {
@@ -821,6 +830,7 @@ describe('TxConfirmActions Gas Account failure exit', () => {
       onUncertain: jest.fn(async () => undefined),
       onNotStarted: jest.fn(async () => undefined),
       onAccepted: jest.fn(async () => undefined),
+      onSent: jest.fn(),
     };
     let resolvePreAction = () => {};
     const preActions = jest
@@ -835,6 +845,7 @@ describe('TxConfirmActions Gas Account failure exit', () => {
           }),
       );
     const navigate = withStakeFundingConfirmation({
+      intl: createIntl({ locale: 'en' }),
       guard,
       onFundingError: jest.fn(),
       navigationToTxConfirm: async (params) => {
@@ -888,6 +899,7 @@ describe('TxConfirmActions Gas Account failure exit', () => {
         onUncertain: jest.fn(async () => undefined),
         onNotStarted: jest.fn(async () => undefined),
         onAccepted: jest.fn(async () => undefined),
+        onSent: jest.fn(),
       };
       let finish = () => {};
       jest
@@ -910,6 +922,7 @@ describe('TxConfirmActions Gas Account failure exit', () => {
             }),
         );
       const navigate = withStakeFundingConfirmation({
+        intl: createIntl({ locale: 'en' }),
         guard,
         onFundingError: jest.fn(),
         navigationToTxConfirm: async (params) => {
@@ -960,6 +973,7 @@ describe('TxConfirmActions Gas Account failure exit', () => {
       onUncertain: jest.fn(async () => undefined),
       onNotStarted: jest.fn(async () => undefined),
       onAccepted: jest.fn(async () => undefined),
+      onSent: jest.fn(),
     };
     let finishFirst = () => {};
     const preActions = jest
@@ -975,6 +989,7 @@ describe('TxConfirmActions Gas Account failure exit', () => {
       );
     const makeNavigation = () =>
       withStakeFundingConfirmation({
+        intl: createIntl({ locale: 'en' }),
         guard,
         onFundingError: jest.fn(),
         navigationToTxConfirm: async (params) => {
@@ -1030,9 +1045,11 @@ describe('TxConfirmActions Gas Account failure exit', () => {
       onUncertain: jest.fn(async () => undefined),
       onNotStarted: jest.fn(async () => undefined),
       onAccepted: jest.fn(async () => undefined),
+      onSent: jest.fn(),
     };
     const makeNavigation = () =>
       withStakeFundingConfirmation({
+        intl: createIntl({ locale: 'en' }),
         guard,
         onFundingError: jest.fn(),
         navigationToTxConfirm: async (params) => {
@@ -1086,8 +1103,10 @@ describe('TxConfirmActions Gas Account failure exit', () => {
       onUncertain: jest.fn(async () => undefined),
       onNotStarted: jest.fn(async () => undefined),
       onAccepted: jest.fn(async () => undefined),
+      onSent: jest.fn(),
     };
     const navigate = withStakeFundingConfirmation({
+      intl: createIntl({ locale: 'en' }),
       guard,
       onFundingError: jest.fn(),
       navigationToTxConfirm: async (params) => {
@@ -1123,8 +1142,10 @@ describe('TxConfirmActions Gas Account failure exit', () => {
       onUncertain: jest.fn(async () => undefined),
       onNotStarted: jest.fn(async () => undefined),
       onAccepted: jest.fn(async () => undefined),
+      onSent: jest.fn(),
     };
     const navigate = withStakeFundingConfirmation({
+      intl: createIntl({ locale: 'en' }),
       guard,
       onFundingError: jest.fn(),
       navigationToTxConfirm: async (params) => {
@@ -1384,12 +1405,14 @@ describe('TxConfirmActions Gas Account failure exit', () => {
       onUncertain: jest.fn(async () => undefined),
       onNotStarted: jest.fn(async () => undefined),
       onAccepted: jest.fn(async () => undefined),
+      onSent: jest.fn(),
     };
     const preActions = jest.spyOn(
       backgroundApiProxy.serviceSignatureConfirm,
       'preActionsBeforeSending',
     );
     const navigate = withStakeFundingConfirmation({
+      intl: createIntl({ locale: 'en' }),
       guard,
       onFundingError: jest.fn(),
       navigationToTxConfirm: async (params) => {
@@ -1565,6 +1588,238 @@ describe('TxConfirmActions Gas Account failure exit', () => {
       expect(onSafePreSendFail).not.toHaveBeenCalled();
     },
   );
+
+  it.each([
+    ['EIP-1193', 4001],
+    ['WalletConnect', 5000],
+  ])(
+    'releases an external wallet send its wallet turned down (%s)',
+    async (_source, code) => {
+      mockPayer = 'native';
+      // As the background's @toastIfError leaves it
+      const error = Object.assign(new Error('User rejected.'), {
+        code,
+        autoToast: true,
+      });
+      mockBatchSend.mockRejectedValueOnce(error);
+      const onFail = jest.fn();
+      const onSafePreSendFail = jest.fn();
+      render(
+        <TxConfirmActions
+          accountId="external--wallet--0"
+          networkId="evm--1"
+          securityCheckConfirmation="none"
+          securityCheckAcknowledgementKey="tx-1"
+          onFail={onFail}
+          onSafePreSendFail={onSafePreSendFail}
+        />,
+      );
+      await act(async () => {
+        await expect(getFooterActions().onConfirm?.()).rejects.toBe(error);
+      });
+      expect(onSafePreSendFail).toHaveBeenCalledWith(error);
+      expect(onFail).not.toHaveBeenCalled();
+      // Turned down in the wallet: no toast, as for a password cancel
+      expect(error.autoToast).toBe(false);
+    },
+  );
+
+  it('keeps the toast for an external rejection a flow does not take back', async () => {
+    mockPayer = 'native';
+    const error = Object.assign(new Error('User rejected.'), {
+      code: 4001,
+      autoToast: true,
+    });
+    mockBatchSend.mockRejectedValueOnce(error);
+    const onFail = jest.fn();
+    render(
+      <TxConfirmActions
+        accountId="external--wallet--0"
+        networkId="evm--1"
+        securityCheckConfirmation="none"
+        securityCheckAcknowledgementKey="tx-1"
+        onFail={onFail}
+      />,
+    );
+    await act(async () => {
+      await expect(getFooterActions().onConfirm?.()).rejects.toBe(error);
+    });
+    expect(onFail).toHaveBeenCalledWith(error);
+    expect(error.autoToast).toBe(true);
+  });
+
+  it.each(['batch', 'internal'] as const)(
+    'keeps a %s wallet-rejection code on the uncertain failure path',
+    async (scenario) => {
+      // A batch turned down in its external wallet stays quiet (GLOBAL-14);
+      // the rejection code from an internal account is not a wallet's answer
+      mockPayer = 'native';
+      const error = Object.assign(new Error('User rejected.'), {
+        code: 4001,
+        autoToast: true,
+      });
+      mockBatchSend.mockRejectedValueOnce(error);
+      if (scenario === 'batch')
+        jest
+          .spyOn(
+            backgroundApiProxy.serviceSend,
+            'updateUnSignedTxBeforeSending',
+          )
+          .mockResolvedValueOnce([
+            ...mockUnsignedTxs,
+            { ...mockUnsignedTxs[0], uuid: 'tx-2' },
+          ]);
+      const onFail = jest.fn();
+      const onSafePreSendFail = jest.fn();
+      render(
+        <TxConfirmActions
+          accountId={scenario === 'batch' ? 'external--wallet--0' : 'hd-1--0'}
+          networkId="evm--1"
+          securityCheckConfirmation="none"
+          securityCheckAcknowledgementKey="tx-1"
+          onFail={onFail}
+          onSafePreSendFail={onSafePreSendFail}
+        />,
+      );
+      await act(async () => {
+        await expect(getFooterActions().onConfirm?.()).rejects.toBe(error);
+      });
+      expect(onFail).toHaveBeenCalledWith(error);
+      expect(onSafePreSendFail).not.toHaveBeenCalled();
+      expect(error.autoToast).toBe(scenario === 'internal');
+    },
+  );
+
+  it.each([
+    ['pre-send', 'device cancel'],
+    ['reported-effect', 'device cancel'],
+    ['pre-send', 'password cancel'],
+  ] as const)(
+    'mutes a %s %s for a flow that handles its own failures',
+    async (scenario, kind) => {
+      mockPayer = 'native';
+      // As the background's @toastIfError leaves it
+      const error = Object.assign(
+        kind === 'device cancel'
+          ? new UserCancel()
+          : new PasswordPromptDialogCancel(),
+        { autoToast: true },
+      );
+      mockBatchSend.mockRejectedValueOnce(error);
+      jest
+        .spyOn(
+          backgroundApiProxy.serviceSignatureConfirm,
+          'preActionsBeforeSending',
+        )
+        .mockResolvedValueOnce(
+          scenario === 'pre-send'
+            ? { preSendTx: { txid: 'pre-send-tx' } }
+            : { preActionsOutcome: 'sideEffect' },
+        );
+      const onFail = jest.fn();
+      const onSafePreSendFail = jest.fn();
+      render(
+        <TxConfirmActions
+          accountId="hd-1--0"
+          networkId="evm--1"
+          securityCheckConfirmation="none"
+          securityCheckAcknowledgementKey="tx-1"
+          onFail={onFail}
+          onSafePreSendFail={onSafePreSendFail}
+        />,
+      );
+      await act(async () => {
+        await expect(getFooterActions().onConfirm?.()).rejects.toBe(error);
+      });
+      // Pre-actions may have done something, so the flow still decides
+      expect(onFail).toHaveBeenCalledWith(error);
+      expect(onSafePreSendFail).not.toHaveBeenCalled();
+      expect(error.autoToast).toBe(false);
+    },
+  );
+
+  it('keeps the toast for a device cancel a flow does not handle itself', async () => {
+    mockPayer = 'native';
+    const error = Object.assign(new UserCancel(), { autoToast: true });
+    mockBatchSend.mockRejectedValueOnce(error);
+    const onFail = jest.fn();
+    render(
+      <TxConfirmActions
+        accountId="hd-1--0"
+        networkId="evm--1"
+        securityCheckConfirmation="none"
+        securityCheckAcknowledgementKey="tx-1"
+        onFail={onFail}
+      />,
+    );
+    await act(async () => {
+      await expect(getFooterActions().onConfirm?.()).rejects.toBe(error);
+    });
+    expect(onFail).toHaveBeenCalledWith(error);
+    expect(error.autoToast).toBe(true);
+  });
+
+  // STK-02: the device signs before the send is broadcast
+  it.each([new InvalidPIN(), new ConnectTimeoutError()])(
+    'releases an Earn send the device failed before signing: %s',
+    async (error) => {
+      mockPayer = 'native';
+      mockBatchSend.mockRejectedValueOnce(error);
+      const blocked = jest.fn();
+      const uncertain = jest.fn();
+      const operation = waitForEarnTransactionConfirm({
+        navigationToTxConfirm: async (params) => {
+          render(
+            <TxConfirmActions
+              accountId="hd-1--0"
+              networkId="evm--1"
+              securityCheckConfirmation="none"
+              securityCheckAcknowledgementKey="tx-1"
+              onBeforeSend={params.onBeforeSend}
+              onSafePreSendFail={params.onSafePreSendFail}
+              onFail={params.onFail}
+              onCancel={params.onCancel}
+              onSuccess={params.onSuccess}
+            />,
+          );
+        },
+        expiredMessage: 'expired',
+        onSendBlocked: blocked,
+        onUncertainFailure: uncertain,
+      });
+      const outcome = operation.catch((failure: unknown) => failure);
+      await act(async () => {
+        await expect(getFooterActions().onConfirm?.()).rejects.toBe(error);
+      });
+      await expect(outcome).resolves.toBe(error);
+      expect(blocked).toHaveBeenCalledTimes(1);
+      expect(uncertain).not.toHaveBeenCalled();
+      // Unlike a cancel, what the device said is still shown
+      expect(error.autoToast).not.toBe(false);
+    },
+  );
+
+  it('keeps a device failure on onFail for a send that does not take it back itself', async () => {
+    mockPayer = 'native';
+    const error = new ConnectTimeoutError();
+    mockBatchSend.mockRejectedValueOnce(error);
+    const onFail = jest.fn();
+    render(
+      <TxConfirmActions
+        accountId="hd-1--0"
+        networkId="evm--1"
+        securityCheckConfirmation="none"
+        securityCheckAcknowledgementKey="tx-1"
+        onFail={onFail}
+      />,
+    );
+    await act(async () => {
+      await expect(getFooterActions().onConfirm?.()).rejects.toBe(error);
+    });
+    expect(onFail).toHaveBeenCalledTimes(1);
+    expect(onFail).toHaveBeenCalledWith(error);
+    expect(error.autoToast).not.toBe(false);
+  });
 
   it('retries an Earn confirmation after a safe precheck failure and submits once', async () => {
     mockGetWallet.mockResolvedValue(undefined);

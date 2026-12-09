@@ -11,6 +11,7 @@ import { EarnPositionHealthFactorRow } from '../../EarnPositions/EarnPositionHea
 import { useHoldingRedeem } from '../../EarnPositions/mobile/EarnPositionCard';
 import { HoldingInvestmentGrid } from '../mobile/PortfolioTab';
 
+import type { IEarnPositionTotalEarned } from '../../../hooks/usePortfolioEarnings';
 import type { IEarnHoldingRedeem } from '../../EarnPositions/mobile/EarnHoldingSections';
 import type { IEarnPositionCardHandlers } from '../../EarnPositions/mobile/EarnPositionCard';
 import type { IEarnPositionView } from '../../EarnPositions/mobile/earnPositionModel';
@@ -28,12 +29,16 @@ export function DesktopInvestmentSection({
   onRedeem,
   redeem: ownRedeem,
   onActionSuccess,
+  totalEarned,
 }: {
   holding: IEarnPositionView;
   onRedeem?: IEarnPositionCardHandlers['onRedeem'];
   redeem?: IEarnHoldingRedeem;
   // A claim broadcast from the rows: the page reads its numbers again
   onActionSuccess?: () => void;
+  // The holding's Total earned once the server counts it; none keeps the 24h
+  // estimate
+  totalEarned?: IEarnPositionTotalEarned;
 }) {
   const intl = useIntl();
   const cardRedeem = useHoldingRedeem(holding, onRedeem);
@@ -54,7 +59,12 @@ export function DesktopInvestmentSection({
         })}
       </SizableText>
       {/* The Intro grid's spacing, so the two sections' columns line up */}
-      <HoldingInvestmentGrid holding={holding} m="$-5" p="$2" />
+      <HoldingInvestmentGrid
+        holding={holding}
+        totalEarned={totalEarned}
+        m="$-5"
+        p="$2"
+      />
       {holding.meta?.kind === 'healthFactor' ? (
         <EarnPositionHealthFactorRow meta={holding.meta} />
       ) : null}
