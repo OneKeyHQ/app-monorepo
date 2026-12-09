@@ -973,34 +973,17 @@ export function buildSwapDefaultSelectedTokensFromHomeAccount({
   if (preferredSwapType === ESwapTabSwitchType.STOCK) {
     return undefined;
   }
-  const selectedTokens = buildSwapDefaultSelectedTokensForNetwork({
-    networkId: homeNetworkId,
+  return buildSwapDefaultSelectedTokensForAccountKey({
+    accountKey:
+      buildSwapSelectedTokensColdStartAccountKeyFromSelectedAccount(
+        homeSelectedAccount,
+      ),
+    homeNetworkId,
     swapType: preferredSwapType,
     swapNetworks,
     defaultConfigStatus,
-  });
-  if (!selectedTokens) {
-    return undefined;
-  }
-  const { fromToken, toToken, swapType } = selectedTokens;
-
-  const context = buildSwapAutomaticDefaultTokenContext({
-    homeSelectedAccount,
-    fromToken,
-    toToken,
-    swapType,
     now,
   });
-  if (!context) {
-    return undefined;
-  }
-
-  return {
-    fromToken,
-    toToken,
-    context,
-    swapType,
-  };
 }
 
 export function getSelectedTokensColdStartChannelSupport({

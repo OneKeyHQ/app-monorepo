@@ -23,6 +23,7 @@ import {
   getSwapSharedPair,
   linkSwapStoreToSharedPair,
   resetSwapSharedPair,
+  startSwapStoreFromOwnPair,
 } from './swapSharedPairUtils';
 
 jest.mock('../../../background/instance/backgroundApiProxy', () => ({}));
@@ -310,6 +311,48 @@ describe('one Swap & Bridge pair for the Trade tab and the Home column', () => {
       ownerKey,
     });
     expect(readPair(panel)).toEqual(['ETH', 'USDT']);
+  });
+
+  it('lets a form that starts over from its own pair replace the shared one', async () => {
+    const trade = createSwapStore({
+      fromToken: arb,
+      toToken: usdt,
+      context: chosenContext,
+    });
+    linkTrade(trade);
+    // The Home column comes back on a new store after Home moved to another
+    // network, and the default pair of that network is still loading.
+    const panel = createSwapStore();
+    const storeName = EJotaiContextStoreNames.swapHomeTradePanel;
+    startSwapStoreFromOwnPair({ store: panel, storeName });
+    adoptSwapSharedPairBeforeLink({ store: panel, storeName, ownerKey });
+    expect(readPair(panel)).toEqual([undefined, undefined]);
+    linkPanel(panel);
+    expect(readPair(panel)).toEqual([undefined, undefined]);
+    expect(readPair(trade)).toEqual(['ARB', 'USDT']);
+
+    panel.set(swapSelectedTokensColdStartContextAtom(), defaultContext);
+    panel.set(swapSelectFromTokenAtom(), eth);
+    panel.set(swapSelectToTokenAtom(), usdc);
+    await settle();
+    expect(readPair(trade)).toEqual(['ETH', 'USDC']);
+  });
+
+  it('takes the shared pair again the next time a form starts without a pair of its own', () => {
+    const trade = createSwapStore({
+      fromToken: arb,
+      toToken: usdt,
+      context: chosenContext,
+    });
+    linkTrade(trade);
+    const panel = createSwapStore();
+    const storeName = EJotaiContextStoreNames.swapHomeTradePanel;
+    startSwapStoreFromOwnPair({ store: panel, storeName });
+    const unlinkPanel = linkSwapStoreToSharedPair({ store: panel, storeName });
+    expect(readPair(panel)).toEqual([undefined, undefined]);
+    unlinkPanel();
+    linkPanel(panel);
+    expect(readPair(panel)).toEqual(['ARB', 'USDT']);
   });
 
   it('records the form account for a shared pair that came without one', () => {

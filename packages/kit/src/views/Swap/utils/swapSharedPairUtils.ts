@@ -193,6 +193,25 @@ function canSwapStoreAdoptSharedPair(
 
 const linkedStores = new WeakSet<IJotaiContextStore>();
 
+// Stores whose form has just started over from a pair of its own (the Home
+// column on another Home network loads that network's default pair). Such a
+// form hands its pair on instead of taking the shared one, also when the pair
+// is still loading at the moment its store is linked.
+const storesStartingFromOwnPair = new WeakSet<IJotaiContextStore>();
+
+export function startSwapStoreFromOwnPair({
+  store,
+  storeName,
+}: {
+  store: IJotaiContextStore;
+  storeName: EJotaiContextStoreNames;
+}) {
+  // A linked store already hands on every pair it gets.
+  if (isSwapSharedPairStore(storeName) && !linkedStores.has(store)) {
+    storesStartingFromOwnPair.add(store);
+  }
+}
+
 // For a form that renders before its store is linked: it starts from the
 // shared pair instead of loading a pair of its own first and swapping it a
 // moment later. Once the store is linked, the pair reaches it as it changes.
@@ -209,6 +228,7 @@ export function adoptSwapSharedPairBeforeLink({
     !sharedPair ||
     !isSwapSharedPairStore(storeName) ||
     linkedStores.has(store) ||
+    storesStartingFromOwnPair.has(store) ||
     !canSwapStoreAdoptSharedPair(storeName, sharedPair)
   ) {
     return;
@@ -295,7 +315,9 @@ export function linkSwapStoreToSharedPair({
     isSwapPairShareable(own) &&
     Boolean(own.context) &&
     !own.context?.defaultTokenSeed;
+  const startsFromOwnPair = storesStartingFromOwnPair.delete(store);
   if (
+    !startsFromOwnPair &&
     sharedPair &&
     canSwapStoreAdoptSharedPair(storeName, sharedPair) &&
     (storeName === EJotaiContextStoreNames.swapHomeTradePanel ||

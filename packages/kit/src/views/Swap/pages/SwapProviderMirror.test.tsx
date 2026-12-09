@@ -34,6 +34,10 @@ import { prepareMarketSwapEntry } from '../../../states/jotai/contexts/swap/prep
 import { jotaiContextStore } from '../../../states/jotai/utils/jotaiContextStore';
 import { buildMarketEmbeddedSwapInitParams } from '../../Market/MarketDetailV2/layouts/marketEmbeddedSwapUtils';
 import { getLatestHomeSelectedAccount } from '../utils/swapHomeSelectedAccountUtils';
+import {
+  linkSwapStoreToSharedPair,
+  resetSwapSharedPair,
+} from '../utils/swapSharedPairUtils';
 import { resetSwapHistoryRecipient } from '../utils/waitForSwapHistoryRecipientReset';
 
 import { SwapProviderMirror } from './SwapProviderMirror';
@@ -870,6 +874,85 @@ describe('a draft that was made on one Home network', () => {
     expect(store.get(swapFromTokenAmountAtom()).value).toBe('');
     expect(store.get(swapInitialSelectedTokensSyncedAtom())).toBe(false);
     view.unmount();
+  });
+
+  // The column can be hidden while Home moves on (a narrow window, a wallet
+  // without the column) and come back on another network, while the Trade tab
+  // still shares the pair that was chosen before.
+  describe('while the Trade tab shares the pair chosen before', () => {
+    let unlinks: (() => void)[] = [];
+    let trade: ReturnType<typeof jotaiContextStore.prepareStoreForImmediateUse>;
+    beforeEach(() => {
+      resetSwapSharedPair();
+      trade = jotaiContextStore.prepareStoreForImmediateUse({
+        storeName: EJotaiContextStoreNames.swap,
+      });
+      trade.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
+      trade.set(swapSelectFromTokenAtom(), arb);
+      trade.set(swapSelectToTokenAtom(), undefined);
+      trade.set(swapSelectedTokensColdStartContextAtom(), chosenContext);
+      unlinks = [
+        linkSwapStoreToSharedPair({
+          store: trade,
+          storeName: EJotaiContextStoreNames.swap,
+        }),
+      ];
+    });
+    afterEach(() => {
+      unlinks.forEach((unlink) => unlink());
+      resetSwapSharedPair();
+    });
+
+    it('loads the default pair of another network and hands it to the Trade tab', async () => {
+      const store = leaveChosenPairOn(arbitrum);
+      const view = mountOn(ownerA, bsc);
+      expect(store.get(swapSelectFromTokenAtom())).toEqual(
+        swapDefaultSetTokens[bsc].fromToken,
+      );
+      unlinks.push(linkSwapStoreToSharedPair({ store, storeName }));
+      expect(store.get(swapSelectFromTokenAtom())).toEqual(
+        swapDefaultSetTokens[bsc].fromToken,
+      );
+      expect(trade.get(swapSelectFromTokenAtom())).toEqual(
+        swapDefaultSetTokens[bsc].fromToken,
+      );
+      view.unmount();
+    });
+
+    it('waits for the default pair of another network instead of taking the shared pair', async () => {
+      const store = leaveChosenPairOn(arbitrum, 'pending');
+      const view = mountOn(ownerA, bsc);
+      expect(store.get(swapSelectFromTokenAtom())).toBeUndefined();
+      unlinks.push(linkSwapStoreToSharedPair({ store, storeName }));
+      expect(store.get(swapSelectFromTokenAtom())).toBeUndefined();
+      expect(trade.get(swapSelectFromTokenAtom())).toEqual(arb);
+      // The default pair arrives and is handed on.
+      act(() => {
+        store.set(
+          swapSelectFromTokenAtom(),
+          swapDefaultSetTokens[bsc].fromToken,
+        );
+        store.set(swapSelectToTokenAtom(), swapDefaultSetTokens[bsc].toToken);
+      });
+      await act(async () => {});
+      expect(trade.get(swapSelectFromTokenAtom())).toEqual(
+        swapDefaultSetTokens[bsc].fromToken,
+      );
+      view.unmount();
+    });
+
+    it('still starts from the shared pair on the same network', () => {
+      const store = leaveChosenPairOn(arbitrum);
+      // The column was linked while it showed, then hidden.
+      linkSwapStoreToSharedPair({ store, storeName })();
+      act(() => {
+        store.set(swapSelectFromTokenAtom(), undefined);
+        store.set(swapSelectedTokensColdStartContextAtom(), undefined);
+      });
+      const view = mountOn(ownerA, arbitrum);
+      expect(store.get(swapSelectFromTokenAtom())).toEqual(arb);
+      view.unmount();
+    });
   });
 
   it('does not read an unknown network as another network', () => {

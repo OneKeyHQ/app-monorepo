@@ -45,7 +45,10 @@ import {
   shouldPreserveSwapUserInputOnAccountSwitch,
 } from '../utils/swapColdStartTokenCacheUtils';
 import { shouldClearSwapSelectedTokensBeforeHomeAccountSync } from '../utils/swapDefaultTokenSeedUtils';
-import { adoptSwapSharedPairBeforeLink } from '../utils/swapSharedPairUtils';
+import {
+  adoptSwapSharedPairBeforeLink,
+  startSwapStoreFromOwnPair,
+} from '../utils/swapSharedPairUtils';
 import { getVisibleSwapTabSwitchType } from '../utils/swapTypeUtils';
 
 import {
@@ -186,6 +189,7 @@ export const SwapProviderMirror = memo(
     const hasCheckedDraftOwnerRef = useRef(false);
     if (!hasCheckedDraftOwnerRef.current) {
       hasCheckedDraftOwnerRef.current = true;
+      let startsFromNetworkDefault = false;
       if (draftOwnerKey !== undefined) {
         const previousOwner = draftOwnerByStore.get(storeName);
         const previousNetworkId = draftNetworkByStore.get(storeName);
@@ -198,6 +202,7 @@ export const SwapProviderMirror = memo(
             ownerKey: draftOwnerKey,
             networkId: draftNetworkId,
           });
+          startsFromNetworkDefault = true;
         } else if (
           previousOwner !== undefined &&
           previousOwner !== draftOwnerKey
@@ -209,14 +214,21 @@ export const SwapProviderMirror = memo(
           draftNetworkByStore.set(storeName, draftNetworkId);
         }
       }
-      // The Trade tab and the Home trade column show one pair. A form whose
-      // store is new starts from it; entry seeding below still has the last
-      // word.
-      adoptSwapSharedPairBeforeLink({
-        store,
-        storeName,
-        ownerKey: draftOwnerKey,
-      });
+      if (startsFromNetworkDefault) {
+        // Another Home network outranks the shared pair, also for a column
+        // that was hidden while Home moved on and comes back on a new store:
+        // the network's default pair becomes the shared pair once it is in.
+        startSwapStoreFromOwnPair({ store, storeName });
+      } else {
+        // The Trade tab and the Home trade column show one pair. A form whose
+        // store is new starts from it; entry seeding below still has the last
+        // word.
+        adoptSwapSharedPairBeforeLink({
+          store,
+          storeName,
+          ownerKey: draftOwnerKey,
+        });
+      }
     }
     const hasInitializedSelectedTokensRef = useRef(false);
     if (!hasInitializedSelectedTokensRef.current) {
