@@ -52,6 +52,9 @@ import {
   useSwapProInputAmountAtom,
   useSwapProTradeTypeAtom,
   useSwapQuoteActionLockAtom,
+  useSwapQuoteCurrentEventProviderKeysAtom,
+  useSwapQuoteCurrentEventReceivedCountAtom,
+  useSwapQuoteEventCompletedAtom,
   useSwapQuoteEventTotalCountAtom,
   useSwapQuoteFetchingAtom,
   useSwapQuoteListAtom,
@@ -69,6 +72,11 @@ import {
 import {
   buildSwapManualProviderSelectionIntent,
   isSameSwapQuoteAmountValue,
+  isSwapQuoteActionable,
+  isSwapQuoteInputAmountMatched,
+  isSwapQuoteRequestForCurrentInput,
+  selectSwapCurrentEventQuotes,
+  selectSwapCurrentQuote,
 } from '../../../states/jotai/contexts/swap/quoteProgress';
 import {
   getScaledSwapLimitPrice,
@@ -84,6 +92,7 @@ import {
   getStockTradeAnalyticsPayload,
   getSwapAnalyticsCategory,
 } from '../utils/swapStockAnalytics';
+import { isStockQuoteInputAmountMatched } from '../utils/swapStockTradeControl';
 import { truncateDecimalPlaces } from '../utils/utils';
 
 import { useSwapAddressInfo } from './useSwapAccount';
@@ -182,8 +191,16 @@ export function useSwapQuote({
         )
       : undefined;
   const [swapQuoteResultList, setSwapQuoteResultList] = useSwapQuoteListAtom();
-  const [, setSwapManualSelectQuoteProviders] =
+  const [swapManualSelectQuoteProviders, setSwapManualSelectQuoteProviders] =
     useSwapManualSelectQuoteProvidersAtom();
+  const [
+    swapQuoteCurrentEventProviderKeys,
+    setSwapQuoteCurrentEventProviderKeys,
+  ] = useSwapQuoteCurrentEventProviderKeysAtom();
+  const [, setSwapQuoteCurrentEventReceivedCount] =
+    useSwapQuoteCurrentEventReceivedCountAtom();
+  const [swapQuoteEventCompleted, setSwapQuoteEventCompleted] =
+    useSwapQuoteEventCompletedAtom();
   const [swapQuoteEventTotalCount, setSwapQuoteEventTotalCount] =
     useSwapQuoteEventTotalCountAtom();
   const [swapQuoteFetching, setSwapQuoteFetching] = useSwapQuoteFetchingAtom();
@@ -255,6 +272,17 @@ export function useSwapQuote({
   if (swapQuoteEventTotalCountRef.current !== swapQuoteEventTotalCount) {
     swapQuoteEventTotalCountRef.current = swapQuoteEventTotalCount;
   }
+  const swapManualSelectQuoteProvidersRef = useRef(
+    swapManualSelectQuoteProviders,
+  );
+  swapManualSelectQuoteProvidersRef.current = swapManualSelectQuoteProviders;
+  const swapQuoteCurrentEventProviderKeysRef = useRef(
+    swapQuoteCurrentEventProviderKeys,
+  );
+  swapQuoteCurrentEventProviderKeysRef.current =
+    swapQuoteCurrentEventProviderKeys;
+  const swapQuoteEventCompletedRef = useRef(swapQuoteEventCompleted);
+  swapQuoteEventCompletedRef.current = swapQuoteEventCompleted;
   if (swapQuoteActionLockRef.current !== swapQuoteActionLock) {
     swapQuoteActionLockRef.current = swapQuoteActionLock;
   }
@@ -1181,6 +1209,148 @@ export function useSwapQuote({
       }));
       setSwapQuoteFetching(false);
 
+      if (shouldPreserveUserInputAmount) {
+        const currentSwapType = proMarketInputRef.current.enabled
+          ? ESwapTabSwitchType.SWAP
+          : swapTabSwitchTypeRef.current;
+        const quoteKind =
+          !proMarketInputRef.current.enabled &&
+          swapTabSwitchTypeRef.current === ESwapTabSwitchType.LIMIT &&
+          toTokenAmountRef.current.isInput &&
+          toTokenAmountRef.current.value
+            ? ESwapQuoteKind.BUY
+            : ESwapQuoteKind.SELL;
+        const currentFromAmount = proMarketInputRef.current.enabled
+          ? proMarketInputRef.current.amount
+          : fromTokenAmountRef.current.value;
+        const currentToAmount = toTokenAmountRef.current.value;
+        const currentFromToken = fromTokenRef.current;
+        const currentToToken = toTokenRef.current;
+        const quoteRequest = swapQuoteActionLockRef.current;
+        const requestMatchesCurrentInput = isSwapQuoteRequestForCurrentInput({
+          currentAccountId: activeAccountRef.current?.accountInfo?.account?.id,
+          currentAddress: activeAccountRef.current?.address,
+          currentReceivingAddress: proMarketInputRef.current.enabled
+            ? activeAccountRef.current?.address
+            : swapToAddressInfoRef.current.address,
+          currentSwapType,
+          fromAmount: currentFromAmount,
+          fromToken: currentFromToken,
+          quoteKind,
+          quoteRequest,
+          toAmount: currentToAmount,
+          toToken: currentToToken,
+        });
+        if (requestMatchesCurrentInput) {
+          const rawFromAmount =
+            quoteRequest.rawFromTokenAmount ??
+            (currentFromToken
+              ? (getSwapRawInputAmount(
+                  currentFromAmount,
+                  currentFromToken,
+                  'down',
+                ) ?? '')
+              : '');
+          const rawToAmount =
+            quoteRequest.rawToTokenAmount ??
+            (currentToToken
+              ? (getSwapRawInputAmount(currentToAmount, currentToToken, 'up') ??
+                '')
+              : '');
+          const matchingQuotes = swapQuoteResultListRef.current.filter(
+            (quote) => {
+              if (
+                !equalTokenNoCaseSensitive({
+                  token1: quote.fromTokenInfo,
+                  token2: currentFromToken,
+                }) ||
+                !equalTokenNoCaseSensitive({
+                  token1: quote.toTokenInfo,
+                  token2: currentToToken,
+                })
+              ) {
+                return false;
+              }
+              if (
+                currentSwapType === ESwapTabSwitchType.STOCK &&
+                quote.protocol !== EProtocolOfExchange.STOCK
+              ) {
+                return false;
+              }
+              if (
+                currentSwapType === ESwapTabSwitchType.LIMIT &&
+                quote.protocol !== EProtocolOfExchange.LIMIT
+              ) {
+                return false;
+              }
+              if (
+                currentSwapType !== ESwapTabSwitchType.STOCK &&
+                currentSwapType !== ESwapTabSwitchType.LIMIT &&
+                (quote.protocol === EProtocolOfExchange.STOCK ||
+                  quote.protocol === EProtocolOfExchange.LIMIT)
+              ) {
+                return false;
+              }
+              const amountMatched =
+                currentSwapType === ESwapTabSwitchType.STOCK
+                  ? isStockQuoteInputAmountMatched({
+                      quote,
+                      fromAmount: rawFromAmount,
+                      toAmount: rawToAmount,
+                    })
+                  : isSwapQuoteInputAmountMatched({
+                      quote,
+                      fromAmount: rawFromAmount,
+                      toAmount: rawToAmount,
+                    });
+              if (!amountMatched) {
+                return false;
+              }
+              if (
+                quote.protocol !== EProtocolOfExchange.LIMIT &&
+                quote.kind === ESwapQuoteKind.SELL &&
+                quote.allowanceResult &&
+                quote.allowanceResult.amount !== rawFromAmount
+              ) {
+                return false;
+              }
+              return true;
+            },
+          );
+          if (matchingQuotes.some(isSwapQuoteActionable)) {
+            const currentEventQuotes = selectSwapCurrentEventQuotes({
+              quotes: matchingQuotes,
+              quoteEventTotalCount: swapQuoteEventTotalCountRef.current,
+              currentEventProviderKeys:
+                swapQuoteCurrentEventProviderKeysRef.current,
+            });
+            const currentEventSelectedQuote = selectSwapCurrentQuote({
+              currentEventSortedQuotes: currentEventQuotes,
+              selectionIntent:
+                swapManualSelectQuoteProvidersRef.current ?? undefined,
+              quoteEventTotalCount: swapQuoteEventTotalCountRef.current,
+              currentEventProviderKeys:
+                swapQuoteCurrentEventProviderKeysRef.current,
+              quoteEventCompleted: true,
+            });
+            // Keep an already-actionable quote settled while unfocused so an
+            // overlay Swap modal does not wipe the background trade panel into
+            // a permanent loading state; pendingQuoteResumeRef refreshes it on
+            // focus return.
+            if (!isSwapQuoteActionable(currentEventSelectedQuote)) {
+              setSwapQuoteCurrentEventProviderKeys([]);
+              setSwapQuoteCurrentEventReceivedCount(0);
+              setSwapQuoteEventTotalCount({ count: 0 });
+              setSwapQuoteResultList(matchingQuotes);
+            }
+            if (!swapQuoteEventCompletedRef.current) {
+              setSwapQuoteEventCompleted(true);
+            }
+            return;
+          }
+        }
+      }
+
       if (
         swapQuoteFetchingRef.current ||
         (swapQuoteEventTotalCountRef.current.count > 0 &&
@@ -1201,6 +1371,9 @@ export function useSwapQuote({
       closeQuoteEvent,
       setFromTokenAmount,
       setSwapQuoteActionLock,
+      setSwapQuoteCurrentEventProviderKeys,
+      setSwapQuoteCurrentEventReceivedCount,
+      setSwapQuoteEventCompleted,
       setSwapQuoteEventTotalCount,
       setSwapQuoteFetching,
       setSwapQuoteResultList,

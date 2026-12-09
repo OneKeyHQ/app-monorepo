@@ -427,6 +427,32 @@ describe('useSwapSelectedTokenInfo requested refresh', () => {
     expect(mockLoadSelectedToken).toHaveBeenCalledTimes(1);
     expect(mockLoadSelectedToken.mock.calls[0][2]).toBe(true);
   });
+
+  it('cancels a pending debounced detail load on focus loss and consumes a preserved refresh on focus return', () => {
+    mockRefreshRequested = { from: true, to: false };
+    const { rerender } = renderHook(() =>
+      useSwapSelectedTokenInfo({ type: ESwapDirectionType.FROM, token }),
+    );
+
+    // SwapModal opens over HomeTradePanel before the 300ms debounce fires.
+    mockFocused = false;
+    rerender();
+    act(() => {
+      jest.advanceTimersByTime(300);
+    });
+    expect(mockLoadSelectedToken).not.toHaveBeenCalled();
+    expect(mockRefreshRequested.from).toBe(true);
+
+    // Closing SwapModal restores focus and consumes the preserved refresh.
+    mockFocused = true;
+    rerender();
+    act(() => {
+      jest.advanceTimersByTime(300);
+    });
+    expect(mockLoadSelectedToken).toHaveBeenCalledTimes(1);
+    expect(mockLoadSelectedToken.mock.calls[0][2]).toBe(true);
+    expect(mockRefreshRequested.from).toBe(false);
+  });
 });
 
 function deferred() {

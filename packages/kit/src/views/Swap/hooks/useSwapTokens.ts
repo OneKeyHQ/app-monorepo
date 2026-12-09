@@ -1033,6 +1033,9 @@ export function useSwapSelectedTokenInfo({
   const loadSwapSelectTokenDetailDeb = useMemo(
     () =>
       debounce((fetchBalance: boolean) => {
+        if (!fetchBalance && !isFocusRef.current) {
+          return;
+        }
         const addressInfo = swapAddressInfoRef.current;
         let shouldFetchBalance = fetchBalance;
         // Only the forced balance refresh waits: browsing selector networks
@@ -1181,9 +1184,11 @@ export function useSwapSelectedTokenInfo({
   }, [isFocused, isModalPage, onSwapTxHistoryStatusUpdate]);
 
   useEffect(() => {
-    if (isFocused) {
-      loadSwapSelectTokenDetailDeb(false);
+    if (!isFocused) {
+      loadSwapSelectTokenDetailDeb.cancel();
+      return;
     }
+    loadSwapSelectTokenDetailDeb(false);
   }, [
     isFocused,
     type,
