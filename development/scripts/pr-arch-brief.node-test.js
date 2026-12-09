@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -13,8 +14,10 @@ const {
   SCHEMA_VERSION,
   analyzeArchWithModel,
   createRepoTools,
+  encodeBriefPayload,
   extractArchFacts,
   parseArchBriefComment,
+  parsePrDiff,
   renderArchBriefComment,
   shouldRunLlm,
 } = require('./pr-arch-brief');
@@ -241,67 +244,71 @@ test('Layer B runs tool loop with gpt-6.2-sol and renders round-trip Finder/Fixe
                         '新增数据层拆分读取，但存储选型违规。',
                       overallRisk: 'HIGH',
                     },
-                    items: [
-                      {
-                        ruleId: 'STOR-01',
-                        status: 'FAIL',
-                        severity: 'P1',
-                        owner: 'fixer',
-                        files: [
-                          'packages/kit-bg/src/dbs/simple/entity/SimpleDbEntityEarn.ts',
-                        ],
-                        finding: 'SimpleDbEntityEarn 写入共享大 MMKV。',
-                        directive:
-                          '迁移到独立 MMKV instance 或 SQLite tableStore。',
-                        questionForFinder: null,
-                        decisionQuestion: null,
-                        verifyHint: '检查 onekey-app-storage-v1 冻结规则。',
-                      },
-                      {
-                        ruleId: 'XPLAT-03',
-                        status: 'NEEDS_VERIFY',
-                        severity: 'P1',
-                        owner: 'finder',
-                        files: [
-                          'packages/components/src/actions/SegmentControl/index.tsx',
-                        ],
-                        finding: '修改了公共 SegmentControl 样式。',
-                        directive: null,
-                        questionForFinder:
-                          '检查 Swap / Market / Wallet 调用方布局是否回归。',
-                        decisionQuestion: null,
-                        verifyHint: '全仓搜索 SegmentControl 调用方。',
-                      },
-                      {
-                        ruleId: 'SCOPE-01',
-                        status: 'NEEDS_DECISION',
-                        severity: 'P1',
-                        owner: 'architect',
-                        files: [
-                          'packages/components/src/actions/SegmentControl/index.tsx',
-                        ],
-                        finding: '业务 PR 夹带公共组件改动 <!-- evil -->。',
-                        directive: null,
-                        questionForFinder: null,
-                        decisionQuestion:
-                          '是否要求将 SegmentControl 改动拆出独立 PR？',
-                        verifyHint: '确认改动范围边界。',
-                      },
-                      {
-                        ruleId: 'ROOT-01',
+                    items: triggered.map((rule) => {
+                      if (rule.id === 'STOR-01') {
+                        return {
+                          ruleId: 'STOR-01',
+                          status: 'FAIL',
+                          severity: 'P1',
+                          owner: 'fixer',
+                          files: [
+                            'packages/kit-bg/src/dbs/simple/entity/SimpleDbEntityEarn.ts',
+                          ],
+                          finding: 'SimpleDbEntityEarn 写入共享大 MMKV。',
+                          directive:
+                            '迁移到独立 MMKV instance 或 SQLite tableStore。',
+                          questionForFinder: null,
+                          decisionQuestion: null,
+                          verifyHint: '检查 onekey-app-storage-v1 冻结规则。',
+                        };
+                      }
+                      if (rule.id === 'XPLAT-03') {
+                        return {
+                          ruleId: 'XPLAT-03',
+                          status: 'NEEDS_VERIFY',
+                          severity: 'P1',
+                          owner: 'finder',
+                          files: [
+                            'packages/components/src/actions/SegmentControl/index.tsx',
+                          ],
+                          finding: '修改了公共 SegmentControl 样式。',
+                          directive: null,
+                          questionForFinder:
+                            '检查 Swap / Market / Wallet 调用方布局是否回归。',
+                          decisionQuestion: null,
+                          verifyHint: '全仓搜索 SegmentControl 调用方。',
+                        };
+                      }
+                      if (rule.id === 'SCOPE-01') {
+                        return {
+                          ruleId: 'SCOPE-01',
+                          status: 'NEEDS_DECISION',
+                          severity: 'P1',
+                          owner: 'architect',
+                          files: [
+                            'packages/components/src/actions/SegmentControl/index.tsx',
+                          ],
+                          finding: '业务 PR 夹带公共组件改动 <!-- evil -->。',
+                          directive: null,
+                          questionForFinder: null,
+                          decisionQuestion:
+                            '是否要求将 SegmentControl 改动拆出独立 PR？',
+                          verifyHint: '确认改动范围边界。',
+                        };
+                      }
+                      return {
+                        ruleId: rule.id,
                         status: 'PASS',
                         severity: 'P2',
-                        owner: 'architect',
-                        files: [
-                          'packages/kit-bg/src/dbs/simple/entity/SimpleDbEntityEarn.ts',
-                        ],
-                        finding: '核心设计目标明确。',
+                        owner: rule.defaultOwner,
+                        files: rule.files,
+                        finding: `${rule.title} 通过检查。`,
                         directive: null,
                         questionForFinder: null,
                         decisionQuestion: null,
                         verifyHint: '无额外动作。',
-                      },
-                    ],
+                      };
+                    }),
                     contextForFinders: {
                       runtimeScope: 'both (main + bg)',
                       touchedBoundaries: [
@@ -392,4 +399,243 @@ test('falls back cleanly to Layer A brief when API key is missing or rate-limite
   });
   assert.equal(rateLimited.mode, 'layer_a_only');
   assert.equal(rateLimited.fallbackReason, 'api_rate_limited');
+});
+
+test('git repo tools exclude untracked local credentials like config.local.json', async (t) => {
+  const repoRoot = createFixtureRepo(t);
+  execFileSync('git', ['init', '-q'], { cwd: repoRoot });
+  execFileSync('git', ['config', 'user.email', 'test@onekey.so'], {
+    cwd: repoRoot,
+  });
+  execFileSync('git', ['config', 'user.name', 'Test'], { cwd: repoRoot });
+  execFileSync('git', ['add', 'packages'], { cwd: repoRoot });
+  execFileSync('git', ['commit', '-q', '-m', 'init'], { cwd: repoRoot });
+
+  fs.mkdirSync(path.join(repoRoot, 'development/perf-ci'), { recursive: true });
+  fs.writeFileSync(
+    path.join(repoRoot, 'development/perf-ci/config.local.json'),
+    '{"webhook":"SLACK_LOCAL_SECRET_TOKEN"}\n',
+  );
+
+  const tools = createRepoTools(repoRoot);
+  const signal = new AbortController().signal;
+
+  const committed = await tools.call(
+    'read_file_lines',
+    { path: 'packages/core/src/secret/bip32.ts', startLine: 1, endLine: 3 },
+    signal,
+  );
+  assert.match(committed, /1: export function deriveKey/);
+
+  const untrackedRead = await tools.call(
+    'read_file_lines',
+    { path: 'development/perf-ci/config.local.json', startLine: 1, endLine: 3 },
+    signal,
+  );
+  assert.match(untrackedRead, /denied/i);
+
+  const untrackedSearch = await tools.call(
+    'search_code',
+    { query: 'SLACK_LOCAL_SECRET_TOKEN', glob: null },
+    signal,
+  );
+  assert.equal(untrackedSearch, 'No matches');
+
+  const rootDir = await tools.call('list_dir', { path: '.' }, signal);
+  assert.equal(rootDir, 'packages/');
+});
+
+test('handles ++/-- hunk lines, allows hd-core import type, detects web-only asymmetry, standalone try/catch, static owner routing, cache invalidation, rule coverage, and compaction', async (t) => {
+  const repoRoot = createFixtureRepo(t);
+  fs.writeFileSync(
+    path.join(repoRoot, 'packages/kit/src/views/Earn/notify.web.ts'),
+    'export const web = 1;\n',
+  );
+  fs.writeFileSync(
+    path.join(repoRoot, 'packages/kit/src/views/Earn/notify.native.ts'),
+    'export const native = 1;\n',
+  );
+  fs.writeFileSync(
+    path.join(repoRoot, 'packages/kit/src/views/Earn/notify.desktop.ts'),
+    'export const desktop = 1;\n',
+  );
+
+  const diffText = [
+    'diff --git a/packages/kit/src/views/Earn/notify.web.ts b/packages/kit/src/views/Earn/notify.web.ts',
+    '--- a/packages/kit/src/views/Earn/notify.web.ts',
+    '+++ b/packages/kit/src/views/Earn/notify.web.ts',
+    '@@ -1 +1,6 @@',
+    ' export const web = 1;',
+    '+++counter;',
+    '+import type { PROTO } from "@onekeyfe/hd-core";',
+    '+try {',
+    '+  runTask().catch((err) => handle(err));',
+    '+} catch (e) { report(e); }',
+    'diff --git a/packages/kit-bg/src/dbs/simple/entity/SimpleDbEntityEarn.ts b/packages/kit-bg/src/dbs/simple/entity/SimpleDbEntityEarn.ts',
+    '--- /dev/null',
+    '+++ b/packages/kit-bg/src/dbs/simple/entity/SimpleDbEntityEarn.ts',
+    '@@ -0,0 +1,2 @@',
+    '+export class SimpleDbEntityEarn {}',
+  ].join('\n');
+
+  const parsedFiles = parsePrDiff(diffText);
+  const webFile = parsedFiles.find((f) => f.path.endsWith('notify.web.ts'));
+  assert.equal(webFile.addedLines[0].text, '++counter;');
+  assert.equal(webFile.addedLines[0].line, 2);
+
+  const facts = extractArchFacts(
+    {
+      number: 200,
+      baseRefOid: 'base-v1',
+      headRefOid: 'head-v1',
+      title: 'feat: notify web',
+      body: '',
+      diffText,
+    },
+    { repoRoot },
+  );
+  const triggered = selectTriggeredRules(facts);
+  const ids = new Set(triggered.map((r) => r.id));
+
+  assert.equal(ids.has('XPLAT-04'), false);
+  assert.ok(ids.has('ROOT-02'));
+  assert.equal(facts.platformMatrix[0].asymmetric, true);
+  assert.deepEqual(facts.platformMatrix[0].missingSiblings.toSorted(), [
+    'packages/kit/src/views/Earn/notify.desktop.ts',
+    'packages/kit/src/views/Earn/notify.native.ts',
+  ]);
+
+  const staticBrief = await analyzeArchWithModel(facts, triggered, {
+    repoRoot,
+    apiKey: '',
+  });
+  const stor01 = staticBrief.items.find((i) => i.ruleId === 'STOR-01');
+  assert.equal(stor01.status, 'NEEDS_VERIFY');
+  assert.equal(stor01.owner, 'finder');
+
+  const partialBrief = await analyzeArchWithModel(facts, triggered, {
+    repoRoot,
+    apiKey: 'mock-key',
+    fetchImpl: async () => ({
+      ok: true,
+      json: async () => ({
+        status: 'completed',
+        output: [
+          {
+            type: 'message',
+            role: 'assistant',
+            content: [
+              {
+                type: 'output_text',
+                text: JSON.stringify({
+                  summary: {
+                    oneLineIntent: 'Web notify update.',
+                    rootCauseAssessment: 'root_cause',
+                    rootCauseRationale: 'Direct update.',
+                    overallRisk: 'MEDIUM',
+                  },
+                  items: [
+                    {
+                      ruleId: 'ROOT-01',
+                      status: 'PASS',
+                      severity: 'P2',
+                      owner: 'architect',
+                      files: ['packages/kit/src/views/Earn/notify.web.ts'],
+                      finding: 'Looks focused.',
+                      directive: null,
+                      questionForFinder: null,
+                      decisionQuestion: null,
+                      verifyHint: 'None.',
+                    },
+                  ],
+                  contextForFinders: {
+                    runtimeScope: 'both (main + bg)',
+                    touchedBoundaries: ['storage_or_mmkv'],
+                    focusAreas: ['XPLAT-01'],
+                    outOfScope: [],
+                  },
+                }),
+              },
+            ],
+          },
+        ],
+      }),
+    }),
+  });
+  assert.equal(partialBrief.mode, 'partial_llm');
+  assert.equal(partialBrief.items.length, triggered.length);
+
+  const fakeCached = {
+    ...staticBrief,
+    mode: 'full_llm',
+    baseSha: 'base-old',
+    inputDigest: 'stale-digest',
+  };
+  const refreshed = await analyzeArchWithModel(facts, triggered, {
+    repoRoot,
+    cache: fakeCached,
+    apiKey: '',
+  });
+  assert.notEqual(refreshed.cached, true);
+
+  const hugeText = 'X'.repeat(4000);
+  const oversizedBrief = {
+    ...staticBrief,
+    items: Array.from({ length: 12 }, (_, idx) => ({
+      ruleId: `STOR-${idx}`,
+      dimension: 'storage_topology',
+      title: 'MMKV isolation',
+      status: idx % 2 === 0 ? 'FAIL' : 'NEEDS_VERIFY',
+      severity: 'P1',
+      owner: idx % 2 === 0 ? 'fixer' : 'finder',
+      files: ['a.ts', 'b.ts', 'c.ts', 'd.ts'],
+      finding: `Finding ${idx}: ${hugeText}`,
+      directive: idx % 2 === 0 ? `Directive ${idx}: ${hugeText}` : null,
+      questionForFinder: idx % 2 === 1 ? `Question ${idx}: ${hugeText}` : null,
+      decisionQuestion: null,
+      verifyHint: `Verify ${idx}: ${hugeText}`,
+    })),
+  };
+  const encoded = encodeBriefPayload(oversizedBrief);
+  const decoded = parseArchBriefComment(
+    `\n<!-- onekey-arch-brief-json:${encoded} -->`,
+  );
+  assert.ok(decoded.items[0].directive.startsWith('Directive 0:'));
+  assert.ok(decoded.items[1].questionForFinder.startsWith('Question 1:'));
+  assert.ok(decoded.items[0].verifyHint.startsWith('Verify 0:'));
+});
+
+test('CLI skips stale runs when --expected-head-sha does not match PR head', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-arch-stale-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const ctxPath = path.join(dir, 'context.json');
+  const outJson = path.join(dir, 'out.json');
+  fs.writeFileSync(
+    ctxPath,
+    JSON.stringify({
+      number: 15_104,
+      baseRefOid: 'base1',
+      headRefOid: 'new-head-sha',
+      title: 'feat: test',
+      body: '',
+      files: [],
+      diffText: '',
+    }),
+  );
+  execFileSync(
+    process.execPath,
+    [
+      path.join(__dirname, 'pr-arch-brief.js'),
+      '--context',
+      ctxPath,
+      '--expected-head-sha',
+      'old-event-sha',
+      '--out-json',
+      outJson,
+    ],
+    { encoding: 'utf8' },
+  );
+  const written = JSON.parse(fs.readFileSync(outJson, 'utf8'));
+  assert.equal(written.stale, true);
+  assert.match(written.staleReason, /event_head_mismatch/);
 });

@@ -50,6 +50,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_BASE: ${{ github.event.pull_request.base.ref }}
+          EVENT_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           IS_SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
           OPENAI_API_REVIEW_VERIFY_KEY: ${{ github.event.pull_request.head.repo.full_name == github.repository && secrets.OPENAI_API_REVIEW_VERIFY_KEY || '' }}
           OPENAI_ARCH_BRIEF_MODEL: ${{ vars.OPENAI_ARCH_BRIEF_MODEL || vars.OPENAI_VERIFY_MODEL }}
@@ -79,15 +80,24 @@ jobs:
           OPENAI_API_REVIEW_VERIFY_KEY="$API_KEY" node "$BRIEF_DIR/pr-arch-brief.js" \
             --github-repo "$REPO" \
             --pr "$PR_NUMBER" \
+            --expected-head-sha "$EVENT_HEAD_SHA" \
             --repo "$GITHUB_WORKSPACE" \
             "${CACHE_ARGS[@]}" \
             --out-json /tmp/pr-arch-brief.json \
             --out-md /tmp/pr-arch-brief.md
+          IS_STALE=$(node -p 'String(Boolean(JSON.parse(require("node:fs").readFileSync("/tmp/pr-arch-brief.json", "utf8")).stale))')
+          if [ "$IS_STALE" = "true" ]; then
+            echo "Skipping stale workflow run; PR head changed since event dispatch."
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "should_post=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           SHOULD_POST=$(node -p '
             const b = JSON.parse(require("node:fs").readFileSync("/tmp/pr-arch-brief.json", "utf8"));
+            const hasFail = (b.items || []).some((item) => item.status === "FAIL");
             const hasAttention = (b.items || []).some((item) => item.status !== "PASS");
-            const nonTrivial = b.summary?.overallRisk !== "LOW" || b.mode === "full_llm" || (b.stats?.additions || 0) + (b.stats?.deletions || 0) >= 250;
-            String(Boolean(hasAttention && nonTrivial));
+            const nonTrivial = b.summary?.overallRisk !== "LOW" || b.mode === "full_llm" || b.mode === "partial_llm" || (b.stats?.additions || 0) + (b.stats?.deletions || 0) >= 250;
+            String(Boolean(hasFail || (hasAttention && nonTrivial)));
           ')
           echo "available=true" >> "$GITHUB_OUTPUT"
           echo "should_post=$SHOULD_POST" >> "$GITHUB_OUTPUT"
@@ -161,8 +171,14 @@ jobs:
               repo,
               pull_number: prNumber,
             });
-            if (brief.headSha && currentPr.head.sha !== brief.headSha) {
-              core.info('Skipping sticky comment update because the PR head commit changed.');
+            const eventHeadSha = pullRequest.head.sha;
+            if (
+              brief.stale ||
+              !brief.headSha ||
+              brief.headSha !== eventHeadSha ||
+              currentPr.head.sha !== brief.headSha
+            ) {
+              core.info('Skipping sticky comment update because the PR head commit changed or the run is stale.');
               return;
             }
 

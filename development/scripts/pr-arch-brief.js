@@ -15,6 +15,7 @@
  */
 
 const { execFile, execFileSync } = require('node:child_process');
+const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -80,7 +81,7 @@ const SENSITIVE_LOG_RE =
   /\b(?:console\.\w+|logger\.\w+|defaultLogger\.\w+|OneKeyLog\.\w+|Sentry\.\w+|LogToServer|trackEvent)\b.*\b(?:mnemonic|seed|privateKey|secret|password|pin\b|xpub|accessToken|refreshToken|balance|address|entropy|passphrase)\b/i;
 const SILENT_CATCH_RE =
   /catch\s*(?:\([^)]*\))?\s*\{\s*\}|\.catch\(\s*\(\s*\)\s*=>\s*(?:\{\s*\}|undefined|null)\s*\)/;
-const ASYNC_ERROR_RE = /\b(?:try\s*\{|\.catch\(|throw\s+new\s+Error)\b/;
+const ASYNC_ERROR_RE = /\btry\s*\{|\.catch\s*\(|\bthrow\s+new\s+Error\b/;
 const UI_THROW_RE = /\bthrow\s+new\s+(?:Error|TypeError|RangeError)\b/;
 const EXPO_WRAPPER_RE = /\bfrom\s+['"]expo-[a-z0-9-]+['"]/;
 const MMKV_DIFF_RE =
@@ -155,6 +156,26 @@ function truncateBytes(value, maxBytes) {
         .replace(/\uFFFD$/, '')}${marker}`;
 }
 
+function sha256(value) {
+  return createHash('sha256')
+    .update(String(value || ''))
+    .digest('hex');
+}
+
+function computeInputDigest(facts, triggeredRules) {
+  return sha256(
+    JSON.stringify({
+      schema: SCHEMA_VERSION,
+      baseSha: facts.baseSha || null,
+      headSha: facts.headSha || null,
+      title: facts.title || '',
+      body: facts.body || '',
+      changedFiles: [...facts.changedFiles].toSorted(),
+      triggeredRules: triggeredRules.map((rule) => rule.id).toSorted(),
+    }),
+  );
+}
+
 function parsePrDiff(diffText) {
   const files = [];
   if (!diffText || typeof diffText !== 'string') return files;
@@ -196,13 +217,13 @@ function parsePrDiff(diffText) {
         rightLine = hunkMatch ? Number(hunkMatch[1]) : 1;
         current.hunkLines.push(line);
       } else if (inHunk) {
-        if (line.startsWith('+') && !line.startsWith('+++')) {
+        if (line.startsWith('+')) {
           const text = line.slice(1);
           current.added += 1;
           current.addedLines.push({ line: rightLine, text });
           current.hunkLines.push(`[head:${rightLine}] ${line}`);
           rightLine += 1;
-        } else if (line.startsWith('-') && !line.startsWith('---')) {
+        } else if (line.startsWith('-')) {
           current.deleted += 1;
           current.hunkLines.push(line);
         } else if (line.startsWith(' ')) {
@@ -251,7 +272,10 @@ function buildPlatformMatrix(changedFiles, repoRoot) {
     ['android', 'ios'],
     ['native', 'web'],
     ['native', 'desktop'],
+    ['web', 'native'],
+    ['web', 'desktop'],
     ['desktop', 'web'],
+    ['desktop', 'native'],
   ];
 
   const matrix = [];
@@ -281,7 +305,9 @@ function buildPlatformMatrix(changedFiles, repoRoot) {
 }
 
 function checkRestrictedImports(filePath, lineText) {
+  // Repository lint rules explicitly allow `import type` from `@onekeyfe/hd-core`.
   if (
+    !/^\s*import\s+type\b/.test(lineText) &&
     /^\s*import\b.*['"]@onekeyfe\/hd-core['"]|require\(\s*['"]@onekeyfe\/hd-core['"]\s*\)/.test(
       lineText,
     )
@@ -518,8 +544,47 @@ function shouldRunLlm(facts, triggeredRules) {
 // Read-only repository tools for Layer B (`rg` primary + Node walk fallback)
 // ---------------------------------------------------------------------------
 
-function createRepoTools(repoRoot) {
+function loadCommittedTreeIndex(root, commitRef) {
+  try {
+    const raw = execFileSync(
+      'git',
+      ['ls-tree', '-r', '-z', '--name-only', commitRef],
+      {
+        cwd: root,
+        encoding: 'utf8',
+        maxBuffer: 50 * 1024 * 1024,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      },
+    );
+    const files = new Set();
+    const dirEntries = new Map();
+    const addDirEntry = (dir, name) => {
+      if (!dirEntries.has(dir)) dirEntries.set(dir, new Set());
+      dirEntries.get(dir).add(name);
+    };
+    for (const rel of raw.split('\0')) {
+      if (rel && validRelativePath(rel)) {
+        files.add(rel);
+        const parts = rel.split('/');
+        for (let i = 0; i < parts.length; i += 1) {
+          const parent = i === 0 ? '.' : parts.slice(0, i).join('/');
+          const entryName = i < parts.length - 1 ? `${parts[i]}/` : parts[i];
+          addDirEntry(parent, entryName);
+        }
+      }
+    }
+    return { commitRef, files, dirEntries };
+  } catch {
+    return null;
+  }
+}
+
+function createRepoTools(repoRoot, { commitRef = 'HEAD' } = {}) {
   const root = fs.realpathSync(repoRoot);
+  // When operating on a git repository, serve reads/searches/listings strictly
+  // from the committed PR tree so untracked local credentials (e.g. config.local.json)
+  // are never exposed to the model.
+  const committedTree = loadCommittedTreeIndex(root, commitRef);
 
   function resolveRepoPath(relative) {
     if (!validRelativePath(relative)) throw new Error('Path denied');
@@ -540,6 +605,93 @@ function createRepoTools(repoRoot) {
       }
     }
     return resolved;
+  }
+
+  function normalizeRepoRelative(relative) {
+    if (!validRelativePath(relative)) throw new Error('Path denied');
+    const norm = path.posix.normalize(relative);
+    if (norm === '..' || norm.startsWith('../') || norm.startsWith('/')) {
+      throw new Error('Path denied');
+    }
+    return norm;
+  }
+
+  function readCommittedLines(relative) {
+    const rel = normalizeRepoRelative(relative);
+    if (!committedTree.files.has(rel)) throw new Error('Path denied');
+    const buf = execFileSync(
+      'git',
+      ['show', `${committedTree.commitRef}:${rel}`],
+      {
+        cwd: root,
+        maxBuffer: MAX_FILE_BYTES + 64,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      },
+    );
+    if (buf.length > MAX_FILE_BYTES || buf.includes(0)) {
+      throw new Error('File unavailable');
+    }
+    const lines = buf.toString('utf8').split(/\r?\n/);
+    if (lines.at(-1) === '') lines.pop();
+    return lines;
+  }
+
+  function searchCommittedTree(query, glob, signal) {
+    const args = [
+      'grep',
+      '-n',
+      '-F',
+      '-I',
+      '--null',
+      '--',
+      query,
+      committedTree.commitRef,
+    ];
+    return new Promise((resolve, reject) => {
+      execFile(
+        'git',
+        args,
+        { cwd: root, signal, maxBuffer: 4 * 1024 * 1024 },
+        (error, stdout) => {
+          if (error) {
+            if (error.code === 1) {
+              resolve('No matches');
+              return;
+            }
+            if (error.name === 'AbortError' || signal.aborted) {
+              reject(error);
+              return;
+            }
+            resolve('No matches');
+            return;
+          }
+          const prefix = `${committedTree.commitRef}:`;
+          const lines = [];
+          for (const rawLine of stdout.split(/\r?\n/)) {
+            if (rawLine) {
+              const nulIndex = rawLine.indexOf('\0');
+              if (nulIndex > 0) {
+                let rel = rawLine.slice(0, nulIndex);
+                if (rel.startsWith(prefix)) rel = rel.slice(prefix.length);
+                if (
+                  committedTree.files.has(rel) &&
+                  (!glob || path.matchesGlob(rel, glob))
+                ) {
+                  const rest = rawLine.slice(nulIndex + 1);
+                  lines.push(`${rel}:${rest}`);
+                  if (lines.length >= 30) break;
+                }
+              }
+            }
+          }
+          resolve(
+            lines.length > 0
+              ? truncateBytes(lines.join('\n'), MAX_TOOL_BYTES)
+              : 'No matches',
+          );
+        },
+      );
+    });
   }
 
   function readLines(file) {
@@ -683,8 +835,9 @@ function createRepoTools(repoRoot) {
           ) {
             return 'Invalid line range';
           }
-          const resolved = resolveRepoPath(args.path);
-          const lines = readLines(resolved);
+          const lines = committedTree
+            ? readCommittedLines(args.path)
+            : readLines(resolveRepoPath(args.path));
           const end = Math.min(endLine, lines.length, startLine + 159);
           return truncateBytes(
             lines
@@ -706,6 +859,9 @@ function createRepoTools(repoRoot) {
           ) {
             return 'Invalid query or glob';
           }
+          if (committedTree) {
+            return await searchCommittedTree(query, glob, signal);
+          }
           const rgOut = await searchWithRg(query, glob, signal);
           if (rgOut !== null) return rgOut;
           const matches = [];
@@ -726,6 +882,15 @@ function createRepoTools(repoRoot) {
             : 'No matches';
         }
         if (name === 'list_dir') {
+          if (committedTree) {
+            const dirKey = normalizeRepoRelative(args.path);
+            const entries = committedTree.dirEntries.get(dirKey);
+            if (!entries) return 'Path denied or unavailable';
+            return truncateBytes(
+              [...entries].toSorted().join('\n'),
+              MAX_TOOL_BYTES,
+            );
+          }
           const directory = resolveRepoPath(args.path);
           const entries = await fs.promises.readdir(directory, {
             withFileTypes: true,
@@ -914,12 +1079,13 @@ function buildLayerAFallbackBrief(facts, triggeredRules, reason) {
 
   const items = triggeredRules.map((rule) => {
     let status = 'NEEDS_VERIFY';
-    let owner = rule.defaultOwner;
+    let owner = 'finder';
     if (rule.staticVerdict === 'FAIL') {
       status = 'FAIL';
       owner = 'fixer';
-    } else if (owner === 'architect') {
+    } else if (rule.defaultOwner === 'architect') {
       status = 'NEEDS_DECISION';
+      owner = 'architect';
     } else if (
       rule.id === 'OBS-02' &&
       facts.signals.rawConsoleHits.length > 0
@@ -992,7 +1158,9 @@ function buildLayerAFallbackBrief(facts, triggeredRules, reason) {
   return {
     schema: SCHEMA_VERSION,
     prNumber: facts.prNumber,
+    baseSha: facts.baseSha,
     headSha: facts.headSha,
+    inputDigest: computeInputDigest(facts, triggeredRules),
     mode: 'layer_a_only',
     model: null,
     fallbackReason: reason,
@@ -1040,10 +1208,13 @@ async function analyzeArchWithModel(
     fetchImpl = fetch,
   } = {},
 ) {
+  const inputDigest = computeInputDigest(facts, triggeredRules);
   if (
     cache?.schema === SCHEMA_VERSION &&
     facts.headSha &&
     cache.headSha === facts.headSha &&
+    (cache.baseSha ?? null) === (facts.baseSha ?? null) &&
+    cache.inputDigest === inputDigest &&
     (cache.mode === 'full_llm' || layerAOnly)
   ) {
     return { ...cache, cached: true };
@@ -1182,11 +1353,11 @@ async function analyzeArchWithModel(
           );
         }
         const parsed = JSON.parse(message.text);
-        const normalizedItems = (parsed.items || [])
-          .filter((item) => ruleMap.has(item.ruleId))
-          .map((item) => {
+        const byRuleId = new Map();
+        for (const item of parsed.items || []) {
+          if (ruleMap.has(item.ruleId) && !byRuleId.has(item.ruleId)) {
             const rule = ruleMap.get(item.ruleId);
-            return {
+            byRuleId.set(item.ruleId, {
               ruleId: item.ruleId,
               dimension: rule.dimension,
               title: rule.title,
@@ -1199,15 +1370,43 @@ async function analyzeArchWithModel(
               questionForFinder: item.questionForFinder || null,
               decisionQuestion: item.decisionQuestion || null,
               verifyHint: String(item.verifyHint || rule.verifyHint).trim(),
-            };
-          });
+            });
+          }
+        }
+        if (byRuleId.size === 0 && triggeredRules.length > 0) {
+          return buildLayerAFallbackBrief(
+            facts,
+            triggeredRules,
+            'incomplete_rule_coverage',
+          );
+        }
+        const missingRules = triggeredRules.filter(
+          (rule) => !byRuleId.has(rule.id),
+        );
+        const fallbackForMissing =
+          missingRules.length > 0
+            ? buildLayerAFallbackBrief(
+                facts,
+                missingRules,
+                'partial_rule_coverage',
+              ).items
+            : [];
+        const fallbackById = new Map(
+          fallbackForMissing.map((item) => [item.ruleId, item]),
+        );
+        const normalizedItems = triggeredRules.map(
+          (rule) => byRuleId.get(rule.id) || fallbackById.get(rule.id),
+        );
         return {
           schema: SCHEMA_VERSION,
           prNumber: facts.prNumber,
+          baseSha: facts.baseSha,
           headSha: facts.headSha,
-          mode: 'full_llm',
+          inputDigest,
+          mode: missingRules.length > 0 ? 'partial_llm' : 'full_llm',
           model,
-          fallbackReason: null,
+          fallbackReason:
+            missingRules.length > 0 ? 'partial_rule_coverage' : null,
           summary: parsed.summary,
           stats: {
             changedFiles: facts.changedFiles.length,
@@ -1256,21 +1455,62 @@ async function analyzeArchWithModel(
 // Human Markdown + Machine Protocol Renderer & Parser
 // ---------------------------------------------------------------------------
 
+function compactBriefForEmbedding(brief, maxTextLen, maxFiles) {
+  const clip = (val, limit = maxTextLen) =>
+    typeof val === 'string' && val.length > limit
+      ? `${val.slice(0, limit - 1)}…`
+      : val || null;
+  return {
+    ...brief,
+    summary: {
+      ...brief.summary,
+      oneLineIntent: clip(brief.summary?.oneLineIntent, maxTextLen) || '',
+      rootCauseRationale:
+        clip(brief.summary?.rootCauseRationale, maxTextLen) || '',
+    },
+    items: (brief.items || []).map((item) => ({
+      ruleId: item.ruleId,
+      dimension: item.dimension,
+      title: item.title,
+      status: item.status,
+      severity: item.severity,
+      owner: item.owner,
+      files: (item.files || []).slice(0, maxFiles),
+      finding: clip(item.finding, maxTextLen) || '',
+      directive:
+        item.status === 'FAIL' ? clip(item.directive, maxTextLen) : null,
+      questionForFinder:
+        item.status === 'NEEDS_VERIFY'
+          ? clip(item.questionForFinder, maxTextLen)
+          : null,
+      decisionQuestion:
+        item.status === 'NEEDS_DECISION'
+          ? clip(item.decisionQuestion, maxTextLen)
+          : null,
+      verifyHint: clip(item.verifyHint, Math.min(maxTextLen, 140)) || '',
+    })),
+    contextForFinders: {
+      runtimeScope: brief.contextForFinders?.runtimeScope || '',
+      touchedBoundaries: (
+        brief.contextForFinders?.touchedBoundaries || []
+      ).slice(0, 8),
+      focusAreas: (brief.contextForFinders?.focusAreas || []).slice(0, 12),
+      outOfScope: (brief.contextForFinders?.outOfScope || []).slice(0, 6),
+    },
+  };
+}
+
 function encodeBriefPayload(brief) {
-  const payload = Buffer.from(JSON.stringify(brief)).toString('base64');
-  if (payload.length > MAX_EMBEDDED_JSON_BYTES) {
-    const compact = {
-      ...brief,
-      items: brief.items.map((item) => ({
-        ruleId: item.ruleId,
-        status: item.status,
-        severity: item.severity,
-        owner: item.owner,
-        files: item.files.slice(0, 4),
-        finding: item.finding.slice(0, 180),
-      })),
-    };
-    return Buffer.from(JSON.stringify(compact)).toString('base64');
+  let payload = Buffer.from(JSON.stringify(brief)).toString('base64');
+  if (payload.length <= MAX_EMBEDDED_JSON_BYTES) return payload;
+  for (const [maxTextLen, maxFiles] of [
+    [220, 3],
+    [140, 2],
+    [90, 1],
+  ]) {
+    const compacted = compactBriefForEmbedding(brief, maxTextLen, maxFiles);
+    payload = Buffer.from(JSON.stringify(compacted)).toString('base64');
+    if (payload.length <= MAX_EMBEDDED_JSON_BYTES) return payload;
   }
   return payload;
 }
@@ -1288,10 +1528,16 @@ function parseArchBriefComment(markdown) {
   }
 }
 
+const INLINE_CODE_ESCAPE_MAP = {
+  '\\': '\\\\',
+  '|': '\\|',
+  '`': "'",
+};
+
 function escapeInlineCode(value) {
+  // Single-pass escaping keeps backslash and markdown delimiters synchronized for CodeQL.
   return String(value || '')
-    .replace(/`/g, "'")
-    .replace(/\|/g, '\\|')
+    .replace(/[\\|`]/g, (ch) => INLINE_CODE_ESCAPE_MAP[ch])
     .replace(/\r?\n+/g, ' ')
     .trim();
 }
@@ -1314,10 +1560,12 @@ function renderArchBriefComment(brief) {
   const headShort = brief.headSha
     ? `\`${String(brief.headSha).slice(0, 10)}\``
     : '`unknown`';
-  const modeLabel =
-    brief.mode === 'full_llm'
-      ? `Layer A + Layer B (\`${brief.model}\`)`
-      : `Layer A 确定性模式 (${brief.fallbackReason || 'static'})`;
+  let modeLabel = `Layer A 确定性模式 (${brief.fallbackReason || 'static'})`;
+  if (brief.mode === 'full_llm') {
+    modeLabel = `Layer A + Layer B (\`${brief.model}\`)`;
+  } else if (brief.mode === 'partial_llm') {
+    modeLabel = `Layer A + Layer B 部分补齐 (\`${brief.model}\`, ${brief.fallbackReason || 'partial'})`;
+  }
 
   const fixerItems = brief.items.filter((item) => item.status === 'FAIL');
   const finderItems = brief.items.filter(
@@ -1539,7 +1787,65 @@ async function runCli(argv) {
     process.exit(1);
   }
 
+  const expectedHeadSha =
+    typeof args['expected-head-sha'] === 'string' && args['expected-head-sha']
+      ? args['expected-head-sha'].trim()
+      : null;
+  const apiHeadSha = prContext.headRefOid ?? prContext.headSha ?? null;
   let repoRoot = typeof args.repo === 'string' && args.repo ? args.repo : null;
+
+  // Verify event head, live PR API head, and local checkout HEAD all agree
+  // before inspecting the worktree or emitting artifacts (prevents stale re-runs
+  // from mixing an older checkout with a newer PR head).
+  let staleReason = null;
+  if (expectedHeadSha && apiHeadSha && expectedHeadSha !== apiHeadSha) {
+    staleReason = `event_head_mismatch (${expectedHeadSha.slice(0, 10)} != ${apiHeadSha.slice(0, 10)})`;
+  } else if (repoRoot && (expectedHeadSha || apiHeadSha)) {
+    const targetSha = expectedHeadSha || apiHeadSha;
+    try {
+      const checkoutSha = execFileSync('git', ['rev-parse', 'HEAD'], {
+        cwd: repoRoot,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      }).trim();
+      if (checkoutSha !== targetSha) {
+        if (expectedHeadSha) {
+          staleReason = `checkout_head_mismatch (${checkoutSha.slice(0, 10)} != ${targetSha.slice(0, 10)})`;
+        } else {
+          // Local dry-run without --expected-head-sha: omit mismatched checkout tools safely.
+          repoRoot = null;
+        }
+      }
+    } catch {
+      if (expectedHeadSha) {
+        staleReason = 'checkout_head_unavailable';
+      } else {
+        repoRoot = null;
+      }
+    }
+  }
+
+  if (staleReason) {
+    const stalePayload = {
+      schema: SCHEMA_VERSION,
+      stale: true,
+      staleReason,
+      expectedHeadSha,
+      headSha: apiHeadSha,
+    };
+    if (typeof args['out-json'] === 'string' && args['out-json']) {
+      fs.writeFileSync(
+        args['out-json'],
+        JSON.stringify(stalePayload, null, 2),
+        'utf8',
+      );
+    }
+    process.stderr.write(
+      `[pr-arch-brief] Skipping stale run: ${staleReason}\n`,
+    );
+    return;
+  }
+
   let cache = null;
   if (typeof args['cache-file'] === 'string' && args['cache-file']) {
     try {
@@ -1552,21 +1858,6 @@ async function runCli(argv) {
   }
 
   const facts = extractArchFacts(prContext, { repoRoot });
-  // Only expose local repository tools to Layer B when the checkout matches PR head SHA.
-  if (repoRoot && facts.headSha) {
-    try {
-      const checkoutSha = execFileSync('git', ['rev-parse', 'HEAD'], {
-        cwd: repoRoot,
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'ignore'],
-      }).trim();
-      if (checkoutSha !== facts.headSha) {
-        repoRoot = null;
-      }
-    } catch {
-      repoRoot = null;
-    }
-  }
   const triggeredRules = selectTriggeredRules(facts);
   const brief = await analyzeArchWithModel(facts, triggeredRules, {
     repoRoot,
@@ -1601,11 +1892,13 @@ module.exports = {
   COMMENT_MARKER,
   DEFAULT_MODEL,
   DEFAULT_REASONING_EFFORT,
+  computeInputDigest,
   parsePrDiff,
   extractArchFacts,
   shouldRunLlm,
   createRepoTools,
   analyzeArchWithModel,
+  encodeBriefPayload,
   renderArchBriefComment,
   parseArchBriefComment,
 };
