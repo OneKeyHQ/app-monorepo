@@ -155,8 +155,19 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_OPTIONS: '--max_old_space_size=8192'
+        shell: bash
         run: |
-          python .github/scripts/ci-dependencies.py install_checked
+          for attempt in 1 2 3; do
+            if yarn install --immutable --check-cache; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            delay=$((15 * attempt))
+            echo "::warning::Checked yarn install failed on attempt ${attempt}/3; retrying in ${delay}s."
+            sleep "$delay"
+          done
 
       - name: Setup Code Signing file
         run: |
