@@ -147,6 +147,7 @@ jobs:
           echo "scanned=true" >> "$GITHUB_OUTPUT"
           python3 -I .github/scripts/trivy_gate.py \
             --repo . --base "$BASE_SHA" --head "$HEAD_SHA" --merge "$MERGE_SHA" \
+            --policy-repo . --policy "$BASE_SHA" \
             --output "$RUNNER_TEMP/trivy-candidate-evidence"
       - name: Retain sanitized candidate gate evidence
         if: always() && steps.candidate-gate.outputs.scanned == 'true'

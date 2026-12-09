@@ -286,7 +286,7 @@ class GateTests(unittest.TestCase):
         lockfile = self.git_lockfile()
         (base / 'yarn.lock').write_text(lockfile)
         (merge / 'yarn.lock').write_text(lockfile + '\n"registry-package@npm:^1":\n  version: 1.1.0\n')
-        allowed = gate.yarn_git_warnings(base, merge)
+        allowed = gate.yarn_git_warnings(base, merge, base)
         output = self.root / 'out'
         output.write_text(json.dumps(self.report))
         with patch.object(gate, 'execute', return_value=(b'', self.yarn_warning(lockfile))):
@@ -316,25 +316,25 @@ class GateTests(unittest.TestCase):
                 (merge / 'yarn.lock').write_text(candidate)
                 with self.subTest(before=before, separator=repr(separator)), \
                      self.assertRaisesRegex(gate.GateError, '^unsupported_yarn_block$'):
-                    gate.yarn_git_warnings(base, merge)
+                    gate.yarn_git_warnings(base, merge, base)
             for newline in ('\n', '\r\n'):
                 candidate = (npm_entry + '\n' + git_entry if before
                              else git_entry + '\n' + npm_entry)
                 (merge / 'yarn.lock').write_bytes(candidate.replace('\n', newline).encode())
-                allowed = gate.yarn_git_warnings(base, merge)
+                allowed = gate.yarn_git_warnings(base, merge, base)
                 self.assertEqual(sum(allowed['merge'].values()), 1)
         for indent in ('  ', '\t', '\u00a0'):
             candidate = ''.join(indent + line + '\n' for line in npm_entry.splitlines()) + git_entry
             (merge / 'yarn.lock').write_text(candidate)
             with self.subTest(indent=repr(indent)), \
                  self.assertRaisesRegex(gate.GateError, '^unsupported_yarn_block$'):
-                gate.yarn_git_warnings(base, merge)
+                gate.yarn_git_warnings(base, merge, base)
         for candidate in (git_entry.replace('\n', '\r\n') + '\r\n' + npm_entry + '\n',
                           (git_entry + '\n' + npm_entry).replace('\n', '\r')):
             (merge / 'yarn.lock').write_bytes(candidate.encode())
             with self.subTest(newlines=repr(candidate[-5:])), \
                  self.assertRaisesRegex(gate.GateError, '^unsupported_yarn_block$'):
-                gate.yarn_git_warnings(base, merge)
+                gate.yarn_git_warnings(base, merge, base)
 
     def test_every_yarn_block_requires_entry_separators(self):
         base, merge = self.root / 'base', self.root / 'merge'
@@ -350,7 +350,7 @@ class GateTests(unittest.TestCase):
                 (merge / 'yarn.lock').write_text(prefix + separator + npm)
                 with self.subTest(prefix=prefix.splitlines()[0], separator=repr(separator)), \
                      self.assertRaisesRegex(gate.GateError, '^unsupported_yarn_block$'):
-                    gate.yarn_git_warnings(base, merge)
+                    gate.yarn_git_warnings(base, merge, base)
 
     def test_changed_or_new_git_dependency_fails_coverage(self):
         base, merge = self.root / 'base', self.root / 'merge'
@@ -365,9 +365,9 @@ class GateTests(unittest.TestCase):
             (merge / 'yarn.lock').write_text(candidate)
             with self.subTest(candidate_length=len(candidate)), \
                  self.assertRaisesRegex(gate.GateError, '^changed_unsupported_dependency$'):
-                gate.yarn_git_warnings(base, merge)
+                gate.yarn_git_warnings(base, merge, base)
         (merge / 'yarn.lock').write_text('')
-        allowed = gate.yarn_git_warnings(base, merge)
+        allowed = gate.yarn_git_warnings(base, merge, base)
         self.assertEqual(sum(allowed['base'].values()), 1)
         self.assertEqual(sum(allowed['merge'].values()), 0)
 
@@ -382,7 +382,7 @@ class GateTests(unittest.TestCase):
                 (root / 'yarn.lock').write_text(invalid)
             with self.subTest(candidate_length=len(invalid)), \
                  self.assertRaisesRegex(gate.GateError, '^unsupported_yarn_source$'):
-                gate.yarn_git_warnings(base, merge)
+                gate.yarn_git_warnings(base, merge, base)
 
     def test_local_yarn_sources_fail_closed_even_when_unchanged(self):
         base, merge = self.root / 'base', self.root / 'merge'
@@ -399,7 +399,7 @@ class GateTests(unittest.TestCase):
                 (merge / 'yarn.lock').write_text(self.npm_lockfile() + '\n' + entry)
                 with self.subTest(protocol=protocol, unchanged=entry in base_lockfile), \
                      self.assertRaisesRegex(gate.GateError, '^unsupported_yarn_source$'):
-                    gate.yarn_git_warnings(base, merge)
+                    gate.yarn_git_warnings(base, merge, base)
 
     def file_tarball(self, root, manifest_version='1.2.3'):
         archive = root / 'tools/vendor/local.tgz'
@@ -423,7 +423,7 @@ class GateTests(unittest.TestCase):
         archive.rename(archive.with_name('local#archive.tgz'))
         block = block.replace('local.tgz', 'local%23archive.tgz')
         (self.root / 'tools/yarn.lock').write_text(block + '\n')
-        self.assertEqual(gate.yarn_git_warnings(self.root, self.root), {'base': {}, 'merge': {}})
+        self.assertEqual(gate.yarn_git_warnings(self.root, self.root, self.root), {'base': {}, 'merge': {}})
         self.assertEqual(gate.yarn_file_scan_identity(self.root, 'tools/yarn.lock',
                          block.splitlines()[0], block), '@fixture/local@npm:1.2.3')
         self.assertEqual(gate.yarn_packages(self.root)['tools/yarn.lock'],
@@ -434,29 +434,47 @@ class GateTests(unittest.TestCase):
         base.mkdir()
         archive, block = self.file_tarball(merge)
         with self.assertRaisesRegex(gate.GateError, '^unverified_yarn_tarball$'):
-            gate.yarn_git_warnings(base, merge)
+            gate.yarn_git_warnings(base, merge, base)
 
         base_archive = base / 'tools/vendor/local.tgz'
         base_archive.parent.mkdir(parents=True)
         base_archive.write_bytes(archive.read_bytes())
         (base / 'tools/yarn.lock').write_text(block + '\n')
-        self.assertEqual(gate.yarn_git_warnings(base, merge), {'base': {}, 'merge': {}})
+        self.assertEqual(gate.yarn_git_warnings(base, merge, base), {'base': {}, 'merge': {}})
 
         merge_lock = merge / 'tools/yarn.lock'
         merge_lock.write_text(block + '\n  linkType: hard\n')
         with self.assertRaisesRegex(gate.GateError, '^unverified_yarn_tarball$'):
-            gate.yarn_git_warnings(base, merge)
+            gate.yarn_git_warnings(base, merge, base)
 
         original = archive.read_bytes()
         archive.write_bytes(original + b'altered')
         merge_lock.write_text(block + '\n')
         with self.assertRaisesRegex(gate.GateError, '^yarn_tarball_hash_mismatch$'):
-            gate.yarn_git_warnings(base, merge)
+            gate.yarn_git_warnings(base, merge, base)
         old = hashlib.sha512(original).hexdigest()[:6]
         new = hashlib.sha512(archive.read_bytes()).hexdigest()[:6]
         merge_lock.write_text(block.replace('hash=' + old, 'hash=' + new) + '\n')
         with self.assertRaisesRegex(gate.GateError, '^unverified_yarn_tarball$'):
-            gate.yarn_git_warnings(base, merge)
+            gate.yarn_git_warnings(base, merge, base)
+
+    def test_file_tarball_requires_policy_approval_even_when_target_and_merge_match(self):
+        base, policy = self.root / 'target', self.root / 'policy'
+        policy.mkdir()
+        archive, block = self.file_tarball(base)
+        with self.assertRaisesRegex(gate.GateError, '^unapproved_yarn_tarball$'):
+            gate.yarn_git_warnings(base, base, policy)
+
+        approved_archive = policy / 'tools/vendor/local.tgz'
+        approved_archive.parent.mkdir(parents=True)
+        approved_archive.write_bytes(archive.read_bytes())
+        approved_lock = policy / 'tools/yarn.lock'
+        approved_lock.write_text(block + '\n  linkType: hard\n')
+        with self.assertRaisesRegex(gate.GateError, '^unapproved_yarn_tarball$'):
+            gate.yarn_git_warnings(base, base, policy)
+
+        approved_lock.write_bytes((base / 'tools/yarn.lock').read_bytes())
+        self.assertEqual(gate.yarn_git_warnings(base, base, policy), {'base': {}, 'merge': {}})
 
     def test_file_tarball_rejects_wrong_identity_and_paths(self):
         archive, block = self.file_tarball(self.root, manifest_version='1.2.4')
@@ -537,7 +555,7 @@ class GateTests(unittest.TestCase):
         production = {'Results': [{'Target': 'yarn.lock', 'Class': 'lang-pkgs', 'Type': 'yarn',
             'Packages': [{'ID': 'parent@1', 'Name': 'parent', 'Version': '1'}],
             'Vulnerabilities': [dict(vulnerability('CVE-parent@1'), PkgID='parent@1')]}]}
-        promoted, _ = gate.promote_yarn_reachability(root, inventory, production)
+        promoted, _, _ = gate.reconcile_yarn_reachability(root, inventory, production)
         # Trivy loses a workspace's production alias, an escaped edge and a
         # resolutions override; example@1 stays development-only.
         self.assertEqual(sorted(v['PkgID'] for v in promoted['Results'][0]['Vulnerabilities']),
@@ -548,7 +566,7 @@ class GateTests(unittest.TestCase):
         (root / 'yarn.lock').write_text((root / 'yarn.lock').read_text().replace(
             '    child: "npm:^\\u0031"\n', '    child: "npm:^\\u0031"\n    unknown: "npm:1"\n'))
         with self.assertRaisesRegex(gate.GateError, '^unsupported_yarn_reachability$'):
-            gate.promote_yarn_reachability(root, inventory, production)
+            gate.reconcile_yarn_reachability(root, inventory, production)
 
     def test_resolutions_apply_to_matching_parent_and_range_only(self):
         # Layouts and outcomes match Yarn 4.12 lockfiles and `yarn why`.
@@ -603,7 +621,7 @@ class GateTests(unittest.TestCase):
         for case, (dependencies, resolutions, edges, entries, expected) in cases.items():
             with self.subTest(case=case):
                 root = tree(case, dependencies, resolutions, edges, entries)
-                instances, _ = gate.yarn_production(root, inventory)
+                instances, _, _ = gate.yarn_production(root, inventory)
                 self.assertEqual(instances, {('yarn.lock', 'async@2.6.4'), ('yarn.lock', 'lodash@' + expected)})
         # A workspace is the parent of its own dependency edges.
         root = tree('workspace-parent', {'async': '2.6.4', 'lodash': '^4.17.14'}, {'fx/lodash': '4.17.20'},
@@ -649,7 +667,7 @@ class GateTests(unittest.TestCase):
         lockfile = self.git_lockfile().replace('project#commit=', 'project.git#commit=')
         for root in (base, merge):
             (root / 'yarn.lock').write_text(lockfile)
-        allowed = gate.yarn_git_warnings(base, merge)
+        allowed = gate.yarn_git_warnings(base, merge, base)
         self.assertEqual(sum(allowed['merge'].values()), 1)
 
     def test_new_silently_skipped_git_headers_cannot_hide_from_coverage(self):
@@ -671,7 +689,7 @@ class GateTests(unittest.TestCase):
             (merge / 'yarn.lock').write_text(lockfile + '\n' + candidate)
             with self.subTest(candidate_length=len(candidate)), \
                  self.assertRaisesRegex(gate.GateError, '^(unsupported_yarn_block|unsupported_yarn_source|changed_unsupported_dependency)$'):
-                gate.yarn_git_warnings(base, merge)
+                gate.yarn_git_warnings(base, merge, base)
 
     def test_scan_failure_and_timeout(self):
         with self.assertRaises(gate.GateError):
@@ -862,6 +880,8 @@ class GateTests(unittest.TestCase):
         self.assertIn('python3 -I trusted/.github/scripts/install_trivy.py', installation)
         self.assertNotIn('source/.github/scripts/install_trivy.py', trusted)
         self.assertIn('ref: ${{ github.workflow_sha }}', trusted)
+        self.assertIn('--policy-repo trusted --policy "$POLICY_SHA"', trusted)
+        self.assertIn('--policy-repo . --policy "$BASE_SHA"', candidate)
 
     def test_pull_requests_retain_sarif_publication(self):
         workflow = (Path(__file__).parent.parent / 'workflows/trivy.yml').read_text()
@@ -1054,9 +1074,10 @@ class GateTests(unittest.TestCase):
     def test_failure_on_second_scan_retains_sanitized_base(self):
         args = SimpleNamespace(output=str(self.root / 'evidence'), repo=str(self.root),
                                base='a' * 40, head='b' * 40, merge='c' * 40,
+                               policy_repo=str(self.root), policy='a' * 40,
                                trivy=str(self.root / 'scanner'))
         (self.root / 'scanner').write_text('fake executable')
-        def export(repo, revision, target):
+        def export(repo, revision, target, yarn_only=False):
             target.mkdir()
             for name in ('yarn.lock', 'apps/desktop/app/yarn.lock'):
                 file = target / name
@@ -1123,9 +1144,10 @@ class GateTests(unittest.TestCase):
         report['Results'][-1]['Target'] = target
         args = SimpleNamespace(output=str(self.root / 'evidence'), repo=str(self.root),
                                base='a' * 40, head='b' * 40, merge='c' * 40,
+                               policy_repo=str(self.root), policy='a' * 40,
                                trivy=str(self.root / 'scanner'))
         (self.root / 'scanner').write_text('fake executable')
-        def export(repo, revision, destination):
+        def export(repo, revision, destination, yarn_only=False):
             destination.mkdir()
             for result in report['Results']:
                 file = destination / result['Target']
@@ -1178,9 +1200,10 @@ class GateTests(unittest.TestCase):
         baseline['Results'].append(result)
         args = SimpleNamespace(output=str(self.root / 'evidence'), repo=str(self.root),
                                base='a' * 40, head='b' * 40, merge='c' * 40,
+                               policy_repo=str(self.root), policy='a' * 40,
                                trivy=str(self.root / 'scanner'))
         (self.root / 'scanner').write_text('fake executable')
-        def export(repo, revision, destination):
+        def export(repo, revision, destination, yarn_only=False):
             destination.mkdir()
             for entry in baseline['Results']:
                 file = destination / entry['Target']
