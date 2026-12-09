@@ -18,6 +18,7 @@ import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { RedemptionTestIDs } from '@onekeyhq/kit/src/views/Redemption/testIDs';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import type { IPrizeClaimRecord } from '@onekeyhq/shared/src/referralCode/prizeClaim';
 import { EBtcRewardStatus } from '@onekeyhq/shared/src/referralCode/type';
 import type {
   IBtcRewardHistoryItem,
@@ -26,6 +27,9 @@ import type {
 import { EModalReferFriendsRoutes } from '@onekeyhq/shared/src/routes';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
 
+import { usePrizeDemoCopy } from '../prize/demoCopy';
+import { mockListPrizeClaims } from '../prize/mockPrizeApi';
+import { getPrizeStatusConfig } from '../prize/status';
 import {
   formatUsd,
   getBtcRewardStatusConfig,
@@ -44,7 +48,38 @@ type IUnifiedRecord =
       id: string;
       sortDate: Date;
       data: IBtcRewardHistoryItem;
+    }
+  | {
+      kind: 'prize';
+      id: string;
+      sortDate: Date;
+      data: IPrizeClaimRecord;
     };
+
+function PrizeRecordRow({
+  record,
+  onPress,
+}: {
+  record: IPrizeClaimRecord;
+  onPress: (record: IPrizeClaimRecord) => void;
+}) {
+  const copy = usePrizeDemoCopy();
+  const status = getPrizeStatusConfig(record, copy);
+  const handlePress = useCallback(() => onPress(record), [onPress, record]);
+  return (
+    <ListItem
+      icon="GiftOutline"
+      title={record.prize.name ?? record.campaignTitle}
+      subtitle={formatDate(record.submittedAt, { hideSeconds: true })}
+      drillIn
+      onPress={handlePress}
+    >
+      <Badge badgeType={status.badgeType} badgeSize="sm">
+        <Badge.Text>{status.label}</Badge.Text>
+      </Badge>
+    </ListItem>
+  );
+}
 
 function LegacyRecordRow({ item }: { item: IRedemptionRecordItem }) {
   const intl = useIntl();
@@ -146,6 +181,14 @@ function RedemptionHistoryContent() {
     { watchLoading: true, initResult: [] as IBtcRewardHistoryItem[] },
   );
 
+  // DEMO: prize claims come from the in-memory mock until
+  // GET /rebate/v1/prize/claims exists.
+  const { result: prizeItems, isLoading: isPrizeLoading } = usePromiseResult(
+    () => mockListPrizeClaims(intl.locale),
+    [intl.locale],
+    { watchLoading: true, initResult: [] as IPrizeClaimRecord[] },
+  );
+
   const unifiedRecords = useMemo<IUnifiedRecord[]>(() => {
     const legacyRecords = legacyResult?.items ?? [];
     const legacy = legacyRecords.map<IUnifiedRecord>((item) => ({
@@ -160,10 +203,23 @@ function RedemptionHistoryContent() {
       sortDate: new Date(record.submittedAt),
       data: record,
     }));
-    return [...legacy, ...btc].toSorted(
+    const prize = (prizeItems ?? []).map<IUnifiedRecord>((record) => ({
+      kind: 'prize',
+      id: record.claimId,
+      sortDate: new Date(record.submittedAt),
+      data: record,
+    }));
+    return [...legacy, ...btc, ...prize].toSorted(
       (a, b) => b.sortDate.getTime() - a.sortDate.getTime(),
     );
-  }, [legacyResult, btcItems]);
+  }, [legacyResult, btcItems, prizeItems]);
+
+  const handlePrizePress = useCallback(
+    (record: IPrizeClaimRecord) => {
+      navigation.push(EModalReferFriendsRoutes.PrizeClaimDetail, { record });
+    },
+    [navigation],
+  );
 
   const handleRecordPress = useCallback(
     (item: IBtcRewardHistoryItem) => {
@@ -189,7 +245,8 @@ function RedemptionHistoryContent() {
     [handleRecoverPress, recoverTitle],
   );
 
-  const isLoading = isBtcLoading || (isLoggedIn && isLegacyLoading);
+  const isLoading =
+    isBtcLoading || isPrizeLoading || (isLoggedIn && isLegacyLoading);
 
   const renderContent = () => {
     if (isLoading) {
@@ -223,18 +280,28 @@ function RedemptionHistoryContent() {
 
     return (
       <YStack py="$2">
-        {unifiedRecords.map((record) =>
-          record.kind === 'legacy' ? (
-            <LegacyRecordRow key={record.id} item={record.data} />
-          ) : (
+        {unifiedRecords.map((record) => {
+          if (record.kind === 'legacy') {
+            return <LegacyRecordRow key={record.id} item={record.data} />;
+          }
+          if (record.kind === 'prize') {
+            return (
+              <PrizeRecordRow
+                key={record.id}
+                record={record.data}
+                onPress={handlePrizePress}
+              />
+            );
+          }
+          return (
             <BtcRewardRecordRow
               key={record.id}
               record={record.data}
               onPress={handleRecordPress}
               statusConfigs={statusConfigs}
             />
-          ),
-        )}
+          );
+        })}
       </YStack>
     );
   };

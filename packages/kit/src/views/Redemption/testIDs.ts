@@ -22,4 +22,8 @@ export const RedemptionTestIDs = {
 
   // --- Verify voucher ---
   verifyVoucherInput: 'redemption-verify-voucher-input',
+
+  // --- Prize claim ---
+  prizeFieldInput: 'redemption-prize-field-input',
+  prizeTrackingCopyBtn: 'redemption-prize-tracking-copy-btn',
 } as const;

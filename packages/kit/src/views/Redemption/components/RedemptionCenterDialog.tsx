@@ -27,6 +27,7 @@ import {
   EModalRoutes,
 } from '@onekeyhq/shared/src/routes';
 
+import { isPrizeCode, mockResolvePrizeCode } from '../prize/mockPrizeApi';
 import { RedemptionTestIDs } from '../testIDs';
 
 import { showRedemptionSuccessDialog } from './RedemptionSuccessDialog';
@@ -70,8 +71,52 @@ function RedemptionCenterDialogContent({
     });
   }, [navigation, onClose]);
 
+  // Prize codes (OKG prefix) go to the claim form. DEMO: resolved by the
+  // in-memory mock; the real flow calls the unified code/resolve endpoint
+  // for every code and dispatches on its `type`.
+  const redeemPrizeCode = useCallback(
+    async (code: string, preventClose?: () => void) => {
+      const result = await mockResolvePrizeCode(code, intl.locale);
+      if (!result.ok) {
+        form.setError('code', { message: result.message });
+        preventClose?.();
+        return;
+      }
+      await onClose?.();
+      if (result.myClaim) {
+        navigation.pushModal(EModalRoutes.ReferFriendsModal, {
+          screen: EModalReferFriendsRoutes.PrizeClaimDetail,
+          params: { record: result.myClaim },
+        });
+        return;
+      }
+      navigation.pushModal(EModalRoutes.ReferFriendsModal, {
+        screen: EModalReferFriendsRoutes.PrizeClaim,
+        params: { code, config: result.config },
+      });
+    },
+    [form, intl.locale, navigation, onClose],
+  );
+
   const performRedeem = useCallback(
     async (code: string, preventClose?: () => void) => {
+      if (isPrizeCode(code)) {
+        setIsSubmitting(true);
+        form.clearErrors('code');
+        try {
+          await redeemPrizeCode(code, preventClose);
+        } catch {
+          form.setError('code', {
+            message: intl.formatMessage({
+              id: ETranslations.redemption_btc_confirm_error_desc,
+            }),
+          });
+          preventClose?.();
+        } finally {
+          setIsSubmitting(false);
+        }
+        return;
+      }
       setIsSubmitting(true);
       form.clearErrors('code');
       let isLegacyFallback = false;
@@ -231,6 +276,7 @@ function RedemptionCenterDialogContent({
       navigation,
       onClose,
       onSuccess,
+      redeemPrizeCode,
       source,
     ],
   );

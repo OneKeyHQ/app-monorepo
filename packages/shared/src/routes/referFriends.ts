@@ -1,4 +1,9 @@
 import type {
+  IPrizeClaimConfig,
+  IPrizeClaimRecord,
+  IPrizeItemKind,
+} from '../referralCode/prizeClaim';
+import type {
   IBtcRewardHistoryItem,
   IEarnWalletHistoryItem,
   IEarnWalletHistoryNetwork,
@@ -45,6 +50,9 @@ export enum EModalReferFriendsRoutes {
   BtcRewardConfirm = 'BtcRewardConfirm',
   BtcRewardSuccess = 'BtcRewardSuccess',
   BtcRewardDetail = 'BtcRewardDetail',
+  PrizeClaim = 'PrizeClaim',
+  PrizeClaimSuccess = 'PrizeClaimSuccess',
+  PrizeClaimDetail = 'PrizeClaimDetail',
 }
 
 export type IModalReferFriendsParamList = {
@@ -122,5 +130,17 @@ export type IModalReferFriendsParamList = {
   };
   [EModalReferFriendsRoutes.BtcRewardDetail]: {
     item: IBtcRewardHistoryItem;
+  };
+  [EModalReferFriendsRoutes.PrizeClaim]: {
+    code: string;
+    config: IPrizeClaimConfig;
+  };
+  [EModalReferFriendsRoutes.PrizeClaimSuccess]: {
+    kind: IPrizeItemKind;
+    title: string;
+    description?: string;
+  };
+  [EModalReferFriendsRoutes.PrizeClaimDetail]: {
+    record: IPrizeClaimRecord;
   };
 };
