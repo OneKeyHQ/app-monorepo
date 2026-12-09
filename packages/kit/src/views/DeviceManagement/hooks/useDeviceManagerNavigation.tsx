@@ -48,6 +48,29 @@ export const useDeviceManagerNavigation = () => {
     }
   };
 
+  const pushToAuthenticator = (params: {
+    walletId: string;
+    connectId: string;
+    deviceName?: string;
+    deviceType?: string;
+    deviceColor?: string;
+  }) => {
+    if (isModalStack) {
+      navigation.pushModal(EModalRoutes.DeviceManagementModal, {
+        screen: EModalDeviceManagementRoutes.DeviceAuthenticatorModal,
+        params,
+      });
+    } else {
+      navigation.navigate(ERootRoutes.Main, {
+        screen: ETabRoutes.DeviceManagement,
+        params: {
+          screen: ETabDeviceManagementRoutes.DeviceAuthenticator,
+          params,
+        },
+      });
+    }
+  };
+
   const pushToTroubleshooting = (params: {
     walletWithDevice: IHwQrWalletWithDevice;
   }) => {
@@ -75,6 +98,7 @@ export const useDeviceManagerNavigation = () => {
   return {
     pushToDeviceList,
     pushToDeviceDetail,
+    pushToAuthenticator,
     pushToTroubleshooting,
     pushToBuyHardware,
   };

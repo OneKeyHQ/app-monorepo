@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { MutableRefObject } from 'react';
 
 import {
@@ -20,6 +20,17 @@ type IRecoveryPhraseProtectedDialogType =
 type IUseRecoveryPhraseProtectedOptions = {
   dialogType?: IRecoveryPhraseProtectedDialogType;
   enabled?: boolean;
+};
+
+export type ICaptureProtectionStatus =
+  | 'idle'
+  | 'pending'
+  | 'active'
+  | 'failed'
+  | 'unsupported';
+
+export type IUseRecoveryPhraseProtectedResult = {
+  status: ICaptureProtectionStatus;
 };
 
 const showRecoveryPhraseProtectedDialog = (
@@ -120,6 +131,17 @@ type IProtectionConsumer = MutableRefObject<() => void>;
 
 let consumers: IProtectionConsumer[] = [];
 let captureListener: { remove: () => void } | undefined;
+let protectionStatus: ICaptureProtectionStatus = 'idle';
+let protectionGeneration = 0;
+const statusListeners = new Set<(status: ICaptureProtectionStatus) => void>();
+
+const setProtectionStatus = (next: ICaptureProtectionStatus) => {
+  if (protectionStatus === next) {
+    return;
+  }
+  protectionStatus = next;
+  statusListeners.forEach((listener) => listener(next));
+};
 
 // A capture event can fire several times in a burst (screenshot + the recording
 // state change), so settle before showing anything.
@@ -144,8 +166,22 @@ const handleCaptureEvent = (eventType: CaptureEventType) => {
 const registerConsumer = (consumer: IProtectionConsumer) => {
   consumers.push(consumer);
   if (consumers.length === 1) {
-    void CaptureProtection.prevent();
+    protectionGeneration += 1;
+    const gen = protectionGeneration;
+    setProtectionStatus('pending');
     captureListener = CaptureProtection.addListener(handleCaptureEvent);
+    void Promise.resolve(CaptureProtection.prevent()).then(
+      () => {
+        if (protectionGeneration === gen && consumers.length > 0) {
+          setProtectionStatus('active');
+        }
+      },
+      () => {
+        if (protectionGeneration === gen && consumers.length > 0) {
+          setProtectionStatus('failed');
+        }
+      },
+    );
   }
 };
 
@@ -154,8 +190,10 @@ const unregisterConsumer = (consumer: IProtectionConsumer) => {
   if (consumers.length > 0) {
     return;
   }
+  protectionGeneration += 1;
+  setProtectionStatus('idle');
   debouncedShow.cancel();
-  void CaptureProtection.allow();
+  void Promise.resolve(CaptureProtection.allow()).catch(() => undefined);
   captureListener?.remove();
   captureListener = undefined;
 };
@@ -163,8 +201,14 @@ const unregisterConsumer = (consumer: IProtectionConsumer) => {
 export const useRecoveryPhraseProtected = ({
   dialogType = 'recoveryPhrase',
   enabled = true,
-}: IUseRecoveryPhraseProtectedOptions = {}) => {
+}: IUseRecoveryPhraseProtectedOptions = {}): IUseRecoveryPhraseProtectedResult => {
   const intl = useIntl();
+  const [status, setStatus] = useState<ICaptureProtectionStatus>(() => {
+    if (!enabled) {
+      return 'idle';
+    }
+    return consumers.length > 0 ? protectionStatus : 'pending';
+  });
   // Held in a ref so a new intl identity or a changed dialogType never churns
   // the registration — re-registering would momentarily drop the count to zero
   // and release protection while the phrase is still on screen.
@@ -173,9 +217,29 @@ export const useRecoveryPhraseProtected = ({
 
   useEffect(() => {
     if (!enabled) {
+      setStatus('idle');
       return;
     }
+    statusListeners.add(setStatus);
     registerConsumer(showRef);
-    return () => unregisterConsumer(showRef);
+    setStatus(protectionStatus);
+    return () => {
+      statusListeners.delete(setStatus);
+      unregisterConsumer(showRef);
+    };
   }, [enabled, showRef]);
+
+  // Synchronously report 'pending' on the first render when `enabled` flips
+  // false -> true (before useEffect fires) so sensitive views never mount
+  // unprotected during the transition frame.
+  let effectiveStatus: ICaptureProtectionStatus;
+  if (!enabled) {
+    effectiveStatus = 'idle';
+  } else if (status === 'idle') {
+    effectiveStatus = 'pending';
+  } else {
+    effectiveStatus = status;
+  }
+
+  return { status: effectiveStatus };
 };

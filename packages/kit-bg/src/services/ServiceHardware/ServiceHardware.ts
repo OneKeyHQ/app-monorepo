@@ -123,6 +123,8 @@ import {
 } from './hardwareUiEventStateMachine';
 import { copyWalletSessionUiMetadata } from './hardwareUiPayloadUtils';
 import { HardwareVerifyManager } from './HardwareVerifyManager';
+import { ServiceHardwareTimeSyncScheduler } from './ServiceHardwareTimeSyncScheduler';
+import { ServiceHardwareTotpManager } from './ServiceHardwareTotpManager';
 import serviceHardwareUtils from './serviceHardwareUtils';
 import { mapThirdPartySearchTargetToSearchDevice } from './thirdPartyDeviceMapping';
 
@@ -152,6 +154,16 @@ import type {
   IShouldAuthenticateFirmwareParams,
 } from './HardwareVerifyManager';
 import type { IHardwareHomeScreenResponse } from './ServerType';
+import type {
+  IDeviceTimeGetResult,
+  IDeviceTimeSyncMode,
+  IDeviceTimeSyncResult,
+  IHardwareTotpSdkBridge,
+  ITotpAccountImportPayload,
+  ITotpDeviceStatus,
+  ITotpExportResult,
+  ITotpImportResult,
+} from './ServiceHardwareTotpManager';
 import type { IDBDevice, IDBDeviceSettings } from '../../dbs/local/types';
 import type { ISimpleDBAppStatus } from '../../dbs/simple/entity/SimpleDbEntityAppStatus';
 import type {
@@ -405,6 +417,109 @@ const LINUX_UDEV_RULES_INSTALL_MAX_ATTEMPTS = 2;
 @backgroundClass()
 class ServiceHardware extends ServiceBase {
   private deviceStateSyncQueues = new Map<string, Promise<void>>();
+
+  private totpManagerInstance?: ServiceHardwareTotpManager;
+
+  private timeSyncSchedulerInstance?: ServiceHardwareTimeSyncScheduler;
+
+  private getTotpManager(): ServiceHardwareTotpManager {
+    if (!this.totpManagerInstance) {
+      const resolveCallContext = (
+        callMode:
+          | 'interactive'
+          | 'interactive_no_ble_dialog'
+          | 'background_silent',
+      ) => {
+        if (callMode === 'background_silent') {
+          return EHardwareCallContext.BACKGROUND_NON_INTERACTIVE;
+        }
+        if (callMode === 'interactive_no_ble_dialog') {
+          return EHardwareCallContext.USER_INTERACTION_NO_BLE_DIALOG;
+        }
+        return EHardwareCallContext.USER_INTERACTION;
+      };
+
+      this.totpManagerInstance = new ServiceHardwareTotpManager({
+        runOperation: async (
+          { connectId, callMode, debugMethodName, suppressResultLog },
+          op,
+        ) => {
+          if (callMode === 'background_silent') {
+            return op();
+          }
+          const dbDevice = await localDb
+            .getDeviceByQuery({ connectId })
+            .catch(() => undefined);
+          return this.backgroundApi.serviceHardwareUI.withHardwareProcessing(
+            () => op(),
+            {
+              deviceParams: dbDevice ? { dbDevice } : undefined,
+              hideCheckingDeviceLoading: true,
+              skipDeviceCancel: callMode === 'interactive_no_ble_dialog',
+              debugMethodName,
+              suppressResultLog,
+            },
+          );
+        },
+        resolveSdkForConnectId: async ({ connectId, callMode }) => {
+          const hardwareCallContext = resolveCallContext(callMode);
+          const compatibleConnectId = await this.getCompatibleConnectId({
+            connectId,
+            hardwareCallContext,
+          });
+          const hardwareSDK = await this.getSDKInstance({
+            connectId: compatibleConnectId,
+            connectProtocol: 'V2',
+            hardwareCallContext,
+            ...(callMode === 'background_silent'
+              ? { persistTransportType: false }
+              : {}),
+          });
+          return {
+            compatibleConnectId,
+            sdk: hardwareSDK as unknown as IHardwareTotpSdkBridge,
+          };
+        },
+        isDeviceUnlocked: async ({ compatibleConnectId, callMode }) => {
+          try {
+            const state = await this.getDeviceState({
+              connectId: compatibleConnectId,
+              params: { scope: 'runtime' },
+              hardwareCallContext: resolveCallContext(callMode),
+              silentMode: true,
+            });
+            return typeof state?.status?.unlocked === 'boolean'
+              ? state.status.unlocked
+              : undefined;
+          } catch {
+            return undefined;
+          }
+        },
+        convertHardwareResponse: (fn, options) =>
+          this.convertHardwareResponse(fn as any, options),
+      });
+    }
+    return this.totpManagerInstance;
+  }
+
+  private getTimeSyncScheduler(): ServiceHardwareTimeSyncScheduler {
+    if (!this.timeSyncSchedulerInstance) {
+      this.timeSyncSchedulerInstance = new ServiceHardwareTimeSyncScheduler({
+        syncSilent: ({ connectId }) =>
+          this.getTotpManager().syncDeviceTime({
+            connectId,
+            mode: 'background_silent',
+          }),
+        isDeviceConnected: (connectId) =>
+          this.isHardwareDeviceConnected({ connectId }),
+        isInteractiveBusy: () =>
+          Boolean(
+            this.backgroundApi.serviceHardwareUI?.hardwareProcessingManager?.getActiveOneKeyOperationLease(),
+          ),
+      });
+    }
+    return this.timeSyncSchedulerInstance;
+  }
 
   private getDeviceStateSyncKeys(values: Array<string | null | undefined>) {
     const keys = values
@@ -747,6 +862,12 @@ class ServiceHardware extends ServiceBase {
           this.deviceProtocolByConnectId.set(normalizedConnectId, protocol);
         }
         this.bindDeviceProtocolToSDK({ connectId, protocol });
+        if (protocol === 'V2') {
+          this.getTimeSyncScheduler().notifyConnected({
+            connectId,
+            protocol,
+          });
+        }
         if (previousProtocol !== protocol) {
           changedConnectIds.push(connectId);
         }
@@ -2023,9 +2144,15 @@ class ServiceHardware extends ServiceBase {
           }
         )?.serialNo;
         const { features } = message.device || {};
+        const resolvedProtocol =
+          message.device?.state?.protocol ?? features?.protocol;
         void this.rememberDeviceProtocol({
           connectIds: [activeConnectId, serialNo || message.device?.uuid],
-          protocol: message.device?.state?.protocol ?? features?.protocol,
+          protocol: resolvedProtocol,
+        });
+        this.getTimeSyncScheduler().notifyConnected({
+          connectId: activeConnectId ?? undefined,
+          protocol: resolvedProtocol,
         });
         const deviceId = features
           ? deviceUtils.getRawDeviceId({
@@ -2103,6 +2230,9 @@ class ServiceHardware extends ServiceBase {
             .catch(() => undefined);
         }
         const activeConnectId = message.device?.connectId;
+        this.getTimeSyncScheduler().notifyDisconnected({
+          connectId: activeConnectId ?? undefined,
+        });
         if (activeConnectId) {
           if (this.hardwareUiEventState.connectId === activeConnectId) {
             if (
@@ -4173,6 +4303,88 @@ class ServiceHardware extends ServiceBase {
           },
           uiMode === 'silent' ? { silentMode: true } : undefined,
         ),
+    });
+  }
+
+  @backgroundMethod()
+  async getDeviceTotpStatus({
+    connectId,
+    timeoutMs,
+    interactive,
+  }: {
+    connectId: string;
+    timeoutMs?: number;
+    interactive?: boolean;
+  }): Promise<ITotpDeviceStatus> {
+    return this.getTotpManager().getTotpStatus({
+      connectId,
+      timeoutMs,
+      interactive,
+    });
+  }
+
+  @backgroundMethod()
+  async importDeviceTotpAccounts({
+    connectId,
+    accounts,
+    timeoutMs,
+  }: {
+    connectId: string;
+    accounts: ITotpAccountImportPayload[];
+    timeoutMs?: number;
+  }): Promise<ITotpImportResult> {
+    return this.getTotpManager().importTotpAccounts({
+      connectId,
+      accounts,
+      timeoutMs,
+    });
+  }
+
+  @backgroundMethod()
+  async exportDeviceTotpAccounts({
+    connectId,
+    timeoutMs,
+  }: {
+    connectId: string;
+    timeoutMs?: number;
+  }): Promise<ITotpExportResult> {
+    return this.getTotpManager().exportTotpAccounts({ connectId, timeoutMs });
+  }
+
+  @backgroundMethod()
+  async syncDeviceTime({
+    connectId,
+    unixSecond,
+    unixTimestamp,
+    mode = 'manual_confirm',
+    timeoutMs,
+  }: {
+    connectId: string;
+    unixSecond?: number;
+    unixTimestamp?: number;
+    mode?: IDeviceTimeSyncMode;
+    timeoutMs?: number;
+  }): Promise<IDeviceTimeSyncResult> {
+    return this.getTotpManager().syncDeviceTime({
+      connectId,
+      unixSecond,
+      unixTimestamp,
+      mode,
+      timeoutMs,
+    });
+  }
+
+  @backgroundMethod()
+  async getDeviceTime({
+    connectId,
+    timeoutMs,
+  }: {
+    connectId: string;
+    timeoutMs?: number;
+  }): Promise<IDeviceTimeGetResult> {
+    return this.getTotpManager().getDeviceTime({
+      connectId,
+      timeoutMs,
     });
   }
 

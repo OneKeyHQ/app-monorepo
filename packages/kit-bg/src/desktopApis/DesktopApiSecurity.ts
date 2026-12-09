@@ -119,9 +119,20 @@ class DesktopApiSecurity {
     try {
       const win =
         globalThis.$desktopMainAppFunctions?.getSafelyBrowserWindow?.();
-      win?.setContentProtection(enabled);
+      if (!win) {
+        if (enabled) {
+          throw new OneKeyLocalError(
+            'BrowserWindow unavailable for content protection',
+          );
+        }
+        return;
+      }
+      win.setContentProtection(enabled);
     } catch (error) {
       logger.error('[SET_CONTENT_PROTECTION] Error:', error);
+      if (enabled) {
+        throw error;
+      }
     }
   }
 
