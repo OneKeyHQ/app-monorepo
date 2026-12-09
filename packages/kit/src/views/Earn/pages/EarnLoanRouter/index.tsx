@@ -1732,12 +1732,11 @@ function EarnLoanRouterPage() {
   if (isBorrowOnlyContinuation && collateralAmount !== '') {
     setCollateralAmount('');
   }
-  // A send whose outcome nothing can check holds the form as it was until a
-  // recheck settles it or the user dismisses it (T5)
+  // An unresolved send holds the form until a recheck settles it.
   const isFundingBlocked = run.isBlocked || payWith.isSwapBlocked;
   // What another pair or an earlier window left in this market: the store
   // turns the press's claim down after the user confirms, so the press waits
-  // until it is finished or dismissed there (LOANS-33)
+  // until the previous operation is resolved (LOANS-33)
   const loanGroupPlan = useMemo(
     () =>
       selectedRoute &&
@@ -3710,7 +3709,6 @@ function EarnLoanRouterPage() {
   }
 
   const isRecheckingBlocked = run.isRechecking || payWith.isRecheckingFunding;
-  const isDismissingBlocked = run.isDismissing || payWith.isDismissingFunding;
   const recheckBlocked = () => {
     if (run.isBlocked)
       void run
@@ -3721,16 +3719,6 @@ function EarnLoanRouterPage() {
         });
     if (payWith.isSwapBlocked) void payWith.reconcileFunding();
   };
-  // Runs once the user confirms in the notice's dialog: the send may still
-  // land, and History is where it would show
-  const dismissBlocked = async () => {
-    const commits = [
-      run.canDismiss ? run.dismiss : undefined,
-      payWith.canDismissFunding ? payWith.dismissFunding : undefined,
-    ].flatMap((commit) => (commit ? [commit] : []));
-    await Promise.all(commits.map((commit) => commit()));
-  };
-
   // Over the button, besides the steps or the ways: a send whose outcome is
   // unknown (T5), or a collateral switch to turn on. History is the title
   // bar's clock (G5.19)
@@ -3742,9 +3730,6 @@ function EarnLoanRouterPage() {
           testID="loan-blocked"
           onRecheck={recheckBlocked}
           isRechecking={isRecheckingBlocked}
-          canDismiss={run.canDismiss || payWith.canDismissFunding}
-          onDismiss={dismissBlocked}
-          isDismissing={isDismissingBlocked}
         />
       ) : null,
       hasLeftoverFunding && !isFundingBlocked && !isPressRunning ? (

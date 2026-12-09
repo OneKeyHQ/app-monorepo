@@ -5,12 +5,6 @@ import { useIntl } from 'react-intl';
 import { Toast } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
-import {
-  abandonEarnFunding,
-  getEarnFundingAbandonCandidate,
-  isEarnFundingSendLive,
-} from '../../pages/EarnRouter/earnFundingRegistry';
-
 type ICapture = {
   // Same record on a mounted surface
   isMounted: () => boolean;
@@ -33,7 +27,10 @@ export type IEarnUnknownSendRecovery = {
   // Resolves true once the send is let go
   dismiss: () => Promise<boolean>;
 };
-export type IEarnFundingUnknownRecovery = IEarnUnknownSendRecovery;
+export type IEarnFundingUnknownRecovery = Pick<
+  IEarnUnknownSendRecovery,
+  'isRechecking' | 'recheck'
+>;
 
 /**
  * The T5 way out of a send whose outcome is unknown: Recheck runs the flow's
@@ -54,9 +51,9 @@ export function useEarnUnknownSendRecovery<
   // The flow's own reconcile of that send
   recheck: () => Promise<unknown>;
   // What may be let go once a recheck could not settle it
-  readCandidate: (scope: string) => Promise<TCandidate | undefined>;
+  readCandidate?: (scope: string) => Promise<TCandidate | undefined>;
   // Lets go of that exact attempt; resolves false when it has changed
-  abandon: (scope: string, candidate: TCandidate) => Promise<boolean>;
+  abandon?: (scope: string, candidate: TCandidate) => Promise<boolean>;
   // Whether a window still has the send under way
   isSendLive?: (scope: string) => Promise<boolean>;
   // The surface's own currency check, captured when an action starts
@@ -107,7 +104,7 @@ export function useEarnUnknownSendRecovery<
         await recheck();
         // What the recheck could not settle may be let go once the user
         // confirms, unless its send is still under way somewhere
-        const candidate = await readCandidate(scope);
+        const candidate = await readCandidate?.(scope);
         const live = candidate ? await isLive(scope) : false;
         if (captured.isCurrent())
           setDismissible(
@@ -128,7 +125,7 @@ export function useEarnUnknownSendRecovery<
 
   const runDismiss = useCallback(async () => {
     const target = dismissible;
-    if (!target || isDismissingRef.current) return false;
+    if (!target || !abandon || isDismissingRef.current) return false;
     const clear = () =>
       setDismissible((current) => (current === target ? undefined : current));
     if (!target.isCurrent()) {
@@ -165,36 +162,15 @@ export function useEarnUnknownSendRecovery<
   };
 }
 
-const abandonFunding = async (
-  scope: string,
-  candidate: { attemptId: string },
-) => (await abandonEarnFunding(scope, candidate.attemptId)).applied;
-
-/** T5 for an Earn funding record: the background decides what may go. */
+/** Rechecks a funding send while retaining its claim. */
 export function useEarnFundingUnknownRecovery({
   scope,
   recheck,
-  isSendLive,
   capture,
 }: {
   scope: string | undefined;
   recheck: () => Promise<unknown>;
-  // Sends the funding registry does not hold, such as a Loans send
-  isSendLive?: (scope: string) => Promise<boolean>;
   capture?: () => () => boolean;
 }): IEarnFundingUnknownRecovery {
-  const isLive = useCallback(
-    async (target: string) =>
-      (await isEarnFundingSendLive(target)) ||
-      Boolean(await isSendLive?.(target)),
-    [isSendLive],
-  );
-  return useEarnUnknownSendRecovery({
-    scope,
-    recheck,
-    readCandidate: getEarnFundingAbandonCandidate,
-    abandon: abandonFunding,
-    isSendLive: isLive,
-    capture,
-  });
+  return useEarnUnknownSendRecovery({ scope, recheck, capture });
 }

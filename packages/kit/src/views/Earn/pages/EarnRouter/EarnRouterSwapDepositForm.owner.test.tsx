@@ -58,14 +58,6 @@ const mockShowDialog = jest.fn<void, [{ onConfirm: () => Promise<void> }]>();
 const mockReleaseLive = jest.fn();
 const mockHoldSend = jest.fn(async (_scope: string) => mockReleaseLive);
 let mockHeldScopes = new Set<string>();
-const mockAbandonCandidate = jest.fn<
-  Promise<{ attemptId: string } | undefined>,
-  [string]
->();
-const mockAbandonFunding = jest.fn<
-  Promise<{ applied: boolean }>,
-  [string, string]
->();
 const mockQuote = jest.fn<Promise<IFetchQuoteResult>, [IQuoteRequest]>();
 const mockStakeSummary = jest.fn(async (_params: { amount: string }) => ({}));
 const mockLendingSummary = jest.fn(
@@ -415,11 +407,6 @@ jest.mock('./earnFundingRegistry', () => ({
   releaseEarnFunding: jest.fn(),
   holdEarnFundingSend: (scope: string) => mockHoldSend(scope),
   isEarnFundingSendHeld: (scope: string) => mockHeldScopes.has(scope),
-  isEarnFundingSendLive: async (scope: string) => mockHeldScopes.has(scope),
-  getEarnFundingAbandonCandidate: (scope: string) =>
-    mockAbandonCandidate(scope),
-  abandonEarnFunding: (scope: string, attemptId: string) =>
-    mockAbandonFunding(scope, attemptId),
 }));
 jest.mock('./earnRouterSwap', () => ({
   EarnSwapError: class EarnSwapError extends Error {
@@ -541,8 +528,6 @@ beforeEach(() => {
   mockReleaseLive.mockClear();
   mockHoldSend.mockClear();
   mockHeldScopes = new Set();
-  mockAbandonCandidate.mockReset().mockResolvedValue(undefined);
-  mockAbandonFunding.mockReset().mockResolvedValue({ applied: true });
   mockReleaseReservation.mockClear();
   mockLendingSummary.mockClear();
   mockStakeSummary.mockClear();
@@ -719,9 +704,7 @@ describe.each([
       expect(action().disabled).toBe(false);
     });
 
-    // T5: a swap whose outcome is unknown, that no window is sending, is
-    // blocked in place: Recheck, and Dismiss once a recheck could not settle
-    // it and the user confirms. Pending stays for one on its way
+    // A swap stays blocked if the recheck cannot determine its outcome.
     const sendable = { ...summary, provider: 'spark' };
     const settleQuote = async () => {
       await act(async () => {});
@@ -729,23 +712,19 @@ describe.each([
       await act(async () => jest.advanceTimersByTimeAsync(350));
     };
 
-    it('blocks an unknown swap in place and lets it go only after a recheck and a confirm', async () => {
+    it('keeps an unknown swap blocked after rechecking and reopening', async () => {
       mockQuote.mockResolvedValue({ toAmount: '5' } as IFetchQuoteResult);
       mockRetainedFunding = { status: 'unknown' };
       mockRefreshFunding.mockImplementation(async () => mockRetainedFunding);
-      mockAbandonCandidate.mockResolvedValue({ attemptId: 'attempt-1' });
-      mockAbandonFunding.mockImplementation(async () => {
-        mockRetainedFunding = undefined;
-        return { applied: true };
-      });
       const openPicker = jest.fn();
-      render(
+      const draw = () => (
         <EarnRouterSwapDepositForm
           {...props}
           summaryRequest={sendable}
           onOpenPayWith={openPicker}
-        />,
+        />
       );
+      const view = render(draw());
       await settleQuote();
       expect(
         screen.getByTestId('earn-router-funding-unknown-recheck'),
@@ -769,22 +748,28 @@ describe.each([
       expect(scope).toBeTruthy();
       // Nothing to recover from a claim without a transaction
       expect(mockReconcile).not.toHaveBeenCalled();
-      expect(mockAbandonCandidate).toHaveBeenCalledWith(scope);
-      fireEvent.click(
-        screen.getByTestId('earn-router-funding-unknown-dismiss'),
-      );
-      expect(mockShowDialog).toHaveBeenCalledTimes(1);
-      expect(mockAbandonFunding).not.toHaveBeenCalled();
-      await act(async () => mockShowDialog.mock.calls[0]?.[0].onConfirm());
-      expect(mockAbandonFunding).toHaveBeenCalledWith(scope, 'attempt-1');
+      expect(action().disabled).toBe(true);
       expect(
-        screen.queryByTestId('earn-router-funding-unknown-recheck'),
+        screen.queryByTestId('earn-router-funding-unknown-dismiss'),
       ).toBeNull();
+      expect(
+        screen.getByTestId<HTMLButtonElement>(
+          'earn-router-funding-unknown-recheck',
+        ).disabled,
+      ).toBe(false);
+
+      view.unmount();
+      render(draw());
       await settleQuote();
-      expect(action().disabled).toBe(false);
+      expect(action().disabled).toBe(true);
+      expect(
+        screen.getByTestId<HTMLButtonElement>(
+          'earn-router-funding-unknown-recheck',
+        ).disabled,
+      ).toBe(false);
     });
 
-    it('offers only Recheck where the background lets nothing go', async () => {
+    it('reconciles an unknown swap with recovery metadata and keeps it blocked if still unresolved', async () => {
       mockQuote.mockResolvedValue({ toAmount: '5' } as IFetchQuoteResult);
       mockRetainedFunding = {
         status: 'unknown',
@@ -807,14 +792,15 @@ describe.each([
         );
       });
       expect(mockReconcile).toHaveBeenCalledTimes(1);
-      expect(mockAbandonCandidate).toHaveBeenCalledTimes(1);
+      expect(action().disabled).toBe(true);
       expect(
         screen.queryByTestId('earn-router-funding-unknown-dismiss'),
       ).toBeNull();
       expect(
-        screen.getByTestId('earn-router-funding-unknown-recheck'),
-      ).toBeTruthy();
-      expect(mockAbandonFunding).not.toHaveBeenCalled();
+        screen.getByTestId<HTMLButtonElement>(
+          'earn-router-funding-unknown-recheck',
+        ).disabled,
+      ).toBe(false);
     });
 
     it('keeps Pending, without Dismiss, for a swap on its way or still in the wallet', async () => {

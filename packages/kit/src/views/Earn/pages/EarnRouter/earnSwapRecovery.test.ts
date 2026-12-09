@@ -26,7 +26,7 @@ const mockRestoreHistory = jest.fn<
 const mockHistoryDetails = jest.fn<Promise<unknown>, [unknown]>();
 const mockRpc = jest.fn<
   Promise<unknown[]>,
-  [{ request: { method: string } }]
+  [{ request: { method: string; params?: unknown[] } }]
 >();
 const mockSettle = jest.fn<Promise<void>, [string, string, string]>();
 const mockRecoverFunding = jest.fn<Promise<void>, [string]>();
@@ -228,10 +228,12 @@ function mockSourceReceipt({
   status,
   from = evmWallet.address,
   logs = [],
+  finalizedHeight = '0x5',
 }: {
   status?: '0x0' | '0x1';
   from?: string;
   logs?: unknown[];
+  finalizedHeight?: string;
 }) {
   const response = new Map<string, unknown>([
     ['eth_chainId', '0x1'],
@@ -252,7 +254,10 @@ function mockSourceReceipt({
     ],
   ]);
   mockRpc.mockImplementation(async ({ request }) => [
-    response.get(request.method),
+    request.method === 'eth_getBlockByNumber' &&
+    request.params?.[0] === 'finalized'
+      ? { number: finalizedHeight, hash: BLOCK_HASH }
+      : response.get(request.method),
   ]);
 }
 
@@ -329,6 +334,12 @@ it.each([
     end: 'kept',
   },
   {
+    receipt: 'reverted above the finalized block',
+    status: '0x0' as const,
+    finalizedHeight: '0x4',
+    end: 'kept',
+  },
+  {
     receipt: 'executed with a proven credit',
     status: '0x1' as const,
     end: 'funded',
@@ -341,7 +352,7 @@ it.each([
   { receipt: 'missing', status: undefined, end: 'kept' },
 ])(
   'acts on a remotely failed swap only by its own receipt ($receipt)',
-  async ({ receipt, status, end }) => {
+  async ({ receipt, status, finalizedHeight, end }) => {
     mockRefresh.mockResolvedValue({
       ...state,
       txId: TX_ID,
@@ -353,6 +364,7 @@ it.each([
     mockFetchState.mockResolvedValue({ state: ESwapTxHistoryStatus.FAILED });
     mockSourceReceipt({
       status,
+      finalizedHeight,
       from: receipt.includes('another')
         ? `0x${'c'.repeat(40)}`
         : evmWallet.address,
@@ -766,17 +778,20 @@ describe('a swap History sped up or cancelled', () => {
   }) {
     let headReads = 0;
     mockRpc.mockImplementation(async ({ request }) => {
-      const { params } = request as { method: string; params?: unknown[] };
+      const { params } = request;
       switch (request.method) {
         case 'eth_chainId':
           return ['0x1'];
-        case 'eth_blockNumber':
-          headReads += 1;
-          return [heads[headReads - 1] ?? '0x9'];
         case 'eth_getTransactionCount':
           return [count];
-        case 'eth_getBlockByNumber':
-          return [{ number: '0x5', hash: BLOCK_HASH }];
+        case 'eth_getBlockByNumber': {
+          let number = params?.[0];
+          if (number === 'finalized') {
+            headReads += 1;
+            number = heads[headReads - 1] ?? '0x9';
+          }
+          return [{ number, hash: BLOCK_HASH }];
+        }
         case 'eth_call':
           return [`0x${evmOutput.decimals.toString(16).padStart(64, '0')}`];
         case 'eth_getTransactionReceipt':
@@ -874,6 +889,13 @@ describe('a swap History sped up or cancelled', () => {
 
   it.each([
     ['nothing landed and the nonce is open', {}],
+    [
+      'a cancel landed above the finalized block',
+      {
+        landed: { txId: CANCEL, status: '0x1' as const },
+        heads: ['0x4', '0x4', '0x4'],
+      },
+    ],
     [
       // Four heads for the first reads and the nonce read; the second
       // reads come from a node behind it

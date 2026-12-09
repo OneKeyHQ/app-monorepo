@@ -42,7 +42,6 @@ import { buildKeyboardPressProps } from '@onekeyhq/kit/src/views/Earn/components
 import {
   EarnFundingUnknownNotice,
   useEarnFundingUnknownRecovery,
-  useEarnUnknownSendRecovery,
 } from '@onekeyhq/kit/src/views/Earn/components/EarnFundingUnknownNotice';
 import { isEarnOwnerGuardedAccount } from '@onekeyhq/kit/src/views/Earn/hooks/earnOwnerGuard';
 import {
@@ -122,7 +121,6 @@ import { EarnBalanceNoteContext } from '../../../components/StakingAmountInput';
 import { ProtocolSwitcher } from '../../../components/UniversalStake';
 import {
   getPermitStakeWorkflowKey,
-  permitStakeWorkflowRegistry,
   usePermitStakeWorkflowBlocked,
 } from '../../../earnDepositTask/permitStakeWorkflowRegistry';
 import { depositTaskRegistry } from '../../../earnDepositTask/registry';
@@ -166,7 +164,6 @@ import type {
 } from './ManagePositionContent';
 import type { IWithdrawSuccessInfo } from './WithdrawSection';
 import type { IManagePageV2ReceiveInputConfig } from '../../../components/ManagePageV2ReceiveInput';
-import type { IPermitStakeWorkflowBlocked } from '../../../earnDepositTask/permitStakeWorkflowRegistry';
 
 function isSameStakeAsset(a: IEarnTokenItem, b: IEarnTokenItem) {
   return (
@@ -839,8 +836,7 @@ const StakeSectionContent = ({
     if (trackedDestinationTxId && !handoff) void reconcileDestination();
   }, [handoff, reconcileDestination, trackedDestinationTxId]);
   // A destination send whose outcome is unknown and that no confirmation in
-  // this window still holds: blocked in place until a Recheck settles it or
-  // the user dismisses it (T5). History stays on the title bar's clock.
+  // this window still holds: blocked in place until a Recheck settles it. History stays on the title bar's clock.
   const isDestinationUnknown =
     destination?.status === 'unknown' &&
     !(destinationKey && isEarnFundingSendHeld(destinationKey));
@@ -850,7 +846,7 @@ const StakeSectionContent = ({
     capture: captureDestinationScope,
   });
   // A permit deposit into this vault whose send ended with neither a result
-  // nor a hash: it holds the vault until the user lets it go (T5). Keyed as
+  // nor a hash: it holds the vault while its outcome is unknown. Keyed as
   // the stake form keys it.
   const permitWorkflowKey =
     destinationAccountAddress && providerName
@@ -867,27 +863,15 @@ const StakeSectionContent = ({
     permitWorkflowKey,
     accountId,
   );
-  const readBlockedPermit = useCallback(
-    async (key: string) =>
-      permitStakeWorkflowRegistry.findBlocked(key, accountId),
-    [accountId],
-  );
-  const dismissBlockedPermit = useCallback(
-    async (key: string, blocked: IPermitStakeWorkflowBlocked) =>
-      permitStakeWorkflowRegistry.dismissBlocked(key, accountId, blocked),
-    [accountId],
-  );
   // Nothing can look up a send that has no hash, and a hash that arrives late
   // moves the deposit on by itself: a Recheck reads the position again, and
   // the deposit's state after it
   const recheckPermitDeposit = useCallback(async () => {
     onRefreshTokenInfo?.();
   }, [onRefreshTokenInfo]);
-  const permitRecovery = useEarnUnknownSendRecovery({
+  const permitRecovery = useEarnFundingUnknownRecovery({
     scope: blockedPermit ? permitWorkflowKey : undefined,
     recheck: recheckPermitDeposit,
-    readCandidate: readBlockedPermit,
-    abandon: dismissBlockedPermit,
   });
   const isRecoveryBlocked = Boolean(
     (destination && (!handoff || isDestinationUnknown)) || blockedPermit,
@@ -901,9 +885,6 @@ const StakeSectionContent = ({
           void destinationRecovery.recheck();
         }}
         isRechecking={destinationRecovery.isRechecking || isCheckingDestination}
-        canDismiss={destinationRecovery.canDismiss}
-        onDismiss={destinationRecovery.dismiss}
-        isDismissing={destinationRecovery.isDismissing}
       />
     );
   } else if (
@@ -935,9 +916,6 @@ const StakeSectionContent = ({
           void permitRecovery.recheck();
         }}
         isRechecking={permitRecovery.isRechecking}
-        canDismiss={permitRecovery.canDismiss}
-        onDismiss={permitRecovery.dismiss}
-        isDismissing={permitRecovery.isDismissing}
       />
     );
   }

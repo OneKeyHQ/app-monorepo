@@ -1,7 +1,6 @@
 import { act, renderHook } from '@testing-library/react-native';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
-import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 
 import { createPermitStakeWorkflow } from './permitStakeWorkflow';
 import {
@@ -178,47 +177,24 @@ describe('a permit deposit whose outcome is unknown (STK-05)', () => {
     expect(registry.findBlocked('vault', 'owner')).toBeDefined();
   });
 
-  it('lets the owner dismiss the blocked attempt, logs it, and frees the vault', () => {
-    const log = jest.spyOn(defaultLogger.staking.page, 'workflowDiagnostic');
+  it('retains an unknown deposit and blocks a new deposit into the same vault', () => {
     const registry = createPermitStakeWorkflowRegistry();
     const deposit = makeDepositWorkflow({
       type: 'unknown',
       chainConfirmed: false,
     });
     const token = registry.reserve('vault', 'owner', deposit.workflow);
-    if (!token) throw new OneKeyLocalError('Missing reservation');
-    const blocked = registry.findBlocked('vault', 'owner');
-    if (!blocked) throw new OneKeyLocalError('Missing blocked deposit');
-    expect(
-      registry.dismissBlocked('vault', 'owner', {
-        ...blocked,
-        attemptId: 'stale',
-      }),
-    ).toBe(false);
-    expect(registry.dismissBlocked('vault', 'other', blocked)).toBe(false);
-    expect(registry.find('vault', 'owner')).toBeDefined();
-    expect(registry.dismissBlocked('vault', 'owner', blocked)).toBe(true);
-    expect(log).toHaveBeenLastCalledWith({
-      flow: 'earn',
-      step: 'abandonPermitDeposit',
+    expect(registry.findBlocked('vault', 'owner')).toMatchObject({
+      token,
       attemptId: 'deposit-attempt',
-      reason: 'userDismissed',
     });
-    expect(registry.find('vault', 'owner')).toBeUndefined();
-    // The dismissed workflow is no longer watched
-    expect(deposit.listenerCount()).toBe(0);
-    expect(registry.dismissBlocked('vault', 'owner', blocked)).toBe(false);
-    expect(log).toHaveBeenLastCalledWith(
-      expect.objectContaining({ reason: 'claimUnchanged' }),
-    );
     expect(
       registry.reserve(
         'vault',
         'owner',
         makeDepositWorkflow({ type: 'sending' }).workflow,
       ),
-    ).toBeDefined();
-    log.mockRestore();
+    ).toBeUndefined();
   });
 
   it('keeps a deposit that reported its hash after the recheck', () => {
@@ -231,7 +207,7 @@ describe('a permit deposit whose outcome is unknown (STK-05)', () => {
     const blocked = registry.findBlocked('vault', 'owner');
     if (!blocked) throw new OneKeyLocalError('Missing blocked deposit');
     deposit.setStatus({ type: 'handedOff', txid: '0xlate' });
-    expect(registry.dismissBlocked('vault', 'owner', blocked)).toBe(false);
+    expect(registry.findBlocked('vault', 'owner')).toBeUndefined();
     expect(registry.find('vault', 'owner')).toBeDefined();
   });
 
@@ -252,8 +228,7 @@ describe('a permit deposit whose outcome is unknown (STK-05)', () => {
     });
     expect(result.current).toEqual({ token, attemptId: 'deposit-attempt' });
     act(() => {
-      if (result.current)
-        registry.dismissBlocked('vault', 'owner', result.current);
+      deposit.setStatus({ type: 'handedOff', txid: '0xlate' });
     });
     expect(result.current).toBeUndefined();
   });

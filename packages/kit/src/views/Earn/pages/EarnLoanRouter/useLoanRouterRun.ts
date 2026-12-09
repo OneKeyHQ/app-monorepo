@@ -48,7 +48,6 @@ import { useCommittedEarnScopeGuard } from '../../../Staking/hooks/useCommittedE
 import { buildBorrowTag } from '../../../Staking/utils/utils';
 import { showEarnErrorToast } from '../../components/EarnWaysRow/earnErrorToast';
 import {
-  abandonEarnFunding,
   completeEarnFunding,
   getEarnFunding,
   recoverEarnFundingDestination,
@@ -64,7 +63,6 @@ import {
   toEarnFundingOrder,
 } from '../EarnRouter/earnFundingTxReaders';
 
-import { holdLoanSend, isLoanSendLive } from './loanLiveSends';
 import {
   getLoanRunAfterSupply,
   hasLoanSupplySettled,
@@ -144,30 +142,6 @@ const LOAN_UNKNOWN = new OneKeyLocalError(
 type ILoanStepResult = 'done' | 'rejected' | 'failed';
 
 const LOAN_STEPS = ['approval', 'supply', 'delegation', 'borrow'] as const;
-type ILoanStepKey = (typeof LOAN_STEPS)[number];
-
-// The unknown sends a recheck left as they were, with the press they came
-// from: what a confirmed Dismiss lets go, and nothing newer in their place
-type ILoanDismissible = {
-  plan: ILoanExecutionPlan;
-  attempts: { key: string; attemptId: string }[];
-};
-
-async function readLoanDismissible(plan: ILoanExecutionPlan) {
-  const attempts = await Promise.all(
-    LOAN_STEPS.map(async (step) => {
-      const key = loanOperationKey(plan, step);
-      const candidate =
-        await backgroundApiProxy.serviceStaking.getEarnFundingAbandonCandidate(
-          key,
-        );
-      // A send another window still has under way is not let go
-      if (!candidate || (await isLoanSendLive(key))) return [];
-      return [{ key, attemptId: candidate.attemptId }];
-    }),
-  );
-  return attempts.flat();
-}
 
 async function reserveLoanStep(
   plan: ILoanExecutionPlan,
@@ -357,8 +331,6 @@ export function useLoanRouterRun({
   const borrowFunding = useEarnFunding(borrowKey);
   const [isRechecking, setIsRechecking] = useState(false);
   const [isClosingSupply, setIsClosingSupply] = useState(false);
-  const [isDismissing, setIsDismissing] = useState(false);
-  const [dismissible, setDismissible] = useState<ILoanDismissible>();
   useEffect(() => {
     abortRef.current?.abort();
     reconcileAbortRef.current?.abort();
@@ -368,8 +340,6 @@ export function useLoanRouterRun({
     setPhase('idle');
     setIsRechecking(false);
     setIsClosingSupply(false);
-    setIsDismissing(false);
-    setDismissible(undefined);
   }, [
     networkAccountId,
     networkId,
@@ -388,7 +358,7 @@ export function useLoanRouterRun({
   // The wallet's confirm: whether it went out; a rejection or a failed send
   // reads as not sent. A lending transaction is tracked as the Borrow
   // page's are
-  const confirmSend = useCallback(
+  const confirm = useCallback(
     ({
       plan,
       encodedTx,
@@ -397,7 +367,6 @@ export function useLoanRouterRun({
       orderId,
       reservation,
       source,
-      onConfirmationEnd,
     }: {
       plan: ILoanExecutionPlan;
       encodedTx?: IEncodedTx;
@@ -406,9 +375,6 @@ export function useLoanRouterRun({
       orderId?: string;
       reservation: ILoanReservation;
       source?: IEarnFundingReceipt;
-      // Once no send of this confirm can start or is still out, which can be
-      // after the promise settles: the confirm closed while the wallet signs
-      onConfirmationEnd?: () => void;
     }) =>
       new Promise<string | undefined>((resolve, reject) => {
         const recordLateOrder = createLateEarnOrderRecorder();
@@ -458,28 +424,19 @@ export function useLoanRouterRun({
             reject(LOAN_UNKNOWN);
           }
         };
-        let hasEnded = false;
-        const end = () => {
-          if (hasEnded) return;
-          hasEnded = true;
-          onConfirmationEnd?.();
-        };
         const failBeforeSend = (error: unknown) => {
           confirmationClosed = true;
           // The claim stays, but no send of this confirm can start any more
           if (duplicateDestinationGuard) {
             uncertain();
-            end();
             return;
           }
-          void releaseBeforeSend()
-            .then(() => {
-              if (!isSettled) {
-                isSettled = true;
-                reject(error);
-              }
-            }, uncertain)
-            .finally(end);
+          void releaseBeforeSend().then(() => {
+            if (!isSettled) {
+              isSettled = true;
+              reject(error);
+            }
+          }, uncertain);
         };
         void navigationToTxConfirm({
           encodedTx,
@@ -652,11 +609,9 @@ export function useLoanRouterRun({
                 nonce === undefined
                   ? reservation.markSubmitted(txid)
                   : reservation.markSubmitted(txid, { nonce })
-              )
-                .then(() => settle(txid), uncertain)
-                .finally(end);
+              ).then(() => settle(txid), uncertain);
             } else {
-              void retainUnknown().then(uncertain, uncertain).finally(end);
+              void retainUnknown().then(uncertain, uncertain);
             }
             if (encodedTx && stakingInfo) {
               void handleBorrowSuccess({
@@ -712,18 +667,15 @@ export function useLoanRouterRun({
             }
             confirmationOutcomeObserved = true;
             sendObserved = true;
-            void retainUnknown().then(uncertain, uncertain).finally(end);
+            void retainUnknown().then(uncertain, uncertain);
           },
           onSafePreSendFail: () => {
             confirmationClosed = true;
             if (duplicateDestinationGuard) {
               uncertain();
-              end();
               return;
             }
-            void releaseBeforeSend()
-              .then(() => settle(undefined), uncertain)
-              .finally(end);
+            void releaseBeforeSend().then(() => settle(undefined), uncertain);
           },
           onCancel: () => {
             confirmationClosed = true;
@@ -731,19 +683,15 @@ export function useLoanRouterRun({
             if (sendObserved || duplicateDestinationGuard) uncertain();
             else if (preActions.mayHaveSideEffects) {
               cancelledDuringPreActions = preActions.hasRunningAttempt;
-              void retainUnknown()
-                .then(() => {
-                  if (releaseInFlight) return;
-                  // The stored claim keeps the form locked until a late safe
-                  // outcome releases it, even though this workflow has stopped.
-                  if (cancelledDuringPreActions) settle(undefined);
-                  else uncertain();
-                }, uncertain)
-                .finally(end);
+              void retainUnknown().then(() => {
+                if (releaseInFlight) return;
+                // The stored claim keeps the form locked until a late safe
+                // outcome releases it, even though this workflow has stopped.
+                if (cancelledDuringPreActions) settle(undefined);
+                else uncertain();
+              }, uncertain);
             } else
-              void releaseBeforeSend()
-                .then(() => settle(undefined), uncertain)
-                .finally(end);
+              void releaseBeforeSend().then(() => settle(undefined), uncertain);
           },
         })
           .then(() => {
@@ -754,9 +702,7 @@ export function useLoanRouterRun({
               !destinationGuardPending
             ) {
               confirmationClosed = true;
-              void releaseBeforeSend()
-                .then(() => settle(undefined), uncertain)
-                .finally(end);
+              void releaseBeforeSend().then(() => settle(undefined), uncertain);
             }
           })
           .catch((error: unknown) => {
@@ -766,20 +712,6 @@ export function useLoanRouterRun({
       }),
     [navigationToTxConfirm],
   );
-  // The claim a confirm writes is this window's until no send of the confirm
-  // can start or is still out: no other window dismisses it while the wallet
-  // may still sign it, also after the confirm closed
-  const confirm = useCallback(
-    async ({
-      step,
-      ...params
-    }: Parameters<typeof confirmSend>[0] & { step: ILoanStepKey }) => {
-      const release = await holdLoanSend(loanOperationKey(params.plan, step));
-      return confirmSend({ ...params, onConfirmationEnd: release });
-    },
-    [confirmSend],
-  );
-
   // Without a transaction ID, finality cannot be established.
   const waitForFinal = useCallback(
     async (
@@ -798,7 +730,22 @@ export function useLoanRouterRun({
       if (signal.aborted) {
         throw LOAN_STOPPED;
       }
-      return toLoanTxOutcome(status);
+      const outcome = toLoanTxOutcome(status);
+      const sendNetworkId = plan.route.market.networkId;
+      if (
+        outcome === 'failed' &&
+        networkUtils.isEvmNetwork({ networkId: sendNetworkId })
+      ) {
+        const read = await createEarnFundingTxReaders({
+          networkId: sendNetworkId,
+          address: plan.accountAddress,
+        })
+          .readTx(txid)
+          .catch(() => 'unreadable');
+        if (signal.aborted) throw LOAN_STOPPED;
+        if (read !== 'reverted') return 'pending';
+      }
+      return outcome;
     },
     [],
   );
@@ -904,7 +851,6 @@ export function useLoanRouterRun({
         await assertLoanAccount(plan);
         const reservation = await reserveLoanStep(plan, 'approval');
         const txid = await confirm({
-          step: 'approval',
           plan,
           reservation,
           approvesInfo: [approveInfo(amount)],
@@ -959,7 +905,6 @@ export function useLoanRouterRun({
           const encodedTx = parseBorrowEncodedTx(resp.tx);
           const delegation = await reserveLoanStep(plan, 'delegation');
           const txid = await confirm({
-            step: 'delegation',
             plan,
             encodedTx,
             reservation: delegation,
@@ -991,7 +936,6 @@ export function useLoanRouterRun({
         orderId: resp.orderId,
       });
       const txid = await confirm({
-        step: 'borrow',
         plan,
         encodedTx,
         stakingInfo,
@@ -1084,7 +1028,6 @@ export function useLoanRouterRun({
         orderId: resp.orderId,
       });
       const txid = await confirm({
-        step: 'supply',
         plan,
         encodedTx,
         stakingInfo,
@@ -1638,15 +1581,7 @@ export function useLoanRouterRun({
             // None of them can move the funds any more
             outcome = 'failed';
           } else {
-            // History's status of a replaced hash says nothing of the one
-            // that runs
-            const latest = await refreshEarnFunding(key);
-            if (
-              latest?.status !== 'submitted' ||
-              latest.txId !== record.txId ||
-              latest.replacements?.length
-            )
-              return;
+            return;
           }
         }
         outcome ??= await waitForFinal(plan, record.txId, controller.signal);
@@ -1696,13 +1631,7 @@ export function useLoanRouterRun({
       for (const step of LOAN_STEPS) {
         if (await reconcileStep(step)) return;
       }
-      // What the recheck could not settle may be dismissed once the user
-      // confirms (T5)
-      const attempts = await readLoanDismissible(plan);
-      if (isCurrent()) {
-        setDismissible(attempts.length ? { plan, attempts } : undefined);
-        setPhase('idle');
-      }
+      if (isCurrent()) setPhase('idle');
     } catch (error) {
       if (isCurrent()) showError(error);
     } finally {
@@ -1711,45 +1640,6 @@ export function useLoanRouterRun({
       if (isCurrent()) setIsRechecking(false);
     }
   }, [ownerPlan, restoreBorrow, scope, showError, showTxFailed, waitForFinal]);
-
-  // Lets go, once the user confirmed, of the sends the last recheck left as
-  // they were: those attempts only, never a newer send in their place
-  const dismissingRef = useRef(false);
-  const dismiss = useCallback(async () => {
-    const target = dismissible;
-    if (!target?.plan.isCurrent() || dismissingRef.current) return false;
-    const { plan } = target;
-    dismissingRef.current = true;
-    setIsDismissing(true);
-    try {
-      await assertLoanAccount(plan);
-      // A window that started signing one since the recheck keeps them all
-      for (const { key } of target.attempts) {
-        if (await isLoanSendLive(key)) return false;
-      }
-      for (const { key, attemptId } of target.attempts) {
-        // Through the registry, so no read already on its way brings the
-        // dismissed send back; a record that changed since stays
-        const result = await abandonEarnFunding(key, attemptId);
-        await refreshEarnFunding(key);
-        if (!result.applied) return false;
-      }
-      if (plan.isCurrent()) {
-        pendingPlanRef.current = undefined;
-        setPhase('idle');
-      }
-      return true;
-    } catch (error) {
-      if (plan.isCurrent()) showError(error);
-      return false;
-    } finally {
-      dismissingRef.current = false;
-      if (plan.isCurrent()) {
-        setDismissible((current) => (current === target ? undefined : current));
-        setIsDismissing(false);
-      }
-    }
-  }, [dismissible, showError]);
 
   // The loan left over from a press whose supply went in
   const borrowPending = useCallback(
@@ -1845,16 +1735,12 @@ export function useLoanRouterRun({
     phase === 'supplying' ||
     phase === 'borrowing';
   // A send whose outcome is unknown once no step runs any more: unknown is
-  // not running (T5). The form stays as it was until a recheck settles it
-  // or the user dismisses it
+  // not running. The form stays blocked until a recheck settles it.
   const isBlocked =
     canExposeOwner &&
     !isStepActive &&
     !isClosingSupply &&
     records.some((item) => item?.status === 'unknown');
-  useEffect(() => {
-    if (!isBlocked) setDismissible(undefined);
-  }, [isBlocked]);
   // Where a send the window found on opening stands: the earliest step not
   // yet in, for the step bar while nothing runs here (K1)
   let pendingStep: ILoanStep | undefined;
@@ -1883,10 +1769,6 @@ export function useLoanRouterRun({
     isRechecking,
     isClosingSupply,
     isBlocked,
-    isDismissing,
-    // Only after a recheck left the send unknown, and none of it is live
-    canDismiss: isBlocked && Boolean(dismissible),
-    dismiss,
     canAcknowledgeSupply: Boolean(
       canExposeOwner &&
       ownerPlan &&

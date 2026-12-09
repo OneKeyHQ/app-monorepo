@@ -8,7 +8,10 @@ import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
 import { EEarnLabels } from '@onekeyhq/shared/types/staking';
 import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
 
-import { resolveEarnFundingTxOutcome } from '../../tasks/earnFundingTxOutcome';
+import {
+  type IEarnFundingTxRead,
+  resolveEarnFundingTxOutcome,
+} from '../../tasks/earnFundingTxOutcome';
 
 import {
   reconcileEarnFundingContinuation,
@@ -23,6 +26,7 @@ import {
   reserveEarnFunding,
   settleEarnFunding,
 } from './earnFundingRegistry';
+import { createEarnFundingTxReaders } from './earnFundingTxReaders';
 
 jest.mock('@onekeyhq/kit/src/utils/waitForTxFinalStatus', () => ({
   waitForTxFinalStatus: jest.fn(),
@@ -47,6 +51,13 @@ jest.mock('./earnFundingRegistry', () => ({
   releaseEarnFunding: jest.fn(),
   reserveEarnFunding: jest.fn(),
   settleEarnFunding: jest.fn(),
+}));
+
+jest.mock('./earnFundingTxReaders', () => ({
+  ...jest.requireActual<typeof import('./earnFundingTxReaders')>(
+    './earnFundingTxReaders',
+  ),
+  createEarnFundingTxReaders: jest.fn(),
 }));
 
 const scope = {
@@ -80,11 +91,17 @@ function makeReservation() {
 }
 
 const endHold = jest.fn();
+const readFundingTx = jest.fn<Promise<IEarnFundingTxRead>, [string]>();
 
 beforeEach(() => {
   jest.resetAllMocks();
   jest.mocked(completeEarnFunding).mockResolvedValue(true);
   jest.mocked(holdEarnFundingSend).mockImplementation(async () => endHold);
+  readFundingTx.mockResolvedValue('unreadable');
+  jest.mocked(createEarnFundingTxReaders).mockReturnValue({
+    readTx: readFundingTx,
+    readConfirmedNonce: jest.fn(),
+  });
 });
 
 it('does not claim funding for missing, multiple or mismatched destination transactions', async () => {
@@ -146,6 +163,9 @@ it.each([EOnChainHistoryTxStatus.Success, EOnChainHistoryTxStatus.Failed])(
       destinationRecovery: recovery,
     });
     jest.mocked(waitForTxFinalStatus).mockResolvedValue(status);
+    if (status === EOnChainHistoryTxStatus.Failed) {
+      readFundingTx.mockResolvedValue('reverted');
+    }
     await expect(reconcileEarnFundingContinuation(scope)).resolves.toBe(
       status === EOnChainHistoryTxStatus.Success ? 'confirmed' : 'failed',
     );
@@ -369,10 +389,35 @@ it('releases only a definitively failed destination, retaining the source', asyn
   jest
     .mocked(waitForTxFinalStatus)
     .mockResolvedValue(EOnChainHistoryTxStatus.Failed);
+  readFundingTx.mockResolvedValue('reverted');
   await expect(reconcileEarnFundingContinuation(scope)).resolves.toBe('failed');
+  expect(readFundingTx).toHaveBeenCalledWith('deposit-tx');
   expect(releaseEarnFunding).toHaveBeenCalledWith('destination', 'deposit-tx');
   expect(completeEarnFunding).not.toHaveBeenCalled();
 });
+
+it.each(['unreadable', 'pending'] as const)(
+  'keeps the deposit protected when History reports failure and the chain read is %s',
+  async (chainRead) => {
+    jest.mocked(refreshEarnFunding).mockResolvedValue({
+      status: 'submitted',
+      txId: 'deposit-tx',
+      intentAmount: '1.5',
+    });
+    jest
+      .mocked(waitForTxFinalStatus)
+      .mockResolvedValue(EOnChainHistoryTxStatus.Failed);
+    readFundingTx.mockResolvedValue(chainRead);
+
+    await expect(reconcileEarnFundingContinuation(scope)).resolves.toBe(
+      'pending',
+    );
+    expect(readFundingTx).toHaveBeenCalledWith('deposit-tx');
+    expect(releaseEarnFunding).not.toHaveBeenCalled();
+    expect(settleEarnFunding).not.toHaveBeenCalled();
+    expect(completeEarnFunding).not.toHaveBeenCalled();
+  },
+);
 
 it('keeps an unresolved transaction locked and rejects a different txid', async () => {
   jest.mocked(refreshEarnFunding).mockResolvedValue({
@@ -581,23 +626,23 @@ describe('a destination deposit History sped up or cancelled', () => {
     expect(settleEarnFunding).not.toHaveBeenCalled();
   });
 
-  it('reads History for a send with no replacement, once the chain cannot tell', async () => {
-    jest.mocked(refreshEarnFunding).mockResolvedValue(nonceOnly);
-    jest
-      .mocked(resolveEarnFundingTxOutcome)
-      .mockResolvedValue({ type: 'pending' });
-    jest
-      .mocked(waitForTxFinalStatus)
-      .mockResolvedValue(EOnChainHistoryTxStatus.Success);
-    await expect(reconcileEarnFundingContinuation(scope)).resolves.toBe(
-      'confirmed',
-    );
-    expect(settleEarnFunding).toHaveBeenCalledWith(
-      'destination',
-      'deposit-tx',
-      '1.5',
-    );
-  });
+  it.each([EOnChainHistoryTxStatus.Success, EOnChainHistoryTxStatus.Failed])(
+    'keeps a nonce-tracked deposit pending when History would report %s',
+    async (status) => {
+      jest.mocked(refreshEarnFunding).mockResolvedValue(nonceOnly);
+      jest
+        .mocked(resolveEarnFundingTxOutcome)
+        .mockResolvedValue({ type: 'pending' });
+      jest.mocked(waitForTxFinalStatus).mockResolvedValue(status);
+
+      await expect(reconcileEarnFundingContinuation(scope)).resolves.toBe(
+        'pending',
+      );
+      expect(waitForTxFinalStatus).not.toHaveBeenCalled();
+      expect(settleEarnFunding).not.toHaveBeenCalled();
+      expect(releaseEarnFunding).not.toHaveBeenCalled();
+    },
+  );
 
   it("syncs History's replacements of its own record", async () => {
     jest.mocked(refreshEarnFunding).mockResolvedValue(replaced);

@@ -43,8 +43,6 @@ const mockDialogShow = jest.fn<
     },
   ]
 >();
-const mockDismiss = jest.fn(async () => true);
-const mockDismissFunding = jest.fn(async () => true);
 const mockReconcileFunding = jest.fn(async () => {});
 const mockPushHistory = jest.fn();
 const mockPushPositions = jest.fn();
@@ -120,10 +118,7 @@ const mockPayWith = {
   isSwapBlocked: false,
   canReconcileFunding: false,
   isRecheckingFunding: false,
-  isDismissingFunding: false,
-  canDismissFunding: false,
   reconcileFunding: mockReconcileFunding,
-  dismissFunding: mockDismissFunding,
   fundingKey: '',
   fundedReceipt: undefined as { scope: string; txId: string } | undefined,
   wrappedFundingToken: undefined as ILoanRouterToken | undefined,
@@ -164,9 +159,6 @@ const mockRun = {
   isRechecking: false,
   isClosingSupply: false,
   isBlocked: false,
-  isDismissing: false,
-  canDismiss: false,
-  dismiss: mockDismiss,
   canAcknowledgeSupply: true,
   hasApprovalStep: false,
   start: mockStart,
@@ -963,10 +955,6 @@ beforeEach(() => {
   mockRun.canReconcile = false;
   mockRun.reconcile.mockClear();
   mockPayWith.isSwapBlocked = false;
-  mockRun.canDismiss = false;
-  mockPayWith.canDismissFunding = false;
-  mockDismiss.mockClear();
-  mockDismissFunding.mockClear();
   mockReconcileFunding.mockClear();
   mockDialogShow.mockClear();
   mockPushHistory.mockClear();
@@ -2359,32 +2347,14 @@ it('holds an unknown send in place: Refresh, History in the title bar, and a Dis
     expect.objectContaining({ accountId: 'account', networkId: 'evm--1' }),
   );
 
-  // Nothing to dismiss until a recheck leaves the send unknown
-  expect(screen.queryByTestId('loan-blocked-dismiss')).toBeNull();
   fireEvent.click(screen.getByTestId('loan-blocked-recheck'));
   expect(mockRun.reconcile).toHaveBeenCalledTimes(1);
-  mockRun.canDismiss = true;
   view.rerender(<EarnLoanRouter />);
-  const dismiss = screen.getByTestId('loan-blocked-dismiss');
-  fireEvent.click(dismiss);
-  // A second press doesn't stack another dialog
-  fireEvent.click(dismiss);
-  expect(mockDialogShow).toHaveBeenCalledTimes(1);
-  // Nothing is dismissed until the user confirms
-  expect(mockDismiss).not.toHaveBeenCalled();
-  const dialog = mockDialogShow.mock.calls[0][0];
-  expect(dialog.description).toBe('privacy_error_broadcast_unknown__msg');
-  await act(async () => {
-    await dialog.onConfirm?.();
-  });
-  expect(mockDismiss).toHaveBeenCalledTimes(1);
-  expect(mockDismissFunding).not.toHaveBeenCalled();
-  act(() => dialog.onClose?.());
-  fireEvent.click(dismiss);
-  expect(mockDialogShow).toHaveBeenCalledTimes(2);
+  expect(screen.queryByTestId('loan-blocked-dismiss')).toBeNull();
+  expect(submit.disabled).toBe(true);
 });
 
-it('offers no Dismiss for a pay-with send until a recheck finds one to let go', async () => {
+it('keeps a pay-with send blocked and available to recheck', async () => {
   mockRun.fundedSupplyAmount = undefined;
   mockPayWith.isSwapBlocked = true;
   const view = render(<EarnLoanRouter />);
@@ -2395,15 +2365,9 @@ it('offers no Dismiss for a pay-with send until a recheck finds one to let go', 
   expect(mockRun.reconcile).not.toHaveBeenCalled();
   expect(mockDialogShow).not.toHaveBeenCalled();
 
-  mockPayWith.canDismissFunding = true;
   view.rerender(<EarnLoanRouter />);
-  fireEvent.click(screen.getByTestId('loan-blocked-dismiss'));
-  expect(mockDialogShow).toHaveBeenCalledTimes(1);
-  await act(async () => {
-    await mockDialogShow.mock.calls[0][0].onConfirm?.();
-  });
-  expect(mockDismissFunding).toHaveBeenCalledTimes(1);
-  expect(mockDismiss).not.toHaveBeenCalled();
+  expect(screen.queryByTestId('loan-blocked-dismiss')).toBeNull();
+  expect(screen.getByTestId('loan-blocked-recheck')).toBeTruthy();
 });
 
 it('opens a reserve page with nothing typed here carried to it (LEND-CR-1)', () => {

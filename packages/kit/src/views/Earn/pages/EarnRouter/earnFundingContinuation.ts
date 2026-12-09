@@ -97,14 +97,7 @@ export async function reconcileEarnFundingContinuation({
       await releaseEarnFunding(depositKey, current.txId);
       return 'failed' as const;
     }
-    // History's status of a replaced hash says nothing of the one that runs
-    const latest = await refreshEarnFunding(depositKey);
-    if (
-      latest?.status !== 'submitted' ||
-      latest.txId !== current.txId ||
-      latest.replacements?.length
-    )
-      return 'pending' as const;
+    return 'pending' as const;
   }
   const status = await waitForTxFinalStatus({
     accountId,
@@ -113,6 +106,16 @@ export async function reconcileEarnFundingContinuation({
     expectedAccountAddress: accountAddress,
   });
   if (status === EOnChainHistoryTxStatus.Failed) {
+    if (
+      networkUtils.isEvmNetwork({ networkId }) &&
+      (await createEarnFundingTxReaders({
+        networkId,
+        address: accountAddress,
+      })
+        .readTx(current.txId)
+        .catch(() => 'unreadable')) !== 'reverted'
+    )
+      return 'pending' as const;
     await releaseEarnFunding(depositKey, current.txId);
     return 'failed' as const;
   }
@@ -158,8 +161,7 @@ export function reserveEarnFundingContinuation({
   let acceptedTxId: string | undefined;
   let claim: Promise<void> | undefined;
   let release: Promise<void> | undefined;
-  // Held from before the claim is written until the confirmation settles:
-  // until then the unknown claim is a send under way, not one to dismiss
+  // Keep tracking the active send from before the claim until confirmation ends.
   let liveSend: Promise<() => void> | undefined;
   const endLiveSend = () => {
     const held = liveSend;

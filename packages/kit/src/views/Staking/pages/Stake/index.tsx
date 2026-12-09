@@ -19,7 +19,7 @@ import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useEarnActions } from '@onekeyhq/kit/src/states/jotai/contexts/earn/actions';
 import {
   EarnFundingUnknownNotice,
-  useEarnUnknownSendRecovery,
+  useEarnFundingUnknownRecovery,
 } from '@onekeyhq/kit/src/views/Earn/components/EarnFundingUnknownNotice';
 import {
   getEarnAnalyticsLayout,
@@ -53,7 +53,6 @@ import { RetainedTaskFallback } from '../../components/EarnProtocolForms/Retaine
 import { EarnStakeForm } from '../../components/EarnProtocolForms/Stake';
 import {
   getPermitStakeWorkflowKey,
-  permitStakeWorkflowRegistry,
   usePermitStakeWorkflowBlocked,
 } from '../../earnDepositTask/permitStakeWorkflowRegistry';
 import { depositTaskRegistry } from '../../earnDepositTask/registry';
@@ -79,8 +78,6 @@ import {
   resolveSelectedStakeAsset,
   resolveStakeTokenAddress,
 } from '../../utils/utils';
-
-import type { IPermitStakeWorkflowBlocked } from '../../earnDepositTask/permitStakeWorkflowRegistry';
 
 function BasicStakePage() {
   const route = useAppRoute<
@@ -177,23 +174,11 @@ function BasicStakePage() {
     permitWorkflowKey,
     accountId,
   );
-  const readBlockedPermit = useCallback(
-    async (key: string) =>
-      permitStakeWorkflowRegistry.findBlocked(key, accountId),
-    [accountId],
-  );
-  const dismissBlockedPermit = useCallback(
-    async (key: string, blocked: IPermitStakeWorkflowBlocked) =>
-      permitStakeWorkflowRegistry.dismissBlocked(key, accountId, blocked),
-    [accountId],
-  );
   // A send without a hash can't be looked up, and a late hash clears the
   // line by itself: a Recheck reads the page's assets again
-  const permitRecovery = useEarnUnknownSendRecovery({
+  const permitRecovery = useEarnFundingUnknownRecovery({
     scope: blockedPermit ? permitWorkflowKey : undefined,
     recheck: retryStakeAssets,
-    readCandidate: readBlockedPermit,
-    abandon: dismissBlockedPermit,
   });
 
   const selectableStakeAssets = useMemo(() => {
@@ -836,9 +821,6 @@ function BasicStakePage() {
                         void permitRecovery.recheck();
                       }}
                       isRechecking={permitRecovery.isRechecking}
-                      canDismiss={permitRecovery.canDismiss}
-                      onDismiss={permitRecovery.dismiss}
-                      isDismissing={permitRecovery.isDismissing}
                     />
                   ) : null}
                   {stakeAssetsError ||

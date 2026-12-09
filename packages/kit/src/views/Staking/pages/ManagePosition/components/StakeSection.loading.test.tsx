@@ -11,16 +11,6 @@ const mockReconcileDestination = jest.fn<Promise<unknown>, [unknown]>();
 const mockRefreshFunding = jest.fn<Promise<unknown>, [string]>();
 const mockReserveFunding = jest.fn<unknown, [unknown]>();
 const mockSendHeld = jest.fn<boolean, [string]>();
-const mockSendLive = jest.fn<Promise<boolean>, [string]>();
-const mockAbandonCandidate = jest.fn<
-  Promise<{ attemptId: string } | undefined>,
-  [string]
->();
-const mockAbandonFunding = jest.fn<
-  Promise<{ applied: boolean; funding: unknown }>,
-  [string, string]
->();
-const mockDialogShow = jest.fn<void, [unknown]>();
 const mockReadSwapBalance = jest.fn<Promise<string | undefined>, [unknown]>();
 let mockTrackFormLifetime = false;
 const mockFormMounted = jest.fn();
@@ -77,10 +67,6 @@ jest.mock(
     useEarnFunding: (scope: unknown) => mockUseEarnFunding(scope),
     refreshEarnFunding: (key: string) => mockRefreshFunding(key),
     isEarnFundingSendHeld: (key: string) => mockSendHeld(key),
-    isEarnFundingSendLive: (key: string) => mockSendLive(key),
-    getEarnFundingAbandonCandidate: (key: string) => mockAbandonCandidate(key),
-    abandonEarnFunding: (key: string, attemptId: string) =>
-      mockAbandonFunding(key, attemptId),
   }),
 );
 jest.mock(
@@ -300,7 +286,7 @@ jest.mock('@onekeyhq/components', () => {
     useDeferredPromise,
     useNetInfo: () => ({ isRawInternetReachable: true }),
     Toast: { error: (params: unknown) => mockToastError(params) },
-    Dialog: { show: (params: unknown) => mockDialogShow(params) },
+    Dialog: { show: jest.fn() },
     Spinner: () => <div data-testid="task-loading" />,
     YStack: ({
       children,
@@ -620,7 +606,6 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
-import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type {
   IEarnAssetsList,
@@ -718,10 +703,6 @@ beforeEach(() => {
   mockUseEarnFunding.mockReset();
   mockReconcileDestination.mockReset();
   mockSendHeld.mockReset().mockReturnValue(false);
-  mockSendLive.mockReset().mockResolvedValue(false);
-  mockAbandonCandidate.mockReset().mockResolvedValue(undefined);
-  mockAbandonFunding.mockReset();
-  mockDialogShow.mockReset();
   mockRefreshFunding.mockReset().mockResolvedValue(undefined);
   mockReserveFunding.mockReset();
   mockReadSwapBalance.mockReset().mockResolvedValue(undefined);
@@ -1832,15 +1813,6 @@ describe('an unknown destination send (T5)', () => {
       payWith={{}}
     />
   );
-  const destinationScope = () =>
-    mockUseEarnFunding.mock.calls
-      .map(([key]) => key)
-      .find((key): key is string => typeof key === 'string');
-  const shownDialog = () =>
-    mockDialogShow.mock.calls[0]?.[0] as
-      | { onConfirm?: () => Promise<void>; description?: string }
-      | undefined;
-
   it.each([
     ['without recovery data', {}],
     [
@@ -1856,7 +1828,7 @@ describe('an unknown destination send (T5)', () => {
       },
     ],
   ])(
-    'blocks the form in place and offers Dismiss after a Recheck %s',
+    'keeps the form blocked after an inconclusive Recheck %s',
     async (_label, recovery) => {
       mockGetEarnAssetsList.mockResolvedValue({
         assets: [item(eth), item(weth)],
@@ -1866,9 +1838,7 @@ describe('an unknown destination send (T5)', () => {
       );
       // The recheck finds nothing to recover: the record stays unknown
       mockReconcileDestination.mockResolvedValue('pending');
-      mockAbandonCandidate.mockResolvedValue({ attemptId: 'attempt-1' });
-      mockAbandonFunding.mockResolvedValue({ applied: true, funding: null });
-      render(destinationView());
+      const view = render(destinationView());
       const line = await screen.findByTestId('stake-destination-unknown');
       expect(line.textContent).toContain(
         'privacy_error_broadcast_unknown__msg',
@@ -1876,7 +1846,6 @@ describe('an unknown destination send (T5)', () => {
       expect(screen.getByTestId('confirm').hasAttribute('disabled')).toBe(true);
       // The old out-of-sync banner without an action is gone
       expect(screen.queryByTestId('stake-assets-retry')).toBeNull();
-      // Opening the page does not unlock Dismiss on its own
       await waitFor(() =>
         expect(
           screen
@@ -1894,23 +1863,25 @@ describe('an unknown destination send (T5)', () => {
         );
       });
       expect(mockReconcileDestination).toHaveBeenCalledTimes(reconciles + 1);
-      const scope = destinationScope();
-      expect(mockAbandonCandidate).toHaveBeenCalledWith(scope);
-      fireEvent.click(
-        await screen.findByTestId('stake-destination-unknown-dismiss'),
+      expect(screen.getByTestId('stake-destination-unknown')).toBeTruthy();
+      expect(screen.getByTestId('confirm').hasAttribute('disabled')).toBe(true);
+      expect(screen.queryByTestId('stake-destination-unknown-dismiss')).toBe(
+        null,
       );
-      expect(mockDialogShow).toHaveBeenCalledTimes(1);
-      expect(shownDialog()?.description).toBe(
-        'privacy_error_broadcast_unknown__msg',
-      );
-      await act(async () => {
-        await shownDialog()?.onConfirm?.();
-      });
-      expect(mockAbandonFunding).toHaveBeenCalledWith(scope, 'attempt-1');
+
+      view.unmount();
+      render(destinationView());
+      expect(
+        await screen.findByTestId('stake-destination-unknown'),
+      ).toBeTruthy();
+      expect(
+        screen.getByTestId('stake-destination-unknown-recheck'),
+      ).toBeTruthy();
+      expect(screen.getByTestId('confirm').hasAttribute('disabled')).toBe(true);
     },
   );
 
-  it('keeps the out-of-sync notice and offers no Dismiss for a submitted destination', async () => {
+  it('shows the out-of-sync notice for a submitted destination', async () => {
     mockGetEarnAssetsList.mockResolvedValue({
       assets: [item(eth), item(weth)],
     });
@@ -1921,7 +1892,6 @@ describe('an unknown destination send (T5)', () => {
     render(destinationView());
     expect(await screen.findByTestId('stake-assets-retry')).toBeTruthy();
     expect(screen.queryByTestId('stake-destination-unknown')).toBeNull();
-    expect(mockAbandonCandidate).not.toHaveBeenCalled();
   });
 
   it('does not show a send this window still holds as blocked', async () => {
@@ -1936,29 +1906,6 @@ describe('an unknown destination send (T5)', () => {
     await waitFor(() => expect(mockSendHeld).toHaveBeenCalled());
     expect(screen.queryByTestId('stake-destination-unknown')).toBeNull();
     expect(screen.queryByTestId('stake-assets-retry')).toBeNull();
-  });
-
-  it('offers Recheck only while another page still has the send under way', async () => {
-    mockGetEarnAssetsList.mockResolvedValue({
-      assets: [item(eth), item(weth)],
-    });
-    mockUseEarnFunding.mockImplementation((key: unknown) =>
-      key ? { status: 'unknown' } : undefined,
-    );
-    mockReconcileDestination.mockResolvedValue('pending');
-    mockAbandonCandidate.mockResolvedValue({ attemptId: 'attempt-1' });
-    mockSendLive.mockResolvedValue(true);
-    render(destinationView());
-    const recheck = await screen.findByTestId(
-      'stake-destination-unknown-recheck',
-    );
-    await act(async () => {
-      fireEvent.click(recheck);
-    });
-    await waitFor(() => expect(mockSendLive).toHaveBeenCalled());
-    expect(screen.queryByTestId('stake-destination-unknown-dismiss')).toBe(
-      null,
-    );
   });
 });
 
@@ -2043,14 +1990,13 @@ describe('a permit deposit whose outcome is unknown (STK-05)', () => {
       );
   });
 
-  it('blocks the vault in place and lets its owner dismiss it after a Recheck', async () => {
+  it('keeps an unknown permit deposit blocked after a Recheck and reopen', async () => {
     mockGetEarnAssetsList.mockResolvedValue({
       assets: [item(eth), item(weth)],
     });
-    const log = jest.spyOn(defaultLogger.staking.page, 'workflowDiagnostic');
-    reserveDeposit({ type: 'unknown', chainConfirmed: false });
+    const deposit = reserveDeposit({ type: 'unknown', chainConfirmed: false });
     const refreshPosition = jest.fn();
-    render(permitView('account-1', refreshPosition));
+    const view = render(permitView('account-1', refreshPosition));
     const line = await screen.findByTestId('stake-permit-unknown');
     expect(line.textContent).toContain('privacy_error_broadcast_unknown__msg');
     expect(screen.getByTestId('confirm').hasAttribute('disabled')).toBe(true);
@@ -2061,27 +2007,18 @@ describe('a permit deposit whose outcome is unknown (STK-05)', () => {
     });
     // Nothing can look the send up without a hash: the position is read again
     expect(refreshPosition).toHaveBeenCalledTimes(1);
-    fireEvent.click(await screen.findByTestId('stake-permit-unknown-dismiss'));
-    expect(mockDialogShow).toHaveBeenCalledTimes(1);
-    const dialog = mockDialogShow.mock.calls[0]?.[0] as
-      | { onConfirm?: () => Promise<void> }
-      | undefined;
-    await act(async () => {
-      await dialog?.onConfirm?.();
-    });
-    expect(log).toHaveBeenCalledWith({
-      flow: 'earn',
-      step: 'abandonPermitDeposit',
+    expect(screen.queryByTestId('stake-permit-unknown-dismiss')).toBeNull();
+
+    view.unmount();
+    expect(
+      permitStakeWorkflowRegistry.findBlocked(permitKey, 'account-1'),
+    ).toMatchObject({
+      token: deposit.token,
       attemptId: 'deposit-attempt',
-      reason: 'userDismissed',
     });
-    expect(permitStakeWorkflowRegistry.find(permitKey, 'account-1')).toBe(
-      undefined,
-    );
-    await waitFor(() =>
-      expect(screen.queryByTestId('stake-permit-unknown')).toBeNull(),
-    );
-    log.mockRestore();
+    render(permitView());
+    expect(await screen.findByTestId('stake-permit-unknown')).toBeTruthy();
+    expect(screen.getByTestId('confirm').hasAttribute('disabled')).toBe(true);
   });
 
   it('leaves the line once a late hash moves the deposit on', async () => {

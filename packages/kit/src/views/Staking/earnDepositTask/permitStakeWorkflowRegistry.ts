@@ -1,7 +1,6 @@
 import { useSyncExternalStore } from 'react';
 
 import { normalizeTaskAccountAddress } from '@onekeyhq/kit/src/views/Earn/tasks/taskAddress';
-import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 
 import { createEarnTaskReservationRegistry } from '../../Earn/tasks/earnTaskReservationRegistry';
 
@@ -116,26 +115,6 @@ export function createPermitStakeWorkflowRegistry() {
       owned(key, ownerAccountId, token) &&
       entries.releaseRecovery(key, token, lease),
     findBlocked,
-    // The user checked History and lets the blocked deposit go. Only this
-    // runtime's lock is released; nothing on chain changes.
-    dismissBlocked: (
-      key: string,
-      ownerAccountId: string,
-      blocked: IPermitStakeWorkflowBlocked,
-    ) => {
-      const current = findBlocked(key, ownerAccountId);
-      const released =
-        current?.token === blocked.token &&
-        current.attemptId === blocked.attemptId &&
-        release(key, ownerAccountId, blocked.token);
-      defaultLogger.staking.page.workflowDiagnostic({
-        flow: 'earn',
-        step: 'abandonPermitDeposit',
-        attemptId: blocked.attemptId || undefined,
-        reason: released ? 'userDismissed' : 'claimUnchanged',
-      });
-      return released;
-    },
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => {

@@ -34,7 +34,6 @@ import { useCommittedEarnScopeGuard } from '../../../Staking/hooks/useCommittedE
 import { useIsEarnDesktopDesign } from '../../hooks/useEarnLayout';
 import {
   EarnFundingUnavailableError,
-  abandonEarnFunding,
   getEarnFunding,
   refreshEarnFunding,
   releaseEarnFunding,
@@ -80,7 +79,6 @@ import {
   persistEarnSwapHistory,
 } from '../EarnRouter/earnRouterSwapHistory';
 
-import { holdLoanSend, isLoanSendLive } from './loanLiveSends';
 import {
   loanFundingGroup,
   loanOperationKey,
@@ -582,7 +580,7 @@ export function useLoanPayWith({
   }, [account, fromAccount, fromToken, route, toToken]);
   const retainedFunding = useEarnFunding(fundingKey);
   // A retained conversion keeps its receipt until it is consumed, released
-  // (releaseFundedSwap) or dismissed; the wrapped token is supplied directly
+  // (releaseFundedSwap); the wrapped token is supplied directly
   // only after that
   const wrappedFundingToken = retainedFunding
     ? undefined
@@ -616,44 +614,6 @@ export function useLoanPayWith({
     }
   }, [fundingKey]);
   const [isRecheckingFunding, setIsRecheckingFunding] = useState(false);
-  const [isDismissingFunding, setIsDismissingFunding] = useState(false);
-  // The swap or bridge send a recheck left unknown, with the window it was
-  // read for: what a confirmed Dismiss lets go, not a newer one in its place
-  const [fundingDismissible, setFundingDismissible] = useState<{
-    key: string;
-    attemptId: string;
-    isCurrent: () => boolean;
-  }>();
-  const dismissingFundingRef = useRef(false);
-  const dismissFunding = useCallback(async () => {
-    const target = fundingDismissible;
-    if (!target?.isCurrent() || dismissingFundingRef.current) return false;
-    dismissingFundingRef.current = true;
-    setIsDismissingFunding(true);
-    try {
-      // A window that started signing it since the recheck keeps it
-      if (await isLoanSendLive(target.key)) return false;
-      // Through the registry, so no read already on its way brings the
-      // dismissed send back
-      const result = await abandonEarnFunding(target.key, target.attemptId);
-      await refreshEarnFunding(target.key);
-      return result.applied;
-    } catch {
-      if (target.isCurrent())
-        Toast.error({
-          title: intl.formatMessage({ id: ETranslations.global_failed }),
-        });
-      return false;
-    } finally {
-      dismissingFundingRef.current = false;
-      if (target.isCurrent()) {
-        setFundingDismissible((current) =>
-          current === target ? undefined : current,
-        );
-        setIsDismissingFunding(false);
-      }
-    }
-  }, [fundingDismissible, intl]);
   const reconcileFunding = useCallback(async () => {
     if (!fundingKey || !fromToken || !toToken || !fromAccount || !account)
       return;
@@ -669,19 +629,6 @@ export function useLoanPayWith({
         onUnquantified: (finish, swap) =>
           showUnquantifiedSwap(intl, isCurrent, finish, swap),
       });
-      // What the recheck could not settle may be dismissed once the user
-      // confirms (T5), unless a window still has its send under way
-      const candidate =
-        await backgroundApiProxy.serviceStaking.getEarnFundingAbandonCandidate(
-          fundingKey,
-        );
-      const isLive = candidate ? await isLoanSendLive(fundingKey) : false;
-      if (isCurrent())
-        setFundingDismissible(
-          candidate && !isLive
-            ? { key: fundingKey, attemptId: candidate.attemptId, isCurrent }
-            : undefined,
-        );
     } catch {
       if (isCurrent()) {
         Toast.error({
@@ -1357,15 +1304,6 @@ export function useLoanPayWith({
         restoreDefaultPayer();
         return undefined;
       }
-      // Held until the swap ends and its confirmation can send nothing more:
-      // no other window dismisses its claim while the wallet may still sign
-      // it, also after this window closed (EARN-13)
-      const releaseLive = await holdLoanSend(fundingKey);
-      let isConfirmationLive = false;
-      let hasRunEnded = false;
-      const releaseLiveWhenIdle = () => {
-        if (hasRunEnded && !isConfirmationLive) releaseLive();
-      };
       const controller = new AbortController();
       runRef.current = controller;
       const { signal } = controller;
@@ -1414,7 +1352,6 @@ export function useLoanPayWith({
         setSwapPhase('confirming');
         const swapRecovery = createEarnSwapRecovery({ prepared, currencyInfo });
         confirmationOwnsReservation = true;
-        isConfirmationLive = true;
         const sent = await confirmEarnSwap({
           prepared,
           reservation,
@@ -1424,10 +1361,6 @@ export function useLoanPayWith({
           signal,
           navigateToConfirm: navigationToTxConfirm,
           swapRecovery,
-          onConfirmationEnd: () => {
-            isConfirmationLive = false;
-            releaseLiveWhenIdle();
-          },
           onAccepted: async (acceptedId, accepted) => {
             try {
               await recordSwap(acceptedId, prepared, accepted);
@@ -1555,8 +1488,6 @@ export function useLoanPayWith({
         }
         return undefined;
       } finally {
-        hasRunEnded = true;
-        releaseLiveWhenIdle();
         if (runRef.current === controller) runRef.current = undefined;
       }
     },
@@ -1592,12 +1523,9 @@ export function useLoanPayWith({
   );
 
   // A send whose outcome is unknown once the swap stopped: not running (T5),
-  // held until a recheck settles it or the user dismisses it
+  // held until a recheck settles it
   const isSwapBlocked =
     swapPhase === 'idle' && retainedFunding?.status === 'unknown';
-  useEffect(() => {
-    if (!isSwapBlocked) setFundingDismissible(undefined);
-  }, [isSwapBlocked]);
   return {
     payToken,
     // What the wallet holds that Pay with lists, for the ways to bring in
@@ -1643,10 +1571,6 @@ export function useLoanPayWith({
     reconcileFunding,
     isRecheckingFunding,
     isSwapBlocked,
-    isDismissingFunding,
-    // Only after a recheck left the send unknown, and it is not live
-    canDismissFunding: isSwapBlocked && fundingDismissible?.key === fundingKey,
-    dismissFunding,
     quoteFor,
     swap,
     swapPhase:

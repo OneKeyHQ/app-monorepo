@@ -111,6 +111,18 @@ export const isCanonicalReceiptBlock = (
   typeof block.hash === 'string' &&
   block.hash.toLowerCase() === receipt.blockHash;
 
+function readBlockIdentity(block: unknown) {
+  if (
+    !isRpcRecord(block) ||
+    typeof block.number !== 'string' ||
+    !EVM_QUANTITY.test(block.number) ||
+    typeof block.hash !== 'string' ||
+    !EVM_WORD.test(block.hash)
+  )
+    return undefined;
+  return { number: block.number, hash: block.hash.toLowerCase() };
+}
+
 /**
  * The sender's nonce of a funding send, kept so a recheck can rule out the
  * send and History's replacements of it (PR-30). Only for a send this
@@ -161,9 +173,9 @@ export function toEarnFundingOrder(
 
 /**
  * The chain reads resolveEarnFundingTxOutcome decides a funding send by, for
- * the EVM address that signed it (PR-30, G3.7). No receipt counts as none
- * only from a node at least as far along as the one that read the nonce:
- * a node behind it may not have the receipt that took that nonce yet
+ * the EVM address that signed it. A recheck can release funds only from
+ * finalized evidence. A node behind the finalized nonce read may not have
+ * the receipt for the transaction that took that nonce.
  */
 export function createEarnFundingTxReaders({
   networkId,
@@ -176,45 +188,68 @@ export function createEarnFundingTxReaders({
   const from = address.toLowerCase();
   const isReadable =
     networkUtils.isEvmNetwork({ networkId }) && EVM_ADDRESS.test(address);
-  const readHead = async () => {
-    const head = await readRpc('eth_blockNumber', []);
-    return typeof head === 'string' && EVM_QUANTITY.test(head)
-      ? new BigNumber(head)
-      : undefined;
+  const readFinalized = async () =>
+    readBlockIdentity(
+      await readRpc('eth_getBlockByNumber', ['finalized', false]),
+    );
+  const isSameBlock = async (
+    anchor: NonNullable<ReturnType<typeof readBlockIdentity>>,
+  ) => {
+    const block = readBlockIdentity(
+      await readRpc('eth_getBlockByNumber', [anchor.number, false]),
+    );
+    return block?.number === anchor.number && block.hash === anchor.hash;
   };
-  let nonceHead: BigNumber | undefined;
+  let nonceBlock: Awaited<ReturnType<typeof readFinalized>>;
   return {
     readTx: async (txId: string): Promise<IEarnFundingTxRead> => {
       if (!isReadable || !EVM_WORD.test(txId)) return 'unreadable';
-      const [receipt, head] = await Promise.all([
+      const [receipt, finalized] = await Promise.all([
         readEarnTxReceipt({
           readRpc,
           networkId,
           txId: txId.toLowerCase(),
           from,
         }),
-        readHead(),
+        readFinalized(),
       ]);
-      if (receipt === null)
-        return head && (!nonceHead || head.gte(nonceHead))
-          ? 'pending'
-          : 'unreadable';
-      if (!receipt) return 'unreadable';
+      if (!finalized) return 'unreadable';
+      if (receipt === null) {
+        if (!nonceBlock) return 'pending';
+        if (new BigNumber(finalized.number).lt(nonceBlock.number))
+          return 'unreadable';
+        const matchesNonceBlock =
+          finalized.number === nonceBlock.number
+            ? finalized.hash === nonceBlock.hash
+            : await isSameBlock(nonceBlock);
+        return matchesNonceBlock ? 'pending' : 'unreadable';
+      }
+      if (!receipt || new BigNumber(receipt.blockNumber).gt(finalized.number))
+        return 'unreadable';
       const block = await readRpc('eth_getBlockByNumber', [
         receipt.blockNumber,
         false,
       ]);
       if (!isCanonicalReceiptBlock(block, receipt)) return 'unreadable';
+      if (
+        receipt.blockNumber === finalized.number &&
+        receipt.blockHash !== finalized.hash
+      )
+        return 'unreadable';
       return receipt.status === '0x0' ? 'reverted' : 'executed';
     },
-    // The sender's transaction count at the head: the nonce the next mined
-    // transaction takes
+    // Bind the nonce to the exact finalized block, even across RPC nodes.
     readConfirmedNonce: async () => {
       if (!isReadable) return undefined;
-      const [count, chainId, head] = await Promise.all([
-        readRpc('eth_getTransactionCount', [from, 'latest']),
+      nonceBlock = undefined;
+      const finalized = await readFinalized();
+      if (!finalized) return undefined;
+      const [count, chainId] = await Promise.all([
+        readRpc('eth_getTransactionCount', [
+          from,
+          { blockHash: finalized.hash, requireCanonical: true },
+        ]),
         readRpc('eth_chainId', []),
-        readHead(),
       ]);
       if (
         typeof chainId !== 'string' ||
@@ -223,13 +258,12 @@ export function createEarnFundingTxReaders({
           networkUtils.getNetworkChainId({ networkId }),
         ) ||
         typeof count !== 'string' ||
-        !EVM_QUANTITY.test(count) ||
-        !head
+        !EVM_QUANTITY.test(count)
       )
         return undefined;
       const nonce = new BigNumber(count);
       if (!nonce.lte(Number.MAX_SAFE_INTEGER)) return undefined;
-      nonceHead = head;
+      nonceBlock = finalized;
       return nonce.toNumber();
     },
   };

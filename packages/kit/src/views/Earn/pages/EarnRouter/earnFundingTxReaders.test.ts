@@ -78,28 +78,34 @@ describe('createEarnFundingTxReaders', () => {
     chainId = '0x1',
     block = { number: '0x5', hash: BLOCK },
     heads = ['0x9'],
+    finalizedHash = BLOCK,
     count = '0x8',
   }: {
     receipt?: unknown;
     chainId?: string;
     block?: unknown;
-    heads?: string[];
-    count?: string;
+    heads?: (string | null)[];
+    finalizedHash?: string;
+    count?: string | null;
   }) {
     let headReads = 0;
     mockRpc.mockImplementation(async ({ request }) => {
       switch (request.method) {
         case 'eth_chainId':
           return [chainId];
-        case 'eth_blockNumber':
-          headReads += 1;
-          return [heads[Math.min(headReads, heads.length) - 1]];
         case 'eth_getTransactionCount':
           return [count];
         case 'eth_getTransactionReceipt':
           return [receipt];
-        case 'eth_getBlockByNumber':
-          return [block];
+        case 'eth_getBlockByNumber': {
+          const tag = request.params?.[0];
+          if (tag === 'finalized') {
+            headReads += 1;
+            const number = heads[Math.min(headReads, heads.length) - 1];
+            return [number ? { number, hash: finalizedHash } : null];
+          }
+          return [tag === '0x5' ? block : { number: tag, hash: finalizedHash }];
+        }
         default:
           return [undefined];
       }
@@ -147,6 +153,53 @@ describe('createEarnFundingTxReaders', () => {
     await expect(readers.readConfirmedNonce()).resolves.toBe(8);
     await expect(readers.readTx(TX)).resolves.toBe('unreadable');
     await expect(readers.readTx(TX)).resolves.toBe('pending');
+  });
+
+  it('does not report a canonical revert until the block is finalized', async () => {
+    mockChain({ receipt: receiptOf({ status: '0x0' }), heads: ['0x4', '0x5'] });
+    const readers = createEarnFundingTxReaders({ networkId, address });
+    await expect(readers.readTx(TX)).resolves.toBe('unreadable');
+    await expect(readers.readTx(TX)).resolves.toBe('reverted');
+  });
+
+  it('never queries the latest nonce when the finalized block is unavailable', async () => {
+    mockChain({ receipt: null, heads: [null] });
+    const readers = createEarnFundingTxReaders({ networkId, address });
+    await expect(readers.readConfirmedNonce()).resolves.toBeUndefined();
+    await expect(readers.readTx(TX)).resolves.toBe('unreadable');
+    expect(
+      mockRpc.mock.calls.map(([{ request }]) => request.method),
+    ).not.toContain('eth_getTransactionCount');
+  });
+
+  it('pins the nonce to the hash of the finalized block', async () => {
+    mockChain({ count: '0x8' });
+    await expect(
+      createEarnFundingTxReaders({ networkId, address }).readConfirmedNonce(),
+    ).resolves.toBe(8);
+    expect(mockRpc).toHaveBeenCalledWith(
+      expect.objectContaining({
+        request: expect.objectContaining({
+          method: 'eth_getTransactionCount',
+          params: [
+            address.toLowerCase(),
+            { blockHash: BLOCK, requireCanonical: true },
+          ],
+        }),
+      }),
+    );
+  });
+
+  it('does not fall back when the finalized nonce cannot be read by hash', async () => {
+    mockChain({ count: null });
+    await expect(
+      createEarnFundingTxReaders({ networkId, address }).readConfirmedNonce(),
+    ).resolves.toBeUndefined();
+    expect(
+      mockRpc.mock.calls.filter(
+        ([{ request }]) => request.method === 'eth_getTransactionCount',
+      ),
+    ).toHaveLength(1);
   });
 
   it('reads no nonce from a node on another chain', async () => {

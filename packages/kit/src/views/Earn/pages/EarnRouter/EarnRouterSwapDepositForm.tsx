@@ -1559,9 +1559,7 @@ export function EarnRouterSwapDepositForm({
       if (!isCurrent() || signal.aborted) throw new EarnSwapError('cancelled');
     };
     let confirmationOwnsReservation = false;
-    // Held until the swap ends and its confirmation can send nothing more:
-    // no other window may dismiss its claim while the wallet can still sign
-    // it, also after this page closed (EARN-13)
+    // Keep showing the active send until the swap and its confirmation end.
     let releaseLive: (() => void) | undefined;
     let isConfirmationLive = false;
     let hasStartEnded = false;
@@ -1867,9 +1865,8 @@ export function EarnRouterSwapDepositForm({
     toAccount,
     toToken,
   ]);
-  // A swap whose outcome is unknown and that no confirmation in this runtime
-  // still holds: blocked in place until a Recheck settles it or the user
-  // dismisses it (T5). History stays on the title bar's clock
+  // A swap stays blocked until Recheck settles it. Show the notice once its
+  // confirmation stops tracking the active send.
   const isFundingUnknown =
     retainedFunding?.status === 'unknown' &&
     !(fundingKey && isEarnFundingSendHeld(fundingKey));
@@ -2056,13 +2053,11 @@ export function EarnRouterSwapDepositForm({
   useReportEarnFormRunning(isBusy);
   // Nothing to change while the swap runs, or while the provider is off
   const isLocked = isBusy || Boolean(isDisabled) || Boolean(retainedFunding);
-  // A blocked swap holds its own pair only: another token in Pay with is
-  // another pair, and a way out besides Recheck and Dismiss
+  // An unknown swap holds its own Pay with pair.
   const isPayWithLocked =
     isBusy ||
     Boolean(isDisabled) ||
-    (Boolean(retainedFunding) && !isFundingUnknown) ||
-    fundingRecovery.isDismissing;
+    (Boolean(retainedFunding) && !isFundingUnknown);
   // Pendle's line (the PT bought) comes with its own quote, after the swap's:
   // the button waits for it, as a vault's waits for its line, so it never
   // lights up beside a placeholder. An answer without a figure (an amount
@@ -2795,9 +2790,6 @@ export function EarnRouterSwapDepositForm({
                 void fundingRecovery.recheck();
               }}
               isRechecking={fundingRecovery.isRechecking || isReconciling}
-              canDismiss={fundingRecovery.canDismiss}
-              onDismiss={fundingRecovery.dismiss}
-              isDismissing={fundingRecovery.isDismissing}
             />
           </YStack>
         ) : null}

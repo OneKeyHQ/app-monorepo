@@ -3,7 +3,7 @@ import type {
   IEarnFundingState,
 } from '@onekeyhq/shared/types/earn/funding';
 
-// What the chain says about one transaction: its canonical receipt ran or
+// What the chain says about one transaction: its finalized receipt ran or
 // reverted, the node has none for it ('pending'), or the node could not
 // tell ('unreadable')
 export type IEarnFundingTxRead =
@@ -62,8 +62,7 @@ export async function resolveEarnFundingTxOutcome({
 }: {
   state: ISubmittedTx;
   readTx: (txId: string) => Promise<IEarnFundingTxRead>;
-  // The sender's confirmed transaction count (eth_getTransactionCount at
-  // 'latest'): the next nonce a mined transaction would take
+  // The sender's transaction count at a finalized block.
   readConfirmedNonce: () => Promise<number | undefined>;
   // serviceStaking.syncEarnFundingReplacements for the record's scope
   syncReplacements: () => Promise<{

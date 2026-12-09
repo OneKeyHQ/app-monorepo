@@ -4,7 +4,7 @@ import type {
   IEarnServerOrderDetail,
   IStakingInfo,
 } from '@onekeyhq/shared/types/staking';
-import { EDecodedTxStatus } from '@onekeyhq/shared/types/tx';
+import { EDecodedTxStatus, EReplaceTxType } from '@onekeyhq/shared/types/tx';
 
 import { SimpleDbEntityEarnOrders } from '../dbs/simple/entity/SimpleDbEntityEarnOrders';
 
@@ -53,7 +53,12 @@ function detailOf(partial: Partial<IEarnServerOrderDetail> = {}) {
 function makeService({
   stakingInfo = ethenaInfo,
   historyTxId = txId.toLowerCase(),
-}: { stakingInfo?: IStakingInfo; historyTxId?: string } = {}) {
+  replacedType,
+}: {
+  stakingInfo?: IStakingInfo;
+  historyTxId?: string;
+  replacedType?: EReplaceTxType;
+} = {}) {
   const entity = new SimpleDbEntityEarnOrders();
   Reflect.set(entity, 'appStorage', createMemoryStorage(null));
   mockAddOrder.mockImplementation((order, options) =>
@@ -67,6 +72,7 @@ function makeService({
       id: 'history-1',
       decodedTx: { networkId, txid: historyTxId },
       stakingInfo,
+      replacedType,
     },
   ];
   const confirmedTxs = jest.fn(async () => history);
@@ -112,12 +118,17 @@ describe('reporting an Ethena withdrawal order after a restart', () => {
   });
 
   it.each([
-    ['without a transaction', detailOf()],
-    ['pending with it', detailOf({ status: 'pending', txId: '0xunstake' })],
+    ['without a transaction', detailOf(), undefined],
+    [
+      'pending with it',
+      detailOf({ status: 'pending', txId: '0xunstake' }),
+      undefined,
+    ],
+    ['after speeding up the withdrawal', detailOf(), EReplaceTxType.SpeedUp],
   ])(
     'reports the order the server holds %s once',
-    async (_case, serverOrder) => {
-      const { service, entity, detail, sync } = makeService();
+    async (_case, serverOrder, replacedType) => {
+      const { service, entity, detail, sync } = makeService({ replacedType });
       detail.mockResolvedValue(serverOrder);
       const updated = await service.updateEarnOrder({ txs: [confirmed] });
       expect(detail).toHaveBeenCalledWith({
@@ -146,6 +157,21 @@ describe('reporting an Ethena withdrawal order after a restart', () => {
       expect(sync).toHaveBeenCalledTimes(1);
     },
   );
+
+  it('does not restore an order from a cancellation that inherited its staking info', async () => {
+    const { service, entity, detail, sync } = makeService({
+      replacedType: EReplaceTxType.Cancel,
+    });
+    detail.mockResolvedValue(detailOf());
+
+    await expect(
+      service.updateEarnOrder({ txs: [confirmed] }),
+    ).resolves.toEqual([]);
+    expect(detail).not.toHaveBeenCalled();
+    expect(sync).not.toHaveBeenCalled();
+    expect(mockAddOrder).not.toHaveBeenCalled();
+    await expect(entity.getOrderByTxId(txId)).resolves.toBeUndefined();
+  });
 
   it.each([
     ['holds another transaction', detailOf({ txId: '0xother' })],

@@ -61,62 +61,26 @@ function publishFunding(scope: string, state: IEarnFundingState | null) {
   notifyFundingChange();
 }
 
-// A funding send its wallet may still sign, from before its claim is written
-// until its confirmation settles: no window may dismiss that claim. A shared
-// Web Lock tells other web tabs, windows and extension pages, and goes away
-// with the page that holds it.
-const LIVE_SEND_LOCK_PREFIX = 'onekey-earn-funding-live-send:';
+// Tracks an active confirmation so the same runtime can hide its unknown-send notice.
 const liveSends = new Map<string, number>();
-const liveSendLockName = (scope: string) => `${LIVE_SEND_LOCK_PREFIX}${scope}`;
 
-export async function holdEarnFundingSend(scope: string): Promise<() => void> {
+export function holdEarnFundingSend(scope: string): Promise<() => void> {
   liveSends.set(scope, (liveSends.get(scope) ?? 0) + 1);
   notifyFundingChange();
-  let unlock: () => void = () => undefined;
-  const held = new Promise<void>((resolve) => {
-    unlock = () => resolve();
-  });
-  const locks = globalThis.navigator?.locks;
-  if (locks) {
-    await new Promise<void>((granted) => {
-      void locks
-        .request(liveSendLockName(scope), { mode: 'shared' }, () => {
-          granted();
-          return held;
-        })
-        // This runtime's own count still covers its windows
-        .catch(() => granted());
-    });
-  }
   let isHeld = true;
-  return () => {
+  return Promise.resolve(() => {
     if (!isHeld) return;
     isHeld = false;
-    unlock();
     const count = (liveSends.get(scope) ?? 1) - 1;
     if (count > 0) liveSends.set(scope, count);
     else liveSends.delete(scope);
     notifyFundingChange();
-  };
+  });
 }
 
 // This runtime only, for rendering: subscribers are told when it changes
 export function isEarnFundingSendHeld(scope: string) {
   return liveSends.has(scope);
-}
-
-// Also asks other web tabs, windows and extension pages
-export async function isEarnFundingSendLive(scope: string) {
-  if (liveSends.has(scope)) return true;
-  const locks = globalThis.navigator?.locks;
-  if (!locks) return false;
-  try {
-    const { held } = await locks.query();
-    return Boolean(held?.some((lock) => lock.name === liveSendLockName(scope)));
-  } catch {
-    // Without a snapshot only this runtime's sends are known
-    return false;
-  }
 }
 
 export function refreshEarnFunding(scope: string) {
@@ -307,27 +271,6 @@ export function useEarnFundingGroup(group?: string) {
     };
   }, [group]);
   return read && read.group === group ? read.records : undefined;
-}
-
-// The unknown send a user may dismiss once a recheck could not settle it (T5)
-export async function getEarnFundingAbandonCandidate(scope: string) {
-  return backgroundApiProxy.serviceStaking.getEarnFundingAbandonCandidate(
-    scope,
-  );
-}
-
-// Lets go of an unknown send the user confirmed is not in History. The
-// background logs it and tells other windows; a changed record stays.
-export async function abandonEarnFunding(scope: string, attemptId: string) {
-  const result = await backgroundApiProxy.serviceStaking.abandonEarnFunding(
-    scope,
-    attemptId,
-  );
-  reads.delete(scope);
-  if (result.applied && active.get(scope)?.id === attemptId)
-    active.delete(scope);
-  publishFunding(scope, result.funding);
-  return result;
 }
 
 async function changeFunding(scope: string, change: IEarnFundingChange) {

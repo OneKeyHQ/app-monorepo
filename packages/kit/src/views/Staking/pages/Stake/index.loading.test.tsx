@@ -56,24 +56,37 @@ jest.mock('@onekeyhq/components', () => {
   const { useDeferredPromise } = jest.requireActual<
     typeof import('../../../../../../components/src/hooks/useDeferredPromise')
   >('../../../../../../components/src/hooks/useDeferredPromise');
-  const Box = ({ children }: { children?: import('react').ReactNode }) => (
-    <div>{children}</div>
-  );
+  const Box = ({
+    children,
+    testID,
+  }: {
+    children?: import('react').ReactNode;
+    testID?: string;
+  }) => <div data-testid={testID}>{children}</div>;
   return {
     getCurrentVisibilityState: () => true,
     onVisibilityStateChange: () => () => undefined,
     useDeferredPromise,
     useNetInfo: () => ({ isRawInternetReachable: true }),
     Spinner: () => <div data-testid="task-loading" />,
+    Toast: { error: jest.fn() },
+    Dialog: { show: jest.fn() },
     YStack: Box,
+    XStack: Box,
     SizableText: Box,
     Button: ({
       children,
       onPress,
+      testID,
     }: {
       children?: import('react').ReactNode;
       onPress?: () => void;
-    }) => <button onClick={onPress}>{children}</button>,
+      testID?: string;
+    }) => (
+      <button data-testid={testID} onClick={onPress}>
+        {children}
+      </button>
+    ),
     Page: Object.assign(Box, { Header: () => null, Body: Box }),
     Notice: ({ action }: { action?: { onPrimaryPress?: () => void } }) => (
       <button data-testid="stake-assets-retry" onClick={action?.onPrimaryPress}>
@@ -181,21 +194,6 @@ jest.mock('../../earnDepositTask/permitStakeWorkflowRegistry', () => ({
   >('../../earnDepositTask/permitStakeWorkflowRegistry'),
   usePermitStakeWorkflowBlocked: () => mockBlockedPermit,
 }));
-jest.mock(
-  '@onekeyhq/kit/src/views/Earn/components/EarnFundingUnknownNotice',
-  () => ({
-    EarnFundingUnknownNotice: ({ testID }: { testID?: string }) => (
-      <div data-testid={testID} />
-    ),
-    useEarnUnknownSendRecovery: () => ({
-      recheck: jest.fn(),
-      isRechecking: false,
-      canDismiss: true,
-      dismiss: jest.fn(),
-      isDismissing: false,
-    }),
-  }),
-);
 jest.mock('../../hooks/useEtherFiStakeApproval', () => ({
   useEtherFiStakeApproval: (params: unknown) => mockStakeApproval(params),
 }));
@@ -335,7 +333,19 @@ beforeEach(() => {
   };
 });
 
-it('holds the form while a permit deposit is unknown (STK-05)', async () => {
+it('keeps the form blocked when an unknown permit deposit is rechecked (STK-05)', async () => {
+  const protocolInfo = mockRoute.params.protocolInfo;
+  if (!protocolInfo || typeof protocolInfo !== 'object') {
+    throw new OneKeyLocalError('Missing test protocol info');
+  }
+  mockRoute.params.protocolInfo = {
+    ...protocolInfo,
+    earnAccount: {
+      accountId: 'account-1',
+      networkId: 'evm--1',
+      accountAddress: '0xowner',
+    },
+  };
   mockGetEarnAssetsList.mockResolvedValue({ assets: [item(weth), item(eth)] });
   const view = render(<StakePage />);
   await screen.findByTestId('stake-token');
@@ -346,6 +356,18 @@ it('holds the form while a permit deposit is unknown (STK-05)', async () => {
   mockBlockedPermit = { taskId: 'permit-task' };
   view.rerender(<StakePage />);
   expect(screen.getByTestId('stake-permit-unknown')).toBeTruthy();
+  expect((screen.getByTestId('confirm') as HTMLButtonElement).disabled).toBe(
+    true,
+  );
+  const requestsBeforeRecheck = mockGetEarnAssetsList.mock.calls.length;
+  await act(async () => {
+    fireEvent.click(screen.getByTestId('stake-permit-unknown-recheck'));
+  });
+  expect(mockGetEarnAssetsList).toHaveBeenCalledTimes(
+    requestsBeforeRecheck + 1,
+  );
+  expect(screen.getByTestId('stake-permit-unknown')).toBeTruthy();
+  expect(screen.queryByTestId('stake-permit-unknown-dismiss')).toBeNull();
   expect((screen.getByTestId('confirm') as HTMLButtonElement).disabled).toBe(
     true,
   );

@@ -881,11 +881,11 @@ function readSingleErc20Credit({
 }
 
 type IEarnSourceTxOutcome =
-  // Its canonical receipt shows a revert: the source tokens were not spent
+  // Its finalized receipt shows a revert: the source tokens were not spent
   | 'reverted'
-  // Its canonical receipt shows it ran
+  // Its finalized receipt shows it ran
   | 'executed'
-  // No canonical receipt yet, or the node could not be read
+  // No finalized receipt yet, or the node could not be read
   | 'pending'
   // Not a transaction whose receipt can be read here
   | 'unverifiable';
@@ -903,27 +903,13 @@ async function readEarnSourceTxOutcome({
   sender: IEarnSwapAccount;
 }): Promise<IEarnSourceTxOutcome> {
   const { networkId } = sender;
-  if (
-    !networkUtils.isEvmNetwork({ networkId }) ||
-    !EVM_WORD.test(txId) ||
-    !EVM_ADDRESS.test(sender.address)
-  )
-    return 'unverifiable';
+  if (!networkUtils.isEvmNetwork({ networkId })) return 'unverifiable';
   try {
-    const readRpc = createEarnRpcReader(networkId);
-    const receipt = await readEarnTxReceipt({
-      readRpc,
+    const read = await createEarnFundingTxReaders({
       networkId,
-      txId: txId.toLowerCase(),
-      from: sender.address.toLowerCase(),
-    });
-    if (!receipt) return 'pending';
-    const block = await readRpc('eth_getBlockByNumber', [
-      receipt.blockNumber,
-      false,
-    ]);
-    if (!isCanonicalReceiptBlock(block, receipt)) return 'pending';
-    return receipt.status === '0x0' ? 'reverted' : 'executed';
+      address: sender.address,
+    }).readTx(txId);
+    return read === 'unreadable' ? 'pending' : read;
   } catch {
     return 'pending';
   }

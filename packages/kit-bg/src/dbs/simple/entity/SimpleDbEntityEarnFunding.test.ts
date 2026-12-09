@@ -1067,89 +1067,31 @@ it('keeps unreadable data intact and refuses to send when existing state cannot 
   expect(storage.value).toBe('{broken state');
 });
 
-it('lets the user dismiss only the unknown send it was asked about', async () => {
-  const { entity } = createFundingEntity();
+it('keeps a claim for an unresolved send when the client discards its view', async () => {
+  const { entity, storage } = createFundingEntity();
   const group = 'lending-market-a';
   await entity.changeFunding(scope, {
     type: 'claim',
     attemptId: 'lost',
     group,
+    startsGroup: true,
   });
-  await expect(entity.getAbandonCandidate(scope)).resolves.toEqual({
-    attemptId: 'lost',
-  });
-  // A newer attempt in the same place is not the one the user dismissed
-  await expect(entity.abandonFunding(scope, 'other')).resolves.toMatchObject({
-    applied: false,
-  });
-  expect((await entity.getFunding(scope))?.status).toBe('unknown');
-  await expect(entity.abandonFunding(scope, 'lost')).resolves.toMatchObject({
-    applied: true,
-    funding: null,
-  });
-  expect(await entity.getFunding(scope)).toBeNull();
-  // The market takes its next step again
-  await expect(
-    entity.changeFunding('borrow', { type: 'claim', attemptId: 'next', group }),
-  ).resolves.toMatchObject({ applied: true });
-  await expect(entity.getAbandonCandidate('missing')).resolves.toBeUndefined();
-  await expect(entity.abandonFunding(scope, '')).rejects.toThrow(
-    'Invalid Earn funding change',
-  );
-});
 
-it('keeps a sent, funded or checkable external send from being dismissed', async () => {
-  const { entity } = createFundingEntity();
-  await entity.changeFunding('sent', { type: 'claim', attemptId: 'sent' });
-  await entity.changeFunding('sent', {
-    type: 'submitted',
-    attemptId: 'sent',
-    txId: 'sent-tx',
+  const reopened = createFundingEntity(storage).entity;
+  await expect(reopened.getFunding(scope)).resolves.toMatchObject({
+    status: 'unknown',
   });
-  await entity.changeFunding('funded', { type: 'claim', attemptId: 'funded' });
-  await entity.changeFunding('funded', {
-    type: 'submitted',
-    attemptId: 'funded',
-    txId: 'funded-tx',
-  });
-  await entity.changeFunding('funded', {
-    type: 'settled',
-    txId: 'funded-tx',
-    receivedAmount: '1',
-  });
-  for (const key of ['sent', 'funded']) {
-    await expect(entity.getAbandonCandidate(key)).resolves.toBeUndefined();
-    await expect(entity.abandonFunding(key, key)).resolves.toMatchObject({
-      applied: false,
-    });
-  }
-  // An external wallet reported one transaction: a recheck follows it
-  await entity.changeFunding(scope, {
-    type: 'claim',
-    attemptId: 'owner',
-    swapRecovery,
-    swapTxUuid: 'swap-uuid',
-  });
-  const identity = {
-    uuid: 'swap-uuid',
-    accountId: 'wallet-a',
-    networkId: 'evm--1',
-    senderAddress: '0xA',
-  };
-  await entity.recordExternalSwapAcceptance({ ...identity, txid: '0xabc' });
-  await expect(entity.getAbandonCandidate(scope)).resolves.toBeUndefined();
-  await expect(entity.abandonFunding(scope, 'owner')).resolves.toMatchObject({
-    applied: false,
-  });
-  // Two different ones: no recheck can tell which, so it can be dismissed
-  await entity.recordExternalSwapAcceptance({ ...identity, txid: '0xdef' });
-  await expect(entity.getAbandonCandidate(scope)).resolves.toEqual({
-    attemptId: 'owner',
-  });
-  await expect(entity.abandonFunding(scope, 'owner')).resolves.toMatchObject({
-    applied: true,
-  });
-  expect(await entity.getFunding(scope)).toBeNull();
+  await expect(
+    reopened.changeFunding(scope, { type: 'claim', attemptId: 'retry' }),
+  ).resolves.toMatchObject({ applied: false });
+  await expect(
+    reopened.changeFunding('borrow', {
+      type: 'claim',
+      attemptId: 'next',
+      group,
+      startsGroup: true,
+    }),
+  ).resolves.toMatchObject({ applied: false });
 });
 
 // PR-30: a submitted record follows a transaction sped up or cancelled from

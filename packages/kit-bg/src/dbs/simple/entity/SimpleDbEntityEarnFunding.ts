@@ -45,7 +45,6 @@ type IFundingUpdate =
       recovery: IEarnDestinationRecovery;
       txId: string;
     }
-  | { type: 'abandon'; attemptId: string }
   | { type: 'nonce'; txId: string; nonce: number };
 
 function isValidAmount(amount: unknown, allowZero = false): amount is string {
@@ -563,15 +562,6 @@ function applyChange(
         !current.externalAcceptanceConflict
         ? undefined
         : current;
-    case 'abandon':
-      // The user dismisses a send whose outcome can't be checked. The one
-      // transaction ID an external wallet reported can still be checked, so
-      // that record stays for a recheck
-      return attemptId === change.attemptId &&
-        state.status === 'unknown' &&
-        !isExternalAcceptanceCheckable(current)
-        ? undefined
-        : current;
     case 'clear':
       return state.status === change.status && state.txId === change.txId
         ? undefined
@@ -590,14 +580,6 @@ function applyChange(
     default:
       throw new OneKeyLocalError('Invalid Earn funding change');
   }
-}
-
-function isExternalAcceptanceCheckable(record: IFundingRecord) {
-  return Boolean(
-    record.externalAcceptedTxId &&
-    !record.externalAcceptanceConflict &&
-    !(record.state.status === 'unknown' && record.state.txIdConflict),
-  );
 }
 
 function isReceiptClaimed(
@@ -685,25 +667,6 @@ export class SimpleDbEntityEarnFunding extends SimpleDbEntityEarnStorage<IFundin
     )
       return undefined;
     return { attemptId: record.attemptId, source: record.source, recovery };
-  }
-
-  // The send a user may dismiss: an unknown one no recheck can settle
-  async getAbandonCandidate(scope: string) {
-    const record = readRecord(await this.getRawData(), scope);
-    if (
-      !record ||
-      applyChange(record, { type: 'abandon', attemptId: record.attemptId }) !==
-        undefined
-    )
-      return undefined;
-    return { attemptId: record.attemptId };
-  }
-
-  async abandonFunding(scope: string, attemptId: string) {
-    if (!isValidId(attemptId)) {
-      throw new OneKeyLocalError('Invalid Earn funding change');
-    }
-    return this.changeFundingInternal(scope, { type: 'abandon', attemptId });
   }
 
   // Returns the scopes whose records changed

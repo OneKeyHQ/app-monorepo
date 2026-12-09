@@ -30,7 +30,6 @@ import {
   waitForEarnSwapBalance,
 } from '../EarnRouter/earnRouterSwap';
 
-import { holdLoanSend, isLoanSendLive } from './loanLiveSends';
 import { useLoanPayWith } from './useLoanPayWith';
 import { getLoanNetworkAccountId } from './useLoanRouterFacts';
 
@@ -74,14 +73,6 @@ let mockPayOwner:
   | undefined;
 const mockPickerListeners = new Set<() => void>();
 const mockRefreshFunding = jest.fn<Promise<unknown>, [string]>();
-const mockAbandonCandidate = jest.fn<
-  Promise<{ attemptId: string } | undefined>,
-  [string]
->();
-const mockAbandonFunding = jest.fn<
-  Promise<{ applied: boolean; funding: null }>,
-  [string, string]
->();
 type IMockReservation = {
   release: jest.Mock<Promise<void>, []>;
   markFunded: jest.Mock<Promise<void>, [string]>;
@@ -154,12 +145,6 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
     serviceSwap: {
       fetchSwapNativeTokenConfig: (args: unknown) => mockNativeConfig(args),
     },
-    serviceStaking: {
-      getEarnFundingAbandonCandidate: (key: string) =>
-        mockAbandonCandidate(key),
-      abandonEarnFunding: (key: string, attemptId: string) =>
-        mockAbandonFunding(key, attemptId),
-    },
   },
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
@@ -207,9 +192,6 @@ jest.mock('../EarnRouter/earnFundingRegistry', () => ({
   getEarnFunding: (scope: string) => mockGetFunding(scope),
   releaseEarnFunding: (scope: string, txId?: string) =>
     mockReleaseFunding(scope, txId),
-  // Dismiss lets go through the registry, which asks the store
-  abandonEarnFunding: (scope: string, attemptId: string) =>
-    mockAbandonFunding(scope, attemptId),
 }));
 jest.mock('../EarnRouter/earnPayWithPickerData', () => ({
   readPayWithPickerAccountAddress: jest.fn(),
@@ -1366,70 +1348,6 @@ it('retains a holding chosen on its current market when a later market needs it 
   expect(afterRemoval.fundingKey).toBe(fundingKey);
 });
 
-it('holds an unknown pay-with send in place until the user dismisses it', async () => {
-  // One record, as the registry keeps it between renders
-  const unknown = { status: 'unknown' as const };
-  jest
-    .mocked(useEarnFunding)
-    .mockImplementation((key) => (key ? unknown : undefined));
-  mockAbandonCandidate
-    .mockReset()
-    .mockResolvedValue({ attemptId: 'lost-swap' });
-  mockAbandonFunding
-    .mockReset()
-    .mockResolvedValue({ applied: true, funding: null });
-  // Held across renders, as the window holds it
-  const loanAccount = { accountId: '', indexedAccountId: 'wallet-a' };
-  try {
-    const view = renderHook(() =>
-      useLoanPayWith({
-        route,
-        loanAccount,
-        networkAccountId: 'receiver-a',
-        typedAmount: '1',
-        isLocked: false,
-        startKey: oldPick.key,
-        markets: [],
-      }),
-    );
-    await waitFor(() => expect(view.result.current.fundingKey).not.toBe(''));
-    const { fundingKey } = view.result.current;
-    // Unknown is not running: the form holds it, nothing spins
-    expect(view.result.current.isSwapBlocked).toBe(true);
-    expect(view.result.current.isSwapRunning).toBe(false);
-    expect(view.result.current.swapPhase).toBe('idle');
-    // Dismiss waits for a recheck
-    expect(view.result.current.canDismissFunding).toBe(false);
-    expect(mockAbandonCandidate).not.toHaveBeenCalled();
-
-    // Another window still has this swap under way: nothing to let go
-    jest.mocked(reconcileEarnSwapFunding).mockClear();
-    const release = await holdLoanSend(fundingKey);
-    try {
-      await act(async () => view.result.current.reconcileFunding());
-      expect(reconcileEarnSwapFunding).toHaveBeenCalledTimes(1);
-      expect(view.result.current.canDismissFunding).toBe(false);
-    } finally {
-      release();
-    }
-
-    await act(async () => view.result.current.reconcileFunding());
-    expect(mockAbandonCandidate).toHaveBeenCalledWith(fundingKey);
-    expect(view.result.current.canDismissFunding).toBe(true);
-    // Offering is not dismissing
-    expect(mockAbandonFunding).not.toHaveBeenCalled();
-    await act(async () => {
-      await expect(view.result.current.dismissFunding()).resolves.toBe(true);
-    });
-    expect(mockAbandonFunding).toHaveBeenCalledTimes(1);
-    expect(mockAbandonFunding).toHaveBeenCalledWith(fundingKey, 'lost-swap');
-    expect(mockRefreshFunding).toHaveBeenCalledWith(fundingKey);
-    expect(view.result.current.canDismissFunding).toBe(false);
-  } finally {
-    jest.mocked(useEarnFunding).mockReset();
-  }
-});
-
 // A same-network swap whose delivered amount its receipt can prove: an
 // ERC20 collateral with a well-formed contract
 const verifiedAddress = `0x${'a'.repeat(40)}`;
@@ -1556,6 +1474,41 @@ describe('a same-network swap that funds the collateral', () => {
     },
   );
 
+  it('holds an unknown pay-with send in place after an inconclusive recheck', async () => {
+    const unknown = { status: 'unknown' as const };
+    jest
+      .mocked(useEarnFunding)
+      .mockImplementation((key) => (key ? unknown : undefined));
+    try {
+      const view = renderSwapPayWith();
+      await waitFor(() => expect(view.result.current.canSwap).toBe(true));
+      const { fundingKey } = view.result.current;
+      mockRefreshFunding.mockImplementation(async (scope) =>
+        scope === fundingKey ? unknown : undefined,
+      );
+      expect(view.result.current.isSwapBlocked).toBe(true);
+      expect(view.result.current.isSwapRunning).toBe(false);
+      jest.mocked(reconcileEarnSwapFunding).mockClear();
+      await act(async () => view.result.current.reconcileFunding());
+      expect(reconcileEarnSwapFunding).toHaveBeenCalledTimes(1);
+      expect(reconcileEarnSwapFunding).toHaveBeenCalledWith(
+        expect.objectContaining({ scope: fundingKey }),
+      );
+      expect(view.result.current.isSwapBlocked).toBe(true);
+      await act(async () => {
+        await expect(
+          view.result.current.swap({ payAmount: '10' }),
+        ).resolves.toBeUndefined();
+      });
+      expect(mockRefreshFunding).toHaveBeenCalledWith(fundingKey);
+      expect(mockReserveFunding).not.toHaveBeenCalled();
+      expect(confirmEarnSwap).not.toHaveBeenCalled();
+      expect(mockReleaseFunding).not.toHaveBeenCalled();
+    } finally {
+      jest.mocked(useEarnFunding).mockReset();
+    }
+  });
+
   it('lets a sent swap go only once it is proven failed', async () => {
     prepareSendableSwap();
     jest
@@ -1590,32 +1543,6 @@ describe('a same-network swap that funds the collateral', () => {
     });
     expect(mockToastError).not.toHaveBeenCalled();
     expect(mockReleaseFunding).not.toHaveBeenCalled();
-  });
-
-  // EARN-13: no other window may dismiss the claim while the wallet can
-  // still sign the swap, also after this run has ended
-  it('keeps the swap live for other windows until its confirmation ends', async () => {
-    prepareSendableSwap();
-    let endConfirmation: (() => void) | undefined;
-    jest
-      .mocked(confirmEarnSwap)
-      .mockImplementationOnce(async ({ onConfirmationEnd }) => {
-        endConfirmation = onConfirmationEnd;
-        throw new EarnSwapError('expired');
-      });
-    const view = renderSwapPayWith();
-    await waitFor(() => expect(view.result.current.canSwap).toBe(true));
-    const { fundingKey } = view.result.current;
-    await expect(isLoanSendLive(fundingKey)).resolves.toBe(false);
-    await act(async () => {
-      await view.result.current.swap({ payAmount: '10' });
-    });
-    try {
-      await expect(isLoanSendLive(fundingKey)).resolves.toBe(true);
-    } finally {
-      endConfirmation?.();
-    }
-    await expect(isLoanSendLive(fundingKey)).resolves.toBe(false);
   });
 
   // LOANS-33: the store turns the claim down while another send of this

@@ -1014,38 +1014,6 @@ class ServiceStaking extends ServiceBase {
     }
   }
 
-  // A send the user may dismiss: an unknown one no recheck can settle
-  @backgroundMethod()
-  async getEarnFundingAbandonCandidate(scope: string) {
-    return this.earnFunding.getAbandonCandidate(scope);
-  }
-
-  @backgroundMethod()
-  async abandonEarnFunding(scope: string, attemptId: string) {
-    const result = await this.earnFunding
-      .abandonFunding(scope, attemptId)
-      .catch((error: unknown) => {
-        defaultLogger.staking.page.workflowDiagnostic(
-          {
-            flow: 'funding',
-            step: 'abandonFunding',
-            attemptId,
-            reason: 'storageFailed',
-          },
-          error,
-        );
-        throw error;
-      });
-    defaultLogger.staking.page.workflowDiagnostic({
-      flow: 'funding',
-      step: 'abandonFunding',
-      attemptId,
-      reason: result.applied ? 'userDismissed' : 'claimUnchanged',
-    });
-    if (result.applied) this.notifyEarnFundingChanged(scope);
-    return { applied: result.applied, funding: result.funding };
-  }
-
   @backgroundMethod()
   async changeEarnFunding(scope: string, change: IEarnFundingChange) {
     const attemptId =
@@ -4626,6 +4594,7 @@ class ServiceStaking extends ServiceBase {
     const orders = histories
       .flat()
       .flatMap((item) =>
+        item.replacedType !== EReplaceTxType.Cancel &&
         item.decodedTx.networkId === networkId &&
         normalize(item.decodedTx.txid) === normalize(txId) &&
         item.stakingInfo?.orderId
