@@ -59,6 +59,8 @@ type IStakefishWithdrawParams<TIdentity extends IEarnTaskScope> = {
     options?: { isConfirmationClosed: boolean },
   ) => Promise<void>;
   onFail?: (error: Error) => void;
+  // Confirm pressed again on a confirmation that already ended (STK-02)
+  onRetryBlocked?: () => void;
   onObserverError: (error: unknown) => void;
   expiredMessage: string;
   inFlightMessage: string;
@@ -82,6 +84,7 @@ export function createStakefishWithdrawFragment<
   onExit,
   onSubmitted,
   onFail,
+  onRetryBlocked,
   onObserverError,
   expiredMessage,
   inFlightMessage,
@@ -176,7 +179,9 @@ export function createStakefishWithdrawFragment<
     if (step.id !== 'withdraw' || step.kind !== 'protocol') {
       throw new OneKeyLocalError('Invalid Stakefish withdrawal step');
     }
-    const confirmationLifetime = createEarnConfirmationLifecycle();
+    const confirmationLifetime = createEarnConfirmationLifecycle({
+      onRetryBlocked,
+    });
     const confirmation = createEarnConfirmationTaskAdapter<
       TIdentity,
       ITransactionStep,
