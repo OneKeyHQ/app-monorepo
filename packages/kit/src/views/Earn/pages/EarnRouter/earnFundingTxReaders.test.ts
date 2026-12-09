@@ -202,6 +202,76 @@ describe('createEarnFundingTxReaders', () => {
     ).toHaveLength(1);
   });
 
+  it('falls back to the finalized tag on pruned-node RPC errors when the finalized checkpoint holds still', async () => {
+    mockRpc.mockImplementation(async ({ request }) => {
+      switch (request.method) {
+        case 'eth_chainId':
+          return [{ jsonrpc: '2.0', id: 0, result: '0x1' }];
+        case 'eth_getBlockByNumber':
+          return [
+            { jsonrpc: '2.0', id: 0, result: { number: '0x9', hash: BLOCK } },
+          ];
+        case 'eth_getTransactionCount': {
+          const blockParam = request.params?.[1];
+          if (typeof blockParam === 'object' && blockParam !== null) {
+            return [
+              {
+                jsonrpc: '2.0',
+                id: 0,
+                error: {
+                  code: -32_602,
+                  message: 'Archive requests require a personal token.',
+                },
+              },
+            ];
+          }
+          return [{ jsonrpc: '2.0', id: 0, result: '0x8' }];
+        }
+        case 'eth_getTransactionReceipt':
+          return [{ jsonrpc: '2.0', id: 0, result: null }];
+        default:
+          return [undefined];
+      }
+    });
+    const readers = createEarnFundingTxReaders({ networkId, address });
+    await expect(readers.readConfirmedNonce()).resolves.toBe(8);
+    await expect(readers.readTx(TX)).resolves.toBe('pending');
+  });
+
+  it('rejects the finalized tag fallback if the finalized block changes mid-read', async () => {
+    let finalizedReads = 0;
+    mockRpc.mockImplementation(async ({ request }) => {
+      switch (request.method) {
+        case 'eth_chainId':
+          return [{ jsonrpc: '2.0', id: 0, result: '0x1' }];
+        case 'eth_getBlockByNumber': {
+          finalizedReads += 1;
+          const number = finalizedReads === 1 ? '0x9' : '0xa';
+          const hash = finalizedReads === 1 ? BLOCK : `0x${'e'.repeat(64)}`;
+          return [{ jsonrpc: '2.0', id: 0, result: { number, hash } }];
+        }
+        case 'eth_getTransactionCount': {
+          const blockParam = request.params?.[1];
+          if (typeof blockParam === 'object' && blockParam !== null) {
+            return [
+              {
+                jsonrpc: '2.0',
+                id: 0,
+                error: { code: -32_602, message: 'Archive request rejected' },
+              },
+            ];
+          }
+          return [{ jsonrpc: '2.0', id: 0, result: '0x8' }];
+        }
+        default:
+          return [undefined];
+      }
+    });
+    await expect(
+      createEarnFundingTxReaders({ networkId, address }).readConfirmedNonce(),
+    ).resolves.toBeUndefined();
+  });
+
   it('reads no nonce from a node on another chain', async () => {
     mockChain({ chainId: '0x38' });
     await expect(

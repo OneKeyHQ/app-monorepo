@@ -178,23 +178,32 @@ describe('desktop borrow markets store', () => {
     expect(store.getSnapshot().generation).toBe(2);
   });
 
-  it('pauses automatic polling while hidden and resumes once without affecting explicit retry', async () => {
+  it('loads the initial snapshot when activated while hidden, pauses automatic polling, and resumes when visible', async () => {
     const vis = visibility(false);
     const fetchMarkets = jest.fn().mockResolvedValue([market]);
     const store = createDesktopBorrowMarketsStore(fetchMarkets, 1000, vis);
     const leave = store.activate();
-    await jest.advanceTimersByTimeAsync(3000);
-    expect(fetchMarkets).not.toHaveBeenCalled();
-    expect(await store.retry()).toBe(true);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(fetchMarkets).toHaveBeenCalledTimes(1);
+    expect(store.getSnapshot()).toEqual({
+      status: 'ready',
+      markets: [market],
+      generation: 1,
+      lastAttemptFailed: false,
+    });
+    // Automatic polling stays paused while hidden even past multiple intervals.
     await jest.advanceTimersByTimeAsync(3000);
     expect(fetchMarkets).toHaveBeenCalledTimes(1);
-    vis.set(true);
-    await jest.advanceTimersByTimeAsync(0);
-    expect(fetchMarkets).toHaveBeenCalledTimes(2);
-    expect(store.getSnapshot().generation).toBe(1);
-    vis.set(false);
+    expect(await store.retry()).toBe(true);
     await jest.advanceTimersByTimeAsync(3000);
     expect(fetchMarkets).toHaveBeenCalledTimes(2);
+    vis.set(true);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(fetchMarkets).toHaveBeenCalledTimes(3);
+    expect(store.getSnapshot().generation).toBe(2);
+    vis.set(false);
+    await jest.advanceTimersByTimeAsync(3000);
+    expect(fetchMarkets).toHaveBeenCalledTimes(3);
     leave();
   });
 

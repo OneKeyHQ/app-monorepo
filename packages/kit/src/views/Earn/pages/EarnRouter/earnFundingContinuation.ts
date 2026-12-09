@@ -97,7 +97,16 @@ export async function reconcileEarnFundingContinuation({
       await releaseEarnFunding(depositKey, current.txId);
       return 'failed' as const;
     }
-    return 'pending' as const;
+    // History's status of a replaced hash says nothing of the one that runs.
+    // An unreplaced send may advance once History confirms success, while any
+    // failure release below still requires a finalized revert receipt.
+    const latest = await refreshEarnFunding(depositKey);
+    if (
+      latest?.status !== 'submitted' ||
+      latest.txId !== current.txId ||
+      latest.replacements?.length
+    )
+      return 'pending' as const;
   }
   const status = await waitForTxFinalStatus({
     accountId,

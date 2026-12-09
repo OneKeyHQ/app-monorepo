@@ -626,23 +626,43 @@ describe('a destination deposit History sped up or cancelled', () => {
     expect(settleEarnFunding).not.toHaveBeenCalled();
   });
 
-  it.each([EOnChainHistoryTxStatus.Success, EOnChainHistoryTxStatus.Failed])(
-    'keeps a nonce-tracked deposit pending when History would report %s',
-    async (status) => {
-      jest.mocked(refreshEarnFunding).mockResolvedValue(nonceOnly);
-      jest
-        .mocked(resolveEarnFundingTxOutcome)
-        .mockResolvedValue({ type: 'pending' });
-      jest.mocked(waitForTxFinalStatus).mockResolvedValue(status);
+  it('completes an unreplaced nonce-tracked deposit once History confirms success, without waiting on L1 finality', async () => {
+    jest.mocked(refreshEarnFunding).mockResolvedValue(nonceOnly);
+    jest
+      .mocked(resolveEarnFundingTxOutcome)
+      .mockResolvedValue({ type: 'pending' });
+    jest
+      .mocked(waitForTxFinalStatus)
+      .mockResolvedValue(EOnChainHistoryTxStatus.Success);
 
-      await expect(reconcileEarnFundingContinuation(scope)).resolves.toBe(
-        'pending',
-      );
-      expect(waitForTxFinalStatus).not.toHaveBeenCalled();
-      expect(settleEarnFunding).not.toHaveBeenCalled();
-      expect(releaseEarnFunding).not.toHaveBeenCalled();
-    },
-  );
+    await expect(reconcileEarnFundingContinuation(scope)).resolves.toBe(
+      'confirmed',
+    );
+    expect(settleEarnFunding).toHaveBeenCalledWith(
+      'destination',
+      'deposit-tx',
+      '1.5',
+    );
+    expect(releaseEarnFunding).not.toHaveBeenCalled();
+  });
+
+  it('keeps an unreplaced nonce-tracked deposit protected when History reports Failed before the revert is finalized', async () => {
+    jest.mocked(refreshEarnFunding).mockResolvedValue(nonceOnly);
+    jest
+      .mocked(resolveEarnFundingTxOutcome)
+      .mockResolvedValue({ type: 'pending' });
+    jest
+      .mocked(waitForTxFinalStatus)
+      .mockResolvedValue(EOnChainHistoryTxStatus.Failed);
+    readFundingTx.mockResolvedValue('unreadable');
+
+    await expect(reconcileEarnFundingContinuation(scope)).resolves.toBe(
+      'pending',
+    );
+    expect(readFundingTx).toHaveBeenCalledWith('deposit-tx');
+    expect(settleEarnFunding).not.toHaveBeenCalled();
+    expect(releaseEarnFunding).not.toHaveBeenCalled();
+  });
 
   it("syncs History's replacements of its own record", async () => {
     jest.mocked(refreshEarnFunding).mockResolvedValue(replaced);

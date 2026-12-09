@@ -93,7 +93,10 @@ export function createDesktopBorrowMarketsStore(
     return promise;
   }
   const resume = () => {
-    if (!activeCount || !isVisible || inFlight) return;
+    if (!activeCount || inFlight) return;
+    // Allow the initial cold load while unfocused/occluded so an active DeFi
+    // surface never stalls on permanent skeletons; pause subsequent polls.
+    if (!isVisible && snapshot.status !== 'idle') return;
     if (snapshot.status !== 'ready' || lastSuccessAt === undefined) {
       void request(false);
     } else {

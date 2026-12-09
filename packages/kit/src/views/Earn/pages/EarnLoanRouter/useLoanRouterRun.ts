@@ -1581,7 +1581,17 @@ export function useLoanRouterRun({
             // None of them can move the funds any more
             outcome = 'failed';
           } else {
-            return;
+            // History's status of a replaced hash says nothing of the one that
+            // runs. An unreplaced send falls through to waitForFinal, which
+            // still gates failure release on a finalized revert receipt.
+            const latest = await refreshEarnFunding(key);
+            await assertLoanAccount(plan);
+            if (
+              latest?.status !== 'submitted' ||
+              latest.txId !== record.txId ||
+              latest.replacements?.length
+            )
+              return;
           }
         }
         outcome ??= await waitForFinal(plan, record.txId, controller.signal);

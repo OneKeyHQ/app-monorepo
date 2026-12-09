@@ -25,8 +25,15 @@ export type IEarnRpcRead = (
   params: unknown[],
 ) => Promise<unknown>;
 
-export function createEarnRpcReader(networkId: string): IEarnRpcRead {
-  return async (method, params) => {
+type IEarnRpcEnvelope =
+  | { ok: true; value: unknown }
+  | { ok: false; isRpcError: boolean };
+
+function createEarnRpcEnvelopeReader(networkId: string) {
+  return async (
+    method: string,
+    params: unknown[],
+  ): Promise<IEarnRpcEnvelope> => {
     const [result] = await backgroundApiProxy.serviceDApp.proxyRPCCall<unknown>(
       {
         networkId,
@@ -37,14 +44,29 @@ export function createEarnRpcReader(networkId: string): IEarnRpcRead {
     );
     // Read a serializable envelope across the native background bridge.
     if (isRpcRecord(result) && 'jsonrpc' in result) {
-      return result.jsonrpc === '2.0' &&
+      if (
+        result.jsonrpc === '2.0' &&
         result.id === 0 &&
         !('error' in result) &&
         'result' in result
-        ? result.result
-        : undefined;
+      ) {
+        return { ok: true, value: result.result };
+      }
+      return {
+        ok: false,
+        isRpcError:
+          result.jsonrpc === '2.0' && result.id === 0 && 'error' in result,
+      };
     }
-    return result;
+    return { ok: true, value: result };
+  };
+}
+
+export function createEarnRpcReader(networkId: string): IEarnRpcRead {
+  const readEnvelope = createEarnRpcEnvelopeReader(networkId);
+  return async (method, params) => {
+    const reply = await readEnvelope(method, params);
+    return reply.ok ? reply.value : undefined;
   };
 }
 
@@ -184,7 +206,11 @@ export function createEarnFundingTxReaders({
   networkId: string;
   address: string;
 }) {
-  const readRpc = createEarnRpcReader(networkId);
+  const readEnvelope = createEarnRpcEnvelopeReader(networkId);
+  const readRpc: IEarnRpcRead = async (method, params) => {
+    const reply = await readEnvelope(method, params);
+    return reply.ok ? reply.value : undefined;
+  };
   const from = address.toLowerCase();
   const isReadable =
     networkUtils.isEvmNetwork({ networkId }) && EVM_ADDRESS.test(address);
@@ -244,26 +270,46 @@ export function createEarnFundingTxReaders({
       nonceBlock = undefined;
       const finalized = await readFinalized();
       if (!finalized) return undefined;
-      const [count, chainId] = await Promise.all([
-        readRpc('eth_getTransactionCount', [
+      const [countReply, chainId] = await Promise.all([
+        readEnvelope('eth_getTransactionCount', [
           from,
           { blockHash: finalized.hash, requireCanonical: true },
         ]),
         readRpc('eth_chainId', []),
       ]);
-      if (
-        typeof chainId !== 'string' ||
-        !EVM_QUANTITY.test(chainId) ||
-        !new BigNumber(chainId).eq(
-          networkUtils.getNetworkChainId({ networkId }),
-        ) ||
-        typeof count !== 'string' ||
-        !EVM_QUANTITY.test(count)
-      )
+      const expectedChainId = networkUtils.getNetworkChainId({ networkId });
+      const isExpectedChain = (id: unknown) =>
+        typeof id === 'string' &&
+        EVM_QUANTITY.test(id) &&
+        new BigNumber(id).eq(expectedChainId);
+      if (!isExpectedChain(chainId)) return undefined;
+      let count = countReply.ok ? countReply.value : undefined;
+      let anchor = finalized;
+      // Pruned gateways (e.g. Linea PublicNode when L1 finality lags > 128
+      // blocks) reject historical blockHash state reads with JSON-RPC errors
+      // while serving the symbolic 'finalized' tag. Accept the tag read only
+      // when bracketed by the exact same finalized block identity.
+      if (!countReply.ok && countReply.isRpcError) {
+        const [tagCount, tagChainId] = await Promise.all([
+          readRpc('eth_getTransactionCount', [from, 'finalized']),
+          readRpc('eth_chainId', []),
+        ]);
+        if (!isExpectedChain(tagChainId)) return undefined;
+        const afterFinalized = await readFinalized();
+        if (
+          !afterFinalized ||
+          afterFinalized.number !== finalized.number ||
+          afterFinalized.hash !== finalized.hash
+        )
+          return undefined;
+        count = tagCount;
+        anchor = afterFinalized;
+      }
+      if (typeof count !== 'string' || !EVM_QUANTITY.test(count))
         return undefined;
       const nonce = new BigNumber(count);
       if (!nonce.lte(Number.MAX_SAFE_INTEGER)) return undefined;
-      nonceBlock = finalized;
+      nonceBlock = anchor;
       return nonce.toNumber();
     },
   };

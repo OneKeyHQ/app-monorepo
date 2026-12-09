@@ -3201,31 +3201,55 @@ describe('a loan send History sped up or cancelled', () => {
     expect(syncFundingReplacements).toHaveBeenCalledWith(borrowKey);
   });
 
-  it.each([EOnChainHistoryTxStatus.Success, EOnChainHistoryTxStatus.Failed])(
-    'keeps a nonce-tracked borrow pending when History would report %s',
-    async (status) => {
-      store.set(borrowKey, {
-        status: 'submitted',
-        txId: 'borrow-tx',
-        intentAmount: '4',
-        nonce: 2,
-      });
-      jest
-        .mocked(resolveEarnFundingTxOutcome)
-        .mockResolvedValue({ type: 'pending' });
-      jest.mocked(waitForTxFinalStatus).mockResolvedValue(status);
-      const { result } = renderHook(() =>
-        useLoanRouterRun({ ...plan, onDone: jest.fn() }),
-      );
+  it('settles an unreplaced nonce-tracked borrow once History confirms success without waiting on L1 finality', async () => {
+    store.set(borrowKey, {
+      status: 'submitted',
+      txId: 'borrow-tx',
+      intentAmount: '4',
+      nonce: 2,
+    });
+    jest
+      .mocked(resolveEarnFundingTxOutcome)
+      .mockResolvedValue({ type: 'pending' });
+    jest
+      .mocked(waitForTxFinalStatus)
+      .mockResolvedValue(EOnChainHistoryTxStatus.Success);
+    const { result } = renderHook(() =>
+      useLoanRouterRun({ ...plan, onDone: jest.fn() }),
+    );
 
-      await act(async () => result.current.reconcile());
+    await act(async () => result.current.reconcile());
 
-      expect(waitForTxFinalStatus).not.toHaveBeenCalled();
-      expect(store.get(borrowKey)?.status).toBe('submitted');
-      expect(settleEarnFunding).not.toHaveBeenCalled();
-      expect(releaseEarnFunding).not.toHaveBeenCalled();
-    },
-  );
+    expect(waitForTxFinalStatus).toHaveBeenCalled();
+    expect(settleEarnFunding).toHaveBeenCalledWith(borrowKey, 'borrow-tx', '4');
+    expect(releaseEarnFunding).not.toHaveBeenCalledWith(borrowKey, 'borrow-tx');
+  });
+
+  it('keeps an unreplaced nonce-tracked borrow protected when History reports Failed before the revert is finalized', async () => {
+    store.set(borrowKey, {
+      status: 'submitted',
+      txId: 'borrow-tx',
+      intentAmount: '4',
+      nonce: 2,
+    });
+    jest
+      .mocked(resolveEarnFundingTxOutcome)
+      .mockResolvedValue({ type: 'pending' });
+    jest
+      .mocked(waitForTxFinalStatus)
+      .mockResolvedValue(EOnChainHistoryTxStatus.Failed);
+    readFundingTx.mockResolvedValue('unreadable');
+    const { result } = renderHook(() =>
+      useLoanRouterRun({ ...plan, onDone: jest.fn() }),
+    );
+
+    await act(async () => result.current.reconcile());
+
+    expect(readFundingTx).toHaveBeenCalledWith('borrow-tx');
+    expect(store.get(borrowKey)?.status).toBe('submitted');
+    expect(settleEarnFunding).not.toHaveBeenCalled();
+    expect(releaseEarnFunding).not.toHaveBeenCalled();
+  });
 });
 
 describe('an external wallet that turns the send down (GLOBAL-14)', () => {
