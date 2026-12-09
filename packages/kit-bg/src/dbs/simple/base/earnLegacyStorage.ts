@@ -8,6 +8,7 @@ import { getSimpleDbEntityKey } from './simpleDbFacadeCompatibility';
 
 export interface IEarnLegacyStorage {
   getItem: (key: string) => Promise<unknown>;
+  setItem?: (key: string, value: any) => Promise<void>;
   removeItem: (key: string) => Promise<void>;
 }
 

@@ -7,9 +7,12 @@ import { isFunction } from 'lodash';
 import { backgroundMethod } from '@onekeyhq/shared/src/background/backgroundDecorators';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import appStorageUtils from '@onekeyhq/shared/src/storage/appStorageUtils';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import { isEarnSwapRecovery } from '@onekeyhq/shared/src/utils/earnSwapRecovery';
+import type { IEarnFinalizedTxRead } from '@onekeyhq/shared/src/utils/earnSwapRecovery';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
+import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
 import { EARN_FUNDING_MAX_REPLACEMENTS } from '@onekeyhq/shared/types/earn/funding';
 import type {
   IEarnDestinationRecovery,
@@ -31,7 +34,18 @@ import { withWebEntityLock } from '../base/SimpleDbEntityBase';
 import { createTableStore } from '../tableStore/createTableStore';
 
 import type { IEarnLegacyStorage } from '../base/earnLegacyStorage';
-import type { ITableMutateBatchParams, ITableStore } from '../tableStore/types';
+import type {
+  ITableListOptions,
+  ITableMutateBatchParams,
+  ITableStore,
+  ITableUpsertOptions,
+} from '../tableStore/types';
+
+export type IEarnFundingFinalizedTxReader = (params: {
+  networkId: string;
+  address: string;
+  txId: string;
+}) => Promise<IEarnFinalizedTxRead>;
 
 type IFundingRecord = {
   attemptId: string;
@@ -59,6 +73,8 @@ interface IEarnFundingRow {
 const MAX_FUNDING_RECORDS = 256;
 const MAX_FUNDING_BYTES = 8 * 1024 * 1024;
 const FAILED_FUNDING_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const MAX_EVM_PRUNE_CHECKS_PER_CLAIM = 4;
+const EVM_PRUNE_CHECK_TIMEOUT_MS = 5000;
 const EARN_FUNDING_LOCK_KEY = getEarnLegacyEntityKey('earnFunding');
 
 type IFundingUpdate =
@@ -685,6 +701,249 @@ function applyChange(
   }
 }
 
+function getEvmPruneVerificationTarget(record: IFundingRecord):
+  | {
+      networkId: string;
+      address: string;
+      txId: string;
+      hasReplacements: boolean;
+    }
+  | undefined {
+  if (record.state.status !== 'submitted') {
+    return undefined;
+  }
+  const sender = record.state.swapRecovery?.sender;
+  const dest = record.state.destinationRecovery;
+  const networkId = sender?.networkId ?? dest?.networkId;
+  const address = sender?.address ?? dest?.accountAddress;
+  if (!networkId || !networkUtils.isEvmNetwork({ networkId })) {
+    return undefined;
+  }
+  return {
+    networkId,
+    address: address ?? '',
+    txId: record.state.txId,
+    hasReplacements: Boolean(record.state.replacements?.length),
+  };
+}
+
+async function readFinalizedEvmTxBounded(
+  reader: IEarnFundingFinalizedTxReader,
+  params: { networkId: string; address: string; txId: string },
+): Promise<IEarnFinalizedTxRead> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const timeoutPromise = new Promise<IEarnFinalizedTxRead>((resolve) => {
+      timer = setTimeout(
+        () => resolve('unreadable'),
+        EVM_PRUNE_CHECK_TIMEOUT_MS,
+      );
+    });
+    return await Promise.race([reader(params), timeoutPromise]);
+  } catch {
+    return 'unreadable';
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  }
+}
+
+/**
+ * On browser Web (`platformEnv.isWeb`), healthy tabs running an earlier release
+ * stay open on the manual update banner and continue checking
+ * `simple_db_v5:earnFunding` under the shared `'onekey:simpledb:v5:earnFunding'`
+ * Web Lock. Keep that IndexedDB key (`$webStorageSimpleDB`) authoritative on Web
+ * so old and refreshed tabs always observe the same active funding reservations.
+ */
+function createWebLegacyFundingTableStore(
+  resolveStorage: () => IEarnLegacyStorage,
+): ITableStore<IEarnFundingRow> {
+  const readValidatedRecords = async (): Promise<IFundingRecords> => {
+    const raw = await resolveStorage().getItem(EARN_FUNDING_LOCK_KEY);
+    if (raw === null || raw === undefined) {
+      return {};
+    }
+    const parsed = parseLegacySimpleDbEnvelope<unknown>(raw, {
+      entityName: 'earnFunding',
+      strict: true,
+    });
+    return validateStoredRecordsMap(parsed);
+  };
+
+  const writeValidatedRecords = async (
+    nextRecords: IFundingRecords,
+  ): Promise<boolean> => {
+    if (resetUtils.isSnapshotWriteSuspended()) {
+      return false;
+    }
+    const validated = validateStoredRecordsMap(nextRecords);
+    const storage = resolveStorage();
+    if (!storage.setItem) {
+      throw new OneKeyLocalError(
+        'Earn funding storage does not support writes',
+      );
+    }
+    const savedData = {
+      data: validated,
+      updatedAt: Date.now(),
+    };
+    await storage.setItem(
+      EARN_FUNDING_LOCK_KEY,
+      appStorageUtils.canSaveAsObject() ? savedData : JSON.stringify(savedData),
+    );
+    return true;
+  };
+
+  const toSortedRows = (records: IFundingRecords): IEarnFundingRow[] =>
+    Object.entries(records)
+      .map(([scope, record]) => toEarnFundingRow(scope, record))
+      .toSorted((first, second) => second.updatedAt - first.updatedAt);
+
+  return {
+    async getById(id: string | number): Promise<IEarnFundingRow | undefined> {
+      const environment = await travelModeManager.getRuntimeEnvironment();
+      return environment.persistence.run({
+        operation: async () => {
+          const key = String(id);
+          const records = await readValidatedRecords();
+          return Object.hasOwn(records, key)
+            ? toEarnFundingRow(key, records[key])
+            : undefined;
+        },
+        onBlocked: () => undefined,
+      });
+    },
+
+    async getByColumn(
+      column: keyof IEarnFundingRow & string,
+      value: string | number,
+    ): Promise<IEarnFundingRow[]> {
+      const environment = await travelModeManager.getRuntimeEnvironment();
+      return environment.persistence.run({
+        operation: async () => {
+          const rows = toSortedRows(await readValidatedRecords());
+          return rows.filter((row) => row[column] === value);
+        },
+        onBlocked: () => [],
+      });
+    },
+
+    async list(
+      options?: ITableListOptions<IEarnFundingRow>,
+    ): Promise<IEarnFundingRow[]> {
+      const environment = await travelModeManager.getRuntimeEnvironment();
+      return environment.persistence.run({
+        operation: async () => {
+          const rows = toSortedRows(await readValidatedRecords());
+          const offset = Math.max(0, options?.offset ?? 0);
+          const limit = options?.limit;
+          if (limit !== undefined) {
+            return rows.slice(offset, offset + Math.max(0, limit));
+          }
+          return offset > 0 ? rows.slice(offset) : rows;
+        },
+        onBlocked: () => [],
+      });
+    },
+
+    async count(): Promise<number> {
+      const environment = await travelModeManager.getRuntimeEnvironment();
+      return environment.persistence.run({
+        operation: async () => Object.keys(await readValidatedRecords()).length,
+        onBlocked: () => 0,
+      });
+    },
+
+    async mutateBatch({
+      rows = [],
+      deleteIds = [],
+      conflictKey,
+    }: ITableMutateBatchParams<IEarnFundingRow>): Promise<boolean> {
+      if (rows.length > 0 && resetUtils.isSnapshotWriteSuspended()) {
+        return false;
+      }
+      if (rows.length === 0 && deleteIds.length === 0) {
+        return true;
+      }
+      const environment = await travelModeManager.getRuntimeEnvironment();
+      return environment.persistence.run({
+        operation: async () => {
+          if (rows.length > 0 && resetUtils.isSnapshotWriteSuspended()) {
+            return false;
+          }
+          const current = await readValidatedRecords();
+          const nextRecords: IFundingRecords = { ...current };
+          for (const id of deleteIds) {
+            delete nextRecords[String(id)];
+          }
+          for (const row of rows) {
+            if (conflictKey && conflictKey !== 'scope') {
+              const conflictVal = row[conflictKey];
+              if (conflictVal !== undefined && conflictVal !== null) {
+                for (const [existingScope, existingRecord] of Object.entries(
+                  nextRecords,
+                )) {
+                  if (existingScope !== row.scope) {
+                    const existingRow = toEarnFundingRow(
+                      existingScope,
+                      existingRecord,
+                    );
+                    if (existingRow[conflictKey] === conflictVal) {
+                      delete nextRecords[existingScope];
+                    }
+                  }
+                }
+              }
+            }
+            nextRecords[row.scope] = fromEarnFundingRow(row);
+          }
+          return writeValidatedRecords(nextRecords);
+        },
+        onBlocked: () => false,
+      });
+    },
+
+    async upsertMany(
+      rows: readonly IEarnFundingRow[],
+      options?: ITableUpsertOptions<IEarnFundingRow>,
+    ): Promise<void> {
+      await this.mutateBatch({ rows, conflictKey: options?.conflictKey });
+    },
+
+    async replaceAll(rows: readonly IEarnFundingRow[]): Promise<void> {
+      if (rows.length > 0 && resetUtils.isSnapshotWriteSuspended()) {
+        return;
+      }
+      const environment = await travelModeManager.getRuntimeEnvironment();
+      await environment.persistence.run({
+        operation: async () => {
+          const nextRecords: IFundingRecords = {};
+          for (const row of rows) {
+            nextRecords[row.scope] = fromEarnFundingRow(row);
+          }
+          await writeValidatedRecords(nextRecords);
+        },
+        onBlocked: () => undefined,
+      });
+    },
+
+    async deleteById(id: string | number): Promise<void> {
+      await this.mutateBatch({ deleteIds: [id] });
+    },
+
+    async clear(): Promise<void> {
+      const environment = await travelModeManager.getRuntimeEnvironment();
+      await environment.persistence.run({
+        operation: async () => {
+          await resolveStorage().removeItem(EARN_FUNDING_LOCK_KEY);
+        },
+        onBlocked: () => undefined,
+      });
+    },
+  };
+}
+
 export class SimpleDbEntityEarnFunding {
   private readonly mutex = new Mutex();
 
@@ -692,14 +951,27 @@ export class SimpleDbEntityEarnFunding {
 
   private readonly legacyStorage?: IEarnLegacyStorage;
 
+  private readonly readFinalizedEvmTx?: IEarnFundingFinalizedTxReader;
+
+  private readonly useWebLegacyAuthority: boolean;
+
   private legacyMigrated = false;
 
   constructor(options?: {
     store?: ITableStore<IEarnFundingRow>;
     legacyStorage?: IEarnLegacyStorage;
+    readFinalizedEvmTx?: IEarnFundingFinalizedTxReader;
   }) {
-    this.store = options?.store ?? earnFundingTableStore;
     this.legacyStorage = options?.legacyStorage;
+    this.readFinalizedEvmTx = options?.readFinalizedEvmTx;
+    this.useWebLegacyAuthority = Boolean(platformEnv.isWeb && !options?.store);
+    this.store =
+      options?.store ??
+      (this.useWebLegacyAuthority
+        ? createWebLegacyFundingTableStore(() =>
+            getEarnLegacyStorage(this.legacyStorage),
+          )
+        : earnFundingTableStore);
   }
 
   private runSerialized<T>(fn: () => Promise<T>): Promise<T> {
@@ -715,7 +987,8 @@ export class SimpleDbEntityEarnFunding {
   }
 
   private async ensureLegacyMigratedLocked(): Promise<void> {
-    if (this.legacyMigrated) {
+    if (this.legacyMigrated || this.useWebLegacyAuthority) {
+      this.legacyMigrated = true;
       return;
     }
     const environment = await travelModeManager.getRuntimeEnvironment();
@@ -1208,6 +1481,12 @@ export class SimpleDbEntityEarnFunding {
               'status',
               'submitted',
             );
+            const evmPruneCandidates: Array<{
+              scope: string;
+              networkId: string;
+              address: string;
+              txId: string;
+            }> = [];
             for (const row of submittedRows) {
               const record = fromEarnFundingRow(row);
               if (
@@ -1222,7 +1501,45 @@ export class SimpleDbEntityEarnFunding {
                     toEarnFundingRow(row.scope, { ...record, updatedAt: now }),
                   );
                 } else if (now - record.updatedAt >= FAILED_FUNDING_TTL_MS) {
-                  pruneDeleteScopes.add(row.scope);
+                  const evmTarget = getEvmPruneVerificationTarget(record);
+                  if (!evmTarget) {
+                    pruneDeleteScopes.add(row.scope);
+                  } else if (
+                    !evmTarget.hasReplacements &&
+                    this.readFinalizedEvmTx
+                  ) {
+                    evmPruneCandidates.push({
+                      scope: row.scope,
+                      networkId: evmTarget.networkId,
+                      address: evmTarget.address,
+                      txId: evmTarget.txId,
+                    });
+                  }
+                }
+              }
+            }
+            if (evmPruneCandidates.length > 0 && this.readFinalizedEvmTx) {
+              const reader = this.readFinalizedEvmTx;
+              const prioritized = evmPruneCandidates
+                .toSorted((first, second) => {
+                  if (first.scope === scope) return -1;
+                  if (second.scope === scope) return 1;
+                  return 0;
+                })
+                .slice(0, MAX_EVM_PRUNE_CHECKS_PER_CLAIM);
+              const outcomes = await Promise.all(
+                prioritized.map(async (candidate) => ({
+                  scope: candidate.scope,
+                  outcome: await readFinalizedEvmTxBounded(reader, {
+                    networkId: candidate.networkId,
+                    address: candidate.address,
+                    txId: candidate.txId,
+                  }),
+                })),
+              );
+              for (const item of outcomes) {
+                if (item.outcome === 'reverted') {
+                  pruneDeleteScopes.add(item.scope);
                 }
               }
             }

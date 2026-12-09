@@ -2,8 +2,10 @@ import 'fake-indexeddb/auto';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { createMemoryStorage } from '@onekeyhq/shared/src/test-utils/mocks/memoryStorage';
+import type { IEarnFinalizedTxRead } from '@onekeyhq/shared/src/utils/earnSwapRecovery';
 import { EEarnLabels } from '@onekeyhq/shared/types/staking';
 
+import ServiceStaking from '../../../services/ServiceStaking';
 import { getEarnLegacyEntityKey } from '../base/earnLegacyStorage';
 import { createTableStore } from '../tableStore/createTableStore';
 
@@ -1410,5 +1412,187 @@ describe('replacements of a submitted funding transaction', () => {
       consumedScope: sourceScope,
     });
     await expect(store.count()).resolves.toBe(0);
+  });
+
+  it('requires finalized revert evidence for the saved network, sender, and hash before pruning an aged EVM swap reservation', async () => {
+    const senderAddress = '0x1111111111111111111111111111111111111111';
+    const txId = `0x${'a'.repeat(64)}`;
+    const evmSwapRecovery = {
+      ...swapRecovery,
+      sender: {
+        ...swapRecovery.sender,
+        networkId: 'evm--1',
+        address: senderAddress,
+      },
+    };
+    const agedFailedRecord = {
+      attemptId: 'aged-evm-swap',
+      updatedAt: 1,
+      state: {
+        status: 'submitted' as const,
+        txId,
+        sourceTxFailed: true as const,
+        swapTxUuid: 'aged-uuid',
+        swapRecovery: evmSwapRecovery,
+      },
+    };
+
+    // 1. Without a finalized reader, fail-closed: keep the EVM swap reservation
+    const { entity: withoutReader, store } = createFundingEntity();
+    await withoutReader.setRawData({ [scope]: agedFailedRecord });
+    await expect(
+      withoutReader.changeFunding(scope, {
+        type: 'claim',
+        attemptId: 'retry-without-reader',
+      }),
+    ).resolves.toMatchObject({ applied: false });
+
+    // 2. Non-reverted outcomes (executed / pending / unreadable) keep the reservation
+    for (const outcome of [
+      'executed',
+      'pending',
+      'unreadable',
+    ] as IEarnFinalizedTxRead[]) {
+      const readFinalizedEvmTx = jest.fn(async () => outcome);
+      const entity = new SimpleDbEntityEarnFunding({
+        store,
+        legacyStorage: createMemoryStorage(null),
+        readFinalizedEvmTx,
+      });
+      await expect(
+        entity.changeFunding(scope, {
+          type: 'claim',
+          attemptId: `retry-${outcome}`,
+        }),
+      ).resolves.toMatchObject({ applied: false });
+      expect(readFinalizedEvmTx).toHaveBeenCalledWith({
+        networkId: 'evm--1',
+        address: senderAddress,
+        txId,
+      });
+    }
+
+    // 3. Replaced EVM swap chains are never background-pruned even if original hash reverted
+    const replacedStore = createFundingEntity().store;
+    const replacedReader = jest.fn(
+      async (): Promise<IEarnFinalizedTxRead> => 'reverted',
+    );
+    const replacedEntity = new SimpleDbEntityEarnFunding({
+      store: replacedStore,
+      legacyStorage: createMemoryStorage(null),
+      readFinalizedEvmTx: replacedReader,
+    });
+    await replacedEntity.setRawData({
+      [scope]: {
+        ...agedFailedRecord,
+        state: {
+          ...agedFailedRecord.state,
+          replacements: [{ txId: `0x${'b'.repeat(64)}` }],
+        },
+      },
+    });
+    await expect(
+      replacedEntity.changeFunding(scope, {
+        type: 'claim',
+        attemptId: 'retry-replaced',
+      }),
+    ).resolves.toMatchObject({ applied: false });
+    expect(replacedReader).not.toHaveBeenCalled();
+
+    // 4. End-to-end through ServiceStaking + proxyRPCCall: non-finalized or executed keeps claim; finalized 0x0 revert prunes it
+    const finalizedBlockHash = `0x${'f'.repeat(64)}`;
+    const receiptBlockHash = `0x${'c'.repeat(64)}`;
+    let rpcReceiptStatus: '0x0' | '0x1' = '0x1';
+    let rpcReceiptBlockNumber = '0x64';
+    const proxyRPCCall = jest.fn(
+      async ({
+        request,
+      }: {
+        request: { method: string; params: unknown[] };
+      }) => {
+        if (request.method === 'eth_chainId') return ['0x1'];
+        if (request.method === 'eth_getTransactionReceipt') {
+          return [
+            {
+              status: rpcReceiptStatus,
+              transactionHash: txId,
+              from: senderAddress,
+              blockHash: receiptBlockHash,
+              blockNumber: rpcReceiptBlockNumber,
+              logs: [],
+            },
+          ];
+        }
+        if (request.method === 'eth_getBlockByNumber') {
+          const [tag] = request.params;
+          if (tag === 'finalized') {
+            return [{ number: '0x64', hash: finalizedBlockHash }];
+          }
+          return [
+            {
+              number: rpcReceiptBlockNumber,
+              hash:
+                rpcReceiptBlockNumber === '0x64'
+                  ? finalizedBlockHash
+                  : receiptBlockHash,
+            },
+          ];
+        }
+        return [null];
+      },
+    );
+
+    const prevBg = globalThis.$onekeyIsInBackground;
+    globalThis.$onekeyIsInBackground = true;
+    try {
+      const service = new ServiceStaking({
+        backgroundApi: { serviceDApp: { proxyRPCCall } },
+      });
+      const serviceEntity = new SimpleDbEntityEarnFunding({
+        store,
+        legacyStorage: createMemoryStorage(null),
+        readFinalizedEvmTx: (params) =>
+          (
+            service as unknown as {
+              readFinalizedEarnFundingEvmTx: (
+                p: typeof params,
+              ) => Promise<IEarnFinalizedTxRead>;
+            }
+          ).readFinalizedEarnFundingEvmTx(params),
+      });
+      Reflect.set(service, 'earnFunding', serviceEntity);
+
+      // Executed (0x1) on chain despite earlier History Failed -> must NOT prune
+      await expect(
+        service.changeEarnFunding(scope, {
+          type: 'claim',
+          attemptId: 'retry-after-executed',
+        }),
+      ).resolves.toMatchObject({ applied: false });
+
+      // Reverted (0x0) but blockNumber (0x65) > finalized (0x64) -> must NOT prune
+      rpcReceiptStatus = '0x0';
+      rpcReceiptBlockNumber = '0x65';
+      await expect(
+        service.changeEarnFunding(scope, {
+          type: 'claim',
+          attemptId: 'retry-before-finality',
+        }),
+      ).resolves.toMatchObject({ applied: false });
+
+      // Reverted (0x0) in canonical block (0x60) <= finalized (0x64) -> prunes and accepts claim
+      rpcReceiptBlockNumber = '0x60';
+      await expect(
+        service.changeEarnFunding(scope, {
+          type: 'claim',
+          attemptId: 'retry-after-finalized-revert',
+        }),
+      ).resolves.toMatchObject({
+        applied: true,
+        funding: { status: 'unknown' },
+      });
+    } finally {
+      globalThis.$onekeyIsInBackground = prevBg;
+    }
   });
 });

@@ -36,6 +36,8 @@ import {
   shareAsyncRead,
 } from '@onekeyhq/shared/src/utils/cacheUtils';
 import type { ISharedAsyncRead } from '@onekeyhq/shared/src/utils/cacheUtils';
+import { createFinalizedEvmTxReaders } from '@onekeyhq/shared/src/utils/earnSwapRecovery';
+import type { IEarnFinalizedTxRead } from '@onekeyhq/shared/src/utils/earnSwapRecovery';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import {
@@ -491,9 +493,46 @@ class ServiceStaking extends ServiceBase {
     serviceName: 'simpleDb@earnFunding',
     loader: () =>
       import('../dbs/simple/entity/SimpleDbEntityEarnFunding').then(
-        ({ SimpleDbEntityEarnFunding }) => new SimpleDbEntityEarnFunding(),
+        ({ SimpleDbEntityEarnFunding }) =>
+          new SimpleDbEntityEarnFunding({
+            readFinalizedEvmTx: (params) =>
+              this.readFinalizedEarnFundingEvmTx(params),
+          }),
       ),
   });
+
+  private async readFinalizedEarnFundingEvmTx({
+    networkId,
+    address,
+    txId,
+  }: {
+    networkId: string;
+    address: string;
+    txId: string;
+  }): Promise<IEarnFinalizedTxRead> {
+    if (!this.backgroundApi?.serviceDApp?.proxyRPCCall) {
+      return 'unreadable';
+    }
+    try {
+      return await createFinalizedEvmTxReaders({
+        networkId,
+        address,
+        callProxyRpc: (params) =>
+          this.backgroundApi.serviceDApp.proxyRPCCall<unknown>(params),
+      }).readTx(txId);
+    } catch (error) {
+      defaultLogger.staking.page.workflowDiagnostic(
+        {
+          flow: 'funding',
+          step: 'pruneFailedSwap',
+          reason: 'readFinalizedRevertFailed',
+          networkId,
+        },
+        error,
+      );
+      return 'unreadable';
+    }
+  }
 
   // EARN_CLIENT_FEATURES whose endpoint turned the client down this session
   // (404 or a non-retryable code): off until the app restarts
