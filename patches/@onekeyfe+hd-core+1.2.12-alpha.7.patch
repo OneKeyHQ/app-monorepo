@@ -2,7 +2,18 @@ diff --git a/node_modules/@onekeyfe/hd-core/dist/index.js b/node_modules/@onekey
 index c625459..ef534c6 100644
 --- a/node_modules/@onekeyfe/hd-core/dist/index.js
 +++ b/node_modules/@onekeyfe/hd-core/dist/index.js
-@@ -55460,8 +55460,11 @@ class FirmwareUpdateV4 extends FirmwareUpdateBaseMethod {
+@@ -48179,7 +48179,9 @@ class SearchDevices extends BaseMethod {
+                         seenIds.add(lowerId);
+                         const rawBleName = (_g = (_f = device.name) !== null && _f !== void 0 ? _f : device.localName) !== null && _g !== void 0 ? _g : '';
+                         const bleName = hdShared.canonicalizePro2BleAdvertisementName(rawBleName);
+-                        devices.push(Object.assign(Object.assign({}, device), { connectId: device.id, serialNo: null, uuid: '', deviceId: null, name: bleName || device.name || '', deviceType: getDeviceTypeByBleName(bleName) }));
++                        // OneKey patch: preserve advertised BLE name (including " - Find My")
++                        // while still canonicalizing for deviceType detection.
++                        devices.push(Object.assign(Object.assign({}, device), { connectId: device.id, serialNo: null, uuid: '', deviceId: null, name: rawBleName || bleName || '', deviceType: getDeviceTypeByBleName(bleName) }));
+                     }
+                 }
+                 return devices;
+@@ -55460,8 +55462,11 @@ class FirmwareUpdateV4 extends FirmwareUpdateBaseMethod {
                      }
                  };
                  try {
@@ -34,3 +45,17 @@ index fd0f771..d3270f4 100644
          chunkSize = this.getProtocolV2FirmwareChunkSize('write', filePath, windowed);
          logTransfer('started');
          if (windowed) {
+diff --git a/node_modules/@onekeyfe/hd-core/src/api/SearchDevices.ts b/node_modules/@onekeyfe/hd-core/src/api/SearchDevices.ts
+--- a/node_modules/@onekeyfe/hd-core/src/api/SearchDevices.ts
++++ b/node_modules/@onekeyfe/hd-core/src/api/SearchDevices.ts
+@@ -295,7 +295,9 @@ export default class SearchDevices extends BaseMethod<SearchDevice[]> {
+             // BLE discovery cannot provide a physical-device identity before initialization.
+             uuid: '',
+             deviceId: null,
+-            name: bleName || device.name || '',
++            // OneKey patch: preserve advertised BLE name (including " - Find My")
++            // while still canonicalizing for deviceType detection.
++            name: rawBleName || bleName || '',
+             deviceType: getDeviceTypeByBleName(bleName),
+           });
+         }
