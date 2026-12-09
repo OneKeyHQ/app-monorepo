@@ -618,16 +618,43 @@ export const useDownloadPackage = () => {
   ]);
 
   const downloadPackage = useCallback(
-    async (options?: { userInitiated?: boolean }) => {
+    async (options?: {
+      userInitiated?: boolean;
+      onForceUpdate?: (version: string) => void;
+    }) => {
       return withDownloadMutex(async () => {
+        let params = await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+        const targetVersion = params.latestVersion;
+        const isDesktopAppShell =
+          platformEnv.isDesktop &&
+          getUpdateFileType(params) === EUpdateFileType.appShell;
         if (options?.userInitiated) {
-          await backgroundApiProxy.serviceAppUpdate
-            .prepareUserUpdateRetry?.()
+          const prepared = await backgroundApiProxy.serviceAppUpdate
+            .prepareUserUpdateRetry?.(
+              isDesktopAppShell ? { refreshRelease: false } : undefined,
+            )
             .catch(() => undefined);
+          params =
+            prepared ??
+            (await backgroundApiProxy.serviceAppUpdate.getUpdateInfo());
         }
-        const fileType = await getFileTypeFromUpdateInfo();
-        const params =
-          await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+        if (isDesktopAppShell) {
+          const checkResult =
+            await backgroundApiProxy.serviceAppUpdate.verifyDesktopAppShellBeforeDownload?.(
+              {
+                latestVersion: targetVersion,
+                isManualCheck: options?.userInitiated,
+              },
+            );
+          if (checkResult && !checkResult.allowed) {
+            if (checkResult.forceUpdateVersion) {
+              options?.onForceUpdate?.(checkResult.forceUpdateVersion);
+            }
+            return;
+          }
+          params = checkResult?.updateInfo ?? params;
+        }
+        const fileType = getUpdateFileType(params);
         // Fresh attempt → rotate the attempt id so this download (and any
         // chained downloadASC / verifyASC / verifyPackage / install steps)
         // get a stable id distinct from prior attempts. Also persist it so
@@ -652,7 +679,18 @@ export const useDownloadPackage = () => {
           const updateEvent =
             await backgroundApiProxy.serviceAppUpdate.getDownloadEvent();
           const canStart =
-            await backgroundApiProxy.serviceAppUpdate.downloadPackage();
+            await backgroundApiProxy.serviceAppUpdate.downloadPackage(
+              isDesktopAppShell
+                ? {
+                    latestVersion: params.latestVersion,
+                    updateStrategy: params.updateStrategy,
+                    downloadUrl: params.downloadUrl,
+                    sha256: params.sha256,
+                    sha512: params.sha512,
+                    fileSize: params.fileSize,
+                  }
+                : undefined,
+            );
           if (canStart === false) {
             return;
           }
@@ -674,7 +712,10 @@ export const useDownloadPackage = () => {
               ? asOptionalString(jsBundle?.downloadUrl)
               : asOptionalString(downloadUrl),
             fileSize: isJsBundle ? jsBundle?.fileSize : (params.fileSize ?? 0),
-            sha256: isJsBundle ? asOptionalString(jsBundle?.sha256) : undefined,
+            sha256: isJsBundle
+              ? asOptionalString(jsBundle?.sha256)
+              : asOptionalString(params.sha256),
+            sha512: isJsBundle ? undefined : asOptionalString(params.sha512),
             skipGPGVerification: isJsBundle ? skipGPGVerification : undefined,
             headers,
           };
@@ -725,6 +766,13 @@ export const useDownloadPackage = () => {
                 activeDownloadParams = {
                   ...activeDownloadParams,
                   downloadUrl: freshUrl,
+                  ...(!isJsBundle
+                    ? {
+                        sha256: refreshed.sha256,
+                        sha512: refreshed.sha512,
+                        fileSize: refreshed.fileSize ?? 0,
+                      }
+                    : {}),
                 };
                 return true;
               },
@@ -787,7 +835,7 @@ export const useDownloadPackage = () => {
         }
       });
     },
-    [downloadASC, getFileTypeFromUpdateInfo, getSkipGPGVerification, intl],
+    [downloadASC, getSkipGPGVerification, intl],
   );
 
   const resetToInComplete = useCallback(async () => {

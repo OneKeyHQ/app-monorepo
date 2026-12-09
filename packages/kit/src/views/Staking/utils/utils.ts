@@ -453,6 +453,38 @@ export function getStakeTransactionConfirmationAction({
     : ECheckAmountActionType.STAKING;
 }
 
+/** Only 0 or '0' passes; Number() would also read null, '' or false as 0. */
+export function isEarnSuccessCode(code: unknown): boolean {
+  return code === 0 || code === '0';
+}
+
+export type IEarnCheckAmountVerdict =
+  | { passed: true; alerts: ICheckAmountAlert[] }
+  | { passed: false; message?: string };
+
+/**
+ * Reads an amount check fail-closed: it passes only on a success code with a
+ * well-formed alert list. A failure keeps the server's reason only when it is
+ * readable text, so the form can show a generic error instead of a blank one
+ * that still lets the action through.
+ */
+export function readEarnCheckAmountResponse(response: {
+  code: unknown;
+  message?: unknown;
+  data?: { alerts?: ICheckAmountAlert[] } | null;
+}): IEarnCheckAmountVerdict {
+  if (!isEarnSuccessCode(response.code)) {
+    const { message } = response;
+    return {
+      passed: false,
+      message:
+        typeof message === 'string' && message.trim() ? message : undefined,
+    };
+  }
+  const alerts = response.data?.alerts ?? [];
+  return Array.isArray(alerts) ? { passed: true, alerts } : { passed: false };
+}
+
 export async function validateWrapStake({
   check,
   isCurrent,
@@ -470,7 +502,7 @@ export async function validateWrapStake({
   const response = await check();
   if (!isCurrent()) return { status: 'stale' };
   const alerts = response.data?.alerts || [];
-  const success = response.code === 0 || response.code === '0';
+  const success = isEarnSuccessCode(response.code);
   if (!success || alerts.length > 0) {
     return {
       status: 'invalid',

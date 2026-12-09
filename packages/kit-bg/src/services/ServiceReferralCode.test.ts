@@ -1836,3 +1836,41 @@ describe('ServiceReferralCode.lookupInviteCode', () => {
     );
   });
 });
+
+// OK-68798: the accept-invite dialog reads the rate from the server, bounded
+// and without a toast when the read fails.
+describe('ServiceReferralCode.fetchLatestPostConfigQuietly', () => {
+  test('reads the server config with the invite read timeout', async () => {
+    const { service } = createService();
+    const postConfig = { inviteeDiscount: { amount: 10, unit: '%' } };
+    const fetchPostConfig = jest
+      .spyOn(service, 'fetchPostConfig')
+      .mockResolvedValue(postConfig as any);
+
+    await expect(service.fetchLatestPostConfigQuietly()).resolves.toBe(
+      postConfig,
+    );
+    expect(fetchPostConfig).toHaveBeenCalledWith({ timeout: 3000 });
+  });
+
+  test('takes a longer timeout for a read that may answer slowly', async () => {
+    const { service } = createService();
+    const fetchPostConfig = jest
+      .spyOn(service, 'fetchPostConfig')
+      .mockResolvedValue({} as any);
+
+    await service.fetchLatestPostConfigQuietly({ timeout: 30_000 });
+    expect(fetchPostConfig).toHaveBeenCalledWith({ timeout: 30_000 });
+  });
+
+  test('resolves undefined instead of rejecting when the read fails', async () => {
+    const { service } = createService();
+    jest
+      .spyOn(service, 'fetchPostConfig')
+      .mockRejectedValue(new Error('server failed'));
+
+    await expect(
+      service.fetchLatestPostConfigQuietly(),
+    ).resolves.toBeUndefined();
+  });
+});

@@ -3,7 +3,10 @@ import {
   buildChartHistoryWithGaps,
   buildDesktopApyRange,
   didDesktopRangeMembershipChange,
+  getDesktopApyRangesWithLine,
   getLatestTimestamp,
+  hasDesktopApyLine,
+  pickDesktopApyRange,
 } from './ApyChart.utils';
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -149,6 +152,90 @@ function hourly(fromMs: number, toMs: number, apy: string) {
   }
   return items;
 }
+
+describe('getDesktopApyRangesWithLine (B16)', () => {
+  it('offers the ranges holding two points or more', () => {
+    expect(
+      getDesktopApyRangesWithLine({
+        now: NOW_MS,
+        primary: [
+          { timestamp: NOW_MS - 40 * DAY_MS, apy: '2' },
+          { timestamp: NOW_MS - 50 * DAY_MS, apy: '3' },
+        ],
+      }),
+    ).toEqual(['3m', '1y']);
+    expect(
+      getDesktopApyRangesWithLine({
+        now: NOW_MS,
+        primary: [
+          { timestamp: NOW_MS - HOUR_MS, apy: '2' },
+          { timestamp: NOW_MS, apy: '3' },
+        ],
+      }),
+    ).toEqual(['1w', '1m', '3m', '1y']);
+  });
+
+  it('offers none for one observation, no history or points without a value', () => {
+    expect(
+      getDesktopApyRangesWithLine({
+        now: NOW_MS,
+        primary: [{ timestamp: NOW_MS, apy: '2' }],
+      }),
+    ).toEqual([]);
+    expect(getDesktopApyRangesWithLine({ now: NOW_MS, primary: [] })).toEqual(
+      [],
+    );
+    expect(
+      getDesktopApyRangesWithLine({
+        now: NOW_MS,
+        primary: [
+          { timestamp: NOW_MS - DAY_MS },
+          { timestamp: NOW_MS, apy: '2' },
+        ],
+      }),
+    ).toEqual([]);
+  });
+});
+
+describe('desktop APY ranges the server cut (B16)', () => {
+  it('draws a server cut as sent', () => {
+    const result = buildDesktopApyRange({
+      range: '1w',
+      now: NOW_MS,
+      cutByServer: true,
+      primary: [
+        { timestamp: NOW_MS - 30 * DAY_MS, apy: '2' },
+        { timestamp: NOW_MS + HOUR_MS, apy: '3' },
+      ],
+    });
+    expect(result.primary).toEqual([
+      { timestamp: NOW_MS - 30 * DAY_MS, apy: 2 },
+      { timestamp: NOW_MS + HOUR_MS, apy: 3 },
+    ]);
+  });
+
+  it('finds a line in two valued points a second apart or more', () => {
+    expect(hasDesktopApyLine([{ timestamp: 1000, apy: '2' }])).toBe(false);
+    expect(
+      hasDesktopApyLine([{ timestamp: 1000, apy: '2' }, { timestamp: 2000 }]),
+    ).toBe(false);
+    expect(
+      hasDesktopApyLine([
+        { timestamp: 1000, apy: '2' },
+        { timestamp: 2000, apy: '3' },
+      ]),
+    ).toBe(true);
+  });
+
+  it('moves a range without a line to the nearest one, the longer first', () => {
+    expect(pickDesktopApyRange('1m', [])).toBe('1m');
+    expect(pickDesktopApyRange('1y', ['1y'])).toBe('3m');
+    expect(pickDesktopApyRange('1m', ['1m'])).toBe('3m');
+    expect(pickDesktopApyRange('1w', ['1w', '1m'])).toBe('3m');
+    expect(pickDesktopApyRange('1m', ['1m', '3m'])).toBe('1w');
+    expect(pickDesktopApyRange('3m', ['1w', '1m', '3m', '1y'])).toBe('3m');
+  });
+});
 
 describe('buildChartHistory', () => {
   const baseLine = hourly(NOW_MS - 30 * DAY_MS, NOW_MS, '3.3');

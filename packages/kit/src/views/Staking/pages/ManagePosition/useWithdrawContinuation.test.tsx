@@ -19,7 +19,7 @@ import type { IEarnDesktopHoldOffer } from '../../../Earn/components/desktopHome
 const mockStore = createStore();
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isDesktop: true },
+  default: { isNative: false },
 }));
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
   ...jest.requireActual<
@@ -27,11 +27,6 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
   >('@onekeyhq/kit/src/states/jotai/contexts/accountSelector'),
   useAccountSelectorContextData: () => ({ store: mockStore }),
 }));
-jest.mock('../../../Earn/hooks/useEarnSelectorRevision', () =>
-  jest.requireActual<
-    typeof import('../../../Earn/hooks/useEarnSelectorRevision.desktop')
-  >('../../../Earn/hooks/useEarnSelectorRevision.desktop'),
-);
 
 const offer = { key: 'better' } as IEarnDesktopHoldOffer;
 const select = (id: string) => {
@@ -43,13 +38,21 @@ const select = (id: string) => {
     },
   });
 };
-const setup = () => {
+const setup = ({
+  withoutBetter = false,
+  from,
+}: {
+  withoutBetter?: boolean;
+  from?: IEarnDesktopHoldOffer;
+} = {}) => {
+  const better = withoutBetter ? undefined : offer;
   const onContinue = jest.fn();
   const onUnavailable = jest.fn();
   const onAbortGrow = jest.fn();
   const render = renderHook(() =>
     useWithdrawContinuation({
-      better: offer,
+      better,
+      from,
       leaveFormThen: (action) => {
         setTimeout(action, 150);
       },
@@ -65,7 +68,7 @@ const setup = () => {
 };
 beforeEach(() => {
   jest.useFakeTimers();
-  platformEnv.isDesktop = true;
+  platformEnv.isNative = false;
   select('a');
   mockStore.set(activeAccountsAtom(), {
     0: { ...defaultActiveAccountInfo(), ready: true },
@@ -99,11 +102,14 @@ it('drops an old success after an account round trip before React commits', () =
 });
 
 it('rejects a switch during the receipt animation', () => {
-  const { result } = setup();
+  const { result, onContinue } = setup();
   act(() => result.current.handleWithdrawn({ amount: '10' }));
   act(() => select('b'));
   act(() => jest.runAllTimers());
   expect(result.current.withdrawn).toBeUndefined();
+  act(() => result.current.handleDepositBetter());
+  act(() => jest.runAllTimers());
+  expect(onContinue).not.toHaveBeenCalled();
 });
 
 it('disables an existing receipt after a switch away and back', () => {
@@ -151,13 +157,122 @@ it('does not continue if the owner unmounts during the grow animation', () => {
   expect(first.onContinue).not.toHaveBeenCalled();
 });
 
-it('preserves the non-desktop continuation path', () => {
-  platformEnv.isDesktop = false;
-  const second = setup();
-  act(() => second.result.current.handleWithdrawn({ amount: '10' }));
-  act(() => select('b'));
+it('shows the withdraw done view without a better offer off native', () => {
+  const { result, onUnavailable } = setup({ withoutBetter: true });
+  act(() => result.current.handleWithdrawn({ amount: '10' }));
   act(() => jest.runAllTimers());
-  act(() => second.result.current.handleDepositBetter());
+  expect(onUnavailable).not.toHaveBeenCalled();
+  expect(result.current.withdrawn).toEqual(
+    expect.objectContaining({ amount: '10', offer: undefined }),
+  );
+});
+
+// Native used to close here; every withdrawal now ends on the done view on
+// every platform (GLOBAL-06, WD-01, P268)
+it('shows the withdraw done view without a better offer on native', () => {
+  platformEnv.isNative = true;
+  const { result, onUnavailable } = setup({ withoutBetter: true });
+  act(() => result.current.handleWithdrawn({ amount: '10' }));
   act(() => jest.runAllTimers());
-  expect(second.onContinue).toHaveBeenCalledTimes(1);
+  expect(onUnavailable).not.toHaveBeenCalled();
+  expect(result.current.withdrawn).toEqual(
+    expect.objectContaining({ amount: '10', offer: undefined }),
+  );
+});
+
+// A queued withdrawal ends on the done view too, its tokens still in the
+// queue: no better rate to deposit them at (P269)
+it('shows a queued withdrawal on the done view without the better offer on native', () => {
+  platformEnv.isNative = true;
+  const { result, onUnavailable } = setup();
+  act(() => result.current.handleWithdrawn({ amount: '10', isQueued: true }));
+  act(() => jest.runAllTimers());
+  expect(onUnavailable).not.toHaveBeenCalled();
+  expect(result.current.withdrawn).toEqual(
+    expect.objectContaining({ amount: '10', isQueued: true, offer: undefined }),
+  );
+});
+
+it("keeps a queued withdrawal's claim day for the done view (G1.9)", () => {
+  const { result } = setup();
+  act(() =>
+    result.current.handleWithdrawn({
+      amount: '10',
+      isQueued: true,
+      claimableAt: 1_800_000_000_000,
+    }),
+  );
+  act(() => jest.runAllTimers());
+  expect(result.current.withdrawn).toEqual(
+    expect.objectContaining({ isQueued: true, claimableAt: 1_800_000_000_000 }),
+  );
+});
+
+it('closes when the withdrawal reports no amount', () => {
+  const { result, onUnavailable } = setup();
+  act(() => result.current.handleWithdrawn({ amount: '0' }));
+  act(() => jest.runAllTimers());
+  expect(onUnavailable).toHaveBeenCalledTimes(1);
+  expect(result.current.withdrawn).toBeUndefined();
+});
+
+// WD-08: an instant way's fee leaves 0.995 of 1 U; the receipt and the
+// better rate's Deposit both start from what reached the wallet
+it('shows and continues with the amount the wallet receives', () => {
+  const { result, onContinue } = setup();
+  act(() =>
+    result.current.handleWithdrawn({
+      amount: '1',
+      receivedAmount: '0.995',
+      providerLogoURI: 'https://example.test/bitway.png',
+    }),
+  );
+  act(() => jest.runAllTimers());
+  expect(result.current.withdrawn).toEqual(
+    expect.objectContaining({
+      amount: '0.995',
+      providerLogoURI: 'https://example.test/bitway.png',
+    }),
+  );
+  act(() => result.current.handleDepositBetter());
+  act(() => jest.runAllTimers());
+  expect(onContinue).toHaveBeenCalledWith(
+    expect.objectContaining({ amount: '0.995', offer }),
+  );
+});
+
+it('keeps the withdrawn amount when the received amount is unknown', () => {
+  const { result } = setup();
+  act(() =>
+    result.current.handleWithdrawn({ amount: '1', receivedAmount: '0' }),
+  );
+  act(() => jest.runAllTimers());
+  expect(result.current.withdrawn).toEqual(
+    expect.objectContaining({ amount: '1' }),
+  );
+});
+
+it('continues to a better offer on native', () => {
+  platformEnv.isNative = true;
+  const { result, onContinue, onUnavailable } = setup();
+  act(() => result.current.handleWithdrawn({ amount: '10' }));
+  act(() => jest.runAllTimers());
+  act(() => result.current.handleDepositBetter());
+  act(() => jest.runAllTimers());
+  expect(onUnavailable).not.toHaveBeenCalled();
+  expect(onContinue).toHaveBeenCalledWith(
+    expect.objectContaining({ amount: '10', offer }),
+  );
+});
+
+// WD-15: the position's own offer names the receipt (Lido, Pendle) where no
+// better rate was picked against it
+it('names the receipt by the position offer without a better rate', () => {
+  const positionOffer = { key: 'lido' } as IEarnDesktopHoldOffer;
+  const { result } = setup({ withoutBetter: true, from: positionOffer });
+  act(() => result.current.handleWithdrawn({ amount: '1' }));
+  act(() => jest.runAllTimers());
+  expect(result.current.withdrawn).toEqual(
+    expect.objectContaining({ fromOffer: positionOffer, offer: undefined }),
+  );
 });
