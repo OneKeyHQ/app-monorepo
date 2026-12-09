@@ -31,7 +31,6 @@ import { usePerpsAccountSummaryLabels } from '../../../hooks/usePerpsAccountSumm
 import { useShowDepositWithdrawModal } from '../../../hooks/useShowDepositWithdrawModal';
 import { useShowPortfolio } from '../../../hooks/useShowPortfolio';
 import { PerpTestIDs } from '../../../testIDs';
-import { PerpActionButton } from '../../PerpActionButton';
 import { getPortfolioTitle } from '../../Portfolio/PerpPortfolioModal';
 import { PerpsAccountNumberValue } from '../components/PerpsAccountNumberValue';
 import { PerpsMarginRatioGauge } from '../components/PerpsMarginRatioGauge';
@@ -308,32 +307,39 @@ function PerpAccountPanel() {
       </YStack>
       {/* Action Buttons */}
       {userAddress ? (
-        <XStack gap="$3" alignItems="center">
-          <PerpActionButton
+        <XStack gap="$2.5" alignItems="center">
+          <Button
             testID="perp-btn"
             borderRadius="$full"
             flex={1}
             size="medium"
-            minHeight={48}
-            variant="accent"
+            h={36}
+            variant="secondary"
             disabled={isDepositDisabled}
             onPress={() => void showDepositWithdrawModal('deposit')}
+            alignItems="center"
+            justifyContent="center"
+            childrenAsText={false}
           >
-            {intl.formatMessage({ id: ETranslations.perp_trade_deposit })}
-          </PerpActionButton>
+            <SizableText size="$bodySmMedium">
+              {intl.formatMessage({ id: ETranslations.perp_trade_deposit })}
+            </SizableText>
+          </Button>
           <Button
             testID="perp-icon-btn"
             borderRadius="$full"
-            flex={1}
             size="medium"
-            minHeight={48}
+            h={36}
             variant="secondary"
             disabled={accountUtils.isWatchingAccount({
               accountId: selectedAccount.accountId ?? '',
             })}
             onPress={() => void showDepositWithdrawModal('withdraw')}
+            childrenAsText={false}
           >
-            {intl.formatMessage({ id: ETranslations.perp_trade_withdraw })}
+            <SizableText size="$bodySmMedium">
+              {intl.formatMessage({ id: ETranslations.perp_trade_withdraw })}
+            </SizableText>
           </Button>
           <IconButton
             testID="perp-icon-btn"
