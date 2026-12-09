@@ -97,52 +97,6 @@ function StockNewsMeta({ source, time }: { source: string; time: string }) {
   );
 }
 
-function StockNewsDetailDialogContent({
-  item,
-}: {
-  item: IMarketStockNewsItem;
-}) {
-  const { formatDate } = useFormatDate();
-  return (
-    <YStack testID="stock-news-detail" gap="$3">
-      <StockNewsMeta
-        source={item.source}
-        time={formatDate(item.publishedAt, { hideSeconds: true })}
-      />
-      {item.summary ? (
-        <SizableText size="$bodyLg" color="$textSubdued">
-          {item.summary}
-        </SizableText>
-      ) : null}
-    </YStack>
-  );
-}
-
-function useShowStockNewsDetail() {
-  const intl = useIntl();
-  return useCallback(
-    (item: IMarketStockNewsItem) => {
-      Dialog.show({
-        title: item.title,
-        renderContent: <StockNewsDetailDialogContent item={item} />,
-        // Long press-release summaries can outgrow a phone screen; scroll
-        // so the visit-website button stays reachable.
-        boundedSheetLayout: true,
-        showCancelButton: false,
-        onConfirmText: intl.formatMessage({
-          id: ETranslations.global_visit_website,
-        }),
-        // Keep the dialog open so the reader lands back on it after the browser.
-        onConfirm: ({ preventClose }) => {
-          preventClose();
-          openUrlExternal(item.url);
-        },
-      });
-    },
-    [intl],
-  );
-}
-
 function StockNewsPreviewContent({ item }: { item: IMarketStockNewsItem }) {
   const intl = useIntl();
   const { formatDate } = useFormatDate();
@@ -259,7 +213,6 @@ export function StockNewsSection({
 } = {}) {
   const { stockId } = useStockDetail();
   const intl = useIntl();
-  const showDetail = useShowStockNewsDetail();
   const openNewsUrl = useCallback(
     (item: IMarketStockNewsItem) => openUrlExternal(item.url),
     [],
@@ -385,10 +338,10 @@ export function StockNewsSection({
         {news.length > 0 ? (
           <StockNewsList
             items={news}
-            // Desktop previews the summary on hover, so a click goes straight
-            // to the source; mobile has no hover and opens the detail dialog.
+            // Desktop previews the summary on hover. Summaries are too thin
+            // to justify an extra step on mobile, so every tap opens the source.
             withPreview={!isMobile}
-            onPress={isMobile ? showDetail : openNewsUrl}
+            onPress={openNewsUrl}
           />
         ) : null}
         {allNews.length > collapsedCount ? (
