@@ -200,31 +200,11 @@ export const getUpdateFileType: (
   return EUpdateFileType.appShell;
 };
 
-// `/utility/v1/app-update` mirrors this placeholder into `downloadUrl` for
-// desktop app-shell releases. The desktop client never downloads from that
-// field — the Electron main process resolves the installer from the signed
-// electron feed — and the value exists only to keep the API response shape
-// identical across platforms.
-export const DESKTOP_APP_SHELL_PLACEHOLDER_DOWNLOAD_URL = 'feedUrl';
-
-export function isPlaceholderUpdateDownloadUrl(url?: string): boolean {
-  // The placeholder is only meaningful for the desktop client, which resolves
-  // the installer from the signed electron feed. Native builds download from
-  // this field directly and must never accept it.
-  return (
-    !!platformEnv.isDesktop &&
-    url === DESKTOP_APP_SHELL_PLACEHOLDER_DOWNLOAD_URL
-  );
-}
-
 /**
- * Whether the `/app-update` `downloadUrl` is a usable download source: a real
- * HTTPS URL, or the known desktop placeholder (desktop resolves the installer
- * from the signed electron feed, so the mirrored placeholder is a valid
- * marker there). Any other value is not usable.
+ * Whether the `/app-update` `downloadUrl` is a usable HTTPS download source.
  */
 export function isUsableUpdateDownloadUrl(url?: string): boolean {
-  return !!url?.startsWith('https://') || isPlaceholderUpdateDownloadUrl(url);
+  return !!url?.startsWith('https://');
 }
 
 export function getAppUpdateProgressScope(
