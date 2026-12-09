@@ -20,8 +20,9 @@ import type {
 
 import { RedemptionTestIDs } from '../../testIDs';
 import { usePrizeDemoCopy } from '../demoCopy';
+import { isLargeToSmallAddress } from '../utils';
 
-import type { IPrizeDemoCopy } from '../demoCopy';
+import type { IPrizeDemoCopy, IPrizeDemoCopyKey } from '../demoCopy';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -224,6 +225,23 @@ function AddressInput({
   latest.current = current;
   const set = (patch: Partial<IPrizeAddressValue>) =>
     onChange?.({ ...latest.current, ...patch });
+  const input = (
+    key: 'region' | 'city' | 'line1' | 'line2' | 'postalCode',
+    copyKey: IPrizeDemoCopyKey,
+  ) => (
+    <Input
+      testID={`${testID}-${key}`}
+      size="large"
+      placeholder={copy(copyKey)}
+      value={current[key] ?? ''}
+      onChangeText={(text) => set({ [key]: text })}
+    />
+  );
+  const region = input('region', 'addressRegion');
+  const city = input('city', 'addressCity');
+  const line1 = input('line1', 'addressLine1');
+  const line2 = input('line2', 'addressLine2');
+  const postalCode = input('postalCode', 'addressPostalCode');
   return (
     <YStack gap="$2">
       <Select
@@ -236,53 +254,30 @@ function AddressInput({
         onChange={(country: string) => set({ country })}
         defaultTriggerInputProps={{ size: 'large' }}
       />
-      <XStack gap="$2">
-        <Stack flex={1}>
-          <Input
-            testID={`${testID}-region`}
-            size="large"
-            placeholder={copy('addressRegion')}
-            value={current.region ?? ''}
-            onChangeText={(region) => set({ region })}
-          />
-        </Stack>
-        <Stack flex={1}>
-          <Input
-            testID={`${testID}-city`}
-            size="large"
-            placeholder={copy('addressCity')}
-            value={current.city}
-            onChangeText={(city) => set({ city })}
-          />
-        </Stack>
-      </XStack>
-      <Input
-        testID={`${testID}-line1`}
-        size="large"
-        placeholder={copy('addressLine1')}
-        value={current.line1}
-        onChangeText={(line1) => set({ line1 })}
-      />
-      <XStack gap="$2">
-        <Stack flex={1}>
-          <Input
-            testID={`${testID}-line2`}
-            size="large"
-            placeholder={copy('addressLine2')}
-            value={current.line2 ?? ''}
-            onChangeText={(line2) => set({ line2 })}
-          />
-        </Stack>
-        <Stack width="40%">
-          <Input
-            testID={`${testID}-postalCode`}
-            size="large"
-            placeholder={copy('addressPostalCode')}
-            value={current.postalCode ?? ''}
-            onChangeText={(postalCode) => set({ postalCode })}
-          />
-        </Stack>
-      </XStack>
+      {/* Follow how the destination country writes addresses. */}
+      {isLargeToSmallAddress(current.country) ? (
+        <>
+          <XStack gap="$2">
+            <Stack flex={1}>{region}</Stack>
+            <Stack flex={1}>{city}</Stack>
+          </XStack>
+          {line1}
+          <XStack gap="$2">
+            <Stack flex={1}>{line2}</Stack>
+            <Stack width="40%">{postalCode}</Stack>
+          </XStack>
+        </>
+      ) : (
+        <>
+          {line1}
+          {line2}
+          {city}
+          <XStack gap="$2">
+            <Stack flex={1}>{region}</Stack>
+            <Stack width="40%">{postalCode}</Stack>
+          </XStack>
+        </>
+      )}
     </YStack>
   );
 }

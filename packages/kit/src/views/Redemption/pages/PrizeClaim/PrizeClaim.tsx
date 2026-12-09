@@ -34,6 +34,7 @@ import {
 } from '../../prize/components/PrizeFieldControl';
 import { usePrizeDemoCopy } from '../../prize/demoCopy';
 import { mockSubmitPrizeClaim } from '../../prize/mockPrizeApi';
+import { isLargeToSmallAddress } from '../../prize/utils';
 
 import type { IPrizeDemoCopy } from '../../prize/demoCopy';
 import type { RouteProp } from '@react-navigation/core';
@@ -60,17 +61,28 @@ function useDefaultCountry(countries: IPrizeCountry[]) {
 
 function formatAddress(a: IPrizeAddressValue, countries: IPrizeCountry[]) {
   const country = countries.find((c) => c.code === a.country)?.name;
-  return [
-    country ?? a.country,
-    a.region,
-    a.city,
-    a.line1,
-    a.line2,
-    a.postalCode,
-  ]
-    .map((part) => part?.trim())
-    .filter(Boolean)
-    .join(' ');
+  const join = (parts: (string | undefined)[], sep: string) =>
+    parts
+      .map((part) => part?.trim())
+      .filter(Boolean)
+      .join(sep);
+  if (isLargeToSmallAddress(a.country)) {
+    return join(
+      [country ?? a.country, a.region, a.city, a.line1, a.line2, a.postalCode],
+      ' ',
+    );
+  }
+  // Street first, then city, state and postal code, country last.
+  return join(
+    [
+      a.line1,
+      a.line2,
+      a.city,
+      join([a.region, a.postalCode], ' '),
+      country ?? a.country,
+    ],
+    ', ',
+  );
 }
 
 function formatAnswer(

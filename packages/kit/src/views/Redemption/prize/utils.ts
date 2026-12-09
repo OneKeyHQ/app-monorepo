@@ -13,3 +13,18 @@ export function formatPrizeCode(code: string): string {
   if (c.length !== 13) return code;
   return `${c.slice(0, 3)}-${c.slice(3, 8)}-${c.slice(8)}`;
 }
+
+// Countries that write addresses from country down to street. Everywhere else
+// the street comes first and city, state and postal code follow.
+const LARGE_TO_SMALL_ADDRESS_COUNTRIES = new Set([
+  'CN',
+  'HK',
+  'MO',
+  'TW',
+  'JP',
+  'KR',
+]);
+
+export function isLargeToSmallAddress(country: string): boolean {
+  return LARGE_TO_SMALL_ADDRESS_COUNTRIES.has(country);
+}
