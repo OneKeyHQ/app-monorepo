@@ -122,11 +122,12 @@ function PerpSigningManagementAccountContent({
     total: number;
   } | null>(null);
   const forceRefreshExtraAgentsRef = useRef(false);
-  const [preparedRotation, setPreparedRotation] = useState<{
-    token: string;
-    nextAgentAddress: IHex;
-  } | null>(null);
-  const [prepareRotationError, setPrepareRotationError] = useState(false);
+  // null while the new agent is being generated, 'error' if generation failed.
+  const [rotationPreview, setRotationPreview] = useState<
+    { token: string; nextAgentAddress: IHex } | 'error' | null
+  >(null);
+  const preparedRotation = rotationPreview === 'error' ? null : rotationPreview;
+  const prepareRotationError = rotationPreview === 'error';
   const [rotationAttempt, setRotationAttempt] = useState(0);
   const [contentMinHeight, setContentMinHeight] = useState(0);
   const lastContentWidthRef = useRef(0);
@@ -169,8 +170,7 @@ function PerpSigningManagementAccountContent({
   }, [view, isLoading, result, agent]);
 
   useEffect(() => {
-    setPreparedRotation(null);
-    setPrepareRotationError(false);
+    setRotationPreview(null);
     if (
       view !== 'replace' ||
       !accountId ||
@@ -201,10 +201,10 @@ function PerpSigningManagementAccountContent({
           return;
         }
         createdToken = prepared.token;
-        setPreparedRotation(prepared);
+        setRotationPreview(prepared);
       })
       .catch(() => {
-        if (active && !isDialogClosedRef.current) setPrepareRotationError(true);
+        if (active && !isDialogClosedRef.current) setRotationPreview('error');
       });
     return () => {
       active = false;
@@ -320,7 +320,7 @@ function PerpSigningManagementAccountContent({
         await Promise.all([run(), refreshExtraAgents(false)]);
         if (isMounted.current && !isDialogClosedRef.current) {
           if (!succeeded) {
-            setPreparedRotation(null);
+            setRotationPreview(null);
             setRotationAttempt((previous) => previous + 1);
           }
           setPending(false);
@@ -848,7 +848,7 @@ function PerpSigningManagementAccountContent({
                       textDecorationLine="underline"
                       accessibilityRole="button"
                       onPress={() => {
-                        setPrepareRotationError(false);
+                        setRotationPreview(null);
                         setRotationAttempt((previous) => previous + 1);
                       }}
                     >
