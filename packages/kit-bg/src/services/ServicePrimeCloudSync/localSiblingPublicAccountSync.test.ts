@@ -756,19 +756,57 @@ describe('syncCreatedPublicAccountsToLocalSiblings', () => {
     );
     expect(indexedA1).toBeDefined();
 
+    // Seed a Bitcoin UTXO account with claimed addresses on sibling wallet B under index 1
+    const siblingBtcAccount: IDBAccount = {
+      id: `${walletB.id}--m/84'/0'/1'`,
+      name: 'Account #2',
+      type: EDBAccountType.UTXO,
+      path: "m/84'/0'/1'",
+      pathIndex: 1,
+      template: "m/84'/0'/$$INDEX$$'",
+      coinType: '0',
+      impl: 'btc',
+      createAtNetwork: 'btc--0',
+      indexedAccountId: accountUtils.buildIndexedAccountId({
+        walletId: walletB.id,
+        index: 1,
+      }),
+      address: 'bc1qclaimed000000000000000000000000000000000',
+      addresses: {
+        '0/0': 'bc1qclaimed000000000000000000000000000000000',
+        '0/1': 'bc1qclaimed111111111111111111111111111111111',
+      },
+      xpub: 'zpub6rFR7y4Q2AijBEqTUquhVz398htDFrtymD9xYYfG1m4wAcvPhXNfE3EfH1r1ADqtfSdVCToUG868RvUUkgDKf31mGDtKsAYz2oz2AGutZYs',
+      relPath: '0/0',
+    };
+    await db.withTransaction(
+      EIndexedDBBucketNames.account,
+      (tx) =>
+        db.txAddRecords({
+          tx,
+          name: ELocalDBStoreNames.Account,
+          records: [siblingBtcAccount],
+        }),
+      { skipCloudCredentialWarmup: true },
+    );
+
+    const spaceFreeingSpy = jest.spyOn(db, 'withSpaceFreeingTransaction');
+
     await serviceAccount.removeAccount({ indexedAccount: indexedA1 });
 
-    // Sibling wallet B's Account #2 and its child Account are both removed locally
-    expect(
-      (await getAllAccounts()).filter((item) =>
-        item.id.startsWith(`${walletB.id}--`),
-      ),
-    ).toHaveLength(0);
+    // Sibling wallet B's IndexedAccount #2 is removed via space-freeing transaction,
+    // while child Account rows (including claimed Bitcoin UTXO addresses) are preserved
+    // to match LocalDbBase.removeIndexedAccount.
+    expect(spaceFreeingSpy).toHaveBeenCalled();
     expect(
       (await getAllIndexedAccounts()).filter(
         (item) => item.walletId === walletB.id,
       ),
     ).toHaveLength(0);
+    const preservedBtc = (await getAllAccounts()).find(
+      (item) => item.id === siblingBtcAccount.id,
+    );
+    expect(preservedBtc?.addresses).toEqual(siblingBtcAccount.addresses);
   });
 
   it('syncs single-account removal while preserving sibling IndexedAccount when other child accounts remain', async () => {

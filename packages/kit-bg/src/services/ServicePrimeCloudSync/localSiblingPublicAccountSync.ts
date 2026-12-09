@@ -244,7 +244,7 @@ export async function syncCreatedPublicAccountsToLocalSiblings({
 
 export type ILocalSiblingAccountRemovalPlan = {
   expectedAccountsByWalletId: Map<string, IDBAccount[]>;
-  indexedAccountIdsToCheck: string[];
+  indexedAccountIdsToRemove: string[];
 };
 
 export async function prepareLocalSiblingAccountRemoval({
@@ -273,35 +273,20 @@ export async function prepareLocalSiblingAccountRemoval({
     const { sourceWallet, siblings } = match;
     const { localDb } = backgroundApi;
 
-    const sourceAccounts: IDBAccount[] = [];
+    // Only project Account rows when removing an individual account.
+    // Removing an IndexedAccount mirrors LocalDbBase.removeIndexedAccount,
+    // which deletes only the IndexedAccount row and keeps child Account rows
+    // (preserving claimed UTXO/Bitcoin addresses on re-add).
+    const snapshots: ICloudPublicAccountSnapshot[] = [];
     if (account) {
       const storedAccount =
         typeof localDb.getAccountSafe === 'function'
           ? await localDb.getAccountSafe({ accountId: account.id })
           : undefined;
-      sourceAccounts.push(storedAccount ?? account);
-    }
-    if (
-      indexedAccount &&
-      typeof localDb.getAccountsInSameIndexedAccountId === 'function'
-    ) {
-      const { accounts: indexedChildren } =
-        await localDb.getAccountsInSameIndexedAccountId({
-          indexedAccountId: indexedAccount.id,
-        });
-      for (const child of indexedChildren) {
-        if (!sourceAccounts.some((item) => item.id === child.id)) {
-          sourceAccounts.push(child);
-        }
-      }
-    }
-
-    const snapshots: ICloudPublicAccountSnapshot[] = [];
-    for (const item of sourceAccounts) {
       try {
         const snapshot = buildPublicAccountSnapshot({
           wallet: sourceWallet,
-          account: item,
+          account: storedAccount ?? account,
         });
         if (snapshot) {
           snapshots.push(snapshot);
@@ -312,11 +297,11 @@ export async function prepareLocalSiblingAccountRemoval({
     }
 
     const expectedAccountsByWalletId = new Map<string, IDBAccount[]>();
-    const indexedAccountIdsToCheck = new Set<string>();
+    const indexedAccountIdsToRemove = new Set<string>();
 
     for (const sibling of siblings) {
       if (indexedAccount) {
-        indexedAccountIdsToCheck.add(
+        indexedAccountIdsToRemove.add(
           accountUtils.buildIndexedAccountId({
             walletId: sibling.id,
             index: indexedAccount.index,
@@ -331,13 +316,13 @@ export async function prepareLocalSiblingAccountRemoval({
       }
     }
 
-    if (!expectedAccountsByWalletId.size && !indexedAccountIdsToCheck.size) {
+    if (!expectedAccountsByWalletId.size && !indexedAccountIdsToRemove.size) {
       return undefined;
     }
 
     return {
       expectedAccountsByWalletId,
-      indexedAccountIdsToCheck: Array.from(indexedAccountIdsToCheck),
+      indexedAccountIdsToRemove: Array.from(indexedAccountIdsToRemove),
     };
   } catch {
     return undefined;
@@ -357,7 +342,10 @@ export async function applyLocalSiblingAccountRemoval({
 
   try {
     const { localDb, serviceKeylessCloudSync, serviceDApp } = backgroundApi;
-    if (typeof localDb?.withTransaction !== 'function') {
+    if (
+      typeof localDb?.withSpaceFreeingTransaction !== 'function' &&
+      typeof localDb?.withTransaction !== 'function'
+    ) {
       return;
     }
 
@@ -365,117 +353,121 @@ export async function applyLocalSiblingAccountRemoval({
     const removedIndexedAccountIds: string[] = [];
 
     const runRemoval = async () => {
-      await localDb.withTransaction(
-        EIndexedDBBucketNames.account,
-        async (tx) => {
-          const allProjectedIds = Array.from(
-            plan.expectedAccountsByWalletId.values(),
-          )
-            .flat()
-            .map((item) => item.id);
+      const executeRemovalTx = async (
+        tx: Parameters<Parameters<typeof localDb.withTransaction>[1]>[0],
+      ) => {
+        const allProjectedIds = Array.from(
+          plan.expectedAccountsByWalletId.values(),
+        )
+          .flat()
+          .map((item) => item.id);
 
-          const toRemoveByWalletId = new Map<string, Set<string>>();
-          const toRemoveIds = new Set<string>();
+        const toRemoveByWalletId = new Map<string, Set<string>>();
+        const toRemoveIds = new Set<string>();
 
-          if (allProjectedIds.length) {
-            const { records: existingRecords } =
-              await localDb.txGetRecordsByIds({
-                tx,
-                name: ELocalDBStoreNames.Account,
-                ids: allProjectedIds,
-              });
-            const existingById = new Map<string, IDBAccount>();
-            for (const record of existingRecords) {
-              if (record) {
-                existingById.set(record.id, record);
-              }
-            }
-
-            for (const [
-              siblingWalletId,
-              projectedList,
-            ] of plan.expectedAccountsByWalletId) {
-              for (const projected of projectedList) {
-                const existing = existingById.get(projected.id);
-                if (
-                  existing &&
-                  publicAccountSyncIdentityEqual(existing, projected)
-                ) {
-                  toRemoveIds.add(existing.id);
-                  const set =
-                    toRemoveByWalletId.get(siblingWalletId) || new Set();
-                  set.add(existing.id);
-                  toRemoveByWalletId.set(siblingWalletId, set);
-                }
-              }
+        if (allProjectedIds.length) {
+          const { records: existingRecords } = await localDb.txGetRecordsByIds({
+            tx,
+            name: ELocalDBStoreNames.Account,
+            ids: allProjectedIds,
+          });
+          const existingById = new Map<string, IDBAccount>();
+          for (const record of existingRecords) {
+            if (record) {
+              existingById.set(record.id, record);
             }
           }
 
-          if (toRemoveIds.size) {
-            const idsList = Array.from(toRemoveIds);
+          for (const [
+            siblingWalletId,
+            projectedList,
+          ] of plan.expectedAccountsByWalletId) {
+            for (const projected of projectedList) {
+              const existing = existingById.get(projected.id);
+              if (
+                existing &&
+                publicAccountSyncIdentityEqual(existing, projected)
+              ) {
+                toRemoveIds.add(existing.id);
+                const set =
+                  toRemoveByWalletId.get(siblingWalletId) || new Set();
+                set.add(existing.id);
+                toRemoveByWalletId.set(siblingWalletId, set);
+              }
+            }
+          }
+        }
+
+        if (toRemoveIds.size) {
+          const idsList = Array.from(toRemoveIds);
+          await localDb.txRemoveRecords({
+            tx,
+            name: ELocalDBStoreNames.Account,
+            ids: idsList,
+            ignoreNotFound: true,
+          });
+          removedAccountIds.push(...idsList);
+
+          const { records: existingWallets } = await localDb.txGetRecordsByIds({
+            tx,
+            name: ELocalDBStoreNames.Wallet,
+            ids: Array.from(toRemoveByWalletId.keys()),
+          });
+          for (const existingWallet of existingWallets) {
+            if (existingWallet) {
+              const ids = toRemoveByWalletId.get(existingWallet.id);
+              const currentAccounts = Array.from(existingWallet.accounts || []);
+              if (ids && currentAccounts.some((id) => ids.has(id))) {
+                await localDb.txUpdateWallet({
+                  tx,
+                  walletId: existingWallet.id,
+                  updater: (wallet) => {
+                    wallet.accounts = Array.from(wallet.accounts || []).filter(
+                      (id) => !ids.has(id),
+                    );
+                    return wallet;
+                  },
+                });
+              }
+            }
+          }
+        }
+
+        if (plan.indexedAccountIdsToRemove.length) {
+          const { records: existingIndexed } = await localDb.txGetRecordsByIds({
+            tx,
+            name: ELocalDBStoreNames.IndexedAccount,
+            ids: plan.indexedAccountIdsToRemove,
+          });
+          const removableIndexedIds = existingIndexed
+            .filter((item): item is IDBIndexedAccount => Boolean(item))
+            .map((item) => item.id);
+          if (removableIndexedIds.length) {
             await localDb.txRemoveRecords({
               tx,
-              name: ELocalDBStoreNames.Account,
-              ids: idsList,
+              name: ELocalDBStoreNames.IndexedAccount,
+              ids: removableIndexedIds,
               ignoreNotFound: true,
             });
-            removedAccountIds.push(...idsList);
-
-            const { records: existingWallets } =
-              await localDb.txGetRecordsByIds({
-                tx,
-                name: ELocalDBStoreNames.Wallet,
-                ids: Array.from(toRemoveByWalletId.keys()),
-              });
-            for (const existingWallet of existingWallets) {
-              if (existingWallet) {
-                const ids = toRemoveByWalletId.get(existingWallet.id);
-                const currentAccounts = Array.from(
-                  existingWallet.accounts || [],
-                );
-                if (ids && currentAccounts.some((id) => ids.has(id))) {
-                  await localDb.txUpdateWallet({
-                    tx,
-                    walletId: existingWallet.id,
-                    updater: (wallet) => {
-                      wallet.accounts = Array.from(
-                        wallet.accounts || [],
-                      ).filter((id) => !ids.has(id));
-                      return wallet;
-                    },
-                  });
-                }
-              }
-            }
+            removedIndexedAccountIds.push(...removableIndexedIds);
           }
+        }
+      };
 
-          if (plan.indexedAccountIdsToCheck.length) {
-            const { records: allAccounts } = await localDb.txGetAllRecords({
-              tx,
-              name: ELocalDBStoreNames.Account,
-            });
-            const remainingIndexedIds = new Set(
-              allAccounts
-                .filter((item) => item && !toRemoveIds.has(item.id))
-                .map((item) => item.indexedAccountId)
-                .filter((id): id is string => Boolean(id)),
-            );
-            const removableIndexedIds = plan.indexedAccountIdsToCheck.filter(
-              (id) => !remainingIndexedIds.has(id),
-            );
-            if (removableIndexedIds.length) {
-              await localDb.txRemoveRecords({
-                tx,
-                name: ELocalDBStoreNames.IndexedAccount,
-                ids: removableIndexedIds,
-                ignoreNotFound: true,
-              });
-              removedIndexedAccountIds.push(...removableIndexedIds);
-            }
-          }
-        },
-        { skipCloudCredentialWarmup: true },
-      );
+      // Removing records frees space, so stay available when the disk-full guard is raised.
+      if (typeof localDb.withSpaceFreeingTransaction === 'function') {
+        await localDb.withSpaceFreeingTransaction(
+          EIndexedDBBucketNames.account,
+          executeRemovalTx,
+          { skipCloudCredentialWarmup: true },
+        );
+      } else {
+        await localDb.withTransaction(
+          EIndexedDBBucketNames.account,
+          executeRemovalTx,
+          { skipCloudCredentialWarmup: true, allowWhenStorageFull: true },
+        );
+      }
 
       if (
         typeof serviceDApp?.removeDappConnectionAfterAccountRemove ===
