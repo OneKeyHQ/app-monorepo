@@ -7,6 +7,10 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useAppRoute } from '@onekeyhq/kit/src/hooks/useAppRoute';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import {
+  getEarnAnalyticsLayout,
+  useIsEarnDesktopDesign,
+} from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type {
@@ -33,6 +37,7 @@ const ClaimOptions = () => {
     EModalStakingRoutes.ClaimOptions
   >();
   const appNavigation = useAppNavigation();
+  const isEarnDesktopDesign = useIsEarnDesktopDesign();
   const {
     accountId,
     networkId,
@@ -124,6 +129,7 @@ const ClaimOptions = () => {
           defaultLogger.staking.page.unstaking({
             token: tokenInfo?.token,
             stakingProtocol: finalProvider,
+            layout: getEarnAnalyticsLayout(isEarnDesktopDesign),
           });
           externalOnSuccess?.();
         },
@@ -144,6 +150,7 @@ const ClaimOptions = () => {
       accountId,
       networkId,
       externalOnSuccess,
+      isEarnDesktopDesign,
     ],
   );
 

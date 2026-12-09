@@ -292,6 +292,10 @@ export function createBabylonWithdrawFragment<
         kind: 'external',
         prepare: ({ context: previous }) =>
           track(async () => {
+            // The push is keyed by the stake order, so signing without it
+            // would produce a PSBT that can never be submitted.
+            if (!identity?.trim())
+              throw new OneKeyLocalError('Missing Babylon withdrawal order');
             const accountAddress = await services.getAccountAddress({
               accountId,
               networkId,
@@ -413,6 +417,14 @@ export function createBabylonWithdrawFragment<
                     }
                   : undefined,
                 onSuccess: (data) => {
+                  const reportError = (error: unknown) => {
+                    if (
+                      !viewDetached &&
+                      ((isResultCurrent ?? isSendCurrent)?.() ?? current())
+                    )
+                      onPushError(error);
+                    else onObserverError(error);
+                  };
                   const followup = (async () => {
                     const psbt = data[0]?.signedTx?.finalizedPsbtHex;
                     const signedAccount = data[0]?.decodedTx?.accountId;
@@ -434,12 +446,19 @@ export function createBabylonWithdrawFragment<
                           signedNetwork === networkId,
                       })
                     ) {
+                      // A repeated callback after the push was authorized.
+                      if (claimed) return;
                       resolveSigned({ type: 'cancelled' });
-                      if (!claimed) {
-                        continuationPending = false;
-                        terminal = true;
-                        finishLifecycle();
-                      }
+                      continuationPending = false;
+                      terminal = true;
+                      finishLifecycle();
+                      // The page already reported this signature as submitted.
+                      reportError(
+                        new OneKeyLocalError({
+                          message: expiredMessage,
+                          autoToast: true,
+                        }),
+                      );
                       return;
                     }
                     claimed = true;
@@ -457,14 +476,7 @@ export function createBabylonWithdrawFragment<
                       finishLifecycle();
                     }
                   })();
-                  void followup.catch((error: unknown) => {
-                    if (
-                      !viewDetached &&
-                      ((isResultCurrent ?? isSendCurrent)?.() ?? current())
-                    )
-                      onPushError(error);
-                    else onObserverError(error);
-                  });
+                  void followup.catch(reportError);
                   return followup;
                 },
                 onFail: onFail
@@ -476,12 +488,11 @@ export function createBabylonWithdrawFragment<
                       }
                     }
                   : undefined,
+                // The page stays open after a failed signature and can sign
+                // again, so only closing it ends this continuation. This must
+                // stay defined: the page otherwise falls back to onFail above.
                 onConfirmationFail: (error) => {
-                  try {
-                    onFail?.(error);
-                  } finally {
-                    close();
-                  }
+                  onFail?.(error);
                 },
                 onCancel: close,
               });

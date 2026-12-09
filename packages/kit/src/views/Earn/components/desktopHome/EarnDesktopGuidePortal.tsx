@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react';
 
-export function EarnDesktopGuidePortal(_props: { children: ReactNode }) {
-  return null;
+// Native has no document to portal into: the folded guide draws where the
+// home lays it out
+export function EarnDesktopGuidePortal({ children }: { children: ReactNode }) {
+  return <>{children}</>;
 }

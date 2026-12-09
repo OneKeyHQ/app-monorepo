@@ -1,4 +1,11 @@
+import BigNumber from 'bignumber.js';
+
 import { isTaskEncodedTxOwner } from '@onekeyhq/kit/src/views/Earn/tasks/taskAccount';
+import {
+  EthereumStETH,
+  EthereumStETHWithdrawalQueue,
+  EthereumWstETH,
+} from '@onekeyhq/shared/src/consts/addresses';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 import {
@@ -37,12 +44,56 @@ jest.mock('../../tasks/lateEarnOrderRecorder', () => ({
 }));
 
 type IParams = Parameters<typeof createLidoWithdrawTask>[0];
+const permitDeadline = 4_102_444_800;
+// The stETH permit the Earn service returns for the requested owner and amount.
+function lidoPermitMessage({
+  owner = '0xaccount',
+  amount = '1.25',
+  message = {},
+}: {
+  owner?: string;
+  amount?: string;
+  message?: Record<string, unknown>;
+} = {}) {
+  return JSON.stringify({
+    types: {
+      EIP712Domain: [
+        { name: 'name', type: 'string' },
+        { name: 'version', type: 'string' },
+        { name: 'chainId', type: 'uint256' },
+        { name: 'verifyingContract', type: 'address' },
+      ],
+      Permit: [
+        { name: 'owner', type: 'address' },
+        { name: 'spender', type: 'address' },
+        { name: 'value', type: 'uint256' },
+        { name: 'nonce', type: 'uint256' },
+        { name: 'deadline', type: 'uint256' },
+      ],
+    },
+    domain: {
+      name: 'Liquid staked Ether 2.0',
+      version: '2',
+      chainId: 1,
+      verifyingContract: EthereumStETH,
+    },
+    primaryType: 'Permit',
+    message: {
+      owner,
+      spender: EthereumStETHWithdrawalQueue,
+      value: new BigNumber(amount).shiftedBy(18).toFixed(),
+      nonce: 0,
+      deadline: permitDeadline,
+      ...message,
+    },
+  });
+}
 function harness(overrides: Partial<IParams> = {}) {
   const services: IParams['services'] = {
     getAccount: jest.fn(async () => ({ address: '0xaccount' })),
-    buildPermit: jest.fn(async () => ({
-      message: 'typed-data',
-      deadline: 123,
+    buildPermit: jest.fn(async ({ amount, expectedAccountAddress }) => ({
+      message: lidoPermitMessage({ owner: expectedAccountAddress, amount }),
+      deadline: permitDeadline,
     })),
     signMessage: jest.fn(async () => 'permit-secret'),
     buildUnstake: jest.fn(async () => ({
@@ -62,9 +113,9 @@ function harness(overrides: Partial<IParams> = {}) {
     networkId: 'evm--1',
     provider: 'lido',
     intent: {
-      amount: '0',
+      amount: '1.25',
       symbol: 'ETH',
-      inputTokenAddress: 'steth',
+      inputTokenAddress: EthereumStETH,
       outputTokenAddress: 'eth',
       effectiveApy: '3',
       withdrawType: 'queued',
@@ -95,15 +146,15 @@ it('signs the original Lido typed data, builds withdrawal and returns on navigat
     request: { origin: 'https://lido.fi/', scope: 'ethereum' },
     unsignedMessage: {
       type: EMessageTypesEth.TYPED_DATA_V4,
-      message: 'typed-data',
-      payload: ['0xaccount', 'typed-data'],
+      message: lidoPermitMessage(),
+      payload: ['0xaccount', lidoPermitMessage()],
     },
     walletInternalSign: true,
   });
   expect(services.buildUnstake).toHaveBeenCalledWith({
-    amount: '0',
+    amount: '1.25',
     symbol: 'ETH',
-    inputTokenAddress: 'steth',
+    inputTokenAddress: EthereumStETH,
     outputTokenAddress: 'eth',
     effectiveApy: '3',
     withdrawType: 'queued',
@@ -112,7 +163,7 @@ it('signs the original Lido typed data, builds withdrawal and returns on navigat
     expectedAccountAddress: '0xaccount',
     provider: 'lido',
     signature: 'permit-secret',
-    deadline: 123,
+    deadline: permitDeadline,
   });
   expect(services.buildInternalTx).toHaveBeenCalledWith({
     accountId: 'account',
@@ -126,6 +177,67 @@ it('signs the original Lido typed data, builds withdrawal and returns on navigat
   expect(JSON.stringify(task.getTask())).not.toContain('permit-secret');
   await expect(task.run()).resolves.toBe(false);
   expect(services.signMessage).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  [
+    'spender',
+    { spender: '0x000000000000000000000000000000000000dEaD' },
+    'Invalid DeFi permit spender',
+  ],
+  ['amount', { value: '2500000000000000000' }, 'Invalid DeFi permit value'],
+  [
+    'deadline',
+    { deadline: permitDeadline + 60 },
+    'Invalid DeFi permit deadline',
+  ],
+])(
+  'does not sign a Lido permit with a %s other than the withdrawal',
+  async (_field, message, error) => {
+    const base = harness();
+    const services = {
+      ...base.services,
+      buildPermit: jest.fn(async () => ({
+        message: lidoPermitMessage({ message }),
+        deadline: permitDeadline,
+      })),
+    };
+    const { task, navigation } = harness({ services });
+    await expect(task.run()).rejects.toThrow(error);
+    expect(services.signMessage).not.toHaveBeenCalled();
+    expect(services.buildUnstake).not.toHaveBeenCalled();
+    expect(navigation.params).toBeUndefined();
+  },
+);
+
+it('does not sign an expired Lido permit', async () => {
+  const expired = Math.floor(Date.now() / 1000) - 60;
+  const base = harness();
+  const services = {
+    ...base.services,
+    buildPermit: jest.fn(async () => ({
+      message: lidoPermitMessage({ message: { deadline: expired } }),
+      deadline: expired,
+    })),
+  };
+  const { task } = harness({ services });
+  await expect(task.run()).rejects.toThrow('Invalid DeFi permit deadline');
+  expect(services.signMessage).not.toHaveBeenCalled();
+  expect(services.buildUnstake).not.toHaveBeenCalled();
+});
+
+it('does not sign a Lido permit for another token than the withdrawal token', async () => {
+  const { task, services } = harness({
+    intent: {
+      amount: '1.25',
+      symbol: 'ETH',
+      inputTokenAddress: EthereumWstETH,
+    },
+  });
+  await expect(task.run()).rejects.toThrow(
+    'Invalid DeFi permit verifyingContract',
+  );
+  expect(services.signMessage).not.toHaveBeenCalled();
 });
 
 it('records a late confirmation on the original order after action scope is invalidated', async () => {

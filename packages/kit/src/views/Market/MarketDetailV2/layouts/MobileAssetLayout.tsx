@@ -988,7 +988,6 @@ export function MobileLayout({
                       enablePreviousClose={isStockDetailChart}
                       previousClose={stockPreviousClose}
                       enableNativeChartSettings
-                      enableDrawings={!platformEnv.isNative}
                       prioritizePageScroll
                       nativeChartSettingsInToolbar={
                         platformEnv.isNative || platformEnv.isWeb

@@ -465,8 +465,6 @@ export function SimpleMarketChart({
           defaultBackgroundColor={chartBackground}
           source={source}
           storageNamespace="perps"
-          initialZoomScale={0.45}
-          defaultPriceRangeScale={1.25}
           nativeChartDisplayMode={fullscreen ? 'default' : 'marketDetail'}
           nativeChartFullscreenHeader={
             <TradingViewNativeTokenHeader
@@ -492,7 +490,6 @@ export function SimpleMarketChart({
           nativeChartSettingsInToolbar
           showNativeIndicatorQuickBar={!fullscreen || platformEnv.isNative}
           maxSelectableSubIndicatorCount={4}
-          enableDrawings={!platformEnv.isNative}
           prioritizePageScroll
           isNativeChartFullscreen={fullscreen}
           onNativeChartFullscreenChange={setFullscreen}

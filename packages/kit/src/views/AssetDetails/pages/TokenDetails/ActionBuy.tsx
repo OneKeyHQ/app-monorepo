@@ -44,7 +44,8 @@ type IActionBuyContentProps = Omit<IActionBuyProps, 'isTabView'> & {
 };
 
 // Shared with the aggregate Overview tab, which resolves the concrete network
-// via the aggregate network selector before opening the fiat widget.
+// via the aggregate network selector before opening the fiat widget. Resolves
+// whether it opened anything: Earn's ways row keeps its state when not.
 export async function openFiatCryptoWidget({
   type,
   networkId,
@@ -67,22 +68,22 @@ export async function openFiatCryptoWidget({
   source: IActionProps['source'];
   isSoftwareWalletOnlyUser: boolean;
   actionGuard?: IActionBuyProps['actionGuard'];
-}) {
+}): Promise<boolean> {
   const isCurrent = async () => {
     if (!actionGuard) return true;
     if (!actionGuard.isCurrent()) return false;
     const valid = await actionGuard.verifyCurrent();
     return valid && actionGuard.isCurrent();
   };
-  if (actionGuard && !(await isCurrent())) return;
+  if (actionGuard && !(await isCurrent())) return false;
   if (
     await backgroundApiProxy.serviceAccount.checkIsWalletNotBackedUp({
       walletId,
     })
   ) {
-    return;
+    return false;
   }
-  if (actionGuard && !(await isCurrent())) return;
+  if (actionGuard && !(await isCurrent())) return false;
 
   if (type === 'buy') {
     defaultLogger.wallet.walletActions.buyStarted({
@@ -116,9 +117,9 @@ export async function openFiatCryptoWidget({
       entryFrom: EHeadlessBuyEntry.TokenDetail,
     }))
   ) {
-    return;
+    return true;
   }
-  if (actionGuard && !(await isCurrent())) return;
+  if (actionGuard && !(await isCurrent())) return false;
 
   const { url } = await backgroundApiProxy.serviceFiatCrypto.generateWidgetUrl({
     networkId,
@@ -126,16 +127,17 @@ export async function openFiatCryptoWidget({
     accountId,
     type,
   });
-  if (actionGuard && !(await isCurrent())) return;
+  if (actionGuard && !(await isCurrent())) return false;
   if (!url) {
     Toast.error({ title: 'Failed to get widget url' });
-    return;
+    return false;
   }
   if (platformEnv.isDesktop || platformEnv.isNative) {
     openFiatCryptoUrl(url);
   } else {
     openUrlExternal(url);
   }
+  return true;
 }
 
 function ActionBuyContent({

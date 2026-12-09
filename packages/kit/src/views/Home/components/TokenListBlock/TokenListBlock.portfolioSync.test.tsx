@@ -1,13 +1,18 @@
 /** @jest-environment jsdom */
+import type { ContextType } from 'react';
+
 import { act, render, waitFor } from '@testing-library/react';
 
+import type { HomeAggregateSwapContext } from '@onekeyhq/kit/src/components/TokenListView/TokenListViewContext';
 import type { IPortfolioCategoryRefreshResult } from '@onekeyhq/kit-bg/src/services/ServiceHardware/serviceHardwarePortfolioSync/ServiceHardwarePortfolioSync';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { buildMergedAllNetworkSnapshot } from '@onekeyhq/shared/src/utils/buildMergedAllNetworkSnapshot';
+import type { ISwapNetwork } from '@onekeyhq/shared/types/swap/types';
 import type {
   ICustomTokenItem,
   IFetchAccountTokensResp,
@@ -58,6 +63,8 @@ const mockShowPortfolioProcessing = jest.fn<Promise<void>, []>(
 );
 let mockCustomTokens: ICustomTokenItem[] = [];
 const mockGetHomeDefaultTokenMap = jest.fn(async () => ({}));
+const mockFetchSwapNetworks = jest.fn<Promise<ISwapNetwork[]>, []>();
+let mockHomeAggregateSwap: ContextType<typeof HomeAggregateSwapContext> = null;
 const mockCurrencyMap = {};
 let mockEpoch = 0;
 let mockTokenWorth = '125';
@@ -224,9 +231,18 @@ jest.mock('@onekeyhq/kit/src/components/Currency', () => ({
 jest.mock('@onekeyhq/kit/src/components/Empty', () => ({
   EmptyAccount: () => null,
 }));
-jest.mock('@onekeyhq/kit/src/components/TokenListView', () => ({
-  TokenListView: () => null,
-}));
+jest.mock('@onekeyhq/kit/src/components/TokenListView', () => {
+  const { useContext } = jest.requireActual<typeof import('react')>('react');
+  const { HomeAggregateSwapContext } = jest.requireActual<
+    typeof import('@onekeyhq/kit/src/components/TokenListView/TokenListViewContext')
+  >('@onekeyhq/kit/src/components/TokenListView/TokenListViewContext');
+  return {
+    TokenListView: () => {
+      mockHomeAggregateSwap = useContext(HomeAggregateSwapContext);
+      return null;
+    },
+  };
+});
 jest.mock(
   '@onekeyhq/kit/src/components/TokenListView/perfTokenListView',
   () => ({
@@ -484,6 +500,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
       }),
     },
     serviceTokenViewModel: { ingestRound: mockAsyncNoop },
+    serviceSwap: { fetchSwapNetworks: mockFetchSwapNetworks },
     serviceAccount: { getAllHdHwQrWallets: async () => ({ wallets: [] }) },
     simpleDb: {
       appStatus: { getWalletAssetStatusAnalytics: mockAsyncNoop },
@@ -601,6 +618,44 @@ describe('Home automatic Portfolio sync', () => {
       alwaysSetState: true,
       skipAccountsCache: true,
     });
+  });
+
+  it('shares a Home Swap capability refresh and retries after an empty response', async () => {
+    mockNetwork = { id: 'onekeyall--0', isAllNetworks: true };
+    mockFetchSwapNetworks.mockResolvedValueOnce([]);
+    const isNative = platformEnv.isNative;
+    platformEnv.isNative = true;
+    try {
+      render(<TokenListBlock />);
+      const refreshCapabilities = mockHomeAggregateSwap?.refreshSwapNetworks;
+      if (!refreshCapabilities) {
+        throw new OneKeyLocalError('Missing Home Swap context');
+      }
+      expect(mockFetchSwapNetworks).not.toHaveBeenCalled();
+      await act(async () => {
+        await expect(refreshCapabilities()).resolves.toBeUndefined();
+      });
+      expect(mockHomeAggregateSwap?.swapNetworks).toBeUndefined();
+
+      const solana = {
+        networkId: 'sol--101',
+        name: 'Solana',
+        symbol: 'SOL',
+        logoURI: '',
+        supportCrossChainSwap: true,
+      };
+      mockFetchSwapNetworks.mockResolvedValueOnce([solana]);
+      await act(async () => {
+        await expect(
+          Promise.all([refreshCapabilities(), refreshCapabilities()]),
+        ).resolves.toEqual([[solana], [solana]]);
+      });
+      expect(mockFetchSwapNetworks).toHaveBeenCalledTimes(2);
+      expect(mockHomeAggregateSwap?.swapNetworks).toEqual([solana]);
+    } finally {
+      platformEnv.isNative = isNative;
+      mockHomeAggregateSwap = null;
+    }
   });
 
   it('does not subscribe the short-lived extension popup to focus refresh', () => {

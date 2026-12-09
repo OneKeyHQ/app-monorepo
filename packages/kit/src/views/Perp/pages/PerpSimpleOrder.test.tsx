@@ -17,7 +17,13 @@ import {
   createNavigatorFactory,
   useNavigationBuilder,
 } from '@react-navigation/core';
-import { act, fireEvent, render, renderHook } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  within,
+} from '@testing-library/react';
 import BigNumber from 'bignumber.js';
 import { atom, createStore, useAtom, useAtomValue } from 'jotai';
 import { createIntl } from 'react-intl';
@@ -294,6 +300,7 @@ const mocks = {
   },
   '../../../../../components/src/hooks/useStyle': {
     useTheme: () => ({
+      neutral2: { val: '#00000006' },
       neutral3: { val: '#eee' },
       bgPrimary: { val: '#111' },
       bgApp: { val: '#fff' },
@@ -357,12 +364,14 @@ const mocks = {
     Dialog: { show: showDialog },
     useDialogInstance: () => ({ close: useContext(DialogCloseContext) }),
     Page: Object.assign(Box, {
-      Header: Empty,
+      Header: ({ headerTitle }: { headerTitle?: () => ReactNode }) =>
+        headerTitle?.() ?? null,
       Body: Box,
       Footer: Box,
     }),
     Button: Box,
     Icon: Empty,
+    Spinner: () => <div role="progressbar" />,
     SizableText: Box,
     Switch: Box,
     XStack: Box,
@@ -372,6 +381,7 @@ const mocks = {
     useMedia: () => ({ gtMd: false, md: true }),
     useTheme: () => ({
       neutral3: { val: '#eee' },
+      neutral2: { val: '#00000006' },
       bgPrimary: { val: '#111' },
       bg: { val: '#fff' },
       borderActive: { val: '#333' },
@@ -552,10 +562,9 @@ const mocks = {
       </button>
     ),
   },
-  '../components/Simple/SimpleMarketHeader': {
-    SimpleMarketHeader: ({ price }: { price: string }) => (
-      <output data-testid="order-header-price">{price}</output>
-    ),
+  '@onekeyhq/kit/src/components/Token': { Token: Empty },
+  '@onekeyhq/kit/src/views/Market/components/PerpsBadges': {
+    PerpDexBadge: Empty,
   },
   '../components/Simple/SimpleOrderTypeDialog': {
     showSimpleOrderTypeDialog: showOrderType,
@@ -665,6 +674,35 @@ function tapPercentage(view: ReturnType<typeof render>, percent: number) {
   );
   view.rerender(<PerpSimpleOrder />);
 }
+
+it('waits for the routed market before showing the order form', async () => {
+  instrument.coin = 'ETH';
+  const view = render(<PerpSimpleOrder />);
+  expect(view.getByRole('progressbar')).toBeTruthy();
+  expect(view.queryByTestId('perps-simple-submit')).toBeNull();
+  await act(async () => {});
+  expect(switchTradeInstrument).toHaveBeenCalledWith(
+    expect.objectContaining({ coin: 'BTC', mode: 'perp' }),
+  );
+
+  instrument.coin = 'BTC';
+  view.rerender(<PerpSimpleOrder />);
+  expect(view.queryByRole('progressbar')).toBeNull();
+  expect(view.getByTestId('perps-simple-submit').hasAttribute('disabled')).toBe(
+    false,
+  );
+  expect(sdkOrder).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['long', ETranslations.perp_long],
+  ['short', ETranslations.perp_short],
+])('shows the %s direction in the order header', (side, direction) => {
+  route.params.side = side;
+  const view = render(<PerpSimpleOrder />);
+  const header = within(view.getByTestId('perps-simple-order-token-selector'));
+  expect(header.getByText(`${direction} BTC`)).toBeTruthy();
+});
 
 it('names the amount slider and announces its selected percentage', () => {
   const view = render(<PerpSimpleOrder />);

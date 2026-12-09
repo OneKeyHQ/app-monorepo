@@ -25,7 +25,6 @@ export interface IBtcRewardCodeInfoParam {
 
 export enum EModalReferFriendsRoutes {
   ReferAFriend = 'ReferAFriend',
-  InvitedByFriend = 'InvitedByFriend',
   YourReferred = 'YourReferred',
   InviteCodes = 'InviteCodes',
   YourReferredWalletAddresses = 'YourReferredWalletAddresses',
@@ -53,10 +52,6 @@ export type IModalReferFriendsParamList = {
     code?: string;
     tab?: IReferralPageTab;
     perksEntry?: IPerksOpenEntry;
-  };
-  [EModalReferFriendsRoutes.InvitedByFriend]: {
-    code: string;
-    page?: string;
   };
   [EModalReferFriendsRoutes.YourReferred]: undefined;
   [EModalReferFriendsRoutes.InviteCodes]: {
