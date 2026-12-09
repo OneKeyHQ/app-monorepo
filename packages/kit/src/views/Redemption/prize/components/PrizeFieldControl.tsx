@@ -20,7 +20,7 @@ import type {
 
 import { RedemptionTestIDs } from '../../testIDs';
 import { usePrizeDemoCopy } from '../demoCopy';
-import { isLargeToSmallAddress } from '../utils';
+import { isCityOptional, isLargeToSmallAddress } from '../utils';
 
 import type { IPrizeDemoCopy, IPrizeDemoCopyKey } from '../demoCopy';
 
@@ -86,7 +86,9 @@ export function validatePrizeField(
       const address = value as IPrizeAddressValue;
       return (
         Boolean(
-          address.country && address.city.trim() && address.line1.trim(),
+          address.country &&
+          (address.city.trim() || isCityOptional(address.country)) &&
+          address.line1.trim(),
         ) || copy('addressIncomplete')
       );
     }

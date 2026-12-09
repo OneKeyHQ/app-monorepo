@@ -28,3 +28,10 @@ const LARGE_TO_SMALL_ADDRESS_COUNTRIES = new Set([
 export function isLargeToSmallAddress(country: string): boolean {
   return LARGE_TO_SMALL_ADDRESS_COUNTRIES.has(country);
 }
+
+// City-states and SARs have no city line of their own.
+const CITY_OPTIONAL_COUNTRIES = new Set(['HK', 'MO', 'SG']);
+
+export function isCityOptional(country: string): boolean {
+  return CITY_OPTIONAL_COUNTRIES.has(country);
+}
