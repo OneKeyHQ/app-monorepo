@@ -239,6 +239,46 @@ jest.mock('../../../states/jotai/contexts/swap', () => {
       quoteStateFixture.__swapQuoteList ?? [],
       quoteListSetter,
     ],
+    useSwapQuoteCurrentSelectAtom: () => {
+      const { selectSwapCurrentEventQuotes, selectSwapCurrentQuote } =
+        jest.requireActual<
+          typeof import('../../../states/jotai/contexts/swap/quoteProgress')
+        >('../../../states/jotai/contexts/swap/quoteProgress');
+      const { sortSwapQuotes } = jest.requireActual<
+        typeof import('@onekeyhq/shared/src/utils/swapQuoteSortUtils')
+      >('@onekeyhq/shared/src/utils/swapQuoteSortUtils');
+      const { ESwapProviderSort } = jest.requireActual<
+        typeof import('@onekeyhq/shared/types/swap/SwapProvider.constants')
+      >('@onekeyhq/shared/types/swap/SwapProvider.constants');
+      const quotes = quoteStateFixture.__swapQuoteList ?? [];
+      const quoteEventTotalCount = quoteStateFixture.__swapQuoteTotalCount ?? {
+        count: 0,
+      };
+      const currentEventProviderKeys =
+        quoteStateFixture.__swapQuoteProviderKeys ?? [];
+      const quoteActionLock = quoteStateFixture.__swapQuoteActionLock ?? {};
+      const currentEventList = selectSwapCurrentEventQuotes({
+        quotes,
+        quoteEventTotalCount,
+        currentEventProviderKeys,
+      });
+      const recommendedSortedList = sortSwapQuotes(currentEventList, {
+        sort: ESwapProviderSort.RECOMMENDED,
+        fromTokenAmount:
+          (quoteActionLock.rawFromTokenAmount as string | undefined) ??
+          (quoteActionLock.fromTokenAmount as string | undefined) ??
+          amounts.__swapQuoteFromAmount?.value,
+      });
+      return [
+        selectSwapCurrentQuote({
+          currentEventSortedQuotes: recommendedSortedList,
+          quoteEventTotalCount,
+          currentEventProviderKeys,
+          quoteEventCompleted:
+            quoteStateFixture.__swapQuoteEventCompleted ?? false,
+        }),
+      ];
+    },
     useSwapManualSelectQuoteProvidersAtom: () => [undefined, setProviderIntent],
     useSwapQuoteCurrentEventProviderKeysAtom: () => [
       quoteStateFixture.__swapQuoteProviderKeys ?? [],
@@ -1387,6 +1427,129 @@ describe.each([false, true])(
       expect(totalCountSetter).toHaveBeenCalledWith({ count: 0 });
       expect(quoteListSetter).toHaveBeenCalledWith([retainedQuote]);
       expect(completedSetter).toHaveBeenCalledWith(true);
+      unmount();
+    });
+
+    it('keeps the store-selected live quote when a zero-output limit response precedes it in list order (OK-68861)', () => {
+      const fromToken: ISwapToken = {
+        networkId: 'evm--56',
+        contractAddress: '',
+        symbol: 'BNB',
+        decimals: 18,
+        isNative: true,
+      };
+      const toToken: ISwapToken = {
+        networkId: 'evm--56',
+        contractAddress: '0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d',
+        symbol: 'USDC',
+        decimals: 18,
+      };
+      const limitZeroQuote = {
+        quoteId: 'limit-zero-evt2',
+        eventId: 'evt-2',
+        protocol: EProtocolOfExchange.SWAP,
+        kind: ESwapQuoteKind.SELL,
+        fromTokenInfo: fromToken,
+        toTokenInfo: toToken,
+        fromAmount: '50000000000000000',
+        toAmount: '0',
+        limit: { min: '100000000000000000' },
+        info: { provider: 'limitDex', providerName: 'LimitDex' },
+      } as unknown as IFetchQuoteResult;
+      const staleHigherUnrefreshedQuote = {
+        quoteId: 'stale-high-evt1',
+        eventId: 'evt-2',
+        protocol: EProtocolOfExchange.SWAP,
+        kind: ESwapQuoteKind.SELL,
+        fromTokenInfo: fromToken,
+        toTokenInfo: toToken,
+        fromAmount: '50000000000000000',
+        toAmount: '25000000000000000000',
+        info: { provider: 'slowDex', providerName: 'SlowDex' },
+      } as unknown as IFetchQuoteResult;
+      const liveUsableQuote = {
+        quoteId: 'live-usable-evt2',
+        eventId: 'evt-2',
+        protocol: EProtocolOfExchange.SWAP,
+        kind: ESwapQuoteKind.SELL,
+        fromTokenInfo: fromToken,
+        toTokenInfo: toToken,
+        fromAmount: '50000000000000000',
+        toAmount: '22000000000000000000',
+        info: { provider: 'okx', providerName: 'OKX' },
+      } as unknown as IFetchQuoteResult;
+
+      Object.assign(addressInfo, {
+        address: '0xbsc-user',
+        networkId: 'evm--56',
+        accountInfo: { account: { id: 'hd-1--0--56' } },
+      });
+      tokenFixture.__swapQuoteFromToken = fromToken;
+      tokenFixture.__swapQuoteToToken = toToken;
+      amountFixture.__swapQuoteFromAmount = { value: '0.05', isInput: true };
+      amountFixture.__swapQuoteToAmount = { value: '22', isInput: false };
+      quoteFixture.__swapQuoteActionLock = {
+        quoteRequestId: 'quote-req-refresh',
+        type: ESwapTabSwitchType.SWAP,
+        kind: ESwapQuoteKind.SELL,
+        accountId: 'hd-1--0--56',
+        address: '0xbsc-user',
+        receivingAddress: '0xbsc-user',
+        fromToken,
+        toToken,
+        fromTokenAmount: '0.05',
+        toTokenAmount: '22',
+        rawFromTokenAmount: '50000000000000000',
+        rawToTokenAmount: '22000000000000000000',
+      };
+      quoteFixture.__swapQuoteList = [
+        limitZeroQuote,
+        staleHigherUnrefreshedQuote,
+        liveUsableQuote,
+      ];
+      quoteFixture.__swapQuoteProviderKeys = ['limitDex-LimitDex', 'okx-OKX'];
+      quoteFixture.__swapQuoteTotalCount = {
+        eventId: 'evt-2',
+        count: 5,
+        totalQuoteCountReceived: true,
+      };
+      quoteFixture.__swapQuoteEventCompleted = false;
+      quoteFixture.__swapQuoteFetching = false;
+
+      const quoteListSetter = (
+        globalThis as unknown as { __swapQuoteListSetter: jest.Mock }
+      ).__swapQuoteListSetter;
+      const totalCountSetter = (
+        globalThis as unknown as { __swapQuoteTotalCountSetter: jest.Mock }
+      ).__swapQuoteTotalCountSetter;
+      const completedSetter = (
+        globalThis as unknown as { __swapQuoteCompletedSetter: jest.Mock }
+      ).__swapQuoteCompletedSetter;
+      const providerKeysSetter = (
+        globalThis as unknown as { __swapQuoteProviderKeysSetter: jest.Mock }
+      ).__swapQuoteProviderKeysSetter;
+
+      const { rerender, unmount } = renderHook(() =>
+        useSwapQuote({ isEmbeddedSwap: true }),
+      );
+
+      quoteListSetter.mockClear();
+      totalCountSetter.mockClear();
+      completedSetter.mockClear();
+      providerKeysSetter.mockClear();
+
+      routeMock.mockReturnValue({
+        key: 'swap-modal',
+        name: EModalSwapRoutes.SwapMainLand,
+      });
+      focusMock.mockReturnValue(false);
+      rerender(undefined);
+      act(() => jest.runAllTimers());
+
+      expect(completedSetter).toHaveBeenCalledWith(true);
+      expect(providerKeysSetter).not.toHaveBeenCalledWith([]);
+      expect(totalCountSetter).not.toHaveBeenCalledWith({ count: 0 });
+      expect(quoteListSetter).not.toHaveBeenCalled();
       unmount();
     });
   },

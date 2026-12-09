@@ -1145,10 +1145,16 @@ export function useSwapSelectedTokenInfo({
             },
           }))
       ) {
-        loadSwapSelectTokenDetailDeb(true);
+        refreshRequestedRef.current = true;
+        setBalanceRefreshRequested((previous) =>
+          previous[type] ? previous : { ...previous, [type]: true },
+        );
+        if (isFocusRef.current) {
+          loadSwapSelectTokenDetailDeb(false);
+        }
       }
     },
-    [type, loadSwapSelectTokenDetailDeb],
+    [loadSwapSelectTokenDetailDeb, setBalanceRefreshRequested, type],
   );
   // One listener per hook, always calling the latest reload, and removed on
   // unmount; a reload whose identity changed would otherwise stay subscribed.
