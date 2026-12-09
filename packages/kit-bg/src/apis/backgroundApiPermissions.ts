@@ -2,6 +2,7 @@ import { INTERNAL_METHOD_PREFIX } from '@onekeyhq/shared/src/background/backgrou
 import { TRADING_VIEW_LOCALHOST_ORIGIN } from '@onekeyhq/shared/src/config/appConfig';
 import {
   EWebEmbedPrivateRequestMethod,
+  IOS_WEB_EMBED_ORIGIN,
   WEB_EMBED_ANDROID_LOCAL_ORIGIN,
 } from '@onekeyhq/shared/src/consts/webEmbedConsts';
 import { KEYLESS_WEB_TAB_WHITE_LIST_ORIGIN } from '@onekeyhq/shared/src/keylessWallet/keylessWebTabUrlPatternsConstants';
@@ -37,6 +38,7 @@ export const WEB_EMBED_API_WHITE_LIST_ORIGIN = [
 
   // Android loads the same local page over a virtual https origin instead.
   ...(platformEnv.isNativeAndroid ? [WEB_EMBED_ANDROID_LOCAL_ORIGIN] : []),
+  ...(platformEnv.isNativeIOS ? [IOS_WEB_EMBED_ORIGIN] : []),
 
   ...(platformEnv.isDev
     ? [
@@ -143,14 +145,22 @@ export function isProviderApiPrivateAllowedKeylessOrigin(origin?: string) {
 // privileged origin on a request the web-embed WebView host has marked.
 // Only native hosts the web-embed page and clears page-sent marks; other
 // hosts (e.g. extension content-script ports) pass page fields through.
-const OPAQUE_WEB_EMBED_ORIGINS = new Set(['null', 'file://']);
+const WEB_EMBED_CHANNEL_ONLY_ORIGINS = new Set([
+  'null',
+  'file://',
+  IOS_WEB_EMBED_ORIGIN,
+]);
 
 export function isProviderApiPrivateAllowedOrigin(
   origin?: string,
   payload?: IJsBridgeMessagePayload,
 ) {
-  if (origin && OPAQUE_WEB_EMBED_ORIGINS.has(origin)) {
-    return Boolean(platformEnv.isNative) && hasWebEmbedChannelMark(payload);
+  if (origin && WEB_EMBED_CHANNEL_ONLY_ORIGINS.has(origin)) {
+    return (
+      Boolean(platformEnv.isNative) &&
+      (origin !== IOS_WEB_EMBED_ORIGIN || Boolean(platformEnv.isNativeIOS)) &&
+      hasWebEmbedChannelMark(payload)
+    );
   }
   return (
     origin &&

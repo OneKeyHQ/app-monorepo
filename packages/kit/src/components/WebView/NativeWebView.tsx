@@ -17,7 +17,11 @@ import { WebView } from 'react-native-webview';
 
 import { Stack } from '@onekeyhq/components';
 import { useDevSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
-import { WEB_EMBED_ANDROID_LOCAL_ORIGIN } from '@onekeyhq/shared/src/consts/webEmbedConsts';
+import {
+  IOS_WEB_EMBED_ORIGIN,
+  WEB_EMBED_ANDROID_LOCAL_ORIGIN,
+  isIOSWebEmbedDocumentUrl,
+} from '@onekeyhq/shared/src/consts/webEmbedConsts';
 import GeckoView from '@onekeyhq/shared/src/modules3rdParty/geckoview';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
@@ -147,12 +151,25 @@ const NativeWebView = forwardRef(
         if (isUnmountingRef.current) return;
 
         const { data, url } = event.nativeEvent;
+        const protectedIOS =
+          platformEnv.isNativeIOS && props.oneKeyWebEmbedAssets;
+        if (
+          protectedIOS &&
+          (!props.source ||
+            !('uri' in props.source) ||
+            !isIOSWebEmbedDocumentUrl(props.source.uri) ||
+            !isIOSWebEmbedDocumentUrl(url))
+        ) {
+          return;
+        }
         // Skip bridge receive when bridge is disabled (content-only overlay).
         // The injected provider script is also absent in this mode, so this
         // is a defense-in-depth guard against direct postMessage calls.
         if (!disableBridge) {
           try {
-            const origin = uriUtils.getOriginFromUrl({ url: url || src });
+            const origin = protectedIOS
+              ? IOS_WEB_EMBED_ORIGIN
+              : uriUtils.getOriginFromUrl({ url: url || src });
             if (origin) {
               jsBridge.receive(data, { origin });
             }
@@ -162,7 +179,14 @@ const NativeWebView = forwardRef(
         }
         onMessage?.(event);
       },
-      [disableBridge, jsBridge, onMessage, src],
+      [
+        disableBridge,
+        jsBridge,
+        onMessage,
+        props.oneKeyWebEmbedAssets,
+        props.source,
+        src,
+      ],
     );
 
     useImperativeHandle(ref, (): IWebViewWrapperRef => {

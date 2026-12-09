@@ -1,3 +1,4 @@
+import { IOS_WEB_EMBED_ORIGIN } from '@onekeyhq/shared/src/consts/webEmbedConsts';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { markWebEmbedChannelPayload } from '@onekeyhq/shared/src/utils/webEmbedChannelUtils';
 
@@ -9,7 +10,7 @@ import type { IJsBridgeMessagePayload } from '@onekeyfe/cross-inpage-provider-ty
 
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isNative: true },
+  default: { isNative: true, isNativeIOS: true },
 }));
 jest.mock('@onekeyhq/shared/src/background/backgroundDecorators', () => ({
   backgroundClass: () => (target: unknown) => target,
@@ -68,6 +69,7 @@ describe('ProviderApiPrivate web-embed-only methods on native', () => {
   it.each([
     ['dApp data: iframe', page('null')],
     ['dApp file:// frame', page('file://')],
+    ['unmarked iOS WebEmbed', page(IOS_WEB_EMBED_ORIGIN)],
     ['Prime purchase modal', markWebEmbedChannelPayload(page('null'), false)],
   ])('rejects %s', async (_label, request) => {
     const provider = setup();
@@ -86,22 +88,28 @@ describe('ProviderApiPrivate web-embed-only methods on native', () => {
     expect(streamRelay).not.toHaveBeenCalled();
   });
 
-  it('serves the singleton web-embed page', async () => {
-    const provider = setup();
-    const request = markWebEmbedChannelPayload(page('null'), true);
-    await expect(provider.fetchStream(request, streamOpen)).resolves.toEqual({
-      ok: true,
-      cancelled: true,
-    });
-    await expect(provider.getSensitiveEncodeKey(request)).resolves.toBe(
-      'encode-key',
-    );
-    provider.activateWebEmbedMount({ mountId: 'singleton', mountSequence: 1 });
-    await provider.webEmbedApiReady(request, { mountId: 'singleton' });
-    expect(provider.isWebEmbedApiReady).toBe(true);
-    await provider.webEmbedApiNotReady(request, { mountId: 'singleton' });
-    expect(provider.isWebEmbedApiReady).toBe(false);
-  });
+  it.each(['null', IOS_WEB_EMBED_ORIGIN])(
+    'serves the singleton web-embed page (%s)',
+    async (origin) => {
+      const provider = setup();
+      const request = markWebEmbedChannelPayload(page(origin), true);
+      await expect(provider.fetchStream(request, streamOpen)).resolves.toEqual({
+        ok: true,
+        cancelled: true,
+      });
+      await expect(provider.getSensitiveEncodeKey(request)).resolves.toBe(
+        'encode-key',
+      );
+      provider.activateWebEmbedMount({
+        mountId: 'singleton',
+        mountSequence: 1,
+      });
+      await provider.webEmbedApiReady(request, { mountId: 'singleton' });
+      expect(provider.isWebEmbedApiReady).toBe(true);
+      await provider.webEmbedApiNotReady(request, { mountId: 'singleton' });
+      expect(provider.isWebEmbedApiReady).toBe(false);
+    },
+  );
 
   it('lets the host reset readiness without a page request', async () => {
     const provider = setup();

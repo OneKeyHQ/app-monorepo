@@ -3,18 +3,37 @@
 import { act, render } from '@testing-library/react';
 
 import { WebViewWebEmbed } from '@onekeyhq/kit/src/components/WebViewWebEmbed';
+import {
+  ANDROID_WEB_EMBED_DOCUMENT_URL,
+  EWebEmbedRoutePath,
+  IOS_WEB_EMBED_DOCUMENT_URL,
+  WEB_EMBED_ANDROID_LOCAL_ORIGIN,
+} from '@onekeyhq/shared/src/consts/webEmbedConsts';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import type { IJsBridgeReceiveHandler } from '@onekeyfe/cross-inpage-provider-types';
 
 const mockConnectWebEmbedBridge = jest.fn((_bridge: unknown) => undefined);
 const mockMarkWebEmbedApiNotReady = jest.fn(async () => undefined);
 const mockJsBridge = { globalOnMessageEnabled: false };
+let mockBundlePath = '';
+let mockScriptURL: string | undefined;
 let mockWebViewProps: Record<string, unknown> | undefined;
 
-jest.mock('react-native', () => ({ NativeModules: {} }));
+jest.mock('react-native', () => ({
+  NativeModules: {
+    SourceCode: { getConstants: () => ({ scriptURL: mockScriptURL }) },
+  },
+}));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isNative: true, isNativeIOS: true, isDev: false },
+  default: {
+    isNative: true,
+    isNativeIOS: true,
+    isNativeAndroid: false,
+    isDev: false,
+    isProduction: false,
+  },
 }));
 jest.mock('@onekeyhq/kit/src//background/instance/backgroundApiProxy', () => ({
   __esModule: true,
@@ -44,7 +63,7 @@ jest.mock('@onekeyhq/shared/src/storage/webEmbedConfig', () => ({
   default: { getWebEmbedConfig: () => undefined },
 }));
 jest.mock('@onekeyhq/shared/src/modules3rdParty/auto-update', () => ({
-  BundleUpdate: { getWebEmbedPath: () => '' },
+  BundleUpdate: { getWebEmbedPath: () => mockBundlePath },
 }));
 jest.mock('@onekeyhq/shared/src/analytics', () => ({
   analytics: { trackEvent: jest.fn() },
@@ -100,6 +119,11 @@ beforeEach(() => {
   mockMarkWebEmbedApiNotReady.mockClear();
   mockJsBridge.globalOnMessageEnabled = false;
   mockWebViewProps = undefined;
+  mockBundlePath = '';
+  mockScriptURL = undefined;
+  platformEnv.isProduction = false;
+  platformEnv.isNativeIOS = true;
+  platformEnv.isNativeAndroid = false;
 });
 
 describe('WebViewWebEmbed bridge ownership', () => {
@@ -132,5 +156,67 @@ describe('WebViewWebEmbed bridge ownership', () => {
     view.unmount();
     expect(mockMarkWebEmbedApiNotReady).toHaveBeenCalled();
     expect(mockConnectWebEmbedBridge).toHaveBeenLastCalledWith(null);
+  });
+});
+
+describe('packaged WebEmbed activation', () => {
+  it.each([
+    ['iOS', true, true, '', true, IOS_WEB_EMBED_DOCUMENT_URL],
+    ['Android', false, true, '', true, ANDROID_WEB_EMBED_DOCUMENT_URL],
+    ['iOS dev', true, false, '', true, 'web-embed/index.html'],
+    ['Android dev', false, false, '', true, ANDROID_WEB_EMBED_DOCUMENT_URL],
+    [
+      'iOS OTA',
+      true,
+      true,
+      '/update/web-embed',
+      true,
+      'file:///update/web-embed/index.html',
+    ],
+    [
+      'Android OTA',
+      false,
+      true,
+      '/onekey-bundle/update/web-embed',
+      true,
+      `${WEB_EMBED_ANDROID_LOCAL_ORIGIN}/bundle/update/web-embed/index.html`,
+    ],
+    ['Prime checkout', true, true, '', false, 'web-embed/index.html'],
+  ])(
+    '%s selects the expected native loader',
+    async (_name, ios, production, path, isSingleton, uri) => {
+      platformEnv.isNativeIOS = ios;
+      platformEnv.isNativeAndroid = !ios;
+      platformEnv.isProduction = production;
+      mockBundlePath = path;
+      mockScriptURL = ios
+        ? 'file:///Bundle/Application/OneKey.app/common.bundle'
+        : 'assets://index.android.bundle';
+      const view = await mount({
+        isSingleton,
+        hashRoutePath: isSingleton
+          ? EWebEmbedRoutePath.webEmbedApi
+          : EWebEmbedRoutePath.primePurchase,
+      });
+      expect(mockWebViewProps?.nativeWebviewSource).toEqual({ uri });
+      expect(mockWebViewProps?.oneKeyWebEmbedAssets).toBe(
+        production && !path && isSingleton ? true : undefined,
+      );
+      view.unmount();
+    },
+  );
+
+  it('does not enable the native loader from OTA JS without verified OTA web assets', async () => {
+    platformEnv.isProduction = true;
+    mockScriptURL = 'file:///Library/onekey-bundle/update/common.bundle';
+    const view = await mount({
+      isSingleton: true,
+      hashRoutePath: EWebEmbedRoutePath.webEmbedApi,
+    });
+    expect(mockWebViewProps?.nativeWebviewSource).toEqual({
+      uri: 'web-embed/index.html',
+    });
+    expect(mockWebViewProps?.oneKeyWebEmbedAssets).toBeUndefined();
+    view.unmount();
   });
 });
