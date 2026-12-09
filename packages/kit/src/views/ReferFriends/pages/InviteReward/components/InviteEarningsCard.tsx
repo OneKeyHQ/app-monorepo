@@ -17,6 +17,7 @@ import { useNextDistributionLabel } from '@onekeyhq/kit/src/views/ReferFriends/h
 import { useNavigateToEditAddress } from '@onekeyhq/kit/src/views/ReferFriends/pages/EditAddress/hooks/useNavigateToEditAddress';
 import { useNavigateToRewardHistory } from '@onekeyhq/kit/src/views/ReferFriends/pages/RewardDistributionHistory/hooks/useNavigateToRewardHistory';
 import { openInviteWithdrawAddressEditor } from '@onekeyhq/kit/src/views/ReferFriends/pages/RewardDistributionHistory/openInviteWithdrawAddressEditor';
+import { toAmount } from '@onekeyhq/kit/src/views/ReferFriends/utils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IInviteSummary } from '@onekeyhq/shared/src/referralCode/type';
 
@@ -62,21 +63,24 @@ function LeadAmount({ amount }: { amount: string }) {
   );
 }
 
-// Without a payout address nothing can be paid, so the card keeps asking for
-// one in the caution color until it is set. A set address lives on the
-// payout history page the card title opens.
+// The card asks for a missing payout address until one is set; a set address
+// lives on the payout history page the card title opens. It only turns to
+// the caution color while unpaid rewards are waiting on it: most visitors
+// have earned nothing yet, and for them it is a quiet empty field.
 function PayoutAddressNotSet({
   label,
   size,
+  isBlocking,
 }: {
   label: string;
   size: '$bodyLgMedium' | '$bodyMd';
+  isBlocking: boolean;
 }) {
   return (
     <XStack ai="center" gap="$2" flexShrink={1} minWidth={0}>
       <SizableText
         size={size}
-        color="$textCaution"
+        color={isBlocking ? '$textCaution' : '$textSubdued'}
         numberOfLines={1}
         flexShrink={1}
       >
@@ -85,7 +89,7 @@ function PayoutAddressNotSet({
       <Icon
         name="PencilOutline"
         size="$5"
-        color="$iconCaution"
+        color={isBlocking ? '$iconCaution' : '$iconSubdued'}
         flexShrink={0}
       />
     </XStack>
@@ -119,12 +123,14 @@ function DesktopEarnings({
   earnings,
   labels,
   isAddressSet,
+  isPayoutBlocked,
   onOpenHistory,
   onEditAddress,
 }: {
   earnings: IInviteEarnings;
   labels: IEarningsLabels;
   isAddressSet: boolean;
+  isPayoutBlocked: boolean;
   onOpenHistory: () => void;
   onEditAddress: () => void;
 }) {
@@ -158,11 +164,13 @@ function DesktopEarnings({
         </XStack>
       </YStack>
       <Divider mt="auto" borderColor={INVITE_CARD_BORDER_COLOR} />
-      <XStack ai="flex-start" gap="$6">
+      {/* Amounts are never cut: on a narrow card the address prompt wraps
+          to its own line instead. */}
+      <XStack ai="flex-start" flexWrap="wrap" columnGap="$6" rowGap="$3">
         <StatCell
           leading={<PartDot color="$iconSuccess" />}
           label={labels.distributed}
-          minWidth="$16"
+          share="fill"
         >
           <Currency size="$headingMd" numberOfLines={1}>
             {earnings.distributed}
@@ -171,7 +179,7 @@ function DesktopEarnings({
         <StatCell
           leading={<PartDot color="$iconCaution" />}
           label={labels.undistributed}
-          minWidth="$16"
+          share="fill"
         >
           <Currency size="$headingMd" numberOfLines={1}>
             {earnings.undistributed}
@@ -188,6 +196,7 @@ function DesktopEarnings({
             <PayoutAddressNotSet
               label={labels.payoutAddressNotSet}
               size="$bodyLgMedium"
+              isBlocking={isPayoutBlocked}
             />
           </StatCell>
         )}
@@ -200,17 +209,19 @@ function DesktopEarnings({
 // its two parts (paid, and unpaid with its payout date under the amount
 // it applies to). The total and its title open the payout history as one
 // block, a comfortable touch target. A missing payout address follows as a
-// row in the caution color.
+// row.
 function CompactEarnings({
   earnings,
   labels,
   isAddressSet,
+  isPayoutBlocked,
   onEditAddress,
   onOpenHistory,
 }: {
   earnings: IInviteEarnings;
   labels: IEarningsLabels;
   isAddressSet: boolean;
+  isPayoutBlocked: boolean;
   onEditAddress: () => void;
   onOpenHistory: () => void;
 }) {
@@ -275,6 +286,7 @@ function CompactEarnings({
             <PayoutAddressNotSet
               label={labels.payoutAddressNotSet}
               size="$bodyMd"
+              isBlocking={isPayoutBlocked}
             />
           </ListItem>
         </>
@@ -336,6 +348,10 @@ export function InviteEarningsCard({
       : null,
   };
   const isAddressSet = Boolean(summaryInfo.withdrawAddresses[0]?.address);
+  // Unpaid rewards cannot go out until an address is set.
+  const isPayoutBlocked =
+    !isAddressSet &&
+    toAmount(summaryInfo.cumulativeRewards.undistributed).gt(0);
   const cardStyle = useInviteHomeCardStyle();
 
   if (md) {
@@ -351,6 +367,7 @@ export function InviteEarningsCard({
           earnings={earnings}
           labels={labels}
           isAddressSet={isAddressSet}
+          isPayoutBlocked={isPayoutBlocked}
           onEditAddress={editPayoutAddress}
           onOpenHistory={navigateToRewardHistory}
         />
@@ -369,6 +386,7 @@ export function InviteEarningsCard({
         earnings={earnings}
         labels={labels}
         isAddressSet={isAddressSet}
+        isPayoutBlocked={isPayoutBlocked}
         onOpenHistory={navigateToRewardHistory}
         onEditAddress={editPayoutAddress}
       />

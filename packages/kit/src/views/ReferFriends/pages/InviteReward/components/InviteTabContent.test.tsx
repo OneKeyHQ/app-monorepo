@@ -464,7 +464,15 @@ describe('InviteTabContent entry points', () => {
 
       fireEvent.click(screen.getByText(ETranslations.referral_your_code));
       expect(mockNavigateToInviteCodes).toHaveBeenCalledTimes(1);
-      fireEvent.click(screen.getByText(ETranslations.referral_home__title));
+      // Desktop opens the referral list from the invite card title; compact
+      // keeps a row under the code card, easier to spot than the headline.
+      fireEvent.click(
+        screen.getByText(
+          md
+            ? ETranslations.referral_referral_list
+            : ETranslations.referral_home__title,
+        ),
+      );
       expect(mockNavigateToYourReferred).toHaveBeenCalledTimes(1);
       fireEvent.click(
         screen.getByText(ETranslations.referral_cumulative_rewards),
@@ -486,8 +494,8 @@ describe('InviteTabContent entry points', () => {
         screen.queryByText(ETranslations.referral_manage_codes__action),
       ).toBeNull();
       expect(
-        screen.queryByText(ETranslations.referral_referral_list),
-      ).toBeNull();
+        screen.queryAllByText(ETranslations.referral_referral_list),
+      ).toHaveLength(md ? 1 : 0);
       expect(
         screen.queryByText(ETranslations.referral_payout_history__title),
       ).toBeNull();

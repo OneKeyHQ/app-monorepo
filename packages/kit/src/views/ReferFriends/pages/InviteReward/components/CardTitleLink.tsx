@@ -8,21 +8,19 @@ import {
   PRESSABLE_SURFACE_PROPS,
 } from './useInviteCardStyle';
 
-type ITitleSize = '$bodyMd' | '$bodyLgMedium' | '$headingLg' | '$heading2xl';
+type ITitleSize = '$bodyMd' | '$bodyLgMedium' | '$headingLg';
 
 // Line heights of the sizes above, to grow a single line to a 44pt target.
 const LINE_HEIGHT: Record<ITitleSize, number> = {
   '$bodyMd': 20,
   '$bodyLgMedium': 24,
   '$headingLg': 24,
-  '$heading2xl': 32,
 };
 
-const CHEVRON_SIZE: Record<ITitleSize, '$4' | '$5' | '$6'> = {
+const CHEVRON_SIZE: Record<ITitleSize, '$4' | '$5'> = {
   '$bodyMd': '$4',
   '$bodyLgMedium': '$5',
   '$headingLg': '$5',
-  '$heading2xl': '$6',
 };
 
 const TOUCH_TARGET = 44;
@@ -68,45 +66,22 @@ export function TitleWithChevron({
   label,
   size,
   color,
-  textAlign,
 }: {
   label: string;
   size: ITitleSize;
   color?: '$text' | '$textSubdued';
-  textAlign?: 'center';
 }) {
-  const chevron = (
-    <Icon
-      name="ChevronRightSmallOutline"
-      size={CHEVRON_SIZE[size]}
-      color="$iconSubdued"
-      flexShrink={0}
-    />
-  );
-  if (textAlign === 'center') {
-    // A centered headline may wrap; the chevron sits inside the text so it
-    // follows the last word instead of hanging beside the block.
-    return (
-      <SizableText size={size} color={color} textAlign="center">
-        {label}
-        <Icon
-          name="ChevronRightSmallOutline"
-          size={CHEVRON_SIZE[size]}
-          color="$iconSubdued"
-          // The web Icon is a flex container; keep it inline with the text.
-          display={platformEnv.isNative ? undefined : 'inline-flex'}
-          // Native lays inline views on the line box; web on the baseline.
-          transform={[{ translateY: platformEnv.isNative ? 0 : 4 }]}
-        />
-      </SizableText>
-    );
-  }
   return (
     <XStack ai="center" gap="$0.5" minWidth={0} flexShrink={1}>
       <SizableText size={size} color={color} numberOfLines={1} flexShrink={1}>
         {label}
       </SizableText>
-      {chevron}
+      <Icon
+        name="ChevronRightSmallOutline"
+        size={CHEVRON_SIZE[size]}
+        color="$iconSubdued"
+        flexShrink={0}
+      />
     </XStack>
   );
 }
@@ -122,7 +97,6 @@ export function CardTitleLink({
   hint,
   size,
   color,
-  textAlign,
   touch = 'both',
   onPress,
   testID,
@@ -133,7 +107,6 @@ export function CardTitleLink({
   hint: string;
   size: ITitleSize;
   color?: '$text' | '$textSubdued';
-  textAlign?: 'center';
   touch?: 'both' | 'top' | number;
   onPress: () => void;
   testID: string;
@@ -149,7 +122,7 @@ export function CardTitleLink({
   return (
     <XStack
       testID={testID}
-      alignSelf={textAlign === 'center' ? 'center' : 'flex-start'}
+      alignSelf="flex-start"
       maxWidth="100%"
       ai="center"
       borderRadius="$2"
@@ -163,12 +136,7 @@ export function CardTitleLink({
       onPress={onPress}
       {...stackProps}
     >
-      <TitleWithChevron
-        label={label}
-        size={size}
-        color={color}
-        textAlign={textAlign}
-      />
+      <TitleWithChevron label={label} size={size} color={color} />
     </XStack>
   );
 }

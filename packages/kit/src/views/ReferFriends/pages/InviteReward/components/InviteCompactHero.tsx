@@ -1,6 +1,12 @@
 import { useIntl } from 'react-intl';
 
-import { Image, XStack, YStack, usePageWidth } from '@onekeyhq/components';
+import {
+  Image,
+  SizableText,
+  XStack,
+  YStack,
+  usePageWidth,
+} from '@onekeyhq/components';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 import {
   getInviteCodeStepImageHeight,
@@ -11,7 +17,6 @@ import type { IInviteLevelDetail } from '@onekeyhq/shared/src/referralCode/type'
 
 import { ReferFriendsTestIDs } from '../../../testIDs';
 
-import { CardTitleLink } from './CardTitleLink';
 import { InviteLevelPill } from './InviteLevelPill';
 import { RateLineTrigger } from './InviteValueLine';
 
@@ -19,17 +24,15 @@ import type { ICurrentLevelCardProps } from './CurrentLevelCard/types';
 import type { IInviteValueSummaryResult } from './InviteValueLine';
 
 // Compact layouts open on inviting alone: the intro's illustration, the
-// headline (it opens the referral list), what each side gets, and the level
-// that sets it. The money sits further down the page.
+// headline, what each side gets, and the level that sets it. The
+// money sits further down the page.
 export function InviteCompactHero({
   valueSummary,
   levelDetail,
-  onOpenReferralList,
   ...levelProps
 }: ICurrentLevelCardProps & {
   valueSummary: IInviteValueSummaryResult;
   levelDetail: IInviteLevelDetail | undefined;
-  onOpenReferralList: () => void;
 }) {
   const intl = useIntl();
   const isDark = useThemeVariant() === 'dark';
@@ -56,21 +59,9 @@ export function InviteCompactHero({
         }
       />
       <YStack ai="center" gap="$2">
-        {/* Its press area grows upward into the gap under the image; the
-            4px margin keeps it clear of the rate line's own press area,
-            which reaches 12px above that line. */}
-        <CardTitleLink
-          testID={ReferFriendsTestIDs.inviteYourReferred}
-          label={intl.formatMessage({ id: ETranslations.referral_home__title })}
-          hint={intl.formatMessage({
-            id: ETranslations.referral_referral_list,
-          })}
-          size="$heading2xl"
-          textAlign="center"
-          touch="top"
-          mb="$1"
-          onPress={onOpenReferralList}
-        />
+        <SizableText size="$heading2xl" textAlign="center">
+          {intl.formatMessage({ id: ETranslations.referral_home__title })}
+        </SizableText>
         <RateLineTrigger
           valueSummary={valueSummary}
           testID={ReferFriendsTestIDs.inviteHeroRate}

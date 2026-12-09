@@ -1,13 +1,18 @@
 import { memo, useCallback } from 'react';
 
+import { useIntl } from 'react-intl';
+
 import { XStack, YStack, useMedia } from '@onekeyhq/components';
+import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
 import { useNavigateToInviteCodes } from '@onekeyhq/kit/src/views/ReferFriends/pages/InviteCodes/hooks/useNavigateToInviteCodes';
 import { useNavigateToYourReferred } from '@onekeyhq/kit/src/views/ReferFriends/pages/YourReferred/hooks';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type {
   IInviteLevelDetail,
   IInviteSummary,
 } from '@onekeyhq/shared/src/referralCode/type';
 
+import { ReferFriendsTestIDs } from '../../../testIDs';
 import { useReferralTabCopy } from '../referralTabCopy';
 
 import { InviteCompactHero } from './InviteCompactHero';
@@ -17,7 +22,42 @@ import { InviteRewardRows } from './InviteRewardRows';
 import { useInviteValueSummary } from './InviteValueLine';
 import { ReferralTabCrossLink } from './ReferralTabCrossLink';
 import { SuspensionAlert } from './SuspensionAlert';
-import { useInviteHomeCardStyle } from './useInviteCardStyle';
+import {
+  COMPACT_ENTRY_TITLE_PROPS,
+  COMPACT_ROW_BLEED_PROPS,
+  COMPACT_ROW_ICON_PROPS,
+  useInviteHomeCardStyle,
+} from './useInviteCardStyle';
+
+import type { IInviteCardStyle } from './useInviteCardStyle';
+
+// Compact layouts: the referral list as a row under the code card, easier to
+// spot on a phone than a link on the hero headline. The invite codes open
+// from the code label, the payout history from the earnings total.
+function InviteReferralListRow({
+  cardStyle,
+  onPress,
+}: {
+  cardStyle: IInviteCardStyle;
+  onPress: () => void;
+}) {
+  const intl = useIntl();
+  return (
+    <YStack px="$4" py="$1" {...cardStyle}>
+      <ListItem
+        testID={ReferFriendsTestIDs.inviteYourReferred}
+        {...COMPACT_ROW_BLEED_PROPS}
+        // Icons like the product rows below, so the lists scan alike.
+        icon="PeopleTogetherOutline"
+        iconProps={COMPACT_ROW_ICON_PROPS}
+        titleProps={COMPACT_ENTRY_TITLE_PROPS}
+        title={intl.formatMessage({ id: ETranslations.referral_referral_list })}
+        drillIn
+        onPress={onPress}
+      />
+    </YStack>
+  );
+}
 
 export const InviteTabContent = memo(function InviteTabContent({
   summaryInfo,
@@ -57,12 +97,10 @@ export const InviteTabContent = memo(function InviteTabContent({
 
       {md ? (
         // Compact layouts open on inviting: the hero (illustration, what
-        // each side gets, the level) over the code card. The pages about
-        // your invites open from their titles: the headline opens the
-        // referral list, the code label the invite codes. The money follows
-        // a scroll away. Cards sit 20px apart inside a group, 32px between
-        // groups, roomy enough for touch. Sharing itself sits in the page
-        // footer.
+        // each side gets, the level) over the code card and the referral
+        // list row. The money follows a scroll away. Cards sit 20px apart
+        // inside a group, 32px between groups, roomy enough for touch.
+        // Sharing itself sits in the page footer.
         <YStack px="$pagePadding" gap="$8">
           <YStack gap="$5">
             <InviteCompactHero
@@ -70,14 +108,21 @@ export const InviteTabContent = memo(function InviteTabContent({
               rebateConfig={summaryInfo.rebateConfig}
               rebateLevels={summaryInfo.rebateLevels}
               levelDetail={levelDetail}
-              onOpenReferralList={navigateToYourReferred}
             />
-            <InviteCompactCard
-              inviteUrl={inviteUrl}
-              inviteCode={summaryInfo.inviteCode}
-              cardStyle={cardStyle}
-              onManageCodes={handleManageCodes}
-            />
+            {/* The code card and the referral list read as one group:
+                closer to each other than to the hero. */}
+            <YStack gap="$3">
+              <InviteCompactCard
+                inviteUrl={inviteUrl}
+                inviteCode={summaryInfo.inviteCode}
+                cardStyle={cardStyle}
+                onManageCodes={handleManageCodes}
+              />
+              <InviteReferralListRow
+                cardStyle={cardStyle}
+                onPress={navigateToYourReferred}
+              />
+            </YStack>
           </YStack>
           <YStack gap="$5">
             <InviteEarningsCard

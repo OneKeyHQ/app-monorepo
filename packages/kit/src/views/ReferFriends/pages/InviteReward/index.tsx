@@ -139,8 +139,8 @@ function InviteOverviewSkeleton() {
   const heroHeight = getInviteCodeStepImageHeight(pageWidth);
 
   if (md) {
-    // Compact content, built like the loaded page: the hero, the code card,
-    // then the earnings card and the per-product rows, with the page's 20px
+    // Compact content, built like the loaded page: the hero, the code card
+    // and the referral list row, then the earnings card and the per-product rows, with the page's 20px
     // and 32px spacing. The payout address prompt only shows while no
     // address is set, so it is left out here.
     const listRow = (key: number) => (
@@ -163,26 +163,34 @@ function InviteOverviewSkeleton() {
               radius={16}
             />
             <YStack ai="center" gap="$2">
-              <Skeleton.Heading2Xl w={260} mb="$1" />
+              <Skeleton.Heading2Xl w={260} />
               <Skeleton.BodyMd w={220} />
               <XStack pt="$3">
                 <Skeleton w={96} h={28} radius="round" />
               </XStack>
             </YStack>
           </YStack>
-          <YStack px="$4" py="$1" {...cardStyle}>
-            <YStack pt="$3" pb="$1.5" gap="$2">
-              <Skeleton.BodyMd w={96} />
+          <YStack gap="$3">
+            <YStack px="$4" py="$1" {...cardStyle}>
+              <YStack pt="$3" pb="$1.5" gap="$2">
+                <Skeleton.BodyMd w={96} />
+                <XStack minHeight={44} ai="center" jc="space-between">
+                  <Skeleton.HeadingXl w={140} />
+                  <Skeleton w={72} h={32} radius="round" />
+                </XStack>
+              </YStack>
+              <Divider my="$1" borderColor={INVITE_CARD_BORDER_COLOR} />
               <XStack minHeight={44} ai="center" jc="space-between">
-                <Skeleton.HeadingXl w={140} />
-                <Skeleton w={72} h={32} radius="round" />
+                <Skeleton.BodyMd w={72} />
+                <Skeleton.BodyMd w={180} />
               </XStack>
             </YStack>
-            <Divider my="$1" borderColor={INVITE_CARD_BORDER_COLOR} />
-            <XStack minHeight={44} ai="center" jc="space-between">
-              <Skeleton.BodyMd w={72} />
-              <Skeleton.BodyMd w={180} />
-            </XStack>
+            <YStack px="$4" py="$1" {...cardStyle}>
+              <XStack minHeight={48} ai="center" gap="$3">
+                <Skeleton w={20} h={20} radius="round" />
+                <Skeleton.BodyMd w={120} />
+              </XStack>
+            </YStack>
           </YStack>
         </YStack>
         <YStack gap="$5">
