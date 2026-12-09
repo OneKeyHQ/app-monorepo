@@ -120,6 +120,8 @@ function useStockSelection(
     sessionsSupported,
     stockId,
     quoteRequestedAt = Date.now(),
+    stockEnteredAt,
+    chartSelectionRef,
   ] = args;
   return useStockSimpleChartSelection(
     priceMode,
@@ -127,6 +129,8 @@ function useStockSelection(
     sessionsSupported,
     stockId,
     quoteRequestedAt,
+    stockEnteredAt,
+    chartSelectionRef,
   );
 }
 
@@ -290,21 +294,80 @@ describe('useStockSimpleChartSelection', () => {
     });
   });
 
-  it('restores a manual share selection on remount for the same stock', () => {
+  it('restores a manual selection within the same visit, but resets on re-entry', () => {
+    const firstVisitRef = {};
     const first = renderHook(() =>
-      useStockSelection('share', 'REGULAR', true, 'AAPL'),
+      useStockSelection(
+        'share',
+        'PRE_MARKET',
+        true,
+        'GOOGL',
+        Date.now(),
+        Date.now(),
+        firstVisitRef,
+      ),
     );
-    act(() => first.result.current.selectSession('postMarket'));
+    expect(first.result.current.session).toBe('fullHours');
+    act(() => first.result.current.selectSession('overnight'));
+    expect(first.result.current.session).toBe('overnight');
     first.unmount();
 
-    const reopened = renderHook(() =>
-      useStockSelection('share', 'OVERNIGHT', true, 'AAPL'),
+    // Switching Simple <-> Pro remounts the chart within the same page visit.
+    const sameVisit = renderHook(() =>
+      useStockSelection(
+        'share',
+        'PRE_MARKET',
+        true,
+        'GOOGL',
+        Date.now(),
+        Date.now(),
+        firstVisitRef,
+      ),
     );
-    const another = renderHook(() =>
-      useStockSelection('share', 'OVERNIGHT', true, 'MSFT'),
+    expect(sameVisit.result.current.session).toBe('overnight');
+    sameVisit.unmount();
+
+    // Leaving and re-entering the stock page starts a new visit and uses the
+    // default rule for the current session instead of the previous manual pick.
+    const nextVisitRef = {};
+    const nextVisit = renderHook(() =>
+      useStockSelection(
+        'share',
+        'PRE_MARKET',
+        true,
+        'GOOGL',
+        Date.now(),
+        Date.now(),
+        nextVisitRef,
+      ),
     );
-    expect(reopened.result.current.session).toBe('postMarket');
-    expect(another.result.current.session).toBe('overnight');
+    expect(nextVisit.result.current.session).toBe('fullHours');
+  });
+
+  it('resets a manual selection when switching to a new visit ref during pre-market', () => {
+    const preMarketTime = Date.parse('2026-12-07T09:00:00Z');
+    jest.spyOn(Date, 'now').mockReturnValue(preMarketTime);
+    mockTradingHours = US_MARKET_23X5_CONFIG;
+    const visitOneRef = {};
+    const { result, rerender } = renderHook(
+      ({ selectionRef }: { selectionRef: Record<string, never> }) =>
+        useStockSelection(
+          'share',
+          'PRE_MARKET',
+          true,
+          'GOOGL',
+          preMarketTime,
+          preMarketTime,
+          selectionRef,
+        ),
+      { initialProps: { selectionRef: visitOneRef } },
+    );
+    expect(result.current.session).toBe('fullHours');
+    act(() => result.current.selectSession('overnight'));
+    expect(result.current.session).toBe('overnight');
+
+    rerender({ selectionRef: {} });
+    expect(result.current.session).toBe('fullHours');
   });
 
   it.each(['PRE_MARKET', 'REGULAR', 'POST_MARKET', 'CLOSED', undefined])(

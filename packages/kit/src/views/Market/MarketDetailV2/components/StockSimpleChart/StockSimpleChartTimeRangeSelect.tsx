@@ -55,12 +55,14 @@ const STOCK_SIMPLE_CHART_TRADING_DAY_SELECTION: IStockSimpleChartSelection = {
   lastSession: 'fullHours',
 };
 
-// The mobile chart remounts when switching to Pro or re-entering a stock page.
-const stockChartSelections = new Map<string, IStockSimpleChartSelection>();
+type IStockChartSelectionRef = {
+  current?: IStockSimpleChartSelection;
+};
 
 type IStockChartEntry = {
   stockId?: string;
   enteredAt: number;
+  selectionRef?: IStockChartSelectionRef;
   marketSession?: string;
   selection?: IStockSimpleChartSelection;
 };
@@ -68,11 +70,13 @@ type IStockChartEntry = {
 function createStockChartEntry(
   stockId?: string,
   enteredAt = Date.now(),
+  selectionRef?: IStockChartSelectionRef,
 ): IStockChartEntry {
   return {
     stockId,
     enteredAt,
-    selection: stockId ? stockChartSelections.get(stockId) : undefined,
+    selectionRef,
+    selection: selectionRef?.current,
   };
 }
 
@@ -96,17 +100,21 @@ export function useStockSimpleChartSelection(
   stockId?: string,
   quoteRequestedAt?: number,
   stockEnteredAt?: number,
+  // Scoped to the current stock page visit so switching Simple <-> Pro keeps
+  // a manual pick while leaving and re-entering resets to the entry default.
+  chartSelectionRef?: IStockChartSelectionRef,
 ) {
   const showsSessions = priceMode === 'share' && sessionsSupported;
   const { basicConfig } = useMarketBasicConfig({ enabled: sessionsSupported });
   const tradingHours = basicConfig?.stockTradingHours?.US;
   const [storedEntry, setStockEntry] = useState(() =>
-    createStockChartEntry(stockId, stockEnteredAt),
+    createStockChartEntry(stockId, stockEnteredAt, chartSelectionRef),
   );
   const entry =
-    storedEntry.stockId === stockId
+    storedEntry.stockId === stockId &&
+    storedEntry.selectionRef === chartSelectionRef
       ? storedEntry
-      : createStockChartEntry(stockId, stockEnteredAt);
+      : createStockChartEntry(stockId, stockEnteredAt, chartSelectionRef);
   let entryMarketSession = entry.marketSession;
   if (entryMarketSession === undefined && sessionsSupported) {
     const schedule = getUSMarketTradingHours(
@@ -156,13 +164,16 @@ export function useStockSimpleChartSelection(
   const pickSelection = useCallback(
     (next: IStockSimpleChartSelection) => {
       setStockEntry((current) =>
-        current.stockId === stockId ? { ...current, selection: next } : current,
+        current.stockId === stockId &&
+        current.selectionRef === chartSelectionRef
+          ? { ...current, selection: next }
+          : current,
       );
-      if (showsSessions && stockId) {
-        stockChartSelections.set(stockId, next);
+      if (chartSelectionRef) {
+        chartSelectionRef.current = next;
       }
     },
-    [showsSessions, stockId],
+    [chartSelectionRef, stockId],
   );
   const selectRange = useCallback(
     (next: IStockSimpleChartRange) => {
