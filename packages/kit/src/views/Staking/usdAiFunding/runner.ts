@@ -177,6 +177,11 @@ export async function runUSDaiFundingFlow({
               errorMessage: undefined,
             }),
           );
+          if (!adapter.executeSwap) {
+            throw new OneKeyLocalError(
+              'Missing executeSwap handler for USD.AI swap route',
+            );
+          }
           const sent = await adapter.executeSwap({
             accountId: record.accountId,
             networkId: record.networkId,
@@ -237,6 +242,11 @@ export async function runUSDaiFundingFlow({
             stepKind === 'approve_pyusd'
               ? USD_AI_ARBITRUM_ADDRESSES.usdAi
               : record.vault;
+          if (!adapter.readTokenAllowance || !adapter.executeApprove) {
+            throw new OneKeyLocalError(
+              'Missing approval handlers for USD.AI multi-step route',
+            );
+          }
           const allowance = await adapter.readTokenAllowance({
             accountId: record.accountId,
             networkId: record.networkId,
@@ -320,6 +330,11 @@ export async function runUSDaiFundingFlow({
               errorMessage: undefined,
             }),
           );
+          if (!adapter.executeMintUSDai) {
+            throw new OneKeyLocalError(
+              'Missing executeMintUSDai handler for Route C mint step',
+            );
+          }
           const sent = await adapter.executeMintUSDai({
             accountId: record.accountId,
             networkId: record.networkId,
@@ -379,6 +394,11 @@ export async function runUSDaiFundingFlow({
             errorMessage: undefined,
           }),
         );
+        if (!adapter.executeStakeUSDai) {
+          throw new OneKeyLocalError(
+            'Missing executeStakeUSDai handler for USD.AI stake step',
+          );
+        }
         const sent = await adapter.executeStakeUSDai({
           accountId: record.accountId,
           networkId: record.networkId,

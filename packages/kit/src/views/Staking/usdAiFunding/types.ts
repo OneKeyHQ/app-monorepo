@@ -1,6 +1,7 @@
 import type { ESwapSource } from '@onekeyhq/shared/types/swap/types';
 
 export type TUSDaiFundingRoute =
+  | 'route_a_direct_susdai'
   | 'route_c_pyusd_mint'
   | 'route_b_direct_usdai'
   | 'direct_usdai';
@@ -78,13 +79,13 @@ export type IUSDaiFundingAdapter = {
     networkId: string;
     tokenAddress: string;
   }) => Promise<string>;
-  readTokenAllowance: (params: {
+  readTokenAllowance?: (params: {
     accountId: string;
     networkId: string;
     tokenAddress: string;
     spenderAddress: string;
   }) => Promise<string>;
-  executeSwap: (params: {
+  executeSwap?: (params: {
     accountId: string;
     networkId: string;
     fromTokenAddress: string;
@@ -92,14 +93,14 @@ export type IUSDaiFundingAdapter = {
     amount: string;
     swapSource: ESwapSource;
   }) => Promise<{ txId: string }>;
-  executeApprove: (params: {
+  executeApprove?: (params: {
     accountId: string;
     networkId: string;
     tokenAddress: string;
     spenderAddress: string;
     amount: string;
   }) => Promise<{ txId: string }>;
-  executeMintUSDai: (params: {
+  executeMintUSDai?: (params: {
     accountId: string;
     networkId: string;
     vault: string;
@@ -107,7 +108,7 @@ export type IUSDaiFundingAdapter = {
     inputTokenAddress: string;
     stakeType: 'mint';
   }) => Promise<{ txId: string }>;
-  executeStakeUSDai: (params: {
+  executeStakeUSDai?: (params: {
     accountId: string;
     networkId: string;
     vault: string;

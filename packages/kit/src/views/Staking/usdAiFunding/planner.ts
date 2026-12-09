@@ -21,11 +21,23 @@ import type {
 
 export const USD_AI_FUNDING_SWAP_SOURCE = ESwapSource.EARN;
 
+/**
+ * Primary approved USDC entry route on Arbitrum One: single-step swap to sUSDai
+ * via LI.FI (`integrator="onekey"`), attributed onchain via LiFiGenericSwapCompleted.
+ */
+export const USD_AI_DEFAULT_USDC_FUNDING_ROUTE: TUSDaiFundingRoute =
+  'route_a_direct_susdai';
+
 export const USD_AI_ARBITRUM_ADDRESSES = {
   usdc: ArbitrumUSDC.toLowerCase(),
   pyusd: ArbitrumPYUSD.toLowerCase(),
   usdAi: ArbitrumUSDai.toLowerCase(),
   sUSDai: ArbitrumSUSDai.toLowerCase(),
+} as const;
+
+export const USD_AI_ROUTE_A_LIQUIDITY_THRESHOLDS = {
+  safeSingleUsdc: '250000',
+  highSlippageUsdc: '500000',
 } as const;
 
 export const USD_AI_SWAP_LIQUIDITY_THRESHOLDS = {
@@ -50,6 +62,8 @@ export function getUSDaiFundingStepKinds(
   route: TUSDaiFundingRoute,
 ): TUSDaiFundingStepKind[] {
   switch (route) {
+    case 'route_a_direct_susdai':
+      return ['swap'];
     case 'route_c_pyusd_mint':
       return ['swap', 'approve_pyusd', 'mint_usdai', 'approve_usdai', 'stake'];
     case 'route_b_direct_usdai':
@@ -62,6 +76,9 @@ export function getUSDaiFundingStepKinds(
 export function getUSDaiSwapTargetTokenAddress(
   route: TUSDaiFundingRoute,
 ): string | undefined {
+  if (route === 'route_a_direct_susdai') {
+    return USD_AI_ARBITRUM_ADDRESSES.sUSDai;
+  }
   if (route === 'route_c_pyusd_mint') {
     return USD_AI_ARBITRUM_ADDRESSES.pyusd;
   }
@@ -151,7 +168,9 @@ export function resolveOnchainReceivedDelta({
 }
 
 /**
- * Evaluates live Arbitrum pool depth risk observed on LI.FI for USDC -> PYUSD / USDai.
+ * Evaluates live Arbitrum pool depth risk observed on LI.FI.
+ * Route A (USDC -> sUSDai) remains deep up to $250k (~6 bps), while Route B/C
+ * hit thin PYUSD/USDai liquidity above $25k.
  */
 export function evaluateUSDaiSwapLiquidityRisk({
   route,
@@ -160,11 +179,24 @@ export function evaluateUSDaiSwapLiquidityRisk({
   route: TUSDaiFundingRoute;
   amountUsdc: string;
 }): IUSDaiSwapLiquidityRisk {
+  const amount = new BigNumber(amountUsdc);
+  if (route === 'route_a_direct_susdai') {
+    const safeMax = USD_AI_ROUTE_A_LIQUIDITY_THRESHOLDS.safeSingleUsdc;
+    if (!amount.isFinite() || amount.lte(0)) {
+      return { level: 'ok', recommendedMaxSingleUsdc: safeMax };
+    }
+    if (amount.gte(USD_AI_ROUTE_A_LIQUIDITY_THRESHOLDS.highSlippageUsdc)) {
+      return { level: 'high_slippage', recommendedMaxSingleUsdc: safeMax };
+    }
+    if (amount.gt(safeMax)) {
+      return { level: 'caution', recommendedMaxSingleUsdc: safeMax };
+    }
+    return { level: 'ok', recommendedMaxSingleUsdc: safeMax };
+  }
   const safeMax = USD_AI_SWAP_LIQUIDITY_THRESHOLDS.safeSingleUsdc;
   if (route === 'direct_usdai') {
     return { level: 'ok', recommendedMaxSingleUsdc: safeMax };
   }
-  const amount = new BigNumber(amountUsdc);
   if (!amount.isFinite() || amount.lte(0)) {
     return { level: 'ok', recommendedMaxSingleUsdc: safeMax };
   }
@@ -252,6 +284,13 @@ export function reconcileUSDaiFundingRecovery({
 
   const mintStep = persisted.steps.find((step) => step.kind === 'mint_usdai');
   const swapStep = persisted.steps.find((step) => step.kind === 'swap');
+
+  if (
+    persisted.route === 'route_a_direct_susdai' &&
+    swapStep?.status === 'confirmed'
+  ) {
+    return { kind: 'completed', record: persisted };
+  }
 
   // If mint already landed (Route C) or direct USDai swap landed (Route B),
   // resume from USDai approval/stake using the actual available USDai balance.

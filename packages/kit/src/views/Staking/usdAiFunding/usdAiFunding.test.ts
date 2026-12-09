@@ -1,5 +1,6 @@
 import {
   USD_AI_ARBITRUM_ADDRESSES,
+  USD_AI_DEFAULT_USDC_FUNDING_ROUTE,
   createUSDaiFundingPlan,
   evaluateUSDaiSwapLiquidityRisk,
   reconcileUSDaiFundingRecovery,
@@ -25,6 +26,7 @@ function createMockAdapter(
   const balances: Record<string, string> = {
     [USD_AI_ARBITRUM_ADDRESSES.pyusd]: '0',
     [USD_AI_ARBITRUM_ADDRESSES.usdAi]: '0',
+    [USD_AI_ARBITRUM_ADDRESSES.sUSDai]: '0',
   };
   const allowances: Record<string, string> = {};
   const persisted: IUSDaiFundingRecord[] = [];
@@ -53,6 +55,8 @@ function createMockAdapter(
         balances[USD_AI_ARBITRUM_ADDRESSES.pyusd] = '99.180123';
       } else if (toTokenAddress === USD_AI_ARBITRUM_ADDRESSES.usdAi) {
         balances[USD_AI_ARBITRUM_ADDRESSES.usdAi] = '99.812345000000000001';
+      } else if (toTokenAddress === USD_AI_ARBITRUM_ADDRESSES.sUSDai) {
+        balances[USD_AI_ARBITRUM_ADDRESSES.sUSDai] = '88.503791';
       }
       return { txId: '0xswap1' };
     }),
@@ -410,5 +414,86 @@ describe('USD.AI multi-step funding engine', () => {
         amountUsdc: '250000',
       }).level,
     ).toBe('ok');
+  });
+
+  it('runs Route A (USDC -> sUSDai) as the default single-step swap without mint or stake handlers', async () => {
+    expect(USD_AI_DEFAULT_USDC_FUNDING_ROUTE).toBe('route_a_direct_susdai');
+    const balances: Record<string, string> = {
+      [USD_AI_ARBITRUM_ADDRESSES.sUSDai]: '10',
+    };
+    const executeSwap = jest.fn(async () => {
+      balances[USD_AI_ARBITRUM_ADDRESSES.sUSDai] = '98.503791';
+      return { txId: '0xswap_route_a' };
+    });
+    const persisted: IUSDaiFundingRecord[] = [];
+    const routeAAdapter: IUSDaiFundingAdapter = {
+      isAccountCurrent: () => true,
+      readTokenBalance: jest.fn(
+        async ({ tokenAddress }) => balances[tokenAddress.toLowerCase()] ?? '0',
+      ),
+      executeSwap,
+      waitForTxConfirmed: jest.fn(async () => undefined),
+      onPersist: (rec) => {
+        persisted.push(rec);
+      },
+    };
+
+    const plan = createUSDaiFundingPlan({
+      id: 'task-a-1',
+      route: USD_AI_DEFAULT_USDC_FUNDING_ROUTE,
+      accountId: ACCOUNT_ID,
+      accountAddress: ACCOUNT_ADDRESS,
+      networkId: ARBITRUM_NETWORK_ID,
+      amount: '100',
+    });
+    expect(plan.steps.map((s) => s.kind)).toEqual(['swap']);
+
+    const completed = await runUSDaiFundingFlow({
+      initialRecord: plan,
+      adapter: routeAAdapter,
+    });
+    expect(executeSwap).toHaveBeenCalledWith({
+      accountId: ACCOUNT_ID,
+      networkId: ARBITRUM_NETWORK_ID,
+      fromTokenAddress: USD_AI_ARBITRUM_ADDRESSES.usdc,
+      toTokenAddress: USD_AI_ARBITRUM_ADDRESSES.sUSDai,
+      amount: '100',
+      swapSource: ESwapSource.EARN,
+    });
+    expect(completed.steps[0]).toMatchObject({
+      kind: 'swap',
+      status: 'confirmed',
+      txId: '0xswap_route_a',
+      receivedAmount: '88.503791',
+    });
+    expect(
+      reconcileUSDaiFundingRecovery({
+        persisted: completed,
+        currentAccountId: ACCOUNT_ID,
+        currentAccountAddress: ACCOUNT_ADDRESS,
+        currentNetworkId: ARBITRUM_NETWORK_ID,
+        currentPyusdBalance: '0',
+        currentUSDaiBalance: '0',
+      }),
+    ).toEqual({ kind: 'completed', record: completed });
+
+    expect(
+      evaluateUSDaiSwapLiquidityRisk({
+        route: 'route_a_direct_susdai',
+        amountUsdc: '250000',
+      }),
+    ).toEqual({ level: 'ok', recommendedMaxSingleUsdc: '250000' });
+    expect(
+      evaluateUSDaiSwapLiquidityRisk({
+        route: 'route_a_direct_susdai',
+        amountUsdc: '300000',
+      }),
+    ).toEqual({ level: 'caution', recommendedMaxSingleUsdc: '250000' });
+    expect(
+      evaluateUSDaiSwapLiquidityRisk({
+        route: 'route_a_direct_susdai',
+        amountUsdc: '500000',
+      }),
+    ).toEqual({ level: 'high_slippage', recommendedMaxSingleUsdc: '250000' });
   });
 });
