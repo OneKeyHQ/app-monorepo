@@ -548,6 +548,7 @@ function TokenDetailsHeaderContent({
   );
   const { swapUnavailableReason, pressSwap } = useTokenDetailsSwapEntry({
     candidates: swapCandidates,
+    isActive: focusParam,
   });
   const handleOnSwap = useCallback(
     () =>

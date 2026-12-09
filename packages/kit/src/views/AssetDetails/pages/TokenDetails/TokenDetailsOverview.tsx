@@ -427,7 +427,10 @@ function TokenDetailsOverview(props: IProps) {
     [rows],
   );
   const { swapCandidate, swapUnavailableReason, pressSwap } =
-    useTokenDetailsSwapEntry({ candidates: swapCandidates });
+    useTokenDetailsSwapEntry({
+      candidates: swapCandidates,
+      isActive: pagerPage.isFocused && isRouteFocused,
+    });
 
   const handleSwapPress = useCallback(
     () =>

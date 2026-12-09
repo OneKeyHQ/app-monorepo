@@ -171,6 +171,37 @@ describe('useTokenDetailsSwapEntry', () => {
     expect(openSwap).not.toHaveBeenCalled();
   });
 
+  it('drops a pending press once the page is out of view', async () => {
+    let finishCheck: (networks: ISwapNetwork[]) => void = () => {};
+    mockEntryNetworks = {
+      swapNetworks: undefined,
+      refreshSwapNetworks: jest.fn(
+        () =>
+          new Promise<ISwapNetwork[]>((resolve) => {
+            finishCheck = resolve;
+          }),
+      ),
+    };
+    const candidates = [eth];
+    const openSwap = jest.fn();
+    const { result, rerender } = renderHook(
+      ({ isActive }: { isActive: boolean }) =>
+        useTokenDetailsSwapEntry({ candidates, isActive }),
+      { initialProps: { isActive: true } },
+    );
+
+    const pressed = result.current.pressSwap(openSwap);
+    // Another pager tab takes over while the check is pending.
+    rerender({ isActive: false });
+    await act(async () => {
+      finishCheck([ethereum]);
+      await pressed;
+    });
+    expect(mockEntryNetworks.refreshSwapNetworks).toHaveBeenCalledTimes(1);
+    expect(openSwap).not.toHaveBeenCalled();
+    expect(mockToast).not.toHaveBeenCalled();
+  });
+
   it('leaves the decision to Swap when the press-time check fails', async () => {
     setEntryNetworks(undefined, undefined);
     const candidates = [algo];

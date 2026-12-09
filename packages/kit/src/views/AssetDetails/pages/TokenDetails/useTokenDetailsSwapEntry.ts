@@ -39,11 +39,14 @@ function pickSwapCandidate<T extends ITokenDetailsSwapCandidate>(
 // The token details Swap action: which of the token's networks Swap opens with
 // (`candidates` in order of preference), and why it cannot when none is left.
 // The catalog is read from Swap's cache; when there is none the network is
-// checked on press.
+// checked on press. `isActive` is off while the page is kept mounted out of
+// view (another pager tab, a covered route).
 export function useTokenDetailsSwapEntry<T extends ITokenDetailsSwapCandidate>({
   candidates,
+  isActive = true,
 }: {
   candidates: T[];
+  isActive?: boolean;
 }) {
   const intl = useIntl();
   const { swapNetworks, refreshSwapNetworks } = useSwapEntryNetworks({
@@ -81,6 +84,8 @@ export function useTokenDetailsSwapEntry<T extends ITokenDetailsSwapCandidate>({
   }, [hasCatalogUnsupportedCandidate, refreshSwapNetworks]);
 
   const isMountedRef = useIsMounted();
+  const isActiveRef = useRef(isActive);
+  isActiveRef.current = isActive;
   const isCheckingRef = useRef(false);
   const pressSwap = useCallback(
     async (openSwap: (candidate: T) => void | Promise<void>) => {
@@ -103,7 +108,8 @@ export function useTokenDetailsSwapEntry<T extends ITokenDetailsSwapCandidate>({
       try {
         // A failed refresh leaves the decision to Swap, as before.
         const refreshed = await refreshSwapNetworks();
-        if (!isMountedRef.current) return;
+        // The user has moved on while the check was pending.
+        if (!isMountedRef.current || !isActiveRef.current) return;
         const confirmed = pickSwapCandidate(candidates, refreshed);
         if (!confirmed) {
           Toast.message({ title: unavailableReason });
