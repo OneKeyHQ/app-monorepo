@@ -470,7 +470,7 @@ async function verifyFindings(
     repoRoot,
     headSha,
     cache,
-    apiKey = process.env.OPENAI_API_KEY,
+    apiKey = process.env.OPENAI_API_REVIEW_VERIFY_KEY,
     model = process.env.OPENAI_VERIFY_MODEL || DEFAULT_MODEL,
     maxFindings = process.env.MAX_VERIFY_FINDINGS,
     maxToolTurns = process.env.MAX_TOOL_TURNS,

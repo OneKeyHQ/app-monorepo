@@ -57,7 +57,7 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_BASE: ${{ github.event.pull_request.base.ref }}
           IS_SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
-          OPENAI_API_KEY: ${{ github.event.pull_request.head.repo.full_name == github.repository && secrets.OPENAI_API_KEY || '' }}
+          OPENAI_API_REVIEW_VERIFY_KEY: ${{ github.event.pull_request.head.repo.full_name == github.repository && secrets.OPENAI_API_REVIEW_VERIFY_KEY || '' }}
           OPENAI_VERIFY_MODEL: ${{ vars.OPENAI_VERIFY_MODEL }}
           MAX_VERIFY_FINDINGS: ${{ vars.MAX_VERIFY_FINDINGS }}
           MAX_TOOL_TURNS: ${{ vars.MAX_TOOL_TURNS }}
@@ -65,8 +65,8 @@ jobs:
           VERIFY_TOTAL_TIMEOUT_MS: ${{ vars.VERIFY_TOTAL_TIMEOUT_MS }}
           REPO: ${{ github.repository }}
         run: |
-          VERIFY_KEY="$OPENAI_API_KEY"
-          unset OPENAI_API_KEY
+          VERIFY_KEY="$OPENAI_API_REVIEW_VERIFY_KEY"
+          unset OPENAI_API_REVIEW_VERIFY_KEY
           git fetch origin "$PR_BASE:refs/remotes/origin/$PR_BASE" --depth=1 --no-tags
           SCRIPT_REF=""
           if git cat-file -e "origin/$PR_BASE:development/scripts/review-thread-triage.js" 2>/dev/null; then
@@ -96,7 +96,7 @@ jobs:
           else
             VERIFY_KEY=""
           fi
-          OPENAI_API_KEY="$VERIFY_KEY" node "$GATE_DIR/review-thread-triage.js" \
+          OPENAI_API_REVIEW_VERIFY_KEY="$VERIFY_KEY" node "$GATE_DIR/review-thread-triage.js" \
             --github-repo "$REPO" \
             --pr "$PR_NUMBER" \
             --repo "$GITHUB_WORKSPACE" \

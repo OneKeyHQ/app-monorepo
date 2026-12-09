@@ -809,8 +809,8 @@ function parseCliArgs(argv) {
 
 async function runCli(argv) {
   const args = parseCliArgs(argv);
-  const apiKey = process.env.OPENAI_API_KEY || '';
-  delete process.env.OPENAI_API_KEY;
+  const apiKey = process.env.OPENAI_API_REVIEW_VERIFY_KEY || '';
+  delete process.env.OPENAI_API_REVIEW_VERIFY_KEY;
   let prContext;
   if (typeof args.context === 'string' && args.context) {
     prContext = JSON.parse(fs.readFileSync(args.context, 'utf8'));
