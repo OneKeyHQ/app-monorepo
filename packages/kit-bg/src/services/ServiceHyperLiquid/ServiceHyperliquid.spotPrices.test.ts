@@ -402,9 +402,10 @@ describe('ServiceHyperliquid outcome balance completeness', () => {
     expect(requestSpotPrices).not.toHaveBeenCalled();
     await service.updateSpotAssetCtxsMap([{ ...spotCtx, coin: '#141' }]);
     await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject({
-      accountValue: '100',
+      accountValue: '104',
       accountHealthEquityUsd: '100',
     });
+    expect(writeSpotCache).not.toHaveBeenCalled();
   });
 
   it('keeps a newer WS frame when startup REST completes later', async () => {
@@ -529,6 +530,14 @@ describe('ServiceHyperliquid outcome balance completeness', () => {
       accountValue: '158',
       accountHealthEquityUsd: '156',
       withdrawable: '75',
+    });
+    // A missing outcome mark preserves the last complete total while ordinary equity updates.
+    await service.updateSpotAssetCtxsMap([
+      { ...spotCtx, coin: '@5', markPx: '30' },
+    ]);
+    await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject({
+      accountValue: '158',
+      accountHealthEquityUsd: '160',
     });
     expect(request).not.toHaveBeenCalled();
   });
