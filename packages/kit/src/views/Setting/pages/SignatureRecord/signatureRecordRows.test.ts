@@ -15,9 +15,9 @@ import {
   buildConnectedSiteRows,
   buildSignedMessageRows,
   buildSignedTransactionRows,
-  getSignedMessageDisplayText,
   getSignedMessagePrimaryType,
 } from './signatureRecordRows';
+import { getSignedMessageDisplayText } from './signTextDetailModel';
 
 import type {
   ActionRow,
@@ -346,6 +346,26 @@ describe('buildSignedMessageRows', () => {
     assertValid(rows);
     const body = rows.find((row) => row.type === 'message') as MessageRow;
     expect(body.body).toHaveLength(4096);
+  });
+
+  it('renders exact numeric literals in the list preview', () => {
+    const item = message({
+      contentType: 'json',
+      message:
+        '{"id":9007199254740993,"ratio":0.1234567890123456789,"limit":1e400}',
+    });
+    const { rows } = buildSignedMessageRows(
+      [{ title: 'today', data: [item] }],
+      { colors, translate },
+    );
+    assertValid(rows);
+    const body = byKey<MessageRow>(
+      rows,
+      `${item.createdAt}:${item.address}:body`,
+    );
+    expect(body.body).toBe(
+      '{\n  "id": 9007199254740993,\n  "ratio": 0.1234567890123456789,\n  "limit": 1e400\n}',
+    );
   });
 });
 

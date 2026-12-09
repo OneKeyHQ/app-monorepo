@@ -1,7 +1,7 @@
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import type { ISignedMessage } from '@onekeyhq/shared/types/signatureRecord';
 
-import { buildSignTextDetail, toRawLines } from './signTextDetailModel';
+import { buildSignTextDetail } from './signTextDetailModel';
 
 import type { ISignTextNode } from './signTextDetailModel';
 
@@ -84,16 +84,44 @@ describe('buildSignTextDetail', () => {
     if (detail.kind !== 'json') throw new OneKeyLocalError('expected json');
     expect(detail.overview.map((node) => node.key)).toEqual(['a', 'list']);
   });
-});
+  it('keeps the original JSON and reads exact numbers in nested arrays', () => {
+    const source =
+      '  {\r\n\t"amounts": [9007199254740993,-9007199254740993,0.1234567890123456789,1e400,-0,"1e400"]\r\n}\n';
+    const detail = buildSignTextDetail(
+      message({ contentType: 'json', message: source }),
+    );
+    if (detail.kind !== 'json') throw new OneKeyLocalError('expected json');
+    expect(detail.raw).toBe(source);
+    expect(detail.overview).toEqual([
+      {
+        type: 'group',
+        key: 'amounts',
+        children: [
+          ['9007199254740993', 'number'],
+          ['-9007199254740993', 'number'],
+          ['0.1234567890123456789', 'number'],
+          ['1e400', 'number'],
+          ['-0', 'number'],
+          ['1e400', 'text'],
+        ].map(([value, kind], index) => ({
+          type: 'value',
+          key: String(index),
+          value,
+          kind,
+        })),
+      },
+    ]);
+  });
 
-describe('toRawLines', () => {
-  it('records the indent depth of each pretty-printed line', () => {
-    expect(toRawLines('{\n  "a": {\n    "b": 1\n  }\n}')).toEqual([
-      { indent: 0, text: '{' },
-      { indent: 1, text: '"a": {' },
-      { indent: 2, text: '"b": 1' },
-      { indent: 1, text: '}' },
-      { indent: 0, text: '}' },
+  it('keeps repeated keys in Raw Data and shows the last value in Overview', () => {
+    const source = '{"id":0,"id":9007199254740993}';
+    const detail = buildSignTextDetail(
+      message({ contentType: 'json', message: source }),
+    );
+    if (detail.kind !== 'json') throw new OneKeyLocalError('expected json');
+    expect(detail.raw).toBe(source);
+    expect(detail.overview).toEqual([
+      { type: 'value', key: 'id', kind: 'number', value: '9007199254740993' },
     ]);
   });
 });

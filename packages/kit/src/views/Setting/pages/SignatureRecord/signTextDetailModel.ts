@@ -1,5 +1,9 @@
 import type { ISignedMessage } from '@onekeyhq/shared/types/signatureRecord';
 
+import { applyEdits, format, parseTree } from './signedJsonParser';
+
+import type { Node, ParseError } from 'jsonc-parser';
+
 export type ISignTextValueKind =
   | 'address'
   | 'unlimited'
@@ -11,8 +15,6 @@ export type ISignTextNode =
   | { type: 'value'; key: string; value: string; kind: ISignTextValueKind }
   | { type: 'group'; key: string; children: ISignTextNode[] };
 
-export type ISignTextRawLine = { indent: number; text: string };
-
 export type ISignTextDetail =
   | { kind: 'text'; text: string }
   | {
@@ -20,7 +22,6 @@ export type ISignTextDetail =
       primaryType?: string;
       overview: ISignTextNode[];
       raw: string;
-      rawLines: ISignTextRawLine[];
     };
 
 const ADDRESS_PATTERN = /^0x[0-9a-fA-F]{40}$/;
@@ -33,81 +34,103 @@ const UNLIMITED_VALUES = new Set([
 // EIP-712 type definitions describe the payload; the overview shows the payload.
 const HIDDEN_TYPED_DATA_KEYS = new Set(['types', 'primaryType']);
 
-function valueKind(value: string): ISignTextValueKind {
+function valueKind(value: string, isNumber: boolean): ISignTextValueKind {
   if (!value) return 'empty';
   if (ADDRESS_PATTERN.test(value)) return 'address';
   if (UNLIMITED_VALUES.has(value)) return 'unlimited';
-  if (INTEGER_PATTERN.test(value)) return 'number';
+  if (isNumber || INTEGER_PATTERN.test(value)) return 'number';
   return 'text';
 }
 
-function toNodes(value: unknown): ISignTextNode[] {
-  if (Array.isArray(value)) {
-    return value.map((item, index) => toNode(String(index), item));
+function parseSignedJson(source: string): Node | undefined {
+  const errors: ParseError[] = [];
+  const root = parseTree(source, errors, { disallowComments: true });
+  return errors.length === 0 ? root : undefined;
+}
+
+function isContainer(node: Node): boolean {
+  return node.type === 'object' || node.type === 'array';
+}
+
+function objectProperties(node: Node): Map<string, Node> {
+  // Match JSON.parse's last-value behavior for repeated object keys.
+  const properties = new Map<string, Node>();
+  for (const property of node.children ?? []) {
+    const [key, value] = property.children ?? [];
+    if (key && value) properties.set(String(key.value), value);
   }
-  if (value && typeof value === 'object') {
-    return Object.entries(value as Record<string, unknown>).map(([k, v]) =>
-      toNode(k, v),
+  return properties;
+}
+
+function toNode(key: string, node: Node, source: string): ISignTextNode {
+  if (isContainer(node)) {
+    return { type: 'group', key, children: toNodes(node, source) };
+  }
+  // The parsed numeric value can already be rounded or overflowed.
+  const isNumber = node.type === 'number';
+  let text = '';
+  if (isNumber) text = source.slice(node.offset, node.offset + node.length);
+  else if (node.type !== 'null') text = String(node.value);
+  return { type: 'value', key, value: text, kind: valueKind(text, isNumber) };
+}
+
+function toNodes(node: Node, source: string): ISignTextNode[] {
+  if (node.type === 'array') {
+    return (node.children ?? []).map((item, index) =>
+      toNode(String(index), item, source),
     );
   }
-  return [];
+  return Array.from(objectProperties(node), ([key, value]) =>
+    toNode(key, value, source),
+  );
 }
 
-function toNode(key: string, value: unknown): ISignTextNode {
-  if (value && typeof value === 'object') {
-    return { type: 'group', key, children: toNodes(value) };
+export function getSignedMessageDisplayText(item: ISignedMessage) {
+  const { message } = item;
+  if (item.contentType !== 'json') return message;
+  try {
+    // Only validate here. The formatter edits whitespace in the source.
+    JSON.parse(message);
+    return applyEdits(
+      message,
+      format(message, undefined, { insertSpaces: true, tabSize: 2 }),
+    );
+  } catch {
+    return message;
   }
-  const text = value === null || value === undefined ? '' : String(value);
-  return { type: 'value', key, value: text, kind: valueKind(text) };
-}
-
-/** Splits pretty JSON into lines with their indent depth, for hanging indents. */
-export function toRawLines(raw: string): ISignTextRawLine[] {
-  return raw.split('\n').map((line) => {
-    const text = line.trimStart();
-    return { indent: (line.length - text.length) / 2, text };
-  });
 }
 
 export function buildSignTextDetail(item: ISignedMessage): ISignTextDetail {
-  if (item.contentType !== 'json') return { kind: 'text', text: item.message };
-  let parsed: unknown;
+  const raw = item.message;
+  const fallback = { kind: 'text', text: raw } as const;
+  if (item.contentType !== 'json') return fallback;
   try {
-    parsed = JSON.parse(item.message);
+    const root = parseSignedJson(raw);
+    if (!root || !isContainer(root)) return fallback;
+    const properties = root.type === 'object' ? objectProperties(root) : null;
+    const message = properties?.get('message');
+    const primaryType = properties?.get('primaryType');
+    // Typed data shows the domain first, then the signed message.
+    const overview =
+      properties && message && isContainer(message)
+        ? (['domain', 'message'] as const).flatMap((key) => {
+            const value = properties.get(key);
+            return value && isContainer(value) ? [toNode(key, value, raw)] : [];
+          })
+        : toNodes(root, raw).filter(
+            (node) =>
+              !(node.type === 'value' && HIDDEN_TYPED_DATA_KEYS.has(node.key)),
+          );
+    return {
+      kind: 'json',
+      primaryType:
+        primaryType?.type === 'string'
+          ? String(primaryType.value) || undefined
+          : undefined,
+      overview,
+      raw,
+    };
   } catch {
-    return { kind: 'text', text: item.message };
+    return fallback;
   }
-  if (!parsed || typeof parsed !== 'object')
-    return { kind: 'text', text: item.message };
-  const raw = JSON.stringify(parsed, null, 2);
-  const record = parsed as Record<string, unknown>;
-  const isTypedData =
-    !Array.isArray(parsed) &&
-    record.message !== undefined &&
-    typeof record.message === 'object';
-  // Typed data shows the domain first, then the signed message.
-  const overview = isTypedData
-    ? (['domain', 'message'] as const)
-        .filter((key) => record[key] && typeof record[key] === 'object')
-        .map(
-          (key): ISignTextNode => ({
-            type: 'group',
-            key,
-            children: toNodes(record[key]),
-          }),
-        )
-    : toNodes(parsed).filter(
-        (node) =>
-          !(node.type === 'value' && HIDDEN_TYPED_DATA_KEYS.has(node.key)),
-      );
-  return {
-    kind: 'json',
-    primaryType:
-      typeof record.primaryType === 'string' && record.primaryType
-        ? record.primaryType
-        : undefined,
-    overview,
-    raw,
-    rawLines: toRawLines(raw),
-  };
 }

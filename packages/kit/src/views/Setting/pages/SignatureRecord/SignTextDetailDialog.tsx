@@ -23,11 +23,7 @@ import type { ISignedMessage } from '@onekeyhq/shared/types/signatureRecord';
 
 import { buildSignTextDetail } from './signTextDetailModel';
 
-import type {
-  ISignTextNode,
-  ISignTextRawLine,
-  ISignTextValueKind,
-} from './signTextDetailModel';
+import type { ISignTextNode, ISignTextValueKind } from './signTextDetailModel';
 
 // GeistMono ships with every platform build; Web falls back to system monospace.
 // Passed through `style`: Tamagui's fontFamily prop only resolves font tokens.
@@ -36,7 +32,6 @@ const MONO_FONT = platformEnv.isNative
   : 'GeistMono-Regular, ui-monospace, SFMono-Regular, Menlo, monospace';
 const CONTENT_MAX_HEIGHT = 360;
 const MONO_STYLE = { fontFamily: MONO_FONT } as const;
-const RAW_INDENT = 12;
 const TREE_INDENT = 12;
 
 type IContentView = 'overview' | 'raw';
@@ -260,27 +255,6 @@ function Overview({
   );
 }
 
-function RawLines({ lines }: { lines: ISignTextRawLine[] }) {
-  return (
-    <YStack>
-      {lines.map((line, index) => (
-        <SizableText
-          // Lines have no identity beyond their position in the document.
-          // eslint-disable-next-line react/no-array-index-key
-          key={index}
-          pl={line.indent * RAW_INDENT}
-          style={MONO_STYLE}
-          fontSize={12}
-          lineHeight={18}
-          className="break-all"
-        >
-          {line.text}
-        </SizableText>
-      ))}
-    </YStack>
-  );
-}
-
 function ContentBox({ children }: { children: ReactNode }) {
   return (
     <YStack
@@ -327,7 +301,18 @@ function SignTextDetailContent({ item }: { item: ISignedMessage }) {
       <Overview nodes={detail.overview} primaryType={detail.primaryType} />
     );
   } else {
-    content = <RawLines lines={detail.rawLines} />;
+    content = (
+      <SizableText
+        style={MONO_STYLE}
+        fontSize={12}
+        lineHeight={18}
+        whiteSpace="pre-wrap"
+        className="break-all"
+        selectable
+      >
+        {detail.raw}
+      </SizableText>
+    );
   }
 
   return (

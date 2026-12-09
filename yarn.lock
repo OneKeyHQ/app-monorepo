@@ -11091,6 +11091,7 @@ __metadata:
     "@types/url-parse": "npm:^1.4.8"
     date-fns: "npm:2.30.0"
     fuse.js: "npm:^7.0.0"
+    jsonc-parser: "npm:^3.3.1"
     lightweight-charts: "npm:5.2.0"
     mime: "npm:^3.0.0"
     react-async-hook: "npm:^4.0.0"

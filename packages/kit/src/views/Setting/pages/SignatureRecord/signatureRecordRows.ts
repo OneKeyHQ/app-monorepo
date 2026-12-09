@@ -14,6 +14,8 @@ import type {
 } from '@onekeyhq/shared/types/signatureRecord';
 import type { EEarnLabels } from '@onekeyhq/shared/types/staking';
 
+import { getSignedMessageDisplayText } from './signTextDetailModel';
+
 import type {
   ActionRow,
   ActivityAmount,
@@ -521,15 +523,6 @@ export function buildSignedTransactionRows(
 
 // ---------------------------------------------------------------------------
 // Signed messages
-
-export function getSignedMessageDisplayText(item: ISignedMessage) {
-  if (item.contentType !== 'json') return item.message;
-  try {
-    return JSON.stringify(JSON.parse(item.message), null, 2);
-  } catch {
-    return item.message;
-  }
-}
 
 export function getSignedMessagePrimaryType(item: ISignedMessage) {
   if (item.network?.impl !== IMPL_EVM || item.contentType !== 'json')
