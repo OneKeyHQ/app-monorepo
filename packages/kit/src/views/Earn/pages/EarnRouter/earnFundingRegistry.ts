@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
@@ -19,6 +19,10 @@ import type {
 } from '@onekeyhq/shared/types/earn/funding';
 
 type IEarnFunding = IEarnFundingState | { status: 'preparing' };
+
+// The store turned a claim down: another send of the deposit or of its
+// group is pending, or the receipt it would spend is gone
+export class EarnFundingUnavailableError extends OneKeyLocalError {}
 
 const active = new Map<
   string,
@@ -55,6 +59,28 @@ function publishFunding(scope: string, state: IEarnFundingState | null) {
   if (state) saved.set(scope, state);
   else saved.delete(scope);
   notifyFundingChange();
+}
+
+// Tracks an active confirmation so the same runtime can hide its unknown-send notice.
+const liveSends = new Map<string, number>();
+
+export function holdEarnFundingSend(scope: string): Promise<() => void> {
+  liveSends.set(scope, (liveSends.get(scope) ?? 0) + 1);
+  notifyFundingChange();
+  let isHeld = true;
+  return Promise.resolve(() => {
+    if (!isHeld) return;
+    isHeld = false;
+    const count = (liveSends.get(scope) ?? 1) - 1;
+    if (count > 0) liveSends.set(scope, count);
+    else liveSends.delete(scope);
+    notifyFundingChange();
+  });
+}
+
+// This runtime only, for rendering: subscribers are told when it changes
+export function isEarnFundingSendHeld(scope: string) {
+  return liveSends.has(scope);
 }
 
 export function refreshEarnFunding(scope: string) {
@@ -150,6 +176,101 @@ export function useEarnFunding(scope?: string) {
     };
   }, [scope]);
   return scope ? getEarnFunding(scope) : undefined;
+}
+
+export type IEarnFundingGroupRecord = {
+  scope: string;
+  funding: IEarnFundingState;
+};
+
+// What holds a group, read before a press (LOANS-33)
+export async function listEarnFundingGroup(
+  group: string,
+): Promise<IEarnFundingGroupRecord[]> {
+  return backgroundApiProxy.serviceStaking.getEarnFundingGroup(group);
+}
+
+/**
+ * The records of a group that turn a claim down, by the store's rule: a
+ * claim that starts the group fails on any of them, another one on any that
+ * is not funded. The scopes a window resumes itself are left to it.
+ */
+export function findEarnFundingGroupConflicts(
+  records: readonly IEarnFundingGroupRecord[],
+  {
+    ownScopes,
+    startsGroup,
+  }: { ownScopes: readonly string[]; startsGroup: boolean },
+) {
+  return records.filter(
+    ({ scope, funding }) =>
+      !ownScopes.includes(scope) &&
+      (startsGroup || funding.status !== 'funded'),
+  );
+}
+
+// A group's records, read again whenever a funding record changes here or in
+// the background; undefined until the first read
+export function useEarnFundingGroup(group?: string) {
+  const [read, setRead] = useState<{
+    group: string;
+    records: IEarnFundingGroupRecord[];
+  }>();
+  useEffect(() => {
+    if (!group) return;
+    let isCurrent = true;
+    let request = 0;
+    const refresh = () => {
+      request += 1;
+      const current = request;
+      void listEarnFundingGroup(group).then(
+        (records) => {
+          if (isCurrent && current === request) setRead({ group, records });
+        },
+        () => {
+          // The claim still checks the store when the press runs
+        },
+      );
+    };
+    // Another web tab's change, as useEarnFunding hears it: its channel, and
+    // the tab coming back into view
+    let channel: BroadcastChannel | undefined;
+    if (
+      platformEnv.isWeb &&
+      typeof globalThis.BroadcastChannel === 'function'
+    ) {
+      try {
+        channel = new BroadcastChannel('onekey-earn-funding-changed');
+      } catch {
+        // The focus and visibility reads below still catch up
+      }
+    }
+    const onVisibility = () => {
+      if (globalThis.document?.visibilityState === 'visible') refresh();
+    };
+    const unsubscribe = subscribeEarnFunding(refresh);
+    appEventBus.on(EAppEventBusNames.EarnFundingChanged, refresh);
+    channel?.addEventListener('message', refresh);
+    if (platformEnv.isWeb) {
+      globalThis.addEventListener('focus', refresh);
+      globalThis.document?.addEventListener('visibilitychange', onVisibility);
+    }
+    refresh();
+    return () => {
+      isCurrent = false;
+      unsubscribe();
+      appEventBus.off(EAppEventBusNames.EarnFundingChanged, refresh);
+      channel?.close();
+      if (platformEnv.isWeb) {
+        globalThis.removeEventListener('focus', refresh);
+        globalThis.document?.removeEventListener(
+          'visibilitychange',
+          onVisibility,
+        );
+      }
+    };
+  }, [group]);
+  return read && read.group === group ? read.records : undefined;
 }
 
 async function changeFunding(scope: string, change: IEarnFundingChange) {
@@ -265,7 +386,7 @@ export function reserveEarnFunding(
         destinationRecovery,
       });
       if (!applied)
-        throw new OneKeyLocalError(
+        throw new EarnFundingUnavailableError(
           'Earn funding is already pending or unavailable',
         );
       if (active.get(scope) !== attempt) {
@@ -274,12 +395,15 @@ export function reserveEarnFunding(
       }
       attempt.claimed = true;
     },
-    markSubmitted: async (txId: string) => {
+    // nonce: the sender's nonce of the send, so a recheck can tell when it
+    // and History's replacements of it can no longer run (PR-30)
+    markSubmitted: async (txId: string, options?: { nonce?: number }) => {
       if (!attempt.claimed || active.get(scope) !== attempt) return;
       const { funding } = await changeFunding(scope, {
         type: 'submitted',
         attemptId,
         txId,
+        ...(options?.nonce === undefined ? {} : { nonce: options.nonce }),
       });
       const networkId =
         funding?.swapRecovery?.sender.networkId ??
