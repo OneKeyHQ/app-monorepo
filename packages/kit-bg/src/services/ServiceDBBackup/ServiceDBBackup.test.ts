@@ -32,10 +32,35 @@ jest.mock('../ServiceBase', () => ({
 jest.mock('../../states/jotai/atoms', () => ({
   passwordAtom: {
     get: jest.fn(),
+    set: jest.fn(),
   },
   settingsPersistAtom: {
     get: jest.fn(),
   },
+}));
+
+jest.mock('@onekeyhq/shared/src/travelMode', () => ({
+  travelModeManager: {
+    getRuntimeEnvironment: jest.fn(async () => ({
+      profile: { kind: 'standard' },
+    })),
+  },
+}));
+
+jest.mock(
+  '../../migrations/indexedToBucketsMigration/indexedToBucketsMigration',
+  () => ({
+    __esModule: true,
+    default: {
+      checkCurrentDBIsMigrated: jest.fn(),
+      migrateBackupedDataToBucket: jest.fn(),
+    },
+  }),
+);
+
+jest.mock('../appResetState', () => ({
+  clearWalletMigrationBlock: jest.fn(async () => undefined),
+  runWithAppResetLock: jest.fn(async <T>(task: () => Promise<T>) => task()),
 }));
 
 jest.mock('../../migrations/indexedToBucketsMigration/legacyIndexedDb', () => ({
@@ -60,6 +85,8 @@ jest.mock('./dbBackupTools', () => ({
   },
 }));
 
+import { DEFAULT_VERIFY_STRING } from '@onekeyhq/shared/src/consts/dbConsts';
+import { EAppRestartMode } from '@onekeyhq/shared/src/modules3rdParty/appRestart/types';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { ELocalDBStoreNames } from '../../dbs/local/localDBStoreNames';
@@ -85,6 +112,11 @@ const mockedLoggerAppErrorLog = (
 const mockedAtoms = jest.requireMock('../../states/jotai/atoms') as {
   passwordAtom: {
     get: jest.MockedFunction<() => Promise<{ unLock: boolean }>>;
+    set: jest.MockedFunction<
+      (
+        updater: (prev: { unLock: boolean }) => { unLock: boolean },
+      ) => Promise<void>
+    >;
   };
   settingsPersistAtom: {
     get: jest.MockedFunction<
@@ -95,6 +127,42 @@ const mockedAtoms = jest.requireMock('../../states/jotai/atoms') as {
       }>
     >;
   };
+};
+
+const mockedTravelModeManager = (
+  jest.requireMock('@onekeyhq/shared/src/travelMode') as {
+    travelModeManager: {
+      getRuntimeEnvironment: jest.MockedFunction<
+        () => Promise<{ profile: { kind: string } }>
+      >;
+    };
+  }
+).travelModeManager;
+
+const mockedIndexedToBucketsMigration = (
+  jest.requireMock(
+    '../../migrations/indexedToBucketsMigration/indexedToBucketsMigration',
+  ) as {
+    default: {
+      checkCurrentDBIsMigrated: jest.MockedFunction<
+        (params: { buckets: unknown }) => Promise<{
+          isMigrated: boolean;
+          accountBucket: unknown;
+          backupAccountBucket: unknown;
+        }>
+      >;
+      migrateBackupedDataToBucket: jest.MockedFunction<
+        (params: unknown) => Promise<void>
+      >;
+    };
+  }
+).default;
+
+const mockedAppResetState = jest.requireMock('../appResetState') as {
+  clearWalletMigrationBlock: jest.MockedFunction<() => Promise<void>>;
+  runWithAppResetLock: jest.MockedFunction<
+    <T>(task: () => Promise<T>) => Promise<T>
+  >;
 };
 
 const mockedLegacyIndexedDb = (
@@ -136,8 +204,18 @@ const REGULAR_CREDENTIAL_ID = 'hd-1';
 
 function createService({
   backupCredentials = [],
+  primaryCounts = {},
+  backupCounts = {},
+  backupContext,
 }: {
   backupCredentials?: ICredentialRow[];
+  primaryCounts?: Partial<Record<ELocalDBStoreNames, number>>;
+  backupCounts?: Partial<Record<ELocalDBStoreNames, number>>;
+  backupContext?: {
+    verifyString?: string;
+    nextHD?: number;
+    nextWalletNo?: number;
+  };
 } = {}) {
   const bucketCredentialDelete = jest.fn(
     async (_id: string): Promise<void> => undefined,
@@ -150,14 +228,28 @@ function createService({
       async (_name: ELocalDBStoreNames): Promise<ICredentialRow[]> =>
         backupCredentials,
     ),
+    count: jest.fn(
+      async (name: ELocalDBStoreNames): Promise<number> =>
+        backupCounts[name] ?? 0,
+    ),
+    get: jest.fn(async () => backupContext),
     transactionAsync: jest.fn(async () => backupBucketTx),
   };
   const primaryBucketDb = {
     getAll: jest.fn(
       async (_name: ELocalDBStoreNames): Promise<ICredentialRow[]> => [],
     ),
+    count: jest.fn(
+      async (name: ELocalDBStoreNames): Promise<number> =>
+        primaryCounts[name] ?? 0,
+    ),
+  };
+  const buckets = {
+    [EIndexedDBBucketNames.account]: primaryBucketDb,
+    [EIndexedDBBucketNames.backupAccount]: backupBucketDb,
   };
   const nativeDb = {
+    buckets,
     getIndexedByBucketName: jest.fn((bucketName: EIndexedDBBucketNames) =>
       bucketName === EIndexedDBBucketNames.backupAccount
         ? backupBucketDb
@@ -176,22 +268,35 @@ function createService({
   };
   const servicePassword = {
     hasCachedPassword: jest.fn(async (): Promise<boolean> => true),
+    checkPasswordSet: jest.fn(async (): Promise<boolean> => true),
+  };
+  const serviceOnboarding = {
+    isOnboardingDone: jest.fn(async () => ({ isOnboardingDone: true })),
+  };
+  const serviceApp = {
+    restartApp: jest.fn(async () => undefined),
   };
   const service = new ServiceDBBackup({
     backgroundApi: {
       localDb: { readyDb: nativeDb },
       simpleDb: { appStatus },
       servicePassword,
+      serviceOnboarding,
+      serviceApp,
     },
   });
   return {
     service,
     nativeDb,
+    buckets,
+    primaryBucketDb,
     backupBucketDb,
     backupBucketTx,
     bucketCredentialDelete,
     appStatus,
     servicePassword,
+    serviceOnboarding,
+    serviceApp,
   };
 }
 
@@ -200,6 +305,7 @@ describe('ServiceDBBackup', () => {
     isExtension: platformEnv.isExtension,
     isDesktop: platformEnv.isDesktop,
     isWeb: platformEnv.isWeb,
+    isWebDappMode: platformEnv.isWebDappMode,
   };
 
   beforeEach(() => {
@@ -207,6 +313,15 @@ describe('ServiceDBBackup', () => {
     platformEnv.isExtension = false;
     platformEnv.isDesktop = true;
     platformEnv.isWeb = false;
+    platformEnv.isWebDappMode = false;
+    mockedTravelModeManager.getRuntimeEnvironment.mockResolvedValue({
+      profile: { kind: 'standard' },
+    });
+    mockedAppResetState.clearWalletMigrationBlock.mockResolvedValue(undefined);
+    mockedAppResetState.runWithAppResetLock.mockImplementation(async (task) =>
+      task(),
+    );
+    mockedAtoms.passwordAtom.set.mockResolvedValue(undefined);
     mockedLegacyIndexedDb.getAll.mockResolvedValue([]);
     mockedLegacyIndexedDb.delete.mockResolvedValue(undefined);
     mockedAtoms.passwordAtom.get.mockResolvedValue({ unLock: true });
@@ -223,6 +338,7 @@ describe('ServiceDBBackup', () => {
     platformEnv.isExtension = originalPlatformFlags.isExtension;
     platformEnv.isDesktop = originalPlatformFlags.isDesktop;
     platformEnv.isWeb = originalPlatformFlags.isWeb;
+    platformEnv.isWebDappMode = originalPlatformFlags.isWebDappMode;
     jest.restoreAllMocks();
   });
 
@@ -399,6 +515,199 @@ describe('ServiceDBBackup', () => {
       expect(updater(undefined)).toEqual(
         expect.objectContaining({ lastDBBackupTime: expect.any(Number) }),
       );
+    });
+  });
+
+  describe('canRestoreFromLocalBackup', () => {
+    it('returns true when primary account bucket is empty and backupAccount has wallet data', async () => {
+      const { service, primaryBucketDb, backupBucketDb } = createService({
+        backupCounts: { [ELocalDBStoreNames.Account]: 1 },
+      });
+      mockedIndexedToBucketsMigration.checkCurrentDBIsMigrated.mockResolvedValue(
+        {
+          isMigrated: false,
+          accountBucket: primaryBucketDb,
+          backupAccountBucket: backupBucketDb,
+        },
+      );
+
+      await expect(service.canRestoreFromLocalBackup()).resolves.toBe(true);
+    });
+
+    it('returns false when backupAccount is completely empty (context undefined)', async () => {
+      const { service, primaryBucketDb, backupBucketDb } = createService({
+        backupCounts: { [ELocalDBStoreNames.Wallet]: 3 },
+        backupContext: undefined,
+      });
+      mockedIndexedToBucketsMigration.checkCurrentDBIsMigrated.mockResolvedValue(
+        {
+          isMigrated: false,
+          accountBucket: primaryBucketDb,
+          backupAccountBucket: backupBucketDb,
+        },
+      );
+
+      await expect(service.canRestoreFromLocalBackup()).resolves.toBe(false);
+    });
+
+    it('returns false when backupAccount only has default context', async () => {
+      const { service, primaryBucketDb, backupBucketDb } = createService({
+        backupContext: {
+          verifyString: DEFAULT_VERIFY_STRING,
+          nextHD: 1,
+          nextWalletNo: 1,
+        },
+      });
+      mockedIndexedToBucketsMigration.checkCurrentDBIsMigrated.mockResolvedValue(
+        {
+          isMigrated: false,
+          accountBucket: primaryBucketDb,
+          backupAccountBucket: backupBucketDb,
+        },
+      );
+
+      await expect(service.canRestoreFromLocalBackup()).resolves.toBe(false);
+    });
+
+    it('returns false when primary account bucket is already migrated or has indexed accounts', async () => {
+      const { service, primaryBucketDb, backupBucketDb } = createService({
+        primaryCounts: { [ELocalDBStoreNames.IndexedAccount]: 1 },
+        backupCounts: { [ELocalDBStoreNames.Account]: 2 },
+      });
+      mockedIndexedToBucketsMigration.checkCurrentDBIsMigrated.mockResolvedValue(
+        {
+          isMigrated: false,
+          accountBucket: primaryBucketDb,
+          backupAccountBucket: backupBucketDb,
+        },
+      );
+
+      await expect(service.canRestoreFromLocalBackup()).resolves.toBe(false);
+
+      mockedIndexedToBucketsMigration.checkCurrentDBIsMigrated.mockResolvedValue(
+        {
+          isMigrated: true,
+          accountBucket: primaryBucketDb,
+          backupAccountBucket: backupBucketDb,
+        },
+      );
+      await expect(service.canRestoreFromLocalBackup()).resolves.toBe(false);
+    });
+
+    it('returns false on unsupported platforms, webDappMode, or travel mode', async () => {
+      const { service } = createService({
+        backupCounts: { [ELocalDBStoreNames.Account]: 1 },
+      });
+
+      platformEnv.isDesktop = false;
+      await expect(service.canRestoreFromLocalBackup()).resolves.toBe(false);
+
+      platformEnv.isDesktop = true;
+      platformEnv.isWebDappMode = true;
+      await expect(service.canRestoreFromLocalBackup()).resolves.toBe(false);
+
+      platformEnv.isWebDappMode = false;
+      mockedTravelModeManager.getRuntimeEnvironment.mockResolvedValue({
+        profile: { kind: 'travel-mode' },
+      });
+      await expect(service.canRestoreFromLocalBackup()).resolves.toBe(false);
+    });
+  });
+
+  describe('forceRestoreFromLocalBackup', () => {
+    it('migrates backup data, clears migration block, syncs password/onboarding state, and restarts app', async () => {
+      const {
+        service,
+        primaryBucketDb,
+        backupBucketDb,
+        servicePassword,
+        serviceOnboarding,
+        serviceApp,
+      } = createService({
+        backupContext: { verifyString: 'encrypted-verify-string' },
+      });
+      const checkResult = {
+        isMigrated: false,
+        accountBucket: primaryBucketDb,
+        backupAccountBucket: backupBucketDb,
+      };
+      mockedIndexedToBucketsMigration.checkCurrentDBIsMigrated.mockResolvedValue(
+        checkResult,
+      );
+      mockedIndexedToBucketsMigration.migrateBackupedDataToBucket.mockResolvedValue(
+        undefined,
+      );
+
+      await expect(service.forceRestoreFromLocalBackup()).resolves.toBe(true);
+
+      expect(mockedAppResetState.runWithAppResetLock).toHaveBeenCalledTimes(1);
+      expect(
+        mockedIndexedToBucketsMigration.migrateBackupedDataToBucket,
+      ).toHaveBeenCalledWith(checkResult);
+      expect(
+        mockedAppResetState.clearWalletMigrationBlock,
+      ).toHaveBeenCalledTimes(1);
+      expect(servicePassword.checkPasswordSet).toHaveBeenCalledTimes(1);
+      expect(mockedAtoms.passwordAtom.set).toHaveBeenCalledTimes(1);
+      const passwordUpdater = mockedAtoms.passwordAtom.set.mock.calls[0][0];
+      expect(passwordUpdater({ unLock: true })).toEqual({ unLock: false });
+      expect(serviceOnboarding.isOnboardingDone).toHaveBeenCalledTimes(1);
+      expect(serviceApp.restartApp).toHaveBeenCalledWith({
+        mode: EAppRestartMode.All,
+        reason: 'serviceDBBackup.forceRestoreFromLocalBackup',
+      });
+    });
+
+    it('refuses to overwrite a non-empty primary database', async () => {
+      const { service, primaryBucketDb, backupBucketDb, serviceApp } =
+        createService({
+          backupCounts: { [ELocalDBStoreNames.Account]: 1 },
+        });
+      mockedIndexedToBucketsMigration.checkCurrentDBIsMigrated.mockResolvedValue(
+        {
+          isMigrated: true,
+          accountBucket: primaryBucketDb,
+          backupAccountBucket: backupBucketDb,
+        },
+      );
+
+      await expect(service.forceRestoreFromLocalBackup()).rejects.toThrow(
+        'Primary wallet database is not empty',
+      );
+      expect(
+        mockedIndexedToBucketsMigration.migrateBackupedDataToBucket,
+      ).not.toHaveBeenCalled();
+      expect(
+        mockedAppResetState.clearWalletMigrationBlock,
+      ).not.toHaveBeenCalled();
+      expect(serviceApp.restartApp).not.toHaveBeenCalled();
+    });
+
+    it('deduplicates concurrent restore calls', async () => {
+      const { service, primaryBucketDb, backupBucketDb } = createService({
+        backupCounts: { [ELocalDBStoreNames.Account]: 1 },
+      });
+      mockedIndexedToBucketsMigration.checkCurrentDBIsMigrated.mockResolvedValue(
+        {
+          isMigrated: false,
+          accountBucket: primaryBucketDb,
+          backupAccountBucket: backupBucketDb,
+        },
+      );
+      mockedIndexedToBucketsMigration.migrateBackupedDataToBucket.mockResolvedValue(
+        undefined,
+      );
+
+      const [r1, r2] = await Promise.all([
+        service.forceRestoreFromLocalBackup(),
+        service.forceRestoreFromLocalBackup(),
+      ]);
+
+      expect(r1).toBe(true);
+      expect(r2).toBe(true);
+      expect(
+        mockedIndexedToBucketsMigration.migrateBackupedDataToBucket,
+      ).toHaveBeenCalledTimes(1);
     });
   });
 });

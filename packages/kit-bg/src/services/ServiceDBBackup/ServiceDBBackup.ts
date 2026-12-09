@@ -2,8 +2,16 @@ import {
   backgroundClass,
   backgroundMethod,
 } from '@onekeyhq/shared/src/background/backgroundDecorators';
+import {
+  DB_MAIN_CONTEXT_ID,
+  DEFAULT_VERIFY_STRING,
+} from '@onekeyhq/shared/src/consts/dbConsts';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import type { IndexedDBPromised } from '@onekeyhq/shared/src/IndexedDBPromised';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import { EAppRestartMode } from '@onekeyhq/shared/src/modules3rdParty/appRestart/types';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { type IInstanceMetaBackup } from '@onekeyhq/shared/types/desktop';
@@ -11,9 +19,14 @@ import { type IInstanceMetaBackup } from '@onekeyhq/shared/types/desktop';
 import { INDEXED_DB_BUCKET_PRESET_STORE_NAMES } from '../../dbs/local/consts';
 import { ELocalDBStoreNames } from '../../dbs/local/localDBStoreNames';
 import { EIndexedDBBucketNames } from '../../dbs/local/types';
+import indexedToBucketsMigration from '../../migrations/indexedToBucketsMigration/indexedToBucketsMigration';
 import legacyIndexedDb from '../../migrations/indexedToBucketsMigration/legacyIndexedDb';
 import { migrateAccountBucketRecords } from '../../migrations/indexedToBucketsMigration/migrateRecordsFn';
 import { passwordAtom, settingsPersistAtom } from '../../states/jotai/atoms';
+import {
+  clearWalletMigrationBlock,
+  runWithAppResetLock,
+} from '../appResetState';
 import ServiceBase from '../ServiceBase';
 
 import dbBackupTools from './dbBackupTools';
@@ -27,8 +40,43 @@ import type {
   IDBDevice,
   IDBIndexedAccount,
   IDBWallet,
+  IIndexedBucketsMap,
+  IIndexedDBSchemaMap,
 } from '../../dbs/local/types';
 import type { ISimpleDBAppStatus } from '../../dbs/simple/entity/SimpleDbEntityAppStatus';
+
+async function hasValidBackupAccountData(
+  backupAccountBucket: IndexedDBPromised<IIndexedDBSchemaMap>,
+): Promise<boolean> {
+  const [
+    accountCount,
+    indexedAccountCount,
+    walletCount,
+    deviceCount,
+    credentialCount,
+    context,
+  ] = await Promise.all([
+    backupAccountBucket.count(ELocalDBStoreNames.Account),
+    backupAccountBucket.count(ELocalDBStoreNames.IndexedAccount),
+    backupAccountBucket.count(ELocalDBStoreNames.Wallet),
+    backupAccountBucket.count(ELocalDBStoreNames.Device),
+    backupAccountBucket.count(ELocalDBStoreNames.Credential),
+    backupAccountBucket.get(ELocalDBStoreNames.Context, DB_MAIN_CONTEXT_ID),
+  ]);
+
+  return (
+    deviceCount > 0 ||
+    walletCount > 3 ||
+    credentialCount > 0 ||
+    accountCount > 0 ||
+    indexedAccountCount > 0 ||
+    Boolean(
+      context?.verifyString && context.verifyString !== DEFAULT_VERIFY_STRING,
+    ) ||
+    Boolean(context?.nextHD && context.nextHD > 1) ||
+    Boolean(context?.nextWalletNo && context.nextWalletNo > 1)
+  );
+}
 
 @backgroundClass()
 class ServiceDBBackup extends ServiceBase {
@@ -416,6 +464,118 @@ class ServiceDBBackup extends ServiceBase {
         }),
       );
     }
+  }
+
+  _forceRestoreFromLocalBackupPromise: Promise<boolean> | undefined;
+
+  private async _getIndexedBucketsForLocalRestore(): Promise<
+    IIndexedBucketsMap | undefined
+  > {
+    if (!this.canBackup() || platformEnv.isWebDappMode) {
+      return undefined;
+    }
+    const runtimeEnvironment = await travelModeManager.getRuntimeEnvironment();
+    if (runtimeEnvironment.profile.kind === 'travel-mode') {
+      return undefined;
+    }
+    const nativeDb = (await this.backgroundApi.localDb
+      .readyDb) as Partial<IndexedDBAgent>;
+    return nativeDb?.buckets;
+  }
+
+  @backgroundMethod()
+  async canRestoreFromLocalBackup(): Promise<boolean> {
+    try {
+      const buckets = await this._getIndexedBucketsForLocalRestore();
+      if (!buckets) {
+        return false;
+      }
+      const checkResult =
+        await indexedToBucketsMigration.checkCurrentDBIsMigrated({
+          buckets,
+        });
+      if (checkResult.isMigrated) {
+        return false;
+      }
+      const indexedAccountCount = await checkResult.accountBucket.count(
+        ELocalDBStoreNames.IndexedAccount,
+      );
+      if (indexedAccountCount > 0) {
+        return false;
+      }
+      return await hasValidBackupAccountData(checkResult.backupAccountBucket);
+    } catch (error) {
+      defaultLogger.app.error.log(
+        `ServiceDBBackup canRestoreFromLocalBackup error: ${
+          (error as Error)?.message || 'unknown'
+        }`,
+      );
+      return false;
+    }
+  }
+
+  @backgroundMethod()
+  async forceRestoreFromLocalBackup(): Promise<boolean> {
+    if (this._forceRestoreFromLocalBackupPromise) {
+      return this._forceRestoreFromLocalBackupPromise;
+    }
+    this._forceRestoreFromLocalBackupPromise = (async () => {
+      try {
+        return await this._forceRestoreFromLocalBackup();
+      } finally {
+        this._forceRestoreFromLocalBackupPromise = undefined;
+      }
+    })();
+    return this._forceRestoreFromLocalBackupPromise;
+  }
+
+  private async _forceRestoreFromLocalBackup(): Promise<boolean> {
+    return runWithAppResetLock(async () => {
+      const buckets = await this._getIndexedBucketsForLocalRestore();
+      if (!buckets) {
+        throw new OneKeyLocalError(
+          'Local backup restore is not supported in the current environment.',
+        );
+      }
+
+      const checkResult =
+        await indexedToBucketsMigration.checkCurrentDBIsMigrated({
+          buckets,
+        });
+      const indexedAccountCount = await checkResult.accountBucket.count(
+        ELocalDBStoreNames.IndexedAccount,
+      );
+      if (checkResult.isMigrated || indexedAccountCount > 0) {
+        throw new OneKeyLocalError(
+          'Primary wallet database is not empty; local backup restore aborted.',
+        );
+      }
+
+      const hasBackup = await hasValidBackupAccountData(
+        checkResult.backupAccountBucket,
+      );
+      if (!hasBackup) {
+        throw new OneKeyLocalError('No valid local backup data found.');
+      }
+
+      // Intentionally bypasses wallet-migration-block upon explicit user confirmation.
+      await indexedToBucketsMigration.migrateBackupedDataToBucket(checkResult);
+      await clearWalletMigrationBlock();
+
+      // Sync persisted password flag and ensure the restored wallet stays locked until verified.
+      await this.backgroundApi.servicePassword.checkPasswordSet();
+      await passwordAtom.set((prev) => ({
+        ...prev,
+        unLock: false,
+      }));
+      await this.backgroundApi.serviceOnboarding.isOnboardingDone();
+
+      await this.backgroundApi.serviceApp.restartApp({
+        mode: EAppRestartMode.All,
+        reason: 'serviceDBBackup.forceRestoreFromLocalBackup',
+      });
+      return true;
+    });
   }
 }
 

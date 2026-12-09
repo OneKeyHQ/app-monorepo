@@ -129,6 +129,15 @@ export async function unblockWalletMigrationAfterReset(
   });
 }
 
+export async function clearWalletMigrationBlock(): Promise<void> {
+  if (!globalThis.indexedDB) return;
+  return withResetControl(async (db) => {
+    const tx = db.transaction(STORE, 'readwrite');
+    await tx.store.delete(WALLET_MIGRATION_BLOCK_KEY);
+    await tx.done;
+  });
+}
+
 export function readAppResetPrivacyCleanup() {
   return readResetControlValue<IAppResetPrivacyCleanup>(PRIVACY_CLEANUP_KEY);
 }

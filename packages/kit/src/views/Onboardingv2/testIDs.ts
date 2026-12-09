@@ -4,6 +4,7 @@ export const OnboardingTestIDs = {
   createWalletButton: 'onboarding-create-wallet-button',
   importWalletButton: 'onboarding-import-wallet-button',
   connectHardwareButton: 'onboarding-connect-hardware-button',
+  restoreLocalBackupButton: 'onboarding-restore-local-backup-button',
   googleSignInButton: 'onboarding-google-sign-in-button',
   appleSignInButton: 'onboarding-apple-sign-in-button',
   termsAndPrivacy: 'onboarding-terms-and-privacy',
