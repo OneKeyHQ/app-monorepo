@@ -241,8 +241,14 @@ export function OverlayDialogPresentation({
   const centerContent = platformEnv.isNative ? (
     // Yoga measures the card in AtMost mode, so `flex: 1` children
     // collapse; a ScrollView measures its content unconstrained, as
-    // the Tamagui dialog did.
-    <ScrollView bounces={false} keyboardShouldPersistTaps="handled">
+    // the Tamagui dialog did. It must not grow: React Native keeps Yoga's
+    // legacy stretch, which grows it to the card's max height when the card
+    // has no fixed width (the color picker's `width: 'auto'`).
+    <ScrollView
+      bounces={false}
+      keyboardShouldPersistTaps="handled"
+      flexGrow={0}
+    >
       {children}
     </ScrollView>
   ) : (

@@ -2,9 +2,11 @@ import { useCallback, useMemo, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
 
+import { YStack } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import { EarnFundingUnknownNotice } from '@onekeyhq/kit/src/views/Earn/components/EarnFundingUnknownNotice';
 import { showRiskNoticeDialogBeforeDepositOrWithdraw } from '@onekeyhq/kit/src/views/Earn/components/RiskNoticeDialog';
 import { showConfirmDialogAsync } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/showKYCDialog';
 import { EModalReceiveRoutes, EModalRoutes } from '@onekeyhq/shared/src/routes';
@@ -21,6 +23,7 @@ import {
 } from '@onekeyhq/shared/types/staking';
 import type { IToken } from '@onekeyhq/shared/types/token';
 
+import { useWithdrawSendHold } from '../../../earnWithdrawTask/useWithdrawSendHold';
 import {
   useUniversalStake,
   useUniversalWithdraw,
@@ -178,6 +181,14 @@ export function AdaManageContent({
     accountId: earnAccount?.accountId || '',
     networkId,
   });
+  // A withdrawal of this position whose send may be out holds Undelegate
+  // (WD-FOREIGN-3)
+  const withdrawHold = useWithdrawSendHold(
+    earnAccount
+      ? { accountId: earnAccount.accountId, networkId, provider, vault }
+      : undefined,
+    onIndicatorRefresh,
+  );
 
   const handleDelegate = useCallback(async () => {
     const executeStake = async () => {
@@ -348,7 +359,9 @@ export function AdaManageContent({
             ? {
                 text: undelegateAction.text?.text || 'Undelegate',
                 disabled:
-                  undelegateAction.disabled || !earnAccount?.accountAddress,
+                  undelegateAction.disabled ||
+                  !earnAccount?.accountAddress ||
+                  withdrawHold.isBlocked,
                 loading: undelegateLoading,
                 onPress: handleUndelegate,
               }
@@ -380,7 +393,12 @@ export function AdaManageContent({
     handleDelegate,
     handleUndelegate,
     handleReceive,
+    withdrawHold.isBlocked,
   ]);
+
+  const unknownWithdrawNotice = withdrawHold.notice ? (
+    <EarnFundingUnknownNotice {...withdrawHold.notice} />
+  ) : null;
 
   return (
     <SpecialManageContent
@@ -389,7 +407,16 @@ export function AdaManageContent({
       onHistory={onHistory}
       showApyDetail={showApyDetail}
       isInModalContext={isInModalContext}
-      beforeFooter={beforeFooter}
+      beforeFooter={
+        unknownWithdrawNotice && beforeFooter ? (
+          <YStack gap="$3">
+            {beforeFooter}
+            {unknownWithdrawNotice}
+          </YStack>
+        ) : (
+          (unknownWithdrawNotice ?? beforeFooter)
+        )
+      }
       footerActionOverride={footerActionOverride}
       buttonConfig={buttonConfig}
       transactionConfirmation={transactionConfirmation}

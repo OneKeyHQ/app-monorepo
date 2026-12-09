@@ -54,7 +54,17 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ inputs.pr_number }}
           TRUSTED_PR_AUTHORS: ${{ vars.TRUSTED_PR_AUTHORS }}
+          REF_PROTECTED: ${{ github.ref_protected }}
+          DISPATCH_REF: ${{ github.ref }}
         run: |
+          if [[ "$REF_PROTECTED" != true || "$DISPATCH_REF" != refs/heads/* ]]; then
+            echo "::error::Dispatch PR bundle builds from a protected branch and select the PR by number."
+            exit 1
+          fi
+          if ! [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::Expected a numeric PR number."
+            exit 1
+          fi
           PR_DATA=$(gh api "repos/${{ github.repository }}/pulls/$PR_NUMBER" \
             --jq '{head_repo: .head.repo.full_name, base_repo: .base.repo.full_name, author: .user.login, head_sha: .head.sha, head_ref: .head.ref, base_ref: .base.ref}')
 
