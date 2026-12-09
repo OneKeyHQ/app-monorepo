@@ -129,16 +129,16 @@ type INoticeSecondaryAction = {
 /**
  * On a notice that cannot be closed: a button at the end of the bar while the
  * text beside it takes two lines or fewer, and under the text when it would take
- * more; two always go under it.
+ * more. Two buttons go under the text by default.
  */
 type INoticeButtonAction = INoticeActionBase & {
   isPrimaryLoading?: boolean;
   isPrimaryDisabled?: boolean;
   /**
-   * Keeps a single button under the text however short the text is, where the
-   * text should keep the whole line instead of wrapping to make room for it.
+   * Use `under` to keep the text at full width. With two buttons, `auto`
+   * puts the pair beside the text when the text fits on one line.
    */
-  placement?: 'under';
+  placement?: 'under' | 'auto';
 } & (INoticeSecondaryAction | INone<INoticeSecondaryAction>);
 
 /**
@@ -277,8 +277,7 @@ const CLOSE_OVERHANG = 7;
 // The icon and the gap after it.
 const ICON_COLUMN_WIDTH = s(20) + s(8);
 
-// Two lines of text, and the gap between a heading and the line under it.
-const TWO_LINES_HEIGHT = 2 * 20;
+const TEXT_LINE_HEIGHT = 20;
 const HEADING_GAP = s(4);
 
 type IMeasurable = {
@@ -289,8 +288,8 @@ type IMeasurable = {
 
 type IButtonPlacement = 'measuring' | 'beside' | 'under';
 
-// A button stays beside the text while the text takes two lines or fewer there;
-// with more, the button goes under the text. The text is laid out beside the
+// A single button allows two lines beside it; an adaptive pair allows one.
+// With more, the buttons go under the text. The text is laid out beside the
 // button first and measured before anything is painted, which a layout effect
 // allows on the web and on the new architecture. It is measured again when its
 // words or its width change, but not when the button starts loading, so that a
@@ -298,9 +297,11 @@ type IButtonPlacement = 'measuring' | 'beside' | 'under';
 function useButtonPlacement({
   enabled,
   words,
+  hasTwoButtons,
 }: {
   enabled: boolean;
   words: string;
+  hasTwoButtons: boolean;
 }) {
   const [placement, setPlacement] = useState<IButtonPlacement>('measuring');
   const rowRef = useRef<TamaguiElement>(null);
@@ -317,11 +318,12 @@ function useButtonPlacement({
       rowWidth.current = width;
       measuredWords.current = words;
       const fontScale = platformEnv.isNative ? PixelRatio.getFontScale() : 1;
+      const maxHeight = hasTwoButtons
+        ? TEXT_LINE_HEIGHT * fontScale
+        : 2 * TEXT_LINE_HEIGHT * fontScale + HEADING_GAP;
       setPlacement(
         // 1 for rounding.
-        textHeight > TWO_LINES_HEIGHT * fontScale + HEADING_GAP + 1
-          ? 'under'
-          : 'beside',
+        textHeight > maxHeight + 1 ? 'under' : 'beside',
       );
     };
     if (platformEnv.isNative) {
@@ -337,7 +339,7 @@ function useButtonPlacement({
         (text as HTMLElement).offsetHeight,
       );
     }
-  }, [enabled, placement, words]);
+  }, [enabled, hasTwoButtons, placement, words]);
 
   useLayoutEffect(() => {
     if (
@@ -451,15 +453,15 @@ export const Notice = forwardRef<TamaguiElement, INoticeProps>(
     }, [announcement, isClosed]);
 
     const isButtonKeptUnder = action?.placement === 'under';
+    const hasTwoButtons = Boolean(action?.secondary);
+    const isStacked = hasTwoButtons && action?.placement !== 'auto';
     const buttonPlacement = useButtonPlacement({
-      // A single button on a notice that cannot be closed, unless the caller
-      // has already said where it goes.
       enabled:
-        Boolean(action) &&
-        !onCloseProp &&
-        !action?.secondary &&
-        !isButtonKeptUnder,
-      words: [title, description, action?.primary].join('\n'),
+        Boolean(action) && !onCloseProp && !isStacked && !isButtonKeptUnder,
+      words: [title, description, action?.primary, action?.secondary].join(
+        '\n',
+      ),
+      hasTwoButtons,
     });
 
     if (isClosed) return null;
@@ -476,8 +478,10 @@ export const Notice = forwardRef<TamaguiElement, INoticeProps>(
     // goes with the close button.
     const barAction = isClosable ? action : undefined;
     const buttonAction = isClosable ? undefined : action;
-    const isStacked = Boolean(buttonAction?.secondary);
-    const hitSlop = isStacked ? STACKED_PAIR_HIT_SLOP : INLINE_HIT_SLOP;
+    const hitSlop =
+      hasTwoButtons && (isStacked || buttonPlacement.placement === 'under')
+        ? STACKED_PAIR_HIT_SLOP
+        : INLINE_HIT_SLOP;
 
     const buttons = buttonAction ? (
       <>
@@ -671,6 +675,9 @@ export const Notice = forwardRef<TamaguiElement, INoticeProps>(
             flexShrink={isUnder ? undefined : 0}
             maxWidth="100%"
             ml={isUnder ? iconColumnWidth : 0}
+            gap={hasTwoButtons ? '$4' : undefined}
+            flexWrap={hasTwoButtons && isUnder ? 'wrap' : undefined}
+            alignItems={hasTwoButtons ? 'center' : undefined}
           >
             {inlineButtons}
           </XStack>

@@ -789,6 +789,7 @@ export type ITransferPayload = {
   // The token's price as the send form showed it: the confirmation shows the amount's worth before the request is read.
   tokenPrice?: string;
   isCustomHexData?: boolean;
+  tronResourceLoginTxUuid?: string;
   isTronResourceAutoClaimed?: boolean;
   txOriginalFee?: {
     totalNative: string;

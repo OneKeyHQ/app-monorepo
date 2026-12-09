@@ -73,9 +73,13 @@ function getLoginFailureReason(error: unknown): string | undefined {
   return undefined;
 }
 
-export function showOneKeyIdLoginSuccessToast(intl: IntlShape) {
+export function showOneKeyIdLoginSuccessToast(
+  intl: IntlShape,
+  message?: string,
+) {
   Toast.success({
     title: intl.formatMessage({ id: ETranslations.id_login_success }),
+    message,
   });
 }
 

@@ -480,3 +480,123 @@ describe('VaultTron.preActionsBeforeSending', () => {
     },
   );
 });
+
+describe('TRON energy on the confirmation page', () => {
+  function buildClaimVault() {
+    const sender = 'TSender';
+    const getLocalUserInfo = jest.fn().mockResolvedValue({ isLoggedIn: false });
+    const getTronClaimResourceInfo = jest.fn();
+    const updateTronClaimResourceInfo = jest.fn();
+    const sendProxyRequestWithTrxRes = jest.fn().mockResolvedValue({ code: 0 });
+    const vault = Object.create(VaultTron.prototype) as VaultTron;
+    Object.assign(vault, {
+      accountId,
+      networkId,
+      getAccountAddress: async () => sender,
+      getNetwork: async () => ({ isTestnet: false }),
+      backgroundApi: {
+        servicePrime: { getLocalUserInfo },
+        serviceGas: {
+          estimateFee: async () => ({
+            common: { nativeDecimals: 6, feeDecimals: 6 },
+            feeTron: [{ requiredEnergy: '100', feeLimit: '10' }],
+          }),
+        },
+        simpleDb: {
+          chainResource: {
+            getTronClaimResourceInfo,
+            updateTronClaimResourceInfo,
+          },
+        },
+        serviceAccountProfile: { sendProxyRequestWithTrxRes },
+      },
+    });
+    const request = { unsignedTxs: [unsignedTxOf('aa')] };
+    return {
+      vault,
+      request,
+      getLocalUserInfo,
+      getTronClaimResourceInfo,
+      updateTronClaimResourceInfo,
+      sendProxyRequestWithTrxRes,
+      sender,
+    };
+  }
+
+  it.each([
+    ['empty pool', { remaining: 0 }],
+    ['unavailable inventory', undefined],
+    ['rejected inventory', { remaining: 1, success: false }],
+  ])('skips the login offer for a guest with %s', async (_, inventory) => {
+    const {
+      vault,
+      request,
+      sendProxyRequestWithTrxRes,
+      updateTronClaimResourceInfo,
+    } = buildClaimVault();
+    if (inventory) {
+      sendProxyRequestWithTrxRes.mockResolvedValueOnce(inventory);
+    } else {
+      sendProxyRequestWithTrxRes.mockRejectedValueOnce(new Error('offline'));
+    }
+    await expect(
+      vault.preActionsBeforeConfirm(request),
+    ).resolves.toBeUndefined();
+    expect(sendProxyRequestWithTrxRes).toHaveBeenCalledTimes(1);
+    expect(updateTronClaimResourceInfo).not.toHaveBeenCalled();
+  });
+
+  it('keeps the guest eligible and claims for the same sender after login', async () => {
+    const {
+      vault,
+      request,
+      sender,
+      getLocalUserInfo,
+      getTronClaimResourceInfo,
+      updateTronClaimResourceInfo,
+      sendProxyRequestWithTrxRes,
+    } = buildClaimVault();
+    sendProxyRequestWithTrxRes.mockResolvedValueOnce({ remaining: 1 });
+    await expect(vault.preActionsBeforeConfirm(request)).resolves.toEqual({
+      tronResourceLoginTxUuid: 'u1',
+    });
+    expect(sendProxyRequestWithTrxRes).toHaveBeenCalledWith({
+      networkId,
+      body: {
+        method: 'post',
+        url: '/api/tronRent/isReceived',
+        data: { fromAddress: sender, sourceFlag: '1key' },
+        params: {},
+      },
+    });
+    sendProxyRequestWithTrxRes.mockClear();
+    getLocalUserInfo.mockResolvedValue({
+      isLoggedIn: true,
+      isLoggedInOnServer: true,
+      onekeyUserId: 'member',
+    });
+    expect(updateTronClaimResourceInfo).not.toHaveBeenCalled();
+
+    await expect(vault.preActionsBeforeConfirm(request)).resolves.toMatchObject(
+      {
+        isTronResourceAutoClaimed: true,
+      },
+    );
+    expect(sendProxyRequestWithTrxRes).toHaveBeenCalledTimes(1);
+    expect(sendProxyRequestWithTrxRes).toHaveBeenCalledWith(
+      expect.objectContaining({
+        issuedTo: { onekeyUserId: 'member' },
+        body: expect.objectContaining({
+          data: expect.objectContaining({ fromAddress: sender }),
+        }),
+      }),
+    );
+    expect(updateTronClaimResourceInfo).toHaveBeenCalledWith({
+      accountAddress: sender,
+      lastClaimTime: expect.any(Number),
+    });
+    getTronClaimResourceInfo.mockResolvedValue({ lastClaimTime: Date.now() });
+    await vault.preActionsBeforeConfirm(request);
+    expect(sendProxyRequestWithTrxRes).toHaveBeenCalledTimes(1);
+  });
+});

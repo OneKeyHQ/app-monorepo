@@ -33,6 +33,8 @@ export const SignatureConfirmTestIDs = {
   // -- Fee info --
   TxFeeInfo: 'sig-confirm-fee-info',
   TxFeeSelectorTrigger: 'sig-confirm-fee-selector-trigger',
+  TxFeeSubsidyTopUp: 'sig-confirm-fee-subsidy-top-up',
+  TxFeeSubsidyLogin: 'sig-confirm-fee-subsidy-login',
   TxFeeRowRetry: 'sig-confirm-fee-row-retry',
   TxFeeCustomSave: 'sig-confirm-fee-custom-save',
   TxFeeCustomDefault: 'sig-confirm-fee-custom-default',

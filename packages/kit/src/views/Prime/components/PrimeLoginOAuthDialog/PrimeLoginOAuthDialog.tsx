@@ -89,6 +89,7 @@ const MORE_SIGN_IN_METHODS_VALUE = 'more-sign-in-methods';
 type IUsagePanelState = 'closed' | 'hover' | 'press';
 
 function PrimeLoginOAuthDialog(props: {
+  successToastMessage?: string;
   onComplete: () => Promise<void>;
   onLoginSuccess?: () => void | Promise<void>;
   onCancel?: () => void | Promise<void>;
@@ -105,6 +106,7 @@ function PrimeLoginOAuthDialog(props: {
   onViewPrime?: () => void | Promise<void>;
 }) {
   const {
+    successToastMessage,
     onComplete,
     onLoginSuccess,
     onCancel,
@@ -327,7 +329,7 @@ function PrimeLoginOAuthDialog(props: {
           }
           throw error;
         }
-        showOneKeyIdLoginSuccessToast(intl);
+        showOneKeyIdLoginSuccessToast(intl, successToastMessage);
         if (closeDialogOnSuccess && !didCloseDialogBeforeOAuth) {
           await onComplete();
         }
@@ -371,6 +373,7 @@ function PrimeLoginOAuthDialog(props: {
       onLoginSuccess,
       onReopenAfterOAuthFailure,
       rollbackProvisionalOAuthSession,
+      successToastMessage,
     ],
   );
 
@@ -958,6 +961,7 @@ function PrimeLoginOAuthDialog(props: {
               >
                 <PrimeLoginEmailDialogV2
                   embedded
+                  successToastMessage={successToastMessage}
                   debugPanelOpenCount={debugPanelOpenCount}
                   embeddedVerificationEmail={emailVerificationEmail}
                   onEmbeddedVerificationEmailChange={

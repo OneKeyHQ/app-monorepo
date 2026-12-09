@@ -32,6 +32,7 @@ import { calculateFeeForSend } from '@onekeyhq/shared/src/utils/feeUtils';
 import { toBigIntHex } from '@onekeyhq/shared/src/utils/numberUtils';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
+import { buildTronInventoryRequest } from '@onekeyhq/shared/src/utils/tronResourceUtils';
 import type {
   IAddressValidation,
   IGeneralInputValidation,
@@ -1821,6 +1822,30 @@ export default class Vault extends VaultBase {
       return;
     }
 
+    // A guest can sign in on the confirm page. Only an authenticated claim
+    // should send the request and start the address cooldown.
+    const member = await this.backgroundApi.servicePrime.getLocalUserInfo();
+    if (
+      !member.isLoggedIn ||
+      !member.isLoggedInOnServer ||
+      !member.onekeyUserId
+    ) {
+      const { isTestnet } = await this.getNetwork();
+      const inventory = await this.backgroundApi.serviceAccountProfile
+        .sendProxyRequestWithTrxRes<{ remaining: number; success?: boolean }>({
+          networkId: this.networkId,
+          body: buildTronInventoryRequest(
+            accountAddress,
+            isTestnet ? TRON_SOURCE_FLAG_TESTNET : TRON_SOURCE_FLAG_MAINNET,
+          ),
+        })
+        .catch(() => undefined);
+      if (inventory && inventory.success !== false && inventory.remaining > 0) {
+        return { tronResourceLoginTxUuid: unsignedTx.uuid };
+      }
+      return;
+    }
+
     // 3. If more than 24 hours have passed since the last attempt, try to claim the subsidy again
     const { timestamp, signed, claimSource } =
       chainResourceUtils.buildTronClaimResourceParams({
@@ -1849,6 +1874,7 @@ export default class Vault extends VaultBase {
             params: {},
           },
           returnRawData: true,
+          issuedTo: { onekeyUserId: member.onekeyUserId },
         });
 
       // 4. Update the local tron claim resource state
@@ -1863,7 +1889,7 @@ export default class Vault extends VaultBase {
         networkId: this.networkId,
         address: accountAddress,
         sourceFlag: claimSource ?? '',
-        isSuccess: true,
+        isSuccess: resp.code === 0,
         resourceType: 'energy',
         isAutoClaimed: true,
       });
