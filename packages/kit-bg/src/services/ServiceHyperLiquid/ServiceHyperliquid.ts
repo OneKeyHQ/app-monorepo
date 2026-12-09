@@ -4970,11 +4970,12 @@ export default class ServiceHyperliquid extends ServiceBase {
 
         if (replaceAgent && (approvalSucceeded || approvalResponseLost)) {
           const target = { ...replaceAgent, agentAddress };
-          approvalSucceeded =
+          const replacementPresent =
             (await this.waitForAgentConfirmation(
               target,
               (present) => present,
             )) || (await this.readAgentPresence(target)) === true;
+          if (approvalResponseLost) approvalSucceeded = replacementPresent;
         }
         if (
           replaceAgent

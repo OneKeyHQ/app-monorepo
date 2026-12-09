@@ -939,7 +939,10 @@ function PerpSigningManagementAccountContent({
           testID="perp-signing-mode-segment"
           alignSelf="flex-start"
           value={selected}
-          onChange={(value) => setSelected(value as ISigningMode)}
+          onChange={(value) => {
+            setSelected(value as ISigningMode);
+            if (value === 'agent') setPreviewMode(null);
+          }}
           options={segmentOptions}
           segmentControlItemStyleProps={{
             minWidth: md ? 80 : 88,

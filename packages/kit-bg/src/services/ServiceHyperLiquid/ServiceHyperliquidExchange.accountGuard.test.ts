@@ -934,6 +934,54 @@ describe('ServiceHyperliquidExchange account guard', () => {
     expect(active?.agentAddress).toBe(preview.nextAgentAddress);
   });
 
+  it('saves an accepted replacement credential when confirmation never sees the new address', async () => {
+    selectAccount(ADDRESS_A);
+    let saved = credentialFor(ADDRESS_A);
+    const { agentName, agentAddress, validUntil } = saved;
+    mockExtraAgents.mockResolvedValue([
+      { name: agentName, address: agentAddress, validUntil },
+    ]);
+    const api = {
+      ...backgroundApi,
+      serviceHyperliquidExchange: service,
+      serviceAccount: {
+        getHyperLiquidAgentCredentialInfo: async () => ({ ...saved }),
+        addOrUpdateHyperLiquidAgentCredential: async (
+          credential: typeof saved,
+        ) => {
+          saved = credential;
+          return { credentialId: 'agent' };
+        },
+      },
+      servicePassword: {
+        ensureHyperLiquidAgentPasswordSessionReady: async () => {},
+        encodeSensitiveText: async () => 'encoded-fixture',
+      },
+    };
+    const checker = createAccountChecker(api);
+    jest.spyOn(checker, 'checkPerpsAccountStatus').mockResolvedValue(undefined);
+    const target = {
+      accountId: ADDRESS_A,
+      accountAddress: ADDRESS_A,
+      agentName,
+      agentAddress,
+    };
+    const preview = await checker.prepareAgentRotation(target);
+
+    jest.useFakeTimers();
+    try {
+      await Promise.all([
+        expect(
+          checker.rotateActiveAgent({ ...target, ...preview }),
+        ).rejects.toThrow(ETranslations.perp_agent_replace_unconfirmed__msg),
+        jest.advanceTimersByTimeAsync(10_000),
+      ]);
+    } finally {
+      jest.useRealTimers();
+    }
+    expect(saved.agentAddress).toBe(preview.nextAgentAddress);
+  });
+
   it('rejects a stale replacement token before signing', async () => {
     const { api, request, signMessage } = prepareSignerLookup(ADDRESS_A);
     const credential = credentialFor(ADDRESS_A);
