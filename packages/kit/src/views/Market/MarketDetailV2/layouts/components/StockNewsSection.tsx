@@ -125,6 +125,9 @@ function useShowStockNewsDetail() {
       Dialog.show({
         title: item.title,
         renderContent: <StockNewsDetailDialogContent item={item} />,
+        // Long press-release summaries can outgrow a phone screen; scroll
+        // so the visit-website button stays reachable.
+        boundedSheetLayout: true,
         showCancelButton: false,
         onConfirmText: intl.formatMessage({
           id: ETranslations.global_visit_website,
