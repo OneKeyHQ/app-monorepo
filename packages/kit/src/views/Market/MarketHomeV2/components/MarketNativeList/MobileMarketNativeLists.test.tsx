@@ -307,6 +307,9 @@ jest.mock('../MarketTokenList/hooks/useToMarketDetailPage', () => ({
     return jest.fn();
   },
 }));
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  perpsFavoritesOrderPersistAtom: { set: jest.fn() },
+}));
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   serviceMarketV2: {
     reconcilePerpsFavorites: jest.fn().mockResolvedValue(undefined),

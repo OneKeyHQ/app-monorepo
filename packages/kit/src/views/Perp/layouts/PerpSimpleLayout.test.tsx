@@ -15,6 +15,7 @@ import type { NativePerpsMarketList } from '@onekeyhq/kit/src/components/NativeP
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import type { ITokenSelectorFavoriteOrderEntry } from '@onekeyhq/shared/src/utils/perpsTokenSelectorFavorites';
 
 import type { LayoutChangeEvent } from 'react-native';
 
@@ -33,6 +34,14 @@ const watchlistActions = {
   current: { moveToTopV2: jest.fn(), refreshWatchListV2: jest.fn() },
 };
 let watchlist: { perpsCoin?: string; assetId?: string }[] = [];
+const setFavoritesOrder = jest.fn<
+  void,
+  [
+    (prev: { sequence: ITokenSelectorFavoriteOrderEntry[] }) => {
+      sequence: ITokenSelectorFavoriteOrderEntry[];
+    },
+  ]
+>();
 const refresh = jest.fn();
 const usePromiseResult = jest.fn().mockReturnValue({ run: refresh });
 let online = false;
@@ -207,6 +216,7 @@ const mocks = {
     ],
   },
   '@onekeyhq/kit-bg/src/states/jotai/atoms': {
+    perpsFavoritesOrderPersistAtom: { set: setFavoritesOrder },
     useSettingsValuePersistAtom: () => [{ hideValue }],
     usePerpsActiveAccountAtom: () => [accountA],
     usePerpsAccountLoadingInfoAtom: () => [{ selectAccountLoading: false }],
@@ -339,11 +349,21 @@ it('reads the Market order of perpetuals and moves the exact contract to the top
   try {
     const view = renderHook(useSimpleMarketFavorites);
     expect([...view.result.current.coins]).toEqual(['BTC', 'xyz:BTC']);
+    expect(
+      mocks['@onekeyhq/kit/src/background/instance/backgroundApiProxy'].default
+        .serviceMarketV2.reconcilePerpsFavorites,
+    ).not.toHaveBeenCalled();
     await view.result.current.moveToTop('xyz:BTC');
     expect(watchlistActions.current.moveToTopV2).toHaveBeenCalledWith({
       chainId: '',
       contractAddress: '',
       perpsCoin: 'xyz:BTC',
+    });
+    const reorder = setFavoritesOrder.mock.lastCall?.[0];
+    const other = { mode: 'perp', coinName: 'BTC' } as const;
+    const pinned = { mode: 'perp', coinName: 'xyz:BTC' } as const;
+    expect(reorder?.({ sequence: [other, pinned] })).toEqual({
+      sequence: [pinned, other],
     });
     watchlist = [dexBtc, spot, btc];
     view.rerender();
