@@ -617,7 +617,7 @@ export function useDeletionFlow(
   function submitAttempt(
     attempt: IAttempt,
     proof: IProof,
-    onNetworkFailure?: () => void,
+    onUnconfirmed?: () => void,
   ) {
     if (!channel.current || !hasActiveInvitation()) {
       return;
@@ -741,9 +741,18 @@ export function useDeletionFlow(
             ? 'unconfirmed'
             : attempt.review.uncertainDeletion,
         });
-        if (onNetworkFailure && isNetworkFailure(cause)) {
-          // The global listener silences offline transport errors.
-          onNetworkFailure();
+        const notice =
+          cause instanceof DeletionError ||
+          cause instanceof DeletionBusinessError
+            ? cause.notice
+            : undefined;
+        if (
+          uncertain &&
+          onUnconfirmed &&
+          !notice?.userMessage &&
+          !notice?.disableAutoToast
+        ) {
+          onUnconfirmed();
         } else {
           showError(cause);
         }
@@ -764,7 +773,7 @@ export function useDeletionFlow(
   function submit(
     code: string,
     acknowledgements: IWarningCode[],
-    onNetworkFailure?: () => void,
+    onUnconfirmed?: () => void,
   ) {
     if (
       screen.step !== 'confirm' ||
@@ -790,7 +799,7 @@ export function useDeletionFlow(
         review,
       },
       proof,
-      onNetworkFailure,
+      onUnconfirmed,
     );
   }
 

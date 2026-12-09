@@ -342,7 +342,9 @@ function ConfirmStep({
     onAction('submit');
     flow.submit(enteredCode, acknowledgedCodes, () => {
       Toast.error({
-        title: intl.formatMessage({ id: ETranslations.global_network_error }),
+        title: intl.formatMessage({
+          id: ETranslations.global_an_error_occurred,
+        }),
       });
     });
   }

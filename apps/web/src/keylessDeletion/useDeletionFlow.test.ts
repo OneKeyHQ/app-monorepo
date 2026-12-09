@@ -579,64 +579,71 @@ it('distinguishes a failed result request from a successful unknown result', asy
   expect(client.deleteShare).not.toHaveBeenCalled();
 });
 
-it('reports a missing delete request and preserves the key for an explicit retry', async () => {
-  const client = createClientFixture();
-  const timeout = new DOMException('Request timed out', 'TimeoutError');
-  client.deleteShare
-    .mockRejectedValueOnce(new TypeError('Failed to fetch'))
-    .mockRejectedValueOnce(timeout);
-  const onNotSubmitted = jest.fn();
-  const onNetworkFailure = jest.fn();
-  client.getResult
-    .mockResolvedValueOnce({ status: 'not_submitted' })
-    .mockResolvedValueOnce({
-      ...historicalReceipt,
+it.each([
+  new TypeError('Failed to fetch'),
+  new SyntaxError('Unknown deletion success response.'),
+  new DeletionError({ code: 'SERVICE_UNAVAILABLE' }),
+])(
+  'reports an unconfirmed delete and preserves the key for an explicit retry: %p',
+  async (failure) => {
+    const client = createClientFixture();
+    const timeout = new DOMException('Request timed out', 'TimeoutError');
+    client.deleteShare
+      .mockRejectedValueOnce(failure)
+      .mockRejectedValueOnce(timeout);
+    const onNotSubmitted = jest.fn();
+    const onUnconfirmed = jest.fn();
+    client.getResult
+      .mockResolvedValueOnce({ status: 'not_submitted' })
+      .mockResolvedValueOnce({
+        ...historicalReceipt,
+        currentShareStatus: 'absent',
+      });
+    const { result, history } = renderFlow(client);
+    await waitFor(() => expect(result.current.screen.step).toBe('identity'));
+    await act(async () => result.current.signIn('google'));
+    await act(async () =>
+      result.current.submit('01234567', [...WARNING_CODES], onUnconfirmed),
+    );
+    const key = client.deleteShare.mock.calls[0]?.[1];
+
+    expect(onUnconfirmed).toHaveBeenCalledTimes(1);
+    expect(client.getResult).not.toHaveBeenCalled();
+    expect(history.has(token)).toBe(false);
+    expect(result.current.screen).toMatchObject({
+      step: 'confirm',
+      key,
+      uncertainDeletion: 'unconfirmed',
+    });
+
+    await act(async () => result.current.checkDeleteOutcome(onNotSubmitted));
+    expect(result.current.screen).toMatchObject({
+      step: 'confirm',
+      key,
+      uncertainDeletion: undefined,
+    });
+
+    expect(onNotSubmitted).toHaveBeenCalledTimes(1);
+    expect(client.deleteShare).toHaveBeenCalledTimes(1);
+
+    await act(async () => result.current.checkDeleteOutcome(onNotSubmitted));
+    expect(client.getResult).toHaveBeenCalledTimes(1);
+
+    await act(async () =>
+      result.current.submit('01234567', [...WARNING_CODES], onUnconfirmed),
+    );
+    expect(onUnconfirmed).toHaveBeenCalledTimes(2);
+    expect(client.deleteShare.mock.calls[1]?.[1]).toBe(key);
+    await act(async () => result.current.checkDeleteOutcome(onNotSubmitted));
+    expect(onNotSubmitted).toHaveBeenCalledTimes(1);
+    expect(result.current.screen.step).toBe('result');
+    expect(history.get(token)?.result).toMatchObject({
       currentShareStatus: 'absent',
     });
-  const { result, history } = renderFlow(client);
-  await waitFor(() => expect(result.current.screen.step).toBe('identity'));
-  await act(async () => result.current.signIn('google'));
-  await act(async () =>
-    result.current.submit('01234567', [...WARNING_CODES], onNetworkFailure),
-  );
-  const key = client.deleteShare.mock.calls[0]?.[1];
-
-  expect(onNetworkFailure).toHaveBeenCalledTimes(1);
-  expect(client.getResult).not.toHaveBeenCalled();
-  expect(history.has(token)).toBe(false);
-  expect(result.current.screen).toMatchObject({
-    step: 'confirm',
-    key,
-    uncertainDeletion: 'unconfirmed',
-  });
-
-  await act(async () => result.current.checkDeleteOutcome(onNotSubmitted));
-  expect(result.current.screen).toMatchObject({
-    step: 'confirm',
-    key,
-    uncertainDeletion: undefined,
-  });
-
-  expect(onNotSubmitted).toHaveBeenCalledTimes(1);
-  expect(client.deleteShare).toHaveBeenCalledTimes(1);
-
-  await act(async () => result.current.checkDeleteOutcome(onNotSubmitted));
-  expect(client.getResult).toHaveBeenCalledTimes(1);
-
-  await act(async () =>
-    result.current.submit('01234567', [...WARNING_CODES], onNetworkFailure),
-  );
-  expect(onNetworkFailure).toHaveBeenCalledTimes(2);
-  expect(client.deleteShare.mock.calls[1]?.[1]).toBe(key);
-  await act(async () => result.current.checkDeleteOutcome(onNotSubmitted));
-  expect(onNotSubmitted).toHaveBeenCalledTimes(1);
-  expect(result.current.screen.step).toBe('result');
-  expect(history.get(token)?.result).toMatchObject({
-    currentShareStatus: 'absent',
-  });
-  expect(client.getResult).toHaveBeenCalledTimes(2);
-  expect(client.deleteShare).toHaveBeenCalledTimes(2);
-});
+    expect(client.getResult).toHaveBeenCalledTimes(2);
+    expect(client.deleteShare).toHaveBeenCalledTimes(2);
+  },
+);
 
 it('ends an uncertain deletion when a manual result check rejects the link', async () => {
   const client = createClientFixture();
