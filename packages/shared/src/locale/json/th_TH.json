@@ -6608,6 +6608,7 @@
   "swap_third_party_notice__desc": "ให้บริการโดยบุคคลที่สามภายใต้ข้อกำหนดของตนเอง",
   "swap_token_selector.contract_info": "ดูใน Explorer",
   "swap_token_selector.popular_token": "โทเค็นยอดนิยม",
+  "swap_top_up_token__action": "{token} ไม่พอ เติมเงิน",
   "sweep_add_anyway": "เพิ่มต่อ",
   "sweep_dust_sweep_conversion_progress": "กำลังแปลง {current} จาก {total}...",
   "sweep_dust_sweep_paused": "หยุดชั่วคราว",

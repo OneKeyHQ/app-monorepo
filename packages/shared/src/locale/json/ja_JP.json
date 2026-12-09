@@ -6608,6 +6608,7 @@
   "swap_third_party_notice__desc": "第三者プロバイダーがその規約に基づき提供します",
   "swap_token_selector.contract_info": "エクスプローラーで表示",
   "swap_token_selector.popular_token": "人気のトークン",
+  "swap_top_up_token__action": "{token} 残高不足、トップアップ",
   "sweep_add_anyway": "そのまま追加",
   "sweep_dust_sweep_conversion_progress": "{total}件中{current}件を変換中...",
   "sweep_dust_sweep_paused": "一時停止中",

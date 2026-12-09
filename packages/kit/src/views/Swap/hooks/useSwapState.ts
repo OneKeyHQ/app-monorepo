@@ -993,9 +993,12 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
     // Decided last so it outranks every disabled reason above, including the
     // "Enter amount" prompt, the quote-loading gate and the recipient prompt:
     // with a loaded zero balance nothing else on this button can help, and the
-    // deposit entry needs no quote (OK-63470). Missing tokens or address, a
-    // disconnected wallet, unsupported pairs and current unsupported-account
-    // errors still win. Ordinary quote errors do not block the deposit entry.
+    // deposit entry needs no quote (OK-63470). A balance below the typed
+    // amount gets the same entry instead of the disabled "insufficient
+    // balance" label (OK-65255); selling a stock token keeps that label.
+    // Missing tokens or address, a disconnected wallet, unsupported pairs and
+    // current unsupported-account errors still win. Ordinary quote errors do
+    // not block the deposit entry.
     if (
       !hasCurrentAccountNetworkUnsupportedError &&
       !swapFromAddressInfo.isImportedSourceAccountUnresolved &&
@@ -1008,6 +1011,8 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
           swapTypeSwitchValue === ESwapTabSwitchType.STOCK
             ? selectedFromTokenBalance
             : verifiedBalance,
+        amount: rawFromAmount,
+        isStockSell: Boolean(fromToken?.isStock),
         hasFromToken: !!fromToken,
         hasToToken: !!toToken,
         // A pending cross-network lookup keeps the label steady; the press
@@ -1024,9 +1029,10 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
           !hasValidStockBalanceForTrade(selectedFromTokenBalance),
       })
     ) {
-      infoRes.label = intl.formatMessage({
-        id: ETranslations.perp_trade_deposit_to_trade__action,
-      });
+      infoRes.label = intl.formatMessage(
+        { id: ETranslations.swap_top_up_token__action },
+        { token: fromToken?.symbol ?? '' },
+      );
       infoRes.disable = false;
       infoRes.shouldEnterRecipient = false;
       infoRes.shouldDepositToTrade = true;

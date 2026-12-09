@@ -237,6 +237,11 @@ it.each<{
   disabled: boolean;
 }>([
   {
+    balance: '0.1',
+    label: ETranslations.swap_top_up_token__action,
+    disabled: false,
+  },
+  {
     balance: '0.1618',
     label: ETranslations.swap_page_toast_insufficient_balance_title,
     disabled: true,
@@ -473,8 +478,9 @@ describe('useSwapActionState zero-balance deposit gate', () => {
       setBalance('legacy-btc-address', '0.01');
     });
     expect(result.current).toMatchObject({
-      label: ETranslations.send_toast_btc_fork_insufficient_fund,
-      disabled: true,
+      label: ETranslations.swap_top_up_token__action,
+      disabled: false,
+      shouldDepositToTrade: true,
     });
 
     act(() => setBalance('legacy-btc-address', '0.04'));
@@ -493,6 +499,82 @@ describe('useSwapActionState zero-balance deposit gate', () => {
       });
 
       expect(result.current.shouldDepositToTrade).toBe(false);
+      expect(result.current.disabled).toBe(true);
+    },
+  );
+
+  it('offers the top-up entry when the amount exceeds a partial balance', () => {
+    const { store, Wrapper } = createWrapper();
+    store.set(swapStockSelectedFromTokenBalanceAtom(), '5');
+    const { result } = renderHook(() => useSwapActionState(), {
+      wrapper: Wrapper,
+    });
+    expect(result.current.shouldDepositToTrade).toBe(false);
+
+    act(() => {
+      store.set(swapFromTokenAmountAtom(), { value: '10', isInput: true });
+    });
+
+    expect(result.current.shouldDepositToTrade).toBe(true);
+    expect(result.current.label).toBe(ETranslations.swap_top_up_token__action);
+    expect(result.current.disabled).toBe(false);
+
+    act(() => {
+      store.set(swapFromTokenAmountAtom(), { value: '5', isInput: true });
+    });
+
+    expect(result.current.shouldDepositToTrade).toBe(false);
+  });
+
+  it('offers the top-up entry for a partial BTC balance', () => {
+    const { store, Wrapper } = createWrapper();
+    mockFromAddressInfo = {
+      ...mockFromAddressInfo,
+      networkId: btcToken.networkId,
+    };
+    store.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
+    store.set(swapSelectFromTokenAtom(), btcToken);
+    store.set(swapSelectToTokenAtom(), payToken);
+    store.set(swapFromTokenAmountAtom(), { value: '0.5', isInput: true });
+    store.set(swapSelectedFromTokenBalanceAtom(), '0.1');
+    store.set(swapSelectedTokenBalanceMetaAtom(), (meta) => ({
+      ...meta,
+      from: {
+        ...buildSwapBalanceOwner({
+          token: btcToken,
+          accountAddress: mockFromAddressInfo.address,
+          accountIdentity: buildSwapBalanceAccountIdentity(fromAccountInfo),
+        }),
+        unverified: false,
+      },
+    }));
+
+    const { result } = renderHook(() => useSwapActionState(), {
+      wrapper: Wrapper,
+    });
+
+    expect(result.current.shouldDepositToTrade).toBe(true);
+    expect(result.current.label).toBe(ETranslations.swap_top_up_token__action);
+    expect(result.current.disabled).toBe(false);
+  });
+
+  it.each(['0', '5'])(
+    'keeps the insufficient label when selling a stock token with balance %s',
+    (balance) => {
+      const { store, Wrapper } = createWrapper();
+      store.set(swapSelectFromTokenAtom(), stockToken);
+      store.set(swapSelectToTokenAtom(), payToken);
+      store.set(swapStockSelectedFromTokenBalanceAtom(), balance);
+      store.set(swapFromTokenAmountAtom(), { value: '10', isInput: true });
+
+      const { result } = renderHook(() => useSwapActionState(), {
+        wrapper: Wrapper,
+      });
+
+      expect(result.current.shouldDepositToTrade).toBe(false);
+      expect(result.current.label).toBe(
+        ETranslations.swap_page_toast_insufficient_balance_title,
+      );
       expect(result.current.disabled).toBe(true);
     },
   );

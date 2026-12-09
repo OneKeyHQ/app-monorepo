@@ -6608,6 +6608,7 @@
   "swap_third_party_notice__desc": "제3자 제공업체가 자체 약관에 따라 제공합니다",
   "swap_token_selector.contract_info": "탐색기에서 보기",
   "swap_token_selector.popular_token": "인기 토큰",
+  "swap_top_up_token__action": "{token} 잔액 부족, 충전하기",
   "sweep_add_anyway": "그래도 추가",
   "sweep_dust_sweep_conversion_progress": "{total}개 중 {current}개 전환 중...",
   "sweep_dust_sweep_paused": "일시 중지",
