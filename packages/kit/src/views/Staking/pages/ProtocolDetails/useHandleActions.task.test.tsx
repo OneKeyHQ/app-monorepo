@@ -2,6 +2,8 @@
 
 import { renderHook } from '@testing-library/react';
 
+import { BeforeSendAbortError } from '@onekeyhq/shared/src/errors/BeforeSendAbortError';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import {
   EStakingActionType,
   type IProtocolInfo,
@@ -27,6 +29,14 @@ jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
   __esModule: true,
   default: () => ({ pushModal: mockPushModal, push: mockPush }),
 }));
+const mockToastError = jest.fn<void, [unknown]>();
+jest.mock('@onekeyhq/components', () => ({
+  Toast: { error: (params: unknown) => mockToastError(params) },
+}));
+jest.mock('react-intl', () => {
+  const intl = { formatMessage: ({ id }: { id: string }) => id };
+  return { useIntl: () => intl };
+});
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
@@ -127,6 +137,27 @@ describe('cancel withdrawal confirmation', () => {
     ).rejects.toThrow('Withdrawal account changed');
     params.onSafePreSendFail?.(new Error('Withdrawal account changed'));
     await expect(params.onBeforeSend?.()).resolves.toBeUndefined();
+  });
+
+  // STK-02: the send of a failure whose outcome is unknown may be out
+  it('refuses a Confirm pressed again after an unknown failure and says why', async () => {
+    const { result } = renderHook(() => useHandleWithdraw());
+    await result.current(request);
+    const { params } = mockPushModal.mock.calls[0][1] as {
+      params: IConfirmationParams;
+    };
+    params.onFail?.(new Error('RPC timeout'));
+    const retry = await Promise.resolve()
+      .then(() => params.onBeforeSend?.())
+      .catch((error: unknown) => error);
+    expect(retry).toBeInstanceOf(BeforeSendAbortError);
+    expect(mockToastError).not.toHaveBeenCalled();
+    // The confirmation page runs the abort when it closes
+    expect((retry as BeforeSendAbortError).onAbort()).toBe(true);
+    expect(mockToastError).toHaveBeenCalledWith({
+      title:
+        ETranslations.wallet_transaction_maybe_already_submitted_check_activity__msg,
+    });
   });
 
   it('accepts cancellation after a retryable confirmation precheck failure', async () => {

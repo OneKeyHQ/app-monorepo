@@ -29,7 +29,11 @@ import {
   position as fixtureOf,
   token as tokenOf,
 } from './earnPositionModel.fixtures';
-import { canRedeemFromCard, holdingRowActionOf } from './myPortfolio.utils';
+import {
+  canRedeemFromCard,
+  holdingRowActionOf,
+  isActivationPending,
+} from './myPortfolio.utils';
 
 import type { IEarnPositionView, IEarnProtocolView } from './earnPositionModel';
 
@@ -174,9 +178,8 @@ describe('earn position model: one card per holding', () => {
       'lido:evm--1:steth',
     ]);
     const [deposit] = lido.positions;
-    expect(deposit.badgeLabel).toBe(
-      ETranslations.wallet_defi_position_module_deposit,
-    );
+    // no type badge on the card (PORT-10)
+    expect(deposit).not.toHaveProperty('badgeLabel');
     expect(deposit.name).toBe('Lido staked ETH');
     expect(
       deposit.sections.map((section) => [
@@ -225,7 +228,7 @@ describe('earn position model: one card per holding', () => {
     ]).toEqual([true, false, true, true]);
   });
 
-  it('dates the pending withdrawal row and keeps the category badge on a staked holding', () => {
+  it('dates the pending withdrawal row on a staked holding', () => {
     const native = card(
       protocolRow('evm--1-native'),
       `native:evm--1:${NATIVE_USDT_VAULT}`,
@@ -241,13 +244,11 @@ describe('earn position model: one card per holding', () => {
     expect(row.unlockAt).toBe(NATIVE_UNLOCK_AT);
     // the row carries no Cancel: the detail page runs it
     expect(row).not.toHaveProperty('cancelSource');
-    // still a staked holding: the category badge, not Locked
-    expect(native.badgeLabel).toBe(
-      ETranslations.wallet_defi_position_module_deposit,
-    );
+    // still a staked holding: its Deposited section leads
+    expect(native.hasDeposit).toBe(true);
   });
 
-  it('reads Locked when a holding is nothing but withdrawals in progress', () => {
+  it('shows a holding that is nothing but withdrawals in progress by its section alone', () => {
     const locked = fixturePosition('lido:evm--1:steth:unstaking:0');
     const response: IEarnPortfolioPositionsResponse = {
       positions: { 'evm--1': [locked] },
@@ -256,9 +257,11 @@ describe('earn position model: one card per holding', () => {
     };
     const [lido] = buildEarnPortfolioView({ response, translate }).protocols;
     expect(lido.positions).toHaveLength(1);
-    expect(lido.positions[0].badgeLabel).toBe(
-      ETranslations.wallet_defi_position_module_locked,
-    );
+    // no Locked badge (PORT-10): the Withdrawal requested section says it
+    expect(lido.positions[0]).not.toHaveProperty('badgeLabel');
+    expect(lido.positions[0].sections.map((section) => section.kind)).toEqual([
+      'pendingWithdrawal',
+    ]);
     expect(lido.positions[0].hasDeposit).toBe(false);
     expect(lido.positions[0].principalClaims).toEqual([]);
   });
@@ -270,10 +273,6 @@ describe('earn position model: one card per holding', () => {
       `ethena:evm--1:${SUSDE_VAULT}:cooldown`,
     ]);
     const cooldown = card(ethena, `ethena:evm--1:${SUSDE_VAULT}:cooldown`);
-    // nothing left in the vault but the principal to redeem: still Deposit
-    expect(cooldown.badgeLabel).toBe(
-      ETranslations.wallet_defi_position_module_deposit,
-    );
     expect(cooldown.sections.map((section) => section.kind)).toEqual([
       'claimable',
     ]);
@@ -285,11 +284,8 @@ describe('earn position model: one card per holding', () => {
     expect(cooldown.value.value).toBeCloseTo(0.045_88 * 0.9993, 9);
   });
 
-  it('keeps Manage on the Ethena card, as the detail page has it, badged Deposit like every holding', () => {
+  it('keeps Manage on the Ethena card, as the detail page has it', () => {
     const ethena = card(protocolRow('evm--1-ethena'), 'ethena:evm--1:USDe');
-    expect(ethena.badgeLabel).toBe(
-      ETranslations.wallet_defi_position_module_deposit,
-    );
     expect(ethena.action).toEqual({
       kind: 'manage',
       target: { networkId: 'evm--1', provider: 'ethena', symbol: 'USDe' },
@@ -309,9 +305,7 @@ describe('earn position model: one card per holding', () => {
       protocolRow('evm--1-morpho'),
       'morpho:evm--1:market:weth-usdc',
     );
-    expect(loan.badgeLabel).toBe(
-      ETranslations.wallet_defi_position_module_lending,
-    );
+    expect(loan).not.toHaveProperty('badgeLabel');
     expect(loan.sections.map((section) => section.title)).toEqual([
       ETranslations.wallet_defi_asset_type_supplied,
       ETranslations.wallet_defi_asset_type_borrowed,
@@ -955,5 +949,234 @@ describe('earn position model: rows with a note and rows outside the totals', ()
     });
     expect(counted.totalValue).toBe(5500);
     expect(counted.protocols[0].positions[0].value.value).toBe(5500);
+  });
+});
+
+describe('earn position model: a stake still activating (STAKE-01)', () => {
+  const solana = { networkId: 'sol--101', chain: 'sol' };
+  const SOL_PRICE = 135.3;
+  const ACTIVATES_AT = Date.parse('2026-12-02T00:00:00Z');
+  const everstakeSol = (
+    amount: string,
+    earn: Partial<IEarnPortfolioPosition['earn']> = {},
+  ) =>
+    fixtureOf({
+      ...solana,
+      protocol: 'everstake',
+      protocolName: 'Everstake',
+      category: 'staked',
+      groupId: 'everstake:sol--101:SOL',
+      name: 'Everstake SOL',
+      assets: [tokenOf({ symbol: 'SOL', amount, price: SOL_PRICE })],
+      earn: { redeem: { disabled: false, byOrder: true }, ...earn },
+    });
+  const build = (positions: IEarnPortfolioPosition[]) => {
+    const built = buildEarnPortfolioView({
+      response: {
+        positions: { [solana.networkId]: positions },
+        protocolSummaries: [],
+        errors: [],
+      },
+      translate,
+    });
+    const [protocol] = built.protocols;
+    return { built, protocol, holding: protocol.positions[0] };
+  };
+  const rowsOf = (holding: IEarnPositionView) =>
+    holding.sections.map((section) => [
+      section.kind,
+      section.title,
+      section.assets.map((asset) => asset.amount),
+    ]);
+  const sectionOf = (holding: IEarnPositionView, kind: string) => {
+    const found = holding.sections.find((section) => section.kind === kind);
+    if (!found) {
+      throw new OneKeyLocalError(`missing section ${kind}`);
+    }
+    return found;
+  };
+
+  it('keeps a stake that is all still activating out of Deposited, in its own section with its start day (D392)', () => {
+    const { built, protocol, holding } = build([
+      everstakeSol('1', {
+        pendingActivation: {
+          amount: '1',
+          fiatValue: '135.3',
+          activatesAt: ACTIVATES_AT,
+        },
+      }),
+    ]);
+    expect(rowsOf(holding)).toEqual([
+      ['pendingActivation', ETranslations.earn_pending_activation, ['1']],
+    ]);
+    const [row] = sectionOf(holding, 'pendingActivation').assets;
+    expect(row.activatesAt).toBe(ACTIVATES_AT);
+    expect(row.value).toBeCloseTo(135.3, 9);
+    // the card, its protocol row and the header still count the stake
+    expect(holding.value.value).toBeCloseTo(135.3, 9);
+    expect(protocol.value.value).toBeCloseTo(holding.value.value, 9);
+    expect(built.totalValue).toBeCloseTo(135.3, 9);
+    // principal in the protocol: the PnL line, but no Withdraw on the card or
+    // on the row
+    expect(holding.hasDeposit).toBe(true);
+    expect(isActivationPending(holding)).toBe(true);
+    expect(canRedeemFromCard(holding)).toBe(false);
+    expect(
+      holdingRowActionOf({
+        kind: 'pendingActivation',
+        asset: row,
+        redeemable: true,
+      }),
+    ).toBeUndefined();
+  });
+
+  it('cuts a deposit that is partly activating into what earns and what does not, adding up to it (D394)', () => {
+    const { built, protocol, holding } = build([
+      everstakeSol('2.0012', {
+        pendingActivation: { amount: '1', fiatValue: '135.3' },
+      }),
+    ]);
+    expect(rowsOf(holding)).toEqual([
+      ['deposited', ETranslations.earn_deposited, ['1.0012']],
+      ['pendingActivation', ETranslations.earn_pending_activation, ['1']],
+    ]);
+    const [active] = sectionOf(holding, 'deposited').assets;
+    const [pending] = sectionOf(holding, 'pendingActivation').assets;
+    expect(active.value).toBeCloseTo(1.0012 * SOL_PRICE, 9);
+    expect(pending.value).toBeCloseTo(135.3, 9);
+    expect(holding.value.value).toBeCloseTo(2.0012 * SOL_PRICE, 9);
+    expect(protocol.value.value).toBeCloseTo(holding.value.value, 9);
+    expect(built.totalValue).toBeCloseTo(holding.value.value, 9);
+    // no day from the server: the slot stays empty
+    expect(pending.activatesAt).toBeUndefined();
+    // the part that earns can leave
+    expect(isActivationPending(holding)).toBe(false);
+    expect(canRedeemFromCard(holding)).toBe(true);
+    expect(
+      holdingRowActionOf({
+        kind: 'deposited',
+        asset: active,
+        redeemable: true,
+      }),
+    ).toEqual({ kind: 'redeem' });
+  });
+
+  it("takes the server's own count of what earns where it sends one (B2), the rows still adding up", () => {
+    const { holding } = build([
+      everstakeSol('2.5', {
+        pendingActivation: {
+          amount: '1',
+          fiatValue: '135.3',
+          activeAmount: '1.4',
+          activeFiatValue: '189.42',
+        },
+      }),
+    ]);
+    const [active] = sectionOf(holding, 'deposited').assets;
+    const [pending] = sectionOf(holding, 'pendingActivation').assets;
+    expect([active.amount, pending.amount]).toEqual(['1.4', '1']);
+    expect(active.value).toBeCloseTo(189.42, 9);
+    expect(active.value + pending.value).toBeCloseTo(2.5 * SOL_PRICE, 9);
+  });
+
+  it("reads the stake off the investment's Pending activation rows when the position does not carry it", () => {
+    const datedRow = {
+      kind: 'pendingActivation' as const,
+      amount: '1',
+      fiatValue: '135.3',
+      title: { text: 'Pending activation' },
+      description: { text: '1 SOL' },
+      activatesAt: ACTIVATES_AT,
+    };
+    const { holding } = build([
+      everstakeSol('1.5', {
+        investment: {
+          totalFiatValue: '202.95',
+          earnings24hFiatValue: '0',
+          assetsStatus: [
+            {
+              kind: 'active',
+              amount: '0.5',
+              fiatValue: '67.65',
+              title: { text: 'Active' },
+              description: { text: '0.5 SOL' },
+            },
+            datedRow,
+          ],
+        },
+      }),
+    ]);
+    expect(rowsOf(holding)).toEqual([
+      ['deposited', ETranslations.earn_deposited, ['0.5']],
+      ['pendingActivation', ETranslations.earn_pending_activation, ['1']],
+    ]);
+    expect(sectionOf(holding, 'pendingActivation').assets[0]).toMatchObject({
+      amount: '1',
+      activatesAt: ACTIVATES_AT,
+    });
+  });
+
+  it('counts an activating holding with a withdrawal in progress as principal', () => {
+    const { holding } = build([
+      everstakeSol('1', {
+        pendingActivation: { amount: '1', fiatValue: '135.3' },
+      }),
+      fixtureOf({
+        ...solana,
+        protocol: 'everstake',
+        protocolName: 'Everstake',
+        category: 'staked',
+        groupId: 'everstake:sol--101:SOL:unstaking:0',
+        name: 'Everstake SOL',
+        assets: [
+          tokenOf({
+            symbol: 'SOL',
+            amount: '0.5',
+            price: SOL_PRICE,
+            category: 'unstaking',
+          }),
+        ],
+      }),
+    ]);
+    expect(holding.sections.map((section) => section.kind)).toEqual([
+      'pendingActivation',
+      'pendingWithdrawal',
+    ]);
+    expect(holding.hasDeposit).toBe(true);
+  });
+
+  it('leaves a deposit whole when nothing activates or the stake cannot be placed, and every other holding as it was', () => {
+    const none = build([
+      everstakeSol('1', { pendingActivation: { amount: '0', fiatValue: '0' } }),
+    ]).holding;
+    expect(rowsOf(none)).toEqual([
+      ['deposited', ETranslations.earn_deposited, ['1']],
+    ]);
+    // two deposit tokens, neither the protocol's own: no guess at which one
+    const pair = build([
+      fixtureOf({
+        ...solana,
+        protocol: 'everstake',
+        protocolName: 'Everstake',
+        category: 'staked',
+        groupId: 'everstake:sol--101:pair',
+        name: 'Everstake pair',
+        assets: [
+          tokenOf({ symbol: 'mSOL', amount: '1', price: 150 }),
+          tokenOf({ symbol: 'jitoSOL', amount: '1', price: 160 }),
+        ],
+        earn: {
+          symbol: 'SOL',
+          pendingActivation: { amount: '1', fiatValue: '135.3' },
+        },
+      }),
+    ]).holding;
+    expect(pair.sections.map((section) => section.kind)).toEqual(['deposited']);
+    expect(
+      view.protocols
+        .flatMap((protocol) => protocol.positions)
+        .flatMap((position) => position.sections)
+        .some((section) => section.kind === 'pendingActivation'),
+    ).toBe(false);
   });
 });
