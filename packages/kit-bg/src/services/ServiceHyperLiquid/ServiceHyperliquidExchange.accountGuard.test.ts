@@ -837,7 +837,7 @@ describe('ServiceHyperliquidExchange account guard', () => {
     },
   );
 
-  it('replaces only the current same-name slot when the agent slots are full', async () => {
+  it('reconciles the previewed address in the same slot after a lost receipt and concurrent refresh', async () => {
     selectAccount(ADDRESS_A);
     let saved = credentialFor(ADDRESS_A);
     const { agentName, agentAddress, validUntil } = saved;
@@ -847,10 +847,19 @@ describe('ServiceHyperliquidExchange account guard', () => {
       { name: 'ThirdParty', address: ADDRESS_B, validUntil: null },
       { name: 'OtherAgent', address: ADDRESS_A, validUntil: null },
     ];
-    mockExtraAgents.mockResolvedValue(rows);
+    const reachedList = createDeferred<void>();
+    const resumeList = createDeferred<void>();
+    mockExtraAgents.mockResolvedValue(rows).mockImplementationOnce(async () => {
+      reachedList.resolve();
+      await resumeList.promise;
+      return rows;
+    });
     mockAgentApprovalResponse.mockImplementationOnce(async (request) => {
       rows[0].address = request.agentAddress;
-      return approvalSuccess;
+      throw Object.assign(new Error('Approval response timed out'), {
+        name: 'HttpRequestError',
+        request: { action: { type: 'approveAgent', ...request } },
+      });
     });
     const api = {
       ...backgroundApi,
@@ -874,15 +883,56 @@ describe('ServiceHyperliquidExchange account guard', () => {
       checkBuilderFeeStatus: jest.fn(),
       fetchUserAbstraction: async () => 'unifiedAccount',
     });
-    await checker.rotateActiveAgent({ ...account, agentName, agentAddress });
+    const target = { ...account, agentName, agentAddress };
+    const preview = await checker.prepareAgentRotation(target);
+    const replacing = checker.rotateActiveAgent({ ...target, ...preview });
+    await reachedList.promise;
+    const refresh = checker.checkPerpsAccountStatus();
+    await flush();
+    resumeList.resolve();
+    await Promise.all([replacing, refresh]);
     expect(mockAgentApprovalResponse).toHaveBeenCalledTimes(1);
     expect(mockAgentApprovalResponse).toHaveBeenCalledWith({
       agentName: `${agentName} valid_until ${saved.validUntil}`,
-      agentAddress: saved.agentAddress,
+      agentAddress: preview.nextAgentAddress,
     });
-    expect(saved.agentAddress).not.toBe(agentAddress);
+    expect(saved.agentAddress).toBe(preview.nextAgentAddress);
     const active = await checker.getActiveAgentInfo(account);
-    expect(active?.agentAddress).toBe(saved.agentAddress);
+    expect(active?.agentAddress).toBe(preview.nextAgentAddress);
+  });
+
+  it('rejects a stale replacement token before signing', async () => {
+    const { api, request, signMessage } = prepareSignerLookup(ADDRESS_A);
+    const credential = credentialFor(ADDRESS_A);
+    const { agentName, agentAddress, validUntil } = credential;
+    mockExtraAgents.mockResolvedValue([
+      { name: agentName, address: agentAddress, validUntil },
+    ]);
+    const rotationApi = {
+      ...api,
+      serviceAccount: {
+        ...api.serviceAccount,
+        getHyperLiquidAgentCredentialInfo: async () => ({ ...credential }),
+      },
+      servicePassword: {
+        ensureHyperLiquidAgentPasswordSessionReady: async () => {},
+      },
+    };
+    const checker = createAccountChecker(rotationApi);
+    jest.spyOn(checker, 'checkPerpsAccountStatus').mockResolvedValue(undefined);
+    const target = {
+      accountId: ADDRESS_A,
+      accountAddress: ADDRESS_A,
+      agentName,
+      agentAddress,
+    };
+    const stale = await checker.prepareAgentRotation(target);
+    await checker.prepareAgentRotation(target);
+    await expect(
+      checker.rotateActiveAgent({ ...target, ...stale }),
+    ).rejects.toThrow(ETranslations.perp_agent_request_expired__msg);
+    expect(signMessage).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalled();
   });
 
   it('dispatches a cancellation for A once if only the selection changes to B during preparation', async () => {

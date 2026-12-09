@@ -257,6 +257,29 @@ type IAgentManagementTarget = IAgentManagementAccount & {
   agentName: string;
   agentAddress: string;
 };
+type IAgentRotationPreview = { token: string; nextAgentAddress: IHex };
+type IAgentRotationParams = IAgentManagementTarget & IAgentRotationPreview;
+type IPendingAgentRotation = IAgentRotationPreview &
+  Pick<IAgentManagementTarget, 'agentName' | 'agentAddress'> & {
+    privateKeyHex: string;
+    createdAt: number;
+  };
+
+const AGENT_ROTATION_PREVIEW_TTL_MS = 15 * 60_000;
+
+function agentRotationKey({
+  accountId,
+  accountAddress,
+}: IAgentManagementAccount) {
+  return `${accountId}:${accountAddress.toLowerCase()}`;
+}
+
+function generateAgentPrivateKey() {
+  const privateKeyBytes = crypto.getRandomValues(new Uint8Array(32));
+  const privateKeyHex = bufferUtils.bytesToHex(privateKeyBytes);
+  privateKeyBytes.fill(0);
+  return privateKeyHex;
+}
 
 type ILoadTradesHistoryOptions = {
   force?: boolean;
@@ -3759,6 +3782,11 @@ export default class ServiceHyperliquid extends ServiceBase {
   // another check can create or replace an agent for the same user.
   private readonly pendingAgentApprovals = new Map<string, Promise<unknown>>();
 
+  private readonly pendingAgentRotations = new Map<
+    string,
+    IPendingAgentRotation
+  >();
+
   isAccountStatusCheckCurrent(checkSeq: number): boolean {
     return checkSeq === this.perpsAccountStatusCheckSeq;
   }
@@ -4281,6 +4309,7 @@ export default class ServiceHyperliquid extends ServiceBase {
     const key = { user: params.accountAddress.toLowerCase() as IHex };
     if (params.forceRefresh) void this.fetchExtraAgentsWithCache.delete(key);
     const rows = await this.fetchExtraAgentsWithCache(key);
+    this.assertAgentManagementAccount(params);
     return (rows ?? [])
       .filter((item) => Boolean(item.address))
       .map((item) => ({
@@ -4293,19 +4322,17 @@ export default class ServiceHyperliquid extends ServiceBase {
 
   @backgroundMethod()
   async getActiveAgentInfo(params: IAgentReadParams) {
-    const checkSeq = this.perpsAccountStatusCheckSeq;
-    this.assertAgentManagementAccount(params, checkSeq);
+    this.assertAgentManagementAccount(params);
     const key = { user: params.accountAddress.toLowerCase() as IHex };
     if (params.forceRefresh) void this.fetchExtraAgentsWithCache.delete(key);
     const credential = await this.checkAgentStatus({
       accountId: params.accountId,
       accountAddress: key.user,
-      checkSeq,
       isEnableTradingTrigger: false,
       includeExpiringAgent: true,
       statusDetails: buildPerpsAccountStatusCheckInitialDetails(),
     });
-    this.assertAgentManagementAccount(params, checkSeq);
+    this.assertAgentManagementAccount(params);
     if (!credential) return null;
     const { agentName, agentAddress, validUntil } = credential;
     return {
@@ -4318,17 +4345,16 @@ export default class ServiceHyperliquid extends ServiceBase {
   @backgroundMethod()
   @toastIfError()
   async revokeExtraAgent(params: IAgentManagementTarget): Promise<void> {
-    await this.withAgentChange(params, async (exchange, checkSeq) => {
+    await this.withAgentChange(params, async (exchange) => {
       const rows = await this.listExtraAgents(params);
       const row = rows.find(({ name }) => name === params.agentName);
       this.requireSameRow(
         params,
         row && { agentName: row.name, agentAddress: row.address },
       );
-      const reply = await exchange.removeAgent(
-        { agentName: row?.name || undefined },
-        { expectedAccountAddress: params.accountAddress, checkSeq },
-      );
+      const reply = await exchange.removeAgent({
+        agentName: row?.name || undefined,
+      });
       if (
         reply?.status !== 'ok' ||
         reply.response.type !== 'default' ||
@@ -4344,37 +4370,99 @@ export default class ServiceHyperliquid extends ServiceBase {
   }
 
   @backgroundMethod()
-  @toastIfError()
-  async rotateActiveAgent(params: IAgentManagementTarget): Promise<void> {
-    const nextAddress = await this.withAgentChange(
-      params,
-      async (exchange, checkSeq) => {
-        const next = await this.checkAgentStatus({
-          accountId: params.accountId,
-          accountAddress: params.accountAddress.toLowerCase() as IHex,
-          checkSeq,
-          isEnableTradingTrigger: true,
-          replaceAgent: { ...params, exchange },
-          statusDetails: buildPerpsAccountStatusCheckInitialDetails(),
-        });
-        if (!next) return undefined;
-        const confirmed = await this.waitForAgentConfirmation(
-          { ...params, agentAddress: next.agentAddress },
-          (present) => present,
-        );
-        return confirmed ? next.agentAddress : undefined;
-      },
-    ).catch((error: unknown): undefined => {
-      if ((error as Error)?.name !== 'HttpRequestError') throw error;
+  async prepareAgentRotation(
+    params: IAgentManagementTarget,
+  ): Promise<IAgentRotationPreview> {
+    this.assertAgentManagementAccount(params);
+    const { ethers } = await import('ethersV6');
+    this.assertAgentManagementAccount(params);
+
+    const createdAt = Date.now();
+    for (const [key, candidate] of this.pendingAgentRotations) {
+      if (createdAt - candidate.createdAt > AGENT_ROTATION_PREVIEW_TTL_MS) {
+        this.pendingAgentRotations.delete(key);
+      }
+    }
+    const privateKeyHex = generateAgentPrivateKey();
+    const nextAgentAddress = new ethers.Wallet(privateKeyHex).address as IHex;
+    const tokenBytes = crypto.getRandomValues(new Uint8Array(16));
+    const token = bufferUtils.bytesToHex(tokenBytes);
+    tokenBytes.fill(0);
+    this.pendingAgentRotations.set(agentRotationKey(params), {
+      token,
+      agentName: params.agentName,
+      agentAddress: params.agentAddress,
+      nextAgentAddress,
+      privateKeyHex,
+      createdAt,
     });
-    await this.confirmReplacement(params, nextAddress);
+    return { token, nextAgentAddress };
   }
 
-  private assertAgentManagementAccount(
-    { accountId, accountAddress: address }: IAgentManagementAccount,
-    checkSeq?: number,
+  @backgroundMethod()
+  async clearPendingAgentRotation(
+    params: IAgentManagementAccount & { token: string },
   ) {
-    this.exchangeService.assertCurrentAccount(accountId, address, checkSeq);
+    const key = agentRotationKey(params);
+    if (this.pendingAgentRotations.get(key)?.token === params.token) {
+      this.pendingAgentRotations.delete(key);
+    }
+  }
+
+  private takePendingAgentRotation(
+    params: IAgentRotationParams,
+    current?: IHyperLiquidAgentCredentialInfo,
+  ) {
+    const key = agentRotationKey(params);
+    const candidate = this.pendingAgentRotations.get(key);
+    const expired =
+      candidate &&
+      Date.now() - candidate.createdAt > AGENT_ROTATION_PREVIEW_TTL_MS;
+    if (expired) this.pendingAgentRotations.delete(key);
+    if (
+      !candidate ||
+      expired ||
+      candidate.token !== params.token ||
+      candidate.agentName !== params.agentName ||
+      candidate.agentAddress.toLowerCase() !==
+        params.agentAddress.toLowerCase() ||
+      candidate.nextAgentAddress.toLowerCase() !==
+        params.nextAgentAddress?.toLowerCase()
+    ) {
+      throw new OneKeyLocalError(
+        appLocale.intl.formatMessage({
+          id: ETranslations.perp_agent_request_expired__msg,
+        }),
+      );
+    }
+    this.requireSameRow(params, current);
+    this.pendingAgentRotations.delete(key);
+    return candidate;
+  }
+
+  @backgroundMethod()
+  @toastIfError()
+  async rotateActiveAgent(params: IAgentRotationParams): Promise<void> {
+    const next = await this.withAgentChange(params, (exchange) =>
+      this.checkAgentStatus({
+        accountId: params.accountId,
+        accountAddress: params.accountAddress.toLowerCase() as IHex,
+        isEnableTradingTrigger: true,
+        replaceAgent: { ...params, exchange },
+        statusDetails: buildPerpsAccountStatusCheckInitialDetails(),
+      }),
+    );
+    await this.confirmReplacement(
+      params,
+      next ? params.nextAgentAddress : undefined,
+    );
+  }
+
+  private assertAgentManagementAccount({
+    accountId,
+    accountAddress,
+  }: IAgentManagementAccount) {
+    this.exchangeService.assertCurrentAccount(accountId, accountAddress);
   }
 
   private requireSameRow(
@@ -4395,10 +4483,10 @@ export default class ServiceHyperliquid extends ServiceBase {
 
   private async withAgentChange<T>(
     params: IAgentManagementAccount,
-    run: (exchange: ServiceHyperliquidExchange, checkSeq: number) => Promise<T>,
+    run: (exchange: ServiceHyperliquidExchange) => Promise<T>,
   ): Promise<T> {
     const { perpsAccountStatusCheckSeq: checkSeq, backgroundApi } = this;
-    this.assertAgentManagementAccount(params, checkSeq);
+    this.assertAgentManagementAccount(params);
     const user = params.accountAddress.toLowerCase() as IHex;
     if (this.pendingAgentApprovals.has(user)) {
       throw new OneKeyLocalError(
@@ -4415,9 +4503,8 @@ export default class ServiceHyperliquid extends ServiceBase {
       await exchange.setup({
         userAccountId,
         userAddress: user,
-        checkSeq,
         assertBeforeSign: (signerAddress) => {
-          exchange.assertCurrentAccount(userAccountId, user, checkSeq);
+          exchange.assertCurrentAccount(userAccountId, user);
           if (signerAddress?.toLowerCase() !== user) {
             throw new OneKeyLocalError(
               appLocale.intl.formatMessage({
@@ -4427,9 +4514,9 @@ export default class ServiceHyperliquid extends ServiceBase {
           }
         },
       });
-      this.assertAgentManagementAccount(params, checkSeq);
+      this.assertAgentManagementAccount(params);
       void this.fetchExtraAgentsWithCache.delete({ user });
-      return run(exchange, checkSeq);
+      return run(exchange);
     });
     this.pendingAgentApprovals.set(user, pending);
     try {
@@ -4440,31 +4527,40 @@ export default class ServiceHyperliquid extends ServiceBase {
       }
       void this.fetchExtraAgentsWithCache.delete({ user });
       try {
-        this.assertAgentManagementAccount(params, checkSeq);
-        await this.checkPerpsAccountStatus();
+        if (this.isAccountStatusCheckCurrent(checkSeq)) {
+          this.assertAgentManagementAccount(params);
+          await this.checkPerpsAccountStatus();
+        }
       } catch {
         // Keep the original operation result if the selection changed or refresh failed.
       }
     }
   }
 
-  private async waitForAgentConfirmation(
-    { accountAddress, agentName, agentAddress }: IAgentManagementTarget,
-    isConfirmed: (present: boolean) => boolean,
-  ): Promise<boolean> {
+  private async readAgentPresence({
+    accountAddress,
+    agentName,
+    agentAddress,
+  }: IAgentManagementTarget): Promise<boolean | undefined> {
     const { infoClient } = hyperLiquidApiClients;
     const user = accountAddress.toLowerCase() as IHex;
     const addressToMatch = agentAddress.toLowerCase();
+    const rows = await pTimeout(infoClient.extraAgents({ user }), {
+      milliseconds: 3000,
+    }).catch(() => undefined);
+    return rows?.some(
+      ({ name, address }) =>
+        (name ?? '') === agentName && address.toLowerCase() === addressToMatch,
+    );
+  }
+
+  private async waitForAgentConfirmation(
+    target: IAgentManagementTarget,
+    isConfirmed: (present: boolean) => boolean,
+  ): Promise<boolean> {
     const deadline = Date.now() + 10_000;
     while (Date.now() < deadline) {
-      const rows = await pTimeout(infoClient.extraAgents({ user }), {
-        milliseconds: 3000,
-      }).catch(() => undefined);
-      const present = rows?.some(
-        ({ name, address }) =>
-          (name ?? '') === agentName &&
-          address.toLowerCase() === addressToMatch,
-      );
+      const present = await this.readAgentPresence(target);
       if (present !== undefined && isConfirmed(present)) return true;
       await timerUtils.wait(500);
     }
@@ -4475,7 +4571,11 @@ export default class ServiceHyperliquid extends ServiceBase {
     params: IAgentManagementTarget,
     nextAddress?: string,
   ) {
-    const current = await this.getActiveAgentInfo(params).catch(() => null);
+    // A newer status check may be finishing the client setup after the save.
+    if (nextAddress) await this.waitForPerpsAccountStatusCheckIdle();
+    const current = nextAddress
+      ? await this.getActiveAgentInfo(params).catch(() => null)
+      : null;
     const address = current?.agentAddress.toLowerCase();
     if (
       current?.agentName !== params.agentName ||
@@ -4521,21 +4621,26 @@ export default class ServiceHyperliquid extends ServiceBase {
     includeExpiringAgent = Boolean(replaceAgent),
   }: {
     accountAddress: IHex;
-    checkSeq: number;
+    checkSeq?: number;
     accountId: string | null;
     isEnableTradingTrigger: boolean;
     statusDetails: IPerpsActiveAccountStatusDetails;
     includeExpiringAgent?: boolean;
-    replaceAgent?: IAgentManagementTarget & {
+    replaceAgent?: IAgentRotationParams & {
       exchange: ServiceHyperliquidExchange;
     };
   }) {
-    const signingOptions = { expectedAccountAddress: accountAddress, checkSeq };
+    const isCurrent = () =>
+      checkSeq === undefined || this.isAccountStatusCheckCurrent(checkSeq);
+    const signingOptions =
+      checkSeq === undefined
+        ? undefined
+        : { expectedAccountAddress: accountAddress, checkSeq };
     let agentCredential: IHyperLiquidAgentCredentialInfo | undefined;
     const extraAgents = await this.fetchExtraAgentsWithCache({
       user: accountAddress,
     });
-    if (!this.isAccountStatusCheckCurrent(checkSeq)) return undefined;
+    if (!isCurrent()) return undefined;
     const now = Date.now();
     const validThreshold =
       now +
@@ -4662,21 +4767,25 @@ export default class ServiceHyperliquid extends ServiceBase {
           !onekeyAgentNames.includes(agent.name as EHyperLiquidAgentName),
       );
     }
-    if (!this.isAccountStatusCheckCurrent(checkSeq)) return undefined;
-    if (replaceAgent) this.requireSameRow(replaceAgent, agentCredential);
+    if (!isCurrent()) return undefined;
     if (isEnableTradingTrigger && (!agentCredential || replaceAgent)) {
       const replacementName = replaceAgent && agentCredential?.agentName;
-      agentCredential = undefined;
       await this.backgroundApi.servicePassword.ensureHyperLiquidAgentPasswordSessionReady();
       const { ethers } = await import('ethersV6');
-      if (!this.isAccountStatusCheckCurrent(checkSeq)) return undefined;
-      if (!replaceAgent) this.fetchExtraAgentsWithCache.clear();
+      if (!isCurrent()) return undefined;
+      if (replaceAgent) this.assertAgentManagementAccount(replaceAgent);
+      else this.fetchExtraAgentsWithCache.clear();
       let approvalSucceeded = false;
       try {
-        const privateKeyBytes = crypto.getRandomValues(new Uint8Array(32));
-        const privateKeyHex = bufferUtils.bytesToHex(privateKeyBytes);
-        privateKeyBytes.fill(0);
-        const agentAddress = new ethers.Wallet(privateKeyHex).address as IHex;
+        const candidate =
+          replaceAgent &&
+          this.takePendingAgentRotation(replaceAgent, agentCredential);
+        agentCredential = undefined;
+        const privateKeyHex =
+          candidate?.privateKeyHex ?? generateAgentPrivateKey();
+        const agentAddress =
+          candidate?.nextAgentAddress ??
+          (new ethers.Wallet(privateKeyHex).address as IHex);
 
         let agentNameToApprove = replacementName;
         if (!replaceAgent && extraAgents.length === 3) {
@@ -4707,7 +4816,7 @@ export default class ServiceHyperliquid extends ServiceBase {
                 },
                 signingOptions,
               );
-              if (!this.isAccountStatusCheckCurrent(checkSeq)) return undefined;
+              if (!isCurrent()) return undefined;
               defaultLogger.perp.agentLifeCycle.trackReason({
                 reason: 'agent_removed_for_slot_recovery',
                 accountAddress,
@@ -4726,8 +4835,7 @@ export default class ServiceHyperliquid extends ServiceBase {
               const { infoClient } = hyperLiquidApiClients;
 
               while (Date.now() - pollStartTime < pollTimeoutMs) {
-                if (!this.isAccountStatusCheckCurrent(checkSeq))
-                  return undefined;
+                if (!isCurrent()) return undefined;
                 try {
                   const currentExtraAgents = await pTimeout(
                     infoClient.extraAgents({
@@ -4787,8 +4895,9 @@ export default class ServiceHyperliquid extends ServiceBase {
           );
         let retryTimes = replaceAgent ? 0 : 5;
         let approveAgentResult: IApiRequestResult | undefined;
+        let approvalResponseLost = false;
         while (retryTimes >= 0) {
-          if (!this.isAccountStatusCheckCurrent(checkSeq)) return undefined;
+          if (!isCurrent()) return undefined;
           try {
             retryTimes -= 1;
             approveAgentResult = await approveAgentFn();
@@ -4808,7 +4917,24 @@ export default class ServiceHyperliquid extends ServiceBase {
               break;
             }
           } catch (error) {
-            const requestError = error as IApiRequestError | undefined;
+            const requestError = error as
+              | (IApiRequestError & {
+                  request?: {
+                    action?: { type?: string; agentAddress?: string };
+                  };
+                })
+              | undefined;
+            // The SDK attaches the signed payload to transport errors, including timeouts.
+            if (
+              replaceAgent &&
+              requestError?.name === 'HttpRequestError' &&
+              requestError.request?.action?.type === 'approveAgent' &&
+              requestError.request.action.agentAddress?.toLowerCase() ===
+                agentAddress.toLowerCase()
+            ) {
+              approvalResponseLost = true;
+              break;
+            }
             const errorResponse = (
               requestError as {
                 response?: { status?: string; response?: string };
@@ -4828,10 +4954,20 @@ export default class ServiceHyperliquid extends ServiceBase {
           await timerUtils.wait(500);
         }
 
+        if (replaceAgent && (approvalSucceeded || approvalResponseLost)) {
+          const target = { ...replaceAgent, agentAddress };
+          approvalSucceeded =
+            (await this.waitForAgentConfirmation(
+              target,
+              (present) => present,
+            )) || (await this.readAgentPresence(target)) === true;
+        }
         if (
-          approveAgentResult &&
-          approveAgentResult.status === 'ok' &&
-          approveAgentResult.response.type === 'default'
+          replaceAgent
+            ? approvalSucceeded
+            : approveAgentResult &&
+              approveAgentResult.status === 'ok' &&
+              approveAgentResult.response.type === 'default'
         ) {
           const encodedPrivateKey =
             await this.backgroundApi.servicePassword.encodeSensitiveText({
@@ -5202,6 +5338,7 @@ export default class ServiceHyperliquid extends ServiceBase {
   async disposeExchangeClients() {
     this.perpsAccountStatusCheckSeq += 1;
     this.pendingEnableTrading = undefined;
+    this.pendingAgentRotations.clear();
     await this.exchangeService.dispose();
     await perpsActiveAccountStatusInfoAtom.set(
       (_prev): IPerpsActiveAccountStatusInfoAtom => ({
