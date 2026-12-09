@@ -16,11 +16,17 @@ import { ESwapDirectionType } from '@onekeyhq/shared/types/swap/types';
 
 import SwapInputContainer from './SwapInputContainer';
 
+import type { IResolveVerifiedSwapBalanceParams } from '../../utils/swapBalanceOwnerUtils';
+
 const mockFocus = jest.fn();
 let mockRouteFocused = true;
 type IMockTokenState =
   | { status: 'empty' }
-  | { status: 'ready'; token: { symbol: string; networkId: string } };
+  | {
+      status: 'ready';
+      token: Pick<ISwapToken, 'symbol' | 'networkId'> &
+        Partial<Pick<ISwapToken, 'isNative' | 'contractAddress' | 'logoURI'>>;
+    };
 let mockFromTokenState: IMockTokenState = { status: 'empty' };
 let mockSwapNetworks: { networkId: string; name: string }[] = [];
 let mockLocalNetworkName: string | undefined;
@@ -30,6 +36,7 @@ type IMockAddressInfo = {
   accountInfo?: { account?: { id: string } };
   activeAccount: undefined;
   isAddressInfoReady: boolean;
+  isImportedSourceAccountUnresolved?: boolean;
 };
 const mockDefaultAddressInfo: IMockAddressInfo = {
   address: '0xabc',
@@ -39,6 +46,10 @@ const mockDefaultAddressInfo: IMockAddressInfo = {
 };
 let mockAddressInfo = mockDefaultAddressInfo;
 let mockVerifiedBalance: string | undefined;
+let mockFromToken: ISwapToken | undefined;
+let mockFromAmount = '';
+let mockFromBalance = '';
+let mockFromBalanceOwnerAddress: string | undefined;
 const mockBalanceDetailsPress = jest.fn();
 type IMockBalanceDetailsParams = {
   enabled: boolean;
@@ -58,6 +69,7 @@ const mockSetInAppNotification = jest.fn<
   void,
   [(value: IMockNotification) => IMockNotification]
 >();
+const mockLoadSwapSelectTokenDetail = jest.fn();
 const mockUseXmrBalanceDetails = jest.fn((params: IMockBalanceDetailsParams) =>
   params.enabled ? { onPress: mockBalanceDetailsPress } : undefined,
 );
@@ -79,13 +91,21 @@ jest.mock('@onekeyhq/kit/src/components/AmountInput', () => {
   return {
     AmountInput: ({
       balanceHelperProps,
+      balanceProps,
+      hasError,
       inputProps,
       tokenSelectorTriggerProps,
       value,
     }: {
       balanceHelperProps?: { onPress?: () => void };
+      balanceProps?: { onPress?: () => void; testID?: string; value?: string };
+      hasError?: boolean;
       inputProps?: IMockInputProps;
-      tokenSelectorTriggerProps?: { 'aria-label'?: string };
+      tokenSelectorTriggerProps?: {
+        'aria-label'?: string;
+        selectedTokenImageUri?: string;
+        selectedTokenFallbackImageSource?: unknown;
+      };
       value?: string;
     }) => {
       // Stand in for the real <Input ref>: expose focus() on the ref the
@@ -103,8 +123,15 @@ jest.mock('@onekeyhq/kit/src/components/AmountInput', () => {
           'div',
           {
             'data-testid': 'amount',
+            'data-has-error': Boolean(hasError),
+            'data-balance': balanceProps?.value,
             'data-accessory-id': inputProps?.inputAccessoryViewID,
             'data-selector-label': tokenSelectorTriggerProps?.['aria-label'],
+            'data-primary-image':
+              tokenSelectorTriggerProps?.selectedTokenImageUri,
+            'data-bundled-fallback': Boolean(
+              tokenSelectorTriggerProps?.selectedTokenFallbackImageSource,
+            ),
           },
           value,
         ),
@@ -113,6 +140,13 @@ jest.mock('@onekeyhq/kit/src/components/AmountInput', () => {
               type: 'button',
               'data-testid': 'balance-helper',
               onClick: balanceHelperProps.onPress,
+            })
+          : null,
+        balanceProps?.onPress
+          ? React.createElement('button', {
+              type: 'button',
+              'data-testid': balanceProps.testID,
+              onClick: balanceProps.onPress,
             })
           : null,
       );
@@ -130,17 +164,27 @@ jest.mock('@onekeyhq/kit/src/hooks/useThemeVariant', () => ({
 }));
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
   useRateDifferenceAtom: () => [undefined],
-  useSwapActions: () => ({ current: { loadSwapSelectTokenDetail: jest.fn() } }),
+  useSwapActions: () => ({
+    current: { loadSwapSelectTokenDetail: mockLoadSwapSelectTokenDetail },
+  }),
   useSwapAlertsAtom: () => [{ states: [] }],
   useSwapBalanceDisplayCacheAtom: () => [{}],
-  useSwapFromTokenAmountAtom: () => [{ value: '', isInput: false }],
+  useSwapFromTokenAmountAtom: () => [{ value: mockFromAmount, isInput: false }],
   useSwapInitialSelectedTokensSyncedAtom: () => [true],
   useSwapNetworksIncludeAllNetworkAtom: () => [mockSwapNetworks],
   useSwapQuoteActionLockAtom: () => [{}],
-  useSwapSelectFromTokenAtom: () => [undefined],
+  useSwapSelectFromTokenAtom: () => [mockFromToken],
   useSwapSelectToTokenAtom: () => [undefined],
-  useSwapSelectedFromTokenBalanceAtom: () => [''],
-  useSwapSelectedTokenBalanceMetaAtom: () => [{}],
+  useSwapSelectedFromTokenBalanceAtom: () => [mockFromBalance],
+  useSwapSelectedTokenBalanceMetaAtom: () => [
+    {
+      from: {
+        tokenKey: 'btc--0::native',
+        accountAddress: mockFromBalanceOwnerAddress,
+        unverified: false,
+      },
+    },
+  ],
   useSwapSelectedTokenMultiplierStatusAtom: () => ['ready'],
   useSwapSelectedTokensColdStartContextAtom: () => [undefined],
   useSwapTypeSwitchAtom: () => ['swap'],
@@ -181,6 +225,9 @@ jest.mock('../../components/PercentageStageOnKeyboard', () => ({
 // hands it.
 jest.mock('../../components/SwapAmountKeyboardBar', () => {
   const { createElement } = jest.requireActual<typeof import('react')>('react');
+  const { SwapPercentageInputStageForNative } = jest.requireActual<
+    typeof import('@onekeyhq/shared/types/swap/types')
+  >('@onekeyhq/shared/types/swap/types');
   return {
     useSwapAmountKeyboardBarID: (enabled: boolean) =>
       enabled ? 'pay-amount-bar' : undefined,
@@ -188,7 +235,7 @@ jest.mock('../../components/SwapAmountKeyboardBar', () => {
       nativeID,
       disabled,
       onSelectPercentageStage,
-      stageList,
+      stageList = SwapPercentageInputStageForNative,
     }: {
       nativeID?: string;
       disabled?: boolean;
@@ -200,7 +247,7 @@ jest.mock('../../components/SwapAmountKeyboardBar', () => {
             type: 'button',
             'data-testid': 'keyboard-stages',
             'data-native-id': nativeID,
-            'data-stages': stageList ? stageList.join(',') : 'default',
+            'data-stages': stageList.join(','),
             'data-disabled': String(!!disabled),
             onClick: () => onSelectPercentageStage?.(50),
           })
@@ -208,7 +255,8 @@ jest.mock('../../components/SwapAmountKeyboardBar', () => {
   };
 });
 jest.mock('../../hooks/swapStockChannelUtils', () => ({
-  getTokenIdentityKey: () => '',
+  getTokenIdentityKey: (token?: ISwapToken) =>
+    token?.isNative ? `${token.networkId}::native` : '',
 }));
 jest.mock('../../hooks/useSwapAccount', () => ({
   useSwapAddressInfo: () => mockAddressInfo,
@@ -227,9 +275,6 @@ jest.mock('../../hooks/useSwapXmrBalanceDetails', () => ({
   useSwapXmrBalanceDetails: (params: IMockBalanceDetailsParams) =>
     mockUseXmrBalanceDetails(params),
 }));
-jest.mock('../../utils/swapBalanceActionUtils', () => ({
-  getSwapBalanceActionProps: () => ({}),
-}));
 jest.mock('../../utils/swapBalanceDisplayCacheUtils', () => ({
   resolveSwapBalanceDisplayAccountKey: () => 'k',
   resolveSwapBalanceDisplayCacheEntry: () => undefined,
@@ -237,7 +282,14 @@ jest.mock('../../utils/swapBalanceDisplayCacheUtils', () => ({
 }));
 jest.mock('../../utils/swapBalanceOwnerUtils', () => ({
   buildSwapBalanceAccountIdentity: () => undefined,
-  resolveVerifiedSwapBalance: () => mockVerifiedBalance,
+  resolveVerifiedSwapBalance: (params: IResolveVerifiedSwapBalanceParams) =>
+    params.isSourceAccountUnresolved === undefined
+      ? mockVerifiedBalance
+      : jest
+          .requireActual<typeof import('../../utils/swapBalanceOwnerUtils')>(
+            '../../utils/swapBalanceOwnerUtils',
+          )
+          .resolveVerifiedSwapBalance(params),
 }));
 jest.mock('../../utils/swapDepositActionUtils', () => ({
   isSwapBalanceLoadedZero: () => false,
@@ -249,10 +301,16 @@ jest.mock('./SwapAccountAddressContainer', () => ({
   __esModule: true,
   default: () => null,
 }));
-jest.mock('./SwapInputActions', () => ({
-  __esModule: true,
-  default: () => null,
-}));
+jest.mock('./SwapInputActions', () => {
+  const { createElement } = jest.requireActual<typeof import('react')>('react');
+  return {
+    __esModule: true,
+    default: ({ showActionBuy }: { showActionBuy: boolean }) =>
+      showActionBuy
+        ? createElement('button', { 'data-testid': 'top-up' })
+        : null,
+  };
+});
 
 // Mirrors the real page: the amount lives above the card and is filled by an
 // effect of the parent (useSwapInit applies swapInitParams.fromAmount in a
@@ -289,10 +347,15 @@ beforeEach(() => {
   mockLocalNetworkName = undefined;
   mockAddressInfo = mockDefaultAddressInfo;
   mockVerifiedBalance = undefined;
+  mockFromToken = undefined;
+  mockFromAmount = '';
+  mockFromBalance = '';
+  mockFromBalanceOwnerAddress = undefined;
   mockBalanceDetailsPress.mockClear();
   mockUseXmrBalanceDetails.mockClear();
   mockLastInputProps = undefined;
   mockSetInAppNotification.mockClear();
+  mockLoadSwapSelectTokenDetail.mockClear();
 });
 afterEach(() => {
   jest.useRealTimers();
@@ -415,6 +478,29 @@ const xmrToken: ISwapToken = {
   decimals: 12,
   isNative: true,
 };
+
+it.each([undefined, 'https://example.com/xmr.png'])(
+  'provides the bundled Monero fallback with primary URI %s',
+  (logoURI) => {
+    mockFromTokenState = { status: 'ready', token: { ...xmrToken, logoURI } };
+    const view = render(<Page fillAfterMs={undefined} />);
+    const row = view.getByTestId('amount');
+    expect(row.getAttribute('data-bundled-fallback')).toBe('true');
+    expect(row.getAttribute('data-primary-image')).toBe(logoURI ?? null);
+  },
+);
+
+it('does not use the Monero fallback for a similarly named token on another network', () => {
+  mockFromTokenState = {
+    status: 'ready',
+    token: { ...xmrToken, networkId: 'evm--1' },
+  };
+  const view = render(<Page fillAfterMs={undefined} />);
+  expect(view.getByTestId('amount').getAttribute('data-bundled-fallback')).toBe(
+    'false',
+  );
+});
+
 const xmrAddressInfo: IMockAddressInfo = {
   address: 'monero-address',
   networkId: 'xmr--0',
@@ -426,7 +512,12 @@ const xmrAddressInfo: IMockAddressInfo = {
 function renderBalanceRow({
   direction = ESwapDirectionType.FROM,
   token = xmrToken,
-}: { direction?: ESwapDirectionType; token?: ISwapToken } = {}) {
+  onBalanceMaxPress,
+}: {
+  direction?: ESwapDirectionType;
+  token?: ISwapToken;
+  onBalanceMaxPress?: () => void;
+} = {}) {
   return render(
     <SwapInputContainer
       direction={direction}
@@ -434,6 +525,7 @@ function renderBalanceRow({
       amountValue=""
       balance="0.2354"
       onSelectToken={jest.fn()}
+      onBalanceMaxPress={onBalanceMaxPress}
     />,
   );
 }
@@ -514,16 +606,88 @@ it('the receive amount gets no keyboard bar', () => {
   ).toBeNull();
 });
 
-it('the XMR keyboard bar leaves out the 100% stage', () => {
+it('XMR can use Max from the balance row and 100% from the keyboard', () => {
   mockAddressInfo = xmrAddressInfo;
-  const view = renderBalanceRow();
+  mockVerifiedBalance = '0.2354';
+  const onBalanceMaxPress = jest.fn();
+  const view = renderBalanceRow({ onBalanceMaxPress });
 
   const stages = view
     .getByTestId('keyboard-stages')
     .getAttribute('data-stages')
     ?.split(',');
   expect(stages).toContain('50');
-  expect(stages).not.toContain('100');
+  expect(stages).toContain('100');
+  view.getByTestId('swap-max-button').click();
+  expect(onBalanceMaxPress).toHaveBeenCalledTimes(1);
+});
+
+it('uses the selected BTC address for the balance, Top up and percentage controls', () => {
+  mockFromToken = {
+    networkId: 'btc--0',
+    contractAddress: '',
+    symbol: 'BTC',
+    decimals: 8,
+    isNative: true,
+  };
+  mockFromAmount = '0.02';
+  mockFromBalance = '0.01';
+  mockFromBalanceOwnerAddress = 'segwit-address';
+  mockAddressInfo = {
+    address: 'segwit-address',
+    networkId: 'btc--0',
+    accountInfo: { account: { id: 'btc-segwit-account' } },
+    activeAccount: undefined,
+    isAddressInfoReady: true,
+    isImportedSourceAccountUnresolved: false,
+  };
+  const onBalanceMaxPress = jest.fn();
+  const renderRow = () => (
+    <SwapInputContainer
+      direction={ESwapDirectionType.FROM}
+      token={mockFromToken}
+      amountValue={mockFromAmount}
+      balance="0.01"
+      onSelectToken={jest.fn()}
+      onBalanceMaxPress={onBalanceMaxPress}
+    />
+  );
+  const view = render(renderRow());
+  const amount = view.getByTestId('amount');
+  expect(amount.getAttribute('data-balance')).toBe('0.01');
+  expect(amount.getAttribute('data-has-error')).toBe('true');
+  expect(view.getByTestId('top-up')).toBeTruthy();
+
+  mockAddressInfo = {
+    ...mockAddressInfo,
+    address: 'legacy-address',
+    accountInfo: { account: { id: 'btc-legacy-account' } },
+  };
+  view.rerender(renderRow());
+  expect(amount.getAttribute('data-balance')).toBe('--');
+  expect(amount.getAttribute('data-has-error')).toBe('false');
+  expect(view.queryByTestId('top-up')).toBeNull();
+  expect(view.queryByTestId('swap-max-button')).toBeNull();
+  view.getByTestId('swap-balance-refresh-button').click();
+  expect(mockLoadSwapSelectTokenDetail).toHaveBeenCalledWith(
+    ESwapDirectionType.FROM,
+    mockAddressInfo,
+    true,
+  );
+  expect(
+    view.getByTestId('keyboard-stages').getAttribute('data-disabled'),
+  ).toBe('true');
+
+  mockFromBalance = '0.04';
+  mockFromBalanceOwnerAddress = mockAddressInfo.address;
+  view.rerender(renderRow());
+  expect(amount.getAttribute('data-balance')).toBe('0.04');
+  expect(
+    view.getByTestId('keyboard-stages').getAttribute('data-disabled'),
+  ).toBe('false');
+  view.getByTestId('swap-max-button').click();
+  expect(onBalanceMaxPress).toHaveBeenCalledTimes(1);
+  expect(view.queryByTestId('swap-balance-refresh-button')).toBeNull();
 });
 
 it('focusing the pay amount raises the Android percentage bar and blur lowers it', () => {

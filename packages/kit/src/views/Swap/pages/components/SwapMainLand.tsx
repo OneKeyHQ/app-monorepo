@@ -64,13 +64,17 @@ import {
   useSwapSelectFromTokenAtom,
   useSwapSelectToTokenAtom,
   useSwapSelectedFromTokenBalanceAtom,
+  useSwapSelectedTokenBalanceMetaAtom,
   useSwapSelectedTokenMultiplierStatusAtom,
   useSwapShouldRefreshQuoteAtom,
   useSwapStepsAtom,
   useSwapToTokenAmountAtom,
   useSwapTypeSwitchAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
-import { isSwapOrBridgeQuoteType } from '@onekeyhq/kit/src/states/jotai/contexts/swap/quoteProgress';
+import {
+  hasRequiredXmrQuoteAddresses,
+  isSwapOrBridgeQuoteType,
+} from '@onekeyhq/kit/src/states/jotai/contexts/swap/quoteProgress';
 import { validateAmountInput } from '@onekeyhq/kit/src/utils/validateAmountInput';
 import { MarketWatchListProviderMirrorV2 } from '@onekeyhq/kit/src/views/Market/MarketWatchListProviderMirrorV2';
 import {
@@ -81,7 +85,9 @@ import {
   getSwapLimitRateFromRawAmounts,
   getSwapRawInputAmount,
   hasScaledSwapLimitPair,
+  isSwapMaxAmountCurrent,
   isSwapReviewMultiplierCurrent,
+  resolveSwapMaxAmountWithGasReserve,
 } from '@onekeyhq/kit/src/views/Swap/utils/swapAmountUtils';
 import { calcSwapPercentageStageAmount } from '@onekeyhq/kit/src/views/Swap/utils/swapProAmountSliderUtils';
 import {
@@ -93,6 +99,7 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { useAppIsLockedAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock';
 import { useSwapProJumpTokenAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/swap';
+import { XMR_DECIMALS } from '@onekeyhq/shared/src/config/xmr';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { dismissKeyboard } from '@onekeyhq/shared/src/keyboard';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -110,7 +117,6 @@ import {
 } from '@onekeyhq/shared/src/routes/swap';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import { retireSwapTabPrefill } from '@onekeyhq/shared/src/utils/notificationsUtils';
-import type { INumberFormatProps } from '@onekeyhq/shared/src/utils/numberUtils';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 import { equalsIgnoreCase } from '@onekeyhq/shared/src/utils/stringUtils';
 import { shouldReserveSwapGas } from '@onekeyhq/shared/src/utils/swapEntryUtils';
@@ -162,8 +168,10 @@ import TransactionLossNetworkFeeExceedDialog from '../../components/TransactionL
 import { registerMarketSwapApprovalFlow } from '../../hooks/swapNavigationUtils';
 import { useMarketPresetSwapOverridesEffect } from '../../hooks/useMarketPresetSwapOverridesEffect';
 import {
+  SwapFormSourceAccountContext,
   SwapTabPrefillPendingContext,
   useSwapAddressInfo,
+  useSwapFormSourceAccountState,
 } from '../../hooks/useSwapAccount';
 import { useSwapBuildTx } from '../../hooks/useSwapBuiltTx';
 import { useSwapInit } from '../../hooks/useSwapGlobal';
@@ -185,7 +193,9 @@ import {
   useSwapQuoteLoading,
   useSwapSlippagePercentageModeInfo,
 } from '../../hooks/useSwapState';
+import { useSwapStockFunding } from '../../hooks/useSwapStockFunding';
 import { useSwapTokenSelectorPreload } from '../../hooks/useSwapTokenSelectorPreload';
+import { useSwapXmrPaymentCheck } from '../../hooks/useSwapXmrPaymentCheck';
 import { SwapTestIDs } from '../../testIDs';
 import {
   type ISwapReviewTokens,
@@ -193,6 +203,10 @@ import {
   resolveSwapReviewTokenAmounts,
 } from '../../utils/buildSwapReviewState';
 import { fetchSwapReviewQuote } from '../../utils/fetchSwapReviewQuote';
+import {
+  buildSwapBalanceAccountIdentity,
+  resolveVerifiedSwapBalance,
+} from '../../utils/swapBalanceOwnerUtils';
 import { getSwapSafeInputBalanceAmount } from '../../utils/swapBalanceUtils';
 import { getHomeSelectedAccountInfoFromContextStore } from '../../utils/swapHomeSelectedAccountUtils';
 import {
@@ -213,6 +227,10 @@ import {
 } from '../../utils/swapReviewState';
 import { getSwapAnalyticsTokenListType } from '../../utils/swapStockAnalytics';
 import { getSwapExecutionTypeFromQuoteResult } from '../../utils/swapTypeUtils';
+import {
+  readXmrSwapAmountAtomic,
+  readXmrSwapInputAmountAtomic,
+} from '../../utils/xmrSwapExecution';
 import { SwapProviderMirror } from '../SwapProviderMirror';
 
 import PreSwapDialogContent from './PreSwapDialogContent';
@@ -341,10 +359,14 @@ const SwapMainLoad = ({
     { isPrivate: boolean; isCheckingPrivacy: boolean } | undefined
   >(undefined);
   const reviewQuoteAbortRef = useRef<AbortController | undefined>(undefined);
+  const xmrPaymentCheckRef = useRef<
+    { isInputCurrent: () => boolean } | undefined
+  >(undefined);
   const reviewSlippageEditedRef = useRef(false);
   const intl = useIntl();
   const { gtLg } = useMedia();
   const { fetchLoading } = useSwapInit(swapInitParams, pendingSwapDraft);
+  useSwapStockFunding(swapInitParams);
   const onTradeAgainFromSource = useSwapHistoryTradeAgainHandler();
   const historyChannelIntent = useSwapHistoryChannelIntent();
   const analyticsSwapSource = swapInitParams?.swapSource;
@@ -444,6 +466,8 @@ const SwapMainLoad = ({
   const [{ currencyMap }] = useCurrencyPersistAtom();
   const toAddressInfo = useSwapAddressInfo(ESwapDirectionType.TO);
   const swapFromAddressInfo = useSwapAddressInfo(ESwapDirectionType.FROM);
+  const isFormSourceAccountUnresolved =
+    swapFromAddressInfo.isImportedSourceAccountUnresolved;
   // Check custom RPC availability for the from network
   const { isCustomRpcUnavailable } = useCustomRpcAvailability(
     swapFromAddressInfo.networkId,
@@ -462,10 +486,19 @@ const SwapMainLoad = ({
     setSwapUserInputAmount,
   } = useSwapActions().current;
   const [swapFromTokenBalance] = useSwapSelectedFromTokenBalanceAtom();
+  const [swapTokenBalanceMeta] = useSwapSelectedTokenBalanceMetaAtom();
   const [, setSwapShouldRefreshQuote] = useSwapShouldRefreshQuoteAtom();
   const [, setSwapBuildTxFetching] = useSwapBuildTxFetchingAtom();
   const [fromSelectTokenAtom] = useSwapSelectFromTokenAtom();
   const [toSelectTokenAtom, setSwapSelectToToken] = useSwapSelectToTokenAtom();
+  const hasXmrQuoteAddresses = hasRequiredXmrQuoteAddresses({
+    swapType: swapTypeSwitch,
+    fromNetworkId: fromSelectTokenAtom?.networkId,
+    toNetworkId: toSelectTokenAtom?.networkId,
+    fromAccountId: swapFromAddressInfo.accountInfo?.account?.id,
+    fromAddress: swapFromAddressInfo.address,
+    toAddress: toAddressInfo.address,
+  });
   const { slippageItem } = useSwapSlippagePercentageModeInfo();
   const [currentQuote] = useSwapQuoteCurrentSelectAtom();
   const [, setSwapSteps] = useSwapStepsAtom();
@@ -523,6 +556,7 @@ const SwapMainLoad = ({
   const dialogClose = useCallback(
     (reason: ISwapReviewCloseReason = 'user') => {
       activeReviewRef.current = undefined;
+      xmrPaymentCheckRef.current = undefined;
       if (reason !== 'user') {
         reviewAnalyticsRef.current?.close(reason);
       }
@@ -803,14 +837,36 @@ const SwapMainLoad = ({
     fromSelectToken?.balanceParsed,
     swapFromAddressInfo.address,
   ]);
-  const safeFromTokenBalanceAmount = useMemo(
-    () =>
-      getSwapSafeInputBalanceAmount({
+  const safeFromTokenBalanceAmount = useMemo(() => {
+    if (isFormSourceAccountUnresolved === undefined) {
+      return getSwapSafeInputBalanceAmount({
         balance: fromTokenBalance,
         fallbackBalance: fallbackFromTokenBalance,
+      });
+    }
+    return getSwapSafeInputBalanceAmount({
+      balance: resolveVerifiedSwapBalance({
+        balance: fromTokenBalance,
+        balanceMeta: swapTokenBalanceMeta.from,
+        token: fromSelectToken,
+        accountAddress: swapFromAddressInfo.address,
+        accountIdentity: buildSwapBalanceAccountIdentity(
+          swapFromAddressInfo.activeAccount,
+        ),
+        isAddressInfoReady: swapFromAddressInfo.isAddressInfoReady,
+        isSourceAccountUnresolved: isFormSourceAccountUnresolved,
       }),
-    [fallbackFromTokenBalance, fromTokenBalance],
-  );
+    });
+  }, [
+    fallbackFromTokenBalance,
+    fromSelectToken,
+    fromTokenBalance,
+    isFormSourceAccountUnresolved,
+    swapFromAddressInfo.activeAccount,
+    swapFromAddressInfo.address,
+    swapFromAddressInfo.isAddressInfoReady,
+    swapTokenBalanceMeta.from,
+  ]);
   const [swapNativeTokenReserveGas] = useSwapNativeTokenReserveGasAtom();
   const swapSlippageRef = useRef(slippageItem);
   if (swapSlippageRef.current !== slippageItem) {
@@ -979,6 +1035,7 @@ const SwapMainLoad = ({
   }, [navigation, storeName]);
 
   const refreshAction = useCallback(() => {
+    if (isFormSourceAccountUnresolved) return;
     void quoteAction(
       swapSlippageRef.current,
       swapFromAddressInfo?.address,
@@ -990,6 +1047,7 @@ const SwapMainLoad = ({
       toAddressInfo?.address,
     );
   }, [
+    isFormSourceAccountUnresolved,
     quoteAction,
     swapFromAddressInfo?.address,
     swapFromAddressInfo?.accountInfo?.account?.id,
@@ -997,118 +1055,162 @@ const SwapMainLoad = ({
     toAddressInfo?.address,
   ]);
 
-  const reserveGasFormatter: INumberFormatProps = useMemo(() => {
-    return {
-      formatter: 'balance',
-      formatterOptions: {
-        tokenSymbol: fromSelectToken?.symbol,
-      },
-    };
-  }, [fromSelectToken?.symbol]);
-
+  const fromNetworkId = fromSelectToken?.networkId;
+  const reserveGas = swapNativeTokenReserveGas.find(
+    (item) => item.networkId === fromNetworkId,
+  )?.reserveGas;
   const shouldReserveFromTokenGas = shouldReserveSwapGas(fromSelectToken);
-  const checkNativeTokenGasToast = useCallback(() => {
-    let maxAmount = safeFromTokenBalanceAmount;
-    if (!maxAmount) {
-      return undefined;
-    }
-    if (shouldReserveFromTokenGas) {
-      const reserveGas = swapNativeTokenReserveGas.find(
-        (item) => item.networkId === fromSelectToken?.networkId,
-      )?.reserveGas;
-      const reserveGasBN = new BigNumber(reserveGas ?? '');
-      if (
-        reserveGasBN.isFinite() &&
-        !reserveGasBN.isNaN() &&
-        reserveGasBN.gt(0)
-      ) {
-        maxAmount = BigNumber.max(
-          0,
-          maxAmount.minus(reserveGasBN),
-        ).decimalPlaces(
-          Number(fromSelectToken?.decimals ?? 6),
-          BigNumber.ROUND_DOWN,
-        );
-      }
-      let reserveGasFormatted: string | undefined | number = reserveGas;
-      if (reserveGas) {
-        reserveGasFormatted = numberFormat(
-          reserveGas.toString(),
-          reserveGasFormatter,
-        );
-      }
-      const message = intl.formatMessage(
-        {
-          id: reserveGasFormatted
-            ? ETranslations.swap_native_token_max_tip_already
-            : ETranslations.swap_native_token_max_tip,
-        },
-        {
-          num_token: reserveGasFormatted,
-        },
-      );
-      Toast.message({
-        title: message,
+
+  const maxAccountId = focusSwapPro
+    ? swapProAccount.result?.id
+    : swapFromAddressInfo.accountInfo?.account?.id;
+  const maxAccountAddress = focusSwapPro
+    ? swapProAccount.result?.addressDetail.address
+    : swapFromAddressInfo.address;
+  const applyMaxAmount = useCallback(
+    (rawAmount: string) => {
+      const maxAmountSnapshot = buildSwapMaxAmountSnapshot({
+        rawAmount,
+        token: fromSelectToken,
+        accountId: maxAccountId,
+        accountAddress: maxAccountAddress,
       });
+      if (!maxAmountSnapshot) return;
+      if (focusSwapPro && swapProTradeType === ESwapProTradeType.MARKET) {
+        setSwapProInputAmount(
+          maxAmountSnapshot.displayAmount,
+          maxAmountSnapshot,
+        );
+      } else {
+        setSwapUserInputAmount(ESwapDirectionType.FROM, {
+          value: maxAmountSnapshot.displayAmount,
+          isInput: true,
+          maxAmountSnapshot,
+        });
+      }
+    },
+    [
+      focusSwapPro,
+      fromSelectToken,
+      maxAccountAddress,
+      maxAccountId,
+      setSwapUserInputAmount,
+      setSwapProInputAmount,
+      swapProTradeType,
+    ],
+  );
+
+  const isXmrFromNetwork = isXmrSwapNetwork(fromNetworkId);
+  const canUseXmrMax =
+    isXmrFromNetwork &&
+    fromSelectToken?.isNative &&
+    isSwapOrBridge &&
+    isFocused &&
+    !isAppLocked &&
+    !focusSwapPro &&
+    !isFormSourceAccountUnresolved &&
+    swapFromAddressInfo.isAddressInfoReady &&
+    swapFromAddressInfo.networkId === fromNetworkId;
+  const xmrMaxSnapshot = fromTokenAmount.maxAmountSnapshot;
+  const currentXmrMax =
+    xmrMaxSnapshot &&
+    isSwapMaxAmountCurrent({
+      snapshot: xmrMaxSnapshot,
+      displayAmount: fromTokenAmount.value,
+      token: fromSelectToken,
+      accountAddress: maxAccountAddress,
+      accountId: maxAccountId,
+    })
+      ? xmrMaxSnapshot
+      : undefined;
+  const xmrPaymentAmount = currentXmrMax?.rawAmount ?? fromTokenAmount.value;
+  const verifiedXmrBalance = canUseXmrMax
+    ? resolveVerifiedSwapBalance({
+        balance: swapFromTokenBalance,
+        balanceMeta: swapTokenBalanceMeta.from,
+        token: fromSelectToken,
+        accountAddress: maxAccountAddress,
+        accountIdentity: buildSwapBalanceAccountIdentity(
+          swapFromAddressInfo.activeAccount,
+        ),
+        isAddressInfoReady: swapFromAddressInfo.isAddressInfoReady,
+      })
+    : undefined;
+  const { status: xmrPaymentStatus, retry: retryXmrPaymentCheck } =
+    useSwapXmrPaymentCheck({
+      networkId: canUseXmrMax && toSelectToken ? fromNetworkId : undefined,
+      accountId: maxAccountId,
+      fromAddress: maxAccountAddress,
+      amount: xmrPaymentAmount,
+      balance: verifiedXmrBalance,
+    });
+  const onBalanceMaxPress = useCallback(() => {
+    if (multiplierStatus !== 'ready' || !fromSelectToken) return;
+    if (isXmrFromNetwork && !canUseXmrMax) return;
+
+    const balance = isXmrFromNetwork
+      ? getSwapSafeInputBalanceAmount({ balance: verifiedXmrBalance })
+      : safeFromTokenBalanceAmount;
+    if (!balance) return;
+
+    const decimals = isXmrFromNetwork ? XMR_DECIMALS : fromSelectToken.decimals;
+    let maxAmount = balance;
+    if (shouldReserveFromTokenGas) {
+      const result = resolveSwapMaxAmountWithGasReserve({
+        balance,
+        reserveGas,
+        decimals,
+      });
+      if (result.notice === 'reserveExceedsBalance' && reserveGas) {
+        Toast.message({
+          title: intl.formatMessage(
+            { id: ETranslations.swap_max_insufficient_for_network_fees__msg },
+            {
+              token: fromSelectToken.symbol,
+              amount: numberFormat(reserveGas.toString(), {
+                formatter: 'balance',
+              }),
+            },
+          ),
+        });
+      } else if (result.notice === 'reserveUnknown') {
+        Toast.message({
+          title: intl.formatMessage({
+            id: ETranslations.swap_native_token_max_tip,
+          }),
+        });
+        if (isXmrFromNetwork) return;
+      }
+      maxAmount = result.maxAmount;
     }
-    return maxAmount;
+    if (!maxAmount.isFinite()) return;
+    const rawAmount = maxAmount
+      .decimalPlaces(decimals, BigNumber.ROUND_DOWN)
+      .toFixed();
+    if (
+      isXmrFromNetwork &&
+      currentXmrMax?.rawAmount === rawAmount &&
+      (xmrPaymentStatus === 'insufficient' || xmrPaymentStatus === 'checking')
+    ) {
+      // Reapplying Max would replace the snapshot and restart the quote.
+      retryXmrPaymentCheck();
+      return;
+    }
+    applyMaxAmount(rawAmount);
   }, [
+    applyMaxAmount,
+    canUseXmrMax,
+    currentXmrMax,
+    fromSelectToken,
+    intl,
+    isXmrFromNetwork,
+    multiplierStatus,
+    reserveGas,
+    retryXmrPaymentCheck,
     safeFromTokenBalanceAmount,
     shouldReserveFromTokenGas,
-    fromSelectToken?.networkId,
-    fromSelectToken?.decimals,
-    swapNativeTokenReserveGas,
-    intl,
-    reserveGasFormatter,
-  ]);
-
-  const onBalanceMaxPress = useCallback(() => {
-    // XMR fees are known once the exact provider transfer has been built.
-    if (
-      multiplierStatus !== 'ready' ||
-      isXmrSwapNetwork(fromSelectToken?.networkId)
-    )
-      return;
-    const maxAmount = checkNativeTokenGasToast();
-    if (!maxAmount || maxAmount.isNaN() || !maxAmount.isFinite()) {
-      return;
-    }
-    if (!fromSelectToken) return;
-    const maxRawAmount = maxAmount
-      .decimalPlaces(fromSelectToken.decimals, BigNumber.ROUND_DOWN)
-      .toFixed();
-    const maxAmountSnapshot = buildSwapMaxAmountSnapshot({
-      rawAmount: maxRawAmount,
-      token: fromSelectToken,
-      accountId: focusSwapPro
-        ? swapProAccount.result?.id
-        : swapFromAddressInfo.accountInfo?.account?.id,
-      accountAddress: focusSwapPro
-        ? swapProAccount.result?.addressDetail.address
-        : swapFromAddressInfo.address,
-    });
-    if (!maxAmountSnapshot) return;
-    if (focusSwapPro && swapProTradeType === ESwapProTradeType.MARKET) {
-      setSwapProInputAmount(maxAmountSnapshot.displayAmount, maxAmountSnapshot);
-    } else {
-      setSwapUserInputAmount(ESwapDirectionType.FROM, {
-        value: maxAmountSnapshot.displayAmount,
-        isInput: true,
-        maxAmountSnapshot,
-      });
-    }
-  }, [
-    checkNativeTokenGasToast,
-    multiplierStatus,
-    focusSwapPro,
-    fromSelectToken,
-    swapFromAddressInfo.address,
-    swapFromAddressInfo.accountInfo?.account?.id,
-    swapProAccount.result?.addressDetail.address,
-    swapProAccount.result?.id,
-    setSwapUserInputAmount,
-    setSwapProInputAmount,
-    swapProTradeType,
+    verifiedXmrBalance,
+    xmrPaymentStatus,
   ]);
 
   const onSelectPercentageStage = useCallback(
@@ -1607,20 +1709,93 @@ const SwapMainLoad = ({
         return;
       }
       const initialReviewIdentity = reviewInputRef.current.identity;
+      if (
+        isFormSourceAccountUnresolved !== undefined &&
+        (isFormSourceAccountUnresolved ||
+          !initialReviewIdentity.accountId ||
+          !initialReviewIdentity.fromAddress ||
+          !quoteActionLock.quoteRequestId ||
+          quoteActionLock.quoteRequestId !==
+            reviewInputRef.current.quoteRequestId ||
+          quoteActionLock.accountId !== initialReviewIdentity.accountId ||
+          quoteActionLock.address !== initialReviewIdentity.fromAddress)
+      ) {
+        return;
+      }
+      const isReviewInputCurrent = () =>
+        isFocusedRef.current &&
+        !isAppLockedRef.current &&
+        !activeReviewRef.current &&
+        reviewInputRef.current.quote === currentQuoteRes &&
+        reviewInputRef.current.quoteRequestId ===
+          quoteActionLock.quoteRequestId &&
+        isEqual(initialReviewIdentity, reviewInputRef.current.identity);
       const isPrivate =
         isSwapOrBridge && (quoteActionLock.incognito ?? swapIncognitoMode);
       if (isPrivate) {
         const verdict = await checkPrivacyRegion();
+        if (verdict !== 'allowed' || !isReviewInputCurrent()) {
+          return;
+        }
+      }
+      const payNetworkId = currentQuoteRes.fromTokenInfo.networkId;
+      const hasCheckedQuoteAmount =
+        isXmrSwapNetwork(payNetworkId) &&
+        readXmrSwapInputAmountAtomic(xmrPaymentAmount) ===
+          readXmrSwapAmountAtomic(currentQuoteRes.fromAmount);
+      if (
+        hasCheckedQuoteAmount &&
+        (xmrPaymentStatus === 'insufficient' || xmrPaymentStatus === 'checking')
+      )
+        return;
+      if (
+        isXmrSwapNetwork(payNetworkId) &&
+        !(hasCheckedQuoteAmount && xmrPaymentStatus === 'sufficient')
+      ) {
         if (
-          verdict !== 'allowed' ||
-          !isFocusedRef.current ||
-          activeReviewRef.current ||
-          reviewInputRef.current.quote !== currentQuoteRes ||
-          reviewInputRef.current.quoteRequestId !==
-            quoteActionLock.quoteRequestId ||
-          !isEqual(initialReviewIdentity, reviewInputRef.current.identity)
+          !isReviewInputCurrent() ||
+          xmrPaymentCheckRef.current?.isInputCurrent()
         ) {
           return;
+        }
+        const { accountId, fromAddress } = initialReviewIdentity;
+        const amountAtomic = readXmrSwapAmountAtomic(
+          currentQuoteRes.fromAmount,
+        );
+        const buildFailed = () =>
+          intl.formatMessage({
+            id: ETranslations.privacy_error_build_failed__msg,
+          });
+        if (!accountId || !fromAddress || !amountAtomic) {
+          Toast.error({ title: buildFailed() });
+          return;
+        }
+        const check = { isInputCurrent: isReviewInputCurrent };
+        xmrPaymentCheckRef.current = check;
+        const isCurrentCheck = () =>
+          xmrPaymentCheckRef.current === check && isReviewInputCurrent();
+        try {
+          await backgroundApiProxy.serviceSwap.checkXmrSwapPaymentWithFee({
+            networkId: payNetworkId,
+            accountId,
+            fromAddress,
+            amountAtomic,
+          });
+          if (!isCurrentCheck()) return;
+        } catch (error) {
+          if (isCurrentCheck()) {
+            Toast.error({
+              title:
+                error instanceof Error && error.message
+                  ? error.message
+                  : buildFailed(),
+            });
+          }
+          return;
+        } finally {
+          if (xmrPaymentCheckRef.current === check) {
+            xmrPaymentCheckRef.current = undefined;
+          }
         }
       }
       const isScaledLimit =
@@ -1924,6 +2099,8 @@ const SwapMainLoad = ({
       readScaledSwapLimitReviewAmounts,
       isSwapProMarketPresetLoading,
       currentQuoteRes,
+      xmrPaymentAmount,
+      xmrPaymentStatus,
       multiplierStatus,
       fromSelectToken,
       toSelectToken,
@@ -1952,6 +2129,7 @@ const SwapMainLoad = ({
       beginSwapReview,
       invalidateSwapReview,
       isMarketEmbeddedSwap,
+      isFormSourceAccountUnresolved,
       analyticsSwapSource,
       pageType,
       isCustomRpcUnavailable,
@@ -2306,6 +2484,7 @@ const SwapMainLoad = ({
           onBalanceMaxPress={onBalanceMaxPress}
           onPreSwap={onPreSwap}
           privacyRegion={privacyRegion}
+          xmrPaymentStatus={xmrPaymentStatus}
           onToAnotherAddressModal={onToAnotherAddressModal}
           onOpenProviderList={onOpenProviderList}
           refreshAction={refreshAction}
@@ -2313,6 +2492,7 @@ const SwapMainLoad = ({
           quoteLoading={quoteLoading}
           quoteEventFetching={quoteEventFetching}
           swapTypeSwitch={swapTypeSwitch}
+          hasXmrQuoteAddresses={hasXmrQuoteAddresses}
           routeSwapType={swapInitParams?.swapTabSwitchType}
           alerts={alerts}
           isWrapped={!!isWrapped}
@@ -2355,12 +2535,14 @@ const SwapMainLoad = ({
         onBalanceMaxPress={onBalanceMaxPress}
         onPreSwap={onPreSwap}
         privacyRegion={privacyRegion}
+        xmrPaymentStatus={xmrPaymentStatus}
         onToAnotherAddressModal={onToAnotherAddressModal}
         onOpenProviderList={onOpenProviderList}
         refreshAction={refreshAction}
         quoteResult={quoteResult}
         quoteLoading={quoteLoading}
         quoteEventFetching={quoteEventFetching}
+        hasXmrQuoteAddresses={hasXmrQuoteAddresses}
         alerts={alerts}
         onTokenPress={onTokenPress}
         onSelectRecentTokenPairs={onSelectRecentTokenPairs}
@@ -2391,12 +2573,14 @@ const SwapMainLoad = ({
     onBalanceMaxPress,
     onPreSwap,
     privacyRegion,
+    xmrPaymentStatus,
     onToAnotherAddressModal,
     onOpenProviderList,
     refreshAction,
     quoteResult,
     quoteLoading,
     quoteEventFetching,
+    hasXmrQuoteAddresses,
     alerts,
     onTokenPress,
     onSelectRecentTokenPairs,
@@ -2784,6 +2968,7 @@ const SwapMainLandWithPageType = (props: ISwapMainLoadProps) => {
   );
   const tradeAgainHandler = useMemo(
     () => ({
+      storeName: providedStoreName,
       isAllowed: isTradeAgainAllowed,
       refreshEligibility: (params: ISwapInitParams) =>
         refreshMarketStockTradeAgainEligibility(
@@ -2792,7 +2977,7 @@ const SwapMainLandWithPageType = (props: ISwapMainLoadProps) => {
         ),
       handle: onTradeAgainFromHistory,
     }),
-    [isTradeAgainAllowed, onTradeAgainFromHistory],
+    [isTradeAgainAllowed, onTradeAgainFromHistory, providedStoreName],
   );
   let entryStoreName = EJotaiContextStoreNames.swap;
   if (pageType === EPageType.modal) {
@@ -2856,6 +3041,12 @@ const SwapMainLandWithPageType = (props: ISwapMainLoadProps) => {
   const isSwapTabPrefillPending = Boolean(
     effectiveSwapInitParams?.swapTabPrefill,
   );
+  const formSource = useSwapFormSourceAccountState(
+    !effectiveSwapInitParams?.tradeAgainFromHistory &&
+      effectiveSwapInitParams?.swapSource === ESwapSource.WALLET_HOME_TOKEN_LIST
+      ? effectiveSwapInitParams.importFromAccount
+      : undefined,
+  );
   const historyChannelSourceKey =
     activeHistoryEntry?.sourceIntentKey ?? sourceIntentKey;
   const channelIntent = useMemo(
@@ -2913,13 +3104,15 @@ const SwapMainLandWithPageType = (props: ISwapMainLoadProps) => {
                   <SwapTabPrefillPendingContext.Provider
                     value={isSwapTabPrefillPending}
                   >
-                    <SwapMainLoad
-                      {...props}
-                      storeName={storeName}
-                      pageType={pageType}
-                      pendingSwapDraft={pendingSwapDraft}
-                      swapInitParams={effectiveSwapInitParams}
-                    />
+                    <SwapFormSourceAccountContext.Provider value={formSource}>
+                      <SwapMainLoad
+                        {...props}
+                        storeName={storeName}
+                        pageType={pageType}
+                        pendingSwapDraft={pendingSwapDraft}
+                        swapInitParams={effectiveSwapInitParams}
+                      />
+                    </SwapFormSourceAccountContext.Provider>
                   </SwapTabPrefillPendingContext.Provider>
                 </SwapHistoryScrollRefContext.Provider>
               </SwapHistoryChannelIntentContext.Provider>

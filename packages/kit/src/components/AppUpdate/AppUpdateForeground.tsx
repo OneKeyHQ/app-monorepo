@@ -189,7 +189,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
     [holdDeferredGuides],
   );
   const {
-    downloadPackage,
+    downloadPackage: downloadUpdatePackage,
     verifyPackage,
     verifyASC,
     downloadASC,
@@ -245,6 +245,15 @@ export function useAppUpdateForegroundEffects(enabled = true) {
       }, 0);
     },
     [appUpdateInfo.updateStrategy, navigation, scheduleUpdateUi],
+  );
+
+  const downloadPackage = useCallback(
+    () =>
+      downloadUpdatePackage({
+        onForceUpdate: (latestVersion) =>
+          toUpdatePreviewPage(true, { latestVersion, isForceUpdate: true }),
+      }),
+    [downloadUpdatePackage, toUpdatePreviewPage],
   );
 
   // OK-55397: silent updates no longer show a "ready" dialog. The downloaded

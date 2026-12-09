@@ -1,5 +1,6 @@
 import BigNumber from 'bignumber.js';
 
+import type { IPerpPortfolioParams } from '@onekeyhq/shared/src/routes/perp';
 import {
   isSpotInstrument,
   isUsdcDenominatedFee,
@@ -13,8 +14,12 @@ import type {
   IUserNonFundingLedgerUpdatesResponse,
 } from '@onekeyhq/shared/types/hyperliquid/sdk';
 
-export type IPortfolioTimePeriod = 'day' | 'week' | 'month' | 'allTime';
-export type IPortfolioChartType = 'accountValue' | 'pnl' | 'funding';
+export type IPortfolioTimePeriod = NonNullable<
+  IPerpPortfolioParams['initialTimePeriod']
+>;
+export type IPortfolioChartType = NonNullable<
+  IPerpPortfolioParams['initialChartType']
+>;
 export type IPortfolioPnlType = 'all' | 'perps' | 'spot';
 
 export type IPortfolioChartData = {
@@ -131,6 +136,48 @@ function subtractHistory(
 function getFundingPayment(record: IUserFunding) {
   const payment = new BigNumber(record.delta.usdc);
   return payment.isFinite() ? payment : null;
+}
+
+export function getPortfolioPeriodSummary(
+  portfolioData: IPortfolioData,
+  timePeriod: IPortfolioTimePeriod,
+) {
+  const metrics = getPortfolioMetrics(
+    portfolioData,
+    COMBINED_PERIOD_KEY_MAP[timePeriod],
+  );
+  if (!metrics) return undefined;
+  const { accountValueHistory, pnlHistory } = metrics;
+  const chart = formatHistory(accountValueHistory);
+  const firstPnl = new BigNumber(pnlHistory[0]?.[1] ?? NaN);
+  const periodPnl = new BigNumber(pnlHistory.at(-1)?.[1] ?? NaN).minus(
+    firstPnl,
+  );
+  const pnl =
+    pnlHistory.length > 1 && periodPnl.isFinite()
+      ? periodPnl.toNumber()
+      : undefined;
+
+  if (pnl === undefined || accountValueHistory.length !== pnlHistory.length) {
+    return { chart, pnl, pnlPercent: undefined };
+  }
+
+  // Equity minus the PnL change is opening equity plus cumulative net deposits.
+  // The leaderboard uses the peak of that capital over the window, with a $100 floor.
+  let peakCapital = new BigNumber(100);
+  for (const [index, [time, equity]] of accountValueHistory.entries()) {
+    const [pnlTime, cumulativePnl] = pnlHistory[index];
+    const capital = new BigNumber(equity).minus(cumulativePnl).plus(firstPnl);
+    if (time !== pnlTime || !capital.isFinite()) {
+      return { chart, pnl, pnlPercent: undefined };
+    }
+    peakCapital = BigNumber.maximum(peakCapital, capital);
+  }
+  return {
+    chart,
+    pnl,
+    pnlPercent: periodPnl.times(100).div(peakCapital).toNumber(),
+  };
 }
 
 export function buildPortfolioChartData({

@@ -215,8 +215,20 @@ export interface ISwapTabPrefill {
 }
 
 export interface ISwapInitParams {
+  stockFunding?: {
+    accountKey: string;
+    indexedAccountId?: string;
+    otherWalletTypeAccountId?: string;
+  };
   // The current Market token side; resolved using Swap's loaded capabilities.
   marketSwapDirection?: 'from' | 'to';
+  importFromAccount?: {
+    networkId: string;
+    walletId: string;
+    indexedAccountId: string;
+    accountId: string;
+    deriveType: IAccountDeriveTypes;
+  };
   importFromToken?: ISwapToken;
   importToToken?: ISwapToken;
   importAccountKey?: string;

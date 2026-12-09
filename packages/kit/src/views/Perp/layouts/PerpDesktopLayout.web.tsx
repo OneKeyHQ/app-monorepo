@@ -23,7 +23,6 @@ import {
 } from '@onekeyhq/components';
 import { usePerpsLayoutStateAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { PERP_LAYOUT_CONFIG } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
 
 import { FavoritesBar } from '../components/FavoritesBar/FavoritesBar.web';
@@ -82,8 +81,7 @@ function PerpDesktopLayout() {
   }, []);
 
   const chartExpanded = layoutState.chartExpanded ?? false;
-  const supportsTickerSidebar =
-    gt2xl && !chartExpanded && (platformEnv.isWeb || platformEnv.isDesktop);
+  const supportsTickerSidebar = gt2xl && !chartExpanded;
   const sidebarCollapsed = layoutState.marketSidebarCollapsed ?? false;
   const toggleTickerSidebar = useCallback(() => {
     setLayoutState((prev) => ({

@@ -120,7 +120,6 @@ const contextMark = '50000';
 let exchangeLeverage = 10;
 let exchangeMode: 'cross' | 'isolated' = 'cross';
 let selectedLeverage = 2;
-const isWide = false;
 const mobileMode = 'simple';
 const pendingLeverageAtom = atom<
   Partial<Record<string, IPerpsSimplePendingLeverage>>
@@ -364,13 +363,14 @@ const mocks = {
     }),
     Button: Box,
     Icon: Empty,
+    Spinner: () => <div role="progressbar" />,
     SizableText: Box,
     Switch: Box,
     XStack: Box,
     YStack: Box,
     Toast: { error: jest.fn(), success: jest.fn() },
     Haptics: { impact: jest.fn(), warning: jest.fn() },
-    useMedia: () => ({ gtMd: isWide }),
+    useMedia: () => ({ gtMd: false, md: true }),
     useTheme: () => ({
       neutral3: { val: '#eee' },
       bgPrimary: { val: '#111' },
@@ -389,7 +389,7 @@ const mocks = {
   },
   '@onekeyhq/shared/src/platformEnv': {
     __esModule: true,
-    default: { isNative: false, isWeb: true },
+    default: { isNative: true, isWeb: false },
   },
   '@onekeyhq/shared/src/keyboard': { dismissKeyboardWithDelay: jest.fn() },
   '@onekeyhq/kit/src/hooks/useAppNavigation': {
@@ -645,7 +645,6 @@ beforeEach(() => {
   markPx = undefined;
   skipOrderConfirm = false;
   setManualAmount('100');
-  mocks['@onekeyhq/shared/src/platformEnv'].default.isNative = false;
   route.params.side = 'long';
   instrument.coin = 'BTC';
   getWarning.mockReturnValue(undefined);
@@ -667,6 +666,25 @@ function tapPercentage(view: ReturnType<typeof render>, percent: number) {
   );
   view.rerender(<PerpSimpleOrder />);
 }
+
+it('waits for the routed market before showing the order form', async () => {
+  instrument.coin = 'ETH';
+  const view = render(<PerpSimpleOrder />);
+  expect(view.getByRole('progressbar')).toBeTruthy();
+  expect(view.queryByTestId('perps-simple-submit')).toBeNull();
+  await act(async () => {});
+  expect(switchTradeInstrument).toHaveBeenCalledWith(
+    expect.objectContaining({ coin: 'BTC', mode: 'perp' }),
+  );
+
+  instrument.coin = 'BTC';
+  view.rerender(<PerpSimpleOrder />);
+  expect(view.queryByRole('progressbar')).toBeNull();
+  expect(view.getByTestId('perps-simple-submit').hasAttribute('disabled')).toBe(
+    false,
+  );
+  expect(sdkOrder).not.toHaveBeenCalled();
+});
 
 it('names the amount slider and announces its selected percentage', () => {
   const view = render(<PerpSimpleOrder />);
@@ -718,7 +736,6 @@ it.each([
 ] as const)(
   'accepts native %s keypad input after moving the slider back to zero',
   (unit, selectedAmount) => {
-    mocks['@onekeyhq/shared/src/platformEnv'].default.isNative = true;
     testStore.set(draftAtom(), {
       scope: `${accountA}:BTC`,
       side: 'long',
@@ -783,7 +800,6 @@ it('restores the manual draft when a native size drag is cancelled', () => {
     )
     .mockImplementation((props) => <NativeDottedSlider {...props} />);
   try {
-    mocks['@onekeyhq/shared/src/platformEnv'].default.isNative = true;
     const page = render(<PerpSimpleOrder />);
     const amount = page.getByTestId('perps-simple-amount');
     const original = testStore.get(draftAtom());

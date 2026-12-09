@@ -86,9 +86,11 @@ import {
   shouldShowProtocolLendingFallbackWarning,
 } from './protocolLendingActionUtils';
 import {
-  type IProtocolPositionActionSuccessParams,
   ProtocolPositionActionAmountInput,
   ProtocolPositionActionAnchor,
+} from './ProtocolPositionActionDialog';
+import {
+  type IProtocolPositionActionSuccessParams,
   ProtocolPositionActionKeyboardDismissFooter,
   clampAmountDecimals,
   getActionLabel,
@@ -96,7 +98,7 @@ import {
   isUserRejectedErrorMessage,
   showProtocolPositionActionErrorToast,
   useProtocolPositionActionSubmit,
-} from './ProtocolPositionActionDialog';
+} from './ProtocolPositionActionDialogShared';
 import { shouldShowProtocolPositionActionInlineSubmitError } from './protocolPositionActionErrorUtils';
 import { resolveProtocolPositionActionDialogLayout } from './protocolPositionActionLayoutUtils';
 import { ProtocolPositionAssetPill } from './ProtocolPositionAssetPill';
@@ -147,7 +149,7 @@ const EMPTY_BORROW_ASSETS_LIST: IBorrowAssetsList = {
   assets: [] as IBorrowAsset[],
 };
 
-// Mirrors DEFI_ACTION_HERO_MIN_HEIGHT in ProtocolPositionActionDialog so the
+// Matches the shared DEFI_ACTION_HERO_MIN_HEIGHT so the
 // loading skeleton reserves the same amount-hero height.
 const BORROW_HERO_SKELETON_HEIGHT = 128;
 // 32px viewport inset + 70px header + 58px footer + 20px body host padding.

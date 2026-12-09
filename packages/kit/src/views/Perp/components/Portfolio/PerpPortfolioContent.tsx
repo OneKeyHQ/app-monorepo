@@ -51,7 +51,6 @@ import { usePerpUserFundingHistory } from '../../hooks/usePerpOrderInfoPanel';
 import { usePerpsActivePositionsByAddress } from '../../hooks/usePerpsActivePositionsByAddress';
 import { useShowDepositWithdrawModal } from '../../hooks/useShowDepositWithdrawModal';
 import { usePerpDialogButtonSize } from '../PerpDialogLayout';
-import { PerpsPartialAccountValueWarning } from '../TradingPanel/components/PerpsAccountNumberValue';
 
 import { PerpFundingBreakdown } from './PerpFundingBreakdown';
 import {
@@ -72,6 +71,7 @@ import type { BaselineSeriesPartialOptions } from 'lightweight-charts';
 interface IPerpPortfolioContentProps {
   isMobile?: boolean;
   initialChartType?: IPortfolioChartType;
+  initialTimePeriod?: IPortfolioTimePeriod;
   onStartTrading?: () => void;
 }
 
@@ -260,6 +260,7 @@ function PerpPortfolioContentComponent({
   onStartTrading,
   isMobile = false,
   initialChartType = 'accountValue',
+  initialTimePeriod = 'month',
 }: IPerpPortfolioContentProps) {
   const intl = useIntl();
   const dialogButtonSize = usePerpDialogButtonSize();
@@ -360,7 +361,8 @@ function PerpPortfolioContentComponent({
     activeAccount?.accountAddress,
   ).length;
 
-  const [timePeriod, setTimePeriod] = useState<IPortfolioTimePeriod>('month');
+  const [timePeriod, setTimePeriod] =
+    useState<IPortfolioTimePeriod>(initialTimePeriod);
   const [chartType, setChartType] =
     useState<IPortfolioChartType>(initialChartType);
   const [pnlType, setPnlType] = useState<IPortfolioPnlType>('all');
@@ -602,12 +604,12 @@ function PerpPortfolioContentComponent({
   }, [fillsStats.mostTraded, spotPairDisplayMap]);
 
   // Account Health computed values
+  const healthEquity = parseFloat(computedValue?.accountHealthEquityUsd ?? '0');
   const leverageRaw = useMemo(() => {
     const ntlPos = parseFloat(accountSummary?.totalNtlPos ?? '0');
-    const acctVal = parseFloat(computedValue?.accountValue ?? '0');
-    if (acctVal <= 0) return acctVal < 0 ? MAX_LEVERAGE_GAUGE : 0;
-    return Math.abs(ntlPos) / acctVal;
-  }, [accountSummary?.totalNtlPos, computedValue?.accountValue]);
+    if (healthEquity <= 0) return healthEquity < 0 ? MAX_LEVERAGE_GAUGE : 0;
+    return Math.abs(ntlPos) / healthEquity;
+  }, [accountSummary?.totalNtlPos, healthEquity]);
   const leverageText = leverageRaw > 0 ? `${leverageRaw.toFixed(2)}x` : '--';
   const leverageGaugePct = Math.min(
     (leverageRaw / MAX_LEVERAGE_GAUGE) * 100,
@@ -616,10 +618,8 @@ function PerpPortfolioContentComponent({
 
   const marginUsedRaw = parseFloat(accountSummary?.totalMarginUsed ?? '0');
   const marginUsedText = formatPerpsCompactUsd(marginUsedRaw);
-  const acctValRaw = parseFloat(computedValue?.accountValue ?? '0');
-  // Gauge: margin used as % of account value
   const marginUsedGaugePct =
-    acctValRaw > 0 ? (marginUsedRaw / acctValRaw) * 100 : 0;
+    healthEquity > 0 ? (marginUsedRaw / healthEquity) * 100 : 0;
 
   const marginPercentRaw = parseFloat(mmrData?.mmrPercent ?? '0');
   const marginPercentText = mmrData?.mmrPercent
@@ -1286,9 +1286,6 @@ function PerpPortfolioContentComponent({
           <SizableText size="$heading4xl" color="$text">
             {accountValue}
           </SizableText>
-          {computedValue?.isAccountValuePartial ? (
-            <PerpsPartialAccountValueWarning />
-          ) : null}
         </XStack>
         <XStack gap="$1.5" alignItems="center">
           <SizableText size="$bodySm" color="$textSubdued">
@@ -1315,9 +1312,6 @@ function PerpPortfolioContentComponent({
             <SizableText size="$heading2xl" color="$text">
               {accountValue}
             </SizableText>
-            {computedValue?.isAccountValuePartial ? (
-              <PerpsPartialAccountValueWarning />
-            ) : null}
           </XStack>
         </YStack>
         <YStack gap="$0.5" alignItems="flex-end">

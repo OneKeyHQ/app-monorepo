@@ -322,7 +322,9 @@ function EarnHomeBannerItem({ item }: { item: IEarnPageBannerListItem }) {
       {...(isPressable
         ? {
             role: 'button' as const,
-            cursor: 'pointer' as const,
+            cursor: platformEnv.isNativeAndroid
+              ? undefined
+              : ('pointer' as const),
             pressStyle: { scale: 0.98 },
             onPress: handlePress,
             // Web only: a tab stop and Enter or Space, which a bare click
@@ -423,6 +425,7 @@ function EarnHomeBannerItem({ item }: { item: IEarnPageBannerListItem }) {
                 its parents, breaks the effect until the animation ends. */}
             {showInfoContent ? <EarnHomeBannerInfoGlass /> : null}
             <XStack
+              collapsable={platformEnv.isNativeAndroid ? false : undefined}
               flex={1}
               px="$3"
               gap="$3"
