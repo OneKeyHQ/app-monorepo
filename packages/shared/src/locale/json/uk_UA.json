@@ -5750,6 +5750,8 @@
   "referral_accept_invite_from__title": "{name} запрошує вас",
   "referral_accept_invite_invalid__desc": "Реферальний код {code} не можна використати. Ви можете продовжувати користуватися OneKey як зазвичай.",
   "referral_accept_invite_invalid__title": "Запрошення недоступне",
+  "referral_accept_invite_no_eligible_wallet__desc": "Немає відповідних гаманців. До кожного гаманця можна прив’язати один код протягом 14 днів після створення.",
+  "referral_accept_invite_wallets_load_failed__msg": "Не вдалося завантажити ваші гаманці",
   "referral_all_levels__title": "Усі рівні",
   "referral_bind_question__desc": "Вас запросив друг?",
   "referral_code_created__desc": "Створено {date}",
