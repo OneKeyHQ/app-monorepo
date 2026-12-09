@@ -1,5 +1,5 @@
 import {
-  preloadEarnLendingDetails,
+  preloadBorrowReserveDetails,
   preloadEarnPositions,
   preloadEarnProtocolDetails,
 } from '@onekeyhq/kit/src/routes/Tab/Earn/router';
@@ -15,6 +15,6 @@ export const warmEarnProtocolDetails = () => {
   preloadEarnProtocolDetails().catch(() => undefined);
 };
 
-export const warmEarnLendingDetails = () => {
-  preloadEarnLendingDetails().catch(() => undefined);
+export const warmLendingReserve = () => {
+  preloadBorrowReserveDetails().catch(() => undefined);
 };

@@ -4,7 +4,6 @@ import { useIntl } from 'react-intl';
 import { useReducedMotion } from 'react-native-reanimated';
 
 import {
-  Empty,
   SizableText,
   Spinner,
   Stack,
@@ -23,11 +22,11 @@ import { ANIMATE_ONLY_BG_COLOR } from '../../../components/desktopHome/earnDeskt
 import { buildKeyboardPressProps } from '../../../components/desktopHome/earnDesktopPressable';
 
 import { useGroupExpansion } from './GroupRow';
+import { PortfolioListEmpty } from './PortfolioEmptyRows';
 import { RewardsClaimableList } from './RewardsClaimableList';
 import { RewardsLedgerList } from './RewardsLedgerList';
 import { RewardsPendingList } from './RewardsPendingList';
 
-import type { IEarnPositionCardHandlers } from './EarnPositionCard';
 import type { IEarnPositionRewardGroup } from './earnPositionModel';
 
 export const REWARDS_STAGES: IEarnRewardsPortfolioStage[] = [
@@ -69,7 +68,8 @@ function StagePills({
             role="button"
             aria-pressed={selected}
             px="$3"
-            py="$1.5"
+            h="$8"
+            jc="center"
             borderRadius="$full"
             bg={selected ? '$bgActive' : '$bgSubdued'}
             hoverStyle={selected ? undefined : { bg: '$bgHover' }}
@@ -110,7 +110,6 @@ function BasicRewardsTab({
   pendingGroups,
   positions,
   networkFilter,
-  onManage,
 }: {
   stage: IEarnRewardsPortfolioStage;
   onStageChange: (stage: IEarnRewardsPortfolioStage) => void;
@@ -121,7 +120,7 @@ function BasicRewardsTab({
   isLedgerUnavailable?: boolean;
   isPositionsUnavailable?: boolean;
   isPositionsLoading?: boolean;
-  onRetryLedger?: () => Promise<void>;
+  onRetryLedger: () => Promise<void>;
   /** the positions' claimable rewards, one group per protocol per network */
   claimableGroups: IEarnPositionRewardGroup[];
   /** the positions' rewards the server marked pending, grouped the same way */
@@ -130,7 +129,7 @@ function BasicRewardsTab({
   positions: IEarnPortfolioPosition[];
   /** the page's network chip; sits under the stage pills on this tab, unless the wide layout's tab row holds it */
   networkFilter: React.ReactNode;
-} & IEarnPositionCardHandlers) {
+}) {
   const intl = useIntl();
   const expansion = useGroupExpansion();
   const labels: Record<IEarnRewardsPortfolioStage, string> = {
@@ -164,7 +163,6 @@ function BasicRewardsTab({
         isLoading={isStageLoading}
         isUnavailable={isUnavailable}
         emptyTitle={emptyTitle}
-        onManage={onManage}
       />
     );
   } else if (stage === 'pending') {
@@ -187,8 +185,8 @@ function BasicRewardsTab({
   } else if (groups.length === 0 && isUnavailable) {
     content = null;
   } else if (groups.length === 0) {
-    // the design's empty state (figma 30189-10621): illustration and title only
-    content = <Empty illustration="BlockCoins" title={emptyTitle} />;
+    // The list's shape stays (dev-doc §3.8): Paid with nothing in it (P156)
+    content = <PortfolioListEmpty title={emptyTitle} />;
   } else {
     content = <RewardsLedgerList groups={groups} expansion={expansion} />;
   }
@@ -203,7 +201,7 @@ function BasicRewardsTab({
           </Stack>
         ) : null}
       </YStack>
-      {isLedgerUnavailable && onRetryLedger ? (
+      {isLedgerUnavailable ? (
         <EarnAccountMarketsError
           onRetry={onRetryLedger}
           testID="earn-rewards-retry"
