@@ -13,6 +13,7 @@ import {
   swapSelectToTokenAtom,
   swapSelectedFromTokenBalanceAtom,
   swapSelectedToTokenBalanceAtom,
+  swapSelectedTokenBalanceMetaAtom,
   swapSelectedTokensColdStartContextAtom,
   swapTypeSwitchAtom,
 } from '../../../states/jotai/contexts/swap/atoms';
@@ -174,12 +175,23 @@ describe('one Swap & Bridge pair for the Trade tab and the Home column', () => {
     panel.set(swapFromTokenAmountAtom(), { value: '0.5', isInput: true });
     panel.set(swapSelectedFromTokenBalanceAtom(), '2');
     panel.set(swapSelectedToTokenBalanceAtom(), '30');
+    const fromBalanceOwner = { tokenKey: 'eth', unverified: false };
+    panel.set(swapSelectedTokenBalanceMetaAtom(), {
+      from: fromBalanceOwner,
+      to: { tokenKey: 'usdt', unverified: false },
+    });
     trade.set(swapSelectToTokenAtom(), wbtc);
     await settle();
     expect(readPair(panel)).toEqual(['ETH', 'WBTC']);
     expect(panel.get(swapFromTokenAmountAtom()).value).toBe('0.5');
     expect(panel.get(swapSelectedFromTokenBalanceAtom())).toBe('2');
     expect(panel.get(swapSelectedToTokenBalanceAtom())).toBe('');
+    // The record of whose balance it was goes with the balance, or a later
+    // return to USDT would read the emptied figure as a verified one.
+    expect(panel.get(swapSelectedTokenBalanceMetaAtom())).toEqual({
+      from: fromBalanceOwner,
+      to: { unverified: false },
+    });
   });
 
   it('does not hand over a form emptied to wait for its default pair', async () => {

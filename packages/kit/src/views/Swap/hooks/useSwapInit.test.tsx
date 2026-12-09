@@ -2517,6 +2517,65 @@ describe('empty Swap bootstrap with a newer restored account revision', () => {
         mockStore.get(swapSelectedTokensColdStartContextAtom())?.accountKey,
       ).toBe('bootstrap-wallet|another-account|default');
     });
+
+    it('leaves a pair that was replaced while its Home sync was pending', async () => {
+      mockStore.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
+      mockStore.set(swapSelectFromTokenAtom(), chosenFrom);
+      mockStore.set(swapSelectToTokenAtom(), marketToken);
+      mockStore.set(swapSelectedTokensColdStartContextAtom(), {
+        accountKey: ownerKey,
+        networkId: 'evm--1',
+        swapType: ESwapTabSwitchType.SWAP,
+        updatedAt: 1,
+      });
+      mockStore.set(swapInitialSelectedTokensSyncedAtom(), true);
+      const anotherHome = {
+        ...homeInfo,
+        selectedAccount: {
+          ...homeSelectedAccount,
+          indexedAccountId: 'another-account',
+          networkId: sol.networkId,
+        },
+        selectedAccountUpdatedAt: 300,
+      };
+      jest
+        .mocked(getLatestHomeSelectedAccountInfo)
+        .mockResolvedValue(anotherHome);
+      jest
+        .mocked(getHomeSelectedAccountInfoFromContextStore)
+        .mockReturnValue(anotherHome);
+      mockFetchNetworks.mockResolvedValue([configuredNetwork]);
+      const updateGate = deferred<void>();
+      mockUpdateSelectedAccount.mockImplementationOnce(async (update) => {
+        await updateGate.promise;
+        selectedAccount = update.builder(selectedAccount);
+        return { outcome: 'commit' };
+      });
+      const view = renderMarket({});
+      await waitFor(() => expect(mockUpdateSelectedAccount).toHaveBeenCalled());
+      // The form that started the sync is replaced by one that loads another
+      // pair, as the Home trade column does for another Home network.
+      view.unmount();
+      const replacementContext = {
+        accountKey: 'bootstrap-wallet|another-account|default',
+        networkId: sol.networkId,
+        swapType: ESwapTabSwitchType.SWAP,
+        updatedAt: 2,
+      };
+      act(() => {
+        mockStore.set(swapSelectFromTokenAtom(), marketToken);
+        mockStore.set(swapSelectToTokenAtom(), chosenFrom);
+        mockStore.set(
+          swapSelectedTokensColdStartContextAtom(),
+          replacementContext,
+        );
+      });
+      await act(async () => updateGate.resolve());
+      await act(async () => {});
+      expect(mockStore.get(swapSelectedTokensColdStartContextAtom())).toBe(
+        replacementContext,
+      );
+    });
   });
 
   it('retries one cancelled Home sync for an untouched empty entry', async () => {

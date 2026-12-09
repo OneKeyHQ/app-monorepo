@@ -2,17 +2,20 @@ import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms
 import type { ISwapSelectedTokensColdStartContext } from '@onekeyhq/shared/src/utils/swapColdStartCacheSnapshotUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import {
+  ESwapDirectionType,
   ESwapTabSwitchType,
   type ISwapToken,
 } from '@onekeyhq/shared/types/swap/types';
 
 import {
+  EMPTY_SWAP_SELECTED_TOKEN_BALANCE_META,
   swapLastNonLimitSelectedTokensAtom,
   swapManualSelectQuoteProvidersAtom,
   swapSelectFromTokenAtom,
   swapSelectToTokenAtom,
   swapSelectedFromTokenBalanceAtom,
   swapSelectedToTokenBalanceAtom,
+  swapSelectedTokenBalanceMetaAtom,
   swapSelectedTokensColdStartContextAtom,
   swapTypeSwitchAtom,
 } from '../../../states/jotai/contexts/swap/atoms';
@@ -105,6 +108,25 @@ function readSwapStorePair(store: IJotaiContextStore) {
   };
 }
 
+// The balance on screen was read for the token that leaves, and so was the
+// record of whose balance it is. Both go, as when the form drops a token itself
+// (resetSwapTokenData).
+function clearSwapStoreTokenBalance(
+  store: IJotaiContextStore,
+  direction: ESwapDirectionType,
+) {
+  store.set(
+    direction === ESwapDirectionType.FROM
+      ? swapSelectedFromTokenBalanceAtom()
+      : swapSelectedToTokenBalanceAtom(),
+    '',
+  );
+  store.set(swapSelectedTokenBalanceMetaAtom(), {
+    ...store.get(swapSelectedTokenBalanceMetaAtom()),
+    [direction]: EMPTY_SWAP_SELECTED_TOKEN_BALANCE_META,
+  });
+}
+
 // Returns whether the store's own pair changed.
 function adoptSwapSharedPairIntoStore({
   store,
@@ -131,11 +153,11 @@ function adoptSwapSharedPairIntoStore({
   store.set(swapManualSelectQuoteProvidersAtom(), undefined);
   if (!isSameSwapToken(own.fromToken, pair.fromToken)) {
     store.set(swapSelectFromTokenAtom(), pair.fromToken);
-    store.set(swapSelectedFromTokenBalanceAtom(), '');
+    clearSwapStoreTokenBalance(store, ESwapDirectionType.FROM);
   }
   if (!isSameSwapToken(own.toToken, pair.toToken)) {
     store.set(swapSelectToTokenAtom(), pair.toToken);
-    store.set(swapSelectedToTokenBalanceAtom(), '');
+    clearSwapStoreTokenBalance(store, ESwapDirectionType.TO);
   }
   // A pair that comes without a record of whose it is would be read as
   // nobody's and dropped by the form's next Home account check. It is the
