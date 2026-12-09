@@ -68,6 +68,17 @@ export function isSwapEntryDisabledToken(token: ISwapEntryTokenIdentity) {
 
 export type ISwapEntryNetworkSupport = 'supported' | 'unsupported' | 'unknown';
 
+const canNetworkEnterSwap = (network?: ISwapNetwork) =>
+  Boolean(network?.supportSingleSwap || network?.supportCrossChainSwap);
+
+// A missing or capability-less catalog cannot establish that a network is
+// unsupported.
+export function isSwapEntryCatalogUsable(
+  swapNetworks?: ISwapNetwork[],
+): swapNetworks is ISwapNetwork[] {
+  return Boolean(swapNetworks?.some(canNetworkEnterSwap));
+}
+
 // Whether a token's network can enter Swap at all, from the network catalog.
 // A pair on a supported network can still have no route; only a quote tells.
 export function getSwapEntryNetworkSupport({
@@ -77,18 +88,10 @@ export function getSwapEntryNetworkSupport({
   networkId?: string;
   swapNetworks?: ISwapNetwork[];
 }): ISwapEntryNetworkSupport {
-  // A missing or capability-less catalog cannot establish that a network is
-  // unsupported.
-  if (
-    !networkId ||
-    !swapNetworks?.some(
-      (network) => network.supportSingleSwap || network.supportCrossChainSwap,
-    )
-  ) {
-    return 'unknown';
-  }
-  const network = swapNetworks.find((item) => item.networkId === networkId);
-  return network?.supportSingleSwap || network?.supportCrossChainSwap
+  if (!networkId || !isSwapEntryCatalogUsable(swapNetworks)) return 'unknown';
+  return canNetworkEnterSwap(
+    swapNetworks.find((item) => item.networkId === networkId),
+  )
     ? 'supported'
     : 'unsupported';
 }

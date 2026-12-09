@@ -9,7 +9,7 @@ import {
 
 import { useIntl } from 'react-intl';
 
-import { Button, Toast, Tooltip, XStack } from '@onekeyhq/components';
+import { Button, Toast, XStack } from '@onekeyhq/components';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -51,23 +51,22 @@ import {
 import { useTokenBalanceMultiplier } from './useTokenFiatField';
 
 import type { ITokenSwapHandoffParams } from './TokenListViewContext';
-import type { GestureResponderEvent } from 'react-native';
 import type { XStackProps } from 'tamagui';
 
 // Stable module-level empty default so the non-home fallback does not hand a
 // fresh `{}` to the sort effect's deps every render.
 const EMPTY_FIAT_MAP: Record<string, ITokenFiat> = {};
 
-// A press on a disabled Swap button must not open the row's token details.
-const stopRowPress = (event: GestureResponderEvent) => event.stopPropagation();
+export type ITokenSwapActionState = {
+  disabled: boolean;
+  // Why Swap is ruled out, for the list to show on hover.
+  disabledReason?: string;
+  onPress: () => void;
+};
 
 type IProps = {
   token: IAccountToken;
-  nativeActionState?: (state: {
-    disabled: boolean;
-    disabledReason?: string;
-    onPress: () => void;
-  }) => void;
+  nativeActionState?: (state: ITokenSwapActionState) => void;
 } & XStackProps;
 
 function TokenActionsView(props: IProps) {
@@ -136,10 +135,11 @@ function TokenActionsView(props: IProps) {
         swapNetworks: homeSwapNetworks?.swapNetworks,
       });
   const isSwapNetworkUnsupported = swapNetworkSupport === 'unsupported';
-  const confirmSwapNetworks = homeSwapNetworks?.confirmSwapNetworks;
+  const refreshSwapNetworks = homeSwapNetworks?.refreshSwapNetworks;
   useEffect(() => {
-    if (isSwapNetworkUnsupported) confirmSwapNetworks?.();
-  }, [confirmSwapNetworks, isSwapNetworkUnsupported]);
+    // The cached catalog may predate a network Swap has added since.
+    if (isSwapNetworkUnsupported) void refreshSwapNetworks?.();
+  }, [isSwapNetworkUnsupported, refreshSwapNetworks]);
 
   useEffect(() => {
     if (isHomeAggregateSwap) return;
@@ -267,11 +267,10 @@ function TokenActionsView(props: IProps) {
   const selectingRef = useRef(false);
   const [isSelecting, setIsSelecting] = useState(false);
   const handleHomeAggregateSwap = useCallback(async () => {
-    if (!homeAggregateSwap || selectingRef.current) return;
+    if (!homeAggregateSwap || !homeSwapNetworks || selectingRef.current) return;
     const isCurrent = homeAggregateSwap.beginSelection();
     if (!isCurrent()) return;
-    const { swapNetworks, refreshSwapNetworks, readMembers } =
-      homeAggregateSwap;
+    const { readMembers } = homeAggregateSwap;
     const indexedAccountId = activeAccount.indexedAccount?.id;
     const walletId = activeAccount.wallet?.id;
     let bitcoinAccountsRequest:
@@ -285,8 +284,8 @@ function TokenActionsView(props: IProps) {
     try {
       const selection = await selectHomeAggregateSwapSource({
         readMembers: () => readMembers(token.$key),
-        swapNetworks,
-        refreshSwapNetworks,
+        swapNetworks: homeSwapNetworks.swapNetworks,
+        refreshSwapNetworks: homeSwapNetworks.refreshSwapNetworks,
         isCurrent,
         resolveSource: async (targetNetworkId, member) => {
           if (
@@ -355,7 +354,14 @@ function TokenActionsView(props: IProps) {
       selectingRef.current = false;
       setIsSelecting(false);
     }
-  }, [activeAccount, homeAggregateSwap, intl, openSwap, token.$key]);
+  }, [
+    activeAccount,
+    homeAggregateSwap,
+    homeSwapNetworks,
+    intl,
+    openSwap,
+    token.$key,
+  ]);
 
   const swapNetworkUnsupportedMessage = network?.name
     ? intl.formatMessage(
@@ -369,7 +375,6 @@ function TokenActionsView(props: IProps) {
     buildSwapSelectedTokensColdStartAccountKey(activeAccount);
   const homeAccountKeyRef = useRef(homeAccountKey);
   homeAccountKeyRef.current = homeAccountKey;
-  const refreshSwapNetworks = homeSwapNetworks?.refreshSwapNetworks;
   const handleTokenOnSwap = useCallback(() => {
     if (isHomeAggregateSwap) {
       void handleHomeAggregateSwap();
@@ -475,38 +480,19 @@ function TokenActionsView(props: IProps) {
     return null;
   }
 
-  const swapButton = (
-    <Button
-      testID="token-actions-swap-btn"
-      size="small"
-      variant="secondary"
-      cursor="pointer"
-      onPress={handleTokenOnSwap}
-      disabled={swapDisabled}
-      loading={isSelecting}
-    >
-      {intl.formatMessage({ id: ETranslations.global_swap })}
-    </Button>
-  );
-
   return (
     <XStack {...rest}>
-      {swapDisabledReason ? (
-        <Tooltip
-          placement="top"
-          renderContent={swapDisabledReason}
-          renderTrigger={
-            <XStack
-              testID="token-actions-swap-disabled-reason"
-              onPress={stopRowPress}
-            >
-              {swapButton}
-            </XStack>
-          }
-        />
-      ) : (
-        swapButton
-      )}
+      <Button
+        testID="token-actions-swap-btn"
+        size="small"
+        variant="secondary"
+        cursor="pointer"
+        onPress={handleTokenOnSwap}
+        disabled={swapDisabled}
+        loading={isSelecting}
+      >
+        {intl.formatMessage({ id: ETranslations.global_swap })}
+      </Button>
     </XStack>
   );
 }

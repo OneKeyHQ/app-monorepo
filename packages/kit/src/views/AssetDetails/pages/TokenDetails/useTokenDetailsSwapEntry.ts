@@ -46,8 +46,9 @@ export function useTokenDetailsSwapEntry<T extends ITokenDetailsSwapCandidate>({
   candidates: T[];
 }) {
   const intl = useIntl();
-  const { swapNetworks, refreshSwapNetworks, confirmSwapNetworks } =
-    useSwapEntryNetworks({ fetchWhenMissing: false });
+  const { swapNetworks, refreshSwapNetworks } = useSwapEntryNetworks({
+    fetchWhenMissing: false,
+  });
 
   const swapCandidate = useMemo(
     () => pickSwapCandidate(candidates, swapNetworks),
@@ -75,8 +76,9 @@ export function useTokenDetailsSwapEntry<T extends ITokenDetailsSwapCandidate>({
       }) === 'unsupported',
   );
   useEffect(() => {
-    if (hasCatalogUnsupportedCandidate) confirmSwapNetworks();
-  }, [confirmSwapNetworks, hasCatalogUnsupportedCandidate]);
+    // The cached catalog may predate a network Swap has added since.
+    if (hasCatalogUnsupportedCandidate) void refreshSwapNetworks();
+  }, [hasCatalogUnsupportedCandidate, refreshSwapNetworks]);
 
   const isMountedRef = useIsMounted();
   const isCheckingRef = useRef(false);

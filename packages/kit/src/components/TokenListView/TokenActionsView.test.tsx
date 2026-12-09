@@ -1,9 +1,8 @@
 /** @jest-environment jsdom */
 
-import type { ReactNode } from 'react';
+import { act, render } from '@testing-library/react';
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
-
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { ARC_NETWORK_ID } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import type { ISwapNetwork } from '@onekeyhq/shared/types/swap/types';
@@ -15,10 +14,10 @@ import {
   TokenSwapHandoffContext,
 } from './TokenListViewContext';
 
+import type { ITokenSwapActionState } from './TokenActionsView';
 import type { ISwapEntryNetworks } from '../../hooks/useSwapEntryNetworks';
 
 const mockToast = jest.fn<void, [{ title: string }]>();
-const mockPushModal = jest.fn();
 let mockNetwork = { id: 'algo--4160', name: 'Algorand', logoURI: '' };
 
 jest.mock('react-intl', () => ({
@@ -27,69 +26,18 @@ jest.mock('react-intl', () => ({
       values ? `${id}:${JSON.stringify(values)}` : id,
   }),
 }));
-jest.mock('@onekeyhq/components', () => {
-  const React = jest.requireActual<typeof import('react')>('react');
-  return {
-    Button: ({
-      children,
-      testID,
-      disabled,
-      loading,
-      onPress,
-    }: {
-      children?: ReactNode;
-      testID?: string;
-      disabled?: boolean;
-      loading?: boolean;
-      onPress?: () => void;
-    }) =>
-      React.createElement(
-        'button',
-        {
-          'data-testid': testID,
-          'data-loading': String(Boolean(loading)),
-          disabled,
-          onClick: onPress,
-        },
-        children,
-      ),
-    Toast: {
-      message: (props: { title: string }) => {
-        mockToast(props);
-      },
+jest.mock('@onekeyhq/components', () => ({
+  Button: () => null,
+  Toast: {
+    message: (props: { title: string }) => {
+      mockToast(props);
     },
-    Tooltip: ({
-      renderTrigger,
-      renderContent,
-    }: {
-      renderTrigger: ReactNode;
-      renderContent: ReactNode;
-    }) =>
-      React.createElement(
-        'div',
-        null,
-        renderTrigger,
-        React.createElement('div', { 'data-testid': 'tooltip' }, renderContent),
-      ),
-    XStack: ({
-      children,
-      testID,
-      onPress,
-    }: {
-      children?: ReactNode;
-      testID?: string;
-      onPress?: (event: unknown) => void;
-    }) =>
-      React.createElement(
-        'div',
-        { 'data-testid': testID, onClick: onPress },
-        children,
-      ),
-  };
-});
+  },
+  XStack: () => null,
+}));
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
   __esModule: true,
-  default: () => ({ pushModal: mockPushModal }),
+  default: () => ({ pushModal: () => undefined }),
 }));
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
@@ -166,10 +114,10 @@ const algoToken: IAccountToken = {
   symbol: 'ALGO',
 };
 
-function buildEntryNetworks(value: ISwapEntryNetworks): ISwapEntryNetworks {
-  return value;
-}
+// Built outside the render call so the context value is not constructed in JSX.
+const buildEntryNetworks = (value: ISwapEntryNetworks) => value;
 
+// The Home table draws the button itself: the row only reports its state.
 function renderRow({
   token = algoToken,
   swapNetworks,
@@ -179,21 +127,25 @@ function renderRow({
   swapNetworks?: ISwapNetwork[];
   refreshSwapNetworks?: () => Promise<ISwapNetwork[] | undefined>;
 }) {
-  const confirmSwapNetworks = jest.fn();
   const handoff = jest.fn();
+  const nativeActionState = jest.fn<void, [ITokenSwapActionState]>();
   const entryNetworks = buildEntryNetworks({
     swapNetworks,
     refreshSwapNetworks,
-    confirmSwapNetworks,
   });
   render(
     <TokenSwapHandoffContext.Provider value={handoff}>
       <HomeSwapNetworksContext.Provider value={entryNetworks}>
-        <TokenActionsView token={token} />
+        <TokenActionsView token={token} nativeActionState={nativeActionState} />
       </HomeSwapNetworksContext.Provider>
     </TokenSwapHandoffContext.Provider>,
   );
-  return { confirmSwapNetworks, handoff, refreshSwapNetworks };
+  const getState = () => {
+    const state = nativeActionState.mock.lastCall?.[0];
+    if (!state) throw new OneKeyLocalError('The row reported no Swap state');
+    return state;
+  };
+  return { getState, handoff, refreshSwapNetworks };
 }
 
 const networkReason = `${ETranslations.swap_network_not_supported__msg}:${JSON.stringify(
@@ -203,60 +155,36 @@ const networkReason = `${ETranslations.swap_network_not_supported__msg}:${JSON.s
 describe('TokenActionsView', () => {
   beforeEach(() => {
     mockToast.mockClear();
-    mockPushModal.mockClear();
     mockNetwork = { id: 'algo--4160', name: 'Algorand', logoURI: '' };
   });
 
   it('disables Swap and says why on a network Swap does not support', () => {
-    const { confirmSwapNetworks, handoff, refreshSwapNetworks } = renderRow({
+    const { getState, handoff, refreshSwapNetworks } = renderRow({
       swapNetworks: [ethereum],
     });
 
-    expect(screen.getByTestId('token-actions-swap-btn')).toHaveProperty(
-      'disabled',
-      true,
-    );
-    expect(screen.getByTestId('tooltip').textContent).toBe(networkReason);
+    expect(getState()).toMatchObject({
+      disabled: true,
+      disabledReason: networkReason,
+    });
     // The cached catalog is rechecked so a newly added network recovers.
-    expect(confirmSwapNetworks).toHaveBeenCalledTimes(1);
+    expect(refreshSwapNetworks).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByTestId('token-actions-swap-disabled-reason'));
+    getState().onPress();
     expect(handoff).not.toHaveBeenCalled();
-    expect(refreshSwapNetworks).not.toHaveBeenCalled();
-  });
-
-  it('gives the native list the reason instead of rendering a button', () => {
-    const nativeActionState = jest.fn();
-    const entryNetworks = buildEntryNetworks({
-      swapNetworks: [ethereum],
-      refreshSwapNetworks: async () => [ethereum],
-      confirmSwapNetworks: () => {},
-    });
-    render(
-      <HomeSwapNetworksContext.Provider value={entryNetworks}>
-        <TokenActionsView
-          token={algoToken}
-          nativeActionState={nativeActionState}
-        />
-      </HomeSwapNetworksContext.Provider>,
-    );
-
-    expect(screen.queryByTestId('token-actions-swap-btn')).toBeNull();
-    expect(nativeActionState).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        disabled: true,
-        disabledReason: networkReason,
-      }),
-    );
+    expect(mockToast).not.toHaveBeenCalled();
   });
 
   it('hands a token on a supported network to Swap without a check', () => {
-    const { confirmSwapNetworks, handoff, refreshSwapNetworks } = renderRow({
+    const { getState, handoff, refreshSwapNetworks } = renderRow({
       swapNetworks: [ethereum, algorand],
     });
 
-    expect(screen.queryByTestId('tooltip')).toBeNull();
-    fireEvent.click(screen.getByTestId('token-actions-swap-btn'));
+    expect(getState()).toMatchObject({
+      disabled: false,
+      disabledReason: undefined,
+    });
+    getState().onPress();
 
     expect(handoff).toHaveBeenCalledTimes(1);
     expect(handoff.mock.calls[0][0]).toMatchObject({
@@ -264,19 +192,19 @@ describe('TokenActionsView', () => {
       importFromToken: { symbol: 'ALGO', networkId: 'algo--4160' },
     });
     expect(refreshSwapNetworks).not.toHaveBeenCalled();
-    expect(confirmSwapNetworks).not.toHaveBeenCalled();
   });
 
   it('checks the network on press while the catalog is unknown', async () => {
-    const { handoff, refreshSwapNetworks } = renderRow({
+    const { getState, handoff, refreshSwapNetworks } = renderRow({
       refreshSwapNetworks: jest.fn(async () => [ethereum]),
     });
 
-    const button = screen.getByTestId('token-actions-swap-btn');
-    expect(button).toHaveProperty('disabled', false);
-    expect(screen.queryByTestId('tooltip')).toBeNull();
+    expect(getState()).toMatchObject({
+      disabled: false,
+      disabledReason: undefined,
+    });
     await act(async () => {
-      fireEvent.click(button);
+      getState().onPress();
     });
 
     expect(refreshSwapNetworks).toHaveBeenCalledTimes(1);
@@ -285,12 +213,12 @@ describe('TokenActionsView', () => {
   });
 
   it('leaves the decision to Swap when the press-time check fails', async () => {
-    const { handoff } = renderRow({
+    const { getState, handoff } = renderRow({
       refreshSwapNetworks: jest.fn(async () => undefined),
     });
 
     await act(async () => {
-      fireEvent.click(screen.getByTestId('token-actions-swap-btn'));
+      getState().onPress();
     });
 
     expect(mockToast).not.toHaveBeenCalled();
@@ -299,7 +227,7 @@ describe('TokenActionsView', () => {
 
   it('explains a token Swap cannot trade on a supported network', () => {
     mockNetwork = { id: ARC_NETWORK_ID, name: 'Arc', logoURI: '' };
-    const { confirmSwapNetworks } = renderRow({
+    const { getState, refreshSwapNetworks } = renderRow({
       token: {
         ...algoToken,
         $key: `${ARC_NETWORK_ID}_native`,
@@ -309,13 +237,10 @@ describe('TokenActionsView', () => {
       swapNetworks: [ethereum, arc],
     });
 
-    expect(screen.getByTestId('token-actions-swap-btn')).toHaveProperty(
-      'disabled',
-      true,
-    );
-    expect(screen.getByTestId('tooltip').textContent).toBe(
-      ETranslations.swap_token_not_supported__msg,
-    );
-    expect(confirmSwapNetworks).not.toHaveBeenCalled();
+    expect(getState()).toMatchObject({
+      disabled: true,
+      disabledReason: ETranslations.swap_token_not_supported__msg,
+    });
+    expect(refreshSwapNetworks).not.toHaveBeenCalled();
   });
 });

@@ -76,6 +76,7 @@ import {
   getTokenTableColumnWeights,
 } from './tokenListRowLayoutShared';
 
+import type { ITokenSwapActionState } from './TokenActionsView';
 import type { IJotaiContextStore } from '../../states/jotai/utils/createJotaiContext';
 import type {
   DataColumn,
@@ -163,21 +164,18 @@ function HomeTokenCellMirror({
 // A disabled Swap button's hover asks for the reason Swap gave.
 const SWAP_DISABLED_REASON_ACTION_KEY = 'swap-disabled-reason';
 
-type ISwapActionState = {
-  disabled: boolean;
-  disabledReason?: string;
-  onPress: () => void;
-};
-
 function TokenSwapMirror({
   token,
   onSwapActionChange,
 }: {
   token: IAccountToken;
-  onSwapActionChange: (key: string, state: ISwapActionState | null) => void;
+  onSwapActionChange: (
+    key: string,
+    state: ITokenSwapActionState | null,
+  ) => void;
 }) {
   const publishSwapAction = useCallback(
-    (state: ISwapActionState) => {
+    (state: ITokenSwapActionState) => {
       onSwapActionChange(token.$key, state);
     },
     [onSwapActionChange, token.$key],
@@ -366,7 +364,7 @@ export function NativeTokenSelectorList({
       ? homeCellState.values
       : EMPTY_HOME_CELL_VALUES;
   const swapActions = useRef(
-    new Map<string, ISwapActionState & { ownerKey?: string }>(),
+    new Map<string, ITokenSwapActionState & { ownerKey?: string }>(),
   );
   const [swapDisabledState, setSwapDisabled] = useState<{
     ownerKey?: string;
@@ -393,7 +391,7 @@ export function NativeTokenSelectorList({
     [ownerKey],
   );
   const onSwapActionChange = useCallback(
-    (key: string, state: ISwapActionState | null) => {
+    (key: string, state: ITokenSwapActionState | null) => {
       if (state) {
         swapActions.current.set(key, { ...state, ownerKey });
       } else if (swapActions.current.get(key)?.ownerKey === ownerKey) {
@@ -1083,6 +1081,7 @@ export function NativeTokenSelectorList({
                 row: statusRow,
               });
             } else if (tableLayout && !isTokenSelector) {
+              const isSwapDisabled = swapDisabled[key] ?? true;
               const swapAction: TrailingAccessory[] = withSwapAction
                 ? [
                     {
@@ -1091,10 +1090,10 @@ export function NativeTokenSelectorList({
                         id: ETranslations.global_swap,
                       }),
                       actionKey: 'swap',
-                      disabled: swapDisabled[key] ?? true,
+                      disabled: isSwapDisabled,
                       // Hover has no meaning on touch; the reason itself is
                       // read on hover, so a row needs no rebuild for it.
-                      ...(!platformEnv.isNative && (swapDisabled[key] ?? true)
+                      ...(!platformEnv.isNative && isSwapDisabled
                         ? { hoverActionKey: SWAP_DISABLED_REASON_ACTION_KEY }
                         : undefined),
                       testID: 'token-actions-swap-btn',
@@ -1407,7 +1406,6 @@ export function NativeTokenSelectorList({
           }),
         );
       } else if (
-        !platformEnv.isNative &&
         event.actionKey === SWAP_DISABLED_REASON_ACTION_KEY &&
         event.anchor?.source === 'trailingAccessory'
       ) {

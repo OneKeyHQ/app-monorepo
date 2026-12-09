@@ -455,13 +455,9 @@ function TokenListBlock({
   const enableHomeSwapNetworks = Boolean(
     tableLayout || enableHomeAggregateSwap,
   );
-  const homeSwapEntryNetworks = useSwapEntryNetworks({
+  const homeSwapNetworks = useSwapEntryNetworks({
     enabled: enableHomeSwapNetworks,
   });
-  const {
-    swapNetworks: homeSwapNetworks,
-    refreshSwapNetworks: refreshHomeSwapNetworks,
-  } = homeSwapEntryNetworks;
   const homeSwapSelectionRef = useRef(0);
   const beginHomeSwapSelection = useCallback(() => {
     homeSwapSelectionRef.current += 1;
@@ -924,18 +920,10 @@ function TokenListBlock({
       enableHomeAggregateSwap
         ? {
             readMembers: readHomeSwapMembers,
-            swapNetworks: homeSwapNetworks,
-            refreshSwapNetworks: refreshHomeSwapNetworks,
             beginSelection: beginHomeSwapSelection,
           }
         : null,
-    [
-      beginHomeSwapSelection,
-      enableHomeAggregateSwap,
-      homeSwapNetworks,
-      readHomeSwapMembers,
-      refreshHomeSwapNetworks,
-    ],
+    [beginHomeSwapSelection, enableHomeAggregateSwap, readHomeSwapMembers],
   );
 
   const { result: homeDefaultTokenMap, run: reloadHomeDefaultTokens } =
@@ -5007,9 +4995,7 @@ function TokenListBlock({
       />
     );
     return (
-      <HomeSwapNetworksContext.Provider
-        value={enableHomeSwapNetworks ? homeSwapEntryNetworks : null}
-      >
+      <HomeSwapNetworksContext.Provider value={homeSwapNetworks}>
         <HomeAggregateSwapContext.Provider value={homeAggregateSwap}>
           {content}
         </HomeAggregateSwapContext.Provider>
@@ -5024,10 +5010,9 @@ function TokenListBlock({
     deriveInfo?.labelKey,
     handleOnManageToken,
     handleOnPressToken,
-    enableHomeSwapNetworks,
     homeAggregateSwap,
     homeDefaultTokenMap,
-    homeSwapEntryNetworks,
+    homeSwapNetworks,
     indexedAccount?.id,
     intl,
     isAllNetworkEmptyAccount,

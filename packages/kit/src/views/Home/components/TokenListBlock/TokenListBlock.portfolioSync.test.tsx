@@ -3,7 +3,7 @@ import type { ContextType } from 'react';
 
 import { act, render, waitFor } from '@testing-library/react';
 
-import type { HomeAggregateSwapContext } from '@onekeyhq/kit/src/components/TokenListView/TokenListViewContext';
+import type { HomeSwapNetworksContext } from '@onekeyhq/kit/src/components/TokenListView/TokenListViewContext';
 import type { IPortfolioCategoryRefreshResult } from '@onekeyhq/kit-bg/src/services/ServiceHardware/serviceHardwarePortfolioSync/ServiceHardwarePortfolioSync';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import {
@@ -64,7 +64,7 @@ const mockShowPortfolioProcessing = jest.fn<Promise<void>, []>(
 let mockCustomTokens: ICustomTokenItem[] = [];
 const mockGetHomeDefaultTokenMap = jest.fn(async () => ({}));
 const mockFetchSwapNetworks = jest.fn<Promise<ISwapNetwork[]>, []>();
-let mockHomeAggregateSwap: ContextType<typeof HomeAggregateSwapContext> = null;
+let mockHomeSwapNetworks: ContextType<typeof HomeSwapNetworksContext> = null;
 const mockCurrencyMap = {};
 let mockEpoch = 0;
 let mockTokenWorth = '125';
@@ -233,12 +233,12 @@ jest.mock('@onekeyhq/kit/src/components/Empty', () => ({
 }));
 jest.mock('@onekeyhq/kit/src/components/TokenListView', () => {
   const { useContext } = jest.requireActual<typeof import('react')>('react');
-  const { HomeAggregateSwapContext } = jest.requireActual<
+  const { HomeSwapNetworksContext } = jest.requireActual<
     typeof import('@onekeyhq/kit/src/components/TokenListView/TokenListViewContext')
   >('@onekeyhq/kit/src/components/TokenListView/TokenListViewContext');
   return {
     TokenListView: () => {
-      mockHomeAggregateSwap = useContext(HomeAggregateSwapContext);
+      mockHomeSwapNetworks = useContext(HomeSwapNetworksContext);
       return null;
     },
   };
@@ -627,7 +627,7 @@ describe('Home automatic Portfolio sync', () => {
     platformEnv.isNative = true;
     try {
       render(<TokenListBlock />);
-      const refreshCapabilities = mockHomeAggregateSwap?.refreshSwapNetworks;
+      const refreshCapabilities = mockHomeSwapNetworks?.refreshSwapNetworks;
       if (!refreshCapabilities) {
         throw new OneKeyLocalError('Missing Home Swap context');
       }
@@ -635,7 +635,7 @@ describe('Home automatic Portfolio sync', () => {
       await act(async () => {
         await expect(refreshCapabilities()).resolves.toBeUndefined();
       });
-      expect(mockHomeAggregateSwap?.swapNetworks).toBeUndefined();
+      expect(mockHomeSwapNetworks?.swapNetworks).toBeUndefined();
 
       const solana = {
         networkId: 'sol--101',
@@ -651,10 +651,10 @@ describe('Home automatic Portfolio sync', () => {
         ).resolves.toEqual([[solana], [solana]]);
       });
       expect(mockFetchSwapNetworks).toHaveBeenCalledTimes(2);
-      expect(mockHomeAggregateSwap?.swapNetworks).toEqual([solana]);
+      expect(mockHomeSwapNetworks?.swapNetworks).toEqual([solana]);
     } finally {
       platformEnv.isNative = isNative;
-      mockHomeAggregateSwap = null;
+      mockHomeSwapNetworks = null;
     }
   });
 

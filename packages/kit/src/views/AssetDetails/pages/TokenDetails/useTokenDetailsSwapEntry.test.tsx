@@ -10,7 +10,6 @@ import type { ISwapNetwork } from '@onekeyhq/shared/types/swap/types';
 import { useTokenDetailsSwapEntry } from './useTokenDetailsSwapEntry';
 
 const mockToast = jest.fn<void, [{ title: string }]>();
-const mockConfirm = jest.fn();
 let mockEntryNetworks: ISwapEntryNetworks;
 let mockEntryOptions: { fetchWhenMissing?: boolean } | undefined;
 
@@ -67,14 +66,12 @@ function setEntryNetworks(
   mockEntryNetworks = {
     swapNetworks,
     refreshSwapNetworks: jest.fn(async () => refreshed),
-    confirmSwapNetworks: mockConfirm,
   };
 }
 
 describe('useTokenDetailsSwapEntry', () => {
   beforeEach(() => {
     mockToast.mockClear();
-    mockConfirm.mockClear();
   });
 
   it('reads the cached catalog without fetching one for the page', () => {
@@ -95,13 +92,14 @@ describe('useTokenDetailsSwapEntry', () => {
     expect(result.current.swapCandidate).toBeUndefined();
     expect(result.current.swapUnavailableReason).toBe(networkReason);
     // The cached catalog is rechecked so a newly added network recovers.
-    expect(mockConfirm).toHaveBeenCalledTimes(1);
+    expect(mockEntryNetworks.refreshSwapNetworks).toHaveBeenCalledTimes(1);
 
     await act(async () => {
       await result.current.pressSwap(openSwap);
     });
     expect(mockToast).toHaveBeenCalledWith({ title: networkReason });
     expect(openSwap).not.toHaveBeenCalled();
+    expect(mockEntryNetworks.refreshSwapNetworks).toHaveBeenCalledTimes(1);
   });
 
   it('opens Swap with the first member network that can trade', async () => {
@@ -118,7 +116,8 @@ describe('useTokenDetailsSwapEntry', () => {
       await result.current.pressSwap(openSwap);
     });
     expect(openSwap).toHaveBeenCalledWith(candidates[1]);
-    expect(mockEntryNetworks.refreshSwapNetworks).not.toHaveBeenCalled();
+    // Only the recheck of the member the catalog rules out; none on press.
+    expect(mockEntryNetworks.refreshSwapNetworks).toHaveBeenCalledTimes(1);
   });
 
   it('explains a token Swap cannot trade on a supported network', () => {
@@ -138,7 +137,7 @@ describe('useTokenDetailsSwapEntry', () => {
     expect(result.current.swapUnavailableReason).toBe(
       ETranslations.swap_token_not_supported__msg,
     );
-    expect(mockConfirm).not.toHaveBeenCalled();
+    expect(mockEntryNetworks.refreshSwapNetworks).not.toHaveBeenCalled();
   });
 
   it('rules out a network its vault settings disable, whatever the catalog says', () => {
