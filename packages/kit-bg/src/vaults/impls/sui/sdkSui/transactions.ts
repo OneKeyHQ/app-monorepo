@@ -5,8 +5,8 @@ import BigNumber from 'bignumber.js';
 import { OneKeyInternalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
-import type { OneKeySuiClient } from './ClientSui';
-import type { BalanceChange } from '@mysten/sui/jsonRpc';
+import type { IOneKeySuiClient } from './ClientSui';
+import type { SuiClientTypes } from '@mysten/sui/client';
 
 export enum ESuiTransactionType {
   ContractInteraction = 'ContractInteraction',
@@ -22,7 +22,7 @@ async function createTokenTransaction({
   coinType,
   maxSendNativeToken,
 }: {
-  client: OneKeySuiClient;
+  client: IOneKeySuiClient;
   sender: string;
   recipient: string;
   amount: string;
@@ -32,14 +32,12 @@ async function createTokenTransaction({
   const tx = new Transaction();
   tx.setSender(sender);
 
-  // totalBalance includes both coin objects and address balances;
-  // fundsInAddressBalance is the address-balance portion.
-  const { totalBalance, fundsInAddressBalance } = await client.getBalance({
+  const { balance } = await client.getBalance({
     owner: sender,
     coinType,
   });
 
-  if (new BigNumber(totalBalance).lt(amount)) {
+  if (new BigNumber(balance.balance).lt(amount)) {
     throw new OneKeyInternalError({
       key: ETranslations.earn_insufficient_balance,
     });
@@ -48,15 +46,11 @@ async function createTokenTransaction({
   // Native max-send: branch by fund location; splitting a fixed amount from the
   // gas coin double-books it against the gas budget.
   if (maxSendNativeToken && coinType === SUI_TYPE_ARG) {
-    // coinBalance = funds held in coin objects (total minus the address balance)
-    const coinBalance = new BigNumber(totalBalance).minus(
-      fundsInAddressBalance ?? '0',
-    );
-    if (coinBalance.gt(0)) {
-      // have coin objects: send the whole gas coin
+    if (new BigNumber(balance.coinBalance).gt(0)) {
+      // Have coin objects: send the whole gas coin.
       tx.transferObjects([tx.gas], recipient);
     } else {
-      // only address balance: withdraw the amount, gas paid from that balance
+      // Only address balance: withdraw the amount, gas paid from that balance.
       const coin = tx.add(
         coinWithBalance({
           type: coinType,
@@ -69,7 +63,7 @@ async function createTokenTransaction({
     return tx;
   }
 
-  // coinWithBalance resolves from coin objects and address balances at build time
+  // coinWithBalance resolves from coin objects and address balances at build time.
   const coin = tx.add(
     coinWithBalance({
       type: coinType,
@@ -121,14 +115,15 @@ export interface ITransferDetail {
   tokenAddress: string;
   gasFee?: string;
 }
+
 function parseTransferDetails({
   balanceChanges,
 }: {
-  balanceChanges: BalanceChange[];
+  balanceChanges: SuiClientTypes.BalanceChange[];
 }) {
   const transfers: ITransferDetail[] = [];
 
-  const changesByCoinType = new Map<string, BalanceChange[]>();
+  const changesByCoinType = new Map<string, SuiClientTypes.BalanceChange[]>();
   balanceChanges.forEach((change) => {
     const changes = changesByCoinType.get(change.coinType) || [];
     changes.push(change);
@@ -144,14 +139,13 @@ function parseTransferDetails({
       new BigNumber(c.amount).isGreaterThan(0),
     );
 
-    // If there's only one negative record, it might be a self-transfer
     if (tokenType === SUI_TYPE_ARG) {
       // If there's only one negative record, it might be a self-transfer
       if (negativeChanges.length === 1 && positiveChanges.length === 0) {
         const change = negativeChanges[0];
         transfers.push({
-          from: (change.owner as { AddressOwner: string }).AddressOwner,
-          to: (change.owner as { AddressOwner: string }).AddressOwner,
+          from: change.address,
+          to: change.address,
           amount: new BigNumber(0).toFixed(), // Actual transfer amount is 0
           tokenAddress: tokenType,
           gasFee: new BigNumber(change.amount).abs().toFixed(), // Gas fee is the absolute value of the negative change
@@ -170,8 +164,8 @@ function parseTransferDetails({
             const gasFee = negativeAmount.minus(transferAmount);
 
             transfers.push({
-              from: (sender.owner as { AddressOwner: string }).AddressOwner,
-              to: (posChange.owner as { AddressOwner: string }).AddressOwner,
+              from: sender.address,
+              to: posChange.address,
               amount: transferAmount.toFixed(),
               tokenAddress: tokenType,
               gasFee: gasFee.toFixed(),
@@ -188,8 +182,8 @@ function parseTransferDetails({
 
         if (sender) {
           transfers.push({
-            from: (sender.owner as { AddressOwner: string }).AddressOwner,
-            to: (posChange.owner as { AddressOwner: string }).AddressOwner,
+            from: sender.address,
+            to: posChange.address,
             amount: new BigNumber(posChange.amount).toFixed(),
             tokenAddress: tokenType,
           });

@@ -8,6 +8,7 @@ import type {
   IEstimateFeeParams,
   IFeeInfoUnit,
   IFeeStarknet,
+  IFeeSui,
   IGasEIP1559,
   IGasLegacy,
 } from '@onekeyhq/shared/types/fee';
@@ -72,7 +73,28 @@ export function calculateCkbTotalFee({
   return fee.shiftedBy(-feeInfo.common.feeDecimals).toFixed();
 }
 
+export function calculateSignerRequiredNativeBalance({
+  totalFee,
+  transfer,
+  extraFee,
+  suiProposal,
+}: {
+  totalFee: BigNumber.Value;
+  transfer: BigNumber.Value;
+  extraFee: BigNumber.Value;
+  suiProposal?: IFeeSui;
+}) {
+  const gas = suiProposal?.proposalBudgetPayer === 'other' ? 0 : totalFee;
+  if (suiProposal?.proposalBudgetPayer && !suiProposal.proposalSignerIsSender) {
+    return new BigNumber(gas);
+  }
+  return new BigNumber(gas).plus(transfer).plus(extraFee);
+}
+
 export function calculateSuiTotalFee({ feeInfo }: { feeInfo: IFeeInfoUnit }) {
+  if (feeInfo.feeBudget?.proposalBudgetPayer) {
+    return new BigNumber(feeInfo.feeBudget.budget);
+  }
   const feeCostBase = feeInfo.feeBudget?.computationCostBase;
   const GAS_SAFE_OVERHEAD = 1000;
   const computationCost = new BigNumber(feeCostBase ?? 0).times(

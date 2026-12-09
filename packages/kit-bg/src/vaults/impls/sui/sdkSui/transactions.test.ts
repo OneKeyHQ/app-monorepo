@@ -2,7 +2,7 @@ import { SUI_TYPE_ARG } from '@mysten/sui/utils';
 
 import transactionUtils from './transactions';
 
-import type { OneKeySuiClient } from './ClientSui';
+import type { IOneKeySuiClient } from './ClientSui';
 
 const SENDER = `0x${'1'.repeat(64)}`;
 const RECIPIENT = `0x${'2'.repeat(64)}`;
@@ -10,14 +10,18 @@ const RECIPIENT = `0x${'2'.repeat(64)}`;
 function mockClient(
   coinBalance: string,
   addressBalance: string,
-): OneKeySuiClient {
+): IOneKeySuiClient {
   const totalBalance = String(BigInt(coinBalance) + BigInt(addressBalance));
   return {
     getBalance: jest.fn().mockResolvedValue({
-      totalBalance,
-      fundsInAddressBalance: addressBalance,
+      balance: {
+        coinType: SUI_TYPE_ARG,
+        balance: totalBalance,
+        coinBalance,
+        addressBalance,
+      },
     }),
-  } as unknown as OneKeySuiClient;
+  } as unknown as IOneKeySuiClient;
 }
 
 function buildTx(opts: {
@@ -77,5 +81,34 @@ describe('sui createTokenTransaction native max-send', () => {
 
     const transfer = commands.find((c) => c.$kind === 'TransferObjects');
     expect(transfer?.TransferObjects?.objects?.[0]?.$kind).not.toBe('GasCoin');
+  });
+});
+
+describe('sui parseTransferDetails', () => {
+  it('parses Core API balance changes for native SUI transfers', () => {
+    const transfers = transactionUtils.parseTransferDetails({
+      balanceChanges: [
+        {
+          coinType: SUI_TYPE_ARG,
+          address: SENDER,
+          amount: '-1001000',
+        },
+        {
+          coinType: SUI_TYPE_ARG,
+          address: RECIPIENT,
+          amount: '1000000',
+        },
+      ],
+    });
+
+    expect(transfers).toEqual([
+      {
+        from: SENDER,
+        to: RECIPIENT,
+        amount: '1000000',
+        tokenAddress: SUI_TYPE_ARG,
+        gasFee: '1000',
+      },
+    ]);
   });
 });

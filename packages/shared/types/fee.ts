@@ -122,6 +122,8 @@ export type IFeeDot = {
 };
 
 export type IFeeSui = {
+  proposalBudgetPayer?: 'signer' | 'other';
+  proposalSignerIsSender?: boolean;
   budget: string;
   gasPrice: string;
   computationCost?: string;

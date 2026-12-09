@@ -1,6 +1,11 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
 import { Transaction } from '@mysten/sui/transactions';
-import { SUI_TYPE_ARG, isValidSuiAddress } from '@mysten/sui/utils';
+import {
+  SUI_TYPE_ARG,
+  fromBase64,
+  isValidSuiAddress,
+  normalizeSuiAddress,
+} from '@mysten/sui/utils';
 import BigNumber from 'bignumber.js';
 import { isEmpty } from 'lodash';
 
@@ -11,6 +16,7 @@ import type {
   ISignedTxPro,
   IUnsignedTxPro,
 } from '@onekeyhq/core/src/types';
+import { appApiClient } from '@onekeyhq/shared/src/appApiClient/appApiClient';
 import {
   OneKeyInternalError,
   OneKeyLocalError,
@@ -30,10 +36,15 @@ import type {
   IMeasureRpcStatusParams,
   IMeasureRpcStatusResult,
 } from '@onekeyhq/shared/types/customRpc';
+import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 import type {
   IEstimateGasParams,
   IServerEstimateFeeResponse,
 } from '@onekeyhq/shared/types/fee';
+import type {
+  ISuiTransactionBlockResponse,
+  ISuiTransactionBlockResponseOptions,
+} from '@onekeyhq/shared/types/ProviderApis/ProviderApiSui.type';
 import type {
   IInternalDappTxParams,
   IStakeTxSui,
@@ -47,6 +58,7 @@ import {
   type IDecodedTxTransferInfo,
 } from '@onekeyhq/shared/types/tx';
 
+import { getEndpointInfo } from '../../../endpoints';
 import { VaultBase } from '../../base/VaultBase';
 
 import { KeyringExternal } from './KeyringExternal';
@@ -54,10 +66,13 @@ import { KeyringHardware } from './KeyringHardware';
 import { KeyringHd } from './KeyringHd';
 import { KeyringImported } from './KeyringImported';
 import { KeyringWatching } from './KeyringWatching';
-import { OneKeySuiClient } from './sdkSui/ClientSui';
-import { OneKeySuiTransport } from './sdkSui/SuiTransport';
+import {
+  type IOneKeySuiClient,
+  createOneKeySuiProxyClient,
+  createSuiGrpcCustomRpcClient,
+} from './sdkSui/ClientSui';
 import transactionUtils, { ESuiTransactionType } from './sdkSui/transactions';
-import { waitPendingTransaction } from './sdkSui/utils';
+import { getProposalBytes, waitPendingTransaction } from './sdkSui/utils';
 
 import type { ITransferDetail } from './sdkSui/transactions';
 import type { IDBWalletType } from '../../../dbs/local/types';
@@ -75,11 +90,7 @@ import type {
   IUpdateUnsignedTxParams,
   IValidateGeneralInputParams,
 } from '../../types';
-import type {
-  SuiJsonRpcClientOptions,
-  SuiTransactionBlockResponse,
-  SuiTransactionBlockResponseOptions,
-} from '@mysten/sui/jsonRpc';
+import type { SuiClientTypes } from '@mysten/sui/client';
 
 type ISuiKnownClientNetwork = 'mainnet' | 'testnet' | 'devnet' | 'localnet';
 
@@ -113,29 +124,52 @@ export default class Vault extends VaultBase {
     external: KeyringExternal,
   };
 
-  getClientCache = memoizee(async () => this.getSuiClient(), {
-    promise: true,
-    max: 1,
-    maxAge: timerUtils.getTimeDurationMs({ minute: 3 }),
-  });
+  getClientCache = memoizee(
+    async (endpointInfo: Awaited<ReturnType<typeof getEndpointInfo>>) =>
+      this.getSuiClient(endpointInfo),
+    {
+      promise: true,
+      max: 2,
+      maxAge: timerUtils.getTimeDurationMs({ minute: 3 }),
+      normalizer: ([endpointInfo]) =>
+        `${this.networkId}-${endpointInfo.endpoint}`,
+    },
+  );
 
   async getClient() {
-    return this.getClientCache();
+    const endpointInfo = await getEndpointInfo({
+      name: EServiceEndpointEnum.Wallet,
+    });
+    return this.getClientCache(endpointInfo);
   }
 
-  async getSuiClientNetwork(): Promise<SuiJsonRpcClientOptions['network']> {
+  async getSuiClientNetwork(): Promise<SuiClientTypes.Network> {
     const chainId = await this.getNetworkChainId();
     return chainId && isSuiKnownClientNetwork(chainId) ? chainId : 'mainnet';
   }
 
-  async getSuiClient() {
-    const transport = new OneKeySuiTransport({
-      backgroundApi: this.backgroundApi,
-      networkId: this.networkId,
-    });
-    return new OneKeySuiClient({
+  async getSuiClient(
+    endpointInfo?: Awaited<ReturnType<typeof getEndpointInfo>>,
+  ): Promise<IOneKeySuiClient> {
+    const resolvedEndpointInfo =
+      endpointInfo ??
+      (await getEndpointInfo({
+        name: EServiceEndpointEnum.Wallet,
+      }));
+    const axiosClient =
+      await appApiClient.getRawDataClient(resolvedEndpointInfo);
+    return createOneKeySuiProxyClient({
       network: await this.getSuiClientNetwork(),
-      transport,
+      walletOrigin: resolvedEndpointInfo.endpoint,
+      networkId: this.networkId,
+      axiosClient,
+    });
+  }
+
+  async getCustomRpcClient(rpcUrl: string) {
+    return createSuiGrpcCustomRpcClient({
+      network: await this.getSuiClientNetwork(),
+      rpcUrl,
     });
   }
 
@@ -250,11 +284,19 @@ export default class Vault extends VaultBase {
         try {
           // use dry-run result to create action
           const client = await this.getClient();
-          const dryRunResult = await client.dryRunTransactionBlock({
-            transactionBlock: await tx.build({ client }),
+          const dryRunResult = await client.simulateTransaction({
+            transaction: encodedTx.fixedProposal
+              ? await getProposalBytes(encodedTx.rawTx)
+              : await tx.build({ client }),
+            ...(encodedTx.fixedProposal && { doGasSelection: false }),
+            include: { balanceChanges: true },
           });
+          const balanceChanges =
+            dryRunResult.$kind === 'Transaction'
+              ? dryRunResult.Transaction.balanceChanges
+              : [];
           transfers = transactionUtils.parseTransferDetails({
-            balanceChanges: dryRunResult.balanceChanges,
+            balanceChanges,
           });
         } catch (error) {
           transfers = [];
@@ -383,9 +425,11 @@ export default class Vault extends VaultBase {
   override async updateUnsignedTx(
     params: IUpdateUnsignedTxParams,
   ): Promise<IUnsignedTxPro> {
-    const client = await this.getClient();
     const { unsignedTx, nativeAmountInfo, feeInfo } = params;
     const encodedTx = unsignedTx.encodedTx as IEncodedTxSui;
+
+    if (encodedTx.fixedProposal) return unsignedTx;
+    const client = await this.getClient();
 
     // max send
     if (nativeAmountInfo?.maxSendAmount) {
@@ -447,92 +491,59 @@ export default class Vault extends VaultBase {
   override async estimateFee(
     params: IEstimateGasParams,
   ): Promise<IServerEstimateFeeResponse> {
-    const customRpcInfo =
-      await this.backgroundApi.serviceCustomRpc.getCustomRpcForNetwork(
-        this.networkId,
-      );
-    if (customRpcInfo?.rpc && customRpcInfo?.enabled) {
-      return this.estimateFeeByRpc(params, customRpcInfo.rpc);
+    const encodedTx = params.encodedTx as IEncodedTxSui | undefined;
+    if (encodedTx?.fixedProposal) {
+      return this.estimateFixedProposalFee(encodedTx);
     }
 
     return this.estimateFeeByApi(params);
   }
 
-  // Estimate the Sui gas budget through RPC when the active network requires it.
-  override async estimateFeeByRpc(
-    params: IEstimateGasParams,
-    rpcUrl?: string,
+  private async estimateFixedProposalFee(
+    encodedTx: IEncodedTxSui,
   ): Promise<IServerEstimateFeeResponse> {
-    const encodedTx = params.encodedTx as IEncodedTxSui;
-    if (!encodedTx?.rawTx) {
-      throw new OneKeyLocalError('estimateFeeByRpc: encodedTx is required');
+    if (!encodedTx.rawTx) {
+      throw new OneKeyLocalError('estimateFixedProposalFee: rawTx is required');
     }
-    const client = rpcUrl
-      ? new OneKeySuiClient({
-          network: await this.getSuiClientNetwork(),
-          url: rpcUrl,
-        })
-      : await this.getClient();
+    const client = await this.getClient();
     const network = await this.getNetwork();
-
-    const tx = Transaction.from(encodedTx.rawTx);
-    tx.setSender(
-      tx.getData().sender ??
-        encodedTx.sender ??
-        (await this.getAccountAddress()),
-    );
-
-    // max-send leaves no coin objects for gas, so build() throws "No valid gas
-    // coins"; fall back to a gasless build (empty gas payment) so the dry-run
-    // can still return the estimated fee.
-    let transactionBlock: Awaited<ReturnType<typeof tx.build>>;
-    try {
-      transactionBlock = await tx.build({ client });
-    } catch (error) {
-      if (
-        error instanceof Error &&
-        error.message?.includes('No valid gas coins')
-      ) {
-        tx.setGasPayment([]);
-        transactionBlock = await tx.build({ client });
-      } else {
-        throw error;
-      }
+    const simulation = await client.core.simulateTransaction({
+      transaction: await getProposalBytes(encodedTx.rawTx),
+      doGasSelection: false,
+    });
+    if (simulation.$kind === 'FailedTransaction') {
+      throw new OneKeyLocalError(
+        simulation.FailedTransaction.status.error?.message ??
+          'Sui proposal simulation failed',
+      );
     }
-
-    const [gasPrice, dryRun] = await Promise.all([
-      client.getReferenceGasPrice(),
-      client.dryRunTransactionBlock({ transactionBlock }),
-    ]);
-
-    const { computationCost, storageCost, storageRebate } =
-      dryRun.effects.gasUsed;
-
-    // budget mirrors @mysten/sui computeGasBudget (GAS_SAFE_OVERHEAD = 1000)
-    const gasPriceBN = new BigNumber(gasPrice.toString());
-    const baseWithOverhead = new BigNumber(computationCost).plus(
-      gasPriceBN.times(1000),
-    );
-    const budget = BigNumber.maximum(
-      baseWithOverhead.plus(storageCost).minus(storageRebate),
-      baseWithOverhead,
-    ).toFixed(0);
-
+    if (simulation.gasPaymentMocked) {
+      throw new OneKeyLocalError(
+        'Sui proposal simulation used a mocked gas payment',
+      );
+    }
+    const { sender, gasData } = Transaction.from(encodedTx.rawTx).getData();
+    const { price, budget, owner } = gasData;
+    if (!sender || !price || !budget || !owner) {
+      throw new OneKeyInternalError('Missing Sui proposal gas data');
+    }
+    const signer = normalizeSuiAddress(encodedTx.sender);
+    const { decimals, symbol } = network;
     return {
       data: {
         data: {
           isEIP1559: false,
-          feeDecimals: network.decimals,
-          feeSymbol: network.symbol,
-          nativeDecimals: network.decimals,
-          nativeSymbol: network.symbol,
+          feeDecimals: decimals,
+          nativeDecimals: decimals,
+          feeSymbol: symbol,
+          nativeSymbol: symbol,
           feeBudget: [
             {
-              budget,
-              gasPrice: gasPriceBN.toFixed(0),
-              computationCost,
-              storageCost,
-              storageRebate,
+              gasPrice: String(price),
+              budget: String(budget),
+              proposalBudgetPayer:
+                normalizeSuiAddress(owner) === signer ? 'signer' : 'other',
+              proposalSignerIsSender: normalizeSuiAddress(sender) === signer,
             },
           ],
         },
@@ -634,8 +645,8 @@ export default class Vault extends VaultBase {
 
   async waitPendingTransaction(
     txId: string,
-    options?: SuiTransactionBlockResponseOptions,
-  ): Promise<SuiTransactionBlockResponse | undefined> {
+    options?: ISuiTransactionBlockResponseOptions,
+  ): Promise<ISuiTransactionBlockResponse | undefined> {
     const client = await this.getClient();
     return waitPendingTransaction(client, txId, options);
   }
@@ -643,15 +654,12 @@ export default class Vault extends VaultBase {
   override async getCustomRpcEndpointStatus(
     params: IMeasureRpcStatusParams,
   ): Promise<IMeasureRpcStatusResult> {
-    const client = new OneKeySuiClient({
-      network: await this.getSuiClientNetwork(),
-      url: params.rpcUrl,
-    });
+    const client = await this.getCustomRpcClient(params.rpcUrl);
     const start = performance.now();
-    const latestBlock = await client.getTotalTransactionBlocks();
+    const { response } = await client.ledgerService.getServiceInfo({});
     return {
       responseTime: Math.floor(performance.now() - start),
-      bestBlockNumber: Number(latestBlock),
+      bestBlockNumber: Number(response.checkpointHeight ?? 0n),
     };
   }
 
@@ -660,7 +668,7 @@ export default class Vault extends VaultBase {
   ): Promise<ISignedTxPro> {
     try {
       const { customRpcInfo, signedTx } = params;
-      const { signature, publicKey, rawTx, encodedTx } = signedTx;
+      const { signature, publicKey, rawTx } = signedTx;
 
       const rpcUrl = customRpcInfo.rpc;
       if (!rpcUrl) {
@@ -674,17 +682,20 @@ export default class Vault extends VaultBase {
         throw new OneKeyLocalError('publicKey is empty');
       }
 
-      const client = new OneKeySuiClient({
-        network: await this.getSuiClientNetwork(),
-        url: rpcUrl,
-      });
+      const client = await this.getCustomRpcClient(rpcUrl);
 
-      const response = await client.executeTransactionBlock({
-        transactionBlock: rawTx,
-        signature,
-        requestType: (signedTx.encodedTx as IEncodedTxSui).requestType,
+      const response = await client.executeTransaction({
+        transaction: fromBase64(rawTx),
+        signatures: [signature],
+        include: { effects: true },
       });
-      const txid = response.digest;
+      if (response.$kind === 'FailedTransaction') {
+        throw new OneKeyInternalError(
+          response.FailedTransaction.status.error?.message ||
+            'Transaction execution failed',
+        );
+      }
+      const txid = response.Transaction.digest;
 
       console.log('broadcastTransaction Done:', {
         txid,
@@ -696,12 +707,12 @@ export default class Vault extends VaultBase {
         txid,
       };
     } catch (error: any) {
-      const { errorCode, message }: { errorCode: any; message: string } =
+      const { errorCode, message = '' }: { errorCode?: any; message?: string } =
         error || {};
 
       // payAllSui problem https://github.com/MystenLabs/sui/issues/6364
       // eslint-disable-next-line @typescript-eslint/restrict-template-expressions
-      const errorMessage = `${errorCode ?? ''} ${message}`;
+      const errorMessage = `${errorCode ?? ''} ${message}`.trim();
       if (message.indexOf('Insufficient gas:') !== -1) {
         // TODO: need to i18n insufficient fee message
         throw new OneKeyInternalError('msg__broadcast_tx_Insufficient_fee');

@@ -6373,12 +6373,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@gql.tada/cli-utils@npm:1.9.2":
-  version: 1.9.2
-  resolution: "@gql.tada/cli-utils@npm:1.9.2"
+"@gql.tada/cli-utils@npm:1.9.5":
+  version: 1.9.5
+  resolution: "@gql.tada/cli-utils@npm:1.9.5"
   dependencies:
     "@0no-co/graphqlsp": "npm:^1.17.3"
-    "@gql.tada/internal": "npm:1.2.1"
+    "@gql.tada/internal": "npm:1.3.0"
     graphql: "npm:^15.5.0 || ^16.0.0 || ^17.0.0"
   peerDependencies:
     "@0no-co/graphqlsp": ^1.16.0
@@ -6391,7 +6391,7 @@ __metadata:
       optional: true
     "@gql.tada/vue-support":
       optional: true
-  checksum: 10/1e784cda196a1be7ccc2ca1bc64d6eea94e7162a082ec36f33db86bf569444317e87a49076ae3830a768a13d1fe68e6f13565f4fb2069e359d04c354e817a85c
+  checksum: 10/dd8dd723c27738dc9d744ec40d695db7f3e75b8bf39d0f28442b1362cda83388bddbcb274c154222577cce016835f0b9657d63e53dacdb537b022e6adf4a0704
   languageName: node
   linkType: hard
 
@@ -6407,7 +6407,20 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@gql.tada/internal@npm:1.2.1, @gql.tada/internal@npm:^1.2.0":
+"@gql.tada/internal@npm:1.3.0":
+  version: 1.3.0
+  resolution: "@gql.tada/internal@npm:1.3.0"
+  dependencies:
+    "@0no-co/graphql.web": "npm:^1.3.1"
+    jsonc-parser: "npm:^3.3.1"
+  peerDependencies:
+    graphql: ^15.5.0 || ^16.0.0 || ^17.0.0
+    typescript: ^5.0.0 || ^6.0.0 || ^7.0.0 || ^8.0.0
+  checksum: 10/a37a796bf8870a87591faadcc1390bf9e785946a0c303ba779aad21bb3ba05e1b459c032d271fbd72b5a9945a78c0119d7674f4a1366a8636d411b463a2f73f9
+  languageName: node
+  linkType: hard
+
+"@gql.tada/internal@npm:^1.2.0":
   version: 1.2.1
   resolution: "@gql.tada/internal@npm:1.2.1"
   dependencies:
@@ -8296,13 +8309,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@mysten/bcs@npm:^2.0.5":
-  version: 2.1.0
-  resolution: "@mysten/bcs@npm:2.1.0"
+"@mysten/bcs@npm:^2.1.4":
+  version: 2.1.4
+  resolution: "@mysten/bcs@npm:2.1.4"
   dependencies:
-    "@mysten/utils": "npm:^0.4.0"
-    "@scure/base": "npm:^2.2.0"
-  checksum: 10/3f289896b2c533aa04661b02553691cd11411befbfbf024e594edf7db4483631849b1da1f42a4c9c7484ce11103a41a5166b2a474446d45a078318e63cdf9214
+    "@mysten/utils": "npm:^0.4.2"
+    "@scure/base": "npm:^2.3.0"
+  checksum: 10/817a0d37df3995e434cc718bab584e60049570fa7ddd5967fcb22920d2ed583b9461598f8b65801dc91dd1d4cdd2767b9b130af653bb36daf9020675dea7a039
   languageName: node
   linkType: hard
 
@@ -8326,26 +8339,27 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@mysten/sui@npm:2.17.0":
-  version: 2.17.0
-  resolution: "@mysten/sui@npm:2.17.0"
+"@mysten/sui@npm:3.1.1":
+  version: 3.1.1
+  resolution: "@mysten/sui@npm:3.1.1"
   dependencies:
     "@graphql-typed-document-node/core": "npm:^3.2.0"
-    "@mysten/bcs": "npm:^2.0.5"
-    "@mysten/utils": "npm:^0.3.3"
-    "@noble/curves": "npm:^2.0.1"
-    "@noble/hashes": "npm:^2.0.1"
-    "@protobuf-ts/grpcweb-transport": "npm:^2.11.1"
+    "@mysten/bcs": "npm:^2.1.4"
+    "@mysten/utils": "npm:^0.4.2"
+    "@noble/curves": "npm:^2.3.0"
+    "@noble/hashes": "npm:^2.3.0"
+    "@noble/post-quantum": "npm:0.7.1"
+    "@protobuf-ts/grpcweb-transport": "npm:~2.11.1"
     "@protobuf-ts/runtime": "npm:^2.11.1"
     "@protobuf-ts/runtime-rpc": "npm:^2.11.1"
-    "@scure/base": "npm:^2.0.0"
-    "@scure/bip32": "npm:^2.0.1"
-    "@scure/bip39": "npm:^2.0.1"
-    gql.tada: "npm:^1.9.0"
-    graphql: "npm:^16.12.0"
-    poseidon-lite: "npm:0.2.1"
-    valibot: "npm:^1.2.0"
-  checksum: 10/13001c1a23a4333d6974d1c9af91379babaffbabe0d07eb4900e162d3ad7dabead0cd8f2d0260b4e4f5664059f7747fdee50a6fbe28be63b0bc162866621b10a
+    "@scure/base": "npm:^2.3.0"
+    "@scure/bip32": "npm:^2.3.0"
+    "@scure/bip39": "npm:^2.3.0"
+    gql.tada: "npm:^1.11.3"
+    graphql: "npm:^17.0.2"
+    poseidon-lite: "npm:0.3.0"
+    valibot: "npm:^1.4.2"
+  checksum: 10/900f2f1079fbb7c576a8d80ec7e0cf55930cdabf72fb592496b200af369a32766e7e10b2c63877eb7e5fc500270e044a43106d0a9bdea148f99e9b7a232cfe4e
   languageName: node
   linkType: hard
 
@@ -8358,21 +8372,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@mysten/utils@npm:^0.3.3":
-  version: 0.3.3
-  resolution: "@mysten/utils@npm:0.3.3"
-  dependencies:
-    "@scure/base": "npm:^2.0.0"
-  checksum: 10/70364d1df578ab55277006eeadac4252d2e98711b34fbc5a1eab0134471ba0c77ed4cbcb53d27f665882414aa8aaa8683d25a016297a021302f62a33aa0e6aa3
-  languageName: node
-  linkType: hard
-
-"@mysten/utils@npm:^0.4.0":
-  version: 0.4.0
-  resolution: "@mysten/utils@npm:0.4.0"
-  dependencies:
-    "@scure/base": "npm:^2.2.0"
-  checksum: 10/7e6bd75ea31324d15fccd2ee00c035829929bbe7dc79d7f782ab65eabd369b4854611af6e2f084565b5503ea674eaa6745f91daf7f823ee4e08dab6aea238896
+"@mysten/utils@npm:^0.4.2":
+  version: 0.4.2
+  resolution: "@mysten/utils@npm:0.4.2"
+  checksum: 10/b95c76989cdf4cebafa7969c08cd8fd8e53dd85ac0f814a13d7a788690e78540e7f1cd779881f7868b4ce844870176a6fbb276b14145648aeed9faef0d61a313
   languageName: node
   linkType: hard
 
@@ -8898,7 +8901,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@noble/ciphers@npm:^2.0.1, @noble/ciphers@npm:^2.2.0":
+"@noble/ciphers@npm:2.4.0, @noble/ciphers@npm:^2.0.1, @noble/ciphers@npm:^2.2.0":
   version: 2.4.0
   resolution: "@noble/ciphers@npm:2.4.0"
   checksum: 10/7ab9e5d892293d047232b4340956d93b022e6cf8cc2fd547df9cd4be5d286cd962d69947bcc99a2d99db02098225c4627cfd26ae78517f17a7bcfbc077ab1c6d
@@ -8991,7 +8994,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@noble/hashes@npm:2.4.0":
+"@noble/hashes@npm:2.4.0, @noble/hashes@npm:^2.3.0":
   version: 2.4.0
   resolution: "@noble/hashes@npm:2.4.0"
   checksum: 10/88d4cdd6cef00f412a39f65bda1d24cba2264c6cacdd1c6c48d7ed66fd9be865ffb7231024fb81177975c684b8a463879b89c5ae6960370b05a546c0fd8afa2c
@@ -9023,6 +9026,17 @@ __metadata:
   version: 2.0.1
   resolution: "@noble/hashes@npm:2.0.1"
   checksum: 10/f4d00e7564eb4ff4e6d16be151dd0e404aede35f91e4372b0a8a6ec888379c1dd1e02c721b480af8e7853bea9637185b5cb9533970c5b77d60c254ead0cfd8f7
+  languageName: node
+  linkType: hard
+
+"@noble/post-quantum@npm:0.7.1":
+  version: 0.7.1
+  resolution: "@noble/post-quantum@npm:0.7.1"
+  dependencies:
+    "@noble/ciphers": "npm:2.4.0"
+    "@noble/curves": "npm:2.4.0"
+    "@noble/hashes": "npm:2.4.0"
+  checksum: 10/fa438b7353828ba1485bd6e169c3fb23c596494527903d5ef54c43a5195137ec3dff57e304497e1b2a68e5f315dfe3eb278982f46afbe05f1755507e253810e7
   languageName: node
   linkType: hard
 
@@ -10646,7 +10660,7 @@ __metadata:
     "@formatjs/icu-messageformat-parser": "npm:2.7.8"
     "@glif/filecoin-rpc-client": "npm:3.0.2"
     "@metamask/eth-sig-util": "npm:5.1.0"
-    "@mysten/sui": "npm:2.17.0"
+    "@mysten/sui": "npm:3.1.1"
     "@ngraveio/bc-ur": "npm:^1.1.13"
     "@nktkas/hyperliquid": "npm:0.33.3"
     "@onekeyfe/cross-inpage-provider-core": "npm:2.2.79"
@@ -14010,7 +14024,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@protobuf-ts/grpcweb-transport@npm:^2.11.1":
+"@protobuf-ts/grpcweb-transport@npm:~2.11.1":
   version: 2.11.1
   resolution: "@protobuf-ts/grpcweb-transport@npm:2.11.1"
   dependencies:
@@ -16353,14 +16367,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@scure/base@npm:2.2.0, @scure/base@npm:^2.0.0, @scure/base@npm:^2.2.0":
-  version: 2.2.0
-  resolution: "@scure/base@npm:2.2.0"
-  checksum: 10/b52ec9cd54bad77e22f881b6924ccab692dc1c6dd10287d1787bf263e9f1e560d6d2bda906538fb9a39615d61a1b5c2f53f57a511667fd10e93b9cdaa6fb5d2a
-  languageName: node
-  linkType: hard
-
-"@scure/base@npm:2.4.0":
+"@scure/base@npm:2.4.0, @scure/base@npm:^2.3.0":
   version: 2.4.0
   resolution: "@scure/base@npm:2.4.0"
   checksum: 10/acf3f04119fdba33365e387110edc01585616fe81e96b1b9685fc2e3970736c204613f94614d7b8f4a63d1d31b8b155405eed0ac7afb27d57cdaaf5ea76eb857
@@ -16454,7 +16461,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@scure/bip32@npm:^2.0.0":
+"@scure/bip32@npm:^2.0.0, @scure/bip32@npm:^2.3.0":
   version: 2.4.0
   resolution: "@scure/bip32@npm:2.4.0"
   dependencies:
@@ -16462,17 +16469,6 @@ __metadata:
     "@noble/hashes": "npm:2.4.0"
     "@scure/base": "npm:2.4.0"
   checksum: 10/433010a5e29b3983877e472d6ebc90472a6fcab37c90f0ae9a4524cc702ad3de17298da4bc3239fe31e17328e9cf97cf11e14406c247449e451ba8d4e4dcf30f
-  languageName: node
-  linkType: hard
-
-"@scure/bip32@npm:^2.0.1":
-  version: 2.2.0
-  resolution: "@scure/bip32@npm:2.2.0"
-  dependencies:
-    "@noble/curves": "npm:2.2.0"
-    "@noble/hashes": "npm:2.2.0"
-    "@scure/base": "npm:2.2.0"
-  checksum: 10/595875bdfdd153621a35d71b73bb77e1406b5d659bbd20fc4db3fed697d72d39a62c8a6b2bb9816ce4e50199200252008ae203cd637f3acf1e0821180755cd3d
   languageName: node
   linkType: hard
 
@@ -16536,22 +16532,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@scure/bip39@npm:^2.0.0":
+"@scure/bip39@npm:^2.0.0, @scure/bip39@npm:^2.3.0":
   version: 2.4.0
   resolution: "@scure/bip39@npm:2.4.0"
   dependencies:
     "@noble/hashes": "npm:2.4.0"
   checksum: 10/6934cc6ac8a205d941e3d49f0cb49352f8d3b1e1188007589f2f4970618a9e4b8f7c4ce537d63f00638063c3a25623508402a16f7a97092d10a4ebac2963b0ae
-  languageName: node
-  linkType: hard
-
-"@scure/bip39@npm:^2.0.1":
-  version: 2.2.0
-  resolution: "@scure/bip39@npm:2.2.0"
-  dependencies:
-    "@noble/hashes": "npm:2.2.0"
-    "@scure/base": "npm:2.2.0"
-  checksum: 10/f8f05c9f1337f694e1b490dcc795ac0da87e3cb4e5377889c19caa910c46567aa6b4071f2fc102fffb76020c221e09ffe9e1dde471728224335713c55cbfb182
   languageName: node
   linkType: hard
 
@@ -34151,6 +34137,23 @@ __metadata:
   languageName: node
   linkType: hard
 
+"gql.tada@npm:^1.11.3":
+  version: 1.11.5
+  resolution: "gql.tada@npm:1.11.5"
+  dependencies:
+    "@0no-co/graphql.web": "npm:^1.3.2"
+    "@0no-co/graphqlsp": "npm:^1.17.3"
+    "@gql.tada/cli-utils": "npm:1.9.5"
+    "@gql.tada/internal": "npm:1.3.0"
+  peerDependencies:
+    typescript: ^5.0.0 || ^6.0.0 || ^7.0.0 || ^8.0.0
+  bin:
+    gql-tada: ./bin/cli.js
+    gql.tada: ./bin/cli.js
+  checksum: 10/0e5714e4a4367b61c06ceb58febb326b989c70e139951afc0b4bb03f683ffabc881ad74514650ed88b7a8f22a5a51ad1803ff804eeeafe5fe7bc2aa936fd9124
+  languageName: node
+  linkType: hard
+
 "gql.tada@npm:^1.4.1, gql.tada@npm:^1.8.2":
   version: 1.8.10
   resolution: "gql.tada@npm:1.8.10"
@@ -34165,23 +34168,6 @@ __metadata:
     gql-tada: bin/cli.js
     gql.tada: bin/cli.js
   checksum: 10/f62887df035c4b74c9601ae44c5a05d00a6ea80cb30875b19c3ad98f30706b289d183c63c4293a927aaab98c907058303a0c631e5be38940259eb442f1ba8134
-  languageName: node
-  linkType: hard
-
-"gql.tada@npm:^1.9.0":
-  version: 1.11.2
-  resolution: "gql.tada@npm:1.11.2"
-  dependencies:
-    "@0no-co/graphql.web": "npm:^1.3.2"
-    "@0no-co/graphqlsp": "npm:^1.17.3"
-    "@gql.tada/cli-utils": "npm:1.9.2"
-    "@gql.tada/internal": "npm:1.2.1"
-  peerDependencies:
-    typescript: ^5.0.0 || ^6.0.0 || ^7.0.0 || ^8.0.0
-  bin:
-    gql-tada: ./bin/cli.js
-    gql.tada: ./bin/cli.js
-  checksum: 10/07e5e5a0fd428606c01de631e47bc589b1b3960edf046766e77c9b22894da72a24ab79bd81e2949c26bc5a2bac7f59798876ed37d3c7df78af12c85ddc5b0c2a
   languageName: node
   linkType: hard
 
@@ -34206,10 +34192,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"graphql@npm:^16.12.0":
-  version: 16.14.2
-  resolution: "graphql@npm:16.14.2"
-  checksum: 10/cd9a2581508f82621112a4dc625714e81ce725ab0a62502d97c14f61fee180e85276ac64bf9094f4fbf237737832ad4bb970aa26088f9dffece56f8919a49a29
+"graphql@npm:^17.0.2":
+  version: 17.1.0
+  resolution: "graphql@npm:17.1.0"
+  checksum: 10/8b64da761e4ac5bc671c8f40badea6e6c266665e2ac06d9f77804196b578ea3a60118469b1b86999d5a791f87b288f55f7c9cb7e35e869e2fb0aa4d7057c76de
   languageName: node
   linkType: hard
 
@@ -42326,7 +42312,14 @@ __metadata:
   languageName: node
   linkType: hard
 
-"poseidon-lite@npm:0.2.1, poseidon-lite@npm:^0.2.0":
+"poseidon-lite@npm:0.3.0":
+  version: 0.3.0
+  resolution: "poseidon-lite@npm:0.3.0"
+  checksum: 10/1e7294f7fed91e1cdc3aee7bd0380461bfdba74ba34d100c2fc4e3d5434d09af0644f6c889b749b9511fd3867216a1aa6d575f070b716c6756b1f56c0067b71d
+  languageName: node
+  linkType: hard
+
+"poseidon-lite@npm:^0.2.0":
   version: 0.2.1
   resolution: "poseidon-lite@npm:0.2.1"
   checksum: 10/bbc0db23c595b7480a883aca2ccd18b11b7b76e9bf1060af91aa2e3df7fcdb8d11d2b70fb7aa3db7ef28e8e54da161cda94c23334bcf4a205c6c613a4f383e68
@@ -50138,18 +50131,6 @@ __metadata:
     typescript:
       optional: true
   checksum: 10/bb88d083a3f8f37a19796cd9c4e06004ad939a1bdb996b77a7246fceb133d5da5d1ba21c89baebaec327f421f23200fea54d1e682de3452a30138e2e70548521
-  languageName: node
-  linkType: hard
-
-"valibot@npm:^1.2.0":
-  version: 1.4.1
-  resolution: "valibot@npm:1.4.1"
-  peerDependencies:
-    typescript: ">=5"
-  peerDependenciesMeta:
-    typescript:
-      optional: true
-  checksum: 10/39092725e4045e332e3593e9b95253c1a3429033e13be1805597fb8d346ad20a727bef82971e3b9a1b7d631bb8ad65fff186ec55d430e16f25b6bbba151c4e80
   languageName: node
   linkType: hard
 

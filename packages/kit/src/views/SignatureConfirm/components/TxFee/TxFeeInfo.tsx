@@ -31,6 +31,7 @@ import type { IEncodedTxAptos } from '@onekeyhq/core/src/chains/aptos/types';
 import type { IEncodedTxBtc } from '@onekeyhq/core/src/chains/btc/types';
 import type { IEncodedTxDot } from '@onekeyhq/core/src/chains/dot/types';
 import type { IEncodedTxEvm } from '@onekeyhq/core/src/chains/evm/types';
+import type { IEncodedTxSui } from '@onekeyhq/core/src/chains/sui/types';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import {
@@ -78,6 +79,7 @@ import {
   IMPL_APTOS,
   IMPL_SOL,
   IMPL_STARKNET,
+  IMPL_SUI,
 } from '@onekeyhq/shared/src/engine/engineConsts';
 import type {
   IOneKeyError,
@@ -94,10 +96,12 @@ import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import chainValueUtils from '@onekeyhq/shared/src/utils/chainValueUtils';
 import {
   calculateFeeForSend,
+  calculateSignerRequiredNativeBalance,
   calculateTotalFeeRange,
   getFeeIcon,
   getFeeLabel,
 } from '@onekeyhq/shared/src/utils/feeUtils';
+import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
@@ -166,8 +170,8 @@ function TxFeeInfo(props: IProps) {
   const {
     accountId,
     networkId,
-    useFeeInTx,
-    feeInfoEditable = true,
+    useFeeInTx: useRequestedFee,
+    feeInfoEditable: allowFeeEditing = true,
     feeInfoWrapperProps,
     transferPayload,
     gasAccountScenario,
@@ -186,6 +190,11 @@ function TxFeeInfo(props: IProps) {
   const [sendFeeStatus] = useSendFeeStatusAtom();
   const [nativeTokenInfo] = useNativeTokenInfoAtom();
   const [unsignedTxs] = useUnsignedTxsAtom();
+  const isSuiProposal =
+    !!(unsignedTxs[0]?.encodedTx as IEncodedTxSui | undefined)?.fixedProposal &&
+    networkUtils.getNetworkImpl({ networkId }) === IMPL_SUI;
+  const feeInfoEditable = allowFeeEditing && !isSuiProposal;
+  const useFeeInTx = useRequestedFee && !isSuiProposal;
   const [isSinglePreset] = useIsSinglePresetAtom();
   const [nativeTokenTransferAmountToUpdate] =
     useNativeTokenTransferAmountToUpdateAtom();
@@ -2042,11 +2051,14 @@ function TxFeeInfo(props: IProps) {
         totalFeeNative = payTokenInfo?.totalAmount;
       }
 
-      const requiredNativeBalance = new BigNumber(
-        nativeTokenTransferAmountToUpdate.amountToUpdate ?? 0,
-      )
-        .plus(totalFeeNative ?? 0)
-        .plus(extraFeeInfo.feeNative ?? 0);
+      const requiredNativeBalance = calculateSignerRequiredNativeBalance({
+        totalFee: totalFeeNative ?? 0,
+        transfer: nativeTokenTransferAmountToUpdate.amountToUpdate ?? 0,
+        extraFee: extraFeeInfo.feeNative ?? 0,
+        suiProposal: isSuiProposal
+          ? selectedFee?.feeInfos[0]?.feeInfo.feeBudget
+          : undefined,
+      });
 
       const fillUpNativeBalance = requiredNativeBalance.minus(
         nativeTokenInfo.balance ?? 0,
@@ -2078,6 +2090,7 @@ function TxFeeInfo(props: IProps) {
     }
   }, [
     decodedTxs,
+    isSuiProposal,
     txFeeInfoInit,
     extraFeeInfo.feeNative,
     isGasAccountSelected,
@@ -2879,6 +2892,10 @@ function TxFeeInfo(props: IProps) {
     txFeeInfoInit,
   ]);
 
+  let feeLabel = ETranslations.global_est_network_fee;
+  if (isSuiProposal) feeLabel = ETranslations.fee_max_fee;
+  else if (privacyFeeDisplay) feeLabel = ETranslations.fee_expected_fee;
+
   return (
     <Stack {...feeInfoWrapperProps}>
       {shouldShowFreeBadge ? (
@@ -2887,11 +2904,7 @@ function TxFeeInfo(props: IProps) {
         <>
           <XStack gap="$2" alignItems="center" flexWrap="wrap" pb="$1">
             <SizableText size="$bodyMd" color="$textSubdued">
-              {intl.formatMessage({
-                id: privacyFeeDisplay
-                  ? ETranslations.fee_expected_fee
-                  : ETranslations.global_est_network_fee,
-              })}
+              {intl.formatMessage({ id: feeLabel })}
             </SizableText>
             {showFeeEditor && !sendFeeStatus.errMessage ? (
               <SizableText size="$bodyMd" color="$textSubdued">

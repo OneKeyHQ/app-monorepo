@@ -22,14 +22,15 @@ import type {
   ISignTransactionBlockInput,
   ISignTransactionBlockOutput,
   ISuiSignMessageOutput,
+  ISuiTransactionBlockResponse,
 } from '@onekeyhq/shared/types/ProviderApis/ProviderApiSui.type';
 
 import { vaultFactory } from '../vaults/factory';
+import { prepareSuiSignOnly } from '../vaults/impls/sui/sdkSui/utils';
 
 import ProviderApiBase from './ProviderApiBase';
 
 import type { IProviderBaseBackgroundNotifyInfo } from './ProviderApiBase';
-import type { SuiTransactionBlockResponse } from '@mysten/sui/jsonRpc';
 import type { IJsBridgeMessagePayload } from '@onekeyfe/cross-inpage-provider-types';
 
 @backgroundClass()
@@ -151,7 +152,7 @@ class ProviderApiSui extends ProviderApiBase {
   public async signAndExecuteTransactionBlock(
     request: IJsBridgeMessagePayload,
     params: Omit<ISignAndExecuteTransactionBlockInput, 'transactionBlock'>,
-  ): Promise<SuiTransactionBlockResponse> {
+  ): Promise<ISuiTransactionBlockResponse> {
     defaultLogger.discovery.dapp.dappRequest({ request });
     const { account, accountInfo: { accountId, networkId, address } = {} } = (
       await this.getAccountsInfo(request)
@@ -201,10 +202,10 @@ class ProviderApiSui extends ProviderApiBase {
       normalizeSuiAddress,
     );
     this.assertAccountAddress(account, address, normalizeSuiAddress);
-    const encodedTx: IEncodedTxSui = {
-      rawTx: params.blockSerialize,
-      sender: address ?? '',
-    };
+    const encodedTx = await prepareSuiSignOnly(
+      params.blockSerialize,
+      address ?? '',
+    );
 
     const result =
       await this.backgroundApi.serviceDApp.openSignAndSendTransactionModal({
@@ -297,10 +298,10 @@ class ProviderApiSui extends ProviderApiBase {
       throw new OneKeyLocalError('Sender address mismatch');
     }
 
-    const encodedTx: IEncodedTxSui = {
-      rawTx: params.transaction,
-      sender: address ?? '',
-    };
+    const encodedTx = await prepareSuiSignOnly(
+      params.transaction,
+      address ?? '',
+    );
     const result =
       await this.backgroundApi.serviceDApp.openSignAndSendTransactionModal({
         request,

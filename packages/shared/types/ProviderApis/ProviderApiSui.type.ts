@@ -1,9 +1,4 @@
 import type {
-  ExecuteTransactionRequestType,
-  SuiTransactionBlockResponse,
-  SuiTransactionBlockResponseOptions,
-} from '@mysten/sui/jsonRpc';
-import type {
   SignedTransaction,
   SuiSignAndExecuteTransactionInput,
   SuiSignTransactionInput,
@@ -26,13 +21,65 @@ interface IWalletAccount {
   readonly icon?: IWalletIcon;
 }
 
+export type ISuiExecuteTransactionRequestType =
+  | 'WaitForEffectsCert'
+  | 'WaitForLocalExecution';
+
+export interface ISuiTransactionBlockResponseOptions {
+  showBalanceChanges?: boolean;
+  showEffects?: boolean;
+  showEvents?: boolean;
+  showInput?: boolean;
+  showObjectChanges?: boolean;
+  showRawEffects?: boolean;
+  showRawInput?: boolean;
+}
+
+export interface ISuiTransactionBlockResponse {
+  digest: string;
+  transaction?: Record<string, unknown> | null;
+  rawTransaction?: string;
+  effects?: {
+    status?: {
+      status?: 'success' | 'failure' | string;
+      error?: string;
+    };
+    gasUsed?: {
+      computationCost: string;
+      storageCost: string;
+      storageRebate: string;
+      nonRefundableStorageFee: string;
+    };
+    transactionDigest?: string;
+    [key: string]: unknown;
+  } | null;
+  events?: unknown[] | null;
+  objectChanges?: unknown[] | null;
+  balanceChanges?: Array<{
+    owner:
+      | { AddressOwner: string }
+      | { ObjectOwner: string }
+      | { Shared: { initial_shared_version: number | string } }
+      | 'Immutable'
+      | string;
+    coinType: string;
+    amount: string;
+  }> | null;
+  timestampMs?: string | null;
+  confirmedLocalExecution?: boolean | null;
+  checkpoint?: string | null;
+  errors?: string[];
+  rawEffects?: number[];
+  [key: string]: unknown;
+}
+
 export type ISignAndExecuteTransactionBlockInput = {
   blockSerialize: string;
   walletSerialize: string;
   account: IWalletAccount;
   chain: IIdentifierString;
-  requestType?: ExecuteTransactionRequestType;
-  options?: SuiTransactionBlockResponseOptions;
+  requestType?: ISuiExecuteTransactionRequestType;
+  options?: ISuiTransactionBlockResponseOptions;
 };
 
 export type ISignTransactionBlockInput = {
@@ -112,7 +159,6 @@ export type IOneKeySuiSignAndExecuteTransactionInput = Omit<
   transaction: string;
 };
 
-// wallet-standard's SuiSignAndExecuteTransactionBlockOutput is typed against
-// its own nested sui sdk 1.x; alias to our 2.x response type (same runtime shape)
+// Keep the runtime shape returned by the OneKey backend proxy for wallet-standard callers.
 export type IOneKeySuiSignAndExecuteTransactionOutput =
-  SuiTransactionBlockResponse;
+  ISuiTransactionBlockResponse;
