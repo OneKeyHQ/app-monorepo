@@ -38,6 +38,7 @@ import { HEADER_ICON_BUTTON_STYLE_PROPS } from './utils/NativeChartControlsShare
 import type {
   ICalendarPanelAvailableTimeRange,
   ICalendarPanelSubmitPayload,
+  ICalendarPanelTimeRange,
 } from './calendarControls/CalendarPanelPopover';
 import type {
   ITradingViewChartTypeOption,
@@ -187,6 +188,8 @@ export interface ITradingViewChartControlsProps {
   flushDesktopControls?: boolean;
   chartTimezone: string;
   calendarAvailableTimeRange?: ICalendarPanelAvailableTimeRange;
+  /** The range in view, which the calendar's time range opens on. */
+  getCalendarInitialTimeRange?: () => ICalendarPanelTimeRange | undefined;
   isFullscreen: boolean;
   fullscreenHeader?: ReactNode;
   // Mobile fullscreen row only: how far the row extends beyond its trailing
@@ -277,6 +280,7 @@ export const TradingViewChartControls = memo(
     flushDesktopControls,
     chartTimezone,
     calendarAvailableTimeRange,
+    getCalendarInitialTimeRange,
     isFullscreen,
     fullscreenHeader,
     clearTrailingInset = 0,
@@ -461,6 +465,7 @@ export const TradingViewChartControls = memo(
         <CalendarPanelPopover
           availableTimeRange={calendarAvailableTimeRange}
           chartTimezone={chartTimezone}
+          getInitialTimeRange={getCalendarInitialTimeRange}
           onOpen={onCalendarPanelOpen}
           onSubmit={onCalendarPanelSubmit}
           onControlInteraction={onControlInteraction}
