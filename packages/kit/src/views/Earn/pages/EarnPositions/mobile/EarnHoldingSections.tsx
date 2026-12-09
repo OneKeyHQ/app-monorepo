@@ -5,6 +5,7 @@ import { useIntl } from 'react-intl';
 import {
   Badge,
   Button,
+  Icon,
   SizableText,
   Stack,
   XStack,
@@ -18,6 +19,7 @@ import { Token } from '@onekeyhq/kit/src/components/Token';
 import { DottedUnderlineText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/DottedUnderline';
 import { EarnText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText';
 import { EarnTooltip } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnTooltip';
+import { useSettingsValuePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IEarnPositionEffectiveDeposit } from '@onekeyhq/shared/types/earn/portfolioPositions';
 
@@ -28,13 +30,22 @@ import {
 import { EarnTestIDs } from '../../../testIDs';
 import {
   LendingCollateralLine,
+  LendingPlatformBonusAction,
   LendingRowButton,
   useLendingCardRewards,
+  useLendingPlatformBonus,
 } from '../EarnLendingActions';
 
+import {
+  ActivationDateText,
+  ActivationRevealSlot,
+  ActivationRevealTitle,
+  EstimatedDateText,
+} from './EarnActivationReveal';
 import { isCheckRow } from './earnPositionModel';
 import { holdingRowActionOf } from './myPortfolio.utils';
 
+import type { IEarnActivationReveal } from './EarnActivationReveal';
 import type { IEarnLendingRewardRow } from './earnLendingPositions';
 import type {
   IEarnPositionSectionAsset,
@@ -52,38 +63,26 @@ export type IEarnHoldingRedeem = {
   label: string;
   disabled?: boolean;
   onPress: () => void | Promise<void>;
-  /** reads the withdraw form's ways out ahead, for the row's token ('' for a network's own coin) */
-  onWarm?: (inputTokenAddress: string) => void;
+  /** reads ahead what the withdrawal opens on */
+  onWarm?: () => void;
 };
-
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 // The small button is 30 pt tall; the slop brings its tap area to 44 pt,
 // and out to the panel's edge on the right.
 const ROW_ACTION_HIT_SLOP = { top: 7, bottom: 7, left: 8, right: 12 };
 // Where a row's text starts: past the token logo ($8) and its gap ($2). A
-// line that hangs under a row (days left, effective deposits) starts here.
+// line that hangs under a row (the server's note, effective deposits)
+// starts here.
 const ROW_TEXT_INSET = '$10';
 
-/** Whole days until a withdrawal frees up, counted up; none once the date has passed. */
-export function daysLeftOf(unlockAt: number | undefined): number | undefined {
-  if (!unlockAt) {
-    return undefined;
-  }
-  const days = Math.ceil((unlockAt - Date.now()) / DAY_MS);
-  return days > 0 ? days : undefined;
-}
-
-export function DaysLeftText({ days }: { days: number }) {
-  const intl = useIntl();
-  return (
-    <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
-      {intl.formatMessage(
-        { id: ETranslations.earn_number_days_left },
-        { number: days },
-      )}
-    </SizableText>
-  );
+/**
+ * When a requested withdrawal frees up, while that is still ahead: the day
+ * its row shows (G1.9); none once it has passed
+ */
+export function upcomingUnlockAt(
+  unlockAt: number | undefined,
+): number | undefined {
+  return unlockAt && unlockAt > Date.now() ? unlockAt : undefined;
 }
 
 /**
@@ -142,13 +141,10 @@ export function rowButtonOf(
 export function RowAction({
   action,
   symbol,
-  tokenAddress,
   redeem,
 }: {
   action: IRowButton;
   symbol: string;
-  /** the row's token, '' for a network's own coin */
-  tokenAddress: string;
   redeem?: IEarnHoldingRedeem;
 }) {
   // A Redeem that reads the detail before it opens (the order picker's)
@@ -196,10 +192,10 @@ export function RowAction({
         disabled={redeem.disabled}
         loading={isOpening}
         onPress={handleRedeem}
-        // Pointed at or focused, the form's ways out are read ahead, so it
-        // opens with its Instant and Queued cards in place
-        onHoverIn={() => redeem.onWarm?.(tokenAddress)}
-        onFocus={() => redeem.onWarm?.(tokenAddress)}
+        // Pointed at or focused, what the withdrawal opens on is read
+        // ahead, so it opens with its figures in place
+        onHoverIn={() => redeem.onWarm?.()}
+        onFocus={() => redeem.onWarm?.()}
       >
         {redeem.label}
       </Button>
@@ -272,8 +268,8 @@ export function EffectiveDepositText({
 
 /**
  * The effective deposit hung under the deposit row, flush with its text the
- * way a withdrawal's days left are (the margin takes back the row's padding
- * and the panel's gap; the padding below gives a row's back).
+ * way the server's note is (the margin takes back the row's padding and the
+ * panel's gap; the padding below gives a row's back).
  */
 function EffectiveDepositRow({
   effectiveDeposit,
@@ -299,27 +295,40 @@ function EffectiveDepositRow({
  * its value on the left, and the row's one button, or its Pending badge,
  * alone on the right. With every number on the left, a button never pushes
  * a number aside. The logo and the button center on the amount and value;
- * a withdrawal's days left, or a lending supply's collateral switch, hang
- * under them, so a taller row keeps that alignment, and the same padding on
- * every row keeps rows apart however many lines they have. Lista's reward
- * is unknown until Check reveals it, so that row shows the name alone.
+ * the server's note, or a lending supply's collateral switch, hang under
+ * them, so a taller row keeps that alignment, and the same padding on every
+ * row keeps rows apart however many lines they have. Lista's reward is
+ * unknown until Check reveals it, so that row shows the name alone. A stake
+ * still activating has the day it starts earning where its Withdraw goes
+ * once it does, and a requested withdrawal the day it frees up in the same
+ * place, beside its Cancel where it has one (D392, G1.9).
  */
 function PositionRow({
   asset,
   action,
   networkId,
   redeem,
+  reveal,
 }: {
   asset: IEarnPositionSectionAsset;
   action: IEarnHoldingRowAction | undefined;
   networkId: string;
   redeem?: IEarnHoldingRedeem;
+  /** the stake that was activating now earns: its day gives way to Withdraw */
+  reveal?: IEarnActivationReveal;
 }) {
   const intl = useIntl();
   const currencyInfo = useCurrency();
   const isCheck = isCheckRow(asset);
-  const days = daysLeftOf(asset.unlockAt);
+  const unlockAt = upcomingUnlockAt(asset.unlockAt);
   const button = rowButtonOf(action);
+  const buttonNode = button ? (
+    <RowAction action={button} symbol={asset.symbol} redeem={redeem} />
+  ) : null;
+  // Once played, the change keeps the slot around the Withdraw it brought
+  // in, so the button is not mounted again
+  const slotReveal =
+    reveal?.step === 'done' && !buttonNode ? undefined : reveal;
   return (
     <YStack py="$1">
       <XStack ai="center" gap="$3" minHeight={36}>
@@ -362,23 +371,21 @@ function PositionRow({
             )}
           </YStack>
         </XStack>
-        {button ? (
-          <RowAction
-            action={button}
-            symbol={asset.symbol}
-            tokenAddress={asset.address}
-            redeem={redeem}
-          />
-        ) : null}
+        {unlockAt ? <EstimatedDateText at={unlockAt} /> : null}
+        {slotReveal ? (
+          <ActivationRevealSlot reveal={slotReveal}>
+            {buttonNode}
+          </ActivationRevealSlot>
+        ) : (
+          buttonNode
+        )}
         {action?.kind === 'pending' ? <PendingBadge asset={asset} /> : null}
+        {asset.activatesAt ? (
+          <ActivationDateText activatesAt={asset.activatesAt} />
+        ) : null}
       </XStack>
-      {days ? (
-        <Stack pl={ROW_TEXT_INSET}>
-          <DaysLeftText days={days} />
-        </Stack>
-      ) : null}
-      {/* The server's line for the row, in the slot the days left take: why
-          Claim is back, or what the row is waiting for (OK-61790). */}
+      {/* The server's line for the row: why Claim is back, or what the row
+          is waiting for (OK-61790). */}
       {asset.note?.text ? (
         <Stack pl={ROW_TEXT_INSET}>
           <SizableText size="$bodySm" color="$textSubdued">
@@ -400,17 +407,31 @@ function HoldingSection({
   section,
   position,
   redeem,
+  reveal,
 }: {
   section: IEarnPositionSectionView;
   position: IEarnPositionView;
   redeem?: IEarnHoldingRedeem;
+  /** Deposited, the moment the stake that was activating earns (D393) */
+  reveal?: IEarnActivationReveal;
 }) {
   const { effectiveDeposit, source } = position;
   return (
     <YStack gap="$1" px="$3" py="$2" borderRadius="$3" bg="$bgSubdued">
-      <SizableText size="$bodySmMedium" color="$textSubdued" py="$1">
-        {section.title}
-      </SizableText>
+      {reveal ? (
+        <ActivationRevealTitle
+          reveal={reveal}
+          size="$bodySmMedium"
+          color="$textSubdued"
+          py="$1"
+        >
+          {section.title}
+        </ActivationRevealTitle>
+      ) : (
+        <SizableText size="$bodySmMedium" color="$textSubdued" py="$1">
+          {section.title}
+        </SizableText>
+      )}
       {section.assets.map((asset, index) => (
         <PositionRow
           key={`${section.key}-${asset.symbol}-${index}`}
@@ -422,6 +443,7 @@ function HoldingSection({
           })}
           networkId={source.networkId}
           redeem={redeem}
+          reveal={index === 0 ? reveal : undefined}
         />
       ))}
       {effectiveDeposit &&
@@ -474,12 +496,16 @@ export function LendingRewardAction({
 /**
  * A lending market's rewards as the phone card's last panel (demo 11-10):
  * a line per reward as the panels above have theirs, its amount over what
- * it is worth and Claim at its end. Nothing while there is nothing to claim
+ * it is worth and Claim at its end, then OneKey's bonus with its
+ * explanation (PORT-16). Amounts hide with the balances. Nothing while
+ * there is nothing to claim and no bonus
  */
 export function LendingRewardsPanel() {
   const intl = useIntl();
+  const [{ hideValue }] = useSettingsValuePersistAtom();
   const rewards = useLendingCardRewards();
-  if (!rewards) {
+  const bonus = useLendingPlatformBonus();
+  if (!rewards && !bonus) {
     return null;
   }
   return (
@@ -492,10 +518,10 @@ export function LendingRewardsPanel() {
       bg="$bgSubdued"
     >
       <SizableText size="$bodySmMedium" color="$textSubdued" py="$1">
-        {rewards.rewards.title ||
+        {rewards?.rewards.title ||
           intl.formatMessage({ id: ETranslations.earn_rewards })}
       </SizableText>
-      {rewards.rewards.rows.map((row) => (
+      {rewards?.rewards.rows.map((row) => (
         <XStack key={row.key} ai="center" gap="$3" minHeight={36} my="$1">
           <XStack ai="center" gap="$2" flex={1} minWidth={0}>
             <Token
@@ -509,14 +535,14 @@ export function LendingRewardsPanel() {
                 size="$bodyMdMedium"
                 color="$text"
                 numberOfLines={1}
-                text={row.amount}
+                text={hideValue ? { text: '****' } : row.amount}
               />
               {row.value ? (
                 <EarnText
                   size="$bodySm"
                   color="$textSubdued"
                   numberOfLines={1}
-                  text={row.value}
+                  text={hideValue ? { text: '****' } : row.value}
                 />
               ) : null}
             </YStack>
@@ -524,6 +550,40 @@ export function LendingRewardsPanel() {
           <LendingRewardAction row={row} rewards={rewards} />
         </XStack>
       ))}
+      {bonus ? (
+        <XStack
+          testID="earn-portfolio-lending-bonus"
+          ai="center"
+          gap="$3"
+          minHeight={36}
+          my="$1"
+        >
+          <XStack ai="center" gap="$2" flex={1} minWidth={0}>
+            <Stack
+              w="$8"
+              h="$8"
+              ai="center"
+              jc="center"
+              borderRadius="$full"
+              bg="$bgStrong"
+            >
+              <Icon name="GiftOutline" size="$5" color="$iconSubdued" />
+            </Stack>
+            <YStack flexShrink={1} minWidth={0}>
+              <SizableText size="$bodyMdMedium" numberOfLines={1}>
+                {bonus.title}
+              </SizableText>
+              <EarnText
+                size="$bodySm"
+                color="$textSubdued"
+                numberOfLines={1}
+                text={hideValue ? { text: '****' } : bonus.received}
+              />
+            </YStack>
+          </XStack>
+          <LendingPlatformBonusAction />
+        </XStack>
+      ) : null}
     </YStack>
   );
 }
@@ -531,21 +591,26 @@ export function LendingRewardsPanel() {
 /**
  * A holding's panels, shared by the My portfolio card and the detail
  * page's Portfolio tab (product 10-14: the two must be the same): Deposited
- * or Supplied with the effective deposit under it, Borrowed, Rewards,
+ * or Supplied with the effective deposit under it, Pending activation (a
+ * stake not earning yet, D392), Borrowed, Rewards,
  * Pending withdrawal and Claimable, each row with what can be done with it
  * right there (product 10-15: every row the user can act on carries its
  * action). The card hands in its Redeem (`redeem`), the detail page its
  * footer's, so the row opens the position picker where the provider redeems
  * per position. Claims, Check and Cancel
  * run through the buttons the server sent, and refresh through the
- * PortfolioPendingTxsProvider the page wraps this in.
+ * PortfolioPendingTxsProvider the page wraps this in. The card also hands in
+ * the change it plays when its stake starts earning (D393); the detail page
+ * shows the new state as it loads (D396).
  */
 export function EarnHoldingSections({
   position,
   redeem,
+  reveal,
 }: {
   position: IEarnPositionView;
   redeem?: IEarnHoldingRedeem;
+  reveal?: IEarnActivationReveal;
 }) {
   return (
     <YStack gap="$3">
@@ -555,6 +620,7 @@ export function EarnHoldingSections({
           section={section}
           position={position}
           redeem={redeem}
+          reveal={section.kind === 'deposited' ? reveal : undefined}
         />
       ))}
     </YStack>

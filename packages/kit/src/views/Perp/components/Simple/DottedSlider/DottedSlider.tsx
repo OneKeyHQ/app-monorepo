@@ -637,10 +637,10 @@ function DottedSliderComponent({
       left: -DOTTED_INSET,
       right: -DOTTED_INSET,
       borderRadius: 999,
-      background: theme.neutral3.val,
+      background: theme.neutral2.val,
       pointerEvents: 'none',
     }),
-    [theme.neutral3.val],
+    [theme.neutral2.val],
   );
 
   const registerDottedLabels = useMemo(

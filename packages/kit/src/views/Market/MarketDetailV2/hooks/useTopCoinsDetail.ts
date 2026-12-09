@@ -1,9 +1,14 @@
 import { useMemo } from 'react';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import type { IAppNavigation } from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import { EarnNavigation } from '@onekeyhq/kit/src/views/Earn/earnUtils';
 import type { IMarketAssetDetailData } from '@onekeyhq/shared/types/market';
-import type { IRecommendAsset } from '@onekeyhq/shared/types/staking';
+import type {
+  IRecommendAsset,
+  IStakeProtocolListItem,
+} from '@onekeyhq/shared/types/staking';
 
 import { useMarketDetailDisplayData } from './useMarketDetailDisplayData';
 
@@ -29,6 +34,49 @@ export function findTopCoinsEarnAsset({
     return assets.find((asset) => normalizeIdentity(asset.symbol) === 'weth');
   }
   return undefined;
+}
+
+// The Market details Earn button opens Earn as the token page's block and
+// Market's Earn action do (PHONE-BUILD-PLAN §5 Q4): on the token's protocols
+// on every network, through EarnNavigation.openEarnForToken. It reads them
+// without an account, as the button opened Earn before: unlike Market's Earn
+// action it creates no address and shows no account selector first
+export async function openTopCoinsEarn({
+  navigation,
+  earnAsset,
+}: {
+  navigation: IAppNavigation;
+  earnAsset: IRecommendAsset;
+}) {
+  const earnProtocol = earnAsset.protocols[0];
+  if (!earnProtocol) {
+    return;
+  }
+  const { networkId } = earnProtocol;
+  const protocolList = await backgroundApiProxy.serviceStaking
+    .getProtocolList({
+      symbol: earnAsset.symbol,
+      networkId,
+      includeWithdrawOnly: true,
+    })
+    .catch((): IStakeProtocolListItem[] => []);
+  if (!protocolList.length) {
+    // An unread list: a recommendation is a token Earn's home takes deposits
+    // for, and the panel reads its offers itself
+    EarnNavigation.pushToEarnOffersDeposit(navigation, {
+      symbol: earnAsset.symbol,
+      networkId,
+      logoURI: earnAsset.logoURI,
+      allNetworks: true,
+    });
+    return;
+  }
+  await EarnNavigation.openEarnForToken(navigation, {
+    symbol: earnAsset.symbol,
+    logoURI: earnAsset.logoURI,
+    protocolList,
+    allNetworks: protocolList.length > 1,
+  });
 }
 
 export function useTopCoinsDetail(assetDetail?: IMarketAssetDetailData) {

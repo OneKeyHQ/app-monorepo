@@ -88,6 +88,7 @@ export function useDetailHoldingPosition({
       !scopeKey ||
       !accountId ||
       !accountAddress ||
+      scopeKeyRef.current !== scopeKey ||
       accountScopeRef.current.generation !== accountGeneration
     ) {
       return;
