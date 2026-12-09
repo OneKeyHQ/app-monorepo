@@ -19,6 +19,7 @@ import { PageTypeContext } from '../../hocs/PageType/context';
 import { ModalNavigatorContext } from '../../hooks/useModalNavigatorContext';
 import { registerImperativeOverlayPage } from '../../shared/imperativeOverlayMount';
 
+import { iPadModalPageContext } from './iPadModalPageContext';
 import { PageContext } from './PageContext';
 
 import type { NavigationProp, ParamListBase } from '@react-navigation/native';
@@ -83,6 +84,7 @@ export function PageOverlayOwner({ children }: PropsWithChildren) {
   const navigation = useContext(NavigationContext) as INavigation | undefined;
   const { hostKey, ownerKey: inheritedOwnerKey } = useOverlayPageScope();
   const pageContext = useContext(PageContext);
+  const modalPageLayout = useContext(iPadModalPageContext);
   const pageTypeContext = useContext(PageTypeContext);
   const modalNavigatorContext = useContext(ModalNavigatorContext);
   const ownerKey = route?.key;
@@ -97,7 +99,9 @@ export function PageOverlayOwner({ children }: PropsWithChildren) {
                 <PageTypeContext.Provider value={pageTypeContext}>
                   <ModalNavigatorContext.Provider value={modalNavigatorContext}>
                     <PageContext.Provider value={pageContext}>
-                      {node}
+                      <iPadModalPageContext.Provider value={modalPageLayout}>
+                        {node}
+                      </iPadModalPageContext.Provider>
                     </PageContext.Provider>
                   </ModalNavigatorContext.Provider>
                 </PageTypeContext.Provider>
@@ -114,6 +118,7 @@ export function PageOverlayOwner({ children }: PropsWithChildren) {
       pageTypeContext,
       modalNavigatorContext,
       pageContext,
+      modalPageLayout,
     ],
   );
   const registrationRef = useRef<

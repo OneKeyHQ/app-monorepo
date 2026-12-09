@@ -18,6 +18,13 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
+import type { IDecodedTxExtraAlgo } from '@onekeyhq/core/src/chains/algo/types';
+import type { IDecodedTxExtraCosmos } from '@onekeyhq/core/src/chains/cosmos/types';
+import type { IEncodedTxEvm } from '@onekeyhq/core/src/chains/evm/types';
+import type { IDecodedTxExtraLightning } from '@onekeyhq/core/src/chains/lightning/types';
+import type { IDecodedTxExtraStellar } from '@onekeyhq/core/src/chains/stellar/types';
+import type { IDecodedTxExtraTon } from '@onekeyhq/core/src/chains/ton/types';
+import type { IDecodedTxExtraXrp } from '@onekeyhq/core/src/chains/xrp/types';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { AddressInfo } from '@onekeyhq/kit/src/components/AddressInfo';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
@@ -33,15 +40,21 @@ import { useAccountData } from '@onekeyhq/kit/src/hooks/useAccountData';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useReplaceTx } from '@onekeyhq/kit/src/hooks/useReplaceTx';
-import { openTransactionDetailsUrl } from '@onekeyhq/kit/src/utils/explorerUtils';
+import {
+  openExplorerAddressUrl,
+  openTransactionDetailsUrl,
+} from '@onekeyhq/kit/src/utils/explorerUtils';
 import {
   resolvePrivacyChainEndpointDisplay,
   toPrivacyChainLocalWalletDisplay,
 } from '@onekeyhq/kit/src/utils/privacyChainEndpointLabel';
 import { withBrowserProvider } from '@onekeyhq/kit/src/views/Discovery/pages/Browser/WithBrowserProvider';
+import { useConfirmModalSize } from '@onekeyhq/kit/src/views/SignatureConfirm/components/ConfirmSheet/ConfirmModalSize';
+import { formatTronResources } from '@onekeyhq/kit/src/views/SignatureConfirm/components/SignatureConfirmExtraInfo/ExtraInfoTron/tronResourcesText';
 import {
   formatMockMessage,
   getStarknetHistoryOperationTitle,
+  getStarknetPrivateTransferEnds,
   readStarknetPrivacyBlock,
 } from '@onekeyhq/kit/src/views/StarknetPrivacy/utils/starknetPrivacyUtils';
 import {
@@ -50,6 +63,7 @@ import {
 } from '@onekeyhq/kit/src/views/Swap/utils/privateSendHistory';
 import {
   useCurrencyPersistAtom,
+  useDevSettingsPersistAtom,
   useSettingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
@@ -57,7 +71,21 @@ import {
   POLLING_DEBOUNCE_INTERVAL,
   POLLING_INTERVAL_FOR_HISTORY,
 } from '@onekeyhq/shared/src/consts/walletConsts';
-import { IMPL_DOT, IMPL_SOL } from '@onekeyhq/shared/src/engine/engineConsts';
+import {
+  IMPL_ADA,
+  IMPL_ALGO,
+  IMPL_COSMOS,
+  IMPL_DNX,
+  IMPL_DOT,
+  IMPL_LIGHTNING,
+  IMPL_LIGHTNING_TESTNET,
+  IMPL_SOL,
+  IMPL_STARKNET,
+  IMPL_STELLAR,
+  IMPL_TON,
+  IMPL_TRON,
+  IMPL_XRP,
+} from '@onekeyhq/shared/src/engine/engineConsts';
 import {
   EAppEventBusNames,
   appEventBus,
@@ -100,6 +128,7 @@ import type {
   IDecodedTxTransferInfo,
 } from '@onekeyhq/shared/types/tx';
 import {
+  EDecodedTxActionType,
   EDecodedTxDirection,
   EDecodedTxStatus,
   EReplaceTxType,
@@ -107,12 +136,35 @@ import {
 
 import { getHistoryTxMeta } from '../../utils';
 
+import { HistoryDetailsLayout } from './components/HistoryDetailsLayout';
+import { useStarknetPrivateHistoryTx } from './components/StarknetTxMeta';
+import { getTronResourceUsage } from './components/TronTxMeta';
 import { InfoItem, InfoItemGroup } from './components/TxDetailsInfoItem';
 import { TxKYTRiskCheck } from './components/TxKYTRiskCheck';
 import { getTxConfirmSubtitle } from './txConfirmSubtitle';
 
+import type {
+  IHistoryDetailsEndpoint,
+  IHistoryDetailsHero,
+  IHistoryDetailsHeroRow,
+} from './components/HistoryDetailsLayout';
 import type { RouteProp } from '@react-navigation/core';
 import type { ColorValue } from 'react-native';
+
+// The chains with rows of their own (`getHistoryTxMeta`) whose rows the new history layout carries.
+const NEW_LAYOUT_CHAIN_ROW_IMPLS = new Set<string>([
+  IMPL_TRON,
+  IMPL_XRP,
+  IMPL_COSMOS,
+  IMPL_TON,
+  IMPL_STELLAR,
+  IMPL_ALGO,
+  IMPL_ADA,
+  IMPL_DNX,
+  IMPL_LIGHTNING,
+  IMPL_LIGHTNING_TESTNET,
+  IMPL_STARKNET,
+]);
 
 function getTxStatusTextProps(
   status: EDecodedTxStatus | EOnChainHistoryTxStatus | undefined,
@@ -489,19 +541,12 @@ function HistoryDetails() {
       return maybeOpenPrivateSendHistoryDetail({
         historyTx,
         navigation,
-        accountId,
         accountAddress,
         network,
         currencySymbol: settings.currencyInfo.symbol,
       });
     },
-    [
-      accountAddress,
-      accountId,
-      navigation,
-      network,
-      settings.currencyInfo.symbol,
-    ],
+    [accountAddress, navigation, network, settings.currencyInfo.symbol],
   );
 
   const { result, isLoading } = usePromiseResult(
@@ -620,9 +665,29 @@ function HistoryDetails() {
   );
 
   const { txDetails, decodedOnChainTx, addressMap } = result || {};
-  const historyTx = refreshTransfer
+  const loadedHistoryTx = refreshTransfer
     ? (decodedOnChainTx ?? historyTxParam)
     : (historyTxParam ?? decodedOnChainTx);
+  const [devSettings] = useDevSettingsPersistAtom();
+  // A Starknet private transfer on the new page: what the wallet reads of it with the account's keys stands in for the
+  // actions the chain doesn't show, so its amount leads and its other side is a row (today's page lists them in a block
+  // of their own).
+  const starknetPrivateTx = useStarknetPrivateHistoryTx({
+    decodedTx: loadedHistoryTx?.decodedTx,
+    enabled: Boolean(
+      devSettings.enabled && devSettings.settings?.newConfirmLayout,
+    ),
+  });
+  const historyTx = useMemo(() => {
+    const readActions = starknetPrivateTx.tx?.decodedTx.actions;
+    if (!loadedHistoryTx || !readActions?.length) {
+      return loadedHistoryTx;
+    }
+    return {
+      ...loadedHistoryTx,
+      decodedTx: { ...loadedHistoryTx.decodedTx, actions: readActions },
+    };
+  }, [loadedHistoryTx, starknetPrivateTx.tx]);
 
   // Prefer the detail response's KYT block, falling back to the one carried from
   // the history list so the section renders before the detail request resolves.
@@ -1143,7 +1208,8 @@ function HistoryDetails() {
     intl,
   ]);
 
-  const renderTxStatus = useCallback(() => {
+  // The tx's status as both layouts show it; read at render time, so the confirming subtitle follows the clock.
+  const resolveTxStatus = useCallback(() => {
     let status = txDetails?.status ?? historyTx?.decodedTx.status;
     if (
       isLocalWalletHistory &&
@@ -1169,7 +1235,32 @@ function HistoryDetails() {
           canSpeedUp: canReplaceTx,
         })
       : null;
+    let badgeId: ETranslations | undefined;
+    if (
+      historyTx?.replacedType &&
+      txDetails?.status === EOnChainHistoryTxStatus.Pending
+    ) {
+      badgeId =
+        historyTx.replacedType === EReplaceTxType.SpeedUp
+          ? ETranslations.global_sped_up
+          : ETranslations.global_cancelling;
+    }
+    return { key, color, isConfirming, subtitle, badgeId };
+  }, [
+    isLocalWalletHistory,
+    historyTx?.decodedTx.status,
+    historyTx?.decodedTx.updatedAt,
+    historyTx?.decodedTx.createdAt,
+    txDetails?.status,
+    txDetails?.timestamp,
+    txDetails?.confirmationETASeconds,
+    txDetails?.confirmationETABlocks,
+    historyTx?.replacedType,
+    canReplaceTx,
+  ]);
 
+  const renderTxStatus = useCallback(() => {
+    const { key, color, isConfirming, subtitle, badgeId } = resolveTxStatus();
     return (
       <YStack gap="$1">
         <XStack minHeight="$5" alignItems="center">
@@ -1177,15 +1268,9 @@ function HistoryDetails() {
           <SizableText size="$bodyMdMedium" color={color}>
             {intl.formatMessage({ id: key })}
           </SizableText>
-          {historyTx?.replacedType &&
-          txDetails?.status === EOnChainHistoryTxStatus.Pending ? (
+          {badgeId ? (
             <Badge badgeSize="sm" badgeType="info" ml="$2">
-              {intl.formatMessage({
-                id:
-                  historyTx?.replacedType === EReplaceTxType.SpeedUp
-                    ? ETranslations.global_sped_up
-                    : ETranslations.global_cancelling,
-              })}
+              {intl.formatMessage({ id: badgeId })}
             </Badge>
           ) : null}
           {renderReplaceTxActions()}
@@ -1197,20 +1282,7 @@ function HistoryDetails() {
         ) : null}
       </YStack>
     );
-  }, [
-    isLocalWalletHistory,
-    historyTx?.decodedTx.status,
-    historyTx?.decodedTx.updatedAt,
-    historyTx?.decodedTx.createdAt,
-    intl,
-    renderReplaceTxActions,
-    txDetails?.status,
-    txDetails?.timestamp,
-    txDetails?.confirmationETASeconds,
-    txDetails?.confirmationETABlocks,
-    historyTx?.replacedType,
-    canReplaceTx,
-  ]);
+  }, [intl, renderReplaceTxActions, resolveTxStatus]);
 
   const localWalletHistoryFlow = useMemo(
     () =>
@@ -1688,76 +1760,911 @@ function HistoryDetails() {
       ? 'ETH'
       : undefined);
 
-  const renderFeeInfo = useCallback(() => {
-    // A private receive funded by someone else's transparent inputs has a fee this wallet cannot see;
-    // only a loaded detail can tell.
-    if (isLocalWalletHistory && isNil(txInfo?.gasFee) && isLoading === false) {
+  // Today's page shows the fee subdued; the new one as a row's value (S8.1).
+  const renderFeeInfo = useCallback(
+    ({
+      valueColor = '$textSubdued',
+      keepLeadingZero,
+      size = '$bodyMd',
+    }: {
+      valueColor?: '$text' | '$textSubdued';
+      // The new layout writes a small fee in full, as the confirm page does, rather than as 0.0₅5 (5d).
+      keepLeadingZero?: boolean;
+      // A step stronger as a row's value in the desktop modal.
+      size?: '$bodyMd' | '$bodyMdMedium';
+    } = {}) => {
+      // A private receive funded by someone else's transparent inputs has a fee this wallet cannot see;
+      // only a loaded detail can tell.
+      if (
+        isLocalWalletHistory &&
+        isNil(txInfo?.gasFee) &&
+        isLoading === false
+      ) {
+        return (
+          <SizableText size={size} color="$textSubdued">
+            {intl.formatMessage({ id: ETranslations.global_unknown })}
+          </SizableText>
+        );
+      }
+      if (!feeTokenSymbol) {
+        return (
+          <SizableText size={size} color={valueColor}>
+            --
+          </SizableText>
+        );
+      }
+      const gasFeeDisplayValues = getHistoryFeeDisplayValues({
+        gasFee: txInfo?.feeInNative,
+        gasFeeFiatValue: txInfo?.feeFiatValue,
+      });
+      const gasFeeTextColor = gasFeeDisplayValues.isRefunded
+        ? '$textSuccess'
+        : valueColor;
+
       return (
-        <SizableText size="$bodyMd" color="$textSubdued">
-          {intl.formatMessage({ id: ETranslations.global_unknown })}
-        </SizableText>
+        <XStack alignItems="center">
+          {gasFeeDisplayValues.isRefunded ? (
+            <SizableText size={size} color={gasFeeTextColor}>
+              +
+            </SizableText>
+          ) : null}
+          <NumberSizeableTextWrapper
+            formatter="balance"
+            size={size}
+            color={gasFeeTextColor}
+            formatterOptions={{
+              tokenSymbol: feeTokenSymbol,
+              keepLeadingZero,
+            }}
+          >
+            {gasFeeDisplayValues.gasFee}
+          </NumberSizeableTextWrapper>
+          {!isNil(gasFeeDisplayValues.gasFeeFiatValue) ? (
+            <SizableText size={size} color={gasFeeTextColor} ml="$1">
+              (
+              <NumberSizeableTextWrapper
+                formatter="value"
+                formatterOptions={{ currency: settings.currencyInfo.symbol }}
+                size={size}
+                color={gasFeeTextColor}
+              >
+                {gasFeeDisplayValues.gasFeeFiatValue ?? '0'}
+              </NumberSizeableTextWrapper>
+              )
+            </SizableText>
+          ) : null}
+          {gasFeeDisplayValues.isRefunded ? (
+            <SizableText size={size} color={gasFeeTextColor} ml="$1">
+              ·{' '}
+              {intl.formatMessage({
+                id: ETranslations.sui_rebate_refunded,
+              })}
+            </SizableText>
+          ) : null}
+        </XStack>
+      );
+    },
+    [
+      intl,
+      isLoading,
+      isLocalWalletHistory,
+      feeTokenSymbol,
+      settings.currencyInfo.symbol,
+      txInfo?.gasFee,
+      txInfo?.feeInNative,
+      txInfo?.feeFiatValue,
+    ],
+  );
+
+  // The new history detail (S8.1), behind the new confirm page's dev setting: what moved leads, every asset of it.
+  const newLayoutHero = useMemo((): IHistoryDetailsHero | undefined => {
+    if (!cappedAssetChange) {
+      return undefined;
+    }
+    // A private transfer the wallet couldn't read: the chain doesn't show what moved, so the lead says it is private.
+    if (starknetPrivateTx.isPrivateTransfer && !starknetPrivateTx.tx) {
+      return {
+        rows: [
+          {
+            kind: 'note',
+            icon: 'LockOutline',
+            text: intl.formatMessage({
+              id: ETranslations.private_send_private_option,
+            }),
+          },
+        ],
+      };
+    }
+    const { visibleRows, approves, overflowCount, overflowIsNFT } =
+      cappedAssetChange;
+    const rows: IHistoryDetailsHeroRow[] = visibleRows.map(
+      ({ transfer, direction }) => {
+        const amount = new BigNumber(transfer.amount).abs();
+        // An amount not read yet stays empty: the line writes a dash for it, as today's page does, and no worth.
+        const isRead = Boolean(transfer.amount) && amount.isFinite();
+        return {
+          kind: 'transfer',
+          icon: transfer.icon,
+          isNFT: transfer.isNFT,
+          // An NFT is named by its name, as today's page and the confirm page name it.
+          symbol: transfer.isNFT ? transfer.name : transfer.symbol,
+          amount: isRead ? amount.toFixed() : '',
+          direction,
+          fiatValue:
+            !isRead || isNil(transfer.price)
+              ? undefined
+              : amount.times(transfer.price).toFixed(),
+        };
+      },
+    );
+    if (overflowCount > 0) {
+      // Past 6 rows the rest fold into one; NFTs take the same words as other assets (5d).
+      rows.push({
+        kind: 'overflow',
+        isNFT: overflowIsNFT,
+        text: formatTransferOverflowLabel({
+          count: overflowCount,
+          isNFT: false,
+          intl,
+        }),
+      });
+    }
+    // Approvals come after the folded rest, as on today's page.
+    approves.forEach((approve) => {
+      const allowance = new BigNumber(approve.amount).abs();
+      let text = intl.formatMessage(
+        { id: ETranslations.form__approve_str },
+        { amount: allowance.toFixed(), symbol: approve.symbol },
+      );
+      if (allowance.isZero()) {
+        text = intl.formatMessage(
+          { id: ETranslations.global_revoke_approve },
+          { symbol: approve.symbol },
+        );
+      } else if (approve.isInfiniteAmount) {
+        text = `${intl.formatMessage({
+          id: ETranslations.swap_page_provider_approve_amount_un_limit,
+        })} ${approve.symbol}`;
+      }
+      rows.push({
+        kind: 'approval',
+        icon: approve.icon ?? '',
+        text,
+        hasAmount: !allowance.isZero(),
+      });
+    });
+    // Nothing moved that could be read: the hero says so (result card 4, history 3.6).
+    return { rows };
+  }, [
+    cappedAssetChange,
+    intl,
+    starknetPrivateTx.isPrivateTransfer,
+    starknetPrivateTx.tx,
+  ]);
+  const isNewLayoutSetting = Boolean(
+    devSettings.enabled && devSettings.settings?.newConfirmLayout,
+  );
+  // With the new layout on, the page waits for its network and the chain's settings before it picks one, so a slow
+  // phone never shows today's page first and then swaps it for the new one.
+  const isLayoutUndecided =
+    isNewLayoutSetting &&
+    Boolean(historyTx) &&
+    (!network || !vaultSettings || starknetPrivateTx.isResolving);
+  const isNewLayout = Boolean(
+    isNewLayoutSetting &&
+    historyTx &&
+    newLayoutHero &&
+    network &&
+    vaultSettings &&
+    // A chain with rows of its own goes to the new layout once the new layout carries them.
+    (NEW_LAYOUT_CHAIN_ROW_IMPLS.has(network.impl) ||
+      isEmpty(getHistoryTxMeta({ impl: network.impl }))),
+  );
+  // In the desktop modal the new page's values read a step stronger, as the confirmation's do: the fee's too.
+  const isConfirmWide = useConfirmModalSize(isNewLayout).isWide;
+  // Received when everything that moved came in.
+  const heroDirections = (newLayoutHero?.rows ?? []).flatMap((row) =>
+    row.kind === 'transfer' ? [row.direction] : [],
+  );
+  const isReceived =
+    heroDirections.length > 0 &&
+    heroDirections.every((direction) => direction === EDecodedTxDirection.IN);
+  const newLayoutCounterpartyRead = useMemo(() => {
+    const describe = (address: string, addressNetworkId = networkId) => (
+      <AddressInfo
+        address={address}
+        networkId={addressNetworkId}
+        accountId={accountId}
+        allowClickAccountNameSwitch={allowClickAccountNameSwitch}
+        addressMap={addressMap}
+      />
+    );
+    const approve = historyTx?.decodedTx.actions[0]?.tokenApprove;
+    if (approve?.spender) {
+      return {
+        // A zero allowance is a revoke: its spender is the one revoked from, as on the confirm page and its own hero.
+        label: intl.formatMessage({
+          id: new BigNumber(approve.amount).isZero()
+            ? ETranslations.sig_revoke_from_label
+            : ETranslations.sig_approve_to_label,
+        }),
+        address: approve.spender,
+        description: describe(approve.spender),
+      };
+    }
+    // Cardano and Dynex name the other side by the transaction's signer and recipient, as today's page does.
+    const { signer, to: recipient } = historyTx?.decodedTx ?? {};
+    if (
+      (network?.impl === IMPL_ADA || network?.impl === IMPL_DNX) &&
+      signer &&
+      recipient
+    ) {
+      const address = isReceived ? signer : recipient;
+      return {
+        label: intl.formatMessage({
+          id: isReceived ? ETranslations.global_from : ETranslations.global_to,
+        }),
+        address,
+        description: describe(address),
+      };
+    }
+    // A Starknet private transfer read with the account's keys names its other side as today's page does: the private
+    // sender of a receipt, not the public signer that carried it.
+    if (starknetPrivateTx.tx) {
+      const ends = getStarknetPrivateTransferEnds(
+        starknetPrivateTx.tx.decodedTx,
+      );
+      const address = isReceived ? ends.from : ends.to;
+      if (ends.primary && address) {
+        return {
+          label: intl.formatMessage({
+            id: isReceived
+              ? ETranslations.global_from
+              : ETranslations.global_to,
+          }),
+          address,
+          description: describe(address),
+        };
+      }
+    }
+    // Bitcoin and the like show the other side only when it is one address; a payment that sends change back has
+    // more than one, and then there is no From or To (5b).
+    if (vaultSettings?.isUtxo && !txAddresses?.isSingleTransfer) {
+      return undefined;
+    }
+    if (
+      txAddresses?.from &&
+      txAddresses?.to &&
+      (txAddresses.isSingleTransfer ||
+        (txAddresses.isSingleFrom && txAddresses.isSingleTo))
+    ) {
+      const address = isReceived ? txAddresses.from : txAddresses.to;
+      return {
+        label: intl.formatMessage({
+          id: isReceived ? ETranslations.global_from : ETranslations.global_to,
+        }),
+        address,
+        description: describe(address),
+      };
+    }
+    if (txAddresses?.to) {
+      return {
+        // Named as on the confirm page: today's "Interact with (To)" became the contract it interacted with.
+        label: intl.formatMessage({
+          id: ETranslations.sig_interact_contract_label,
+        }),
+        address: txAddresses.to,
+        description: describe(txAddresses.to),
+      };
+    }
+    return undefined;
+  }, [
+    accountId,
+    addressMap,
+    allowClickAccountNameSwitch,
+    historyTx?.decodedTx,
+    intl,
+    isReceived,
+    network?.impl,
+    networkId,
+    starknetPrivateTx.tx,
+    txAddresses,
+    vaultSettings?.isUtxo,
+  ]);
+  // A Starknet private transfer's other side stays in the wallet, however the transaction came here (read on this page,
+  // or already read by the token's private history): no explorer is asked about it.
+  const isStarknetPrivateTransfer =
+    readStarknetPrivacyBlock(historyTx?.decodedTx.extraInfo)?.kind ===
+    'transfer';
+  const newLayoutCounterparty = useMemo(
+    () =>
+      newLayoutCounterpartyRead && isStarknetPrivateTransfer
+        ? { ...newLayoutCounterpartyRead, isPrivate: true }
+        : newLayoutCounterpartyRead,
+    [isStarknetPrivateTransfer, newLayoutCounterpartyRead],
+  );
+  // A privacy chain names each side as today's page does (an address it may show, or a pool), and splits them as every
+  // chain's are split (S8.1): the other side among the rows, the wallet's own under Show more.
+  const newLayoutEndpoints = useMemo(() => {
+    if (!localWalletHistoryFlow || !localWalletEndpoints) {
+      return undefined;
+    }
+    const senderUnknown = (
+      <SizableText color="$textSubdued" size="$bodySm" textAlign="right">
+        {intl.formatMessage({
+          id: ETranslations.privacy_history_sender_unknown__desc,
+        })}
+      </SizableText>
+    );
+    const toRows = (direction: 'from' | 'to') => {
+      const label = intl.formatMessage({
+        id:
+          direction === 'from'
+            ? ETranslations.global_from
+            : ETranslations.global_to,
+      });
+      const rows: IHistoryDetailsEndpoint[] = [];
+      if (
+        direction === 'from' &&
+        !isSentFromThisWallet &&
+        !localWalletHistoryFlow.from.length &&
+        !localWalletEndpoints.from.length
+      ) {
+        rows.push({
+          label,
+          testID: 'history-details-from-unknown',
+          text: intl.formatMessage({ id: ETranslations.global_unknown }),
+          description: senderUnknown,
+        });
+      }
+      localWalletEndpoints[direction].forEach((endpoint) => {
+        if (!endpoint.address) {
+          rows.push({
+            label,
+            testID: `history-details-${direction}-pool`,
+            text: endpoint.poolLabel ?? '',
+            description:
+              direction === 'from' && !endpoint.isOwn && !isSentFromThisWallet
+                ? senderUnknown
+                : undefined,
+          });
+          return;
+        }
+        let description: ReactNode;
+        if (endpoint.isPublic) {
+          description = (
+            <AddressInfo
+              address={endpoint.address}
+              networkId={networkId}
+              accountId={accountId}
+              allowClickAccountNameSwitch={allowClickAccountNameSwitch}
+              addressMap={addressMap}
+            />
+          );
+        } else if (endpoint.isOwn) {
+          description = (
+            <SizableText color="$textSubdued" size="$bodySm">
+              {endpoint.poolLabel}
+            </SizableText>
+          );
+        } else {
+          description = (
+            <XStack gap="$1.5" alignItems="center">
+              <Icon name="ShieldOutline" size="$4" color="$iconSubdued" />
+              <SizableText color="$textSubdued" size="$bodySm" flexShrink={1}>
+                {intl.formatMessage({
+                  id: ETranslations.privacy_history_local_recipient__desc,
+                })}
+              </SizableText>
+            </XStack>
+          );
+        }
+        let testID: string | undefined;
+        if (endpoint.isOwn) {
+          testID = `history-details-${direction}-own`;
+        } else if (!endpoint.isPublic) {
+          testID = `history-details-${direction}-recipient`;
+        }
+        rows.push({
+          label,
+          testID,
+          address: endpoint.address,
+          hasExplorer: endpoint.isPublic,
+          description,
+        });
+      });
+      return rows;
+    };
+    const from = toRows('from');
+    const to = toRows('to');
+    return isSentFromThisWallet
+      ? { main: to, own: from }
+      : { main: from, own: to };
+  }, [
+    accountId,
+    addressMap,
+    allowClickAccountNameSwitch,
+    intl,
+    isSentFromThisWallet,
+    localWalletEndpoints,
+    localWalletHistoryFlow,
+    networkId,
+  ]);
+  // A Lightning payment names only this wallet's side, by its account (5d, as today): From when it paid, To when it was
+  // paid; an invoice has no other address to show.
+  const newLayoutLightningEndpoints = useMemo(() => {
+    if (
+      network?.impl !== IMPL_LIGHTNING &&
+      network?.impl !== IMPL_LIGHTNING_TESTNET
+    ) {
+      return undefined;
+    }
+    const action = historyTx?.decodedTx.actions[0];
+    if (action?.type !== EDecodedTxActionType.ASSET_TRANSFER) {
+      return undefined;
+    }
+    const isPaidIn = !!action.assetTransfer?.receives.length;
+    return {
+      main: [
+        {
+          label: intl.formatMessage({
+            id: isPaidIn ? ETranslations.global_to : ETranslations.global_from,
+          }),
+          text: account?.name ?? '',
+          description: (
+            <AddressInfo
+              address={account?.addressDetail?.normalizedAddress ?? ''}
+              accountId={accountId}
+              networkId={networkId}
+            />
+          ),
+        },
+      ],
+      own: [],
+    };
+  }, [
+    account?.addressDetail?.normalizedAddress,
+    account?.name,
+    accountId,
+    historyTx?.decodedTx.actions,
+    intl,
+    network?.impl,
+    networkId,
+  ]);
+  // An in-app swap keeps today's three rows (5d): the contract, the address that paid and the address that received,
+  // which may be on another network; a row offers its explorer only on this one's.
+  const newLayoutSwapEndpoints = useMemo(() => {
+    const transfer = historyTx?.decodedTx.actions[0]?.assetTransfer;
+    if (!transfer?.isInternalSwap) {
+      return undefined;
+    }
+    const { from, to, swapReceivedAddress, swapReceivedNetworkId } = transfer;
+    const describe = (address: string, addressNetworkId: string) => (
+      <AddressInfo
+        address={address}
+        networkId={addressNetworkId}
+        accountId={accountId}
+        allowClickAccountNameSwitch={allowClickAccountNameSwitch}
+        addressMap={addressMap}
+      />
+    );
+    const main: IHistoryDetailsEndpoint[] = [];
+    if (to) {
+      main.push({
+        label: intl.formatMessage({
+          id: ETranslations.sig_interact_contract_label,
+        }),
+        address: to,
+        hasExplorer: true,
+        description: describe(to, networkId),
+      });
+    }
+    if (from) {
+      main.push({
+        label: intl.formatMessage({
+          id: ETranslations.swap_history_detail_pay_address,
+        }),
+        address: from,
+        hasExplorer: true,
+        description: describe(from, networkId),
+      });
+    }
+    if (swapReceivedAddress) {
+      const receivedNetworkId = swapReceivedNetworkId || networkId;
+      main.push({
+        label: intl.formatMessage({
+          id: ETranslations.swap_history_detail_received_address,
+        }),
+        address: swapReceivedAddress,
+        hasExplorer: receivedNetworkId === networkId,
+        description: describe(swapReceivedAddress, receivedNetworkId),
+      });
+    }
+    return { main, own: [] };
+  }, [
+    accountId,
+    addressMap,
+    allowClickAccountNameSwitch,
+    historyTx?.decodedTx.actions,
+    intl,
+    networkId,
+  ]);
+  // Bitcoin and the like: the page of its inputs and outputs, as today's button opens it (hidden while confirming on
+  // chains that leave it out until then).
+  const hasInputsOutputs = Boolean(
+    showUTXOs &&
+    vaultSettings?.isUtxo &&
+    (historyTx?.decodedTx.status !== EDecodedTxStatus.Pending ||
+      !vaultSettings.hideTxUtxoListWhenPending),
+  );
+  // A chain's own rows (5d): XRP, Cosmos, TON and Stellar call the memo a tag as the send page does (Algorand keeps
+  // Note), XRP's ledger numbers fold under Show more, Dynex keeps its payment ID and a Lightning payment its
+  // description and preimage.
+  const newLayoutChainRows = useMemo(() => {
+    const rows: { label: string; value: string; isLong?: boolean }[] = [];
+    const more: { label: string; value: string }[] = [];
+    const extraInfo = historyTx?.decodedTx.extraInfo;
+    const tagLabel = intl.formatMessage({ id: ETranslations.send_tag });
+    switch (network?.impl) {
+      case IMPL_XRP: {
+        const xrp = extraInfo as IDecodedTxExtraXrp | null | undefined;
+        if (xrp?.destinationTag) {
+          rows.push({ label: tagLabel, value: `${xrp.destinationTag}` });
+        }
+        if (xrp?.ledgerIndex) {
+          more.push({
+            label: intl.formatMessage({
+              id: ETranslations.wallet_ledger_index,
+            }),
+            value: `${xrp.ledgerIndex}`,
+          });
+        }
+        if (xrp?.lastLedgerSequence) {
+          more.push({
+            label: intl.formatMessage({
+              id: ETranslations.wallet_last_ledger_sequence,
+            }),
+            value: `${xrp.lastLedgerSequence}`,
+          });
+        }
+        break;
+      }
+      case IMPL_COSMOS:
+      case IMPL_TON:
+      case IMPL_STELLAR: {
+        const memo = (
+          extraInfo as
+            | IDecodedTxExtraCosmos
+            | IDecodedTxExtraTon
+            | IDecodedTxExtraStellar
+            | null
+            | undefined
+        )?.memo;
+        if (memo) {
+          rows.push({ label: tagLabel, value: memo });
+        }
+        break;
+      }
+      case IMPL_ALGO: {
+        const note = (extraInfo as IDecodedTxExtraAlgo | null | undefined)
+          ?.note;
+        if (!isNil(note)) {
+          rows.push({
+            label: intl.formatMessage({ id: ETranslations.global_Note }),
+            value: `${note}(${Buffer.from(note).toString('base64')})`,
+          });
+        }
+        break;
+      }
+      case IMPL_DNX: {
+        const paymentId = (extraInfo as { paymentId?: string } | null)
+          ?.paymentId;
+        if (paymentId) {
+          rows.push({
+            label: intl.formatMessage({
+              id: ETranslations.tx_history_payment_id__title,
+            }),
+            value: paymentId,
+            isLong: true,
+          });
+        }
+        break;
+      }
+      case IMPL_LIGHTNING:
+      case IMPL_LIGHTNING_TESTNET: {
+        const lightning = extraInfo as
+          | IDecodedTxExtraLightning
+          | null
+          | undefined;
+        if (lightning?.description) {
+          rows.push({
+            label: intl.formatMessage({ id: ETranslations.global_description }),
+            value: lightning.description,
+          });
+        }
+        const preimage = lightning?.preImage || txDetails?.preimage;
+        if (lightning && preimage) {
+          rows.push({
+            label: intl.formatMessage({
+              id: ETranslations.tx_history_preimage__title,
+            }),
+            value: preimage,
+            isLong: true,
+          });
+        }
+        break;
+      }
+      default:
+        break;
+    }
+    return { rows, more };
+  }, [
+    historyTx?.decodedTx.extraInfo,
+    intl,
+    network?.impl,
+    txDetails?.preimage,
+  ]);
+  // Tron: the energy and bandwidth it used, between the network and the fee as on the confirm page (7a).
+  const historyTxStatus = historyTx?.decodedTx.status;
+  const newLayoutFeeRows = useMemo(() => {
+    if (network?.impl !== IMPL_TRON) {
+      return undefined;
+    }
+    // A confirmed transaction's use comes with its details, read after the page shows: the row waits in place, so the
+    // fee and the rest under it don't move down when it lands.
+    if (
+      !txDetails &&
+      isLoading !== false &&
+      historyTxStatus === EDecodedTxStatus.Confirmed
+    ) {
+      return [
+        {
+          label: intl.formatMessage({ id: ETranslations.global_resources }),
+          value: undefined,
+        },
+      ];
+    }
+    const usage = getTronResourceUsage(txDetails?.receipt);
+    if (!usage) {
+      return undefined;
+    }
+    return [
+      {
+        label: intl.formatMessage({ id: ETranslations.global_resources }),
+        // As on the confirm page: a transfer that used no energy (TRX) says only its bandwidth.
+        value: formatTronResources(intl, usage),
+      },
+    ];
+  }, [historyTxStatus, intl, isLoading, network?.impl, txDetails]);
+  const newLayoutMoreRows = useMemo(() => {
+    const rows: { label: string; value?: string; onPress?: () => void }[] = [];
+    if (vaultSettings?.nonceRequired && !isNil(txInfo?.nonce)) {
+      rows.push({
+        label: intl.formatMessage({ id: ETranslations.global_nonce }),
+        value: String(txInfo?.nonce),
+      });
+    }
+    const encodedTx = historyTx?.decodedTx.encodedTx as
+      | IEncodedTxEvm
+      | undefined;
+    const gasLimit = encodedTx?.gasLimit ?? encodedTx?.gas;
+    if (gasLimit && new BigNumber(gasLimit).isGreaterThan(0)) {
+      rows.push({
+        label: intl.formatMessage({ id: ETranslations.content__gas_limit }),
+        value: new BigNumber(gasLimit).toFormat(),
+      });
+    }
+    if (new BigNumber(txInfo?.blockHeight ?? 0).isGreaterThan(0)) {
+      rows.push({
+        label: intl.formatMessage({ id: ETranslations.global_block_height }),
+        value: String(txInfo?.blockHeight),
+      });
+    }
+    if (new BigNumber(txInfo?.confirmations ?? 0).isGreaterThan(0)) {
+      rows.push({
+        label: intl.formatMessage({ id: ETranslations.global_confirmations }),
+        value: String(txInfo?.confirmations),
+      });
+    }
+    rows.push(...newLayoutChainRows.more);
+    if (hasInputsOutputs) {
+      rows.push({
+        label: `${intl.formatMessage({
+          id: ETranslations.global_inputs,
+        })} & ${intl.formatMessage({ id: ETranslations.global_outputs })}`,
+        onPress: handleViewUTXOsOnPress,
+      });
+    }
+    return rows;
+  }, [
+    handleViewUTXOsOnPress,
+    hasInputsOutputs,
+    newLayoutChainRows.more,
+    historyTx?.decodedTx.encodedTx,
+    intl,
+    txInfo?.blockHeight,
+    txInfo?.confirmations,
+    txInfo?.nonce,
+    vaultSettings?.nonceRequired,
+  ]);
+  const openAddressExplorer = useCallback(
+    (address: string) => {
+      void openExplorerAddressUrl({ networkId, address });
+    },
+    [networkId],
+  );
+  const openTxExplorer = useCallback(() => {
+    void openTransactionDetailsUrl({ networkId: network?.id, txid });
+  }, [network?.id, txid]);
+
+  const renderNewHistoryDetails = () => {
+    if (!newLayoutHero) {
+      return null;
+    }
+    const { key, color, isConfirming, subtitle, badgeId } = resolveTxStatus();
+    return (
+      <HistoryDetailsLayout
+        accountId={accountId}
+        networkId={networkId}
+        networkIcon={network?.logoURI}
+        isAllNetworks={isAllNetworks}
+        currencySymbol={settings.currencyInfo.symbol}
+        hero={newLayoutHero}
+        status={{
+          label: intl.formatMessage({ id: key }),
+          // Confirming reads as plain text by its spinner; the outcome takes its color.
+          color: isConfirming ? '$text' : color,
+          isConfirming,
+          subtitle: subtitle
+            ? intl.formatMessage({ id: subtitle.id }, subtitle.values)
+            : undefined,
+          badge: badgeId ? intl.formatMessage({ id: badgeId }) : undefined,
+        }}
+        time={txInfo?.date ?? '-'}
+        feeRows={newLayoutFeeRows}
+        detailRows={newLayoutChainRows.rows}
+        feeLabel={intl.formatMessage({
+          id:
+            txInfo?.protocolFeeInNative === undefined
+              ? ETranslations.swap_history_detail_network_fee
+              : ETranslations.fee_fee,
+        })}
+        fee={renderFeeInfo({
+          valueColor: '$text',
+          keepLeadingZero: true,
+          size: isConfirmWide ? '$bodyMdMedium' : '$bodyMd',
+        })}
+        counterparty={newLayoutCounterparty}
+        endpoints={
+          newLayoutEndpoints ??
+          newLayoutSwapEndpoints ??
+          newLayoutLightningEndpoints
+        }
+        ownLabel={intl.formatMessage({
+          id: isReceived ? ETranslations.global_to : ETranslations.global_from,
+        })}
+        txid={txid}
+        notificationAccountId={notificationAccountId}
+        onOpenAddressExplorer={
+          vaultSettings?.hideBlockExplorer ? undefined : openAddressExplorer
+        }
+        onOpenTxExplorer={
+          vaultSettings?.hideBlockExplorer ? undefined : openTxExplorer
+        }
+        extra={
+          <>
+            {/* A privacy chain's decrypted memo, as today's page shows it. */}
+            {isLocalWalletHistory &&
+            (txDetails?.memo || txDetails?.binaryMemos?.length) ? (
+              <YStack py="$3">
+                <ZcashMemo
+                  text={txDetails.memo}
+                  binaryMemos={txDetails.binaryMemos}
+                />
+              </YStack>
+            ) : null}
+            {accountId &&
+            accountUtils.isWatchingAccount({ accountId }) ? null : (
+              // Today's block carries its own page inset; the rows already have one, so it steps back out to line up.
+              <YStack mx="$-5">
+                <TxKYTRiskCheck
+                  kyt={kytResult}
+                  transfers={kytReceives}
+                  networkName={network?.name}
+                />
+              </YStack>
+            )}
+          </>
+        }
+        moreRows={newLayoutMoreRows}
+      />
+    );
+  };
+
+  // While it is confirming, speeding it up and cancelling it are the page's footer (S8.1). Bitcoin has no cancel,
+  // and once F2Pool speeds it up the footer looks its order up instead (5b).
+  const renderNewHistoryFooter = () => {
+    const buttons: ReactNode[] = [];
+    if (canReplaceTx && canCancelTx) {
+      if (cancelTxEnabled) {
+        buttons.push(
+          <Button
+            key="cancel"
+            testID="history-details-cancel-tx"
+            size="large"
+            variant="secondary"
+            $md={{ flexGrow: 1, flexBasis: 0 }}
+            onPress={() =>
+              handleReplaceTx({ replaceType: EReplaceTxType.Cancel })
+            }
+          >
+            {/* Not the page's close: it sends a transaction of its own, named as the page it opens. */}
+            {intl.formatMessage({
+              id: ETranslations.tx_confirm_cancel_transaction__title,
+            })}
+          </Button>,
+        );
+      }
+      buttons.push(
+        // Bitcoin's speed up lists its accelerators first; the menu wraps its button, so the button fills this instead.
+        <Stack key="speedUp" $md={{ flexGrow: 1, flexBasis: 0 }}>
+          <SpeedUpAction
+            networkId={networkId}
+            onSpeedUp={() =>
+              handleReplaceTx({ replaceType: EReplaceTxType.SpeedUp })
+            }
+            buttonProps={{
+              testID: 'history-details-speed-up-tx',
+              size: 'large',
+              variant: 'secondary',
+            }}
+          />
+        </Stack>,
+      );
+    } else if (canReplaceTx && speedUpCancelEnabled) {
+      buttons.push(
+        <Button
+          key="speedUpCancel"
+          testID="history-details-speed-up-cancel-tx"
+          size="large"
+          variant="secondary"
+          $md={{ flexGrow: 1, flexBasis: 0 }}
+          onPress={() =>
+            handleReplaceTx({ replaceType: EReplaceTxType.SpeedUp })
+          }
+        >
+          {intl.formatMessage({ id: ETranslations.speed_up_cancellation })}
+        </Button>,
       );
     }
-    if (!feeTokenSymbol) return '--';
-    const gasFeeDisplayValues = getHistoryFeeDisplayValues({
-      gasFee: txInfo?.feeInNative,
-      gasFeeFiatValue: txInfo?.feeFiatValue,
-    });
-    const gasFeeTextColor = gasFeeDisplayValues.isRefunded
-      ? '$textSuccess'
-      : '$textSubdued';
-
-    return (
-      <XStack alignItems="center">
-        {gasFeeDisplayValues.isRefunded ? (
-          <SizableText size="$bodyMd" color={gasFeeTextColor}>
-            +
-          </SizableText>
-        ) : null}
-        <NumberSizeableTextWrapper
-          formatter="balance"
-          size="$bodyMd"
-          color={gasFeeTextColor}
-          formatterOptions={{
-            tokenSymbol: feeTokenSymbol,
-          }}
+    // Only while it is still confirming: a sped-up transaction that has landed needs no lookup.
+    if (checkSpeedUpStateEnabled && resolveTxStatus().isConfirming) {
+      buttons.push(
+        <Button
+          key="checkSpeedUpState"
+          testID="history-details-check-speed-up-state"
+          size="large"
+          variant="secondary"
+          $md={{ flexGrow: 1, flexBasis: 0 }}
+          onPress={() => handleCheckSpeedUpState()}
         >
-          {gasFeeDisplayValues.gasFee}
-        </NumberSizeableTextWrapper>
-        {!isNil(gasFeeDisplayValues.gasFeeFiatValue) ? (
-          <SizableText size="$bodyMd" color={gasFeeTextColor} ml="$1">
-            (
-            <NumberSizeableTextWrapper
-              formatter="value"
-              formatterOptions={{ currency: settings.currencyInfo.symbol }}
-              size="$bodyMd"
-              color={gasFeeTextColor}
-            >
-              {gasFeeDisplayValues.gasFeeFiatValue ?? '0'}
-            </NumberSizeableTextWrapper>
-            )
-          </SizableText>
-        ) : null}
-        {gasFeeDisplayValues.isRefunded ? (
-          <SizableText size="$bodyMd" color={gasFeeTextColor} ml="$1">
-            ·{' '}
-            {intl.formatMessage({
-              id: ETranslations.sui_rebate_refunded,
-            })}
-          </SizableText>
-        ) : null}
-      </XStack>
+          {intl.formatMessage({
+            id: ETranslations.tx_accelerate_order_inquiry_label,
+          })}
+        </Button>,
+      );
+    }
+    if (!buttons.length) {
+      return null;
+    }
+    return (
+      <Page.Footer>
+        <XStack gap="$3" p="$5" $gtMd={{ justifyContent: 'flex-end' }}>
+          {buttons}
+        </XStack>
+      </Page.Footer>
     );
-  }, [
-    intl,
-    isLoading,
-    isLocalWalletHistory,
-    feeTokenSymbol,
-    settings.currencyInfo.symbol,
-    txInfo?.gasFee,
-    txInfo?.feeInNative,
-    txInfo?.feeFiatValue,
-  ]);
+  };
 
   const renderHistoryDetails = useCallback(() => {
     // On the notification path no `historyTx` is passed in, so the detail is
@@ -2009,12 +2916,22 @@ function HistoryDetails() {
     accountId,
   ]);
 
+  const renderBody = () => {
+    if (isLayoutUndecided) {
+      return (
+        <Stack pt={240} justifyContent="center" alignItems="center">
+          <Spinner size="large" />
+        </Stack>
+      );
+    }
+    return isNewLayout ? renderNewHistoryDetails() : renderHistoryDetails();
+  };
+
   return (
     <Page scrollEnabled>
       <Page.Header headerTitle={historyDetailsTitle} />
-      <Page.Body testID="history-details-body">
-        {renderHistoryDetails()}
-      </Page.Body>
+      <Page.Body testID="history-details-body">{renderBody()}</Page.Body>
+      {isNewLayout ? renderNewHistoryFooter() : null}
     </Page>
   );
 }

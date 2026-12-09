@@ -1,19 +1,29 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
-import { Page } from '@onekeyhq/components';
+import { Page, YStack, usePreventRemove } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useAppRoute } from '@onekeyhq/kit/src/hooks/useAppRoute';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import { EarnFundingUnknownNotice } from '@onekeyhq/kit/src/views/Earn/components/EarnFundingUnknownNotice';
+import {
+  getEarnAnalyticsLayout,
+  useIsEarnDesktopDesign,
+} from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
+import { isEarnDoneWindowFrame } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnRouterModalSize';
+import { EarnWithdrawDone } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/EarnWithdrawDone';
 import { getEarnProtocol } from '@onekeyhq/kit/src/views/Earn/protocols';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { IModalStakingParamList } from '@onekeyhq/shared/src/routes';
 import { EModalRoutes, EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
+import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
+import { getEarnProviderDisplayName } from '@onekeyhq/shared/types/earn/earnProvider.constants';
 import {
   EEarnLabels,
   type IEarnWithdrawType,
@@ -21,6 +31,7 @@ import {
 
 import { DiscoveryBrowserProviderMirror } from '../../../Discovery/components/DiscoveryBrowserProviderMirror';
 import { EarnWithdrawForm } from '../../components/EarnProtocolForms/Withdraw';
+import { useWithdrawSendHold } from '../../earnWithdrawTask/useWithdrawSendHold';
 import { useEarnWithdrawAssets } from '../../hooks/useEarnWithdrawAssets';
 import { useUniversalWithdraw } from '../../hooks/useUniversalHooks';
 import { resolveStakeTokenAddress } from '../../utils/utils';
@@ -29,6 +40,13 @@ import { resolveWithdrawShareToken } from './withdrawShareTokenUtils';
 
 import type { IManagePageV2ReceiveInputConfig } from '../../components/ManagePageV2ReceiveInput';
 import type { IUniversalWithdrawWorkflowHandoff } from '../../earnWithdrawTask/types';
+import type { IUniversalWithdrawResult } from '../../hooks/useUniversalHooks';
+
+const renderNoHeaderLeft = () => null;
+// The done view fills the window and stands centred in it (D206)
+const DONE_FRAME_SCROLL_PROPS = {
+  contentContainerStyle: { flexGrow: 1 },
+} as const;
 
 const WithdrawPage = () => {
   const intl = useIntl();
@@ -91,8 +109,50 @@ const WithdrawPage = () => {
     ? String(effectiveTokenInfo.price)
     : '0';
   const vault = protocolInfo?.vault || '';
+  // A withdrawal of this position whose send may be out holds it (WD-FOREIGN-3)
+  const withdrawHold = useWithdrawSendHold({
+    accountId,
+    networkId,
+    provider: providerName,
+    vault,
+  });
   const actionTag = protocolInfo?.stakeTag || '';
   const appNavigation = useAppNavigation();
+  const isEarnDesktopDesign = useIsEarnDesktopDesign();
+  // An order's withdrawal (Everstake, Stakefish) ends on the withdraw done
+  // view, its tokens waiting to be claimed (STAKE-04). Babylon's early
+  // withdrawal and a cancellation keep closing at once
+  const showsDone =
+    fromPage === EModalStakingRoutes.WithdrawOptions &&
+    !isCancelWithdrawal &&
+    getEarnProtocol(providerName).getWithdrawOrderPresentation() !==
+      'early-withdrawal';
+  const [done, setDone] = useState<{ amount: string; claimableAt?: number }>();
+  const isDoneFrame = isEarnDoneWindowFrame({
+    isDone: Boolean(done),
+    isEarnDesktopDesign,
+  });
+  const isLeavingRef = useRef(false);
+  // Done goes back past the order list, the way the withdrawal closed
+  // before, and the caller refreshes
+  const handleDone = useCallback(() => {
+    if (isLeavingRef.current) return;
+    isLeavingRef.current = true;
+    appNavigation.pop();
+    onSuccess?.();
+  }, [appNavigation, onSuccess]);
+  // A back gesture, hardware back or the window's close runs Done: the order
+  // list under this page still lists the order just withdrawn
+  usePreventRemove(Boolean(done), ({ data }) => {
+    const { type } = data.action;
+    // Done's own pop re-enters here, and anything that is not a plain back
+    // passes
+    if (isLeavingRef.current || (type !== 'GO_BACK' && type !== 'POP')) {
+      appNavigation.dispatch(data.action);
+      return;
+    }
+    handleDone();
+  });
   const { assets, selectedAsset, selectAsset, status, retry } =
     useEarnWithdrawAssets({
       enabled:
@@ -265,12 +325,17 @@ const WithdrawPage = () => {
       withdrawAbortRef.current?.abort();
       const abortController = new AbortController();
       withdrawAbortRef.current = abortController;
-      const notifySuccess = () => {
-        appNavigation.pop();
+      const notifySuccess = (result?: IUniversalWithdrawResult) => {
         defaultLogger.staking.page.unstaking({
           token,
           stakingProtocol: providerName,
+          layout: getEarnAnalyticsLayout(isEarnDesktopDesign),
         });
+        if (showsDone && new BigNumber(amount).gt(0)) {
+          setDone({ amount, claimableAt: result?.claimableAt });
+          return;
+        }
+        appNavigation.pop();
         onSuccess?.();
       };
 
@@ -326,7 +391,7 @@ const WithdrawPage = () => {
             ? protocolInfo.earnAccount.accountAddress
             : undefined),
         workflowHandoff,
-        onSuccess: notifySuccess,
+        onSuccess: (_txs, result) => notifySuccess(result),
       });
     },
     [
@@ -347,6 +412,8 @@ const WithdrawPage = () => {
       appNavigation,
       token,
       onSuccess,
+      isEarnDesktopDesign,
+      showsDone,
     ],
   );
 
@@ -384,6 +451,46 @@ const WithdrawPage = () => {
     return shareInput.initialAmount;
   }, [allowPartialWithdraw, shareInput.initialAmount, withdrawType]);
 
+  if (done) {
+    return (
+      <Page
+        scrollEnabled
+        scrollProps={isDoneFrame ? DONE_FRAME_SCROLL_PROPS : undefined}
+      >
+        <Page.Header
+          // D206: in the window (768 px and wider) the done view has no title
+          // bar; on native and in narrower windows it keeps it, with no back
+          headerShown={isDoneFrame ? false : undefined}
+          title={intl.formatMessage(
+            { id: ETranslations.earn_withdraw_token },
+            { token: tokenSymbol },
+          )}
+          headerLeft={renderNoHeaderLeft}
+          headerBackVisible={false}
+        />
+        <Page.Body>
+          <YStack
+            flex={isDoneFrame ? 1 : undefined}
+            jc={isDoneFrame ? 'center' : undefined}
+          >
+            <EarnWithdrawDone
+              symbol={tokenSymbol}
+              amount={done.amount}
+              fromName={getEarnProviderDisplayName(providerName)}
+              fromLogoURI={protocolInfo?.providerDetail?.logoURI || undefined}
+              // The order waits out its unbonding, then is claimed
+              isQueued
+              claimableAt={done.claimableAt}
+              networkId={networkId}
+              logoURI={token?.logoURI}
+              onDone={handleDone}
+            />
+          </YStack>
+        </Page.Body>
+      </Page>
+    );
+  }
+
   return (
     <Page scrollEnabled>
       <Page.Header
@@ -410,7 +517,12 @@ const WithdrawPage = () => {
           tokenSymbol={tokenSymbol}
           requestSymbol={requestSymbol}
           amountUnit={amountUnit}
-          isDisabled={!withdrawAssetsReady}
+          isDisabled={!withdrawAssetsReady || withdrawHold.isBlocked}
+          beforeFooter={
+            withdrawHold.notice ? (
+              <EarnFundingUnknownNotice {...withdrawHold.notice} />
+            ) : null
+          }
           withdrawAssetsReady={withdrawAssetsReady}
           withdrawAssetsStatus={status}
           onRetryWithdrawAssets={() => void retry()}
@@ -461,8 +573,16 @@ const WithdrawPage = () => {
 
 export default function WithdrawPageWithProvider() {
   return (
-    <DiscoveryBrowserProviderMirror>
-      <WithdrawPage />
-    </DiscoveryBrowserProviderMirror>
+    <AccountSelectorProviderMirror
+      config={{
+        sceneName: EAccountSelectorSceneName.home,
+        sceneUrl: '',
+      }}
+      enabledNum={[0]}
+    >
+      <DiscoveryBrowserProviderMirror>
+        <WithdrawPage />
+      </DiscoveryBrowserProviderMirror>
+    </AccountSelectorProviderMirror>
   );
 }

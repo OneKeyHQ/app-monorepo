@@ -12,6 +12,7 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   EModalRoutes,
   EModalSwapRoutes,
@@ -39,6 +40,13 @@ import { useDebouncedCallback } from '../../../hooks/useDebounce';
 import { runAfterTokensDone } from '../../../hooks/useRunAfterTokensDone';
 import { useActiveAccount } from '../../../states/jotai/contexts/accountSelector/atoms';
 import { whenAppUnlocked } from '../../../utils/passwordUtils';
+import { BorrowNavigation } from '../../../views/Borrow/borrowUtils';
+import { useEarnPhonePhase } from '../../../views/Earn/earnPhoneRollout';
+import { EarnNavigation } from '../../../views/Earn/earnUtils';
+import {
+  openExtensionEarnInExpandTab,
+  shouldHandEarnPagesToExpandTab,
+} from '../../../views/Earn/openExtensionEarnHomeInExpandTab';
 import { isSwapApprovalFlowActive } from '../../../views/Swap/hooks/swapNavigationUtils';
 import { handleSwapNavigation } from '../../../views/Swap/hooks/useSwapNavigation';
 
@@ -87,6 +95,10 @@ const InAppNotification = () => {
 
   const intl = useIntl();
   const navigation = useAppNavigation();
+  // Read as the Borrow button is pressed, the listener kept as it is
+  const isLoansPhase = useEarnPhonePhase('loans');
+  const isLoansPhaseRef = useRef(isLoansPhase);
+  isLoansPhaseRef.current = isLoansPhase;
   useEffect(() => {
     void backgroundApiProxy.serviceSwap.swapHistoryStatusFetchLoop();
   }, [swapHistoryPendingList]);
@@ -509,11 +521,27 @@ const InAppNotification = () => {
                   : ETranslations.global_earn,
               }),
               onPress: async () => {
+                const mode = isBorrowTransaction ? 'borrow' : 'earn';
+                // The extension shows no tab bar there: the home, on the
+                // Loans tab for a loan, opens in the expand tab
+                if (shouldHandEarnPagesToExpandTab()) {
+                  void openExtensionEarnInExpandTab({ kind: 'home', mode });
+                  return;
+                }
+                // The phone apps have no Earn tab: the home sits in
+                // Discovery, and the mode goes with it. Before the Loans
+                // phase a loan's page there is Borrow's own
+                if (platformEnv.isNative) {
+                  if (mode === 'borrow' && !isLoansPhaseRef.current) {
+                    BorrowNavigation.pushToBorrowHome(navigation);
+                    return;
+                  }
+                  void EarnNavigation.popToEarnHome(navigation, { mode });
+                  return;
+                }
                 navigation.switchTab(ETabRoutes.Earn);
                 await timerUtils.wait(50);
-                appEventBus.emit(EAppEventBusNames.SwitchEarnMode, {
-                  mode: isBorrowTransaction ? 'borrow' : 'earn',
-                });
+                appEventBus.emit(EAppEventBusNames.SwitchEarnMode, { mode });
               },
             };
           }

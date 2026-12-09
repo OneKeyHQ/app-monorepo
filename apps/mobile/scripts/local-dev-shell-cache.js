@@ -32,6 +32,7 @@ function getBuildDigest(
   { repoRoot = path.resolve(__dirname, '../../..') } = {},
 ) {
   const {
+    computeNativeShellYarnLockDigest,
     getShellInputPaths,
     hashShellInputFiles,
   } = require('../plugins/devVendor');
@@ -39,7 +40,17 @@ function getBuildDigest(
     ...BUILD_INPUT_FILES.map((name) => `apps/mobile/scripts/${name}`),
     ...getShellInputPaths(platform, repoRoot),
   ];
-  return hashShellInputFiles([...new Set(inputFiles)].toSorted(), repoRoot);
+  const filesDigest = hashShellInputFiles(
+    [...new Set(inputFiles)].toSorted(),
+    repoRoot,
+  );
+  const yarnLockDigest = computeNativeShellYarnLockDigest(platform, repoRoot);
+  return crypto
+    .createHash('sha256')
+    .update('onekey-mobile-dev-shell-build-v2\0')
+    .update(`files=${filesDigest}\0`)
+    .update(`yarn-lock=${yarnLockDigest}\0`)
+    .digest('hex');
 }
 
 async function getArtifactMetadata(artifactPath) {

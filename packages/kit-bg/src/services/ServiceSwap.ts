@@ -56,7 +56,11 @@ import type { IApiAvailabilityTiming } from '@onekeyhq/shared/src/request/availa
 import { withCustomUAHeaders } from '@onekeyhq/shared/src/request/customUA';
 import { getRequestHeaders } from '@onekeyhq/shared/src/request/Interceptor';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
-import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
+import {
+  memoizee,
+  shareAsyncRead,
+} from '@onekeyhq/shared/src/utils/cacheUtils';
+import type { ISharedAsyncRead } from '@onekeyhq/shared/src/utils/cacheUtils';
 import {
   buildRecoveredEarnSwapHistory,
   isEarnSwapRecovery,
@@ -77,7 +81,10 @@ import {
   getSwapHistoryNetworkIdsToEnrich,
   normalizeSwapHistoryNetworkInfo,
 } from '@onekeyhq/shared/src/utils/swapHistoryNetworkUtils';
-import type { ISwapHistoryClearOptions } from '@onekeyhq/shared/src/utils/swapHistoryUtils';
+import type {
+  IPrivateSendHistorySource,
+  ISwapHistoryClearOptions,
+} from '@onekeyhq/shared/src/utils/swapHistoryUtils';
 import {
   getSwapHistoryDisplayFromAmount,
   getSwapHistoryDisplayToAmount,
@@ -85,6 +92,7 @@ import {
   isPrivateSendSwapHistoryItem,
   isSamePrivateSendSwapHistoryItem,
   isSwapHistoryTerminalStatus,
+  matchesPrivateSendHistorySource,
   shouldDeleteSwapHistoryItem,
 } from '@onekeyhq/shared/src/utils/swapHistoryUtils';
 import {
@@ -99,6 +107,7 @@ import {
   hasXmrMainnetPrimaryAddressShape,
   isXmrSwapNetwork,
   isXmrSwapProvider,
+  isXmrUnavailableOnWeb,
 } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
@@ -269,7 +278,6 @@ type IPrivateSendOrderDetail = {
   fromToken?: ISwapTokenBase;
   toToken?: ISwapTokenBase;
   toAmount?: string;
-  receivingAddress?: string;
   percentageFee?: number;
   protocolFee?: number;
   instantRate?: string;
@@ -394,7 +402,6 @@ function mergePrivateSendOrderDetailToSwapHistory({
       txId: orderDetail.txId ?? item.txInfo.txId,
       orderId: orderDetail.orderId ?? item.txInfo.orderId,
       useOrderId: item.txInfo.useOrderId,
-      receiver: orderDetail.receivingAddress ?? item.txInfo.receiver,
     },
     swapInfo: {
       ...item.swapInfo,
@@ -863,6 +870,35 @@ export default class ServiceSwap extends ServiceBase {
     }
   }
 
+  private swapNetworksReads = new Map<
+    string,
+    ISharedAsyncRead<IFetchResponse<ISwapNetworkBase[]>>
+  >();
+
+  private swapProvidersReads = new Map<
+    string,
+    ISharedAsyncRead<ISwapServiceProvider[]>
+  >();
+
+  private swapProviderNetworksReads = new Map<
+    string,
+    ISharedAsyncRead<Pick<ISwapNetworkBase, 'networkId'>[]>
+  >();
+
+  private async getSwapCatalogReadKey(
+    endpoint: string | undefined,
+    provider?: string,
+  ) {
+    const settings = await settingsPersistAtom.get();
+    return JSON.stringify([
+      endpoint,
+      provider,
+      settings?.locale,
+      settings?.currencyInfo?.id,
+      settings?.theme,
+    ]);
+  }
+
   @backgroundMethod()
   @toastIfError()
   async fetchSwapNetworks(options?: {
@@ -875,11 +911,38 @@ export default class ServiceSwap extends ServiceBase {
         protocol,
       };
       const client = await this.getClient(EServiceEndpointEnum.Swap);
-      const { data } = await client.get<IFetchResponse<ISwapNetworkBase[]>>(
-        '/swap/v1/networks',
-        // Bound transport separately from the UI's default-token wait budget.
-        { params: requestParams, timeout: 10_000 },
+      const key = await this.getSwapCatalogReadKey(client.defaults?.baseURL);
+      const request = shareAsyncRead(
+        this.swapNetworksReads,
+        key,
+        async () => {
+          const response = await client.get<IFetchResponse<ISwapNetworkBase[]>>(
+            '/swap/v1/networks',
+            // Bound transport separately from the UI's default-token wait budget.
+            { params: requestParams, timeout: 10_000 },
+          );
+          return response.data;
+        },
+        (response) => (response?.data?.length ? 4000 : 0),
       );
+      const catalogRead = this.swapNetworksReads.get(key);
+      const data = await request.catch((error: unknown) => {
+        // Each caller owns its toast policy, which mutates the error.
+        if (
+          catalogRead &&
+          catalogRead.consumers > 1 &&
+          error instanceof Error
+        ) {
+          const callerError = new Error(error.message);
+          Object.setPrototypeOf(callerError, Object.getPrototypeOf(error));
+          Object.defineProperties(
+            callerError,
+            Object.getOwnPropertyDescriptors(error),
+          );
+          throw callerError;
+        }
+        throw error;
+      });
       const allClientSupportNetworks =
         await this.backgroundApi.serviceNetwork.getAllNetworks({
           clearCache: options?.refreshClientNetworks,
@@ -2334,8 +2397,10 @@ export default class ServiceSwap extends ServiceBase {
 
   private async fetchSwapOrderDetail({
     txId,
+    networkId,
   }: {
     txId?: string;
+    networkId?: string;
   }): Promise<IPrivateSendOrderDetail | undefined> {
     if (!txId) {
       return undefined;
@@ -2346,7 +2411,17 @@ export default class ServiceSwap extends ServiceBase {
     >('/swap/v1/order-detail', {
       params: { txId },
     });
-    return data?.data ?? undefined;
+    const orderDetail = data?.data;
+    if (
+      !orderDetail ||
+      (orderDetail.txId && orderDetail.txId !== txId) ||
+      (networkId &&
+        orderDetail.fromToken?.networkId &&
+        orderDetail.fromToken.networkId !== networkId)
+    ) {
+      return undefined;
+    }
+    return orderDetail;
   }
 
   @backgroundMethod()
@@ -2370,6 +2445,7 @@ export default class ServiceSwap extends ServiceBase {
     }
     const orderDetail = await this.fetchSwapOrderDetail({
       txId: item.txInfo.txId,
+      networkId: item.accountInfo.sender.networkId,
     });
     if (!orderDetail) {
       return item;
@@ -2656,6 +2732,71 @@ export default class ServiceSwap extends ServiceBase {
     }
   }
 
+  private async getXmrSwapVault(networkId: string, accountId: string) {
+    if (!isXmrSwapNetwork(networkId) || isXmrUnavailableOnWeb(networkId)) {
+      throw new OneKeyLocalError('Unsupported XMR swap route');
+    }
+    const { default: XmrVault } = await import('../vaults/impls/xmr/Vault');
+    const vault = await vaultFactory.getVault({ networkId, accountId });
+    if (!(vault instanceof XmrVault)) {
+      throw new OneKeyLocalError('Unsupported XMR swap account');
+    }
+    return vault;
+  }
+
+  private throwXmrSwapPreviewError(error: unknown): never {
+    // The form owns feedback for the current input and drops stale results.
+    if (error instanceof OneKeyError) {
+      error.autoToast = false;
+      throw error;
+    }
+    throw new OneKeyLocalError({
+      autoToast: false,
+      key: ETranslations.privacy_error_build_failed__msg,
+      message: appLocale.intl.formatMessage({
+        id: ETranslations.privacy_error_build_failed__msg,
+      }),
+    });
+  }
+
+  @backgroundMethod()
+  async previewXmrSwapMaxAmount({
+    networkId,
+    accountId,
+    fromAddress,
+  }: {
+    networkId: string;
+    accountId: string;
+    fromAddress: string;
+  }): Promise<string> {
+    try {
+      const vault = await this.getXmrSwapVault(networkId, accountId);
+      return await vault.previewSwapMaxAmount(fromAddress);
+    } catch (error) {
+      return this.throwXmrSwapPreviewError(error);
+    }
+  }
+
+  @backgroundMethod()
+  async checkXmrSwapPaymentWithFee({
+    networkId,
+    accountId,
+    fromAddress,
+    amountAtomic,
+  }: {
+    networkId: string;
+    accountId: string;
+    fromAddress: string;
+    amountAtomic: string;
+  }): Promise<void> {
+    try {
+      const vault = await this.getXmrSwapVault(networkId, accountId);
+      await vault.checkSwapPaymentWithFee(fromAddress, amountAtomic);
+    } catch (error) {
+      this.throwXmrSwapPreviewError(error);
+    }
+  }
+
   @backgroundMethod()
   async fetchSwapNativeTokenConfig({
     networkId,
@@ -2757,19 +2898,28 @@ export default class ServiceSwap extends ServiceBase {
     provider: string;
   }): Promise<Pick<ISwapNetworkBase, 'networkId'>[]> {
     const client = await this.getClient(EServiceEndpointEnum.Swap);
-    const { data } = await client.get<
-      IFetchResponse<Pick<ISwapNetworkBase, 'networkId'>[]>
-    >('/swap/v1/provider/support-networks', { params: { provider } });
-    return data?.data ?? [];
+    const key = await this.getSwapCatalogReadKey(
+      client.defaults?.baseURL,
+      provider,
+    );
+    return shareAsyncRead(this.swapProviderNetworksReads, key, async () => {
+      const { data } = await client.get<
+        IFetchResponse<Pick<ISwapNetworkBase, 'networkId'>[]>
+      >('/swap/v1/provider/support-networks', { params: { provider } });
+      return data?.data ?? [];
+    });
   }
 
   @backgroundMethod()
   async getSwapProviderManager() {
     const client = await this.getClient(EServiceEndpointEnum.Swap);
-    const resp = await client.get<{
-      data: ISwapServiceProvider[];
-    }>(`/swap/v1/providers/list`);
-    return resp.data.data;
+    const key = await this.getSwapCatalogReadKey(client.defaults?.baseURL);
+    return shareAsyncRead(this.swapProvidersReads, key, async () => {
+      const resp = await client.get<{
+        data: ISwapServiceProvider[];
+      }>(`/swap/v1/providers/list`);
+      return resp.data.data;
+    });
   }
 
   @backgroundMethod()
@@ -3120,12 +3270,12 @@ export default class ServiceSwap extends ServiceBase {
   }
 
   private isSameSwapHistoryItem(a: ISwapTxHistory, b: ISwapTxHistory) {
+    if (isPrivateSendSwapHistoryItem(a) || isPrivateSendSwapHistoryItem(b)) {
+      return isSamePrivateSendSwapHistoryItem(a, b);
+    }
     const bPrimaryId = b.txInfo.useOrderId ? b.txInfo.orderId : b.txInfo.txId;
     const aPrimaryId = b.txInfo.useOrderId ? a.txInfo.orderId : a.txInfo.txId;
-    if (bPrimaryId && aPrimaryId === bPrimaryId) {
-      return true;
-    }
-    return isSamePrivateSendSwapHistoryItem(a, b);
+    return !!bPrimaryId && aPrimaryId === bPrimaryId;
   }
 
   private getSwapHistoryIntervalKey(swapTxHistory: ISwapTxHistory) {
@@ -3249,6 +3399,14 @@ export default class ServiceSwap extends ServiceBase {
   async getSwapHistoryByTxId({ txId }: { txId: string }) {
     const histories = await this.repairSwapHistoryNetworkInfo();
     return histories.find((item) => item.txInfo.txId === txId);
+  }
+
+  @backgroundMethod()
+  async getPrivateSendSwapHistory(source: IPrivateSendHistorySource) {
+    const histories = await this.repairSwapHistoryNetworkInfo();
+    return histories.find((item) =>
+      matchesPrivateSendHistorySource(item, source),
+    );
   }
 
   @backgroundMethod()
@@ -3810,11 +3968,13 @@ export default class ServiceSwap extends ServiceBase {
 
   @backgroundMethod()
   async updateSwapHistoryTx({
+    accountId,
     networkId,
     oldTxId,
     newTxId,
     status,
   }: {
+    accountId?: string;
     networkId: string;
     oldTxId: string;
     newTxId: string;
@@ -3842,8 +4002,14 @@ export default class ServiceSwap extends ServiceBase {
       async () => {
         const { swapHistoryPendingList } = await inAppNotificationAtom.get();
         const matchesOldDeposit = (item: ISwapTxHistory) =>
-          item.baseInfo.fromToken.networkId === networkId &&
-          item.txInfo.txId === oldTxId;
+          isPrivateSendSwapHistoryItem(item)
+            ? matchesPrivateSendHistorySource(item, {
+                accountId: accountId ?? '',
+                networkId,
+                txId: oldTxId,
+              })
+            : item.baseInfo.fromToken.networkId === networkId &&
+              item.txInfo.txId === oldTxId;
         const oldHistoryItem = filterSwapHistoryPendingList(
           swapHistoryPendingList,
         ).find(matchesOldDeposit);
@@ -4306,6 +4472,7 @@ export default class ServiceSwap extends ServiceBase {
     if (isPrivateSendHistory && privateSendStatusSource === 'orderDetail') {
       const orderDetail = await this.fetchSwapOrderDetail({
         txId: currentSwapTxHistory.txInfo.txId,
+        networkId: currentSwapTxHistory.accountInfo.sender.networkId,
       });
       const orderDetailTxStatusRes =
         getPrivateSendOrderDetailTxState(orderDetail);

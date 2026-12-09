@@ -1,6 +1,10 @@
+import type { IEarnAssetClass } from '../../types/earn/earnAssetSelect';
 import type { IEarnUtmParams } from '../../types/staking';
-// The sides of a lending market reserve's form (demo 11-03)
-export type IBorrowReserveFormTab = 'supply' | 'withdraw' | 'borrow' | 'repay';
+// The side of a lending market reserve its page opens on (12-04): the narrow
+// page's info tab, and the side whose button the wide page fills
+export type IBorrowReserveSide = 'supply' | 'borrow';
+/** @deprecated The reserve page holds no form since 12-04: IBorrowReserveSide */
+export type IBorrowReserveFormTab = IBorrowReserveSide;
 
 export type IEarnExternalDraftOwner = {
   accountId: string;
@@ -29,6 +33,10 @@ export enum ETabEarnRoutes {
   EarnProtocols = 'EarnProtocols',
   EarnProtocolDetails = 'EarnProtocolDetails',
   EarnProtocolDetailsShare = 'EarnProtocolDetailsShare',
+  /**
+   * @deprecated Retired with its page (LEND-05): the reserve page answers to
+   * this name until the Earn callers push BorrowReserveDetails
+   */
   EarnLendingDetails = 'EarnLendingDetails',
   BorrowReserveDetails = 'BorrowReserveDetails',
   BorrowReserveDetailsShare = 'BorrowReserveDetailsShare',
@@ -43,7 +51,26 @@ export type ITabEarnParamList = {
         // A token's breadcrumb on its pages (demo 10-27): its row on the
         // desktop home opens; openAt tells one request from the next
         openSymbol?: string;
+        // The Earn window's Compare all (D130): the home's list of the kind
+        // opens; it shares openAt
+        openCategory?: IEarnAssetClass;
         openAt?: number;
+        // With the portfolio tab: the protocols My portfolio scrolls to
+        focusProtocols?: string[];
+        // A token's Earn window the extension popup hands to the expand tab,
+        // as strings in its address (EarnHome.utils getEarnHomeOffersRequest)
+        earnSymbol?: string;
+        earnNetworkId?: string;
+        earnAllNetworks?: string;
+        earnLogoURI?: string;
+        // The offer the window opens on and the campaign link's attribution
+        // (a vault page's Deposit in the popup, VAULT-07)
+        earnOfferKey?: string;
+        earnUtmSource?: string;
+        earnUtmMedium?: string;
+        earnUtmCampaign?: string;
+        // The Earn guide opened the window: its step cards show in it
+        earnGuide?: string;
       };
   [ETabEarnRoutes.BorrowHome]:
     | undefined
@@ -117,8 +144,9 @@ export type ITabEarnParamList = {
     provider: string;
     vault?: string;
   };
-  // A lending market's supply side (Aave, Kamino) as an Earn details page,
-  // opened from the desktop Earn table (demo 10-27)
+  // Retired (LEND-05): the reserve page shows under this name until the
+  // Earn callers push BorrowReserveDetails. It reads none of the draft: the
+  // Earn window's return ticket keeps what was typed there
   [ETabEarnRoutes.EarnLendingDetails]: {
     networkId: string;
     provider: string;
@@ -143,10 +171,9 @@ export type ITabEarnParamList = {
     logoURI?: string;
     accountId?: string;
     indexedAccountId?: string;
-    // Opened from the Loans window (demo 11-03): the form opens on this
-    // side, with what was typed there
-    tab?: IBorrowReserveFormTab;
-    amount?: string;
+    // The side it opens on: Earn opens the supply side, the Loans window the
+    // side of the token it links (12-04)
+    tab?: IBorrowReserveSide;
   };
   [ETabEarnRoutes.BorrowReserveDetailsShare]: {
     networkId: string;

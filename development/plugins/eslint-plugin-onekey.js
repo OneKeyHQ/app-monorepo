@@ -1,3 +1,5 @@
+const noUnsafeAndroidFabricFlattening = require('./onekey-android-fabric-rule');
+
 /* cspell:words oxlintrc callees quasis */
 
 /**
@@ -413,9 +415,6 @@ const FROZEN_SIMPLE_DB_ENTITY_NAMES = new Set([
   'deFi',
   'defaultWalletSettings',
   'deviceWarranty',
-  'earnData',
-  'earnExtraData',
-  'earnOrders',
   'feeInfo',
   'firmwareArtifactCache',
   'floatingIconDomainBlockList',
@@ -814,6 +813,7 @@ const plugin = {
   rules: {
     'notice-content-no-press': noticeContentNoPress,
     'no-renamed-notice-import': noRenamedNoticeImport,
+    'no-unsafe-android-fabric-flattening': noUnsafeAndroidFabricFlattening,
     'no-raw-error': noRawError,
     'require-testid': requireTestid,
     'no-app-locale-main-thread': noAppLocaleMainThread,

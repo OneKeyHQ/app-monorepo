@@ -44,7 +44,9 @@ export const TxConfirmState = withSignatureConfirmProvider(
       setBoundTxs(unsignedTxs);
     }, [unsignedTxs, updateUnsignedTxs, updateDecodedTxsInit]);
 
-    return boundTxs === unsignedTxs ? children : null;
+    // A page that opened before its request was built holds none yet: the request fills in that same page, so the page
+    // stays up as it comes.
+    return boundTxs === unsignedTxs || boundTxs?.length === 0 ? children : null;
   },
 );
 

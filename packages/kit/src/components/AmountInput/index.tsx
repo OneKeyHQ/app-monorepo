@@ -16,6 +16,7 @@ import {
   getFontSize,
 } from '@onekeyhq/components';
 import type {
+  IImageProps,
   IInputProps,
   IInputRef,
   IKeyOfIcons,
@@ -88,6 +89,7 @@ export type IAmountInputFormItemProps = IFormFieldProps<
     };
     tokenSelectorTriggerProps?: {
       selectedTokenImageUri?: string;
+      selectedTokenFallbackImageSource?: IImageProps['source'];
       selectedTokenImageRecyclingKey?: string;
       /**
        * Skeleton just the token image while its URI is still being resolved,
@@ -244,6 +246,7 @@ export function AmountInput({
     const {
       popover: popoverProps,
       selectedTokenImageUri,
+      selectedTokenFallbackImageSource,
       selectedTokenImageRecyclingKey,
       selectedTokenImageLoading,
       selectedNetworkImageUri,
@@ -333,19 +336,27 @@ export function AmountInput({
               recyclingKey={selectedTokenImageRecyclingKey}
               placeholder={<Stack width="100%" height="100%" />}
               fallback={
-                <Image.Fallback
-                  borderRadius="$full"
-                  alignItems="center"
-                  justifyContent="center"
-                  bg="$gray5"
-                >
-                  <Icon
-                    size="$6"
-                    m="$1"
-                    name="CryptoCoinOutline"
-                    color="$iconSubdued"
+                selectedTokenFallbackImageSource ? (
+                  <Image
+                    size="$7"
+                    borderRadius="$full"
+                    source={selectedTokenFallbackImageSource}
                   />
-                </Image.Fallback>
+                ) : (
+                  <Image.Fallback
+                    borderRadius="$full"
+                    alignItems="center"
+                    justifyContent="center"
+                    bg="$gray5"
+                  >
+                    <Icon
+                      size="$6"
+                      m="$1"
+                      name="CryptoCoinOutline"
+                      color="$iconSubdued"
+                    />
+                  </Image.Fallback>
+                )
               }
             />
           )}
@@ -604,7 +615,7 @@ export function AmountInput({
         p="$1"
         borderRadius={6}
         {...(balanceHelperProps?.onPress && {
-          cursor: 'pointer',
+          cursor: platformEnv.isNativeAndroid ? undefined : 'pointer',
           hoverStyle: {
             bg: '$bgHover',
           },
