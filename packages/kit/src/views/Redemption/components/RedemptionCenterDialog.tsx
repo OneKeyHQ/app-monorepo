@@ -27,7 +27,8 @@ import {
   EModalRoutes,
 } from '@onekeyhq/shared/src/routes';
 
-import { isPrizeCode, mockResolvePrizeCode } from '../prize/mockPrizeApi';
+import { mockResolvePrizeCode } from '../prize/mockPrizeApi';
+import { isPrizeCode } from '../prize/utils';
 import { RedemptionTestIDs } from '../testIDs';
 
 import { showRedemptionSuccessDialog } from './RedemptionSuccessDialog';

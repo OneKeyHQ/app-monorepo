@@ -23,8 +23,8 @@ import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
 
 import { PrizeCard } from '../../prize/components/PrizeCard';
 import { usePrizeDemoCopy } from '../../prize/demoCopy';
-import { formatPrizeCode } from '../../prize/mockPrizeApi';
 import { getPrizeStatusConfig } from '../../prize/status';
+import { formatPrizeCode } from '../../prize/utils';
 import { RedemptionTestIDs } from '../../testIDs';
 
 import type { RouteProp } from '@react-navigation/core';
@@ -47,11 +47,11 @@ function TrackingRow({
   const handleCopy = useCallback(() => copyText(value), [copyText, value]);
   return (
     <XStack justifyContent="space-between" alignItems="center" gap="$2">
-      <SizableText size="$bodyMd" color="$textSubdued">
+      <SizableText size="$bodyMd" color="$textSubdued" flexShrink={0}>
         {label}
       </SizableText>
       <XStack gap="$1" alignItems="center" flexShrink={1}>
-        <SizableText size="$bodyMdMedium" numberOfLines={1}>
+        <SizableText size="$bodyMdMedium" numberOfLines={1} flexShrink={1}>
           {value}
         </SizableText>
         <IconButton

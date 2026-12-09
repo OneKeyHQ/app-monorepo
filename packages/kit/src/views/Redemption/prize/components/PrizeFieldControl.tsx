@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 
 import {
   Checkbox,
@@ -6,7 +6,7 @@ import {
   Input,
   Select,
   Stack,
-  TextArea,
+  TextAreaInput,
   XStack,
   YStack,
 } from '@onekeyhq/components';
@@ -25,11 +25,21 @@ import type { IPrizeDemoCopy } from '../demoCopy';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+const blankText = (text?: string) => !text?.trim();
+
+/** Untouched counts as blank; an address with only its default country too. */
 function isBlank(value: IPrizeAnswerValue): boolean {
-  if (value === undefined || value === '' || value === false) return true;
-  if (typeof value === 'object' && 'number' in value) return !value.number;
-  if (typeof value === 'object') return !value.country && !value.line1;
-  return false;
+  if (value === undefined || value === false) return true;
+  if (typeof value === 'string') return blankText(value);
+  if (typeof value !== 'object') return false;
+  if ('number' in value) return blankText(value.number);
+  return [
+    value.region,
+    value.city,
+    value.line1,
+    value.line2,
+    value.postalCode,
+  ].every(blankText);
 }
 
 function validateLength(
@@ -64,7 +74,7 @@ export function validatePrizeField(
   }
   switch (field.type) {
     case 'email':
-      return EMAIL_PATTERN.test(String(value)) || copy('invalidEmail');
+      return EMAIL_PATTERN.test(String(value).trim()) || copy('invalidEmail');
     case 'phone':
       return validateLength(
         { ...field, pattern: 'digits' },
@@ -74,8 +84,9 @@ export function validatePrizeField(
     case 'address': {
       const address = value as IPrizeAddressValue;
       return (
-        Boolean(address.country && address.city && address.line1) ||
-        copy('addressIncomplete')
+        Boolean(
+          address.country && address.city.trim() && address.line1.trim(),
+        ) || copy('addressIncomplete')
       );
     }
     case 'text':
@@ -140,9 +151,13 @@ function PhoneInput({
     dialCode: '',
     number: '',
   };
+  // Select reports its change a moment after closing; read the latest value
+  // then, not the one from the render that opened it.
+  const latest = useRef(current);
+  latest.current = current;
   return (
     <XStack gap="$2">
-      <Stack width={104}>
+      <Stack width={120}>
         <Select
           testID={`${testID}-dial-code`}
           title={copy('dialCode')}
@@ -152,7 +167,7 @@ function PhoneInput({
           onChange={(code: string) => {
             const country = countries.find((c) => c.code === code);
             onChange?.({
-              ...current,
+              ...latest.current,
               country: code,
               dialCode: country?.dialCode ?? '',
             });
@@ -164,6 +179,7 @@ function PhoneInput({
               readonly
               value={current.dialCode}
               placeholder={copy('dialCode')}
+              InputComponentStyle={{ pr: '$1' }}
               addOns={[{ iconName: 'ChevronDownSmallOutline' }]}
             />
           )}
@@ -203,8 +219,11 @@ function AddressInput({
     city: '',
     line1: '',
   };
+  // See PhoneInput: the country Select reports late.
+  const latest = useRef(current);
+  latest.current = current;
   const set = (patch: Partial<IPrizeAddressValue>) =>
-    onChange?.({ ...current, ...patch });
+    onChange?.({ ...latest.current, ...patch });
   return (
     <YStack gap="$2">
       <Select
@@ -274,7 +293,7 @@ function renderFieldInput(
   const testID = `${RedemptionTestIDs.prizeFieldInput}-${field.key}`;
   switch (field.type) {
     case 'textarea':
-      return <TextArea testID={testID} />;
+      return <TextAreaInput testID={testID} numberOfLines={4} />;
     case 'email':
       return (
         <Input
@@ -305,7 +324,13 @@ function renderFieldInput(
         />
       );
     case 'checkbox':
-      return <Checkbox testID={testID} label={field.label} />;
+      return (
+        <Checkbox
+          testID={testID}
+          label={field.label}
+          labelContainerProps={{ flex: 1 }}
+        />
+      );
     default:
       return <Input testID={testID} size="large" />;
   }

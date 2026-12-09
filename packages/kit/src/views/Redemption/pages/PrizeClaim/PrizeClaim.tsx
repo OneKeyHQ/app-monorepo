@@ -38,6 +38,12 @@ import { mockSubmitPrizeClaim } from '../../prize/mockPrizeApi';
 import type { IPrizeDemoCopy } from '../../prize/demoCopy';
 import type { RouteProp } from '@react-navigation/core';
 
+// Taps on a Select or Checkbox go through while the keyboard is up.
+const SCROLL_PROPS = {
+  showsVerticalScrollIndicator: false,
+  keyboardShouldPersistTaps: 'handled' as const,
+};
+
 type IRouteParams = RouteProp<
   IModalReferFriendsParamList,
   EModalReferFriendsRoutes.PrizeClaim
@@ -52,26 +58,42 @@ function useDefaultCountry(countries: IPrizeCountry[]) {
   }, [countries, locale]);
 }
 
+function formatAddress(a: IPrizeAddressValue, countries: IPrizeCountry[]) {
+  const country = countries.find((c) => c.code === a.country)?.name;
+  return [
+    country ?? a.country,
+    a.region,
+    a.city,
+    a.line1,
+    a.line2,
+    a.postalCode,
+  ]
+    .map((part) => part?.trim())
+    .filter(Boolean)
+    .join(' ');
+}
+
 function formatAnswer(
   field: IPrizeClaimField,
   value: IPrizeAnswers[string],
   countries: IPrizeCountry[],
 ): string | undefined {
-  if (value === undefined || value === '' || typeof value === 'boolean') {
-    return undefined;
-  }
+  if (value === undefined || typeof value === 'boolean') return undefined;
   if (field.type === 'phone') {
     const phone = value as IPrizePhoneValue;
     return phone.number ? `${phone.dialCode} ${phone.number}` : undefined;
   }
   if (field.type === 'address') {
     const a = value as IPrizeAddressValue;
-    const country = countries.find((c) => c.code === a.country)?.name;
-    return [country, a.region, a.city, a.line1, a.line2, a.postalCode]
-      .filter(Boolean)
-      .join(' ');
+    return a.city.trim() || a.line1.trim()
+      ? formatAddress(a, countries)
+      : undefined;
   }
-  return String(value).trim();
+  if (field.type === 'select') {
+    const option = field.options?.find((o) => o.value === value);
+    return option?.label ?? String(value);
+  }
+  return String(value).trim() || undefined;
 }
 
 /** What the user is about to send, shown once more before submitting. */
@@ -89,16 +111,18 @@ function ConfirmSummary({
     }))
     .filter((row) => row.text);
   return (
-    <YStack bg="$bgSubdued" borderRadius="$3" p="$3" gap="$2">
-      {rows.map(({ field, text }) => (
-        <YStack key={field.key} gap="$0.5">
-          <SizableText size="$bodySm" color="$textSubdued">
-            {field.label}
-          </SizableText>
-          <SizableText size="$bodyMdMedium">{text}</SizableText>
-        </YStack>
-      ))}
-    </YStack>
+    <Dialog.ScrollView maxHeight={320}>
+      <YStack bg="$bgSubdued" borderRadius="$3" p="$3" gap="$2">
+        {rows.map(({ field, text }) => (
+          <YStack key={field.key} gap="$0.5">
+            <SizableText size="$bodySm" color="$textSubdued">
+              {field.label}
+            </SizableText>
+            <SizableText size="$bodyMdMedium">{text}</SizableText>
+          </YStack>
+        ))}
+      </YStack>
+    </Dialog.ScrollView>
   );
 }
 
@@ -107,6 +131,7 @@ function showConfirmDialog({
   answers,
   copy,
   onConfirm,
+  onClose,
 }: {
   config: IPrizeClaimConfig;
   answers: IPrizeAnswers;
@@ -114,8 +139,10 @@ function showConfirmDialog({
   onConfirm: (
     dialog: IDialogInstance & { preventClose: () => void },
   ) => Promise<void>;
+  onClose: () => void;
 }) {
   Dialog.show({
+    onClose,
     title:
       config.prize.kind === 'physical'
         ? copy('confirmShipTitle')
@@ -145,49 +172,70 @@ function PrizeClaimPage() {
     reValidateMode: 'onChange',
   });
 
+  const showFieldErrors = useCallback(
+    (fieldErrors: Record<string, string>) => {
+      Object.entries(fieldErrors).forEach(([key, message]) =>
+        form.setError(key, { message }),
+      );
+    },
+    [form],
+  );
+
   const submit = useCallback(
-    async (answers: IPrizeAnswers) => {
+    async (answers: IPrizeAnswers, dialog: IDialogInstance) => {
       if (submittingRef.current) return;
       submittingRef.current = true;
       setIsSubmitting(true);
+      let done = false;
       try {
         const result = await mockSubmitPrizeClaim({ code, config, answers });
         if (!result.ok) {
+          await dialog.close();
+          if (result.fieldErrors) showFieldErrors(result.fieldErrors);
           Toast.error({ title: result.message });
           return;
         }
+        done = true;
+        // Close the confirm dialog before leaving the page under it.
+        await dialog.close();
         navigation.replace(EModalReferFriendsRoutes.PrizeClaimSuccess, {
-          kind: config.prize.kind,
           title: config.successTitle,
           description: config.successDescription,
         });
       } catch {
         Toast.error({ title: copy('submitFailed') });
       } finally {
-        submittingRef.current = false;
+        // A finished claim stays locked so a late tap cannot send it again.
+        submittingRef.current = done;
         setIsSubmitting(false);
       }
     },
-    [code, config, copy, navigation],
+    [code, config, copy, navigation, showFieldErrors],
   );
 
+  const confirmOpenRef = useRef(false);
   // handleSubmit (not trigger) marks the form submitted, so fields
   // re-validate on change after the first attempt.
   const handleSubmit = useCallback(
     () =>
       form.handleSubmit((answers) => {
+        if (confirmOpenRef.current || submittingRef.current) return;
+        confirmOpenRef.current = true;
         showConfirmDialog({
           config,
           answers,
           copy,
-          onConfirm: () => submit(answers),
+          onConfirm: (dialog) => submit(answers, dialog),
+          onClose: () => {
+            confirmOpenRef.current = false;
+          },
         });
       })(),
     [config, copy, form, submit],
   );
 
   return (
-    <Page scrollEnabled>
+    <Page scrollEnabled scrollProps={SCROLL_PROPS}>
       <Page.Header title={config.title} />
       <Page.Body px="$5" py="$4">
         <YStack gap="$5">

@@ -17,6 +17,8 @@ import type {
   IPrizeSubmitResult,
 } from '@onekeyhq/shared/src/referralCode/prizeClaim';
 
+import { normalizePrizeCode } from './utils';
+
 type ILang = 'zh' | 'en';
 type ITextPair = [zh: string, en: string];
 
@@ -30,20 +32,6 @@ const delay = (ms = 500) =>
   new Promise<void>((resolve) => {
     setTimeout(resolve, ms);
   });
-
-export function normalizePrizeCode(code: string): string {
-  return code.replace(/[\s-]/g, '').toUpperCase();
-}
-
-/** New prize codes carry the `OKG` prefix (OK + type letter G). */
-export function isPrizeCode(code: string): boolean {
-  return /^OKG[0-9A-Z]{10}$/.test(normalizePrizeCode(code));
-}
-
-export function formatPrizeCode(code: string): string {
-  const c = normalizePrizeCode(code);
-  return `${c.slice(0, 3)}-${c.slice(3, 8)}-${c.slice(8)}`;
-}
 
 const COUNTRIES: Array<[code: string, zh: string, en: string, dial: string]> = [
   ['CN', '中国大陆', 'Mainland China', '+86'],
