@@ -19,12 +19,12 @@ import { type IInstanceMetaBackup } from '@onekeyhq/shared/types/desktop';
 import { INDEXED_DB_BUCKET_PRESET_STORE_NAMES } from '../../dbs/local/consts';
 import { ELocalDBStoreNames } from '../../dbs/local/localDBStoreNames';
 import { EIndexedDBBucketNames } from '../../dbs/local/types';
-import indexedToBucketsMigration from '../../migrations/indexedToBucketsMigration/indexedToBucketsMigration';
 import legacyIndexedDb from '../../migrations/indexedToBucketsMigration/legacyIndexedDb';
 import { migrateAccountBucketRecords } from '../../migrations/indexedToBucketsMigration/migrateRecordsFn';
 import { passwordAtom, settingsPersistAtom } from '../../states/jotai/atoms';
 import {
   clearWalletMigrationBlock,
+  readAppResetMarker,
   runWithAppResetLock,
 } from '../appResetState';
 import ServiceBase from '../ServiceBase';
@@ -44,26 +44,25 @@ import type {
   IIndexedDBSchemaMap,
 } from '../../dbs/local/types';
 import type { ISimpleDBAppStatus } from '../../dbs/simple/entity/SimpleDbEntityAppStatus';
+import type { IDBPTransaction } from 'idb';
 
-async function hasValidBackupAccountData(
-  backupAccountBucket: IndexedDBPromised<IIndexedDBSchemaMap>,
-): Promise<boolean> {
-  const [
-    accountCount,
-    indexedAccountCount,
-    walletCount,
-    deviceCount,
-    credentialCount,
-    context,
-  ] = await Promise.all([
-    backupAccountBucket.count(ELocalDBStoreNames.Account),
-    backupAccountBucket.count(ELocalDBStoreNames.IndexedAccount),
-    backupAccountBucket.count(ELocalDBStoreNames.Wallet),
-    backupAccountBucket.count(ELocalDBStoreNames.Device),
-    backupAccountBucket.count(ELocalDBStoreNames.Credential),
-    backupAccountBucket.get(ELocalDBStoreNames.Context, DB_MAIN_CONTEXT_ID),
-  ]);
+type IAccountBucketSummary = {
+  accountCount: number;
+  indexedAccountCount: number;
+  walletCount: number;
+  deviceCount: number;
+  credentialCount: number;
+  context: IDBContext | undefined;
+};
 
+function hasWalletDataFromSummary({
+  accountCount,
+  indexedAccountCount,
+  walletCount,
+  deviceCount,
+  credentialCount,
+  context,
+}: IAccountBucketSummary): boolean {
   return (
     deviceCount > 0 ||
     walletCount > 3 ||
@@ -76,6 +75,64 @@ async function hasValidBackupAccountData(
     Boolean(context?.nextHD && context.nextHD > 1) ||
     Boolean(context?.nextWalletNo && context.nextWalletNo > 1)
   );
+}
+
+async function hasValidWalletDataInBucket(
+  bucket: IndexedDBPromised<IIndexedDBSchemaMap>,
+): Promise<boolean> {
+  const [
+    accountCount,
+    indexedAccountCount,
+    walletCount,
+    deviceCount,
+    credentialCount,
+    context,
+  ] = await Promise.all([
+    bucket.count(ELocalDBStoreNames.Account),
+    bucket.count(ELocalDBStoreNames.IndexedAccount),
+    bucket.count(ELocalDBStoreNames.Wallet),
+    bucket.count(ELocalDBStoreNames.Device),
+    bucket.count(ELocalDBStoreNames.Credential),
+    bucket.get(ELocalDBStoreNames.Context, DB_MAIN_CONTEXT_ID),
+  ]);
+
+  return hasWalletDataFromSummary({
+    accountCount,
+    indexedAccountCount,
+    walletCount,
+    deviceCount,
+    credentialCount,
+    context,
+  });
+}
+
+async function hasValidWalletDataInTx(
+  tx: IDBPTransaction<IIndexedDBSchemaMap, ELocalDBStoreNames[], 'readwrite'>,
+): Promise<boolean> {
+  const [
+    accountCount,
+    indexedAccountCount,
+    walletCount,
+    deviceCount,
+    credentialCount,
+    context,
+  ] = await Promise.all([
+    tx.objectStore(ELocalDBStoreNames.Account).count(),
+    tx.objectStore(ELocalDBStoreNames.IndexedAccount).count(),
+    tx.objectStore(ELocalDBStoreNames.Wallet).count(),
+    tx.objectStore(ELocalDBStoreNames.Device).count(),
+    tx.objectStore(ELocalDBStoreNames.Credential).count(),
+    tx.objectStore(ELocalDBStoreNames.Context).get(DB_MAIN_CONTEXT_ID),
+  ]);
+
+  return hasWalletDataFromSummary({
+    accountCount,
+    indexedAccountCount,
+    walletCount,
+    deviceCount,
+    credentialCount,
+    context,
+  });
 }
 
 @backgroundClass()
@@ -490,20 +547,18 @@ class ServiceDBBackup extends ServiceBase {
       if (!buckets) {
         return false;
       }
-      const checkResult =
-        await indexedToBucketsMigration.checkCurrentDBIsMigrated({
-          buckets,
-        });
-      if (checkResult.isMigrated) {
+      if (await readAppResetMarker()) {
         return false;
       }
-      const indexedAccountCount = await checkResult.accountBucket.count(
-        ELocalDBStoreNames.IndexedAccount,
-      );
-      if (indexedAccountCount > 0) {
+      const accountBucket = buckets[EIndexedDBBucketNames.account];
+      const backupAccountBucket = buckets[EIndexedDBBucketNames.backupAccount];
+      if (!accountBucket || !backupAccountBucket) {
         return false;
       }
-      return await hasValidBackupAccountData(checkResult.backupAccountBucket);
+      if (await hasValidWalletDataInBucket(accountBucket)) {
+        return false;
+      }
+      return await hasValidWalletDataInBucket(backupAccountBucket);
     } catch (error) {
       defaultLogger.app.error.log(
         `ServiceDBBackup canRestoreFromLocalBackup error: ${
@@ -538,28 +593,97 @@ class ServiceDBBackup extends ServiceBase {
         );
       }
 
-      const checkResult =
-        await indexedToBucketsMigration.checkCurrentDBIsMigrated({
-          buckets,
-        });
-      const indexedAccountCount = await checkResult.accountBucket.count(
-        ELocalDBStoreNames.IndexedAccount,
-      );
-      if (checkResult.isMigrated || indexedAccountCount > 0) {
+      if (await readAppResetMarker()) {
+        throw new OneKeyLocalError(
+          'Cannot restore local backup while an app reset is still pending.',
+        );
+      }
+
+      const accountBucket = buckets[EIndexedDBBucketNames.account];
+      const backupAccountBucket = buckets[EIndexedDBBucketNames.backupAccount];
+      if (!accountBucket || !backupAccountBucket) {
+        throw new OneKeyLocalError(
+          'Local backup restore buckets are not initialized.',
+        );
+      }
+
+      if (await hasValidWalletDataInBucket(accountBucket)) {
         throw new OneKeyLocalError(
           'Primary wallet database is not empty; local backup restore aborted.',
         );
       }
 
-      const hasBackup = await hasValidBackupAccountData(
-        checkResult.backupAccountBucket,
-      );
+      const hasBackup = await hasValidWalletDataInBucket(backupAccountBucket);
       if (!hasBackup) {
         throw new OneKeyLocalError('No valid local backup data found.');
       }
 
-      // Intentionally bypasses wallet-migration-block upon explicit user confirmation.
-      await indexedToBucketsMigration.migrateBackupedDataToBucket(checkResult);
+      // Read backup records before opening the primary write transaction so no
+      // unrelated awaits run while the write transaction is active.
+      const [
+        cloudSyncItems,
+        accounts,
+        rawCredentials,
+        devices,
+        wallets,
+        indexedAccounts,
+        contexts,
+      ] = await Promise.all([
+        backupAccountBucket.getAll(ELocalDBStoreNames.CloudSyncItem),
+        backupAccountBucket.getAll(ELocalDBStoreNames.Account),
+        backupAccountBucket.getAll(ELocalDBStoreNames.Credential),
+        backupAccountBucket.getAll(ELocalDBStoreNames.Device),
+        backupAccountBucket.getAll(ELocalDBStoreNames.Wallet),
+        backupAccountBucket.getAll(ELocalDBStoreNames.IndexedAccount),
+        backupAccountBucket.getAll(ELocalDBStoreNames.Context),
+      ]);
+      const credentials = rawCredentials.filter(
+        (credential) =>
+          !accountUtils.isHyperLiquidAgentCredentialId({
+            credentialId: credential.id,
+          }),
+      );
+
+      // Invalidate Electron main-process unlock state before activating the
+      // restored backup so a renderer reload cannot bypass the password lock.
+      if (platformEnv.isDesktop) {
+        const desktopSecurity = globalThis.desktopApiProxy?.security;
+        if (!desktopSecurity) {
+          throw new OneKeyLocalError(
+            'Unable to invalidate desktop unlock session before restoring local backup.',
+          );
+        }
+        await desktopSecurity.setAppSessionUnlocked(false);
+      }
+
+      // Intentionally bypasses wallet-migration-block upon explicit user
+      // confirmation. Re-verify inside the same readwrite transaction to guard
+      // against another tab creating or importing a wallet concurrently.
+      const tx = await accountBucket.transactionAsync(
+        INDEXED_DB_BUCKET_PRESET_STORE_NAMES[EIndexedDBBucketNames.account],
+        'readwrite',
+      );
+      if (await hasValidWalletDataInTx(tx)) {
+        tx.abort();
+        void tx.done.catch(() => undefined);
+        throw new OneKeyLocalError(
+          'Primary wallet database is not empty; local backup restore aborted.',
+        );
+      }
+      await migrateAccountBucketRecords({
+        tx,
+        records: {
+          cloudSyncItem: cloudSyncItems,
+          context: contexts,
+          credential: credentials,
+          device: devices,
+          indexedAccount: indexedAccounts,
+          wallet: wallets,
+          account: accounts,
+        },
+      });
+      await tx.done;
+
       await clearWalletMigrationBlock();
 
       // Sync persisted password flag and ensure the restored wallet stays locked until verified.
