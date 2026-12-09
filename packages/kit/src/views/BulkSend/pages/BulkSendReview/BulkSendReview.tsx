@@ -18,6 +18,7 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useAppRoute } from '@onekeyhq/kit/src/hooks/useAppRoute';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import { usePushSignatureConfirmModal } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
 import type { IApproveInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import {
   EAppEventBusNames,
@@ -30,7 +31,6 @@ import type { IPrimeEntitlementSource } from '@onekeyhq/shared/src/logger/scopes
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   EModalBulkSendRoutes,
-  EModalRoutes,
   EModalSignatureConfirmRoutes,
   ERootRoutes,
   ETabHomeRoutes,
@@ -111,6 +111,7 @@ function BaseBulkSendReview({
 
   const intl = useIntl();
   const navigation = useAppNavigation();
+  const pushSignatureConfirmModal = usePushSignatureConfirmModal();
   const isMultiTxs = unsignedTxs.length > 1;
   const transferTxCount = unsignedTxs.length - approvesInfo.length;
   const isTransferSplit = transferTxCount > 1;
@@ -593,7 +594,7 @@ function BaseBulkSendReview({
         });
         const result: ISendTxOnSuccessData[] = await new Promise(
           (resolve, reject) => {
-            navigation.pushModal(EModalRoutes.SignatureConfirmModal, {
+            pushSignatureConfirmModal({
               screen: EModalSignatureConfirmRoutes.TxConfirm,
               params: {
                 accountId: accountId ?? '',
@@ -638,7 +639,7 @@ function BaseBulkSendReview({
 
       return allResults;
     },
-    [navigation, accountId, networkId],
+    [pushSignatureConfirmModal, accountId, networkId],
   );
 
   // Navigate back to wallet home after successful transaction
