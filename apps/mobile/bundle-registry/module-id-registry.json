@@ -29086,6 +29086,7 @@
     "packages/shared/src/utils/hardwareCloudSyncGuards.ts": 1284,
     "packages/shared/src/utils/hardwareDeviceColors.ts": 14837,
     "packages/shared/src/utils/hardwareDeviceTypes.ts": 1515,
+    "packages/shared/src/utils/hardwarePortfolioDevice.ts": 10982,
     "packages/shared/src/utils/hexUtils.ts": 23739,
     "packages/shared/src/utils/historyFeeUtils.ts": 17085,
     "packages/shared/src/utils/historyUtils.ts": 22054,
