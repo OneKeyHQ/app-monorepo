@@ -180,8 +180,7 @@ describe('desktop bundle install concurrency', () => {
 });
 
 describe('desktop app update adapter', () => {
-  const checkForUpdates = jest.fn();
-  const downloadUpdate = jest.fn();
+  const downloadPackage = jest.fn();
   const getDownloadedFileAvailability = jest.fn();
   const installPackage = jest.fn();
   const prepareQuitInstall = jest.fn(async () => undefined);
@@ -194,21 +193,13 @@ describe('desktop app update adapter', () => {
       >;
     }
   ).__mockOnUpdateError;
-  const onDownloaded = (
-    globalThis as unknown as {
-      __mockOnDownloaded: jest.MockedFunction<
-        (callback: (params: any) => void) => () => void
-      >;
-    }
-  ).__mockOnDownloaded;
 
   beforeEach(() => {
     jest.useFakeTimers();
     jest.clearAllMocks();
     (globalThis as any).desktopApiProxy = {
       appUpdate: {
-        checkForUpdates,
-        downloadUpdate,
+        downloadPackage,
         getDownloadedFileAvailability,
         installPackage,
         prepareQuitInstall,
@@ -219,7 +210,6 @@ describe('desktop app update adapter', () => {
     getDownloadedFileAvailability.mockResolvedValue({ status: 'available' });
     installPackage.mockResolvedValue(true);
     onUpdateError.mockReturnValue(jest.fn());
-    onDownloaded.mockReturnValue(jest.fn());
   });
 
   afterEach(() => {
@@ -253,52 +243,61 @@ describe('desktop app update adapter', () => {
     expect(prepareQuitInstall).toHaveBeenLastCalledWith(undefined, target);
   });
 
-  test('downloadPackage resolves the app identity and ignores bundle events', async () => {
-    const unsubscribeDownloaded = jest.fn();
-    let emitDownloaded: (params: any) => void = () => {};
-    onDownloaded.mockImplementationOnce((callback) => {
-      emitDownloaded = callback;
-      return unsubscribeDownloaded;
-    });
-    checkForUpdates.mockResolvedValueOnce({ version: '6.6.0' });
-    downloadUpdate.mockImplementationOnce(async () => {
-      // Bundle event should be ignored
-      emitDownloaded({
-        bundleVersion: '100',
-      });
-      // App update event should resolve
-      emitDownloaded({
-        latestVersion: '6.6.0',
-        downloadUrl: 'https://example.com/app.zip',
-      });
+  test('downloadPackage forwards direct artifact params to main process', async () => {
+    const sha256 = 'a'.repeat(64);
+    downloadPackage.mockResolvedValueOnce({
+      latestVersion: '6.9.0',
+      downloadUrl: 'https://example.com/OneKey-Wallet-6.9.0-mac-arm64.zip',
+      sha256,
     });
 
     const result = await AppUpdate.downloadPackage({
-      latestVersion: '6.6.0',
-    } as any);
-
-    expect(result).toEqual({
-      latestVersion: '6.6.0',
-      downloadUrl: 'https://example.com/app.zip',
+      latestVersion: '6.9.0',
+      downloadUrl: 'https://example.com/OneKey-Wallet-6.9.0-mac-arm64.zip',
+      fileSize: 123_456,
+      sha256,
+      headers: { 'User-Agent': 'OneKey/6.9.0' },
     });
-    expect(unsubscribeDownloaded).toHaveBeenCalledTimes(1);
+
+    expect(downloadPackage).toHaveBeenCalledWith({
+      latestVersion: '6.9.0',
+      downloadUrl: 'https://example.com/OneKey-Wallet-6.9.0-mac-arm64.zip',
+      fileSize: 123_456,
+      sha256,
+      headers: { 'User-Agent': 'OneKey/6.9.0' },
+    });
+    expect(result).toEqual({
+      latestVersion: '6.9.0',
+      downloadUrl: 'https://example.com/OneKey-Wallet-6.9.0-mac-arm64.zip',
+      sha256,
+    });
   });
 
-  test('downloadPackage cleans up onDownloaded listener when onUpdateError rejects', async () => {
-    const unsubscribeDownloaded = jest.fn();
-    onDownloaded.mockReturnValueOnce(unsubscribeDownloaded);
+  test('downloadPackage rejects when downloadUrl or latestVersion is missing', async () => {
+    const error = await AppUpdate.downloadPackage({
+      latestVersion: '6.9.0',
+    } as any).catch((reason: unknown) => reason);
+
+    expect(getUpdateError(error, 'download')).toEqual({
+      code: EUpdateErrorCode.invalidArgument,
+      step: 'download',
+    });
+    expect(downloadPackage).not.toHaveBeenCalled();
+  });
+
+  test('downloadPackage cleans up onUpdateError listener when onUpdateError rejects', async () => {
+    const unsubscribeError = jest.fn();
     let emitUpdateError: (error: Error) => void = () => {};
     onUpdateError.mockImplementationOnce((callback) => {
       emitUpdateError = callback;
-      return jest.fn();
+      return unsubscribeError;
     });
-    checkForUpdates.mockResolvedValueOnce({ version: '6.6.0' });
-    downloadUpdate.mockReturnValueOnce(new Promise(() => {}));
+    downloadPackage.mockReturnValueOnce(new Promise(() => {}));
 
     const promise = AppUpdate.downloadPackage({
-      latestVersion: '6.6.0',
-    } as any);
-    await Promise.resolve();
+      latestVersion: '6.9.0',
+      downloadUrl: 'https://example.com/OneKey-Wallet-6.9.0-mac-arm64.zip',
+    });
     await Promise.resolve();
     emitUpdateError(
       new Error(
@@ -311,21 +310,18 @@ describe('desktop app update adapter', () => {
       code: EUpdateErrorCode.networkError,
       step: 'download',
     });
-    expect(unsubscribeDownloaded).toHaveBeenCalledTimes(1);
+    expect(unsubscribeError).toHaveBeenCalledTimes(1);
   });
 
   test('one download error event plus rejected IPC promise yields one failure', async () => {
     let emitUpdateError: (error: Error) => void = () => {};
     let rejectDownload: (error: Error) => void = () => {};
     const unsubscribeError = jest.fn();
-    const unsubscribeDownloaded = jest.fn();
     onUpdateError.mockImplementationOnce((callback) => {
       emitUpdateError = callback;
       return unsubscribeError;
     });
-    onDownloaded.mockReturnValueOnce(unsubscribeDownloaded);
-    checkForUpdates.mockResolvedValueOnce({ version: '6.6.0' });
-    downloadUpdate.mockImplementationOnce(
+    downloadPackage.mockImplementationOnce(
       () =>
         new Promise((_resolve, reject) => {
           rejectDownload = reject;
@@ -333,9 +329,9 @@ describe('desktop app update adapter', () => {
     );
     const failures: unknown[] = [];
     const promise = AppUpdate.downloadPackage({
-      latestVersion: '6.6.0',
-    } as any).catch((error: unknown) => failures.push(error));
-    await Promise.resolve();
+      latestVersion: '6.9.0',
+      downloadUrl: 'https://example.com/OneKey-Wallet-6.9.0-mac-arm64.zip',
+    }).catch((error: unknown) => failures.push(error));
     await Promise.resolve();
     const wire = new Error(
       `${UPDATE_ERROR_WIRE_PREFIX}{"code":"NETWORK_ERROR","step":"download"}`,
@@ -349,7 +345,6 @@ describe('desktop app update adapter', () => {
       EUpdateErrorCode.networkError,
     );
     expect(unsubscribeError).toHaveBeenCalledTimes(1);
-    expect(unsubscribeDownloaded).toHaveBeenCalledTimes(1);
   });
 
   test('waits for both IPC completion and the minimum transition duration', async () => {

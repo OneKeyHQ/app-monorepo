@@ -13,12 +13,60 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { AddressInfo } from '@onekeyhq/kit/src/components/AddressInfo';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useStarknetPrivacySession } from '@onekeyhq/kit/src/views/StarknetPrivacy/hooks/useStarknetPrivacySession';
-import { readStarknetPrivacyBlock } from '@onekeyhq/kit/src/views/StarknetPrivacy/utils/starknetPrivacyUtils';
+import {
+  getStarknetPrivateTransferEnds,
+  readStarknetPrivacyBlock,
+} from '@onekeyhq/kit/src/views/StarknetPrivacy/utils/starknetPrivacyUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import type { IOnChainHistoryTx } from '@onekeyhq/shared/types/history';
+import type {
+  IAccountHistoryTx,
+  IOnChainHistoryTx,
+} from '@onekeyhq/shared/types/history';
 import type { IDecodedTx } from '@onekeyhq/shared/types/tx';
 
 import { InfoItem, InfoItemGroup } from './TxDetailsInfoItem';
+
+// A Starknet private transfer keeps its amount and both sides off the chain: the wallet reads them with the account's
+// keys, again after each unlock. `isResolving` until this unlock's read is back; `tx` is undefined if it couldn't be read.
+export function useStarknetPrivateHistoryTx({
+  decodedTx,
+  enabled = true,
+}: {
+  decodedTx: IDecodedTx | undefined;
+  enabled?: boolean;
+}): {
+  isPrivateTransfer: boolean;
+  isResolving: boolean;
+  tx?: IAccountHistoryTx;
+} {
+  const privacy = readStarknetPrivacyBlock(decodedTx?.extraInfo);
+  const isPrivateTransfer =
+    privacy?.kind === 'transfer' && !decodedTx?.actions[0]?.assetTransfer;
+  const shouldResolve = enabled && isPrivateTransfer;
+  const session = useStarknetPrivacySession({
+    enabled: shouldResolve,
+    onLock: () => undefined,
+  });
+  const networkId = decodedTx?.networkId;
+  const accountId = decodedTx?.accountId;
+  const txid = decodedTx?.txid;
+
+  const { result: resolved } = usePromiseResult(async () => {
+    if (!shouldResolve || !networkId || !accountId || !txid) {
+      return { session, tx: undefined };
+    }
+    const tx = await backgroundApiProxy.serviceStarknetPrivacy
+      .resolvePrivateHistoryTx({ networkId, accountId, txid })
+      .catch(() => undefined);
+    return { session, tx };
+  }, [shouldResolve, session, networkId, accountId, txid]);
+  const isRead = resolved?.session === session;
+  return {
+    isPrivateTransfer: shouldResolve,
+    isResolving: shouldResolve && !isRead,
+    tx: isRead ? resolved?.tx : undefined,
+  };
+}
 
 function StarknetAttributes({
   decodedTx,
@@ -27,52 +75,24 @@ function StarknetAttributes({
   txDetails?: IOnChainHistoryTx;
 }) {
   const intl = useIntl();
-  const privacy = readStarknetPrivacyBlock(decodedTx.extraInfo);
-  const shouldResolve =
-    privacy?.kind === 'transfer' && !decodedTx.actions[0]?.assetTransfer;
-  const session = useStarknetPrivacySession({
-    enabled: shouldResolve,
-    onLock: () => undefined,
+  const { isPrivateTransfer, tx: decryptedTx } = useStarknetPrivateHistoryTx({
+    decodedTx,
   });
 
-  const { result: resolved } = usePromiseResult(async () => {
-    if (!shouldResolve) return { session, tx: undefined };
-    const tx = await backgroundApiProxy.serviceStarknetPrivacy
-      .resolvePrivateHistoryTx({
-        networkId: decodedTx.networkId,
-        accountId: decodedTx.accountId,
-        txid: decodedTx.txid,
-      })
-      .catch(() => undefined);
-    return { session, tx };
-  }, [
-    shouldResolve,
-    session,
-    decodedTx.networkId,
-    decodedTx.accountId,
-    decodedTx.txid,
-  ]);
-  const decryptedTx = resolved?.session === session ? resolved.tx : undefined;
-
-  if (!shouldResolve) {
+  if (!isPrivateTransfer) {
     return null;
   }
 
-  const assetTransfer = decryptedTx?.decodedTx.actions[0]?.assetTransfer;
-  const sendTransfer = assetTransfer?.sends?.[0];
-  const receiveTransfer = assetTransfer?.receives?.[0];
-  const primaryTransfer = sendTransfer ?? receiveTransfer;
+  const {
+    primary: primaryTransfer,
+    isReceive,
+    from: fromAddress,
+    to: toAddress,
+  } = getStarknetPrivateTransferEnds(decryptedTx?.decodedTx);
 
   if (!primaryTransfer) {
     return null;
   }
-
-  const isReceive = !sendTransfer && Boolean(receiveTransfer);
-  const fromAddress =
-    primaryTransfer.from ??
-    assetTransfer?.from ??
-    decryptedTx?.decodedTx.signer;
-  const toAddress = primaryTransfer.to ?? assetTransfer?.to;
 
   return (
     <Stack flex={1} flexBasis="100%" p="$2.5">
