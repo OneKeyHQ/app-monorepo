@@ -35,14 +35,16 @@ export type IBusinessAuth = {
   authenticate(provider: IProvider, signal: AbortSignal): Promise<string>;
 };
 
-type ILink = { info: ILinkInfo };
+type ILink = {
+  info: ILinkInfo;
+  key?: string;
+  deleteRetryAt?: number;
+};
 type IEmail = ILink & {
   proof: IProof;
   resendAt?: number;
-  deleteRetryAt?: number;
   confirmationUpdated?: boolean;
   confirmationReset?: number;
-  key?: string;
 };
 type IReview = IEmail & {
   challenge: IActiveChallenge;
@@ -411,7 +413,7 @@ export function useDeletionFlow(
     ) {
       return;
     }
-    const { info } = screen;
+    const { info, key, deleteRetryAt } = screen;
     const { client, signal } = channel.current;
     run(async (isCurrent) => {
       const proof = await authenticate(provider, signal);
@@ -426,7 +428,11 @@ export function useDeletionFlow(
           setScreen({ step: 'identity', info });
         });
       } else {
-        await requestOtp(client, { step: 'email', info, proof }, isCurrent);
+        await requestOtp(
+          client,
+          { step: 'email', info, proof, key, deleteRetryAt },
+          isCurrent,
+        );
       }
     });
   }
@@ -486,7 +492,12 @@ export function useDeletionFlow(
         return;
       }
       if (isAuthError(cause) || cause.response.code === 'IDENTITY_MISMATCH') {
-        setScreen({ step: 'identity', info: email.info });
+        setScreen({
+          step: 'identity',
+          info: email.info,
+          key,
+          deleteRetryAt,
+        });
         showError(cause);
         return;
       }
@@ -655,7 +666,12 @@ export function useDeletionFlow(
             });
           } else {
             history.delete(token);
-            setScreen({ step: 'identity', info: attempt.review.info });
+            setScreen({
+              step: 'identity',
+              info: attempt.review.info,
+              key: attempt.key,
+              deleteRetryAt,
+            });
           }
           showError(cause);
           return;

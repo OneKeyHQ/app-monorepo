@@ -645,6 +645,71 @@ it.each([
   },
 );
 
+it.each(['delete', 'resend'] as const)(
+  'preserves the delete key and retry deadline when %s requires sign-in after not_submitted',
+  async (source) => {
+    const now = jest.spyOn(globalThis.performance, 'now').mockReturnValue(1000);
+    try {
+      const client = createClientFixture();
+      const authExpired = new DeletionError({ code: 'AUTH_EXPIRED' });
+      client.deleteShare.mockRejectedValueOnce(
+        source === 'delete'
+          ? new TypeError('Failed to fetch')
+          : new DeletionError({
+              code: 'SERVICE_UNAVAILABLE',
+              retryAfterSeconds: 120,
+            }),
+      );
+      if (source === 'delete') {
+        client.deleteShare.mockRejectedValueOnce(
+          new DeletionError({ code: 'AUTH_EXPIRED', retryAfterSeconds: 60 }),
+        );
+      }
+      client.getResult.mockResolvedValueOnce({ status: 'not_submitted' });
+      const { result } = renderFlow(client);
+      const submit = async () =>
+        act(async () => result.current.submit('01234567', [...WARNING_CODES]));
+      await waitFor(() => expect(result.current.screen.step).toBe('identity'));
+      await act(async () => result.current.signIn('google'));
+      await submit();
+      const key = client.deleteShare.mock.calls[0]?.[1];
+
+      await act(async () => result.current.checkDeleteOutcome());
+      expect(result.current.screen).toMatchObject({
+        step: 'confirm',
+        uncertainDeletion: undefined,
+      });
+      if (source === 'delete') {
+        await submit();
+      } else {
+        now.mockReturnValue(61_000);
+        client.sendDeletionOtp.mockRejectedValueOnce(authExpired);
+        await act(async () => result.current.sendDeletionOtp());
+      }
+
+      expect(result.current.screen.step).toBe('identity');
+      await act(async () => result.current.signIn('google'));
+      const deadline = source === 'delete' ? 61_000 : 121_000;
+      expect(result.current.screen).toMatchObject({
+        step: 'confirm',
+        key,
+        deleteRetryAt: deadline,
+      });
+
+      const attempts = client.deleteShare.mock.calls.length;
+      now.mockReturnValue(deadline - 1);
+      await submit();
+      expect(client.deleteShare).toHaveBeenCalledTimes(attempts);
+      now.mockReturnValue(deadline);
+      await submit();
+      expect(client.deleteShare).toHaveBeenCalledTimes(attempts + 1);
+      expect(client.deleteShare.mock.lastCall?.[1]).toBe(key);
+    } finally {
+      now.mockRestore();
+    }
+  },
+);
+
 it('ends an uncertain deletion when a manual result check rejects the link', async () => {
   const client = createClientFixture();
   client.deleteShare.mockRejectedValueOnce(
