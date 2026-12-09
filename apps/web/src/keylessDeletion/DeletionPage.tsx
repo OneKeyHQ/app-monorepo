@@ -340,7 +340,11 @@ function ConfirmStep({
       return;
     }
     onAction('submit');
-    flow.submit(enteredCode, acknowledgedCodes);
+    flow.submit(enteredCode, acknowledgedCodes, () => {
+      Toast.error({
+        title: intl.formatMessage({ id: ETranslations.global_network_error }),
+      });
+    });
   }
 
   const consentDescription = { 'aria-describedby': 'deletion-warnings' };

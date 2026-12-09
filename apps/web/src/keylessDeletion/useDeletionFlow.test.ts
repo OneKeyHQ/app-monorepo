@@ -583,9 +583,10 @@ it('reports a missing delete request and preserves the key for an explicit retry
   const client = createClientFixture();
   const timeout = new DOMException('Request timed out', 'TimeoutError');
   client.deleteShare
-    .mockRejectedValueOnce(timeout)
+    .mockRejectedValueOnce(new TypeError('Failed to fetch'))
     .mockRejectedValueOnce(timeout);
   const onNotSubmitted = jest.fn();
+  const onNetworkFailure = jest.fn();
   client.getResult
     .mockResolvedValueOnce({ status: 'not_submitted' })
     .mockResolvedValueOnce({
@@ -595,9 +596,12 @@ it('reports a missing delete request and preserves the key for an explicit retry
   const { result, history } = renderFlow(client);
   await waitFor(() => expect(result.current.screen.step).toBe('identity'));
   await act(async () => result.current.signIn('google'));
-  await act(async () => result.current.submit('01234567', [...WARNING_CODES]));
+  await act(async () =>
+    result.current.submit('01234567', [...WARNING_CODES], onNetworkFailure),
+  );
   const key = client.deleteShare.mock.calls[0]?.[1];
 
+  expect(onNetworkFailure).toHaveBeenCalledTimes(1);
   expect(client.getResult).not.toHaveBeenCalled();
   expect(history.has(token)).toBe(false);
   expect(result.current.screen).toMatchObject({
@@ -619,7 +623,10 @@ it('reports a missing delete request and preserves the key for an explicit retry
   await act(async () => result.current.checkDeleteOutcome(onNotSubmitted));
   expect(client.getResult).toHaveBeenCalledTimes(1);
 
-  await act(async () => result.current.submit('01234567', [...WARNING_CODES]));
+  await act(async () =>
+    result.current.submit('01234567', [...WARNING_CODES], onNetworkFailure),
+  );
+  expect(onNetworkFailure).toHaveBeenCalledTimes(2);
   expect(client.deleteShare.mock.calls[1]?.[1]).toBe(key);
   await act(async () => result.current.checkDeleteOutcome(onNotSubmitted));
   expect(onNotSubmitted).toHaveBeenCalledTimes(1);

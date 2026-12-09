@@ -114,6 +114,13 @@ function isAuthError(cause: unknown) {
   );
 }
 
+function isNetworkFailure(cause: unknown) {
+  return (
+    cause instanceof TypeError ||
+    (cause instanceof DOMException && cause.name === 'TimeoutError')
+  );
+}
+
 function checkAfter(result: IResult) {
   return result.status === 'processing'
     ? otpCooldownDeadline(result.retryAfterSeconds)
@@ -263,11 +270,9 @@ export function useDeletionFlow(
           autoToast: true,
           code: businessError?.serverCode,
           httpStatusCode: businessError?.httpStatusCode,
-          className:
-            cause instanceof TypeError ||
-            (cause instanceof DOMException && cause.name === 'TimeoutError')
-              ? EOneKeyErrorClassNames.AxiosNetworkError
-              : EOneKeyErrorClassNames.OneKeyServerApiError,
+          className: isNetworkFailure(cause)
+            ? EOneKeyErrorClassNames.AxiosNetworkError
+            : EOneKeyErrorClassNames.OneKeyServerApiError,
           message: getServerApiErrorMessage({
             message: notice?.userMessage,
           }),
@@ -609,7 +614,11 @@ export function useDeletionFlow(
     }
   }
 
-  function submitAttempt(attempt: IAttempt, proof: IProof) {
+  function submitAttempt(
+    attempt: IAttempt,
+    proof: IProof,
+    onNetworkFailure?: () => void,
+  ) {
     if (!channel.current || !hasActiveInvitation()) {
       return;
     }
@@ -732,7 +741,12 @@ export function useDeletionFlow(
             ? 'unconfirmed'
             : attempt.review.uncertainDeletion,
         });
-        showError(cause);
+        if (onNetworkFailure && isNetworkFailure(cause)) {
+          // The global listener silences offline transport errors.
+          onNetworkFailure();
+        } else {
+          showError(cause);
+        }
         return;
       }
       if (isCurrent()) {
@@ -747,7 +761,11 @@ export function useDeletionFlow(
     }, 'delete');
   }
 
-  function submit(code: string, acknowledgements: IWarningCode[]) {
+  function submit(
+    code: string,
+    acknowledgements: IWarningCode[],
+    onNetworkFailure?: () => void,
+  ) {
     if (
       screen.step !== 'confirm' ||
       screen.outcomeNeedsSignIn ||
@@ -772,6 +790,7 @@ export function useDeletionFlow(
         review,
       },
       proof,
+      onNetworkFailure,
     );
   }
 
