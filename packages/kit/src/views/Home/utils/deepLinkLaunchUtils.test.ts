@@ -98,8 +98,6 @@ describe('buildAndroidIntentUrl', () => {
     const referrer = decodeURIComponent(
       /S\.market_referrer=([^;]*);/.exec(intentUrl)?.[1] ?? '',
     );
-    expect(new URLSearchParams(referrer).get('utm_campaign')).toBe(
-      'dec perps',
-    );
+    expect(new URLSearchParams(referrer).get('utm_campaign')).toBe('dec perps');
   });
 });

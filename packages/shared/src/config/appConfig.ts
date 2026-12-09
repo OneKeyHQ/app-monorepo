@@ -93,9 +93,9 @@ export function getOneKeyWebUrl(env: IEndpointEnv): string {
 export type IReferralShareSource = 'Earn' | 'Perps' | 'Swap';
 
 export const APP_STORE_APP_ID = '1609559473';
-// App Store Connect provider token (`pt`) for campaign links. Empty disables
-// the `ct` campaign tag on App Store links.
-export const APP_STORE_PROVIDER_TOKEN = '';
+// OneKey's App Store Connect provider token (`pt`) for campaign links; the
+// same value the onekey.so site (OneKeyHQ/portal storeAttribution) uses.
+export const APP_STORE_PROVIDER_TOKEN = '124062335';
 const APP_STORE_BASE_LINK = `itms-apps://apps.apple.com/app/id${APP_STORE_APP_ID}`;
 export const APP_STORE_LINK = `${APP_STORE_BASE_LINK}?action=write-review`;
 export const APP_STORE_DOWNLOAD_LINK = APP_STORE_BASE_LINK;

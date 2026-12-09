@@ -1,5 +1,6 @@
 import {
-  buildAppStoreLinkWithUtm,
+  buildAppStoreCampaignLink,
+  buildPlayInstallReferrer,
   buildPlayStoreLinkWithUtm,
   buildWebOpenInAppDeepLink,
 } from './webOpenInAppUtils';
@@ -67,34 +68,41 @@ describe('buildPlayStoreLinkWithUtm', () => {
   });
 });
 
-describe('buildAppStoreLinkWithUtm', () => {
-  const storeLink = 'https://apps.apple.com/app/id1609559473';
-
-  it('tags the link with a campaign token from source and campaign', () => {
+describe('buildPlayInstallReferrer', () => {
+  it('falls back to the core utm fields when the full set is too long', () => {
     expect(
-      buildAppStoreLinkWithUtm(
-        storeLink,
-        { utm_source: 'tg', utm_campaign: 'dec perps', utm_medium: 'kol' },
-        '123456',
+      buildPlayInstallReferrer({
+        utm_source: 'tg',
+        utm_campaign: 'dec',
+        utm_content: 'c'.repeat(600),
+      }),
+    ).toBe('utm_source=tg&utm_campaign=dec');
+  });
+});
+
+describe('buildAppStoreCampaignLink', () => {
+  it('builds the same campaign link as the onekey.so site', () => {
+    expect(buildAppStoreCampaignLink({ utm_source: 'twitter' })).toBe(
+      'https://apps.apple.com/app/apple-store/id1609559473?pt=124062335&ct=twitter&mt=8',
+    );
+  });
+
+  it('cleans the channel to lowercase [a-z0-9_] within 30 characters', () => {
+    expect(
+      buildAppStoreCampaignLink(
+        { utm_source: `X-Feed ${'a'.repeat(40)}`, utm_campaign: 'dec' },
+        { scheme: 'itms-apps' },
       ),
-    ).toBe(`${storeLink}?pt=123456&ct=tg_dec%20perps&mt=8`);
+    ).toBe(
+      `itms-apps://apps.apple.com/app/apple-store/id1609559473?pt=124062335&ct=xfeed${'a'.repeat(25)}&mt=8`,
+    );
   });
 
-  it('caps the campaign token at 40 characters', () => {
-    const link = buildAppStoreLinkWithUtm(
-      storeLink,
-      { utm_source: 's'.repeat(50) },
-      '123456',
-    );
-    expect(link).toBe(`${storeLink}?pt=123456&ct=${'s'.repeat(40)}&mt=8`);
-  });
-
-  it('leaves the link alone without a provider token or utm_source', () => {
-    expect(buildAppStoreLinkWithUtm(storeLink, { utm_source: 'tg' }, '')).toBe(
-      storeLink,
-    );
+  it('has no campaign link without a usable utm_source or token', () => {
+    expect(buildAppStoreCampaignLink({ utm_campaign: 'dec' })).toBeUndefined();
+    expect(buildAppStoreCampaignLink({ utm_source: '---' })).toBeUndefined();
     expect(
-      buildAppStoreLinkWithUtm(storeLink, { utm_campaign: 'x' }, '123456'),
-    ).toBe(storeLink);
+      buildAppStoreCampaignLink({ utm_source: 'tg' }, { providerToken: '' }),
+    ).toBeUndefined();
   });
 });

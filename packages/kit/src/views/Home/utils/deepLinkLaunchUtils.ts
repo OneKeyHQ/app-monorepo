@@ -6,7 +6,7 @@ import {
 } from '@onekeyhq/shared/src/config/appConfig';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
-  buildAppStoreLinkWithUtm,
+  buildAppStoreCampaignLink,
   buildPlayInstallReferrer,
   buildPlayStoreLinkWithUtm,
 } from '@onekeyhq/shared/src/utils/webOpenInAppUtils';
@@ -96,18 +96,15 @@ export function redirectToStore({
 }: { utmParams?: Record<string, string> } = {}) {
   if (platformEnv.isWebMobileIOS) {
     const storeStartTime = Date.now();
-    globalThis.location.href = buildAppStoreLinkWithUtm(
-      APP_STORE_DOWNLOAD_LINK,
-      utmParams,
-    );
+    globalThis.location.href =
+      buildAppStoreCampaignLink(utmParams, { scheme: 'itms-apps' }) ??
+      APP_STORE_DOWNLOAD_LINK;
     globalThis.setTimeout(() => {
       const elapsed = Date.now() - storeStartTime;
       const isVisible = globalThis.document?.visibilityState !== 'hidden';
       if (isVisible && elapsed <= IOS_STORE_ELAPSED_THRESHOLD_MS) {
-        globalThis.location.href = buildAppStoreLinkWithUtm(
-          APP_STORE_DOWNLOAD_WEB_LINK,
-          utmParams,
-        );
+        globalThis.location.href =
+          buildAppStoreCampaignLink(utmParams) ?? APP_STORE_DOWNLOAD_WEB_LINK;
       }
     }, IOS_STORE_WEB_FALLBACK_DELAY_MS);
     return;
