@@ -2,6 +2,7 @@
 
 import argparse
 import copy
+import hashlib
 import importlib.util
 import io
 import json
@@ -142,49 +143,59 @@ class RealScannerTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertEqual(evidence['error'], 'unsupported_yarn_block')
 
-    def test_local_source_rejected_by_complete_cli(self):
+    def file_tarball_fixture(self, root, override=False):
+        manifest = root / 'package.json'
+        package = json.loads(manifest.read_text())
+        source = './vendor/lodash.tgz'
+        constraint = '4.17.20' if override else f'file:{source}'
+        package['dependencies']['lodash'] = constraint
+        if override:
+            package['resolutions'] = {'lodash': f'file:{source}'}
+        manifest.write_text(json.dumps(package))
+        archive = root / source
+        archive.parent.mkdir()
+        contents = b'{"name":"lodash","version":"4.17.20"}'
+        with tarfile.open(archive, 'w:gz') as tar:
+            entry = tarfile.TarInfo('package/package.json')
+            entry.size = len(contents)
+            tar.addfile(entry, io.BytesIO(contents))
+        short_hash = hashlib.sha512(archive.read_bytes()).hexdigest()[:6]
+        binding = 'locator=fixture%40workspace%3A.'
+        descriptor = f'lodash@file:{source}::{binding}'
+        resolution = f'lodash@file:{source}#{source}::hash={short_hash}&{binding}'
+        dependency = 'npm:4.17.20' if override else constraint
+        workspace = ('"fixture@workspace:.":\n  version: 0.0.0-use.local\n'
+                     '  resolution: "fixture@workspace:."\n  dependencies:\n'
+                     f'    lodash: "{dependency}"\n    is-number: "npm:7.0.0"')
+        with (root / 'yarn.lock').open('a') as lock:
+            lock.write('\n' + workspace + '\n\n' + json.dumps(descriptor)
+                       + ':\n  version: 4.17.20\n  resolution: ' + json.dumps(resolution) + '\n')
+
+    def test_new_local_tarball_rejected_by_complete_cli(self):
         root = self.tree('local-source-cli')
-        def change(candidate):
-            package = json.loads((candidate / 'package.json').read_text())
-            package['dependencies']['lodash'] = 'file:./vendor/lodash.tgz'
-            (candidate / 'package.json').write_text(json.dumps(package))
-            (candidate / 'vendor').mkdir()
-            (candidate / 'vendor/lodash.tgz').write_bytes(b'')
-            descriptor = 'lodash@file:./vendor/lodash.tgz::locator=fixture%40workspace%3A.'
-            with (candidate / 'yarn.lock').open('a') as lock:
-                lock.write('\n' + json.dumps(descriptor) + ':\n  version: 4.17.20\n  resolution: '
-                           + json.dumps(descriptor.replace('::', '#./vendor/lodash.tgz::hash=abcdef&')) + '\n')
-        revisions = self.revisions(root, change)
+        revisions = self.revisions(root, self.file_tarball_fixture)
         raw = self.scan(root, 'local-source-raw', 'vuln', True)
         self.assertFalse(any(p['Name'] == 'lodash' for r in raw['Results'] for p in r.get('Packages', [])))
         code, evidence = self.cli(root, revisions, 'local-source-cli')
         self.assertEqual(code, 2)
-        self.assertEqual(evidence['error'], 'unsupported_yarn_source')
+        self.assertEqual(evidence['error'], 'unverified_yarn_tarball')
 
-    def test_reviewed_tarball_reaches_the_real_production_inventory(self):
-        repository = Path(__file__).resolve().parents[2]
-        root = self.tree('reviewed-tarball')
-        manifest = root / 'package.json'
-        package = json.loads(manifest.read_text())
-        path = Path(gate.YARN_VENDOR_DIR) / 'avsc.tgz'
-        package['dependencies']['avsc'] = '5.4.7'
-        package['resolutions'] = {'avsc': f'file:{path.as_posix()}'}
-        manifest.write_text(json.dumps(package))
-        (root / path).parent.mkdir(parents=True)
-        shutil.copyfile(repository / path, root / path)
-        source_lock = (repository / 'yarn.lock').read_text()
-        block, = (part for part in source_lock.split('\n\n') if part.startswith('"avsc@file:'))
-        workspace = ('"fixture@workspace:.":\n  version: 0.0.0-use.local\n'
-                     '  resolution: "fixture@workspace:."\n  dependencies:\n'
-                     '    avsc: "npm:5.4.7"\n    is-number: "npm:7.0.0"')
-        with (root / 'yarn.lock').open('a') as lock:
-            lock.write('\n' + workspace + '\n\n' + block + '\n')
-        self.assertIn(('yarn.lock', 'avsc@5.4.7'), gate.yarn_production(root, {'Results': []})[0])
-        _, inventory, production = self.assessed(root, 'reviewed-tarball')
-        for report in (inventory, production):
-            packages = [p for r in report['Results'] if r.get('Target') == 'yarn.lock'
-                        for p in r.get('Packages', [])]
-            self.assertTrue(any(p['ID'] == 'avsc@5.4.7' and p['Name'] == 'avsc' for p in packages))
+    def test_unchanged_tarball_reaches_the_real_production_inventory(self):
+        for override in (False, True):
+            with self.subTest(override=override):
+                fixture = f'baseline-tarball-{override}'
+                root = self.tree(fixture)
+                self.file_tarball_fixture(root, override=override)
+                self.assertEqual(gate.yarn_git_warnings(root, root), {'base': {}, 'merge': {}})
+                self.assertIn(('yarn.lock', 'lodash@4.17.20'), gate.yarn_production(root, {'Results': []})[0])
+                _, inventory, production = self.assessed(root, fixture)
+                for report in (inventory, production):
+                    packages = [p for r in report['Results'] if r.get('Target') == 'yarn.lock'
+                                for p in r.get('Packages', [])]
+                    self.assertTrue(any(p['ID'] == 'lodash@4.17.20' for p in packages))
+                self.assertTrue(any(v['PkgName'] == 'lodash' and v['InstalledVersion'] == '4.17.20'
+                                    for r in production['Results'] if r.get('Target') == 'yarn.lock'
+                                    for v in r.get('Vulnerabilities', [])))
 
     def test_grouped_alias_cannot_hide_production_promotion(self):
         base = self.tree('grouped-alias-base', lodash=True, dev=True)

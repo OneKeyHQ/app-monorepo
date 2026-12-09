@@ -1,6 +1,7 @@
 """Run with python3 -I .github/scripts/trivy_gate_test.py (stdlib only)."""
 
 import copy
+import hashlib
 import importlib.util
 import io
 import json
@@ -8,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import tarfile
 import tempfile
 import sys
 import unittest
@@ -399,40 +401,79 @@ class GateTests(unittest.TestCase):
                      self.assertRaisesRegex(gate.GateError, '^unsupported_yarn_source$'):
                     gate.yarn_git_warnings(base, merge)
 
-    def test_reviewed_tarballs_require_the_original_archives_and_lock_blocks(self):
-        repository = Path(__file__).resolve().parents[2]
-        vendor = self.root / gate.YARN_VENDOR_DIR
-        vendor.mkdir(parents=True)
-        source_lock = (repository / 'yarn.lock').read_text()
-        blocks = []
-        for name, (filename, version, _, _) in gate.YARN_VENDOR_TARBALLS.items():
-            archive = repository / gate.YARN_VENDOR_DIR / filename
-            (vendor / filename).write_bytes(archive.read_bytes())
-            prefix = f'"{name}@file:'
-            block, = (block for block in source_lock.split('\n\n') if block.startswith(prefix))
-            blocks.append(block)
-            with self.subTest(package=name):
-                self.assertEqual(gate.yarn_vendor_resolution(self.root, 'yarn.lock',
-                    block.splitlines()[0], block), f'{name}@npm:{version}')
+    def file_tarball(self, root, manifest_version='1.2.3'):
+        archive = root / 'tools/vendor/local.tgz'
+        archive.parent.mkdir(parents=True)
+        manifest = json.dumps({'name': '@fixture/local', 'version': manifest_version}).encode()
+        with tarfile.open(archive, 'w:gz') as tar:
+            entry = tarfile.TarInfo('package/package.json')
+            entry.size = len(manifest)
+            tar.addfile(entry, io.BytesIO(manifest))
+        locator = 'locator=%40fixture%2Fclient%40workspace%3Apackages%2Fclient'
+        short_hash = hashlib.sha512(archive.read_bytes()).hexdigest()[:6]
+        source = '../../vendor/local.tgz'
+        descriptor = f'@fixture/local@file:{source}::{locator}'
+        resolution = f'@fixture/local@file:{source}#{source}::hash={short_hash}&{locator}'
+        block = json.dumps(descriptor) + ':\n  version: 1.2.3\n  resolution: ' + json.dumps(resolution)
+        (root / 'tools/yarn.lock').write_text(block + '\n')
+        return archive, block
 
-        lock = self.root / 'yarn.lock'
-        lockfile = self.npm_lockfile() + '\n' + '\n\n'.join(blocks) + '\n'
-        lock.write_text(lockfile)
+    def test_file_tarball_is_admitted_from_a_nested_workspace_and_scanned(self):
+        archive, block = self.file_tarball(self.root)
+        archive.rename(archive.with_name('local#archive.tgz'))
+        block = block.replace('local.tgz', 'local%23archive.tgz')
+        (self.root / 'tools/yarn.lock').write_text(block + '\n')
         self.assertEqual(gate.yarn_git_warnings(self.root, self.root), {'base': {}, 'merge': {}})
+        self.assertEqual(gate.yarn_file_scan_identity(self.root, 'tools/yarn.lock',
+                         block.splitlines()[0], block), '@fixture/local@npm:1.2.3')
+        self.assertEqual(gate.yarn_packages(self.root)['tools/yarn.lock'],
+                         {('@fixture/local@1.2.3', '1.2.3'): '@fixture/local'})
 
-        for bad_block, error in (
-            (blocks[0].replace('1.3.1', '1.3.2', 1), 'vendored_yarn_lock_mismatch'),
-            (blocks[0].replace('vendor/', 'vendor/../vendor/', 1), 'unsupported_yarn_source'),
-        ):
-            lock.write_text(lockfile.replace(blocks[0], bad_block, 1))
-            with self.subTest(error=error), self.assertRaisesRegex(gate.GateError, '^' + error + '$'):
-                gate.yarn_git_entries(self.root)
+    def test_file_tarball_rejects_changes_without_a_trusted_base_record(self):
+        base, merge = self.root / 'base', self.root / 'merge'
+        base.mkdir()
+        archive, block = self.file_tarball(merge)
+        with self.assertRaisesRegex(gate.GateError, '^unverified_yarn_tarball$'):
+            gate.yarn_git_warnings(base, merge)
 
-        lock.write_text(lockfile)
-        archive = vendor / 'avsc.tgz'
-        archive.write_bytes(archive.read_bytes() + b'altered')
-        with self.assertRaisesRegex(gate.GateError, '^vendored_yarn_tarball_mismatch$'):
-            gate.yarn_git_entries(self.root)
+        base_archive = base / 'tools/vendor/local.tgz'
+        base_archive.parent.mkdir(parents=True)
+        base_archive.write_bytes(archive.read_bytes())
+        (base / 'tools/yarn.lock').write_text(block + '\n')
+        self.assertEqual(gate.yarn_git_warnings(base, merge), {'base': {}, 'merge': {}})
+
+        merge_lock = merge / 'tools/yarn.lock'
+        merge_lock.write_text(block + '\n  linkType: hard\n')
+        with self.assertRaisesRegex(gate.GateError, '^unverified_yarn_tarball$'):
+            gate.yarn_git_warnings(base, merge)
+
+        original = archive.read_bytes()
+        archive.write_bytes(original + b'altered')
+        merge_lock.write_text(block + '\n')
+        with self.assertRaisesRegex(gate.GateError, '^yarn_tarball_hash_mismatch$'):
+            gate.yarn_git_warnings(base, merge)
+        old = hashlib.sha512(original).hexdigest()[:6]
+        new = hashlib.sha512(archive.read_bytes()).hexdigest()[:6]
+        merge_lock.write_text(block.replace('hash=' + old, 'hash=' + new) + '\n')
+        with self.assertRaisesRegex(gate.GateError, '^unverified_yarn_tarball$'):
+            gate.yarn_git_warnings(base, merge)
+
+    def test_file_tarball_rejects_wrong_identity_and_paths(self):
+        archive, block = self.file_tarball(self.root, manifest_version='1.2.4')
+        with self.assertRaisesRegex(gate.GateError, '^yarn_tarball_identity_mismatch$'):
+            gate.yarn_file_scan_identity(self.root, 'tools/yarn.lock', block.splitlines()[0], block)
+        lock = self.root / 'tools/yarn.lock'
+        for path in ('/vendor/local.tgz', '../../../../vendor/local.tgz',
+                     '%2e%2e/%2e%2e/%2e%2e/%2e%2e/vendor/local.tgz', '../../vendor'):
+            lock.write_text(block.replace('../../vendor/local.tgz', path) + '\n')
+            with self.subTest(path=path), self.assertRaisesRegex(gate.GateError, '^unsupported_yarn_source$'):
+                gate.yarn_source_entries(self.root)
+        lock.write_text(block + '\n')
+        target = archive.with_name('other.tgz')
+        archive.rename(target)
+        archive.symlink_to(target.name)
+        with self.assertRaisesRegex(gate.GateError, '^missing_target$'):
+            gate.yarn_source_entries(self.root)
 
     def test_git_entries_production_reachability(self):
         def git(name):
