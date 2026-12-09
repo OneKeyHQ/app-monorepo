@@ -5,6 +5,8 @@ import {
 } from '@onekeyhq/shared/types/swap/types';
 import type { ISwapTxHistory } from '@onekeyhq/shared/types/swap/types';
 
+import { getEarnLegacyEntityKey } from '../base/earnLegacyStorage';
+
 import { SimpleDbEntityBroadcastRecords } from './SimpleDbEntityBroadcastRecords';
 import { SimpleDbEntityEarnFunding } from './SimpleDbEntityEarnFunding';
 import { SimpleDbEntitySwapHistory } from './SimpleDbEntitySwapHistory';
@@ -98,6 +100,50 @@ it('serializes history mutations across separate background instances', async ()
   ).toEqual(['first', 'second']);
 });
 
+it('keeps a source failure another Web instance marks during a guarded update', async () => {
+  const storage = createMemoryStorage(null);
+  const seed = new SimpleDbEntitySwapHistory();
+  Reflect.set(seed, 'appStorage', storage);
+  await seed.addSwapHistoryItem(history('tx'));
+  // This instance reads the pending history, then stalls before its write
+  const stall = Promise.withResolvers<void>();
+  const read = Promise.withResolvers<void>();
+  let stalls = true;
+  const first = new SimpleDbEntitySwapHistory();
+  Reflect.set(first, 'appStorage', {
+    ...storage,
+    getItem: async () => {
+      const value: unknown = await storage.getItem();
+      if (stalls) {
+        stalls = false;
+        read.resolve();
+        await stall.promise;
+      }
+      return value;
+    },
+  });
+  const second = new SimpleDbEntitySwapHistory();
+  Reflect.set(second, 'appStorage', storage);
+  const update = first.updateSwapHistoryItemIfCurrent(
+    { ...history('tx'), date: { created: 1, updated: 2 } },
+    () => true,
+  );
+  await read.promise;
+  const marked = second.markEarnSwapSourceFailed(history('tx'));
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, 0);
+  });
+  stall.resolve();
+  await Promise.all([update, marked]);
+  await expect(second.getSwapHistoryList()).resolves.toMatchObject([
+    {
+      txInfo: { txId: 'tx' },
+      status: ESwapTxHistoryStatus.FAILED,
+      sourceTxFailed: true,
+    },
+  ]);
+});
+
 it('reads accepted broadcast records written by another Web instance', async () => {
   const storage = createMemoryStorage(null);
   const first = new SimpleDbEntityBroadcastRecords();
@@ -120,6 +166,68 @@ it('reads accepted broadcast records written by another Web instance', async () 
   });
 });
 
+it('keeps simple_db_v5:earnFunding shared across older and newer Web tabs without deleting the legacy key', async () => {
+  const legacyKey = getEarnLegacyEntityKey('earnFunding');
+  const scopeFromOldTab = 'wallet-a|evm--1|wallet-a|evm--1|vault-old';
+  const scopeFromNewTab = 'wallet-a|evm--1|wallet-a|evm--1|vault-new';
+  const sharedStorage = createMemoryStorage({
+    data: {
+      [scopeFromOldTab]: {
+        attemptId: 'old-tab-attempt',
+        updatedAt: 100,
+        state: {
+          status: 'unknown',
+          intentAmount: '10',
+        },
+      },
+    },
+    updatedAt: 100,
+  });
+
+  const newTabFunding = new SimpleDbEntityEarnFunding({
+    legacyStorage: sharedStorage,
+  });
+
+  // New tab sees the old tab's reservation, rejects a duplicate claim, and never deletes the shared key
+  await expect(newTabFunding.getFunding(scopeFromOldTab)).resolves.toEqual({
+    status: 'unknown',
+    intentAmount: '10',
+  });
+  await expect(
+    newTabFunding.changeFunding(scopeFromOldTab, {
+      type: 'claim',
+      attemptId: 'new-tab-duplicate',
+    }),
+  ).resolves.toMatchObject({ applied: false });
+  expect(sharedStorage.removeItem).not.toHaveBeenCalled();
+
+  // New tab writes a new claim directly into the shared legacy key so an older tab sees it immediately
+  await expect(
+    newTabFunding.changeFunding(scopeFromNewTab, {
+      type: 'claim',
+      attemptId: 'new-tab-attempt',
+      intentAmount: '25',
+    }),
+  ).resolves.toMatchObject({ applied: true });
+
+  expect(sharedStorage.setItem).toHaveBeenLastCalledWith(
+    legacyKey,
+    expect.anything(),
+  );
+  const rawPersisted = await sharedStorage.getItem();
+  const parsedEnvelope =
+    typeof rawPersisted === 'string'
+      ? (JSON.parse(rawPersisted) as { data: Record<string, unknown> })
+      : (rawPersisted as { data: Record<string, unknown> });
+  expect(parsedEnvelope.data[scopeFromOldTab]).toMatchObject({
+    attemptId: 'old-tab-attempt',
+  });
+  expect(parsedEnvelope.data[scopeFromNewTab]).toMatchObject({
+    attemptId: 'new-tab-attempt',
+    state: { status: 'unknown', intentAmount: '25' },
+  });
+});
+
 it('preserves ordinary storage access without Web Locks', async () => {
   Object.defineProperty(globalThis, 'navigator', {
     configurable: true,
@@ -130,7 +238,6 @@ it('preserves ordinary storage access without Web Locks', async () => {
   const fundingEntity = new SimpleDbEntityEarnFunding();
   Reflect.set(historyEntity, 'appStorage', createMemoryStorage(null));
   Reflect.set(broadcastEntity, 'appStorage', createMemoryStorage(null));
-  Reflect.set(fundingEntity, 'appStorage', createMemoryStorage(null));
   await expect(historyEntity.addSwapHistoryItem(history('tx'))).resolves.toBe(
     true,
   );

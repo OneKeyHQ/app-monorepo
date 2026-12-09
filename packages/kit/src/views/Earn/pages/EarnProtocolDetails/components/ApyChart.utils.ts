@@ -52,63 +52,129 @@ function normalizeHistory(
   );
 }
 
+function normalizeDesktopSeries(
+  history: IApyChartHistoryItem[] | null | undefined,
+  start: number,
+  end: number,
+) {
+  const bySecond = new Map<number, IApyChartGapPoint>();
+  const points = normalizeHistoryWithGaps(
+    history?.map((item) => ({
+      ...item,
+      apy:
+        typeof item.apy === 'string' && item.apy.trim() ? item.apy : undefined,
+    })),
+  ).filter((point) => point.timestamp >= start && point.timestamp <= end);
+  for (const point of points) {
+    const second = Math.floor(point.timestamp / 1000);
+    const value =
+      point.apy !== null && Math.abs(point.apy) <= MAX_DESKTOP_CHART_VALUE
+        ? point.apy
+        : null;
+    const previous = bySecond.get(second);
+    if (!previous) {
+      bySecond.set(second, { ...point, apy: value });
+    } else if (
+      previous.apy === null ||
+      value === null ||
+      (previous.timestamp === point.timestamp && previous.apy !== value)
+    ) {
+      bySecond.set(second, { timestamp: point.timestamp, apy: null });
+    } else {
+      bySecond.set(second, { ...point, apy: value });
+    }
+  }
+  return [...bySecond.values()];
+}
+
+function desktopLinePoints(
+  history: IApyChartHistoryItem[] | null | undefined,
+  start: number,
+  end: number,
+) {
+  return normalizeDesktopSeries(history, start, end).filter(
+    (point): point is INormalizedApyHistoryItem => point.apy !== null,
+  );
+}
+
 export function buildDesktopApyRange({
   primary,
   secondary,
   range,
   now,
+  cutByServer,
 }: {
   primary?: IApyChartHistoryItem[] | null;
   secondary?: IApyChartHistoryItem[] | null;
   range: IDesktopApyRange;
   now: number;
+  /** The series is the server's cut of the range (B16): drawn as sent */
+  cutByServer?: boolean;
 }): {
   primary: INormalizedApyHistoryItem[];
   secondary: IApyChartGapPoint[];
 } {
-  const start = now - DESKTOP_RANGE_DAYS[range] * ONE_DAY_MS;
-  const normalizeDesktop = (
-    history: IApyChartHistoryItem[] | null | undefined,
-    end: number,
-  ) => {
-    const bySecond = new Map<number, IApyChartGapPoint>();
-    const points = normalizeHistoryWithGaps(
-      history?.map((item) => ({
-        ...item,
-        apy:
-          typeof item.apy === 'string' && item.apy.trim()
-            ? item.apy
-            : undefined,
-      })),
-    ).filter((point) => point.timestamp >= start && point.timestamp <= end);
-    for (const point of points) {
-      const second = Math.floor(point.timestamp / 1000);
-      const value =
-        point.apy !== null && Math.abs(point.apy) <= MAX_DESKTOP_CHART_VALUE
-          ? point.apy
-          : null;
-      const previous = bySecond.get(second);
-      if (!previous) {
-        bySecond.set(second, { ...point, apy: value });
-      } else if (
-        previous.apy === null ||
-        value === null ||
-        (previous.timestamp === point.timestamp && previous.apy !== value)
-      ) {
-        bySecond.set(second, { timestamp: point.timestamp, apy: null });
-      } else {
-        bySecond.set(second, { ...point, apy: value });
-      }
-    }
-    return [...bySecond.values()];
-  };
-  const primaryPoints = normalizeDesktop(primary, now).filter(
-    (point): point is INormalizedApyHistoryItem => point.apy !== null,
+  const start = cutByServer
+    ? -Infinity
+    : now - DESKTOP_RANGE_DAYS[range] * ONE_DAY_MS;
+  const primaryPoints = desktopLinePoints(
+    primary,
+    start,
+    cutByServer ? Infinity : now,
   );
   const lastPrimary = primaryPoints.at(-1)?.timestamp;
   const secondaryPoints: IApyChartGapPoint[] =
-    lastPrimary === undefined ? [] : normalizeDesktop(secondary, lastPrimary);
+    lastPrimary === undefined
+      ? []
+      : normalizeDesktopSeries(secondary, start, lastPrimary);
   return { primary: primaryPoints, secondary: secondaryPoints };
+}
+
+export const DESKTOP_APY_RANGES: IDesktopApyRange[] = ['1w', '1m', '3m', '1y'];
+
+/** Whether a series the server cut for a range has a line: two points or more (B16) */
+export function hasDesktopApyLine(primary?: IApyChartHistoryItem[] | null) {
+  return desktopLinePoints(primary, -Infinity, Infinity).length > 1;
+}
+
+/**
+ * The range to show for `range` when some ranges have no line (B16): the
+ * nearest one that may have one, the longer first; `range` itself when none
+ * is left.
+ */
+export function pickDesktopApyRange(
+  range: IDesktopApyRange,
+  rangesWithoutLine: readonly IDesktopApyRange[],
+): IDesktopApyRange {
+  if (!rangesWithoutLine.includes(range)) return range;
+  const index = DESKTOP_APY_RANGES.indexOf(range);
+  for (let distance = 1; distance < DESKTOP_APY_RANGES.length; distance += 1) {
+    const candidate = [
+      DESKTOP_APY_RANGES[index + distance],
+      DESKTOP_APY_RANGES[index - distance],
+    ].find(
+      (nearby): nearby is IDesktopApyRange =>
+        nearby !== undefined && !rangesWithoutLine.includes(nearby),
+    );
+    if (candidate) return candidate;
+  }
+  return range;
+}
+
+/**
+ * The desktop ranges with a line to draw: two points of the main series or
+ * more (B16). The windows nest, so these are the longest ranges.
+ */
+export function getDesktopApyRangesWithLine({
+  primary,
+  now,
+}: {
+  primary?: IApyChartHistoryItem[] | null;
+  now: number;
+}): IDesktopApyRange[] {
+  return DESKTOP_APY_RANGES.filter(
+    (range) => buildDesktopApyRange({ primary, range, now }).primary.length > 1,
+  );
 }
 
 export function didDesktopRangeMembershipChange({

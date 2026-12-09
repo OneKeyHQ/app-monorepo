@@ -38,6 +38,16 @@ const mockGetApyHistory = jest.fn<
   []
 >();
 
+type IRangeParams = { range: '1w' | '1m' | '3m' | '1y' };
+const mockGetApyHistoryForRange = jest.fn<
+  Promise<{
+    items: { timestamp: number; apy: string }[];
+    range?: IRangeParams['range'];
+    from?: number;
+  }>,
+  [IRangeParams]
+>();
+
 const mockGetUnderlyingApyHistory = jest.fn<
   Promise<IHistoryResponse>,
   [{ vault: string }]
@@ -50,6 +60,8 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
       getUnderlyingApyHistory: (params: { vault: string }) =>
         mockGetUnderlyingApyHistory(params),
       getApyHistory: () => mockGetApyHistory(),
+      getApyHistoryForRange: (params: IRangeParams) =>
+        mockGetApyHistoryForRange(params),
     },
   },
 }));
@@ -328,5 +340,116 @@ describe('useEarnApyHistory', () => {
     });
     await waitFor(() => expect(result.current.isChartLoading).toBe(false));
     expect(result.current.chartData).toBeUndefined();
+  });
+});
+
+// G1.12 (B16): the wide chart's range is asked of the server while it cuts
+// ranges; once it sends the full series, the chart cuts every range from it
+describe('useEarnApyHistory desktop ranges', () => {
+  const lido = { ...marketA, provider: 'lido', reportChartErrors: true };
+  // A second apart: the chart draws one point per second
+  const points = (...apys: string[]) =>
+    apys.map((apy, index) => ({ timestamp: (index + 1) * 1000, apy }));
+
+  afterEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it("draws the server's cut of each range and asks nothing again for one it has", async () => {
+    mockGetApyHistoryForRange.mockImplementation(async ({ range }) => ({
+      items: range === '1y' ? points('3', '4') : points('5', '6'),
+      range,
+    }));
+    const { result, rerender } = renderHook(
+      ({ desktopRange }: { desktopRange: IRangeParams['range'] }) =>
+        useEarnApyHistory({ ...lido, desktopRange }),
+      { initialProps: { desktopRange: '1y' } },
+    );
+    await waitFor(() =>
+      expect(result.current.chartData?.rangeCut).toEqual({
+        range: '1y',
+        from: undefined,
+      }),
+    );
+    expect(result.current.serverDesktopRange).toBe('1y');
+    rerender({ desktopRange: '1w' });
+    expect(result.current.isChartLoading).toBe(true);
+    await waitFor(() =>
+      expect(result.current.chartData?.impliedApyHistory).toEqual(
+        points('5', '6'),
+      ),
+    );
+    rerender({ desktopRange: '1y' });
+    expect(result.current.isChartLoading).toBe(false);
+    expect(result.current.chartData?.impliedApyHistory).toEqual(
+      points('3', '4'),
+    );
+    expect(mockGetApyHistoryForRange.mock.calls.map(([p]) => p.range)).toEqual([
+      '1y',
+      '1w',
+    ]);
+    expect(mockGetApyHistory).not.toHaveBeenCalled();
+  });
+
+  it('cuts every range from the full series once the server sends it', async () => {
+    mockGetApyHistoryForRange.mockResolvedValue({ items: points('3', '4') });
+    const { result, rerender } = renderHook(
+      ({ desktopRange }: { desktopRange: IRangeParams['range'] }) =>
+        useEarnApyHistory({ ...lido, desktopRange }),
+      { initialProps: { desktopRange: '1y' } },
+    );
+    await waitFor(() =>
+      expect(result.current.chartData?.impliedApyHistory).toEqual(
+        points('3', '4'),
+      ),
+    );
+    expect(result.current.chartData?.rangeCut).toBeUndefined();
+    expect(result.current.serverDesktopRange).toBeUndefined();
+    rerender({ desktopRange: '1w' });
+    expect(result.current.isChartLoading).toBe(false);
+    expect(result.current.chartData?.impliedApyHistory).toEqual(
+      points('3', '4'),
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(mockGetApyHistoryForRange).toHaveBeenCalledTimes(1);
+    expect(mockGetApyHistory).not.toHaveBeenCalled();
+  });
+
+  it('moves past a range the server cut fewer than two points for', async () => {
+    mockGetApyHistoryForRange.mockImplementation(async ({ range }) => ({
+      items: range === '1y' ? points('3') : points('5', '6'),
+      range,
+    }));
+    const { result } = renderHook(() =>
+      useEarnApyHistory({ ...lido, desktopRange: '1y' }),
+    );
+    await waitFor(() => expect(result.current.serverDesktopRange).toBe('3m'));
+    await waitFor(() =>
+      expect(result.current.chartData?.impliedApyHistory).toEqual(
+        points('5', '6'),
+      ),
+    );
+    expect(result.current.desktopRangesWithoutLine).toEqual(['1y']);
+    expect(mockGetApyHistoryForRange.mock.calls.map(([p]) => p.range)).toEqual([
+      '1y',
+      '3m',
+    ]);
+  });
+
+  it('never asks a range for the underlying history', async () => {
+    const request = deferred();
+    mockGetUnderlyingApyHistory.mockImplementation(() => request.promise);
+    const { result } = renderHook(() =>
+      useEarnApyHistory({ ...marketA, desktopRange: '1w' }),
+    );
+    await act(async () => {
+      request.resolve(historyOf('7'));
+      await request.promise;
+    });
+    await waitFor(() => expect(result.current.chartData).toBeDefined());
+    expect(result.current.serverDesktopRange).toBeUndefined();
+    expect(mockGetApyHistoryForRange).not.toHaveBeenCalled();
   });
 });

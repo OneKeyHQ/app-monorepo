@@ -10,6 +10,11 @@ import { EAvailableAssetsTypeEnum } from '@onekeyhq/shared/types/earn';
 
 import { EarnNavigation } from '../earnUtils';
 
+import {
+  getEarnAnalyticsLayout,
+  useIsEarnDesktopDesign,
+} from './useEarnLayout';
+
 // OK-59303: the protocol-count probe below only decides which route to open,
 // so it must never hold the tap hostage. Past this budget the asset's own
 // protocol list is authoritative enough to navigate on, and the request keeps
@@ -18,6 +23,7 @@ const PROTOCOL_COUNT_PROBE_TIMEOUT = 800;
 
 export function useNavigateToEarnAsset() {
   const navigation = useAppNavigation();
+  const isEarnDesktopDesign = useIsEarnDesktopDesign();
   const { activeAccount } = useActiveAccount({ num: 0 });
   const accountId = activeAccount.account?.id;
   const accountReady = activeAccount.ready;
@@ -36,7 +42,10 @@ export function useNavigateToEarnAsset() {
       }
       isNavigatingRef.current = true;
 
-      defaultLogger.staking.page.selectAsset({ tokenSymbol: asset.symbol });
+      defaultLogger.staking.page.selectAsset({
+        tokenSymbol: asset.symbol,
+        layout: getEarnAnalyticsLayout(isEarnDesktopDesign),
+      });
 
       const defaultCategory =
         categoryType === EAvailableAssetsTypeEnum.SimpleEarn ||
@@ -103,6 +112,6 @@ export function useNavigateToEarnAsset() {
         isNavigatingRef.current = false;
       }
     },
-    [accountId, accountReady, activeNetworkId, navigation],
+    [accountId, accountReady, activeNetworkId, isEarnDesktopDesign, navigation],
   );
 }
