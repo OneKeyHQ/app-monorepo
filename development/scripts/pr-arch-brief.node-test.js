@@ -20,6 +20,7 @@ const {
   parsePrDiff,
   renderArchBriefComment,
   shouldRunLlm,
+  stableStringify,
 } = require('./pr-arch-brief');
 
 function createFixtureRepo(t) {
@@ -443,6 +444,58 @@ test('git repo tools exclude untracked local credentials like config.local.json'
 
   const rootDir = await tools.call('list_dir', { path: '.' }, signal);
   assert.equal(rootDir, 'packages/');
+
+  // #6: trailing slash returned by list_dir is accepted on reuse.
+  const subDir = await tools.call('list_dir', { path: 'packages/' }, signal);
+  assert.match(subDir, /core\//);
+
+  // #5: filename-only glob matches nested files in committed tree.
+  const filenameGlobSearch = await tools.call(
+    'search_code',
+    { query: 'deriveKey', glob: '*.ts' },
+    signal,
+  );
+  assert.match(
+    filenameGlobSearch,
+    /packages\/core\/src\/secret\/bip32\.ts:1: export function deriveKey/,
+  );
+
+  // #1/#4: scoped path glob matches cleanly without null bytes.
+  const scopedSearch = await tools.call(
+    'search_code',
+    { query: 'deriveKey', glob: 'packages/core/**/*.ts' },
+    signal,
+  );
+  assert.equal(scopedSearch.includes('\0'), false);
+  assert.match(scopedSearch, /packages\/core\/src\/secret\/bip32\.ts:1:/);
+});
+
+test('does not infer nonexistent platform siblings without --repo and uses deterministic stableStringify', () => {
+  const diffText = [
+    'diff --git a/packages/kit/src/views/Onboarding/PixelShimmer.web.tsx b/packages/kit/src/views/Onboarding/PixelShimmer.web.tsx',
+    '--- a/packages/kit/src/views/Onboarding/PixelShimmer.web.tsx',
+    '+++ b/packages/kit/src/views/Onboarding/PixelShimmer.web.tsx',
+    '@@ -1 +1,2 @@',
+    ' export const a = 1;',
+    '+export const b = 2;',
+  ].join('\n');
+  const factsWithoutRepo = extractArchFacts(
+    {
+      number: 201,
+      baseRefOid: 'b1',
+      headRefOid: 'h1',
+      title: 'fix: shimmer',
+      diffText,
+    },
+    { repoRoot: null },
+  );
+  assert.equal(factsWithoutRepo.platformMatrix[0].asymmetric, false);
+  assert.deepEqual(factsWithoutRepo.platformMatrix[0].missingSiblings, []);
+
+  assert.equal(
+    stableStringify({ b: 1, a: { d: 2, c: 3 } }),
+    stableStringify({ a: { c: 3, d: 2 }, b: 1 }),
+  );
 });
 
 test('handles ++/-- hunk lines, allows hd-core import type, detects web-only asymmetry, standalone try/catch, static owner routing, cache invalidation, rule coverage, and compaction', async (t) => {

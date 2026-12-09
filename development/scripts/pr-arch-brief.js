@@ -14,7 +14,7 @@
  * Human Architect (`owner: architect`).
  */
 
-const { execFile, execFileSync } = require('node:child_process');
+const { execFile, execFileSync, spawn } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -162,9 +162,26 @@ function sha256(value) {
     .digest('hex');
 }
 
+function stableStringify(value) {
+  if (value === null || typeof value !== 'object') {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => stableStringify(item)).join(',')}]`;
+  }
+  const keys = Object.keys(value).toSorted();
+  const pairs = [];
+  for (const key of keys) {
+    if (value[key] !== undefined) {
+      pairs.push(`${JSON.stringify(key)}:${stableStringify(value[key])}`);
+    }
+  }
+  return `{${pairs.join(',')}}`;
+}
+
 function computeInputDigest(facts, triggeredRules) {
   return sha256(
-    JSON.stringify({
+    stableStringify({
       schema: SCHEMA_VERSION,
       baseSha: facts.baseSha || null,
       headSha: facts.headSha || null,
@@ -287,7 +304,8 @@ function buildPlatformMatrix(changedFiles, repoRoot) {
         const match = entry.files[0].match(PLATFORM_EXT_RE);
         if (match) {
           const sibling = `${match[1]}.${expected}${match[3]}`;
-          if (!repoRoot || fs.existsSync(path.join(repoRoot, sibling))) {
+          // Only report a missing sibling when a real checkout confirms it exists.
+          if (repoRoot && fs.existsSync(path.join(repoRoot, sibling))) {
             missingSiblings.push(sibling);
           }
         }
@@ -636,6 +654,13 @@ function createRepoTools(repoRoot, { commitRef = 'HEAD' } = {}) {
     return lines;
   }
 
+  function matchesSearchGlob(rel, glob) {
+    if (!glob) return true;
+    return glob.includes('/')
+      ? path.matchesGlob(rel, glob)
+      : path.matchesGlob(path.posix.basename(rel), glob);
+  }
+
   function searchCommittedTree(query, glob, signal) {
     const args = [
       'grep',
@@ -647,50 +672,87 @@ function createRepoTools(repoRoot, { commitRef = 'HEAD' } = {}) {
       query,
       committedTree.commitRef,
     ];
+    if (glob) {
+      const gitGlob = glob.includes('/') ? glob : `**/${glob}`;
+      args.push('--', `:(glob)${gitGlob}`);
+    }
     return new Promise((resolve, reject) => {
-      execFile(
-        'git',
-        args,
-        { cwd: root, signal, maxBuffer: 4 * 1024 * 1024 },
-        (error, stdout) => {
-          if (error) {
-            if (error.code === 1) {
-              resolve('No matches');
-              return;
-            }
-            if (error.name === 'AbortError' || signal.aborted) {
-              reject(error);
-              return;
-            }
-            resolve('No matches');
-            return;
-          }
-          const prefix = `${committedTree.commitRef}:`;
-          const lines = [];
-          for (const rawLine of stdout.split(/\r?\n/)) {
-            if (rawLine) {
-              const nulIndex = rawLine.indexOf('\0');
-              if (nulIndex > 0) {
-                let rel = rawLine.slice(0, nulIndex);
-                if (rel.startsWith(prefix)) rel = rel.slice(prefix.length);
-                if (
-                  committedTree.files.has(rel) &&
-                  (!glob || path.matchesGlob(rel, glob))
-                ) {
-                  const rest = rawLine.slice(nulIndex + 1);
-                  lines.push(`${rel}:${rest}`);
-                  if (lines.length >= 30) break;
-                }
-              }
-            }
-          }
-          resolve(
-            lines.length > 0
-              ? truncateBytes(lines.join('\n'), MAX_TOOL_BYTES)
-              : 'No matches',
-          );
-        },
-      );
+      const child = spawn('git', args, {
+        cwd: root,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      });
+      const prefix = `${committedTree.commitRef}:`;
+      const lines = [];
+      let buffer = '';
+      let settled = false;
+      let stoppedEarly = false;
+
+      const finish = (value) => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      };
+      const fail = (err) => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      };
+      const onAbort = () => {
+        child.kill('SIGTERM');
+        fail(signal.reason || new Error('Aborted'));
+      };
+      if (signal.aborted) {
+        onAbort();
+        return;
+      }
+      signal.addEventListener('abort', onAbort, { once: true });
+
+      const consumeLine = (rawLine) => {
+        if (!rawLine || lines.length >= 30) return;
+        const firstNul = rawLine.indexOf('\0');
+        if (firstNul <= 0) return;
+        let rel = rawLine.slice(0, firstNul);
+        if (rel.startsWith(prefix)) rel = rel.slice(prefix.length);
+        if (!committedTree.files.has(rel) || !matchesSearchGlob(rel, glob)) {
+          return;
+        }
+        const secondNul = rawLine.indexOf('\0', firstNul + 1);
+        const formatted =
+          secondNul > firstNul
+            ? `${rel}:${rawLine.slice(firstNul + 1, secondNul)}: ${rawLine.slice(secondNul + 1)}`
+            : `${rel}:${rawLine.slice(firstNul + 1)}`;
+        lines.push(formatted);
+        if (lines.length >= 30) {
+          stoppedEarly = true;
+          child.kill('SIGTERM');
+        }
+      };
+
+      child.stdout.setEncoding('utf8');
+      child.stdout.on('data', (chunk) => {
+        if (stoppedEarly) return;
+        buffer += chunk;
+        let nl = buffer.indexOf('\n');
+        while (nl !== -1) {
+          consumeLine(buffer.slice(0, nl).replace(/\r$/, ''));
+          buffer = buffer.slice(nl + 1);
+          if (stoppedEarly) break;
+          nl = buffer.indexOf('\n');
+        }
+      });
+      child.on('error', () => finish('No matches'));
+      child.on('close', () => {
+        if (!stoppedEarly && buffer) {
+          consumeLine(buffer.replace(/\r$/, ''));
+        }
+        finish(
+          lines.length > 0
+            ? truncateBytes(lines.join('\n'), MAX_TOOL_BYTES)
+            : 'No matches',
+        );
+      });
     });
   }
 
@@ -867,7 +929,7 @@ function createRepoTools(repoRoot, { commitRef = 'HEAD' } = {}) {
           const matches = [];
           for await (const file of walk(root, signal)) {
             const rel = path.relative(root, file).split(path.sep).join('/');
-            if (!glob || path.matchesGlob(rel, glob)) {
+            if (matchesSearchGlob(rel, glob)) {
               for (const [index, line] of tryReadLines(rel).entries()) {
                 if (line.includes(query)) {
                   matches.push(`${rel}:${index + 1}: ${line}`);
@@ -883,7 +945,8 @@ function createRepoTools(repoRoot, { commitRef = 'HEAD' } = {}) {
         }
         if (name === 'list_dir') {
           if (committedTree) {
-            const dirKey = normalizeRepoRelative(args.path);
+            const dirKey =
+              normalizeRepoRelative(args.path).replace(/\/+$/, '') || '.';
             const entries = committedTree.dirEntries.get(dirKey);
             if (!entries) return 'Path denied or unavailable';
             return truncateBytes(
@@ -1892,6 +1955,7 @@ module.exports = {
   COMMENT_MARKER,
   DEFAULT_MODEL,
   DEFAULT_REASONING_EFFORT,
+  stableStringify,
   computeInputDigest,
   parsePrDiff,
   extractArchFacts,
