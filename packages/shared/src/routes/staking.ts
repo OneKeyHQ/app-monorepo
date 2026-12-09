@@ -278,6 +278,10 @@ export type IModalStakingParamList = {
     purpose: IEarnAssetSelectPurpose;
     title: string;
     tokens: IEarnAssetSelectToken[];
+    liveTokens?: {
+      subscribe: (listener: () => void) => () => void;
+      getTokens: () => IEarnAssetSelectToken[];
+    };
     resolveContract?: IEarnAssetContractResolver;
     getContractBalance?: IEarnAssetContractBalance;
     incompleteCatalogNetworks?: string[] | 'all';

@@ -551,7 +551,8 @@ function EarnRouterAssetSelectPage() {
   const {
     purpose,
     title,
-    tokens,
+    tokens: initialTokens,
+    liveTokens,
     selected,
     networks,
     externalOwner,
@@ -560,6 +561,12 @@ function EarnRouterAssetSelectPage() {
     incompleteCatalogNetworks,
     onSelect,
   } = route.params;
+  const getFallbackTokens = useCallback(() => initialTokens, [initialTokens]);
+  const tokens = useSyncExternalStore(
+    liveTokens?.subscribe ?? subscribeNoOwner,
+    liveTokens?.getTokens ?? getFallbackTokens,
+    liveTokens?.getTokens ?? getFallbackTokens,
+  );
   const isCapturedOwnerCurrent = useSyncExternalStore(
     externalOwner?.subscribe ?? subscribeNoOwner,
     externalOwner?.isCurrent ?? isNoOwnerCurrent,

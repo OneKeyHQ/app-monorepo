@@ -46,6 +46,7 @@ import {
 } from '@onekeyhq/shared/src/utils/promiseUtils';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
+import { isNativeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenAddressUtils';
 import type { INetworkAccount } from '@onekeyhq/shared/types/account';
 import type {
   EAvailableAssetsTypeEnum,
@@ -3663,12 +3664,38 @@ class ServiceStaking extends ServiceBase {
   async getStakingConfigTokenAddresses(
     items: { networkId: string; provider: string; symbol: string }[],
   ): Promise<(string | null)[]> {
+    const nativeAddressReads = new Map<string, Promise<string>>();
+    const readNativeAddress = (networkId: string) => {
+      const existing = nativeAddressReads.get(networkId);
+      if (existing) {
+        return existing;
+      }
+      const read =
+        this.backgroundApi.serviceToken?.getNativeTokenAddress?.({
+          networkId,
+        }) ?? Promise.resolve('');
+      nativeAddressReads.set(networkId, read);
+      return read;
+    };
     return Promise.all(
       items.map(async (item) => {
         const config = await this.getStakingConfigs(item);
-        return config?.enabled && config.tokenAddress
-          ? config.tokenAddress
-          : null;
+        const tokenAddress =
+          config?.enabled && config.tokenAddress ? config.tokenAddress : null;
+        if (!tokenAddress) {
+          return null;
+        }
+        const nativeTokenAddress = await readNativeAddress(item.networkId);
+        if (
+          isNativeTokenContractAddress({
+            networkId: item.networkId,
+            contractAddress: tokenAddress,
+            nativeTokenAddress,
+          })
+        ) {
+          return null;
+        }
+        return tokenAddress;
       }),
     );
   }

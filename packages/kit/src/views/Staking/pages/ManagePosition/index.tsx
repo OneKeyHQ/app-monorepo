@@ -483,6 +483,24 @@ const ManagePositionPage = () => {
       });
     }
   }, [isWideScreen, navigation, routeOffers]);
+  const latestTokensRef = useRef(networkAssets.tokens);
+  const tokenListenersRef = useRef(new Set<() => void>());
+  latestTokensRef.current = networkAssets.tokens;
+  useEffect(() => {
+    tokenListenersRef.current.forEach((listener) => listener());
+  }, [networkAssets.tokens]);
+  const liveTokens = useMemo(
+    () => ({
+      subscribe: (listener: () => void) => {
+        tokenListenersRef.current.add(listener);
+        return () => {
+          tokenListenersRef.current.delete(listener);
+        };
+      },
+      getTokens: () => latestTokensRef.current,
+    }),
+    [],
+  );
   const handleOpenAssetSelect = useCallback(() => {
     navigation.pushModal(EModalRoutes.StakingModal, {
       screen: EModalStakingRoutes.EarnRouterAssetSelect,
@@ -492,6 +510,7 @@ const ManagePositionPage = () => {
         // way the Loans window's lists carry their fields' words (11-11)
         title: intl.formatMessage({ id: ETranslations.earn_title }),
         tokens: networkAssets.tokens,
+        liveTokens,
         resolveContract: networkAssets.resolveContract,
         getContractBalance: networkAssets.getContractBalance,
         incompleteCatalogNetworks: networkAssets.incompleteCatalogNetworks,
@@ -507,6 +526,7 @@ const ManagePositionPage = () => {
     handlePickAsset,
     isSideReceiptCurrent,
     intl,
+    liveTokens,
     navigation,
     networkAssets.networks,
     networkAssets.resolveContract,

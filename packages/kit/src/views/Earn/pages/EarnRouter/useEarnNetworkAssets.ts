@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
 
@@ -207,14 +207,22 @@ export function useEarnNetworkAssets({
       ),
     [protocols],
   );
-  const { result: protocolTokenAddresses = NO_TOKEN_ADDRESSES } =
-    usePromiseResult(
-      async () =>
-        enabled && depositProtocols.length
-          ? readEarnProtocolTokenAddresses(depositProtocols)
-          : NO_TOKEN_ADDRESSES,
-      [depositProtocols, enabled],
-    );
+  const [partialProtocolTokenAddresses, setPartialProtocolTokenAddresses] =
+    useState<Map<string, string>>();
+  const { result: settledProtocolTokenAddresses } = usePromiseResult(
+    async () =>
+      enabled && depositProtocols.length
+        ? readEarnProtocolTokenAddresses(
+            depositProtocols,
+            setPartialProtocolTokenAddresses,
+          )
+        : NO_TOKEN_ADDRESSES,
+    [depositProtocols, enabled],
+  );
+  const protocolTokenAddresses =
+    settledProtocolTokenAddresses ??
+    partialProtocolTokenAddresses ??
+    NO_TOKEN_ADDRESSES;
   const {
     offerMarkets,
     marketList,

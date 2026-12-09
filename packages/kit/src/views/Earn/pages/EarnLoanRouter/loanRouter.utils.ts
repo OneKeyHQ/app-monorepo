@@ -2,7 +2,10 @@ import BigNumber from 'bignumber.js';
 
 import type { ColorTokens } from '@onekeyhq/components';
 import { normalizeTaskAccountAddress } from '@onekeyhq/kit/src/views/Earn/tasks/taskAddress';
-import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenAddressUtils';
+import {
+  isNativeTokenContractAddress,
+  normalizeTokenContractAddress,
+} from '@onekeyhq/shared/src/utils/tokenAddressUtils';
 import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
 import type { IBorrowMarketItem } from '@onekeyhq/shared/types/staking';
 
@@ -365,7 +368,16 @@ function gatherSelectToken({
     };
     draft.networks.push(network);
   }
-  const address = asset.token.address;
+  const address = isNativeTokenContractAddress({
+    networkId: market.networkId,
+    contractAddress: asset.token.address,
+    nativeTokenAddress:
+      typeof market.network.nativeTokenAddress === 'string'
+        ? market.network.nativeTokenAddress
+        : undefined,
+  })
+    ? ''
+    : asset.token.address;
   const normalizedAddress = normalizeTokenContractAddress({
     networkId: market.networkId,
     contractAddress: address,

@@ -2,6 +2,7 @@ import BigNumber from 'bignumber.js';
 
 import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
+import { isNativeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenAddressUtils';
 import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
 import type {
   IEarnAvailableAsset,
@@ -1445,7 +1446,16 @@ export function collectLendingOffers({
         symbol: asset.token.symbol,
         logoURI: asset.token.logoURI,
         tokenName: asset.token.name,
-        tokenAddress: asset.token.address,
+        tokenAddress: isNativeTokenContractAddress({
+          networkId: market.networkId,
+          contractAddress: asset.token.address,
+          nativeTokenAddress:
+            typeof market.network.nativeTokenAddress === 'string'
+              ? market.network.nativeTokenAddress
+              : undefined,
+        })
+          ? ''
+          : asset.token.address,
         apy: asset.apyDetail.apy,
         tvlText: asset.reserveSize?.text,
         depositedFiatValue: supplied?.get(
