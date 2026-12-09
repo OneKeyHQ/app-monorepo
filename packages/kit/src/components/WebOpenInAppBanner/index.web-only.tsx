@@ -135,24 +135,19 @@ export function WebOpenInAppBanner() {
 
   return (
     <Stack
-      px="$3"
-      pb="$2"
       zIndex={100_000}
       pointerEvents="box-none"
       $platform-web={BANNER_WEB_STYLE}
       testID="web-open-in-app-banner"
     >
       <XStack
-        px="$2"
-        py="$1"
+        minHeight={52}
+        pr="$3"
         gap="$2"
         alignItems="center"
-        bg="$bg"
-        borderRadius="$3"
-        borderCurve="continuous"
-        borderWidth="$px"
-        borderColor="$borderSubdued"
-        elevation={10}
+        bg="$bgSubdued"
+        borderTopWidth="$px"
+        borderTopColor="$borderSubdued"
       >
         <IconButton
           variant="tertiary"
@@ -162,6 +157,7 @@ export function WebOpenInAppBanner() {
           minHeight={44}
           flexShrink={0}
           icon="CrossedSmallOutline"
+          iconSize="$4"
           accessibilityLabel={intl.formatMessage({
             id: ETranslations.global_close,
           })}
@@ -170,47 +166,61 @@ export function WebOpenInAppBanner() {
           testID="web-open-in-app-banner-close"
         />
         {!isOpenFailed ? (
-          <Image source={Logo} size="$8" borderRadius="$2" flexShrink={0} />
+          <Image source={Logo} size="$7" borderRadius="$2" flexShrink={0} />
         ) : null}
         <SizableText
-          size="$bodyMdMedium"
+          size={isOpenFailed ? '$bodySm' : '$bodySmMedium'}
           flex={1}
           minWidth={0}
-          numberOfLines={isOpenFailed ? undefined : 2}
+          color={isOpenFailed ? '$textSubdued' : '$text'}
         >
-          {intl.formatMessage({
-            id: isOpenFailed
-              ? ETranslations.referral_web_landing_app_open_hint
-              : ETranslations.open_in_mobile_app,
-          })}
+          {isOpenFailed
+            ? intl.formatMessage({
+                id: ETranslations.referral_web_landing_app_open_hint,
+              })
+            : 'OneKey'}
         </SizableText>
-        {isOpenFailed ? (
-          <Button
-            size="small"
-            variant="primary"
-            minHeight={44}
-            flexShrink={0}
-            onPress={handleDownload}
-            testID="web-open-in-app-banner-download"
+        <Button
+          variant="tertiary"
+          size="small"
+          mx="$0"
+          my="$0"
+          pl="$0"
+          pr="$0"
+          minWidth={60}
+          maxWidth="58%"
+          minHeight={44}
+          flexShrink={0}
+          childrenAsText={false}
+          onPress={isOpenFailed ? handleDownload : handleOpen}
+          testID={
+            isOpenFailed
+              ? 'web-open-in-app-banner-download'
+              : 'web-open-in-app-banner-open'
+          }
+        >
+          <XStack
+            minHeight={30}
+            flexShrink={1}
+            alignItems="center"
+            justifyContent="center"
+            px="$3"
+            borderRadius="$full"
+            bg={isOpenFailed ? '$bgPrimary' : '$bgStrong'}
           >
-            {intl.formatMessage({ id: ETranslations.global_download_app })}
-          </Button>
-        ) : (
-          <IconButton
-            variant="primary"
-            size="small"
-            minWidth={44}
-            minHeight={44}
-            flexShrink={0}
-            icon="ChevronRightSmallOutline"
-            accessibilityLabel={intl.formatMessage({
-              id: ETranslations.open_in_mobile_app,
-            })}
-            hotKey
-            onPress={handleOpen}
-            testID="web-open-in-app-banner-open"
-          />
-        )}
+            <SizableText
+              size="$bodySmMedium"
+              color={isOpenFailed ? '$textInverse' : '$text'}
+              textAlign="center"
+            >
+              {intl.formatMessage({
+                id: isOpenFailed
+                  ? ETranslations.global_download_app
+                  : ETranslations.open_in_mobile_app,
+              })}
+            </SizableText>
+          </XStack>
+        </Button>
       </XStack>
     </Stack>
   );
