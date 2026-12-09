@@ -1702,9 +1702,9 @@ describe('ServiceHardwarePortfolioSync.syncSettledPortfolio', () => {
       await jest.advanceTimersByTimeAsync(1000);
 
       expect(getDeviceState).toHaveBeenCalledTimes(1);
-      expect(serviceInternals.submitPortfolioJsonToServer).toHaveBeenCalledTimes(
-        1,
-      );
+      expect(
+        serviceInternals.submitPortfolioJsonToServer,
+      ).toHaveBeenCalledTimes(1);
       expect(uploadPortfolioPackage).not.toHaveBeenCalled();
 
       // Subsequent silent refreshes while still locked must not re-pack or probe USB.
@@ -1720,9 +1720,9 @@ describe('ServiceHardwarePortfolioSync.syncSettledPortfolio', () => {
       await jest.advanceTimersByTimeAsync(60_000);
 
       expect(getDeviceState).toHaveBeenCalledTimes(1);
-      expect(serviceInternals.submitPortfolioJsonToServer).toHaveBeenCalledTimes(
-        1,
-      );
+      expect(
+        serviceInternals.submitPortfolioJsonToServer,
+      ).toHaveBeenCalledTimes(1);
       expect(uploadPortfolioPackage).not.toHaveBeenCalled();
 
       // Once a desktop USB interactive operation succeeds and the device is unlocked,
