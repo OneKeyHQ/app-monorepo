@@ -4,46 +4,53 @@
 
 import { act, render, renderHook, screen } from '@testing-library/react';
 
+import type { IPromiseResultOptions } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import type { IInviteSummary } from '@onekeyhq/shared/src/referralCode/type';
 
 import { usePayoutHistoryData } from './usePayoutHistoryData';
-
-let mockIsFocused = true;
-
-jest.mock('@react-navigation/core', () => ({
-  useIsFocused: () => mockIsFocused,
-}));
+import { usePayoutHistoryData as usePayoutHistoryDataNative } from './usePayoutHistoryData.native';
 
 const mockGetInvitePaidList = jest.fn<Promise<{ items: unknown[] }>, []>();
-const mockGetSummaryInfo = jest.fn<Promise<IInviteSummary>, []>();
+const mockRunSummary = jest.fn<Promise<void>, []>();
+let mockSummaryOptions: IPromiseResultOptions<IInviteSummary> | undefined;
+let mockSummaryResult: IInviteSummary | undefined;
 
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
     serviceReferralCode: {
       getInvitePaidList: () => mockGetInvitePaidList(),
-      getSummaryInfo: () => mockGetSummaryInfo(),
     },
   },
 }));
 
-let mockRowFetchSummaryInfo: (() => Promise<void>) | undefined;
+// usePromiseResult owns the request rules (latest request wins, refetch on
+// focus, keep the result on error) and has its own tests; these cover how
+// the payout history wires it.
+jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
+  usePromiseResult: (
+    _method: unknown,
+    _deps: unknown,
+    options: IPromiseResultOptions<IInviteSummary>,
+  ) => {
+    mockSummaryOptions = options;
+    return {
+      result: mockSummaryResult ?? options.initResult,
+      run: mockRunSummary,
+    };
+  },
+}));
 
 jest.mock('../components/InviteWithdrawAddressRow', () => ({
   InviteWithdrawAddressRow: ({
     summaryInfo,
-    fetchSummaryInfo,
   }: {
     summaryInfo: { withdrawAddresses: { address: string }[] };
-    fetchSummaryInfo: () => Promise<void>;
-  }) => {
-    mockRowFetchSummaryInfo = fetchSummaryInfo;
-    return (
-      <div data-testid="address-row">
-        {summaryInfo.withdrawAddresses[0]?.address}
-      </div>
-    );
-  },
+  }) => (
+    <div data-testid="address-row">
+      {summaryInfo.withdrawAddresses[0]?.address}
+    </div>
+  ),
 }));
 
 const summary = (address: string) =>
@@ -58,15 +65,16 @@ async function flush() {
   });
 }
 
-describe('usePayoutHistoryData (web)', () => {
+describe('usePayoutHistoryData', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    mockIsFocused = true;
+    mockSummaryOptions = undefined;
+    mockSummaryResult = undefined;
     mockGetInvitePaidList.mockResolvedValue({ items: [] });
+    mockRunSummary.mockResolvedValue();
   });
 
-  it('keeps the address row from the invite home when the summary request fails', async () => {
-    mockGetSummaryInfo.mockRejectedValue(new Error('network'));
+  it('shows the address row from the invite home and keeps it fresh', async () => {
     const { result } = renderHook(() =>
       usePayoutHistoryData(summary('0xhome')),
     );
@@ -74,76 +82,51 @@ describe('usePayoutHistoryData (web)', () => {
 
     render(<>{result.current.listHeader}</>);
     expect(screen.getByTestId('address-row').textContent).toBe('0xhome');
+    expect(mockSummaryOptions).toMatchObject({
+      initResult: summary('0xhome'),
+      keepResultIfError: true,
+      revalidateOnFocus: true,
+    });
   });
 
-  it('reloads the summary on refresh, so a failed first load can recover', async () => {
-    mockGetSummaryInfo.mockRejectedValueOnce(new Error('network'));
+  it('reloads the list and the address on refresh', async () => {
     const { result } = renderHook(() => usePayoutHistoryData());
     await flush();
-    expect(result.current.listHeader).toBeNull();
+    expect(mockGetInvitePaidList).toHaveBeenCalledTimes(1);
 
-    mockGetSummaryInfo.mockResolvedValueOnce(summary('0xfresh'));
     act(() => {
       result.current.onRefresh();
     });
     await flush();
 
-    expect(mockGetSummaryInfo).toHaveBeenCalledTimes(2);
-    render(<>{result.current.listHeader}</>);
-    expect(screen.getByTestId('address-row').textContent).toBe('0xfresh');
+    expect(mockGetInvitePaidList).toHaveBeenCalledTimes(2);
+    expect(mockRunSummary).toHaveBeenCalledTimes(1);
   });
 
-  it('reloads the summary when the page regains focus', async () => {
-    mockGetSummaryInfo.mockRejectedValueOnce(new Error('network'));
-    const { result, rerender } = renderHook(() => usePayoutHistoryData());
+  it('mounts the native list once the address row has settled', async () => {
+    const { result } = renderHook(() => usePayoutHistoryDataNative());
     await flush();
-    expect(result.current.listHeader).toBeNull();
-    // Being focused from the mount does not fetch twice.
-    expect(mockGetSummaryInfo).toHaveBeenCalledTimes(1);
+    // The list has loaded, the address has not.
+    expect(result.current.items).toEqual([]);
+    expect(result.current.isListReady).toBe(false);
 
-    mockGetSummaryInfo.mockResolvedValue(summary('0xfocus'));
-    mockIsFocused = false;
-    rerender();
-    mockIsFocused = true;
-    rerender();
-    await flush();
-    expect(mockGetSummaryInfo).toHaveBeenCalledTimes(2);
-    render(<>{result.current.listHeader}</>);
-    expect(screen.getByTestId('address-row').textContent).toBe('0xfocus');
+    act(() => {
+      mockSummaryOptions?.onIsLoadingChange?.(false);
+    });
+    expect(result.current.isListReady).toBe(true);
+
+    // A later reload of the address does not unmount the list.
+    act(() => {
+      mockSummaryOptions?.onIsLoadingChange?.(true);
+    });
+    expect(result.current.isListReady).toBe(true);
   });
 
-  it('keeps the address saved during a slow first load', async () => {
-    let resolveFirstSummary: (value: IInviteSummary) => void = () => {};
-    let resolveList: (value: { items: unknown[] }) => void = () => {};
-    mockGetSummaryInfo.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          resolveFirstSummary = resolve;
-        }),
+  it('mounts the native list with the list when the invite home passed the address', async () => {
+    const { result } = renderHook(() =>
+      usePayoutHistoryDataNative(summary('0xhome')),
     );
-    mockGetInvitePaidList.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          resolveList = resolve;
-        }),
-    );
-    const { result } = renderHook(() => usePayoutHistoryData(summary('0xA')));
-    const { rerender } = render(<>{result.current.listHeader}</>);
-
-    // The address is edited while the first summary and the list are pending.
-    mockGetSummaryInfo.mockResolvedValueOnce(summary('0xB'));
-    await act(async () => {
-      await mockRowFetchSummaryInfo?.();
-    });
-    // The summary requested before the edit arrives late with the old address.
-    await act(async () => {
-      resolveFirstSummary(summary('0xA'));
-      resolveList({ items: [] });
-      await Promise.resolve();
-    });
     await flush();
-
-    rerender(<>{result.current.listHeader}</>);
-    expect(screen.getByTestId('address-row').textContent).toBe('0xB');
+    expect(result.current.isListReady).toBe(true);
   });
 });
