@@ -57,6 +57,8 @@ function NetworkMenuRow({
       role="button"
       aria-pressed={isSelected}
       ai="center"
+      // The network menu's own measures (D201): the logo 10 px from the
+      // name, the rows 6 px inside the menu
       gap="$2.5"
       h={44}
       pl="$2"
@@ -127,9 +129,13 @@ export function EarnHeaderNetworkMenu({
   showLabel = true,
   desktopEarn = false,
   disabled = false,
+  locked = false,
 }: {
   testID: string;
+  /** Nothing to pick: dimmed */
   disabled?: boolean;
+  /** While a form runs: it keeps its look and opens nothing (LOANS-17) */
+  locked?: boolean;
   // None, every network
   selectedId?: string;
   // The network in use where the list doesn't name it (yet)
@@ -143,20 +149,21 @@ export function EarnHeaderNetworkMenu({
 }) {
   const intl = useIntl();
   const [isOpen, setIsOpen] = useState(false);
+  const isInert = disabled || locked;
   useEffect(() => {
-    if (disabled) setIsOpen(false);
-  }, [disabled]);
+    if (isInert) setIsOpen(false);
+  }, [isInert]);
   const open = useCallback(() => {
-    if (!disabled) setIsOpen(true);
-  }, [disabled]);
+    if (!isInert) setIsOpen(true);
+  }, [isInert]);
   const pick = useCallback(
     (networkId?: string) => {
       setIsOpen(false);
-      if (!disabled && networkId !== selectedId) {
+      if (!isInert && networkId !== selectedId) {
         onSelect(networkId);
       }
     },
-    [disabled, onSelect, selectedId],
+    [isInert, onSelect, selectedId],
   );
   const label = intl.formatMessage({ id: ETranslations.global_network });
   const allNetworksName = intl.formatMessage({
@@ -166,14 +173,15 @@ export function EarnHeaderNetworkMenu({
   return (
     <Popover
       title={label}
-      open={!disabled && isOpen}
-      onOpenChange={disabled ? undefined : setIsOpen}
+      open={!isInert && isOpen}
+      onOpenChange={isInert ? undefined : setIsOpen}
       placement="bottom-start"
       floatingPanelProps={{ width: MENU_WIDTH }}
       renderTrigger={
         <EarnHeaderPickCell
           testID={testID}
           disabled={disabled}
+          locked={locked}
           label={label}
           showLabel={showLabel}
           logo={
@@ -192,6 +200,7 @@ export function EarnHeaderNetworkMenu({
         />
       }
       renderContent={
+        // 6 px around the rows, as D201 draws the menu
         <YStack testID={`${testID}-menu`} p="$1.5">
           <NetworkMenuRow
             testID={`${testID}-menu-all`}

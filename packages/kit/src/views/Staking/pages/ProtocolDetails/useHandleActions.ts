@@ -1,5 +1,8 @@
 import { useCallback, useRef } from 'react';
 
+import { useIntl } from 'react-intl';
+
+import { Toast } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePushSignatureConfirmModal } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
@@ -11,6 +14,7 @@ import {
   isTaskEncodedTxOwner,
 } from '@onekeyhq/kit/src/views/Earn/tasks/taskAccount';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
   EModalSignatureConfirmRoutes,
@@ -44,6 +48,7 @@ import { useCommittedEarnScopeGuard } from '../../hooks/useCommittedEarnScopeGua
 import type { IEarnSingleTransactionStep } from '../../../Earn/tasks/singleTransactionTaskState';
 
 export const useHandleWithdraw = (scopeKey = '') => {
+  const intl = useIntl();
   const appNavigation = useAppNavigation();
   const pushSignatureConfirmModal = usePushSignatureConfirmModal();
   const scope = useCommittedEarnScopeGuard(scopeKey);
@@ -166,7 +171,15 @@ export const useHandleWithdraw = (scopeKey = '') => {
             );
           },
         });
-        const confirmationLifetime = createEarnConfirmationLifecycle();
+        const confirmationLifetime = createEarnConfirmationLifecycle({
+          // Confirm pressed again on a page whose send may already be out
+          onRetryBlocked: () =>
+            Toast.error({
+              title: intl.formatMessage({
+                id: ETranslations.wallet_transaction_maybe_already_submitted_check_activity__msg,
+              }),
+            }),
+        });
         const confirmation = createEarnConfirmationTaskAdapter<
           typeof taskIdentity,
           ICancelStep,
@@ -367,7 +380,7 @@ export const useHandleWithdraw = (scopeKey = '') => {
         onSuccess,
       });
     },
-    [appNavigation, pushSignatureConfirmModal, scope],
+    [appNavigation, intl, pushSignatureConfirmModal, scope],
   );
 };
 
