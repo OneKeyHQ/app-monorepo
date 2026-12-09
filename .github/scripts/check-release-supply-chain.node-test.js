@@ -148,7 +148,7 @@ test('requires release steps to call the Yarn release the repository ships', (t)
   );
 });
 
-test('checks cache-refresh because release jobs restore its snapshot', (t) => {
+test('checks cache-refresh because release jobs reuse its package archive cache', (t) => {
   const f = fixture(t);
   f.write(
     '.github/workflows/cache-refresh.yml',
