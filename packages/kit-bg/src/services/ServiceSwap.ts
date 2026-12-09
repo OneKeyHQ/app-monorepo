@@ -5679,6 +5679,7 @@ export default class ServiceSwap extends ServiceBase {
             data?.data.state === ESwapTxHistoryStatus.FAILED ||
             data?.data.state === ESwapTxHistoryStatus.CANCELED ||
             data?.data.state === ESwapTxHistoryStatus.CANCELING ||
+            data?.data.state === ESwapTxHistoryStatus.REFUNDED ||
             data?.data.state === ESwapTxHistoryStatus.PARTIALLY_FILLED
           ) {
             findTxidOrder.status = ESwapTxHistoryStatus.FAILED;
