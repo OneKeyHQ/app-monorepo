@@ -312,6 +312,8 @@ function PerpAccountPanel() {
             testID="perp-btn"
             borderRadius="$full"
             flex={1}
+            flexBasis={0}
+            minWidth={0}
             size="medium"
             h={36}
             variant="secondary"
@@ -328,6 +330,9 @@ function PerpAccountPanel() {
           <Button
             testID="perp-icon-btn"
             borderRadius="$full"
+            flex={1}
+            flexBasis={0}
+            minWidth={0}
             size="medium"
             h={36}
             variant="secondary"
