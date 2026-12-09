@@ -31,6 +31,7 @@ import {
   usePerpsLayoutStateAtom,
   usePerpsSpotDustingAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { useDevSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalRoutes } from '@onekeyhq/shared/src/routes';
@@ -571,6 +572,7 @@ function PerpSettingsMenuContent({
 }) {
   const intl = useIntl();
   const navigation = useAppNavigation();
+  const [devSettings] = useDevSettingsPersistAtom();
   const [{ perpConfigCommon }] = usePerpsCommonConfigPersistAtom();
   const { showGuide } = useShowGuide({ forceModal: true });
   const closeThenOpen = (action: () => void) => {
@@ -592,7 +594,7 @@ function PerpSettingsMenuContent({
       showDevSettings={!isPopover}
       showGuideEntry={isPopover && showGuideEntry}
       showChartPositionSetting={isPopover && showChartPositionSetting}
-      showSigningManagementEntry={isPopover && platformEnv.isDev}
+      showSigningManagementEntry={isPopover && devSettings.enabled}
       onOpenGuide={() => closeThenOpen(onOpenGuide ?? showGuide)}
       onOpenSigningManagement={openSigningManagement}
       onOpenLayoutSettings={() =>
@@ -666,7 +668,7 @@ function PerpSettingsMenuContent({
         onOpenPortfolio ? () => closeThenOpen(onOpenPortfolio) : undefined
       }
       onOpenSigningManagement={
-        platformEnv.isDev && !isPopover ? openSigningManagement : undefined
+        devSettings.enabled && !isPopover ? openSigningManagement : undefined
       }
       renderActivityCenter={
         showActivityCenterEntry

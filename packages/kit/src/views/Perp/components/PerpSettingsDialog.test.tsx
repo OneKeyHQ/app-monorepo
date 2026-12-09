@@ -100,6 +100,9 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   usePerpsLayoutStateAtom: () => [{}, jest.fn()],
   usePerpsSpotDustingAtom: () => [undefined],
 }));
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings', () => ({
+  useDevSettingsPersistAtom: () => [{ enabled: false }],
+}));
 jest.mock('../hooks/useShowGuide', () => ({
   useShowGuide: () => ({ showGuide: jest.fn() }),
 }));
