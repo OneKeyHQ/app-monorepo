@@ -7,12 +7,11 @@ import {
   IconButton,
   Image,
   SizableText,
-  Stack,
   XStack,
+  useMedia,
   useOnRouterChange,
 } from '@onekeyhq/components';
 import type { IStackProps } from '@onekeyhq/components';
-import { useMedia } from '@onekeyhq/components/src/hooks/useStyle';
 import { WEB_MOBILE_BOTTOM_TAB_BAR_HEIGHT } from '@onekeyhq/components/src/layouts/Navigation/Tab/TabBar/MobileBottomTabBar';
 import Logo from '@onekeyhq/kit/assets/logo_round_decorated.png';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -36,11 +35,20 @@ import {
   syncSmartAppBannerArgument,
 } from './webOpenInAppBannerUtils';
 
-const BANNER_WEB_STYLE = {
+// Narrow layouts: a bar docked on top of the mobile bottom tab bar.
+const DOCKED_WEB_STYLE = {
   position: 'fixed',
   bottom: `var(${WEB_MOBILE_BOTTOM_TAB_BAR_HEIGHT}, env(safe-area-inset-bottom, 0px))`,
   left: 0,
   right: 0,
+} as IStackProps['$platform-web'];
+
+// Wide layouts (tablets): a card floating in the bottom-right corner,
+// clear of the desktop web footer.
+const FLOATING_WEB_STYLE = {
+  position: 'fixed',
+  right: 16,
+  bottom: platformEnv.isWebDappMode ? 56 : 16,
 } as IStackProps['$platform-web'];
 
 const isBannerPlatform =
@@ -135,98 +143,98 @@ export function WebOpenInAppBanner() {
     return null;
   }
 
-  return (
-    <Stack
+  const closeButton = (
+    <IconButton
+      variant="tertiary"
+      size="small"
+      icon="CrossedSmallOutline"
+      title={intl.formatMessage({ id: ETranslations.global_close })}
+      onPress={handleDismiss}
+      testID="web-open-in-app-banner-close"
+    />
+  );
+  const actionButton = isOpenFailed ? (
+    <Button
+      size="small"
+      variant="primary"
       flexShrink={0}
-      bg="$bgSubdued"
-      borderTopWidth="$px"
-      borderTopColor="$borderSubdued"
-      zIndex={isMobileLayout ? 100_000 : undefined}
-      $platform-web={isMobileLayout ? BANNER_WEB_STYLE : undefined}
-      testID="web-open-in-app-banner"
+      onPress={handleDownload}
+      testID="web-open-in-app-banner-download"
     >
+      {intl.formatMessage({ id: ETranslations.global_download_app })}
+    </Button>
+  ) : (
+    <Button
+      size="small"
+      variant="secondary"
+      flexShrink={0}
+      onPress={handleOpen}
+      testID="web-open-in-app-banner-open"
+    >
+      {intl.formatMessage({ id: ETranslations.open_in_mobile_app })}
+    </Button>
+  );
+  const title = (
+    <SizableText
+      flex={1}
+      minWidth={0}
+      size={isOpenFailed ? '$bodySm' : '$bodyMdMedium'}
+      color={isOpenFailed ? '$textSubdued' : '$text'}
+      numberOfLines={2}
+    >
+      {isOpenFailed
+        ? intl.formatMessage({
+            id: ETranslations.referral_web_landing_app_open_hint,
+          })
+        : 'OneKey'}
+    </SizableText>
+  );
+
+  if (isMobileLayout) {
+    return (
       <XStack
-        width="100%"
-        maxWidth={isMobileLayout ? undefined : 560}
         minHeight={52}
-        alignSelf="center"
+        pl="$1"
         pr="$3"
         gap="$2"
         alignItems="center"
+        bg="$bgSubdued"
+        borderTopWidth="$px"
+        borderTopColor="$borderSubdued"
+        zIndex={100_000}
+        $platform-web={DOCKED_WEB_STYLE}
+        testID="web-open-in-app-banner"
       >
-        <IconButton
-          variant="tertiary"
-          size="small"
-          m="$0"
-          minWidth={44}
-          minHeight={44}
-          flexShrink={0}
-          icon="CrossedSmallOutline"
-          iconSize="$4"
-          accessibilityLabel={intl.formatMessage({
-            id: ETranslations.global_close,
-          })}
-          hotKey
-          onPress={handleDismiss}
-          testID="web-open-in-app-banner-close"
-        />
-        {!isOpenFailed ? (
-          <Image source={Logo} size="$7" borderRadius="$2" flexShrink={0} />
-        ) : null}
-        <SizableText
-          size={isOpenFailed ? '$bodySm' : '$bodySmMedium'}
-          flex={1}
-          minWidth={0}
-          color={isOpenFailed ? '$textSubdued' : '$text'}
-        >
-          {isOpenFailed
-            ? intl.formatMessage({
-                id: ETranslations.referral_web_landing_app_open_hint,
-              })
-            : 'OneKey'}
-        </SizableText>
-        <Button
-          variant="tertiary"
-          size="small"
-          mx="$0"
-          my="$0"
-          pl="$0"
-          pr="$0"
-          minWidth={60}
-          maxWidth="58%"
-          minHeight={44}
-          flexShrink={0}
-          childrenAsText={false}
-          onPress={isOpenFailed ? handleDownload : handleOpen}
-          testID={
-            isOpenFailed
-              ? 'web-open-in-app-banner-download'
-              : 'web-open-in-app-banner-open'
-          }
-        >
-          <XStack
-            minHeight={30}
-            flexShrink={1}
-            alignItems="center"
-            justifyContent="center"
-            px="$3"
-            borderRadius="$full"
-            bg={isOpenFailed ? '$bgPrimary' : '$bgStrong'}
-          >
-            <SizableText
-              size="$bodySmMedium"
-              color={isOpenFailed ? '$textInverse' : '$text'}
-              textAlign="center"
-            >
-              {intl.formatMessage({
-                id: isOpenFailed
-                  ? ETranslations.global_download_app
-                  : ETranslations.open_in_mobile_app,
-              })}
-            </SizableText>
-          </XStack>
-        </Button>
+        {closeButton}
+        <Image source={Logo} size="$7" borderRadius="$2" flexShrink={0} />
+        {title}
+        {actionButton}
       </XStack>
-    </Stack>
+    );
+  }
+
+  return (
+    <XStack
+      width={360}
+      py="$3"
+      pl="$3"
+      pr="$2"
+      gap="$3"
+      alignItems="center"
+      bg="$bg"
+      borderRadius="$4"
+      borderCurve="continuous"
+      borderWidth="$px"
+      borderColor="$borderSubdued"
+      elevation={10}
+      zIndex={100_000}
+      $platform-web={FLOATING_WEB_STYLE}
+      testID="web-open-in-app-banner"
+    >
+      <Image source={Logo} size="$10" borderRadius="$3" flexShrink={0} />
+      {title}
+      {actionButton}
+      {closeButton}
+    </XStack>
   );
 }
