@@ -8,6 +8,7 @@ import { getNetworkIdsMap } from '../config/networkIds';
 import { XMR_DECIMALS } from '../config/xmr';
 
 import { generateUUID } from './miscUtils';
+import { canNetworkEnterSwap } from './swapTypeUtils';
 import { isXmrSwapNetwork, normalizeXmrSwapToken } from './swapXmrUtils';
 import tokenRebaseUtils from './tokenRebaseUtils';
 import { equalTokenNoCaseSensitive } from './tokenUtils';
@@ -68,15 +69,12 @@ export function isSwapEntryDisabledToken(token: ISwapEntryTokenIdentity) {
 
 export type ISwapEntryNetworkSupport = 'supported' | 'unsupported' | 'unknown';
 
-const canNetworkEnterSwap = (network?: ISwapNetwork) =>
-  Boolean(network?.supportSingleSwap || network?.supportCrossChainSwap);
-
 // A missing or capability-less catalog cannot establish that a network is
 // unsupported.
 export function isSwapEntryCatalogUsable(
   swapNetworks?: ISwapNetwork[],
 ): swapNetworks is ISwapNetwork[] {
-  return Boolean(swapNetworks?.some(canNetworkEnterSwap));
+  return Boolean(swapNetworks?.some((network) => canNetworkEnterSwap(network)));
 }
 
 // Whether a token's network can enter Swap at all, from the network catalog.
