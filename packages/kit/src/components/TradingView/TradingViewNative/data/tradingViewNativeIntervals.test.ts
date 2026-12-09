@@ -1,6 +1,7 @@
 import {
   TRADING_VIEW_NATIVE_KLINE_INTERVALS,
   TRADING_VIEW_NATIVE_STOCK_KLINE_INTERVALS,
+  buildTradingViewNativeCalendarInitialTimeRange,
   buildTradingViewNativeGoToDateTimeRange,
   getTradingViewNativeKLineIntervalForTimeRange,
 } from './tradingViewNativeIntervals';
@@ -33,6 +34,43 @@ describe('TradingViewNative go-to-date time range', () => {
       from: timestamp - visibleRangeSpan / 2,
       to: timestamp + visibleRangeSpan / 2,
     });
+  });
+});
+
+describe('TradingViewNative calendar initial time range', () => {
+  it('spans the open times of the first and last candle in view', () => {
+    const from = 1_751_328_000;
+
+    expect(
+      buildTradingViewNativeCalendarInitialTimeRange({
+        interval: '1D',
+        visibleRange: { from, to: from + 30 * DAY_SECONDS },
+      }),
+    ).toEqual({ from, to: from + 29 * DAY_SECONDS });
+    expect(
+      buildTradingViewNativeCalendarInitialTimeRange({
+        interval: '60',
+        visibleRange: { from, to: from + 60 * 60 },
+      }),
+    ).toEqual({ from, to: from });
+  });
+
+  it('offers no range without candles in view', () => {
+    expect(
+      buildTradingViewNativeCalendarInitialTimeRange({ interval: '1D' }),
+    ).toBeUndefined();
+    expect(
+      buildTradingViewNativeCalendarInitialTimeRange({
+        interval: 'unknown',
+        visibleRange: { from: 100, to: 200 },
+      }),
+    ).toBeUndefined();
+    expect(
+      buildTradingViewNativeCalendarInitialTimeRange({
+        interval: '1D',
+        visibleRange: { from: 100, to: Number.NaN },
+      }),
+    ).toBeUndefined();
   });
 });
 
