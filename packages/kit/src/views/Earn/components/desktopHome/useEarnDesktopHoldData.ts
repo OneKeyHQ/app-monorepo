@@ -3,19 +3,17 @@ import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { useCommittedEarnScopeGuard } from '@onekeyhq/kit/src/views/Staking/hooks/useCommittedEarnScopeGuard';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IEarnAvailableAsset } from '@onekeyhq/shared/types/earn';
 
 import { EarnNavigation } from '../../earnUtils';
+import { isEarnDesktopDesignPlatform } from '../../hooks/useEarnLayout';
 import { useEarnSelectorRevision } from '../../hooks/useEarnSelectorRevision';
 import { earnPortfolioAccountScope } from '../../utils/portfolioAccountScope';
 
 import {
-  buildHoldingShares,
   collectLendingOffers,
   deriveLendingSupply,
   getHoldRowTarget,
-  sumHoldRows,
 } from './earnDesktopHome.utils';
 import { useEarnDesktopHoldRows } from './useEarnDesktopHoldRows';
 import {
@@ -50,7 +48,6 @@ export function useEarnDesktopHoldData({
 }) {
   const {
     marketList,
-    marketsKey,
     isListReady,
     markets,
     offerMarkets,
@@ -151,58 +148,9 @@ export function useEarnDesktopHoldData({
     lendingOffers,
     hold: {
       ...hold,
-      summaryScope: JSON.stringify([
-        hold.scopeKey,
-        accountMarkets.accountScope,
-        marketsKey,
-      ]),
       isPublicMarketCurrent,
     },
   };
-}
-
-/** Only a complete, same-owner total can remain on screen while markets refresh. */
-export function useReadyToEarnSummary({
-  rows,
-  scope,
-  canDisplay,
-  marketsPending,
-}: {
-  rows: IEarnDesktopHoldRow[];
-  scope: string;
-  canDisplay: boolean;
-  marketsPending: boolean;
-}) {
-  const current = useMemo(
-    () =>
-      canDisplay && !marketsPending && rows.length
-        ? { ...sumHoldRows(rows), shares: buildHoldingShares({ rows }) }
-        : undefined,
-    [canDisplay, marketsPending, rows],
-  );
-  const last = useRef<
-    { scope: string; summary: NonNullable<typeof current> } | undefined
-  >(undefined);
-  useLayoutEffect(() => {
-    if (current) {
-      last.current = { scope, summary: current };
-    } else if (
-      !canDisplay ||
-      !marketsPending ||
-      last.current?.scope !== scope
-    ) {
-      last.current = undefined;
-    }
-  }, [current, canDisplay, marketsPending, scope]);
-  return (
-    current ??
-    (platformEnv.isDesktop &&
-    canDisplay &&
-    marketsPending &&
-    last.current?.scope === scope
-      ? last.current.summary
-      : undefined)
-  );
 }
 
 /**
@@ -227,7 +175,7 @@ export function useEarnDesktopOpenHoldRow(
     isAligned,
     isCurrent: isSelectorCurrent,
   } = useEarnSelectorRevision();
-  const isDesktop = Boolean(platformEnv.isDesktop);
+  const isDesktopDesignPlatform = isEarnDesktopDesignPlatform();
   const {
     isExternalOwner,
     ownerToken,
@@ -236,7 +184,7 @@ export function useEarnDesktopOpenHoldRow(
     verifyOwnerCurrent,
   } = owner;
   const scope = useCommittedEarnScopeGuard(
-    isDesktop
+    isDesktopDesignPlatform
       ? JSON.stringify([
           earnPortfolioAccountScope({
             account: activeAccount.account,
@@ -291,7 +239,7 @@ export function useEarnDesktopOpenHoldRow(
           wide: current.offers.length > 1,
           allNetworks: true,
         });
-      if (!isDesktop) {
+      if (!isDesktopDesignPlatform) {
         open(row);
         return;
       }
@@ -330,7 +278,7 @@ export function useEarnDesktopOpenHoldRow(
     },
     [
       navigation,
-      isDesktop,
+      isDesktopDesignPlatform,
       scope,
       isExternalOwner,
       ownerToken,
