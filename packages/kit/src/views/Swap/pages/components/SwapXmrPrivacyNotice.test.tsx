@@ -14,6 +14,7 @@ let mockCanSend = true;
 let mockConfirming = true;
 let mockIsSource = true;
 let mockSyncStatus: 'off' | 'accountPaused' | 'chainPaused' | 'on' = 'on';
+let mockPanelSynced = false;
 
 jest.mock('@onekeyhq/components', () => ({
   Notice: ({
@@ -36,6 +37,15 @@ jest.mock('@onekeyhq/components', () => ({
   ),
 }));
 jest.mock('@react-navigation/native', () => ({ useIsFocused: () => true }));
+jest.mock('./SwapSmoothReveal', () => ({
+  SwapSmoothReveal: ({
+    visible,
+    children,
+  }: {
+    visible: boolean;
+    children: React.ReactNode;
+  }) => (visible ? children : null),
+}));
 jest.mock('@onekeyhq/shared/src/keyboard', () => ({
   dismissKeyboard: jest.fn(),
 }));
@@ -44,8 +54,32 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   default: {},
 }));
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/privacyChainPool', () => ({
+  privacyChainPoolOwnerKey: () => 'fixture-owner',
   withPrivacyChainPoolProvider: (component: unknown) => component,
 }));
+jest.mock('@onekeyhq/kit/src/hooks/useTokenPrivacyStatus', () => ({
+  useTokenPrivacyStatus: ({ ownerKey }: { ownerKey: string }) => {
+    let state = mockSyncStatus === 'on' ? 'syncing' : 'stopped';
+    if (mockPanelSynced) state = 'synced';
+    return { state, detail: `1,000 / 3,000 for ${ownerKey}` };
+  },
+}));
+jest.mock(
+  '@onekeyhq/kit/src/components/LocalWalletPoolStatus/TokenPrivacyPanel',
+  () => ({
+    TokenPrivacyPanel: ({
+      state,
+      detail,
+    }: {
+      state: string;
+      detail?: string;
+    }) => (
+      <div data-testid="token-privacy-panel" data-state={state}>
+        {detail}
+      </div>
+    ),
+  }),
+);
 jest.mock('@onekeyhq/kit/src/hooks/useLocalWalletPool', () => ({
   useLocalWalletPool: () => ({
     isReady: true,
@@ -111,8 +145,8 @@ jest.mock(
   }),
 );
 
-function renderNotice(onBalanceVerified = jest.fn()) {
-  render(
+function notice(onBalanceVerified?: () => void) {
+  return (
     <IntlProvider locale="en" messages={enUS}>
       <SwapXmrPrivacyNotice
         accountId="fixture-account"
@@ -120,8 +154,12 @@ function renderNotice(onBalanceVerified = jest.fn()) {
         fromAmount={mockIsSource ? '0.6' : undefined}
         onBalanceVerified={onBalanceVerified}
       />
-    </IntlProvider>,
+    </IntlProvider>
   );
+}
+
+function renderNotice(onBalanceVerified = jest.fn()) {
+  render(notice(onBalanceVerified));
   return onBalanceVerified;
 }
 
@@ -130,6 +168,7 @@ beforeEach(() => {
   mockIsSource = true;
   mockSyncStatus = 'on';
   mockCanSend = true;
+  mockPanelSynced = false;
 });
 
 it.each([true, false])(
@@ -145,24 +184,48 @@ it.each([true, false])(
   },
 );
 
-it('shows the sync requirement while the wallet cannot send', () => {
+it('shows the wallet sync card while the wallet is still syncing', () => {
   mockCanSend = false;
   mockConfirming = true;
   renderNotice();
-  expect(screen.getByTestId('swap-xmr-privacy-notice')).toBeTruthy();
-  expect(screen.getByText(/110 blocks left/)).toBeTruthy();
+  // Syncing is progress: the token page's card, not a warning.
+  const panel = screen.getByTestId('token-privacy-panel');
+  expect(panel.getAttribute('data-state')).toBe('syncing');
+  expect(screen.getByText('1,000 / 3,000 for fixture-owner')).toBeTruthy();
+  expect(screen.queryByTestId('swap-xmr-privacy-notice')).toBeNull();
   expect(mockTrigger).not.toHaveBeenCalled();
   expect(screen.queryByRole('button', { name: 'Verify password' })).toBeNull();
 });
 
+// Pausing and resuming change the one card in place: swapping it for a notice
+// and back made the row jump between three shapes.
+it('keeps the same sync card across pause and resume', () => {
+  mockCanSend = false;
+  const { rerender } = render(notice());
+  const panel = screen.getByTestId('token-privacy-panel');
+  expect(panel.getAttribute('data-state')).toBe('syncing');
+  mockSyncStatus = 'accountPaused';
+  rerender(notice());
+  expect(screen.getByTestId('token-privacy-panel')).toBe(panel);
+  expect(panel.getAttribute('data-state')).toBe('stopped');
+  expect(screen.queryByTestId('swap-xmr-privacy-notice')).toBeNull();
+  mockSyncStatus = 'on';
+  rerender(notice());
+  expect(screen.getByTestId('token-privacy-panel')).toBe(panel);
+  expect(panel.getAttribute('data-state')).toBe('syncing');
+});
+
+// The card knows first: it leaves on its own, ahead of the next poll.
+it('shows nothing once the card reads synced', () => {
+  mockCanSend = false;
+  mockPanelSynced = true;
+  renderNotice();
+  expect(screen.queryByTestId('token-privacy-panel')).toBeNull();
+  expect(screen.queryByTestId('swap-xmr-privacy-notice')).toBeNull();
+});
+
 it.each([
   { status: 'off', isSource: true, label: 'Enable', message: undefined },
-  {
-    status: 'accountPaused',
-    isSource: true,
-    label: 'Resume',
-    message: undefined,
-  },
   {
     status: 'off',
     isSource: false,

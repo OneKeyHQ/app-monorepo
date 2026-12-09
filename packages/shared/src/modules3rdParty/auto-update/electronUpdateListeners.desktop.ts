@@ -16,12 +16,6 @@ export const electronUpdateListeners: IElectronUpdateListeners = {
   onDownloaded: (callback: (params: IUpdateDownloadedEvent) => void) => {
     return globalThis.desktopApi.on(ipcMessageKeys.UPDATE_DOWNLOADED, callback);
   },
-  onDownloadedFileEvent: (callback: (fileUrl: string) => void) => {
-    return globalThis.desktopApi.on(
-      ipcMessageKeys.UPDATE_DOWNLOAD_FILE_INFO,
-      callback,
-    );
-  },
   onUpdateError: (callback: (params: { message: string }) => void) => {
     return globalThis.desktopApi.on(ipcMessageKeys.UPDATE_ERROR, callback);
   },
