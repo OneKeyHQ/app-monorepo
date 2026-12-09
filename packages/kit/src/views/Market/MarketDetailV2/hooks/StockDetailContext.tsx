@@ -35,7 +35,27 @@ import {
 
 import { useStockPriceSourceState } from './stockPriceSourceState';
 
+import type { IStockSimpleChartSelection } from '../components/StockSimpleChart/stockSimpleChartData';
+
 export { isStockTokenVariantTradable } from '../utils/stockTokenVariant';
+
+export type IStockChartSelectionRef = {
+  current?: IStockSimpleChartSelection;
+};
+
+type IStockDetailEntry = {
+  stockId?: string;
+  enteredAt: number;
+  chartSelectionRef: IStockChartSelectionRef;
+};
+
+function createStockDetailEntry(stockId?: string): IStockDetailEntry {
+  return {
+    stockId,
+    enteredAt: Date.now(),
+    chartSelectionRef: {},
+  };
+}
 
 type IStockDetailContextValue = {
   stockId?: string;
@@ -44,6 +64,7 @@ type IStockDetailContextValue = {
   stockPreview?: IMarketStockDetailPreview;
   stockDetail?: IMarketStockPublicDetail | null;
   stockEnteredAt?: number;
+  stockChartSelectionRef?: IStockChartSelectionRef;
   stockQuoteFetchedAt?: number;
   isStockDetailReady: boolean;
   isStockDetailLoading: boolean;
@@ -152,12 +173,15 @@ export function StockDetailProvider({
 }>) {
   const normalizedStockId = stockId?.trim().toUpperCase() || undefined;
   // Quote loading can start before the price source is ready to mount the chart.
-  const [stockEntry, setStockEntry] = useState(() => ({
-    stockId: normalizedStockId,
-    enteredAt: Date.now(),
-  }));
-  if (stockEntry.stockId !== normalizedStockId) {
-    setStockEntry({ stockId: normalizedStockId, enteredAt: Date.now() });
+  const [storedStockEntry, setStockEntry] = useState<IStockDetailEntry>(() =>
+    createStockDetailEntry(normalizedStockId),
+  );
+  const stockEntry =
+    storedStockEntry.stockId === normalizedStockId
+      ? storedStockEntry
+      : createStockDetailEntry(normalizedStockId);
+  if (stockEntry !== storedStockEntry) {
+    setStockEntry(stockEntry);
   }
   const stockPreview =
     initialStockPreview?.stockId.trim().toUpperCase() === normalizedStockId
@@ -528,6 +552,7 @@ export function StockDetailProvider({
       stockPreview,
       stockDetail: currentStockDetail,
       stockEnteredAt: stockEntry.enteredAt,
+      stockChartSelectionRef: stockEntry.chartSelectionRef,
       stockQuoteFetchedAt,
       isStockDetailReady,
       isStockDetailLoading: Boolean(normalizedStockId && isStockDetailLoading),
@@ -584,6 +609,7 @@ export function StockDetailProvider({
       retryTokenVariants,
       selectedTokenId,
       selectedTokenVariant,
+      stockEntry.chartSelectionRef,
       stockEntry.enteredAt,
       stockPreview,
       stockQuoteFetchedAt,

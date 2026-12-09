@@ -1429,6 +1429,78 @@ describe('StockDetailProvider', () => {
       expect(result.current.portfolioNetworkId).toBe('evm--1');
     });
   });
+
+  it('scopes stockChartSelectionRef to the current stock visit', async () => {
+    serviceMarketV2.fetchMarketStockDetail.mockResolvedValue({
+      stockId: 'GOOGL',
+      symbol: 'GOOGL',
+      name: 'Alphabet',
+      logoUrl: '',
+      assetType: 'stock',
+      currency: 'USD',
+      categories: [],
+      aliases: [],
+    });
+    serviceMarketV2.fetchMarketStockTokenVariants.mockResolvedValue({
+      stockId: 'GOOGL',
+      items: [],
+    });
+
+    let stockId = 'GOOGL';
+    const firstMount = renderHook(() => useStockDetail(), {
+      wrapper: ({ children }: PropsWithChildren) => (
+        <StockDetailProvider stockId={stockId}>{children}</StockDetailProvider>
+      ),
+    });
+
+    await waitFor(() => {
+      expect(firstMount.result.current.isStockDetailReady).toBe(true);
+    });
+    const firstRef = firstMount.result.current.stockChartSelectionRef;
+    expect(firstRef).toBeDefined();
+    if (firstRef) {
+      firstRef.current = {
+        range: '1D',
+        session: 'overnight',
+        lastSession: 'overnight',
+      };
+    }
+
+    // Re-rendering for the same stock preserves the visit ref.
+    firstMount.rerender();
+    expect(firstMount.result.current.stockChartSelectionRef).toBe(firstRef);
+    expect(firstMount.result.current.stockChartSelectionRef?.current).toEqual({
+      range: '1D',
+      session: 'overnight',
+      lastSession: 'overnight',
+    });
+
+    // Switching stocks in place creates a fresh empty ref.
+    stockId = 'MSFT';
+    firstMount.rerender();
+    expect(firstMount.result.current.stockChartSelectionRef).not.toBe(firstRef);
+    expect(
+      firstMount.result.current.stockChartSelectionRef?.current,
+    ).toBeUndefined();
+
+    // Unmounting and re-entering the same stock starts with an empty ref.
+    firstMount.unmount();
+    const secondMount = renderHook(() => useStockDetail(), {
+      wrapper: ({ children }: PropsWithChildren) => (
+        <StockDetailProvider stockId="GOOGL">{children}</StockDetailProvider>
+      ),
+    });
+    await waitFor(() => {
+      expect(secondMount.result.current.isStockDetailReady).toBe(true);
+    });
+    expect(secondMount.result.current.stockChartSelectionRef).not.toBe(
+      firstRef,
+    );
+    expect(
+      secondMount.result.current.stockChartSelectionRef?.current,
+    ).toBeUndefined();
+    secondMount.unmount();
+  });
 });
 
 describe('Stock detail status freshness', () => {
