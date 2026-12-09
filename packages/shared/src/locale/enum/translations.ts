@@ -3744,6 +3744,7 @@ export enum ETranslations {
   no_backups_found = 'no_backups_found',
   no_device_with_me__action = 'no_device_with_me__action',
   no_external_wallet_message = 'no_external_wallet_message',
+  no_network_account__msg = 'no_network_account__msg',
   no_private_key_account_message = 'no_private_key_account_message',
   no_search_results__title = 'no_search_results__title',
   no_standard_wallet_desc = 'no_standard_wallet_desc',
