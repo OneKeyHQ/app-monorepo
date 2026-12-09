@@ -22,12 +22,18 @@ const listScrollProps: Record<string, unknown> = {
 // The list and the address settle in one commit and the list mounts once with
 // its final header and rows. Mounting it empty and growing it under the
 // automatic modal inset pushed the address row under the header and froze the
-// list on the first open (OK-64624).
-export function usePayoutHistoryData(): IPayoutHistoryData {
+// list on the first open (OK-64624). The summary the invite home passed in,
+// when it did, shows the address row even if this page's summary request
+// fails; a failed refresh keeps the last one.
+export function usePayoutHistoryData(
+  initialSummaryInfo?: IInviteSummary,
+): IPayoutHistoryData {
   const originalData = useRef<IInvitePaidHistory['items']>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [items, setItems] = useState<IInvitePaidHistory['items']>();
-  const [summaryInfo, setSummaryInfo] = useState<IInviteSummary>();
+  const [summaryInfo, setSummaryInfo] = useState<IInviteSummary | undefined>(
+    initialSummaryInfo,
+  );
 
   // Fetched again after the address is edited; a failure keeps it as is.
   const fetchSummaryInfo = useCallback(async () => {

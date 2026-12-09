@@ -27,7 +27,7 @@ import { ReferFriendsTestIDs } from '../../../testIDs';
 import {
   CardTitleLink,
   TitleWithChevron,
-  getTitleLinkA11yProps,
+  getTitleLinkPressProps,
 } from './CardTitleLink';
 import { getInviteEarningsState } from './getInviteEarningsState';
 import { InviteStatCell as StatCell } from './InviteStatCell';
@@ -230,7 +230,6 @@ function CompactEarnings({
       {/* The press surface bleeds 8px above and below the text, so the
           layout keeps the text's own spacing. */}
       <YStack
-        testID={ReferFriendsTestIDs.inviteRewardHistory}
         alignSelf="stretch"
         py="$2"
         mt="$-2"
@@ -238,11 +237,11 @@ function CompactEarnings({
         {...COMPACT_ROW_BLEED_PROPS}
         {...PRESSABLE_SURFACE_PROPS}
         // Named by its text, so the amount is read out with the title.
-        {...getTitleLinkA11yProps({
+        {...getTitleLinkPressProps({
           hint: labels.history,
+          testID: ReferFriendsTestIDs.inviteRewardHistory,
           onPress: onOpenHistory,
         })}
-        onPress={onOpenHistory}
       >
         <TitleWithChevron
           label={labels.cumulative}
@@ -306,6 +305,11 @@ export function InviteEarningsCard({
   const { md } = useMedia();
   const navigateToRewardHistory = useNavigateToRewardHistory();
   const navigateToEditAddress = useNavigateToEditAddress();
+  // The payout history page shows the address from this summary at once,
+  // and keeps it if its own summary request fails.
+  const openRewardHistory = useCallback(() => {
+    navigateToRewardHistory({ summaryInfo });
+  }, [navigateToRewardHistory, summaryInfo]);
   // The address prompt edits the address in place instead of routing
   // through the payout history page.
   const editPayoutAddress = useCallback(() => {
@@ -369,7 +373,7 @@ export function InviteEarningsCard({
           isAddressSet={isAddressSet}
           isPayoutBlocked={isPayoutBlocked}
           onEditAddress={editPayoutAddress}
-          onOpenHistory={navigateToRewardHistory}
+          onOpenHistory={openRewardHistory}
         />
       </YStack>
     );
@@ -387,7 +391,7 @@ export function InviteEarningsCard({
         labels={labels}
         isAddressSet={isAddressSet}
         isPayoutBlocked={isPayoutBlocked}
-        onOpenHistory={navigateToRewardHistory}
+        onOpenHistory={openRewardHistory}
         onEditAddress={editPayoutAddress}
       />
     </YStack>

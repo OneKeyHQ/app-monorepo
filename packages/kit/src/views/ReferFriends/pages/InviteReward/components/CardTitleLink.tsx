@@ -1,6 +1,7 @@
 import type { ComponentProps } from 'react';
 
 import { Icon, SizableText, XStack } from '@onekeyhq/components';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import {
@@ -27,21 +28,32 @@ const TOUCH_TARGET = 44;
 // Pointer layouts only need room for the hover surface around the text.
 const POINTER_PAD = 4;
 
-// Tamagui does not turn the React Native accessibility props into DOM ones,
-// so each platform gets the ones it reads; the browser also gets the keyboard
-// activation a <button> would have. Without a label, the name comes from the
-// pressable's own text (a title with its amount, say).
-export function getTitleLinkA11yProps({
+// Press and accessibility props for a stack acting as a button. Presses are
+// tracked like the shared Button's (`ui.button.click` keyed by testID), so the
+// titles keep the click metrics of the links they replace. Tamagui does not
+// turn the React Native accessibility props into DOM ones, so each platform
+// gets the ones it reads; the browser also gets the keyboard activation a
+// <button> would have. Without a label, the name comes from the pressable's
+// own text (a title with its amount, say).
+export function getTitleLinkPressProps({
   label,
   hint,
+  testID,
   onPress,
 }: {
   label?: string;
   hint: string;
+  testID: string;
   onPress: () => void;
 }) {
+  const handlePress = () => {
+    defaultLogger.ui.button.click({ trackId: testID });
+    onPress();
+  };
   if (platformEnv.isRuntimeBrowser) {
     return {
+      testID,
+      onPress: handlePress,
       role: 'button' as const,
       tabIndex: 0,
       'aria-label': label,
@@ -49,12 +61,14 @@ export function getTitleLinkA11yProps({
       onKeyDown: (event: { key: string; preventDefault: () => void }) => {
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault();
-          onPress();
+          handlePress();
         }
       },
     };
   }
   return {
+    testID,
+    onPress: handlePress,
     // Native views are not accessibility elements by default; without this
     // VoiceOver reads the texts inside one by one and skips role and hint.
     accessible: true,
@@ -125,7 +139,6 @@ export function CardTitleLink({
   const bottom = grow - top;
   return (
     <XStack
-      testID={testID}
       alignSelf="flex-start"
       maxWidth="100%"
       ai="center"
@@ -136,8 +149,7 @@ export function CardTitleLink({
       pb={bottom}
       mt={-top}
       mb={-bottom}
-      {...getTitleLinkA11yProps({ label, hint, onPress })}
-      onPress={onPress}
+      {...getTitleLinkPressProps({ label, hint, testID, onPress })}
       {...stackProps}
     >
       <TitleWithChevron label={label} size={size} color={color} />

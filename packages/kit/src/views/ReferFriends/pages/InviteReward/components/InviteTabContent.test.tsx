@@ -28,6 +28,7 @@ const mockNavigateToYourReferred = jest.fn();
 const mockNavigateToInviteCodes = jest.fn();
 const mockNavigateToEditAddress = jest.fn();
 const mockNavigateToRewardHistory = jest.fn();
+const mockButtonClick = jest.fn<void, [unknown]>();
 const mockNavigateToHardwareSalesReward = jest.fn();
 const mockNavigateToPerpsReward = jest.fn();
 const mockNavigateToSwapReward = jest.fn();
@@ -105,6 +106,11 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
 
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
+    ui: {
+      button: {
+        click: (params: unknown) => mockButtonClick(params),
+      },
+    },
     referral: {
       page: {
         copyReferralCode: jest.fn(),
@@ -396,7 +402,14 @@ describe('InviteTabContent entry points', () => {
       fireEvent.click(
         screen.getByTestId(ReferFriendsTestIDs.inviteRewardHistory),
       );
-      expect(mockNavigateToRewardHistory).toHaveBeenCalled();
+      // The payout history starts from the summary already loaded here.
+      expect(mockNavigateToRewardHistory).toHaveBeenCalledWith({
+        summaryInfo: SUMMARY,
+      });
+      // Tracked like the shared Button's clicks, keyed by testID.
+      expect(mockButtonClick).toHaveBeenCalledWith({
+        trackId: ReferFriendsTestIDs.inviteRewardHistory,
+      });
     },
   );
 
