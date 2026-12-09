@@ -168,6 +168,12 @@ const LazyCipherKeyValueDevSettings = LazyLoad(async () => {
   return { default: CipherKeyValueDevSettings };
 });
 
+const LazyHardwareEip712DevSettings = LazyLoad(async () => {
+  const { HardwareEip712DevSettings } =
+    await import('./HardwareEip712DevSettings');
+  return { default: HardwareEip712DevSettings };
+});
+
 const LazyNativeStorageRecoveryTestPanel = LazyLoad(async () => {
   const { NativeStorageRecoveryTestPanel } =
     await import('./NativeStorageRecoveryTestPanel');
@@ -2058,6 +2064,21 @@ const BaseDevSettingsSection = () => {
                       />
                       <SectionPressItem
                         icon="OnekeyDeviceCustom"
+                        title="EIP-712 hardware signing test"
+                        subtitle="Verify oversized EIP-712 signing & ecrecover on Pro (OK-66706)"
+                        testID="dev-settings-hardware-eip712-test"
+                        searchKeywords="EIP-712 EIP712 typed data Pro OK-66706 1536 blind sign 盲签 硬件 签名"
+                        onPress={() => {
+                          Dialog.show({
+                            title: 'EIP-712 hardware signing test',
+                            showConfirmButton: false,
+                            dismissOnOverlayPress: false,
+                            renderContent: <LazyHardwareEip712DevSettings />,
+                          });
+                        }}
+                      />
+                      <SectionPressItem
+                        icon="OnekeyDeviceCustom"
                         title="Pro2 Firmware Update Dev Settings"
                         subtitle="Configure forced targets for Pro 2 firmwareUpdateV4"
                         testID="pro2-firmware-update-dev-settings-menu"
@@ -3248,6 +3269,14 @@ const BaseDevSettingsSection = () => {
                         name="strictSignatureAlert"
                         title="严格的签名 Alert 展示"
                         subtitle="signTypedData 签名，红色 Alert"
+                      >
+                        <Switch size={ESwitchSize.small} />
+                      </SectionFieldItem>
+                      <SectionFieldItem
+                        icon="LayoutTopOutline"
+                        name="newConfirmLayout"
+                        title="新版交易确认页"
+                        subtitle="按新设计显示金额、各行和 Show more（单笔交易与签名）"
                       >
                         <Switch size={ESwitchSize.small} />
                       </SectionFieldItem>

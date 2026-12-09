@@ -1,7 +1,7 @@
 import { useCallback } from 'react';
 import type { ReactNode } from 'react';
 
-import { useRoute } from '@react-navigation/core';
+import { useIsFocused, useRoute } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
 
 import {
@@ -73,8 +73,19 @@ function SubsidyCenter() {
     >();
   const { signedIn, showLogin } = useSubsidySignIn();
   const identity = useSubsidyIdentity();
+  const { gtMd } = useMedia();
+  const wide = Boolean(
+    gtMd &&
+    (platformEnv.isDesktop || platformEnv.isWeb || platformEnv.isExtension),
+  );
+  // False while the full record list covers this page.
+  const isFocused = useIsFocused();
   const summaryQuery = useSubsidySummary(identity);
-  const historyQuery = useSubsidyRecentHistory(identity);
+  // The wide page takes only the record count from the recent records; the
+  // narrow one lists them.
+  const historyQuery = useSubsidyRecentHistory(identity, {
+    isShown: !wide && isFocused,
+  });
   // Records in the 90-day window: a number, or unknown while loading or when
   // the server could not count them (then the count is simply not shown).
   const recordTotal =
@@ -85,11 +96,6 @@ function SubsidyCenter() {
     recordTotal === undefined
       ? Boolean(historyQuery.data?.hasMore)
       : recordTotal > SUBSIDY_RECENT_RECORD_LIMIT;
-  const { gtMd } = useMedia();
-  const wide = Boolean(
-    gtMd &&
-    (platformEnv.isDesktop || platformEnv.isWeb || platformEnv.isExtension),
-  );
   const desktopGuest = wide && !signedIn;
   const { pageBackgroundColor, headerStyle, headerBackgroundColor } =
     useSettingsPageStyle(wide && signedIn);
@@ -170,7 +176,7 @@ function SubsidyCenter() {
 
   const renderSubsidyBenefits = ({
     accountName,
-    claimed = false,
+    claimed,
     validUntil,
     exhausted = false,
     claimDetails: rewardClaimDetails,
