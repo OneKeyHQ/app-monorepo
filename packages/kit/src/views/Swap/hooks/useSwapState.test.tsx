@@ -483,7 +483,25 @@ describe('useSwapActionState zero-balance deposit gate', () => {
       shouldDepositToTrade: true,
     });
 
+    // A stale quote behind the top-up entry: the action button no longer
+    // refreshes, so the rate-line refresh must not defer to it.
+    act(() => store.set(swapShouldRefreshQuoteAtom(), true));
+    expect(result.current).toMatchObject({
+      label: ETranslations.swap_top_up_token__action,
+      disabled: false,
+      shouldDepositToTrade: true,
+      isRefreshQuote: false,
+    });
+
     act(() => setBalance('legacy-btc-address', '0.04'));
+    expect(result.current).toMatchObject({
+      label: ETranslations.swap_page_button_refresh_quotes,
+      disabled: false,
+      shouldDepositToTrade: false,
+      isRefreshQuote: true,
+    });
+
+    act(() => store.set(swapShouldRefreshQuoteAtom(), false));
     expect(result.current).toMatchObject({
       label: ETranslations.global_review,
       disabled: false,

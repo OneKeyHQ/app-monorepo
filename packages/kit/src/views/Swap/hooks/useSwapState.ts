@@ -1116,7 +1116,13 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
     // Excluded for noProviderSupportsTrade so SwapRefreshButton keeps its
     // auto interval and manual tap alive while the action button stays
     // disabled with "no provider supports trade". (OK-57545)
-    isRefreshQuote: shouldOfferQuoteRefreshAction,
+    // Same when the balance verdict owns the action button (top-up entry or
+    // the stock-sell shortfall label): the button no longer refreshes, so the
+    // rate-line refresh must stay tappable.
+    isRefreshQuote:
+      shouldOfferQuoteRefreshAction &&
+      !actionInfo.shouldDepositToTrade &&
+      !actionInfo.isBalanceInsufficient,
     isWaitingAutoSlippage,
     shouldEnterRecipient: actionInfo.shouldEnterRecipient,
     shouldDepositToTrade: actionInfo.shouldDepositToTrade,
