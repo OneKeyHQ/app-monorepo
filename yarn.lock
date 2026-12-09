@@ -11162,7 +11162,7 @@ __metadata:
     "@react-native-google-signin/google-signin": "npm:16.1.0"
     "@react-native-masked-view/masked-view": "npm:0.3.2"
     "@react-native/metro-config": "npm:0.88.0"
-    "@reown/appkit-ethers5-react-native": "file:lavamoat/supply-chain/vendor/reown-appkit-ethers5-react-native.tgz"
+    "@reown/appkit-ethers5-react-native": "file:../../lavamoat/supply-chain/vendor/reown-appkit-ethers5-react-native.tgz"
     "@rozenite/metro": "npm:1.0.0-alpha.16"
     "@rozenite/network-activity-plugin": "npm:1.0.0-alpha.16"
     "@rozenite/react-navigation-plugin": "npm:1.0.0-alpha.16"

@@ -165,6 +165,25 @@ def mounted(path):
     return subprocess.run(['mountpoint', '-q', '--', str(path)]).returncode == 0
 
 
+def run_checked_install(root, max_attempts=3, retry_delay=15):
+    yarn_bin = shutil.which('yarn') if os.name == 'nt' else None
+    command = [yarn_bin or 'yarn', 'install', '--immutable', '--check-cache']
+    for attempt in range(1, max_attempts + 1):
+        try:
+            subprocess.run(command, cwd=root, check=True)
+            return attempt
+        except subprocess.CalledProcessError as error:
+            if attempt >= max_attempts:
+                raise
+            wait_seconds = retry_delay * attempt
+            print(
+                f'::warning::Checked yarn install failed on attempt {attempt}/{max_attempts} '
+                f'(exit {error.returncode}); retrying in {wait_seconds}s.',
+                flush=True,
+            )
+            time.sleep(wait_seconds)
+
+
 class Snapshot:
     def __init__(self):
         self.root = Path(os.environ['GITHUB_WORKSPACE']).resolve()
@@ -320,8 +339,7 @@ class Snapshot:
         start = time.monotonic()
         # Host-specific optional packages can lack a lockfile checksum.
         # Check cached archives against fresh sources before Yarn links them.
-        subprocess.run(['yarn', 'install', '--immutable', '--check-cache'],
-                       cwd=self.root, check=True)
+        run_checked_install(self.root)
         with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
             summary.write('### Dependencies\n\n'
                           '- Verified Yarn package archives against their sources; no installed snapshot reused.\n'
@@ -415,6 +433,12 @@ class Snapshot:
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('command', choices=['prepare', 'x_fallback', 'install', 'install_from_archives', 'build', 'cleanup'])
+    parser.add_argument(
+        'command',
+        choices=['prepare', 'x_fallback', 'install', 'install_from_archives', 'install_checked', 'build', 'cleanup'],
+    )
     args = parser.parse_args()
-    getattr(Snapshot(), args.command)()
+    if args.command == 'install_checked':
+        run_checked_install(Path(os.environ.get('GITHUB_WORKSPACE', '.')).resolve())
+    else:
+        getattr(Snapshot(), args.command)()

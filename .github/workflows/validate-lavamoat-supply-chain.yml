@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-2022]
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-26, windows-2025]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
@@ -39,10 +39,16 @@ jobs:
       - name: Test install admission before installing dependencies
         run: node --test development/lavamoat/supply-chain.test.cjs
       - name: Install reviewed dependencies
+        shell: bash
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_OPTIONS: --max_old_space_size=4096
-        run: yarn install --immutable
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            python .github/scripts/ci-dependencies.py install_checked
+          else
+            python3 .github/scripts/ci-dependencies.py install_checked
+          fi
       - name: Check all installed workspace dependencies
         run: yarn supply-chain check
       - name: Verify every locked esbuild and Sentry CLI binary without fallback installers

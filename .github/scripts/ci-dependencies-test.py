@@ -54,6 +54,29 @@ class SnapshotTests(unittest.TestCase):
                                     cwd=self.root, check=True)
         self.assertIn('Verified Yarn package archives against their sources', (self.runner / 'summary').read_text())
 
+    def test_checked_install_retries_transient_failures_with_backoff(self):
+        error = subprocess.CalledProcessError(1, ['yarn', 'install', '--immutable', '--check-cache'])
+        with patch.object(dependencies.subprocess, 'run', side_effect=[error, error, None]) as run, \
+                patch.object(dependencies.time, 'sleep') as sleep, \
+                contextlib.redirect_stdout(io.StringIO()):
+            attempts = dependencies.run_checked_install(self.root, max_attempts=3, retry_delay=15)
+        self.assertEqual(attempts, 3)
+        self.assertEqual(run.call_count, 3)
+        for call in run.call_args_list:
+            self.assertEqual(call.args[0][-3:], ['install', '--immutable', '--check-cache'])
+            self.assertEqual(call.kwargs, {'cwd': self.root, 'check': True})
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [15, 30])
+
+    def test_checked_install_raises_after_exhausting_retries(self):
+        error = subprocess.CalledProcessError(1, ['yarn', 'install', '--immutable', '--check-cache'])
+        with patch.object(dependencies.subprocess, 'run', side_effect=[error, error, error]) as run, \
+                patch.object(dependencies.time, 'sleep') as sleep, \
+                contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(subprocess.CalledProcessError):
+                dependencies.run_checked_install(self.root, max_attempts=3, retry_delay=10)
+        self.assertEqual(run.call_count, 3)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [10, 20])
+
     def test_archive_only_install_refuses_existing_roots_and_install_state(self):
         for name, create in [
             ('node_modules', Path.mkdir),

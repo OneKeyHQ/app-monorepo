@@ -156,7 +156,7 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_OPTIONS: '--max_old_space_size=8192'
         run: |
-          yarn install --immutable --check-cache
+          python .github/scripts/ci-dependencies.py install_checked
 
       - name: Setup Code Signing file
         run: |
