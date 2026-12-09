@@ -197,6 +197,17 @@ function isSamePhysicalDevice(
   if (device.deviceId && device.deviceId === other.deviceId) {
     return true;
   }
+  // Reject alias-only matching when only one record has a valid serial and
+  // both carry distinct nonempty deviceIds (e.g. a real device vs a legacy
+  // all-zero-uuid record sharing a stale BLE alias).
+  if (
+    Boolean(serialNo) !== Boolean(otherSerialNo) &&
+    device.deviceId &&
+    other.deviceId &&
+    device.deviceId !== other.deviceId
+  ) {
+    return false;
+  }
   const connectIds = new Set(
     [device.connectId, device.usbConnectId, device.bleConnectId]
       .filter(Boolean)

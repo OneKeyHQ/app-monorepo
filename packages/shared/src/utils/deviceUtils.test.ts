@@ -84,6 +84,23 @@ describe('isSamePhysicalDevice', () => {
     ).toBe(false);
   });
 
+  it('rejects alias-only matching when one record has a valid serial and deviceIds differ', () => {
+    expect(
+      deviceUtils.isSamePhysicalDevice(
+        {
+          uuid: 'SERIAL-A',
+          deviceId: 'DEVICE-A',
+          bleConnectId: 'BLE-ID',
+        },
+        {
+          uuid: '00000000',
+          deviceId: 'DEVICE-B',
+          connectId: 'BLE-ID',
+        },
+      ),
+    ).toBe(false);
+  });
+
   it.each([{ uuid: 'SERIAL' }, { deviceId: 'DEVICE-ID' }])(
     'matches %j without depending on vendor metadata',
     (identity) => {
