@@ -197,6 +197,51 @@ function EarnPlatformBonusRulesDialogContent({
   );
 }
 
+export function hasEarnPlatformBonusRules(
+  platformBonus?: IEarnPlatformBonus,
+): boolean {
+  return Boolean(platformBonus?.button?.data);
+}
+
+/**
+ * Opens the campaign's rules dialog. The vault page has no bonus block of its
+ * own (G5.20); its rate line's bonus opens the rules through this.
+ */
+export function showEarnPlatformBonusRules({
+  platformBonus,
+  protocolInfo,
+  tokenInfo,
+}: {
+  platformBonus?: IEarnPlatformBonus;
+  protocolInfo?: IProtocolInfo;
+  tokenInfo?: IEarnTokenInfo;
+}) {
+  const dialogData = platformBonus?.button?.data;
+  if (!dialogData) {
+    return;
+  }
+
+  const dialogRef: {
+    close?: () => Promise<void> | void;
+  } = {};
+  const dialog = Dialog.show({
+    title: dialogData.title?.text,
+    showFooter: false,
+    floatingPanelProps: {
+      w: 400,
+    },
+    renderContent: (
+      <EarnPlatformBonusRulesDialogContent
+        data={dialogData}
+        onClose={() => dialogRef.close?.()}
+        protocolInfo={protocolInfo}
+        tokenInfo={tokenInfo}
+      />
+    ),
+  });
+  dialogRef.close = dialog.close;
+}
+
 export function EarnPlatformBonusSection({
   platformBonus,
   footer,
@@ -224,30 +269,8 @@ export function EarnPlatformBonusSection({
   const shouldInlineRulesButton = Boolean(media.gtSm && hasRulesButton);
 
   const showRulesDialog = useCallback(() => {
-    if (!dialogData) {
-      return;
-    }
-
-    const dialogRef: {
-      close?: () => Promise<void> | void;
-    } = {};
-    const dialog = Dialog.show({
-      title: dialogData.title?.text,
-      showFooter: false,
-      floatingPanelProps: {
-        w: 400,
-      },
-      renderContent: (
-        <EarnPlatformBonusRulesDialogContent
-          data={dialogData}
-          onClose={() => dialogRef.close?.()}
-          protocolInfo={protocolInfo}
-          tokenInfo={tokenInfo}
-        />
-      ),
-    });
-    dialogRef.close = dialog.close;
-  }, [dialogData, protocolInfo, tokenInfo]);
+    showEarnPlatformBonusRules({ platformBonus, protocolInfo, tokenInfo });
+  }, [platformBonus, protocolInfo, tokenInfo]);
 
   if (!platformBonus) {
     return null;

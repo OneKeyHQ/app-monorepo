@@ -4,10 +4,6 @@ const path = require('path');
 const { exit } = require('process');
 
 const getTimestamp = () => new Date().toLocaleTimeString();
-const startTime = Date.now();
-console.log(`[${getTimestamp()}] Package versions check started...`);
-
-const getDuration = () => ((Date.now() - startTime) / 1000).toFixed(2);
 
 // Find all workspace package.json files (excluding node_modules and git worktrees)
 function findPackageJsonFiles(rootDir) {
@@ -62,8 +58,8 @@ function extractDependencies(packageJsonPath) {
   return deps;
 }
 
-// Normalize version for comparison (handle workspace:*, *, etc.)
-function normalizeVersion(version) {
+// Normalize version for comparison (handle workspace:*, *, file:, etc.)
+function normalizeVersion(version, packageJsonPath, rootDir) {
   // Skip workspace references and wildcards
   if (
     version === '*' ||
@@ -72,13 +68,21 @@ function normalizeVersion(version) {
   ) {
     return null;
   }
+  if (version.startsWith('file:') && packageJsonPath && rootDir) {
+    const resolved = path.resolve(
+      path.dirname(packageJsonPath),
+      version.slice('file:'.length),
+    );
+    const relative = path.relative(rootDir, resolved).split(path.sep).join('/');
+    return `file:${relative}`;
+  }
   return version;
 }
 
 // Check if two versions are considered different (ignoring special versions)
-function areVersionsDifferent(versions) {
+function areVersionsDifferent(versions, rootDir) {
   const normalizedVersions = versions
-    .map((v) => normalizeVersion(v.version))
+    .map((v) => normalizeVersion(v.version, v.file, rootDir))
     .filter((v) => v !== null);
 
   if (normalizedVersions.length <= 1) {
@@ -90,6 +94,10 @@ function areVersionsDifferent(versions) {
 }
 
 function main() {
+  const startTime = Date.now();
+  const getDuration = () => ((Date.now() - startTime) / 1000).toFixed(2);
+  console.log(`[${getTimestamp()}] Package versions check started...`);
+
   const rootDir = path.resolve(__dirname, '../..');
 
   console.log('Checking package version consistency...\n');
@@ -119,15 +127,19 @@ function main() {
   const inconsistencies = [];
 
   for (const [pkgName, entries] of Object.entries(allDeps)) {
-    if (entries.length > 1 && areVersionsDifferent(entries)) {
+    if (entries.length > 1 && areVersionsDifferent(entries, rootDir)) {
       // Filter out workspace references for reporting
       const relevantEntries = entries.filter(
-        (e) => normalizeVersion(e.version) !== null,
+        (e) => normalizeVersion(e.version, e.file, rootDir) !== null,
       );
 
       if (relevantEntries.length > 1) {
         const uniqueVersions = [
-          ...new Set(relevantEntries.map((e) => e.version)),
+          ...new Set(
+            relevantEntries.map((e) =>
+              normalizeVersion(e.version, e.file, rootDir),
+            ),
+          ),
         ];
         if (uniqueVersions.length > 1) {
           inconsistencies.push({
@@ -180,4 +192,11 @@ function main() {
   exit(1);
 }
 
-main();
+if (require.main === module) {
+  main();
+}
+
+module.exports = {
+  normalizeVersion,
+  areVersionsDifferent,
+};

@@ -1,7 +1,12 @@
+import { act, renderHook } from '@testing-library/react-native';
+
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+
 import { createPermitStakeWorkflow } from './permitStakeWorkflow';
 import {
   createPermitStakeWorkflowRegistry,
   getPermitStakeWorkflowKey,
+  usePermitStakeWorkflowBlocked,
 } from './permitStakeWorkflowRegistry';
 
 it('uses chain-aware address comparison for a reservation resource', () => {
@@ -76,4 +81,155 @@ it('exposes only a conflict to a different account and restricts owner operation
     registry.releaseRecovery('chain-resource', 'owner', token, lease),
   ).toBe(true);
   expect(registry.release('chain-resource', 'owner', token)).toBe(true);
+});
+
+type ITestDepositStatus =
+  | { type: 'sending' }
+  | {
+      type: 'unknown';
+      txid?: string;
+      chainConfirmed: boolean;
+      txidConflict?: readonly string[];
+    }
+  | { type: 'handedOff'; txid: string };
+
+function makeDepositWorkflow(initial: ITestDepositStatus) {
+  let status = initial;
+  const listeners = new Set<() => void>();
+  const getTask = () => ({
+    currentStepIndex: 2,
+    steps: [
+      { id: 'permit', kind: 'sign', status: { type: 'completed' } },
+      { id: 'prepareDeposit', kind: 'wait', status: { type: 'completed' } },
+      {
+        id: 'deposit',
+        kind: 'deposit',
+        lateSubmitted: 'confirming',
+        attemptId: 'deposit-attempt',
+        status,
+      },
+    ],
+  });
+  return {
+    workflow: {
+      getTask,
+      recordRecovery: () => false,
+      subscribe: (listener: () => void) => {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+    } as unknown as Parameters<
+      ReturnType<typeof createPermitStakeWorkflowRegistry>['reserve']
+    >[2],
+    setStatus: (next: ITestDepositStatus) => {
+      status = next;
+      listeners.forEach((listener) => listener());
+    },
+    listenerCount: () => listeners.size,
+  };
+}
+
+describe('a permit deposit whose outcome is unknown (STK-05)', () => {
+  it.each([
+    ['without a hash', { type: 'unknown', chainConfirmed: false }, true],
+    [
+      'with conflicting hashes',
+      {
+        type: 'unknown',
+        txid: '0xa',
+        chainConfirmed: false,
+        txidConflict: ['0xb'],
+      },
+      true,
+    ],
+    // One reported hash is checked on chain instead
+    [
+      'with one reported hash',
+      { type: 'unknown', txid: '0xa', chainConfirmed: false },
+      false,
+    ],
+    ['while sending', { type: 'sending' }, false],
+  ] as const)('is blocked for its owner only %s', (_label, status, blocked) => {
+    const registry = createPermitStakeWorkflowRegistry();
+    const { workflow } = makeDepositWorkflow(status);
+    const token = registry.reserve('vault', 'owner', workflow);
+    if (!token) throw new OneKeyLocalError('Missing reservation');
+    expect(registry.findBlocked('vault', 'owner')).toEqual(
+      blocked ? { token, attemptId: 'deposit-attempt' } : undefined,
+    );
+    expect(registry.findBlocked('vault', 'other')).toBeUndefined();
+  });
+
+  it('is not offered while a recovery checks it', () => {
+    const registry = createPermitStakeWorkflowRegistry();
+    const { workflow } = makeDepositWorkflow({
+      type: 'unknown',
+      chainConfirmed: false,
+    });
+    const token = registry.reserve('vault', 'owner', workflow);
+    if (!token) throw new OneKeyLocalError('Missing reservation');
+    const lease = registry.acquireRecovery('vault', 'owner', token);
+    if (!lease) throw new OneKeyLocalError('Missing lease');
+    expect(registry.findBlocked('vault', 'owner')).toBeUndefined();
+    registry.releaseRecovery('vault', 'owner', token, lease);
+    expect(registry.findBlocked('vault', 'owner')).toBeDefined();
+  });
+
+  it('retains an unknown deposit and blocks a new deposit into the same vault', () => {
+    const registry = createPermitStakeWorkflowRegistry();
+    const deposit = makeDepositWorkflow({
+      type: 'unknown',
+      chainConfirmed: false,
+    });
+    const token = registry.reserve('vault', 'owner', deposit.workflow);
+    expect(registry.findBlocked('vault', 'owner')).toMatchObject({
+      token,
+      attemptId: 'deposit-attempt',
+    });
+    expect(
+      registry.reserve(
+        'vault',
+        'owner',
+        makeDepositWorkflow({ type: 'sending' }).workflow,
+      ),
+    ).toBeUndefined();
+  });
+
+  it('keeps a deposit that reported its hash after the recheck', () => {
+    const registry = createPermitStakeWorkflowRegistry();
+    const deposit = makeDepositWorkflow({
+      type: 'unknown',
+      chainConfirmed: false,
+    });
+    registry.reserve('vault', 'owner', deposit.workflow);
+    const blocked = registry.findBlocked('vault', 'owner');
+    if (!blocked) throw new OneKeyLocalError('Missing blocked deposit');
+    deposit.setStatus({ type: 'handedOff', txid: '0xlate' });
+    expect(registry.findBlocked('vault', 'owner')).toBeUndefined();
+    expect(registry.find('vault', 'owner')).toBeDefined();
+  });
+
+  it('shows the blocked deposit as its workflow changes', () => {
+    const registry = createPermitStakeWorkflowRegistry();
+    const deposit = makeDepositWorkflow({ type: 'sending' });
+    const { result } = renderHook(() =>
+      usePermitStakeWorkflowBlocked('vault', 'owner', registry),
+    );
+    expect(result.current).toBeUndefined();
+    let token: symbol | undefined;
+    act(() => {
+      token = registry.reserve('vault', 'owner', deposit.workflow);
+    });
+    expect(result.current).toBeUndefined();
+    act(() => {
+      deposit.setStatus({ type: 'unknown', chainConfirmed: false });
+    });
+    expect(result.current).toEqual({ token, attemptId: 'deposit-attempt' });
+    act(() => {
+      deposit.setStatus({ type: 'handedOff', txid: '0xlate' });
+    });
+    expect(result.current).toBeUndefined();
+  });
 });

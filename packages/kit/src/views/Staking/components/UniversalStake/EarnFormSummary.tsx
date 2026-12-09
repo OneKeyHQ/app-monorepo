@@ -13,11 +13,9 @@ import {
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
-import { useReducedMotion } from 'react-native-reanimated';
 
 import {
   Accordion,
-  AnimatePresence,
   HeightTransition,
   Icon,
   SizableText,
@@ -28,9 +26,9 @@ import {
 import type { IColorTokens, IElement } from '@onekeyhq/components';
 import {
   ANIMATE_ONLY_OPACITY,
-  ANIMATE_ONLY_OPACITY_TRANSFORM,
   ANIMATE_ONLY_TRANSFORM,
 } from '@onekeyhq/components/src/utils/animationConstants';
+import { isEarnDesktopDesignPlatform } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -51,11 +49,6 @@ import {
   readEarnAmountToken,
 } from '../ProtocolDetails/EarnAmountText';
 import { EarnTooltip } from '../ProtocolDetails/EarnTooltip';
-
-import {
-  scaleOutcomeFiat,
-  useEarnOutcomePreview,
-} from './earnOutcomePreviewStore';
 
 const TABULAR_NUMS: ['tabular-nums'] = ['tabular-nums'];
 const FADE_IN = { opacity: 0 } as const;
@@ -153,12 +146,6 @@ function mergeCarriedRows(carried: ReactElement[], own: ReactElement[]) {
     ...own.filter((row) => !carriedKeys.has(row.key)),
   ];
 }
-
-// From a pick in the deposit modal's protocol list until the form is the
-// picked protocol's (the list folds first): the figures on screen dim, as
-// they are about to change, and the button doesn't act for the protocol
-// being left
-export const EarnFormSwitchingContext = createContext(false);
 
 // The form's protocol slot holds every offer as a list of cards (the Earn
 // window where it is too narrow for the offers beside the form). What an
@@ -454,10 +441,8 @@ export function EarnFormValue({
   isLoading?: boolean;
 }) {
   const quoting = useContext(EarnFormQuotingContext);
-  const isSwitching = useContext(EarnFormSwitchingContext);
   const isQuoting = isLoading ?? quoting.isQuoting;
-  const isDimmed =
-    isLoading === undefined ? quoting.isDimmed : isLoading || isSwitching;
+  const isDimmed = isLoading === undefined ? quoting.isDimmed : isLoading;
   // A value there as the row mounts shows at once; one that comes later
   // fades in
   const isMountedRef = useRef(false);
@@ -791,10 +776,6 @@ function sumOutcomeFiat(values: IEarnOutcomeValue[]): string | undefined {
 // stays put as the figures come and go
 const HERO_FIGURE_HEIGHT = 36;
 const HERO_PARTS_HEIGHT = 20;
-// How far the figure travels as an offer pointed at takes its place
-const HERO_TURN = 8;
-const HERO_TURN_IN = { opacity: 0, y: HERO_TURN } as const;
-const HERO_TURN_OUT = { opacity: 0, y: -HERO_TURN } as const;
 
 /**
  * The windows' result, as the home's Net Worth stands: its label over one
@@ -839,15 +820,6 @@ function EarnOutcomeHero({
   } else if (outcome.isCost) {
     color = '$textCritical';
   }
-  // The pointer on another offer: what the same amount would earn there, in
-  // the figure's place until the pointer leaves. Its tokens are the picked
-  // offer's, so their line steps out meanwhile
-  const reduceMotion = useReducedMotion();
-  const previewRatio = useEarnOutcomePreview();
-  const preview =
-    outcome.isEarning && total && previewRatio !== undefined
-      ? scaleOutcomeFiat(total, previewRatio)
-      : undefined;
   const figureText = (
     <SizableText
       size="$heading3xl"
@@ -855,7 +827,7 @@ function EarnOutcomeHero({
       fontVariant={TABULAR_NUMS}
       numberOfLines={1}
     >
-      {preview ?? figure}
+      {figure}
     </SizableText>
   );
   return (
@@ -868,41 +840,10 @@ function EarnOutcomeHero({
         animateOnly={ANIMATE_ONLY_OPACITY}
         enterStyle={fadesIn && hasValues ? FADE_IN : undefined}
       >
-        {reduceMotion ? (
-          <XStack h={HERO_FIGURE_HEIGHT} ai="center">
-            {figureText}
-          </XStack>
-        ) : (
-          // The offer's figure comes up as the picked one's leaves, and
-          // back; from one offer to the next it changes in place
-          <XStack h={HERO_FIGURE_HEIGHT}>
-            <AnimatePresence initial={false}>
-              <XStack
-                key={preview ? 'preview' : 'own'}
-                testID={preview && testID ? `${testID}-preview` : undefined}
-                position="absolute"
-                t={0}
-                b={0}
-                l={0}
-                r={0}
-                ai="center"
-                transition="quick"
-                animateOnly={ANIMATE_ONLY_OPACITY_TRANSFORM}
-                enterStyle={HERO_TURN_IN}
-                exitStyle={HERO_TURN_OUT}
-              >
-                {figureText}
-              </XStack>
-            </AnimatePresence>
-          </XStack>
-        )}
-        <XStack
-          h={HERO_PARTS_HEIGHT}
-          ai="center"
-          opacity={preview ? 0 : 1}
-          transition={reduceMotion ? undefined : 'quick'}
-          animateOnly={ANIMATE_ONLY_OPACITY}
-        >
+        <XStack h={HERO_FIGURE_HEIGHT} ai="center">
+          {figureText}
+        </XStack>
+        <XStack h={HERO_PARTS_HEIGHT} ai="center">
           <SizableText
             size="$bodyMd"
             color="$textSubdued"
@@ -1111,7 +1052,7 @@ function EarnFormDetails({ rows }: { rows: ReactElement[] }) {
         {/* A row like the others, quieter than the figures it hides */}
         <Accordion.Trigger
           unstyled
-          {...(platformEnv.isDesktop
+          {...(isEarnDesktopDesignPlatform()
             ? { 'aria-controls': detailsContentId }
             : undefined)}
           flexDirection="row"
@@ -1146,7 +1087,9 @@ function EarnFormDetails({ rows }: { rows: ReactElement[] }) {
         <Accordion.HeightAnimator
           ref={animatorRef}
           transition="fast"
-          {...(platformEnv.isDesktop ? { id: detailsContentId } : undefined)}
+          {...(isEarnDesktopDesignPlatform()
+            ? { id: detailsContentId }
+            : undefined)}
         >
           <Accordion.Content
             transition="fast"
@@ -1215,7 +1158,6 @@ export function EarnFormSummary({
   isLendingMarket?: boolean;
 }) {
   const carry = useContext(EarnOutcomeCarryContext);
-  const isSwitching = useContext(EarnFormSwitchingContext);
   const isCompact = useContext(EarnFormCompactContext);
   const part = useContext(EarnFormSummaryPartContext);
   // Figures there as the form mounts are on screen already (the last
@@ -1287,9 +1229,9 @@ export function EarnFormSummary({
   const rowsQuoting = useMemo(
     () => ({
       isQuoting: Boolean(isLoading),
-      isDimmed: Boolean(isLoading) || isDimmed || isSwitching,
+      isDimmed: Boolean(isLoading) || isDimmed,
     }),
-    [isDimmed, isLoading, isSwitching],
+    [isDimmed, isLoading],
   );
   const shouldFold = shownRows.length > VISIBLE_ROW_LIMIT;
   let visibleRows = shouldFold
@@ -1311,7 +1253,7 @@ export function EarnFormSummary({
         <EarnOutcomeHero
           testID="earn-form-outcome"
           outcome={shownOutcome}
-          isDimmed={Boolean(isOutcomeLoading) || isDimmed || isSwitching}
+          isDimmed={Boolean(isOutcomeLoading) || isDimmed}
           fadesIn={!isFirstRenderRef.current}
         />
       </YStack>
@@ -1359,7 +1301,7 @@ export function EarnFormSummary({
                 testID="earn-form-outcome"
                 outcome={shownOutcome}
                 isLoading={isOutcomeLoading}
-                isDimmed={Boolean(isOutcomeLoading) || isDimmed || isSwitching}
+                isDimmed={Boolean(isOutcomeLoading) || isDimmed}
                 fadesIn={!isFirstRenderRef.current}
               />
             </YStack>

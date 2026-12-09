@@ -13,6 +13,7 @@ import {
   Skeleton,
   Spinner,
   Stack,
+  Tooltip,
   XStack,
   YStack,
   useMedia,
@@ -23,10 +24,14 @@ import { NetworkAvatarBase } from '@onekeyhq/kit/src/components/NetworkAvatar';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import type { IBorrowReserveFormTab } from '@onekeyhq/shared/src/routes';
+import type { IBorrowReserveSide } from '@onekeyhq/shared/src/routes';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
+import type { IBorrowMarketItem } from '@onekeyhq/shared/types/staking';
 
+import { getBorrowMarketLabel } from '../../../Borrow/borrowMarketDisplayName';
+import { buildBorrowMarketKey } from '../../../Borrow/borrowMarketKey';
 import { ProtocolImage } from '../../../Staking/components/ProtocolDisplayShared';
+import { EarnAccountMarketsError } from '../../components/desktopHome/EarnAccountMarketsError';
 import { ANIMATE_ONLY_BG_COLOR } from '../../components/desktopHome/earnDesktopColorEase';
 import { useEarnDesktopHomeCopy } from '../../components/desktopHome/earnDesktopHomeCopy';
 import { buildKeyboardPressProps } from '../../components/desktopHome/earnDesktopPressable';
@@ -36,6 +41,11 @@ import {
   EarnHeaderPickCell,
   EarnHeaderPickRow,
 } from '../../components/desktopHome/EarnHeaderPick';
+import { EarnEmptyPlaceholder } from '../../components/EarnListEmptyState';
+import {
+  isEarnDesktopDesignPlatform,
+  useIsEarnDesktopDesign,
+} from '../../hooks/useEarnLayout';
 import { getEarnAssetClassLabel } from '../EarnAssetSelect/earnAssetClassLabel';
 import { EarnAssetLogos } from '../EarnAssetSelect/EarnAssetLogos';
 import { sortAssetSelectTokens } from '../EarnAssetSelect/earnAssetSelect.utils';
@@ -102,6 +112,7 @@ export function getLoanBlockText({
   route,
   currency,
   earnCopy,
+  collateralOffText,
 }: {
   block: ILoanRouteBlock;
   route: ILoanRoute;
@@ -114,12 +125,16 @@ export function getLoanBlockText({
     | 'loanMaxLtv'
     | 'loanDataUnavailable'
   >;
+  // The way to turn the collateral's switch on names the reason
+  collateralOffText: string;
 }) {
   switch (block.kind) {
     case 'account':
       return earnCopy.loanNoAccount(route.market.network.name);
     case 'borrowable':
       return earnCopy.loanNotLent(route.borrow.symbol, block.eModeLabel);
+    case 'collateralOff':
+      return collateralOffText;
     case 'dataUnavailable':
       return earnCopy.loanDataUnavailable;
     case 'liquidity':
@@ -153,10 +168,38 @@ export type ILoanRouteItem = {
 };
 
 // A reserve page of the picked market: its supplied token's or its loan's
-export type ILoanReserveSide = Extract<
-  IBorrowReserveFormTab,
-  'supply' | 'borrow'
->;
+export type ILoanReserveSide = IBorrowReserveSide;
+
+/**
+ * The route the check goes to unpicked: the best one Pay with pays directly
+ * (the wallet's largest holding of the collateral is there), else the best
+ * one that lends the pair, then one that takes a supply alone. Given a
+ * market, only that market's routes (a reserve page's Borrow, P293)
+ */
+export function pickUsableLoanItem<T extends ILoanRouteItem>(
+  items: T[],
+  {
+    paysDirectly,
+    stopsPlan,
+    marketKey,
+  }: {
+    paysDirectly: (item: T) => boolean;
+    stopsPlan: (block?: ILoanRouteBlock) => boolean;
+    marketKey?: string;
+  },
+): T | undefined {
+  const list = marketKey
+    ? items.filter(
+        (item) => buildBorrowMarketKey(item.route.market) === marketKey,
+      )
+    : items;
+  return (
+    list.find((item) => !item.metrics.block && paysDirectly(item)) ??
+    list.find((item) => !item.metrics.block) ??
+    list.find((item) => !stopsPlan(item.metrics.block) && paysDirectly(item)) ??
+    list.find((item) => !stopsPlan(item.metrics.block))
+  );
+}
 
 // Under the market's name, past its logo
 const FIGURES_INDENT = '$12';
@@ -268,6 +311,8 @@ function PairOnMarketImage({
           position="absolute"
           bottom={-2}
           right={-2}
+          // A 1 px ring of the page's color around the network logo: a stroke,
+          // not spacing
           p={1}
           bg="$bgApp"
           borderRadius="$1.5"
@@ -284,7 +329,9 @@ function PairOnMarketImage({
   );
 }
 
-function MarketCell({
+// The market's logo and name, its network and what comes before the supply
+// as marks; the phone panel's market card leads with it too
+export function LoanMarketCell({
   route,
   pairLabel,
   payPath,
@@ -312,16 +359,10 @@ function MarketCell({
         // market
         <ProtocolImage logoURI={route.market.logoURI} />
       )}
-      <YStack flex={1} minWidth={0} gap="$0.5">
+      <YStack flex={1} minWidth={0}>
         {/* The market, then its network and what comes before the supply
             (a swap, a bridge) as marks, as on the Earn window's cards */}
-        <XStack
-          ai="center"
-          columnGap="$1.5"
-          rowGap="$0.5"
-          minWidth={0}
-          flexWrap="wrap"
-        >
+        <XStack ai="center" columnGap="$2" minWidth={0} flexWrap="wrap">
           <SizableText
             size="$bodyLgMedium"
             numberOfLines={1}
@@ -412,7 +453,7 @@ function RouteFigure({
   isLoading?: boolean;
 }) {
   return (
-    <YStack flex={1} minWidth={0} gap="$0.5">
+    <YStack flex={1} minWidth={0}>
       <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
         {label}
       </SizableText>
@@ -495,7 +536,9 @@ function RouteReasonLine({
 // the result, the three figures and the reason line's room, so the cards
 // that come take the place it held
 function RouteRowSkeleton() {
-  if (platformEnv.isDesktop) {
+  const isDesktopDesign = useIsEarnDesktopDesign();
+  // The card it stands in for has one shape at every width
+  if (isEarnDesktopDesignPlatform()) {
     return (
       <YStack
         gap="$3"
@@ -526,7 +569,8 @@ function RouteRowSkeleton() {
             </YStack>
           ))}
         </XStack>
-        <Stack h={REASON_LINE_HEIGHT} />
+        {/* The reason line's room, where the card has the line (P) */}
+        {isDesktopDesign ? null : <Stack h={REASON_LINE_HEIGHT} />}
       </YStack>
     );
   }
@@ -534,7 +578,8 @@ function RouteRowSkeleton() {
     <YStack
       gap="$3"
       px="$4"
-      py="$3.5"
+      // As the card: its 12 px and its 1 px border
+      py={13}
       bg="$bgSubdued"
       borderRadius="$3"
       borderCurve="continuous"
@@ -543,12 +588,12 @@ function RouteRowSkeleton() {
       <XStack ai="center" gap="$3">
         <XStack ai="center" gap="$3" flex={1} minWidth={0}>
           <Skeleton w="$9" h="$9" borderRadius="$2" />
-          <YStack gap="$0.5">
+          <YStack>
             <Skeleton.BodyLg w={96} />
             <Skeleton.BodySm w={56} />
           </YStack>
         </XStack>
-        <YStack ai="flex-end" gap="$0.5">
+        <YStack ai="flex-end">
           <Skeleton.BodyLg w={56} />
           <Skeleton.BodySm w={48} />
         </YStack>
@@ -556,13 +601,86 @@ function RouteRowSkeleton() {
       </XStack>
       <XStack pl={FIGURES_INDENT} pr="$9" gap="$3">
         {[0, 1, 2].map((index) => (
-          <YStack key={index} flex={1} minWidth={0} gap="$0.5">
+          <YStack key={index} flex={1} minWidth={0}>
             <Skeleton.BodySm w={56} />
             <Skeleton.BodyMd w={48} />
           </YStack>
         ))}
       </XStack>
       <Stack h={REASON_LINE_HEIGHT} />
+    </YStack>
+  );
+}
+
+// A market whose reserves didn't load keeps a card among the markets
+// (GLOBAL-08): its logo, name and network over grey figures, what failed and
+// Retry, which reads every market that failed again. Nothing in it moves
+// until Retry is pressed
+function RouteRowFailed({
+  market,
+  onRetry,
+}: {
+  market: IBorrowMarketItem;
+  onRetry: () => Promise<void>;
+}) {
+  const earnCopy = useEarnDesktopHomeCopy();
+  const isDesktopPlatform = isEarnDesktopDesignPlatform();
+  return (
+    <YStack
+      testID={`earn-loan-route-failed-${buildBorrowMarketKey(market)}`}
+      gap="$3"
+      px="$4"
+      // As the card: the D card's 16 px, the P card's 12 px and its border
+      py={isDesktopPlatform ? '$4' : 13}
+      bg="$bgSubdued"
+      borderRadius="$3"
+      borderCurve="continuous"
+    >
+      <XStack ai="center" gap="$3" minHeight={42}>
+        <XStack ai="center" gap="$3" minWidth={0} flex={1}>
+          <ProtocolImage logoURI={market.logoURI} />
+          <XStack
+            ai="center"
+            columnGap="$2"
+            minWidth={0}
+            flex={1}
+            flexWrap="wrap"
+          >
+            <SizableText
+              size="$bodyLgMedium"
+              numberOfLines={1}
+              flexShrink={1}
+              minWidth={0}
+            >
+              {getBorrowMarketLabel(market)}
+            </SizableText>
+            <OfferMark
+              label={market.network.name}
+              imageUri={market.network.logoURI}
+            />
+          </XStack>
+        </XStack>
+        <YStack ai="flex-end" gap="$2" aria-hidden>
+          <EarnEmptyPlaceholder width={56} />
+          <EarnEmptyPlaceholder width={48} height={8} />
+        </YStack>
+        <Stack w={CHECK_SIZE} h={CHECK_SIZE} flexShrink={0} />
+      </XStack>
+      <XStack pl={FIGURES_INDENT} pr="$9" gap="$3" aria-hidden>
+        {[0, 1, 2].map((index) => (
+          <YStack key={index} flex={1} minWidth={0} gap="$2" pt="$1">
+            <EarnEmptyPlaceholder width={56} height={8} />
+            <EarnEmptyPlaceholder width={48} height={10} />
+          </YStack>
+        ))}
+      </XStack>
+      <YStack pl={FIGURES_INDENT}>
+        <EarnAccountMarketsError
+          testID="earn-loan-router-reserves-retry"
+          title={earnCopy.loadFailed}
+          onRetry={onRetry}
+        />
+      </YStack>
     </YStack>
   );
 }
@@ -596,11 +714,11 @@ function ReserveLink({
       alignSelf="flex-start"
       maxWidth="100%"
       ai="center"
-      gap="$1.5"
+      gap="$2"
+      h="$6"
       // The logo keeps the figures' edge; the pressed fill reaches past it
-      mx="$-1.5"
-      px="$1.5"
-      py="$0.5"
+      mx="$-2"
+      px="$2"
       borderRadius="$2"
       borderCurve="continuous"
       userSelect="none"
@@ -713,6 +831,7 @@ function RouteRow({
   const earnCopy = useEarnDesktopHomeCopy();
   const intl = useIntl();
   const reduceMotion = useReducedMotion();
+  const isDesktopDesign = useIsEarnDesktopDesign();
   const { route, metrics } = item;
   const { block } = metrics;
   const isBlocked = item.isBlocked ?? Boolean(block);
@@ -745,6 +864,55 @@ function RouteRow({
   // The position's Net APY there after the plan; where none holds (it would
   // owe more than it holds), what the plan makes or costs a year
   const yearly = metrics.netApy === undefined ? metrics.annualNet : undefined;
+  // Why the market can't take the loan. An exceeded limit is said by the
+  // limit itself, in red: nothing repeats it (11-12)
+  const blockText =
+    block && block.kind !== 'maxLtv'
+      ? getLoanBlockText({
+          block,
+          route,
+          currency,
+          earnCopy,
+          collateralOffText: intl.formatMessage({
+            id: ETranslations.defi_enable_as_collateral__title,
+          }),
+        })
+      : undefined;
+  // 42 px as the canvas's card top, its lines centred in it; marks that
+  // wrap on a narrow card may grow it
+  const topRow = (
+    <XStack ai="center" gap="$3" minHeight={42}>
+      <LoanMarketCell
+        route={route}
+        pairLabel={item.pairLabel}
+        payPath={item.payPath}
+        ringColor={cardColor}
+        hoverRingColor={
+          isSelected || isBlocked || !isSettled ? undefined : '$bgHover'
+        }
+      />
+      {/* What the plan makes here, named under it */}
+      <YStack ai="flex-end" flexShrink={0}>
+        <SizableText
+          size="$bodyLgMedium"
+          color={textColor ?? netApyColor(yearly ?? metrics.netApy)}
+          numberOfLines={1}
+        >
+          {yearly !== undefined
+            ? formatLoanNet(yearly, currency)
+            : formatLoanPercent(metrics.netApy)}
+        </SizableText>
+        <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
+          {yearly !== undefined ? earnCopy.aYear : netApyLabel}
+        </SizableText>
+      </YStack>
+      <RouteCheck
+        isSelected={isSelected}
+        isBlocked={isBlocked}
+        isWaiting={!isSettled}
+      />
+    </XStack>
+  );
   return (
     <YStack
       ref={nodeRef}
@@ -771,37 +939,18 @@ function RouteRow({
       enterStyle={reduceMotion ? undefined : FADE_IN}
       {...pressProps}
     >
-      <XStack ai="center" gap="$3">
-        <MarketCell
-          route={route}
-          pairLabel={item.pairLabel}
-          payPath={item.payPath}
-          ringColor={cardColor}
-          hoverRingColor={
-            isSelected || isBlocked || !isSettled ? undefined : '$bgHover'
-          }
+      {/* D says why as the card is hovered, the card keeping one shape; P
+          on a line of the card (G5.19) */}
+      {isDesktopDesign && blockText ? (
+        <Tooltip
+          placement="top"
+          renderContent={blockText}
+          renderTrigger={topRow}
+          triggerAsChild
         />
-        {/* What the plan makes here, named under it */}
-        <YStack ai="flex-end" flexShrink={0} gap="$0.5">
-          <SizableText
-            size="$bodyLgMedium"
-            color={textColor ?? netApyColor(yearly ?? metrics.netApy)}
-            numberOfLines={1}
-          >
-            {yearly !== undefined
-              ? formatLoanNet(yearly, currency)
-              : formatLoanPercent(metrics.netApy)}
-          </SizableText>
-          <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
-            {yearly !== undefined ? earnCopy.aYear : netApyLabel}
-          </SizableText>
-        </YStack>
-        <RouteCheck
-          isSelected={isSelected}
-          isBlocked={isBlocked}
-          isWaiting={!isSettled}
-        />
-      </XStack>
+      ) : (
+        topRow
+      )}
       <XStack pl={indent} pr="$9" gap="$3">
         <RouteFigure
           label={intl.formatMessage({ id: ETranslations.defi_supply_apy })}
@@ -829,18 +978,14 @@ function RouteRow({
           isLoading={!item.facts}
         />
       </XStack>
-      <RouteReasonLine
-        // An exceeded limit is said by the limit itself, in red: no line
-        // repeats it (11-12)
-        text={
-          block && block.kind !== 'maxLtv'
-            ? getLoanBlockText({ block, route, currency, earnCopy })
-            : undefined
-        }
-        isReserved={!isSettled}
-        indent={indent}
-        testID={`earn-loan-route-block-${route.key}`}
-      />
+      {isDesktopDesign ? null : (
+        <RouteReasonLine
+          text={blockText}
+          isReserved={!isSettled}
+          indent={indent}
+          testID={`earn-loan-route-block-${route.key}`}
+        />
+      )}
       {onOpenReserve ? (
         // Folded, the card's gap above them goes too
         <YStack mt={-CARD_GAP}>
@@ -894,6 +1039,8 @@ export function LoanRouteList({
   netApyLabel,
   onSelect,
   onOpenReserve,
+  failedMarkets = [],
+  onRetryFailed,
 }: {
   items: ILoanRouteItem[];
   selectedKey?: string;
@@ -906,6 +1053,9 @@ export function LoanRouteList({
   netApyLabel: string;
   onSelect: (key: string) => void;
   onOpenReserve?: (route: ILoanRoute, side: ILoanReserveSide) => void;
+  // Markets whose reserves didn't load: a card each after the ones that did
+  failedMarkets?: IBorrowMarketItem[];
+  onRetryFailed?: () => Promise<void>;
 }) {
   const intl = useIntl();
   const reduceMotion = useReducedMotion();
@@ -984,6 +1134,20 @@ export function LoanRouteList({
       </YStack>
     );
   }
+  const failedCards = onRetryFailed
+    ? failedMarkets.map((market) => (
+        <RouteRowFailed
+          key={buildBorrowMarketKey(market)}
+          market={market}
+          onRetry={onRetryFailed}
+        />
+      ))
+    : [];
+  // Where only a failed market could have offered the pair, its card says
+  // so: "no market" would not be true
+  if (!items.length && failedCards.length) {
+    return <YStack gap="$2">{failedCards}</YStack>;
+  }
   if (!items.length) {
     return (
       <YStack
@@ -999,7 +1163,7 @@ export function LoanRouteList({
       </YStack>
     );
   }
-  return (
+  const list = (
     <YStack
       testID="earn-loan-routes"
       role="radiogroup"
@@ -1021,6 +1185,15 @@ export function LoanRouteList({
       ))}
     </YStack>
   );
+  // A failed card can't be picked: it stands after the group, not in it
+  return failedCards.length ? (
+    <YStack gap="$2">
+      {list}
+      {failedCards}
+    </YStack>
+  ) : (
+    list
+  );
 }
 
 // ---------- The picks ----------
@@ -1040,6 +1213,8 @@ export type ILoanPickSide = {
   tokens: IEarnAssetSelectToken[];
   purpose: IEarnAssetSelectPurpose;
   disabled?: boolean;
+  // Held while a press runs: inert, at full opacity (LOANS-17)
+  locked?: boolean;
   loading?: boolean;
   // The token's logo before the list is in
   fallbackLogoURI?: string;
@@ -1063,6 +1238,8 @@ function LoanPickHalf({
   const intl = useIntl();
   const { testID, caption, pick, tokens, purpose, fallbackLogoURI, onPress } =
     side;
+  // 14 px: the amount box's own inset, so the pick's text lines up with
+  // the amount under it
   const seamPadding = hasArrow ? PICK_ARROW_CLEARANCE : '$3.5';
   const kindLogos = useMemo(
     () =>
@@ -1084,35 +1261,36 @@ function LoanPickHalf({
     pick.kind === 'class'
       ? getEarnAssetClassLabel(intl, pick.assetClass)
       : (token?.symbol ?? pick.symbol);
+  const isInert = Boolean(side.disabled || side.locked);
   return (
     <YStack
       testID={testID}
       role="button"
-      disabled={side.disabled}
-      aria-disabled={side.disabled}
+      disabled={isInert}
+      aria-disabled={isInert}
       opacity={side.disabled ? 0.5 : 1}
       // The logos' rings follow its color as it is hovered
       group
       flex={1}
       flexBasis={0}
       minWidth={0}
-      gap="$0.5"
-      py="$2.5"
+      gap="$1"
+      py="$2"
       pl={isTrailing ? seamPadding : '$3.5'}
       pr={isTrailing ? '$3.5' : seamPadding}
       bg="$bgSubdued"
-      hoverStyle={side.disabled ? undefined : { bg: '$bgHover' }}
-      pressStyle={side.disabled ? undefined : { bg: '$bgActive' }}
+      hoverStyle={isInert ? undefined : { bg: '$bgHover' }}
+      pressStyle={isInert ? undefined : { bg: '$bgActive' }}
       borderRadius="$3"
       borderCurve="continuous"
       userSelect="none"
-      cursor={side.disabled ? 'default' : 'pointer'}
-      onPress={side.disabled ? undefined : onPress}
-      {...buildKeyboardPressProps(side.disabled ? undefined : onPress, 2)}
+      cursor={isInert ? 'default' : 'pointer'}
+      onPress={isInert ? undefined : onPress}
+      {...buildKeyboardPressProps(isInert ? undefined : onPress, 2)}
     >
       {/* The side's role, then where it is, as Swap's boxes say "From" and
           the network */}
-      <XStack testID={`${testID}-network`} ai="center" gap="$1.5" minWidth={0}>
+      <XStack testID={`${testID}-network`} ai="center" gap="$2" minWidth={0}>
         <SizableText
           size="$bodySm"
           color="$textSubdued"
@@ -1190,6 +1368,7 @@ function LoanPickCell({ side }: { side: ILoanPickSide }) {
   return (
     <EarnHeaderPickCell
       disabled={side.disabled}
+      locked={side.locked}
       loading={side.loading}
       testID={testID}
       label={caption}
@@ -1215,11 +1394,14 @@ function LoanPickCell({ side }: { side: ILoanPickSide }) {
 // changes the network alone; the token lists are the picks' own (11-11)
 export function LoanPickNetwork({
   disabled,
+  locked,
   network,
   networks,
   onSelect,
 }: {
   disabled?: boolean;
+  // Held while a press runs (LOANS-17)
+  locked?: boolean;
   // None, every network
   network?: IEarnAssetSelectNetwork;
   networks: IEarnAssetSelectNetwork[];
@@ -1229,6 +1411,7 @@ export function LoanPickNetwork({
     <EarnHeaderNetworkMenu
       testID="earn-loan-pick-network"
       disabled={disabled}
+      locked={locked}
       selectedId={network?.id}
       selected={network}
       networks={networks}

@@ -4,7 +4,6 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type {
   IEarnRewardsPortfolioResponse,
   IEarnRewardsPortfolioStage,
@@ -94,7 +93,7 @@ export function useRewardsPortfolio({
 
   const { result, isLoading, run } = usePromiseResult<IRewardsRead | undefined>(
     async () => {
-      if (!hasAccount || !isActive) {
+      if (!hasAccount) {
         return undefined;
       }
       readSequenceRef.current += 1;
@@ -131,14 +130,14 @@ export function useRewardsPortfolio({
       indexedAccountId,
       stage,
       networkIds,
-      isActive,
       scopeKey,
       generation,
     ],
     {
       watchLoading: true,
+      overrideIsFocused: (focused) => focused && isActive,
       revalidateOnFocus: true,
-      resumeOnEffectReconnect: platformEnv.isDesktop,
+      resumeOnEffectReconnect: true,
     },
   );
 
