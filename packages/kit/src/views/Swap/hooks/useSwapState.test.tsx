@@ -558,6 +558,36 @@ describe('useSwapActionState zero-balance deposit gate', () => {
     expect(result.current.disabled).toBe(false);
   });
 
+  it('offers the top-up entry for a shortfall against an unverified balance', () => {
+    const { store, Wrapper } = createWrapper();
+    store.set(swapTypeSwitchAtom(), ESwapTabSwitchType.LIMIT);
+    store.set(swapSelectFromTokenAtom(), payToken);
+    store.set(swapSelectToTokenAtom(), btcToken);
+    store.set(swapFromTokenAmountAtom(), { value: '10', isInput: true });
+    store.set(swapToTokenAmountAtom(), { value: '1', isInput: false });
+    // A fetch fallback: the figure is known but not stamped as verified.
+    store.set(swapSelectedFromTokenBalanceAtom(), '5');
+    store.set(swapSelectedTokenBalanceMetaAtom(), (meta) => ({
+      ...meta,
+      from: {
+        ...buildSwapBalanceOwner({
+          token: payToken,
+          accountAddress: mockFromAddressInfo.address,
+          accountIdentity: buildSwapBalanceAccountIdentity(fromAccountInfo),
+        }),
+        unverified: true,
+      },
+    }));
+
+    const { result } = renderHook(() => useSwapActionState(), {
+      wrapper: Wrapper,
+    });
+
+    expect(result.current.shouldDepositToTrade).toBe(true);
+    expect(result.current.label).toBe(ETranslations.swap_top_up_token__action);
+    expect(result.current.disabled).toBe(false);
+  });
+
   it.each(['0', '5'])(
     'keeps the insufficient label when selling a stock token with balance %s',
     (balance) => {

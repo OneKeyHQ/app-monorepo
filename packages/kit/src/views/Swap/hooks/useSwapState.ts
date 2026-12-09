@@ -849,6 +849,9 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
     ) {
       infoRes.disable = true;
     }
+    // Set when the insufficient-balance label below fires for a plain
+    // shortfall, including from a balance the deposit verdict cannot verify.
+    let hasReportedShortfall = false;
     if (isQuoteActionLoading || swapApprovingMatchLoading || buildTxFetching) {
       infoRes.disable = true;
     } else {
@@ -920,6 +923,7 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
               { token: fromToken.symbol },
             );
         infoRes.disable = true;
+        hasReportedShortfall = balanceBN.lt(fromTokenAmountBN);
       }
 
       if (!fromToken || !toToken) {
@@ -1012,6 +1016,7 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
             ? selectedFromTokenBalance
             : verifiedBalance,
         amount: rawFromAmount,
+        hasReportedShortfall,
         isStockSell: Boolean(fromToken?.isStock),
         hasFromToken: !!fromToken,
         hasToToken: !!toToken,

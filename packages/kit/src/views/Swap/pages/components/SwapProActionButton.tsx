@@ -315,6 +315,9 @@ const SwapProActionButton = ({
           token: inputToken as ISwapToken | undefined,
         }),
         amount: rawFromAmount || undefined,
+        // Covers a balance not yet stamped for this account, which would
+        // otherwise fall through to the disabled insufficient-balance label.
+        hasReportedShortfall: !hasEnoughBalance,
         isStockSell: Boolean(inputToken?.isStock),
         hasFromToken: !!inputToken,
         hasToToken: !!toToken,
@@ -322,6 +325,7 @@ const SwapProActionButton = ({
         noProviderSupportsTrade: shouldShowNoProviderSupport,
       }),
     [
+      hasEnoughBalance,
       inputToken,
       rawFromAmount,
       shouldShowNoProviderSupport,
