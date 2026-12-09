@@ -12,7 +12,8 @@ export function EarnDoneReceiptRow({
   target?: string;
   targetLogoURI?: string;
   amount: string;
-  accessibilityLabel: string;
+  // Read in place of the row's own text, where a sentence says it better
+  accessibilityLabel?: string;
 }) {
   const reduceMotion = useReducedMotion();
   return (

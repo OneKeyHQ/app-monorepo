@@ -215,8 +215,20 @@ export interface ISwapTabPrefill {
 }
 
 export interface ISwapInitParams {
+  stockFunding?: {
+    accountKey: string;
+    indexedAccountId?: string;
+    otherWalletTypeAccountId?: string;
+  };
   // The current Market token side; resolved using Swap's loaded capabilities.
   marketSwapDirection?: 'from' | 'to';
+  importFromAccount?: {
+    networkId: string;
+    walletId: string;
+    indexedAccountId: string;
+    accountId: string;
+    deriveType: IAccountDeriveTypes;
+  };
   importFromToken?: ISwapToken;
   importToToken?: ISwapToken;
   importAccountKey?: string;
@@ -913,6 +925,10 @@ export interface ISwapState {
   // From-token balance is a loaded zero: the action button becomes the
   // deposit entry instead of a disabled "insufficient balance" label.
   shouldDepositToTrade?: boolean;
+  // The pay balance cannot fund the typed amount and no top-up is offered
+  // (selling a stock token). Known without a quote, so the disabled label
+  // shows at once instead of the quote-loading state.
+  isBalanceInsufficient?: boolean;
 }
 
 export interface ISwapApproveAllowanceResponse {

@@ -1,0 +1,619 @@
+import { getFundingTxKey } from '@onekeyhq/kit/src/views/Borrow/pages/BorrowEModeNeedAction/useEModeFundingTx';
+import type { ICurrencyItem } from '@onekeyhq/shared/types';
+import { ESwapTxHistoryStatus } from '@onekeyhq/shared/types/swap/types';
+import type { ISwapTxHistory } from '@onekeyhq/shared/types/swap/types';
+
+import {
+  buildEarnBalanceNeed,
+  buildEarnResumedWays,
+  buildEarnWays,
+  ceilEarnWayAmount,
+  computeEarnFeeShortfall,
+  formatEarnWayAmount,
+  getEarnWayEta,
+  getEarnWayTokenAddress,
+  isEarnWayNeedShort,
+  isEarnWayShort,
+  resolveEarnFeeRowState,
+  shouldEstimateEarnFee,
+} from './earnWays.utils';
+
+import type { IEarnWayNeed, IEarnWaySource } from './earnWays.types';
+import type { IEarnWaysSupport } from './earnWays.utils';
+
+const eth = {
+  symbol: 'ETH',
+  name: 'Ether',
+  decimals: 18,
+  address: '',
+  isNative: true,
+};
+const usdc = {
+  symbol: 'USDC',
+  name: 'USD Coin',
+  decimals: 6,
+  address: '0xUSDC',
+  isNative: false,
+};
+const need: IEarnWayNeed = {
+  token: eth,
+  networkId: 'evm--42161',
+  accountId: 'account-a',
+  walletId: 'wallet-a',
+  amount: '0.001',
+  held: '0.0002',
+  priceUsd: '3000',
+};
+const source = (
+  key: string,
+  networkId: string,
+  token: IEarnWaySource['token'],
+  amount: string,
+  priceUsd: string,
+): IEarnWaySource => ({ key, networkId, token, amount, priceUsd });
+const everything: IEarnWaysSupport = {
+  canSwapOn: () => true,
+  canBridge: () => true,
+  canBuy: true,
+  canReceive: true,
+};
+
+describe('buildEarnWays', () => {
+  it('offers nothing while nothing is short', () => {
+    expect(
+      buildEarnWays({
+        need: { ...need, amount: '0' },
+        purpose: 'fee',
+        sources: [],
+        support: everything,
+      }),
+    ).toEqual([]);
+    expect(
+      buildEarnWays({
+        need: undefined,
+        purpose: 'fee',
+        sources: [],
+        support: everything,
+      }),
+    ).toEqual([]);
+  });
+
+  it('offers only the ways in from outside for an open need: nothing held pays (D124)', () => {
+    const open: IEarnWayNeed = {
+      ...need,
+      token: usdc,
+      networkId: 'evm--8453',
+      amount: '0',
+      held: '0',
+      open: true,
+    };
+    const ways = buildEarnWays({
+      need: open,
+      purpose: 'balance',
+      sources: [source('eth-base', 'evm--8453', eth, '0.0123', '3000')],
+      support: everything,
+    });
+    expect(ways.map((way) => way.key)).toEqual(['card', 'receive']);
+    expect(
+      buildEarnWays({
+        need: open,
+        purpose: 'balance',
+        sources: [],
+        support: { ...everything, canBuy: false },
+      }).map((way) => way.key),
+    ).toEqual(['receive']);
+  });
+
+  it('lists own balances first: a bridge of the same coin, a swap of another, then Card and Another wallet', () => {
+    const ways = buildEarnWays({
+      need,
+      purpose: 'balance',
+      sources: [
+        source('usdc-base', 'evm--8453', usdc, '184.77', '1'),
+        source('eth-base', 'evm--8453', eth, '0.0123', '3000'),
+      ],
+      support: everything,
+    });
+    expect(ways.map((way) => way.key)).toEqual([
+      'bridge:eth-base',
+      'swap:usdc-base',
+      'card',
+      'receive',
+    ]);
+    // 0.001 ETH plus the 2% margin, and its worth in USDC
+    expect(ways[0].fromAmount).toBe('0.00102');
+    expect(ways[1].fromAmount).toBe('3.06');
+  });
+
+  it('keeps only balances that cover the need with the margin, and the largest of each kind', () => {
+    const ways = buildEarnWays({
+      need,
+      purpose: 'balance',
+      sources: [
+        source('eth-op', 'evm--10', eth, '0.001', '3000'),
+        source('eth-base', 'evm--8453', eth, '0.0031', '3000'),
+        source('eth-bsc', 'evm--56', eth, '0.0123', '3000'),
+        source('usdc-small', 'evm--8453', usdc, '3', '1'),
+        source('usdc-base', 'evm--8453', usdc, '40', '1'),
+        source('usdc-op', 'evm--10', usdc, '170.85', '1'),
+        source('unpriced', 'evm--10', { ...usdc, symbol: 'X' }, '1000', '0'),
+      ],
+      support: everything,
+    });
+    expect(ways.map((way) => way.key)).toEqual([
+      'bridge:eth-bsc',
+      'swap:usdc-op',
+      'card',
+      'receive',
+    ]);
+  });
+
+  it('prefers a swap on the short network, but not for a fee the payer cannot start with', () => {
+    const sources = [
+      source('usdc-arb', 'evm--42161', usdc, '20', '1'),
+      source('usdc-base', 'evm--8453', usdc, '500', '1'),
+    ];
+    expect(
+      buildEarnWays({
+        need,
+        purpose: 'balance',
+        sources,
+        support: everything,
+      })[0].key,
+    ).toBe('swap:usdc-arb');
+    expect(
+      buildEarnWays({ need, purpose: 'fee', sources, support: everything })[0]
+        .key,
+    ).toBe('swap:usdc-arb');
+    expect(
+      buildEarnWays({
+        need: { ...need, held: '0' },
+        purpose: 'fee',
+        sources,
+        support: everything,
+      })[0].key,
+    ).toBe('swap:usdc-base');
+  });
+
+  it('never bridges the short balance to itself and respects swap support', () => {
+    const ways = buildEarnWays({
+      need,
+      purpose: 'balance',
+      sources: [
+        source('eth-arb', 'evm--42161', eth, '5', '3000'),
+        source('eth-base', 'evm--8453', eth, '5', '3000'),
+        source('usdc-base', 'evm--8453', usdc, '500', '1'),
+      ],
+      support: {
+        canSwapOn: () => false,
+        canBridge: (from) => from !== 'evm--8453',
+        canBuy: false,
+        canReceive: true,
+      },
+    });
+    expect(ways.map((way) => way.key)).toEqual(['receive']);
+  });
+
+  it('bridges a coin by the same name only at about the price of the one short', () => {
+    // A token merely named ETH, or one with no price, is no way in
+    const ways = buildEarnWays({
+      need,
+      purpose: 'balance',
+      sources: [
+        source(
+          'named-eth-base',
+          'evm--8453',
+          { ...eth, isNative: false, address: '0xnamed' },
+          '5',
+          '0.01',
+        ),
+        source('unpriced-eth-op', 'evm--10', eth, '5', '0'),
+      ],
+      support: everything,
+    });
+    expect(ways.map((way) => way.key)).toEqual(['card', 'receive']);
+  });
+
+  it("swaps another token by the short coin's name on its network, never the coin itself", () => {
+    const ways = buildEarnWays({
+      need: { ...need, token: usdc, amount: '10', held: '1', priceUsd: '1' },
+      purpose: 'balance',
+      sources: [
+        // The short token itself, whatever the list says it holds
+        source('usdc-arb', 'evm--42161', usdc, '500', '1'),
+        source(
+          'usdce-arb',
+          'evm--42161',
+          { ...usdc, address: '0xUSDCE' },
+          '50',
+          '1',
+        ),
+      ],
+      support: everything,
+    });
+    expect(ways.map((way) => way.key)).toEqual([
+      'swap:usdce-arb',
+      'card',
+      'receive',
+    ]);
+  });
+
+  it('caps what an own way sends at the balance', () => {
+    const [bridge] = buildEarnWays({
+      need: { ...need, amount: '1' },
+      purpose: 'balance',
+      sources: [source('eth-base', 'evm--8453', eth, '1.01', '3000')],
+      support: { ...everything, canBuy: false, canReceive: false },
+      margin: 0,
+    });
+    expect(bridge.fromAmount).toBe('1');
+  });
+});
+
+describe('computeEarnFeeShortfall', () => {
+  const currencyMap: Record<string, ICurrencyItem> = {
+    usd: {
+      id: 'usd',
+      unit: '$',
+      name: 'US Dollar',
+      type: ['fiat'],
+      value: '1',
+    },
+    eur: { id: 'eur', unit: '€', name: 'Euro', type: ['fiat'], value: '0.5' },
+  };
+  const base = {
+    feeFiatValue: '3',
+    feeCurrency: 'usd',
+    nativePrice: 3000,
+    nativePriceCurrency: 'usd',
+    currencyMap,
+    decimals: 18,
+  };
+
+  it.each([
+    ['zero', '0', '0.001'],
+    ['partial', '0.0004', '0.0006'],
+    ['enough', '0.002', '0'],
+  ])('compares the fee with a %s balance', (_, held, shortfall) => {
+    expect(computeEarnFeeShortfall({ ...base, held })).toEqual({
+      fee: '0.001',
+      shortfall,
+      priceUsd: '3000',
+    });
+  });
+
+  it('is never short when sponsored', () => {
+    expect(
+      computeEarnFeeShortfall({ ...base, held: '0', isSponsored: true })
+        ?.shortfall,
+    ).toBe('0');
+  });
+
+  it('adds the native amount the action itself spends', () => {
+    expect(
+      computeEarnFeeShortfall({
+        ...base,
+        held: '1',
+        reservedNativeAmount: '1',
+      })?.shortfall,
+    ).toBe('0.001');
+  });
+
+  it('converts a USD price to the currency the fee is in', () => {
+    // 3 EUR at 0.5 EUR per USD is 6 USD: 0.002 ETH
+    expect(
+      computeEarnFeeShortfall({ ...base, feeCurrency: 'eur', held: '0' }),
+    ).toEqual({ fee: '0.002', shortfall: '0.002', priceUsd: '3000' });
+  });
+
+  it.each([
+    ['no fee', { feeFiatValue: '0' }],
+    ['an invalid fee', { feeFiatValue: 'NaN' }],
+    ['no price', { nativePrice: 0 }],
+    ['an unknown balance', { held: undefined }],
+    ['a rate the map lacks', { feeCurrency: 'jpy' }],
+  ])('cannot tell with %s', (_, patch) => {
+    expect(
+      computeEarnFeeShortfall({ ...base, held: '0', ...patch }),
+    ).toBeUndefined();
+  });
+
+  it('rounds the shortfall up', () => {
+    expect(
+      computeEarnFeeShortfall({ ...base, feeFiatValue: '2.437035', held: '0' })
+        ?.shortfall,
+    ).toBe('0.0008124');
+  });
+});
+
+describe('amounts', () => {
+  it('rounds up to the shown precision', () => {
+    expect(ceilEarnWayAmount('0.000812345')).toBe('0.0008124');
+    expect(ceilEarnWayAmount('12.34561')).toBe('12.3457');
+    expect(ceilEarnWayAmount('1.0000001', 6)).toBe('1.0001');
+    expect(ceilEarnWayAmount('0')).toBe('0');
+    expect(ceilEarnWayAmount('-1')).toBe('0');
+  });
+
+  it('formats a need with its symbol', () => {
+    expect(formatEarnWayAmount('0.00081', eth)).toBe('0.00081 ETH');
+  });
+
+  it('tells short amounts', () => {
+    expect(isEarnWayShort('0.1')).toBe(true);
+    expect(isEarnWayShort('0')).toBe(false);
+    expect(isEarnWayShort(undefined)).toBe(false);
+    expect(isEarnWayShort('abc')).toBe(false);
+  });
+
+  it('tells an open need short until any of the coin is held', () => {
+    expect(isEarnWayNeedShort({ amount: '0', held: '0', open: true })).toBe(
+      true,
+    );
+    expect(isEarnWayNeedShort({ amount: '0', open: true })).toBe(true);
+    expect(isEarnWayNeedShort({ amount: '0', held: '12.5', open: true })).toBe(
+      false,
+    );
+    expect(isEarnWayNeedShort({ amount: '0.1', held: '0' })).toBe(true);
+    expect(isEarnWayNeedShort({ amount: '0', held: '0' })).toBe(false);
+  });
+
+  it('reads the address Swap history reports', () => {
+    expect(getEarnWayTokenAddress(eth)).toBe('');
+    expect(getEarnWayTokenAddress(usdc)).toBe('0xusdc');
+  });
+
+  it('says a quoted wait in seconds under a minute, else in minutes', () => {
+    expect(getEarnWayEta(undefined)).toBeUndefined();
+    expect(getEarnWayEta(0)).toBeUndefined();
+    expect(getEarnWayEta(Number.NaN)).toBeUndefined();
+    expect(getEarnWayEta(14.2)).toEqual({ unit: 'sec', value: 15 });
+    expect(getEarnWayEta(60)).toEqual({ unit: 'min', value: 1 });
+    expect(getEarnWayEta(61)).toEqual({ unit: 'min', value: 2 });
+  });
+});
+
+describe('buildEarnBalanceNeed', () => {
+  const payer = {
+    token: usdc,
+    networkId: 'evm--8453',
+    accountId: 'account-a',
+    walletId: 'wallet-a',
+    priceUsd: '1',
+  };
+
+  it('asks for what the typed amount lacks, rounded up', () => {
+    expect(
+      buildEarnBalanceNeed({ ...payer, amount: '200', balance: '15.2312345' }),
+    ).toEqual({
+      ...payer,
+      amount: '184.7688',
+      held: '15.2312345',
+    });
+  });
+
+  it('asks for nothing while the balance covers the amount', () => {
+    expect(
+      buildEarnBalanceNeed({ ...payer, amount: '15', balance: '15' })?.amount,
+    ).toBe('0');
+  });
+
+  it('cannot tell without an amount or a balance', () => {
+    expect(
+      buildEarnBalanceNeed({ ...payer, amount: '', balance: '1' }),
+    ).toBeUndefined();
+    expect(
+      buildEarnBalanceNeed({ ...payer, amount: '1', balance: undefined }),
+    ).toBeUndefined();
+  });
+});
+
+describe('the fee row', () => {
+  it('skips the estimate for an amount the form will not submit', () => {
+    expect(shouldEstimateEarnFee({ amount: '1' })).toBe(true);
+    expect(shouldEstimateEarnFee({ amount: '' })).toBe(false);
+    expect(shouldEstimateEarnFee({ amount: '0' })).toBe(false);
+    expect(
+      shouldEstimateEarnFee({ amount: '1', isInsufficientBalance: true }),
+    ).toBe(false);
+    expect(shouldEstimateEarnFee({ amount: '1', isAmountInvalid: true })).toBe(
+      false,
+    );
+  });
+
+  it('shows a dash, the wait, the badge, the reason or the amount', () => {
+    const state = (
+      patch: Partial<Parameters<typeof resolveEarnFeeRowState>[0]>,
+    ) =>
+      resolveEarnFeeRowState({
+        canEstimate: true,
+        feeFiatValue: '0.12',
+        ...patch,
+      });
+    expect(state({ canEstimate: false, isFeeShort: true })).toBe('dash');
+    expect(state({ isSponsored: true, isFeeShort: true })).toBe('sponsored');
+    expect(state({ isFunding: true, isFeeShort: true })).toBe('funding');
+    expect(state({ isFeeShort: true })).toBe('short');
+    expect(state({})).toBe('amount');
+    expect(state({ feeFiatValue: undefined, isLoading: true })).toBe('loading');
+    expect(state({ feeFiatValue: undefined })).toBe('dash');
+  });
+});
+
+describe('buildEarnResumedWays', () => {
+  const ethBase = source('eth-base', 'evm--8453', eth, '0.0123', '3000');
+  const usdcBase = source('usdc-base', 'evm--8453', usdc, '184.77', '1');
+  // An order to the payer's ETH on Arbitrum, spending the given coin
+  const order = (
+    fromToken: Partial<ISwapTxHistory['baseInfo']['fromToken']>,
+  ): ISwapTxHistory =>
+    ({
+      status: ESwapTxHistoryStatus.PENDING,
+      baseInfo: {
+        fromToken: {
+          networkId: 'evm--8453',
+          contractAddress: '',
+          isNative: true,
+          symbol: 'ETH',
+          decimals: 18,
+          ...fromToken,
+        },
+        toToken: {
+          networkId: 'evm--42161',
+          contractAddress: '',
+          symbol: 'ETH',
+          decimals: 18,
+        },
+        fromAmount: '0.5',
+        toAmount: '0.001',
+      },
+      txInfo: { txId: '0xorder', sender: '0xa', receiver: '0xa' },
+      date: { created: 1, updated: 1 },
+    }) as unknown as ISwapTxHistory;
+  const ways = buildEarnWays({
+    need,
+    purpose: 'fee',
+    sources: [ethBase, usdcBase],
+    support: everything,
+  });
+
+  it('holds the way the row lists for the balance the order spends', () => {
+    expect(
+      buildEarnResumedWays({
+        order: order({}),
+        need,
+        ways,
+        sources: [ethBase, usdcBase],
+      }),
+    ).toEqual({ way: ways[0], ways });
+    const swap = buildEarnResumedWays({
+      order: order({
+        contractAddress: '0xusdc',
+        isNative: false,
+        symbol: 'USDC',
+        decimals: 6,
+      }),
+      need,
+      ways,
+      sources: [ethBase, usdcBase],
+    });
+    expect(swap.way.key).toBe('swap:usdc-base');
+  });
+
+  it('puts a balance the bridge spent below the need back in front', () => {
+    const spent = { ...ethBase, amount: '0.0001' };
+    const left = buildEarnWays({
+      need,
+      purpose: 'fee',
+      sources: [spent, usdcBase],
+      support: everything,
+    });
+    const resumed = buildEarnResumedWays({
+      order: order({}),
+      need,
+      ways: left,
+      sources: [spent, usdcBase],
+    });
+    expect(resumed.way).toEqual({
+      key: 'bridge:eth-base',
+      kind: 'bridge',
+      source: spent,
+    });
+    expect(resumed.ways.map((way) => way.key)).toEqual([
+      'bridge:eth-base',
+      'swap:usdc-base',
+      'card',
+      'receive',
+    ]);
+  });
+
+  it('builds the way from the order when the wallet lists no such balance', () => {
+    const resumed = buildEarnResumedWays({
+      order: order({
+        networkId: 'evm--10',
+        contractAddress: '0xOpUsdc',
+        isNative: false,
+        symbol: 'USDC',
+        name: 'USD Coin',
+        decimals: 6,
+      }),
+      need,
+      ways: [],
+      sources: undefined,
+    });
+    expect(resumed.way).toEqual({
+      key: 'swap:order:0xorder',
+      kind: 'swap',
+      source: {
+        key: 'order:0xorder',
+        networkId: 'evm--10',
+        token: {
+          address: '0xOpUsdc',
+          isNative: false,
+          symbol: 'USDC',
+          name: 'USD Coin',
+          decimals: 6,
+          logoURI: undefined,
+          networkId: 'evm--10',
+        },
+        amount: '0.5',
+      },
+    });
+    expect(resumed.ways).toEqual([resumed.way]);
+  });
+});
+
+// One key for a funding order (WAYS-FUNDING-KEY): the row keys a resumed
+// order as useEModeFundingTx does, so a pending order is never missed and the
+// same need is never funded twice
+describe('the funding order key', () => {
+  // An order to the payer's ETH on Arbitrum, from ETH on Base
+  const history = (patch: object) =>
+    ({
+      status: ESwapTxHistoryStatus.PENDING,
+      baseInfo: {
+        fromToken: {
+          networkId: 'evm--8453',
+          contractAddress: '',
+          isNative: true,
+          symbol: 'ETH',
+          decimals: 18,
+        },
+        toToken: {
+          networkId: 'evm--42161',
+          contractAddress: '',
+          symbol: 'ETH',
+          decimals: 18,
+        },
+        fromAmount: '0.5',
+        toAmount: '0.001',
+      },
+      txInfo: { sender: '0xa', receiver: '0xa' },
+      swapInfo: {},
+      date: { created: 7, updated: 7 },
+      ...patch,
+    }) as unknown as ISwapTxHistory;
+
+  it.each([
+    {
+      patch: { txInfo: { txId: '0xtx', sender: '', receiver: '' } },
+      key: '0xtx',
+    },
+    {
+      patch: { txInfo: { orderId: 'swft-1', sender: '', receiver: '' } },
+      key: 'swft-1',
+    },
+    { patch: { swapInfo: { orderId: 'o-2' } }, key: 'o-2' },
+    { patch: {}, key: 'created:7' },
+  ])('keys the same history the same way: $key', ({ patch, key }) => {
+    const order = history(patch);
+    expect(getFundingTxKey(order)).toBe(key);
+    const resumed = buildEarnResumedWays({
+      order,
+      need,
+      ways: [],
+      sources: undefined,
+    });
+    expect(resumed.way.source?.key).toBe(`order:${getFundingTxKey(order)}`);
+  });
+});

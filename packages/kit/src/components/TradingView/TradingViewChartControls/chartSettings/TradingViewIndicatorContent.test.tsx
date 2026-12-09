@@ -5,8 +5,10 @@ import type { ComponentProps, ReactNode } from 'react';
 import { render } from '@testing-library/react';
 
 import type { DialogContainer } from '@onekeyhq/components';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import { TradingViewIndicatorSettingsDialog } from './TradingViewIndicatorContent';
+import { addTradingViewIndicatorInstance } from './TradingViewIndicatorInstances';
 import { createTradingViewIndicatorSettingsValue } from './TradingViewSettingsMockState';
 
 type IMockLayoutProps = {
@@ -33,6 +35,22 @@ const mockYStack = jest.fn(
 const mockButton = jest.fn(
   ({ children }: IMockLayoutProps) => children ?? null,
 );
+type IMockIconButtonProps = IMockLayoutProps & {
+  'aria-label'?: string;
+  hotKey?: boolean;
+};
+const mockIconButton = jest.fn((_props: IMockIconButtonProps) => null);
+type IMockActionListProps = {
+  items?: {
+    label: string;
+    testID?: string;
+    onPress?: (close: () => void) => unknown;
+  }[];
+  renderTrigger?: ReactNode;
+};
+const mockActionList = jest.fn(
+  ({ renderTrigger }: IMockActionListProps) => renderTrigger ?? null,
+);
 const mockStack = jest.fn(({ children }: IMockLayoutProps) => children ?? null);
 const mockDialogContainer = jest.fn(
   ({
@@ -52,13 +70,14 @@ const mockDialogFooter = jest.fn(
 let mockWindowHeight = 390;
 
 jest.mock('@onekeyhq/components', () => ({
+  ActionList: (props: IMockActionListProps) => mockActionList(props),
   Button: (props: IMockLayoutProps) => mockButton(props),
   Divider: () => null,
   DialogContainer: (props: ComponentProps<typeof DialogContainer>) =>
     mockDialogContainer(props),
   Footer: (props: ComponentProps<typeof DialogContainer>) =>
     mockDialogFooter(props),
-  IconButton: () => null,
+  IconButton: (props: IMockIconButtonProps) => mockIconButton(props),
   ScrollView: (props: IMockLayoutProps) => mockScrollView(props),
   SizableText: ({ children }: IMockLayoutProps) => children ?? null,
   Stack: (props: IMockLayoutProps) => mockStack(props),
@@ -73,7 +92,10 @@ jest.mock('react-native', () => ({
 }));
 
 jest.mock('react-intl', () => ({
-  useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
+  useIntl: () => ({
+    formatMessage: ({ id }: { id: string }, values?: { name?: string }) =>
+      values?.name ? `${id}:${values.name}` : id,
+  }),
 }));
 
 jest.mock('./TradingViewIndicatorFields', () => ({
@@ -117,10 +139,23 @@ function getLayoutProps(
 
 function renderDialog(
   displayMode: 'focused' | 'full',
-  { mobileLayout = false }: { mobileLayout?: boolean } = {},
+  {
+    mobileLayout = false,
+    onReset = jest.fn(),
+    onResetIndicator = jest.fn(),
+    value = createTradingViewIndicatorSettingsValue(),
+    selectedIndicatorId = value.indicators[0].id,
+  }: {
+    mobileLayout?: boolean;
+    onReset?: () => void;
+    onResetIndicator?: () => void;
+    value?: ReturnType<typeof createTradingViewIndicatorSettingsValue>;
+    selectedIndicatorId?: string;
+  } = {},
 ) {
-  const value = createTradingViewIndicatorSettingsValue();
-  const selectedIndicator = value.indicators[0];
+  const selectedIndicator =
+    value.indicators.find(({ id }) => id === selectedIndicatorId) ??
+    value.indicators[0];
 
   return render(
     <TradingViewIndicatorSettingsDialog
@@ -143,7 +178,8 @@ function renderDialog(
       onOpacityChange={jest.fn()}
       onOpacityColorChange={jest.fn()}
       onParameterChange={jest.fn()}
-      onReset={jest.fn()}
+      onReset={onReset}
+      onResetIndicator={onResetIndicator}
       onConfirm={jest.fn()}
       onClose={jest.fn()}
     />,
@@ -208,6 +244,74 @@ describe('TradingView indicator settings layout', () => {
     expect(
       mockButton.mock.calls.map(([buttonProps]) => buttonProps.testID),
     ).toEqual(['trading-view-indicator-settings-mock-reset']);
+  });
+
+  it('offers a reset for the selected indicator behind the reset chevron', () => {
+    const onReset = jest.fn();
+    const onResetIndicator = jest.fn();
+    renderDialog('full', { onReset, onResetIndicator });
+
+    const [selectedIndicator] =
+      createTradingViewIndicatorSettingsValue().indicators;
+    expect(
+      mockIconButton.mock.calls.map(([buttonProps]) => buttonProps.testID),
+    ).toEqual(['trading-view-indicator-settings-reset-menu-trigger']);
+    // The chevron is the only way to this reset, so it must work from the
+    // keyboard and have a name for screen readers.
+    expect(mockIconButton.mock.calls[0][0]).toEqual(
+      expect.objectContaining({
+        hotKey: true,
+        'aria-label': ETranslations.more_options,
+      }),
+    );
+    const { items } = mockActionList.mock.calls[0][0];
+    expect(items).toHaveLength(1);
+    const item = items?.[0];
+    expect(item?.testID).toBe(
+      'trading-view-indicator-settings-reset-indicator',
+    );
+    expect(item?.label).toBe(
+      `${ETranslations.market_chart_indicator_reset_only__action}:${selectedIndicator.label}`,
+    );
+    // ActionList closes the menu itself only for zero-argument handlers.
+    expect(item?.onPress).toHaveLength(0);
+
+    item?.onPress?.(jest.fn());
+    expect(onResetIndicator).toHaveBeenCalledTimes(1);
+    expect(onReset).not.toHaveBeenCalled();
+  });
+
+  it('names the selected instance in its reset the way its row does', () => {
+    const defaultState = createTradingViewIndicatorSettingsValue();
+    const source = defaultState.indicators.find(({ scope }) => scope === 'sub');
+    const added =
+      source &&
+      addTradingViewIndicatorInstance({
+        defaultState,
+        indicatorId: source.id,
+        state: defaultState,
+      });
+    expect(added).toBeTruthy();
+    if (!source || !added) {
+      return;
+    }
+
+    renderDialog('full', {
+      value: added.state,
+      selectedIndicatorId: added.instanceId,
+    });
+
+    expect(mockActionList.mock.calls[0][0].items?.[0]?.label).toBe(
+      `${ETranslations.market_chart_indicator_reset_only__action}:${source.label} 2`,
+    );
+  });
+
+  it('keeps a plain reset where it already targets one indicator', () => {
+    renderDialog('focused');
+    renderDialog('focused', { mobileLayout: true });
+
+    expect(mockActionList).not.toHaveBeenCalled();
+    expect(mockIconButton).not.toHaveBeenCalled();
   });
 
   it('explains the selected indicator under its title', () => {

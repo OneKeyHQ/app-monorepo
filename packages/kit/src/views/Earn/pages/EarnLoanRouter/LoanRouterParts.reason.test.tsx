@@ -1,0 +1,307 @@
+/** @jest-environment jsdom */
+
+import type { ReactNode } from 'react';
+
+import { act, fireEvent, render, screen } from '@testing-library/react';
+
+import { buildBorrowMarketKey } from '@onekeyhq/shared/src/utils/borrowMarketKey';
+import type { IBorrowMarketItem } from '@onekeyhq/shared/types/staking';
+
+import { LoanRouteList, pickUsableLoanItem } from './LoanRouterParts';
+
+import type {
+  ILoanRoute,
+  ILoanRouteBlock,
+  ILoanRouteMetrics,
+} from './loanRouter.utils';
+import type { ILoanRouteItem } from './LoanRouterParts';
+
+let mockDesktopDesign = true;
+
+jest.mock('react-intl', () => ({
+  useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
+}));
+jest.mock('react-native-reanimated', () => ({ useReducedMotion: () => true }));
+jest.mock('@onekeyhq/components', () => {
+  const React = jest.requireActual<typeof import('react')>('react');
+  const View = ({
+    children,
+    testID,
+  }: {
+    children?: ReactNode;
+    testID?: string;
+  }) => React.createElement('div', { 'data-testid': testID }, children);
+  return {
+    Button: ({
+      children,
+      testID,
+      onPress,
+    }: {
+      children?: ReactNode;
+      testID?: string;
+      onPress?: () => void;
+    }) =>
+      React.createElement(
+        'button',
+        { type: 'button', 'data-testid': testID, onClick: onPress },
+        children,
+      ),
+    HeightTransition: View,
+    Icon: () => null,
+    Image: () => null,
+    SizableText: View,
+    Skeleton: Object.assign(() => null, {
+      BodyLg: () => null,
+      BodySm: () => null,
+      BodyMd: () => null,
+    }),
+    Spinner: () => null,
+    Stack: View,
+    XStack: View,
+    YStack: View,
+    Tooltip: ({
+      renderTrigger,
+      renderContent,
+    }: {
+      renderTrigger: ReactNode;
+      renderContent: ReactNode;
+    }) =>
+      React.createElement(
+        'div',
+        {
+          'data-testid': 'loan-card-tooltip',
+          'data-content': renderContent,
+        },
+        renderTrigger,
+      ),
+    useMedia: () => ({ gtMd: true, gtLg: true }),
+    // The test setup maps the components' subpaths here too
+    ANIMATE_ONLY_OPACITY: [],
+  };
+});
+jest.mock('@onekeyhq/kit/src/components/NetworkAvatar', () => ({
+  NetworkAvatarBase: () => null,
+}));
+jest.mock('@onekeyhq/kit/src/components/Token', () => ({ Token: () => null }));
+jest.mock('../../../Staking/components/ProtocolDisplayShared', () => ({
+  ProtocolImage: () => null,
+}));
+jest.mock('../../components/desktopHome/earnDesktopColorEase', () => ({
+  ANIMATE_ONLY_BG_COLOR: [],
+}));
+jest.mock('../../components/desktopHome/earnDesktopHomeCopy', () => ({
+  useEarnDesktopHomeCopy: () => ({
+    aYear: 'a year',
+    loadFailed: 'Unable to load',
+    loanNoAccount: (network: string) => `No account on ${network}`,
+  }),
+}));
+jest.mock('../../components/desktopHome/earnDesktopPressable', () => ({
+  buildKeyboardPressProps: () => ({}),
+}));
+jest.mock('../../components/desktopHome/EarnHeaderNetworkMenu', () => ({
+  EarnHeaderNetworkMenu: () => null,
+}));
+jest.mock('../../components/desktopHome/EarnHeaderPick', () => ({
+  EarnHeaderPickArrow: () => null,
+  EarnHeaderPickCell: () => null,
+  EarnHeaderPickRow: () => null,
+}));
+jest.mock('../../hooks/useEarnLayout', () => ({
+  isEarnDesktopDesignPlatform: () => true,
+  useIsEarnDesktopDesign: () => mockDesktopDesign,
+}));
+jest.mock('../EarnAssetSelect/earnAssetClassLabel', () => ({
+  getEarnAssetClassLabel: () => '',
+}));
+jest.mock('../EarnAssetSelect/EarnAssetLogos', () => ({
+  EarnAssetLogos: () => null,
+}));
+jest.mock('../EarnAssetSelect/earnAssetSelect.utils', () => ({
+  sortAssetSelectTokens: <T,>(tokens: T[]) => tokens,
+}));
+jest.mock('../EarnAssetSelect/earnAssetSelectNetworkParents', () => ({
+  warmSwapNetworkParents: () => undefined,
+}));
+jest.mock('../EarnRouter/EarnOfferOptionCard', () => ({
+  OfferMark: () => null,
+}));
+jest.mock('./loanToneColors', () => ({
+  useLoanToneColors: () => ({
+    text: { success: '', caution: '', critical: '' },
+    fill: { success: '', caution: '', critical: '' },
+    note: '',
+  }),
+}));
+
+// Only what a card reads of its market
+const route = {
+  key: 'aave',
+  marketLabel: 'Aave Core',
+  market: {
+    networkId: 'evm--1',
+    provider: 'aave',
+    logoURI: '',
+    network: { name: 'Ethereum', logoURI: '' },
+  },
+  collateral: { symbol: 'WETH', logoURI: '', supplyApy: 0.02 },
+  borrow: { symbol: 'USDC', logoURI: '', borrowApy: 0.05 },
+} as unknown as ILoanRoute;
+
+const renderCard = (block?: ILoanRouteBlock) => {
+  const item: ILoanRouteItem = {
+    route,
+    metrics: { block } as ILoanRouteMetrics,
+  };
+  return render(
+    <LoanRouteList
+      items={[item]}
+      isLoading={false}
+      isSettled
+      currency="usd"
+      emptyText=""
+      netApyLabel="Net APY"
+      onSelect={jest.fn()}
+    />,
+  );
+};
+
+beforeEach(() => {
+  mockDesktopDesign = true;
+});
+
+// A market that can't take the loan says why: on hover in the window's
+// design, on a line of the card on the phone's (G5.19)
+it('says why a market cannot take the loan on hover in the window design (G5.19)', () => {
+  renderCard({ kind: 'account' });
+  expect(
+    screen.getByTestId('loan-card-tooltip').getAttribute('data-content'),
+  ).toBe('No account on Ethereum');
+  expect(screen.queryByTestId('earn-loan-route-block-aave')).toBeNull();
+});
+
+it('says why on a line of the card in the phone design (G5.19)', () => {
+  mockDesktopDesign = false;
+  renderCard({ kind: 'account' });
+  expect(screen.queryByTestId('loan-card-tooltip')).toBeNull();
+  expect(screen.getByTestId('earn-loan-route-block-aave').textContent).toBe(
+    'No account on Ethereum',
+  );
+});
+
+it('gives a market that can take the loan no reason anywhere', () => {
+  renderCard();
+  expect(screen.queryByTestId('loan-card-tooltip')).toBeNull();
+  expect(screen.queryByTestId('earn-loan-route-block-aave')).toBeNull();
+});
+
+const failedMarket = {
+  networkId: 'evm--10',
+  provider: 'aave',
+  name: 'Aave Optimism Market',
+  marketAddress: '0xmarket',
+  logoURI: '',
+  network: { networkId: 'evm--10', name: 'Optimism', logoURI: '' },
+} as IBorrowMarketItem;
+const failedCardTestID = `earn-loan-route-failed-${buildBorrowMarketKey(
+  failedMarket,
+)}`;
+
+it('keeps a named card with its Retry for a market that failed, after the pickable ones (GLOBAL-08)', async () => {
+  const onRetryFailed = jest.fn(async () => undefined);
+  render(
+    <LoanRouteList
+      items={[{ route, metrics: {} as ILoanRouteMetrics }]}
+      isLoading={false}
+      isSettled
+      currency="usd"
+      emptyText="No market"
+      netApyLabel="Net APY"
+      onSelect={jest.fn()}
+      failedMarkets={[failedMarket]}
+      onRetryFailed={onRetryFailed}
+    />,
+  );
+  const card = screen.getByTestId(failedCardTestID);
+  expect(card.textContent).toContain('Aave Optimism');
+  expect(card.textContent).toContain('Unable to load');
+  // It can't be picked, so it stands outside the cards' radio group
+  expect(screen.getByTestId('earn-loan-routes').contains(card)).toBe(false);
+  await act(async () => {
+    fireEvent.click(screen.getByTestId('earn-loan-router-reserves-retry'));
+  });
+  expect(onRetryFailed).toHaveBeenCalledTimes(1);
+});
+
+it('shows the failed cards in place of "no market" when no market loaded the pair', () => {
+  render(
+    <LoanRouteList
+      items={[]}
+      isLoading={false}
+      isSettled
+      currency="usd"
+      emptyText="No market"
+      netApyLabel="Net APY"
+      onSelect={jest.fn()}
+      failedMarkets={[failedMarket]}
+      onRetryFailed={jest.fn(async () => undefined)}
+    />,
+  );
+  expect(screen.getByTestId(failedCardTestID)).toBeTruthy();
+  expect(screen.queryByTestId('earn-loan-routes-empty')).toBeNull();
+  expect(screen.queryByText('No market')).toBeNull();
+});
+
+describe('the route checked before any pick', () => {
+  const at = (
+    key: string,
+    marketAddress: string,
+    block?: ILoanRouteBlock,
+  ): ILoanRouteItem => ({
+    route: {
+      ...route,
+      key,
+      market: { ...route.market, marketAddress },
+    } as ILoanRoute,
+    metrics: { block } as ILoanRouteMetrics,
+  });
+  const keyOf = (item: ILoanRouteItem) =>
+    buildBorrowMarketKey(item.route.market);
+  const stopsPlan = (block?: ILoanRouteBlock) => Boolean(block);
+
+  it('starts on the market a reserve page named, else the best one (P293)', () => {
+    const best = at('best', '0xa');
+    const named = at('named', '0xb');
+    const options = { paysDirectly: () => false, stopsPlan };
+    expect(pickUsableLoanItem([best, named], options)).toBe(best);
+    expect(
+      pickUsableLoanItem([best, named], {
+        ...options,
+        marketKey: keyOf(named),
+      }),
+    ).toBe(named);
+  });
+
+  it("prefers that market's route Pay with pays directly", () => {
+    const first = at('first', '0xb');
+    const direct = at('direct', '0xb');
+    expect(
+      pickUsableLoanItem([first, direct], {
+        paysDirectly: (item) => item.route.key === 'direct',
+        stopsPlan,
+        marketKey: keyOf(first),
+      }),
+    ).toBe(direct);
+  });
+
+  it('leaves a named market that cannot take the plan to the best one', () => {
+    const closed = at('closed', '0xc', { kind: 'account' });
+    expect(
+      pickUsableLoanItem([at('best', '0xa'), closed], {
+        paysDirectly: () => false,
+        stopsPlan,
+        marketKey: keyOf(closed),
+      }),
+    ).toBeUndefined();
+  });
+});

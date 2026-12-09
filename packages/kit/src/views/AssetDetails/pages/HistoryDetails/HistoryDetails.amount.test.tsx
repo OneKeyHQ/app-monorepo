@@ -125,6 +125,7 @@ jest.mock('@onekeyhq/components', () => {
     XStack: container,
     YStack: container,
     useClipboard: () => ({ copyText: jest.fn() }),
+    useMedia: () => ({ gtMd: false }),
   };
 });
 jest.mock('@onekeyhq/kit/src/components/ListItem', () => ({
@@ -270,6 +271,8 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useCurrencyPersistAtom: () => [
     { currencyMap: { usd: { value: '1' }, eur: { value: '0.8' } } },
   ],
+  // Today's page: the new one is behind the dev setting.
+  useDevSettingsPersistAtom: () => [{ enabled: false, settings: {} }],
 }));
 jest.mock(
   '@onekeyhq/kit/src/views/Discovery/pages/Browser/WithBrowserProvider',

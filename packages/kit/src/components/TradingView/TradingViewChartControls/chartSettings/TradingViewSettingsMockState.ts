@@ -1,3 +1,5 @@
+// cspell:ignore MACD
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   type ITradingViewNativeChartTypePreference,
   TRADING_VIEW_NATIVE_THEME_COLORS,
@@ -63,6 +65,12 @@ export type ITradingViewSettingsMockNumberParam = {
 
 export type ITradingViewSettingsMockIndicator = {
   id: string;
+  /**
+   * The indicator this entry is another instance of, e.g. `MACD` for a second
+   * MACD pane. It shares that indicator's label and settings layout, while
+   * `id` stays unique in the list.
+   */
+  instanceOf?: string;
   label: string;
   title: string;
   scope: ITradingViewSettingsMockIndicatorScope;
@@ -98,6 +106,7 @@ export type ITradingViewSettingsMockAppearanceSection = {
 };
 
 export type ITradingViewChartSettingsLineStyle = 'solid' | 'dashed';
+export type ITradingViewChartSettingsDataPanelStyle = 'window' | 'top' | 'none';
 
 export type ITradingViewChartSettingsBackgroundStyle = 'solid' | 'gradient';
 
@@ -150,6 +159,7 @@ export type ITradingViewChartSettingsValue = {
     color: string;
     style: ITradingViewChartSettingsLineStyle;
   };
+  dataPanel: ITradingViewChartSettingsDataPanelStyle;
   colorMode: ITradingViewChartSettingsColorMode;
   priceColorMode: ITradingViewChartSettingsPriceColorMode;
 };
@@ -1679,7 +1689,7 @@ export function createTradingViewChartSettingsValue(): ITradingViewChartSettings
       previousClose: false,
       futureEvents: true,
       pastEvents: false,
-      clickInteraction: false,
+      clickInteraction: Boolean(platformEnv.isNative),
       crossLine: true,
       navigationButtons: false,
     },
@@ -1704,6 +1714,7 @@ export function createTradingViewChartSettingsValue(): ITradingViewChartSettings
       color: TRADING_VIEW_NATIVE_THEME_COLORS.crosshair,
       style: 'dashed',
     },
+    dataPanel: 'window',
     colorMode: 'classic',
     priceColorMode: 'greenUpRedDown',
   };
@@ -1753,8 +1764,10 @@ export function resetTradingViewSettingsMockIndicator(
   const currentIndicator = state.indicators.find(
     (indicator) => indicator.id === indicatorId,
   );
+  // Another instance of an indicator resets to that indicator's defaults.
+  const defaultIndicatorId = currentIndicator?.instanceOf ?? indicatorId;
   const defaultIndicator = defaultState.indicators.find(
-    (indicator) => indicator.id === indicatorId,
+    (indicator) => indicator.id === defaultIndicatorId,
   );
   if (!currentIndicator || !defaultIndicator) {
     return state;
@@ -1766,6 +1779,10 @@ export function resetTradingViewSettingsMockIndicator(
       indicator.id === indicatorId
         ? {
             ...defaultIndicator,
+            id: currentIndicator.id,
+            ...(currentIndicator.instanceOf
+              ? { instanceOf: currentIndicator.instanceOf }
+              : {}),
             active: currentIndicator.active,
           }
         : indicator,

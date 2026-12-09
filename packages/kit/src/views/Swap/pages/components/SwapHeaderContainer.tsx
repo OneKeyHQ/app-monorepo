@@ -19,6 +19,7 @@ import {
   useScrollableFilterBar,
 } from '@onekeyhq/kit/src/components/ScrollableFilterBar';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
+import { useWindowControlsLeadingMargin } from '@onekeyhq/kit/src/hooks/useWindowControlsLeadingMargin';
 import { useAccountSelectorActions } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector/actions';
 import {
   useSwapActions,
@@ -156,6 +157,17 @@ const SwapHeaderContainer = ({
 }: ISwapHeaderContainerProps) => {
   const intl = useIntl();
   const { gtLg } = useMedia();
+  // The tab row of the Trade tab page sits beside the iPadOS window controls;
+  // it already keeps 20pt ($5) from its own edge. A modal never starts in the
+  // window corner.
+  const {
+    ref: headerRowRef,
+    onLayout: handleHeaderRowLayout,
+    margin: windowControlsMargin,
+  } = useWindowControlsLeadingMargin({
+    contentPadding: 20,
+    enabled: pageType !== 'modal',
+  });
   const navigation = useAppNavigation<IPageNavigationProp<ITabSwapParamList>>();
   const [swapTypeSwitch] = useSwapTypeSwitchAtom();
   const [swapProEntryIntent] = useSwapProJumpTokenAtom();
@@ -516,9 +528,16 @@ const SwapHeaderContainer = ({
       // zIndex lifts the header (and its glass capsule's shadow) above the
       // sibling content below it (e.g. the Pro panel), which otherwise paints
       // over and clips the glass shadow.
-      {...(platformEnv.isNativeIOS && { height: 56, zIndex: 1 })}
+      {...(platformEnv.isNativeIOS && {
+        height: 56,
+        zIndex: 1,
+        // Measured for the window controls margin applied to the tabs below.
+        ref: headerRowRef,
+        collapsable: false,
+        onLayout: handleHeaderRowLayout,
+      })}
     >
-      <Stack flex={1} minWidth={0}>
+      <Stack flex={1} minWidth={0} ml={windowControlsMargin}>
         {hideStockAndProTabs && showSwapPro ? (
           <SizableText size="$headingMd" color="$text" py="$1">
             {swapBridgeLabel}

@@ -326,7 +326,7 @@ export function MarketDetailHeader({
               onPress: onPressTokenSelector,
               hoverStyle: { opacity: 0.8 },
               pressStyle: { opacity: 0.6 },
-              cursor: 'pointer',
+              cursor: platformEnv.isNativeAndroid ? undefined : 'pointer',
             })}
           >
             <SizableText size="$headingLg" numberOfLines={1} flexShrink={1}>
@@ -492,6 +492,7 @@ export function MarketDetailHeader({
             glassBarItem(
               <HeaderIconButton
                 icon={starChecked ? 'StarSolid' : 'StarOutline'}
+                iconProps={starChecked ? { color: '$iconActive' } : undefined}
                 onPress={handleStarNative}
               />,
             ),
@@ -575,6 +576,7 @@ export function MarketDetailHeader({
               {showFavoriteButton ? (
                 <HeaderIconButton
                   icon={starChecked ? 'StarSolid' : 'StarOutline'}
+                  iconProps={starChecked ? { color: '$iconActive' } : undefined}
                   onPress={handleStarNative}
                   borderWidth={0}
                   hitSlop={4}
@@ -652,7 +654,7 @@ export function MarketDetailHeader({
                     onPress: onPressTokenSelector,
                     hoverStyle: { opacity: 0.8 },
                     pressStyle: { opacity: 0.6 },
-                    cursor: 'pointer',
+                    cursor: platformEnv.isNativeAndroid ? undefined : 'pointer',
                   })}
                 >
                   <SizableText size="$headingLg" numberOfLines={1}>

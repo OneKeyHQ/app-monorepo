@@ -4,7 +4,6 @@ import { useIntl } from 'react-intl';
 
 import { Icon, SizableText, Tooltip, XStack } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { buildKeyboardPressProps } from './earnDesktopPressable';
 
@@ -36,15 +35,14 @@ export function EarnDesktopSortLabel<TKey extends string>({
   const intl = useIntl();
   const [hintOpen, setHintOpen] = useState(false);
   const isActive = current?.key === sort;
-  const directionLabel =
-    platformEnv.isDesktop && isActive
-      ? intl.formatMessage({
-          id:
-            current.direction === 'desc'
-              ? ETranslations.high_to_low__action
-              : ETranslations.low_to_high__action,
-        })
-      : undefined;
+  const directionLabel = isActive
+    ? intl.formatMessage({
+        id:
+          current.direction === 'desc'
+            ? ETranslations.high_to_low__action
+            : ETranslations.low_to_high__action,
+      })
+    : undefined;
   const accessibleLabel =
     hint || directionLabel
       ? [children, directionLabel, hint].filter(Boolean).join('. ')
@@ -67,7 +65,7 @@ export function EarnDesktopSortLabel<TKey extends string>({
       aria-pressed={isActive}
       aria-label={accessibleLabel}
       ai="center"
-      gap="$0.5"
+      gap="$1"
       cursor="pointer"
       userSelect="none"
       hitSlop={8}

@@ -1,5 +1,5 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
-import type { ReactNode, Ref } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 
 import { View } from 'react-native';
 import {
@@ -14,46 +14,34 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { AppPagerContext, AppPagerPageContext } from './context';
 import { useAppPagerController } from './useAppPagerController';
 
-import type {
-  IAppPagerChange,
-  IAppPagerPage,
-  IAppPagerRef,
-  IAppPagerTabBarProps,
-} from './types';
-import type { CollapsiblePagerViewProps } from 'react-native-pager-view';
+import type { IAppPagerPage, IAppPagerProps } from './types';
 
-export type IAppPagerProps = {
-  ref?: Ref<IAppPagerRef>;
-  pages: readonly IAppPagerPage[];
-  renderHeader?: () => ReactNode;
-  renderTabBar?: (props: IAppPagerTabBarProps) => ReactNode;
-  renderSubHeader?: () => ReactNode;
-  initialTabName?: string;
-  onTabChange?: (event: IAppPagerChange) => void;
-  onIndexChange?: (index: number) => void;
-  disableScroll?: boolean;
-  // Horizontal page transition. Off on web, where a page change is instant.
-  // The pager always animates a swipe, so turning this off also turns off
-  // swiping between pages.
-  animationEnabled?: boolean;
-  isRouteFocused?: boolean;
-  // The pager's own tab bar (a DOM tab bar on web). It renders above the
-  // `renderTabBar` output inside the same sticky slot.
-  nativeTabBar?: CollapsiblePagerViewProps['nativeTabBar'];
-  onNativeTabPress?: CollapsiblePagerViewProps['onNativeTabPress'];
-  onNativeToolbarPress?: CollapsiblePagerViewProps['onNativeToolbarPress'];
-};
+export type { IAppPagerProps } from './types';
 
 function AppPagerPage({
   page,
   resetGeneration,
   renderSubHeader,
+  disableVerticalScroll,
 }: {
   page: IAppPagerPage;
   resetGeneration: number;
+  disableVerticalScroll?: boolean;
   renderSubHeader?: () => ReactNode;
 }) {
   const sdkPage = useWebCollapsiblePagerPage();
+  const owner = sdkPage?.isFocused ? sdkPage.owner : null;
+  useLayoutEffect(() => {
+    if (!disableVerticalScroll || !owner) return;
+    const top = owner.scrollTop;
+    const keepScrollPosition = () => {
+      // Header gestures may still issue offsets through the SDK while the
+      // scroll view is disabled.
+      if (owner.scrollTop !== top) owner.scrollTop = top;
+    };
+    owner.addEventListener('scroll', keepScrollPosition, true);
+    return () => owner.removeEventListener('scroll', keepScrollPosition, true);
+  }, [disableVerticalScroll, owner]);
   return (
     <AppPagerPageContext.Provider
       value={useMemo(
@@ -69,6 +57,7 @@ function AppPagerPage({
         value={sdkPage?.registerContent}
       >
         <NativeScroller
+          scrollEnabled={!disableVerticalScroll}
           pagerScrollKey={`${page.key}:${resetGeneration}`}
           style={{ flex: 1 }}
         >
@@ -90,11 +79,14 @@ export function AppPager({
   onTabChange,
   onIndexChange,
   disableScroll,
+  disableVerticalScroll,
+  externalScrollHost,
   animationEnabled = platformEnv.isNative,
   isRouteFocused = true,
   nativeTabBar,
   onNativeTabPress,
   onNativeToolbarPress,
+  testID,
 }: IAppPagerProps) {
   const pagerRef = useRef<WebCollapsiblePagerView>(null);
   const restoreScrollPosition = useCallback(
@@ -126,10 +118,12 @@ export function AppPager({
     <AppPagerContext.Provider value={context}>
       <WebCollapsiblePagerView
         ref={pagerRef}
+        testID={testID}
         style={{ flex: 1 }}
         initialPage={controller.initialIndex}
         scrollEnabled={animationEnabled && !disableScroll}
         isActive={isRouteFocused}
+        externalScrollHost={externalScrollHost}
         pageRetentionDistance={pages.length}
         header={renderHeader?.()}
         nativeTabBar={nativeTabBar}
@@ -157,6 +151,7 @@ export function AppPager({
               page={page}
               resetGeneration={resetGeneration}
               renderSubHeader={renderSubHeader}
+              disableVerticalScroll={disableVerticalScroll}
             />
           </View>
         ))}

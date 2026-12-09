@@ -11,6 +11,7 @@ import {
   useSafeAreaInsets,
 } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { TRADING_VIEW_NATIVE_THEME_COLORS } from '@onekeyhq/shared/types/tradingViewNative';
 
 import {
@@ -19,6 +20,10 @@ import {
   TradingViewIndicatorParameterRow,
   groupTradingViewIndicatorParameters,
 } from './TradingViewIndicatorFields';
+import {
+  getTradingViewIndicatorInstanceLabel,
+  getTradingViewIndicatorInstanceTitle,
+} from './TradingViewIndicatorInstances';
 import {
   TradingViewIndicatorScopeTabs,
   TradingViewIndicatorSidebar,
@@ -44,6 +49,7 @@ const TRADING_VIEW_INDICATOR_FOCUSED_SETTINGS_VERTICAL_MARGIN = 16;
 function TradingViewIndicatorContent({
   mobileLayout = false,
   indicator,
+  title,
   onToggleLine,
   onLinePeriodChange,
   onLineStyleChange,
@@ -55,6 +61,8 @@ function TradingViewIndicatorContent({
 }: {
   mobileLayout?: boolean;
   indicator: ITradingViewSettingsMockIndicator | undefined;
+  /** Shown instead of the indicator's own title, e.g. a numbered instance's. */
+  title?: string;
   onToggleLine: (lineId: string, enabled: boolean) => void;
   onLinePeriodChange: (lineId: string, period: number) => void;
   onLineStyleChange: (
@@ -94,7 +102,7 @@ function TradingViewIndicatorContent({
       {/* The mobile settings page prints the indicator name in its own
           header, so the group only carries the title on desktop. */}
       <SettingsGroup
-        title={mobileLayout ? undefined : indicator.title}
+        title={mobileLayout ? undefined : (title ?? indicator.title)}
         description={indicator.description}
       >
         {parameterRows.map((parameters) => (
@@ -164,7 +172,10 @@ export function TradingViewIndicatorSettingsDialog({
   onOpacityChange,
   onOpacityColorChange,
   onParameterChange,
+  onAddIndicatorInstance,
+  onRemoveIndicatorInstance,
   onReset,
+  onResetIndicator,
   onConfirm,
   onClose,
   isSubmitting = false,
@@ -199,7 +210,13 @@ export function TradingViewIndicatorSettingsDialog({
     color: string,
   ) => void;
   onParameterChange: (parameterId: string, value: number) => void;
+  /** Set where a sub-indicator can be shown in more than one pane. */
+  onAddIndicatorInstance?: (indicatorId: string) => void;
+  onRemoveIndicatorInstance?: (indicatorId: string) => void;
+  /** Resets every indicator in the full dialog, or the focused one. */
   onReset: () => void;
+  /** Resets only the selected indicator in the draft. */
+  onResetIndicator: () => void;
   onConfirm?: () => boolean | Promise<boolean>;
   onClose?: () => void;
   isSubmitting?: boolean;
@@ -230,6 +247,7 @@ export function TradingViewIndicatorSettingsDialog({
         gap="$4"
       >
         <Stack
+          collapsable={platformEnv.isNativeAndroid ? false : undefined}
           testID="trading-view-mobile-indicator-settings-body"
           flex={1}
           minHeight={0}
@@ -285,6 +303,29 @@ export function TradingViewIndicatorSettingsDialog({
       testIDPrefix="trading-view-indicator-settings"
       title={intl.formatMessage({ id: ETranslations.market_indicators })}
       isSubmitting={isSubmitting}
+      // Focused mode edits one indicator, so its Reset is already scoped.
+      resetMenuItems={
+        !isFocused && selectedIndicator
+          ? [
+              {
+                testID: 'trading-view-indicator-settings-reset-indicator',
+                label: intl.formatMessage(
+                  {
+                    id: ETranslations.market_chart_indicator_reset_only__action,
+                  },
+                  {
+                    // The name its row has, numbered for an added instance.
+                    name: getTradingViewIndicatorInstanceLabel(
+                      visibleIndicators,
+                      selectedIndicator,
+                    ),
+                  },
+                ),
+                onPress: () => onResetIndicator(),
+              },
+            ]
+          : undefined
+      }
       onReset={onReset}
       onCancel={onClose}
       onClose={onClose}
@@ -292,6 +333,7 @@ export function TradingViewIndicatorSettingsDialog({
     >
       {(footer) => (
         <YStack
+          collapsable={platformEnv.isNativeAndroid ? false : undefined}
           flex={1}
           minHeight={0}
           pointerEvents={isSubmitting ? 'none' : 'auto'}
@@ -324,12 +366,22 @@ export function TradingViewIndicatorSettingsDialog({
                   selectedIndicatorId={selectedIndicatorId}
                   onSelect={onSelectIndicator}
                   onToggle={onToggleIndicator}
+                  onAddInstance={onAddIndicatorInstance}
+                  onRemoveInstance={onRemoveIndicatorInstance}
                 />
               </YStack>
             )}
             <YStack flex={1} minWidth={0} minHeight={0}>
               <TradingViewIndicatorContent
                 indicator={selectedIndicator}
+                title={
+                  selectedIndicator
+                    ? getTradingViewIndicatorInstanceTitle(
+                        visibleIndicators,
+                        selectedIndicator,
+                      )
+                    : undefined
+                }
                 onToggleLine={onToggleLine}
                 onLinePeriodChange={onLinePeriodChange}
                 onLineStyleChange={onLineStyleChange}

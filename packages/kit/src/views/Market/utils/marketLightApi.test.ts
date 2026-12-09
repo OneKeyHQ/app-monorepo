@@ -1,4 +1,5 @@
 import { appApiClient } from '@onekeyhq/shared/src/appApiClient/appApiClient';
+import { OneKeyServerApiError } from '@onekeyhq/shared/src/errors';
 import type { IMarketTokenListResponse } from '@onekeyhq/shared/types/marketV2';
 
 import {
@@ -7,6 +8,11 @@ import {
   fetchMarketTokenListBatchLight,
   fetchMarketTokenListLight,
 } from './marketLightApi';
+
+let mockTimeZone = 'Asia/Shanghai';
+jest.mock('@onekeyhq/shared/src/utils/timeZoneUtils', () => ({
+  getDeviceTimeZone: () => mockTimeZone,
+}));
 
 const mockGet = jest.fn();
 const mockPost = jest.fn();
@@ -58,6 +64,7 @@ jest.mock('./marketPerf', () => ({
 
 describe('marketLightApi', () => {
   beforeEach(() => {
+    mockTimeZone = 'Asia/Shanghai';
     jest.clearAllMocks();
     jest.mocked(appApiClient.getClient).mockResolvedValue({
       get: mockGet,
@@ -562,10 +569,148 @@ describe('marketLightApi', () => {
       {
         params: {
           configVersion: 2,
+          timeZone: expect.any(String),
         },
         headers: { 'x-onekey-request-locale': 'zh-cn' },
       },
     );
+  });
+
+  it('keeps the legacy market config available until timeZone is supported', async () => {
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(100_000);
+    const response = {
+      code: 0,
+      message: 'OK',
+      data: {
+        networkList: [{ networkId: 'evm--1' }],
+        stockTradingHours: { US: { validUntil: 3600 } },
+      },
+    };
+    try {
+      mockSettingsLocale = 'pl';
+      mockGet
+        .mockRejectedValueOnce(
+          new OneKeyServerApiError({ code: 422, httpStatusCode: 200 }),
+        )
+        .mockResolvedValueOnce({ data: response });
+      const results = await Promise.all([
+        fetchMarketBasicConfigLight(),
+        fetchMarketBasicConfigLight(),
+      ]);
+      for (const result of results) {
+        expect(result.data.networkList).toEqual(response.data.networkList);
+        expect(result.data.stockTradingHours).toBeUndefined();
+      }
+      expect(mockGet).toHaveBeenCalledTimes(2);
+      expect(mockGet).toHaveBeenNthCalledWith(
+        1,
+        '/utility/v2/market/basic-config',
+        {
+          params: { configVersion: 2, timeZone: 'Asia/Shanghai' },
+          headers: { 'x-onekey-request-locale': 'pl' },
+        },
+      );
+      expect(mockGet).toHaveBeenNthCalledWith(
+        2,
+        '/utility/v2/market/basic-config',
+        {
+          params: { configVersion: 2 },
+          headers: { 'x-onekey-request-locale': 'pl' },
+        },
+      );
+
+      clock.mockReturnValue(160_000);
+      mockGet.mockResolvedValueOnce({ data: response });
+      await expect(fetchMarketBasicConfigLight()).resolves.toEqual(response);
+      await expect(fetchMarketBasicConfigLight()).resolves.toEqual(response);
+      expect(mockGet).toHaveBeenCalledTimes(3);
+    } finally {
+      clock.mockRestore();
+      mockSettingsLocale = 'zh-CN';
+    }
+  });
+
+  it('refreshes at validUntil and shares the refresh across consumers', async () => {
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(100_000);
+    const response = (validUntil: number) => ({
+      code: 0,
+      message: 'OK',
+      data: { stockTradingHours: { US: { validUntil } } },
+    });
+    try {
+      mockSettingsLocale = 'de';
+      mockGet.mockResolvedValueOnce({ data: response(101) });
+      await fetchMarketBasicConfigLight();
+      await fetchMarketBasicConfigLight();
+      expect(mockGet).toHaveBeenCalledTimes(1);
+      clock.mockReturnValue(101_000);
+      mockGet.mockResolvedValueOnce({ data: response(200) });
+      await expect(
+        Promise.all([
+          fetchMarketBasicConfigLight(),
+          fetchMarketBasicConfigLight(),
+        ]),
+      ).resolves.toEqual([response(200), response(200)]);
+      expect(mockGet).toHaveBeenCalledTimes(2);
+    } finally {
+      clock.mockRestore();
+      mockSettingsLocale = 'zh-CN';
+    }
+  });
+
+  it('does not retain a configuration without US hours during recovery', async () => {
+    const missing = { code: 0, data: {} };
+    const recovered = {
+      code: 0,
+      data: {
+        stockTradingHours: { US: { validUntil: Date.now() / 1000 + 3600 } },
+      },
+    };
+    try {
+      mockSettingsLocale = 'nl';
+      mockGet.mockResolvedValueOnce({ data: missing });
+      await expect(
+        Promise.all([
+          fetchMarketBasicConfigLight(),
+          fetchMarketBasicConfigLight(),
+        ]),
+      ).resolves.toEqual([missing, missing]);
+      expect(mockGet).toHaveBeenCalledTimes(1);
+      mockGet.mockResolvedValueOnce({ data: recovered });
+      await expect(fetchMarketBasicConfigLight()).resolves.toEqual(recovered);
+      await expect(fetchMarketBasicConfigLight()).resolves.toEqual(recovered);
+      expect(mockGet).toHaveBeenCalledTimes(2);
+    } finally {
+      mockSettingsLocale = 'zh-CN';
+    }
+  });
+
+  it('does not reuse descriptions generated for another device time zone', async () => {
+    const hours = { US: { validUntil: Date.now() / 1000 + 3600 } };
+    const shanghai = {
+      code: 0,
+      data: { marker: 'Shanghai', stockTradingHours: hours },
+    };
+    const utc = { code: 0, data: { marker: 'UTC', stockTradingHours: hours } };
+    try {
+      mockSettingsLocale = 'it';
+      mockGet
+        .mockResolvedValueOnce({ data: shanghai })
+        .mockResolvedValueOnce({ data: utc });
+      await expect(fetchMarketBasicConfigLight()).resolves.toEqual(shanghai);
+      mockTimeZone = 'Etc/UTC';
+      await expect(fetchMarketBasicConfigLight()).resolves.toEqual(utc);
+      mockTimeZone = 'Asia/Shanghai';
+      await expect(fetchMarketBasicConfigLight()).resolves.toEqual(shanghai);
+      expect(mockGet).toHaveBeenCalledTimes(2);
+      expect(mockGet.mock.calls[1]?.[1]?.params).toEqual({
+        configVersion: 2,
+        timeZone: 'Etc/UTC',
+      });
+    } finally {
+      mockSettingsLocale = 'zh-CN';
+      mockTimeZone = 'Asia/Shanghai';
+    }
   });
 
   it('keys the basic config on the settings locale while appLocale lags behind', async () => {
@@ -612,7 +757,10 @@ describe('marketLightApi', () => {
     const response = {
       code: 0,
       message: 'OK',
-      data: { spotCategories: [{ type: 'trending', name: 'Tendance' }] },
+      data: {
+        spotCategories: [{ type: 'trending', name: 'Tendance' }],
+        stockTradingHours: { US: { validUntil: Date.now() / 1000 + 3600 } },
+      },
     };
     mockGet.mockResolvedValueOnce({ data: response });
 
@@ -635,7 +783,10 @@ describe('marketLightApi', () => {
     const response = {
       code: 0,
       message: 'OK',
-      data: { spotCategories: [{ type: 'trending', name: 'Tendencias' }] },
+      data: {
+        spotCategories: [{ type: 'trending', name: 'Tendencias' }],
+        stockTradingHours: { US: { validUntil: Date.now() / 1000 + 3600 } },
+      },
     };
     mockGet
       .mockResolvedValueOnce({ data: response })

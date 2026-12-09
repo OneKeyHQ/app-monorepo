@@ -14,6 +14,7 @@ import { ETranslations } from '../locale';
 import { TX_RISKY_LEVEL_SPAM } from '../walletConnect/constant';
 
 import { formatDate } from './dateUtils';
+import networkUtils from './networkUtils';
 
 import type { ICurrencyItem } from '../../types/currency';
 import type {
@@ -24,7 +25,7 @@ import type {
   IOnChainHistoryTxToken,
   IOnChainHistoryTxTransfer,
 } from '../../types/history';
-import type { IDecodedTxTransferInfo } from '../../types/tx';
+import type { IDecodedTx, IDecodedTxTransferInfo } from '../../types/tx';
 
 // usd
 const LOW_VALUE_RECEIVE_TX_THRESHOLD = 0.01;
@@ -682,4 +683,76 @@ export function getUtxoHistoryDisplayValue({
     return value;
   }
   return moved.toFixed();
+}
+
+function sumBtcHistoryTransfers(transfers: IDecodedTxTransferInfo[]) {
+  return transfers.reduce(
+    (total, transfer) => total.plus(transfer.rawAmount ?? transfer.amount),
+    new BigNumber(0),
+  );
+}
+
+function getLegacyIndexedBtcNetDebit(
+  decodedTx: IDecodedTx,
+  sends: IDecodedTxTransferInfo[],
+) {
+  const amount = decodedTx.nativeAmount;
+  if (!amount) return undefined;
+
+  const receives = decodedTx.actions.flatMap(
+    (action) => action.assetTransfer?.receives ?? [],
+  );
+  if (!receives.length || receives.some((receive) => receive.isOwn !== true)) {
+    return amount;
+  }
+
+  // Legacy UTXO history could project a self-transfer into a positive amount.
+  // When only owned outputs are recorded, independently check input minus change.
+  const debit = new BigNumber(amount);
+  if (debit.isNegative()) return amount;
+  const ownedNet = sumBtcHistoryTransfers(sends).minus(
+    sumBtcHistoryTransfers(receives),
+  );
+  return ownedNet.eq(debit) ? amount : undefined;
+}
+
+export function getPrivateSendHistoryDisplaySends({
+  decodedTx,
+  sends,
+  isIndexedHistory,
+}: {
+  decodedTx: IDecodedTx;
+  sends: IDecodedTxTransferInfo[];
+  isIndexedHistory?: boolean;
+}): IDecodedTxTransferInfo[] {
+  const [firstSend] = sends;
+  if (
+    !firstSend ||
+    !networkUtils.isBTCNetwork(decodedTx.networkId) ||
+    !decodedTx.isFinal ||
+    decodedTx.status !== EDecodedTxStatus.Confirmed ||
+    !sends.every((send) => send.isNative && send.isOwn)
+  ) {
+    return sends;
+  }
+
+  // Indexed BTC sends are per-address debits. The account net debit already
+  // excludes change and includes the network fee, which is shown separately.
+  const indexedAmount =
+    decodedTx.utxoNetAmount === undefined && isIndexedHistory
+      ? getLegacyIndexedBtcNetDebit(decodedTx, sends)
+      : decodedTx.utxoNetAmount;
+  const netDebit = new BigNumber(indexedAmount ?? '').abs();
+  const fee = new BigNumber(decodedTx.totalFeeInNative ?? '');
+  const payment = netDebit.minus(fee);
+  if (
+    !fee.isFinite() ||
+    fee.isNegative() ||
+    !payment.isFinite() ||
+    !payment.gt(0)
+  ) {
+    return sends;
+  }
+
+  return [{ ...firstSend, amount: payment.toFixed(), rawAmount: undefined }];
 }

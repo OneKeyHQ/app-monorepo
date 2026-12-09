@@ -48,12 +48,13 @@ import { TradeTypeSelector } from '@onekeyhq/kit/src/views/Market/MarketDetailV2
 import { ESwapDirection } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/hooks/useTradeType';
 import type { IToken } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/types';
 import { useStockDetail } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/hooks/StockDetailContext';
+import { SwapStockGetMore } from '@onekeyhq/kit/src/views/Swap/components/SwapStockGetMore';
 import {
-  type EJotaiContextStoreNames,
   useCurrencyPersistAtom,
   useInAppNotificationAtom,
   useSettingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms/jotaiContextStoreMap';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
@@ -797,12 +798,14 @@ function StockPayTokenPopoverContent({
   disableNativeToken,
   disableCurrentToken = true,
   onTokenPress,
+  stockFundingToken,
 }: {
   tokens: IToken[];
   currentSelectToken?: ISwapToken;
   disableNativeToken?: boolean;
   disableCurrentToken?: boolean;
   onTokenPress: (token: IToken) => void;
+  stockFundingToken?: ISwapToken;
 }) {
   const { closePopover } = usePopoverContext();
   return (
@@ -814,6 +817,11 @@ function StockPayTokenPopoverContent({
       enabledNum={[0]}
     >
       <TokenList
+        footer={
+          stockFundingToken ? (
+            <SwapStockGetMore token={stockFundingToken} />
+          ) : undefined
+        }
         currentSelectToken={
           disableCurrentToken ? currentSelectToken : undefined
         }
@@ -864,6 +872,7 @@ export function StockAmountInput({
   amountInputState,
   deferInitialContent,
   forceLoading,
+  storeName,
 }: Pick<ISwapStockDesktopContainerProps, 'fetchLoading' | 'storeName'> & {
   amountInputState: ReturnType<typeof useSwapStockAmountInputState>;
   deferInitialContent: boolean;
@@ -897,8 +906,14 @@ export function StockAmountInput({
     selectPayToken,
     shouldRenderSkeleton,
   } = amountInputState;
+  const stockFundingToken =
+    isBuySide &&
+    storeName !== EJotaiContextStoreNames.swapStockFunding &&
+    (platformEnv.isWeb || platformEnv.isDesktop || platformEnv.isNative)
+      ? payToken
+      : undefined;
   const canOpenBuyPayTokenSelector =
-    isBuySide && selectablePayTokens.length > 1;
+    isBuySide && (selectablePayTokens.length > 1 || Boolean(stockFundingToken));
   const swapFromAddressInfo = useSwapAddressInfo(ESwapDirectionType.FROM);
   const [percentageInputStageShow, setPercentageInputStageShow] =
     useState(false);
@@ -993,7 +1008,9 @@ export function StockAmountInput({
           )}
           percentageInputDisabled={!balanceActionsReady}
           showActionBuy={showActionBuy && !contentLoading}
-          actionBuyHighlighted={!isBalanceLoadedZero}
+          // Buy side only, where a zero or short balance already turns the
+          // action button into the top-up entry.
+          actionBuyHighlighted={false}
           onSelectStage={onSelectPercentageStage}
         />
       </XStack>
@@ -1041,15 +1058,14 @@ export function StockAmountInput({
           showNetworkIconBorder: false,
           disabled: contentLoading || !canOpenBuyPayTokenSelector,
           popover:
-            !contentLoading &&
-            canOpenBuyPayTokenSelector &&
-            payTokens.length > 1
+            !contentLoading && canOpenBuyPayTokenSelector
               ? {
                   title: intl.formatMessage({
                     id: ETranslations.dexmarket_select_token,
                   }),
                   content: (
                     <StockPayTokenPopoverContent
+                      stockFundingToken={stockFundingToken}
                       tokens={payTokens}
                       currentSelectToken={payToken}
                       disableNativeToken={

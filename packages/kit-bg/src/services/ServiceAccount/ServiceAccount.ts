@@ -2511,6 +2511,9 @@ class ServiceAccount extends ServiceBase {
           nextAccountId,
         }),
     });
+    await this.backgroundApi.serviceDappSide.clearExternalAccountsDisconnected({
+      accountIds: accounts.map((item) => item.id),
+    });
     appEventBus.emit(EAppEventBusNames.AccountUpdate, undefined);
 
     if (notSupportedNetworkIds && notSupportedNetworkIds?.length > 0) {
@@ -3881,11 +3884,13 @@ class ServiceAccount extends ServiceBase {
     walletId,
     skipDeviceCancel,
     hideCheckingDeviceLoading,
+    deriveCardano,
   }: {
     walletId: string;
     skipDeviceCancel?: boolean;
     hideCheckingDeviceLoading?: boolean;
     isAttachPinMode?: boolean;
+    deriveCardano?: boolean;
   }) {
     const wallet = await this.getWallet({ walletId });
     if (wallet.deprecated) {
@@ -3976,6 +3981,7 @@ class ServiceAccount extends ServiceBase {
           vendor: dbDevice.vendor,
           connectId: compatibleConnectId,
           dbDevice: seededDbDevice,
+          ...(deriveCardano ? { deriveCardano: true } : {}),
           serviceHardware: this.backgroundApi.serviceHardware,
           serviceThirdPartyHardware:
             this.backgroundApi.serviceThirdPartyHardware,
@@ -5778,6 +5784,7 @@ class ServiceAccount extends ServiceBase {
     ) {
       await this.backgroundApi.serviceDappSide.disconnectExternalWallet({
         account,
+        skipRemoveAccount: true,
       });
     }
 

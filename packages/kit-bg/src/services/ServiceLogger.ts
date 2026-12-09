@@ -24,6 +24,7 @@ import { getRequestHeaders } from '@onekeyhq/shared/src/request/Interceptor';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 import type { IApiClientResponse } from '@onekeyhq/shared/types/endpoint';
 
+import { getAppResetSummaryLog } from './appResetState';
 import { BrowserLogExport } from './logger/BrowserLogExport';
 import { createLogArchive } from './logger/createLogArchive';
 import createLogStore from './logger/createLogStore';
@@ -155,32 +156,35 @@ class ServiceLogger extends ServiceBase {
     if (this.resetExportBlocked) {
       throw new OneKeyLocalError('Log export unavailable during app reset');
     }
+    let snapshotLogs: (byteLimit: number) => Blob | Promise<Blob>;
     if (this.resettingLogs) {
       if (!this.resetFailedDiagnosticExport || !this.resetDiagnosticActive) {
         throw new OneKeyLocalError('Log export unavailable during app reset');
       }
-      return this.logExport.begin(async (isCancelled) => {
-        await loggerUtils.flushPendingRepeat();
-        // resetDiagnosticBuffer is already capped at 256 KiB (below both export limits).
-        const snapshot = new Blob(
+      snapshotLogs = (byteLimit) =>
+        new Blob(
           this.resetDiagnosticBuffer.map((item) => item.message),
           { type: 'text/plain' },
+        ).slice(0, byteLimit);
+    } else {
+      const store = this.persistentLogs;
+      if (!store)
+        throw new OneKeyLocalError(
+          'Log export unavailable: persistent logger not initialized',
         );
-        return createLogArchive(snapshot, isCancelled);
-      });
+      snapshotLogs = (byteLimit) => store.snapshot(byteLimit);
     }
-    const store = this.persistentLogs;
-    if (!store)
-      throw new OneKeyLocalError(
-        'Log export unavailable: persistent logger not initialized',
-      );
     return this.logExport.begin(async (isCancelled) => {
       // Web shares the UI heap; extension background must also flush its own tail.
       await loggerUtils.flushPendingRepeat();
-      const snapshot = await store.snapshot(
-        scope === 'full' ? BROWSER_LOG_MAX_BYTES : RECENT_LOG_EXPORT_BYTES,
+      const limit =
+        scope === 'full' ? BROWSER_LOG_MAX_BYTES : RECENT_LOG_EXPORT_BYTES;
+      const summary = new Blob([await getAppResetSummaryLog()]).slice(0, limit);
+      const snapshot = await snapshotLogs(limit - summary.size);
+      return createLogArchive(
+        new Blob([snapshot, summary], { type: 'text/plain' }),
+        isCancelled,
       );
-      return createLogArchive(snapshot, isCancelled);
     });
   }
 

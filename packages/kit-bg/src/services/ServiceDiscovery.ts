@@ -194,6 +194,7 @@ class ServiceDiscovery extends ServiceBase {
       return {
         host: url,
         level: EHostSecurityLevel.Unknown,
+        isCheckFailed: true,
         attackTypes: [],
         phishingSite: false,
         alert: appLocale.intl.formatMessage({

@@ -12,6 +12,7 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   EModalRoutes,
   EModalSwapRoutes,
@@ -39,8 +40,23 @@ import { useDebouncedCallback } from '../../../hooks/useDebounce';
 import { runAfterTokensDone } from '../../../hooks/useRunAfterTokensDone';
 import { useActiveAccount } from '../../../states/jotai/contexts/accountSelector/atoms';
 import { whenAppUnlocked } from '../../../utils/passwordUtils';
+import { BorrowNavigation } from '../../../views/Borrow/borrowUtils';
+import { useEarnPhonePhase } from '../../../views/Earn/earnPhoneRollout';
+import { EarnNavigation } from '../../../views/Earn/earnUtils';
+import {
+  openExtensionEarnInExpandTab,
+  shouldHandEarnPagesToExpandTab,
+} from '../../../views/Earn/openExtensionEarnHomeInExpandTab';
 import { isSwapApprovalFlowActive } from '../../../views/Swap/hooks/swapNavigationUtils';
 import { handleSwapNavigation } from '../../../views/Swap/hooks/useSwapNavigation';
+
+const NOTIFICATION_TOPIC_ICONS: Partial<
+  Record<ENotificationPushTopicTypes, IKeyOfIcons>
+> = {
+  [ENotificationPushTopicTypes.accountActivity]: 'SwitchHorOutline',
+  [ENotificationPushTopicTypes.coinPriceAlert]: 'ChartTrendingUpOutline',
+  [ENotificationPushTopicTypes.system]: 'SpeakerPromoteOutline',
+};
 
 const InAppNotification = () => {
   const [
@@ -85,6 +101,10 @@ const InAppNotification = () => {
 
   const intl = useIntl();
   const navigation = useAppNavigation();
+  // Read as the Borrow button is pressed, the listener kept as it is
+  const isLoansPhase = useEarnPhonePhase('loans');
+  const isLoansPhaseRef = useRef(isLoansPhase);
+  isLoansPhaseRef.current = isLoansPhase;
   useEffect(() => {
     void backgroundApiProxy.serviceSwap.swapHistoryStatusFetchLoop();
   }, [swapHistoryPendingList]);
@@ -137,8 +157,14 @@ const InAppNotification = () => {
   const approvingSuccessActionConfirm = useCallback(async () => {
     toastRef.current?.close();
     handleSwapNavigation(
-      ({ isInSwapTab, isHasSwapModal, isSwapModalOnTheTop, hasModal }) => {
-        if (isInSwapTab) {
+      ({
+        isInSwapTab,
+        isHasSwapModal,
+        isSwapModalOnTheTop,
+        isStockFundingModal,
+        hasModal,
+      }) => {
+        if (isInSwapTab && !isStockFundingModal) {
           if (hasModal) {
             // 2.swap tab have modal   关闭当前的所有 modal  通知 swap 进行询价
             rootNavigationRef.current?.goBack();
@@ -305,6 +331,7 @@ const InAppNotification = () => {
             isInHomeTab,
             isHasSwapModal,
             isSwapModalOnTheTop,
+            isStockFundingModal,
             hasModal,
           }) => {
             if (
@@ -314,6 +341,7 @@ const InAppNotification = () => {
                 isInHomeTab,
                 isHasSwapModal,
                 isSwapModalOnTheTop,
+                isStockFundingModal,
                 hasModal,
                 marketSwapApprovalFlowId:
                   swapApprovingTransactionRef.current?.marketSwapApprovalFlowId,
@@ -446,7 +474,6 @@ const InAppNotification = () => {
       notificationId,
       title,
       description,
-      icon,
       remotePushMessageInfo,
     }: {
       notificationId: string | undefined;
@@ -455,10 +482,10 @@ const InAppNotification = () => {
       icon: string | undefined;
       remotePushMessageInfo: INotificationPushMessageInfo;
     }) => {
-      const topicType = remotePushMessageInfo?.extras?.topic;
-      const isSystemTopic =
-        (topicType as ENotificationPushTopicTypes) ===
-        ENotificationPushTopicTypes.system;
+      // `extras.topic` is typed as account activity but carries any topic.
+      const topicType = remotePushMessageInfo?.extras?.topic as
+        | ENotificationPushTopicTypes
+        | undefined;
 
       // Check if this is an Earn/Borrow transaction by looking up local history
       let earnAction: IToastAction | undefined;
@@ -500,11 +527,27 @@ const InAppNotification = () => {
                   : ETranslations.global_earn,
               }),
               onPress: async () => {
+                const mode = isBorrowTransaction ? 'borrow' : 'earn';
+                // The extension shows no tab bar there: the home, on the
+                // Loans tab for a loan, opens in the expand tab
+                if (shouldHandEarnPagesToExpandTab()) {
+                  void openExtensionEarnInExpandTab({ kind: 'home', mode });
+                  return;
+                }
+                // The phone apps have no Earn tab: the home sits in
+                // Discovery, and the mode goes with it. Before the Loans
+                // phase a loan's page there is Borrow's own
+                if (platformEnv.isNative) {
+                  if (mode === 'borrow' && !isLoansPhaseRef.current) {
+                    BorrowNavigation.pushToBorrowHome(navigation);
+                    return;
+                  }
+                  void EarnNavigation.popToEarnHome(navigation, { mode });
+                  return;
+                }
                 navigation.switchTab(ETabRoutes.Earn);
                 await timerUtils.wait(50);
-                appEventBus.emit(EAppEventBusNames.SwitchEarnMode, {
-                  mode: isBorrowTransaction ? 'borrow' : 'earn',
-                });
+                appEventBus.emit(EAppEventBusNames.SwitchEarnMode, { mode });
               },
             };
           }
@@ -516,9 +559,9 @@ const InAppNotification = () => {
       const toast = Toast.notification({
         title,
         message: description,
-        icon: isSystemTopic ? undefined : (icon as IKeyOfIcons),
         // The push image shows once, as the thumbnail; the badge keeps the
-        // topic icon.
+        // topic icon. `icon` of the event is that image URL, not an icon name.
+        icon: topicType ? NOTIFICATION_TOPIC_ICONS[topicType] : undefined,
         duration: 10 * 1000,
         imageUri: remotePushMessageInfo?.extras?.image,
         actions: earnAction,
@@ -532,7 +575,7 @@ const InAppNotification = () => {
               notificationId: notificationId || '',
               notificationAccountId:
                 remotePushMessageInfo?.extras?.params?.accountId,
-              topicType: topicType as ENotificationPushTopicTypes,
+              topicType,
               navigation,
               mode: remotePushMessageInfo?.extras?.mode,
               payload: remotePushMessageInfo?.extras?.payload,

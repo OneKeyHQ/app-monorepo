@@ -2,15 +2,13 @@ import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
 import { Button, IconButton, XStack, YStack } from '@onekeyhq/components';
-import {
-  perpsActiveAssetCtxAtom,
-  useSettingsValuePersistAtom,
-} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { perpsActiveAssetCtxAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { IPerpSimplePortfolioTab } from '@onekeyhq/shared/src/routes/perp';
 import { formatTime } from '@onekeyhq/shared/src/utils/dateUtils';
+import { formatLocalizedNumberString } from '@onekeyhq/shared/src/utils/numberUtils';
 import {
   isSpotInstrument,
   parseDexCoin,
@@ -29,6 +27,7 @@ import {
 import { useOpenOrderActions } from '../OrderInfoPanel/hooks/useOpenOrderActions';
 import { canChasePerpsOrder } from '../OrderInfoPanel/utils';
 
+import { SimpleOrderList } from './SimpleOrderList';
 import { SimpleOrderSummary } from './SimpleOrderSummary';
 import { SimplePortfolioTabs } from './SimplePortfolioTabs';
 import { SimplePositionCard } from './SimplePositionCard';
@@ -47,7 +46,6 @@ export function SimpleMarketPortfolio({
 }) {
   const intl = useIntl();
   const { showPositionShare } = useShowPositionShare();
-  const [{ hideValue }] = useSettingsValuePersistAtom();
   const handleShare = async () => {
     if (!position) return;
     defaultLogger.perp.common.perpShareClick({ source: 'position' });
@@ -98,7 +96,9 @@ export function SimpleMarketPortfolio({
   const symbol = parseDexCoin(coin).displayName;
   const quantity = (value: BigNumber.Value) => {
     const number = new BigNumber(value);
-    return number.isFinite() ? `${number.toFormat()} ${symbol}` : '--';
+    return number.isFinite()
+      ? `${formatLocalizedNumberString(number.toFixed())} ${symbol}`
+      : '--';
   };
   const detail = (id: ETranslations, value: string) => ({
     label: intl.formatMessage({ id }),
@@ -109,13 +109,17 @@ export function SimpleMarketPortfolio({
       formatTemplate: 'yyyy-LL-dd HH:mm:ss',
     });
   const triggerCondition = (value: string) =>
-    value.replace(/^Price (above|below)\b/, (_match, direction: string) =>
-      intl.formatMessage({
-        id:
-          direction === 'above'
-            ? ETranslations.perp_tp_sl_above
-            : ETranslations.perp_tp_sl_below,
-      }),
+    value.replace(
+      /^Price (above|below)\b(\s*)(.*)$/,
+      (_match, direction: string, separator: string, price: string) => {
+        const label = intl.formatMessage({
+          id:
+            direction === 'above'
+              ? ETranslations.perp_tp_sl_above
+              : ETranslations.perp_tp_sl_below,
+        });
+        return `${label}${separator}${formatLocalizedNumberString(price)}`;
+      },
     );
   if (!position && orders.length === 0 && twapOrders.length === 0) return null;
   return (
@@ -136,7 +140,6 @@ export function SimpleMarketPortfolio({
               accessibilityLabel={intl.formatMessage({
                 id: ETranslations.perps_share_position_title,
               })}
-              disabled={hideValue}
               onPress={handleShare}
             />
           ) : null
@@ -151,7 +154,7 @@ export function SimpleMarketPortfolio({
               />
             ) : null}
             {activePortfolioTab === 'orders' ? (
-              <YStack gap="$3">
+              <SimpleOrderList>
                 {orders.map((order) => {
                   const summary = getSimpleOrderSummary(order);
                   const positionSized = isSimplePositionSizedOrder(order);
@@ -200,6 +203,8 @@ export function SimpleMarketPortfolio({
                     <SimpleOrderSummary
                       key={order.oid}
                       {...summary}
+                      accountAddress={accountAddress}
+                      leverage={position?.position.leverage.value}
                       details={details}
                       actions={
                         <XStack gap="$3">
@@ -244,7 +249,7 @@ export function SimpleMarketPortfolio({
                   );
                 })}
                 <SimpleTwapEntry count={twapOrders.length} />
-              </YStack>
+              </SimpleOrderList>
             ) : null}
           </>
         )}

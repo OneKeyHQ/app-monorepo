@@ -64,6 +64,8 @@ export type IModalReceiveParamList = {
         walletId: string;
         indexedAccountId: string | undefined;
         token: IToken;
+        // Use accountId when an exchange asset is selected on networkId.
+        preserveAccountForNetwork?: boolean;
         showSwapEntry?: boolean;
         onClose?: () => void;
         // Forwarded to the receive QR page so it can close the whole modal.
@@ -81,6 +83,10 @@ export type IModalReceiveParamList = {
     walletId: string;
     indexedAccountId?: string;
     token?: IToken;
+    // What the opener needs received there, in display units and rounded up:
+    // the page names it until the user switches away (an Earn shortfall's
+    // Another wallet, D122/P458)
+    amount?: string;
     onDeriveTypeChange?: (deriveType: IAccountDeriveTypes) => void;
     disableSelector?: boolean;
     btcUsedAddress?: string;
