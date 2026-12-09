@@ -1,10 +1,13 @@
 import type { ReactElement } from 'react';
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 
+import { useWindowDimensions } from 'react-native';
+
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { Popover, Trigger } from '../../actions';
 import { DialogContainer } from '../../composite/Dialog';
+import { useIsDialogSheetPresentation } from '../../composite/Dialog/hooks';
 import { useMedia } from '../../hooks';
 import { Stack, XStack, YStack } from '../../primitives';
 
@@ -388,15 +391,23 @@ type IColorPickerContentProps = Omit<
   closeOverlay: () => void;
   closeOnSelect?: boolean;
   onValueChange: (value: string) => void;
+  /** Without `fullWidth`: fill the dialog while it is presented as a sheet. */
+  fillsSheet?: boolean;
 };
 
 function ColorPickerContent({
   closeOverlay,
   closeOnSelect,
-  fullWidth,
+  fullWidth: fullWidthProp,
+  fillsSheet,
   onValueChange,
   ...paletteProps
 }: IColorPickerContentProps) {
+  // Read inside the overlay, so it is the presentation the dialog uses. A
+  // centered card is sized by its content: a palette that takes its width
+  // from it collapses.
+  const isSheet = useIsDialogSheetPresentation();
+  const fullWidth = fullWidthProp ?? Boolean(fillsSheet && isSheet);
   const handlePaletteChange = useCallback(
     (nextValue: string) => {
       onValueChange(nextValue);
@@ -525,6 +536,7 @@ export function ColorPicker({
   ...paletteProps
 }: IColorPickerProps) {
   const { md } = useMedia();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const [innerValue, setInnerValue] = useState(defaultValue);
   const [innerOpen, setInnerOpen] = useState(false);
   const [shouldRenderMobileDialog, setShouldRenderMobileDialog] =
@@ -556,7 +568,11 @@ export function ColorPicker({
     [swatchSize],
   );
 
-  const resolvedFullWidth = fullWidth ?? (md && swatchSize === undefined);
+  // On a portrait window the palette fills the dialog when it is a sheet. On
+  // a landscape one the sheet is short, and a palette as wide as it would
+  // outgrow the window, so the swatches keep their size there.
+  const fillsSheet =
+    md && swatchSize === undefined && windowWidth <= windowHeight;
 
   useEffect(() => {
     if (!md) {
@@ -657,7 +673,8 @@ export function ColorPicker({
         columns={resolvedColumns}
         swatchSize={resolvedSwatchSize}
         gap={gap}
-        fullWidth={resolvedFullWidth}
+        fullWidth={fullWidth}
+        fillsSheet={fillsSheet}
         disabled={disabled}
         testID={testID ? `${testID}-palette` : undefined}
       />
@@ -666,11 +683,12 @@ export function ColorPicker({
       closeOnSelect,
       colors,
       disabled,
+      fillsSheet,
+      fullWidth,
       gap,
       handleChange,
       paletteProps,
       resolvedColumns,
-      resolvedFullWidth,
       resolvedSwatchSize,
       selectedValue,
       testID,
