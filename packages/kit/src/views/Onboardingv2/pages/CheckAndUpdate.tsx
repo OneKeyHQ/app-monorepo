@@ -32,6 +32,7 @@ import {
 import { ANIMATE_ONLY_OPACITY_TRANSFORM } from '@onekeyhq/components/src/utils/animationConstants';
 import { useDeviceStageBurst } from '@onekeyhq/kit/src/hooks/useDeviceStageBurst';
 import { usePro2FindMyTestPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { isFindMyCertificationBuild } from '@onekeyhq/shared/src/config/findMyTestBuild';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import type { IOneKeyError } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import {
@@ -584,6 +585,7 @@ function CheckAndUpdatePage({
         currentDevice ??
         deviceData.device) as SearchDevice | undefined;
       if (
+        isFindMyCertificationBuild() &&
         pro2FindMyTest.skipFirmwareUpdateCheck &&
         (skipCheckDevice?.deviceType === EDeviceType.Pro2 ||
           skipCheckDevice?.deviceType === EDeviceType.Neo)

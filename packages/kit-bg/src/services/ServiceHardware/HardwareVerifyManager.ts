@@ -6,6 +6,7 @@ import {
   backgroundMethod,
   toastIfError,
 } from '@onekeyhq/shared/src/background/backgroundDecorators';
+import { isFindMyCertificationBuild } from '@onekeyhq/shared/src/config/findMyTestBuild';
 import {
   OneKeyLocalError,
   OneKeyServerApiError,
@@ -524,7 +525,10 @@ export class HardwareVerifyManager extends ServiceHardwareManagerBase {
     if (!deviceUtils.isFirmwareVerifySupported(deviceType)) {
       return false;
     }
-    if (deviceType === EDeviceType.Pro2 || deviceType === EDeviceType.Neo) {
+    if (
+      isFindMyCertificationBuild() &&
+      (deviceType === EDeviceType.Pro2 || deviceType === EDeviceType.Neo)
+    ) {
       const { skipDeviceVerify } = await pro2FindMyTestPersistAtom.get();
       return !skipDeviceVerify;
     }
