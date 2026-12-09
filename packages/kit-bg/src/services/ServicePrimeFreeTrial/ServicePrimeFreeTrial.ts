@@ -1733,7 +1733,8 @@ class ServicePrimeFreeTrial extends ServiceBase {
   }
 
   // A cancelled login only discards actions written before it started, so
-  // an action saved by the popup meanwhile survives.
+  // an action saved by the popup meanwhile survives. Returns the action it
+  // discarded (its context opens the Prime dashboard after a Get Prime press).
   @backgroundMethod()
   async clearPendingActionCreatedBefore({
     timestamp,
@@ -1741,8 +1742,8 @@ class ServicePrimeFreeTrial extends ServiceBase {
   }: {
     timestamp: number;
     type?: EPrimeFreeTrialPendingActionType;
-  }) {
-    await this.backgroundApi.simpleDb.primeFreeTrial.clearPendingAction(
+  }): Promise<IPrimeFreeTrialPendingAction | undefined> {
+    return this.backgroundApi.simpleDb.primeFreeTrial.clearPendingAction(
       (current) =>
         current.createdAt < timestamp && (!type || current.type === type),
     );
