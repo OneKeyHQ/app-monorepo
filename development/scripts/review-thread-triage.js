@@ -567,7 +567,7 @@ async function applyL2Verification(triage, prContext, options) {
       ...item,
       threadId: item.sourceThreadId,
       body: String(thread?.body || ''),
-      diffHunk: hunk ? hunk.lines.join('\n') : '',
+      diffHunk: hunk || null,
     };
   });
   const verification = await verifyFindings(candidates, {
@@ -581,14 +581,20 @@ async function applyL2Verification(triage, prContext, options) {
   };
   triage.items.forEach((item) => {
     const l2 = verification.results.get(item.sourceThreadId);
-    if (!l2 || (verification.status === 'skipped' && l2.verdict)) return;
+    if (!l2) return;
+    if (verification.status === 'skipped' && l2.verdict) {
+      if (l2.status === 'VERIFIED') {
+        item.l2 = {
+          status: 'SKIPPED_FALLBACK',
+          evidenceTrail: l2.evidenceTrail,
+        };
+      }
+      return;
+    }
     item.l2 = l2;
     if (l2.verdict === 'REFUTED') {
       item.triageBucket = 'DISPUTED';
       item.triageAction = 'L2_REFUTED';
-    } else if (l2.verdict === 'NEEDS_HUMAN') {
-      item.triageBucket = 'NEEDS_HUMAN';
-      item.triageAction = 'NEEDS_HUMAN_DECISION';
     } else if (l2.verdict === 'CONFIRMED' && !item.requiresNonAuthorConfirm) {
       item.triageBucket = 'ACTIONABLE';
       item.triageAction = 'MUST_FIX';
@@ -599,13 +605,15 @@ async function applyL2Verification(triage, prContext, options) {
     CLOSED_P0_CONFIRM: 'closedP0Confirm',
     ADVISORY: 'advisory',
     DISPUTED: 'disputed',
-    NEEDS_HUMAN: 'needsHuman',
   };
   for (const [bucket, key] of Object.entries(l2Buckets)) {
     triage.counts[key] = triage.items.filter(
       (item) => item.triageBucket === bucket,
     ).length;
   }
+  triage.counts.needsHuman = triage.items.filter(
+    (item) => item.l2?.verdict === 'NEEDS_HUMAN',
+  ).length;
   return triage;
 }
 
@@ -687,23 +695,25 @@ function renderTriageComment(triage, { noiseCommentCount = 0 } = {}) {
         item.triageBucket === 'CLOSED_P0_CONFIRM'
           ? '⚠️ P0 需非作者确认'
           : '🔴 建议修复';
-      const confirmation =
-        item.l2?.verdict === 'CONFIRMED'
-          ? ` · ✅ L2 Confirmed · ${renderLocations(item.l2.confirmedPath)}`
-          : '';
+      let verificationLabel = '';
+      if (item.l2?.verdict === 'NEEDS_HUMAN') {
+        verificationLabel = ' · ⚖️ L2 待人工核验';
+      } else if (item.l2?.verdict === 'CONFIRMED') {
+        verificationLabel = ` · ✅ L2 Confirmed · ${renderLocations(item.l2.confirmedPath)}`;
+      }
       lines.push(
-        `| **${item.severity}** | **${item.signalScore}** | ${escapeCell(item.sourcePipeline)} | \`${item.category}\` | ${loc} | ${escapeCell(item.title)} | ${actionLabel}${confirmation} |`,
+        `| **${item.severity}** | **${item.signalScore}** | ${escapeCell(item.sourcePipeline)} | \`${item.category}\` | ${loc} | ${escapeCell(item.title)} | ${actionLabel}${verificationLabel} |`,
       );
     }
     lines.push('');
   }
 
   const l2Groups = [
-    ['DISPUTED', '🔍 Disputed (L2 Refuted — 待确认)'],
-    ['NEEDS_HUMAN', '⚖️ Needs Human Decision'],
+    ['REFUTED', '🔍 Disputed (L2 Refuted — 待确认)'],
+    ['NEEDS_HUMAN', '⚖️ Needs Human Decision（保留 L0 优先级）'],
   ];
-  l2Groups.forEach(([bucket, heading]) => {
-    const items = triage.items.filter((item) => item.triageBucket === bucket);
+  l2Groups.forEach(([verdict, heading]) => {
+    const items = triage.items.filter((item) => item.l2?.verdict === verdict);
     if (items.length === 0) return;
     lines.push(`#### ${heading}`, '');
     lines.push('| 级别 | 位置 | 问题 | L2 |', '|---|---|---|---|');

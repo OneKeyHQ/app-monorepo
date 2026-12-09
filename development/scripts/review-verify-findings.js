@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const CACHE_MARKER = 'onekey-review-l2-cache';
+const CACHE_VERSION = 2;
 const MAX_CACHE_BYTES = 24_000;
 const MAX_TOOL_BYTES = 12_000;
 const MAX_FILE_BYTES = 1024 * 1024;
@@ -20,6 +21,8 @@ Return REFUTED only if you found a concrete contradiction. Cite the exact reposi
 line for each counterexample and explain why it rules out the claimed behavior.
 Return CONFIRMED only after tracing an actual reachable causal path and finding no counterexample.
 List the real file and line for each step in that path. Do not construct exploit steps or payloads.
+Only cite PR-head code lines shown in the diff or a repository tool response. Deleted lines,
+unopened files, and lines outside a tool response are not admissible evidence.
 Return NEEDS_HUMAN with a concrete decision question if code cannot settle the claim, including if
 scope, external contracts, or the available evidence prevent a reliable verdict.
 Use an empty array or null for fields that do not apply.`;
@@ -108,6 +111,93 @@ function truncateBytes(value, maxBytes) {
         .replace(/\uFFFD$/, '')}${marker}`;
 }
 
+function boundRows(rows) {
+  const marker = '[truncated]';
+  let size = 0;
+  let count = 0;
+  for (const { text } of rows) {
+    const nextSize = size + Buffer.byteLength(text) + Number(count > 0);
+    const markerSize = count + 1 < rows.length ? marker.length + 1 : 0;
+    if (nextSize + markerSize > MAX_TOOL_BYTES) break;
+    size = nextSize;
+    count += 1;
+  }
+  const delivered = rows.slice(0, count);
+  const truncated = count < rows.length;
+  const lines = delivered.map(({ text }) => text);
+  if (truncated) lines.push(marker);
+  return { output: lines.join('\n'), delivered, truncated };
+}
+
+function collectRanges(rows, locationKey) {
+  const ranges = [];
+  for (const row of rows) {
+    const location = row[locationKey];
+    if (location) {
+      const { file, line } = location;
+      const previous = ranges.at(-1);
+      if (previous?.file === file && previous.endLine + 1 === line) {
+        previous.endLine = line;
+      } else {
+        ranges.push({ file, startLine: line, endLine: line });
+      }
+    }
+  }
+  return ranges;
+}
+
+function toolOutput(output, ranges = [], truncated = false) {
+  return { output, ranges, truncated };
+}
+
+function renderCodeRows(rows, limited = false) {
+  const { output, delivered, truncated } = boundRows(rows);
+  return toolOutput(
+    output,
+    collectRanges(delivered, 'head'),
+    limited || truncated,
+  );
+}
+
+function prepareDiff(hunk) {
+  const [header, ...lines] = hunk.lines;
+  const rows = [{ text: header }];
+  let baseLine = hunk.leftStart;
+  let headLine = hunk.rightStart;
+  for (const text of lines) {
+    const row = { text };
+    const prefix = text[0];
+    if (
+      hunk.leftFile &&
+      baseLine <= hunk.leftEnd &&
+      (prefix === ' ' || prefix === '-')
+    ) {
+      row.base = { file: hunk.leftFile, line: baseLine };
+      baseLine += 1;
+    }
+    if (
+      hunk.rightFile &&
+      headLine <= hunk.rightEnd &&
+      (prefix === ' ' || prefix === '+')
+    ) {
+      row.head = { file: hunk.rightFile, line: headLine };
+      headLine += 1;
+    }
+    rows.push(row);
+  }
+  const { output, delivered, truncated } = boundRows(rows);
+  return {
+    output,
+    evidence: {
+      source: 'diff',
+      ranges: collectRanges(delivered, 'head'),
+      baseRanges: collectRanges(delivered, 'base'),
+      contentHash: sha256(output),
+      truncated,
+    },
+  };
+}
+
 function createRepoTools(repoRoot) {
   const root = fs.realpathSync(repoRoot);
 
@@ -182,25 +272,28 @@ function createRepoTools(repoRoot) {
       /[\r\n\0]/.test(query) ||
       (glob !== null && (!validRelativePath(glob) || glob.length > 200))
     ) {
-      return 'Invalid query or glob';
+      return toolOutput('Invalid query or glob');
     }
-    let output = '';
-    let matches = 0;
+    const matches = [];
+    let bytes = 0;
     for await (const file of walk(root, signal)) {
       const relative = path.relative(root, file).split(path.sep).join('/');
       if (!glob || path.matchesGlob(relative, glob)) {
         for (const [index, line] of tryReadLines(relative).entries()) {
           if (line.includes(query)) {
-            output += `${relative}:${index + 1}: ${line}\n`;
-            matches += 1;
-            if (matches >= 30 || Buffer.byteLength(output) >= MAX_TOOL_BYTES) {
-              return truncateBytes(output, MAX_TOOL_BYTES);
+            const text = `${relative}:${index + 1}: ${line}`;
+            matches.push({ text, head: { file: relative, line: index + 1 } });
+            bytes += Buffer.byteLength(text) + 1;
+            if (matches.length >= 30 || bytes >= MAX_TOOL_BYTES) {
+              return renderCodeRows(matches, matches.length >= 30);
             }
           }
         }
       }
     }
-    return output || 'No matches';
+    return matches.length > 0
+      ? renderCodeRows(matches)
+      : toolOutput('No matches');
   }
 
   return {
@@ -222,15 +315,18 @@ function createRepoTools(repoRoot) {
             startLine < 1 ||
             endLine < startLine
           )
-            return 'Invalid line range';
-          const lines = readLines(resolveRepoPath(args.path));
-          const end = Math.min(endLine, startLine + 159, lines.length);
-          return truncateBytes(
-            lines
-              .slice(startLine - 1, end)
-              .map((line, index) => `${startLine + index}: ${line}`)
-              .join('\n'),
-            MAX_TOOL_BYTES,
+            return toolOutput('Invalid line range');
+          const resolved = resolveRepoPath(args.path);
+          const file = path.relative(root, resolved).split(path.sep).join('/');
+          const lines = readLines(resolved);
+          const requestedEnd = Math.min(endLine, lines.length);
+          const end = Math.min(requestedEnd, startLine + 159);
+          return renderCodeRows(
+            lines.slice(startLine - 1, end).map((line, index) => ({
+              text: `${startLine + index}: ${line}`,
+              head: { file, line: startLine + index },
+            })),
+            end < requestedEnd,
           );
         }
         if (name === 'search_code')
@@ -240,7 +336,7 @@ function createRepoTools(repoRoot) {
           const entries = await fs.promises.readdir(directory, {
             withFileTypes: true,
           });
-          return truncateBytes(
+          const listing = boundRows(
             entries
               .filter(
                 (entry) =>
@@ -249,14 +345,14 @@ function createRepoTools(repoRoot) {
               )
               .map((entry) => `${entry.name}${entry.isDirectory() ? '/' : ''}`)
               .toSorted()
-              .join('\n'),
-            MAX_TOOL_BYTES,
+              .map((text) => ({ text })),
           );
+          return toolOutput(listing.output, [], listing.truncated);
         }
       } catch {
-        return 'Path denied or unavailable';
+        return toolOutput('Path denied or unavailable');
       }
-      return 'Unknown tool';
+      return toolOutput('Unknown tool');
     },
   };
 }
@@ -267,49 +363,65 @@ function textOnOneLine(value, maxLength) {
     : '';
 }
 
-function normalizeVerdict(result, repo, wasCached = false) {
+function normalizeVerdict(result, repo, evidenceTrail, wasCached = false) {
   if (result?.verdict === 'CONFIRMED' || result?.verdict === 'REFUTED') {
     const key =
       result.verdict === 'CONFIRMED' ? 'confirmedPath' : 'counterEvidence';
-    if (!Array.isArray(result[key])) throw new Error('invalid_model_output');
-    const validLocations = result[key].filter(
-      (location) =>
-        location &&
-        repo.evidenceExists(location) &&
-        textOnOneLine(location.reason, 220),
-    );
-    if (
-      validLocations.length > 0 &&
-      (key === 'counterEvidence' ||
-        validLocations.length === result[key].length)
-    ) {
+    const citations = Array.isArray(result[key]) ? result[key] : [];
+    const locationsValid =
+      citations.length > 0 &&
+      citations.every(
+        (location) =>
+          location &&
+          repo.evidenceExists(location) &&
+          textOnOneLine(location.reason, 220),
+      );
+    const ranges = evidenceTrail.flatMap((entry) => entry.ranges);
+    const unobserved =
+      locationsValid &&
+      citations.find(
+        ({ file, line }) =>
+          !ranges.some(
+            (range) =>
+              range.file === path.posix.normalize(file) &&
+              line >= range.startLine &&
+              line <= range.endLine,
+          ),
+      );
+    if (locationsValid && !unobserved) {
       return {
         verdict: result.verdict,
-        [key]: validLocations.slice(0, 4).map(({ file, line, reason }) => ({
-          file,
+        [key]: citations.slice(0, 4).map(({ file, line, reason }) => ({
+          file: path.posix.normalize(file),
           line,
           reason: textOnOneLine(reason, 220),
         })),
       };
     }
-    const issue =
+    const invalidLocationIssue =
       key === 'counterEvidence'
         ? 'invalid_counter_evidence'
         : 'invalid_confirmed_path';
     return {
       verdict: 'NEEDS_HUMAN',
-      issue,
-      decisionQuestion:
-        'Does the claimed behavior occur on a reachable path at this PR head?',
+      issue: unobserved ? 'unobserved_evidence' : invalidLocationIssue,
+      decisionQuestion: unobserved
+        ? textOnOneLine(
+            `Can a reviewer verify the claim? L2 did not receive ${path.posix.normalize(unobserved.file)}:${unobserved.line}.`,
+            300,
+          )
+        : 'Does the claimed behavior occur on a reachable path at this PR head?',
     };
   }
   const decisionQuestion = textOnOneLine(result?.decisionQuestion, 300);
   if (result?.verdict === 'NEEDS_HUMAN' && decisionQuestion) {
     const issue =
       wasCached &&
-      ['invalid_counter_evidence', 'invalid_confirmed_path'].includes(
-        result.issue,
-      )
+      [
+        'invalid_counter_evidence',
+        'invalid_confirmed_path',
+        'unobserved_evidence',
+      ].includes(result.issue)
         ? { issue: result.issue }
         : {};
     return { verdict: 'NEEDS_HUMAN', decisionQuestion, ...issue };
@@ -338,8 +450,8 @@ function cleanClaim(body) {
   );
 }
 
-function hashBody(body) {
-  return createHash('sha256').update(body).digest('hex');
+function sha256(text) {
+  return createHash('sha256').update(text).digest('hex');
 }
 
 function parseVerificationCache(markdown) {
@@ -354,12 +466,14 @@ function parseVerificationCache(markdown) {
   }
 }
 
-function renderVerificationCache({ headSha, verifiedThreads }) {
+function renderVerificationCache({ version, headSha, verifiedThreads }) {
   // Base64 has no hyphens, so cached text cannot introduce HTML comment delimiters.
   const entries = [];
   let remainingBytes =
     Math.floor(MAX_CACHE_BYTES / 4) * 3 -
-    Buffer.byteLength(JSON.stringify({ headSha, verifiedThreads: [] }));
+    Buffer.byteLength(
+      JSON.stringify({ version, headSha, verifiedThreads: [] }),
+    );
   for (const entry of verifiedThreads.toReversed()) {
     const entryBytes = Buffer.byteLength(JSON.stringify(entry)) + 1;
     if (entryBytes > remainingBytes) break;
@@ -367,13 +481,15 @@ function renderVerificationCache({ headSha, verifiedThreads }) {
     remainingBytes -= entryBytes;
   }
   const payload = Buffer.from(
-    JSON.stringify({ headSha, verifiedThreads: entries.toReversed() }),
+    JSON.stringify({ version, headSha, verifiedThreads: entries.toReversed() }),
   ).toString('base64');
   return `<!-- ${CACHE_MARKER}:${payload} -->`;
 }
 
 async function requestVerdict({
   finding,
+  diff,
+  evidenceTrail,
   repo,
   apiKey,
   fetchImpl,
@@ -387,11 +503,12 @@ async function requestVerdict({
       content: JSON.stringify({
         location: `${finding.file}:${finding.line}`,
         claim: finding.claim,
-        diffHunk: truncateBytes(finding.diffHunk, MAX_TOOL_BYTES),
+        diffHunk: diff.output,
       }),
     },
   ];
 
+  let pendingEvidence = diff.evidence;
   for (let turn = 0; turn <= maxToolTurns; turn += 1) {
     signal.throwIfAborted();
     const remainingToolTurns = maxToolTurns - turn;
@@ -424,6 +541,7 @@ async function requestVerdict({
       throw new Error(
         response.status === 429 ? 'api_rate_limited_or_quota' : 'api_error',
       );
+    evidenceTrail.push(pendingEvidence);
     const result = await response.json();
     if (result.status !== 'completed' || !Array.isArray(result.output)) {
       throw new Error('invalid_model_output');
@@ -436,11 +554,11 @@ async function requestVerdict({
         .flatMap((item) => item.content)
         .find((item) => item.type === 'output_text');
       if (!message) throw new Error('invalid_model_output');
-      return normalizeVerdict(JSON.parse(message.text), repo);
+      return normalizeVerdict(JSON.parse(message.text), repo, evidenceTrail);
     }
     if (calls.length !== 1 || finalTurn) throw new Error('tool_turn_limit');
     const [call] = calls;
-    const output = await repo.call(
+    const { output, ranges, truncated } = await repo.call(
       call.name,
       JSON.parse(call.arguments),
       signal,
@@ -450,6 +568,7 @@ async function requestVerdict({
       call_id: call.call_id,
       output,
     });
+    pendingEvidence = { source: call.name, ranges, truncated };
   }
   throw new Error('tool_turn_limit');
 }
@@ -489,13 +608,18 @@ async function verifyFindings(
   const verified = new Map();
   const result = (reason = null) => ({
     results,
-    cache: { headSha, verifiedThreads: [...verified.values()] },
+    cache: {
+      version: CACHE_VERSION,
+      headSha,
+      verifiedThreads: [...verified.values()],
+    },
     status: reason ? 'skipped' : 'completed',
     reason,
   });
 
   const cacheEntries =
     headSha &&
+    cache?.version === CACHE_VERSION &&
     cache?.headSha === headSha &&
     Array.isArray(cache.verifiedThreads)
       ? cache.verifiedThreads
@@ -503,7 +627,8 @@ async function verifyFindings(
   for (const entry of cacheEntries) {
     if (
       typeof entry?.threadId === 'string' &&
-      /^[a-f0-9]{64}$/.test(entry.bodyHash)
+      /^[a-f0-9]{64}$/.test(entry.bodyHash) &&
+      Array.isArray(entry.result?.evidenceTrail)
     ) {
       verified.set(`${entry.threadId}:${entry.bodyHash}`, entry);
     }
@@ -544,19 +669,44 @@ async function verifyFindings(
   const pending = [];
   candidates.forEach((finding) => {
     const { threadId } = finding;
+    const hunk = finding.diffHunk;
     const claim = cleanClaim(finding.body);
-    if (!validRelativePath(finding.file) || !finding.diffHunk || !claim) {
-      results.set(threadId, { status: 'SKIPPED_NO_CONTEXT' });
+    if (
+      !validRelativePath(finding.file) ||
+      !hunk?.lines?.length ||
+      !claim ||
+      [hunk.leftFile, hunk.rightFile].some(
+        (file) => file && !validRelativePath(file),
+      )
+    ) {
+      results.set(threadId, {
+        status: 'SKIPPED_NO_CONTEXT',
+        verdict: 'NEEDS_HUMAN',
+        issue: 'missing_diff_context',
+        decisionQuestion:
+          'Can a reviewer locate the claim in the current PR diff?',
+        evidenceTrail: [],
+      });
       return;
     }
-    const bodyHash = hashBody(finding.body);
+    const diff = prepareDiff(hunk);
+    const bodyHash = sha256(finding.body);
     const cacheKey = `${threadId}:${bodyHash}`;
     const previous = verified.get(cacheKey);
     if (previous) {
       try {
+        const { evidenceTrail } = previous.result;
+        if (
+          evidenceTrail[0]?.source !== 'diff' ||
+          evidenceTrail[0].contentHash !== diff.evidence.contentHash ||
+          !evidenceTrail.every((entry) => Array.isArray(entry?.ranges))
+        ) {
+          throw new Error('stale_evidence');
+        }
         results.set(threadId, {
           status: 'CACHED',
-          ...normalizeVerdict(previous.result, repo, true),
+          ...normalizeVerdict(previous.result, repo, evidenceTrail, true),
+          evidenceTrail,
         });
         return;
       } catch {
@@ -569,20 +719,24 @@ async function verifyFindings(
     }
     pending.push({
       finding: { ...finding, claim },
+      diff,
       threadId,
       bodyHash,
       cacheKey,
     });
   });
 
-  for (const { finding, threadId, bodyHash, cacheKey } of pending) {
+  for (const { finding, diff, threadId, bodyHash, cacheKey } of pending) {
     const signal = AbortSignal.any([
       totalSignal,
       AbortSignal.timeout(limit(findingTimeoutMs, 45_000, 1, 2_147_483_647)),
     ]);
+    const evidenceTrail = [];
     try {
       const verdict = await requestVerdict({
         finding,
+        diff,
+        evidenceTrail,
         repo,
         apiKey,
         fetchImpl,
@@ -590,9 +744,11 @@ async function verifyFindings(
         signal,
         maxToolTurns: limit(maxToolTurns, MAX_TOOL_TURNS, 0),
       });
-      results.set(threadId, { status: 'VERIFIED', ...verdict });
-      verified.set(cacheKey, { threadId, bodyHash, result: verdict });
+      const verifiedResult = { ...verdict, evidenceTrail };
+      results.set(threadId, { status: 'VERIFIED', ...verifiedResult });
+      verified.set(cacheKey, { threadId, bodyHash, result: verifiedResult });
     } catch (error) {
+      results.set(threadId, { status: 'SKIPPED_L2_ERROR', evidenceTrail });
       if (totalSignal.aborted) return result('total_timeout');
       if (signal.aborted) return result('finding_timeout');
       const knownReasons = [

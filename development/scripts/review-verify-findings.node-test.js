@@ -37,7 +37,15 @@ function finding(id, overrides = {}) {
     file: 'src/caller.ts',
     line: 2,
     body: '# [🟠 P1] Codex App: Caller uses empty value\n\nSeverity: severe\n<!-- devin-finding-id=123 -->\n\nThe caller passes an empty value.',
-    diffHunk: '@@ -1,0 +2 @@\n+useValue(value);',
+    diffHunk: {
+      leftFile: 'src/caller.ts',
+      leftStart: 1,
+      leftEnd: 0,
+      rightFile: 'src/caller.ts',
+      rightStart: 2,
+      rightEnd: 2,
+      lines: ['@@ -1,0 +2 @@', '+useValue(value);'],
+    },
     ...overrides,
   };
 }
@@ -114,11 +122,7 @@ test('Responses API follows tool calls and validates each verdict without review
       'guard',
     ),
     modelVerdict('REFUTED', {
-      counterEvidence: [
-        evidence,
-        { ...evidence, line: 999 },
-        { ...evidence, file: 'fake.ts' },
-      ],
+      counterEvidence: [evidence],
     }),
     modelCall(
       'search_code',
@@ -150,6 +154,27 @@ test('Responses API follows tool calls and validates each verdict without review
   assert.deepEqual(verification.results.get('refuted').counterEvidence, [
     evidence,
   ]);
+  const { evidenceTrail } = verification.results.get('confirmed');
+  assert.deepEqual(
+    evidenceTrail.map(({ source, ranges }) => ({ source, ranges })),
+    [
+      {
+        source: 'diff',
+        ranges: [{ file: 'src/caller.ts', startLine: 2, endLine: 2 }],
+      },
+      { source: 'list_dir', ranges: [] },
+      {
+        source: 'search_code',
+        ranges: [{ file: 'src/caller.ts', startLine: 2, endLine: 2 }],
+      },
+      {
+        source: 'read_file_lines',
+        ranges: [{ file: 'src/caller.ts', startLine: 1, endLine: 2 }],
+      },
+    ],
+  );
+  assert.match(evidenceTrail[0].contentHash, /^[a-f0-9]{64}$/);
+  assert.doesNotMatch(JSON.stringify(evidenceTrail), /useValue|early return/);
   assert.equal(verification.cache.verifiedThreads.length, 3);
   assert.match(requests[0].instructions, /untrusted data/i);
   assert.equal(requests[0].text.format.strict, true);
@@ -191,13 +216,114 @@ test('REFUTED with nonexistent, out-of-range or unsafe evidence becomes NEEDS_HU
         }),
     }),
   );
-  assert.deepEqual(result.results.get('invalid'), {
+  const { evidenceTrail, ...verdict } = result.results.get('invalid');
+  assert.equal(evidenceTrail.length, 1);
+  assert.deepEqual(verdict, {
     status: 'VERIFIED',
     verdict: 'NEEDS_HUMAN',
     issue: 'invalid_counter_evidence',
     decisionQuestion:
       'Does the claimed behavior occur on a reachable path at this PR head?',
   });
+});
+
+test('unobserved references force human review even when another cited line was in the diff', async (t) => {
+  for (const [verdict, key] of [
+    ['REFUTED', 'counterEvidence'],
+    ['CONFIRMED', 'confirmedPath'],
+  ]) {
+    const result = await verifyFindings(
+      [finding('unobserved')],
+      options(t, {
+        fetchImpl: async () =>
+          modelVerdict(verdict, {
+            [key]: [evidence, { ...evidence, line: 2 }],
+          }),
+      }),
+    );
+    const item = result.results.get('unobserved');
+    assert.equal(item.verdict, 'NEEDS_HUMAN');
+    assert.equal(item.issue, 'unobserved_evidence');
+    assert.match(item.decisionQuestion, /L2 did not receive src\/caller.ts:1/);
+    assert.equal(item[key], undefined);
+    assert.deepEqual(
+      item.evidenceTrail.map(({ source }) => source),
+      ['diff'],
+    );
+  }
+});
+
+test('records sparse search hits without granting evidence for intervening lines', async (t) => {
+  const config = options(t);
+  fs.writeFileSync(
+    path.join(config.repoRoot, 'src/search.ts'),
+    'find me first\nintervening source\nfind me last\n',
+  );
+  let callCount = 0;
+  const result = await verifyFindings([finding('sparse')], {
+    ...config,
+    fetchImpl: async () => {
+      callCount += 1;
+      return callCount === 1
+        ? modelCall(
+            'search_code',
+            { query: 'find me', glob: 'src/search.ts' },
+            'search',
+          )
+        : modelVerdict('REFUTED', {
+            counterEvidence: [{ ...evidence, file: 'src/search.ts', line: 2 }],
+          });
+    },
+  });
+  const item = result.results.get('sparse');
+  assert.equal(item.issue, 'unobserved_evidence');
+  assert.deepEqual(item.evidenceTrail[1].ranges, [
+    { file: 'src/search.ts', startLine: 1, endLine: 1 },
+    { file: 'src/search.ts', startLine: 3, endLine: 3 },
+  ]);
+});
+
+test('records complete diff lines on each side and rejects clipped or deleted lines as head evidence', async (t) => {
+  const config = options(t);
+  const wideLine = '宽'.repeat(7000);
+  fs.writeFileSync(
+    path.join(config.repoRoot, 'src/caller.ts'),
+    `first\n${wideLine}\nlast\n`,
+  );
+  const hunk = {
+    leftFile: 'src/caller.ts',
+    leftStart: 1,
+    leftEnd: 2,
+    rightFile: 'src/caller.ts',
+    rightStart: 1,
+    rightEnd: 3,
+    lines: ['@@ -1,2 +1,3 @@', ' first', '-removed', `+${wideLine}`, '+last'],
+  };
+  const result = await verifyFindings(
+    [finding('clipped', { diffHunk: hunk })],
+    {
+      ...config,
+      fetchImpl: async (_url, request) => {
+        const { diffHunk } = JSON.parse(
+          JSON.parse(request.body).input[0].content,
+        );
+        assert.match(diffHunk, /-removed\n\[truncated\]$/);
+        assert.doesNotMatch(diffHunk, /宽|\+last/);
+        return modelVerdict('CONFIRMED', {
+          confirmedPath: [{ ...evidence, line: 2 }],
+        });
+      },
+    },
+  );
+  const item = result.results.get('clipped');
+  assert.equal(item.issue, 'unobserved_evidence');
+  assert.equal(item.evidenceTrail[0].truncated, true);
+  assert.deepEqual(item.evidenceTrail[0].baseRanges, [
+    { file: 'src/caller.ts', startLine: 1, endLine: 2 },
+  ]);
+  assert.deepEqual(item.evidenceTrail[0].ranges, [
+    { file: 'src/caller.ts', startLine: 1, endLine: 1 },
+  ]);
 });
 
 test('repository tools enforce path, symlink, secret, output and line limits', async (t) => {
@@ -245,31 +371,40 @@ test('repository tools enforce path, symlink, secret, output and line limits', a
     'src/../.env.local',
     '/etc/passwd',
   ]) {
-    assert.match(await read(file), /denied/i, file);
+    const blocked = await read(file);
+    assert.match(blocked.output, /denied/i, file);
+    assert.deepEqual(blocked.ranges, [], file);
     assert.equal(tools.evidenceExists({ file, line: 1 }), false, file);
   }
   const listing = await tools.call('list_dir', { path: '.' }, signal);
-  assert.equal(listing, 'src/');
+  assert.equal(listing.output, 'src/');
+  assert.deepEqual(listing.ranges, []);
   assert.match(
-    await tools.call('list_dir', { path: 'escape' }, signal),
+    (await tools.call('list_dir', { path: 'escape' }, signal)).output,
     /denied/i,
   );
   const search = (query, glob = null) =>
     tools.call('search_code', { query, glob }, signal);
-  assert.equal(await search(secret), 'No matches');
-  assert.equal(await search('outside sentinel'), 'No matches');
-  assert.match(await search(secret, '../**/*'), /invalid/i);
-  assert.equal(await search('useV.*'), 'No matches');
+  assert.equal((await search(secret)).output, 'No matches');
+  assert.equal((await search('outside sentinel')).output, 'No matches');
+  assert.match((await search(secret, '../**/*')).output, /invalid/i);
+  assert.equal((await search('useV.*')).output, 'No matches');
   assert.equal(
-    (await search('value ', 'src/long.ts')).trim().split('\n').length,
+    (await search('value ', 'src/long.ts')).output.split('\n').length,
     30,
   );
   const wide = await search('found', 'src/*.txt');
-  assert.match(wide, /\[truncated\]$/);
-  assert.ok(Buffer.byteLength(wide) <= 12_000);
-  const lines = (await read('src/long.ts', 2, 200)).split('\n');
+  assert.match(wide.output, /\[truncated\]$/);
+  assert.ok(Buffer.byteLength(wide.output) <= 12_000);
+  assert.deepEqual(wide.ranges, []);
+  const limitedRead = await read('src/long.ts', 2, 200);
+  const lines = limitedRead.output.split('\n');
   assert.equal(lines.length, 160);
   assert.equal(lines.at(-1), '161: value 161');
+  assert.equal(limitedRead.truncated, true);
+  assert.deepEqual(limitedRead.ranges, [
+    { file: 'src/long.ts', startLine: 2, endLine: 161 },
+  ]);
 });
 
 test('skips CodeQL and KEEP_CLOSED, sorts P0 first and caps fresh verification at five', async (t) => {
@@ -365,6 +500,46 @@ test('reuses only matching head, thread and full root body hash without charging
   });
   assert.equal(newHead.results.get('same').status, 'VERIFIED');
   assert.equal(requests, 4);
+});
+
+test('revisits legacy cached verdicts and invalidates cached evidence when the supplied diff changes', async (t) => {
+  const first = finding('same');
+  let requests = 0;
+  const config = options(t, {
+    fetchImpl: async () => {
+      requests += 1;
+      return modelVerdict('CONFIRMED', {
+        confirmedPath: [{ ...evidence, line: 2 }],
+      });
+    },
+  });
+  const initial = await verifyFindings([first], config);
+  const legacy = structuredClone(initial.cache);
+  delete legacy.version;
+  delete legacy.verifiedThreads[0].result.evidenceTrail;
+  const fresh = await verifyFindings([first], { ...config, cache: legacy });
+  assert.equal(fresh.results.get('same').status, 'VERIFIED');
+  const cached = await verifyFindings([first], {
+    ...config,
+    cache: fresh.cache,
+  });
+  assert.equal(cached.results.get('same').status, 'CACHED');
+  assert.deepEqual(
+    cached.results.get('same').evidenceTrail,
+    fresh.results.get('same').evidenceTrail,
+  );
+  const changed = finding('same', {
+    diffHunk: {
+      ...first.diffHunk,
+      lines: ['@@ -1,0 +2 @@', '+useValue(next);'],
+    },
+  });
+  const changedResult = await verifyFindings([changed], {
+    ...config,
+    cache: fresh.cache,
+  });
+  assert.equal(changedResult.results.get('same').status, 'VERIFIED');
+  assert.equal(requests, 3);
 });
 
 test('missing API key, 429, network errors and invalid model output return skip reasons', async (t) => {

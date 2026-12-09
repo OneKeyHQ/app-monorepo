@@ -717,8 +717,8 @@ test('applies L2 to L0 high-priority findings and renders each verdict with the 
       confirmedPath: [
         {
           file: 'handler.ts',
-          line: 1,
-          reason: 'The runtime calls Alpha directly.',
+          line: claim.includes('Delta') ? 4 : 1,
+          reason: 'The runtime calls the handler directly.',
         },
       ],
       counterEvidence: [],
@@ -765,8 +765,9 @@ test('applies L2 to L0 high-priority findings and renders each verdict with the 
   assert.equal(byId.confirm.triageAction, 'MUST_FIX');
   assert.equal(byId['p0-summary'].triageAction, 'MUST_FIX');
   assert.equal(byId.refute.triageBucket, 'DISPUTED');
-  assert.equal(byId.human.triageBucket, 'NEEDS_HUMAN');
-  assert.equal(triage.counts.actionable, 2);
+  assert.equal(byId.human.triageBucket, 'ACTIONABLE');
+  assert.equal(byId.human.triageAction, 'MUST_FIX');
+  assert.equal(triage.counts.actionable, 3);
   assert.equal(triage.counts.disputed, 1);
   assert.equal(triage.counts.needsHuman, 1);
   assert.equal(calls.length, 4);
@@ -776,10 +777,8 @@ test('applies L2 to L0 high-priority findings and renders each verdict with the 
     '#### 🔍 Disputed (L2 Refuted — 待确认)',
   );
   assert.match(actionableMd, /✅ L2 Confirmed · handler\.ts:1/);
-  assert.doesNotMatch(
-    actionableMd,
-    /Beta session failure|Gamma external contract/,
-  );
+  assert.doesNotMatch(actionableMd, /Beta session failure/);
+  assert.match(actionableMd, /Gamma external contract.*L2 待人工核验/);
   assert.match(
     disputedMd,
     /Beta session failure.*caller\.ts:1 · The guard returns before invocation/,
@@ -790,6 +789,85 @@ test('applies L2 to L0 high-priority findings and renders each verdict with the 
     /Gamma external contract.*May the external service omit a session\?/,
   );
   assert.match(markdown, /<!-- onekey-review-l2-cache:[A-Za-z0-9+/=]+ -->$/);
+});
+
+test('preserves L0 priority and requests human review when refutation cites an unread line', async (t) => {
+  const { repoRoot, context } = l2Fixture(t);
+  const triage = evaluatePrReviewThreads(context, { repoRoot });
+  const baseline = triage.items.map(({ triageBucket, triageAction }) => ({
+    triageBucket,
+    triageAction,
+  }));
+  const actionable = triage.counts.actionable;
+  await applyL2Verification(triage, context, {
+    repoRoot,
+    apiKey: 'mock',
+    fetchImpl: async () =>
+      response([
+        {
+          type: 'message',
+          role: 'assistant',
+          content: [
+            {
+              type: 'output_text',
+              text: JSON.stringify({
+                verdict: 'REFUTED',
+                confirmedPath: [],
+                counterEvidence: [
+                  { file: 'caller.ts', line: 1, reason: 'Guard exists.' },
+                ],
+                decisionQuestion: null,
+              }),
+            },
+          ],
+        },
+      ]),
+  });
+  assert.deepEqual(
+    triage.items.map(({ triageBucket, triageAction }) => ({
+      triageBucket,
+      triageAction,
+    })),
+    baseline,
+  );
+  assert.ok(
+    triage.items.every((item) => item.l2?.issue === 'unobserved_evidence'),
+  );
+  assert.equal(triage.counts.actionable, actionable);
+  assert.equal(triage.counts.disputed, 0);
+  assert.equal(triage.counts.needsHuman, 4);
+  const markdown = renderTriageComment(triage);
+  assert.match(markdown, /Alpha runtime crash.*建议修复.*L2 待人工核验/);
+  assert.match(markdown, /Needs Human Decision（保留 L0 优先级）/);
+  assert.doesNotMatch(markdown, /L2 Refuted|Guard exists/);
+});
+
+test('routes a high-risk L0 finding without a usable diff hunk to human review', async (t) => {
+  const { repoRoot, context } = l2Fixture(t);
+  const p0 = context.existingThreads.find(
+    (thread) => thread.id === 'p0-summary',
+  );
+  p0.isOutdated = true;
+  context.existingThreads = [p0];
+  const triage = evaluatePrReviewThreads(context, { repoRoot });
+  const [before] = structuredClone(triage.items);
+  let requestCount = 0;
+  await applyL2Verification(triage, context, {
+    repoRoot,
+    apiKey: 'mock',
+    fetchImpl: async () => {
+      requestCount += 1;
+      throw new Error('Unexpected API request');
+    },
+  });
+  const [item] = triage.items;
+  assert.equal(requestCount, 0);
+  assert.equal(item.triageAction, before.triageAction);
+  assert.equal(item.triageBucket, before.triageBucket);
+  assert.equal(item.l2?.status, 'SKIPPED_NO_CONTEXT');
+  assert.equal(item.l2?.verdict, 'NEEDS_HUMAN');
+  assert.equal(item.l2?.issue, 'missing_diff_context');
+  assert.equal(triage.counts.needsHuman, 1);
 });
 
 test('restores all L0 buckets when a later L2 request runs out of API quota', async (t) => {
@@ -825,7 +903,24 @@ test('restores all L0 buckets when a later L2 request runs out of API quota', as
       ]);
     },
   });
-  assert.deepEqual(triage.items, l0Items);
+  assert.deepEqual(
+    triage.items.map(({ l2: _l2, ...item }) => item),
+    l0Items,
+  );
+  assert.ok(
+    triage.items.some(
+      (item) =>
+        item.l2?.status === 'SKIPPED_FALLBACK' &&
+        item.l2.evidenceTrail[0]?.source === 'diff',
+    ),
+  );
+  assert.ok(
+    triage.items.some(
+      (item) =>
+        item.l2?.status === 'SKIPPED_L2_ERROR' &&
+        item.l2.evidenceTrail.length === 0,
+    ),
+  );
   assert.deepEqual(triage.counts, { ...l0Counts, disputed: 0, needsHuman: 0 });
   assert.equal(triage.l2Verifier.cache.verifiedThreads.length, 1);
   const markdown = renderTriageComment(triage);
