@@ -7,7 +7,6 @@ import {
   closeAllDialogInstances,
   getDialogInstances,
   getFormInstances,
-  isNativeTablet,
   rootNavigationRef,
 } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -20,6 +19,8 @@ const REFERRAL_BIND_BLOCKED_TOAST_DURATION = 60 * 60 * 1000;
 const REFERRAL_BLOCKING_ROOT_ROUTE_NAMES = new Set<string>([
   ERootRoutes.Modal,
   ERootRoutes.iOSFullScreen,
+  // A confirmation's own sheet on a phone: closing it answers the request.
+  ERootRoutes.ConfirmSheet,
   ERootRoutes.WalletConnectApproval,
   ERootRoutes.FullScreenPush,
   ERootRoutes.WebView,
@@ -230,7 +231,6 @@ export function showReferralBlockingOverlayToast({
   };
   const canContinue = () =>
     currentToken === referralBlockingToastToken && (shouldContinue?.() ?? true);
-  const shouldShowCloseAction = !isNativeTablet();
   const handleCloseAndContinue = () => {
     if (isHandlingContinue) {
       return;
@@ -279,20 +279,17 @@ export function showReferralBlockingOverlayToast({
         referralBlockingToast = undefined;
       }
     },
-    ...(shouldShowCloseAction
-      ? {
-          actionsAlign: 'left' as const,
-          actions: {
-            testID: 'referral-bind-close-current-window-toast-btn',
-            variant: 'primary' as const,
-            // eslint-disable-next-line onekey/no-app-locale-main-thread -- deep-link overlay guard can run outside React render.
-            label: appLocale.intl.formatMessage({
-              id: ETranslations.explore_close_all,
-            }),
-            onPress: handleCloseAndContinue,
-          },
-        }
-      : {}),
+    // On tablets too: the toast stays up for an hour and this action is its
+    // only way on to the binding.
+    actions: {
+      testID: 'referral-bind-close-current-window-toast-btn',
+      variant: 'primary',
+      // eslint-disable-next-line onekey/no-app-locale-main-thread -- deep-link overlay guard can run outside React render.
+      label: appLocale.intl.formatMessage({
+        id: ETranslations.explore_close_all,
+      }),
+      onPress: handleCloseAndContinue,
+    },
   });
   referralBlockingToast = currentToastRef.current;
 

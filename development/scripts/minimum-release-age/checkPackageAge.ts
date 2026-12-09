@@ -71,11 +71,29 @@ function globToRegExp(pattern: string): RegExp {
   return new RegExp(`^${escaped}$`);
 }
 
-export function matchesAllowlist(name: string, allowlist: string[]): boolean {
+export function matchesAllowlist(
+  name: string,
+  allowlist: string[],
+  version?: string,
+): boolean {
   if (allowlist.length === 0) {
     return false;
   }
-  return allowlist.some((p) => globToRegExp(p).test(name));
+  return allowlist.some((pattern) => {
+    // Support exact version-pinned allowlist entries such as `cross-spawn@7.1.0`
+    // or `@scope/pkg@1.2.3` so emergency CVE fixes do not disable release-age
+    // verification for future versions of the package.
+    const versionSeparator = pattern.indexOf('@', 1);
+    if (versionSeparator !== -1) {
+      if (version === undefined) {
+        return false;
+      }
+      const patternName = pattern.slice(0, versionSeparator);
+      const patternVersion = pattern.slice(versionSeparator + 1);
+      return patternName === name && patternVersion === version;
+    }
+    return globToRegExp(pattern).test(name);
+  });
 }
 
 export async function checkPackageAge(
@@ -83,7 +101,7 @@ export async function checkPackageAge(
   config: IMinimumReleaseAgeConfig,
   deps: ICheckDeps,
 ): Promise<ICheckResult> {
-  if (matchesAllowlist(ref.name, config.allowlist)) {
+  if (matchesAllowlist(ref.name, config.allowlist, ref.version)) {
     return { status: 'skipped' };
   }
 

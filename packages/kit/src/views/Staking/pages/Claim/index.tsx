@@ -7,6 +7,10 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useAppRoute } from '@onekeyhq/kit/src/hooks/useAppRoute';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import {
+  getEarnAnalyticsLayout,
+  useIsEarnDesktopDesign,
+} from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type {
@@ -42,6 +46,7 @@ const ClaimPage = () => {
   const actionTag = protocolInfo?.stakeTag || '';
   const vault = protocolInfo?.vault || '';
   const appNavigation = useAppNavigation();
+  const isEarnDesktopDesign = useIsEarnDesktopDesign();
   const handleClaim = useUniversalClaim({ accountId, networkId });
   const onConfirm = useCallback(
     async (amount: string) => {
@@ -73,6 +78,7 @@ const ClaimPage = () => {
           defaultLogger.staking.page.unstaking({
             token: info,
             stakingProtocol: provider,
+            layout: getEarnAnalyticsLayout(isEarnDesktopDesign),
           });
           onSuccess?.();
         },
@@ -92,6 +98,7 @@ const ClaimPage = () => {
       actionTag,
       appNavigation,
       onSuccess,
+      isEarnDesktopDesign,
     ],
   );
 

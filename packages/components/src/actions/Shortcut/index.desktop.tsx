@@ -1,45 +1,14 @@
-import { useMemo } from 'react';
+import { XStack } from '../../primitives';
 
-import { shortcutsMap } from '@onekeyhq/shared/src/shortcuts/shortcuts.enum';
+import {
+  ShortcutKey as SharedShortcutKey,
+  ShortcutContent,
+} from './ShortcutKeys';
 
-import { SizableText, Stack, XStack } from '../../primitives';
-
-import type {
-  IShortcutContentProps,
-  IShortcutKeyProps,
-  IShortcutProps,
-} from './type';
+import type { IShortcutKeyProps, IShortcutProps } from './type';
 
 function ShortcutKey(props: IShortcutKeyProps) {
-  const { children, ...rest } = props;
-
-  return (
-    <Stack
-      justifyContent="center"
-      px="$0.5"
-      borderRadius="$1"
-      minWidth="$4"
-      bg="$bgStrong"
-      borderCurve="continuous"
-    >
-      <SizableText
-        size="$headingXs"
-        color="$textPlaceholder"
-        textAlign="center"
-        userSelect="none"
-        {...rest}
-      >
-        {children}
-      </SizableText>
-    </Stack>
-  );
-}
-
-function ShortcutContent({ shortcutKey }: IShortcutContentProps) {
-  return useMemo(() => {
-    const keys = shortcutsMap[shortcutKey].keys;
-    return keys.map((key) => <ShortcutKey key={key}>{key}</ShortcutKey>);
-  }, [shortcutKey]);
+  return <SharedShortcutKey userSelect="none" {...props} />;
 }
 
 export function Shortcut(props: IShortcutProps) {
@@ -47,11 +16,16 @@ export function Shortcut(props: IShortcutProps) {
 
   return (
     <XStack gap="$1" {...rest}>
-      {shortcutKey ? <ShortcutContent shortcutKey={shortcutKey} /> : children}
+      {shortcutKey ? (
+        <ShortcutContent shortcutKey={shortcutKey} userSelect="none" />
+      ) : (
+        children
+      )}
     </XStack>
   );
 }
 
 Shortcut.Key = ShortcutKey;
 
+export { ShortcutKeys } from './ShortcutKeys';
 export * from './type';

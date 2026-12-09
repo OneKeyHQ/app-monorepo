@@ -19,6 +19,7 @@ import {
   formatSubsidyCount,
   getSubsidyPageCount,
   getSubsidyPageSize,
+  hasPendingSubsidyRecord,
   isSubsidyPagePastEnd,
 } from './subsidyRecordUtils';
 
@@ -89,6 +90,15 @@ describe('buildSubsidyRecordRow: Gas Account sponsorship', () => {
     );
     expect(row.amountUsd).toBeUndefined();
     expect(row.statusId).toBe(ETranslations.subsidy_settling__title);
+    expect(row.isPending).toBe(true);
+  });
+
+  it('does not mark a record with an amount as pending', () => {
+    expect(buildSubsidyRecordRow(gaRecord()).isPending).toBeUndefined();
+    // The amount is what the row shows, so there is nothing left to wait for.
+    expect(
+      buildSubsidyRecordRow(gaRecord({ amountStatus: 'pending' })).isPending,
+    ).toBeUndefined();
   });
 
   it.each(['unavailable', 'evidenced', 'a-status-added-later'])(
@@ -99,6 +109,7 @@ describe('buildSubsidyRecordRow: Gas Account sponsorship', () => {
       );
       expect(row.amountUsd).toBeUndefined();
       expect(row.statusId).toBeUndefined();
+      expect(row.isPending).toBeUndefined();
     },
   );
 });
@@ -125,6 +136,30 @@ describe('buildSubsidyRecordRow: TRON energy', () => {
     expect(row.statusId).toBe(label);
     expect(row.amountUsd).toBeUndefined();
     expect(row.icon).toBe('FlashSolid');
+  });
+
+  it('marks only an issuance on its way to the supplier as pending', () => {
+    expect(
+      buildSubsidyRecordRow(tronRecord({ state: 'dispatching' })).isPending,
+    ).toBe(true);
+    ['supplier_accepted', 'supplier_rejected', 'unknown'].forEach((state) => {
+      expect(
+        buildSubsidyRecordRow(tronRecord({ state })).isPending,
+      ).toBeUndefined();
+    });
+  });
+});
+
+describe('hasPendingSubsidyRecord', () => {
+  it('is true as soon as one record of the list is pending', () => {
+    const settled = buildSubsidyRecordRow(gaRecord());
+    const pending = buildSubsidyRecordRow(
+      gaRecord({ sponsorCostUsd: null, amountStatus: 'pending' }),
+    );
+    expect(hasPendingSubsidyRecord([settled, pending])).toBe(true);
+    expect(hasPendingSubsidyRecord([settled])).toBe(false);
+    expect(hasPendingSubsidyRecord([])).toBe(false);
+    expect(hasPendingSubsidyRecord(undefined)).toBe(false);
   });
 });
 

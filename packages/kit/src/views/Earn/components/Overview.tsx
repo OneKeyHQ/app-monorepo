@@ -13,16 +13,23 @@ import {
 } from '@onekeyhq/components';
 import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
+import { useRouteIsFocused } from '../../../hooks/useRouteIsFocused';
 import { useActiveAccount } from '../../../states/jotai/contexts/accountSelector';
 import { useEarnAtom } from '../../../states/jotai/contexts/earn';
 import { useEarnAccountKey } from '../hooks/useEarnAccountKey';
 import { EarnTestIDs } from '../testIDs';
+import { formatEarnEarnings } from '../utils/earnEarningsFormat';
 import { getNumberColor } from '../utils/getNumberColor';
 import {
   earnPortfolioDataScope,
   getScopedPortfolioEarnAccount,
 } from '../utils/portfolioAccountScope';
+
+import { EarnAccountTotalEarnedLine } from './EarnTotalEarned/EarnAccountTotalEarned';
+import { EarnEarningsPeriodProvider } from './EarnTotalEarned/EarnEarningsPeriodContext';
+import { useEarnAccountTotalEarned } from './EarnTotalEarned/useEarnAccountTotalEarned';
 
 const OverviewComponent = ({
   isLoading,
@@ -58,136 +65,154 @@ const OverviewComponent = ({
     [scopedOverview],
   );
   const earnings24h = displayEarnings24h ?? rawEarnings24h;
+  const earnings = formatEarnEarnings(earnings24h, {
+    currency: settings.currencyInfo.symbol,
+  });
   const intl = useIntl();
+  // Total earned in the 24h estimate's place once the server counts every
+  // position (PORT-01); its figure stops counting while the page is left
+  const { totalEarned, refreshTotalEarned } =
+    useEarnAccountTotalEarned(activeAccount);
+  const isFocused = useRouteIsFocused();
 
   const handleRefresh = useCallback(() => {
     onRefresh();
-  }, [onRefresh]);
+    void refreshTotalEarned();
+  }, [onRefresh, refreshTotalEarned]);
 
   return (
-    <YStack
-      testID={EarnTestIDs.portfolioOverview}
-      gap={8}
-      px="$0"
-      flex={1}
-      $gtLg={{
-        flexDirection: 'row',
-        alignItems: 'center',
-        flexWrap: 'wrap',
-        gap: '$8',
-      }}
-    >
-      {/* total value */}
-      <YStack gap="$1.5" flexShrink={1}>
-        <SizableText
-          size="$bodyLgMedium"
-          $gtLg={{
-            pl: '$0.5',
-          }}
-          pointerEvents="box-none"
-        >
-          {intl.formatMessage({ id: ETranslations.earn_total_staked_value })}
-        </SizableText>
-        <XStack
-          testID={onPressTotalValue ? EarnTestIDs.portfolioEntry : undefined}
-          role={onPressTotalValue ? 'button' : undefined}
-          gap="$3"
-          ai="center"
-          alignSelf="flex-start"
-          cursor={onPressTotalValue ? 'pointer' : undefined}
-          onPress={onPressTotalValue}
-        >
-          <NumberSizeableText
-            size="$heading5xl"
-            fontWeight={400}
-            formatter="value"
-            color={getNumberColor(totalFiatValue, '$text')}
-            formatterOptions={{ currency: settings.currencyInfo.symbol }}
-            numberOfLines={1}
-            pointerEvents="box-none"
-          >
-            {totalFiatValue}
-          </NumberSizeableText>
-          {onPressTotalValue ? (
-            <Icon
-              name="ChevronRightSmallOutline"
-              size="$8"
-              color="$iconSubdued"
-              pointerEvents="none"
-            />
-          ) : (
-            <IconButton
-              testID="earn-icon-btn"
-              icon="RefreshCcwOutline"
-              variant="tertiary"
-              loading={isLoading}
-              onPress={handleRefresh}
-            />
-          )}
-        </XStack>
-      </YStack>
-      {/* 24h earnings */}
-      <XStack
-        gap="$1.5"
-        flexShrink={1}
+    // One Total earned period for the page, back to All once it is left
+    <EarnEarningsPeriodProvider>
+      <YStack
+        testID={EarnTestIDs.portfolioOverview}
+        gap={8}
+        px="$0"
+        flex={1}
         $gtLg={{
-          flexDirection: 'column-reverse',
+          flexDirection: 'row',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: '$8',
         }}
       >
-        <NumberSizeableText
-          formatter="value"
-          formatterOptions={{
-            currency: settings.currencyInfo.symbol,
-            showPlusMinusSigns: Number(earnings24h) !== 0,
-          }}
-          size="$bodyMdMedium"
-          color={getNumberColor(earnings24h)}
-          numberOfLines={1}
-          $gtLg={{
-            size: '$heading5xl',
-            fontWeight: 400,
-          }}
-          pointerEvents="box-none"
-        >
-          {earnings24h}
-        </NumberSizeableText>
-        <XStack gap="$1.5" alignItems="center">
+        {/* total value */}
+        <YStack gap="$1.5" flexShrink={1}>
           <SizableText
-            size="$bodyMdMedium"
-            color="$textSubdued"
+            size="$bodyLgMedium"
             $gtLg={{
               pl: '$0.5',
-              color: '$text',
-              size: '$bodyLgMedium',
             }}
             pointerEvents="box-none"
           >
-            {intl.formatMessage({ id: ETranslations.earn_24h_earnings })}
+            {intl.formatMessage({ id: ETranslations.earn_total_staked_value })}
           </SizableText>
-          <Popover
-            placement="bottom-start"
-            renderTrigger={
+          <XStack
+            testID={onPressTotalValue ? EarnTestIDs.portfolioEntry : undefined}
+            role={onPressTotalValue ? 'button' : undefined}
+            gap="$3"
+            ai="center"
+            alignSelf="flex-start"
+            cursor={
+              !platformEnv.isNative && onPressTotalValue ? 'pointer' : undefined
+            }
+            onPress={onPressTotalValue}
+          >
+            <NumberSizeableText
+              size="$heading5xl"
+              fontWeight={400}
+              formatter="value"
+              color={getNumberColor(totalFiatValue, '$text')}
+              formatterOptions={{ currency: settings.currencyInfo.symbol }}
+              numberOfLines={1}
+              pointerEvents="box-none"
+            >
+              {totalFiatValue}
+            </NumberSizeableText>
+            {onPressTotalValue ? (
+              <Icon
+                name="ChevronRightSmallOutline"
+                size="$8"
+                color="$iconSubdued"
+                pointerEvents="none"
+              />
+            ) : (
               <IconButton
                 testID="earn-icon-btn"
+                icon="RefreshCcwOutline"
                 variant="tertiary"
-                size="small"
-                icon="InfoCircleOutline"
+                loading={isLoading}
+                onPress={handleRefresh}
               />
-            }
-            title={intl.formatMessage({
-              id: ETranslations.earn_24h_earnings,
-            })}
-            renderContent={
-              <SizableText px="$pagePadding" py="$4">
-                {intl.formatMessage({
-                  id: ETranslations.earn_24h_earnings_tooltip,
-                })}
-              </SizableText>
-            }
+            )}
+          </XStack>
+        </YStack>
+        {totalEarned ? (
+          <EarnAccountTotalEarnedLine
+            totalEarned={totalEarned}
+            currency={settings.currencyInfo.symbol}
+            paused={!isFocused}
+            labelSize="$bodyMdMedium"
           />
-        </XStack>
-      </XStack>
-    </YStack>
+        ) : (
+          <XStack
+            gap="$1.5"
+            flexShrink={1}
+            $gtLg={{
+              flexDirection: 'column-reverse',
+            }}
+          >
+            <SizableText
+              testID="earn-overview-24h-earnings"
+              size="$bodyMdMedium"
+              color={earnings?.color ?? '$textSubdued'}
+              numberOfLines={1}
+              $gtLg={{
+                size: '$heading5xl',
+                fontWeight: 400,
+              }}
+              pointerEvents="box-none"
+            >
+              {earnings?.text ?? '—'}
+            </SizableText>
+            <XStack gap="$1.5" alignItems="center">
+              <SizableText
+                size="$bodyMdMedium"
+                color="$textSubdued"
+                $gtLg={{
+                  pl: '$0.5',
+                  color: '$text',
+                  size: '$bodyLgMedium',
+                }}
+                pointerEvents="box-none"
+              >
+                {intl.formatMessage({ id: ETranslations.earn_24h_earnings })}
+              </SizableText>
+              <Popover
+                placement="bottom-start"
+                renderTrigger={
+                  <IconButton
+                    testID="earn-icon-btn"
+                    variant="tertiary"
+                    size="small"
+                    icon="InfoCircleOutline"
+                  />
+                }
+                title={intl.formatMessage({
+                  id: ETranslations.earn_24h_earnings,
+                })}
+                renderContent={
+                  <SizableText px="$pagePadding" py="$4">
+                    {intl.formatMessage({
+                      id: ETranslations.earn_24h_earnings_tooltip,
+                    })}
+                  </SizableText>
+                }
+              />
+            </XStack>
+          </XStack>
+        )}
+      </YStack>
+    </EarnEarningsPeriodProvider>
   );
 };
 

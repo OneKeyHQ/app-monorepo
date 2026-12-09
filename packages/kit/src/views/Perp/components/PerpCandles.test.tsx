@@ -45,6 +45,8 @@ let mockInstrumentMode: 'perp' | 'spot' = 'perp';
 let mockSzDecimals: number | undefined = 2;
 let mockTradeDisplay: ReturnType<typeof buildActiveTradeDisplay> | undefined;
 let mockRecentTradesForeground = true;
+// False in a window too small for the desktop layout.
+let mockGtMd = true;
 const mockChartMount = jest.fn();
 const mockChartUnmount = jest.fn();
 const mockRecentTrades = jest.fn<null, [{ active: boolean; visible: boolean }]>(
@@ -144,7 +146,7 @@ jest.mock('@onekeyhq/components', () => ({
   IconButton: () => null,
   LottieView: () => null,
   DebugRenderTracker: ({ children }: { children?: ReactNode }) => children,
-  useMedia: () => ({ gtMd: true }),
+  useMedia: () => ({ gtMd: mockGtMd }),
 }));
 
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => ({
@@ -439,6 +441,7 @@ beforeEach(() => {
   mockSzDecimals = 2;
   mockTradeDisplay = undefined;
   mockRecentTradesForeground = true;
+  mockGtMd = true;
   mockCustomSettings = { showChartLines: false };
   mockMultiChartLayout = { preset: '1', panels: {} };
   mockMultiChartProps = undefined;
@@ -1213,6 +1216,37 @@ it.each([
             : { tokenImageUris: [image] }),
         },
       });
+    } finally {
+      nativePlatform.restore();
+    }
+  },
+);
+
+it.each([
+  { layout: 'desktop', gtMd: true, isNative: false, enableDrawings: true },
+  // A small web, extension or desktop window.
+  { layout: 'mobile', gtMd: false, isNative: false, enableDrawings: false },
+  { layout: 'app', gtMd: false, isNative: true, enableDrawings: false },
+  { layout: 'tablet app', gtMd: true, isNative: true, enableDrawings: false },
+] as const)(
+  'offers drawing tools only in the desktop layout ($layout)',
+  ({ gtMd, isNative, enableDrawings }) => {
+    const nativePlatform = jest.replaceProperty(
+      platformEnv,
+      'isNative',
+      isNative,
+    );
+    mockGtMd = gtMd;
+    mockCustomSettings.chartMode = 'native';
+
+    try {
+      renderTradingViewCandles();
+
+      const chart = mockNativeChart.mock.lastCall?.[0];
+      expect(chart?.nativeControlsLayoutMode).toBe(
+        gtMd && !isNative ? 'desktop' : 'mobile',
+      );
+      expect(chart?.enableDrawings).toBe(enableDrawings);
     } finally {
       nativePlatform.restore();
     }

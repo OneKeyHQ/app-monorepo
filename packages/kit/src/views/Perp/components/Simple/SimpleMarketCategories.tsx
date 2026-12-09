@@ -47,13 +47,13 @@ function CategoryTab({
   const [hovered, setHovered] = useState(false);
   const [pressed, setPressed] = useState(false);
   let inactiveBackground = theme.bgStrong.val;
-  let activeBackground = theme.bgAccent.val;
+  let activeBackground = theme.bgPrimary.val;
   if (pressed) {
     inactiveBackground = theme.bgStrongActive.val;
-    activeBackground = theme.bgAccentActive.val;
+    activeBackground = theme.bgPrimaryActive.val;
   } else if (hovered) {
     inactiveBackground = theme.bgStrongHover.val;
-    activeBackground = theme.bgAccentHover.val;
+    activeBackground = theme.bgPrimaryHover.val;
   }
   const inactiveText = theme.text.val;
   const activeText = theme.textInverse.val;

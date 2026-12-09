@@ -1,15 +1,53 @@
+import 'fake-indexeddb/auto';
+
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { createMemoryStorage } from '@onekeyhq/shared/src/test-utils/mocks/memoryStorage';
 import { EEarnLabels } from '@onekeyhq/shared/types/staking';
 import { EDecodedTxStatus } from '@onekeyhq/shared/types/tx';
 
+import { getEarnLegacyEntityKey } from '../base/earnLegacyStorage';
+import { createTableStore } from '../tableStore/createTableStore';
+
 import { SimpleDbEntityEarnOrders } from './SimpleDbEntityEarnOrders';
 
-function createEntity() {
-  const storage = createMemoryStorage(null);
-  const entity = new SimpleDbEntityEarnOrders();
-  Reflect.set(entity, 'appStorage', storage);
-  return entity;
+import type { IKnownTableStoreName } from '../tableStore/types';
+
+let testOrderTableSeq = 0;
+
+function createIsolatedOrdersTableStore() {
+  testOrderTableSeq += 1;
+  return createTableStore<{
+    orderId: string;
+    networkId: string;
+    txId: string;
+    isTxMapped: number;
+    status: string;
+    updatedAt: number;
+    createdAt: number;
+    recordAttemptId?: string;
+    payloadJson: string;
+  }>({
+    tableName: `earn_orders_test_${testOrderTableSeq}` as IKnownTableStoreName,
+    primaryKey: 'orderId',
+    columns: {
+      orderId: 'TEXT',
+      networkId: 'TEXT',
+      txId: 'TEXT',
+      isTxMapped: 'INTEGER',
+      status: 'TEXT',
+      updatedAt: 'INTEGER',
+      createdAt: 'INTEGER',
+      recordAttemptId: 'TEXT',
+      payloadJson: 'TEXT',
+    },
+    indexes: ['txId', 'status', 'updatedAt', 'recordAttemptId'],
+    defaultOrderBy: { column: 'updatedAt', direction: 'desc' },
+  });
+}
+
+function createEntity(legacyStorage = createMemoryStorage(null)) {
+  const store = createIsolatedOrdersTableStore();
+  return new SimpleDbEntityEarnOrders({ store, legacyStorage });
 }
 
 describe('Earn order registration', () => {
@@ -128,16 +166,20 @@ describe('Earn order registration', () => {
   });
 
   it('recognizes the same attempt when persistence writes before reporting failure', async () => {
-    const entity = createEntity();
+    const store = createIsolatedOrdersTableStore();
+    const entity = new SimpleDbEntityEarnOrders({
+      store,
+      legacyStorage: createMemoryStorage(null),
+    });
     const order = {
       orderId: 'order-1',
       networkId: 'evm--1',
       txId: 'tx-1',
       status: EDecodedTxStatus.Pending,
     };
-    const write = entity.setRawData.bind(entity);
-    jest.spyOn(entity, 'setRawData').mockImplementationOnce(async (data) => {
-      await write(data);
+    const write = store.mutateBatch.bind(store);
+    jest.spyOn(store, 'mutateBatch').mockImplementationOnce(async (params) => {
+      await write(params);
       throw new OneKeyLocalError('response lost after local write');
     });
     await expect(
@@ -376,7 +418,12 @@ describe('Earn order registration', () => {
 
   it('does not classify an unavailable persistence result as a stale order', async () => {
     const entity = createEntity();
-    jest.spyOn(entity, 'setRawData').mockResolvedValue(undefined);
+    jest
+      .spyOn(
+        entity as unknown as { commitRows: (p: unknown) => Promise<boolean> },
+        'commitRows',
+      )
+      .mockResolvedValue(false);
     await expect(
       entity.addOrder({
         orderId: 'order-1',
@@ -527,5 +574,70 @@ describe('Earn order registration', () => {
       previousTxIds: ['tx-1'],
     });
     expect(await entity.getOrderByTxId('tx-1')).toBeUndefined();
+  });
+
+  it('migrates pending, cooldown, and attempt-guarded orders from legacy shared MMKV once and removes the legacy key', async () => {
+    const legacyPayload = {
+      data: {
+        data: {
+          'ethena-cooldown': {
+            orderId: 'ethena-cooldown',
+            networkId: 'evm--1',
+            txId: '0xcooldown',
+            previousTxIds: ['0xold'],
+            status: EDecodedTxStatus.Pending,
+            createdAt: 100,
+            updatedAt: 200,
+            stakingLabel: EEarnLabels.Withdraw,
+            stakingProtocol: 'ethena',
+            stakingTags: ['cooldown'],
+          },
+          'attempt-order': {
+            orderId: 'attempt-order',
+            networkId: 'sol--101',
+            txId: 'sig-1',
+            previousTxIds: [],
+            status: EDecodedTxStatus.Pending,
+            createdAt: 150,
+            updatedAt: 250,
+            recordAttemptId: 'attempt-keep',
+          },
+        },
+        txIdToOrderIdMap: {
+          '0xcooldown': 'ethena-cooldown',
+          'sig-1': 'attempt-order',
+        },
+      },
+      updatedAt: 250,
+    };
+    const legacyStorage = createMemoryStorage(legacyPayload);
+    const store = createIsolatedOrdersTableStore();
+    const entity = new SimpleDbEntityEarnOrders({ store, legacyStorage });
+
+    await expect(entity.getOrderByTxId('0xcooldown')).resolves.toEqual({
+      orderId: 'ethena-cooldown',
+      networkId: 'evm--1',
+      txId: '0xcooldown',
+      previousTxIds: ['0xold'],
+      status: EDecodedTxStatus.Pending,
+      createdAt: 100,
+      updatedAt: 200,
+      stakingLabel: EEarnLabels.Withdraw,
+      stakingProtocol: 'ethena',
+      stakingTags: ['cooldown'],
+    });
+    await expect(entity.getOrderByTxId('sig-1')).resolves.toMatchObject({
+      orderId: 'attempt-order',
+      recordAttemptId: 'attempt-keep',
+    });
+    expect(legacyStorage.removeItem).toHaveBeenCalledWith(
+      getEarnLegacyEntityKey('earnOrders'),
+    );
+
+    const reopened = new SimpleDbEntityEarnOrders({ store, legacyStorage });
+    await expect(reopened.getOrderByTxId('0xcooldown')).resolves.toMatchObject({
+      orderId: 'ethena-cooldown',
+      stakingProtocol: 'ethena',
+    });
   });
 });

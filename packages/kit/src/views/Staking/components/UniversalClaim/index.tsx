@@ -1,8 +1,7 @@
 import type { PropsWithChildren } from 'react';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
-import { isNaN } from 'lodash';
 import { useIntl } from 'react-intl';
 import { useDebouncedCallback } from 'use-debounce';
 
@@ -35,7 +34,11 @@ import {
   type IEarnEstimateFeeResp,
 } from '@onekeyhq/shared/types/staking';
 
-import { countDecimalPlaces } from '../../utils/utils';
+import {
+  countDecimalPlaces,
+  getTypedAmountValue,
+  readEarnCheckAmountResponse,
+} from '../../utils/utils';
 import { CalculationList, CalculationListItem } from '../CalculationList';
 import { EARN_FULL_WIDTH_BUTTONS, EARN_HALF_BUTTON } from '../EarnFormFooter';
 import { EstimateNetworkFee } from '../EstimateNetworkFee';
@@ -46,6 +49,13 @@ import {
 } from '../StakingAmountInput';
 import StakingFormWrapper from '../StakingFormWrapper';
 import { ValuePriceListItem } from '../ValuePriceListItem';
+
+type IClaimCheckAmountResult = {
+  key: string;
+  message: string;
+  alerts: ICheckAmountAlert[];
+  fetchFailed: boolean;
+};
 
 type IUniversalClaimProps = {
   accountId: string;
@@ -86,6 +96,7 @@ export const UniversalClaim = ({
   estimateFeeResp,
   onConfirm,
 }: PropsWithChildren<IUniversalClaimProps>) => {
+  const intl = useIntl();
   const { isAmountFocused, onAmountFocusChange } = useAmountInputFocus();
   const navigation = useAppNavigation();
   const { handleOpenWebSite } = useBrowserAction().current;
@@ -115,32 +126,89 @@ export const UniversalClaim = ({
     }
   }, [amountValue, onConfirm]);
 
-  const [checkAmountMessage, setCheckoutAmountMessage] = useState('');
-  const [checkAmountAlerts, setCheckAmountAlerts] = useState<
-    ICheckAmountAlert[]
-  >([]);
-  const checkAmount = useDebouncedCallback(async (amount: string) => {
-    if (isNaN(amount)) {
-      return;
-    }
-    const response = await backgroundApiProxy.serviceStaking.checkAmount({
-      accountId,
-      networkId,
-      symbol: tokenSymbol,
-      provider: providerName,
-      action: ECheckAmountActionType.CLAIM,
+  // Claim waits for the check of the amount on screen, and only a check that
+  // passed lets it through
+  const checkAmountValue = getTypedAmountValue(amountValue);
+  const isCheckableAmount = new BigNumber(checkAmountValue).gt(0);
+  const [checkAmountRetry, setCheckAmountRetry] = useState(0);
+  const checkAmountKey = JSON.stringify([
+    accountId,
+    networkId,
+    providerName,
+    tokenSymbol,
+    checkAmountValue,
+    checkAmountRetry,
+  ]);
+  const [checkAmountResult, setCheckAmountResult] =
+    useState<IClaimCheckAmountResult>();
+  // A result is dropped once its key moves on, so an amount typed again waits
+  // for a fresh check instead of reusing the earlier verdict
+  if (checkAmountResult && checkAmountResult.key !== checkAmountKey) {
+    setCheckAmountResult(undefined);
+  }
+  const checkAmountRequestIdRef = useRef(0);
+  const checkAmount = useDebouncedCallback(
+    async ({
       amount,
-      withdrawAll: false,
-    });
+      key,
+      requestId,
+    }: {
+      amount: string;
+      key: string;
+      requestId: number;
+    }) => {
+      const failure = intl.formatMessage({
+        id: ETranslations.global_an_error_occurred,
+      });
+      let result: IClaimCheckAmountResult;
+      try {
+        const response = await backgroundApiProxy.serviceStaking.checkAmount({
+          accountId,
+          networkId,
+          symbol: tokenSymbol,
+          provider: providerName,
+          action: ECheckAmountActionType.CLAIM,
+          amount,
+          withdrawAll: false,
+        });
+        const verdict = readEarnCheckAmountResponse(response);
+        result = verdict.passed
+          ? { key, message: '', alerts: verdict.alerts, fetchFailed: false }
+          : {
+              key,
+              message: verdict.message ?? failure,
+              alerts: [],
+              fetchFailed: false,
+            };
+      } catch {
+        result = { key, message: failure, alerts: [], fetchFailed: true };
+      }
+      if (requestId === checkAmountRequestIdRef.current) {
+        setCheckAmountResult(result);
+      }
+    },
+    300,
+  );
 
-    if (Number(response.code) === 0) {
-      setCheckoutAmountMessage('');
-      setCheckAmountAlerts(response.data?.alerts || []);
-    } else {
-      setCheckoutAmountMessage(response.message);
-      setCheckAmountAlerts([]);
-    }
-  }, 300);
+  useEffect(() => {
+    if (!isCheckableAmount) return undefined;
+    checkAmountRequestIdRef.current += 1;
+    void checkAmount({
+      amount: checkAmountValue,
+      key: checkAmountKey,
+      requestId: checkAmountRequestIdRef.current,
+    });
+    return () => {
+      checkAmount.cancel();
+      checkAmountRequestIdRef.current += 1;
+    };
+  }, [checkAmount, checkAmountKey, checkAmountValue, isCheckableAmount]);
+
+  const currentCheckAmountResult =
+    checkAmountResult?.key === checkAmountKey ? checkAmountResult : undefined;
+  const isCheckAmountPending = isCheckableAmount && !currentCheckAmountResult;
+  const checkAmountMessage = currentCheckAmountResult?.message ?? '';
+  const checkAmountAlerts = currentCheckAmountResult?.alerts ?? [];
 
   const onChangeAmountValue = useCallback(
     (value: string) => {
@@ -151,8 +219,6 @@ export const UniversalClaim = ({
       if (valueBN.isNaN()) {
         if (value === '') {
           setAmountValue('');
-          setCheckoutAmountMessage('');
-          setCheckAmountAlerts([]);
         }
         return;
       }
@@ -166,9 +232,8 @@ export const UniversalClaim = ({
       } else {
         setAmountValue(value);
       }
-      void checkAmount(value);
     },
-    [decimals, checkAmount],
+    [decimals],
   );
 
   const currentValue = useMemo<string | undefined>(() => {
@@ -219,10 +284,12 @@ export const UniversalClaim = ({
       BigNumber(amountValue).isLessThanOrEqualTo(0) ||
       isInsufficientBalance ||
       isLessThanMinAmount ||
-      isCheckAmountMessageError,
+      isCheckAmountMessageError ||
+      isCheckAmountPending,
     [
       amountValue,
       isCheckAmountMessageError,
+      isCheckAmountPending,
       isInsufficientBalance,
       isLessThanMinAmount,
     ],
@@ -246,7 +313,6 @@ export const UniversalClaim = ({
     }
     return null;
   }, [amountValue, price, tokenSymbol, rate, symbol]);
-  const intl = useIntl();
 
   const editable = initialAmount === undefined;
 
@@ -291,7 +357,21 @@ export const UniversalClaim = ({
       </Stack>
       <NoticeGroup>
         {isCheckAmountMessageError ? (
-          <Notice type="critical" announce title={checkAmountMessage} />
+          <Notice
+            type="critical"
+            announce
+            title={checkAmountMessage}
+            action={
+              currentCheckAmountResult?.fetchFailed
+                ? {
+                    primary: intl.formatMessage({
+                      id: ETranslations.global_retry,
+                    }),
+                    onPrimaryPress: () => setCheckAmountRetry((n) => n + 1),
+                  }
+                : undefined
+            }
+          />
         ) : null}
         {checkAmountAlerts.map((alert, index) => (
           <Notice
@@ -377,7 +457,7 @@ export const UniversalClaim = ({
           confirmButtonProps={{
             ...EARN_HALF_BUTTON,
             onPress,
-            loading,
+            loading: loading || isCheckAmountPending,
             disabled: isDisable,
           }}
         />

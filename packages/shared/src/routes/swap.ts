@@ -53,6 +53,7 @@ export type IModalSwapParamList = {
     marketSwapDirection?: 'from' | 'to';
     marketStockTrade?: boolean;
     marketNonStockTrade?: boolean;
+    importFromAccount?: ISwapInitParams['importFromAccount'];
     importFromToken?: ISwapToken;
     importToToken?: ISwapToken;
     importAccountKey?: string;
