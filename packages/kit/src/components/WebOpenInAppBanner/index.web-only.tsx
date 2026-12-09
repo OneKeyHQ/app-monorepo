@@ -12,6 +12,7 @@ import {
   useOnRouterChange,
 } from '@onekeyhq/components';
 import type { IStackProps } from '@onekeyhq/components';
+import { useMedia } from '@onekeyhq/components/src/hooks/useStyle';
 import { WEB_MOBILE_BOTTOM_TAB_BAR_HEIGHT } from '@onekeyhq/components/src/layouts/Navigation/Tab/TabBar/MobileBottomTabBar';
 import Logo from '@onekeyhq/kit/assets/logo_round_decorated.png';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -72,6 +73,7 @@ function getCurrentPathname() {
  */
 export function WebOpenInAppBanner() {
   const intl = useIntl();
+  const { md: isMobileLayout } = useMedia();
   const [isDismissed, setIsDismissed] = useState(() =>
     isWebOpenInAppBannerDismissed(),
   );
@@ -82,6 +84,7 @@ export function WebOpenInAppBanner() {
 
   const isVisible =
     isBannerPlatform &&
+    isMobileLayout &&
     !isDismissed &&
     !isWebOpenInAppBannerExcludedPath(pathname);
 
