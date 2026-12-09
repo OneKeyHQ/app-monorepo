@@ -768,26 +768,31 @@ test('applies L2 to L0 high-priority findings and renders each verdict with the 
   assert.equal(byId.human.triageBucket, 'ACTIONABLE');
   assert.equal(byId.human.triageAction, 'MUST_FIX');
   assert.equal(triage.counts.actionable, 3);
+  assert.equal(triage.counts.l2Confirmed, 2);
   assert.equal(triage.counts.disputed, 1);
   assert.equal(triage.counts.needsHuman, 1);
   assert.equal(calls.length, 4);
 
   const markdown = renderTriageComment(triage);
+  assert.match(
+    markdown,
+    /L2 Verifier:\*\* ✅ Confirmed \*\*2\*\* · 🔍 Disputed \*\*1\*\* · ⚖️ Needs Human Decision \*\*1\*\*/,
+  );
   const [actionableMd, disputedMd] = markdown.split(
     '#### 🔍 Disputed (L2 Refuted — 待确认)',
   );
   assert.match(actionableMd, /✅ L2 Confirmed · handler\.ts:1/);
   assert.doesNotMatch(actionableMd, /Beta session failure/);
-  assert.match(actionableMd, /Gamma external contract.*L2 待人工核验/);
+  assert.match(
+    actionableMd,
+    /Gamma external contract.*L2 待人工核验：May the external service omit a session\?/,
+  );
   assert.match(
     disputedMd,
     /Beta session failure.*caller\.ts:1 · The guard returns before invocation/,
   );
-  assert.match(disputedMd, /#### ⚖️ Needs Human Decision/);
-  assert.match(
-    disputedMd,
-    /Gamma external contract.*May the external service omit a session\?/,
-  );
+  // Actionable NEEDS_HUMAN items stay inline in high-priority table without duplicating a second table.
+  assert.doesNotMatch(disputedMd, /#### ⚖️ Needs Human Decision/);
   assert.match(markdown, /<!-- onekey-review-l2-cache:[A-Za-z0-9+/=]+ -->$/);
 });
 
@@ -842,12 +847,13 @@ test('preserves L0 priority and requests human review when refutation cites an u
   assert.doesNotMatch(markdown, /L2 Refuted|Guard exists/);
 });
 
-test('routes a high-risk L0 finding without a usable diff hunk to human review', async (t) => {
+test('routes a high-risk L0 finding without a usable diff hunk to human review without rendering :null', async (t) => {
   const { repoRoot, context } = l2Fixture(t);
   const p0 = context.existingThreads.find(
     (thread) => thread.id === 'p0-summary',
   );
   p0.isOutdated = true;
+  p0.line = null;
   context.existingThreads = [p0];
   const triage = evaluatePrReviewThreads(context, { repoRoot });
   const [before] = structuredClone(triage.items);
@@ -868,20 +874,26 @@ test('routes a high-risk L0 finding without a usable diff hunk to human review',
   assert.equal(item.l2?.verdict, 'NEEDS_HUMAN');
   assert.equal(item.l2?.issue, 'missing_diff_context');
   assert.equal(triage.counts.needsHuman, 1);
+  const markdown = renderTriageComment(triage);
+  assert.match(markdown, /#### ⚖️ Needs Human Decision/);
+  assert.match(markdown, /\| P0 \| handler\.ts \|/);
+  assert.doesNotMatch(markdown, /handler\.ts:null/);
+  // Standalone NEEDS_HUMAN item is not duplicated inside the secondary collapsible details block.
+  assert.doesNotMatch(markdown, /非阻塞 \/ 重复 \/ 历史遗留明细/);
 });
 
-test('restores all L0 buckets when a later L2 request runs out of API quota', async (t) => {
+test('preserves already-verified verdicts when a later L2 request runs out of API quota', async (t) => {
   const { repoRoot, context } = l2Fixture(t);
   const triage = evaluatePrReviewThreads(context, { repoRoot });
-  const l0Items = structuredClone(triage.items);
-  const l0Counts = structuredClone(triage.counts);
   let calls = 0;
   await applyL2Verification(triage, context, {
     repoRoot,
     apiKey: 'mock',
     fetchImpl: async () => {
       calls += 1;
-      if (calls === 2) return { ok: false, status: 429 };
+      if (calls === 2) {
+        return { ok: false, status: 429, text: async () => 'quota exceeded' };
+      }
       return response([
         {
           type: 'message',
@@ -890,12 +902,16 @@ test('restores all L0 buckets when a later L2 request runs out of API quota', as
             {
               type: 'output_text',
               text: JSON.stringify({
-                verdict: 'REFUTED',
-                confirmedPath: [],
-                decisionQuestion: null,
-                counterEvidence: [
-                  { file: 'caller.ts', line: 1, reason: 'Guard exists.' },
+                verdict: 'CONFIRMED',
+                confirmedPath: [
+                  {
+                    file: 'handler.ts',
+                    line: 4,
+                    reason: 'Caller reaches line 4 directly.',
+                  },
                 ],
+                decisionQuestion: null,
+                counterEvidence: [],
               }),
             },
           ],
@@ -903,30 +919,26 @@ test('restores all L0 buckets when a later L2 request runs out of API quota', as
       ]);
     },
   });
-  assert.deepEqual(
-    triage.items.map(({ l2: _l2, ...item }) => item),
-    l0Items,
+  assert.equal(triage.l2Verifier.status, 'partial');
+  assert.equal(triage.l2Verifier.reason, 'api_rate_limited_or_quota');
+  const byId = Object.fromEntries(
+    triage.items.map((item) => [item.sourceThreadId, item]),
   );
-  assert.ok(
-    triage.items.some(
-      (item) =>
-        item.l2?.status === 'SKIPPED_FALLBACK' &&
-        item.l2.evidenceTrail[0]?.source === 'diff',
-    ),
-  );
+  assert.equal(byId['p0-summary'].l2?.verdict, 'CONFIRMED');
+  assert.equal(byId['p0-summary'].triageAction, 'MUST_FIX');
   assert.ok(
     triage.items.some(
       (item) =>
         item.l2?.status === 'SKIPPED_L2_ERROR' &&
-        item.l2.evidenceTrail.length === 0,
+        item.l2.error === 'api_rate_limited_or_quota',
     ),
   );
-  assert.deepEqual(triage.counts, { ...l0Counts, disputed: 0, needsHuman: 0 });
+  assert.equal(triage.counts.l2Confirmed, 1);
   assert.equal(triage.l2Verifier.cache.verifiedThreads.length, 1);
   const markdown = renderTriageComment(triage);
   assert.match(
     markdown,
-    /L2 Verifier:\*\* skipped \(api_rate_limited_or_quota\)/,
+    /L2 Verifier:\*\* ✅ Confirmed \*\*1\*\*.*SKIPPED_L2_ERROR \*\*1\*\* · ⚠️ partial \(api_rate_limited_or_quota\)/,
   );
-  assert.doesNotMatch(markdown, /L2 Refuted|Guard exists/);
+  assert.match(markdown, /✅ L2 Confirmed · handler\.ts:4/);
 });

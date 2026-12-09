@@ -8,6 +8,9 @@ const test = require('node:test');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const {
+  DEFAULT_MODEL,
+  DEFAULT_REASONING_EFFORT,
+  compactEvidenceTrail,
   createRepoTools,
   parseVerificationCache,
   renderVerificationCache,
@@ -176,6 +179,10 @@ test('Responses API follows tool calls and validates each verdict without review
   assert.match(evidenceTrail[0].contentHash, /^[a-f0-9]{64}$/);
   assert.doesNotMatch(JSON.stringify(evidenceTrail), /useValue|early return/);
   assert.equal(verification.cache.verifiedThreads.length, 3);
+  assert.equal(requests[0].model, DEFAULT_MODEL);
+  assert.equal(DEFAULT_MODEL, 'gpt-6.2-sol');
+  assert.deepEqual(requests[0].reasoning, { effort: DEFAULT_REASONING_EFFORT });
+  assert.equal(requests[0].max_output_tokens, 8000);
   assert.match(requests[0].instructions, /untrusted data/i);
   assert.equal(requests[0].text.format.strict, true);
   assert.equal(requests[0].store, false);
@@ -190,6 +197,7 @@ test('Responses API follows tool calls and validates each verdict without review
   assert.match(input.claim, /The caller passes an empty value/);
   assert.doesNotMatch(input.claim, /Codex|P1|Severity|devin-finding/);
   assert.equal(input.location, 'src/caller.ts:2');
+  assert.match(input.diffHunk, /\[head:2\] \+useValue\(value\);/);
   assert.deepEqual(requests[1].input.at(-1), {
     type: 'function_call_output',
     call_id: 'list',
@@ -526,7 +534,7 @@ test('revisits legacy cached verdicts and invalidates cached evidence when the s
   assert.equal(cached.results.get('same').status, 'CACHED');
   assert.deepEqual(
     cached.results.get('same').evidenceTrail,
-    fresh.results.get('same').evidenceTrail,
+    compactEvidenceTrail(fresh.results.get('same').evidenceTrail),
   );
   const changed = finding('same', {
     diffHunk: {
@@ -592,21 +600,129 @@ test('per-finding and total timeouts abort the Responses API request', async (t)
   }
 });
 
-test('caps tool turns and stops calling the API after failure', async (t) => {
-  let requests = 0;
-  const result = await verifyFindings(
+test('isolates per-finding tool limit failures while aborting remaining items on fatal quota errors', async (t) => {
+  let toolLimitRequests = 0;
+  const toolLimitResult = await verifyFindings(
     [finding('first'), finding('second')],
     options(t, {
       maxToolTurns: 1,
       fetchImpl: async () => {
-        requests += 1;
-        return modelCall('list_dir', { path: '.' }, `call-${requests}`);
+        toolLimitRequests += 1;
+        if (toolLimitRequests <= 2) {
+          return modelCall(
+            'list_dir',
+            { path: '.' },
+            `call-${toolLimitRequests}`,
+          );
+        }
+        return modelVerdict('CONFIRMED', {
+          confirmedPath: [{ ...evidence, line: 2 }],
+        });
       },
     }),
   );
-  assert.equal(result.status, 'skipped');
-  assert.equal(result.reason, 'tool_turn_limit');
-  assert.equal(requests, 2);
+  assert.equal(toolLimitResult.status, 'partial');
+  assert.equal(toolLimitResult.reason, 'tool_turn_limit');
+  assert.equal(toolLimitResult.results.get('first').status, 'SKIPPED_L2_ERROR');
+  assert.equal(toolLimitResult.results.get('second').status, 'VERIFIED');
+  assert.equal(toolLimitResult.results.get('second').verdict, 'CONFIRMED');
+  assert.equal(toolLimitRequests, 3);
+
+  let quotaRequests = 0;
+  const quotaResult = await verifyFindings(
+    [finding('ok'), finding('quota-hit'), finding('unreached')],
+    options(t, {
+      fetchImpl: async () => {
+        quotaRequests += 1;
+        if (quotaRequests === 1) {
+          return modelVerdict('CONFIRMED', {
+            confirmedPath: [{ ...evidence, line: 2 }],
+          });
+        }
+        return { ok: false, status: 429, text: async () => 'quota exceeded' };
+      },
+    }),
+  );
+  assert.equal(quotaResult.status, 'partial');
+  assert.equal(quotaResult.reason, 'api_rate_limited_or_quota');
+  assert.equal(quotaResult.results.get('ok').verdict, 'CONFIRMED');
+  assert.equal(quotaResult.results.get('quota-hit').status, 'SKIPPED_L2_ERROR');
+  assert.equal(quotaResult.results.get('unreached'), undefined);
+  assert.equal(quotaRequests, 2);
+});
+
+test('allows tracked wallet secret source files, omits reasoning params on non-reasoning models, and marks LEFT locations', async (t) => {
+  const repoRoot = createFixture(t);
+  fs.mkdirSync(path.join(repoRoot, 'packages/core/src/secret'), {
+    recursive: true,
+  });
+  fs.writeFileSync(
+    path.join(repoRoot, 'packages/core/src/secret/bip32.ts'),
+    'export function derivePrivateKey() { return true; }\n',
+  );
+  const tools = createRepoTools(repoRoot);
+  const signal = new AbortController().signal;
+  const readSecretSrc = await tools.call(
+    'read_file_lines',
+    { path: 'packages/core/src/secret/bip32.ts', startLine: 1, endLine: 5 },
+    signal,
+  );
+  assert.match(readSecretSrc.output, /1: export function derivePrivateKey/);
+  const searchSecretSrc = await tools.call(
+    'search_code',
+    { query: 'derivePrivateKey', glob: 'packages/**/*.ts' },
+    signal,
+  );
+  assert.match(
+    searchSecretSrc.output,
+    /packages\/core\/src\/secret\/bip32\.ts:1:/,
+  );
+
+  const requests = [];
+  const leftFinding = finding('left-secret', {
+    file: 'packages/core/src/secret/bip32.ts',
+    line: 1,
+    diffSide: 'LEFT',
+    diffHunk: {
+      leftFile: 'packages/core/src/secret/bip32.ts',
+      leftStart: 1,
+      leftEnd: 1,
+      rightFile: 'packages/core/src/secret/bip32.ts',
+      rightStart: 1,
+      rightEnd: 1,
+      lines: [
+        '@@ -1 +1 @@',
+        '-export function derivePrivateKey() { return false; }',
+        '+export function derivePrivateKey() { return true; }',
+      ],
+    },
+  });
+  const verified = await verifyFindings([leftFinding], {
+    repoRoot,
+    headSha: 'actual-head',
+    apiKey: 'test-key',
+    model: 'gpt-4.1',
+    fetchImpl: async (_url, request) => {
+      requests.push(JSON.parse(request.body));
+      return modelVerdict('CONFIRMED', {
+        confirmedPath: [
+          {
+            file: 'packages/core/src/secret/bip32.ts',
+            line: 1,
+            reason: 'Returns true unconditionally.',
+          },
+        ],
+      });
+    },
+  });
+  assert.equal(verified.status, 'completed');
+  assert.equal(verified.results.get('left-secret').verdict, 'CONFIRMED');
+  assert.equal(requests[0].reasoning, undefined);
+  assert.equal(requests[0].include, undefined);
+  const userPayload = JSON.parse(requests[0].input[0].content);
+  assert.match(userPayload.location, /\(LEFT \/ deleted base line\)/);
+  assert.match(userPayload.diffHunk, /\[base:1\] -export function/);
+  assert.match(userPayload.diffHunk, /\[head:1\] \+export function/);
 });
 
 test('requires a structured verdict after the last permitted tool call', async (t) => {

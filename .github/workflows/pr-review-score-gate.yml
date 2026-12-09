@@ -59,6 +59,7 @@ jobs:
           IS_SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
           OPENAI_API_REVIEW_VERIFY_KEY: ${{ github.event.pull_request.head.repo.full_name == github.repository && secrets.OPENAI_API_REVIEW_VERIFY_KEY || '' }}
           OPENAI_VERIFY_MODEL: ${{ vars.OPENAI_VERIFY_MODEL }}
+          OPENAI_VERIFY_REASONING_EFFORT: ${{ vars.OPENAI_VERIFY_REASONING_EFFORT }}
           MAX_VERIFY_FINDINGS: ${{ vars.MAX_VERIFY_FINDINGS }}
           MAX_TOOL_TURNS: ${{ vars.MAX_TOOL_TURNS }}
           VERIFY_FINDING_TIMEOUT_MS: ${{ vars.VERIFY_FINDING_TIMEOUT_MS }}

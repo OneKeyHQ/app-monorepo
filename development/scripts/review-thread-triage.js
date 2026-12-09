@@ -566,6 +566,7 @@ async function applyL2Verification(triage, prContext, options) {
     return {
       ...item,
       threadId: item.sourceThreadId,
+      diffSide: thread?.diffSide || 'RIGHT',
       body: String(thread?.body || ''),
       diffHunk: hunk || null,
     };
@@ -582,15 +583,6 @@ async function applyL2Verification(triage, prContext, options) {
   triage.items.forEach((item) => {
     const l2 = verification.results.get(item.sourceThreadId);
     if (!l2) return;
-    if (verification.status === 'skipped' && l2.verdict) {
-      if (l2.status === 'VERIFIED') {
-        item.l2 = {
-          status: 'SKIPPED_FALLBACK',
-          evidenceTrail: l2.evidenceTrail,
-        };
-      }
-      return;
-    }
     item.l2 = l2;
     if (l2.verdict === 'REFUTED') {
       item.triageBucket = 'DISPUTED';
@@ -611,6 +603,9 @@ async function applyL2Verification(triage, prContext, options) {
       (item) => item.triageBucket === bucket,
     ).length;
   }
+  triage.counts.l2Confirmed = triage.items.filter(
+    (item) => item.l2?.verdict === 'CONFIRMED',
+  ).length;
   triage.counts.needsHuman = triage.items.filter(
     (item) => item.l2?.verdict === 'NEEDS_HUMAN',
   ).length;
@@ -627,10 +622,31 @@ function escapeCell(value) {
     .trim();
 }
 
+const L2_ESCAPE_MAP = {
+  '\\': '\\\\',
+  '<': '&lt;',
+  '>': '&gt;',
+  '|': '\\|',
+  '`': '\\`',
+  '[': '\\[',
+  ']': '\\]',
+  '*': '\\*',
+  _: '\\_',
+  '!': '\\!',
+  '@': '&#64;',
+};
+
 function escapeL2Text(value) {
-  return escapeCell(value)
-    .replace(/([\x60[\]*_!])/g, '\\$1')
-    .replace(/@/g, '&#64;');
+  // Single-pass escaping keeps backslash and markdown delimiters synchronized for CodeQL.
+  return String(value || '')
+    .replace(/[\\<>|`[\]*_!@]/g, (ch) => L2_ESCAPE_MAP[ch])
+    .replace(/\r?\n/g, ' ')
+    .trim();
+}
+
+function formatLocationCell(file, line) {
+  const safeFile = escapeL2Text(file);
+  return line ? `${safeFile}:${line}` : safeFile;
 }
 
 function renderLocations(locations) {
@@ -669,10 +685,24 @@ function renderTriageComment(triage, { noiseCommentCount = 0 } = {}) {
     const skippedContext = triage.items.filter(
       (item) => item.l2?.status === 'SKIPPED_NO_CONTEXT',
     ).length;
-    lines.push(
-      `- **L2 Verifier:** 🔍 Disputed **${triage.counts.disputed}** · ⚖️ Needs Human Decision **${triage.counts.needsHuman}**${skippedBudget ? ` · SKIPPED_BUDGET **${skippedBudget}**` : ''}${skippedContext ? ` · SKIPPED_NO_CONTEXT **${skippedContext}**` : ''}`,
-      '',
-    );
+    const skippedError = triage.items.filter(
+      (item) => item.l2?.status === 'SKIPPED_L2_ERROR',
+    ).length;
+    const confirmedCount = triage.counts.l2Confirmed || 0;
+    const statusParts = [
+      `✅ Confirmed **${confirmedCount}**`,
+      `🔍 Disputed **${triage.counts.disputed || 0}**`,
+      `⚖️ Needs Human Decision **${triage.counts.needsHuman || 0}**`,
+    ];
+    if (skippedBudget) statusParts.push(`SKIPPED_BUDGET **${skippedBudget}**`);
+    if (skippedContext) {
+      statusParts.push(`SKIPPED_NO_CONTEXT **${skippedContext}**`);
+    }
+    if (skippedError) statusParts.push(`SKIPPED_L2_ERROR **${skippedError}**`);
+    if (triage.l2Verifier.status === 'partial' && triage.l2Verifier.reason) {
+      statusParts.push(`⚠️ partial (${triage.l2Verifier.reason})`);
+    }
+    lines.push(`- **L2 Verifier:** ${statusParts.join(' · ')}`, '');
   }
 
   if (triage.totalThreadsEvaluated === 0) {
@@ -683,6 +713,7 @@ function renderTriageComment(triage, { noiseCommentCount = 0 } = {}) {
     (i) =>
       i.triageBucket === 'ACTIONABLE' || i.triageBucket === 'CLOSED_P0_CONFIRM',
   );
+  const actionableIds = new Set(actionable.map((item) => item.sourceThreadId));
   if (actionable.length > 0) {
     lines.push('#### 🔴 高优待处理（建议优先修复或非作者确认）', '');
     lines.push('| 级别 | Score | 来源 | 类别 | 位置 | 问题 | 动作 |');
@@ -697,9 +728,12 @@ function renderTriageComment(triage, { noiseCommentCount = 0 } = {}) {
           : '🔴 建议修复';
       let verificationLabel = '';
       if (item.l2?.verdict === 'NEEDS_HUMAN') {
-        verificationLabel = ' · ⚖️ L2 待人工核验';
+        const issue = item.l2.issue ? ` (\`${item.l2.issue}\`)` : '';
+        verificationLabel = ` · ⚖️ L2 待人工核验：${escapeL2Text(item.l2.decisionQuestion)}${issue}`;
       } else if (item.l2?.verdict === 'CONFIRMED') {
         verificationLabel = ` · ✅ L2 Confirmed · ${renderLocations(item.l2.confirmedPath)}`;
+      } else if (item.l2?.status === 'SKIPPED_L2_ERROR') {
+        verificationLabel = ` · ⚠️ L2 skipped (${escapeL2Text(item.l2.error || 'error')})`;
       }
       lines.push(
         `| **${item.severity}** | **${item.signalScore}** | ${escapeCell(item.sourcePipeline)} | \`${item.category}\` | ${loc} | ${escapeCell(item.title)} | ${actionLabel}${verificationLabel} |`,
@@ -708,30 +742,48 @@ function renderTriageComment(triage, { noiseCommentCount = 0 } = {}) {
     lines.push('');
   }
 
-  const l2Groups = [
-    ['REFUTED', '🔍 Disputed (L2 Refuted — 待确认)'],
-    ['NEEDS_HUMAN', '⚖️ Needs Human Decision（保留 L0 优先级）'],
-  ];
-  l2Groups.forEach(([verdict, heading]) => {
-    const items = triage.items.filter((item) => item.l2?.verdict === verdict);
-    if (items.length === 0) return;
-    lines.push(`#### ${heading}`, '');
+  const disputedItems = triage.items.filter(
+    (item) => item.l2?.verdict === 'REFUTED',
+  );
+  if (disputedItems.length > 0) {
+    lines.push('#### 🔍 Disputed (L2 Refuted — 待确认)', '');
     lines.push('| 级别 | 位置 | 问题 | L2 |', '|---|---|---|---|');
-    for (const item of items) {
-      const locations = item.l2.counterEvidence;
-      const explanation = locations
-        ? renderLocations(locations)
-        : escapeL2Text(item.l2.decisionQuestion);
+    for (const item of disputedItems) {
+      const explanation = renderLocations(item.l2.counterEvidence);
+      const confirmation = item.requiresNonAuthorConfirm
+        ? ' · ⚠️ P0 需非作者确认'
+        : '';
+      lines.push(
+        `| ${item.severity} | ${formatLocationCell(item.file, item.line)} | ${escapeCell(item.title)} | ${explanation}${confirmation} |`,
+      );
+    }
+    lines.push('');
+  }
+
+  // Render NEEDS_HUMAN items that are not already displayed in the high-priority table
+  // so each thread appears once without duplicating actionable rows.
+  const standaloneNeedsHuman = triage.items.filter(
+    (item) =>
+      item.l2?.verdict === 'NEEDS_HUMAN' &&
+      !actionableIds.has(item.sourceThreadId),
+  );
+  const standaloneNeedsHumanIds = new Set(
+    standaloneNeedsHuman.map((item) => item.sourceThreadId),
+  );
+  if (standaloneNeedsHuman.length > 0) {
+    lines.push('#### ⚖️ Needs Human Decision（保留 L0 优先级）', '');
+    lines.push('| 级别 | 位置 | 问题 | L2 |', '|---|---|---|---|');
+    for (const item of standaloneNeedsHuman) {
       const issue = item.l2.issue ? ` (\`${item.l2.issue}\`)` : '';
       const confirmation = item.requiresNonAuthorConfirm
         ? ' · ⚠️ P0 需非作者确认'
         : '';
       lines.push(
-        `| ${item.severity} | ${escapeL2Text(item.file)}:${item.line} | ${escapeCell(item.title)} | ${explanation}${issue}${confirmation} |`,
+        `| ${item.severity} | ${formatLocationCell(item.file, item.line)} | ${escapeCell(item.title)} | ${escapeL2Text(item.l2.decisionQuestion)}${issue}${confirmation} |`,
       );
     }
     lines.push('');
-  });
+  }
 
   const closedDuplicates = triage.items.filter(
     (i) => i.triageBucket === 'CLOSED_DUPLICATE',
@@ -751,10 +803,15 @@ function renderTriageComment(triage, { noiseCommentCount = 0 } = {}) {
     lines.push('');
   }
 
-  const secondary = triage.items.filter((i) =>
-    ['CROSS_BOT_DUPLICATE', 'PRE_EXISTING', 'ADVISORY', 'LOW_SIGNAL'].includes(
-      i.triageBucket,
-    ),
+  const secondary = triage.items.filter(
+    (i) =>
+      [
+        'CROSS_BOT_DUPLICATE',
+        'PRE_EXISTING',
+        'ADVISORY',
+        'LOW_SIGNAL',
+      ].includes(i.triageBucket) &&
+      !standaloneNeedsHumanIds.has(i.sourceThreadId),
   );
   if (secondary.length > 0) {
     lines.push('<details>');
@@ -834,7 +891,7 @@ async function runCli(argv) {
     );
   } else {
     process.stderr.write(
-      'Usage: node development/scripts/review-thread-triage.js (--context FILE | --github-repo OWNER/REPO --pr NUMBER) [--repo PATH] [--include-resolved] [--noise-count N] [--out-json FILE] [--out-md FILE] [--cache-file FILE] [--verify-model NAME] [--max-verify-findings N] [--max-tool-turns N] [--verify-finding-timeout-ms N] [--verify-total-timeout-ms N]\n',
+      'Usage: node development/scripts/review-thread-triage.js (--context FILE | --github-repo OWNER/REPO --pr NUMBER) [--repo PATH] [--include-resolved] [--noise-count N] [--out-json FILE] [--out-md FILE] [--cache-file FILE] [--verify-model NAME] [--verify-reasoning-effort LEVEL] [--max-verify-findings N] [--max-tool-turns N] [--verify-finding-timeout-ms N] [--verify-total-timeout-ms N]\n',
     );
     process.exit(1);
   }
@@ -874,6 +931,7 @@ async function runCli(argv) {
     unavailableReason,
     apiKey,
     model: args['verify-model'],
+    reasoningEffort: args['verify-reasoning-effort'],
     maxFindings: args['max-verify-findings'],
     maxToolTurns: args['max-tool-turns'],
     findingTimeoutMs: args['verify-finding-timeout-ms'],
