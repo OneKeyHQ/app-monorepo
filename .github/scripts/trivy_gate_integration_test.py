@@ -161,6 +161,31 @@ class RealScannerTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertEqual(evidence['error'], 'unsupported_yarn_source')
 
+    def test_reviewed_tarball_reaches_the_real_production_inventory(self):
+        repository = Path(__file__).resolve().parents[2]
+        root = self.tree('reviewed-tarball')
+        manifest = root / 'package.json'
+        package = json.loads(manifest.read_text())
+        path = Path(gate.YARN_VENDOR_DIR) / 'avsc.tgz'
+        package['dependencies']['avsc'] = '5.4.7'
+        package['resolutions'] = {'avsc': f'file:{path.as_posix()}'}
+        manifest.write_text(json.dumps(package))
+        (root / path).parent.mkdir(parents=True)
+        shutil.copyfile(repository / path, root / path)
+        source_lock = (repository / 'yarn.lock').read_text()
+        block, = (part for part in source_lock.split('\n\n') if part.startswith('"avsc@file:'))
+        workspace = ('"fixture@workspace:.":\n  version: 0.0.0-use.local\n'
+                     '  resolution: "fixture@workspace:."\n  dependencies:\n'
+                     '    avsc: "npm:5.4.7"\n    is-number: "npm:7.0.0"')
+        with (root / 'yarn.lock').open('a') as lock:
+            lock.write('\n' + workspace + '\n\n' + block + '\n')
+        self.assertIn(('yarn.lock', 'avsc@5.4.7'), gate.yarn_production(root, {'Results': []})[0])
+        _, inventory, production = self.assessed(root, 'reviewed-tarball')
+        for report in (inventory, production):
+            packages = [p for r in report['Results'] if r.get('Target') == 'yarn.lock'
+                        for p in r.get('Packages', [])]
+            self.assertTrue(any(p['ID'] == 'avsc@5.4.7' and p['Name'] == 'avsc' for p in packages))
+
     def test_grouped_alias_cannot_hide_production_promotion(self):
         base = self.tree('grouped-alias-base', lodash=True, dev=True)
         candidate = self.tree('grouped-alias-candidate', lodash=True, dev=True)

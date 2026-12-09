@@ -399,6 +399,41 @@ class GateTests(unittest.TestCase):
                      self.assertRaisesRegex(gate.GateError, '^unsupported_yarn_source$'):
                     gate.yarn_git_warnings(base, merge)
 
+    def test_reviewed_tarballs_require_the_original_archives_and_lock_blocks(self):
+        repository = Path(__file__).resolve().parents[2]
+        vendor = self.root / gate.YARN_VENDOR_DIR
+        vendor.mkdir(parents=True)
+        source_lock = (repository / 'yarn.lock').read_text()
+        blocks = []
+        for name, (filename, version, _, _) in gate.YARN_VENDOR_TARBALLS.items():
+            archive = repository / gate.YARN_VENDOR_DIR / filename
+            (vendor / filename).write_bytes(archive.read_bytes())
+            prefix = f'"{name}@file:'
+            block, = (block for block in source_lock.split('\n\n') if block.startswith(prefix))
+            blocks.append(block)
+            with self.subTest(package=name):
+                self.assertEqual(gate.yarn_vendor_resolution(self.root, 'yarn.lock',
+                    block.splitlines()[0], block), f'{name}@npm:{version}')
+
+        lock = self.root / 'yarn.lock'
+        lockfile = self.npm_lockfile() + '\n' + '\n\n'.join(blocks) + '\n'
+        lock.write_text(lockfile)
+        self.assertEqual(gate.yarn_git_warnings(self.root, self.root), {'base': {}, 'merge': {}})
+
+        for bad_block, error in (
+            (blocks[0].replace('1.3.1', '1.3.2', 1), 'vendored_yarn_lock_mismatch'),
+            (blocks[0].replace('vendor/', 'vendor/../vendor/', 1), 'unsupported_yarn_source'),
+        ):
+            lock.write_text(lockfile.replace(blocks[0], bad_block, 1))
+            with self.subTest(error=error), self.assertRaisesRegex(gate.GateError, '^' + error + '$'):
+                gate.yarn_git_entries(self.root)
+
+        lock.write_text(lockfile)
+        archive = vendor / 'avsc.tgz'
+        archive.write_bytes(archive.read_bytes() + b'altered')
+        with self.assertRaisesRegex(gate.GateError, '^vendored_yarn_tarball_mismatch$'):
+            gate.yarn_git_entries(self.root)
+
     def test_git_entries_production_reachability(self):
         def git(name):
             return (json.dumps(name + '@https://github.com/example/' + name + '#' + 'a' * 40)

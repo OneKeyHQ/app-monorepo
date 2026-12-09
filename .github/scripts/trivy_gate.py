@@ -29,7 +29,7 @@ POLICY = {
     'yarnCoverage': 'complete-npm-inventory',
     'yarnProjection': 'omit-non-runtime-dependency-metadata',
     'yarnPatchEdges': 'reject-unsupported-reachability',
-    'yarnLocalSources': 'reject',
+    'yarnLocalSources': 'reviewed-tarballs-by-digest',
     'yarnGitPromotion': 'reject',
     'yarnProduction': 'trivy-or-manifest-lockfile-reachability',
     'yarnAliases': 'per-selector-instances-assessed-by-resolved-name',
@@ -39,9 +39,33 @@ POLICY = {
 }
 # Go's unicode.IsSpace set, which strings.TrimSpace removes in the IaC parser.
 GO_SPACE = '\t\n\v\f\r \x85\xa0                　'
-# Trivy silently skips file:, link: and portal: entries; they fail closed.
+# Trivy silently skips file:, link: and portal:. Only reviewed tarballs can
+# enter the Yarn scan projection.
 YARN_PROTOCOLS = {'npm', 'workspace', 'patch'}
 YARN_NAME = r'((?:@[^/@\s:]+/)?[^/@\s:]+)'
+YARN_VENDOR_DIR = 'lavamoat/supply-chain/vendor'
+YARN_VENDOR_LOCATOR = '::locator=%40onekeyhq%2Fapp-monorepo%40workspace%3A.'
+# Filename, package version, SHA-256 of the archive and of the Yarn lock block
+# (from #14994). The lock digest binds the locator, checksum and dependency
+# edges. A PR cannot extend admission by editing its own supply-chain files.
+YARN_VENDOR_TARBALLS = {
+    '@reown/appkit-ethers5-react-native': (
+        'reown-appkit-ethers5-react-native.tgz', '1.3.1',
+        'f3e8810e323d5ce01bccfe2ec19e6097f28de757db18d9c0d36e8e2ed0672c1c',
+        'ff5446eafe73fab144560f29325174b0b7a4912df4e4bdb18e9533880a8d504c'),
+    '@reown/appkit-scaffold-react-native': (
+        'reown-appkit-scaffold-react-native.tgz', '1.3.1',
+        '60baa9b613bf1d3d851d713a5cc5538081fe79512d44a5134ada0c7d7bf86afc',
+        '8a5a6af274dcca622f22c7ac3884f0286a1d6fb0d11e4bb2b1319ba16ed6f6b5'),
+    '@reown/appkit-scaffold-utils-react-native': (
+        'reown-appkit-scaffold-utils-react-native.tgz', '1.3.1',
+        '758dafcdcc3f20a53c21aa3fafaa318b7aefc959160f00756422f909192504d0',
+        'b2af686cf3dc868540295991e9b1b06d927b49d4ea608540b7dbb34f2a1327b6'),
+    'avsc': (
+        'avsc.tgz', '5.4.7',
+        '4f621e6a8cf5f74377ea770c5377ccee1900ee1bbf8ed6c21547faea0583197a',
+        '5996b4876e221c2728712fdda5bda2886f10da6091c93dacaf5ca2afe9b47f24'),
+}
 # JavaScript's \s as a regex character-class body; semver trims and splits
 # ranges on it. Python's \s also matches \x1c-\x1f and \x85 but not \ufeff.
 JS_SPACE = '\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff'
@@ -336,22 +360,47 @@ def yarn_files(root):
         yield str(file.relative_to(root)), data, headers
 
 
+def yarn_vendor_resolution(root, relative, header, block):
+    name, separator, _ = header.removeprefix('"').partition('@file:')
+    if not separator:
+        return None
+    approved = YARN_VENDOR_TARBALLS.get(name)
+    require(relative == 'yarn.lock' and approved is not None, 'unsupported_yarn_source')
+    filename, version, archive_digest, lock_digest = approved
+    path = f'{YARN_VENDOR_DIR}/{filename}'
+    descriptor = f'{name}@file:{path}{YARN_VENDOR_LOCATOR}'
+    require(header == json.dumps(descriptor) + ':', 'unsupported_yarn_source')
+    require(digest(block.rstrip('\r\n').encode()) == lock_digest, 'vendored_yarn_lock_mismatch')
+    archive = source_file(root, path)
+    require(archive.resolve() == root.resolve() / path
+            and digest(archive.read_bytes()) == archive_digest, 'vendored_yarn_tarball_mismatch')
+    return f'{name}@npm:{version}'
+
+
 def yarn_git_entries(root):
     entries = {}
     for relative, data, headers in yarn_files(root):
         covered = []
+        vendored_headers = set()
         for match in headers:
             header = match.group().rstrip()
             protocols = set(re.findall(r'@([a-z][a-z0-9+.-]*):', header))
             protocols -= YARN_PROTOCOLS
             if not protocols:
                 continue
-            # Trivy skips Git sources. Admit only unchanged, commit-pinned
-            # GitHub entries; new/edited opaque code cannot be assessed safely.
-            require(protocols == {'https'}, 'unsupported_yarn_source')
             end = data.find('\n\n', match.start())
             end = end if end >= 0 else len(data)
             block = data[match.start():end].rstrip('\r\n')
+            if protocols == {'file'}:
+                require(header not in vendored_headers, 'unsupported_yarn_source')
+                require(yarn_vendor_resolution(root, relative, header, block) is not None,
+                        'unsupported_yarn_source')
+                vendored_headers.add(header)
+                covered.append((match.start(), end))
+                continue
+            # Trivy skips Git sources. Admit only unchanged, commit-pinned
+            # GitHub entries; new/edited opaque code cannot be assessed safely.
+            require(protocols == {'https'}, 'unsupported_yarn_source')
             resolutions = re.findall(r'(?m)^  resolution: ("(?:[^"\\]|\\.)*")$', block)
             require(len(resolutions) == 1, 'unsupported_yarn_source')
             try:
@@ -537,7 +586,12 @@ def yarn_production(root, inventory):
                 edges = [(name, target) for name, target in edges if name in names]
             version = version[1].strip('"') if version else ''
             for pattern in selector.split(', '):
-                descriptors[pattern] = (len(blocks), yarn_selector_name(pattern))
+                instance = (len(blocks), yarn_selector_name(pattern))
+                descriptors[pattern] = instance
+                if '@file:' in pattern:
+                    # The root resolutions use the unbound file descriptor.
+                    # yarn_git_entries has already checked the bound block.
+                    descriptors[pattern.removesuffix(YARN_VENDOR_LOCATOR)] = instance
             blocks.append({'git': (relative, header) if (relative, header) in git_entries else None,
                            'workspace': bool(workspace), 'version': version, 'edges': edges,
                            'locator': (locator[1], locator[2]),
@@ -657,7 +711,20 @@ def project_yarn(root, destination):
             for constraint in dependencies.values():
                 supported_yarn_dependency(constraint)
         target.write_bytes(source.read_bytes())
-    for relative, data, _ in yarn_files(root):
+    for relative, data, headers in yarn_files(root):
+        # Give Trivy a package identity for the approved archive. Reachability
+        # still uses the original lockfile, including its actual file edges.
+        for match in reversed(headers):
+            header = match.group().rstrip()
+            if '@file:' not in header:
+                continue
+            end = data.find('\n\n', match.start())
+            end = end if end >= 0 else len(data)
+            block = data[match.start():end]
+            resolved = json.dumps(yarn_vendor_resolution(root, relative, header, block))
+            body = re.sub(r'(?m)^  resolution: .+$', '  resolution: ' + resolved,
+                          data[match.end():end])
+            data = data[:match.start()] + resolved + ':\n' + body + data[end:]
         lines = []
         skipping = False
         in_dependencies = False
@@ -705,6 +772,9 @@ def yarn_packages(root):
             resolutions = re.findall(r'(?m)^  resolution: ("(?:[^"\\]|\\.)*")$', block)
             require(len(resolutions) == 1, 'unsupported_yarn_source')
             resolution = json.loads(resolutions[0])
+            vendored = yarn_vendor_resolution(root, relative, header, block)
+            if vendored is not None:
+                selector = resolution = vendored
             if '@workspace:' in resolution:
                 continue
             names = {pattern.split('@npm:', 1)[0] for pattern in selector.split(', ')
