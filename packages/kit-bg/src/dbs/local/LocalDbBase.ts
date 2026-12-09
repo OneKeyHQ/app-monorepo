@@ -8554,10 +8554,6 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
               });
 
               for (const targetWallet of targetWallets) {
-                if (targetWallet.isMocked && !passphraseState) {
-                  // eslint-disable-next-line no-continue
-                  continue;
-                }
                 const otherHiddenQrWallets = allWallets.filter(
                   (w) =>
                     w.id !== targetWallet.id &&
@@ -8566,6 +8562,14 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
                     w.associatedDevice === matchedDevice.id &&
                     Boolean(w.passphraseState),
                 );
+                if (
+                  targetWallet.isMocked &&
+                  !passphraseState &&
+                  otherHiddenQrWallets.length > 0
+                ) {
+                  // eslint-disable-next-line no-continue
+                  continue;
+                }
 
                 if (!passphraseState && otherHiddenQrWallets.length > 0) {
                   // Keep standard parent wallet as a mocked placeholder while hidden QR children remain.

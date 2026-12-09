@@ -290,7 +290,7 @@ export function buildChange(
   return {
     ...formatted,
     tone,
-    textColor: '#ffffff',
+    textColor: tone === 'positive' ? presentation.theme.inverseText : '#ffffff',
     backgroundColor,
   };
 }
