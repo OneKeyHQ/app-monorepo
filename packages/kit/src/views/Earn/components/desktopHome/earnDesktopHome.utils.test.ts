@@ -8,10 +8,10 @@ import type {
 import type { IAccountToken, ITokenFiat } from '@onekeyhq/shared/types/token';
 
 import {
+  buildEarnHomeListRows,
+  buildEarnStakeOfferKey,
   buildHoldRows,
-  buildHoldingShares,
   buildLoanOffers,
-  buildLoanPairs,
   buildMarketCard,
   buildNetworkView,
   buildOfferRows,
@@ -22,28 +22,39 @@ import {
   collectNetworkOffers,
   collectTileRows,
   computeNetWorth,
+  countEarnHomeListNetworks,
   countsAsLoanCollateral,
   deriveLendingSupply,
-  estimateBorrowInterest24h,
+  dropWrappedTwins,
+  filterEarnHomeListRows,
   findPositionDeposit,
   formatSharePercent,
   getAssetSortApr,
+  getEarnHomeListCategories,
+  getEarnHomeListRowTarget,
+  getEarnHomeListState,
   getHoldRowImageUri,
   getHoldRowTarget,
   getLoanAssetType,
   getLoanNetApy,
+  isEarnHomeListRowInCategory,
   isHomeSubtotalUpdating,
+  isSameLoanAsset,
   parseCompactFiatText,
+  pickEarnHomeTrendingRows,
+  pickHomeOfferSlot,
   pickLoanPreviewPairs,
   pickTileOffers,
-  pickWalletLoanPairs,
+  sortEarnHomeListRows,
+  sortEarnRowsByDefault,
   sortLoanPairs,
   sumBorrowedFiat,
-  sumHoldRows,
+  sumEarnHomeDeposits,
   sumPortfolioDeposits,
   sumWalletHoldings,
   summarizeLoanPosition,
 } from './earnDesktopHome.utils';
+import { buildLoanPairs } from './earnDesktopLoans.utils';
 
 import type {
   IEarnDesktopLendingOffer,
@@ -725,13 +736,8 @@ describe('loan totals', () => {
     expect(sumBorrowedFiat(entries).toNumber()).toBe(1095);
   });
 
-  it('estimates a day of interest at the borrow APYs', () => {
-    expect(estimateBorrowInterest24h(entries)).toBeCloseTo(0.15, 10);
-  });
-
   it('is zero without loans', () => {
     expect(sumBorrowedFiat([]).toNumber()).toBe(0);
-    expect(estimateBorrowInterest24h([])).toBe(0);
   });
 
   it('nets the loans out of net worth', () => {
@@ -1388,6 +1394,40 @@ describe('collectNetworkOffers', () => {
   });
 });
 
+// VAULT-07: the vault page opens the Earn window on the key the window's own
+// offers carry
+describe('buildEarnStakeOfferKey', () => {
+  it('keys a protocol offer as the Earn window and the token rows do', () => {
+    const item = protocol('Morpho', 'evm--1', '3.82');
+    const key = buildEarnStakeOfferKey({
+      networkId: 'evm--1',
+      providerName: item.provider.name,
+      vault: item.provider.vault,
+    });
+    expect(key).toBe('evm--1-Morpho-Morpho-vault');
+    expect(
+      collectNetworkOffers({
+        networkId: 'evm--1',
+        protocols: [item],
+        lendingOffers: [],
+      }).map((offer) => offer.key),
+    ).toEqual([key]);
+    expect(
+      buildTokenOffers({
+        protocols: [item],
+        lendingOffers: [],
+        isFixedRate: false,
+      }).map((offer) => offer.key),
+    ).toEqual([key]);
+  });
+
+  it('leaves the vault part empty for a provider without one', () => {
+    expect(
+      buildEarnStakeOfferKey({ networkId: 'evm--1', providerName: 'lido' }),
+    ).toBe('evm--1-lido-');
+  });
+});
+
 describe('buildHoldRows', () => {
   const earnAsset = (symbol: string) =>
     ({
@@ -1485,13 +1525,13 @@ describe('buildHoldRows', () => {
       'eth.png',
       'arb.png',
     ]);
-    expect([cached, fresh].map((row) => getHoldRowImageUri(row, true))).toEqual(
-      ['catalog-usdc.png', 'catalog-usdc.png'],
+    expect([cached, fresh].map((row) => getHoldRowImageUri(row))).toEqual([
+      'catalog-usdc.png',
+      'catalog-usdc.png',
+    ]);
+    expect(getHoldRowImageUri({ ...fresh, asset: earnAsset('USDC') })).toBe(
+      'arb.png',
     );
-    expect(
-      getHoldRowImageUri({ ...fresh, asset: earnAsset('USDC') }, true),
-    ).toBe('arb.png');
-    expect(getHoldRowImageUri(fresh, false)).toBe('arb.png');
   });
 
   it('lists a token once, added up over the networks it sits on', () => {
@@ -1710,67 +1750,97 @@ describe('buildHoldRows', () => {
   });
 });
 
-describe('ready to earn', () => {
-  const earnAsset = (symbol: string) =>
-    ({
-      symbol,
-      name: symbol,
-      logoURI: '',
-      protocols: [],
-    }) as unknown as IEarnAvailableAsset;
-  const rows = buildHoldRows({
-    groups: [
-      {
-        accountId: 'a',
-        networkId: 'evm--42161',
-        tokens: [walletToken('USDC', 'arb_usdc')],
-        map: { arb_usdc: walletFiat('300', '300') },
-      },
-      {
-        accountId: 'a',
-        networkId: 'evm--1',
-        tokens: [
-          walletToken('USDC', 'eth_usdc'),
-          walletToken('USDT', 'eth_usdt'),
-        ],
-        map: {
-          eth_usdc: walletFiat('100', '100'),
-          eth_usdt: walletFiat('50', '50'),
-        },
-      },
-      {
-        accountId: 'a',
-        networkId: 'evm--56',
-        tokens: [walletToken('U', 'bsc_u')],
-        map: { bsc_u: walletFiat('30', '30') },
-      },
-    ],
-    assets: [earnAsset('USDC'), earnAsset('USDT'), earnAsset('U')],
-    protocolsBySymbol: new Map([
-      ['usdc', [protocol('spark', 'evm--1', '5')]],
-      ['usdt', [protocol('spark', 'evm--1', '4')]],
-      ['u', [protocol('lista', 'evm--56', '10')]],
-    ]),
-    lendingOffers: new Map([['usdc', [lending('aave', 'evm--42161', '2')]]]),
-  });
-
-  it('sums what the rows are worth and earn in a year at their rates', () => {
-    // USDC on Arbitrum and Ethereum is one row, at the best rate anywhere
-    expect(rows).toHaveLength(3);
-    // 400 at 5%, 50 at 4% and 30 at 10%
-    expect(sumHoldRows(rows)).toEqual({ valueUsd: 480, yearlyUsd: 25 });
-    expect(sumHoldRows([])).toEqual({ valueUsd: 0, yearlyUsd: 0 });
-  });
-
-  it('splits by token across networks, the rest together', () => {
-    const shares = buildHoldingShares({ rows, topCount: 2 });
-    // USDC on Arbitrum and Ethereum is one share
-    expect(shares.top.map((share) => [share.name, share.percent])).toEqual([
-      ['USDC', 83],
-      ['USDT', 10],
+describe('share percents', () => {
+  it('never rounds a share to 100% while another holds some', () => {
+    const shares = buildValueShares({
+      items: [
+        { key: 'morpho', name: 'Morpho', value: 99.6 },
+        { key: 'lido', name: 'Lido', value: 0.4 },
+      ],
+    });
+    expect(
+      shares.top.map((item) => [item.key, formatSharePercent(item.percent)]),
+    ).toEqual([
+      ['morpho', '99%'],
+      ['lido', '<1%'],
     ]);
-    expect(shares.rest).toMatchObject({ count: 1, percent: 7 });
-    expect(shares.total).toBe(480);
+  });
+
+  it('writes a share under 1% as "<1%", the rest too, never a 1% it does not reach', () => {
+    const shares = buildValueShares({
+      items: [
+        { key: 'morpho', name: 'Morpho', value: 60 },
+        { key: 'spark', name: 'Spark', value: 39.4 },
+        { key: 'lido', name: 'Lido', value: 0.4 },
+        { key: 'pendle', name: 'Pendle', value: 0.2 },
+      ],
+      topCount: 2,
+    });
+    expect(shares.top.map((item) => item.percent)).toEqual([60, 39]);
+    expect(shares.rest).toMatchObject({ count: 2, percent: 0 });
+    expect(formatSharePercent(shares.rest?.percent ?? 0)).toBe('<1%');
+    expect(shares.rest?.items.map((item) => item.percent)).toEqual([0, 0]);
+  });
+
+  it('gives a rest from 1% what the top leaves, so the legend adds up to 100', () => {
+    const shares = buildValueShares({
+      items: [
+        { key: 'morpho', name: 'Morpho', value: 50.4 },
+        { key: 'spark', name: 'Spark', value: 30.4 },
+        { key: 'pendle', name: 'Pendle', value: 17.2 },
+        { key: 'lido', name: 'Lido', value: 1 },
+        { key: 'aave', name: 'Aave', value: 1 },
+      ],
+    });
+    expect(shares.top.map((item) => item.percent)).toEqual([50, 30, 17]);
+    expect(shares.rest).toMatchObject({ count: 2, percent: 3 });
+  });
+});
+
+describe('sortEarnRowsByDefault', () => {
+  it('lifts deposits, the biggest first, and keeps the catalog order for the rest', () => {
+    // Balances and TVL reorder nothing
+    const rows = [
+      { key: 'usdt', depositedFiatValue: 0, balanceFiatValue: 900, tvl: 9e9 },
+      { key: 'eth', depositedFiatValue: 50, balanceFiatValue: 0, tvl: 1 },
+      { key: 'usdc', depositedFiatValue: 0, balanceFiatValue: 5, tvl: 1e6 },
+      { key: 'wbtc', depositedFiatValue: 200, balanceFiatValue: 0, tvl: 2 },
+      { key: 'sol', depositedFiatValue: 0, balanceFiatValue: 0, tvl: 5e9 },
+    ];
+    expect(sortEarnRowsByDefault(rows).map((row) => row.key)).toEqual([
+      'wbtc',
+      'eth',
+      'usdt',
+      'usdc',
+      'sol',
+    ]);
+    // A copy: the catalog's list keeps its order
+    expect(rows.map((row) => row.key)).toEqual([
+      'usdt',
+      'eth',
+      'usdc',
+      'wbtc',
+      'sol',
+    ]);
+  });
+});
+
+describe('pickHomeOfferSlot', () => {
+  it('shows holdings when the wallet has some, else offers only to an account without positions', () => {
+    const pick = (input: Partial<Parameters<typeof pickHomeOfferSlot>[0]>) =>
+      pickHomeOfferSlot({
+        isLoading: false,
+        holdRowCount: 0,
+        hasPositions: false,
+        ...input,
+      });
+    expect(pick({ isLoading: true })).toBe('skeleton');
+    expect(pick({ holdRowCount: 2 })).toBe('holdings');
+    expect(pick({ holdRowCount: 2, hasPositions: true })).toBe('holdings');
+    // D120 is the empty account's home
+    expect(pick({})).toBe('offers');
+    // Positions and nothing in the wallet to earn on: neither (D100)
+    expect(pick({ hasPositions: true })).toBe('none');
   });
 });
 
@@ -1787,6 +1857,23 @@ describe('loan pairs', () => {
     expect(getLoanAssetType('sUSDe', stable)).toBe('stable');
     expect(getLoanAssetType('GHO', stable)).toBe('stable');
     expect(getLoanAssetType('LINK', stable)).toBe('other');
+  });
+
+  it('treats only one-to-one wrapped tokens as the asset they wrap', () => {
+    expect(isSameLoanAsset('ETH', 'weth')).toBe(true);
+    expect(isSameLoanAsset('WBTC', 'BTC')).toBe(true);
+    expect(isSameLoanAsset('SOL', 'WSOL')).toBe(true);
+    expect(isSameLoanAsset('usdc', 'USDC')).toBe(true);
+    // Shares worth more than what they wrap keep their own amounts
+    expect(isSameLoanAsset('stETH', 'wstETH')).toBe(false);
+    expect(isSameLoanAsset('eETH', 'weETH')).toBe(false);
+    expect(isSameLoanAsset('WETH', 'wstETH')).toBe(false);
+    const asset = (symbol: string) => ({ token: { symbol } });
+    expect(
+      dropWrappedTwins(
+        ['ETH', 'WETH', 'stETH', 'wstETH', 'eETH', 'weETH'].map(asset),
+      ).map((item) => item.token.symbol),
+    ).toEqual(['ETH', 'stETH', 'wstETH', 'eETH', 'weETH']);
   });
 
   it('works out Net APY over what the position is worth after the loan', () => {
@@ -1856,98 +1943,18 @@ describe('loan pairs', () => {
     }),
   };
 
-  it('opens the held collateral in the same market as its grouped row', () => {
-    const pairs = buildLoanPairs({
-      markets: [aaveCore],
-      stableSymbols: stable,
-    });
-    const rows = pickWalletLoanPairs(
-      pairs,
-      new Set([`${aaveCore.market.networkId}|CBBTC`]),
-    );
-    expect(rows).toHaveLength(2);
-    for (const row of rows) {
-      const original = pairs.find(
-        (pair) =>
-          pair.borrow.symbol === row.borrow.symbol &&
-          pair.collateral.symbol === 'WBTC',
-      );
-      expect(original).toBeDefined();
-      expect(row.collateral.symbol).toBe('cbBTC');
-      expect(row.key).toBe(
-        original?.key.replace(
-          `|${original.collateral.reserveAddress || original.collateral.symbol}|`,
-          `|${row.collateral.reserveAddress || row.collateral.symbol}|`,
+  // The live builder gives every form of an asset its row; these cases read
+  // the four the sort and the preview turn on
+  const aaveCorePairs = () =>
+    buildLoanPairs({ markets: [aaveCore], stableSymbols: stable }).filter(
+      (pair) =>
+        ['USDC>ETH', 'WBTC>ETH', 'ETH>USDC', 'WBTC>USDC'].includes(
+          `${pair.collateral.symbol}>${pair.borrow.symbol}`,
         ),
-      );
-    }
-  });
-
-  it('pairs each collateral with each asset the market lends', () => {
-    const pairs = buildLoanPairs({
-      markets: [aaveCore],
-      stableSymbols: stable,
-    });
-    expect(
-      pairs.map((pair) => [
-        pair.collateral.symbol,
-        pair.moreCollateral.map((item) => item.symbol),
-        pair.borrow.symbol,
-        Number(pair.netApy.toFixed(2)),
-      ]),
-    ).toEqual([
-      // WETH is ETH's twin, GHO can't be borrowed, sUSDe isn't collateral,
-      // syrupUSDT can't back half its value, and ETH never borrows ETH
-      ['WBTC', ['cbBTC'], 'ETH', -1.95],
-      ['USDC', [], 'ETH', 5.79],
-      ['ETH', [], 'USDC', -1.99],
-      ['WBTC', ['cbBTC'], 'USDC', -4.59],
-    ]);
-    expect(pairs[0].marketLabel).toBe('Aave Core');
-    expect(pairs[0].collateral.type).toBe('btc');
-    expect(pairs[0].borrow.type).toBe('eth');
-  });
-
-  it('counts a loan at its borrow factor against the limit', () => {
-    const kamino = {
-      market: market('kamino', 'sol--101', 'Kamino Main Market'),
-      reserves: reserves({
-        borrow: [
-          { symbol: 'SOL', apy: '5.42', total: '$90M', borrowFactor: '1.25' },
-          { symbol: 'USDC', apy: '5.89', total: '$120M', borrowFactor: '1' },
-        ],
-        supply: [
-          {
-            symbol: 'JitoSOL',
-            apy: '0',
-            canBeCollateral: true,
-            liquidationLtv: '0.65',
-          },
-        ],
-      }),
-    };
-    // 50% x 1.25 is too close to a 65% limit; 50% of USDC is not
-    expect(
-      buildLoanPairs({ markets: [kamino], stableSymbols: stable }).map(
-        (pair) => pair.borrow.symbol,
-      ),
-    ).toEqual(['USDC']);
-  });
-
-  it('skips a market whose reserves never arrived', () => {
-    expect(
-      buildLoanPairs({
-        markets: [{ market: market('kamino', 'sol--101', 'Kamino') }],
-        stableSymbols: stable,
-      }),
-    ).toEqual([]);
-  });
+    );
 
   it('sorts each rate with its better end first', () => {
-    const pairs = buildLoanPairs({
-      markets: [aaveCore],
-      stableSymbols: stable,
-    });
+    const pairs = aaveCorePairs();
     const order = (sort: 'net' | 'supply' | 'borrow', dir?: 'asc' | 'desc') =>
       sortLoanPairs(pairs, sort, dir).map(
         (pair) => `${pair.collateral.symbol}>${pair.borrow.symbol}`,
@@ -1980,10 +1987,7 @@ describe('loan pairs', () => {
   });
 
   it('previews the pairs the Loans list starts on', () => {
-    const pairs = buildLoanPairs({
-      markets: [aaveCore],
-      stableSymbols: stable,
-    });
+    const pairs = aaveCorePairs();
     const names = (list: typeof pairs) =>
       list.map((pair) => `${pair.collateral.symbol}>${pair.borrow.symbol}`);
     // A stable token to borrow, the best net APY first
@@ -2255,5 +2259,351 @@ describe('desktop home partial valuation', () => {
     { isPortfolioSettled: true },
   ])('does not display an unverified subtotal: %j', (condition) => {
     expect(isHomeSubtotalUpdating({ ...firstRead, ...condition })).toBe(false);
+  });
+});
+
+describe("the phone home's Earn tab", () => {
+  const asset = (symbol: string, networkIds: string[], extra = {}) =>
+    ({
+      symbol,
+      name: `${symbol} token`,
+      logoURI: '',
+      aprWithoutFee: '0',
+      protocols: networkIds.map((networkId) => ({ networkId, provider: 'x' })),
+      ...extra,
+    }) as unknown as IEarnAvailableAsset;
+  const classOf = (symbol: string) => getLoanAssetType(symbol, new Set());
+  const usdc = asset('USDC', ['evm--1', 'evm--8453'], { aprWithoutFee: '5' });
+  const eth = asset('ETH', ['evm--1'], { aprWithoutFee: '3' });
+  const sol = asset('SOL', ['sol--101'], { aprWithoutFee: '7' });
+  const ptUsde = asset('USDe', ['evm--1'], { aprWithoutFee: '12' });
+
+  const rows = buildEarnHomeListRows({
+    trendingAssets: [usdc, eth, sol],
+    fixedRateAssets: [ptUsde],
+    depositedBySymbol: new Map([
+      ['eth', 40],
+      ['sol', 900],
+    ]),
+    lendingOffers: new Map([['usdc', [lending('aave', 'evm--42161', '4')]]]),
+    symbolTvl: new Map([
+      ['usdc', 300],
+      ['eth', 200],
+      ['sol', 100],
+      ['usde', 50],
+    ]),
+  });
+
+  it('builds a row per token and kind, on every network that offers it', () => {
+    expect(rows.map((row) => row.key)).toEqual([
+      'earn:USDC',
+      'earn:ETH',
+      'earn:SOL',
+      'fixed:USDe',
+    ]);
+    // A lending market adds its network to a flexible row only
+    expect(rows[0].networkIds).toEqual(['evm--1', 'evm--8453', 'evm--42161']);
+    expect(rows[1].depositedFiatValue).toBe(40);
+    expect(rows[0].depositedFiatValue).toBe(0);
+  });
+
+  it('counts a lending supply with the portfolio principal', () => {
+    const deposited = sumEarnHomeDeposits({
+      deposits: sumPortfolioDeposits([
+        mergedInvestment('lido', [{ symbol: 'ETH', fiatValue: '30' }]),
+      ]),
+      lendingOffers: new Map([
+        [
+          'eth',
+          [
+            {
+              ...lending('aave', 'evm--1', '2'),
+              symbol: 'ETH',
+              depositedFiatValue: 12,
+            },
+          ],
+        ],
+      ]),
+    });
+    expect(deposited.get('eth')).toBe(42);
+  });
+
+  it('puts the rows with a position first, the biggest first, by Default (HOME-18)', () => {
+    expect(sortEarnHomeListRows(rows, 'default').map((row) => row.key)).toEqual(
+      ['earn:SOL', 'earn:ETH', 'earn:USDC', 'fixed:USDe'],
+    );
+  });
+
+  it('sorts by the rate either way, the larger TVL first between equal rates', () => {
+    expect(sortEarnHomeListRows(rows, 'aprDesc').map((row) => row.key)).toEqual(
+      ['fixed:USDe', 'earn:SOL', 'earn:USDC', 'earn:ETH'],
+    );
+    expect(sortEarnHomeListRows(rows, 'aprAsc').map((row) => row.key)).toEqual([
+      'earn:ETH',
+      'earn:USDC',
+      'earn:SOL',
+      'fixed:USDe',
+    ]);
+    const tied = buildEarnHomeListRows({
+      trendingAssets: [
+        asset('DAI', ['evm--1'], { aprWithoutFee: '5' }),
+        asset('USDT', ['evm--1'], { aprWithoutFee: '5' }),
+      ],
+      fixedRateAssets: [],
+      depositedBySymbol: new Map(),
+      lendingOffers: new Map(),
+      symbolTvl: new Map([
+        ['dai', 1],
+        ['usdt', 9],
+      ]),
+    });
+    expect(sortEarnHomeListRows(tied, 'aprDesc').map((row) => row.key)).toEqual(
+      ['earn:USDT', 'earn:DAI'],
+    );
+  });
+
+  it('lists the kinds the rows have, in the pickers order, Fixed Income last', () => {
+    expect(
+      getEarnHomeListCategories({
+        rows,
+        classOf,
+        order: ['stable', 'eth', 'btc', 'sol', 'other'],
+      }),
+    ).toEqual(['all', 'stable', 'eth', 'sol', 'fixedIncome']);
+    expect(
+      getEarnHomeListCategories({
+        rows: rows.slice(1, 2),
+        classOf,
+        order: ['stable', 'eth', 'btc', 'sol', 'other'],
+      }),
+    ).toEqual(['all', 'eth']);
+  });
+
+  it('keeps a kind to the flexible rows and Fixed Income to the fixed ones', () => {
+    const inCategory = (
+      category: Parameters<typeof isEarnHomeListRowInCategory>[0]['category'],
+    ) =>
+      rows
+        .filter((row) =>
+          isEarnHomeListRowInCategory({ row, category, classOf }),
+        )
+        .map((row) => row.key);
+    expect(inCategory('all')).toHaveLength(4);
+    // USDe is a stable token, but its fixed-rate row is Fixed Income's
+    expect(inCategory('stable')).toEqual(['earn:USDC']);
+    expect(inCategory('fixedIncome')).toEqual(['fixed:USDe']);
+  });
+
+  it('filters by the picked network and by the symbol or the name (P472, P474)', () => {
+    expect(
+      filterEarnHomeListRows(rows, { networkIds: ['evm--8453'] }).map(
+        (row) => row.key,
+      ),
+    ).toEqual(['earn:USDC']);
+    expect(
+      filterEarnHomeListRows(rows, { keyword: ' us ' }).map((row) => row.key),
+    ).toEqual(['earn:USDC', 'fixed:USDe']);
+    expect(
+      filterEarnHomeListRows(rows, { keyword: 'SOL TOKEN' }).map(
+        (row) => row.key,
+      ),
+    ).toEqual(['earn:SOL']);
+    expect(
+      filterEarnHomeListRows(rows, {
+        networkIds: ['sol--101'],
+        keyword: 'eth',
+      }),
+    ).toEqual([]);
+    expect(filterEarnHomeListRows(rows, {})).toHaveLength(4);
+  });
+
+  it('counts the rows on each network', () => {
+    expect(countEarnHomeListNetworks(rows)).toEqual({
+      'evm--1': 3,
+      'evm--8453': 1,
+      'evm--42161': 1,
+      'sol--101': 1,
+    });
+  });
+
+  it("opens a row on its kind's best offer, on the picked network when one is (P476)", () => {
+    const protocols = [
+      protocol('morpho', 'evm--1', '6'),
+      protocol('spark', 'evm--8453', '8'),
+      protocol('pendle', 'evm--1', '15', {
+        provider: {
+          name: 'pendle',
+          vault: 'pt-vault',
+          aprWithoutFee: '15',
+          category: 'fixedRate',
+        },
+      } as Partial<IStakeProtocolListItem>),
+      protocol('closed', 'evm--1', '20', {
+        provider: {
+          name: 'closed',
+          vault: 'closed-vault',
+          aprWithoutFee: '20',
+          group: 'withdrawOnly',
+        },
+      } as unknown as Partial<IStakeProtocolListItem>),
+    ];
+    const lendingOffers = [lending('aave', 'evm--1', '9')];
+    expect(
+      getEarnHomeListRowTarget({
+        row: { isFixedRate: false, networkIds: ['evm--1', 'evm--8453'] },
+        protocols,
+        lendingOffers,
+      }),
+    ).toEqual({ networkId: 'evm--1', offerKey: 'aave:evm--1:usdc' });
+    expect(
+      getEarnHomeListRowTarget({
+        row: { isFixedRate: false, networkIds: ['evm--1', 'evm--8453'] },
+        protocols,
+        lendingOffers,
+        pickedNetworkIds: ['evm--8453'],
+      }),
+    ).toEqual({
+      networkId: 'evm--8453',
+      offerKey: buildEarnStakeOfferKey({
+        networkId: 'evm--8453',
+        providerName: 'spark',
+        vault: 'spark-vault',
+      }),
+    });
+    // A fixed row opens the buy offer; a withdraw-only one takes no deposit
+    expect(
+      getEarnHomeListRowTarget({
+        row: { isFixedRate: true, networkIds: ['evm--1'] },
+        protocols,
+        lendingOffers,
+      }),
+    ).toEqual({
+      networkId: 'evm--1',
+      offerKey: buildEarnStakeOfferKey({
+        networkId: 'evm--1',
+        providerName: 'pendle',
+        vault: 'pt-vault',
+      }),
+    });
+    // Before the offers are read, the panel picks the rate
+    expect(
+      getEarnHomeListRowTarget({
+        row: { isFixedRate: false, networkIds: ['evm--1', 'evm--8453'] },
+        protocols: [],
+        lendingOffers: [],
+        pickedNetworkIds: ['evm--8453'],
+      }),
+    ).toEqual({ networkId: 'evm--8453' });
+  });
+
+  it('picks the most deposited Trending rows (P467)', () => {
+    const withTvl = (item: IStakeProtocolListItem, tvl: string) =>
+      ({
+        ...item,
+        provider: { ...item.provider, tvl },
+      }) as unknown as IStakeProtocolListItem;
+    const trending = pickEarnHomeTrendingRows({
+      rows: buildOfferRows({
+        assets: [usdc, eth, sol],
+        protocolsBySymbol: new Map([
+          ['usdc', [withTvl(protocol('morpho', 'evm--1', '5'), '$2M')]],
+          ['eth', [withTvl(protocol('lido', 'evm--1', '3'), '$9M')]],
+          ['sol', [withTvl(protocol('jito', 'sol--101', '7'), '$5M')]],
+        ]),
+        lendingOffers: new Map(),
+        isFixedRate: false,
+      }),
+      count: 2,
+    });
+    expect(trending.map((row) => row.key)).toEqual([
+      'eth|evm--1',
+      'sol|sol--101',
+    ]);
+  });
+
+  it("keeps the guide's USDC in Trending while its entry card shows (D120, P456)", () => {
+    const withTvl = (item: IStakeProtocolListItem, tvl: string) =>
+      ({
+        ...item,
+        provider: { ...item.provider, tvl },
+      }) as unknown as IStakeProtocolListItem;
+    const input = {
+      rows: buildOfferRows({
+        assets: [usdc, eth, sol],
+        protocolsBySymbol: new Map([
+          ['usdc', [withTvl(protocol('morpho', 'evm--1', '5'), '$2M')]],
+          ['eth', [withTvl(protocol('lido', 'evm--1', '3'), '$9M')]],
+          ['sol', [withTvl(protocol('jito', 'sol--101', '7'), '$5M')]],
+        ]),
+        lendingOffers: new Map(),
+        isFixedRate: false,
+      }),
+      count: 2,
+    };
+    const findUsdc = (list: { key: string }[]) =>
+      list.find((row) => row.key.startsWith('usdc|'))?.key;
+    // Left out by the most deposited: USDC takes the last place
+    expect(
+      pickEarnHomeTrendingRows({ ...input, findPinnedKey: findUsdc }).map(
+        (row) => row.key,
+      ),
+    ).toEqual(['eth|evm--1', 'usdc|evm--1']);
+    // Already there: the list is the most deposited as it is
+    expect(
+      pickEarnHomeTrendingRows({
+        ...input,
+        count: 3,
+        findPinnedKey: findUsdc,
+      }).map((row) => row.key),
+    ).toEqual(['eth|evm--1', 'sol|sol--101', 'usdc|evm--1']);
+    // Nothing to pin: unchanged
+    expect(
+      pickEarnHomeTrendingRows({
+        ...input,
+        findPinnedKey: () => undefined,
+      }).map((row) => row.key),
+    ).toEqual(['eth|evm--1', 'sol|sol--101']);
+  });
+});
+
+describe("the phone home's Earn tab states (P477, P192, P475)", () => {
+  const state = (
+    overrides: Partial<Parameters<typeof getEarnHomeListState>[0]> = {},
+  ) =>
+    getEarnHomeListState({
+      catalogState: 'ready',
+      isClassifying: false,
+      hasClassificationError: false,
+      catalogRowCount: 12,
+      rowCount: 0,
+      keyword: '',
+      ...overrides,
+    });
+
+  it('keeps the rows it has, whatever failed beside them', () => {
+    expect(state({ rowCount: 3 })).toBe('rows');
+    expect(state({ rowCount: 3, catalogState: 'unavailable' })).toBe('rows');
+    expect(state({ rowCount: 3, hasClassificationError: true })).toBe('rows');
+  });
+
+  it("draws the rows' outline while the catalog or the kinds come in", () => {
+    expect(state({ catalogState: 'loading', catalogRowCount: 0 })).toBe(
+      'loading',
+    );
+    expect(state({ isClassifying: true })).toBe('loading');
+  });
+
+  it('fails in its frame, an empty catalog counting as a failed read', () => {
+    expect(state({ catalogState: 'unavailable', catalogRowCount: 0 })).toBe(
+      'failed',
+    );
+    expect(state({ hasClassificationError: true })).toBe('failed');
+    // The app reads a failed list as an empty one
+    expect(state({ catalogRowCount: 0 })).toBe('failed');
+  });
+
+  it("tells a search's miss from a filter left empty", () => {
+    expect(state({ keyword: ' usdx ' })).toBe('noMatch');
+    expect(state({ keyword: '  ' })).toBe('empty');
   });
 });

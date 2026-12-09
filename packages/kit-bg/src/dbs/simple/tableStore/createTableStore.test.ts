@@ -58,7 +58,7 @@ jest.mock('@op-engineering/op-sqlite', () => ({
         }
         return { rows: [], rowsAffected: 1 };
       }
-      if (sql.includes('WHERE id = ?')) {
+      if (sql.startsWith('DELETE FROM ') && sql.includes('WHERE id = ?')) {
         mockSqliteRows.delete(String(params[0]));
         return { rows: [], rowsAffected: 1 };
       }
@@ -68,6 +68,16 @@ jest.mock('@op-engineering/op-sqlite', () => ({
       }
       if (sql.startsWith('SELECT COUNT(*) AS cnt')) {
         return { rows: [{ cnt: mockSqliteRows.size }], rowsAffected: 0 };
+      }
+      if (sql.startsWith('SELECT ') && sql.includes('WHERE id = ? LIMIT 1')) {
+        const hit = mockSqliteRows.get(String(params[0]));
+        return { rows: hit ? [hit] : [], rowsAffected: 0 };
+      }
+      if (sql.startsWith('SELECT ') && sql.includes('WHERE url = ?;')) {
+        const matches = [...mockSqliteRows.values()].filter(
+          (row) => row.url === params[0],
+        );
+        return { rows: matches, rowsAffected: 0 };
       }
       if (sql.startsWith('SELECT ')) {
         const sorted = [...mockSqliteRows.values()].toSorted(
@@ -304,6 +314,75 @@ describe('createTableStore.native (SQLite backend)', () => {
         originalIsNativeIOS;
       resetTableStoreSqliteStateForTest();
     }
+  });
+
+  it('supports getById, getByColumn, and atomic mutateBatch across IndexedDB and SQLite', async () => {
+    const idbStore = createIndexedTableStore(testSchema);
+    await idbStore.clear();
+    await expect(
+      idbStore.mutateBatch({
+        rows: [
+          { id: 'a', url: 'https://a.example', sortOrder: 1 },
+          { id: 'b', url: 'https://b.example', sortOrder: 2 },
+        ],
+      }),
+    ).resolves.toBe(true);
+    await expect(idbStore.getById('a')).resolves.toEqual({
+      id: 'a',
+      url: 'https://a.example',
+      sortOrder: 1,
+    });
+    await expect(
+      idbStore.getByColumn('url', 'https://b.example'),
+    ).resolves.toEqual([{ id: 'b', url: 'https://b.example', sortOrder: 2 }]);
+    await expect(
+      idbStore.mutateBatch({
+        rows: [{ id: 'c', url: 'https://b.example', sortOrder: 3 }],
+        deleteIds: ['a'],
+        conflictKey: 'url',
+      }),
+    ).resolves.toBe(true);
+    await expect(idbStore.getById('a')).resolves.toBeUndefined();
+    await expect(idbStore.getById('b')).resolves.toBeUndefined();
+    await expect(idbStore.getById('c')).resolves.toEqual({
+      id: 'c',
+      url: 'https://b.example',
+      sortOrder: 3,
+    });
+
+    const sqliteStore = createSqliteTableStore(testSchema);
+    await expect(
+      sqliteStore.mutateBatch({
+        rows: [
+          { id: 's1', url: 'https://s1.example', sortOrder: 10 },
+          { id: 's2', url: 'https://s2.example', sortOrder: 20 },
+        ],
+      }),
+    ).resolves.toBe(true);
+    await expect(sqliteStore.getById('s1')).resolves.toEqual({
+      id: 's1',
+      url: 'https://s1.example',
+      sortOrder: 10,
+    });
+    await expect(
+      sqliteStore.getByColumn('url', 'https://s2.example'),
+    ).resolves.toEqual([
+      { id: 's2', url: 'https://s2.example', sortOrder: 20 },
+    ]);
+    await expect(
+      sqliteStore.mutateBatch({
+        rows: [{ id: 's3', url: 'https://s2.example', sortOrder: 30 }],
+        deleteIds: ['s1'],
+        conflictKey: 'url',
+      }),
+    ).resolves.toBe(true);
+    await expect(sqliteStore.getById('s1')).resolves.toBeUndefined();
+    await expect(sqliteStore.getById('s2')).resolves.toBeUndefined();
+    await expect(sqliteStore.getById('s3')).resolves.toEqual({
+      id: 's3',
+      url: 'https://s2.example',
+      sortOrder: 30,
+    });
   });
 });
 

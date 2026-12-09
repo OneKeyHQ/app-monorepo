@@ -242,6 +242,8 @@ export interface IManagePositionActions {
 
 export interface IManagePositionActionResult {
   estimateFeeResp?: IEarnEstimateFeeResp;
+  // The address the fee was estimated for
+  feePayerAddress?: string;
   transactionConfirmation?: IBorrowTransactionConfirmation;
   transactionConfirmationStandIn?: IBorrowTransactionConfirmation;
   transactionConfirmationLoading: boolean;

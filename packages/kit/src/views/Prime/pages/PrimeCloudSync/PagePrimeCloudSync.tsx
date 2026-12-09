@@ -732,7 +732,7 @@ function AppDataSection({
       type: 'warning',
       title: intl.formatMessage({ id: ETranslations.update_update_required }),
       description: intl.formatMessage({
-        id: ETranslations.update_app_update_latest_version,
+        id: ETranslations.backup_please_upgrade_app_to_import_data,
       }),
     };
   } else if (isKeylessWalletEnabled && (isActiveIdUser || isFormerIdUser)) {

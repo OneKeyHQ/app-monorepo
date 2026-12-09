@@ -11,7 +11,7 @@ jest.mock('@onekeyhq/kit/src/components/Currency', () => ({
 }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isDesktop: true },
+  default: { isNative: false },
 }));
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
@@ -27,10 +27,10 @@ jest.mock(
 
 beforeEach(() => {
   mockGetEarnAccount.mockClear();
-  platformEnv.isDesktop = true;
+  platformEnv.isNative = false;
 });
 
-it('does not warm account-scoped data for an unverified desktop external owner', async () => {
+it('does not warm account-scoped data for an unverified external owner off native', async () => {
   await warmManagePageData({
     accountId: 'external--wc--test--0',
     indexedAccountId: undefined,
@@ -45,7 +45,7 @@ it('does not warm account-scoped data for an unverified desktop external owner',
   expect(mockGetEarnAccount).not.toHaveBeenCalled();
 });
 
-it('keeps account prewarming for an internal desktop wallet', async () => {
+it('keeps account prewarming for an internal wallet', async () => {
   await warmManagePageData({
     accountId: 'account-1',
     indexedAccountId: undefined,
@@ -57,8 +57,8 @@ it('keeps account prewarming for an internal desktop wallet', async () => {
   expect(mockGetEarnAccount).toHaveBeenCalledTimes(1);
 });
 
-it('keeps the original external wallet path on other platforms', async () => {
-  platformEnv.isDesktop = false;
+it('keeps warming an external wallet on native, where no owner check runs', async () => {
+  platformEnv.isNative = true;
   await warmManagePageData({
     accountId: 'external--wc--test--0',
     indexedAccountId: undefined,
