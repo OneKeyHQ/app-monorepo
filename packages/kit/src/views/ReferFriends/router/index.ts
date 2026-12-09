@@ -4,7 +4,6 @@ import type { IModalReferFriendsParamList } from '@onekeyhq/shared/src/routes';
 import { EModalReferFriendsRoutes } from '@onekeyhq/shared/src/routes';
 
 const ReferFriends = LazyLoadPage(() => import('../pages/ReferAFriend'));
-const InvitedByFriend = LazyLoadPage(() => import('../pages/InvitedByFriend'));
 const YourReferred = LazyLoadPage(() => import('../pages/YourReferred'));
 const InviteCodes = LazyLoadPage(() => import('../pages/InviteCodes'));
 const HardwareSalesReward = LazyLoadPage(
@@ -55,10 +54,6 @@ export const ReferFriendsRouter: IModalFlowNavigatorConfig<
   {
     name: EModalReferFriendsRoutes.ReferAFriend,
     component: ReferFriends,
-  },
-  {
-    name: EModalReferFriendsRoutes.InvitedByFriend,
-    component: InvitedByFriend,
   },
   {
     name: EModalReferFriendsRoutes.YourReferred,

@@ -74,6 +74,23 @@ describe('Portfolio refresh freshness', () => {
     ).resolves.toBe(cached);
   });
 
+  it('returns a current cached value or waits for revalidation when the caller cannot consume background updates', async () => {
+    const { service, cached, fetch } = setup();
+    const getPanelSnapshot = () =>
+      service.getHyperliquidPortfolioSnapshot({
+        address: '0xabc',
+        allowStale: false,
+      });
+    cached.netWorthUsd = '100';
+    await expect(getPanelSnapshot()).resolves.toBe(cached);
+    expect(fetch).not.toHaveBeenCalled();
+    cached.fetchedAt -= 23 * 60 * 60 * 1000;
+    const fresh = { ...snapshot(), netWorthUsd: '250' };
+    fetch.mockResolvedValueOnce(fresh);
+    await expect(getPanelSnapshot()).resolves.toBe(fresh);
+    await expect(getPanelSnapshot()).resolves.toBeUndefined();
+  });
+
   it('does not report cached data as a successful required refresh', async () => {
     const { service, fetch, invalidate } = setup();
     await expect(
