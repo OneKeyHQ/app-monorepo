@@ -1,3 +1,6 @@
+import fs from 'fs';
+import path from 'path';
+
 import {
   APP_UPDATE_ALLOWED_TRANSITIONS,
   APP_UPDATE_IN_FLIGHT_STATUSES,
@@ -5,7 +8,21 @@ import {
   isLegalAppUpdateTransition,
 } from '.';
 
-describe('AppUpdate state machine graph invariants', () => {
+describe('AppUpdate state machine invariants & TLA+ spec alignment', () => {
+  it('keeps UpdateModule.tla UpdateStatuses 1:1 aligned with EAppUpdateStatus', () => {
+    const tlaSource = fs.readFileSync(
+      path.join(__dirname, 'formal/UpdateModule.tla'),
+      'utf8',
+    );
+    const match = tlaSource.match(/UpdateStatuses\s*==\s*\{([^}]+)\}/);
+    expect(match).not.toBeNull();
+    const tlaStatuses = Array.from(match![1].matchAll(/"([^"]+)"/g))
+      .map((m) => m[1])
+      .toSorted();
+    const tsStatuses = Object.values(EAppUpdateStatus).toSorted();
+    expect(tlaStatuses).toEqual(tsStatuses);
+  });
+
   it('defines allowed transitions for every EAppUpdateStatus and enforces NoCorruptInstall graph invariant', () => {
     const allStatuses = Object.values(EAppUpdateStatus);
     expect(Object.keys(APP_UPDATE_ALLOWED_TRANSITIONS).toSorted()).toEqual(

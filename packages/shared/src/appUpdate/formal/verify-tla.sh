@@ -48,10 +48,10 @@ fi
 TMP_META="$(mktemp -d)"
 trap 'rm -rf "$TMP_META"' EXIT
 
-echo "=== [1/4] SANY syntax & semantic check ==="
+echo "=== [1/3] SANY syntax & semantic check ==="
 java -cp "$JAR_PATH" tla2sany.SANY "${SCRIPT_DIR}/UpdateModule.tla"
 
-echo "=== [2/4] TLC Safety verification (Versions={1,2}, Workers={1,2}) ==="
+echo "=== [2/3] TLC Safety verification (Versions={1,2}, Workers={1,2}) ==="
 java -XX:+UseParallelGC -cp "$JAR_PATH" tlc2.TLC \
   -workers auto \
   -cleanup \
@@ -59,7 +59,7 @@ java -XX:+UseParallelGC -cp "$JAR_PATH" tlc2.TLC \
   -config "${SCRIPT_DIR}/UpdateModule.safety.cfg" \
   "${SCRIPT_DIR}/UpdateModule.tla"
 
-echo "=== [3/4] TLC Safety + Liveness verification (Versions={1}, Workers={1}) ==="
+echo "=== [3/3] TLC Safety + Liveness verification (Versions={1}, Workers={1}) ==="
 java -XX:+UseParallelGC -cp "$JAR_PATH" tlc2.TLC \
   -workers auto \
   -cleanup \
@@ -67,7 +67,4 @@ java -XX:+UseParallelGC -cp "$JAR_PATH" tlc2.TLC \
   -config "${SCRIPT_DIR}/UpdateModule.liveness.cfg" \
   "${SCRIPT_DIR}/UpdateModule.tla"
 
-echo "=== [4/4] AppUpdate architecture & V1-V9 contract check ==="
-node "${SCRIPT_DIR}/check-app-update-contract.cjs"
-
-echo "All TLA+ formal and architecture contract checks passed."
+echo "All TLA+ formal checks passed."
