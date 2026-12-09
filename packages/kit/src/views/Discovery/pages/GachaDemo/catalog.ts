@@ -10,6 +10,7 @@ import { proxyUrl, renaiss } from './renaissNetwork';
 import type { IRenaissNetwork } from './renaissNetwork';
 
 const DEMO_PACK_LIMIT = 3;
+const HOME_POOL_PAGE_SIZE = 12;
 const usdCents = z.string().regex(/^\d+$/);
 const mediaUrl = z.string().url().startsWith('https://');
 const displayName = z
@@ -27,7 +28,30 @@ const cardSchema = z.object({
   frontImageUrl: mediaUrl,
   buybackBaseValueInUsd: usdCents,
 });
-const packSchema = z
+
+const rawMetricsSchema = z.object({
+  packType: z.string(),
+  tiers: z.array(
+    z.object({
+      name: z.string(),
+      chance: z.union([
+        z.number().min(0).max(100),
+        z.literal('UNDER-1-PERCENT'),
+      ]),
+      priceRangeInUsd: z.object({ min: usdCents, max: usdCents }),
+    }),
+  ),
+  buybackConfig: z.array(
+    z.object({
+      buybackPercentage: z.number().min(0).max(100),
+      buybackExpiredInSeconds: z.number().int().nonnegative(),
+    }),
+  ),
+  activeSetExpectedValueInUsd: usdCents.nullish(),
+  expectedValueInUsd: usdCents.nullish(),
+});
+
+const homePackSchema = z
   .object({
     id: z.string().uuid(),
     onChainPackId: z.string().regex(/^0x[0-9a-f]{64}$/i),
@@ -35,6 +59,7 @@ const packSchema = z
     name: displayName,
     stage: z.string(),
     priceInUsdt: usdCents,
+    metrics: rawMetricsSchema.nullish(),
   })
   .transform((item) => ({
     id: item.id,
@@ -43,74 +68,30 @@ const packSchema = z
     name: item.name,
     active: item.stage === 'active',
     price: formatUsdtAmount(item.priceInUsdt),
+    metrics: item.metrics ?? null,
   }));
-
-const packPageSchema = z.object({
-  cardPacks: z.array(packSchema),
-  pagination: z.object({ hasMore: z.boolean() }),
-});
 
 const contentsSchema = z.object({
   collectibles: z.array(cardSchema),
   pagination: z.object({ total: z.number().int().nonnegative() }),
 });
+
+const homeSchema = z.object({
+  packs: z.array(homePackSchema),
+  selectedSlug: z.string().nullable().optional(),
+  initialPool: contentsSchema
+    .extend({
+      slug: z.string(),
+      tier: z.string().optional(),
+    })
+    .nullable()
+    .optional(),
+});
+
 export type IDemoDraw = {
   card: z.infer<typeof cardSchema>;
   status: 'revealed' | 'kept' | 'sold';
 };
-
-export async function listPacks(
-  signal: AbortSignal,
-  network: IRenaissNetwork = 'testnet',
-) {
-  const packs = new Map<string, IGachaDemoPack>();
-  let offset = 0;
-  for (;;) {
-    const { data } = await renaiss.get<unknown>(
-      `${proxyUrl(network)}/gacha/packs`,
-      {
-        signal,
-        timeout: 12_000,
-        params: { limit: 50, offset },
-      },
-    );
-    const page = packPageSchema.parse(data);
-    for (const pack of page.cardPacks) {
-      if (pack.active) packs.set(pack.slug, pack);
-    }
-    if (!page.pagination.hasMore || !page.cardPacks.length) break;
-    offset += page.cardPacks.length;
-  }
-  return [...packs.values()]
-    .toSorted(
-      (left, right) => new BigNumber(left.price).comparedTo(right.price) ?? 0,
-    )
-    .slice(0, network === 'testnet' ? DEMO_PACK_LIMIT : undefined);
-}
-
-const packMetricsSchema = z.object({
-  cardPack: z.object({
-    packType: z.string(),
-    tiers: z.array(
-      z.object({
-        name: z.string(),
-        chance: z.union([
-          z.number().min(0).max(100),
-          z.literal('UNDER-1-PERCENT'),
-        ]),
-        priceRangeInUsd: z.object({ min: usdCents, max: usdCents }),
-      }),
-    ),
-    buybackConfig: z.array(
-      z.object({
-        buybackPercentage: z.number().min(0).max(100),
-        buybackExpiredInSeconds: z.number().int().nonnegative(),
-      }),
-    ),
-    activeSetExpectedValueInUsd: usdCents.nullish(),
-    expectedValueInUsd: usdCents.nullish(),
-  }),
-});
 
 export function formatUsdCents(
   cents: BigNumber.Value,
@@ -120,16 +101,7 @@ export function formatUsdCents(
   return trimTrailingZeros ? dollars.toFormat() : dollars.toFormat(2);
 }
 
-export async function loadPackMetrics(
-  slug: string,
-  signal: AbortSignal,
-  network: IRenaissNetwork = 'testnet',
-) {
-  const { data } = await renaiss.get<unknown>(
-    `${proxyUrl(network)}/gacha/packs/${encodeURIComponent(slug)}`,
-    { signal, timeout: 12_000 },
-  );
-  const { cardPack } = packMetricsSchema.parse(data);
+function formatPackMetrics(cardPack: z.infer<typeof rawMetricsSchema>) {
   const maxima = cardPack.tiers.map(
     ({ priceRangeInUsd }) => priceRangeInUsd.max,
   );
@@ -149,6 +121,112 @@ export async function loadPackMetrics(
   };
 }
 
+type IFormattedPackMetrics = ReturnType<typeof formatPackMetrics>;
+type IPoolPage = z.infer<typeof contentsSchema>;
+
+const HOME_HYDRATION_TTL_MS = 15_000;
+const packMetricsCache = new Map<
+  string,
+  { value: IFormattedPackMetrics; expiresAt: number }
+>();
+const initialPoolCache = new Map<
+  string,
+  { value: IPoolPage; expiresAt: number }
+>();
+
+function metricsCacheKey(network: IRenaissNetwork, slug: string) {
+  return `${network}:${slug}`;
+}
+
+function initialPoolCacheKey(
+  network: IRenaissNetwork,
+  slug: string,
+  tier?: string,
+) {
+  return `${network}:${slug}:${tier ?? ''}`;
+}
+
+async function fetchHome(
+  signal: AbortSignal,
+  network: IRenaissNetwork,
+  selectedSlug?: string,
+) {
+  const { data } = await renaiss.get<unknown>(`${proxyUrl(network)}/home`, {
+    signal,
+    timeout: 20_000,
+    params: selectedSlug ? { selectedSlug } : undefined,
+  });
+  const parsed = homeSchema.parse(data);
+  const expiresAt = Date.now() + HOME_HYDRATION_TTL_MS;
+
+  for (const pack of parsed.packs) {
+    if (pack.metrics) {
+      packMetricsCache.set(metricsCacheKey(network, pack.slug), {
+        value: formatPackMetrics(pack.metrics),
+        expiresAt,
+      });
+    }
+  }
+
+  if (parsed.initialPool) {
+    initialPoolCache.set(
+      initialPoolCacheKey(
+        network,
+        parsed.initialPool.slug,
+        parsed.initialPool.tier,
+      ),
+      {
+        value: {
+          collectibles: parsed.initialPool.collectibles,
+          pagination: parsed.initialPool.pagination,
+        },
+        expiresAt,
+      },
+    );
+  }
+
+  return parsed;
+}
+
+export async function listPacks(
+  signal: AbortSignal,
+  network: IRenaissNetwork = 'testnet',
+  selectedSlug?: string,
+): Promise<IGachaDemoPack[]> {
+  const home = await fetchHome(signal, network, selectedSlug);
+  const packs = new Map<string, IGachaDemoPack>();
+  for (const pack of home.packs) {
+    if (pack.active) {
+      const { metrics: _metrics, ...summary } = pack;
+      packs.set(pack.slug, summary);
+    }
+  }
+  return [...packs.values()]
+    .toSorted(
+      (left, right) => new BigNumber(left.price).comparedTo(right.price) ?? 0,
+    )
+    .slice(0, network === 'testnet' ? DEMO_PACK_LIMIT : undefined);
+}
+
+export async function loadPackMetrics(
+  slug: string,
+  signal: AbortSignal,
+  network: IRenaissNetwork = 'testnet',
+) {
+  const key = metricsCacheKey(network, slug);
+  const cached = packMetricsCache.get(key);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.value;
+  }
+
+  await fetchHome(signal, network, slug);
+  const hydrated = packMetricsCache.get(key);
+  if (!hydrated) {
+    throw new OneKeyLocalError('卡包属性加载失败');
+  }
+  return hydrated.value;
+}
+
 const historySchema = z.object({
   pulls: z.array(cardSchema),
   pagination: z.object({ hasMore: z.boolean() }),
@@ -161,13 +239,35 @@ export async function loadPullHistory(
   network: IRenaissNetwork = 'testnet',
 ) {
   const { data } = await renaiss.get<unknown>(
-    `${proxyUrl(network)}/gacha/packs/${encodeURIComponent(slug)}/pull-history`,
+    `${proxyUrl(network)}/packs/${encodeURIComponent(slug)}/pulls`,
     { signal, timeout: 12_000, params: { limit: 12, offset } },
   );
   return historySchema.parse(data);
 }
 
 const MAX_CARD_DETAILS_CACHE = 50;
+export function invalidateCatalogCache(
+  network: IRenaissNetwork,
+  slug?: string,
+) {
+  for (const key of packMetricsCache.keys()) {
+    if (
+      key.startsWith(`${network}:`) &&
+      (!slug || key === `${network}:${slug}`)
+    ) {
+      packMetricsCache.delete(key);
+    }
+  }
+  for (const key of initialPoolCache.keys()) {
+    if (
+      key.startsWith(`${network}:`) &&
+      (!slug || key.startsWith(`${network}:${slug}:`))
+    ) {
+      initialPoolCache.delete(key);
+    }
+  }
+}
+
 export async function loadContents(
   slug: string,
   signal: AbortSignal,
@@ -176,8 +276,16 @@ export async function loadContents(
   tier?: string,
   network: IRenaissNetwork = 'testnet',
 ) {
+  if (offset === 0 && limit === HOME_POOL_PAGE_SIZE) {
+    const key = initialPoolCacheKey(network, slug, tier);
+    const cached = initialPoolCache.get(key);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.value;
+    }
+  }
+
   const { data } = await renaiss.get<unknown>(
-    `${proxyUrl(network)}/gacha/packs/${encodeURIComponent(slug)}/content`,
+    `${proxyUrl(network)}/packs/${encodeURIComponent(slug)}/pool`,
     {
       signal,
       timeout: 12_000,
@@ -224,6 +332,8 @@ export function peekCardDetails(
 export function clearCatalogCacheForTest() {
   cardDetailsCache.clear();
   pendingCardDetails.clear();
+  packMetricsCache.clear();
+  initialPoolCache.clear();
 }
 
 export async function loadCardDetails(
@@ -240,10 +350,9 @@ export async function loadCardDetails(
 
   // Omit individual caller signals so aborting a background prefetch does not cancel foreground reads.
   const request = renaiss
-    .get<unknown>(
-      `${proxyUrl(network)}/marketplace/collectibles/${encodeURIComponent(tokenId)}`,
-      { timeout: 12_000 },
-    )
+    .get<unknown>(`${proxyUrl(network)}/cards/${encodeURIComponent(tokenId)}`, {
+      timeout: 12_000,
+    })
     .then(({ data }) => {
       const { collectible } = collectibleDetailsSchema.parse(data);
       if (collectible.tokenId !== tokenId)

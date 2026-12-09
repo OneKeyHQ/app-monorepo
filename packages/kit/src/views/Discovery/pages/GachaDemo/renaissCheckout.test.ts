@@ -1,7 +1,40 @@
-import { buyback, checkout, validatePurchase } from './renaissCheckout';
-import { networks, permit2, renaiss } from './renaissNetwork';
+import appStorage from '@onekeyhq/shared/src/storage/appStorage';
 
+import { buyback, checkout, validatePurchase } from './renaissCheckout';
+import {
+  GACHA_ERROR_CODES,
+  createGachaApiError,
+  networks,
+  permit2,
+  renaiss,
+} from './renaissNetwork';
+import {
+  buildPendingKey,
+  clearActivePendingLocksForTest,
+} from './renaissPendingStore';
+
+// Required because renaissNetwork.ts imports devSettings -> jotaiStorage.
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings', () => ({}));
+jest.mock('@onekeyhq/shared/src/config/endpointsMap', () => ({
+  getEndpointsMap: jest.fn().mockResolvedValue({
+    utility: 'https://utility.onekey.test',
+  }),
+}));
+
+const memoryStorage = new Map<string, string>();
+jest.mock('@onekeyhq/shared/src/storage/appStorage', () => ({
+  __esModule: true,
+  default: {
+    getItem: jest.fn(async (key: string) => memoryStorage.get(key) ?? null),
+    setItem: jest.fn(async (key: string, value: string) => {
+      memoryStorage.set(key, value);
+    }),
+    removeItem: jest.fn(async (key: string) => {
+      memoryStorage.delete(key);
+    }),
+  },
+}));
+
 const id = '99999999-50cc-4e00-8000-000000000001';
 const buyer = `0x${'1'.repeat(40)}`;
 const pack = {
@@ -15,6 +48,12 @@ const builder = `0x${'b'.repeat(64)}`;
 const price = '1000000000000000000';
 const total = '2000000000000000000';
 const cfg = networks.testnet;
+
+beforeEach(() => {
+  memoryStorage.clear();
+  clearActivePendingLocksForTest();
+  jest.clearAllMocks();
+});
 
 function preparation() {
   const deadline = Math.floor(Date.now() / 1000) + 300;
@@ -68,6 +107,7 @@ function preparation() {
     },
   };
 }
+
 it('binds the wallet signature and exact approval to the reviewed purchase', () => {
   const validate = (data: ReturnType<typeof preparation>) =>
     validatePurchase(data, 'testnet', buyer, pack, 2);
@@ -104,6 +144,7 @@ it('binds the wallet signature and exact approval to the reviewed purchase', () 
     expect(() => validate(data)).toThrow();
   }
 });
+
 it.each([
   { quantity: 1, approved: false },
   { quantity: 2, approved: true },
@@ -125,10 +166,7 @@ it.each([
         message: { ...data.permit2TypedData.message, nonce: '4' },
       },
     };
-    const post = jest
-      .spyOn(renaiss, 'post')
-      .mockResolvedValueOnce({ data: { requestId: null } })
-      .mockResolvedValueOnce({ data });
+    const post = jest.spyOn(renaiss, 'post').mockResolvedValueOnce({ data });
     if (approved) post.mockResolvedValueOnce({ data: fresh });
     const rejected = new Error('User rejected the signature');
     const wallet = {
@@ -153,17 +191,92 @@ it.each([
         (approved ? fresh : data).permit2TypedData,
       );
       expect(post.mock.calls.map(([url]) => url.split('/').pop())).toEqual(
-        approved ? ['pull', 'prepare', 'prepare'] : ['pull', 'prepare'],
+        approved ? ['prepare', 'prepare'] : ['prepare'],
       );
     } finally {
       jest.restoreAllMocks();
     }
   },
 );
-it('resumes an accepted purchase before requesting an approval or a fresh signature', async () => {
+
+it('persists signed pull locally and replays it after network failure without re-signing', async () => {
+  const data = preparation();
+  data.approval.requiredAmount = price;
+  data.unsignedPullPayload.numOfTokens = 1;
+  data.permit2TypedData.message.permitted.amount = price;
+  data.permit2TypedData.message.witness.numOfTokens = '1';
+
   const post = jest
     .spyOn(renaiss, 'post')
-    .mockResolvedValue({ data: { requestId: id } });
+    .mockResolvedValueOnce({ data })
+    .mockRejectedValueOnce(new Error('network timeout'))
+    .mockResolvedValueOnce({ data: { requestId: id } });
+  const get = jest.spyOn(renaiss, 'get').mockResolvedValueOnce({
+    data: {
+      requestId: id,
+      packId: id,
+      status: 'RESOLVED',
+      buyerWalletAddress: buyer,
+      numOfTokens: 1,
+      result: {
+        draws: [
+          {
+            tokenId: '4',
+            tier: 'C',
+            settlementId: builder,
+            name: 'Card',
+            frontImageUrl: 'https://example.org/card.jpg',
+            buybackBaseValueInUSD: '120',
+          },
+        ],
+      },
+    },
+  });
+  const wallet = {
+    owner: buyer,
+    network: 'testnet' as const,
+    sign: jest.fn().mockResolvedValue(`0x${'55'.repeat(65)}`),
+    approve: jest.fn().mockResolvedValue(false),
+    check: jest.fn(),
+  };
+
+  try {
+    await expect(checkout(wallet, pack).pull(1)).rejects.toThrow(
+      'network timeout',
+    );
+    expect(wallet.sign).toHaveBeenCalledTimes(1);
+
+    const resumed = await checkout(wallet, pack).pull(1);
+    expect(resumed.cards[0].buybackBaseValueInUsd).toBe('120');
+    // Replayed signed payload without re-approving or re-signing
+    expect(wallet.sign).toHaveBeenCalledTimes(1);
+    expect(wallet.approve).toHaveBeenCalledTimes(1);
+    expect(post.mock.calls.map(([url]) => url)).toEqual([
+      '/utility/v1/gacha/testnet/pulls/prepare',
+      '/utility/v1/gacha/testnet/pulls/submit',
+      '/utility/v1/gacha/testnet/pulls/submit',
+    ]);
+    await resumed.finish();
+    expect(memoryStorage.size).toBe(0);
+  } finally {
+    post.mockRestore();
+    get.mockRestore();
+  }
+});
+
+it('resumes an accepted purchase from local storage before requesting an approval or a fresh signature', async () => {
+  const key = buildPendingKey({
+    network: 'testnet',
+    kind: 'pull',
+    owner: buyer,
+    item: id,
+    quantity: 1,
+  });
+  await appStorage.setItem(
+    key,
+    JSON.stringify({ kind: 'pull', requestId: id, updatedAt: Date.now() }),
+  );
+  const post = jest.spyOn(renaiss, 'post');
   const get = jest.spyOn(renaiss, 'get');
   const resolved = {
     requestId: id,
@@ -197,7 +310,8 @@ it('resumes an accepted purchase before requesting an approval or a fresh signat
     const result = await checkout(wallet, pack).pull(1, onPhaseChange);
     expect(onPhaseChange.mock.calls).toEqual([['processing']]);
     expect(result.cards[0].buybackBaseValueInUsd).toBe('120');
-    expect(post.mock.calls[0][2]?.params).toMatchObject({ quantity: 1 });
+    expect(post).not.toHaveBeenCalled();
+
     get.mockResolvedValueOnce({
       data: {
         ...resolved,
@@ -208,7 +322,6 @@ it('resumes an accepted purchase before requesting an approval or a fresh signat
     await expect(checkout(wallet, pack).pull(1)).rejects.toThrow(
       '订单数量与本次选择不符',
     );
-    expect(post).toHaveBeenCalledTimes(2);
     expect(wallet.sign).not.toHaveBeenCalled();
     expect(wallet.approve).not.toHaveBeenCalled();
   } finally {
@@ -224,56 +337,45 @@ it('only signs the reviewed collection offer while it is eligible at that price'
     sign: jest.fn(),
     approve: jest.fn(),
   };
+  const future = new Date(Date.now() + 60_000).toISOString();
   const offer = {
     settlementId: builder,
     tokenId: '22',
-    cardPackId: id,
-    vendingMachineAddress: cfg.machine,
-    buybackTiers: [
-      {
-        amountInUsdt: total,
-        expiresAt: new Date(Date.now() + 60_000).toISOString(),
-      },
-    ],
+    amountInUsdt: total,
+    expiresAt: future,
   };
-  const post = jest
-    .spyOn(renaiss, 'post')
-    .mockResolvedValue({ data: { requestId: null } });
   const get = jest.spyOn(renaiss, 'get');
   try {
     const api = buyback(wallet, id);
-    get.mockResolvedValueOnce({
-      data: { offers: [{ ...offer, cardPackId: 'different-pack' }, offer] },
-    });
+    get.mockResolvedValueOnce({ data: { offer } });
     const quote = await api.findOffer('22');
     expect(quote?.amountInUsdt).toEqual(total);
+    expect(get).toHaveBeenLastCalledWith(
+      `/utility/v1/gacha/testnet/wallets/${encodeURIComponent(buyer)}/buyback-offer`,
+      expect.objectContaining({
+        params: { cardPackId: id, tokenId: '22' },
+      }),
+    );
+
     get.mockResolvedValueOnce({
-      data: {
-        offers: [
-          {
-            ...offer,
-            buybackTiers: [{ ...offer.buybackTiers[0], amountInUsdt: price }],
-          },
-        ],
-      },
+      data: { offer: { ...offer, amountInUsdt: price } },
     });
     await expect(api.sell(offer, total)).rejects.toThrow('回购报价已变化');
+    expect(get).toHaveBeenLastCalledWith(
+      `/utility/v1/gacha/testnet/wallets/${encodeURIComponent(buyer)}/buyback-offer`,
+      expect.objectContaining({
+        params: {
+          cardPackId: id,
+          tokenId: '22',
+          settlementId: builder,
+          fresh: true,
+        },
+      }),
+    );
     expect(wallet.sign).not.toHaveBeenCalled();
-    expect(post).toHaveBeenCalledTimes(1);
+
     get.mockResolvedValueOnce({
-      data: {
-        offers: [
-          {
-            ...offer,
-            buybackTiers: [
-              {
-                ...offer.buybackTiers[0],
-                expiresAt: new Date(0).toISOString(),
-              },
-            ],
-          },
-        ],
-      },
+      data: { offer: { ...offer, expiresAt: new Date(0).toISOString() } },
     });
     await expect(api.findOffer('22')).resolves.toBeUndefined();
   } finally {
@@ -281,7 +383,147 @@ it('only signs the reviewed collection offer while it is eligible at that price'
   }
 });
 
+it('blocks duplicate buyback retries after unknown submission outcome and clears on explicit 32400 rejection', async () => {
+  const wallet = {
+    owner: buyer,
+    network: 'testnet' as const,
+    check: jest.fn(),
+    sign: jest.fn().mockResolvedValue(`0x${'66'.repeat(65)}`),
+    approve: jest.fn(),
+  };
+  const future = new Date(Date.now() + 60_000).toISOString();
+  const offer = {
+    settlementId: builder,
+    tokenId: '22',
+    amountInUsdt: total,
+    expiresAt: future,
+  };
+  const get = jest.spyOn(renaiss, 'get').mockResolvedValue({ data: { offer } });
+  const post = jest.spyOn(renaiss, 'post');
+  try {
+    const api = buyback(wallet, id);
+
+    // Explicit client error (32400) clears local marker so user can retry.
+    post.mockRejectedValueOnce(
+      createGachaApiError(
+        'Offer expired',
+        GACHA_ERROR_CODES.UPSTREAM_CLIENT_ERROR,
+      ),
+    );
+    await expect(api.sell(offer, total)).rejects.toThrow('Offer expired');
+    expect(memoryStorage.size).toBe(0);
+
+    // Deterministic 32503 (NOT_CONFIGURED) also clears local marker.
+    post.mockRejectedValueOnce(
+      createGachaApiError('Not configured', GACHA_ERROR_CODES.NOT_CONFIGURED),
+    );
+    await expect(api.sell(offer, total)).rejects.toThrow('Not configured');
+    expect(memoryStorage.size).toBe(0);
+
+    // Network loss leaves submitted:true marker and blocks auto-retry.
+    post.mockRejectedValueOnce(new Error('connection reset'));
+    await expect(api.sell(offer, total)).rejects.toThrow('connection reset');
+    expect(memoryStorage.size).toBe(1);
+
+    await expect(
+      api.offerForReview(offer, new AbortController().signal),
+    ).resolves.toBe('unknown');
+    await expect(api.isUnknownBuyback(builder)).resolves.toBe(true);
+    await expect(api.sell(offer, total)).rejects.toThrow('回购提交结果未知');
+    expect(post).toHaveBeenCalledTimes(3);
+
+    // Explicit clearUnknown escape hatch unblocks after user verifies wallet activity.
+    await expect(api.clearUnknown(builder)).resolves.toBe(true);
+    await expect(api.isUnknownBuyback(builder)).resolves.toBe(false);
+    expect(memoryStorage.size).toBe(0);
+  } finally {
+    get.mockRestore();
+    post.mockRestore();
+  }
+});
+
+it('drops an expired persisted pull payload instead of permanently locking pack × quantity', async () => {
+  const key = buildPendingKey({
+    network: 'testnet',
+    kind: 'pull',
+    owner: buyer,
+    item: id,
+    quantity: 1,
+  });
+  await appStorage.setItem(
+    key,
+    JSON.stringify({
+      kind: 'pull',
+      payload: { packId: id, numOfTokens: 1, deadline: 1000 },
+      deadline: 1000,
+      updatedAt: Date.now() - 7_200_000,
+    }),
+  );
+
+  const data = preparation();
+  data.approval.requiredAmount = price;
+  data.unsignedPullPayload.numOfTokens = 1;
+  data.permit2TypedData.message.permitted.amount = price;
+  data.permit2TypedData.message.witness.numOfTokens = '1';
+
+  const post = jest
+    .spyOn(renaiss, 'post')
+    .mockResolvedValueOnce({ data })
+    .mockResolvedValueOnce({ data: { requestId: id } });
+  const get = jest.spyOn(renaiss, 'get').mockResolvedValueOnce({
+    data: {
+      requestId: id,
+      packId: id,
+      status: 'RESOLVED',
+      buyerWalletAddress: buyer,
+      numOfTokens: 1,
+      result: {
+        draws: [
+          {
+            tokenId: '4',
+            tier: 'C',
+            settlementId: builder,
+            name: 'Card',
+            frontImageUrl: 'https://example.org/card.jpg',
+            buybackBaseValueInUSD: '120',
+          },
+        ],
+      },
+    },
+  });
+  const wallet = {
+    owner: buyer,
+    network: 'testnet' as const,
+    sign: jest.fn().mockResolvedValue(`0x${'77'.repeat(65)}`),
+    approve: jest.fn().mockResolvedValue(false),
+    check: jest.fn(),
+  };
+
+  try {
+    const res = await checkout(wallet, pack).pull(1);
+    expect(res.cards).toHaveLength(1);
+    expect(wallet.sign).toHaveBeenCalledTimes(1);
+    expect(post.mock.calls.map(([url]) => url)).toEqual([
+      '/utility/v1/gacha/testnet/pulls/prepare',
+      '/utility/v1/gacha/testnet/pulls/submit',
+    ]);
+  } finally {
+    post.mockRestore();
+    get.mockRestore();
+  }
+});
+
 it('returns the confirmed USDT payout when resuming a completed buyback', async () => {
+  const key = buildPendingKey({
+    network: 'testnet',
+    kind: 'buyback',
+    owner: buyer,
+    item: builder,
+  });
+  await appStorage.setItem(
+    key,
+    JSON.stringify({ kind: 'buyback', requestId: id, updatedAt: Date.now() }),
+  );
   const wallet = {
     owner: buyer,
     network: 'testnet' as const,
@@ -289,8 +531,7 @@ it('returns the confirmed USDT payout when resuming a completed buyback', async 
     sign: jest.fn(),
     approve: jest.fn(),
   };
-  jest.spyOn(renaiss, 'post').mockResolvedValue({ data: { requestId: id } });
-  jest.spyOn(renaiss, 'get').mockResolvedValue({
+  const get = jest.spyOn(renaiss, 'get').mockResolvedValue({
     data: {
       requestId: id,
       status: 'COMPLETED',
@@ -300,7 +541,6 @@ it('returns the confirmed USDT payout when resuming a completed buyback', async 
       totalAmountInUsdt: total,
     },
   });
-  jest.spyOn(renaiss, 'delete').mockResolvedValue({ data: {} });
   try {
     await expect(
       buyback(wallet, id).sell(
@@ -309,7 +549,118 @@ it('returns the confirmed USDT payout when resuming a completed buyback', async 
       ),
     ).resolves.toBe(total);
     expect(wallet.sign).not.toHaveBeenCalled();
+    expect(memoryStorage.size).toBe(0);
   } finally {
-    jest.restoreAllMocks();
+    get.mockRestore();
+  }
+});
+
+it('clears pending buyback on terminal receipt mismatch and accepts case-insensitive settlementId', async () => {
+  const key = buildPendingKey({
+    network: 'testnet',
+    kind: 'buyback',
+    owner: buyer,
+    item: builder,
+  });
+  const wallet = {
+    owner: buyer,
+    network: 'testnet' as const,
+    check: jest.fn(),
+    sign: jest.fn(),
+    approve: jest.fn(),
+  };
+
+  // Case-insensitive settlementId match succeeds
+  await appStorage.setItem(
+    key,
+    JSON.stringify({ kind: 'buyback', requestId: id, updatedAt: Date.now() }),
+  );
+  const get = jest
+    .spyOn(renaiss, 'get')
+    .mockResolvedValueOnce({
+      data: {
+        requestId: id,
+        status: 'COMPLETED',
+        buyerWalletAddress: buyer,
+        cardPackId: id,
+        settlementIds: [builder.toUpperCase().replace(/^0X/, '0x')],
+        totalAmountInUsdt: total,
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        requestId: id,
+        status: 'COMPLETED',
+        buyerWalletAddress: buyer,
+        cardPackId: 'wrong-pack-id',
+        settlementIds: [builder],
+        totalAmountInUsdt: total,
+      },
+    });
+  try {
+    await expect(
+      buyback(wallet, id).sell(
+        { settlementId: builder, tokenId: '22' },
+        undefined,
+      ),
+    ).resolves.toBe(total);
+    expect(memoryStorage.size).toBe(0);
+
+    // Receipt mismatch clears pending record instead of permanently locking the card
+    await appStorage.setItem(
+      key,
+      JSON.stringify({ kind: 'buyback', requestId: id, updatedAt: Date.now() }),
+    );
+    await expect(
+      buyback(wallet, id).sell(
+        { settlementId: builder, tokenId: '22' },
+        undefined,
+      ),
+    ).rejects.toThrow('回购回执与所选卡片不符');
+    expect(memoryStorage.size).toBe(0);
+  } finally {
+    get.mockRestore();
+  }
+});
+
+it('clears pending order on track requestId mismatch and auto-cleans corrupt storage records', async () => {
+  const key = buildPendingKey({
+    network: 'testnet',
+    kind: 'buyback',
+    owner: buyer,
+    item: builder,
+  });
+  // Corrupt shape is auto-deleted rather than locking buyback forever
+  await appStorage.setItem(key, JSON.stringify({ legacy: true }));
+  const wallet = {
+    owner: buyer,
+    network: 'testnet' as const,
+    check: jest.fn(),
+    sign: jest.fn(),
+    approve: jest.fn(),
+  };
+  const api = buyback(wallet, id);
+  await expect(api.isUnknownBuyback(builder)).resolves.toBe(false);
+  expect(memoryStorage.size).toBe(0);
+
+  // Track requestId mismatch clears pending order
+  await appStorage.setItem(
+    key,
+    JSON.stringify({ kind: 'buyback', requestId: id, updatedAt: Date.now() }),
+  );
+  const get = jest.spyOn(renaiss, 'get').mockResolvedValueOnce({
+    data: {
+      requestId: 'other-request-id',
+      status: 'PENDING',
+      buyerWalletAddress: buyer,
+    },
+  });
+  try {
+    await expect(
+      api.sell({ settlementId: builder, tokenId: '22' }, undefined),
+    ).rejects.toThrow('订单编号不匹配');
+    expect(memoryStorage.size).toBe(0);
+  } finally {
+    get.mockRestore();
   }
 });
