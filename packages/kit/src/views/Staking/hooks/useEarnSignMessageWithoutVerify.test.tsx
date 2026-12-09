@@ -5,7 +5,10 @@ import { renderHook } from '@testing-library/react';
 import { useEarnSignMessageWithoutVerify } from './useEarnSignMessageWithoutVerify';
 
 const mockAccount = jest.fn<Promise<{ address: string }>, [unknown]>();
-const mockBuild = jest.fn<Promise<{ message: string }>, [unknown]>();
+const mockBuild = jest.fn<
+  Promise<{ message: string; expiredAt?: string }>,
+  [unknown]
+>();
 const mockSign = jest.fn<Promise<string>, [unknown]>();
 const mockApiAddress = jest.fn<Promise<string>, [unknown]>();
 jest.mock('@onekeyhq/shared/src/utils/messageUtils', () => ({
@@ -75,6 +78,34 @@ it('rechecks the frozen owner after requesting the message and before opening si
   ).rejects.toThrow('Task account changed before signing');
   expect(mockBuild).toHaveBeenCalledTimes(1);
   expect(mockSign).not.toHaveBeenCalled();
+});
+
+// STK-10: a kept signature is sent again only while the provider's expiry
+// leaves time for it
+it("returns the provider's expiry with the signature", async () => {
+  const address = '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+  mockAccount.mockReset().mockResolvedValue({ address });
+  mockApiAddress.mockReset().mockResolvedValue(address);
+  mockBuild
+    .mockReset()
+    .mockResolvedValue({ message: 'message', expiredAt: '1767225600' });
+  mockSign.mockReset().mockResolvedValue('0xsigned');
+  const { result } = renderHook(() => useEarnSignMessageWithoutVerify());
+  await expect(
+    result.current({
+      accountId: 'account',
+      networkId: 'evm--1',
+      provider: 'stakefish',
+      symbol: 'ETH',
+      action: 'unstake',
+      identity: 'validator',
+      expectedAccountAddress: address,
+    }),
+  ).resolves.toEqual({
+    signature: '0xsigned',
+    message: 'message',
+    expiredAt: '1767225600',
+  });
 });
 
 it('does not open a signing dialog if the withdrawal intent changes during message construction', async () => {

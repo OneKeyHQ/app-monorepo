@@ -122,7 +122,10 @@ const mockSwapActions = {
   },
 };
 
-jest.mock('@onekeyhq/components', () => ({ useIsOverlayPage: () => false }));
+jest.mock('@onekeyhq/components', () => ({
+  useIsOverlayPage: () => false,
+  useIsWebHorizontalLayout: () => false,
+}));
 jest.mock('../../../hooks/useRouteIsFocused', () => ({
   useRouteIsFocused: () => mockIsFocused,
 }));

@@ -201,7 +201,7 @@ describe('market native list rows', () => {
   });
 
   it.each(['#000000', '#ffffff'])(
-    'keeps the legacy white change text when inverse text is %s',
+    'pairs only the positive badge with inverse text %s',
     (inverseText) => {
       const themedPresentation = {
         ...presentation,
@@ -256,7 +256,9 @@ describe('market native list rows', () => {
           }),
         ];
         for (const row of rows) {
-          expect(row.change.textColor).toBe('#ffffff');
+          expect(row.change.textColor).toBe(
+            change !== undefined && change > 0 ? inverseText : '#ffffff',
+          );
         }
       }
     },

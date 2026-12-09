@@ -1,12 +1,55 @@
 import axios from 'axios';
+import 'fake-indexeddb/auto';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { createMemoryStorage } from '@onekeyhq/shared/src/test-utils/mocks/memoryStorage';
 import { EDecodedTxStatus } from '@onekeyhq/shared/types/tx';
 
 import { SimpleDbEntityEarnOrders } from '../dbs/simple/entity/SimpleDbEntityEarnOrders';
+import { createTableStore } from '../dbs/simple/tableStore/createTableStore';
 
 import ServiceStaking from './ServiceStaking';
+
+import type { IKnownTableStoreName } from '../dbs/simple/tableStore/types';
+
+let testOrderTableSeq = 0;
+
+function createIsolatedOrdersEntity() {
+  testOrderTableSeq += 1;
+  const store = createTableStore<{
+    orderId: string;
+    networkId: string;
+    txId: string;
+    isTxMapped: number;
+    status: string;
+    updatedAt: number;
+    createdAt: number;
+    recordAttemptId?: string;
+    payloadJson: string;
+  }>({
+    tableName:
+      `service_staking_earn_orders_${testOrderTableSeq}` as IKnownTableStoreName,
+    primaryKey: 'orderId',
+    columns: {
+      orderId: 'TEXT',
+      networkId: 'TEXT',
+      txId: 'TEXT',
+      isTxMapped: 'INTEGER',
+      status: 'TEXT',
+      updatedAt: 'INTEGER',
+      createdAt: 'INTEGER',
+      recordAttemptId: 'TEXT',
+      payloadJson: 'TEXT',
+    },
+    indexes: ['txId', 'status', 'updatedAt', 'recordAttemptId'],
+    defaultOrderBy: { column: 'updatedAt', direction: 'desc' },
+  });
+  const entity = new SimpleDbEntityEarnOrders({
+    store,
+    legacyStorage: createMemoryStorage(null),
+  });
+  return { entity, store };
+}
 
 const mockAddOrder = jest.fn<
   Promise<boolean | undefined>,
@@ -197,11 +240,10 @@ describe('Earn order registration', () => {
   });
 
   it('recovers a local write that succeeded before reporting an error', async () => {
-    const entity = new SimpleDbEntityEarnOrders();
-    Reflect.set(entity, 'appStorage', createMemoryStorage(null));
-    const write = entity.setRawData.bind(entity);
-    jest.spyOn(entity, 'setRawData').mockImplementationOnce(async (data) => {
-      await write(data);
+    const { entity, store } = createIsolatedOrdersEntity();
+    const write = store.mutateBatch.bind(store);
+    jest.spyOn(store, 'mutateBatch').mockImplementationOnce(async (params) => {
+      await write(params);
       throw new OneKeyLocalError('local write response lost');
     });
     mockAddOrder.mockImplementation((_order, options) =>
@@ -228,11 +270,10 @@ describe('Earn order registration', () => {
   });
 
   it('lets history recover a persisted order once after a lost local write response', async () => {
-    const entity = new SimpleDbEntityEarnOrders();
-    Reflect.set(entity, 'appStorage', createMemoryStorage(null));
-    const write = entity.setRawData.bind(entity);
-    jest.spyOn(entity, 'setRawData').mockImplementationOnce(async (data) => {
-      await write(data);
+    const { entity, store } = createIsolatedOrdersEntity();
+    const write = store.mutateBatch.bind(store);
+    jest.spyOn(store, 'mutateBatch').mockImplementationOnce(async (params) => {
+      await write(params);
       throw new OneKeyLocalError('local write response lost');
     });
     mockAddOrder.mockImplementation((value, options) =>
@@ -314,11 +355,10 @@ describe('Earn order registration', () => {
   });
 
   it('does not send twice when history recovery and the original UI retry overlap', async () => {
-    const entity = new SimpleDbEntityEarnOrders();
-    Reflect.set(entity, 'appStorage', createMemoryStorage(null));
-    const write = entity.setRawData.bind(entity);
-    jest.spyOn(entity, 'setRawData').mockImplementationOnce(async (data) => {
-      await write(data);
+    const { entity, store } = createIsolatedOrdersEntity();
+    const write = store.mutateBatch.bind(store);
+    jest.spyOn(store, 'mutateBatch').mockImplementationOnce(async (params) => {
+      await write(params);
       throw new OneKeyLocalError('local write response lost');
     });
     mockAddOrder.mockImplementation((value, options) =>
@@ -383,8 +423,7 @@ describe('Earn order registration', () => {
   });
 
   it('recovers an Ethena order that was not saved when history confirms its original transaction', async () => {
-    const entity = new SimpleDbEntityEarnOrders();
-    Reflect.set(entity, 'appStorage', createMemoryStorage(null));
+    const { entity } = createIsolatedOrdersEntity();
     mockAddOrder
       .mockRejectedValueOnce(new OneKeyLocalError('storage write failed'))
       .mockImplementation((value, options) =>
@@ -442,8 +481,7 @@ describe('Earn order registration', () => {
   });
 
   it('does not reconstruct a missing Ethena order for a different server transaction', async () => {
-    const entity = new SimpleDbEntityEarnOrders();
-    Reflect.set(entity, 'appStorage', createMemoryStorage(null));
+    const { entity } = createIsolatedOrdersEntity();
     mockAddOrder.mockRejectedValueOnce(
       new OneKeyLocalError('storage write failed'),
     );
@@ -482,8 +520,7 @@ describe('Earn order registration', () => {
   });
 
   it('does not choose between multiple missing Ethena attempts for the same transaction', async () => {
-    const entity = new SimpleDbEntityEarnOrders();
-    Reflect.set(entity, 'appStorage', createMemoryStorage(null));
+    const { entity } = createIsolatedOrdersEntity();
     mockAddOrder.mockRejectedValue(
       new OneKeyLocalError('storage write failed'),
     );
@@ -523,8 +560,7 @@ describe('Earn order registration', () => {
   });
 
   it('restores a missing local order without reposting an already bound server transaction', async () => {
-    const entity = new SimpleDbEntityEarnOrders();
-    Reflect.set(entity, 'appStorage', createMemoryStorage(null));
+    const { entity } = createIsolatedOrdersEntity();
     mockAddOrder
       .mockRejectedValueOnce(new OneKeyLocalError('storage write failed'))
       .mockImplementation((value, options) =>
@@ -567,8 +603,7 @@ describe('Earn order registration', () => {
   });
 
   it('retries a local-only repair after another storage failure without reposting a bound order', async () => {
-    const entity = new SimpleDbEntityEarnOrders();
-    Reflect.set(entity, 'appStorage', createMemoryStorage(null));
+    const { entity } = createIsolatedOrdersEntity();
     mockAddOrder
       .mockRejectedValueOnce(new OneKeyLocalError('initial write failed'))
       .mockRejectedValueOnce(new OneKeyLocalError('repair write failed'))
@@ -611,8 +646,7 @@ describe('Earn order registration', () => {
   });
 
   it('does not let history repost an attempt with an uncertain remote result', async () => {
-    const entity = new SimpleDbEntityEarnOrders();
-    Reflect.set(entity, 'appStorage', createMemoryStorage(null));
+    const { entity } = createIsolatedOrdersEntity();
     mockAddOrder.mockImplementation((value, options) =>
       entity.addOrder(value as typeof order, options),
     );
@@ -652,8 +686,7 @@ describe('Earn order registration', () => {
   });
 
   it('repairs a missed Ethena report once when confirmed history and the owner retry overlap', async () => {
-    const entity = new SimpleDbEntityEarnOrders();
-    Reflect.set(entity, 'appStorage', createMemoryStorage(null));
+    const { entity } = createIsolatedOrdersEntity();
     mockAddOrder.mockImplementation((value, options) =>
       entity.addOrder(value as typeof order, options),
     );
@@ -734,8 +767,7 @@ describe('Earn order registration', () => {
   it.each(['matching', 'different'])(
     'reconciles an uncertain Ethena order only with %s server identity',
     async (variant) => {
-      const entity = new SimpleDbEntityEarnOrders();
-      Reflect.set(entity, 'appStorage', createMemoryStorage(null));
+      const { entity } = createIsolatedOrdersEntity();
       mockAddOrder.mockImplementation((value, options) =>
         entity.addOrder(value as typeof order, options),
       );
@@ -781,8 +813,7 @@ describe('Earn order registration', () => {
   it.each([false, true])(
     'keeps history updates for unguarded or synchronized pending orders (guard=%s)',
     async (guard) => {
-      const entity = new SimpleDbEntityEarnOrders();
-      Reflect.set(entity, 'appStorage', createMemoryStorage(null));
+      const { entity } = createIsolatedOrdersEntity();
       mockAddOrder.mockImplementation((value, options) =>
         entity.addOrder(value as typeof order, options),
       );
@@ -841,8 +872,7 @@ describe('Earn order registration', () => {
   });
 
   it('retires a synchronized attempt and dedupes repeated registration from storage', async () => {
-    const entity = new SimpleDbEntityEarnOrders();
-    Reflect.set(entity, 'appStorage', createMemoryStorage(null));
+    const { entity } = createIsolatedOrdersEntity();
     mockAddOrder.mockImplementation((value, options) =>
       entity.addOrder(value as typeof order, options),
     );
