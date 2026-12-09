@@ -226,6 +226,8 @@ export type IDecodedTxTransferInfo = {
   shieldedFrom?: IDecodedTxShieldedEndpoint;
   shieldedTo?: IDecodedTxShieldedEndpoint;
   amount: string;
+  // Gross amount of a verified self-transfer, used only on the confirmation screen.
+  selfTransferDisplayAmount?: string;
   // Original indexer quantity, before applying a display multiplier.
   rawAmount?: string;
   icon: string;

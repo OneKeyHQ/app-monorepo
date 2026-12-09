@@ -98,7 +98,9 @@ function harness(balanceCheck?: { balance: string; nativeTransfer: string }) {
     },
   });
   const estimateFeeByApi = jest.fn();
-  const buildAction = jest.fn().mockResolvedValue({});
+  const buildAction = jest
+    .fn<Promise<object>, Parameters<Vault['buildTxTransferAssetAction']>>()
+    .mockResolvedValue({});
   const vault: Vault = Object.assign(Object.create(Vault.prototype), {
     getAccount: async () => account,
     getNetwork: async () => ({ symbol: 'SUI', decimals: 9 }),
@@ -490,3 +492,46 @@ it('attributes fixedProposal ContractInteraction action.from to the proposal sen
     },
   });
 });
+
+it.each([
+  ['simple self-transfer', sender, sender, false, true, '0.0001'],
+  ['other recipient', recipient, sender, false, true, undefined],
+  ['sponsored gas', sender, recipient, false, true, undefined],
+  ['extra command', sender, sender, true, true, undefined],
+  ['failed simulation', sender, sender, false, false, undefined],
+] as const)(
+  'decodes the display amount for %s',
+  async (_, to, gasOwner, extraCommand, success, expected) => {
+    const h = harness();
+    const tx = new Transaction();
+    tx.setSender(sender);
+    tx.setGasOwner(gasOwner);
+    tx.setGasPrice(100);
+    tx.setGasBudget(1_188_000);
+    tx.setGasPayment([
+      { objectId: '0x4', version: '1', digest: '1'.repeat(32) },
+    ]);
+    const [coin] = tx.splitCoins(tx.gas, [tx.pure.u64(100_000)]);
+    tx.transferObjects([coin], to);
+    if (extraCommand) {
+      tx.transferObjects([tx.gas], to);
+    }
+    const encodedTx = await prepareSuiSignOnly(
+      toBase64(await tx.build()),
+      member,
+    );
+    h.dryRun.mockResolvedValue({
+      $kind: 'Transaction',
+      Transaction: {
+        status: { success },
+        balanceChanges: [
+          { address: sender, coinType: SUI_TYPE_ARG, amount: '-1088099' },
+        ],
+      },
+    });
+    await h.vault.buildDecodedTx({ unsignedTx: { encodedTx } });
+    const transfer = h.buildAction.mock.calls[0][0].transfers[0];
+    expect(transfer.amount).toBe('0');
+    expect(transfer.selfTransferDisplayAmount).toBe(expected);
+  },
+);

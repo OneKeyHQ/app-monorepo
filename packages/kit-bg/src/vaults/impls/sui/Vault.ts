@@ -333,6 +333,7 @@ export default class Vault extends VaultBase {
         actions.push(action);
       } else {
         let transfers: ITransferDetail[];
+        let selfTransferMist: string | undefined;
         let proposalSender: string | undefined;
         let proposalGasOwner: string | undefined;
         try {
@@ -341,8 +342,10 @@ export default class Vault extends VaultBase {
           const transactionBytes = encodedTx.fixedProposal
             ? await getProposalBytes(encodedTx.rawTx)
             : await tx.build({ client });
-          if (encodedTx.fixedProposal) {
-            const signedData = Transaction.from(transactionBytes).getData();
+          const signedData = encodedTx.fixedProposal
+            ? Transaction.from(transactionBytes).getData()
+            : undefined;
+          if (signedData) {
             proposalSender = signedData.sender ?? undefined;
             proposalGasOwner =
               signedData.gasData.owner ?? signedData.sender ?? undefined;
@@ -356,6 +359,17 @@ export default class Vault extends VaultBase {
             dryRunResult.$kind === 'Transaction'
               ? dryRunResult.Transaction.balanceChanges
               : [];
+          if (
+            signedData &&
+            dryRunResult.$kind === 'Transaction' &&
+            dryRunResult.Transaction.status.success &&
+            balanceChanges.length === 1 &&
+            balanceChanges[0].coinType === SUI_TYPE_ARG &&
+            normalizeSuiAddress(balanceChanges[0].address) === proposalSender &&
+            new BigNumber(balanceChanges[0].amount).isNegative()
+          ) {
+            selfTransferMist = transactionUtils.getSelfTransferMist(signedData);
+          }
           transfers = transactionUtils.parseTransferDetails({
             balanceChanges,
             txSender: proposalSender,
@@ -393,6 +407,13 @@ export default class Vault extends VaultBase {
                     name: token?.name ?? '',
                     tokenIdOnNetwork: token?.address ?? '',
                   };
+                  if (selfTransferMist !== undefined) {
+                    parsedTransfer.selfTransferDisplayAmount = new BigNumber(
+                      selfTransferMist,
+                    )
+                      .shiftedBy(-token.decimals)
+                      .toFixed();
+                  }
                   if (token.isNative !== undefined) {
                     parsedTransfer.isNative = token.isNative;
                   }

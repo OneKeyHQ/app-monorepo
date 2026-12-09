@@ -1,5 +1,10 @@
+import { bcs } from '@mysten/sui/bcs';
 import { Transaction, coinWithBalance } from '@mysten/sui/transactions';
-import { SUI_TYPE_ARG, normalizeSuiAddress } from '@mysten/sui/utils';
+import {
+  SUI_TYPE_ARG,
+  fromBase64,
+  normalizeSuiAddress,
+} from '@mysten/sui/utils';
 import BigNumber from 'bignumber.js';
 
 import { OneKeyInternalError } from '@onekeyhq/shared/src/errors';
@@ -7,6 +12,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import type { IOneKeySuiClient } from './ClientSui';
 import type { SuiClientTypes } from '@mysten/sui/client';
+import type { TransactionData } from '@mysten/sui/transactions';
 
 export enum ESuiTransactionType {
   ContractInteraction = 'ContractInteraction',
@@ -141,6 +147,49 @@ function analyzeTransactionType(tx: Transaction) {
     return ESuiTransactionType.TokenTransfer;
   }
   return ESuiTransactionType.Unknown;
+}
+
+// A split of the sender's gas coin followed by a transfer of that exact
+// result back to the sender has a gross amount absent from balance changes.
+function getSelfTransferMist({
+  commands,
+  inputs,
+  sender,
+  gasData,
+}: TransactionData) {
+  const [split, transfer] = commands;
+  if (
+    !sender ||
+    gasData.owner !== sender ||
+    commands.length !== 2 ||
+    split?.$kind !== 'SplitCoins' ||
+    transfer?.$kind !== 'TransferObjects'
+  ) {
+    return undefined;
+  }
+
+  const { coin, amounts } = split.SplitCoins;
+  const { objects, address } = transfer.TransferObjects;
+  const object = objects[0];
+  const amount = amounts[0];
+  if (
+    coin.$kind !== 'GasCoin' ||
+    amounts.length !== 1 ||
+    amount?.$kind !== 'Input' ||
+    objects.length !== 1 ||
+    object?.$kind !== 'NestedResult' ||
+    object.NestedResult[0] !== 0 ||
+    object.NestedResult[1] !== 0 ||
+    address.$kind !== 'Input' ||
+    inputs[address.Input]?.Pure?.bytes !==
+      bcs.Address.serialize(sender).toBase64()
+  ) {
+    return undefined;
+  }
+
+  const encodedAmount = inputs[amount.Input]?.Pure?.bytes;
+  const bytes = encodedAmount && fromBase64(encodedAmount);
+  return bytes && bytes.length === 8 ? bcs.U64.parse(bytes) : undefined;
 }
 
 export interface ITransferDetail {
@@ -325,5 +374,6 @@ export default {
   createTokenTransaction,
   analyzeTransactionType,
   parseTransferDetails,
+  getSelfTransferMist,
   parseMoveCall,
 };

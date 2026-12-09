@@ -514,7 +514,7 @@ function convertAssetTransferActionToSignatureConfirmComponent({
       icon: send.icon,
       symbol: send.symbol,
       amount: '',
-      amountParsed: send.amount,
+      amountParsed: send.selfTransferDisplayAmount ?? send.amount,
       networkId: send.networkId,
       isNFT: send.isNFT,
       NFTType: send.NFTType,
