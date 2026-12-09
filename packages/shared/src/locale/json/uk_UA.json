@@ -6617,6 +6617,7 @@
   "swap_third_party_notice__desc": "Надається третіми сторонами на їхніх умовах",
   "swap_token_selector.contract_info": "Переглянути в блокчейн-оглядачі",
   "swap_token_selector.popular_token": "Популярний токен",
+  "swap_top_up_token__action": "Поповнити {token}",
   "sweep_add_anyway": "Усе одно додати",
   "sweep_dust_sweep_conversion_progress": "Конвертуємо {current} з {total}...",
   "sweep_dust_sweep_paused": "Призупинено",
