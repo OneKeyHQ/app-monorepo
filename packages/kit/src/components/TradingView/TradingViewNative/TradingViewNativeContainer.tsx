@@ -74,6 +74,7 @@ import {
   getTradingViewNativeDebugErrorMessage,
 } from './data/tradingViewNativeDebugLogger';
 import {
+  buildTradingViewNativeCalendarInitialTimeRange,
   buildTradingViewNativeGoToDateTimeRange,
   getTradingViewNativeKLineInterval,
   getTradingViewNativeKLineIntervalForTimeRange,
@@ -86,6 +87,8 @@ import {
   getTradingViewNativeIndicatorSettingsValue,
   getTradingViewNativeMainIndicatorSettings,
   getTradingViewNativeSubIndicatorInstances,
+  getTradingViewNativeSubIndicatorPaneCounts,
+  getTradingViewNativeSubIndicatorPaneLabels,
   normalizeTradingViewNativeIndicatorSettings,
   reconcileTradingViewNativeIndicatorActiveState,
   updateTradingViewNativeIndicatorActiveState,
@@ -472,14 +475,25 @@ const TradingViewNativeContent = memo(
       () => getIndicatorSections(getAppNativeIndicators(activeIndicatorValues)),
       [activeIndicatorValues],
     );
+    // Every control that turns sub-indicators on counts panes, like the save
+    // in `updateTradingViewNativeIndicatorActiveState` does.
+    const subIndicatorPaneCounts = useMemo(
+      () => getTradingViewNativeSubIndicatorPaneCounts(subIndicatorInstances),
+      [subIndicatorInstances],
+    );
     const canToggleIndicatorOn = useCallback(
       (indicatorValue: string) =>
         canToggleTradingViewNativeIndicatorOn({
           indicatorValue,
           activeIndicatorValues,
           maxSelectableSubIndicatorCount,
+          subIndicatorPaneCounts,
         }),
-      [activeIndicatorValues, maxSelectableSubIndicatorCount],
+      [
+        activeIndicatorValues,
+        maxSelectableSubIndicatorCount,
+        subIndicatorPaneCounts,
+      ],
     );
     useLayoutEffect(() => {
       onPriceUpdateRef.current = onPriceUpdate;
@@ -1139,7 +1153,7 @@ const TradingViewNativeContent = memo(
       openFullscreenIndicatorPanel();
     }, [openFullscreenIndicatorPanel]);
     const handleIndicatorSettingsPress = useCallback(
-      (indicator?: ITradingViewNativeAnyIndicator) => {
+      (indicator?: ITradingViewNativeAnyIndicator, instanceId?: string) => {
         if (nativeControlsLayoutMode !== 'desktop') {
           pendingIndicatorSettingsRef.current = undefined;
           // Native fullscreen edits in place: a modal route would leave
@@ -1162,7 +1176,8 @@ const TradingViewNativeContent = memo(
         }
         showTradingViewNativeIndicatorSettingsDialog({
           displayMode: 'full',
-          initialIndicatorId: indicator,
+          // The pressed pane's own entry when its indicator has several.
+          initialIndicatorId: instanceId ?? indicator,
           intl,
           storageNamespace,
           onConfirm: (nextValue) => setIndicatorSettings(nextValue),
@@ -1181,6 +1196,17 @@ const TradingViewNativeContent = memo(
         setIndicatorSettings,
         storageNamespace,
       ],
+    );
+
+    const getCalendarInitialTimeRange = useCallback(
+      () =>
+        buildTradingViewNativeCalendarInitialTimeRange({
+          interval: intervalConfig.activeInterval,
+          // With no candle in view there is no range to open on. The time
+          // range then starts on today, and going to it shows candles again.
+          visibleRange: getVisibleTimeRange({ requireCandleInView: true }),
+        }),
+      [getVisibleTimeRange, intervalConfig.activeInterval],
     );
 
     const handleCalendarPanelSubmit = useCallback(
@@ -1635,6 +1661,7 @@ const TradingViewNativeContent = memo(
       getSourceLabel: layoutsController?.getSourceLabel,
       interval: '',
       source,
+      subIndicatorSettings: subIndicatorSettingsSnapshot,
     });
     exportContextRef.current = {
       getSourceLabel: layoutsController?.getSourceLabel,
@@ -1644,6 +1671,7 @@ const TradingViewNativeContent = memo(
           (option) => option.value === displayedInterval.value,
         )?.label ?? displayedInterval.value,
       source,
+      subIndicatorSettings: subIndicatorSettingsSnapshot,
     };
     const handleExportChartData = useCallback(() => {
       void (async () => {
@@ -1653,7 +1681,13 @@ const TradingViewNativeContent = memo(
           getTradingViewNativeChartDataFileName,
           saveTradingViewNativeChartDataCsv,
         } = await import('./layouts/chartDataExport');
-        const csv = buildTradingViewNativeChartDataCsv(chartDataRef.current);
+        const csv = buildTradingViewNativeChartDataCsv({
+          ...chartDataRef.current,
+          // Worked out at the press: only an export needs the panes' names.
+          subIndicatorPaneLabels: getTradingViewNativeSubIndicatorPaneLabels(
+            exportContextRef.current.subIndicatorSettings,
+          ),
+        });
         if (!csv) {
           Toast.error({
             title: intl.formatMessage({ id: ETranslations.global_no_data }),
@@ -1702,6 +1736,7 @@ const TradingViewNativeContent = memo(
         storageNamespace={storageNamespace}
         activeChartType={chartType}
         calendarAvailableTimeRange={calendarAvailableTimeRange}
+        getCalendarInitialTimeRange={getCalendarInitialTimeRange}
         compactMobileLayout={isCompactDisplayMode}
         mobileControlsPaddingHorizontal={mobileControlsPaddingHorizontal}
         enableNativeChartSettings={enableNativeChartSettings}
@@ -1726,6 +1761,7 @@ const TradingViewNativeContent = memo(
         intervalConfig={intervalConfig}
         activeIndicatorValues={activeIndicatorValues}
         maxSelectableSubIndicatorCount={maxSelectableSubIndicatorCount}
+        subIndicatorPaneCounts={subIndicatorPaneCounts}
         layoutMode={nativeControlsLayoutMode}
         flushDesktopControls={nativeControlsFlushHorizontalInset}
         leadingControl={nativeControlsLeading}

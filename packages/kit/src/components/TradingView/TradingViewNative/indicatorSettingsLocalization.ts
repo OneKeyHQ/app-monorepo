@@ -1,7 +1,7 @@
 // cspell:ignore bollinger BRAR KDJ keltner MACD SKDJ Stoch SUPERTREND TRIX VWAP VWMA
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
-import { isTradingViewNativeAnyIndicator } from './utils/chartIndicators';
+import { getTradingViewNativeIndicatorOfSettingsItem } from './indicatorSettingsAdapter';
 
 import type { ITradingViewNativeAnyIndicator } from './utils/chartIndicators';
 import type { ITradingViewIndicatorSettingsValue } from '../TradingViewChartControls/chartSettings';
@@ -341,12 +341,15 @@ export function localizeTradingViewNativeIndicatorSettingsValue(
   return {
     ...value,
     indicators: value.indicators.map((indicator) => {
-      if (!isTradingViewNativeAnyIndicator(indicator.id)) {
+      // Another instance of an indicator reads like the indicator itself.
+      const indicatorType =
+        getTradingViewNativeIndicatorOfSettingsItem(indicator);
+      if (!indicatorType) {
         return indicator;
       }
 
       const translatedName = intl.formatMessage({
-        id: INDICATOR_NAMES[indicator.id],
+        id: INDICATOR_NAMES[indicatorType],
       });
       // Some languages keep the indicator's own name (Supertrend), which would
       // only repeat the abbreviation.
@@ -354,12 +357,12 @@ export function localizeTradingViewNativeIndicatorSettingsValue(
         translatedName.toLowerCase() === indicator.label.toLowerCase()
           ? undefined
           : translatedName;
-      const labels = INDICATOR_LABELS[indicator.id];
+      const labels = INDICATOR_LABELS[indicatorType];
 
       return {
         ...indicator,
         description: intl.formatMessage({
-          id: INDICATOR_DESCRIPTIONS[indicator.id],
+          id: INDICATOR_DESCRIPTIONS[indicatorType],
         }),
         name,
         title: name ? `${indicator.label} (${name})` : indicator.label,
