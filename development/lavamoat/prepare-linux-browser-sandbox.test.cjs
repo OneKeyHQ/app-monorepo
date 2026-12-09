@@ -6,7 +6,10 @@ const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
 
-const { prepareProfiles } = require('./prepare-linux-browser-sandbox.cjs');
+const {
+  prepareProfiles,
+  resolveChromiumRoot,
+} = require('./prepare-linux-browser-sandbox.cjs');
 
 function fixture(t) {
   const root = fs.realpathSync(
@@ -116,4 +119,105 @@ test('profile generation refuses to replace an existing output or follow its sym
     ),
     'existing',
   );
+});
+
+test('resolveChromiumRoot matches Playwright browser directory resolution', () => {
+  const base = {
+    cwd: '/workspace/app',
+    homedir: '/home/runner',
+    playwrightPackageDir: '/workspace/node_modules/playwright-core',
+  };
+  assert.equal(
+    resolveChromiumRoot({ ...base, env: {} }),
+    '/home/runner/.cache/ms-playwright',
+  );
+  assert.equal(
+    resolveChromiumRoot({
+      ...base,
+      env: { XDG_CACHE_HOME: '/tmp/xdg-cache' },
+    }),
+    '/tmp/xdg-cache/ms-playwright',
+  );
+  assert.equal(
+    resolveChromiumRoot({
+      ...base,
+      env: { PLAYWRIGHT_BROWSERS_PATH: '0' },
+    }),
+    '/workspace/node_modules/playwright-core/.local-browsers',
+  );
+  assert.equal(
+    resolveChromiumRoot({
+      ...base,
+      env: { npm_config_playwright_browsers_path: '0' },
+    }),
+    '/workspace/node_modules/playwright-core/.local-browsers',
+  );
+  assert.equal(
+    resolveChromiumRoot({
+      ...base,
+      env: { PLAYWRIGHT_BROWSERS_PATH: './pw-cache' },
+    }),
+    '/workspace/app/pw-cache',
+  );
+  assert.equal(
+    resolveChromiumRoot({
+      ...base,
+      env: {
+        INIT_CWD: '/workspace/init',
+        PLAYWRIGHT_BROWSERS_PATH: './pw-cache',
+      },
+    }),
+    '/workspace/init/pw-cache',
+  );
+  assert.equal(
+    resolveChromiumRoot({
+      ...base,
+      env: { PLAYWRIGHT_BROWSERS_PATH: '/opt/pw-browsers' },
+    }),
+    '/opt/pw-browsers',
+  );
+});
+
+test('prepareProfiles accepts hermetic, XDG cache, and relative Playwright browser roots', (t) => {
+  const cases = [
+    {
+      name: 'hermetic',
+      env: () => ({ PLAYWRIGHT_BROWSERS_PATH: '0' }),
+      relativeDir: 'node_modules/playwright-core/.local-browsers/chromium-1',
+    },
+    {
+      name: 'xdg-cache',
+      env: (root) => ({ XDG_CACHE_HOME: path.join(root, 'xdg-cache') }),
+      relativeDir: 'xdg-cache/ms-playwright/chromium-1',
+    },
+    {
+      name: 'relative-path',
+      env: () => ({ PLAYWRIGHT_BROWSERS_PATH: './pw-browsers' }),
+      relativeDir: 'pw-browsers/chromium-1',
+    },
+  ];
+  for (const testCase of cases) {
+    const input = fixture(t);
+    const playwrightPackageDir = path.join(
+      input.root,
+      'node_modules/playwright-core',
+    );
+    const chromeDir = path.join(input.root, testCase.relativeDir);
+    fs.mkdirSync(chromeDir, { recursive: true });
+    const chromiumExecutable = path.join(chromeDir, 'chrome');
+    fs.renameSync(input.chromiumExecutable, chromiumExecutable);
+    const chromiumRoot = resolveChromiumRoot({
+      env: testCase.env(input.root),
+      cwd: input.root,
+      homedir: path.join(input.root, 'home'),
+      playwrightPackageDir,
+    });
+    const executables = prepareProfiles({
+      ...input,
+      chromiumExecutable,
+      chromiumRoot,
+    });
+    assert.equal(executables.chromium, chromiumExecutable);
+    assert.equal(executables.electron, input.electronExecutable);
+  }
 });

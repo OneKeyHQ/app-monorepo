@@ -75,6 +75,39 @@ function prepareProfiles({
   return executables;
 }
 
+function getFromEnv(env, name) {
+  const lower = name.toLowerCase();
+  if (env[name] !== undefined) return env[name];
+  if (env[`npm_config_${lower}`] !== undefined) {
+    return env[`npm_config_${lower}`];
+  }
+  return env[`npm_package_config_${lower}`];
+}
+
+function resolveChromiumRoot({
+  env = process.env,
+  cwd = process.cwd(),
+  homedir = os.homedir(),
+  playwrightPackageDir = path.dirname(
+    require.resolve('playwright-core/package.json'),
+  ),
+} = {}) {
+  const envDefined = getFromEnv(env, 'PLAYWRIGHT_BROWSERS_PATH');
+  let root;
+  if (envDefined === '0') {
+    root = path.join(playwrightPackageDir, '.local-browsers');
+  } else if (envDefined) {
+    root = envDefined;
+  } else {
+    const cacheDirectory = env.XDG_CACHE_HOME || path.join(homedir, '.cache');
+    root = path.join(cacheDirectory, 'ms-playwright');
+  }
+  if (!path.isAbsolute(root)) {
+    root = path.resolve(getFromEnv(env, 'INIT_CWD') || cwd, root);
+  }
+  return root;
+}
+
 if (require.main === module) {
   try {
     if (
@@ -90,9 +123,7 @@ if (require.main === module) {
     const executables = prepareProfiles({
       output: process.argv[2],
       chromiumExecutable: chromium.executablePath(),
-      chromiumRoot:
-        process.env.PLAYWRIGHT_BROWSERS_PATH ||
-        path.join(os.homedir(), '.cache/ms-playwright'),
+      chromiumRoot: resolveChromiumRoot(),
       electronExecutable: require('electron'),
       electronRoot: path.dirname(require.resolve('electron/package.json')),
     });
@@ -103,4 +134,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { prepareProfiles };
+module.exports = { prepareProfiles, resolveChromiumRoot };
