@@ -225,6 +225,31 @@ describe('TokenActionsView', () => {
     expect(refreshSwapNetworks).not.toHaveBeenCalled();
   });
 
+  it('gives the native list the reason instead of rendering a button', () => {
+    const nativeActionState = jest.fn();
+    const entryNetworks = buildEntryNetworks({
+      swapNetworks: [ethereum],
+      refreshSwapNetworks: async () => [ethereum],
+      confirmSwapNetworks: () => {},
+    });
+    render(
+      <HomeSwapNetworksContext.Provider value={entryNetworks}>
+        <TokenActionsView
+          token={algoToken}
+          nativeActionState={nativeActionState}
+        />
+      </HomeSwapNetworksContext.Provider>,
+    );
+
+    expect(screen.queryByTestId('token-actions-swap-btn')).toBeNull();
+    expect(nativeActionState).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        disabled: true,
+        disabledReason: networkReason,
+      }),
+    );
+  });
+
   it('hands a token on a supported network to Swap without a check', () => {
     const { confirmSwapNetworks, handoff, refreshSwapNetworks } = renderRow({
       swapNetworks: [ethereum, algorand],

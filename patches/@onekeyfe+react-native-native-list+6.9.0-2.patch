@@ -1,8 +1,21 @@
 diff --git a/node_modules/@onekeyfe/react-native-native-list/lib/module/validation.js b/node_modules/@onekeyfe/react-native-native-list/lib/module/validation.js
-index 12b21d4..368d834 100644
+index 12b21d4..44fbb1e 100644
 --- a/node_modules/@onekeyfe/react-native-native-list/lib/module/validation.js
 +++ b/node_modules/@onekeyfe/react-native-native-list/lib/module/validation.js
-@@ -1639,7 +1639,9 @@ function isAllowedImageUri(value) {
+@@ -725,9 +725,11 @@ function assertTrailingAccessories(accessories, path) {
+   accessories?.forEach((accessory, index) => {
+     const accessoryPath = `${path}[${index}]`;
+     if (accessory.kind === 'button') {
+-      assertUnknownKeys(accessory, ['kind', 'label', 'actionKey', 'disabled', 'testID', 'accessibilityLabel', 'textColor', 'backgroundColor', 'pressedBackgroundColor', 'hoverBackgroundColor', 'focusRingColor'], accessoryPath, 'button key');
++      // OneKey patch: a disabled button can explain itself on hover.
++      assertUnknownKeys(accessory, ['kind', 'label', 'actionKey', 'disabled', 'hoverActionKey', 'testID', 'accessibilityLabel', 'textColor', 'backgroundColor', 'pressedBackgroundColor', 'hoverBackgroundColor', 'focusRingColor'], accessoryPath, 'button key');
+       if (typeof accessory.label !== 'string' || !accessory.label.trim()) fail(`${accessoryPath}.label`, 'must be non-blank');
+       assertKey(accessory.actionKey, `${accessoryPath}.actionKey`);
++      if (accessory.hoverActionKey !== undefined) assertKey(accessory.hoverActionKey, `${accessoryPath}.hoverActionKey`);
+       if (accessory.disabled !== undefined && typeof accessory.disabled !== 'boolean') fail(`${accessoryPath}.disabled`, 'must be boolean');
+       for (const field of ['textColor', 'backgroundColor', 'pressedBackgroundColor', 'hoverBackgroundColor', 'focusRingColor']) {
+         const value = accessory[field];
+@@ -1639,7 +1641,9 @@ function isAllowedImageUri(value) {
  }
  const IMAGE_FIELDS = ['uri', 'width', 'height', 'headers', 'contentFit', 'cachePolicy', 'autoplay', 'optimizeTos', 'overscan', 'loadingStrategy', 'fallbackUri', 'fallbackUris', 'retryTimes'];
  const ICON_FIELDS = ['name', 'tintColor', 'backgroundColor', 'size', 'accessibilityLabel', 'hoverActionKey'];
@@ -13,7 +26,7 @@ index 12b21d4..368d834 100644
  const TEXT_STYLE_FIELDS = ['token', 'fontSize', 'fontWeight', 'color', 'lineHeight', 'lines', 'truncate', 'alignment', 'verticalAlignment', 'offsetY', 'letterSpacing', 'tabularNumbers'];
  const ACCESSORY_FIELDS = {
    value: ['kind', 'text', 'secondary', 'textSegments'],
-@@ -1873,7 +1875,9 @@ function sanitizeDecoration(value, field) {
+@@ -1873,7 +1877,9 @@ function sanitizeDecoration(value, field) {
    if (['leading', 'visual', 'secondaryLeading'].includes(field)) {
      if (next.kind === 'image' && !next.image) return {
        kind: 'token',
@@ -25,7 +38,7 @@ index 12b21d4..368d834 100644
      if (next.kind === 'stackedImages' && (!Array.isArray(next.images) || next.images.length < 2)) return {
        kind: 'token'
 diff --git a/node_modules/@onekeyfe/react-native-native-list/lib/module/web/NativeListWebEngine.js b/node_modules/@onekeyfe/react-native-native-list/lib/module/web/NativeListWebEngine.js
-index e68848d..b371ade 100644
+index e68848d..e61d29e 100644
 --- a/node_modules/@onekeyfe/react-native-native-list/lib/module/web/NativeListWebEngine.js
 +++ b/node_modules/@onekeyfe/react-native-native-list/lib/module/web/NativeListWebEngine.js
 @@ -875,6 +875,12 @@ function createVisual(context, visual, selectorPresentation) {
@@ -53,8 +66,17 @@ index e68848d..b371ade 100644
        frame.prepend(fallback);
      };
      if (image) image.addEventListener('error', showFallback, {
+@@ -1048,6 +1057,8 @@ function createAccessory(context, rowKey, accessory, slot, rowDisabled) {
+     setData(element, 'testid', accessory.testID);
+     setData(element, 'nativeListAction', accessory.actionKey);
+     markActionAnchorSource(element, 'trailingAccessory', slot);
++    // OneKey patch: a disabled button can explain itself on hover.
++    if (accessory.hoverActionKey) setData(element, 'nativeListHoverAction', accessory.hoverActionKey);
+     if (accessory.textColor) element.style.setProperty('--nl-button-text', accessory.textColor);
+     if (accessory.backgroundColor) element.style.setProperty('--nl-button-bg', accessory.backgroundColor);
+     if (accessory.pressedBackgroundColor) element.style.setProperty('--nl-button-pressed', accessory.pressedBackgroundColor);
 diff --git a/node_modules/@onekeyfe/react-native-native-list/lib/typescript/src/models.d.ts b/node_modules/@onekeyfe/react-native-native-list/lib/typescript/src/models.d.ts
-index 5ac1c62..558d090 100644
+index 5ac1c62..c0a615c 100644
 --- a/node_modules/@onekeyfe/react-native-native-list/lib/typescript/src/models.d.ts
 +++ b/node_modules/@onekeyfe/react-native-native-list/lib/typescript/src/models.d.ts
 @@ -266,6 +266,10 @@ type VisualWithImage = Readonly<{
@@ -68,8 +90,17 @@ index 5ac1c62..558d090 100644
      backgroundColor?: string;
      shape?: 'circle' | 'rounded' | 'square';
      cornerIcon?: Readonly<{
+@@ -328,6 +332,8 @@ export type TrailingAccessory = Readonly<{
+     label: string;
+     actionKey: string;
+     disabled?: boolean;
++    /** Web-only help anchor; the consumer owns tooltip content. */
++    hoverActionKey?: string;
+     testID?: string;
+     accessibilityLabel?: string;
+     textColor?: string;
 diff --git a/node_modules/@onekeyfe/react-native-native-list/src/models.ts b/node_modules/@onekeyfe/react-native-native-list/src/models.ts
-index a88a789..fe167c1 100644
+index a88a789..066f8b1 100644
 --- a/node_modules/@onekeyfe/react-native-native-list/src/models.ts
 +++ b/node_modules/@onekeyfe/react-native-native-list/src/models.ts
 @@ -386,6 +386,10 @@ type VisualWithImage = Readonly<{
@@ -83,11 +114,39 @@ index a88a789..fe167c1 100644
    backgroundColor?: string;
    shape?: 'circle' | 'rounded' | 'square';
    cornerIcon?: Readonly<{
+@@ -449,6 +453,9 @@ export type TrailingAccessory =
+       label: string;
+       actionKey: string;
+       disabled?: boolean;
++      // OneKey patch: a disabled button can explain itself on hover.
++      /** Web-only help anchor; the consumer owns tooltip content. */
++      hoverActionKey?: string;
+       testID?: string;
+       accessibilityLabel?: string;
+       textColor?: string;
 diff --git a/node_modules/@onekeyfe/react-native-native-list/src/validation.ts b/node_modules/@onekeyfe/react-native-native-list/src/validation.ts
-index b8f90e6..88c21c2 100644
+index b8f90e6..e133cef 100644
 --- a/node_modules/@onekeyfe/react-native-native-list/src/validation.ts
 +++ b/node_modules/@onekeyfe/react-native-native-list/src/validation.ts
-@@ -3677,6 +3677,9 @@ const VISUAL_FIELDS = [
+@@ -1429,6 +1429,8 @@ function assertTrailingAccessories(
+           'label',
+           'actionKey',
+           'disabled',
++          // OneKey patch: a disabled button can explain itself on hover.
++          'hoverActionKey',
+           'testID',
+           'accessibilityLabel',
+           'textColor',
+@@ -1443,6 +1445,8 @@ function assertTrailingAccessories(
+       if (typeof accessory.label !== 'string' || !accessory.label.trim())
+         fail(`${accessoryPath}.label`, 'must be non-blank');
+       assertKey(accessory.actionKey, `${accessoryPath}.actionKey`);
++      if (accessory.hoverActionKey !== undefined)
++        assertKey(accessory.hoverActionKey, `${accessoryPath}.hoverActionKey`);
+       if (
+         accessory.disabled !== undefined &&
+         typeof accessory.disabled !== 'boolean'
+@@ -3677,6 +3681,9 @@ const VISUAL_FIELDS = [
    'fallbackIcon',
    'fallbackText',
    'fallbackTextColor',
@@ -97,7 +156,7 @@ index b8f90e6..88c21c2 100644
    'overlays',
    'borderStyle',
    'borderColor',
-@@ -4345,6 +4348,9 @@ function sanitizeDecoration(value: unknown, field: string): unknown {
+@@ -4345,6 +4352,9 @@ function sanitizeDecoration(value: unknown, field: string): unknown {
            'fallbackIcon',
            'fallbackText',
            'fallbackTextColor',
@@ -108,7 +167,7 @@ index b8f90e6..88c21c2 100644
        };
      if (
 diff --git a/node_modules/@onekeyfe/react-native-native-list/src/web/NativeListWebEngine.ts b/node_modules/@onekeyfe/react-native-native-list/src/web/NativeListWebEngine.ts
-index e3f3b27..c212ee5 100644
+index e3f3b27..e83e6c9 100644
 --- a/node_modules/@onekeyfe/react-native-native-list/src/web/NativeListWebEngine.ts
 +++ b/node_modules/@onekeyfe/react-native-native-list/src/web/NativeListWebEngine.ts
 @@ -1447,6 +1447,16 @@ function createVisual(
@@ -144,3 +203,13 @@ index e3f3b27..c212ee5 100644
            'var(--nl-image-fallback-background, transparent)';
        frame.prepend(fallback);
      };
+@@ -1767,6 +1782,9 @@ function createAccessory(
+     setData(element, 'testid', accessory.testID);
+     setData(element, 'nativeListAction', accessory.actionKey);
+     markActionAnchorSource(element, 'trailingAccessory', slot);
++    // OneKey patch: a disabled button can explain itself on hover.
++    if (accessory.hoverActionKey)
++      setData(element, 'nativeListHoverAction', accessory.hoverActionKey);
+     if (accessory.textColor)
+       element.style.setProperty('--nl-button-text', accessory.textColor);
+     if (accessory.backgroundColor)

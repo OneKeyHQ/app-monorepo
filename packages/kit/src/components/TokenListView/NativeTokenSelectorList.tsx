@@ -160,18 +160,24 @@ function HomeTokenCellMirror({
   return null;
 }
 
+// A disabled Swap button's hover asks for the reason Swap gave.
+const SWAP_DISABLED_REASON_ACTION_KEY = 'swap-disabled-reason';
+
+type ISwapActionState = {
+  disabled: boolean;
+  disabledReason?: string;
+  onPress: () => void;
+};
+
 function TokenSwapMirror({
   token,
   onSwapActionChange,
 }: {
   token: IAccountToken;
-  onSwapActionChange: (
-    key: string,
-    state: { disabled: boolean; onPress: () => void } | null,
-  ) => void;
+  onSwapActionChange: (key: string, state: ISwapActionState | null) => void;
 }) {
   const publishSwapAction = useCallback(
-    (state: { disabled: boolean; onPress: () => void }) => {
+    (state: ISwapActionState) => {
       onSwapActionChange(token.$key, state);
     },
     [onSwapActionChange, token.$key],
@@ -360,10 +366,7 @@ export function NativeTokenSelectorList({
       ? homeCellState.values
       : EMPTY_HOME_CELL_VALUES;
   const swapActions = useRef(
-    new Map<
-      string,
-      { disabled: boolean; onPress: () => void; ownerKey?: string }
-    >(),
+    new Map<string, ISwapActionState & { ownerKey?: string }>(),
   );
   const [swapDisabledState, setSwapDisabled] = useState<{
     ownerKey?: string;
@@ -390,7 +393,7 @@ export function NativeTokenSelectorList({
     [ownerKey],
   );
   const onSwapActionChange = useCallback(
-    (key: string, state: { disabled: boolean; onPress: () => void } | null) => {
+    (key: string, state: ISwapActionState | null) => {
       if (state) {
         swapActions.current.set(key, { ...state, ownerKey });
       } else if (swapActions.current.get(key)?.ownerKey === ownerKey) {
@@ -1089,6 +1092,11 @@ export function NativeTokenSelectorList({
                       }),
                       actionKey: 'swap',
                       disabled: swapDisabled[key] ?? true,
+                      // Hover has no meaning on touch; the reason itself is
+                      // read on hover, so a row needs no rebuild for it.
+                      ...(!platformEnv.isNative && (swapDisabled[key] ?? true)
+                        ? { hoverActionKey: SWAP_DISABLED_REASON_ACTION_KEY }
+                        : undefined),
                       testID: 'token-actions-swap-btn',
                       // Says which token it swaps; every row has one. The
                       // string orders verb and symbol per language.
@@ -1339,6 +1347,26 @@ export function NativeTokenSelectorList({
     [],
   );
 
+  const openIconTooltip = useCallback(
+    (anchor: NativeListActionAnchor, content: string) => {
+      const rootRect = hostAnchorRef.current?.getBoundingClientRect();
+      if (!rootRect) return;
+      closeIconTooltip();
+      activeTooltipToken.current = anchor.token;
+      listRef.current?.setActionAnchorState({
+        token: anchor.token,
+        open: true,
+      });
+      setIconTooltip({
+        anchor,
+        left: anchor.windowRect.x - rootRect.x,
+        top: anchor.windowRect.y - rootRect.y,
+        content,
+      });
+    },
+    [closeIconTooltip],
+  );
+
   const onRowAction = useCallback(
     (event: RowActionEvent) => {
       if (event.actionKey === 'retry') {
@@ -1369,30 +1397,29 @@ export function NativeTokenSelectorList({
         ) {
           return;
         }
-        const anchor = event.anchor;
-        const rootRect = hostAnchorRef.current?.getBoundingClientRect();
-        if (!rootRect) return;
-        closeIconTooltip();
-        activeTooltipToken.current = anchor.token;
-        listRef.current?.setActionAnchorState({
-          token: anchor.token,
-          open: true,
-        });
-        setIconTooltip({
-          anchor,
-          left: anchor.windowRect.x - rootRect.x,
-          top: anchor.windowRect.y - rootRect.y,
-          content: intl.formatMessage({
+        openIconTooltip(
+          event.anchor,
+          intl.formatMessage({
             id:
               event.actionKey === 'receipt-info'
                 ? ETranslations.wallet_defi_receipt_token__desc
                 : ETranslations.native_token_tooltip,
           }),
-        });
+        );
+      } else if (
+        !platformEnv.isNative &&
+        event.actionKey === SWAP_DISABLED_REASON_ACTION_KEY &&
+        event.anchor?.source === 'trailingAccessory'
+      ) {
+        const token = tokenByKey.get(event.rowKey ?? '');
+        const action = token ? swapActions.current.get(token.$key) : undefined;
+        if (action && action.ownerKey === ownerKey && action.disabledReason) {
+          openIconTooltip(event.anchor, action.disabledReason);
+        }
       }
     },
     [
-      closeIconTooltip,
+      openIconTooltip,
       intl,
       isAllNetworks,
       onPressToken,

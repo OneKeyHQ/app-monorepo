@@ -65,6 +65,7 @@ type IProps = {
   token: IAccountToken;
   nativeActionState?: (state: {
     disabled: boolean;
+    disabledReason?: string;
     onPress: () => void;
   }) => void;
 } & XStackProps;
@@ -461,9 +462,10 @@ function TokenActionsView(props: IProps) {
   useEffect(() => {
     nativeActionState?.({
       disabled: swapDisabled,
+      disabledReason: swapDisabledReason,
       onPress: handleTokenOnSwap,
     });
-  }, [nativeActionState, swapDisabled, handleTokenOnSwap]);
+  }, [nativeActionState, swapDisabled, swapDisabledReason, handleTokenOnSwap]);
 
   if (!token) {
     return null;
