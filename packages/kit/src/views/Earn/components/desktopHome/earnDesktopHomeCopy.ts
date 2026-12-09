@@ -3,7 +3,6 @@ import { useMemo } from 'react';
 import { useIntl } from 'react-intl';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import type { IntlShape } from 'react-intl';
 
@@ -40,12 +39,6 @@ export function createEarnDesktopHomeCopy(intl: IntlShape) {
     get estAnnualRewards() {
       return format(ETranslations.earn_est_annual_rewards__title);
     },
-    alsoBacksLoan: (market?: string) =>
-      market
-        ? format(ETranslations.earn_collateral_backs_market_loan__desc, {
-            market,
-          })
-        : format(ETranslations.earn_collateral_backs_loan__desc),
     get atMaturityYouGet() {
       return format(ETranslations.earn_at_maturity_you_get__title);
     },
@@ -87,14 +80,14 @@ export function createEarnDesktopHomeCopy(intl: IntlShape) {
       format(ETranslations.earn_deposited_to__desc, { amount, target }),
     withdrewFrom: (amount: string, target: string) =>
       format(ETranslations.earn_withdrew_from__desc, { amount, target }),
-    get readyToEarn() {
-      return format(ETranslations.earn_ready_to_earn__title);
-    },
-    get readyToEarnInfo() {
-      return format(ETranslations.earn_ready_to_earn_info__desc);
-    },
     get inYourWallet() {
       return format(ETranslations.earn_in_your_wallet__title);
+    },
+    // A read that failed, named in its frame. Interim copy until
+    // earn_tokens_load_failed__title ("Couldn't load tokens") and
+    // earn_load_failed__title ("Couldn't load {name}") are translated
+    get loadFailed() {
+      return format(ETranslations.referral_perks_load_failed__msg);
     },
     showMore: (count: number) =>
       format(ETranslations.address_risk_check_show_more_exposures__action, {
@@ -131,36 +124,6 @@ export function createEarnDesktopHomeCopy(intl: IntlShape) {
     },
     guideGasBody: (amount: string) =>
       format(ETranslations.earn_guide_gas_body__desc, { amount }),
-    get guideGasWaiting() {
-      return format(ETranslations.earn_guide_gas_waiting__desc);
-    },
-    get guideGasReceived() {
-      return format(ETranslations.earn_guide_gas_received__desc);
-    },
-    get guideConnect() {
-      return format(ETranslations.earn_guide_connect__desc);
-    },
-    get guideVaultTitle() {
-      return format(ETranslations.earn_guide_choose_vault__title);
-    },
-    get guideVaultBody() {
-      return format(ETranslations.earn_guide_vault_body__desc);
-    },
-    get guideUseVault() {
-      return format(ETranslations.earn_guide_use_vault__action);
-    },
-    get guideDepositTitle() {
-      return format(ETranslations.earn_guide_deposit_usdc__title);
-    },
-    get guideWithdrawNote() {
-      return format(ETranslations.earn_guide_withdraw_note__desc);
-    },
-    get guideDoneTitle() {
-      return format(ETranslations.earn_guide_done_title__title);
-    },
-    get guideDoneBody() {
-      return format(ETranslations.earn_guide_done_body__desc);
-    },
     get guideGoToPortfolio() {
       return format(ETranslations.earn_my_portfolio__title);
     },
@@ -233,12 +196,6 @@ export function createEarnDesktopHomeCopy(intl: IntlShape) {
         : format(ETranslations.earn_loan_max_ltv__msg, { ltv }),
     loanNoMarket: (collateral: string, borrow: string) =>
       format(ETranslations.earn_loan_no_market__msg, { collateral, borrow }),
-    get loanLanding() {
-      return format(ETranslations.earn_loan_landing__desc);
-    },
-    get loanSupplyLanding() {
-      return format(ETranslations.earn_loan_supply_landing__desc);
-    },
     loanSupplied: (amount: string, market: string) =>
       format(ETranslations.earn_loan_supplied__desc, { amount, market }),
     classMembers: (shown: string[], remaining: number) => {
@@ -255,12 +212,9 @@ export function createEarnDesktopHomeCopy(intl: IntlShape) {
     },
     assetSelectNoEarn: (network: string) =>
       format(ETranslations.earn_asset_select_no_earn__msg, { network }),
+    // The same words in every selector, the phone's too (P454 = D454)
     get assetSelectNoLoan() {
-      return format(
-        platformEnv.isDesktop
-          ? ETranslations.earn_loan_no_market_for_token__msg
-          : ETranslations.earn_asset_select_no_loan__msg,
-      );
+      return format(ETranslations.earn_loan_no_market_for_token__msg);
     },
     earnClassHint: (kind: string) =>
       format(ETranslations.earn_earn_class_hint__action, { kind }),
@@ -276,9 +230,6 @@ export function createEarnDesktopHomeCopy(intl: IntlShape) {
       format(ETranslations.earn_loan_supply_done__desc, { supplied, market }),
     loanAssetOn: (symbol: string, market: string) =>
       format(ETranslations.earn_loan_asset_on__desc, { symbol, market }),
-    get loanBridgeSupplyAndBorrow() {
-      return format(ETranslations.earn_loan_bridge_supply_and_borrow__action);
-    },
     assetSelectAllOfKind: (kind: string) =>
       format(ETranslations.earn_asset_select_all_of_kind__title, { kind }),
     get assetSelectNoEarnAnywhere() {

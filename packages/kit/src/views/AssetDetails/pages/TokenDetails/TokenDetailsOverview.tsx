@@ -891,6 +891,8 @@ function TokenDetailsOverview(props: IProps) {
         walletType={wallet?.type}
         tokenLogoURI={tokenInfo.logoURI}
         aggregateTokens={earnMembers}
+        balanceFiatValue={totalFiatValue}
+        balanceFiatCurrency={currency}
       />
       <SizableText px="$5" pb="$1" size="$headingSm" color="$textSubdued">
         {intl.formatMessage({ id: ETranslations.global_asset_allocation })}

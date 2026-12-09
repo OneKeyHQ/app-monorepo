@@ -13,6 +13,7 @@ import type {
   IEarnAvailableAssetAprInfo,
   IEarnAvailableAssetAprRangeInfo,
 } from './earn';
+import type { IGasPayer } from './fee';
 import type { IFetchTokenDetailItem, IToken } from './token';
 import type { ESpotlightTour } from '../src/spotlight';
 import type { FontSizeTokens } from 'tamagui';
@@ -380,6 +381,12 @@ export type IStakeTxResponse = {
    */
   tx: IStakeTx | null;
   orderId?: string;
+  /**
+   * ms; queued withdrawals: when the funds become claimable, where the server
+   * knows it (B7). Absent: no date is shown; never derived from the
+   * unstaking period.
+   */
+  claimableAt?: number;
 };
 
 // Server-executed order (OK-61790): GET /earn/v1/orders/detail
@@ -399,6 +406,8 @@ export type IEarnServerOrderDetail = {
   extStatus?: string;
   extRequestId?: string;
   extClaimableAt?: number;
+  /** ms; queued withdrawals: when the funds become claimable (B7) */
+  claimableAt?: number;
   /** The order's input asset: what the result prompt names (OK-61790). */
   amount?: string;
   symbol?: string;
@@ -581,6 +590,7 @@ export interface IEarnText {
 }
 
 export type IProtocolInfo = {
+  allowanceRefreshVersion?: number;
   stakeTag: string;
   // account with Earn
   earnAccount?:
@@ -1619,6 +1629,27 @@ export interface IEarnBonusProgress {
   txHash?: string;
 }
 
+/** One part of a vault page fact that breaks down, e.g. a collateral coin */
+export type IEarnDetailFactItem = {
+  title: IEarnText;
+  logoURI?: string;
+  /** The part's share of the whole in percent, e.g. "42.5" */
+  share?: string;
+};
+
+/** A vault page fact, configured on the server (B10) */
+export type IEarnDetailFact = {
+  /** stable identity, e.g. 'withdraw' for the exit fact */
+  key: string;
+  title: IEarnText;
+  value: IEarnText;
+  /**
+   * The parts behind the value, e.g. the coins borrowers put up and each
+   * one's share of the lent asset; pointing at the fact lists them (P217)
+   */
+  items?: IEarnDetailFactItem[];
+};
+
 export interface IStakeEarnDetail {
   activityBanner?: IEarnDetailPageBanner;
   /** Account-scoped, across the campaign's vaults. All timestamps are Unix ms. */
@@ -1723,6 +1754,10 @@ export interface IStakeEarnDetail {
     items: IEarnGridItem[];
     tooltip?: IEarnTooltip;
   };
+  /** the vault's own name (B10), ahead of the route's */
+  vaultName?: string;
+  /** the facts strip, when configured (B10) */
+  facts?: IEarnDetailFact[];
   rules?: {
     title: IEarnText;
     items: IEarnGridItem[];
@@ -2004,6 +2039,11 @@ export type IStakeProtocolListItem = {
       badgeType: IBadgeType;
       tag: string;
     }>;
+    /** How funds come back out (G5.25); absent until the server sends it */
+    withdrawal?: {
+      kind: 'instant' | 'queue' | 'unbonding';
+      waitSeconds?: number;
+    };
   };
   network: {
     networkId: string;
@@ -2063,6 +2103,11 @@ export type IClaimableListItemExtra = {
     badgeType: IBadgeType;
     tag: string;
   };
+  /**
+   * ms, unlike IClaimableListItem.timestamp (seconds): a stake still
+   * activating, listed disabled, starts earning then (B3)
+   */
+  activatesAt?: number;
 };
 
 export type IClaimableListItem = {
@@ -2159,7 +2204,6 @@ export type IEarnAccountTokenResponse = {
   earnings24h?: string;
   accounts: IEarnAccount[];
   isOverviewLoaded?: boolean;
-  hideSmallAssets?: boolean;
 };
 
 export type IEarnRewardUnit = 'APY' | 'APR';
@@ -2201,7 +2245,10 @@ export type IRecommendAsset = {
   isPinedRecommend: boolean;
   badges: Array<{
     badgeType: IBadgeType;
+    /** display text only; never matched on */
     tag: string;
+    /** stable identity, e.g. 'earn_bonus' (B9) */
+    tagKey?: string;
   }>;
 };
 
@@ -2287,6 +2334,8 @@ export type IEarnInvestmentRowFacts = {
   fiatValue?: string;
   /** ms; unstaking rows whose provider knows when the funds free up */
   unlockAt?: number;
+  /** ms; Pending activation rows whose provider knows when the stake starts earning */
+  activatesAt?: number;
 };
 
 /** Dashboard-set protocol classification; both optional on legacy docs. */
@@ -2526,6 +2575,45 @@ export type IEarnUnbondingDelegationListItem = {
 
 export type IEarnUnbondingDelegationList = IEarnUnbondingDelegationListItem[];
 
+/**
+ * Who pays an action's network fee, as estimate-fee reports it (WAYS-05).
+ * The confirm page stays the authority; the form only reads it.
+ */
+export type IEarnSponsorInfo = {
+  sponsored: boolean;
+  payer: IGasPayer;
+  sponsorName?: string;
+  /** why not sponsored, e.g. 'member_required' */
+  reason?: string;
+  /** the approval signed before the action is sponsored too */
+  coversApproval?: boolean;
+};
+
+/** GET /earn/v1/sponsor/eligibility's actions (B8) */
+export type IEarnSponsorAction =
+  | 'deposit'
+  | 'withdraw'
+  | 'claim'
+  | 'supply'
+  | 'borrow'
+  | 'repay'
+  | 'approve';
+
+/**
+ * Whether an action would be sponsored, read before an amount is known (B8):
+ * the deposit guide's step count only; the form reads estimate-fee's sponsor.
+ */
+export type IEarnSponsorEligibility = {
+  sponsored: boolean;
+  payer: IGasPayer;
+  reason?: string;
+  coversApproval?: boolean;
+  /** ms */
+  expiresAt: number;
+  /** the estimate at signing honours it until expiresAt */
+  policyId: string;
+};
+
 export type IEarnEstimateFeeResp = {
   coverFeeDays?: string;
   coverFeeSeconds?: string;
@@ -2538,6 +2626,21 @@ export type IEarnEstimateFeeResp = {
     price24h: string;
     info: IToken;
   };
+  /** absent or malformed: the server said nothing about sponsorship */
+  sponsor?: IEarnSponsorInfo;
+};
+
+/** GET /earn/v1/withdraw/ways (B17): a withdraw way, read before an amount */
+export type IEarnWithdrawWay = {
+  withdrawType: Extract<IEarnWithdrawType, 'instant' | 'queued'>;
+  /** fraction of the amount withdrawn, 0-1: '0.005' is 0.5% */
+  feeRate?: string;
+  waitSeconds?: number;
+  /** token units the vault can pay out now */
+  availableLiquidity?: string;
+  disabled?: boolean;
+  /** server-worded, shown when disabled */
+  reason?: string;
 };
 
 export interface IEarnBabylonTrackingItem {
@@ -2712,7 +2815,27 @@ export interface IApyHistoryResponse {
   code: number;
   message: string;
   data: IApyHistoryItem[];
+  /** ms; with a range (B16): where the series starts when shorter than it */
+  from?: number;
 }
+
+/** /earn/v1/apy/history's range parameter (B16) */
+export type IEarnApyHistoryRange =
+  | '1h'
+  | '1d'
+  | '1w'
+  | '1m'
+  | '3m'
+  | '1y'
+  | 'max';
+
+export type IEarnApyHistoryForRange = {
+  items: IApyHistoryItem[];
+  /** set only when the server was asked for the range; absent: the full series */
+  range?: IEarnApyHistoryRange;
+  /** ms; the series' actual start when shorter than the range */
+  from?: number;
+};
 
 export interface IUnderlyingApyHistoryItem {
   impliedApy: string;
@@ -2745,6 +2868,16 @@ export interface IBorrowNetwork {
   nativeTokenCoingeckoId: string;
 }
 
+/** A collateral and loan pair of a market at a 50% LTV (B15) */
+export type IBorrowLoanPair = {
+  collateralReserveAddress: string;
+  borrowReserveAddress: string;
+  /** percent, signed: what the collateral earns less what the loan costs */
+  netApy: string;
+  /** 0-1 */
+  maxLtv: string;
+};
+
 export interface IBorrowMarketItem {
   provider: string;
   networkId: string;
@@ -2753,6 +2886,8 @@ export interface IBorrowMarketItem {
   marketAddress: string;
   network: Pick<IBorrowNetwork, 'networkId' | 'name' | 'logoURI'> &
     Record<string, unknown>;
+  /** absent: the client works Net APY out itself */
+  loanPairs?: IBorrowLoanPair[];
 }
 
 export interface IBorrowReserveRequestParams {
@@ -2811,6 +2946,8 @@ export interface IBorrowFaqList {
 export interface IBorrowEstimateFee {
   feeFiatValue: string;
   coverFeeSeconds?: string;
+  /** absent or malformed: the server said nothing about sponsorship */
+  sponsor?: IEarnSponsorInfo;
 }
 
 export interface IBorrowCheckAmount {
