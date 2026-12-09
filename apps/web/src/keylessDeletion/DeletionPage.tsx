@@ -372,8 +372,6 @@ function ConfirmStep({
       onSubmitEditing={submit}
     />
   );
-  // Remaining validity, not the original lifetime; omitted once expired.
-  const minutes = challengeTime > 0 ? Math.ceil(challengeTime / 60) : 0;
   const delivery = challenge ? (
     <SizableText
       color="$textSubdued"
@@ -381,15 +379,10 @@ function ConfirmStep({
       aria-live="polite"
       testID="otp-delivery-status"
     >
-      {minutes
-        ? intl.formatMessage(
-            { id: ETranslations.keyless_deletion_code_sent__desc },
-            { email: challenge.maskedEmail, minutes },
-          )
-        : intl.formatMessage(
-            { id: ETranslations.prime_sent_to },
-            { email: challenge.maskedEmail },
-          )}
+      {intl.formatMessage(
+        { id: ETranslations.prime_sent_to },
+        { email: challenge.maskedEmail },
+      )}
     </SizableText>
   ) : null;
   // The two core consequences are the consent checkboxes, so the box only
@@ -434,6 +427,19 @@ function ConfirmStep({
       ) : null}
       <YStack gap="$2">
         {delivery}
+        {challengeTime > 0 ? (
+          <SizableText
+            color="$textSubdued"
+            size="$bodySm"
+            role="timer"
+            testID="otp-expiry-countdown"
+          >
+            {intl.formatMessage(
+              { id: ETranslations.device_stage_expires_in_seconds__desc },
+              { count: challengeTime },
+            )}
+          </SizableText>
+        ) : null}
         {challenge ? (
           <SizableText
             color="$textSubdued"

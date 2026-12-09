@@ -458,10 +458,11 @@ async function main() {
           .waitFor();
         assert.equal(
           await id('otp-delivery-status').textContent(),
-          zh('keyless_deletion_code_sent__desc', {
-            email: 'd***@example.invalid',
-            minutes: 10,
-          }),
+          zh('prime.sent_to', { email: 'd***@example.invalid' }),
+        );
+        assert.match(
+          await id('otp-expiry-countdown').textContent(),
+          /^\d+ 秒后到期$/,
         );
         // Code entry comes first; warnings sit right above the consent checkboxes.
         const order = await page.evaluate(() =>
@@ -1017,22 +1018,13 @@ async function main() {
         await search.fill('ja-JP');
         await id('select-item-ja-JP').click();
         await page.getByPlaceholder('認証コードを入力してください').waitFor();
-        // The remaining minutes count down in real time; only the localized
-        // template and the recipient are checked here.
-        const [beforeMinutes, afterMinutes] =
-          jaJP.keyless_deletion_code_sent__desc
-            .replace('{email}', 'd***@example.invalid')
-            .split('{minutes}');
-        const delivery = await id('otp-delivery-status').textContent();
-        assert.ok(delivery.startsWith(beforeMinutes), delivery);
-        assert.ok(delivery.endsWith(afterMinutes), delivery);
-        assert.match(
-          delivery.slice(
-            beforeMinutes.length,
-            -afterMinutes.length || undefined,
-          ),
-          /^\d+$/,
+        assert.equal(
+          await id('otp-delivery-status').textContent(),
+          jaJP['prime.sent_to'].replace('{email}', 'd***@example.invalid'),
         );
+        await id('otp-expiry-countdown')
+          .filter({ hasText: /^\d+ 秒後に期限切れ$/ })
+          .waitFor();
         assert.match(await id('send-code').textContent(), /再送/);
         await page
           .getByText(jaJP.keyless_deletion_scope__title, { exact: true })

@@ -505,14 +505,16 @@ export function useDeletionFlow(
       return;
     }
     if (isCurrent() && hasActiveInvitation()) {
+      const receivedAt = globalThis.performance.now();
       setScreen({
         ...email,
         step: 'confirm',
         challenge,
-        resendAt: otpCooldownDeadline(resendAfterSeconds),
+        resendAt: otpCooldownDeadline(resendAfterSeconds, receivedAt),
         challengeExpiresAt: otpCooldownDeadline(
           (Date.parse(challenge.expiresAt) - Date.parse(challenge.serverTime)) /
             1000,
+          receivedAt,
         ),
       });
     }

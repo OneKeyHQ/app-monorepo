@@ -203,6 +203,46 @@ it('blocks the old challenge after the server reports expiry and the resend is l
   expect(result.current.screen.step).toBe('email');
 });
 
+it('refreshes OTP expiry on a successful resend using server time, separately from the cooldown', async () => {
+  const client = createClientFixture();
+  const challenge = {
+    challengeId: 'fixture-challenge',
+    maskedEmail: 'd***@example.invalid',
+    serverTime,
+    expiresAt: '2030-01-01T00:09:58Z',
+    resendAfterSeconds: 60,
+  };
+  client.sendDeletionOtp
+    .mockResolvedValueOnce(challenge)
+    .mockResolvedValueOnce({
+      ...challenge,
+      challengeId: 'fixture-resend',
+      serverTime: '2030-01-01T00:01:00Z',
+      expiresAt: '2030-01-01T00:10:57Z',
+    });
+  const { result } = renderFlow(client);
+  await waitFor(() => expect(result.current.screen.step).toBe('identity'));
+  const now = jest.spyOn(globalThis.performance, 'now').mockReturnValue(1000);
+  try {
+    await act(async () => result.current.signIn('google'));
+    expect(result.current.screen).toMatchObject({
+      step: 'confirm',
+      challengeExpiresAt: 599_000,
+      resendAt: 61_000,
+    });
+    now.mockReturnValue(61_000);
+    await act(async () => result.current.sendDeletionOtp());
+    expect(result.current.screen).toMatchObject({
+      step: 'confirm',
+      challenge: { challengeId: 'fixture-resend' },
+      challengeExpiresAt: 658_000,
+      resendAt: 121_000,
+    });
+  } finally {
+    now.mockRestore();
+  }
+});
+
 it('reports a delete error directly and respects the server cooldown', async () => {
   const client = createClientFixture();
   client.deleteShare
