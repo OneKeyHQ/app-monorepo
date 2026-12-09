@@ -71,10 +71,10 @@ index 0000000..ee41ae1
 +}
 diff --git a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/OneKeyWebEmbedUrlPolicy.java b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/OneKeyWebEmbedUrlPolicy.java
 new file mode 100644
-index 0000000..a3cb483
+index 0000000..fdbf9b3
 --- /dev/null
 +++ b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/OneKeyWebEmbedUrlPolicy.java
-@@ -0,0 +1,72 @@
+@@ -0,0 +1,76 @@
 +package com.reactnativecommunity.webview;
 +
 +import java.net.URI;
@@ -141,6 +141,10 @@ index 0000000..a3cb483
 +
 +    public static boolean isDocumentUrl(String value) {
 +        return "web-embed/index.html".equals(getAssetPath(value));
++    }
++
++    public static boolean canDispatchBridgeMessage(boolean restricted, String origin, boolean mainFrame) {
++        return !restricted || isBridgeMessageAllowed(origin, mainFrame);
 +    }
 +
 +    public static boolean isBridgeMessageAllowed(String origin, boolean isMainFrame) {
@@ -299,7 +303,7 @@ index 07f73fd..65bd073 100644
 \ No newline at end of file
 +}
 diff --git a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
-index 80c6803..d84811f 100644
+index 80c6803..9ac9fb7 100644
 --- a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
 +++ b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
 @@ -44,6 +44,8 @@ import com.reactnativecommunity.webview.events.TopMessageEvent;
@@ -352,14 +356,14 @@ index 80c6803..d84811f 100644
 +
 +    public void setOneKeyWebEmbedAssets(boolean enabled) {
 +        oneKeyWebEmbedNavigationRestricted = enabled;
-+        // Older System WebViews keep the original local-file interceptor and bridge. The
++        // Older System WebViews keep the original local-file interceptor. The
 +        // scoped loader requires a bridge that identifies the sender's origin and frame.
 +        boolean useScopedLoader = OneKeyWebEmbedUrlPolicy.shouldUseScopedLoader(enabled,
 +                enabled && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER));
 +        oneKeyWebEmbedAssetLoader = useScopedLoader
 +                ? new OneKeyWebEmbedAssetLoader(getContext(), true)
 +                : null;
-+        if (useScopedLoader && fallbackBridge != null) {
++        if (enabled && fallbackBridge != null) {
 +            // OneKey patch: remove an interface installed before the scoped prop arrived.
 +            removeJavascriptInterface(JAVASCRIPT_INTERFACE);
 +            fallbackBridge = null;
@@ -459,16 +463,17 @@ index 80c6803..d84811f 100644
                }
              };
              WebViewCompat.addWebMessageListener(
-@@ -264,6 +373,8 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -264,6 +373,9 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
              );
            }
          } else {
-+          // OneKey patch: an unscoped JavascriptInterface is never a secure-bridge fallback.
-+          if (oneKeyWebEmbedAssetLoader != null) return;
++          // The legacy interface cannot identify the sender. Keep serving the local
++          // document, but don't expose the privileged WebEmbed channel without proof.
++          if (isOneKeyWebEmbedNavigationRestricted()) return;
            if (fallbackBridge == null) {
              fallbackBridge = new RNCWebViewBridge(webView);
              addJavascriptInterface(fallbackBridge, JAVASCRIPT_INTERFACE);
-@@ -296,14 +407,41 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -296,14 +408,41 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
      }
  
      protected void evaluateJavascriptWithFallback(String script) {
@@ -512,7 +517,7 @@ index 80c6803..d84811f 100644
              injectJavascriptObject(); // re-inject the Javascript object in case it has been overwritten.
          }
      }
-@@ -312,7 +450,26 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -312,7 +451,26 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
          if (getSettings().getJavaScriptEnabled() &&
                  injectedJSBeforeContentLoaded != null &&
                  !TextUtils.isEmpty(injectedJSBeforeContentLoaded)) {
@@ -540,7 +545,7 @@ index 80c6803..d84811f 100644
              injectJavascriptObject();  // re-inject the Javascript object in case it has been overwritten.
          }
      }
-@@ -325,6 +482,13 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -325,6 +483,13 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
      }
  
      public void onMessage(String message, String sourceUrl) {
@@ -549,22 +554,22 @@ index 80c6803..d84811f 100644
 +    }
 +
 +    private void onMessage(String message, String sourceUrl, boolean isVerifiedMainFrame) {
-+        OneKeyWebEmbedAssetLoader scopedLoader = oneKeyWebEmbedAssetLoader;
-+        if (scopedLoader != null && !scopedLoader.canReceiveMessage(sourceUrl, isVerifiedMainFrame)) return;
++        if (!OneKeyWebEmbedUrlPolicy.canDispatchBridgeMessage(
++                isOneKeyWebEmbedNavigationRestricted(), sourceUrl, isVerifiedMainFrame)) return;
          ThemedReactContext reactContext = getThemedReactContext();
          RNCWebView mWebView = this;
  
-@@ -333,6 +497,9 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -333,6 +498,9 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
              webView.post(new Runnable() {
                  @Override
                  public void run() {
 +                    // OneKey patch: the scoped prop may have changed while this event was queued.
-+                    OneKeyWebEmbedAssetLoader currentLoader = oneKeyWebEmbedAssetLoader;
-+                    if (currentLoader != null && !currentLoader.canReceiveMessage(sourceUrl, isVerifiedMainFrame)) return;
++                    if (!OneKeyWebEmbedUrlPolicy.canDispatchBridgeMessage(
++                            isOneKeyWebEmbedNavigationRestricted(), sourceUrl, isVerifiedMainFrame)) return;
                      if (mRNCWebViewClient == null) {
                          return;
                      }
-@@ -406,11 +573,26 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -406,11 +574,26 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
      protected void dispatchEvent(WebView webView, Event event) {
          ThemedReactContext reactContext = getThemedReactContext();
          int reactTag = RNCWebViewWrapper.getReactTagFromWebView(webView);
@@ -593,12 +598,12 @@ index 80c6803..d84811f 100644
          destroy();
      }
  
-@@ -444,6 +626,8 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -444,6 +627,8 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
           */
          @JavascriptInterface
          public void postMessage(String message) {
 +            // OneKey patch: previously retained JS references cannot bypass interface removal.
-+            if (mWebView.getOneKeyWebEmbedAssetLoader() != null) return;
++            if (mWebView.isOneKeyWebEmbedNavigationRestricted()) return;
              if (mWebView.getMessagingEnabled()) {
                  // Post to main thread because `mWebView.getUrl()` requires to be executed on main.
                  mWebView.post(() -> mWebView.onMessage(message, mWebView.getUrl()));

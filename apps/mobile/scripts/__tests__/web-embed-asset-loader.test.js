@@ -52,6 +52,10 @@ public class WebEmbedUrlPolicyFixture {
     check(!OneKeyWebEmbedUrlPolicy.isBridgeMessageAllowed(origin, false), "same-origin child frame");
     check(!OneKeyWebEmbedUrlPolicy.isBridgeMessageAllowed("https://example.test", true), "remote bridge");
     check(!OneKeyWebEmbedUrlPolicy.isBridgeMessageAllowed(origin + "/", true), "legacy URL bridge");
+    check(OneKeyWebEmbedUrlPolicy.canDispatchBridgeMessage(true, origin, true), "verified scoped bridge");
+    check(!OneKeyWebEmbedUrlPolicy.canDispatchBridgeMessage(true, origin, false), "restricted messages require verified frame");
+    check(!OneKeyWebEmbedUrlPolicy.canDispatchBridgeMessage(true, "https://example.test", true), "restricted messages require local origin");
+    check(OneKeyWebEmbedUrlPolicy.canDispatchBridgeMessage(false, "https://example.test", false), "ordinary WebView retains its bridge");
     System.out.println("WEB_EMBED_NATIVE_URL_POLICY_PASS");
   }
 }
