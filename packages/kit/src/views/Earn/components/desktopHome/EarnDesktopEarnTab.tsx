@@ -1,6 +1,5 @@
 import type { ReactNode } from 'react';
 import {
-  Fragment,
   createContext,
   memo,
   useCallback,
@@ -17,10 +16,8 @@ import { useIntl } from 'react-intl';
 import { useReducedMotion } from 'react-native-reanimated';
 
 import {
-  Badge,
   Button,
   Icon,
-  SearchBar,
   SizableText,
   Skeleton,
   Stack,
@@ -70,17 +67,23 @@ import { AprText } from '../AprText';
 import { EarnListEmptyState } from '../EarnListEmptyState';
 import { NetworkFilterControl } from '../NetworkFilterControl';
 import { NetworkFilterPill } from '../NetworkFilterPill';
+import {
+  answerEarnHomeRequest,
+  isEarnHomeRequestAnswered,
+} from '../phoneHome/earnHomeRequestStore';
 
 import { EarnAccountMarketsError } from './EarnAccountMarketsError';
 import { ANIMATE_ONLY_BG_COLOR } from './earnDesktopColorEase';
 import {
   buildNetworkView,
   buildTokenOffers,
-  collectNetworkOffers,
+  collectTokenOffers,
   findPositionDeposit,
   getAssetSortApr,
   getLoanAssetType,
+  sortEarnRowsByDefault,
 } from './earnDesktopHome.utils';
+import { useEarnDesktopHomeCopy } from './earnDesktopHomeCopy';
 import { EarnDesktopPillScroller } from './EarnDesktopPillScroller';
 import {
   EarnDesktopSurfaceProvider,
@@ -92,11 +95,9 @@ import {
   EarnDesktopEmptyPlaceholder,
   EarnDesktopSearchEmpty,
 } from './EarnDesktopSearchEmpty';
+import { EarnDesktopSearchField } from './EarnDesktopSearchField';
 import { EarnDesktopSortLabel } from './EarnDesktopSortLabel';
-import {
-  warmEarnLendingDetails,
-  warmEarnProtocolDetails,
-} from './earnDesktopWarm';
+import { warmEarnProtocolDetails, warmLendingReserve } from './earnDesktopWarm';
 import { renderEarnBonusMark } from './renderEarnBonusMark';
 import { useStableItems } from './useContentStable';
 import { useEarnDesktopFadeIn } from './useEarnDesktopFadeIn';
@@ -109,7 +110,6 @@ import {
 import { useTokenOfferProtocols } from './useTokenOfferProtocols';
 
 import type {
-  IEarnDesktopHoldOffer,
   IEarnDesktopLendingOffer,
   IEarnDesktopLoanAssetType,
   IEarnDesktopNetworkView,
@@ -174,23 +174,21 @@ const END_COLUMN_WIDTH = 96;
 // a wide row
 const WIDE_ONLY = { $md: { display: 'none' } } as const;
 
-const SEARCH_BAR_CONTAINER_PROPS = {
-  w: 220,
-  borderRadius: '$full' as const,
-  bg: '$bgStrong' as const,
-  borderColor: '$transparent' as const,
-  overflow: 'hidden' as const,
-};
-const DESKTOP_SEARCH_INPUT_STYLE = { pl: 32 } as const;
 // The network filter's trigger is a pill that takes a picked category's fill
-// while networks are picked. Its padding stays either way so the label holds
-// still, and its start pulls back so the label keeps the row's edge
+// while networks are picked, as tall as the category pills. Its padding stays
+// either way so the label holds still, and its start pulls back so the label
+// keeps the row's edge
 const NETWORK_TRIGGER_PROPS = {
+  h: '$8',
   px: '$3',
-  py: '$1.5',
   ml: '$-3',
   borderRadius: '$full',
 } as const;
+// Pinned to the top of the page once scrolled past, a band of the page's
+// color the rows pass under (D100). Native has no sticky position
+const PINNED_HEADER_PROPS = platformEnv.isNative
+  ? undefined
+  : ({ position: 'sticky', top: 0, zIndex: 1, bg: '$bgApp' } as const);
 
 type IEarnTableRow = {
   key: string;
@@ -262,42 +260,31 @@ export function CategoryPills({
       {categories.map((category) => {
         const isFocused = category === value;
         return (
-          <Fragment key={category}>
-            {/* Other layouts keep the product separated from token classes. */}
-            {category === 'fixedIncome' &&
-            !(platformEnv.isDesktop && media.gtMd) ? (
-              <Stack
-                w="$px"
-                h="$4"
-                mx="$1"
-                bg="$borderSubdued"
-                flexShrink={0}
-              />
-            ) : null}
-            <XStack
-              testID={`earn-desktop-category-${category}`}
-              role="button"
-              aria-pressed={isFocused}
-              px="$3"
-              py="$1.5"
-              bg={isFocused ? '$bgActive' : '$bgSubdued'}
-              borderRadius="$full"
-              cursor="pointer"
-              userSelect="none"
-              hoverStyle={isFocused ? undefined : { bg: '$bgHover' }}
-              pressStyle={{ bg: '$bgActive' }}
-              {...(reduceMotion ? undefined : HOVER_MOTION)}
-              onPress={() => onChange(category)}
-              {...buildKeyboardPressProps(() => onChange(category), 2)}
+          <XStack
+            key={category}
+            testID={`earn-desktop-category-${category}`}
+            role="button"
+            aria-pressed={isFocused}
+            h="$8"
+            ai="center"
+            px="$3"
+            bg={isFocused ? '$bgActive' : '$bgSubdued'}
+            borderRadius="$full"
+            cursor="pointer"
+            userSelect="none"
+            hoverStyle={isFocused ? undefined : { bg: '$bgHover' }}
+            pressStyle={{ bg: '$bgActive' }}
+            {...(reduceMotion ? undefined : HOVER_MOTION)}
+            onPress={() => onChange(category)}
+            {...buildKeyboardPressProps(() => onChange(category), 2)}
+          >
+            <SizableText
+              size="$bodyMdMedium"
+              color={isFocused ? '$text' : '$textSubdued'}
             >
-              <SizableText
-                size="$bodyMdMedium"
-                color={isFocused ? '$text' : '$textSubdued'}
-              >
-                {labelOf(category)}
-              </SizableText>
-            </XStack>
-          </Fragment>
+              {labelOf(category)}
+            </SizableText>
+          </XStack>
         );
       })}
     </XStack>
@@ -606,11 +593,7 @@ function TokenOffers({
     [hasError, isFixedRate, lendingOffers, pickedNetworkIds, protocols],
   );
 
-  const isWaiting =
-    isLoading &&
-    !protocols &&
-    !hasError &&
-    (!platformEnv.isDesktop || !offers.length);
+  const isWaiting = isLoading && !protocols && !hasError && !offers.length;
   // Rows that come after the skeleton take its place, which fades out over
   // them; rows that are there at once unfold one after another
   const [entersFromSkeleton] = useState(isWaiting);
@@ -671,33 +654,24 @@ function TokenOffers({
   );
   const hasDeposits = [...depositByKey.values()].some((value) => value > 0);
 
-  // What the Earn window lists for the token on each network, in its order:
-  // an option it lists gets a button that opens it there, on that option. A
+  // What the Earn window lists for the token, in its order: its options on
+  // every network, as an option's button opens the window on All networks
+  // at that option (D210). An option it lists gets that button; a
   // redeem-only or withdraw-only option isn't among them
-  const windowOffersByNetwork = useMemo(() => {
-    const open = (hasError ? [] : (protocols ?? [])).filter(
-      (item) => item.provider.group !== EStakeProtocolGroupEnum.WithdrawOnly,
-    );
-    const byNetwork = new Map<string, IEarnDesktopHoldOffer[]>();
-    offers.forEach((offer) => {
-      const networkId = getTokenOfferNetworkId(offer);
-      if (!byNetwork.has(networkId)) {
-        byNetwork.set(
-          networkId,
-          collectNetworkOffers({
-            networkId,
-            protocols: open,
-            lendingOffers: lendingOffers ?? [],
-          }),
-        );
-      }
-    });
-    return byNetwork;
-  }, [hasError, lendingOffers, offers, protocols]);
-  const windowOffersOf = useCallback(
-    (offer: IEarnDesktopTokenOffer) =>
-      windowOffersByNetwork.get(getTokenOfferNetworkId(offer)) ?? [],
-    [windowOffersByNetwork],
+  const windowOffers = useMemo(
+    () =>
+      collectTokenOffers({
+        protocols: (hasError ? [] : (protocols ?? [])).filter(
+          (item) =>
+            item.provider.group !== EStakeProtocolGroupEnum.WithdrawOnly,
+        ),
+        lendingOffers: lendingOffers ?? [],
+      }),
+    [hasError, lendingOffers, protocols],
+  );
+  const windowOfferKeys = useMemo(
+    () => new Set(windowOffers.map((item) => item.key)),
+    [windowOffers],
   );
   const warmDeposit = useWarmOffersDeposit();
   const handleOfferWarm = useCallback(
@@ -705,10 +679,11 @@ function TokenOffers({
       warmDeposit({
         symbol: asset.symbol,
         networkId: getTokenOfferNetworkId(offer),
-        offers: windowOffersOf(offer),
+        offers: windowOffers,
         offerKey: offer.key,
+        allNetworks: true,
       }),
-    [asset.symbol, warmDeposit, windowOffersOf],
+    [asset.symbol, warmDeposit, windowOffers],
   );
   const handleOfferDeposit = useCallback(
     (offer: IEarnDesktopTokenOffer) =>
@@ -717,9 +692,9 @@ function TokenOffers({
         networkId: getTokenOfferNetworkId(offer),
         logoURI: asset.logoURI,
         offerKey: offer.key,
-        wide: windowOffersOf(offer).length > 1,
+        allNetworks: true,
       }),
-    [asset.logoURI, asset.symbol, navigation, windowOffersOf],
+    [asset.logoURI, asset.symbol, navigation],
   );
   // A take-out-only option's button: the withdraw window, which sends an
   // order provider on to its order list by itself
@@ -740,7 +715,7 @@ function TokenOffers({
     [asset.symbol, navigation],
   );
   const renderOfferAction = (offer: IEarnDesktopTokenOffer) => {
-    if (windowOffersOf(offer).some((item) => item.key === offer.key)) {
+    if (windowOfferKeys.has(offer.key)) {
       return (
         <OfferActionButton
           label={intl.formatMessage({ id: getTokenOfferVerbId(offer) })}
@@ -788,11 +763,11 @@ function TokenOffers({
     [asset.logoURI, asset.symbol, navigation],
   );
 
-  // A market's supply side opens as an Earn details page, its form a supply
-  // with Pay with, as a vault's row opens its own
+  // A market's supply side opens its reserve page, as a vault's row opens
+  // its own
   const handleLendingPress = useCallback(
     (offer: IEarnDesktopLendingOffer) => {
-      EarnNavigation.pushToEarnLendingDetails(navigation, {
+      EarnNavigation.pushToLendingReserve(navigation, {
         networkId: offer.market.networkId,
         provider: offer.market.provider,
         marketAddress: offer.market.marketAddress,
@@ -881,7 +856,7 @@ function TokenOffers({
                 entersFromSkeleton={entersFromSkeleton}
                 testID={`earn-desktop-offer-${lending.key}`}
                 onPress={() => handleLendingPress(lending)}
-                onWarm={warmEarnLendingDetails}
+                onWarm={warmLendingReserve}
               >
                 <XStack {...COLUMNS.asset} ai="center" gap="$3">
                   <SurfaceToken
@@ -912,7 +887,9 @@ function TokenOffers({
                 </Stack>
                 <Stack {...COLUMNS.apr}>
                   <SizableText size="$bodyLgMedium">
-                    {`${new BigNumber(lending.apy).toFixed(2)}%`}
+                    {new BigNumber(lending.apy).isFinite()
+                      ? `${new BigNumber(lending.apy).toFixed(2)}%`
+                      : '–'}
                   </SizableText>
                   {!isWide && deposited > 0 ? (
                     <DepositedLine value={deposited} />
@@ -969,17 +946,7 @@ function TokenOffers({
                           providerName
                         : providerName}
                     </SizableText>
-                    {platformEnv.isDesktop
-                      ? renderEarnBonusMark(item.provider.badges)
-                      : item.provider.badges?.map((badge) => (
-                          <Badge
-                            key={badge.tag}
-                            badgeType={badge.badgeType}
-                            badgeSize="sm"
-                          >
-                            <Badge.Text>{badge.tag}</Badge.Text>
-                          </Badge>
-                        ))}
+                    {renderEarnBonusMark(item.provider.badges)}
                   </XStack>
                   {subtitle ? (
                     <SizableText
@@ -1114,6 +1081,7 @@ function TokenFold({
   lendingOffers?: IEarnDesktopLendingOffer[];
   deposits: IEarnDesktopPortfolioDeposits;
 }) {
+  const earnCopy = useEarnDesktopHomeCopy();
   const { activeAccount } = useActiveAccount({ num: 0 });
   const accountId = activeAccount.account?.id;
   const accountNetworkId = activeAccount.network?.id;
@@ -1134,7 +1102,6 @@ function TokenFold({
       accountId,
       networkId: accountNetworkId,
       symbol,
-      isDesktop: Boolean(platformEnv.isDesktop),
     });
   // A later open reads the list again, showing the one it has meanwhile
   useEffect(() => {
@@ -1156,6 +1123,7 @@ function TokenFold({
         {hasError ? (
           <EarnAccountMarketsError
             testID={`earn-desktop-offer-retry-${row.key}`}
+            title={earnCopy.loadFailed}
             onRetry={run}
             isRetrying={isLoading}
           />
@@ -1168,6 +1136,43 @@ function TokenFold({
 // The Fixed Income filter is on, so every row is fixed rate. A context, so
 // switching the filter re-renders the "Fixed Rate" lines and not their rows
 const FixedIncomeOnlyContext = createContext(false);
+
+// One of the table's rows as an outline in its own columns, where a list
+// with nothing to show, or that could not be read, has its rows (D100)
+function TableGhostRow({ index }: { index: number }) {
+  return (
+    <ListItem minHeight={ROW_HEIGHT} gap={ROW_GAP}>
+      <XStack {...COLUMNS.asset} ai="center" gap="$3">
+        <EarnDesktopEmptyPlaceholder width={32} height={32} />
+        <EarnDesktopEmptyPlaceholder width={[64, 51, 58][index]} />
+      </XStack>
+      <XStack {...COLUMNS.network} {...WIDE_ONLY} gap="$1">
+        {(index === 0 ? [0, 1, 2] : [0, 1]).map((item) => (
+          <EarnDesktopEmptyPlaceholder key={item} width={20} height={20} />
+        ))}
+      </XStack>
+      <WalletColumn column={COLUMNS.balance}>
+        {/* The design's 6 px between a balance's two lines */}
+        <YStack ai="flex-end" gap="$1.5">
+          <EarnDesktopEmptyPlaceholder width={[64, 51, 58][index]} />
+          <EarnDesktopEmptyPlaceholder
+            width={[44, 35, 40][index]}
+            height={10}
+          />
+        </YStack>
+      </WalletColumn>
+      <Stack {...COLUMNS.apr}>
+        <EarnDesktopEmptyPlaceholder width={[80, 64, 72][index]} />
+      </Stack>
+      <Stack w={END_COLUMN_WIDTH} flexShrink={0}>
+        <EarnDesktopEmptyPlaceholder width={16} height={16} />
+      </Stack>
+    </ListItem>
+  );
+}
+const TABLE_GHOST_ROWS = [0, 1, 2].map((index) => (
+  <TableGhostRow key={index} index={index} />
+));
 
 function FixedRateLine() {
   const intl = useIntl();
@@ -1320,21 +1325,9 @@ function BasicTokenRowCard({
               </SizableText>
               {/* With networks picked, a badge an offer carries shows only
                   with that offer among the picked networks */}
-              {platformEnv.isDesktop
-                ? renderEarnBonusMark(
-                    networkFilter ? networkFilter.badges : asset.badges,
-                  )
-                : (networkFilter ? networkFilter.badges : asset.badges)?.map(
-                    (badge) => (
-                      <Badge
-                        key={badge.tag}
-                        badgeType={badge.badgeType}
-                        badgeSize="sm"
-                      >
-                        <Badge.Text>{badge.tag}</Badge.Text>
-                      </Badge>
-                    ),
-                  )}
+              {renderEarnBonusMark(
+                networkFilter ? networkFilter.badges : asset.badges,
+              )}
             </XStack>
             {/* Fixed rate reads as the token's second line rather than a
                 pill after its name, so the names keep one straight edge.
@@ -1406,8 +1399,7 @@ function BasicTokenRowCard({
           </View>
         </XStack>
       </ListItem>
-      {/* The offers unfold under the token as the deposit modal's protocol
-          list does, and fade as they fold */}
+      {/* The offers unfold under the token, and fade as they fold */}
       {hasFold || isOpen ? (
         <TokenFold
           row={row}
@@ -1445,6 +1437,8 @@ const TokenRow = memo(BasicTokenRow);
 
 function BasicEarnDesktopEarnTab({
   catalogStates,
+  onRetryCatalog,
+  isRetryingCatalog,
   trendingAssets,
   fixedRateAssets,
   deposits,
@@ -1458,6 +1452,9 @@ function BasicEarnDesktopEarnTab({
   trendingAssets: IEarnAvailableAsset[];
   fixedRateAssets: IEarnAvailableAsset[];
   catalogStates: IEarnTableCatalogStates;
+  /** Reads the token lists again after a failure */
+  onRetryCatalog: () => Promise<void>;
+  isRetryingCatalog: boolean;
   deposits: IEarnDesktopPortfolioDeposits;
   lendingOffers: Map<string, IEarnDesktopLendingOffer[]>;
   walletHoldings: Map<string, IEarnDesktopWalletHolding>;
@@ -1469,6 +1466,7 @@ function BasicEarnDesktopEarnTab({
 }) {
   const intl = useIntl();
   const media = useMedia();
+  const earnCopy = useEarnDesktopHomeCopy();
   const [category, setCategory] = useState<ITokenCategory>('all');
   const [searchText, setSearchText] = useState('');
   const [selectedNetworkIds, setSelectedNetworkIds] = useState<string[]>([]);
@@ -1547,22 +1545,8 @@ function BasicEarnDesktopEarnTab({
     ];
     // Account positions arrive one provider at a time. Keep the catalog order
     // during the initial read, while each row can already show its own data.
-    if (platformEnv.isDesktop && (!accountRankReady || !protocolsSettled))
-      return rows;
-    const isOwned = (row: IEarnTableRow) =>
-      row.depositedFiatValue > 0 || new BigNumber(row.balance ?? 0).gt(0);
-    // Tokens you hold or have deposited first, then by TVL, as the phone sorts
-    return rows.toSorted((a, b) => {
-      const ownedA = isOwned(a);
-      const ownedB = isOwned(b);
-      if (ownedA !== ownedB) {
-        return ownedA ? -1 : 1;
-      }
-      if (ownedA && a.depositedFiatValue !== b.depositedFiatValue) {
-        return b.depositedFiatValue - a.depositedFiatValue;
-      }
-      return b.tvl - a.tvl;
-    });
+    if (!accountRankReady || !protocolsSettled) return rows;
+    return sortEarnRowsByDefault(rows);
   }, [
     accountRankReady,
     protocolsSettled,
@@ -1622,6 +1606,18 @@ function BasicEarnDesktopEarnTab({
       networkAssetCounts: counts,
     };
   }, [categoryRows]);
+  // A network the filters leave no row on lets go, so a stale pick never
+  // empties the list with no way to clear it (as the phone home does)
+  useEffect(() => {
+    if (!availableNetworkIds.length) return;
+    setSelectedNetworkIds((prev) => {
+      if (!prev.length) return prev;
+      const next = prev.filter((networkId) =>
+        availableNetworkIds.includes(networkId),
+      );
+      return next.length === prev.length ? prev : next;
+    });
+  }, [availableNetworkIds]);
 
   const rows = useMemo(() => {
     const selected = new Set(selectedNetworkIds);
@@ -1712,25 +1708,13 @@ function BasicEarnDesktopEarnTab({
   // reserve updates also reorder rows, but must leave painted content visible.
   const listOrderKey = useMemo(
     () =>
-      platformEnv.isDesktop
-        ? JSON.stringify([
-            category,
-            searchText.trim(),
-            selectedNetworkIds,
-            tokenSort,
-          ])
-        : sortedRows
-            .filter((row) => visibleKeys.has(row.key))
-            .map((row) => row.key)
-            .join('|'),
-    [
-      category,
-      searchText,
-      selectedNetworkIds,
-      tokenSort,
-      sortedRows,
-      visibleKeys,
-    ],
+      JSON.stringify([
+        category,
+        searchText.trim(),
+        selectedNetworkIds,
+        tokenSort,
+      ]),
+    [category, searchText, selectedNetworkIds, tokenSort],
   );
   const listRef = useEarnDesktopFadeIn(listOrderKey);
   const handleTokenSort = useCallback((key: ITokenSort) => {
@@ -1757,9 +1741,11 @@ function BasicEarnDesktopEarnTab({
 
   // A token's breadcrumb on its pages comes back to its row, open, with
   // every offer for it in view: the filters let go of it if they hid it
-  const handledOpenAtRef = useRef<number | undefined>(undefined);
+  const openScrollTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
   useEffect(() => {
-    if (!openRequest || handledOpenAtRef.current === openRequest.at) {
+    if (!openRequest || isEarnHomeRequestAnswered('open', openRequest.at)) {
       return;
     }
     const symbol = openRequest.symbol.toLowerCase();
@@ -1769,18 +1755,23 @@ function BasicEarnDesktopEarnTab({
     if (!row) {
       return;
     }
-    handledOpenAtRef.current = openRequest.at;
+    answerEarnHomeRequest('open', openRequest.at);
     setCategory('all');
     setSearchText('');
     setSelectedNetworkIds([]);
     setOpenKey(row.key);
     // Web and desktop only: the page scrolls as the document
-    setTimeout(() => {
+    clearTimeout(openScrollTimerRef.current);
+    openScrollTimerRef.current = setTimeout(() => {
+      const testId = `earn-desktop-row-${row.key}`;
       globalThis.document
-        ?.querySelector(`[data-testid="earn-desktop-row-${row.key}"]`)
+        ?.querySelector(
+          `[data-testid="${globalThis.CSS?.escape?.(testId) ?? testId}"]`,
+        )
         ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 50);
   }, [allRows, openRequest]);
+  useEffect(() => () => clearTimeout(openScrollTimerRef.current), []);
 
   // A card's title asks for its category: every token of it, the other
   // filters let go
@@ -1807,16 +1798,13 @@ function BasicEarnDesktopEarnTab({
       category === 'all' || category === 'fixedIncome' ? category : 'trending'
     ];
   const needsClassification = category === 'stable' || category === 'other';
-  const missingClassification = Boolean(
-    platformEnv.isDesktop && needsClassification && !isStableListIn,
-  );
+  const missingClassification = Boolean(needsClassification && !isStableListIn);
   const isAssetsLoading =
     catalogState === 'loading' ||
     (missingClassification && !hasStableListError);
   const isEmpty =
     catalogState === 'ready' && !missingClassification && !rows.length;
   const isSearchEmpty = Boolean(
-    platformEnv.isDesktop &&
     isEmpty &&
     searchText.trim() &&
     categoryRows.some(
@@ -1833,6 +1821,36 @@ function BasicEarnDesktopEarnTab({
     setSearchText('');
     setSelectedNetworkIds([]);
   }, []);
+  // A list that could not be read says so under the header, where its rows
+  // are: in their outlines when none came, in one line over those that did
+  const hasCatalogError = catalogState === 'unavailable';
+  const hasClassificationError = needsClassification && hasStableListError;
+  const hasListError = hasCatalogError || hasClassificationError;
+  const retryListReads = useCallback(async () => {
+    await Promise.all([
+      ...(hasCatalogError ? [onRetryCatalog()] : []),
+      ...(hasClassificationError ? [retryStableList()] : []),
+    ]);
+  }, [
+    hasCatalogError,
+    hasClassificationError,
+    onRetryCatalog,
+    retryStableList,
+  ]);
+  let listError: ReactNode = null;
+  if (hasListError) {
+    const showsGhost = !rows.length && !isSearchEmpty;
+    const error = (
+      <EarnAccountMarketsError
+        testID="earn-tokens-retry"
+        title={earnCopy.loadFailed}
+        ghost={showsGhost ? TABLE_GHOST_ROWS : undefined}
+        onRetry={retryListReads}
+        isRetrying={hasCatalogError && isRetryingCatalog}
+      />
+    );
+    listError = showsGhost ? error : <XStack px="$5">{error}</XStack>;
+  }
 
   return (
     <YStack gap="$4">
@@ -1856,69 +1874,20 @@ function BasicEarnDesktopEarnTab({
               bg: selectedNetworkIds.length ? '$bgActive' : '$transparent',
             }}
           />
-          {platformEnv.isDesktop ? (
-            <Stack width={220} position="relative">
-              <SearchBar
-                testID={EarnTestIDs.assetSearchInput}
-                size="small"
-                value={searchText}
-                placeholder={intl.formatMessage({
-                  id: platformEnv.isDesktop
-                    ? ETranslations.global_search
-                    : ETranslations.global_search_asset,
-                })}
-                onChangeText={setSearchText}
-                containerProps={SEARCH_BAR_CONTAINER_PROPS}
-                leftIconName={undefined}
-                InputComponentStyle={DESKTOP_SEARCH_INPUT_STYLE}
-              />
-              <Stack
-                position="absolute"
-                left={9}
-                top="50%"
-                y={-9}
-                pointerEvents="none"
-              >
-                <Icon name="SearchOutline" size="$4.5" color="$iconSubdued" />
-              </Stack>
-            </Stack>
-          ) : (
-            <SearchBar
-              testID={EarnTestIDs.assetSearchInput}
-              size="small"
-              value={searchText}
-              placeholder={intl.formatMessage({
-                id: platformEnv.isDesktop
-                  ? ETranslations.global_search
-                  : ETranslations.global_search_asset,
-              })}
-              onChangeText={setSearchText}
-              containerProps={SEARCH_BAR_CONTAINER_PROPS}
-            />
-          )}
+          <EarnDesktopSearchField
+            testID={EarnTestIDs.assetSearchInput}
+            value={searchText}
+            onChangeText={setSearchText}
+          />
         </XStack>
       </XStack>
-      {needsClassification && hasStableListError ? (
-        <EarnAccountMarketsError
-          testID="earn-tokens-stable-retry"
-          onRetry={retryStableList}
-        />
-      ) : null}
-      {isEmpty && !isSearchEmpty ? (
-        <EarnListEmptyState
-          isFiltered={isFiltered}
-          onReset={isFiltered ? handleResetFilters : undefined}
-        />
-      ) : (
-        <FixedIncomeOnlyContext.Provider value={category === 'fixedIncome'}>
-          <WalletColumnContext.Provider value={showWalletColumn}>
-            <YStack mx="$-5">
+      <FixedIncomeOnlyContext.Provider value={category === 'fixedIncome'}>
+        <WalletColumnContext.Provider value={showWalletColumn}>
+          <YStack mx="$-5">
+            <YStack testID="earn-desktop-earn-header" {...PINNED_HEADER_PROPS}>
               <ListItem gap={ROW_GAP} minHeight="$8">
-                <Stack {...COLUMNS.asset}>
-                  <HeaderLabel>
-                    {intl.formatMessage({ id: ETranslations.global_asset })}
-                  </HeaderLabel>
-                </Stack>
+                {/* No label over the tokens: their symbols name them (D100) */}
+                <Stack {...COLUMNS.asset} />
                 <Stack {...COLUMNS.network} {...WIDE_ONLY}>
                   <HeaderLabel>
                     {intl.formatMessage({ id: ETranslations.global_network })}
@@ -1943,103 +1912,66 @@ function BasicEarnDesktopEarnTab({
                 </Stack>
                 <Stack w={END_COLUMN_WIDTH} flexShrink={0} />
               </ListItem>
-              <YStack ref={listRef}>
-                {isSearchEmpty ? (
-                  <EarnDesktopSearchEmpty
-                    query={searchText}
-                    kind="tokens"
-                    testID="earn-desktop-earn-clear-search"
-                    onClear={() => setSearchText('')}
-                  >
-                    {[0, 1, 2].map((index) => (
-                      <Stack key={index}>
-                        <ListItem minHeight={ROW_HEIGHT} gap={ROW_GAP}>
-                          <XStack {...COLUMNS.asset} ai="center" gap="$3">
-                            <EarnDesktopEmptyPlaceholder
-                              width={32}
-                              height={32}
-                            />
-                            <EarnDesktopEmptyPlaceholder
-                              width={[64, 51, 58][index]}
-                            />
-                          </XStack>
-                          <XStack {...COLUMNS.network} {...WIDE_ONLY} gap="$1">
-                            {(index === 0 ? [0, 1, 2] : [0, 1]).map((item) => (
-                              <EarnDesktopEmptyPlaceholder
-                                key={item}
-                                width={20}
-                                height={20}
-                              />
-                            ))}
-                          </XStack>
-                          <WalletColumn column={COLUMNS.balance}>
-                            <YStack ai="flex-end" gap="$1.5">
-                              <EarnDesktopEmptyPlaceholder
-                                width={[64, 51, 58][index]}
-                              />
-                              <EarnDesktopEmptyPlaceholder
-                                width={[44, 35, 40][index]}
-                                height={10}
-                              />
-                            </YStack>
-                          </WalletColumn>
-                          <Stack {...COLUMNS.apr}>
-                            <EarnDesktopEmptyPlaceholder
-                              width={[80, 64, 72][index]}
-                            />
-                          </Stack>
-                          <Stack w={END_COLUMN_WIDTH} flexShrink={0}>
-                            <EarnDesktopEmptyPlaceholder
-                              width={16}
-                              height={16}
-                            />
-                          </Stack>
-                        </ListItem>
-                      </Stack>
-                    ))}
-                  </EarnDesktopSearchEmpty>
-                ) : null}
-                {!isSearchEmpty && isAssetsLoading && !rows.length
-                  ? Array.from({ length: 6 }).map((_, index) => (
-                      <ListItem
-                        key={index}
-                        minHeight={ROW_HEIGHT}
-                        gap={ROW_GAP}
-                      >
-                        <XStack {...COLUMNS.asset} ai="center" gap="$3">
-                          <Skeleton w="$8" h="$8" radius="round" />
-                          <Skeleton w={96} h={18} borderRadius="$2" />
-                        </XStack>
-                        <Stack {...COLUMNS.network} {...WIDE_ONLY}>
-                          <Skeleton w={64} h={18} borderRadius="$2" />
-                        </Stack>
-                        <Stack {...column(2.8, 'flex-end')}>
-                          <Skeleton w={96} h={18} borderRadius="$2" />
-                        </Stack>
-                        <Stack w={END_COLUMN_WIDTH} flexShrink={0} />
-                      </ListItem>
-                    ))
-                  : null}
-                {!isSearchEmpty && (!isAssetsLoading || rows.length > 0)
-                  ? sortedRows.map((row) => (
-                      <TokenRow
-                        key={row.key}
-                        row={row}
-                        isHidden={!visibleKeys.has(row.key)}
-                        isOpen={row.key === openKey}
-                        onToggle={handleToggle}
-                        lendingOffers={lendingOffers.get(
-                          row.asset.symbol.toLowerCase(),
-                        )}
-                        deposits={deposits}
-                      />
-                    ))
-                  : null}
-              </YStack>
             </YStack>
-          </WalletColumnContext.Provider>
-        </FixedIncomeOnlyContext.Provider>
-      )}
+            <YStack ref={listRef}>
+              {listError}
+              {isSearchEmpty ? (
+                <EarnDesktopSearchEmpty
+                  query={searchText}
+                  kind="tokens"
+                  testID="earn-desktop-earn-clear-search"
+                  onClear={() => setSearchText('')}
+                >
+                  {TABLE_GHOST_ROWS}
+                </EarnDesktopSearchEmpty>
+              ) : null}
+              {isEmpty && !isSearchEmpty && !hasListError ? (
+                <EarnListEmptyState
+                  isFiltered={isFiltered}
+                  onReset={isFiltered ? handleResetFilters : undefined}
+                  resetTestID="earn-desktop-earn-reset"
+                  ghost={TABLE_GHOST_ROWS}
+                />
+              ) : null}
+              {!isSearchEmpty &&
+              !hasListError &&
+              isAssetsLoading &&
+              !rows.length
+                ? Array.from({ length: 6 }).map((_, index) => (
+                    <ListItem key={index} minHeight={ROW_HEIGHT} gap={ROW_GAP}>
+                      <XStack {...COLUMNS.asset} ai="center" gap="$3">
+                        <Skeleton w="$8" h="$8" radius="round" />
+                        <Skeleton w={96} h={18} borderRadius="$2" />
+                      </XStack>
+                      <Stack {...COLUMNS.network} {...WIDE_ONLY}>
+                        <Skeleton w={64} h={18} borderRadius="$2" />
+                      </Stack>
+                      <Stack {...column(2.8, 'flex-end')}>
+                        <Skeleton w={96} h={18} borderRadius="$2" />
+                      </Stack>
+                      <Stack w={END_COLUMN_WIDTH} flexShrink={0} />
+                    </ListItem>
+                  ))
+                : null}
+              {!isSearchEmpty && (!isAssetsLoading || rows.length > 0)
+                ? sortedRows.map((row) => (
+                    <TokenRow
+                      key={row.key}
+                      row={row}
+                      isHidden={!visibleKeys.has(row.key)}
+                      isOpen={row.key === openKey}
+                      onToggle={handleToggle}
+                      lendingOffers={lendingOffers.get(
+                        row.asset.symbol.toLowerCase(),
+                      )}
+                      deposits={deposits}
+                    />
+                  ))
+                : null}
+            </YStack>
+          </YStack>
+        </WalletColumnContext.Provider>
+      </FixedIncomeOnlyContext.Provider>
     </YStack>
   );
 }

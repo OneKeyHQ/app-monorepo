@@ -1,3 +1,5 @@
+import type { EEarnLabels } from '../staking';
+
 export type IEarnFundingIntent = {
   intentAmount?: string;
   positionBefore?: string;
@@ -6,11 +8,21 @@ export type IEarnFundingIntent = {
   destinationRecovery?: IEarnDestinationRecovery;
 };
 
+// The Earn order a deposit's transaction reports to, kept before its send so
+// a transaction recovered after a restart can still be reported (#99)
+export type IEarnFundingOrder = {
+  orderId: string;
+  label?: EEarnLabels;
+  protocol?: string;
+  tags?: string[];
+};
+
 export type IEarnDestinationRecovery = {
   uuid: string;
   accountId: string;
   networkId: string;
   accountAddress: string;
+  order?: IEarnFundingOrder;
 };
 
 export type IEarnSwapRecovery = {
@@ -43,9 +55,30 @@ export type IEarnSwapRecoverySide = {
 
 export type IEarnFundingReceipt = { scope: string; txId: string };
 
+// A hash that replaced a submitted transaction from History (a speed-up, or
+// a cancel that only moves the nonce on). The chain runs one of them (PR-30)
+export type IEarnFundingReplacement = { txId: string; cancel?: true };
+
+export const EARN_FUNDING_MAX_REPLACEMENTS = 8;
+
+export type IEarnFundingReplaceTx = {
+  networkId: string;
+  prevTxId: string;
+  nextTxId: string;
+  cancel?: boolean;
+  nonce?: number;
+};
+
 export type IEarnFundingState = (
   | { status: 'unknown'; txIdConflict?: true }
-  | { status: 'submitted'; txId: string; sourceTxFailed?: true }
+  | {
+      status: 'submitted';
+      txId: string;
+      sourceTxFailed?: true;
+      replacements?: IEarnFundingReplacement[];
+      // The sender's nonce the transaction and its replacements share
+      nonce?: number;
+    }
   | { status: 'funded'; txId: string; receivedAmount: string }
 ) &
   IEarnFundingIntent & { source?: IEarnFundingReceipt };
@@ -58,7 +91,8 @@ export type IEarnFundingChange =
       source?: IEarnFundingReceipt;
       startsGroup?: true;
     } & IEarnFundingIntent)
-  | { type: 'submitted'; attemptId: string; txId: string }
+  | { type: 'submitted'; attemptId: string; txId: string; nonce?: number }
+  // txId: the original transaction or a speed-up of it that ran
   | { type: 'settled'; txId: string; receivedAmount: string }
   | { type: 'cancelled'; attemptId: string }
   | { type: 'clear'; txId: string; status: 'submitted' | 'funded' }
