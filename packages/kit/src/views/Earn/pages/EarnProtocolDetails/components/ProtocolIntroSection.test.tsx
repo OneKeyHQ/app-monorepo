@@ -13,6 +13,7 @@ import {
 } from './ProtocolIntroSection';
 
 let mockLayoutHeight = 60;
+let mockNarrowWindow = false;
 let mockLayoutWidth = 700;
 let mockFitHeight = 60;
 
@@ -50,6 +51,8 @@ jest.mock('@onekeyhq/components', () => {
     role?: string;
     tabIndex?: number;
     display?: string;
+    flexBasis?: string;
+    gap?: string;
     'aria-expanded'?: boolean;
     'aria-hidden'?: boolean;
     'aria-label'?: string;
@@ -65,6 +68,8 @@ jest.mock('@onekeyhq/components', () => {
         testID,
         tabIndex,
         onKeyDown,
+        flexBasis,
+        gap,
         'aria-label': ariaLabel,
         'aria-hidden': ariaHidden,
       },
@@ -89,6 +94,8 @@ jest.mock('@onekeyhq/components', () => {
           ref={ref}
           data-testid={testID ?? (onLayout ? 'measurement' : undefined)}
           data-min-height={minHeight}
+          data-flex-basis={flexBasis}
+          data-gap={gap}
           aria-hidden={ariaHidden}
           aria-label={ariaLabel}
           role="button"
@@ -152,6 +159,13 @@ jest.mock('@onekeyhq/components', () => {
     ANIMATE_ONLY_TRANSFORM: [],
     useDialogInstance: () => undefined,
     useMedia: () => ({ gtMd: true }),
+    // A wide window unless a test narrows it: the desktop design on web,
+    // the phone design on native
+    useIsWebHorizontalLayout: () =>
+      !mockNarrowWindow &&
+      !jest.requireMock<{ default: { isNative?: boolean } }>(
+        '@onekeyhq/shared/src/platformEnv',
+      ).default.isNative,
   };
 });
 
@@ -200,14 +214,17 @@ beforeEach(() => {
   mockLayoutHeight = 60;
   mockLayoutWidth = 700;
   mockFitHeight = 60;
-  platformEnv.isDesktop = false;
+  // The phone design unless a test asks for the desktop one, which web and
+  // the extension follow as Electron does
+  platformEnv.isNative = true;
   platformEnv.isRuntimeBrowser = false;
 });
 
+// VAULT-08: no layout draws the keyword tags (11-27)
 it.each([true, false])(
-  'keeps protocol text while showing keyword tags only outside desktop (desktop=%s)',
-  (isDesktop) => {
-    platformEnv.isDesktop = isDesktop;
+  'keeps protocol text and never shows keyword tags (native=%s)',
+  (isNative) => {
+    platformEnv.isNative = isNative;
     render(
       <ProtocolIntroSection
         protocolInfo={[
@@ -223,23 +240,24 @@ it.each([true, false])(
     expect(screen.getAllByText('Protocol description').length).toBeGreaterThan(
       0,
     );
-    expect(Boolean(screen.queryByText('lending'))).toBe(!isDesktop);
-    expect(Boolean(screen.queryByText('savings'))).toBe(!isDesktop);
+    expect(screen.queryByText('lending')).toBeNull();
+    expect(screen.queryByText('savings')).toBeNull();
   },
 );
 
-it('does not create an empty desktop protocol section from keyword tags alone', () => {
-  platformEnv.isDesktop = true;
-  const info = [{ tags: ['lending'] }];
-  expect(hasProtocolIntroContent(info)).toBe(false);
-  const { container } = render(<ProtocolIntroSection protocolInfo={info} />);
-  expect(container.firstChild).toBeNull();
-  platformEnv.isDesktop = false;
-  expect(hasProtocolIntroContent(info)).toBe(true);
-});
+it.each([true, false])(
+  'does not create an empty protocol section from keyword tags alone (native=%s)',
+  (isNative) => {
+    platformEnv.isNative = isNative;
+    const info = [{ tags: ['lending'] }];
+    expect(hasProtocolIntroContent(info)).toBe(false);
+    const { container } = render(<ProtocolIntroSection protocolInfo={info} />);
+    expect(container.firstChild).toBeNull();
+  },
+);
 
 it('opens the desktop protocol team preview with keyboard and pointer', () => {
-  platformEnv.isDesktop = true;
+  platformEnv.isNative = false;
   platformEnv.isRuntimeBrowser = true;
   jest.mocked(Dialog.show).mockClear();
   render(
@@ -261,7 +279,7 @@ it('opens the desktop protocol team preview with keyboard and pointer', () => {
 });
 
 it('keeps desktop provider switching independent of hidden keyword tags', () => {
-  platformEnv.isDesktop = true;
+  platformEnv.isNative = false;
   render(
     <ProtocolIntroSection
       protocolInfo={[
@@ -276,6 +294,9 @@ it('keeps desktop provider switching independent of hidden keyword tags', () => 
   expect(screen.queryByText('yield')).toBeNull();
 });
 
+const toggleOf = () =>
+  screen.queryByTestId('earn-protocol-intro-description-toggle');
+
 it('does not guess truncation while waiting for measurement', () => {
   const { container } = render(
     <ProtocolIntroSection
@@ -284,13 +305,15 @@ it('does not guess truncation while waiting for measurement', () => {
   );
   expect(visibleDescription(container)?.textContent).toBe(longText);
   expect(visibleDescription(container)?.getAttribute('data-lines')).toBe('3');
-  expect(screen.queryByText('global.more')).toBeNull();
+  expect(toggleOf()).toBeNull();
   fireEvent.click(screen.getByTestId('measurement'));
   expect(visibleDescription(container)?.textContent).toBe(longText);
-  expect(screen.queryByText('global.more')).toBeNull();
+  expect(toggleOf()).toBeNull();
 });
 
-it('offers more for measured overflow and expands the full description', () => {
+// VAULT-08: the phone reads Expand and Collapse as the desktop does, and
+// keeps Collapse once the description is open
+it('offers Expand for measured overflow on native and collapses again', () => {
   mockLayoutHeight = 120;
   const { container } = render(
     <ProtocolIntroSection
@@ -298,25 +321,64 @@ it('offers more for measured overflow and expands the full description', () => {
     />,
   );
   fireEvent.click(screen.getByTestId('measurement'));
-  expect(screen.getByText('global.more')).toBeTruthy();
+  expect(toggleOf()?.textContent).toBe('global.expand');
+  expect(screen.queryByText('global.more')).toBeNull();
+  // Native keeps its three lines while the preview is fitted to the toggle
   expect(visibleDescription(container)?.getAttribute('data-lines')).toBe('3');
+  expect(toggleOf()?.dataset.display).toBeUndefined();
+  expect(toggleOf()?.getAttribute('aria-expanded')).toBeNull();
   expect(
     visibleDescription(container)?.parentElement?.getAttribute(
       'data-min-height',
     ),
   ).toBe('60');
-  fireEvent.click(screen.getByText('global.more'));
-  expect(visibleDescription(container)?.textContent).toBe(longText);
+  fireEvent.click(
+    screen.getByTestId('earn-protocol-intro-description-fit-measure'),
+  );
+  expect(visibleDescription(container)?.getAttribute('data-lines')).toBe('3');
+  fireEvent.click(toggleOf() as HTMLElement);
+  expect(visibleDescription(container)?.textContent).toBe(
+    `${longText} global.collapse`,
+  );
   expect(visibleDescription(container)?.getAttribute('data-lines')).toBeNull();
   expect(
     visibleDescription(container)?.parentElement?.getAttribute(
       'data-min-height',
     ),
   ).toBeNull();
+  fireEvent.click(toggleOf() as HTMLElement);
+  expect(toggleOf()?.textContent).toBe('global.expand');
+  expect(visibleDescription(container)?.getAttribute('data-lines')).toBe('3');
+});
+
+it('shortens the native preview until the expand control fits', () => {
+  mockLayoutHeight = 120;
+  mockFitHeight = 80;
+  const { container } = render(
+    <ProtocolIntroSection
+      protocolInfo={[{ name: 'Ethena', description: longText }]}
+    />,
+  );
+  fireEvent.click(screen.getByTestId('measurement'));
+  const before = visibleDescription(container)?.textContent?.length ?? 0;
+  fireEvent.click(
+    screen.getByTestId('earn-protocol-intro-description-fit-measure'),
+  );
+  expect(visibleDescription(container)?.textContent?.length).toBeLessThan(
+    before,
+  );
+  mockFitHeight = 60;
+  fireEvent.click(
+    screen.getByTestId('earn-protocol-intro-description-fit-measure'),
+  );
+  expect(
+    screen.queryByTestId('earn-protocol-intro-description-fit-measure'),
+  ).toBeNull();
+  expect(toggleOf()?.textContent).toBe('global.expand');
 });
 
 it('expands and collapses an overflowing desktop protocol description by keyboard', () => {
-  platformEnv.isDesktop = true;
+  platformEnv.isNative = false;
   platformEnv.isRuntimeBrowser = true;
   mockLayoutHeight = 120;
   const { container } = render(
@@ -344,7 +406,7 @@ it('expands and collapses an overflowing desktop protocol description by keyboar
 });
 
 it('shortens the desktop preview until the localized expand control fits', () => {
-  platformEnv.isDesktop = true;
+  platformEnv.isNative = false;
   mockLayoutHeight = 120;
   mockFitHeight = 80;
   const { container } = render(
@@ -375,7 +437,7 @@ it('shortens the desktop preview until the localized expand control fits', () =>
 });
 
 it('remeasures the desktop preview when its width changes', () => {
-  platformEnv.isDesktop = true;
+  platformEnv.isNative = false;
   mockLayoutHeight = 120;
   const { container } = render(
     <ProtocolIntroSection
@@ -412,7 +474,7 @@ it('remeasures the desktop preview when its width changes', () => {
 });
 
 it('puts the desktop control on a separate line when no inline candidate fits', () => {
-  platformEnv.isDesktop = true;
+  platformEnv.isNative = false;
   mockLayoutHeight = 120;
   mockFitHeight = 80;
   const { container } = render(
@@ -442,7 +504,7 @@ it('puts the desktop control on a separate line when no inline candidate fits', 
 });
 
 it('moves focus to the description only when a focused toggle is no longer needed', () => {
-  platformEnv.isDesktop = true;
+  platformEnv.isNative = false;
   platformEnv.isRuntimeBrowser = true;
   mockLayoutHeight = 120;
   const { container } = render(
@@ -464,7 +526,7 @@ it('moves focus to the description only when a focused toggle is no longer neede
 });
 
 it('does not show desktop expand controls for a measured short description', () => {
-  platformEnv.isDesktop = true;
+  platformEnv.isNative = false;
   mockLayoutHeight = 20;
   render(
     <ProtocolIntroSection
@@ -477,7 +539,7 @@ it('does not show desktop expand controls for a measured short description', () 
 });
 
 it('resets desktop expansion when the selected protocol changes', () => {
-  platformEnv.isDesktop = true;
+  platformEnv.isNative = false;
   platformEnv.isRuntimeBrowser = true;
   mockLayoutHeight = 120;
   const { container } = render(
@@ -510,7 +572,7 @@ it('resets desktop expansion when the selected protocol changes', () => {
   expect(screen.getByText('global.expand')).toBeTruthy();
 });
 
-it('shows short text without a more action', () => {
+it('shows short text without an expand action', () => {
   mockLayoutHeight = 20;
   const { container } = render(
     <ProtocolIntroSection
@@ -524,7 +586,7 @@ it('shows short text without a more action', () => {
       'data-min-height',
     ),
   ).toBeNull();
-  expect(screen.queryByText('global.more')).toBeNull();
+  expect(toggleOf()).toBeNull();
 });
 
 it('updates overflow after the available width changes', () => {
@@ -535,12 +597,12 @@ it('updates overflow after the available width changes', () => {
     />,
   );
   fireEvent.click(screen.getByTestId('measurement'));
-  expect(screen.getByText('global.more')).toBeTruthy();
+  expect(toggleOf()).toBeTruthy();
   mockLayoutWidth = 1000;
   mockLayoutHeight = 60;
   fireEvent.click(screen.getByTestId('measurement'));
   expect(visibleDescription(container)?.textContent).toBe(longText);
-  expect(screen.queryByText('global.more')).toBeNull();
+  expect(toggleOf()).toBeNull();
 });
 
 it('resets expansion and remeasures when switching providers', () => {
@@ -554,18 +616,86 @@ it('resets expansion and remeasures when switching providers', () => {
     />,
   );
   fireEvent.click(screen.getByTestId('measurement'));
-  fireEvent.click(screen.getByText('global.more'));
+  fireEvent.click(toggleOf() as HTMLElement);
+  expect(toggleOf()?.textContent).toBe('global.collapse');
   const oldMeasurement = screen.getByTestId('measurement');
   fireEvent.click(screen.getByText('Pendle'));
   expect(screen.getByTestId('measurement')).not.toBe(oldMeasurement);
   expect(visibleDescription(container)?.textContent).toBe(shortText);
   mockLayoutHeight = 20;
   fireEvent.click(screen.getByTestId('measurement'));
-  expect(screen.queryByText('global.more')).toBeNull();
+  expect(toggleOf()).toBeNull();
   fireEvent.click(screen.getByText('Ethena'));
   expect(visibleDescription(container)?.textContent).toBe(longText);
-  expect(screen.queryByText('global.more')).toBeNull();
+  expect(toggleOf()).toBeNull();
   mockLayoutHeight = 120;
   fireEvent.click(screen.getByTestId('measurement'));
-  expect(screen.getByText('global.more')).toBeTruthy();
+  expect(toggleOf()?.textContent).toBe('global.expand');
+});
+
+// VAULT-09: the phone lists Audits before Investors and Team members, the
+// team lead's name on a row of its own; the desktop keeps three columns
+describe('protocol facts order', () => {
+  const info = [
+    {
+      name: 'Spark',
+      tvl: '$1B',
+      team: { title: 'Team members', items: [{ name: 'Sam MacPherson' }] },
+      investors: { title: 'Investors', items: [{ title: 'Paradigm' }] },
+      audits: { title: 'Audits', items: [{ name: 'ChainSecurity' }] },
+    },
+  ];
+  const orderOf = (container: HTMLElement) => {
+    const text = container.textContent ?? '';
+    return ['Team members', 'Investors', 'Audits']
+      .map((title) => [title, text.indexOf(title)] as const)
+      .toSorted((a, b) => a[1] - b[1])
+      .map(([title]) => title);
+  };
+  const basisOf = (title: string) =>
+    screen
+      .getByText(title)
+      .closest('[data-flex-basis]')
+      ?.getAttribute('data-flex-basis');
+  const gapOf = (title: string) =>
+    screen
+      .getByText(title)
+      .closest('[data-flex-basis]')
+      ?.getAttribute('data-gap');
+
+  it('puts Audits first and the team on a full row on the phone', () => {
+    platformEnv.isNative = true;
+    const { container } = render(<ProtocolIntroSection protocolInfo={info} />);
+    expect(orderOf(container)).toEqual(['Audits', 'Investors', 'Team members']);
+    expect(basisOf('Team members')).toBe('100%');
+    expect(basisOf('Audits')).toBe('50%');
+  });
+
+  it('keeps the desktop order in columns', () => {
+    platformEnv.isNative = false;
+    const { container } = render(<ProtocolIntroSection protocolInfo={info} />);
+    expect(orderOf(container)).toEqual(['Team members', 'Investors', 'Audits']);
+    expect(basisOf('Team members')).toBe('50%');
+    expect(gapOf('Team members')).toBe('$2');
+  });
+
+  // G2.3: below 768 px the web shows the phone layout, its spacing too
+  it('gives a narrow web window the phone order and spacing', () => {
+    platformEnv.isNative = false;
+    mockNarrowWindow = true;
+    try {
+      const { container } = render(
+        <ProtocolIntroSection protocolInfo={info} />,
+      );
+      expect(orderOf(container)).toEqual([
+        'Audits',
+        'Investors',
+        'Team members',
+      ]);
+      expect(basisOf('Team members')).toBe('100%');
+      expect(gapOf('Team members')).toBe('$1.5');
+    } finally {
+      mockNarrowWindow = false;
+    }
+  });
 });

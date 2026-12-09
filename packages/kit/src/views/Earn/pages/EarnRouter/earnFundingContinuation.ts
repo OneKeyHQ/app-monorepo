@@ -1,6 +1,7 @@
 import BigNumber from 'bignumber.js';
 
 import type { IUnsignedTxPro } from '@onekeyhq/core/src/types';
+import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { waitForTxFinalStatus } from '@onekeyhq/kit/src/utils/waitForTxFinalStatus';
 import { normalizeTaskAccountAddress } from '@onekeyhq/kit/src/views/Earn/tasks/taskAddress';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
@@ -8,15 +9,24 @@ import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import type { IEarnDestinationRecovery } from '@onekeyhq/shared/types/earn/funding';
 import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
+import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
+
+import { resolveEarnFundingTxOutcome } from '../../tasks/earnFundingTxOutcome';
 
 import {
   completeEarnFunding,
+  holdEarnFundingSend,
   recoverEarnFundingDestination,
   refreshEarnFunding,
   releaseEarnFunding,
   reserveEarnFunding,
   settleEarnFunding,
 } from './earnFundingRegistry';
+import {
+  createEarnFundingTxReaders,
+  getEarnFundingNonce,
+  toEarnFundingOrder,
+} from './earnFundingTxReaders';
 
 type IContinuationIdentity = {
   depositKey: string;
@@ -65,6 +75,39 @@ export async function reconcileEarnFundingContinuation({
   }
   const amount = new BigNumber(current.intentAmount ?? '');
   if (!amount.isFinite() || amount.lte(0)) return 'pending' as const;
+  if (current.replacements?.length || current.nonce !== undefined) {
+    // History's speed-ups and cancels share the deposit's nonce and the chain
+    // runs at most one of them: that one decides the record (PR-30, G3.7)
+    const outcome = await resolveEarnFundingTxOutcome({
+      state: current,
+      ...createEarnFundingTxReaders({ networkId, address: accountAddress }),
+      syncReplacements: () =>
+        backgroundApiProxy.serviceStaking.syncEarnFundingReplacements(
+          depositKey,
+        ),
+    });
+    if (outcome.type === 'executed') {
+      await settleEarnFunding(depositKey, outcome.txId, amount.toFixed());
+      return (await completeEarnFunding(depositKey, outcome.txId))
+        ? ('confirmed' as const)
+        : ('pending' as const);
+    }
+    if (outcome.type !== 'pending') {
+      // None of them can spend the funded receipt any more
+      await releaseEarnFunding(depositKey, current.txId);
+      return 'failed' as const;
+    }
+    // History's status of a replaced hash says nothing of the one that runs.
+    // An unreplaced send may advance once History confirms success, while any
+    // failure release below still requires a finalized revert receipt.
+    const latest = await refreshEarnFunding(depositKey);
+    if (
+      latest?.status !== 'submitted' ||
+      latest.txId !== current.txId ||
+      latest.replacements?.length
+    )
+      return 'pending' as const;
+  }
   const status = await waitForTxFinalStatus({
     accountId,
     networkId,
@@ -72,6 +115,27 @@ export async function reconcileEarnFundingContinuation({
     expectedAccountAddress: accountAddress,
   });
   if (status === EOnChainHistoryTxStatus.Failed) {
+    if (
+      networkUtils.isEvmNetwork({ networkId }) &&
+      (await createEarnFundingTxReaders({
+        networkId,
+        address: accountAddress,
+      })
+        .readTx(current.txId)
+        .catch((error: unknown) => {
+          defaultLogger.staking.page.workflowDiagnostic(
+            {
+              flow: 'funding',
+              step: 'reconcileEarnFundingContinuation',
+              reason: 'readFailedRevertCheckFailed',
+              networkId,
+            },
+            error,
+          );
+          return 'unreadable' as const;
+        })) !== 'reverted'
+    )
+      return 'pending' as const;
     await releaseEarnFunding(depositKey, current.txId);
     return 'failed' as const;
   }
@@ -117,7 +181,15 @@ export function reserveEarnFundingContinuation({
   let acceptedTxId: string | undefined;
   let claim: Promise<void> | undefined;
   let release: Promise<void> | undefined;
+  // Keep tracking the active send from before the claim until confirmation ends.
+  let liveSend: Promise<() => void> | undefined;
+  const endLiveSend = () => {
+    const held = liveSend;
+    liveSend = undefined;
+    void held?.then((releaseHold) => releaseHold());
+  };
   const accepted = new Map<string, Promise<void>>();
+  const sentNonces = new Map<string, number>();
   const startClaim = (recovery?: IEarnDestinationRecovery) => {
     if (cancelled)
       throw new OneKeyLocalError('Earn funding continuation was cancelled');
@@ -133,7 +205,11 @@ export function reserveEarnFundingContinuation({
       } catch {
         // A failed claim can still leave a local reservation to release.
       }
-      await reservation.release({ retrySafeCancel: true });
+      try {
+        await reservation.release({ retrySafeCancel: true });
+      } finally {
+        endLiveSend();
+      }
     })().catch((error: unknown) => {
       release = undefined;
       throw error;
@@ -153,17 +229,45 @@ export function reserveEarnFundingContinuation({
         (tx.networkId && tx.networkId !== networkId)
       )
         throw new OneKeyLocalError('Missing destination transaction identity');
-      await startClaim({ uuid: tx.uuid, accountId, networkId, accountAddress });
-      if (cancelled)
-        throw new OneKeyLocalError('Earn funding continuation was cancelled');
+      const order = toEarnFundingOrder(tx.stakingInfo?.orderId, tx.stakingInfo);
+      liveSend ??= holdEarnFundingSend(depositKey);
+      try {
+        await liveSend;
+        await startClaim({
+          uuid: tx.uuid,
+          accountId,
+          networkId,
+          accountAddress,
+          ...(order ? { order } : {}),
+        });
+        if (cancelled)
+          throw new OneKeyLocalError('Earn funding continuation was cancelled');
+      } catch (error) {
+        endLiveSend();
+        throw error;
+      }
     },
     onSafeCancel,
     onUncertain: () => {
       uncertain = true;
-      return startClaim();
+      // Runs the claim at once, as before; a cancelled guard rejects
+      const claimed = (async () => startClaim())();
+      void claimed.then(endLiveSend, endLiveSend);
+      return claimed;
     },
-    onNotStarted: () =>
-      claim || uncertain ? Promise.resolve() : onSafeCancel(),
+    onNotStarted: () => {
+      if (!claim && !uncertain) return onSafeCancel();
+      endLiveSend();
+      return Promise.resolve();
+    },
+    // The wallet's report of the destination it sent, before it is accepted:
+    // its nonce lets a recheck rule History's replacements out (PR-30)
+    onSent: (data: ISendTxOnSuccessData[]) => {
+      const sent = data[data.length - 1];
+      const txId = (sent?.signedTx?.txid || sent?.decodedTx?.txid)?.trim();
+      const nonce = getEarnFundingNonce({ accountId, networkId }, sent);
+      if (txId && nonce !== undefined) sentNonces.set(txId, nonce);
+    },
     onAccepted: (txId: string) => {
       const id = txId.trim();
       if (!id)
@@ -178,8 +282,15 @@ export function reserveEarnFundingContinuation({
         );
       acceptedTxId = id;
       const operation = (async () => {
-        await startClaim();
-        await reservation.markSubmitted(id);
+        try {
+          await startClaim();
+          const nonce = sentNonces.get(id);
+          await (nonce === undefined
+            ? reservation.markSubmitted(id)
+            : reservation.markSubmitted(id, { nonce }));
+        } finally {
+          endLiveSend();
+        }
         void reconcileEarnFundingContinuation({
           depositKey,
           accountId,
