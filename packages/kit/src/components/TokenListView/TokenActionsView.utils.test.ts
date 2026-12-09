@@ -154,15 +154,135 @@ describe('getHomeAggregateSwapOptions', () => {
     });
     const options = getHomeAggregateSwapOptions({
       members: [
-        { token: polygonToken, balanceParsed: '22' },
-        { token: unsupported, balanceParsed: '99' },
-        { token: ethToken, balanceParsed: '1' },
+        { token: polygonToken, balanceParsed: '22', fiatValue: '22' },
+        { token: unsupported, balanceParsed: '99', fiatValue: '99' },
+        { token: ethToken, balanceParsed: '1', fiatValue: '1' },
       ],
       networks: [polygon, ethereum],
     });
 
     expect(options.map(({ token }) => token)).toEqual([ethToken, polygonToken]);
     expect(options.find(({ funded }) => funded)?.token).toBe(ethToken);
+  });
+
+  it('prefers the highest-value funded network over an earlier config order (OK-68879)', async () => {
+    const solana = {
+      networkId: 'sol--101',
+      name: 'Solana',
+      symbol: 'SOL',
+      supportSingleSwap: true,
+    };
+    const arbitrum = {
+      networkId: 'evm--42161',
+      name: 'Arbitrum',
+      symbol: 'ETH',
+      supportSingleSwap: true,
+    };
+    const solanaUsdt = buildAccountToken({
+      $key: 'sol-usdt',
+      networkId: solana.networkId,
+      accountId: 'sol-account',
+      symbol: 'USDT',
+      isNative: false,
+      address: 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',
+      order: 2,
+    });
+    const arbitrumUsdt = buildAccountToken({
+      $key: 'arb-usdt',
+      networkId: arbitrum.networkId,
+      accountId: 'arb-account',
+      symbol: 'USDT',
+      isNative: false,
+      address: '0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9',
+      order: 5,
+    });
+
+    const members = [
+      { token: ethToken, balanceParsed: '0', fiatValue: '0' },
+      { token: solanaUsdt, balanceParsed: '12.5', fiatValue: '12.5' },
+      { token: arbitrumUsdt, balanceParsed: '80', fiatValue: '80' },
+    ];
+    const options = getHomeAggregateSwapOptions({
+      members,
+      networks: [ethereum, solana, arbitrum],
+    });
+
+    expect(options.map(({ token }) => token)).toEqual([
+      arbitrumUsdt,
+      solanaUsdt,
+      ethToken,
+    ]);
+
+    await expect(
+      selectHomeAggregateSwapSource({
+        readMembers: () => members,
+        swapNetworks: [ethereum, solana, arbitrum],
+        refreshSwapNetworks: jest.fn(async () => [ethereum, solana, arbitrum]),
+        isCurrent: () => true,
+        resolveSource: async (networkId, member) =>
+          networkId && member.accountId
+            ? { accountId: member.accountId }
+            : undefined,
+      }),
+    ).resolves.toMatchObject({
+      status: 'selected',
+      token: arbitrumUsdt,
+      network: arbitrum,
+    });
+  });
+
+  it('falls back to display balance and then config order when fiat value is unavailable or tied', () => {
+    const solana = {
+      networkId: 'sol--101',
+      name: 'Solana',
+      symbol: 'SOL',
+      supportSingleSwap: true,
+    };
+    const arbitrum = {
+      networkId: 'evm--42161',
+      name: 'Arbitrum',
+      symbol: 'ETH',
+      supportSingleSwap: true,
+    };
+    const solanaScaled = buildAccountToken({
+      $key: 'sol-scaled',
+      networkId: solana.networkId,
+      accountId: 'sol-account',
+      balanceMultiplier: '3',
+      order: 4,
+    });
+    const arbitrumPlain = buildAccountToken({
+      $key: 'arb-plain',
+      networkId: arbitrum.networkId,
+      accountId: 'arb-account',
+      order: 2,
+    });
+
+    // Display balance 2 * 3 = 6 beats raw 5 when fiatValue is unavailable.
+    const unpricedOptions = getHomeAggregateSwapOptions({
+      members: [
+        { token: arbitrumPlain, balanceParsed: '5' },
+        { token: solanaScaled, balanceParsed: '2' },
+      ],
+      networks: [solana, arbitrum],
+    });
+    expect(unpricedOptions.map(({ token }) => token)).toEqual([
+      solanaScaled,
+      arbitrumPlain,
+    ]);
+
+    // Equal fiat and equal display balance fall back to config `order` (2 < 4).
+    const tiedOptions = getHomeAggregateSwapOptions({
+      members: [
+        { token: solanaScaled, balanceParsed: '2', fiatValue: '6' },
+        { token: arbitrumPlain, balanceParsed: '6', fiatValue: '6' },
+      ],
+      networks: [solana, arbitrum],
+    });
+    expect(tiedOptions.map(({ token }) => token)).toEqual([
+      arbitrumPlain,
+      solanaScaled,
+    ]);
   });
 
   it('refreshes stale capabilities before ruling out a funded member', async () => {

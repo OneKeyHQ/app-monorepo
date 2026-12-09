@@ -200,10 +200,10 @@ describe('useTokenListReactivePipeline', () => {
     });
 
     expect(result.current.readAggregateSwapMembers(aggregateKey, 1)).toEqual([
-      { token, balanceParsed: '1' },
+      { token, balanceParsed: '1', fiatValue: '10' },
     ]);
     expect(result.current.readAggregateSwapMembers(aggregateKey, 2)).toEqual([
-      { token, balanceParsed: undefined },
+      { token, balanceParsed: undefined, fiatValue: undefined },
     ]);
 
     act(() => {
@@ -225,10 +225,13 @@ describe('useTokenListReactivePipeline', () => {
         2,
       );
     });
-    expect(
-      result.current.readAggregateSwapMembers(aggregateKey, 2)[0]
-        ?.balanceParsed,
-    ).toBe('0');
+    expect(result.current.readAggregateSwapMembers(aggregateKey, 2)[0]).toEqual(
+      {
+        token,
+        balanceParsed: '0',
+        fiatValue: '0',
+      },
+    );
 
     act(() => result.current.setEnabledKeys([]));
     expect(result.current.readAggregateSwapMembers(aggregateKey, 2)).toEqual(
