@@ -4,7 +4,6 @@ import { useIntl } from 'react-intl';
 
 import {
   Button,
-  Icon,
   IconButton,
   Image,
   SizableText,
@@ -144,10 +143,9 @@ export function WebOpenInAppBanner() {
       testID="web-open-in-app-banner"
     >
       <XStack
-        pl="$3"
-        pr="$1.5"
-        py="$2"
-        gap="$3"
+        px="$2"
+        py="$1"
+        gap="$2"
         alignItems="center"
         bg="$bg"
         borderRadius="$3"
@@ -156,47 +154,13 @@ export function WebOpenInAppBanner() {
         borderColor="$borderSubdued"
         elevation={10}
       >
-        <XStack
-          flex={1}
-          minWidth={0}
-          gap="$3"
-          alignItems="center"
-          role="button"
-          cursor="pointer"
-          hoverStyle={{ bg: '$bgHover' }}
-          pressStyle={{ bg: '$bgActive' }}
-          onPress={isOpenFailed ? handleDownload : handleOpen}
-          testID="web-open-in-app-banner-open"
-        >
-          <Image source={Logo} size="$8" borderRadius="$2" />
-          <SizableText size="$bodyMdMedium" flex={1} numberOfLines={2}>
-            {intl.formatMessage({
-              id: isOpenFailed
-                ? ETranslations.referral_web_landing_app_open_hint
-                : ETranslations.open_in_mobile_app,
-            })}
-          </SizableText>
-          {!isOpenFailed ? (
-            <Icon
-              name="ChevronRightSmallOutline"
-              size="$5"
-              color="$iconSubdued"
-            />
-          ) : null}
-        </XStack>
-        {isOpenFailed ? (
-          <Button
-            size="small"
-            variant="primary"
-            onPress={handleDownload}
-            testID="web-open-in-app-banner-download"
-          >
-            {intl.formatMessage({ id: ETranslations.global_download_app })}
-          </Button>
-        ) : null}
         <IconButton
           variant="tertiary"
           size="small"
+          m="$0"
+          minWidth={44}
+          minHeight={44}
+          flexShrink={0}
           icon="CrossedSmallOutline"
           accessibilityLabel={intl.formatMessage({
             id: ETranslations.global_close,
@@ -205,6 +169,48 @@ export function WebOpenInAppBanner() {
           onPress={handleDismiss}
           testID="web-open-in-app-banner-close"
         />
+        {!isOpenFailed ? (
+          <Image source={Logo} size="$8" borderRadius="$2" flexShrink={0} />
+        ) : null}
+        <SizableText
+          size="$bodyMdMedium"
+          flex={1}
+          minWidth={0}
+          numberOfLines={isOpenFailed ? undefined : 2}
+        >
+          {intl.formatMessage({
+            id: isOpenFailed
+              ? ETranslations.referral_web_landing_app_open_hint
+              : ETranslations.open_in_mobile_app,
+          })}
+        </SizableText>
+        {isOpenFailed ? (
+          <Button
+            size="small"
+            variant="primary"
+            minHeight={44}
+            flexShrink={0}
+            onPress={handleDownload}
+            testID="web-open-in-app-banner-download"
+          >
+            {intl.formatMessage({ id: ETranslations.global_download_app })}
+          </Button>
+        ) : (
+          <IconButton
+            variant="primary"
+            size="small"
+            minWidth={44}
+            minHeight={44}
+            flexShrink={0}
+            icon="ChevronRightSmallOutline"
+            accessibilityLabel={intl.formatMessage({
+              id: ETranslations.open_in_mobile_app,
+            })}
+            hotKey
+            onPress={handleOpen}
+            testID="web-open-in-app-banner-open"
+          />
+        )}
       </XStack>
     </Stack>
   );
