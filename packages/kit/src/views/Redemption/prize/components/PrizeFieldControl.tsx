@@ -263,20 +263,26 @@ function AddressInput({
         value={current.line1}
         onChangeText={(line1) => set({ line1 })}
       />
-      <Input
-        testID={`${testID}-line2`}
-        size="large"
-        placeholder={copy('addressLine2')}
-        value={current.line2 ?? ''}
-        onChangeText={(line2) => set({ line2 })}
-      />
-      <Input
-        testID={`${testID}-postalCode`}
-        size="large"
-        placeholder={copy('addressPostalCode')}
-        value={current.postalCode ?? ''}
-        onChangeText={(postalCode) => set({ postalCode })}
-      />
+      <XStack gap="$2">
+        <Stack flex={1}>
+          <Input
+            testID={`${testID}-line2`}
+            size="large"
+            placeholder={copy('addressLine2')}
+            value={current.line2 ?? ''}
+            onChangeText={(line2) => set({ line2 })}
+          />
+        </Stack>
+        <Stack width="40%">
+          <Input
+            testID={`${testID}-postalCode`}
+            size="large"
+            placeholder={copy('addressPostalCode')}
+            value={current.postalCode ?? ''}
+            onChangeText={(postalCode) => set({ postalCode })}
+          />
+        </Stack>
+      </XStack>
     </YStack>
   );
 }

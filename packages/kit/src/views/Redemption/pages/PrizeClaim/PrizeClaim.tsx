@@ -199,6 +199,7 @@ function PrizeClaimPage() {
         // Close the confirm dialog before leaving the page under it.
         await dialog.close();
         navigation.replace(EModalReferFriendsRoutes.PrizeClaimSuccess, {
+          prize: config.prize,
           title: config.successTitle,
           description: config.successDescription,
         });

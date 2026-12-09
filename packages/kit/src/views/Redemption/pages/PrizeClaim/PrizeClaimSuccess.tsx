@@ -9,6 +9,8 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EModalReferFriendsRoutes } from '@onekeyhq/shared/src/routes';
 import type { IModalReferFriendsParamList } from '@onekeyhq/shared/src/routes';
 
+import { PrizeCard } from '../../prize/components/PrizeCard';
+
 import type { RouteProp } from '@react-navigation/core';
 
 type IRouteParams = RouteProp<
@@ -20,7 +22,7 @@ function PrizeClaimSuccessPage() {
   const intl = useIntl();
   const navigation = useAppNavigation();
   const route = useRoute<IRouteParams>();
-  const { title, description } = route.params;
+  const { prize, title, description } = route.params;
 
   // Taking the close argument keeps Page.Footer from popping the stack.
   const handleViewHistory = useCallback(
@@ -69,6 +71,9 @@ function PrizeClaimSuccessPage() {
                 {description}
               </SizableText>
             ) : null}
+          </YStack>
+          <YStack w="100%">
+            <PrizeCard prize={prize} />
           </YStack>
         </YStack>
       </Page.Body>

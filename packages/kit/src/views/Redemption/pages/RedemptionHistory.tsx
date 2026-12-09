@@ -27,6 +27,7 @@ import type {
 import { EModalReferFriendsRoutes } from '@onekeyhq/shared/src/routes';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
 
+import { PrizeImage } from '../prize/components/PrizeCard';
 import { usePrizeDemoCopy } from '../prize/demoCopy';
 import { mockListPrizeClaims } from '../prize/mockPrizeApi';
 import { getPrizeStatusConfig } from '../prize/status';
@@ -68,7 +69,11 @@ function PrizeRecordRow({
   const handlePress = useCallback(() => onPress(record), [onPress, record]);
   return (
     <ListItem
-      icon="GiftOutline"
+      {...(record.prize.imageUrl
+        ? {
+            renderAvatar: <PrizeImage uri={record.prize.imageUrl} size="$10" />,
+          }
+        : { icon: 'GiftOutline' as const })}
       title={record.prize.name ?? record.campaignTitle}
       subtitle={formatDate(record.submittedAt, { hideSeconds: true })}
       drillIn

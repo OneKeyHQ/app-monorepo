@@ -5,9 +5,12 @@ import { useIntl } from 'react-intl';
 
 import {
   Badge,
+  Icon,
   IconButton,
+  Notice,
   Page,
   SizableText,
+  Stack,
   XStack,
   YStack,
   useClipboard,
@@ -15,13 +18,14 @@ import {
 import { DescriptionItem } from '@onekeyhq/kit/src/components/DescriptionItem';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EPrizeClaimStatus } from '@onekeyhq/shared/src/referralCode/prizeClaim';
+import type { IPrizeClaimRecord } from '@onekeyhq/shared/src/referralCode/prizeClaim';
 import type {
   EModalReferFriendsRoutes,
   IModalReferFriendsParamList,
 } from '@onekeyhq/shared/src/routes';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
 
-import { PrizeCard } from '../../prize/components/PrizeCard';
+import { PrizeImage } from '../../prize/components/PrizeCard';
 import { usePrizeDemoCopy } from '../../prize/demoCopy';
 import { getPrizeStatusConfig } from '../../prize/status';
 import { formatPrizeCode } from '../../prize/utils';
@@ -67,6 +71,43 @@ function TrackingRow({
   );
 }
 
+/** What was claimed and where it stands: the prize leads, status follows. */
+function DetailHero({ record }: { record: IPrizeClaimRecord }) {
+  const copy = usePrizeDemoCopy();
+  const status = getPrizeStatusConfig(record, copy);
+  const { prize } = record;
+  const isRejected = record.status === EPrizeClaimStatus.Rejected;
+  return (
+    <YStack alignItems="center" gap="$3" pt="$2" pb="$1">
+      {prize.imageUrl ? (
+        <PrizeImage uri={prize.imageUrl} size="$24" borderRadius="$4" />
+      ) : (
+        <Stack bg="$bgStrong" borderRadius="$full" p="$4">
+          <Icon name="GiftOutline" size="$8" color="$icon" />
+        </Stack>
+      )}
+      <YStack alignItems="center" gap="$1">
+        <SizableText size="$headingXl" textAlign="center">
+          {prize.name ?? record.campaignTitle}
+        </SizableText>
+        {prize.name ? (
+          <SizableText size="$bodyMd" color="$textSubdued" textAlign="center">
+            {record.campaignTitle}
+          </SizableText>
+        ) : null}
+      </YStack>
+      <Badge badgeType={status.badgeType} badgeSize="lg">
+        <Badge.Text>{status.label}</Badge.Text>
+      </Badge>
+      {isRejected ? null : (
+        <SizableText size="$bodyMd" color="$textSubdued" textAlign="center">
+          {status.description}
+        </SizableText>
+      )}
+    </YStack>
+  );
+}
+
 function PrizeClaimDetailPage() {
   const intl = useIntl();
   const copy = usePrizeDemoCopy();
@@ -80,23 +121,15 @@ function PrizeClaimDetailPage() {
       <Page.Header title={copy('detailTitle')} />
       <Page.Body px="$5" py="$4">
         <YStack gap="$4">
-          <YStack alignItems="center" py="$2" gap="$2">
-            <Badge badgeType={status.badgeType} badgeSize="lg">
-              <Badge.Text>{status.label}</Badge.Text>
-            </Badge>
-            <SizableText size="$headingLg" textAlign="center" pt="$1">
-              {record.campaignTitle}
-            </SizableText>
-            <SizableText
-              size="$bodyMd"
-              color={isRejected ? '$textCritical' : '$textSubdued'}
-              textAlign="center"
-            >
-              {status.description}
-            </SizableText>
-          </YStack>
+          <DetailHero record={record} />
 
-          <PrizeCard prize={record.prize} />
+          {isRejected ? (
+            <Notice
+              type="critical"
+              icon="InfoCircleOutline"
+              title={status.description}
+            />
+          ) : null}
 
           <YStack bg="$bgSubdued" borderRadius="$3" p="$4" gap="$3">
             {record.shipping ? (
